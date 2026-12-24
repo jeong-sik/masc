@@ -1049,6 +1049,34 @@ let test_stream_text_releases_under_the_scope_it_arrived_in () =
     ] -> ()
   | _ -> Alcotest.fail "held text is released under its own scope before the next one"
 
+(* The parts of a call are held to its stop. When the next attempt starts before
+   it, they go out as a part of the attempt they came from. The value is fake. *)
+let test_held_arguments_go_out_under_the_scope_they_arrived_in () =
+  with_exact_secret ~keeper_name:"arguments-scope" "scope-one-secret" @@ fun redaction ->
+  let stream = Stream_text.Scoped.create redaction in
+  let part text = delta 1 (Agent_core.Types.InputJsonDelta text) in
+  let on_event stream_scope event = Stream_text.Scoped.on_event stream ~stream_scope event in
+  let start id = Agent_core.Types.MessageStart { id; model = "model"; usage = None } in
+  let released = function
+    | [ (1, Agent_core.Types.ContentBlockDelta { index = 1; delta = InputJsonDelta shown })
+      ; (2, Agent_core.Types.MessageStart _)
+      ] -> shown
+    | _ -> Alcotest.fail "the parts go out under their own scope before the next one"
+  in
+  Alcotest.(check int) "the parts of a call are held" 0
+    (List.length
+       (List.concat_map (on_event 1)
+          [ part {|{"command":"tool --pass|}; part {|word 'fakepw|} ]));
+  Alcotest.(check string) "one text, with its value hidden"
+    {|{"command":"tool --password '[REDACTED]|} (released (on_event 2 (start "m2")));
+  Alcotest.(check int) "the next attempt starts its own call" 0
+    (List.length (on_event 2 (part {|{"path":"a.txt"}|})));
+  match on_event 2 (Agent_core.Types.ContentBlockStop { index = 1 }) with
+  | [ (2, Agent_core.Types.ContentBlockDelta { index = 1; delta = InputJsonDelta shown })
+    ; (2, Agent_core.Types.ContentBlockStop { index = 1 })
+    ] -> Alcotest.(check string) "nothing of the first is in it" {|{"path":"a.txt"}|} shown
+  | _ -> Alcotest.fail "the call of the next attempt goes out at its stop"
+
 let test_overlapping_content_keeps_its_own_redaction () =
   let secret = "overlapping-private-value-4850" in
   with_exact_secret ~keeper_name:"overlapping-content" secret @@ fun redaction ->
@@ -1068,10 +1096,8 @@ let test_overlapping_content_keeps_its_own_redaction () =
     ] in
   Alcotest.(check string) "unrelated block events and header replay cannot release text" "" (forwarded_text events1);
   Alcotest.(check string) "nor reasoning" "" (forwarded_thinking events1);
-  Alcotest.(check string) "only the safe JSON prefix before the held secret streams"
-    {|{"secret":"|} (forwarded_tool_arguments events1);
-  not_contains "held secret prefix never leaks in tool arguments"
-    (forwarded_tool_arguments events1) prefix;
+  Alcotest.(check string) "nor the arguments of a call that is not written to its end" ""
+    (forwarded_tool_arguments events1);
   let events2 = feed stream
     [ delta 2 (Agent_core.Types.InputJsonDelta (suffix ^ {|"}|}))
     ; Agent_core.Types.ContentBlockStop {index=2}
@@ -1123,6 +1149,49 @@ let test_argument_snapshot_masks_the_secrets_of_its_command () =
   List.iter (not_contains "a secret in front of a header is masked too" before_header)
     [ "fakepw99"; "exact-private-value-7731"; "abc123fakefake" ];
   not_contains "what the log rule hides behind a header stays hidden" before_header "run1"
+
+(* The provider cuts the arguments anywhere, also between a flag and its value
+   and inside a value. The values are fake. *)
+let test_arguments_in_parts_mask_the_secrets_of_their_command () =
+  with_exact_secret ~keeper_name:"parts-command" "exact-private-value-7731" @@ fun redaction ->
+  let print command = Yojson.Safe.to_string (`Assoc [ "command", `String command; "timeout_sec", `Int 5 ]) in
+  let whole = print "tool --password fakepw99 --retry 3 && DB_PASSWORD=fakepw88 deploy \"줄\"" in
+  let expected = print "tool --password [REDACTED] --retry 3 && DB_PASSWORD=[REDACTED] deploy \"줄\"" in
+  let part text = delta 1 (Agent_core.Types.InputJsonDelta text) in
+  let stop = Agent_core.Types.ContentBlockStop { index = 1 } in
+  let check_parts label parts =
+    let stream = Stream_text.create redaction in
+    let before = feed stream (List.map part parts) in
+    Alcotest.(check int) (label ^ ": nothing goes out before the stop") 0 (List.length before);
+    match Stream_text.on_event stream stop with
+    | [ Agent_core.Types.ContentBlockDelta { index = 1; delta = InputJsonDelta shown }
+      ; Agent_core.Types.ContentBlockStop { index = 1 } ] ->
+      Alcotest.(check string) label expected shown
+    | _ -> Alcotest.fail (label ^ ": one delta and the stop")
+  in
+  for cut = 0 to String.length whole do
+    check_parts (Printf.sprintf "cut at %d" cut)
+      [ String.sub whole 0 cut; String.sub whole cut (String.length whole - cut) ]
+  done;
+  check_parts "one byte at a time" (List.map (String.make 1) (List.of_seq (String.to_seq whole)));
+  let stream = Stream_text.create redaction in
+  let two_calls =
+    feed stream
+      [ delta 1 (Agent_core.Types.InputJsonDelta {|{"command":"tool --password |})
+      ; delta 2 (Agent_core.Types.InputJsonDelta {|{"path":|})
+      ; delta 2 (Agent_core.Types.InputJsonDelta {|"a.txt"}|})
+      ; Agent_core.Types.ContentBlockStop { index = 2 }
+      ]
+  in
+  Alcotest.(check string) "the stop of one call releases that call alone" {|{"path":"a.txt"}|}
+    (forwarded_tool_arguments two_calls);
+  let cut_off =
+    feed stream
+      [ delta 1 (Agent_core.Types.InputJsonDelta "fakepw99 && ru"); Agent_core.Types.MessageStop ]
+  in
+  Alcotest.(check string) "a call the stream cuts off hides the value too"
+    {|{"command":"tool --password [REDACTED] && ru|} (forwarded_tool_arguments cut_off);
+  Alcotest.(check int) "nothing is left" 0 (List.length (Stream_text.flush stream))
 
 let test_authored_content_preserves_cross_channel_positions () =
   let secret = "order-sensitive-secret-8204" in
@@ -1765,12 +1834,16 @@ let () =
             test_stream_text_releases_held_text_in_order;
           Alcotest.test_case "stream text: released under its own scope" `Quick
             test_stream_text_releases_under_the_scope_it_arrived_in;
+          Alcotest.test_case "stream text: held arguments keep their scope" `Quick
+            test_held_arguments_go_out_under_the_scope_they_arrived_in;
           Alcotest.test_case "stream text: overlapping blocks retain their secrets" `Quick
             test_overlapping_content_keeps_its_own_redaction;
           Alcotest.test_case "stream text: snapshot replaces only its pending channel" `Quick
             test_argument_snapshot_replaces_only_its_pending_channel;
           Alcotest.test_case "argument snapshot masks the secrets of its command" `Quick
             test_argument_snapshot_masks_the_secrets_of_its_command;
+          Alcotest.test_case "arguments in parts mask the secrets of their command" `Quick
+            test_arguments_in_parts_mask_the_secrets_of_their_command;
           Alcotest.test_case "stream text: authored interleaving retains source positions" `Quick
             test_authored_content_preserves_cross_channel_positions;
           Alcotest.test_case "stream text: snapshot-only stop retains its position" `Quick

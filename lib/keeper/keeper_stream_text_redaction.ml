@@ -4,12 +4,11 @@
 type channel =
   | Text
   | Thinking
-  | Tool_arguments
 
 let channel_equal left right =
   match left, right with
-  | Text, Text | Thinking, Thinking | Tool_arguments, Tool_arguments -> true
-  | (Text | Thinking | Tool_arguments), _ -> false
+  | Text, Text | Thinking, Thinking -> true
+  | (Text | Thinking), _ -> false
 ;;
 
 type held =
@@ -40,13 +39,15 @@ module Indexes = Set.Make (Int)
 type t =
   { redaction : Keeper_secret_redaction.t
   ; mutable held : held list
+  ; mutable arguments : (int * Buffer.t) list
+        (* The arguments a call has got so far, by block index, as they came. *)
   ; pending : pending Queue.t
   ; mutable authored_indexes : Indexes.t
   ; mutable announced_indexes : Indexes.t
   }
 
 let create redaction =
-  { redaction; held = []; pending = Queue.create (); authored_indexes = Indexes.empty;
+  { redaction; held = []; arguments = []; pending = Queue.create (); authored_indexes = Indexes.empty;
     announced_indexes = Indexes.empty }
 
 let delta_event ~index channel text =
@@ -54,7 +55,6 @@ let delta_event ~index channel text =
     match channel with
     | Text -> Agent_core.Types.TextDelta text
     | Thinking -> Agent_core.Types.ThinkingDelta text
-    | Tool_arguments -> Agent_core.Types.InputJsonDelta text
   in
   Agent_core.Types.ContentBlockDelta { index; delta }
 ;;
@@ -94,47 +94,70 @@ let following_char_boundary text offset =
 
 let accept_release owner (release : Keeper_secret_redaction.stream_release) =
   owner.consumed <- release.consumed;
-  match owner.channel with
-  | Tool_arguments ->
-    emitted ~index:owner.index Tool_arguments (Secret_patterns.render_pieces release.pieces)
-  | Text | Thinking ->
-    List.iter (fun piece ->
-      let source = match piece with
-        | Secret_patterns.Copied {source; _} | Masked {source; _} -> source in
-      (* Mapped ranges are contiguous and monotone. Retire each attributed
-         chunk once; completed chunks waiting behind a different channel are
-         never scanned again. The global queue controls publication only. *)
-      let rec distribute () =
-        match Queue.peek_opt owner.awaiting with
-        | None -> ()
-        | Some slot when slot.first_byte >= source.past_byte -> ()
-        | Some slot ->
-          (match piece with
-           | Secret_patterns.Copied {source; text} ->
-             let first = max source.first_byte slot.first_byte in
-             let past = min source.past_byte slot.past_byte in
-             if first < past then begin
-               let first = following_char_boundary text (first - source.first_byte) in
-               let past = following_char_boundary text (past - source.first_byte) in
-               Buffer.add_substring slot.output text first (past - first)
-             end
-           | Secret_patterns.Masked {source; replacement} ->
-             if slot.first_byte <= source.first_byte && source.first_byte < slot.past_byte
-             then Buffer.add_string slot.output replacement);
-          if slot.past_byte <= source.past_byte then begin
-            ignore (Queue.take owner.awaiting);
-            distribute ()
-          end
-      in
-      distribute ()) release.pieces;
-    []
+  List.iter (fun piece ->
+    let source = match piece with
+      | Secret_patterns.Copied {source; _} | Masked {source; _} -> source in
+    (* Mapped ranges are contiguous and monotone. Retire each attributed
+       chunk once; completed chunks waiting behind a different channel are
+       never scanned again. The global queue controls publication only. *)
+    let rec distribute () =
+      match Queue.peek_opt owner.awaiting with
+      | None -> ()
+      | Some slot when slot.first_byte >= source.past_byte -> ()
+      | Some slot ->
+        (match piece with
+         | Secret_patterns.Copied {source; text} ->
+           let first = max source.first_byte slot.first_byte in
+           let past = min source.past_byte slot.past_byte in
+           if first < past then begin
+             let first = following_char_boundary text (first - source.first_byte) in
+             let past = following_char_boundary text (past - source.first_byte) in
+             Buffer.add_substring slot.output text first (past - first)
+           end
+         | Secret_patterns.Masked {source; replacement} ->
+           if slot.first_byte <= source.first_byte && source.first_byte < slot.past_byte
+           then Buffer.add_string slot.output replacement);
+        if slot.past_byte <= source.past_byte then begin
+          ignore (Queue.take owner.awaiting);
+          distribute ()
+        end
+    in
+    distribute ()) release.pieces
 
-let flush_where t owns =
-  let released, kept = List.partition owns t.held in
+let whole t text = Keeper_secret_redaction.redact_text t.redaction text
+
+let whole_arguments t text =
+  Command_secret_mask.redact_printed_arguments ~redact_text:(whole t) text
+
+(* The value of [--password] can come in a later delta than the flag, so no part
+   of the arguments goes out before the call has them all. *)
+let hold_arguments t ~index text =
+  let held =
+    match List.assoc_opt index t.arguments with
+    | Some held -> held
+    | None ->
+      let held = Buffer.create (String.length text) in
+      t.arguments <- t.arguments @ [ index, held ];
+      held
+  in
+  Buffer.add_string held text
+
+let release_arguments t owns_index =
+  let released, kept = List.partition (fun (index, _) -> owns_index index) t.arguments in
+  t.arguments <- kept;
+  List.filter_map (fun (index, held) ->
+    if Buffer.length held = 0 then None
+    else
+      let delta = Agent_core.Types.InputJsonDelta (whole_arguments t (Buffer.contents held)) in
+      Some (Agent_core.Types.ContentBlockDelta { index; delta })) released
+
+let flush_where t owns_index =
+  let released, kept = List.partition (fun held -> owns_index held.index) t.held in
   t.held <- kept;
-  let arguments = List.concat_map (fun held ->
-    accept_release held (Keeper_secret_redaction.redact_stream_finish_mapped held.stream)) released in
-  drain t @ arguments
+  List.iter (fun held ->
+    accept_release held (Keeper_secret_redaction.redact_stream_finish_mapped held.stream)) released;
+  let content = drain t in
+  content @ release_arguments t owns_index
 
 let flush t =
   let released = flush_where t (fun _ -> true) in
@@ -144,17 +167,14 @@ let flush t =
 
 let announce_content t ~index channel =
   let content_type = match channel with
-    | Text -> Some "text" | Thinking -> Some "thinking" | Tool_arguments -> None in
-  match content_type with
-  | None -> []
-  | Some content_type ->
-    t.authored_indexes <- Indexes.add index t.authored_indexes;
-    if Indexes.mem index t.announced_indexes then []
-    else begin
-      t.announced_indexes <- Indexes.add index t.announced_indexes;
-      [ Agent_core.Types.ContentBlockStart
-          {index; content_type; tool_id=None; tool_name=None} ]
-    end
+    | Text -> "text" | Thinking -> "thinking" in
+  t.authored_indexes <- Indexes.add index t.authored_indexes;
+  if Indexes.mem index t.announced_indexes then []
+  else begin
+    t.announced_indexes <- Indexes.add index t.announced_indexes;
+    [ Agent_core.Types.ContentBlockStart
+        {index; content_type; tool_id=None; tool_name=None} ]
+  end
 
 let owns_channel ~index channel held =
   Int.equal held.index index && channel_equal held.channel channel
@@ -178,24 +198,16 @@ let feed t ~index channel text =
   in
   let first_byte = owner.next_byte in
   owner.next_byte <- first_byte + String.length text;
-  (match channel with
-   | Tool_arguments -> ()
-   | Text | Thinking ->
-     if not (String.equal text "") then begin
-       let slot = {owner; first_byte; past_byte=owner.next_byte;
-         output=Buffer.create (String.length text)} in
-       Queue.add slot owner.awaiting;
-       Queue.add (Content slot) t.pending
-     end);
-  let arguments = accept_release owner
-    (Keeper_secret_redaction.redact_stream_chunk_mapped owner.stream text) in
-  header @ drain t @ arguments
+  if not (String.equal text "") then begin
+    let slot = {owner; first_byte; past_byte=owner.next_byte;
+      output=Buffer.create (String.length text)} in
+    Queue.add slot owner.awaiting;
+    Queue.add (Content slot) t.pending
+  end;
+  accept_release owner
+    (Keeper_secret_redaction.redact_stream_chunk_mapped owner.stream text);
+  header @ drain t
 ;;
-
-let whole t text = Keeper_secret_redaction.redact_text t.redaction text
-
-let whole_arguments t text =
-  Command_secret_mask.redact_printed_arguments ~redact_text:(whole t) text
 
 let replace_snapshot t ~index channel event =
   (* Snapshot values replace their channel, rather than appending to its
@@ -209,11 +221,8 @@ let replace_snapshot t ~index channel event =
     Queue.iter (function
       | Content slot when slot.owner == owner -> Buffer.clear slot.output
       | Content _ | Boundary _ -> ()) t.pending) discarded;
-  match channel with
-  | Tool_arguments -> drain t @ [ event ]
-  | Text | Thinking ->
-    Queue.add (Boundary event) t.pending;
-    header @ drain t
+  Queue.add (Boundary event) t.pending;
+  header @ drain t
 
 let on_event t (event : Agent_core.Types.sse_event) =
   let open Agent_core.Types in
@@ -231,15 +240,17 @@ let on_event t (event : Agent_core.Types.sse_event) =
       { index; delta = ReasoningDetailsDelta { reasoning_content; details } } ->
     feed t ~index Thinking (reasoning_details_text ~reasoning_content ~details)
   | ContentBlockDelta { index; delta = InputJsonDelta text } ->
-    feed t ~index Tool_arguments text
+    hold_arguments t ~index text;
+    []
   | ContentBlockDelta { index; delta = TextSnapshot text } ->
     replace_snapshot t ~index Text
       (ContentBlockDelta { index; delta = TextSnapshot (whole t text) })
   | ContentBlockDelta { index; delta = InputJsonSnapshot text } ->
-    replace_snapshot t ~index Tool_arguments
-      (ContentBlockDelta { index; delta = InputJsonSnapshot (whole_arguments t text) })
+    (* The snapshot takes the place of what came before it. *)
+    t.arguments <- List.remove_assoc index t.arguments;
+    [ ContentBlockDelta { index; delta = InputJsonSnapshot (whole_arguments t text) } ]
   | ContentBlockStop { index } ->
-    let released = flush_where t (fun held -> Int.equal held.index index) in
+    let released = flush_where t (Int.equal index) in
     if Indexes.mem index t.authored_indexes then begin
       Queue.add (Boundary event) t.pending;
       released @ drain t

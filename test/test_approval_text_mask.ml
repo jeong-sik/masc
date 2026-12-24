@@ -271,7 +271,7 @@ let test_printed_arguments_hide_more_and_never_less () =
   check bool "what the log rule hides stays hidden" true (hides front "run1");
   List.iter
     (fun text -> check string "written as before" (log text) (shown text))
-    [ "{ \"command\" : \"ls -la\" }"; {|{"note":"--password is a flag"}|}; {|{"command":"tool --password fa|}; "" ];
+    [ "{ \"command\" : \"ls -la\" }"; {|{"note":"--password is a flag"}|}; {|{"command":"ls -l|}; "" ];
   (* The lines of a private key in more than one string. *)
   let line word = "-----" ^ word ^ " PRIVATE KEY-----" in
   let first, last = line "BEGIN", line "END" in
@@ -290,8 +290,81 @@ let test_printed_arguments_hide_more_and_never_less () =
     ; "names and numbers", [ password; first, `Int 424242; "fakebody", `String last; "next", `String "run2" ]
     ; "two keys", [ password; "lines", strings [ first; last ^ first; "fakebody"; last ^ " run2" ] ]
     ];
+  List.iter
+    (fun (cut, expected) -> check string "a call cut off in the middle" expected (shown cut))
+    [ {|{"command":"tool --password fa|}, {|{"command":"tool --password [REDACTED]|}
+    ; {|{"command":"DB_PASSWORD=fake1 run1 --retr|}, {|{"command":"DB_PASSWORD=[REDACTED] run1 --retr|}
+    ; {|{"command":"tool --password|}, {|{"command":"tool --password|}
+    ; {|{"command":"cd a\ntool --password fake1\nrun1\|}, {|{"command":"cd a\ntool --password [REDACTED]\nrun1|}
+    ; {|{"argv":["tool","--password","fake1","ru|}, {|{"argv":["tool","--password","[REDACTED]","ru|}
+    ; {|{"command":"tool --password fake1","timeout_sec":1|}, {|{"command":"tool --password [REDACTED]","timeout_sec":|}
+    ; {|{"command":"tool --password fake1","time|}, {|{"command":"tool --password [REDACTED]","time|}
+    ; "not JSON --password fake1", "not JSON --password fake1"
+    ];
+  let key_lines = Yojson.Safe.to_string (`Assoc [ password; "lines", strings [ first; "fakebody"; last ] ]) in
+  let whole =
+    {|{"nested":{"command":"cd \"a\"\ntool --password fake1 \u00e9 && DB_PASSWORD=fake2 run1"},"argv":["t","--password","fake3"],"n":[1.5,-2e3,true,null]}|}
+  in
+  List.iter
+    (fun whole ->
+       for length = 0 to String.length whole do
+         let cut = String.sub whole 0 length in
+         List.iter
+           (fun value -> check bool (value ^ " in " ^ cut) true (hides cut value))
+           [ "fake1"; "fake2"; "fake3"; "fakebody" ]
+       done)
+    [ whole; key_lines ];
   let once = shown front in
   check string "a second pass changes nothing" once (shown once)
+
+(* A stream can end inside a quoted value, or between a [\\] and the quote sign
+   behind it. *)
+let test_a_cut_off_call_hides_a_quoted_value () =
+  let shown =
+    Command_secret_mask.redact_printed_arguments ~redact_text:Secret_patterns.redact_text
+  in
+  let value = "Zq7fake9value" in
+  let command text = Yojson.Safe.to_string (`Assoc [ "command", `String text ]) in
+  let value_starts text =
+    let rec find i =
+      if String.starts_with ~prefix:value (String.sub text i (String.length text - i)) then i
+      else find (i + 1)
+    in
+    find 0
+  in
+  List.iter
+    (fun (what, whole) ->
+       let first = value_starts whole in
+       check bool (what ^ ": whole") false (contains (shown whole) "Zq7");
+       for length = 0 to String.length whole do
+         let cut = String.sub whole 0 length in
+         let shown_cut = shown cut in
+         check bool (what ^ ": no part of the value in " ^ cut) false (contains shown_cut "Zq");
+         if length > first && length <= first + String.length value
+         then
+           check string (what ^ ": only the value is hidden in " ^ cut)
+             (String.sub whole 0 first ^ "[REDACTED]") shown_cut
+         else if length <= first then check bool (what ^ ": nothing is hidden in " ^ cut) false (contains shown_cut "REDACTED")
+       done)
+    [ "single quotes", command ("tool --password '" ^ value ^ "' && run1")
+    ; "double quotes", command ("tool --password \"" ^ value ^ "\" && run1")
+    ; "a text for a shell", command ("bash -c \"tool --password \\\"" ^ value ^ "\\\" && run1\"")
+    ; "a text for a shell for a shell"
+    , command ("ssh h \"bash -c \\\"tool --password \\\\\\\"" ^ value ^ "\\\\\\\"\\\"\"")
+    ; "a flag with a value", command ("tool --password='" ^ value ^ "' && run1")
+    ; "a variable", command ("DB_PASSWORD=\"" ^ value ^ "\" run1")
+    ; "JSON in a command", command ("curl -d '{\"password\":\"" ^ value ^ "\"}' h && run1")
+    ; "JSON with a space", command ("curl -d '{\"a\":\"b=c\",\"password\": \"" ^ value ^ "\", \"n\": 1}' h")
+    ; "JSON in double quotes", command ("curl -d \"{\\\"token\\\":\\\"" ^ value ^ "\\\"}\" h")
+    ; "an argument", {|{"argv":["tool","--password","|} ^ value ^ {|","run1"]}|}
+    ; "an argument with its flag", {|{"argv":["tool","--password=|} ^ value ^ {|","run1"]}|}
+    ; "a script argument", {|{"argv":["bash","-c","tool --password '|} ^ value ^ {|' && run1"]}|}
+    ];
+  (* Only the last text is cut off. *)
+  check string "a text in front of the cut one is read as a whole"
+    {|{"argv":["tool --password 'a","b --password '[REDACTED]|}
+    (shown {|{"argv":["tool --password 'a","b --password 'fake|})
+;;
 
 (* Values are made up. What runs behind a value stays. *)
 let test_a_named_value_is_masked () =
@@ -502,6 +575,8 @@ let () =
             test_a_key_name_says_its_value_is_a_secret
         ; test_case "printed arguments hide more and never less" `Quick
             test_printed_arguments_hide_more_and_never_less
+        ; test_case "a cut off call hides a quoted value" `Quick
+            test_a_cut_off_call_hides_a_quoted_value
         ; test_case "a named value is masked" `Quick test_a_named_value_is_masked
         ; test_case "what no secret name gives is shown" `Quick
             test_what_no_secret_name_gives_is_shown

@@ -15,10 +15,10 @@
     leased with the machine it is on). A write in the keeper's own tree is
     internal and takes no Gate decision, as on the host. A path the tree
     refuses may be under one of the endpoint's declared roots; the caller
-    decides through [declared_root_writes] whether it is written and which
-    Gate decides it, as the host handler decides a write outside the
-    playground. There is no publication-recovery journal, because the replace
-    is [mktemp] + [mv] on the endpoint's own filesystem.
+    says through [declared_root_writes] which Gate decides it, as the host
+    handler decides a write outside the playground. There is no
+    publication-recovery journal, because the replace is [mktemp] + [mv] on
+    the endpoint's own filesystem.
 
     Failures are typed by the payload's exit code, which the scripts choose,
     never by reading its stderr. *)

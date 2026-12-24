@@ -473,7 +473,8 @@ let ended_by now turn host programme e =
        let (q, r) = p in
        (&&)
          ((&&) (named q.pc_programme programme)
-           (named r.pc_programme programme)) (reached now r.pc_ends)
+           (named r.pc_programme programme))
+         (reached now r.pc_ends)
      | None -> false)
 
 (** val took_part : string -> exchange -> bool **)
@@ -548,7 +549,8 @@ type decision =
 let ahead programme oldest closed stopped q =
   (&&)
     ((&&)
-      ((&&) ((&&) (named q.pc_programme programme) ((<=) oldest q.pc_created))
+      ((&&)
+        ((&&) (named q.pc_programme programme) ((<=) oldest q.pc_created))
         (match stopped with
          | Some t -> (<) t q.pc_created
          | None -> true))

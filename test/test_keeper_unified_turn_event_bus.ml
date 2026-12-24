@@ -1,6 +1,6 @@
 (** Regression tests for [Keeper_unified_turn_event_bus] concurrency fixes
-    (S1–S3): pending-tool count and drain-cancel handle must stay consistent
-    with the Atomic event-bus state. *)
+    (S1–S3): the pending-tool count must stay consistent with the Atomic
+    event-bus state. *)
 
 open Alcotest
 
@@ -149,55 +149,6 @@ let test_record_fsm_tool_transitions_is_pure () =
   check int "repeated call same count" c1 c2
 ;;
 
-let test_drain_cancel_exchange () =
-  let open EB.For_testing in
-  let scope = Scope.create ~keeper_turn_id:1 ~keeper_name:"keeper-a" in
-  let t = EB.create ~keeper_name:"k" ~scope () in
-  check
-    bool
-    "cancel starts Inactive"
-    true
-    (match get_drain_cancel t with Inactive -> true | _ -> false);
-  set_drain_cancel t (Active (Obj.magic 42));
-  check
-    bool
-    "cancel set"
-    true
-    (match get_drain_cancel t with Active _ -> true | _ -> false);
-  let taken = exchange_drain_cancel t Inactive in
-  check
-    bool
-    "exchange returned old Active"
-    true
-    (match taken with Active _ -> true | _ -> false);
-  check
-    bool
-    "cancel cleared to Inactive"
-    true
-    (match get_drain_cancel t with Inactive -> true | _ -> false)
-;;
-
-let test_unsubscribe_closes_lifecycle_before_fiber_claims () =
-  let open EB.For_testing in
-  let scope = Scope.create ~keeper_turn_id:1 ~keeper_name:"keeper-a" in
-  let t = EB.create ~keeper_name:"k" ~scope () in
-  (* Simulate [unsubscribe] running before a freshly-forked background fiber
-     reaches [Atomic.compare_and_set]. The lifecycle must be [Closed] so the
-     late fiber sees it and exits instead of leaking a polling loop. *)
-  set_drain_cancel t Closed;
-  check
-    bool
-    "lifecycle is Closed after unsubscribe"
-    true
-    (match get_drain_cancel t with Closed -> true | _ -> false);
-  let attempt = exchange_drain_cancel t (Active (Obj.magic 42)) in
-  check
-    bool
-    "late fiber exchange fails against Closed"
-    true
-    (match attempt with Closed -> true | _ -> false)
-;;
-
 let test_state_pending_count_integrity_under_concurrent_updates () =
   let open EB.For_testing in
   let scope = Scope.create ~keeper_turn_id:1 ~keeper_name:"keeper-a" in
@@ -305,28 +256,7 @@ let test_turn_event_bus_prefers_injected_bus_over_fallback () =
          (EB.For_testing.get_state t).pending_tool_count)
 ;;
 
-let test_take_drain_cancel_clears_active_without_spin () =
-  let open EB.For_testing in
-  let scope = Scope.create ~keeper_turn_id:1 ~keeper_name:"keeper-a" in
-  let t = EB.create ~keeper_name:"k" ~scope () in
-  set_drain_cancel t (Active (Obj.magic 42));
-  (* The previous [unsubscribe] reconstructed [Active cc] as the CAS [seen]
-     value; physical inequality made the CAS fail forever and the close loop
-     busy-spun at 100% CPU (server-wide hang, regression from #21447).
-     [take_drain_cancel] uses [Atomic.exchange] — it takes the handle and
-     closes the lifecycle in one step that cannot spin. *)
-  check bool "take returns the displaced active handle" true
-    (match take_drain_cancel t with Some _ -> true | None -> false);
-  check bool "lifecycle is Closed after take" true
-    (match get_drain_cancel t with Closed -> true | _ -> false);
-  (* idempotent: a second take observes [Closed] and yields nothing. *)
-  check bool "second take returns None" true
-    (match take_drain_cancel t with None -> true | Some _ -> false);
-  check bool "lifecycle stays Closed" true
-    (match get_drain_cancel t with Closed -> true | _ -> false)
-;;
-
-let test_background_drain_continues_across_multiple_polls () =
+let test_reader_takes_events_as_they_arrive () =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   Eio_context.with_test_env
@@ -336,32 +266,31 @@ let test_background_drain_continues_across_multiple_polls () =
     ~sw
   @@ fun () ->
   let bus = Agent_core.Event_bus.create () in
-  Event_bus_slots.set_keeper bus;
   let scope = Scope.create ~keeper_turn_id:1 ~keeper_name:"keeper-a" in
-  let t = EB.create ~keeper_name:"a" ~scope () in
-  let interval = Masc.Keeper_turn_helpers.turn_event_bus_drain_interval_sec () in
-  let rec wait_for_event_count expected attempts =
-    if (EB.For_testing.get_state t).summary.event_count >= expected
-    then true
-    else if attempts <= 0
-    then false
-    else (
-      Eio.Time.sleep env#clock interval;
-      wait_for_event_count expected (attempts - 1))
+  let publish = Agent_core.Event_bus.publish (Scope.bus bus ~scope) in
+  let counts = Eio.Stream.create 8 in
+  let t =
+    EB.create
+      ~event_bus:bus
+      ~keeper_name:"a"
+      ~scope
+      ~on_pending_count_change:(Eio.Stream.add counts)
+      ()
   in
   Fun.protect
-    ~finally:(fun () ->
-      match EB.For_testing.take_drain_cancel t with
-      | None -> ()
-      | Some cc -> Eio.Cancel.cancel cc (Failure "background_drain_test_done"))
+    ~finally:(fun () -> EB.unsubscribe t)
     (fun () ->
-       Agent_core.Event_bus.publish (Scope.bus bus ~scope) (tool_called "first");
-       EB.start_background_drain ~clock:env#clock t;
-       check bool "first event drained" true (wait_for_event_count 1 20);
-       Agent_core.Event_bus.publish (Scope.bus bus ~scope) (tool_called "second");
-       check bool "second event drained" true (wait_for_event_count 2 20);
-       Agent_core.Event_bus.publish (Scope.bus bus ~scope) (tool_called "third");
-       check bool "background drain keeps polling" true (wait_for_event_count 3 20))
+       EB.start_background_drain t;
+       List.iter
+         (fun (event, pending) ->
+            publish event;
+            check int "the reader reports each event" pending
+              (Eio.Time.with_timeout_exn env#clock 10.0 (fun () -> Eio.Stream.take counts)))
+         [ tool_called "first", 1
+         ; tool_called "second", 2
+         ; tool_completed "first", 1
+         ; tool_completed "second", 0
+         ])
 ;;
 
 let test_execution_scope_isolates_queue_tracker_and_fsm () =
@@ -582,7 +511,7 @@ let test_concurrent_drains_preserve_tool_order_and_count () =
   Fun.protect
     ~finally:(fun () -> EB.unsubscribe t)
     (fun () ->
-       EB.start_background_drain ~clock:env#clock t;
+       EB.start_background_drain t;
        Eio.Fiber.all
          [ (fun () ->
               for i = 1 to 60 do
@@ -609,7 +538,7 @@ let test_concurrent_drains_preserve_tool_order_and_count () =
 ;;
 
 (* A worker can see the server's switch across domains. Only a local
-   switch can start its poller. The same subscription still has to
+   switch can start its reader. The same subscription still has to
    correlate the final return in either case. *)
 let test_background_owner scope_kind () =
   check_stop_trace ~turn_id:101
@@ -619,27 +548,23 @@ let test_background_owner scope_kind () =
   Eio.Switch.run @@ fun sw ->
   Eio_context.with_test_env ~net:env#net ~clock:env#clock ~mono_clock:env#mono_clock ~sw
   @@ fun () ->
-  let check_turn ~poll =
+  let check_turn ~reads =
     let bus = Agent_core.Event_bus.create () in
     let scope = Scope.create ~keeper_turn_id:101 ~keeper_name:"a" in
     let publish event = Agent_core.Event_bus.publish (Scope.bus bus ~scope) event in
-    let polled, signal = Eio.Promise.create () in
+    let seen, signal = Eio.Promise.create () in
     let on_pending_count_change n =
       if n = 1 then ignore (Eio.Promise.try_resolve signal ()) in
     let t = EB.create ~event_bus:bus ~keeper_name:"a" ~scope ~on_pending_count_change () in
     Fun.protect ~finally:(fun () -> EB.unsubscribe ~stop:F.External t) (fun () ->
       publish (tool_called "late");
-      EB.start_background_drain ~clock:env#clock t;
-      if poll then
-        Eio.Time.with_timeout_exn env#clock 2.0 (fun () -> Eio.Promise.await polled);
-      let active = match EB.For_testing.get_drain_cancel t with
-        | EB.For_testing.Active _ -> true
-        | EB.For_testing.Inactive | EB.For_testing.Closed -> false in
-      check bool "background owned by this domain" poll active;
-      check int "call before the final drain" (if poll then 1 else 0) (EB.pending_tool_count t);
+      EB.start_background_drain t;
+      if reads then
+        Eio.Time.with_timeout_exn env#clock 2.0 (fun () -> Eio.Promise.await seen);
+      check int "call before the final drain" (if reads then 1 else 0) (EB.pending_tool_count t);
       publish (tool_completed "late"));
     publish (tool_completed "late");
-    EB.start_background_drain ~clock:env#clock t;
+    EB.start_background_drain t;
     let summary = EB.drain t in
     check int "one retained pair" 2 summary.event_count;
     check int "final return once" 1 (EB.tool_completed_count t);
@@ -647,21 +572,20 @@ let test_background_owner scope_kind () =
     check bool "no unmatched return" true (Option.is_none (EB.integrity_error t))
   in
   match scope_kind with
-  | `Root -> check_turn ~poll:true
+  | `Root -> check_turn ~reads:true
   | `Worker ->
-    Eio.Domain_manager.run env#domain_mgr (fun () -> check_turn ~poll:false)
+    Eio.Domain_manager.run env#domain_mgr (fun () -> check_turn ~reads:false)
   | `Worker_turn ->
     Eio.Domain_manager.run env#domain_mgr (fun () ->
       Eio.Switch.run (fun local ->
-        Eio_context.with_turn_switch local (fun () -> check_turn ~poll:true)))
+        Eio_context.with_turn_switch local (fun () -> check_turn ~reads:true)))
   | `Finished_turn ->
     let finished = Eio.Switch.run Fun.id in
-    Eio_context.with_turn_switch finished (fun () -> check_turn ~poll:false)
+    Eio_context.with_turn_switch finished (fun () -> check_turn ~reads:false)
 ;;
 
 let test_background_drain_cancelled_switch_unsubscribe_does_not_deadlock () =
-  Eio_main.run @@ fun env ->
-  let clock = Eio.Stdenv.clock env in
+  Eio_main.run @@ fun _env ->
   let bus = Agent_core.Event_bus.create () in
   let scope = Scope.create ~keeper_turn_id:99 ~keeper_name:"keeper-a" in
   let t = EB.create ~event_bus:bus ~keeper_name:"cancelled-sw" ~scope () in
@@ -674,7 +598,7 @@ let test_background_drain_cancelled_switch_unsubscribe_does_not_deadlock () =
    | Exit -> ());
   let sw = Option.get !failed_sw in
   Eio_context.with_turn_switch sw (fun () ->
-    EB.start_background_drain ~clock t;
+    EB.start_background_drain t;
     EB.unsubscribe t);
   check int "unsubscribe completed cleanly on cancelled switch" 0 (EB.pending_tool_count t)
 ;;
@@ -709,13 +633,6 @@ let () =
             (test_last_drain F.Supervisor false
                ["awaiting_tool", "SupervisorRequestsStop"; "awaiting_tool", "HonorStopSignal"])
         ] )
-    ; ( "drain-cancel"
-      , [ test_case "atomic exchange" `Quick test_drain_cancel_exchange
-        ; test_case "unsubscribe closes lifecycle" `Quick
-            test_unsubscribe_closes_lifecycle_before_fiber_claims
-        ; test_case "take_drain_cancel clears active without spin" `Quick
-            test_take_drain_cancel_clears_active_without_spin
-        ] )
     ; ( "concurrency"
       , [ test_case "execution scope isolates queue, tracker and FSM" `Quick
             test_execution_scope_isolates_queue_tracker_and_fsm
@@ -731,12 +648,12 @@ let () =
             test_turn_event_bus_prefers_injected_bus_over_fallback
         ] )
     ; ( "background-drain"
-      , [ test_case "continues across multiple polls" `Quick
-            test_background_drain_continues_across_multiple_polls
-        ; test_case "server root owns the poller" `Quick (test_background_owner `Root)
+      , [ test_case "takes events as they arrive" `Quick
+            test_reader_takes_events_as_they_arrive
+        ; test_case "server root owns the reader" `Quick (test_background_owner `Root)
         ; test_case "foreign root leaves final read to the worker" `Quick
             (test_background_owner `Worker)
-        ; test_case "local turn on a worker owns its poller" `Quick
+        ; test_case "local turn on a worker owns its reader" `Quick
             (test_background_owner `Worker_turn)
         ; test_case "finished turn never borrows a live root" `Quick
             (test_background_owner `Finished_turn)

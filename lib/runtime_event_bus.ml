@@ -62,6 +62,11 @@ let await_reporting_drops handle =
   | Agent_core.Event_bus.Unsubscribed -> Unsubscribed
 ;;
 
+let await_available handle =
+  Eio.Fiber.yield ();
+  Agent_core.Event_bus.await_available handle.subscription
+;;
+
 let unsubscribe_and_drain_reporting_drops bus handle =
   let events = Agent_core.Event_bus.unsubscribe_and_drain bus handle.subscription in
   { events; overflow_loss = claim_unreported_drops handle }

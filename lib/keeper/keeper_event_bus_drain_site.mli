@@ -4,6 +4,6 @@
     the type here so a future emit-site addition surfaces at compile
     time. *)
 
-type t = Background_poll
+type t = Background
 
 val to_label : t -> string

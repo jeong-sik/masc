@@ -40,14 +40,13 @@ val coverage : t -> Turn_fsm_laws.ToolBus.coverage
     [Streaming]. *)
 val pending_tool_count : t -> int
 
-(** Poll under a live local switch when available. A turn without a
-    poller still drains its subscription at {!unsubscribe}. *)
-val start_background_drain
-  :  clock:float Eio.Time.clock_ty Eio.Resource.t
-  -> t
-  -> unit
+(** Read events as they arrive, under a live local switch when available. The
+    reader sleeps until the bus has an event. A turn without a reader still
+    drains its subscription at {!unsubscribe}. *)
+val start_background_drain : t -> unit
 
-(** Join the drain worker and consume the tail before recording a stop. *)
+(** Close the subscription, consume its tail and join the reader before
+    recording a stop. *)
 val unsubscribe : ?stop:Keeper_turn_fsm.stop -> t -> unit
 
 module For_testing : sig
@@ -62,11 +61,6 @@ module For_testing : sig
     ; dropped : int
     }
 
-  type drain_cancel_state =
-    | Inactive
-    | Active of Eio.Cancel.t
-    | Closed
-
   val record_fsm_tool_transitions
     :  keeper_name:string
     -> Agent_core.Event_bus.event list
@@ -74,17 +68,4 @@ module For_testing : sig
 
   (** Test-only read accessor. *)
   val get_state : t -> event_bus_state
-
-  (** Test-only read accessor. *)
-  val get_drain_cancel : t -> drain_cancel_state
-
-  (** Test-only write accessor. No production caller. *)
-  val set_drain_cancel : t -> drain_cancel_state -> unit
-
-  (** Test-only write accessor. No production caller. *)
-  val exchange_drain_cancel : t -> drain_cancel_state -> drain_cancel_state
-
-  (** The take-and-close step [unsubscribe] runs: atomically claims [Closed]
-      and returns the displaced background drain handle (if any). *)
-  val take_drain_cancel : t -> Eio.Cancel.t option
 end

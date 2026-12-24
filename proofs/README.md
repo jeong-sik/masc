@@ -507,14 +507,14 @@ the whole turn.
 `Eio_context.get_fork_switch_opt` to `Keeper_unified_turn_event_bus`.
 The extracted `fork_switch` sees only the current turn binding or an
 atomic root and its owner. A finished turn masks the root. A foreign
-root cannot host the poller. A skipped poll leaves its retained items
+root cannot host the reader. A skipped read leaves its retained items
 for a foreground read or the closing drain. For the same retained
 tool events, the partition preserves invocation counts, audit edges
 and unmatched completions. Dropped events keep the manifest incomplete
 even at zero pending calls. The model assumes local turn bindings,
 serialized dequeues, a completed join and a final subscription close.
 It does not bound scheduler delay or guarantee equal overflow across
-different polling rates.
+different read schedules.
 
 [Settlement](turn_phase/Composition.v) joins an interrupted audit to
 a separate manifest history. `Keeper_turn_finish` uses the extracted

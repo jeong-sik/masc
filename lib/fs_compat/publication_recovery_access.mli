@@ -283,7 +283,6 @@ val reconcile_owner
   -> (Capability_recovery_reconciler.report, reconciliation_error) result
 
 val report_is_ready : Capability_recovery_reconciler.report -> bool
-val report_to_yojson : Capability_recovery_reconciler.report -> Yojson.Safe.t
 
 type lane_release_failure =
   Capability_recovery_obligation.resource_release_failure

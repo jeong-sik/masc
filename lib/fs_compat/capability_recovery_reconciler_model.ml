@@ -190,8 +190,6 @@ type row =
   | Corrupt_record_preserved of
       { area : record_area
       ; operation_id : string
-      ; raw_byte_count : int
-      ; raw_sha256 : string
       ; validation_error : corrupt_validation_error
       }
   | Record_observation_failed of

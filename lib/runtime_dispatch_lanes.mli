@@ -34,8 +34,9 @@ val assignment_target :
 
 val operator_keeper_names :
   assignments:(string * string) list -> config:Workspace.config -> string list
-(** The union of the explicit assignment keys and the Keeper registry, without
-    the Keepers of people. *)
+(** The union of the explicit assignment keys, the Keeper registry and the
+    declared Keepers, without the Keepers of people. A Keeper that has not been
+    turned on yet is in it. *)
 
 val dispatchable_lanes :
   keeper_names:string list ->

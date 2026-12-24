@@ -39,11 +39,12 @@ let assignment_target (snapshot : Runtime.dashboard_runtime_resolved_snapshot) =
     ~default:(Option.bind snapshot.rs_default_runtime (fun _ -> snapshot.rs_default_route))
 ;;
 
-(* Union of explicit [\[runtime.assignments\]] keys and the keeper registry:
-   an assignment can name a keeper whose directory has not materialized yet,
-   and the registry can list keepers with no assignment at all (the default
-   riders bug #14 is about). A person's Keeper is neither: it runs on what its
-   owner gave it. *)
+(* Union of explicit [\[runtime.assignments\]] keys, the keeper registry and the
+   declared Keepers: an assignment can name a keeper whose directory has not
+   materialized yet, the registry can list keepers with no assignment at all
+   (the default riders bug #14 is about), and a Keeper that has not been turned
+   on yet has only its declaration. A person's Keeper is none of these: it runs
+   on what its owner gave it. *)
 let operator_keeper_names ~assignments ~(config : Workspace.config) : string list =
   let assigned = List.map fst assignments in
   let registered =
@@ -54,7 +55,7 @@ let operator_keeper_names ~assignments ~(config : Workspace.config) : string lis
        [])
   in
   let reading = Runtime_account_access.read_once () in
-  assigned @ registered
+  assigned @ registered @ Keeper_meta_store.configured_keeper_names config
   |> List.sort_uniq String.compare
   |> List.filter (fun name -> not (Runtime_account_access.names_persons_keeper reading name))
 ;;

@@ -227,6 +227,7 @@ type input =
           Drives the same backoff reconnect path. *)
   | Heartbeat_tick
   | Heartbeat_ack_timeout
+  | Hello_timeout
   | Backoff_elapsed
   | Status_change of presence_status
 
@@ -1281,6 +1282,7 @@ let make_reconnect_pending t ~now_mono ~delay_ms ~resumable ~resume_context =
     state = Reconnect_pending { backoff_until_mono; resumable }
   ; reconnect_attempts = t.reconnect_attempts + 1
   ; resume_context
+  ; awaiting_hello_since_mono = None
   }
 
 (* Carry the previous session after a replacement fails and retain any
@@ -1320,6 +1322,7 @@ let handle_wss_closed t ~now_mono ~code ~reason =
               Failed
                 (Printf.sprintf "Discord fatal close %d: %s" code reason)
           ; resume_context = None
+          ; awaiting_hello_since_mono = None
           }
         , [ Close_wss { code; reason }
           ; Log
@@ -1580,6 +1583,38 @@ let handle_connect_requested t ~now_mono =
   | Connected _ | Reconnect_pending _ | Failed _ ->
       log_warn t "Connect_requested in non-Disconnected state; ignoring"
 
+let escape_awaiting_hello t ~now_mono ~detail =
+  let resume_context = t.resume_context in
+  let resumable = Option.is_some resume_context in
+  let delay_ms = backoff_ms ~attempts:t.reconnect_attempts in
+  let t' =
+    make_reconnect_pending t ~now_mono ~delay_ms ~resumable ~resume_context
+  in
+  ( t'
+  , [ Close_wss { code = 4000; reason = "awaiting hello timeout" }
+    ; Schedule_backoff { delay_ms }
+    ; Log
+        { level = `Warn
+        ; message =
+            Printf.sprintf
+              "Awaiting_hello timeout (%s); closing and reconnect in %dms (resumable=%b)"
+              detail delay_ms resumable
+        }
+    ] )
+
+let handle_hello_timeout t ~now_mono =
+  match t.state with
+  | Awaiting_hello ->
+      let detail =
+        match t.awaiting_hello_since_mono with
+        | Some entered -> Printf.sprintf "%.1fs elapsed" (now_mono -. entered)
+        | None -> "deadline elapsed"
+      in
+      escape_awaiting_hello t ~now_mono ~detail
+  | Disconnected | Identifying | Resuming
+  | Connected _ | Reconnect_pending _ | Failed _ ->
+      log_info t "Hello_timeout outside Awaiting_hello; ignoring"
+
 let handle_heartbeat_tick t ~now_mono =
   match t.state with
   | Connected _ | Identifying | Resuming ->
@@ -1589,27 +1624,12 @@ let handle_heartbeat_tick t ~now_mono =
        | Some entered when
            now_mono -. entered > awaiting_hello_timeout_seconds ->
            (* Safety-net: been in Awaiting_hello too long. The server never
-              sent Hello, or Open_wss was dropped by the I/O layer. Escape
-              to Reconnect_pending so the backoff+retry cycle resumes. *)
-           let resume_context = t.resume_context in
-           let resumable = Option.is_some resume_context in
-           let delay_ms = backoff_ms ~attempts:t.reconnect_attempts in
-           let t' =
-             make_reconnect_pending t ~now_mono ~delay_ms ~resumable
-               ~resume_context
-           in
-           ( t'
-           , [ Schedule_backoff { delay_ms }
-             ; Log
-                 { level = `Warn
-                 ; message =
-                     Printf.sprintf
-                       "Awaiting_hello timeout (%.0fs elapsed); reconnect \
-                        in %dms (resumable=%b)"
-                       (now_mono -. entered) delay_ms resumable
-                 }
-             ] )
-       | _ ->
+              sent Hello, or Open_wss was dropped by the I/O layer. Close
+              any stuck socket and escape to Reconnect_pending so the
+              backoff+retry cycle resumes. *)
+           escape_awaiting_hello t ~now_mono
+             ~detail:(Printf.sprintf "%.0fs elapsed" (now_mono -. entered))
+       | Some _ | None ->
            (* Just entered Awaiting_hello or mono clock unavailable;
               keep waiting. *)
            log_info t "Heartbeat_tick in pre-connection state; skipping")
@@ -1643,6 +1663,7 @@ let step t ~now_mono input =
   | Connect_failed { reason } -> handle_connect_failed t ~now_mono ~reason
   | Heartbeat_tick -> handle_heartbeat_tick t ~now_mono
   | Heartbeat_ack_timeout -> handle_heartbeat_ack_timeout t ~now_mono
+  | Hello_timeout -> handle_hello_timeout t ~now_mono
   | Backoff_elapsed -> handle_backoff_elapsed t ~now_mono
   | Status_change status ->
       (* Presence updates are only valid when connected. Silently

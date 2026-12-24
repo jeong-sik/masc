@@ -338,6 +338,76 @@ class CandleWorker(unittest.TestCase):
             reopened.host_result({"request_id": first["request_id"], "result": {"status": "outcome_unknown"}})
             self.assertEqual(reopened.host_requests({}), page(second))
 
+    def test_oversized_head_of_line_request_after_frame_shrink_refuses_and_unblocks_tail(self):
+        spec = importlib.util.spec_from_file_location("candle_appraiser_shrink", SERVER)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory)
+            large = request("a-large")
+            large["prompt"] = "x" * 2000
+            small = request("b-small")
+            large_worker = exact_worker.Worker(state, 65536, module.CONTRACT)
+            self.assertEqual(
+                large_worker.invoke({"kind": "submit", "request": large}, {"kind": "operator"})["state"],
+                "pending",
+            )
+            self.assertEqual(
+                large_worker.invoke({"kind": "submit", "request": small}, {"kind": "operator"})["state"],
+                "pending",
+            )
+            # Lower max_reply_bytes so b-small fits on a page but a-large cannot.
+            small_page = {"requests": [module.host_request(small)]}
+            tight_limit = len(reply(WIDEST_HOST_ID, exact_worker.tool_result(small_page))) + 64
+            shrunk = exact_worker.Worker(state, tight_limit, module.CONTRACT)
+            self.assertFalse(shrunk.fits({"requests": [module.host_request(large)]}))
+            self.assertEqual(shrunk.host_requests({}), small_page)
+            refused_status = shrunk.invoke({"kind": "read", "request_id": "a-large"}, {"kind": "operator"})
+            self.assertEqual(
+                refused_status,
+                {"request_id": "a-large", "state": "finished", "result": exact_worker.REQUEST_BODY_REFUSED},
+            )
+            # Persisted across worker reopen.
+            reopened = exact_worker.Worker(state, tight_limit, module.CONTRACT)
+            self.assertEqual(reopened.host_requests({}), small_page)
+            self.assertEqual(
+                reopened.invoke({"kind": "read", "request_id": "a-large"}, {"kind": "operator"}),
+                refused_status,
+            )
+
+    def test_oversized_rpc_id_skips_head_of_line_without_refusing_valid_request(self):
+        spec = importlib.util.spec_from_file_location("candle_appraiser_rpc_id", SERVER)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory)
+            head = request("a-head")
+            head["prompt"] = "p" * 300
+            tail = request("b-tail")
+            head_page = {"requests": [module.host_request(head)]}
+            tail_page = {"requests": [module.host_request(tail)]}
+            # Exactly fits head at WIDEST_HOST_ID, so head is valid for max_reply_bytes
+            # but overflows when paired with a longer string rpc_id.
+            limit = len(reply(WIDEST_HOST_ID, exact_worker.tool_result(head_page)))
+            worker = exact_worker.Worker(state, limit, module.CONTRACT)
+            self.assertEqual(
+                worker.invoke({"kind": "submit", "request": head}, {"kind": "operator"})["state"],
+                "pending",
+            )
+            self.assertEqual(
+                worker.invoke({"kind": "submit", "request": tail}, {"kind": "operator"})["state"],
+                "pending",
+            )
+            long_rpc_id = "r" * 80
+            framed = exact_worker.Frame(long_rpc_id, limit)
+            self.assertEqual(worker.host_requests({}, frame=framed), tail_page)
+            # Head remains pending for a normal-sized host RPC id.
+            self.assertEqual(
+                worker.invoke({"kind": "read", "request_id": "a-head"}, {"kind": "operator"})["state"],
+                "pending",
+            )
+            self.assertEqual(worker.host_requests({}), head_page)
+
     def test_listing_packs_the_actual_id_with_exact_utf8_boundaries(self):
         spec = importlib.util.spec_from_file_location("candle", SERVER)
         module = importlib.util.module_from_spec(spec)

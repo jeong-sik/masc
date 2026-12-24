@@ -422,6 +422,25 @@ let test_wss_closed_in_awaiting_hello_reconnects () =
   let effects = effects_of t (S.Wss_closed { reason = "tls handshake" }) in
   check bool "schedules backoff" true (List.mem "schedule_backoff" effects)
 
+let test_hello_timeout_in_awaiting_hello_closes_and_reconnects () =
+  let idle = S.create ~config:(cfg ()) in
+  let awaiting, _ = S.step idle ~now_mono:0.0 S.Connect_requested in
+  let awaiting, _ =
+    S.step awaiting ~now_mono:1.0
+      (S.Apps_connections_open_succeeded { url = "wss://slack.example/1" })
+  in
+  let timed_out, effects = S.step awaiting ~now_mono:31.0 S.Hello_timeout in
+  check string "state -> reconnect_pending" "reconnect_pending"
+    (state_kind (S.state timed_out));
+  check (list string) "closes socket and schedules backoff"
+    [ "close_wss"; "schedule_backoff"; "log" ]
+    (List.map effect_summary effects);
+  (* Ignored outside Awaiting_hello *)
+  check string "connected ignores Hello_timeout" "connected"
+    (state_of (full_connect ()) S.Hello_timeout);
+  check string "disconnected ignores Hello_timeout" "disconnected"
+    (state_of idle S.Hello_timeout)
+
 (* The waits come from [slack_socket] in runtime.toml: they double from the
    first up to the longest, with no fixed number of doublings in between. *)
 let test_reconnect_waits_double_up_to_the_longest () =
@@ -512,7 +531,7 @@ let test_the_loop_closes_on_another_apps_hello () =
     | S.Envelope_received _ -> "envelope"
     | S.Backoff_elapsed -> "backoff"
     | S.Connect_requested | S.Apps_connections_open_succeeded _ | S.Apps_connections_open_failed _
-    | S.Envelope_parse_error _ | S.Wss_closed _ ->
+    | S.Envelope_parse_error _ | S.Wss_closed _ | S.Hello_timeout ->
       "other"
   in
   let queued = S.Envelope_received (env_events_api ~envelope_id:"E9" (mk_event_message ())) in
@@ -2118,6 +2137,144 @@ let test_block_content_never_dispatches_an_action () =
   check (list string) "a button label is not a message" [] (Slack_block_text.figures button)
 ;;
 
+(* ---------------------------------------------------------------- *)
+(* Slack_socket_client lifecycle (hello timeout + terminal Failed)   *)
+(* ---------------------------------------------------------------- *)
+
+type slack_socket =
+  { incoming : Discord_wss_connection.inbound Eio.Stream.t
+  ; closed : unit Eio.Promise.t
+  ; close : unit -> unit
+  ; spawn : (unit -> unit) -> unit
+  }
+
+let fake_slack_transport () =
+  let connections = Eio.Stream.create 4 in
+  let transport : slack_socket Slack_socket_client.For_testing.transport =
+    { connect = (fun ~sw ~url:_ ->
+        let closed, close = Eio.Promise.create () in
+        let socket =
+          { incoming = Eio.Stream.create 16
+          ; closed
+          ; close = (fun () -> Eio.Promise.resolve close ())
+          ; spawn = Eio.Fiber.fork ~sw
+          }
+        in
+        Eio.Stream.add connections socket;
+        socket)
+    ; read = (fun socket ->
+        Eio.Fiber.first
+          (fun () -> Eio.Stream.take socket.incoming)
+          (fun () -> Eio.Promise.await socket.closed; raise End_of_file))
+    ; send_text = (fun _ _ -> ())
+    ; close = (fun socket -> socket.close ())
+    ; spawn = (fun socket f -> socket.spawn f)
+    }
+  in
+  transport, (fun () -> Eio.Stream.take connections)
+
+let test_slack_client_hello_timeout_closes_and_reconnects () =
+  Eio_main.run (fun env ->
+    Eio.Switch.run (fun sw ->
+      let transport, connect = fake_slack_transport () in
+      let fetch_count = ref 0 in
+      let fetch_url () =
+        incr fetch_count;
+        Ok (Printf.sprintf "wss://slack.example/%d" !fetch_count)
+      in
+      let connected_p, resolve_connected = Eio.Promise.create () in
+      let resolved = Atomic.make false in
+      let on_connection_state = function
+        | S.Connected ->
+          if Atomic.compare_and_set resolved false true then
+            Eio.Promise.resolve resolve_connected ()
+        | S.Disconnected | S.Awaiting_hello | S.Reconnect_pending _ | S.Failed _ -> ()
+      in
+      Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 5. (fun () ->
+        Eio.Fiber.first
+          (fun () ->
+            Slack_socket_client.For_testing.run_with_transport
+              ~hello_timeout_s:0.05 ~transport ~fetch_url
+              ~claim_hello:(fun ~app_id:_ -> Ok ())
+              ~closed_by_other:(fun () -> None)
+              ~on_connection_state ~sw ~env ~bot_user_id:(Some "UBOT")
+              ~reconnect_waits:(waits ~first:0.02 ~max:0.05)
+              ~trigger_policy:(fun () -> S.Mention_only)
+              ~on_event:(fun _ -> Ok S.Durable_accepted)
+              ~on_ambient:(fun _ -> Ok S.Durable_accepted)
+              ~on_thread_message:(fun _ -> Ok S.Durable_accepted)
+              ())
+          (fun () ->
+            let silent = connect () in
+            (* Malformed and non-hello frames in Awaiting_hello must not clear
+               the hello deadline. *)
+            Eio.Stream.add silent.incoming
+              (Discord_wss_connection.Message "{not json");
+            Eio.Stream.add silent.incoming
+              (Discord_wss_connection.Message
+                 {|{"type":"events_api","envelope_id":"E1","payload":{"type":"event_callback","event":{"type":"app_mention","channel":"C1","user":"U1","text":"hi","ts":"1.0"}}}|});
+            Eio.Promise.await silent.closed;
+            let replacement = connect () in
+            check int "fetched fresh WSS URL on hello timeout reconnect" 2 !fetch_count;
+            Eio.Stream.add replacement.incoming
+              (Discord_wss_connection.Message
+                 {|{"type":"hello","connection_info":{"app_id":"A1"}}|});
+            Eio.Promise.await connected_p))))
+
+let test_slack_client_terminal_failed_exits_cleanly () =
+  Eio_main.run (fun env ->
+    Eio.Switch.run (fun sw ->
+      (* Case 1: non-retryable apps.connections.open refusal terminates run *)
+      let transport1, _connect1 = fake_slack_transport () in
+      let last_state1 = ref S.Disconnected in
+      let revoked =
+        Slack_app.Slack_api (Slack_app.slack_api_error_of_string "token_revoked")
+      in
+      Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 5. (fun () ->
+        Slack_socket_client.For_testing.run_with_transport
+          ~hello_timeout_s:5.0 ~transport:transport1
+          ~fetch_url:(fun () -> Error revoked)
+          ~claim_hello:(fun ~app_id:_ -> Ok ())
+          ~closed_by_other:(fun () -> None)
+          ~on_connection_state:(fun st -> last_state1 := st)
+          ~sw ~env ~bot_user_id:(Some "UBOT")
+          ~reconnect_waits:(waits ~first:0.02 ~max:0.05)
+          ~trigger_policy:(fun () -> S.Mention_only)
+          ~on_event:(fun _ -> Ok S.Durable_accepted)
+          ~on_ambient:(fun _ -> Ok S.Durable_accepted)
+          ~on_thread_message:(fun _ -> Ok S.Durable_accepted)
+          ());
+      check string "non-retryable open failure exits in Failed" "failed"
+        (state_kind !last_state1);
+      (* Case 2: Identity_rejected closes socket and terminates run *)
+      let transport2, connect2 = fake_slack_transport () in
+      let last_state2 = ref S.Disconnected in
+      Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 5. (fun () ->
+        Eio.Fiber.both
+          (fun () ->
+            Slack_socket_client.For_testing.run_with_transport
+              ~hello_timeout_s:5.0 ~transport:transport2
+              ~fetch_url:(fun () -> Ok "wss://slack.example/bad")
+              ~claim_hello:(fun ~app_id:_ -> Error Slack_app.App_id_mismatch)
+              ~closed_by_other:(fun () -> None)
+              ~on_connection_state:(fun st -> last_state2 := st)
+              ~sw ~env ~bot_user_id:(Some "UBOT")
+              ~reconnect_waits:(waits ~first:0.02 ~max:0.05)
+              ~trigger_policy:(fun () -> S.Mention_only)
+              ~on_event:(fun _ -> Ok S.Durable_accepted)
+              ~on_ambient:(fun _ -> Ok S.Durable_accepted)
+              ~on_thread_message:(fun _ -> Ok S.Durable_accepted)
+              ())
+          (fun () ->
+            let socket = connect2 () in
+            Eio.Stream.add socket.incoming
+              (Discord_wss_connection.Message
+                 {|{"type":"hello","connection_info":{"app_id":"A_WRONG"}}|});
+            Eio.Promise.await socket.closed));
+      check string "identity rejection exits in Failed" "failed"
+        (state_kind !last_state2);
+      Eio.Switch.check sw))
+
 let () =
   run "Slack_gateway_state"
     [ "question controls",
@@ -2199,6 +2356,12 @@ let () =
             test_backoff_elapsed_reopens_url
         ; test_case "wss_closed in Awaiting_hello reconnects" `Quick
             test_wss_closed_in_awaiting_hello_reconnects
+        ; test_case "Hello_timeout in Awaiting_hello closes and reconnects" `Quick
+            test_hello_timeout_in_awaiting_hello_closes_and_reconnects
+        ; test_case "socket client closes and reconnects on Awaiting_hello timeout" `Quick
+            test_slack_client_hello_timeout_closes_and_reconnects
+        ; test_case "socket client terminates cleanly on terminal Failed" `Quick
+            test_slack_client_terminal_failed_exits_cleanly
         ; test_case "reconnect waits double up to the longest" `Quick
             test_reconnect_waits_double_up_to_the_longest
         ; test_case "a reconnect waits the configured first wait" `Quick

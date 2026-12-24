@@ -216,11 +216,9 @@ let dispatch ?keeper_caller (ctx : 'a context) ~name ~args : Tool_result.result 
   | Some `Confirm ->
       Some
         (match Operator_control.confirm_json ?keeper_caller control_ctx args with
-         | Error message
-           when String.equal message "caller is not authorized for this Keeper"
-                || String.equal
-                     message
-                     (Auth_gate.reason_to_string Auth_gate.Pat_scope_lacks_own_keeper) ->
+         | Ok json ->
+           result_of_json ~tool_name:name ~start_time:start (Ok json)
+         | Error (Operator_control.Policy_rejected message) ->
            let data = Tool_args.error_assoc [ "message", `String message ] in
            Tool_result.make_err
              ~tool_name:name
@@ -229,8 +227,8 @@ let dispatch ?keeper_caller (ctx : 'a context) ~name ~args : Tool_result.result 
              ~start_time:start
              ~data
              (Yojson.Safe.to_string data)
-         | (Ok _ | Error _) as result ->
-           result_of_json ~tool_name:name ~start_time:start result)
+         | Error (Operator_control.Request_rejected message) ->
+           result_of_json ~tool_name:name ~start_time:start (Error message))
   | None ->
       Log.Misc.warn "operator_dispatch_unknown: tool=%s agent=%s" name ctx.agent_name;
       None

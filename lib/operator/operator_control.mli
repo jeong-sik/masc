@@ -36,9 +36,15 @@ val action_json :
   Yojson.Safe.t ->
   (Yojson.Safe.t, string) result
 
+type confirm_error =
+  | Policy_rejected of string
+  | Request_rejected of string
+
+val confirm_error_to_string : confirm_error -> string
+
 val confirm_json :
   ?actor:actor ->
   ?keeper_caller:Keeper_access.caller ->
   float Eio.Time.clock_ty context ->
   Yojson.Safe.t ->
-  (Yojson.Safe.t, string) result
+  (Yojson.Safe.t, confirm_error) result

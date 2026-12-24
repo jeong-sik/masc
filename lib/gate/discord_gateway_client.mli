@@ -103,7 +103,8 @@ val run :
   unit
 (** Connect to Discord Gateway, identify with [intents], dispatch
     events that pass [trigger_policy] to [on_event]. Blocks until
-    [sw] is closed.
+    [sw] is closed or the state machine enters a terminal {!Discord_gateway_state.Failed}
+    state (fatal Discord close code).
 
     [on_ambient] receives [Message_create] events that fail [trigger_policy]
     and all [Reaction_add] events, excluding the bot's own. The consumer
@@ -158,6 +159,7 @@ module For_testing : sig
     }
 
   val run_with_transport :
+    ?hello_timeout_s:float ->
     transport:'conn transport ->
     dispatch_capacity:int ->
     sw:Eio.Switch.t ->

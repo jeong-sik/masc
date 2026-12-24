@@ -1680,6 +1680,14 @@ let exact_attempt_raised = "raised"
    name is a-z, 0-9 and _ (Lane_addon_manifest), so this is never one. *)
 let exact_attempt_undeclared_output = "-"
 
+(* Per-cycle pass and page bounds in [run_host_cycle] so an endless chain of
+   newly-emitted requests or an unbounded paged listing yields back to the
+   instance actor loop for [action_queue], [observe], and [host_status]
+   updates. When forward progress (at least one delivery) occurred and more
+   work remains, [wake_host] schedules the next bounded cycle. *)
+let max_host_cycle_passes = 64
+let max_host_cycle_pages = 64
+
 let run_host_cycle m e (port : host_port) =
   (* A cycle can read an open ask before the operator answers and settle after
      that answer. Remember terminal asks until this cycle publishes its view. *)
@@ -1943,7 +1951,8 @@ let run_host_cycle m e (port : host_port) =
       | Lane_addon_host_request.Read_records _ | Read_file _ | Read_result _ | Ask _
       | Lane_addon_host_request.Withdraw_ask _ | Lane_addon_host_request.Web_search _ | Storage _ ->
           Lane_addon_host_walk.Here (run_request ~position request) in
-  let rec pass () =
+  let more_work = ref false in
+  let rec pass ~pass_num =
     check_live ();
     (* One listing is what the worker answers in the package's
        host_request_listing. A Pages worker is read one page at a time, as the
@@ -1954,15 +1963,20 @@ let run_host_cycle m e (port : host_port) =
       check_live ();
       port.list_requests ~after |> Result.map_error (fun detail -> Listing_failed detail) in
     let refused result = Result.map_error (fun detail -> Listing_refused detail) result in
+    let pages_read = ref 0 in
     let rec page ~after =
       let* answer = read ~after in
       let* requests = Lane_addon_host_request.page_of_json ~after answer |> refused in
       Ok (match requests with
         | [] -> Lane_addon_host_walk.Done
         | first :: rest ->
+            incr pages_read;
             let last = List.fold_left (fun _ request -> request) first rest in
             Lane_addon_host_walk.Page (first, rest, fun () ->
-              page ~after:(Some (Lane_addon_host_request.request_id last)))) in
+              if !pages_read >= max_host_cycle_pages then (
+                more_work := true;
+                Ok Lane_addon_host_walk.Done)
+              else page ~after:(Some (Lane_addon_host_request.request_id last)))) in
     let* listing = match e.package.host_request_listing with
       | Lane_addon_types.Pages -> page ~after:None
       | Lane_addon_types.One_answer ->
@@ -1976,8 +1990,15 @@ let run_host_cycle m e (port : host_port) =
     match Lane_addon_host_walk.walk ~max_in_flight:e.max_exact_in_flight
         ~propagates:(function Host_cycle_stopped -> true | _ -> false) ~step listing with
     | Some issue -> Error issue
-    | None -> if Hashtbl.length delivered > delivered_before then pass () else Ok () in
-  let outcome = try pass () with Host_cycle_stopped -> Ok () in
+    | None ->
+        if !more_work then Ok ()
+        else if Hashtbl.length delivered > delivered_before then
+          if pass_num >= max_host_cycle_passes then (
+            more_work := true;
+            Ok ())
+          else pass ~pass_num:(pass_num + 1)
+        else Ok () in
+  let outcome = try pass ~pass_num:1 with Host_cycle_stopped -> Ok () in
   let in_order = List.sort (fun (left, _) (right, _) -> Int.compare left right) !ends |> List.map snd in
   let resolved_asks = Option.value e.host_cycle_resolved_asks ~default:String_set.empty in
   let waiting = List.filter_map (function
@@ -1997,7 +2018,13 @@ let run_host_cycle m e (port : host_port) =
   let current = match outcome with Ok () -> request_issue | Error issue -> Some issue in
   e.host_status <- { cycles = e.host_status.cycles + 1; waiting; exact_waiting;
     observed_at = Some (Time_compat.now ()); issue = current };
-  log_host_issue_change e ~previous ~current
+  log_host_issue_change e ~previous ~current;
+  if !more_work && Result.is_ok outcome && not e.stopping then
+    if Hashtbl.length delivered > 0 then wake_host e
+    else
+      Log.Misc.warn
+        "Lane Add-on instance %s (package %s): host cycle reached %d-page limit with no delivered requests; waiting for next host event"
+        e.instance_id e.package.id max_host_cycle_pages
 
 let observing m e =
   let recovering = match e.state with Lifecycle.Failed _ -> true
@@ -2536,7 +2563,7 @@ let backend ~store ~artifact_store () = match !override with
               Lane_addon_worker.call_exported_tool ~on_result ~on_dispatch ?authorize ~principal worker ~name ~arguments
               |> Result.map_error (function
                 | Lane_addon_worker.Host_refusal refusal -> Lane_addon_call_context.Host_refusal refusal
-                | (Lane_addon_worker.Stopped | Invalid_package _ | Docker_failed _ | Engine_failed _ | Engine_fault _ | Lifecycle _ | Protocol_failed _ | Invalid_observation _) as error ->
+                | (Lane_addon_worker.Stopped | Invalid_package _ | Docker_failed _ | Engine_failed _ | Control_timed_out _ | Engine_fault _ | Lifecycle _ | Protocol_failed _ | Invalid_observation _) as error ->
                     Lane_addon_call_context.Transport_error (Lane_addon_worker.error_to_string error)));
             action_schema=(fun () -> Lane_addon_worker.action_schema worker);
             act=(fun ~arguments -> Lane_addon_worker.act worker ~arguments |> Result.map_error Lane_addon_worker.error_to_string);

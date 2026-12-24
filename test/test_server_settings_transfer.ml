@@ -1230,7 +1230,8 @@ let test_apply_rows_of_a_keeper () =
              ~config
              ~caller:"operator"
              ~replaces
-             { (subscription "clock") with wake = true })
+             { (subscription "clock") with wake = true }
+           |> Result.map_error Masc.Lane_addon_subscription.error_to_string)
       in
       Alcotest.(check bool)
         "a row that came after the preview is not replaced"

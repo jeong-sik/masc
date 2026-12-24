@@ -37,7 +37,8 @@ val run :
   unit ->
   unit
 (** Connect to Slack Socket Mode and dispatch events that pass
-    [trigger_policy] to [on_event]. Blocks until [sw] is closed.
+    [trigger_policy] to [on_event]. Blocks until [sw] is closed or the
+    state machine enters a terminal {!Slack_gateway_state.Failed} state.
 
     - [identity] names the Slack app this connection belongs to. Each state
       machine step writes its connection state into that app's
@@ -113,6 +114,37 @@ val fetch_wss_url :
     if present and always asks for a fresh URL on reconnect. *)
 
 module For_testing : sig
+  type 'conn transport =
+    { connect : sw:Eio.Switch.t -> url:string -> 'conn
+    ; read : 'conn -> Discord_wss_connection.inbound
+    ; send_text : 'conn -> string -> unit
+    ; close : 'conn -> unit
+    ; spawn : 'conn -> (unit -> unit) -> unit
+    }
+
+  val run_with_transport :
+    ?initial:opening ->
+    ?hello_timeout_s:float ->
+    transport:'conn transport ->
+    fetch_url:(unit -> (string, Slack_app.slack_call_error) result) ->
+    claim_hello:(app_id:string option -> (unit, Slack_app.identity_rejection) result) ->
+    closed_by_other:(unit -> Slack_app.identity_rejection option) ->
+    on_connection_state:(Slack_gateway_state.connection_state -> unit) ->
+    sw:Eio.Switch.t ->
+    env:Eio_unix.Stdenv.base ->
+    bot_user_id:string option ->
+    reconnect_waits:Slack_gateway_state.reconnect_waits ->
+    trigger_policy:(unit -> trigger_policy) ->
+    on_event:(slack_event -> (Slack_gateway_state.ingress_receipt, Slack_gateway_state.ingress_refusal) result) ->
+    on_ambient:(slack_event -> (Slack_gateway_state.ingress_receipt, Slack_gateway_state.ingress_refusal) result) ->
+    on_thread_message:(slack_event -> (Slack_gateway_state.ingress_receipt, Slack_gateway_state.ingress_refusal) result) ->
+    unit ->
+    unit
+  (** The production drive with replaceable WSS transport, URL fetcher,
+      app-table hooks, and handshake deadline. *)
+
+  val reader_should_continue_after_input : Slack_gateway_state.input -> bool
+
   val next_url :
     opening option ->
     fetch:(unit -> (string, Slack_app.slack_call_error) result) ->

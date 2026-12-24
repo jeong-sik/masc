@@ -364,6 +364,7 @@ let write_subscription { config; agent; keeper_caller; _ } { text; here; name = 
         ~caller:agent
         ~replaces
         subscription
+      |> Result.map_error Lane_addon_subscription.error_to_string
       |> refuse
     in
     Ok (if added then Written else Conflict)

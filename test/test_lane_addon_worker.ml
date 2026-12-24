@@ -10,6 +10,8 @@ import base64, hashlib, json, os, pathlib, signal, sys
 root = pathlib.Path(__file__).parent
 argv = sys.argv[1:]
 if argv[:2] == ["image", "inspect"]:
+    if (root / "hang-image-inspect").exists():
+        while True: signal.pause()
     if (root / "daemon-unavailable").exists():
         print("fixture daemon unavailable", file=sys.stderr)
         raise SystemExit(7)
@@ -1427,6 +1429,28 @@ let test_image_preview_does_not_create_worker () = with_fixture (fun env _sw dir
     (Array.exists (fun path -> Filename.check_suffix path ".json") (Sys.readdir dir));
   write (Filename.concat dir "daemon-unavailable") "offline";
   check bool "daemon failure stays an error rather than absence" true (Result.is_error (inspect ())))
+
+let test_inspect_image_control_timeout_is_typed () = with_fixture (fun env _sw dir docker ->
+  let marker = Filename.concat dir "hang-image-inspect" in
+  write marker "hang";
+  (match Worker.inspect_image ~clock:(Eio.Stdenv.clock env) ~control_timeout_sec:0.05
+           ~mgr:(Eio.Stdenv.process_mgr env) ~package:(package dir "good")
+           ~docker_command:docker () with
+   | Error (Worker.Control_timed_out { runtime = Types.Docker; operation = "image inspect"; timeout_sec }) ->
+       check (float 0.001) "timeout_sec is carried on Control_timed_out" 0.05 timeout_sec
+   | Error other ->
+       fail ("expected Control_timed_out, got: " ^ Worker.error_to_string other)
+   | Ok _ -> fail "hung image inspect must time out");
+  Sys.remove marker;
+  let unavailable = Filename.concat dir "daemon-unavailable" in
+  write unavailable "offline";
+  (match Worker.inspect_image ~clock:(Eio.Stdenv.clock env) ~control_timeout_sec
+           ~mgr:(Eio.Stdenv.process_mgr env) ~package:(package dir "good")
+           ~docker_command:docker () with
+   | Error (Worker.Docker_failed { operation = "image inspect"; _ }) -> ()
+   | Error other ->
+       fail ("expected Docker_failed for non-timeout exit, got: " ^ Worker.error_to_string other)
+   | Ok _ -> fail "unavailable daemon must fail"))
 
 (* The Docker CLI answers the host, not the package, so a small manifest reply
    bound must not decide whether an image can be inspected. *)
@@ -2903,6 +2927,8 @@ let () = run "Lane Add-on worker" [ "lifecycle", [
   test_case "Docker refuses malformed image identities before create" `Quick test_docker_malformed_image_never_creates;
   test_case "native package never reaches container control" `Quick test_native_package_never_reaches_container_control;
   test_case "image preview is read only and preserves engine failures" `Quick test_image_preview_does_not_create_worker;
+  test_case "image inspection timeout returns typed Control_timed_out" `Quick
+    test_inspect_image_control_timeout_is_typed;
   test_case "required image label is read from the resolved image" `Quick
     test_required_image_label_is_read_from_the_resolved_image;
   test_case "docker control ignores the package reply bound" `Quick test_docker_control_ignores_the_package_reply_bound;

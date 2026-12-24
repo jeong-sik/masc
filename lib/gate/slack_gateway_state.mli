@@ -282,6 +282,7 @@ type envelope =
     {v
         Disconnected --[connect_requested]--> Awaiting_hello
         Awaiting_hello --[hello envelope]--> Connected
+        Awaiting_hello --[hello_timeout]--> Reconnect_pending
         Connected --[disconnect/reconnect/wss_closed]--> Reconnect_pending
         Reconnect_pending --[backoff_elapsed]--> Awaiting_hello
         Awaiting_hello --[apps.connections.open refused for good]--> Failed
@@ -321,6 +322,9 @@ type input =
   | Envelope_parse_error of string
       (** Decoded JSON, failed schema — log and continue, do not crash the reader. *)
   | Wss_closed of { reason : string }
+  | Hello_timeout
+      (** Dedicated [Awaiting_hello] handshake deadline elapsed without a [hello]
+          envelope, independent of WebSocket Ping/Pong liveness. *)
   | Backoff_elapsed                (** Reconnect timer fired. *)
   | Identity_rejected of Slack_app.identity_rejection
       (** The I/O layer found the [hello]'s app id wrong for this app, or
@@ -446,6 +450,10 @@ val next_wait_sec : reconnect_waits -> int -> float
     and so does a call the host retries before the socket opens. *)
 
 type t
+
+val awaiting_hello_timeout_seconds : float
+(** Maximum time to remain in {!Awaiting_hello} waiting for Slack's [hello]
+    envelope before closing the socket and reconnecting. *)
 
 val create : config:config -> t
 val state : t -> connection_state

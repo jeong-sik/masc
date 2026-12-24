@@ -3,7 +3,8 @@ open Masc
 module S = Lane_addon_subscription
 module Store = Lane_addon_store
 module T = Lane_addon_types
-let ok = function Ok value -> value | Error error -> fail error
+let ok_str = function Ok value -> value | Error error -> fail error
+let ok = function Ok value -> value | Error error -> fail (S.error_to_string error)
 let member = Yojson.Safe.Util.member
 let append_observation store ~instance_id ~seq ~sources output =
   Store.append_observation store ~instance_id ~seq ~sources output
@@ -33,13 +34,13 @@ let producer ?(visibility=`Assoc ["kind",`String "shared"]) ?(phase=T.phase_to_j
     "instance_id",`String id;"run_id",`String "study";"configuration",`Assoc ["id",`String "documents"];
     "phase",phase;"observation_seq",`Int seq;
     "package",`Assoc ["outputs",`Assoc ["changes",`Assoc ["lanes",`List [`String "changes"]]];
-      "resources",`Assoc ["max_reply_bytes",`Int 8192]]]) |> ok
+      "resources",`Assoc ["max_reply_bytes",`Int 8192]]]) |> ok_str
 let append ?(coverage=[]) store id seq =
   let row lane : T.row = {id=Printf.sprintf "%s/%d/%s" id seq lane;lane_id=id ^ "/" ^ lane;
     kind=T.Event;title="Source changed";observed_at=float_of_int seq;subject_id="document";
     clock=None;actor=None;fields=["raw",`String "private source body"];evidence=[];related_ids=[]} in
   append_observation store ~instance_id:id ~seq ~sources:(`List [])
-    {rows=[row "changes";row "other-output"];coverage} |> ok
+    {rows=[row "changes";row "other-output"];coverage} |> ok_str
 let receipt result = member "receipt" result
 let ack config receipt = call config "researcher"
   (`Assoc (("operation",`String "acknowledge")::("receipt",receipt)::selection))
@@ -72,7 +73,7 @@ let private_producer_requires_real_owner_access () = with_workspace (fun config 
     (Result.is_error (call config "researcher" request));
   Store.save_binding retained ~instance_id:"private-instance"
     (`Assoc ["instance_id",`String "private-instance";"run_id",`String "study";
-      "configuration",`Assoc ["id",`String "documents"];"phase",`Assoc ["kind",`String "attached"]]) |> ok;
+      "configuration",`Assoc ["id",`String "documents"];"phase",`Assoc ["kind",`String "attached"]]) |> ok_str;
   check bool "missing durable visibility fails closed" true
     (Result.is_error (call config "researcher" request));
   producer ~visibility:(visibility "another-owner") retained "private-instance" 1;
@@ -168,7 +169,7 @@ let read_ack_and_restart () = with_workspace (fun config ->
   append store "instance-1" 1;append store "instance-1" 2;
   check bool "unsubscribed Keeper receives no context" true
     (S.observe ~config ~keeper_name:"other"=Ok (`List []));
-  let notice=S.observe ~config ~keeper_name:"researcher" |> ok in
+  let notice=S.observe ~config ~keeper_name:"researcher" |> ok_str in
   let expected_notice=`List [`Assoc ["subscription",subscription_wire;
     "instance_id",`String "instance-1";"after_sequence",`Int 0;
     "latest_sequence",`Int 2;"new_observations",`Bool true;"replaced",`Bool false]] in
@@ -202,7 +203,9 @@ let failures_preserve_position () = with_workspace (fun config ->
   check int "repaired record is still the next unread sequence" 1 (receipt first |> member "sequence" |> Yojson.Safe.Util.to_int);
   let saved=operator_call config (`Assoc ["operation",`String "inspect"]) |> ok in
   check bool "stale subscription save rejected" true
-    (Result.is_error (operator_call config (`Assoc ["operation",`String "save";"subscriptions",`List []])));
+    (match operator_call config (`Assoc ["operation",`String "save";"subscriptions",`List []]) with
+     | Error (S.Request_rejected _) -> true
+     | Ok _ | Error (S.Policy_rejected _) -> false);
   let revision=member "source_revision" saved in
   ignore(operator_call config (`Assoc ["operation",`String "save";"expected_source_revision",revision;"subscriptions",`List []]) |> ok);
   check bool "removal stops next-turn discovery" true (S.observe ~config ~keeper_name:"researcher"=Ok (`List [])))
@@ -228,17 +231,17 @@ let cursor_identity_and_incomplete_source () = with_workspace (fun config ->
   let malformed=replace "output_sha256" (`String "not-a-sha256") (receipt first) in
   let incomplete=`Assoc ["instance_id",`String "instance-1";"sequence",`Int 1] in
   List.iter (fun corrupt ->
-    Fs_compat.save_file_atomic_strict cursor_path (Yojson.Safe.to_string corrupt) |> ok;
+    Fs_compat.save_file_atomic_strict cursor_path (Yojson.Safe.to_string corrupt) |> ok_str;
     check bool "untrusted cursor cannot skip unread output" true
       (Result.is_error (call config "researcher" (args "read")));
     check bool "untrusted cursor cannot acknowledge the next record" true
       (Result.is_error (ack config (receipt first)));
-    let notice=S.observe ~config ~keeper_name:"researcher" |> ok in
+    let notice=S.observe ~config ~keeper_name:"researcher" |> ok_str in
     check bool "cursor corruption remains visible to the Keeper" true
       (match notice with
        | `List [entry] -> (match member "unavailable" entry with `String _ -> true | _ -> false)
        | _ -> false)) [foreign;malformed;incomplete];
-  Fs_compat.save_file_atomic_strict cursor_path saved |> ok;
+  Fs_compat.save_file_atomic_strict cursor_path saved |> ok_str;
   let second=call config "researcher" (args "read") |> ok in
   check int "repair resumes after only the acknowledged receipt" 2
     (receipt second |> member "sequence" |> Yojson.Safe.Util.to_int);
@@ -265,7 +268,7 @@ let producer_phase_preserves_position () = with_workspace (fun config ->
       (Result.is_error (ack config (receipt second)));
     check string "refusal preserves the acknowledged cursor bytes" saved_cursor
       (Fs_compat.load_file cursor_path);
-    let notice = S.observe ~config ~keeper_name:"researcher" |> ok in
+    let notice = S.observe ~config ~keeper_name:"researcher" |> ok_str in
     check bool "producer lifecycle failure remains visible" true
       (match notice with
        | `List [entry] -> (match member "unavailable" entry with `String _ -> true | _ -> false)
@@ -282,7 +285,7 @@ let producer_phase_preserves_position () = with_workspace (fun config ->
     (Result.is_error (call config "researcher" (args "read")));
   check bool "malformed peer prevents acknowledgement" true
     (Result.is_error (ack config (receipt second)));
-  Store.remove_binding retained ~instance_id:"malformed-peer" |> ok;
+  Store.remove_binding retained ~instance_id:"malformed-peer" |> ok_str;
   producer retained "instance-1" 1;
   check bool "a file above the binding is not committed and is not read" true
     (Result.is_error (call config "researcher" (args "read")));
@@ -331,7 +334,7 @@ let cursor_publication_requires_durable_visibility () = with_workspace (fun conf
     (Result.is_error (fault_call ~replace_cursor_file:Fs_compat.save_file_atomic_strict_staged
       ~sync_parent:fail_sync (args "read")));
   let notice=S.For_testing.observe ~sync_file:Unix.fsync ~sync_parent:fail_sync
-    ~config ~keeper_name:"researcher" |> ok in
+    ~config ~keeper_name:"researcher" |> ok_str in
   check bool "restart-style discovery exposes unavailable instead of consumed output" true
     (match notice with `List [row] -> (match member "unavailable" row with `String _ -> true | _ -> false)
       | _ -> false);
@@ -502,7 +505,7 @@ let wake_flag_round_trip_cursor_stability_and_visibility () = with_workspace (fu
   let first = call config "researcher" (args "read") |> ok in
   ignore (ack config (receipt first) |> ok);
   check int "wake=false produces no wake candidates" 0
-    (S.unread_wake_candidates ~config |> ok |> List.length);
+    (S.unread_wake_candidates ~config |> ok_str |> List.length);
   (* Duplicate 4-tuple differing only in wake must be refused. *)
   check bool "duplicate identity with different wake rejected" true
     (Result.is_error
@@ -526,7 +529,7 @@ let wake_flag_round_trip_cursor_stability_and_visibility () = with_workspace (fu
     "subscriptions", `List [with_wake true subscription]]) |> ok in
   check bool "wake=true round-trips through TOML and JSON" true
     (Yojson.Safe.sort (member "subscriptions" saved_on) = Yojson.Safe.sort (`List [with_wake true subscription]));
-  let candidates = S.unread_wake_candidates ~config |> ok in
+  let candidates = S.unread_wake_candidates ~config |> ok_str in
   check int "wake=true reports unread candidate after preserved cursor" 1 (List.length candidates);
   let (cand : S.wake_candidate) = List.hd candidates in
   check int "cursor sequence preserved when wake toggled on" 1 cand.S.after_sequence;
@@ -534,7 +537,7 @@ let wake_flag_round_trip_cursor_stability_and_visibility () = with_workspace (fu
   (* Private producer belonging to another Keeper must not emit a wake candidate. *)
   producer ~visibility:(`Assoc ["kind", `String "keeper"; "keeper", `String "foreign"]) retained "instance-1" 2;
   check int "unreadable private producer emits no wake candidate" 0
-    (S.unread_wake_candidates ~config |> ok |> List.length);
+    (S.unread_wake_candidates ~config |> ok_str |> List.length);
   (* Restore shared producer and toggle wake back off; cursor still advances from 1 to 2. *)
   producer retained "instance-1" 2;
   let rev2 = member "source_revision" saved_on in
@@ -549,12 +552,12 @@ let wake_flag_round_trip_cursor_stability_and_visibility () = with_workspace (fu
   let path = member "source_path" saved_on |> Yojson.Safe.Util.to_string in
   Fs_compat.save_file_atomic_strict path
     "[[subscriptions]]\nkeeper_name = \"researcher\"\nrun_id = \"study\"\ninstallation_id = \"documents\"\noutput_id = \"changes\"\nwake = \"true\"\n"
-    |> ok;
+    |> ok_str;
   check bool "non-boolean TOML wake fails closed" true
     (Result.is_error (operator_call config (`Assoc ["operation", `String "inspect"])));
   Fs_compat.save_file_atomic_strict path
     "[[subscriptions]]\nkeeper_name = \"researcher\"\nrun_id = true\ninstallation_id = \"documents\"\noutput_id = \"changes\"\n"
-    |> ok;
+    |> ok_str;
   check bool "boolean on string TOML field fails closed" true
     (Result.is_error (operator_call config (`Assoc ["operation", `String "inspect"]))))
 
@@ -577,13 +580,13 @@ let save_prunes_removed_and_orphan_cursors_preserving_active_and_hidden () = wit
     |> ok);
   let sub_dir = Filename.concat (Store.root retained) "subscriptions" in
   let researcher_cursor =
-    Filename.concat sub_dir (S.key (S.decode subscription |> ok) ^ ".json") in
+    Filename.concat sub_dir (S.key (S.decode subscription |> ok_str) ^ ".json") in
   let other_cursor =
-    Filename.concat sub_dir (S.key (S.decode other |> ok) ^ ".json") in
+    Filename.concat sub_dir (S.key (S.decode other |> ok_str) ^ ".json") in
   let orphan_cursor = Filename.concat sub_dir (String.make 64 'f' ^ ".json") in
   let notes_file = Filename.concat sub_dir "notes.txt" in
-  Fs_compat.save_file_atomic_strict orphan_cursor "{}" |> ok;
-  Fs_compat.save_file_atomic_strict notes_file "keep me" |> ok;
+  Fs_compat.save_file_atomic_strict orphan_cursor "{}" |> ok_str;
+  Fs_compat.save_file_atomic_strict notes_file "keep me" |> ok_str;
   check bool "researcher cursor differs from orphan" false (String.equal researcher_cursor orphan_cursor);
   check bool "other cursor differs from orphan" false (String.equal other_cursor orphan_cursor);
   check bool "researcher cursor exists" true (Sys.file_exists researcher_cursor);

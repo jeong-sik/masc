@@ -636,13 +636,10 @@ let add_routes ~sw ~clock router =
              match result with
              | Ok json ->
                  respond_json_value_with_cors request reqd json
-             | Error message ->
-                 let status =
-                   if Auth_gate.is_keeper_policy_message message
-                   then `Forbidden
-                   else `Bad_request
-                 in
-                 respond_json_value_with_cors ~status request reqd (operator_error_json message)
+             | Error (Operator_control.Policy_rejected message) ->
+                 respond_json_value_with_cors ~status:`Forbidden request reqd (operator_error_json message)
+             | Error (Operator_control.Request_rejected message) ->
+                 respond_json_value_with_cors ~status:`Bad_request request reqd (operator_error_json message)
            with Yojson.Json_error msg ->
              respond_json_value_with_cors ~status:`Bad_request request reqd (operator_error_json (Printf.sprintf "invalid json: %s" msg))
          )

@@ -120,10 +120,10 @@ let get_inspect = (fun state request reqd ->
    silent engine costs one control timeout here, not one per package row. *)
 let engine_silent (error : Lane_addon_worker.error) =
   match error with
-  | Docker_failed { detail; _ } | Engine_failed { detail; _ } ->
-      String.starts_with ~prefix:"timed out" detail
-  | Invalid_package _ | Engine_fault _ | Lifecycle _ | Protocol_failed _
-  | Host_refusal _ | Invalid_observation _ | Stopped ->
+  | Control_timed_out _ -> true
+  | Invalid_package _ | Docker_failed _ | Engine_failed _ | Engine_fault _
+  | Lifecycle _ | Protocol_failed _ | Host_refusal _ | Invalid_observation _
+  | Stopped ->
       false
 
 (* Whether the caller asked the engine about each pinned image. *)
@@ -1104,15 +1104,22 @@ let add_routes ~sw ~clock router =
          let access = source_access caller in
          let keeper_caller = http_keeper_caller () in
          Http.Request.read_body_async reqd (fun body ->
-             let result = let* args=decode_body body in
+             let result =
+               let* args =
+                 decode_body body
+                 |> Result.map_error (fun detail ->
+                   Lane_addon_subscription.Request_rejected detail)
+               in
                Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-                 Lane_addon_subscription.handle ~access ~keeper_caller ~config:(Mcp_server.workspace_config state) ~caller args) in
+                 Lane_addon_subscription.handle ~access ~keeper_caller ~config:(Mcp_server.workspace_config state) ~caller args)
+             in
              respond request reqd
                (Result.map_error
-                  (fun detail ->
-                     if Auth_gate.is_keeper_policy_message detail
-                     then Runtime.Policy_rejected detail
-                     else Runtime.Request_rejected detail)
+                  (function
+                    | Lane_addon_subscription.Policy_rejected detail ->
+                      Runtime.Policy_rejected detail
+                    | Lane_addon_subscription.Request_rejected detail ->
+                      Runtime.Request_rejected detail)
                   result)))
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/lane-addons/declaration" read_declaration
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/lane-addons/declaration" save_declaration

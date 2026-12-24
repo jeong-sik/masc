@@ -798,7 +798,7 @@ let operator_confirm_for_caller_http_json ~state ~sw ~clock ~caller ~args =
 
 let operator_confirm_http_json ?keeper_caller ~state ~sw ~clock ~authorized_actor request ~args =
   match explicit_operator_actor ~authorized_actor request with
-  | Error _ as error -> error
+  | Error message -> Error (Operator_control.Request_rejected message)
   | Ok name ->
     let actor = Operator_control.Actor_name name in
     let keeper_caller =

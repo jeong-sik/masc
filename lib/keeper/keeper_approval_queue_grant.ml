@@ -8,9 +8,11 @@ type grant_consumption_commit =
   | Consumption_without_audit of grant_consumption
   | Consumption_with_audit of persisted_delivery
 
-type review_answer = string Scoped_review_laws.answer =
-  | Answered_by_person of string
+type 'person answer = 'person Scoped_review_laws.answer =
+  | Answered_by_person of 'person
   | Answered_by_judge
+
+type review_answer = string answer
 
 type review =
   { reviewed_entry : pending_approval

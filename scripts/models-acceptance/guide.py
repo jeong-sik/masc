@@ -64,11 +64,13 @@ class Workspace:
         self.backup.write_text("a backup")
         self.home = self.base / "home"
         self.home.mkdir()
+        self.tools = self.base / "tools"
+        self.tools.mkdir()
         self.checker = checker
 
     def environment(self) -> Mapping[str, str]:
         return {"PATH": os.environ["PATH"], "HOME": str(self.home), "LANG": "C.UTF-8", "BASE": str(self.base),
-                "M": str(self.base / ".masc"), "NEW": str(self.checker), "BACKUP": str(self.backup)}
+                "M": str(self.base / ".masc"), "NEW": str(self.checker), "TOOLS": str(self.tools), "BACKUP": str(self.backup)}
 
     def run(self, block: str) -> str:
         done = subprocess.run(["bash", "-c", block], env=dict(self.environment()), cwd=self.base, text=True,
@@ -145,7 +147,11 @@ def follow(guide: Guide, checker: Path, shipped_now: str) -> None:
     space.run(guide.block("옮기기-1"))
     copy = space.file.with_name("runtime.toml.new")
     expect("[옮기기-1] makes the copy, and the file stays", copy.read_text() == old == space.file.read_text(), "")
+    answer = space.run(guide.block("옮기기-검사"))
+    expect("[옮기기-검사] refuses the copy while it is the older one", "runtime.toml refused" in answer, answer)
     copy.write_text(new)
+    answer = space.run(guide.block("옮기기-검사"))
+    expect("and takes it once it is written anew, with the file as it was", space.is_taken(answer) and space.file.read_text() == old, answer)
     answer = space.run(guide.block("옮기기-2"))
     expect("[옮기기-2] puts the new one in place, and it is taken", space.is_taken(answer) and space.file.read_text() == new, answer)
     aside = space.file.with_name("runtime.toml.before-orders")
@@ -169,6 +175,29 @@ def follow(guide: Guide, checker: Path, shipped_now: str) -> None:
     space = Workspace(checker, renamed)
     answer = space.check()
     expect("with the older names of the two accounts: taken", space.is_taken(answer), answer)
+
+    say("two accounts of a service, and the values of a step")
+    second = '[providers.second]\nprotocol = "claude-code"\ncommand = "claude"\nmax-concurrent = 1\n\n'
+    calls = '{ service = "claude-code", model = "claude-opus-5-5", effort = "high" }'
+    glm_step, judge = '{ service = "glm-coding", model = "glm-5.4" }', "[runtime.exact_output_lanes.librarian_exact]\nsteps = ["
+    two = new.replace("[providers.glm-coding]\n", second + "[providers.glm-coding]\n", 1)
+    named = two + '\n[runtime.services.claude-code]\naccounts = ["claude_code", "second"]\n'
+    kept = named.replace('scout = "glm"', 'scout = "second"') + (
+        '\n[runtime.orders.second]\nsteps = [{ service = "claude-code", model = "claude-opus-5-5", accounts = ["second"] }]\n')
+    hot = glm_step.replace(" }", ", temperature = 1.0 }")
+    assert new.count(calls) == 1 and new.count(judge + glm_step) == 1 and new.count(glm_step) == 3
+    for title, text, takes in (
+        ("two accounts without their order", two, False),
+        ("with their order, and one order that calls the second alone", kept, True),
+        ("a temperature in an order that calls an API", new.replace(f"  {glm_step},", f"  {hot},"), True),
+        ("a temperature in a step of Claude Code", new.replace(calls, calls.replace(" }", ", temperature = 1.0 }")), False),
+        ("a temperature in an internal job", new.replace(judge + glm_step, judge + hot), False),
+        ("a temperature in the job that checks finished work",
+         new + f"\n[runtime.exact_output_lanes.verifier_exact]\nsteps = [{hot}]\n", True),
+    ):
+        space = Workspace(checker, text)
+        answer = space.check()
+        expect(f"{title}: {'taken' if takes else 'refused'}", space.is_taken(answer) == takes, answer)
 
     say("what else the guide says is refused")
     trio = table(last, "fusion.presets.trio")

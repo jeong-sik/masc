@@ -1,10 +1,6 @@
 module FC = Patchbay_first_class
 module BL = Patchbay_bay_layout
 
-(* ------------------------------------------------------------------------- *)
-(* Compatibility & Schmitt-trigger hysteresis snap resolution                *)
-(* ------------------------------------------------------------------------- *)
-
 (* The module a drag starts from; a template has none yet. *)
 let drag_source = function
   | Patchbay_drop_board.Drag_module_bound source | Patchbay_drop_board.Drag_cable_from_card source
@@ -393,53 +389,3 @@ let evaluate_target_compatibility ~(ctx : Patchbay_drop_board.patch_context)
           Error
             (Patchbay_drop_board.Refuse_invalid_subject_target_pair
                "cable drag must target an In jack or module card"))
-
-let resolve_pointer_snap ~(ctx : Patchbay_drop_board.patch_context) ~(thresholds : Patchbay_drop_board.snap_thresholds)
-    ~(subject : Patchbay_drop_board.drag_subject) ~(current_latch : Patchbay_drop_board.sticky_latch option)
-    ~(pointer : Patchbay_drop_board.point2d) ~(candidates : Patchbay_drop_board.snap_candidate list) =
-  let best_compat = ref None in
-  let best_refused = ref None in
-  let retained_latch = ref None in
-  List.iter
-    (fun (cand : Patchbay_drop_board.snap_candidate) ->
-      let d = Patchbay_drop_board.distance_2d pointer cand.Patchbay_drop_board.anchor in
-      match evaluate_target_compatibility ~ctx ~subject cand.Patchbay_drop_board.target with
-      | Ok () ->
-          (match current_latch with
-          | Some prev
-            when Patchbay_drop_board.equal_snap_target prev.Patchbay_drop_board.target cand.Patchbay_drop_board.target
-                 && d <= thresholds.Patchbay_drop_board.release_radius ->
-              retained_latch :=
-                Some { Patchbay_drop_board.target = cand.Patchbay_drop_board.target; anchor = cand.Patchbay_drop_board.anchor; distance = d }
-          | Some _ | None -> ());
-          if d <= thresholds.Patchbay_drop_board.acquire_radius then (
-            match !best_compat with
-            | None ->
-                best_compat :=
-                  Some
-                    { Patchbay_drop_board.target = cand.Patchbay_drop_board.target; anchor = cand.Patchbay_drop_board.anchor; distance = d }
-            | Some prev when d < prev.Patchbay_drop_board.distance ->
-                best_compat :=
-                  Some
-                    { Patchbay_drop_board.target = cand.Patchbay_drop_board.target; anchor = cand.Patchbay_drop_board.anchor; distance = d }
-            | Some _ -> ())
-      | Error reason ->
-          if d <= thresholds.Patchbay_drop_board.acquire_radius then (
-            match !best_refused with
-            | None -> best_refused := Some (cand.Patchbay_drop_board.target, d, reason)
-            | Some (_, prev_d, _) when d < prev_d ->
-                best_refused := Some (cand.Patchbay_drop_board.target, d, reason)
-            | Some _ -> ()))
-    candidates;
-  match (!retained_latch, !best_compat) with
-  | Some kept, Some challenger
-    when (not (Patchbay_drop_board.equal_snap_target kept.Patchbay_drop_board.target challenger.Patchbay_drop_board.target))
-         && challenger.Patchbay_drop_board.distance +. thresholds.Patchbay_drop_board.switch_margin <= kept.Patchbay_drop_board.distance ->
-      Patchbay_drop_board.Snap_latched challenger
-  | Some kept, (Some _ | None) -> Patchbay_drop_board.Snap_latched kept
-  | None, Some winner -> Patchbay_drop_board.Snap_latched winner
-  | None, None -> (
-      match !best_refused with
-      | Some (target, distance, reason) ->
-          Patchbay_drop_board.Snap_near_refused { target; distance; reason }
-      | None -> Patchbay_drop_board.Snap_free)

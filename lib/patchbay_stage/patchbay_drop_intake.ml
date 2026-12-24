@@ -51,36 +51,6 @@ type intake_error =
   | Invalid_answer of { field_id : string; detail : string }
   | Commit_refused of Patchbay_drop_board.refusal_reason
   | Layout_failed of BL.layout_error
-  | No_active_intake_session
-  | No_latched_target
-
-let intake_error_to_string = function
-  | Missing_required_answer fid ->
-      Printf.sprintf "missing required answer for '%s'" fid
-  | Invalid_answer { field_id; detail } ->
-      Printf.sprintf "invalid answer for '%s': %s" field_id detail
-  | Commit_refused reason -> Patchbay_drop_board.refusal_reason_to_string reason
-  | Layout_failed err -> BL.layout_error_to_string err
-  | No_active_intake_session -> "no active sticky intake session"
-  | No_latched_target -> "no sticky latched target to drop onto"
-
-(* ------------------------------------------------------------------------- *)
-(* Answer extraction, bay-pin materialization & atomic dock commit           *)
-(* ------------------------------------------------------------------------- *)
-
-let merge_answers ~prev ~incoming =
-  let replaced =
-    List.map
-      (fun ((k, _) as entry) ->
-        match List.assoc_opt k incoming with
-        | Some v -> (k, v)
-        | None -> entry)
-      prev
-  in
-  let added =
-    List.filter (fun (k, _) -> not (Option.is_some (List.assoc_opt k prev))) incoming
-  in
-  replaced @ added
 
 let get_string_answer ~required ?default ?(trim = true) field_id answers =
   match List.assoc_opt field_id answers with

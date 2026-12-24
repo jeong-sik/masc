@@ -14,21 +14,6 @@ type catalog =
   ; tools : string list
   }
 
-type rejection =
-  | Answer_missing of string
-  | Answer_invalid of
-      { field_id : string
-      ; detail : string
-      }
-  | Answers_refused of Patchbay_drop_board.refusal_reason
-
-let rejection_to_string = function
-  | Answer_missing field_id ->
-      Patchbay_drop_intake.intake_error_to_string (Patchbay_drop_intake.Missing_required_answer field_id)
-  | Answer_invalid { field_id; detail } ->
-      Patchbay_drop_intake.intake_error_to_string (Patchbay_drop_intake.Invalid_answer { field_id; detail })
-  | Answers_refused reason -> Patchbay_drop_board.refusal_reason_to_string reason
-
 type outcome =
   | Docked of
       { doc : Patchbay_toml.patch_doc
@@ -36,7 +21,7 @@ type outcome =
       }
   | Needs_answers of
       { questions : Patchbay_drop_intake.intake_question list
-      ; rejected : rejection option
+      ; rejected : Patchbay_drop.rejection option
       }
   | Refused of Patchbay_drop_board.refusal_reason
 
@@ -209,57 +194,14 @@ let apply (doc : Patchbay_toml.patch_doc) (commit : Patchbay_drop_intake.dock_co
   Result.map_error Patchbay_toml.parse_error_to_string
     (Patchbay_toml.parse_toml ~id:doc.id (Patchbay_toml.to_toml_string next))
 
-let questions_of ~(asked : Patchbay_drop_intake.intake_question list) = function
-  | Patchbay_sticky_dock.Session_awaiting_intake { questions; _ } -> questions
-  | Patchbay_sticky_dock.Session_idle | Patchbay_sticky_dock.Session_dragging _ -> asked
-
-(* When the answers close a loop the engine adds its feedback questions and
-   reports the first of them as missing; they come back with the rest. *)
-let submit ~ctx ~answers ~docked ~(asked : Patchbay_drop_intake.intake_question list) session =
-  match Patchbay_sticky_dock.submit_intake ~ctx ~answers session with
-  | Ok (_, commit) -> docked commit
-  | Error (next, error) -> (
-      let waiting rejection =
-        Ok
-          (Needs_answers
-             { questions = questions_of ~asked next; rejected = Some rejection })
-      in
-      match error with
-      | Patchbay_drop_intake.Missing_required_answer field_id -> waiting (Answer_missing field_id)
-      | Patchbay_drop_intake.Invalid_answer { field_id; detail } ->
-          waiting (Answer_invalid { field_id; detail })
-      | Patchbay_drop_intake.Commit_refused reason -> waiting (Answers_refused reason)
-      | Patchbay_drop_intake.Layout_failed _ | Patchbay_drop_intake.No_active_intake_session
-      | Patchbay_drop_intake.No_latched_target ->
-          Error (Patchbay_drop_intake.intake_error_to_string error))
-
 let dock ~is_admin ~catalog ~peers ~subject ~target ~answers
     (doc : Patchbay_toml.patch_doc) =
   let ctx = context ~is_admin ~catalog ~peers doc in
-  let docked (commit : Patchbay_drop_intake.dock_commit) =
-    Result.map
-      (fun doc -> Docked { doc; focus = commit.focus_module })
-      (apply doc commit)
-  in
-  match Patchbay_drop_target.evaluate_target_compatibility ~ctx ~subject target with
-  | Error reason -> Ok (Refused reason)
-  | Ok () -> (
-      let latch : Patchbay_drop_board.sticky_latch =
-        { target; anchor = { x = 0.; y = 0. }; distance = 0. }
-      in
-      let dragging =
-        Patchbay_sticky_dock.Session_dragging { subject; latch = Some latch; last_refused = None }
-      in
-      match Patchbay_sticky_dock.drop_drag ~ctx dragging with
-      | Error (Patchbay_drop_intake.Commit_refused reason) -> Ok (Refused reason)
-      | Error
-          (( Patchbay_drop_intake.Missing_required_answer _ | Patchbay_drop_intake.Invalid_answer _
-           | Patchbay_drop_intake.Layout_failed _ | Patchbay_drop_intake.No_active_intake_session
-           | Patchbay_drop_intake.No_latched_target ) as error) ->
-          Error (Patchbay_drop_intake.intake_error_to_string error)
-      | Ok (_, Patchbay_sticky_dock.Drop_no_target) -> Error "dock dropped with no target"
-      | Ok (_, Patchbay_sticky_dock.Drop_committed commit) -> docked commit
-      | Ok (session, Patchbay_sticky_dock.Drop_awaiting_intake { questions; latch = _ }) -> (
-          match answers with
-          | [] -> Ok (Needs_answers { questions; rejected = None })
-          | _ :: _ -> submit ~ctx ~answers ~docked ~asked:questions session))
+  let* outcome = Patchbay_drop.drop ~ctx ~subject ~target ~answers in
+  match outcome with
+  | Patchbay_drop.Refused reason -> Ok (Refused reason)
+  | Patchbay_drop.Needs_answers { questions; rejected } ->
+      Ok (Needs_answers { questions; rejected })
+  | Patchbay_drop.Committed commit ->
+      let* doc = apply doc commit in
+      Ok (Docked { doc; focus = commit.focus_module })

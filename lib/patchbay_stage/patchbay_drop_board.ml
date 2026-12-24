@@ -1,39 +1,6 @@
 module FC = Patchbay_first_class
 module BL = Patchbay_bay_layout
 
-type point2d = {
-  x : float;
-  y : float;
-}
-
-type snap_thresholds = {
-  acquire_radius : float;
-  release_radius : float;
-  switch_margin : float;
-}
-
-let validate_thresholds ~acquire_radius ~release_radius ~switch_margin =
-  if
-    not
-      (Float.is_finite acquire_radius
-      && Float.is_finite release_radius
-      && Float.is_finite switch_margin)
-  then
-    Error "snap thresholds must be finite floats"
-  else if acquire_radius <= 0.0 then
-    Error "acquire_radius must be strictly positive"
-  else if release_radius < acquire_radius then
-    Error "release_radius must be >= acquire_radius"
-  else if switch_margin <= 0.0 then
-    Error "switch_margin must be strictly positive"
-  else if switch_margin > release_radius then
-    Error "switch_margin must be <= release_radius"
-  else
-    Ok { acquire_radius; release_radius; switch_margin }
-
-let distance_2d (a : point2d) (b : point2d) =
-  Float.hypot (a.x -. b.x) (a.y -. b.y)
-
 type utility_decl = {
   id : FC.slug;
   kind : FC.utility_kind;
@@ -117,18 +84,6 @@ type snap_target =
   | Snap_in_jack of FC.in_jack
   | Snap_in_card of FC.module_addr
 
-let snap_target_key = function
-  | Snap_bay_gap { insert_index } -> Printf.sprintf "gap:%d" insert_index
-  | Snap_bay_slot { bay_index; slot_index } ->
-      Printf.sprintf "slot:%d:%d" bay_index slot_index
-  | Snap_cable_splice { cable_id } ->
-      Printf.sprintf "splice:%d:%s" (String.length cable_id) cable_id
-  | Snap_in_jack j -> "in_jack:" ^ FC.in_jack_to_string j
-  | Snap_in_card a -> "in_card:" ^ FC.module_addr_to_string a
-
-let equal_snap_target a b =
-  String.equal (snap_target_key a) (snap_target_key b)
-
 type refusal_reason =
   | Refuse_output_only_target of string
   | Refuse_no_compatible_ports of string
@@ -158,30 +113,6 @@ let refusal_reason_to_string = function
   | Refuse_duplicate_cable detail -> "duplicate cable: " ^ detail
   | Refuse_invalid_subject_target_pair detail ->
       "invalid drag target: " ^ detail
-
-type snap_candidate = {
-  target : snap_target;
-  anchor : point2d;
-}
-
-type sticky_latch = {
-  target : snap_target;
-  anchor : point2d;
-  distance : float;
-}
-
-type snap_resolution =
-  | Snap_free
-  | Snap_latched of sticky_latch
-  | Snap_near_refused of {
-      target : snap_target;
-      distance : float;
-      reason : refusal_reason;
-    }
-
-(* ------------------------------------------------------------------------- *)
-(* Internal catalog, cycle, feedback & port option helpers                   *)
-(* ------------------------------------------------------------------------- *)
 
 let utility_pairs_of (utilities : utility_decl list) =
   List.map (fun (u : utility_decl) -> (u.id, u.kind)) utilities

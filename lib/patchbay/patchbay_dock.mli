@@ -1,5 +1,5 @@
-(** Docks a module or a cable onto a patch document with
-    {!Patchbay_sticky_dock}, and writes the result back as a document.
+(** Docks a module or a cable onto a patch document with {!Patchbay_drop},
+    and writes the result back as a document.
 
     One call is one drop. Nothing is kept between calls and nothing is stored:
     the caller sends the drop again with an answer for every question it was
@@ -19,7 +19,7 @@ type catalog =
   ; tools : string list
   }
 
-(** The patch as {!Patchbay_sticky_dock} reads it. [peers] are the other
+(** The patch as {!Patchbay_drop} reads it. [peers] are the other
     patches whose cables take part in the cycle check. *)
 val context :
   is_admin:bool ->
@@ -39,18 +39,6 @@ val check_targets :
   Patchbay_toml.patch_doc ->
   (unit, Patchbay_drop_board.refusal_reason) result list
 
-(** Why the answers sent with a drop did not dock it. *)
-type rejection =
-  | Answer_missing of string  (** The [field_id] of a question left open. *)
-  | Answer_invalid of
-      { field_id : string
-      ; detail : string
-      }
-  | Answers_refused of Patchbay_drop_board.refusal_reason
-      (** The answers name a drop the patch does not take. *)
-
-val rejection_to_string : rejection -> string
-
 type outcome =
   | Docked of
       { doc : Patchbay_toml.patch_doc
@@ -59,13 +47,9 @@ type outcome =
       (** The document after the drop. It is not stored. *)
   | Needs_answers of
       { questions : Patchbay_drop_intake.intake_question list
-      ; rejected : rejection option
+      ; rejected : Patchbay_drop.rejection option
       }
-      (** The drop is allowed and waits on [questions]. [rejected] says why the
-          answers sent with this call were not enough; it is [None] when none
-          were sent. [questions] can be longer than the list the answers were
-          written for: answers that close a loop add the questions about how
-          the loop wakes. *)
+      (** The drop is allowed and waits on [questions]. *)
   | Refused of Patchbay_drop_board.refusal_reason
       (** The target does not take this subject. *)
 

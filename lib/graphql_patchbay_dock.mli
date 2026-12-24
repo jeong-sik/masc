@@ -1,4 +1,4 @@
-(** GraphQL shapes of sticky docking over the editor's unsaved patch document:
+(** GraphQL shapes of docking over the editor's unsaved patch document:
     one drop ([Query.patchbayDock]) and which targets a drag may latch onto
     ([Query.patchbayDockTargets]).
 
@@ -27,7 +27,7 @@ type 'patch drop_outcome =
       }
   | Needs_answers of
       { questions : Patchbay_drop_intake.intake_question list
-      ; rejected : Patchbay_dock.rejection option
+      ; rejected : Patchbay_drop.rejection option
       }
   | Refused of Patchbay_drop_board.refusal_reason
   | Invalid_draft of string

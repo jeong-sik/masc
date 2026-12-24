@@ -1,27 +1,5 @@
 (** The board something is dropped on: its patch and add-ons, what can be dragged, where it can land, and why a drop is refused. *)
 
-type point2d = {
-  x : float;
-  y : float;
-}
-
-type snap_thresholds = private {
-  acquire_radius : float;
-  release_radius : float;
-  switch_margin : float;
-}
-
-val validate_thresholds :
-  acquire_radius:float ->
-  release_radius:float ->
-  switch_margin:float ->
-  (snap_thresholds, string) result
-(** Construct validated hysteresis thresholds requiring all three values to be
-    finite, [0.0 < acquire_radius <= release_radius], and
-    [0.0 < switch_margin <= release_radius]. Because {!snap_thresholds} is a
-    [private] record, {!resolve_pointer_snap} and {!move_drag} only accept
-    validated values. *)
-
 type utility_decl = {
   id : Patchbay_first_class.slug;
   kind : Patchbay_first_class.utility_kind;
@@ -89,8 +67,6 @@ type snap_target =
   | Snap_in_jack of Patchbay_first_class.in_jack
   | Snap_in_card of Patchbay_first_class.module_addr
 
-val equal_snap_target : snap_target -> snap_target -> bool
-
 type refusal_reason =
   | Refuse_output_only_target of string
   | Refuse_no_compatible_ports of string
@@ -104,28 +80,6 @@ type refusal_reason =
   | Refuse_invalid_subject_target_pair of string
 
 val refusal_reason_to_string : refusal_reason -> string
-
-type snap_candidate = {
-  target : snap_target;
-  anchor : point2d;
-}
-
-type sticky_latch = {
-  target : snap_target;
-  anchor : point2d;
-  distance : float;
-}
-
-type snap_resolution =
-  | Snap_free
-  | Snap_latched of sticky_latch
-  | Snap_near_refused of {
-      target : snap_target;
-      distance : float;
-      reason : refusal_reason;
-    }
-
-val distance_2d : point2d -> point2d -> float
 
 val template_is_output_only : module_template -> bool
 

@@ -50,12 +50,6 @@ type intake_error =
   | Invalid_answer of { field_id : string; detail : string }
   | Commit_refused of Patchbay_drop_board.refusal_reason
   | Layout_failed of Patchbay_bay_layout.layout_error
-  | No_active_intake_session
-  | No_latched_target
-
-val intake_error_to_string : intake_error -> string
-
-val merge_answers : prev:('a * 'b) list -> incoming:('a * 'b) list -> ('a * 'b) list
 
 val get_string_answer :
   required:bool -> ?default:string -> ?trim:bool -> string -> (string * intake_answer) list ->

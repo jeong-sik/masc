@@ -21,7 +21,7 @@ type 'patch drop_outcome =
       }
   | Needs_answers of
       { questions : Patchbay_drop_intake.intake_question list
-      ; rejected : Patchbay_dock.rejection option
+      ; rejected : Patchbay_drop.rejection option
       }
   | Refused of Patchbay_drop_board.refusal_reason
   | Invalid_draft of string
@@ -290,7 +290,7 @@ type 'patch docked =
 
 type waiting =
   { waiting_on : Patchbay_drop_intake.intake_question list
-  ; waiting_rejected : Patchbay_dock.rejection option
+  ; waiting_rejected : Patchbay_drop.rejection option
   }
 
 let question_fields () =
@@ -447,7 +447,7 @@ let make_fields (type ctx patch)
            (fun v -> Schema.enum_value (refusal_code_name v) ~value:v)
            all_of_refusal_code)
   in
-  let rejected_typ : (ctx, Patchbay_dock.rejection option) Schema.typ =
+  let rejected_typ : (ctx, Patchbay_drop.rejection option) Schema.typ =
     Schema.obj "PatchbayDockRejected"
       ~doc:"Why the answers sent with the drop did not dock it."
       ~fields:
@@ -455,28 +455,28 @@ let make_fields (type ctx patch)
             ~doc:"The question whose answer is missing or wrong."
             ~typ:Schema.string
             ~args:Arg.[]
-            ~resolve:(fun _ (rejection : Patchbay_dock.rejection) ->
+            ~resolve:(fun _ (rejection : Patchbay_drop.rejection) ->
               match rejection with
-              | Patchbay_dock.Answer_missing field_id -> Some field_id
-              | Patchbay_dock.Answer_invalid { field_id; detail = _ } ->
+              | Patchbay_drop.Answer_missing field_id -> Some field_id
+              | Patchbay_drop.Answer_invalid { field_id; detail = _ } ->
                   Some field_id
-              | Patchbay_dock.Answers_refused _ -> None)
+              | Patchbay_drop.Answers_refused _ -> None)
         ; Schema.field "refusal"
             ~doc:"Set when the answers name a drop the patch does not take."
             ~typ:refusal_code_typ
             ~args:Arg.[]
-            ~resolve:(fun _ (rejection : Patchbay_dock.rejection) ->
+            ~resolve:(fun _ (rejection : Patchbay_drop.rejection) ->
               match rejection with
-              | Patchbay_dock.Answers_refused reason ->
+              | Patchbay_drop.Answers_refused reason ->
                   Some (refusal_code_of reason)
-              | Patchbay_dock.Answer_missing _
-              | Patchbay_dock.Answer_invalid _ ->
+              | Patchbay_drop.Answer_missing _
+              | Patchbay_drop.Answer_invalid _ ->
                   None)
         ; Schema.field "detail"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
             ~resolve:(fun _ rejection ->
-              Patchbay_dock.rejection_to_string rejection)
+              Patchbay_drop.rejection_to_string rejection)
         ]
   in
   let docked_typ : (ctx, patch docked option) Schema.typ =

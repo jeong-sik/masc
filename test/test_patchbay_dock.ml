@@ -45,7 +45,7 @@ let docked = function
         (List.length questions)
         (match rejected with
          | None -> ""
-         | Some rejection -> ": " ^ Dock.rejection_to_string rejection)
+         | Some rejection -> ": " ^ Patchbay_drop.rejection_to_string rejection)
   | Dock.Refused reason ->
       Alcotest.failf "expected a docked patch, refused: %s"
         (Patchbay_drop_board.refusal_reason_to_string reason)

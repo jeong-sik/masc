@@ -78,6 +78,7 @@ import { announceRuntimeTomlWritten } from '../../lib/runtime-toml-source-genera
 import { ReposTab } from '../infra/repos-tab'
 import { PromptsTab } from '../runtime/prompts-tab'
 import { RuntimeConfigTab } from '../runtime/runtime-config-tab'
+import { LIVE_VALUES_TITLE } from '../runtime/live-values-title'
 import { reloadScopeNotice } from './types'
 
 const TARGET = 'runtime'
@@ -504,7 +505,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     if (!adminLocked) navItems.push({
       id: 'page:params',
       label: '/params',
-      description: '실시간 파라미터',
+      description: LIVE_VALUES_TITLE,
       category: 'Pages',
       keywords: ['parameters', '실시간', '파라미터'],
       onSelect: () => openByCommand('file', `${ROUTE.settings}?section=${PARAMS_SECTION}`),
@@ -600,7 +601,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
                   onClick=${() => setToggled((prev) => ({ ...prev, [section.key]: !open }))}>
                   <${Chevron} size=${14} aria-hidden="true" />
                   <span>${section.title}</span>
-                  <span className="mono tnum set-section-count">${section.fields.length}</span>
+                  <span className="tnum set-section-count">설정 ${section.fields.length}개</span>
                 </button>
               `
               : section.title}

@@ -3,6 +3,7 @@ import { html } from '../../lib/html'
 import { useEffect, useId, useRef, useState, type SyntheticEvent } from 'react'
 import { clearRuntimeParam, fetchRuntimeParams, setRuntimeParam, type RuntimeParam } from '../../api/dashboard-runtime'
 import { authSession, canAccessAdmin, isEpochCurrent } from '../../core'
+import { LIVE_VALUES_TITLE } from './live-values-title'
 
 type ParamValue = string | number | boolean
 type ParamEdit = { kind: 'set'; key: string; value: ParamValue } | { kind: 'clear'; key: string }
@@ -135,15 +136,15 @@ export function RuntimeParamsPanel({ epoch }: { epoch: number }) {
   return html`
     <section className="flex min-w-0 flex-col gap-3 px-4 py-4 sm:px-6" aria-labelledby=${`${id}-title`}>
       <div className="flex flex-wrap items-center gap-2">
-        <h2 id=${`${id}-title`} className="text-base font-semibold">실시간 파라미터</h2>
+        <h2 id=${`${id}-title`} className="text-base font-semibold">${LIVE_VALUES_TITLE}</h2>
         <button type="button" className="btn-ghost" disabled=${busy} onClick=${() => void read()}>현재값 새로고침</button>
       </div>
       ${feedback && html`<p role=${feedback.kind === 'error' ? 'alert' : 'status'}>${feedback.text}</p>`}
       ${busy && html`<p role="status">서버 응답을 기다리는 중입니다.</p>`}
-      ${rows?.length === 0 && html`<p className="ap-muted">등록된 파라미터가 없습니다.</p>`}
+      ${rows?.length === 0 && html`<p className="ap-muted">바꿀 수 있는 값이 없습니다.</p>`}
       ${selected && html`
         <div className="flex flex-col gap-2">
-          <label htmlFor=${`${id}-key`}>파라미터</label>
+          <label htmlFor=${`${id}-key`}>바꿀 값</label>
           <select id=${`${id}-key`} className="ap-select mono" disabled=${busy} value=${selected.key}
             onChange=${(event: SyntheticEvent) => {
               setKey((event.currentTarget as HTMLSelectElement).value)
@@ -156,7 +157,7 @@ export function RuntimeParamsPanel({ epoch }: { epoch: number }) {
           <dl className="flex flex-wrap gap-4">
             <div><dt>현재값</dt><dd className="mono">${displayValue(selected.current)}</dd></div>
             <div><dt>설정된 기본값</dt><dd className="mono">${displayValue(selected.default)}</dd></div>
-            ${selected.has_override && html`<div><dt>적용 중</dt><dd>실시간 변경값</dd></div>`}
+            ${selected.has_override && html`<div><dt>적용 중</dt><dd>여기서 바꾼 값</dd></div>`}
           </dl>
         </div>
         <form className="flex flex-col gap-2" onSubmit=${(event: SyntheticEvent) => {

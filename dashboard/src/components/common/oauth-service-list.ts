@@ -128,7 +128,7 @@ export function OAuthServiceList<T extends Service>({ providers, preferredProvid
             setQuery('')
           }}
         >
-          서비스 추가 (${available.length})
+          서비스 추가 · ${available.length}개 중에서 고르기
         </button>
         <div id=${id} hidden=${!expanded} onKeyDown=${onKeyDown}>
           ${expanded && html`

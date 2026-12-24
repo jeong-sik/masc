@@ -53,7 +53,7 @@ export function simpleConnectionSummary(row: GateConnectorRow): Status {
       const bindingsUnreadable = row.bindings?.kind === 'unreadable'
       const hasError = bindingsUnreadable || Boolean(row.error.trim())
       if (row.connector_id === 'telegram') {
-        if (!bindingsUnreadable && !botTokenPresent(row)) return { label: '봇 토큰 미설정', tone: 'warn' }
+        if (!bindingsUnreadable && !botTokenPresent(row)) return { label: '봇 토큰 미설정', tone: null }
         return { label: hasError ? '설정·저장소 확인 필요' : '오프라인', tone: 'warn' }
       }
       if (row.connector_id === 'imessage') {

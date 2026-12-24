@@ -160,7 +160,7 @@ function renderSetupGuide(
                 (그룹방 모든 메시지를 받으려면 <code>/setprivacy → Disable</code> 설정 필요)
               </li>
               <li>
-                발급받은 토큰을 위 입력창에 등록한 뒤, 봇과 1:1 대화를 시작하거나 그룹방에 초대한 뒤 아래 <strong>2. 연결된 대화방 · Keeper 관리</strong>에서 숫자 채팅 ID(그룹은 음수, 예: <code>-100...</code>)와 Keeper를 연결하세요.
+                발급받은 토큰을 위 입력창에 등록한 뒤, 봇과 1:1 대화를 시작하거나 그룹방에 초대한 뒤 아래 <strong>연결된 대화방 · Keeper 관리</strong>에서 숫자 채팅 ID(그룹은 음수, 예: <code>-100...</code>)와 Keeper를 연결하세요.
               </li>
             </ol>
           </div>
@@ -184,10 +184,10 @@ function renderSetupGuide(
                 답장 전송을 위해 <strong>개인정보 보호 및 보안 → 자동화</strong>에서 <strong>메시지(Messages.app)</strong> 제어를 허용하고, 이 Mac의 메시지 앱을 Apple 계정에 로그인된 상태로 유지하세요.
               </li>
               <li>
-                <strong>안전 기본값(<code>self-chat</code>):</strong> 실수로 타인이나 그룹방에 답장하지 않도록 기본값은 <strong>나와의 채팅</strong>에만 응답합니다. 원래 대화방에 직접 답장하려면 아래 <strong>2. iMessage 설정</strong>에서 <code>source-chat</code>으로 바로 전환할 수 있습니다.
+                <strong>안전 기본값(<code>self-chat</code>):</strong> 실수로 타인이나 그룹방에 답장하지 않도록 기본값은 <strong>나와의 채팅</strong>에만 응답합니다. 원래 대화방에 직접 답장하려면 아래 <strong>iMessage 설정</strong>에서 <code>source-chat</code>으로 바로 전환할 수 있습니다.
               </li>
               <li>
-                아래 <strong>3. 연결된 대화방 · Keeper 관리</strong>의 대화방 ID에는 <code>iMessage;-;</code> 접두사 없는 <strong><code>chat_identifier</code></strong>(예: <code>+821012345678</code>, Apple ID 이메일, 그룹은 <code>chat42</code>)를 입력하세요.
+                아래 <strong>연결된 대화방 · Keeper 관리</strong>의 대화방 ID에는 <code>iMessage;-;</code> 접두사 없는 <strong><code>chat_identifier</code></strong>(예: <code>+821012345678</code>, Apple ID 이메일, 그룹은 <code>chat42</code>)를 입력하세요.
               </li>
             </ol>
             <div className="conn-row-actions" style=${{ marginTop: 'var(--sp-2)' }}>
@@ -222,7 +222,7 @@ function renderSetupGuide(
                 서버에서 ${displayName} 커넥터 설정을 완료해 상태가 <strong>연결됨</strong>으로 바뀌는지 확인하세요.
               </li>
               <li>
-                아래 <strong>2. 연결된 대화방 · Keeper 관리</strong>에서 대화방 ID와 담당 Keeper를 연결하세요.
+                아래 <strong>연결된 대화방 · Keeper 관리</strong>에서 대화방 ID와 담당 Keeper를 연결하세요.
               </li>
             </ol>
           </div>
@@ -858,9 +858,9 @@ export function SimpleConnectorSection({
 
   let telegramSourceDesc = '설정된 Telegram 봇 토큰을 사용 중입니다.'
   if (row.credential_source === 'file') {
-    telegramSourceDesc = '서버 전용 보호 파일(0600)에 저장된 토큰을 사용 중입니다.'
+    telegramSourceDesc = '서버만 읽는 파일에 저장된 토큰을 씁니다.'
   } else if (row.credential_source === 'env') {
-    telegramSourceDesc = '환경변수 토큰을 사용 중입니다. 새 토큰을 등록하면 보호 파일(0600)이 우선 적용됩니다.'
+    telegramSourceDesc = '환경변수의 토큰을 씁니다. 여기서 토큰을 등록하면 등록한 것을 먼저 씁니다.'
   }
 
   let telegramSubmitLabel = '봇 토큰 등록'
@@ -871,7 +871,6 @@ export function SimpleConnectorSection({
   const unset = canAdmin && !disabled && invalidReason === null
     && (kind === 'telegram' ? !telegramTokenPresent || (row.bindings?.kind === 'read' && bindingRows.length === 0) : row.imessage?.chat_db_readable === false)
   const knownReplyMode = IMESSAGE_REPLY_MODE_OPTIONS.some((opt) => opt.value === imessageReplyMode)
-  const bindingsStepNumber = kind === 'imessage' ? '3' : '2'
 
   return html`
     <div
@@ -883,7 +882,7 @@ export function SimpleConnectorSection({
       <div className="conn-block" data-testid="simple-step-status">
         <div className="conn-block-title">
           <div className="kp-pill-row">
-            <h3>1. ${row.display_name} 연결</h3>
+            <h3>${row.display_name} 연결</h3>
             <span className="kp-pill" data-tone=${statusBadge.tone} data-testid="simple-status-pill">
               ${statusBadge.label}
             </span>
@@ -965,7 +964,7 @@ export function SimpleConnectorSection({
               data-testid="telegram-token-delete-confirm-bar"
             >
               <span className="conn-confirm-text">
-                저장된 Telegram 봇 토큰 파일(0600)을 삭제합니다. 환경변수에 토큰이 없으면 Telegram 연결이 중단됩니다.
+                저장된 Telegram 봇 토큰을 지웁니다. 환경변수에 토큰이 없으면 Telegram 연결이 끊깁니다.
               </span>
               <div className="conn-row-actions">
                 <button
@@ -1054,7 +1053,7 @@ export function SimpleConnectorSection({
         <div className="conn-block" data-testid="imessage-config-block">
           <div className="conn-block-title">
             <div className="kp-pill-row">
-              <h3>2. iMessage 설정</h3>
+              <h3>iMessage 설정</h3>
             </div>
           </div>
 
@@ -1252,7 +1251,7 @@ export function SimpleConnectorSection({
       <!-- Bindings Step: Bound Chats & Keeper Management -->
       <div className="conn-block" data-testid="simple-step-bindings">
         <div className="conn-block-title">
-          <h3>${bindingsStepNumber}. 연결된 대화방 · Keeper 관리</h3>
+          <h3>연결된 대화방 · Keeper 관리</h3>
           <div
             className="ap-seg"
             role="radiogroup"

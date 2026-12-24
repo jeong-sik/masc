@@ -5165,7 +5165,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(hdr.container.textContent).toContain('connection reset by peer')
     expect(hdr.container.textContent).toContain('retry_later')
     expect(hdr.container.textContent).toContain('성공 2 · 휴식 1 · 실패 4')
-    expect(hdr.container.textContent).toContain('Ctx ~61%')
+    expect(hdr.container.textContent).toContain('~61%')
     hdr.unmount()
   })
 

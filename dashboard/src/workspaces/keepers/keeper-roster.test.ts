@@ -254,11 +254,11 @@ describe('a roster row', () => {
     ])
     // No runtime has measured a context it never had, so the row carries no Ctx pill.
     expect(seen.get('a-declared')).toMatchObject({
-      line: '모델 연결 확인 · 샌드박스 확인', side: '시작 안 함', tone: 'idle',
+      line: '모델 연결 확인 필요 · 샌드박스 확인 필요', side: '시작 안 함', tone: 'idle',
       lines: [['kp-roster-name'], ['kp-roster-state', 'kp-roster-sub']],
     })
     expect(seen.get('b-invalid')).toMatchObject({
-      line: '선언 수정 필요 · 모델 연결 확인 · 샌드박스 확인', side: '시작 안 함', tone: 'bad',
+      line: '선언 수정 필요 · 모델 연결 확인 필요 · 샌드박스 확인 필요', side: '시작 안 함', tone: 'bad',
     })
   })
 

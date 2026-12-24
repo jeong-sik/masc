@@ -310,7 +310,7 @@ export function providerLabel(provider: StoragePreset['provider']): string {
     case 'GOOGLE_DRIVE': return 'Google Drive'
     case 'ONEDRIVE': return 'OneDrive'
     case 'EXTERNAL_DRIVE': return '외장 드라이브'
-    case 'LOCAL': return '로컬 공용 폴더'
+    case 'LOCAL': return '로컬 공유 폴더'
     default: return '공유 폴더'
   }
 }

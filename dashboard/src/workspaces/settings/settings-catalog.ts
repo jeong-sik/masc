@@ -86,14 +86,14 @@ export const SETTINGS_PAGES = [
     about: { ko: 'Keeper 기억의 크기와 새 글을 어느 Keeper에게 보일지 정합니다.', en: 'Choose how large Keeper memory is and which Keepers see a new post.' },
     sections: [
       { id: 'memory', title: { ko: 'Keeper 기억', en: 'Keeper memory' }, holds: ['memory_os.recall', 'memory_os.digest_max_bytes', 'memory_os.librarian', 'memory_os.read_max_turns', 'memory_os.facts_max_bytes', 'memory_os'] },
-      { id: 'typesafeai', title: { ko: 'TypeSafe AI로 고르기', en: 'Choosing with TypeSafe AI' }, holds: ['typesafeai'] },
+      { id: 'typesafeai', title: { ko: 'TypeSafe AI에 맡기는 판단', en: 'What TypeSafe AI decides' }, holds: ['typesafeai'] },
       { id: 'board', title: { ko: '게시판 저장', en: 'Saving the board' }, holds: ['board'], closed: true },
       { id: 'candle', title: { ko: 'Candle', en: 'Candle' }, holds: ['candle'], closed: true },
     ],
   },
   {
     id: 'media',
-    title: { ko: '음성 · 이미지', en: 'Voice & Images' },
+    title: { ko: '파일 · 이미지 · 음성', en: 'Files, Images & Voice' },
     about: { ko: '주고받는 파일, 이미지, 음성의 크기와 시간을 정합니다.', en: 'Set the size and time limits of files, images and voice.' },
     sections: [
       { id: 'attachments', title: { ko: '받는 첨부 파일', en: 'Received attachments' }, holds: ['attachments'] },

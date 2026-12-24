@@ -1,5 +1,6 @@
 import type { SettingsItem } from '../../api/settings-transfer'
 import type { SecretGroup } from '../../api/settings-secrets'
+import { LIVE_VALUES_TITLE } from '../runtime/live-values-title'
 
 /** What the settings export and import call each item. */
 export const SETTINGS_ITEM_LABEL: Readonly<Record<SettingsItem, string>> = {
@@ -12,7 +13,7 @@ export const SETTINGS_ITEM_LABEL: Readonly<Record<SettingsItem, string>> = {
   patches: '패치',
   lane_addons: 'Lane Add-on 선언',
   candle_policy: 'Candle 정책',
-  live_parameters: '실시간 파라미터',
+  live_parameters: LIVE_VALUES_TITLE,
   repositories: '저장소 목록',
   presets: '프리셋',
   approval_modes: '승인 모드',

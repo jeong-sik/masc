@@ -546,21 +546,24 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                   ${failing ? `⚠ ${healthLabel}` : resting ? '⏸ 휴식 중' : keeper.paused ? COMMON_COPY.paused.ko : healthLabel}
                 </span>
               `}
-              <span
-                className="kp-pill"
-                data-ctx="true"
-                data-tone=${contextPillTone(ctxObs)}
-                title=${ctxDetail.tooltip}
-              >
-                Ctx ${ctxText}
-              </span>
+              <!-- A Keeper that never started has no context to measure and no fork to show. -->
+              ${!keeper.declaration && html`
+                <span
+                  className="kp-pill"
+                  data-ctx="true"
+                  data-tone=${contextPillTone(ctxObs)}
+                  title=${ctxDetail.tooltip}
+                >
+                  컨텍스트 ${ctxText}
+                </span>
+              `}
               ${keeper.active_turn && html`
                 <span className="kp-pill" data-turn-pill data-tone="brass" title=${turnPreview?.status_text || undefined}>
                   ● ${formatTurnLaneLabel(keeper.active_turn.lane)}${turnIsDoing ? ` · ${turnIsDoing.phrase}` : ''}
                 </span>
               `}
               <!-- A shortcut to the Fork tab: a phone reaches it from the tab picker. -->
-              ${canAdminLifecycle && props.activeTab !== 'work-sandbox' && !props.compact && !isMobileViewport.value && html`
+              ${canAdminLifecycle && !keeper.declaration && props.activeTab !== 'work-sandbox' && !props.compact && !isMobileViewport.value && html`
                 <button type="button" className="kp-pill" data-tone="info"
                   title="분기 대기열과 부모 턴 입력 보기" onClick=${() => props.onSelectTab('work-sandbox')}>
                   Fork 흐름 ↗

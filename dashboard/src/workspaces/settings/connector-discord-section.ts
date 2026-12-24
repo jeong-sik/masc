@@ -69,12 +69,12 @@ function discordCredentialBadgeOf(row: GateConnectorRow): StatusBadge {
     case 'env':
       return { label: '토큰 설정됨 (환경변수)', tone: 'info' }
     case 'none':
-      return { label: '봇 토큰 미설정', tone: 'warn' }
+      return { label: '봇 토큰 미설정' }
     case undefined: {
       const present = Boolean(row.gateway?.bot_token_present ?? row.bot_token_present)
       return present
         ? { label: '토큰 설정됨', tone: 'ok' }
-        : { label: '봇 토큰 미설정', tone: 'warn' }
+        : { label: '봇 토큰 미설정' }
     }
   }
 }
@@ -494,9 +494,9 @@ export function DiscordConnectorSection({
   const tokenBusy = tokenSaving || tokenDeleting
   let discordSourceDesc = '설정된 Discord 봇 토큰을 사용 중입니다.'
   if (credentialSource === 'file') {
-    discordSourceDesc = '서버 전용 보호 파일(0600)에 저장된 토큰을 사용 중입니다.'
+    discordSourceDesc = '서버만 읽는 파일에 저장된 토큰을 씁니다.'
   } else if (credentialSource === 'env') {
-    discordSourceDesc = '환경변수 토큰을 사용 중입니다. 새 토큰을 등록하면 보호 파일(0600)이 우선 적용됩니다.'
+    discordSourceDesc = '환경변수의 토큰을 씁니다. 여기서 토큰을 등록하면 등록한 것을 먼저 씁니다.'
   }
   let discordTokenSubmitLabel = '봇 토큰 등록'
   if (tokenSaving) discordTokenSubmitLabel = '저장 중…'
@@ -778,7 +778,7 @@ export function DiscordConnectorSection({
       <div className="conn-block" data-testid="discord-step-status">
         <div className="conn-block-title">
           <div className="kp-pill-row">
-            <h3>1. Discord 연결</h3>
+            <h3>Discord 연결</h3>
             ${showAvailability && html`<${ChannelConnectionPill} state=${row.status} />`}
             ${gatewayBadge && html`
               <span className="kp-pill" data-tone=${gatewayBadge.tone} data-testid="discord-gateway-pill">
@@ -867,7 +867,7 @@ export function DiscordConnectorSection({
               data-testid="discord-token-delete-confirm-bar"
             >
               <span className="conn-confirm-text">
-                저장된 Discord 봇 토큰 파일(0600)을 삭제합니다. 환경변수에 토큰이 없으면 Discord 연결이 중단됩니다.
+                저장된 Discord 봇 토큰을 지웁니다. 환경변수에 토큰이 없으면 Discord 연결이 끊깁니다.
               </span>
               <div className="conn-row-actions">
                 <button
@@ -1003,7 +1003,7 @@ export function DiscordConnectorSection({
       <!-- Step 2: Per-Channel / Per-Server Keeper Bindings -->
       <div className="conn-block" data-testid="discord-step-bindings">
         <div className="conn-block-title">
-          <h3>2. 채널 · 서버별 Keeper 연결</h3>
+          <h3>채널 · 서버별 Keeper 연결</h3>
           <div
             className="ap-seg"
             role="radiogroup"

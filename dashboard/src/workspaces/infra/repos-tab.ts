@@ -318,7 +318,7 @@ export function ReposTab({ title, onInspect }: ReposTabProps) {
           <${RefreshButton} onRefresh=${refreshAll} />
           ${admin && html`
             <button type="button" className="btn-ghost" disabled=${scanning} onClick=${() => void handleScan()}>
-              ${scanning ? '찾는 중…' : '작업공간에서 모두 찾아 등록'}
+              ${scanning ? '찾는 중…' : '작업공간 폴더에서 저장소 모두 찾아 등록'}
             </button>
             ${!none && html`
               <button type="button" className=${showAddForm ? 'btn-ghost' : 'btn-primary'} aria-expanded=${showAddForm} onClick=${() => setShowAddForm((v) => !v)}>

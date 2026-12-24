@@ -1,10 +1,11 @@
 import { Check, Copy } from 'lucide-react'
-import { useState, type SyntheticEvent } from 'react'
+import { useState, type KeyboardEvent, type SyntheticEvent } from 'react'
 import type { ConfigFieldSpec as ConfigField } from '../../api/config-schema'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { configChoiceWord } from '../../lib/config-choice-words'
 import { tCommon } from '../../lib/copy'
 import { html } from '../../lib/html'
+import { isSubmitEnter } from '../../lib/keyboard'
 import { RUNTIME_TOML_PATH } from '../../routes/paths'
 import { changeValueText, numberAfterSave, ReloadPill, secretValueText, variableAfterSave } from './settings-change-preview'
 import type { FieldDraft } from './settings-drafts'
@@ -141,7 +142,7 @@ export function SettingsFieldRow({
     />
   `
   // The field kind alone picks the editor. A `text` value keeps its line breaks only in a `<textarea>`; an
-  // `<input>` drops them.
+  // `<input>` drops them. A `string` that was stored long also gets a `<textarea>`, to be read whole.
   const editor = () => {
     switch (kind.type) {
       case 'boolean': {
@@ -203,6 +204,22 @@ export function SettingsFieldRow({
                 else if (isOwnValue(field)) onChange(field, null, true)
                 else onRevert(field.full_key)
               }} />
+          `
+        }
+        if (shownValue(field).length > LONG_TEXT) {
+          // One line, as an `<input>` takes it: Enter does nothing, and a pasted line break becomes a space. A value
+          // the file already holds in lines keeps them.
+          const oneLine = !shownValue(field).includes('\n')
+          return html`
+            <textarea rows=${2} ...${control} disabled=${disabled} value=${display}
+              onKeyDown=${(e: KeyboardEvent) => {
+                if (oneLine && isSubmitEnter(e)) e.preventDefault()
+              }}
+              onInput=${(e: SyntheticEvent) => {
+                const { value } = e.target as HTMLTextAreaElement
+                onChange(field, oneLine ? value.replace(/\n+$/, '').replace(/\n+/g, ' ') : value)
+              }}
+              className="mono ap-textarea set-field-textarea" />
           `
         }
         return storedSize === null || unitId === undefined ? input(null) : html`

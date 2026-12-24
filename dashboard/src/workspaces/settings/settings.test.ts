@@ -17,6 +17,7 @@ import { SettingsWorkspace } from './index'
 import { SETTINGS_PAGES } from './settings-catalog'
 import { updateStagedEdits } from './settings-drafts'
 import { runtimeTomlSourceGeneration } from '../../lib/runtime-toml-source-generation'
+import { LIVE_VALUES_TITLE } from '../runtime/live-values-title'
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -969,7 +970,7 @@ describe('workspaces/settings', () => {
     expect(pills('[data-field-key="wire_capture.retention_days"]')).toEqual(['저장하면 바로 적용'])
     const size = () => container.querySelector<HTMLButtonElement>('[data-section="records/size"] button')!
     expect(size().getAttribute('aria-expanded')).toBe('false')
-    expect(size().querySelector('.set-section-count')!.textContent).toBe('1')
+    expect(size().querySelector('.set-section-count')!.textContent).toMatch(/\b1\D/)
     fireEvent.click(size())
     expect(size().getAttribute('aria-expanded')).toBe('true')
     expect(container.querySelector('[data-field-key="metrics.max_bytes"]')).not.toBeNull()
@@ -1166,7 +1167,7 @@ describe('workspaces/settings', () => {
     expect(container.querySelector('nav a[aria-current="page"]')?.textContent?.trim()).toBe('설정 파일')
     expect(container.querySelector('.set-nav-divider')?.getAttribute('role')).toBe('separator')
     const radios = [...advPanel.querySelectorAll<HTMLButtonElement>('[role="radio"]')]
-    const paramsBtn = radios.find((b) => b.textContent?.includes('실시간 파라미터'))!
+    const paramsBtn = radios.find((b) => b.textContent?.includes(LIVE_VALUES_TITLE))!
     const tomlBtn = radios.find((b) => b.textContent?.includes('runtime.toml'))!
     expect(paramsBtn.getAttribute('aria-checked')).toBe('true')
     expect(tomlBtn.getAttribute('aria-checked')).toBe('false')

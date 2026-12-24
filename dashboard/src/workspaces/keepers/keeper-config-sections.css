@@ -249,6 +249,11 @@
   font-size: var(--fs-12);
 }
 
+.kp-slack-bot-steps a {
+  color: var(--info-fg);
+  text-decoration: underline;
+}
+
 .kp-slack-bot-steps {
   display: grid;
   gap: var(--sp-1);

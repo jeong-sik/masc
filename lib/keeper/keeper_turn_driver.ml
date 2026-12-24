@@ -3390,8 +3390,8 @@ let run_named
             | Keeper_tools_agent_core.No_listing -> false
           in
           accepts_image_input, view.tools, view.agent_core_tools,
-          Keeper_official_client_host.Declared {
-            on_demand=view.on_demand_tool_names;result_bounds=view.result_bounds},
+          Keeper_official_client_host.declared_plan
+            ~on_demand:view.on_demand_tool_names ~result_bounds:view.result_bounds,
           loader_present
         | None ->
           let tools_on_wire = match runtime.Runtime_instance.execution, agent_ref with

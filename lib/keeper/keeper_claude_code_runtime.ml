@@ -18,7 +18,7 @@ let host_stop_turn_identity ~session_id ~turn_count =
 let project_messages ~started_at messages =
   let rendering = Keeper_official_client_context_codec.Session_start { started_at } in
   let rec loop system history = function
-    | [] -> Ok (List.rev system, List.rev history)
+    | [] -> List.rev system, List.rev history
     | (message : Agent_core.Types.message) :: rest ->
       (match message.role with
        | Agent_core.Types.System ->
@@ -1363,10 +1363,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
         retained_results
       |> Result.map_error internal_error in
     let started_at = Time_compat.now () in
-    (* Split before the retained results join the messages: they are a System
-       message, and a Start sends them in its prompt
-       ([prompt_after_retained_results]), not in the system prompt file. *)
-    let* system_messages, history = project_messages ~started_at prepared.messages in
+    let conversation = prepared.messages in
     let retained_message = Keeper_client_tool_outbox.carrier_message retained_carrier in
     let retained_notice =
       match Keeper_client_tool_outbox.standing_notice retained_carrier with
@@ -1396,14 +1393,28 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
        resumed settlement acknowledged; a start holds everything it composed.
        The frontier and the input report say so. *)
     let composed_context = prepared.composed_context in
-    let prompt, held_context =
+    (* A resume file only takes effect once the conversation is compacted and
+       the client records a new prompt. It keeps out what the resume prompt
+       carries, so that record never holds a stale copy of it. *)
+    let prompt, held_context, system_file_messages =
       match session_mode with
       | Runtime_claude_code.Start | Runtime_claude_code.Start_unsaved ->
-        ( Host.start_prompt prepared
-            (prompt_after_retained_results ~retained_message
-               (initial_turn_prompt ~session_started_at:started_at ~history ~goal))
+        (* Encoding a long conversation is CPU work over immutable messages.
+           The retained results are a System message, and a Start sends them in
+           its prompt ([prompt_after_retained_results]), not in the system
+           prompt file, so the split reads the conversation without them. *)
+        let prompt, system_messages =
+          Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+            let system_messages, history = project_messages ~started_at conversation in
+            ( Host.start_prompt prepared
+                (prompt_after_retained_results ~retained_message
+                   (initial_turn_prompt ~session_started_at:started_at ~history ~goal))
+            , system_messages ))
+        in
+        ( prompt
         , Host.start_held_context ~turn_observation:prepared.turn_observation
-            ?composed_context prepared.messages )
+            ?composed_context prepared.messages
+        , system_messages )
       | Runtime_claude_code.Resume { session_id } ->
         let goal =
           Keeper_turn_bridge.prepend_resume_handoff
@@ -1423,7 +1434,19 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
             ?composed_context
             prepared.messages
         in
-        delivery.prompt, delivery.held_context
+        let system_messages =
+          Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+            List.filter_map (fun (message : Agent_core.Types.message) ->
+              match message.role with
+              | Agent_core.Types.System when not (Host.is_carried_on_resume message) ->
+                Some (Host.encode_history_message message)
+              | Agent_core.Types.System
+              | Agent_core.Types.User
+              | Agent_core.Types.Assistant
+              | Agent_core.Types.Tool -> None)
+              prepared.messages)
+        in
+        delivery.prompt, delivery.held_context, system_messages
     in
     let context_frontier : Session_store.context_frontier =
       {message_count=List.length snapshot_messages;
@@ -1437,23 +1460,6 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
          | Runtime_claude_code.Start | Runtime_claude_code.Start_unsaved ->
            Host.Whole_input_transmitted prepared.messages
          | Runtime_claude_code.Resume _ -> Host.Held_by_client_session)
-    in
-    (* A resume file only takes effect once the conversation is compacted and
-       the client records a new prompt. It keeps out what the resume prompt
-       carries, so that record never holds a stale copy of it. *)
-    let system_file_messages =
-      match session_mode with
-      | Runtime_claude_code.Start | Runtime_claude_code.Start_unsaved -> system_messages
-      | Runtime_claude_code.Resume _ ->
-        prepared.messages
-        |> List.filter_map (fun (message : Agent_core.Types.message) ->
-          match message.role with
-          | Agent_core.Types.System when not (Host.is_carried_on_resume message) ->
-            Some (Host.encode_history_message message)
-          | Agent_core.Types.System
-          | Agent_core.Types.User
-          | Agent_core.Types.Assistant
-          | Agent_core.Types.Tool -> None)
     in
     (* On a resume the notice takes effect if this turn compacts: the client
        reads this file again then. *)

@@ -119,15 +119,17 @@ type loading_plan =
       (** Every projected tool loads on demand and declares no result bound.
           The shape every lane had before the bundle's declaration reached
           it; entry points that do not build a Keeper tool bundle keep it. *)
-  | Declared of
-      { on_demand : string list
-            (** Only these tools load on demand; every other projected tool
-                loads upfront. *)
-      ; result_bounds : (string * int) list
-            (** The byte ceiling of each tool whose result MASC bounds. A tool
-                absent here (an attached-service tool) is
-                {!Runtime_official_client_tool.Unbounded}. *)
-      }
+  | Declared of declared_loading
+
+and declared_loading
+
+val declared_plan :
+  on_demand:string list -> result_bounds:(string * int) list -> loading_plan
+(** Only the tools in [on_demand] load on demand; every other projected tool
+    loads upfront. [result_bounds] is the byte ceiling of each tool whose
+    result MASC bounds; a tool absent there (an attached-service tool) is
+    {!Runtime_official_client_tool.Unbounded}, and the first of two bounds for
+    one name holds. *)
 
 val loading_of_plan : loading_plan -> string -> Runtime_official_client_tool.loading
 (** [loading_of_plan plan name] is the loading a tool named [name] gets. *)

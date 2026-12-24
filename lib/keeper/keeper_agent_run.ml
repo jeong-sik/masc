@@ -1462,10 +1462,9 @@ let run_turn
     Schema_observation.surface ~site:Agent_core_surface
       (fun () -> List.map (fun (tool : Agent_core.Tool.t) -> tool.schema) agent_core_tools);
     let loading_plan =
-      Keeper_official_client_host.Declared
-        { on_demand = s.Keeper_run_tools_hooks.on_demand_tool_names
-        ; result_bounds = s.Keeper_run_tools_hooks.result_bounds
-        }
+      Keeper_official_client_host.declared_plan
+        ~on_demand:s.Keeper_run_tools_hooks.on_demand_tool_names
+        ~result_bounds:s.Keeper_run_tools_hooks.result_bounds
     in
     let hooks = s.Keeper_run_tools_hooks.hooks in
     let acc = s.Keeper_run_tools_hooks.acc in

@@ -20,14 +20,14 @@ let has_substring_at ~haystack ~pos ~needle =
   eq 0
 ;;
 
+(* Counts up to [stop] and reads no further. A search for the next newline
+   would run on to the end of the line from every place [old_string] might
+   start, and a file of one long line would cost the square of its length. *)
 let count_newlines ~text ~start ~stop =
   let rec loop i acc =
     if i >= stop
     then acc
-    else (
-      match String.index_from_opt text i '\n' with
-      | Some nl when nl < stop -> loop (nl + 1) (acc + 1)
-      | Some _ | None -> acc)
+    else loop (i + 1) (if Char.equal text.[i] '\n' then acc + 1 else acc)
   in
   loop start 0
 ;;

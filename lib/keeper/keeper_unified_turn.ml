@@ -630,16 +630,24 @@ let run_keeper_cycle
                  | Error (_ : Keeper_turn_log_store.read_error) ->
                    Keeper_turn_log_store.No_rolled_over_turn
                in
+               (* Whether the channel takes a post follows who may post there
+                  now; it is asked here, not on the worker that writes the
+                  prompt. *)
+               let origin_channel =
+                 Option.map
+                   (Keeper_wake_reply_delivery.origin ~keeper_name:meta.name)
+                   continuation_channel
+               in
                let render_prompt,prompt_parts =
                  Keeper_turn_preview.with_preparation ~writer:(Some preview)
                    ~turn_ref:(Some preparation_turn_ref) ~phase:Keeper_turn_preview.Prompt_preparation (fun () ->
                  Eio_guard.with_named_switch "turn:prompt" (fun () ->
+                 (* Every section is written from what the turn has read, so a
+                    worker writes them, as it does for each request below. *)
+                 Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
                  let prepared = Keeper_unified_prompt.prepare_prompt
                      ~turn_decision
-                     ~origin_channel:
-                       (Option.map
-                          (Keeper_wake_reply_delivery.origin ~keeper_name:meta.name)
-                          continuation_channel)
+                     ~origin_channel
                      ~current_task
                      ~active_goal_summaries
                      ~workspace_memory
@@ -654,7 +662,7 @@ let run_keeper_cycle
                    let recent_work = Keeper_recent_work.transmit ~base_path:config.base_path ~tools recent_work in
                    Keeper_unified_prompt.project_prompt prepared ?workspace_memory_access
                      ~own_recent_actions ~recent_work () in
-                 render_prompt,render_prompt observation.own_recent_actions []))
+                 render_prompt,render_prompt observation.own_recent_actions [])))
                in
                let { Keeper_unified_prompt.world_state; user_message; _ } = prompt_parts in
                let dynamic_context_for_tools = Some (fun access ->

@@ -2,6 +2,7 @@ type t =
   { patterns : Re.re list
   ; any_exact_value : Re.re option
   ; exact_values : string list
+  ; exact_values_by_first_byte : string list Iarray.t
   ; max_exact_value_len : int
   ; has_multiline_exact_value : bool
   }
@@ -36,10 +37,26 @@ type stream_release =
   ; consumed : int
   }
 
+let distinct_bytes = 256
+
+(* The values that start with each byte, in the order of [values]. A stream
+   asks at every byte of a long line which value starts there, and almost
+   every byte starts none of them. Every value has at least [min_secret_len]
+   bytes or is a spelling of one that has. *)
+let group_by_first_byte values =
+  let groups = Array.make distinct_bytes [] in
+  List.iter
+    (fun value ->
+       let first = Char.code value.[0] in
+       groups.(first) <- value :: groups.(first))
+    (List.rev values);
+  Iarray.of_array groups
+
 let empty =
   { patterns = []
   ; any_exact_value = None
   ; exact_values = []
+  ; exact_values_by_first_byte = group_by_first_byte []
   ; max_exact_value_len = 0
   ; has_multiline_exact_value = false
   }
@@ -373,6 +390,7 @@ let compile_exact_values values =
   { patterns
   ; any_exact_value
   ; exact_values = values
+  ; exact_values_by_first_byte = group_by_first_byte values
   ; max_exact_value_len
   ; has_multiline_exact_value
   }
@@ -639,8 +657,14 @@ let exact_value_starts_at text ~index value =
   && equal 1
 ;;
 
+let exact_values_starting_with redaction byte =
+  Iarray.get redaction.exact_values_by_first_byte (Char.code byte)
+;;
+
 let exact_value_at redaction text index =
-  List.find_opt (exact_value_starts_at text ~index) redaction.exact_values
+  List.find_opt
+    (exact_value_starts_at text ~index)
+    (exact_values_starting_with redaction text.[index])
 ;;
 
 let shift_piece offset = function
@@ -727,7 +751,10 @@ let exact_suffix_hold_from redaction text =
     let first = max 0 (len - redaction.max_exact_value_len) in
     let rec scan i =
       if i >= len then len
-      else if List.exists (is_prefix_of_value text ~start:i ~len) redaction.exact_values
+      else if
+        List.exists
+          (is_prefix_of_value text ~start:i ~len)
+          (exact_values_starting_with redaction text.[i])
       then i
       else scan (i + 1)
     in

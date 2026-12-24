@@ -694,6 +694,47 @@ let test_stream_redacts_secret_crossing_bounded_flush () =
   not_contains "secret crossing the bounded cut is hidden" (emitted ^ trailing) secret;
   contains "crossing secret leaves a marker" (emitted ^ trailing) "[REDACTED]"
 
+(* The stream looks a value up by the byte it starts with. Values that share
+   that byte, one of them inside another, and a value whose first byte is not
+   ASCII are masked as [redact_text] masks them, in a long line without an end
+   and in text that arrives a byte at a time. *)
+let test_stream_finds_each_value_by_its_first_byte () =
+  let base = temp_dir () in
+  Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
+  let keeper_name = "first-byte" in
+  let env = Filename.concat (secret_root_default ~base ~keeper_name) "env" in
+  let values =
+    [ "SHORT", "samebyte.one"
+    ; "LONGER", "samebyte.one.and.more"
+    ; "OTHER", "samebyte.two"
+    ; "HANGUL", "\xea\xb0\x80\xeb\x82\x98\xeb\x8b\xa4"
+    ]
+  in
+  List.iter (fun (name, value) -> write_file (Filename.concat env name) value) values;
+  let redaction = R.snapshot ~base_path:base ~keeper_name in
+  let streamed ~mode chunks =
+    let state = R.create_stream_state ~mode redaction in
+    let released = List.map (R.redact_stream_chunk state) chunks in
+    String.concat "" released ^ R.redact_stream_finish state
+  in
+  List.iter
+    (fun (name, value) ->
+       let around = " samebyte.none " ^ value ^ " same " in
+       (* The first bounded release ends at byte 4,096, inside the value. *)
+       let line = String.make 4_075 '.' ^ around ^ String.make 9_000 '.' in
+       let masked = R.redact_text redaction line in
+       contains (name ^ " is masked in the whole text") masked "[REDACTED] same ";
+       Alcotest.(check string)
+         (name ^ " in a long line")
+         masked
+         (streamed ~mode:R.Line_buffered [ line ]);
+       Alcotest.(check string)
+         (name ^ " a byte at a time")
+         (R.redact_text redaction around)
+         (streamed ~mode:R.Token_incremental
+            (List.init (String.length around) (fun i -> String.make 1 around.[i]))))
+    values
+
 let test_stream_bounds_overlapping_repeated_secret () =
   let base = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
@@ -1686,6 +1727,8 @@ let () =
             test_stream_redacts_secret_crossing_bounded_flush;
           Alcotest.test_case "redacts an escaped secret crossing a bounded flush" `Quick
             test_stream_redacts_an_escaped_secret_crossing_bounded_flush;
+          Alcotest.test_case "finds each value by its first byte" `Quick
+            test_stream_finds_each_value_by_its_first_byte;
           Alcotest.test_case "bounds an overlapping repeated secret" `Quick
             test_stream_bounds_overlapping_repeated_secret;
           Alcotest.test_case "stream text: exact secret split across deltas" `Quick

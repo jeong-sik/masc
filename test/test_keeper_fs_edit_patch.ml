@@ -1675,6 +1675,57 @@ let test_insert_step_edges () =
                         "the file has 2 lines; line 3 does not exist." message
    | Ok _ -> Alcotest.fail "a line past the end took an insert")
 
+(* Two megabytes on one line, where every third byte might start the text to
+   replace. The test ends only if the line is not read again from each. *)
+let test_a_long_line_is_read_once () =
+  let long_line = String.init 2_000_000 (fun i -> if i mod 3 = 0 then 'w' else 'a') in
+  let old_string = "width" and new_string = "height" in
+  match
+    Masc.Keeper_tool_patch.apply_patch ~old_string ~new_string ~replace_all:false
+      ("first\n" ^ long_line ^ old_string ^ "\nlast\n")
+  with
+  | Error message -> Alcotest.fail message
+  | Ok application ->
+    Alcotest.(check bool) "only that text changed" true
+      (String.equal application.Masc.Keeper_tool_patch.updated
+         ("first\n" ^ long_line ^ new_string ^ "\nlast\n"));
+    Alcotest.(check bool) "it is on the second line" true
+      (application.Masc.Keeper_tool_patch.line_occurrences
+       = Some
+           [ Keeper_file_change_evidence.edit_occurrence ~old_start_line:2 ~new_start_line:2
+               ~old_string ~new_string
+           ])
+
+let pool_jobs_named suffix =
+  let lanes = Pool_wait.to_json () in
+  [ "read"; "background" ]
+  |> List.concat_map (fun lane ->
+    lanes |> Json.member lane |> Json.member "by_name" |> Json.to_list)
+  |> List.filter (fun job ->
+    String.ends_with ~suffix (job |> Json.member "name" |> Json.to_string))
+  |> List.fold_left (fun total job -> total + (job |> Json.member "count" |> Json.to_int)) 0
+
+let test_patch_is_computed_on_the_pool () =
+  setup ~pool:true @@ fun ~config ~meta ~playground ~publication_recovery ->
+  let path = Filename.concat playground "src.ml" in
+  Fs_compat.save_file path "let x = 1\nlet y = 2\n";
+  let computed () = pool_jobs_named ".patch_current" in
+  let before = computed () in
+  let raw =
+    handle_file_write ~turn_sandbox_factory:None ~config ~meta ~publication_recovery
+      ~args:
+        (`Assoc
+          [ "path", `String path
+          ; "mode", `String "patch"
+          ; "old_string", `String "let y = 2"
+          ; "new_string", `String "let y = 3"
+          ])
+      ()
+  in
+  Alcotest.(check bool) "ok" true (parse_ok raw);
+  Alcotest.(check string) "the file" "let x = 1\nlet y = 3\n" (Fs_compat.load_file path);
+  Alcotest.(check int) "one pool job" (before + 1) (computed ())
+
 let stored_snapshot ~(config : Workspace.config) snapshots key =
   let store = Tool_blob_store.create ~base_path:config.base_path in
   match Tool_output.normalized_artifact_ref_of_json (Json.member key snapshots) with
@@ -1775,6 +1826,9 @@ let () =
             test_patch_edit_snapshots_redact_a_keepers_own_value_on_the_pool;
           Alcotest.test_case "patch rejection recovers with corrected arguments" `Quick test_patch_rejection_recovers_with_corrected_arguments;
           Alcotest.test_case "identical edit is an observed no change" `Quick test_identical_edit_preserves_file_and_records_no_change;
+          Alcotest.test_case "a long line is read once" `Quick test_a_long_line_is_read_once;
+          Alcotest.test_case "a patch is computed on the pool" `Quick
+            test_patch_is_computed_on_the_pool;
           Alcotest.test_case "unique match replaces" `Quick
             test_patch_unique_match;
           Alcotest.test_case "snapshot store failure preserves successful edit" `Quick

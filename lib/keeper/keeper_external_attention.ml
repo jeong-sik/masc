@@ -756,7 +756,11 @@ let first_items ~path ~event_ids rows =
 
 let recorded_items_by_event_ids ~base_path ~keeper_name ~event_ids =
   let path = attention_path ~base_path ~keeper_name in
-  read_complete ~path ~missing:[] ~decode:(first_items ~event_ids)
+  let name = __FUNCTION__ in
+  (* Finding a row hashes the whole log, and reads it all when the lookup
+     before was in another log, so a worker does it. *)
+  read_complete ~path ~missing:[] ~decode:(fun ~path rows ->
+    Domain_pool_ref.submit_cpu_or_inline ~name (fun () -> first_items ~path ~event_ids rows))
 ;;
 
 let discord_message_dedupe_key ~conversation_id ~message_id =

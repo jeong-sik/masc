@@ -36,6 +36,24 @@ let forget_refusal ~base_path ~name =
   let key = refusal_key ~base_path ~name in
   with_last_refusals (fun () -> Hashtbl.remove last_refusals key)
 
+(* The Keepers a sweep should find running, each with its settings as they were
+   read here. A sweep almost always finds every one of them paused or in the
+   registry already, and has to read the settings and the declaration of each
+   to know, so the reads are one pool job. [None] is a Keeper with no settings
+   or whose settings did not read: [reconcile_one] reads it again and reports
+   why. *)
+let read_candidates config : (string * keeper_meta option) list =
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+    Keeper_meta_store.keepalive_keeper_names config
+    |> List.map (fun name ->
+      ( name
+      , match read_effective_meta config name with
+        | Ok meta -> meta
+        | Error _ -> None
+        | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+        | exception _ -> None )))
+;;
+
 let reconcile_keepalive_keepers
       ~publish_lifecycle
       ~supervise_keepalive
@@ -43,10 +61,10 @@ let reconcile_keepalive_keepers
   (ctx : _ context)
   =
   let base_path = ctx.config.base_path in
-  let names = Keeper_meta_store.keepalive_keeper_names ctx.config in
+  let candidates = read_candidates ctx.config in
   Log.Keeper.debug
     "reconcile_keepalive_keepers: started (candidates=%d)"
-    (List.length names);
+    (List.length candidates);
   let t0 = Time_compat.now () in
   let reconcile_ym = Eio_guard.create_yield_meter () in
   let inc_reconcile_failure ~name ~operation =
@@ -187,11 +205,18 @@ let reconcile_keepalive_keepers
         name
         (Printexc.to_string exn)
   in
+  (* What was read in the pool says which Keepers are declared to run and lets
+     one be passed over. The settings of one that may need a start are read
+     again by [reconcile_one], as they are now. *)
+  let needs_nothing = function
+    | Some (meta : keeper_meta) -> meta.paused || dominated_by_sweep meta
+    | None -> false
+  in
   List.iter
-    (fun name ->
-       reconcile_one name;
+    (fun (name, read) ->
+       if not (needs_nothing read) then reconcile_one name;
        Eio_guard.yield_step reconcile_ym)
-    names;
+    candidates;
   Log.Keeper.debug
     "reconcile_keepalive_keepers: completed (elapsed_ms=%d)"
     (int_of_float ((Time_compat.now () -. t0) *. 1000.0))

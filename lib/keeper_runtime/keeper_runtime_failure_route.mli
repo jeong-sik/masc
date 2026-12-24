@@ -148,7 +148,7 @@ type rotate_class =
           failure, an RPC error, or a post-activity context-window report).
           The fact is scoped to this candidate's attempt, where
           [Runtime_attempt_fsm.should_try_next] already rotates on
-          every [Http_client.ProviderFailure] kind, so a route that called
+          every [Http_error.ProviderFailure] kind, so a route that called
           this terminal disagreed with the walk that already moves on
           (task-1642) *)
   | Request_refused
@@ -165,7 +165,7 @@ type rotate_class =
           same path sends the same bytes again; the next candidate is a
           different provider attempt, and
           [Runtime_attempt_fsm.should_try_next] rotates on every
-          [Http_client.ProviderFailure] kind *)
+          [Http_error.ProviderFailure] kind *)
   | Server_error_not_transient
       (** a 5xx the provider marked as not transient. The same path answers
           the same way; the walk rotates on every 5xx *)

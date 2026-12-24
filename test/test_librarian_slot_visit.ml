@@ -115,7 +115,7 @@ let at ?(case = "-") under constructor value =
 let plain source value visit = { rows = [ Not_constructor { source; value } ]; visit }
 
 let exact = "exact_output.mli"
-let http = "http_client.mli"
+let http = "http_error.mli"
 let rejection =
   root ~file:exact ~type_:"candidate_rejection_disposition" (fun d ->
     Visit.Unanswered (Http (Rejected_before_dispatch d)))

@@ -1,4 +1,4 @@
-(** Shared [Http_client.http_error] -> [Error.t] mapping.
+(** Shared [Http_error.http_error] -> [Error.t] mapping.
 
     Keep this adapter above [llm_provider]: the provider layer deliberately
     does not depend on the top-level [Error.t] type. *)

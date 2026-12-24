@@ -1,4 +1,7 @@
-(** How an HTTP call to a provider fails: the kinds, their names, and which one an exception is. *)
+(** How an HTTP call to a provider fails: the kinds, their names, and which one an exception is.
+
+    A network or HTTP failure is a value of {!http_error}, so a caller needs
+    no [try/with] around a request. *)
 
 (** Structured classification of network errors.
     Enables consumers to pattern-match on error kind instead of

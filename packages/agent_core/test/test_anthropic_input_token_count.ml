@@ -2950,8 +2950,8 @@ let test_agent_count_preflight_uses_completion_timeout () =
      unchanged — the preflight is bounded by the completion timeout and no completion
      dispatch happens — but the label for a body_timeout_s breach moved, and the
      codebase's own definitions say the new one is the accurate label:
-     http_client.mli:64-65 documents Wall_clock as the "whole operation wall-clock
-     deadline", http_client.ml:895-897 documents Http_operation as the connect/headers
+     http_error.mli documents Wall_clock as the "whole operation wall-clock
+     deadline", and documents Http_operation as the connect/headers
      phase and contrasts it explicitly with the body phase, and the breach reports
      "body_timeout_s total deadline exceeded". Http_operation for a body deadline was
      the older, contradictory labelling. *)

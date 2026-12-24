@@ -205,7 +205,7 @@ act 포트가 있는 5개는 webhook, camera, trpg-table, operator-quiz, signal-
 
 만들기:
 
-- esbuild 로 묶는다. 묶은 파일은 `node_modules` 를 찾지 않는다. Node 는 지금처럼 `PATH` 에 있어야 한다.
+- esbuild 로 묶는다. 묶은 파일은 `node_modules` 를 찾지 않는다. Node 는 지금처럼 `PATH` 에 있어야 한다. 22 보다 낮으면 프로그램이 나머지를 불러오기 전에 그 버전을 적어 답한다.
 - `scripts/build-music-studio.sh` 가 만든다. 묶은 파일은 커밋하지 않는다. `addons/music-studio/studio/` 에 만들고 `.gitignore` 에 적는다.
 - dune 은 있는 파일을 싣기만 하고 Node 를 부르지 않는다.
 - 그래서 dune 보다 먼저 만든다. 릴리스에서는 대시보드를 만드는 job 이 같이 만들고, 서버를 빌드하는 job 이 빌드 전에 내려받는다. 빌드가 끝나면 그 실행 파일이 Studio 를 갖고 있는지 확인한다. 로컬 설치도 dune 앞에서 만든다.

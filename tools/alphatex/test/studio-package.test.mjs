@@ -17,8 +17,8 @@ async function packaged(t) {
   const studio = join(folder, 'studio'), projects = join(folder, 'projects')
   await mkdir(projects)
   bundle(studio)
-  const node = (program, args, input) => {
-    const { stdout, stderr } = spawnSync(process.execPath, [join(studio, program), ...args], { cwd: folder, input, encoding: 'utf8' })
+  const node = (program, args, input, options = []) => {
+    const { stdout, stderr } = spawnSync(process.execPath, [...options, join(studio, program), ...args], { cwd: folder, input, encoding: 'utf8' })
     assert.equal(stderr, '')
     return JSON.parse(stdout)
   }
@@ -54,6 +54,18 @@ test("the packaged worker's program reads the songs that the command wrote", asy
   const sizes = { rows_per_page: 20, notes_per_page: 100, name_characters: 192, max_reply_bytes: 262144 }
   const answer = node('studio-action.mjs', [projects, JSON.stringify(sizes)], JSON.stringify({ kind: 'inspect', project_id: song.id }) + '\n')
   assert.equal(answer.status, 'confirmed', answer.message)
+})
+
+test('the packaged programs name the version when Node.js is too old', async t => {
+  const { node, projects } = await packaged(t)
+  const old = ['--import', "data:text/javascript,Object.defineProperty(process,'versions',{value:{...process.versions,node:'18.20.8'}})"]
+  const command = node('studio-command.mjs', ['--project-root', projects], JSON.stringify({ op: 'new', title: 'Practice' }), old)
+  assert.deepEqual([command.ok, command.code, command.save_disposition], [false, 'unavailable', 'rejected'])
+  assert.match(command.error, /18\.20\.8/)
+  const action = node('studio-action.mjs', [projects, '{}'], JSON.stringify({ kind: 'list' }) + '\n', old)
+  assert.deepEqual([action.status, action.result.code], ['failed_before_effect', 'unavailable'])
+  assert.match(action.result.message, /18\.20\.8/)
+  assert.deepEqual(await readdir(projects), [])
 })
 
 test('the packaged page loads with no file beside it', async t => {

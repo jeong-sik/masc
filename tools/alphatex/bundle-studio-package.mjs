@@ -20,7 +20,7 @@ const page = build({
 const style = build({ ...common, entryPoints: { studio: './studio-web/studio.css' } })
 const programs = build({
   ...common, platform: 'node', target: 'node22', splitting: true, chunkNames: 'part-[hash]',
-  entryPoints: { 'studio-command': './studio-command-cli.mjs', 'studio-action': './studio-action.mjs' },
+  entryPoints: { 'studio-command': './studio-command-start.mjs', 'studio-action': './studio-action-start.mjs' },
   // Packages written with require ask for Node's own modules that way.
   banner: { js: "import { createRequire as requireFrom } from 'node:module'; const require = requireFrom(import.meta.url);" },
 })

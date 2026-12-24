@@ -778,17 +778,17 @@ let mark_receipt ~(app : gateway_app) ~clock ~base_dir accepted =
       "slack receipt reaction failed (channel=%s message=%s keeper=%s operation=%s): %s"
       channel_id message_ts keeper_name operation_id detail
 
-let record_event ~app ~writer ~registration ~context_cache ~clock
+let record_event ~app ~writer ~registration ~render ~context_cache ~clock
     ~base_dir ~team_id (ev : Gw.slack_event) =
   match ev with
   | Gw.Message_create
-      { channel_id; thread_ts; user_id; user_name; text; figures; ts; mentions_bot
+      { channel_id; thread_ts; user_id; user_name; text; blocks; ts; mentions_bot
       ; bot_id; files; conversation; team_id = event_team_id; parent_user_id = _
       ; mentioned_user_ids = _; context_entities; sender_team_id } -> (
     (* Files posted with no message arrive with [text] empty; the files are
        then the whole message. Both lanes compose the same body. *)
-    let authored_text = text in
-    let written_text = Keeper_chat_slack.with_figures ~figures authored_text in
+    let authored_text = render text in
+    let written_text = Keeper_chat_slack.shown_text ~render ~text blocks in
     let text = Gw.text_with_files ~text:written_text ~files in
     match bot_id with
     | Some _ ->
@@ -813,10 +813,10 @@ let record_event ~app ~writer ~registration ~context_cache ~clock
       Slack_observability.Ignored;
     None
   | Gw.App_mention
-      { channel_id; thread_ts; user_id; user_name; text; figures; ts; bot_id = None; files; team_id = event_team_id
+      { channel_id; thread_ts; user_id; user_name; text; blocks; ts; bot_id = None; files; team_id = event_team_id
       ; sender_team_id } ->
-    let authored_text = text in
-    let written_text = Keeper_chat_slack.with_figures ~figures authored_text in
+    let authored_text = render text in
+    let written_text = Keeper_chat_slack.shown_text ~render ~text blocks in
     let text = Gw.text_with_files ~text:written_text ~files in
     Slack_observability.record_gateway_event ~route:Slack_observability.Triggered
       Slack_observability.App_mention;
@@ -926,17 +926,6 @@ let render_text ~(app : gateway_app) ~base_dir ?user_directory ?bot_user_id text
       ~known_keeper_of_bot:(fun user_id ->
         Slack_apps.keeper_name_of_bot_user_id ~user_id)
       ~remembered ~usergroup ~channel text
-
-let render_event_text ~app ~base_dir ?user_directory ?bot_user_id (ev : Gw.slack_event) =
-  let rewrite = render_text ~app ~base_dir ?user_directory ?bot_user_id in
-  match ev with
-  | Gw.Message_create ({ text; _ } as message) ->
-    Gw.Message_create { message with text = rewrite text }
-  | Gw.App_mention ({ text; _ } as mention) ->
-    Gw.App_mention { mention with text = rewrite text }
-  | Gw.Reaction_added _ | Gw.Agent_session_stopped _ | Gw.Feedback_given _
-  | Gw.Question_submitted _ | Gw.Tool_approval_action _ | Gw.App_home_opened _ | Gw.App_context_changed _
-  | Gw.Agent_session_title_changed _ | Gw.Ignored_event _ -> ev
 
 let remember_resolved_names ~base_dir ev =
   map_event_name (remembered_user_name ~base_dir) ev
@@ -1910,12 +1899,12 @@ let submit_event ~(app : gateway_app) ?prior_join ?deliver ?team_id ?user_direct
   let submit ~channel_id ~conversation ~event_team_id ~event_id ~user_id ~thread_ts
       ~sender_team_id ~text =
     let admit writer registration =
-      let ev =
+      let ev, render =
         match writer with
-        | Owner_message -> render_event_text ~app ~base_dir ?user_directory ?bot_user_id (named ev)
-        | Guest_message -> ev
+        | Owner_message -> named ev, render_text ~app ~base_dir ?user_directory ?bot_user_id
+        | Guest_message -> ev, Fun.id
       in
-      match record_event ~app ~writer ~registration ~context_cache ~clock ~base_dir ~team_id ev with
+      match record_event ~app ~writer ~registration ~render ~context_cache ~clock ~base_dir ~team_id ev with
       | None -> Ok (Gw.Intentionally_ignored Gw.Bot_echo)
       | Some (Error detail) -> ingress_refusal detail
       | Some (Ok original) ->
@@ -2188,7 +2177,7 @@ let submit_event ~(app : gateway_app) ?prior_join ?deliver ?team_id ?user_direct
    A writer turned away leaves no row, stimulus, name or wake, and
    receives no notice. [finish_ambient_original] decides wake eligibility. *)
 let handle_ambient ~(app : gateway_app) ~ingress ~dispatch_for_delivery ?user_directory ?bot_user_id ~clock
-    ~base_dir ~team_id ~channel_id ~thread_ts ~user_id ~user_name ~text ~figures ~files ~ts
+    ~base_dir ~team_id ~channel_id ~thread_ts ~user_id ~user_name ~text ~blocks ~files ~ts
     ~mentions_bot ~conversation ~event_team_id
     ~sender_team_id () =
   let keeper_name = app.keeper_name in
@@ -2221,8 +2210,9 @@ let handle_ambient ~(app : gateway_app) ~ingress ~dispatch_for_delivery ?user_di
        remembered_user_name ~base_dir ~user_id
          (resolved_user_name ?user_directory ~user_id user_name)
      in
-     let authored_text = render_text ~app ~base_dir ?user_directory ?bot_user_id text in
-     let written_text = Keeper_chat_slack.with_figures ~figures authored_text in
+     let render = render_text ~app ~base_dir ?user_directory ?bot_user_id in
+     let authored_text = render text in
+     let written_text = Keeper_chat_slack.shown_text ~render ~text blocks in
      let text = Gw.text_with_files ~text:written_text ~files in
      if String.equal (String.trim text) "" then
        recover_or_ignore Slack_observability.Ambient_dropped_empty Gw.Empty_message
@@ -2242,10 +2232,10 @@ let handle_ambient ~(app : gateway_app) ~ingress ~dispatch_for_delivery ?user_di
 let submit_ambient_event ~app ?team_id ?user_directory ?bot_user_id ~context_cache:_ ingress
     ~dispatch_for_delivery ~clock ~base_dir (ev : Gw.slack_event) =
   match ev with
-  | Gw.Message_create {channel_id; thread_ts; user_id; user_name; text; figures; ts;
+  | Gw.Message_create {channel_id; thread_ts; user_id; user_name; text; blocks; ts;
       mentions_bot; bot_id=None; files; conversation; team_id=event_team_id; sender_team_id; _} ->
     handle_ambient ~app ~ingress ~dispatch_for_delivery ?user_directory ?bot_user_id ~clock ~base_dir ~team_id
-      ~channel_id ~thread_ts ~user_id ~user_name ~text ~figures ~files ~ts
+      ~channel_id ~thread_ts ~user_id ~user_name ~text ~blocks ~files ~ts
       ~mentions_bot ~conversation ~event_team_id ~sender_team_id ()
   | Gw.Message_create {bot_id=Some _;_} | Gw.App_mention _ ->
     Ok (Gw.Intentionally_ignored Gw.Bot_echo)

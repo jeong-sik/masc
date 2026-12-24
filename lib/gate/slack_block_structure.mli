@@ -10,9 +10,9 @@ type t = private
   | Layout of { label : string option; children : t list }
   | Container of { title : Yojson.Safe.t; subtitle : Yojson.Safe.t option; children : t list }
 
-val read : Yojson.Safe.t list -> t list
-(** Recover readable groups independently. Never read a layout's fallback
-    a second time. A malformed group does not hide its siblings. *)
+val read : Yojson.Safe.t -> (t, string) result
+(** One block of a message, on its own, so a malformed group does not hide
+    its siblings. Never read a layout's fallback a second time. *)
 
 val message_block_count : Yojson.Safe.t list -> (int, string) result
 (** Validate the message structure before enqueue or file upload. The

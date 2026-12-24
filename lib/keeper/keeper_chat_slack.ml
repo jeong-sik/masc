@@ -441,15 +441,15 @@ let limit_blocks_for_slack blocks =
     let keep = max 0 (slack_max_blocks - 1) in
     take keep blocks @ [ omitted_blocks_notice (count - keep) ]
 
-let with_figures ~figures text =
-  (* Only authored text can redeem a code. A code quoted in a figure
-     cannot enter the conversation either. *)
-  match List.filter (fun figure -> not (Slack_control_code.is_control figure)) figures with
-  | [] -> text
-  | details ->
-    let rendered = String.concat "\n\n" details in
-    if text = "" || String.equal text rendered then rendered
-    else text ^ "\n\n" ^ rendered
+let shown_text ~render ~text blocks =
+  (* Only [text] can redeem a code, and a message whose [text] holds one is
+     no conversation. A code quoted in a block cannot enter it either. *)
+  match
+    Slack_block_text.shown ~render ~text blocks
+    |> List.filter (fun part -> not (Slack_control_code.is_control part))
+  with
+  | [] -> render text
+  | parts -> String.concat "\n\n" parts
 
 let posted_document blocks =
   let blocks = limit_blocks_for_slack blocks in

@@ -216,6 +216,11 @@ let broadcast_text = function
   | Channel_members -> "@channel"
   | Everyone -> "@everyone"
 
+let markdown_link ~url ~label =
+  match label with
+  | Some label when not (String.equal label url) -> Printf.sprintf "[%s](%s)" label url
+  | Some _ | None -> url
+
 let render ~user ~channel ~usergroup text =
   pieces text
   |> List.map (function
@@ -236,8 +241,6 @@ let render ~user ~channel ~usergroup text =
       | None -> raw)
     | Broadcast range -> broadcast_text range
     | Date { fallback } -> fallback
-    | Link { url; label = None } -> url
-    | Link { url; label = Some label } when String.equal label url -> url
-    | Link { url; label = Some label } -> Printf.sprintf "[%s](%s)" label url
+    | Link { url; label } -> markdown_link ~url ~label
     | Unknown_special raw -> raw)
   |> String.concat ""

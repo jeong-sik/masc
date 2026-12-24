@@ -502,7 +502,8 @@ type history_message = {
   subtype : string option;   (** Present for message_changed, joins, … *)
   thread_ts : string option; (** Present when this is a thread reply. *)
   text : string;             (** Original wire text for codes and mentions. *)
-  figures : string list;     (** Display Markdown for native blocks and attachments. *)
+  blocks : Slack_block_text.t;
+  (** What Slack shows in place of [text] ({!Slack_block_text.shown}). *)
 }
 
 type 'message messages_page = {

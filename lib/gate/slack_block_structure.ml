@@ -166,9 +166,7 @@ let top path block =
   let* kind = name path block in
   parse Root path kind block
 
-let read blocks =
-  List.mapi (fun i block -> Result.to_option (top (index "blocks" i) block)) blocks
-  |> List.filter_map Fun.id
+let read block = top "block" block
 
 type usage = { blocks : int; charts : int; markdown : int; table : int; data_table : int }
 

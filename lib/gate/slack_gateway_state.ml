@@ -83,7 +83,7 @@ type slack_event =
       ; user_id : string
       ; user_name : string option
       ; text : string
-      ; figures : string list
+      ; blocks : Slack_block_text.t
       ; ts : string
       ; parent_user_id : string option
       ; mentioned_user_ids : string list
@@ -101,7 +101,7 @@ type slack_event =
       ; user_id : string
       ; user_name : string option
       ; text : string
-      ; figures : string list
+      ; blocks : Slack_block_text.t
       ; ts : string
       ; bot_id : string option
       ; files : inbound_file list
@@ -656,7 +656,7 @@ let decode_event ~bot_user_id ~team_id ~event_type ~payload =
              ; user_id
              ; user_name
              ; text
-             ; figures = Slack_block_text.figures payload
+             ; blocks = Slack_block_text.of_message payload
              ; ts
              ; parent_user_id
              ; mentioned_user_ids
@@ -684,7 +684,7 @@ let decode_event ~bot_user_id ~team_id ~event_type ~payload =
            ; user_id
            ; user_name = string_field_opt "username" payload
            ; text
-           ; figures = Slack_block_text.figures payload
+           ; blocks = Slack_block_text.of_message payload
            ; ts
            ; bot_id = string_field_opt "bot_id" payload
            ; files = decode_inbound_files payload

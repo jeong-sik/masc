@@ -513,8 +513,9 @@ let test_thread_control_messages_stay_private () =
 
 let test_thread_renders_only_wire_text () =
   let body =
-    {|{"ok":true,"messages":[{"ts":"1700000000.000100","user":"U1","text":"&lt;summary&gt;",
-      "blocks":[{"type":"data_table","caption":"<@U2>","rows":[[{"type":"raw_text","text":"A"}],
+    {|{"ok":true,"messages":[{"ts":"1700000000.000100","user":"U1","text":"notification",
+      "blocks":[{"type":"section","text":{"type":"mrkdwn","text":"&lt;summary&gt;"}},
+        {"type":"data_table","caption":"<@U2>","rows":[[{"type":"raw_text","text":"A"}],
         [{"type":"raw_text","text":"<test>"}]]},
         {"type":"table","rows":[[{"type":"raw_text","text":"private"}],
          [{"type":"raw_text","text":"masc-guest-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]]}]}],"has_more":false}|} in
@@ -864,6 +865,38 @@ let test_thread_result_exposes_user_names_mentions_and_subteams () =
   | Error error, _ -> failf "page: %a" Rest.pp_error error
   | _, Error message -> failf "thread_ts: %s" message
 
+(* What a page shows is its blocks, so a mention only they hold is named and
+   listed as one in the text is, in the order it is read. *)
+let test_a_mention_in_a_block_is_named_and_listed () =
+  let body =
+    {|{"ok":true,"has_more":false,"messages":[{"ts":"1700000000.000100","user":"U1","text":"알림",
+       "blocks":[{"type":"rich_text","elements":[{"type":"rich_text_section","elements":[
+         {"type":"user","user_id":"U2"},{"type":"text","text":" "},
+         {"type":"usergroup","usergroup_id":"S01EXR354RF"},{"type":"text","text":" 확인"}]}]},
+        {"type":"section","text":{"type":"mrkdwn","text":"<@U3>"},
+         "fields":[{"type":"mrkdwn","text":"<@U4>"}]}]}]}|}
+  in
+  match Rest.parse_channel_messages_response ~status:200 ~body with
+  | Error error -> failf "page: %a" Rest.pp_error error
+  | Ok page ->
+    let user_name ~user_id =
+      List.assoc_opt user_id [ "U2", "Arin"; "U3", "Bomi"; "U4", "Chan" ] in
+    let usergroup ~usergroup_id:_ = Some "fe" in
+    let json =
+      `Assoc
+        (TR.channel_result_fields ~channel_id:"C123" ~writer ~user_name ~usergroup
+           ~channel:(fun ~channel_id:_ -> None) page)
+    in
+    (match to_list (member "data" json) with
+     | [ row ] ->
+       check string "text" "@Arin @fe 확인\n\n@Bomi\n\n@Chan" (to_string_j (member "text" row));
+       check (list string) "mentioned_user_ids" [ "U2"; "U3"; "U4" ]
+         (List.map to_string_j (to_list (member "mentioned_user_ids" row)));
+       check (list string) "subteam_ids" [ "S01EXR354RF" ]
+         (List.map to_string_j (to_list (member "subteam_ids" row)))
+     | [] | _ :: _ :: _ -> fail "expected one message");
+    check (list string) "observed" [ "U1"; "U2"; "U3"; "U4" ] (TR.observed_user_ids page)
+
 (* mode = "emojis" on Slack: what the Keeper gets of the workspace's list. *)
 let test_emoji_result_lists_names_and_aliases () =
   let emojis : Rest.custom_emoji list =
@@ -973,6 +1006,8 @@ let () =
             test_channel_result_names_no_thread;
           test_case "a thread's page exposes user_name, mentioned_user_ids, subteam_ids and observed_user_ids" `Quick
             test_thread_result_exposes_user_names_mentions_and_subteams;
+          test_case "a mention only a block holds is named and listed" `Quick
+            test_a_mention_in_a_block_is_named_and_listed;
           test_case "a page's writers take in the people who reacted" `Quick
             test_page_writers_take_in_the_people_who_reacted;
           test_case "a lane's writers follow the rows it shows" `Quick

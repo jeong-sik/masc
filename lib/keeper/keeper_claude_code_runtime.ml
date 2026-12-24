@@ -1546,6 +1546,15 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
     let dynamic_tools =
       List.map (recording_effect_attempt ~effect_cell) host_dynamic_tools
     in
+    (* Measured before the claim is taken. From [Claim.take] to [Claim.run]
+       this fiber must not wait: a cancellation there would leave the claim
+       open, and an open claim refuses every later turn of this process. *)
+    let upfront_tools = Runtime_official_client_tool.upfront_tools dynamic_tools in
+    let tool_surface_bytes, upfront_bytes =
+      Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+        ( Runtime_claude_code.dynamic_tool_bytes dynamic_tools
+        , Runtime_claude_code.dynamic_tool_bytes upfront_tools ))
+    in
     let* claim =
       Claim.take found
         ~session:
@@ -1581,7 +1590,6 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
        Claude Code's tool search ([ENABLE_TOOL_SEARCH=true]), so it is an upper
        bound on what the model reads. [upfront_*] is the share declared
        [Upfront], which Claude Code keeps in context from the start. *)
-    let upfront_tools = Runtime_official_client_tool.upfront_tools dynamic_tools in
     Log.Keeper.info
       ~keeper_name
       "%s turn composition: mode=%s prompt_bytes=%d system_prompt_bytes=%d \
@@ -1594,9 +1602,9 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
       (String.length prompt)
       (Option.fold ~none:0 ~some:String.length client_config.Runtime_claude_code.system_prompt)
       (List.length dynamic_tools)
-      (Runtime_claude_code.dynamic_tool_bytes dynamic_tools)
+      tool_surface_bytes
       (List.length upfront_tools)
-      (Runtime_claude_code.dynamic_tool_bytes upfront_tools);
+      upfront_bytes;
     let started_at = Time_compat.now () in
     let settle_host_stop ~latest_request_input stop =
       match (Claim.held claim).Session_store.phase with

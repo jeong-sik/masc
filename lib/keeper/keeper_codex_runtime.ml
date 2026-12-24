@@ -1538,6 +1538,11 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
        spec marks [deferLoading]. [upfront_*] is the share declared [Upfront],
        which the model has in context from the start. *)
     let upfront_tools = Runtime_official_client_tool.upfront_tools dynamic_tools in
+    let tool_surface_bytes, upfront_bytes =
+      Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+        ( Runtime_codex_app_server.dynamic_tool_bytes dynamic_tools
+        , Runtime_codex_app_server.dynamic_tool_bytes upfront_tools ))
+    in
     Log.Keeper.info
       ~keeper_name
       "%s turn composition: mode=%s prompt_bytes=%d developer_instructions_bytes=%d developer_context_bytes=%d \
@@ -1553,9 +1558,9 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
       (List.length history)
       (Runtime_codex_app_server.history_bytes history)
       (List.length dynamic_tools)
-      (Runtime_codex_app_server.dynamic_tool_bytes dynamic_tools)
+      tool_surface_bytes
       (List.length upfront_tools)
-      (Runtime_codex_app_server.dynamic_tool_bytes upfront_tools);
+      upfront_bytes;
     let* () =
       (match
          Runtime_codex_app_server.validate_turn

@@ -368,14 +368,17 @@ let collect ~keeper_name ~max_turns =
     (* One turn's worth of slack, so discarding the clipped group still leaves
        [max_turns] whole ones. *)
     let n = (max_turns + 1) * typical_calls_per_turn in
+    (* The read stays outside the pool job: it waits for the index's one
+       reader at a time, and a wait inside a job would keep a pool worker. *)
     Result.map
       (fun rows ->
-         (* Short of the window means the store held nothing older, so nothing
-            was cut. *)
-         turns_of_rows
-           ~keeper_name ~max_turns
-           ~window_saturated:(List.length rows >= n)
-           rows)
+         Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+           (* Short of the window means the store held nothing older, so nothing
+              was cut. *)
+           turns_of_rows
+             ~keeper_name ~max_turns
+             ~window_saturated:(List.length rows >= n)
+             rows))
       (Keeper_tool_call_log.read_recent ~keeper_name ~n ())
   end
 ;;

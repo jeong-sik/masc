@@ -1003,7 +1003,6 @@ let run_turn
       ~turn_start
       ~seq_ref
   in
-  let digest_text = Keeper_context_digest.text in
   let digest_message_texts_as_joined =
     Keeper_context_digest.message_texts_as_joined
   in
@@ -1357,22 +1356,33 @@ let run_turn
         , user_message
         , user_blocks )
     in
-    let prompt_metrics =
-      Keeper_agent_prompt_metrics.build_prompt_metrics
-        ~system_prompt:turn_system_prompt
-        ~dynamic_context
-        ~user_message
+    let cleanup_agent_setup () =
+      Turn_helpers.cleanup_agent_setup ~keeper_name:meta.name s
     in
+    Turn_helpers.run_with_setup_cleanup ~cleanup:cleanup_agent_setup
+    @@ fun () ->
     let history_messages_digest =
       digest_message_texts_as_joined history_messages
     in
     (* These fingerprints describe the prepared source. Late tool-aware
        projection is recorded by the actual request blocks and capture. *)
-    let context_digest =
-      digest_text
-        (base_system_prompt ^ turn_system_prompt ^ dynamic_context
-         ^ temporal_context ^ user_message
-         ^ history_messages_digest)
+    let prompt_metrics, prompt_digests, context_digest =
+      Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+        ( Keeper_agent_prompt_metrics.build_prompt_metrics
+            ~system_prompt:turn_system_prompt
+            ~dynamic_context
+            ~user_message
+        , List.map
+            (fun (field, text) -> field, `String (Keeper_context_digest.text text))
+            [ "base_system_prompt_digest", base_system_prompt
+            ; "turn_system_prompt_digest", turn_system_prompt
+            ; "dynamic_context_digest", dynamic_context
+            ; "temporal_context_digest", temporal_context
+            ]
+        , Keeper_context_digest.text
+            (base_system_prompt ^ turn_system_prompt ^ dynamic_context
+             ^ temporal_context ^ user_message
+             ^ history_messages_digest) ))
     in
     append_manifest
       ~site:"context_injected"
@@ -1385,16 +1395,10 @@ let run_turn
         (Keeper_runtime_manifest.with_payload_role
            ~payload_role:Model_input
            (`Assoc
-              [ ( "base_system_prompt_digest"
-                , `String (digest_text base_system_prompt) )
-              ; ( "turn_system_prompt_digest"
-                , `String (digest_text turn_system_prompt) )
-              ; ( "dynamic_context_digest"
-                , `String (digest_text dynamic_context) )
-              ; ( "dynamic_context_projection_pending"
+              (prompt_digests
+               @
+              [ ( "dynamic_context_projection_pending"
                 , `Bool (Option.is_some prompt_ctx.dynamic_context_for_tools) )
-              ; ( "temporal_context_digest"
-                , `String (digest_text temporal_context) )
               ; ( "history_message_count"
                 , `Int
                     (Keeper_turn_history.first_message history
@@ -1438,13 +1442,8 @@ let run_turn
                                      diagnostic.error) )
                             ])
                        s.skill_projection_diagnostics) )
-              ]))
+              ])))
       Keeper_runtime_manifest.Context_injected;
-    let cleanup_agent_setup () =
-      Turn_helpers.cleanup_agent_setup ~keeper_name:meta.name s
-    in
-    Turn_helpers.run_with_setup_cleanup ~cleanup:cleanup_agent_setup
-    @@ fun () ->
     (* Named for what it is: the surface handed to the lanes that cannot defer.
        The Agent Core lane sends [agent_core_tools] and then widens it, so an
        observation point that reaches for a bare [tools] is reaching for the

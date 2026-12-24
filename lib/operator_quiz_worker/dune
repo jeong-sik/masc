@@ -10,6 +10,7 @@
  (name operator_quiz_worker)
  (public_name masc.operator_quiz_worker)
  (libraries
+  masc.lane_worker_manifest
   masc.lane_worker_reply
   masc.lane_worker_server
   base64
@@ -23,7 +24,6 @@
   masc.operator_quiz
   mcp_protocol
   mcp_protocol.eio
-  otoml
   unix
   yojson))
 

@@ -1,0 +1,42 @@
+(include_subdirs no)
+
+;; The Candle appraisal Lane Add-on worker (add-on OCaml RFC #60623, layer 7),
+;; run as `masc-addon-worker candle-appraiser --state-dir DIR`. It speaks MCP
+;; to the host on stdio. What becomes of a request is masc.kept_request_laws;
+;; the manifest is written into the worker.
+
+(library
+ (name candle_appraiser_worker)
+ (public_name masc.candle_appraiser_worker)
+ (libraries
+  digestif
+  eio
+  eio.unix
+  masc.addon_records
+  masc.addon_worker
+  masc.json_field
+  masc.kept_request_laws
+  masc.lane_addon_call_context
+  masc.lane_worker_manifest
+  masc.lane_worker_reply
+  masc.lane_worker_server
+  mcp_protocol
+  mcp_protocol.eio
+  unix
+  yojson))
+
+; -m plain produces
+;   val read : string -> string option
+;   val file_list : string list
+; with each path relative to addons/candle-appraiser. The sandbox holds only
+; the manifest, so nothing else of the package reaches the binary.
+
+(rule
+ (target candle_appraiser_worker_files.ml)
+ (deps
+  (sandbox always)
+  ../../addons/candle-appraiser/lane.toml)
+ (action
+  (with-stdout-to
+   %{target}
+   (run ocaml-crunch -m plain ../../addons/candle-appraiser))))

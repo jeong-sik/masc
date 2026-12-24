@@ -22,6 +22,7 @@
   masc.lane_action_wire
   masc.lane_addon_call_context
   masc.lane_addon_tool_result
+  masc.lane_worker_manifest
   masc.lane_worker_reply
   masc.lane_worker_server
   masc.page_access_laws
@@ -33,7 +34,6 @@
   masc.trpg_table
   mcp_protocol
   mcp_protocol.eio
-  otoml
   unix
   uri
   yojson))

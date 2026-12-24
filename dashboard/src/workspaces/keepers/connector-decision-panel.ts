@@ -5,7 +5,7 @@ import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { askReturnNote } from '../../lib/ask-return-note'
 import { approvalPhaseView, decisionSourceBadge } from '../../lib/gate-approval-labels'
 import { entityPath, ROUTE } from '../../routes/paths'
-import { ApprovalInputPreview } from '../work/approval-input-preview'
+import { ApprovalInputPreview, GateInputPreview } from '../work/approval-input-preview'
 import { formatIdentityArguments } from './connector-identity-arguments'
 import { RecordedAnswers } from './connector-recorded-answers'
 import type { TimelineAsk } from './connector-questions'
@@ -140,14 +140,17 @@ function Approval({ row, controls }: Props) {
   const tool = decision.kind === 'approval' ? decision.item : null
   const brief = gate?.summary_status.status === 'available' ? gate.summary_status.summary : null
   const input = decision.kind === 'gate' ? decision.inputSource : decision.item.args
+  const preview = { label: '요청 인자', testId: 'ct-tool-args' }
   return html`<div className="ct-decision-form">
     ${gate && html`<strong>${gate.phase === 'queued' && row.outcome === 'waiting'
       ? '관리자 승인 필요' : approvalPhaseView(gate.phase).detail}</strong>`}
     ${tool && html`<small>${tool.timeoutSec === null ? '응답 대기 중 (만료 없음)' : `응답 기한 · ${when(tool.askedAt + tool.timeoutSec)}`}</small>`}
     ${[tool?.question, tool?.because, brief?.context_summary, ...brief?.key_questions ?? [], brief?.rationale]
       .map((text, i) => text && html`<${MarkdownContent} key=${i} text=${text} class="ct-prose" />`)}
-    ${input && html`<${ApprovalInputPreview} key=${row.id} source=${input} serverMasked=${decision.kind === 'approval'} label="요청 인자" testId="ct-tool-args"
-      formatMasked=${decision.kind === 'gate' && decision.identity ? formatIdentityArguments : undefined} />`}
+    ${input && (decision.kind === 'gate'
+      ? html`<${GateInputPreview} key=${row.id} ...${preview} input=${input} inputMasked=${decision.item.input_masked === true}
+          original=${decision.originalInput} formatMasked=${decision.identity ? formatIdentityArguments : undefined} />`
+      : html`<${ApprovalInputPreview} key=${row.id} ...${preview} source=${input} />`)}
     ${input === null && html`<p>요청 인자 원문이 제공되지 않았습니다.</p>`}
     ${controls.canWrite(row) && html`<fieldset className="ct-submit" disabled=${!controls.fresh(row) || controls.sending !== null}>
       ${gate && html`<label>거절 사유

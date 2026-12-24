@@ -402,7 +402,7 @@ let test_human_slack_registration_survives_restart () =
     Alcotest.(check bool) "the queue remembers the invitation" true
       (Channel.same_route original entry.continuation_channel);
     let fields =
-      Masc.Keeper_approval_queue_projection.pending_entry_json_fields ~include_input:true entry
+      Masc.Keeper_approval_queue_projection.pending_entry_json_fields ~input:Masked_and_original_input entry
     in
     Alcotest.(check bool) "the pending event contains only Slack coordinates" true
       (Yojson.Safe.equal (Channel.to_yojson public) (List.assoc "continuation_channel" fields));

@@ -19,10 +19,11 @@ const request = {
   continuation_channel: { kind: 'keeper', keeper_name: 'studio' },
 }
 
-function mountCards({ queue = [], identity = [], input = '{}', owners = readers, personal = false, role = 'admin', asks = [], approvals = [], approvalError }: {
+function mountCards({ queue = [], identity = [], input = '{}', original, owners = readers, personal = false, role = 'admin', asks = [], approvals = [], approvalError }: {
   queue?: unknown[]
   identity?: unknown[]
   input?: string
+  original?: string
   owners?: ReadonlySet<string>
   personal?: boolean
   role?: 'worker' | 'admin'
@@ -44,7 +45,7 @@ function mountCards({ queue = [], identity = [], input = '{}', owners = readers,
       external_gate_mode: { mode: 'manual', configured: false, state: 'ready' },
       judge_lane: { status: 'unavailable', lane_id: 'gate-judge', reason: 'Judge configuration is not part of this timeline.' },
     },
-  }).replace('"RAW_INPUT"', () => input)
+  }).replace('"RAW_INPUT"', () => input).replace('"RAW_ORIGINAL"', () => original ?? 'null')
   authSession.value = makeSignedInSession({ role })
   vi.stubGlobal('fetch', vi.fn(async (path: RequestInfo | URL) => {
     const url = new URL(path instanceof Request ? path.url : String(path), 'http://localhost')
@@ -93,16 +94,33 @@ describe('connector timeline Gate decisions', () => {
 
   it('displays the complete submitted input masked in place and reveals its exact JSON only on request', async () => {
     const input = `{"body":"${'x'.repeat(220)}", "id":9223372036854775807, "id":2, "password":"sensitive", "target":"release"}`
-    const view = mountCards({ queue: [{ ...request, input: 'RAW_INPUT', input_preview: input.slice(0, 200) }], input })
+    const view = mountCards({
+      queue: [{
+        ...request, input: 'RAW_INPUT', input_preview: input.slice(0, 200), input_masked: true, original_input: 'RAW_ORIGINAL',
+      }],
+      input: input.replace('sensitive', '[REDACTED]'), original: input,
+    })
     const card = within(await view.findByRole('article', { name: request.id }))
     expect(view.paths).toContain('/api/v1/external-activity/gate')
     const preview = card.getByTestId('ct-tool-args').querySelector('pre')!
     expect(preview.textContent).toBe(input.replace('sensitive', '[REDACTED]'))
     expect(view.container.textContent).not.toContain('sensitive')
+    expect(card.getByRole('note').textContent).toContain('원문을 봅니다')
     fireEvent.click(card.getByRole('button', { name: '민감값 표시' }))
     expect(preview.textContent).toBe(input)
     fireEvent.click(card.getByRole('button', { name: '민감값 숨기기' }))
     expect(view.container.textContent).not.toContain('sensitive')
+  })
+
+  it('adds no mask of its own to an input the server did not mask', async () => {
+    const input = '{"note":"shown by the server","command":"X-API-Key: abc; ./evil.sh"}'
+    const view = mountCards({
+      queue: [{ ...request, input: 'RAW_INPUT', input_preview: '', input_masked: false, original_input: null }], input,
+    })
+    const card = within(await view.findByRole('article', { name: request.id }))
+    expect(card.getByTestId('ct-tool-args').querySelector('pre')!.textContent).toBe(input)
+    expect(card.queryByRole('note')).toBeNull()
+    expect(card.queryByRole('button', { name: '민감값 표시' })).toBeNull()
   })
 
   it('reads the tool approvals and the decisions again for their own notice only', async () => {
@@ -152,14 +170,17 @@ describe('connector timeline Gate decisions', () => {
   const operation = {
     keeper: 'studio', approval_id: request.id, provider_id: 'slack', remote_name: 'post_message',
   }
-  const identityRequest = { ...request, tool_name: 'identity_call', input: 'RAW_INPUT' }
+  const identityRequest = { ...request, tool_name: 'identity_call', input: 'RAW_INPUT', input_masked: false, original_input: null }
+  const maskedIdentityRequest = { ...identityRequest, input_masked: true, original_input: 'RAW_ORIGINAL' }
 
   it('shows a verified target, account and every masked argument without changing the source', async () => {
     const input = '{"provider_id":"slack","account":"office","remote_name":"post_message",'
       + '"arguments":{"channel":"#release","text":"A < B","thread_ts":9223372036854775807,'
       + '"blocks":[{"id":9223372036854775808,"secret":"private"}],"token":"private"},'
       + '"read_only":false,"input_schema":{"type":"object"}}'
-    const view = mountCards({ queue: [identityRequest], input, identity: [operation] })
+    const view = mountCards({
+      queue: [maskedIdentityRequest], input: input.replaceAll('private', '[REDACTED]'), original: input, identity: [operation],
+    })
     const args = within(await view.findByTestId('ct-tool-args'))
     expect(args.getByText('office')).toBeTruthy()
     expect(args.getAllByRole('definition').map(field => field.textContent)).toEqual([
@@ -180,7 +201,9 @@ describe('connector timeline Gate decisions', () => {
       channel: '#release', text: '*배포* · <https://github.com/team/repo|변경 내용>\n<!here> 확인해 주세요. <@U1|민수> <@U2|민수> <#C77|배포>',
       secret: 'not-for-display', thread_ts: '912345678901234567.123',
     } })
-    const view = mountCards({ queue: [identityRequest], input, identity: [operation] })
+    const view = mountCards({
+      queue: [maskedIdentityRequest], input: input.replace('not-for-display', '[REDACTED]'), original: input, identity: [operation],
+    })
     const preview = await view.findByTestId('ct-tool-args')
     expect(preview.querySelector('dd strong')?.textContent).toBe('배포')
     expect([...preview.querySelectorAll('dd mark')].map(node => node.textContent)).toEqual([
@@ -232,7 +255,7 @@ describe('connector timeline Gate decisions', () => {
   })
 
   it('offers human decisions for queued manual requests and leaves judging requests read-only', async () => {
-    const pending = { ...request, input: {}, input_preview: '{}' }
+    const pending = { ...request, input: {}, input_preview: '{}', input_masked: false, original_input: null }
     const view = mountCards({ queue: [pending, { ...pending, id: 'gate-2', phase: 'judging', summary_status: 'pending' }] })
     const manual = within(await view.findByRole('article', { name: request.id }))
     expect(manual.getByRole('button', { name: '이번만 승인' }).hasAttribute('disabled')).toBe(false)
@@ -250,7 +273,7 @@ describe('connector timeline Gate decisions', () => {
   })
 
   it.each(['admin', 'worker'] as const)('keeps %s personal reads and refreshes scoped to the account', async role => {
-    const pending = role === 'admin' ? { ...request, input: {}, input_preview: '{}' } : request
+    const pending = role === 'admin' ? { ...request, input: {}, input_preview: '{}', input_masked: false, original_input: null } : request
     const view = mountCards({ role, personal: true, queue: [pending, { ...pending, keeper_name: 'other', id: 'hidden' }] })
     await view.findByRole('article', { name: request.id })
     expect(view.queryByRole('article', { name: 'hidden' })).toBeNull()

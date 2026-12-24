@@ -104,7 +104,7 @@ describe('normalizeKeeperApprovalQueueItem', () => {
   it('retains the actual origin and continuation instead of inferring them from the input', () => {
     const origin = { source: { kind: 'direct_operation', operation_id: 'actual-operation' }, turn_ref: 'actual-trace#3' }
     const continuation_channel = { kind: 'slack', channel_id: 'actual-channel', user_id: 'actor', thread_ts: '123.456' }
-    const parsed = normalizeKeeperApprovalQueueItem({ ...serverPendingRow, origin, continuation_channel, input: { post_id: 'invented' }, input_preview: 'Board invented#9' })
+    const parsed = normalizeKeeperApprovalQueueItem({ ...serverPendingRow, origin, continuation_channel, input: { post_id: 'invented' }, input_preview: 'Board invented#9', input_masked: false, original_input: null })
     expect(parsed?.origin).toEqual(origin)
     expect(parsed?.continuation_channel).toEqual(continuation_channel)
   })
@@ -115,6 +115,10 @@ describe('normalizeKeeperApprovalQueueItem', () => {
       expect(normalizeKeeperApprovalQueueItem(missing)).toBeNull()
       expect(normalizeKeeperApprovalQueueItem({ ...serverPendingRow, [key]: { kind: 'unknown' } })).toBeNull()
     }
+  })
+
+  it('refuses an input that does not say whether it is masked', () => {
+    expect(normalizeKeeperApprovalQueueItem({ ...serverPendingRow, input: {}, input_preview: '{}' })).toBeNull()
   })
 
   it('refuses a pending row with a member the server does not write', () => {
@@ -137,6 +141,8 @@ describe('normalizeKeeperApprovalQueueItem', () => {
       goal_id: null,
       input: { cmd: 'ls' },
       input_preview: 'ls -la',
+      input_masked: true,
+      original_input: { cmd: 'ls -la' },
       phase: 'queued',
       summary_status: 'not_requested',
       exact_attempt: { state: 'unbound' },
@@ -147,6 +153,7 @@ describe('normalizeKeeperApprovalQueueItem', () => {
     expect(result!.tool_name).toBe('shell_exec')
     expect(result!.waiting_s).toBe(30)
     expect(result!.input_preview).toBe('ls -la')
+    expect(result!.input_masked).toBe(true)
     expect(result!.phase).toBe('queued')
     expect(result!.exact_attempt).toEqual({ state: 'unbound' })
     expect(result!.summary_attempt_disposition).toEqual({ code: 'ready' })

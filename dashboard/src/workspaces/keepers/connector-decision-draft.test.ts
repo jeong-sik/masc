@@ -36,7 +36,7 @@ it('retains a Gate rejection draft across layouts, filters and ambiguous sends, 
     requested_at: 810, waiting_s: 30, turn_id: null, task_id: null, goal_id: null, phase: 'queued',
     exact_attempt: { state: 'unbound' }, summary_status: 'not_requested', summary_attempt_disposition: { code: 'ready' },
     origin: { source: { kind: 'no_admitted_source' }, turn_ref: null },
-    continuation_channel: { kind: 'keeper', keeper_name: 'studio' }, input: {}, input_preview: '{}',
+    continuation_channel: { kind: 'keeper', keeper_name: 'studio' }, input: {}, input_preview: '{}', input_masked: false, original_input: null,
   }
   const submissions: unknown[] = []
   vi.stubGlobal('fetch', vi.fn(async (path: RequestInfo | URL, init?: RequestInit) => {

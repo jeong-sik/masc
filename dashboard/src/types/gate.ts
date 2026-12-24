@@ -154,8 +154,10 @@ export interface KeeperApprovalQueueItem {
   turn_id?: number | null
   task_id?: string | null
   goal_id?: string | null
+  /** The whole input with its secret values masked by the server. */
   input?: unknown
   input_preview?: string | null
+  input_masked?: boolean
   phase: ApprovalQueuePhase
   summary_status: HitlSummaryStatus
   exact_attempt: KeeperExactAttemptState

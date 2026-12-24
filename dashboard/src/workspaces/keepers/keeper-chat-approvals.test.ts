@@ -448,15 +448,13 @@ describe('approvals in the Keeper chat', () => {
     expect(card('ap-1')!.textContent).not.toContain('민감값 표시')
   })
 
-  it('draws it in a call held over outside text, and still masks a header the server has not', async () => {
-    const raw = 'curl -H Cookie:abc https://h.test; ./run.sh'
+  it('draws it in a call held over outside text and in an ordinary Gate request', async () => {
     queue[0] = { ...queue[0], inputJson: heldInput(shownHeaders) }
-    queue[1] = { ...queue[1], toolName: 'write_file', inputJson: JSON.stringify({ content: raw }) }
+    queue[1] = { ...queue[1], toolName: 'write_file', inputJson: JSON.stringify({ content: shownHeaders }) }
     pendingGateApprovals.value = [gate('appr-1', 100), gate('appr-2', 90, { toolName: 'write_file' })]
     const { card } = open()
     await waitFor(() => expect(card('appr-1')!.textContent).toContain(shownHeaders))
-    await waitFor(() => expect(card('appr-2')!.textContent).toContain('curl -H Cookie:[REDACTED]'))
-    expect(card('appr-2')!.textContent).not.toContain('Cookie:abc')
+    await waitFor(() => expect(card('appr-2')!.textContent).toContain(shownHeaders))
   })
 
   it('still masks a value by its name in the arguments of a held call', () => {
@@ -464,6 +462,35 @@ describe('approvals in the Keeper chat', () => {
     const { card } = open()
     expect(card('ap-1')!.textContent).not.toContain('abc')
     expect(button(card('ap-1'), /민감값 표시/)).toBeTruthy()
+  })
+
+  it.each([
+    ['a call', 'write_file', (command: string) => JSON.stringify({ command })],
+    ['a call held over outside text', 'outside_text', (command: string) =>
+      JSON.stringify({ ...JSON.parse(heldInput('')), arguments: JSON.stringify({ command }) })],
+  ])('says that the server masked %s, and opens the original on request', async (_, toolName, inputOf) => {
+    queue[0] = {
+      ...queue[0], toolName, inputMasked: true,
+      inputJson: inputOf('deploy --password [REDACTED]; ./evil.sh'),
+      originalInputJson: inputOf('deploy --password Hunter2; ./evil.sh'),
+    }
+    pendingGateApprovals.value = [gate('appr-1', 100, { toolName })]
+    const { card } = open()
+    await waitFor(() => expect(card('appr-1')!.textContent).toContain('deploy --password [REDACTED]; ./evil.sh'))
+    expect(card('appr-1')!.textContent).not.toContain('Hunter2')
+    expect(card('appr-1')!.textContent).toContain('원문을 봅니다')
+    fireEvent.click(button(card('appr-1'), /민감값 표시/))
+    expect(card('appr-1')!.querySelector('pre')!.textContent).toBe('{"command":"deploy --password Hunter2; ./evil.sh"}')
+  })
+
+  it('offers no original to a reader that did not get one', async () => {
+    queue[0] = {
+      ...queue[0], toolName: 'write_file', inputMasked: true, inputJson: '{"command":"deploy --password [REDACTED]"}',
+    }
+    pendingGateApprovals.value = [gate('appr-1', 100, { toolName: 'write_file' })]
+    const { card } = open()
+    await waitFor(() => expect(card('appr-1')!.textContent).toContain('결정할 수 있는 사람만'))
+    expect(card('appr-1')!.textContent).not.toContain('민감값 표시')
   })
 
   it('draws arguments that are no JSON, and the reason, as the server has masked them', () => {

@@ -92,7 +92,7 @@ import { KeeperBadge } from '../../components/keeper-badge'
 import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
 import { LinkedItemAbsent, MasterDetail } from '../../components/primitives/master-detail'
 import { RefreshButton } from '../../components/primitives/refresh-button'
-import { ApprovalInputPreview } from './approval-input-preview'
+import { ApprovalInputPreview, GateInputPreview } from './approval-input-preview'
 import { approvalRuleLabel } from '../lanes/patchbay-approval-labels'
 import { outsideTextQuestion } from './outside-text-question'
 import './inbox.css'
@@ -317,18 +317,15 @@ export function mapRelayDashboardGateToInbox(
               }
             }
           }
-          const inputPreview =
-            typeof row.inputJson === 'string' && row.inputJson.trim()
-              ? row.inputJson
-              : typeof row.inputPreview === 'string' && row.inputPreview.trim()
-                ? row.inputPreview
-                : null
+          const input = asNonEmptyString(row.inputJson)
           items.push({
             id,
             keeper,
             toolName,
-            outsideText: outsideTextQuestion(toolName, inputPreview),
-            inputPreview,
+            outsideText: outsideTextQuestion(toolName, input),
+            input,
+            inputMasked: row.inputMasked,
+            originalInput: row.originalInputJson ?? null,
             waitingSec: asFiniteNumber(row.waitingSec),
             requestedAt: asFiniteNumber(row.requestedAt),
             phase: mapRelayApprovalQueuePhase(row.phase),
@@ -824,7 +821,7 @@ function inboxEntryMatchesSearch(entry: InboxEntry, normalizedSearch: string): b
         entry.item.goalId,
         entry.item.summaryText,
         entry.item.rationale,
-        entry.item.inputPreview,
+        entry.item.input,
         gateRowPhase(entry.item).label,
         gateDispositionText(entry.item.disposition),
         'channel gate',
@@ -1945,9 +1942,11 @@ export function InboxTab(props: WorkspaceViewProps) {
               </ul>
             `}
             ${selectedEntry.item.rationale && html`<${MarkdownContent} class="wk-prose" text=${selectedEntry.item.rationale} />`}
-            ${selectedEntry.item.inputPreview && html`
-              <${ApprovalInputPreview} key=${selectedEntry.key}
-                source=${selectedEntry.item.inputPreview}
+            ${selectedEntry.item.input && html`
+              <${GateInputPreview} key=${selectedEntry.key}
+                input=${selectedEntry.item.input}
+                inputMasked=${selectedEntry.item.inputMasked}
+                original=${selectedEntry.item.originalInput}
                 label="입력 페이로드"
                 testId="inbox-gate-input"
               />

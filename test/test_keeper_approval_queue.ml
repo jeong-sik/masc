@@ -1259,6 +1259,73 @@ let test_install_serializes_snapshot_read_with_same_base_mutation () =
          (List.mem mutation_id persisted_ids))
 ;;
 
+(* [approval:pending] reaches every reader of the Keeper, so it holds no secret, not
+   even one only the Keeper's own files name. The deciders' rows hold the original. *)
+let test_the_pending_event_masks_the_input () =
+  let base_path = temp_dir () in
+  let keeper_name = "queue-masked-event" in
+  let registered = "registered fixture value" in
+  let env = List.fold_left Filename.concat base_path [ Common.masc_dirname; "secrets"; "base"; "env" ] in
+  ensure_dir env;
+  Out_channel.with_open_bin (Filename.concat env "SERVICE_PHRASE") (fun oc ->
+    output_string oc registered);
+  let events = ref [] in
+  let subscriber_id = "approval-masked-event" in
+  Fun.protect
+    ~finally:(fun () ->
+      Masc.Sse.unsubscribe_external subscriber_id;
+      cleanup_dir base_path)
+    (fun () ->
+       Masc.Sse.subscribe_external ~may_read:(fun _ -> true)
+         ~id:subscriber_id
+         ~callback:(fun (event : Masc.Sse.external_event) ->
+           events := event.Masc.Sse.ext_payload :: !events)
+         ();
+       ignore (install_exn ~base_path);
+       let input =
+         `Assoc
+           [ "command", `String "deploy --password Hunter2 --yes; ./evil.sh"
+           ; "note", `String ("say " ^ registered ^ " twice")
+           ]
+       in
+       let id = submit ~base_path ~keeper_name ~input in
+       let open Yojson.Safe.Util in
+       let pending =
+         List.find_map
+           (fun event ->
+              let payload = member "payload" event in
+              if member "type" event = `String "approval:pending"
+                 && member "id" payload = `String id
+              then Some payload
+              else None)
+           !events
+         |> Option.get
+       in
+       let masked =
+         `Assoc
+           [ "command", `String "deploy --password [REDACTED] --yes; ./evil.sh"
+           ; "note", `String "say [REDACTED] twice"
+           ]
+       in
+       Alcotest.(check yojson) "the event's input" masked (member "input" pending);
+       Alcotest.(check bool) "the event says so" true (to_bool (member "input_masked" pending));
+       Alcotest.(check bool) "the event has no original" false
+         (List.mem_assoc "original_input" (to_assoc pending));
+       Alcotest.(check string) "the event's preview" (Yojson.Safe.to_string masked)
+         (to_string (member "input_preview" pending));
+       let row_of = function
+         | Error error -> Alcotest.fail (Masc.Keeper_approval_queue_result.storage_error_to_string error)
+         | Ok rows -> List.find (fun row -> member "id" row = `String id) rows
+       in
+       let row = row_of (AQ.list_pending_decider_json_for_workspace ~base_path) in
+       Alcotest.(check yojson) "a decider's row is masked too" masked (member "input" row);
+       Alcotest.(check yojson) "and holds the original" input (member "original_input" row);
+       let row = row_of (AQ.list_pending_dashboard_json_for_workspace ~base_path) in
+       Alcotest.(check yojson) "a reader's row is masked" masked (member "input" row);
+       Alcotest.(check bool) "and has no original" false
+         (List.mem_assoc "original_input" (to_assoc row)))
+;;
+
 let test_submit_is_nonblocking_and_exactly_deduplicated () =
   let base_path = temp_dir () in
   let keeper_name = "queue-exact-submit" in
@@ -7923,6 +7990,10 @@ let () =
             "submit is nonblocking and exact"
             `Quick
             test_submit_is_nonblocking_and_exactly_deduplicated
+        ; Alcotest.test_case
+            "the pending event masks the input"
+            `Quick
+            test_the_pending_event_masks_the_input
         ; Alcotest.test_case
             "durable sequence survives restart"
             `Quick

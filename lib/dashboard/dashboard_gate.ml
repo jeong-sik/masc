@@ -110,7 +110,7 @@ let pending_identity (entry : Keeper_approval_queue_rules_types.pending_approval
 let queue_items ~base_path ~scope =
   match scope with
   | Workspace ->
-    Keeper_approval_queue.list_pending_dashboard_json_for_workspace ~base_path
+    Keeper_approval_queue.list_pending_decider_json_for_workspace ~base_path
     |> Result.map (fun rows -> rows, [])
   | Selected { keepers = []; _ } -> Ok ([], [])
   | Selected { keepers; include_input; principal } ->
@@ -125,8 +125,12 @@ let queue_items ~base_path ~scope =
          List.filter (fun (entry : Keeper_approval_queue_rules_types.pending_approval) ->
            Names.mem entry.keeper_name names) entries
        in
+       let input =
+         if include_input then Keeper_approval_queue_projection.Masked_and_original_input
+         else Keeper_approval_queue_projection.No_input
+       in
        let rows = List.map (fun entry ->
-         `Assoc (Keeper_approval_queue_projection.pending_entry_json_fields ~include_input entry))
+         `Assoc (Keeper_approval_queue_projection.pending_entry_json_fields ~input entry))
            visible
        in
        let identities = match principal with

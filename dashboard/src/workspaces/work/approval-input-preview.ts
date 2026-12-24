@@ -1,9 +1,9 @@
 import { html } from '../../lib/html'
 import { useMemo, useState, type ReactElement, type ReactNode } from 'react'
 import { findNodeAtLocation, getNodeValue, parseTree, visit, type ParseError } from 'jsonc-parser'
-import { isSecretJsonKey, isSecretJsonValue } from '../../components/primitives/structured-payload'
+import { isSecretJsonKey } from '../../components/primitives/structured-payload'
 
-/** Capture the raw input token before the ordinary row decoder reads numbers. */
+/** Capture the raw input tokens before the ordinary row decoder reads numbers. */
 export function readGatePayload(text: unknown): unknown {
   if (typeof text !== 'string') throw new Error('승인 응답 원문을 읽을 수 없습니다.')
   const errors: ParseError[] = []
@@ -19,195 +19,89 @@ export function readGatePayload(text: unknown): unknown {
         const input = findNodeAtLocation(row, ['input'])
         if (!input || !item || typeof item !== 'object') return
         item.input_preview = text.slice(input.offset, input.offset + input.length)
+        const original = findNodeAtLocation(row, ['original_input'])
+        item.original_input = original && item.input_masked === true
+          ? text.slice(original.offset, original.offset + original.length) : null
       })
     }
   }
   return raw
 }
 
-type TextSpan = { readonly start: number; readonly end: number }
 const REDACTED = '[REDACTED]'
 
-// Keep these names aligned with Secret_patterns.sensitive_header_re. These
-// values are sensitive even when they lack a recognizable credential format.
-const SENSITIVE_HEADER_RE =
-  /\b(?:proxy-authorization|authorization|set-cookie|cookie|x-api-key|x-goog-api-key|x-auth-token)[ \t]*:[ \t]*/gi
-
-function quotedHeaderEnd(text: string, start: number, quote: string): number {
-  for (let i = start; i < text.length; i++) {
-    const ch = text[i]
-    if (quote === '"') {
-      if (ch === '\\') {
-        i++
-        continue
-      }
-      // Nested shell expressions can have their own quotes. Their boundaries
-      // are unknown here, so keep the rest of the value hidden.
-      if (ch === '`' || (ch === '$' && (text[i + 1] === '(' || text[i + 1] === '{'))) {
-        return text.length
-      }
-    }
-    if (ch === quote) {
-      // An adjacent word can extend the same shell argument. Keep masking
-      // if there is no definite boundary for the credential.
-      return i + 1 === text.length || /[\s;|&<>()]/.test(text[i + 1] ?? '')
-        ? i : text.length
-    }
-  }
-  return text.length
-}
-
-function headerValueSpans(text: string): TextSpan[] {
-  const headers = new RegExp(SENSITIVE_HEADER_RE)
-  const spans: TextSpan[] = []
-  for (let match = headers.exec(text); match; match = headers.exec(text)) {
-    const start = headers.lastIndex
-    let before = match.index - 1
-    while (before >= 0 && (text[before] === ' ' || text[before] === '\t')) before--
-    const quote = text[before]
-    const quoted = quote === '"' || quote === "'"
-    // A quote immediately after whitespace or an assignment starts a shell
-    // argument. With an ambiguous quote, mask through the end of the value.
-    const knownOpening = before === 0 || /[\s=]/.test(text[before - 1] ?? '')
-    let end = text.length
-    if (quoted && knownOpening) {
-      end = quotedHeaderEnd(text, start, quote)
-    } else if (!quoted) {
-      const lineEnd = text.slice(start).search(/[\r\n]/)
-      if (lineEnd >= 0) end = start + lineEnd
-    }
-    if (end > start) spans.push({ start, end })
-    headers.lastIndex = end
-  }
-  return spans
-}
-
-function maskSpans(text: string, spans: readonly TextSpan[]): string {
-  if (spans.length === 0) return text
-  let offset = 0
-  const parts: string[] = []
-  for (const { start, end } of spans) {
-    parts.push(text.slice(offset, start), REDACTED)
-    offset = end
-  }
-  return parts.join('') + text.slice(offset)
-}
-
-// Each advance corresponds to one decoded UTF-16 unit, including a JSON
-// escape. Mapping offsets lets us keep the original spelling elsewhere.
-function encodedStringOffsets(token: string): number[] {
-  const offsets = [1]
-  for (let i = 1; i < token.length - 1;) {
-    i += token[i] === '\\' ? (token[i + 1] === 'u' ? 6 : 2) : 1
-    offsets.push(i)
-  }
-  return offsets
-}
-
-function maskedLiteral(value: string, token: string): string {
-  const spans = headerValueSpans(value)
-  if (isSecretJsonValue(maskSpans(value, spans))) return JSON.stringify(REDACTED)
-  if (spans.length === 0) return token
-  const offsets = encodedStringOffsets(token)
-  return maskSpans(token, spans.map(({ start, end }) => ({
-    start: offsets[start]!,
-    end: offsets[end]!,
-  })))
-}
-
-function maskedTruncatedHeader(value: string, token: string): string | undefined {
-  const lastHeader = headerValueSpans(value).at(-1)
-  if (!lastHeader || lastHeader.end !== value.length ||
-    value.slice(lastHeader.start, lastHeader.end) !== REDACTED) return undefined
-  // Tool approval redaction can remove the rest of the serialized JSON after
-  // a header name. Validate the string prefix before using its decoded offsets.
-  const completed = token + '"'
-  try {
-    if (JSON.parse(completed) !== value) return undefined
-  } catch {
-    return undefined
-  }
-  return maskedLiteral(value, completed).slice(0, -1)
-}
-
-/** Mask secret values in place so an approval displays the submitted number
- * tokens, duplicate keys, escaping, and whitespace exactly as received. */
-function maskedApprovalInput(source: string, serverMasked: boolean): string {
+/** The server masks the secrets in a call before it sends the call, each held to
+ * its value. A text rule here would take more and hide what the call runs. Only
+ * the value of a key with a secret name is masked here too, because the names
+ * known here are more than the server's. Number tokens, duplicate keys, escaping
+ * and whitespace stay as received, and so does a text that is no JSON. */
+function maskedSecretKeys(source: string): string {
   const first = source.trimStart()[0]
-  if (first !== '{' && first !== '[' && first !== '"') {
-    if (serverMasked) return source
-    const masked = maskSpans(source, headerValueSpans(source))
-    return isSecretJsonValue(masked) ? REDACTED : masked
-  }
+  if (first !== '{' && first !== '[') return source
   const parts: string[] = []
   let start = 0
   let malformed = false
-  let trailingErrorOffset: number | undefined
-  let recoveredHeader = false
   visit(source, {
-    onLiteralValue: (value, offset, length, _line, _column, path) => {
-      if (malformed) return
-      const token = source.slice(offset, offset + length)
-      const secretKey = path().some((key) => typeof key === 'string' && isSecretJsonKey(key))
-      let masked: string
-      if (offset === trailingErrorOffset && offset + length === source.length) {
-        const recovered = typeof value === 'string' && !serverMasked ? maskedTruncatedHeader(value, token) : undefined
-        if (recovered === undefined) {
-          malformed = true
-          return
-        }
-        masked = secretKey ? JSON.stringify(REDACTED).slice(0, -1) : recovered
-        recoveredHeader = true
-      } else {
-        masked = secretKey ? JSON.stringify(REDACTED)
-          : (typeof value === 'string' && !serverMasked ? maskedLiteral(value, token) : token)
-      }
-      if (masked !== token) {
-        parts.push(source.slice(start, offset), masked)
-        start = offset + length
-      }
+    onLiteralValue: (_value, offset, length, _line, _column, path) => {
+      if (!path().some((key) => typeof key === 'string' && isSecretJsonKey(key))) return
+      parts.push(source.slice(start, offset), JSON.stringify(REDACTED))
+      start = offset + length
     },
-    onError: (_error, offset, length) => {
-      // After the repaired string token, the parser also reports the missing
-      // object or array terminators at EOF. No source bytes remain by then.
-      if (recoveredHeader && offset === source.length && length === 0) return
-      if (trailingErrorOffset === undefined && length > 0 && offset + length === source.length) {
-        trailingErrorOffset = offset
-        return
-      }
-      malformed = true
-    },
+    onError: () => { malformed = true },
   }, { disallowComments: true })
-  if (malformed || (trailingErrorOffset !== undefined && !recoveredHeader)) return serverMasked ? source : REDACTED
-  return parts.length ? parts.join('') + source.slice(start) : source
+  return malformed ? source : parts.join('') + source.slice(start)
 }
 
-export function ApprovalInputPreview({ source, serverMasked = false, label, testId, formatMasked, drawRaw }: {
-  readonly source: string
-  /** The server has masked the secrets in `source`, each held to its value (`Approval_text_mask`). The text rules here
-   *  take more: the rest of a line behind a header, or a whole command for one token. Only the value of a key with a
-   *  secret name is still masked, because the names known here are more than the server's. */
-  readonly serverMasked?: boolean
+interface InputView {
   readonly label: string
   readonly testId: string
   /** Optional display of the masked bytes. Revealing always shows the original. */
   readonly formatMasked?: (masked: string) => ReactElement | null
   /** Optional drawing of the raw text, masked or revealed. Without it the characters stand as they are. */
   readonly drawRaw?: (text: string) => ReactNode
+}
+
+/** The arguments of a held tool call, as the server masked them. They come with no original. */
+export function ApprovalInputPreview({ source, ...view }: InputView & { readonly source: string }) {
+  const masked = useMemo(() => maskedSecretKeys(source), [source])
+  return html`<${InputPreview} ...${view} masked=${masked} original=${masked === source ? null : source} />`
+}
+
+/** The input of a Gate request, as the server masked it. */
+export function GateInputPreview({ input, inputMasked, original, ...view }: InputView & {
+  readonly input: string
+  readonly inputMasked: boolean
+  /** Null when nothing is masked, and for a reader that may not decide. */
+  readonly original: string | null
 }) {
-  const masked = useMemo(() => maskedApprovalInput(source, serverMasked), [source, serverMasked])
+  const masked = useMemo(() => maskedSecretKeys(input), [input])
+  return html`
+    ${inputMasked && html`
+      <p className="wk-input-masked" role="note">
+        서버가 민감값을 [REDACTED]로 가렸습니다.
+        ${original === null ? ' 원문은 승인을 결정할 수 있는 사람만 볼 수 있습니다.' : ' 「민감값 표시」를 누르면 원문을 봅니다.'}
+      </p>
+    `}
+    <${InputPreview} ...${view} masked=${masked} original=${original ?? (masked === input ? null : input)} />
+  `
+}
+
+function InputPreview({ masked, original, label, testId, formatMasked, drawRaw }: InputView & {
+  readonly masked: string
+  readonly original: string | null
+}) {
   const [revealedSource, setRevealedSource] = useState<string | null>(null)
-  const revealed = revealedSource === source
+  const revealed = original !== null && revealedSource === original
   const formatted = useMemo(() => formatMasked?.(masked), [formatMasked, masked])
-  const rawText = revealed ? source : masked
+  const rawText = revealed ? original : masked
   const drawn = useMemo(() => (drawRaw ? drawRaw(rawText) : rawText), [drawRaw, rawText])
   const raw = html`<pre className="wk-code-preview">${drawn}</pre>`
   return html`
     <section aria-label=${label} data-testid=${testId}>
       <span className="kp-block-sublabel">${label}</span>
-      ${masked !== source && html`
+      ${original !== null && html`
         <button type="button" className="btn-ghost btn-compact" aria-pressed=${revealed}
-          onClick=${() => setRevealedSource(revealed ? null : source)}>
+          onClick=${() => setRevealedSource(revealed ? null : original)}>
           ${revealed ? '민감값 숨기기' : '민감값 표시'}
         </button>
       `}

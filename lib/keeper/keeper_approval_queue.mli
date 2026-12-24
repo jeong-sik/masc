@@ -390,6 +390,12 @@ val install_approval_moment_observer :
 
 val list_pending_dashboard_json_for_workspace :
   base_path:string -> (Yojson.Safe.t list, storage_error) result
+(** For any reader of the Keeper: the input is masked, with no original. *)
+
+val list_pending_decider_json_for_workspace :
+  base_path:string -> (Yojson.Safe.t list, storage_error) result
+(** With the original input. Only for a caller that may decide. *)
+
 val list_pending_entries_for_workspace :
   base_path:string -> (pending_approval list, storage_error) result
 

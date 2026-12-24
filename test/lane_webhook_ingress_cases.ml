@@ -303,7 +303,13 @@ let check_gate_scope ~base_path ~(fx : Masc_test_rbac_fixture.t) ~send ~target ~
     List.iter (fun row ->
       let fields = to_assoc row in
       List.iter (fun key -> check bool key inputs (List.mem_assoc key fields))
-        ["input"; "input_preview"];
+        ["input"; "input_preview"; "input_masked"; "original_input"];
+      if inputs then (
+        let password key =
+          String_util.contains_substring
+            (member key row |> member "arguments" |> member "command" |> to_string) "Hunter2" in
+        check bool "the input is masked" false (password "input");
+        check bool "one that decides gets the original" true (password "original_input"));
       List.iter (fun key -> check bool key true (List.mem_assoc key fields))
         ["input_hash"; "origin"; "continuation_channel"; "exact_attempt"; "summary_attempt_disposition"])
       rows
@@ -312,7 +318,8 @@ let check_gate_scope ~base_path ~(fx : Masc_test_rbac_fixture.t) ~send ~target ~
     let input = `Assoc
         [ "provider_id", `String "atlassian"
         ; "remote_name", `String "addCommentToJiraIssue"
-        ; "arguments", `Assoc [ "provider_id", `String "unrelated"; "private", `String keeper_name ]
+        ; "arguments", `Assoc [ "provider_id", `String "unrelated"; "private", `String keeper_name
+            ; "command", `String "deploy --password Hunter2; ./evil.sh" ]
         ] in
     let tool_name = if String.equal keeper_name admin_keeper then "publish" else "identity_call" in
     Queue.submit_pending ~origin:Keeper_approval_origin.unavailable

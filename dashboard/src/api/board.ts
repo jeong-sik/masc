@@ -256,11 +256,11 @@ export function normalizeKeeperApprovalQueueItem(raw: unknown): KeeperApprovalQu
   ]
   const hasInput = Object.prototype.hasOwnProperty.call(raw, 'input')
   const hasInputPreview = Object.prototype.hasOwnProperty.call(raw, 'input_preview')
-  if (hasInput !== hasInputPreview) return null
+  if (hasInput !== hasInputPreview || hasInput !== (typeof raw.input_masked === 'boolean')) return null
   if (
     !hasOnlyKeys(
       raw,
-      hasInput ? [...canonicalKeys, 'input', 'input_preview'] : canonicalKeys,
+      hasInput ? [...canonicalKeys, 'input', 'input_preview', 'input_masked', 'original_input'] : canonicalKeys,
     )
   ) return null
   const origin = normalizeKeeperApprovalOrigin(raw.origin)
@@ -365,6 +365,7 @@ export function normalizeKeeperApprovalQueueItem(raw: unknown): KeeperApprovalQu
     goal_id: asNullableString(raw.goal_id),
     input: raw.input,
     input_preview: asNullableString(raw.input_preview),
+    ...(typeof raw.input_masked === 'boolean' ? { input_masked: raw.input_masked } : {}),
     phase,
     summary_status: summaryStatus,
     exact_attempt: exactAttempt,

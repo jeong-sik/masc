@@ -127,6 +127,8 @@ type pending_item =
   { entry : Rules_types.pending_approval
   ; waiting_sec : float
   ; waits_for_person : bool
+  ; shown_input : Keeper_approval_queue_projection.shown_input Lazy.t
+        (* With no original for a reader that may not decide. *)
   }
 
 type queue_unavailable =
@@ -622,12 +624,19 @@ let read_approval_queue ~base_path ~now_ts ~reader : queue_result =
           (fun (entry : Rules_types.pending_approval) -> reads_keeper entry.keeper_name)
           entries
     in
+    let shown_input entry =
+      let shown = Keeper_approval_queue_projection.shown_input entry in
+      match reader with
+      | Decides_requests -> shown
+      | Reads_keepers _ -> { shown with original = None }
+    in
     let items =
       List.map
         (fun (entry : Rules_types.pending_approval) ->
            { entry
            ; waiting_sec = now_ts -. entry.requested_at
            ; waits_for_person = waits_for_person entry
+           ; shown_input = lazy (shown_input entry)
            })
         shown
     in
@@ -1647,15 +1656,30 @@ let make_fields (type ctx)
             ~resolve:(fun _ (p : pending_item) ->
               wrap_channel p.entry.continuation_channel)
         ; Schema.field "inputJson"
+            ~doc:"The whole input, with its secret values masked."
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
             ~resolve:(fun _ (p : pending_item) ->
-              Yojson.Safe.to_string p.entry.input)
+              Yojson.Safe.to_string (Lazy.force p.shown_input).input)
+        ; Schema.field "inputMasked"
+            ~doc:"Whether inputJson differs from the input of the call."
+            ~typ:(Schema.non_null Schema.bool)
+            ~args:Arg.[]
+            ~resolve:(fun _ (p : pending_item) -> (Lazy.force p.shown_input).masked)
+        ; Schema.field "originalInputJson"
+            ~doc:
+              "The input of the call as it is. Null when nothing is masked, and for \
+               a caller that may not decide the request."
+            ~typ:Schema.string
+            ~args:Arg.[]
+            ~resolve:(fun _ (p : pending_item) ->
+              Option.map Yojson.Safe.to_string (Lazy.force p.shown_input).original)
         ; Schema.field "inputPreview"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
             ~resolve:(fun _ (p : pending_item) ->
-              Keeper_approval_queue_projection.input_preview_of_json p.entry.input)
+              Keeper_approval_queue_projection.input_preview_of_json
+                (Lazy.force p.shown_input).input)
         ; Schema.field "summaryStatus"
             ~typ:(Schema.non_null summary_status_typ)
             ~args:Arg.[]

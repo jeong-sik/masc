@@ -584,7 +584,7 @@ describe('Keeper workspace connector timeline', () => {
       requested_at: 800, waiting_s: 30, turn_id: null, task_id: 'team:42', goal_id: 123, phase: 'queued',
       exact_attempt: { state: 'unbound' }, summary_status: 'not_requested', summary_attempt_disposition: { code: 'ready' },
       origin: { source: { kind: 'no_admitted_source' }, turn_ref: null },
-      continuation_channel: { kind: 'keeper', keeper_name: 'studio' }, input_preview: '{}', input: {},
+      continuation_channel: { kind: 'keeper', keeper_name: 'studio' }, input_preview: '{}', input: {}, input_masked: false, original_input: null,
     }
     network({ githubTask: 'team:42', extra: url => {
       if (url.pathname === '/api/v1/external-activity/gate') return Response.json(gateSnapshot([
@@ -1213,7 +1213,7 @@ describe('Keeper workspace connector timeline', () => {
     const history = { ...gate, id: 'done', event: 'resolved', decision: 'reject:취소', decision_kind: 'reject',
       decision_reason: '취소', resolved_at: 900, actor: 'operator', decision_source: 'human_operator' }
     network({ extra: url => url.pathname === '/api/v1/external-activity/gate' ? Response.json({
-      ...gateSnapshot([gate, { ...gate, id: 'mismatch', input_preview: '{}',
+      ...gateSnapshot([gate, { ...gate, id: 'mismatch', input_preview: '{}', input_masked: false, original_input: null,
         input: { provider_id: 'notion', remote_name: 'get_pr_info', arguments: { provider_id: 'github' } } },
         { ...gate, id: 'other' }, { ...gate, id: 'multiple' }, { ...gate, id: 'legacy' }],
         [history, { ...history, keeper_name: 'unattached', id: 'disconnected' },
@@ -1293,7 +1293,7 @@ describe('Keeper workspace connector timeline', () => {
       requested_at: 800, waiting_s: 30, turn_id: null, task_id: null, goal_id: null, phase: 'queued',
       exact_attempt: { state: 'unbound' }, summary_status: 'not_requested', summary_attempt_disposition: { code: 'ready' },
       origin: { source: { kind: 'no_admitted_source' }, turn_ref: null },
-      continuation_channel: { kind: 'keeper', keeper_name: 'studio' }, input_preview: '{}', input: {},
+      continuation_channel: { kind: 'keeper', keeper_name: 'studio' }, input_preview: '{}', input: {}, input_masked: false, original_input: null,
     }
     network({ extra: (url, init) => {
       if (url.searchParams.get('operationName') === 'KeeperToolApprovalsQuery') return Response.json({ data: {

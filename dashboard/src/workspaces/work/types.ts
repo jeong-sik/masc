@@ -1015,7 +1015,11 @@ export interface GatePendingItem {
   readonly toolName: string
   /** Set when a Patchbay rule holds the call because of text others wrote. */
   readonly outsideText: OutsideTextQuestion | null
-  readonly inputPreview: string | null
+  /** The whole input, with its secret values masked by the server. */
+  readonly input: string | null
+  readonly inputMasked: boolean
+  /** The input as the call holds it. Null when nothing is masked, and for a reader that may not decide. */
+  readonly originalInput: string | null
   readonly waitingSec: number | null
   /** Unix seconds when the row began to wait, from the row's own `requested_at`.
    *  `waitingSec` is derived from it when the server builds the payload and can go

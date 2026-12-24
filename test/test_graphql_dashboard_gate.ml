@@ -272,6 +272,58 @@ let test_a_reader_sees_its_own_keepers_rows () =
     (List.length (errors_of (exec_raw ~config ~caller:(worker_caller ()) query)))
 ;;
 
+(* The whole input reaches every reader of the Keeper with its secret values masked,
+   and the original only one that may decide. *)
+let test_only_a_decider_gets_the_original_input () =
+  with_workspace @@ fun ~base_path ~config ->
+  (match Keeper_approval_queue.install_persistence ~base_path with
+   | Ok _ -> ()
+   | Error error -> Alcotest.fail (Keeper_approval_queue_result.install_error_to_string error));
+  let submit tool_name command =
+    let input = `Assoc [ "command", `String command ] in
+    match
+      Keeper_approval_queue.submit_pending ~origin:Keeper_approval_origin.unavailable
+        ~keeper_name:"mine-keeper" ~tool_name ~call_summary:None ~input ~base_path ()
+    with
+    | Ok _ -> Yojson.Safe.to_string input
+    | Error error -> Alcotest.fail (Keeper_approval_queue_result.storage_error_to_string error)
+  in
+  let padding = String.make 300 'x' in
+  let secret = submit "deploys" ("deploy --password Hunter2 " ^ padding ^ "; ./evil.sh") in
+  let plain = submit "lists" "ls -la; ./evil.sh" in
+  let rows caller =
+    let open Yojson.Safe.Util in
+    exec_ok ~config ~caller ~reads_keeper:(String.equal "mine-keeper")
+      {|{ dashboardGate { approvalQueue { ... on DashboardGateApprovalQueueReady {
+            items { toolName inputJson inputMasked originalInputJson inputPreview } } } } }|}
+    |> member "data" |> member "dashboardGate" |> member "approvalQueue" |> member "items"
+    |> to_list
+    |> List.map (fun row -> to_string (member "toolName" row), row)
+  in
+  let check_reader who caller ~original =
+    let rows = rows caller in
+    let open Yojson.Safe.Util in
+    let field tool name = member name (List.assoc tool rows) in
+    Alcotest.(check string) (who ^ ": the whole command, without the password")
+      ({|{"command":"deploy --password [REDACTED] |} ^ padding ^ {|; ./evil.sh"}|})
+      (to_string (field "deploys" "inputJson"));
+    Alcotest.(check bool) (who ^ ": it is said to be masked") true
+      (to_bool (field "deploys" "inputMasked"));
+    Alcotest.(check (option string)) (who ^ ": the original") original
+      (to_string_option (field "deploys" "originalInputJson"));
+    Alcotest.(check bool) (who ^ ": the preview is masked") false
+      (contains_substring ~needle:"Hunter2" (to_string (field "deploys" "inputPreview")));
+    Alcotest.(check string) (who ^ ": a call without a secret is as it was") plain
+      (to_string (field "lists" "inputJson"));
+    Alcotest.(check bool) (who ^ ": and is not said to be masked") false
+      (to_bool (field "lists" "inputMasked"));
+    Alcotest.(check (option string)) (who ^ ": nor sent twice") None
+      (to_string_option (field "lists" "originalInputJson"))
+  in
+  check_reader "a decider" (Masc_test_deps.operator_caller ()) ~original:(Some secret);
+  check_reader "a reader" (worker_caller ()) ~original:None
+;;
+
 (* 2. Modes, mode file invalidation, invalid mode sanitization, and judge lane. *)
 let test_modes_and_judge_lane () =
   with_workspace @@ fun ~base_path ~config ->
@@ -879,6 +931,8 @@ let () =
             test_authz_allows_worker_denies_player_and_narrowed
         ; Alcotest.test_case "a reader sees the rows of the Keepers it may read" `Quick
             test_a_reader_sees_its_own_keepers_rows
+        ; Alcotest.test_case "only one that may decide gets the original input" `Quick
+            test_only_a_decider_gets_the_original_input
         ; Alcotest.test_case
             "modes, invalidation, invalid mode sanitization, and judge lane"
             `Quick

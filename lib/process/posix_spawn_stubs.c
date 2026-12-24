@@ -25,6 +25,7 @@
 #include <sys/syscall.h>
 #endif
 #if defined(__APPLE__)
+#include <libproc.h>
 #include <sys/event.h>
 #include <sys/sysctl.h>
 #include <sys/proc.h>
@@ -429,10 +430,37 @@ CAMLprim value masc_process_sigchld_has_handler(value v_unit)
   CAMLreturn(Val_bool(current.sa_handler != SIG_DFL && current.sa_handler != SIG_IGN));
 }
 
+#if defined(__APPLE__)
+/* The pids in process group [pgid], zombies included, as a malloc'd list the
+   caller frees. Returns how many, or 0 and no list when the kernel named none
+   or did not answer. */
+static int masc_group_pids(pid_t pgid, pid_t **pids)
+{
+  for (int capacity = 64;; capacity *= 2) {
+    pid_t *list = malloc((size_t)capacity * sizeof(*list));
+    if (list == NULL) return 0;
+    int count = proc_listpgrppids(pgid, list, capacity * (int)sizeof(*list));
+    if (count > 0 && count < capacity) {
+      *pids = list;
+      return count;
+    }
+    free(list);
+    if (count <= 0) return 0;
+    /* The kernel fills the list and stops: a full one may be cut. */
+  }
+}
+#endif
+
 /* Observe only: the members of process group [pgid] as
-   (pid, parent pid, zombie, exiting) rows. [exiting] is P_WEXIT, which
-   sysctl reports for a member whose exit has begun (P_LEXIT); a zombie
-   carries it too. Process_group_members decides what the rows mean.
+   (pid, parent pid, zombie, exiting) rows. [exiting] is PROC_FLAG_INEXIT,
+   which the kernel reports for a member whose exit has begun (P_LEXIT); a
+   zombie carries it too. Process_group_members decides what the rows mean.
+
+   Every foreground child that ends asks this once. The group sysctl
+   (KERN_PROC_PGRP) visits every process of the machine, once to say how many
+   rows there are and once more to fill them; listing the group's pids walks
+   the kernel's list once, and each member is then looked up by its pid.
+
    None when there is no snapshot -- an unavailable or incomplete one is not
    evidence of an empty group -- and on every platform but Darwin. */
 CAMLprim value masc_process_group_members(value v_pgid)
@@ -442,33 +470,39 @@ CAMLprim value masc_process_group_members(value v_pgid)
   result = Val_none;
 #if defined(__APPLE__)
   pid_t pgid = (pid_t)Int_val(v_pgid);
-  int mib[] = { CTL_KERN, KERN_PROC, KERN_PROC_PGRP, pgid };
-  size_t size = 0;
-  struct kinfo_proc *members = NULL;
+  pid_t *pids = NULL;
+  struct proc_bsdshortinfo *members = NULL;
   size_t count = 0;
   caml_enter_blocking_section();
-  if (sysctl(mib, 4, NULL, &size, NULL, 0) == 0 && size > 0) {
-    members = malloc(size);
-    if (members != NULL) {
-      size_t capacity = size;
-      if (sysctl(mib, 4, members, &size, NULL, 0) == 0 &&
-          size > 0 && size <= capacity && size % sizeof(*members) == 0) {
-        count = size / sizeof(*members);
-      } else {
-        free(members);
-        members = NULL;
-      }
+  int listed = masc_group_pids(pgid, &pids);
+  if (listed > 0) members = malloc((size_t)listed * sizeof(*members));
+  for (int i = 0; members != NULL && i < listed; i++) {
+    struct proc_bsdshortinfo *member = &members[count];
+    /* The 1 asks for zombies too. */
+    if (proc_pidinfo(pids[i], PROC_PIDT_SHORTBSDINFO, 1, member, sizeof(*member))
+        == (int)sizeof(*member)) {
+      if (member->pbsi_pgid == (uint32_t)pgid) count++;
+    } else if (errno != ESRCH) {
+      /* A member that cannot be read leaves no whole snapshot. One that is
+         gone (ESRCH) was reaped after the list was made. */
+      free(members);
+      members = NULL;
     }
+  }
+  free(pids);
+  if (count == 0) {
+    free(members);
+    members = NULL;
   }
   caml_leave_blocking_section();
   if (members != NULL) {
     rows = caml_alloc((mlsize_t)count, 0);
     for (size_t i = 0; i < count; i++) {
       row = caml_alloc_tuple(4);
-      Store_field(row, 0, Val_int(members[i].kp_proc.p_pid));
-      Store_field(row, 1, Val_int(members[i].kp_eproc.e_ppid));
-      Store_field(row, 2, Val_bool(members[i].kp_proc.p_stat == SZOMB));
-      Store_field(row, 3, Val_bool((members[i].kp_proc.p_flag & P_WEXIT) != 0));
+      Store_field(row, 0, Val_int(members[i].pbsi_pid));
+      Store_field(row, 1, Val_int(members[i].pbsi_ppid));
+      Store_field(row, 2, Val_bool(members[i].pbsi_status == SZOMB));
+      Store_field(row, 3, Val_bool((members[i].pbsi_flags & PROC_FLAG_INEXIT) != 0));
       Store_field(rows, i, row);
     }
     free(members);

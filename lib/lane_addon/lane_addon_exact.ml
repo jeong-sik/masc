@@ -55,22 +55,23 @@ let message_to_json = function
 
 type route_guard =
   { model : string
-  ; slots : string list
+  ; slots : string list option
   }
 
 let route_guard_of_json = function
   | `Assoc fields ->
     (match ordered_fields fields with
+     | [ "model", `String model ] when String.trim model <> "" -> Ok { model; slots = None }
      | [ "model", `String model; "slots", `List (_ :: _ as slots) ] when String.trim model <> "" ->
        let module Ids = Set.Make (String) in
        let rec read seen acc = function
-         | [] -> Ok { model; slots = List.rev acc }
+         | [] -> Ok { model; slots = Some (List.rev acc) }
          | `String slot :: rest when String.trim slot <> "" && not (Ids.mem slot seen) ->
            read (Ids.add slot seen) (slot :: acc) rest
          | _ :: _ -> Error "route_guard requires distinct nonempty slot ids"
        in
        read Ids.empty [] slots
-     | _ -> Error "route_guard requires a model and a nonempty list of slots")
+     | _ -> Error "route_guard requires a model and, if it names slots, a nonempty list of them")
   | _ -> Error "route_guard must be an object"
 
 type unconfigured_policy =
@@ -188,7 +189,12 @@ let request_to_json request =
      @ (match request.route_guard with
         | None -> []
         | Some { model; slots } ->
-          [ "route_guard", `Assoc [ "model", `String model; "slots", `List (List.map (fun s -> `String s) slots) ] ])
+          let slots =
+            match slots with
+            | None -> []
+            | Some ids -> [ "slots", `List (List.map (fun id -> `String id) ids) ]
+          in
+          [ "route_guard", `Assoc (("model", `String model) :: slots) ])
      @ (match request.unconfigured with
         | Wait_when_unconfigured -> []
         | Refuse_when_unconfigured -> [ "unconfigured", `String "refuse" ]))

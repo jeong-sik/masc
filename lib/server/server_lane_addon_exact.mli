@@ -12,9 +12,10 @@
     configuration refusal. A future event can retry the original request
     through a newly configured target.
 
-    A [route_guard] compares the ordered admitted slots and the API model of
-    every frozen target before measurement or generation. A mismatch yields
-    [No_admitted_slots] under the request's unconfigured policy.
+    A [route_guard] compares the API model of every frozen target, and the
+    ordered admitted slots when it names them, before measurement or
+    generation. A mismatch yields [No_admitted_slots] under the request's
+    unconfigured policy.
     When every slot fails explicit model selection or reports a different
     model, a guarded request that opted into refusal ends with
     [Guarded_model_unavailable]. Mixed failures keep their retry semantics.

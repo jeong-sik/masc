@@ -257,9 +257,39 @@
   color: var(--fg-3);
 }
 
-.set-order-name {
+.set-order-words {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--sp-2);
   min-width: 0;
+}
+
+.set-order-words > .set-field-desc {
+  flex-basis: 100%;
+}
+
+.set-order-name {
+  min-width: 11em;
   overflow-wrap: anywhere;
+}
+
+.set-order-key {
+  color: var(--fg-3);
+  font-size: var(--fs-12);
+}
+
+.set-order-left {
+  margin: var(--sp-2) 0 0;
+  color: var(--fg-2);
+  font-size: var(--fs-12);
+  font-weight: 500;
+}
+
+/* Nothing is wrong with a service that is not used. */
+.set-order-item[data-off] .set-order-lack {
+  color: var(--fg-3);
 }
 
 .set-order-lack {

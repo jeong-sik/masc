@@ -17,6 +17,9 @@ import { NumberPicture, NumberUnitSuffix } from './settings-number-units'
 import { SEARCH_ORDER_KEY, SearchOrder, searchOrderNames } from './settings-search-order'
 import { SIZE_ERROR, SIZE_SCALES, sizeInKibibytes, sizeText } from './settings-size-input'
 
+/** Stands in a box the file holds nothing for. What the server then uses is in the setting's own words. */
+const EMPTY_BOX = '비어 있음'
+
 /** Text longer than this gets the whole width of the row under its name. */
 const LONG_TEXT = 40
 
@@ -30,6 +33,7 @@ function shownValue(field: ConfigField): string {
 
 function takesWholeRow(field: ConfigField): boolean {
   if (!field.writable) return false
+  if (field.full_key === SEARCH_ORDER_KEY) return true
   switch (field.kind.type) {
     case 'text':
     case 'string_list':
@@ -62,7 +66,8 @@ interface FieldRowProps {
   readonly onCopyKey: (fullKey: string) => void
   readonly onChange: (field: ConfigField, value: unknown, remove?: boolean) => void
   readonly onTypedNumber: (field: ConfigField, typed: TypedNumber) => void
-  readonly onRevert: (fullKey: string) => void
+  /** Drops the edit. Focus goes to the control unless the control moves it itself. */
+  readonly onRevert: (fullKey: string, focus?: 'stays') => void
 }
 
 /** The button that takes an edit back, by the id of the field's control. */
@@ -137,7 +142,7 @@ export function SettingsFieldRow({
       ...${control}
       disabled=${disabled}
       step=${numberStep ?? undefined}
-      placeholder=${field.secret ? '•••••••• (새 시크릿 입력 시 덮어씀)' : String(field.default_value ?? tCommon('empty'))}
+      placeholder=${field.secret ? '•••••••• (새 시크릿 입력 시 덮어씀)' : String(field.default_value ?? EMPTY_BOX)}
       value=${field.secret && !isModified ? '' : display}
       onInput=${(e: SyntheticEvent) => onChange(field, (e.target as HTMLInputElement).value)}
       className="mono tnum ap-input set-field-input"
@@ -184,7 +189,7 @@ export function SettingsFieldRow({
                   written=${writtenNumber}
                   invalid=${draft?.op === 'invalid_number' ? draft : null}
                   defaultNumber=${defaultNumber}
-                  emptyLabel=${tCommon('empty')}
+                  emptyLabel=${EMPTY_BOX}
                   control=${control}
                   unitId=${unitId}
                   unitLabel=${`${title} 단위`}
@@ -204,7 +209,7 @@ export function SettingsFieldRow({
               onOrder=${(names: readonly string[]) => {
                 if (names.length > 0) onChange(field, names.join(','))
                 else if (isOwnValue(field)) onChange(field, null, true)
-                else onRevert(field.full_key)
+                else onRevert(field.full_key, 'stays')
               }} />
           `
         }
@@ -233,7 +238,7 @@ export function SettingsFieldRow({
               written=${draft === undefined ? storedSize : invalidNumber ? null : sizeInKibibytes(draft.value)}
               invalid=${draft?.op === 'invalid_number' ? draft : null}
               defaultNumber=${sizeInKibibytes(field.default_value)}
-              emptyLabel=${tCommon('empty')}
+              emptyLabel=${EMPTY_BOX}
               control=${control}
               unitId=${unitId}
               unitLabel=${`${title} 단위`}
@@ -277,13 +282,13 @@ export function SettingsFieldRow({
     >
       <div className="set-field-words">
         <div className="set-field-name">
-          ${isRemoved || !field.writable
+          ${isRemoved || !field.writable || isSearchOrder
             ? html`<div id=${`${id}-label`} className="set-field-title" title=${field.full_key}>${title}${keySpoken && html`<span className="sr-only"> ${field.full_key}</span>`}</div>`
             : html`<label id=${`${id}-label`} className="set-field-title" htmlFor=${id} title=${field.full_key}>${title}${keySpoken && html`<span className="sr-only"> ${field.full_key}</span>`}</label>`}
           ${field.provenance === 'env_override'
             ? html`<span className="set-pill set-pill--env">환경변수</span>`
             : isChanged(field) && html`<span className="set-pill set-pill--changed">기본값과 다름</span>`}
-          ${!reloadOnHeading && field.reload_scope !== 'restart_required' && html`<${ReloadPill} scope=${field.reload_scope} />`}
+          ${/* A row that is not edited here is not saved here either. */ field.writable && !reloadOnHeading && field.reload_scope !== 'restart_required' && html`<${ReloadPill} scope=${field.reload_scope} />`}
         </div>
         ${keyShown && html`
           <div className="set-field-key-row">

@@ -208,7 +208,7 @@ export function fusionUses({ name, fusionSeats: seats }: ModelOrder, orders: rea
     ...(parts.length > 0 ? [fusionWords(parts)] : []),
   ]
   const [ko, en] = [all.map((copy) => copy.ko).join(', '), all.map((copy) => copy.en).join(', ')]
-  return { ko: `${ko}도 이 순서를 씁니다.`, en: `Also used by ${en}.` }
+  return { ko: `여러 모델에게 함께 묻는 ${ko}도 이 순서를 씁니다.`, en: `Also used by ${en}, which asks several models.` }
 }
 
 /** An account by its service and the name a person gave it: several services can have one of the same name. */

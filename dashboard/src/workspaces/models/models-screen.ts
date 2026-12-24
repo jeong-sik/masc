@@ -1,5 +1,5 @@
 /**
- * The Models screen: 「계정」, who pays and answers, and 「순서」, which model is
+ * The Models screen: 「계정」, who pays and answers, and 「모델 순서」, which model is
  * called first and which next.
  *
  * The whole document is one query and is not split into fragments a component

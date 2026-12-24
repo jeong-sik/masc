@@ -69,12 +69,12 @@ function discordCredentialBadgeOf(row: GateConnectorRow): StatusBadge {
     case 'env':
       return { label: '토큰 설정됨 (환경변수)', tone: 'info' }
     case 'none':
-      return { label: '봇 토큰 미설정' }
+      return { label: '봇 없음' }
     case undefined: {
       const present = Boolean(row.gateway?.bot_token_present ?? row.bot_token_present)
       return present
         ? { label: '토큰 설정됨', tone: 'ok' }
-        : { label: '봇 토큰 미설정' }
+        : { label: '봇 없음' }
     }
   }
 }

@@ -27,14 +27,14 @@ export const SETTINGS_PAGES = [
     id: 'connectors',
     title: { ko: '외부 연결', en: 'Connections' },
     about: {
-      ko: 'Slack, Discord 같은 서비스를 잇고 Keeper가 언제 답할지 정합니다.',
-      en: 'Connect services such as Slack and Discord, and choose when a Keeper answers.',
+      ko: 'Slack, Discord 같은 메신저를 Keeper에게 잇습니다.',
+      en: 'Connect messengers such as Slack and Discord to Keepers.',
     },
     sections: [
-      { id: 'slack', title: { ko: 'Slack 연결 시간', en: 'Slack timing' }, holds: ['slack', 'slack_socket', 'slack_events', 'slack_caches'], closed: true },
+      { id: 'slack', title: { ko: 'Slack 연결을 확인하고 다시 잇는 시간', en: 'Checking and restoring the Slack connection' }, holds: ['slack', 'slack_socket', 'slack_events', 'slack_caches'], closed: true },
       { id: 'files', title: { ko: '메신저 파일을 주고받는 시간', en: 'Messenger file transfer timing' }, holds: ['slack_files', 'discord_files'], closed: true },
-      { id: 'oauth', title: { ko: '서비스에 로그인할 때 쓰는 이름과 주소', en: 'Names and addresses used at sign-in' }, holds: ['keeper_oauth', 'mcp_client'], closed: true },
-      { id: 'one-password', title: { ko: '1Password', en: '1Password' }, holds: ['one_password'], closed: true },
+      { id: 'oauth', title: { ko: 'MASC가 밖의 서비스에 알리는 이름과 주소', en: 'Names and addresses MASC gives outside services' }, holds: ['keeper_oauth', 'mcp_client'], closed: true },
+      { id: 'one-password', title: { ko: '1Password에서 시크릿 읽기', en: 'Reading secrets from 1Password' }, holds: ['one_password'], closed: true },
     ],
   },
   {
@@ -46,7 +46,7 @@ export const SETTINGS_PAGES = [
   {
     id: 'repositories',
     title: { ko: 'Git 저장소', en: 'Git repositories' },
-    about: { ko: 'Keeper가 일하는 Git 저장소입니다.', en: 'The Git repositories Keepers work on.' },
+    about: { ko: 'Keeper가 일할 Git 저장소를 등록합니다.', en: 'Register the Git repositories Keepers work on.' },
     sections: [],
   },
   {
@@ -54,11 +54,10 @@ export const SETTINGS_PAGES = [
     title: { ko: '웹 검색', en: 'Web search' },
     about: { ko: 'Keeper가 웹에서 찾을 때 쓰는 서비스를 정합니다.', en: 'Choose the service Keepers search the web with.' },
     sections: [
-      { id: 'service', title: { ko: '서비스', en: 'Service' }, holds: ['web_search.provider_order'] },
-      { id: 'keys', title: { ko: '키와 주소', en: 'Keys and address' }, note: {
-        ko: '키는 화면에 적지 않습니다. 서버를 켜는 셸에 환경변수로 넣고 `masc restart`로 다시 시작합니다.',
-        en: 'Keys are not typed here. Set them as environment variables in the shell that runs `masc restart`.',
-      }, holds: ['web_search.searxng_url', 'BRAVE_SEARCH_API_KEY', 'TAVILY_API_KEY', 'EXA_API_KEY', 'OLLAMA_API_KEY', 'ZAI_API_KEY'] },
+      { id: 'service', title: { ko: '서비스', en: 'Services' }, note: {
+        ko: '키는 서버를 켜는 셸에 아래 이름의 환경변수로 넣고 `masc restart`로 다시 시작합니다.',
+        en: 'Set each key as the environment variable named below, in the shell that runs `masc restart`.',
+      }, holds: ['web_search.provider_order', 'web_search.searxng_url', 'BRAVE_SEARCH_API_KEY', 'TAVILY_API_KEY', 'EXA_API_KEY', 'OLLAMA_API_KEY', 'ZAI_API_KEY'] },
       { id: 'time', title: { ko: '시간', en: 'Time' }, holds: ['web_search.timeout_sec', 'web_search.cache_ttl_sec'] },
       { id: 'addresses', title: { ko: '서비스 주소', en: 'Service addresses' }, holds: ['web_search'], closed: true },
     ],
@@ -68,7 +67,10 @@ export const SETTINGS_PAGES = [
     title: { ko: 'Keeper · 자율 실행', en: 'Keepers & Autonomy' },
     about: { ko: 'Keeper가 스스로 일을 시작하는 때와 한 턴의 크기를 정합니다.', en: 'Choose when Keepers start work by themselves and how large a turn is.' },
     sections: [
-      { id: 'start', title: { ko: '일을 시작하는 때', en: 'When a Keeper starts work' }, holds: ['autonomous.enabled', 'reactive.enabled', 'heartbeat.interval_sec', 'autonomous.wake_prompt'] },
+      { id: 'start', title: { ko: '일을 시작하는 때', en: 'When a Keeper starts work' }, note: {
+        ko: '모든 Keeper에 적용됩니다. Keeper가 깨어나거나 글을 받아 일을 시작하고 마칠 때까지가 한 턴입니다.',
+        en: 'Applies to every Keeper. A turn runs from when a Keeper wakes or is written to until it is done.',
+      }, holds: ['autonomous.enabled', 'reactive.enabled', 'heartbeat.interval_sec', 'autonomous.wake_prompt'] },
       { id: 'stalled', title: { ko: '멈춘 턴', en: 'Stalled turns' }, holds: ['turn.stall_retry_max', 'turn.stall_retry_interval_sec', 'heartbeat.rate_limit_backoff_cap_sec'] },
       { id: 'turn', title: { ko: '한 턴의 크기', en: 'Size of a turn' }, holds: ['turn.admission_max_events', 'turn.compaction_anchor_max_bytes', 'wiki_contents.enabled'] },
       { id: 'answers', title: { ko: '모델의 답', en: 'Model answers' }, holds: ['turn.enable_thinking', 'turn.temperature', 'turn.first_event_timeout_sec', 'turn.stream_idle_timeout_sec', 'turn.provider_call_deadline_sec', 'heartbeat.body_timeout_sec'] },
@@ -96,10 +98,11 @@ export const SETTINGS_PAGES = [
   },
   {
     id: 'typesafeai',
-    title: { ko: 'TypeSafe AI', en: 'TypeSafe AI' },
-    about: { ko: '새 글을 볼 Keeper 고르기 같은 판단을 이 외부 서비스에 맡길지 정합니다.', en: 'Choose which decisions, such as who sees a new post, go to this outside service.' },
+    title: { ko: '판단 맡기기 (TypeSafe AI)', en: 'Outside decisions (TypeSafe AI)' },
+    about: { ko: '새 글을 볼 Keeper 고르기 같은 판단을 외부 서비스 TypeSafe AI에 맡길지 정합니다.', en: 'Choose which decisions, such as who sees a new post, go to TypeSafe AI, an outside service.' },
     sections: [
-      { id: 'service', title: { ko: '서비스', en: 'Service' }, holds: ['typesafeai.enabled', 'typesafeai.destinations', 'typesafeai.excluded_keepers'] },
+      { id: 'service', title: { ko: '서비스', en: 'Service' }, holds: ['typesafeai.enabled', 'typesafeai.excluded_keepers'] },
+      { id: 'servers', title: { ko: '서버와 키', en: 'Servers and keys' }, holds: ['typesafeai.destinations'] },
       { id: 'questions', title: { ko: '맡기는 판단', en: 'What it decides' }, holds: ['typesafeai.board_attention', 'typesafeai.board_attention_confidence_floor', 'typesafeai'] },
     ],
   },

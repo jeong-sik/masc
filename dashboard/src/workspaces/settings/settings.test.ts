@@ -715,6 +715,7 @@ describe('workspaces/settings', () => {
     await vi.waitFor(() => expect(row()).not.toBeNull())
     const services = () => [...row().querySelectorAll<HTMLElement>('[data-service]')].map((item) => item.dataset.service)
     const buttons = (name: string) => [...row().querySelectorAll<HTMLButtonElement>(`[data-service="${name}"] button`)]
+    const add = (name: string) => row().querySelector<HTMLButtonElement>(`[data-off="${name}"] button`)!
     const lacks = (name: string) => row().querySelector(`[data-service="${name}"] .set-order-lack`) !== null
     const preview = async () => {
       const button = () => container.querySelector<HTMLButtonElement>('[data-testid="settings-save-bar"] button[aria-expanded]')!
@@ -723,8 +724,12 @@ describe('workspaces/settings', () => {
     }
     // `searx` is the server's other spelling of SearXNG. A name this screen does not know stays in its place.
     expect(services()).toEqual(['searxng', 'own-service'])
+    // A service's row names its key, so the key has no row of its own on the page.
+    expect(row().querySelector('[data-off="exa"] code')?.textContent).toBe('EXA_API_KEY')
+    expect(container.querySelector('[data-field-key="EXA_API_KEY"]')).toBeNull()
 
-    fireEvent.change(row().querySelector('select')!, { target: { value: 'exa' } })
+    fireEvent.click(add('exa'))
+    expect(document.activeElement).toBe(buttons('exa')[0])
     // Its key is set, but no address is.
     expect([lacks('searxng'), lacks('exa')]).toEqual([false, true])
     fireEvent.click(buttons('exa')[0]!)
@@ -737,17 +742,46 @@ describe('workspaces/settings', () => {
     await vi.waitFor(() => expect(patchBodies).toHaveLength(1))
     expect(patchBodies[0]?.changes).toEqual([expect.objectContaining({ full_key: 'web_search.provider_order', value: 'exa,searxng,own-service' })])
 
-    for (const name of ['exa', 'searxng', 'own-service']) fireEvent.click(buttons(name)[2]!)
+    fireEvent.click(buttons('exa')[2]!)
+    expect(document.activeElement).toBe(add('exa'))
+    // Nothing offers a service this screen does not know, so the list keeps the focus when it leaves.
+    fireEvent.click(buttons('own-service')[2]!)
+    expect(row().contains(document.activeElement)).toBe(true)
+    fireEvent.click(buttons('searxng')[2]!)
     await preview()
     await vi.waitFor(() => expect(patchBodies).toHaveLength(2))
     expect(patchBodies[1]?.changes).toEqual([expect.objectContaining({ op: 'remove', full_key: 'web_search.provider_order' })])
     // An empty list searches with what has a key or an address, here SearXNG.
     const cannotSearch = () => row().querySelector('[data-testid="search-order-none"]') !== null
     expect(cannotSearch()).toBe(false)
-    // The emptied list still takes a service, so the only one can be swapped. Exa lacks its address.
-    fireEvent.change(row().querySelector('select')!, { target: { value: 'exa' } })
+    // Exa lacks its address.
+    fireEvent.click(add('exa'))
     expect(services()).toEqual(['exa'])
     expect(cannotSearch()).toBe(true)
+  })
+
+  it('leads from the overview to the search order that shows a key, and keeps focus with a service added and taken out again', async () => {
+    const base = { ...SAMPLE_SCHEMA.categories[0]!.fields[0]!, table: 'web_search', type: 'string', enum_values: undefined, default_value: '' }
+    const fields = [
+      { ...base, key: 'provider_order', full_key: 'web_search.provider_order', current_value: '', provenance: 'default', value_state: 'optional_unset' },
+      { ...base, table: '', key: 'EXA_API_KEY', full_key: 'EXA_API_KEY', type: 'secret', secret: true, writable: false, provenance: 'env_override', current_value: { kind: 'secret_state', configured: true } },
+    ]
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const envelope = { schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1 }
+      return jsonResponse({ ...envelope, data: String(input).startsWith('/api/v1/config/schema')
+        ? { ...SAMPLE_SCHEMA, categories: [{ id: 'web_search', title: 'Web search', fields }] } : {} })
+    }) as typeof fetch
+    resetRouterForTests('/settings')
+    render(html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="" onNavigate=${navigate} onInspect=${vi.fn()} />`, { container })
+    const card = () => container.querySelector<HTMLButtonElement>('[data-change-key="EXA_API_KEY"] button')
+    await vi.waitFor(() => expect(card()).not.toBeNull())
+    fireEvent.click(card()!)
+    const row = () => container.querySelector('[data-field-key="web_search.provider_order"]')
+    await vi.waitFor(() => expect(row()?.contains(document.activeElement)).toBe(true))
+    const add = () => row()!.querySelector<HTMLButtonElement>('[data-off="exa"] button')
+    fireEvent.click(add()!)
+    fireEvent.click([...row()!.querySelectorAll<HTMLButtonElement>('[data-service="exa"] button')].at(-1)!)
+    expect(document.activeElement).toBe(add())
   })
 
   it('reads a size the file holds as text in the unit picked, and keeps no size out of the patch', async () => {

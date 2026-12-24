@@ -483,8 +483,9 @@ a request.
 #### Check a connection without sending a message or running a tool
 
 Open **Settings → 외부 연결** (`#/settings/connectors`) and select a messenger.
-The tiles show current status. **최근 수신** and **최근 발신 확인** show recorded
-inbound messages and confirmed outbound deliveries. Passive observations,
+The tiles show current status. Once the messenger has carried something,
+**최근 수신** and **최근 발신 확인** show the recorded inbound messages and
+confirmed outbound deliveries. Passive observations,
 unconfirmed sends and past failures have separate labels. Refresh to read
 the latest records. Administrators see the Keepers they may read. Members
 see their own Keepers.
@@ -844,7 +845,7 @@ login of another Keeper ended, even for the same account. When several Keepers
 use one login, you log in once, and once again when it ends. Only the
 operator's Keepers can be chosen.
 
-In the dashboard this is under **OAuth 연결** in a Keeper's settings.
+In the dashboard this is under **서비스 로그인** in a Keeper's settings.
 
 - Press **같이 쓰기** and choose the Keepers. A group's name chooses all of its
   Keepers. A Keeper with its own login says that this one replaces it.
@@ -899,7 +900,7 @@ request again to go on.
 - masc does not know which account you logged in to. Logging in again with
   another account moves every Keeper of the login to it. The page at the end of
   a login names them and does not close by itself. For a login started in the
-  dashboard, the dashboard closes that page and says under **OAuth 연결** who
+  dashboard, the dashboard closes that page and says under **서비스 로그인** who
   uses the login and who could not be added. `oauth/attempt-status` answers the
   same under `shared`.
 - A shared login of the same name for the same service is a refusal: writing

@@ -72,6 +72,7 @@ import { ChangeCards, changeValueText, fieldChanges, ReloadPill } from './settin
 import { SettingsExportPanel } from './settings-export-panel'
 import { SettingsImportPanel } from './settings-import-panel'
 import { SettingsSaveBar, whenASaveApplies, type EditNotice } from './settings-save-bar'
+import { besideSearchOrder, rowShowing } from './settings-search-order'
 import { SettingsHome } from './settings-summary'
 import type { TypedNumber } from './settings-number-input'
 import './settings-fields.css'
@@ -243,7 +244,9 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     }
     return fieldChanges(allFields, changes)
   }, [staged, allFields])
-  const needsRestart = previewChanges.some(({ field }) => field.reload_scope === 'restart_required')
+  const stagedFields = Object.keys(staged).map((key) => allFields.find((field) => field.full_key === key))
+  const editsApply = stagedFields.some((field) => field?.reload_scope === 'restart_required') ? 'after-restart'
+    : hasInvalidNumber || stagedFields.includes(undefined) ? null : 'on-save'
   const errorBanner = !failure?.changes || failure.changes === stagedList ? failure?.message : null
   const stagedCount = stagedList.length
   const dryRunResult = preview && !hasInvalidNumber && preview.changes === stagedList
@@ -264,7 +267,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   // A search reaches every field, still under the name of its page and section.
   const shownSections = useMemo<readonly (SettingsSection & { readonly key: string })[]>(() => {
     const q = effectiveSearchQuery.toLowerCase()
-    if (q === '') return (activePage?.sections ?? []).map((section) => ({ ...section, key: `${activePage!.id}/${section.id}` }))
+    if (q === '') return (activePage?.sections ?? []).map((section) => ({ ...section, key: `${activePage!.id}/${section.id}`, fields: besideSearchOrder(section.fields) }))
     return pages.flatMap((page) => page.sections.map((section) => {
       const title = `${page.title} · ${section.title}`
       return {
@@ -272,8 +275,8 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
         key: `${page.id}/${section.id}`,
         title,
         // A key also matches with spaces between its words, as the server writes it in English.
-        fields: section.fields.filter((field) =>
-          `${field.full_key} ${field.key.replace(/[_-]/g, ' ')} ${field.label ?? ''} ${field.description} ${title}`.toLowerCase().includes(q)),
+        fields: besideSearchOrder(section.fields.filter((field) =>
+          `${field.full_key} ${field.key.replace(/[_-]/g, ' ')} ${field.label ?? ''} ${field.description} ${title}`.toLowerCase().includes(q))),
       }
     })).filter((section) => section.fields.length > 0)
   }, [pages, activePage, effectiveSearchQuery])
@@ -305,9 +308,9 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   // The section opens even where the person closed it, so the field is drawn once the page opens.
   const openField = (id: SettingsPageId, fullKey: string) => {
     selectPage(id)
-    pendingFocus.current = { page: id, id: fieldId(fullKey) }
     const section = pages.find((page) => page.id === id)?.sections
       .find((entry) => entry.fields.some((field) => field.full_key === fullKey))
+    pendingFocus.current = { page: id, id: fieldId(section ? rowShowing(fullKey, section.fields) : fullKey) }
     if (section) setToggled((prev) => ({ ...prev, [`${id}/${section.id}`]: true }))
   }
 
@@ -367,8 +370,8 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     dropDraft(fullKey)
   }
 
-  const unstageField = (fullKey: string) => {
-    pendingFocus.current = { page: pageId, id: fieldId(fullKey) }
+  const unstageField = (fullKey: string, focus?: 'stays') => {
+    if (focus === undefined) pendingFocus.current = { page: pageId, id: fieldId(fullKey) }
     dropDraft(fullKey)
   }
 
@@ -875,7 +878,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
           <${SettingsSaveBar}
             count=${adminLocked ? 0 : drafts.length}
             resting=${/* A page with a panel of its own saves there, and at other times than its fields. */ adminLocked || (panel !== null && !searching) ? null : whenASaveApplies(openFields)}
-            needsRestart=${needsRestart}
+            applies=${editsApply}
             notices=${editNotices}
             onDrop=${dropFromBar}
             busy=${busy}

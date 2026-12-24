@@ -854,7 +854,7 @@ describe('DiscordConnectorSection', () => {
       `,
     )
 
-    expect(view.getByTestId('discord-credential-pill').textContent?.trim()).toBe('봇 토큰 미설정')
+    expect(view.getByTestId('discord-credential-pill').textContent?.trim()).toBe('봇 없음')
     expect(view.queryByTestId('discord-gateway-pill')).toBeNull()
     expect(view.queryByTestId('discord-directory-pill')).toBeNull()
     expect((view.getByTestId('discord-setup-checklist') as HTMLDetailsElement).open).toBe(true)
@@ -989,7 +989,7 @@ describe('SimpleConnectorSection', () => {
       `,
     )
 
-    expect(view.getByTestId('simple-status-pill').textContent).toBe('봇 토큰 미설정')
+    expect(view.getByTestId('simple-status-pill').textContent).toBe('봇 없음')
     expect(view.getByTestId('simple-status-error').textContent).toContain('TELEGRAM_BOT_TOKEN')
 
     const guideText = view.getByTestId('simple-setup-guide').textContent ?? ''

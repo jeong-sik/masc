@@ -175,86 +175,6 @@ let form_value_of_patch_op (f : Wire_config.schema_field) op =
         Form.Text_val (String.concat ", " values)
     | Wire_config.Remove_key _ -> Form.Text_val "(removed)"
 
-let parse_hunk_header line =
-  let len = String.length line in
-  if len < 4 || not (String.equal (String.sub line 0 3) "@@ ") then None
-  else
-    let parse_num_after ch =
-      match String.index_opt line ch with
-      | None -> None
-      | Some idx ->
-          let rec scan j =
-            if j < len && line.[j] >= '0' && line.[j] <= '9' then scan (j + 1)
-            else j
-          in
-          let stop = scan (idx + 1) in
-          if stop > idx + 1 then
-            int_of_string_opt (String.sub line (idx + 1) (stop - idx - 1))
-          else None
-    in
-    match parse_num_after '-', parse_num_after '+' with
-    | Some o, Some n -> Some (o, n)
-    | _ -> None
-
-let numbered_rows_of_hunk_lines ~old_start ~new_start lines =
-  let rec loop o n acc = function
-    | [] -> List.rev acc
-    | ln :: rest ->
-        let len = String.length ln in
-        if
-          (len >= 4 && String.equal (String.sub ln 0 4) "--- ")
-          || (len >= 4 && String.equal (String.sub ln 0 4) "+++ ")
-        then loop o n acc rest
-        else if len >= 3 && String.equal (String.sub ln 0 3) "@@ " then
-          match parse_hunk_header ln with
-          | Some (o', n') -> loop o' n' acc rest
-          | None -> loop o n acc rest
-        else if len > 0 && Char.equal ln.[0] '+' then
-          let body = String.sub ln 1 (len - 1) in
-          let row =
-            { Diff.nrow = Diff.Added body; old_line = None; new_line = Some n }
-          in
-          loop o (n + 1) (row :: acc) rest
-        else if len > 0 && Char.equal ln.[0] '-' then
-          let body = String.sub ln 1 (len - 1) in
-          let row =
-            {
-              Diff.nrow = Diff.Removed body;
-              old_line = Some o;
-              new_line = None;
-            }
-          in
-          loop (o + 1) n (row :: acc) rest
-        else
-          let body =
-            if len > 0 && Char.equal ln.[0] ' ' then String.sub ln 1 (len - 1)
-            else ln
-          in
-          let row =
-            {
-              Diff.nrow = Diff.Context body;
-              old_line = Some o;
-              new_line = Some n;
-            }
-          in
-          loop (o + 1) (n + 1) (row :: acc) rest
-  in
-  loop old_start new_start [] lines
-
-let numbered_of_patch_response (resp : Wire_config.patch_response) =
-  if resp.diff_hunks <> [] then
-    List.concat_map
-      (fun (h : Wire_config.diff_hunk) ->
-        numbered_rows_of_hunk_lines ~old_start:h.old_start
-          ~new_start:h.new_start h.lines)
-      resp.diff_hunks
-  else
-    let raw_lines =
-      String.split_on_char '\n' resp.unified_diff
-      |> List.filter (fun ln -> not (String.equal ln ""))
-    in
-    numbered_rows_of_hunk_lines ~old_start:1 ~new_start:1 raw_lines
-
 let build_keeper_form_state ~(model : Model.t) ~name ~target_matches
     ~suppress_local_diff =
   let cfg = model.config in
@@ -494,7 +414,7 @@ let render_config_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
             (Ops_common.say model ~ko:"드라이런 TOML Diff 미리보기"
                ~en:"Dry-Run TOML Diff Preview")
           grid ~rect:diff_c ~y:diff_c.y ~theme;
-        let numbered = numbered_of_patch_response resp in
+        let numbered = Config_store.patch_diff_rows resp in
         let body =
           Rect.make ~x:diff_c.x ~y:(diff_c.y + 1) ~w:diff_c.w
             ~h:(Int.max 0 (diff_c.h - 1))

@@ -337,103 +337,6 @@ let settings_form_of_model (m : Model.t) : Form.state =
   in
   { st0 with focused; editing }
 
-let numbered_diff_of_patch_response (resp : Wire_config.patch_response) =
-  if resp.diff_hunks <> [] then
-    List.concat_map
-      (fun (h : Wire_config.diff_hunk) ->
-        let old_l = ref h.old_start in
-        let new_l = ref h.new_start in
-        List.map
-          (fun line ->
-            let len = String.length line in
-            if len > 0 && Char.equal line.[0] '-' then begin
-              let cur = !old_l in
-              incr old_l;
-              {
-                Diff.nrow = Diff.Removed (String.sub line 1 (len - 1));
-                old_line = Some cur;
-                new_line = None;
-              }
-            end
-            else if len > 0 && Char.equal line.[0] '+' then begin
-              let cur = !new_l in
-              incr new_l;
-              {
-                Diff.nrow = Diff.Added (String.sub line 1 (len - 1));
-                old_line = None;
-                new_line = Some cur;
-              }
-            end
-            else begin
-              let o = !old_l in
-              let n = !new_l in
-              incr old_l;
-              incr new_l;
-              let body =
-                if len > 0 && Char.equal line.[0] ' ' then
-                  String.sub line 1 (len - 1)
-                else line
-              in
-              {
-                Diff.nrow = Diff.Context body;
-                old_line = Some o;
-                new_line = Some n;
-              }
-            end)
-          h.lines)
-      resp.diff_hunks
-  else if not (String.equal (String.trim resp.unified_diff) "") then
-    let lines = String.split_on_char '\n' resp.unified_diff in
-    let old_l = ref 1 in
-    let new_l = ref 1 in
-    List.filter_map
-      (fun line ->
-        let len = String.length line in
-        if
-          String.starts_with ~prefix:"--- " line
-          || String.starts_with ~prefix:"+++ " line
-          || String.starts_with ~prefix:"@@ " line
-        then None
-        else if len > 0 && Char.equal line.[0] '-' then begin
-          let o = !old_l in
-          incr old_l;
-          Some
-            {
-              Diff.nrow = Diff.Removed (String.sub line 1 (len - 1));
-              old_line = Some o;
-              new_line = None;
-            }
-        end
-        else if len > 0 && Char.equal line.[0] '+' then begin
-          let n = !new_l in
-          incr new_l;
-          Some
-            {
-              Diff.nrow = Diff.Added (String.sub line 1 (len - 1));
-              old_line = None;
-              new_line = Some n;
-            }
-        end
-        else begin
-          let o = !old_l in
-          let n = !new_l in
-          incr old_l;
-          incr new_l;
-          let body =
-            if len > 0 && Char.equal line.[0] ' ' then
-              String.sub line 1 (len - 1)
-            else line
-          in
-          Some
-            {
-              Diff.nrow = Diff.Context body;
-              old_line = Some o;
-              new_line = Some n;
-            }
-        end)
-      lines
-  else []
-
 let theme_preview_for_field (field : Form.field) =
   match field.value with
   | Form.Enum_val { options; selected } ->
@@ -710,7 +613,7 @@ let render_dry_run_pane ?(scroll = 0) grid ~(rect : Rect.t) ~(theme : Theme.t)
             put (Typography.status ~bg ~bold:true theme Theme.Status_attention)
               (Printf.sprintf "%s %s" (Glyph.to_utf8 Glyph.Warning_triangle) w))
           resp.validation_warnings;
-        let diff_rows = numbered_diff_of_patch_response resp in
+        let diff_rows = Config_store.patch_diff_rows resp in
         if diff_rows <> [] && !y < bottom && content.w > 0 then
           let diff_r =
             Rect.make ~x:content.x ~y:!y ~w:content.w ~h:(Int.max 0 (bottom - !y))
@@ -896,7 +799,7 @@ let render_settings_inspector_pane grid ~(rect : Rect.t) ~(theme : Theme.t)
         let desired_dry =
           match model.config.dry_run_preview with
           | Config_store.Dry_run_ready resp ->
-              let n_rows = List.length (numbered_diff_of_patch_response resp) in
+              let n_rows = List.length (Config_store.patch_diff_rows resp) in
               Int.min (work_r.h / 2) (Int.max 5 (n_rows + 3))
           | Config_store.Dry_run_loading | Config_store.Dry_run_failed _ -> 3
           | Config_store.Dry_run_idle -> 0

@@ -2450,7 +2450,7 @@ let run_fork ~workspace ~recheck ~owner ~runtime_id ~system_prompt ~goal =
   let base_path = Walk.canonical_walk_base workspace in
   let keeper_name = Walk.throwaway_keeper_name Fork (Walk.resolved_walk_base workspace) in
   Eio.Switch.run ~name:"keeper-fork" (fun sw ->
-    run_named ~runtime_id ~keeper_name ~walk_owner:(Keeper_walk_owner.Fork_walk {Keeper_walk_owner.keeper_name=owner}) ~on_checkpoint_prepared
+    run_named ~runtime_id ~keeper_name ~walk_owner:(Keeper_walk_owner.Fork_walk { forked_keeper = owner }) ~on_checkpoint_prepared
       ~base_path ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
       ~goal ~input_source:Keeper_request_source.(Sessionless Fork_snapshot)
       ~system_prompt ~masc_tools:Keeper_masc_tools.No_tools ~agent_core_tools:[]

@@ -35,7 +35,7 @@ type person_guest_turn =
   ; engine_name : string
   }
 
-type fork_owner = fleet_turn
+type fork_owner = { forked_keeper : string }
 
 (* The walk a patch declares, run once for one event. [host] is the
    operator Keeper whose persona, lane and accounts the walk borrows; the
@@ -85,7 +85,7 @@ let keeper_name_of_walk_owner = function
   | Fleet_keeper_turn { keeper_name } -> Some keeper_name
   | Person_keeper_turn { engine_name; _ }
   | Person_keeper_guest_turn { engine_name; owner = _; keeper_id = _ } -> Some engine_name
-  | Fork_walk { keeper_name } -> Some keeper_name
+  | Fork_walk { forked_keeper } -> Some forked_keeper
   | Patch_walk { host; patch_id = _; walk_id = _ } -> Some host
   | One_shot_walk -> None
 
@@ -121,7 +121,7 @@ let account_request walk_owner ~runtime_id =
       { owner; keeper_id; channel; stored_scope; pat; runtime_id }
   | Person_keeper_guest_turn { owner; keeper_id; engine_name = _ } ->
     Runtime_account_access.Guest_turn { owner; keeper_id; runtime_id }
-  | Fork_walk { keeper_name } ->
+  | Fork_walk { forked_keeper = keeper_name } ->
     Runtime_account_access.Operator_keeper_turn { keeper_name; runtime_id = Some runtime_id }
   (* A patch walk asks for its accounts as its host's turn would, never by
      the throwaway name it runs under. *)
@@ -162,7 +162,7 @@ let reading_account_request walk_owner ~keeper_name ~runtime_id =
     Runtime_account_access.keeper_tool_request ~keeper_name
   | Person_keeper_guest_turn { owner; keeper_id; engine_name = _ } ->
     Runtime_account_access.Guest_turn { owner; keeper_id; runtime_id }
-  | Fork_walk { keeper_name = host_keeper_name }
+  | Fork_walk { forked_keeper = host_keeper_name }
   | Patch_walk { host = host_keeper_name; patch_id = _; walk_id = _ } ->
     Runtime_account_access.keeper_tool_request ~keeper_name:host_keeper_name
   | One_shot_walk -> Runtime_account_access.Operator_call

@@ -36,8 +36,8 @@ type person_guest_turn =
   ; engine_name : string
   }
 
-type fork_owner = fleet_turn
-(** The Keeper whose fork this is. Made only inside
+type fork_owner = { forked_keeper : string }
+(** The operator Keeper whose fork this is. Made only inside
     {!Keeper_turn_driver.run_fork}, which starts [run_named] with no agent,
     checkpoint or continuation. *)
 

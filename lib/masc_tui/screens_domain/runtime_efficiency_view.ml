@@ -136,7 +136,7 @@ let draw_kpi_strip ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       if active_roster <> [] then
         let roster_tbl = Hashtbl.create (max 16 (List.length active_roster)) in
         List.iter
-          (fun (k : Wire_fleet.keeper_summary) ->
+          (fun (k : Wire_keepers_roster.keeper_summary) ->
             Hashtbl.replace roster_tbl k.name ())
           active_roster;
         let active_n = List.length active_roster in
@@ -537,7 +537,7 @@ let draw_spend_table ~(model : Model.t) ~cache ~(rt : Runtime_store.t)
     match Observed.to_option model.fleet.keepers with
     | Some ks when ks <> [] ->
         List.iter
-          (fun (k : Wire_fleet.keeper_summary) ->
+          (fun (k : Wire_keepers_roster.keeper_summary) ->
             Hashtbl.replace active_roster_tbl k.name ())
           ks;
         true

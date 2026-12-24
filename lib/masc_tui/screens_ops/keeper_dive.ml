@@ -12,7 +12,7 @@ let keeper_turns_24h_opt ~(model : Model.t) ~name =
     ~keeper:name model.fleet
 
 let draw_compact_preview_bar grid ~(rect : Rect.t) ~(theme : Theme.t)
-    ~(model : Model.t) ~name (k : Wire_fleet.keeper_summary) =
+    ~(model : Model.t) ~name (k : Wire_keepers_roster.keeper_summary) =
   if Rect.is_empty rect then ()
   else
     let bg = Color.of_rgb theme.surface_2 in
@@ -112,7 +112,7 @@ let draw_compact_preview_bar grid ~(rect : Rect.t) ~(theme : Theme.t)
     end
 
 let draw_embedded_preview_header grid ~(rect : Rect.t) ~(theme : Theme.t)
-    ~(model : Model.t) ~name (k : Wire_fleet.keeper_summary) =
+    ~(model : Model.t) ~name (k : Wire_keepers_roster.keeper_summary) =
   let bg = Color.of_rgb theme.surface_1 in
   let pad_x = Ops_common.pad_x_for ~model rect in
   let sb_lbl, _ = Ops_common.keeper_sandbox_label ~model name in
@@ -312,19 +312,19 @@ let render_tabs_body ?history_rows ~embedded ~name ~tab ~(model : Model.t) ~cach
     let turn_state = Chat_live_phase.fresh_turn_state ~model ~keeper:name in
     let keeper_opt =
       Fleet_state.find_keeper ~name model.fleet
-      |> Option.map (fun (keeper : Wire_fleet.keeper_summary) ->
+      |> Option.map (fun (keeper : Wire_keepers_roster.keeper_summary) ->
            match turn_state with
-           | Some (Wire_fleet.Turn_active turn) -> { keeper with active_turn = Some turn }
-           | Some Wire_fleet.Turn_idle ->
+           | Some (Wire_keeper_turns.Turn_active turn) -> { keeper with active_turn = Some turn }
+           | Some Wire_keeper_turns.Turn_idle ->
                let health =
                  match keeper.health with
-                 | Wire_fleet.Keeper_working -> Wire_fleet.Keeper_idle
-                 | ( Wire_fleet.Keeper_healthy | Wire_fleet.Keeper_idle | Wire_fleet.Keeper_degraded
-                   | Wire_fleet.Keeper_recovering | Wire_fleet.Keeper_failing | Wire_fleet.Keeper_paused
-                   | Wire_fleet.Keeper_offline | Wire_fleet.Keeper_booting ) as health -> health
+                 | Wire_keepers_roster.Keeper_working -> Wire_keepers_roster.Keeper_idle
+                 | ( Wire_keepers_roster.Keeper_healthy | Wire_keepers_roster.Keeper_idle | Wire_keepers_roster.Keeper_degraded
+                   | Wire_keepers_roster.Keeper_recovering | Wire_keepers_roster.Keeper_failing | Wire_keepers_roster.Keeper_paused
+                   | Wire_keepers_roster.Keeper_offline | Wire_keepers_roster.Keeper_booting ) as health -> health
                in
                { keeper with active_turn = None; health }
-           | Some (Wire_fleet.Turn_unavailable _) | None -> keeper)
+           | Some (Wire_keeper_turns.Turn_unavailable _) | None -> keeper)
     in
     let chat_activity, header_activity =
       if Nav.equal_keeper_tab tab Nav.Keeper_chat then
@@ -338,16 +338,16 @@ let render_tabs_body ?history_rows ~embedded ~name ~tab ~(model : Model.t) ~cach
         else match keeper_opt with
           | None ->
               (match header_activity, turn_state with
-               | None, Some Wire_fleet.Turn_idle -> Some Ops_common.keeper_idle_badge
-               | None, (Some (Wire_fleet.Turn_active _ | Wire_fleet.Turn_unavailable _) | None)
+               | None, Some Wire_keeper_turns.Turn_idle -> Some Ops_common.keeper_idle_badge
+               | None, (Some (Wire_keeper_turns.Turn_active _ | Wire_keeper_turns.Turn_unavailable _) | None)
                | Some _, _ -> header_activity)
           | Some keeper ->
               let status = Ops_common.keeper_live_status ~has_attention:false keeper in
               match keeper.health with
-              | Wire_fleet.Keeper_working | Wire_fleet.Keeper_healthy | Wire_fleet.Keeper_idle ->
+              | Wire_keepers_roster.Keeper_working | Wire_keepers_roster.Keeper_healthy | Wire_keepers_roster.Keeper_idle ->
                   Some (Option.value header_activity ~default:status)
-              | Wire_fleet.Keeper_degraded | Wire_fleet.Keeper_recovering | Wire_fleet.Keeper_failing
-              | Wire_fleet.Keeper_paused | Wire_fleet.Keeper_offline | Wire_fleet.Keeper_booting ->
+              | Wire_keepers_roster.Keeper_degraded | Wire_keepers_roster.Keeper_recovering | Wire_keepers_roster.Keeper_failing
+              | Wire_keepers_roster.Keeper_paused | Wire_keepers_roster.Keeper_offline | Wire_keepers_roster.Keeper_booting ->
                   Some status
       in
       Option.map

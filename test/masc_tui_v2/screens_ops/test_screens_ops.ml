@@ -13,8 +13,8 @@ let operation_provenance id transcript_slot =
   | Ok id -> Some { delivery_key = Operation id; transcript_slot }
   | Error error -> Alcotest.fail error
 
-let measured_context ratio : Wire_fleet.context_reading =
-  Wire_fleet.Context_measured
+let measured_context ratio : Wire_keepers_roster.context_reading =
+  Wire_keepers_roster.Context_measured
     {
       ratio = Some ratio;
       tokens = Float.to_int (ratio *. 200_000.0);
@@ -94,16 +94,16 @@ let grids_draw_the_same (a : Cell_grid.t) (b : Cell_grid.t) =
 let now_mono = Clock.Mono.of_ns 10_000_000_000L
 let now_unix = 1_795_200_000.0
 
-let sample_keepers : Wire_fleet.keeper_summary list =
+let sample_keepers : Wire_keepers_roster.keeper_summary list =
   [
     {
       name = "e-masc-the-leader";
       group = Some "MASC Core Eng";
       company = "MASC Core Eng";
-      health = Wire_fleet.Keeper_healthy;
+      health = Wire_keepers_roster.Keeper_healthy;
       paused = false;
       keepalive_running = true;
-      activation_mode = Wire_fleet.Activation_autonomous;
+      activation_mode = Wire_keepers_roster.Activation_autonomous;
       runtime_id = "sonnet-med-cascade";
       model_id = Some "claude-sonnet-4-6";
       current_task_id = Some "task-3898";
@@ -116,10 +116,10 @@ let sample_keepers : Wire_fleet.keeper_summary list =
       name = "wkbl-growth";
       group = Some "WKBL Startup";
       company = "WKBL Startup";
-      health = Wire_fleet.Keeper_failing;
+      health = Wire_keepers_roster.Keeper_failing;
       paused = false;
       keepalive_running = true;
-      activation_mode = Wire_fleet.Activation_autonomous;
+      activation_mode = Wire_keepers_roster.Activation_autonomous;
       runtime_id = "gpt-6.2-sol";
       model_id = Some "gpt-6.2-sol";
       current_task_id = Some "task-3215";
@@ -129,7 +129,7 @@ let sample_keepers : Wire_fleet.keeper_summary list =
       active_turn =
         Some
           {
-            lane = Wire_fleet.Lane_task;
+            lane = Wire_keeper_turns.Lane_task;
             turn_ref = None;
             started_at_unix = now_unix -. 240.0;
             interrupt_token = "tok-wkbl-1";
@@ -141,10 +141,10 @@ let sample_keepers : Wire_fleet.keeper_summary list =
       name = "code-reviewer";
       group = Some "Code Review Family";
       company = "Code Review Family";
-      health = Wire_fleet.Keeper_working;
+      health = Wire_keepers_roster.Keeper_working;
       paused = false;
       keepalive_running = true;
-      activation_mode = Wire_fleet.Activation_on_demand;
+      activation_mode = Wire_keepers_roster.Activation_on_demand;
       runtime_id = "glm-5-3";
       model_id = Some "glm-5-3";
       current_task_id = Some "task-3900";
@@ -154,7 +154,7 @@ let sample_keepers : Wire_fleet.keeper_summary list =
       active_turn =
         Some
           {
-            lane = Wire_fleet.Lane_verification;
+            lane = Wire_keeper_turns.Lane_verification;
             turn_ref = None;
             started_at_unix = now_unix -. 12.0;
             interrupt_token = "tok-cr-1";
@@ -166,10 +166,10 @@ let sample_keepers : Wire_fleet.keeper_summary list =
       name = "music-sensei";
       group = Some "Creative / R&D";
       company = "Creative / R&D";
-      health = Wire_fleet.Keeper_paused;
+      health = Wire_keepers_roster.Keeper_paused;
       paused = true;
       keepalive_running = false;
-      activation_mode = Wire_fleet.Activation_manual;
+      activation_mode = Wire_keepers_roster.Activation_manual;
       runtime_id = "local-qwen";
       model_id = None;
       current_task_id = None;
@@ -760,7 +760,7 @@ let make_populated_model ~cols ~rows ~lang =
              [
                {
                  id = "msg-1";
-                 role = Wire_fleet.Role_system;
+                 role = Wire_chat_history.Role_system;
                  content = "3-Stack Native Overhaul started";
                  ts_unix = now_unix -. 900.0;
                  turn_ref = None;
@@ -777,7 +777,7 @@ let make_populated_model ~cols ~rows ~lang =
                };
                {
                  id = "msg-2";
-                 role = Wire_fleet.Role_user;
+                 role = Wire_chat_history.Role_user;
                  content = "Check stack #54340 verification status";
                  ts_unix = now_unix -. 300.0;
                  turn_ref = Some "t-100";
@@ -794,7 +794,7 @@ let make_populated_model ~cols ~rows ~lang =
                };
                {
                  id = "msg-3";
-                 role = Wire_fleet.Role_tool;
+                 role = Wire_chat_history.Role_tool;
                  content = "3 files (+45 -12)";
                  ts_unix = now_unix -. 280.0;
                  turn_ref = Some "t-100";
@@ -811,7 +811,7 @@ let make_populated_model ~cols ~rows ~lang =
                };
                {
                  id = "msg-4";
-                 role = Wire_fleet.Role_assistant;
+                 role = Wire_chat_history.Role_assistant;
                  content =
                    "All 4 layers are approved.\n```ocaml\nlet ready = true\n```";
                  ts_unix = now_unix -. 240.0;
@@ -835,12 +835,12 @@ let make_populated_model ~cols ~rows ~lang =
          ~request_id:"req-live-1"
     |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper:"e-masc-the-leader"
          ~request_id:"req-live-1"
-         (Wire_fleet.Chunk_thinking_delta
+         (Wire_chat_stream.Chunk_thinking_delta
             { operation_id = Some "op-1"; delta = "Checking head commit and approvals...";
               owner = { Wire_chat_journal.content_generation = 0; stream_scope = 0 } })
     |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper:"e-masc-the-leader"
          ~request_id:"req-live-1"
-         (Wire_fleet.Chunk_tool_start
+         (Wire_chat_stream.Chunk_tool_start
             {
               operation_id = Some "op-1";
               tool_use_id = "tu-1";
@@ -851,7 +851,7 @@ let make_populated_model ~cols ~rows ~lang =
             })
     |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper:"e-masc-the-leader"
          ~request_id:"req-live-1"
-         (Wire_fleet.Chunk_tool_end
+         (Wire_chat_stream.Chunk_tool_end
             {
               operation_id = Some "op-1";
               tool_use_id = "tu-1";
@@ -862,7 +862,7 @@ let make_populated_model ~cols ~rows ~lang =
             })
     |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper:"e-masc-the-leader"
          ~request_id:"req-live-1"
-         (Wire_fleet.Chunk_text_delta
+         (Wire_chat_stream.Chunk_text_delta
             {
               operation_id = Some "op-1";
               delta = "Confirmed head SHA matches.";
@@ -1248,7 +1248,7 @@ let test_p1_chat_dedup_untyped_tool () =
              [
                {
                  id = "msg-tool";
-                 role = Wire_fleet.Role_tool;
+                 role = Wire_chat_history.Role_tool;
                  content = "tool_raw_output_only";
                  ts_unix = now_unix -. 60.0;
                  turn_ref = Some "t-200";
@@ -1265,7 +1265,7 @@ let test_p1_chat_dedup_untyped_tool () =
                };
                {
                  id = "msg-asst";
-                 role = Wire_fleet.Role_assistant;
+                 role = Wire_chat_history.Role_assistant;
                  content = done_reply;
                  ts_unix = now_unix -. 30.0;
                  turn_ref = Some "t-200";
@@ -1282,7 +1282,7 @@ let test_p1_chat_dedup_untyped_tool () =
                };
                {
                  id = "msg-code";
-                 role = Wire_fleet.Role_assistant;
+                 role = Wire_chat_history.Role_assistant;
                  content = "Code:\n```ocaml\nlet code_bg_check = 42\n```";
                  ts_unix = now_unix -. 10.0;
                  turn_ref = Some "t-201";
@@ -1304,7 +1304,7 @@ let test_p1_chat_dedup_untyped_tool () =
     |> Fleet_chat_stream.start_chat_stream ~keeper:"e-masc-the-leader" ~request_id:"req-done"
     |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper:"e-masc-the-leader"
          ~request_id:"req-done"
-         (Wire_fleet.Chunk_turn_done
+         (Wire_chat_stream.Chunk_turn_done
             {
               operation_id = Some "op-2";
               turn_ref = Some "t-200";
@@ -1610,7 +1610,7 @@ let test_p1_keeper_dive_tool_card_secret_redaction () =
              [
                {
                  id = "sec-1";
-                 role = Wire_fleet.Role_tool;
+                 role = Wire_chat_history.Role_tool;
                  content = raw_non_json_out;
                  ts_unix = now_unix -. 20.0;
                  turn_ref = Some "t-sec-1";
@@ -1627,7 +1627,7 @@ let test_p1_keeper_dive_tool_card_secret_redaction () =
                };
                {
                  id = "sec-2";
-                 role = Wire_fleet.Role_tool;
+                 role = Wire_chat_history.Role_tool;
                  content = json_embedded_out;
                  ts_unix = now_unix -. 15.0;
                  turn_ref = Some "t-sec-2";
@@ -1644,7 +1644,7 @@ let test_p1_keeper_dive_tool_card_secret_redaction () =
                };
                {
                  id = "sec-3";
-                 role = Wire_fleet.Role_tool;
+                 role = Wire_chat_history.Role_tool;
                  content = truncated_json_args;
                  ts_unix = now_unix -. 10.0;
                  turn_ref = Some "t-sec-3";
@@ -1661,7 +1661,7 @@ let test_p1_keeper_dive_tool_card_secret_redaction () =
                };
                {
                  id = "sec-4";
-                 role = Wire_fleet.Role_tool;
+                 role = Wire_chat_history.Role_tool;
                  content =
                    Printf.sprintf
                      {|{"target":"Bearer\t%s","operation_id":"%s","prompt":"Bearer\n%s api_key:\n%s"}|}
@@ -1687,7 +1687,7 @@ let test_p1_keeper_dive_tool_card_secret_redaction () =
          ~request_id:"req-sec"
     |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper:"e-masc-the-leader"
          ~request_id:"req-sec"
-         (Wire_fleet.Chunk_tool_start
+         (Wire_chat_stream.Chunk_tool_start
             {
               operation_id = Some "op-sec";
               tool_use_id = "tu-sec-stream";
@@ -1698,7 +1698,7 @@ let test_p1_keeper_dive_tool_card_secret_redaction () =
             })
     |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper:"e-masc-the-leader"
          ~request_id:"req-sec"
-         (Wire_fleet.Chunk_tool_end
+         (Wire_chat_stream.Chunk_tool_end
             {
               operation_id = Some "op-sec";
               tool_use_id = "tu-sec-stream";
@@ -1739,7 +1739,7 @@ let test_p2_tool_modes_line_caps () =
                [
                  {
                    id = "t-lines";
-                   role = Wire_fleet.Role_tool;
+                   role = Wire_chat_history.Role_tool;
                    content = out_text;
                    ts_unix = now_unix -. 5.0;
                    turn_ref = Some "t-lines-1";
@@ -1837,15 +1837,15 @@ let test_degenerate_empty_and_tiny_rects () =
 
 let test_p1_chat_transcript_render_parity () =
   let cols, rows = (80, 24) in
-  let mk_k name : Wire_fleet.keeper_summary =
+  let mk_k name : Wire_keepers_roster.keeper_summary =
     {
       name;
       group = Some "org-alpha";
       company = "org-alpha";
-      health = Wire_fleet.Keeper_healthy;
+      health = Wire_keepers_roster.Keeper_healthy;
       paused = false;
       keepalive_running = true;
-      activation_mode = Wire_fleet.Activation_autonomous;
+      activation_mode = Wire_keepers_roster.Activation_autonomous;
       runtime_id = "rt-1";
       model_id = Some "model-1";
       current_task_id = None;
@@ -1855,7 +1855,7 @@ let test_p1_chat_transcript_render_parity () =
       active_turn = None;
     }
   in
-  let mk_msg ~id ~role ~content ?tool_call_name ?provenance ts : Wire_fleet.chat_message =
+  let mk_msg ~id ~role ~content ?tool_call_name ?provenance ts : Wire_chat_history.chat_message =
     {
       id;
       role;
@@ -1879,24 +1879,24 @@ let test_p1_chat_transcript_render_parity () =
   in
   let msgs =
     [
-      mk_msg ~id:"c-1" ~role:Wire_fleet.Role_user
+      mk_msg ~id:"c-1" ~role:Wire_chat_history.Role_user
         ~content:"TOP_ROW_MARKER_001 Verify narrow Markdown wrap and https://example.invalid/long/path/check"
         (now_unix -. 600.0);
       {
-        (mk_msg ~id:"c-2" ~role:Wire_fleet.Role_assistant
+        (mk_msg ~id:"c-2" ~role:Wire_chat_history.Role_assistant
            ~content:"# Audit Summary\n\n- Bullet one with generous wording so it wraps across multiple narrow rows\n- Bullet two referencing board:p-1234567890"
            (now_unix -. 540.0))
         with
-        thinking = Some (Wire_fleet.Thinking_visible "Inspecting narrow Markdown layout and delegate cards.");
+        thinking = Some (Wire_chat_history.Thinking_visible "Inspecting narrow Markdown layout and delegate cards.");
       };
       {
-        (mk_msg ~id:"c-3" ~role:Wire_fleet.Role_tool ~tool_call_name:"json_tool"
+        (mk_msg ~id:"c-3" ~role:Wire_chat_history.Role_tool ~tool_call_name:"json_tool"
            ~content:json_1line (now_unix -. 500.0))
         with
         turn_ref = Some "t-grp-parity";
       };
       {
-        (mk_msg ~id:"c-3b" ~role:Wire_fleet.Role_tool
+        (mk_msg ~id:"c-3b" ~role:Wire_chat_history.Role_tool
            ~tool_call_name:"masc_keeper_delegate"
            ~content:{|{"target":{"kind":"keeper","name":"worker-alpha"},"prompt":"Verify diff","operation_id":"op-del-1"}|}
            (now_unix -. 495.0))
@@ -1904,25 +1904,25 @@ let test_p1_chat_transcript_render_parity () =
         turn_ref = Some "t-grp-parity";
       };
       {
-        (mk_msg ~id:"c-3c" ~role:Wire_fleet.Role_assistant
+        (mk_msg ~id:"c-3c" ~role:Wire_chat_history.Role_assistant
            ~content:"Redacted reasoning turn." (now_unix -. 480.0))
         with
-        thinking = Some Wire_fleet.Thinking_redacted;
+        thinking = Some Wire_chat_history.Thinking_redacted;
       };
     ]
     @ List.init 10 (fun i ->
           mk_msg
             ~id:(Printf.sprintf "c-mid-%d" i)
             ~role:
-              (if i mod 2 = 0 then Wire_fleet.Role_user
-               else Wire_fleet.Role_assistant)
+              (if i mod 2 = 0 then Wire_chat_history.Role_user
+               else Wire_chat_history.Role_assistant)
             ~content:
               (Printf.sprintf
                  "BODY_TURN_%02d Long multi-word paragraph that wraps cleanly at eighty columns width."
                  i)
             (now_unix -. 400.0 +. float_of_int (i * 10)))
     @ [
-        mk_msg ~id:"c-last" ~role:Wire_fleet.Role_assistant ?provenance:(operation_provenance "op-p" Terminal_result)
+        mk_msg ~id:"c-last" ~role:Wire_chat_history.Role_assistant ?provenance:(operation_provenance "op-p" Terminal_result)
           ~content:"BOTTOM_MARKER_FINAL persisted reply." (now_unix -. 10.0);
       ]
   in
@@ -1933,7 +1933,7 @@ let test_p1_chat_transcript_render_parity () =
     |> Fleet_transcript_view.set_tools_mode Slash.Tools_results
     |> Fleet_chat_stream.start_chat_stream ~keeper:"alpha-1" ~request_id:"req-p"
     |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper:"alpha-1" ~request_id:"req-p"
-         (Wire_fleet.Chunk_turn_done
+         (Wire_chat_stream.Chunk_turn_done
             {
               operation_id = Some "op-p";
               turn_ref = Some "t-p";
@@ -2041,15 +2041,15 @@ let test_p1_chat_transcript_render_parity () =
    header row is counted for scrolling. *)
 let test_chat_peer_rows_carry_their_author_and_count_for_scrolling () =
   let cols, rows = (80, 24) in
-  let mk_k name : Wire_fleet.keeper_summary =
+  let mk_k name : Wire_keepers_roster.keeper_summary =
     {
       name;
       group = Some "org-alpha";
       company = "org-alpha";
-      health = Wire_fleet.Keeper_healthy;
+      health = Wire_keepers_roster.Keeper_healthy;
       paused = false;
       keepalive_running = true;
-      activation_mode = Wire_fleet.Activation_autonomous;
+      activation_mode = Wire_keepers_roster.Activation_autonomous;
       runtime_id = "rt-1";
       model_id = Some "model-1";
       current_task_id = None;
@@ -2059,7 +2059,7 @@ let test_chat_peer_rows_carry_their_author_and_count_for_scrolling () =
       active_turn = None;
     }
   in
-  let mk_msg ~id ~role ~content ts : Wire_fleet.chat_message =
+  let mk_msg ~id ~role ~content ts : Wire_chat_history.chat_message =
     {
       id;
       role;
@@ -2079,17 +2079,17 @@ let test_chat_peer_rows_carry_their_author_and_count_for_scrolling () =
     }
   in
   let broadcast =
-    Wire_fleet.Role_peer
+    Wire_chat_history.Role_peer
       {
-        peer = Wire_fleet.Peer_keeper "leader-1";
-        surface = Some Wire_fleet.Surface_broadcast;
+        peer = Wire_chat_history.Peer_keeper "leader-1";
+        surface = Some Wire_chat_history.Surface_broadcast;
       }
   in
   let direct =
-    Wire_fleet.Role_peer
+    Wire_chat_history.Role_peer
       {
-        peer = Wire_fleet.Peer_keeper "reviewer-2";
-        surface = Some Wire_fleet.Surface_agent;
+        peer = Wire_chat_history.Peer_keeper "reviewer-2";
+        surface = Some Wire_chat_history.Surface_agent;
       }
   in
   let msgs =
@@ -2107,7 +2107,7 @@ let test_chat_peer_rows_carry_their_author_and_count_for_scrolling () =
                  i)
             (now_unix -. 800.0 +. float_of_int (i * 10)))
     @ [
-        mk_msg ~id:"u-last" ~role:Wire_fleet.Role_user
+        mk_msg ~id:"u-last" ~role:Wire_chat_history.Role_user
           ~content:"OPERATOR_LAST_MARKER" (now_unix -. 10.0);
       ]
   in
@@ -2184,13 +2184,13 @@ let test_chat_peer_rows_carry_their_author_and_count_for_scrolling () =
      message is headed by its author alone, and a broadcast by the same author
      with a route after it. *)
   let label surface =
-    Keeper_history_rows.peer_label Say.Lang_en (Wire_fleet.Peer_keeper "leader-1")
+    Keeper_history_rows.peer_label Say.Lang_en (Wire_chat_history.Peer_keeper "leader-1")
       (Some surface)
   in
   Alcotest.(check string) "a direct row is headed by its author alone"
     "leader-1"
-    (label Wire_fleet.Surface_agent);
-  let broadcast_label = label Wire_fleet.Surface_broadcast in
+    (label Wire_chat_history.Surface_agent);
+  let broadcast_label = label Wire_chat_history.Surface_broadcast in
   Alcotest.(check bool) "a broadcast row is headed by its author and a route"
     true
     (String.starts_with ~prefix:"leader-1" broadcast_label
@@ -2198,15 +2198,15 @@ let test_chat_peer_rows_carry_their_author_and_count_for_scrolling () =
 
 let test_agui_chat_failure_persistence_dedup () =
   let cols, rows = (120, 36) in
-  let mk_k name : Wire_fleet.keeper_summary =
+  let mk_k name : Wire_keepers_roster.keeper_summary =
     {
       name;
       group = Some "alpha";
       company = "alpha";
-      health = Wire_fleet.Keeper_healthy;
+      health = Wire_keepers_roster.Keeper_healthy;
       paused = false;
       keepalive_running = true;
-      activation_mode = Wire_fleet.Activation_autonomous;
+      activation_mode = Wire_keepers_roster.Activation_autonomous;
       runtime_id = "rt-1";
       model_id = Some "model-1";
       current_task_id = None;
@@ -2217,10 +2217,10 @@ let test_agui_chat_failure_persistence_dedup () =
     }
   in
   let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols ~rows ~lang:Say.Lang_ko () in
-  let hist_msg : Wire_fleet.chat_message =
+  let hist_msg : Wire_chat_history.chat_message =
     {
       id = "hist-1";
-      role = Wire_fleet.Role_user;
+      role = Wire_chat_history.Role_user;
       content = "HISTORY_FIRST_MSG";
       ts_unix = now_unix -. 120.0;
       turn_ref = None;
@@ -2272,7 +2272,7 @@ let test_agui_chat_failure_persistence_dedup () =
            is_btw = false;
            position = None;
            chunk =
-             Wire_fleet.Chunk_text_delta
+             Wire_chat_stream.Chunk_text_delta
                {
                  operation_id = Some req_a;
                  delta = "LIVE_STREAM_A_REPLY";
@@ -2297,7 +2297,7 @@ let test_agui_chat_failure_persistence_dedup () =
            is_btw = false;
            position = None;
            chunk =
-             Wire_fleet.Chunk_accepted
+             Wire_chat_stream.Chunk_accepted
                {
                  operation_id = req_b;
                  queued_count = 1;
@@ -2318,7 +2318,7 @@ let test_agui_chat_failure_persistence_dedup () =
            is_btw = false;
            position = None;
            chunk =
-             Wire_fleet.Chunk_error
+             Wire_chat_stream.Chunk_error
                {
                  operation_id = Some req_a;
                  code = Some "turn_failed";
@@ -2343,7 +2343,7 @@ let test_agui_chat_failure_persistence_dedup () =
                            hist_msg;
                            {
                              id = "hist-2";
-                             role = Wire_fleet.Role_user;
+                             role = Wire_chat_history.Role_user;
                              content = "ACTIVE_USER_A";
                              ts_unix = now_unix -. 10.0;
                              turn_ref = None;
@@ -2360,7 +2360,7 @@ let test_agui_chat_failure_persistence_dedup () =
                            };
                            {
                              id = "hist-3";
-                             role = Wire_fleet.Role_request_failure;
+                             role = Wire_chat_history.Role_request_failure;
                              content = "provider failed";
                              ts_unix = now_unix -. 9.0;
                              turn_ref = None;
@@ -2393,17 +2393,17 @@ let test_agui_chat_failure_persistence_dedup () =
   Alcotest.(check bool) "Role_request_failure renders failure_kind" true
     (contains_sub ~needle:"turn_exception" txt_rec)
 
-let cadence_slot ~starts_at ~ok ~scheduled ~reacted ~chat ~own : Wire_fleet.turn_slot =
+let cadence_slot ~starts_at ~ok ~scheduled ~reacted ~chat ~own : Wire_turn_pulse.turn_slot =
   { starts_at; ok; rested = 0; failed = 0; scheduled; reacted; chat; own; unknown = 0 }
 
 (* A window is the last [hours * 2] half-hour slots, the current one included,
    and a pulse known only from inside the window says so instead of reading
    as a quiet start. *)
 let test_keeper_cadence_window_counts_causes () =
-  let slot = Wire_fleet.turn_slot_seconds in
+  let slot = Wire_turn_pulse.turn_slot_seconds in
   let now_unix = 1_795_400_000.0 in
   let current = int_of_float now_unix / slot * slot in
-  let pulse : Wire_fleet.turn_pulse =
+  let pulse : Wire_turn_pulse.turn_pulse =
     {
       known_since = now_unix -. 90_000.0;
       slots =
@@ -2502,7 +2502,7 @@ let test_layer2_ops_cadence_outcomes_and_diagnostics () =
   let now_unix = 1795254000.0 in
   (* 1. Keeper_cadence.window exposes ok/rested/failed breakdown *)
   let slot_ts = (int_of_float now_unix / 1800) * 1800 in
-  let pulse : Wire_fleet.turn_pulse =
+  let pulse : Wire_turn_pulse.turn_pulse =
     {
       known_since = Float.of_int (slot_ts - 3600);
       slots =
@@ -2529,7 +2529,7 @@ let test_layer2_ops_cadence_outcomes_and_diagnostics () =
 
   (* 2. Fleet_roster.path_rest_for gates on runnable keepers + Keeper_dive renders diagnostic banner *)
   let m0 = make_populated_model ~cols:140 ~rows:40 ~lang:Say.Lang_en in
-  let extras : Wire_fleet.keeper_roster_extras =
+  let extras : Wire_keepers_roster.keeper_roster_extras =
     {
       sandbox_profiles = [];
       candle_balances_milli = [];
@@ -2539,7 +2539,7 @@ let test_layer2_ops_cadence_outcomes_and_diagnostics () =
         [
           ( "e-masc-the-leader"
           , {
-              Wire_fleet.empty_keeper_diagnostics with
+              Wire_keeper_diagnostics.empty_keeper_diagnostics with
               runtime_blocker_summary = Some "Quota resting across lane";
               runtime_blocker_signature = Some "lane_quota_rest";
               runtime_path_rest =
@@ -2581,17 +2581,17 @@ let test_layer2_ops_cadence_outcomes_and_diagnostics () =
   Alcotest.(check bool) "Keeper dive renders diagnostic blocker banner" true
     (contains_sub ~needle:"Quota resting" txt_keepers);
   (* Healthy keeper with benign server pass/direct_message produces 0 banner rows *)
-  let benign_extras : Wire_fleet.keeper_roster_extras =
+  let benign_extras : Wire_keepers_roster.keeper_roster_extras =
     {
       extras with
       diagnostics =
         [
           ( "e-masc-the-leader"
           , {
-              Wire_fleet.empty_keeper_diagnostics with
-              operator_disposition = Some Wire_fleet.Disp_pass;
+              Wire_keeper_diagnostics.empty_keeper_diagnostics with
+              operator_disposition = Some Wire_keeper_diagnostics.Disp_pass;
               operator_disposition_reason = Some "healthy";
-              next_action = Some Wire_fleet.Action_direct_message;
+              next_action = Some Wire_keeper_diagnostics.Action_direct_message;
             } );
         ];
     }
@@ -2662,7 +2662,7 @@ let test_layer2_ops_cadence_outcomes_and_diagnostics () =
 (* --- Chat history rows: laid out once, kept while nothing changed --- *)
 
 let history_msg ~id ~role ~content ~thinking ~seconds_ago :
-    Wire_fleet.chat_message =
+    Wire_chat_history.chat_message =
   {
     id;
     role;
@@ -2692,14 +2692,14 @@ let make_history_model ~n keepers =
   let m = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 ~lang:Say.Lang_ko () in
   let message i =
     history_msg ~id:(Printf.sprintf "h-%d" i)
-      ~role:(if i mod 2 = 0 then Wire_fleet.Role_user else Wire_fleet.Role_assistant)
+      ~role:(if i mod 2 = 0 then Wire_chat_history.Role_user else Wire_chat_history.Role_assistant)
       ~content:
         (Printf.sprintf
            "메시지 %d번입니다.\n\n- 항목 하나\n- 항목 둘\n\n```ocaml\nlet x = %d\n```"
            i i)
       ~thinking:
         (if i mod 2 = 0 then None
-         else Some (Wire_fleet.Thinking_visible (Printf.sprintf "생각 %d" i)))
+         else Some (Wire_chat_history.Thinking_visible (Printf.sprintf "생각 %d" i)))
       ~seconds_ago:(float_of_int (600 - i))
   in
   let messages = List.init n message in
@@ -2758,7 +2758,7 @@ let test_chat_history_rows_are_laid_out_again_when_an_input_changes () =
         apply_history name
           (stored_history m name
           @ [
-              history_msg ~id:"h-new" ~role:Wire_fleet.Role_user
+              history_msg ~id:"h-new" ~role:Wire_chat_history.Role_user
                 ~content:"새 메시지" ~thinking:None ~seconds_ago:1.;
             ])
           m.fleet;
@@ -2829,7 +2829,7 @@ let test_chat_history_rows_keep_one_slot_per_keeper () =
   (* The first keeper gets one more message. *)
   let with_one_more_message model =
     let extra =
-      history_msg ~id:"h-new" ~role:Wire_fleet.Role_user ~content:"새 메시지"
+      history_msg ~id:"h-new" ~role:Wire_chat_history.Role_user ~content:"새 메시지"
         ~thinking:None ~seconds_ago:1.
     in
     let messages = stored_history model first @ [ extra ] in
@@ -2854,9 +2854,9 @@ let test_chat_history_rows_tool_result_refs_cache_and_invalidation () =
   let keeper = "e-masc-the-leader" in
   let eid = "ex-layout-ref-1" in
   let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 ~lang:Say.Lang_en () in
-  let tool_msg : Wire_fleet.chat_message =
+  let tool_msg : Wire_chat_history.chat_message =
     {
-      (history_msg ~id:"h-tool-ref" ~role:Wire_fleet.Role_tool
+      (history_msg ~id:"h-tool-ref" ~role:Wire_chat_history.Role_tool
          ~content:{|{"cmd":"git status"}|} ~thinking:None ~seconds_ago:5.)
       with
       tool_call_id = Some "tc-ref-1";
@@ -2865,7 +2865,7 @@ let test_chat_history_rows_tool_result_refs_cache_and_invalidation () =
       tool_meta =
         Some
           {
-            Wire_fleet.status = Some Wire_fleet.Trace_tool_ok;
+            Wire_chat_history.status = Some Wire_chat_history.Trace_tool_ok;
             dur = Some "12ms";
             result = None;
           };
@@ -3003,7 +3003,7 @@ let test_tool_expand_live_trace_pagination_and_row_count_parity () =
          { messages = []; has_more = false; next_cursor = None }
     |> Fleet_chat_stream.start_chat_stream ~keeper ~request_id:"req-ready-1"
     |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper ~request_id:"req-ready-1"
-         (Wire_fleet.Chunk_tool_start
+         (Wire_chat_stream.Chunk_tool_start
             {
               operation_id = Some "op-ready-1";
               tool_use_id = "scope-1-block-0";
@@ -3013,7 +3013,7 @@ let test_tool_expand_live_trace_pagination_and_row_count_parity () =
               args_preview = Some {|{"cmd":"ls -la"}|};
             })
     |> Fleet_chat_stream.apply_chat_stream_chunk ~keeper ~request_id:"req-ready-1"
-         (Wire_fleet.Chunk_tool_end
+         (Wire_chat_stream.Chunk_tool_end
             {
               operation_id = Some "op-ready-1";
               tool_use_id = "scope-1-block-0";
@@ -3217,11 +3217,11 @@ let test_tool_expand_live_trace_pagination_and_row_count_parity () =
     (contains_sub ~needle:"FIRST_PAGE_DATA" txt_tc_conflict);
   (* 3. 1:1 count_transcript_rows vs Keeper_dive Home/Down parity with expanded Role_tool,
         Role_assistant trace_tools, and live stream hydrated tool + History_rows invalidation *)
-  let parity_msgs : Wire_fleet.chat_message list =
+  let parity_msgs : Wire_chat_history.chat_message list =
     [
       {
-        Wire_fleet.id = "p-user-top";
-        role = Wire_fleet.Role_user;
+        Wire_chat_history.id = "p-user-top";
+        role = Wire_chat_history.Role_user;
         content = "TOP_EXPANDED_PARITY_001 Please inspect tools";
         ts_unix = now_unix -. 600.0;
         turn_ref = Some "tr-p1";
@@ -3237,8 +3237,8 @@ let test_tool_expand_live_trace_pagination_and_row_count_parity () =
         trace_tools = [];
       };
       {
-        Wire_fleet.id = "p-tool-1";
-        role = Wire_fleet.Role_tool;
+        Wire_chat_history.id = "p-tool-1";
+        role = Wire_chat_history.Role_tool;
         content = {|{"cmd":"git status"}|};
         ts_unix = now_unix -. 500.0;
         turn_ref = Some "tr-p1";
@@ -3253,15 +3253,15 @@ let test_tool_expand_live_trace_pagination_and_row_count_parity () =
         tool_meta =
           Some
             {
-              Wire_fleet.status = Some Wire_fleet.Trace_tool_ok;
+              Wire_chat_history.status = Some Wire_chat_history.Trace_tool_ok;
               dur = Some "18ms";
               result = None;
             };
         trace_tools = [];
       };
       {
-        Wire_fleet.id = "p-asst-1";
-        role = Wire_fleet.Role_assistant;
+        Wire_chat_history.id = "p-asst-1";
+        role = Wire_chat_history.Role_assistant;
         content = "Both trace tools completed cleanly across lines.\nSecond paragraph here.";
         ts_unix = now_unix -. 400.0;
         turn_ref = Some "tr-p1";
@@ -3271,25 +3271,25 @@ let test_tool_expand_live_trace_pagination_and_row_count_parity () =
         execution_id = None;
         provenance = None;
         failure_kind = None;
-        thinking = Some (Wire_fleet.Thinking_visible "Reviewing tool outputs.");
+        thinking = Some (Wire_chat_history.Thinking_visible "Reviewing tool outputs.");
         retained_images = [];
         tool_meta = None;
         trace_tools =
           [
             {
-              Wire_fleet.name = "read_file";
+              Wire_chat_history.name = "read_file";
               tool_call_id = Some "tc-tr-1";
               execution_id = Some "ex-trace-1";
-              status = Some Wire_fleet.Trace_tool_ok;
+              status = Some Wire_chat_history.Trace_tool_ok;
               dur = Some "12ms";
               args = Some {|{"path":"a.ml"}|};
               result = None;
             };
             {
-              Wire_fleet.name = "grep";
+              Wire_chat_history.name = "grep";
               tool_call_id = Some "tc-tr-2";
               execution_id = None;
-              status = Some Wire_fleet.Trace_tool_err;
+              status = Some Wire_chat_history.Trace_tool_err;
               dur = Some "5ms";
               args = Some {|{"pattern":"foo"}|};
               result = Some "line1\nline2\nline3";
@@ -3299,10 +3299,10 @@ let test_tool_expand_live_trace_pagination_and_row_count_parity () =
     ]
     @ List.init 8 (fun i ->
           {
-            Wire_fleet.id = Printf.sprintf "p-pad-%d" i;
+            Wire_chat_history.id = Printf.sprintf "p-pad-%d" i;
             role =
-              if i mod 2 = 0 then Wire_fleet.Role_user
-              else Wire_fleet.Role_assistant;
+              if i mod 2 = 0 then Wire_chat_history.Role_user
+              else Wire_chat_history.Role_assistant;
             content =
               Printf.sprintf "Filler turn %d to exceed viewport height cleanly." i;
             ts_unix = now_unix -. float_of_int (300 - (i * 20));
@@ -3543,7 +3543,7 @@ let test_tool_expand_live_trace_pagination_and_row_count_parity () =
     (contains_sub ~needle:"[redacted]" txt_hydrated_sec)
 
 let test_keeper_dive_peer_label_sanitizes_controls () =
-  let open Wire_fleet in
+  let open Wire_chat_history in
   let discord ?server_name ?channel_name () =
     Some
       (Surface_discord
@@ -3580,10 +3580,10 @@ let test_roster_priority_sort_and_columns () =
     | [] -> Alcotest.fail "sample_keepers must be non-empty"
   in
   let mk name ?(group = "org-alpha") health ?(paused = false)
-      ?(active_turn = None) () : Wire_fleet.keeper_summary =
+      ?(active_turn = None) () : Wire_keepers_roster.keeper_summary =
     { base_k with name; group = Some group; company = group; health; paused; active_turn }
   in
-  let rest : Wire_fleet.runtime_path_rest =
+  let rest : Wire_keeper_diagnostics.runtime_path_rest =
     {
       status = "resting";
       runtime_id = "lane-1";
@@ -3591,15 +3591,15 @@ let test_roster_priority_sort_and_columns () =
       release_basis = Some "quota_reset";
     }
   in
-  let k_fail = mk "failing" Wire_fleet.Keeper_failing () in
-  let k_deg = mk "degraded" Wire_fleet.Keeper_degraded () in
-  let k_rest = mk "resting" Wire_fleet.Keeper_healthy () in
-  let k_work = mk "working" Wire_fleet.Keeper_working () in
-  let k_heal_a = mk "healthy-a" Wire_fleet.Keeper_healthy () in
-  let k_heal_b = mk "healthy-b" Wire_fleet.Keeper_healthy () in
-  let k_idle = mk "idle" Wire_fleet.Keeper_idle () in
-  let k_paused = mk "paused" Wire_fleet.Keeper_paused ~paused:true () in
-  let k_off = mk "offline" Wire_fleet.Keeper_offline () in
+  let k_fail = mk "failing" Wire_keepers_roster.Keeper_failing () in
+  let k_deg = mk "degraded" Wire_keepers_roster.Keeper_degraded () in
+  let k_rest = mk "resting" Wire_keepers_roster.Keeper_healthy () in
+  let k_work = mk "working" Wire_keepers_roster.Keeper_working () in
+  let k_heal_a = mk "healthy-a" Wire_keepers_roster.Keeper_healthy () in
+  let k_heal_b = mk "healthy-b" Wire_keepers_roster.Keeper_healthy () in
+  let k_idle = mk "idle" Wire_keepers_roster.Keeper_idle () in
+  let k_paused = mk "paused" Wire_keepers_roster.Keeper_paused ~paused:true () in
+  let k_off = mk "offline" Wire_keepers_roster.Keeper_offline () in
   Alcotest.(check int) "attention rank is 0" 0
     (Fleet_roster.roster_priority_rank ~has_attention:true k_off);
   Alcotest.(check int) "failing rank is 1" 1
@@ -3645,7 +3645,7 @@ let test_roster_priority_sort_and_columns () =
              [
                ( "resting"
                , {
-                   Wire_fleet.empty_keeper_diagnostics with
+                   Wire_keeper_diagnostics.empty_keeper_diagnostics with
                    runtime_path_rest = Some rest;
                  } );
              ];
@@ -3667,7 +3667,7 @@ let test_roster_priority_sort_and_columns () =
     ]
   in
   let names_of ks =
-    List.map (fun (k : Wire_fleet.keeper_summary) -> k.name) ks
+    List.map (fun (k : Wire_keepers_roster.keeper_summary) -> k.name) ks
   in
   let walk_down f n =
     let rec loop f rem acc =

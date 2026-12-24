@@ -443,7 +443,7 @@ type post_request =
   | Post_board_delete of { post_id : string; modal_submission_id : int }
   | Post_keeper_lifecycle of {
       keeper : string;
-      op : Wire_fleet.keeper_lifecycle_op;
+      op : Wire_keeper_lifecycle.keeper_lifecycle_op;
       expected_workspace : (string * string) option;
       req_seq : int;
       modal_submission_id : int option;
@@ -641,7 +641,7 @@ type delete_request =
 
 type stream_post_request =
   | Stream_keeper_chat of {
-      request : Wire_fleet.chat_submit_request;
+      request : Wire_chat_submit.chat_submit_request;
       is_btw : bool;
     }
   | Stream_github_login of { keeper : string }

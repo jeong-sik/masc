@@ -141,7 +141,7 @@ let apply_custom t (custom : W.custom) =
   | Keeper_turn_finished | Keeper_turn_failed | Keeper_connected | Keeper_stream_message_delta
   | Keeper_stream_ping | Keeper_content_block_start | Keeper_content_block_stop
   | Keeper_thinking_signature_delta | Keeper_tool_transcript_committed ->
-    (* The TUI draws nothing for these (wire_fleet.ml:3660, 3997-4004): a
+    (* The TUI draws nothing for these (wire_chat_stream.ml [decode_custom_chat_chunk]): a
        turn's end is not the run's, and the rest repeat what other frames
        carry. *)
     t
@@ -207,7 +207,7 @@ let apply_frame t (frame : W.frame) =
   | Reasoning_message_start _ | Reasoning_message_end _ | Reasoning_end _ | Messages_snapshot _ ->
     (* RUN_STARTED is the acceptance, which the operation keeps. The message
        and reasoning boundaries add nothing the deltas do not
-       (wire_fleet.ml:4048-4054). This stream never sends MESSAGES_SNAPSHOT. *)
+       (wire_chat_stream.ml [decode_chat_stream_chunk]). This stream never sends MESSAGES_SNAPSHOT. *)
     t
 
 let apply t frame =

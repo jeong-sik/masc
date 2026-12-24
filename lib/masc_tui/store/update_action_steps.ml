@@ -766,7 +766,7 @@ let dispatch_keeper_lifecycle ~now ~op ~toast ~include_expected_workspace
     ] )
 
 let dispatch_keeper_boot ~now ~name (m : Model.t) =
-  dispatch_keeper_lifecycle ~now ~op:Wire_fleet.Keeper_boot
+  dispatch_keeper_lifecycle ~now ~op:Wire_keeper_lifecycle.Keeper_boot
     ~toast:
       (Say.make
          ~ko:(Printf.sprintf "%s 온라인 부팅 요청 전송..." name)
@@ -774,7 +774,7 @@ let dispatch_keeper_boot ~now ~name (m : Model.t) =
     ~include_expected_workspace:true m name
 
 let dispatch_keeper_wakeup ~now ~name (m : Model.t) =
-  dispatch_keeper_lifecycle ~now ~op:Wire_fleet.Keeper_wakeup
+  dispatch_keeper_lifecycle ~now ~op:Wire_keeper_lifecycle.Keeper_wakeup
     ~toast:
       (Say.make
          ~ko:(Printf.sprintf "%s 깨우기 요청 전송..." name)
@@ -782,7 +782,7 @@ let dispatch_keeper_wakeup ~now ~name (m : Model.t) =
     ~include_expected_workspace:true m name
 
 let dispatch_keeper_pause ~now ~name (m : Model.t) =
-  dispatch_keeper_lifecycle ~now ~op:Wire_fleet.Keeper_pause
+  dispatch_keeper_lifecycle ~now ~op:Wire_keeper_lifecycle.Keeper_pause
     ~toast:
       (Say.make
          ~ko:(Printf.sprintf "%s 일시정지 요청 전송..." name)
@@ -794,7 +794,7 @@ let dispatch_keeper_resume ~now ~name (m : Model.t) =
     Model.get_or_create_resume_op_id ~keeper:name m
   in
   dispatch_keeper_lifecycle ~now
-    ~op:(Wire_fleet.Keeper_resume { operator_operation_id })
+    ~op:(Wire_keeper_lifecycle.Keeper_resume { operator_operation_id })
     ~toast:
       (Say.make
          ~ko:(Printf.sprintf "%s 재개(온라인) 요청 전송..." name)
@@ -803,7 +803,7 @@ let dispatch_keeper_resume ~now ~name (m : Model.t) =
 
 let dispatch_keeper_shutdown ~now ~name (m : Model.t) =
   let m_cleared = { m with keeper_stop_armed = None } in
-  dispatch_keeper_lifecycle ~now ~op:Wire_fleet.Keeper_shutdown
+  dispatch_keeper_lifecycle ~now ~op:Wire_keeper_lifecycle.Keeper_shutdown
     ~toast:
       (Say.make
          ~ko:(Printf.sprintf "%s 중지(오프라인) 요청 전송..." name)

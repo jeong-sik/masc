@@ -29,7 +29,7 @@ type occurrence = {
   block : int;  (** The block in it. *)
 }
 (** A tool call's place in the run. The TUI keys its rows by this
-    ([scope-<n>-block-<m>], wire_fleet.ml:3505). *)
+    ([scope-<n>-block-<m>], wire_chat_stream.ml [scoped_tool_use_id]). *)
 
 type tool = {
   occurrence : occurrence;

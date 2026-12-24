@@ -6,7 +6,7 @@ open Masc_tui_store
 
 let render_empty_chat_context grid ~(rect : Rect.t) ~(theme : Theme.t)
     ~(model : Model.t) ~name ~hist_obs
-    (keeper_opt : Wire_fleet.keeper_summary option) =
+    (keeper_opt : Wire_keepers_roster.keeper_summary option) =
   if Rect.is_empty rect then ()
   else
     let bg = Color.of_rgb theme.surface_1 in

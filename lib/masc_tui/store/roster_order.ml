@@ -13,8 +13,8 @@ type t = {
   observer_instance_id : string option;
   latest_full : Clock.Mono.t option;
   page : page;
-  candle : (Clock.Mono.t * Wire_fleet.candle_observation option) option;
-  named : (Clock.Mono.t * Wire_fleet.named_roster_row) String_map.t;
+  candle : (Clock.Mono.t * Wire_keepers_roster.candle_observation option) option;
+  named : (Clock.Mono.t * Wire_keepers_roster.named_roster_row) String_map.t;
 }
 
 let empty =
@@ -88,8 +88,8 @@ type candle_projection = Omitted | Unavailable | Balances
 
 let candle_projection = function
   | None -> Omitted
-  | Some (Wire_fleet.Candle_off | Candle_disabled _) -> Unavailable
-  | Some (Wire_fleet.Candle_ready _) -> Balances
+  | Some (Wire_keepers_roster.Candle_off | Candle_disabled _) -> Unavailable
+  | Some (Wire_keepers_roster.Candle_ready _) -> Balances
 
 type candle_reading =
   | Current_projection of t
@@ -118,7 +118,7 @@ let note_roster_candle ~observer_instance_id ~started_at candle t =
 
 type settled = {
   order : t;
-  newer_rows : (string * Wire_fleet.named_roster_row) list;
+  newer_rows : (string * Wire_keepers_roster.named_roster_row) list;
   newer_row_unlisted : bool;
 }
 

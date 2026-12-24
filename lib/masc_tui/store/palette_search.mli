@@ -66,5 +66,5 @@ val palette_len : Model.t -> int
 
 val open_palette : Model.t -> Model.palette_mode -> Model.t * Cmd.t list
 
-val palette_filtered_keepers : Model.t -> Wire_fleet.keeper_summary list
+val palette_filtered_keepers : Model.t -> Wire_keepers_roster.keeper_summary list
 

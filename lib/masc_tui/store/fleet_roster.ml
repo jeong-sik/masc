@@ -8,36 +8,36 @@ let next_group_axis = function
   | Fleet_state.Group_by_sandbox -> Fleet_state.Group_by_runtime
   | Fleet_state.Group_by_runtime -> Fleet_state.Group_by_company
 
-let fleet_health_counts (ks : Wire_fleet.keeper_summary list) :
+let fleet_health_counts (ks : Wire_keepers_roster.keeper_summary list) :
     Fleet_live_state.fleet_health_counts =
   List.fold_left
-    (fun acc (k : Wire_fleet.keeper_summary) ->
+    (fun acc (k : Wire_keepers_roster.keeper_summary) ->
       let total = acc.Fleet_live_state.total + 1 in
       match k.health with
-      | Wire_fleet.Keeper_failing ->
+      | Wire_keepers_roster.Keeper_failing ->
           { acc with total; Fleet_live_state.failing = acc.Fleet_live_state.failing + 1 }
-      | Wire_fleet.Keeper_offline ->
+      | Wire_keepers_roster.Keeper_offline ->
           { acc with total; Fleet_live_state.offline = acc.Fleet_live_state.offline + 1 }
-      | Wire_fleet.Keeper_paused ->
+      | Wire_keepers_roster.Keeper_paused ->
           { acc with total; Fleet_live_state.paused = acc.Fleet_live_state.paused + 1 }
-      | Wire_fleet.Keeper_healthy
-      | Wire_fleet.Keeper_working
-      | Wire_fleet.Keeper_booting
-      | Wire_fleet.Keeper_idle
-      | Wire_fleet.Keeper_degraded
-      | Wire_fleet.Keeper_recovering
+      | Wire_keepers_roster.Keeper_healthy
+      | Wire_keepers_roster.Keeper_working
+      | Wire_keepers_roster.Keeper_booting
+      | Wire_keepers_roster.Keeper_idle
+      | Wire_keepers_roster.Keeper_degraded
+      | Wire_keepers_roster.Keeper_recovering
         when k.paused ->
           { acc with total; Fleet_live_state.paused = acc.Fleet_live_state.paused + 1 }
-      | Wire_fleet.Keeper_working | Wire_fleet.Keeper_booting ->
+      | Wire_keepers_roster.Keeper_working | Wire_keepers_roster.Keeper_booting ->
           { acc with total; Fleet_live_state.active = acc.Fleet_live_state.active + 1; Fleet_live_state.working = acc.Fleet_live_state.working + 1 }
-      | Wire_fleet.Keeper_degraded | Wire_fleet.Keeper_recovering ->
+      | Wire_keepers_roster.Keeper_degraded | Wire_keepers_roster.Keeper_recovering ->
           { acc with total; Fleet_live_state.active = acc.Fleet_live_state.active + 1; Fleet_live_state.degraded = acc.Fleet_live_state.degraded + 1 }
-      | Wire_fleet.Keeper_healthy ->
+      | Wire_keepers_roster.Keeper_healthy ->
           if Option.is_some k.active_turn then
             { acc with total; Fleet_live_state.active = acc.Fleet_live_state.active + 1; Fleet_live_state.working = acc.Fleet_live_state.working + 1 }
           else
             { acc with total; Fleet_live_state.active = acc.Fleet_live_state.active + 1; Fleet_live_state.healthy = acc.Fleet_live_state.healthy + 1 }
-      | Wire_fleet.Keeper_idle ->
+      | Wire_keepers_roster.Keeper_idle ->
           if Option.is_some k.active_turn then
             { acc with total; Fleet_live_state.active = acc.Fleet_live_state.active + 1; Fleet_live_state.working = acc.Fleet_live_state.working + 1 }
           else if k.keepalive_running then
@@ -64,7 +64,7 @@ let filter_matched_keepers t =
   if String.equal q "" then base
   else
     List.filter
-      (fun (k : Wire_fleet.keeper_summary) ->
+      (fun (k : Wire_keepers_roster.keeper_summary) ->
         Text_util.contains_ci ~needle:q k.name
         || Text_util.contains_ci ~needle:q k.company
         || Text_util.contains_ci ~needle:q k.runtime_id
@@ -76,28 +76,28 @@ let filter_matched_keepers t =
 
 type companies_nav_row =
   | Nav_company_collapsed of string
-  | Nav_keeper of Wire_fleet.keeper_summary
+  | Nav_keeper of Wire_keepers_roster.keeper_summary
 
-let group_key_of_keeper t (k : Wire_fleet.keeper_summary) =
+let group_key_of_keeper t (k : Wire_keepers_roster.keeper_summary) =
   match t.Fleet_state.group_axis with
   | Fleet_state.Group_by_company -> k.company
   | Fleet_state.Group_by_status -> (
       match k.health with
-      | Wire_fleet.Keeper_failing -> "Failing"
-      | Wire_fleet.Keeper_degraded -> "Degraded"
-      | Wire_fleet.Keeper_working -> "Working"
-      | Wire_fleet.Keeper_healthy -> "Healthy"
-      | Wire_fleet.Keeper_recovering -> "Recovering"
-      | Wire_fleet.Keeper_booting -> "Booting"
-      | Wire_fleet.Keeper_idle -> "Idle"
-      | Wire_fleet.Keeper_paused -> "Paused"
-      | Wire_fleet.Keeper_offline -> "Offline")
+      | Wire_keepers_roster.Keeper_failing -> "Failing"
+      | Wire_keepers_roster.Keeper_degraded -> "Degraded"
+      | Wire_keepers_roster.Keeper_working -> "Working"
+      | Wire_keepers_roster.Keeper_healthy -> "Healthy"
+      | Wire_keepers_roster.Keeper_recovering -> "Recovering"
+      | Wire_keepers_roster.Keeper_booting -> "Booting"
+      | Wire_keepers_roster.Keeper_idle -> "Idle"
+      | Wire_keepers_roster.Keeper_paused -> "Paused"
+      | Wire_keepers_roster.Keeper_offline -> "Offline")
   | Fleet_state.Group_by_sandbox -> (
       match Fleet_state.String_map.find_opt k.name t.Fleet_state.sandbox_profiles with
-      | Some Wire_fleet.Profile_microvm -> "microVM"
-      | Some Wire_fleet.Profile_remote_ssh -> "Remote SSH"
-      | Some Wire_fleet.Profile_docker -> "Docker"
-      | Some (Wire_fleet.Profile_other s) ->
+      | Some Wire_keepers_roster.Profile_microvm -> "microVM"
+      | Some Wire_keepers_roster.Profile_remote_ssh -> "Remote SSH"
+      | Some Wire_keepers_roster.Profile_docker -> "Docker"
+      | Some (Wire_keepers_roster.Profile_other s) ->
           let trimmed = String.trim s in
           if String.equal trimmed "" then "Other" else trimmed
       | None -> "Unreported")
@@ -124,60 +124,60 @@ let sandbox_group_rank = function
   | "Local / Unreported" -> 4
   | _ -> 3
 
-let path_rest_for ~(keeper : Wire_fleet.keeper_summary) t =
+let path_rest_for ~(keeper : Wire_keepers_roster.keeper_summary) t =
   let runnable =
     (not keeper.paused)
     && keeper.keepalive_running
     &&
     match keeper.health with
-    | Wire_fleet.Keeper_paused | Wire_fleet.Keeper_offline -> false
-    | Wire_fleet.Keeper_healthy
-    | Wire_fleet.Keeper_working
-    | Wire_fleet.Keeper_idle
-    | Wire_fleet.Keeper_degraded
-    | Wire_fleet.Keeper_recovering
-    | Wire_fleet.Keeper_failing
-    | Wire_fleet.Keeper_booting ->
+    | Wire_keepers_roster.Keeper_paused | Wire_keepers_roster.Keeper_offline -> false
+    | Wire_keepers_roster.Keeper_healthy
+    | Wire_keepers_roster.Keeper_working
+    | Wire_keepers_roster.Keeper_idle
+    | Wire_keepers_roster.Keeper_degraded
+    | Wire_keepers_roster.Keeper_recovering
+    | Wire_keepers_roster.Keeper_failing
+    | Wire_keepers_roster.Keeper_booting ->
         true
   in
   if not runnable then None
   else
     match Fleet_state.String_map.find_opt keeper.name t.Fleet_state.keeper_diagnostics with
     | Some { runtime_path_rest = Some r; phase; _ }
-      when (match Wire_fleet.classify_path_rest_status r.status with
-            | Wire_fleet.Path_rest_resting -> true
-            | Wire_fleet.Path_rest_other _ -> false)
+      when (match Wire_keeper_diagnostics.classify_path_rest_status r.status with
+            | Wire_keeper_diagnostics.Path_rest_resting -> true
+            | Wire_keeper_diagnostics.Path_rest_other _ -> false)
            && (match r.release_at_unix with
                | Some ts when t.Fleet_state.wall_unix > 0.0 && ts <= t.Fleet_state.wall_unix -> false
                | Some _ | None -> true)
            && not
-                (match Option.map Wire_fleet.classify_keeper_phase phase with
+                (match Option.map Wire_keeper_diagnostics.classify_keeper_phase phase with
                 | Some
-                    ( Wire_fleet.Phase_paused
-                    | Wire_fleet.Phase_stopped
-                    | Wire_fleet.Phase_offline ) ->
+                    ( Wire_keeper_diagnostics.Phase_paused
+                    | Wire_keeper_diagnostics.Phase_stopped
+                    | Wire_keeper_diagnostics.Phase_offline ) ->
                     true
-                | Some (Wire_fleet.Phase_other _) | None -> false) ->
+                | Some (Wire_keeper_diagnostics.Phase_other _) | None -> false) ->
         Some r
     | Some _ | None -> None
 
 let roster_priority_rank ~has_attention ?path_rest
-    (k : Wire_fleet.keeper_summary) =
+    (k : Wire_keepers_roster.keeper_summary) =
   if has_attention then 0
   else
     match k.health with
-    | Wire_fleet.Keeper_failing -> 1
-    | Wire_fleet.Keeper_degraded | Wire_fleet.Keeper_recovering -> 2
-    | Wire_fleet.Keeper_working | Wire_fleet.Keeper_booting ->
+    | Wire_keepers_roster.Keeper_failing -> 1
+    | Wire_keepers_roster.Keeper_degraded | Wire_keepers_roster.Keeper_recovering -> 2
+    | Wire_keepers_roster.Keeper_working | Wire_keepers_roster.Keeper_booting ->
         if Option.is_some path_rest then 2 else 3
-    | Wire_fleet.Keeper_healthy -> (
+    | Wire_keepers_roster.Keeper_healthy -> (
         if Option.is_some path_rest then 2
         else match k.active_turn with Some _ -> 3 | None -> 4)
-    | Wire_fleet.Keeper_idle -> (
+    | Wire_keepers_roster.Keeper_idle -> (
         if Option.is_some path_rest then 2
         else match k.active_turn with Some _ -> 3 | None -> 5)
-    | Wire_fleet.Keeper_paused -> 5
-    | Wire_fleet.Keeper_offline -> 6
+    | Wire_keepers_roster.Keeper_paused -> 5
+    | Wire_keepers_roster.Keeper_offline -> 6
 
 let sort_roster_keepers ?attention_names t ks =
   let effective_attention_names =
@@ -185,13 +185,13 @@ let sort_roster_keepers ?attention_names t ks =
     | Some names -> names
     | None -> t.Fleet_state.attention_names
   in
-  let rank (k : Wire_fleet.keeper_summary) =
+  let rank (k : Wire_keepers_roster.keeper_summary) =
     let has_attention = Fleet_state.String_set.mem k.name effective_attention_names in
     let path_rest = path_rest_for ~keeper:k t in
     roster_priority_rank ~has_attention ?path_rest k
   in
   List.stable_sort
-    (fun (a : Wire_fleet.keeper_summary) (b : Wire_fleet.keeper_summary) ->
+    (fun (a : Wire_keepers_roster.keeper_summary) (b : Wire_keepers_roster.keeper_summary) ->
       let c = Int.compare (rank a) (rank b) in
       if c <> 0 then c else String.compare a.name b.name)
     ks
@@ -204,10 +204,10 @@ let company_groups_with_costs ?attention ?now_unix ~keeper_costs_24h t =
     | Some _ as n -> n
     | None -> if Float.is_finite t.Fleet_state.wall_unix && t.Fleet_state.wall_unix > 0.0 then Some t.Fleet_state.wall_unix else None
   in
-  Wire_fleet.group_by_company ?attention ~sandbox_profiles ~keeper_costs_24h
+  Keeper_companies.group_by_company ?attention ~sandbox_profiles ~keeper_costs_24h
     ?now_unix ~turn_pulses
     (filter_matched_keepers t)
-  |> List.map (fun (g : Wire_fleet.company_group) ->
+  |> List.map (fun (g : Keeper_companies.company_group) ->
        { g with keepers = sort_roster_keepers t g.keepers })
 
 let company_groups ?attention ?now_unix t =
@@ -232,7 +232,7 @@ let grouped_keepers ?attention ?now_unix ?(keeper_costs_24h = []) t =
         | None -> Fleet_state.String_map.empty
         | Some items ->
             List.fold_left
-              (fun acc (it : Wire_fleet.attention_item) ->
+              (fun acc (it : Keeper_companies.attention_item) ->
                 match it.keeper with
                 | None -> acc
                 | Some kn ->
@@ -249,7 +249,7 @@ let grouped_keepers ?attention ?now_unix ?(keeper_costs_24h = []) t =
       in
       let buckets =
         List.fold_left
-          (fun acc (k : Wire_fleet.keeper_summary) ->
+          (fun acc (k : Wire_keepers_roster.keeper_summary) ->
             let key = group_key_of_keeper t k in
             let prev = Option.value ~default:[] (Fleet_state.String_map.find_opt key acc) in
             Fleet_state.String_map.add key (k :: prev) acc)
@@ -269,26 +269,26 @@ let grouped_keepers ?attention ?now_unix ?(keeper_costs_24h = []) t =
             let docker_count = ref 0 in
             let turns_24h = ref 0 in
             let cost_24h_usd = ref 0.0 in
-            let spark_slots = Array.make Wire_fleet.pulse_window_slots_24h 0.0 in
+            let spark_slots = Array.make Wire_turn_pulse.pulse_window_slots_24h 0.0 in
             let has_spark = ref false in
             List.iter
-              (fun (k : Wire_fleet.keeper_summary) ->
+              (fun (k : Wire_keepers_roster.keeper_summary) ->
                 if k.keepalive_running && not k.paused then incr running_count;
                 (match k.health with
-                 | Wire_fleet.Keeper_working -> incr working_count
-                 | Wire_fleet.Keeper_failing -> incr failing_count
-                 | Wire_fleet.Keeper_paused -> incr paused_count
-                 | Wire_fleet.Keeper_healthy | Wire_fleet.Keeper_idle
-                 | Wire_fleet.Keeper_degraded | Wire_fleet.Keeper_recovering
-                 | Wire_fleet.Keeper_booting | Wire_fleet.Keeper_offline -> ());
+                 | Wire_keepers_roster.Keeper_working -> incr working_count
+                 | Wire_keepers_roster.Keeper_failing -> incr failing_count
+                 | Wire_keepers_roster.Keeper_paused -> incr paused_count
+                 | Wire_keepers_roster.Keeper_healthy | Wire_keepers_roster.Keeper_idle
+                 | Wire_keepers_roster.Keeper_degraded | Wire_keepers_roster.Keeper_recovering
+                 | Wire_keepers_roster.Keeper_booting | Wire_keepers_roster.Keeper_offline -> ());
                 attention_count :=
                   !attention_count
                   + Option.value ~default:0 (Fleet_state.String_map.find_opt k.name attn_by_keeper);
                 (match Fleet_state.String_map.find_opt k.name t.Fleet_state.sandbox_profiles with
-                 | Some Wire_fleet.Profile_microvm -> incr microvm_count
-                 | Some Wire_fleet.Profile_remote_ssh -> incr ssh_count
-                 | Some Wire_fleet.Profile_docker -> incr docker_count
-                 | Some (Wire_fleet.Profile_other _) | None -> ());
+                 | Some Wire_keepers_roster.Profile_microvm -> incr microvm_count
+                 | Some Wire_keepers_roster.Profile_remote_ssh -> incr ssh_count
+                 | Some Wire_keepers_roster.Profile_docker -> incr docker_count
+                 | Some (Wire_keepers_roster.Profile_other _) | None -> ());
                 (match Fleet_state.String_map.find_opt k.name cost_by_keeper with
                  | Some c when Float.is_finite c ->
                      cost_24h_usd := !cost_24h_usd +. c
@@ -297,9 +297,9 @@ let grouped_keepers ?attention ?now_unix ?(keeper_costs_24h = []) t =
                 | Some now_u, Some pulse ->
                     turns_24h :=
                       !turns_24h
-                      + Wire_fleet.turns_24h_of_pulse ~now_unix:now_u pulse;
+                      + Wire_turn_pulse.turns_24h_of_pulse ~now_unix:now_u pulse;
                     let sp =
-                      Wire_fleet.sparkline_24h_of_pulse ~now_unix:now_u pulse
+                      Wire_turn_pulse.sparkline_24h_of_pulse ~now_unix:now_u pulse
                     in
                     List.iteri
                       (fun i v ->
@@ -310,7 +310,7 @@ let grouped_keepers ?attention ?now_unix ?(keeper_costs_24h = []) t =
                       sp
                 | (Some _ | None), (Some _ | None) -> ())
               ks;
-            let grp : Wire_fleet.company_group =
+            let grp : Keeper_companies.company_group =
               {
                 company = bucket_key;
                 keepers = ks;
@@ -332,7 +332,7 @@ let grouped_keepers ?attention ?now_unix ?(keeper_costs_24h = []) t =
           buckets []
       in
       List.sort
-        (fun (a : Wire_fleet.company_group) (b : Wire_fleet.company_group) ->
+        (fun (a : Keeper_companies.company_group) (b : Keeper_companies.company_group) ->
           match t.Fleet_state.group_axis with
           | Fleet_state.Group_by_status ->
               let c =
@@ -354,7 +354,7 @@ let grouped_keepers ?attention ?now_unix ?(keeper_costs_24h = []) t =
 let companies_nav_rows t =
   let groups = grouped_keepers t in
   List.concat_map
-    (fun (g : Wire_fleet.company_group) ->
+    (fun (g : Keeper_companies.company_group) ->
       if Fleet_state.String_set.mem g.company t.Fleet_state.collapsed_companies then
         [ Nav_company_collapsed g.company ]
       else List.map (fun k -> Nav_keeper k) g.keepers)
@@ -367,20 +367,20 @@ let filtered_keepers t =
       let groups = grouped_keepers t in
       let uncollapsed =
         List.concat_map
-          (fun (g : Wire_fleet.company_group) ->
+          (fun (g : Keeper_companies.company_group) ->
             if Fleet_state.String_set.mem g.company t.Fleet_state.collapsed_companies then []
             else g.keepers)
           groups
       in
       if uncollapsed <> [] then uncollapsed
-      else List.concat_map (fun (g : Wire_fleet.company_group) -> g.keepers) groups
+      else List.concat_map (fun (g : Keeper_companies.company_group) -> g.keepers) groups
   | Nav.Fleet_attention -> sort_roster_keepers t matched
   | Nav.Fleet_pulse_wall ->
       List.stable_sort
-        (fun (a : Wire_fleet.keeper_summary) (b : Wire_fleet.keeper_summary) ->
+        (fun (a : Wire_keepers_roster.keeper_summary) (b : Wire_keepers_roster.keeper_summary) ->
           let turns name =
             match Fleet_state.String_map.find_opt name t.Fleet_state.turn_pulses with
-            | Some pulse -> Wire_fleet.turns_24h_of_pulse ~now_unix:t.Fleet_state.wall_unix pulse
+            | Some pulse -> Wire_turn_pulse.turns_24h_of_pulse ~now_unix:t.Fleet_state.wall_unix pulse
             | None -> 0
           in
           let c = Int.compare (turns b.name) (turns a.name) in
@@ -388,7 +388,7 @@ let filtered_keepers t =
         matched
   | Nav.Fleet_personal -> matched
 
-let company_count t = Wire_fleet.count_companies (filter_matched_keepers t)
+let company_count t = Keeper_companies.count_companies (filter_matched_keepers t)
 
 let sandbox_profile_of ~keeper t =
   Fleet_state.String_map.find_opt keeper t.Fleet_state.sandbox_profiles
@@ -397,10 +397,10 @@ let fleet_infra_counts t =
   Fleet_state.String_map.fold
     (fun _ prof (vm, ssh, dock) ->
       match prof with
-      | Wire_fleet.Profile_microvm -> (vm + 1, ssh, dock)
-      | Wire_fleet.Profile_remote_ssh -> (vm, ssh + 1, dock)
-      | Wire_fleet.Profile_docker -> (vm, ssh, dock + 1)
-      | Wire_fleet.Profile_other _ -> (vm, ssh, dock))
+      | Wire_keepers_roster.Profile_microvm -> (vm + 1, ssh, dock)
+      | Wire_keepers_roster.Profile_remote_ssh -> (vm, ssh + 1, dock)
+      | Wire_keepers_roster.Profile_docker -> (vm, ssh, dock + 1)
+      | Wire_keepers_roster.Profile_other _ -> (vm, ssh, dock))
     t.Fleet_state.sandbox_profiles (0, 0, 0)
 
 let set_wall_unix w t =
@@ -408,22 +408,22 @@ let set_wall_unix w t =
 
 let sparkline_24h ~now_unix ~keeper t =
   match Fleet_state.String_map.find_opt keeper t.Fleet_state.turn_pulses with
-  | Some pulse -> Wire_fleet.sparkline_24h_of_pulse ~now_unix pulse
+  | Some pulse -> Wire_turn_pulse.sparkline_24h_of_pulse ~now_unix pulse
   | None -> []
 
 let keeper_turns_24h ~now_unix ~keeper t =
   match Fleet_state.String_map.find_opt keeper t.Fleet_state.turn_pulses with
-  | Some pulse -> Some (Wire_fleet.turns_24h_of_pulse ~now_unix pulse)
+  | Some pulse -> Some (Wire_turn_pulse.turns_24h_of_pulse ~now_unix pulse)
   | None -> None
 
 let total_turns_24h ~now_unix t =
   let ks = Fleet_state.keepers_list t in
   let has_any, sum =
     List.fold_left
-      (fun (has_any, acc) (k : Wire_fleet.keeper_summary) ->
+      (fun (has_any, acc) (k : Wire_keepers_roster.keeper_summary) ->
         match Fleet_state.String_map.find_opt k.name t.Fleet_state.turn_pulses with
         | Some pulse ->
-            (true, acc + Wire_fleet.turns_24h_of_pulse ~now_unix pulse)
+            (true, acc + Wire_turn_pulse.turns_24h_of_pulse ~now_unix pulse)
         | None -> (has_any, acc))
       (false, 0) ks
   in
@@ -435,7 +435,7 @@ let selected_keeper_summary t =
   | Some name -> (
       match
         List.find_opt
-          (fun (k : Wire_fleet.keeper_summary) -> String.equal k.name name)
+          (fun (k : Wire_keepers_roster.keeper_summary) -> String.equal k.name name)
           ks
       with
       | Some k -> Some k
@@ -452,9 +452,9 @@ let selected_company_keeper t =
       | None -> None
       | Some name ->
           List.find_map
-            (fun (g : Wire_fleet.company_group) ->
+            (fun (g : Keeper_companies.company_group) ->
               List.find_opt
-                (fun (k : Wire_fleet.keeper_summary) ->
+                (fun (k : Wire_keepers_roster.keeper_summary) ->
                   String.equal k.name name)
                 g.keepers)
             groups
@@ -474,15 +474,15 @@ let apply_shell ~observed_at shell t =
     raw_shell_scorecard = Some shell.scorecard_24h;
   }
 
-let index_of_keeper_name name (ks : Wire_fleet.keeper_summary list) =
+let index_of_keeper_name name (ks : Wire_keepers_roster.keeper_summary list) =
   let rec find i = function
     | [] -> None
-    | (k : Wire_fleet.keeper_summary) :: rest ->
+    | (k : Wire_keepers_roster.keeper_summary) :: rest ->
         if String.equal k.name name then Some i else find (i + 1) rest
   in
   find 0 ks
 
-let resolve_current_index t (ks : Wire_fleet.keeper_summary list) =
+let resolve_current_index t (ks : Wire_keepers_roster.keeper_summary list) =
   let len = List.length ks in
   match t.Fleet_state.selected_keeper with
   | Some name -> (
@@ -502,12 +502,12 @@ let visual_row_for_selection t ~selected_index ~selected_keeper =
       | Some want ->
           let rec walk_groups row = function
             | [] -> (selected_index, selected_index)
-            | (g : Wire_fleet.company_group) :: rest ->
+            | (g : Keeper_companies.company_group) :: rest ->
                 let hdr_row = row in
                 if Fleet_state.String_set.mem g.company t.Fleet_state.collapsed_companies then
                   if
                     List.exists
-                      (fun (k : Wire_fleet.keeper_summary) ->
+                      (fun (k : Wire_keepers_roster.keeper_summary) ->
                         String.equal k.name want)
                       g.keepers
                   then (hdr_row, hdr_row)
@@ -515,7 +515,7 @@ let visual_row_for_selection t ~selected_index ~selected_keeper =
                 else
                   let rec walk_members first r = function
                     | [] -> walk_groups r rest
-                    | (k : Wire_fleet.keeper_summary) :: ks ->
+                    | (k : Wire_keepers_roster.keeper_summary) :: ks ->
                         if String.equal k.name want then
                           ((if first then hdr_row else r), r)
                         else walk_members false (r + 1) ks
@@ -597,7 +597,7 @@ let sync_selection_after_change ~prev_index ~reset_scroll ~clear_if_empty next =
       selected_collapsed_company;
     }
 
-let roster_keeper_with_turn t (keeper : Wire_fleet.keeper_summary) =
+let roster_keeper_with_turn t (keeper : Wire_keepers_roster.keeper_summary) =
   match Observed.to_option t.Fleet_state.turns with
   | Some rows -> Fleet_turns.overlay_turn_on_keeper rows keeper
   | None ->
@@ -616,11 +616,11 @@ let sync_roster_selection ~previous next =
 let apply_keepers ~observed_at ks t =
   settle_keepers ~observed_at ks t |> sync_roster_selection ~previous:t
 
-let apply_roster ~observed_at (roster : Wire_fleet.keepers_roster) t =
+let apply_roster ~observed_at (roster : Wire_keepers_roster.keepers_roster) t =
   apply_keepers ~observed_at roster.keepers
     { t with Fleet_state.unreadable_keepers = roster.unreadable; declared_keepers = roster.declared }
 
-let apply_roster_extras (extras : Wire_fleet.keeper_roster_extras) t =
+let apply_roster_extras (extras : Wire_keepers_roster.keeper_roster_extras) t =
   let sandbox_profiles =
     List.fold_left
       (fun acc (name, prof) -> Fleet_state.String_map.add name prof acc)
@@ -695,7 +695,7 @@ let replace_roster_member name_of keeper replacement rows =
 
 let patch_roster_row keeper row t =
   let summary, unreadable, declared, extras = match row with
-    | Wire_fleet.Listed (summary, extras) ->
+    | Wire_keepers_roster.Listed (summary, extras) ->
         Some (roster_keeper_with_turn t summary), None, None, Some extras
     | Unreadable unreadable -> None, Some unreadable, None, None
     | Declared_only declared -> None, None, Some declared, None
@@ -706,14 +706,14 @@ let patch_roster_row keeper row t =
     | None -> Fleet_state.String_map.remove keeper map in
   { t with
     Fleet_state.keepers = Observed.map (replace_roster_member
-      (fun (k : Wire_fleet.keeper_summary) -> k.name) keeper summary) t.Fleet_state.keepers;
+      (fun (k : Wire_keepers_roster.keeper_summary) -> k.name) keeper summary) t.Fleet_state.keepers;
     unreadable_keepers = replace_roster_member
-      (fun (u : Wire_fleet.unreadable_keeper) -> u.name) keeper unreadable t.Fleet_state.unreadable_keepers;
+      (fun (u : Wire_keepers_roster.unreadable_keeper) -> u.name) keeper unreadable t.Fleet_state.unreadable_keepers;
     declared_keepers = replace_roster_member
-      (fun (d : Wire_fleet.declared_keeper) -> d.name) keeper declared t.Fleet_state.declared_keepers;
+      (fun (d : Wire_keepers_roster.declared_keeper) -> d.name) keeper declared t.Fleet_state.declared_keepers;
     sandbox_profiles = patch_extra (fun ex -> ex.sandbox_profile) t.Fleet_state.sandbox_profiles;
     candle_balances_milli = (match t.Fleet_state.candle_summary_fallback with
-      | Some (Wire_fleet.Candle_ready _) ->
+      | Some (Wire_keepers_roster.Candle_ready _) ->
           patch_extra (fun ex -> ex.balance_milli) t.Fleet_state.candle_balances_milli
       | None | Some (Candle_off | Candle_disabled _) -> Fleet_state.String_map.empty);
     turn_pulses = patch_extra (fun ex -> ex.pulse) t.Fleet_state.turn_pulses;
@@ -730,7 +730,7 @@ let observe_keeper_row ~keeper ~started_at (row, candle) t =
       let next =
         { t with Fleet_state.roster_read_order = order; candle_summary_fallback = Roster_order.candle order } in
       match row with
-      | Wire_fleet.Not_listed -> require_roster_read ~since:started_at next
+      | Wire_keepers_roster.Not_listed -> require_roster_read ~since:started_at next
       | Listed _ | Unreadable _ | Declared_only _ ->
           if not (can_read_roster_member ~keeper next) then require_roster_read ~since:started_at next
           else
@@ -738,19 +738,19 @@ let observe_keeper_row ~keeper ~started_at (row, candle) t =
               { next with Fleet_state.roster_read_order = Roster_order.add_row ~keeper ~started_at row order }
             |> sync_roster_selection ~previous:t
 
-let observe_roster ~observer_instance_id ~started_at ~observed_at (roster : Wire_fleet.keepers_roster) extras t =
-  let candle = Option.bind extras (fun (ex : Wire_fleet.keeper_roster_extras) -> ex.candle_summary) in
+let observe_roster ~observer_instance_id ~started_at ~observed_at (roster : Wire_keepers_roster.keepers_roster) extras t =
+  let candle = Option.bind extras (fun (ex : Wire_keepers_roster.keeper_roster_extras) -> ex.candle_summary) in
   match
     Roster_order.note_roster_candle ~observer_instance_id ~started_at candle t.Fleet_state.roster_read_order
   with
   | Older_projection at -> require_roster_read ~since:at t
   | Current_projection order | Changed_projection order ->
       let names =
-        List.map (fun (k : Wire_fleet.keeper_summary) -> k.name) roster.keepers
-        @ List.map (fun (u : Wire_fleet.unreadable_keeper) -> u.name) roster.unreadable
-        @ List.map (fun (d : Wire_fleet.declared_keeper) -> d.name) roster.declared in
+        List.map (fun (k : Wire_keepers_roster.keeper_summary) -> k.name) roster.keepers
+        @ List.map (fun (u : Wire_keepers_roster.unreadable_keeper) -> u.name) roster.unreadable
+        @ List.map (fun (d : Wire_keepers_roster.declared_keeper) -> d.name) roster.declared in
       let total =
-        Option.bind extras (fun (ex : Wire_fleet.keeper_roster_extras) ->
+        Option.bind extras (fun (ex : Wire_keepers_roster.keeper_roster_extras) ->
             if ex.roster_truncated then None else ex.roster_total) in
       let settled = Roster_order.settle_roster ~observer_instance_id ~started_at ~names ~total order in
       let next = settle_keepers ~observed_at roster.keepers
@@ -762,7 +762,7 @@ let observe_roster ~observer_instance_id ~started_at ~observed_at (roster : Wire
                               sandbox_profiles = Fleet_state.String_map.empty } in
       let candle_summary_fallback = Roster_order.candle settled.order in
       let candle_balances_milli = match candle_summary_fallback with
-        | Some (Wire_fleet.Candle_ready _) -> next.Fleet_state.candle_balances_milli
+        | Some (Wire_keepers_roster.Candle_ready _) -> next.Fleet_state.candle_balances_milli
         | None when Option.is_none observer_instance_id && Option.is_some extras ->
             (* An older, unscoped server can supply balances without a summary. *)
             next.Fleet_state.candle_balances_milli
@@ -775,7 +775,7 @@ let observe_roster ~observer_instance_id ~started_at ~observed_at (roster : Wire
 
 let diagnostics_for ~keeper t = Fleet_state.String_map.find_opt keeper t.Fleet_state.keeper_diagnostics
 
-let has_persisted_op_match f (messages : Wire_fleet.chat_message list) op_ids =
+let has_persisted_op_match f (messages : Wire_chat_history.chat_message list) op_ids =
   List.exists
     (fun row ->
       match f row with
@@ -817,7 +817,7 @@ let visual_row_for_collapsed_company t company =
   let groups = grouped_keepers t in
   let rec walk row = function
     | [] -> (0, 0)
-    | (g : Wire_fleet.company_group) :: rest ->
+    | (g : Keeper_companies.company_group) :: rest ->
         if String.equal g.company company then (row, row)
         else
           let step =
@@ -843,10 +843,10 @@ let toggle_company_collapsed company t =
       | Some sn ->
           let groups = grouped_keepers t in
           List.exists
-            (fun (g : Wire_fleet.company_group) ->
+            (fun (g : Keeper_companies.company_group) ->
               String.equal g.company company
               && List.exists
-                   (fun (k : Wire_fleet.keeper_summary) ->
+                   (fun (k : Wire_keepers_roster.keeper_summary) ->
                      String.equal k.name sn)
                    g.keepers)
             groups
@@ -877,7 +877,7 @@ let toggle_company_collapsed company t =
     let first_keeper_opt =
       let groups = grouped_keepers next in
       List.find_map
-        (fun (g : Wire_fleet.company_group) ->
+        (fun (g : Keeper_companies.company_group) ->
           if String.equal g.company company then
             match g.keepers with k :: _ -> Some k.name | [] -> None
           else None)
@@ -1059,7 +1059,7 @@ let move_company_selection ?viewport_rows ~delta t =
         | Some _ as s -> s
         | None ->
             Option.map
-              (fun (k : Wire_fleet.keeper_summary) -> k.name)
+              (fun (k : Wire_keepers_roster.keeper_summary) -> k.name)
               (selected_company_keeper t)
       in
       let by_selected =
@@ -1068,10 +1068,10 @@ let move_company_selection ?viewport_rows ~delta t =
         | Some name ->
             let rec find i = function
               | [] -> None
-              | (g : Wire_fleet.company_group) :: rest ->
+              | (g : Keeper_companies.company_group) :: rest ->
                   if
                     List.exists
-                      (fun (k : Wire_fleet.keeper_summary) ->
+                      (fun (k : Wire_keepers_roster.keeper_summary) ->
                         String.equal k.name name)
                       g.keepers
                   then Some i
@@ -1147,13 +1147,13 @@ let mark_keepers_stale t =
   }
 
 let keeper_health_glyph_and_tone = function
-  | Wire_fleet.Keeper_healthy -> (Glyph.Live_healthy, Theme.Status_ok)
-  | Wire_fleet.Keeper_working -> (Glyph.Live_working, Theme.Status_active)
-  | Wire_fleet.Keeper_idle -> (Glyph.Live_idle, Theme.Status_historical)
-  | Wire_fleet.Keeper_degraded ->
+  | Wire_keepers_roster.Keeper_healthy -> (Glyph.Live_healthy, Theme.Status_ok)
+  | Wire_keepers_roster.Keeper_working -> (Glyph.Live_working, Theme.Status_active)
+  | Wire_keepers_roster.Keeper_idle -> (Glyph.Live_idle, Theme.Status_historical)
+  | Wire_keepers_roster.Keeper_degraded ->
       (Glyph.Warning_triangle, Theme.Status_attention)
-  | Wire_fleet.Keeper_recovering | Wire_fleet.Keeper_booting ->
+  | Wire_keepers_roster.Keeper_recovering | Wire_keepers_roster.Keeper_booting ->
       (Glyph.Transport_reconnecting, Theme.Status_active)
-  | Wire_fleet.Keeper_failing | Wire_fleet.Keeper_offline ->
+  | Wire_keepers_roster.Keeper_failing | Wire_keepers_roster.Keeper_offline ->
       (Glyph.Live_failing, Theme.Status_critical)
-  | Wire_fleet.Keeper_paused -> (Glyph.Live_paused, Theme.Status_historical)
+  | Wire_keepers_roster.Keeper_paused -> (Glyph.Live_paused, Theme.Status_historical)

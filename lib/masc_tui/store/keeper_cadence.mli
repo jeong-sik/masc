@@ -22,7 +22,7 @@ type window = {
 val window_hours : int list
 (** The windows a keeper's work tab shows: 6 and 24 hours. *)
 
-val window : now_unix:float -> hours:int -> Wire_fleet.turn_pulse -> window
+val window : now_unix:float -> hours:int -> Wire_turn_pulse.turn_pulse -> window
 (** The last [hours * 2] half-hour slots, the one holding [now_unix]
     included. *)
 
@@ -46,6 +46,6 @@ val next_due : now_unix:float -> more_pages:bool -> Wire_schedules.schedule_row 
 (** The earliest due time among one keeper's schedules read. With
     [more_pages], an earlier one may lie on a page not read. *)
 
-val block_rows : Wire_fleet.turn_pulse option -> int
+val block_rows : Wire_turn_pulse.turn_pulse option -> int
 (** The rows the work tab's cadence block draws: its hairline, two per window
     or one line saying the pulse is missing, and the next-due line. *)

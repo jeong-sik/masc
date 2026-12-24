@@ -139,7 +139,7 @@ let queue_context_max_scroll (m : Model.t) tab =
         (match Fleet_transcript_view.turn_records_for ~keeper m.fleet with
         | Observed.Value { data; _ } ->
             let measured =
-              List.filter_map Wire_fleet.turn_record_context_fill data.rows
+              List.filter_map Wire_turn_context_fill.turn_record_context_fill data.rows
             in
             r := !r + 1 + (if measured = [] then 1 else 2)
             + if data.skipped_rows > 0 then 1 else 0

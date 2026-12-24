@@ -963,17 +963,17 @@ let submit_inline_modal ~now (m : Model.t) =
               in
               let op_res =
                 match action_raw with
-                | "boot" -> Ok (Wire_fleet.Keeper_boot, m)
-                | "pause" -> Ok (Wire_fleet.Keeper_pause, m)
+                | "boot" -> Ok (Wire_keeper_lifecycle.Keeper_boot, m)
+                | "pause" -> Ok (Wire_keeper_lifecycle.Keeper_pause, m)
                 | "resume" ->
                     let operator_operation_id, m1 =
                       Model.get_or_create_resume_op_id ~keeper m
                     in
                     Ok
-                      (Wire_fleet.Keeper_resume { operator_operation_id }, m1)
+                      (Wire_keeper_lifecycle.Keeper_resume { operator_operation_id }, m1)
                 | "shutdown" ->
                     if String.equal confirm keeper then
-                      Ok (Wire_fleet.Keeper_shutdown, m)
+                      Ok (Wire_keeper_lifecycle.Keeper_shutdown, m)
                     else
                       Error
                         (Printf.sprintf
@@ -981,7 +981,7 @@ let submit_inline_modal ~now (m : Model.t) =
                            keeper)
                 | "reset" ->
                     if String.equal confirm keeper then
-                      Ok (Wire_fleet.Keeper_reset, m)
+                      Ok (Wire_keeper_lifecycle.Keeper_reset, m)
                     else
                       Error
                         (Printf.sprintf

@@ -277,7 +277,7 @@ let render_palette grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                          tone = None })
           | Model.Palette_keepers ->
               Palette_search.palette_filtered_keepers model
-              |> List.mapi (fun idx (k : Wire_fleet.keeper_summary) ->
+              |> List.mapi (fun idx (k : Wire_keepers_roster.keeper_summary) ->
                      let g, tone =
                        Fleet_roster.keeper_health_glyph_and_tone k.health
                      in

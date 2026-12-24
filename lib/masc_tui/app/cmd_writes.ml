@@ -324,7 +324,7 @@ let execute_post t ~epoch req =
         | Cmd.Post_keeper_turn_interrupt { keeper; target } ->
             let result =
               post_and_decode t ~path ~body
-                ~decode:Wire_fleet.decode_turn_interrupt_response
+                ~decode:Wire_turn_interrupt.decode_turn_interrupt_response
             in
             Ui_bus.publish_stream_receipt t.Executor_state.bus
               (Msg.Http_reply
@@ -536,7 +536,7 @@ let execute_post t ~epoch req =
             { keeper; op; req_seq; modal_submission_id; _ } ->
             let result =
               post_and_decode t ~path ~body
-                ~decode:Wire_fleet.decode_keeper_lifecycle_reply
+                ~decode:Wire_keeper_lifecycle.decode_keeper_lifecycle_reply
             in
             Some
               (Msg.Reply_keeper_lifecycle

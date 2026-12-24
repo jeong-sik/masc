@@ -104,38 +104,38 @@ let cut_reply_rows ~keeper t =
     | None -> []
     | Some obs -> (
         match Observed.to_option obs with
-        | Some (page : Wire_fleet.chat_history_page) -> page.messages
+        | Some (page : Wire_chat_history.chat_history_page) -> page.messages
         | None -> [])
   in
   let replied =
     List.fold_left
-      (fun acc (m : Wire_fleet.chat_message) ->
-        match m.role, Wire_fleet.terminal_operation m with
-        | Wire_fleet.Role_assistant, Some op -> Fleet_state.String_set.add op acc
-        | ( ( Wire_fleet.Role_user
-            | Wire_fleet.Role_peer _
-            | Wire_fleet.Role_assistant
-            | Wire_fleet.Role_system
-            | Wire_fleet.Role_tool
-            | Wire_fleet.Role_request_failure )
+      (fun acc (m : Wire_chat_history.chat_message) ->
+        match m.role, Wire_chat_history.terminal_operation m with
+        | Wire_chat_history.Role_assistant, Some op -> Fleet_state.String_set.add op acc
+        | ( ( Wire_chat_history.Role_user
+            | Wire_chat_history.Role_peer _
+            | Wire_chat_history.Role_assistant
+            | Wire_chat_history.Role_system
+            | Wire_chat_history.Role_tool
+            | Wire_chat_history.Role_request_failure )
           , (Some _ | None) ) ->
             acc)
       Fleet_state.String_set.empty messages
   in
   let _, rows =
     List.fold_left
-      (fun (seen, rows) (m : Wire_fleet.chat_message) ->
-        match m.role, Wire_fleet.terminal_operation m with
-        | Wire_fleet.Role_request_failure, Some op ->
+      (fun (seen, rows) (m : Wire_chat_history.chat_message) ->
+        match m.role, Wire_chat_history.terminal_operation m with
+        | Wire_chat_history.Role_request_failure, Some op ->
             if Fleet_state.String_set.mem op seen || Fleet_state.String_set.mem op replied then
               (seen, rows)
             else (Fleet_state.String_set.add op seen, (m.id, op) :: rows)
-        | ( ( Wire_fleet.Role_user
-            | Wire_fleet.Role_peer _
-            | Wire_fleet.Role_assistant
-            | Wire_fleet.Role_system
-            | Wire_fleet.Role_tool
-            | Wire_fleet.Role_request_failure )
+        | ( ( Wire_chat_history.Role_user
+            | Wire_chat_history.Role_peer _
+            | Wire_chat_history.Role_assistant
+            | Wire_chat_history.Role_system
+            | Wire_chat_history.Role_tool
+            | Wire_chat_history.Role_request_failure )
           , (Some _ | None) ) ->
             (seen, rows))
       (Fleet_state.String_set.empty, []) messages

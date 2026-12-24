@@ -143,7 +143,7 @@ let palette_filtered_keepers (m : Model.t) =
   if String.equal q "" then all
   else
     List.filter
-      (fun (k : Wire_fleet.keeper_summary) ->
+      (fun (k : Wire_keepers_roster.keeper_summary) ->
         Text_util.contains_ci ~needle:q k.name || Text_util.contains_ci ~needle:q k.company)
       all
 
@@ -310,7 +310,7 @@ let palette_entries_with_overflow (m : Model.t) :
     if not (Rbac.is_allowed m.auth_session Rbac.Workspace_read) then []
     else
     Fleet_roster.filtered_keepers { m.fleet with filter_query = "" }
-    |> List.filter_map (fun (k : Wire_fleet.keeper_summary) ->
+    |> List.filter_map (fun (k : Wire_keepers_roster.keeper_summary) ->
            match fuzzy_opt (k.name ^ " " ^ k.company) with
            | None -> None
            | Some _ ->
@@ -330,7 +330,7 @@ let palette_entries_with_overflow (m : Model.t) :
     if not (Rbac.is_allowed m.auth_session Rbac.Workspace_read) then []
     else
     Fleet_roster.company_groups m.fleet
-    |> List.filter_map (fun (g : Wire_fleet.company_group) ->
+    |> List.filter_map (fun (g : Keeper_companies.company_group) ->
            match fuzzy_opt g.company with
            | None -> None
            | Some _ ->
@@ -536,7 +536,7 @@ let discord_sources_in_history ~keeper (m : Model.t) =
     |> String.map (function '\r' | '\n' | '\t' -> ' ' | c -> c)
     |> Masc_tui_term.Grapheme.truncate_to_width ~max_width:100
   in
-  let source (row : Wire_fleet.chat_message) =
+  let source (row : Wire_chat_history.chat_message) =
     let discord_source name origin =
       if String.equal row.id "" then None
       else
@@ -545,31 +545,31 @@ let discord_sources_in_history ~keeper (m : Model.t) =
               : Model.discord_source)
     in
     match row.role with
-    | Wire_fleet.Role_user
-    | Wire_fleet.Role_assistant
-    | Wire_fleet.Role_system
-    | Wire_fleet.Role_tool
-    | Wire_fleet.Role_request_failure -> None
-    | Wire_fleet.Role_peer
+    | Wire_chat_history.Role_user
+    | Wire_chat_history.Role_assistant
+    | Wire_chat_history.Role_system
+    | Wire_chat_history.Role_tool
+    | Wire_chat_history.Role_request_failure -> None
+    | Wire_chat_history.Role_peer
         { peer =
-            ( Wire_fleet.Peer_keeper _
-            | Wire_fleet.Peer_agent_session _
-            | Wire_fleet.Peer_unresolved _ );
+            ( Wire_chat_history.Peer_keeper _
+            | Wire_chat_history.Peer_agent_session _
+            | Wire_chat_history.Peer_unresolved _ );
           surface = _ } ->
         None
-    | Wire_fleet.Role_peer { peer = Wire_fleet.Peer_external name; surface } ->
+    | Wire_chat_history.Role_peer { peer = Wire_chat_history.Peer_external name; surface } ->
         (match surface with
-         | Some (Wire_fleet.Surface_discord { reply_origin = Some origin; _ }) ->
+         | Some (Wire_chat_history.Surface_discord { reply_origin = Some origin; _ }) ->
              discord_source name origin
-         | Some (Wire_fleet.Surface_discord { reply_origin = None; _ })
+         | Some (Wire_chat_history.Surface_discord { reply_origin = None; _ })
          | Some
-             ( Wire_fleet.Surface_dashboard
-             | Wire_fleet.Surface_agent
-             | Wire_fleet.Surface_broadcast
-             | Wire_fleet.Surface_slack _
-             | Wire_fleet.Surface_telegram _
-             | Wire_fleet.Surface_webhook
-             | Wire_fleet.Surface_gate _ )
+             ( Wire_chat_history.Surface_dashboard
+             | Wire_chat_history.Surface_agent
+             | Wire_chat_history.Surface_broadcast
+             | Wire_chat_history.Surface_slack _
+             | Wire_chat_history.Surface_telegram _
+             | Wire_chat_history.Surface_webhook
+             | Wire_chat_history.Surface_gate _ )
          | None -> None)
   in
   match Option.bind (Fleet_state.String_map.find_opt keeper m.fleet.chat_histories)

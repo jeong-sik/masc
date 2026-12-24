@@ -186,3 +186,9 @@ type expected_workspace = {
 
 val encode_expected_workspace : expected_workspace -> Yojson.Safe.t
 (** Encode [{"base_path": ..., "masc_root": ...}] for workspace precondition checks. *)
+
+val gql_nonblank_opt : string -> string option
+
+val gql_require_nonblank : field:string -> string -> (string, string) result
+
+val gql_require_finite_float : field:string -> float -> (float, string) result

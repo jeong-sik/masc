@@ -424,12 +424,12 @@ let roster_body ?name ?(owner = "roster-owner") ?(truncated = false) ?candle ~to
     ]
 
 let roster_response started_at body =
-  let roster = ok (Wire_fleet.decode_keepers_roster ~observed_at:started_at body) in
-  let extras = ok (Wire_fleet.decode_keepers_roster_extras body) in
-  Msg.Reply_keepers_roster { started_at; result = Ok (roster, Some extras, Wire_fleet.roster_observer_instance_id body) }
+  let roster = ok (Wire_keepers_roster.decode_keepers_roster ~observed_at:started_at body) in
+  let extras = ok (Wire_keepers_roster.decode_keepers_roster_extras body) in
+  Msg.Reply_keepers_roster { started_at; result = Ok (roster, Some extras, Wire_keepers_roster.roster_observer_instance_id body) }
 
 let row_response ?(keeper="alpha") ?(observer_instance_id="roster-owner") started_at body =
-  let result = Wire_fleet.decode_named_roster_row ~keeper ~observer_instance_id ~observed_at:started_at body
+  let result = Wire_keepers_roster.decode_named_roster_row ~keeper ~observer_instance_id ~observed_at:started_at body
       |> Result.map_error (fun detail -> Msg.Decode_error detail) in
   Msg.Reply_keeper_row { started_at; keeper; observer_instance_id; result }
 
@@ -437,7 +437,7 @@ let receive (m : Model.t) reply =
   Update.step ~now:t0 m (Msg.Http_reply { epoch = m.epoch; reply })
 
 let runtime_of name (m : Model.t) =
-  Option.map (fun (k : Wire_fleet.keeper_summary) -> k.runtime_id)
+  Option.map (fun (k : Wire_keepers_roster.keeper_summary) -> k.runtime_id)
     (Fleet_state.find_keeper ~name m.fleet)
 
 let roster_requests cmds = Cmd.flatten cmds |> List.filter_map (function
@@ -458,7 +458,7 @@ let test_keeper_notice_reads_one_row () =
   Alcotest.(check (list string)) "bootstrap reads membership" [full_path] (reads m (`Keeper "alpha"));
   let m, _ = receive m (roster_response t0 (roster_body ~total:1 [keeper_record "alpha" "old"])) in
   Alcotest.(check (list string)) "named trace reads the matching Keeper"
-    [Wire_fleet.dashboard_keeper_row_path ~keeper:"alpha"]
+    [Wire_keepers_roster.dashboard_keeper_row_path ~keeper:"alpha"]
     (reads m (`Keeper "alpha"));
   Alcotest.(check (list string)) "new name goes straight to the full roster" [full_path]
     (reads m (`Keeper "beta"));
@@ -476,7 +476,7 @@ let test_older_roster_and_newer_named_answers () =
     let m, _ = receive m (roster_response t1 (full_a_b "after")) in
     Alcotest.(check (option string)) "the later named observation stands" want_runtime (runtime_of "alpha" m);
     Alcotest.(check bool) "unread observation is retained" want_unread
-      (List.exists (fun (u : Wire_fleet.unreadable_keeper) -> u.name = "alpha") m.fleet.unreadable_keepers);
+      (List.exists (fun (u : Wire_keepers_roster.unreadable_keeper) -> u.name = "alpha") m.fleet.unreadable_keepers);
     Alcotest.(check (option string)) "other Keeper is updated" (Some "after") (runtime_of "beta" m);
     Alcotest.(check (option int)) "total belongs to the full read" (Some 2) m.fleet.roster_total)
     [roster_body ~name:"alpha" ~total:1 [keeper_record "alpha" "new"], Some "new", false;
@@ -584,7 +584,7 @@ let test_named_row_updates_extras_and_supply () =
   Alcotest.(check (option int)) "other supplied balance remains" (Some 9) (balance "beta" m);
   Alcotest.(check (option string)) "newer named Gate supplies the workspace summary" (Some "12")
     (match m.fleet.candle_summary_fallback with
-     | Some (Wire_fleet.Candle_ready s) -> Some s.circulating_milli
+     | Some (Wire_keepers_roster.Candle_ready s) -> Some s.circulating_milli
      | None | Some (Candle_off | Candle_disabled _) -> None)
 
 let test_gate_candle_projection_changes () =
@@ -620,7 +620,7 @@ let test_gate_candle_projection_changes () =
             ; "status", `String "disabled"
             ; "reason", `String "offline"
             ])
-      , Some (Wire_fleet.Candle_disabled { reason = "offline" }) )
+      , Some (Wire_keepers_roster.Candle_disabled { reason = "offline" }) )
     ]
 
 let test_unscoped_gate_uses_only_the_balances_it_supplies () =
@@ -684,7 +684,7 @@ let test_roster_owner_changes () =
     (roster_requests cmds)
 
 let turns_response ?owner started_at token =
-  let rows : Wire_fleet.keeper_turn_row list =
+  let rows : Wire_keeper_turns.keeper_turn_row list =
     [{ keeper_name = "alpha"; chat_control_token = Some token;
        state = Turn_active
          { lane = Lane_proactive; turn_ref = None; started_at_unix = 100.0;
@@ -700,7 +700,7 @@ let test_turns_stay_with_roster_owner () =
   in
   let active (m : Model.t) =
     Fleet_state.active_turn_for ~keeper:"alpha" m.fleet
-    |> Option.map (fun (turn : Wire_fleet.active_turn) -> turn.interrupt_token)
+    |> Option.map (fun (turn : Wire_keeper_turns.active_turn) -> turn.interrupt_token)
   in
   let control (m : Model.t) = Fleet_turns.chat_control_token_for ~keeper:"alpha" m.fleet in
   let before, _ = receive (on_workspace Nav.Pulse)

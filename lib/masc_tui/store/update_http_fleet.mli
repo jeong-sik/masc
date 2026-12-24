@@ -8,14 +8,14 @@ open Masc_tui_protocol
 
 val dashboard_shell :
   now:Clock.Mono.t ->
-  (Wire_fleet.dashboard_shell, Msg.http_error) result ->
+  (Wire_dashboard_shell.dashboard_shell, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 
 val keepers_roster :
   now:Clock.Mono.t ->
   started_at:Clock.Mono.t ->
-  (Wire_fleet.keepers_roster * Wire_fleet.keeper_roster_extras option * string option, Msg.http_error) result ->
+  (Wire_keepers_roster.keepers_roster * Wire_keepers_roster.keeper_roster_extras option * string option, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 
@@ -24,21 +24,21 @@ val keeper_row :
   keeper:string ->
   observer_instance_id:string ->
   started_at:Clock.Mono.t ->
-  (Wire_fleet.named_roster_row * Wire_fleet.candle_observation option, Msg.http_error) result ->
+  (Wire_keepers_roster.named_roster_row * Wire_keepers_roster.candle_observation option, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 
 val keeper_turns :
   now:Clock.Mono.t ->
   started_at:Clock.Mono.t ->
-  (Wire_fleet.keeper_turn_row list * string option, Msg.http_error) result ->
+  (Wire_keeper_turns.keeper_turn_row list * string option, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 
 val keeper_turn_records :
   now:Clock.Mono.t ->
   keeper:string ->
-  (Wire_fleet.keeper_turn_records, Msg.http_error) result ->
+  (Wire_turn_context_fill.keeper_turn_records, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 
@@ -46,7 +46,7 @@ val turn_interrupt :
   now:Clock.Mono.t ->
   keeper:string ->
   target:Cmd.keeper_turn_interrupt_target ->
-  (Wire_fleet.turn_interrupt_response, Msg.http_error) result ->
+  (Wire_turn_interrupt.turn_interrupt_response, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 

@@ -449,7 +449,7 @@ val velocity_series_24h : t -> velocity_series_kind
     to hourly calls & USD spend from [models_metrics], then hourly tool calls &
     p95 latency from {!daily_tool_usage}. *)
 
-val sync_keeper_companies : Wire_fleet.keeper_summary list -> t -> t
+val sync_keeper_companies : Wire_keepers_roster.keeper_summary list -> t -> t
 (** Sync keeper -> resolved company lookup table from the authoritative fleet
     roster so Efficiency & Spend grouping matches Keepers & Pulse. *)
 

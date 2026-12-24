@@ -15,8 +15,8 @@ let verified_standing : Wire_runtime_standing.t option =
       cause = None; until = None }
 
 (* A measured context reading: [ratio] of a 200k-token window. *)
-let measured_context ratio : Wire_fleet.context_reading =
-  Wire_fleet.Context_measured
+let measured_context ratio : Wire_keepers_roster.context_reading =
+  Wire_keepers_roster.Context_measured
     {
       ratio = Some ratio;
       tokens = Float.to_int (ratio *. 200_000.0);
@@ -111,15 +111,15 @@ let render_full ~(model : Model.t) =
 
 (* ---------- Rich Populated Model Fixture ---------- *)
 
-let mk_keeper ~name ~company ~health : Wire_fleet.keeper_summary =
+let mk_keeper ~name ~company ~health : Wire_keepers_roster.keeper_summary =
   {
     name;
     group = Some company;
     company;
     health;
-    paused = (match health with Wire_fleet.Keeper_paused -> true | _ -> false);
+    paused = (match health with Wire_keepers_roster.Keeper_paused -> true | _ -> false);
     keepalive_running = true;
-    activation_mode = Wire_fleet.Activation_autonomous;
+    activation_mode = Wire_keepers_roster.Activation_autonomous;
     runtime_id = "lane-primary";
     model_id = Some "claude-sonnet-4";
     current_task_id = Some "task-1";
@@ -299,21 +299,21 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
   let keepers =
     [
       mk_keeper ~name:"alpha" ~company:"platform"
-        ~health:Wire_fleet.Keeper_working;
+        ~health:Wire_keepers_roster.Keeper_working;
       mk_keeper ~name:"beta" ~company:"platform"
-        ~health:Wire_fleet.Keeper_healthy;
-      mk_keeper ~name:"gamma" ~company:"ops" ~health:Wire_fleet.Keeper_idle;
+        ~health:Wire_keepers_roster.Keeper_healthy;
+      mk_keeper ~name:"gamma" ~company:"ops" ~health:Wire_keepers_roster.Keeper_idle;
     ]
   in
-  let chat_page : Wire_fleet.chat_history_page =
+  let chat_page : Wire_chat_history.chat_history_page =
     {
       messages =
-        List.init 32 (fun i : Wire_fleet.chat_message ->
+        List.init 32 (fun i : Wire_chat_history.chat_message ->
             {
               id = Printf.sprintf "msg-%d" i;
               role =
-                (if i mod 2 = 0 then Wire_fleet.Role_user
-                 else Wire_fleet.Role_assistant);
+                (if i mod 2 = 0 then Wire_chat_history.Role_user
+                 else Wire_chat_history.Role_assistant);
               content =
                 Printf.sprintf
                   "Message content line %d for alpha with enough detail to \
@@ -2582,7 +2582,7 @@ let test_journeys_tab_multipane_dives_safety () =
              {
                req =
                  Cmd.Stream_keeper_chat
-                   { request = { mode = Wire_fleet.Follow_up; _ }; _ };
+                   { request = { mode = Wire_chat_submit.Follow_up; _ }; _ };
                _;
              } ->
              true
@@ -2907,8 +2907,8 @@ let test_journeys_tab_multipane_dives_safety () =
   Alcotest.(check string) "R5b Tab replaces only @alp and keeps trailing ' world'"
     "hi @alpha world" (Drafts.current_draft m_p5b_tab.drafts).text;
   let m_p5c =
-    let k_dev = mk_keeper ~name:"alpha-dev" ~company:"core" ~health:Wire_fleet.Keeper_healthy in
-    let k_exact = mk_keeper ~name:"alpha" ~company:"core" ~health:Wire_fleet.Keeper_healthy in
+    let k_dev = mk_keeper ~name:"alpha-dev" ~company:"core" ~health:Wire_keepers_roster.Keeper_healthy in
+    let k_exact = mk_keeper ~name:"alpha" ~company:"core" ~health:Wire_keepers_roster.Keeper_healthy in
     let fleet = Fleet_roster.apply_keepers ~observed_at:t0 [ k_dev; k_exact ] base.fleet in
     {
       base with
@@ -5658,7 +5658,7 @@ let test_pillar3_keeper_chat_korean_ime () =
       |> Fleet_roster.apply_keepers ~observed_at:t0
            [
              mk_keeper ~name:"fresh" ~company:"platform"
-               ~health:Wire_fleet.Keeper_healthy;
+               ~health:Wire_keepers_roster.Keeper_healthy;
            ]
     in
     {
@@ -6930,7 +6930,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
        match Observed.to_option m_code.fleet.keepers with
        | Some ks ->
            List.map
-             (fun (k : Wire_fleet.keeper_summary) -> Wire_infra.Ws_keeper k.name)
+             (fun (k : Wire_keepers_roster.keeper_summary) -> Wire_infra.Ws_keeper k.name)
              ks
        | None -> [])
   in

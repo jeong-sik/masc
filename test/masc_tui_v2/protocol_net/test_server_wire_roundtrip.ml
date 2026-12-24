@@ -13,7 +13,12 @@ module Wire_wiki = Masc_tui_protocol.Wire_wiki
 module Wire_artifacts = Masc_tui_protocol.Wire_artifacts
 module Wire_world_memory = Masc_tui_protocol.Wire_world_memory
 module Wire_infra = Masc_tui_protocol.Wire_infra
-module Wire_fleet = Masc_tui_protocol.Wire_fleet
+module Wire_keeper_lifecycle = Masc_tui_protocol.Wire_keeper_lifecycle
+module Wire_turn_context_fill = Masc_tui_protocol.Wire_turn_context_fill
+module Wire_chat_stream = Masc_tui_protocol.Wire_chat_stream
+module Wire_chat_submit = Masc_tui_protocol.Wire_chat_submit
+module Wire_keeper_turns = Masc_tui_protocol.Wire_keeper_turns
+module Wire_keepers_roster = Masc_tui_protocol.Wire_keepers_roster
 module Wire_runtime = Masc_tui_protocol.Wire_runtime
 module Wire_common = Masc_tui_protocol.Wire_common
 module Wire_schedules = Masc_tui_protocol.Wire_schedules
@@ -1273,12 +1278,12 @@ let test_gate_queue_state_roundtrip () =
    server reads the token as a UUID, the form the Owner mints. *)
 let test_chat_submit_admission_roundtrip () =
   let parse mode =
-    let request : Wire_fleet.chat_submit_request =
+    let request : Wire_chat_submit.chat_submit_request =
       {
         request_id = "tui-roundtrip-2";
         keeper_name = "alpha";
         message = "second";
-        origin = Wire_fleet.Origin_bare;
+        origin = Wire_chat_submit.Origin_bare;
         mode;
         turn_instructions = None;
         since_seq = None;
@@ -1287,16 +1292,16 @@ let test_chat_submit_admission_roundtrip () =
     in
     Server_keeper_chat_request.parse_keeper_chat_stream_request
       ~media_store:(Agent_core.History.Memory_store.create ())
-      (Yojson.Safe.to_string (Wire_fleet.encode_chat_submit_request request))
+      (Yojson.Safe.to_string (Wire_chat_submit.encode_chat_submit_request request))
   in
-  (match parse Wire_fleet.Follow_up with
+  (match parse Wire_chat_submit.Follow_up with
   | Ok { Server_keeper_chat_request.admission_intent = Server_keeper_chat_request.Queue_only; _ } -> ()
   | Ok { Server_keeper_chat_request.admission_intent = Server_keeper_chat_request.Interactive _; _ } ->
       Alcotest.fail "a follow-up must queue, not interrupt"
   | Error detail -> Alcotest.failf "server rejected the follow-up: %s" detail);
   (match
     parse
-      (Wire_fleet.Steer
+      (Wire_chat_submit.Steer
          { control_token = "ctrl-1"; operation_id = "tui-roundtrip-1" })
   with
   | Ok
@@ -1334,7 +1339,7 @@ let test_chat_submit_admission_roundtrip () =
   | Error detail -> Alcotest.failf "server rejected the steer: %s" detail);
   match
     parse
-      (Wire_fleet.Steer_autonomous_turn
+      (Wire_chat_submit.Steer_autonomous_turn
          { control_token = "ctrl-1"; interrupt_token = "3f6c2b1e-8d4a-4c9e-9b27-5a0e1d7c4f83" })
   with
   | Ok
@@ -2677,19 +2682,19 @@ let test_keepers_roster_roundtrip () =
           ; error_row
           ]
       in
-      match Wire_fleet.decode_keepers_roster ~observed_at body with
+      match Wire_keepers_roster.decode_keepers_roster ~observed_at body with
       | Error e -> Alcotest.fail ("roster decode failed: " ^ e)
       | Ok roster -> (
           Alcotest.(check (list (pair string string)))
             "the error row is an unreadable keeper with its message"
             [ ("broken", "keeper.toml: unknown field model_x") ]
             (List.map
-               (fun (u : Wire_fleet.unreadable_keeper) -> (u.name, u.reason))
+               (fun (u : Wire_keepers_roster.unreadable_keeper) -> (u.name, u.reason))
                roster.unreadable);
           let context_of name =
             match
               List.find_opt
-                (fun (k : Wire_fleet.keeper_summary) -> String.equal k.name name)
+                (fun (k : Wire_keepers_roster.keeper_summary) -> String.equal k.name name)
                 roster.keepers
             with
             | Some k -> Observed.to_option k.context
@@ -2697,7 +2702,7 @@ let test_keepers_roster_roundtrip () =
           in
           (match context_of "alpha" with
           | Some
-              (Wire_fleet.Context_measured
+              (Wire_keepers_roster.Context_measured
                  { ratio; tokens; window; absolute_turn; measured_at_unix }) ->
               Alcotest.(check (option (float 1e-9)))
                 "measured ratio is tokens over window" (Some 0.2) ratio;
@@ -2706,29 +2711,29 @@ let test_keepers_roster_roundtrip () =
               Alcotest.(check (option int)) "turn" (Some 7) absolute_turn;
               Alcotest.(check (option (float 1.0)))
                 "measured at the record's time" (Some record_ts) measured_at_unix
-          | Some (Wire_fleet.Context_not_measured _) | None ->
+          | Some (Wire_keepers_roster.Context_not_measured _) | None ->
               Alcotest.fail "alpha's context decodes as measured");
           (match context_of "beta" with
           | Some
-              (Wire_fleet.Context_not_measured
-                 { reason = Wire_fleet.Context_input_estimate; estimated_ratio })
+              (Wire_keepers_roster.Context_not_measured
+                 { reason = Wire_keepers_roster.Context_input_estimate; estimated_ratio })
             ->
               Alcotest.(check (option (float 1e-9)))
                 "the estimate comes with the reason" (Some 0.2) estimated_ratio
           | Some
-              (Wire_fleet.Context_not_measured _ | Wire_fleet.Context_measured _)
+              (Wire_keepers_roster.Context_not_measured _ | Wire_keepers_roster.Context_measured _)
           | None ->
               Alcotest.fail "beta's context decodes as an input estimate");
           match context_of "gamma" with
           | Some
-              (Wire_fleet.Context_not_measured
+              (Wire_keepers_roster.Context_not_measured
                  {
-                   reason = Wire_fleet.Context_measurement_missing;
+                   reason = Wire_keepers_roster.Context_measurement_missing;
                    estimated_ratio = None;
                  }) ->
               ()
           | Some
-              (Wire_fleet.Context_not_measured _ | Wire_fleet.Context_measured _)
+              (Wire_keepers_roster.Context_not_measured _ | Wire_keepers_roster.Context_measured _)
           | None ->
               Alcotest.fail "gamma's context decodes as a missing measurement"))
 
@@ -2779,46 +2784,46 @@ let test_declared_keepers_roster_roundtrip () =
         Declared.Sandbox_check_required;
       ]
   in
-  let words (d : Wire_fleet.declared_keeper) =
+  let words (d : Wire_keepers_roster.declared_keeper) =
     ( d.name,
       List.map
         (function
-          | Wire_fleet.Runtime_check_required -> "runtime"
-          | Wire_fleet.Sandbox_check_required -> "sandbox"
-          | Wire_fleet.Declaration_invalid -> "invalid")
+          | Wire_keepers_roster.Runtime_check_required -> "runtime"
+          | Wire_keepers_roster.Sandbox_check_required -> "sandbox"
+          | Wire_keepers_roster.Declaration_invalid -> "invalid")
         d.requirements )
   in
   let roster rows = gql_roster_envelope ~total:(List.length rows) rows in
   (match
-     Wire_fleet.decode_keepers_roster ~observed_at
+     Wire_keepers_roster.decode_keepers_roster ~observed_at
        (roster
           [ keeper_row "alpha" (Projection.missing_context_fields ()); imp; zed ])
    with
   | Error e -> Alcotest.fail ("roster decode failed: " ^ e)
   | Ok decoded ->
       Alcotest.(check (list string)) "the runtime row is a keeper" [ "alpha" ]
-        (List.map (fun (k : Wire_fleet.keeper_summary) -> k.name) decoded.keepers);
+        (List.map (fun (k : Wire_keepers_roster.keeper_summary) -> k.name) decoded.keepers);
       Alcotest.(check (list (pair string (list string))))
         "declaration rows keep their name and what they still need"
         [ ("imp", [ "runtime"; "sandbox" ]); ("zed", [ "invalid"; "runtime"; "sandbox" ]) ]
         (List.map words decoded.declared));
   (match
-     Wire_fleet.decode_named_roster_row ~keeper:"imp" ~observer_instance_id:"owner"
+     Wire_keepers_roster.decode_named_roster_row ~keeper:"imp" ~observer_instance_id:"owner"
        ~observed_at
        (gql_roster_envelope ~owner:"owner" ~name:"imp" ~total:1 [ imp ])
    with
-  | Ok (Wire_fleet.Declared_only d, None) ->
+  | Ok (Wire_keepers_roster.Declared_only d, None) ->
       Alcotest.(check (pair string (list string)))
         "a named read answers the declaration row" ("imp", [ "runtime"; "sandbox" ])
         (words d)
   | Ok
-      ( ( Wire_fleet.Declared_only _ | Wire_fleet.Listed _ | Wire_fleet.Unreadable _
-        | Wire_fleet.Not_listed ),
+      ( ( Wire_keepers_roster.Declared_only _ | Wire_keepers_roster.Listed _ | Wire_keepers_roster.Unreadable _
+        | Wire_keepers_roster.Not_listed ),
         _ ) ->
       Alcotest.fail "the named read is not the declaration row"
   | Error e -> Alcotest.fail ("named row decode failed: " ^ e));
   let unknown = declared_member "imp" [ `String "PRAY" ] in
-  match Wire_fleet.decode_keepers_roster ~observed_at (roster [ unknown ]) with
+  match Wire_keepers_roster.decode_keepers_roster ~observed_at (roster [ unknown ]) with
   | Ok _ -> Alcotest.fail "an unknown requirement was accepted"
   | Error _ -> ()
 
@@ -2854,13 +2859,13 @@ let test_turn_records_roundtrip () =
         (Masc.Keeper_types_support.keeper_turn_record_store config "alpha")
         (`Assoc [ ("not_a_turn_record", `Bool true) ]);
       let read ~reads ~limit =
-        Wire_fleet.decode_keeper_turn_records
+        Wire_turn_context_fill.decode_keeper_turn_records
           (turn_records_answer ~config ~reads_keeper:(String.equal reads)
              ~keeper:"alpha" ~limit)
       in
-      let turns (decoded : Wire_fleet.keeper_turn_records) =
+      let turns (decoded : Wire_turn_context_fill.keeper_turn_records) =
         List.map
-          (fun (r : Wire_fleet.turn_record_row) -> r.absolute_turn)
+          (fun (r : Wire_turn_context_fill.turn_record_row) -> r.absolute_turn)
           decoded.rows
       in
       (match read ~reads:"alpha" ~limit:50 with
@@ -2874,7 +2879,7 @@ let test_turn_records_roundtrip () =
             "fill per turn: measured, estimate, cumulative, provider window, \
              over the window"
             [ Some 0.2; None; None; Some 0.4; None ]
-            (List.map Wire_fleet.turn_record_context_fill decoded.rows));
+            (List.map Wire_turn_context_fill.turn_record_context_fill decoded.rows));
       (match read ~reads:"alpha" ~limit:2 with
       | Error e -> Alcotest.fail ("limited decode failed: " ^ e)
       | Ok limited ->
@@ -2913,15 +2918,15 @@ let test_candle_observation_roundtrip () =
   in
   let decode candle =
     Result.map
-      (fun (extras : Wire_fleet.keeper_roster_extras) -> extras.candle_summary)
-      (Wire_fleet.decode_keepers_roster_extras
+      (fun (extras : Wire_keepers_roster.keeper_roster_extras) -> extras.candle_summary)
+      (Wire_keepers_roster.decode_keepers_roster_extras
          (gql_roster_envelope ~candle:(gql_candle_of_observation candle) ~total:0 []))
   in
   Alcotest.(check bool) "off" true
-    (decode Candle_observation.Off = Ok (Some Wire_fleet.Candle_off));
+    (decode Candle_observation.Off = Ok (Some Wire_keepers_roster.Candle_off));
   Alcotest.(check bool) "disabled keeps its reason" true
     (decode (Candle_observation.Disabled { reason = "candle.toml unreadable" })
-    = Ok (Some (Wire_fleet.Candle_disabled { reason = "candle.toml unreadable" })));
+    = Ok (Some (Wire_keepers_roster.Candle_disabled { reason = "candle.toml unreadable" })));
   Alcotest.(check bool) "ready carries the supply" true
     (decode
        (Candle_observation.Ready
@@ -2932,7 +2937,7 @@ let test_candle_observation_roundtrip () =
           })
     = Ok
         (Some
-           (Wire_fleet.Candle_ready
+           (Wire_keepers_roster.Candle_ready
               {
                 issued_milli = "10000";
                 burned_milli = "2500";
@@ -3111,7 +3116,7 @@ let test_cut_reply_journal_roundtrip () =
 
 (* POST /api/v1/keepers/chat/stream live AG-UI SSE projection:
    Server_keeper_chat_agui_projection.project -> Ag_ui.event_to_json ->
-   Wire_fleet.decode_chat_stream_chunk -> Fleet_chat_stream.apply_chat_stream_chunk.
+   Wire_chat_stream.decode_chat_stream_chunk -> Fleet_chat_stream.apply_chat_stream_chunk.
    Live streaming text must equal [admitted_reply] across runtime attempt
    retries, superseded response generations/scopes, and post-terminal frames. *)
 module Agui_projection = Server_keeper_chat_agui_projection
@@ -3130,7 +3135,7 @@ let tui_live_stream_reply events =
           List.fold_left
             (fun fleet (_, agui_ev) ->
               let json = Ag_ui.event_to_json agui_ev in
-              match Wire_fleet.decode_chat_stream_chunk json with
+              match Wire_chat_stream.decode_chat_stream_chunk json with
               | Ok chunk ->
                   Fleet_chat_stream.apply_chat_stream_chunk ~keeper:"alpha"
                     ~request_id:cut_operation_id chunk fleet
@@ -3221,7 +3226,7 @@ let test_live_chat_stream_ownership_roundtrip () =
   done
 
 (* Query.keeperTurns: Keeper_turn_preview and Keeper_turn_slot.turn_lane projected
-   through GraphQL round-trip cleanly into Wire_fleet.active_turn. *)
+   through GraphQL round-trip cleanly into Wire_keeper_turns.active_turn. *)
 let test_keeper_turns_preview_roundtrip () =
   let module Preview = Masc.Keeper_turn_preview in
   let gql_lane = function
@@ -3415,13 +3420,13 @@ let test_keeper_turns_preview_roundtrip () =
             ] );
       ]
   in
-  match Wire_fleet.decode_keeper_turns envelope with
+  match Wire_keeper_turns.decode_keeper_turns envelope with
   | Error e -> Alcotest.fail ("decode_keeper_turns roundtrip failed: " ^ e)
   | Ok [ r1; r2 ] -> (
       (match r1.state with
-      | Wire_fleet.Turn_active t -> (
+      | Wire_keeper_turns.Turn_active t -> (
           Alcotest.(check bool) "Autonomous maps to Lane_proactive" true
-            (Wire_fleet.equal_turn_lane t.lane Wire_fleet.Lane_proactive);
+            (Wire_keeper_turns.equal_turn_lane t.lane Wire_keeper_turns.Lane_proactive);
           Alcotest.(check (option string)) "turn_ref preserved"
             (Some "trace-rt#42") t.turn_ref;
           Alcotest.(check (option int)) "the preview observation revision survives decoding"
@@ -3433,8 +3438,8 @@ let test_keeper_turns_preview_roundtrip () =
               (* The turn's text is recorded once the model's turn is over, so
                  the response has ended and the preview waits (#54744). *)
               Alcotest.(check bool) "the turn text ends the response" true
-                (Wire_fleet.equal_turn_preview_activity p.activity
-                   Wire_fleet.Preview_waiting);
+                (Wire_keeper_turns.equal_turn_preview_activity p.activity
+                   Wire_keeper_turns.Preview_waiting);
               Alcotest.(check (option string)) "last_tool preserved"
                 (Some "Execute") p.last_tool;
               Alcotest.(check string) "text_tail preserved"
@@ -3446,29 +3451,29 @@ let test_keeper_turns_preview_roundtrip () =
                      (Some "task-42") work.task_id;
                    Alcotest.(check (list string)) "decision inputs cross the wire"
                      [ "scheduled_automation_due"; "task_backlog" ]
-                     (List.map Wire_fleet.start_reason_to_string work.start_reasons))
+                     (List.map Wire_keeper_turns.start_reason_to_string work.start_reasons))
           | None -> Alcotest.fail "expected preview on r1")
-      | Wire_fleet.Turn_idle | Wire_fleet.Turn_unavailable _ ->
+      | Wire_keeper_turns.Turn_idle | Wire_keeper_turns.Turn_unavailable _ ->
           Alcotest.fail "expected Turn_active for r1");
       match r2.state with
-      | Wire_fleet.Turn_active t -> (
+      | Wire_keeper_turns.Turn_active t -> (
           Alcotest.(check bool) "Chat_operation maps to Lane_chat" true
-            (Wire_fleet.equal_turn_lane t.lane Wire_fleet.Lane_chat);
+            (Wire_keeper_turns.equal_turn_lane t.lane Wire_keeper_turns.Lane_chat);
           match t.preview with
           | Some { preparation = Some prep; work_context; _ } ->
               Alcotest.(check bool) "another writer cannot borrow work context"
                 true (Option.is_none work_context);
               Alcotest.(check bool) "Context_preparation maps to Prep_context"
                 true
-                (Wire_fleet.equal_turn_preparation_phase prep.phase
-                   Wire_fleet.Prep_context);
+                (Wire_keeper_turns.equal_turn_preparation_phase prep.phase
+                   Wire_keeper_turns.Prep_context);
               Alcotest.(check bool) "active preparation maps to Prep_active"
                 true
-                (Wire_fleet.equal_turn_preparation_state prep.state
-                   Wire_fleet.Prep_active)
+                (Wire_keeper_turns.equal_turn_preparation_state prep.state
+                   Wire_keeper_turns.Prep_active)
           | Some { preparation = None; _ } | None ->
               Alcotest.fail "expected active preparation on r2")
-      | Wire_fleet.Turn_idle | Wire_fleet.Turn_unavailable _ ->
+      | Wire_keeper_turns.Turn_idle | Wire_keeper_turns.Turn_unavailable _ ->
           Alcotest.fail "expected Turn_active for r2")
   | Ok _ -> Alcotest.fail "expected exactly two keeper turn rows"
 
@@ -3478,9 +3483,9 @@ let test_keeper_lifecycle_directive_roundtrip () =
   with_workspace @@ fun config expected_workspace ->
   let ws_pair = (expected_workspace.base_path, expected_workspace.masc_root) in
   let resume_body =
-    Wire_fleet.encode_keeper_lifecycle_body
+    Wire_keeper_lifecycle.encode_keeper_lifecycle_body
       ~expected_workspace:ws_pair
-      (Wire_fleet.Keeper_resume { operator_operation_id = "op-rt-resume-1" })
+      (Wire_keeper_lifecycle.Keeper_resume { operator_operation_id = "op-rt-resume-1" })
   in
   (match Workspace.validate_expected_workspace ~config resume_body with
   | Error _ ->
@@ -3500,7 +3505,7 @@ let test_keeper_lifecycle_directive_roundtrip () =
   List.iter
     (fun (label, op) ->
       let body =
-        Wire_fleet.encode_keeper_lifecycle_body ~expected_workspace:ws_pair op
+        Wire_keeper_lifecycle.encode_keeper_lifecycle_body ~expected_workspace:ws_pair op
       in
       match Workspace.validate_expected_workspace ~config body with
       | Error _ ->
@@ -3517,14 +3522,14 @@ let test_keeper_lifecycle_directive_roundtrip () =
               Alcotest.fail
                 (Printf.sprintf "server rejected %s directive: %s" label other)))
     [
-      ("wakeup", Wire_fleet.Keeper_wakeup);
-      ("pause", Wire_fleet.Keeper_pause);
+      ("wakeup", Wire_keeper_lifecycle.Keeper_wakeup);
+      ("pause", Wire_keeper_lifecycle.Keeper_pause);
     ];
   (* Mismatched workspace precondition is rejected by server *)
   let wrong_ws_pair = ("/nonexistent/other", "/nonexistent/other/.masc") in
   let bad_body =
-    Wire_fleet.encode_keeper_lifecycle_body ~expected_workspace:wrong_ws_pair
-      Wire_fleet.Keeper_wakeup
+    Wire_keeper_lifecycle.encode_keeper_lifecycle_body ~expected_workspace:wrong_ws_pair
+      Wire_keeper_lifecycle.Keeper_wakeup
   in
   Alcotest.(check bool) "mismatched expected_workspace rejected" true
     (match Workspace.validate_expected_workspace ~config bad_body with
@@ -3787,7 +3792,7 @@ let () =
             "chat events route pages -> Wire_chat_journal and Cut_reply"
             `Quick test_cut_reply_journal_roundtrip;
           Alcotest.test_case
-            "live AG-UI chat stream projection -> Wire_fleet and Fleet_store ownership"
+            "live AG-UI chat stream projection -> Wire_chat_stream and Fleet_store ownership"
             `Quick test_live_chat_stream_ownership_roundtrip;
           Alcotest.test_case
             "Keeper_turn_preview.to_json -> decode_keeper_turns"

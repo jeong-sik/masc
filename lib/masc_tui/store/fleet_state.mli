@@ -48,8 +48,8 @@ type active_tool_call = {
 }
 
 type chat_queue = {
-  operations : Wire_fleet.chat_operation list;
-  running_batch : Wire_fleet.running_chat_batch option;
+  operations : Wire_chat_operations.chat_operation list;
+  running_batch : Wire_chat_operations.running_chat_batch option;
   read : unit Observed.t;
 }
 
@@ -73,7 +73,7 @@ type chat_stream_buffer = {
   thinking : string;
   model_activity : Model_activity.t;
   tools : active_tool_call list;
-  attachments : Wire_fleet.retained_image list;
+  attachments : Wire_chat_history.retained_image list;
   active_runtime_id : string option;
   attempt_index : int option;
   retry_notice : string option;
@@ -108,16 +108,16 @@ val buffer_operation_ids : chat_stream_buffer -> string list
     [execution_id], when distinct). *)
 
 type t = {
-  shell : Wire_fleet.dashboard_shell Observed.t;
-  raw_shell_scorecard : Wire_fleet.daily_scorecard option;
-  keepers : Wire_fleet.keeper_summary list Observed.t;
+  shell : Wire_dashboard_shell.dashboard_shell Observed.t;
+  raw_shell_scorecard : Wire_dashboard_shell.daily_scorecard option;
+  keepers : Wire_keepers_roster.keeper_summary list Observed.t;
   roster_read_order : Roster_order.t;
-  unreadable_keepers : Wire_fleet.unreadable_keeper list;
+  unreadable_keepers : Wire_keepers_roster.unreadable_keeper list;
       (** Roster rows whose effective meta did not read, from the last roster. *)
-  declared_keepers : Wire_fleet.declared_keeper list;
+  declared_keepers : Wire_keepers_roster.declared_keeper list;
       (** Roster rows of Keepers declared in config that have never started,
           from the last roster. *)
-  turns : Wire_fleet.keeper_turn_row list Observed.t;
+  turns : Wire_keeper_turns.keeper_turn_row list Observed.t;
   turns_observer_instance_id : string option;
       (** The scoped turns reply can arrive before the first roster or handshake. *)
   turns_scope_since : Clock.Mono.t option;
@@ -129,7 +129,7 @@ type t = {
       (** Keepers with a lifecycle notice received after the last fresh reply. *)
   turns_refresh_queued : bool;
       (** Follow-up requested while the executor is serving another turn read. *)
-  turn_preview_updates : Wire_fleet.turn_preview_update String_map.t;
+  turn_preview_updates : Wire_keeper_turns.turn_preview_update String_map.t;
   worked : (float * int) String_map.t;
       (** Last observed successful completion per Keeper as (Unix time, elapsed ms). *)
   interrupting_turn_tokens : string String_map.t;
@@ -137,23 +137,23 @@ type t = {
           local chat stream or pending tx. *)
   esc_attempted_turn_tokens : string String_map.t;
   esc_attempted_operation_ids : string String_map.t;
-  turn_records : Wire_fleet.keeper_turn_records Observed.t String_map.t;
+  turn_records : Wire_turn_context_fill.keeper_turn_records Observed.t String_map.t;
       (** Recent turn records per keeper, read for the Ctrl+T Context tab. *)
   chat_control_tokens : string String_map.t;
-  sandbox_profiles : Wire_fleet.keeper_sandbox_profile String_map.t;
+  sandbox_profiles : Wire_keepers_roster.keeper_sandbox_profile String_map.t;
   candle_balances_milli : int String_map.t;
-  candle_summary_fallback : Wire_fleet.candle_observation option;
-  turn_pulses : Wire_fleet.turn_pulse String_map.t;
+  candle_summary_fallback : Wire_keepers_roster.candle_observation option;
+  turn_pulses : Wire_turn_pulse.turn_pulse String_map.t;
       (** Each keeper's turn pulse from the last roster read. *)
-  keeper_diagnostics : Wire_fleet.keeper_diagnostics String_map.t;
+  keeper_diagnostics : Wire_keeper_diagnostics.keeper_diagnostics String_map.t;
       (** Per-keeper failure diagnostics, path rest, and failover walk trail
           decoded from the last roster read. *)
   roster_total : int option;
   roster_truncated : bool;
   wall_unix : float;
       (** Current wall-clock Unix seconds used to anchor 24h pulse windows. *)
-  fleet_reading : Wire_fleet.fleet_stream_reading Observed.t;
-  fleet_degradation : Wire_fleet.fleet_degradation option;
+  fleet_reading : Wire_fleet_stream.fleet_stream_reading Observed.t;
+  fleet_degradation : Wire_fleet_stream.fleet_degradation option;
   fleet_mode : Nav.keepers_fleet_mode;
   group_axis : group_axis;
   selected_index : int;
@@ -167,7 +167,7 @@ type t = {
       (** Keepers currently carrying an open item in {!Attention.t}, kept in
           sync by [Model.rebuild_attention] so roster sorting and keyboard
           navigation agree. *)
-  chat_histories : Wire_fleet.chat_history_page Observed.t String_map.t;
+  chat_histories : Wire_chat_history.chat_history_page Observed.t String_map.t;
   chat_queues : chat_queue String_map.t;
   chat_streams : chat_stream_buffer String_map.t;
   cut_replies : Cut_reply.t Observed.t Operation_map.t;
@@ -192,8 +192,8 @@ val equal_thinking_display : thinking_display -> thinking_display -> bool
 val equal_group_axis : group_axis -> group_axis -> bool
 val group_axis_label : group_axis -> Say.t
 
-val keepers_list : t -> Wire_fleet.keeper_summary list
-val find_keeper : name:string -> t -> Wire_fleet.keeper_summary option
-val active_turn_for : keeper:string -> t -> Wire_fleet.active_turn option
+val keepers_list : t -> Wire_keepers_roster.keeper_summary list
+val find_keeper : name:string -> t -> Wire_keepers_roster.keeper_summary option
+val active_turn_for : keeper:string -> t -> Wire_keeper_turns.active_turn option
 
-val turns_list : t -> Masc_tui_protocol.Wire_fleet.keeper_turn_row list
+val turns_list : t -> Masc_tui_protocol.Wire_keeper_turns.keeper_turn_row list

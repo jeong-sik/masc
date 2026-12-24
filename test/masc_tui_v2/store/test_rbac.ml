@@ -60,7 +60,7 @@ let sample_health ?(instance = "inst-rbac-1") ?(local_operator = true) () :
     active_keepers = Some 1;
   }
 
-let sample_shell () : Wire_fleet.dashboard_shell =
+let sample_shell () : Wire_dashboard_shell.dashboard_shell =
   {
     generated_at_unix = Some 1795250000.0;
     project = Some "masc";
@@ -908,7 +908,7 @@ let test_dual_mode_keepers_and_account_flows () =
     Alcotest.(check bool) (label ^ " shares the authorized Pulse request") true
       (requests_roster cmds_acct && Observed.is_loading entered.fleet.keepers
        && not (requests_roster commands));
-    let roster : Wire_fleet.keepers_roster =
+    let roster : Wire_keepers_roster.keepers_roster =
       { keepers = []; unreadable = []; declared = [] }
     in
     let settled, _ =

@@ -14,7 +14,7 @@ let caps = Presenter.default_capabilities
    server's estimate (flagged so the title can say so), or no fill. The hint
    carries the measured tokens and window, or the server's reason when there
    is no measured fill. *)
-let context_gauge_reading (k : Wire_fleet.keeper_summary) =
+let context_gauge_reading (k : Wire_keepers_roster.keeper_summary) =
   match k.context with
   | Observed.Value { data; observed_at = _; freshness = _; reading = _ } ->
       let used, estimated =
@@ -27,7 +27,7 @@ let context_gauge_reading (k : Wire_fleet.keeper_summary) =
       in
       let hint =
         match data with
-        | Wire_fleet.Context_measured { tokens; window; absolute_turn; _ } -> (
+        | Wire_keepers_roster.Context_measured { tokens; window; absolute_turn; _ } -> (
             let tok =
               Format_val.format_value Format_val.Count (Float.of_int tokens)
             in
@@ -46,7 +46,7 @@ let context_gauge_reading (k : Wire_fleet.keeper_summary) =
                 Say.make
                   ~ko:(Printf.sprintf "%s tok · 창 크기 미보고%s" tok turn)
                   ~en:(Printf.sprintf "%s tok · window unreported%s" tok turn))
-        | Wire_fleet.Context_not_measured { reason; _ } ->
+        | Wire_keepers_roster.Context_not_measured { reason; _ } ->
             Fleet_live_state.context_unavailable_label reason
       in
       (used, Some hint, estimated)
@@ -236,7 +236,7 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             let draft = Drafts.draft_for ~keeper model.drafts in
             let one_line = String.map (function '\n' | '\r' -> ' ' | c -> c) in
             Option.iter
-              (fun (batch : Wire_fleet.running_chat_batch) ->
+              (fun (batch : Wire_chat_operations.running_chat_batch) ->
                 let label =
                   match queue.read with
                   | Observed.Value { freshness = Observed.Fresh; _ } ->
@@ -273,7 +273,7 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                    else Say.make ~ko:"서버 대기열 조회 중…" ~en:"Reading server queue…" in
                  push whisper_st (Say.resolve lang label));
             let run_next = Chat_submit.queue_run_next_target model in
-            List.iteri (fun index (op : Wire_fleet.chat_operation) ->
+            List.iteri (fun index (op : Wire_chat_operations.chat_operation) ->
                let body = Option.value op.message ~default:"" |> one_line in
                let request_id = Keeper_chat_operation.Operation_id.to_string op.id in
                (match run_next with
@@ -792,7 +792,7 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             (match Fleet_transcript_view.turn_records_for ~keeper model.fleet with
              | Observed.Value { data; _ } -> (
                  let fills =
-                   List.map Wire_fleet.turn_record_context_fill data.rows
+                   List.map Wire_turn_context_fill.turn_record_context_fill data.rows
                  in
                  let measured = List.filter_map Fun.id fills in
                  put_body_line ~style:pri_st

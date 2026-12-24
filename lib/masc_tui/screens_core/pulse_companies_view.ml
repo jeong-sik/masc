@@ -22,15 +22,15 @@ let buckets_hdr_str =
 
 let attention_items_for_grouping (m : Model.t) =
   List.map
-    (fun (e : Attention.entry) : Wire_fleet.attention_item ->
+    (fun (e : Attention.entry) : Keeper_companies.attention_item ->
       let bucket =
         match e.kind with
-        | Health.Pending_ask _ -> Wire_fleet.Bucket_asks
-        | Health.Held_tool_approval _ -> Wire_fleet.Bucket_approvals
-        | Health.Goal_confirmation _ -> Wire_fleet.Bucket_confirmations
+        | Health.Pending_ask _ -> Keeper_companies.Bucket_asks
+        | Health.Held_tool_approval _ -> Keeper_companies.Bucket_approvals
+        | Health.Goal_confirmation _ -> Keeper_companies.Bucket_confirmations
       in
       {
-        Wire_fleet.id = e.id;
+        Keeper_companies.id = e.id;
         bucket;
         kind = e.kind;
         title = e.title;
@@ -84,7 +84,7 @@ let build_sandbox_sets (model : Model.t) =
         sb.ssh_unbound_keepers;
       Some (vm_tbl, ssh_tbl)
 
-let company_infra_tag ~sandbox_sets (g : Wire_fleet.company_group) =
+let company_infra_tag ~sandbox_sets (g : Keeper_companies.company_group) =
   let vm_n, ssh_n, dk_n = (g.microvm_count, g.ssh_count, g.docker_count) in
   if vm_n + ssh_n + dk_n > 0 then
     if vm_n > 0 && ssh_n > 0 then Render_util.int_s vm_n ^ "vm·" ^ Render_util.int_s ssh_n ^ "ssh"
@@ -97,7 +97,7 @@ let company_infra_tag ~sandbox_sets (g : Wire_fleet.company_group) =
     | Some (vm_tbl, ssh_tbl) ->
         let v = ref 0 and s = ref 0 in
         List.iter
-          (fun (k : Wire_fleet.keeper_summary) ->
+          (fun (k : Wire_keepers_roster.keeper_summary) ->
             if Hashtbl.mem vm_tbl k.name then incr v;
             if Hashtbl.mem ssh_tbl k.name then incr s)
           g.keepers;
@@ -123,7 +123,7 @@ let build_done_tasks_by_assignee (model : Model.t) =
     (Work_store.tasks model.work);
   tbl
 
-let company_spend_or_turns ~done_by_assignee (g : Wire_fleet.company_group) =
+let company_spend_or_turns ~done_by_assignee (g : Keeper_companies.company_group) =
   if g.cost_24h_usd > 0.005 then
     Format_val.format_value Format_val.Usd g.cost_24h_usd
   else if g.turns_24h > 0 then
@@ -132,7 +132,7 @@ let company_spend_or_turns ~done_by_assignee (g : Wire_fleet.company_group) =
     let tbl = Lazy.force done_by_assignee in
     let done_tasks =
       List.fold_left
-        (fun acc (k : Wire_fleet.keeper_summary) ->
+        (fun acc (k : Wire_keepers_roster.keeper_summary) ->
           match Hashtbl.find_opt tbl k.name with
           | Some n -> acc + n
           | None -> acc)
@@ -142,7 +142,7 @@ let company_spend_or_turns ~done_by_assignee (g : Wire_fleet.company_group) =
     else
       let total_t =
         List.fold_left
-          (fun acc (k : Wire_fleet.keeper_summary) ->
+          (fun acc (k : Wire_keepers_roster.keeper_summary) ->
             match Observed.to_option k.total_turns with
             | Some n -> acc + n
             | None -> acc)
@@ -152,37 +152,37 @@ let company_spend_or_turns ~done_by_assignee (g : Wire_fleet.company_group) =
         Format_val.format_value Format_val.Count (float_of_int total_t) ^ "t"
       else Glyph.to_utf8 Glyph.Missing_absent
 
-let live_failing_keepers_of_groups (groups : Wire_fleet.company_group list) =
+let live_failing_keepers_of_groups (groups : Keeper_companies.company_group list) =
   List.concat_map
-    (fun (g : Wire_fleet.company_group) ->
+    (fun (g : Keeper_companies.company_group) ->
       List.filter
-        (fun (k : Wire_fleet.keeper_summary) ->
+        (fun (k : Wire_keepers_roster.keeper_summary) ->
           match k.health with
-          | Wire_fleet.Keeper_failing -> true
-          | Wire_fleet.Keeper_healthy
-          | Wire_fleet.Keeper_working
-          | Wire_fleet.Keeper_idle
-          | Wire_fleet.Keeper_degraded
-          | Wire_fleet.Keeper_recovering
-          | Wire_fleet.Keeper_paused
-          | Wire_fleet.Keeper_offline
-          | Wire_fleet.Keeper_booting ->
+          | Wire_keepers_roster.Keeper_failing -> true
+          | Wire_keepers_roster.Keeper_healthy
+          | Wire_keepers_roster.Keeper_working
+          | Wire_keepers_roster.Keeper_idle
+          | Wire_keepers_roster.Keeper_degraded
+          | Wire_keepers_roster.Keeper_recovering
+          | Wire_keepers_roster.Keeper_paused
+          | Wire_keepers_roster.Keeper_offline
+          | Wire_keepers_roster.Keeper_booting ->
               false)
         g.keepers)
     groups
 
 let resting_keepers_of_groups ~(fleet : Fleet_state.t)
-    (groups : Wire_fleet.company_group list) =
+    (groups : Keeper_companies.company_group list) =
   List.concat_map
-    (fun (g : Wire_fleet.company_group) ->
+    (fun (g : Keeper_companies.company_group) ->
       List.filter
-        (fun (k : Wire_fleet.keeper_summary) ->
+        (fun (k : Wire_keepers_roster.keeper_summary) ->
           Option.is_some (Fleet_roster.path_rest_for ~keeper:k fleet))
         g.keepers)
     groups
 
 let companies_panel_height ~(model : Model.t) ~live_failing_keepers
-    ~resting_keepers (groups : Wire_fleet.company_group list) ~bp =
+    ~resting_keepers (groups : Keeper_companies.company_group list) ~bp =
   let n = Int.max 1 (List.length groups) in
   let has_fail_banner =
     live_failing_keepers <> []
@@ -201,14 +201,14 @@ let companies_panel_height ~(model : Model.t) ~live_failing_keepers
         ~max_h:(12 + fail_rows) ()
 
 let render_companies_panel grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
-    ~(model : Model.t) ~(groups : Wire_fleet.company_group list)
+    ~(model : Model.t) ~(groups : Keeper_companies.company_group list)
     ~live_failing_keepers ~resting_keepers ~bp =
   if Rect.is_empty rect then ()
   else
     let lang = model.lang in
     let total_keepers =
       List.fold_left
-        (fun acc (g : Wire_fleet.company_group) -> acc + List.length g.keepers)
+        (fun acc (g : Keeper_companies.company_group) -> acc + List.length g.keepers)
         0 groups
     in
     let title, subtitle =
@@ -441,7 +441,7 @@ let render_companies_panel grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                       if i >= total_groups then None
                       else if
                         List.exists
-                          (fun (m : Wire_fleet.keeper_summary) ->
+                          (fun (m : Wire_keepers_roster.keeper_summary) ->
                             String.equal m.name name)
                           groups_arr.(i).keepers
                       then Some i
@@ -640,7 +640,7 @@ let render_companies_panel grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                 | first :: _ ->
                     let names =
                       live_failing_keepers
-                      |> List.map (fun (k : Wire_fleet.keeper_summary) -> k.name)
+                      |> List.map (fun (k : Wire_keepers_roster.keeper_summary) -> k.name)
                       |> String.concat ", "
                     in
                     let cause =
@@ -673,7 +673,7 @@ let render_companies_panel grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                 | _ :: _ ->
                     let names =
                       resting_keepers
-                      |> List.map (fun (k : Wire_fleet.keeper_summary) -> k.name)
+                      |> List.map (fun (k : Wire_keepers_roster.keeper_summary) -> k.name)
                       |> String.concat ", "
                     in
                     Some

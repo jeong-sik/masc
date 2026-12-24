@@ -30,19 +30,19 @@ let acting_keepers (m : Model.t) : string list =
                 List.iter (fun x -> Hashtbl.replace tbl x ()) !acc;
                 seen_tbl := Some tbl))
     in
-    List.iter (fun (t : Wire_fleet.keeper_turn_row) -> add t.keeper_name) turns;
+    List.iter (fun (t : Wire_keeper_turns.keeper_turn_row) -> add t.keeper_name) turns;
     List.iter
-      (fun (k : Wire_fleet.keeper_summary) ->
+      (fun (k : Wire_keepers_roster.keeper_summary) ->
         match k.health with
-        | Wire_fleet.Keeper_working | Wire_fleet.Keeper_recovering
-        | Wire_fleet.Keeper_booting ->
+        | Wire_keepers_roster.Keeper_working | Wire_keepers_roster.Keeper_recovering
+        | Wire_keepers_roster.Keeper_booting ->
             add k.name
-        | Wire_fleet.Keeper_healthy
-        | Wire_fleet.Keeper_idle
-        | Wire_fleet.Keeper_degraded
-        | Wire_fleet.Keeper_failing
-        | Wire_fleet.Keeper_offline
-        | Wire_fleet.Keeper_paused ->
+        | Wire_keepers_roster.Keeper_healthy
+        | Wire_keepers_roster.Keeper_idle
+        | Wire_keepers_roster.Keeper_degraded
+        | Wire_keepers_roster.Keeper_failing
+        | Wire_keepers_roster.Keeper_offline
+        | Wire_keepers_roster.Keeper_paused ->
             ())
       keepers;
     List.rev !acc

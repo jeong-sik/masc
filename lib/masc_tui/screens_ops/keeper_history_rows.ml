@@ -7,7 +7,7 @@ open Masc_tui_store
 
 let build_history_thinking_rows ~(theme : Theme.t) ~(lang : Say.lang)
     ~(thinking_mode : Fleet_state.thinking_display) ~width
-    (thinking : Wire_fleet.history_thinking option) =
+    (thinking : Wire_chat_history.history_thinking option) =
   let base_bg = theme.surface_1 in
   let redacted_row () =
     [
@@ -70,10 +70,10 @@ let build_history_thinking_rows ~(theme : Theme.t) ~(lang : Say.lang)
       | Fleet_state.Thinking_hidden -> []
       | (Fleet_state.Thinking_folded | Fleet_state.Thinking_full) as mode -> (
           match th with
-          | Wire_fleet.Thinking_redacted -> redacted_row ()
-          | Wire_fleet.Thinking_visible text ->
+          | Wire_chat_history.Thinking_redacted -> redacted_row ()
+          | Wire_chat_history.Thinking_visible text ->
               render_visible ~is_partial:false ~mode text
-          | Wire_fleet.Thinking_partial text ->
+          | Wire_chat_history.Thinking_partial text ->
               render_visible ~is_partial:true ~mode text))
 
 let sanitize_peer_part text =
@@ -81,7 +81,7 @@ let sanitize_peer_part text =
   if String.equal cleaned "" then None else Some cleaned
 
 let format_connector_route ~name ~hash_channel
-    ({ server_name; channel_name } : Wire_fleet.connector_location) =
+    ({ server_name; channel_name } : Wire_chat_history.connector_location) =
   let server_part = Option.bind server_name sanitize_peer_part in
   let channel_part =
     Option.bind channel_name sanitize_peer_part
@@ -91,24 +91,24 @@ let format_connector_route ~name ~hash_channel
 
 (* The header of a [user] row the operator did not write: the author the server
    recorded, and the route when it is not a direct message. *)
-let peer_label (lang : Say.lang) (peer : Wire_fleet.chat_peer)
-    (surface : Wire_fleet.chat_surface option) =
+let peer_label (lang : Say.lang) (peer : Wire_chat_history.chat_peer)
+    (surface : Wire_chat_history.chat_surface option) =
   let unknown_sender () =
     Keeper_transcript_rows.say_in lang ~ko:"보낸 사람 모름" ~en:"unknown sender"
   in
   let author =
     match peer with
-    | Wire_fleet.Peer_keeper name | Wire_fleet.Peer_external name ->
+    | Wire_chat_history.Peer_keeper name | Wire_chat_history.Peer_external name ->
         (match sanitize_peer_part name with
          | Some clean -> clean
          | None -> unknown_sender ())
-    | Wire_fleet.Peer_agent_session name ->
+    | Wire_chat_history.Peer_agent_session name ->
         let kind = Keeper_transcript_rows.say_in lang ~ko:"에이전트 세션" ~en:"agent session" in
         (match sanitize_peer_part name with
          | None -> kind
          | Some clean -> Printf.sprintf "%s (%s)" clean kind)
-    | Wire_fleet.Peer_unresolved None -> unknown_sender ()
-    | Wire_fleet.Peer_unresolved (Some id) ->
+    | Wire_chat_history.Peer_unresolved None -> unknown_sender ()
+    | Wire_chat_history.Peer_unresolved (Some id) ->
         (match sanitize_peer_part id with
          | None -> unknown_sender ()
          | Some clean ->
@@ -117,19 +117,19 @@ let peer_label (lang : Say.lang) (peer : Wire_fleet.chat_peer)
   in
   let route =
     match surface with
-    | None | Some (Wire_fleet.Surface_dashboard | Wire_fleet.Surface_agent) ->
+    | None | Some (Wire_chat_history.Surface_dashboard | Wire_chat_history.Surface_agent) ->
         None
-    | Some Wire_fleet.Surface_broadcast ->
+    | Some Wire_chat_history.Surface_broadcast ->
         Some (Keeper_transcript_rows.say_in lang ~ko:"방송" ~en:"broadcast")
-    | Some (Wire_fleet.Surface_discord { location; _ }) ->
+    | Some (Wire_chat_history.Surface_discord { location; _ }) ->
         Some (format_connector_route ~name:"Discord" ~hash_channel:true location)
-    | Some (Wire_fleet.Surface_slack location) ->
+    | Some (Wire_chat_history.Surface_slack location) ->
         Some (format_connector_route ~name:"Slack" ~hash_channel:true location)
-    | Some (Wire_fleet.Surface_telegram location) ->
+    | Some (Wire_chat_history.Surface_telegram location) ->
         Some
           (format_connector_route ~name:"Telegram" ~hash_channel:false location)
-    | Some Wire_fleet.Surface_webhook -> Some "Webhook"
-    | Some (Wire_fleet.Surface_gate { label; location }) ->
+    | Some Wire_chat_history.Surface_webhook -> Some "Webhook"
+    | Some (Wire_chat_history.Surface_gate { label; location }) ->
         Option.map
           (fun clean ->
             format_connector_route ~name:clean ~hash_channel:true location)
@@ -197,8 +197,8 @@ let build_history_tool_card ~(theme : Theme.t) ~(lang : Say.lang)
     ~inline_result ~execution_id ~status ~dur =
   let tool_running =
     match status with
-    | Some Wire_fleet.Trace_tool_pending -> true
-    | Some (Wire_fleet.Trace_tool_ok | Wire_fleet.Trace_tool_err) | None ->
+    | Some Wire_chat_history.Trace_tool_pending -> true
+    | Some (Wire_chat_history.Trace_tool_ok | Wire_chat_history.Trace_tool_err) | None ->
         false
   in
   let sections =
@@ -250,17 +250,17 @@ let build_history_tool_card ~(theme : Theme.t) ~(lang : Say.lang)
   in
   let rail_rgb, status_part, right_meta_fg, right_meta_attrs =
     match status with
-    | Some Wire_fleet.Trace_tool_ok ->
+    | Some Wire_chat_history.Trace_tool_ok ->
         ( theme.status_ok
         , Some (Glyph.to_utf8 Glyph.Live_healthy ^ " ok")
         , theme.status_ok
         , Attr.bold )
-    | Some Wire_fleet.Trace_tool_err ->
+    | Some Wire_chat_history.Trace_tool_err ->
         ( theme.status_critical
         , Some (Glyph.to_utf8 Glyph.Delta_up ^ " err")
         , theme.status_critical
         , Attr.bold )
-    | Some Wire_fleet.Trace_tool_pending ->
+    | Some Wire_chat_history.Trace_tool_pending ->
         ( theme.status_active
         , Some (Glyph.to_utf8 Glyph.Live_working ^ " run")
         , theme.status_active
@@ -287,7 +287,7 @@ let build_history_tool_card ~(theme : Theme.t) ~(lang : Say.lang)
   compact_line :: detail_rows
 
 let build_history_rows ~(layout : history_layout)
-    (messages : Wire_fleet.chat_message list) =
+    (messages : Wire_chat_history.chat_message list) =
   let theme = Theme.of_preset layout.theme_preset in
   let keeper_name = layout.keeper_name in
   let width = layout.width in
@@ -322,7 +322,7 @@ let build_history_rows ~(layout : history_layout)
         let calls = first :: related in
         let items =
           List.map
-            (fun (msg : Wire_fleet.chat_message) ->
+            (fun (msg : Wire_chat_history.chat_message) ->
               let tname =
                 match msg.tool_call_name with
                 | Some n -> n
@@ -333,7 +333,7 @@ let build_history_rows ~(layout : history_layout)
         in
         let hhmm =
           Ops_common.format_hhmm ~tz_offset_sec
-            (List.fold_left (fun _ (msg : Wire_fleet.chat_message) -> msg.ts_unix)
+            (List.fold_left (fun _ (msg : Wire_chat_history.chat_message) -> msg.ts_unix)
                first.ts_unix related)
         in
         let row =
@@ -343,7 +343,7 @@ let build_history_rows ~(layout : history_layout)
         in
         let acc = if acc = [] then acc else Keeper_transcript_rows.blank_row ~bg_rgb:base_bg :: acc in
         loop (Some hhmm) (row :: acc) rest
-    | Chat_tool_groups.Single (msg : Wire_fleet.chat_message) :: rest ->
+    | Chat_tool_groups.Single (msg : Wire_chat_history.chat_message) :: rest ->
         let hhmm =
           Ops_common.format_hhmm ~tz_offset_sec msg.ts_unix
         in
@@ -351,10 +351,10 @@ let build_history_rows ~(layout : history_layout)
         let spacing = if acc = [] then [] else [ Keeper_transcript_rows.blank_row ~bg_rgb:base_bg ] in
         let doc_embeds, remaining_media =
           match msg.role with
-          | Wire_fleet.Role_tool -> ([], msg.retained_images)
-          | Wire_fleet.Role_user | Wire_fleet.Role_peer _
-          | Wire_fleet.Role_assistant | Wire_fleet.Role_system
-          | Wire_fleet.Role_request_failure ->
+          | Wire_chat_history.Role_tool -> ([], msg.retained_images)
+          | Wire_chat_history.Role_user | Wire_chat_history.Role_peer _
+          | Wire_chat_history.Role_assistant | Wire_chat_history.Role_system
+          | Wire_chat_history.Role_request_failure ->
               Chat_media.document_embeds_for_message ~lang
                 ~height:layout.retained_image_height
                 ~document_pages:layout.document_pages ~content:msg.content
@@ -362,7 +362,7 @@ let build_history_rows ~(layout : history_layout)
         in
         let msg_rows =
           match msg.role with
-          | Wire_fleet.Role_user ->
+          | Wire_chat_history.Role_user ->
               (* Claude-Code User Turn: elevated surface_2 block + left ▎ (accent) + Bold Operator + italic timestamp *)
               let header_row =
                 match origin_mode with
@@ -410,7 +410,7 @@ let build_history_rows ~(layout : history_layout)
               @ Keeper_transcript_rows.markdown_rows ~rail_rgb:theme.accent ~theme ~width ~prefix
                   ~cont_prefix:cont ~prefix_fg:theme.accent ~bg_rgb:user_bg
                   ~full_bleed_bg:true ~embeds:doc_embeds msg.content
-          | Wire_fleet.Role_peer { peer; surface } ->
+          | Wire_chat_history.Role_peer { peer; surface } ->
               (* Named on a header row in every origin mode: no prefix says who
                  wrote it, and the accent rail stays the operator's.
                  [Chat_transcript.count_history] counts the same rows. *)
@@ -425,7 +425,7 @@ let build_history_rows ~(layout : history_layout)
                    ~prefix:"  " ~cont_prefix:"  " ~prefix_fg:theme.text_muted
                    ~bg_rgb:base_bg ~full_bleed_bg:true ~embeds:doc_embeds
                    msg.content
-          | Wire_fleet.Role_assistant ->
+          | Wire_chat_history.Role_assistant ->
               (* Claude-Code Assistant Reply: Bare keeps calm surface_1 + HH:MM; Row adds subtle rail + full model provenance *)
               let provenance_meta =
                 match msg.model_used with
@@ -494,7 +494,7 @@ let build_history_rows ~(layout : history_layout)
                 | _ :: _ :: _, Slash.Tools_compact ->
                     let items =
                       List.map
-                        (fun (step : Wire_fleet.trace_tool_step) ->
+                        (fun (step : Wire_chat_history.trace_tool_step) ->
                           (step.name, Option.value step.args ~default:""))
                         msg.trace_tools
                     in
@@ -505,7 +505,7 @@ let build_history_rows ~(layout : history_layout)
                     ]
                 | steps, (Slash.Tools_results | Slash.Tools_full) ->
                     List.concat_map
-                      (fun (step : Wire_fleet.trace_tool_step) ->
+                      (fun (step : Wire_chat_history.trace_tool_step) ->
                         build_history_tool_card ~theme ~lang ~tools_mode ~width
                           ~hhmm ~keeper_state ~tname:step.name ~args:step.args
                           ~inline_result:step.result
@@ -517,7 +517,7 @@ let build_history_rows ~(layout : history_layout)
               @ Keeper_transcript_rows.markdown_rows ?rail_rgb:body_rail ~theme ~width ~prefix
                   ~cont_prefix:cont ~prefix_fg:theme.status_ok ~bg_rgb:base_bg
                   ~embeds:doc_embeds msg.content
-          | Wire_fleet.Role_system ->
+          | Wire_chat_history.Role_system ->
               let src_line =
                 Keeper_transcript_rows.single_span_row ~rail_rgb:theme.status_active
                   ~prefix:(Glyph.to_utf8 Glyph.External_arrow ^ " ")
@@ -534,7 +534,7 @@ let build_history_rows ~(layout : history_layout)
                    ~prefix:"  " ~cont_prefix:"  "
                    ~prefix_fg:theme.text_secondary ~bg_rgb:base_bg
                    ~embeds:doc_embeds msg.content
-          | Wire_fleet.Role_tool ->
+          | Wire_chat_history.Role_tool ->
               (* Elevated surface_2 collapsible tool card — untyped history carries no ok:bool,
                  so NEVER fabricate ● (Live_healthy)! *)
               let tname =
@@ -550,7 +550,7 @@ let build_history_rows ~(layout : history_layout)
               build_history_tool_card ~theme ~lang ~tools_mode ~width ~hhmm
                 ~keeper_state ~tname ~args:(Some msg.content) ~inline_result
                 ~execution_id:msg.execution_id ~status ~dur
-          | Wire_fleet.Role_request_failure ->
+          | Wire_chat_history.Role_request_failure ->
               let meta =
                 match msg.failure_kind with
                 | Some fk -> Printf.sprintf "%s · %s" fk hhmm
@@ -614,7 +614,7 @@ let build_history_rows ~(layout : history_layout)
 module History_rows = struct
   type entry = {
     layout : history_layout;
-    messages : Wire_fleet.chat_message list;
+    messages : Wire_chat_history.chat_message list;
     rows : Keeper_transcript_rows.transcript_row list;
     rows_arr : Keeper_transcript_rows.transcript_row array;
     mutable last_used : int;

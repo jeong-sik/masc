@@ -1834,19 +1834,19 @@ let velocity_series_24h t =
           Velocity_tool_calls_and_p95 ts.buckets
       | Some _ | None -> Velocity_empty
 
-let sync_keeper_companies (ks : Wire_fleet.keeper_summary list) t =
-  let grouped = Wire_fleet.group_by_company ks in
+let sync_keeper_companies (ks : Wire_keepers_roster.keeper_summary list) t =
+  let grouped = Keeper_companies.group_by_company ks in
   let resolved = Hashtbl.create (max 16 (List.length ks)) in
   List.iter
-    (fun (g : Wire_fleet.company_group) ->
+    (fun (g : Keeper_companies.company_group) ->
       List.iter
-        (fun (k : Wire_fleet.keeper_summary) ->
+        (fun (k : Wire_keepers_roster.keeper_summary) ->
           Hashtbl.replace resolved k.name g.company)
         g.keepers)
     grouped;
   let keeper_companies =
     List.fold_left
-      (fun acc (k : Wire_fleet.keeper_summary) ->
+      (fun acc (k : Wire_keepers_roster.keeper_summary) ->
         let from_group = Hashtbl.find_opt resolved k.name in
         let raw_c = String.trim k.company in
         let has_explicit_company =
@@ -1918,7 +1918,7 @@ let keeper_spend_rows t : keeper_spend_row list =
     | Some c -> c
     | None ->
         Option.value ~default:"Other"
-          (Wire_fleet.classify_company_single ~group:None name)
+          (Wire_keepers_roster.classify_company_single ~group:None name)
   in
   let raw =
     match Observed.to_option t.efficiency with

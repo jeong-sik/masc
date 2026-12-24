@@ -104,17 +104,17 @@ let latest_keeper_reply_text (m : Model.t) : (string * string) option =
               | None -> None
               | Some page ->
                   List.find_map
-                    (fun (msg : Wire_fleet.chat_message) ->
+                    (fun (msg : Wire_chat_history.chat_message) ->
                       match msg.role with
-                      | Wire_fleet.Role_assistant
+                      | Wire_chat_history.Role_assistant
                         when not (String.equal (String.trim msg.content) "") ->
                           Some (keeper, msg.content)
-                      | Wire_fleet.Role_assistant
-                      | Wire_fleet.Role_user
-                      | Wire_fleet.Role_peer _
-                      | Wire_fleet.Role_system
-                      | Wire_fleet.Role_tool
-                      | Wire_fleet.Role_request_failure ->
+                      | Wire_chat_history.Role_assistant
+                      | Wire_chat_history.Role_user
+                      | Wire_chat_history.Role_peer _
+                      | Wire_chat_history.Role_system
+                      | Wire_chat_history.Role_tool
+                      | Wire_chat_history.Role_request_failure ->
                           None)
                     (List.rev page.messages))))
 
@@ -131,7 +131,7 @@ let loaded_alphatex_sources (m : Model.t) : string list option =
           | Some page ->
               List.rev
                 (List.concat_map
-                   (fun (msg : Wire_fleet.chat_message) ->
+                   (fun (msg : Wire_chat_history.chat_message) ->
                      Masc_tui_ui.Markdown.alphatex_code_blocks msg.content)
                    page.messages)))
     (viewed_keeper_name m)
@@ -268,7 +268,7 @@ let thread_vote_target ~post_id (knowledge : Knowledge_state.t) =
         (Knowledge_board_store.selected_thread_comment ~post_id knowledge)
 
 let keeper_is_offline = function
-  | Wire_fleet.Keeper_offline -> true
+  | Wire_keepers_roster.Keeper_offline -> true
   | Keeper_healthy | Keeper_working | Keeper_idle | Keeper_degraded
   | Keeper_recovering | Keeper_failing | Keeper_paused | Keeper_booting -> false
 
@@ -281,7 +281,7 @@ let selected_keeper_name_for_lifecycle (m : Model.t) : string option =
       else None
 
 let selected_keeper_for_lifecycle (m : Model.t) :
-    Wire_fleet.keeper_summary option =
+    Wire_keepers_roster.keeper_summary option =
   match selected_keeper_name_for_lifecycle m with
   | None -> None
   | Some _ -> Fleet_roster.selected_keeper_summary m.fleet
@@ -309,7 +309,7 @@ let available_code_scopes (m : Model.t) : Wire_infra.workspace_scope list =
     match Observed.to_option m.fleet.keepers with
     | Some ks ->
         List.map
-          (fun (k : Wire_fleet.keeper_summary) -> Wire_infra.Ws_keeper k.name)
+          (fun (k : Wire_keepers_roster.keeper_summary) -> Wire_infra.Ws_keeper k.name)
           ks
     | None -> []
   in

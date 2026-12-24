@@ -5,17 +5,17 @@ open Masc_tui_protocol
 open Masc_tui_store
 
 let attention_items_for_grouping (attn : Attention.t) :
-    Wire_fleet.attention_item list =
+    Keeper_companies.attention_item list =
   List.map
     (fun (e : Attention.entry) ->
       let bucket =
         match e.kind with
-        | Health.Pending_ask _ -> Wire_fleet.Bucket_asks
-        | Health.Held_tool_approval _ -> Wire_fleet.Bucket_approvals
-        | Health.Goal_confirmation _ -> Wire_fleet.Bucket_confirmations
+        | Health.Pending_ask _ -> Keeper_companies.Bucket_asks
+        | Health.Held_tool_approval _ -> Keeper_companies.Bucket_approvals
+        | Health.Goal_confirmation _ -> Keeper_companies.Bucket_confirmations
       in
       {
-        Wire_fleet.id = e.id;
+        Keeper_companies.id = e.id;
         bucket;
         kind = e.kind;
         title = e.title;
@@ -34,22 +34,22 @@ type fleet_counts = {
   offline : int;
 }
 
-let keeper_row_status ~has_attention ?path_rest (k : Wire_fleet.keeper_summary) =
+let keeper_row_status ~has_attention ?path_rest (k : Wire_keepers_roster.keeper_summary) =
   if has_attention then Ops_common.keeper_live_status ~has_attention k
   else
     match k.health with
-    | Wire_fleet.Keeper_offline ->
+    | Wire_keepers_roster.Keeper_offline ->
         ( Glyph.Live_idle
         , Theme.Status_historical
         , Say.make ~ko:"오프라인" ~en:"Offline" )
-    | Wire_fleet.Keeper_failing | Wire_fleet.Keeper_paused ->
+    | Wire_keepers_roster.Keeper_failing | Wire_keepers_roster.Keeper_paused ->
         Ops_common.keeper_live_status ~has_attention:false k
-    | Wire_fleet.Keeper_healthy
-    | Wire_fleet.Keeper_working
-    | Wire_fleet.Keeper_idle
-    | Wire_fleet.Keeper_degraded
-    | Wire_fleet.Keeper_recovering
-    | Wire_fleet.Keeper_booting -> (
+    | Wire_keepers_roster.Keeper_healthy
+    | Wire_keepers_roster.Keeper_working
+    | Wire_keepers_roster.Keeper_idle
+    | Wire_keepers_roster.Keeper_degraded
+    | Wire_keepers_roster.Keeper_recovering
+    | Wire_keepers_roster.Keeper_booting -> (
         match path_rest with
         | Some _ ->
             ( Glyph.Live_paused
@@ -57,7 +57,7 @@ let keeper_row_status ~has_attention ?path_rest (k : Wire_fleet.keeper_summary) 
             , Say.make ~ko:"휴식" ~en:"Rest" )
         | None -> Ops_common.keeper_live_status ~has_attention:false k)
 
-let count_fleet ~(model : Model.t) (ks : Wire_fleet.keeper_summary list) =
+let count_fleet ~(model : Model.t) (ks : Wire_keepers_roster.keeper_summary list) =
   let has_any_attn = Attention.count model.attention > 0 in
   let attn = ref 0
   and working = ref 0
@@ -66,20 +66,20 @@ let count_fleet ~(model : Model.t) (ks : Wire_fleet.keeper_summary list) =
   and paused_idle = ref 0
   and offline = ref 0 in
   List.iter
-    (fun (k : Wire_fleet.keeper_summary) ->
+    (fun (k : Wire_keepers_roster.keeper_summary) ->
       if has_any_attn && Ops_common.keeper_has_attention model.attention k.name
       then incr attn
       else
         match k.health with
-        | Wire_fleet.Keeper_working
-        | Wire_fleet.Keeper_degraded
-        | Wire_fleet.Keeper_recovering
-        | Wire_fleet.Keeper_booting ->
+        | Wire_keepers_roster.Keeper_working
+        | Wire_keepers_roster.Keeper_degraded
+        | Wire_keepers_roster.Keeper_recovering
+        | Wire_keepers_roster.Keeper_booting ->
             incr working
-        | Wire_fleet.Keeper_healthy -> incr healthy
-        | Wire_fleet.Keeper_failing -> incr failing
-        | Wire_fleet.Keeper_paused | Wire_fleet.Keeper_idle -> incr paused_idle
-        | Wire_fleet.Keeper_offline -> incr offline)
+        | Wire_keepers_roster.Keeper_healthy -> incr healthy
+        | Wire_keepers_roster.Keeper_failing -> incr failing
+        | Wire_keepers_roster.Keeper_paused | Wire_keepers_roster.Keeper_idle -> incr paused_idle
+        | Wire_keepers_roster.Keeper_offline -> incr offline)
     ks;
   {
     attn = !attn;
@@ -96,7 +96,7 @@ let company_groups_for_model ~(model : Model.t) =
   Fleet_roster.grouped_keepers ~attention:attn_items
     ~now_unix:model.freshness.last_wall_unix ~keeper_costs_24h model.fleet
 
-let context_cell ~lang (obs : Wire_fleet.context_reading Observed.t) :
+let context_cell ~lang (obs : Wire_keepers_roster.context_reading Observed.t) :
     Table.cell_content =
   match obs with
   | Observed.Value { data; _ } -> (
@@ -142,7 +142,7 @@ let keeper_name_cells = 17
 let company_indent = "  "
 
 let keeper_table_row ~(model : Model.t) ~(theme : Theme.t) ~indent_name
-    (k : Wire_fleet.keeper_summary) : Table.row =
+    (k : Wire_keepers_roster.keeper_summary) : Table.row =
   let has_attn = Ops_common.keeper_has_attention model.attention k.name in
   let path_rest = Fleet_roster.path_rest_for ~keeper:k model.fleet in
   let diag = Fleet_roster.diagnostics_for ~keeper:k.name model.fleet in
@@ -165,14 +165,14 @@ let keeper_table_row ~(model : Model.t) ~(theme : Theme.t) ~indent_name
     (not k.paused)
     &&
     match k.health with
-    | Wire_fleet.Keeper_paused | Wire_fleet.Keeper_offline -> false
-    | Wire_fleet.Keeper_healthy
-    | Wire_fleet.Keeper_working
-    | Wire_fleet.Keeper_idle
-    | Wire_fleet.Keeper_degraded
-    | Wire_fleet.Keeper_recovering
-    | Wire_fleet.Keeper_failing
-    | Wire_fleet.Keeper_booting ->
+    | Wire_keepers_roster.Keeper_paused | Wire_keepers_roster.Keeper_offline -> false
+    | Wire_keepers_roster.Keeper_healthy
+    | Wire_keepers_roster.Keeper_working
+    | Wire_keepers_roster.Keeper_idle
+    | Wire_keepers_roster.Keeper_degraded
+    | Wire_keepers_roster.Keeper_recovering
+    | Wire_keepers_roster.Keeper_failing
+    | Wire_keepers_roster.Keeper_booting ->
         true
   in
   let diag_task_override =
@@ -184,11 +184,11 @@ let keeper_table_row ~(model : Model.t) ~(theme : Theme.t) ~indent_name
       | Some d
         when Option.is_some d.last_failure_cause
              && (match k.health with
-                 | Wire_fleet.Keeper_failing | Wire_fleet.Keeper_degraded
-                 | Wire_fleet.Keeper_recovering -> true
-                 | Wire_fleet.Keeper_healthy | Wire_fleet.Keeper_working
-                 | Wire_fleet.Keeper_idle | Wire_fleet.Keeper_paused
-                 | Wire_fleet.Keeper_offline | Wire_fleet.Keeper_booting -> false) ->
+                 | Wire_keepers_roster.Keeper_failing | Wire_keepers_roster.Keeper_degraded
+                 | Wire_keepers_roster.Keeper_recovering -> true
+                 | Wire_keepers_roster.Keeper_healthy | Wire_keepers_roster.Keeper_working
+                 | Wire_keepers_roster.Keeper_idle | Wire_keepers_roster.Keeper_paused
+                 | Wire_keepers_roster.Keeper_offline | Wire_keepers_roster.Keeper_booting -> false) ->
           d.last_failure_cause
       | Some _ | None -> (
           match path_rest with
@@ -213,12 +213,12 @@ let keeper_table_row ~(model : Model.t) ~(theme : Theme.t) ~indent_name
     | Some reason ->
         let fg =
           match k.health with
-          | Wire_fleet.Keeper_failing ->
+          | Wire_keepers_roster.Keeper_failing ->
               Color.of_rgb (Theme.status_color theme Theme.Status_critical)
-          | Wire_fleet.Keeper_healthy | Wire_fleet.Keeper_working
-          | Wire_fleet.Keeper_idle | Wire_fleet.Keeper_degraded
-          | Wire_fleet.Keeper_recovering | Wire_fleet.Keeper_paused
-          | Wire_fleet.Keeper_offline | Wire_fleet.Keeper_booting ->
+          | Wire_keepers_roster.Keeper_healthy | Wire_keepers_roster.Keeper_working
+          | Wire_keepers_roster.Keeper_idle | Wire_keepers_roster.Keeper_degraded
+          | Wire_keepers_roster.Keeper_recovering | Wire_keepers_roster.Keeper_paused
+          | Wire_keepers_roster.Keeper_offline | Wire_keepers_roster.Keeper_booting ->
               Color.of_rgb (Theme.status_color theme Theme.Status_attention)
         in
         (reason, fg)
@@ -473,7 +473,7 @@ let format_fleet_counts (c : fleet_counts) =
   add Glyph.Live_idle c.offline;
   Buffer.contents buf
 
-let format_company_infra_mix (grp : Wire_fleet.company_group) =
+let format_company_infra_mix (grp : Keeper_companies.company_group) =
   let parts = ref [] in
   if grp.docker_count > 0 then
     parts := (Int.to_string grp.docker_count ^ "dkr") :: !parts;
@@ -487,7 +487,7 @@ let format_company_infra_mix (grp : Wire_fleet.company_group) =
   | xs -> String.concat " " xs
 
 let company_group_header_row ~(model : Model.t) ~(theme : Theme.t) ~collapsed
-    (grp : Wire_fleet.company_group) : Table.row =
+    (grp : Keeper_companies.company_group) : Table.row =
   let arrow =
     if collapsed then Glyph.to_utf8 Glyph.Expand_closed
     else Glyph.to_utf8 Glyph.Expand_open
@@ -577,7 +577,7 @@ let render_narrow_company_rail ?precomputed_groups ?precomputed_ks
     match model.fleet.fleet_mode with
     | Nav.Fleet_companies ->
         List.concat_map
-          (fun (g : Wire_fleet.company_group) ->
+          (fun (g : Keeper_companies.company_group) ->
             let collapsed =
               Fleet_state.String_set.mem g.company
                 model.fleet.collapsed_companies
@@ -601,7 +601,7 @@ let render_narrow_company_rail ?precomputed_groups ?precomputed_ks
       model.fleet.keepers
       ~empty_msg:(Say.make ~ko:"표시할 키퍼가 없습니다" ~en:"No keepers match filter")
   else
-    let rail_context_fill (k : Wire_fleet.keeper_summary) =
+    let rail_context_fill (k : Wire_keepers_roster.keeper_summary) =
       match Observed.to_option k.context with
       | Some reading -> (
           match Fleet_live_state.context_display reading with
@@ -855,11 +855,11 @@ let render_narrow_company_rail ?precomputed_groups ?precomputed_ks
     end
 
 let aggregate_pulse_samples ~(model : Model.t)
-    (ks : Wire_fleet.keeper_summary list) =
+    (ks : Wire_keepers_roster.keeper_summary list) =
   let now_unix = model.freshness.last_wall_unix in
   let sparks =
     List.filter_map
-      (fun (k : Wire_fleet.keeper_summary) ->
+      (fun (k : Wire_keepers_roster.keeper_summary) ->
         match
           Fleet_roster.sparkline_24h ~now_unix ~keeper:k.name model.fleet
         with
@@ -870,7 +870,7 @@ let aggregate_pulse_samples ~(model : Model.t)
   match sparks with
   | [] -> [||]
   | _ :: _ ->
-      let n = Wire_fleet.pulse_window_slots_24h in
+      let n = Wire_turn_pulse.pulse_window_slots_24h in
       let sums = Array.make n 0.0 in
       List.iter
         (fun spark ->
@@ -903,13 +903,13 @@ let render_full_width_roster grid ~(rect : Rect.t) ~(theme : Theme.t)
     let roster_noise_flags visible_ks =
       let has_nonzero_trail =
         List.exists
-          (fun (k : Wire_fleet.keeper_summary) ->
+          (fun (k : Wire_keepers_roster.keeper_summary) ->
             Ops_common.keeper_incident_count model.incidents k.name > 0)
           visible_ks
       in
       let has_nonzero_spark =
         List.exists
-          (fun (k : Wire_fleet.keeper_summary) ->
+          (fun (k : Wire_keepers_roster.keeper_summary) ->
             List.exists
               (fun v -> Float.is_finite v && v > 0.0)
               (Fleet_roster.sparkline_24h ~now_unix:model.freshness.last_wall_unix
@@ -924,7 +924,7 @@ let render_full_width_roster grid ~(rect : Rect.t) ~(theme : Theme.t)
         let groups = company_groups_for_model ~model in
         let visible_ks =
           List.concat_map
-            (fun (grp : Wire_fleet.company_group) ->
+            (fun (grp : Keeper_companies.company_group) ->
               if
                 Fleet_state.String_set.mem grp.company
                   model.fleet.collapsed_companies
@@ -940,7 +940,7 @@ let render_full_width_roster grid ~(rect : Rect.t) ~(theme : Theme.t)
         in
         let rows =
           List.concat_map
-            (fun (grp : Wire_fleet.company_group) ->
+            (fun (grp : Keeper_companies.company_group) ->
               let collapsed =
                 Fleet_state.String_set.mem grp.company
                   model.fleet.collapsed_companies
@@ -990,7 +990,7 @@ let render_full_width_roster grid ~(rect : Rect.t) ~(theme : Theme.t)
         if bucket_h = 1 then begin
           let total_trail =
             List.fold_left
-              (fun acc (k : Wire_fleet.keeper_summary) ->
+              (fun acc (k : Wire_keepers_roster.keeper_summary) ->
                 acc + Ops_common.keeper_incident_count model.incidents k.name)
               0 ks
           in
@@ -1134,8 +1134,8 @@ let render_full_width_roster grid ~(rect : Rect.t) ~(theme : Theme.t)
 let rowless_lines_max = 3
 
 type rowless_keeper =
-  | Unreadable_line of Wire_fleet.unreadable_keeper
-  | Declared_line of Wire_fleet.declared_keeper
+  | Unreadable_line of Wire_keepers_roster.unreadable_keeper
+  | Declared_line of Wire_keepers_roster.declared_keeper
 
 let rowless_keepers (model : Model.t) =
   List.map (fun u -> Unreadable_line u) model.fleet.unreadable_keepers
@@ -1147,21 +1147,21 @@ let split_rowless_area ~(model : Model.t) (rect : Rect.t) =
   if h <= 0 then (rect, Rect.empty) else Rect.split_v rect ~top_h:(rect.h - h)
 
 let preparation_requirement_say = function
-  | Wire_fleet.Runtime_check_required ->
+  | Wire_keepers_roster.Runtime_check_required ->
       Say.make ~ko:"모델 연결 확인" ~en:"check model connection"
-  | Wire_fleet.Sandbox_check_required ->
+  | Wire_keepers_roster.Sandbox_check_required ->
       Say.make ~ko:"샌드박스 확인" ~en:"check sandbox"
-  | Wire_fleet.Declaration_invalid ->
+  | Wire_keepers_roster.Declaration_invalid ->
       Say.make ~ko:"선언 수정 필요" ~en:"fix declaration"
 
 let rowless_line ~(theme : Theme.t) ~bg ~lang = function
-  | Unreadable_line (u : Wire_fleet.unreadable_keeper) ->
+  | Unreadable_line (u : Wire_keepers_roster.unreadable_keeper) ->
       ( Typography.status ~bg theme Theme.Status_critical,
         Printf.sprintf "%s %s: %s" (Glyph.to_utf8 Glyph.Live_failing) u.name
           u.reason )
-  | Declared_line (d : Wire_fleet.declared_keeper) ->
+  | Declared_line (d : Wire_keepers_roster.declared_keeper) ->
       let style =
-        if List.mem Wire_fleet.Declaration_invalid d.requirements then
+        if List.mem Wire_keepers_roster.Declaration_invalid d.requirements then
           Typography.status ~bg theme Theme.Status_attention
         else Typography.whisper ~bg theme
       in
@@ -1269,7 +1269,7 @@ let render_with_history_rows
             | Nav.Fleet_companies ->
                 let uncollapsed =
                   List.concat_map
-                    (fun (g : Wire_fleet.company_group) ->
+                    (fun (g : Keeper_companies.company_group) ->
                       if
                         Fleet_state.String_set.mem g.company
                           model.fleet.collapsed_companies
@@ -1278,7 +1278,7 @@ let render_with_history_rows
                     groups
                 in
                 if uncollapsed <> [] then uncollapsed
-                else List.concat_map (fun (g : Wire_fleet.company_group) -> g.keepers) groups
+                else List.concat_map (fun (g : Keeper_companies.company_group) -> g.keepers) groups
             | Nav.Fleet_attention | Nav.Fleet_pulse_wall | Nav.Fleet_personal ->
                 Fleet_roster.filtered_keepers model.fleet
           in

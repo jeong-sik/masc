@@ -595,7 +595,7 @@ let test_scheduler_empty_diff_before_settlement () =
     nav = { initial.nav with workspace = Nav.Keepers } } in
   let at = Clock.Mono.of_ns settled in
   let reply = Msg.Reply_keeper_row { keeper = "alpha"; started_at = at;
-    observer_instance_id = "previous"; result = Ok (Masc_tui_protocol.Wire_fleet.Not_listed, None) } in
+    observer_instance_id = "previous"; result = Ok (Masc_tui_protocol.Wire_keepers_roster.Not_listed, None) } in
   let message = Msg.Http_reply { epoch = initial.epoch; reply } in
   let after, _ = Update.step ~now:at before message in
   let frame = App.mark_updated_frame ~before ~after message empty in
@@ -3582,7 +3582,7 @@ let test_queue_drawer_walks_all_http_pages () =
       | _ -> found) false (Ui_bus.drain bus) in
     if not found then (Eio.Time.sleep clock 0.001; await_reply keeper accept) in
   let queue keeper = fst (Model.drawer_queue ~keeper !model) in
-  let ids keeper = List.map (fun (row : Masc_tui_protocol.Wire_fleet.chat_operation) ->
+  let ids keeper = List.map (fun (row : Masc_tui_protocol.Wire_chat_operations.chat_operation) ->
       Keeper_chat_operation.Operation_id.to_string row.id) (queue keeper).operations in
   let complete = function Some (Ok ()) -> true | _ -> false in
   let failed = function Some (Error (Msg.Http_error {status=503; _})) -> true | _ -> false in
@@ -3590,7 +3590,7 @@ let test_queue_drawer_walks_all_http_pages () =
   await_reply alpha failed;
   Alcotest.(check (list string)) "a second-page error retains every first-page id" expected_first (ids alpha);
   let batch keeper =
-    Option.map (fun (batch : Masc_tui_protocol.Wire_fleet.running_chat_batch) ->
+    Option.map (fun (batch : Masc_tui_protocol.Wire_chat_operations.running_chat_batch) ->
         (Keeper_chat_operation.Operation_id.to_string batch.execution_id, batch.member_count))
       (queue keeper).running_batch
   in
@@ -5630,7 +5630,7 @@ let test_timeout_budgets_and_reattach_on_timeout_detail () =
       , Cmd.Post_keeper_lifecycle
           {
             keeper = "alpha";
-            op = Masc_tui_protocol.Wire_fleet.Keeper_boot;
+            op = Masc_tui_protocol.Wire_keeper_lifecycle.Keeper_boot;
             expected_workspace = None;
             req_seq = 1;
             modal_submission_id = None;
@@ -5639,7 +5639,7 @@ let test_timeout_budgets_and_reattach_on_timeout_detail () =
       , Cmd.Post_keeper_lifecycle
           {
             keeper = "alpha";
-            op = Masc_tui_protocol.Wire_fleet.Keeper_shutdown;
+            op = Masc_tui_protocol.Wire_keeper_lifecycle.Keeper_shutdown;
             expected_workspace = None;
             req_seq = 2;
             modal_submission_id = None;
@@ -5648,7 +5648,7 @@ let test_timeout_budgets_and_reattach_on_timeout_detail () =
       , Cmd.Post_keeper_lifecycle
           {
             keeper = "alpha";
-            op = Masc_tui_protocol.Wire_fleet.Keeper_reset;
+            op = Masc_tui_protocol.Wire_keeper_lifecycle.Keeper_reset;
             expected_workspace = None;
             req_seq = 3;
             modal_submission_id = None;
@@ -5658,7 +5658,7 @@ let test_timeout_budgets_and_reattach_on_timeout_detail () =
           {
             keeper = "alpha";
             op =
-              Masc_tui_protocol.Wire_fleet.Keeper_resume
+              Masc_tui_protocol.Wire_keeper_lifecycle.Keeper_resume
                 { operator_operation_id = "op-1" };
             expected_workspace = None;
             req_seq = 4;
@@ -5703,7 +5703,7 @@ let test_timeout_budgets_and_reattach_on_timeout_detail () =
       , Cmd.Post_keeper_lifecycle
           {
             keeper = "alpha";
-            op = Masc_tui_protocol.Wire_fleet.Keeper_wakeup;
+            op = Masc_tui_protocol.Wire_keeper_lifecycle.Keeper_wakeup;
             expected_workspace = None;
             req_seq = 5;
             modal_submission_id = None;
@@ -5712,7 +5712,7 @@ let test_timeout_budgets_and_reattach_on_timeout_detail () =
       , Cmd.Post_keeper_lifecycle
           {
             keeper = "alpha";
-            op = Masc_tui_protocol.Wire_fleet.Keeper_pause;
+            op = Masc_tui_protocol.Wire_keeper_lifecycle.Keeper_pause;
             expected_workspace = None;
             req_seq = 6;
             modal_submission_id = None;

@@ -142,13 +142,13 @@ val keeper_idle_badge : Glyph.t * Theme.status_token * Say.t
 
 val keeper_live_status :
   has_attention:bool ->
-  Wire_fleet.keeper_summary ->
+  Wire_keepers_roster.keeper_summary ->
   Glyph.t * Theme.status_token * Say.t
 (** Strictly project Channel 1 ([has_attention]) and Channel 2
     ([keeper_summary.health]) onto a width-1 geometric glyph, status tone, and
     bilingual label. Never reads Channel 3 historical incidents. *)
 
-val activation_label : Wire_fleet.activation_mode -> Say.t
+val activation_label : Wire_keepers_roster.activation_mode -> Say.t
 
 val keeper_sandbox_tag :
   model:Model.t -> string -> string * Theme.status_token
@@ -159,7 +159,7 @@ val keeper_sandbox_label :
 (** Use the measured backend, or the declared profile without a health claim. *)
 
 val human_runtime_label :
-  model:Model.t -> Wire_fleet.keeper_summary -> string
+  model:Model.t -> Wire_keepers_roster.keeper_summary -> string
 (** Resolve a clean human runtime/model label via
     {!Wire_runtime.human_runtime_slot_label}, stripping raw provider hashes,
     followed by the account email {!Runtime_store.runtime_account_email}
@@ -169,7 +169,7 @@ val keeper_candle_milli : model:Model.t -> string -> int option
 (** Spendable balance as observed by the ledger or the fleet roster. *)
 
 val keeper_turn_summary :
-  model:Model.t -> Wire_fleet.keeper_summary -> string
+  model:Model.t -> Wire_keepers_roster.keeper_summary -> string
 (** For a running turn: its lane, its activity once the turn has a preview,
     and how long it has run while the fresh turns snapshot holds it.
     Otherwise the current task, or the activation mode. *)

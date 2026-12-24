@@ -2,10 +2,10 @@ open Masc_tui_protocol
 
 type t =
   | Waiting_for_content
-  | Receiving_delta of Wire_fleet.model_content_channel
+  | Receiving_delta of Wire_chat_stream.model_content_channel
   | Receiving_response of {
       owner : Wire_chat_journal.response_owner;
-      blocks : Wire_fleet.model_content_activity list;
+      blocks : Wire_chat_stream.model_content_activity list;
     }
   | Response_stopped of Wire_chat_journal.response_owner
 
@@ -16,7 +16,7 @@ let current_channel = function
   | Receiving_delta channel -> Some channel
   | Receiving_response { blocks; _ } ->
       List.find_map
-        (fun (block : Wire_fleet.model_content_activity) ->
+        (fun (block : Wire_chat_stream.model_content_activity) ->
           match block.content_state with
           | Content_observed -> Some block.channel
           | Content_ended -> None)
@@ -28,7 +28,7 @@ let response_owner = function
 
 let start_response owner = Receiving_response { owner; blocks = [] }
 
-let note_content current (event : Wire_fleet.model_content_activity) =
+let note_content current (event : Wire_chat_stream.model_content_activity) =
   let compare = Wire_chat_journal.compare_response_owner in
   let start () = Some (Receiving_response { owner = event.owner; blocks = [ event ] }) in
   match current with
@@ -39,7 +39,7 @@ let note_content current (event : Wire_fleet.model_content_activity) =
       if order < 0 then None
       else if order > 0 then start ()
       else
-        let same_block (block : Wire_fleet.model_content_activity) =
+        let same_block (block : Wire_chat_stream.model_content_activity) =
           Int.equal block.block_index event.block_index
         in
         match blocks with

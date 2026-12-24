@@ -116,21 +116,21 @@ let sample_facts ~keeper : Wire_keeper_memory.keeper_memory_facts =
     events_read_error = None;
   }
 
-let sample_keeper name : Wire_fleet.keeper_summary =
+let sample_keeper name : Wire_keepers_roster.keeper_summary =
   {
     name;
     group = Some "Core";
     company = "Core";
-    health = Wire_fleet.Keeper_healthy;
+    health = Wire_keepers_roster.Keeper_healthy;
     paused = false;
     keepalive_running = true;
-    activation_mode = Wire_fleet.Activation_autonomous;
+    activation_mode = Wire_keepers_roster.Activation_autonomous;
     runtime_id = "claude-sonnet";
     model_id = Some "claude-sonnet";
     current_task_id = None;
     context =
       obs
-        (Wire_fleet.Context_measured
+        (Wire_keepers_roster.Context_measured
            {
              ratio = Some 0.25;
              tokens = 50_000;

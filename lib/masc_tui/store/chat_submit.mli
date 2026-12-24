@@ -46,7 +46,7 @@ val resolve_steer : keeper:string -> Model.t -> steer_resolution
 val build_chat_submit_cmd :
   Model.t ->
   Drafts.pending_message ->
-  mode:Wire_fleet.submit_mode ->
+  mode:Wire_chat_submit.submit_mode ->
   is_btw:bool ->
   Cmd.t
 

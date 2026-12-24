@@ -36,11 +36,11 @@ val selected_board_post_for_crud : Model.t -> Wire_board.board_post option
 val thread_vote_target :
   post_id:string -> Knowledge_state.t -> Knowledge_state.vote_target option
 
-val keeper_is_offline : Wire_fleet.keeper_health -> bool
+val keeper_is_offline : Wire_keepers_roster.keeper_health -> bool
 
 val selected_keeper_name_for_lifecycle : Model.t -> string option
 
-val selected_keeper_for_lifecycle : Model.t -> Wire_fleet.keeper_summary option
+val selected_keeper_for_lifecycle : Model.t -> Wire_keepers_roster.keeper_summary option
 
 val active_keeper_for_tab : Nav.keeper_tab -> Model.t -> string option
 

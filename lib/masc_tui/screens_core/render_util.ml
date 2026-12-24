@@ -42,7 +42,7 @@ let sandbox_status row =
       status ~tag:"vm" ~backend:g.backend ~glyph tone
         (Wire_infra.guest_presence_name g.presence)
   | Wire_infra.Sandbox_ssh_keeper { pool; _ } ->
-      let ssh = status ~tag:"ssh" ~backend:(Wire_fleet.sandbox_profile_label Profile_remote_ssh) in
+      let ssh = status ~tag:"ssh" ~backend:(Wire_keepers_roster.sandbox_profile_label Profile_remote_ssh) in
       (match pool.reachability with
        | Wire_infra.Ssh_reachable _ -> ssh ~glyph:Glyph.Live_healthy Theme.Status_ok "reachable"
        | Wire_infra.Ssh_unreachable _ -> ssh ~glyph:Glyph.Live_failing Theme.Status_critical "unreachable"
@@ -63,12 +63,12 @@ let sandbox_status row =
         state = "previous"; label = old.label ^ " (previous)"; tag = old.tag ^ "?" }
   | Infra_store.Declared { profile; _ } ->
       let tag = match profile with
-        | Wire_fleet.Profile_microvm -> "vm"
-        | Wire_fleet.Profile_remote_ssh -> "ssh"
-        | Wire_fleet.Profile_docker -> "dkr"
-        | Wire_fleet.Profile_other s -> s
+        | Wire_keepers_roster.Profile_microvm -> "vm"
+        | Wire_keepers_roster.Profile_remote_ssh -> "ssh"
+        | Wire_keepers_roster.Profile_docker -> "dkr"
+        | Wire_keepers_roster.Profile_other s -> s
       in
-      declared ~tag ~backend:(Wire_fleet.sandbox_profile_label profile)
+      declared ~tag ~backend:(Wire_keepers_roster.sandbox_profile_label profile)
 
 let sandbox_socket = function
   | Wire_infra.Socket_present _ -> Glyph.Live_healthy, Theme.Status_ok, "present"

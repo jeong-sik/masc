@@ -2163,12 +2163,12 @@ let render_micro_cockpit grid ~cache ~(body : Rect.t) ~(theme : Theme.t)
                | last :: _ ->
                    let prefix =
                      match last.role with
-                     | Wire_fleet.Role_user | Wire_fleet.Role_peer _ ->
+                     | Wire_chat_history.Role_user | Wire_chat_history.Role_peer _ ->
                          Glyph.to_utf8 Glyph.Prompt_caret
-                     | Wire_fleet.Role_assistant -> Glyph.to_utf8 Glyph.Live_healthy
-                     | Wire_fleet.Role_tool -> Glyph.to_utf8 Glyph.Tool_square
-                     | Wire_fleet.Role_system -> Glyph.to_utf8 Glyph.Separator_dot
-                     | Wire_fleet.Role_request_failure ->
+                     | Wire_chat_history.Role_assistant -> Glyph.to_utf8 Glyph.Live_healthy
+                     | Wire_chat_history.Role_tool -> Glyph.to_utf8 Glyph.Tool_square
+                     | Wire_chat_history.Role_system -> Glyph.to_utf8 Glyph.Separator_dot
+                     | Wire_chat_history.Role_request_failure ->
                          Glyph.to_utf8 Glyph.Live_failing
                    in
                    let one_line =
@@ -2224,7 +2224,7 @@ let sidebar_keeper_counts (m : Model.t) =
   | None ->
       let rec count run tot = function
         | [] -> (run, tot)
-        | (k : Wire_fleet.keeper_summary) :: rest ->
+        | (k : Wire_keepers_roster.keeper_summary) :: rest ->
             let run' =
               if k.keepalive_running && not k.paused then run + 1 else run
             in

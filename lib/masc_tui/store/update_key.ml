@@ -1296,7 +1296,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                                            Wire_attachment.is_raster_image_mime
                                              a.mime_type)
                                     |> List.map
-                                         Wire_fleet.retained_image_of_attachment
+                                         Wire_chat_history.retained_image_of_attachment
                               in
                               match board_imgs with
                               | [] ->

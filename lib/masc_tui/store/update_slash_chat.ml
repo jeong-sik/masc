@@ -131,7 +131,7 @@ let paste_image ~now (m : Model.t) =
     ] )
 
 let play ~now (m : Model.t) (arg_opt : string option) =
-  let dispatch_remote (img : Wire_fleet.retained_image) =
+  let dispatch_remote (img : Wire_chat_history.retained_image) =
     let label =
       match img.filename with
       | Some f when not (String.equal (String.trim f) "") -> String.trim f
@@ -224,7 +224,7 @@ let play ~now (m : Model.t) (arg_opt : string option) =
             | Some idx when idx >= 1 -> List.nth_opt media (idx - 1)
             | Some _ | None ->
                 List.find_opt
-                  (fun (img : Wire_fleet.retained_image) ->
+                  (fun (img : Wire_chat_history.retained_image) ->
                     (match img.attachment_id with
                     | Some id ->
                         contains_ci id
@@ -256,7 +256,7 @@ let page ~now (m : Model.t) ~(page : int) ~(target : string option) =
     | Some keeper ->
         List.rev (Chat_media.collect_chat_documents ~model:m ~keeper)
   in
-  let label_of (doc : Wire_fleet.retained_image) =
+  let label_of (doc : Wire_chat_history.retained_image) =
     match doc.filename with
     | Some f when not (String.equal (String.trim f) "") ->
         Filename.basename (String.trim f)
@@ -266,7 +266,7 @@ let page ~now (m : Model.t) ~(page : int) ~(target : string option) =
             String.trim id
         | Some _ | None -> Filename.basename doc.media_path)
   in
-  let switch_to (doc : Wire_fleet.retained_image) =
+  let switch_to (doc : Wire_chat_history.retained_image) =
     let label = label_of doc in
     let fleet =
       Fleet_transcript_view.set_document_page ~url:doc.media_path ~page m.fleet
@@ -298,7 +298,7 @@ let page ~now (m : Model.t) ~(page : int) ~(target : string option) =
         | Some idx when idx >= 1 -> List.nth_opt docs (idx - 1)
         | Some _ | None ->
             List.find_opt
-              (fun (doc : Wire_fleet.retained_image) ->
+              (fun (doc : Wire_chat_history.retained_image) ->
                 (match doc.attachment_id with
                 | Some id ->
                     contains_ci id

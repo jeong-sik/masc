@@ -76,7 +76,7 @@ let keeper_company_of ~(model : Model.t) keeper =
   | Some k when not (String.equal (String.trim k.company) "") -> k.company
   | Some _ | None ->
       Option.value ~default:"ungrouped"
-        (Wire_fleet.classify_company_single ~group:None keeper)
+        (Wire_keepers_roster.classify_company_single ~group:None keeper)
 
 (* One cleanup result in the inspector: what it did, and when. *)
 let cleanup_text ~lang ~now_unix = function
@@ -602,7 +602,7 @@ let draw_sandbox_inspector ?(scroll = 0) ~grid ~cache ~(rect : Rect.t)
         let rect = H.pad_content ~bp inner in
         let notice_h = U.draw_sandbox_detail_notice grid ~rect ~theme ~lang ~keeper ~infra:inf ~fallback in
         let _, rect = Rect.split_v rect ~top_h:notice_h in
-        let profile = Wire_fleet.sandbox_profile_label profile in
+        let profile = Wire_keepers_roster.sandbox_profile_label profile in
         H.draw_empty_notice ~grid ~rect ~theme
           (Say.resolve lang (Say.make
              ~ko:("등록 프로필 · " ^ profile) ~en:("Declared profile · " ^ profile)))

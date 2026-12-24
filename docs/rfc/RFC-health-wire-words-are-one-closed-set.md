@@ -46,7 +46,7 @@ TUI 와 Dashboard 가 키퍼 `health` 를 읽는 요청은 둘 다 `/api/v1/gate
 
 ### 1.2 읽는 쪽
 
-- TUI `Wire_fleet.keeper_health_of_string` (`wire_fleet.ml:657`)는 25개 낱말을 9개 변형으로 접는다. 서버의 4개와 겹치는 것은 `healthy` `idle` `failing` `offline` 이다. `working` `in_turn` `busy` `degraded` `warning` `recovering` `paused` `booting` `starting` 같은 21개는 서버의 `keeper_health` 에 없다. 변형 9개 중 `Keeper_working` `Keeper_degraded` `Keeper_recovering` `Keeper_paused` `Keeper_booting` 5개는 `keeper_health_of_string` 말고는 `lib/masc_tui` 에서 값으로 만드는 곳이 없다. 이 경로에서는 서버 낱말로 만들 수 없는 변형이다(D1 표, #56872).
+- TUI `Wire_keepers_roster.keeper_health_of_string`는 25개 낱말을 9개 변형으로 접는다. 서버의 4개와 겹치는 것은 `healthy` `idle` `failing` `offline` 이다. `working` `in_turn` `busy` `degraded` `warning` `recovering` `paused` `booting` `starting` 같은 21개는 서버의 `keeper_health` 에 없다. 변형 9개 중 `Keeper_working` `Keeper_degraded` `Keeper_recovering` `Keeper_paused` `Keeper_booting` 5개는 `keeper_health_of_string` 말고는 `lib/masc_tui` 에서 값으로 만드는 곳이 없다. 이 경로에서는 서버 낱말로 만들 수 없는 변형이다(D1 표, #56872).
 - Dashboard 는 낱말을 문자열 비교로 읽는다.
   - `keeper-group-bar.ts` 의 `isKeeperFaulted`: `unhealthy` `fault` `error` `degraded`.
   - `keeper-diagnostics.ts`: `failing` `failed` `degraded` `error` `crashed`.

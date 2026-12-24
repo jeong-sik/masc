@@ -292,7 +292,7 @@ type inspector_fetched_image = {
 }
 
 type image_inspector_state = {
-  images : Wire_fleet.retained_image list;
+  images : Wire_chat_history.retained_image list;
   index : int;
   zoom : float;
   pan_x : float;
@@ -362,10 +362,10 @@ type t = {
 }
 
 val current_inspected_image :
-  image_inspector_state -> Wire_fleet.retained_image option
+  image_inspector_state -> Wire_chat_history.retained_image option
 val open_image_inspector :
   read:Observed.read ->
-  images:Wire_fleet.retained_image list ->
+  images:Wire_chat_history.retained_image list ->
   ?index:int ->
   t ->
   t
@@ -898,7 +898,7 @@ type pulse_hero_metrics = {
   candle_circulating_milli : string option;
 }
 
-val effective_scorecard : t -> Wire_fleet.daily_scorecard
+val effective_scorecard : t -> Wire_dashboard_shell.daily_scorecard
 (** Merge [fleet.shell.scorecard_24h] with authoritative live readings from
     [work.planning]/[backlog_counts], [work.verifications], [fleet.keepers]
     24h turn pulses, [runtime.models_metrics]/[runtime_metrics]/[keeper_costs],
@@ -906,7 +906,7 @@ val effective_scorecard : t -> Wire_fleet.daily_scorecard
 
 val pulse_hero_metrics_with :
   ?company_count:int ->
-  ?scorecard:Wire_fleet.daily_scorecard ->
+  ?scorecard:Wire_dashboard_shell.daily_scorecard ->
   t ->
   pulse_hero_metrics
 (** Like {!pulse_hero_metrics}, reusing precomputed [company_count] and/or
@@ -957,7 +957,7 @@ val keeper_failing_since : name:string -> t -> float option
     keeper is paused or its health is not failing, degraded or recovering. *)
 
 val keeper_turn_failure_streak :
-  name:string -> t -> Wire_fleet.turn_failure_streak option
+  name:string -> t -> Wire_keeper_diagnostics.turn_failure_streak option
 (** The run of failed turns behind a failing keeper, from the roster
     diagnostics' [turn_failure_streak], under the rule of
     {!keeper_failing_since}. Its start is [None] for a streak restored when

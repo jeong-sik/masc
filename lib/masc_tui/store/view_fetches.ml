@@ -240,7 +240,7 @@ let sandbox_detail_fetch ?keeper (m : Model.t) =
                && Nav.equal_keeper_tab m.fleet.keeper_dive_tab
                     Nav.Keeper_work_sandbox ->
             Option.map
-              (fun (k : Wire_fleet.keeper_summary) -> k.name)
+              (fun (k : Wire_keepers_roster.keeper_summary) -> k.name)
               (Fleet_roster.selected_keeper_summary m.fleet)
         | Nav.Infra when Nav.equal_infra_tab m.infra.active_tab Nav.Infra_sandboxes ->
             Model.selected_sandbox_keeper m
@@ -265,7 +265,7 @@ let needs_keeper_turn ~force ~keeper (m : Model.t) =
   needs_fetch ~force m.fleet.turns
   || Option.exists
        (fun rows ->
-         not (List.exists (fun (row : Wire_fleet.keeper_turn_row) ->
+         not (List.exists (fun (row : Wire_keeper_turns.keeper_turn_row) ->
                   String.equal row.keeper_name keeper) rows))
        (Observed.to_option m.fleet.turns)
 
@@ -2027,17 +2027,17 @@ let hydrate_chat_tool_results ?(allow_next_page = false) ?keeper (m : Model.t) =
           (function
             | Chat_transcript.Section_history msgs ->
                 List.iter
-                  (fun (msg : Wire_fleet.chat_message) ->
+                  (fun (msg : Wire_chat_history.chat_message) ->
                     (match msg.role with
-                    | Wire_fleet.Role_tool -> push_eid msg.execution_id
-                    | Wire_fleet.Role_user
-                    | Wire_fleet.Role_peer _
-                    | Wire_fleet.Role_assistant
-                    | Wire_fleet.Role_system
-                    | Wire_fleet.Role_request_failure ->
+                    | Wire_chat_history.Role_tool -> push_eid msg.execution_id
+                    | Wire_chat_history.Role_user
+                    | Wire_chat_history.Role_peer _
+                    | Wire_chat_history.Role_assistant
+                    | Wire_chat_history.Role_system
+                    | Wire_chat_history.Role_request_failure ->
                         ());
                     List.iter
-                      (fun (step : Wire_fleet.trace_tool_step) ->
+                      (fun (step : Wire_chat_history.trace_tool_step) ->
                         push_eid step.execution_id)
                       msg.trace_tools)
                   msgs

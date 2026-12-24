@@ -2,7 +2,7 @@
 
     The server measures the fleet while a client is connected and tells each
     connection what changed ([Server_routes_http_routes_fleet_stream]). The
-    terminal client reads the frames with [Wire_fleet.decode_fleet_stream_event].
+    terminal client reads the frames with [Wire_fleet_stream.decode_fleet_stream_event].
 
     Times are epoch seconds. No event carries an age: an age changes on every
     read, so two readings of the same fleet would never compare equal. *)

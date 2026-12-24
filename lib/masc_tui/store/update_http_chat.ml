@@ -4,12 +4,12 @@ open Masc_tui_protocol
 let on_fleet f (m : Model.t) = { m with fleet = f m.fleet }
 
 let confirm_pending_txs_from_history ~now ~keeper
-    (page : Wire_fleet.chat_history_page) drafts =
+    (page : Wire_chat_history.chat_history_page) drafts =
   let open Fleet_state in
   let inputs, terminals =
     List.fold_left
-      (fun (inputs, terminals) (row : Wire_fleet.chat_message) ->
-        match Wire_fleet.accepted_input_operation row, Wire_fleet.terminal_operation row with
+      (fun (inputs, terminals) (row : Wire_chat_history.chat_message) ->
+        match Wire_chat_history.accepted_input_operation row, Wire_chat_history.terminal_operation row with
         | Some op, _ -> (String_map.add op row.content inputs, terminals)
         | None, Some op -> (inputs, String_set.add op terminals)
         | None, None -> (inputs, terminals))
@@ -77,7 +77,7 @@ let discord_reply ~(request : Wire_discord_reply.request) ~(workspace : Wire_com
          in
          ({ m with discord_replies; inline_modal; nav }, []))
 
-let chat_queue ~now ~keeper ~(requested_at : Clock.Mono.t) ~(operations : Wire_fleet.chat_operation list) ~(running_batch : Wire_fleet.running_chat_batch option)
+let chat_queue ~now ~keeper ~(requested_at : Clock.Mono.t) ~(operations : Wire_chat_operations.chat_operation list) ~(running_batch : Wire_chat_operations.running_chat_batch option)
     (result : (unit, Msg.http_error) result option) (m : Model.t) =
   let prior = Fleet_chat_stream.chat_queue_for ~keeper m.fleet in
   let previous = match prior.read with
@@ -98,7 +98,7 @@ let chat_queue ~now ~keeper ~(requested_at : Clock.Mono.t) ~(operations : Wire_f
       let drafts = match operations with
         | [] -> m.drafts
         | _ :: _ ->
-            let recorded = List.fold_left (fun ids (operation : Wire_fleet.chat_operation) ->
+            let recorded = List.fold_left (fun ids (operation : Wire_chat_operations.chat_operation) ->
               Fleet_state.String_set.add (Keeper_chat_operation.Operation_id.to_string operation.id) ids)
               Fleet_state.String_set.empty operations in
             Drafts.recover_queued_operations ~now ~requested_at ~keeper
@@ -144,7 +144,7 @@ let chat_absence ~now ~keeper ~operation_id ~(requested_at : Clock.Mono.t) (m : 
   ({ m with drafts }, [])
 
 let chat_status ~now ~keeper ~operation_id ~(requested_at : Clock.Mono.t)
-    (result : (Wire_fleet.chat_operation, Msg.http_error) result) (m : Model.t) =
+    (result : (Wire_chat_operations.chat_operation, Msg.http_error) result) (m : Model.t) =
   match result with
   | Ok operation ->
       let tx = Drafts.pending_txs_for_keeper ~keeper m.drafts
@@ -178,7 +178,7 @@ let chat_status ~now ~keeper ~operation_id ~(requested_at : Clock.Mono.t)
         ~context:(Say.make ~ko:"대화 요청 상태 조회" ~en:"Chat operation read") err m
 
 let chat_history ~now ~keeper
-    (result : (Wire_fleet.chat_history_page, Msg.http_error) result) (m : Model.t) =
+    (result : (Wire_chat_history.chat_history_page, Msg.http_error) result) (m : Model.t) =
   match result with
   | Ok page ->
       let fleet =

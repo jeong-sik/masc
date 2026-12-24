@@ -79,7 +79,7 @@ let roster_updated ~now (m : Model.t) (fleet : Fleet_state.t) =
   (next, cmds)
 
 let dashboard_shell ~now
-    (result : (Wire_fleet.dashboard_shell, Msg.http_error) result) (m : Model.t) =
+    (result : (Wire_dashboard_shell.dashboard_shell, Msg.http_error) result) (m : Model.t) =
   match result with
   | Ok shell ->
       let freshness, fleet0 =
@@ -108,7 +108,7 @@ let dashboard_shell ~now
         ~en:"Dashboard shell fetch" err m
 
 let keepers_roster ~now ~(started_at : Clock.Mono.t)
-    (result : (Wire_fleet.keepers_roster * Wire_fleet.keeper_roster_extras option * string option,
+    (result : (Wire_keepers_roster.keepers_roster * Wire_keepers_roster.keeper_roster_extras option * string option,
        Msg.http_error)
       result)
     (m : Model.t) =
@@ -141,7 +141,7 @@ let keepers_roster ~now ~(started_at : Clock.Mono.t)
         ~en:"Keepers roster fetch" err m
 
 let keeper_row ~now ~keeper ~observer_instance_id ~(started_at : Clock.Mono.t)
-    (result : (Wire_fleet.named_roster_row * Wire_fleet.candle_observation option,
+    (result : (Wire_keepers_roster.named_roster_row * Wire_keepers_roster.candle_observation option,
        Msg.http_error)
       result)
     (m : Model.t) =
@@ -163,7 +163,7 @@ let keeper_row ~now ~keeper ~observer_instance_id ~(started_at : Clock.Mono.t)
            (next, Cmd.Http_get { epoch = next.epoch; req = Cmd.Get_keepers_roster } :: cmds))
 
 let keeper_turns ~now ~(started_at : Clock.Mono.t)
-    (result : (Wire_fleet.keeper_turn_row list * string option,
+    (result : (Wire_keeper_turns.keeper_turn_row list * string option,
        Msg.http_error)
       result)
     (m : Model.t) =
@@ -199,7 +199,7 @@ let keeper_turns ~now ~(started_at : Clock.Mono.t)
       |> continue_turn_refresh m
 
 let keeper_turn_records ~now ~keeper
-    (result : (Wire_fleet.keeper_turn_records, Msg.http_error) result) (m : Model.t) =
+    (result : (Wire_turn_context_fill.keeper_turn_records, Msg.http_error) result) (m : Model.t) =
   match result with
   | Ok records ->
       ( {
@@ -224,7 +224,7 @@ let keeper_turn_records ~now ~keeper
         ~en:"Turn records fetch" err m
 
 let turn_interrupt ~now ~keeper ~(target : Cmd.keeper_turn_interrupt_target)
-    (result : (Wire_fleet.turn_interrupt_response, Msg.http_error) result) (m : Model.t) =
+    (result : (Wire_turn_interrupt.turn_interrupt_response, Msg.http_error) result) (m : Model.t) =
   match result with
   | Ok resp ->
       (* The follow-up turns read refreshes the control token. This older

@@ -4,6 +4,8 @@
 From MascPatchbayAddonChain Require Import PatchbayAddonChainLaws.
 From MascPatchbayAddonChain Require Composition.
 
+Print Assumptions only_a_request_without_a_ledger_is_sent.
+Print Assumptions a_pass_goes_on_with_the_ledger_it_found.
 Print Assumptions settling_moves_forward.
 Print Assumptions aborting_moves_forward.
 Print Assumptions emitting_moves_forward.
@@ -28,3 +30,8 @@ Print Assumptions Composition.a_restart_closes_every_open_ledger.
 Print Assumptions Composition.reading_during_the_act_lets_an_aborted_request_run.
 Print Assumptions Composition.removing_receipts_before_the_record_hides_a_confirmed_run.
 Print Assumptions Composition.a_rewritten_record_hides_a_confirmed_run.
+Print Assumptions Composition.a_request_is_sent_by_one_pass.
+Print Assumptions Composition.every_ledger_is_one_history.
+Print Assumptions Composition.an_event_reaches_the_worker_at_most_once.
+Print Assumptions Composition.a_completion_of_an_event_ran_once.
+Print Assumptions Composition.an_event_handed_over_four_times_runs_once.

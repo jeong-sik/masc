@@ -848,9 +848,8 @@ let test_a_receipt_whose_instance_records_were_removed_does_not_close_as_never_r
          ~action_id:receipt.action_id ~subject_key:receipt.subject_key
          ~input_revision_digest:receipt.input_revision_digest |> unwrap
      with
-     | AC.Admit_prepare _ -> ()
-     | AC.Already_in_flight _ | AC.Pending_terminal_settlement _ | AC.Skip_already_emitted _ ->
-       fail "the receipt was not put back to before Act");
+     | AC.Opened _ -> ()
+     | AC.Held _ -> fail "the receipt was not put back to before Act");
     declare ~enabled:false;
     await clock (fun () -> Option.is_none (live_instance config));
     declare ~enabled:true;

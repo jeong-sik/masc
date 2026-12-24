@@ -180,21 +180,24 @@ val read_receipt :
     not this schema, or names another request is [Error]. *)
 
 type dispatch_admission =
-  | Admit_prepare of chain_receipt
-  | Already_in_flight of chain_receipt
-  | Pending_terminal_settlement of chain_receipt
-  | Skip_already_emitted of chain_receipt
+  | Opened of chain_receipt
+      (** This call wrote the receipt. The caller sends [Act] to its
+          instance. *)
+  | Held of chain_receipt
+      (** The receipt was there. The caller sends nothing and moves it
+          forward. *)
 
-(** With no receipt for [request_id], persists [Preparing_dispatch] fixed to
-    [instance_id] and answers [Admit_prepare]: the caller then sends [Act] to
-    that instance. With a receipt, answers by its phase and returns the stored
-    receipt, whose [instance_id] stays the one first recorded even when this
-    call names another. A stored receipt that names a different patch, cable,
-    add-on, action, subject or input revision is an [Error].
+(** Asks [Patchbay_addon_chain_laws.claim_of] what this call does with the
+    request. With no receipt for [request_id] it persists
+    [Preparing_dispatch] fixed to [instance_id] and answers [Opened]. With one
+    it answers [Held] and returns the stored receipt, whose [instance_id]
+    stays the one first recorded even when this call names another. A stored
+    receipt that names a different patch, cable, add-on, action, subject or
+    input revision is an [Error].
 
     The read and the write are two steps with no lock between them. The
     caller runs the calls for one [request_id] one after another; two
-    interleaved calls can both receive [Admit_prepare]. For the same instance
+    interleaved calls can both receive [Opened]. For the same instance
     the worker still runs the action once, because [Lane_addon_runtime] keys
     its own receipt on [(instance_id, request_id)]. *)
 val acquire_dispatch :

@@ -1,4 +1,17 @@
 
+type 'a claim =
+| Opens
+| Goes_on of 'a
+| Names_another
+
+(** val claim_of : ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 -> 'a1 claim **)
+
+let claim_of same_action ledger brought =
+  match ledger with
+  | Some held ->
+    if same_action held brought then Goes_on held else Names_another
+  | None -> Opens
+
 type ('d, 'r) outcome =
 | Action_confirmed of 'd
 | Action_aborted of 'r

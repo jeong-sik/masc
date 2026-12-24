@@ -1,4 +1,11 @@
 
+type 'a claim =
+| Opens
+| Goes_on of 'a
+| Names_another
+
+val claim_of : ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 -> 'a1 claim
+
 type ('d, 'r) outcome =
 | Action_confirmed of 'd
 | Action_aborted of 'r

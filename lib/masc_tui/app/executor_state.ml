@@ -100,7 +100,7 @@ let create ~sw ~io ~worker ~clock ~cli ~bus ?credential ?bearer_token
   let backend =
     match voice_backend with
     | Some b -> b
-    | None -> Executor_voice.dynamic_voice_backend ~io ~clock 
+    | None -> Executor_voice.dynamic_voice_backend ~io ~clock
           ~endpoint:(fun () -> Account_connection.endpoint account)
   in
   let voice_runner =

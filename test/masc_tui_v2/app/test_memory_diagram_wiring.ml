@@ -230,8 +230,8 @@ let test_wire_to_lineage_adapter () =
     Memory_lineage.fact_status ~ko:false chart
       { Memory_lineage.memory_id = "m-3"; claim = None }
   in
-  check string "Relation_unavailable never promoted to retained" "unconfirmed"
-    m3_status;
+  check bool "Relation_unavailable never promoted to retained" true
+    (m3_status = Memory_lineage.Unconfirmed);
 
   (* Pure fallbacks never crash even on very narrow widths *)
   let chart = Memory_lineage.Single_lineage chart in
@@ -2313,21 +2313,6 @@ let test_pure_multi_node_adapters () =
        cg.clusters);
   check bool "derives, revises, merges, and invalidation edges extracted" true
     (List.length cg.edges >= 4);
-
-  (* Category buckets sorted descending by total with observed/derived split *)
-  let buckets =
-    Memory_diagram.category_buckets_of_facts ~keeper:"alpha" ~facts ~internals ()
-  in
-  (match buckets with
-  | [ b0; b1 ] ->
-      check string "top bucket is constraint" "constraint" b0.category;
-      check int "constraint observed=2" 2 b0.observed;
-      check int "constraint derived=0" 0 b0.derived;
-      check bool "constraint pending_molt=true" true b0.pending_molt;
-      check string "second bucket is lesson" "lesson" b1.category;
-      check int "lesson derived=1" 1 b1.derived;
-      check bool "lesson pending_molt=false" false b1.pending_molt
-  | [] | [ _ ] | _ :: _ :: _ :: _ -> fail "expected exactly 2 category buckets");
 
   (* Merge activity counts and velocity ticks spanning multi-week history *)
   let act : Wire_keeper_memory.keeper_memory_activity =

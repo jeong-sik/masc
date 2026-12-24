@@ -2178,7 +2178,12 @@ describe('workspaces/work', () => {
     expect(controls.querySelector('summary')!.textContent).toContain('모두 자동으로 허용합니다')
     expect(controls.querySelector<HTMLSelectElement>('select[aria-label="워크스페이스 Gate 모드"]')!.value).toBe('always_allow')
     await pick(0)
-    expect(personOnly()).not.toBeNull()
+    // The server keeps the answerer it chose when the call was filed, so a
+    // request filed under Manual still waits for a person after the mode changes.
+    const cases = [...personOnly()!.querySelectorAll('li')].map((item) => item.textContent)
+    expect(cases).toHaveLength(5)
+    expect(cases).toContain('요청이 올라올 때 승인 방식이 「사람이 하나씩 승인합니다」였거나, 승인 방식을 읽지 못했을 때')
+    expect(cases).toContain('Patchbay 의 승인 규칙을 읽지 못했을 때')
     await pick(1)
     expect(personOnly()).toBeNull()
 

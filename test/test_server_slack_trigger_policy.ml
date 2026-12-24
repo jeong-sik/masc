@@ -2801,9 +2801,12 @@ let owner_call_passages base =
           | _ -> "another outcome"))
     newest
 
+(* [UCOLLEAGUE] has no masc account. The answer is the sender gate's own, as
+   for any post it turns away. *)
 let ignored label = function
-  | Ok (Gw.Intentionally_ignored Gw.Sender_not_allowed) -> ()
-  | Ok _ -> fail (label ^ ": taken")
+  | Ok (Gw.Intentionally_ignored Gw.Sender_not_linked) -> ()
+  | Ok (Gw.Intentionally_ignored _) -> fail (label ^ ": ignored for another reason")
+  | Ok Gw.Durable_accepted -> fail (label ^ ": taken")
   | Error (Gw.Retryable_refusal detail) -> fail (label ^ ": " ^ detail)
 
 let test_a_call_of_the_owner_follows_its_cable () =
@@ -2902,16 +2905,23 @@ let test_a_waiting_call_of_the_owner_checks_its_cable_again () =
     | Error detail -> fail detail
   in
   let module Intake = Keeper_heartbeat_stimulus_intake in
-  let read () =
-    Intake.pending_board_events_of_stimulus_result ~config:(Workspace.default_config base)
-      ~meta_after_triage:meta stimulus
+  let ctx : _ Keeper_types_profile.context =
+    { config = Workspace.default_config base; agent_name = "owner-mention-test"; sw
+    ; clock = Eio.Stdenv.clock env; proc_mgr = None; net = None
+    ; publication_recovery_provider = Masc_test_deps.non_runtime_publication_recovery_provider
+    }
   in
+  let read () = Intake.observe_single_heartbeat_stimulus ~ctx ~meta_after_triage:meta stimulus in
   (match read () with
    | Intake.Stimulus_observed
        [ { event_kind = Keeper_world_observation.External_attention { writer; _ }; _ } ] ->
      check bool "the turn's record names the account that wrote it" true
        (writer = Outside_text_laws.Slack_account (Some "T123", "UCOLLEAGUE"))
-   | _ -> fail "the post was not read");
+   | Intake.Stimulus_observed _ -> fail "the turn did not get the post"
+   | Intake.Stimulus_owner_mention_withdrawn _ -> fail "the cable was read as gone"
+   | Intake.Stimulus_owner_mention_cable_unread _ -> fail "the cable was not read"
+   | Intake.Stimulus_connector_missing _ -> fail "the recorded post was not found"
+   | _ -> fail "the post was read as something else");
   let withdrawn label =
     match read () with
     | Intake.Stimulus_owner_mention_withdrawn _ -> ()

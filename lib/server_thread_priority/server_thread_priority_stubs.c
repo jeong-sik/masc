@@ -4,6 +4,7 @@
 #include <caml/unixsupport.h>
 
 #ifdef __APPLE__
+#include <errno.h>
 #include <pthread.h>
 #include <pthread/introspection.h>
 #include <string.h>
@@ -26,14 +27,21 @@ static int fix_own_priority(void)
   return pthread_setschedparam(pthread_self(), SCHED_RR, &param);
 }
 
+/* Apple's header asks shipping code not to rely on this function. The weak
+   declaration lets the program load on a macOS without it; the address is
+   then NULL. */
+extern pthread_introspection_hook_t
+pthread_introspection_hook_install(pthread_introspection_hook_t hook)
+  __attribute__((weak_import));
+
 static pthread_introspection_hook_t previous_hook = NULL;
 
 /* Runs on each new thread before its own code. That is the only place that
    sees them all: OCaml starts a domain's backup thread, and Eio its system
-   threads, without asking masc. Apple's header asks shipping code not to rely
-   on this hook; RFC-main-domain-scheduler-latency 7.8 has the measurements
-   without it. A thread that macOS runs for libdispatch refuses the change and
-   keeps its priority; none of them runs OCaml code. */
+   threads, without asking masc. RFC-main-domain-scheduler-latency 7.8 has the
+   measurements without it. A thread that macOS runs for libdispatch refuses
+   the change and keeps its priority; none of them runs OCaml code. It also
+   runs in a forked child, which is raised until it executes a program. */
 static void on_thread_event(unsigned int event, pthread_t thread, void *address, size_t size)
 {
   if (event == PTHREAD_INTROSPECTION_THREAD_START) (void)fix_own_priority();
@@ -56,7 +64,7 @@ CAMLprim value masc_server_thread_priority_raise_all(value unit)
   CAMLparam1(unit);
 #ifdef __APPLE__
   CAMLlocal2(error, refused);
-  int code = fix_own_priority();
+  int code = pthread_introspection_hook_install == NULL ? ENOSYS : fix_own_priority();
   if (code != 0) {
     error = caml_unix_error_of_code(code);
     refused = caml_alloc_small(1, 0);

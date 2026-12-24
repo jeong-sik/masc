@@ -6,4 +6,11 @@
  (foreign_stubs
   (language c)
   (names test_server_thread_priority_stubs))
- (libraries alcotest masc.server_thread_priority threads.posix unix))
+ (libraries
+  alcotest
+  eio
+  eio_main
+  masc.masc_process
+  masc.server_thread_priority
+  threads.posix
+  unix))

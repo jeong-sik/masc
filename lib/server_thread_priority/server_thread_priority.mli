@@ -15,7 +15,9 @@ type outcome =
   | Raised
       (** The calling thread has the priority, and each later thread is given it
           as it starts. *)
-  | Refused of Unix.error  (** Nothing changed. *)
+  | Refused of Unix.error
+      (** Nothing changed. [ENOSYS]: this macOS does not tell a process of its
+          new threads. *)
 
 val raise_all : unit -> outcome
 (** On macOS, gives the calling thread and every thread the process starts
@@ -26,6 +28,6 @@ val raise_all : unit -> outcome
     Call it before the process starts its first thread or domain: a thread
     that is already running keeps its priority. *)
 
-val raise_at_start : unit -> unit
-(** {!raise_all} for a process that serves a workspace. The server's log says
-    what came of it, and the server runs either way. *)
+val log_outcome : outcome -> unit
+(** Writes to the server's log what {!raise_all} answered. A server that keeps
+    its log in a file opens the file after {!raise_all} and calls this then. *)

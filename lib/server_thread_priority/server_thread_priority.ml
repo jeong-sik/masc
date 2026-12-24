@@ -7,8 +7,7 @@ type outcome =
    the layout. *)
 external raise_all : unit -> outcome = "masc_server_thread_priority_raise_all"
 
-let raise_at_start () =
-  match raise_all () with
+let log_outcome = function
   | Not_mac -> ()
   | Raised ->
     Log.Server.info "the server's threads are given a priority above ordinary processes"

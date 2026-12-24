@@ -44,10 +44,13 @@ export interface HourTokens {
   /** Minutes of this hour inside the window: the full hour except at the
    *  window's two ends. */
   readonly minutes: number
+  /** `null` when turns ran and none of them reported the count. */
+  readonly input: number | null
   readonly cacheRead: number
   readonly fresh: number
   readonly unsplit: number
-  readonly output: number
+  /** `null` when turns ran and none of them reported the count. */
+  readonly output: number | null
   readonly turns: number
   /** Runtimes whose cache reads could not divide this hour's input. */
   readonly undividedRuntimes: number
@@ -79,10 +82,11 @@ export function hourlyTokens(metrics: ReadyMetrics): HourlyTokens {
     return {
       startSec,
       minutes: Math.max(0, covered / 60),
+      input: null as number | null,
       cacheRead: 0,
       fresh: 0,
       unsplit: 0,
-      output: 0,
+      output: null as number | null,
       turns: 0,
       undividedRuntimes: 0,
     }
@@ -97,19 +101,22 @@ export function hourlyTokens(metrics: ReadyMetrics): HourlyTokens {
         continue
       }
       const parts = inputParts(bucket.input_tokens, bucket.cached_input)
+      hour.input = sumOrNull([hour.input, bucket.input_tokens])
       hour.cacheRead += parts.cacheRead
       hour.fresh += parts.fresh
       hour.unsplit += parts.unsplit
-      hour.output += bucket.output_tokens ?? 0
+      hour.output = sumOrNull([hour.output, bucket.output_tokens])
       hour.turns += bucket.entry_count
       if (parts.inconsistent) hour.undividedRuntimes += 1
     }
   }
+  // An hour without a turn used nothing, and that is known.
+  for (const hour of hours) {
+    if (hour.turns > 0) continue
+    hour.input ??= 0
+    hour.output ??= 0
+  }
   return { kind: 'hours', bucketMinutes: metrics.bucketMinutes, hours, outside }
-}
-
-export function hourInput(hour: HourTokens): number {
-  return hour.cacheRead + hour.fresh + hour.unsplit
 }
 
 function sumOrNull(values: readonly (number | null)[]): number | null {

@@ -105,6 +105,57 @@ let test_sweeper_skips_permanent () =
   let (removed_posts, _) = sweep store in
   Alcotest.(check int) "sweeper removed 0 permanent posts" 0 removed_posts
 
+(* A sweep walks every post and comment only when one of them can have
+   expired. What tells it so follows the rows that are added and loaded. *)
+let test_a_sweep_knows_the_earliest_expiry () =
+  let store = create_store
+      ~base_path:(Env_config_core.base_path ()) () in
+  load_sources store;
+  let earliest label expected =
+    match store.next_expiry with
+    | Expires_no_earlier_than at -> Alcotest.(check (float 0.0)) label expected at
+    | Expiry_unscanned -> Alcotest.failf "%s: nothing is known" label
+  in
+  let nothing_known label =
+    match store.next_expiry with
+    | Expiry_unscanned -> ()
+    | Expires_no_earlier_than at -> Alcotest.failf "%s: no row before %f" label at
+  in
+  let post ?ttl_hours content =
+    get_created
+      (create_post store ~author:"test-agent" ~content ~post_kind:Human_post ?ttl_hours ())
+  in
+  let permanent = post "Permanent" in
+  nothing_known "before the first sweep";
+  Alcotest.(check (pair int int)) "nothing to sweep" (0, 0) (sweep store);
+  earliest "a permanent post never expires" infinity;
+  let late = post ~ttl_hours:3 "Three hours" in
+  earliest "a post that expires is noted" late.expires_at;
+  let reply =
+    match
+      add_comment store ~post_id:(Post_id.to_string permanent.id) ~author:"commenter"
+        ~content:"One hour" ~ttl_hours:1 ()
+    with
+    | Ok comment -> comment
+    | Error e -> Alcotest.fail (show_board_error e)
+  in
+  earliest "an earlier reply takes its place" reply.expires_at;
+  let _ : post = post ~ttl_hours:2 "Two hours" in
+  earliest "a later post does not" reply.expires_at;
+  Alcotest.(check (pair int int)) "nothing has expired yet" (0, 0) (sweep store);
+  earliest "and a sweep keeps what it knows" reply.expires_at;
+  load_sources store;
+  nothing_known "after a load";
+  (* A row a full scan finds expired leaves, and the next one is the earliest. *)
+  let reply_id = Comment_id.to_string reply.id in
+  let loaded = Hashtbl.find store.comments reply_id in
+  Hashtbl.replace store.comments reply_id { loaded with expires_at = 1.0 };
+  Alcotest.(check (pair int int)) "the expired reply is swept" (0, 1) (sweep store);
+  match store.next_expiry with
+  | Expires_no_earlier_than at ->
+    Alcotest.(check bool) "the two-hour post is next" true (at < late.expires_at)
+  | Expiry_unscanned -> Alcotest.fail "the scan was not recorded"
+
 (* A post and its dependent rows leave together, in the pass that expires it. *)
 let test_sweep_removes_the_rows_of_an_expired_target () =
   let store = create_store
@@ -638,6 +689,8 @@ let () =
             (with_eio test_expiring_post);
           Alcotest.test_case "sweeper skips permanent" `Quick
             (with_eio test_sweeper_skips_permanent);
+          Alcotest.test_case "a sweep knows the earliest expiry" `Quick
+            (with_eio test_a_sweep_knows_the_earliest_expiry);
           Alcotest.test_case "sweep removes the rows of an expired target"
             `Quick
             (with_eio test_sweep_removes_the_rows_of_an_expired_target);

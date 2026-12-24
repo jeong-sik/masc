@@ -50,6 +50,7 @@ let create_store_on_binding workspace_binding posts_source_io comments_source_io
   ; vote_log = Hashtbl.create 2048
   ; post_count = ref 0
   ; last_sweep = Time_compat.now ()
+  ; next_expiry = Expiry_unscanned
   ; mutex = Eio.Mutex.create ()
   ; persist_mutex = Eio.Mutex.create ()
   ; karma_cache = None
@@ -362,6 +363,10 @@ let sweep store =
     | _, _, Error _, _ | _, _, _, Error _ -> 0, 0
     | Ok (), Ok (), Ok (), Ok () ->
     let now = Time_compat.now () in
+    if not (Board_content_removal.may_have_expired store ~now) then (
+      store.last_sweep <- now;
+      0, 0)
+    else
     let batch = Board_content_removal.expired store ~now in
     remove_comments_locked store batch;
     String_set.iter (fun id ->
@@ -385,6 +390,9 @@ let sweep store =
     let removed_comments = String_set.cardinal batch.comments in
     if removed_posts > 0 || removed_comments > 0 then invalidate_post_caches store;
     if removed_comments > 0 then invalidate_comment_caches store;
+    (* A row the batch had no room for is still there and still expired, so
+       the next sweep looks again. *)
+    Board_content_removal.record_scan store;
     store.last_sweep <- now;
     removed_posts, removed_comments))
 ;;
@@ -945,6 +953,7 @@ let create_post_with_audience
             | (Posts_written _ as outcome) ->
               with_lock store (fun () ->
                 Hashtbl.add store.posts (Post_id.to_string post.id) post;
+                Board_content_removal.note_added store ~expires_at:post.expires_at;
                 index_post_origin store post;
                 index_hot_post store post;
                 Stdlib.incr store.post_count;

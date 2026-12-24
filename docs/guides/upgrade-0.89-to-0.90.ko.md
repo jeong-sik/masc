@@ -167,7 +167,7 @@ Hive를 쓴다면 이 이름을 읽는 앱이 있는지 Hive에서 봅니다. **
 | 주소, `/api/v1/msx/` 아래 | `activity`, `carts`, `load`, `save`, `restore`, `disk`, `checkpoint-operation` |
 | 주소, `/api/v1/` 아래 | `agent-activity`, `async-requests`, `async-requests/status`, `attribution/recent`, `attribution/summary`, `auth/integrations`, `auth/provider-accounts`, `candle/ledger`, `infra/sandboxes`, `infra/sandboxes/<이름>`, `keeper-efficiency`, `keepers/turns`, `lane-addons/broadcast-principal`, `lanes`, `memory/world`, `models/metrics`, `presets/show`, `repositories/pulls`, `skills`, `tool-metrics/series`, `verification/requests`, `wiki/log`, `wiki/search`, `wiki/lint`, `workspace/tree` |
 | 읽는 요청(`GET`)만. 쓰는 요청은 남습니다. `runtime/params`는 `runtime/params/set`과 `runtime/params/clear`에, `wiki`는 `wiki/<이름>`에 씁니다 | `/api/v1/` 아래의 `presets`, `prompts`, `published-artifact-checks`, `published-artifacts`, `repositories`, `runtime/params`, `tui/preferences`, `wiki`, `wiki/<이름>` |
-| 주소, `/api/v1/setup/` 아래 | `inventory`, `account-emails`, `accounts/removal`, `accounts/remove`, `host-accounts/add`, `host-accounts/models/…`, `host-accounts/unused/check`, `host-accounts/unused/add`, `host-accounts/unused/remove`, `host-providers/add`, `host-providers/models` |
+| 주소, `/api/v1/setup/` 아래 | `inventory`, `account-emails`, `accounts/removal`, `accounts/remove`, `host-accounts/add`, `host-accounts/models/…`, `host-accounts/unused/check`, `host-accounts/unused/add`, `host-accounts/unused/remove`, `host-providers/add`, `host-providers/models`, `host-providers/models/…` |
 | 이벤트 | `execution_snapshot`, `operator_snapshot`, `operator_digest`, `project_snapshot`, `transport_health_snapshot`, `workspace_message_delivery_changed`, `lanes` |
 | 응답 헤더 | `x-masc-execution-publication-epoch` |
 | 지표 | `masc_dashboard_execution_render_phase_seconds`, `masc_dashboard_snapshot_latency_seconds`, `masc_dashboard_metric_all_zeros`, `masc_keeper_lifecycle_malformed_total`, `masc_telemetry_unified_source_read_failures_total`, `masc_tool_assignment_telemetry_failures_total`, `masc_operator_snapshot_stale_served_total`, `masc_telemetry_summary_cache_rescans_total`, `masc_cache_hits_total`, `masc_cache_misses_total`, `masc_cache_stuck_evictions_total`, `masc_cache_stuck_elapsed_seconds`. 이 지표로 만든 알림은 더는 울리지 않습니다 |
@@ -176,8 +176,8 @@ Hive를 쓴다면 이 이름을 읽는 앱이 있는지 Hive에서 봅니다. **
 `published-artifact-checks`, `published-artifacts`, `repositories`, `tui/preferences`,
 `board/reactions`는 `405`로 답합니다.
 
-없어진 읽기 주소는 모두 아래 셋 가운데 하나에 있습니다. GraphQL로 읽는 것, 다른 곳에서 읽는 것, 대신
-읽을 곳이 없는 것입니다. 대신 읽을 곳은 0.89.0에도 있으므로 지금 바꿔도 됩니다. 답의 모양과 칸 이름은 옛
+없어진 읽기 주소는 모두 아래 셋 가운데 하나에 있습니다. GraphQL로 읽는 것, 다른 곳에서 읽거나 일부만
+읽을 수 있는 것, 대신 읽을 곳이 없는 것입니다. 대신 읽을 곳은 0.89.0에도 있으므로 지금 바꿔도 됩니다. 답의 모양과 칸 이름은 옛
 주소와 다르니, 쓰던 값이 있는지 하나씩 봅니다.
 
 이름이 비슷하지만 남는 주소도 있습니다: `/api/v1/dashboard/scheduled-automation/failures` (#62489),
@@ -216,9 +216,10 @@ Hive를 쓴다면 이 이름을 읽는 앱이 있는지 Hive에서 봅니다. **
 | `presets`, `presets/show`, `prompts`, `skills` | `presets`, `preset`, `prompts`, `skills` |
 | `candle/ledger`, `tui/preferences`, `verification/requests` | `candleLedger`, `tuiPreferences`, `verificationRequests` |
 | `setup/inventory`, `setup/account-emails` | `modelSettings` |
+| `setup/host-accounts/models/<행>`, `setup/host-providers/models/<공급자>` | 계정을 연결한 서비스는 `modelSettings`, 아직 연결하지 않은 서비스는 `modelConnections`의 `services`에서 찾아 `offers`를 읽습니다. 모델 이름은 `model`, 문맥 크기는 `window`, 추론 강도는 `efforts`, 이미지 입력은 `takesImages`입니다. `runtime.toml`의 그 서비스에 적은 모델은 `described`가 `true`입니다. 공급자 주소는 도구를 쓸 수 있고 문맥 크기를 아는 모델만 답했으니, 같은 목록이 필요하면 `takesTools`가 `true`이고 `window`가 있는 것만 고릅니다 |
 
-**다음은 GraphQL이 아닌 곳에서 읽습니다.** MCP 도구는 `/mcp`에서 이름으로 부릅니다. `masc_messages`를 뺀 셋은
-도구 목록(`tools/list`)에 나오지 않지만 부를 수 있습니다.
+**다음은 GraphQL이 아닌 곳에서 읽거나, 일부만 읽을 수 있습니다.** MCP 도구는 `/mcp`에서 이름으로 부릅니다.
+`masc_config`, `masc_operator_snapshot`, `masc_msx_meta`는 도구 목록(`tools/list`)에 나오지 않지만 부를 수 있습니다.
 
 | 읽던 주소 | 대신 읽을 곳 |
 |---|---|
@@ -227,17 +228,23 @@ Hive를 쓴다면 이 이름을 읽는 앱이 있는지 Hive에서 봅니다. **
 | `dashboard/workspace` | 메시지는 MCP 도구 `masc_messages`로 읽습니다. 참여자 목록과 나를 부른 글만 모은 목록은 없습니다 |
 | `msx/carts` | MCP 도구 `masc_msx_meta`에 `include_inventory`를 `true`로 적습니다 |
 | `workspace/tree` | `GET /api/v1/workspace/children`. 한 번에 폴더 한 단계를 읽습니다 |
-| `keepers/<이름>/transitions`, `keepers/<이름>/state-diagram` | 지금 단계만 `GET /api/v1/keepers/<이름>/composite`의 `phase`에 있습니다. 지난 전이의 목록과 그림은 없습니다 |
+| `keepers/<이름>/transitions`, `keepers/<이름>/state-diagram` | 지금 단계만 `GET /api/v1/keepers/<이름>/composite`의 `phase`에 있습니다. 최근 전이 몇 건은 MCP 도구 `masc_keeper_status`의 `runtime_trust.causal_timeline`에 다른 사건과 섞여 나옵니다. 전이만 모은 목록과 그림은 없습니다 |
+| `keepers/<이름>/trajectory` | 도구 호출은 GraphQL `keeperToolCalls`나 `GET /api/v1/keepers/<이름>/tool-calls`로 읽습니다. 이름, 입력, 결과, 걸린 시간, 성공 여부, `executionId`가 있습니다. 턴 번호는 REST의 답에만 `keeper_turn_id`로 있고, 기록되지 않은 호출에는 없습니다. `round`, `gate`와 생각이 있었다는 기록은 없습니다 |
+| `keepers/<이름>/file-changes` | `GET /api/v1/ide/repository-activity?repo_id=<저장소>&window_hours=<시간>`의 `data.changes`에서 `keeper`가 같은 줄을 고릅니다. 줄의 모양은 옛 주소와 같고, 전처럼 관리자만 읽습니다. 저장소마다 따로 묻고, 등록하지 않은 저장소의 변경과 `calls_in_window`는 없습니다 |
+| `keepers/<이름>/chat/history/initial-reply` | `GET /api/v1/keepers/<이름>/chat/history`에서 `autonomous_turn`이 있는 줄 가운데 `ts`가 가장 늦은 것입니다. 대화 전체를 읽으므로 답이 훨씬 큽니다 |
+| `agent-activity` | Keeper마다 GraphQL `keeperToolStats(keeper, windowHours)`로 읽고 도구별 `callCount`, `successCount`, `failureCount`를 더합니다. 모두를 한 번에 주는 목록, 처음 부른 때(`first_seen`), Keeper가 아닌 에이전트의 수는 없습니다 |
+| `dashboard/execution-trust` | `keepers[].trust`는 MCP 도구 `masc_keeper_status`의 `runtime_trust`로 Keeper 하나씩 읽습니다. 모든 Keeper를 한 번에 주는 목록과 `coverage_gaps` 같은 집계는 없습니다 |
+| `dashboard/telemetry`, `dashboard/telemetry/summary` | 도구 호출은 GraphQL `keeperToolCalls`, Keeper의 지표는 `keeperMetrics`, 도구의 지표는 `toolSeries`와 `dashboardTools`로 읽습니다. 여러 원천을 시간순으로 합친 목록과 원천마다의 요약은 없습니다 |
+| `dashboard/project-snapshot` | 바탕이 되는 값은 GraphQL `dashboardShell`, `keepers`, `tasks`로 읽습니다. 그 값으로 만들던 요약은 없습니다 |
+| `dashboard/execution/publication` | `dashboard/execution`의 답을 알림을 보낸 때의 모습으로 주던 주소입니다. Keeper와 Task의 지금 목록은 GraphQL `keepers`, `tasks`로 읽습니다. 알림을 보낸 때의 모습은 없습니다 |
+| `msx/activity` | 켜고 끄는 값은 GraphQL `configSchema(target: "runtime")`의 `machines.msx.enabled`입니다. 이 칸이 없으면 켜져 있습니다. 관리자만 읽습니다 |
 
 **다음은 대신 읽을 곳이 없습니다.** 읽는 도구가 있으면 그 부분을 뺍니다.
 
-- `/api/v1/dashboard/` 아래: `project-snapshot`, `execution/publication`, `execution-trust`, `telemetry`,
-  `telemetry/summary`. `project-snapshot`은 `dashboard/shell`과 `dashboard/execution`의 답으로 만들던 요약이니,
-  바탕 값은 위 표의 GraphQL에서 읽습니다. `dashboard/execution`이 만들던 요약(`execution_queue`,
-  `operation_briefs`, `continuity_briefs`)도 없습니다.
-- `/api/v1/keepers/<이름>/` 아래: `chat/history/initial-reply`, `file-changes`, `trajectory`, `lifecycle`, `eval`
-- `/api/v1/` 아래: `agent-activity`, `attribution/recent`, `attribution/summary`, `board/flairs`,
-  `lane-addons/broadcast-principal`, `msx/activity`
+- `/api/v1/keepers/<이름>/` 아래: `lifecycle`, `eval`
+- `/api/v1/` 아래: `attribution/recent`, `attribution/summary`, `board/flairs`, `lane-addons/broadcast-principal`
+
+`dashboard/execution`이 만들던 요약(`execution_queue`, `operation_briefs`, `continuity_briefs`)도 없습니다.
 
 **다음 값은 GraphQL에 없습니다.** 없어진 주소에만 있었습니다. 쓰는 도구가 있으면 그 부분을 뺍니다.
 
@@ -371,7 +378,8 @@ grep -rnE \
   |---|---|
   | `runtime/config/assignment`, `runtime/config/routing` | `POST /api/v1/runtime/models`. `[runtime.orders]`에 적습니다 |
   | `runtime/config/fusion` | `POST /api/v1/runtime/config/raw`로 `[fusion]`을 고칩니다 |
-  | `setup/host-accounts/add`, `models`, `unused/check`, `unused/add`, `setup/host-providers/add`, `models` | `POST /api/v1/runtime/models/accounts` |
+  | `setup/host-accounts/add`, `setup/host-accounts/unused/check`, `setup/host-accounts/unused/add`, `setup/host-providers/add`, `setup/host-providers/models` | `POST /api/v1/runtime/models/accounts` |
+  | `setup/host-accounts/models/<행>`, `setup/host-providers/models/<공급자>` | GraphQL `modelSettings`, `modelConnections`의 `offers`. 칸은 위 표에 있습니다 |
   | `setup/host-accounts/unused/remove` | `POST /api/v1/runtime/models/logins/remove` |
   | `setup/accounts/removal`, `setup/accounts/remove` | `POST /api/v1/runtime/models`의 `disconnect_account`. 모델 화면에서 끊어도 됩니다 |
   | `setup/inventory`, `setup/account-emails` | GraphQL `modelSettings` |
@@ -426,6 +434,7 @@ grep -rnE \
 
 ```sh
 # [찾기-1]
+: "${BASE:?[준비-1]부터 실행하세요}" "${M:?[준비-1]부터 실행하세요}"
 echo '== 1-3 옛 모델 표'
 "$NEW" validate-runtime-config --base-path "$BASE"
 echo '== 3-1 runtime.toml의 없어진 키'
@@ -849,7 +858,7 @@ cp -p "$(realpath "$M/config/runtime.toml").new" "$TOOLS/copy/.masc/config/runti
 
   ```sh
   # [찾기-2]
-  if [ -e "$M/candle-ledger.jsonl" ]; then
+  if [ -e "${M:?[준비-1]부터 실행하세요}/candle-ledger.jsonl" ]; then
     jq -rs 'reduce .[] as $row ({};
         if $row.kind == "payout_owed" then .[$row.goal_id] = true
         elif ($row.kind | IN("paid", "unattributed", "payout_failed")) then del(.[$row.goal_id])
@@ -889,6 +898,7 @@ Slack·Discord 글이나 웹 페이지에 적힌 부탁을 Keeper가 따를 수 
 
 ```sh
 # [찾기-규칙]
+: "${M:?[준비-1]부터 실행하세요}"
 echo '== 승인 방식 (파일이 없으면 mode는 auto_judge, external-mode는 manual)'
 for f in mode external-mode; do
   if [ -e "$M/gate/$f.json" ]; then
@@ -1041,8 +1051,8 @@ find "$M/keepers" -maxdepth 1 -type l
 
 ```sh
 # [백업-1]
-BACKUP="$BASE/masc-0.89.0-backup.tar"
-R="$(cd "$M" && pwd -P)" &&
+BACKUP="${BASE:?[준비-1]부터 실행하세요}/masc-0.89.0-backup.tar"
+R="$(cd "${M:?[준비-1]부터 실행하세요}" && pwd -P)" &&
 (umask 077 && tar -C "$R" -cf "$BACKUP" . && tar -tf "$BACKUP" > "$BACKUP.list") &&
 ls -l "$BACKUP" &&
 find "$R/keepers" -mindepth 1 -maxdepth 1 -type d | while IFS= read -r d; do
@@ -1372,7 +1382,7 @@ fi
 
 ```sh
 # [고치기-승인]
-rm "$M/gate/late-approval.log.jsonl"
+rm "${M:?[준비-1]부터 실행하세요}/gate/late-approval.log.jsonl"
 ```
 
 멈추기 직전 15분 안에 한 답은 다시 물을 수 있습니다.
@@ -2084,15 +2094,20 @@ masc와 함께 설치되는 `masc-addon-worker signal-hub`가 합니다. Python�
    BACKUP="$BASE/masc-0.89.0-backup.tar"
    (
      set -e
+     : "${BASE:?[준비-1]부터 실행하세요}" "${M:?[준비-1]부터 실행하세요}"
      LINKED="${BACKUP%.tar}-linked.txt"
      DOING="${BACKUP%.tar}-restoring.txt"
      RESTORED="${BACKUP%.tar}-restored.txt"
      THIS="backup $(cksum < "$BACKUP")"
      if [ ! -e "$DOING" ] && [ -e "$RESTORED" ] && grep -Fxq "$THIS" "$RESTORED"; then
        IFS= read -r R < "$RESTORED"
+       if [ -n "$(find "$R" -type f -newer "$RESTORED" | head -n 1)" ]; then
+         echo "앞에서 되돌리기를 끝냈고, 그 뒤에 기록이 바뀌었습니다: $R" >&2
+         echo "0.89.0만 켰다면 이미 끝난 것입니다. 0.90.0을 켰다면 이 파일을 지우고 다시 실행하세요: $RESTORED" >&2
+         exit 1
+       fi
        echo "되돌렸습니다: $R"
        echo "앞에서 끝냈고 이번에는 바꾼 것이 없습니다."
-       echo "그 뒤에 0.90.0을 또 켰다면 이 파일을 지우고 다시 실행하세요: $RESTORED"
        exit 0
      fi
      tar -tf "$BACKUP" > /dev/null
@@ -2155,12 +2170,17 @@ masc와 함께 설치되는 `masc-addon-worker signal-hub`가 합니다. Python�
 
    **끝났는지 모르겠으면 이 블록을 다시 실행합니다.** 끝나면 백업 옆에 `-restored.txt`로 끝나는
    파일을 남깁니다. 같은 백업으로 되돌리기를 이미 끝냈다면 `되돌렸습니다`와 함께 「앞에서 끝냈고
-   이번에는 바꾼 것이 없습니다」가 나오고, 기록은 건드리지 않습니다. **끝낸 뒤에 0.90.0을 또 켰다면
-   이때의 `되돌렸습니다`는 지금 기록의 이야기가 아닙니다.** 그 파일을 지우고 다시 실행합니다.
+   이번에는 바꾼 것이 없습니다」가 나오고, 기록은 건드리지 않습니다.
+
+   「그 뒤에 기록이 바뀌었습니다」가 나오면 되돌리기를 끝낸 뒤에 서버를 켠 것입니다. 이때도 기록은
+   건드리지 않습니다. 0.89.0만 켰다면 되돌리기는 이미 끝난 것이니 더 할 일이 없습니다. **0.90.0을 한 번이라도
+   켰다면** 나온 파일을 지우고 다시 실행합니다. 0.90.0이 바꾼 기록 위에서도 0.89.0이 시작하고
+   `/health/ready`에 답할 수 있어서, 서버가 켜지는 것만으로는 알 수 없습니다.
 
    「이미 있습니다」가 나오면 전에 남긴 `.masc-0.90.0`이 있다는 뜻이고, 이번에는 아무것도
-   바꾸지 않았습니다. **아직 되돌리지 않은 것**입니다. 나온 경로를 겹치지 않는 다른 이름으로
-   옮기고 다시 실행합니다.
+   바꾸지 않았습니다. **아직 되돌리지 않은 것**이니, 나온 경로를 겹치지 않는 다른 이름으로
+   옮기고 다시 실행합니다. 이 안내의 예전 판으로 되돌렸다면 `-restored.txt`를 남기지 않았으므로,
+   이미 끝냈어도 이 말이 나옵니다. 그때 `되돌렸습니다`를 봤고 그 뒤에 0.90.0을 켜지 않았다면 다시 하지 않습니다.
 
    「둘 다 있습니다」가 나오면 폴더를 옮기다 멈춘 것이라 한쪽에 파일이 빠져 있을 수
    있습니다. 어느 쪽도 지우지 말고 `diff -rq <경로> <경로>.masc-0.90.0`으로 비교합니다.
@@ -2174,11 +2194,12 @@ masc와 함께 설치되는 `masc-addon-worker signal-hub`가 합니다. Python�
    # [되돌리기-취소]
    (
      set -e
+     : "${BASE:?[준비-1]부터 실행하세요}"
      LINKED="$BASE/masc-0.89.0-backup-linked.txt"
      DOING="$BASE/masc-0.89.0-backup-restoring.txt"
      CANCELED="$BASE/masc-0.89.0-backup-canceled.txt"
      if [ ! -e "$DOING" ]; then
-       if [ ! -e "$CANCELED" ]; then echo "되돌리던 중이 아닙니다. 바꾼 것이 없습니다" >&2; exit 1; fi
+       if [ ! -e "$CANCELED" ]; then echo "되돌리던 중이 아닙니다. 이 파일이 없습니다: $DOING" >&2; exit 1; fi
        IFS= read -r R < "$CANCELED"
        echo "그만두었습니다: $R"
        exit 0
@@ -2203,8 +2224,9 @@ masc와 함께 설치되는 `masc-addon-worker signal-hub`가 합니다. Python�
    ```
 
    `그만두었습니다`가 나와야 합니다. 중간에 멈췄거나 끝났는지 모르겠으면 같은 블록을 다시
-   실행합니다. 이미 끝났어도 `그만두었습니다`가 나옵니다. 「되돌리던 중이 아닙니다」가 나오면 [되돌리기-1]을
-   시작하지 않았거나 이미 끝낸 것입니다. 2단계에서 `BACKUP`을 바꿨다면 세 경로도 바꿉니다.
+   실행합니다. 이미 끝났어도 `그만두었습니다`가 나옵니다. 「되돌리던 중이 아닙니다」가 나오면
+   함께 나온 파일 경로가 맞는지 먼저 봅니다. 2단계에서 `BACKUP`을 바꿨다면 세 경로도 바꾸고 다시
+   실행합니다. 경로가 맞으면 [되돌리기-1]을 시작하지 않았거나 이미 끝낸 것입니다.
 
    마운트 지점은 이름을 바꿀 수 없어 `mv`에서 멈춥니다. 그때는 그 안의 내용을 다른
    폴더로 옮기고 손으로 풉니다. `.masc`는 `tar -C "$M" -xpf "$BACKUP"`으로 풉니다. 링크가

@@ -630,7 +630,7 @@ let render_template ~template_variables ~template ~vars : (string, string) resul
 
 let clear () : unit =
   with_override_mutation_lock (fun () ->
-   with_mutex (fun () ->
+   let persisted_dir = with_mutex (fun () ->
     let persisted_dir = !prompts_dir in
     Hashtbl.clear version_index;
     Hashtbl.clear override_tbl;
@@ -641,6 +641,8 @@ let clear () : unit =
     prompts_dir := None;
     (* Unpins; under dune the next resolution pins the fallback again. *)
     markdown_dir := None;
+    persisted_dir)
+   in
     (* Clear files if persistence enabled *)
     match persisted_dir with
     | Some dir when Fs_compat.is_directory dir ->
@@ -650,7 +652,7 @@ let clear () : unit =
             Sys.remove (Filename.concat dir file)
         ) files
     | None | Some _ -> ()
-  ))
+  )
 
 (** {1 Simple Override API for Hardcoded Prompts} *)
 
@@ -736,7 +738,7 @@ type listed_prompt = {
 }
 
 (* Template metadata is a live registry observation. Diagnose it while resolving
-   the snapshot, so later rendering/replay never needs an Eio mutex. *)
+   the snapshot, so later rendering/replay never takes the registry mutex. *)
 let warn_template_metadata_drift key meta effective =
   match meta with
   | None -> ()

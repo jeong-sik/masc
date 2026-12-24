@@ -22,7 +22,7 @@ type t = {
   meta_tbl : (string, Prompt_registry_types.prompt_meta) Hashtbl.t;
   prompts_dir : string option ref;
   markdown_dir : string option ref;
-  mutex : Eio.Mutex.t;
+  mutex : Stdlib.Mutex.t;
   override_mutation_mutex : Eio.Mutex.t;
 }
 
@@ -32,11 +32,10 @@ val default : unit -> t
     required. *)
 
 val with_lock : t -> (unit -> 'a) -> 'a
-(** Run [f ()] under the store's mutex via
-    [Eio_guard.with_mutex]. The lock is released on every exit
-    path including exceptions and ambient cancel; callers must
-    not block on disk / network I/O inside [f] (the prompt
-    registry mutex is hot-path). *)
+(** Run [f ()] under the store's mutex and release it on every exit path.
+    Prompts are read from fibers and from system threads (the path check of a
+    shell command renders one there), so this is an OS mutex: [f] only reads
+    and writes the tables, and must not suspend, do I/O or take a lock. *)
 
 val with_override_mutation_lock : t -> (unit -> 'a) -> 'a
 (** Serialize override mutations and persistence transactions.  The dedicated
@@ -46,4 +45,4 @@ val with_override_mutation_lock : t -> (unit -> 'a) -> 'a
     guard's cancellation protection. Callback exceptions, including explicit
     cancellation, propagate with their original backtrace after normal unlock
     and do not poison this coordination mutex. This does not roll back callback
-    effects or change the separate state mutex's consistency contract. *)
+    effects. *)

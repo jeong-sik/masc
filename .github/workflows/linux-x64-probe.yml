@@ -63,9 +63,9 @@ jobs:
         if: inputs.build_run == ''
         run: |
           set -euo pipefail
-          opam exec -- dune build --root . bin/main_eio.exe
+          opam exec -- dune build --root . bin/main_eio.exe bin/deployment_preflight_helper.exe
           mkdir -p build/bin
-          cp _build/default/bin/main_eio.exe build/bin/main_eio.exe
+          cp _build/default/bin/main_eio.exe _build/default/bin/deployment_preflight_helper.exe build/bin/
 
       # A TUI that does not compile yet must not hold up the dashboard tasks.
       - name: Build the TUI
@@ -154,7 +154,15 @@ jobs:
           build/bin/main_eio.exe build-commit || echo 'the build names no commit'
           cat build/assets/dashboard/.build-identity.json
 
+      - name: Follow the upgrade guide with the check tool of this build
+        run: |
+          set -euo pipefail
+          python3 scripts/models-acceptance/guide.py --checker build/bin/deployment_preflight_helper.exe \
+            --guide docs/guides/upgrade-0.89-to-0.90.ko.md --shipped config/runtime.toml
+
+      # What the guide's check says must not hide what the screens do.
       - name: Measure
+        if: ${{ !cancelled() }}
         env:
           PARTS: ${{ inputs.parts }}
         run: |

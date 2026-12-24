@@ -686,7 +686,7 @@ describe('Cloud Drive OAuth inside Settings -> Storage', () => {
       keeper: 'sangsu',
       account: 'default',
       email: 'default@example.com',
-      display_name: 'You Sleep When',
+      display_name: 'Example User',
       usage_bytes: '177533083345',
       limit_bytes: '32985348833280',
       usage_in_drive_bytes: '121591883199',

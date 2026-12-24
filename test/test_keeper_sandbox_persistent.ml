@@ -64,9 +64,9 @@ let apple_container_accepts name =
   && String.for_all (fun c -> alphanumeric c || c = '_' || c = '.' || c = '-') name
 ;;
 
-(* The keeper whose Read and Execute failed for days with "container ID ...
-   is not a valid container ID". *)
-let refused_keeper = "kidsnote-slack-context-collector"
+(* As long as the name of the keeper whose Read and Execute failed for days
+   with "container ID ... is not a valid container ID". *)
+let refused_keeper = "workplace-chat-context-collector"
 
 (* The guest-name segment that names the base path: eight hex characters of
    its hash, as the name has always carried. *)
@@ -148,7 +148,7 @@ let () =
               check bool
                 "the cut name still says which keeper, mode and base path"
                 true
-                (String.starts_with ~prefix:"masc-keeper-vm-kidsnote-slack" name
+                (String.starts_with ~prefix:"masc-keeper-vm-workplace-chat" name
                  && List.mem "inherit" (segments name)
                  && List.mem (base_path_segment guest_base_path) (segments name));
               check string

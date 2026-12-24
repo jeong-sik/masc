@@ -572,7 +572,7 @@ let test_an_excluded_keeper_keeps_its_content_home () =
     | Error reason -> C.unavailable_reason_to_string reason
     | Ok ((first : Masc.Typesafeai_client.destination), _) -> "on:" ^ first.api_key
   in
-  let excluded = "kidsnote-slack-context-collector" in
+  let excluded = "workplace-chat-context-collector" in
   with_key (Some "synthetic-jev-key") (fun () ->
     with_policy (policy ~context_review:true ~excluded_keepers:[ excluded ] ()) (fun () ->
       Alcotest.(check string) "context review excludes the named keeper" "keeper_excluded"
@@ -659,9 +659,9 @@ let test_workspace_memory_selection_requires_its_own_opt_in () =
 
 (* Names are checked against the declared Keeper roster at boot. *)
 let test_unknown_excluded_keepers_are_named () =
-  with_policy (policy ~excluded_keepers:[ "kidsnote-slack-context-collector"; "collecter" ] ()) (fun () ->
+  with_policy (policy ~excluded_keepers:[ "workplace-chat-context-collector"; "collecter" ] ()) (fun () ->
     Alcotest.(check (list string)) "the name that is no keeper" [ "collecter" ]
-      (C.unknown_excluded_keepers ~known:[ "kidsnote-slack-context-collector"; "polisher" ]))
+      (C.unknown_excluded_keepers ~known:[ "workplace-chat-context-collector"; "polisher" ]))
 ;;
 
 

@@ -1,0 +1,65 @@
+(** What listeners ask a channel for, from the moment that they ask until a
+    piece plays for it or a presenter settles it. [Radio_requests_laws] says
+    what may still be done to one. *)
+
+module Laws = Radio_requests_laws
+
+type kept = {
+  id : string;
+  request : Laws.request;
+  listener : string;
+  query : string;  (** What they wrote or the link that they gave. *)
+  note : string;
+  handled_by : string option;
+  created_at : float;
+  updated_at : float;
+}
+
+val state_to_string : Laws.state -> string
+val state_of_string : string -> Laws.state option
+
+(** {1 Questions}
+    With [since] the start of the programme on the air. *)
+
+val find : Radio_store_database.t -> string -> (kept option, string) result
+
+val unanswered :
+  Radio_store_database.t -> ?channel:string -> ?since:float -> unit -> (kept list, string) result
+(** Those that still need somebody, in the order in which they came. *)
+
+val hold_airtime : Radio_store_database.t -> channel:string -> ?since:float -> unit -> (bool, string) result
+
+val songs : Radio_store_database.t -> channel:string -> (string list, string) result
+(** The songs that listeners still wait for, which nobody else should play. *)
+
+val carried :
+  Radio_store_database.t -> channel:string -> piece:string -> songs_only:bool -> (bool, string) result
+(** Whether this piece answers a listener who still waits. *)
+
+val inbox :
+  Radio_store_database.t -> ?channel:string -> ?state:Laws.state -> ?since:float -> prepared:string list ->
+  most:int -> unit -> (kept list, string) result
+(** As a presenter reads them. Scripts under review answer the ones in
+    [prepared]. *)
+
+(** {1 Changes} *)
+
+val add :
+  Radio_store_database.writing -> channel:string -> listener:string -> query:string -> note:string ->
+  ?song:string -> at:float -> unit -> (kept, string) result
+(** Refused while the channel has two hundred open ones. *)
+
+val check :
+  Radio_store_database.t -> string -> channel:string -> ?song:string -> unit -> (kept, string) result
+(** Whether a piece with this song, or without one, may answer the request. *)
+
+val attach : Radio_store_database.writing -> string -> Radio_store_piece.kept -> (unit, string) result
+(** This piece of the queue answers the request, when {!check} allows it. *)
+
+val settle :
+  Radio_store_database.writing -> string -> Laws.settlement -> by:string -> at:float -> (bool, string) result
+(** Ends a request without a piece. [false] when it ended in the same way
+    before. *)
+
+val aired : Radio_store_database.writing -> Radio_store_piece.kept -> at:float -> (unit, string) result
+(** Ends the requests that this piece answers. It starts to play. *)

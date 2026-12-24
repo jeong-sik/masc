@@ -6335,7 +6335,9 @@ let test_agent_delegate_submits_owner_operation_without_waiting ?(with_artifact=
            ; sender = Server_routes_http_keeper_stream.request_sender_of_source source
            }
          in
-         Server_routes_http_keeper_stream.For_testing.chat_speaker_of_request request
+         Server_routes_http_keeper_stream.For_testing.chat_speaker_of_request
+           ~chat_writer:Slack_turn_admission_laws.Not_slack
+           request
        in
        let gets_approval_gate submission =
          Server_routes_http_keeper_stream.For_testing.approval_gate_for_speaker

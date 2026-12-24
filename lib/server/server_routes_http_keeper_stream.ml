@@ -199,26 +199,32 @@ let chat_surface_of_request payload =
 
 let request_sender_of_source = Keeper_request_speaker.sender_of_source
 
-(* [Owner] is what is left once the request names neither a sender nor a
-   connector speaker. It is not an authentication fact. A Keeper's
-   masc_keeper_msg / delegate and an agent session's arrive on the agent
-   channel with no connector speaker, so without [sender] they would land
-   here as the operator. *)
-let chat_speaker_of_request payload =
-  match payload.sender with
-  | Sender_keeper keeper_id -> Keeper_chat_store.keeper_speaker keeper_id
-  | Agent_session name -> Keeper_chat_store.agent_session_speaker name
-  | Route_speaker ->
-    if has_external_speaker payload then
-      { Keeper_chat_store.speaker_id = Some payload.channel_user_id;
-        speaker_name =
-          (let name = String.trim payload.channel_user_name in
-           if name = "" then None else Some name);
-        speaker_authority = Keeper_chat_store.External }
-    else
-      { Keeper_chat_store.speaker_id = None;
-        speaker_name = None;
-        speaker_authority = Keeper_chat_store.Owner }
+let person_of_request ~chat_writer payload =
+  Keeper_request_speaker.person_of_parts
+    ~chat_writer
+    ~sender:payload.sender
+    ~channel:payload.channel
+    ~channel_user_id:payload.channel_user_id
+    ~channel_user_name:payload.channel_user_name
+
+(* The chat row records the person that the turn stamps on its User message.
+   The row has no word for a guest, so it keeps the guest's account as any
+   other account of a connector. *)
+let chat_speaker_of_request ~chat_writer payload =
+  match person_of_request ~chat_writer payload with
+  | Keeper_input_speaker.Owner ->
+    { Keeper_chat_store.speaker_id = None
+    ; speaker_name = None
+    ; speaker_authority = Keeper_chat_store.Owner
+    }
+  | Keeper_input_speaker.Keeper keeper_id -> Keeper_chat_store.keeper_speaker keeper_id
+  | Keeper_input_speaker.Agent_session name -> Keeper_chat_store.agent_session_speaker name
+  | Keeper_input_speaker.External { Keeper_input_speaker.channel = _; user_id; user_name }
+  | Keeper_input_speaker.Guest { Keeper_input_speaker.channel = _; user_id; user_name } ->
+    { Keeper_chat_store.speaker_id = user_id
+    ; speaker_name = user_name
+    ; speaker_authority = Keeper_chat_store.External
+    }
 
 (* Who started the turn decides whether a held tool call has someone to
    answer it. With no gate, a call the approval policy would ask about runs,
@@ -240,16 +246,8 @@ let approval_gate_for_speaker (speaker : Keeper_chat_store.speaker) ~create =
   | Keeper_chat_store.Agent_session -> Some (create ())
   | Keeper_chat_store.Keeper -> None
 
-(* The same four cases as [chat_speaker_of_request], as the typed speaker the
-   turn stamps on the User message it creates. *)
 let input_speaker_of_request ~chat_writer payload =
-  Keeper_input_speaker.Person
-    (Keeper_request_speaker.person_of_parts
-       ~chat_writer
-       ~sender:payload.sender
-       ~channel:payload.channel
-       ~channel_user_id:payload.channel_user_id
-       ~channel_user_name:payload.channel_user_name)
+  Keeper_input_speaker.Person (person_of_request ~chat_writer payload)
 
 let combined_turn_instructions ~turn_instructions ~surface_context =
   let ctx_text =
@@ -3090,7 +3088,8 @@ let persist_batch_user_rows ~base_dir ~keeper_name ~input_marker ~chat_writer me
         Keeper_chat_store.append_user_message_once ~base_dir ~keeper_name
           ~delivery_key:(Keeper_chat_delivery_identity.Operation request_id)
           ~content:decoded.payload.message ~attachments:decoded.payload.attachments
-          ~surface:source.surface ~speaker:(chat_speaker_of_request decoded.payload)
+          ~surface:source.surface
+          ~speaker:(chat_speaker_of_request ~chat_writer decoded.payload)
           ?conversation_id:source.conversation_id ?external_message_id:source.external_message_id
           ?workspace_id:source.workspace_id
           ?sender_workspace_id:
@@ -3701,7 +3700,10 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                      ; admission_token
                      ; execution_sw = sw
                      ; surface = operation_payload.source.surface
-                     ; speaker = chat_speaker_of_request payload
+                     ; speaker =
+                         chat_speaker_of_request
+                           ~chat_writer:operation_payload.chat_writer
+                           payload
                      ; conversation_id = operation_payload.source.conversation_id
                      ; external_message_id = operation_payload.source.external_message_id
                      ; workspace_id = operation_payload.source.workspace_id

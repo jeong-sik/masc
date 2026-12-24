@@ -18,6 +18,10 @@ open Masc
 
 module Stream = Server_routes_http_keeper_stream
 
+let chat_speaker_of_request =
+  Stream.For_testing.chat_speaker_of_request
+    ~chat_writer:Slack_turn_admission_laws.Not_slack
+
 let surface : Masc.Surface_ref.t testable =
   testable
     (fun fmt t -> Format.pp_print_string fmt (Masc.Surface_ref.lane_label t))
@@ -58,7 +62,7 @@ let test_copilot_surface_is_gate_label () =
          address = [ ("connector", "copilot"); ("workspace_id", "session-7") ];
        })
     chat_surface;
-  let speaker = Stream.For_testing.chat_speaker_of_request payload in
+  let speaker = chat_speaker_of_request payload in
   check string "authority label" "owner"
     (Keeper_chat_store.authority_label speaker.speaker_authority);
   check (option string) "speaker id" None speaker.speaker_id
@@ -134,7 +138,7 @@ let test_external_connector_still_contextualized () =
          address = [ ("connector", "discord"); ("workspace_id", "workspace-9") ];
        })
     chat_surface;
-  let speaker = Stream.For_testing.chat_speaker_of_request payload in
+  let speaker = chat_speaker_of_request payload in
   check string "authority" "external"
     (Keeper_chat_store.authority_label speaker.speaker_authority);
   check (option string) "speaker id" (Some "user-42") speaker.speaker_id;
@@ -154,7 +158,7 @@ let test_dashboard_without_channel_is_owner () =
     (Stream.For_testing.has_connector_context payload);
   let chat_surface = Stream.For_testing.chat_surface_of_request payload in
   check surface "surface" (Masc.Surface_ref.Dashboard { session_id = None }) chat_surface;
-  let speaker = Stream.For_testing.chat_speaker_of_request payload in
+  let speaker = chat_speaker_of_request payload in
   check string "authority" "owner"
     (Keeper_chat_store.authority_label speaker.speaker_authority);
   let message = Stream.For_testing.direct_message_of_request payload in
@@ -169,7 +173,7 @@ let test_dashboard_without_channel_is_owner () =
    Keeper's name. *)
 let gets_approval_gate payload =
   Stream.For_testing.approval_gate_for_speaker
-    (Stream.For_testing.chat_speaker_of_request payload)
+    (chat_speaker_of_request payload)
     ~create:(fun () -> ())
   |> Option.is_some
 

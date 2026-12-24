@@ -4630,12 +4630,17 @@ let test_chat_surface_of_request_labels_copilot_gate () =
             address = [ ("connector", "copilot"); ("workspace_id", "session-7") ];
           }))
 
+let not_slack = Slack_turn_admission_laws.Not_slack
+
+let chat_speaker_of_request =
+  Server_routes_http_keeper_stream.For_testing.chat_speaker_of_request ~chat_writer:not_slack
+
 let test_chat_speaker_of_request_copilot_is_owner () =
   let payload =
     stream_payload_exn ~name:"luna" ~message:"hello" ~channel:"copilot"
       ~channel_workspace_id:"session-7" ()
   in
-  let speaker = Server_routes_http_keeper_stream.For_testing.chat_speaker_of_request payload in
+  let speaker = chat_speaker_of_request payload in
   check (option string) "copilot speaker id" None speaker.speaker_id;
   check (option string) "copilot speaker name" None speaker.speaker_name;
   check bool "copilot speaker authority is owner" true
@@ -4647,7 +4652,7 @@ let test_chat_speaker_of_request_connector_is_external () =
       ~channel_user_id:"user-42" ~channel_user_name:"Alice"
       ~channel_workspace_id:"workspace-9" ()
   in
-  let speaker = Server_routes_http_keeper_stream.For_testing.chat_speaker_of_request payload in
+  let speaker = chat_speaker_of_request payload in
   check (option string) "connector speaker id" (Some "user-42") speaker.speaker_id;
   check (option string) "connector speaker name" (Some "Alice") speaker.speaker_name;
   check bool "connector speaker authority is external" true
@@ -4666,7 +4671,7 @@ let test_chat_speaker_of_request_sender_keeper_is_keeper () =
     stream_payload_exn ~name:"luna" ~message:"please review" ~channel:"agent"
       ~sender:(Server_routes_http_keeper_stream.Sender_keeper keeper_id) ()
   in
-  let speaker = Server_routes_http_keeper_stream.For_testing.chat_speaker_of_request payload in
+  let speaker = chat_speaker_of_request payload in
   check (option string) "keeper speaker id" (Some "masc-the-leader") speaker.speaker_id;
   check bool "keeper speaker authority is keeper" true
     (speaker.speaker_authority = Keeper_chat_store.Keeper)
@@ -4675,7 +4680,7 @@ let test_chat_speaker_of_request_sender_keeper_is_keeper () =
    the label is not who sent it, so it stays the owner. *)
 let test_chat_speaker_of_request_agent_channel_without_sender_is_owner () =
   let payload = stream_payload_exn ~name:"luna" ~message:"hello" ~channel:"agent" () in
-  let speaker = Server_routes_http_keeper_stream.For_testing.chat_speaker_of_request payload in
+  let speaker = chat_speaker_of_request payload in
   check (option string) "owner speaker id" None speaker.speaker_id;
   check bool "agent channel without sender stays owner" true
     (speaker.speaker_authority = Keeper_chat_store.Owner)
@@ -4688,7 +4693,7 @@ let test_chat_speaker_of_request_agent_session_is_agent_session () =
     stream_payload_exn ~name:"luna" ~message:"please review" ~channel:"agent"
       ~sender:(Server_routes_http_keeper_stream.Agent_session "codex-session") ()
   in
-  let speaker = Server_routes_http_keeper_stream.For_testing.chat_speaker_of_request payload in
+  let speaker = chat_speaker_of_request payload in
   check (option string) "agent session speaker id" (Some "codex-session") speaker.speaker_id;
   check (option string) "agent session speaker name" (Some "codex-session")
     speaker.speaker_name;
@@ -4754,7 +4759,6 @@ let test_input_speaker_of_request_matches_chat_speaker () =
     | Some keeper_id -> keeper_id
     | None -> fail "keeper id fixture"
   in
-  let not_slack = Slack_turn_admission_laws.Not_slack in
   let slack_account =
     { Keeper_input_speaker.channel = "slack"; user_id = Some "U042"; user_name = Some "Crow" }
   in
@@ -4772,6 +4776,13 @@ let test_input_speaker_of_request_matches_chat_speaker () =
       , Slack_turn_admission_laws.Guest
       , slack_payload ()
       , Keeper_input_speaker.Person (Keeper_input_speaker.Guest slack_account) )
+    ; ( "slack guest without an account id"
+      , Slack_turn_admission_laws.Guest
+      , stream_payload_exn ~name:"luna" ~message:"hello" ~channel:"slack"
+          ~channel_workspace_id:"T001" ()
+      , Keeper_input_speaker.Person
+          (Keeper_input_speaker.Guest
+             { Keeper_input_speaker.channel = "slack"; user_id = None; user_name = None }) )
     ; ( "slack writer the zone refused"
       , Slack_turn_admission_laws.Refused
       , slack_payload ()
@@ -4810,7 +4821,8 @@ let test_input_speaker_of_request_matches_chat_speaker () =
        check bool (label ^ " input speaker") true
          (Keeper_input_speaker.equal expected input_speaker);
        let chat_authority =
-         (Server_routes_http_keeper_stream.For_testing.chat_speaker_of_request payload)
+         (Server_routes_http_keeper_stream.For_testing.chat_speaker_of_request ~chat_writer
+            payload)
            .speaker_authority
        in
        let input_authority =

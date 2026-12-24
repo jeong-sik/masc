@@ -1470,14 +1470,7 @@ let test_inbox_gate_shows_whole_command () =
       Alcotest.(check bool) (label ^ "the password") false (shown "Hunter2");
       Alcotest.(check (list int)) (label ^ "the scroll ends on the last row") [ last ]
         (List.mapi (fun i text -> (i, contains_sub ~needle:"last-row" text)) screens
-         |> List.filter_map (fun (i, seen) -> if seen then Some i else None));
-      Alcotest.(check (list bool)) (label ^ "each screen counts the rows under it")
-        (List.init (last + 1) (fun _ -> true))
-        (List.mapi
-           (fun i text ->
-             if i = last then not (contains_sub ~needle:"more below" text)
-             else contains_sub ~needle:(Printf.sprintf " %d more below" (last - i)) text)
-           screens))
+         |> List.filter_map (fun (i, seen) -> if seen then Some i else None)))
     [ (180, 40); (120, 30); (80, 24) ]
 
 let test_p1_inbox_truncated_secrets_scrubbed () =

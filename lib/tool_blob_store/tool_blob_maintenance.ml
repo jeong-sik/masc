@@ -9,7 +9,7 @@ type live_reference =
 
 let live_reference_sha256 = function
   | Artifact reference -> reference.Tool_output.sha256
-  | History_media stored -> stored.Agent_core_base.History.sha256
+  | History_media stored -> Agent_core_sha256.to_hex stored.Agent_core_base.History.sha256
 ;;
 
 module Live_reference_set = Set.Make (struct
@@ -22,7 +22,7 @@ module Live_reference_set = Set.Make (struct
        | 0 -> String.compare left.mime right.mime
        | order -> order)
     | History_media left, History_media right ->
-      String.compare left.Agent_core_base.History.sha256 right.sha256
+      Agent_core_sha256.compare left.Agent_core_base.History.sha256 right.sha256
     | Artifact _, History_media _ -> -1
     | History_media _, Artifact _ -> 1
 end)
@@ -723,13 +723,19 @@ let rec references_in_json
                    (fun refs entry ->
                       match entry with
                       | Ok sha256 ->
-                        (match Agent_core_base.History.stored ~sha256 ~bytes with
-                         | Ok stored ->
+                        let stored =
+                          Option.bind
+                            (Result.to_option (Agent_core_sha256.of_hex sha256))
+                            (fun sha256 ->
+                               Result.to_option (Agent_core_base.History.stored ~sha256 ~bytes))
+                        in
+                        (match stored with
+                         | Some stored ->
                            warn
                              (Pinned_legacy_blob_ref
                                 { path; line; detail; pinned_sha256 = Some sha256 });
                            Live_reference_set.add (History_media stored) refs
-                         | Error _ ->
+                         | None ->
                            warn (Unpinnable_malformed_blob_ref { path; line; detail });
                            refs)
                       | Error () ->
@@ -1997,14 +2003,15 @@ let fold_live_sha256 references ~init ~f =
 (* History sources sort after every artifact and among themselves by digest,
    so the first element at or past [sha256] is the only one that can match. *)
 let holds_history_media references ~sha256 =
+  let held stored = Agent_core_sha256.to_hex stored.Agent_core_base.History.sha256 in
   match
     Live_reference_set.find_first_opt
       (function
         | Artifact _ -> false
-        | History_media stored -> String.compare stored.Agent_core_base.History.sha256 sha256 >= 0)
+        | History_media stored -> String.compare (held stored) sha256 >= 0)
       references
   with
-  | Some (History_media stored) -> String.equal stored.Agent_core_base.History.sha256 sha256
+  | Some (History_media stored) -> String.equal (held stored) sha256
   | Some (Artifact _) | None -> false
 ;;
 

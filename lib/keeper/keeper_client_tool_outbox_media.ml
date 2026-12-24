@@ -13,7 +13,9 @@ let omitted ~kind ~media_type encoded =
     match Base64.decode encoded with
     | Ok raw ->
       let stored = Agent_core.History.stored_of_raw raw in
-      [ "bytes", `Int stored.bytes; "content_sha256", `String stored.sha256 ]
+      [ "bytes", `Int stored.bytes
+      ; "content_sha256", `String (Agent_core_sha256.to_hex stored.sha256)
+      ]
     | Error (`Msg _) -> [ "invalid_base64_characters", `Int (String.length encoded) ]
   in
   `Assoc

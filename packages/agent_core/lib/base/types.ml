@@ -38,7 +38,8 @@ module Message_value = struct
 
   let hash =
     Message_value_with.hash ~source_hint:(function
-      | Stored stored -> Message_value_with.string_hint stored.History.sha256
+      | Stored stored ->
+        Message_value_with.string_hint (Agent_core_sha256.to_raw_string stored.History.sha256)
       | Url url -> Message_value_with.string_hint url
       | File_id file_id -> Message_value_with.string_hint file_id)
   ;;

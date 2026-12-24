@@ -409,7 +409,7 @@ let test_h5_real_poppler_reaches_the_projection () =
       check bool "the fact is in the projection" true
         (contains ~needle:"ledger year is 1987" text);
       check bool "bound to the source bytes" true
-        (contains ~needle:("sha256:" ^ (Agent_core.History.stored_of_raw h5_ledger_pdf).sha256) text))
+        (contains ~needle:("sha256:" ^ Agent_core_sha256.(to_hex (digest_string h5_ledger_pdf))) text))
 
 let () =
   run "verification pdf inspection budgets"

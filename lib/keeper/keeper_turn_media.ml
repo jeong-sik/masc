@@ -450,8 +450,13 @@ let retained_media_reader ?source_reader ~input_source projector =
       let kind = match attachment.kind with
         | Audio -> Keeper_media_reading.Audio
         | Document -> Keeper_media_reading.Document in
-      match Agent_core.History.stored
-        ~sha256:attachment.original.sha256 ~bytes:attachment.original.bytes with
-      | Error _ -> Keeper_media_reading.Unavailable Keeper_media_reading.Invalid_source_reference
-      | Ok stored -> Keeper_media_reading.read_stored ?source_reader projector
+      let stored =
+        Option.bind
+          (Result.to_option (Agent_core_sha256.of_hex attachment.original.sha256))
+          (fun sha256 ->
+             Result.to_option
+               (Agent_core.History.stored ~sha256 ~bytes:attachment.original.bytes)) in
+      match stored with
+      | None -> Keeper_media_reading.Unavailable Keeper_media_reading.Invalid_source_reference
+      | Some stored -> Keeper_media_reading.read_stored ?source_reader projector
           ~kind ~media_type:attachment.media_type stored)

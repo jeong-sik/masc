@@ -519,10 +519,9 @@ below; run it after setup, once a Keeper needs the tool.
   The next two entries are such writes.
 - **z.ai web search.** The server reads `ZAI_API_KEY` from its environment, and
   the GLM models read the same variable.
-  `masc web-search-setup --provider zai` sets `web_search.provider = "zai"`
-  and replaces a provider set there. z.ai is then tried first and the other
-  providers follow in their usual order. If `web_search.provider_order` is set,
-  it decides the order and the choice changes nothing. Each search spends the
+  `masc web-search-setup --provider-order zai,searxng` sets
+  `web_search.provider_order` and replaces an order set there. A search then
+  tries z.ai first, SearXNG next, and no other provider. Each search spends the
   search allowance of that GLM Coding Plan. The key is not stored: the server
   reads it from its environment.
 - **SearXNG.** `masc web-search-setup --searxng-url <url>` saves the base URL
@@ -532,8 +531,8 @@ below; run it after setup, once a Keeper needs the tool.
   [local Docker actions](ENV-CONTRACT.md#4-websearch-provider-selection-boot_static-seed-request-time-read).
 
   With its address saved, SearXNG is tried before the providers that need a
-  key, and behind a provider named in `web_search.provider`. An explicit
-  `web_search.provider_order` outranks both.
+  key. If `web_search.provider_order` is set, only the providers named there are
+  tried, in that order.
 
 - **ego lite.** `masc browser-lane-setup --mode ego` uses the browser saved in
   `[browser.live.ego]` or discovers `ego-browser` for a new connection.
@@ -552,8 +551,8 @@ below; run it after setup, once a Keeper needs the tool.
 masc browser-lane-setup --mode ego --base-path "$HOME/masc-workspace"
 # Web search: which providers have a key (writes nothing)
 masc web-search-setup --base-path "$HOME/masc-workspace"
-# z.ai: z.ai is tried first for web search (reads ZAI_API_KEY from the server's environment)
-masc web-search-setup --provider zai --base-path "$HOME/masc-workspace"
+# z.ai: search with z.ai alone (reads ZAI_API_KEY from the server's environment)
+masc web-search-setup --provider-order zai --base-path "$HOME/masc-workspace"
 # Connect and check an existing SearXNG endpoint
 masc web-search-setup --searxng-url https://search.example.com --base-path "$HOME/masc-workspace"
 masc web-search-setup --check-searxng --base-path "$HOME/masc-workspace"

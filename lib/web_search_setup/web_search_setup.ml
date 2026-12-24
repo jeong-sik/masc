@@ -1,8 +1,6 @@
 type key =
   | Searxng_url
-  | Provider
   | Provider_order
-  | Fallbacks
   | Timeout_sec
   | Cache_ttl_sec
 [@@deriving enumerate]
@@ -11,18 +9,14 @@ type providers = Web_search_provider.t * Web_search_provider.t list
 
 type change =
   | Set_searxng_url of string
-  | Set_provider of Web_search_provider.t
   | Set_provider_order of providers
-  | Set_fallbacks of providers
   | Set_timeout_sec of int
   | Set_cache_ttl_sec of float
   | Unset of key
 
 type settings =
   { searxng_url : string option
-  ; provider : string option
   ; provider_order : string option
-  ; fallbacks : string option
   ; timeout_sec : int option
   ; cache_ttl_sec : float option
   }
@@ -49,9 +43,7 @@ let table = "web_search"
 
 let key_name = function
   | Searxng_url -> "searxng_url"
-  | Provider -> "provider"
   | Provider_order -> "provider_order"
-  | Fallbacks -> "fallbacks"
   | Timeout_sec -> "timeout_sec"
   | Cache_ttl_sec -> "cache_ttl_sec"
 ;;
@@ -91,9 +83,7 @@ exception Line_editor_refused of Toml_line_editor.refusal
 
 let change_key = function
   | Set_searxng_url _ -> Searxng_url
-  | Set_provider _ -> Provider
   | Set_provider_order _ -> Provider_order
-  | Set_fallbacks _ -> Fallbacks
   | Set_timeout_sec _ -> Timeout_sec
   | Set_cache_ttl_sec _ -> Cache_ttl_sec
   | Unset key -> key
@@ -137,12 +127,8 @@ let edit_string contents key value =
 
 let apply_change contents = function
   | Set_searxng_url url -> edit_string contents Searxng_url (Some url)
-  | Set_provider provider ->
-    edit_string contents Provider (Some (Web_search_provider.label provider))
   | Set_provider_order providers ->
     edit_string contents Provider_order (Some (providers_csv providers))
-  | Set_fallbacks providers ->
-    edit_string contents Fallbacks (Some (providers_csv providers))
   | Set_timeout_sec seconds ->
     Toml_line_editor.edit_table_int
       contents
@@ -183,20 +169,10 @@ let section_problems text =
 let read_back doc = function
   | Set_searxng_url url ->
     Option.equal String.equal (Keeper_toml_loader.toml_string_opt doc (dotted Searxng_url)) (Some url)
-  | Set_provider provider ->
-    Option.equal
-      String.equal
-      (Keeper_toml_loader.toml_string_opt doc (dotted Provider))
-      (Some (Web_search_provider.label provider))
   | Set_provider_order providers ->
     Option.equal
       String.equal
       (Keeper_toml_loader.toml_string_opt doc (dotted Provider_order))
-      (Some (providers_csv providers))
-  | Set_fallbacks providers ->
-    Option.equal
-      String.equal
-      (Keeper_toml_loader.toml_string_opt doc (dotted Fallbacks))
       (Some (providers_csv providers))
   | Set_timeout_sec seconds ->
     Option.equal Int.equal (Keeper_toml_loader.toml_int_opt doc (dotted Timeout_sec)) (Some seconds)
@@ -225,9 +201,7 @@ let change_problem = function
             (dotted Searxng_url)
             url)
      | Error detail -> Some (Printf.sprintf "%s %s" (dotted Searxng_url) detail))
-  | Set_provider _
   | Set_provider_order _
-  | Set_fallbacks _
   | Set_timeout_sec _
   | Set_cache_ttl_sec _
   | Unset _ -> None
@@ -288,9 +262,7 @@ let revision_of (observation : Runtime.config_observation) =
 let settings_of_doc doc =
   let string key = Keeper_toml_loader.toml_string_opt doc (dotted key) in
   { searxng_url = string Searxng_url
-  ; provider = string Provider
   ; provider_order = string Provider_order
-  ; fallbacks = string Fallbacks
   ; timeout_sec = Keeper_toml_loader.toml_int_opt doc (dotted Timeout_sec)
   ; cache_ttl_sec = Keeper_toml_loader.toml_float_opt doc (dotted Cache_ttl_sec)
   }

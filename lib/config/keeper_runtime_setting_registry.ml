@@ -2067,15 +2067,10 @@ let all =
   ; web_search_address_setting Web_search_provider.Ollama
   ; web_search_address_setting Web_search_provider.Zai
   ; setting
-      ~effective:(Reader (fun () -> display_string_option (Env_config_runtime.Tools.web_search_provider_opt ())))
-      ~env_name:"MASC_WEB_SEARCH_PROVIDER"
-      ~exposure:(Toml_only "web_search.provider")
-      ~value_kind:String
-      ~default:unset_display
-      ~consumers:[ "Env_config_runtime.Inference"; "Tool_misc_web_search" ]
-      ~category:Web_search
-      "Web-search provider override"
-  ; setting
+      ~meaning:(fun text ->
+        Result.map
+          (fun (_ : Web_search_provider.t list) -> ())
+          (Web_search_provider.parse_order text))
       ~effective:
         (Reader
            (fun () ->
@@ -2087,16 +2082,7 @@ let all =
       ~default:unset_display
       ~consumers:[ "Env_config_runtime.Inference"; "Tool_misc_web_search" ]
       ~category:Web_search
-      "Web-search provider fallback order"
-  ; setting
-      ~effective:(Reader (fun () -> display_string_option (Env_config_runtime.Tools.web_search_fallbacks_opt ())))
-      ~env_name:"MASC_WEB_SEARCH_FALLBACKS"
-      ~exposure:(Toml_only "web_search.fallbacks")
-      ~value_kind:String
-      ~default:unset_display
-      ~consumers:[ "Env_config_runtime.Inference"; "Tool_misc_web_search" ]
-      ~category:Web_search
-      "Web-search fallback provider list"
+      "Web-search providers to use, in order; unset, every provider with a key or an address"
     (* Provider credentials are Env_only on purpose: runtime.toml is
        committed, so secrets never gain a TOML key. Presence of a key
        admits its provider into the search chain, except [zai]: its key
@@ -2146,7 +2132,7 @@ let all =
       ~default:unset_display
       ~consumers:[ "Tool_misc_web_search" ]
       ~category:Web_search
-      "z.ai GLM Coding Plan key (the zai provider reads it when named in provider, provider_order or fallbacks; the glm-coding model provider reads the same variable)"
+      "z.ai GLM Coding Plan key (the zai provider reads it when named in provider_order; the glm-coding model provider reads the same variable)"
   ; shipped_file_setting
       ~range:(int_range ~min:1 ~max:60 ())
       ~effective:(Reader (fun () -> display_int (Env_config_runtime.Tools.web_search_timeout_sec ())))

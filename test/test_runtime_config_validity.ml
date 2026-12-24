@@ -1073,24 +1073,18 @@ let test_toml_catalog_resolves_web_search_keys () =
     parse_or_fail
       "[web_search]\n\
        searxng_url = \"http://localhost:8888\"\n\
-       provider = \"auto\"\n\
        provider_order = \"searxng,brave,tavily\"\n\
-       fallbacks = \"tavily,exa\"\n\
        timeout_sec = 12\n\
        cache_ttl_sec = 45.5\n"
   in
   let count, overrides =
     Keeper_runtime_config.resolve_overrides ~env_lookup:empty_env doc
   in
-  check int "applied web search overrides" 6 count;
+  check int "applied web search overrides" 4 count;
   check (option string) "searxng url" (Some "http://localhost:8888")
     (List.assoc_opt "MASC_WEB_SEARCH_SEARXNG_URL" overrides);
-  check (option string) "provider" (Some "auto")
-    (List.assoc_opt "MASC_WEB_SEARCH_PROVIDER" overrides);
   check (option string) "provider order" (Some "searxng,brave,tavily")
     (List.assoc_opt "MASC_WEB_SEARCH_PROVIDER_ORDER" overrides);
-  check (option string) "fallbacks" (Some "tavily,exa")
-    (List.assoc_opt "MASC_WEB_SEARCH_FALLBACKS" overrides);
   check (option string) "timeout" (Some "12")
     (List.assoc_opt "MASC_WEB_SEARCH_TIMEOUT_SEC" overrides);
   check (option string) "cache ttl" (Some "45.5")
@@ -1106,7 +1100,7 @@ let test_toml_catalog_resolves_web_search_keys () =
   let count, overrides =
     Keeper_runtime_config.resolve_overrides ~env_lookup:exported doc
   in
-  check int "the environment preempts no web search key" 6 count;
+  check int "the environment preempts no web search key" 4 count;
   check (option string) "searxng url still comes from the file"
     (Some "http://localhost:8888")
     (List.assoc_opt "MASC_WEB_SEARCH_SEARXNG_URL" overrides)

@@ -29,7 +29,7 @@ let with_section =
 # 2026-10-01: the local instance answers in 1.8 s, so it goes first.
 [web_search]
 searxng_url = "http://localhost:8888"
-provider = "searxng"   # measured, do not reorder
+provider_order = "searxng"   # measured, do not reorder
 timeout_sec = 20
 
 [turn]
@@ -94,16 +94,16 @@ let test_observe_reads_the_section () =
     Alcotest.(check (option string))
       "searxng_url" (Some "http://localhost:8888") settings.Web_search_setup.searxng_url;
     Alcotest.(check (option string))
-      "provider" (Some "searxng") settings.Web_search_setup.provider;
+      "provider_order" (Some "searxng") settings.Web_search_setup.provider_order;
     Alcotest.(check (option int)) "timeout_sec" (Some 20) settings.Web_search_setup.timeout_sec;
-    Alcotest.(check (option string))
-      "an unset key is absent" None settings.Web_search_setup.provider_order;
+    Alcotest.(check (option (float 0.0)))
+      "an unset key is absent" None settings.Web_search_setup.cache_ttl_sec;
     Alcotest.(check (list string)) "nothing the loader refuses" [] problems)
 
 let test_a_file_without_the_section_observes_as_unset () =
   with_config runtime_base (fun path ->
     let { Web_search_setup.settings; problems; _ } = observe path in
-    Alcotest.(check (option string)) "provider" None settings.Web_search_setup.provider;
+    Alcotest.(check (option string)) "provider_order" None settings.Web_search_setup.provider_order;
     Alcotest.(check (option int)) "timeout_sec" None settings.Web_search_setup.timeout_sec;
     Alcotest.(check (list string)) "no problems" [] problems)
 
@@ -125,7 +125,7 @@ let test_a_new_section_is_appended_and_nothing_else_moves () =
   with_config runtime_base (fun path ->
     applied
       path
-      [ Web_search_setup.Set_provider Web_search_provider.Brave
+      [ Web_search_setup.Set_provider_order (providers Web_search_provider.Brave [])
       ; Web_search_setup.Set_timeout_sec 30
       ];
     let written = read path in
@@ -135,7 +135,7 @@ let test_a_new_section_is_appended_and_nothing_else_moves () =
       (String.starts_with ~prefix:runtime_base written);
     let { Web_search_setup.settings; _ } = observe path in
     Alcotest.(check (option string))
-      "provider" (Some "brave") settings.Web_search_setup.provider;
+      "provider_order" (Some "brave") settings.Web_search_setup.provider_order;
     Alcotest.(check (option int)) "timeout_sec" (Some 30) settings.Web_search_setup.timeout_sec)
 
 let test_an_edit_keeps_the_notes_and_the_other_tables () =
@@ -149,7 +149,7 @@ let test_an_edit_keeps_the_notes_and_the_other_tables () =
     Alcotest.(check bool)
       "a trailing comment on a line that was not changed is still there"
       true
-      (contains written "provider = \"searxng\"   # measured, do not reorder");
+      (contains written "provider_order = \"searxng\"   # measured, do not reorder");
     Alcotest.(check bool)
       "the searxng_url line is untouched"
       true
@@ -210,15 +210,11 @@ let test_a_provider_list_is_written_in_order_without_repeats () =
           (providers
              Web_search_provider.Brave
              Web_search_provider.[ Tavily; Brave; Exa; Tavily ])
-      ; Web_search_setup.Set_fallbacks (providers Web_search_provider.Ollama [])
       ];
     let { Web_search_setup.settings; _ } = observe path in
     Alcotest.(check (option string))
       "first mention wins, order kept" (Some "brave,tavily,exa")
-      settings.Web_search_setup.provider_order;
-    Alcotest.(check (option string))
-      "a single provider is a list of one" (Some "ollama")
-      settings.Web_search_setup.fallbacks)
+      settings.Web_search_setup.provider_order)
 
 let test_a_float_is_written_as_a_float () =
   with_config runtime_base (fun path ->
@@ -234,15 +230,15 @@ let test_a_float_is_written_as_a_float () =
 
 let test_unset_removes_the_key_and_only_that_key () =
   with_config with_section (fun path ->
-    applied path [ Web_search_setup.Unset Web_search_setup.Provider ];
+    applied path [ Web_search_setup.Unset Web_search_setup.Provider_order ];
     let written = read path in
     Alcotest.(check bool)
-      "the provider line is gone" false (contains written "provider = \"searxng\"");
+      "the provider_order line is gone" false (contains written "provider_order =");
     Alcotest.(check bool)
       "the searxng_url line stays" true (contains written "searxng_url =");
     let { Web_search_setup.settings; _ } = observe path in
     Alcotest.(check (option string))
-      "provider reads as unset" None settings.Web_search_setup.provider)
+      "provider_order reads as unset" None settings.Web_search_setup.provider_order)
 
 (* ---- refusals write nothing ---- *)
 
@@ -372,11 +368,11 @@ let test_two_changes_to_one_key_are_refused () =
     match
       apply
         path
-        [ Web_search_setup.Set_provider Web_search_provider.Brave
-        ; Web_search_setup.Unset Web_search_setup.Provider
+        [ Web_search_setup.Set_provider_order (providers Web_search_provider.Brave [])
+        ; Web_search_setup.Unset Web_search_setup.Provider_order
         ]
     with
-    | Error (Web_search_setup.Conflicting_changes Web_search_setup.Provider) ->
+    | Error (Web_search_setup.Conflicting_changes Web_search_setup.Provider_order) ->
       Alcotest.(check string) "the file is untouched" with_section (read path)
     | Ok _ -> Alcotest.fail "two changes to one key must not be applied"
     | Error error -> Alcotest.fail (Web_search_setup.error_message error))
@@ -390,7 +386,7 @@ let test_a_stale_revision_writes_nothing () =
       Web_search_setup.apply
         ~runtime_config_path:path
         ~expected_revision:stale
-        [ Web_search_setup.Set_provider Web_search_provider.Exa ]
+        [ Web_search_setup.Set_provider_order (providers Web_search_provider.Exa []) ]
     with
     | Error Web_search_setup.Configuration_changed ->
       Alcotest.(check string) "the other writer's text is intact" concurrent (read path)
@@ -402,9 +398,9 @@ let test_a_stale_revision_writes_nothing () =
    come back as a refusal, not as a half-written file. *)
 let test_an_inline_table_is_refused_not_half_written () =
   (* At the root, before any header: after one it would be a key of that table. *)
-  let inline = "web_search = { provider = \"brave\" }\n" ^ runtime_base in
+  let inline = "web_search = { provider_order = \"brave\" }\n" ^ runtime_base in
   with_config inline (fun path ->
-    match apply path [ Web_search_setup.Set_provider Web_search_provider.Tavily ] with
+    match apply path [ Web_search_setup.Set_provider_order (providers Web_search_provider.Tavily []) ] with
     | Error Web_search_setup.Table_not_reachable ->
       Alcotest.(check string) "the file is untouched" inline (read path)
     | Ok _ -> Alcotest.fail "an inline table must not be written beside"
@@ -424,7 +420,7 @@ wake_prompt = """
     ^ runtime_base
   in
   with_config dotted (fun path ->
-    match apply path [ Web_search_setup.Set_provider Web_search_provider.Brave ] with
+    match apply path [ Web_search_setup.Set_provider_order (providers Web_search_provider.Brave []) ] with
     | Error Web_search_setup.Table_not_reachable ->
       Alcotest.(check string) "the file is untouched" dotted (read path)
     | Ok _ -> Alcotest.fail "a header must not be opened beside dotted keys"
@@ -436,7 +432,7 @@ wake_prompt = """
    loaded, read back, and lost every provider. The edit is refused instead,
    and the refusal names the line. *)
 let test_a_value_left_open_is_refused_not_cut_off () =
-  let unclosed = "[web_search]\nprovider = \"searxng\"\ntimeout_sec = [20,\n\n" ^ runtime_base in
+  let unclosed = "[web_search]\nprovider_order = \"searxng\"\ntimeout_sec = [20,\n\n" ^ runtime_base in
   match Web_search_setup.edit_text [ Web_search_setup.Set_timeout_sec 30 ] unclosed with
   | Ok edited ->
     Alcotest.failf "a value left open must be refused, but the edit produced:\n%s" edited
@@ -530,6 +526,34 @@ let test_aliases_and_the_names_that_are_no_provider () =
          (Web_search_provider.of_label raw = None))
     [ "auto"; ""; "duckduckgo"; "brav" ]
 
+let test_an_order_is_read_whole_or_refused () =
+  let labels raw =
+    Web_search_provider.parse_order raw
+    |> Result.map (List.map Web_search_provider.label)
+    |> Result.map_error (fun (_ : string) -> ())
+  in
+  let check_order = Alcotest.(check (result (list string) unit)) in
+  check_order "an alias, blanks and a repeat" (Ok [ "searxng"; "zai" ])
+    (labels " searx, ,zai,SEARXNG ");
+  check_order "no name leaves the default order" (Ok []) (labels " , ");
+  check_order "one unknown name refuses the whole order" (Error ()) (labels "brave,tavly")
+
+(* A misspelt provider and the two keys the order replaced stop the file from
+   loading, so none of them is ignored while a search uses another order. *)
+let test_the_loader_refuses_what_the_order_does_not_hold () =
+  List.iter
+    (fun (key, line) ->
+       with_config (Printf.sprintf "%s\n[web_search]\n%s\n" runtime_base line) (fun path ->
+         Alcotest.(check bool)
+           (line ^ " is reported") true
+           (List.exists
+              (fun problem -> contains problem ("web_search." ^ key))
+              (observe path).Web_search_setup.problems)))
+    [ "provider_order", "provider_order = \"brave,tavly\""
+    ; "provider", "provider = \"brave\""
+    ; "fallbacks", "fallbacks = \"exa\""
+    ]
+
 let test_the_default_order_leaves_out_the_grounded_provider () =
   Alcotest.(check (list string))
     "the chain a call starts from, before credentials filter it"
@@ -607,6 +631,10 @@ let () =
         ; Alcotest.test_case "labels round trip" `Quick test_labels_round_trip
         ; Alcotest.test_case "aliases and names that are no provider" `Quick
             test_aliases_and_the_names_that_are_no_provider
+        ; Alcotest.test_case "an order is read whole or refused" `Quick
+            test_an_order_is_read_whole_or_refused
+        ; Alcotest.test_case "the loader refuses what the order does not hold" `Quick
+            test_the_loader_refuses_what_the_order_does_not_hold
         ; Alcotest.test_case "the default order leaves out the grounded provider" `Quick
             test_the_default_order_leaves_out_the_grounded_provider
         ; Alcotest.test_case "a blank credential is absent, a set one is trimmed" `Quick

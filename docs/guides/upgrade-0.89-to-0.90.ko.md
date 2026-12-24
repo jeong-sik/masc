@@ -452,6 +452,7 @@ echo '== 끝'
 - 내부 작업의 `slots`와 `thinking`, 계정의 `model-set`과 `effort`
 - `[runtime]`의 `default`와 `spare`, `[runtime.assignments]`에 순서가 아닌 이름
 - `[slack_guests]`처럼 아무도 읽지 않는 표
+- `[web_search]`의 `provider`와 `fallbacks`, `provider_order`에 적은 모르는 이름 (#62604)
 - `[runtime.services.<서비스>.models."<모델>".capabilities]`에 `supports-reasoning-budget`이나
   `thinking-control-format = "no-thinking-control"` (#62300)
 
@@ -494,6 +495,16 @@ runtime.toml refused path=…: runtime config parse failed (…):
   적을 것은 없습니다. 같은 줄에 나오는 계정과 모델 적는 법은 이 표와 상관없습니다.
 - **`capabilities`만 나오면** 사본에서 `supports-reasoning-budget` 줄을 지우고
   `"no-thinking-control"`을 `"none"`으로 바꿉니다.
+- **`web_search`만 나오면** 사본의 `[web_search]`에서 `provider`와 `fallbacks` 줄을 지웁니다. 쓸
+  검색 서비스는 `provider_order` 하나에 차례대로 적습니다.
+  - `provider_order`가 이미 있으면 더 적을 것이 없습니다. 0.89.0도 그 줄만 썼습니다.
+  - 없으면 지운 두 줄의 순서대로 `provider_order = "tavily,exa"`처럼 적습니다. 0.89.0은 적은
+    서비스가 모두 실패하면 키가 있는 다른 서비스도 썼습니다. 0.90.0은 적은 서비스만 쓰므로, 계속 쓸
+    서비스는 뒤에 이어 적습니다.
+  - `auto`는 서비스 이름이 아니므로 옮겨 적지 않습니다. `provider = "auto"`만 있었으면 그 줄만
+    지웁니다.
+  - `provider_order`에 적을 수 있는 이름은 `searxng`, `brave`, `brave_llm_context`, `tavily`, `exa`,
+    `ollama`, `zai`입니다. 0.89.0은 모르는 이름을 건너뛰었습니다.
 - **Fusion 자리만 나오면** 사본에서 파일에 있는 순서의 이름으로 바꿉니다. 서버는 이런 파일로도
   Keeper를 시작하고 로그에 경고를 남깁니다. 그 프리셋은 돌릴 때마다 실패합니다.
 

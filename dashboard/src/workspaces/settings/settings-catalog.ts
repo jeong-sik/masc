@@ -52,8 +52,8 @@ export const SETTINGS_PAGES = [
     title: { ko: '웹 검색', en: 'Web search' },
     about: { ko: 'Keeper가 웹에서 찾을 때 쓰는 서비스를 정합니다.', en: 'Choose the service Keepers search the web with.' },
     sections: [
-      { id: 'service', title: { ko: '서비스', en: 'Service' }, holds: ['web_search.provider', 'web_search.fallbacks', 'web_search.provider_order'] },
-      { id: 'keys', title: { ko: 'API 키', en: 'API keys' }, holds: ['BRAVE_SEARCH_API_KEY', 'TAVILY_API_KEY', 'EXA_API_KEY', 'OLLAMA_API_KEY', 'ZAI_API_KEY'] },
+      { id: 'service', title: { ko: '서비스', en: 'Service' }, holds: ['web_search.provider_order'] },
+      { id: 'keys', title: { ko: '키와 주소', en: 'Keys and address' }, holds: ['web_search.searxng_url', 'BRAVE_SEARCH_API_KEY', 'TAVILY_API_KEY', 'EXA_API_KEY', 'OLLAMA_API_KEY', 'ZAI_API_KEY'] },
       { id: 'time', title: { ko: '시간', en: 'Time' }, holds: ['web_search.timeout_sec', 'web_search.cache_ttl_sec'] },
       { id: 'addresses', title: { ko: '서비스 주소', en: 'Service addresses' }, holds: ['web_search'], closed: true },
     ],

@@ -13,9 +13,9 @@
     grounded context envelope — [context_text] + [sources] — in
     place of result rows; its token budget is negotiated in the
     provider request, not re-truncated locally. [Zai] joins the same way,
-    through [provider], [provider_order] or the fallbacks only: its key is
-    the one the GLM model provider already reads, so the key being present
-    says nothing about wanting the plan's search allowance spent. A [Zai]
+    through [web_search.provider_order] only: its key is the one the GLM
+    model provider already reads, so the key being present says nothing
+    about wanting the plan's search allowance spent. A [Zai]
     search is three requests (session, notification, call), each under the
     provider timeout, so it can take three times as long as another provider
     and an answer streamed past the timeout is lost with its request.
@@ -30,7 +30,6 @@
     [valid_search_result_url],
     [parse_json_search_results] (the generic JSON parser
     behind the per-provider parsers), [provider_to_string] /
-    [provider_of_string] / [parse_provider_csv] /
     [default_provider_order] / [provider_order],
     [take_results], [normalize_hits], [provider_failure],
     [result_object], the per-provider \[fetch_*\] HTTP fetchers,
@@ -96,10 +95,8 @@ val provider_plan : unit -> string list
     canonical lowercase labels ([searxng] / [brave] / [tavily] /
     [exa] / [ollama], plus [brave_llm_context] and [zai] when
     explicitly configured).  Reads
-    {!Env_config.Tools.web_search_provider_opt} and
-    [web_search_fallbacks_opt] at call time, dedupes preserving
-    order, then appends the default provider order to fill any
-    gap.  Drift to caching the result would silently freeze
+    {!Env_config.Tools.web_search_provider_order_opt} at call time: the
+    providers it names, or the default order when it names none.  Drift to caching the result would silently freeze
     operator-visible provider order. *)
 
 (** {1 Typed validation} *)

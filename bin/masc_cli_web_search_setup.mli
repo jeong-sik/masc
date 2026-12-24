@@ -14,9 +14,7 @@ val run
   -> searxng_url:string option
   -> searxng_url_if_unset:string option
   -> check_searxng:bool
-  -> provider:string option
   -> provider_order:string option
-  -> fallbacks:string option
   -> timeout_sec:int option
   -> cache_ttl_sec:float option
   -> unset:Web_search_setup.key list

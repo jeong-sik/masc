@@ -68,13 +68,15 @@ export function toolText(results: ToolResults | null | undefined): string {
   return `도구 호출 ${counts} · 마지막 ${latest.tool}${when(latest.at)}`
 }
 
-/** Nothing after these states changes what became of the answer. */
+/** Nothing after these states changes what became of the answer. A turn that ended
+ *  any other way than completed leaves the answer in the queue for the next one. */
 function settled(turn: Turn | null | undefined): boolean {
-  return turn?.state === 'FINISHED' || turn?.state === 'CANCELLED'
+  return turn?.state === 'CANCELLED'
+    || (turn?.state === 'FINISHED' && turn.disposition === 'COMPLETED')
 }
 
 /** What the Keeper did with the answer to the question `id`: read when the record
- *  is opened, and again as turns finish until the turn that took it is over. */
+ *  is opened, and again as turns finish until one completes with it. */
 export function AskFollowup({ id }: { id: string }) {
   const [attempt, reread] = useState(0)
   const [read, setRead] = useState<Resolution | 'reading' | 'failed'>('reading')

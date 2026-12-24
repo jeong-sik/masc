@@ -40,7 +40,9 @@ let turn ~base_path ~keeper_name ~ask ~answered_at =
       (Keeper_ask_answer_wake.answer_pointer ~answered_at ask)
   in
   match
-    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+    (* The read waits for the Keeper's evidence lock. In a pool job that wait
+       would hold a pool worker. *)
+    Eio_guard.run_in_systhread ~label:__FUNCTION__ (fun () ->
       Keeper_reaction_ledger.event_queue_reaction_evidence_result ~base_path ~keeper_name
         ~stimulus_id)
   with

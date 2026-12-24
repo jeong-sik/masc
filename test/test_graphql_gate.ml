@@ -585,7 +585,23 @@ let test_an_answered_question_says_what_followed () =
     ("FINISHED", "FAILED")
     ( turn |> member "state" |> to_string
     , turn |> member "disposition" |> to_string );
-  Alcotest.(check bool) "and says when" true (turn |> member "at" <> `Null)
+  Alcotest.(check bool) "and says when" true (turn |> member "at" <> `Null);
+  let ledger = Keeper_reaction_ledger.store_dir ~base_path ~keeper_name:"alpha" in
+  Sys.rename ledger (ledger ^ ".aside");
+  Out_channel.with_open_bin ledger (fun oc ->
+      output_string oc "not a directory");
+  Fun.protect ~finally:Masc.Keeper_tool_call_log.reset_for_testing (fun () ->
+      Masc.Keeper_tool_call_log.init ~base_path ();
+      let unread = resolution () in
+      check_json "a ledger that cannot be read is not a turn that never came"
+        `Null
+        (unread |> member "turn");
+      check_json "the tool results are read apart from it"
+        (`Assoc
+          [ "succeeded", `Int 0; "failed", `Int 0; "unconfirmed", `Int 0
+          ; "latest", `Null
+          ])
+        (unread |> member "toolResults"))
 
 let test_keeper_ask_node_is_the_listed_question () =
   let open Yojson.Safe.Util in

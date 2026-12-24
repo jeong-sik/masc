@@ -49,3 +49,12 @@ val policy_refusal
   -> start_time:Tool_timing.started
   -> string
   -> Tool_result.result
+
+(** The result of a Keeper tool call that is refused before any effect: a
+    [Policy_rejection] when the caller lacks the access, a [Runtime_failure]
+    when the authorization records cannot be trusted. *)
+val keeper_refusal
+  :  tool_name:string
+  -> start_time:Tool_timing.started
+  -> Keeper_access.refusal
+  -> Tool_result.result

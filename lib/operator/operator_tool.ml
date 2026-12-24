@@ -177,19 +177,24 @@ let dispatch ~keeper_caller (ctx : 'a context) ~name ~args : Tool_result.result 
   | Some `Task_recovery ->
       Some (task_recovery_result ~tool_name:name ~start_time:start ctx args)
   | Some `Confirm ->
+      let refused_before_effect ~class_ message =
+        let data = Tool_args.error_assoc [ "message", `String message ] in
+        Tool_result.make_err
+          ~tool_name:name
+          ~class_
+          ~effect_disposition:Tool_result.Proven_pre_effect
+          ~start_time:start
+          ~data
+          (Yojson.Safe.to_string data)
+      in
       Some
         (match Operator_control.confirm_json ~keeper_caller control_ctx args with
          | Ok json ->
            result_of_json ~tool_name:name ~start_time:start (Ok json)
          | Error (Operator_control.Policy_rejected message) ->
-           let data = Tool_args.error_assoc [ "message", `String message ] in
-           Tool_result.make_err
-             ~tool_name:name
-             ~class_:Tool_result.Policy_rejection
-             ~effect_disposition:Tool_result.Proven_pre_effect
-             ~start_time:start
-             ~data
-             (Yojson.Safe.to_string data)
+           refused_before_effect ~class_:Tool_result.Policy_rejection message
+         | Error (Operator_control.Authorization_unread message) ->
+           refused_before_effect ~class_:Tool_result.Runtime_failure message
          | Error (Operator_control.Request_rejected message) ->
            result_of_json ~tool_name:name ~start_time:start (Error message))
   | None ->

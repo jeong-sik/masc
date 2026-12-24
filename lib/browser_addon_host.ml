@@ -224,7 +224,7 @@ let open_space ~config ~access ~principal ~reserved ~name ~profile =
   let rec attempt ~replacing =
   let* opened=Lane_addon_ego_space.open_ego_space ~replacing ~config ~access ~name ~profile |> Result.map_error (function
     | Lane_addon_ego_space.Ego_space_not_started (Lane_addon_operation.Request_rejected detail | Lane_addon_operation.Policy_rejected detail) -> Space_refused detail
-    | Lane_addon_ego_space.Ego_space_not_started (Lane_addon_operation.Runtime_failed detail) -> Space_unavailable detail
+    | Lane_addon_ego_space.Ego_space_not_started (Lane_addon_operation.Runtime_failed detail | Lane_addon_operation.Authorization_unread detail) -> Space_unavailable detail
     | Lane_addon_ego_space.Ego_space_start_failed detail -> Space_failed detail) in
   (* What this call attached is removed when it cannot be answered. An
      installation that was already there is removed only as a second
@@ -235,7 +235,8 @@ let open_space ~config ~access ~principal ~reserved ~name ~profile =
       match Lane_addon_ego_space.abandon_ego_space ~config opened with
       | Ok true -> ". The installation a caller opened for it was removed"
       | Ok false -> ""
-      | Error (Lane_addon_operation.Request_rejected reason|Lane_addon_operation.Policy_rejected reason|Lane_addon_operation.Runtime_failed reason) ->
+      | Error (Lane_addon_operation.Request_rejected reason|Lane_addon_operation.Policy_rejected reason|Lane_addon_operation.Runtime_failed reason
+              |Lane_addon_operation.Authorization_unread reason) ->
           ". The installation a caller opened for it was not removed: " ^ reason in
     Error (Space_failed (Printf.sprintf "ego Space %s is not usable: %s%s" (quoted name) detail removal)) in
   (* A worker lists what it remembers. Asked for its Space's status it reads

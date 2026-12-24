@@ -37,6 +37,15 @@ let runtime_refusal ~tool_name ~start_time message =
     message
 ;;
 
+let keeper_refusal ~tool_name ~start_time refusal =
+  let refused =
+    match refusal with
+    | Keeper_access.Denied (_ : Keeper_access.denial) -> policy_refusal
+    | Keeper_access.Unjudged (_ : Authz_zone.uncertain) -> runtime_refusal
+  in
+  refused ~tool_name ~start_time (Keeper_access.refusal_to_string refusal)
+;;
+
 let lookup_unique_field key = function
   | `Assoc fields -> String_assoc.find key fields
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
@@ -96,17 +105,15 @@ let judge_timeline ~config ~caller ~tool_name ~start_time ~argument ~args =
                (Printf.sprintf "keeper metadata read failed for %S: %s" k_str detail))
         | Ok Keeper_meta_store.Meta_absent -> Judged_timeline (Timeline_agent raw)
         | Ok (Keeper_meta_store.Meta_present _ | Keeper_meta_store.Meta_not_current _) ->
-          if Keeper_access.check_in_process
+          (match
+             Keeper_access.judge_named_keeper
                ~caller
                ~scope:Keeper_access_scope.Private_read
+               ~allow_unregistered_for_admin:false
                ~keeper:k_str
-          then Judged_timeline (Timeline_keeper keeper_name)
-          else
-            Refused
-              (policy_refusal
-                 ~tool_name
-                 ~start_time
-                 (Keeper_access.denial_to_string Keeper_access.Denied_access))))
+           with
+           | Ok () -> Judged_timeline (Timeline_keeper keeper_name)
+           | Error refusal -> Refused (keeper_refusal ~tool_name ~start_time refusal))))
   | String_assoc.One (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _) ->
     No_keeper_named
 ;;
@@ -174,12 +181,7 @@ let judge_tool_call ~config ~caller ~tool_name ~start_time ~args =
                 ~keeper:k_str
             with
             | Ok () -> Judged_keeper keeper_name
-            | Error denial ->
-              Refused
-                (policy_refusal
-                   ~tool_name
-                   ~start_time
-                   (Keeper_access.denial_to_string denial))))
+            | Error refusal -> Refused (keeper_refusal ~tool_name ~start_time refusal)))
       | String_assoc.One (`Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _) ->
         Refused
           (validation_refusal

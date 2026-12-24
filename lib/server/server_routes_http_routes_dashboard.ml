@@ -321,6 +321,8 @@ let add_routes ~sw ~clock router =
                  respond_json_value_with_cors request reqd json
              | Error (Operator_control.Policy_rejected message) ->
                  respond_json_value_with_cors ~status:`Forbidden request reqd (operator_error_json message)
+             | Error (Operator_control.Authorization_unread message) ->
+                 respond_json_value_with_cors ~status:`Service_unavailable request reqd (operator_error_json message)
              | Error (Operator_control.Request_rejected message) ->
                  respond_json_value_with_cors ~status:`Bad_request request reqd (operator_error_json message)
            with Yojson.Json_error msg ->

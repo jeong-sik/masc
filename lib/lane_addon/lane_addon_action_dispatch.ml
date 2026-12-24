@@ -567,6 +567,7 @@ let scheduled_act ~config ~access ~requester ~declaration_id ~request_id ~action
                     | Ok () -> detail
                     | Error left -> detail ^ "; its receipt may still be there: " ^ left in
                   Error (Scheduled_act_failed detail)
+              | Error (Authorization_unread detail) -> Error (Scheduled_act_failed detail)
               | Ok Worker_unavailable -> Ok (Act_waits Lane_action_laws.Until_a_worker_attaches)
               (* The receipt is stored and, unless the worker retired
                  meanwhile, queued. The next question reads which. *)

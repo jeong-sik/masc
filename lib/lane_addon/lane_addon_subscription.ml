@@ -28,8 +28,9 @@ type operation = Inspect | Save | Read | Acknowledge
 type error =
   | Policy_rejected of string
   | Request_rejected of string
+  | Authorization_unread of string
 let error_to_string = function
-  | Policy_rejected message | Request_rejected message -> message
+  | Policy_rejected message | Request_rejected message | Authorization_unread message -> message
 let request_error result =
   Result.map_error (fun message -> Request_rejected message) result
 (* What a reader sends: nothing, or the receipt of the observation it acknowledges. *)
@@ -240,7 +241,12 @@ let select_subscription ~caller args subscriptions =
   match List.find_opt (fun s -> s.keeper_name=caller && s.run_id=run_id
     && s.installation_id=installation_id && s.output_id=output_id) subscriptions with
   | Some s -> Ok s | None -> Error "caller has no matching subscription"
-let denied denial = Policy_rejected (Keeper_access.denial_to_string denial)
+let refused refusal =
+  let message = Keeper_access.refusal_to_string refusal in
+  match refusal with
+  | Keeper_access.Denied (_ : Keeper_access.denial) -> Policy_rejected message
+  | Keeper_access.Unjudged (_ : Authz_zone.uncertain) -> Authorization_unread message
+let denied denial = refused (Keeper_access.Denied denial)
 let judge_sub_keeper ~caller ~scope raw_keeper =
   match Keeper_id.Keeper_name.of_string raw_keeper with
   | Error _ -> Error (denied Keeper_access.Denied_access)
@@ -250,7 +256,7 @@ let judge_sub_keeper ~caller ~scope raw_keeper =
       ~scope
       ~allow_unregistered_for_admin:true
       ~keeper:(Keeper_id.Keeper_name.to_string keeper_name)
-    |> Result.map_error denied
+    |> Result.map_error refused
 let sub_readable ~caller raw_keeper =
   Result.is_ok
     (judge_sub_keeper ~caller ~scope:Keeper_access_scope.Private_read raw_keeper)
@@ -482,7 +488,7 @@ let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ~keeper_calle
         (match keeper_caller with
          | Keeper_access.Unresolved_turn
          | Keeper_access.Slack_linked_person (_ : Authz_types.User_id.t) ->
-           Error (denied Keeper_access.Denied_access)
+           Error (refused (Keeper_access.refusal_without_judgment ()))
          | Keeper_access.Caller (_ : Auth_gate.authenticated) ->
            select_for_human_or_operator ()
          | Keeper_access.Person_keeper_turn (_ : Authz_types.Engine_name.t)
@@ -578,7 +584,7 @@ let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ~keeper_calle
           let* () =
             match keeper_caller with
             | Keeper_access.Unresolved_turn | Keeper_access.Slack_linked_person _ ->
-              Error (denied Keeper_access.Denied_access)
+              Error (refused (Keeper_access.refusal_without_judgment ()))
             | Keeper_access.Caller _
             | Keeper_access.Person_keeper_turn _
             | Keeper_access.Operator_keeper_turn ->
@@ -628,7 +634,7 @@ let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ~keeper_calle
           (match keeper_caller with
            | Keeper_access.Unresolved_turn
            | Keeper_access.Slack_linked_person (_ : Authz_types.User_id.t) ->
-             Error (denied Keeper_access.Denied_access)
+             Error (refused (Keeper_access.refusal_without_judgment ()))
            | Keeper_access.Caller (_ : Auth_gate.authenticated) ->
              save_with_diff ()
            | Keeper_access.Person_keeper_turn (_ : Authz_types.Engine_name.t)

@@ -16,7 +16,7 @@ let find m args = let* id = Lane_addon_json.text args "instance_id" in
 let log_manual_attach_refused ~manifest_path ~run_id error =
   let level, outcome, reason = match error with
     | Lane_addon_operation.Request_rejected reason | Lane_addon_operation.Policy_rejected reason -> Log.Warn, "rejected", reason
-    | Lane_addon_operation.Runtime_failed reason -> Log.Error, "failed", reason in
+    | Lane_addon_operation.Runtime_failed reason | Lane_addon_operation.Authorization_unread reason -> Log.Error, "failed", reason in
   let optional = function Some text -> `String text | None -> `Null in
   Log.LaneAddon.emit level
     ~details:(`Assoc [
@@ -180,8 +180,7 @@ let dispatch_attributed ?caller ?(access = Lane_addon_sources.Unauthenticated) ~
             ~scope:Keeper_access_scope.Private_mutate
             ~allow_unregistered_for_admin:false
             ~keeper:(Keeper_id.Keeper_name.to_string keeper_name)
-          |> Result.map_error (fun denial ->
-            Lane_addon_operation.Policy_rejected (Keeper_access.denial_to_string denial))
+          |> Result.map_error Lane_addon_visibility.refused
         | Preserve_only | To_broadcast -> Ok ()
       in
       let freeze_with_visibility () =

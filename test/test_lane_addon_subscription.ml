@@ -210,7 +210,7 @@ let failures_preserve_position () = with_workspace (fun config ->
   check bool "stale subscription save rejected" true
     (match operator_call config (`Assoc ["operation",`String "save";"subscriptions",`List []]) with
      | Error (S.Request_rejected _) -> true
-     | Ok _ | Error (S.Policy_rejected _) -> false);
+     | Ok _ | Error (S.Policy_rejected _ | S.Authorization_unread _) -> false);
   let revision=member "source_revision" saved in
   ignore(operator_call config (`Assoc ["operation",`String "save";"expected_source_revision",revision;"subscriptions",`List []]) |> ok);
   check bool "removal stops next-turn discovery" true (S.observe ~config ~keeper_name:"researcher"=Ok (`List [])))

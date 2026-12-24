@@ -286,9 +286,11 @@ let log_entry_fields (entry : Operator_pending_confirm.pending_confirm) =
 type confirm_error =
   | Policy_rejected of string
   | Request_rejected of string
+  | Authorization_unread of string
 
 let confirm_error_to_string = function
-  | Policy_rejected message | Request_rejected message -> message
+  | Policy_rejected message | Request_rejected message | Authorization_unread message ->
+    message
 ;;
 
 let confirm_json ?actor ~keeper_caller (ctx : _ context) args :
@@ -426,8 +428,12 @@ let confirm_json ?actor ~keeper_caller (ctx : _ context) args :
                   ~scope
                   ~allow_unregistered_for_admin:false
                   ~keeper:(Keeper_id.Keeper_name.to_string keeper_name)
-                |> Result.map_error (fun denial ->
-                  Policy_rejected (Keeper_access.denial_to_string denial))
+                |> Result.map_error (fun refusal ->
+                  let message = Keeper_access.refusal_to_string refusal in
+                  match refusal with
+                  | Keeper_access.Denied (_ : Keeper_access.denial) -> Policy_rejected message
+                  | Keeper_access.Unjudged (_ : Authz_zone.uncertain) ->
+                    Authorization_unread message)
             in
             let* () = remove_pending_confirm ctx.config confirm_token |> req in
             let sender_origin =

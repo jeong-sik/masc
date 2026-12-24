@@ -44,8 +44,8 @@ let test_confirm_rejects_expired_token () =
           (`Assoc [ ("actor", `String "operator"); ("confirm_token", `String "expired-token") ])
       with
       | Ok _ -> Alcotest.fail "expected expired confirmation error"
-      | Error (Operator_control.Policy_rejected err) ->
-          Alcotest.failf "expected Request_rejected for expired token, got Policy_rejected: %s" err
+      | Error (Operator_control.Policy_rejected err | Operator_control.Authorization_unread err) ->
+          Alcotest.failf "expected Request_rejected for expired token, got: %s" err
       | Error (Operator_control.Request_rejected err) ->
           Alcotest.(check string) "expired error" "pending confirmation expired" err)
 
@@ -196,8 +196,8 @@ let test_confirm_rejects_unknown_decision () =
             ])
       with
       | Ok _ -> Alcotest.fail "unknown decision value must be rejected"
-      | Error (Operator_control.Policy_rejected err) ->
-          Alcotest.failf "expected Request_rejected for unknown decision, got Policy_rejected: %s" err
+      | Error (Operator_control.Policy_rejected err | Operator_control.Authorization_unread err) ->
+          Alcotest.failf "expected Request_rejected for unknown decision, got: %s" err
       | Error (Operator_control.Request_rejected err) ->
           Alcotest.(check bool) "error names the decision field" true
             (contains_substring ~substring:"decision" err);
@@ -252,7 +252,7 @@ let test_confirm_keeper_policy_rejection_is_typed () =
           (`Assoc [ ("confirm_token", `String "keeper-policy-token") ])
       with
       | Error (Operator_control.Policy_rejected _) -> ()
-      | Error (Operator_control.Request_rejected err) ->
-          Alcotest.failf "expected Policy_rejected for unauthorized Keeper confirm, got Request_rejected: %s" err
+      | Error (Operator_control.Request_rejected err | Operator_control.Authorization_unread err) ->
+          Alcotest.failf "expected Policy_rejected for unauthorized Keeper confirm, got: %s" err
       | Ok _ ->
           Alcotest.fail "unauthorized Keeper confirm must fail with Policy_rejected")

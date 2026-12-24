@@ -27,6 +27,9 @@ type operation = Inspect | Save | Read | Acknowledge
 type error =
   | Policy_rejected of string
   | Request_rejected of string
+  | Authorization_unread of string
+      (** Whether the caller has access was not judged, because the
+          authorization records cannot be trusted. Nothing was changed. *)
 val error_to_string : error -> string
 val operation_of_args : Yojson.Safe.t -> (operation, string) result
 (** The [operation] field of a request: [inspect], [save], [read] or

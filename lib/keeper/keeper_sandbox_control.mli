@@ -41,14 +41,14 @@ val stop_containers :
   Keeper_sandbox_runtime.stop_result
 
 val stop_all_containers_authorized :
-  authorize_keeper:(string option -> (unit, string) result) ->
+  authorize_keeper:(string option -> (unit, 'refusal) result) ->
   scope:stop_scope ->
   config:Workspace.config ->
   timeout_sec:float ->
   unit ->
-  (Keeper_sandbox_runtime.stop_result, string) result
+  (Keeper_sandbox_runtime.stop_result, 'refusal) result
 (** List live containers for [scope] and authorize every container's
-    [keeper_name] label before removing any. Returns [Error msg] with zero
+    [keeper_name] label before removing any. Returns [Error refusal] with zero
     containers removed if any container fails [authorize_keeper]. A Docker
     listing failure preserves [Ok { matched = 0; removed = 0; errors = [ err ] }]. *)
 

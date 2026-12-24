@@ -113,9 +113,8 @@ val check_in_process
 (** Why a caller may not act on a Keeper. *)
 type denial =
   | Denied_access
-      (** The caller has no such right on the Keeper, or the authorization state
-          could not be read. A PAT that does not carry an administrator's right
-          on an Operator Keeper is denied here too. *)
+      (** The caller has no such right on the Keeper. A PAT that does not carry
+          an administrator's right on an Operator Keeper is denied here too. *)
   | Denied_pat_lacks_own_keeper
       (** The person has the right on their own Keeper and their PAT does not
           carry it. *)
@@ -132,6 +131,23 @@ val judge
   -> keeper:string
   -> (unit, denial) result
 
+(** Why a call inside the process is refused a Keeper. *)
+type refusal =
+  | Denied of denial
+  | Unjudged of Authz_zone.uncertain
+      (** Nobody's access was judged, because the zone cannot be trusted. It is
+          the same for every caller and every Keeper name, so it says nothing
+          about whether the Keeper is there. *)
+
+(** One sentence, without a final period, for the caller. It names no file:
+    the operator reads those in the log of the commit that failed. *)
+val refusal_to_string : refusal -> string
+
+(** The refusal of a caller that is turned away before a Keeper is judged, such
+    as an {!Unresolved_turn}: {!caller_of_keeper_turn} answers that also while
+    the zone cannot be trusted, and then the reason is the zone. *)
+val refusal_without_judgment : unit -> refusal
+
 (** Judges [caller] for [scope] on [keeper] against a single read of the
     published authorization zone. When [allow_unregistered_for_admin] is [true]
     and [keeper] is absent from the authorization state, admits only callers
@@ -142,7 +158,7 @@ val judge_named_keeper
   -> scope:Keeper_access_scope.t
   -> allow_unregistered_for_admin:bool
   -> keeper:string
-  -> (unit, denial) result
+  -> (unit, refusal) result
 
 (** Resolve the {!caller} representing a running turn of the Keeper whose
     engine name is [keeper_name].

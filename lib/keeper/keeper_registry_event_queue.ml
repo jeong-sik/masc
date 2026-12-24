@@ -896,7 +896,7 @@ let commit_and_project_accepted_cancellation ~base_path name ~applied_at cancell
     |> Result.map (fun () -> Fold_cancelled)
 ;;
 
-let cancel_scheduled_wakes_result ?except ~base_path name ~applied_at ~schedule_ids ~reason =
+let withdraw_scheduled_rows_result ~of_schedule ~base_path name ~applied_at ~reason =
   (* Cancel propagation (task-370): a cancelled schedule's already-enqueued
      utterances must leave the durable queue at the cancel boundary, not ride
      the wake path of an owner who will never be woken for them again. A cable
@@ -911,11 +911,6 @@ let cancel_scheduled_wakes_result ?except ~base_path name ~applied_at ~schedule_
      turn's terminal then answers [Turn_selection_withdrawn] instead of
      committing a receipt. *)
   let open Result.Syntax in
-  let* matching =
-    Keeper_schedule_row.left_by ?except (Workspace.default_config base_path)
-      ~covers:(fun ~schedule_instance_id:(_ : string) ~schedule_id ->
-        List.exists (String.equal schedule_id) schedule_ids)
-  in
   let module P = Keeper_event_queue_persistence in
   match P.delivery_view_result ~base_path ~keeper_name:name ~order:`Queue with
   | Error _ as error -> error
@@ -924,13 +919,13 @@ let cancel_scheduled_wakes_result ?except ~base_path name ~applied_at ~schedule_
        occurrences are withdrawn. Each later write still checks the
        selected revision under its own transaction lock. *)
     let* () = match List.find_opt (fun ((s : Keeper_event_queue_state.pending_selection), _) ->
-        matching s.source) view.held with
+        of_schedule s.source) view.held with
       | Some (_, detail) -> Error detail
       | None -> Ok () in
     let cancelled =
       List.filter_map
         (fun (selection : Keeper_event_queue_state.pending_selection) ->
-           if matching selection.source then
+           if of_schedule selection.source then
              (* One id per cancelled entry, derived from the entry's exact
                 address. The wall clock it used to carry has two fractional
                 digits, so two entries of one schedule cancelled in the same
@@ -971,6 +966,16 @@ let cancel_scheduled_wakes_result ?except ~base_path name ~applied_at ~schedule_
             | Error detail -> Error detail))
       (Ok 0)
       cancelled
+;;
+
+let cancel_scheduled_wakes_result ?except ~base_path name ~applied_at ~schedule_ids ~reason =
+  let open Result.Syntax in
+  let* of_schedule =
+    Keeper_schedule_row.left_by ?except (Workspace.default_config base_path)
+      ~covers:(fun ~schedule_instance_id:(_ : string) ~schedule_id ->
+        List.exists (String.equal schedule_id) schedule_ids)
+  in
+  withdraw_scheduled_rows_result ~of_schedule ~base_path name ~applied_at ~reason
 ;;
 
 let transfer_pending_accepted_result

@@ -75,7 +75,20 @@ let sample_of_statement ~names statement =
    age. *)
 type row = { rowid : int; record_id : string }
 
-type t = Tool_metrics_series.sample list Hours.t
+type unreadable = { ts : float; tool_name : string; error : string }
+
+type calls = { samples : Tool_metrics_series.sample list; unreadable : unreadable list }
+
+type t = calls Hours.t
+
+let no_calls = { samples = []; unreadable = [] }
+
+let add_at ts add hours =
+  Hours.update
+    (hour_of ts)
+    (fun calls -> Some (add (Option.value calls ~default:no_calls)))
+    hours
+;;
 
 type held =
   { file : Sqlite_database_file.t
@@ -164,10 +177,31 @@ let add_rows db ~names ~where values hours =
     let hours = ref hours in
     let* (_ : int) =
       fold_statement db statement ~operation ~f:(fun row ->
-        let* call = sample_of_statement ~names row in
-        let* () = Tool_metrics_series.validate_sample call in
-        hours := Hours.add_to_list (hour_of call.ts) call !hours;
-        Ok ())
+        let read =
+          let* call = sample_of_statement ~names row in
+          let* () = Tool_metrics_series.validate_sample call in
+          Ok call
+        in
+        match read with
+        | Ok call ->
+          hours
+          := add_at
+               call.ts
+               (fun calls -> { calls with samples = call :: calls.samples })
+               !hours;
+          Ok ()
+        | Error error ->
+          let ts = Sqlite3.column_double row 0 in
+          if Float.is_finite ts
+          then (
+            let failed = { ts; tool_name = shared names (Sqlite3.column_text row 1); error } in
+            hours
+            := add_at
+                 ts
+                 (fun calls -> { calls with unreadable = failed :: calls.unreadable })
+                 !hours;
+            Ok ())
+          else Error error)
     in
     Ok !hours)
 ;;
@@ -200,7 +234,10 @@ let without_calls_before ts hours =
   | Some calls ->
     Hours.add
       hour
-      (List.filter (fun (call : Tool_metrics_series.sample) -> call.ts >= ts) calls)
+      { samples =
+          List.filter (fun (call : Tool_metrics_series.sample) -> call.ts >= ts) calls.samples
+      ; unreadable = List.filter (fun (row : unreadable) -> row.ts >= ts) calls.unreadable
+      }
       later
 ;;
 
@@ -283,14 +320,25 @@ let read ~file db ~since =
      | None -> Hours.empty)
 ;;
 
-let iter calls ~since ~f =
-  let rec each : Tool_metrics_series.sample list -> _ = function
+let iter calls ~since ~f ~unreadable =
+  let rec each_unreadable : unreadable list -> _ = function
     | [] -> Ok ()
-    | call :: rest when call.ts < since -> each rest
+    | row :: rest when row.ts < since -> each_unreadable rest
+    | row :: rest ->
+      let* () = unreadable row in
+      each_unreadable rest
+  in
+  let rec each_sample : Tool_metrics_series.sample list -> _ = function
+    | [] -> Ok ()
+    | call :: rest when call.ts < since -> each_sample rest
     | call :: rest ->
       (match f call with
-       | Ok () -> each rest
+       | Ok () -> each_sample rest
        | Error _ as error -> error)
+  in
+  let each calls =
+    let* () = each_unreadable calls.unreadable in
+    each_sample calls.samples
   in
   let rec each_hour hours =
     match Seq.uncons hours with

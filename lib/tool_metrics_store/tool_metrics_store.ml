@@ -748,15 +748,23 @@ let observe_series_with_callers ~masc_root ~window ?tool_name ~max_callers () =
       | Some held when held <= ts -> ()
       | Some _ | None -> earliest := Some ts
     in
+    let place ts tool_name count =
+      if not (selected tool_name)
+      then Ok ()
+      else if ts >= until
+      then Ok (note next ts)
+      else
+        let* () = count () in
+        Ok (note oldest ts)
+    in
     let* () =
-      Tool_metrics_calls.iter calls ~since ~f:(fun (call : Tool_metrics_series.sample) ->
-        if not (selected call.tool_name)
-        then Ok ()
-        else if call.ts >= until
-        then Ok (note next call.ts)
-        else
-          let* () = Tool_metrics_series.add builder call in
-          Ok (note oldest call.ts))
+      Tool_metrics_calls.iter
+        calls
+        ~since
+        ~f:(fun (call : Tool_metrics_series.sample) ->
+          place call.ts call.tool_name (fun () -> Tool_metrics_series.add builder call))
+        ~unreadable:(fun (row : Tool_metrics_calls.unreadable) ->
+          place row.ts row.tool_name (fun () -> Error row.error))
     in
     Ok (finish builder !oldest !next)
   in

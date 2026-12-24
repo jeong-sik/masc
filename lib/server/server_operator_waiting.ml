@@ -240,7 +240,7 @@ let source_of_input : Server_observation_input.t -> source option = function
   | Keeper
       { change =
           ( Phase _ | Composite | Row | Turn | Turn_preview | Chat | Native_tasks | Child_content
-          | Memory_journal | Async_requests | Tool_approval_mode | Event_queue
+          | Async_requests | Tool_approval_mode | Event_queue
           | Waiting_inventory _ )
       ; keeper = (_ : string)
       }

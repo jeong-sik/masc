@@ -144,7 +144,6 @@ type event =
       keeper : string;
       update : Wire_keeper_turns.turn_preview_update;
     }
-  | Keeper_memory_journal_appended of { keeper : string; at_unix : float }
   | Board_changed of { post_id : string option }
   | Approval_changed of approval_event
   | Gate_connector_changed of { connector : string }
@@ -471,10 +470,6 @@ let decode_typed_event type_name json =
           let* update = Wire_keeper_turns.decode_turn_preview_update observation in
           Ok (Keeper_turn_preview { keeper; update })
         else Ok (Keeper_turn_changed { keeper; preview_only = true })
-    | "keeper_memory_journal_appended" ->
-        let* keeper = required_nonblank_string json "name" in
-        let* at_unix = required_finite_float json "ts_unix" in
-        Ok (Keeper_memory_journal_appended { keeper; at_unix })
     | "approval:pending" | "approval:resolved" | "approval:summary_updated" ->
         Ok (Approval_changed Approval_queue_changed)
     | "approval_rules_changed" ->

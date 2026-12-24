@@ -386,7 +386,11 @@ let test_a_server_outside_the_mac_login_says_so_in_place_of_its_accounts () =
    operator is not told that its alert cleared. They are once that is repaired. *)
 let test_an_alert_outlives_the_program_of_its_account () =
   let computer = Unix.realpath (Filename.temp_dir "runtime-alerts-programs-" "") in
-  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree computer) @@ fun () ->
+  Fun.protect
+    ~finally:(fun () ->
+      ignore (Runtime_exact_output_registry.unpublish ());
+      Fs_compat.remove_tree computer)
+  @@ fun () ->
   let at name = Filename.concat computer name in
   let programs = [ at "claude"; at "codex" ] in
   List.iter (Unix.symlink "/usr/bin/true") programs;
@@ -443,9 +447,38 @@ max-context = 1000000
       (at "claude") (at "claude") (at "claude") (at "no-such-key") (at "codex")
       (at "codex-home")
   in
-  with_runtime ~toml ~init:boot @@ fun ~config:_ ->
+  with_runtime ~toml ~init:boot @@ fun ~config ->
   let refused = scope_of "refused.claude-opus-5-6-high" in
   Runtime_credential_refusal.note_refused ~scope:refused ~at:1. Credential_rejected;
+  (* The refused account alone checks finished work. *)
+  (match
+     Agent_core.Exact_output.load_resolver_snapshot
+       ~target_binding_policy:Agent_core.Exact_output.Exclude_unbound_targets ()
+   with
+   | Error _ -> fail "the embedded catalog did not load"
+   | Ok snapshot ->
+     let slot_ids = [ "refused.claude-opus-5-6-high" ] in
+     (match
+        Runtime.publish_exact_output_registry ~cli_runtime_ids:slot_ids
+          ~lanes:
+            [ { Runtime_schema.owner = Runtime_schema.Builtin Standalone_lane.Verifier
+              ; enabled = true
+              ; steps = Own []
+              ; slot_ids
+              ; max_output_tokens = Some 4096
+              ; thinking = None
+              }
+            ]
+          snapshot
+      with
+      | Error detail -> failf "publish exact output registry failed: %s" detail
+      | Ok _ -> ()));
+  let work_goes_unchecked () =
+    current_alerts ~config
+    |> List.exists (function
+      | Server_runtime_alerts.Verifier_lane_blocked _ -> true
+      | Account_needs_person _ | No_callable_candidate _ | Outside_mac_login _ -> false)
+  in
   let read mac_login =
     let now = Unix.gettimeofday () in
     let accounts = (Runtime_accounts_view.load ~now).accounts in
@@ -487,12 +520,14 @@ max-context = 1000000
   check (list string) "three accounts need a person" blocked (names before);
   check (list string) "outside the Mac login, the sign-in of one cannot be read" blocked_outside
     (names before_outside);
+  check bool "nobody checks finished work" true (work_goes_unchecked ());
   List.iter Sys.remove programs;
   let missing, after = read Mac_login_session.Inside in
   let (_ : int), after_outside = read Mac_login_session.Outside in
   check int "no program is here" 4 missing;
   check (list string) "the same three do, and the working one is not added" blocked (names after);
   check (list string) "nor has the login changed" blocked_outside (names after_outside);
+  check bool "nor is there anybody to check finished work" true (work_goes_unchecked ());
   List.iter
     (fun (before, after) ->
        check int "so the operator is told nothing" 0
@@ -501,6 +536,7 @@ max-context = 1000000
   List.iter (Unix.symlink "/usr/bin/true") programs;
   Runtime_credential_refusal.note_answered_at ~answered_at:2. ~scope:refused;
   let (_ : int), answered = read Mac_login_session.Inside in
+  check bool "an account that answers again checks it" false (work_goes_unchecked ());
   match Server_runtime_alerts.changes ~before:after ~after:answered with
   | [ Server_runtime_alerts.Cleared alert ] ->
     check (list string) "an account that answers again is told as cleared, once"

@@ -1352,6 +1352,47 @@ let test_the_pending_event_masks_the_input () =
          (List.mem_assoc "original_input" (to_assoc row)))
 ;;
 
+(* 0.89.0 printed the arguments of a call held over outside text without a mask over the
+   secrets a command is given. Such a request can still wait after the upgrade. *)
+let test_a_request_stored_before_the_command_mask_is_masked () =
+  let base_path = temp_dir () in
+  Fun.protect ~finally:(fun () -> cleanup_dir base_path) (fun () ->
+    ignore (install_exn ~base_path);
+    let input command =
+      `Assoc
+        [ "tool", `String "Execute"
+        ; "arguments", `String (Yojson.Safe.to_string (`Assoc [ "password_command", `String command ]))
+        ]
+    in
+    let stored = input "tool --password Hunter2; ./run.sh" in
+    let id =
+      match
+        AQ.submit_pending ~origin:Keeper_approval_origin.unavailable
+          ~keeper_name:"queue-stored-before" ~tool_name:"outside_text" ~base_path
+          ~call_summary:None ~input:stored ()
+      with
+      | Ok submission -> submission.approval_id
+      | Error error -> Alcotest.fail (Masc.Keeper_approval_queue_result.storage_error_to_string error)
+    in
+    let entry =
+      match AQ.list_pending_entries_for_workspace ~base_path with
+      | Error error -> Alcotest.fail (Masc.Keeper_approval_queue_result.storage_error_to_string error)
+      | Ok entries ->
+        List.find (fun (entry : Rule_types.pending_approval) -> String.equal entry.id id) entries
+    in
+    let row decides =
+      `Assoc
+        (Masc.Keeper_approval_queue_projection.pending_entry_json_fields
+           ~input:(Masked_and_original_input { decides = Fun.const decides }) entry)
+    in
+    let open Yojson.Safe.Util in
+    let masked = input "tool --password [REDACTED]; ./run.sh" in
+    Alcotest.(check yojson) "one that may not decide" masked (member "input" (row false));
+    Alcotest.(check yojson) "gets no original" `Null (member "original_input" (row false));
+    Alcotest.(check yojson) "one that decides" masked (member "input" (row true));
+    Alcotest.(check yojson) "can open it" stored (member "original_input" (row true)))
+;;
+
 let test_submit_is_nonblocking_and_exactly_deduplicated () =
   let base_path = temp_dir () in
   let keeper_name = "queue-exact-submit" in
@@ -8004,6 +8045,8 @@ let () =
             "the pending event masks the input"
             `Quick
             test_the_pending_event_masks_the_input
+        ; Alcotest.test_case "a request stored before the command mask is masked" `Quick
+            test_a_request_stored_before_the_command_mask_is_masked
         ; Alcotest.test_case
             "durable sequence survives restart"
             `Quick

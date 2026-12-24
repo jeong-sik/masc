@@ -18,12 +18,11 @@ val mask_json : Yojson.Safe.t -> Yojson.Safe.t
     text a name of a command holds, alone or in a list, stays too, also below the
     name of a secret ([{"db_credentials":{"command":"./run"}}]):
     {!Command_secret_mask.redact_json} masks the secrets that command is given. An
-    object there is no command ([{"db_credentials":{"args":{"value":...}}}]). An
-    approval still masks the whole value of a name
-    {!Secret_patterns.is_sensitive_key} knows, as [credentials]. *)
+    object there is no command ([{"db_credentials":{"args":{"value":...}}}]). *)
 
 val mask_json_text : string -> string
-(** {!mask_json} of the JSON a text holds. A text with nothing to mask, or that
+(** {!mask_json} and {!Command_secret_mask.redact_json} of the JSON a text holds.
+    A text with nothing to mask, or that
     is no JSON, stays as written. Only for a text the server printed from JSON
     itself. In a command it would hide what runs: the parser drops comments, and
     in [{"db_password":1} // ; ./run.sh] the shell runs what is behind one. *)

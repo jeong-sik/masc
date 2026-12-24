@@ -140,7 +140,7 @@ let classifies ~identity_tool_index ~tool_name =
 ;;
 
 let redact_input ~redact_text input =
-  Secret_patterns.redact_json_with ~on_string:redact_text input
+  Approval_text_mask.redact_strings ~on_string:redact_text input
   |> Command_secret_mask.redact_json
 ;;
 

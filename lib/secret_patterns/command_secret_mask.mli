@@ -42,6 +42,12 @@ val names_command : string -> bool
     and a name that ends in [_command] or [_cmd], as [password_command]. Any case,
     trimmed, with [-] for [_]. *)
 
+val mask_values : names_secret:(string -> bool) -> Yojson.Safe.t -> Yojson.Safe.t
+(** Every string, number, boolean and null at or below a key that [names_secret]
+    as [[REDACTED]]. The keys, the objects and the lists stay. So does the text a
+    key that {!names_command} holds, alone or in a list: it is what runs, and
+    {!redact_json} masks the secrets it is given. *)
+
 val redact_json : Yojson.Safe.t -> Yojson.Safe.t
 (** {!redact_command} on every string under a key that {!names_command}, at any
     depth. In a list, the argument after a secret flag is its

@@ -493,9 +493,12 @@ let redact ~redact_text text =
   cover text (header_values text)
 ;;
 
-let redact_json ~redact_text json =
-  Secret_patterns.redact_json_with ~on_string:(redact ~redact_text) json
+let redact_strings ~on_string json =
+  Command_secret_mask.mask_values ~names_secret:Secret_patterns.is_sensitive_key json
+  |> Secret_patterns.redact_json_by ~masks_key:(Fun.const false) ~on_string
 ;;
+
+let redact_json ~redact_text json = redact_strings ~on_string:(redact ~redact_text) json
 
 let redact_arguments ~redact_text arguments =
   match Yojson.Safe.from_string arguments with

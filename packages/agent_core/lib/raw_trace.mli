@@ -142,9 +142,13 @@ val trace_version : int
 val create
   :  ?redact_secrets:bool
   -> ?session_id:string
+  -> ?offload:Offload.t
   -> path:string
   -> unit
   -> (t, Error.t) result
+(** Each record is masked, encoded and appended to the file by [offload], one
+    record at a time in [seq] order; without one the recording fiber does it.
+    A recording fiber that is cancelled still writes its record. *)
 
 val create_for_session
   :  ?redact_secrets:bool

@@ -80,6 +80,10 @@ let keeper_raw_trace_sink
     (match
        Agent_core.Raw_trace.create
          ~session_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id)
+         ~offload:
+           { Agent_core.Offload.offload =
+               (fun work -> Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ work)
+           }
          ~path
          ()
      with

@@ -130,6 +130,7 @@ type t =
   ; mutable run_counter : int
   ; mutable last_run : run_ref option
   ; redact_secrets : bool
+  ; offload : Offload.t
   }
 
 type active_run =
@@ -513,7 +514,7 @@ let scan_next_seq path =
   Ok next
 ;;
 
-let create ?(redact_secrets = true) ?session_id ~path () =
+let create ?(redact_secrets = true) ?session_id ?(offload = Offload.in_place) ~path () =
   let* () = ensure_dir (Filename.dirname path) in
   let* next_seq = scan_next_seq path in
   Ok
@@ -524,6 +525,7 @@ let create ?(redact_secrets = true) ?session_id ~path () =
     ; run_counter = 0
     ; last_run = None
     ; redact_secrets
+    ; offload
     }
 ;;
 
@@ -607,52 +609,59 @@ let append_record
       ?error
       ()
   =
+  (* The event's time, not the time its turn at the lock came. *)
+  let ts = Unix.gettimeofday () in
+  (* The lock is held while [offload] works, so another fiber of the run can
+     wait here. A cancellation must not end that wait: the event it records has
+     happened. *)
+  Eio.Cancel.protect @@ fun () ->
   Eio.Mutex.use_rw ~protect:true active.sink.lock (fun () ->
     let seq = active.sink.next_seq in
-    let maybe_redact_string =
-      if active.redact_secrets then Llm_provider.Secret_redactor.redact_string else Fun.id
+    let write () =
+      let maybe_redact_string =
+        if active.redact_secrets then Llm_provider.Secret_redactor.redact_string else Fun.id
+      in
+      let maybe_redact_json =
+        if active.redact_secrets then Llm_provider.Secret_redactor.redact_json else Fun.id
+      in
+      append_locked active.sink
+        { trace_version
+        ; worker_run_id = active.worker_run_id
+        ; seq
+        ; ts
+        ; agent_name = active.agent_name
+        ; session_id = active.session_id
+        ; record_type
+        ; prompt = Option.map maybe_redact_string prompt
+        ; model
+        ; tool_choice
+        ; enable_thinking
+        ; preserve_thinking
+        ; reasoning_effort
+        ; block_index
+        ; block_kind
+        ; assistant_block = Option.map maybe_redact_json assistant_block
+        ; tool_use_id
+        ; tool_name
+        ; native_tool_identity
+        ; native_tool_origin
+        ; tool_input = Option.map maybe_redact_json tool_input
+        ; tool_turn
+        ; tool_planned_index
+        ; tool_batch_index
+        ; tool_batch_size
+        ; tool_execution_mode
+        ; tool_result = Option.map maybe_redact_string tool_result
+        ; tool_error
+        ; hook_name
+        ; hook_decision
+        ; hook_detail = Option.map maybe_redact_string hook_detail
+        ; final_text = Option.map maybe_redact_string final_text
+        ; stop_reason
+        ; error = Option.map maybe_redact_string error
+        }
     in
-    let maybe_redact_json =
-      if active.redact_secrets then Llm_provider.Secret_redactor.redact_json else Fun.id
-    in
-    let record =
-      { trace_version
-      ; worker_run_id = active.worker_run_id
-      ; seq
-      ; ts = Unix.gettimeofday ()
-      ; agent_name = active.agent_name
-      ; session_id = active.session_id
-      ; record_type
-      ; prompt = Option.map maybe_redact_string prompt
-      ; model
-      ; tool_choice
-      ; enable_thinking
-      ; preserve_thinking
-      ; reasoning_effort
-      ; block_index
-      ; block_kind
-      ; assistant_block = Option.map maybe_redact_json assistant_block
-      ; tool_use_id
-      ; tool_name
-      ; native_tool_identity
-      ; native_tool_origin
-      ; tool_input = Option.map maybe_redact_json tool_input
-      ; tool_turn
-      ; tool_planned_index
-      ; tool_batch_index
-      ; tool_batch_size
-      ; tool_execution_mode
-      ; tool_result = Option.map maybe_redact_string tool_result
-      ; tool_error
-      ; hook_name
-      ; hook_decision
-      ; hook_detail = Option.map maybe_redact_string hook_detail
-      ; final_text = Option.map maybe_redact_string final_text
-      ; stop_reason
-      ; error = Option.map maybe_redact_string error
-      }
-    in
-    let* () = append_locked active.sink record in
+    let* () = active.sink.offload.Offload.offload write in
     active.sink.next_seq <- seq + 1;
     if active.start_seq = 0 then active.start_seq <- seq;
     active.end_seq <- max active.end_seq seq;
@@ -911,8 +920,11 @@ let finish_run
     ; session_id = active.session_id
     }
   in
-  Eio.Mutex.use_rw ~protect:true active.sink.lock (fun () ->
-    active.sink.last_run <- Some run_ref);
+  (* The run's last line is written, so the sink names the run even when the
+     caller is cancelled while another fiber holds the lock. *)
+  Eio.Cancel.protect (fun () ->
+    Eio.Mutex.use_rw ~protect:true active.sink.lock (fun () ->
+      active.sink.last_run <- Some run_ref));
   Ok run_ref
 ;;
 

@@ -55,7 +55,7 @@ type sampling_handler = Mcp_protocol.Sampling.create_message_params ->
     that leaves the calling domain, so a large message does not hold the
     domain's other fibers. The work is CPU-only, and an exception it raises
     reaches the caller. Without one the calling fiber does it. *)
-type offload = { offload : 'a. (unit -> 'a) -> 'a }
+type offload = Offload.t = { offload : 'a. (unit -> 'a) -> 'a }
 
 (** MCP over a caller-owned duplex byte stream. The caller owns process or
     remote-session lifetime, cancellation, and closing both flows. This module

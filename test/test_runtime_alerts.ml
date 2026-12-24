@@ -383,7 +383,7 @@ let test_a_server_outside_the_mac_login_says_so_in_place_of_its_accounts () =
 ;;
 
 (* An account whose program goes is still blocked by what blocked it, so the
-   operator is not told that its alert cleared. *)
+   operator is not told that its alert cleared. They are once that is repaired. *)
 let test_an_alert_outlives_the_program_of_its_account () =
   let computer = Unix.realpath (Filename.temp_dir "runtime-alerts-programs-" "") in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree computer) @@ fun () ->
@@ -444,10 +444,9 @@ max-context = 1000000
       (at "codex-home")
   in
   with_runtime ~toml ~init:boot @@ fun ~config:_ ->
-  Runtime_credential_refusal.note_refused
-    ~scope:(scope_of "refused.claude-opus-5-6-high")
-    ~at:1. Credential_rejected;
-  let read () =
+  let refused = scope_of "refused.claude-opus-5-6-high" in
+  Runtime_credential_refusal.note_refused ~scope:refused ~at:1. Credential_rejected;
+  let read mac_login =
     let now = Unix.gettimeofday () in
     let accounts = (Runtime_accounts_view.load ~now).accounts in
     ( List.length
@@ -458,7 +457,7 @@ max-context = 1000000
               | Usable | No_key | No_login -> false)
            accounts)
     , Server_runtime_alerts.accounts_needing_a_person
-        ~mac_login:(fun () -> Mac_login_session.Not_mac)
+        ~mac_login:(fun () -> mac_login)
         ~accounts ~now )
   in
   let names alerts =
@@ -466,8 +465,8 @@ max-context = 1000000
     |> List.map (function
       | Server_runtime_alerts.Account_needs_person { runtime_ids; cause; scope_id = (_ : string) } ->
         String.concat "," runtime_ids ^ " " ^ cause_name cause
-      | No_callable_candidate _ | Verifier_lane_blocked _ | Outside_mac_login _ ->
-        fail "not an account alert")
+      | Outside_mac_login { runtime_ids } -> "outside " ^ String.concat "," runtime_ids
+      | No_callable_candidate _ | Verifier_lane_blocked _ -> fail "not an account alert")
     |> List.sort String.compare
   in
   let blocked =
@@ -476,15 +475,38 @@ max-context = 1000000
     ; "refused.claude-opus-5-6-high credential_rejected"
     ]
   in
-  let missing, before = read () in
+  let blocked_outside =
+    [ "homeless.gpt-6.2-sol home_unusable"
+    ; "keyless.claude-opus-5-6-high key_unreadable"
+    ; "outside refused.claude-opus-5-6-high"
+    ]
+  in
+  let missing, before = read Mac_login_session.Inside in
+  let (_ : int), before_outside = read Mac_login_session.Outside in
   check int "every program is here" 0 missing;
   check (list string) "three accounts need a person" blocked (names before);
+  check (list string) "outside the Mac login, the sign-in of one cannot be read" blocked_outside
+    (names before_outside);
   List.iter Sys.remove programs;
-  let missing, after = read () in
+  let missing, after = read Mac_login_session.Inside in
+  let (_ : int), after_outside = read Mac_login_session.Outside in
   check int "no program is here" 4 missing;
   check (list string) "the same three do, and the working one is not added" blocked (names after);
-  check int "so the operator is told nothing" 0
-    (List.length (Server_runtime_alerts.changes ~before ~after))
+  check (list string) "nor has the login changed" blocked_outside (names after_outside);
+  List.iter
+    (fun (before, after) ->
+       check int "so the operator is told nothing" 0
+         (List.length (Server_runtime_alerts.changes ~before ~after)))
+    [ before, after; before_outside, after_outside ];
+  List.iter (Unix.symlink "/usr/bin/true") programs;
+  Runtime_credential_refusal.note_answered_at ~answered_at:2. ~scope:refused;
+  let (_ : int), answered = read Mac_login_session.Inside in
+  match Server_runtime_alerts.changes ~before:after ~after:answered with
+  | [ Server_runtime_alerts.Cleared alert ] ->
+    check (list string) "an account that answers again is told as cleared, once"
+      [ "refused.claude-opus-5-6-high credential_rejected" ]
+      (names [ alert ])
+  | _ -> fail "not one alert that cleared"
 ;;
 
 let register_keeper ~base_path name =

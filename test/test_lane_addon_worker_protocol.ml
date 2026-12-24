@@ -378,6 +378,29 @@ let private_recipient_context () =
       ignore (require (run (`Int 1)));
       check string "only the validated call reaches the private envelope" "lane_call\n" (calls ()))
 
+let conflicting_names () =
+  let module Export = Lane_addon_tool_export in
+  let export instance_id name =
+    Export.create ~owner:(Export.create_owner ~instance_id)
+      ~tool:(Mcp_protocol.Mcp_types.make_tool ~name ()) in
+  let exports =
+    [ export "radio" "play"; export "studio" "stop"; export "radio" "host_read"
+    ; export "dos" "keys"; export "radio" "stop"; export "dos" "host_read" ] in
+  let snapshot = Export.isolate ~reserved:["host_read"; "unused"; "host_read"] exports in
+  check (list string) "the exports left keep their order" ["play"; "keys"]
+    (List.map (fun (export : Export.t) -> export.tool.name) snapshot.exports);
+  let shown (conflict : Export.conflict) =
+    conflict.name, conflict.instances,
+    (match conflict.reason with
+     | Export.Reserved_host_name -> "reserved"
+     | Export.Multiple_installations -> "several") in
+  check (list (triple string (list string) string))
+    "a conflict names its instances in order, and a reserved name says so first"
+    [ "host_read", ["radio"; "dos"], "reserved"; "stop", ["studio"; "radio"], "several" ]
+    (List.map shown snapshot.conflicts);
+  check bool "nothing exported, nothing refused" true
+    (Export.isolate ~reserved:["host_read"] [] = {Export.exports=[]; conflicts=[]})
+
 let overlapping_webhooks () =
   let module T = Lane_addon_types in
   let module Export = Lane_addon_tool_export in
@@ -633,6 +656,7 @@ let () = run "Addon engine-independent MCP admission"
     test_case "a legacy export takes precedence over the effect port" `Quick (legacy_effect_name "legacy-export");
     test_case "an export role takes precedence over an effect marker" `Quick (legacy_effect_name "legacy-export-marked");
     test_case "private operator port never enters model exports or error detail" `Quick private_operator;
+    test_case "conflicting export names" `Quick conflicting_names;
     test_case "host-directed webhook shares a tool name" `Quick overlapping_webhooks;
     test_case "webhook revoked while waiting to dispatch" `Quick queued_webhook_revocation;
     test_case "verified webhook context preserves the input hook" `Quick private_recipient_context;

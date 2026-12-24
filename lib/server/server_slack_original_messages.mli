@@ -9,9 +9,9 @@ val original_route :
   Masc.Keeper_external_attention.item ->
   (Masc.Slack_message_admission.route, Slack_gateway_state.ingress_refusal) result
 
-val metadata_opt : 'a -> string option -> ('a * string) list
+val metadata_opt : string -> string option -> (string * string) list
 
-val metadata_bool : 'a -> bool -> ('a * string) list
+val metadata_bool : string -> bool -> (string * string) list
 
 val resolve_channel_name :
   clock:_ Eio.Time.clock -> base_dir:string -> app:Server_slack_gateway_app.gateway_app ->

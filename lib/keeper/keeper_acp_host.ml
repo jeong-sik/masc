@@ -571,7 +571,7 @@ let acquire_persistent_entry
        Keeper_acp_pool.evict_keeper_if
          pool
          ~keeper_name:key.keeper_name
-         ~matches:(fun (entry : pool_entry) -> Runtime_acp_driver.driver entry.client = Runtime_acp_driver.Antigravity)
+         ~matches:(fun (entry : pool_entry) -> Runtime_acp_connection.driver entry.client = Runtime_acp_driver.Antigravity)
          ~close:release_pool_entry
      | Runtime_acp_driver.Antigravity, None
      | (Runtime_acp_driver.Kimi_code | Runtime_acp_driver.Mistral_vibe | Runtime_acp_driver.Muse_code | Runtime_acp_driver.Grok_build), (Some _ | None) ->

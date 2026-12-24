@@ -716,7 +716,7 @@ let with_luna_app f =
 
 let ambient_admit env sw base =
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
-  fun ?team_id event -> Server_slack_event_intake.submit_ambient_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ?team_id ingress
+  fun ?team_id event -> Server_slack_event_intake.submit_ambient_event ~app:luna_app ?team_id ingress
     ~dispatch_for_delivery:(fun _delivery -> fun ~channel:_ ~channel_user_id:_ ~channel_user_name:_
       ~channel_workspace_id:_ ~keeper_name:_ ~idempotency_key:_ ~metadata:_ ~content:_ ->
       fail "original ambient work must not become a triggered operation")
@@ -863,7 +863,7 @@ let test_policy_changed_retry_preserves_original_operation () =
     ~dispatch_for_delivery:(fun _ -> dispatch) ~clock:(Eio.Stdenv.clock env) ~base_dir:base in
   (match Slack_socket_client.For_testing.deliver ~admit:triggered ~send_ack:(fun _ -> raise Exit) delivery with
    | exception Exit -> () | Ok _ | Error _ -> fail "lost ACK not exercised");
-  let ambient = Server_slack_event_intake.submit_ambient_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ~team_id:"T123" ingress
+  let ambient = Server_slack_event_intake.submit_ambient_event ~app:luna_app ~team_id:"T123" ingress
     ~dispatch_for_delivery:(fun _ -> dispatch) ~clock:(Eio.Stdenv.clock env) ~base_dir:base in
   expect_ingress (Slack_socket_client.For_testing.deliver ~admit:ambient ~send_ack:(fun _ -> ()) delivery);
   let inventory = Keeper_chat_operation_store.inventory store |> store_ok in
@@ -1761,7 +1761,7 @@ let test_own_bot_mention_reads_as_its_keeper () =
     check string "wire rendering leaves table data intact" expected (List.hd !delivered))
     ["message", "1710000010.000005"; "app_mention", "1710000010.000006"];
   let record_ambient event = expect_ingress
-    (Server_slack_event_intake.submit_ambient_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ~team_id:"T123" ~user_directory:directory
+    (Server_slack_event_intake.submit_ambient_event ~app:luna_app ~team_id:"T123" ~user_directory:directory
        ~bot_user_id:"UBOT" ingress
        ~dispatch_for_delivery:(fun _ -> fail "ambient work must not dispatch")
        ~clock ~base_dir:base event) in
@@ -1798,7 +1798,7 @@ let test_ambient_mentions_read_by_names_seen_before () =
   in
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
   expect_ingress
-    (Server_slack_event_intake.submit_ambient_event ~context_cache:(fresh_context_cache ())
+    (Server_slack_event_intake.submit_ambient_event
        ~app:luna_app ~team_id:"T123" ~user_directory:directory ingress
        ~dispatch_for_delivery:(fun _ -> fail "ambient work must not dispatch")
        ~clock:(Eio.Stdenv.clock env) ~base_dir:base
@@ -1894,7 +1894,7 @@ let test_both_lanes_record_the_files_of_a_message () =
        ingress ~dispatch_for_delivery:(fun _ -> dispatch) ~clock ~base_dir:base
        (message "1710000020.000001"));
   expect_ingress
-    (Server_slack_event_intake.submit_ambient_event ~context_cache:(fresh_context_cache ()) ~app:luna_app ~team_id:"T123" ingress
+    (Server_slack_event_intake.submit_ambient_event ~app:luna_app ~team_id:"T123" ingress
        ~dispatch_for_delivery:(fun _ -> fail "ambient work must not dispatch")
        ~clock ~base_dir:base (message "1710000020.000002"));
   let recorded =
@@ -2354,7 +2354,7 @@ let test_a_recovered_direct_message_stays_a_direct_message () =
       ~dispatch_for_delivery ~clock ~base_dir:base event
   in
   let ambient ?(app = luna_app) event =
-    Server_slack_event_intake.submit_ambient_event ~app ~context_cache ~team_id:"T123" ingress
+    Server_slack_event_intake.submit_ambient_event ~app ~team_id:"T123" ingress
       ~dispatch_for_delivery ~clock ~base_dir:base event
   in
   let socket = Slack_socket_client.For_testing.deliver in

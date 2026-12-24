@@ -6223,7 +6223,7 @@ let test_vibe_host_session_tools () =
   let compaction = [ "checkpoint_kind", "compaction" ] in
   List.iter
     (fun (label, expected, found) -> check bool label true (found = expected))
-    Runtime_acp_client.
+    Runtime_acp_protocol.
       [ ( "its compaction"
         , Some (Context_compaction, None)
         , session_work ~kind:"think" compaction )
@@ -6250,10 +6250,10 @@ let test_vibe_host_session_tools () =
       ; "a compaction that runs a command", None, session_work ~kind:"execute" compaction
       ; ( "another driver's mark"
         , None
-        , session_work ~driver:Muse_code ~kind:"think" compaction )
+        , session_work ~driver:Runtime_acp_driver.Muse_code ~kind:"think" compaction )
       ; ( "another driver's tool name"
         , None
-        , session_work ~driver:Kimi_code ~kind:"other" (named "vibe.todo") )
+        , session_work ~driver:Runtime_acp_driver.Kimi_code ~kind:"other" (named "vibe.todo") )
       ]
 ;;
 

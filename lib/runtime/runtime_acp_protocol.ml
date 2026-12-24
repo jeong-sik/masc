@@ -304,7 +304,7 @@ let wire_text = Llm_provider.Utf8_sanitize.repair_invalid_utf8
 
 type 'a json_decoder = { decode : Yojson.Safe.t -> ('a, string) result }
 
-let json_field key = function
+let json_field key : Yojson.Safe.t -> Yojson.Safe.t option = function
   | `Assoc fields -> List.assoc_opt key fields
   | _ -> None
 ;;

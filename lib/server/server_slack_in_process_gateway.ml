@@ -67,7 +67,7 @@ let run_gateway ~sw ~env ~state ~ingress ~clock ~gateway_base_path ~context_cach
               ~dispatch_for_delivery ~clock ~base_dir ev)))
     ~on_ambient:
       (with_config (fun ~dispatch_for_delivery ~base_dir ev ->
-         Server_slack_event_intake.submit_ambient_event ~app ?team_id ?user_directory ?bot_user_id ~context_cache ingress
+         Server_slack_event_intake.submit_ambient_event ~app ?team_id ?user_directory ?bot_user_id ingress
            ~dispatch_for_delivery ~clock ~base_dir ev))
     ~on_thread_message:
       (with_config (fun ~dispatch_for_delivery ~base_dir ev ->

@@ -48,6 +48,6 @@ val handle_tool_approval_action :
 
 val tell_sender :
   ingress:Connector_ingress_lane.t ->
-  post_ephemeral:(channel_id:string -> user_id:'a -> ?thread_ts:'b -> text:'c -> unit -> (unit, 'd) result) ->
-  keeper_name:string -> channel_id:string -> thread_ts:'b option -> event_id:string ->
-  user_id:'a -> after_notice:(unit -> unit) -> 'c -> unit
+  post_ephemeral:(channel_id:string -> user_id:string -> ?thread_ts:string -> text:string -> unit -> (unit, 'error) result) ->
+  keeper_name:string -> channel_id:string -> thread_ts:string option -> event_id:string ->
+  user_id:string -> after_notice:(unit -> unit) -> string -> unit

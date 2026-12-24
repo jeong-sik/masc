@@ -503,7 +503,7 @@ let handle_ambient ~(app : Server_slack_gateway_app.gateway_app) ~ingress ~dispa
        ~finish:(Server_slack_original_dispatch.finish_original ~app ~writer:Server_slack_keeper_queue_entry.Owner_message ~registration ~bot_user_id ~deliver:None ~ingress ~dispatch_for_delivery ~clock
                   ~base_dir ~team_id ~event_team_id ~channel_id ~thread_ts ~ts ~user_id ~sender_team_id))
 
-let submit_ambient_event ~app ?team_id ?user_directory ?bot_user_id ~context_cache:_ ingress
+let submit_ambient_event ~app ?team_id ?user_directory ?bot_user_id ingress
     ~dispatch_for_delivery ~clock ~base_dir (ev : Gw.slack_event) =
   match ev with
   | Gw.Message_create {channel_id; thread_ts; user_id; user_name; text; blocks; ts;
@@ -559,7 +559,7 @@ let submit_thread_message ~(app : Server_slack_gateway_app.gateway_app) ?deliver
     in
     let ambient () =
       submit_ambient_event ~app ?team_id ?user_directory ?bot_user_id
-        ~context_cache ingress ~dispatch_for_delivery ~clock ~base_dir ev
+        ingress ~dispatch_for_delivery ~clock ~base_dir ev
     in
     if addressed_elsewhere then ambient ()
     else if opened_by_this_bot then turn ()

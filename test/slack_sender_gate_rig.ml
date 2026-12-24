@@ -281,7 +281,7 @@ let with_rig ?(on_lookup = fun () -> ()) f =
           ~deliver:ignore ~user_directory ~post_ephemeral ingress ~dispatch_for_delivery ~clock
           ~base_dir
     ; ambient =
-        Server_slack_event_intake.submit_ambient_event ~app:own_app_gateway ~context_cache ~team_id:team
+        Server_slack_event_intake.submit_ambient_event ~app:own_app_gateway ~team_id:team
           ~user_directory ingress ~dispatch_for_delivery ~clock ~base_dir
     ; react =
         (fun ~reads ->

@@ -283,15 +283,15 @@ val wire_text : string -> string
 
 type 'a json_decoder = { decode : Yojson.Safe.t -> ('a, string) result }
 
-val json_field : 'a -> Yojson.Safe.t -> 'b option
+val json_field : string -> Yojson.Safe.t -> Yojson.Safe.t option
 
-val json_string_opt : 'a -> Yojson.Safe.t -> 'b option
+val json_string_opt : string -> Yojson.Safe.t -> string option
 
-val json_int_opt : 'a -> Yojson.Safe.t -> int option
+val json_int_opt : string -> Yojson.Safe.t -> int option
 
-val json_bool_or : default:'a -> 'b -> Yojson.Safe.t -> 'a
+val json_bool_or : default:bool -> string -> Yojson.Safe.t -> bool
 
-val json_list_opt : 'a -> Yojson.Safe.t -> 'b option
+val json_list_opt : string -> Yojson.Safe.t -> Yojson.Safe.t list option
 
 val parse_tool_status : string -> tool_call_status
 
@@ -301,4 +301,4 @@ val parse_config_options : Yojson.Safe.t -> config_option list
 
 val trim_nonempty_opt : string option -> string option
 
-val first_non_empty_json_string : 'a list -> Yojson.Safe.t -> string option
+val first_non_empty_json_string : string list -> Yojson.Safe.t -> string option

@@ -17,7 +17,7 @@ val submit_event :
 
 val submit_ambient_event :
   app:Server_slack_gateway_app.gateway_app -> ?team_id:string ->
-  ?user_directory:Slack_user_directory.t -> ?bot_user_id:string -> context_cache:'a ->
+  ?user_directory:Slack_user_directory.t -> ?bot_user_id:string ->
   Connector_ingress_lane.t ->
   dispatch_for_delivery:(Masc.Gate_keeper_backend.connector_delivery -> Channel_gate.dispatch_fn) ->
   clock:_ Eio.Time.clock -> base_dir:string -> Slack_gateway_state.slack_event ->

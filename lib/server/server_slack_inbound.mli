@@ -12,7 +12,7 @@ val effective_team_id :
   app:Server_slack_gateway_app.gateway_app -> event_team_id:string option ->
   gateway_team_id:string option -> string option
 
-val viewing_context_metadata : 'a option -> (string * 'a) list
+val viewing_context_metadata : string option -> (string * string) list
 
 val slack_file_refs :
   Masc.Keeper_external_attention.item ->

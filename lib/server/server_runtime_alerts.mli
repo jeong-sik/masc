@@ -74,8 +74,9 @@ val current : config:Workspace.config -> now:float -> (alert list, unread) resul
     {!Runtime_credential_refusal.held_for_person} names the cause, and a payment
     refusal that no answer has followed ({!Runtime_quota_window.read}) names it
     unless the credential was refused. The rest that a payment refusal sets ends
-    at a time MASC chose, and the alert outlives it. A spent limit without a
-    stated reset is no cause: it opens again by itself. A program
+    at a time MASC chose, and the alert outlives it; a release that the provider
+    states later clears it. A spent limit without a stated reset is no cause: it
+    opens again by itself. A program
     that is not on this computer is no cause, and hides none: an alert that
     held before the program went still holds.
     A refusal held from before is about the key that is gone, and it still

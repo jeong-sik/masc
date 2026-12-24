@@ -12,7 +12,8 @@ The list holds four kinds of alert.
   are repaired and no refusal holds, or when nothing calls the account any
   more. The server reads a key file and a Codex home again when it starts and
   when `runtime.toml` is saved. A refusal holds until a call on the account gets
-  an answer after it. A refused credential also clears when an operator signs in
+  an answer after it. A payment refusal also clears when the service states a
+  time it will serve the account again. A refused credential also clears when an operator signs in
   to that account again and the client confirms it.
 - `no_callable_candidate`: every step of the order that operator Keepers use,
   the steps of the spare order included, rests until a time its service

@@ -276,7 +276,11 @@ let test_a_payment_refusal_holds_its_account_until_an_answer () =
   check accounts "a refusal from before the answer, reported late" []
     (accounts_needing_a_person ~config);
   refused 6. Payment_refused;
-  check accounts "a refusal after the answer" held (accounts_needing_a_person ~config)
+  check accounts "a refusal after the answer" held (accounts_needing_a_person ~config);
+  Runtime_quota_window.note_exhausted ~scope ~source:Payment_refused ~resets_at:7.;
+  check accounts "a stated release clears it" [] (accounts_needing_a_person ~config);
+  refused 8. Payment_refused;
+  check accounts "a refusal after that release" held (accounts_needing_a_person ~config)
 ;;
 
 (* Two Claude Code sign-ins, one Codex sign-in and one inline API key. *)

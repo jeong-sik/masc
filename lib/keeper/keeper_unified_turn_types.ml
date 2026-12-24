@@ -136,6 +136,38 @@ let runtime_attempt_errors_to_string (attempts : runtime_attempt_error list) =
   |> Printf.sprintf "[%s]"
 ;;
 
+(* One error ends a walk, and after several failed candidates that error can ask
+   for the wrong cure: one key without credit, after seven accounts that are not
+   signed in. The causes of the whole walk come before it, so a cut text keeps
+   them. *)
+let walk_causes_prefix (turn_state : turn_state) =
+  match turn_state.lane_terminal_error, turn_state.runtime_attempt_errors with
+  | None, _ | Some _, ([] | [ _ ]) -> ""
+  | Some _, (_ :: _ :: _ as attempts) ->
+    let module Kind = Keeper_request_failure.Failure_kind in
+    let kinds =
+      List.map
+        (fun (attempt : runtime_attempt_error) ->
+           Keeper_request_failure.failure_kind
+             (Keeper_request_failure.of_core_error attempt.error))
+        attempts
+    in
+    let causes =
+      List.filter_map
+        (fun kind ->
+           match List.length (List.filter (Kind.equal kind) kinds) with
+           | 0 -> None
+           | count -> Some (count, Kind.to_wire kind))
+        Kind.all
+      |> List.stable_sort (fun (left, _) (right, _) -> Int.compare right left)
+      |> List.map (fun (count, kind) -> Printf.sprintf "%s %d" kind count)
+    in
+    Printf.sprintf
+      "%d candidates failed (%s); the turn ended on: "
+      (List.length attempts)
+      (String.concat ", " causes)
+;;
+
 let turn_event_bus_manifest_status ~coverage
       (summary : Keeper_turn_runtime_budget.turn_event_bus_summary) =
   if not (Turn_fsm_laws.ToolBus.complete coverage) then "incomplete"

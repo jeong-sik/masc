@@ -55,20 +55,28 @@ type usage_window =
   | Five_hour
   | Seven_day
   | Minutes
+  | Own of Usage.own_limit
   | Other
 [@@deriving enumerate]
 
-let usage_window : Usage.window_kind -> usage_window * int option = function
-  | Five_hour -> Five_hour, None
-  | Seven_day -> Seven_day, None
-  | Duration_minutes minutes -> Minutes, Some (Usage.Positive_minutes.to_int minutes)
-  | Provider_label _ -> Other, None
+let usage_window : Accounts.window -> usage_window * int option = function
+  | Five_hours -> Five_hour, None
+  | Seven_days -> Seven_day, None
+  | Minutes minutes -> Minutes, Some minutes
+  | Own own -> Own own, None
+  | Unknown -> Other, None
 ;;
 
 let usage_window_name = function
   | Five_hour -> "FIVE_HOUR"
   | Seven_day -> "SEVEN_DAY"
   | Minutes -> "MINUTES"
+  | Own Five_hour_extra -> "FIVE_HOUR_EXTRA"
+  | Own Seven_day_extra -> "SEVEN_DAY_EXTRA"
+  | Own Month -> "MONTH"
+  | Own Whole_plan -> "WHOLE_PLAN"
+  | Own Current -> "CURRENT"
+  | Own Key_credit -> "KEY_CREDIT"
   | Other -> "OTHER"
 ;;
 

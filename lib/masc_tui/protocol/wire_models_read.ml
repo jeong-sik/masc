@@ -98,6 +98,12 @@ let usage_window path (u : G.usage) =
         (`Five_hour, "FIVE_HOUR");
         (`Seven_day, "SEVEN_DAY");
         (`Minutes, "MINUTES");
+        (`Own Five_hour_extra, "FIVE_HOUR_EXTRA");
+        (`Own Seven_day_extra, "SEVEN_DAY_EXTRA");
+        (`Own Month, "MONTH");
+        (`Own Whole_plan, "WHOLE_PLAN");
+        (`Own Current, "CURRENT");
+        (`Own Key_credit, "KEY_CREDIT");
         (`Other, "OTHER");
       ]
       (path ^ ".window") u.window
@@ -105,6 +111,7 @@ let usage_window path (u : G.usage) =
   match kind, u.minutes with
   | `Five_hour, _ -> Ok Five_hour
   | `Seven_day, _ -> Ok Seven_day
+  | `Own window, _ -> Ok window
   | `Other, _ -> Ok Other_window
   | `Minutes, Some minutes -> Ok (Minutes minutes)
   | `Minutes, None -> Error (path ^ ".minutes: missing for MINUTES")

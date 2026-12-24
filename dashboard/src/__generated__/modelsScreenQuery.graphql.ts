@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<d5ec759c784ff8c1897f61dabcd3d7ec>>
+ * @generated SignedSource<<de2619c3b124ef2c7151d7153f42c0b9>>
  * @relayHash 7ce3326a6cd08d9bdc3a1f7f99cf5273
  * @lightSyntaxTransform
  */
@@ -16,7 +16,7 @@ export type ModelJobLack = "ABLE_ACCOUNT" | "MODEL" | "OUTPUT_LIMIT" | "%future 
 export type ModelMediaSeatKind = "MAKES_IMAGES" | "READS_IMAGES" | "%future added value";
 export type ModelServiceKind = "API" | "CLIENT" | "%future added value";
 export type ModelServiceStart = "BY_KEEPER" | "FIRST" | "%future added value";
-export type ModelUsageWindow = "FIVE_HOUR" | "MINUTES" | "OTHER" | "SEVEN_DAY" | "%future added value";
+export type ModelUsageWindow = "CURRENT" | "FIVE_HOUR" | "FIVE_HOUR_EXTRA" | "KEY_CREDIT" | "MINUTES" | "MONTH" | "OTHER" | "SEVEN_DAY" | "SEVEN_DAY_EXTRA" | "WHOLE_PLAN" | "%future added value";
 export type RuntimeStandingCause = "CONNECTION" | "CREDENTIAL" | "KEY_MISSING" | "PAYMENT" | "PROGRAM_MISSING" | "PROVIDER" | "RATE" | "REQUEST" | "WINDOW" | "%future added value";
 export type RuntimeStandingState = "BLOCKED" | "BLOCKED_ACCOUNT" | "DEFERRED" | "UNVERIFIED" | "VERIFIED" | "%future added value";
 export type RuntimeStandingUntilBy = "MASC" | "PROVIDER" | "%future added value";

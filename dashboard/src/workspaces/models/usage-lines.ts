@@ -2,7 +2,6 @@
 
 import { resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
-import { windowLabelWords } from '../runtime/window-label-words'
 import type { ModelUsage } from './model-types'
 import { useModels } from './models-view'
 import { clockWords, daysAhead, say } from './words'
@@ -11,7 +10,7 @@ const MINUTES_IN_HOUR = 60
 /** From here on the bar warns: little is left before the account rests. */
 const NEARLY_FULL = 0.8
 
-/** How long a window is. `null` for one that is known by its label alone. */
+/** What a limit runs over. `null` for one that is known by its label alone. */
 function lengthWords({ window, minutes }: ModelUsage): string | null {
   switch (window) {
     case 'FIVE_HOUR':
@@ -23,6 +22,18 @@ function lengthWords({ window, minutes }: ModelUsage): string | null {
       const hours = minutes / MINUTES_IN_HOUR
       return Number.isInteger(hours) ? say(`${hours}시간`, `${hours} hours`) : say(`${minutes}분`, `${minutes} min`)
     }
+    case 'FIVE_HOUR_EXTRA':
+      return say('5시간 추가 한도', '5-hour extra allowance')
+    case 'SEVEN_DAY_EXTRA':
+      return say('7일 추가 한도', '7-day extra allowance')
+    case 'MONTH':
+      return say('월간', 'Month')
+    case 'WHOLE_PLAN':
+      return say('구독 전체', 'Whole plan')
+    case 'CURRENT':
+      return say('현재 구간', 'Current window')
+    case 'KEY_CREDIT':
+      return say('키 한도', 'Key limit')
     case 'OTHER':
       return null
     default: {
@@ -35,8 +46,7 @@ function lengthWords({ window, minutes }: ModelUsage): string | null {
 
 /** The server labels a window where an account has several limits: two of them can be of the same length. */
 export function windowName(usage: ModelUsage): string {
-  const words = usage.label ? windowLabelWords(usage.label) : null
-  return [lengthWords(usage), words ? resolveCopy(words) : usage.label].flatMap((part) => part ?? []).join(' · ') || say('사용량', 'Usage')
+  return [lengthWords(usage), usage.label].flatMap((part) => part ?? []).join(' · ') || say('사용량', 'Usage')
 }
 
 /** When the lines were heard, where that was on an earlier day. Some accounts tell of their allowance only while they answer. */

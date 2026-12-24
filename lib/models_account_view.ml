@@ -15,8 +15,15 @@ type amount =
       ; currency : string
       }
 
+type window =
+  | Five_hours
+  | Seven_days
+  | Minutes of int
+  | Own of Usage.own_limit
+  | Unknown
+
 type usage =
-  { window : Usage.window_kind
+  { window : window
   ; label : string option
   ; amount : amount
   ; resets_at : int option
@@ -102,6 +109,17 @@ let bears_on_calls (role : Usage.window_role) amount =
   | Counts_other_use, Used _ | Display_only_credit, (Used _ | Remaining _) -> false
 ;;
 
+(* The window, and the provider's word for one that masc does not know. *)
+let window_of : Usage.window_kind -> window * string option = function
+  | Five_hour -> Five_hours, None
+  | Seven_day -> Seven_days, None
+  | Duration_minutes minutes -> Minutes (Usage.Positive_minutes.to_int minutes), None
+  | Provider_label label ->
+    (match Usage.own_limit label with
+     | Some own -> Own own, None
+     | None -> Unknown, Some label)
+;;
+
 (* A window that has ended since it was reported says what was used before. *)
 let usage_of ~now (state : Usage.scope_state) =
   let reported =
@@ -123,11 +141,11 @@ let usage_of ~now (state : Usage.scope_state) =
       (Option.compare String.compare)
       (List.map (fun ((window : Usage.window), _, _) -> window.limit_id) bearing)
   in
-  let label (window : Usage.window) =
-    match window.kind, limits with
-    | Provider_label label, _ -> Some label
-    | (Five_hour | Seven_day | Duration_minutes _), ([] | [ _ ]) -> None
-    | (Five_hour | Seven_day | Duration_minutes _), _ :: _ :: _ -> window.limit_id
+  let label (window : Usage.window) ~unknown =
+    match unknown, limits with
+    | Some label, _ -> Some label
+    | None, ([] | [ _ ]) -> None
+    | None, _ :: _ :: _ -> window.limit_id
   in
   List.filter_map
     (fun ((window : Usage.window), observed_at, amount) ->
@@ -136,14 +154,15 @@ let usage_of ~now (state : Usage.scope_state) =
        in
        if ended
        then None
-       else
+       else (
+         let kind, unknown = window_of window.kind in
          Some
-           { window = window.kind
-           ; label = label window
+           { window = kind
+           ; label = label window ~unknown
            ; amount
            ; resets_at = window.resets_at
            ; observed_at
-           })
+           }))
     bearing
 ;;
 

@@ -50,7 +50,17 @@ type order = {
 type service_kind = Client | Api
 type service_start = First | By_keeper
 type billing = Subscription | Api_key | Local
-type usage_window = Five_hour | Seven_day | Minutes of int | Other_window
+type usage_window =
+  | Five_hour
+  | Seven_day
+  | Minutes of int
+  | Five_hour_extra
+  | Seven_day_extra
+  | Month
+  | Whole_plan
+  | Current
+  | Key_credit
+  | Other_window
 
 type usage = {
   window : usage_window;

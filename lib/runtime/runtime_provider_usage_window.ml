@@ -155,6 +155,12 @@ let optional_string ~path name fields =
   | Some _ -> Error (Wrong_type { path = member_path path name; expected = "a string or null" })
 ;;
 
+(* Named here because {!own_limit} reads them back. *)
+let claude_five_hour_extra_key = "five_hour_overage_included"
+let claude_seven_day_extra_key = "seven_day_overage_included"
+let openrouter_key_credit_label = "API key credit limit"
+let kimi_plan_label = "usage (provider resetTime)"
+
 (* Claude Code names the windows by key.  Only the two keys observed on the
    wire have names here; anything else keeps the provider's own label. *)
 let claude_window_kind = function
@@ -673,7 +679,7 @@ let openrouter_credit_window ~path fields =
       (Some
          { limit_id = None
          ; model_group = None
-         ; kind = Provider_label "API key credit limit"
+         ; kind = Provider_label openrouter_key_credit_label
          ; role = Gates_model_calls
          ; utilization =
              Usd
@@ -1088,7 +1094,7 @@ let decode_kimi_coding_usages json =
            refuses model calls with a 403 when it is spent. *)
         kimi_count_window
           ~path
-          ~kind:(Provider_label "usage (provider resetTime)")
+          ~kind:(Provider_label kimi_plan_label)
           ~role:Gates_model_calls
           plan_fields
       in
@@ -1707,4 +1713,25 @@ let state ~scope =
 let recorded_scopes () =
   Stdlib.Mutex.protect mu (fun () ->
     Scopes.fold (fun scope entry acc -> if entry.listed then scope :: acc else acc) table [])
+;;
+
+type own_limit =
+  | Five_hour_extra
+  | Seven_day_extra
+  | Month
+  | Whole_plan
+  | Current
+  | Key_credit
+[@@deriving enumerate]
+
+let own_limit label =
+  List.assoc_opt
+    label
+    [ claude_five_hour_extra_key, Five_hour_extra
+    ; claude_seven_day_extra_key, Seven_day_extra
+    ; opencode_go_monthly_label, Month
+    ; kimi_plan_label, Whole_plan
+    ; muse_current_window_key, Current
+    ; openrouter_key_credit_label, Key_credit
+    ]
 ;;

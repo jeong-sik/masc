@@ -21,6 +21,12 @@ let length = function
       Some (Say.make ~ko:(Printf.sprintf "%d시간" hours) ~en:(Printf.sprintf "%d hours" hours))
   | Minutes minutes ->
       Some (Say.make ~ko:(Printf.sprintf "%d분" minutes) ~en:(Printf.sprintf "%d min" minutes))
+  | Five_hour_extra -> Some (Say.make ~ko:"5시간 추가 한도" ~en:"5-hour extra allowance")
+  | Seven_day_extra -> Some (Say.make ~ko:"7일 추가 한도" ~en:"7-day extra allowance")
+  | Month -> Some (Say.make ~ko:"월간" ~en:"Month")
+  | Whole_plan -> Some (Say.make ~ko:"구독 전체" ~en:"Whole plan")
+  | Current -> Some (Say.make ~ko:"현재 구간" ~en:"Current window")
+  | Key_credit -> Some (Say.make ~ko:"키 한도" ~en:"Key limit")
   | Other_window -> None
 
 (* The server labels a window where an account has several limits: two of them can be

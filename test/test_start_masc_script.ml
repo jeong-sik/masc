@@ -406,6 +406,50 @@ let test_explicit_env_overrides_repo_env_files () =
         (String_util.contains_substring captured
            ("--base-path=" ^ canonical_path dir)))
 
+let test_env_file_may_end_with_a_false_condition () =
+  with_temp_dir "start-masc-script-false-condition" (fun dir ->
+      let script = Filename.concat dir "start-masc.sh" in
+      copy_script (script_path ()) script;
+      write_file (Filename.concat dir ".env.local")
+        "MASC_KEEPER_AUTONOMOUS_ENABLED=0\n[ -n \"$NOT_SET\" ] && SOME_NAME=1\n";
+      make_fake_eio_exe dir;
+      let capture = Filename.concat dir "captured-false-condition.txt" in
+      let code, stdout, stderr =
+        run_script ~cwd:dir script
+          ~env:[ ("FAKE_CAPTURE_FILE", capture) ]
+          [ "--http"; "--port"; "9955"; "--base-path"; dir ]
+      in
+      if code <> 0 then
+        failf "start script failed (%d)\nstdout:\n%s\nstderr:\n%s" code stdout
+          stderr;
+      check bool "server has the setting of the file" true
+        (String_util.contains_substring (read_file capture)
+           "MASC_KEEPER_AUTONOMOUS_ENABLED=0"))
+
+let test_broken_env_file_stops_the_start () =
+  with_temp_dir "start-masc-script-broken-env" (fun dir ->
+      let script = Filename.concat dir "start-masc.sh" in
+      copy_script (script_path ()) script;
+      make_fake_eio_exe dir;
+      let capture = Filename.concat dir "captured-broken-env.txt" in
+      let check_stops kind broken_line =
+        write_file (Filename.concat dir ".env.local")
+          (broken_line ^ "\nMASC_KEEPER_AUTONOMOUS_ENABLED=0\n");
+        let code, _stdout, stderr =
+          run_script ~cwd:dir script
+            ~env:[ ("FAKE_CAPTURE_FILE", capture) ]
+            [ "--http"; "--port"; "9955"; "--base-path"; dir ]
+        in
+        check bool (kind ^ ": start script fails") true (code <> 0);
+        check bool (kind ^ ": server is not started without the settings") false
+          (Sys.file_exists capture);
+        check bool (kind ^ ": stderr names the file") true
+          (String_util.contains_substring stderr ".env.local")
+      in
+      check_stops "a word that is no command" "SOME_NAME=two words";
+      check_stops "an open quote" "SOME_NAME=\"two words";
+      check_stops "a name the shell cannot expand" "SOME_URL=http://${some.host}/")
+
 let test_config_dir_defaults_to_base_path_config () =
   with_temp_dir "start-masc-script" (fun dir ->
       let script = Filename.concat dir "start-masc.sh" in
@@ -856,6 +900,10 @@ let () =
             test_http_terminal_selects_explicit_server;
           test_case "explicit env overrides repo env files" `Quick
             test_explicit_env_overrides_repo_env_files;
+          test_case "env file may end with a false condition" `Quick
+            test_env_file_may_end_with_a_false_condition;
+          test_case "broken env file stops the start" `Quick
+            test_broken_env_file_stops_the_start;
           test_case "config dir defaults to base path config" `Quick
             test_config_dir_defaults_to_base_path_config;
           test_case "bootstraps base path config from repo" `Quick

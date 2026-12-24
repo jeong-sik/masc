@@ -41,7 +41,16 @@ _masc_cleanup_lock() {
         _MASC_LOCK_HELD=""
     fi
 }
-trap '_masc_cleanup_lock' EXIT
+ENV_FILE_BEING_READ=""
+_masc_on_exit() {
+    _masc_cleanup_lock
+    if [ -n "$ENV_FILE_BEING_READ" ]; then
+        echo "Error: could not load $ENV_FILE_BEING_READ; the server was not started." >&2
+        # bash 3.2 ends with status 0 when a sourced file has a syntax error.
+        exit 1
+    fi
+}
+trap '_masc_on_exit' EXIT
 acquire_build_lock() {
     if mkdir "$MASC_BUILD_LOCK" 2>/dev/null; then
         echo $$ > "$MASC_BUILD_LOCK/pid"
@@ -419,7 +428,15 @@ default_port_for_path() {
 load_env_file() {
     local path="$1"
     if [ -f "$path" ]; then
-        set -a; source "$path" 2>/dev/null || true; set +a
+        # A failing line ends the script here. Behind `||` bash 5 would go on
+        # and start the server without that setting. The trap runs just before
+        # set -e takes effect: it notes the line, but lets the status of the file
+        # itself pass, because a file may end with a false condition.
+        ENV_FILE_BEING_READ="$path"
+        trap 'if [ "${FUNCNAME[0]}" = load_env_file ]; then set +e; else ENV_FILE_BEING_READ="${BASH_SOURCE[0]} near line $LINENO"; fi' ERR
+        set -a; source "$path"; set +a
+        trap - ERR; set -e
+        ENV_FILE_BEING_READ=""
     fi
 }
 

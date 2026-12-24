@@ -4,8 +4,8 @@
     The caller is judged before this module runs: the catalog row names the
     Keeper with [Operator_admin], so only an Admin session or an Admin-owned
     PAT that names [manage_operator_keeper] reaches it, and only for an
-    operator Keeper. Under the [runtime.toml] lock the value is checked with
-    {!Runtime.resolve_assignment_for_keeper} and then written through the same
+    operator Keeper. Under the [runtime.toml] lock the value is looked up among
+    the orders the file declares and then written through the same
     transaction and commit as [masc_keeper_up]'s [runtime_id]. Every call that
     names a judged Keeper and a runtime id leaves one [runtime_config_write]
     audit row. *)
@@ -30,12 +30,8 @@ type outcome =
   | Unknown_runtime of
       { previous : string option
       ; runtime_id : string
-      ; choices : string list  (** The ids this Keeper can take, sorted. *)
+      ; choices : string list  (** The orders this Keeper can take, sorted. *)
       }
-  | Runtime_unavailable of
-      { previous : string option
-      ; runtime_id : string
-      }  (** Declared, but its model has no catalog row. *)
   | Not_read of
       { runtime_id : string
       ; reason : string
@@ -48,7 +44,7 @@ type outcome =
       ; reason : string
       }  (** The commit refused or failed; whether bytes moved is unknown. *)
 
-(** Check [runtime_id] for [keeper_name] and write it. [runtime_config_path]
+(** Put [keeper_name] on the order called [runtime_id]. [runtime_config_path]
     is the runtime.toml of the workspace. *)
 val assign
   :  runtime_config_path:string

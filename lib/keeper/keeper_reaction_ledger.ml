@@ -1235,23 +1235,8 @@ let add_delivery_evidence ~keeper_name evidence entry =
                first_invalid = note_first_invalid evidence reason })
 ;;
 
-(* [later] holds the rows of files after the ones [earlier] holds, so the
-   first invalid row of the pair is the earlier one's when it has any. *)
-let append_delivery_evidence earlier later =
-  { proven = Delivery_source_set.union earlier.proven later.proven
-  ; finished = Delivery_source_set.union earlier.finished later.finished
-  ; rows = earlier.rows + later.rows
-  ; malformed_rows = earlier.malformed_rows + later.malformed_rows
-  ; semantic_invalid_rows = earlier.semantic_invalid_rows + later.semantic_invalid_rows
-  ; first_invalid =
-      (match earlier.first_invalid with
-       | Some _ as first -> first
-       | None -> later.first_invalid)
-  }
-;;
-
-(* One pass over [store] from the day of [not_before] on. [0.] means no
-   floor: the whole ledger, as before. *)
+(* One pass over [store] from the day of [not_before] on, as one part. [0.]
+   means no floor: the whole ledger, as before. *)
 let read_delivery_evidence_uncached ~keeper_name store ~not_before =
   let evidence = ref no_delivery_evidence in
   let visit entry = evidence := add_delivery_evidence ~keeper_name !evidence entry in
@@ -1263,7 +1248,7 @@ let read_delivery_evidence_uncached ~keeper_name store ~not_before =
         ~since:(Jsonl_writer.day_key ~ts:not_before) ~until:"9999-12-31"
         visit
   in
-  Result.map (fun () -> !evidence) read_result
+  Result.map (fun () -> [ !evidence ]) read_result
 ;;
 
 (* A day file is append-only and a day behind the clock gets no more rows, so
@@ -1359,20 +1344,25 @@ let read_delivery_evidence_file ~keeper_name path =
        from_start ())
 ;;
 
-(* Called with [delivery_evidence_files_lock] held. *)
+(* Called with [delivery_evidence_files_lock] held. The parts of the day files
+   stay apart, in file order: joining their sets for each question would copy
+   every delivery of the window while the lock is held. *)
 let read_delivery_evidence_cached ~keeper_name store ~not_before =
   let open Result.Syntax in
   let* paths =
     Dated_jsonl.range_day_file_paths_result store
       ~since:(Jsonl_writer.day_key ~ts:not_before) ~until:"9999-12-31"
   in
-  List.fold_left
-    (fun acc path ->
-       let* acc = acc in
-       let* file_evidence = read_delivery_evidence_file ~keeper_name path in
-       Ok (append_delivery_evidence acc file_evidence))
-    (Ok no_delivery_evidence)
-    paths
+  let+ latest_first =
+    List.fold_left
+      (fun acc path ->
+         let* acc = acc in
+         let+ file_evidence = read_delivery_evidence_file ~keeper_name path in
+         file_evidence :: acc)
+      (Ok [])
+      paths
+  in
+  List.rev latest_first
 ;;
 
 (* A group probe or an intake can hold the queue owner while it
@@ -1399,7 +1389,9 @@ let read_delivery_evidence ~keeper_name store ~not_before =
     | Error _ -> uncached ()
 ;;
 
-type strict_source_delivery_snapshot = delivery_evidence
+(* The evidence of a window in file order, in parts of one or more day
+   files. *)
+type strict_source_delivery_snapshot = delivery_evidence list
 
 let strict_source_delivery_snapshot_result ~base_path ~keeper_name ~since =
   Result.bind (checked_store ~base_path ~keeper_name) (fun store ->
@@ -1407,15 +1399,23 @@ let strict_source_delivery_snapshot_result ~base_path ~keeper_name ~since =
   |> Result.map_error (fun error -> Delivery_evidence_unavailable (Evidence_read_error error))
 ;;
 
-let strict_source_delivery_snapshot_rows snapshot = snapshot.rows
+let count_in_snapshot count snapshot =
+  List.fold_left (fun total evidence -> total + count evidence) 0 snapshot
+;;
+
+let strict_source_delivery_snapshot_rows snapshot =
+  count_in_snapshot (fun evidence -> evidence.rows) snapshot
+;;
 
 let strict_source_delivery_snapshot_incomplete snapshot =
-  match snapshot.first_invalid with
+  match List.find_map (fun evidence -> evidence.first_invalid) snapshot with
   | None -> None
   | Some first_reason ->
     Some
-      { malformed_row_count = snapshot.malformed_rows
-      ; semantic_invalid_row_count = snapshot.semantic_invalid_rows
+      { malformed_row_count =
+          count_in_snapshot (fun evidence -> evidence.malformed_rows) snapshot
+      ; semantic_invalid_row_count =
+          count_in_snapshot (fun evidence -> evidence.semantic_invalid_rows) snapshot
       ; first_reason
       }
 ;;
@@ -1423,14 +1423,18 @@ let strict_source_delivery_snapshot_incomplete snapshot =
 let source_in_snapshot sources snapshot ~post_id ~stimulus_kind =
   if String.equal post_id "" then
     Error (Delivery_evidence_unavailable Evidence_invalid_stimulus_id)
-  else if Delivery_source_set.mem (post_id, stimulus_kind) sources then Ok true
+  else if
+    List.exists
+      (fun evidence -> Delivery_source_set.mem (post_id, stimulus_kind) (sources evidence))
+      snapshot
+  then Ok true
   else match strict_source_delivery_snapshot_incomplete snapshot with
     | None -> Ok false
     | Some incomplete -> Error (Evidence_incomplete incomplete)
 ;;
 
 let source_delivery_seen_in_snapshot snapshot ~post_id ~stimulus_kind =
-  source_in_snapshot snapshot.proven snapshot ~post_id ~stimulus_kind
+  source_in_snapshot (fun evidence -> evidence.proven) snapshot ~post_id ~stimulus_kind
 ;;
 
 (* Over every retained day: the Keeper may have finished the event before
@@ -1450,7 +1454,7 @@ let source_finished_result ~base_path ~keeper_name (source : Keeper_event_queue.
       (strict_delivery_evidence_error_to_string
          (Delivery_evidence_unavailable (Evidence_read_error error)))
   | Ok snapshot ->
-    source_in_snapshot snapshot.finished snapshot ~post_id:source.post_id
+    source_in_snapshot (fun evidence -> evidence.finished) snapshot ~post_id:source.post_id
       ~stimulus_kind:(stimulus_kind_of_event_queue source)
     |> Result.map_error strict_delivery_evidence_error_to_string
 ;;

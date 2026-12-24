@@ -2296,6 +2296,60 @@ let test_delivery_evidence_follows_the_ledger_after_it_was_read () =
   seen unknown |> require_strict_delivery "an emptied ledger holds no damage" false
 ;;
 
+(* A window is read one day file at a time. A proof in any of its days counts,
+   and a damaged row in any of them forbids absence. *)
+let test_delivery_evidence_spans_the_days_of_its_window () =
+  with_consumed_delivery_source @@ fun ~base_path ~keeper_name ~source ->
+  let rows () =
+    ledger_day_files ~base_path ~keeper_name
+    |> List.concat_map (fun path -> In_channel.with_open_bin path In_channel.input_lines)
+  in
+  let earlier_rows = rows () in
+  let later = board_stimulus ~post_id:"consumed-on-the-later-day" () in
+  consume_delivery_source ~base_path ~keeper_name later;
+  let later_rows = List.drop (List.length earlier_rows) (rows ()) in
+  List.iter (fun path -> write_file path "") (ledger_day_files ~base_path ~keeper_name);
+  let month = Filename.concat (reaction_ledger_dir ~base_path ~keeper_name) "1970-01" in
+  mkdir_p month;
+  let earlier_day = Filename.concat month "02.jsonl" in
+  let later_day = Filename.concat month "03.jsonl" in
+  write_file earlier_day (String.concat "\n" earlier_rows ^ "\n");
+  write_file later_day (String.concat "\n" (later_rows @ [ "not-json" ]) ^ "\n");
+  let since = 86_400. in
+  let seen source = delivery_seen_strict ~not_before:since ~base_path ~keeper_name source in
+  let damage () =
+    match seen (board_stimulus ~post_id:"never-delivered-source" ()) with
+    | Error (Keeper_reaction_ledger.Evidence_incomplete incomplete) -> incomplete
+    | Error (Keeper_reaction_ledger.Delivery_evidence_unavailable error) ->
+      fail (Keeper_reaction_ledger.event_queue_reaction_evidence_error_to_string error)
+    | Ok _ -> fail "absence was approved beside a damaged day"
+  in
+  seen source |> require_strict_delivery "a proof of the earlier day" true;
+  seen later |> require_strict_delivery "a proof of the later day" true;
+  let one_day = damage () in
+  check int "the later day's damaged row is counted" 1
+    one_day.Keeper_reaction_ledger.malformed_row_count;
+  check int "the earlier day has none" 0
+    one_day.Keeper_reaction_ledger.semantic_invalid_row_count;
+  append_to_file earlier_day "{}\n";
+  let both_days = damage () in
+  check int "damaged rows of both days are counted: not JSON" 1
+    both_days.Keeper_reaction_ledger.malformed_row_count;
+  check int "damaged rows of both days are counted: refused" 1
+    both_days.Keeper_reaction_ledger.semantic_invalid_row_count;
+  check bool "the reason is that of the earlier day" false
+    (one_day.Keeper_reaction_ledger.first_reason
+     = both_days.Keeper_reaction_ledger.first_reason);
+  match
+    Keeper_reaction_ledger.strict_source_delivery_snapshot_result ~base_path ~keeper_name ~since
+  with
+  | Error error -> fail (Keeper_reaction_ledger.strict_delivery_evidence_error_to_string error)
+  | Ok snapshot ->
+    check int "the rows of both days are counted"
+      (List.length earlier_rows + List.length later_rows + 2)
+      (Keeper_reaction_ledger.strict_source_delivery_snapshot_rows snapshot)
+;;
+
 let with_delivery_evidence_pool f =
   Eio_main.run (fun env ->
     Eio.Switch.run (fun sw ->
@@ -2752,6 +2806,8 @@ let () =
             `Quick test_delivery_evidence_reads_only_the_appended_bytes
         ; test_case "delivery evidence follows the ledger after it was read"
             `Quick test_delivery_evidence_follows_the_ledger_after_it_was_read
+        ; test_case "delivery evidence spans the days of its window"
+            `Quick test_delivery_evidence_spans_the_days_of_its_window
         ; test_case "delivery evidence pool preserves authority"
             `Quick test_delivery_evidence_pool_preserves_authority
         ; test_case "delivery evidence nested worker and raw domain"

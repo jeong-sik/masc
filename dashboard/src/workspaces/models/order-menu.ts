@@ -1,6 +1,7 @@
 /** What can be done with an order as a whole: its name, who uses it, and whether it is there at all. */
 
 import { PopoverMenu, type PopoverMenuItem } from '../../components/primitives/popover-menu'
+import { resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { ShellIcon } from '../../shell/icons'
 import { billingsOf, costWords, isAsking, stepsToAsk, type Asking } from './asking'
@@ -10,7 +11,7 @@ import { followersOf, keepersOf, orderNamed, type ModelOrder, type ModelSettings
 import { useModels } from './models-view'
 import { removeOrder, renameOrder } from './order-edits'
 import type { Reading } from './readings'
-import { useAsDefault, useAsSpare, useForEverybody } from './who-uses-edits'
+import { releasedWords, useAsDefault, useAsSpare, useForEverybody } from './who-uses-edits'
 import { say, usersWords } from './words'
 
 function isUsed(settings: ModelSettings, order: ModelOrder): boolean {
@@ -31,6 +32,7 @@ export function OrderMenu({ order, asking, onRename, onRemove }: {
   const isEverybodys = isDefault && shown.keepers.every((keeper) => keeper.followsDefault)
   const saves = (edit: Edit) => ({ disabled: !canChange, onSelect: () => { change(edit) } })
   const saved = orderNamed(stored, name)
+  const released = releasedWords(stored, false)
   const steps = saved ? stepsToAsk(saved) : []
   const items: readonly PopoverMenuItem[] = [
     ...(steps.length === 0 ? [] : [{
@@ -38,7 +40,7 @@ export function OrderMenu({ order, asking, onRename, onRemove }: {
     }]),
     { id: 'rename', label: say('이름 바꾸기', 'Rename'), separatorBefore: steps.length > 0, onSelect: onRename },
     ...(isEverybodys ? [] : [{
-      id: 'everybody', label: say('모든 Keeper가 쓰기', 'Use for every Keeper'), separatorBefore: true, ...saves(useForEverybody(stored, name)),
+      id: 'everybody', label: say('모든 Keeper가 쓰기', 'Use for every Keeper'), description: released ? resolveCopy(released) : undefined, separatorBefore: true, ...saves(useForEverybody(stored, name)),
     }]),
     ...(isDefault ? [] : [{
       id: 'default', label: say('따로 정하지 않은 Keeper가 쓰기', 'Make it the default'), ...saves(useAsDefault(stored, name)),

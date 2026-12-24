@@ -18,9 +18,11 @@ import {
   type ConfigSchemaData,
 } from '../../api/config-schema'
 import { err, ok, type Result } from '../../lib/result'
-import { NO_RUNTIME_ASSIGNMENT_LABEL, RuntimeTargetSelect } from '../runtime/runtime-target-select'
+import { say } from '../models/words'
+import { loadModelSettings, modelSettings } from '../runtime/model-names'
 import { keeperFieldCopy } from './keeper-config-copy'
-import { keeperBootProblems, type KeeperFieldDraft } from './keeper-config-value'
+import { KEEPER_ORDER_FIELD, keeperBootProblems, type KeeperFieldDraft } from './keeper-config-value'
+import { OrderChoices, type OrderChoice } from './order-choices'
 import { useKeeperCreateFocus } from './use-keeper-create-focus'
 // The Patchbay opens this dialog too, and the Keepers page that loads these rules may not have been visited.
 import './keepers.css'
@@ -30,28 +32,25 @@ export interface CreateKeeperModalProps {
   readonly onCreated: (name: string) => void
 }
 
-// Creating a Keeper asks its name, what it runs on and where its commands run.
+// Creating a Keeper asks its name and where its commands run.
 // The server takes `keeper_name` and writes `keeper.name` from it. It refuses a
 // create without the sandbox facts boot needs: a profile, and for a profile
 // that starts a container, an image name. Nothing is picked for the operator:
 // an image chosen by nobody once left Keepers without the toolchain their
 // instructions used. Every other setting is changed later in the Config tab.
-const RUNTIME_FIELD_KEY = 'runtime.assignments.runtime'
 const SANDBOX_PROFILE_KEY = 'keeper.sandbox_profile'
 const SANDBOX_IMAGE_KEY = 'keeper.sandbox_image'
 const REMOTE_ENDPOINT_KEY = 'keeper.remote_endpoint'
 const MICROVM_BACKEND_KEY = 'keeper.microvm_backend'
-const RUNTIME_LABEL = '런타임'
 const SANDBOX_PROFILE_LABEL = '실행 환경'
 const SANDBOX_IMAGE_LABEL = '샌드박스 이미지'
 const REMOTE_ENDPOINT_LABEL = '원격 SSH 연결'
 const MICROVM_BACKEND_LABEL = 'microVM 런타임'
 const CHOOSE_ONE = '골라 주세요'
 const MICROVM_BACKEND_UNSET = '미지정 (macOS만 기본값 제공)'
-const RUNTIME_NOT_OFFERED = '여기서는 런타임을 고를 수 없습니다. 만든 뒤 Config 탭에서 골라 주세요.'
 const NOT_OFFERED = '여기서는 고를 수 없습니다.'
 const PROFILE_REQUIRED = '실행 환경을 골라 주세요.'
-const LATER_IN_CONFIG = '나머지 설정은 만든 뒤 Config 탭에서 바꿀 수 있습니다.'
+const LATER_IN_CONFIG = '나머지 설정은 만든 뒤 「Keeper 설정」에서 바꿀 수 있습니다.'
 const DIALOG_TITLE = '새 Keeper 만들기'
 
 // Which further fields each profile shows. Whether a shown field may stay
@@ -134,47 +133,26 @@ function renderSandboxEditor(
   }
 }
 
-function renderRuntimeEditor(
-  field: ConfigFieldSpec,
-  id: string,
-  value: string,
-  disabled: boolean,
-  update: (value: string) => void,
-) {
-  const kind = field.kind
-  switch (kind.type) {
-    case 'runtime_target':
-      return html`
-        <${RuntimeTargetSelect}
-          className="kp-input"
-          label=${RUNTIME_LABEL}
-          control=${{ id, 'aria-describedby': `${id}-detail` }}
-          values=${kind.values}
-          value=${value}
-          emptyLabel=${NO_RUNTIME_ASSIGNMENT_LABEL}
-          emptySelectable=${true}
-          disabled=${disabled}
-          onChange=${update}
-        />
-      `
-    // The server sends a plain line when it has no runtime to list
-    // (runtime.toml is missing or names none). A typed id there is refused on
-    // create, so the dialog says to pick it later instead of asking.
-    case 'string':
-    case 'boolean':
-    case 'integer':
-    case 'float':
-    case 'text':
-    case 'enum':
-    case 'string_list':
-    case 'structured':
-    case 'secret':
-      return html`<div className="kp-roster-sub">${RUNTIME_NOT_OFFERED}</div>`
-    default: {
-      const unhandled: never = kind
-      return unhandled
-    }
-  }
+/** Which models answer the new Keeper. It goes by the default order, and another one is there for whoever looks for it. */
+function ModelOrderField({ canChoose, chosen, isDisabled, onChoose }: {
+  /** Whether the server takes an order along with a new Keeper. */
+  readonly canChoose: boolean
+  readonly chosen: OrderChoice
+  readonly isDisabled: boolean
+  readonly onChoose: (choice: OrderChoice) => void
+}) {
+  const settings = modelSettings.value
+  useEffect(() => { void loadModelSettings('mount') }, [])
+  return html`
+    <div className="kp-field-row kp-order-wide">
+      <span className="kp-roster-name">${say('모델 순서', 'Model order')}</span>
+      <div className="kp-models">
+        ${settings
+          ? html`<${OrderChoices} settings=${settings} chosen=${chosen} isDisabled=${isDisabled} onChoose=${canChoose ? onChoose : null} />`
+          : html`<p>${say('기본 모델 순서를 따릅니다.', 'It follows the default model order.')}</p>`}
+      </div>
+    </div>
+  `
 }
 
 export function CreateKeeperModal(props: CreateKeeperModalProps) {
@@ -183,7 +161,7 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [keeperName, setKeeperName] = useState('')
-  const [runtimeValue, setRuntimeValue] = useState('')
+  const [order, setOrder] = useState<OrderChoice>({ kind: 'default' })
   const [profileValue, setProfileValue] = useState('')
   const [imageValue, setImageValue] = useState('')
   const [endpointValue, setEndpointValue] = useState('')
@@ -245,15 +223,15 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
     return () => { active = false }
   }, [])
 
-  const runtimeField = useMemo(() => writableField(schema, RUNTIME_FIELD_KEY), [schema])
+  const orderField = useMemo(() => writableField(schema, KEEPER_ORDER_FIELD), [schema])
   const profileField = useMemo(() => writableField(schema, SANDBOX_PROFILE_KEY), [schema])
   const imageField = useMemo(() => writableField(schema, SANDBOX_IMAGE_KEY), [schema])
   const endpointField = useMemo(() => writableField(schema, REMOTE_ENDPOINT_KEY), [schema])
   const backendField = useMemo(() => writableField(schema, MICROVM_BACKEND_KEY), [schema])
   const shown = fieldsForProfile(profileValue.trim())
 
-  const updateRuntime = (value: string) => {
-    setRuntimeValue(value)
+  const chooseOrder = (choice: OrderChoice) => {
+    setOrder(choice)
     setError(null)
   }
   const updateProfile = (value: string) => {
@@ -277,10 +255,9 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
   // which names what is missing.
   const buildChanges = (): Result<ConfigPatchChange[], string> => {
     const changes: ConfigPatchChange[] = []
-    const runtimeRaw = runtimeValue.trim()
-    if (runtimeField && runtimeRaw) {
-      const change = patchOpForField(runtimeField, runtimeRaw)
-      if (!change) return err(`${RUNTIME_LABEL} 값을 다시 골라 주세요.`)
+    if (orderField && order.kind === 'order') {
+      const change = patchOpForField(orderField, order.name)
+      if (!change) return err(say('모델 순서를 다시 고르세요.', 'Choose the model order again.'))
       changes.push(change)
     }
     if (!profileField) return ok(changes)
@@ -401,14 +378,7 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
             ? html`<div className="kp-empty" role="status">선택지를 불러오는 중입니다…</div>`
             : schema && html`
                 <div>
-                  <div className="kp-field-row">
-                    ${runtimeField?.kind.type === 'runtime_target'
-                      ? html`<label className="kp-roster-name" htmlFor=${id}>${RUNTIME_LABEL}</label>`
-                      : html`<span className="kp-roster-name">${RUNTIME_LABEL}</span>`}
-                    ${runtimeField
-                      ? renderRuntimeEditor(runtimeField, id, runtimeValue, busy, updateRuntime)
-                      : html`<div className="kp-roster-sub">${RUNTIME_NOT_OFFERED}</div>`}
-                  </div>
+                  <${ModelOrderField} canChoose=${orderField !== null} chosen=${order} isDisabled=${busy} onChoose=${chooseOrder} />
                   ${profileField && html`
                     <div className="kp-field-row">
                       <label className="kp-roster-name" htmlFor=${`${id}-sandbox`}>${SANDBOX_PROFILE_LABEL}</label>
@@ -433,7 +403,7 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
                       ${renderSandboxEditor(endpointField, `${id}-endpoint`, endpointValue, busy, updateEndpoint)}
                     </div>
                   `}
-                  <div id=${`${id}-detail`} className="kp-roster-sub">${LATER_IN_CONFIG}</div>
+                  <div className="kp-roster-sub">${LATER_IN_CONFIG}</div>
                 </div>
               `}
         </div>

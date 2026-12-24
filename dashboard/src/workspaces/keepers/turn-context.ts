@@ -195,7 +195,7 @@ export function decodeWaitingSummary(raw: unknown): KeeperWaitingSummary | null 
 }
 
 // The quota window can also cover a payment refusal. The row says which.
-export const ROUTE_LIMIT_LABEL = '경로 제한'
+export const ROUTE_LIMIT_LABEL = '모델 제한'
 
 // Only the server knows how many rows are future reservations. Older
 // responses carry no such split, and heads are examples, not individual rows.

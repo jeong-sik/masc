@@ -68,8 +68,7 @@ export function ObservabilityWorkspace(props: WorkspaceViewProps) {
   } else if (view === 'infra') {
     body = html`<${observabilityViews.infra.Component} ...${props} subroute=${active} />`
   } else {
-    const runtimeSubroute = active === 'model-lanes' ? 'lanes' : active
-    body = html`<${observabilityViews.runtime.Component} ...${props} subroute=${runtimeSubroute} />`
+    body = html`<${observabilityViews.runtime.Component} ...${props} subroute=${active} />`
   }
 
   return html`

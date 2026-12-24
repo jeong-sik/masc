@@ -64,6 +64,20 @@ val share :
     renewal of it that is not answered yet is waited for: a copy of the refresh
     token it spent would be dead. *)
 
+type held =
+  | No_login
+  | Its_own  (** Choosing the Keeper replaces this login. *)
+  | The_shared_one
+  | Not_known of string  (** Why what it holds could not be read. *)
+
+val held :
+  base_path:string ->
+  provider:Keeper_oauth_provider.t ->
+  account:Keeper_oauth_account.t ->
+  string ->
+  held
+(** What a Keeper holds under this name, to say before it is chosen. *)
+
 type outcome =
   | Deleted of (Keeper_shared_login.t option, string) result
       (** What was deleted, only for asking the service to revoke it. It must

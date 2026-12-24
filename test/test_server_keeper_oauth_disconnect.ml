@@ -373,6 +373,12 @@ let strings = function
   | Some _ | None -> Alcotest.fail "the answer has no such list"
 ;;
 
+let strings_at row field =
+  match member row field with
+  | Some (`String value) -> [ value ]
+  | Some _ | None -> []
+;;
+
 let test_the_routes_share_a_login_and_delete_it () =
   with_disconnect_router
   @@ fun ~base_path ~clock:_ ~router ~headers ->
@@ -402,6 +408,20 @@ let test_the_routes_share_a_login_and_delete_it () =
     post "share"
       [ "keeper", `String keeper; "keepers", `List (List.map (fun name -> `String name) keepers) ]
   in
+  let status, answer =
+    dispatch_json ~meth:"GET" ~router ~headers
+      ~path:("/api/v1/keepers/oauth/share-choices?provider=" ^ provider_id)
+      ~body:"" ()
+  in
+  check int "whom it can be given to is answered" 200 status;
+  check (list (pair string string)) "with what each of them holds"
+    [ keeper, "its_own"; "second", "none" ]
+    (match member answer "keepers" with
+     | Some (`List rows) ->
+       List.concat_map
+         (fun row -> List.combine (strings_at row "keeper") (strings_at row "login"))
+         rows
+     | Some _ | None -> []);
   let status, answer = share [ "nobody" ] in
   check int "a Keeper that is not there gets no login" 400 status;
   check bool "and the reason names it" true
@@ -1476,17 +1496,10 @@ let test_detaching_an_operator_bearer_keeps_the_operators_token () =
    | Error message -> Alcotest.failf "disconnect failed: %s" message);
   check bool "the operator's token is still filed" true (operator_token_filed base_path)
 
-(* The consent window is also given as the seconds left, so a reader on
-   another clock waits it out without comparing clocks; once it has passed,
-   the attempt reads as expired. *)
-let test_a_login_gives_the_seconds_left_to_consent () =
-  with_disconnect_router
-  @@ fun ~base_path ~clock ~router:_ ~headers:_ ->
-  with_base_url (Some "https://masc.example.org") @@ fun () ->
-  let started_at = 1_000. in
+let start_a_linear_login ~clock ~registered_at =
   let now = ref 0. in
   let registration_post ~url:_ ~headers:_ ~body:_ =
-    now := started_at;
+    now := registered_at;
     Ok (201, {|{"client_id":"client-for-test"}|})
   in
   let transports =
@@ -1501,24 +1514,35 @@ let test_a_login_gives_the_seconds_left_to_consent () =
     ; discover = Fake_provider.discover
     }
   in
-  let answer =
-    match
-      Server_keeper_oauth.start ~account:Keeper_oauth_account.default ~transports ~registration_post ~clock ~config:(workspace_config ())
-        ~keeper ~provider_id:"linear" ~now:(fun () -> !now) ()
-    with
-    | Ok answer -> answer
-    | Error message -> Alcotest.failf "start failed: %s" message
-  in
+  match
+    Server_keeper_oauth.start ~account:Keeper_oauth_account.default ~transports ~registration_post ~clock ~config:(workspace_config ())
+      ~keeper ~provider_id:"linear" ~now:(fun () -> !now) ()
+  with
+  | Ok answer -> answer
+  | Error message -> Alcotest.failf "start failed: %s" message
+;;
+
+let word json key =
+  match member json key with
+  | Some (`String word) -> word
+  | _ -> Alcotest.failf "the answer has no %s" key
+;;
+
+(* The consent window is also given as the seconds left, so a reader on
+   another clock waits it out without comparing clocks; once it has passed,
+   the attempt reads as expired. *)
+let test_a_login_gives_the_seconds_left_to_consent () =
+  with_disconnect_router
+  @@ fun ~base_path ~clock ~router:_ ~headers:_ ->
+  with_base_url (Some "https://masc.example.org") @@ fun () ->
+  let started_at = 1_000. in
+  let answer = start_a_linear_login ~clock ~registered_at:started_at in
   let number json key =
     match member json key with
     | Some (`Float value) -> value
     | _ -> Alcotest.failf "the answer has no number %s" key
   in
-  let attempt_id =
-    match member answer "attempt_id" with
-    | Some (`String id) -> id
-    | _ -> Alcotest.fail "the answer has no attempt_id"
-  in
+  let attempt_id = word answer "attempt_id" in
   let window = number answer "expires_in" in
   check bool "the window is open" true (window > 0.);
   check bool "no time on this server's clock is given" true (member answer "expires_at" = None);
@@ -1533,6 +1557,54 @@ let test_a_login_gives_the_seconds_left_to_consent () =
   check bool "and no time on this server's clock" true (member waiting "expires_at" = None);
   check bool "and once they have passed it has expired" true
     (member (status (started_at +. window)) "kind" = Some (`String "expired"))
+;;
+
+(* The page that the service sends the browser back to is one the dashboard
+   closes, and a blocked popup never shows it. Whoever watches the attempt
+   learns from its status who else got the login. *)
+let test_an_ended_login_says_who_shares_it () =
+  with_disconnect_router
+  @@ fun ~base_path ~clock ~router:_ ~headers:_ ->
+  with_base_url (Some "https://masc.example.org") @@ fun () ->
+  let pending = Keeper_oauth_pending.for_base_path base_path in
+  let ended ?shared outcome =
+    let answer = start_a_linear_login ~clock ~registered_at:0. in
+    let state =
+      match Uri.get_query_param (Uri.of_string (word answer "authorize_url")) "state" with
+      | Some state -> state
+      | None -> Alcotest.fail "the authorize address has no state"
+    in
+    check bool "the callback is admitted" true
+      (Option.is_some (Keeper_oauth_pending.take pending ~now:1. ~state));
+    check bool "its outcome is recorded" true
+      (Keeper_oauth_pending.finish ?shared pending ~state outcome = Keeper_oauth_pending.Recorded);
+    Server_keeper_oauth.attempt_status_json ~account:Keeper_oauth_account.default ~base_path ~now:2.
+      ~keeper ~provider_id:"linear" ~attempt_id:(word answer "attempt_id")
+  in
+  let shared =
+    { Keeper_oauth_pending.users = [ "beta" ]
+    ; not_added = [ "gamma" ]
+    ; stopped = Some "disk full"
+    ; without_tools = [ "beta", "no room" ]
+    }
+  in
+  let names keepers = `List (List.map (fun name -> `String name) keepers) in
+  let rest =
+    [ "not_added", names [ "gamma" ]
+    ; "without_tools", `List [ `Assoc [ "keeper", `String "beta"; "reason", `String "no room" ] ]
+    ; "stopped", `String "disk full"
+    ]
+  in
+  let found = Ok (Keeper_oauth_pending.Tools_discovered 3) in
+  let completed = ended ~shared found in
+  check string "it is attached" "completed" (word completed "kind");
+  check bool "with everybody on the login, and what did not go through" true
+    (member completed "shared" = Some (`Assoc (("keepers", names [ keeper; "beta" ]) :: rest)));
+  let left_out = ended ~shared (Error ()) in
+  check string "a login that this Keeper did not get has failed for it" "failed" (word left_out "kind");
+  check bool "but is stored, and says for whom" true
+    (member left_out "shared" = Some (`Assoc (("keepers", names [ "beta" ]) :: rest)));
+  check bool "a login of one Keeper says nothing of others" true (member (ended found) "shared" = None)
 ;;
 
 (* The app route files an app under the account it names, and a login
@@ -2206,6 +2278,8 @@ let () =
             test_detaching_an_operator_bearer_keeps_the_operators_token;
           Alcotest.test_case "a login gives the seconds left to consent" `Quick
             test_a_login_gives_the_seconds_left_to_consent;
+          Alcotest.test_case "an ended login says who shares it" `Quick
+            test_an_ended_login_says_who_shares_it;
           Alcotest.test_case "a login starts with the app filed for its account" `Quick
             test_a_login_starts_with_the_app_filed_for_its_account;
           Alcotest.test_case "disconnecting one account leaves the other" `Quick

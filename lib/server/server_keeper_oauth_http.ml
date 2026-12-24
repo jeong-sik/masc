@@ -436,6 +436,25 @@ let handle_disconnect ~clock state _agent_name req reqd =
     | _ -> Error "keeper and provider are required")
 ;;
 
+(* Whom a login can be given to. Admin, like giving it: the answer says which
+   Keepers hold a login under this name. *)
+let handle_share_choices state _agent_name req reqd =
+  let field = Server_utils.query_param req in
+  let answer =
+    let open Result.Syntax in
+    let* provider_id = Option.to_result (field "provider") ~none:"provider is required" in
+    let* account = Server_keeper_oauth.account_named (field "account") in
+    Server_keeper_login_sharing.choices ~config:(Mcp_server.workspace_config state) ~provider_id
+      ~account
+  in
+  match answer with
+  | Ok payload -> Http.Response.json_value ~compress:true ~request:req payload reqd
+  | Error message ->
+    Http.Response.json_value ~status:`Bad_request ~compress:true ~request:req
+      (`Assoc [ "error", `String message ])
+      reqd
+;;
+
 (* Giving a login that was made already to more Keepers. The same authority as
    making one; which Keepers may get it is asked for each of them. *)
 let handle_share ~clock state _agent_name req reqd =
@@ -571,6 +590,8 @@ let add_routes ~clock router =
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/keepers/oauth/google-drive-quota" (handle_google_drive_quota ~clock)
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/keepers/oauth/attempt-status" handle_attempt_status
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/keepers/oauth/client" handle_set_client
+  |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/keepers/oauth/share-choices"
+       handle_share_choices
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/keepers/oauth/share"
        (handle_share ~clock)
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/keepers/oauth/logins/delete"

@@ -284,6 +284,17 @@ val waiting : t -> now:float -> int
 
 (** A non-secret handle, generated independently from callback state. *)
 type completion = Tools_discovered of int | Credentials_published_discovery_failed
+
+type shared_with = {
+  users : string list;  (** The other Keepers that use the login now. *)
+  not_added : string list;  (** Chosen, and not using it after all. *)
+  stopped : string option;  (** Why the change stopped before they were added. *)
+  without_tools : (string * string) list;
+      (** They use the login, but its tool list was not written down for them,
+          and why. *)
+}
+(** What a login that several Keepers use came to for the other ones. *)
+
 type credential_write = Refresh_token | Client | Access_token | Expiry
 type credential_publication = private {
   completed_writes : credential_write list;
@@ -292,7 +303,10 @@ type credential_publication = private {
 (** Earlier writes returned successfully. The interrupted write may also have
     changed storage before returning an error or raising; no rollback is implied. *)
 type status = Awaiting_consent of float | Callback_admitted
-  | Completed of completion | Failed
+  | Completed of { completion : completion; shared : shared_with option }
+  | Failed of { shared : shared_with option }
+      (** With [shared], the login is stored and used by those Keepers; only the
+          Keeper that asked for it was not added. *)
   | Credential_publication_incomplete of credential_publication
   | Expired | Superseded
 val status :
@@ -329,7 +343,8 @@ val publish_login :
     login returned. *)
 
 type settlement = Recorded | Not_admitted
-val finish : t -> state:string -> (completion, unit) result -> settlement
+val finish :
+  ?shared:shared_with -> t -> state:string -> (completion, unit) result -> settlement
 (** Only admitted callbacks can become terminal. Replay cannot replace a result.
     [Not_admitted] also prevents a late successful callback from claiming a
     completed attachment after disconnect retired its scope. *)

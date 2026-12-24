@@ -426,15 +426,21 @@ describe('Keeper connections', () => {
       if (url.includes('/config/schema')) return envelope(CONTEXT_AND_ACTIVATION_SCHEMA)
       if (isScheduledAutomationPageRead(url)) return json({ data: gqlScheduledAutomationPageData([]) })
       if (url.endsWith('/webhooks')) return json({ keeper: 'alpha', complete: true, connections: [] })
-      if (url.includes('/graphql')) return json({ data: { gateConnectors: [] } })
+      if (url.includes('/graphql')) {
+        return json({ data: {
+          gateConnectors: [],
+          keeperGroups: { __typename: 'KeeperGroupsSnapshot', groups: [], configuredKeeperNames: ['alpha', 'beta'] },
+        } })
+      }
       if (url.includes('/attached-tools')) return json({ providers: reply() })
+      if (url.includes('/share-choices')) return json({ keepers: [{ keeper: 'alpha', login: 'none' }, { keeper: 'beta', login: 'its_own' }] })
       const path = new URL(url, 'http://localhost').pathname
       if (init?.method === 'POST') writes.push({ path, body: JSON.parse(String(init.body)) })
       if (refused?.(path) === true) return json({ error: { message: 'token revoked' } }, 400)
       if (path.endsWith('/oauth-login')) {
         return json({ authorize_url: 'https://example.invalid/authorize', attempt_id: 'attempt-1', expires_in: 60 })
       }
-      if (path.endsWith('/oauth/disconnect')) return json({ revocation })
+      if (path.endsWith('/oauth/disconnect')) return json({ revocation, deleted: { use_of_shared_login: false } })
       return json({ ok: true })
     })
     return { view: renderAlpha().view, writes }
@@ -549,6 +555,74 @@ describe('Keeper connections', () => {
     fireEvent.click(view.getByRole('button', { name: 'Slack 연결 해제' }))
     await waitFor(() => expect(shellToasts.value.some(toast => toast.message.includes('폐기함'))).toBe(true))
     expect(view.queryByText(/폐기되지 않았습니다/)).toBeNull()
+  })
+
+  it('gives the login of this Keeper to another one, and then says who uses it', async () => {
+    const accounts = [{ account: 'default', tool_count: 1, discovered_at: 1 }]
+    let users: readonly string[] = []
+    const { view, writes } = setupAccounts(() => [{
+      ...slack, attached: true, enabled: true, tools: ['a'], accounts, login_kept_here: true, several_accounts: true,
+      shared_logins: users.length === 0 ? [] : [{ account: 'default', keepers: users }],
+    }])
+    fireEvent.click(await view.findByRole('button', { name: 'Slack 로그인 같이 쓰기' }))
+    fireEvent.click(await view.findByRole('checkbox', { name: /beta/ }))
+    users = ['alpha', 'beta']
+    fireEvent.click(view.getByRole('button', { name: '같이 쓰기' }))
+    expect(await view.findByText('Keeper 2명')).toBeTruthy()
+    expect(writes).toEqual([
+      { path: '/api/v1/keepers/oauth/share', body: { provider: 'slack', keeper: 'alpha', keepers: ['beta'] } },
+    ])
+    // Shared already, so the row offers to add Keepers to it and not to share it again.
+    expect(view.queryByRole('button', { name: 'Slack 로그인 같이 쓰기' })).toBeNull()
+  })
+
+  it('never asks the service to revoke a login that other Keepers use', async () => {
+    const accounts = [
+      { account: 'default', tool_count: 1, discovered_at: 1, shared: true },
+      { account: 'work', tool_count: 1, discovered_at: 1, shared: false },
+    ]
+    const { view, writes } = setupAccounts(() => [{
+      ...slack, attached: true, enabled: true, tools: ['a'], accounts, login_kept_here: true,
+      shared_logins: [{ account: 'default', keepers: ['alpha', 'beta'] }],
+    }])
+    fireEvent.click(await view.findByRole('checkbox', { name: 'Slack 해제할 때 서비스에도 폐기 요청' }))
+    expect(view.getByText(/같이 쓰는 로그인에는 적용되지 않습니다/)).toBeTruthy()
+    for (const account of ['default', 'work']) {
+      const detach = view.getByRole('button', { name: `Slack ${account} 계정 연결 해제` })
+      await waitFor(() => expect(detach.getAttribute('aria-disabled')).toBe('false'))
+      fireEvent.click(detach)
+      await waitFor(() => expect(writes.at(-1)?.body).toMatchObject(account === 'default' ? { keeper: 'alpha' } : { account }))
+    }
+    expect(writes.map(write => write.body)).toEqual([
+      { keeper: 'alpha', provider: 'slack' },
+      { keeper: 'alpha', provider: 'slack', account: 'work', revoke: true },
+    ])
+  })
+
+  it('says that nothing was revoked when a login it took for a shared one was this Keeper\'s own by then', async () => {
+    const accounts = [
+      { account: 'default', tool_count: 1, discovered_at: 1, shared: true },
+      { account: 'work', tool_count: 1, discovered_at: 1 },
+    ]
+    const { view } = setupAccounts(() => [{
+      ...slack, attached: true, enabled: true, tools: ['a'], accounts, login_kept_here: true,
+      shared_logins: [{ account: 'default', keepers: ['alpha', 'beta'] }],
+    }], undefined, { kind: 'not_asked' })
+    fireEvent.click(await view.findByRole('checkbox', { name: 'Slack 해제할 때 서비스에도 폐기 요청' }))
+    fireEvent.click(view.getByRole('button', { name: 'Slack default 계정 연결 해제' }))
+    expect(await view.findByText(/서비스에서 폐기되지 않았습니다/)).toBeTruthy()
+  })
+
+  it('makes one login for several Keepers', async () => {
+    const popup = { closed: false, close: vi.fn(), location: { href: '' } }
+    vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
+    const { view, writes } = setupAccounts(() => [{ ...slack, attached: false, accounts: [], login_kept_here: true, several_accounts: true }])
+    fireEvent.click(await view.findByRole('button', { name: /미연결 서비스/ }))
+    fireEvent.click(view.getByRole('button', { name: 'Slack 여러 Keeper로 로그인' }))
+    fireEvent.click(await view.findByRole('checkbox', { name: /beta/ }))
+    fireEvent.click(view.getByRole('button', { name: '로그인' }))
+    await waitFor(() => expect(writes).toHaveLength(1))
+    expect(writes[0]).toMatchObject({ path: '/api/v1/keepers/alpha/oauth-login', body: { provider: 'slack', keepers: ['beta'] } })
   })
 
   it('offers no revoke choice for a login that masc does not keep', async () => {

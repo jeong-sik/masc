@@ -863,7 +863,7 @@ let attached_tools_json ?request_authority ~base_path ~keeper () =
        (Declarations.all ()))
 ;;
 
-type shared_with = {
+type shared_with = Keeper_oauth_pending.shared_with = {
   users : string list;
   not_added : string list;
   stopped : string option;
@@ -1265,11 +1265,24 @@ let publish_finished ~clock ~(config : Workspace.config) ~state ~finished ~now =
         "this login was superseded by disconnect or a newer attempt for the same Keeper and \
          provider; its credentials were not written"
   in
+  let for_the_others ~without_tools (joined : Keeper_login_sharing.joined) =
+    { users = List.filter (fun user -> not (String.equal user keeper_name)) joined.users
+    ; not_added =
+        Keeper_login_sharing.not_joined joined (keeper_name :: finished.Session.others)
+    ; stopped = joined.stopped
+    ; without_tools
+    }
+  in
   let* users =
     match joined with
     | None -> Ok [ keeper_name ]
     | Some { Keeper_login_sharing.users; _ } when List.mem keeper_name users -> Ok users
-    | Some { Keeper_login_sharing.stopped; _ } ->
+    | Some ({ Keeper_login_sharing.stopped; _ } as joined) ->
+      (* Recorded here: past this point only the text of the error is left. *)
+      ignore
+        (Keeper_oauth_pending.finish
+           ~shared:(for_the_others ~without_tools:[] joined)
+           (pending_for_base_path base_path) ~state (Error ()));
       Error
         (Printf.sprintf
            "the shared login is stored, but %s could not be added to it: %s; add it from the \
@@ -1296,24 +1309,25 @@ let publish_finished ~clock ~(config : Workspace.config) ~state ~finished ~now =
       let backtrace = Printexc.get_raw_backtrace () in
       (* All credential writes completed before discovery began. Keep
          that fact even if discovery is cancelled or raises. *)
-      ignore (Keeper_oauth_pending.finish (pending_for_base_path base_path) ~state
-        (Ok Keeper_oauth_pending.Credentials_published_discovery_failed));
+      ignore
+        (Keeper_oauth_pending.finish
+           ?shared:(Option.map (for_the_others ~without_tools:[]) joined)
+           (pending_for_base_path base_path) ~state
+           (Ok Keeper_oauth_pending.Credentials_published_discovery_failed));
       Printexc.raise_with_backtrace exn backtrace
   in
   let shared =
     Option.map
-      (fun (joined : Keeper_login_sharing.joined) ->
-        let others = List.filter (fun user -> not (String.equal user keeper_name)) joined.users in
-        { users = others
-        ; not_added = Keeper_login_sharing.not_joined joined finished.Session.others
-        ; stopped = joined.stopped
-        ; without_tools =
-            (match discovered with
-             | Error _ -> []
-             | Ok catalog ->
-               Keeper_login_sharing.give_tools ~base_path ~account:finished.Session.account
-                 ~catalog others)
-        })
+      (fun joined ->
+        let stored = for_the_others ~without_tools:[] joined in
+        match discovered with
+        | Error _ -> stored
+        | Ok catalog ->
+          { stored with
+            without_tools =
+              Keeper_login_sharing.give_tools ~base_path ~account:finished.Session.account
+                ~catalog stored.users
+          })
       joined
   in
   Ok
@@ -1376,7 +1390,12 @@ let record_cimd_rejection ~base_path ~provider_id ~client_id ~now =
 let finish ?iss ?token_post ~clock ~(config : Workspace.config) ~state ~code ~now () =
   let pending = pending_for_base_path config.Workspace.base_path in
   let finish_result result =
-    let settlement = Keeper_oauth_pending.finish pending ~state
+    let shared =
+      match result with
+      | Ok attached -> attached.shared
+      | Error _ -> None
+    in
+    let settlement = Keeper_oauth_pending.finish ?shared pending ~state
       (match result with
        | Error _ -> Error ()
        | Ok attached -> Ok (match attached.tool_discovery with
@@ -1417,6 +1436,27 @@ let finish ?iss ?token_post ~clock ~(config : Workspace.config) ~state ~code ~no
            ignore (Keeper_oauth_pending.finish pending ~state (Error ()));
            Printexc.raise_with_backtrace exn backtrace)
 
+let without_tools_json keepers =
+  `List
+    (List.map
+       (fun (keeper, reason) -> `Assoc [ "keeper", `String keeper; "reason", `String reason ])
+       keepers)
+;;
+
+let shared_fields ~keeper_too = function
+  | None -> []
+  | Some { users; not_added; stopped; without_tools } ->
+    let names = Json_util.json_string_list in
+    [ ( "shared"
+      , `Assoc
+          ([ "keepers", names (keeper_too @ users)
+           ; "not_added", names not_added
+           ; "without_tools", without_tools_json without_tools
+           ]
+           @ Option.fold ~none:[] ~some:(fun reason -> [ "stopped", `String reason ]) stopped) )
+    ]
+;;
+
 let attempt_status_json ~base_path ~now ~keeper ~provider_id ~account ~attempt_id =
   let fields = match Keeper_oauth_pending.status (pending_for_base_path base_path)
       ~now ~keeper ~provider_id ~account ~attempt_id with
@@ -1424,12 +1464,13 @@ let attempt_status_json ~base_path ~now ~keeper ~provider_id ~account ~attempt_i
     | Some (Awaiting_consent expires_at) ->
         ["kind", `String "awaiting_consent"; "expires_in", `Float (expires_at -. now)]
     | Some Callback_admitted -> ["kind", `String "callback_admitted"]
-    | Some (Completed completion) -> ["kind", `String "completed";
+    | Some (Completed { completion; shared }) -> ["kind", `String "completed";
         "credential_publication", `String "published";
         "tool_discovery", (match completion with
           | Tools_discovered count -> `Assoc ["kind", `String "discovered"; "count", `Int count]
           | Credentials_published_discovery_failed -> `Assoc ["kind", `String "failed"])]
-    | Some Failed -> ["kind", `String "failed"]
+        @ shared_fields ~keeper_too:[ keeper ] shared
+    | Some (Failed { shared }) -> ("kind", `String "failed") :: shared_fields ~keeper_too:[] shared
     | Some (Credential_publication_incomplete progress) ->
         let name = function
           | Keeper_oauth_pending.Refresh_token -> "refresh_token"
@@ -1647,6 +1688,7 @@ let disconnect ?transports ~clock ~(config : Workspace.config) ~keeper ~provider
       ; "account", `String (Keeper_oauth_account.to_string account)
       ; "provider_label", `String provider.Provider.label
       ; "at", `Float now
+      ; "login_kept_here", `Bool (login_kept_here provider)
       ; ( "deleted"
         , `Assoc
             [ "refresh_token", `Bool had_refresh_token

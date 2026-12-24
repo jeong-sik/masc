@@ -472,17 +472,32 @@ let execute_post t ~epoch req =
                    result;
                  })
         | Cmd.Post_oauth_disconnect { keeper; provider; account } ->
-            let result = post_ack t ~path ~body in
+            let answer =
+              post_and_decode t ~path ~body
+                ~decode:Wire_keeper_oauth.decode_oauth_disconnected
+            in
             let target = Wire_keeper_oauth.account_scoped ~provider ~account in
+            let left_ko, left_en =
+              match answer with
+              | Ok Wire_keeper_oauth.Login_left_at_service ->
+                  ( ". 서비스에는 로그인이 남습니다",
+                    ". The service still has the login" )
+              | Ok Wire_keeper_oauth.Shared_login_stays ->
+                  ( ". 같이 쓰는 로그인은 지우지 않았습니다",
+                    ". The shared login was not deleted" )
+              | Ok (Wire_keeper_oauth.No_login_of_masc | Wire_keeper_oauth.Not_said)
+              | Error _ ->
+                  ("", "")
+            in
             Some
               (Msg.Reply_oauth_mutation
                  {
                    keeper;
                    label =
                      Say.make
-                       ~ko:("OAuth 연결 해제됨: " ^ target ^ ". 서비스에는 로그인이 남습니다")
-                       ~en:("OAuth disconnected: " ^ target ^ ". The service still has the login");
-                   result;
+                       ~ko:("OAuth 연결 해제됨: " ^ target ^ left_ko)
+                       ~en:("OAuth disconnected: " ^ target ^ left_en);
+                   result = Result.map ignore answer;
                  })
         | Cmd.Post_github_token { keeper; _ } ->
             let result =

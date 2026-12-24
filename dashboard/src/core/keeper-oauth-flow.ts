@@ -30,6 +30,7 @@ import { subscribeObserverFrames, subscribeObserverReconnect, type ObserverFrame
 import { resourceCache } from './resource-cache'
 import { apiGet, apiMutate, ssePostHeaders, type ApiError } from './transport'
 import { parseHttpsUrl, stripAnsi } from './setup-login-stream'
+import { decodeSharedLoginChange, sharingProblem, type SharedLoginChange } from './shared-login-change'
 import type { Result } from '../lib/result'
 import { DEFAULT_ACCOUNT } from '../lib/oauth-account'
 import { isSseResponse, readSse } from '../lib/sse-reader'
@@ -56,7 +57,8 @@ function keeperIdentityChanged(): void {
   keeperIdentityChanges.value += 1
 }
 
-function markingIdentityChange<T>(res: Result<T, ApiError>): Result<T, ApiError> {
+/** Marks the attachment reads stale when the server confirmed a change. */
+export function markingIdentityChange<T>(res: Result<T, ApiError>): Result<T, ApiError> {
   if (res.ok) keeperIdentityChanged()
   return res
 }
@@ -77,6 +79,11 @@ export interface OAuthAttemptStatus {
   readonly expiresIn?: number
   readonly toolCount?: number
   readonly discoveryFailed?: boolean
+  /**
+   * What the login came to for other Keepers, when they use it. A `failed` attempt that has it did store the login:
+   * only the Keeper that asked for it was not added.
+   */
+  readonly shared?: SharedLoginChange
   readonly raw?: Record<string, unknown>
 }
 
@@ -144,7 +151,22 @@ export function decodeOAuthAttemptStatus(raw: unknown): OAuthAttemptStatus {
   const toolCount = td && typeof td.count === 'number' ? td.count : undefined
   const discoveryFailed = td ? td.kind === 'failed' : undefined
   const expiresIn = secondsLeft(raw.expires_in) ?? undefined
-  return { kind, expiresIn, toolCount, discoveryFailed, raw }
+  const shared = isRecord(raw.shared) ? decodeSharedLoginChange(raw.shared) : undefined
+  return { kind, expiresIn, toolCount, discoveryFailed, shared, raw }
+}
+
+/**
+ * Who else uses the login that [keeper] just made, and who was to and does not. masc cannot tell which user signed in,
+ * so they are named: a sign-in with the wrong user is theirs too.
+ */
+function sharedOutcome(shared: SharedLoginChange, keeper: string): string {
+  const others = shared.keepers.filter(name => name !== keeper)
+  const problem = sharingProblem(shared)
+  return [
+    ...(others.length > 0 ? [` 이 로그인을 같이 쓰는 Keeper: ${others.join(', ')}.`] : []),
+    ...(problem !== null ? [` ${problem}.`] : []),
+    ...(shared.notAdded.length > 0 ? [' 새로 로그인하지 않고 이 화면에서 더할 수 있습니다.'] : []),
+  ].join('')
 }
 
 function secondsLeft(raw: unknown): number | null {
@@ -194,7 +216,7 @@ function decodeSignInClient(answer: Record<string, unknown>): SignInClient | nul
  * The account fields of a request: none for the `default` account, which is
  * what the server reads an absent account as, and `account` for any other.
  */
-function accountFields(account: string | undefined): { readonly account?: string } {
+export function accountFields(account: string | undefined): { readonly account?: string } {
   return account === undefined || account === DEFAULT_ACCOUNT ? {} : { account }
 }
 
@@ -204,6 +226,8 @@ export function startKeeperOAuthPopupFlow(params: {
   readonly registrationClientName?: string
   /** Which of the Keeper's accounts of the service logs in. Absent is `default`. */
   readonly account?: string
+  /** Other Keepers that are to use the login too. When it is a shared one already, everybody on it gets the new one. */
+  readonly shareWith?: readonly string[]
   readonly providerLabel: string
   /** The attempt whose client document the service refused, recorded before this login starts. */
   readonly refusedDocumentAttempt?: string
@@ -272,12 +296,12 @@ export function startKeeperOAuthPopupFlow(params: {
     }
   }
 
-  const settle = (succeeded: boolean, patch: Partial<ActiveKeeperOAuthFlow>) => {
+  const settle = (succeeded: boolean, patch: Partial<ActiveKeeperOAuthFlow>, changed = succeeded) => {
     if (disposed) return
     state = { ...state, ...patch, registerInstead: null }
     params.onUpdate(state)
     cleanup()
-    if (succeeded) keeperIdentityChanged()
+    if (changed) keeperIdentityChanged()
     params.onSettled(succeeded)
   }
 
@@ -344,6 +368,7 @@ export function startKeeperOAuthPopupFlow(params: {
       {
         provider: params.provider,
         ...accountFields(params.account),
+        ...(params.shareWith?.length ? { keepers: params.shareWith } : {}),
         ...(params.registrationClientName === undefined
           ? {} : { oauth: { client_name: params.registrationClientName } }),
       },
@@ -502,8 +527,13 @@ export function startKeeperOAuthPopupFlow(params: {
               : ''
           settle(true, {
             phase: 'completed',
-            message: `${params.providerLabel} 연결 완료${suffix}.`,
+            message: `${params.providerLabel} 연결 완료${suffix}.${parsed.shared ? sharedOutcome(parsed.shared, params.keeper) : ''}`,
           })
+        } else if (parsed.kind === 'failed' && parsed.shared) {
+          settle(false, {
+            phase: 'failed',
+            message: `${params.providerLabel} 로그인은 저장했지만 ${params.keeper}에는 붙지 못했습니다.${sharedOutcome(parsed.shared, params.keeper)}`,
+          }, true)
         } else if (parsed.kind === 'expired') {
           settle(false, {
             phase: 'failed',
@@ -793,7 +823,7 @@ export type LoginRevocation =
   | { readonly kind: 'revoked' | 'not_asked' | 'not_published' | 'unread' }
   | { readonly kind: 'not_sent' | 'failed'; readonly detail: string | null }
 
-function readLoginRevocation(answer: unknown): LoginRevocation {
+export function readLoginRevocation(answer: unknown): LoginRevocation {
   const revocation = isRecord(answer) ? answer.revocation : undefined
   if (!isRecord(revocation)) return { kind: 'unread' }
   switch (revocation.kind) {
@@ -821,17 +851,31 @@ export function whyNotRevoked(revocation: LoginRevocation): string | null {
   }
 }
 
+export interface KeeperOAuthDetached {
+  readonly revocation: LoginRevocation
+  /** The Keeper's own login was deleted here, and not only its use of a shared one. `null`: the server did not say. */
+  readonly ownLogin: boolean | null
+}
+
+function readDetached(answer: unknown): KeeperOAuthDetached {
+  const deleted = isRecord(answer) && isRecord(answer.deleted) ? answer.deleted : {}
+  return {
+    revocation: readLoginRevocation(answer),
+    ownLogin: typeof deleted.use_of_shared_login === 'boolean' ? !deleted.use_of_shared_login : null,
+  }
+}
+
 /**
  * Detaches one account of a service from a Keeper; absent is `default`. The others stay. The service is asked to
  * revoke the login only with [revoke]: some end every login made with the same app. A detach that succeeds says
- * nothing about the service, so the answer is what the service did.
+ * nothing about the service, so the answer says what the service did.
  */
 export function disconnectKeeperOAuth(
   keeper: string,
   provider: string,
   account?: string,
   revoke = false,
-): Promise<Result<LoginRevocation, ApiError>> {
+): Promise<Result<KeeperOAuthDetached, ApiError>> {
   return apiMutate<unknown>('POST', '/api/v1/keepers/oauth/disconnect', {
     keeper,
     provider,
@@ -839,7 +883,7 @@ export function disconnectKeeperOAuth(
     ...(revoke ? { revoke: true } : {}),
   })
     .then(markingIdentityChange)
-    .then(res => res.ok ? { ok: true, value: readLoginRevocation(res.value) } : res)
+    .then(res => res.ok ? { ok: true, value: readDetached(res.value) } : res)
 }
 
 /** Turns one attached service on or off for a Keeper. */

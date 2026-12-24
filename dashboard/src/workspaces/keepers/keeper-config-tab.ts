@@ -62,6 +62,7 @@ import { KeeperSlackBotSection } from './keeper-slack-bot-section'
 import { SlackGuestsCard } from './slack-guests-card'
 import { KeeperWebhooksCard } from './keeper-webhooks-card'
 import { AddIdentityAccount, IdentityAccountChips, RevokeChoice, accountChoicesOf } from './keeper-identity-accounts'
+import { SharedLogins, canShareOwnLogin, sharedLoginUsedBy } from './keeper-shared-logins'
 import {
   fetchKeeperOAuthAttachedToolsApi,
   mutateKeeperSecretApi,
@@ -203,6 +204,8 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
   const addAccountFormId = useId()
   /** The account chip whose refresh or detach is under way. */
   const [accountBusy, setAccountBusy] = useState<string | null>(null)
+  /** The own login that is being offered to other Keepers. */
+  const [sharingOwn, setSharingOwn] = useState<{ readonly provider: string; readonly account: string } | null>(null)
   /** The services whose detach also asks the service to revoke the login. */
   const [revokeToo, setRevokeToo] = useState<ReadonlySet<string>>(new Set())
   const oauthFocus = useOAuthFocus(providers, clientDrawer)
@@ -334,6 +337,15 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     ...new Set([...(prov.attached ? [DEFAULT_ACCOUNT] : []), ...prov.accounts.map(entry => entry.account)]),
   ]
 
+  const ownAccountsOf = (prov: KeeperAttachedProvider): readonly string[] =>
+    heldAccountsOf(prov).filter(account => sharedLoginUsedBy(prov, keeperName, account) === null)
+
+  const sharedBy = (prov: KeeperAttachedProvider) => (account: string): number | null =>
+    sharedLoginUsedBy(prov, keeperName, account)?.keepers.length ?? null
+
+  const offerSharing = (prov: KeeperAttachedProvider, account: string): (() => void) | null =>
+    canShareOwnLogin(prov, account) ? () => setSharingOwn({ provider: prov.provider, account }) : null
+
   // A chip's failure names its account: with several chips the alert alone does not say which one failed.
   const failureOf = (prov: KeeperAttachedProvider, account: string | undefined, message: string) =>
     account === undefined ? message : `${accountLabel(prov, account)}: ${message}`
@@ -364,13 +376,16 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     const targetKeeper = keeperName
     const startEpoch = currentSessionEpoch()
     if (account !== undefined) setAccountBusy(account)
-    const revoke = revokeToo.has(prov.provider)
+    // A revocation would end a shared login for the others, so the choice is not about it; the card says so.
+    const chosen = revokeToo.has(prov.provider)
+    const revoke = chosen && sharedLoginUsedBy(prov, targetKeeper, account ?? DEFAULT_ACCOUNT) === null
     const res = await disconnectKeeperOAuth(targetKeeper, prov.provider, account, revoke)
     if (!mountedRef.current || activeKeeperRef.current !== targetKeeper) return
     if (account !== undefined) setAccountBusy(null)
     if (!isEpochCurrent(startEpoch)) return
     if (res.ok) {
-      const stillGood = revoke ? whyNotRevoked(res.value) : null
+      // The screen may be behind: a login it took for a shared one can be this Keeper's own by now.
+      const stillGood = revoke || (chosen && res.value.ownLogin === true) ? whyNotRevoked(res.value.revocation) : null
       if (stillGood === null) {
         setOauthError(null)
         pushShellToast(`${accountLabel(prov, account)} ${revoke ? '연결 해제하고 폐기함' : '연결 해제됨'}`, 'success')
@@ -388,7 +403,12 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
   }
 
   // Opens the login window, so it runs inside the click that asked for it.
-  const startLogin = (prov: KeeperAttachedProvider, account?: string, registrationClientName?: string) => {
+  const startLogin = (
+    prov: KeeperAttachedProvider,
+    account?: string,
+    registrationClientName?: string,
+    shareWith?: readonly string[],
+  ) => {
     const cur = authSession.peek()
     if (!canAdminOperatorKeeper(ownership, cur)) return
     oauthFlowRef.current?.cancel()
@@ -411,13 +431,13 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
       provider: prov.provider,
       account,
       registrationClientName,
+      shareWith,
       providerLabel: accountLabel(prov, account),
       onUpdate: (st) => {
         setActiveOAuthFlow(st)
       },
-      onSettled: (ok) => {
-        if (ok) void loadProviders()
-      },
+      // A login that failed for this Keeper may still be there for others, and then this Keeper can be added to it.
+      onSettled: () => { void loadProviders() },
     })
   }
 
@@ -438,6 +458,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     setProviders(null)
     setClientBusy(false)
     setAddingAccountFor(null)
+    setSharingOwn(null)
     setAccountBusy(null)
     setOauthCallbackUrl(null)
     setProviderReadError(null)
@@ -885,6 +906,16 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                               >
                                 갱신
                               </button>
+                              ${canShareOwnLogin(prov, DEFAULT_ACCOUNT) && html`
+                                <button
+                                  type="button"
+                                  className="btn-ghost"
+                                  aria-label=${`${prov.provider_label} 로그인 같이 쓰기`}
+                                  onClick=${() => setSharingOwn({ provider: prov.provider, account: DEFAULT_ACCOUNT })}
+                                >
+                                  같이 쓰기
+                                </button>
+                              `}
                               <button
                                 type="button"
                                 className="kp-btn-danger"
@@ -914,6 +945,21 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                             <${OAuthConnectButton} providerLabel=${prov.provider_label} showKeeperLabel=${!!prov.mcp_url}
                               names=${prov.registration_client_names ?? []} apps=${prov.apps}
                               onLogin=${(name?: string) => startLogin(prov, undefined, name)} />
+                            ${prov.login_kept_here && prov.several_accounts && html`
+                              <button
+                                type="button"
+                                className="btn-ghost"
+                                aria-label=${`${prov.provider_label} 여러 Keeper로 로그인`}
+                                aria-expanded=${addingAccountFor === prov.provider}
+                                aria-controls=${addingAccountFor === prov.provider ? addAccountFormId : undefined}
+                                onClick=${(event: MouseEvent<HTMLButtonElement>) => {
+                                  addAccountOpener.current = event.currentTarget
+                                  setAddingAccountFor(addingAccountFor === prov.provider ? null : prov.provider)
+                                }}
+                              >
+                                여러 Keeper로 로그인
+                              </button>
+                            `}
                           `}
                     </div>
                   ` : undefined}
@@ -924,19 +970,35 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                         accounts=${prov.accounts}
                         apps=${prov.apps}
                         appsProblem=${prov.apps_problem}
+                        sharedBy=${sharedBy(prov)}
                         actions=${canMutateOAuth
                           ? {
                               busy: accountBusy,
                               onRefresh: (account: string) => void refreshIdentity(prov, account),
                               onDetach: (account: string) => void detachIdentity(prov, account),
                               onLogin: (account: string) => startLogin(prov, account),
+                              onShare: (account: string) => offerSharing(prov, account),
                             }
                           : undefined}
                       />
                     `}
-                    ${canMutateOAuth && prov.login_kept_here && heldUnderAnyAccount(prov) && html`
+                    <${SharedLogins}
+                      key=${`${keeperName}:${prov.provider}`}
+                      prov=${prov}
+                      keeper=${keeperName}
+                      canChange=${canMutateOAuth}
+                      mayChange=${() => canAdminOperatorKeeper(ownership, authSession.peek())}
+                      sharingOwn=${sharingOwn?.provider === prov.provider ? sharingOwn.account : null}
+                      onCloseSharingOwn=${() => setSharingOwn(null)}
+                      onProblem=${setOauthError}
+                      onChanged=${() => void loadProviders()}
+                    />
+                    ${canMutateOAuth && prov.login_kept_here && ownAccountsOf(prov).length > 0 && html`
                       <${RevokeChoice}
                         providerLabel=${prov.provider_label}
+                        limit=${ownAccountsOf(prov).length < heldAccountsOf(prov).length
+                          ? '같이 쓰는 로그인에는 적용되지 않습니다. 그 로그인을 지울 때 고르세요.'
+                          : undefined}
                         checked=${revokeToo.has(prov.provider)}
                         onChange=${(checked: boolean) => setRevokeToo(current => {
                           const next = new Set(current)
@@ -955,11 +1017,15 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                         apps=${prov.apps}
                         appsProblem=${prov.apps_problem}
                         registrationNames=${prov.registration_client_names}
-                        onLogin=${(account: string, name?: string) => {
+                        sharedBy=${sharedBy(prov)}
+                        sharing=${prov.login_kept_here
+                          ? { provider: prov.provider, keeper: keeperName, startWith: heldUnderAnyAccount(prov) ? undefined : DEFAULT_ACCOUNT }
+                          : undefined}
+                        onLogin=${(account: string, name?: string, shareWith?: readonly string[]) => {
                           setAddingAccountFor(null)
                           // The form goes; its button is where the operator was.
                           addAccountOpener.current?.focus()
-                          startLogin(prov, account, name)
+                          startLogin(prov, account, name, shareWith)
                         }}
                         onCancel=${() => {
                           setAddingAccountFor(null)

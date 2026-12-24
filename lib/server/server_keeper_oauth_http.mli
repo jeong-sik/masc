@@ -23,7 +23,9 @@
     [POST /api/v1/keepers/oauth/share] gives a login that was made already to
     more Keepers: the [keeper]'s own, or without it the shared one of that
     name. [POST /api/v1/keepers/oauth/logins/delete] deletes a shared login for
-    everybody. *)
+    everybody. [GET /api/v1/keepers/oauth/share-choices?provider=<id>&account=<name>]
+    lists the Keepers that can be chosen and what each holds under that name
+    now, so a screen can say which logins the choice replaces. *)
 
 val add_routes :
   clock:float Eio.Time.clock_ty Eio.Resource.t ->

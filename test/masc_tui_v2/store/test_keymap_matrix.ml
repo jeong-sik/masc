@@ -8902,7 +8902,12 @@ let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
             accounts =
               Wire_keeper_oauth.Accounts_listed
                 [ Wire_keeper_oauth.Account_held
-                    { account = "default"; tool_count = 1; login_ended_at = None } ];
+                    {
+                      account = "default";
+                      tool_count = 1;
+                      login_ended_at = None;
+                      shared_by = None;
+                    } ];
             app_state_kind = "connected";
             enabled = Some true;
             switch_problem = None;
@@ -9036,7 +9041,7 @@ let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
     }
   in
   let held ?login_ended_at account tool_count =
-    Wire_keeper_oauth.Account_held { account; tool_count; login_ended_at }
+    Wire_keeper_oauth.Account_held { account; tool_count; login_ended_at; shared_by = None }
   in
   let row_names (m : Model.t) =
     List.map

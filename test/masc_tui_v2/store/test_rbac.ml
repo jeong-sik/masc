@@ -752,7 +752,7 @@ let test_unified_bootstrap_and_demotion_cleanup () =
   in
   Alcotest.(check bool) "admin can retain the usage observation" true
     (usage_cache
-       (Update_http.purge_disallowed_state ~session:m2.auth_session m_with_admin_state));
+       (Update_session.purge_disallowed_state ~session:m2.auth_session m_with_admin_state));
   let worker_pat_w =
     whoami_of ~kind:Rbac.Human ~id:"usr-worker" ~role:Rbac.Worker
       ~binding_kind:Rbac.Pat ~binding_id:"pat-2"
@@ -1393,7 +1393,7 @@ let test_own_login_in_account_overlay () =
     Update_nav.open_inline_modal running (Nav.Setup_login_input_form { login_id = "own-1" })
   in
   let may_not_sign_in =
-    Update_http.purge_disallowed_state ~session:Rbac.service_worker input
+    Update_session.purge_disallowed_state ~session:Rbac.service_worker input
   in
   Alcotest.(check bool) "a session that may not sign in drops the login and its form" true
     (Option.is_none may_not_sign_in.runtime.setup_login
@@ -1402,7 +1402,7 @@ let test_own_login_in_account_overlay () =
      && not may_not_sign_in.runtime.setup_login_input_ready
      && may_not_sign_in.runtime.setup_login_output_lines = []
      && Option.is_none may_not_sign_in.inline_modal);
-  let may_sign_in = Update_http.purge_disallowed_state ~session:Rbac.worker_session input in
+  let may_sign_in = Update_session.purge_disallowed_state ~session:Rbac.worker_session input in
   Alcotest.(check bool) "a session that may keeps both" true
     (Option.is_some may_sign_in.runtime.setup_login
      && may_sign_in.runtime.setup_login_input_ready

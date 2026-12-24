@@ -248,9 +248,6 @@ module Code : sig
     | Server_unavailable
 
   type keeper_read =
-    | Keeper_efficiency_invalid_month
-    | Keeper_efficiency_invalid_active_only
-    | Keeper_efficiency_unavailable
     | Tool_call_store_unavailable
     | Tool_call_not_found
     | Tool_call_ambiguous

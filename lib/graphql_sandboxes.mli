@@ -4,8 +4,8 @@
     Polymorphic in ['ctx] so it never depends on [Graphql_api] or
     [masc.server]. On a live server, [masc.server] installs its non-blocking
     single-flight probe cache reader via {!install_server_fleet_reader} so
-    GraphQL and REST share one observation without duplicate probes or a
-    library dependency cycle. When no server reader is installed (offline
+    readers share one observation without duplicate probes or a library
+    dependency cycle. When no server reader is installed (offline
     tests), falls back to a bounded 15s TTL warm-cached projection via
     {!Domain_pool_ref.submit_io_or_inline} without spawning external probe
     subprocesses or TCP sockets synchronously. *)

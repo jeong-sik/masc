@@ -3175,7 +3175,7 @@ let test_v25_data_pipeline_and_settings_2pane () =
     (has_path Wire_runtime.runtime_metrics_path);
   Alcotest.(check bool) "Pulse fetches the tool series (GraphQL)" true
     (has_path (Tool_usage.path Tool_usage.daily));
-  Alcotest.(check bool) "Pulse fetches candle/ledger (GraphQL)" true
+  Alcotest.(check bool) "Pulse fetches the Candle ledger (GraphQL)" true
     (has_path (Wire_candle.candle_ledger_path ~limit:50 ()));
   (* 3. Sandbox fallback, Candle read failure and runtime metrics denial. *)
   let k_masc =

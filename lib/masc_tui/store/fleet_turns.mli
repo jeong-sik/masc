@@ -6,7 +6,7 @@ open Masc_tui_protocol
 val chat_control_token_for : keeper:string -> Fleet_state.t -> string option
 val update_chat_control_token : keeper:string -> token:string -> Fleet_state.t -> Fleet_state.t
 val owner_turn_for : keeper:string -> Fleet_state.t -> Wire_fleet.active_turn option
-(** The running turn as the Owner published it in [GET /api/v1/keepers/turns],
+(** The running turn as the Owner published it in [Query.keeperTurns],
     or [None] when that row is idle, unavailable or absent. Unlike
     {!Fleet_state.active_turn_for} it never falls back to the Keeper listing, so its
     [interrupt_token] is the Owner's own and may name the turn to cut. *)

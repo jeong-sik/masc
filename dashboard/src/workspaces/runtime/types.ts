@@ -1192,7 +1192,7 @@ export function localUtcOffsetMin(): number {
 // ── Strict Wire Decoders (distinguish omitted optional fields from malformed non-arrays) ──
 
 export function decodeModelsMetricsPayload(raw: unknown): ModelsMetricsPayload {
-  const ctx = 'GET /api/v1/models/metrics'
+  const ctx = 'GET /api/v1/models/metrics/stream'
   const rec = expectWireRecord(raw, ctx)
   if (!Array.isArray(rec.models)) throw new Error('모델 목록이 없습니다.')
   const rawModels: unknown[] = rec.models
@@ -1211,13 +1211,6 @@ export function decodeModelsMetricsPayload(raw: unknown): ModelsMetricsPayload {
     }
   })
   return { ...(rec as unknown as ModelsMetricsPayload), models }
-}
-
-export function decodeKeeperCostsPayload(raw: unknown): KeeperCostsPayload {
-  const ctx = 'GET /api/v1/dashboard/keeper-costs'
-  const rec = expectWireRecord(raw, ctx)
-  const keepers = expectOptionalRecordArrayField<KeeperCostRow>(rec, 'keepers', ctx)
-  return { ...(rec as unknown as KeeperCostsPayload), keepers }
 }
 
 export function decodeMultiAccountProviderAccounts(raw: unknown): MultiAccountProviderAccountsResponse {

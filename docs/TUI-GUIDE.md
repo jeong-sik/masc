@@ -319,7 +319,7 @@ Six 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
      `masc_schedule_create`, not from this form.
 4. **Inbox** (Action Inbox): unified operator triage queue (see
    [Approvals](#approvals) below).
-5. **Candle & Scorecard**: fleet Candle ledger (`GET /api/v1/candle/ledger`),
+5. **Candle & Scorecard**: fleet Candle ledger (`Query.candleLedger`),
    policy/half-life status, Keeper balances, unattributed payout diagnostics,
    and group/fleet performance scorecard.
 6. **Harness** (Harness Health): live evaluator calibration metrics, pre-compact

@@ -215,7 +215,6 @@ let test_preregistered_draft_and_ssot_codes () =
     ; C.Key_account C.Account_not_removed, "account_not_removed", 503
     ; C.Key_account C.Key_missing, "key_missing", 409
     ; C.Key_account C.Key_unreadable, "key_unreadable", 409
-    ; C.Keeper_read C.Keeper_efficiency_unavailable, "keeper_efficiency_unavailable", 503
     ; C.Keeper_read C.Tool_call_store_unavailable, "tool_call_store_unavailable", 503
     ; C.Keeper_read C.Turn_record_not_found, "turn_record_not_found", 404
     ; C.Keeper_read C.Keeper_event_queue_audit_unavailable

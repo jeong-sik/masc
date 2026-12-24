@@ -70,7 +70,7 @@ related: []
 | 하는 일 | 길 | 필요한 권한 |
 |---|---|---|
 | Keeper 목록 | `GET /api/v1/gate/keepers?detailed=false` | `channel_gate` = CanBroadcast(`tool_catalog.ml:275`) |
-| 지금 도는 턴·control token | `GET /api/v1/keepers/turns` | 공개 읽기 |
+| 지금 도는 턴·control token | `POST /graphql` 의 `Query.keeperTurns` | CanReadState |
 | 기록 한 쪽 | `GET /api/v1/keepers/:k/chat/history/page?limit=1..400&cursor=` | 공개 읽기(strict auth 에서는 읽기 credential) |
 | 보내기와 스트림 | `POST /api/v1/keepers/chat/stream` | `masc_keeper_delegate` = CanBroadcast |
 | 도는 턴 멈추기 | `POST /api/v1/keepers/turn/interrupt` | `masc_keeper_delegate_cancel` = CanBroadcast |
@@ -215,7 +215,7 @@ Dashboard·TUI 를 생성 타입으로 옮기는 일은 이 RFC 밖이다(§3).
 - 토큰은 Keychain(Apple)과 Keystore 키로 암호화한 DataStore(Android)에 둔다. Linux 앱은 주소와 자격을 0600 `connection.json` 에 같이 둔다.
 - 보내기와 스트림은 `POST chat/stream` 하나다.
 - 앱은 CanAdmin 이 필요한 길을 쓰지 않는다. 작업 폴더 자격의 세션은 Admin 권한을 갖지만, 앱이 쓰는 길은 그대로다.
-- 첫 버전이 실시간으로 받는 턴은 앱이 보낸 턴뿐이다. TUI·Dashboard 가 시작한 턴은 대화를 열 때와 앱이 앞으로 돌아올 때 기록 쪽을 다시 읽어 보인다. 다른 곳에서 턴이 도는지는 `GET /api/v1/keepers/turns` 로 안다. 그런 턴을 실시간으로 따라가는 일은 §5 Q4 다.
+- 첫 버전이 실시간으로 받는 턴은 앱이 보낸 턴뿐이다. TUI·Dashboard 가 시작한 턴은 대화를 열 때와 앱이 앞으로 돌아올 때 기록 쪽을 다시 읽어 보인다. 다른 곳에서 턴이 도는지는 `Query.keeperTurns` 로 안다. 그런 턴을 실시간으로 따라가는 일은 §5 Q4 다.
 
 #### 이어 받기
 

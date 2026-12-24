@@ -13,7 +13,7 @@ type authorized =
   ; observer_instance_id : string
   ; read_turn_census :
       Workspace.config ->
-      (Server_keeper_waiting_inventory.turns_waiting_typed, string) result
+      (Server_keeper_waiting_inventory.turns_waiting, string) result
         (** The Keeper census with waiting summaries that [Query.keeperTurns]
             and [Keeper.activeTurn] read:
             {!Server_keeper_waiting_inventory.keeper_turns_by_name} outside
@@ -60,9 +60,8 @@ val make_fields :
       observations strictly to active Admin browser sessions
       ({!Keeper_access.is_admin_session}). If the roster tool reports a
       runtime failure, [extensions.code] is [KEEPER_ROSTER_UNAVAILABLE].
-    - [Query.keeperTurns] exposes live Owner turn and waiting rows
-      ([/api/v1/keepers/turns]) filtered through [reads_keeper]; it fails
-      closed when [reads_keeper] is [None] or the Keeper name census fails.
+    - [Query.keeperTurns] exposes live Owner turn and waiting rows filtered
+      through [reads_keeper]; it fails closed when [reads_keeper] is [None] or the Keeper name census fails.
     - [Keeper.activeTurn] answers one Keeper's [KeeperTurnEntry]: the entry
       [Query.keeperTurns] gives it when [reads_keeper] admits the Keeper,
       [KeeperTurnRefused] when it does not, and a field error when

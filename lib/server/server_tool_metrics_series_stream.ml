@@ -46,7 +46,7 @@ let serve ~sw ~clock ~owner ~request ~may_read reqd =
       let rec deliver () =
         if current () && not (Server_sse_response.is_closed output) then
           let result =
-            Server_dashboard_http_agent_api.tool_series_snapshot
+            Server_tool_series_read.tool_series_snapshot
               ~config ~request ~clock:Time_compat.now
           in
           match result with
@@ -72,7 +72,7 @@ let add_routes ~sw ~clock router =
   router |> Server_route.get Server_route.Read_auth stream_path (fun state req reqd ->
     Http_server_eio.Response.with_scoped_headers
       (Http_server_eio.Response.scoped_headers () @ Server_auth.public_read_cors_headers req) (fun () ->
-    match Server_dashboard_http_agent_api.tool_series_request req with
+    match Server_tool_series_read.tool_series_request req with
     | Error detail -> Http_server_eio.Response.json_value ~status:`Bad_request
         (`Assoc ["error", `String detail]) reqd
     | Ok request ->

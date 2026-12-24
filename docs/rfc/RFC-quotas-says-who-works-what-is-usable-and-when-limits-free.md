@@ -30,7 +30,7 @@ related: ["runtime-and-infra-screens-lead-with-counts-and-spend", "operator-quot
 
 | 말 | 뜻 |
 |---|---|
-| 턴 열림 | Keeper 의 턴이 시작했고 아직 끝나지 않았다. `GET /api/v1/keepers/turns` 의 `turn` 이 null 이 아니다 |
+| 턴 열림 | Keeper 의 턴이 시작했고 아직 끝나지 않았다. `Query.keeperTurns` 의 `turn` 이 null 이 아니다 |
 | 받는 중 | 턴 미리보기 활동 `streaming`(`Receiving_response`). 제공사가 토큰(생각이나 답)을 보내고 있다 |
 | 도구 | 활동 `tool`(`Tool_observed`). 도구 호출이 열려 있다 |
 | 응답 대기 | 활동 `waiting`(`Awaiting_response`). 요청을 보냈고 첫 토큰이 아직 없다 |
@@ -196,7 +196,7 @@ related: ["runtime-and-infra-screens-lead-with-counts-and-spend", "operator-quot
 Keeper       확인된 계정 없음 e
 ```
 
-- 출처는 `GET /api/v1/keepers/turns` 와 SSE `keeper_turn_preview_changed` 다. 대시보드의 `fleet-turn-previews.ts` 가 이미 Keeper 마다 최신 미리보기를 쥔다. 이것을 다시 쓴다.
+- 출처는 `Query.keeperTurns` 와 SSE `keeper_turn_preview_changed` 다. 대시보드의 `fleet-turn-previews.ts` 가 이미 Keeper 마다 최신 미리보기를 쥔다. 이것을 다시 쓴다.
 - 줄 하나는 열린 턴 하나다.
   - 활동은 미리보기의 최신 활동이다. 도구면 열린 도구 이름(`open_activities` 의 `tool_name`)을 같이 적는다. 열린 도구를 읽지 못하면 미리보기의 `last_tool` 을 적는다. TUI Fleet 줄과 같은 규칙이다.
   - 줄은 계정 아래, 그 안에서 모델 아래에 둔다(12-10, 운영자가 요청 위계로도 보고 싶다고 했다). 계정은 이름 순이고, 이름이 같은 두 계정은 키로 가려 따로 묶는다. 어느 쪽 읽기에도 없는 런타임은 「계정 모름」, 미리보기가 `runtime_id` 를 아직 싣지 않은 턴은 「모델 고르기 전」, 미리보기를 읽지 못한 턴은 「모델 모름」에 모은다. 한 모델 머리 밑에 런타임이 둘 이상이면 머리에 그 id 를 적는다.

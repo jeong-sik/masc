@@ -38,7 +38,6 @@ type month_view = {
 }
 
 let cache_schema = "masc.keeper-efficiency-cache/v6"
-let view_schema = "masc.keeper-efficiency/v1"
 let cache_dirname = "keeper-efficiency"
 
 let valid_month month =
@@ -785,11 +784,6 @@ let int_opt_to_json = function
   | None -> `Null
 ;;
 
-let float_opt_to_json = function
-  | Some v -> `Float v
-  | None -> `Null
-;;
-
 let gateway_row_to_json (row : Gateway_spend.row) =
   let open Gateway_spend in
   `Assoc
@@ -1165,7 +1159,6 @@ let fleet_of keepers =
 ;;
 
 module Keeper_map = Map.Make (String)
-module String_set = Set.Make (String)
 
 let month_view_of_cache ~month ~generated_at (cache : month_cache) =
   let days_covered, merged =
@@ -1200,115 +1193,22 @@ let gateway_days_of_cache ~month (cache : month_cache) =
     cache.sections
 ;;
 
-let iso8601_of_unix_utc time =
-  let tm = Unix.gmtime time in
-  Printf.sprintf "%04d-%02d-%02dT%02d:%02d:%02dZ"
-    (tm.Unix.tm_year + 1900)
-    (tm.Unix.tm_mon + 1)
-    tm.Unix.tm_mday
-    tm.Unix.tm_hour
-    tm.Unix.tm_min
-    tm.Unix.tm_sec
-;;
-
 type window_kind =
   | Month_mtd
   | Month_complete
 [@@deriving enumerate]
 
-let window_kind_to_string = function
-  | Month_mtd -> "month_mtd"
-  | Month_complete -> "month_complete"
-;;
-
-let window_bounds ~month ~generated_at =
-  let start_iso = Printf.sprintf "%s-01T00:00:00Z" month in
-  if String.equal month (month_of_unix_time generated_at)
-  then Month_mtd, start_iso, iso8601_of_unix_utc generated_at
-  else
-    Month_complete, start_iso, Printf.sprintf "%s-%02dT23:59:59Z" month (days_in_month month)
-;;
-
 let window_kind_of_view (view : month_view) =
-  let kind, _start, _end =
-    window_bounds ~month:view.month ~generated_at:view.generated_at
-  in
-  kind
-;;
-
-let month_view_to_json ?registered_keepers ?(active_only = false) (view : month_view) =
-  let registered_set_opt = Option.map String_set.of_list registered_keepers in
-  let is_registered name =
-    match registered_set_opt with
-    | None -> None
-    | Some set -> Some (String_set.mem name set)
-  in
-  let keepers, fleet =
-    match active_only, registered_set_opt with
-    | true, Some set ->
-      let filtered =
-        List.filter (fun (k : keeper_month) -> String_set.mem k.keeper set) view.keepers
-      in
-      filtered, fleet_of filtered
-    | false, _ | true, None -> view.keepers, view.fleet
-  in
-  let window_kind, window_start, window_end =
-    window_bounds ~month:view.month ~generated_at:view.generated_at
-  in
-  let keeper_json (k : keeper_month) =
-    let registered_json =
-      match is_registered k.keeper with
-      | Some b -> `Bool b
-      | None -> `Null
-    in
-    `Assoc
-      [ ("keeper", `String k.keeper)
-      ; ("registered", registered_json)
-      ; ("turns", `Int k.turns)
-      ; ("input_tokens", `Int k.input_tokens)
-      ; ("output_tokens", `Int k.output_tokens)
-      ; ("cache_read_tokens", int_opt_to_json k.cache_read_tokens)
-      ; ("cache_paired_read_tokens", `Int k.cache_paired_read_tokens)
-      ; ("cache_paired_input_tokens", `Int k.cache_paired_input_tokens)
-      ; ("cache_creation_tokens", int_opt_to_json k.cache_creation_tokens)
-      ; ("cache_hit_pct", float_opt_to_json k.cache_hit_pct)
-      ; ("cost_usd", `Float k.cost_usd)
-      ; ("cost_complete", `Bool k.cost_complete)
-      ; ("calls", `Int k.calls)
-      ; ("failed", `Int k.failed)
-      ; ("deferred", `Int k.deferred)
-      ; ("tool_ms", `Float k.tool_ms)
-      ]
-  in
-  `Assoc
-    [ ("schema", `String view_schema)
-    ; ("month", `String view.month)
-    ; ("window_kind", `String (window_kind_to_string window_kind))
-    ; ("window_start", `String window_start)
-    ; ("window_end", `String window_end)
-    ; ("active_only", `Bool active_only)
-    ; ("generated_at", `Float view.generated_at)
-    ; ("days_covered", `Int view.days_covered)
-    ; ( "fleet"
-      , `Assoc
-          [ ("turns_total", `Int fleet.turns_total)
-          ; ("calls_per_turn", `Float fleet.calls_per_turn)
-          ; ("tool_s_per_turn", `Float fleet.tool_s_per_turn)
-          ; ("output_tokens_per_turn", `Float fleet.output_tokens_per_turn)
-          ; ("input_tokens_per_turn", `Float fleet.input_tokens_per_turn)
-          ; ("cost_usd_per_turn", `Float fleet.cost_usd_per_turn)
-          ; ("cost_complete", `Bool fleet.cost_complete)
-          ; ("cache_hit_pct", float_opt_to_json fleet.cache_hit_pct)
-          ] )
-    ; ("keepers", `List (List.map keeper_json keepers))
-    ]
+  if String.equal view.month (month_of_unix_time view.generated_at)
+  then Month_mtd
+  else Month_complete
 ;;
 
 (* One aggregation runs at a time, whatever the month. It suspends while it
    holds this lock: called from an Eio fiber, the cache write runs as a
    system-thread job ([Fs_compat.save_file_atomic]), and once an Eio
    filesystem is installed [Fs_compat] also asks Eio about each day file and
-   makes the cache directory through it. The dashboard route runs
+   makes the cache directory through it. [Query.keeperEfficiency] runs
    [read_month] as a job of a pool worker, where several jobs are fibers of
    one domain, so the next read has to wait as a fiber. An OS mutex is locked
    again by the thread that already holds it, which [Stdlib.Mutex] refuses

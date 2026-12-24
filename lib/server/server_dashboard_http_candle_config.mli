@@ -1,9 +1,7 @@
-(** Contract 4 — Fleet Candle Ledger ([GET /api/v1/candle/ledger]) &
-    Categorized TOML Config Schema/Patch API
+(** Categorized TOML Config Schema/Patch API
     ([GET /api/v1/config/schema], [POST /api/v1/config/patch]).
 
-    - Reuses {!Candle_ledger}, {!Candle_balance}, {!Candle_config},
-      {!Candle_event}, {!Keeper_runtime_setting_registry},
+    - Reuses {!Candle_config}, {!Keeper_runtime_setting_registry},
       {!Keeper_runtime_config}, {!Keeper_types_profile}, {!Toml_line_editor},
       {!Secret_patterns}, and {!Fs_compat.save_file_atomic}.
     - Zero raw secrets are ever serialized on schema reads or patch diffs.
@@ -90,16 +88,6 @@ val parse_target :
 (** Strict parser accepting [runtime], [keeper:<name>], [keeper] + [keeper=<name>],
     [keeper_create], or [group:<id>]. *)
 
-val candle_ledger_json :
-  ?now:float ->
-  ?limit:int ->
-  ?keeper:string ->
-  base_path:string ->
-  unit ->
-  (Yojson.Safe.t, Httpun.Status.t * Yojson.Safe.t) result
-(** [keeper] scopes balances and recent wallet events before [limit]. Event
-    sequence numbers, supply, diagnostics and the total count remain global. *)
-
 val config_schema_json :
   ?now:float ->
   base_path:string ->
@@ -138,5 +126,4 @@ val config_patch_json :
     definition, and writes nothing when that is refused. *)
 
 val add_routes : Http_server_eio.Router.t -> Http_server_eio.Router.t
-(** Register [/api/v1/candle/ledger], [/api/v1/config/schema], and
-    [/api/v1/config/patch]. *)
+(** Register [/api/v1/config/schema] and [/api/v1/config/patch]. *)

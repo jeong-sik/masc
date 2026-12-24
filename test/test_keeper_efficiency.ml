@@ -397,17 +397,20 @@ let month_tests =
                     (KE.read_month ~masc_root:root ~month:(today_month ())));
                check string "cache preserved across symlink error"
                  saved_cache_before_symlink (Fs_compat.load_file cache))) )
-  ; ( "negative or overflowing tool duration is clamped so TUI decoder accepts month_view_to_json"
+  ; ( "a negative or overflowing tool duration stays a finite, non-negative total"
     , `Quick
     , fun () ->
       with_masc_root (fun root ->
           let tools = tool_store root in
+          (* The fleet's rates divide by its turns, so there has to be one. *)
+          Dated_jsonl.append (costs_store root)
+            (CL.to_json
+               (cost_row ~agent:"polisher" ~turn:1 ~input_tokens:1 ~output_tokens:1
+                  ~cost_usd:0.0 Resolved));
           Dated_jsonl.append tools (tool_row ~keeper:"polisher" ~duration_ms:(-25.0) ());
           let view = KE.read_month ~masc_root:root ~month:(today_month ()) |> Result.get_ok in
           let row = keeper_row view "polisher" |> Option.get in
           near "negative duration clamped to 0" 0.0 row.KE.tool_ms;
-          check bool "view json is a valid object" true
-            (match KE.month_view_to_json view with `Assoc _ -> true | _ -> false);
           Dated_jsonl.append tools (tool_row ~keeper:"polisher" ~duration_ms:1e308 ());
           Dated_jsonl.append tools (tool_row ~keeper:"polisher" ~duration_ms:1e308 ());
           let view_overflow =
@@ -416,8 +419,10 @@ let month_tests =
           let row_overflow = keeper_row view_overflow "polisher" |> Option.get in
           check bool "overflowing tool_ms saturates to finite float" true
             (Float.is_finite row_overflow.KE.tool_ms);
-          check bool "saturated view json serializes cleanly" true
-            (String.length (Yojson.Safe.to_string (KE.month_view_to_json view_overflow)) > 0)) )
+          check int "the fleet has a turn to divide by" 1
+            view_overflow.KE.fleet.KE.turns_total;
+          check bool "the fleet's tool seconds per turn stay finite" true
+            (Float.is_finite view_overflow.KE.fleet.KE.tool_s_per_turn)) )
   ; ( "invalid month is an error; empty ledgers are an empty view"
     , `Quick
     , fun () ->
@@ -428,21 +433,6 @@ let month_tests =
           check int "empty view keepers" 0 (List.length view.KE.keepers);
           check int "empty view days" 0 view.KE.days_covered;
           check int "empty fleet turns" 0 view.KE.fleet.KE.turns_total) )
-  ; ( "view json carries the response schema"
-    , `Quick
-    , fun () ->
-      with_masc_root (fun root ->
-          let view = KE.read_month ~masc_root:root ~month:(today_month ()) |> Result.get_ok in
-          match KE.month_view_to_json view with
-          | `Assoc fields ->
-            (match List.assoc_opt "schema" fields with
-             | Some (`String schema) ->
-               check string "view schema" "masc.keeper-efficiency/v1" schema
-             | other ->
-               Alcotest.failf "unexpected schema member: %s"
-                 (Yojson.Safe.to_string (Option.value other ~default:`Null)))
-          | other ->
-            Alcotest.failf "unexpected view json: %s" (Yojson.Safe.to_string other)) )
   ; ( "record_kind strings stay pinned to the ledger's own classifier"
     , `Quick
     , fun () ->
@@ -521,7 +511,7 @@ let os_mutex_tests =
   ]
 
 let cache_and_window_tests =
-  [ ( "emits nullable cache telemetry, MTD window bounds, and registered/active_only filtering"
+  [ ( "cache totals stay None for a keeper that reported none, and the fleet weighs reported pairs"
     , `Quick
     , fun () ->
       with_masc_root (fun root ->
@@ -571,48 +561,9 @@ let cache_and_window_tests =
           check bool "active cost is complete" true active_row.KE.cost_complete;
           check bool "retired cost is incomplete" false retired_row.KE.cost_complete;
           check bool "unpriced row makes fleet cost incomplete" false view.KE.fleet.KE.cost_complete;
-          let open Yojson.Safe.Util in
-          (* Full JSON with registered_keepers *)
-          let full_json =
-            KE.month_view_to_json ~registered_keepers:[ "active-keeper" ] view
-          in
-          check bool "fleet cost completeness is on the wire" false
-            (full_json |> member "fleet" |> member "cost_complete" |> to_bool);
-          check string "window_kind" "month_mtd" (full_json |> member "window_kind" |> to_string);
-          check string "window_start" (month ^ "-01T00:00:00Z")
-            (full_json |> member "window_start" |> to_string);
-          check bool "window_end non-empty ISO" true
-            (String.length (full_json |> member "window_end" |> to_string) >= 20);
-          check bool "active_only false" false (full_json |> member "active_only" |> to_bool);
-          let rows = full_json |> member "keepers" |> to_list in
-          check int "both keepers present when active_only=false" 2 (List.length rows);
-          let find_json name =
-            List.find (fun r -> String.equal (r |> member "keeper" |> to_string) name) rows
-          in
-          check bool "active registered=true" true
-            (find_json "active-keeper" |> member "registered" |> to_bool);
-          check bool "retired registered=false" false
-            (find_json "retired-keeper" |> member "registered" |> to_bool);
-          check bool "retired cache_hit_pct serialized as null" true
-            (find_json "retired-keeper" |> member "cache_hit_pct" = `Null);
-          check int "active paired read in wire" 750
-            (find_json "active-keeper" |> member "cache_paired_read_tokens" |> to_int);
-          check int "active paired input in wire" 1000
-            (find_json "active-keeper" |> member "cache_paired_input_tokens" |> to_int);
-          (* Filtered JSON with active_only=true *)
-          let filtered_json =
-            KE.month_view_to_json
-              ~registered_keepers:[ "active-keeper" ]
-              ~active_only:true
-              view
-          in
-          check bool "active_only true" true (filtered_json |> member "active_only" |> to_bool);
-          let filtered_rows = filtered_json |> member "keepers" |> to_list in
-          check int "only active keeper returned" 1 (List.length filtered_rows);
-          check int "fleet turns_total recomputed for active_only" 2
-            (filtered_json |> member "fleet" |> member "turns_total" |> to_int);
-          near "fleet cache_hit_pct" 75.0
-            (filtered_json |> member "fleet" |> member "cache_hit_pct" |> to_float)) )
+          check int "the fleet counts both keepers' turns" 4 view.KE.fleet.KE.turns_total;
+          near "the fleet weighs only the keeper that reported cache reads" 75.0
+            (Option.get view.KE.fleet.KE.cache_hit_pct)) )
   ; ( "invalid cache_read pairs never inflate cache_hit_pct across cache reload"
     , `Quick
     , fun () ->
@@ -674,10 +625,9 @@ let cache_and_window_tests =
           let row = keeper_row view "missing-keeper" |> Option.get in
           check bool "missing usage keeper cost is incomplete" false row.KE.cost_complete;
           check bool "missing usage fleet cost is incomplete" false view.KE.fleet.KE.cost_complete) )
-  ; ( "completed past month emits window_kind = month_complete while current month emits month_mtd"
+  ; ( "a past month is complete and the month of generated_at is in progress"
     , `Quick
     , fun () ->
-        let open Yojson.Safe.Util in
         let nov_2026_unix = 1795254000.0 (* 2026-11-22 UTC *) in
         let empty_fleet : KE.fleet =
           { turns_total = 0
@@ -698,24 +648,12 @@ let cache_and_window_tests =
           ; fleet = empty_fleet
           }
         in
-        let past_json = KE.month_view_to_json past_view in
-        check string "past month window_kind" "month_complete"
-          (past_json |> member "window_kind" |> to_string);
-        check string "past month window_start" "2026-10-01T00:00:00Z"
-          (past_json |> member "window_start" |> to_string);
-        check string "past month window_end" "2026-10-31T23:59:59Z"
-          (past_json |> member "window_end" |> to_string);
-        let current_view : KE.month_view =
-          { past_view with month = KE.month_of_unix_time nov_2026_unix; days_covered = 22 }
-        in
-        let current_json = KE.month_view_to_json current_view in
-        check string "current month window_kind" "month_mtd"
-          (current_json |> member "window_kind" |> to_string);
-        check string "current month window_start" "2026-11-01T00:00:00Z"
-          (current_json |> member "window_start" |> to_string);
-        check bool "current month window_end uses generated_at, not end-of-month" true
-          (not (String.ends_with ~suffix:"-30T23:59:59Z"
-                  (current_json |> member "window_end" |> to_string))) )
+        check bool "the past month is complete" true
+          (KE.window_kind_of_view past_view = KE.Month_complete);
+        check bool "the month of generated_at is in progress" true
+          (KE.window_kind_of_view
+             { past_view with month = KE.month_of_unix_time nov_2026_unix }
+           = KE.Month_mtd) )
   ; ( "in-memory month cache hits warm reads and invalidates on append or cache edit"
     , `Quick
     , fun () ->

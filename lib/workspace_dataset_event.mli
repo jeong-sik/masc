@@ -97,9 +97,9 @@ type dataset =
           stopped having no candidate it may call
           ({!Server_runtime_alerts}). *)
   | Keeper_costs
-      (** What [GET /api/v1/dashboard/keeper-costs] answers for its default
-          window: a Keeper metrics row other than a heartbeat was written, or
-          a kept row or day file left the window. *)
+      (** What [Query.keeperCosts] answers for its longest window: a Keeper
+          metrics row other than a heartbeat was written, or a kept row or day
+          file left the window. *)
   | Runtime_probe
       (** The server's runtime probe, which [Query.runtimeProbe] answers,
           landed: a probe a forced read asked for, or a periodic one whose

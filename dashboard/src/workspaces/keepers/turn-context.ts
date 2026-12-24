@@ -1,6 +1,6 @@
 /**
  * Why a Keeper turn started, whether its preparation halted, and what the
- * Keeper waits on. Decoders for the turns read (`GET /api/v1/keepers/turns`)
+ * Keeper waits on. Decoders for the turns read (`Query.keeperTurns`)
  * and the turn preview, plus the labels the Keeper view shows. The TUI shows
  * the same facts (lib/masc_tui/store/chat_transcript.ml).
  */
@@ -164,7 +164,7 @@ function waitingDiagnostics(
   return { read_error: errors, observation_unavailable: unavailable, runtime_quota_spent: restricted }
 }
 
-/** Server `keeper_turns_json`. `null` for a Keeper the read did not cover or
+/** The waiting of one Keeper from `Query.keeperTurns`. `null` for a Keeper the read did not cover or
  *  a body this dashboard cannot read. */
 export function decodeWaitingSummary(raw: unknown): KeeperWaitingSummary | null {
   if (!isRecord(raw) || !Array.isArray(raw.waiting_heads)) return null

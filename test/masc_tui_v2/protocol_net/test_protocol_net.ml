@@ -3935,7 +3935,7 @@ let test_v25_data_pipeline_decoders () =
   | Some pct ->
       Alcotest.(check (float 0.01)) "clamped to 100.0" 100.0 pct
   | None -> Alcotest.fail "expected clamped Some 100.0");
-  (* 2. models/metrics query param + hourly bucket aggregation + runtime/metrics *)
+  (* 2. The model metrics window and stream + hourly bucket aggregation + runtime/metrics *)
   Alcotest.(check bool) "models_metrics_path reads Query.modelsMetrics" true
     (String.starts_with ~prefix:"/graphql?query="
        (Wire_runtime.models_metrics_path ~window_minutes:1440 ~bucket_minutes:60));

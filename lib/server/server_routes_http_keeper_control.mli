@@ -1,5 +1,5 @@
 (** Keeper control HTTP routes: the operator answers a held tool call, reads
-    the held calls and the running turns, sets a Keeper's approval stance, and
+    the held calls, sets a Keeper's approval stance, and
     moves or stops a running turn. {!handle_keeper_tool_approval} and the
     handlers that follow it are registered by
     [Server_routes_http_routes_dashboard]. *)
@@ -21,20 +21,6 @@ val handle_keeper_tool_approval :
     A 403 [tool_approval_reviewer_unauthorized] or a 503
     [tool_approval_review_pending] leaves the request unanswered. The
     latter indicates that authority could not be verified. *)
-
-val handle_keeper_turns_list :
-  Mcp_server.server_state -> Httpun.Request.t -> Http_reqd.t -> unit
-(** Drives [GET /api/v1/keepers/turns].
-
-    One row per registered keeper naming whether a turn is running right now
-    ([turn] is [null] or [{lane; started_at_unix; interrupt_token; preview}]).
-    Live Owner projection,
-    not a store read: the durable keeper meta cannot answer this, which is
-    why the TUI reads this route for the turns it draws.
-    A failed keeper-name census is a 500, never an empty fleet.
-    [preparation_details_for=<name>] includes only that current owner's scope
-    history; other previews carry an unrequested [null] timeline. This query
-    selects payload volume and never replaces the exact Owner token check. *)
 
 val handle_keeper_tool_approval_mode_get :
   Mcp_server.server_state -> Httpun.Request.t -> Http_reqd.t -> unit

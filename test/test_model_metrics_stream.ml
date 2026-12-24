@@ -117,52 +117,6 @@ let test_subscribe_read_and_retirement () = with_workspace (fun config ->
       ~scope:`Workspace `Model_metrics;
     Alcotest.(check bool) "retired query receives no work" false !owed))
 
-let test_late_rest_admission_notifies_expiry ~warmer_had_deadline () =
-  with_workspace (fun config ->
-    Masc_test_deps.ensure_rng_initialized ();
-    let base_path = config.Masc.Workspace.base_path in
-    let state = Masc.Mcp_server.For_testing.create_state ~base_path in
-    let scope = Masc.Mcp_server.workspace_scope state in
-    let request : Stream.request = { window_minutes = 24 * 60; bucket_minutes = 60 } in
-    let cutoff = Float.floor (Unix.gettimeofday ()) in
-    let at = cutoff -. (Float.of_int request.window_minutes *. 60.0) in
-    let expiry = Float.succ cutoff in
-    append config (row ~id:"late-response" ~at);
-    let read_rest now =
-      match Stream.read_workspace_rest_snapshot ~scope ~request ~now with
-      | Ok snapshot -> snapshot
-      | Error error -> Alcotest.fail error
-    in
-    let held = read_rest cutoff in
-    let warmed = Stream.observe_cost_24h_usd ~base_path ~now:expiry in
-    Alcotest.(check bool) "warmer successfully read the empty window" false warmed.read_failed;
-    Alcotest.(check (option (float 0.))) "empty window has no next expiry" None warmed.next_change_at;
-    let previous_warmer_deadline = if warmer_had_deadline then Some expiry else None in
-    let notice_due = Masc.Mcp_server.settle_model_metrics_24h_deadlines scope
-        ~now:expiry ~previous_warmer_deadline in
-    Alcotest.(check bool) "only a known edge produced a warmer notice" warmer_had_deadline notice_due;
-    let notices = ref [] in
-    let accepted_body = ref None in
-    let id = "test-late-model-metrics-response" in
-    Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id
-      ~callback:(fun event ->
-        if Stream.is_invalidation event then notices := !accepted_body :: !notices) ();
-    Fun.protect ~finally:(fun () -> Masc.Sse.unsubscribe_external id) (fun () ->
-      let now () = expiry in
-      Stream.respond_workspace_rest_snapshot ~state ~now held
-        ~respond:(fun _ -> Masc.Http_reqd.Rejected_by_writer);
-      Alcotest.(check (list (option int))) "a refused response does not emit a notice" [] !notices;
-      let accept json =
-        accepted_body := Some (json |> member "total_entries" |> to_int);
-        Masc.Http_reqd.Accepted_by_writer
-      in
-      Stream.respond_workspace_rest_snapshot ~state ~now ~respond:accept held;
-      Alcotest.(check (list (option int))) "one notice follows acceptance of the old response"
-        [ Some 1 ] !notices;
-      Stream.respond_workspace_rest_snapshot ~state ~now ~respond:accept (read_rest expiry);
-      Alcotest.(check (option int)) "the follow-up reads the empty window" (Some 0) !accepted_body;
-      Alcotest.(check (list (option int))) "the fresh response adds no notice" [ Some 1 ] !notices))
-
 let test_cached_snapshot_reuses_kept_and_caps_windows () = with_workspace (fun config ->
   let now = Unix.gettimeofday () in
   let base_path = config.Masc.Workspace.base_path in
@@ -358,8 +312,6 @@ let test_concurrent_metrics_keep_second_read_worker_free_and_reflect_appends env
     Masc_test_deps.ensure_rng_initialized ();
     Kept.For_testing.reset_shared ();
     let base_path = config.Masc.Workspace.base_path in
-    let state = Masc.Mcp_server.For_testing.create_state ~base_path in
-    let scope = Masc.Mcp_server.workspace_scope state in
     append config (row ~id:"cold-1" ~at:(Unix.gettimeofday () -. 15.0));
     let entered, signal_entered = Eio.Promise.create () in
     let release, signal_release = Eio.Promise.create () in
@@ -389,11 +341,10 @@ let test_concurrent_metrics_keep_second_read_worker_free_and_reflect_appends env
                Pool_lane.with_read (fun () ->
                  Stream.models_metrics_view ~base_path ~window_minutes:1440 ~bucket_minutes:60))
            in
-           let rest_24h_p =
+           let daily_p =
              Eio.Fiber.fork_promise ~sw (fun () ->
                Pool_lane.with_read (fun () ->
-                 Stream.read_workspace_rest_snapshot_now ~scope
-                   ~request:{ Stream.window_minutes = 1440; bucket_minutes = 60 }))
+                 Stream.models_metrics_view ~base_path ~window_minutes:1440 ~bucket_minutes:0))
            in
            let mm_30m_p =
              Eio.Fiber.fork_promise ~sw (fun () ->
@@ -420,17 +371,11 @@ let test_concurrent_metrics_keep_second_read_worker_free_and_reflect_appends env
              | Ok agg -> agg
              | Error detail -> Alcotest.fail detail
            in
-           let rest_24h =
-             match Eio.Promise.await_exn rest_24h_p with
-             | Ok snap -> snap
+           let daily =
+             match Eio.Promise.await_exn daily_p with
+             | Ok agg -> agg
              | Error detail -> Alcotest.fail detail
            in
-           let rest_total = ref (-1) in
-           Stream.respond_workspace_rest_snapshot ~state ~now:Time_compat.now
-             ~respond:(fun json ->
-               rest_total := json |> member "total_entries" |> to_int;
-               Masc.Http_reqd.Accepted_by_writer)
-             rest_24h;
            let mm_30m =
              match Eio.Promise.await_exn mm_30m_p with
              | Ok agg -> agg
@@ -442,7 +387,8 @@ let test_concurrent_metrics_keep_second_read_worker_free_and_reflect_appends env
            Alcotest.(check int) "30m window ran once after gate released" 1 (Atomic.get scans_30);
            Alcotest.(check int) "trailing models_metrics_view sees late append" 2
              mm_24h.Model_inference_metrics.total_entries;
-           Alcotest.(check int) "trailing REST snapshot sees late append" 2 !rest_total;
+           Alcotest.(check int) "the other bucket width sees the same append" 2
+             daily.Model_inference_metrics.total_entries;
            Alcotest.(check int) "30m window sees late append" 2
              mm_30m.Model_inference_metrics.total_entries)))
 ;;
@@ -664,10 +610,6 @@ let () = Alcotest.run "Native model metrics query"
     eio_test "actual cost diagnostic day expiry" test_cost_diagnostics_have_only_semantic_day_deadline;
     eio_test "empty file creates no clock deadline" test_empty_cost_file_does_not_make_a_clock_deadline;
     eio_test "subscribe/read debt and retirement" test_subscribe_read_and_retirement;
-    eio_test "late REST admission after a first empty warmer read"
-      (test_late_rest_admission_notifies_expiry ~warmer_had_deadline:false);
-    eio_test "late REST admission after the warmer has settled the edge"
-      (test_late_rest_admission_notifies_expiry ~warmer_had_deadline:true);
     eio_env_test "queued runtime and model metrics share one cold scan"
       test_queued_runtime_and_model_metrics_share_one_scan_and_stay_fresh;
     eio_env_test "concurrent cold metrics keep second read worker free and reflect appends"

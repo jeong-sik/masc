@@ -1,6 +1,6 @@
 (** Ephemeral activity for the running Keeper turn. Created at Task entry or
-    standalone agent entry;
-    the turns route reads only the writer bound to its actual Owner slot.
+    standalone agent entry. [Query.keeperTurns] and the preview events read
+    only the writer bound to its actual Owner slot.
     Provider attempts, stream events, and tool hooks write this projection. *)
 
 type activity = Preparing | Awaiting_response | Receiving_response | Tool_observed | Failed
@@ -1106,7 +1106,7 @@ let work_context_to_json { task_id; start_reasons } =
     ; "start_reasons", `List (List.map (fun reason -> `String reason) start_reasons)
     ]
 
-let to_json ?(include_preparation_timeline = false) preview =
+let to_json preview =
   `Assoc ["status_text", `String (status_text preview);
     "runtime_id", Option.fold ~none:`Null ~some:(fun id -> `String id) preview.runtime_id;
     "activity", activity_to_json preview.activity;
@@ -1119,7 +1119,5 @@ let to_json ?(include_preparation_timeline = false) preview =
     "updated_at_unix", `Float preview.updated_at;
     "revision", `Int preview.revision;
     "preparation",Option.fold ~none:`Null ~some:preparation_to_json preview.preparation;
-    "preparation_timeline",(if include_preparation_timeline then
-      preparation_timeline_to_json preview.preparation_timeline else `Null);
     "execution_scope",Option.fold ~none:`Null ~some:Keeper_execution_scope_id.to_json preview.execution_scope;
     "work_context",Option.fold ~none:`Null ~some:work_context_to_json preview.work_context]

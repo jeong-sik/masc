@@ -764,8 +764,6 @@ let test_gate_named_roster_reads_one_keeper_with_auth () =
         (Json_util.assoc_member_opt "candle" (Yojson.Safe.from_string operator_list.body) <> None);
       let new_roster = whole () in
       let replacement = scope new_roster in
-      check string "turns and roster belong to the same replacement" replacement
-        (scope (get ~router ~headers:worker "/api/v1/keepers/turns"));
       check bool "replacing the workspace at the same path retires the cached roster" false (String.equal instance replacement);
       let json = Yojson.Safe.from_string new_roster.body in
       let row = Yojson.Safe.Util.(json |> member "keepers" |> to_list)

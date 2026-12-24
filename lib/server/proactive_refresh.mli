@@ -42,12 +42,6 @@ type config = {
           source is still read on its first change. The initial read, a
           semantic deadline and a failure retry keep their own times and open
           no spacing. *)
-  live_deadline : (unit -> float option * (unit -> unit)) option;
-      (** For a change-driven worker, capture an additional Unix-time deadline
-          and a cancellable wait for its value to change. [None] inside the
-          observation means no deadline is currently scheduled by that source.
-          A change re-arms the wait without computing. Failure keeps the
-          worker's existing retry policy. *)
   warm_delay_s : float;    (** Delay before cold-start warm-cache compute (0.0 = immediate). *)
   warn_first_failure : bool;  (** Log a warning on the very first refresh failure. *)
 }
@@ -96,8 +90,8 @@ val start_on_change :
   on_result:('a -> unit) ->
   unit
 (** Serialize the initial read and change-driven reads in one worker. A
-    successful read waits for [changes] or a configured [live_deadline]. A
-    signal during a read remains owed after that read finishes.
+    successful read waits for [changes]. A signal during a read remains owed
+    after that read finishes.
 
     [warm_delay_s] delays only the initial read; an input change can bring it
     forward. A subsequent change first waits out [change_read_spacing_s]
@@ -124,9 +118,7 @@ val start_on_change_or_deadline :
   unit
 (** As {!start_on_change}, with the next semantic deadline returned by the
     successful observation. The deadline uses [clock]'s Unix-time domain.
-    [live_deadline] can bring the next read forward, including during input
-    spacing. An elapsed deadline is consumed once,
-    including when the read crossed it; a successful subsequent observation
+    An elapsed deadline is consumed once, including when the read crossed it; a successful subsequent observation
     must return its next deadline or [None]. This is not a refresh cadence.
     Retry deadlines remain owned by the existing typed failure policy. If an
     observation is retained but [on_result] reports a partial read failure,

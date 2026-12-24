@@ -38,7 +38,7 @@ status: reference
     turn that took the answer has gone and what its tool calls returned.
 - `GET /api/v1/keepers/<name>/prompt-captures`, `GET /api/v1/keepers/<name>/prompt-capture`, `GET /api/v1/keepers/<name>/prompt-diff`
   - Admin-protected (`CanAdmin`) multi-turn prompt capture index (`?limit=...`), hydrated turn capture (`?turn_ref=...`), and structural/line-level turn diff (`?from=...&to=...`); replaces the retired `/last-prompt` route
-- `GET /api/v1/models/metrics`, `GET /api/v1/dashboard/keeper-costs`
+- `GET /graphql?query=...` (`Query.modelsMetrics`, `Query.keeperCosts`), `GET /api/v1/models/metrics/stream`
   - runtime cost/latency view
 - `GET /graphql?query=...` (`Query.modelSettings`)
   - Admin-protected (`CanAdmin`) accounts, services, orders, jobs and Keepers of the
@@ -77,7 +77,7 @@ status: reference
   - held tool approvals in Shell, Pulse and Inbox, and the TUI approvals screen
 - `GET /graphql?query=...` (`Query.dashboardGate`)
   - the Gate queue, its standing rules and recent decisions
-- `GET /graphql?query=...` (`Query.planning`, `Query.goals`), `GET /api/v1/candle/ledger`
+- `GET /graphql?query=...` (`Query.planning`, `Query.goals`, `Query.candleLedger`)
   - planning + goals GraphQL reads and fleet Candle ledger
 - `GET /graphql?query=...` (`Query.repositories`, `Query.repositoryPulls`), `GET /api/v1/ide/repository-activity`
   - workspace repository registry and repository write activity

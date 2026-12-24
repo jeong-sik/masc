@@ -1500,7 +1500,7 @@ let test_keeper_name_discovery_failure_is_read_error () =
   let keeper_dir = Keeper_types_profile.keeper_dir config in
   rm_rf keeper_dir;
   save_text keeper_dir "not-a-directory";
-  (match Server_keeper_waiting_inventory.keeper_turns_json_by_name config with
+  (match Server_keeper_waiting_inventory.keeper_turns_by_name config with
    | Error _ -> ()
    | Ok _ -> fail "an unreadable keeper census cannot supply turns");
   let json = Server_keeper_waiting_inventory.dashboard_json config in
@@ -1708,11 +1708,14 @@ let test_health_retains_recovery_observation_without_known_totals () =
     check int "mirror schedules remain observed" 1 U.(health |> member "schedule_ledger" |> member "observed_schedule_count" |> to_int);
     check bool "no authoritative ledger total" true U.(health |> member "schedule_ledger" |> member "schedule_count" = `Null);
     check (list string) "stable repair reason" [reason] U.(health |> member "status_reasons" |> to_list |> List.map to_string);
-    (match Server_keeper_waiting_inventory.keeper_turns_json_by_name config with
+    (match Server_keeper_waiting_inventory.keeper_turns_by_name config with
      | Ok (Waiting_unavailable { keeper_names; errors }) ->
        check (list string) "keep the ordered census" [ "alpha"; "zulu" ] keeper_names;
        check bool "turns waiting observation names the incomplete primary" true
-         (List.exists (fun row -> U.(row |> member "waiting_on" |> to_string) = reason) errors)
+         (List.exists
+            (fun (row : Server_keeper_waiting_inventory.waiting_row) ->
+              String.equal row.waiting_on reason)
+            errors)
      | Ok (Waiting_by_name _) -> fail "recovery mirror cannot establish complete waiting"
      | Error _ -> fail "the keeper census is readable");
     check bool "health has no private diagnostic" false
@@ -1730,7 +1733,7 @@ let test_health_retains_recovery_observation_without_known_totals () =
   check bool "unreadable work total unknown" true U.(health |> member "total_row_count" = `Null);
   check int "read failure remains separate from work" 1 (json_int_member "read_error_count" health);
   save_text primary original_primary;
-  (match Server_keeper_waiting_inventory.keeper_turns_json_by_name config with
+  (match Server_keeper_waiting_inventory.keeper_turns_by_name config with
    | Ok (Waiting_by_name rows) ->
      check (list string) "restored waiting uses the same order"
        [ "alpha"; "zulu" ] (List.map fst rows)
@@ -1738,6 +1741,7 @@ let test_health_retains_recovery_observation_without_known_totals () =
 ;;
 
 let test_turns_queue_rows_stay_with_their_keepers () =
+  let module W = Server_keeper_waiting_inventory in
   with_workspace @@ fun config ->
   let base_path = config.Workspace_utils_backend_setup.base_path in
   let names = [ "zulu"; "middle"; "alpha" ] in
@@ -1757,19 +1761,19 @@ let test_turns_queue_rows_stay_with_their_keepers () =
       (Filename.concat "middle" Keeper_event_queue_persistence.transition_wal_filename)
   in
   let read () =
-    match Server_keeper_waiting_inventory.keeper_turns_json_by_name config with
+    match W.keeper_turns_by_name config with
     | Ok (Waiting_by_name rows) -> rows
     | Ok (Waiting_unavailable _) | Error _ ->
       fail "one local queue cannot make the whole inventory unreadable"
   in
   save_text wal "truncated";
   let rows = read () in
-  let since rows name = U.(List.assoc name rows |> member "since" |> to_number_option) in
+  let since rows name = (List.assoc name rows : W.keeper_turn_waiting).since in
   check (list (option (float 0.0))) "the corrupt owner keeps its place"
     [ Some 33.0; None; Some 11.0 ] (List.map (since rows) names);
-  let middle = List.assoc "middle" rows in
-  check int "read error belongs to middle" 1
-    U.(middle |> member "sources" |> member "read_error" |> to_int);
+  let middle : W.keeper_turn_waiting = List.assoc "middle" rows in
+  check (option int) "read error belongs to middle" (Some 1)
+    (List.assoc_opt "read_error" middle.sources);
   save_text wal "";
   check (option (float 0.0)) "the next read observes the repair"
     (Some 22.0) (since (read ()) "middle")
@@ -1791,26 +1795,16 @@ let test_turns_waiting_keeps_one_head_per_source_and_producer () =
     ; row ~source:W.Schedule_waiting ~wake_producer:W.Schedule_runner ~waiting_on:"s2" 6.0
     ]
   in
-  let json = W.For_testing.keeper_turns_json "alpha" ~busy:false rows in
+  let waiting = W.For_testing.keeper_turn_waiting "alpha" ~busy:false rows in
   check (list string) "the first row of each source and producer, in inventory order"
     [ "e1"; "d1"; "s1" ]
-    U.(json |> member "waiting_heads" |> to_list
-       |> List.map (fun head -> head |> member "waiting_on" |> to_string));
-  check int "every row is counted" 6 (json_int_member "waiting_count" json);
+    (List.map (fun (head : W.waiting_row) -> head.waiting_on) waiting.waiting_heads);
+  check int "every row is counted" 6 waiting.waiting_count;
   check int "an upcoming schedule stays out of the state-holding count" 5
-    (json_int_member "state_holding_count" json);
+    waiting.state_holding_count;
   check (list (pair string int)) "rows per source"
-    [ "event_queue_pending", 4; "schedule_waiting", 2 ]
-    U.(json |> member "sources" |> to_assoc |> List.map (fun (k, v) -> k, to_int v));
-  check (float 0.0) "the earliest row starts the wait" 1.0 U.(json |> member "since" |> to_number);
-  check (list string) "the row fields the TUI reads"
-    [ "keeper_name"; "state"; "waiting_count"; "state_holding_count"; "sources"; "since"; "due_at"; "waiting_heads" ]
-    U.(json |> to_assoc |> List.map fst);
-  check (list string) "the head fields the TUI reads"
-    [ "source"; "waiting_on"; "what"; "wake_producer"; "since"; "due_at"; "next_action" ]
-    U.(json |> member "waiting_heads" |> index 0 |> to_assoc |> List.map fst);
-  check bool "no row detail reaches the turns body" false
-    (String_util.contains_substring (Yojson.Safe.to_string json) "detail-text")
+    [ "event_queue_pending", 4; "schedule_waiting", 2 ] waiting.sources;
+  check (option (float 0.0)) "the earliest row starts the wait" (Some 1.0) waiting.since
 ;;
 
 let test_health_partial_source_failure_and_exception_are_not_empty () =

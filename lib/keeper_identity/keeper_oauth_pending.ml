@@ -46,30 +46,64 @@ type selection = { id : string; fingerprint : string }
 type credential_revision = selection option Atomic.t
 let fresh_revision () = Atomic.make None
 
-type scope_state = {
+module Laws = Login_sharing_laws
+
+(* Where a Keeper's account gets its token. *)
+type place =
+  | Its_own
+  | Shared_login
+  | Unreadable_place of string
+
+(* Whose credential it is: one Keeper's, or the one that several share. *)
+type holder =
+  | Held_by of string
+  | Held_by_all
+
+type renewal_end =
+  | Renewal_stored
+  | Renewal_failed of { may_pass : bool; reason : string }
+  | Renewal_abandoned
+
+type on_its_way = {
+  settled : renewal_end Eio.Promise.t;
+  settle : renewal_end Eio.Promise.u;
+}
+
+(* One Keeper's connection to one account. Another Keeper being taken off or
+   renewing the login they share changes nothing here. *)
+type link = {
   latest_start : admission;
   epoch : unit ref;
+  catalog_revision : unit ref;
+  place : place;
+}
+
+type credential = {
   (* Replaced when someone logs in and when a renewal could not be stored.
      While it stays, each newer credential came from renewing the one before
      it, so it is the same login. *)
   login : unit ref;
-  credential_revision : credential_revision;
-  catalog_revision : unit ref;
+  revision : credential_revision;
+  renewing : on_its_way option;
   (* When a renewal first learned that only a new login brings this
      credential back. Said of one credential, so whatever replaces the
      credential forgets it. *)
   login_ended_at : float option;
 }
 
-(* Start ordering and publication revisions belong to the same scope owner.
-   A start that dies during discovery still outranks earlier starts, without
-   changing the credential that was already attached. *)
+type link_key = string * string * Keeper_oauth_account.t
+type credential_key = holder * string * Keeper_oauth_account.t
+
+(* Start ordering and publication revisions belong to the same owner. A start
+   that dies during discovery still outranks earlier starts, without changing
+   the credential that was already attached. *)
 type t = {
   base_path : string;
   mutex : Cross_context_mutex.t;
   mutable entries : entry list;
   mutable admitted : admission;
-  mutable scopes : ((string * string * Keeper_oauth_account.t) * scope_state) list;
+  mutable links : (link_key * link) list;
+  mutable credentials : (credential_key * credential) list;
 }
 type scope = {
   base_path : string;
@@ -80,6 +114,7 @@ type scope = {
 type attachment = {
   owner : t;
   scope : scope;
+  place : place;
   epoch : unit ref;
   login : unit ref;
   credential_revision : credential_revision;
@@ -94,7 +129,8 @@ let create ~base_path () : t =
   ; mutex = Cross_context_mutex.create ()
   ; entries = []
   ; admitted = 0
-  ; scopes = []
+  ; links = []
+  ; credentials = []
   }
 
 (* The change observer runs under the table's lock, after the change it
@@ -134,32 +170,80 @@ let for_base_path base_path =
         Hashtbl.add by_workspace base_path owner;
         owner)
 
-let set_scope_state (t : t) key state =
-  t.scopes <- (key, state) :: List.remove_assoc key t.scopes
+let holder_of ~keeper = function
+  | Its_own -> Held_by keeper
+  | Shared_login -> Held_by_all
+  (* No token is read from here. The Keeper's own credential stands in, so
+     that nothing about the shared one is said or changed through it. *)
+  | Unreadable_place _ -> Held_by keeper
 
-let state_for_scope (t : t) key =
-  match List.assoc_opt key t.scopes with
-  | Some state -> state
+let set_link t key link = t.links <- (key, link) :: List.remove_assoc key t.links
+
+let set_credential t key credential =
+  t.credentials <- (key, credential) :: List.remove_assoc key t.credentials
+
+let fresh_credential () : credential =
+  {login=ref (); revision=fresh_revision (); renewing=None; login_ended_at=None}
+
+let credential_for t key =
+  match List.assoc_opt key t.credentials with
+  | Some credential -> credential
   | None ->
-      let state = {latest_start=0; epoch=ref (); login=ref (); credential_revision=fresh_revision ();
-        catalog_revision=ref (); login_ended_at=None} in
-      set_scope_state t key state;
-      state
+      let credential = fresh_credential () in
+      set_credential t key credential;
+      credential
 
-(* One login: a Keeper, a service, and which of its accounts there. Two
-   accounts at one service are two scopes, so a start, a renewal or a
+let place_on_disk (t : t) (keeper, provider_id, account) =
+  match Keeper_shared_login.used_by ~base_path:t.base_path ~keeper ~provider_id ~account with
+  | Ok false -> Its_own
+  | Ok true -> Shared_login
+  | Error problem -> Unreadable_place problem
+
+let same_place left right =
+  match left, right with
+  | Its_own, Its_own | Shared_login, Shared_login | Unreadable_place _, Unreadable_place _ -> true
+  | Its_own, (Shared_login | Unreadable_place _)
+  | Shared_login, (Its_own | Unreadable_place _)
+  | Unreadable_place _, (Its_own | Shared_login) -> false
+
+(* The record on disk says where the token is. Work that read it from another
+   place is not this connection's any more. *)
+let link_for t key =
+  let place = place_on_disk t key in
+  match List.assoc_opt key t.links with
+  | Some link when same_place link.place place -> link
+  | Some link ->
+      let link = {link with epoch=ref (); catalog_revision=ref (); place} in
+      set_link t key link;
+      link
+  | None ->
+      let link = {latest_start=0; epoch=ref (); catalog_revision=ref (); place} in
+      set_link t key link;
+      link
+
+(* One connection: a Keeper, a service, and which of its accounts there. Two
+   accounts at one service are two connections, so a start, a renewal or a
    disconnect for one never supersedes the other. *)
 let scope_key (scope : scope) = scope.keeper, scope.provider_id, scope.account
 
+let credential_key_of place (keeper, provider_id, account) =
+  holder_of ~keeper place, provider_id, account
+
+let credential_key (attachment : attachment) =
+  credential_key_of attachment.place (scope_key attachment.scope)
+
 let attachment_for (owner : t) ((keeper, provider_id, account) as key) =
-  let state = state_for_scope owner key in
+  let link = link_for owner key in
+  let credential = credential_for owner (credential_key_of link.place key) in
   {owner; scope={base_path=owner.base_path;keeper;provider_id;account};
-   epoch=state.epoch;login=state.login;credential_revision=state.credential_revision;
-   observed_selection=Atomic.get state.credential_revision}
+   place=link.place;epoch=link.epoch;login=credential.login;
+   credential_revision=credential.revision;
+   observed_selection=Atomic.get credential.revision}
 
 let capture_attachment t ~keeper ~provider_id ~account =
   with_lock t (fun () -> attachment_for t (keeper, provider_id, account))
 let attachment_scope attachment = attachment.scope
+let attachment_place (attachment : attachment) = attachment.place
 let forget_selection (attachment : attachment) =
   ignore (Atomic.compare_and_set attachment.credential_revision attachment.observed_selection None)
 
@@ -186,51 +270,59 @@ let matches_selection (attachment : attachment) ~fingerprint ~revision =
 
 let catalog_scope publication = publication.attachment.scope
 
+let same_credential_now (attachment : attachment) =
+  match List.assoc_opt (credential_key attachment) attachment.owner.credentials with
+  | None -> false, false
+  | Some credential ->
+      credential.login == attachment.login, credential.revision == attachment.credential_revision
+
+let standing_locked (attachment : attachment) =
+  let same_link =
+    match List.assoc_opt (scope_key attachment.scope) attachment.owner.links with
+    | None -> false
+    | Some link -> link.epoch == attachment.epoch in
+  let same_login, same_token = same_credential_now attachment in
+  Laws.standing_of same_link same_login same_token
+
 let attachment_current_locked attachment =
-  match List.assoc_opt (scope_key attachment.scope) attachment.owner.scopes with
-  | None -> false
-  | Some state -> state.epoch == attachment.epoch
-      && state.credential_revision == attachment.credential_revision
+  match standing_locked attachment with
+  | Laws.Current -> true
+  | Laws.Renewed | Laws.Replaced | Laws.Taken_off -> false
 
 let attachment_current attachment =
   with_lock attachment.owner (fun () -> attachment_current_locked attachment)
 
+let login_goes_on attachment =
+  with_lock attachment.owner (fun () -> Laws.session_goes_on (standing_locked attachment))
+
+(* The same connection with the credential that is there now. *)
+let taken_up_locked (attachment : attachment) =
+  let credential = credential_for attachment.owner (credential_key attachment) in
+  {attachment with login=credential.login; credential_revision=credential.revision;
+   observed_selection=Atomic.get credential.revision}
+
 let renewed_since attachment =
   with_lock attachment.owner (fun () ->
-    let key = scope_key attachment.scope in
-    match List.assoc_opt key attachment.owner.scopes with
-    | Some state when state.epoch == attachment.epoch
-        && state.login == attachment.login
-        && state.credential_revision != attachment.credential_revision ->
-        Some (attachment_for attachment.owner key)
-    | Some _ | None -> None)
-
-let same_attachment left right =
-  left.owner == right.owner
-  && left.epoch == right.epoch
-  && left.credential_revision == right.credential_revision
-  && String.equal left.scope.base_path right.scope.base_path
-  && String.equal left.scope.keeper right.scope.keeper
-  && String.equal left.scope.provider_id right.scope.provider_id
-  && Keeper_oauth_account.equal left.scope.account right.scope.account
+    match standing_locked attachment with
+    | Laws.Renewed -> Some (taken_up_locked attachment)
+    | Laws.Current | Laws.Replaced | Laws.Taken_off -> None)
 
 let observe_catalog attachment =
   with_lock attachment.owner (fun () ->
-    let key = scope_key attachment.scope in
-    let state = state_for_scope attachment.owner key in
-    {observed_attachment=attachment; observed_revision=state.catalog_revision})
+    let link = link_for attachment.owner (scope_key attachment.scope) in
+    {observed_attachment=attachment; observed_revision=link.catalog_revision})
 
 let claim_catalog attachment expected =
   with_lock attachment.owner (fun () ->
     if not (attachment_current_locked attachment) then None
     else
       let key = scope_key attachment.scope in
-      let state = state_for_scope attachment.owner key in
+      let link = link_for attachment.owner key in
       match expected with
-      | Some prior when prior != state.catalog_revision -> None
+      | Some prior when prior != link.catalog_revision -> None
       | Some _ | None ->
           let revision = ref () in
-          set_scope_state attachment.owner key {state with catalog_revision=revision};
+          set_link attachment.owner key {link with catalog_revision=revision};
           Some {attachment;revision})
 
 let begin_catalog attachment = claim_catalog attachment None
@@ -241,104 +333,187 @@ let begin_catalog_if_unchanged observation =
 let publish_catalog publication ~write =
   let attachment = publication.attachment in
   with_lock attachment.owner (fun () ->
-    let state = List.assoc_opt (scope_key attachment.scope) attachment.owner.scopes in
-    match state with
-    | Some state when attachment_current_locked attachment
-        && state.catalog_revision == publication.revision ->
+    match List.assoc_opt (scope_key attachment.scope) attachment.owner.links with
+    | Some link when attachment_current_locked attachment
+        && link.catalog_revision == publication.revision ->
         (match write () with Ok () -> Published () | Error detail -> Publication_failed detail)
     | None | Some _ -> Publication_superseded)
 
-let advance_credentials t key =
-  let state = state_for_scope t key in
-  set_scope_state t key {state with credential_revision=fresh_revision (); catalog_revision=ref (); login_ended_at=None}
+(* The Keepers whose screens show something else once this credential changes.
+   For a shared one, those this table has met: it does not read the disk here,
+   and a Keeper it never met has no reader waiting. *)
+let shown_to t ((holder, provider_id, account) : credential_key) =
+  match holder with
+  | Held_by keeper -> [keeper]
+  | Held_by_all ->
+      List.filter_map (fun ((keeper, linked_provider, linked_account), (link : link)) ->
+        match link.place with
+        | Shared_login when String.equal linked_provider provider_id
+            && Keeper_oauth_account.equal linked_account account -> Some keeper
+        | Shared_login | Its_own | Unreadable_place _ -> None) t.links
 
-let replace_login t key =
-  let state = state_for_scope t key in
-  set_scope_state t key {state with login=ref ()}
+let notify_all t keepers =
+  List.iter (fun keeper -> notify_changed t ~keeper) (List.sort_uniq String.compare keepers)
+
+(* The Keeper that asked is not looked at: it may have been taken off
+   meanwhile, and the others still need the token that came back. *)
+let keeps_answer_locked attachment =
+  let same_login, same_token = same_credential_now attachment in
+  Laws.keeps_answer same_login same_token
 
 let publish_renewal attachment ~write =
   with_lock attachment.owner (fun () ->
-    if not (attachment_current_locked attachment) then Publication_superseded
+    if not (keeps_answer_locked attachment) then Publication_superseded
     else
-      let key = scope_key attachment.scope in
-      advance_credentials attachment.owner key;
+      let t = attachment.owner in
+      let key = credential_key attachment in
+      let before = credential_for t key in
+      let renewed = {(fresh_credential ()) with login=before.login} in
+      set_credential t key renewed;
+      let lost () = set_credential t key {renewed with login=ref ()} in
       match write () with
-      | Ok () -> Published (attachment_for attachment.owner key)
-      | Error detail ->
-          replace_login attachment.owner key;
-          Publication_failed detail
+      | Ok () ->
+          if Option.is_some before.login_ended_at then notify_all t (shown_to t key);
+          Published (taken_up_locked attachment)
+      | Error detail -> lost (); Publication_failed detail
       | exception exn ->
           let backtrace = Printexc.get_raw_backtrace () in
-          replace_login attachment.owner key;
+          lost ();
           Printexc.raise_with_backtrace exn backtrace)
+
+type renewal = { asked_with : attachment; on_its_way : on_its_way }
+
+type renewal_turn =
+  | Ask_the_service of renewal
+  | Another_is_asking of renewal_end Eio.Promise.t
+  | Already_renewed of attachment
+  | Not_this_login
+
+(* Not cancelled halfway: a renewal that was begun and that nobody ends would
+   keep every later one waiting. *)
+let begin_renewal attachment =
+  with_durable_lock attachment.owner (fun () ->
+    let key = credential_key attachment in
+    let credential = credential_for attachment.owner key in
+    match
+      Laws.to_renew (standing_locked attachment) (Option.is_some credential.renewing),
+      credential.renewing
+    with
+    | Laws.Wait_for_the_other, Some other -> Another_is_asking other.settled
+    | Laws.Ask_now, (None | Some _) | Laws.Wait_for_the_other, None ->
+        let settled, settle = Eio.Promise.create () in
+        let on_its_way = {settled; settle} in
+        set_credential attachment.owner key {credential with renewing=Some on_its_way};
+        Ask_the_service {asked_with=attachment; on_its_way}
+    | Laws.Take_the_new_token, (None | Some _) -> Already_renewed (taken_up_locked attachment)
+    | Laws.Stop, (None | Some _) -> Not_this_login)
+
+let end_renewal renewal outcome =
+  let t = renewal.asked_with.owner in
+  with_durable_lock t (fun () ->
+    let key = credential_key renewal.asked_with in
+    let credential = credential_for t key in
+    match credential.renewing with
+    | Some current when current == renewal.on_its_way ->
+        set_credential t key {credential with renewing=None}
+    (* Stored, or the credential is another one by now. *)
+    | Some _ | None -> ());
+  ignore (Eio.Promise.try_resolve renewal.on_its_way.settle outcome)
 
 (* A refusal that arrives after a new login speaks of the credential that
    login replaced, so it is dropped. A later refusal of the same credential
    keeps the first moment. *)
 let note_login_ended attachment ~at =
   with_lock attachment.owner (fun () ->
-    let key = scope_key attachment.scope in
-    let state = state_for_scope attachment.owner key in
-    if attachment_current_locked attachment && Option.is_none state.login_ended_at then (
-      set_scope_state attachment.owner key {state with login_ended_at=Some at};
-      notify_changed attachment.owner ~keeper:attachment.scope.keeper))
+    let t = attachment.owner in
+    let key = credential_key attachment in
+    let credential = credential_for t key in
+    if keeps_answer_locked attachment && Option.is_none credential.login_ended_at then (
+      set_credential t key {credential with login_ended_at=Some at};
+      notify_all t (shown_to t key)))
 
 let login_ended_at t ~keeper ~provider_id ~account =
   with_lock t (fun () ->
-    Option.bind (List.assoc_opt (keeper, provider_id, account) t.scopes)
-      (fun state -> state.login_ended_at))
+    let key = keeper, provider_id, account in
+    let link = link_for t key in
+    Option.bind (List.assoc_opt (credential_key_of link.place key) t.credentials)
+      (fun credential -> credential.login_ended_at))
+
+let supersede_open_entries t ~concerns =
+  t.entries <- List.map (fun (entry : entry) ->
+    if concerns entry then
+      match entry.status with
+      | Awaiting_consent _ | Callback_admitted -> {entry with in_flight=None;status=Superseded}
+      | Completed _ | Failed | Credential_publication_incomplete _ | Expired | Superseded -> entry
+    else entry) t.entries
+
+(* What was read, asked or opened through this Keeper's connection is not
+   this connection's any more, and its own credential is another one. The
+   login it may share with others is left alone. *)
+let retire_link t ((keeper, provider_id, account) as key) =
+  t.admitted <- t.admitted + 1;
+  let link = link_for t key in
+  set_link t key {link with latest_start=t.admitted; epoch=ref (); catalog_revision=ref ()};
+  set_credential t (Held_by keeper, provider_id, account) (fresh_credential ())
+
+type 'a change = {
+  relinked : string list;
+  replaces_shared_login : bool;
+  write : unit -> 'a;
+}
+
+let make_change t ~provider_id ~account change =
+  let shared = Held_by_all, provider_id, account in
+  let shown = if change.replaces_shared_login then shown_to t shared else [] in
+  List.iter (fun keeper -> retire_link t (keeper, provider_id, account)) change.relinked;
+  supersede_open_entries t ~concerns:(fun (entry : entry) ->
+    List.exists (String.equal entry.keeper) change.relinked
+    && String.equal entry.provider_id provider_id
+    && Keeper_oauth_account.equal entry.account account);
+  if change.replaces_shared_login then set_credential t shared (fresh_credential ());
+  Fun.protect change.write ~finally:(fun () ->
+    (* Look at the records again now, so that the next change of the shared
+       login is told to the Keepers that came to use it here. *)
+    List.iter (fun keeper -> ignore (link_for t (keeper, provider_id, account) : link))
+      change.relinked;
+    notify_all t (change.relinked @ shown))
+
+let change t ~provider_id ~account ~decide =
+  with_lock t (fun () ->
+    let renewing keeper =
+      Option.bind (List.assoc_opt (Held_by keeper, provider_id, account) t.credentials)
+        (fun credential -> Option.map (fun way -> way.settled) credential.renewing) in
+    Result.map (make_change t ~provider_id ~account) (decide ~renewing))
 
 let retire_scope t ~keeper ~provider_id ~account ~local_delete =
-  with_lock t (fun () ->
-    t.admitted <- t.admitted + 1;
-    set_scope_state t (keeper,provider_id,account)
-      {latest_start=t.admitted;epoch=ref ();login=ref ();credential_revision=fresh_revision ();
-       catalog_revision=ref ();login_ended_at=None};
-    t.entries <- List.map (fun (entry : entry) ->
-      if entry.keeper=keeper && entry.provider_id=provider_id
-         && Keeper_oauth_account.equal entry.account account then
-        match entry.status with
-        | Awaiting_consent _ | Callback_admitted ->
-            {entry with in_flight=None;status=Superseded}
-        | Completed _ | Failed | Credential_publication_incomplete _ | Expired
-        | Superseded -> entry
-      else entry) t.entries;
-    Fun.protect ~finally:(fun () -> notify_changed t ~keeper) local_delete)
+  Result.join
+    (change t ~provider_id ~account ~decide:(fun ~renewing:_ ->
+       Ok {relinked=[keeper]; replaces_shared_login=false; write=local_delete}))
 
 let retire_keeper t ~keeper ~local_delete =
   with_lock t (fun () ->
-    let changed = ref false in
-    let next_admitted = t.admitted + 1 in
-    t.scopes <-
-      List.map
-        (fun (((scope_keeper, _provider_id, _account) as key), state) ->
-          if String.equal scope_keeper keeper then (
-            changed := true;
-            key,
-              { latest_start = next_admitted
-              ; epoch = ref ()
-              ; login = ref ()
-              ; credential_revision = fresh_revision ()
-              ; catalog_revision = ref ()
-              ; login_ended_at = None
-              })
-          else key, state)
-        t.scopes;
-    t.entries <-
-      List.map
+    let its_keys =
+      List.filter_map
+        (fun (((linked, _provider_id, _account) as key), _link) ->
+          if String.equal linked keeper then Some key else None)
+        t.links
+    in
+    let concerns (entry : entry) = String.equal entry.keeper keeper in
+    let opened =
+      List.exists
         (fun (entry : entry) ->
-          if String.equal entry.keeper keeper then
-            match entry.status with
-            | Awaiting_consent _ | Callback_admitted ->
-              changed := true;
-              { entry with in_flight = None; status = Superseded }
-            | Completed _ | Failed | Credential_publication_incomplete _ | Expired
-            | Superseded -> entry
-          else entry)
-        t.entries;
-    if !changed then t.admitted <- next_admitted;
+          concerns entry
+          &&
+          match entry.status with
+          | Awaiting_consent _ | Callback_admitted -> true
+          | Completed _ | Failed | Credential_publication_incomplete _ | Expired | Superseded ->
+            false)
+        t.entries
+    in
+    List.iter (retire_link t) its_keys;
+    supersede_open_entries t ~concerns;
     Fun.protect
-      ~finally:(fun () -> if !changed then notify_changed t ~keeper)
+      ~finally:(fun () -> if opened || its_keys <> [] then notify_changed t ~keeper)
       local_delete)
 
 let expire ~now entry = match entry.status with
@@ -354,9 +529,8 @@ let terminal = function Completed _ | Failed | Credential_publication_incomplete
 
 let admit t ~keeper ~provider_id ~account = with_lock t (fun () ->
   t.admitted <- t.admitted + 1;
-  let scope = (keeper, provider_id, account) in
-  let state = state_for_scope t scope in
-  set_scope_state t scope {state with latest_start=t.admitted};
+  let key = (keeper, provider_id, account) in
+  set_link t key {(link_for t key) with latest_start=t.admitted};
   t.admitted)
 
 let remember t admission ~now ~ttl_sec in_flight =
@@ -375,8 +549,8 @@ let remember t admission ~now ~ttl_sec in_flight =
        scope does not. This earlier one is refused rather than retiring the
        consent its operator was just shown. *)
     let newest_for_scope =
-      (state_for_scope t (flow.Keeper_oauth_flow.keeper, flow.Keeper_oauth_flow.provider_id,
-                          flow.Keeper_oauth_flow.account)).latest_start in
+      (link_for t (flow.Keeper_oauth_flow.keeper, flow.Keeper_oauth_flow.provider_id,
+                   flow.Keeper_oauth_flow.account)).latest_start in
     if newest_for_scope > admission then Error Newer_start_admitted
     else begin
       (* A new operator attempt retires the previous consent for the same
@@ -470,8 +644,8 @@ let publish_credentials t ~state ~write =
     | None -> Publication_superseded
     | Some entry ->
       let key = entry.keeper, entry.provider_id, entry.account in
-      advance_credentials t key;
-      replace_login t key;
+      set_credential t (Held_by entry.keeper, entry.provider_id, entry.account)
+        (fresh_credential ());
       let interrupted completed_writes interrupted_write =
         let progress = {completed_writes=List.rev completed_writes; interrupted_write} in
         t.entries <- List.map (fun entry ->

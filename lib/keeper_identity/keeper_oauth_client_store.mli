@@ -150,6 +150,11 @@ type stored_binding = {
 
 val binding_of_login_client : login_client -> binding
 
+val stored_binding_to_json : stored_binding -> Yojson.Safe.t
+
+val stored_binding_of_json : path:string -> Yojson.Safe.t -> (stored_binding, string) result
+(** As strict as {!load_binding}. [path] only names the file in the error. *)
+
 val load_binding : path:string -> (binding option, string) result
 (** Strict: an unknown kind, an unknown field, a [null] or a blank string is an
     [Error], never a different binding. *)
@@ -240,3 +245,24 @@ val write_whole : string -> string -> (unit, string) result
 (** Atomically write [contents] to [path] via a unique 0600 temporary file in
     [Filename.dirname path], creating missing parent directories with mode
     0700. *)
+
+val remove_file : string -> (unit, string) result
+(** Removing a file that is not there is not an error. *)
+
+(** {1 Strict readers}
+
+    For the other files of a login. An absent optional field is [None]. A field
+    of the wrong type, [null] included, is an [Error], and so is a field that is
+    not in [allowed]. *)
+
+val read_json : allowed:string list -> string -> ((string * Yojson.Safe.t) list option, string) result
+(** [Ok None] is only a path that does not exist. *)
+
+val required_string :
+  path:string -> (string * Yojson.Safe.t) list -> string -> (string, string) result
+
+val optional_string :
+  path:string -> (string * Yojson.Safe.t) list -> string -> (string option, string) result
+
+val optional_float :
+  path:string -> (string * Yojson.Safe.t) list -> string -> (float option, string) result

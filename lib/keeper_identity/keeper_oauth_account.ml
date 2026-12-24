@@ -64,15 +64,21 @@ let entries dir =
           Error "not a directory"))
 ;;
 
+let presence path =
+  match Unix.lstat path with
+  | _ -> Ok true
+  | exception Unix.Unix_error ((Unix.ENOENT | Unix.ENOTDIR), _, _) -> Ok false
+  | exception Unix.Unix_error (error, _, _) -> Error (Unix.error_message error)
+;;
+
 (* [Sys.file_exists] answers false for a file behind a directory that
    denies the search, which would read as "not filed". Only a missing entry
    is not filed here; a file that cannot be checked is listed, so that its
    reader says why rather than the account going missing. *)
 let listed path =
-  match Unix.lstat path with
-  | _ -> true
-  | exception Unix.Unix_error ((Unix.ENOENT | Unix.ENOTDIR), _, _) -> false
-  | exception Unix.Unix_error (_, _, _) -> true
+  match presence path with
+  | Ok here -> here
+  | Error _ -> true
 ;;
 
 (* One directory read and one existence check per subdirectory. *)

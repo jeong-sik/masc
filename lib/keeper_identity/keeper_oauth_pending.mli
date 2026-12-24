@@ -54,7 +54,18 @@ type scope = private {
   provider_id : string;
   account : Keeper_oauth_account.t;
 }
+
+(** Where the Keeper's account gets its token: from its own secrets, or from a
+    login that several Keepers share ({!Keeper_shared_login}). The record on
+    disk decides. One that cannot be looked for is not "its own": the Keeper's
+    old account would come back. *)
+type place = Its_own | Shared_login | Unreadable_place of string
+
 type attachment
+(** One Keeper's connection as it was when it was captured, and the credential
+    it had then. The credential of a shared login is the same one for every
+    Keeper that uses it, so one Keeper's renewal reaches the others' calls. *)
+
 type catalog_publication
 type catalog_observation
 type 'a publication = Published of 'a | Publication_superseded | Publication_failed of string
@@ -64,6 +75,7 @@ val capture_attachment :
 (** Capture before reading credentials or beginning asynchronous work. This is
     a publication precondition, not permission to invoke a remote tool. *)
 val attachment_scope : attachment -> scope
+val attachment_place : attachment -> place
 val forget_selection : attachment -> unit
 (** A missing or changed external login retires only the observed selection. *)
 
@@ -84,7 +96,11 @@ val renewed_since : attachment -> attachment option
     been renewed since. [None] while the captured one is still current, once
     the connection was detached, after a new login (it may be another user of
     the service), and when the renewal could not be stored. *)
-val same_attachment : attachment -> attachment -> bool
+
+val login_goes_on : attachment -> bool
+(** Whether what was opened with this attachment may go on: it is current, or
+    its login was only renewed since. {!attachment_current} is stricter. *)
+
 val observe_catalog : attachment -> catalog_observation
 (** Capture the catalog revision before reading a list without superseding a refresh. *)
 val begin_catalog_if_unchanged : catalog_observation -> catalog_publication option
@@ -95,15 +111,46 @@ val begin_catalog : attachment -> catalog_publication option
     request supersedes earlier catalog publishers in the same scope. *)
 val publish_catalog :
   catalog_publication -> write:(unit -> (unit, string) result) -> unit publication
+
+(** {1 Renewing a credential}
+
+    Many services replace the refresh token on every renewal, so it is sent
+    once and what comes back is stored whatever happened to the Keeper that
+    sent it. *)
+
+type renewal_end =
+  | Renewal_stored
+  | Renewal_failed of { may_pass : bool; reason : string }
+      (** [may_pass]: the same request may work later. *)
+  | Renewal_abandoned  (** The caller was cancelled before the service was asked. *)
+
+type renewal
+
+type renewal_turn =
+  | Ask_the_service of renewal
+      (** The caller renews, and says so with {!end_renewal} however it ends. *)
+  | Another_is_asking of renewal_end Eio.Promise.t
+  | Already_renewed of attachment
+      (** Renewed since [attachment] was captured. This one has the new token. *)
+  | Not_this_login
+      (** Disconnected, or logged in again: maybe as another user. *)
+
+val begin_renewal : attachment -> renewal_turn
+val end_renewal : renewal -> renewal_end -> unit
+(** Wakes the waiters. Also from a cancelled fiber. *)
+
 val publish_renewal :
   attachment -> write:(unit -> (unit, string) result) -> attachment publication
-(** Validate the captured credential revision, invalidate borrowed observations
-    before attempting writes, and return the resulting revision on success.
-    A failed write can have changed storage; no rollback is implied. *)
+(** Store what the service answered. Refused only when the credential it
+    renews is not there any more; a Keeper taken off meanwhile does not stop it.
+    Invalidates borrowed observations before attempting writes, and returns the
+    resulting revision on success. A failed write can have changed storage; no
+    rollback is implied. *)
 val note_login_ended : attachment -> at:float -> unit
 (** A renewal through [attachment] learned that only a new login brings its
-    credential back. Dropped when the credential was replaced meanwhile. The
-    next login, renewal or disconnect forgets it, and so does a restart. *)
+    credential back, for every Keeper that uses it. Dropped when the credential
+    was replaced meanwhile. The next login, renewal or disconnect forgets it,
+    and so does a restart. *)
 
 val login_ended_at :
   t -> keeper:string -> provider_id:string -> account:Keeper_oauth_account.t -> float option
@@ -114,9 +161,9 @@ val install_change_observer : (base_path:string -> keeper:string -> unit) -> uni
     reader would now see differently: {!remember} held a new attempt,
     {!take} admitted a callback, {!finish} recorded an outcome,
     {!note_login_ended} marked a credential,
-    {!publish_credentials} was interrupted, or {!retire_scope}/{!retire_keeper}
-    ran. It gets
-    no provider, state, verifier, code or URL. Expiry is a deadline, not a
+    {!publish_credentials} was interrupted, or {!change}/{!retire_keeper} ran.
+    A credential that several Keepers share is reported for each of them that
+    this table has met. It gets no provider, state, verifier, code or URL. Expiry is a deadline, not a
     change, and is not reported; a read, a refused start, a repeated
     callback and a finish nobody admitted change nothing and are not
     reported either.
@@ -125,16 +172,39 @@ val install_change_observer : (base_path:string -> keeper:string -> unit) -> uni
     table, must not yield and must not raise. The last installed observer
     wins. *)
 
+(** {1 Changing where Keepers get their tokens} *)
+
+type 'a change = {
+  relinked : string list;
+      (** Keepers whose token comes from another place from here on, or from
+          none. Their pending starts, open consents, calls and publications for
+          this account are invalidated, and their own credential with them. *)
+  replaces_shared_login : bool;
+      (** The shared login is another one, or gone. Calls that hold the old one
+          do not take the new one up: it may be another user. *)
+  write : unit -> 'a;
+}
+
+val change :
+  t -> provider_id:string -> account:Keeper_oauth_account.t ->
+  decide:
+    (renewing:(string -> renewal_end Eio.Promise.t option) -> ('a change, 'e) result) ->
+  ('a, 'e) result
+(** Decide and write under one lock, so nothing decided on has changed by the
+    time it is written. An [Error] of [decide] leaves everything as it was.
+    [renewing keeper] is the renewal of that Keeper's own credential that is not
+    answered yet; wait for it outside this function. What is invalidated is so
+    before [write] runs, even if it fails.
+
+    [decide] and [write], like every publication and deletion callback, must be
+    short local I/O and must not call back into this table or the network. This
+    registry does not coordinate separate processes or undo remote effects. *)
+
 val retire_scope :
   t -> keeper:string -> provider_id:string -> account:Keeper_oauth_account.t ->
   local_delete:(unit -> ('a, string) result) -> ('a, string) result
-(** Invalidate pending starts, awaiting/admitted callbacks and borrowed
-    credential/catalog publishers before [local_delete], even if deletion
-    fails. Serialize local deletion with publication. New explicit work after
-    this boundary can capture the new scope. Provider revocation belongs outside
-    this function. All publication/deletion callbacks must be short local I/O,
-    must not call back into this owner and must not perform network operations.
-    This registry does not coordinate separate processes or undo remote effects. *)
+(** {!change} for one Keeper and nothing to decide. New explicit work after this
+    boundary can capture the new scope. *)
 
 val retire_keeper :
   t -> keeper:string ->

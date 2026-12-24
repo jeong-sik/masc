@@ -53,53 +53,22 @@ let http_transports ~clock =
           ~mcp_url ());
   }
 
-let identity_dirname = "identity"
+let identity_dirname = Keeper_shared_login.identity_dirname
+let identity_dir = Keeper_shared_login.identity_dir
 
-let identity_dir ~base_path =
-  Filename.concat (Common.masc_dir_from_base_path ~base_path) identity_dirname
-;;
-
-let provider_file_suffix = ".json"
-
-let keeper_dir ~base_path ~keeper_name ~under =
-  Filename.concat
-    (Filename.concat (identity_dir ~base_path) under)
-    (Workspace_utils.safe_filename keeper_name)
-;;
-
-let keeper_file ~base_path ~keeper_name ~provider_id ~account ~under =
-  Filename.concat
-    (Keeper_oauth_account.within account ~dir:(keeper_dir ~base_path ~keeper_name ~under))
-    (provider_id ^ provider_file_suffix)
-;;
-
+let provider_file_suffix = Keeper_login_files.provider_file_suffix
+let keeper_dir = Keeper_login_files.keeper_dir
+let keeper_file = Keeper_login_files.keeper_file
+let clients_dir = Keeper_login_files.clients_dir
+let client_binding_path = Keeper_login_files.client_binding_path
 let catalogs_dirname = "catalogs"
-let clients_dirname = "clients"
 
 let catalogs_dir ~base_path ~keeper_name =
   keeper_dir ~base_path ~keeper_name ~under:catalogs_dirname
 ;;
 
-let clients_dir ~base_path ~keeper_name =
-  keeper_dir ~base_path ~keeper_name ~under:clients_dirname
-;;
-
 let catalog_path ~base_path ~keeper_name ~provider_id ~account =
   keeper_file ~base_path ~keeper_name ~provider_id ~account ~under:catalogs_dirname
-;;
-
-let client_binding_path ~base_path ~keeper_name ~provider_id ~account =
-  keeper_file ~base_path ~keeper_name ~provider_id ~account ~under:clients_dirname
-;;
-
-(* Whether anything is at [path]. [Sys.file_exists] answers false for a
-   file behind a directory that denies the search, which would read as "never
-   attached"; only a missing entry is [Ok false] here. *)
-let presence path =
-  match Unix.lstat path with
-  | _ -> Ok true
-  | exception Unix.Unix_error ((Unix.ENOENT | Unix.ENOTDIR), _, _) -> Ok false
-  | exception Unix.Unix_error (error, _, _) -> Error (Unix.error_message error)
 ;;
 
 (* The default account's catalog sits in the Keeper's directory and every
@@ -258,7 +227,7 @@ let load ~base_path ~keeper_name ~provider_id ~account =
      | json -> Result.map Option.some (catalog_of_json json)
      | exception Yojson.Json_error detail -> Error detail)
   | exception Sys_error message ->
-    (match presence path with
+    (match Keeper_oauth_account.presence path with
      | Ok false -> Ok None
      | Ok true -> Error message
      | Error problem -> Error problem)
@@ -303,50 +272,57 @@ type local_detachment = {
   client : (Keeper_oauth_client_store.binding option, string) result;
   client_issuer : string option;
   tools_removed : bool;
+  left_a_shared_login : bool;
 }
 
-let detach_local ~base_path ~keeper_name ~(provider : Provider.t) ~account =
-  let places = Provider.places provider ~account in
-  Keeper_oauth_pending.retire_scope (Keeper_oauth_pending.for_base_path base_path)
-    ~keeper:keeper_name ~provider_id:provider.id ~account ~local_delete:(fun () ->
-      let scope = Keeper_secret_projection.Keeper_secret in
-      let* refresh_token =
-        Keeper_secret_projection.read_file_entry ~base_path ~keeper_name ~scope
-          ~container_path:places.Provider.refresh_file
+let detach_local ~base_path ~keeper_name ~(provider : Provider.t) ~account ~revoke =
+  let provider_id = provider.id in
+  let take_off ~left_a_shared_login () =
+    let* refresh_token =
+      Keeper_secret_projection.read_file_entry ~base_path ~keeper_name
+        ~scope:Keeper_secret_projection.Keeper_secret
+        ~container_path:(Provider.places provider ~account).Provider.refresh_file
+    in
+    let client, client_issuer =
+      match
+        Keeper_oauth_client_store.load_binding_record
+          ~path:(client_binding_path ~base_path ~keeper_name ~provider_id ~account)
+      with
+      | Ok (Some stored) ->
+        Ok (Some stored.Keeper_oauth_client_store.binding),
+        stored.Keeper_oauth_client_store.issuer
+      | Ok None -> Ok None, None
+      | Error problem -> Error problem, None
+    in
+    let* () =
+      List.fold_left
+        (fun done_so_far step ->
+          let* () = done_so_far in
+          Keeper_login_files.perform ~base_path ~provider ~account
+            ~write_login:(fun () -> Error "leaving a login writes none") step)
+        (Ok ())
+        (Login_sharing_laws.leave_steps keeper_name)
+    in
+    let+ tools_removed = forget_catalog_file ~base_path ~keeper_name ~provider_id ~account in
+    { refresh_token; client; client_issuer; tools_removed; left_a_shared_login }
+  in
+  Keeper_oauth_pending.change (Keeper_oauth_pending.for_base_path base_path) ~provider_id ~account
+    ~decide:(fun ~renewing:_ ->
+      let* shared =
+        Keeper_shared_login.used_by ~base_path ~keeper:keeper_name ~provider_id ~account
       in
-      let* () =
-        Keeper_secret_projection.delete_file_entry ~base_path ~keeper_name ~scope
-          ~container_path:places.Provider.refresh_file
-      in
-      let* () =
-        match provider.Provider.credential_source with
-        (* The operator filed this bearer and owns it. Detaching takes the
-           Keeper's tools away, not the operator's secret. *)
-        | Provider.Operator_bearer -> Ok ()
-        | Provider.Oauth_exchange | Provider.Github_cli _ | Provider.No_credential ->
-          Keeper_secret_projection.delete_env_entry ~base_path ~keeper_name ~scope
-            ~name:places.Provider.token_env
-      in
-      let* () =
-        Keeper_secret_projection.delete_env_entry ~base_path ~keeper_name ~scope
-          ~name:places.Provider.expiry_env
-      in
-      let binding_path =
-        client_binding_path ~base_path ~keeper_name ~provider_id:provider.id ~account
-      in
-      let client, client_issuer =
-        match Keeper_oauth_client_store.load_binding_record ~path:binding_path with
-        | Ok (Some stored) ->
-          Ok (Some stored.Keeper_oauth_client_store.binding),
-          stored.Keeper_oauth_client_store.issuer
-        | Ok None -> Ok None, None
-        | Error problem -> Error problem, None
-      in
-      let* () = Keeper_oauth_client_store.delete_binding ~path:binding_path in
-      let* tools_removed =
-        forget_catalog_file ~base_path ~keeper_name ~provider_id:provider.id ~account
-      in
-      Ok { refresh_token; client; client_issuer; tools_removed })
+      match Login_sharing_laws.to_take_off revoke shared with
+      | Login_sharing_laws.Others_use_it ->
+        Error
+          "other keepers use this login too, so it is not revoked from one of them; delete the \
+           shared login to revoke it"
+      | Login_sharing_laws.Only_here | Login_sharing_laws.Ask_the_service ->
+        Ok
+          { Keeper_oauth_pending.relinked = [ keeper_name ]
+          ; replaces_shared_login = false
+          ; write = take_off ~left_a_shared_login:shared
+          })
+  |> Result.join
 ;;
 
 let account_of attachment = (Keeper_oauth_pending.attachment_scope attachment).account
@@ -359,20 +335,6 @@ let attachment_matches attachment ~base_path ~keeper_name ~(provider : Provider.
 
 let superseded_operation =
   "this identity operation was superseded by disconnect or a newer publication"
-;;
-
-(* The Keeper's own secret env, kept to [name]: the one value this reads. A
-   variable of this name in masc's own environment cannot reach it, since only
-   the secret store is read. A reference the scope names for another name is
-   neither looked up nor refused here. *)
-let projected_env_value ~base_path ~keeper_name ~name =
-  let* entries =
-    Keeper_secret_projection.env_entries_named ~base_path ~keeper_name ~names:[ name ]
-  in
-  match List.assoc_opt name entries with
-  | Some value when String.trim value <> "" -> Ok value
-  | Some _ | None ->
-    Error (Printf.sprintf "this keeper has no %s; attach it to the provider first" name)
 ;;
 
 (* Where the credential a session presented lives. A refused one is renewed
@@ -393,11 +355,10 @@ type presented =
 (* One place decides where a provider's credential comes from. The two call
    paths below -- cataloguing tools and running one -- would otherwise each
    carry the decision, and the day a third source appears they drift. *)
-let presented_for ~(config : Workspace.config) ~keeper_name ~(provider : Provider.t) ~account =
+let presented_for ~(config : Workspace.config) ~keeper_name ~(provider : Provider.t) ~attachment =
   match provider.Provider.credential_source with
   | Provider.Oauth_exchange ->
-    projected_env_value ~base_path:config.Workspace.base_path ~keeper_name
-      ~name:(Provider.places provider ~account).Provider.token_env
+    Keeper_login_files.access_token ~provider attachment
     |> Result.map (fun token -> Bearer token)
   | Provider.Github_cli { hostname } ->
     (match Keeper_github_login_lane.credential ~config ~keeper_name ~hostname with
@@ -406,8 +367,8 @@ let presented_for ~(config : Workspace.config) ~keeper_name ~(provider : Provide
      | Error error -> Error (Keeper_github_login_lane.credential_error_to_string error))
   | Provider.No_credential -> Ok Anonymous
   | Provider.Operator_bearer ->
-    let name = (Provider.places provider ~account).Provider.token_env in
-    projected_env_value ~base_path:config.Workspace.base_path ~keeper_name ~name
+    let name = (Provider.places provider ~account:(account_of attachment)).Provider.token_env in
+    Keeper_login_files.own_env_value ~base_path:config.Workspace.base_path ~keeper_name ~name
     |> Result.map (fun token -> Bearer token)
     |> Result.map_error (fun problem ->
          Printf.sprintf
@@ -422,25 +383,27 @@ let current_host_bearer ~config ~keeper_name ~provider ~attachment ~token =
   let expected = bearer_fingerprint token in
   fun () ->
     Keeper_oauth_pending.attachment_current attachment
-    && (match presented_for ~config ~keeper_name ~provider ~account:(account_of attachment) with
+    && (match presented_for ~config ~keeper_name ~provider ~attachment with
         | Ok (Bearer token) -> Eqaf.equal expected (bearer_fingerprint token)
         | Ok (Endpoint _ | Anonymous) | Error _ -> false)
     && Keeper_oauth_pending.attachment_current attachment
 
-let stored_expires_at ~base_path ~keeper_name ~(provider : Provider.t) ~account =
-  match
-    projected_env_value ~base_path ~keeper_name
-      ~name:(Provider.places provider ~account).Provider.expiry_env
-  with
-  | Error _ -> None
-  | Ok value -> float_of_string_opt (String.trim value)
+(* A question to the operator can outlast a renewal, by this Keeper or by
+   another one that shares the login. The session goes on with the token it
+   has. What must not change under it is the login: that may be another user. *)
+let same_host_login ~config ~keeper_name ~provider ~attachment ~token =
+  let same_bearer = current_host_bearer ~config ~keeper_name ~provider ~attachment ~token in
+  fun () -> same_bearer () || Option.is_some (Keeper_oauth_pending.renewed_since attachment)
+
+let stored_expires_at ~(provider : Provider.t) ~attachment =
+  match provider.credential_source with
+  | Provider.Github_cli _ | Provider.No_credential | Provider.Operator_bearer -> None
+  | Provider.Oauth_exchange -> Keeper_login_files.expires_at ~provider attachment
 ;;
 
 (* A read-only observation has no authority to rotate a token. *)
-let observation_expiry ~base_path ~keeper_name ~(provider : Provider.t) ~account ~now =
-  let expires_at = match provider.credential_source with
-    | Provider.Github_cli _ | Provider.No_credential | Provider.Operator_bearer -> None
-    | Provider.Oauth_exchange -> stored_expires_at ~base_path ~keeper_name ~provider ~account in
+let observation_expiry ~provider ~attachment ~now =
+  let expires_at = stored_expires_at ~provider ~attachment in
   fun () -> Option.fold ~none:true ~some:(fun expiry -> now () < expiry) expires_at
 ;;
 
@@ -495,7 +458,7 @@ let refresh ~attachment ~transports ~(config : Workspace.config) ~keeper_name
       | None -> Error superseded_operation
       | Some publication -> Ok publication
   in
-  let* presented = presented_for ~config ~keeper_name ~provider ~account:(account_of attachment) in
+  let* presented = presented_for ~config ~keeper_name ~provider ~attachment in
   let* _, tools =
     Result.map_error Mcp_client.error_to_string (remote_catalog ~transports ~provider presented)
   in
@@ -556,8 +519,8 @@ let check_catalog ~attachment ~transports ~(config : Workspace.config) ~(provide
      credential, replace the saved catalog, or invoke a tool. Recheck the
      grant before each handshake request and each page of tools/list. *)
   let* presented =
-    presented_for ~config ~keeper_name ~provider ~account |> Result.map_error (fun _ -> Check_credential) in
-  let unexpired = observation_expiry ~base_path ~keeper_name ~provider ~account ~now in
+    presented_for ~config ~keeper_name ~provider ~attachment |> Result.map_error (fun _ -> Check_credential) in
+  let unexpired = observation_expiry ~provider ~attachment ~now in
   let* still_presented =
     match presented with
     | Bearer token -> Ok (current_host_bearer ~config ~keeper_name ~provider ~attachment ~token)
@@ -1531,39 +1494,6 @@ let tool_result_of_read ~base_path ~inline_ceiling_bytes ~retain_artifacts answe
     ~describe_failure:read_failure answer
 ;;
 
-let store_tokens ~base_path ~keeper_name ~(provider : Provider.t) ~account
-      (tokens : Keeper_oauth_flow.tokens) =
-  let places = Provider.places provider ~account in
-  let set_env ~name ~value =
-    Keeper_secret_projection.set_env_entry ~base_path ~keeper_name
-      ~scope:Keeper_secret_projection.Keeper_secret ~name ~value
-  in
-  (* The refresh token first, and only when the provider rotated it. A
-     provider that returns none kept the one already on disk, and writing
-     nothing is what keeps it. *)
-  let* () =
-    match tokens.Keeper_oauth_flow.refresh_token with
-    | None -> Ok ()
-    | Some refresh_token ->
-      Keeper_secret_projection.set_file_entry ~base_path ~keeper_name
-        ~scope:Keeper_secret_projection.Keeper_secret
-        ~container_path:places.Provider.refresh_file ~value:refresh_token
-  in
-  let* () =
-    set_env ~name:places.Provider.token_env
-      ~value:tokens.Keeper_oauth_flow.access_token
-  in
-  (* A renewal that names no new expiry has not told us this credential is
-     younger than the one it replaced. Keeping the old moment would put the
-     renewal check against a clock that already ran out and send it back
-     every turn; empty says the moment is unknown, which is what stops it. *)
-  set_env ~name:places.Provider.expiry_env
-    ~value:
-      (match tokens.Keeper_oauth_flow.expires_at with
-       | None -> ""
-       | Some expires_at -> Printf.sprintf "%.0f" expires_at)
-;;
-
 (* Exchange the refresh token for a new access token when the stored one is
    inside its declared window. Done where the token is read rather than on a
    timer: the only moment it matters is the moment before it is used, and a
@@ -1589,32 +1519,43 @@ let renewal_error_message = function
   | Renew_transient message | Renew_permanent message -> message
 ;;
 
-(* Spend the refresh token now, whatever the stored expiry says. Two callers:
-   [renew_if_needed] when the declared window has opened, and the reactive path
-   in [run_call] when the endpoint answered 401 -- the only renewal a provider
-   that issued no expiry ever gets. *)
-let force_refresh_once ~attachment ~token_post ~discover ~base_path ~keeper_name
-      ~(provider : Provider.t) ~now () =
-  let current () =
-    attachment_matches attachment ~base_path ~keeper_name ~provider
-    && Keeper_oauth_pending.attachment_current attachment
+(* The token an attachment stands for, read after the attachment was
+   captured. A renewal in between replaces both, by this Keeper or by another
+   one that shares the login, so the pair is checked after the read. *)
+let rec stored_credential ~provider attachment =
+  let* access_token =
+    Result.map_error (fun message -> Renew_permanent message)
+      (Keeper_login_files.access_token ~provider attachment)
   in
-  let* () = if current () then Ok () else Error (Renew_permanent superseded_operation) in
+  if Keeper_oauth_pending.attachment_current attachment
+  then Ok { access_token; attachment }
+  else
+    match Keeper_oauth_pending.renewed_since attachment with
+    | Some renewed -> stored_credential ~provider renewed
+    | None -> Error (Renew_permanent superseded_operation)
+;;
+
+(* From the moment the request is sent, the answer has to be stored: the
+   service may have replaced the refresh token already, and the caller's turn
+   can be cancelled at any moment. The request itself has a deadline. *)
+let to_its_end f =
+  match Eio_guard.execution_context () with
+  | Eio_guard.Eio_fiber -> Eio.Cancel.protect f
+  | Eio_guard.Non_eio -> f ()
+;;
+
+let send_renewal ~attachment ~token_post ~discover ~base_path ~(provider : Provider.t) ~now () =
   let login_ended message =
     Keeper_oauth_pending.note_login_ended attachment ~at:now;
     Renew_permanent message
   in
   let* refresh_token =
-    match
-      Keeper_secret_projection.read_file_entry ~base_path ~keeper_name
-        ~scope:Keeper_secret_projection.Keeper_secret
-        ~container_path:(Provider.places provider ~account:(account_of attachment)).Provider.refresh_file
-    with
+    match Keeper_login_files.refresh_token ~provider attachment with
     | Error message -> Error (Renew_permanent message)
     | Ok None ->
-      Error (login_ended "this keeper has no refresh token; attach it to the provider again")
+      Error (login_ended "this login has no refresh token; attach it to the provider again")
     | Ok (Some value) when String.trim value <> "" -> Ok (String.trim value)
-    | Ok (Some _) -> Error (login_ended "this keeper's refresh token file is empty")
+    | Ok (Some _) -> Error (login_ended "this login's refresh token file is empty")
   in
   let* discovered =
     match discover ~mcp_url:provider.Provider.mcp_url with
@@ -1632,8 +1573,8 @@ let force_refresh_once ~attachment ~token_post ~discover ~base_path ~keeper_name
          | Keeper_oauth_discovery.No_authorization_server _ ) as err) ->
       Error (Renew_permanent (Keeper_oauth_discovery.error_to_string err))
   in
-  (* The client this Keeper's login used. The refresh token was issued to that
-     client and authorization server and no other; presenting it to a different
+  (* The client this login used. The refresh token was issued to that client
+     and authorization server and no other; presenting it to a different
      issuer or client is refused (SEP-2352). *)
   let* client_id, client_secret =
     let redeem_error error =
@@ -1641,11 +1582,7 @@ let force_refresh_once ~attachment ~token_post ~discover ~base_path ~keeper_name
       if Keeper_oauth_client_store.needs_a_new_login error then login_ended message
       else Renew_permanent message
     in
-    match
-      Keeper_oauth_client_store.load_binding_record
-        ~path:(client_binding_path ~base_path ~keeper_name ~provider_id:provider.id
-                 ~account:(account_of attachment))
-    with
+    match Keeper_login_files.client ~provider attachment with
     | Error problem ->
       Error (redeem_error (Keeper_oauth_client_store.Binding_unreadable problem))
     | Ok None -> Error (redeem_error Keeper_oauth_client_store.Not_bound)
@@ -1657,7 +1594,11 @@ let force_refresh_once ~attachment ~token_post ~discover ~base_path ~keeper_name
            ~expected_issuer:discovered.Keeper_oauth_discovery.issuer
            ~now)
   in
-  let* () = if current () then Ok () else Error (Renew_permanent superseded_operation) in
+  let* () =
+    if Keeper_oauth_pending.attachment_current attachment then Ok ()
+    else Error (Renew_permanent superseded_operation)
+  in
+  to_its_end @@ fun () ->
   let* tokens =
     match
       Keeper_oauth_flow.refresh ~post:token_post ~discovered ~client_id
@@ -1683,98 +1624,109 @@ let force_refresh_once ~attachment ~token_post ~discover ~base_path ~keeper_name
          | Keeper_oauth_flow.Missing_issuer _ ) as err) ->
       Error (Renew_permanent (Keeper_oauth_flow.exchange_error_to_string err))
   in
-  match Keeper_oauth_pending.publish_renewal attachment ~write:(fun () ->
-    store_tokens ~base_path ~keeper_name ~provider ~account:(account_of attachment) tokens) with
-  | Keeper_oauth_pending.Published attachment ->
-      Ok {access_token=tokens.Keeper_oauth_flow.access_token; attachment}
+  match
+    Keeper_oauth_pending.publish_renewal attachment ~write:(fun () ->
+      Keeper_login_files.store_renewed ~provider attachment tokens)
+  with
+  | Keeper_oauth_pending.Published renewed when Keeper_oauth_pending.attachment_current renewed ->
+    Ok { access_token = tokens.Keeper_oauth_flow.access_token; attachment = renewed }
+  (* Published for the Keepers that still use the login: this one was taken
+     off while the service was answering, and its call goes no further. *)
+  | Keeper_oauth_pending.Published _
   | Keeper_oauth_pending.Publication_superseded -> Error (Renew_permanent superseded_operation)
   | Keeper_oauth_pending.Publication_failed message -> Error (Renew_permanent message)
 ;;
 
-type inflight_renewal =
-  { attachment : Keeper_oauth_pending.attachment
-  ; promise : (credential, renewal_error) result option Eio.Promise.t
-  }
+(* Renew now, whatever the stored expiry says. Two callers: [renew_if_needed]
+   when the declared window has opened, and the reactive path in [run_call]
+   when the endpoint answered 401 -- the only renewal a provider that issued
+   no expiry ever gets.
 
-let inflight_renewals : inflight_renewal list ref = ref []
-let inflight_renewals_mu = Eio.Mutex.create ()
-
-(* Coalesce concurrent Eio fibers refreshing the exact same captured attachment
-   revision so a rotating single-use refresh_token is never redeemed twice. *)
+   One request for a login at a time, whichever Keeper asks: a rotating
+   refresh token works once. The others wait for that answer, and each takes
+   the new token up as its own connection. *)
 let rec force_refresh ~attachment ~token_post ~discover ~base_path ~keeper_name
       ~(provider : Provider.t) ~now () =
-  match Eio_guard.execution_context () with
-  | Eio_guard.Non_eio ->
-    force_refresh_once ~attachment ~token_post ~discover ~base_path ~keeper_name ~provider ~now ()
-  | Eio_guard.Eio_fiber ->
-    let action =
-      Eio.Mutex.use_ro inflight_renewals_mu (fun () ->
-        match
-          List.find_opt
-            (fun entry -> Keeper_oauth_pending.same_attachment entry.attachment attachment)
-            !inflight_renewals
-        with
-        | Some existing -> `Join existing.promise
-        | None ->
-          let promise, resolver = Eio.Promise.create () in
-          let entry = { attachment; promise } in
-          inflight_renewals := entry :: !inflight_renewals;
-          `Lead (entry, resolver))
-    in
-    (match action with
-     | `Join promise ->
-       (match Eio.Promise.await promise with
-        | Some result -> result
-        | None ->
-          (* Leader fiber was cancelled before settling; retry on this live fiber. *)
-          force_refresh ~attachment ~token_post ~discover ~base_path ~keeper_name ~provider ~now ())
-     | `Lead (entry, resolver) ->
-       let settled = ref false in
-       Fun.protect
-         ~finally:(fun () ->
-           Eio.Cancel.protect (fun () ->
-             Eio.Mutex.use_ro inflight_renewals_mu (fun () ->
-               inflight_renewals :=
-                 List.filter (fun candidate -> candidate != entry) !inflight_renewals);
-             if not !settled then Eio.Promise.resolve resolver None))
-         (fun () ->
-           let result =
-             force_refresh_once ~attachment ~token_post ~discover ~base_path
-               ~keeper_name ~provider ~now ()
-           in
-           settled := true;
-           Eio.Promise.resolve resolver (Some result);
-           result))
+  let* () =
+    if attachment_matches attachment ~base_path ~keeper_name ~provider then Ok ()
+    else Error (Renew_permanent superseded_operation)
+  in
+  let again () =
+    force_refresh ~attachment ~token_post ~discover ~base_path ~keeper_name ~provider ~now ()
+  in
+  match Keeper_oauth_pending.begin_renewal attachment with
+  | Keeper_oauth_pending.Not_this_login -> Error (Renew_permanent superseded_operation)
+  | Keeper_oauth_pending.Already_renewed renewed -> stored_credential ~provider renewed
+  | Keeper_oauth_pending.Another_is_asking answered ->
+    (match Eio_guard.execution_context () with
+     | Eio_guard.Non_eio ->
+       Error (Renew_transient "another renewal of this login has not been answered yet")
+     | Eio_guard.Eio_fiber ->
+       (match Eio.Promise.await answered with
+        | Keeper_oauth_pending.Renewal_stored | Keeper_oauth_pending.Renewal_abandoned -> again ()
+        | Keeper_oauth_pending.Renewal_failed { may_pass = true; reason } ->
+          Error (Renew_transient reason)
+        | Keeper_oauth_pending.Renewal_failed { may_pass = false; reason } ->
+          Error (Renew_permanent reason)))
+  | Keeper_oauth_pending.Ask_the_service renewal ->
+    let ended = ref Keeper_oauth_pending.Renewal_abandoned in
+    Fun.protect
+      ~finally:(fun () -> Keeper_oauth_pending.end_renewal renewal !ended)
+      (fun () ->
+        let answer = send_renewal ~attachment ~token_post ~discover ~base_path ~provider ~now () in
+        let failed ~may_pass reason =
+          (* A Keeper taken off while it was asking failed for itself only. The
+             ones that wait are still connected and ask again. *)
+          if Keeper_oauth_pending.attachment_current attachment
+          then Keeper_oauth_pending.Renewal_failed { may_pass; reason }
+          else Keeper_oauth_pending.Renewal_abandoned
+        in
+        ended :=
+          (match answer with
+           | Ok _ -> Keeper_oauth_pending.Renewal_stored
+           | Error (Renew_transient reason) -> failed ~may_pass:true reason
+           | Error (Renew_permanent reason) -> failed ~may_pass:false reason);
+        answer)
 ;;
 
 let renew_if_needed ~attachment ~token_post ~discover ~base_path ~keeper_name
       ~(provider : Provider.t) ~now ~access_token () =
+  let superseded = Error (Renew_permanent superseded_operation) in
   let* () =
-    if attachment_matches attachment ~base_path ~keeper_name ~provider
-       && Keeper_oauth_pending.attachment_current attachment then Ok ()
-    else Error (Renew_permanent superseded_operation)
+    if attachment_matches attachment ~base_path ~keeper_name ~provider then Ok () else superseded
   in
+  let unchanged = { access_token; attachment } in
+  let current = Keeper_oauth_pending.attachment_current attachment in
   match provider.Provider.credential_source with
   (* gh owns this credential: it minted the token, it rewrites the file it
      lives in, and masc holds no refresh token to spend. Renewing here would
      mean going to an authorization server about a grant masc never made. *)
-  | Provider.Github_cli _ -> Ok {access_token; attachment}
+  | Provider.Github_cli _
   (* Only a Bearer reaches here, and a no-credential provider never presents
      one; there is nothing of masc's to renew either way. *)
-  | Provider.No_credential -> Ok {access_token; attachment}
+  | Provider.No_credential
   (* The operator's bearer carries no expiry masc can read and no refresh
      token; when it is refused, the operator replaces it. *)
-  | Provider.Operator_bearer -> Ok {access_token; attachment}
+  | Provider.Operator_bearer -> if current then Ok unchanged else superseded
   | Provider.Oauth_exchange ->
-  match stored_expires_at ~base_path ~keeper_name ~provider ~account:(account_of attachment) with
-  (* No stored expiry means nothing said this token is old. Renewing on a
-     guess would spend a refresh token to replace a working credential; the
-     reactive path in [run_call] covers a token that turns out to be stale. *)
-  | None -> Ok {access_token; attachment}
-  | Some expires_at ->
-    if not (Keeper_oauth_flow.needs_renewal ~provider ~expires_at ~now)
-    then Ok {access_token; attachment}
-    else force_refresh ~attachment ~token_post ~discover ~base_path ~keeper_name ~provider ~now ()
+    let* held =
+      if current then Ok unchanged
+      else
+        match Keeper_oauth_pending.renewed_since attachment with
+        | Some renewed -> stored_credential ~provider renewed
+        | None -> superseded
+    in
+    (match stored_expires_at ~provider ~attachment:held.attachment with
+     (* No stored expiry means nothing said this token is old. Renewing on a
+        guess would spend a refresh token to replace a working credential; the
+        reactive path in [run_call] covers a token that turns out to be stale. *)
+     | None -> Ok held
+     | Some expires_at ->
+       if not (Keeper_oauth_flow.needs_renewal ~provider ~expires_at ~now)
+       then Ok held
+       else
+         force_refresh ~attachment:held.attachment ~token_post ~discover ~base_path ~keeper_name
+           ~provider ~now ())
 ;;
 
 (* The operator can answer only for an attachment this host can still
@@ -1796,7 +1748,7 @@ let invoke ~observation ~input ~attachment ~presented ~config ~keeper_name ~prov
   in
   match input, presented with
   | Some host, Bearer token ->
-    interactive host ~current:(current_host_bearer ~config ~keeper_name ~provider ~attachment ~token)
+    interactive host ~current:(same_host_login ~config ~keeper_name ~provider ~attachment ~token)
   (* No credential to recheck: the answer stays bound to this attachment only. *)
   | Some host, Anonymous ->
     interactive host ~current:(fun () -> Keeper_oauth_pending.attachment_current attachment)
@@ -1832,7 +1784,7 @@ let session_once (type e) ~(errors : e session_errors) ~attachment ~transports
   let ready =
     let* presented =
       Result.map_error errors.precondition
-        (presented_for ~config ~keeper_name ~provider ~account:(account_of attachment)) in
+        (presented_for ~config ~keeper_name ~provider ~attachment) in
     match presented with
     (* gh on the endpoint owns that login, and a no-credential server has
        none; either way this host holds nothing to renew. *)
@@ -1904,14 +1856,11 @@ let with_session (type e) ~(errors : e session_errors) ~transports ~(config : Wo
                  ~discover:transports.discover ~base_path ~keeper_name ~provider
                  ~now:(Time_compat.now ()) ()
              with
+             (* Calls to one service overlap. When another one, of this Keeper
+                or of one that shares the login, has finished the renewal
+                already, this is its credential. *)
              | Ok credential -> fst (once credential.attachment)
-             | Error _ ->
-               (* Calls to one service overlap. A sibling refused before this
-                  one may have finished the renewal already: its credential is
-                  the one to present, and this attachment cannot renew again. *)
-               (match Keeper_oauth_pending.renewed_since attachment with
-                | Some renewed -> fst (once renewed)
-                | None -> Error error))
+             | Error _ -> Error error)
 ;;
 
 (* A tool call's failures on the session path. [refused_credential] splits a
@@ -2055,7 +2004,7 @@ let with_fresh_bearer_token ~transports ~(config : Workspace.config) ~keeper_nam
     Keeper_oauth_pending.capture_attachment (Keeper_oauth_pending.for_base_path base_path)
       ~keeper:keeper_name ~provider_id:provider.Provider.id ~account
   in
-  let* presented = presented_for ~config ~keeper_name ~provider ~account in
+  let* presented = presented_for ~config ~keeper_name ~provider ~attachment in
   match presented with
   | Endpoint _ ->
     Error "this provider authenticates on the keeper endpoint rather than this host"
@@ -2067,7 +2016,7 @@ let with_fresh_bearer_token ~transports ~(config : Workspace.config) ~keeper_nam
            ~provider ~now ~access_token:stored_token ())
     in
     let finish_if_current active_attachment value =
-      if Keeper_oauth_pending.attachment_current active_attachment
+      if Keeper_oauth_pending.login_goes_on active_attachment
       then Ok (value, active_attachment)
       else Error superseded_operation
     in
@@ -2126,7 +2075,7 @@ let inspect_catalog_watch ~(config : Workspace.config) ~keeper_name
         && Float.is_finite catalog.discovered_at && catalog.discovered_at > 0. -> Ok catalog
     | Ok (Some _) | Ok None -> Error Watch_changed
     | Error _ -> Error Watch_unavailable in
-  let* stored_token = match presented_for ~config ~keeper_name ~provider ~account with
+  let* stored_token = match presented_for ~config ~keeper_name ~provider ~attachment with
     | Ok (Bearer token) -> Ok token
     | Ok (Endpoint _) -> Keeper_oauth_pending.forget_selection attachment; Error Watch_delegated
     (* A watch is keyed by the bearer's fingerprint, and a no-credential
@@ -2140,7 +2089,7 @@ let inspect_catalog_watch ~(config : Workspace.config) ~keeper_name
      become the owner of a rotating credential exchange. *)
   let same_bearer = current_host_bearer ~config ~keeper_name ~provider
       ~attachment ~token:stored_token in
-  let unexpired = observation_expiry ~base_path ~keeper_name ~provider ~account ~now in
+  let unexpired = observation_expiry ~provider ~attachment ~now in
   let* () = if unexpired () then Ok () else Error Watch_login_required in
   let current () =
     if not (enabled ()) then false

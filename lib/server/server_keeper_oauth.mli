@@ -325,7 +325,8 @@ val disconnect :
   provider_id:string ->
   account:Keeper_oauth_account.t ->
   revoke:bool ->
-      (** Whether the operator also asked the provider to forget the token. *)
+      (** Whether the operator also asked the provider to forget the token.
+          Refused, with nothing deleted, for a login that other Keepers use. *)
   now:float ->
   unit ->
   (Yojson.Safe.t, string) result
@@ -334,7 +335,8 @@ val disconnect :
     Deletes the refresh token file entry, clears the access-token and expiry
     env entries, and deletes the tool catalog that made the attachment
     visible to the Keeper's runtime -- so the next turn stops offering its
-    tools. With [revoke], then asks the provider, best effort, to forget the
+    tools. A login that several Keepers share stays for the others: only this
+    Keeper's use of it goes. With [revoke], then asks the provider, best effort, to forget the
     refresh token (RFC 7009) when it publishes a revocation endpoint, and
     reports that outcome separately: a local deletion and a provider
     revocation are not the same act, and a provider that cannot be reached

@@ -150,68 +150,8 @@ let toml_of_repository repo =
   in
   Otoml.TomlTable fields
 
-type repo_file_stamp =
-  { rfs_dev : int
-  ; rfs_ino : int
-  ; rfs_size : int
-  ; rfs_mtime : float
-  ; rfs_ctime : float
-  ; rfs_perm : int
-  ; rfs_uid : int
-  ; rfs_gid : int
-  }
-
-let equal_repo_file_stamp a b =
-  a.rfs_dev = b.rfs_dev
-  && a.rfs_ino = b.rfs_ino
-  && a.rfs_size = b.rfs_size
-  && Float.equal a.rfs_mtime b.rfs_mtime
-  && Float.equal a.rfs_ctime b.rfs_ctime
-  && a.rfs_perm = b.rfs_perm
-  && a.rfs_uid = b.rfs_uid
-  && a.rfs_gid = b.rfs_gid
-
-let repo_lstat_regular path =
-  match Unix.lstat path with
-  | st -> (
-      match st.Unix.st_kind with
-      | Unix.S_REG ->
-        Some
-          {
-            rfs_dev = st.Unix.st_dev;
-            rfs_ino = st.Unix.st_ino;
-            rfs_size = st.Unix.st_size;
-            rfs_mtime = st.Unix.st_mtime;
-            rfs_ctime = st.Unix.st_ctime;
-            rfs_perm = st.Unix.st_perm;
-            rfs_uid = st.Unix.st_uid;
-            rfs_gid = st.Unix.st_gid;
-          }
-      | Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO
-      | Unix.S_SOCK ->
-        None)
-  | exception Unix.Unix_error _ -> None
-
-let repo_stamp_is_settled ~now stamp =
-  now -. stamp.rfs_mtime > 0.05 && now -. stamp.rfs_ctime > 0.05
-
-let load_all_cache_max_entries = 32
-let load_all_cache_mu = Stdlib.Mutex.create ()
-let load_all_cache_forget_gen = Atomic.make 0
-
-let load_all_cache : (string, repo_file_stamp * repository list) Hashtbl.t =
-  Hashtbl.create 8
-
-let forget_load_all_cache path =
-  Stdlib.Mutex.protect load_all_cache_mu (fun () ->
-      Atomic.incr load_all_cache_forget_gen;
-      Hashtbl.remove load_all_cache path)
-
-let decode_repositories_file path =
-  if not (Sys.file_exists path) then
-    Ok []
-  else
-    match Otoml.Parser.from_file_result path with
+let repositories_of_content content : (repository list, string) result =
+    match Otoml.Parser.from_string_result content with
     | Error msg -> Error msg
     | Ok toml -> (
         match Otoml.get_table toml with
@@ -273,41 +213,36 @@ let decode_repositories_file path =
                    | Otoml.TomlArray _ | Otoml.TomlTableArray _) ->
               Error "repositories.toml: repository must be a table"))
 
-let load_all ~base_path =
+type reading =
+  { content : string
+  ; decoded : (repository list, string) result
+  }
+
+(* The last bytes of [repositories.toml] and what they decode to. A repository
+   sync rewrites the file twice for each repository it visits, and tool calls
+   and requests read it on their own fibers. Decoding a 48 KB file takes 16 ms
+   of CPU; reading it and comparing the bytes takes 0.06 ms. So the bytes are
+   read every time and decide whether the kept answer is theirs. *)
+let last_reading : reading option Atomic.t = Atomic.make None
+
+let decode_content content : (repository list, string) result =
+  match Atomic.get last_reading with
+  | Some last when String.equal last.content content -> last.decoded
+  | Some _ | None ->
+    let decoded =
+      Domain_pool_ref.submit_cpu_to_end_or_inline ~name:__FUNCTION__ (fun () ->
+        repositories_of_content content)
+    in
+    Atomic.set last_reading (Some { content; decoded });
+    decoded
+
+let load_all ~base_path : (repository list, string) result =
   let path = repos_toml_path base_path in
-  let now_before = Unix.gettimeofday () in
-  let start_gen = Atomic.get load_all_cache_forget_gen in
-  let before = repo_lstat_regular path in
-  let cached =
-    match before with
-    | Some stamp when repo_stamp_is_settled ~now:now_before stamp ->
-      Stdlib.Mutex.protect load_all_cache_mu (fun () ->
-          match Hashtbl.find_opt load_all_cache path with
-          | Some (cached_stamp, repos) when equal_repo_file_stamp cached_stamp stamp ->
-            Some repos
-          | Some _ | None -> None)
-    | Some _ | None -> None
-  in
-  match cached with
-  | Some repos -> Ok repos
-  | None -> (
-      match decode_repositories_file path with
-      | Error _ as err -> err
-      | Ok repos ->
-        (match before, repo_lstat_regular path with
-         | Some s1, Some s2
-           when repo_stamp_is_settled ~now:now_before s1
-                && equal_repo_file_stamp s1 s2
-                && repo_stamp_is_settled ~now:(Unix.gettimeofday ()) s2 ->
-           Stdlib.Mutex.protect load_all_cache_mu (fun () ->
-               if Atomic.get load_all_cache_forget_gen = start_gen then (
-                 if
-                   Hashtbl.length load_all_cache >= load_all_cache_max_entries
-                   && not (Hashtbl.mem load_all_cache path)
-                 then Hashtbl.clear load_all_cache;
-                 Hashtbl.replace load_all_cache path (s2, repos)))
-         | (Some _ | None), (Some _ | None) -> ());
-        Ok repos)
+  if not (Sys.file_exists path) then Ok []
+  else
+    match In_channel.with_open_bin path In_channel.input_all with
+    | exception Sys_error message -> Error message
+    | content -> decode_content content
 
 let written_observer : (base_path:string -> unit) Atomic.t =
   Atomic.make (fun ~base_path:_ -> ())
@@ -327,21 +262,33 @@ let write_all ~base_path (repos : repository list) =
     List.map (fun (repo : repository) -> (repo.id, toml_of_repository repo)) repos
   in
   let toml = Otoml.TomlTable [("repository", Otoml.TomlTable repo_entries)] in
-  let content = Otoml.Printer.to_string toml in
-  let saved =
-    Fun.protect
-      ~finally:(fun () -> forget_load_all_cache path)
-      (fun () -> Fs_compat.save_file_atomic_strict path content)
+  let content, decoded =
+    Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+      let content = Otoml.Printer.to_string toml in
+      content, repositories_of_content content)
   in
+  let saved = Fs_compat.save_file_atomic_strict path content in
+  (* Kept once the file is in place: until then readers find the bytes before
+     these, and would decode them again. *)
+  Atomic.set last_reading (Some { content; decoded });
   (Atomic.get written_observer) ~base_path;
   saved
+
+(* A caller can be cancelled while it waits for the lock. Once it holds the
+   lock, the read and the write inside finish: they wait for a pool worker, and
+   a sync cancelled there would leave its row at [Cloning], which no later sync
+   visits. *)
+let finish_under_lock f () =
+  match Eio_guard.execution_context () with
+  | Eio_guard.Eio_fiber -> Eio.Cancel.protect f
+  | Eio_guard.Non_eio -> f ()
 
 let with_store_lock ~base_path (f : unit -> ('value, string) result) :
     ('value, string) result =
   let path = repos_toml_path base_path in
   try
     Fs_compat.mkdir_p (Filename.dirname path);
-    File_lock_eio.with_lock path f
+    File_lock_eio.with_lock path (finish_under_lock f)
   with
   | File_lock_eio.Flock_timeout { path; attempts; _ } ->
     Stdlib.Error

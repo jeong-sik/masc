@@ -17,6 +17,7 @@
  (libraries
   masc.config_dir_resolver
   masc.fs_compat
+  masc.masc_core
   masc.masc_log
   masc.masc_process
   eio

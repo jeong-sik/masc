@@ -406,6 +406,103 @@ let test_load_accepts_zero_sync_interval () =
       | Ok repos ->
         Alcotest.failf "expected one repository, got %d" (List.length repos))
 
+let test_load_rejects_repeated_repository () =
+  with_temp_base_path (fun base_path ->
+      let path = Filename.concat base_path ".masc/config/repositories.toml" in
+      write_file path (complete_repository_toml () ^ complete_repository_toml ());
+      match Repo_store.load_all ~base_path with
+      | Error (_ : string) -> ()
+      | Ok (_ : repository list) ->
+        Alcotest.fail "a repository declared twice must be refused")
+
+let test_load_reads_a_file_changed_at_once () =
+  with_temp_base_path (fun base_path ->
+      let path = Filename.concat base_path ".masc/config/repositories.toml" in
+      (* Same length, written back to back: only the bytes tell them apart. *)
+      List.iter
+        (fun sync_interval ->
+          write_file path (complete_repository_toml ~sync_interval ());
+          match Repo_store.load_all ~base_path with
+          | Ok [ repo ] ->
+            Alcotest.(check int) "the interval in the file" sync_interval repo.sync_interval
+          | Ok repos ->
+            Alcotest.failf "expected one repository, got %d" (List.length repos)
+          | Error error -> Alcotest.fail error)
+        [ 300; 400; 300 ])
+
+let pool_jobs_named suffix =
+  let open Yojson.Safe.Util in
+  let lanes = Pool_wait.to_json () in
+  [ "read"; "background" ]
+  |> List.concat_map (fun lane -> lanes |> member lane |> member "by_name" |> to_list)
+  |> List.filter (fun job -> String.ends_with ~suffix (job |> member "name" |> to_string))
+  |> List.fold_left (fun total job -> total + (job |> member "count" |> to_int)) 0
+
+(* A write leaves its rows decoded, so the reads after it decode nothing. A
+   file someone else wrote is decoded once, on the pool. *)
+let test_rows_are_decoded_once_on_the_pool () =
+  with_temp_base_path (fun base_path ->
+      Eio_main.run @@ fun env ->
+      Eio.Switch.run @@ fun sw ->
+      Domain_pool_ref.set
+        (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+      Fun.protect ~finally:Domain_pool_ref.clear_for_tests @@ fun () ->
+      let decoded () = pool_jobs_named "Repo_store.decode_content"
+      and written () = pool_jobs_named "Repo_store.write_all" in
+      let ids () =
+        match Repo_store.load_all ~base_path with
+        | Ok repos -> List.map (fun (repo : repository) -> repo.id) repos
+        | Error error -> Alcotest.fail error
+      in
+      let written_before = written () and decoded_before = decoded () in
+      (match Repo_store.save_all ~base_path [ sample_repo "r1"; sample_repo "r2" ] with
+       | Ok () -> ()
+       | Error error -> Alcotest.fail error);
+      (match Repo_store.update_status ~base_path "r2" Paused with
+       | Ok () -> ()
+       | Error error -> Alcotest.fail error);
+      Alcotest.(check (list string)) "the rows written" [ "r1"; "r2" ] (ids ());
+      Alcotest.(check int) "one job for each write" (written_before + 2) (written ());
+      Alcotest.(check int) "no read decoded" decoded_before (decoded ());
+      write_file
+        (Filename.concat base_path ".masc/config/repositories.toml")
+        (complete_repository_toml ());
+      Alcotest.(check (list string)) "the file another program wrote" [ "demo" ] (ids ());
+      Alcotest.(check (list string)) "read again" [ "demo" ] (ids ());
+      Alcotest.(check int) "decoded once" (decoded_before + 1) (decoded ()))
+
+(* The callback runs under the store lock with nothing between it and the
+   write, so the writer is waiting for the pool when the cancellation comes. *)
+let test_a_write_cancelled_under_the_lock_finishes () =
+  with_temp_base_path (fun base_path ->
+      Eio_main.run @@ fun env ->
+      Eio.Switch.run @@ fun sw ->
+      Domain_pool_ref.set
+        (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+      Fun.protect ~finally:Domain_pool_ref.clear_for_tests @@ fun () ->
+      let saved = sample_repo "r1" in
+      (match Repo_store.save_all ~base_path [ saved ] with
+       | Ok () -> ()
+       | Error error -> Alcotest.fail error);
+      let under_lock, holds_the_lock = Eio.Promise.create () in
+      Eio.Fiber.first
+        (fun () ->
+          match
+            Repo_store.update_if_current ~base_path saved.id
+              ~matches:(fun (_ : repository) ->
+                Eio.Promise.resolve holds_the_lock ();
+                true)
+              { saved with name = "renamed" }
+          with
+          | Ok (Some (_ : repository)) -> ()
+          | Ok None -> Alcotest.fail "the row was not matched"
+          | Error error -> Alcotest.fail error)
+        (fun () -> Eio.Promise.await under_lock);
+      match Repo_store.load_all ~base_path with
+      | Ok [ repo ] -> Alcotest.(check string) "the write finished" "renamed" repo.name
+      | Ok repos -> Alcotest.failf "expected one repository, got %d" (List.length repos)
+      | Error error -> Alcotest.fail error)
+
 let run_git_quiet args =
   let devnull = Unix.openfile "/dev/null" [ Unix.O_WRONLY ] 0 in
   Fun.protect
@@ -953,6 +1050,14 @@ let () =
             test_load_rejects_negative_sync_interval;
           Alcotest.test_case "accepts zero sync_interval" `Quick
             test_load_accepts_zero_sync_interval;
+          Alcotest.test_case "rejects a repository declared twice" `Quick
+            test_load_rejects_repeated_repository;
+          Alcotest.test_case "reads a file changed at once" `Quick
+            test_load_reads_a_file_changed_at_once;
+          Alcotest.test_case "decodes rows once, on the pool" `Quick
+            test_rows_are_decoded_once_on_the_pool;
+          Alcotest.test_case "a write cancelled under the lock finishes" `Quick
+            test_a_write_cancelled_under_the_lock_finishes;
         ] );
       ( "discover",
         [

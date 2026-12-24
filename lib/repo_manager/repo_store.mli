@@ -9,7 +9,9 @@ val install_written_observer : (base_path:string -> unit) -> unit
 
 val load_all : base_path:string -> (repository list, string) result
 (** [load_all ~base_path] reads [.masc/config/repositories.toml] and returns
-    all registered repositories. Returns [Ok []] if the file does not exist. *)
+    all registered repositories. Returns [Ok []] if the file does not exist.
+    The file is read on every call. Bytes other than the last ones read or
+    written are decoded on the worker pool, and the call waits for that. *)
 
 val save_all : base_path:string -> repository list -> (unit, string) result
 (** [save_all ~base_path repos] writes [repos] to

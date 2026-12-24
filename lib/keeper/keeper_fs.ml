@@ -548,6 +548,7 @@ let save_encoded_durable_atomic_from_with
       path
       encoded_source
   =
+  let job = __FUNCTION__ in
   protect_durable_write (fun () ->
     let pieces =
       run_durable_write_stage
@@ -560,7 +561,7 @@ let save_encoded_durable_atomic_from_with
               exception re-raises here instead of being conflated with a
               pool failure and re-run inline; [run_durable_write_stage]
               classifies ordinary encoder errors as [Payload_encode] failures. *)
-           Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ encoded_source)
+           Domain_pool_ref.submit_cpu_or_inline ~name:job encoded_source)
     in
     save_pieces_durable_atomic_core
       ~before_stage

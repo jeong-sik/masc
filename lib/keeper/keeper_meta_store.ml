@@ -68,11 +68,14 @@ let snapshot_payload meta = meta |> meta_to_json |> Yojson.Safe.pretty_to_string
 
 let persist_snapshot ?ownership_root path meta =
   evict_cached_parsed_meta ~path;
-  let payload = snapshot_payload meta in
   Fun.protect
     ~finally:(fun () -> evict_cached_parsed_meta ~path)
     (fun () ->
-      Keeper_fs.save_bytes_durable_atomic ?ownership_root path payload
+      (* A long-lived Keeper's snapshot is tens of kilobytes, so the write
+         encodes it on the pool. *)
+      Keeper_fs.save_encoded_durable_atomic_from ?ownership_root path (fun () ->
+        [ snapshot_payload meta ])
+      |> Result.map (fun (_ : Unix.stats) -> ())
       |> settle_durable_replace path)
 ;;
 

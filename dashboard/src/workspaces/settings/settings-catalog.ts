@@ -71,7 +71,7 @@ export const SETTINGS_PAGES = [
         ko: '모든 Keeper에 적용됩니다. Keeper가 깨어나거나 글을 받아 일을 시작하고 마칠 때까지가 한 턴입니다.',
         en: 'Applies to every Keeper. A turn runs from when a Keeper wakes or is written to until it is done.',
       }, holds: ['autonomous.enabled', 'reactive.enabled', 'heartbeat.interval_sec', 'autonomous.wake_prompt'] },
-      { id: 'stalled', title: { ko: '멈춘 턴', en: 'Stalled turns' }, holds: ['turn.stall_retry_max', 'turn.stall_retry_interval_sec', 'heartbeat.rate_limit_backoff_cap_sec'] },
+      { id: 'stalled', title: { ko: '모델이 답하다 멈추거나 한도에 걸렸을 때', en: 'When a model stalls or hits a limit' }, holds: ['turn.stall_retry_max', 'turn.stall_retry_interval_sec', 'heartbeat.rate_limit_backoff_cap_sec'] },
       { id: 'turn', title: { ko: '한 턴에 담는 것', en: 'What a turn carries' }, holds: ['turn.admission_max_events', 'turn.compaction_anchor_max_bytes', 'turn.own_turns_max', 'turn.own_board_posts_max', 'turn.fleet_messages_max', 'wiki_contents.enabled'] },
       { id: 'answers', title: { ko: '모델의 답', en: 'Model answers' }, holds: ['turn.enable_thinking', 'turn.temperature', 'turn.first_event_timeout_sec', 'turn.stream_idle_timeout_sec', 'turn.provider_call_deadline_sec', 'heartbeat.body_timeout_sec'] },
       { id: 'approval', title: { ko: '승인', en: 'Approvals' }, holds: ['approval'] },
@@ -142,7 +142,10 @@ export const SETTINGS_PAGES = [
     about: { ko: '서버 주소와 인증서, 받아들이는 요청의 양을 정합니다.', en: 'Set the server address, its certificate and how many requests it takes.' },
     sections: [
       { id: 'address', title: { ko: '주소', en: 'Address' }, holds: ['transport.http_base_url', 'transport.host', 'transport.https_port', 'transport.tls_cert_file', 'transport.tls_key_file'] },
-      { id: 'limits', title: { ko: '받아들이는 요청의 양', en: 'Requests it takes' }, holds: ['transport.rate_limit_per_sec', 'transport.rate_burst', 'transport.agent_rate_limit_per_sec', 'transport.agent_rate_burst', 'transport.max_body_bytes', 'transport.channel_gate_max_content_bytes'] },
+      { id: 'limits', title: { ko: '받아들이는 요청의 양', en: 'Requests it takes' }, note: {
+        ko: '이보다 많이 오면 거절합니다. 요청 수가 0이면 모두 거절합니다.',
+        en: 'Requests beyond these are refused. A count of 0 refuses them all.',
+      }, holds: ['transport.rate_limit_per_sec', 'transport.rate_burst', 'transport.agent_rate_limit_per_sec', 'transport.agent_rate_burst', 'transport.max_body_bytes', 'transport.channel_gate_max_content_bytes'] },
       { id: 'shutdown', title: { ko: '켜고 끄기', en: 'Start and stop' }, holds: ['bootstrap', 'shutdown'] },
       { id: 'sessions', title: { ko: 'MCP 세션', en: 'MCP sessions' }, holds: ['session', 'transport.list_page_size'], closed: true },
       { id: 'dashboard', title: { ko: '대시보드', en: 'Dashboard' }, holds: ['dashboard', 'operator', 'tui', 'transport.dev_mutation_origins'], closed: true },

@@ -63,6 +63,8 @@ interface FieldRowProps {
   readonly saving: boolean
   /** Another setting of this page's schema, by its key. */
   readonly fieldOf: (fullKey: string) => ConfigField | undefined
+  /** How many settings the page leaves out until this one is on. */
+  readonly wakes: number
   readonly onCopyKey: (fullKey: string) => void
   readonly onChange: (field: ConfigField, value: unknown, remove?: boolean) => void
   readonly onTypedNumber: (field: ConfigField, typed: TypedNumber) => void
@@ -79,7 +81,7 @@ export function revertButtonId(fieldId: string): string {
  *  means in a picture under the line once a person starts on it, and keeps the picture, so no control moves
  *  away from under a press. */
 export function SettingsFieldRow({
-  id, field, draft, showKey, reloadOnHeading, copied, saving, fieldOf, onCopyKey, onChange, onTypedNumber, onRevert,
+  id, field, draft, showKey, reloadOnHeading, copied, saving, fieldOf, wakes, onCopyKey, onChange, onTypedNumber, onRevert,
 }: FieldRowProps) {
   const [pictured, setPictured] = useState(false)
   const title = field.label || field.key
@@ -308,6 +310,7 @@ export function SettingsFieldRow({
           <div className="set-field-desc" id=${`${id}-help`}><${MarkdownContent} text=${field.description} /></div>
         `}
         ${problem && html`<p className="set-field-problem" id=${`${id}-problem`}>${problem}</p>`}
+        ${wakes > 0 && html`<p className="set-field-desc">켜면 설정 ${wakes}개가 더 나옵니다.</p>`}
       </div>
       <div className="set-field-controls">
         ${isRemoved && html`

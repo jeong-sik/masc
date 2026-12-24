@@ -31,7 +31,7 @@ function CommandGuide({ expanded }: { readonly expanded: boolean }) {
   const [copyResult, setCopyResult] = useState<string | null>(null)
   return html`
     <details className="storage-guide ap-disclosure" open=${expanded}>
-      <summary className="ap-disclosure-trigger"><span>명령으로 다른 경로 연결</span></summary>
+      <summary className="ap-disclosure-trigger"><span>다른 폴더를 명령으로 연결</span></summary>
       <div className="ap-disclosure-body">
       <p>이름과 경로를 바꿔 MASC 서버가 도는 컴퓨터에서 실행하고 새로고침하세요.</p>
       <div className="storage-example">

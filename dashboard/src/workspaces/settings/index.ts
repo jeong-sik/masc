@@ -61,6 +61,7 @@ import {
 import type { WorkspaceViewProps } from '../types'
 import { ConnectorsPanel } from './connectors-panel'
 import { SharedStoragePanel } from './shared-storage-panel'
+import { isOff, switchOf } from './settings-switches'
 import { PARAMS_SECTION, settingsPageOf, type SettingsPageId } from './settings-catalog'
 import { type FieldDraft, forgetStagedEdits, stagedEdits, updateStagedEdits } from './settings-drafts'
 import { revertButtonId, SettingsFieldRow } from './settings-field-row'
@@ -156,6 +157,8 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     setSearch({ page: null, text: '' })
     onNavigate(addressOfPage(id))
   }, [onNavigate])
+  // The setting a link named. It is drawn even while its switch is off.
+  const [linked, setLinked] = useState<string | null>(null)
   // A command leaves the search box for the heading of the page it opens.
   const openByCommand = useCallback((id: string, address: string) => {
     setSearch({ page: null, text: '' })
@@ -265,9 +268,31 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   const keyPathsVisible = showKeyPaths || isDotKeyQuery(effectiveSearchQuery)
 
   // A search reaches every field, still under the name of its page and section.
+  // A setting whose switch is off changes nothing, so the page leaves it out and its switch says how many wait.
+  // One a person is editing stays, and a search finds every one of them.
+  const sleeping = useMemo<ReadonlyMap<string, string>>(() => {
+    const byKey = new Map((activePage?.fields ?? []).map((field) => [field.full_key, field]))
+    const valueNow = (field: ConfigField) => {
+      const draft = staged[field.full_key]?.draft
+      if (draft === undefined || draft.op === 'invalid_number') return field.current_value
+      return draft.op === 'remove' ? field.default_value : draft.value
+    }
+    return new Map([...byKey.values()].flatMap((field): [string, string][] => {
+      const key = switchOf(field)
+      const governing = key === null ? undefined : byKey.get(key)
+      return governing && isOff(valueNow(governing)) && !(field.full_key in staged) && field.full_key !== linked
+        ? [[field.full_key, governing.full_key]] : []
+    }))
+  }, [activePage, staged, linked])
   const shownSections = useMemo<readonly (SettingsSection & { readonly key: string })[]>(() => {
     const q = effectiveSearchQuery.toLowerCase()
-    if (q === '') return (activePage?.sections ?? []).map((section) => ({ ...section, key: `${activePage!.id}/${section.id}`, fields: besideSearchOrder(section.fields) }))
+    if (q === '') {
+      return (activePage?.sections ?? []).map((section) => ({
+        ...section,
+        key: `${activePage!.id}/${section.id}`,
+        fields: besideSearchOrder(section.fields).filter((field) => !sleeping.has(field.full_key)),
+      })).filter((section) => section.fields.length > 0)
+    }
     return pages.flatMap((page) => page.sections.map((section) => {
       const title = `${page.title} · ${section.title}`
       return {
@@ -279,7 +304,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
           `${field.full_key} ${field.key.replace(/[_-]/g, ' ')} ${field.label ?? ''} ${field.description} ${title}`.toLowerCase().includes(q))),
       }
     })).filter((section) => section.fields.length > 0)
-  }, [pages, activePage, effectiveSearchQuery])
+  }, [pages, activePage, effectiveSearchQuery, sleeping])
   const shownCount = shownSections.reduce((count, section) => count + section.fields.length, 0)
   // A closed section opens by itself while it holds a changed value or an edit.
   const isSectionOpen = (section: SettingsSection & { readonly key: string }) => effectiveSearchQuery !== ''
@@ -308,6 +333,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   // The section opens even where the person closed it, so the field is drawn once the page opens.
   const openField = (id: SettingsPageId, fullKey: string) => {
     selectPage(id)
+    setLinked(fullKey)
     const section = pages.find((page) => page.id === id)?.sections
       .find((entry) => entry.fields.some((field) => field.full_key === fullKey))
     pendingFocus.current = { page: id, id: fieldId(section ? rowShowing(fullKey, section.fields) : fullKey) }
@@ -624,6 +650,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
             copied=${copiedKey === field.full_key}
             saving=${busy === 'apply'}
             fieldOf=${fieldOf}
+            wakes=${effectiveSearchQuery === '' ? [...sleeping.values()].filter((key) => key === field.full_key).length : 0}
             onCopyKey=${(fullKey: string) => void copyConfigKey(fullKey)}
             onChange=${stageFieldChange}
             onTypedNumber=${stageTypedNumber}

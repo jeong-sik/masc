@@ -2448,6 +2448,9 @@ let offering_of_service (service : attached_service) =
 ;;
 
 let for_turn ~base_path ~keeper_name =
+  let states = service_states ~base_path ~keeper_name in
+  (* Every attached tool's schema is read into its typed form here. *)
+  Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ @@ fun () ->
   List.fold_left
     (fun acc state ->
        match state with
@@ -2469,7 +2472,7 @@ let for_turn ~base_path ~keeper_name =
          { offered = acc.offered @ offering.offered
          ; unusable = acc.unusable @ offering.unusable })
     { offered = []; unusable = [] }
-    (service_states ~base_path ~keeper_name)
+    states
 ;;
 
 (* Whether a read can reach the service a call names, right now, and through

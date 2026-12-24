@@ -1720,5 +1720,7 @@ let live_history_after_latest_anchor ~keepers_dir ~keeper_id messages =
   | Some ({ Keeper_compaction_atom.message_history = Some _; canonical_turns = _ } as latest)
   | Some ({ Keeper_compaction_atom.message_history = None; canonical_turns = Some _ } as latest)
     ->
-    Ok (messages_after_front ~latest messages)
+    Ok
+      (Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+         messages_after_front ~latest messages))
 ;;

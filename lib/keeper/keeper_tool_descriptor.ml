@@ -150,6 +150,12 @@ type policy =
           a sandbox-scoped read-only tool appears. *)
   }
 
+(* The schema that was checked, beside what the check found. *)
+type schema_check =
+  { checked : Yojson.Safe.t
+  ; errors : string list
+  }
+
 type t =
   { id : string
   ; capability_id : string
@@ -159,6 +165,7 @@ type t =
   ; internal_name : string
   ; description : string
   ; input_schema : Yojson.Safe.t
+  ; schema_check : schema_check
   ; model_output_projection : Tool_output.model_projection
   ; execution : execution
   ; tool_kind : tool_kind
@@ -583,6 +590,20 @@ type capability_identity =
   | Internal_name_identity
   | Named_capability of string
 
+let model_input_schema_errors ~tool_name = function
+  | `Assoc _ as schema -> (Tool_input_validation.schema_shape schema).errors
+  | other ->
+    [ Printf.sprintf
+        "input schema for %s must be an object, got %s"
+        tool_name
+        (Json_util.kind_name other)
+    ]
+;;
+
+let check_input_schema ~tool_name schema =
+  { checked = schema; errors = model_input_schema_errors ~tool_name schema }
+;;
+
 let capability_id_of_identity ~internal_name = function
   | Internal_name_identity -> internal_name
   | Named_capability capability_id -> capability_id
@@ -718,6 +739,7 @@ let descriptor
   ; internal_name
   ; description
   ; input_schema
+  ; schema_check = check_input_schema ~tool_name:internal_name input_schema
   ; model_output_projection
   ; execution
   ; tool_kind
@@ -2561,28 +2583,26 @@ let internal_descriptors : t list =
   @ masc_wiki_descriptors
 ;;
 
-let all_descriptors () = public_descriptors @ internal_descriptors
+let registered_descriptors = public_descriptors @ internal_descriptors
+let all_descriptors () = registered_descriptors
 
 let find_id id =
   List.find_opt (fun descriptor -> String.equal descriptor.id id) (all_descriptors ())
 ;;
 
-let model_input_schema_errors ~tool_name = function
-  | `Assoc _ as schema -> (Tool_input_validation.schema_shape schema).errors
-  | other ->
-    [ Printf.sprintf
-        "input schema for %s must be an object, got %s"
-        tool_name
-        (Json_util.kind_name other)
-    ]
-;;
-
+(* A turn asks this of every registered descriptor many times over, so the
+   answer is the one the descriptor was built with. A copy that replaced
+   [input_schema] holds another value than the one checked, and is checked
+   here. *)
 let model_schema_errors descriptor =
   match descriptor.input_schema_source with
   | Descriptor_owned | Canonical_registry | Keeper_projection ->
-    model_input_schema_errors
-      ~tool_name:descriptor.internal_name
-      descriptor.input_schema
+    if descriptor.schema_check.checked == descriptor.input_schema
+    then descriptor.schema_check.errors
+    else
+      model_input_schema_errors
+        ~tool_name:descriptor.internal_name
+        descriptor.input_schema
 ;;
 
 let keeper_model_names descriptor =
@@ -2638,13 +2658,16 @@ let registered_names descriptor =
   |> List.sort_uniq String.compare
 ;;
 
-let model_visible_descriptors () =
-  all_descriptors ()
-  |> List.filter (fun descriptor ->
-    match model_schema_errors descriptor, keeper_model_names descriptor with
-    | _ :: _, _ | [], [] -> false
-    | [], _ :: _ -> true)
-;;
+(* [keeper_model_names] answers [] for a descriptor with schema errors. *)
+let visible_descriptors =
+  List.filter
+    (fun descriptor ->
+      match keeper_model_names descriptor with
+      | [] -> false
+      | _ :: _ -> true)
+    registered_descriptors
+
+let model_visible_descriptors () = visible_descriptors
 
 
 

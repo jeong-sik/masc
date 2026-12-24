@@ -54,9 +54,9 @@ let test_observation_and_live_clocks () =
 
 let test_probe_preserves_refusal_order () =
   List.iter (fun (at, survives) ->
-    List.iter (fun prune ->
+    List.iter (fun asks_later ->
       let key = Window.scope_of_credential
-          ~provider_id:(Printf.sprintf "probe-%b-%f" prune at) None in
+          ~provider_id:(Printf.sprintf "probe-%b-%f" asks_later at) None in
       let refuse at why =
         Window.note_observed_exhausted_at ~scope:key ~source:Window.Payment_refused ~now:at;
         Refusal.note_refused ~scope:key ~at why in
@@ -64,7 +64,7 @@ let test_probe_preserves_refusal_order () =
       ignore (Window.spent ~scope:key ~now:12.);
       refuse 13. Refusal.Refused_without_reason;
       let probe () =
-        if prune then ignore (Window.rest ~scope:key ~now:Float.max_float);
+        if asks_later then ignore (Window.rest ~scope:key ~now:Float.max_float);
         Probe.Answered in
       let send () =
         let saved = Refusal.For_testing.snapshot () in

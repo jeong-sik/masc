@@ -412,7 +412,8 @@ let test_read_cannot_reopen_an_older_floor () =
     note 11. (Some 1.);
     if read then (
       check bool "no provider wait at expiry" true (Option.is_none (rate 12.));
-      check bool "no resurrection on a backward read" true (Option.is_none (rate 11.)));
+      check bool "asking about the expiry does not end the wait before it" true
+        (Option.is_some (rate 11.)));
     note 10. None;
     check bool "a delayed undated refusal cannot reopen the old floor" true
       (Option.is_none (rate 13.));

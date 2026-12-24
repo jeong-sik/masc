@@ -24,7 +24,7 @@ let test_expiry_preserves_the_stated_boundary () =
       Q.note_read_spent_until ~scope ~resets_at:12.;
       if read then (
         Alcotest.(check bool) "expires at the reset" false (Q.is_exhausted ~scope ~now:12.);
-        Alcotest.(check bool) "a backward read cannot reopen it" false
+        Alcotest.(check bool) "asking about the reset does not end it before" true
           (Q.is_exhausted ~scope ~now:11.));
       Q.note_observed_exhausted_at ~scope:sibling ~source:Q.Payment_refused ~now:noted;
       Alcotest.(check bool) "only refusals at the reset or later take effect"
@@ -93,9 +93,9 @@ let test_window_lifecycle () =
     None
     (Q.active_until ~scope ~now:500.0);
   Alcotest.(check (option (float 0.0)))
-    "expiry pruned the entry (no resurrection at an earlier now)"
-    None
-    (Q.active_until ~scope ~now:0.0)
+    "and asking about the reset leaves the time before it"
+    (Some 500.0)
+    (Q.active_until ~scope ~now:499.9)
 
 let test_later_reset_extends_earlier_is_ignored () =
   reset ();

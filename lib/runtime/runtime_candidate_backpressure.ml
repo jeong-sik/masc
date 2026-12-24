@@ -199,19 +199,15 @@ let note_unstarted_answer_at ~answered_at ~candidate =
 let note_unstarted_answer ~candidate =
   note_unstarted_answer_at ~answered_at:(now ()) ~candidate
 
-(* An unchanged read linearizes at the atomic load. If pruning races
-   with a publication, re-evaluate expiry against the new observation. *)
-let rec observe_at ~now ~candidate =
+(* A read changes nothing: a view also asks about a later time. The next
+   refusal drops the waits that have passed. *)
+let observe_at ~now ~candidate =
   let current = Atomic.get candidate.observation in
   let waits = active_waits ~now current.waits in
-  if waits == current.waits then current
-  else
-    let pruned = { current with waits } in
-    if Atomic.compare_and_set candidate.observation current pruned then pruned
-    else observe_at ~now ~candidate
+  if waits == current.waits then current else { current with waits }
 
 (* An expired hint still dates the last refusal. Timed evidence only
-   comes from active waits so a backward read cannot revive a hint. *)
+   comes from active waits. *)
 let undated observation =
   match observation.backpressure.rate_limit with
   | Some (Unknown_scope_rate_limit { retry_after = Some _; _ }) -> None

@@ -634,14 +634,18 @@ let iter_all ~masc_root ~f =
     with_statement
       store.db
       ~operation:"read retained tool metrics"
-      "SELECT record_id, ts, tool_name, disposition, duration_ms \
-       FROM tool_metric_events ORDER BY ts, record_id"
+      "SELECT tool_name, disposition, duration_ms FROM tool_metric_events"
       (fun statement ->
         let count = ref 0 in
         let rec loop () =
           match Sqlite3.step statement with
           | Sqlite3.Rc.ROW ->
-            let* () = f (row_of_statement statement) in
+            let* () =
+              f
+                ~tool_name:(Sqlite3.column_text statement 0)
+                ~disposition:(Sqlite3.column_text statement 1)
+                ~duration_ms:(Sqlite3.column_double statement 2)
+            in
             Stdlib.incr count;
             loop ()
           | Sqlite3.Rc.DONE -> Ok !count

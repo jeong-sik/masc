@@ -31,8 +31,14 @@ val prune : masc_root:string -> retention_days:int -> (int, string) result
 
 val iter_all :
   masc_root:string ->
-  f:(row -> (unit, string) result) ->
+  f:
+    (tool_name:string ->
+     disposition:string ->
+     duration_ms:float ->
+     (unit, string) result) ->
   (int, string) result
+(** Every stored call, in no particular order. The first [Error] of [f] ends
+    the read. *)
 
 (** Recent and series readers treat a missing database as empty.
     A broken link, an invalid parent, or a file that cannot be read returns

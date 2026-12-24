@@ -681,6 +681,9 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                     ${keeper.directory_issue && html`
                       <div className="kp-diag-row"><strong>설정 오류</strong>: ${keeper.directory_issue}</div>
                     `}
+                    ${keeper.boot_refusal && html`
+                      <div className="kp-diag-row"><strong>켜지 못한 까닭</strong>: ${keeper.boot_refusal}</div>
+                    `}
                     ${keeper.runtime_blocker_summary && html`
                       <div className="kp-diag-row">
                         <strong>차단 사유</strong>: ${keeper.runtime_blocker_summary}

@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<66f305a63ba9747c818e684052fe597f>>
- * @relayHash b7d8d83f4a875e04f3076384af897e14
+ * @generated SignedSource<<353bcb0fbed46db772cdc5a5199faf21>>
+ * @relayHash 16680816919390a37bd857c17c077b68
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 2347f2921d3deaf265dbb554996251742785d5d04e7c220e7b8a6e1f0854e56e
+// @relayRequestID 7da218fde12711a1eb32fd49f08782c7587c6812380f08f33bfc7bf75a2c00e2
 
 import { ConcreteRequest } from 'relay-runtime';
 export type KeeperAttentionState = "BLOCKED" | "CLEAR" | "RETRYING" | "%future added value";
@@ -48,6 +48,7 @@ export type KeeperRosterRelayQuery$data = {
           readonly state: KeeperAttentionState;
           readonly summary: string | null | undefined;
         };
+        readonly bootRefusal: string | null | undefined;
         readonly candleAccountRevision: string | null | undefined;
         readonly candleBalanceMilli: string | null | undefined;
         readonly group: string | null | undefined;
@@ -84,6 +85,7 @@ export type KeeperRosterRelayQuery$data = {
           readonly state: KeeperAttentionState;
           readonly summary: string | null | undefined;
         };
+        readonly bootRefusal: string | null | undefined;
         readonly candleAccountRevision: string | null | undefined;
         readonly candleBalanceMilli: string | null | undefined;
         readonly context: {
@@ -445,10 +447,17 @@ v22 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "reason",
+  "name": "bootRefusal",
   "storageKey": null
 },
 v23 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "reason",
+  "storageKey": null
+},
+v24 = {
   "alias": null,
   "args": null,
   "concreteType": null,
@@ -520,7 +529,7 @@ v23 = {
     {
       "kind": "InlineFragment",
       "selections": [
-        (v22/*:: as any*/)
+        (v23/*:: as any*/)
       ],
       "type": "KeeperPortraitUnavailable",
       "abstractKey": null
@@ -528,21 +537,21 @@ v23 = {
   ],
   "storageKey": null
 },
-v24 = {
+v25 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "candleBalanceMilli",
   "storageKey": null
 },
-v25 = {
+v26 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "candleAccountRevision",
   "storageKey": null
 },
-v26 = {
+v27 = {
   "alias": null,
   "args": null,
   "concreteType": null,
@@ -659,6 +668,7 @@ v26 = {
           "name": "runtimeBlockerSignature",
           "storageKey": null
         },
+        (v22/*:: as any*/),
         {
           "alias": null,
           "args": null,
@@ -709,7 +719,7 @@ v26 = {
           "plural": false,
           "selections": [
             (v15/*:: as any*/),
-            (v22/*:: as any*/)
+            (v23/*:: as any*/)
           ],
           "storageKey": null
         },
@@ -851,9 +861,9 @@ v26 = {
           ],
           "storageKey": null
         },
-        (v23/*:: as any*/),
         (v24/*:: as any*/),
-        (v25/*:: as any*/)
+        (v25/*:: as any*/),
+        (v26/*:: as any*/)
       ],
       "type": "KeeperRosterReady",
       "abstractKey": null
@@ -874,9 +884,10 @@ v26 = {
           "name": "preparationRequirements",
           "storageKey": null
         },
-        (v23/*:: as any*/),
+        (v22/*:: as any*/),
         (v24/*:: as any*/),
-        (v25/*:: as any*/)
+        (v25/*:: as any*/),
+        (v26/*:: as any*/)
       ],
       "type": "KeeperRosterDeclared",
       "abstractKey": null
@@ -922,9 +933,9 @@ v26 = {
           "name": "persistedActivationMode",
           "storageKey": null
         },
-        (v23/*:: as any*/),
         (v24/*:: as any*/),
-        (v25/*:: as any*/)
+        (v25/*:: as any*/),
+        (v26/*:: as any*/)
       ],
       "type": "KeeperRosterUnreadable",
       "abstractKey": null
@@ -964,7 +975,7 @@ return {
             "plural": true,
             "selections": [
               (v13/*:: as any*/),
-              (v26/*:: as any*/)
+              (v27/*:: as any*/)
             ],
             "storageKey": null
           }
@@ -1006,7 +1017,7 @@ return {
             "plural": true,
             "selections": [
               (v13/*:: as any*/),
-              (v26/*:: as any*/),
+              (v27/*:: as any*/),
               {
                 "alias": null,
                 "args": null,
@@ -1023,16 +1034,16 @@ return {
     ]
   },
   "params": {
-    "cacheID": "b7d8d83f4a875e04f3076384af897e14",
-    "id": "2347f2921d3deaf265dbb554996251742785d5d04e7c220e7b8a6e1f0854e56e",
+    "cacheID": "16680816919390a37bd857c17c077b68",
+    "id": "7da218fde12711a1eb32fd49f08782c7587c6812380f08f33bfc7bf75a2c00e2",
     "metadata": {},
     "name": "KeeperRosterRelayQuery",
     "operationKind": "query",
-    "text": "query KeeperRosterRelayQuery(\n  $fresh: Boolean\n  $name: String\n  $offset: Int\n) {\n  keepers(fresh: $fresh, name: $name, offset: $offset) {\n    observerInstanceId\n    total\n    limit\n    truncated\n    offset\n    nextOffset\n    rosterRevision\n    candle {\n      __typename\n      ... on KeeperCandleReady {\n        status\n      }\n      ... on KeeperCandleOff {\n        status\n      }\n      ... on KeeperCandleDisabled {\n        status\n      }\n    }\n    members {\n      name\n      observation {\n        __typename\n        ... on KeeperRosterReady {\n          group\n          ownership {\n            kind\n            ownerAccountId\n          }\n          meta {\n            sandboxProfile\n          }\n          status\n          phase\n          health\n          paused\n          keepaliveRunning\n          activationMode\n          runtimeId\n          context {\n            contextRatio\n            contextTokens\n            contextMax\n            provenance\n            estimatedContextRatio\n            metricsUnavailableReason\n          }\n          attention {\n            state\n            summary\n          }\n          runtimeBlockerSummary\n          runtimeBlockerSignature\n          runtimePathRest {\n            status\n            runtimeId\n            releaseAt\n            releaseBasis\n          }\n          operatorDisposition\n          operatorDispositionReason\n          receiptDisposition {\n            kind\n            reason\n          }\n          failingSince\n          nextAction\n          runtimeLaneObservationJson\n          lastFailure {\n            cause\n            atUnix\n          }\n          recentTurns {\n            knownSince\n            slots {\n              startsAt\n              ok\n              rested\n              failed\n              scheduled\n              reacted\n              chat\n              own\n              unknown\n            }\n          }\n          portrait {\n            __typename\n            ... on KeeperPortraitReady {\n              equipment {\n                face\n                neck\n                head\n                hand\n                base\n                back\n              }\n            }\n            ... on KeeperPortraitUnavailable {\n              reason\n            }\n          }\n          candleBalanceMilli\n          candleAccountRevision\n        }\n        ... on KeeperRosterDeclared {\n          group\n          ownership {\n            kind\n            ownerAccountId\n          }\n          status\n          phase\n          keepaliveRunning\n          attention {\n            state\n            summary\n          }\n          preparationRequirements\n          portrait {\n            __typename\n            ... on KeeperPortraitReady {\n              equipment {\n                face\n                neck\n                head\n                hand\n                base\n                back\n              }\n            }\n            ... on KeeperPortraitUnavailable {\n              reason\n            }\n          }\n          candleBalanceMilli\n          candleAccountRevision\n        }\n        ... on KeeperRosterUnreadable {\n          group\n          ownership {\n            kind\n            ownerAccountId\n          }\n          keepaliveRunning\n          effectiveMetaError {\n            message\n          }\n          persistedMeta {\n            sandboxProfile\n          }\n          persistedActivationMode\n          portrait {\n            __typename\n            ... on KeeperPortraitReady {\n              equipment {\n                face\n                neck\n                head\n                hand\n                base\n                back\n              }\n            }\n            ... on KeeperPortraitUnavailable {\n              reason\n            }\n          }\n          candleBalanceMilli\n          candleAccountRevision\n        }\n      }\n      id\n    }\n  }\n}\n"
+    "text": "query KeeperRosterRelayQuery(\n  $fresh: Boolean\n  $name: String\n  $offset: Int\n) {\n  keepers(fresh: $fresh, name: $name, offset: $offset) {\n    observerInstanceId\n    total\n    limit\n    truncated\n    offset\n    nextOffset\n    rosterRevision\n    candle {\n      __typename\n      ... on KeeperCandleReady {\n        status\n      }\n      ... on KeeperCandleOff {\n        status\n      }\n      ... on KeeperCandleDisabled {\n        status\n      }\n    }\n    members {\n      name\n      observation {\n        __typename\n        ... on KeeperRosterReady {\n          group\n          ownership {\n            kind\n            ownerAccountId\n          }\n          meta {\n            sandboxProfile\n          }\n          status\n          phase\n          health\n          paused\n          keepaliveRunning\n          activationMode\n          runtimeId\n          context {\n            contextRatio\n            contextTokens\n            contextMax\n            provenance\n            estimatedContextRatio\n            metricsUnavailableReason\n          }\n          attention {\n            state\n            summary\n          }\n          runtimeBlockerSummary\n          runtimeBlockerSignature\n          bootRefusal\n          runtimePathRest {\n            status\n            runtimeId\n            releaseAt\n            releaseBasis\n          }\n          operatorDisposition\n          operatorDispositionReason\n          receiptDisposition {\n            kind\n            reason\n          }\n          failingSince\n          nextAction\n          runtimeLaneObservationJson\n          lastFailure {\n            cause\n            atUnix\n          }\n          recentTurns {\n            knownSince\n            slots {\n              startsAt\n              ok\n              rested\n              failed\n              scheduled\n              reacted\n              chat\n              own\n              unknown\n            }\n          }\n          portrait {\n            __typename\n            ... on KeeperPortraitReady {\n              equipment {\n                face\n                neck\n                head\n                hand\n                base\n                back\n              }\n            }\n            ... on KeeperPortraitUnavailable {\n              reason\n            }\n          }\n          candleBalanceMilli\n          candleAccountRevision\n        }\n        ... on KeeperRosterDeclared {\n          group\n          ownership {\n            kind\n            ownerAccountId\n          }\n          status\n          phase\n          keepaliveRunning\n          attention {\n            state\n            summary\n          }\n          preparationRequirements\n          bootRefusal\n          portrait {\n            __typename\n            ... on KeeperPortraitReady {\n              equipment {\n                face\n                neck\n                head\n                hand\n                base\n                back\n              }\n            }\n            ... on KeeperPortraitUnavailable {\n              reason\n            }\n          }\n          candleBalanceMilli\n          candleAccountRevision\n        }\n        ... on KeeperRosterUnreadable {\n          group\n          ownership {\n            kind\n            ownerAccountId\n          }\n          keepaliveRunning\n          effectiveMetaError {\n            message\n          }\n          persistedMeta {\n            sandboxProfile\n          }\n          persistedActivationMode\n          portrait {\n            __typename\n            ... on KeeperPortraitReady {\n              equipment {\n                face\n                neck\n                head\n                hand\n                base\n                back\n              }\n            }\n            ... on KeeperPortraitUnavailable {\n              reason\n            }\n          }\n          candleBalanceMilli\n          candleAccountRevision\n        }\n      }\n      id\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "870f5d5738447b22427672ab9c883937";
+(node as any).hash = "d4636908aff0a1bafc1bf765a37f01de";
 
 export default node;

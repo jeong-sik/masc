@@ -619,6 +619,7 @@ let test_v25_data_pipeline_decoders () =
                   "lastFailure": null,
                   "runtimeBlockerSummary": null,
                   "runtimeBlockerSignature": null,
+                  "bootRefusal": null,
                   "attention": { "state": "CLEAR" },
                   "runtimeLaneObservationJson": "{\"turn\":{\"turn_count\":77}}",
                   "runtimePathRest": { "status": "SERVING", "runtimeId": "alice.opus", "releaseAt": null, "releaseBasis": null },

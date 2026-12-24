@@ -143,6 +143,7 @@ type roster_ready_row =
   ; rr_last_failure : last_failure option
   ; rr_runtime_blocker_summary : string option
   ; rr_runtime_blocker_signature : string option
+  ; rr_boot_refusal : string option
   ; rr_attention : attention
   ; rr_runtime_lane_observation_json : string option
   ; rr_runtime_path_rest : path_rest
@@ -171,6 +172,7 @@ type roster_declared_row =
   ; rd_keepalive_running : bool
   ; rd_attention : attention
   ; rd_preparation_requirements : Keeper_declared_roster.requirement list
+  ; rd_boot_refusal : string option
   ; rd_portrait : Portrait.t
   ; rd_candle_balance_milli : string option
   ; rd_candle_account_revision : string option
@@ -479,8 +481,8 @@ let group_of_declaration = function
   | Keeper_declared_roster.Group_unread -> None
   | Keeper_declared_roster.Group_declared group -> group
 
-let roster_row_of_reading ~authz_state ~portrait ~candle_balance ~candle_revision
-    (row : Keeper_roster_row.row) =
+let roster_row_of_reading ~authz_state ~boot_refusal ~portrait ~candle_balance
+    ~candle_revision (row : Keeper_roster_row.row) =
   let name = Keeper_id.Keeper_name.to_string (Keeper_roster_row.row_name row) in
   let ownership = ownership_of_name authz_state name in
   let portrait = Portrait.of_reading ~keeper:name (portrait name) in
@@ -498,6 +500,7 @@ let roster_row_of_reading ~authz_state ~portrait ~candle_balance ~candle_revisio
         ; rd_keepalive_running = false
         ; rd_attention = attention_of_reading Keeper_declared_roster.attention
         ; rd_preparation_requirements = declared.requirements
+        ; rd_boot_refusal = boot_refusal name
         ; rd_portrait = portrait
         ; rd_candle_balance_milli = balance
         ; rd_candle_account_revision = revision
@@ -553,6 +556,7 @@ let roster_row_of_reading ~authz_state ~portrait ~candle_balance ~candle_revisio
               ready.last_failure
         ; rr_runtime_blocker_summary = ready.runtime_blocker_summary
         ; rr_runtime_blocker_signature = ready.runtime_blocker_signature
+        ; rr_boot_refusal = boot_refusal name
         ; rr_attention = attention_of_reading ready.attention
         ; rr_runtime_lane_observation_json =
             Option.map
@@ -582,10 +586,13 @@ let roster_row_of_reading ~authz_state ~portrait ~candle_balance ~candle_revisio
 
 (* Every roster row is listed under a Keeper name (Keeper_roster_row.row_name),
    so every row is a Keeper. *)
-let keeper_of_row ~authz_state ~portrait ~candle_balance ~candle_revision ~turns row =
+let keeper_of_row ~(auth : authorized) ~portrait ~candle_balance ~candle_revision ~turns
+    row =
   { keeper_name = Keeper_roster_row.row_name row
   ; observation =
-      roster_row_of_reading ~authz_state ~portrait ~candle_balance ~candle_revision row
+      roster_row_of_reading ~authz_state:auth.authz_state
+        ~boot_refusal:(Keeper_runtime.boot_refusal auth.config) ~portrait
+        ~candle_balance ~candle_revision row
   ; turns
   }
 
@@ -662,8 +669,7 @@ let read_keepers_page ~(auth : authorized) ~turns ~fresh ~limit ~name ~offset =
           { rp_observer_instance_id = instance
           ; rp_keepers =
               List.map
-                (keeper_of_row ~authz_state:auth.authz_state ~portrait
-                   ~candle_balance ~candle_revision ~turns)
+                (keeper_of_row ~auth ~portrait ~candle_balance ~candle_revision ~turns)
                 rows
           ; rp_count = List.length rows
           ; rp_total = page.total
@@ -944,8 +950,8 @@ let keeper_reader ~(auth : authorized) : keeper_reader =
           | None -> Graphql_node_ref.Hidden
           | Some { Keeper_tool_surface.keeper_row; keeper_portrait } ->
               Graphql_node_ref.Found
-                (keeper_of_row ~authz_state:auth.authz_state ~portrait:keeper_portrait
-                   ~candle_balance ~candle_revision ~turns keeper_row))
+                (keeper_of_row ~auth ~portrait:keeper_portrait ~candle_balance
+                   ~candle_revision ~turns keeper_row))
       in
       let loaded = ref Name_map.empty in
       fun keeper_name ->
@@ -1415,6 +1421,10 @@ let make_roster_types ~node_typ ~turn_entry_union ~inject_turn_entry ~turns_snap
             ~args:Arg.[]
             ~resolve:(fun _ (r : roster_ready_row) ->
               r.rr_runtime_blocker_signature)
+        ; Schema.field "bootRefusal"
+            ~typ:Schema.string
+            ~args:Arg.[]
+            ~resolve:(fun _ (r : roster_ready_row) -> r.rr_boot_refusal)
         ; Schema.field "attention"
             ~typ:(Schema.non_null attention_typ)
             ~args:Arg.[]
@@ -1538,6 +1548,10 @@ let make_roster_types ~node_typ ~turn_entry_union ~inject_turn_entry ~turns_snap
             ~args:Arg.[]
             ~resolve:(fun _ (r : roster_declared_row) ->
               r.rd_preparation_requirements)
+        ; Schema.field "bootRefusal"
+            ~typ:Schema.string
+            ~args:Arg.[]
+            ~resolve:(fun _ (r : roster_declared_row) -> r.rd_boot_refusal)
         ; Schema.field "portrait"
             ~typ:(Schema.non_null portrait_typ)
             ~args:Arg.[]

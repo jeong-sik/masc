@@ -78,6 +78,7 @@ export const keeperRosterRelayQuery = graphql`
             }
             runtimeBlockerSummary
             runtimeBlockerSignature
+            bootRefusal
             runtimePathRest {
               status
               runtimeId
@@ -144,6 +145,7 @@ export const keeperRosterRelayQuery = graphql`
               summary
             }
             preparationRequirements
+            bootRefusal
             portrait {
               __typename
               ... on KeeperPortraitReady {
@@ -378,6 +380,7 @@ export function mapRelayKeeperRosterPage(
           attention: attRes.value,
           runtime_blocker_summary: asNonEmptyString(row.runtimeBlockerSummary),
           runtime_blocker_signature: asNonEmptyString(row.runtimeBlockerSignature),
+          boot_refusal: asNonEmptyString(row.bootRefusal),
           runtime_path_rest: decodeKeeperPathRest({
             status: restStatusRes.value,
             runtime_id: row.runtimePathRest.runtimeId,
@@ -443,6 +446,7 @@ export function mapRelayKeeperRosterPage(
           attention: attRes.value,
           runtime_blocker_summary: null,
           runtime_blocker_signature: null,
+          boot_refusal: asNonEmptyString(row.bootRefusal),
           runtime_path_rest: null,
           operator_disposition: null,
           operator_disposition_reason: null,

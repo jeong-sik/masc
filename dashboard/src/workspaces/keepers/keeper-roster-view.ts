@@ -76,7 +76,7 @@ export function isKeeperPathResting(
 }
 
 export function needsRosterAttention(k: KeeperRosterItem): boolean {
-  return k.attention.state === 'blocked'
+  return k.attention.state === 'blocked' || k.boot_refusal != null
 }
 
 export function filterAndSortRoster(

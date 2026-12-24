@@ -91,6 +91,7 @@ type preparation_requirement =
 type declared_keeper = {
   name : string;
   requirements : preparation_requirement list;
+  boot_refusal : string option;
 }
 
 type keepers_roster = {
@@ -328,7 +329,13 @@ let decode_gql_roster_member ~observed_at
       let requirements =
         List.map preparation_requirement_of_gql d.preparation_requirements
       in
-      Ok (Roster_declared { name; requirements })
+      Ok
+        (Roster_declared
+           {
+             name;
+             requirements;
+             boot_refusal = Option.bind d.declared_boot_refusal gql_nonblank_opt;
+           })
   | Keepers_roster_graphql_t.KeeperRosterUnreadable u ->
       Ok
         (Roster_unreadable

@@ -4137,6 +4137,7 @@ type KeeperRosterDeclared {
   keepaliveRunning: Boolean!
   attention: KeeperAttention!
   preparationRequirements: [KeeperPreparationRequirement!]!
+  bootRefusal: String
   portrait: KeeperPortraitReading!
   candleBalanceMilli: String
   candleAccountRevision: String
@@ -4172,6 +4173,7 @@ type KeeperRosterReady {
   lastFailure: KeeperLastFailure
   runtimeBlockerSummary: String
   runtimeBlockerSignature: String
+  bootRefusal: String
   attention: KeeperAttention!
   runtimeLaneObservationJson: String
   runtimePathRest: KeeperPathRest!

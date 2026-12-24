@@ -259,22 +259,12 @@ let bind_package ~source_path ~source_revision ~id fields
   let manifest_path = observed.manifest_path and files = observed.files in
   let package = observed.package in
   (* The worker of a carried package is the one this server's install
-     provides: a container starts only from an image built from this server's
-     own copy of the image inputs (RFC server-carries-its-exact-worker-packages
-     3.3), and a host worker only from the file beside the MASC executable (RFC
+     provides: it starts only from the file beside the MASC executable (RFC
      server-carries-its-machine-addon-packages 3.4). *)
   let* package = match package_source, package.execution with
     | Manifest_path, (Lane_addon_types.Container _ | Lane_addon_types.Host_process _) -> Ok package
-    | Carried carried, Lane_addon_types.Container container ->
-        (match Lane_addon_carried.image carried with
-         | None ->
-             Error (Printf.sprintf "package %s runs in a container but carries no Dockerfile"
-               (Lane_addon_carried.name carried))
-         | Some image ->
-             let image_label : Lane_addon_types.image_label =
-               { label_key = Lane_addon_carried.image_label; label_value = image.Lane_addon_carried.image_digest } in
-             Ok { package with execution =
-                    Lane_addon_types.Container { container with image_label = Some image_label } })
+    | Carried carried, Lane_addon_types.Container _ ->
+        Error (Printf.sprintf "the carried package %s does not run on the host" (Lane_addon_carried.name carried))
     | Carried _, Lane_addon_types.Host_process host ->
         Ok { package with execution =
                Lane_addon_types.Host_process { host with command_lookup = Lane_addon_types.Beside_masc } } in

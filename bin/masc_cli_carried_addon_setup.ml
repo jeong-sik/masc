@@ -2,7 +2,6 @@ module Setup = Masc.Carried_addon_setup
 
 let failed_package_exit = 1
 let refused_exit = 2
-let docker_command = "docker"
 
 let refresh_operator_addons ~base_path =
   let uid = Unix.getuid () in
@@ -16,7 +15,7 @@ let refresh_operator_addons ~base_path =
 let run ~base_path ~declared ~host_packages =
   let scope = if declared then Setup.Declared else Setup.Every_carried in
   let host_packages = if host_packages then Setup.Write_host_packages else Setup.Skip_host_packages in
-  match Setup.run ~base_path ~docker:docker_command ~scope ~host_packages with
+  match Setup.run ~base_path ~scope ~host_packages with
   | Error error ->
     prerr_endline ("masc carried-addon-setup: " ^ Setup.error_message error);
     refused_exit

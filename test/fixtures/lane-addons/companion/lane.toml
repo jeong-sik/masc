@@ -1,0 +1,25 @@
+# Test-only: a second admitted tool export for
+# test_keeper_addon_deferred_runtime, whose executable is also this worker.
+id = "companion"
+revision = "0.1.0"
+title = "Companion"
+ui_category = "memory_judgment"
+runtime = "host_process"
+contributions = ["derive"]
+command = ["companion", "--state-dir", "{state_dir}"]
+
+[world.state]
+mode = "persistent"
+
+[world.tools]
+export = ["companion_read"]
+invocation = "host_context"
+
+[world.outputs.requests]
+lanes = ["companion/requests"]
+
+[resources]
+max_reply_bytes = 4194304
+
+[interface]
+binding_schema = '''{"type":"object","properties":{"sources":{"type":"array","maxItems":0,"items":{"type":"object","properties":{},"additionalProperties":false}}},"required":["sources"],"additionalProperties":false}'''

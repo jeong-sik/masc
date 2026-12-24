@@ -49,7 +49,7 @@ Dashboard의 **New TOML / Edit TOML**과 Keeper의 선언 편집 도구도 같�
 
 | 이름 | 실행 방식 | 싣는 파일 |
 |---|---|---|
-| `candle-appraiser` | Docker 컨테이너 | `addons/<이름>/` 아래 `.toml`·`.json`·`.py` 파일과 `Dockerfile` |
+| `candle-appraiser` | `host_process`, `masc-addon-worker candle-appraiser` | `addons/candle-appraiser/lane.toml`과 `schemas/` 아래 `.json` 파일 |
 | `dos-machine-host`, `msx-machine-host` | `host_process` | `addons/dos-machine/`·`addons/msx-machine/`의 `lane.host.toml`과 `skills/` 아래 `.md` 파일 |
 | `webhook` | `host_process`, `masc-addon-worker webhook` | `addons/webhook/lane.toml` |
 | `camera` | `host_process`, `masc-addon-worker camera` | `addons/camera/lane.toml` |
@@ -63,9 +63,9 @@ Dashboard의 **New TOML / Edit TOML**과 Keeper의 선언 편집 도구도 같�
 그래서 revision을 올리지 않은 변경도 새 폴더를 쓴다. 내용이 같은 업그레이드는 같은 폴더를 그대로 쓴다.
 서버는 폴더가 이 빌드가 가진 파일과 같을 때만 선언을 받는다.
 
-`masc carried-addon-setup --base-path <base-path>`가 그 폴더를 쓴다. 컨테이너 패키지는 manifest가 적은
-Docker 이미지도 만든다. `scripts/install-local-build.sh`는 설치 끝에 이 명령을 부른다.
-`--declared`를 주면 workspace의 선언이 `package`로 부르는 package와 `masc-addon-worker`가 도는 다섯 package를
+`masc carried-addon-setup --base-path <base-path>`가 그 폴더를 쓴다.
+`scripts/install-local-build.sh`는 설치 끝에 이 명령을 부른다.
+`--declared`를 주면 workspace의 선언이 `package`로 부르는 package와 `masc-addon-worker`가 도는 여섯 package를
 설치한다. 선언은 서버와 같은 규칙으로 읽고, 폴더가 아직 없어도 이름은 센다. 릴리스 설치(`scripts/install.sh`)는
 설치마다 이렇게 부른다.
 
@@ -83,32 +83,23 @@ Docker 이미지도 만든다. `scripts/install-local-build.sh`는 설치 끝에
 등록 파일을 두지 않은 워크스페이스는 기존 패키지 설치만 수행한다.
 
 - 폴더가 없을 때만 쓴다. 이미 있는 폴더는 다시 쓰지 않는다. 파일이 다른 폴더는 그 파일 이름을 적어 알린다.
-- 이미지는 `Dockerfile`과 공용 모듈 `exact_worker.py`·`protocol.py`와 호스트가 생성한 `lane_worker_wire.py`로 만든다. package 자기 파일은 이미지에
-  넣지 않고 worker가 폴더를 `/addon`으로 마운트해 읽는다.
-- 이미지에 빌드 입력 전체의 digest를 label `masc.lane.carried.digest`로 붙인다. 같은 label의 이미지가 있으면
-  다시 만들지 않는다.
-- Docker가 없거나 빌드가 실패하면 그 package만 실패로 알리고 나머지는 계속한다. 선언은 쓰지 않는다.
+- 폴더를 쓰지 못하면 그 package만 실패로 알리고 나머지는 계속한다. 선언은 쓰지 않는다.
 - DOS·MSX `host_process` 패키지는 `--host-packages`를 줄 때만 쓴다. `scripts/install-local-build.sh`는 DOS·MSX
   worker를 masc 옆에 깐 실행에서만 이 옵션을 준다. 옵션이 없으면 이름만 한 줄 적고 건너뛴다.
   worker를 깔지 않은 설치가 새 패키지를 옛 worker와 짝짓지 않게 하려는 것이다.
-- `webhook`·`camera`·`operator-quiz`·`signal-triggers`·`trpg-table`은 옵션 없이 쓴다. 이 다섯을 도는 `masc-addon-worker`는 설치마다 같은 빌드에서 masc 옆에 깔린다.
-- 이 다섯은 `--declared`에서도 선언이 없어도 쓴다. 그래서 대시보드에서 처음 만든 webhook·신호 모듈도 폴더를 찾는다.
+- 나머지 여섯은 옵션 없이 쓴다. 이 여섯을 도는 `masc-addon-worker`는 설치마다 같은 빌드에서 masc 옆에 깔린다.
+- 이 여섯은 `--declared`에서도 선언이 없어도 쓴다. 그래서 대시보드에서 처음 만든 webhook·신호 모듈도 폴더를 찾는다.
 
 - 폴더가 없으면 패키지가 설치되지 않았다고 거절한다.
 - 파일이 빠졌거나, 더 있거나, 바이트가 다르면 그 파일 이름을 적어 거절한다.
 - 폴더 안의 심볼릭 링크도 다른 파일로 보고 거절한다.
 - 서버가 모르는 이름이면 서버가 가진 이름을 나열해 거절한다.
-- worker를 띄울 때 manifest의 이미지 이름이 가리키는 이미지 ID를 풀고, 그 ID의 label
-  `masc.lane.carried.digest`가 이 서버의 digest와 같은지 본다. 다르거나 없으면 붙지 않는다.
-  다른 masc 판의 `masc carried-addon-setup`이 같은 태그로 이미지를 다시 만든 경우다.
-  이 서버의 `masc carried-addon-setup`을 다시 돌리면 맞는 이미지가 생긴다.
-- `host_process` 패키지의 worker는 masc 실행 파일 옆에서만 찾는다. `PATH`는 보지 않는다.
+- 이 패키지들의 worker는 masc 실행 파일 옆에서만 찾는다. `PATH`는 보지 않는다.
   옆에 없으면 붙지 않고, 「is not installed beside MASC」로 알린다. 다른 판의 worker가 `PATH`에
   있어도 쓰지 않는다.
-- `host_process` 패키지는 다른 `host_process` 선언처럼 운영자 설정의 선언에서만 뜬다. Keeper가 저장한 선언은
+- 다른 `host_process` 선언처럼 운영자 설정의 선언에서만 뜬다. Keeper가 저장한 선언은
   「host_process execution requires operator configuration」으로 거절한다.
-- 이 확인들은 `package` 선언에만 있다. `manifest_path` 선언은 label을 보지 않고 worker를 `PATH`에서 찾으며,
-  revision도 그대로다.
+- 이 확인들은 `package` 선언에만 있다. `manifest_path` 선언은 worker를 `PATH`에서 찾는다.
   같은 폴더라도 `manifest_path`를 `package`로 바꾸면 revision이 바뀌어 worker를 새로 띄운다.
 
 `package` 키를 모르는 서버 빌드는 그 선언을 거절한다. 그런 서버로 되돌릴 때는 선언의 `package`를
@@ -582,7 +573,7 @@ host가 호출하지 않는다.
 - `lane_host_requests`: 패키지가 기다리는 요청 전부를 `{"requests": [...]}` 로 돌려준다. 첫 호출에는 인자가 없다.
   - manifest 의 `[world]` 테이블에 `host_request_pages = true` 가 있는 패키지는 여러 장으로 답한다. 한 장은 기다리는 요청을 request id 가 커지는 바이트 순서로, 답 하나의 frame 에 들어가는 만큼 싣는다. 답의 모양은 같은 `{"requests": [...]}` 다.
   - host 는 장의 마지막 request id 를 `{"after": "id"}` 인자로 넘겨 다음 장을 받고, 빈 장을 받으면 멈춘다. id 가 `after` 보다 크지 않거나 앞 id 보다 크지 않은 장이 오면 그 목록을 거절한다.
-  - 장의 첫 요청이 혼자서도 frame 에 들어가지 않으면 패키지는 오류로 답한다. 그 요청을 건너뛰지 않는다.
+  - 혼자서도 frame 에 들어가지 않는 요청은 장에 싣지 않고 다음 요청으로 넘어간다. 패키지는 그 요청에 「너무 큼」 판정을 적어, 묻는 쪽이 끝없이 기다리지 않게 한다.
   - 선언이 없는 패키지는 `after` 인자를 받지 않는다. host 는 한 번만 묻는다.
 - `lane_host_result`: `{"request_id", "result"}` 를 받고 `{"accepted": bool}` 로 답한다. 결과를 소비하는 기록을 패키지가 디스크에 쓴 뒤에만 `true` 로 답한다.
 

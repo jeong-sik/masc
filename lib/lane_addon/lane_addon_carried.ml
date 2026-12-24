@@ -33,8 +33,6 @@ let embedded id =
   | Signal_triggers -> Embedded_signal_triggers.(bundle "signal-triggers" Standard file_list read)
   | Trpg_table -> Embedded_trpg_table.(bundle "trpg-table" Standard file_list read)
 
-let shared_files = files_of Embedded_exact_worker_shared.file_list Embedded_exact_worker_shared.read
-
 (* Length-prefixed, so no two different file lists encode alike. *)
 let digest files =
   let parts = List.concat_map (fun file ->
@@ -53,14 +51,14 @@ let read_manifest ~name ~manifest_name files =
     match Otoml.Parser.from_string_result manifest.contents with
     | exception Otoml.Duplicate_key message -> Error message
     | Error message -> Error message
-    | Ok (Otoml.TomlTable fields as document) -> Ok (document, fields)
+    | Ok (Otoml.TomlTable fields) -> Ok fields
     | Ok ( Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _ | Otoml.TomlBoolean _
          | Otoml.TomlOffsetDateTime _ | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _
          | Otoml.TomlLocalTime _ | Otoml.TomlArray _ | Otoml.TomlInlineTable _
          | Otoml.TomlTableArray _ ) -> Error (manifest_name ^ " requires a TOML table")
 
 let read_revision parsed =
-  let* _, fields = parsed in
+  let* fields = parsed in
   match List.assoc_opt "revision" fields with
   | Some (Otoml.TomlString revision) when one_segment revision -> Ok revision
   | Some (Otoml.TomlString revision) -> Error (Printf.sprintf "revision %S is not one path segment" revision)
@@ -70,26 +68,6 @@ let read_revision parsed =
                 | Otoml.TomlTable _ | Otoml.TomlInlineTable _ | Otoml.TomlTableArray _ ) ->
     Error "revision requires a string"
 
-let read_host_runtime parsed =
-  let* document, _ = parsed in
-  let+ kind = Lane_addon_manifest.execution_kind document in
-  match kind with
-  | Lane_addon_manifest.Host_runtime -> true
-  | Lane_addon_manifest.Container_runtime _ -> false
-
-let image_label = "masc.lane.carried.digest"
-
-let dockerfile_name = "Dockerfile"
-
-type image = { inputs : file list; image_digest : string }
-
-let image_of files =
-  match List.filter (fun file -> String.equal file.path dockerfile_name) files with
-  | [] -> None
-  | dockerfile ->
-    let inputs = List.sort by_path (dockerfile @ shared_files) in
-    Some { inputs; image_digest = digest inputs }
-
 type descriptor = {
   name : string;
   delivery : delivery;
@@ -97,9 +75,7 @@ type descriptor = {
   digest : string;
   manifest : string;
   revision : (string, string) result;
-  host : (bool, string) result;
   folder_name : (string, string) result;
-  image : image option;
 }
 
 (* These files are part of the executable. Keep parse errors local to the
@@ -113,8 +89,7 @@ let describe id =
   let folder_name =
     let+ revision = revision in
     String.concat "-" [name; revision; String.sub digest 0 folder_digest_length] in
-  {name; delivery; files; digest; manifest; revision; folder_name;
-   host = read_host_runtime parsed; image = image_of files}
+  {name; delivery; files; digest; manifest; revision; folder_name}
 
 let catalog = List.map (fun id -> id, describe id) all
 let descriptor id = List.assoc id catalog
@@ -123,9 +98,7 @@ let of_name value = List.find_opt (fun id -> String.equal (name id) value) all
 let package_files id = (descriptor id).files
 let package_digest id = (descriptor id).digest
 let manifest_name id = (descriptor id).manifest
-let image id = (descriptor id).image
 let revision id = (descriptor id).revision
-let runs_on_host id = (descriptor id).host
 let needs_host_packages id = (descriptor id).delivery = Host_package
 
 let package_of_folder entry =
@@ -233,7 +206,6 @@ type install_error =
   | Folder_unwritable of { folder : string; reason : string }
   | No_usable_revision of string
 
-(* Readable by the container's user, as the folders operators copied by hand. *)
 let folder_permissions = 0o755
 let file_permissions = 0o644
 

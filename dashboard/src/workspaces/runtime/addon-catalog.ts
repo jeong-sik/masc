@@ -65,12 +65,7 @@ export function visibleMachineStreamSources(
   return spectator !== null ? [spectator] : []
 }
 
-/**
- * The container packages in `Lane_addon_carried.all`, by `Lane_addon_carried.name`.
- * The host packages there (`dos-machine-host`, `msx-machine-host`, `webhook`, `camera`,
- * `operator-quiz`, `signal-triggers`) run only with `operator_authority`, which this form
- * never writes, so it does not offer them.
- */
+/** The packages in `Lane_addon_carried.all` that this form offers, by `Lane_addon_carried.name`. */
 export const CARRIED_PACKAGES = ['candle-appraiser'] as const
 export type CarriedPackageName = (typeof CARRIED_PACKAGES)[number]
 
@@ -130,19 +125,20 @@ export function declarationFileNameOf(id: string): string {
 
 /**
  * Build a minimal valid declaration TOML for `POST /api/v1/lane-addons/declaration` (`mode: 'create'`).
- * Emits either `manifest_path` or carried `package` (never both), omits `operator_authority` (RFC 6.3),
- * and omits `binding.records` so non-operator-owned declarations remain valid.
+ * Emits either `manifest_path` or carried `package` (never both). A carried package runs on the host, which
+ * the server allows only with `operator_authority`. A `manifest_path` declaration omits it (RFC 6.3).
+ * Neither has `binding.records`, so non-operator-owned declarations remain valid.
  */
 export function buildInitialDeclarationToml(input: InitialDeclarationInput): string {
   const id = input.id.trim()
   const runId = input.runId.trim() || 'default'
-  const sourceLine = input.source.kind === 'manifest_path'
-    ? `manifest_path = ${tomlBasicString(input.source.manifestPath.trim())}`
-    : `package = ${tomlBasicString(input.source.packageName)}`
+  const sourceLines = input.source.kind === 'manifest_path'
+    ? [`manifest_path = ${tomlBasicString(input.source.manifestPath.trim())}`]
+    : ['operator_authority = true', `package = ${tomlBasicString(input.source.packageName)}`]
   return [
     `id = ${tomlBasicString(id)}`,
     `run_id = ${tomlBasicString(runId)}`,
-    sourceLine,
+    ...sourceLines,
     '',
     '[binding]',
     'sources = []',

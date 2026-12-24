@@ -41,14 +41,14 @@ let channel (station : Config.t) instant (channel : Config.channel) =
 let instant station at =
   `Assoc [ "at", `Int at; "channels", `List (List.map (channel station at) station.Config.channels) ]
 
+let meaning station instants =
+  Result.map (fun revision ->
+    [ "revision", `String revision; "settings", Document.to_json station;
+      "instants", `List (List.map (instant station) instants) ])
+    (Document.revision station)
+
 let file instants path =
-  let ( let* ) = Result.bind in
-  let read =
-    let* station = Config.load path in
-    let* revision = Document.revision station in
-    Ok [ "revision", `String revision; "settings", Document.to_json station;
-         "instants", `List (List.map (instant station) instants) ] in
-  match read with
+  match Result.bind (Config.load path) (fun station -> meaning station instants) with
   | Ok fields -> `Assoc (("file", `String path) :: fields), true
   | Error reason -> `Assoc [ "file", `String path; "refused", `String reason ], false
 

@@ -57,6 +57,7 @@ type channel = {
   frequency : string;
   description : string;
   brief_editor : string option;
+  pop_up : bool;
   air : programme Radio_schedule_laws.channel;
 }
 
@@ -150,112 +151,8 @@ module Default = struct
 end
 
 let ( let* ) = Result.bind
-let error form = Printf.ksprintf Result.error form
 
-(* What a TOML value is. *)
-
-let text_of = function
-  | Otoml.TomlString value -> Some value
-  | Otoml.(TomlInteger _ | TomlFloat _ | TomlBoolean _ | TomlOffsetDateTime _ | TomlLocalDateTime _ | TomlLocalDate _
-          | TomlLocalTime _ | TomlArray _ | TomlTable _ | TomlInlineTable _ | TomlTableArray _) -> None
-
-let whole_of = function
-  | Otoml.TomlInteger value -> Some value
-  | Otoml.(TomlString _ | TomlFloat _ | TomlBoolean _ | TomlOffsetDateTime _ | TomlLocalDateTime _ | TomlLocalDate _
-          | TomlLocalTime _ | TomlArray _ | TomlTable _ | TomlInlineTable _ | TomlTableArray _) -> None
-
-let number_of = function
-  | Otoml.TomlInteger value -> Some (Float.of_int value)
-  | Otoml.TomlFloat value -> Some value
-  | Otoml.(TomlString _ | TomlBoolean _ | TomlOffsetDateTime _ | TomlLocalDateTime _ | TomlLocalDate _
-          | TomlLocalTime _ | TomlArray _ | TomlTable _ | TomlInlineTable _ | TomlTableArray _) -> None
-
-let flag_of = function
-  | Otoml.TomlBoolean value -> Some value
-  | Otoml.(TomlString _ | TomlInteger _ | TomlFloat _ | TomlOffsetDateTime _ | TomlLocalDateTime _ | TomlLocalDate _
-          | TomlLocalTime _ | TomlArray _ | TomlTable _ | TomlInlineTable _ | TomlTableArray _) -> None
-
-let items_of = function
-  | Otoml.(TomlArray values | TomlTableArray values) -> Some values
-  | Otoml.(TomlString _ | TomlInteger _ | TomlFloat _ | TomlBoolean _ | TomlOffsetDateTime _ | TomlLocalDateTime _
-          | TomlLocalDate _ | TomlLocalTime _ | TomlTable _ | TomlInlineTable _) -> None
-
-let fields_of = function
-  | Otoml.(TomlTable fields | TomlInlineTable fields) -> Some fields
-  | Otoml.(TomlString _ | TomlInteger _ | TomlFloat _ | TomlBoolean _ | TomlOffsetDateTime _ | TomlLocalDateTime _
-          | TomlLocalDate _ | TomlLocalTime _ | TomlArray _ | TomlTableArray _) -> None
-
-(* Tables. [place] names one in an error. *)
-
-type table = { place : string; fields : (string * Otoml.t) list }
-
-let whole_file = "station.toml"
-
-let table place value = match fields_of value with
-  | Some fields -> Ok { place; fields }
-  | None -> error "%s must be a table" place
-
-let find table key = List.assoc_opt key table.fields
-
-(* A table inside another; one that is left out has nothing in it. *)
-let inside outer key =
-  let place = if String.equal outer.place whole_file then key else outer.place ^ "." ^ key in
-  match find outer key with
-  | None -> Ok { place; fields = [] }
-  | Some value -> table place value
-
-let only allowed table =
-  match List.filter (fun (key, _) -> not (List.mem key allowed)) table.fields with
-  | [] -> Ok ()
-  | unknown ->
-    error "%s does not know %s" table.place (String.concat ", " (List.sort String.compare (List.map fst unknown)))
-
-let whole ?(least = 0) ~most ~default table key = match Option.map whole_of (find table key) with
-  | None -> Ok default
-  | Some (Some value) when least <= value && value <= most -> Ok value
-  | Some (Some _ | None) -> error "%s.%s must be an integer between %d and %d" table.place key least most
-
-let flag ?(default = false) table key = match Option.map flag_of (find table key) with
-  | None -> Ok default
-  | Some (Some value) -> Ok value
-  | Some None -> error "%s.%s must be true or false" table.place key
-
-let read_text place read value = match text_of value with
-  | Some value -> Result.map_error (fun reason -> place ^ " " ^ reason) (read value)
-  | None -> error "%s must be text" place
-
-let required read table key = match find table key with
-  | Some value -> read_text (table.place ^ "." ^ key) read value
-  | None -> error "%s has no %s" table.place key
-
-let given read table key = match find table key with
-  | Some value -> Result.map Option.some (read_text (table.place ^ "." ^ key) read value)
-  | None -> Ok None
-
-(* An empty text counts as left out. *)
-let filled read table key = match Option.map text_of (find table key) with
-  | None | Some (Some "") -> Ok None
-  | Some (Some _ | None) -> given read table key
-
-let filled_or default read table key = Result.map (Option.value ~default) (filled read table key)
-let given_or default read table key = Result.map (Option.value ~default) (given read table key)
-
-let items table key = match Option.map items_of (find table key) with
-  | None -> Ok []
-  | Some (Some values) -> Ok values
-  | Some None -> error "%s.%s must be a list" table.place key
-
-let texts read table key =
-  let* values = items table key in
-  Masc_result_list.map (read_text (table.place ^ "." ^ key) read) values
-
-(* The entries of a table whose keys are names. *)
-let entries read_key read_value table =
-  Masc_result_list.map (fun (key, value) ->
-    let place = table.place ^ "." ^ key in
-    let* name = Result.map_error (fun reason -> place ^ " " ^ reason) (read_key key) in
-    let* value = read_value place value in
-    Ok (name, value)) table.fields
+open Radio_station_table
 
 let plain most = Text.plain ~most
 let spoken most = Text.spoken ~most
@@ -340,7 +237,7 @@ let channel position entry =
   let* brief_editor = given Text.handle entry "brief_editor" in
   let* shows = items entry "shows" in
   let* ch_shows = programmes ~default_host:ch_default entry.place shows in
-  Ok { id; name; frequency; description; brief_editor; air = { Laws.ch_enabled; ch_default; ch_shows } }
+  Ok { id; name; frequency; description; brief_editor; pop_up = false; air = { Laws.ch_enabled; ch_default; ch_shows } }
 
 let channels document ~name ~default_host =
   match find document "channels", find document "shows" with
@@ -349,20 +246,22 @@ let channels document ~name ~default_host =
     let* shows = items document "shows" in
     let* ch_shows = programmes ~default_host whole_file shows in
     let air = { Laws.ch_enabled = true; ch_default = default_host; ch_shows } in
-    Ok [ { id = "main"; name; frequency = "CH 1"; description = ""; brief_editor = None; air } ]
+    Ok [ { id = "main"; name; frequency = "CH 1"; description = ""; brief_editor = None; pop_up = false; air } ]
   | Some _, None ->
     let* entries = items document "channels" in
     let* channels = Masc_result_list.mapi channel entries in
-    let ids = List.map (fun (channel : channel) -> channel.id) channels in
-    if channels = [] then error "station.toml.channels is empty"
-    else match Addon_records.Json.repeated ids with
-      | Some id -> error "two channels have the id %s" id
-      | None -> Ok channels
+    if channels = [] then error "station.toml.channels is empty" else Ok channels
 
-let nobody_twice channels =
-  match Laws.double_booked (List.map (fun channel -> channel.air) channels) with
-  | None -> Ok ()
-  | Some (hour, host) -> error "%s presents two channels at %02d:00" host hour
+let side_by_side channels =
+  match
+    Addon_records.Json.repeated (List.map (fun (channel : channel) -> channel.id) channels),
+    Laws.double_booked (List.map (fun channel -> channel.air) channels)
+  with
+  | Some id, (Some _ | None) -> error "two channels have the id %s" id
+  | None, Some (hour, host) -> error "%s presents two channels at %02d:00" host hour
+  | None, None -> Ok ()
+
+let with_channels station channels = Result.map (fun () -> { station with channels }) (side_by_side channels)
 
 (* Speech *)
 
@@ -672,7 +571,7 @@ let of_document document =
   let* roles = inside document "studio" in
   let* studio = studio roles in
   let* channels = channels document ~name ~default_host in
-  let* () = nobody_twice channels in
+  let* () = side_by_side channels in
   let* calendar_editor, news_editor = editors ~newsroom participants channels in
   let sorted values = List.sort_uniq String.compare values in
   Ok { name; motto; timezone; zone; outlet; language; country; device_name; script_delivery; review_repeated_questions;

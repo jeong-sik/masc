@@ -520,7 +520,8 @@ jobs:
 
       # The radio add-on asks masc-radio-recording which recording is the same
       # song, and nothing else judges it. masc-addon-worker reads the station's
-      # settings as the add-on's Python does, until the station runs in OCaml.
+      # settings as the add-on's Python does, until the station runs in OCaml,
+      # and radio-store-driver keeps its records as Python does.
       # These tests ask the programs this commit builds, so a change that only
       # one side follows fails here. No other workflow ran them, and on a Mac
       # they ask whichever program is installed. A skip fails the step, as it
@@ -530,16 +531,19 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          opam exec -- dune build --root . bin/masc_radio_recording.exe bin/masc_addon_worker.exe
+          opam exec -- dune build --root . bin/masc_radio_recording.exe bin/masc_addon_worker.exe \
+            lib/radio_store/test/radio_store_driver.exe
           mkdir "$RUNNER_TEMP/radio-bin"
           ln -s "$PWD/_build/default/bin/masc_radio_recording.exe" "$RUNNER_TEMP/radio-bin/masc-radio-recording"
           ln -s "$PWD/_build/default/bin/masc_addon_worker.exe" "$RUNNER_TEMP/radio-bin/masc-addon-worker"
+          ln -s "$PWD/_build/default/lib/radio_store/test/radio_store_driver.exe" "$RUNNER_TEMP/radio-bin/radio-store-driver"
           export PATH="$RUNNER_TEMP/radio-bin:$PATH"
           python3 -m venv "$RUNNER_TEMP/radio-venv"
           python="$RUNNER_TEMP/radio-venv/bin/python"
           "$python" -m pip install --quiet --disable-pip-version-check \
             --no-deps --only-binary=:all: --require-hashes -r addons/tests/radio_ci_requirements.txt
-          for tests in test_radio_recording_decider test_radio_canonical_recordings test_radio_station_in_ocaml; do
+          for tests in test_radio_recording_decider test_radio_canonical_recordings test_radio_station_in_ocaml \
+              test_radio_store_in_ocaml; do
             "$python" -I scripts/ci/run_tests_without_skips.py "addons/tests/$tests.py"
           done
 

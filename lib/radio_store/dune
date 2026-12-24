@@ -1,0 +1,28 @@
+(include_subdirs no)
+
+;; The radio station's records, radio.sqlite3 (radio RFC #60381 layer 3). It
+;; reads and writes the file that addons/radio/store.py does, so the station can
+;; move from one to the other and back. The Python station still owns the file.
+
+(rule
+ (with-stdout-to
+  radio_store_ddl.ml
+  (progn
+   (echo "let text = {sql|")
+   (cat schema.sql)
+   (echo "|sql}\n"))))
+
+(library
+ (name radio_store)
+ (public_name masc.radio_store)
+ (flags (:standard -open Masc_sqlite3))
+ (libraries
+  masc.addon_database
+  masc.addon_records
+  masc.radio_schedule_laws
+  masc.radio_station
+  masc.result_list
+  masc.sqlite_file
+  otoml
+  unix
+  yojson))

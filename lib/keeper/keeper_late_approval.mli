@@ -58,7 +58,7 @@ val bind_to_journal :
     retry after a restart arrives, and a lazy restore could answer an ask
     the operator already settled.
 
-    Restore validates every complete v2 row before replay. Rows carrying
+    Restore validates every complete v3 row before replay. Rows carrying
     this schema's tag that violate its contract, or unavailable storage,
     fence mutations until a successful explicit restore. A complete row the
     schema cannot read at all — a foreign or future schema's line, or text
@@ -273,7 +273,7 @@ val take :
   Keeper_tool_approval_registry.decision option
 (** The remembered answer for this exact call under this [base_path] and
     [slack_registration], if one stands. An ordinary call cannot consume a
-    Slack answer, including an unbound legacy Slack click.
+    Slack answer.
     A hit is removed: the operator approved this call once, not
     every call that looks like it.
 

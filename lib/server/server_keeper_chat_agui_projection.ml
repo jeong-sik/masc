@@ -191,10 +191,12 @@ let native_tool_to_json ?progress ?completion (tool : Keeper_chat_events.native_
      @ json_opt "progress" (Option.map Runtime_native_tools.progress_to_json progress))
 
 let kind_of_mime mime =
-  let m = String.lowercase_ascii (String.trim mime) in
-  if String.starts_with ~prefix:"image/" m then "image"
-  else if String.starts_with ~prefix:"audio/" m then "audio"
-  else "document"
+  let kind =
+    match Attachment_store.mime_of_string mime with
+    | Some supported -> Attachment_store.media_kind_of_mime supported
+    | None -> Attachment_store.Document
+  in
+  Attachment_store.media_kind_to_string kind
 
 let attachment_event_json
     ?base_path

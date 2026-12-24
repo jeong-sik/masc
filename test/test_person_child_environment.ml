@@ -119,6 +119,13 @@ let test_codex_projection_enforces_strict_denylist () =
       ; "GROQ_API_KEY", "gsk-secret"
       ; "MINIMAX_API_KEY", "mm-secret"
       ; "COHERE_API_KEY", "co-secret"
+      ; "CO_API_KEY", "co-shipped-secret"
+      ; "TELEGRAM_BOT_TOKEN", "tg-bot-secret"
+      ; "OP_SERVICE_ACCOUNT_TOKEN", "op-sa-secret"
+      ; "BRAVE_SEARCH_API_KEY", "brave-secret"
+      ; "TAVILY_API_KEY", "tavily-secret"
+      ; "EXA_API_KEY", "exa-secret"
+      ; "OPENAI_API_KEY", "sk-openai-configured"
       ; "NODE_OPTIONS", "--require=/tmp/evil.js"
       ; "BASH_FUNC_EXPLOIT", "() { evil; }"
       ; "BASH_FUNC_x%%", "() { evil; }"
@@ -133,7 +140,7 @@ let test_codex_projection_enforces_strict_denylist () =
           (fun (k, prev) ->
              match prev with
              | Some v -> Unix.putenv k v
-             | None -> Unix.putenv k "")
+             | None -> Unix.unsetenv k)
           saved)
       (fun () ->
          let config_path = Filename.concat account_home "config.toml" in
@@ -167,6 +174,13 @@ h22 = "KIMI_API_KEY"
 h23 = "OPENROUTER_API_KEY"
 h24 = "MISTRAL_API_KEY"
 h25 = "OLLAMA_API_KEY"
+h26 = "CO_API_KEY"
+h27 = "TELEGRAM_BOT_TOKEN"
+h28 = "OP_SERVICE_ACCOUNT_TOKEN"
+h29 = "BRAVE_SEARCH_API_KEY"
+h30 = "TAVILY_API_KEY"
+h31 = "EXA_API_KEY"
+h32 = "OPENAI_API_KEY"
 |}
          in
          Out_channel.with_open_bin config_path (fun oc -> Out_channel.output_string oc toml);
@@ -208,6 +222,12 @@ h25 = "OLLAMA_API_KEY"
              ; "GROQ_API_KEY"
              ; "MINIMAX_API_KEY"
              ; "COHERE_API_KEY"
+             ; "CO_API_KEY"
+             ; "TELEGRAM_BOT_TOKEN"
+             ; "OP_SERVICE_ACCOUNT_TOKEN"
+             ; "BRAVE_SEARCH_API_KEY"
+             ; "TAVILY_API_KEY"
+             ; "EXA_API_KEY"
              ; "NODE_OPTIONS"
              ; "BASH_FUNC_EXPLOIT"
              ; "BASH_FUNC_x%%"
@@ -216,6 +236,10 @@ h25 = "OLLAMA_API_KEY"
              "PATH preserved"
              true
              (List.mem (inherited_name ^ "=" ^ inherited_value) projected);
+           Alcotest.(check bool)
+             "configured OPENAI_API_KEY override remains allowed"
+             true
+             (List.mem "OPENAI_API_KEY=sk-openai-configured" projected);
            Alcotest.(check bool)
              "benign configured key preserved"
              true

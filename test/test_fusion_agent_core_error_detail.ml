@@ -2,14 +2,14 @@ open Masc
 
 let () = Mirage_crypto_rng_unix.use_default ()
 
-let test_rewrites_unknown_provider () =
+let test_prefixes_attributed_provider_error () =
   let detail =
     Fusion_agent_core.provider_error_detail ~runtime_id:"ollama_cloud.kimi-k2-6"
-      "Provider 'unknown' timeout phase=http_operation: HTTP operation exceeded wall-clock timeout"
+      "Provider 'ollama_cloud' timeout phase=http_operation: HTTP operation exceeded wall-clock timeout"
   in
   Alcotest.(check string)
-    "unknown provider replaced with runtime id"
-    "Provider 'ollama_cloud.kimi-k2-6' timeout phase=http_operation: HTTP operation exceeded wall-clock timeout"
+    "runtime id prefixed without rewriting provider label"
+    "ollama_cloud.kimi-k2-6: Provider 'ollama_cloud' timeout phase=http_operation: HTTP operation exceeded wall-clock timeout"
     detail
 ;;
 
@@ -24,26 +24,26 @@ let test_prefixes_unattributed_provider_error () =
     detail
 ;;
 
-let test_keeps_already_attributed_error () =
+let test_keeps_already_runtime_scoped_error () =
   let detail =
     Fusion_agent_core.provider_error_detail ~runtime_id:"ollama_cloud.minimax-m3"
-      "Provider 'ollama_cloud.minimax-m3' timeout phase=http_operation"
+      "ollama_cloud.minimax-m3: Provider 'ollama_cloud' timeout phase=http_operation"
   in
   Alcotest.(check string)
-    "already attributed"
-    "Provider 'ollama_cloud.minimax-m3' timeout phase=http_operation"
+    "already runtime scoped"
+    "ollama_cloud.minimax-m3: Provider 'ollama_cloud' timeout phase=http_operation"
     detail
 ;;
 
-let test_panel_failure_detail_rewrites_unknown_provider () =
+let test_panel_failure_detail_prefixes_runtime_context () =
   let detail =
     Fusion_agent_core.panel_failure_detail ~runtime_id:"ollama_cloud.kimi-k2-6"
       (Fusion_types.Provider_error
-         "Provider 'unknown' timeout phase=http_operation: HTTP operation exceeded wall-clock timeout")
+         "Provider 'ollama_cloud' timeout phase=http_operation: HTTP operation exceeded wall-clock timeout")
   in
   Alcotest.(check string)
     "panel failure detail"
-    "Provider 'ollama_cloud.kimi-k2-6' timeout phase=http_operation: HTTP operation exceeded wall-clock timeout"
+    "ollama_cloud.kimi-k2-6: Provider 'ollama_cloud' timeout phase=http_operation: HTTP operation exceeded wall-clock timeout"
     detail
 ;;
 
@@ -264,21 +264,21 @@ let () =
     "Fusion_agent_core_error_detail"
     [ ( "provider attribution"
       , [ Alcotest.test_case
-            "rewrites unknown provider"
+            "prefixes attributed provider error"
             `Quick
-            test_rewrites_unknown_provider
+            test_prefixes_attributed_provider_error
         ; Alcotest.test_case
             "prefixes unattributed provider error"
             `Quick
             test_prefixes_unattributed_provider_error
         ; Alcotest.test_case
-            "keeps already attributed error"
+            "keeps already runtime-scoped error"
             `Quick
-            test_keeps_already_attributed_error
+            test_keeps_already_runtime_scoped_error
         ; Alcotest.test_case
-            "panel failure detail rewrites unknown provider"
+            "panel failure detail prefixes runtime context"
             `Quick
-            test_panel_failure_detail_rewrites_unknown_provider
+            test_panel_failure_detail_prefixes_runtime_context
         ; Alcotest.test_case
             "empty response detail summarizes shape"
             `Quick

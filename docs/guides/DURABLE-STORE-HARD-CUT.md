@@ -496,6 +496,30 @@ rg -a -l -F --hidden --no-ignore --glob events.v1.wal \
 Delete the `<call ID>` directory that holds a listed journal only when that
 execution's history is no longer needed.
 
+### Late approval journal
+
+An answer to a tool approval that comes after its wait has ended is kept in
+`.masc/gate/late-approval.log.jsonl`. The server reads only
+`masc.late_approval.v3` rows. It leaves a `masc.late_approval.v2` row in the
+file, logs a warning for each one at every start, and restores nothing from it.
+`validate-stores` does not read this file.
+
+One kind of v2 row needs a look first: a `consume` with no `deliver` or
+`ack_uncertain` after it. The answer was used, and whether the call then ran is
+unknown. The old server counts these as `keeper_hitl_gate.late_uncertain` in
+`/health?full=1`. The new one does not. With the server stopped, list them:
+
+```sh
+jq -rs '(map(select(.op == "deliver" or .op == "ack_uncertain") | .consume_id)) as $closed
+  | .[] | select(.op == "consume")
+  | select(.consume_id as $id | $closed | index($id) | not)
+  | [(.at | floor | todate), .base_path, .keeper, .tool] | @tsv' \
+  /path/to/workspace/.masc/gate/late-approval.log.jsonl
+```
+
+Check in the tool's own records whether each listed call ran. Then delete the
+file. Answers it still held are asked for again.
+
 ### Artifact drafts
 
 Shared Markdown artifact drafts are stored at

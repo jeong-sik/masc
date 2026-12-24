@@ -42,11 +42,11 @@ type file =
   ; own_server : Otoml.t
   }
 
-let services_key = "services"
+let services_key = Runtime_model_services_file.services_key
 let own_server_key = "own-server"
 let label_key = "label"
 let billing_key = "billing"
-let variable_key = "key-variable"
+let variable_key = Runtime_model_services_file.variable_key
 let page_key = "key-page"
 let first_step_key = "first-step"
 let models_key = "models"
@@ -219,18 +219,10 @@ let shipped () =
   match Atomic.get read with
   | Some file -> file
   | None ->
-    let name = Common.model_services_file in
     let file =
-      match
-        Embedded_config.read name
-        |> Option.to_result ~none:"it is not in the binary"
-        |> Fun.flip Result.bind of_string
-      with
+      match file (Runtime_model_services_file.read ()) with
       | Ok file -> file
-      | Error detail ->
-        raise
-          (Env_config_core.Config_error
-             (Printf.sprintf "config/%s of this masc build cannot be read: %s" name detail))
+      | Error errors -> Runtime_model_services_file.refuse (text_of_errors errors)
     in
     Atomic.set read (Some file);
     file

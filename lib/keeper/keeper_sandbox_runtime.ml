@@ -678,6 +678,48 @@ let docker_preflight_to_yojson (preflight : docker_preflight) =
     ]
 ;;
 
+type docker_security_option =
+  | Rootless
+  | Userns
+  | Other
+
+(* Parse a single Docker [info --format '{{json .SecurityOptions}}'] entry by
+   splitting comma-delimited tokens into [key=value] pairs (or a single bare
+   token) and matching exact [name=rootless] / ["rootless"] and [name=userns]
+   / ["userns"]. Substrings in unrelated keys such as [profile=...] never
+   satisfy the hardening gates. *)
+let parse_docker_security_option raw =
+  let tokens =
+    raw
+    |> String.lowercase_ascii
+    |> String.split_on_char ','
+    |> List.map String.trim
+    |> List.filter (fun token -> not (String.equal token ""))
+  in
+  let parsed_name =
+    match tokens with
+    | [] -> None
+    | [ bare ] when not (String.contains bare '=') -> Some bare
+    | _ :: _ ->
+      List.find_map
+        (fun token ->
+           match String.index_opt token '=' with
+           | Some idx ->
+             let key = String.trim (String.sub token 0 idx) in
+             let value =
+               String.trim
+                 (String.sub token (idx + 1) (String.length token - idx - 1))
+             in
+             if String.equal key "name" then Some value else None
+           | None -> None)
+        tokens
+  in
+  match parsed_name with
+  | Some "rootless" -> Rootless
+  | Some "userns" -> Userns
+  | Some _ | None -> Other
+;;
+
 let ensure_keeper_sandbox_runtime_optional ?timeout_sec () =
   let seccomp_profile =
     String.trim (Env_config_sandbox.Hardening.seccomp_profile ())
@@ -702,17 +744,19 @@ let ensure_keeper_sandbox_runtime_optional ?timeout_sec () =
       with
       | Error _ as err -> err
       | Ok security_options ->
-        let has needle =
-          List.exists
-            (fun option_text -> String_util.contains_substring option_text needle)
-            security_options
+        let parsed_options = List.map parse_docker_security_option security_options in
+        let has_rootless =
+          List.exists (function Rootless -> true | Userns | Other -> false) parsed_options
         in
-        if require_rootless && not (has "rootless")
+        let has_userns =
+          List.exists (function Userns -> true | Rootless | Other -> false) parsed_options
+        in
+        if require_rootless && not has_rootless
         then
           Error
             "sandbox runtime requires Docker rootless mode (set \
              sandbox.require_rootless = false in runtime.toml to disable this check)"
-        else if require_userns && not (has "userns")
+        else if require_userns && not has_userns
         then
           Error
             "sandbox runtime requires Docker userns support (set \

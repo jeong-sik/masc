@@ -4555,11 +4555,12 @@ let session_after_event ~driver (info : session_info) = function
    level must never count for the requested one. *)
 let model_components ~driver expected =
   match driver, String.rindex_opt expected '-' with
-  | Antigravity, Some i when String.starts_with ~prefix:"gemini-" expected ->
+  | Antigravity, Some i when i > 0 ->
     let suffix = String.sub expected (i + 1) (String.length expected - i - 1) in
     Option.map (fun level -> String.sub expected 0 i, level)
       (effort_of_driver_string ~driver suffix)
-  | (Antigravity | Kimi_code | Mistral_vibe | Muse_code | Grok_build), _ -> None
+  | (Antigravity | Kimi_code | Mistral_vibe | Muse_code | Grok_build), (Some _ | None) ->
+    None
 ;;
 
 let names_model ~driver ~available_models expected value =

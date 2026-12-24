@@ -675,9 +675,9 @@
   font-size: var(--fs-11);
 }
 
-.conn-step-list,
-.conn-panel .step-list {
+.conn-step-list {
   margin: 0;
+  list-style: decimal;
   padding-left: var(--sp-4);
   display: flex;
   flex-direction: column;

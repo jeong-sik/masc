@@ -690,12 +690,12 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     const tablist = within(view.getByRole('tablist', { name: '메신저 선택' }))
     const slackTab = tablist.getByRole('tab', { name: /Slack/ })
     expect(slackTab.textContent).toContain('설정 오류')
-    expect(slackTab.textContent).not.toContain('설정에서 꺼짐')
+    expect(slackTab.textContent).not.toContain('꺼짐')
     expect(slackTab.textContent).not.toContain('앱 토큰 미설정')
     expect(slackTab.textContent).not.toContain('미설정')
   })
 
-  it('shows "설정에서 꺼짐" on Slack selector tile and accurate connected count when the gateway config_state is disabled', async () => {
+  it('shows "꺼짐" on Slack selector tile and accurate connected count when the gateway config_state is disabled', async () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
     resetRouterForTests('/settings/connectors')
 
@@ -746,12 +746,12 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
 
     const tablist = within(view.getByRole('tablist', { name: '메신저 선택' }))
     const slackTab = tablist.getByRole('tab', { name: /Slack/ })
-    expect(slackTab.textContent).toContain('설정에서 꺼짐')
+    expect(slackTab.textContent).toContain('꺼짐')
     expect(slackTab.querySelector('.conn-dot.warn')).not.toBeNull()
     expect(view.getByTestId('settings-connectors-panel').textContent).toContain('연결됨 1/4')
   })
 
-  it('displays warn dot and "설정에서 꺼짐" uniformly across all 4 connector tiles when enabled is false', async () => {
+  it('displays warn dot and "꺼짐" uniformly across all 4 connector tiles when enabled is false', async () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
     resetRouterForTests('/settings/connectors')
 
@@ -827,7 +827,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     const tablist = within(view.getByRole('tablist', { name: '메신저 선택' }))
     for (const label of [/Slack/, /Discord/, /Telegram/, /iMessage/]) {
       const tab = tablist.getByRole('tab', { name: label })
-      expect(tab.textContent).toContain('설정에서 꺼짐')
+      expect(tab.textContent).toContain('꺼짐')
       expect(tab.querySelector('.conn-dot.warn')).not.toBeNull()
     }
     expect(view.getByTestId('settings-connectors-panel').textContent).toContain('연결됨 0/4')

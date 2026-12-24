@@ -22,6 +22,7 @@ import {
   type BindForm,
 } from '../runtime/connector-bindings'
 import { formatIsoTime } from '../runtime/types'
+import { useConnectorSwitch } from './connector-switch'
 import {
   useConnectorAudit,
   type ConnectorAuditEntry,
@@ -139,19 +140,17 @@ function replyModeLabelKo(value: string): string {
 function renderSetupGuide(
   kind: SimpleConnectorKind,
   displayName: string,
+  unset: boolean,
   onCopyIMessageLookup: () => void,
   lookupCopyState: 'idle' | 'copied' | 'failed',
 ): ReactElement {
   switch (kind) {
     case 'telegram':
       return html`
-        <p className="conn-desc">
-          Telegram의 <code>@BotFather</code>에서 발급한 봇 토큰을 등록하면 서버를 재시작하지 않고 1:1·그룹 대화방을 Keeper와 바로 연결할 수 있습니다.
-        </p>
-        <details className="ap-disclosure" data-testid="simple-setup-guide">
+        <details className="ap-disclosure" data-testid="simple-setup-guide" open=${unset}>
           <summary className="ap-disclosure-trigger">
-            <span>처음 연결하십니까? @BotFather 봇 토큰 발급 2단계 가이드</span>
-            <span className="conn-muted" aria-hidden="true">펼치기 ▾</span>
+            <span>Telegram 봇 만들기와 대화방 연결</span>
+            <span className="conn-muted" aria-hidden="true">▾</span>
           </summary>
           <div className="ap-disclosure-body">
             <ol className="conn-step-list">
@@ -169,12 +168,12 @@ function renderSetupGuide(
     case 'imessage':
       return html`
         <p className="conn-desc">
-          macOS 전용 로컬 게이트웨이입니다. 별도 토큰 없이 <strong>전체 디스크 접근 권한</strong>과 <strong>메시지 앱 자동화 권한</strong>만으로 동작하며, 바인딩되지 않은 개인 대화는 로그에 남기지 않고 무시합니다.
+          MASC 서버가 도는 Mac의 메시지 앱을 씁니다. 연결하지 않은 대화는 무시하고 로그에도 남기지 않습니다.
         </p>
-        <details className="ap-disclosure" data-testid="simple-setup-guide">
+        <details className="ap-disclosure" data-testid="simple-setup-guide" open=${unset}>
           <summary className="ap-disclosure-trigger">
-            <span>macOS iMessage 연결·안전 응답 가이드 (Sequoia / Tahoe)</span>
-            <span className="conn-muted" aria-hidden="true">펼치기 ▾</span>
+            <span>Mac에서 권한 허용하기</span>
+            <span className="conn-muted" aria-hidden="true">▾</span>
           </summary>
           <div className="ap-disclosure-body">
             <ol className="conn-step-list">
@@ -216,7 +215,7 @@ function renderSetupGuide(
         <details className="ap-disclosure" data-testid="simple-setup-guide">
           <summary className="ap-disclosure-trigger">
             <span>${displayName} 연결 안내</span>
-            <span className="conn-muted" aria-hidden="true">펼치기 ▾</span>
+            <span className="conn-muted" aria-hidden="true">▾</span>
           </summary>
           <div className="ap-disclosure-body">
             <ol className="conn-step-list">
@@ -291,8 +290,6 @@ export function SimpleConnectorSection({
   const activeConnectorRef = useRef(row.connector_id)
   activeConnectorRef.current = row.connector_id
 
-  const toggleBusyRef = useRef(false)
-  const toggleFlightRef = useRef(0)
   const tokenBusyRef = useRef(false)
   const tokenFlightRef = useRef(0)
   const imessageBusyRef = useRef(false)
@@ -302,6 +299,7 @@ export function SimpleConnectorSection({
   const disabled = isSimpleConnectorDisabled(row)
   const invalidReason = configInvalidReason(row)
   const supportsToggle = invalidReason === null && (kind === 'telegram' || kind === 'imessage')
+  const power = useConnectorSwitch({ row, canAdmin, testPrefix: 'simple', onMutated })
 
   const serverImessageConfig = useMemo(
     () => normalizedImessageConfig(row.imessage_config),
@@ -320,11 +318,6 @@ export function SimpleConnectorSection({
   const [submitting, setSubmitting] = useState(false)
   const [unbindingKey, setUnbindingKey] = useState<string | null>(null)
   const [mutationError, setMutationError] = useState<string | null>(null)
-
-  // Enable / disable toggle state (Telegram & iMessage)
-  const [toggleBusy, setToggleBusy] = useState(false)
-  const [confirmDisable, setConfirmDisable] = useState(false)
-  const [toggleError, setToggleError] = useState<string | null>(null)
 
   // Telegram bot token state
   const [telegramTokenInput, setTelegramTokenInput] = useState('')
@@ -358,8 +351,6 @@ export function SimpleConnectorSection({
       mountedRef.current = false
       mutationSeqRef.current += 1
       inFlightRef.current = false
-      toggleFlightRef.current += 1
-      toggleBusyRef.current = false
       tokenFlightRef.current += 1
       tokenBusyRef.current = false
       imessageFlightRef.current += 1
@@ -396,8 +387,6 @@ export function SimpleConnectorSection({
     const cfg = serverImessageConfigRef.current
     mutationSeqRef.current += 1
     inFlightRef.current = false
-    toggleFlightRef.current += 1
-    toggleBusyRef.current = false
     tokenFlightRef.current += 1
     tokenBusyRef.current = false
     imessageFlightRef.current += 1
@@ -407,9 +396,6 @@ export function SimpleConnectorSection({
     setSubmitting(false)
     setUnbindingKey(null)
     setMutationError(null)
-    setToggleBusy(false)
-    setConfirmDisable(false)
-    setToggleError(null)
     setTelegramTokenInput('')
     setShowTelegramTokenForm(false)
     setConfirmDeleteTelegramToken(false)
@@ -442,8 +428,6 @@ export function SimpleConnectorSection({
     if (canAdmin && !epochChanged) return
     mutationSeqRef.current += 1
     inFlightRef.current = false
-    toggleFlightRef.current += 1
-    toggleBusyRef.current = false
     tokenFlightRef.current += 1
     tokenBusyRef.current = false
     imessageFlightRef.current += 1
@@ -451,9 +435,6 @@ export function SimpleConnectorSection({
     setSubmitting(false)
     setUnbindingKey(null)
     setMutationError(null)
-    setToggleBusy(false)
-    setConfirmDisable(false)
-    setToggleError(null)
     setTelegramTokenInput('')
     setShowTelegramTokenForm(false)
     setConfirmDeleteTelegramToken(false)
@@ -475,11 +456,6 @@ export function SimpleConnectorSection({
       setImessageCursorPath(cfg.cursor_path)
     }
   }, [canAdmin, epoch, preselectedKeeper, serverImessageConfigKey])
-
-  useEffect(() => {
-    setConfirmDisable(false)
-    setToggleError(null)
-  }, [disabled, invalidReason])
 
   useEffect(() => {
     if (row.credential_source !== 'file') {
@@ -547,71 +523,6 @@ export function SimpleConnectorSection({
   const busy = submitting || unbindingKey !== null
   const canSubmit = canAdmin && !busy && canSubmitBind(bindForm)
 
-  const handleSetEnabled = async (nextEnabled: boolean) => {
-    if (!canAdmin || !supportsToggle || toggleBusyRef.current) return
-    const startEpoch = currentSessionEpoch()
-    const startConnectorId = row.connector_id
-    const startDisplayName = row.display_name
-    const flightId = ++toggleFlightRef.current
-    toggleBusyRef.current = true
-    setToggleBusy(true)
-    setToggleError(null)
-    try {
-      const res = await apiMutate<{ readonly ok?: boolean; readonly error?: string }>(
-        'POST',
-        `/api/v1/gate/connector/${encodeURIComponent(startConnectorId)}/enabled`,
-        { enabled: nextEnabled },
-      )
-      if (!isEpochCurrent(startEpoch)) return
-      const active =
-        mountedRef.current
-        && activeConnectorRef.current === startConnectorId
-        && toggleFlightRef.current === flightId
-      if (!res.ok) {
-        if (!active) return
-        setToggleError(
-          nextEnabled
-            ? `${startDisplayName} 켜기 실패: ${res.error.message}`
-            : `${startDisplayName} 끄기 실패: ${res.error.message}`,
-        )
-        return
-      }
-      if (res.value && typeof res.value === 'object' && res.value.ok === false) {
-        if (!active) return
-        const detail = typeof res.value.error === 'string' && res.value.error.trim()
-          ? res.value.error.trim()
-          : '서버가 요청을 완료하지 못했습니다.'
-        setToggleError(
-          nextEnabled
-            ? `${startDisplayName} 켜기 실패: ${detail}`
-            : `${startDisplayName} 끄기 실패: ${detail}`,
-        )
-        return
-      }
-      // A successful mutation may outlive its tab; the parent still owns the shared list.
-      onMutated()
-      if (!active) return
-      setConfirmDisable(false)
-      setToggleError(null)
-      pushShellToast(
-        nextEnabled
-          ? `${startDisplayName} 커넥터를 켜고 즉시 적용했습니다.`
-          : `${startDisplayName} 커넥터를 껐습니다.`,
-        'success',
-      )
-    } finally {
-      if (
-        mountedRef.current
-        && isEpochCurrent(startEpoch)
-        && activeConnectorRef.current === startConnectorId
-        && toggleFlightRef.current === flightId
-      ) {
-        toggleBusyRef.current = false
-        setToggleBusy(false)
-      }
-    }
-  }
-
   const handleTelegramTokenSubmit = async (ev: SyntheticEvent) => {
     ev.preventDefault()
     if (!canAdmin || kind !== 'telegram' || tokenBusyRef.current) return
@@ -663,7 +574,7 @@ export function SimpleConnectorSection({
       setConfirmDeleteTelegramToken(false)
       setTelegramTokenFeedback({
         kind: 'ok',
-        text: 'Telegram 봇 토큰을 보호 파일(0600)에 저장하고 즉시 적용했습니다.',
+        text: 'Telegram 봇 토큰을 저장했습니다.',
       })
       pushShellToast('Telegram 봇 토큰을 저장하고 바로 연결을 갱신했습니다.', 'success')
     } finally {
@@ -830,9 +741,9 @@ export function SimpleConnectorSection({
       setClearImessageSelfChatGuid(false)
       setImessageFeedback({
         kind: 'ok',
-        text: 'iMessage 설정을 runtime.toml에 저장하고 즉시 적용했습니다.',
+        text: 'iMessage 설정을 저장했습니다.',
       })
-      pushShellToast('iMessage 설정을 저장하고 즉시 적용했습니다.', 'success')
+      pushShellToast('iMessage 설정을 저장했습니다.', 'success')
     } finally {
       if (
         mountedRef.current
@@ -949,14 +860,13 @@ export function SimpleConnectorSection({
     telegramSourceDesc = '환경변수 토큰을 사용 중입니다. 새 토큰을 등록하면 보호 파일(0600)이 우선 적용됩니다.'
   }
 
-  let telegramSubmitLabel = '봇 토큰 등록 · 즉시 적용'
+  let telegramSubmitLabel = '봇 토큰 등록'
   if (telegramTokenSaving) telegramSubmitLabel = '저장 중…'
-  else if (telegramTokenPresent) telegramSubmitLabel = '토큰 교체 · 즉시 적용'
+  else if (telegramTokenPresent) telegramSubmitLabel = '토큰 교체'
 
-  const disableConfirmText = kind === 'imessage'
-    ? 'iMessage 커넥터를 끄면 macOS 메시지 확인과 답장이 즉시 중단됩니다.'
-    : 'Telegram 커넥터를 끄면 봇의 메시지 수신과 답장이 즉시 중단됩니다.'
-
+  // The steps stay open for the person who can take them, until the last of them is done.
+  const unset = canAdmin && !disabled && invalidReason === null
+    && (kind === 'telegram' ? !telegramTokenPresent || (row.bindings?.kind === 'read' && bindingRows.length === 0) : row.imessage?.chat_db_readable === false)
   const knownReplyMode = IMESSAGE_REPLY_MODE_OPTIONS.some((opt) => opt.value === imessageReplyMode)
   const bindingsStepNumber = kind === 'imessage' ? '3' : '2'
 
@@ -970,127 +880,23 @@ export function SimpleConnectorSection({
       <div className="conn-block" data-testid="simple-step-status">
         <div className="conn-block-title">
           <div className="kp-pill-row">
-            <h3>1. ${row.display_name} 연결 상태</h3>
+            <h3>1. ${row.display_name} 연결</h3>
             <span className="kp-pill" data-tone=${statusBadge.tone} data-testid="simple-status-pill">
               ${statusBadge.label}
             </span>
-            ${kind === 'imessage' && row.imessage && html`
-              <span
-                className="kp-pill"
-                data-tone=${row.imessage.chat_db_readable ? 'ok' : 'warn'}
-                data-testid="imessage-chatdb-pill"
-              >
-                ${row.imessage.chat_db_readable ? 'chat.db 읽기 가능' : 'DB 경로·접근 권한 확인'}
-              </span>
-              <span
-                className="kp-pill"
-                data-tone=${row.imessage.reply_mode === 'self-chat' ? 'info' : 'warn'}
-                data-testid="imessage-reply-mode-pill"
-              >
-                ${row.imessage.reply_mode === 'self-chat'
-                  ? '응답: 나와의 채팅 (self-chat)'
-                  : '응답: 원래 대화방 직접 답장 (source-chat)'}
-              </span>
-              ${row.imessage.reply_mode === 'self-chat' && row.imessage.self_chat_guid.trim() === '' && html`
-                <span className="kp-pill" data-tone="warn" data-testid="imessage-selfchat-missing-pill">
-                  나와의 채팅 미감지
-                </span>
-              `}
+            ${kind === 'imessage' && row.imessage?.reply_mode === 'self-chat' && row.imessage.self_chat_guid.trim() === '' && html`
+              <span className="kp-pill" data-tone="warn" data-testid="imessage-selfchat-missing-pill">나와의 채팅 미감지</span>
             `}
-            ${kind === 'telegram' && html`
+            ${kind === 'telegram' && telegramTokenPresent && html`
               <span className="kp-pill" data-tone=${telegramCredBadge.tone} data-testid="telegram-credential-pill">
                 ${telegramCredBadge.label}
               </span>
             `}
           </div>
-          ${supportsToggle && !disabled && canAdmin && html`
-            <div className="conn-row-actions">
-              <button
-                type="button"
-                className="btn-ghost btn-sm"
-                data-testid="simple-disable-btn"
-                aria-expanded=${confirmDisable}
-                disabled=${toggleBusy}
-                onClick=${() => {
-                  setConfirmDisable(true)
-                  setToggleError(null)
-                }}
-              >
-                ${row.display_name} 끄기
-              </button>
-            </div>
-          `}
+          ${supportsToggle && power.offButton !== null && html`<div className="conn-row-actions">${power.offButton}</div>`}
         </div>
 
-        ${supportsToggle && !disabled && canAdmin && confirmDisable && html`
-          <div
-            className="conn-confirm-bar"
-            role="region"
-            aria-label=${`${row.display_name} 끄기 확인`}
-            data-testid="simple-disable-confirm-bar"
-          >
-            <span className="conn-confirm-text">${disableConfirmText}</span>
-            <div className="conn-row-actions">
-              <button
-                type="button"
-                className="btn-danger btn-sm"
-                data-testid="simple-disable-confirm-btn"
-                disabled=${toggleBusy}
-                onClick=${() => void handleSetEnabled(false)}
-              >
-                ${toggleBusy ? '끄는 중…' : '끄기 확인'}
-              </button>
-              <button
-                type="button"
-                className="btn-ghost btn-sm"
-                data-testid="simple-disable-cancel-btn"
-                disabled=${toggleBusy}
-                onClick=${() => {
-                  setConfirmDisable(false)
-                  setToggleError(null)
-                }}
-              >
-                취소
-              </button>
-            </div>
-          </div>
-        `}
-
-        ${supportsToggle && disabled && html`
-          <div className="conn-disabled-callout" data-testid="simple-disabled-callout">
-            <div className="conn-disabled-callout-body">
-              <strong className="conn-disabled-callout-title">${row.display_name} 커넥터가 꺼져 있습니다</strong>
-              <p className="conn-disabled-callout-desc">
-                서버 설정(<code>[${row.connector_id}] enabled = false</code>)에서 ${row.display_name} 연동이 꺼져 있습니다. 아래 버튼으로 바로 켤 수 있으며 서버를 재시작할 필요는 없습니다.
-              </p>
-            </div>
-            ${canAdmin
-              ? html`
-                  <div className="conn-row-actions">
-                    <button
-                      type="button"
-                      className="btn-primary btn-sm"
-                      data-testid="simple-enable-btn"
-                      disabled=${toggleBusy}
-                      onClick=${() => void handleSetEnabled(true)}
-                    >
-                      ${toggleBusy ? '켜는 중…' : `${row.display_name} 켜기 (즉시 적용)`}
-                    </button>
-                  </div>
-                `
-              : html`
-                  <p className="conn-muted" data-testid="simple-disabled-readonly-note">
-                    관리자가 이 화면에서 ${row.display_name} 커넥터를 켤 수 있습니다.
-                  </p>
-                `}
-          </div>
-        `}
-
-        ${toggleError !== null && html`
-          <div role="alert" className="ap-error" data-testid="simple-toggle-error">
-            ${toggleError}
-          </div>
-        `}
+        ${supportsToggle && power.notice}
 
         ${visibleError !== '' && html`
           <div role="alert" className="ap-error" data-testid="simple-status-error">
@@ -1204,7 +1010,7 @@ export function SimpleConnectorSection({
                 ${telegramTokenPresent ? '@BotFather 봇 토큰 교체' : '+ @BotFather 봇 토큰 등록'}
               </strong>
               <p className="conn-muted">
-                Telegram의 <code>@BotFather</code>에서 발급한 봇 토큰을 넣으세요. 서버 전용 보호 파일(0600)에 저장되며 재시작 없이 바로 연결됩니다.
+                Telegram의 <code>@BotFather</code>에서 발급한 봇 토큰을 넣으세요.
               </p>
               <div className="conn-field">
                 <label htmlFor="telegram-bot-token-input">Telegram 봇 토큰</label>
@@ -1237,7 +1043,7 @@ export function SimpleConnectorSection({
           `}
         `}
 
-        ${renderSetupGuide(kind, row.display_name, handleCopyIMessageLookup, lookupCopyState)}
+        ${renderSetupGuide(kind, row.display_name, unset, handleCopyIMessageLookup, lookupCopyState)}
       </div>
 
       ${kind === 'imessage' && html`
@@ -1246,13 +1052,8 @@ export function SimpleConnectorSection({
           <div className="conn-block-title">
             <div className="kp-pill-row">
               <h3>2. iMessage 설정</h3>
-              <span className="kp-pill" data-tone="info">runtime.toml 저장 · 즉시 적용</span>
             </div>
           </div>
-
-          <p className="conn-desc">
-            iMessage 답장 대상과 새 메시지 확인 주기를 설정합니다. 저장하면 <code>runtime.toml</code>에 반영되고 재시작 없이 바로 적용됩니다.
-          </p>
 
           ${imessageFeedback !== null && html`
             <div
@@ -1405,7 +1206,7 @@ export function SimpleConnectorSection({
                       data-testid="imessage-config-submit"
                       disabled=${imessageSaving}
                     >
-                      ${imessageSaving ? '저장 중…' : '설정 저장 · 즉시 적용'}
+                      ${imessageSaving ? '저장 중…' : '저장'}
                     </button>
                   </div>
                 </form>

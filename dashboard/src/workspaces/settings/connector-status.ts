@@ -24,7 +24,7 @@ interface Status {
 // Slack reaches each Keeper through that Keeper's own app, so its state is
 // the apps' state.
 export function slackConnectionSummary(row: GateConnectorRow, keeperApps: readonly SlackAppRow[]): Status {
-  if (isConnectorDisabled(row)) return { label: '꺼짐 (설정에서 비활성화됨)', tone: 'warn' }
+  if (isConnectorDisabled(row)) return { label: '꺼짐', tone: 'warn' }
   if (configInvalidReason(row) !== null) return { label: '설정 오류', tone: 'warn' }
   if (keeperApps.length === 0) return { label: '미설정', tone: null }
   if (keeperApps.some(app => app.phase === 'open' && app.connected)) return { label: '연결됨', tone: 'ok' }
@@ -36,7 +36,7 @@ export function slackConnectionSummary(row: GateConnectorRow, keeperApps: readon
 
 export function simpleConnectionSummary(row: GateConnectorRow): Status {
   if (configInvalidReason(row) !== null) return { label: '설정 오류', tone: 'warn' }
-  if (isConnectorDisabled(row)) return { label: '꺼짐 (설정에서 비활성화됨)', tone: 'warn' }
+  if (isConnectorDisabled(row)) return { label: '꺼짐', tone: 'warn' }
   switch (row.status) {
     case 'connected': return { label: '연결됨', tone: 'ok' }
     case 'stale': return { label: '응답 지연', tone: 'warn' }
@@ -88,7 +88,7 @@ export function summarizeConnectorTile(
     return tile({ label: id === 'imessage' ? 'macOS 전용 · 미등록' : '미등록', tone: null })
   }
   if (configInvalidReason(row) !== null) return tile({ label: '설정 오류', tone: 'warn' })
-  if (isConnectorDisabled(row)) return tile({ label: '설정에서 꺼짐', tone: 'warn' })
+  if (isConnectorDisabled(row)) return tile({ label: '꺼짐', tone: 'warn' })
 
   if (id === 'slack') {
     const apps = row.gateway?.slackApps?.apps ?? []

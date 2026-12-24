@@ -190,15 +190,16 @@ let input_checkpoint stmt =
   let turn_count = Sqlite3.column_int64 stmt 1 in
   if turn_count < 0L || turn_count > Int64.of_int max_int then
     Error (Integrity_error "input checkpoint turn is outside the host integer range")
-  else Keeper_checkpoint_ref.of_persisted ~trace_id ~turn_count:(Int64.to_int turn_count)
-    ~sha256:(Sqlite3.column_text stmt 2)
-    |> Result.map_error (function
-      | Keeper_checkpoint_ref.Negative_turn_count turn ->
-        Integrity_error (Printf.sprintf "input checkpoint trace %s has negative turn %d"
-          (Keeper_id.Trace_id.to_string trace_id) turn)
-      | Keeper_checkpoint_ref.Invalid_sha256 digest ->
+  else
+    let stored_digest = Sqlite3.column_text stmt 2 in
+    let* sha256 = Agent_core_sha256.of_hex stored_digest
+      |> Result.map_error (fun (_ : Agent_core_sha256.hex_error) ->
         Integrity_error (Printf.sprintf "input checkpoint trace %s has invalid SHA-256 %S"
-          (Keeper_id.Trace_id.to_string trace_id) digest))
+          (Keeper_id.Trace_id.to_string trace_id) stored_digest)) in
+    Keeper_checkpoint_ref.of_persisted ~trace_id ~turn_count:(Int64.to_int turn_count) ~sha256
+    |> Result.map_error (fun (Keeper_checkpoint_ref.Negative_turn_count turn) ->
+      Integrity_error (Printf.sprintf "input checkpoint trace %s has negative turn %d"
+        (Keeper_id.Trace_id.to_string trace_id) turn))
 
 
 let batch_membership stmt =

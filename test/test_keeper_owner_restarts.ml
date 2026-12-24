@@ -156,7 +156,7 @@ let test_startup_requeues_exact_native_call () =
     let operation = Keeper_chat_operation_queue.claim_next seed ~now:11. |> Result.get_ok |> Option.get in
     let checkpoint = Keeper_checkpoint_ref.of_persisted
       ~trace_id:(Keeper_id.Trace_id.of_string "native-owner-trace" |> Result.get_ok)
-      ~turn_count:1 ~sha256:(Agent_core_sha256.hex "exact owner seed") |> Result.get_ok in
+      ~turn_count:1 ~sha256:(Agent_core_sha256.digest_string "exact owner seed") |> Result.get_ok in
     let locator = Agent_core.Agent.execution_locator_of_yojson
       (`Assoc ["version", `Int 1; "run_id", `String "execution-run-native-owner"]) |> Result.get_ok in
     let call = Keeper_native_call.create
@@ -197,7 +197,7 @@ let test_startup_requeues_exact_native_call () =
     writer "binding the resumed call makes this process its writer" Keeper_owner.Writer_unproven;
     let advanced_checkpoint = Keeper_checkpoint_ref.of_persisted
       ~trace_id:checkpoint.trace_id ~turn_count:2
-      ~sha256:(Agent_core_sha256.hex "native progress after restart") |> Result.get_ok in
+      ~sha256:(Agent_core_sha256.digest_string "native progress after restart") |> Result.get_ok in
     Keeper_owner.checkpoint_direct_native_call owner ~operation_id ~execution_digest:operation.execution_digest
       ~call_id:call.call_id ~observed:checkpoint ~checkpoint:advanced_checkpoint |> owner_ok;
     (match Keeper_owner.checkpoint_direct_native_call owner ~operation_id
@@ -231,7 +231,7 @@ let test_startup_settlement_with_unproven_writers_keeps_calls_unproven () =
     let operation = Keeper_chat_operation_queue.claim_next seed ~now:11. |> Result.get_ok |> Option.get in
     let checkpoint = Keeper_checkpoint_ref.of_persisted
       ~trace_id:(Keeper_id.Trace_id.of_string "native-owner-unproven-trace" |> Result.get_ok)
-      ~turn_count:1 ~sha256:(Agent_core_sha256.hex "unproven seed") |> Result.get_ok in
+      ~turn_count:1 ~sha256:(Agent_core_sha256.digest_string "unproven seed") |> Result.get_ok in
     let locator = Agent_core.Agent.execution_locator_of_yojson
       (`Assoc ["version", `Int 1; "run_id", `String "execution-run-native-unproven"]) |> Result.get_ok in
     let call = Keeper_native_call.create

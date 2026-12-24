@@ -247,7 +247,8 @@ let backup_root_for_workspace ~config =
 let backup_dir_for_source ~config ~trace_id (source_ref : Keeper_checkpoint_ref.t) =
   Filename.concat
     (backup_root_for_workspace ~config)
-    (Printf.sprintf "backups-checkpoint-purge-%s-%s" trace_id source_ref.sha256)
+    (Printf.sprintf "backups-checkpoint-purge-%s-%s" trace_id
+       (Agent_core_sha256.to_hex source_ref.sha256))
 ;;
 
 type purge_computed =

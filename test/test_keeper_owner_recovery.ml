@@ -395,7 +395,7 @@ let test_recovery_closes_an_active_native_call_instead_of_running_it () =
     let owner = Option.get !owner_ref in
     let checkpoint = Keeper_checkpoint_ref.of_persisted
       ~trace_id:(Keeper_id.Trace_id.of_string "recovery-native-trace" |> Result.get_ok)
-      ~turn_count:1 ~sha256:(Agent_core_sha256.hex "recovery native seed")
+      ~turn_count:1 ~sha256:(Agent_core_sha256.digest_string "recovery native seed")
       |> Result.get_ok in
     let locator = Agent_core.Agent.execution_locator_of_yojson
       (`Assoc ["version", `Int 1; "run_id", `String "execution-run-recovery-native"]) |> Result.get_ok in

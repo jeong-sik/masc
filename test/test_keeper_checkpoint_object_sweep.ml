@@ -161,7 +161,7 @@ let hold_in_gate_preparation root ~keeper_name ~session_id (plan : O.plan) =
     let reference =
       Keeper_checkpoint_ref.of_persisted
         ~trace_id:(Keeper_id.Trace_id.of_string session_id |> string_ok)
-        ~turn_count:plan.head.header.turn_count ~sha256:(Agent_core_sha256.to_hex plan.content)
+        ~turn_count:plan.head.header.turn_count ~sha256:plan.content
       |> Result.map_error Checkpoint.checkpoint_ref_create_error_to_string
       |> string_ok
     in

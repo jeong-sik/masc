@@ -141,14 +141,13 @@ let owner_records ~runtime_root =
       candidates
       (Ok none)
 
+(* Keyed by the name of a retained file without its suffix, which the sweep
+   compares with what it lists. *)
 let live_references { input_checkpoints; semantic_executions } =
-  List.map (fun (reference : Keeper_checkpoint_ref.t) -> reference.sha256) input_checkpoints
-  @ List.concat_map
-    (fun execution ->
-       Keeper_semantic_execution.checkpoint_references execution
-       |> List.map (fun (reference : Keeper_checkpoint_ref.t) -> reference.sha256))
-    semantic_executions
-  |> List.fold_left (fun set sha -> String_set.add sha set) String_set.empty
+  input_checkpoints
+  @ List.concat_map Keeper_semantic_execution.checkpoint_references semantic_executions
+  |> List.map (fun (reference : Keeper_checkpoint_ref.t) -> Agent_core_sha256.to_hex reference.sha256)
+  |> String_set.of_list
 
 let failed report detail = { report with failures = detail :: report.failures }
 

@@ -146,8 +146,8 @@ let gate_binding ~(preparation : gate_preparation) ~approval_ids ~obligations ~r
          and its header's session and turn must be the reference's. *)
       let* head = Agent_core.Checkpoint_objects.head_of_string canonical_checkpoint_bytes
         |> Result.map_error (fun _ -> "invalid canonical Gate preparation checkpoint") in
-      let content = Agent_core_sha256.to_hex (Agent_core.Checkpoint_objects.head_content_digest head) in
-      let* () = if String.equal content reference.sha256 then Ok () else Error "Gate preparation bytes changed" in
+      let content = Agent_core.Checkpoint_objects.head_content_digest head in
+      let* () = if Agent_core_sha256.equal content reference.sha256 then Ok () else Error "Gate preparation bytes changed" in
       let header = head.header in
       if header.session_id = Keeper_id.Trace_id.to_string reference.trace_id
          && header.turn_count = reference.turn_count then Ok ()
@@ -1063,7 +1063,7 @@ let terminal_json = function
 let checkpoint_json checkpoint =
   `Assoc [ "trace_id", `String (Keeper_id.Trace_id.to_string checkpoint.Keeper_checkpoint_ref.trace_id)
          ; "turn_count", `Int checkpoint.turn_count
-         ; "sha256", `String checkpoint.sha256 ]
+         ; "sha256", `String (Agent_core_sha256.to_hex checkpoint.sha256) ]
 let runtime_retry_json (retry : runtime_retry) =
   `Assoc [ "kind", `String "runtime_retry"
              ; "checkpoint", checkpoint_json retry.checkpoint
@@ -1223,8 +1223,9 @@ let checkpoint_of_json json =
   let* trace_id = Keeper_id.Trace_id.of_string trace_id in
   let* turn_count = int "turn_count" checkpoint in
   let* sha256 = string "sha256" checkpoint in
-  Keeper_checkpoint_ref.of_persisted ~trace_id ~turn_count ~sha256
-  |> Result.map_error (fun _ -> "invalid checkpoint identity")
+  let invalid _ = "invalid checkpoint identity" in
+  let* sha256 = Agent_core_sha256.of_hex sha256 |> Result.map_error invalid in
+  Keeper_checkpoint_ref.of_persisted ~trace_id ~turn_count ~sha256 |> Result.map_error invalid
 let kind_of_json json =
   match json with
   | `Assoc fields -> (match List.assoc_opt "kind" fields with

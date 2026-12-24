@@ -286,7 +286,8 @@ let reconcile ~config ~(meta : Keeper_meta_contract.keeper_meta) =
               | Semantic.Prepared_official_client _ -> Error "Gate preparation changed source owner" in
             let* snapshot = Checkpoint.exact_snapshot_of_head_bytes ~session_dir ~expected_session_id:reference.trace_id bytes
               |> Result.map_error (fun _ -> Printf.sprintf "original Gate source remains unavailable or invalid (trace=%s turn=%d sha256=%s)"
-                (Keeper_id.Trace_id.to_string reference.trace_id) reference.turn_count reference.sha256) in
+                (Keeper_id.Trace_id.to_string reference.trace_id) reference.turn_count
+                (Agent_core_sha256.to_hex reference.sha256)) in
             let* () = if Keeper_checkpoint_ref.equal reference (Checkpoint.exact_snapshot_reference snapshot) then Ok ()
               else Error "Gate preparation payload belongs to another checkpoint" in
             let* frame = Keeper_repetition_scope.load (Checkpoint.exact_snapshot_checkpoint snapshot).context

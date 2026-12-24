@@ -522,7 +522,7 @@ let record_dropped store ~before ~after =
   let named = List.map (fun (reference : Keeper_checkpoint_ref.t) -> reference.sha256)
       (Semantic.checkpoint_references after) in
   match List.filter (fun (reference : Keeper_checkpoint_ref.t) ->
-      not (List.mem reference.sha256 named)) (Semantic.checkpoint_references before) with
+      not (List.exists (Agent_core_sha256.equal reference.sha256) named)) (Semantic.checkpoint_references before) with
   | [] -> ()
   | dropped -> Atomic.set store.dropped (Atomic.get store.dropped @ dropped)
 ;;
@@ -547,9 +547,10 @@ let released_by_transaction store =
     let live = input_checkpoints @ List.concat_map Semantic.checkpoint_references rows
       |> List.map (fun (reference : Keeper_checkpoint_ref.t) -> reference.sha256) in
     let same_file (left : Keeper_checkpoint_ref.t) (right : Keeper_checkpoint_ref.t) =
-      String.equal left.sha256 right.sha256 in
+      Agent_core_sha256.equal left.sha256 right.sha256 in
     Ok (List.fold_left (fun released (retained : Keeper_checkpoint_ref.t) ->
-        if List.mem retained.sha256 live || List.exists (same_file retained) released
+        if List.exists (Agent_core_sha256.equal retained.sha256) live
+           || List.exists (same_file retained) released
         then released else retained :: released) [] dropped |> List.rev)
 ;;
 

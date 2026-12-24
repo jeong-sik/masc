@@ -259,7 +259,7 @@ let seed_active_native_call ~path ~name ~call_id ~requeued =
   let operation = Keeper_chat_operation_queue.claim_next seed ~now:11. |> Result.get_ok |> Option.get in
   let checkpoint = Keeper_checkpoint_ref.of_persisted
     ~trace_id:(Keeper_id.Trace_id.of_string (name ^ "-trace") |> Result.get_ok)
-    ~turn_count:1 ~sha256:(Agent_core_sha256.hex (name ^ " seed")) |> Result.get_ok in
+    ~turn_count:1 ~sha256:(Agent_core_sha256.digest_string (name ^ " seed")) |> Result.get_ok in
   let locator = Agent_core.Agent.execution_locator_of_yojson
     (`Assoc ["version", `Int 1; "run_id", `String ("execution-run-" ^ name)]) |> Result.get_ok in
   let call = Keeper_native_call.create ~call_id ~runtime_id:"native.primary"

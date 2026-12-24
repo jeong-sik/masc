@@ -2190,8 +2190,7 @@ let test_maintenance_reads_chat_operation_store_and_prepared_gate_checkpoint () 
               ~turn_count:1
               ~sha256:
                 (match Agent_core.Checkpoint_objects.head_of_string canonical_checkpoint_bytes with
-                 | Ok head ->
-                   Agent_core_sha256.to_hex (Agent_core.Checkpoint_objects.head_content_digest head)
+                 | Ok head -> Agent_core.Checkpoint_objects.head_content_digest head
                  | Error error ->
                    Alcotest.fail (Agent_core.Checkpoint_objects.load_error_to_string error))
             |> Result.map_error Masc.Keeper_checkpoint_store.checkpoint_ref_create_error_to_string

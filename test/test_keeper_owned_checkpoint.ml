@@ -79,7 +79,7 @@ let assert_snapshot label expected actual =
        (Store.exact_snapshot_reference actual))
 let artifact_path session_dir snapshot =
   Filename.concat (Filename.concat session_dir "accepted-checkpoints")
-    ((Store.exact_snapshot_reference snapshot).sha256 ^ ".json")
+    (Agent_core_sha256.to_hex (Store.exact_snapshot_reference snapshot).sha256 ^ ".json")
 let write path bytes = Out_channel.with_open_bin path (fun ch -> output_string ch bytes)
 let read path = In_channel.with_open_bin path In_channel.input_all
 
@@ -309,8 +309,9 @@ let test_owned_paths_and_history_deletion () = with_session (fun session_dir ->
   let _a, snapshot = accepted "A" in
   Store.retain_exact_snapshot ~session_dir snapshot |> require_installed;
   let reference = Store.exact_snapshot_reference snapshot in
-  let names = ["accepted-checkpoints"; "accepted-checkpoints/" ^ reference.sha256 ^ ".json";
-               "../accepted-checkpoints/" ^ reference.sha256 ^ ".json"] in
+  let retained_name = Agent_core_sha256.to_hex reference.sha256 ^ ".json" in
+  let names = ["accepted-checkpoints"; "accepted-checkpoints/" ^ retained_name;
+               "../accepted-checkpoints/" ^ retained_name] in
   let results = Store.delete_agent_core_history_files ~session_dir ~snapshot_ids:names in
   check bool
     "all invalid history targets refused"

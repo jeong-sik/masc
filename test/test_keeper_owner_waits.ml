@@ -34,7 +34,7 @@ let test_cooling_retry_rearms_earliest ~earlier_added_second () =
   let first = operation_id "kmsg-earliest-first" and second = operation_id "kmsg-earliest-second" in
   let checkpoint = Keeper_checkpoint_ref.of_persisted
     ~trace_id:(Keeper_id.Trace_id.of_string "earliest-retry" |> Result.get_ok)
-    ~turn_count:1 ~sha256:(Agent_core_sha256.hex "earliest retry checkpoint") |> Result.get_ok in
+    ~turn_count:1 ~sha256:(Agent_core_sha256.digest_string "earliest retry checkpoint") |> Result.get_ok in
   let defer operation_id deadline =
     Keeper_owner.submit_operation owner ~operation_id ~source:operation_source
       ~input:(operation_input "preserve this retry") |> owner_ok |> ignore;
@@ -67,7 +67,7 @@ let test_input_writer_is_bound_to_child_and_predecessor () =
       ~keeper_name:meta.name ~initial_meta:(Some meta) |> owner_ok in
   let trace_id = meta.runtime.trace_id in
   let checkpoint bytes = Keeper_checkpoint_ref.of_persisted ~trace_id ~turn_count:0
-      ~sha256:(Agent_core_sha256.hex bytes) |> function
+      ~sha256:(Agent_core_sha256.digest_string bytes) |> function
     | Ok reference -> reference | Error _ -> fail "checkpoint identity" in
   let refused label = function
     | Error (Keeper_owner_error.Operation_rejected (Keeper_chat_operation_store.Invalid_input _)) -> ()

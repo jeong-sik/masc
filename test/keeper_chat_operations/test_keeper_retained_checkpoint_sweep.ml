@@ -7,7 +7,7 @@ let store_ok = function Ok value -> value | Error error -> fail (Keeper_chat_ope
 let string_ok = function Ok value -> value | Error detail -> fail detail
 let checkpoint bytes =
   let trace_id = Keeper_id.Trace_id.of_string "sweep-trace" |> string_ok in
-  match Keeper_checkpoint_ref.of_persisted ~trace_id ~turn_count:3 ~sha256:(Agent_core_sha256.hex bytes) with
+  match Keeper_checkpoint_ref.of_persisted ~trace_id ~turn_count:3 ~sha256:(Agent_core_sha256.digest_string bytes) with
   | Ok reference -> reference | Error _ -> fail "checkpoint fixture rejected"
 
 let rec mkdir_p path =
@@ -34,7 +34,8 @@ let with_open path f =
   Fun.protect ~finally:(fun () -> Keeper_chat_operation_store.close store |> store_ok) (fun () -> f store)
 let retained root ~session (reference : Keeper_checkpoint_ref.t) =
   List.fold_left Filename.concat (Masc.Keeper_fs.session_store_path_for_runtime_root root)
-    (session @ [Masc.Keeper_checkpoint_store.retained_dirname; reference.sha256 ^ ".json"])
+    (session @ [Masc.Keeper_checkpoint_store.retained_dirname;
+                Agent_core_sha256.to_hex reference.sha256 ^ ".json"])
 
 let claimed_direct store name =
   let operation_id = Operation.Operation_id.of_string name |> string_ok in

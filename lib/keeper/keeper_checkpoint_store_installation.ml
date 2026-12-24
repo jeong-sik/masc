@@ -60,7 +60,7 @@ let checkpoint_cas_error_to_string = function
   | Candidate_unencodable error -> "candidate cannot be encoded: " ^ Agent_core.Error.to_string error
   | Candidate_content_mismatch { reference; content } ->
     Printf.sprintf "candidate content %s does not match its reference %s"
-      (Agent_core_sha256.to_hex content) reference.sha256
+      (Agent_core_sha256.to_hex content) (Agent_core_sha256.to_hex reference.sha256)
   | Candidate_not_after_base refusal ->
     "candidate tail is not after its base in the canonical: "
     ^ Agent_core.Checkpoint_objects.after_base_error_to_string
@@ -110,7 +110,7 @@ let require_confirmed_installation installation =
       List.iter
         (fun fact ->
           Log.Keeper.warn "checkpoint %s installed durably; %s"
-            installed.installed_ref.Keeper_checkpoint_ref.sha256
+            (Agent_core_sha256.to_hex installed.installed_ref.Keeper_checkpoint_ref.sha256)
             (checkpoint_installation_auxiliary_to_string fact))
         installed.auxiliary;
       Ok installed.installed_ref)

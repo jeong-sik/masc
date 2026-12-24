@@ -56,8 +56,8 @@ type backup_error =
   | Backup_canonical_unreadable of checkpoint_load_error
   | Backup_canonical_absent
   | Backup_content_changed of
-      { expected : string
-      ; actual : string
+      { expected : Agent_core_sha256.t
+      ; actual : Agent_core_sha256.t
       }
   | Backup_object_unreadable of
       { digest : string
@@ -77,4 +77,4 @@ val back_up_canonical :
   session_id:string ->
   ownership_root:string ->
   backup_dir:string ->
-  content:string -> (canonical_backup, backup_error) result
+  content:Agent_core_sha256.t -> (canonical_backup, backup_error) result

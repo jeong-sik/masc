@@ -83,7 +83,7 @@ let waiting_task_owning ?(before_admission = Fun.id) base_path requests =
         Keeper_checkpoint_ref.of_persisted
           ~trace_id
           ~turn_count:3
-          ~sha256:(Agent_core_sha256.hex "checkpoint bytes")
+          ~sha256:(Agent_core_sha256.digest_string "checkpoint bytes")
       with
       | Ok reference -> reference
       | Error _ -> fail "checkpoint fixture rejected"

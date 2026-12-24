@@ -12,7 +12,7 @@ let test_gate_wait_releases_owner_without_repeated_children () =
   let attempts = ref 0 in
   let checkpoint = Keeper_checkpoint_ref.of_persisted
     ~trace_id:(Keeper_id.Trace_id.of_string "gate-wait-trace" |> Result.get_ok)
-    ~turn_count:2 ~sha256:(Agent_core_sha256.hex "original Gate checkpoint") |> Result.get_ok in
+    ~turn_count:2 ~sha256:(Agent_core_sha256.digest_string "original Gate checkpoint") |> Result.get_ok in
   let obligation = Keeper_semantic_execution.gate_obligation ~approval_id:"owner-gate-approval"
     ~tool_name:"tool_execute" ~input_hash:(String.make 64 'a') |> Result.get_ok in
   let waiting = Keeper_semantic_execution.gate_wait ~checkpoint ~obligations:[obligation] |> Result.get_ok in
@@ -76,7 +76,7 @@ let test_cooling_retry_readiness_refreshes_on_wake () =
   let operation = Keeper_owner.claim_next_operation owner |> owner_ok |> Option.get in
   let checkpoint = Keeper_checkpoint_ref.of_persisted
       ~trace_id:(Keeper_id.Trace_id.of_string "cooling-readiness" |> Result.get_ok)
-      ~turn_count:1 ~sha256:(Agent_core_sha256.hex "cooling checkpoint") |> Result.get_ok in
+      ~turn_count:1 ~sha256:(Agent_core_sha256.digest_string "cooling checkpoint") |> Result.get_ok in
   let continuation = Keeper_semantic_execution.runtime_retry ~not_before:(Some 100.0)
       ~checkpoint ~assignment_id:"original-lane" ~failed_runtime_id:"primary.test_model"
       ~next_runtime_id:"alternate.test_model" ~later_runtime_ids:[] |> Result.get_ok in
@@ -125,7 +125,7 @@ let test_claim_observes_extended_retry_before_timer ?(priority = `Normal) () =
   let operation = claim () in
   let checkpoint = Keeper_checkpoint_ref.of_persisted
       ~trace_id:(Keeper_id.Trace_id.of_string "retry-before-wake" |> Result.get_ok)
-      ~turn_count:1 ~sha256:(Agent_core_sha256.hex "saved work") |> Result.get_ok in
+      ~turn_count:1 ~sha256:(Agent_core_sha256.digest_string "saved work") |> Result.get_ok in
   let retry at = Keeper_semantic_execution.runtime_retry ~not_before:(Some at)
       ~checkpoint ~assignment_id:"original-lane" ~failed_runtime_id:"primary.test_model"
       ~next_runtime_id:"alternate.test_model" ~later_runtime_ids:[] |> Result.get_ok in
@@ -187,7 +187,7 @@ let test_mixed_retry_release_order () =
     submit id;
     let checkpoint = Keeper_checkpoint_ref.of_persisted
         ~trace_id:(Keeper_id.Trace_id.of_string "retry-mixed-order" |> Result.get_ok)
-        ~turn_count:1 ~sha256:(Agent_core_sha256.hex name) |> Result.get_ok in
+        ~turn_count:1 ~sha256:(Agent_core_sha256.digest_string name) |> Result.get_ok in
     let retry not_before = Keeper_semantic_execution.runtime_retry ~not_before
         ~checkpoint ~assignment_id:"lane" ~failed_runtime_id:"one"
         ~next_runtime_id:"two" ~later_runtime_ids:[] |> Result.get_ok in
@@ -232,7 +232,7 @@ let test_batch_commit_recovery after_commit () =
     let row = Keeper_owner.claim_next_operation owner |> owner_ok |> Option.get in
     let checkpoint = Keeper_checkpoint_ref.of_persisted
         ~trace_id:(Keeper_id.Trace_id.of_string "retry-recovery" |> Result.get_ok)
-        ~turn_count:1 ~sha256:(Agent_core_sha256.hex
+        ~turn_count:1 ~sha256:(Agent_core_sha256.digest_string
           (Chat_operation.Operation_id.to_string id)) |> Result.get_ok in
     let retry not_before = Keeper_semantic_execution.runtime_retry ~not_before
         ~checkpoint ~assignment_id:"lane" ~failed_runtime_id:"one"
@@ -306,7 +306,7 @@ let test_retry_read_failure_recovers_and_rearms_after_deadline () =
   let operation = Keeper_owner.claim_next_operation owner |> owner_ok |> Option.get in
   let checkpoint = Keeper_checkpoint_ref.of_persisted
     ~trace_id:(Keeper_id.Trace_id.of_string "retry-read-recovery" |> Result.get_ok)
-    ~turn_count:1 ~sha256:(Agent_core_sha256.hex "owned retry checkpoint") |> Result.get_ok in
+    ~turn_count:1 ~sha256:(Agent_core_sha256.digest_string "owned retry checkpoint") |> Result.get_ok in
   let continuation = Keeper_semantic_execution.runtime_retry ~not_before:(Some 100.) ~checkpoint
     ~assignment_id:"original-lane" ~failed_runtime_id:"primary.test_model"
     ~next_runtime_id:"alternate.test_model" ~later_runtime_ids:[] |> Result.get_ok in
@@ -375,7 +375,7 @@ let test_retry_deadline_crossing_automatically_wakes () =
   let operation = Keeper_owner.claim_next_operation owner |> owner_ok |> Option.get in
   let checkpoint = Keeper_checkpoint_ref.of_persisted
       ~trace_id:(Keeper_id.Trace_id.of_string "deadline-crossing" |> Result.get_ok)
-      ~turn_count:1 ~sha256:(Agent_core_sha256.hex "deadline checkpoint") |> Result.get_ok in
+      ~turn_count:1 ~sha256:(Agent_core_sha256.digest_string "deadline checkpoint") |> Result.get_ok in
   let continuation = Keeper_semantic_execution.runtime_retry ~not_before:(Some 100.0)
       ~checkpoint ~assignment_id:"original-lane" ~failed_runtime_id:"primary.test_model"
       ~next_runtime_id:"alternate.test_model" ~later_runtime_ids:[] |> Result.get_ok in
@@ -406,7 +406,7 @@ let test_runtime_deferred_child_keeps_same_operation_and_drains () =
   let source = Keeper_chat_operation.canonical_json source |> Result.get_ok in
   let checkpoint = Keeper_checkpoint_ref.of_persisted
       ~trace_id:(Keeper_id.Trace_id.of_string "trace-direct-resume" |> Result.get_ok)
-      ~turn_count:3 ~sha256:(Agent_core_sha256.hex "owner fixture checkpoint") |> Result.get_ok in
+      ~turn_count:3 ~sha256:(Agent_core_sha256.digest_string "owner fixture checkpoint") |> Result.get_ok in
   let continuation = Keeper_semantic_execution.runtime_retry ~not_before:None ~checkpoint
       ~assignment_id:"frozen-lane" ~failed_runtime_id:"primary.test_model"
       ~next_runtime_id:"alternate.test_model" ~later_runtime_ids:[] |> Result.get_ok in
@@ -621,7 +621,7 @@ let test_queue_cancel_waits_for_the_publishing_child () =
   let checkpoint = Keeper_checkpoint_ref.of_persisted
       ~trace_id:(Keeper_id.Trace_id.of_string "cancel-deferred-child" |> Result.get_ok)
       ~turn_count:1
-      ~sha256:(Agent_core_sha256.hex "cancel checkpoint") |> Result.get_ok in
+      ~sha256:(Agent_core_sha256.digest_string "cancel checkpoint") |> Result.get_ok in
   let continuation = Keeper_semantic_execution.runtime_retry ~not_before:(Some 100.0)
       ~checkpoint ~assignment_id:"frozen-lane" ~failed_runtime_id:"primary.test_model"
       ~next_runtime_id:"alternate.test_model" ~later_runtime_ids:[] |> Result.get_ok in

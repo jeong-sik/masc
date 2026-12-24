@@ -15,7 +15,7 @@ let locator call_id = Agent.execution_locator_of_yojson
 let checkpoint_of_bytes ~turn_count bytes =
   Keeper_checkpoint_ref.of_persisted
     ~trace_id:(Keeper_id.Trace_id.of_string "native-trace" |> value)
-    ~turn_count ~sha256:(Agent_core_sha256.hex (string_of_int bytes))
+    ~turn_count ~sha256:(Agent_core_sha256.digest_string (string_of_int bytes))
   |> function Ok reference -> reference | Error _ -> fail "checkpoint fixture"
 let checkpoint turn_count = checkpoint_of_bytes ~turn_count turn_count
 let make_call ?(id=call_id) ?(seed=1) operation = Native.create ~call_id:id ~runtime_id:"native.primary"
@@ -588,7 +588,7 @@ let test_unknown_effect_receipt_lets_the_operation_fail_but_not_complete () = wi
    | Native.No_native_call | Native.Active _ | Native.Terminal_unacknowledged _ ->
      fail "the unknown-effect receipt was not preserved")
 
-let shas = List.map (fun (reference : Keeper_checkpoint_ref.t) -> reference.sha256)
+let shas = List.map (fun (reference : Keeper_checkpoint_ref.t) -> Agent_core_sha256.to_hex reference.sha256)
 let released label expected store =
   check (list string) label (shas expected)
     (Keeper_chat_operation_store.take_released_checkpoints store |> List.map Keeper_chat_operation_store.released_reference |> shas)
@@ -923,7 +923,7 @@ let test_input_identity_is_not_an_ordinal () = with_store @@ fun _path store _op
    | Input_checkpoint_updated | Input_checkpoint_source_changed (Input_unobserved | Prior_input_unavailable) -> fail "ordinal was substituted for identity");
   let foreign = Keeper_checkpoint_ref.of_persisted
     ~trace_id:(Keeper_id.Trace_id.of_string "other-input-trace" |> value)
-    ~turn_count:4 ~sha256:(Agent_core_sha256.hex "foreign input")
+    ~turn_count:4 ~sha256:(Agent_core_sha256.digest_string "foreign input")
     |> function Ok reference -> reference | Error _ -> fail "foreign trace fixture" in
   rejected "a previous trace authorized a new trace"
     (Keeper_chat_input_checkpoint.update_input_checkpoint store ~observed:(Some same_turn) ~checkpoint:foreign);

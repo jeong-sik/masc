@@ -30,7 +30,7 @@ let get store id = match Keeper_chat_execution_record.semantic_get store id |> e
   | Some execution -> execution | None -> fail "durable execution disappeared"
 let checkpoint () =
   let trace_id = Keeper_id.Trace_id.of_string "semantic-test-trace" |> string_ok in
-  match Keeper_checkpoint_ref.of_persisted ~trace_id ~turn_count:3 ~sha256:(Agent_core_sha256.hex "checkpoint bytes") with
+  match Keeper_checkpoint_ref.of_persisted ~trace_id ~turn_count:3 ~sha256:(Agent_core_sha256.digest_string "checkpoint bytes") with
   | Ok reference -> reference | Error _ -> fail "checkpoint fixture rejected"
 let with_path f =
   let directory = Filename.temp_dir "keeper-semantic-store-" "" in
@@ -166,6 +166,17 @@ let test_v4_record_writes_every_field () =
     | _ -> fail "execution JSON is not an object" in
   let settled = Execution.apply ~now:4. (Execution.Settle Execution.Cancelled) owned |> exec_ok in
   let interrupted = Execution.apply ~now:4. (Execution.Require_reconciliation "restart") owned |> exec_ok in
+  let suspended = Execution.apply ~now:4. (Execution.Suspend (checkpoint ())) owned |> exec_ok in
+  let with_checkpoint_digest rewrite =
+    let rec rewritten = function
+      | `Assoc fields ->
+        `Assoc (List.map (function
+          | "sha256", `String digest -> "sha256", `String (rewrite digest)
+          | name, value -> name, rewritten value) fields)
+      | value -> value in
+    rewritten (Execution.to_json suspended) in
+  check bool "a suspended record round-trips" true
+    (Execution.to_json suspended = Execution.to_json (decoded (with_checkpoint_digest Fun.id)));
   List.iter (fun (label, json) -> match Execution.of_json json with
     | Error _ -> ()
     | Ok _ -> fail (label ^ " was accepted"))
@@ -185,7 +196,8 @@ let test_v4_record_writes_every_field () =
       with_receipt_obligations [`Assoc ["request_id", `String "x";
         "state", `Assoc ["kind", `String "arrived"]]] owned
     ; "a settled record that owns a request", with_receipt_obligations [pending_obligation "x"] settled
-    ; "an interrupted record that owns a request", with_receipt_obligations [pending_obligation "x"] interrupted ]
+    ; "an interrupted record that owns a request", with_receipt_obligations [pending_obligation "x"] interrupted
+    ; "a checkpoint digest in capitals", with_checkpoint_digest String.uppercase_ascii ]
 
 let test_receipt_owners_are_read_without_the_owner_and_cancel_releases_them () =
   with_store (fun path store ->
@@ -768,7 +780,8 @@ let test_preparation_wait_preserves_official_checkpoint ?(agent_core=false) ?ret
         | Execution.Official_client original -> Execution.Official_client {original with turn_id="unrelated-turn"}
         | Agent_core reference ->
           let changed = Keeper_checkpoint_ref.of_persisted ~trace_id:reference.trace_id
-              ~turn_count:(reference.turn_count + 1) ~sha256:(hash "unrelated checkpoint") in
+              ~turn_count:(reference.turn_count + 1)
+              ~sha256:(Agent_core_sha256.digest_string "unrelated checkpoint") in
           Execution.Agent_core (match changed with Ok value -> value | Error _ -> fail "changed checkpoint fixture") in
       assert_execution_error (Keeper_chat_preparation_wait.wait_direct_preparation store ~now:6. ~operation_id
         ~execution_digest:operation.execution_digest ~observed:changed ~detail:"missing managed guidance");

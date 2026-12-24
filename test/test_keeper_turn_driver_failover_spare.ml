@@ -596,7 +596,7 @@ let test_a_restored_direct_retry_keeps_its_spare_candidate () =
     let checkpoint =
       Keeper_checkpoint_ref.of_persisted
         ~trace_id:(Keeper_id.Trace_id.of_string "spare-retry-trace" |> Result.get_ok)
-        ~turn_count:1 ~sha256:(Agent_core_sha256.hex "owned effects")
+        ~turn_count:1 ~sha256:(Agent_core_sha256.digest_string "owned effects")
       |> Result.get_ok
     in
     let retry =
@@ -622,7 +622,7 @@ let test_a_gate_retry_follows_the_keepers_current_assignment () =
     let checkpoint =
       Keeper_checkpoint_ref.of_persisted
         ~trace_id:(Keeper_id.Trace_id.of_string "gate-retry-trace" |> Result.get_ok)
-        ~turn_count:1 ~sha256:(Agent_core_sha256.hex "owned effects")
+        ~turn_count:1 ~sha256:(Agent_core_sha256.digest_string "owned effects")
       |> Result.get_ok in
     let retry =
       Keeper_semantic_execution.runtime_retry ~not_before:None ~checkpoint ~assignment_id:"mine"

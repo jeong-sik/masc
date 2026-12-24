@@ -2,9 +2,10 @@
 # quickstart.sh — seed a local workspace, start MASC, issue an MCP client
 # token, and open the dashboard signed in, on macOS or Linux.
 #
-# It seeds the runtime config (runtime.toml / prompts) BEFORE seeding a keeper
-# team, because the server only backfills a config root it did not create —
-# team-first would leave runtime.toml missing.
+# It copies runtime.toml BEFORE it seeds a keeper team, because the team seed
+# reads [runtime].default there to say what the Keepers will run on, and
+# because --no-start leaves that file to edit. The server makes the rest of the
+# config root when it starts.
 # An optional team inherits [runtime].default, so no model catalog is edited
 # and config stays coherent with runtime.toml.
 #
@@ -89,9 +90,6 @@ seed_catalogs() {
   for f in runtime.toml; do
     if [ ! -e "$cfg/$f" ]; then cp "config/$f" "$cfg/$f"; log "seeded config/$f"; fi
   done
-  if [ ! -d "$cfg/prompts" ] && [ -d "config/prompts" ]; then
-    cp -R "config/prompts" "$cfg/prompts"; log "seeded config/prompts/"
-  fi
 }
 
 # The running server issues a personal access token to the local operator,
@@ -213,8 +211,7 @@ run_quickstart() {
   step "Start the server"
   MASC_LOG_FILE="$BASE_PATH/.masc/quickstart-server.log"
   export MASC_LOG_FILE
-  # start-masc.sh seeds nothing over our config root (it already exists), and
-  # serves the SPA + MCP on $PORT.
+  # start-masc.sh serves the SPA + MCP on $PORT.
   ( ./start-masc.sh --http --base-path "$BASE_PATH" --port "$PORT" ) &
   SERVER_PID=$!
   # Detach so the server keeps running after quickstart returns.

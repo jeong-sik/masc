@@ -124,13 +124,6 @@ let run_script ?env ~cwd script args =
 let copy_script src dst =
   write_executable dst (read_file src)
 
-let make_config_root root =
-  let config = Filename.concat root "config" in
-  mkdir_p (Filename.concat config "prompts");
-  mkdir_p (Filename.concat config "keepers");
-  write_file (Filename.concat config "runtime.toml") "# repo runtime seed\n";
-  config
-
 let write_fake_eio_exe exe_path ~marker =
   mkdir_p (Filename.dirname exe_path);
   let content =
@@ -311,9 +304,6 @@ with tempfile.TemporaryDirectory(prefix="masc-start-pty-") as tmp:
     root = Path(tmp).resolve()
     script = root / "start-masc.sh"
     shutil.copyfile(sys.argv[1], script)
-    config = root / ".masc/config"
-    config.mkdir(parents=True)
-    (config / "runtime.toml").write_text("# isolated launch fixture\n")
     commands = root / "commands"
     commands.mkdir()
     capture = root / "argv"
@@ -458,64 +448,10 @@ let test_broken_env_file_stops_the_start () =
       check_stops "an open quote" "SOME_NAME=\"two words";
       check_stops "a name the shell cannot expand" "SOME_URL=http://${some.host}/")
 
-let test_config_dir_defaults_to_base_path_config () =
-  with_temp_dir "start-masc-script" (fun dir ->
-      let script = Filename.concat dir "start-masc.sh" in
-      copy_script (script_path ()) script;
-      ignore (make_config_root dir);
-      make_fake_eio_exe dir;
-      let ignored_dir = Filename.concat dir "ignored" in
-      mkdir_p (Filename.concat ignored_dir "config/prompts");
-      write_file (Filename.concat ignored_dir "config/runtime.toml") "";
-      let bootstrapped_config =
-        Filename.concat (canonical_path dir) ".masc/config"
-      in
-      let capture_default = Filename.concat dir "captured-default.txt" in
-      let code_default, stdout_default, stderr_default =
-        run_script ~cwd:dir script
-          ~env:
-            [
-              ("FAKE_CAPTURE_FILE", capture_default);
-              ("HOME", ignored_dir);
-            ]
-          [ "--http"; "--port"; "9956"; "--base-path"; dir ]
-      in
-      if code_default <> 0 then
-        failf "start script failed (%d)\nstdout:\n%s\nstderr:\n%s"
-          code_default stdout_default stderr_default;
-      check bool "base path config bootstrapped" true
-        (Sys.file_exists (Filename.concat bootstrapped_config "runtime.toml")))
-
-let test_bootstraps_base_path_config_from_repo () =
-  with_temp_dir "start-masc-script" (fun dir ->
-      let script = Filename.concat dir "start-masc.sh" in
-      copy_script (script_path ()) script;
-      ignore (make_config_root dir);
-      make_fake_eio_exe dir;
-      let bootstrapped_config =
-        Filename.concat (canonical_path dir) ".masc/config"
-      in
-      let capture = Filename.concat dir "captured-fallback.txt" in
-      let code, stdout, stderr =
-        run_script ~cwd:dir script
-          ~env:
-            [
-              ("FAKE_CAPTURE_FILE", capture);
-              ("HOME", Filename.concat dir "empty-home");
-            ]
-          [ "--http"; "--port"; "9959"; "--base-path"; dir ]
-      in
-      if code <> 0 then
-        failf "start script failed (%d)\nstdout:\n%s\nstderr:\n%s"
-          code stdout stderr;
-      check bool "repo config copied to base path config" true
-        (Sys.file_exists (Filename.concat bootstrapped_config "runtime.toml")))
-
 let test_default_base_path_requires_explicit_base_path () =
   with_temp_dir "start-masc-script-no-home-default" (fun dir ->
       let script = Filename.concat dir "start-masc.sh" in
       copy_script (script_path ()) script;
-      ignore (make_config_root dir);
       make_fake_eio_exe dir;
       let home_dir = Filename.concat dir "home" in
       let home_workspace = Filename.concat home_dir "workspace" in
@@ -641,7 +577,6 @@ let test_stale_dune_artifacts_are_cleaned_and_retried () =
           let dune_local_log = Filename.concat dir "dune-local-calls.txt" in
           let capture = Filename.concat dir "captured-stale-dune.txt" in
           copy_script (script_path ()) script;
-          ignore (make_config_root dir);
           mkdir_p scripts_dir;
           mkdir_p fake_bin;
           write_executable (Filename.concat fake_bin "opam")
@@ -699,7 +634,6 @@ let test_dune_cache_temp_error_retries_with_cache_disabled () =
           let dune_local_log = Filename.concat dir "dune-local-calls.txt" in
           let capture = Filename.concat dir "captured-cache-temp-dune.txt" in
           copy_script (script_path ()) script;
-          ignore (make_config_root dir);
           mkdir_p scripts_dir;
           mkdir_p fake_bin;
           write_executable (Filename.concat fake_bin "opam")
@@ -784,7 +718,6 @@ let test_held_build_lock_stops_the_start () =
           let lock_dir = Filename.concat dir "masc-build.lock" in
           let capture = Filename.concat dir "captured-stale-lock.txt" in
           copy_script (script_path ()) script;
-          ignore (make_config_root dir);
           make_fake_eio_exe dir;
           mkdir_p lock_dir;
           write_file (Filename.concat lock_dir "pid") (string_of_int (Unix.getpid ()));
@@ -819,7 +752,6 @@ let test_stdio_skips_dashboard_build_and_http_preflight () =
       let dashboard_marker = Filename.concat dir "dashboard-build-ran.txt" in
       let capture = Filename.concat dir "captured-stdio.txt" in
       copy_script (script_path ()) script;
-      ignore (make_config_root dir);
       mkdir_p scripts_dir;
       mkdir_p fake_bin;
       write_executable
@@ -864,7 +796,6 @@ let test_http_dashboard_build_failure_is_non_blocking_by_default () =
       let dashboard_marker = Filename.concat dir "dashboard-build-ran.txt" in
       let capture = Filename.concat dir "captured-http.txt" in
       copy_script (script_path ()) script;
-      ignore (make_config_root dir);
       make_fake_eio_exe dir;
       write_failing_dashboard_build_helper dir dashboard_marker;
       let code, stdout, stderr =
@@ -887,7 +818,6 @@ let test_http_dashboard_build_blocking_mode_fails_closed () =
       let dashboard_marker = Filename.concat dir "dashboard-build-ran.txt" in
       let capture = Filename.concat dir "captured-http.txt" in
       copy_script (script_path ()) script;
-      ignore (make_config_root dir);
       make_fake_eio_exe dir;
       write_failing_dashboard_build_helper dir dashboard_marker;
       let code, _stdout, stderr =
@@ -915,7 +845,6 @@ let test_http_preflight_waits_for_port_to_clear_before_build () =
       let lsof_seen = Filename.concat dir "lsof-seen" in
       let capture = Filename.concat dir "captured-port-wait.txt" in
       copy_script (script_path ()) script;
-      ignore (make_config_root dir);
       mkdir_p fake_bin;
       write_executable (Filename.concat fake_bin "lsof")
         (Printf.sprintf
@@ -1042,10 +971,6 @@ let () =
             test_env_file_may_end_with_a_false_condition;
           test_case "broken env file stops the start" `Quick
             test_broken_env_file_stops_the_start;
-          test_case "config dir defaults to base path config" `Quick
-            test_config_dir_defaults_to_base_path_config;
-          test_case "bootstraps base path config from repo" `Quick
-            test_bootstraps_base_path_config_from_repo;
           test_case "default base path requires explicit base path" `Quick
             test_default_base_path_requires_explicit_base_path;
           test_case "explicit base path execs from base path" `Quick

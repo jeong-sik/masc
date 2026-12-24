@@ -132,19 +132,6 @@ let run_process ?(env = []) ~cwd prog argv =
 let copy_script src dst =
   write_executable dst (read_file src)
 
-let make_config_root root =
-  let config = Filename.concat root "config" in
-  mkdir_p (Filename.concat config "prompts");
-  mkdir_p (Filename.concat config "keepers");
-  write_file (Filename.concat config "runtime.toml") "# repo seed\n";
-  config
-
-let write_keeper_seed repo_root =
-  mkdir_p (Filename.concat repo_root "config/keepers/alpha");
-  write_file
-    (Filename.concat repo_root "config/keepers/alpha.toml")
-    "[keeper]\nactivation_mode = \"autonomous\"\ninstructions = \"Keep working autonomously.\"\n"
-
 let write_fake_eio_exe ~commit exe_path =
   mkdir_p (Filename.dirname exe_path);
   let content =
@@ -154,6 +141,11 @@ let write_fake_eio_exe ~commit exe_path =
 set -eu
 if [ "${1:-}" = "build-commit" ]; then
   printf '%%s\n' %s
+  exit 0
+fi
+if [ "$*" = "init --config-only --base-path ${4:-}" ]; then
+  mkdir -p "$4/.masc/config"
+  echo '# init seed' >"$4/.masc/config/runtime.toml"
   exit 0
 fi
 capture="${FAKE_CAPTURE_FILE:?}"
@@ -191,7 +183,6 @@ let setup_fake_repo root =
   mkdir_p scripts_lib_dir;
   mkdir_p (Filename.concat repo_root "dashboard/node_modules/vite");
   mkdir_p (Filename.concat repo_root "assets/dashboard");
-  ignore (make_config_root repo_root);
   write_file (Filename.concat repo_root "dashboard/.gitignore") "node_modules/\n";
   write_file
     (Filename.concat repo_root "dashboard/package.json")
@@ -248,10 +239,9 @@ fi
   write_fake_eio_exe ~commit (Filename.concat build_dir "main_eio.exe");
   repo_root
 
-let test_bootstraps_local_config_and_sets_http_only_env () =
+let test_launch_passes_the_target_and_binds_provenance () =
   with_temp_dir "run-local-script" (fun dir ->
       let repo_root = setup_fake_repo dir in
-      write_keeper_seed repo_root;
       let target = Filename.concat dir "target" in
       mkdir_p target;
       let capture = Filename.concat dir "captured-env.txt" in
@@ -265,13 +255,8 @@ let test_bootstraps_local_config_and_sets_http_only_env () =
         failf "run-local failed (%d)\nstdout:\n%s\nstderr:\n%s" code stdout stderr;
       let target_abs = Unix.realpath target in
       let captured = read_file capture in
-      check bool "bootstrapped runtime.toml" true
-        (Sys.file_exists (Filename.concat target_abs ".masc/config/runtime.toml"));
-      check bool "did not synthesize runtime.json" false
-        (Sys.file_exists (Filename.concat target_abs ".masc/config/runtime.json"));
-      check bool "bootstrapped keepers excluded by default" false
-        (Sys.file_exists
-           (Filename.concat target_abs ".masc/config/keepers/alpha.toml"));
+      check bool "config root is left to the server" false
+        (Sys.file_exists (Filename.concat target_abs ".masc/config"));
       check bool "base path passed" true
         (String_util.contains_substring captured ("--base-path=" ^ target_abs));
       check bool "port passed through" true
@@ -307,33 +292,6 @@ let test_bootstraps_local_config_and_sets_http_only_env () =
         "sidecar binds executable inode"
         true
         (provenance |> member "executable_inode" |> to_int >= 0))
-
-let test_bootstrap_keepers_flag_is_opt_in () =
-  with_temp_dir "run-local-script" (fun dir ->
-      let repo_root = setup_fake_repo dir in
-      write_keeper_seed repo_root;
-      let target = Filename.concat dir "target" in
-      mkdir_p target;
-      let script = Filename.concat repo_root "scripts/run-local.sh" in
-      let code, stdout, stderr =
-        run_process ~cwd:repo_root script
-          [|
-            script;
-            "--target-dir";
-            target;
-            "--port";
-            "9956";
-            "--bootstrap-only";
-            "--bootstrap-keepers";
-          |]
-      in
-      if code <> 0 then
-        failf "run-local bootstrap-keepers failed (%d)\nstdout:\n%s\nstderr:\n%s"
-          code stdout stderr;
-      check bool "bootstrapped keeper copied with flag" true
-        (Sys.file_exists (Filename.concat target ".masc/config/keepers/alpha.toml"));
-      check bool "keepers included message" true
-        (String_util.contains_substring stderr "keepers included"))
 
 let test_print_port_is_stable_for_target_dir () =
   with_temp_dir "run-local-script" (fun dir ->
@@ -633,7 +591,7 @@ let test_bootstrap_only_materializes_state_without_exec () =
         (Sys.file_exists (Filename.concat target ".masc/config/runtime.toml"));
       check bool "did not synthesize runtime.json" false
         (Sys.file_exists (Filename.concat target ".masc/config/runtime.json"));
-      check bool "fake exe not invoked" false (Sys.file_exists capture);
+      check bool "server not started" false (Sys.file_exists capture);
       check bool "bootstrap ready message" true
         (String_util.contains_substring stderr "[local-run] Bootstrap ready"))
 
@@ -1031,8 +989,8 @@ let () =
     [
       ( "script",
         [
-          test_case "bootstraps local config and sets http-only env" `Quick
-            test_bootstraps_local_config_and_sets_http_only_env;
+          test_case "launch passes the target and binds provenance" `Quick
+            test_launch_passes_the_target_and_binds_provenance;
           test_case "print-port is stable for target dir" `Quick
             test_print_port_is_stable_for_target_dir;
           test_case "build-dashboard flag is opt-in" `Quick
@@ -1050,8 +1008,6 @@ let () =
             test_dashboard_build_helper_rebuilds_after_vite_config_change;
           test_case "dashboard build helper ignores installed packages and tool scratch" `Quick
             test_dashboard_build_helper_ignores_installed_packages_and_tool_scratch;
-          test_case "bootstrap-keepers flag is opt-in" `Quick
-            test_bootstrap_keepers_flag_is_opt_in;
           test_case "existing target config is not overwritten" `Quick
             test_existing_target_config_is_not_overwritten;
           test_case "bootstrap-only materializes state without exec" `Quick

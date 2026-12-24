@@ -15,7 +15,6 @@ PORT_EXPLICIT=0
 PRINT_PORT_ONLY=0
 BOOTSTRAP_ONLY=0
 BUILD_DASHBOARD=0
-BOOTSTRAP_KEEPERS=0
 DASHBOARD_BUILD_RECEIPT=""
 
 # shellcheck source=scripts/lib/runtime-artifact-contract.sh
@@ -59,14 +58,13 @@ capture_source_root_identity
 
 usage() {
   cat >&2 <<'EOF'
-Usage: scripts/run-local.sh [--target-dir PATH] [--host HOST] [--port PORT] [--print-port] [--bootstrap-only] [--build-dashboard] [--bootstrap-keepers]
+Usage: scripts/run-local.sh [--target-dir PATH] [--host HOST] [--port PORT] [--print-port] [--bootstrap-only] [--build-dashboard]
 
 Dir-local local-dev launcher:
   - runtime data root defaults to <target>/.masc/
   - config root defaults to <target>/.masc/config
   - WS is disabled by default
   - --bootstrap-only materializes local config/build state but does not start the server
-  - checked-in keeper manifests are excluded by default; pass --bootstrap-keepers to seed config/keepers
 
 For shared repo/full-runtime startup, use ./start-masc.sh instead.
 EOF
@@ -248,45 +246,6 @@ require_exec_identity() {
   fi
 }
 
-bootstrap_local_config() {
-  local target="$1"
-  local local_masc_dir="$target/.masc"
-  local local_config_dir="$local_masc_dir/config"
-  local item=""
-  local name=""
-  if [ -d "$local_config_dir" ]; then
-    return 0
-  fi
-
-  mkdir -p "$local_masc_dir"
-  if [ -d "$REPO_ROOT/config" ]; then
-    mkdir -p "$local_config_dir"
-    for item in "$REPO_ROOT/config"/*; do
-      if [ ! -e "$item" ]; then
-        continue
-      fi
-      name="$(basename "$item")"
-      if [ "$name" = "keepers" ]; then
-        if [ "$BOOTSTRAP_KEEPERS" = "1" ]; then
-          cp -R "$item" "$local_config_dir/$name"
-        else
-          mkdir -p "$local_config_dir/keepers"
-        fi
-      else
-        cp -R "$item" "$local_config_dir/$name"
-      fi
-    done
-    if [ "$BOOTSTRAP_KEEPERS" = "1" ]; then
-      echo "[local-run] Bootstrapped config into $local_config_dir (keepers included)" >&2
-    else
-      echo "[local-run] Bootstrapped config into $local_config_dir (keepers excluded; pass --bootstrap-keepers to include)" >&2
-    fi
-  else
-    mkdir -p "$local_config_dir"
-    echo "[local-run] Repo config/ missing; created empty $local_config_dir" >&2
-  fi
-}
-
 build_dashboard_if_requested() {
   local runtime_receipt=""
   local input_receipt=""
@@ -456,10 +415,6 @@ while [[ $# -gt 0 ]]; do
       BUILD_DASHBOARD=1
       shift
       ;;
-    --bootstrap-keepers)
-      BOOTSTRAP_KEEPERS=1
-      shift
-      ;;
     -h|--help)
       usage
       exit 0
@@ -491,8 +446,6 @@ if [ "${MASC_DUNE_DRY_RUN:-0}" = "1" ]; then
   exit 1
 fi
 
-bootstrap_local_config "$TARGET_DIR"
-
 LOCAL_CONFIG_DIR="$TARGET_DIR/.masc/config"
 SOURCE_COMMIT="$(source_commit)" || {
   echo "Failed to resolve source commit for $REPO_ROOT" >&2
@@ -507,6 +460,10 @@ if [ "$AFTER_COMMIT" != "$SOURCE_COMMIT" ]; then
 fi
 
 if [ "$BOOTSTRAP_ONLY" = "1" ]; then
+  # A server makes a missing config root when it starts. None starts here.
+  if [ ! -d "$LOCAL_CONFIG_DIR" ]; then
+    "$BUILT_EXE" init --config-only --base-path "$TARGET_DIR" >/dev/null
+  fi
   build_dashboard_if_requested
   if [ -n "$DASHBOARD_BUILD_RECEIPT" ]; then
     rm -f "$DASHBOARD_BUILD_RECEIPT"

@@ -4047,7 +4047,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
         return json({ text: 'hello world' })
       }
       if (url.includes('/checkpoints')) {
-        return json({ keeper: 'code-reviewer-sister', trace_id: 'tr1', current_status: 'available', current: { snapshot_id: 'snap-1', message_count: 4, created_at: 100, latest_preview: null }, history: [] })
+        return json({ keeper: 'code-reviewer-sister', trace_id: 'tr1', current_status: 'available', current: { snapshot_id: 'snap-1', message_count: 4, created_at: 100, latest_preview: null }, current_error: null, history: [], history_errors: [] })
       }
       if (url.includes('/api/v1/config/schema')) {
         return json({

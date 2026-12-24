@@ -35,7 +35,7 @@ val scoped_gate_http_json :
   Httpun.Request.t ->
   base_path:string ->
   keepers:string list ->
-  decides:(string -> bool) option ->
+  decides:(string -> bool) ->
   principal:(string -> string option) ->
   Yojson.Safe.t
 (** The Gate queue and history of the Keepers one reader may read, computed

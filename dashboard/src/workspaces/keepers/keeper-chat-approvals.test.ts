@@ -484,6 +484,39 @@ describe('approvals in the Keeper chat', () => {
     expect(card('appr-1')!.querySelector('pre')!.textContent).toBe('{"command":"deploy --password Hunter2; ./evil.sh"}')
   })
 
+  it('keeps the whole request of a call held over outside text one click away, masked until the original is opened', async () => {
+    const whole = (command: string) => JSON.stringify({ ...JSON.parse(heldInput('')), arguments: JSON.stringify({ command }) })
+    const masked = whole('deploy --password [REDACTED]; ./evil.sh')
+    const original = whole('deploy --password Hunter2; ./evil.sh')
+    queue[0] = { ...queue[0], inputMasked: true, inputJson: masked, originalInputJson: original }
+    pendingGateApprovals.value = [gate('appr-1', 100)]
+    const { card } = open()
+    const shown = () => [...card('appr-1')!.querySelectorAll('details')]
+      .find((details) => details.querySelector('summary')!.textContent === '요청 전체')!.querySelector('pre')!.textContent
+    await waitFor(() => expect(shown()).toBe(masked))
+    fireEvent.click(button(card('appr-1'), /민감값 표시/))
+    expect(shown()).toBe(original)
+    fireEvent.click(button(card('appr-1'), /민감값 숨기기/))
+    expect(shown()).toBe(masked)
+  })
+
+  it('shows what runs in the arguments of a held call, also below the name of a secret', () => {
+    const args = '{"password_command":"pass show db","db_credentials":{"command":"./run.sh","user":"someone"}}'
+    pendingApprovals.value = [tool('ap-1', 100, { args })]
+    const { card } = open()
+    expect(card('ap-1')!.textContent).toContain('pass show db')
+    expect(card('ap-1')!.textContent).toContain('./run.sh')
+    expect(card('ap-1')!.textContent).not.toContain('someone')
+  })
+
+  it('masks an object below the name of a command, for only a text is what runs', () => {
+    const args = '{"db_credentials":{"args":{"value":"fake one"},"argv":["./run.sh",{"value":"fake two"},4711]},"secret_command":{"value":"fake three"}}'
+    pendingApprovals.value = [tool('ap-1', 100, { args })]
+    const { card } = open()
+    expect(card('ap-1')!.textContent).toContain('./run.sh')
+    for (const value of ['fake one', 'fake two', '4711', 'fake three']) expect(card('ap-1')!.textContent).not.toContain(value)
+  })
+
   it('offers no original to a reader that did not get one', async () => {
     queue[0] = {
       ...queue[0], toolName: 'write_file', inputMasked: true, inputJson: '{"command":"deploy --password [REDACTED]"}',

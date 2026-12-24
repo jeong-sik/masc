@@ -294,7 +294,7 @@ let check_gate_scope ~base_path ~(fx : Masc_test_rbac_fixture.t) ~send ~target ~
     Yojson.Safe.from_string body
   in
   (* [originals]: the Keepers whose requests the caller decides. *)
-  let check_rows ?(originals = []) ~inputs expected json =
+  let check_rows ?(originals = []) expected json =
     let open Yojson.Safe.Util in
     let rows = member "approval_queue" json |> to_list in
     let names = List.map (fun row -> member "keeper_name" row |> to_string) rows in
@@ -302,17 +302,16 @@ let check_gate_scope ~base_path ~(fx : Masc_test_rbac_fixture.t) ~send ~target ~
       (List.sort String.compare expected) (List.sort String.compare names);
     List.iter (fun row ->
       let fields = to_assoc row in
-      List.iter (fun key -> check bool key inputs (List.mem_assoc key fields))
+      List.iter (fun key -> check bool key true (List.mem_assoc key fields))
         ["input"; "input_preview"; "input_masked"; "original_input"];
-      if inputs then (
-        let password key =
-          String_util.contains_substring
-            (member key row |> member "arguments" |> member "command" |> to_string) "Hunter2" in
-        check bool "the input is masked" false (password "input");
-        let keeper = member "keeper_name" row |> to_string in
-        if List.mem keeper originals
-        then check bool ("one that decides gets the original of " ^ keeper) true (password "original_input")
-        else check bool ("no original of " ^ keeper) true (member "original_input" row = `Null));
+      let password key =
+        String_util.contains_substring
+          (member key row |> member "arguments" |> member "command" |> to_string) "Hunter2" in
+      check bool "the input is masked" false (password "input");
+      let keeper = member "keeper_name" row |> to_string in
+      if List.mem keeper originals
+      then check bool ("one that decides gets the original of " ^ keeper) true (password "original_input")
+      else check bool ("no original of " ^ keeper) true (member "original_input" row = `Null);
       List.iter (fun key -> check bool key true (List.mem_assoc key fields))
         ["input_hash"; "origin"; "continuation_channel"; "exact_attempt"; "summary_attempt_disposition"])
       rows
@@ -336,8 +335,9 @@ let check_gate_scope ~base_path ~(fx : Masc_test_rbac_fixture.t) ~send ~target ~
     check int "a query cannot add another Keeper" 400 (fst (get (personal ^ "?keeper=" ^ stranger) worker));
     check int "a PAT cannot impersonate a browser session" 403
       (fst (get personal (Masc_test_rbac_fixture.pat_headers fx.worker_pat)));
+    (* The owner of a Keeper reads what waits, masked, and may not decide it. *)
     let own = read (personal ^ "?force=1") worker in
-    check_rows ~inputs:false [target] own;
+    check_rows [target] own;
     let check_identity expected json =
       let open Yojson.Safe.Util in
       let targets = member "identity_operations" json |> to_list in
@@ -355,8 +355,8 @@ let check_gate_scope ~base_path ~(fx : Masc_test_rbac_fixture.t) ~send ~target ~
     check string "no rule store read" "unavailable"
       Yojson.Safe.Util.(member "approval_rules_state" own |> member "state" |> to_string);
     let admins = [stranger; admin_keeper] in
-    check_rows ~inputs:true ~originals:[admin_keeper] [admin_keeper] (read personal admin);
-    check_rows ~inputs:true ~originals:admins admins (read (operators ^ "?force=1") admin);
+    check_rows ~originals:[admin_keeper] [admin_keeper] (read personal admin);
+    check_rows ~originals:admins admins (read (operators ^ "?force=1") admin);
     (* GraphQL lists every Keeper's request. An admin sees that another
        person's own Keeper waits, and that person alone decides, so the row
        holds no original. *)

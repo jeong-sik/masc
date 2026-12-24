@@ -1,7 +1,7 @@
 import { html } from '../../lib/html'
 import { useMemo, useState, type ReactElement, type ReactNode } from 'react'
 import { findNodeAtLocation, getNodeValue, parseTree, visit, type ParseError } from 'jsonc-parser'
-import { isSecretJsonKey } from '../../components/primitives/structured-payload'
+import { isCommandJsonKey, isSecretJsonKey } from '../../components/primitives/structured-payload'
 
 /** Capture the raw input tokens before the ordinary row decoder reads numbers. */
 export function readGatePayload(text: unknown): unknown {
@@ -20,7 +20,7 @@ export function readGatePayload(text: unknown): unknown {
         if (!input || !item || typeof item !== 'object') return
         item.input_preview = text.slice(input.offset, input.offset + input.length)
         const original = findNodeAtLocation(row, ['original_input'])
-        item.original_input = original && item.input_masked === true
+        item.original_input = original && original.type !== 'null' && item.input_masked === true
           ? text.slice(original.offset, original.offset + original.length) : null
       })
     }
@@ -42,8 +42,13 @@ function maskedSecretKeys(source: string): string {
   let start = 0
   let malformed = false
   visit(source, {
-    onLiteralValue: (_value, offset, length, _line, _column, path) => {
-      if (!path().some((key) => typeof key === 'string' && isSecretJsonKey(key))) return
+    onLiteralValue: (value, offset, length, _line, _column, path) => {
+      const keys = path()
+      // Only a text, alone or in a list, is what a command runs. Mirrors OCaml `Secret_key_name.mask_json`.
+      const last = keys.length - 1
+      const holder = typeof keys[last] === 'number' ? keys[last - 1] : keys[last]
+      if (typeof value === 'string' && typeof holder === 'string' && isCommandJsonKey(holder)) return
+      if (!keys.some((key) => typeof key === 'string' && isSecretJsonKey(key))) return
       parts.push(source.slice(start, offset), JSON.stringify(REDACTED))
       start = offset + length
     },
@@ -59,6 +64,8 @@ interface InputView {
   readonly formatMasked?: (masked: string) => ReactElement | null
   /** Optional drawing of the raw text, masked or revealed. Without it the characters stand as they are. */
   readonly drawRaw?: (text: string) => ReactNode
+  /** The whole request, when `input` is a part of it. It opens under the part and is revealed with it. */
+  readonly whole?: { readonly masked: string; readonly original: string | null } | null
 }
 
 /** The arguments of a held tool call, as the server masked them. They come with no original. */
@@ -85,7 +92,7 @@ export function GateInputPreview({ input, inputMasked, original, ...view }: Inpu
   `
 }
 
-function InputPreview({ masked, original, label, testId, formatMasked, drawRaw }: InputView & {
+function InputPreview({ masked, original, label, testId, formatMasked, drawRaw, whole }: InputView & {
   readonly masked: string
   readonly original: string | null
 }) {
@@ -95,6 +102,7 @@ function InputPreview({ masked, original, label, testId, formatMasked, drawRaw }
   const rawText = revealed ? original : masked
   const drawn = useMemo(() => (drawRaw ? drawRaw(rawText) : rawText), [drawRaw, rawText])
   const raw = html`<pre className="wk-code-preview">${drawn}</pre>`
+  const wholeText = whole ? (revealed && whole.original !== null ? whole.original : whole.masked) : null
   return html`
     <section aria-label=${label} data-testid=${testId}>
       <span className="kp-block-sublabel">${label}</span>
@@ -108,6 +116,12 @@ function InputPreview({ masked, original, label, testId, formatMasked, drawRaw }
         ${formatted}
         <details><summary>요청 원문</summary>${raw}</details>
       ` : raw}
+      ${wholeText !== null && html`
+        <details>
+          <summary>요청 전체</summary>
+          <pre className="wk-code-preview">${drawRaw ? drawRaw(wholeText) : wholeText}</pre>
+        </details>
+      `}
     </section>
   `
 }

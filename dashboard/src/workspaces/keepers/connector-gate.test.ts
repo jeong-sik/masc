@@ -112,6 +112,19 @@ describe('connector timeline Gate decisions', () => {
     expect(view.container.textContent).not.toContain('sensitive')
   })
 
+  it.each(['admin', 'worker'] as const)('shows a masked input with no original to open to %s that may not decide', async role => {
+    const input = '{"command":"deploy --password [REDACTED]; ./run.sh"}'
+    const view = mountCards({
+      role, personal: true, input,
+      queue: [{ ...request, input: 'RAW_INPUT', input_preview: '', input_masked: true, original_input: null }],
+    })
+    const card = within(await view.findByRole('article', { name: request.id }))
+    expect(card.getByTestId('ct-tool-args').querySelector('pre')!.textContent).toBe(input)
+    expect(card.getByRole('note').textContent).toContain('결정할 수 있는 사람만')
+    expect(card.queryByRole('button', { name: '민감값 표시' })).toBeNull()
+    if (role === 'worker') expect(card.queryByRole('button', { name: '이번만 승인' })).toBeNull()
+  })
+
   it('adds no mask of its own to an input the server did not mask', async () => {
     const input = '{"note":"shown by the server","command":"X-API-Key: abc; ./evil.sh"}'
     const view = mountCards({
@@ -273,7 +286,7 @@ describe('connector timeline Gate decisions', () => {
   })
 
   it.each(['admin', 'worker'] as const)('keeps %s personal reads and refreshes scoped to the account', async role => {
-    const pending = role === 'admin' ? { ...request, input: {}, input_preview: '{}', input_masked: false, original_input: null } : request
+    const pending = { ...request, input: {}, input_preview: '{}', input_masked: false, original_input: null }
     const view = mountCards({ role, personal: true, queue: [pending, { ...pending, keeper_name: 'other', id: 'hidden' }] })
     await view.findByRole('article', { name: request.id })
     expect(view.queryByRole('article', { name: 'hidden' })).toBeNull()

@@ -313,7 +313,7 @@ let read_gate view state request reqd =
         ~extra_headers:(("cache-control", "private, no-store") :: admitted_cors_headers request)
         (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
            `OK, scoped_gate_http_json request ~base_path ~keepers
-                  ~decides:(if can_resolve then Some decides else None) ~principal))
+                  ~decides ~principal))
         reqd
     in
     let timeline read =

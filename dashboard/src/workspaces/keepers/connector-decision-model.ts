@@ -221,7 +221,7 @@ export function gatePage(data: DashboardGateResponse, readers: ReadonlySet<strin
     for (const [i, item] of data.approval_queue.entries()) {
       if (!readers.has(item.keeper_name)) continue
       // readGatePayload replaces the preview and the original with their full
-      // tokens when supplied. A restricted account can still see the request status.
+      // tokens when supplied. A row without an input still shows its status.
       const inputSource = item.input === undefined ? null : item.input_preview ?? null
       const ts = item.requested_at ? Date.parse(item.requested_at) / 1000 : null
       rows.push(row('gate', { kind: 'gate', item, inputSource, originalInput: originals[i] ?? null, identity: identity(item) }, item.keeper_name, item.id, ts,

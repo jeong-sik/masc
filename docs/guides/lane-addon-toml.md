@@ -54,6 +54,9 @@ arguments = ["--port", "19500"]
 
 서버가 가진 패키지의 `lane.toml`을 `manifest_path`로 적은 선언은 거절한다. 복사한 폴더는 masc를 새로 깔아도
 옛 워커로 돌기 때문이다. 서버는 `id`가 같은 패키지를 사본으로 본다. 고친 사본을 쓰려면 그 `lane.toml`의 `id`를 바꾼다.
+패키지 `id`가 바뀌면 host 워커의 저장 폴더도 새로 생긴다. DOS·MSX는 게임 파일과 저장을 옮겨야 하고
+([New installation ID](machine-addon-state.md)), TUI가 기계로 알아보지 못한다. `webhook`과 `signal-triggers`는
+이 `id`일 때만 동적 포트를 쓴다.
 DOS·MSX의 컨테이너 패키지는 서버가 가진 패키지가 아니어서 그대로 `manifest_path`로 적는다.
 합친 명령은 manifest의 `command`와 같은 규칙을 지킨다. 빈 문자열은 거절하고, `{state_dir}`는 전체에 하나뿐이다.
 어떤 인자를 받는지는 워커가 정한다. 같은 옵션을 두 번 받는 방법도 워커마다 다르다.

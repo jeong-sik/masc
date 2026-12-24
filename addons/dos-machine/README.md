@@ -32,7 +32,8 @@ checkpoint restoration in a replacement worker using synthetic state; the
 and run. Actual games and installed-host reconciliation remain separate checks.
 
 [lane.host.toml](lane.host.toml) runs the same worker as a host process, without
-an image: `masc-dos-addon-worker` from the server's `PATH` and `masc-native-addon-launcher`.
+an image: `masc-dos-addon-worker` and `masc-native-addon-launcher`, the ones installed
+beside masc when the declaration names the package.
 The host replaces its `{state_dir}` argument with a private directory below
 the Lane store and the worker's `--base-path` is that directory. It keeps the
 package ID, so the dashboard finds the machine as before. It has no container

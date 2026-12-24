@@ -610,7 +610,7 @@ result-owner = "http.http"
          clock=Eio.Stdenv.clock env;proc_mgr=None;net=None;
          publication_recovery_provider=Masc_test_deps.non_runtime_publication_recovery_provider} in
       Keeper_heartbeat_stimulus_intake.heartbeat_event_intake
-        ~ctx ~meta_after_triage:meta ~pending_board_events:[]) in
+        ~ctx ~meta_after_triage:meta) in
     check bool "unavailable receipt does not poison actual intake" true
       (Option.is_none intake.event_queue_intake_error);
     check (list string) "turn entry logs the retired hint once"
@@ -758,7 +758,7 @@ let test_quiet_result_enters_the_actual_cycle_decision () =
          clock=Eio.Stdenv.clock env;proc_mgr=None;net=None;
          publication_recovery_provider=Masc_test_deps.non_runtime_publication_recovery_provider} in
       let intake = Keeper_heartbeat_stimulus_intake.heartbeat_event_intake
-        ~ctx ~meta_after_triage:meta ~pending_board_events:[] in
+        ~ctx ~meta_after_triage:meta in
       check int "the real intake admits exactly the result pointer" 1
         (Keeper_heartbeat_source_batch.count intake.source_batch);
       check int "receipt continuation does not fabricate Board activity" 0
@@ -814,7 +814,7 @@ let read_intake config meta env =
        clock=Eio.Stdenv.clock env;proc_mgr=None;net=None;
        publication_recovery_provider=Masc_test_deps.non_runtime_publication_recovery_provider} in
     Keeper_heartbeat_stimulus_intake.heartbeat_event_intake
-      ~ctx ~meta_after_triage:meta ~pending_board_events:[])
+      ~ctx ~meta_after_triage:meta)
 
 let admitted_post_ids config meta env =
   let intake = read_intake config meta env in

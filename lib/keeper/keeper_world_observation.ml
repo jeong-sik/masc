@@ -1398,20 +1398,18 @@ type board_replay_failure =
   | Source_unavailable of Board_signal.board_unavailable
   | Delivery_failed of string
 
-(** Collect recent board activity using cursor-based tracking.
-    Cursor state lives in Keeper_registry as [(updated_at, post_id)].
-    Returns (structured events, new post count, mention count).
+type board_scan =
+  { posts_after_cursor : int
+  ; mentions : int
+  }
 
-    Replay each new post/comment through the same audience route as live
-    delivery. Historical participation is not an address. Cursor progress
-    follows complete posts; a failed candidate-storage write retains its
-    boundary. *)
-let collect_board_events_with_cursor_policy
-      ~advance_cursor
-      ~(base_path : string)
-      ~(meta : keeper_meta)
-  : pending_board_event list * int * int
-  =
+(* Cursor state lives in Keeper_registry as [(updated_at, post_id)].
+
+   Replay each new post/comment through the same audience route as live
+   delivery. Historical participation is not an address. Cursor progress
+   follows complete posts; a failed candidate-storage write retains its
+   boundary. *)
+let collect_board_events ~(base_path : string) ~(meta : keeper_meta) : board_scan =
   try
     match Board_dispatch.require_persisted_sources_readable () with
     | Error error ->
@@ -1420,7 +1418,7 @@ let collect_board_events_with_cursor_policy
         ~labels:[ ("operation", Runtime_observation_query_operation.(to_label Board_events)) ] ();
       Log.Keeper.warn "board event collection retained cursor: source unavailable: %s"
         (Board.show_board_error error);
-      [], 0, 0
+      { posts_after_cursor = 0; mentions = 0 }
     | Ok () ->
     let cursor_ts, cursor_post_id =
       Keeper_registry.get_board_cursor ~base_path meta.name
@@ -1429,23 +1427,20 @@ let collect_board_events_with_cursor_policy
       if cursor_ts > 0.0
       then Some (cursor_ts, cursor_post_id)
       else (
-        let initial_cursor = Board_dispatch.current_post_cursor () in
-        if advance_cursor
-        then (
-          let ts, post_id = initial_cursor in
-          Keeper_registry.set_board_cursor ~base_path meta.name ts post_id;
-          (match post_id with
-           | Some post_id ->
-             Log.Keeper.info
-               "board cursor initialized at current head for %s: (%f, %s)"
-               meta.name
-               ts
-               post_id
-           | None ->
-             Log.Keeper.info
-               "board cursor initialized at empty current head for %s: (%f, no post)"
-               meta.name
-               ts));
+        let ts, post_id = Board_dispatch.current_post_cursor () in
+        Keeper_registry.set_board_cursor ~base_path meta.name ts post_id;
+        (match post_id with
+         | Some post_id ->
+           Log.Keeper.info
+             "board cursor initialized at current head for %s: (%f, %s)"
+             meta.name
+             ts
+             post_id
+         | None ->
+           Log.Keeper.info
+             "board cursor initialized at empty current head for %s: (%f, no post)"
+             meta.name
+             ts);
         None)
     in
     let posts =
@@ -1453,8 +1448,7 @@ let collect_board_events_with_cursor_policy
       | None -> []
       | Some cursor -> list_board_posts_after_cursor cursor
     in
-    let new_count = List.length posts in
-    let mention_count = ref 0 in
+    let mentions = ref 0 in
     (* Who wrote an event decides its row's urgency, here as in the live hook.
        A Keeper that has left the registry since it wrote is still named by its
        stored metadata. Both lists are read once per scan, and only when a
@@ -1524,7 +1518,7 @@ let collect_board_events_with_cursor_policy
         Log.Keeper.warn
           "board replay audience rejected: keeper=%s post=%s error=%s"
           meta.name signal.post_id (Board_audience.classification_error_to_string error);
-        Ok None
+        Ok ()
       | Ok audience ->
         (match board_audience with
          | None ->
@@ -1534,96 +1528,87 @@ let collect_board_events_with_cursor_policy
            Log.Keeper.warn
              "board replay audience missing: keeper=%s post=%s"
              meta.name signal.post_id;
-           Ok None
+           Ok ()
          | Some pinned ->
            let addressed : Board_dispatch.addressed_board_signal = { signal; audience = pinned } in
            (match Board_audience.route_for_keeper ~audience ~meta ~signal with
             | Board_signal.Unavailable unavailable -> Error (Source_unavailable unavailable)
-            | Board_signal.Available Board_audience.Ignore -> Ok None
+            | Board_signal.Available Board_audience.Ignore -> Ok ()
             | Board_signal.Available Board_audience.Judge_discoverable ->
-              (* Prompt previews never persist candidates or wake a lane. *)
-              if advance_cursor then (
-                let author =
-                  match author_of_name signal.author with
-                  | Ok author -> author
-                  | Error detail ->
-                    raise (Keeper_board_attention_candidate.Candidate_unavailable detail)
-                in
-                let candidate = Keeper_board_attention_candidate.of_board_signal
-                    ~meta ~author ~recorded_at:(Time_compat.now ()) addressed in
-             match Keeper_board_attention_candidate.record_and_wake ~base_path candidate with
-             | Ok acceptance ->
-               let persistence =
-                 match acceptance.persistence with
-                 | Keeper_board_attention_candidate.Candidate_recorded -> "recorded"
-                 | Keeper_board_attention_candidate.Candidate_already_present -> "duplicate"
-               in
-               let kind =
-                 match signal.kind with
-                 | Board_dispatch.Board_post_created -> "post_created"
-                 | Board_dispatch.Board_post_updated _ -> "post_updated"
-                 | Board_dispatch.Board_comment_added _ -> "comment_added"
-                 | Board_dispatch.Board_reaction_changed _ -> "reaction_changed"
-                 | Board_dispatch.Board_vote_cast _ -> "vote_cast"
-               in
-               Otel_metric_store.inc_counter
-                 Keeper_metrics.(to_string BoardSignalAttentionCandidateTotal)
-                 ~labels:[ "keeper", meta.name; "kind", kind
-                         ; "audience", Board_audience.label audience
-                         ; "persistence", persistence ] ()
-             | Error detail ->
-               raise (Keeper_board_attention_candidate.Candidate_unavailable detail));
-           Ok None
-         | Board_signal.Available (Board_audience.Deliver reason) ->
-           let result =
-             if advance_cursor then (
-               match sender_kind_of_author signal.author with
-               | Error detail -> Error (Delivery_failed detail)
-               | Ok sender_kind ->
-                 let stimulus = Board_signal.board_signal_stimulus
-                     ~sender_kind ~arrived_at:(Time_compat.now ()) ~reason addressed in
-                 (* This lane's queue already took this event, and a turn may
-                    have consumed the row since, which the queue no longer
-                    remembers. It answers as a row still queued does. *)
-                 if Keeper_registry.board_event_was_queued ~base_path meta.name stimulus
-                 then Ok None
-                 else (
-                   match Keeper_registry_event_queue.enqueue_stimulus_durable_result
-                           ~base_path meta.name stimulus with
-                   | Keeper_registry_event_queue.Stimulus_enqueued
-                   | Keeper_registry_event_queue.Stimulus_already_present ->
-                     Keeper_registry.record_board_event_queued
-                       ~base_path
-                       meta.name
-                       ~cursor_token:
-                         (Keeper_board_attention_candidate.signal_cursor_token signal)
-                       stimulus;
-                     Ok None
-                   | Keeper_registry_event_queue.Stimulus_shutdown_reserved operation_id ->
-                     Error
-                       (Delivery_failed
-                          (Keeper_registry_event_queue.shutdown_reserved_detail operation_id))
-                   | Keeper_registry_event_queue.Stimulus_storage_error detail ->
-                     Error (Delivery_failed detail)))
-             else
-               Result.bind
-                 (Board_signal.board_observation_of_board_stimulus
-                    ~post_id:signal.post_id
-                    (Board_signal.board_stimulus_of_signal_with_audience
-                       ~signal
-                       ~audience:pinned))
-                 (pending_board_event_of_board_observation
-                    ~mark:Addressed
-                    ~meta
-                    ~arrived_at:(Time_compat.now ()))
-               |> Result.map_error (fun error -> Source_unavailable error)
-           in
-           (match result with
-            | Ok _ when reason = Board_signal.Explicit_mention -> incr mention_count
-            | Ok _ | Error _ -> ());
-           result))
+              let author =
+                match author_of_name signal.author with
+                | Ok author -> author
+                | Error detail ->
+                  raise (Keeper_board_attention_candidate.Candidate_unavailable detail)
+              in
+              let candidate =
+                Keeper_board_attention_candidate.of_board_signal
+                  ~meta ~author ~recorded_at:(Time_compat.now ()) addressed
+              in
+              (match Keeper_board_attention_candidate.record_and_wake ~base_path candidate with
+               | Ok acceptance ->
+                 let persistence =
+                   match acceptance.persistence with
+                   | Keeper_board_attention_candidate.Candidate_recorded -> "recorded"
+                   | Keeper_board_attention_candidate.Candidate_already_present -> "duplicate"
+                 in
+                 let kind =
+                   match signal.kind with
+                   | Board_dispatch.Board_post_created -> "post_created"
+                   | Board_dispatch.Board_post_updated _ -> "post_updated"
+                   | Board_dispatch.Board_comment_added _ -> "comment_added"
+                   | Board_dispatch.Board_reaction_changed _ -> "reaction_changed"
+                   | Board_dispatch.Board_vote_cast _ -> "vote_cast"
+                 in
+                 Otel_metric_store.inc_counter
+                   Keeper_metrics.(to_string BoardSignalAttentionCandidateTotal)
+                   ~labels:[ "keeper", meta.name; "kind", kind
+                           ; "audience", Board_audience.label audience
+                           ; "persistence", persistence ] ();
+                 Ok ()
+               | Error detail ->
+                 raise (Keeper_board_attention_candidate.Candidate_unavailable detail))
+            | Board_signal.Available (Board_audience.Deliver reason) ->
+              let queued =
+                match sender_kind_of_author signal.author with
+                | Error detail -> Error (Delivery_failed detail)
+                | Ok sender_kind ->
+                  let stimulus =
+                    Board_signal.board_signal_stimulus
+                      ~sender_kind ~arrived_at:(Time_compat.now ()) ~reason addressed
+                  in
+                  (* This lane's queue already took this event, and a turn may
+                     have consumed the row since, which the queue no longer
+                     remembers. It answers as a row still queued does. *)
+                  if Keeper_registry.board_event_was_queued ~base_path meta.name stimulus
+                  then Ok ()
+                  else (
+                    match
+                      Keeper_registry_event_queue.enqueue_stimulus_durable_result
+                        ~base_path meta.name stimulus
+                    with
+                    | Keeper_registry_event_queue.Stimulus_enqueued
+                    | Keeper_registry_event_queue.Stimulus_already_present ->
+                      Keeper_registry.record_board_event_queued
+                        ~base_path
+                        meta.name
+                        ~cursor_token:
+                          (Keeper_board_attention_candidate.signal_cursor_token signal)
+                        stimulus;
+                      Ok ()
+                    | Keeper_registry_event_queue.Stimulus_shutdown_reserved operation_id ->
+                      Error
+                        (Delivery_failed
+                           (Keeper_registry_event_queue.shutdown_reserved_detail operation_id))
+                    | Keeper_registry_event_queue.Stimulus_storage_error detail ->
+                      Error (Delivery_failed detail))
+              in
+              (match queued with
+               | Ok () when reason = Board_signal.Explicit_mention -> incr mentions
+               | Ok () | Error _ -> ());
+              queued))
     in
-    let events_of_post (p : Board.post) =
+    let queue_post_events (p : Board.post) =
       let post_id = Board.Post_id.to_string p.id in
       match Board_dispatch.read_comments_unchecked ~post_id with
       | Error error -> Error (Source_unavailable { Board_signal.operation = Board_signal.Get_comments; post_id; error })
@@ -1654,8 +1639,8 @@ let collect_board_events_with_cursor_policy
                   ; content = comment.content; updated_at = Some comment.created_at } ))
             comments
         in
-        let rec collect acc = function
-          | [] -> Ok (List.rev acc)
+        let rec route = function
+          | [] -> Ok ()
           | (classified, board_audience, signal) :: rest ->
             (match route_signal ~classified ~board_audience signal with
              | Error (Source_unavailable ({ error = Board.Read_source_unavailable _; _ } as unavailable)) ->
@@ -1669,30 +1654,28 @@ let collect_board_events_with_cursor_policy
                      ; _
                      } as unavailable)) ->
                log_and_count_unavailable ~context:"signal replay" unavailable;
-               collect acc rest
+               route rest
              | Error (Delivery_failed _ as error) -> Error error
-             | Ok None -> collect acc rest
-             | Ok (Some event) -> collect (event :: acc) rest)
+             | Ok () -> route rest)
         in
-        collect [] signals
+        route signals
     in
-    let rec consume_posts last_cursor acc = function
-      | [] -> List.rev acc, last_cursor
+    let rec consume_posts last_cursor = function
+      | [] -> last_cursor
       | (p : Board.post) :: rest ->
         let next_cursor = board_cursor_token_of_post p in
-        match events_of_post p with
-        | Ok events ->
-          consume_posts (Some next_cursor) (List.rev_append events acc) rest
+        match queue_post_events p with
+        | Ok () -> consume_posts (Some next_cursor) rest
         | Error (Delivery_failed detail) ->
           Otel_metric_store.inc_counter
             Keeper_metrics.(to_string ObservationQueryFailures)
             ~labels:[ "operation", Runtime_observation_query_operation.(to_label Board_events) ] ();
           Log.Keeper.warn "board catchup retained cursor: keeper=%s post=%s delivery=%s"
             meta.name (Board.Post_id.to_string p.id) detail;
-          List.rev acc, last_cursor
+          last_cursor
         | Error (Source_unavailable ({ error = Board.Read_source_unavailable _; _ } as unavailable)) ->
           log_and_count_unavailable ~context:"source retained" unavailable;
-          List.rev acc, last_cursor
+          last_cursor
         | Error
             (Source_unavailable
                ({ error =
@@ -1702,45 +1685,30 @@ let collect_board_events_with_cursor_policy
                 ; _
                 } as unavailable)) ->
           log_and_count_unavailable ~context:"signal replay" unavailable;
-          consume_posts (Some next_cursor) acc rest
+          consume_posts (Some next_cursor) rest
     in
-    let final_events, last_cursor = consume_posts None [] posts in
-    if advance_cursor
-    then (
-      match base_cursor, last_cursor with
-      | None, _ -> ()
-      | Some base_cursor, Some (ts, post_id)
-        when compare_board_cursor_token
-               (ts, post_id)
-               (fst base_cursor, Option.value ~default:"" (snd base_cursor))
-             > 0 ->
-        Keeper_registry.advance_board_cursor
-          ~base_path
-          meta.name
-          ~passed:(fun token -> compare_board_cursor_token token (ts, post_id) <= 0)
-          ts
-          post_id
-      | Some base_cursor, Some (ts, post_id) ->
-        Log.Keeper.debug
-          "board cursor not advanced for %s: new=(%f, %s) not greater than base=(%f, %s)"
-          meta.name
-          ts
-          post_id
-          (fst base_cursor)
-          (Option.value ~default:"" (snd base_cursor))
-      | Some _, None ->
-        if final_events <> []
-        then (
-          Otel_metric_store.inc_counter
-            Keeper_metrics.(to_string ObservationQueryFailures)
-            ~labels:[ ("operation", Runtime_observation_query_operation.(to_label Cursor_stale)) ]
-            ();
-          Log.Keeper.warn
-            "board cursor not updated for %s despite %d events processed"
-            meta.name
-            (List.length final_events))
-    );
-    final_events, new_count, !mention_count
+    (match base_cursor, consume_posts None posts with
+     | None, _ | Some _, None -> ()
+     | Some base_cursor, Some (ts, post_id)
+       when compare_board_cursor_token
+              (ts, post_id)
+              (fst base_cursor, Option.value ~default:"" (snd base_cursor))
+            > 0 ->
+       Keeper_registry.advance_board_cursor
+         ~base_path
+         meta.name
+         ~passed:(fun token -> compare_board_cursor_token token (ts, post_id) <= 0)
+         ts
+         post_id
+     | Some base_cursor, Some (ts, post_id) ->
+       Log.Keeper.debug
+         "board cursor not advanced for %s: new=(%f, %s) not greater than base=(%f, %s)"
+         meta.name
+         ts
+         post_id
+         (fst base_cursor)
+         (Option.value ~default:"" (snd base_cursor)));
+    { posts_after_cursor = List.length posts; mentions = !mentions }
   with
   | Eio.Cancel.Cancelled _ as e -> raise e
   | Keeper_board_attention_candidate.Candidate_unavailable detail as exn ->
@@ -1764,30 +1732,8 @@ let collect_board_events_with_cursor_policy
     raise exn
 ;;
 
-let collect_board_events
-      ~(base_path : string)
-      ~(meta : keeper_meta)
-  : pending_board_event list * int * int
-  =
-  collect_board_events_with_cursor_policy
-    ~advance_cursor:true
-    ~base_path
-    ~meta
-;;
-
-let collect_board_events_without_advancing_cursor
-      ~(base_path : string)
-      ~(meta : keeper_meta)
-  : pending_board_event list * int * int
-  =
-  collect_board_events_with_cursor_policy
-    ~advance_cursor:false
-    ~base_path
-    ~meta
-;;
-
 let observe
-      ~(pending_board_events : pending_board_event list option)
+      ~(pending_board_events : pending_board_event list)
       ~(config : Workspace.config)
       ~(meta : keeper_meta)
   : world_observation
@@ -1817,15 +1763,6 @@ let observe
       ~now:(Time_compat.now ())
   in
   let approval_authority = read_approval_authority_observation ~config ~meta in
-  let pending_board_events =
-    match pending_board_events with
-    | Some events -> events
-    | None ->
-      let events, _board_new_count, _board_mention_count =
-        collect_board_events ~base_path:config.base_path ~meta
-      in
-      events
-  in
   let surface_presence =
     Gate_surface.connected_surfaces_for_keeper ~keeper_name:meta.name
   in

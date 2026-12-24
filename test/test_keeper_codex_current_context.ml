@@ -1513,7 +1513,7 @@ let test_checkpoint_preserves_receipt_across_session_replacement () =
              proc_mgr=None;net=None;
              publication_recovery_provider=Masc_test_deps.non_runtime_publication_recovery_provider} in
           Keeper_heartbeat_stimulus_intake.heartbeat_event_intake
-            ~ctx ~meta_after_triage:meta ~pending_board_events:[]) in
+            ~ctx ~meta_after_triage:meta) in
       let admitted = (intake ()).source_batch |> Keeper_heartbeat_source_batch.selections in
       check int "real intake admits the original receipt" 1 (List.length admitted);
       let calls = ref 0 in

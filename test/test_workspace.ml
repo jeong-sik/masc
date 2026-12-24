@@ -2410,7 +2410,7 @@ let test_read_backlog_snapshot_preserves_unreadable_observation () =
     in
     let observation =
       Keeper_world_observation.observe
-        ~pending_board_events:(Some [ board_event ])
+        ~pending_board_events:[ board_event ]
         ~config
         ~meta
     in

@@ -221,13 +221,13 @@ let test_scan_follows_the_recorded_audience () =
     1.0
     None;
   let failures_before = board_event_failures () in
-  let _events, post_count, mention_count =
+  let scan =
     Keeper_world_observation.collect_board_events
       ~base_path:config.Workspace.base_path
       ~meta
   in
-  check int "all three posts are replayed" 3 post_count;
-  check int "one delivery counts as a mention" 1 mention_count;
+  check int "all three posts are replayed" 3 scan.posts_after_cursor;
+  check int "one delivery counts as a mention" 1 scan.mentions;
   check
     (list string)
     "the walk goes on past the unrecorded post and delivers only the post whose record names the lane"
@@ -266,8 +266,7 @@ let test_an_old_post_without_an_audience_costs_nothing () =
   in
   record_audiences ~path:(Board.persist_path (Board.global ())) [ post_id old_post, None ];
   let scan () = Keeper_world_observation.collect_board_events ~base_path ~meta in
-  let _events, listed, _mentions = scan () in
-  check int "the first scan only starts the cursor" 0 listed;
+  check int "the first scan only starts the cursor" 0 (scan ()).posts_after_cursor;
   Unix.sleepf 0.01;
   let failures_before = board_event_failures () in
   let comment =
@@ -281,9 +280,9 @@ let test_an_old_post_without_an_audience_costs_nothing () =
   record_audiences
     ~path:(Board.comments_path (Board.global ()))
     [ comment_id comment, Some (targets_wire [ "scanreader" ]) ];
-  let _events, listed, mentions = scan () in
-  check int "a new comment lists the old post again" 1 listed;
-  check int "the comment is delivered from its own audience" 1 mentions;
+  let commented = scan () in
+  check int "a new comment lists the old post again" 1 commented.posts_after_cursor;
+  check int "the comment is delivered from its own audience" 1 commented.mentions;
   check (list string) "the delivery belongs to the old post" [ post_id old_post ]
     (queued_post_ids config name);
   Unix.sleepf 0.01;
@@ -293,9 +292,9 @@ let test_an_old_post_without_an_audience_costs_nothing () =
           ~voter:"someone"
           ~post_id:(post_id old_post)
           ~direction:Board.Up));
-  let _events, listed, mentions = scan () in
-  check int "a vote lists the old post again" 1 listed;
-  check int "a vote delivers nothing" 0 mentions;
+  let voted = scan () in
+  check int "a vote lists the old post again" 1 voted.posts_after_cursor;
+  check int "a vote delivers nothing" 0 voted.mentions;
   check
     (float 0.)
     "neither scan counted the missing audience as a failure"
@@ -339,13 +338,13 @@ let test_a_post_without_an_audience_does_not_stop_its_comments () =
     1.0
     None;
   let failures_before = board_event_failures () in
-  let _events, listed, mentions =
+  let scan =
     Keeper_world_observation.collect_board_events
       ~base_path:config.Workspace.base_path
       ~meta
   in
-  check int "the post is replayed once" 1 listed;
-  check int "its comment is delivered" 1 mentions;
+  check int "the post is replayed once" 1 scan.posts_after_cursor;
+  check int "its comment is delivered" 1 scan.mentions;
   check
     (float 0.)
     "the post's own signal is counted as a failure"
@@ -430,13 +429,13 @@ let test_scan_follows_the_recorded_comment_audience () =
     1.0
     None;
   let failures_before = board_event_failures () in
-  let _events, post_count, mention_count =
+  let scan =
     Keeper_world_observation.collect_board_events
       ~base_path:config.Workspace.base_path
       ~meta
   in
-  check int "the thread is replayed once" 1 post_count;
-  check int "one delivery counts as a mention" 1 mention_count;
+  check int "the thread is replayed once" 1 scan.posts_after_cursor;
+  check int "one delivery counts as a mention" 1 scan.mentions;
   (* The two comments the record reaches to the lane are delivered: the one
      that names it, and the one on a thread it wrote.  The comment recorded for
      someone else and the comment without a record are not, although the text of

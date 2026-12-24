@@ -237,7 +237,7 @@ let test_held_tasks_mark_their_goals_without_hiding_others () =
    | Error _ -> fail "the keeper could not claim its task");
   Workspace_goal_index.write_goal_task_links config [ "goal-verifying", [ held ] ];
   let observation =
-    Keeper_world_observation.observe ~pending_board_events:(Some []) ~config ~meta
+    Keeper_world_observation.observe ~pending_board_events:[] ~config ~meta
   in
   let world ~keeper_name =
     let { Keeper_unified_prompt.world_state; world_partition; _ } =
@@ -281,7 +281,7 @@ let test_world_observation_drops_terminal_goals () =
   seed_all_phases config;
   let meta = keeper_meta () in
   let observation =
-    Keeper_world_observation.observe ~pending_board_events:(Some []) ~config
+    Keeper_world_observation.observe ~pending_board_events:[] ~config
       ~meta
   in
   check (list string) "the per-turn frame agrees with the system prompt"
@@ -300,7 +300,7 @@ let test_no_goals_surface_when_all_are_terminal () =
     (summary_ids
        (Keeper_unified_prompt.active_goal_summaries ~config ~keeper_name));
   let observation =
-    Keeper_world_observation.observe ~pending_board_events:(Some []) ~config
+    Keeper_world_observation.observe ~pending_board_events:[] ~config
       ~meta
   in
   check (list string) "and the frame carries none either" []
@@ -312,7 +312,7 @@ let test_no_goals_surface_when_all_are_terminal () =
 let rendered_world_state config =
   let meta = keeper_meta () in
   let observation =
-    Keeper_world_observation.observe ~pending_board_events:(Some []) ~config ~meta
+    Keeper_world_observation.observe ~pending_board_events:[] ~config ~meta
   in
   let { Keeper_unified_prompt.world_state; _ } =
     Keeper_unified_prompt.build_prompt ~origin_channel:None
@@ -375,7 +375,7 @@ streaming = true
   let meta = keeper_meta () in
   let check_criterion expected_metric expected_target expected_review absent_text () =
     let observation = Keeper_world_observation.observe
-      ~pending_board_events:(Some []) ~config ~meta in
+      ~pending_board_events:[] ~config ~meta in
     let summaries = Keeper_unified_prompt.active_goal_summaries ~config ~keeper_name in
     (* No task is held and no task links this Goal: the criterion reaches the
        turn anyway, because a Goal is shared and not reached through a task. *)
@@ -411,7 +411,7 @@ streaming = true
   let meta = keeper_meta () in
   let check_unavailable () =
     let observation = Keeper_world_observation.observe
-      ~pending_board_events:(Some []) ~config ~meta in
+      ~pending_board_events:[] ~config ~meta in
     let unavailable = match observation.active_goals with
       | Error unavailable -> unavailable
       | Ok _ -> fail "an unreadable Goal source became an available list" in
@@ -461,7 +461,7 @@ streaming = true
   check bool "missing primary is not recreated" false (Sys.file_exists primary);
   Sys.remove mirror;
   let fresh = Keeper_world_observation.observe
-    ~pending_board_events:(Some []) ~config ~meta in
+    ~pending_board_events:[] ~config ~meta in
   check (result (list string) goal_store_unavailable) "fresh store is genuinely empty"
     (Ok []) fresh.active_goals
 ;;
@@ -500,7 +500,7 @@ let test_schema_rejected_store_renders_reason_and_file_not_zero_goals () =
   Fs_compat.save_file primary (Yojson.Safe.to_string stripped);
   let meta = keeper_meta () in
   let observation =
-    Keeper_world_observation.observe ~pending_board_events:(Some []) ~config ~meta
+    Keeper_world_observation.observe ~pending_board_events:[] ~config ~meta
   in
   (match observation.active_goals with
    | Error { Goal_store.reason = Goal_store.Schema_rejected { field; _ }; file; _ } ->
@@ -622,7 +622,7 @@ let test_a_measurement_or_a_claim_moves_only_the_goal_observations () =
   let meta = keeper_meta () in
   let layers () =
     let observation =
-      Keeper_world_observation.observe ~pending_board_events:(Some []) ~config ~meta
+      Keeper_world_observation.observe ~pending_board_events:[] ~config ~meta
     in
     let { Keeper_unified_prompt.world_partition; _ } =
       Keeper_unified_prompt.build_prompt ~origin_channel:None
@@ -705,7 +705,7 @@ let write_goals config goals =
 let first_request config =
   let meta = keeper_meta () in
   let observation =
-    Keeper_world_observation.observe ~pending_board_events:(Some []) ~config ~meta
+    Keeper_world_observation.observe ~pending_board_events:[] ~config ~meta
   in
   let { Keeper_unified_prompt.world_state; world_partition; _ } =
     Keeper_unified_prompt.build_prompt ~origin_channel:None
@@ -1002,7 +1002,7 @@ let proof_verdict_of config goal_id =
 let observation_lines config ~goal_ids ~goal_id =
   let meta = keeper_meta () in
   let observation =
-    Keeper_world_observation.observe ~pending_board_events:(Some []) ~config ~meta
+    Keeper_world_observation.observe ~pending_board_events:[] ~config ~meta
   in
   let { Keeper_unified_prompt.world_partition; _ } =
     Keeper_unified_prompt.build_prompt ~origin_channel:None

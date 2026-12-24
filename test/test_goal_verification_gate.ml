@@ -1802,7 +1802,7 @@ let test_keeper_keeps_and_sees_a_verifying_goal () =
     | Error e -> fail ("meta_of_json_fixture: " ^ e)
   in
   let observation =
-    Keeper_world_observation.observe ~pending_board_events:(Some []) ~config ~meta
+    Keeper_world_observation.observe ~pending_board_events:[] ~config ~meta
   in
   check
     (list string)

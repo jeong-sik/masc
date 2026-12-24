@@ -184,7 +184,7 @@ let frame config meta =
   let observation =
     Eio_main.run (fun env ->
       Fs_compat.set_fs (Eio.Stdenv.fs env);
-      Keeper_world_observation.observe ~pending_board_events:None ~config ~meta)
+      Keeper_world_observation.observe ~pending_board_events:[] ~config ~meta)
   in
   let parts =
     Keeper_unified_prompt.build_prompt

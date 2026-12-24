@@ -828,15 +828,10 @@ let test_first_board_observation_starts_at_current_head () =
          | Ok post -> post
          | Error error -> Alcotest.fail (Board.Post_publication_failure.to_string error)
        in
-       let events, new_count, mention_count =
-         Keeper_world_observation.collect_board_events ~base_path ~meta
-       in
+       let scan = Keeper_world_observation.collect_board_events ~base_path ~meta in
        Alcotest.(check int)
-         "historical events are not replayed"
-         0
-         (List.length events);
-       Alcotest.(check int) "historical post is not counted as new" 0 new_count;
-       Alcotest.(check int) "historical mention is not counted" 0 mention_count;
+         "historical post is not counted as new" 0 scan.posts_after_cursor;
+       Alcotest.(check int) "historical mention is not counted" 0 scan.mentions;
        let cursor_ts, cursor_post_id =
          Keeper_registry.get_board_cursor ~base_path keeper_name
        in
@@ -864,17 +859,11 @@ let test_first_board_observation_starts_at_current_head () =
          Keeper_event_queue_persistence.load_result ~base_path ~keeper_name
          |> function Ok queue -> Keeper_event_queue.to_list queue
            | Error detail -> Alcotest.fail detail in
-       let preview, _, _ = Keeper_world_observation.collect_board_events_without_advancing_cursor
-           ~base_path ~meta in
-       Alcotest.(check int) "read-only preview shows new event" 1 (List.length preview);
-       Alcotest.(check int) "preview does not queue event" 0 (List.length (snapshot ()));
-       let events, new_count, mention_count =
-         Keeper_world_observation.collect_board_events ~base_path ~meta
-       in
-       Alcotest.(check int) "live collection returns no ephemeral delivery" 0 (List.length events);
+       Alcotest.(check int) "nothing is queued before the scan" 0 (List.length (snapshot ()));
+       let scan = Keeper_world_observation.collect_board_events ~base_path ~meta in
        Alcotest.(check int) "new event is durably queued once" 1 (List.length (snapshot ()));
-       Alcotest.(check int) "new post count" 1 new_count;
-       Alcotest.(check int) "new mention count" 1 mention_count;
+       Alcotest.(check int) "new post count" 1 scan.posts_after_cursor;
+       Alcotest.(check int) "new mention count" 1 scan.mentions;
        match snapshot () with
        | [ event ] ->
          Alcotest.(check string)
@@ -883,9 +872,9 @@ let test_first_board_observation_starts_at_current_head () =
            event.Keeper_event_queue.post_id
        | _ -> Alcotest.fail "expected exactly one new Board event")
 
-let test_dashboard_projection_does_not_produce_attention_candidate () =
+let test_discoverable_post_leaves_one_pending_candidate () =
   let base_path = Env_config_core.base_path () in
-  let keeper_name = "projection-read-only" in
+  let keeper_name = "discoverable-post-reader" in
   let meta =
     { (board_observation_meta keeper_name) with
       board_interests = [ "Ambient Board evidence" ] }
@@ -895,8 +884,7 @@ let test_dashboard_projection_does_not_produce_attention_candidate () =
     ~finally:(fun () -> Keeper_registry.For_testing.unregister ~base_path keeper_name)
     (fun () ->
        ignore
-         (Keeper_world_observation.collect_board_events ~base_path ~meta
-           : Keeper_world_observation.pending_board_event list * int * int);
+         (Keeper_world_observation.collect_board_events ~base_path ~meta);
        Unix.sleepf 0.01;
        (match
           Board_dispatch.create_post
@@ -908,29 +896,7 @@ let test_dashboard_projection_does_not_produce_attention_candidate () =
         | Ok _ -> ()
         | Error error -> Alcotest.fail (Board.Post_publication_failure.to_string error));
        ignore
-         (Keeper_world_observation.collect_board_events_without_advancing_cursor
-            ~base_path
-            ~meta
-           : Keeper_world_observation.pending_board_event list * int * int);
-       (match
-          Keeper_board_attention_candidate.load_candidates
-            ~base_path
-            ~keeper_name
-        with
-        | Ok [] -> ()
-        | Ok candidates ->
-          Alcotest.failf
-            "read-only projection persisted %d attention candidates"
-            (List.length candidates)
-        | Error detail ->
-          Alcotest.failf "candidate projection read failed: %s" detail);
-       Alcotest.(check bool)
-         "read-only projection did not wake the Keeper"
-         false
-         (Keeper_wake_flag.get entry.fiber_wakeup);
-       ignore
-         (Keeper_world_observation.collect_board_events ~base_path ~meta
-           : Keeper_world_observation.pending_board_event list * int * int);
+         (Keeper_world_observation.collect_board_events ~base_path ~meta);
        (match
           Keeper_board_attention_candidate.load_candidates
             ~base_path
@@ -3676,9 +3642,9 @@ let () =
         `Quick
         (with_eio test_first_board_observation_starts_at_current_head);
       Alcotest.test_case
-        "dashboard projection does not produce attention candidate"
+        "a discoverable post leaves one pending candidate"
         `Quick
-        (with_eio test_dashboard_projection_does_not_produce_attention_candidate);
+        (with_eio test_discoverable_post_leaves_one_pending_candidate);
       Alcotest.test_case "recent bypasses hot cutoff" `Quick
         (with_eio test_recent_sort_bypasses_hot_cutoff);
       Alcotest.test_case "filters" `Quick (with_eio test_list_posts_with_filters);

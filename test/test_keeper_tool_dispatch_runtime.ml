@@ -8241,7 +8241,7 @@ let test_direct_gate_current_history_resume ?(through_cycle=false) ?(failed_prod
           ; publication_recovery_provider = Masc_test_deps.non_runtime_publication_recovery_provider } in
         ignore (Masc.Keeper_heartbeat_loop.run_keepalive_unified_turn
           ~periodic_due:(fun () -> false) ~ctx ~registry_entry ~meta_after_triage:meta
-          ~pending_board_events:[] ~stop:(Atomic.make false) ~proactive_warmup_elapsed:false
+          ~stop:(Atomic.make false) ~proactive_warmup_elapsed:false
           ~shared_context:(Agent_core.Context.create_sync ())
           ~deferred_runtime_lane:(fun ~assignment_id:_ -> None)
           ~on_deferred_runtime_consumed:(fun _ -> ())

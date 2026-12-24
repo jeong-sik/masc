@@ -279,8 +279,7 @@ data: [DONE]
     ~post_kind:Board.Human_post ~visibility:Board.Internal () |> get Board.Post_publication_failure.to_string in
   let post_id = Board.Post_id.to_string post.id in
   require (queue_count config keeper_name = 0) "disabled live hook unexpectedly delivered";
-  let caught_up, _, _ = Keeper_world_observation.collect_board_events ~base_path ~meta in
-  require (caught_up = []) "catchup returned an ephemeral addressed event";
+  ignore (Keeper_world_observation.collect_board_events ~base_path ~meta);
   require (queue_count config keeper_name = 1) "missed live mention was not durably caught up";
   Board_dispatch.set_board_signal_hook
     (Keeper_keepalive_signal.wakeup_relevant_keeper_for_board_signal ~config);
@@ -293,7 +292,7 @@ data: [DONE]
   let cycle meta = Keeper_heartbeat_loop.run_keepalive_unified_turn
     ~periodic_due:(fun () -> false) ~ctx ~registry_entry
     ~meta_after_triage:meta
-    ~pending_board_events:[] ~stop:(Atomic.make false) ~proactive_warmup_elapsed:true
+    ~stop:(Atomic.make false) ~proactive_warmup_elapsed:true
     ~shared_context ~deferred_runtime_lane:(fun ~assignment_id:_ -> None)
     ~on_deferred_runtime_consumed:(fun _ -> ())
     ~settle_deferred_runtime_lane:(function
@@ -384,7 +383,7 @@ data: [DONE]
   (* Inspect the next intake only: an empty queue does not forbid unrelated
      autonomous work, so another model turn would not itself prove redelivery. *)
   let third = Keeper_heartbeat_stimulus_intake.heartbeat_event_intake
-    ~ctx ~meta_after_triage:second.meta ~pending_board_events:[] in
+    ~ctx ~meta_after_triage:second.meta in
   require (Keeper_heartbeat_source_batch.count third.source_batch = 0)
     "the completed source was admitted again";
   require (queue_count config keeper_name = 0 && queue_count config other_name = 0)
@@ -409,20 +408,16 @@ data: [DONE]
     "two actual persisted edits must carry distinct content update times";
   let pending = Keeper_event_queue.to_list (queue config keeper_name) in
   require (List.length pending = 4) "distinct comments/edits were lost before intake";
-  let replay = Keeper_world_observation.pending_board_event_of_stimulus ~base_path:config.base_path
-      ~meta:second.meta (List.hd pending) |> get
-        Keeper_world_observation_board_signal.unavailable_to_string in
-  let replay = match replay with Some event -> event | None -> failwith "comment replay missing" in
   let intake = Masc_test_deps.with_file_owned_values
       [ ( Env_config_keeper.KeeperAdmissionBounds.max_events_env_key
         , string_of_int (List.length pending) )
       ] (fun () ->
         Keeper_heartbeat_stimulus_intake.heartbeat_event_intake
-          ~ctx ~meta_after_triage:second.meta ~pending_board_events:[replay]) in
+          ~ctx ~meta_after_triage:second.meta) in
   require (Keeper_heartbeat_source_batch.count intake.source_batch = 4)
     "actual intake did not admit all four sources";
   require (List.length intake.pending_board_events = 4)
-    "intake merged distinct post events or duplicated exact replay";
+    "intake merged distinct post events";
   let comments, edits = List.fold_left
     (fun (comments, edits) (event : Keeper_world_observation.pending_board_event) ->
       match event.event_kind with
@@ -483,7 +478,7 @@ data: [DONE]
     Eio.Promise.resolve signal_kept_done
       (Keeper_heartbeat_loop.run_keepalive_unified_turn
         ~periodic_due:(fun () -> false) ~ctx ~registry_entry ~meta_after_triage:second.meta
-        ~pending_board_events:[] ~stop:(Atomic.make false) ~proactive_warmup_elapsed:true
+        ~stop:(Atomic.make false) ~proactive_warmup_elapsed:true
         ~shared_context
         ~deferred_runtime_lane:(fun ~assignment_id:_ ->
           incr suffix_reads;
@@ -609,7 +604,7 @@ data: [DONE]
     let turn = within (fun () ->
       Keeper_heartbeat_loop.run_keepalive_unified_turn
         ~periodic_due:(fun () -> periodic_due) ~ctx ~registry_entry ~meta_after_triage:meta
-        ~pending_board_events:[] ~stop:(Atomic.make false) ~proactive_warmup_elapsed:true
+        ~stop:(Atomic.make false) ~proactive_warmup_elapsed:true
         ~shared_context ~deferred_runtime_lane:(fun ~assignment_id:_ -> None)
         ~on_deferred_runtime_consumed:(fun _ -> ())
         ~settle_deferred_runtime_lane:(fun _ -> ())) in

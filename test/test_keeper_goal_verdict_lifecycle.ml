@@ -75,7 +75,7 @@ let with_fixture run =
     | Ok meta -> meta | Error detail -> fail detail in
   let read_turn () =
     let summaries = Prompt.active_goal_summaries ~config ~keeper_name in
-    let observation = Keeper_world_observation.observe ~pending_board_events:(Some []) ~config ~meta in
+    let observation = Keeper_world_observation.observe ~pending_board_events:[] ~config ~meta in
     let prompt = Prompt.build_prompt ~origin_channel:None
         ~turn_decision:(Keeper_world_observation.keeper_cycle_decision ~meta observation)
         ~current_task:Keeper_world_observation_inputs.No_current_task

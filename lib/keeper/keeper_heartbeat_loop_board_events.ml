@@ -1,13 +1,12 @@
 (** Pending board-event collection for the keeper heartbeat loop.
     Extracted from [keeper_heartbeat_loop.ml] (godfile decomp).
 
-    Single helper that, once the cursor-advance gate admits the cycle, queries
-    [Keeper_world_observation.collect_board_events] for the keeper's pending
-    board events and returns them paired with the current meta. Cancellation is
-    re-raised; any other exception is logged, counted via the heartbeat-failure
-    Otel_metric_store counter (phase="board_count_query"), recorded in
-    [keeper_board_event_collection] health, and treated as zero pending events
-    for this cycle.
+    Single helper that, once the cursor-advance gate admits the cycle, runs
+    [Keeper_world_observation.collect_board_events], which queues the keeper's
+    new board events. Cancellation is re-raised; any other exception is logged,
+    counted via the heartbeat-failure Otel_metric_store counter
+    (phase="board_count_query") and recorded in
+    [keeper_board_event_collection] health.
 
     Cursor-advance gating: [collect_board_events] advances and acks the
     per-keeper board cursor as a side effect, so it runs only after warmup and
@@ -132,39 +131,29 @@ let collect_keepalive_board_events
       ~(meta_current : keeper_meta)
       ~(proactive_warmup_elapsed : bool)
   =
-  if not
-       (should_collect_board_events
-          ~proactive_warmup_elapsed
-          ~paused:meta_current.paused)
-  then [], meta_current
-  else (
-    let pending_board_events =
-      try
-        let events, _new_count, _mention_count =
-          Keeper_world_observation.collect_board_events
-            ~base_path:ctx.config.base_path
-            ~meta:meta_current
-        in
-        clear_collection_failure
-          ~base_path:ctx.config.base_path
-          ~keeper_name:meta_current.name;
-        events
-      with
-      | Eio.Cancel.Cancelled _ as e -> raise e
-      | exn ->
-        let message = Printexc.to_string exn in
-        record_collection_failure
-          ~base_path:ctx.config.base_path
-          ~keeper_name:meta_current.name
-          ~message;
-        Log.Keeper.warn "keepalive: board count query failed: %s" message;
-        Otel_metric_store.inc_counter
-          Keeper_metrics.(to_string HeartbeatFailures)
-          ~labels:[ "keeper", meta_current.name; "phase", "board_count_query" ]
-          ();
-        []
-    in
-    pending_board_events, meta_current)
+  if should_collect_board_events ~proactive_warmup_elapsed ~paused:meta_current.paused
+  then (
+    match
+      Keeper_world_observation.collect_board_events
+        ~base_path:ctx.config.base_path
+        ~meta:meta_current
+    with
+    | (_ : Keeper_world_observation.board_scan) ->
+      clear_collection_failure
+        ~base_path:ctx.config.base_path
+        ~keeper_name:meta_current.name
+    | exception (Eio.Cancel.Cancelled _ as e) -> raise e
+    | exception exn ->
+      let message = Printexc.to_string exn in
+      record_collection_failure
+        ~base_path:ctx.config.base_path
+        ~keeper_name:meta_current.name
+        ~message;
+      Log.Keeper.warn "keepalive: board count query failed: %s" message;
+      Otel_metric_store.inc_counter
+        Keeper_metrics.(to_string HeartbeatFailures)
+        ~labels:[ "keeper", meta_current.name; "phase", "board_count_query" ]
+        ())
 ;;
 
 module For_testing = struct

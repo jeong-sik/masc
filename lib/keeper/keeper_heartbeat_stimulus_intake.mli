@@ -262,8 +262,7 @@ val reconcile_spent_selection
     a held wake, or an unsupported route retires just the hint without
     a model turn or receipt ACK; unsupported routes never read its body. *)
 
-(** [heartbeat_event_intake ~ctx ~meta_after_triage
-     ~pending_board_events] reads one exact durable queue snapshot in queue
+(** [heartbeat_event_intake ~ctx ~meta_after_triage] reads one exact durable queue snapshot in queue
     order, until the configured number of sources is admitted, a hard error
     occurs, or the snapshot ends. Retiring an absent Board source or a spent grant does not
     admit work into the turn, so it does not spend an admission slot either.
@@ -305,8 +304,7 @@ val reconcile_spent_selection
     or failed source separately; it is never an admitted batch member merely
     because it is attached to an intake error.
 
-    The selected observations are merged with the [pending_board_events]
-    already accumulated by the caller using [same_board_event_identity]:
+    The selected observations are merged using [same_board_event_identity]:
     comments preserve exact comment IDs and edits preserve content update times,
     so separate sources on one post remain visible. A
     [Hitl_resolved] stimulus remains queued until its exact approval id has
@@ -323,13 +321,11 @@ val reconcile_spent_selection
 val heartbeat_event_intake
   :  ctx:'a context
   -> meta_after_triage:keeper_meta
-  -> pending_board_events:Keeper_world_observation.pending_board_event list
   -> heartbeat_event_intake
 
 val intake_for_wake :
   wake:Keeper_world_observation.cycle_wake -> ctx:'a context ->
   meta_after_triage:keeper_meta ->
-  pending_board_events:Keeper_world_observation.pending_board_event list ->
   heartbeat_event_intake
 (** Use the actual authority of the current cycle. At a periodic boundary
     a carried row keeps its place relative to scheduled deliveries.

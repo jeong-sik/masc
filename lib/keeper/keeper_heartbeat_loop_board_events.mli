@@ -13,13 +13,13 @@ val collect_keepalive_board_events :
   ctx:'a Keeper_types_profile.context ->
   meta_current:Keeper_meta_contract.keeper_meta ->
   proactive_warmup_elapsed:bool ->
-  Keeper_world_observation.pending_board_event list * Keeper_meta_contract.keeper_meta
-(** Collect pending board events after proactive warmup has elapsed. *)
+  unit
+(** Queue the keeper's new board events after proactive warmup has elapsed. *)
 
 val fleet_health_json :
   base_path:string -> keeper_names:string list -> Yojson.Safe.t
 (** Fleet health for recent board-event collection failures. A failure means
-    the reactive board scanner returned no events because collection raised;
+    the reactive board scanner queued nothing more because collection raised;
     the next successful collection for that keeper clears the failure. *)
 
 module For_testing : sig

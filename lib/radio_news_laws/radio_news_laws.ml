@@ -439,8 +439,7 @@ let bounded bounds c =
       (earlier b.cr_until c.cr_until) }
   | None -> c
 
-(** val edition :
-    int -> credit -> credit list -> copy list -> credit list **)
+(** val edition : int -> credit -> credit list -> copy list -> credit list **)
 
 let edition now own others live =
   filter (in_time now)

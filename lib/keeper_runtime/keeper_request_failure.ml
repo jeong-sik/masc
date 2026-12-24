@@ -176,6 +176,10 @@ type t = { cause : cause }
 
 module Session_refusal = Keeper_official_client_session_refusal
 
+(* The request ran before it stopped where the client now refuses to go on, so
+   it can have done more than its sender saw. *)
+let then_check = ". Check what the request already did before you send it again."
+
 (* Every agent-core error [cause_of_core_error] has no named arm for. A MASC
    error travels agent-core's carrier, so it is lifted back to the value it
    is before the residual projection sees it. *)
@@ -214,7 +218,9 @@ let unnamed_core_cause error =
                    | Session_refusal.Task_reference_unbound
                    | Session_refusal.Continuation_on_other_runtime ) as refusal) ->
                 Turn_continuation_unpersisted
-                  { stage = Continuation_load; detail = Session_refusal.to_string refusal }
+                  { stage = Continuation_load
+                  ; detail = Session_refusal.to_string refusal ^ then_check
+                  }
               | Some Session_refusal.Claim_held_by_this_process
               | None -> Core (Keeper_request_failure_core.of_core_error error)))))
 ;;

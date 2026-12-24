@@ -2537,6 +2537,44 @@ let test_operator_interrupt_settles_as_typed_cancel () =
   | _ -> fail "operator interrupt did not settle the operation as failed"
 ;;
 
+(* Only the end of the server cancels a switch above the turn. The request was
+   not called off, so its row says what a restart says. *)
+let test_a_cancelled_parent_settles_as_a_restart () =
+  Eio_main.run @@ fun _env ->
+  Eio.Switch.run @@ fun sw ->
+  let operation_executor ~sw:_ ~keeper_name:_ ~claim =
+    match owner_ok (claim ()) with
+    | None -> fail "expected claim"
+    | Some (_ : Chat_operation.t) ->
+      raise (Eio.Cancel.Cancelled (Failure "the server switch ended"))
+  in
+  let owner =
+    owner_ok
+      (start_owner_with_executor
+         ~sw
+         ~store:{ replace = (fun _ -> Ok ()); remove = (fun _ -> Ok ()) }
+         ~operation_executor:(Some operation_executor)
+         ~keeper_name:"cancelled-parent"
+         ~initial_meta:(Some (make_meta "cancelled-parent"))
+         ())
+  in
+  let operation_id = operation_id "kmsg-cancelled-parent" in
+  ignore
+    (owner_ok
+       (Keeper_owner.submit_operation
+          owner
+          ~operation_id
+          ~source:operation_source
+          ~input:(operation_input "keep working")));
+  match (await_terminal owner operation_id 1_000).state with
+  | Chat_operation.Failed { failure = { kind; _ }; _ } ->
+    check string
+      "failure kind"
+      (Chat_operation.failure_kind_to_string Chat_operation.Interrupted_by_restart)
+      (Chat_operation.failure_kind_to_string kind)
+  | _ -> fail "a cancelled parent did not settle the operation as failed"
+;;
+
 let test_exact_operation_interrupt_cannot_cancel_its_replacement () =
   Eio_main.run @@ fun _env ->
   Eio.Switch.run @@ fun sw ->
@@ -8230,7 +8268,7 @@ let test_owner_preparation_wait_and_explicit_retry ?(generic_failure=false)
               | Keeper_semantic_execution.Official_client checkpoint -> Keeper_direct_gate_continuation.Bound_official_client checkpoint
               | Agent_core checkpoint -> Bound_checkpoint checkpoint)) in
         (* This is the real stream projection that used to turn the rolled-back
-           preparation wait into Owner.Operation_failed and erase original input. *)
+           preparation wait into Keeper_operation_runner.Operation_failed and erase original input. *)
         Server_routes_http_keeper_stream.For_testing.operation_execution_of_outcome
           ~failure_issue:None
           ~operation_state ~pending_continuation
@@ -9004,6 +9042,10 @@ let () =
             "operator interrupt settles as typed cancel"
             `Quick
             test_operator_interrupt_settles_as_typed_cancel
+        ; test_case
+            "a cancelled parent settles as a restart"
+            `Quick
+            test_a_cancelled_parent_settles_as_a_restart
         ; test_case
             "stale exact interrupt cannot cancel replacement"
             `Quick

@@ -373,9 +373,9 @@ let decided ~base_path ~keeper_name (selected : Semantic.gate_resolution) =
     | Some _ | None ->
       Error "the stored approval no longer says what this request was released with"
 
-(* Why a request does not go on, and who does. A decision that can still be
-   used is left on its queue row, and the Keeper's next turn takes it from
-   there ([Keeper_heartbeat_stimulus_intake.row_owner]). *)
+(* A decision that can still be used is left on its queue row, and the
+   Keeper's next turn takes it from there
+   ([Keeper_heartbeat_stimulus_intake.row_owner]). *)
 type not_resumed =
   | Decision_unusable of string
   | Request_ended of string
@@ -424,14 +424,13 @@ let resume ~config ~(meta : Keeper_meta_contract.keeper_meta) ~operation_id ~ses
 
 let load ~config ~(meta : Keeper_meta_contract.keeper_meta) ~operation_id ~session_dir =
   let* state = Owner.direct_gate_state ~base_path:config.Workspace.base_path ~keeper_name:meta.name
-      ~operation_id |> owner in
+      ~operation_id |> owner |> Result.map_error (fun why -> Request_ended why) in
   match state with
   | None -> Ok None
-  | Some {resolution=None; _} -> Error "unresolved Gate operation was claimed"
+  | Some {resolution=None; _} -> Error (Request_ended "unresolved Gate operation was claimed")
   | Some {waiting; resolution=Some selected} ->
     resume ~config ~meta ~operation_id ~session_dir ~waiting selected
     |> Result.map Option.some
-    |> Result.map_error not_resumed_to_string
 
 (* Only the approval of a call that the model makes itself is still owed while
    the run goes on. That call may be made already, so an error here does not
@@ -641,14 +640,29 @@ let session_full_cause ~(checkpoint : Semantic.official_client_checkpoint) ~appr
 
    An Agent Core run that failed while the request still names its decided
    approval ends the operation too. A wait for that approval is over at once,
-   so it would only bring the operation back here. *)
-let failed_run_end ~config ~keeper_name ~operation_id ~run_failure admission =
+   so it would only bring the operation back here.
+
+   A client that refused to go on before it read the decision leaves the
+   request where [load] leaves one, and its sender is told the same. *)
+let failed_run_end ~config ~keeper_name ~operation_id ~run_error admission =
+  let base_path = config.Workspace.base_path in
+  let run_error = Keeper_internal_error.without_guidance_preparation_authority run_error in
+  let* owed = Owner.direct_gate_obligations ~base_path ~keeper_name ~operation_id |> owner in
+  let unread = List.mem admission.obligation owed in
+  let run_failure =
+    match Keeper_official_client_session_refusal.of_core_error run_error with
+    | Some refusal when unread ->
+      Keeper_request_failure.Turn_continuation_unpersisted
+        { stage = Keeper_request_failure.Continuation_load
+        ; detail =
+            not_resumed_to_string
+              (Request_ended (Keeper_official_client_session_refusal.to_string refusal))
+        }
+    | Some _ | None -> (Keeper_request_failure.of_core_error run_error).cause in
   match admission.authority with
-  | Agent_core _ ->
-    let* owed = Owner.direct_gate_obligations ~base_path:config.Workspace.base_path ~keeper_name ~operation_id |> owner in
-    Ok (if List.mem admission.obligation owed then Some run_failure else None)
+  | Agent_core _ -> Ok (if unread then Some run_failure else None)
   | Official_client checkpoint ->
-    let* expected = Native.load ~base_path:config.Workspace.base_path ~keeper_name |> Result.map_error Native.read_error_to_string in
+    let* expected = Native.load ~base_path ~keeper_name |> Result.map_error Native.read_error_to_string in
     match session_full_cause ~checkpoint
         ~approval_id:admission.obligation.approval_id expected with
     | Some full -> Ok (Some full)

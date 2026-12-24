@@ -557,7 +557,7 @@ let run_keeper_invocation_turn_admitted_inner
         | Keeper_direct_native_continuation.No_pending ->
           let* direct_resume = (match Keeper_direct_gate_continuation.load
           ~config:ctx.config ~meta ~operation_id ~session_dir with
-        | Error _ as error -> error
+        | Error why -> Error (Keeper_direct_gate_continuation.not_resumed_to_string why)
         | Ok (Some admission) -> Ok (Some (Keeper_agent_run.Gate_continuation admission))
         | Ok None ->
           (match Keeper_direct_checkpoint_continuation.load
@@ -1094,10 +1094,8 @@ let run_keeper_invocation_turn_admitted_inner
                    session record lets the next ordinary turn start fresh. *)
                 let gate_ending =
                   gate_ending
-                    ~failed_run_end:(fun ~run_error admission ->
-                      Keeper_direct_gate_continuation.failed_run_end ~config:ctx.config
-                        ~keeper_name:meta.name ~operation_id
-                        ~run_failure:(run_failure_cause run_error) admission)
+                    ~failed_run_end:(Keeper_direct_gate_continuation.failed_run_end
+                      ~config:ctx.config ~keeper_name:meta.name ~operation_id)
                     ~gate_resume ~run_result in
                 match gate_ending with
                 | Gate_ended { run_error; ending } ->

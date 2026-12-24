@@ -209,23 +209,26 @@ let test_a_refused_continuation_did_not_load () =
   List.iter
     (fun refusal ->
        let error = Refusal.core_error refusal in
-       let expected =
-         match refusal with
-         | Refusal.Gate_continuation_unresumable
-         | Refusal.Gate_context_frontier_missing
-         | Refusal.Gate_canonical_context_changed
-         | Refusal.Task_reference_unbound
-         | Refusal.Continuation_on_other_runtime ->
-           Krf.Turn_continuation_unpersisted
-             { stage = Krf.Continuation_load; detail = Refusal.to_string refusal }
-         | Refusal.Claim_held_by_this_process ->
-           Krf.Core (Keeper_request_failure_core.of_core_error error)
-       in
-       Alcotest.check
-         cause_testable
-         (Refusal.code refusal)
-         expected
-         (Krf.of_core_error error).Krf.cause)
+       let cause = (Krf.of_core_error error).Krf.cause in
+       match refusal with
+       | Refusal.Gate_continuation_unresumable
+       | Refusal.Gate_context_frontier_missing
+       | Refusal.Gate_canonical_context_changed
+       | Refusal.Task_reference_unbound
+       | Refusal.Continuation_on_other_runtime ->
+         (match cause with
+          | Krf.Turn_continuation_unpersisted { stage = Krf.Continuation_load; detail } ->
+            Alcotest.(check bool)
+              (Refusal.code refusal ^ " says why the client did not go on")
+              true
+              (String.starts_with ~prefix:(Refusal.to_string refusal) detail)
+          | _ -> Alcotest.fail (Refusal.code refusal ^ " lost its typed reason"))
+       | Refusal.Claim_held_by_this_process ->
+         Alcotest.check
+           cause_testable
+           (Refusal.code refusal)
+           (Krf.Core (Keeper_request_failure_core.of_core_error error))
+           cause)
     Refusal.all
 ;;
 

@@ -48,6 +48,9 @@ val code : t -> string
 (** The turn terminal reason code. Distinct per constructor. *)
 
 val to_string : t -> string
+(** Why the client did not go on, and nothing about what the sender of the
+    request does now: that depends on whether the request waited for an
+    approval, and whoever ends the request knows it. *)
 
 (** What the lane walk does after this refusal. *)
 type lane_step =

@@ -81,12 +81,12 @@ let test_a_recorded_answer_is_not_taken_back () = with_path (fun path -> with_st
   let operation = admit store in
   suspend store operation |> ignore;
   let resolution = {Semantic.obligation; decision=Semantic.Gate_approved} in
-  Store.resolve_direct_gate store ~now:4. ~operation_id:original ~resolution |> ok |> ignore;
+  Keeper_chat_gate_wait.resolve_direct_gate store ~now:4. ~operation_id:original ~resolution |> ok |> ignore;
   let claimed = claim store |> Option.get in
-  rejected (Store.defer_direct_gate store ~now:5. ~operation_id:original
+  rejected (Keeper_chat_gate_wait.defer_direct_gate store ~now:5. ~operation_id:original
     ~execution_digest:claimed.Operation.execution_digest ~waiting);
   check bool "the claimed request still has its answer" true
-    (match Store.direct_gate_state store ~operation_id:original |> ok with
+    (match Keeper_chat_gate_wait.direct_gate_state store ~operation_id:original |> ok with
      | Some state -> state.resolution = Some resolution
      | None -> false)))
 
@@ -108,18 +108,18 @@ let test_an_ended_request_answers_for_its_approval () =
       check facts "it runs and has not stopped" (Some ("Running", false)) (shown path);
       suspend store operation |> ignore;
       check facts "it waits" (Some ("Queued", true)) (shown path);
-      Store.cancel_queued store ~now:4. ~operation_id:original |> ok |> ignore;
+      Keeper_chat_operation_settlement.cancel_queued store ~now:4. ~operation_id:original |> ok |> ignore;
       check facts "it was cancelled" (Some ("Cancelled", true)) (shown path)));
   with_path (fun path -> with_store path (fun store ->
     let operation = admit store in
     suspend store operation |> ignore;
     let resolution = {Semantic.obligation; decision=Semantic.Gate_approved} in
-    Store.resolve_direct_gate store ~now:4. ~operation_id:original ~resolution |> ok |> ignore;
+    Keeper_chat_gate_wait.resolve_direct_gate store ~now:4. ~operation_id:original ~resolution |> ok |> ignore;
     claim store |> ignore;
-    Store.resume_direct_gate store ~now:5. ~operation_id:original ~waiting ~resolution |> ok;
+    Keeper_chat_gate_wait.resume_direct_gate store ~now:5. ~operation_id:original ~waiting ~resolution |> ok;
     check facts "it goes on" (Some ("Running", true)) (shown path);
-    Store.discharge_direct_gate store ~now:6. ~operation_id:original ~obligation |> ok;
-    Store.succeed_running store ~now:7. ~operation_id:original ~outcome_ref:"answered" |> ok |> ignore;
+    Keeper_chat_gate_wait.discharge_direct_gate store ~now:6. ~operation_id:original ~obligation |> ok;
+    Keeper_chat_operation_settlement.succeed_running store ~now:7. ~operation_id:original ~outcome_ref:"answered" |> ok |> ignore;
     check facts "it finished" (Some ("Succeeded", false)) (shown path)))
 
 let test_wait_restart_resolution decision () = with_path (fun path ->

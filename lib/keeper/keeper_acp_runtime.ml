@@ -602,7 +602,7 @@ let run_without_lifecycle
   let* () =
     Keeper_official_task_reference.require_preserved
       ~reference:historical_task_message prepared.messages
-    |> Result.map_error internal_error
+    |> Result.map_error Keeper_acp_error.internal_error
   in
   let composed_context = prepared.composed_context in
   let goal_with_handoff =

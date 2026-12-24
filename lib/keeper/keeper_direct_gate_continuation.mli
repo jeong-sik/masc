@@ -4,14 +4,21 @@ type admission
 val checkpoint : admission -> Agent_core.Checkpoint.t option
 val official_client : admission -> Keeper_semantic_execution.official_client_checkpoint option
 val resolution : admission -> Keeper_event_queue.hitl_resolution
+
+(** Why a request that waited for an approval does not go on, and who does. *)
+type not_resumed =
+  | Decision_unusable of string  (** nobody: the approval can no longer be used *)
+  | Request_ended of string
+      (** the Keeper's next turn: the decision is left to it *)
+
+val not_resumed_to_string : not_resumed -> string
+(** For the person who sent the request. It says whether to send it again. *)
+
 val load : config:Workspace.config -> meta:Keeper_meta_contract.keeper_meta ->
   operation_id:Keeper_chat_operation.Operation_id.t -> session_dir:string ->
-  (admission option, string) result
+  (admission option, not_resumed) result
 (** Where a claimed request goes on once its approval is decided. [Error] ends
-    the request: the approval can no longer be used, or the conversation is not
-    where the request stopped. In the second case the decision is left to the
-    Keeper's next turn. The text is for the person who sent the request, and it
-    says which of the two it is. *)
+    the request. *)
 val reload : config:Workspace.config -> keeper_name:string ->
   operation_id:Keeper_chat_operation.Operation_id.t -> checkpoint:Agent_core.Checkpoint.t ->
   (admission option, string) result
@@ -69,14 +76,15 @@ val complete_native : config:Workspace.config -> keeper_name:string -> operation
     Such a continuation cannot be suspended again: its lane returns no Agent
     Core checkpoint and the failed resume left its session unsettled. The cause
     is [Gate_session_full] when the session is durably [Vendor_session_full]
-    from this Gate's own resume, and [run_failure], the cause the failed run
-    names, otherwise. An Agent Core admission is [run_failure] while the request
-    still names its decided approval, because a wait for it would be over at
-    once. After that it is [None]: the failed attempt's checkpoint is what the
-    caller suspends from. *)
+    from this Gate's own resume, and the cause that [run_error] names otherwise.
+    An Agent Core admission ends with that cause while the request still names
+    its decided approval, because a wait for it would be over at once. After that
+    it is [None]: the failed attempt's checkpoint is what the caller suspends
+    from. When the client refused to go on before it read the decision, the cause
+    says what {!Request_ended} says. *)
 val failed_run_end : config:Workspace.config -> keeper_name:string ->
   operation_id:Keeper_chat_operation.Operation_id.t ->
-  run_failure:Keeper_request_failure.cause -> admission ->
+  run_error:Agent_core.Error.t -> admission ->
   (Keeper_request_failure.cause option, string) result
 
 (** The full-session decision {!failed_run_end} makes once the session is

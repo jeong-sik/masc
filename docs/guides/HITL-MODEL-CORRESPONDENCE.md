@@ -65,7 +65,7 @@ autonomous turns. `whose` is extracted and the intake calls it.
 | `received` | The approval's continuation slot in the chat store holds a settlement. |
 | `It_stops`, `It_waits_again` | [`Keeper_direct_gate_continuation.suspend`](../../lib/keeper/keeper_direct_gate_continuation.ml) stores the wait with its approvals. |
 | `It_takes_the_decision` | `Keeper_direct_gate_continuation.load` reads the decision from the approval store and resumes the request. When a server stop cuts that run in an open native call, `reload` reads the same decision for the run that goes on. |
-| `It_settles_the_slot`, then `It_stops_naming` | `discharge` before an Agent Core run whose checkpoint holds the outcome, and `complete_native` after a run whose model acts on the decision itself: an official client, or an approved call that the host does not make. Both go through one function that keeps this order. |
+| `It_settles_the_slot`, then `It_stops_naming` | `discharge` before an Agent Core run whose checkpoint holds the outcome, and `complete_native` after a run whose model acts on the decision itself: an official client, or an approved call that the host does not make. Both go through one function that keeps this order. An Agent Core run that fails before its model answered settles nothing: the request ends with the approval still named (`It_is_over`), and the next turn takes it. |
 | `It_is_over` | The request failed or was cancelled. `Settle` keeps the approvals that it had not handed on. `called_off` is a request that a person took out of the queue or whose turn a person stopped (`Cancelled`, `Turn_cancelled`). |
 | `It_leaves_it_open` | The run ended, or stopped for something else, without a wait on this approval. |
 

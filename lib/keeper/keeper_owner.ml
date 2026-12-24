@@ -1965,9 +1965,12 @@ let start_impl
                     ; issue = None; outcome_ref = None
                     }
                 , Keeper_operation_runner.Child_interrupted_by_operator )
+              (* An operator's stop is one of the shapes above, so what is left
+                 came from a switch above the turn, which only the end of the
+                 server cancels. Nobody called the request off. *)
               | Eio.Cancel.Cancelled cause ->
                 ( Keeper_operation_runner.Operation_failed
-                    { kind = Chat_operation.Turn_cancelled
+                    { kind = Chat_operation.Interrupted_by_restart
                     ; detail = Printexc.to_string cause
                     ; issue = None; outcome_ref = None
                     }

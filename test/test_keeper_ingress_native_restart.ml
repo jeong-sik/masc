@@ -463,7 +463,7 @@ streaming = false
        | First_run | Resumed _ | Restarted _ -> false);
     if approved && child && not (Sys.file_exists (approval_path root)) then (
       stop_for_review ~config ~session_dir root;
-      Owner.Operation_deferred)
+      Keeper_operation_runner.Operation_deferred)
     else
     let gate = Keeper_tool_approval_gate.create ~origin:Keeper_tool_approval_gate.Non_slack
         ~registry:(Keeper_tool_approval_registry.create ())
@@ -583,7 +583,7 @@ streaming = false
       (fun () -> Eio.Stream.take settled) in
   if approved && child then (
     (match next_settled () with
-     | Owner.Operation_deferred -> ()
+     | Keeper_operation_runner.Operation_deferred -> ()
      | Operation_succeeded _ -> fail "the operation did not stop for its review"
      | Operation_failed {detail;_} -> fail detail);
     approve_review ~config ~meta root);

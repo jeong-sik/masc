@@ -27,31 +27,23 @@ let code = function
   | Continuation_on_other_runtime -> "official_client_continuation_on_other_runtime"
 ;;
 
-(* The host makes an approved call before it asks the client to go on, so a
-   refused request can have done more than the person who approved it saw. *)
-let then_check = ". Check what the request already did before you send it again."
-
 let to_string = function
   | Gate_continuation_unresumable ->
     "the client cannot go on with the conversation this request stopped in, because its \
      tools changed while the request waited or the conversation did not open again"
-    ^ then_check
   | Gate_context_frontier_missing ->
     "nothing shows that the client's conversation still matches the Keeper's history, so \
      this request cannot go on in it"
-    ^ then_check
   | Gate_canonical_context_changed ->
     "the Keeper's history or instructions changed while this request waited, so it cannot \
      go on in the client's conversation"
-    ^ then_check
   | Claim_held_by_this_process ->
-    "official-client session claim is still owned by the current process epoch"
+    "another turn of this server still has the client's conversation open"
   | Task_reference_unbound ->
-    "the client's conversation is not the one this request stopped in" ^ then_check
+    "the client's conversation is not the one this request stopped in"
   | Continuation_on_other_runtime ->
     "the runtime that holds the conversation of this request is no longer one of the \
      Keeper's runtimes, and no other one can go on with it"
-    ^ then_check
 ;;
 
 type lane_step =

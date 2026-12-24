@@ -8163,7 +8163,8 @@ let test_direct_gate_current_history_resume ?(through_cycle=false) ?(failed_prod
         check bool "the decision releases the request although its conversation is replaced" true
           (Option.is_some (Masc.Keeper_owner.claim_next_operation owner |> require "claim the decided request"));
         (match Gate.load ~config ~meta ~operation_id ~session_dir with
-         | Error _ -> ()
+         | Error (Gate.Request_ended _) -> ()
+         | Error (Gate.Decision_unusable _) -> fail "the replaced conversation cost the request its decision"
          | Ok _ -> fail "a later native session took the place of the original one");
         check bool "the refused request keeps its answer, so the failed run ends it" true
           (match Registry.direct_gate_state ~base_path ~keeper_name ~operation_id |> require "refused wait" with
@@ -8263,7 +8264,7 @@ let test_direct_gate_current_history_resume ?(through_cycle=false) ?(failed_prod
         match Gate.load ~config ~meta ~operation_id ~session_dir with
         | Ok (Some value) -> value
         | Ok None -> fail "missing Gate admission"
-        | Error detail -> failf "admit current history: %s" detail
+        | Error why -> failf "admit current history: %s" (Gate.not_resumed_to_string why)
       in
       let admission =
         match runtime_lane with
@@ -8437,12 +8438,13 @@ tools-support = false
          let before = Fs_compat.load_file capture in
          let changed = {continuation with tool_surface_sha256=String.make 64 'f'} in
          let refused = run ~continuation:changed ~on_runtime_ready:check_runtime_selection ~goal:model.text ~on_transmitted:(fun _ -> fail "changed contract transmitted") () in
-         (match refused.Masc.Keeper_codex_runtime.outcome.result with
-          | Error e ->
-            (match Keeper_official_client_session_refusal.of_core_error e with
-             | Some Keeper_official_client_session_refusal.Gate_continuation_unresumable -> ()
-             | Some _ | None -> fail (Agent_core.Error.to_string e))
-          | Ok _ -> fail "changed native Gate contract was admitted");
+         let module Refusal = Keeper_official_client_session_refusal in
+         let refusal = match refused.Masc.Keeper_codex_runtime.outcome.result with
+           | Error e ->
+             (match Refusal.of_core_error e with
+              | Some Refusal.Gate_continuation_unresumable -> e
+              | Some _ | None -> fail (Agent_core.Error.to_string e))
+           | Ok _ -> fail "changed native Gate contract was admitted" in
          check string "changed surface is rejected before process dispatch" before (Fs_compat.load_file capture);
          (match Gate.complete_native ~config ~keeper_name ~operation_id admission with
           | Error _ -> () | Ok () -> fail "unsent replay was discharged");
@@ -8452,6 +8454,13 @@ tools-support = false
          check bool "untransmitted failure preserves Gate obligation" true
            ((Registry.direct_gate_obligations ~base_path ~keeper_name ~operation_id
              |> require "untransmitted obligations") <> []);
+         check bool "a request that the client refused leaves its decision to the next turn" true
+           ((Gate.failed_run_end ~config ~keeper_name ~operation_id ~run_error:refusal admission
+             |> require "refused continuation end")
+            = Some (Keeper_request_failure.Turn_continuation_unpersisted
+                { stage = Keeper_request_failure.Continuation_load
+                ; detail = Gate.not_resumed_to_string
+                    (Gate.Request_ended (Refusal.to_string Refusal.Gate_continuation_unresumable)) }));
          let waiting = Masc.Keeper_registry_event_queue.pending_selections_result ~base_path keeper_name
            |> require "wake before transmission" in
          List.iter (fun (selection : Keeper_event_queue_state.pending_selection) ->
@@ -8523,8 +8532,8 @@ tools-support = false
                 {failure=Masc.Keeper_official_client_session_store.Protocol_failed; _}; _} -> ()
             | Some _ | None -> fail "refused resume did not leave a Protocol_failed session record");
            let run_failure = (Keeper_request_failure.of_core_error failure).cause in
-           match Gate.failed_run_end ~config ~keeper_name ~operation_id ~run_failure admission
-                 |> require "refused continuation end" with
+           match Gate.failed_run_end ~config ~keeper_name ~operation_id ~run_error:failure admission
+                 |> require "end of a resume refused for its size" with
            | Some (Keeper_request_failure.Core {category=Agent_core.Error.Api_category; _} as cause) ->
              check bool "operation ends with the refusal itself" true (cause = run_failure)
            | Some _ -> fail "a refused Gate continuation ended with another cause than its refusal"
@@ -8569,9 +8578,10 @@ tools-support = false
             fragments <> [] && List.for_all (fun block ->
               occurrences (Agent_core.Types.text_of_content [block]) = 1) fragments))
        | None ->
-      let run_failure = Keeper_request_failure.Operator_cancelled in
+      let run_error = Agent_core.Error.Internal "fixture run failed" in
+      let run_failure = (Keeper_request_failure.of_core_error run_error).cause in
       let end_of_a_failed_run () =
-        Gate.failed_run_end ~config ~keeper_name ~operation_id ~run_failure admission
+        Gate.failed_run_end ~config ~keeper_name ~operation_id ~run_error admission
         |> require "end of a failed run" in
       check bool "a run that failed before it had the decision ends the request" true
         (end_of_a_failed_run () = Some run_failure);

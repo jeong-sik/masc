@@ -1065,6 +1065,7 @@ let test_every_approval_wait_gets_its_answer () =
     in
     let deferred = ref 0 in
     let ended = ref 0 in
+    let not_resumed = ref [] in
     let all_wait, resolve_all_wait = Eio.Promise.create () in
     let all_ended, resolve_all_ended = Eio.Promise.create () in
     let execute ~sw:_ ~keeper_name:_ ~claim =
@@ -1090,7 +1091,7 @@ let test_every_approval_wait_gets_its_answer () =
                 ~execution_digest:operation.execution_digest
                 ~waiting)
            : Chat_operation.t);
-        Owner.Operation_deferred
+        Keeper_operation_runner.Operation_deferred
       | Some _ ->
         (match
            Keeper_direct_gate_continuation.load ~config ~meta ~operation_id:id ~session_dir:""
@@ -1109,14 +1110,19 @@ let test_every_approval_wait_gets_its_answer () =
            command_ok
              (Registry.discharge_direct_gate ~base_path ~keeper_name ~operation_id:id
                 ~obligation);
-           Owner.Operation_succeeded { outcome_ref = "went on with its answer" }
+           Keeper_operation_runner.Operation_succeeded { outcome_ref = "went on with its answer" }
          | Ok None -> fail "a claimed request has no wait"
-         | Error detail ->
-           Owner.Operation_failed
-             { kind = Chat_operation.Turn_invariant; detail; outcome_ref = None; issue = None })
+         | Error why ->
+           not_resumed := (Chat_operation.Operation_id.to_string id, why) :: !not_resumed;
+           Keeper_operation_runner.Operation_failed
+             { kind = Chat_operation.Turn_invariant
+             ; detail = Keeper_direct_gate_continuation.not_resumed_to_string why
+             ; outcome_ref = None
+             ; issue = None
+             })
     in
     let runner =
-      Owner.
+      Keeper_operation_runner.
         { ready = (fun ~keeper_name:_ -> true)
         ; execute
         ; on_execution_settled =
@@ -1140,7 +1146,7 @@ let test_every_approval_wait_gets_its_answer () =
               (Registry.submit_operation ~base_path ~keeper_name ~operation_id:id
                  ~source:(`Assoc [ "kind", `String "dashboard" ])
                  ~input:(`Assoc [ "message", `String "Ask before the command" ]))
-            : Owner.operation_acceptance))
+            : Keeper_operation_inventory.operation_acceptance))
       requests;
     await ~clock all_wait;
     check (option string) "no turn borrows what a request may still stop for" None
@@ -1162,23 +1168,16 @@ let test_every_approval_wait_gets_its_answer () =
     in
     check (list string) "lost, moved on, still there" [ "ended"; "ended"; "went on" ]
       (List.map outcome requests);
-    let told name =
-      match
-        command_ok
-          (Registry.exact_operation ~base_path ~keeper_name (operation_id name))
-      with
-      | Some
-          { Chat_operation.state =
-              Chat_operation.Failed { failure = { detail; _ }; _ }
-          ; _
-          } -> detail
-      | Some _ | None -> fail (name ^ " did not end with a reason")
+    let sender_asks_again name =
+      match List.assoc_opt name !not_resumed with
+      | Some (Keeper_direct_gate_continuation.Decision_unusable _) -> true
+      | Some (Keeper_direct_gate_continuation.Request_ended _) -> false
+      | None -> fail (name ^ " did not end with a reason")
     in
     check bool "nobody can decide the first, so its sender asks again" true
-      (String.ends_with ~suffix:"Send the request again." (told "kmsg-lost"));
-    check bool "the second says that a turn goes on with its decision" true
-      (String.ends_with ~suffix:"there is no need to send the request again."
-         (told "kmsg-moved"));
+      (sender_asks_again "kmsg-lost");
+    check bool "a turn goes on with the decision of the second" false
+      (sender_asks_again "kmsg-moved");
     check (list bool) "what no request received opens a turn"
       [ true; false; true ]
       (List.map opens_a_turn [ moved; stands; post ]);

@@ -12,6 +12,7 @@ type account =
   ; credential_source : Runtime_quota_window.source
   ; runtime_ids : string list
   ; credential_state : Runtime_credential_state.t
+  ; home_unread : bool
   ; declared_credential : Runtime_standing.declared_credential
   ; providers : provider_ref list
   ; usage : Usage.scope_state
@@ -138,6 +139,7 @@ let account_of ~now ~finds_program index (group : group) : account =
   ; credential_source = group.source
   ; runtime_ids = List.map (fun (rt : Runtime_instance.t) -> rt.id) group.runtimes
   ; credential_state = group.credential_state
+  ; home_unread = List.exists Runtime_credential_state.home_unread group.runtimes
   ; declared_credential
   ; providers = providers_of group.runtimes
   ; usage = Runtime_standing.usage reading

@@ -31,6 +31,9 @@ val is_operator_ready : t -> bool
     without a person's per-turn credential: {!Configured}, {!Not_required}, or
     {!Client_managed}. *)
 
+val home_unread : Runtime_instance.t -> bool
+(** MASC cannot use the [config.toml] in the client home of the runtime. *)
+
 val look_for_programs : unit -> Runtime_instance.t -> bool
 (** Whether the program a call of the runtime starts is on this computer, as
     {!Runtime_official_cli_install.locate} finds it. A runtime called over HTTP

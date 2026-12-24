@@ -180,6 +180,9 @@ type live_ego = { command : string; space : admission option }
   운영자가 가진 Space 는 `operator_space_id` 로 선언했을 때만 되찾는다. 이름으로 선언했으면 운영자가 가진 동안 거절한다.
   아직 agent 것이면 그 Space 를 이어 열고, 선언한 이름이 목록에 없으면 새로 만든다. 선언한 번호가 목록에 없으면 거절한다. 그때는 선언을 바꿔야 한다.
   무엇을 되찾고 다시 여는지는 증명한 규칙(`proofs/browser_space`)이 정한다.
+- 되찾았다고 답하는 것은 그 Space 를 이제 agent 가 가졌다고 ego 가 답했을 때뿐이다. claim 이 나갔을 수 있는데 그 답이 없으면 결과를 모른다고 답한다.
+  그때는 올려 둔 이유가 틀렸을 수 있다. worker 는 이유를 내리고 ego 목록을 다시 읽는다. 되찾아졌으면 그 Space 를 열고, 아니면 이유를 새로 올린다.
+  그 사이의 `take_over` 는 거절된다. 그래서 목록을 다시 보기 전에 같은 Space 를 두 번 claim 하지 않는다. 이 규칙도 증명했다(`proofs/browser_outcome`).
 - 다시 여는 데 실패하면 worker 는 같은 이유를 다시 올리고 다음 `take_over` 를 기다린다. 설치는 실패로 표시되지 않는다.
   실패로 표시되면 다른 Keeper 의 ego 명령까지 모두 거절된다.
 

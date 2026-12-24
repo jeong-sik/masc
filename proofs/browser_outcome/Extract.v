@@ -21,5 +21,7 @@ Extraction "browser_outcome_laws.ml"
   after_the_end_failed
   still_admitted
   may_send_the_end
+  after_a_claim
+  is_looked_up_again
   is_followed_by_a_look
   after_a_command.

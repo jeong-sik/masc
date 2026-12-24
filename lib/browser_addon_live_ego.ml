@@ -331,55 +331,66 @@ let run ?(on_lane_ended=fun () -> ()) ~env ~owner ~downloads (served : Browser_c
      rule decides by that list. The same session claims a Space that the
      operator holds and the declaration names as theirs. One that is to be
      opened is left to the supervisor cycle below. The answer goes to the
-     request that asked, the connection follows on its own. *)
+     request that asked, the connection follows on its own. Only a claim that
+     was sent can have done something, and the peer says what may be told of
+     it. *)
   let recover (published : Browser_addon_observation.unavailable) =
+    let nothing_done detail = Error (Browser_outcome_laws.Nothing_done, detail) in
     let space = match published with
       | Browser_addon_observation.Ego_user_owned_name {space; _} | Ego_space_missing {space; _}
       | Ego_end_unconfirmed {space; _} -> space in
     let take_back run = match Browser_space_laws.to_take_back admission (Peer.observe_space ~run ~by) with
       | The_operator_has_it (Claim space_id) ->
-        Peer.claim_space ~run ~space_id |> Result.map (fun (space_id, space_name) ->
-          Browser_addon_owner.Reclaimed {space_id; space_name})
+        (match Peer.claim_space ~run ~space_id with
+         | Ok (space_id, space_name) -> Ok (Browser_addon_owner.Reclaimed {space_id; space_name})
+         | Error (Nothing_done, detail) -> nothing_done detail
+         | Error ((Not_known as told), detail) ->
+           Error (told, detail ^ "; ego may have made the claim all the same. This worker now reads ego's task space list again and opens the Space if the agent has it. Read BrowserTabs mode=connections before another take_over"))
       | The_operator_has_it Not_declared ->
-        Error (Printf.sprintf "ego lists task space %s as the operator's, and this worker's declaration does not name it with operator_space_id, so it was not claimed. Ask again once ego no longer lists it as the operator's; until then open_space opens a task space of another name" label)
-      | The_operator_has_it No_number -> Error "the refused ego task space was observed without its id"
+        nothing_done (Printf.sprintf "ego lists task space %s as the operator's, and this worker's declaration does not name it with operator_space_id, so it was not claimed. Ask again once ego no longer lists it as the operator's; until then open_space opens a task space of another name" label)
+      | The_operator_has_it No_number -> nothing_done "the refused ego task space was observed without its id"
       | The_operator_has_it Several ->
-        Error "several ego task spaces share the refused name, so one is not chosen for the operator"
+        nothing_done "several ego task spaces share the refused name, so one is not chosen for the operator"
       | Open_it_again -> Ok (Browser_addon_owner.Reopening {space})
       | Its_number_is_gone id ->
-        Error (Printf.sprintf "ego no longer lists task space %d, and this worker's declaration names that Space by its number, so it is not opened again; change the declared Space" id)
+        nothing_done (Printf.sprintf "ego no longer lists task space %d, and this worker's declaration names that Space by its number, so it is not opened again; change the declared Space" id)
       | Not_looked_up detail ->
-        Error (Printf.sprintf "ego's task space listing could not be read, so nothing was done with task space %s: %s" label detail) in
-    let* directory = capture_directory () in
-    let removed () = Eio.Cancel.protect (fun () -> remove_capture_directory directory)
-      |> Result.map_error (fun detail -> "the ego screenshot directory was not removed: " ^ detail) in
+        nothing_done (Printf.sprintf "ego's task space listing could not be read, so nothing was done with task space %s: %s" label detail) in
+    let* directory = match capture_directory () with
+      | Ok directory -> Ok directory
+      | Error detail -> nothing_done detail in
+    (* A folder that stays behind says nothing about the Space, so the answer
+       does not depend on it. *)
+    let remove () = match Eio.Cancel.protect (fun () -> remove_capture_directory directory) with
+      | Ok () -> ()
+      | Error detail -> Log.Server.warn "browser Add-on the ego screenshot directory was not removed: %s" detail in
     let taken_back () = Eio.Switch.run (fun sw ->
       let session = session ~sw ~env ~command ~directory in
       let answer = take_back (runner session) in
       Eio.Cancel.protect (fun () -> end_session session);
       answer) in
     match taken_back () with
-    | exception exn ->
-      (match removed () with Ok () -> () | Error detail -> Log.Server.warn "browser Add-on %s" detail);
-      raise exn
-    | recovered ->
-      match recovered, removed () with
-      | Error detail, Error removal -> Error (detail ^ "; " ^ removal)
-      | Error detail, Ok () | Ok _, Error detail -> Error detail
-      | Ok recovered, Ok () -> Ok recovered in
+    | exception exn -> remove (); raise exn
+    | answer -> remove (); answer in
   (* Attach the recovery for the record about to be published and return
      its wake. The hook runs in the caller's fiber; a later record replaces
-     it with its own wake. *)
+     it with its own wake. The record goes, and the supervisor wakes, when the
+     Space came back and also when a claim may have run: the record can be
+     wrong then. Without a record no take_over is served, so the supervisor
+     starts again before anybody can ask for a second claim. *)
   let await_recovery () =
     Browser_addon_owner.detach_ego_recovery owner;
     let wake, awake = Eio.Promise.create () in
     (match Browser_addon_owner.attach_ego_recovery owner (fun published ->
-       match recover published with
-       | Ok recovered ->
+       let answer = recover published in
+       let starts_again = match answer with
+         | Ok (Browser_addon_owner.Reclaimed _ | Reopening _) -> true
+         | Error (told, (_ : string)) -> Browser_outcome_laws.is_looked_up_again told in
+       if starts_again then begin
          Browser_addon_owner.clear_ego_unavailable owner;
-         ignore (Eio.Promise.try_resolve awake published);
-         Ok recovered
-       | Error detail -> Error detail) with
+         ignore (Eio.Promise.try_resolve awake published)
+       end;
+       answer) with
      | Error detail ->
        Log.Server.warn "browser Add-on ego recovery was not attached: %s" detail
      | Ok () -> ());

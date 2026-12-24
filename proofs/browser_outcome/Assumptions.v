@@ -23,3 +23,6 @@ Print Assumptions Composition.a_space_in_use_is_never_replaced.
 Print Assumptions Composition.a_space_that_ended_opens_again.
 Print Assumptions Composition.asking_the_worker_settles_a_space_that_was_found.
 Print Assumptions Composition.the_operators_space_is_asked_back.
+Print Assumptions Composition.a_claim_that_may_have_landed_is_never_denied.
+Print Assumptions Composition.a_claim_that_worked_is_said_to_have_worked.
+Print Assumptions Composition.a_second_claim_needs_a_new_look.

@@ -150,6 +150,27 @@ let may_send_the_end = function
 | End_not_known -> false
 | Ended (_, _) -> false
 
+type 'space claim_run =
+| Ego_answered of bool * 'space
+| No_answer of run_end
+
+type 'space claimed =
+| Claimed of 'space
+| Not_confirmed of told
+
+(** val after_a_claim : 'a1 claim_run -> 'a1 claimed **)
+
+let after_a_claim = function
+| Ego_answered (as_asked, its) ->
+  if as_asked then Claimed its else Not_confirmed Not_known
+| No_answer how -> Not_confirmed (without_a_result how)
+
+(** val is_looked_up_again : told -> bool **)
+
+let is_looked_up_again = function
+| Nothing_done -> false
+| Not_known -> true
+
 type sighting =
 | Listed_as_the_agents
 | Listed_as_the_operators

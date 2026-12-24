@@ -8,7 +8,8 @@
     The process can end at any point, and its line can be lost.
 
     A task ends the same way: by an answer, by ego's list of Spaces, or without
-    a word. The last part says how long its connection is offered to a caller. *)
+    a word. So does a claim of a Space that the operator holds. The last part
+    says how long the connection of a task is offered to a caller. *)
 
 From Stdlib Require Import Bool List String.
 Import ListNotations.
@@ -213,6 +214,42 @@ Definition ask_to_end {receipt : Type} (at_ : finishing receipt * nat) (run : en
   let (now, sent) := at_ in
   if may_send_the_end now then (after_the_end run, if may_have_ended run then S sent else sent)
   else at_.
+
+(** ---- Claiming a Space that the operator holds ---- *)
+
+(** The one run that asks ego for the Space. [as_asked]: ego answered with the
+    Space that was asked for, and the agent holds it now. [its]: the Space in
+    that answer. *)
+Inductive claim_run (space : Type) :=
+  | Ego_answered (as_asked : bool) (its : space)
+  | No_answer (how : run_end).
+Arguments Ego_answered {space} as_asked its.
+Arguments No_answer {space} how.
+
+Inductive claimed (space : Type) :=
+  | Claimed (its : space)
+  | Not_confirmed (what : told).
+Arguments Claimed {space} its.
+Arguments Not_confirmed {space} what.
+
+(** An answer about another Space or another holder does not say what the claim
+    did. *)
+Definition after_a_claim {space : Type} (run : claim_run space) : claimed space :=
+  match run with
+  | Ego_answered as_asked its => if as_asked then Claimed its else Not_confirmed Not_known
+  | No_answer how => Not_confirmed (without_a_result how)
+  end.
+
+(** Whether ego's list is read again after a claim that was not confirmed. The
+    worker publishes why nobody serves the Space, and a take_over can be asked
+    while it does. A claim that may have run can have made that reason wrong. So
+    the reason goes, and nobody can ask for a second claim before the worker has
+    started again. *)
+Definition is_looked_up_again (what : told) : bool :=
+  match what with
+  | Nothing_done => false
+  | Not_known => true
+  end.
 
 (** ---- How long a connection is offered ---- *)
 

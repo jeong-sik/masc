@@ -4,9 +4,12 @@
     The host reads that list, and asks the worker about its Space before it gives
     a connection that was there already. An installation whose worker lists
     nobody makes room for a new one, and the new worker opens the Space by the
-    same name. *)
+    same name.
 
-From Stdlib Require Import Bool List String.
+    A Space that the operator holds comes back by a claim. The last part follows
+    the worker from one take_over to the next. *)
+
+From Stdlib Require Import Bool List PeanoNat String.
 From MascBrowserOpening Require BrowserOpeningLaws.
 From MascBrowserSpace Require BrowserSpaceLaws.
 From MascBrowserOutcome Require Import BrowserOutcomeLaws.
@@ -319,4 +322,193 @@ Example by_the_list_alone_a_finished_connection_is_given :
                 {| asks_to_end := None; seen := Listed_as_the_operators |} ] in
   P.to_answer P.Asked_its_worker false (read_of (life_under by_the_list kept)) = P.Give (Ended false tt)
   /\ still_admitted (Ended false tt) The_page = false.
+Proof. split; reflexivity. Qed.
+
+(** ---- A Space of the operator that a take_over asks back ---- *)
+
+(** What the run that claims a Space gave: a Space and its holder, as ego
+    answered, or nothing that can be read. *)
+Inductive claim_answer :=
+  | Ego_named (id : nat) (whose : option S.space_owner)
+  | Ego_gave_nothing (how : run_end).
+
+(** The rules for Spaces say whether that is the Space that was asked for. *)
+Definition run_of (wanted : nat) (given : claim_answer) : claim_run nat :=
+  match given with
+  | Ego_named id whose => Ego_answered (S.is_claimed wanted id whose) id
+  | Ego_gave_nothing how => No_answer how
+  end.
+
+(** One take_over. [the_list]: what ego lists when it begins. [given]: what the
+    claim gives, if one is sent. *)
+Record take_over (why : Type) := { the_list : S.look why; given : claim_answer }.
+Arguments the_list {why}. Arguments given {why}.
+
+(** What a take_over did. *)
+Inductive took :=
+  | It_is_opened_again  (** The agent may open the Space, so no claim is sent. *)
+  | It_was_claimed (went : claimed nat)
+  | It_was_refused.  (** The declaration or the list does not allow a claim. *)
+
+(** Where a worker stands while nobody serves its Space. *)
+Inductive standing :=
+  | Can_be_asked  (** It published why, and it serves the next take_over. *)
+  | Starts_again.  (** It published nothing, so it refuses every take_over. *)
+
+(** [A_start]: the worker went to read ego's list and to open the Space. Whatever
+    came of it, it says again why nobody serves the Space: at once, or when the
+    connection that it opened has ended. *)
+Inductive happens (why : Type) :=
+  | A_take_over (one : take_over why)
+  | A_start.
+Arguments A_take_over {why} one. Arguments A_start {why}.
+
+Section Asked_back.
+Context {why : Type}.
+Variable declared : S.admission.
+Variable starts_again_after : told -> bool.
+
+Definition take (one : take_over why) : took :=
+  match S.to_take_back declared (the_list one) with
+  | S.Open_it_again => It_is_opened_again
+  | S.The_operator_has_it (S.Claim wanted) => It_was_claimed (after_a_claim (run_of wanted (given one)))
+  | S.The_operator_has_it (S.Not_declared | S.No_number | S.Several) => It_was_refused
+  | S.Its_number_is_gone _ | S.Not_looked_up _ => It_was_refused
+  end.
+
+(** The number that a claim is sent for, if one is. *)
+Definition sends (one : take_over why) : option nat :=
+  match S.to_take_back declared (the_list one) with
+  | S.The_operator_has_it (S.Claim wanted) => Some wanted
+  | S.The_operator_has_it (S.Not_declared | S.No_number | S.Several) => None
+  | S.Open_it_again | S.Its_number_is_gone _ | S.Not_looked_up _ => None
+  end.
+
+(** What the Keeper is told when the Space did not come back. *)
+Definition is_told (one : take_over why) : option told :=
+  match take one with
+  | It_was_claimed (Not_confirmed what) => Some what
+  | It_was_refused => Some Nothing_done
+  | It_is_opened_again | It_was_claimed (Claimed _) => None
+  end.
+
+Definition next (at_ : standing) (one : happens why) : standing :=
+  match at_, one with
+  | Can_be_asked, A_take_over asked =>
+      match is_told asked with
+      | Some what => if starts_again_after what then Starts_again else Can_be_asked
+      | None => Starts_again
+      end
+  | Can_be_asked, A_start => Can_be_asked
+  | Starts_again, A_take_over _ => Starts_again
+  | Starts_again, A_start => Can_be_asked
+  end.
+End Asked_back.
+
+(** A Keeper is told that nothing was done only when no claim was sent, or when
+    whatever its run did left everything as it was. *)
+Theorem a_claim_that_may_have_landed_is_never_denied :
+  forall (why : Type) declared (one : take_over why),
+    is_told declared one = Some Nothing_done ->
+    sends declared one = None
+    \/ exists how, given one = Ego_gave_nothing how
+         /\ forall what, seen_as what how -> was_touched what = false.
+Proof.
+  intros why declared one. unfold is_told, take, sends.
+  destruct (S.to_take_back declared (the_list one)) as [[wanted| | |]| |gone|reason];
+    try (intros _; left; reflexivity).
+  destruct (given one) as [id whose|how]; cbn [run_of after_a_claim].
+  - destruct (S.is_claimed wanted id whose); intros H; discriminate H.
+  - intros H. right. exists how. split; [reflexivity|]. intros what Seen.
+    apply (nothing_done_is_true what how Seen). injection H as H. exact H.
+Qed.
+
+(** A Space is said to be claimed back exactly when ego answered that the agent
+    holds the one that was asked for. Nothing that happens afterwards, such as a
+    folder that stays behind, is asked. *)
+Theorem a_claim_that_worked_is_said_to_have_worked :
+  forall (why : Type) declared (one : take_over why) id,
+    take declared one = It_was_claimed (Claimed id)
+    <-> sends declared one = Some id /\ given one = Ego_named id (Some S.Agent_owner).
+Proof.
+  intros why declared one id. unfold take, sends.
+  destruct (S.to_take_back declared (the_list one)) as [[wanted| | |]| |gone|reason];
+    try (split; [intros H; discriminate H | intros (H & _); discriminate H]).
+  split.
+  - destruct (given one) as [named whose|how]; cbn [run_of after_a_claim]; [|intros H; discriminate H].
+    destruct (S.is_claimed wanted named whose) eqn:C; intros H; [|discriminate H].
+    injection H as ->. unfold S.is_claimed in C. apply andb_true_iff in C. destruct C as (N & O).
+    apply Nat.eqb_eq in N. subst wanted. destruct whose as [[| |]|]; try discriminate O. split; reflexivity.
+  - intros (H & G). injection H as ->. rewrite G. cbn [run_of after_a_claim].
+    unfold S.is_claimed. rewrite Nat.eqb_refl. reflexivity.
+Qed.
+
+Lemma only_a_start_lets_it_be_asked :
+  forall (why : Type) declared rule (events : list (happens why)),
+    fold_left (next declared rule) events Starts_again = Can_be_asked -> In A_start events.
+Proof.
+  intros why declared rule events. induction events as [|one rest IH]; cbn [fold_left]; intros H.
+  - discriminate H.
+  - destruct one as [one|]; cbn [next] in H; [right; exact (IH H) | left; reflexivity].
+Qed.
+
+(** Unless a take_over said that nothing was done, the worker starts again before
+    it serves another one. That one reads ego's list for itself, and it sends a
+    claim only when ego still lists the declared Space as the operator's. *)
+Theorem a_second_claim_needs_a_new_look :
+  forall (why : Type) declared (first second : take_over why) between id,
+    is_told declared first <> Some Nothing_done ->
+    fold_left (next declared is_looked_up_again) (A_take_over first :: between) Can_be_asked = Can_be_asked ->
+    sends declared second = Some id ->
+    In A_start between
+    /\ declared = S.Claim_operator_space id /\ the_list second = S.User_owned_matches [id].
+Proof.
+  intros why declared first second between id Told Asked Sent. split.
+  - apply (only_a_start_lets_it_be_asked why declared is_looked_up_again).
+    cbn [fold_left next] in Asked. destruct (is_told declared first) as [[|]|];
+      [destruct (Told eq_refl) | exact Asked | exact Asked].
+  - unfold sends in Sent.
+    destruct (S.to_take_back declared (the_list second)) as [[wanted| | |]| |gone|reason] eqn:E;
+      try discriminate Sent.
+    injection Sent as ->. exact (S.only_a_named_space_is_claimed _ _ _ _ E).
+Qed.
+
+(** ---- The same, in one case ---- *)
+
+Definition the_operators_36 : S.look unit := S.looked tt [S.Operators_own 36].
+Definition without_an_answer : take_over unit :=
+  {| the_list := the_operators_36; given := Ego_gave_nothing Cut_off |}.
+Definition after_it_landed : S.answers :=
+  {| S.first_list := S.looked tt [S.An_agents_own]; S.under_the_name := None; S.its_id := 36;
+     S.its_name := "shared"; S.its_owner := Some S.Agent_owner; S.its_profiles := None |}.
+
+(** The claim landed and its answer was lost. The Keeper is told that the end is
+    not known. The worker starts again and opens the Space, since ego lists it as
+    the agent's. A take_over that finds it so sends no second claim. *)
+Example a_claim_that_landed_without_an_answer :
+  let declared := S.Claim_operator_space 36 in
+  is_told declared without_an_answer = Some Not_known
+  /\ next declared is_looked_up_again Can_be_asked (A_take_over without_an_answer) = Starts_again
+  /\ S.serves declared after_it_landed = true
+  /\ take declared {| the_list := S.first_list after_it_landed; given := Ego_gave_nothing Cut_off |}
+       = It_is_opened_again.
+Proof. repeat split. Qed.
+
+(** The claim did not land. ego still lists the Space as the operator's when the
+    worker starts again, and a claim is sent once more and works. *)
+Example a_claim_that_did_not_land_is_sent_again :
+  let declared := S.Claim_operator_space 36 in
+  S.before_opening declared the_operators_36 = S.Wait_for_a_claim [36]
+  /\ fold_left (next declared is_looked_up_again) [A_take_over without_an_answer; A_start] Can_be_asked
+       = Can_be_asked
+  /\ take declared {| the_list := the_operators_36; given := Ego_named 36 (Some S.Agent_owner) |}
+       = It_was_claimed (Claimed 36).
+Proof. repeat split. Qed.
+
+(** A worker that goes on saying that the operator has the Space, whatever became
+    of the claim, can be asked again at once. *)
+Example a_reason_that_stands_lets_a_second_claim_out :
+  let declared := S.Claim_operator_space 36 in
+  fold_left (next declared (fun _ => false)) [A_take_over without_an_answer] Can_be_asked = Can_be_asked
+  /\ sends declared without_an_answer = Some 36.
 Proof. split; reflexivity. Qed.

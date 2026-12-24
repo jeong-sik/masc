@@ -308,26 +308,31 @@ let opened_profiles ~run ~space_id =
 (* SDK contract: only claimTaskSpace reclaims a Space whose task ended while
    the operator held it; takeOverTaskSpace on that Space ends the whole
    nodejs process instead of throwing (measured 2026-11-02, ego 0.6.2.5).
-   The caller asks only after the operator said to continue in the Space. *)
+   The caller asks only after the operator said to continue in the Space. The
+   run can end without an answer after ego has made the claim, so the proved
+   rule says what may be told of it. *)
 let claim_space ~run ~space_id =
   let script = frame ~step:"space.claim" ~args:(obj ["spaceId",`Int space_id]) [
     "  const back = await claimTaskSpace(args.spaceId);";
     "  emit({ok: true, value: {spaceId: back.spaceId, name: back.name, ownership: back.ownership}});" ] in
-  match run ~window_s:read_window_s script with
-  | Error failure -> Error (run_failure_message failure)
-  | Ok output ->
-    let open Result.Syntax in
-    let* claimed = Result.map_error step_failure_message (answer output) in
-    match claimed with
-    | `Assoc fields when List.sort String.compare (List.map fst fields)=["name";"ownership";"spaceId"] ->
-      (match List.assoc_opt "spaceId" fields, List.assoc_opt "name" fields, List.assoc_opt "ownership" fields with
-       | Some (`Int id), Some (`String name), Some (`String owner)
-         when Space_laws.is_claimed space_id id (space_owner_of_wire owner) && String.trim name<>"" -> Ok (id,name)
-       | Some (`Int id), Some name, Some ownership ->
-         Error (Printf.sprintf "ego returned Space %d with name %s held by %s, not by an agent"
-           id (Yojson.Safe.to_string name) (Yojson.Safe.to_string ownership))
-       | _ -> Error "ego answered a claimed Space without its identity")
-    | _ -> Error "ego answered a claimed Space outside the answer frame"
+  let named = match run ~window_s:read_window_s script with
+    | Error failure -> Error (Unanswered failure)
+    | Ok output ->
+      let* claimed = answer output in
+      match claimed with
+      | `Assoc fields when List.sort String.compare (List.map fst fields)=["name";"ownership";"spaceId"] ->
+        (match List.assoc_opt "spaceId" fields, List.assoc_opt "name" fields, List.assoc_opt "ownership" fields with
+         | Some (`Int id), Some (`String name), Some (`String owner) -> Ok (id,name,owner)
+         | _ -> Error (Unreadable "ego answered a claimed Space without its identity"))
+      | _ -> Error (Unreadable "ego answered a claimed Space outside the answer frame") in
+  let told claim detail = match Outcome.after_a_claim claim with
+    | Outcome.Claimed space -> Ok space
+    | Not_confirmed what -> Error (what,detail) in
+  match named with
+  | Ok (id,name,owner) ->
+    told (Outcome.Ego_answered (Space_laws.is_claimed space_id id (space_owner_of_wire owner),(id,name)))
+      (Printf.sprintf "ego answered the claim of Space %d with Space %d, %S, held by %S" space_id id name owner)
+  | Error failure -> told (Outcome.No_answer (run_end failure)) (step_failure_message failure)
 
 let asked ?profile_id run ~window_s ~step ~space ~holder ~args body = match run ~window_s (script ?profile_id ~step ~space ~holder ~args body) with
   | Error failure -> Error (Unanswered failure)

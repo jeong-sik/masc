@@ -298,6 +298,7 @@ with open(root/'processes','a') as log:log.write(str(os.getpid())+'\n')
 path=json.loads(re.search(r'net\.createConnection\((".*?")\);',sys.argv[3]).group(1))
 connection=socket.socket(socket.AF_UNIX);connection.connect(path)
 stream=connection.makefile('rw')
+own_folder=pathlib.Path(path).parent
 state=json.dumps({'url':'https://fixture.test/','title':'Fixture','viewport':{'width':800,'height':600}})
 def run(script,answer):
     lines=script.split('\n')
@@ -317,11 +318,16 @@ def run(script,answer):
     if step=='space.inspect':
         if mode in ['inspect-fails-by-name','inspect-fails-by-number','inspect-fails-operator']:answer(error='listing unavailable')
         # A claim makes the operator's Space the agent's, until its task ends.
-        elif mode in ['user-owned','operator-claim','operator-claim-again']:
+        elif mode in ['user-owned','operator-claim','operator-claim-again','operator-claim-unanswered','operator-claim-folder-stays']:
             answer([{'id':36,'createdBy':'user','ownership':'agent' if (root/'claimed').exists() else 'user'}])
         else:answer([])
     elif step=='space.claim':
+        # The process ends during the claim: once before ego made it, then after.
+        if mode=='operator-claim-unanswered' and not (root/'lost').exists():(root/'lost').write_text('');sys.exit(0)
         (root/'claimed').write_text('')
+        if mode=='operator-claim-unanswered':sys.exit(0)
+        # The worker removes screenshots only, so this keeps the session's folder there.
+        if mode=='operator-claim-folder-stays':(own_folder/'kept').mkdir()
         answer({'spaceId':args['spaceId'],'name':'masc','ownership':'agent'})
     elif step=='space.named':
         # The Profile of each Space ego lists under the declared name, before it is opened.
@@ -444,7 +450,8 @@ let answered = function
    (number 36, claimed back through take_over) in some scenarios, a named
    Space in a declared Profile in the others. *)
 let declared_space = function
-  | "operator-claim" | "operator-claim-again" -> Browser_configuration.Claim_operator_space 36
+  | "operator-claim" | "operator-claim-again" | "operator-claim-unanswered" | "operator-claim-folder-stays" ->
+    Browser_configuration.Claim_operator_space 36
   | "inspect-fails-by-number" -> Browser_configuration.Agent_space 36
   | "inspect-fails-operator" -> Browser_configuration.Claim_operator_space 36
   | _ -> Browser_configuration.Profiled_space {name="masc"; profile_id="p0"}
@@ -453,6 +460,12 @@ let declared_space = function
    Pages kept, finished without an answer, or ended by the operator, and ego
    dropped the Space, which shows when the worker is asked about it. *)
 let ends_of_a_connection = ["finished";"kept";"lost-finish";"operator-ended";"dropped"]
+
+(* The ways a claim of the operator's Space goes: ego answers it, answers a
+   second one after a finish without an answer, leaves twice without a word, or
+   answers it and the session's folder cannot be removed. *)
+let claims_of_a_space =
+  ["operator-claim";"operator-claim-again";"operator-claim-unanswered";"operator-claim-folder-stays"]
 
 let scenario mode =
   let root = Unix.realpath (Filename.temp_dir ~perms:0o700 "owned-live-ego-" "") in
@@ -583,7 +596,7 @@ let scenario mode =
                  String_util.contains_substring message "ego task space 51 was gone from ego before its connection ended"
              | W.Service_refusal {disposition=W.Not_started;_}
              | W.Receipt|W.Issue_result _|Snapshot_result _|Download_reply _|Poll_result _ -> false))
-        else if mode = "operator-claim" || mode = "operator-claim-again" then (
+        else if List.mem mode claims_of_a_space then (
           let label = "id 36" in
           check bool "the worker keeps serving" false (Owner.is_retired owner);
           check bool "the exact unavailability is published" true
@@ -597,19 +610,41 @@ let scenario mode =
              take_over without a clientId and reconnects on its own. Each cycle
              starts an SDK process, so the wait is on the clock, not on
              scheduler passes. *)
-          let reclaimed () =
-            check bool "the reclaim receipt names the Space it took back" true
-              (answered (take_over ())=`Assoc ["ok",`Bool true;"data",`Assoc ["action",`String "take_over";"spaceId",`Int 36;
-                "spaceName",`String "masc";"reclaimed",`Bool true]]);
+          let served () =
             let client = reopened () in
             check bool "the reclaimed client serves the declared Space" true (client.space=Some {B.id=36;name="masc"});
             check bool "the published refusal is gone" true ((published ()).unavailable=[]);
             client in
+          let reclaimed () =
+            check bool "the reclaim receipt names the Space it took back" true
+              (answered (take_over ())=`Assoc ["ok",`Bool true;"data",`Assoc ["action",`String "take_over";"spaceId",`Int 36;
+                "spaceName",`String "masc";"reclaimed",`Bool true]]);
+            served () in
+          let unanswered () =
+            check bool "a claim without an answer is not told as refused" true
+              (match take_over () with
+               | W.Service_refusal {disposition=W.Outcome_unknown;_} -> true
+               | W.Service_refusal {disposition=W.Not_started;_}
+               | W.Receipt|W.Issue_result _|Snapshot_result _|Download_reply _|Poll_result _ -> false) in
+          let found_by_the_worker () =
+            let reason = (published ()).unavailable in
+            unanswered ();
+            check bool "the reason from before the claim does not stand" true ((published ()).unavailable <> reason);
+            (* ego had not made that claim, so its list shows the operator again. *)
+            let rec told_again deadline = match (published ()).unavailable with
+              | [Masc.Browser_addon_observation.Ego_user_owned_name {ids=[36];_}] -> ()
+              | [] | _ :: _ ->
+                  if Eio.Time.now clock > deadline then fail "the Space the operator still holds was not reported"
+                  else (Eio.Time.sleep clock 0.05; told_again deadline) in
+            told_again (Eio.Time.now clock +. 10.);
+            (* ego made this one. Nobody asks again, and the Space opens. *)
+            unanswered ();
+            served () in
           let finish (client:B.client_info) = answered (dispatch (W.Issue {route=B.Live_route (Some client.client_id);
             verb=B.Page_act (B.Action.Control (B.Action.Finish_space (B.Action.Keep_labels [])));
             actor=None;timeout_sec=B.default_timeout_sec;only_if_idle=false})) in
-          let client = reclaimed () in
-          let client = if mode = "operator-claim" then client else (
+          let client = if mode = "operator-claim-unanswered" then found_by_the_worker () else reclaimed () in
+          let client = if mode <> "operator-claim-again" then client else (
             check bool "nobody knows whether the finish went through" true
               (Yojson.Safe.Util.member "ok" (finish client) = `Bool false
                && match (published ()).unavailable with
@@ -621,7 +656,7 @@ let scenario mode =
              the Space is completed first, so its settlement is not an
              error at retirement. *)
           ignore (finish client);
-          check bool "only an end that nobody confirmed leaves a doubt at retirement" (mode = "operator-claim")
+          check bool "only an end that nobody confirmed leaves a doubt at retirement" (mode <> "operator-claim-again")
             (dispatch W.Retire = W.Receipt))
         else (
         let client = match B.connected_clients () with [client] -> client | _ -> fail "expected one ego client" in
@@ -810,9 +845,11 @@ let scenario mode =
       let failure = try Ego.run ~env ~owner ~downloads:(Broker.downloads_directory ~directory:root) {Browser_configuration.executable=command; admission=declared_space mode} work; None with
         | Invalid_argument detail | Sys_error detail -> Some detail in
       (match mode, failure with
-       | ("normal" | "retained" | "late" | "retire" | "recovery" | "operator-claim" | "operator-claim-again" | "missing" | "exists"
+       | ("normal" | "retained" | "late" | "retire" | "recovery" | "operator-claim" | "operator-claim-again"
+         | "operator-claim-unanswered" | "operator-claim-folder-stays" | "missing" | "exists"
          | "finished" | "kept" | "lost-finish" | "operator-ended" | "dropped"), None -> ()
-       | ("normal" | "retained" | "late" | "retire" | "recovery" | "operator-claim" | "operator-claim-again" | "missing" | "exists"
+       | ("normal" | "retained" | "late" | "retire" | "recovery" | "operator-claim" | "operator-claim-again"
+         | "operator-claim-unanswered" | "operator-claim-folder-stays" | "missing" | "exists"
          | "finished" | "kept" | "lost-finish" | "operator-ended" | "dropped"), Some detail -> failf "the connection failed: %s" detail
        | ("no-version" | "in-use" | "inspect-fails-by-name" | "wrong-profile" | "exists-elsewhere" | "user-owned" | "inspect-fails-by-number" | "inspect-fails-operator"), Some detail ->
          let why = match mode with
@@ -830,7 +867,9 @@ let scenario mode =
       check bool "owner input is fenced at the end" true (Owner.is_retired owner));
     let steps = lines (Filename.concat root "steps") in
     let processes = List.length (lines (Filename.concat root "processes")) in
-    check (array string) "nothing is left of the screenshot directory" [||] (Sys.readdir temporary);
+    (match mode, Sys.readdir temporary with
+     | "operator-claim-folder-stays", left -> check int "the folder of the claim is still there" 1 (Array.length left)
+     | _, left -> check (array string) "nothing is left of the screenshot directory" [||] left);
     match mode with
     | "recovery" ->
       check bool "recovery caller work ran" true !entered;
@@ -869,15 +908,20 @@ let scenario mode =
     | "user-owned" | "inspect-fails-by-number" | "inspect-fails-operator" ->
       check bool "caller work never ran" false !entered;
       check (list string) "the listing is the only step: the Space is neither opened nor claimed" ["space.inspect"] steps
-    | "operator-claim" | "operator-claim-again" ->
+    | "operator-claim" | "operator-claim-again" | "operator-claim-unanswered" | "operator-claim-folder-stays" ->
       check bool "caller work ran" true !entered;
-      let claims = if mode = "operator-claim" then 1 else 2 in
-      let of_each_claim what = List.concat (List.init claims (fun (_ : int) -> what)) in
+      (* Every take_over looks before it claims, and the worker looks after it. *)
+      let claimed = ["space.inspect";"space.claim";"space.inspect"] and served = ["space.open";"space.finish"] in
+      let asked = match mode with
+        | "operator-claim-again" -> claimed @ served @ claimed @ served
+        | "operator-claim-unanswered" -> claimed @ claimed @ served
+        | _ -> claimed @ served in
+      let count step = List.length (List.filter (String.equal step) asked) in
       check (list string) "a Space declared by its number is inspected by it, claimed, opened by it and not Profile-checked"
-        ("space.inspect" :: of_each_claim ["space.inspect";"space.claim";"space.inspect";"space.open";"space.finish"]) steps;
-      check (list string) "taskSpace was asked for the number, with no Profile" (of_each_claim ["36|None"])
-        (lines (Filename.concat root "opened"));
-      check int "each SDK session ran its own process" (1 + 2 * claims) processes
+        ("space.inspect" :: asked) steps;
+      check (list string) "taskSpace was asked for the number, with no Profile"
+        (List.init (count "space.open") (fun (_ : int) -> "36|None")) (lines (Filename.concat root "opened"));
+      check int "each SDK session ran its own process" (1 + 2 * count "space.claim") processes
     | "wrong-profile" ->
       check bool "caller work never ran" false !entered;
       check (list string) "ego listed no Space of the name and made one; its Profile, read back, is another"
@@ -948,6 +992,8 @@ let () =
       test_case "a named Space the operator owns is refused and never claimed" `Quick (child "user-owned");
       test_case "an operator Space declared by number is claimed by take_over and opened by number" `Quick (child "operator-claim");
       test_case "it is claimed again when nobody knows whether its finish went through" `Quick (child "operator-claim-again");
+      test_case "a claim without an answer is told as not known, and ego's list decides what follows" `Quick (child "operator-claim-unanswered");
+      test_case "a claim that worked says so when the session's folder stays behind" `Quick (child "operator-claim-folder-stays");
       test_case "a Space in another Profile than declared fails the start" `Quick (child "wrong-profile");
       test_case "a declared Space that is already there is opened by the number it is listed with" `Quick (child "exists");
       test_case "a declared Space that is there in another Profile is not opened" `Quick (child "exists-elsewhere");

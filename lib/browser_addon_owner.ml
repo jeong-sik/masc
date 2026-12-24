@@ -18,10 +18,10 @@ type t = {
   mutable ego_space : (B.client_id * ego_space) option;
   mutable unavailable : Browser_addon_observation.unavailable list;
   (* Recovers the ego Space the worker published as unavailable: receives
-     that record, answers with the Space it reclaimed or the name it is
-     opening again. Set by the live ego backend between cycles; one
-     recovery runs at a time. *)
-  mutable ego_recovery : (Browser_addon_observation.unavailable -> (ego_recovered, string) result) option;
+     that record, answers with the Space it reclaimed, the name it is opening
+     again, or why neither happened and whether a claim may have run. Set by
+     the live ego backend between cycles; one recovery runs at a time. *)
+  mutable ego_recovery : (Browser_addon_observation.unavailable -> (ego_recovered, Browser_outcome_laws.told * string) result) option;
   mutable ego_claim_active : bool;
   mutable uploads : Browser_addon_uploads.t option;
   mutable downloads : Browser_addon_downloads.t option;
@@ -44,10 +44,10 @@ let create ~incarnation =
         | Serving,B.Lane_name.Live -> B.Enabled
         | Retired,B.Lane_name.Live -> B.Disabled));
       Ok t
-let refusal ?(disposition=W.Not_started) message = W.Service_refusal {message;disposition}
+let refusal disposition message = W.Service_refusal {message;disposition}
 let admission t incarnation =
-  if not (String.equal t.incarnation incarnation) then Error (refusal "wrong browser worker incarnation")
-  else match t.phase with Serving -> Ok () | Retired -> Error (refusal "browser worker is retired")
+  if not (String.equal t.incarnation incarnation) then Error (refusal W.Not_started "wrong browser worker incarnation")
+  else match t.phase with Serving -> Ok () | Retired -> Error (refusal W.Not_started "browser worker is retired")
 let with_admission t incarnation run =
   Eio.Mutex.use_rw ~protect:true t.gate (fun () ->
     Result.bind (admission t incarnation) (fun () -> run ()))
@@ -87,7 +87,7 @@ let attach_uploads t uploads =
     | Serving,None -> t.uploads<-Some uploads;Ok ())
 let admitted_uploads t incarnation = with_admission t incarnation (fun () ->
   match t.uploads with Some uploads -> Ok uploads
-    | None -> Error (refusal "browser upload broker is unavailable"))
+    | None -> Error (refusal W.Not_started "browser upload broker is unavailable"))
 let cleanup_uploads t = match t.uploads with
   | None -> Ok ()
   | Some uploads -> Systhread_host.run ~label:__FUNCTION__ (fun () -> Browser_addon_uploads.cleanup uploads)
@@ -169,11 +169,11 @@ let cleanup t =
     let errors=List.filter_map (function Ok () -> None | Error detail -> Some detail)
       [live;uploads;downloads] in
     match errors with [] -> W.Receipt
-      | _::_ -> refusal ~disposition:W.Outcome_unknown (String.concat "; " errors))
+      | _::_ -> refusal W.Outcome_unknown (String.concat "; " errors))
 let waiting t ~disposition run =
   Watched_work.run run ~watcher:(fun () ->
     Eio.Promise.await t.retired;
-    refusal ~disposition "browser worker retired during the request")
+    refusal disposition "browser worker retired during the request")
 let bind_downloads t ~actor ~route ~verb answer = match verb,answer with
   | B.Page_downloads _,Ok (B.Answered (`Assoc fields)) ->
       (match actor,t.downloads,List.assoc_opt "ok" fields,List.assoc_opt "data" fields with
@@ -190,9 +190,9 @@ type upload_admission = Ordinary | Scoped_upload
 let issue t ~incarnation ~upload_admission ~route ~verb ~actor ~timeout_sec ~only_if_idle =
   let allowed=match verb,upload_admission with
     | B.Page_downloads _,(Ordinary|Scoped_upload) when Option.is_none actor || Option.is_none t.downloads ->
-        Error (refusal "downloads require the original host caller and attached artifact broker")
+        Error (refusal W.Not_started "downloads require the original host caller and attached artifact broker")
     | B.Page_act (B.Action.On_tab {interaction=B.Action.Upload _;_}),Ordinary ->
-        Error (refusal "upload requires its private host snapshot grant")
+        Error (refusal W.Not_started "upload requires its private host snapshot grant")
     | (B.Tabs_list|Page_read _|Page_document _|Page_downloads _|Page_cookies _|Page_network _|Page_console _|Page_capture _|Page_scene _|Page_snapshot _|Page_interact _|Page_native_workflow _
       | Page_goto _|Page_elements _
       |Page_act (Open_tab _|Control _|On_tab {interaction=Close_tab|Back|Forward|Reload|Stop_loading|Accept_dialog _|Dismiss_dialog|Set_cookie _|Delete_cookie _|Set_emulation _|Clear_emulation|Block_requests _|Unblock_requests;_})
@@ -223,7 +223,7 @@ let issue t ~incarnation ~upload_admission ~route ~verb ~actor ~timeout_sec ~onl
       (match with_admission t incarnation (fun () ->
          match t.ego_recovery, t.unavailable, t.ego_claim_active with
          | _, _, true ->
-             Error (refusal "a task Space reclaim is already running on this worker")
+             Error (refusal W.Not_started "a task Space reclaim is already running on this worker")
          | Some recover,
            [(Browser_addon_observation.Ego_user_owned_name {ids=[_]; _}
             | Ego_space_missing _ | Ego_end_unconfirmed _) as published], false ->
@@ -232,12 +232,12 @@ let issue t ~incarnation ~upload_admission ~route ~verb ~actor ~timeout_sec ~onl
              t.ego_claim_active <- true;
              Ok (recover, published)
          | Some _, [Browser_addon_observation.Ego_user_owned_name {space; ids; _}], false ->
-             Error (refusal (Printf.sprintf
+             Error (refusal W.Not_started (Printf.sprintf
                "the refused task Space name %S matches %d Spaces, so one is not chosen for the operator"
                space (List.length ids)))
          | Some _, ([] | _ :: _ :: _), false ->
-             Error (refusal "this worker published no ego task Space to take back; inspect the lane's inventory")
-         | None, _, false -> Error (refusal "worker execution requires a selected clientId")) with
+             Error (refusal W.Not_started "this worker published no ego task Space to take back; inspect the lane's inventory")
+         | None, _, false -> Error (refusal W.Not_started "worker execution requires a selected clientId")) with
        | Error reply -> reply
        | Ok (recover, published) ->
            Fun.protect
@@ -254,11 +254,14 @@ let issue t ~incarnation ~upload_admission ~route ~verb ~actor ~timeout_sec ~onl
                     taken_over ["spaceId",`Int space_id;"spaceName",`String space_name;"reclaimed",`Bool true]
                 | Ok (Reopening {space}) ->
                     taken_over ["spaceName",`String space;"reopening",`Bool true]
-                | Error detail -> refusal detail)))
+                | Error (told, detail) ->
+                    refusal (match told with
+                      | Browser_outcome_laws.Nothing_done -> W.Not_started
+                      | Not_known -> W.Outcome_unknown) detail)))
     else
     (match with_admission t incarnation (fun () ->
       match route with
-      | B.Live_route None -> Error (refusal "worker execution requires a selected clientId")
+      | B.Live_route None -> Error (refusal W.Not_started "worker execution requires a selected clientId")
       | B.Live_route (Some _) ->
         B.resolve_target ~verb route |> Result.map_error (fun error -> W.Issue_result (Error error))) with
      | Error reply -> reply
@@ -285,12 +288,12 @@ let dispatch_upload t ~id ~actor ~route ~verb =
         ~actor:(Some actor)
         ~timeout_sec:(B.reply_timeout_sec verb)
         ~only_if_idle:false) with
-    | Ok reply -> reply | Error detail -> refusal detail
+    | Ok reply -> reply | Error detail -> refusal W.Not_started detail
 
 let dispatch t (request : W.request) =
   match request.command with
   | W.Retire ->
-    if request.incarnation<>t.incarnation then refusal "wrong browser worker incarnation"
+    if request.incarnation<>t.incarnation then refusal W.Not_started "wrong browser worker incarnation"
     else (revoke t;cleanup t)
   | W.Snapshot ->
     (match with_admission t request.incarnation (fun () -> Ok (snapshot t)) with
@@ -300,7 +303,7 @@ let dispatch t (request : W.request) =
      | Error reply -> reply
      | Ok uploads ->
        match Systhread_host.run ~label:"browser-upload-stage" (fun () -> Browser_addon_uploads.stage uploads ~id ~actor ~route ~verb) with
-       | Ok () -> W.Receipt | Error detail -> refusal detail)
+       | Ok () -> W.Receipt | Error detail -> refusal W.Not_started detail)
   | W.Upload_discard id ->
     (match admitted_uploads t request.incarnation with
      | Error reply -> reply
@@ -308,28 +311,28 @@ let dispatch t (request : W.request) =
   | W.Download_claim {id;actor;route;verb} ->
     (match with_admission t request.incarnation (fun () ->
       match t.downloads with Some downloads -> Ok downloads
-      | None -> Error (refusal "browser download broker is unavailable")) with
+      | None -> Error (refusal W.Not_started "browser download broker is unavailable")) with
      | Error reply -> reply
      | Ok downloads -> (match Systhread_host.run ~label:"browser-download-claim" (fun () -> Browser_addon_downloads.claim downloads ~id ~actor ~route ~verb) with
-         | Ok claim -> W.Download_reply claim | Error detail -> refusal detail))
+         | Ok claim -> W.Download_reply claim | Error detail -> refusal W.Not_started detail))
   | W.Download_commit {id;actor;route;verb;receipt} ->
-    if request.incarnation<>t.incarnation then refusal "wrong browser worker incarnation"
+    if request.incarnation<>t.incarnation then refusal W.Not_started "wrong browser worker incarnation"
     else (match t.downloads with
-      | None -> refusal "browser download broker is unavailable"
+      | None -> refusal W.Not_started "browser download broker is unavailable"
       | Some downloads -> (match Systhread_host.run ~label:"browser-download-commit" (fun () ->
           Browser_addon_downloads.commit downloads ~id ~actor ~route ~verb ~receipt) with
-          | Ok () -> W.Receipt | Error detail -> refusal ~disposition:W.Outcome_unknown detail))
+          | Ok () -> W.Receipt | Error detail -> refusal W.Outcome_unknown detail))
   | W.Download_release {id;actor;route;verb} ->
-    if request.incarnation<>t.incarnation then refusal "wrong browser worker incarnation"
+    if request.incarnation<>t.incarnation then refusal W.Not_started "wrong browser worker incarnation"
     else (match t.downloads with
-      | None -> refusal "browser download broker is unavailable"
+      | None -> refusal W.Not_started "browser download broker is unavailable"
       | Some downloads -> (match Systhread_host.run ~label:"browser-download-release" (fun () ->
           Browser_addon_downloads.release downloads ~id ~actor ~route ~verb) with
-          | Ok () -> W.Receipt | Error detail -> refusal ~disposition:W.Outcome_unknown detail))
+          | Ok () -> W.Receipt | Error detail -> refusal W.Outcome_unknown detail))
   | W.Poll {client;window_sec} ->
     (match with_admission t request.incarnation (fun () ->
       match B.register client with
-      | Error error -> Error (refusal (B.registration_refusal_to_wire error))
+      | Error error -> Error (refusal W.Not_started (B.registration_refusal_to_wire error))
       | Ok connected ->
         if not (List.exists (fun id -> Uuidm.equal id client.client_id) t.clients) then
           t.clients <- client.client_id :: t.clients;
@@ -340,14 +343,14 @@ let dispatch t (request : W.request) =
          | Ok command ->
            let state_id=Agent_core_sha256.(to_hex (digest_string (Yojson.Safe.to_string (snapshot t)))) in
            W.Poll_result {command;state_id}
-         | Error error -> refusal (B.registration_refusal_to_wire error)))
+         | Error error -> refusal W.Not_started (B.registration_refusal_to_wire error)))
   | W.Deliver {client_id;id;payload} ->
     (match with_admission t request.incarnation (fun () -> B.deliver_result ~client_id ~id ~payload
-      |> Result.map_error refusal) with
+      |> Result.map_error (refusal W.Not_started)) with
      | Error reply -> reply | Ok () -> W.Receipt)
   | W.Disconnect client_id ->
     (match with_admission t request.incarnation (fun () -> B.disconnect_client ~client_id
-      |> Result.map_error refusal) with
+      |> Result.map_error (refusal W.Not_started)) with
      | Error reply -> reply | Ok () -> W.Receipt)
   | W.Issue {route;verb;actor;timeout_sec;only_if_idle} ->
     issue t ~incarnation:request.incarnation ~upload_admission:Ordinary

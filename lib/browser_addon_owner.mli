@@ -15,15 +15,20 @@ val mark_ego_unavailable : t -> Browser_addon_observation.unavailable -> (unit, 
 (** Publish why the ego Space is not served, only while this owner serves and
     nothing else is published. A record the host could not read is refused. *)
 val clear_ego_unavailable : t -> unit
-(** The published ego refusal ended: the Space was claimed or the lane serves again. *)
+(** The published ego refusal ended: the Space was claimed, the lane serves or
+    opens it again, or a claim whose end is not known may have made it wrong. *)
 (** What a recovery did: claimed the user-owned Space back, or started opening
     the configured Space again. The connection follows on its own either way. *)
 type ego_recovered = Reclaimed of {space_id:int; space_name:string} | Reopening of {space:string}
 val attach_ego_recovery : t ->
-  (Browser_addon_observation.unavailable -> (ego_recovered, string) result) -> (unit, string) result
+  (Browser_addon_observation.unavailable -> (ego_recovered, Browser_outcome_laws.told * string) result) ->
+  (unit, string) result
 (** The live ego backend's recovery: it receives the one published record
-    and answers with what it did. One recovery runs at a time; a second
-    while one runs is refused before the SDK is asked anything. *)
+    and answers with what it did, or with why the Space did not come back. The
+    caller is told that nothing was done only for [Nothing_done]; [Not_known]
+    is a claim that may have run, and answers [Outcome_unknown]. One recovery
+    runs at a time; a second while one runs is refused before the SDK is asked
+    anything. *)
 val detach_ego_recovery : t -> unit
 (** Admission observation only. It grants neither a new poll nor process cleanup
     authority; an owned resource still waits for its original cleanup request. *)

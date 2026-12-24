@@ -20,6 +20,7 @@
   masc.addon_database
   masc.addon_records
   masc.radio_catalog_laws
+  masc.radio_news_laws
   masc.radio_panel_laws
   masc.radio_recording
   masc.radio_requests_laws

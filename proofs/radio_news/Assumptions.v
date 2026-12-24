@@ -1,0 +1,16 @@
+From MascRadioNews Require Import RadioNewsLaws.
+
+Print Assumptions a_story_is_taken_once.
+Print Assumptions what_ended_stays_ended.
+Print Assumptions a_credit_is_of_a_chosen_feed.
+Print Assumptions no_chosen_feed_lasts_longer.
+Print Assumptions a_covered_story_does_not_end.
+Print Assumptions an_open_bulletin_is_in_time.
+Print Assumptions a_lead_is_offered_in_time.
+Print Assumptions no_feed_is_offered_twice.
+Print Assumptions a_new_headline_is_agreed_on.
+Print Assumptions an_aired_story_stays.
+Print Assumptions a_closed_story_stays_closed.
+Print Assumptions a_dispute_ends_with_every_feed.
+Print Assumptions a_former_headline_does_not_return.
+Print Assumptions a_new_edition_gets_no_more_time.

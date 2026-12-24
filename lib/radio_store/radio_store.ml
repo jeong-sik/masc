@@ -1,4 +1,5 @@
 module Database = Radio_store_database
+module Instant = Radio_store_instant
 module Mode = Radio_store_mode
 module Channels = Radio_store_channels
 module Tracks = Radio_store_tracks
@@ -15,3 +16,5 @@ module Talk = Radio_store_talk
 module Panel = Radio_store_panel
 module Requests = Radio_store_requests
 module Reactions = Radio_store_reactions
+module Story = Radio_store_story
+module Wire = Radio_store_wire

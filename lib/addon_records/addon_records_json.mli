@@ -73,6 +73,9 @@ val is_blank : string -> bool
     the 29 code points Python counts as white space. A string that is not
     valid UTF-8 is not blank. *)
 
+val words : string -> string list
+(** What Python's [str.split()] gives: the parts between white space. *)
+
 val contains : string -> sub:string -> bool
 (** Python's [sub in text]. The empty [sub] is in every text. *)
 

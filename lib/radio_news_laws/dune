@@ -1,0 +1,9 @@
+(include_subdirs no)
+
+;; Pure Rocq-extracted radio newsroom decision laws
+;; (proofs/radio_news).
+
+(library
+ (name masc_radio_news_laws)
+ (public_name masc.radio_news_laws)
+ (wrapped false))

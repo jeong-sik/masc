@@ -48,6 +48,11 @@ type stall = {
 
 type asked = { ask_id : string; about : string }
 type question = { ask_id : string; round : int }
+
+type asks
+(** What was asked last. {!pending}, {!decision} and {!question} say what of it
+    is open. *)
+
 type drawing = { request_id : string; asked_at : float }
 type undrawn = { of_round : int; reason : string; at : float }
 
@@ -63,13 +68,11 @@ type t = private {
   results : result list;
   goal_track : int;
   danger_track : int;
-  pending : pending option;
+  asks : asks;
   refusals : int;  (** Of the scene that is asked for now. *)
   rounds_closed : int;
   narrations_refused : int;
   stall : stall option;
-  decision : asked option;
-  question : question option;
   told : Trpg_event.told option;
   ended : Trpg_ending.t option;
   pictures : drawing Trpg_scene_laws.pictures;
@@ -88,6 +91,19 @@ val step : t -> Trpg_event.t -> (t, [> Trpg_json.log_error ]) Stdlib.result
 
 val advance : t option -> Trpg_event.t list -> (t, [> Trpg_json.log_error ]) Stdlib.result
 (** The table after one more line. The first line opens it. *)
+
+(** {1 What it waits for}
+
+    [turns] say whether something is open. The log says what was asked. *)
+
+val pending : t -> pending option
+(** The scene or the epilogue that the host is to bring. *)
+
+val decision : t -> asked option
+(** What the operator decides about a narration that was refused. *)
+
+val question : t -> question option
+(** What the operator's seat is asked. *)
 
 (** {1 Reading it} *)
 

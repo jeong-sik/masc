@@ -96,12 +96,16 @@ each request the host then lists. While the campaign is played, the write is
 also measured with each end that may follow it on its own: the operator's,
 and each broken one. The worker measures the serialized end time and elapsed
 seconds at their widest independently. Neither reserved value is recorded.
-A write that does not fit is refused and nothing is
-written. An answer the host delivers that does not fit is kept as the lines
-that stand for it (a refused narration, or a seat that holds back), and
-else the campaign ends on that line alone, which the write before made sure
-fits. An export carries the whole log and is not measured: past the frame it
-is an error reply, and nothing is written.
+While a picture is waited for, the write is measured with that picture refused
+too. A write that does not fit is refused and nothing is written.
+
+An answer the host delivers that does not fit is kept as the lines that stand
+for it: a refused narration, a seat that holds back, or a refused picture.
+When those do not fit either, the campaign ends on that line alone, which the
+write before made sure fits. It made sure of the refused picture too, so a
+picture ends no campaign, and its answer is kept after the end as well. An
+export carries the whole log and is not measured: past the frame it is an
+error reply, and nothing is written.
 
 The worker measures the current UTF-8 reply with its actual JSON-RPC ID and
 trailing newline before appending a Keeper action, a proposal, a note or a
@@ -366,11 +370,13 @@ names the line and what is wrong with it. A log written before this shape
 stops at its first line.
 
 The worker reads every ruleset as it starts and does not start when one is
-not a ruleset: a field is missing or unknown, an ability is named twice, the
-modifiers leave a score out or fall as the score rises, the deal reaches
-past the scores, a range is upside down, a check rolls no die or a die of
-fewer than two sides, a failed choice could heal, or a track or the idle
-step is shorter than one. The host checks the model's
+not a ruleset: a field is missing or unknown, fewer than two abilities are
+named or one is named twice, the modifiers leave a score out or fall as the
+score rises, the deal reaches past the scores, a range is upside down, a
+check rolls no die or a die of fewer than two sides, a failed choice could
+heal, or a track or the idle step is shorter than one. The choices of a
+scene roll two abilities at least, so no scene could be told in a ruleset
+with one. The host checks the model's
 answer against `schemas/narrate.json` too, so its ranges hold those of every
 ruleset; a ruleset reaching past them stops the worker, and a log whose
 ruleset reaches past them is not read. Narrowing those ranges in a later

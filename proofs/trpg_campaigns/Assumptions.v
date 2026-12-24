@@ -23,3 +23,4 @@ Print Assumptions more_successes_and_survivors_never_score_less.
 Print Assumptions a_tally_stays_under_its_ceiling.
 Print Assumptions Composition.ending_of_round.
 Print Assumptions Composition.fallen_party_scores_only_checks.
+Print Assumptions Composition.a_proposal_opens_one_campaign.

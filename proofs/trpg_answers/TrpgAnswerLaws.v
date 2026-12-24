@@ -36,13 +36,16 @@ Inductive decides := Goes_on | Stops | Never_came.
 
 Inductive answered :=
   | A_story
+  | A_picture
   | A_declaration
   | A_decision (what : decides).
 
-(** How the campaign ends when nothing of this answer fits. *)
+(** How the campaign ends when nothing of this answer fits. A picture never ends
+    one: the table leaves room for its refusal too, see Composition.v. *)
 Definition ends_as (what : answered) : escape :=
   match what with
   | A_story => The_story_does_not_fit
+  | A_picture => The_story_does_not_fit
   | A_declaration => An_answer_does_not_fit
   | A_decision Goes_on => An_answer_does_not_fit
   | A_decision Stops => The_operator_stops

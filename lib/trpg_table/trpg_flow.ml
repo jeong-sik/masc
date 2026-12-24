@@ -91,23 +91,33 @@ let requests flow table picture =
     Answers.listed table.turns.ended story picture (Trpg_ask.decision table) (Trpg_ask.declaration table) in
   Option.fold ~none:(Option.to_list picture) ~some:listed table
 
-let own_picture flow (table : State.t) = match table.pictures.waited_for with
-  | asked :: _ -> Trpg_draw.request flow.host.draw table asked
-  | [] -> None
-
-(* What cannot show the table that is left. *)
-let misfit flow shown ~receipt ~seconds =
-  match flow.too_long shown ~receipt ~seconds with
-  | Some reply -> Some reply
-  | None ->
-    let table = table_of shown in
-    let asks = requests flow table (Option.bind table (own_picture flow)) in
-    if List.for_all flow.host.fits asks then None else Some "a host request"
-
+let oldest_picture (table : State.t) = List.nth_opt table.pictures.waited_for 0
+let own_picture flow table = Option.bind (oldest_picture table) (Trpg_draw.request flow.host.draw table)
 let would_not_fit reply = reply ^ " would exceed max_reply_bytes"
 
 let left shown events =
   Result.map_error (function `Not_now state -> not_now state | `Log_error why -> why) (after shown events)
+
+(* The time whose text is the longest: a sign, 17 digits, the point and an
+   exponent of three digits. *)
+let widest_time = -.Float.min_float
+
+(* Why the table that is left cannot be shown. While a picture is waited for,
+   the table without it has to fit too: whatever the host brings for it, its
+   refusal can then be kept. *)
+let rec misfit flow shown ~receipt ~seconds =
+  match flow.too_long shown ~receipt ~seconds with
+  | Some reply -> Some (would_not_fit reply)
+  | None ->
+    let table = table_of shown in
+    let asks = requests flow table (Option.bind table (own_picture flow)) in
+    if not (List.for_all flow.host.fits asks) then Some (would_not_fit "a host request")
+    else match Option.bind table oldest_picture with
+      | None -> None
+      | Some asked ->
+        match left shown (Play.unkept_picture asked ~at:widest_time) with
+        | Ok without -> misfit flow without ~receipt ~seconds
+        | Error why -> Some why
 
 let measure flow shown (events, writes) =
   let next = match writes with
@@ -121,24 +131,19 @@ let measure flow shown (events, writes) =
   | Error why, (Some _ | None) | Ok _, Some why -> Answers.Too_long why
   | Ok after, None ->
     (match misfit flow after ~receipt:events ~seconds:None with
-     | Some reply -> Answers.Too_long (would_not_fit reply)
+     | Some why -> Answers.Too_long why
      | None -> Answers.Fits after)
 
 let ended_as how = match how with
   | Answers.As_decided how -> Trpg_ending.of_decision how
   | Answers.By_escape how -> Trpg_write.escape how
 
-(* The time whose text is the longest: a sign, 17 digits, the point and an
-   exponent of three digits. *)
-let widest_time = -.Float.min_float
-
 let end_misfit flow shown how =
   let receipt = [ Event.Ended { ending = ended_as how; at = widest_time } ] in
   match left shown receipt with
   | Error why -> Some why
   | Ok after ->
-    Option.map (fun reply -> would_not_fit reply ^ " once the campaign ends")
-      (misfit flow after ~receipt ~seconds:(Some widest_time))
+    Option.map (fun why -> why ^ " once the campaign ends") (misfit flow after ~receipt ~seconds:(Some widest_time))
 
 let decided shown = Option.bind (table_of shown) (fun (table : State.t) -> table.turns.decided)
 let ended shown = Option.fold ~none:true ~some:(fun (table : State.t) -> table.turns.ended) (table_of shown)
@@ -254,23 +259,6 @@ let names request request_id = match id_of request with
   | Some (`String id) -> String.equal id request_id
   | Some (`Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null) | None -> false
 
-let drawn flow (waiting : Campaigns.waiting) result ~at =
-  let brought = Play.picture waiting.asked result ~at in
-  let* shown = shown flow in
-  let last = Int.equal waiting.campaign (Rules.number shown.current.state) in
-  let write events = taken (Campaigns.write_picture flow.campaigns waiting.campaign events) in
-  if last then
-    match ready_to flow shown brought Plays with
-    | Ok ready -> write ready.events
-    | Error (`Unfit why) ->
-      let* ready = ready_to flow shown (Play.no_picture waiting.asked why ~at) Plays in
-      write ready.events
-  else
-    (* The replies do not show the pictures of an earlier campaign. *)
-    match Trpg_log.unreadable brought with
-    | None -> write brought
-    | Some why -> write (Play.no_picture waiting.asked why ~at)
-
 let kept flow shown (answer : Play.answer) ~at =
   let written events = events, Plays in
   let end_now how = written [ Event.Ended { ending = ended_as how; at } ] in
@@ -278,6 +266,17 @@ let kept flow shown (answer : Play.answer) ~at =
           (fun why -> Option.map written (answer.instead why)) with
   | Answers.Written ((events, _), _) -> taken (Campaigns.write flow.campaigns events)
   | Answers.Not_written why -> Error (`Unfit why)
+
+let drawn flow (waiting : Campaigns.waiting) result ~at =
+  let answer = Play.picture waiting.asked result ~at in
+  let* shown = shown flow in
+  if Int.equal waiting.campaign (Rules.number shown.current.state) then kept flow shown answer ~at
+  else
+    (* The replies do not show the pictures of an earlier campaign. *)
+    let events = match Trpg_log.unreadable answer.came with
+      | None -> answer.came
+      | Some why -> Play.no_picture waiting.asked why ~at in
+    taken (Campaigns.write_picture flow.campaigns waiting.campaign events)
 
 let not_refused result = Result.map_error (function
     | `Not_now why -> `Refused why
@@ -298,7 +297,7 @@ let deliver flow ~request_id result ~at =
       let* table = playing shown in
       let is id = String.equal id request_id in
       let asked questions = Trpg_answer.asked ~questions:(questions request_id) result in
-      let* answer = match table.pending, table.decision with
+      let* answer = match State.pending table, State.decision table with
         | Some pending, (Some _ | None) when is pending.request_id ->
           let* output = Trpg_answer.output result in
           not_refused (Play.story flow.host table output ~at)

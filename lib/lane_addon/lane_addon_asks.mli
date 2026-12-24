@@ -40,8 +40,8 @@ type record_outcome = Recorded | Already_recorded | Id_reused
 
 val record : Lane_addon_store.t -> ask -> (record_outcome, string) result
 (** Appends [Asked] once per request id. The same id asking the same questions
-    again is [Already_recorded]; with other questions it is [Id_reused] and
-    nothing is appended. *)
+    again is [Already_recorded], also under another package title; with other
+    questions it is [Id_reused] and nothing is appended. *)
 
 type answer_failure =
   | Ask_not_found

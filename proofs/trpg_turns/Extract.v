@@ -29,4 +29,7 @@ Extraction "trpg_turn_laws.ml"
   opened
   counts
   read
+  open_story
+  open_decision
+  open_question
   may_stop.

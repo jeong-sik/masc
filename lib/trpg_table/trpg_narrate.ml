@@ -115,7 +115,7 @@ let schema (package : Trpg_package.t) (ruleset : Ruleset.t) ~epilogue =
 (* -- The request. -- *)
 
 let request prompt ~fits (table : State.t) =
-  match table.pending, Trpg_package.here with
+  match State.pending table, Trpg_package.here with
   | None, (Ok _ | Error _) | Some _, Error (`Log_error _) -> None
   | Some pending, Ok package ->
     let ruleset = table.opened.ruleset in

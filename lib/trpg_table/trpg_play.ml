@@ -118,7 +118,7 @@ let not_now result = Result.map_error (fun why -> `Not_now why) result
 let did_not_come ~status ~words = "the host answered " ^ Trpg_answer.said ~status ~words
 
 let refuses_story host (table : State.t) ~at reason =
-  match table.pending with
+  match State.pending table with
   | None -> Error (State.refusal table Turns.Nothing_is_asked)
   | Some pending ->
     let special = [ Turns.Refuses_the_telling, (fun _ ->
@@ -148,7 +148,7 @@ let status_only ~status ~words : Event.responder =
   ("status", `String status) :: if String.equal words "" then [] else [ "words", `String words ]
 
 let decision host (table : State.t) result ~at =
-  let* asked = Option.to_result table.decision ~none:(`Not_now (State.refusal table Turns.Nothing_is_asked)) in
+  let* asked = Option.to_result (State.decision table) ~none:(`Not_now (State.refusal table Turns.Nothing_is_asked)) in
   let ask_id = asked.State.ask_id in
   let* answers, event =
     match result with
@@ -203,7 +203,7 @@ let operator_does (table : State.t) (answered : Trpg_answer.answered) =
   | [] | [ _ ] | _ :: _ :: _ :: _ -> Error (`Invalid_result "the operator's seat answers two questions")
 
 let declares_for_the_operator host (table : State.t) does ~at =
-  match table.question, Turns.operator_declaring String.equal table.turns with
+  match State.question table, Turns.operator_declaring String.equal table.turns with
   | Some asked, Some (seat, lines) ->
     let special = [
       Turns.Answers_the_question, (fun _ ->
@@ -233,10 +233,13 @@ let picture_named (asked : State.drawing Trpg_scene_laws.asked) =
 
 let no_picture asked reason ~at = [ Event.Picture_refused { picture = picture_named asked; reason; at } ]
 
+let unkept_picture asked ~at = no_picture asked "the answer for this picture could not be kept" ~at
+
 let picture asked result ~at =
-  match result with
-  | Trpg_answer.Did_not_come { status; words } -> no_picture asked (did_not_come ~status ~words) ~at
-  | Trpg_answer.Came output ->
-    (match Trpg_picture.of_json output "the picture" with
-     | Ok shapes -> [ Event.Picture_drawn { picture = picture_named asked; shapes; at } ]
-     | Error (`Log_error why) -> no_picture asked why ~at)
+  let came = match result with
+    | Trpg_answer.Did_not_come { status; words } -> no_picture asked (did_not_come ~status ~words) ~at
+    | Trpg_answer.Came output ->
+      (match Trpg_picture.of_json output "the picture" with
+       | Ok shapes -> [ Event.Picture_drawn { picture = picture_named asked; shapes; at } ]
+       | Error (`Log_error why) -> no_picture asked why ~at) in
+  { what = Answers.A_picture; came; instead = (fun _ -> Some (unkept_picture asked ~at)) }

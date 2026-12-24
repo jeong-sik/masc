@@ -19,6 +19,7 @@ type decides =
 
 type answered =
 | A_story
+| A_picture
 | A_declaration
 | A_decision of decides
 

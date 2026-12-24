@@ -51,10 +51,10 @@ let refused what = function
     Alcotest.failf "%s: %s" what (message error)
   | Ok (_ : T.Flow.ready) -> Alcotest.failf "%s: written" what
 
-let opens flow =
+let opens ?(pictures = false) flow =
   write flow "the open" (T.Flow.opens flow {
       asked_as = "first"; words = Said { premise = "A lighthouse went dark."; goal = "Light it again."; ruleset = "basic" };
-      follows = Trpg_campaigns_laws.Stop; language = "en"; theme = "classic"; party = []; pictures = false } ~seed:7 ~at:1.0)
+      follows = Trpg_campaigns_laws.Stop; language = "en"; theme = "classic"; party = []; pictures } ~seed:7 ~at:1.0)
 
 let choice ?(difficulty = 12) ability said : Json.t =
   `Assoc [ "text", `String said; "ability", `String ability; "dc", `Int difficulty; "gain", `Int 1; "hp_delta", `Int (-2);
@@ -128,6 +128,42 @@ let without_room folder =
   let flow = table ~too_long folder in
   opens flow;
   asks_the_operator flow (snd (asked flow)) playable folder
+
+let undrawn (shown : T.Flow.shown) =
+  Option.bind shown.current.table (fun (table : T.State.t) -> table.undrawn)
+
+(* A scene is not kept when its picture could not be refused afterwards: the
+   host would bring the same answer for that picture for ever. *)
+let without_room_for_a_refusal folder =
+  let too_long shown ~receipt:_ ~seconds:_ = if Option.is_some (undrawn shown) then Some "the table's rows" else None in
+  let flow = table ~too_long folder in
+  opens ~pictures:true flow;
+  asks_the_operator flow (snd (asked flow)) playable folder
+
+(* The host may say more of a failure than a reply can show. *)
+let a_long_failure folder =
+  let too_long shown ~receipt:_ ~seconds:_ = match undrawn shown with
+    | Some refused when String.length refused.reason > 100 -> Some "the table's rows"
+    | Some _ | None -> None in
+  let flow = table ~too_long folder in
+  opens ~pictures:true flow;
+  Alcotest.(check bool) "the scene is taken" true (delivers flow (snd (asked flow)) playable ~at:2.0);
+  let failed : Json.t = `Assoc [ "status", `String "failed"; "detail", `String (String.make 200 'x') ] in
+  Alcotest.(check bool) "the failure is taken" true (delivers flow (snd (asked flow)) failed ~at:3.0);
+  Alcotest.(check int) "the picture is not asked for again" 0 (List.length (ok "the listing" (T.Flow.listing flow)));
+  match (ok "the table" (T.Flow.shown flow)).current.state with
+  | Trpg_campaigns_laws.Playing _ -> ()
+  | Trpg_campaigns_laws.Over _ | Trpg_campaigns_laws.Empty -> Alcotest.fail "the campaign goes on"
+
+(* Nobody could be asked about it, and the campaign would wait for ever. *)
+let a_decision_about_nothing folder =
+  let flow = table folder in
+  opens flow;
+  let shown = ok "the table" (T.Flow.shown flow) in
+  match T.State.advance shown.current.table
+          [ T.Event.Decision_asked { ask_id = "decision"; request_id = "narration"; at = 2.0 } ] with
+  | Error (`Log_error _) -> ()
+  | Ok _ -> Alcotest.fail "a decision is asked about a scene that nobody refused"
 
 (* -- A whole campaign, by a worker that starts again before every answer. -- *)
 
@@ -204,12 +240,35 @@ let from_a_proposal_to_the_end folder =
     (List.map times [ "design_applied"; "scene_narrated"; "operator_answered"; "declared"; "round_closed"; "epilogue";
                       "ended"; "picture_drawn" ])
 
+(* -- What a campaign can be played by. -- *)
+
+(* The package's ruleset with these abilities alone. *)
+let with_abilities names =
+  let package = read "the package" T.Package.here in
+  let named ability = List.exists (String.equal (text (get "id" ability))) names in
+  match T.Ruleset.to_json package.rulesets.default with
+  | `Assoc fields ->
+    T.Ruleset.of_json "cut" (`Assoc (List.map (function
+        | "abilities", abilities -> "abilities", `List (List.filter named (items abilities))
+        | field -> field) fields))
+  | _ -> Alcotest.fail "a ruleset is an object"
+
+let two_abilities () =
+  let (_ : T.Ruleset.t) = read "two abilities" (with_abilities [ "str"; "con" ]) in
+  match with_abilities [ "con" ] with
+  | Error (`Log_error _) -> ()
+  | Ok _ -> Alcotest.fail "no scene can be told with one ability"
+
 let () = Alcotest.run "trpg_table_play" [
     "a campaign", [
       Alcotest.test_case "from a proposal to its end" `Quick (fun () -> with_folder from_a_proposal_to_the_end) ];
     "play", [ Alcotest.test_case "a round, and the same round again" `Quick the_same_dice ];
+    "rulesets", [ Alcotest.test_case "one that no scene could be told in" `Quick two_abilities ];
     "answers", [
       Alcotest.test_case "a scene that offers a choice twice" `Quick (fun () -> with_folder twice);
       Alcotest.test_case "a scene that no reply could show" `Quick (fun () -> with_folder without_room);
+      Alcotest.test_case "a picture that could not be refused" `Quick (fun () -> with_folder without_room_for_a_refusal);
+      Alcotest.test_case "a picture that failed in many words" `Quick (fun () -> with_folder a_long_failure);
+      Alcotest.test_case "a decision about nothing" `Quick (fun () -> with_folder a_decision_about_nothing);
     ];
   ]

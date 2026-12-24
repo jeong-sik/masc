@@ -141,6 +141,10 @@ Qed.
 
 End Scene.
 
+(** Whether any scene can be told in a ruleset that lists this many abilities:
+    the choices of one roll two. That two are enough is in Composition.v. *)
+Definition can_be_told (abilities : nat) : bool := 2 <=? abilities.
+
 (** ---- What a campaign opens with ---- *)
 
 Record sitter (seat : Type) := Sitter {

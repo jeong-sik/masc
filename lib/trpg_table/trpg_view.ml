@@ -77,8 +77,9 @@ let table (table : State.t option) caller : Yojson.Safe.t = match table with
       "party", list (member table) table.party;
       "declarations", list (fun one -> `Assoc (declaration one)) (State.declared_in table turns.round);
       "waiting_for", list text (Turns.waiting String.equal turns); "round_closed", flag turns.closed;
-      "narration_pending", flag (Option.is_some table.pending); "stalled", flag (Option.is_some table.decision);
-      "operator_question_open", flag (Option.is_some table.question) ]
+      "narration_pending", flag (Option.is_some (State.pending table));
+      "stalled", flag (Option.is_some (State.decision table));
+      "operator_question_open", flag (Option.is_some (State.question table)) ]
 
 (* -- The next campaign. -- *)
 

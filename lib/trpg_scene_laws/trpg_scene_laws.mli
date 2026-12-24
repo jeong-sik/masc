@@ -46,6 +46,8 @@ val flaw_of :
   ('a1 -> int option) -> ('a1 -> bool) -> ('a1 -> bool) -> ('a1 -> 'a1 ->
   bool) -> int -> int -> 'a1 list -> 'a1 scene_flaw option
 
+val can_be_told : int -> bool
+
 type 'seat sitter = { sits : 'seat; for_the_operator : bool;
                       has_names : bool; scores_fit : bool }
 

@@ -79,7 +79,7 @@ let events host table ~at ~otherwise (special : special) lines =
   let* after, written = fold table (make otherwise) lines in
   let fits = match Trpg_narrate.request host.narrate ~fits:host.fits after with
     | Some request -> host.fits request
-    | None -> Option.is_none after.pending in
+    | None -> Option.is_none (State.pending after) in
   if fits then Ok written
   else
     let* _, written = fold table (make Answers.The_request_does_not_fit) (Turns.when_measured false lines) in

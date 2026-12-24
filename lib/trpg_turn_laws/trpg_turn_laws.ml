@@ -124,6 +124,7 @@ type refusal =
 | The_operator_owes
 | Answer_first
 | Nothing_is_asked
+| Nothing_was_refused
 | Only_the_operator_holds_back
 | Another_end
 
@@ -596,7 +597,12 @@ let read same same_end t one =
                   else Misread Another_round
            | None -> Misread Not_over)
         | Telling_refused -> Reads (with_next t Told_badly)
-        | Decision_asked -> Reads (with_next t The_operator_decides)
+        | Decision_asked ->
+          (match t.next with
+           | Nothing_asked -> Misread Nothing_was_refused
+           | The_host_tells -> Misread Nothing_was_refused
+           | Told_badly -> Reads (with_next t The_operator_decides)
+           | The_operator_decides -> Misread Nothing_was_refused)
         | Decision_answered ->
           (match t.next with
            | Nothing_asked -> Misread Nothing_is_asked
@@ -638,6 +644,29 @@ let read same same_end t one =
               | Some _ -> Misread Another_end
               | None -> Reads (finished t)))
         | Plays_nothing -> Reads t)
+
+(** val open_story : ('a1, 'a2) table -> 'a3 option -> 'a3 option **)
+
+let open_story t last =
+  match t.next with
+  | Nothing_asked -> None
+  | The_host_tells -> last
+  | Told_badly -> None
+  | The_operator_decides -> None
+
+(** val open_decision : ('a1, 'a2) table -> 'a3 option -> 'a3 option **)
+
+let open_decision t last =
+  match t.next with
+  | Nothing_asked -> None
+  | The_host_tells -> None
+  | Told_badly -> None
+  | The_operator_decides -> last
+
+(** val open_question : ('a1, 'a2) table -> 'a3 option -> 'a3 option **)
+
+let open_question t last =
+  if t.question then last else None
 
 (** val may_stop : ('a1, 'a2) table -> bool **)
 

@@ -226,7 +226,7 @@ let ended (table : State.t) (words : Words.t) (finished : Tally.finished) =
 
 (* What the table waits for now. *)
 let tail (table : State.t) (words : Words.t) =
-  match Tally.finished table, table.pending, table.stall, table.question with
+  match Tally.finished table, State.pending table, table.stall, State.question table with
   | Some finished, (Some _ | None), (Some _ | None), (Some _ | None) -> ended table words finished
   | None, Some _, (Some _ | None), (Some _ | None) ->
     let telling = if Option.is_none (State.scene table) then words.opening

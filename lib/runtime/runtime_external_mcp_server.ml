@@ -45,7 +45,7 @@ let check_url url =
   | Some ("http" | "https"), Some host, None when not (String.equal host "") -> Ok ()
   | Some ("http" | "https"), Some _, Some _ ->
     Error "server URL may not carry user info"
-  | _ -> Error (Printf.sprintf "server URL %S is not an absolute http or https URL" url)
+  | _ -> Error "server URL is not an absolute http or https URL"
 ;;
 
 let declare ~name ~url =

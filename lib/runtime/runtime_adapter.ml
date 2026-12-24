@@ -1030,8 +1030,9 @@ let validate_responses_options (provider : Runtime_schema.provider)
        Error
          (Printf.sprintf
             "binding %s.%s declares OpenAI Responses store/truncation policy, but \
-             provider %S (protocol %s, path %S) does not target the OpenAI Responses wire"
-            provider.id model_id provider.id provider.protocol request_path))
+             the request-path of provider %S (protocol %s) does not target the OpenAI \
+             Responses wire"
+            provider.id model_id provider.id provider.protocol))
 ;;
 
 let validate_explicit_context_cache_ttl_s (provider : Runtime_schema.provider)

@@ -192,7 +192,7 @@ type healthcheck =
 let healthcheck_path path =
   if String.starts_with ~prefix:"/" path
   then Ok (Healthcheck_path path)
-  else Error (Printf.sprintf "healthcheck.path must be absolute, got %S" path)
+  else Error "healthcheck.path must begin with /"
 ;;
 
 (* Space, the control characters below it, and DEL. *)

@@ -108,8 +108,9 @@ type order_refusal =
 (* The ways loading runtime.toml fails, closed so a consumer decides per case
    instead of matching rendered text — the contract [drop_reason] already keeps
    one level down. [File_unread (Not_toml _)] is the single case whose text comes
-   from the parser and can quote what the operator wrote; every other case names
-   ids and config keys this repository authored. *)
+   from the parser, which can quote any line of the file. The others repeat the
+   names it gives to accounts, services, models, orders and Keepers; of an
+   address or a credential they say which setting holds it. *)
 type load_failure =
   | File_unread of Runtime_toml.unread
   | Undeclared_bindings of (string * drop_reason) list

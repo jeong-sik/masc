@@ -276,6 +276,33 @@ let cases =
   ]
 ;;
 
+(* An address can hold a key, and a refusal reaches the log and the screens. *)
+let test_a_refusal_repeats_no_address () =
+  let planted = "planted-key" in
+  let usage_read ?(endpoint = "https://example.invalid/v1") url =
+    Printf.sprintf
+      "protocol = \"openai-compatible-http\"\nendpoint = \"%s\"\n%s"
+      endpoint
+      (with_credentials
+         (Printf.sprintf
+            "[providers.p.usage-read]\nshape = \"ollama-balance\"\nurl = \"%s\""
+            url))
+  in
+  List.iter
+    (fun lines ->
+       let errors = load_errors (account lines) in
+       check bool (Printf.sprintf "nothing of it is in: %s" errors) false
+         (String_util.contains_substring errors planted))
+    [ usage_read ("http://example.invalid/usage?key=" ^ planted)
+    ; usage_read ("https://usage.example.test/usage?key=" ^ planted)
+    ; usage_read ~endpoint:("/v1?key=" ^ planted) "https://example.invalid/usage"
+    ; well_typed_provider
+      ^ Printf.sprintf
+          "\n[providers.p.healthcheck]\npath = \"https://example.invalid?key=%s\""
+          planted
+    ]
+;;
+
 let test_of_case { label; toml; refusal_names } =
   test_case label `Quick (fun () ->
     let errors = load_errors toml in
@@ -364,6 +391,7 @@ let () =
     ; ( "usage-read"
       , [ test_case "a declared usage-read parses to its shape" `Quick
             test_usage_read_parses_to_the_shape
+        ; test_case "a refusal repeats no address" `Quick test_a_refusal_repeats_no_address
         ; test_case "a declared usage-read carries its refresh period" `Quick
             test_usage_read_carries_its_refresh_period
         ; test_case "a declared OpenRouter credit URL is carried" `Quick

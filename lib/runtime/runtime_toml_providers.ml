@@ -340,7 +340,8 @@ let non_empty_host uri =
 
 (* The read sends the provider's key, so only an absolute https URL is
    accepted, and only on the host the provider's own [endpoint] names: a typo
-   or another host in [url] would otherwise receive the key on every boot. *)
+   or another host in [url] would otherwise receive the key on every boot.
+   An address can hold a key itself, so a refusal repeats a host at most. *)
 let usage_read_url_field ~path ~(transport : Runtime_schema.transport) tbl =
   match typed_find "a string" path tbl "url" Otoml.get_string with
   | Error _ as error -> error
@@ -368,15 +369,9 @@ let usage_read_url_field ~path ~(transport : Runtime_schema.transport) tbl =
                      host
                      endpoint_host))
            | None ->
-             Error
-               (error
-                  (path ^ ".url")
-                  (Printf.sprintf "the provider endpoint %S has no host" endpoint))))
+             Error (error (path ^ ".url") "the provider's endpoint has no host")))
      | Some _, (Some _ | None) | None, (Some _ | None) ->
-       Error
-         (error
-            (path ^ ".url")
-            (Printf.sprintf "url must be an absolute https:// URL, got %S" url)))
+       Error (error (path ^ ".url") "url must be an absolute https:// URL"))
 ;;
 
 let healthcheck_path_key = "path"

@@ -212,8 +212,10 @@ type load_failure =
       (** Why {!Runtime.load_list} refused a configuration. Closed, so a consumer
           decides per case instead of matching rendered text — the contract
           {!drop_reason} keeps one level down. [File_unread (Not_toml _)] is the
-          one case whose text comes from the parser and can quote operator input;
-          the rest name ids and config keys this repository authored. *)
+          one case whose text comes from the parser, which can quote any line of
+          the file. The rest repeat the names it gives to accounts, services,
+          models, orders and Keepers; of an address or a credential they say
+          which setting holds it. *)
 
 
 val to_diagnostic_text : config_path:string -> load_failure -> string

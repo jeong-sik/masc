@@ -412,9 +412,7 @@ let parse_typesafeai_destination ~(path : string) (entry : Otoml.t)
         Error
           (error
              (path ^ ".api_key_env")
-             (Printf.sprintf
-                "api_key_env %S must name an environment variable without whitespace"
-                name))
+             "api_key_env must name an environment variable without whitespace")
       | (Ok _ | Error _) as other -> other
     in
     (match unknown, endpoint, model, api_key_env with
@@ -454,21 +452,22 @@ let parse_typesafeai_destinations ~(path : string) (tbl : Otoml.t)
        let same (a : Runtime_schema.typesafeai_destination) (b : Runtime_schema.typesafeai_destination) =
          String.equal a.endpoint b.endpoint && String.equal a.model b.model
        in
-       let rec first_duplicate = function
+       let rec first_duplicate index = function
          | [] -> None
          | destination :: later ->
-           if List.exists (same destination) later then Some destination else first_duplicate later
+           (match List.find_index (same destination) later with
+            | Some after -> Some (index, index + 1 + after)
+            | None -> first_duplicate (index + 1) later)
        in
-       (match first_duplicate (first :: rest) with
+       (match first_duplicate 0 (first :: rest) with
         | None -> Ok (first, rest)
-        | Some duplicate ->
+        | Some (index, again) ->
           Error
             (error
-               key_path
+               (Printf.sprintf "%s[%d]" key_path again)
                (Printf.sprintf
-                  "destination %s (%s) is listed twice"
-                  duplicate.endpoint
-                  duplicate.model)))
+                  "the endpoint and model of destinations[%d] is listed twice"
+                  index)))
      | [], [] ->
        Error
          (error

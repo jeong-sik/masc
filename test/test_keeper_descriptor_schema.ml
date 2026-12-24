@@ -143,20 +143,43 @@ let test_weak_lifetime () =
   check string "external schema remains usable" "A fresh descriptor definition"
     (Sys.opaque_identity held).description
 
-let test_addon_bypass () =
-  let owner = Lane_addon_tool_export.create_owner ~installation_id:"fixture" ~instance_id:"schema-reuse-owner" in
-  let tool = match Mcp_protocol.Mcp_types.tool_of_yojson (`Assoc [
+let addon_tool () =
+  match Mcp_protocol.Mcp_types.tool_of_yojson (`Assoc [
     "name", `String "schema_reuse_addon";
     "description", `String "Owned Add-on definition";
     "inputSchema", `Assoc ["type", `String "object"; "properties", `Assoc []]]) with
-    | Ok tool -> tool | Error detail -> fail detail in
-  let export = Lane_addon_tool_export.create ~owner ~tool in
-  let definition = Keeper_lane_addon_descriptor.create export in
-  let first = schema_exn definition and second = schema_exn definition in
-  check bool "same Add-on descriptor is deliberately not memoized" false (first == second);
+  | Ok tool -> tool | Error detail -> fail detail
+
+let addon_owner () =
+  Lane_addon_tool_export.create_owner ~installation_id:"fixture"
+    ~instance_id:"schema-reuse-owner"
+
+let test_addon_schema_lives_with_its_worker () =
+  (* What a turn does: it asks for the export and its descriptor again. *)
+  let turn owner tool =
+    schema_exn
+      (Keeper_lane_addon_descriptor.create (Lane_addon_tool_export.create ~owner ~tool)) in
+  let owner = addon_owner () and tool = addon_tool () in
+  let first = turn owner tool in
   check string "Add-on definition remains faithful" tool.name first.name;
-  check bool "bypass preserves authoritative input" true
-    (first.input_schema = Some tool.input_schema)
+  check bool "the export's own input schema is offered" true
+    (first.input_schema = Some tool.input_schema);
+  check bool "the next turn of the same worker reads the same schema" true
+    (first == turn owner tool);
+  check bool "a restarted worker's tool gets a schema of its own" false
+    (first == turn (addon_owner ()) (addon_tool ()))
+
+let[@inline never] unowned_addon_schema () =
+  let schema = schema_exn (Keeper_lane_addon_descriptor.create
+    (Lane_addon_tool_export.create ~owner:(addon_owner ()) ~tool:(addon_tool ()))) in
+  let held = Weak.create 1 in
+  Weak.set held 0 (Some schema);
+  held
+
+let test_addon_schema_is_released_with_its_worker () =
+  let schema = unowned_addon_schema () in
+  collect ();
+  check bool "nothing holds a gone worker's schema" false (Weak.check schema 0)
 
 let test_constructor_observation_means_actual_work () =
   Eio_main.run @@ fun _ ->
@@ -182,5 +205,8 @@ let () = run "keeper_descriptor_schema"
       test_case "fresh handlers, exact env and per-call projection" `Quick test_fresh_handlers_environment_and_projection;
       test_case "concurrent first publication returns one winner" `Quick test_concurrent_publication_winner;
       test_case "weak descriptor and schema lifetime" `Quick test_weak_lifetime;
-      test_case "typed Add-on bypass" `Quick test_addon_bypass;
+      test_case "an Add-on schema lives with its worker" `Quick
+        test_addon_schema_lives_with_its_worker;
+      test_case "an Add-on schema is released with its worker" `Quick
+        test_addon_schema_is_released_with_its_worker;
       test_case "only actual constructors are observed" `Quick test_constructor_observation_means_actual_work ] ]

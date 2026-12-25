@@ -69,6 +69,11 @@ let seat view columns ({ seat; step } : media) =
              T.text Soft (say view ~ko:"정하지 않아 MASC가 고릅니다" ~en:"Not set, so MASC picks one");
            ])
 
+let work view columns (work : Models_rows.work) =
+  match work with
+  | Internal own -> job view columns own
+  | Image_seat media -> seat view columns media
+
 let lines view =
   let columns = Screen_models_steps.columns view in
   let head =
@@ -79,16 +84,30 @@ let lines view =
           ("Keeper의 답과는 따로입니다.", "It is apart from the answers of your Keepers.");
         ]
   in
-  let { Models_rows.waiting; shown } = Models_rows.jobs view.settings in
+  let { Models_rows.waiting; asking; quiet } = Models_rows.jobs view.settings in
   let waiting =
     match Models_headline.waiting waiting with
     | None -> []
     | Some says -> [ said view says ]
   in
-  match
-    waiting
-    @ List.map (job view columns) shown
-    @ List.map (seat view columns) view.settings.media
-  with
+  let folded =
+    match quiet with
+    | [] -> []
+    | _ :: _ ->
+        let count = List.length quiet in
+        let is_open = view.folds.quiet in
+        let line =
+          fold view Quiet_jobs ~is_open
+            ~open_:(say view ~ko:"손댈 것이 없는 작업 접기" ~en:"Hide the jobs that need nothing")
+            ~closed:
+              (say view
+                 ~ko:(Printf.sprintf "손댈 것이 없는 작업 %d개 보기" count)
+                 ~en:
+                   (if count = 1 then "Show 1 job that needs nothing"
+                    else Printf.sprintf "Show %d jobs that need nothing" count))
+        in
+        line :: (if is_open then List.map (work view columns) quiet else [])
+  in
+  match waiting @ List.map (work view columns) asking @ folded with
   | [] -> []
   | _ :: _ as works -> head @ between view @ spaced view works

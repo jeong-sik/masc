@@ -213,6 +213,9 @@ let bindings (store : Models_store.t) (settings : Wire_models.t) (row : Models_r
   | Off_services ->
       let is_open = store.place.folds.off in
       [ folds store (fun f -> { f with off = not f.off }) ~is_open ]
+  | Quiet_jobs ->
+      let is_open = store.place.folds.quiet in
+      [ folds store (fun f -> { f with quiet = not f.quiet }) ~is_open ]
   | Job name ->
       List.concat_map
         (fun (j : job) -> if String.equal j.name name then job settings row j else [])

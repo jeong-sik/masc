@@ -25,6 +25,7 @@ type t =
   | Job of string
   | Follows_default of string
       (** Under the name of a job, in place of steps of its own. *)
+  | Quiet_jobs  (** Folds and unfolds the jobs that ask nothing of a person. *)
 
 val equal : t -> t -> bool
 
@@ -38,6 +39,7 @@ val section : t -> section
 type folds = {
   unused : bool;
   off : bool;
+  quiet : bool;
 }
 (** Which of the folded lines are open. *)
 
@@ -73,11 +75,19 @@ val go_by_default : Wire_models.t -> job list
 val followers : Wire_models.t -> string -> job list
 (** Those jobs, when this order is the default. *)
 
+(** What MASC calls behind the scenes. *)
+type work =
+  | Internal of job
+  | Image_seat of media
+
 type jobs = {
   waiting : job list;
       (** Before the first order: the jobs without a model. It brings them one, and
           there is nothing else to do about them, so nobody can stand on them. *)
-  shown : job list;
+  asking : work list;
+      (** On, and nobody does it now or the server goes past one of its steps. Where
+          the job itself does not say why, the default order or the headline does. *)
+  quiet : work list;  (** The rest. A person has nothing to do about them. *)
 }
 
 val jobs : Wire_models.t -> jobs

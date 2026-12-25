@@ -261,7 +261,7 @@ let menu (settings : Wire_models.t) (row : Models_rows.t) =
           else [])
         settings.services
   | Without_order | Order _ | Step _ | Empty_seat _ | Unused_orders | Context_cap
-  | Service _ | Described _ | Off_services | Follows_default _ ->
+  | Service _ | Described _ | Off_services | Follows_default _ | Quiet_jobs ->
       []
 
 let open_menu settings row =
@@ -281,7 +281,8 @@ let menu_title settings (row : Models_rows.t) =
         ~en:(Printf.sprintf "%s account “%s”" service account)
   | Service service -> Say.literal (Models_words.service settings service)
   | Described { model; _ } -> Say.literal model
-  | Without_order | Unused_orders | Context_cap | Off_services -> Say.literal ""
+  | Without_order | Unused_orders | Context_cap | Off_services | Quiet_jobs ->
+      Say.literal ""
 
 let lost settings panel =
   let among key chosen items =

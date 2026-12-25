@@ -99,7 +99,7 @@ let static_if proven =
    A bare name is required: an argv[0] carrying a path (e.g. "/bin/rm")
    matches no entry and falls through. *)
 let observation_commands =
-  [ "ls"; "cat"; "head"; "tail"; "wc"; "pwd"; "echo"; "printf"; "date"
+  [ "ls"; "cat"; "head"; "tail"; "wc"; "pwd"; "echo"
   ; "stat"; "du"; "df"; "whoami"; "uname"; "printenv"
   ; "which"; "basename"; "dirname"; "realpath"; "readlink"
   ; "md5sum"; "sha1sum"; "sha256sum"; "sha512sum"
@@ -279,8 +279,32 @@ let base64_writes_to_file flag =
       && String.contains flag 'o')
 ;;
 
-let sets_system_time flag =
-  String.equal flag "-s" || String.equal flag "--set" || String.starts_with ~prefix:"--set=" flag
+(* A shell runs a [printf] of its own, and some options and conversions do more
+   with their argument than print it. A format of plain text and [%s] only
+   prints. ksh reads escapes before conversions, so an escape has to be one of
+   the four that name no character code. An unquoted [~] stands for a folder,
+   whose name may hold a conversion. *)
+let printf_format_only_prints format =
+  let rec text = function
+    | [] -> true
+    | '\\' :: ('n' | 't' | 'r' | '\\') :: rest -> text rest
+    | ('\\' | '~') :: _ -> false
+    | '%' :: '%' :: rest -> text rest
+    | '%' :: '-' :: rest | '%' :: rest -> width rest
+    | _ :: rest -> text rest
+  and width = function
+    | '0' .. '9' :: rest -> width rest
+    | '.' :: rest -> precision rest
+    | 's' :: rest -> text rest
+    | [] | _ :: _ -> false
+  and precision = function
+    | '0' .. '9' :: rest -> precision rest
+    | 's' :: rest -> text rest
+    | [] | _ :: _ -> false
+  in
+  match List.of_seq (String.to_seq format) with
+  | '-' :: _ -> false
+  | characters -> text characters
 ;;
 
 (* ── argv classification ─────────────────────────────────────────────── *)
@@ -293,6 +317,52 @@ let option_name token =
   match String.index_opt token '=' with
   | None -> token
   | Some index -> String.sub token 0 index
+;;
+
+(* The options of [date] that choose what is printed, spelled out. A shortened
+   long option, an option that is not listed and an operand other than
+   [+FORMAT] stay unproven. Short options may stand in one word, where what
+   follows [-I], [-d], [-f] or [-r] is its value. *)
+let rec date_only_prints = function
+  | [] -> true
+  | word :: rest when String.starts_with ~prefix:"--" word ->
+    let name = option_name word in
+    (match name with
+     | "--utc" | "--universal" | "--rfc-email" | "--iso-8601" | "--debug" | "--resolution"
+     | "--help" | "--version" -> date_only_prints rest
+     | "--date" | "--file" | "--reference" | "--rfc-3339" ->
+       if String.equal name word then date_prints_after_value rest else date_only_prints rest
+     | _ -> false)
+  | word :: rest when String.length word > 1 && word.[0] = '-' -> date_short_only_prints word 1 rest
+  | word :: rest -> String.starts_with ~prefix:"+" word && date_only_prints rest
+
+and date_prints_after_value = function
+  | [] -> false
+  | _value :: rest -> date_only_prints rest
+
+and date_short_only_prints word index rest =
+  if index = String.length word then date_only_prints rest
+  else
+    match word.[index] with
+    | 'u' | 'R' -> date_short_only_prints word (index + 1) rest
+    | 'I' -> date_only_prints rest
+    | 'd' | 'f' | 'r' ->
+      if index + 1 = String.length word then date_prints_after_value rest else date_only_prints rest
+    | _ -> false
+;;
+
+(* The options of [hostname] that print a name or an address. *)
+let hostname_option_only_prints = function
+  | "--alias" | "--all-fqdns" | "--all-ip-addresses" | "--domain" | "--fqdn" | "--long"
+  | "--ip-address" | "--short" | "--yp" | "--nis" | "--help" | "--version" -> true
+  | word ->
+    String.length word > 1
+    && word.[0] = '-'
+    && String.for_all
+         (function
+           | 'a' | 'A' | 'd' | 'f' | 'i' | 'I' | 's' | 'y' | 'h' | 'V' -> true
+           | _ -> false)
+         (String.sub word 1 (String.length word - 1))
 ;;
 
 (* Only a known literal subcommand is enough to require prior judgment. Walk
@@ -406,8 +476,12 @@ let classify_argv argv =
        | "find" -> not (rejected find_flag_writes_or_execs)
        | "diff" -> not (rejected writes_to_file)
        | "base64" -> not (rejected base64_writes_to_file)
-       | "date" -> not (rejected sets_system_time)
-       | "hostname" -> List.for_all (fun flag -> String.length flag > 1 && flag.[0] = '-') rest
+       | "date" -> date_only_prints rest
+       | "printf" ->
+         (match rest with
+          | format :: _ -> printf_format_only_prints format
+          | [] -> false)
+       | "hostname" -> List.for_all hostname_option_only_prints rest
        | "gh" -> gh_argv_is_read rest
        | command -> List.mem command observation_commands)
 ;;

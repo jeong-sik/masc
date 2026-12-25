@@ -1,4 +1,4 @@
-type release = {version:string; url:string; digest:string; size:int}
+type release = {version:string; url:string; digest:Agent_core_sha256.t; size:int}
 type verified_artifact = {release:release; path:string}
 type error = Unsupported_host | Invalid_release | Download_failed | Invalid_file
   | Digest_mismatch | Signature_rejected | Publisher_mismatch | Installer_failed
@@ -29,9 +29,9 @@ let release_of_json = function
           (match string asset "browser_download_url", string asset "digest", List.assoc_opt "size" asset with
            | Some actual_url, Some digest, Some (`Int size)
              when actual_url = url && size > 0 && String.starts_with ~prefix:"sha256:" digest ->
-             let digest = String.sub digest 7 (String.length digest - 7) in
-             if String_util.is_lowercase_sha256_hex digest
-             then Ok {version;url;digest;size} else Error Invalid_release
+             (match Agent_core_sha256.of_hex (String.sub digest 7 (String.length digest - 7)) with
+              | Ok digest -> Ok {version;url;digest;size}
+              | Error (_ : Agent_core_sha256.hex_error) -> Error Invalid_release)
            | _ -> Error Invalid_release)
         | _ -> Error Invalid_release)
      | _ -> Error Invalid_release)
@@ -53,13 +53,13 @@ let file_digest path =
         | 0 ->
           if not (same_file (Unix.fstat (Unix.descr_of_in_channel input)) opened)
              || not (same_file (Unix.lstat path) opened) then Error Invalid_file
-          else Ok (Agent_core_sha256.(to_hex (get digest)), opened.st_size)
+          else Ok (Agent_core_sha256.get digest, opened.st_size)
         | count -> read (Agent_core_sha256.feed_string digest (Bytes.sub_string buffer 0 count)) in
       read Agent_core_sha256.empty)
   with Sys_error _ | Unix.Unix_error _ -> Error Invalid_file
 let verify_file ~run ~sha256 ~size ~path =
   let* digest,actual_size = file_digest path in
-  if digest <> sha256 || actual_size <> size then Error Digest_mismatch else
+  if not (Agent_core_sha256.equal digest sha256) || actual_size <> size then Error Digest_mismatch else
   (* Absolute system tools are intentional: a PATH shim must not attest its own
      package. Locale is fixed because pkgutil exposes certificate text, not JSON. *)
   let* signature = run ["/usr/bin/env";"LC_ALL=C";"/usr/sbin/pkgutil";"--check-signature";path]
@@ -100,12 +100,12 @@ let install ~executable_path ~run ~elevate artifact =
   try
     let executable_path = Unix.realpath executable_path in
     elevate ["/usr/bin/sudo";executable_path;"sandbox-install-apple-verified";
-      "--source";verified.path;"--sha256";verified.release.digest;
+      "--source";verified.path;"--sha256";Agent_core_sha256.to_hex verified.release.digest;
       "--size";string_of_int verified.release.size]
     |> Result.map_error (fun () -> Installer_failed)
   with Unix.Unix_error _ -> Error Installer_failed
 let install_staged ~temp_dir ~run ~source ~sha256 ~size =
-  if size <= 0 || not (String_util.is_lowercase_sha256_hex sha256)
+  if size <= 0
   then Error Invalid_release
   else try
     (* macOS's root-owned sticky system directory is intentional. Inherited
@@ -135,7 +135,7 @@ end
 let remove artifact = try Sys.remove artifact.path with Sys_error _ -> ()
 let to_json artifact = `Assoc ["schema",`String "masc.verified_prerequisite.v1";
   "backend",`String "apple_container";"version",`String artifact.release.version;
-  "source_url",`String artifact.release.url;"sha256",`String artifact.release.digest;
+  "source_url",`String artifact.release.url;"sha256",`String (Agent_core_sha256.to_hex artifact.release.digest);
   "publisher",`String expected_publisher;"platform_signature",`String "accepted";
   "status",`String "verified_download";"installation",`String "not_attested";
   "sandbox_readiness",`String "not_checked"]

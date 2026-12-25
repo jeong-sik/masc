@@ -13,7 +13,7 @@ val remove : verified_artifact -> unit
 type cleanup = Cleaned | Pending of string
 type completion = { cleanup : cleanup }
 val completion_to_json : completion -> Yojson.Safe.t
-val install_privileged : run:runner -> source:string -> sha256:string -> size:int -> (completion, error) result
+val install_privileged : run:runner -> source:string -> sha256:Agent_core_sha256.t -> size:int -> (completion, error) result
 (** Root-only: stage an inaccessible-to-user copy, verify and mount it read-only,
     verify Docker's app identity/notarization, invoke its installer without any
     license flag, detach and clean. A cleanup warning does not undo installation. *)
@@ -30,5 +30,5 @@ val launch_and_recheck : run:runner -> host:Sandbox_readiness.host ->
 (** User-selected launch only: Docker presents its own license/startup flow.
     An immediate failed probe means refresh is needed, never implied readiness. *)
 module For_testing : sig
-  val install_staged : temp_dir:string -> run:runner -> source:string -> sha256:string -> size:int -> (completion, error) result
+  val install_staged : temp_dir:string -> run:runner -> source:string -> sha256:Agent_core_sha256.t -> size:int -> (completion, error) result
 end

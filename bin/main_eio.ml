@@ -2864,6 +2864,14 @@ let setup_cmd =
 
 let setup_gc () = Minor_heap.apply Minor_heap.Tuned
 
+(* The digest the unprivileged step verified, for the privileged helper. *)
+let verified_sha256 =
+  let parser text =
+    Agent_core_sha256.of_hex text |> Result.map_error Agent_core_sha256.hex_error_to_string in
+  let pp ppf digest = Format.pp_print_string ppf (Agent_core_sha256.to_hex digest) in
+  let digest = Arg.Conv.make ~docv:"SHA256" ~parser ~pp () in
+  Arg.(required & opt (some digest) None & info ["sha256"] ~docv:"SHA256")
+
 (* Internal elevation endpoint: no workspace, login, or model initialization. *)
 let sandbox_install_apple_verified_cmd =
   let run argv = match argv with
@@ -2884,15 +2892,13 @@ let sandbox_install_apple_verified_cmd =
     | Ok () -> print_endline "Package installed. Sandbox service and guest execution still require verification."; Cmd.Exit.ok
     | Error error -> prerr_endline (Masc.Apple_container_install.error_message error); Cmd.Exit.some_error in
   let source = Arg.(required & opt (some string) None & info ["source"]) in
-  let sha256 = Arg.(required & opt (some string) None & info ["sha256"]) in
   let size = Arg.(required & opt (some int) None & info ["size"]) in
   Cmd.v (Cmd.info "sandbox-install-apple-verified"
     ~doc:"Internal root-only installer for an explicitly selected Apple Container package.")
-    Term.(const execute $ source $ sha256 $ size)
+    Term.(const execute $ source $ verified_sha256 $ size)
 
 let sandbox_install_docker_verified_cmd =
   let source = Arg.(required & opt (some string) None & info ["source"] ~docv:"PATH") in
-  let sha256 = Arg.(required & opt (some string) None & info ["sha256"] ~docv:"SHA256") in
   let size = Arg.(required & opt (some int) None & info ["size"] ~docv:"BYTES") in
   let run source sha256 size =
     match Masc.Docker_desktop_install.install_privileged ~run:Masc.Prerequisite_terminal_runner.capture ~source ~sha256 ~size with
@@ -2900,7 +2906,7 @@ let sandbox_install_docker_verified_cmd =
       print_endline (Yojson.Safe.to_string (Masc.Docker_desktop_install.completion_to_json completion)); 0
     | Error error -> prerr_endline (Masc.Docker_desktop_install.error_message error); 1 in
   Cmd.v (Cmd.info "sandbox-install-docker-verified" ~doc:"Internal privileged installation of the selected verified Docker package.")
-    Term.(const run $ source $ sha256 $ size)
+    Term.(const run $ source $ verified_sha256 $ size)
 
 let docker_account_access_cmd =
   let action = Arg.(value & opt (some string) None & info ["execute"] ~docv:"ACTION") in

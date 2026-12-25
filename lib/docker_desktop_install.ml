@@ -2,7 +2,7 @@ type error = Unsupported_host | Invalid_checksum | Download_failed | Invalid_fil
   | Digest_mismatch | Signature_rejected | Mount_failed | Installer_failed
   | Invalid_completion | Cleanup_required of string
 type runner = string list -> (string, unit) result
-type verified_artifact = {directory:string; path:string; sha256:string; size:int; url:string; version:string}
+type verified_artifact = {directory:string; path:string; sha256:Agent_core_sha256.t; size:int; url:string; version:string}
 type cleanup = Cleaned | Pending of string
 type completion = { cleanup : cleanup }
 type action_result = { completion : completion; service : Sandbox_readiness.entry }
@@ -16,7 +16,11 @@ let checksum body =
     match String.split_on_char ' ' (String.trim line) |> List.filter (fun field -> field <> "") with
     | [digest; ("*Docker.dmg" | "Docker.dmg")] -> Some digest
     | _ -> None) in
-  match matches with [digest] when String_util.is_lowercase_sha256_hex digest -> Ok digest | _ -> Error Invalid_checksum
+  match matches with
+  | [digest] ->
+    Agent_core_sha256.of_hex digest
+    |> Result.map_error (fun (_ : Agent_core_sha256.hex_error) -> Invalid_checksum)
+  | [] | _ :: _ :: _ -> Error Invalid_checksum
 let require_macos = function
   | Sandbox_readiness.Macos -> Ok ()
   | Linux _ | Unsupported -> Error Unsupported_host
@@ -37,13 +41,13 @@ let file_digest path =
         | 0 ->
           if not (same_file opened (Unix.fstat (Unix.descr_of_in_channel input)))
             || not (same_file opened (Unix.lstat path)) then Error Invalid_file
-          else Ok (Agent_core_sha256.(to_hex (get hash)), opened.st_size)
+          else Ok (Agent_core_sha256.get hash, opened.st_size)
         | count -> read (Agent_core_sha256.feed_string hash (Bytes.sub_string buffer 0 count)) in
       read Agent_core_sha256.empty)
   with Sys_error _ | Unix.Unix_error _ -> Error Invalid_file
 let verify_digest ~path ~sha256 ~size =
   let* actual, actual_size = file_digest path in
-  if actual=sha256 && actual_size=size then Ok () else Error Digest_mismatch
+  if Agent_core_sha256.equal actual sha256 && actual_size=size then Ok () else Error Digest_mismatch
 let verify_app ~run app =
   let* _ = run ["/usr/bin/codesign";"--verify";"--deep";"--strict";"-R";requirement;app]
     |> Result.map_error (fun () -> Signature_rejected) in
@@ -98,7 +102,7 @@ let acquire ~host ~run =
         "--proto";"=https";"--proto-redir";"=https";"--output";path;url]
         |> Result.map_error (fun () -> Download_failed) in
       let* actual,size = file_digest path in
-      if actual <> sha256 || size <= 0 then Error Digest_mismatch else
+      if not (Agent_core_sha256.equal actual sha256) || size <= 0 then Error Digest_mismatch else
       let () = preserve := true in
       let result, cleaned = mounted ~run ~directory ~path (fun app ->
         let* () = verify_app ~run app in
@@ -113,7 +117,7 @@ let acquire ~host ~run =
 let remove artifact = cleanup_directory ~directory:artifact.directory ~path:artifact.path
 let to_json artifact = `Assoc ["schema",`String "masc.verified_prerequisite.v1";
   "backend",`String "docker";"version",`String artifact.version;
-  "source_url",`String artifact.url;"sha256",`String artifact.sha256;
+  "source_url",`String artifact.url;"sha256",`String (Agent_core_sha256.to_hex artifact.sha256);
   "publisher",`String publisher;"platform_signature",`String "accepted";
   "status",`String "verified_download";"installation",`String "not_attested";
   "sandbox_readiness",`String "not_checked"]
@@ -123,7 +127,7 @@ let completion_to_json completion = `Assoc ["schema",`String "masc.docker_instal
     | Pending directory -> `Assoc ["state",`String "pending";"directory",`String directory]);
   "license",`String "not_accepted_by_masc";"sandbox_readiness",`String "not_checked"]
 let install_staged ~temp_dir ~run ~source ~sha256 ~size =
-  if not (String_util.is_lowercase_sha256_hex sha256) || size <= 0 then Error Invalid_checksum else
+  if size <= 0 then Error Invalid_checksum else
   try
     let directory = Filename.temp_dir ~temp_dir "masc-root-docker-" "" |> Unix.realpath in
     let path = Filename.concat directory "Docker.dmg" in
@@ -175,7 +179,8 @@ let install ~executable_path ~run ~host ~probe_run ~require_rootless ~require_us
   try
     let executable_path = Unix.realpath executable_path in
     let* output = run ["/usr/bin/sudo";executable_path;"sandbox-install-docker-verified";
-      "--source";artifact.path;"--sha256";artifact.sha256;"--size";string_of_int artifact.size]
+      "--source";artifact.path;"--sha256";Agent_core_sha256.to_hex artifact.sha256;
+      "--size";string_of_int artifact.size]
       |> Result.map_error (fun () -> Installer_failed) in
     let* completion = completion_of_output output in
     let service = Sandbox_readiness.probe ~host ~run:probe_run ~require_rootless ~require_userns Docker in

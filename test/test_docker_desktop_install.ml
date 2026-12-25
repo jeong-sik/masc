@@ -2,7 +2,8 @@ open Alcotest
 module D = Masc.Docker_desktop_install
 module S = Masc.Sandbox_readiness
 let payload = "official fixture disk image bytes"
-let sha256 = Agent_core_sha256.(to_hex (digest_string payload))
+let sha256 = Agent_core_sha256.digest_string payload
+let sha256_text = Agent_core_sha256.to_hex sha256
 let host = S.Macos
 let with_source f =
   let directory = Filename.temp_dir "docker-install-fixture-" "" in
@@ -32,7 +33,7 @@ let acquire calls =
   let run argv = match argv with
     | ["/usr/bin/curl";"--fail";"--silent";"--show-error";"--proto";"=https";url] ->
       check string "official architecture-specific checksum" "https://desktop.docker.com/mac/main/arm64/checksums.txt" url;
-      Ok (sha256 ^ " *Docker.dmg\n")
+      Ok (sha256_text ^ " *Docker.dmg\n")
     | ["/usr/bin/curl";"--fail";"--silent";"--show-error";"--location";"--proto";"=https";"--proto-redir";"=https";"--output";path;url] ->
       check string "official image URL" "https://desktop.docker.com/mac/main/arm64/Docker.dmg" url;
       Out_channel.with_open_bin path (fun output -> output_string output payload); Ok ""
@@ -49,7 +50,7 @@ let test_acquisition_and_owner_recheck () =
     let probe_run _ = incr probes; Error S.Command_failed in
     let run = function
       | ["/usr/bin/sudo";_;"sandbox-install-docker-verified";"--source";_;"--sha256";digest;"--size";_] ->
-        check string "elevated helper binds selected digest" sha256 digest;
+        check string "elevated helper binds selected digest" sha256_text digest;
         Ok (Yojson.Safe.to_string (D.completion_to_json {cleanup=D.Cleaned}))
       | _ -> fail "unexpected elevation argv" in
     match D.install ~executable_path:Sys.executable_name ~run ~host ~probe_run
@@ -66,7 +67,7 @@ let test_official_checksum_is_required_before_mount () =
     let result = D.acquire ~host ~run:(fun _ -> incr requests; Ok metadata) in
     check bool "invalid or duplicate checksum refused" true (result=Error D.Invalid_checksum);
     check int "no download or mount after malformed checksum" 1 !requests)
-    ["not-a-checksum *Docker.dmg\n"; sha256 ^ " *Docker.dmg\n" ^ sha256 ^ " *Docker.dmg\n"];
+    ["not-a-checksum *Docker.dmg\n"; sha256_text ^ " *Docker.dmg\n" ^ sha256_text ^ " *Docker.dmg\n"];
   let result = D.acquire ~host ~run:(function
     | ["/usr/bin/curl";"--fail";"--silent";"--show-error";"--proto";"=https";_] ->
       Ok (String.make 64 '0' ^ " *Docker.dmg\n")

@@ -85,7 +85,7 @@ let test_acquisition () =
 let test_private_install_copy () = with_package @@ fun source ->
   let copied_path = ref None in
   let installed = ref false in
-  let sha256 = Agent_core_sha256.(to_hex (digest_string payload)) in
+  let sha256 = Agent_core_sha256.digest_string payload in
   if Unix.geteuid () <> 0 then
     check bool "internal command rejects unprivileged callers without executing"
       true (A.install_privileged ~run:(fun _ -> fail "unprivileged execution")

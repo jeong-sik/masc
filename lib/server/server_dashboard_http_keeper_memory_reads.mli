@@ -23,7 +23,8 @@ val handle_journal_get :
 (** Answer [GET /api/v1/keepers/<name>/memory-journal] with
     {!Keeper_memory_journal.to_json} of the last [limit] lines, and their
     memory changes with [activity=1]. An invalid keeper name answers 400. A
-    journal that exists and cannot be read answers 500 with [read_error]. *)
+    journal that {!Keeper_memory_journal.read} refuses answers 500 with
+    [read_error]. *)
 
 val handle_memory_os_internals_get :
   Mcp_server.server_state -> Httpun.Request.t -> Http_reqd.t -> string -> unit

@@ -1483,6 +1483,28 @@ let test_subscription_retirement_keeps_drain_authority () =
     Eio.Time.with_timeout_exn clock 5. (fun () -> Eio.Promise.await published);
     Alcotest.(check int) "entry remains absent" before (Mcp_subscriptions.count ()))
 
+let test_task_subscribers_hear_every_tool_that_writes_the_backlog () =
+  Eio_main.run @@ fun _env ->
+  let task_uris = [ "masc://tasks"; "masc://tasks.json" ] in
+  let told = ref [] in
+  let filter =
+    { Mcp_transport_protocol.empty_subscription_filter with resource_subscriptions = task_uris } in
+  let token = Mcp_subscriptions.register ~subscription_id:(`String "task-list") ~filter
+      ~send:(function
+        | Mcp_subscriptions.Notification message ->
+          told := Yojson.Safe.Util.(message |> member "params" |> member "uri" |> to_string) :: !told;
+          true
+        | Mcp_subscriptions.Closing _ -> true) in
+  Fun.protect ~finally:(fun () -> Mcp_subscriptions.unregister token) (fun () ->
+    let hears expected tool =
+      let tool_name = Tool_name.Task_name.to_string tool in
+      told := [];
+      Masc.Mcp_server_eio_protocol.maybe_emit_resource_notifications ~success:true ~tool_name;
+      Alcotest.(check (list string)) tool_name expected (List.sort String.compare !told) in
+    List.iter (hears task_uris)
+      Tool_name.Task_name.[ Add_task; Batch_add_tasks; Transition; Update_priority ];
+    List.iter (hears []) Tool_name.Task_name.[ Tasks; Task_history; Task_set_goal ])
+
 (* Shutdown takes the subscription out of the registry at once, waits for the
    delivery already being written to it, and hands it the closing after that
    delivery: the cancellation, then the completion result. A notification
@@ -5155,6 +5177,8 @@ let eio_tests = [
     test_stdio_write_failure_never_appends_another_frame;
   "subscription retirement keeps drain authority", `Quick,
     test_subscription_retirement_keeps_drain_authority;
+  "task subscribers hear every tool that writes the backlog", `Quick,
+    test_task_subscribers_hear_every_tool_that_writes_the_backlog;
   "subscription shutdown follows the delivery in flight", `Quick,
     test_subscription_shutdown_follows_the_delivery_in_flight;
   "stdio EOF reports external send failure", `Quick,

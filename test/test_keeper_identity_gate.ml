@@ -1158,8 +1158,8 @@ let test_shared_images_are_retained_for_one_call () =
     check str "no binary preview text" "" meta_image.preview;
     check str "exact stored image bytes" bytes (fetch_reference ~base_path meta_image);
     check str "same bytes as the other Keeper's capture" other.sha256 meta_image.sha256;
-    check Alcotest.bool "no new attachment pin for matching bytes" false
-      (Attachment_store.has_ephemeral_pin attachments ~keeper:keeper_name ~sha256:other.sha256);
+    check Alcotest.(result bool string) "no new attachment pin for matching bytes" (Ok false)
+      (Attachment_store.check_ephemeral_pin attachments ~keeper:keeper_name ~sha256:other.sha256);
     check Alcotest.int "same tool_use_id in a different invocation cannot see it" 0
       (List.length (Log.peek_mcp_images ~invocation:(invocation ()) ()));
     let hooks = Masc.Keeper_hooks_agent_core.make_hooks

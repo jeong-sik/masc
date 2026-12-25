@@ -129,7 +129,10 @@ type sources = {
   (* The Board reader of the caller: which posts the caller may read. *)
   board_reader : Masc_board_handlers.Board_access.reader;
   (* Whether the caller may read one stored attachment. *)
-  reads_attachment : Attachment_store.t -> Attachment_store.meta -> bool;
+  reads_attachment :
+    Attachment_store.t ->
+    Attachment_store.meta ->
+    (bool, Attachment_store.get_error) result;
   (* The authorization state the request was judged against. *)
   authz_state : Authz_state.t;
   (* The captured workspace scope instance

@@ -165,8 +165,9 @@ let closing c entry file plan successor =
 
 let closing_count (c : Log.commit) ~snapshot ~successor =
   match snapshot () with
-  | None -> Ok None
-  | Some _ as file ->
+  | Error detail -> Error detail
+  | Ok None -> Ok None
+  | Ok (Some _ as file) ->
     let plan = Hour.choose false c.revision (observe c file) in
     match closing c (row c) file plan successor with
     | Some (_, stock) -> Ok (Some (Inventory.count stock))

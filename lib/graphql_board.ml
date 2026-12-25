@@ -86,7 +86,10 @@ type signal_page = {
 
 type attachment_reader = {
   store : Attachment_store.t;
-  reads_attachment : Attachment_store.t -> Attachment_store.meta -> bool;
+  reads_attachment :
+    Attachment_store.t ->
+    Attachment_store.meta ->
+    (bool, Attachment_store.get_error) result;
 }
 
 type 'ctx bundle = {
@@ -475,18 +478,23 @@ let load_sub_board auth sub_board_id =
    judge runs here and not in the pool: it moves its own file reads off the
    request's domain. *)
 let load_attachment { store; reads_attachment } id =
+  let unreadable error =
+    Log.Misc.error "attachment read failed: %s"
+      (Attachment_store.get_error_to_string error);
+    Graphql_node_ref.Failed (Gql_field_error.Failed "attachment unreadable")
+  in
   match
     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
         Attachment_store.get_meta store ~id)
   with
   | Ok None -> Graphql_node_ref.Hidden
-  | Ok (Some meta) ->
-      if reads_attachment store meta then Graphql_node_ref.Found meta
-      else Graphql_node_ref.Forbidden "ephemeral attachment belongs to another keeper"
-  | Error error ->
-      Log.Misc.error "attachment read failed: %s"
-        (Attachment_store.get_error_to_string error);
-      Graphql_node_ref.Failed (Gql_field_error.Failed "attachment unreadable")
+  | Ok (Some meta) -> (
+      match reads_attachment store meta with
+      | Ok true -> Graphql_node_ref.Found meta
+      | Ok false ->
+          Graphql_node_ref.Forbidden "ephemeral attachment belongs to another keeper"
+      | Error error -> unreadable error)
+  | Error error -> unreadable error
 
 let make_bundle ~authorize =
   let sub_board_access_typ =

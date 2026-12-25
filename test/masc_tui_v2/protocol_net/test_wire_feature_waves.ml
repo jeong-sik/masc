@@ -785,7 +785,7 @@ let test_v25_data_pipeline_decoders () =
                   "posts": [{
                     "postId": "p-v", "author": "masc-verifier", "authorKarma": 0,
                     "title": "Verify: task-123", "body": "ok",
-                    "postKind": "AUTOMATION", "visibility": "PUBLIC", "audience": null,
+                    "postKind": "SYSTEM", "visibility": "PUBLIC", "audience": null,
                     "isSignal": false, "hearth": "verification", "pinned": false,
                     "votes": 0, "replyCount": 0,
                     "createdAt": 1795250000.0, "updatedAt": 1795250000.0,

@@ -43,7 +43,8 @@ val read
 (** The last [limit] lines, clamped to 1–500, oldest first. [with_activity]
     also projects them into memory changes, which reads the absorption
     archive. [Error] is a journal that exists and cannot be read, which is
-    not an empty one. *)
+    not an empty one, or a journal with changes to list when the snapshot that
+    anchors their fact counts cannot be read or contradicts it. *)
 
 val dashboard_surface : string
 (** The route an answer names as its own. *)

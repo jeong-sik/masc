@@ -56,7 +56,7 @@ val view_draft : config:Workspace_utils.config -> access:Lane_addon_sources.acce
 
 val reseat_draft : config:Workspace_utils.config -> access:Lane_addon_sources.access -> caller:Patchbay_toml.caller option -> seat:string -> occupant:string -> Graphql_patchbay_dock.draft -> (Graphql_patch_view.patch_view, string) result
 
-val dock_patch : config:Workspace_utils.config -> access:Lane_addon_sources.access -> caller:Patchbay_toml.caller -> reader:Keeper_access.caller -> Graphql_patchbay_dock.drop -> Graphql_patch_view.patch_view Graphql_patchbay_dock.drop_outcome
+val dock_patch : config:Workspace_utils.config -> access:Lane_addon_sources.access -> caller:Patchbay_toml.caller -> reader:Keeper_access.caller -> Graphql_patchbay_dock.drop -> (Graphql_patch_view.patch_view Graphql_patchbay_dock.drop_outcome, Gql_field_error.t) result
 
 val dock_targets : config:Workspace_utils.config -> access:Lane_addon_sources.access -> caller:Patchbay_toml.caller -> Graphql_patchbay_dock.drag -> Graphql_patchbay_dock.drag_outcome
 

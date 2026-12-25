@@ -35,23 +35,26 @@ type attention =
 val event_id : conversation_id:string -> message_id:string -> item -> string
 (** Identity shared by the transcript and ingress replay for this item. *)
 
-val capture_keeper : base_path:string -> keeper_name:string -> (unit -> bool)
+val capture_keeper :
+  base_path:string -> keeper_name:string -> (unit -> (unit, string) result)
 (** Check the same stable Keeper ID on each use. Older metadata without
     an ID matches only another such read. Missing or unreadable metadata
-    cannot authorize the gateway. *)
+    cannot authorize the gateway. [Error] says why the check failed. *)
 
 type active_admission = May_record | Confirm_only
 type active_message
 
 val active_message :
-  base_path:string -> keeper_name:string -> capture_owner:(unit -> unit -> bool) ->
+  base_path:string -> keeper_name:string ->
+  capture_owner:(unit -> unit -> (unit, string) result) ->
   conversation_id:string -> message_id:string -> active_message
 (** Capture the passive claim and transcript lifetime before the owner
     lookup can yield. [capture_owner ()] returns a fresh recipient check. *)
 
-val active_current : active_message -> bool
+val active_current : active_message -> (unit, string) result
 (** Recheck the receiving Keeper and binding after admission, including
-    delayed receipt and reply attempts. *)
+    delayed receipt and reply attempts. [Error] says why the message is no
+    longer theirs to take. *)
 
 val with_active_admission :
   active_message -> (active_admission -> ('a, string) result) -> ('a, string) result

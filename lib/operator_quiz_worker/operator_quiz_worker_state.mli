@@ -37,7 +37,8 @@ val act : t -> Yojson.Safe.t -> Yojson.Safe.t
     [failed_before_effect] for a dispute it had already written. An
     export writes nothing and its artifact rides on the observation, so
     an export whose observation cannot be read is [failed_before_effect],
-    as it was in the Python worker. *)
+    as it was in the Python worker. A refusal whose observation cannot be
+    read has a null output. *)
 
 val host_requests :
   ?id:Mcp_protocol.Jsonrpc.id -> t -> Yojson.Safe.t -> (Yojson.Safe.t list, string) result

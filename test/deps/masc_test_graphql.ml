@@ -24,7 +24,7 @@ let sources
       ?(keeper_turn_census = Server_keeper_waiting_inventory.keeper_turns_by_name)
       ?(board_reader = Masc_board_handlers.Board_access.Anonymous)
       ?(reads_attachment =
-        fun (_ : Attachment_store.t) (_ : Attachment_store.meta) -> false)
+        fun (_ : Attachment_store.t) (_ : Attachment_store.meta) -> Ok false)
       ?(authz_state = Authz_state.empty)
       ?(observer_instance_id = Build_identity.runtime_instance_id)
       ()

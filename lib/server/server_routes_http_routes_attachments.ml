@@ -630,12 +630,12 @@ let respond_get_error delivery request reqd err =
 
 let authorize_http_read_meta ~store ~(meta : Attachment_store.meta) =
   match meta.retention with
-  | Attachment_store.Durable -> true
+  | Attachment_store.Durable -> Ok true
   | Attachment_store.Ephemeral _ ->
     (match Server_auth_context.current () with
      | Some { Server_auth_context.caller; state } ->
        Server_auth_context.may_read_attachment ~state ~caller store meta
-     | None -> false)
+     | None -> Ok false)
 ;;
 
 let respond_forbidden_ephemeral delivery request reqd =
@@ -662,9 +662,10 @@ let serve_loaded_meta
       request
       reqd
   =
-  if not (may_read store meta)
-  then respond_forbidden_ephemeral delivery request reqd
-  else (
+  match may_read store meta with
+  | Error err -> respond_get_error delivery request reqd err
+  | Ok false -> respond_forbidden_ephemeral delivery request reqd
+  | Ok true ->
     let etag = etag_for_query ~meta query in
     if Http.Response.request_holds_tag ~etag request
     then
@@ -818,7 +819,7 @@ let serve_loaded_meta
                      ~target_format
                      store
                      ~meta
-                     ~raw_bytes)))))
+                     ~raw_bytes))))
 ;;
 
 let serve_attachment_by_sha256 ~base_path ~sha256 request reqd =
@@ -1017,8 +1018,9 @@ let with_loaded_document
          request
          reqd
      | Ok (Some meta) ->
-       if not (may_read store meta)
-       then
+       match may_read store meta with
+       | Error err -> respond_rendition_get_error ~extra_headers request reqd err
+       | Ok false ->
          respond_rendition_err
            ~status:`Forbidden
            ~code:Server_refusal.Code.(Attachment Forbidden_ephemeral_scope)
@@ -1026,7 +1028,7 @@ let with_loaded_document
            ~extra_headers
            request
            reqd
-       else (
+       | Ok true ->
          match document_format_of_meta meta with
          | None ->
            respond_rendition_err
@@ -1052,7 +1054,7 @@ let with_loaded_document
                 request
                 reqd
             | Ok (Some source_bytes) ->
-              k ~store ~meta ~format ~source_bytes)))
+              k ~store ~meta ~format ~source_bytes))
 ;;
 
 let resolve_once (runner : Document_renderer.runner) =
@@ -1548,9 +1550,10 @@ let serve_get_subpath_with_runner ?runner ~may_read ~extra_headers ~base_path re
                request
                reqd
            | Ok (Some meta) ->
-             if not (may_read store meta)
-             then respond_forbidden_ephemeral Dashboard request reqd
-             else
+             match may_read store meta with
+             | Error err -> respond_get_error Dashboard request reqd err
+             | Ok false -> respond_forbidden_ephemeral Dashboard request reqd
+             | Ok true ->
                respond_json_value_with_cors
                  ~status:`OK
                  request

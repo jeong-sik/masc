@@ -32,6 +32,12 @@ let with_temp_base_path f =
   | Error e -> raise e
 ;;
 
+let holds_pin store ~keeper ~sha256 =
+  match A.check_ephemeral_pin store ~keeper ~sha256 with
+  | Ok held -> held
+  | Error detail -> Alcotest.fail ("pin check failed: " ^ detail)
+;;
+
 let make_png ~width ~height ~seed =
   let rgb =
     String.init (width * height * 3) (fun i -> Char.chr ((i + seed) land 0xff))
@@ -660,17 +666,9 @@ let test_ephemeral_lru_and_promotion () =
       |> Result.get_ok
     in
     Alcotest.(check string) "same id across keepers" ma.id mb.id;
-    Alcotest.(check bool) "alpha has pin" true (A.has_ephemeral_pin store ~keeper:"alpha" ~sha256:ma.sha256);
-    Alcotest.(check bool) "beta has pin" true (A.has_ephemeral_pin store ~keeper:"beta" ~sha256:ma.sha256);
-    Alcotest.(check bool) "gamma has no pin" false (A.has_ephemeral_pin store ~keeper:"gamma" ~sha256:ma.sha256);
-    (match A.check_ephemeral_pin store ~keeper:"beta" ~sha256:ma.sha256 with
-     | Ok true -> ()
-     | Ok false -> Alcotest.fail "beta pin present must not fold into absent"
-     | Error detail -> Alcotest.fail ("beta pin check failed: " ^ detail));
-    (match A.check_ephemeral_pin store ~keeper:"gamma" ~sha256:ma.sha256 with
-     | Ok false -> ()
-     | Ok true -> Alcotest.fail "gamma pin tri-state said present"
-     | Error detail -> Alcotest.fail ("gamma pin check failed: " ^ detail));
+    Alcotest.(check bool) "alpha has pin" true (holds_pin store ~keeper:"alpha" ~sha256:ma.sha256);
+    Alcotest.(check bool) "beta has pin" true (holds_pin store ~keeper:"beta" ~sha256:ma.sha256);
+    Alcotest.(check bool) "gamma has no pin" false (holds_pin store ~keeper:"gamma" ~sha256:ma.sha256);
     Alcotest.(check bool) "alpha can read" true (A.can_keeper_read store ~keeper:"alpha" ~id_or_sha256:ma.id |> Result.get_ok);
     Alcotest.(check bool) "beta can read" true (A.can_keeper_read store ~keeper:"beta" ~id_or_sha256:ma.id |> Result.get_ok);
     Alcotest.(check bool) "gamma cannot read" false (A.can_keeper_read store ~keeper:"gamma" ~id_or_sha256:ma.id |> Result.get_ok);
@@ -686,9 +684,9 @@ let test_ephemeral_lru_and_promotion () =
          store
          ~bytes:other
        |> Result.get_ok);
-    Alcotest.(check bool) "alpha pin evicted" false (A.has_ephemeral_pin store ~keeper:"alpha" ~sha256:ma.sha256);
+    Alcotest.(check bool) "alpha pin evicted" false (holds_pin store ~keeper:"alpha" ~sha256:ma.sha256);
     Alcotest.(check bool) "alpha can no longer read" false (A.can_keeper_read store ~keeper:"alpha" ~id_or_sha256:ma.id |> Result.get_ok);
-    Alcotest.(check bool) "beta pin survives alpha eviction" true (A.has_ephemeral_pin store ~keeper:"beta" ~sha256:ma.sha256);
+    Alcotest.(check bool) "beta pin survives alpha eviction" true (holds_pin store ~keeper:"beta" ~sha256:ma.sha256);
     Alcotest.(check bool) "beta can still read after alpha eviction" true (A.can_keeper_read store ~keeper:"beta" ~id_or_sha256:ma.id |> Result.get_ok);
     (match A.get_bytes store ~id:ma.id with
      | Ok (Some b) -> Alcotest.(check string) "shared blob survives alpha eviction" shared b
@@ -729,7 +727,7 @@ let test_ephemeral_lru_and_promotion () =
          store
          ~bytes:p2
        |> Result.get_ok);
-    Alcotest.(check bool) "alpha pin evicted on corrupt meta" false (A.has_ephemeral_pin store ~keeper:"alpha" ~sha256:m1.sha256);
+    Alcotest.(check bool) "alpha pin evicted on corrupt meta" false (holds_pin store ~keeper:"alpha" ~sha256:m1.sha256);
     (match A.get_bytes store ~id:m1.id with
      | Ok (Some b) -> Alcotest.(check string) "blob preserved fail-closed when meta is corrupt" p1 b
      | Ok None -> Alcotest.fail "blob was wrongly deleted despite corrupt metadata"
@@ -776,7 +774,7 @@ let test_ephemeral_lru_and_promotion () =
               store
               ~bytes:p2
             |> Result.get_ok));
-    Alcotest.(check bool) "alpha pin evicted while sibling dir unreadable" false (A.has_ephemeral_pin store ~keeper:"alpha" ~sha256:m1.sha256);
+    Alcotest.(check bool) "alpha pin evicted while sibling dir unreadable" false (holds_pin store ~keeper:"alpha" ~sha256:m1.sha256);
     (match A.get_bytes store ~id:m1.id with
      | Ok (Some b) ->
        Alcotest.(check string) "blob preserved fail-closed when sibling keeper dir is unreadable" p1 b
@@ -1620,7 +1618,7 @@ let test_a_save_is_one_job_on_the_pool () =
     Alcotest.(check bool) "the first is evicted" true
       (A.evicted_marker_exists store ~sha256:first);
     Alcotest.(check bool) "the second is kept" true
-      (A.has_ephemeral_pin store ~keeper:"k" ~sha256:second))
+      (holds_pin store ~keeper:"k" ~sha256:second))
 ;;
 
 (* The dashboard reads the same rows (attachments.test.ts): a name the store

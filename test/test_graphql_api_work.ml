@@ -1450,7 +1450,7 @@ let test_node_answers_like_its_root () =
   let run ?variables_json caller query =
     exec_ok ~config ~caller ~reads_keeper:(Fun.const true)
       ~board_reader:Masc_board_handlers.Board_access.Operator
-      ~reads_attachment:(fun _ _ -> true) ?variables_json
+      ~reads_attachment:(fun _ _ -> Ok true) ?variables_json
       query
   in
   let error_messages json =

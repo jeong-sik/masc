@@ -1371,16 +1371,6 @@ let check_ephemeral_pin_unlocked t ~keeper ~sha256 =
       Error (Printf.sprintf "ephemeral entry %s is not a directory" keeper_dir))
 ;;
 
-let has_ephemeral_pin_unlocked t ~keeper ~sha256 =
-  match check_ephemeral_pin_unlocked t ~keeper ~sha256 with
-  | Ok present -> present
-  | Error _ -> false
-;;
-
-let has_ephemeral_pin t ~keeper ~sha256 =
-  with_store_lock (fun () -> has_ephemeral_pin_unlocked t ~keeper ~sha256)
-;;
-
 let check_ephemeral_pin t ~keeper ~sha256 =
   with_store_lock (fun () -> check_ephemeral_pin_unlocked t ~keeper ~sha256)
 ;;
@@ -1395,7 +1385,8 @@ let can_keeper_read t ~keeper ~id_or_sha256 =
       | Ok None -> Ok false
       | Ok (Some { retention = Durable; _ }) -> Ok true
       | Ok (Some { retention = Ephemeral _; _ }) ->
-        Ok (has_ephemeral_pin_unlocked t ~keeper ~sha256))
+        check_ephemeral_pin_unlocked t ~keeper ~sha256
+        |> Result.map_error (fun detail -> Read_failed detail))
 ;;
 
 let is_pinned_elsewhere_unlocked t ~excluding_keeper sha256 =

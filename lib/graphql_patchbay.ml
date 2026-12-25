@@ -1884,9 +1884,8 @@ let make_fields (type ctx)
         match authorize_dock ctx with
         | Error msg -> Error msg
         | Ok (config, access, caller, reader) ->
-            Ok
-              (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-                   Graphql_patch_edits.dock_patch ~config ~access ~caller ~reader drop)))
+            Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+                Graphql_patch_edits.dock_patch ~config ~access ~caller ~reader drop))
       ~check_targets:(fun ctx drag ->
         match authorize_dock_targets ctx with
         | Error msg -> Error msg

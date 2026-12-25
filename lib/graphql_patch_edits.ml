@@ -367,26 +367,27 @@ let enabled_patches (patches : Patchbay_toml.patch_doc list) =
 let dock_patch ~(config : Workspace_utils.config)
     ~(access : Lane_addon_sources.access) ~(caller : Patchbay_toml.caller) ~reader
     (drop : Graphql_patchbay_dock.drop) :
-    Graphql_patch_view.patch_view Graphql_patchbay_dock.drop_outcome =
+    (Graphql_patch_view.patch_view Graphql_patchbay_dock.drop_outcome, Gql_field_error.t)
+    result =
   match dock_ground ~config ~access ~caller drop.draft with
-  | Error reason -> Graphql_patchbay_dock.Invalid_draft reason
+  | Error reason -> Ok (Graphql_patchbay_dock.Invalid_draft reason)
   | Ok ground -> (
-      let catalog =
+      let open Result.Syntax in
+      let+ catalog =
         let open Patchbay_drop_board in
         match drop.subject with
-        | Drag_module_template Tpl_schedule ->
-            {
-              ground.dock_catalog with
-              schedules =
-                (match Offered_jacks.patchbay_schedules config ~reader with
-                 | Ok schedule_ids -> schedule_ids
-                 | Error _ -> []);
-            }
+        | Drag_module_template Tpl_schedule -> (
+            match Offered_jacks.patchbay_schedules config ~reader with
+            | Ok schedules -> Ok { ground.dock_catalog with schedules }
+            | Error error ->
+                Log.Misc.warn "graphql patchbayDock: %s"
+                  (Schedule_store.read_error_to_string error);
+                Error (Gql_field_error.Failed "schedule store ledger could not be read"))
         | Drag_module_template
             (Tpl_keeper | Tpl_group | Tpl_goal | Tpl_fusion | Tpl_board
             | Tpl_addon | Tpl_tool | Tpl_utility_gate | Tpl_utility_switch)
         | Drag_module_bound _ | Drag_cable_from_jack _ | Drag_cable_from_card _ ->
-            ground.dock_catalog
+            Ok ground.dock_catalog
       in
       match
         Patchbay_dock.dock ~is_admin:ground.dock_is_admin

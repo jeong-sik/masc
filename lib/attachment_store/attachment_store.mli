@@ -351,16 +351,12 @@ val promote_to_durable : t -> id:string -> (meta option, get_error) result
 (** Atomically promote an [Ephemeral] attachment to [Durable]. Returns [Ok None]
     if absent. *)
 
-val has_ephemeral_pin : t -> keeper:string -> sha256:string -> bool
-(** [true] iff [keeper] currently holds an owned regular ephemeral pin for
-    the validated 64-hex [sha256] under [ephemeral/<keeper>/<sha256>]. *)
-
 val check_ephemeral_pin : t -> keeper:string -> sha256:string -> (bool, string) result
-(** Tri-state read of [keeper]'s ephemeral pin for the validated 64-hex
-    [sha256]: [Ok true] when the pin file is present, [Ok false] when it is
-    absent, [Error _] when the check itself failed, so callers can tell "no
-    pin" from "cannot tell". {!has_ephemeral_pin} folds [Error _] into
-    [false]. *)
+(** Whether [keeper] currently holds an owned regular ephemeral pin for the
+    validated 64-hex [sha256] under [ephemeral/<keeper>/<sha256>]: [Ok true]
+    when the pin file is present, [Ok false] when it is absent, [Error _] when
+    the check itself failed, so callers can tell "no pin" from "cannot
+    tell". *)
 
 val evicted_marker_exists : t -> sha256:string -> bool
 (** Whether an ephemeral LRU eviction marker survives for the validated
@@ -373,7 +369,8 @@ val can_keeper_read :
 (** [Ok true] iff the attachment exists and is either [Durable] or currently
     pinned as ephemeral by [keeper] (even if another keeper originally wrote
     the shared blob and later evicted its own pin). [Ok false] when absent
-    or ephemeral without a pin owned by [keeper]. *)
+    or ephemeral without a pin owned by [keeper]. [Error _] when the metadata
+    or the pin could not be read. *)
 
 val list_ephemeral : t -> keeper:string -> (meta list, string) result
 (** List currently pinned ephemeral attachments for [keeper], newest first. *)

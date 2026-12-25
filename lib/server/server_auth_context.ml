@@ -77,14 +77,21 @@ let may_read_attachment
       (meta : Attachment_store.meta)
   =
   match meta.retention with
-  | Attachment_store.Durable -> true
+  | Attachment_store.Durable -> Ok true
   | Attachment_store.Ephemeral _ ->
     let actor = actor_of_principal caller.Auth_gate.principal in
     let keepers = actor :: visible_keeper_names ~state caller in
-    Systhread_host.run ~label:__FUNCTION__ (fun () ->
-      List.exists
-        (fun keeper -> Attachment_store.has_ephemeral_pin store ~keeper ~sha256:meta.sha256)
-        keepers)
+    (* One held pin is enough, so a pin that cannot be read decides the answer
+       only when no other one is held. *)
+    let rec any_held otherwise = function
+      | [] -> otherwise
+      | keeper :: rest ->
+        (match Attachment_store.check_ephemeral_pin store ~keeper ~sha256:meta.sha256 with
+         | Ok true -> Ok true
+         | Ok false -> any_held otherwise rest
+         | Error detail -> any_held (Error (Attachment_store.Read_failed detail)) rest)
+    in
+    Systhread_host.run ~label:__FUNCTION__ (fun () -> any_held (Ok false) keepers)
 ;;
 
 type keeper_access_scope = Keeper_access_scope.t =

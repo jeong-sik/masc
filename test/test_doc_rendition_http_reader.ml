@@ -117,7 +117,7 @@ let put_attachment ~base_path ?filename ~bytes () =
 let dispatch_subpath
       ~base_path
       ~runner
-      ?(may_read = fun _ _ -> true)
+      ?(may_read = fun _ _ -> Ok true)
       ?(extra_headers = [])
       ?(headers = [])
       ~path
@@ -677,7 +677,7 @@ let test_refusal_and_ephemeral_403 () =
         (dispatch_subpath
            ~base_path
            ~runner
-           ~may_read:(fun _ _ -> false)
+           ~may_read:(fun _ _ -> Ok false)
            ~path:path_rend
            ())
     in

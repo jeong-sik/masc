@@ -27,7 +27,10 @@ type comment_row
 
 type attachment_reader = {
   store : Attachment_store.t;
-  reads_attachment : Attachment_store.t -> Attachment_store.meta -> bool;
+  reads_attachment :
+    Attachment_store.t ->
+    Attachment_store.meta ->
+    (bool, Attachment_store.get_error) result;
       (** Whether the caller may read this attachment. *)
 }
 

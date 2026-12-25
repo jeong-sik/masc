@@ -33,7 +33,10 @@ let recipient ~base_path ~keeper_name =
     match Keeper_meta_store.read_meta_file_path_read_only ~ownership_root:base_path path with
     | Ok (Some meta) when String.equal meta.name keeper_name -> Ok (of_id meta.keeper_id)
     | Ok None -> Ok Transcript_only
-    | Ok (Some _) | Error _ -> Error "cannot verify Discord Keeper metadata"
+    | Ok (Some meta) ->
+      Error (Printf.sprintf "cannot verify Discord Keeper metadata: %s names %s" path meta.name)
+    | Error Keeper_meta_store.(Unreadable detail | Invalid_json detail | Not_current detail) ->
+      Error (Printf.sprintf "cannot verify Discord Keeper metadata: %s: %s" path detail)
 ;;
 
 type ownership = Current | Replaced | Unknown
@@ -49,13 +52,17 @@ let ownership ~current expected =
 
 let capture_keeper ~base_path ~keeper_name =
   let read () = recipient ~base_path ~keeper_name in
+  let no_metadata = "the Keeper has no metadata" in
   match read () with
-  | Error _ | Ok Transcript_only -> Fun.const false
+  | Error detail -> Fun.const (Error detail)
+  | Ok Transcript_only -> Fun.const (Error no_metadata)
   | Ok ((Identified _ | Uidless) as expected) ->
     fun () ->
-      match read () with
-      | Ok current -> ownership ~current expected = Current
-      | Error _ -> false
+      let* current = read () in
+      match ownership ~current expected with
+      | Current -> Ok ()
+      | Replaced -> Error "the Keeper was replaced"
+      | Unknown -> Error no_metadata
 ;;
 
 type attention =
@@ -576,7 +583,7 @@ type active_admission = May_record | Confirm_only
 type active_message =
   { base_path : string
   ; keeper_name : string
-  ; current_owner : unit -> bool
+  ; current_owner : unit -> (unit, string) result
   ; held : unit -> bool
   ; held_on_arrival : bool
   }
@@ -600,7 +607,10 @@ let active_message ~base_path ~keeper_name ~capture_owner ~conversation_id ~mess
   let same_lifetime = until_purged ~base_path ~keeper_name in
   let held_on_arrival = held () in
   let present = capture_owner () in
-  let current_owner () = present () && same_lifetime () in
+  let current_owner () =
+    let* () = present () in
+    if same_lifetime () then Ok () else Error "the Keeper's conversation was purged"
+  in
   { base_path; keeper_name; current_owner; held; held_on_arrival }
 ;;
 
@@ -612,8 +622,8 @@ let configuration_available ~base_path ~keeper_name =
 ;;
 
 let active_current message =
-  message.current_owner ()
-  && Result.is_ok (configuration_available ~base_path:message.base_path ~keeper_name:message.keeper_name)
+  let* () = message.current_owner () in
+  configuration_available ~base_path:message.base_path ~keeper_name:message.keeper_name
 ;;
 
 let remember key retry =
@@ -642,8 +652,8 @@ let with_admission_lock ~base_path ~keeper_name f =
 
 let with_active_admission message f =
   with_admission_lock ~base_path:message.base_path ~keeper_name:message.keeper_name (fun () ->
-    if not (message.current_owner ()) then Error "Discord message owner or binding changed"
-    else if message.held_on_arrival || message.held () then f Confirm_only
+    let* () = message.current_owner () in
+    if message.held_on_arrival || message.held () then f Confirm_only
     else f May_record)
 ;;
 

@@ -1006,7 +1006,7 @@ let accept_message_create
     (* The ingress lane survives both gateway restarts and Keeper removal.
        Each send attempt still needs the original owner, route and bot. *)
     let authorize () =
-      Keeper_discord_passive_inbox.active_current active_message
+      Result.is_ok (Keeper_discord_passive_inbox.active_current active_message)
       && current_installation ()
     in
     let post = post ~authorize in
@@ -1189,11 +1189,26 @@ let accept_message_create
               ~dispatch:(fun delivery -> select ~model_choice ~delivery)
               ~content:question ~text:question ~rich_omitted:false ~authored_text:question
     in
+    let admitted =
+      let open Result.Syntax in
+      let* action =
+        Keeper_discord_passive_inbox.with_active_admission active_message
+          (fun permission -> Ok (decide permission))
+      in
+      match action with
+      | None -> Ok None
+      | Some _ ->
+        let+ () = Keeper_discord_passive_inbox.active_current active_message in
+        action
+    in
     let outcome =
-      match Keeper_discord_passive_inbox.with_active_admission active_message
-              (fun permission -> Ok (decide permission)) with
-      | Ok (Some _ as action) when Keeper_discord_passive_inbox.active_current active_message -> action
-      | Ok _ | Error _ -> None
+      match admitted with
+      | Ok action -> action
+      | Error detail ->
+        Log.Server.error "discord admission failed (channel=%s keeper=%s): %s"
+          channel_id keeper_name detail;
+        Discord_observability.record_inbound_dispatch Discord_observability.Gate_error;
+        None
     in
     match Option.map (fun run -> run ()) outcome with
     | None -> None
@@ -1477,10 +1492,7 @@ let handle_ambient ~(resolution : State.keeper_binding_resolution) ~active_messa
                 admit ~redact:Fun.id ~refresh:Fun.id ~content
                 |> Result.map_error original_error_detail)
         in
-        let still_current () =
-          if Keeper_discord_passive_inbox.active_current active_message then Ok ()
-          else Error "Discord wake owner or binding changed"
-        in
+        let still_current () = Keeper_discord_passive_inbox.active_current active_message in
         project_wake ~base_dir ~keeper_name ~guild_id ~message_id ~author_id
           ~channel ~still_current original
       in
@@ -1655,15 +1667,16 @@ let submit_message ?deliver ?(react = react_with_receipt) ~current_installation
          let capture_owner () =
            let present = capture_keeper ~base_dir ~keeper_name:resolution.keeper_name in
            fun () ->
-             present () &&
+             let open Result.Syntax in
+             let* () = present () in
              match State.current_binding ~base_path:base_dir ~channel_id ~guild_id
                      ~parent_channel_id:resolution.parent_channel_id with
-             | Ok (Some current) -> current = resolution
-             | Ok None -> false
+             | Ok (Some current) when current = resolution -> Ok ()
+             | Ok (Some _ | None) -> Error "the Discord binding changed"
              | Error why ->
-               Log.Server.warn "Discord delivery check failed: %s"
-                 (State.binding_lookup_error_to_string why);
-               false
+               let detail = State.binding_lookup_error_to_string why in
+               Log.Server.warn "Discord delivery check failed: %s" detail;
+               Error detail
          in
          Keeper_discord_passive_inbox.active_message ~base_path:base_dir
            ~keeper_name:resolution.keeper_name ~capture_owner ~message_id
@@ -1804,7 +1817,7 @@ let submit_message ?deliver ?(react = react_with_receipt) ~current_installation
 let passive_owner ~base_dir ~keeper_name =
   let same_lifetime = Keeper_discord_passive_inbox.until_purged ~base_path:base_dir ~keeper_name in
   let present = capture_keeper ~base_dir ~keeper_name in
-  fun () -> present () && same_lifetime ()
+  fun () -> Result.is_ok (present ()) && same_lifetime ()
 ;;
 
 (* A cold start has no in-memory gateway callback. Recheck the original
@@ -1843,7 +1856,8 @@ let replay_deferred ~base_dir ~keeper_name ~current_owner held =
     in
     let admit_locked route =
       let active = Keeper_discord_passive_inbox.active_message ~base_path ~keeper_name
-          ~capture_owner:(fun () -> current_owner)
+          ~capture_owner:(fun () () ->
+            if current_owner () then Ok () else Error "Discord recipient unavailable")
           ~conversation_id:conversation.conversation_id ~message_id in
       match Keeper_discord_passive_inbox.with_active_admission active
               (fun _ -> Ok (admit route)) with

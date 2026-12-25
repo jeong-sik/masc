@@ -80,10 +80,6 @@ val cost_status_for_event :
 val cost_label_usage_missing : string
 val cost_label_agent_core_cost_unreported : string
 
-val redact_inference_telemetry_json : Yojson.Safe.t -> Yojson.Safe.t
-(** Redact provider/model identity fields from AGENT_CORE inference telemetry while
-    preserving non-identifying runtime counters and timings. *)
-
 val inference_telemetry_to_runtime_json :
   Agent_core.Types.inference_telemetry -> Yojson.Safe.t
 (** JSON projection for keeper-facing persistence/API surfaces.  Concrete

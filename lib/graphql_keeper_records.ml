@@ -375,9 +375,8 @@ let keeper_checkpoints_typ =
             t.inventory.history_errors)
       ]
 
-(* The window of one Keeper's newest metrics rows. The TUI trace screen reads
-   the turn points and the counters; the chart payloads the dashboard carries
-   (usage, prompt, runtime, telemetry) stay on the REST route. *)
+(* The window of one Keeper's newest metrics rows: the turn points and the
+   counters of the TUI trace screen. *)
 type keeper_metrics =
   { keeper : string
   ; metrics : Keeper_metrics_window.read

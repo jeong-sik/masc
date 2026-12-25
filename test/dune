@@ -1829,7 +1829,6 @@
   test_config_dir_resolver
   test_workspace_tasks
   test_dashboard_tool_failure_parity
-  test_eval_feed
   test_verification_requests_page
   test_tool_quality_classify
   test_terminal_size
@@ -1964,7 +1963,6 @@
   test_workspace_tasks_roster
   test_workspace_tasks_transition
   test_dashboard_tool_failure_parity
-  test_eval_feed
   test_verification_requests_page
   test_tool_quality_classify
   test_terminal_size
@@ -2841,7 +2839,6 @@
 
 (include stanzas/test_keeper_gate_tool_events.inc)
 
-(include stanzas/test_dashboard_keeper_metrics_10286.inc)
 
 (include stanzas/test_dashboard_keeper_create_owner.inc)
 

@@ -20,10 +20,8 @@ type skill_load_reason =
 type t =
   { keeper_name : string
   ; runtime_id : string
-  ; official_client_kind : string
   ; tool_delivery : tool_delivery
   ; native_posture : Runtime_native_tools.posture option
-  ; masc_enabled : bool
   ; skill_names : string list option
   ; tool_deny : string list
   ; unavailable_skill_names : Keeper_skill_catalog.configured_name_unavailable list
@@ -73,14 +71,6 @@ let rec collect_rows = function
     Result.bind (Result.map_error (fun error -> Tool_schema_error error) row) (fun row ->
       Result.map (fun rows -> row :: rows) (collect_rows rest))
 
-let client_kind (runtime : Runtime_instance.t) =
-  match runtime.execution with
-  | Runtime_execution.Agent_core _ -> "agent_core"
-  | Runtime_execution.Codex_app_server _ -> "codex"
-  | Runtime_execution.Claude_code _ -> "claude_code"
-  | Runtime_execution.Acp _ -> "acp"
-;;
-
 let descriptor_schema_tool (descriptor : Keeper_tool_descriptor.t) name =
   Tool_bridge.agent_core_tool_of_masc_with_execution_env
     ~name
@@ -108,7 +98,6 @@ let project
       ~keeper_name
       ~runtime_id
       ~skills_left_out
-      ~official_client_kind
       ~tool_delivery
       ~native_posture
       ~tool_deny
@@ -257,10 +246,8 @@ let project
     Ok
       { keeper_name
       ; runtime_id
-      ; official_client_kind
       ; tool_delivery
       ; native_posture
-      ; masc_enabled = Keeper_masc_tools.any masc_tools
       ; skill_names
       ; tool_deny
       ; unavailable_skill_names =
@@ -496,7 +483,6 @@ let resolve ~config ~keeper_name =
                      ~lane_addon_exports:snapshot.exports
                      ~keeper_name
                      ~runtime_id
-                     ~official_client_kind:(client_kind runtime)
                      ~tool_delivery:(runtime_tool_delivery runtime)
                      ~native_posture
                      ~tool_deny:profile_defaults.tool_deny

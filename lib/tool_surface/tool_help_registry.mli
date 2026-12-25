@@ -45,9 +45,8 @@ val definition_source : string -> string option
     Read from the embedded file list, not composed from the name, so it never
     names a file that is not there. *)
 
-val references : string -> string list * string list
-(** Documentation references and prompt hints for an inventory name.
-    Render only the hints needed by this request. *)
+val doc_refs : string -> string list
+(** The documentation references a tool's name declares. *)
 
 val entry_of_schema : Masc_domain.tool_schema -> help_entry
 (** The authored help table or a schema-derived entry. *)

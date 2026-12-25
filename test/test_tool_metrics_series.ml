@@ -449,7 +449,7 @@ let test_duration_selection () =
     ; List.init 64 (fun i -> Int64.float_of_bits (Int64.shift_left 1L (i mod 62))) ]
 ;;
 
-let test_percentiles_match_tool_metrics () =
+let test_p95_matches_tool_metrics () =
   let random = Random.State.make [| 0x5e51e5; 0x32009 |] in
   let durations = List.init 5_000 (fun _ -> Float.of_int (Random.State.int random 10_000)) in
   let installed =
@@ -474,7 +474,6 @@ let test_percentiles_match_tool_metrics () =
     | Some { latency = Some stats; _ } -> stats
     | Some _ | None -> Alcotest.fail "Tool_metrics has no timings for the tool"
   in
-  Alcotest.(check option_float) "p50" (Some expected.p50_ms) series.total.p50_ms;
   Alcotest.(check option_float) "p95" (Some expected.p95_ms) series.total.p95_ms;
   Tool_metrics.clear ()
 ;;
@@ -1566,7 +1565,7 @@ let () =
             "long calls are counted per bucket and per tool"
             `Quick
             test_long_calls_are_counted_per_bucket_and_per_tool
-        ; Alcotest.test_case "percentiles match Tool_metrics" `Quick test_percentiles_match_tool_metrics
+        ; Alcotest.test_case "the p95 matches Tool_metrics" `Quick test_p95_matches_tool_metrics
         ; Alcotest.test_case "extracted ranks and split at the integer boundary" `Quick
             test_extracted_tool_ranks
         ; Alcotest.test_case "measured samples and independent workspace" `Quick

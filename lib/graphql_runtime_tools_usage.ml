@@ -88,9 +88,7 @@ type effective_keeper_tool_view =
 type effective_keeper_surface_available_view =
   { eks_keeper_name : string
   ; eks_runtime_id : string
-  ; eks_official_client_kind : string
   ; eks_tool_delivery : tool_delivery
-  ; eks_masc_enabled : bool
   ; eks_tool_surface_bytes : int
   ; eks_skill_tool_surface_bytes : int
   ; eks_skill_discovery_bytes : int
@@ -112,8 +110,7 @@ type effective_keeper_surface_view =
   | Surface_unavailable of effective_keeper_surface_unavailable_view
 
 type catalog =
-  { generated_at : string
-  ; report : Tool_unified.t
+  { report : Tool_unified.t
   ; tools : tool_row list
   }
 
@@ -156,9 +153,7 @@ let effective_keeper_surface_of_outcome = function
       Surface_available
         { eks_keeper_name = s.keeper_name
         ; eks_runtime_id = s.runtime_id
-        ; eks_official_client_kind = s.official_client_kind
         ; eks_tool_delivery
-        ; eks_masc_enabled = s.masc_enabled
         ; eks_tool_surface_bytes = s.tool_surface_bytes
         ; eks_skill_tool_surface_bytes = s.skill_tool_surface_bytes
         ; eks_skill_discovery_bytes = s.skill_discovery_bytes
@@ -193,8 +188,7 @@ let read_catalog config =
         ; boundary = tool_boundary ~addon_tools entry
         }
       in
-      { generated_at = Masc_domain.now_iso ()
-      ; report
+      { report
       ; tools = List.map row (Tool_misc_introspection.inventory registry)
       })
 
@@ -507,21 +501,11 @@ let make_fields (type ctx window_kind)
             ~args:Arg.[]
             ~resolve:(fun _ (s : effective_keeper_surface_available_view) ->
               s.eks_runtime_id)
-        ; Schema.field "officialClientKind"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (s : effective_keeper_surface_available_view) ->
-              s.eks_official_client_kind)
         ; Schema.field "toolDelivery"
             ~typ:(Schema.non_null tool_delivery_typ)
             ~args:Arg.[]
             ~resolve:(fun _ (s : effective_keeper_surface_available_view) ->
               s.eks_tool_delivery)
-        ; Schema.field "mascEnabled"
-            ~typ:(Schema.non_null Schema.bool)
-            ~args:Arg.[]
-            ~resolve:(fun _ (s : effective_keeper_surface_available_view) ->
-              s.eks_masc_enabled)
         ; Schema.field "toolSurfaceBytes"
             ~typ:(Schema.non_null Schema.int)
             ~args:Arg.[]
@@ -595,54 +579,6 @@ let make_fields (type ctx window_kind)
   let surface_as_unavailable =
     Schema.add_type effective_surface_typ surface_unavailable_typ
   in
-  let tool_distribution_typ =
-    Schema.obj "DashboardToolDistribution"
-      ~fields:
-        [ Schema.field "total"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (d : Tool_unified.distribution) -> d.total)
-        ; Schema.field "publicCount"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (d : Tool_unified.distribution) -> d.public)
-        ; Schema.field "visible"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (d : Tool_unified.distribution) -> d.visible)
-        ; Schema.field "hidden"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (d : Tool_unified.distribution) -> d.total - d.visible)
-        ]
-  in
-  let catalog_usage_typ =
-    Schema.obj "DashboardToolCatalogUsage"
-      ~fields:
-        [ Schema.field "visibleTotal"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (c : Tool_unified.t) -> c.distribution.visible)
-        ; Schema.field "visibleCalled"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (c : Tool_unified.t) -> c.coverage.visible_called)
-        ; Schema.field "visibleWithoutObservedCall"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (c : Tool_unified.t) ->
-              List.length c.never_called)
-        ; Schema.field "hiddenCalled"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (c : Tool_unified.t) -> c.coverage.hidden_called)
-        ; Schema.field "outsideCatalogCalled"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (c : Tool_unified.t) ->
-              c.coverage.outside_catalog_called)
-        ]
-  in
   let tool_boundary_typ =
     Schema.enum "DashboardToolBoundary"
       ~values:
@@ -651,17 +587,9 @@ let make_fields (type ctx window_kind)
            all_of_tool_boundary)
   in
   let usage_row_typ =
-    let timing name (get : Tool_metrics.latency -> float) =
-      Schema.field name ~typ:Schema.float ~args:Arg.[]
-        ~resolve:(fun _ (r : Tool_unified.measured) -> Option.map get r.stats.latency)
-    in
     Schema.obj "DashboardToolUsageRow"
       ~fields:
-        [ Schema.field "name"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : Tool_unified.measured) -> r.stats.tool_name)
-        ; Schema.field "publicNames"
+        [ Schema.field "publicNames"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
             ~args:Arg.[]
             ~resolve:(fun _ (r : Tool_unified.measured) -> r.public_names)
@@ -669,10 +597,6 @@ let make_fields (type ctx window_kind)
             ~typ:(Schema.non_null Schema.int)
             ~args:Arg.[]
             ~resolve:(fun _ (r : Tool_unified.measured) -> r.stats.call_count)
-        ; Schema.field "successCount"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : Tool_unified.measured) -> r.stats.success_count)
         ; Schema.field "deferredCount"
             ~typ:(Schema.non_null Schema.int)
             ~args:Arg.[]
@@ -686,10 +610,13 @@ let make_fields (type ctx window_kind)
             ~args:Arg.[]
             ~resolve:(fun _ (r : Tool_unified.measured) ->
               Tool_metrics.duration_observed_count r.stats)
-        ; timing "p50Ms" (fun t -> t.p50_ms)
-        ; timing "p95Ms" (fun t -> t.p95_ms)
-        ; timing "p99Ms" (fun t -> t.p99_ms)
-        ; timing "meanMs" (fun t -> t.mean_ms)
+        ; Schema.field "p95Ms"
+            ~typ:Schema.float
+            ~args:Arg.[]
+            ~resolve:(fun _ (r : Tool_unified.measured) ->
+              Option.map
+                (fun (latency : Tool_metrics.latency) -> latency.p95_ms)
+                r.stats.latency)
         ]
   in
   let inventory_entry_typ =
@@ -710,8 +637,6 @@ let make_fields (type ctx window_kind)
             ~resolve:(fun _ (row : tool_row) -> row.usage)
         ; fact "description" (Schema.non_null Schema.string)
             (fun entry -> entry.description)
-        ; fact "dispatchRegistered" (Schema.non_null Schema.bool)
-            (fun entry -> entry.dispatch_registered)
         ; catalog_fact "directCallAllowed" Schema.bool
             Tool_catalog.direct_call_allowed_of_metadata
         ; catalog_fact "visibility" Schema.string (fun meta ->
@@ -724,53 +649,27 @@ let make_fields (type ctx window_kind)
         ; fact "surfaces" strings (fun entry ->
             List.map Capability_registry.surface_to_string entry.surfaces)
         ; fact "docRefs" strings (fun entry -> entry.doc_refs)
-        ; fact "promptHints" strings (fun entry -> entry.prompt_hints)
         ; Schema.field "boundary" ~typ:(Schema.non_null tool_boundary_typ)
             ~args:Arg.[]
             ~resolve:(fun _ (row : tool_row) -> row.boundary)
         ]
   in
-  let named_entry_typ =
-    Schema.obj "DashboardToolNamedEntry"
-      ~fields:
-        [ Schema.field "name"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (n : Tool_unified.named) -> n.name)
-        ; Schema.field "publicNames"
-            ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
-            ~args:Arg.[]
-            ~resolve:(fun _ (n : Tool_unified.named) -> n.public_names)
-        ]
-  in
   let tools_typ =
-    let int = Schema.non_null Schema.int in
-    let rows typ = Schema.non_null (Schema.list (Schema.non_null typ)) in
-    let read name typ get =
-      Schema.field name ~typ ~args:Arg.[]
-        ~resolve:(fun _ (read : dashboard_tools) -> get read.catalog)
-    in
-    let measured name typ get =
-      read name typ (fun catalog -> get catalog.report)
+    let measured name get =
+      Schema.field name ~typ:(Schema.non_null Schema.int) ~args:Arg.[]
+        ~resolve:(fun _ (read : dashboard_tools) -> get read.catalog.report)
     in
     Schema.obj "DashboardTools"
       ~fields:
-        [ read "generatedAt" (Schema.non_null Schema.string)
-            (fun catalog -> catalog.generated_at)
-        ; measured "totalCalls" int (fun report -> report.total_calls)
-        ; measured "distinctToolsCalled" int (fun report ->
-            List.length report.by_tool)
-        ; measured "registeredCount" int (fun report -> report.registered_count)
-        ; measured "neverCalledCount" int (fun report ->
-            List.length report.never_called)
-        ; measured "toolDistribution" (Schema.non_null tool_distribution_typ)
-            (fun report -> report.distribution)
-        ; measured "catalogUsage" (Schema.non_null catalog_usage_typ) Fun.id
-        ; read "tools" (rows inventory_entry_typ) (fun catalog -> catalog.tools)
-        ; measured "usageByTool" (rows usage_row_typ) (fun report ->
-            report.by_tool)
-        ; measured "neverCalled" (rows named_entry_typ) (fun report ->
-            report.never_called)
+        [ measured "totalCalls" (fun report -> report.total_calls)
+        ; measured "distinctToolsCalled" (fun report -> report.tools_called)
+        ; measured "registeredCount" (fun report -> report.registered_count)
+        ; Schema.field "tools"
+            ~typ:
+              (Schema.non_null
+                 (Schema.list (Schema.non_null inventory_entry_typ)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (read : dashboard_tools) -> read.catalog.tools)
         ; Schema.field "effectiveKeeperSurface" ~typ:effective_surface_typ
             ~args:Arg.[]
             ~resolve:(fun _ (read : dashboard_tools) ->

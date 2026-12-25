@@ -749,9 +749,7 @@ union DashboardEffectiveKeeperSurface = DashboardEffectiveKeeperSurfaceAvailable
 type DashboardEffectiveKeeperSurfaceAvailable {
   keeperName: String!
   runtimeId: String!
-  officialClientKind: String!
   toolDelivery: DashboardToolDelivery!
-  mascEnabled: Boolean!
   toolSurfaceBytes: Int!
   skillToolSurfaceBytes: Int!
   skillDiscoveryBytes: Int!
@@ -1280,24 +1278,9 @@ enum DashboardToolBoundary {
   LANE_ADDON_EXPORT
 }
 
-type DashboardToolCatalogUsage {
-  visibleTotal: Int!
-  visibleCalled: Int!
-  visibleWithoutObservedCall: Int!
-  hiddenCalled: Int!
-  outsideCatalogCalled: Int!
-}
-
 enum DashboardToolDelivery {
   DELIVERED
   SUPPRESSED_RUNTIME_UNSUPPORTED
-}
-
-type DashboardToolDistribution {
-  total: Int!
-  publicCount: Int!
-  visible: Int!
-  hidden: Int!
 }
 
 type DashboardToolInventoryEntry {
@@ -1305,7 +1288,6 @@ type DashboardToolInventoryEntry {
   backendToolName: String!
   usage: DashboardToolUsageRow
   description: String!
-  dispatchRegistered: Boolean!
   directCallAllowed: Boolean
   visibility: String
   requiredPermission: String
@@ -1313,13 +1295,7 @@ type DashboardToolInventoryEntry {
   family: String
   surfaces: [String!]!
   docRefs: [String!]!
-  promptHints: [String!]!
   boundary: DashboardToolBoundary!
-}
-
-type DashboardToolNamedEntry {
-  name: String!
-  publicNames: [String!]!
 }
 
 enum DashboardToolOrigin {
@@ -1328,30 +1304,19 @@ enum DashboardToolOrigin {
 }
 
 type DashboardToolUsageRow {
-  name: String!
   publicNames: [String!]!
   callCount: Int!
-  successCount: Int!
   deferredCount: Int!
   failureCount: Int!
   durationObservedCount: Int!
-  p50Ms: Float
   p95Ms: Float
-  p99Ms: Float
-  meanMs: Float
 }
 
 type DashboardTools {
-  generatedAt: String!
   totalCalls: Int!
   distinctToolsCalled: Int!
   registeredCount: Int!
-  neverCalledCount: Int!
-  toolDistribution: DashboardToolDistribution!
-  catalogUsage: DashboardToolCatalogUsage!
   tools: [DashboardToolInventoryEntry!]!
-  usageByTool: [DashboardToolUsageRow!]!
-  neverCalled: [DashboardToolNamedEntry!]!
   effectiveKeeperSurface: DashboardEffectiveKeeperSurface
 }
 

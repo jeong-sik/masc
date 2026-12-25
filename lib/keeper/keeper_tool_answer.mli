@@ -31,6 +31,12 @@ type resolution =
     receipts and tool-call evidence resolve it. *)
 val resolve : string -> resolution
 
+(** How [handler] reads its answer from the text a result has as its message,
+    or [None] when the whole output is the answer: such a result needs no
+    reading at all. The reading is a pure parse and runs on any domain. *)
+val answer_reader :
+  Keeper_tool_descriptor.runtime_handler -> (string -> Yojson.Safe.t option) option
+
 (** The answer the tool reads from [output_text], or [None] when the whole
     output is the answer: the handler reads [Whole_output], the name resolves
     to no handler, or the text is not in the tool's shape. *)

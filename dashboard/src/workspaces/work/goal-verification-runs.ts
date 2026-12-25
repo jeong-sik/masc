@@ -187,8 +187,10 @@ type RunState = GoalVerificationRunsRow_run$data['state']
 type RunOutcome = Extract<RunState, { readonly __typename: 'GoalVerificationRunCompleted' }>['outcome']
 type RunDecision = NonNullable<Extract<RunState, { readonly __typename: 'GoalVerificationRunCompleted' }>['evaluatedVerdict']>['decision']
 
+const UNKNOWN_RELOAD_HINT = '페이지를 새로고침하세요.'
+
 /** The status word the run list has always shown, and the outcome's detail. */
-function outcomeView(outcome: RunOutcome): { readonly status: string; readonly detail: string | null } {
+function outcomeView(outcome: RunOutcome): { readonly status: string; readonly detail: string | null; readonly reloadHint?: boolean } {
   switch (outcome.__typename) {
     case 'GoalVerificationOutcomeReviewed':
       return { status: 'reviewed', detail: null }
@@ -205,7 +207,7 @@ function outcomeView(outcome: RunOutcome): { readonly status: string; readonly d
     default: {
       // A member this build does not know arrives under its own name.
       const unnamed: '%other' = outcome.__typename
-      return { status: `알 수 없는 결과 (${unnamed}). 페이지를 새로고침하세요.`, detail: null }
+      return { status: `알 수 없는 결과 (${unnamed})`, detail: null, reloadHint: true }
     }
   }
 }
@@ -236,7 +238,7 @@ function GoalVerificationRunRow(props: { readonly run: GoalVerificationRunsRow_r
         </div>
       `
     case 'GoalVerificationRunCompleted': {
-      const { status, detail } = outcomeView(state.outcome)
+      const { status, detail, reloadHint } = outcomeView(state.outcome)
       const verdict = state.evaluatedVerdict
       const note = detail ?? verdict?.reason ?? null
       return html`
@@ -248,6 +250,7 @@ function GoalVerificationRunRow(props: { readonly run: GoalVerificationRunsRow_r
           <div className="wk-muted-sm">
             ${run.authorityActor}${state.evaluatorRuntime ? ` · ${state.evaluatorRuntime}` : ''}${verdict ? ` · ${decisionWord(verdict.decision)}` : ''}
           </div>
+          ${reloadHint && html`<div className="wk-muted-sm">${UNKNOWN_RELOAD_HINT}</div>`}
           ${note && html`<div className="wk-body-pre">${note}</div>`}
         </div>
       `
@@ -258,8 +261,9 @@ function GoalVerificationRunRow(props: { readonly run: GoalVerificationRunsRow_r
         <div className="wk-kv" data-testid="goal-verification-run">
           <div className="wk-row-top">
             <span className="mono wk-sub-id">${run.runId}</span>
-            <span className="wk-badge">알 수 없는 상태 (${unnamed}). 페이지를 새로고침하세요.</span>
+            <span className="wk-badge">알 수 없는 상태 (${unnamed})</span>
           </div>
+          <div className="wk-muted-sm">${UNKNOWN_RELOAD_HINT}</div>
         </div>
       `
     }

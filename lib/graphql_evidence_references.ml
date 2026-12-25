@@ -17,7 +17,7 @@ type evidence_reference_form =
   | Evidence_note of evidence_reference_target
   | Evidence_board_post of evidence_reference_target
   | Evidence_task of evidence_reference_target
-  | Evidence_unresolvable of evidence_reference_target
+  | Evidence_unresolvable of string
 
 (* The only place an evidence reference becomes a GraphQL union member, so no
    client reads a prefix. The grammar belongs to the verification store. The
@@ -85,14 +85,20 @@ let evidence_as_task =
 
 let evidence_as_unresolvable =
   Schema.add_type evidence_reference_typ
-    (evidence_reference_target_typ "EvidenceUnresolvable" ~target_field:"text")
+    (Schema.obj "EvidenceUnresolvable"
+       ~fields:
+         [ Schema.field "reference"
+             ~typ:(Schema.non_null Schema.string)
+             ~args:Arg.[]
+             ~resolve:(fun _ (reference : string) -> reference)
+         ])
 
 let wrap_evidence_reference = function
   | Evidence_artifact target -> evidence_as_artifact target
   | Evidence_note target -> evidence_as_note target
   | Evidence_board_post target -> evidence_as_board_post target
   | Evidence_task target -> evidence_as_task target
-  | Evidence_unresolvable target -> evidence_as_unresolvable target
+  | Evidence_unresolvable reference -> evidence_as_unresolvable reference
 
 (* A verdict's submitted evidence is free-form: classify it when it resolves,
    and keep the raw string as an unresolvable member when it does not. The
@@ -100,6 +106,4 @@ let wrap_evidence_reference = function
 let evidence_reference_or_unresolvable reference =
   match classify_evidence_reference reference with
   | Ok form -> form
-  | Error _ ->
-      Evidence_unresolvable
-        { evt_reference = reference; evt_target = reference }
+  | Error _ -> Evidence_unresolvable reference

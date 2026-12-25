@@ -563,7 +563,7 @@ export function PermissionSetsTab(): ReactElement {
 
       ${loading
         ? html`<p className="ap-muted">권한 묶음 목록을 불러오는 중…</p>`
-        : sets.length === 0
+        : list === null || sets.length === 0
           ? (error || list === null ? null : html`<p className="ap-muted">생성된 권한 묶음이 없습니다.</p>`)
           : filteredSets.length === 0
             ? html`<p className="ap-muted">검색 조건에 맞는 권한 묶음이 없습니다.</p>`

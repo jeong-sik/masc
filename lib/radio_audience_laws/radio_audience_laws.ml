@@ -121,5 +121,5 @@ let counts_from gone now = function
 
 (** val due : int -> int -> bool **)
 
-let due from now =
-  (<=) from now
+let due =
+  (<=)

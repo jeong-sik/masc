@@ -5,6 +5,7 @@ import { html } from '../../lib/html'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, type AuthSession } from '../../core/auth'
+import { rereadMountedViews } from '../../core/observer'
 import { resourceCache } from '../../core/resource-cache'
 import { clearWorkspaceMediaCache } from '../../lib/workspace-media-cache'
 import { resetRouterForTests } from '../../routes/router'
@@ -1029,6 +1030,36 @@ describe('ArtifactsTab opened again', () => {
     publish(listing(makeArtifactSummary(newer, 'Monthly Report', 'markdown'), makeArtifactSummary(older, 'Weekly Report', 'markdown')))
     await waitFor(() => expect(rows(again.container)).toHaveLength(2))
     expect(again.container.textContent).toContain('Weekly body')
+  })
+})
+
+describe('ArtifactsTab while the server changes what is open', () => {
+  it('reads an HTML artifact again though its link asked for the draft editor, which only Markdown has', async () => {
+    const artId = `artifact-${'8'.repeat(32)}`
+    let body = 'first body'
+    vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>(async (input) => {
+      const url = String(input)
+      if (isPublishedArtifactsListGqlUrl(url)) {
+        return jsonResponse(makePublishedArtifactsListingGqlEnvelope({ artifacts: [makeArtifactSummary(artId, 'Report')], diagnostics: [] }))
+      }
+      if (isPublishedArtifactDetailGqlUrl(url)) {
+        return jsonResponse(makePublishedArtifactDocumentGqlEnvelope({
+          artifact: makeArtifactSummary(artId, 'Report'), content: `<p>${body}</p>`, revisions: [],
+        }))
+      }
+      return new Response(null, { status: 404 })
+    }))
+    resetRouterForTests(`/knowledge/artifacts/${artId}?open_draft=1`)
+    const view = render(html`
+      <${RoutedScreen} screen=${ArtifactsTab} subroute="artifacts" entityId=${artId} onNavigate=${vi.fn()} onInspect=${vi.fn()} />
+    `)
+    const shown = () => view.container.querySelector<HTMLIFrameElement>('iframe.kn-artifact-frame')?.getAttribute('srcdoc')
+    await waitFor(() => expect(shown()).toContain('first body'))
+
+    body = 'second body'
+    act(() => rereadMountedViews())
+    await waitFor(() => expect(shown()).toContain('second body'))
+    resetRouterForTests('/knowledge/artifacts')
   })
 })
 

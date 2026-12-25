@@ -17,7 +17,6 @@ import { html } from '../../lib/html'
 import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
 import { useEagerState } from '../../lib/eager-state'
 import {
-  Fragment,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -2152,13 +2151,10 @@ export function BoardTab(props: WorkspaceViewProps) {
         ariaLabel="게시판 목록"
         keyboardNavigation=${true}
         getItemKey=${getBoardRowKey}
-        empty=${html`<${Fragment}>
-          ${boardObs.kind === 'value' && html`<div className="kn-detail-pad"><span className="dtable-absent">${emptyText}</span></div>`}
-          ${readState}
-        <//>`}
+        empty=${boardObs.kind === 'value' && html`<div className="kn-detail-pad"><span className="dtable-absent">${emptyText}</span></div>`}
         renderItem=${renderBoardRow}
       />
-      ${foldedFeed.length > 0 && readState}
+      ${readState}
     </div>
   `
   }, [

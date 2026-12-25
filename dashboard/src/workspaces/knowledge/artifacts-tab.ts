@@ -13,7 +13,6 @@
 import { html } from '../../lib/html'
 import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
 import {
-  Fragment,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -426,10 +425,20 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
     }
   }, [selectedId, selectedRevision, epoch, loadDocument])
 
-  // The change may be to the document on screen: another revision, or its share state. One being edited
-  // is read when its editor closes, since a newer revision makes the editor open its draft again.
+  const activeArtifact = doc?.artifact
+    ?? (selectedId ? artifacts.find((a) => a.id === selectedId) ?? importedById[selectedId]?.artifact ?? null : null)
+  const activeEditorId =
+    canManageArtifacts
+    && activeArtifact !== null
+    && Boolean(editingDraftIds[activeArtifact.id])
+    && activeArtifact.format === 'markdown'
+      ? activeArtifact.id
+      : null
+
+  // The change may be to the document on screen: another revision, or its share state. One in the editor
+  // is read when the editor closes, since a newer revision makes the editor open its draft again.
   const reread = (reason: FetchReason) => {
-    if (selectedId !== null && !editingDraftIds[selectedId]) rereadShown(selectedId)
+    if (selectedId !== null && activeEditorId === null) rereadShown(selectedId)
     return loadList(reason)
   }
   useFollowedReads(ARTIFACT_TAB_READS, () => { void reread('sse') })
@@ -939,12 +948,9 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
         ariaLabel="발행된 아티팩트 목록"
         keyboardNavigation=${true}
         getItemKey=${(a: PublishedArtifactItem) => a.id}
-        empty=${html`<${Fragment}>
-          ${list && html`<div className="kn-detail-pad"><span className="dtable-absent">${artifacts.length > 0
-            ? '조건에 맞는 아티팩트가 없습니다.'
-            : '발행된 아티팩트가 없습니다.'}</span></div>`}
-          ${readState}
-        <//>`}
+        empty=${list && html`<div className="kn-detail-pad"><span className="dtable-absent">${artifacts.length > 0
+          ? '조건에 맞는 아티팩트가 없습니다.'
+          : '발행된 아티팩트가 없습니다.'}</span></div>`}
         renderItem=${(a: PublishedArtifactItem, index: number) => {
           const checkState = resolveCheckState(a)
           const isChecked = checkState?.kind === 'known' && checkState.check?.checked === true
@@ -985,20 +991,11 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
           `
         }}
       />
-      ${filtered.length > 0 && readState}
+      ${readState}
     </div>
   `
 
   const activeCheckState = canManageArtifacts && doc ? resolveCheckState(doc.artifact) : null
-  const activeArtifact = doc?.artifact
-    ?? (selectedId ? artifacts.find((a) => a.id === selectedId) ?? importedById[selectedId]?.artifact ?? null : null)
-  const activeEditorId =
-    canManageArtifacts
-    && activeArtifact !== null
-    && Boolean(editingDraftIds[activeArtifact.id])
-    && activeArtifact.format === 'markdown'
-      ? activeArtifact.id
-      : null
 
   const handleEditorDirtyBlocksChange = useCallback((nextMap: DraftDirtyBlockMap, id: string) => {
     keepArtifactEdits(id, nextMap)

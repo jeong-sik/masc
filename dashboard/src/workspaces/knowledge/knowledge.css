@@ -69,6 +69,11 @@
   flex: none;
 }
 
+/* A list without rows is as tall as what it says, so the read state comes right after that. */
+.kn-pane-col > .vlist[data-empty] {
+  flex: 0 0 content;
+}
+
 .kn-filter-bar {
   flex: none;
   padding: var(--sp-2) var(--sp-3);

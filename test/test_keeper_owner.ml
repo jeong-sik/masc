@@ -8273,11 +8273,11 @@ let test_owner_preparation_wait_and_explicit_retry ?(generic_failure=false)
               | Agent_core checkpoint -> Bound_checkpoint checkpoint)) in
         (* This is the real stream projection that used to turn the rolled-back
            preparation wait into Keeper_operation_runner.Operation_failed and erase original input. *)
-        Server_routes_http_keeper_stream.For_testing.operation_execution_of_outcome
-          ~failure_issue:None
+        Server_keeper_chat_operation_runner.operation_execution_of_outcome
           ~operation_state ~pending_continuation
-          ~outcome:(Some (Server_keeper_chat_turn.Failed
-            {kind=Turn_failed;detail="typed preparation could not commit its wait"}))
+          ~outcome:(Server_keeper_chat_turn.Failed
+            {kind=Turn_failed;detail="typed preparation could not commit its wait"
+            ;issue=Keeper_chat_notice.unspecified;turn_ref=None})
           ~delivery:(Error "preparation failed"))
       | 3 ->
         let preceding = Keeper_owner.exact_operation owner queued |> owner_ok |> Option.get in

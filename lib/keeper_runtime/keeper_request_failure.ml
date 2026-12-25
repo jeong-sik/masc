@@ -70,10 +70,6 @@ type reply_contract_field =
   | Turn_ref
   | External_effect_target
 
-type visible_reply_stage =
-  | Terminal_projection
-  | Queued_delivery
-
 type failure_site =
   | Stream_dispatch
   | Stream_streaming_call
@@ -163,10 +159,7 @@ type cause =
       { field : reply_contract_field
       ; detail : string
       }
-  | No_visible_reply of
-      { stage : visible_reply_stage
-      ; had_blocks : bool
-      }
+  | No_visible_reply
   | Raised of
       { site : failure_site
       ; exn : string
@@ -662,12 +655,9 @@ let summary_of_cause = function
        | Keeper_internal_error.Activity_observed ->
          " A response or tool effect was observed before the refusal.")
   | Reply_contract_rejected { field = _; detail } -> one_line detail
-  | No_visible_reply { stage; had_blocks = _ } ->
-    (match stage with
-     | Terminal_projection ->
-       "Keeper completed without a visible reply; the runtime returned only \
-        thinking or internal state."
-     | Queued_delivery -> "no visible reply was produced for this queued message")
+  | No_visible_reply ->
+    "Keeper completed without a visible reply; the runtime returned only \
+     thinking or internal state."
   | Raised { site; exn } ->
     Printf.sprintf "%s raised an exception: %s" (failure_site_clause site) (one_line exn)
 ;;
@@ -735,7 +725,7 @@ let failure_kind_of_cause = function
       } -> Failure_kind.No_answer
   | Configuration_refused _ -> Failure_kind.Configuration_refused
   | Operator_cancelled -> Failure_kind.Cancelled
-  | No_visible_reply _ -> Failure_kind.No_visible_reply
+  | No_visible_reply -> Failure_kind.No_visible_reply
   | Server_not_initialized
   | Server_restarted
   | Dispatch_unavailable
@@ -829,17 +819,6 @@ let reply_contract_field_of_string = function
   | "turn_outcome" -> Some Turn_outcome
   | "turn_ref" -> Some Turn_ref
   | "external_effect_target" -> Some External_effect_target
-  | _ -> None
-;;
-
-let visible_reply_stage_to_string = function
-  | Terminal_projection -> "terminal_projection"
-  | Queued_delivery -> "queued_delivery"
-;;
-
-let visible_reply_stage_of_string = function
-  | "terminal_projection" -> Some Terminal_projection
-  | "queued_delivery" -> Some Queued_delivery
   | _ -> None
 ;;
 
@@ -993,12 +972,7 @@ let cause_to_yojson = function
       ; "field", `String (reply_contract_field_to_string field)
       ; "detail", `String detail
       ]
-  | No_visible_reply { stage; had_blocks } ->
-    `Assoc
-      [ "kind", `String "no_visible_reply"
-      ; "stage", `String (visible_reply_stage_to_string stage)
-      ; "had_blocks", `Bool had_blocks
-      ]
+  | No_visible_reply -> `Assoc [ "kind", `String "no_visible_reply" ]
   | Raised { site; exn } ->
     `Assoc
       [ "kind", `String "raised"
@@ -1014,12 +988,6 @@ let field_error kind name = Error (Printf.sprintf "%s field %S has the wrong sha
 let string_field kind fields name =
   match List.assoc_opt name fields with
   | Some (`String value) -> Ok value
-  | Some _ | None -> field_error kind name
-;;
-
-let bool_field kind fields name =
-  match List.assoc_opt name fields with
-  | Some (`Bool value) -> Ok value
   | Some _ | None -> field_error kind name
 ;;
 
@@ -1247,14 +1215,7 @@ let cause_of_yojson (json : Yojson.Safe.t) =
                  Result.map
                    (fun detail -> Reply_contract_rejected { field; detail })
                    (string_field kind fields "detail")))
-        | "no_visible_reply" ->
-          require kind [ "stage"; "had_blocks" ] fields (fun () ->
-            Result.bind
-              (labelled kind "stage" visible_reply_stage_of_string fields)
-              (fun stage ->
-                 Result.map
-                   (fun had_blocks -> No_visible_reply { stage; had_blocks })
-                   (bool_field kind fields "had_blocks")))
+        | "no_visible_reply" -> nullary kind fields No_visible_reply
         | "raised" ->
           require kind [ "site"; "exn" ] fields (fun () ->
             Result.bind

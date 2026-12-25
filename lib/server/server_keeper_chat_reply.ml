@@ -42,18 +42,6 @@ let keeper_tool_failure_log_details ~tool_name ~agent_name ~duration_ms
       ("error_body_bytes", `Int (String.length error_body));
     ]
 
-let keeper_stream_disposition_of_result :
-  Tool_result.result ->
-  (unit, unit, Tool_result.tool_failure_class) Tool_result.disposition =
-  function
-  | Tool_result.Completed _ -> Tool_result.Completed ()
-  | Tool_result.Deferred _ -> Tool_result.Deferred ()
-  | Tool_result.Failed { class_; _ } -> Tool_result.Failed class_
-
-let keeper_stream_success = function
-  | Tool_result.Completed () | Tool_result.Deferred () -> true
-  | Tool_result.Failed _ -> false
-
 let split_keeper_reply_chunks (text : string) : string list =
   let len = String.length text in
   if len = 0 then
@@ -106,24 +94,162 @@ let split_keeper_reply_chunks (text : string) : string list =
        as the reply. *)
     List.rev !chunks
 
-(** Execute keeper dispatch with real-time streaming.
-    Calls the private direct-delivery stream which forwards MODEL text deltas to [on_text_delta].
-    Projects the typed keeper result into the local HTTP stream response pair.
-    No external timeout — keeper internal limits control duration
-    (aligned with MCP path, see mcp_server_eio_call_tool.ml:139-143). *)
-type stream_dispatch =
-  { body : string
-  ; disposition : (unit, unit, Tool_result.tool_failure_class) Tool_result.disposition
-  ; terminal_failure : (Keeper_request_failure.t * Ids.Turn_ref.t option) option
-  ; reply_capture : Keeper_reply_capture.t option
-  }
+type dispatched =
+  | Settled of
+      { body : string
+      ; reply_capture : Keeper_reply_capture.t option
+      }
+  | Refused of
+      { failure_class : Tool_result.tool_failure_class
+      ; message : string
+      ; failure : (Keeper_request_failure.t * Ids.Turn_ref.t option) option
+      }
+
+(* How the call ended, for the tool registry, and what the chat turn gets. *)
+let dispatch
+      ~sw
+      ~clock
+      ~on_event
+      ~on_tool_stream_observation
+      ~on_tool_result_ready
+      ?approval_gate
+      ~operation_id
+      ~admission_token
+      (state : Mcp_server.server_state)
+      ~agent_name
+      ~message
+      ~input_speaker
+      ~chat_writer
+      ~input_writers
+      ~input_marker
+      ~continuation_channel
+  =
+  (* Every failure here is a typed value first; its summary is what the
+     string-shaped stream and row API still take. *)
+  let refused ?turn_ref failure_class (failure : Keeper_request_failure.t) =
+    ( Tool_result.Failed failure_class
+    , Refused
+        { failure_class
+        ; message = Keeper_request_failure.summary failure
+        ; failure = Some (failure, turn_ref)
+        } )
+  in
+  let failed failure_class cause = refused failure_class { Keeper_request_failure.cause } in
+  let context : _ Keeper_tool_surface.context =
+    { config = Mcp_server.workspace_config state
+    ; agent_name
+    ; sw
+    ; clock
+    ; proc_mgr = state.proc_mgr
+    ; net = state.net
+    ; publication_recovery_provider =
+        Mcp_server.publication_recovery_availability_provider state
+    }
+  in
+  match
+    Keeper_tool_surface.dispatch_keeper_msg_stream_admitted
+      ~operation_id
+      ~admission_token
+      ~on_event
+      ~on_tool_stream_observation
+      ~on_tool_result_ready
+      ?approval_gate
+      context
+      ~continuation_channel
+      ~chat_writer
+      ~message
+      ~input_speaker
+      ~input_writers
+      ~input_marker
+  with
+  | Some (Keeper_turn.Turn_settled { result; reply_capture }) ->
+    let body = Tool_result.message result in
+    (match result with
+     | Tool_result.Completed _ -> Tool_result.Completed (), Settled { body; reply_capture }
+     | Tool_result.Deferred _ -> Tool_result.Deferred (), Settled { body; reply_capture }
+     | Tool_result.Failed { class_ = failure_class; _ } ->
+       ( Tool_result.Failed failure_class
+       , Refused { failure_class; message = body; failure = None } ))
+  | Some (Keeper_turn.Turn_failed { result; failure; turn_ref }) ->
+    (* The turn already decided why it failed, and the value crossed this
+       boundary as a value. It is rendered once here instead of each producer
+       formatting its own sentence. *)
+    let failure_class =
+      match result with
+      | Tool_result.Failed { class_; _ } -> class_
+      (* {!Keeper_turn} answers a failed turn with a failed result. *)
+      | Tool_result.Completed _ | Tool_result.Deferred _ -> Tool_result.Runtime_failure
+    in
+    refused ?turn_ref failure_class failure
+  | None -> failed Tool_result.Runtime_failure Keeper_request_failure.Dispatch_unavailable
+  | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+  | exception Workspace.Not_initialized ->
+    failed Tool_result.Runtime_failure Keeper_request_failure.Server_not_initialized
+  | exception exn when Keeper_registry_types.is_operator_interrupt exn ->
+    (* #28810: an interrupt an operator asked for is a cancellation, not a
+       crash. The guard covers every Eio delivery shape: bare, [Finally_raised]
+       and [Multiple]. *)
+    Log.Mcp.info "tools/call interrupted by operator (stream)";
+    failed Tool_result.Operator_cancelled Keeper_request_failure.Operator_cancelled
+  | exception exn ->
+    let exn = Printexc.to_string exn in
+    Log.Mcp.error "tools/call crashed (stream): %s" exn;
+    failed
+      Tool_result.Runtime_failure
+      (Keeper_request_failure.Raised { site = Keeper_request_failure.Stream_dispatch; exn })
+;;
+
+(* What the audit log, the server log, telemetry and the tool registry keep of
+   the call. [body] is what it answered. *)
+let record_call (state : Mcp_server.server_state) ~agent_name ~duration_ms ~disposition ~body =
+  let tool_name = "masc_keeper_msg" in
+  let config = Mcp_server.workspace_config state in
+  let failure_class =
+    match disposition with
+    | Tool_result.Failed failure_class -> Some failure_class
+    | Tool_result.Completed () | Tool_result.Deferred () -> None
+  in
+  let success = Option.is_none failure_class in
+  let error_detail =
+    if success
+    then None
+    else Some (keeper_tool_failure_error_detail ~duration_ms ~error_body:body)
+  in
+  Audit_log.log_tool_call config ~agent_id:agent_name ~tool_name ~success
+    ~error_msg:error_detail ();
+  Option.iter
+    (fun failure_class ->
+       (* The failure class owns its log level (#28878). *)
+       Log.Keeper.emit
+         (Tool_result.log_level_of_failure_class failure_class)
+         ~details:
+           (keeper_tool_failure_log_details ~tool_name ~agent_name ~duration_ms
+              ~streaming:true ~error_body:body ~failure_class)
+         "keeper tool call failed: masc_keeper_msg")
+    failure_class;
+  Option.iter
+    (fun fs ->
+       try
+         Telemetry_eio.track_tool_called ~fs config ~tool_name ~agent_id:agent_name ~success
+           ~duration_ms
+           ~source:(Tool_registry.string_of_source Agent_internal)
+           ?failure_class
+           ?error_kind:
+             (if success then None else Telemetry_eio.error_kind_of_string "tool_failure")
+           ?error_message:error_detail ()
+       with
+       | Eio.Cancel.Cancelled _ as exn -> raise exn
+       | exn -> Log.Misc.error "telemetry tracking failed: %s" (Printexc.to_string exn))
+    state.fs;
+  Tool_registry.record_call_if_known ~source:Agent_internal ~tool_name ~disposition ~duration_ms ()
+;;
 
 let execute_keeper_stream_tool_streaming
       ~sw
       ~clock
-      ?on_event
-      ?on_tool_stream_observation
-      ?on_tool_result_ready
+      ~on_event
+      ~on_tool_stream_observation
+      ~on_tool_result_ready
       ?approval_gate
       ~operation_id
       ~admission_token
@@ -135,143 +261,22 @@ let execute_keeper_stream_tool_streaming
       ~input_writers
       ~input_marker
       ~continuation_channel
-      ~on_text_delta
   =
-  let workspace_scope = Mcp_server.workspace_scope state in
-  let config = workspace_scope.config in
   let timer = Keeper_timing.start () in
-  let ({ body; disposition; _ } as dispatched) =
-    (* Every failure here is a typed value first; its summary is what the
-       string-shaped stream and row API still take. *)
-    let failed failure_class cause =
-      let failure = { Keeper_request_failure.cause } in
-      { body = Keeper_request_failure.summary failure
-      ; disposition = Tool_result.Failed failure_class
-      ; terminal_failure = Some (failure, None)
-      ; reply_capture = None
-      }
-    in
-    try
-      let keeper_ctx : _ Keeper_tool_surface.context =
-        {
-          config;
-          agent_name;
-          sw;
-          clock;
-          proc_mgr = state.Mcp_server.proc_mgr;
-          net = state.Mcp_server.net;
-          publication_recovery_provider =
-            Mcp_server.publication_recovery_availability_provider state;
-        }
-      in
-      let dispatched =
-        Keeper_tool_surface.dispatch_keeper_msg_stream_admitted
-          ~operation_id
-          ~admission_token
-          ~on_text_delta
-          ?on_event
-          ?on_tool_stream_observation
-          ?on_tool_result_ready
-          ?approval_gate
-          keeper_ctx
-          ~continuation_channel
-          ~chat_writer
-          ~message
-          ~input_speaker
-          ~input_writers
-          ~input_marker
-      in
-      match dispatched with
-      | Some (Keeper_turn.Turn_settled { result; reply_capture }) ->
-          { body = Tool_result.message result
-          ; disposition = keeper_stream_disposition_of_result result
-          ; terminal_failure = None
-          ; reply_capture
-          }
-      | Some (Keeper_turn.Turn_failed { result; failure; turn_ref }) ->
-          (* The turn already decided why it failed, and the value crossed
-             this boundary as a value. The stream renders it once here
-             instead of each producer formatting its own sentence, while
-             preserving the typed failure and turn_ref for row persistence. *)
-          { body = Keeper_request_failure.summary failure
-          ; disposition = keeper_stream_disposition_of_result result
-          ; terminal_failure = Some (failure, turn_ref)
-          ; reply_capture = None
-          }
-      | None -> failed Tool_result.Runtime_failure Keeper_request_failure.Dispatch_unavailable
-    with
-    | Eio.Cancel.Cancelled _ as exn -> raise exn
-    | Workspace.Not_initialized ->
-        failed Tool_result.Runtime_failure Keeper_request_failure.Server_not_initialized
-    | exn when Keeper_registry_types.is_operator_interrupt exn ->
-        (* #28810: operator-requested turn interrupt is a typed cancellation,
-           not a crash. The guard covers every Eio delivery shape — bare,
-           [Finally_raised], [Multiple] — while genuinely cancelled fibers
-           re-raise above (#28868 review). *)
-        Log.Mcp.info "tools/call interrupted by operator (stream)";
-        failed Tool_result.Operator_cancelled Keeper_request_failure.Operator_cancelled
-    | exn ->
-        let err = Printexc.to_string exn in
-        Log.Mcp.error "tools/call crashed (stream): %s" err;
-        failed
-          Tool_result.Runtime_failure
-          (Keeper_request_failure.Raised
-             { site = Keeper_request_failure.Stream_dispatch; exn = err })
+  let disposition, dispatched =
+    dispatch ~sw ~clock ~on_event ~on_tool_stream_observation ~on_tool_result_ready
+      ?approval_gate ~operation_id ~admission_token state ~agent_name ~message ~input_speaker
+      ~chat_writer ~input_writers ~input_marker ~continuation_channel
   in
-  let success = keeper_stream_success disposition in
-  let duration_ms = Keeper_timing.elapsed_duration_ms timer in
-      let error_detail =
-        if success then None
-        else Some (keeper_tool_failure_error_detail ~duration_ms ~error_body:body)
-      in
-      Audit_log.log_tool_call config
-        ~agent_id:agent_name ~tool_name:"masc_keeper_msg" ~success
-        ~error_msg:error_detail ();
-      (match disposition with
-       | Tool_result.Failed failure_class ->
-         (* SSOT: the failure class owns its log level (Runtime_failure ->
-            Error, the rest -> Warn). This site was the last Error hardcode;
-            the MCP twin already routes through the helper (#28878 review). *)
-         Log.Keeper.emit (Tool_result.log_level_of_failure_class failure_class)
-           ~details:
-             (keeper_tool_failure_log_details ~tool_name:"masc_keeper_msg"
-                ~agent_name ~duration_ms ~streaming:true ~error_body:body
-                ~failure_class)
-           "keeper tool call failed: masc_keeper_msg"
-       | Tool_result.Completed () | Tool_result.Deferred () -> ());
-      (match state.Mcp_server.fs with
-       | Some fs ->
-           (try
-              let telemetry_error_kind =
-                if success then None
-                else Telemetry_eio.error_kind_of_string "tool_failure"
-              in
-              let telemetry_failure_class =
-                match disposition with
-                | Tool_result.Failed failure_class -> Some failure_class
-                | Tool_result.Completed () | Tool_result.Deferred () -> None
-              in
-              Telemetry_eio.track_tool_called ~fs config
-                ~tool_name:"masc_keeper_msg" ~agent_id:agent_name ~success
-                ~duration_ms
-                ~source:(Tool_registry.string_of_source Agent_internal)
-                ?failure_class:telemetry_failure_class
-                ?error_kind:telemetry_error_kind ?error_message:error_detail ()
-            with
-            | Eio.Cancel.Cancelled _ as e -> raise e
-            | exn ->
-              Log.Misc.error "telemetry tracking failed: %s"
-                (Printexc.to_string exn))
-       | None -> ());
-      Tool_registry.record_call_if_known ~source:Agent_internal
-        ~tool_name:"masc_keeper_msg"
-        ~disposition
-        ~duration_ms
-        ();
-      (* Carry the full disposition, not a collapsed bool: the queued-outcome
-         consumer needs the failure class to keep an operator interrupt from
-         being written as a crash (#28868 review P0). *)
-      dispatched
+  let body =
+    match dispatched with
+    | Settled { body; reply_capture = _ } -> body
+    | Refused { message; failure_class = _; failure = _ } -> message
+  in
+  record_call state ~agent_name ~duration_ms:(Keeper_timing.elapsed_duration_ms timer)
+    ~disposition ~body;
+  dispatched
+;;
 
 type canonical_reply_payload_error =
   | Malformed_reply_json of { parser_detail : string }
@@ -284,12 +289,10 @@ type canonical_reply_payload_error =
   | Invalid_external_effect_target of string
 
 type canonical_reply_payload =
-  { payload_json : Yojson.Safe.t
-  ; turn_outcome : Keeper_turn_outcome.t
+  { turn_outcome : Keeper_turn_outcome.t
   ; turn_ref : Ids.Turn_ref.t
   ; external_effect_target : Keeper_surface_post.delivery_target option
   ; visible_reply : string
-  ; poll_body : string
   }
 
 let canonical_reply_payload_error_to_string = function
@@ -320,11 +323,6 @@ let required_unique_string_field field fields =
   | [ `String value ] -> Ok value
   | [ _ ] -> Error (Invalid_payload_field_type field)
   | _ -> Error (Duplicate_payload_field field)
-;;
-
-let assoc_replace key value fields =
-  (key, value)
-  :: List.filter (fun (field_key, _) -> not (String.equal field_key key)) fields
 ;;
 
 (* This is the public HTTP/chat projection, not the provider response or replay
@@ -410,17 +408,7 @@ let canonical_reply_payload_of_body ~redact_text body =
     | None -> "" (* The public wire requires a reply string beside its typed outcome. *)
     | Some reply -> redact_text reply
   in
-  let payload_json =
-    `Assoc (assoc_replace "reply" (`String visible_reply) fields)
-  in
-  Ok
-    { payload_json
-    ; turn_outcome
-    ; turn_ref
-    ; external_effect_target
-    ; visible_reply
-    ; poll_body = Yojson.Safe.to_string payload_json
-    }
+  Ok { turn_outcome; turn_ref; external_effect_target; visible_reply }
 ;;
 
 (* Which part of the reply contract the projection refused. The detail keeps
@@ -457,69 +445,6 @@ let turn_ref_of_body_opt body =
   with
   | Yojson.Json_error _ -> None
 
-(* The two answers this returns are causes, not sentences: the contract
-   refused the payload, or the turn produced nothing to show. *)
-let direct_reply_terminal_error ?(has_visible_blocks = false) payload_json_opt visible_reply
-  : Keeper_request_failure.cause option
-  =
-  let empty_direct_reply =
-    Keeper_request_failure.No_visible_reply
-      { stage = Keeper_request_failure.Terminal_projection
-      ; had_blocks = has_visible_blocks
-      }
-  in
-  match Keeper_turn_outcome.of_reply_payload payload_json_opt with
-  | Error error ->
-    Some
-      (Keeper_request_failure.Reply_contract_rejected
-         { field = Keeper_request_failure.Turn_outcome
-         ; detail =
-             "Keeper reply contract error: "
-             ^ Keeper_turn_outcome.decode_error_to_string error
-         })
-  | Ok turn_outcome ->
-    (match
-       turn_outcome, String_util.trim_nonempty visible_reply, has_visible_blocks
-     with
-     | Keeper_turn_outcome.Continuation_checkpoint, _, _ -> None
-     | Keeper_turn_outcome.Input_restart, _, _ -> None
-     | Keeper_turn_outcome.Terminal_effect_settled, _, _ -> None
-     | Keeper_turn_outcome.Awaiting_gate_approval, _, _ -> None
-     | Keeper_turn_outcome.Handed_to_next_turn, _, _ -> None
-     | Keeper_turn_outcome.No_visible_reply, _, true -> None
-     | Keeper_turn_outcome.Visible_reply, None, true -> None
-     | Keeper_turn_outcome.No_visible_reply, _, false -> Some empty_direct_reply
-     | Keeper_turn_outcome.Visible_reply, None, false -> Some empty_direct_reply
-     | Keeper_turn_outcome.Visible_reply, Some _, _ -> None)
-
-let persisted_reply_blocks ~reply ~turn_outcome media_blocks =
-  let words_with_media () =
-    Option.map (fun media -> Keeper_chat_blocks.parse_text_to_blocks reply @ media) media_blocks
-  in
-  match turn_outcome, media_blocks with
-  | Keeper_turn_outcome.Continuation_checkpoint, Some media_blocks ->
-    Some
-      (Keeper_chat_blocks.Status
-         { kind = Keeper_chat_blocks.Continuation_checkpoint }
-       :: media_blocks)
-  | Keeper_turn_outcome.Continuation_checkpoint, None ->
-    Some
-      [ Keeper_chat_blocks.Status
-          { kind = Keeper_chat_blocks.Continuation_checkpoint }
-      ]
-  | Keeper_turn_outcome.Awaiting_gate_approval, _ when String.trim reply <> "" ->
-    words_with_media ()
-  | Keeper_turn_outcome.Awaiting_gate_approval, media_blocks ->
-    Some
-      (Keeper_chat_blocks.Status
-         { kind = Keeper_chat_blocks.Awaiting_gate_approval }
-       :: Option.value media_blocks ~default:[])
-  | Keeper_turn_outcome.Visible_reply, _ -> words_with_media ()
-  | ( Keeper_turn_outcome.Input_restart
-    | Keeper_turn_outcome.Terminal_effect_settled
-    | Keeper_turn_outcome.Handed_to_next_turn
-    | Keeper_turn_outcome.No_visible_reply ), media_blocks -> media_blocks
-
 (* Only a canonical reply can supply a confirmed delivery target. An
    unsuccessful later projection cannot undo the work it acknowledged. *)
 let projection_failure_issue (reply : canonical_reply_payload) =
@@ -528,24 +453,3 @@ let projection_failure_issue (reply : canonical_reply_payload) =
     | None -> Connector_laws.Uncertain
   in
   Connector_laws.notice Unspecified evidence
-
-type keeper_stream_terminal_status =
-  | Stream_done of canonical_reply_payload
-  | Stream_error of Keeper_chat_notice.t
-
-type keeper_request_terminal_status =
-  | Request_stream of keeper_stream_terminal_status
-
-let keeper_stream_terminal_status_to_string = function
-  | Stream_done _ -> "done"
-  | Stream_error _ -> "error"
-;;
-
-let keeper_request_terminal_status_to_string = function
-  | Request_stream status -> keeper_stream_terminal_status_to_string status
-;;
-
-let keeper_request_terminal_status_is_routine = function
-  | Request_stream (Stream_done _) -> true
-  | Request_stream (Stream_error _) -> false
-;;

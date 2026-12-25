@@ -1,54 +1,45 @@
-type keeper_stream_completion =
-  | Completion_terminal of
-      { status : Server_keeper_chat_reply.keeper_stream_terminal_status
-      ; body : string
-      ; queued_outcome : queued_turn_outcome option
-      }
+module Reply = Server_keeper_chat_reply
+module Rows = Server_keeper_chat_rows
+module Transcript = Server_keeper_operation_transcript
+module Stream_bridge = Keeper_chat_agent_core_stream_bridge
 
-and queued_turn_failure_kind =
+type queued_turn_failure_kind =
   | Turn_failed
   | Turn_cancelled
-  | No_visible_reply
-  | Missing_turn_ref
   | Transcript_persist_failed
   | Stream_projection_failed
 
-and queued_turn_outcome =
+type turn_failure =
+  { kind : queued_turn_failure_kind
+  ; detail : string
+  ; issue : Keeper_chat_notice.t
+  ; turn_ref : Ids.Turn_ref.t option
+  }
+
+type queued_turn_outcome =
   | Delivered of { outcome_ref : string }
   | Handed_over of { outcome_ref : string }
-  | Failed of
-      { kind : queued_turn_failure_kind
-      ; detail : string
-      }
+  | Failed of turn_failure
 
-type turn_submission =
-  | Owner_operation of
-      { operation_id : Keeper_owner.Chat_operation.Operation_id.t
-      ; admission_token : Keeper_turn_dispatch_authority.token
-      ; surface : Surface_ref.t
-      ; speaker : Keeper_chat_store.speaker
-      ; conversation_id : string option
-      ; external_message_id : string option
-      ; workspace_id : string option
-      ; extra_mentions : Keeper_identity.Keeper_id.t list
-      ; passive_quote : Keeper_chat_store.passive_quote option
-      ; dashboard_sender : Authz_types.User_id.t option
-      ; input_writers : Outside_text_writer.identity list
-          (* Whose words the turn's rendered input carries. The turn adds
-             them to its session record before it runs. *)
-      ; input_marker : Keeper_input_marker.t
-          (* The mark the rendered input's host lines open with. The turn
-             names it in the Admitted Request Source. *)
-      ; chat_writer : Keeper_chat_writer.t
-          (* The judgment the turn's input speaker was built from. The turn
-             owner and the principal read the same one. *)
-      }
+type submission =
+  { operation_id : Keeper_owner.Chat_operation.Operation_id.t
+  ; admission_token : Keeper_turn_dispatch_authority.token
+  ; surface : Surface_ref.t
+  ; speaker : Keeper_chat_store.speaker
+  ; conversation_id : string option
+  ; external_message_id : string option
+  ; workspace_id : string option
+  ; extra_mentions : Keeper_identity.Keeper_id.t list
+  ; passive_quote : Keeper_chat_store.passive_quote option
+  ; dashboard_sender : Authz_types.User_id.t option
+  ; input_writers : Outside_text_writer.identity list
+  ; input_marker : Keeper_input_marker.t
+  ; chat_writer : Keeper_chat_writer.t
+  }
 
 let queued_turn_failure_kind_to_string = function
   | Turn_failed -> "turn_failed"
   | Turn_cancelled -> "turn_cancelled"
-  | No_visible_reply -> "no_visible_reply"
-  | Missing_turn_ref -> "missing_turn_ref"
   | Transcript_persist_failed -> "transcript_persist_failed"
   | Stream_projection_failed -> "stream_projection_failed"
 
@@ -57,45 +48,8 @@ let queued_turn_failure_kind_to_string = function
 let chat_operation_failure_kind_of_queued = function
   | Turn_failed -> Keeper_chat_operation.Turn_exception
   | Turn_cancelled -> Keeper_chat_operation.Turn_cancelled
-  | No_visible_reply | Missing_turn_ref -> Keeper_chat_operation.Turn_invariant
   | Transcript_persist_failed | Stream_projection_failed ->
     Keeper_chat_operation.Delivery_failed
-
-let queued_delivery_outcome_of_turn_ref = function
-  | Some turn_ref ->
-      Delivered { outcome_ref = Ids.Turn_ref.to_string turn_ref }
-  | None ->
-      Failed
-        { kind = Missing_turn_ref
-        ; detail =
-            "queued turn persisted a reply but the reply payload had no valid turn_ref"
-        }
-
-let committed_delivery_outcome ~turn_ref = function
-  | Error persist_error -> Error persist_error
-  | Ok () -> Ok (queued_delivery_outcome_of_turn_ref turn_ref)
-
-let empty_reply_delivery_plan ~has_visible_blocks ~has_tool_calls =
-  if has_visible_blocks
-  then `Visible_blocks
-  else if has_tool_calls
-  then `Tool_calls_only
-  else `Failure
-
-(* A settled terminal tool already owns the delivery. Its tool record is
-   persisted without a second assistant row, even when the source run contains
-   diagnostic prose. Pending control boundaries still preserve their words.
-   An input restart has no words to keep: the operation runs again from its
-   input, and the row that answers is the next attempt's. Neither has a request
-   that goes to the Keeper's next turn: that turn writes the answer. *)
-let control_turn_delivery ~turn_outcome ~spoken =
-  match (turn_outcome : Keeper_turn_outcome.t), spoken with
-  | (Continuation_checkpoint | Awaiting_gate_approval), spoken ->
-    `Assistant_row (Option.value spoken ~default:"")
-  | (Terminal_effect_settled | Input_restart | Handed_to_next_turn), _ -> `Tool_calls_only
-  | (Visible_reply | No_visible_reply), spoken ->
-    (* Reached by their own arms, which carry the same answer for words. *)
-    `Assistant_row (Option.value spoken ~default:"")
 
 (* The stored attachments the asker sent: each request attachment's own id,
    or the attachment route its data points at. Attachment blocks are already
@@ -122,47 +76,43 @@ let tool_result_attachment_ids ~dated_store_root ~keeper_name ~execution_id =
   Server_tool_made_attachments.by_execution ~dated_store_root ~keeper_name [ execution_id ]
     execution_id
 
-(* The issue comes from this publisher, even when the journal failed to
-   append its row. A prior segment's last event cannot identify this turn. *)
-let publish_turn_failure events ~issue ~message outcome =
-  Keeper_chat_events.publish events Text_message_end;
-  Keeper_chat_events.publish events (Keeper_chat_events.event_error ~issue message);
-  outcome, Some issue
+(* One run of a claimed operation, from its [Run_started] to its end. *)
+type turn =
+  { payload : Server_keeper_chat_request.keeper_chat_stream_request
+  ; submission : submission
+  ; base_path : string
+  ; redaction : Keeper_secret_redaction.t
+  ; rows : Rows.t
+  ; stream : Keeper_turn_stream.t
+  ; media : Keeper_stream_media_accum.t
+      (* Files the model made while it answered. The stream shows them live and
+         the row keeps them as chat blocks, so a reload shows them too. Files
+         are content-addressed, so the two share one. *)
+  ; events : Keeper_chat_events.t
+  ; mutable answered_by : Ids.Turn_ref.t option
+      (* Which turn the answer or the refusal came from, once that is known. An
+         exception that ends the turn after that still names it. *)
+  }
 
-(* [user_row_origin] and [submission] are required labelled arguments. Every
-   caller presents the typed transcript provenance and execution ownership
-   selected at its persistence boundary; this function never infers either
-   from a connector label or message content. *)
-let process_single_turn ~on_turn_ref ~batch_binding ~user_row_origin ~submission
-    ~state ~clock ~thread_id ~continuation_channel
-    ~payload ~run_id ~message_id ~agent_name
-    ~(events : Keeper_chat_events.t) =
-  (* [surface] is the write-side truth; the lane label below is its
-     derivation, used for metric labels.
+(* How the turn ended, before its reader is told. *)
+type ending =
+  | Answered of Reply.canonical_reply_payload
+  | Stopped of
+      { message : string
+      ; failure : turn_failure
+      }
 
-     [speaker] derives from the arrival route. A non-empty [channel_user_id]
-     means an arbitrary external person on that channel; a channel label
-     without a user id (e.g. dashboard Copilot Dock) is still an authenticated
-     dashboard operator, so it keeps Owner authority while recording the Gate
-     surface label. *)
-  let (Owner_operation
-         { operation_id; admission_token; surface = chat_surface; speaker = chat_speaker
-         ; conversation_id; external_message_id; workspace_id; extra_mentions; passive_quote
-         ; dashboard_sender; input_writers; input_marker; chat_writer }) =
-    submission
+let keeper_name turn = turn.payload.name
+let redact_text turn = Keeper_secret_redaction.redact_text turn.redaction
+
+let publish_start events ~run_id ~thread_id ~message_id ~batch_binding payload =
+  let generation =
+    Keeper_chat_events.publish_with_sequence events (Run_started { run_id; thread_id })
   in
-  let record_turn_ref turn_ref =
-    Option.iter (fun f -> f turn_ref) on_turn_ref
-  in
-  let base_path = (Mcp_server.workspace_config state).base_path in
-  let redaction =
-    Keeper_secret_redaction.snapshot ~base_path ~keeper_name:payload.Server_keeper_chat_request.name
-  in
-  let redact_text = Keeper_secret_redaction.redact_text redaction in
-  let content_generation = Keeper_chat_events.publish_with_sequence events
-    (Run_started { run_id; thread_id }) in
-  Option.iter (fun (operation_id, execution_id) ->
-    Keeper_chat_events.publish events (Batch_bound {operation_id; execution_id})) batch_binding;
+  Option.iter
+    (fun (operation_id, execution_id) ->
+       Keeper_chat_events.publish events (Batch_bound { operation_id; execution_id }))
+    batch_binding;
   List.iter
     (fun attachment_id ->
        Keeper_chat_events.publish events
@@ -173,808 +123,495 @@ let process_single_turn ~on_turn_ref ~batch_binding ~user_row_origin ~submission
             ; caption = None
             }))
     (canonical_user_attachment_ids payload);
-  Keeper_chat_events.publish events
-    (Text_message_start { message_id; role = Assistant });
-  let completed_stream_lifecycle =
-    [ Keeper_chat_store.Run_started
-    ; Keeper_chat_store.Text_message_start
-    ; Keeper_chat_store.Text_message_end
-    ; Keeper_chat_store.Run_finished
-    ]
-  in
-  let errored_stream_lifecycle =
-    [ Keeper_chat_store.Run_started
-    ; Keeper_chat_store.Text_message_start
-    ; Keeper_chat_store.Text_message_end
-    ; Keeper_chat_store.Run_error
-    ]
-  in
-  let direct_message = Server_keeper_chat_request.direct_message_of_request payload in
-  let staged_completion = ref None in
-  (* The last completion staged is how the turn ended: an exception that ends
-     the turn's switch replaces what the turn had staged before. *)
-  let stage_completion completion = staged_completion := Some completion in
-  let chat_source = Surface_ref.lane_label chat_surface in
-  let request_id_of_operation () =
-    Keeper_chat_delivery_identity.Request_id.of_string
-      (Keeper_owner.Chat_operation.Operation_id.to_string operation_id)
-  in
-  let pending_direct_continuation () =
-    Keeper_direct_gate_continuation.pending ~base_path ~keeper_name:payload.Server_keeper_chat_request.name ~operation_id
-  in
-  (* Capture this attempt's incoming identity before dispatch consumes it. *)
-  let operation_run =
-    let open Result.Syntax in
-    let* pending = pending_direct_continuation () in
-    let+ native_call =
-      Keeper_owner_registry.direct_native_call ~base_path ~keeper_name:payload.Server_keeper_chat_request.name ~operation_id
-      |> Result.map_error Keeper_owner_registry.command_error_to_string in
-    Server_keeper_operation_transcript.run_of_claim ~pending ~native_call in
-  let persist_operation_attempt ~settlement ?(tool_calls=[]) ?blocks ?turn_ref
-      ?reply_capture ?stream_lifecycle () =
-    let open Result.Syntax in
-    (* A turn that a stop or an exception ended returned nothing to name it.
-       The Owner's slot still knows which turn it was, so its rows say it. *)
-    let turn_ref =
-      match turn_ref with
-      | Some _ -> turn_ref
-      | None -> Keeper_turn_preview_owner.current_turn_ref ()
-    in
-    let* run = operation_run in
-    let* operation_id = request_id_of_operation () in
-    Server_keeper_operation_transcript.persist ~base_dir:base_path
-      ~keeper_name:payload.Server_keeper_chat_request.name ~operation_id ~run ~settlement ~tool_calls
-      ~surface:chat_surface ?conversation_id ?blocks ?turn_ref ?reply_capture ?stream_lifecycle ()
-  in
-  let append_queued_user_row_once () =
-    let open Result.Syntax in
-    let* request_id = request_id_of_operation () in
-    match user_row_origin with
-    | Keeper_chat_store.Needs_append ->
+  Keeper_chat_events.publish events (Text_message_start { message_id; role = Assistant });
+  generation
+;;
+
+let on_event turn event =
+  let stream_scope = Keeper_turn_stream.on_event turn.stream event in
+  Keeper_stream_media_accum.on_event ~stream_scope turn.media event
+;;
+
+(* A call whose place in the stream is unknown ends the turn. The mapping of
+   a response is reported before its tools run, so none of them acts under a
+   name the reader cannot follow. The record of a finished call is already
+   committed, and going on would let the transcript claim an answer without
+   the call behind it. *)
+let require_mapping turn = function
+  | Ok () -> ()
+  | Error detail ->
+    Log.Keeper.warn ~keeper_name:(keeper_name turn)
+      "keeper chat tool call was not matched to its stream: %s" detail;
+    failwith ("tool stream occurrence mapping rejected: " ^ detail)
+;;
+
+let on_tool_stream_observation turn observation =
+  (match observation with
+   | Keeper_hooks_agent_core.Runtime_attempt_started _ ->
+     Keeper_stream_media_accum.start_runtime_attempt turn.media
+   | Keeper_hooks_agent_core.Turn_collected _
+   | Keeper_hooks_agent_core.Turn_restored _
+   | Keeper_hooks_agent_core.Client_reported _
+   | Keeper_hooks_agent_core.Turn_closed_without_sources _ -> ());
+  require_mapping turn (Keeper_turn_stream.on_observation turn.stream observation)
+;;
+
+let on_tool_result_ready turn ~tool_call_id ~turn:turn_index ~planned_index ~execution_id
+      ~is_error =
+  require_mapping turn
+    (Keeper_turn_stream.on_tool_result_ready turn.stream ~tool_call_id ~turn:turn_index
+       ~planned_index ~execution_id ~is_error)
+;;
+
+let append_user_row turn ~user_row_origin ~continuation_channel =
+  match (user_row_origin : Keeper_chat_store.user_row_origin) with
+  | Already_persisted_upstream -> Ok ()
+  | Needs_append ->
+    let { payload; submission; _ } = turn in
+    Result.bind (Rows.request_id turn.rows) (fun request_id ->
       Keeper_chat_store.append_user_message_once
-        ~base_dir:base_path
-        ~keeper_name:payload.Server_keeper_chat_request.name
+        ~base_dir:turn.base_path
+        ~keeper_name:payload.name
         ~delivery_key:(Keeper_chat_delivery_identity.Operation request_id)
-        ~content:payload.Server_keeper_chat_request.message
-        ~attachments:payload.Server_keeper_chat_request.attachments
-        ~surface:chat_surface
-        ~speaker:chat_speaker
-        ?conversation_id
-        ?external_message_id
-        ?workspace_id
-        ?sender_workspace_id:(Keeper_continuation_channel.slack_sender_team_id continuation_channel)
-        ?dashboard_sender
-        ?passive_quote
-        ~mention_policy:(Keeper_chat_operation_payload.mention_policy chat_surface)
-        ~extra_mentions
+        ~content:payload.message
+        ~attachments:payload.attachments
+        ~surface:submission.surface
+        ~speaker:submission.speaker
+        ?conversation_id:submission.conversation_id
+        ?external_message_id:submission.external_message_id
+        ?workspace_id:submission.workspace_id
+        ?sender_workspace_id:
+          (Keeper_continuation_channel.slack_sender_team_id continuation_channel)
+        ?dashboard_sender:submission.dashboard_sender
+        ?passive_quote:submission.passive_quote
+        ~mention_policy:(Keeper_chat_operation_payload.mention_policy submission.surface)
+        ~extra_mentions:submission.extra_mentions
         ()
-      |> Result.map (fun _ -> ())
-    | Keeper_chat_store.Already_persisted_upstream -> Ok ()
+      |> Result.map ignore)
+;;
+
+(* Whether a Keeper can take a turn lives in the registry, not on disk. The
+   dispatch reads the Keeper's meta, which an unregistered one still has, so
+   without this check the message is stored first and the turn then fails on
+   the registry with a raw payload beside it (#25529). A missing entry covers
+   the moment before autoboot and a stopped Keeper alike, so the failure names
+   that fact and offers both a retry and a start. *)
+let admit turn ~user_row_origin ~continuation_channel =
+  let open Result.Syntax in
+  let require condition cause =
+    if condition then Ok () else Error { Keeper_request_failure.cause }
   in
-  let append_queued_assistant_once ~content ?(tool_calls = []) ?blocks ?turn_ref
-      ?reply_capture () =
-    persist_operation_attempt
-      ~settlement:(Server_keeper_operation_transcript.Reply content)
-      ~tool_calls ?blocks ?turn_ref ?reply_capture ~stream_lifecycle:completed_stream_lifecycle ()
+  let keeper = keeper_name turn in
+  let* () =
+    require
+      (Keeper_registry.is_registered ~base_path:turn.base_path keeper)
+      (Keeper_request_failure.Keeper_not_registered { keeper })
   in
-  let append_queued_request_failure_once ?(tool_calls = []) ?blocks ?turn_ref
-      ?failure_kind content =
-    persist_operation_attempt
-      ~settlement:(Server_keeper_operation_transcript.Request_failed { content; failure_kind })
-      ~tool_calls ?blocks ?turn_ref ~stream_lifecycle:errored_stream_lifecycle ()
+  let* () =
+    require
+      (String.trim keeper <> ""
+       && String.equal keeper
+            (Keeper_invocation_contract.direct_message_target_name turn.payload.direct_message))
+      Keeper_request_failure.Chat_identity_mismatch
   in
-  let append_queued_words_before_waiting_once ~content ~turn_ref ~tool_calls ?blocks () =
-    persist_operation_attempt
-      ~settlement:(Server_keeper_operation_transcript.Words_before_waiting { content; turn_ref })
-      ~tool_calls ?blocks ~turn_ref ~stream_lifecycle:completed_stream_lifecycle ()
-  in
-  let append_queued_tool_calls_once ?turn_ref tool_calls =
-    persist_operation_attempt ~settlement:Server_keeper_operation_transcript.Runtime_deferred
-      ~tool_calls ?turn_ref ()
-  in
-  (* Generated media is collected from the same stream, so the assistant row
-     holds it as chat blocks and a reload shows it. The stream shows the same
-     media live. Files are content-addressed, so the two share one. *)
-  let media = Keeper_stream_media_accum.create () in
-  let stream =
-    Keeper_turn_stream.create ~base_path
-      ~keeper_name:payload.Server_keeper_chat_request.name
-      ~source:(Keeper_native_task_journal.Operation operation_id) ~redaction
-      ~generation:content_generation
-      ~stored_attachments:(fun execution_id ->
-        tool_result_attachment_ids
-          ~dated_store_root:(Workspace.dated_store_root (Mcp_server.workspace_config state))
-          ~keeper_name:payload.Server_keeper_chat_request.name ~execution_id)
-      ~publish:(Keeper_chat_events.publish events)
-  in
-  let on_event event =
-    let stream_scope = Keeper_turn_stream.on_event stream event in
-    Keeper_stream_media_accum.on_event ~stream_scope media event
-  in
-  (* A call whose place in the stream is unknown ends the turn. The mapping of
-     a response is reported before its tools run, so none of them acts under a
-     name the reader cannot follow. The record of a finished call is already
-     committed, and going on would let the transcript claim an answer without
-     the call behind it. *)
-  let require_mapping = function
-    | Ok () -> ()
-    | Error detail ->
-      Log.Keeper.warn ~keeper_name:payload.Server_keeper_chat_request.name
-        "keeper chat tool call was not matched to its stream: %s" detail;
-      failwith ("tool stream occurrence mapping rejected: " ^ detail)
-  in
-  let on_tool_stream_observation observation =
-    (match observation with
-     | Keeper_hooks_agent_core.Runtime_attempt_started _ ->
-       Keeper_stream_media_accum.start_runtime_attempt media
-     | Keeper_hooks_agent_core.Turn_collected _
-     | Keeper_hooks_agent_core.Turn_restored _
-     | Keeper_hooks_agent_core.Client_reported _
-     | Keeper_hooks_agent_core.Turn_closed_without_sources _ -> ());
-    require_mapping (Keeper_turn_stream.on_observation stream observation)
-  in
-  let on_tool_result_ready ~tool_call_id ~turn ~planned_index ~execution_id ~is_error =
-    require_mapping
-      (Keeper_turn_stream.on_tool_result_ready stream ~tool_call_id ~turn ~planned_index
-         ~execution_id ~is_error)
-  in
-  let approval_gate =
-    Server_keeper_chat_request.approval_gate_for_speaker chat_speaker ~create:(fun () ->
+  append_user_row turn ~user_row_origin ~continuation_channel
+  |> Result.map_error (fun detail ->
+    { Keeper_request_failure.cause = Keeper_request_failure.User_row_unpersisted { detail } })
+;;
+
+let approval_gate turn ~clock ~continuation_channel =
+  Server_keeper_chat_request.approval_gate_for_speaker turn.submission.speaker
+    ~create:(fun () ->
+      let keeper_name = keeper_name turn in
       Keeper_tool_approval_gate.create
-        ~origin:(Keeper_tool_approval_gate.origin_of_channel ~keeper_name:payload.Server_keeper_chat_request.name continuation_channel)
+        ~origin:(Keeper_tool_approval_gate.origin_of_channel ~keeper_name continuation_channel)
         ~registry:(Keeper_tool_approval_registry.shared ())
         ~late_approvals:(Keeper_late_approval.shared ())
-        ~publish:(Keeper_turn_stream.publish stream)
-        ~redact_text:(Keeper_secret_redaction.redact_approval_text redaction)
+        ~publish:(Keeper_turn_stream.publish turn.stream)
+        ~redact_text:(Keeper_secret_redaction.redact_approval_text turn.redaction)
         ~clock
-        ~base_path
-        ~keeper_name:payload.Server_keeper_chat_request.name
+        ~base_path:turn.base_path
+        ~keeper_name
         ~timeout_sec:Keeper_config.keeper_tool_approval_timeout_sec_opt)
-  in
-  let accumulated_media_blocks () =
-    match
-      Keeper_stream_media_accum.to_chat_blocks ~base_dir:base_path media
-    with
-    | [] -> None
-    | media_blocks -> Some media_blocks
-  in
-  (* [err] is [Keeper_request_failure.summary] of the cause its producer
-     built. The row carries that text. *)
-  let publish_tool_transcript_bindings tool_calls =
-    let open Result.Syntax in
-    let* run = operation_run in
-    let* operation_id = request_id_of_operation () in
-    let* events =
-      Server_keeper_operation_transcript.committed_tool_events ~base_dir:base_path
-        ~keeper_name:payload.Server_keeper_chat_request.name ~operation_id ~run tool_calls
-    in
-    List.iter (Keeper_turn_stream.publish stream) events;
-    Ok ()
-  in
-  let persist_failure_reply ?failure_kind ?blocks ?turn_ref err =
-    (* The failure marker is typed, not an utterance: it renders for the
-       operator but does not advance the lane watermark, so the user
-       message it failed to answer stays pending for the keeper's next
-       turn — and the keeper never reads the error as its own words. Any
-       completed media block was already delivered live, so a failure must
-       retain it for reload just as a successful terminal does. *)
-    Option.iter record_turn_ref turn_ref;
-    let blocks =
-      match blocks with
-      | Some _ -> blocks
-      | None -> accumulated_media_blocks ()
-    in
-    Otel_metric_store.inc_counter
-      Keeper_metrics.(to_string ChatTransportFailures)
-      ~labels:[ ("keeper", payload.Server_keeper_chat_request.name); ("source", chat_source) ]
-    ();
-    let content = Server_keeper_chat_reply.persisted_error_reply err in
-    let tool_calls = Keeper_turn_stream.tool_calls_for_failure stream in
-    let persisted =
-      append_queued_request_failure_once ~tool_calls ?blocks ?turn_ref ?failure_kind content
-    in
-    Result.bind persisted (fun () -> publish_tool_transcript_bindings tool_calls)
-  in
-  (* A turn that the Owner stops, or that an operator interrupt or an
-     exception ends, leaves [run_turn] without [persist_failure_reply]: the
-     Owner writes its own failure row. The tools it already ran keep their
-     rows by the rule a failed turn uses: sealed calls and calls that ran stay,
-     the rest of the unsealed provider scope is quarantined. *)
-  let persist_ran_tool_calls () =
-    let tool_calls = Keeper_turn_stream.tool_calls_for_failure stream in
-    Result.map (fun () -> tool_calls) (append_queued_tool_calls_once tool_calls)
-  in
-  let persist_failed_outcome detail =
-    Failed
-      { kind = Transcript_persist_failed
-      ; detail = Keeper_request_failure.sanitize_person_text detail
-      }
-  in
-  let ended_turn_outcome kind detail =
-    match Result.bind (persist_ran_tool_calls ()) publish_tool_transcript_bindings with
-    | Ok () -> Failed { kind; detail }
-    | Error persist_error -> persist_failed_outcome persist_error
-  in
-  let run_turn request_sw =
-    let start_time = Tool_timing.start () in
-        let finish_projection_failure ?turn_ref kind (failure : Keeper_request_failure.t) =
-          let detail = Keeper_request_failure.summary failure in
-          let failure_kind = Keeper_request_failure.failure_kind failure in
-          let persisted = persist_failure_reply ~failure_kind ?turn_ref detail in
-          let queued_outcome =
-            match persisted with
-            | Ok () -> Some (Failed { kind; detail })
-            | Error persist_error -> Some (persist_failed_outcome persist_error)
-          in
-          stage_completion
-            (Completion_terminal
-               { status = Server_keeper_chat_reply.Stream_error (Keeper_chat_notice.of_request failure); body = detail; queued_outcome });
-          Tool_result.error
-            ~failure_class:Tool_result.Runtime_failure
-            ~tool_name:"masc_keeper_msg"
-            ~start_time
-            detail
-        in
-        let payload_identity =
-          let direct_target =
-            Keeper_invocation_contract.direct_message_target_name direct_message
-          in
-          if String.equal payload.Server_keeper_chat_request.name direct_target && String.trim payload.Server_keeper_chat_request.name <> ""
-          then Ok ()
-          else
-            Error
-              { Keeper_request_failure.cause =
-                  Keeper_request_failure.Chat_identity_mismatch
-              }
-        in
-        (* Whether a keeper can take a turn lives in the registry, not on
-           disk. [ensure_keeper_exists] downstream reads meta, which an
-           unregistered keeper still has, so the user row committed first and
-           the turn then failed on the registry miss — and the raw
-           [keeper_turn_resources_unavailable] payload was what the person saw
-           in their own chat, stored durably beside their message (#25529).
-           A missing process-local entry covers both the brief pre-autoboot
-           window and a stopped keeper, so the response names only that
-           observed fact and offers both retry and start. *)
-        let keeper_is_registered =
-          if Keeper_registry.is_registered ~base_path payload.Server_keeper_chat_request.name
-          then Ok ()
-          else
-            Error
-              { Keeper_request_failure.cause =
-                  Keeper_request_failure.Keeper_not_registered { keeper = payload.Server_keeper_chat_request.name }
-              }
-        in
-        let operation_prepare =
-          Result.bind keeper_is_registered (fun () ->
-            Result.bind payload_identity (fun () ->
-              append_queued_user_row_once ()
-              |> Result.map_error (fun detail ->
-                   { Keeper_request_failure.cause =
-                       Keeper_request_failure.User_row_unpersisted { detail }
-                   })))
-        in
-        let dispatch_result =
-          match operation_prepare with
-          | Error _ as error -> error
-          | Ok () ->
-           (try
-            let result =
-              Server_keeper_chat_reply.execute_keeper_stream_tool_streaming
-                ~sw:request_sw
-                ~clock
-                state ~agent_name ~message:direct_message
-                ~input_speaker:(Server_keeper_chat_request.input_speaker_of_request ~chat_writer payload) ~chat_writer
-                ~input_writers ~input_marker ~on_event
-                ~on_tool_stream_observation
-                ~on_tool_result_ready
-                ?approval_gate
-                ~continuation_channel ~on_text_delta:(fun _ -> ())
-                ~operation_id ~admission_token
-            in
-            Ok result
-          with
-          | Eio.Cancel.Cancelled _ as e -> raise e
-          | exn ->
-              let exn_repr = Printexc.to_string exn in
-              Log.Keeper.warn "keeper_stream: streaming dispatch raised: %s" exn_repr;
-              (* A second non-streaming dispatch is a distinct asynchronous
-                 turn whose submission acknowledgement returns before its
-                 events. Retrying here can duplicate provider/tool effects,
-                 while the outer transcript has already consumed its
-                 accumulator. Terminalize the original streaming attempt;
-                 [persist_failure_reply] retains sealed call evidence and media
-                 already completed, while quarantining the failed unsealed
-                 provider scope. *)
-              Error
-                { Keeper_request_failure.cause =
-                    Keeper_request_failure.Raised
-                      { site = Keeper_request_failure.Stream_streaming_call
-                      ; exn = exn_repr
-                      }
-                })
-        in
-        match dispatch_result with
-        | Ok { Server_keeper_chat_reply.disposition = (Tool_result.Completed () | Tool_result.Deferred ())
-             ; body; reply_capture; _ } ->
-          (match Server_keeper_chat_reply.canonical_reply_payload_of_body ~redact_text body with
-           | Error error ->
-             let detail = Server_keeper_chat_reply.canonical_reply_payload_error_to_string error in
-             let internal_detail =
-               match error with
-               | Server_keeper_chat_reply.Malformed_reply_json { parser_detail } ->
-                 redact_text parser_detail
-               | Server_keeper_chat_reply.Reply_payload_not_object
-               | Server_keeper_chat_reply.Missing_payload_field _
-               | Server_keeper_chat_reply.Duplicate_payload_field _
-               | Server_keeper_chat_reply.Invalid_payload_field_type _
-               | Server_keeper_chat_reply.Unknown_turn_outcome
-               | Server_keeper_chat_reply.Invalid_turn_ref
-               | Server_keeper_chat_reply.Invalid_external_effect_target _ -> detail
-             in
-             Log.Keeper.error
-               "keeper_stream: canonical terminal projection rejected keeper=%s error=%s"
-               payload.Server_keeper_chat_request.name
-               internal_detail;
-             let turn_ref = Server_keeper_chat_reply.turn_ref_of_body_opt body in
-             finish_projection_failure
-               ?turn_ref
-               Stream_projection_failed
-               { Keeper_request_failure.cause =
-                   Keeper_request_failure.Reply_contract_rejected
-                     { field = Server_keeper_chat_reply.reply_contract_field_of_payload_error error; detail }
-               }
-           | Ok canonical_reply ->
-            let payload_json_opt = Some canonical_reply.Server_keeper_chat_reply.payload_json in
-            let body = canonical_reply.Server_keeper_chat_reply.poll_body in
-            let turn_ref = Some canonical_reply.Server_keeper_chat_reply.turn_ref in
-            Option.iter record_turn_ref turn_ref;
-            let visible_reply = canonical_reply.Server_keeper_chat_reply.visible_reply in
-            (* Attach any generated media (accumulated from
-               this turn's stream) as reload-visible chat blocks so a dashboard
-               reload shows media-only replies too, not just text-bearing
-               replies. *)
-            let blocks =
-              Server_keeper_chat_reply.persisted_reply_blocks ~reply:visible_reply
-                ~turn_outcome:canonical_reply.Server_keeper_chat_reply.turn_outcome
-                (accumulated_media_blocks ())
-            in
-            let has_visible_blocks = Option.is_some blocks in
-            (match
-               Server_keeper_chat_reply.direct_reply_terminal_error ~has_visible_blocks payload_json_opt
-                 visible_reply
-             with
-             | Some cause ->
-                 let failure = { Keeper_request_failure.cause } in
-                 let err = Keeper_request_failure.summary failure in
-                 let failure_kind = Keeper_request_failure.failure_kind failure in
-                 let queued_outcome =
-                   match persist_failure_reply ~failure_kind ?turn_ref err with
-                   | Ok () -> Some (Failed { kind = Turn_failed; detail = err })
-                   | Error persist_error ->
-                     Some (persist_failed_outcome persist_error)
-                 in
-                 stage_completion
-                   (Completion_terminal
-                      { status = Server_keeper_chat_reply.Stream_error (Keeper_chat_notice.of_request failure)
-                      ; body = err
-                      ; queued_outcome
-                      });
-                 Tool_result.error
-                   ~failure_class:Tool_result.Runtime_failure
-                   ~tool_name:"masc_keeper_msg"
-                   ~start_time
-                   err
-             | None ->
-                 let tool_calls = Keeper_turn_stream.tool_calls stream in
-                 let persist_assistant_reply ?reply_capture ~assistant_content () =
-                   append_queued_assistant_once
-                     ~content:assistant_content
-                     ~tool_calls
-                     ?blocks
-                     ?turn_ref
-                     ?reply_capture
-                     ()
-                 in
-                 let persist_tool_calls_only () =
-                   if tool_calls = []
-                   then Ok ()
-                   else append_queued_tool_calls_once ?turn_ref tool_calls
-                 in
-                 let delivered_after_persist persisted =
-                   match
-                     committed_delivery_outcome ~turn_ref persisted
-                   with
-                   | Ok queued_outcome ->
-                       Result.map
-                         (fun () -> Some queued_outcome)
-                         (publish_tool_transcript_bindings tool_calls)
-                   | Error _ as error -> error
-                 in
-                 let turn_outcome = canonical_reply.Server_keeper_chat_reply.turn_outcome in
-                 let hand_over () =
-                   Result.bind (persist_tool_calls_only ()) (fun () ->
-                     Result.map
-                       (fun () ->
-                          Some
-                            (Handed_over
-                               { outcome_ref =
-                                   Ids.Turn_ref.to_string
-                                     canonical_reply.Server_keeper_chat_reply.turn_ref
-                               }))
-                       (publish_tool_transcript_bindings tool_calls))
-                 in
-                 let delivery_result =
-                   match pending_direct_continuation () with
-                   | Error detail -> Error detail
-                   | Ok (Some _) ->
-                     (match turn_outcome with
-                      | Keeper_turn_outcome.Handed_to_next_turn ->
-                        (* The stored wait stands until the Owner settles the
-                           request, so this end can meet it here. *)
-                        hand_over ()
-                      | Keeper_turn_outcome.Awaiting_gate_approval
-                        when String.trim visible_reply <> "" ->
-                        (* The person was told something. With no row of it the
-                           request still looks unanswered, and an autonomous
-                           turn answers it a second time before the decision
-                           arrives. *)
-                        append_queued_words_before_waiting_once ~content:visible_reply
-                          ~turn_ref:canonical_reply.Server_keeper_chat_reply.turn_ref
-                          ~tool_calls ?blocks ()
-                        |> delivered_after_persist
-                      | Keeper_turn_outcome.Awaiting_gate_approval
-                      | Keeper_turn_outcome.Continuation_checkpoint
-                      | Keeper_turn_outcome.Input_restart
-                      | Keeper_turn_outcome.Terminal_effect_settled
-                      | Keeper_turn_outcome.Visible_reply
-                      | Keeper_turn_outcome.No_visible_reply ->
-                        persist_tool_calls_only () |> delivered_after_persist)
-                   | Ok None ->
-                   let spoken =
-                     if String.trim visible_reply = "" then None else Some visible_reply
-                   in
-                   match turn_outcome, spoken with
-                   | Keeper_turn_outcome.Handed_to_next_turn, _ -> hand_over ()
-                   | ( ( Keeper_turn_outcome.Continuation_checkpoint
-                       | Keeper_turn_outcome.Input_restart
-                       | Keeper_turn_outcome.Awaiting_gate_approval
-                       | Keeper_turn_outcome.Terminal_effect_settled ) as
-                       control_outcome )
-                   , spoken -> (
-                       (* [persisted_reply_blocks] always returns [Some _] for
-                          [Continuation_checkpoint] (a typed status block), so
-                          [has_visible_blocks] is always true for it: a
-                          checkpoint turn always persists a delivered assistant
-                          row plus the status block — including turns that also
-                          produced tool calls and turns carrying a
-                          direct-delivery checkpoint. There is no
-                          tool-calls-only or user-only continuation path.
+;;
 
-                          What the row carries is [control_turn_delivery]'s
-                          answer, so the words survive here and in its tests
-                          together. *)
-                       match
-                         control_turn_delivery ~turn_outcome:control_outcome
-                           ~spoken
-                       with
-                       | `Assistant_row assistant_content ->
-                           persist_assistant_reply ~assistant_content ()
-                           |> delivered_after_persist
-                       | `Tool_calls_only ->
-                           Result.bind
-                             (persist_tool_calls_only ())
-                             (fun () ->
-                                Result.map
-                                  (fun () -> Some (queued_delivery_outcome_of_turn_ref turn_ref))
-                                  (publish_tool_transcript_bindings tool_calls)))
-                   | Keeper_turn_outcome.No_visible_reply, _
-                   | Keeper_turn_outcome.Visible_reply, None ->
-                       (match
-                          empty_reply_delivery_plan ~has_visible_blocks
-                            ~has_tool_calls:(tool_calls <> [])
-                        with
-                        | `Visible_blocks ->
-                          persist_assistant_reply ~assistant_content:"" ()
-                          |> delivered_after_persist
-                        | `Tool_calls_only ->
-                          Result.bind
-                            (persist_tool_calls_only ())
-                            (fun () ->
-                               Result.map
-                                 (fun () -> Some (queued_delivery_outcome_of_turn_ref turn_ref))
-                                 (publish_tool_transcript_bindings tool_calls))
-                        | `Failure ->
-                          let failure =
-                            { Keeper_request_failure.cause =
-                                Keeper_request_failure.No_visible_reply
-                                  { stage = Keeper_request_failure.Queued_delivery
-                                  ; had_blocks = has_visible_blocks
-                                  }
-                            }
-                          in
-                          let detail = Keeper_request_failure.summary failure in
-                          let failure_kind = Keeper_request_failure.failure_kind failure in
-                          persist_failure_reply ~failure_kind ?turn_ref detail
-                          |> Result.map (fun () ->
-                                 Some (Failed { kind = No_visible_reply; detail })))
-                   | Keeper_turn_outcome.Visible_reply, Some visible_reply ->
-                       let turn_ref = canonical_reply.Server_keeper_chat_reply.turn_ref in
-                       let reply_capture =
-                         match reply_capture with
-                         | Some proof when Ids.Turn_ref.equal proof.turn_ref turn_ref -> proof
-                         | Some _ ->
-                           Log.Keeper.warn "Keeper reply capture turn differs from delivered turn";
-                           { Keeper_reply_capture.turn_ref; availability = Unobserved }
-                         | None ->
-                           { Keeper_reply_capture.turn_ref; availability = Unobserved }
-                       in
-                       persist_assistant_reply ~reply_capture ~assistant_content:visible_reply ()
-                       |> delivered_after_persist
-                 in
-                 (match delivery_result with
-                  | Error persist_error ->
-                      let persist_error =
-                        Keeper_request_failure.sanitize_person_text persist_error
-                      in
-                      let queued_outcome =
-                        Some (persist_failed_outcome persist_error)
-                      in
-                      stage_completion
-                        (Completion_terminal
-                           { status = Server_keeper_chat_reply.Stream_error (Server_keeper_chat_reply.projection_failure_issue canonical_reply)
-                           ; body = persist_error
-                           ; queued_outcome
-                           });
-                      Tool_result.error
-                        ~failure_class:Tool_result.Runtime_failure
-                        ~tool_name:"masc_keeper_msg"
-                        ~start_time
-                        persist_error
-                  | Ok queued_outcome ->
-                   (match queued_outcome with
-                  | Some (Failed { kind; detail }) ->
-                      let issue =
-                        match kind with
-                        | Turn_cancelled -> Keeper_chat_notice.interrupted
-                        | Transcript_persist_failed -> Keeper_chat_notice.uncertain
-                        | Turn_failed | No_visible_reply | Missing_turn_ref | Stream_projection_failed ->
-                          Keeper_chat_notice.unspecified
-                      in
-                      stage_completion
-                        (Completion_terminal
-                           { status = Server_keeper_chat_reply.Stream_error issue
-                           ; body = detail
-                           ; queued_outcome
-                      });
-                      Tool_result.error
-                        ~failure_class:Tool_result.Runtime_failure
-                        ~tool_name:"masc_keeper_msg"
-                        ~start_time
-                        detail
-                  | Some (Delivered _ | Handed_over _) | None ->
-                      stage_completion
-                        (Completion_terminal
-                           { status = Server_keeper_chat_reply.Stream_done canonical_reply
-                           ; body
-                           ; queued_outcome
-                           });
-                      (match payload_json_opt with
-                       | Some data ->
-                           Tool_result.make_ok
-                             ~tool_name:"masc_keeper_msg"
-                             ~start_time
-                             ~data
-                             ()
-                       | None ->
-                           Tool_result.ok
-                             ~tool_name:"masc_keeper_msg"
-                             ~start_time
-                             body)))))
-        | Ok { Server_keeper_chat_reply.disposition = Tool_result.Failed dispatch_failure_class
-             ; body = err; terminal_failure; _ } ->
-            let failure_kind, turn_ref, issue =
-              match terminal_failure with
-              | Some (failure, turn_ref) ->
-                Keeper_request_failure.failure_kind failure, turn_ref, Keeper_chat_notice.of_request failure
-              | None ->
-                let fallback_kind, issue =
-                  match dispatch_failure_class with
-                  | Tool_result.Operator_cancelled ->
-                    Keeper_request_failure.Failure_kind.Cancelled, Keeper_chat_notice.interrupted
-                  | Tool_result.Dependency_unavailable
-                  | Tool_result.Policy_rejection
-                  | Tool_result.Runtime_failure
-                  | Tool_result.Workflow_rejection ->
-                    Keeper_request_failure.Failure_kind.No_answer, Keeper_chat_notice.unspecified
-                in
-                fallback_kind, None, issue
-            in
-            let persisted = persist_failure_reply ~failure_kind ?turn_ref err in
-            let queued_outcome =
-              match persisted with
-              | Ok () ->
-                (* #28810 / #28868 review P0: the dispatch classifies an
-                   operator interrupt as [Operator_cancelled]; every other
-                   failure class stays a crash-shaped [Turn_failed]. *)
-                let kind =
-                  match dispatch_failure_class with
-                  | Tool_result.Operator_cancelled -> Turn_cancelled
-                  | Tool_result.Dependency_unavailable
-                  | Tool_result.Policy_rejection
-                  | Tool_result.Runtime_failure
-                  | Tool_result.Workflow_rejection -> Turn_failed
-                in
-                Some (Failed { kind; detail = err })
-              | Error persist_error ->
-                Some (persist_failed_outcome persist_error)
-            in
-            stage_completion
-              (Completion_terminal
-                 { status = Server_keeper_chat_reply.Stream_error issue; body = err; queued_outcome });
-            Tool_result.error
-              ~failure_class:dispatch_failure_class
-              ~tool_name:"masc_keeper_msg"
-              ~start_time
-              err
-        | Error failure ->
-            let err = Keeper_request_failure.summary failure in
-            let failure_kind = Keeper_request_failure.failure_kind failure in
-            let persisted = persist_failure_reply ~failure_kind err in
-            let queued_outcome =
-              match persisted with
-              | Ok () -> Some (Failed { kind = Turn_failed; detail = err })
-              | Error persist_error ->
-                Some (persist_failed_outcome persist_error)
-            in
-            stage_completion
-              (Completion_terminal
-                 { status = Server_keeper_chat_reply.Stream_error (Keeper_chat_notice.of_request failure); body = err; queued_outcome });
-            Tool_result.error
-              ~failure_class:Tool_result.Runtime_failure
-              ~tool_name:"masc_keeper_msg"
-              ~start_time
-              err
+(* A dispatch that raised is not tried again: a second one would repeat what
+   the provider and the tools already did. *)
+let dispatch turn ~sw ~state ~clock ~agent_name ~continuation_channel =
+  let { payload; submission; _ } = turn in
+  match
+    Reply.execute_keeper_stream_tool_streaming ~sw ~clock ~on_event:(on_event turn)
+      ~on_tool_stream_observation:(on_tool_stream_observation turn)
+      ~on_tool_result_ready:(on_tool_result_ready turn)
+      ?approval_gate:(approval_gate turn ~clock ~continuation_channel)
+      ~operation_id:submission.operation_id ~admission_token:submission.admission_token state
+      ~agent_name ~message:payload.direct_message
+      ~input_speaker:
+        (Server_keeper_chat_request.input_speaker_of_request
+           ~chat_writer:submission.chat_writer payload)
+      ~chat_writer:submission.chat_writer ~input_writers:submission.input_writers
+      ~input_marker:submission.input_marker ~continuation_channel
+  with
+  | dispatched -> Ok dispatched
+  | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+  | exception exn ->
+    let exn = Printexc.to_string exn in
+    Log.Keeper.warn "keeper_stream: streaming dispatch raised: %s" exn;
+    Error
+      { Keeper_request_failure.cause =
+          Keeper_request_failure.Raised
+            { site = Keeper_request_failure.Stream_streaming_call; exn }
+      }
+;;
+
+let made_media turn =
+  match Keeper_stream_media_accum.to_chat_blocks ~base_dir:turn.base_path turn.media with
+  | [] -> None
+  | blocks -> Some blocks
+;;
+
+(* Writes the rows, then tells a live reader which of them hold the calls. *)
+let write turn ?blocks ?turn_ref ?reply_capture ~tool_calls settlement =
+  let open Result.Syntax in
+  let* () = Rows.write turn.rows ?blocks ?turn_ref ?reply_capture ~tool_calls settlement in
+  let+ events = Rows.committed_tool_events turn.rows tool_calls in
+  List.iter (Keeper_turn_stream.publish turn.stream) events
+;;
+
+(* The reader gets [message] either way. The operation records that the rows
+   were not written, when they were not. *)
+let stopped ~message ~kind ~issue ~turn_ref written =
+  let kind, detail =
+    match written with
+    | Ok () -> kind, message
+    | Error detail ->
+      Transcript_persist_failed, Keeper_request_failure.sanitize_person_text detail
   in
-  (match Eio.Switch.run run_turn with
-   | (_ : Tool_result.result) -> ()
-   | exception (Eio.Cancel.Cancelled _ as exn) ->
-     let bt = Printexc.get_raw_backtrace () in
-     (* Cancellation is in flight, so the write runs protected and its commit
-        events are not published: the bus can wait for its reader, and a stop
-        must not. A deadline would not shorten the stop: the store write runs
-        in a systhread that cancellation cannot end once submitted. A failure
-        of the write is logged here and never replaces the cancellation this
-        arm re-raises. *)
-     let not_kept detail =
-       Log.Keeper.error ~keeper_name:payload.Server_keeper_chat_request.name
-         "keeper_stream: tool rows of the cancelled turn were not kept: %s"
-         detail
-     in
-     (match Eio.Cancel.protect persist_ran_tool_calls with
-      | Ok (_ : Keeper_chat_store.tool_call list) -> ()
-      | Error detail -> not_kept detail
-      | exception write_exn -> not_kept (Printexc.to_string write_exn));
-     Printexc.raise_with_backtrace exn bt
-   | exception exn when Keeper_registry_types.is_operator_interrupt exn ->
-     (* Typed operator cancellation (#28810): the interrupt fails the turn
-        switch and the [Switch.run] boundary re-raises it here, bare or
-        combined ([Multiple]/[Finally_raised], #28868 review). A cancelled
-        turn, not a crash. *)
-     let detail = Keeper_registry_types.operator_interrupt_detail in
-     stage_completion
-       (Completion_terminal
-          { status = Server_keeper_chat_reply.Stream_error Keeper_chat_notice.interrupted
-          ; body = detail
-          ; queued_outcome = Some (ended_turn_outcome Turn_cancelled detail)
-          })
-   | exception exn ->
-     let detail =
-       Keeper_request_failure.summary
-         { Keeper_request_failure.cause =
-             Keeper_request_failure.Raised
-               { site = Keeper_request_failure.Stream_turn_body
-               ; exn = Printexc.to_string exn
-               }
-         }
-     in
-     stage_completion
-       (Completion_terminal
-          { status = Server_keeper_chat_reply.Stream_error Keeper_chat_notice.unspecified
-          ; body = detail
-          ; queued_outcome = Some (ended_turn_outcome Turn_failed detail)
-          }));
-  let completion =
-    match !staged_completion with
-    | Some completion -> completion
-    | None ->
-      let detail =
-        "queued Keeper turn ended without staging a terminal projection"
-      in
-      Completion_terminal
-        { status = Server_keeper_chat_reply.Stream_error Keeper_chat_notice.unspecified
-        ; body = detail
-        ; queued_outcome = Some (Failed { kind = Turn_failed; detail })
-        }
+  Stopped { message; failure = { kind; detail; issue; turn_ref } }
+;;
+
+(* The failure row is typed, not something the Keeper said: a person sees it,
+   the message it failed to answer stays pending for the Keeper's next turn,
+   and the Keeper never reads the error as its own words. Media that was
+   already shown live stays with it. *)
+let refuse_with turn ~kind ~failure_kind ~issue ~turn_ref message =
+  if Option.is_some turn_ref then turn.answered_by <- turn_ref;
+  Otel_metric_store.inc_counter
+    Keeper_metrics.(to_string ChatTransportFailures)
+    ~labels:
+      [ "keeper", keeper_name turn
+      ; "source", Surface_ref.lane_label turn.submission.surface
+      ]
+    ();
+  write turn ?blocks:(made_media turn) ?turn_ref
+    ~tool_calls:(Keeper_turn_stream.tool_calls_for_failure turn.stream)
+    (Transcript.Request_failed
+       { content = Reply.persisted_error_reply message; failure_kind = Some failure_kind })
+  |> stopped ~message ~kind ~issue ~turn_ref
+;;
+
+let refuse turn ~kind ~turn_ref (failure : Keeper_request_failure.t) =
+  refuse_with turn ~kind ~turn_ref
+    ~failure_kind:(Keeper_request_failure.failure_kind failure)
+    ~issue:(Keeper_chat_notice.of_request failure)
+    (Keeper_request_failure.summary failure)
+;;
+
+let refuse_dispatch turn ~failure_class ~message failure =
+  (* An operator's interrupt is a cancelled turn, not a crash (#28810). *)
+  let kind, failure_kind, issue =
+    match (failure_class : Tool_result.tool_failure_class) with
+    | Operator_cancelled ->
+      ( Turn_cancelled
+      , Keeper_request_failure.Failure_kind.Cancelled
+      , Keeper_chat_notice.interrupted )
+    | Dependency_unavailable | Policy_rejection | Runtime_failure | Workflow_rejection ->
+      ( Turn_failed
+      , Keeper_request_failure.Failure_kind.No_answer
+      , Keeper_chat_notice.unspecified )
   in
-  let operation_name = Keeper_owner.Chat_operation.Operation_id.to_string operation_id in
-  let request_id = Some operation_name in
-  let publish_terminal ~status ?(message = "") () =
-    let message = redact_text message in
-    let status_label = Server_keeper_chat_reply.keeper_request_terminal_status_to_string status in
-    if Server_keeper_chat_reply.keeper_request_terminal_status_is_routine status
+  match failure with
+  | Some (failure, turn_ref) -> refuse turn ~kind ~turn_ref failure
+  | None -> refuse_with turn ~kind ~failure_kind ~issue ~turn_ref:None message
+;;
+
+let refuse_payload turn ~body error =
+  let detail = Reply.canonical_reply_payload_error_to_string error in
+  let logged =
+    match (error : Reply.canonical_reply_payload_error) with
+    | Malformed_reply_json { parser_detail } -> redact_text turn parser_detail
+    | Reply_payload_not_object
+    | Missing_payload_field _
+    | Duplicate_payload_field _
+    | Invalid_payload_field_type _
+    | Unknown_turn_outcome
+    | Invalid_turn_ref
+    | Invalid_external_effect_target _ -> detail
+  in
+  Log.Keeper.error
+    "keeper_stream: canonical terminal projection rejected keeper=%s error=%s"
+    (keeper_name turn) logged;
+  refuse turn ~kind:Stream_projection_failed ~turn_ref:(Reply.turn_ref_of_body_opt body)
+    { cause =
+        Reply_contract_rejected
+          { field = Reply.reply_contract_field_of_payload_error error; detail }
+    }
+;;
+
+(* The record of the provider input behind the answer, when it is this turn's. *)
+let capture_of_turn ~turn_ref (capture : Keeper_reply_capture.t option) =
+  let unobserved = { Keeper_reply_capture.turn_ref; availability = Unobserved } in
+  match capture with
+  | None -> unobserved
+  | Some capture when Ids.Turn_ref.equal capture.turn_ref turn_ref -> capture
+  | Some _ ->
+    Log.Keeper.warn "Keeper reply capture turn differs from delivered turn";
+    unobserved
+;;
+
+let keep_reply turn ~blocks ~reply_capture (reply : Reply.canonical_reply_payload) =
+  let turn_ref = reply.turn_ref in
+  let tool_calls = Keeper_turn_stream.tool_calls turn.stream in
+  let open Result.Syntax in
+  let* pending =
+    Keeper_direct_gate_continuation.pending ~base_path:turn.base_path
+      ~keeper_name:(keeper_name turn) ~operation_id:turn.submission.operation_id
+  in
+  match
+    Rows.kept_of_reply ~waits:(Option.is_some pending) ~turn_outcome:reply.turn_outcome
+      ~reply:reply.visible_reply
+  with
+  | Answer words ->
+    write turn ?blocks ~turn_ref ~reply_capture:(capture_of_turn ~turn_ref reply_capture)
+      ~tool_calls (Transcript.Reply words)
+  | Row_without_answer content ->
+    write turn ?blocks ~turn_ref ~tool_calls (Transcript.Reply content)
+  | Words_before_waiting content ->
+    write turn ?blocks ~turn_ref ~tool_calls
+      (Transcript.Words_before_waiting { content; turn_ref })
+  | Tool_calls_only -> write turn ~turn_ref ~tool_calls Transcript.Runtime_deferred
+;;
+
+let deliver turn ~reply_capture (reply : Reply.canonical_reply_payload) =
+  let { turn_ref; turn_outcome; visible_reply; _ } : Reply.canonical_reply_payload = reply in
+  turn.answered_by <- Some turn_ref;
+  let blocks = Rows.blocks_of_reply ~reply:visible_reply ~turn_outcome (made_media turn) in
+  if Rows.shows_nothing ~reply:visible_reply ~turn_outcome blocks
+  then
+    refuse turn ~kind:Turn_failed ~turn_ref:(Some turn_ref)
+      { cause = Keeper_request_failure.No_visible_reply }
+  else (
+    match keep_reply turn ~blocks ~reply_capture reply with
+    | Ok () -> Answered reply
+    | Error detail ->
+      let detail = Keeper_request_failure.sanitize_person_text detail in
+      Stopped
+        { message = detail
+        ; failure =
+            { kind = Transcript_persist_failed
+            ; detail
+            ; issue = Reply.projection_failure_issue reply
+            ; turn_ref = Some turn_ref
+            }
+        })
+;;
+
+let settle turn (dispatched : (Reply.dispatched, Keeper_request_failure.t) result) =
+  match dispatched with
+  | Error failure -> refuse turn ~kind:Turn_failed ~turn_ref:None failure
+  | Ok (Refused { failure_class; message; failure }) ->
+    refuse_dispatch turn ~failure_class ~message failure
+  | Ok (Settled { body; reply_capture }) ->
+    (match Reply.canonical_reply_payload_of_body ~redact_text:(redact_text turn) body with
+     | Error error -> refuse_payload turn ~body error
+     | Ok reply -> deliver turn ~reply_capture reply)
+;;
+
+(* A turn that an operator's interrupt or a crash ended. The Owner writes its
+   failure row, so only the tools it already ran keep theirs, by the rule a
+   refused turn uses: calls that are sealed or that ran stay, and the rest of
+   the open provider scope is left out. *)
+let ended turn ~kind ~issue message =
+  write turn
+    ~tool_calls:(Keeper_turn_stream.tool_calls_for_failure turn.stream)
+    Transcript.Runtime_deferred
+  |> stopped ~message ~kind ~issue ~turn_ref:turn.answered_by
+;;
+
+(* The same for a turn that the Owner stops by cancelling its fiber. The
+   cancellation is in flight, so the write runs protected and its commit events
+   are not published: the bus can wait for its reader, and a stop must not. A
+   deadline would not shorten the stop, because the store write runs in a
+   systhread that cancellation cannot end once submitted. A write that fails is
+   logged and never replaces the cancellation. *)
+let keep_calls_of_cancelled turn =
+  let not_kept detail =
+    Log.Keeper.error ~keeper_name:(keeper_name turn)
+      "keeper_stream: tool rows of the cancelled turn were not kept: %s" detail
+  in
+  match
+    Eio.Cancel.protect (fun () ->
+      Rows.write turn.rows
+        ~tool_calls:(Keeper_turn_stream.tool_calls_for_failure turn.stream)
+        Transcript.Runtime_deferred)
+  with
+  | Ok () -> ()
+  | Error detail -> not_kept detail
+  | exception exn -> not_kept (Printexc.to_string exn)
+;;
+
+let run turn ~state ~clock ~agent_name ~user_row_origin ~continuation_channel =
+  match
+    Eio.Switch.run (fun sw ->
+      Result.bind (admit turn ~user_row_origin ~continuation_channel) (fun () ->
+        dispatch turn ~sw ~state ~clock ~agent_name ~continuation_channel)
+      |> settle turn)
+  with
+  | ending -> ending
+  | exception (Eio.Cancel.Cancelled _ as exn) ->
+    let backtrace = Printexc.get_raw_backtrace () in
+    keep_calls_of_cancelled turn;
+    Printexc.raise_with_backtrace exn backtrace
+  | exception exn when Keeper_registry_types.is_operator_interrupt exn ->
+    ended turn ~kind:Turn_cancelled ~issue:Keeper_chat_notice.interrupted
+      Keeper_registry_types.operator_interrupt_detail
+  | exception exn ->
+    ended turn ~kind:Turn_failed ~issue:Keeper_chat_notice.unspecified
+      (Keeper_request_failure.summary
+         { cause = Raised { site = Stream_turn_body; exn = Printexc.to_string exn } })
+;;
+
+let publish_turn_failure events ~message (failure : turn_failure) =
+  Keeper_chat_events.publish events Text_message_end;
+  Keeper_chat_events.publish events
+    (Keeper_chat_events.event_error ~issue:failure.issue message);
+  Failed failure
+;;
+
+let operation_name turn =
+  Keeper_owner.Chat_operation.Operation_id.to_string turn.submission.operation_id
+;;
+
+let publish_reply turn ~bridge ~run_id (reply : Reply.canonical_reply_payload) =
+  let publish = Keeper_chat_events.publish turn.events in
+  let { visible_reply; turn_outcome; turn_ref; external_effect_target }
+    : Reply.canonical_reply_payload =
+    reply
+  in
+  let projection =
+    Keeper_chat_blocks.connector_projection ~turn_outcome ~reply:(Some visible_reply)
+  in
+  (match projection with
+   | (Connector_text text | Connector_waiting_text text)
+     when not (Stream_bridge.terminal_message_had_text bridge) ->
+     List.iter
+       (fun text -> publish (Text_delta { text; response = Server_text }))
+       (Reply.split_keeper_reply_chunks text)
+   | Connector_text _ | Connector_waiting_text _ | Connector_status _
+   | Connector_no_visible_reply -> ());
+  publish
+    (Reply_details
+       { reply = visible_reply
+       ; turn_outcome
+       ; turn_ref
+       ; terminal_stream_scope = Stream_bridge.terminal_text_scope bridge
+       });
+  Option.iter
+    (fun target -> publish (External_effect_completed { target }))
+    external_effect_target;
+  (match projection with
+   | Connector_status { kind } ->
+     publish (Status_block { kind });
+     (match kind with
+      | Keeper_chat_blocks.Continuation_checkpoint ->
+        publish
+          (Continuation_checkpoint
+             { message = visible_reply; request_id = Some (operation_name turn) })
+      | Keeper_chat_blocks.Awaiting_gate_approval -> ())
+   | Connector_text _ | Connector_waiting_text _ | Connector_no_visible_reply -> ());
+  Log.Keeper.info "keeper_stream: request terminal keeper=%s request_id=%s status=done"
+    (keeper_name turn) (operation_name turn);
+  publish Text_message_end;
+  publish (Run_finished { run_id })
+;;
+
+let outcome_of_reply (reply : Reply.canonical_reply_payload) =
+  let outcome_ref = Ids.Turn_ref.to_string reply.turn_ref in
+  match reply.turn_outcome with
+  | Handed_to_next_turn -> Handed_over { outcome_ref }
+  | Visible_reply
+  | Continuation_checkpoint
+  | Input_restart
+  | Terminal_effect_settled
+  | Awaiting_gate_approval
+  | No_visible_reply -> Delivered { outcome_ref }
+;;
+
+let publish_ending turn ~run_id ending =
+  let bridge = Keeper_turn_stream.close turn.stream in
+  let fail ~message failure =
+    Log.Keeper.warn
+      "keeper_stream: request terminal keeper=%s request_id=%s status=error message=%s"
+      (keeper_name turn) (operation_name turn) message;
+    publish_turn_failure turn.events ~message failure
+  in
+  match ending with
+  | Stopped { message; failure } ->
+    let message = redact_text turn message in
+    if not (Keeper_turn_stream.calls_are_sealed turn.stream)
     then
-      Log.Keeper.info
-        "keeper_stream: request terminal keeper=%s request_id=%s status=%s"
-        payload.Server_keeper_chat_request.name operation_name status_label
-    else
-      Log.Keeper.warn
-        "keeper_stream: request terminal keeper=%s request_id=%s status=%s message=%s"
-        payload.Server_keeper_chat_request.name operation_name status_label message
+      List.iter
+        (Keeper_chat_events.publish turn.events)
+        (Stream_bridge.fail_stream bridge ~reason:message).chat_events;
+    fail ~message failure
+  | Answered reply ->
+    (match publish_reply turn ~bridge ~run_id reply with
+     | () -> outcome_of_reply reply
+     | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+     | exception exn ->
+       let message = redact_text turn (Printexc.to_string exn) in
+       fail ~message
+         { kind = Stream_projection_failed
+         ; detail = message
+         ; issue = Reply.projection_failure_issue reply
+         ; turn_ref = Some reply.turn_ref
+         })
+;;
+
+let process_single_turn ~batch_binding ~user_row_origin ~submission ~state ~clock ~thread_id
+      ~continuation_channel
+      ~(payload : Server_keeper_chat_request.keeper_chat_stream_request) ~run_id ~message_id
+      ~agent_name ~events =
+  let config = Mcp_server.workspace_config state in
+  let base_path = config.base_path in
+  let keeper_name = payload.name in
+  let redaction = Keeper_secret_redaction.snapshot ~base_path ~keeper_name in
+  let generation = publish_start events ~run_id ~thread_id ~message_id ~batch_binding payload in
+  let rows =
+    Rows.create ~base_path ~keeper_name ~operation_id:submission.operation_id
+      ~surface:submission.surface ~conversation_id:submission.conversation_id
   in
-  let bridge_state = Keeper_turn_stream.close stream in
-  match completion with
-    | Completion_terminal
-        { status = (Server_keeper_chat_reply.Stream_error issue as status)
-        ; body = err
-        ; queued_outcome
-        } ->
-        let err = redact_text err in
-        if not (Keeper_turn_stream.calls_are_sealed stream)
-        then
-          List.iter (Keeper_chat_events.publish events)
-            (Keeper_chat_agent_core_stream_bridge.fail_stream bridge_state ~reason:err).chat_events;
-        publish_terminal ~status:(Server_keeper_chat_reply.Request_stream status) ~message:err ();
-        publish_turn_failure events ~issue ~message:err queued_outcome
-    | Completion_terminal
-        { status = (Server_keeper_chat_reply.Stream_done canonical_reply as status); queued_outcome; _ } -> (
-        try
-          let visible_reply = canonical_reply.Server_keeper_chat_reply.visible_reply in
-          let turn_outcome = canonical_reply.Server_keeper_chat_reply.turn_outcome in
-          let projection =
-            Keeper_chat_blocks.connector_projection ~turn_outcome ~reply:(Some visible_reply)
-          in
-          (match projection with
-           | (Keeper_chat_blocks.Connector_text text | Connector_waiting_text text)
-             when not
-                    (Keeper_chat_agent_core_stream_bridge.terminal_message_had_text
-                       bridge_state) ->
-             Server_keeper_chat_reply.split_keeper_reply_chunks text
-             |> List.iter (fun chunk ->
-                    Keeper_chat_events.publish events (Text_delta {text=chunk; response=Server_text}))
-           | Connector_text _ | Connector_waiting_text _ | Connector_status _
-           | Connector_no_visible_reply -> ());
-          Keeper_chat_events.publish events
-            (Reply_details
-               { reply = visible_reply
-               ; turn_outcome
-               ; turn_ref = canonical_reply.Server_keeper_chat_reply.turn_ref
-               ; terminal_stream_scope = Keeper_chat_agent_core_stream_bridge.terminal_text_scope bridge_state
-               });
-          (match canonical_reply.Server_keeper_chat_reply.external_effect_target with
-           | Some target ->
-             Keeper_chat_events.publish events
-               (External_effect_completed { target })
-           | None -> ());
-          (match projection with
-           | Keeper_chat_blocks.Connector_status { kind } ->
-             Keeper_chat_events.publish events (Status_block { kind });
-             (match kind with
-              | Keeper_chat_blocks.Continuation_checkpoint ->
-                Keeper_chat_events.publish events
-                  (Continuation_checkpoint
-                     { message = visible_reply; request_id })
-              | Awaiting_gate_approval -> ())
-           | Connector_text _ | Connector_waiting_text _ | Connector_no_visible_reply -> ());
-          publish_terminal ~status:(Server_keeper_chat_reply.Request_stream status) ();
-          Keeper_chat_events.publish events Text_message_end;
-          Keeper_chat_events.publish events (Run_finished { run_id });
-          queued_outcome, None
-        with
-        | Eio.Cancel.Cancelled _ as e -> raise e
-        | exn ->
-            let issue = Server_keeper_chat_reply.projection_failure_issue canonical_reply in
-            let message = redact_text (Printexc.to_string exn) in
-            publish_terminal ~status:(Server_keeper_chat_reply.Request_stream (Server_keeper_chat_reply.Stream_error issue)) ~message ();
-            publish_turn_failure events ~issue ~message
-              (Some (Failed { kind = Stream_projection_failed; detail = message })))
+  let stream =
+    Keeper_turn_stream.create ~base_path ~keeper_name
+      ~source:(Keeper_native_task_journal.Operation submission.operation_id) ~redaction
+      ~generation
+      ~stored_attachments:(fun execution_id ->
+        tool_result_attachment_ids ~dated_store_root:(Workspace.dated_store_root config)
+          ~keeper_name ~execution_id)
+      ~publish:(Keeper_chat_events.publish events)
+  in
+  let turn =
+    { payload
+    ; submission
+    ; base_path
+    ; redaction
+    ; rows
+    ; stream
+    ; media = Keeper_stream_media_accum.create ()
+    ; events
+    ; answered_by = None
+    }
+  in
+  run turn ~state ~clock ~agent_name ~user_row_origin ~continuation_channel
+  |> publish_ending turn ~run_id
+;;

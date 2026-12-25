@@ -691,9 +691,9 @@ let test_registry_shutdown_keeps_an_answer_being_handed_over () =
       | Ok None -> Error "the claimed operation disappeared"
       | Error error -> Error (Registry.command_error_to_string error)
     in
-    Server_routes_http_keeper_stream.For_testing.operation_execution_of_outcome ~failure_issue:None ~operation_state
+    Server_keeper_chat_operation_runner.operation_execution_of_outcome ~operation_state
       ~pending_continuation:(fun () -> Ok None)
-      ~outcome:(Some (Server_keeper_chat_turn.Delivered { outcome_ref = "trace-shutdown-answered#1" }))
+      ~outcome:(Server_keeper_chat_turn.Delivered { outcome_ref = "trace-shutdown-answered#1" })
       ~delivery
   in
   Registry.install_from_store ~sw
@@ -2033,13 +2033,13 @@ let test_classified_turn_survives_owner_settlement () =
     Events.reader_gone events;
     Events.publish events started;
     let detail = "private diagnostic" in
-    let outcome, failure_issue =
-      Server_routes_http_keeper_stream.For_testing.publish_turn_failure events ~issue ~message:detail
-        (Some (Server_keeper_chat_turn.Failed { kind = Transcript_persist_failed; detail }))
+    let outcome =
+      Server_keeper_chat_turn.publish_turn_failure events ~message:detail
+        { kind = Transcript_persist_failed; detail; issue; turn_ref = None }
     in
     Events.close events;
     let resolve_outcome state =
-      Server_routes_http_keeper_stream.For_testing.operation_execution_of_outcome ~failure_issue
+      Server_keeper_chat_operation_runner.operation_execution_of_outcome
         ~operation_state:(fun () -> state)
         ~pending_continuation:(fun () -> Ok None) ~outcome ~delivery:(Error detail)
     in

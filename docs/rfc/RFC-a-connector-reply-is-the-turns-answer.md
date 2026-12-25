@@ -137,7 +137,7 @@ val final : t -> Keeper_chat_blocks.connector_projection option
 
 > Your reply to this message is the text of your final response, the one written after your last tool call. Text written before or between tool calls may show while it streams, then leaves the channel. When keeper_surface_post succeeds, that post ends the turn and no reply text follows. A turn that stops for an approval sends the text of its final response, and the turn that resumes with the decision sends its own. A turn that pauses to wait for another later event leaves at most a status line, not reply text. A final response with neither text nor media is recorded as a failed reply.
 
-마지막 문장은 직접 답 경로의 `direct_reply_terminal_error` 다. 글도 미디어도 없으면 서버가 실패로 기록하고 채널에는 오류 글이 간다.
+마지막 문장은 직접 답 경로의 `Server_keeper_chat_rows.shows_nothing` 이다. 글도 미디어도 없으면 서버가 실패로 기록하고 채널에는 오류 글이 간다.
 
 Telegram·iMessage 는 이미 이렇게 동작하므로 네 커넥터 모두에 붙인다.
 

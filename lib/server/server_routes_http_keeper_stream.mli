@@ -131,12 +131,6 @@ module For_testing : sig
       * Keeper_input_marker.t
     , string )
     result
-  val operation_execution_of_outcome :
-    failure_issue:Keeper_chat_notice.t option ->
-    operation_state:(unit -> (Keeper_chat_operation.state, string) result) ->
-    pending_continuation:(unit -> (Keeper_direct_gate_continuation.pending option, string) result) ->
-    outcome:Server_keeper_chat_turn.queued_turn_outcome option -> delivery:(unit, string) result ->
-    Keeper_operation_runner.operation_execution
   val parse_request :
     ?base_path:string ->
     media_store:Agent_core.History.media_store ->
@@ -226,38 +220,6 @@ module For_testing : sig
     string ->
     (Server_keeper_chat_reply.canonical_reply_payload, Server_keeper_chat_reply.canonical_reply_payload_error) result
   val projection_failure_issue : Server_keeper_chat_reply.canonical_reply_payload -> Keeper_chat_notice.t
-  val publish_turn_failure :
-    Keeper_chat_events.t -> issue:Keeper_chat_notice.t -> message:string ->
-    Server_keeper_chat_turn.queued_turn_outcome option -> Server_keeper_chat_turn.queued_turn_outcome option * Keeper_chat_notice.t option
-  val direct_reply_terminal_error :
-    ?has_visible_blocks:bool ->
-    Yojson.Safe.t option ->
-    string ->
-    Keeper_request_failure.cause option
-  val persisted_reply_blocks :
-    reply:string ->
-    turn_outcome:Keeper_turn_outcome.t ->
-    Keeper_chat_blocks.chat_block list option ->
-    Keeper_chat_blocks.chat_block list option
-  val queued_delivery_outcome_of_turn_ref :
-    Ids.Turn_ref.t option -> Server_keeper_chat_turn.queued_turn_outcome
-  val committed_delivery_outcome :
-    turn_ref:Ids.Turn_ref.t option ->
-    (unit, string) result ->
-    (Server_keeper_chat_turn.queued_turn_outcome, string) result
-  val empty_reply_delivery_plan :
-    has_visible_blocks:bool ->
-    has_tool_calls:bool ->
-    [ `Visible_blocks | `Tool_calls_only | `Failure ]
-
-  val control_turn_delivery :
-    turn_outcome:Keeper_turn_outcome.t ->
-    spoken:string option ->
-    [ `Assistant_row of string | `Tool_calls_only ]
-  (** What a control-boundary or external-effect turn writes. [spoken] is the
-      turn's trimmed words. Words are kept on every outcome; only a wordless
-      [External_effect_completed] writes no assistant row. *)
-
   val surface_context_to_instructions : Yojson.Safe.t -> string option
   val keeper_tool_failure_log_details :
     tool_name:string ->

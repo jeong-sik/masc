@@ -14,12 +14,7 @@ open Alcotest
 
 module TO = Masc.Keeper_turn_outcome
 module Ops = Masc.Keeper_tool_surface_ops
-
-(* [direct_reply_terminal_error] answers with a cause, not a sentence;
-   these cases only assert whether there is one. *)
-let summary_of_cause cause =
-  Keeper_request_failure.summary { Keeper_request_failure.cause }
-;;
+module Rows = Server_keeper_chat_rows
 
 let outcome : TO.t testable =
   testable
@@ -151,15 +146,10 @@ let test_progress_post_keeps_typed_continuation () =
 ;;
 
 let test_external_effect_completed_has_no_direct_reply_error () =
-  let payload_json =
-    `Assoc
-      [ TO.wire_key, `String (TO.to_label TO.Terminal_effect_settled)
-      ; "reply", `String ""
-      ]
-  in
-  check (option string) "terminal surface delivery is already visible" None
-    (Option.map summary_of_cause
-       (Server_routes_http_keeper_stream.For_testing.direct_reply_terminal_error (Some payload_json) ""))
+  check bool "terminal surface delivery is already visible" false
+    (Rows.shows_nothing ~reply:"" ~turn_outcome:TO.Terminal_effect_settled None);
+  check bool "a turn that only thought has nothing to show" true
+    (Rows.shows_nothing ~reply:"" ~turn_outcome:TO.No_visible_reply None)
 
 let test_canonical_payload_carries_delivery_target () =
   let turn_ref = Ids.Turn_ref.make ~trace_id:"post-target" ~absolute_turn:3 in
@@ -284,33 +274,23 @@ let test_external_effect_status_survives_server_projection () =
     check outcome "server preserves typed Gate wait" TO.Awaiting_gate_approval
       canonical.turn_outcome;
     check string "server keeps control status out of reply text" "" canonical.visible_reply;
-    check (option string) "server accepts typed control status without prose"
-      None
-      (Option.map summary_of_cause
-         (Server_routes_http_keeper_stream.For_testing.direct_reply_terminal_error
-            (Some canonical.payload_json)
-            canonical.visible_reply));
-    match
-      Server_routes_http_keeper_stream.For_testing.queued_delivery_outcome_of_turn_ref
-        (Some canonical.turn_ref)
-    with
-    | Server_keeper_chat_turn.Delivered { outcome_ref } ->
-      check string "typed Gate wait keeps the exact turn ref"
-        (Ids.Turn_ref.to_string turn_ref)
-        outcome_ref
-    | Server_keeper_chat_turn.Failed _ | Server_keeper_chat_turn.Handed_over _ ->
-      fail "typed Gate wait did not remain deliverable for a queued turn"
+    check bool "server accepts typed control status without prose" false
+      (Rows.shows_nothing ~reply:canonical.visible_reply
+         ~turn_outcome:canonical.turn_outcome None);
+    check string "typed Gate wait keeps the exact turn ref"
+      (Ids.Turn_ref.to_string turn_ref)
+      (Ids.Turn_ref.to_string canonical.turn_ref)
 
 let test_visible_caption_and_media_persist_as_complete_body () =
   let media = Masc.Keeper_chat_blocks.Image { src = "/media/generated.png"; cap = None; mime_type = None } in
-  let actual = Server_routes_http_keeper_stream.For_testing.persisted_reply_blocks
+  let actual = Rows.blocks_of_reply
       ~reply:"caption" ~turn_outcome:TO.Visible_reply (Some [media]) in
   let expected = Some (Masc.Keeper_chat_blocks.parse_text_to_blocks "caption" @ [media]) in
   check bool "caption and media survive the same durable body" true (actual = expected)
 
 let test_external_effect_status_becomes_persisted_chat_block () =
   match
-    Server_routes_http_keeper_stream.For_testing.persisted_reply_blocks ~reply:""
+    Rows.blocks_of_reply ~reply:""
       ~turn_outcome:TO.Awaiting_gate_approval
       None
   with
@@ -323,7 +303,7 @@ let test_external_effect_status_becomes_persisted_chat_block () =
   | None -> fail "typed Gate wait did not persist a status block"
 
 let test_words_before_an_approval_replace_the_status_block () =
-  let blocks = Server_routes_http_keeper_stream.For_testing.persisted_reply_blocks
+  let blocks = Rows.blocks_of_reply
       ~reply:"caption" ~turn_outcome:TO.Awaiting_gate_approval in
   let media = Masc.Keeper_chat_blocks.Image { src = "/media/generated.png"; cap = None; mime_type = None } in
   check bool "words alone need no blocks" true (blocks None = None);
@@ -332,7 +312,7 @@ let test_words_before_an_approval_replace_the_status_block () =
 
 let test_continuation_status_becomes_persisted_chat_block () =
   match
-    Server_routes_http_keeper_stream.For_testing.persisted_reply_blocks ~reply:""
+    Rows.blocks_of_reply ~reply:""
       ~turn_outcome:TO.Continuation_checkpoint
       None
   with
@@ -865,102 +845,20 @@ let test_prefix_is_dead () =
             (TO.wire_key, `String "no_visible_reply")
           ]))
 
-let turn_ref_t : Ids.Turn_ref.t testable =
-  testable
-    (fun fmt t -> Format.pp_print_string fmt (Ids.Turn_ref.to_string t))
-    Ids.Turn_ref.equal
-
-(* The consumer-side decode of the turn join key the keeper
-   minted into the reply payload.  Parse, don't repair — absent and
-   malformed both decode to None; of_string splits on the LAST '#'. *)
-let test_turn_ref_payload_decode () =
-  check (option turn_ref_t) "no payload -> None" None
-    (TO.turn_ref_of_reply_payload None);
-  check (option turn_ref_t) "field absent -> None" None
-    (TO.turn_ref_of_reply_payload (payload [ ("reply", `String "hi") ]));
-  check (option turn_ref_t) "valid join key decodes"
-    (Some
-       (Ids.Turn_ref.make ~trace_id:"trace-1780648779957-00000"
-          ~absolute_turn:4071))
-    (TO.turn_ref_of_reply_payload
-       (payload
-          [ (TO.turn_ref_wire_key, `String "trace-1780648779957-00000#4071") ]));
-  check (option turn_ref_t) "inner '#' splits on the last separator"
-    (Some (Ids.Turn_ref.make ~trace_id:"weird#trace" ~absolute_turn:12))
-    (TO.turn_ref_of_reply_payload
-       (payload [ (TO.turn_ref_wire_key, `String "weird#trace#12") ]));
-  check (option turn_ref_t) "no separator -> None (never repaired)" None
-    (TO.turn_ref_of_reply_payload
-       (payload [ (TO.turn_ref_wire_key, `String "no-separator") ]));
-  check (option turn_ref_t) "non-int suffix -> None" None
-    (TO.turn_ref_of_reply_payload
-       (payload [ (TO.turn_ref_wire_key, `String "trace#abc") ]));
-  check (option turn_ref_t) "non-string field -> None" None
-    (TO.turn_ref_of_reply_payload (payload [ (TO.turn_ref_wire_key, `Int 5) ]))
-
-let test_queued_delivery_requires_exact_turn_ref () =
-  let check_failed label payload_json =
-    match
-      payload_json
-      |> TO.turn_ref_of_reply_payload
-      |> Server_routes_http_keeper_stream.For_testing.queued_delivery_outcome_of_turn_ref
-    with
-    | Server_keeper_chat_turn.Failed { kind = Server_keeper_chat_turn.Missing_turn_ref; detail } ->
-        check bool (label ^ " has diagnostic detail") true
-          (String.trim detail <> "")
-    | Server_keeper_chat_turn.Failed _ | Server_keeper_chat_turn.Delivered _
-    | Server_keeper_chat_turn.Handed_over _ ->
-        fail (label ^ " must fail with Missing_turn_ref")
-  in
-  check_failed "missing turn_ref"
-    (payload [ ("reply", `String "hi") ]);
-  check_failed "malformed turn_ref"
-    (payload
-       [ ("reply", `String "hi")
-       ; (TO.turn_ref_wire_key, `String "not-a-turn-ref")
-       ]);
-  let valid =
-    payload
-      [ ("reply", `String "hi")
-      ; (TO.turn_ref_wire_key, `String "trace-queued#42")
-      ]
-  in
-  match
-    valid
-    |> TO.turn_ref_of_reply_payload
-    |> Server_routes_http_keeper_stream.For_testing.queued_delivery_outcome_of_turn_ref
-  with
-  | Server_keeper_chat_turn.Delivered { outcome_ref } ->
-      check string "valid turn_ref is preserved exactly"
-        "trace-queued#42" outcome_ref
-  | Server_keeper_chat_turn.Failed _ | Server_keeper_chat_turn.Handed_over _ ->
-    fail "valid turn_ref must produce Delivered"
-
-let test_terminal_commit_error_cannot_become_delivery_success () =
-  let persist_error = "terminal transcript fsync failed" in
-  match
-    Server_routes_http_keeper_stream.For_testing.committed_delivery_outcome
-      ~turn_ref:None
-      (Error persist_error)
-  with
-  | Error observed -> check string "operation commit preserves typed Error" persist_error observed
-  | Ok _ -> fail "operation commit was downgraded to delivery success"
-
-let spoken_row name ~turn_outcome ~spoken expected =
-  match Server_routes_http_keeper_stream.For_testing.control_turn_delivery ~turn_outcome ~spoken with
-  | `Assistant_row observed -> check string name expected observed
-  | `Tool_calls_only -> fail (name ^ ": the keeper's words were dropped")
+let kept_row name ~turn_outcome ~reply expected =
+  match Rows.kept_of_reply ~waits:false ~turn_outcome ~reply with
+  | Rows.Row_without_answer observed -> check string name expected observed
+  | Rows.Answer _ | Rows.Words_before_waiting _ | Rows.Tool_calls_only ->
+    fail (name ^ ": the keeper's words were dropped")
 
 (* Pending control boundaries retain the response while execution continues.
    Completed terminal tools own their delivery instead. *)
 let test_control_turn_keeps_spoken_words () =
   let words = "    첫 줄\n    둘째 줄  \n\n" in
-  spoken_row "continuation checkpoint keeps the words"
-    ~turn_outcome:Masc.Keeper_turn_outcome.Continuation_checkpoint
-    ~spoken:(Some words) words;
-  spoken_row "pending external effect keeps the words"
-    ~turn_outcome:Masc.Keeper_turn_outcome.Awaiting_gate_approval
-    ~spoken:(Some words) words
+  kept_row "continuation checkpoint keeps the words"
+    ~turn_outcome:TO.Continuation_checkpoint ~reply:words words;
+  kept_row "pending external effect keeps the words"
+    ~turn_outcome:TO.Awaiting_gate_approval ~reply:words words
 
 let test_terminal_tool_owns_public_reply () =
   let diagnostic = "I should explain the operator's intent before ending the turn." in
@@ -987,8 +885,6 @@ let test_terminal_tool_owns_public_reply () =
     canonical.turn_outcome;
   check string "terminal Reply_details source contains no second reply" ""
     canonical.visible_reply;
-  check string "HTTP polling contains no second reply" ""
-    Yojson.Safe.Util.(Yojson.Safe.from_string canonical.poll_body |> member "reply" |> to_string);
   check bool "delivery receipt remains available" true
     (canonical.external_effect_target = Some Masc.Keeper_surface_post.Delivered_to_dashboard);
   let ordinary_body =
@@ -1006,10 +902,9 @@ let test_terminal_tool_owns_public_reply () =
        diagnostic ordinary.visible_reply
    | Error error -> fail (Server_keeper_chat_reply.canonical_reply_payload_error_to_string error));
   (* Even an unprojected source string cannot bypass the persistence decision. *)
-  (match Server_routes_http_keeper_stream.For_testing.control_turn_delivery
-           ~turn_outcome:canonical.turn_outcome ~spoken:(Some diagnostic) with
-   | `Tool_calls_only -> ()
-   | `Assistant_row _ -> fail "terminal tool delivery manufactured another assistant row");
+  check bool "terminal tool delivery writes no assistant row" true
+    (Rows.kept_of_reply ~waits:false ~turn_outcome:canonical.turn_outcome ~reply:diagnostic
+     = Rows.Tool_calls_only);
   match Masc.Keeper_chat_blocks.connector_projection
           ~turn_outcome:canonical.turn_outcome ~reply:(Some diagnostic) with
   | Masc.Keeper_chat_blocks.Connector_no_visible_reply -> ()
@@ -1019,20 +914,13 @@ let test_wordless_control_turn_delivery () =
   (* A wordless checkpoint still writes its row: the typed status block is the
      row's content. A wordless completed effect writes no row at all, because
      its tool-call record is the whole of what the turn did. *)
-  spoken_row "wordless checkpoint still writes a row"
-    ~turn_outcome:Masc.Keeper_turn_outcome.Continuation_checkpoint
-    ~spoken:None "";
-  spoken_row "wordless pending effect still writes a row"
-    ~turn_outcome:Masc.Keeper_turn_outcome.Awaiting_gate_approval
-    ~spoken:None "";
-  match
-    Server_routes_http_keeper_stream.For_testing.control_turn_delivery
-      ~turn_outcome:Masc.Keeper_turn_outcome.Terminal_effect_settled
-      ~spoken:None
-  with
-  | `Tool_calls_only -> ()
-  | `Assistant_row _ ->
-    fail "a wordless completed effect must not manufacture an assistant row"
+  kept_row "wordless checkpoint still writes a row"
+    ~turn_outcome:TO.Continuation_checkpoint ~reply:"" "";
+  kept_row "wordless pending effect still writes a row"
+    ~turn_outcome:TO.Awaiting_gate_approval ~reply:"" "";
+  check bool "a wordless completed effect writes no assistant row" true
+    (Rows.kept_of_reply ~waits:false ~turn_outcome:TO.Terminal_effect_settled ~reply:""
+     = Rows.Tool_calls_only)
 
 (* The next turn writes and sends the answer, so this end of the request is
    neither a missing reply nor a row of its own. *)
@@ -1052,22 +940,23 @@ let test_a_handed_over_request_is_no_missing_reply () =
     | Ok canonical -> canonical
     | Error error -> fail (Server_keeper_chat_reply.canonical_reply_payload_error_to_string error)
   in
-  check bool "it is not a failed reply" true
-    (Option.is_none
-       (Stream.direct_reply_terminal_error (Some canonical.payload_json) canonical.visible_reply));
-  match Stream.control_turn_delivery ~turn_outcome:canonical.turn_outcome ~spoken:None with
-  | `Tool_calls_only -> ()
-  | `Assistant_row _ -> fail "a handed-over request wrote an answer row"
+  check bool "it is not a failed reply" false
+    (Rows.shows_nothing ~reply:canonical.visible_reply ~turn_outcome:canonical.turn_outcome
+       None);
+  check bool "it writes no answer row" true
+    (Rows.kept_of_reply ~waits:false ~turn_outcome:canonical.turn_outcome
+       ~reply:canonical.visible_reply
+     = Rows.Tool_calls_only)
 
 let test_media_only_queued_reply_uses_delivery_path () =
-  match
-    Server_routes_http_keeper_stream.For_testing.empty_reply_delivery_plan
-      ~has_visible_blocks:true
-      ~has_tool_calls:false
-  with
-  | `Visible_blocks -> ()
-  | `Tool_calls_only | `Failure ->
-    fail "media-only queued reply must use the delivered assistant path"
+  let media =
+    Some
+      [ Masc.Keeper_chat_blocks.Image
+          { src = "/media/generated.png"; cap = None; mime_type = None } ]
+  in
+  check bool "media alone is something to show" false
+    (Rows.shows_nothing ~reply:"" ~turn_outcome:TO.No_visible_reply media);
+  kept_row "a reply of media alone has a row" ~turn_outcome:TO.No_visible_reply ~reply:"" ""
 
 let test_media_continuation_uses_assistant_delivery_path () =
   (* A continuation with accumulated media still persists one assistant row:
@@ -1076,7 +965,7 @@ let test_media_continuation_uses_assistant_delivery_path () =
     Masc.Keeper_chat_blocks.Image { src = "/media/generated.png"; cap = None; mime_type = None }
   in
   match
-    Server_routes_http_keeper_stream.For_testing.persisted_reply_blocks ~reply:""
+    Rows.blocks_of_reply ~reply:""
       ~turn_outcome:TO.Continuation_checkpoint
       (Some [ media ])
   with
@@ -1092,14 +981,14 @@ let test_media_continuation_uses_assistant_delivery_path () =
 
 let test_continuation_status_uses_assistant_delivery_path () =
   (* Real invariant behind the stream call site: for
-     [Continuation_checkpoint], [persisted_reply_blocks] always returns
+     [Continuation_checkpoint], [blocks_of_reply] always returns
      [Some] with the status block leading, so the turn always takes the
      assistant-reply persist path — never a tool-calls-only or user-only
      path — regardless of media or direct-delivery checkpoint state. *)
   List.iter
     (fun media_blocks ->
        match
-         Server_routes_http_keeper_stream.For_testing.persisted_reply_blocks ~reply:""
+         Rows.blocks_of_reply ~reply:""
            ~turn_outcome:TO.Continuation_checkpoint media_blocks
        with
        | Some
@@ -1258,12 +1147,6 @@ let () =
         [
           test_case "decode policy" `Quick test_payload_decode;
           test_case "prefix is dead" `Quick test_prefix_is_dead;
-          test_case "turn_ref decode (parse, don't repair)" `Quick
-            test_turn_ref_payload_decode;
-          test_case "queued delivery requires exact turn_ref" `Quick
-            test_queued_delivery_requires_exact_turn_ref;
-          test_case "terminal commit error cannot become delivery success" `Quick
-            test_terminal_commit_error_cannot_become_delivery_success;
           test_case "control turn keeps the keeper's words" `Quick
             test_control_turn_keeps_spoken_words;
           test_case "terminal tool owns the public reply" `Quick

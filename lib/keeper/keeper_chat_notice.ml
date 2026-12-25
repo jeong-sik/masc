@@ -65,7 +65,7 @@ let of_request ({ cause } : Keeper_request_failure.t) =
     | Input_capacity -> Input_limit, No_evidence
     | Operator_cancelled | Server_restarted -> Interrupted, No_evidence
     | Turn_continuation_unpersisted _ -> Interrupted, Uncertain
-    | No_visible_reply _ -> No_answer, No_evidence
+    | No_visible_reply -> No_answer, No_evidence
     | Account_refused _ | Provider_auth_required _ | Provider_key_refused _
     | Provider_quota_exhausted _ | Provider_payment_required _ | Provider_spawn_refused _
     | Configuration_refused _

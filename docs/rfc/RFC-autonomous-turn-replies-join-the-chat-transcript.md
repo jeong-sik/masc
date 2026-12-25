@@ -221,7 +221,7 @@ related: ["native-keeper-chat-clients", "discord-server-binding-and-passive-read
 ### D5. 도구 기록의 출처는 페이지 렌더 하나다
 
 - 자율 턴 행은 도구 기록(`Trace` 블록)을 저장하지 않는다. 페이지 렌더가 `turn_ref` 로 trajectory 에서 `Trace` 블록을 붙인다(`keeper_chat_store_turn_transcript.ml:9`, `keeper_chat_projection.ml:81-90`). 렌더는 본문을 보지 않고 모든 `Assistant`·`Request_failure` 행에 붙이므로, 저장까지 하면 같은 도구가 두 번 실린다.
-- 직접 대화의 답 행도 같다. 저장하는 `blocks` 는 본문 블록·미디어·`Status` 뿐이고(`server_routes_http_keeper_stream.ml:1277` `persisted_reply_blocks`), 도구 기록은 렌더가 붙인다.
+- 직접 대화의 답 행도 같다. 저장하는 `blocks` 는 본문 블록·미디어·`Status` 뿐이고(`Server_keeper_chat_rows.blocks_of_reply`), 도구 기록은 렌더가 붙인다.
 - trajectory 출처는 trace id 마다 최근 500줄이다(`Server_dashboard_http_keeper_read_limits`). 그보다 오래된 턴은 답 행이면 본문만, 상태 행이면 "답 없이 끝남" 상태만 보인다.
 - 상태 행의 `Status` 블록에 쓸 `Keeper_chat_blocks.status_kind` 생성자 `No_visible_reply` 를 더한다. 지금은 `Continuation_checkpoint`·`Awaiting_gate_approval` 둘뿐이다. 이 값은 대화 저장소와 이벤트 기록이 같이 쓰는 저장 이름(`status_kind_to_label`)이므로, 읽는 쪽(디코드)은 1층에서 먼저 더한다. 그래야 2층 행을 1층 서버가 읽는다.
 - 승인으로 이어진 턴은 도구 행(투사)과 상태 행의 `Trace` 를 같이 갖는다. 직접 대화의 operation 답도 도구 행과 답 행을 같이 쓴다(`server_keeper_operation_transcript.ml` `persist`). 대시보드가 이 조합을 한 번만 그리는지는 3층에서 확인한다.

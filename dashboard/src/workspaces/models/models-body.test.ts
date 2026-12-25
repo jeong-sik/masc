@@ -43,9 +43,9 @@ const at = (revision: string, over: Partial<ModelSettings> = {}): ModelSettings 
 })
 const first = at('r1')
 
-function Scene({ mayChange = true, linkedJob }: { readonly mayChange?: boolean; readonly linkedJob?: string }) {
+function Scene({ mayChange = true, linkedJob, linkedAccount }: { readonly mayChange?: boolean; readonly linkedJob?: string; readonly linkedAccount?: string }) {
   const view = useModelsView({ stored: server.held.value, now: 0, mayChange, isBehind: false, onNavigate: () => {} })
-  return html`<section className="mdl"><${ModelsContext.Provider} value=${view}><${Body} linkedJob=${linkedJob} /><//></section>`
+  return html`<section className="mdl"><${ModelsContext.Provider} value=${view}><${Body} linkedJob=${linkedJob} linkedAccount=${linkedAccount} /><//></section>`
 }
 const open = () => render(html`<${Scene} />`)
 const press = (button: HTMLElement) => act(async () => { fireEvent.click(button) })
@@ -318,6 +318,17 @@ it('shows the job that a link leads to, also one that is off', () => {
   const title = screen.getByRole('heading', { name: 'atlas/check' })
   expect(scrolled.mock.contexts).toEqual([title])
   expect(document.activeElement).toBe(title)
+  scrolled.mockRestore()
+})
+
+it('shows the account that a link leads to, also one of a service nothing uses', () => {
+  const scrolled = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => {})
+  server.begin(first)
+  render(html`<${Scene} linkedAccount="b" />`)
+  const row = screen.getAllByTestId('models-account').find((entry) => entry.dataset.account === 'b')
+  expect(row?.dataset.linked).toBe('true')
+  expect(scrolled.mock.contexts).toEqual([row])
+  expect(row?.contains(document.activeElement)).toBe(true)
   scrolled.mockRestore()
 })
 

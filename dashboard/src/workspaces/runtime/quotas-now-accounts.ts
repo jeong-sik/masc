@@ -27,7 +27,7 @@ import { useShortcutSearchTarget } from '../../lib/shortcut-search'
 import { ROUTE } from '../../routes/paths'
 import { troublesOf } from '../models/troubles'
 import type { ModelsHeld } from './model-names'
-import type { EnrichedQuotaScope } from './quota-scope-view'
+import { modelsPathOf, type EnrichedQuotaScope } from './quota-scope-view'
 import { formatQuotaInstant } from './quotas-freshness'
 import { accountTitlesByScopeId } from './quotas-overview-model'
 import { readNotice, type OverviewRead } from './quotas-overview-parts'
@@ -318,7 +318,7 @@ function AccountRow(props: {
           type="button"
           className="btn-ghost qo-now-acct-fix"
           data-testid=${`qo-now-account-fix-${item.key}`}
-          onClick=${() => props.onNavigate(ROUTE.models)}
+          onClick=${() => props.onNavigate(modelsPathOf(item.scope))}
         >모델 화면에서 고치기</button>
       `}
     </div>

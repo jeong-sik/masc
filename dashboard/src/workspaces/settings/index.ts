@@ -82,6 +82,8 @@ import './settings-fields.css'
 import { announceRuntimeTomlWritten } from '../../lib/runtime-toml-source-generation'
 import { wordsFound, wordsOf } from '../../lib/match-words'
 import { ReposTab } from '../infra/repos-tab'
+import { GraphqlHivePanel } from '../runtime/graphql-hive-status-card'
+import { loadGraphqlHiveStatus } from '../runtime/graphql-hive-status-read'
 import { PromptsTab } from '../runtime/prompts-tab'
 import { RuntimeConfigTab } from '../runtime/runtime-config-tab'
 import { reloadScopeNotice } from './types'
@@ -754,6 +756,8 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   `
   // These two put their own actions beside the heading and have a search of their own.
   const ownsHead = pageId === 'repositories' || pageId === 'prompts'
+  // Hive is one more place records go to. Its settings are written in the file alone, and this says how it goes.
+  const showsHive = pageId === 'records' && !searching && !adminLocked
   // A file carries the settings of every page, so it stands only where all of them are looked at.
   const wholeSettings = pageId === null || pageId === 'file'
   const panel = pageId === 'repositories' ? html`
@@ -869,7 +873,8 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
           ${!adminLocked && (pageId === null || searching || openFields.length > 0) && html`
             <div className="set-page-actions">
               ${keyPathToggle}
-              <${RefreshButton} targetLabel="설정" onRefresh=${() => loadSchema('manual')} />
+              <${RefreshButton} targetLabel="설정"
+                onRefresh=${() => Promise.all([loadSchema('manual'), showsHive ? loadGraphqlHiveStatus('manual') : null])} />
             </div>
           `}
         </div>`}
@@ -903,6 +908,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
             ${shownSections.map(renderSection)}
           </div>
         `}
+        ${showsHive && html`<${GraphqlHivePanel} />`}
 
         <div className="set-save-dock">
           ${casConflict && html`

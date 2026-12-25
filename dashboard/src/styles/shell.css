@@ -950,7 +950,8 @@
   display: flex;
   min-width: 0;
   min-height: 0;
-  overflow: hidden;
+  /* Not `hidden`: a screen that brings a row to the middle would move this box too, and no wheel moves it back. */
+  overflow: clip;
   position: relative;
 }
 

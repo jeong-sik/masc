@@ -476,7 +476,7 @@ describe('workspaces/settings', () => {
     await vi.waitFor(() => expect(preview.disabled).toBe(false))
     preview.click()
     await vi.waitFor(() => {
-      expect(container.querySelector('[role="alert"]')?.textContent).toContain('Invalid configuration patch receipt')
+      expect([...container.querySelectorAll('[role="alert"]')].some((el) => el.textContent?.includes('Invalid configuration patch receipt'))).toBe(true)
     })
 
     expect(patchBodies[0]?.changes).toEqual([

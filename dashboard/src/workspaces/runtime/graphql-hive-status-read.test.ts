@@ -7,8 +7,9 @@ import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache, type Observed } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { runtimeAccountsForbiddenGqlBody } from '../../test-support/runtime-accounts-graphql'
-import { GraphqlHiveStatusCard, graphqlHivePublishLines } from './graphql-hive-status-card'
+import { GraphqlHivePanel, GraphqlHiveStatusCard, graphqlHivePublishLines } from './graphql-hive-status-card'
 import {
+  GRAPHQL_HIVE_STATUS_KEY,
   loadGraphqlHiveStatus,
   mapGraphqlHiveStatusData,
   type GraphqlHiveStatus,
@@ -304,5 +305,42 @@ describe('GraphqlHiveStatusCard', () => {
       error: { kind: 'http', status: 503, code: 'unavailable', message: 'down', retryable: true },
     }} />`)
     expect(failed.container.querySelector('[role="alert"]')?.textContent).toContain('조회 실패: down')
+  })
+})
+
+describe('GraphqlHivePanel', () => {
+  const originalFetch = globalThis.fetch
+  let reads = 0
+
+  beforeEach(() => {
+    resetAuthStateForTests()
+    resetRelayEnvironmentForTest()
+    resourceCache.clearAll()
+    reads = 0
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      if (isHiveStatusUrl(String(input))) reads += 1
+      return jsonResponse({ data: { graphqlHiveStatus: {
+        settings: 'ABSENT', target: null, settingsProblems: [], deployment: null, usage: USAGE_OFF,
+        publish: { __typename: 'GraphqlHivePublishOff', offReason: 'SETTINGS' },
+      } } })
+    }) as typeof fetch
+  })
+
+  afterEach(() => { globalThis.fetch = originalFetch })
+
+  it('lists no step while the settings file has no Hive section', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    const { container } = render(html`<${GraphqlHivePanel} />`)
+    await vi.waitFor(() => { expect(container.querySelector('.hive-rest')).not.toBeNull(); expect(resourceCache.observe(GRAPHQL_HIVE_STATUS_KEY).value.kind).toBe('value') })
+    expect(reads).toBe(1)
+    expect(container.querySelectorAll('.hive-step')).toHaveLength(0)
+  })
+
+  it('asks for nothing and draws nothing for a member', async () => {
+    authSession.value = makeSignedInSession({ role: 'worker' })
+    const { container } = render(html`<${GraphqlHivePanel} />`)
+    await Promise.resolve()
+    expect(reads).toBe(0)
+    expect(container.querySelector('[data-testid="graphql-hive-status"]')).toBeNull()
   })
 })

@@ -207,10 +207,12 @@ export const modelsScreenStepFragment = graphql`
 interface ScreenProps {
   /** The internal job a link on another screen led to. */
   readonly linkedJob?: string | undefined
+  /** The shared account a link on another screen led to. */
+  readonly linkedAccount?: string | undefined
   readonly onNavigate: (path: string) => void
 }
 
-function Settings({ queryRef, isBehind, linkedJob, onNavigate }: ScreenProps & {
+function Settings({ queryRef, isBehind, linkedJob, linkedAccount, onNavigate }: ScreenProps & {
   readonly queryRef: PreloadedQuery<modelsScreenQuery>
   readonly isBehind: boolean
 }) {
@@ -220,7 +222,7 @@ function Settings({ queryRef, isBehind, linkedJob, onNavigate }: ScreenProps & {
   const now = readAtMs / 1000
   useReturns(stored, now)
   const view = useModelsView({ stored, now, mayChange: canManageWorkspaceContent(authSession.value), isBehind, onNavigate })
-  return html`<${ModelsContext.Provider} value=${view}><${Body} linkedJob=${linkedJob} /><//>`
+  return html`<${ModelsContext.Provider} value=${view}><${Body} linkedJob=${linkedJob} linkedAccount=${linkedAccount} /><//>`
 }
 
 /** The frame, with a block where each part will stand. */
@@ -244,7 +246,7 @@ function Unread({ reason }: { readonly reason: string }) {
   `
 }
 
-function Opened({ linkedJob, onNavigate }: ScreenProps) {
+function Opened({ linkedJob, linkedAccount, onNavigate }: ScreenProps) {
   const opening = useStoreRead(modelsRead)
   useEffect(followModelSettings, [])
   switch (opening.kind) {
@@ -262,7 +264,7 @@ function Opened({ linkedJob, onNavigate }: ScreenProps) {
             fallback=${(reason: string) => html`<${Unread} reason=${reason} />`}
           >
             <${Suspense} fallback=${html`<${Waiting} />`}>
-              <${Settings} queryRef=${opening.queryRef} isBehind=${opening.refreshError !== null || isReadBehind()} linkedJob=${linkedJob} onNavigate=${onNavigate} />
+              <${Settings} queryRef=${opening.queryRef} isBehind=${opening.refreshError !== null || isReadBehind()} linkedJob=${linkedJob} linkedAccount=${linkedAccount} onNavigate=${onNavigate} />
             <//>
           <//>
         <//>
@@ -270,6 +272,6 @@ function Opened({ linkedJob, onNavigate }: ScreenProps) {
   }
 }
 
-export function ModelsScreen({ linkedJob, onNavigate }: ScreenProps) {
-  return html`<section className="mdl" aria-labelledby="mdl-title"><${Opened} linkedJob=${linkedJob} onNavigate=${onNavigate} /></section>`
+export function ModelsScreen({ linkedJob, linkedAccount, onNavigate }: ScreenProps) {
+  return html`<section className="mdl" aria-labelledby="mdl-title"><${Opened} linkedJob=${linkedJob} linkedAccount=${linkedAccount} onNavigate=${onNavigate} /></section>`
 }

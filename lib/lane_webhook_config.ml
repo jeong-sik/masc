@@ -133,7 +133,8 @@ let validate_ports ?(allow_dynamic_ports = false) ~run_id ~installation_id ~outp
   let* () = match items with
     | item :: _ when not (is_one_segment installation_id) ->
         Error (error item (Printf.sprintf
-          "the installation id %S cannot be one segment of a webhook address" installation_id))
+          "the installation id '%s' is a segment of its address: it cannot be . or .., or hold /, \\ or NUL"
+          installation_id))
     | [] | _ :: _ -> Ok () in
   let check_jack item result = Result.map_error (fun reasons ->
     error item (String.concat ", " (List.map Jack.jack_error_to_string reasons))) result in

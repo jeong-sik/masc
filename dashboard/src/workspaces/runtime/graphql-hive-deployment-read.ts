@@ -82,7 +82,9 @@ export function mapGraphqlHiveDeployment(raw: RelayDeployment): Result<GraphqlHi
       if (reason === null) return err(`unknown deployment stopReason ${raw.stopReason}`)
       return ok({ kind: 'stopped', at: raw.at, reason, httpStatus: raw.httpStatus ?? null, detail: raw.detail })
     }
-    case '%other':
-      return err('unknown deployment member')
+    default: {
+      const unnamed: '%other' = raw.__typename
+      return err(`unknown deployment member ${String(unnamed)}`)
+    }
   }
 }

@@ -138,7 +138,7 @@ describe('graphql-hive-status-read (Query.graphqlHiveStatus via Relay)', () => {
 
   it('fails closed on an unknown enum or union member', () => {
     const base = { settings: 'CONFIGURED', target: null, settingsProblems: [], deployment: null, usage: USAGE_OFF } as const
-    const unknownMember = mapGraphqlHiveStatusData({ ...base, publish: { __typename: '%other' } })
+    const unknownMember = mapGraphqlHiveStatusData({ ...base, publish: { __typename: 'GraphqlHivePublishPaused' as '%other' } })
     expect(unknownMember.ok).toBe(false)
     if (!unknownMember.ok) expect(unknownMember.error.kind).toBe('decode')
 
@@ -147,7 +147,7 @@ describe('graphql-hive-status-read (Query.graphqlHiveStatus via Relay)', () => {
       publish: {
         __typename: 'GraphqlHivePublishRetrying',
         at: 1,
-        retryReason: '%future added value',
+        retryReason: 'QUEUE_FULL' as '%future added value',
         httpStatus: null,
         nextInSeconds: 60,
         detail: 'x',
@@ -156,7 +156,7 @@ describe('graphql-hive-status-read (Query.graphqlHiveStatus via Relay)', () => {
     expect(unknownReason.ok).toBe(false)
 
     const unknownSettings = mapGraphqlHiveStatusData({
-      settings: '%future added value',
+      settings: 'MIGRATING' as '%future added value',
       target: null,
       settingsProblems: [],
       publish: { __typename: 'GraphqlHivePublishOff', offReason: 'SETTINGS' },
@@ -179,7 +179,7 @@ describe('graphql-hive-status-read (Query.graphqlHiveStatus via Relay)', () => {
     const unknownUsage = mapGraphqlHiveStatusData({
       ...base,
       publish: { __typename: 'GraphqlHivePublishOff', offReason: 'SETTINGS' },
-      usage: { __typename: '%other' },
+      usage: { __typename: 'GraphqlHiveUsagePaused' as '%other' },
     })
     expect(unknownUsage.ok).toBe(false)
     if (!unknownUsage.ok) expect(unknownUsage.error.kind).toBe('decode')

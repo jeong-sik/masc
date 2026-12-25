@@ -129,7 +129,7 @@ describe('Shared folder inventory', () => {
     }
     const unknownLevel: SharedFolder = {
       ...other, directoryVerified: true,
-      volume: { ...measured.volume!, level: '%future added value', sharesWorkspaceDisk: false },
+      volume: { ...measured.volume!, level: 'FULL' as '%future added value', sharesWorkspaceDisk: false },
     }
     const bucket: SharedFolder = {
       ...other, name: 'bucket', backend: 'S3', path: 's3://bucket', directoryVerified: true, volume: null,

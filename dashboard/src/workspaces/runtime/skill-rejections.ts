@@ -26,8 +26,11 @@ export function skillRejectionReason({ kind, diagnostics }: SkillRejectionRow): 
       return '같은 소스에 같은 스킬이 이미 있습니다.'
     case 'INVALID_PACKAGE_ID':
       return '폴더 이름이 스킬 이름 규칙에 맞지 않습니다.'
-    case '%future added value':
+    default: {
+      const unnamed: '%future added value' = kind
+      void unnamed
       return '이 화면이 모르는 이유입니다.'
+    }
   }
 }
 

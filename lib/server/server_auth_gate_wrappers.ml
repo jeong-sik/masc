@@ -147,7 +147,7 @@ let caller_mutates_keeper keeper =
          ~caller:(Keeper_access.Caller caller)
          ~scope:Keeper_access_scope.Private_mutate
          ~keeper)
-  | None -> Server_auth.request_credential_standing () = Server_auth.Operator_credential
+  | None -> false
 ;;
 
 let with_keeper_access reqd ~scope ~keeper f =

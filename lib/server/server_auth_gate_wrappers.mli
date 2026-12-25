@@ -57,8 +57,7 @@ val with_human_member
 
 (** Whether the caller of the current request may change this Keeper
     ({!Keeper_access.judge} for [Private_mutate]): what a read tells its caller
-    about the buttons that would answer 403. A request the zone gate did not
-    admit is judged by its credential's standing. *)
+    about the buttons that would answer 403. *)
 val caller_mutates_keeper : string -> bool
 
 (** Guard a Keeper-scoped handler using {!Keeper_access.judge}.

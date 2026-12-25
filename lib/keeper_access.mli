@@ -118,9 +118,13 @@ val check_in_process
 
 (** Why a caller may not act on a Keeper. *)
 type denial =
-  | Denied_access  (** The caller has no such right on the Keeper. *)
+  | Denied_access
+      (** The caller has no such right on the Keeper, or the authorization state
+          could not be read. A PAT that does not carry an administrator's right
+          on an Operator Keeper is denied here too. *)
   | Denied_pat_lacks_own_keeper
-      (** The person has the right and their PAT does not carry it. *)
+      (** The person has the right on their own Keeper and their PAT does not
+          carry it. *)
 
 (** The sentence every surface answers a denial with. *)
 val denial_to_string : denial -> string

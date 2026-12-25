@@ -5,10 +5,16 @@ open Wire_models
 open Screen_models_line
 module T = Screen_models_text
 
+(* As much of [about] as there is room for. Its first words go when they alone
+   are too long, and what follows them stays. *)
 let named view ?row ?right name about =
   let about =
     List.map (fun words -> [ T.gap 2; T.text Faint (Say.resolve view.lang words) ]) about
-    |> shorter
+  in
+  let about =
+    (match about with
+     | [] | [ _ ] -> shorter about
+     | _ :: rest -> shorter about @ shorter rest)
     |> List.map List.concat
   in
   let text =

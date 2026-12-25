@@ -4,7 +4,7 @@ module Objects = Agent_core.Checkpoint_objects
 
 type t =
   { message_count : int
-  ; sha256 : string
+  ; sha256 : Agent_core_sha256.t
   }
 
 (* A turn sends its carried context again with every resume. A bridged turn is
@@ -47,6 +47,5 @@ let of_turn
     ; sha256 =
         Llm_provider.Compact_json.to_string source
         |> Agent_core_sha256.digest_string
-        |> Agent_core_sha256.to_hex
     })
 ;;

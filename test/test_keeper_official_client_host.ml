@@ -4021,7 +4021,7 @@ let test_recent_actions_go_out_whole_when_the_session_holds_no_row () =
     [ { Keeper_official_client_session_store.context =
           Keeper_official_client_session_store.Context_section
             (Layers.Layer Layers.Own_recent_actions)
-      ; sha256 = Agent_core_sha256.(digest_string (Layers.text turn) |> to_hex)
+      ; sha256 = Agent_core_sha256.digest_string (Layers.text turn)
       } ]
   in
   let old_copy = resume ~held:as_one_text (world_state_turn (world_state_with_actions [ 2; 3; 4 ])) in

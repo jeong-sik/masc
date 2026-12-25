@@ -764,11 +764,11 @@ let test_rejected_system_snapshot_is_not_settled () =
     | Ok plan -> plan
     | Error error -> fail (Agent_core.Error.to_string (Store.core_error_of_claim_error error)) in
   let held = Store.held_context_for_resume plan ~expected in
-  let unacked = Agent_core_sha256.(digest_string "UNACKED_SOURCE" |> to_hex) in
+  let unacked = Agent_core_sha256.digest_string "UNACKED_SOURCE" in
   check bool "unacknowledged source never becomes resume evidence" false
     (List.exists (fun (receipt : Store.held_context) ->
       receipt.context = Store.Context_block Prompt_block_id.Direct_input_source
-      && receipt.sha256 = unacked) held)
+      && Agent_core_sha256.equal receipt.sha256 unacked) held)
 
 let test_context_blocks_survive_fresh_retry () =
   with_fixture ~overflow_resume:true @@ fun ~run ~capture ~reports:_ ->

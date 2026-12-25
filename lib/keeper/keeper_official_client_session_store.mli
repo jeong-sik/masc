@@ -141,7 +141,7 @@ type transient_release_record =
     the model understood its contents. *)
 type context_delivery =
   | Prepared_start_context
-  | Canonical_source_guard of { snapshot_sha256 : string }
+  | Canonical_source_guard of { snapshot_sha256 : Agent_core_sha256.t }
   | Held_by_vendor_session
 
 (** One piece of per-turn context a resume carries in front of its prompt,
@@ -160,7 +160,8 @@ type carried_context =
   | Context_section of Keeper_context_layers.source
       (** A whole section, or for a section with rows
           ({!Keeper_context_layers.Head_and_rows}) its head and tail. *)
-  | Context_section_row of { section : Keeper_context_layers.source; row_sha256 : string }
+  | Context_section_row of
+      { section : Keeper_context_layers.source; row_sha256 : Agent_core_sha256.t }
       (** One row of a section with rows. A row has no other name that stays
           fixed while its section's window moves, so its digest names it and
           equals the held digest. A frontier lists a section's rows in the
@@ -181,7 +182,7 @@ type carried_context =
     text it was sent. *)
 type held_context =
   { context : carried_context
-  ; sha256 : string
+  ; sha256 : Agent_core_sha256.t
   }
 
 (** In the persisted [masc.keeper.official-client-session.v2] object, every
@@ -435,7 +436,7 @@ val validate_completed_continuation :
     session with the same runtime and tool surface. Admission still requires
     the original turn through [validate_continuation]. *)
 
-val validate_unchanged_context : expected:t option -> snapshot_sha256:string ->
+val validate_unchanged_context : expected:t option -> snapshot_sha256:Agent_core_sha256.t ->
   (unit, context_admission_error) result
 (** Compare only a [Canonical_source_guard] acknowledged by the exact settled
     turn. Other delivery provenance cannot prove unchanged canonical source. *)
@@ -451,7 +452,8 @@ val held_context_for_resume : claim_plan -> expected:t option -> held_context li
     acknowledge, or no frontier -- is [[]], so a resume that cannot show what
     the session holds re-sends every carried context. *)
 
-val reconcile_context : claim_plan -> expected:t option -> snapshot_sha256:string -> claim_plan
+val reconcile_context :
+  claim_plan -> expected:t option -> snapshot_sha256:Agent_core_sha256.t -> claim_plan
 (** Fold an unproven canonical source into the plan, as
     {!reconcile_tool_surface} does for a moved tool surface. A settled session
     resumes only when its acknowledged frontier matches the prepared canonical

@@ -1751,7 +1751,7 @@ let test_operator_interrupt_preserves_older_cooperative_turn () =
 let test_context_frontier_is_acknowledged_only_by_settlement () =
   with_workspace "masc-context-frontier-" (fun base_path ->
     let keeper_name = "frontier" in
-    let snapshot_sha256 = String.make 64 'a' in
+    let snapshot_sha256 = Agent_core_sha256.digest_string "canonical source" in
     let frontier = {message_count=3;
       delivery=Canonical_source_guard {snapshot_sha256};
       acknowledged_turn=Some {session_id="fabricated";turn_id="fabricated"};
@@ -1781,14 +1781,16 @@ let test_context_frontier_is_acknowledged_only_by_settlement () =
     check bool "unchanged canonical context is admitted" true
       (validate_unchanged_context ~expected:(Some settled) ~snapshot_sha256 = Ok ());
     check bool "changed canonical context is a typed rejection" true
-      (validate_unchanged_context ~expected:(Some settled) ~snapshot_sha256:(String.make 64 'b') = Error Canonical_context_changed);
+      (validate_unchanged_context ~expected:(Some settled)
+        ~snapshot_sha256:(Agent_core_sha256.digest_string "changed source")
+        = Error Canonical_context_changed);
     check bool "inflight intent is never accepted as prior context proof" true
       (validate_unchanged_context ~expected:(Some started) ~snapshot_sha256 = Error Context_frontier_missing);
     check bool "acknowledged frontier survives reopen" true
       (load ~base_path ~keeper_name = Ok (Some settled));
     let undelivered_recall =
       { context = Context_block Prompt_block_id.Memory_os_recall
-      ; sha256 = String.make 64 'c' } in
+      ; sha256 = Agent_core_sha256.digest_string "unsent recall" } in
     let guarded = claim_with_context_frontier
       ~context_frontier:(Some {frontier with
         acknowledged_turn=None; held_context=[undelivered_recall]})
@@ -1811,7 +1813,7 @@ let test_context_frontier_is_acknowledged_only_by_settlement () =
         ~snapshot_sha256 in
     check bool "unchanged source keeps resuming" true (unchanged.previous_settlement <> None);
     let changed = reconcile_context resumable_plan ~expected:(Some released)
-        ~snapshot_sha256:(String.make 64 'b') in
+        ~snapshot_sha256:(Agent_core_sha256.digest_string "changed source") in
     check bool "changed source drops the settlement" true (changed.previous_settlement = None);
     check int "changed source starts at ordinal 1" 1 changed.turn_count;
     let state_path = path ~base_path ~keeper_name |> Result.get_ok in
@@ -1838,7 +1840,8 @@ let test_context_frontier_is_acknowledged_only_by_settlement () =
 
 let test_context_frontier_wire_keeps_digest_authority_with_the_guard () =
   with_workspace "masc-frontier-wire-" (fun base_path ->
-    let snapshot_sha256 = String.make 64 'a' in
+    let snapshot_sha256 = Agent_core_sha256.digest_string "canonical source" in
+    let snapshot_hex = Agent_core_sha256.to_hex snapshot_sha256 in
     List.iter (fun (keeper_name, delivery) ->
       let frontier = { message_count=2; delivery; acknowledged_turn=None; held_context=[] } in
       let claim ~expected ~at =
@@ -1870,7 +1873,7 @@ let test_context_frontier_wire_keeps_digest_authority_with_the_guard () =
            | _ -> fail "frontier is not an object")
         | _ -> fail "binding is not an object" in
       let expected_digest = match delivery with
-        | Canonical_source_guard {snapshot_sha256} -> Some (`String snapshot_sha256)
+        | Canonical_source_guard _ -> Some (`String snapshot_hex)
         | Prepared_start_context | Held_by_vendor_session -> None in
       check bool "wire stores a whole-history digest only for the guard" true
         (List.assoc_opt "snapshot_sha256" frontier_fields = expected_digest);
@@ -1879,17 +1882,17 @@ let test_context_frontier_wire_keeps_digest_authority_with_the_guard () =
       let original = `Assoc binding_fields in
       let malformed =
         [ "prepared digest", ["delivery", `String "prepared_start_context";
-                               "snapshot_sha256", `String snapshot_sha256]
+                               "snapshot_sha256", `String snapshot_hex]
         ; "held digest", ["delivery", `String "held_by_vendor_session";
-                           "snapshot_sha256", `String snapshot_sha256]
+                           "snapshot_sha256", `String snapshot_hex]
         ; "guard without digest", ["delivery", `String "canonical_source_guard"]
         ; "guard invalid digest", ["delivery", `String "canonical_source_guard";
                                     "snapshot_sha256", `String "invalid"]
         ; "guard null digest", ["delivery", `String "canonical_source_guard";
                                  "snapshot_sha256", `Null]
         ; "guard duplicate digest", ["delivery", `String "canonical_source_guard";
-             "snapshot_sha256", `String snapshot_sha256;
-             "snapshot_sha256", `String snapshot_sha256]
+             "snapshot_sha256", `String snapshot_hex;
+             "snapshot_sha256", `String snapshot_hex]
         ; "unknown delivery", ["delivery", `String "unknown"] ] in
       List.iter (fun (label, fields) ->
         let changed = `Assoc (("context_frontier", `Assoc (fields @ common)) ::
@@ -1921,12 +1924,13 @@ let test_held_context_is_read_only_from_the_acknowledged_frontier () =
   with_workspace "masc-held-context-" (fun base_path ->
     let keeper_name = "held" in
     let held = [ { context = Context_block Prompt_block_id.Memory_os_recall;
-                   sha256 = String.make 64 'd' };
+                   sha256 = Agent_core_sha256.digest_string "recall" };
                  { context = Context_section (Keeper_context_layers.Layer Keeper_context_layers.Wiki);
-                   sha256 = String.make 64 'f' };
+                   sha256 = Agent_core_sha256.digest_string "wiki" };
                  { context = Context_section (Keeper_context_layers.Unattributed Keeper_context_layers.World_frame);
-                   sha256 = String.make 64 'c' };
-                 { context = Librarian_working_state; sha256 = String.make 64 'e' } ] in
+                   sha256 = Agent_core_sha256.digest_string "section" };
+                 { context = Librarian_working_state;
+                   sha256 = Agent_core_sha256.digest_string "working state" } ] in
     let frontier = Some { message_count = 1;
       delivery = Held_by_vendor_session; acknowledged_turn = None; held_context = held } in
     let settle_turn ~expected ~turn_id ~at ~settle =
@@ -1977,9 +1981,11 @@ let test_held_section_rows_are_named_by_their_own_digest () =
         ~expected:None ~client_kind:Claude_code ~owner_epoch ~runtime_id:"claude.default"
         ~tool_surface_sha256:empty_surface ~updated_at:1.
     in
-    let one = String.make 64 '1' and two = String.make 64 '2' in
+    let one = Agent_core_sha256.digest_string "row one"
+    and two = Agent_core_sha256.digest_string "row two" in
     let held =
-      [ { context = Context_section section; sha256 = String.make 64 'c' }
+      [ { context = Context_section section
+        ; sha256 = Agent_core_sha256.digest_string "head and tail" }
       ; row ~name:one ~sha256:one
       ; row ~name:two ~sha256:two ]
     in
@@ -1992,8 +1998,8 @@ let test_held_section_rows_are_named_by_their_own_digest () =
 (* The facts of the memory block are held by id, each under its row's digest. *)
 let test_held_memory_facts_are_named_by_id () =
   with_workspace "masc-held-facts-" (fun base_path ->
-    let fact memory_id digit =
-      { context = Context_memory_row { memory_id }; sha256 = String.make 64 digit }
+    let fact memory_id row =
+      { context = Context_memory_row { memory_id }; sha256 = Agent_core_sha256.digest_string row }
     in
     let claim ~keeper_name held_context =
       claim_with_context_frontier
@@ -2004,12 +2010,12 @@ let test_held_memory_facts_are_named_by_id () =
         ~runtime_id:"claude.default" ~tool_surface_sha256:empty_surface ~updated_at:1.
     in
     let claimed =
-      claim ~keeper_name:"held-facts" [ fact "fact-a" '1'; fact "fact-b" '1' ] |> Result.get_ok
+      claim ~keeper_name:"held-facts" [ fact "fact-a" "row"; fact "fact-b" "row" ] |> Result.get_ok
     in
     check bool "held facts survive reopen" true
       (load ~base_path ~keeper_name:"held-facts" = Ok (Some claimed));
     check bool "one fact is not held under two rows" true
-      (Result.is_error (claim ~keeper_name:"held-twice" [ fact "fact-a" '1'; fact "fact-a" '2' ])))
+      (Result.is_error (claim ~keeper_name:"held-twice" [ fact "fact-a" "row"; fact "fact-a" "another row" ])))
 
 (* A frontier that names no held context does not load: it is not read as
    "nothing held". *)
@@ -2055,7 +2061,8 @@ let test_a_held_section_no_layer_names_refuses_load_and_preflight () =
     let wiki = Keeper_context_layers.Layer Keeper_context_layers.Wiki in
     let frontier = Some { message_count = 1; delivery = Held_by_vendor_session;
       acknowledged_turn = None;
-      held_context = [ { context = Context_section wiki; sha256 = String.make 64 'f' } ] } in
+      held_context =
+        [ { context = Context_section wiki; sha256 = Agent_core_sha256.digest_string "wiki" } ] } in
     let _claimed = claim_with_context_frontier ~context_frontier:frontier ~base_path
       ~keeper_name ~expected:None ~client_kind:Claude_code ~owner_epoch
       ~runtime_id:"claude.default" ~tool_surface_sha256:empty_surface ~updated_at:1.
@@ -2127,7 +2134,7 @@ let test_changed_canonical_source_claims_a_fresh_session () =
     let claim ~expected ~sha ~at = claim_with_context_frontier ~context_frontier:(guard sha)
       ~base_path ~keeper_name ~expected ~client_kind:Codex ~owner_epoch
       ~runtime_id:"codex.default" ~tool_surface_sha256:empty_surface ~updated_at:at in
-    let claimed = claim ~expected:None ~sha:(String.make 64 'a') ~at:1. |> Result.get_ok in
+    let claimed = claim ~expected:None ~sha:(Agent_core_sha256.digest_string "source") ~at:1. |> Result.get_ok in
     let active = mark_active ~base_path ~keeper_name ~expected:claimed
       ~session_id:"session" ~updated_at:2. |> Result.get_ok in
     let starting = mark_turn_starting ~base_path ~keeper_name ~expected:active
@@ -2136,7 +2143,7 @@ let test_changed_canonical_source_claims_a_fresh_session () =
       ~session_id:"session" ~turn_id:"turn" ~turn_count:starting.turn_count ~updated_at:4. |> Result.get_ok in
     let settled = settle ~base_path ~keeper_name ~expected:started
       ~session_id:"session" ~turn_id:"turn" ~updated_at:5. |> Result.get_ok in
-    match claim ~expected:(Some settled) ~sha:(String.make 64 'b') ~at:6. with
+    match claim ~expected:(Some settled) ~sha:(Agent_core_sha256.digest_string "changed source") ~at:6. with
     | Ok {phase=Start {previous_settlement=None; _}; turn_count=1; _} -> ()
     | Ok _ -> fail "changed source claimed a resume of the old vendor session"
     | Error detail -> fail ("changed source was refused: " ^ detail))
@@ -2145,7 +2152,7 @@ let test_unchanged_canonical_source_still_resumes () =
   with_workspace "masc-context-resume-" (fun base_path ->
     let keeper_name = "resume" in
     let guard = Some {message_count=3;
-      delivery=Canonical_source_guard {snapshot_sha256=String.make 64 'a'};
+      delivery=Canonical_source_guard {snapshot_sha256=Agent_core_sha256.digest_string "source"};
       acknowledged_turn=None; held_context=[]} in
     let claim ~expected ~at = claim_with_context_frontier ~context_frontier:guard
       ~base_path ~keeper_name ~expected ~client_kind:Codex ~owner_epoch
@@ -2170,7 +2177,7 @@ let test_restart_fresh_leaves_the_frontier_unacknowledged () =
     let keeper_name = "restart-guarded" in
     let session_id = "conversation-1" in
     let context_frontier = Some { message_count = 2;
-      delivery = Canonical_source_guard {snapshot_sha256=String.make 64 'c'};
+      delivery = Canonical_source_guard {snapshot_sha256=Agent_core_sha256.digest_string "source"};
       acknowledged_turn = None; held_context = [] } in
     let claim ~expected ~updated_at =
       claim_with_context_frontier ~context_frontier ~base_path ~keeper_name ~expected

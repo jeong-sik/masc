@@ -99,13 +99,14 @@ type transient_release_record =
 
 type context_delivery =
   | Prepared_start_context
-  | Canonical_source_guard of { snapshot_sha256 : string }
+  | Canonical_source_guard of { snapshot_sha256 : Agent_core_sha256.t }
   | Held_by_vendor_session
 
 type carried_context =
   | Context_block of Prompt_block_id.t
   | Context_section of Keeper_context_layers.source
-  | Context_section_row of { section : Keeper_context_layers.source; row_sha256 : string }
+  | Context_section_row of
+      { section : Keeper_context_layers.source; row_sha256 : Agent_core_sha256.t }
   | Context_memory_row of { memory_id : string }
   | Context_carrier
   | Librarian_working_state
@@ -115,7 +116,7 @@ type carried_context =
 
 type held_context =
   { context : carried_context
-  ; sha256 : string
+  ; sha256 : Agent_core_sha256.t
   }
 
 type context_frontier =
@@ -257,10 +258,6 @@ let tool_surface_sha256 ?account_home ?account_revision ?native_cwd ~native_post
   |> Agent_core_sha256.digest_string
 ;;
 
-(* Shared with the capability heads rather than decided again here. *)
-let valid_sha256 = String_util.is_lowercase_sha256_hex
-;;
-
 let non_empty field value =
   if String.equal (String.trim value) ""
   then Error (Printf.sprintf "official-client session %s must not be empty" field)
@@ -369,7 +366,7 @@ let compare_carried_context a b =
         (Keeper_context_layers.source_name a.section)
         (Keeper_context_layers.source_name b.section)
     in
-    if c <> 0 then c else String.compare a.row_sha256 b.row_sha256
+    if c <> 0 then c else Agent_core_sha256.compare a.row_sha256 b.row_sha256
   | Context_memory_row a, Context_memory_row b -> String.compare a.memory_id b.memory_id
   | Context_carrier, Context_carrier
   | Librarian_working_state, Librarian_working_state
@@ -414,18 +411,12 @@ let validate binding =
     | None -> Ok ()
     | Some frontier ->
       let held_contexts = List.map (fun held -> held.context) frontier.held_context in
-      let* () = match frontier.delivery with
-        | Canonical_source_guard { snapshot_sha256 } when not (valid_sha256 snapshot_sha256) ->
-          Error "invalid canonical context frontier"
-        | Canonical_source_guard _ | Prepared_start_context | Held_by_vendor_session -> Ok () in
       if frontier.message_count < 0
       then Error "invalid canonical context frontier"
-      else if List.exists (fun held -> not (valid_sha256 held.sha256)) frontier.held_context
-      then Error "invalid held context digest"
       else if List.exists
                 (fun held -> match held.context with
                    | Context_section_row { row_sha256; _ } ->
-                     not (String.equal row_sha256 held.sha256)
+                     not (Agent_core_sha256.equal row_sha256 held.sha256)
                    | Context_block _ | Context_section _ | Context_memory_row _ | Context_carrier
                    | Librarian_working_state
                    | Historical_task_reference | Tool_result_receipts | Codex_system_prompt -> false)
@@ -726,7 +717,7 @@ let held_context_to_yojson { context; sha256 } =
     | Context_section_row { section; row_sha256 } ->
       [ "context", `String "section_row"
       ; "section", `String (Keeper_context_layers.source_name section)
-      ; "row_sha256", `String row_sha256 ]
+      ; "row_sha256", `String (Agent_core_sha256.to_hex row_sha256) ]
     | Context_memory_row { memory_id } ->
       [ "context", `String "memory_row"; "memory_id", `String memory_id ]
     | Context_carrier -> [ "context", `String "carrier" ]
@@ -735,7 +726,7 @@ let held_context_to_yojson { context; sha256 } =
     | Historical_task_reference -> [ "context", `String "task_reference" ]
     | Codex_system_prompt -> [ "context", `String "codex_system_prompt" ]
   in
-  `Assoc (context_fields @ [ "sha256", `String sha256 ])
+  `Assoc (context_fields @ [ "sha256", `String (Agent_core_sha256.to_hex sha256) ])
 
 let held_context_of_yojson = function
   | `Assoc fields ->
@@ -750,9 +741,11 @@ let held_context_of_yojson = function
       | [ "context", `String "section_row"; "row_sha256", `String row_sha256
         ; "section", `String section; "sha256", _ ] ->
         (match Keeper_context_layers.source_of_name section with
-         | Some section when valid_sha256 row_sha256 ->
-           Ok (Context_section_row { section; row_sha256 })
-         | Some _ -> Error "invalid held section row digest"
+         | Some section ->
+           Agent_core_sha256.of_hex row_sha256
+           |> Result.map (fun row_sha256 -> Context_section_row { section; row_sha256 })
+           |> Result.map_error (fun (_ : Agent_core_sha256.hex_error) ->
+             "invalid held section row digest")
          | None -> Error ("unknown held context section " ^ section))
       | [ "context", `String "memory_row"; "memory_id", `String memory_id; "sha256", _ ] ->
         let* () = non_empty "memory_id" memory_id in
@@ -765,7 +758,10 @@ let held_context_of_yojson = function
       | _ -> Error "invalid held context fields"
     in
     (match List.assoc_opt "sha256" fields with
-     | Some (`String sha256) when valid_sha256 sha256 -> Ok { context; sha256 }
+     | Some (`String sha256) ->
+       Agent_core_sha256.of_hex sha256
+       |> Result.map (fun sha256 -> { context; sha256 })
+       |> Result.map_error (fun (_ : Agent_core_sha256.hex_error) -> "invalid held context digest")
      | Some _ | None -> Error "invalid held context digest")
   | _ -> Error "invalid held context"
 
@@ -776,7 +772,7 @@ let context_frontier_to_yojson = function
       | Prepared_start_context -> [ "delivery", `String "prepared_start_context" ]
       | Canonical_source_guard { snapshot_sha256 } ->
         [ "delivery", `String "canonical_source_guard"
-        ; "snapshot_sha256", `String snapshot_sha256 ]
+        ; "snapshot_sha256", `String (Agent_core_sha256.to_hex snapshot_sha256) ]
       | Held_by_vendor_session -> [ "delivery", `String "held_by_vendor_session" ] in
     `Assoc (delivery @
       [ "message_count", `Int frontier.message_count
@@ -803,7 +799,11 @@ let context_frontier_of_yojson json =
      | ["acknowledged_turn", acknowledged; "delivery", `String "canonical_source_guard";
         "held_context", `List held_items;
         "message_count", `Int message_count; "snapshot_sha256", `String snapshot_sha256]
-       when message_count >= 0 && valid_sha256 snapshot_sha256 ->
+       when message_count >= 0 ->
+       let* snapshot_sha256 =
+         Agent_core_sha256.of_hex snapshot_sha256
+         |> Result.map_error (fun (_ : Agent_core_sha256.hex_error) ->
+           "invalid context frontier fields") in
        decode (Canonical_source_guard {snapshot_sha256}) message_count acknowledged held_items
      | ["acknowledged_turn", acknowledged; "delivery", `String delivery;
         "held_context", `List held_items; "message_count", `Int message_count]
@@ -1741,7 +1741,7 @@ let validate_unchanged_context ~expected ~snapshot_sha256 =
     (match frontier.delivery, frontier.acknowledged_turn with
      | Canonical_source_guard {snapshot_sha256=acknowledged_sha256}, Some receipt
          when settled = receipt ->
-       if String.equal acknowledged_sha256 snapshot_sha256 then Ok ()
+       if Agent_core_sha256.equal acknowledged_sha256 snapshot_sha256 then Ok ()
        else Error Canonical_context_changed
      | Canonical_source_guard _, (Some _ | None)
      | (Prepared_start_context | Held_by_vendor_session), (Some _ | None) ->

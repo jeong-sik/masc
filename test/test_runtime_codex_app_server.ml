@@ -7188,7 +7188,8 @@ let test_keeper_context_lifecycle_three_settled_turns () =
       (frontier.acknowledged_turn=Some settlement);
     let acknowledged_blocks = List.filter_map (fun (held : Store.held_context) ->
       match held.context with
-      | Store.Context_block block -> Some (Prompt_block_id.to_string block, held.sha256)
+      | Store.Context_block block ->
+        Some (Prompt_block_id.to_string block, Agent_core_sha256.to_hex held.sha256)
       | Store.Codex_system_prompt -> None
       | Store.Context_section _ | Store.Context_section_row _ | Store.Context_memory_row _
       | Store.Context_carrier
@@ -7987,7 +7988,8 @@ let test_keeper_dynamic_context_stays_on_codex_instruction_wire () =
             (fun (held : Keeper_official_client_session_store.held_context) ->
                held.context = Codex_system_prompt) frontier.held_context in
           check string "settled receipt names the exact current standing prompt"
-            Agent_core_sha256.(digest_string resume_instructions |> to_hex) receipt.sha256
+            Agent_core_sha256.(digest_string resume_instructions |> to_hex)
+            (Agent_core_sha256.to_hex receipt.sha256)
         | Ok _ -> fail "missing durable context frontier"
         | Error detail -> fail detail);
        check string "resume retains vendor thread"

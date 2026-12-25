@@ -12,9 +12,9 @@
 type t =
   { message_count : int
       (** The stored messages and the ones after them that the digest covers. *)
-  ; sha256 : string
-      (** Of the System, the chain over those messages and [guard_rest], in
-          hex. It is part of the stored session's format. *)
+  ; sha256 : Agent_core_sha256.t
+      (** Of the System, the chain over those messages and [guard_rest]. It is
+          part of the stored session's format. *)
   }
 
 (** The source of a turn: the stored history its front names, the messages

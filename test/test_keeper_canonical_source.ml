@@ -117,11 +117,12 @@ let source ?(system_guard = guard) ?(view = Fun.id) ?(nudges = []) ~session_dir 
     ~initial_messages:(view (History.checkpoint history).messages) ~nudges
 
 let same label (expected : Source.t) (actual : Source.t) =
-  check string label expected.sha256 actual.sha256;
+  check string label (Agent_core_sha256.to_hex expected.sha256)
+    (Agent_core_sha256.to_hex actual.sha256);
   check int (label ^ ", by count") expected.message_count actual.message_count
 
 let another label (known : Source.t) (actual : Source.t) =
-  check bool label false (String.equal known.sha256 actual.sha256)
+  check bool label false (Agent_core_sha256.equal known.sha256 actual.sha256)
 
 let test_the_same_history_is_the_same_source () =
   with_session four_turns (fun session_dir ->

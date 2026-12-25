@@ -380,7 +380,7 @@ read of the conversation shows for that turn.
 
 | Status | `code` | Meaning |
 | --- | --- | --- |
-| 400 | `invalid_request` | The arguments are not of the shape the tool reads, or the name is no Keeper name. |
+| 400 | `invalid_request` | The arguments are not of the shape the tool reads, or the name cannot be one of a Keeper. |
 | 400 | `message_too_long` | The message is longer than 4096 bytes. |
 | 400 | `message_blank` | The message is blank. |
 | 400 | `runtime_not_supported` | The Runtime of the Keeper is neither a Claude Code nor a Codex Runtime. |

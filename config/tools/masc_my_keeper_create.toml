@@ -17,7 +17,8 @@ type = "string"
 required = true
 min_length = 1
 description = """
-The name of the Keeper: letters, digits, dot, underscore and hyphen."""
+The name of the Keeper: lowercase letters, digits, dot, underscore and \
+hyphen. The refusal of a name says why, for example that it is too long."""
 
 [[params]]
 name = "instructions"

@@ -35,7 +35,7 @@ type conversations_of =
 type t =
   | Invalid_request of string
       (** 400 [invalid_request]: the body or the query is not of the shape the
-          route reads, or the Keeper name is no Keeper name. *)
+          route reads, or the Keeper name is no id of the log. *)
   | Message_too_long of { max_bytes : int }  (** 400 [message_too_long] *)
   | Message_blank  (** 400 [message_blank] *)
   | Runtime_not_supported

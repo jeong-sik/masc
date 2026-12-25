@@ -41,9 +41,10 @@ val conversation_path : string
     ([Server_preview_keeper_conversation.delete], plan S1b-3c). *)
 val conversation_entry_prefix : string
 
-(** A Keeper name of the Keeper grammar ({!Keeper_id.Keeper_name}) as an id of
-    the log. For a name that is not
-    both, the error is the sentence that says why; a route answers it 400. *)
+(** The id the log keeps a person's Keeper under: the name its owner chose. For
+    a text that is no id, the error is the sentence that says why; a route
+    answers it 400. Only the name of a new Keeper has to be a
+    {!Keeper_id.Keeper_name} ({!make}). *)
 val keeper_id_of : string -> (Authz_types.Keeper_id.t, string) result
 
 (** A 200 JSON
@@ -59,7 +60,8 @@ val list : Authz_state.t -> Authz_types.User_id.t -> Login_routes.answer
 val max_make_body_bytes : int
 
 (** The body is [{"keeper_id": <name>}], a name of the Keeper grammar
-    ({!Keeper_id.Keeper_name}), with ["instructions"] and ["activation_mode"]
+    ({!Keeper_id.Keeper_name}) or one a Keeper of the person already has, with
+    ["instructions"] and ["activation_mode"]
     (["on_demand"] or ["autonomous"]) when the person chooses them. The
     defaults are {!Person_keeper_declaration.default_instructions} and
     {!Person_keeper_declaration.default_activation_mode}. When new, a fresh

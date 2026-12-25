@@ -1104,6 +1104,13 @@ let test_turn () =
           "her Keeper with no Runtime"
           (409, {|{"error":"The Keeper has no model. Give it one of yours first.","code":"keeper_has_no_runtime"}|})
           (reply alice (body ~keeper:"keeper-alice-idle" ~message:"hello"));
+        (* The name she chose makes no folder, so a Keeper she made before
+           [base] was kept from new Keepers is still hers to ask. *)
+        keeper zone alice "base" ();
+        check_reply
+          "her Keeper of a name that no new Keeper can have"
+          (409, {|{"error":"The Keeper has no model. Give it one of yours first.","code":"keeper_has_no_runtime"}|})
+          (reply alice (body ~keeper:"base" ~message:"hello"));
         check_reply
           "a blank message"
           (400, {|{"error":"The message is blank.","code":"message_blank"}|})

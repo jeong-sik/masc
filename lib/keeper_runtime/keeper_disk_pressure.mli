@@ -114,8 +114,6 @@ type observation =
   ; filesystem : snapshot_result
   }
 
-val operator_action_required_of_health : health_status -> bool
-
 val measure : masc_root:string -> unit -> observation
 (** Probe [masc_root], or its nearest existing parent, now. It neither reads
     nor fills the probe cache, so the answer is measured during the call. *)

@@ -106,29 +106,20 @@ let answer settings ~own keeper
     | Some (step : step) -> Models_words.model step.spec
     | None -> Say.make ~ko:"삭제된 모델" ~en:"a removed model"
   in
-  let service =
-    Option.fold ~none:""
-      ~some:(fun (step : step) -> Models_words.service settings step.spec.service)
-      here
-  in
-  let account = Models_words.account settings account in
+  let account = Models_words.account_of settings account in
   let called =
     if Models_standing.is_unsure here ~runtime_id then
       calm
         ~ko:
-          (Printf.sprintf "다음 턴은 %s 모델을 다시 시도합니다. %s 「%s」 계정을 사용합니다."
-             model.ko service account)
-        ~en:
-          (Printf.sprintf "The next turn retries %s on %s account “%s”." model.en
-             service account)
+          (Printf.sprintf "다음 턴은 %s 모델을 다시 시도합니다. %s 계정을 사용합니다." model.ko
+             account.ko)
+        ~en:(Printf.sprintf "The next turn retries %s on %s." model.en account.en)
     else
       calm
         ~ko:
-          (Printf.sprintf "다음 턴은 %s 모델이 응답합니다. %s 「%s」 계정을 사용합니다."
-             model.ko service account)
-        ~en:
-          (Printf.sprintf "The next turn will use %s on %s account “%s”." model.en
-             service account)
+          (Printf.sprintf "다음 턴은 %s 모델이 응답합니다. %s 계정을 사용합니다." model.ko
+             account.ko)
+        ~en:(Printf.sprintf "The next turn will use %s on %s." model.en account.en)
   in
   (called :: fallback settings ~own keeper next) @ then_spare settings ~own keeper next
 

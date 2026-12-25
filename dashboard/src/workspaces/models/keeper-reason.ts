@@ -12,7 +12,7 @@ import { haltOf, orderNamed, serviceNamed, walksAnOrder, type ModelKeeper, type 
 import { useModels } from './models-view'
 import { standingIn, stepState, toneOf, type Outlook } from './standing-words'
 import { outlookAt, outlookOfTurn, walkOf, type Place, type WalkedStep } from './walk'
-import { clockWords, modelWords, say } from './words'
+import { accountName, clockWords, modelWords, say } from './words'
 
 interface PassedStep extends WalkedStep {
   /** The accounts that were passed over, or what keeps the step as a whole from being called. */
@@ -182,14 +182,13 @@ function Answer({ keeper, next }: { readonly keeper: ModelKeeper; readonly next:
   const { stored } = useModels()
   const step = orderNamed(stored, next.order)?.steps[next.step]
   if (!step) return null
-  const service = serviceNamed(stored, step.service)?.label ?? step.service
-  const account = accountLabel(stored, step, next.account)
+  const account = accountName(stored, next.account)
   const doubt = doubtWords(outlookOfTurn(stored, keeper))
   const fallback = fallbackWords(stored, keeper, next)
   return html`
     ${doubt !== null && html`<p className="mdl-why-now" data-tone="rest">${doubt}</p>`}
     <p className="mdl-why-now">
-      ${callWords(outlookAt(stored, next), nameOf(step), { ko: `${service} 「${account}」 계정을 씁니다.`, en: `on the ${service} account “${account}”.` })}
+      ${callWords(outlookAt(stored, next), nameOf(step), { ko: `${account.ko} 계정을 씁니다.`, en: `on the ${account.en}.` })}
     </p>
     ${fallback !== null && html`<p className="mdl-why-after">${fallback}</p>`}
   `

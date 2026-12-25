@@ -40,13 +40,13 @@ export const GRAPHQL_HIVE_RETRY_REASON_LABEL: Record<GraphqlHiveRetryReason, str
   no_response: '응답 없음',
   server_error: 'Hive 서버 오류',
   rate_limited: '요청이 너무 많음',
-  publish_busy: 'Hive 가 다른 등록을 처리하는 중',
+  publish_busy: 'Hive가 다른 등록을 처리하는 중',
 }
 
 export const GRAPHQL_HIVE_STOP_REASON_LABEL: Record<GraphqlHiveStopReason, string> = {
   refused_status: '요청 거절',
   errors_in_body: '응답에 오류가 있음',
-  rejected: 'Hive 가 등록을 거절함',
+  rejected: 'Hive가 등록을 거절함',
   unknown_typename: '모르는 응답 종류',
   unreadable_body: '읽을 수 없는 응답',
   answer_too_large: '응답이 너무 큼',
@@ -86,7 +86,7 @@ export function graphqlHivePublishLines(publish: GraphqlHivePublish): GraphqlHiv
       }
     case 'published':
       return {
-        headline: publish.valid ? '등록됨' : '등록됨 · Hive 가 유효하지 않다고 봤습니다',
+        headline: publish.valid ? '등록됨' : '등록됨 · Hive가 유효하지 않다고 봤습니다',
         failed: !publish.valid,
         facts: [
           { label: '시각', value: formatUnixTime(publish.at) },
@@ -171,7 +171,7 @@ export function graphqlHiveDeploymentLines(
       }
     case 'retired':
       return {
-        headline: 'Hive 에서 은퇴시킨 버전이라 올리지 않음',
+        headline: 'Hive에서 은퇴시킨 버전이라 올리지 않음',
         failed: true,
         facts: [
           { label: '시각', value: formatUnixTime(deployment.at) },

@@ -136,9 +136,9 @@ function OperatorTimeline(props: KeeperConnectorTimelineProps & { session: Signe
 function PersonalTimeline({ route, session, back }: { route: ResolvedRoute; session: SignedInAccountSession; back: () => void }) {
   const { read, retry } = usePersonalRoster(session.accountId)
   const key = timelinePreferenceKey(session)
-  if (read === 'loading') return html`<div className="kp-empty" role="status">내 Keeper 확인 중…</div>`
+  if (read === 'loading') return html`<div className="kp-empty" role="status">개인 Keeper 확인 중…</div>`
   if (read === 'failed') return html`<div className="kp-empty" role="alert">
-    내 Keeper 목록을 읽지 못했습니다. <button type="button" onClick=${retry}>다시 불러오기</button>
+    개인 Keeper 목록을 읽지 못했습니다. <button type="button" onClick=${retry}>다시 불러오기</button>
     <button type="button" onClick=${back}>Keeper 목록</button>
   </div>`
   const owners = [...read.names.entries()].sort()
@@ -427,7 +427,7 @@ function TimelineFeed(props: ConnectedProps & { requested: ConnectorTimelineTarg
       && html`<button className="ct-coverage-toggle" type="button" aria-expanded=${coverageOpen}
         onClick=${() => setCoverageOpen(!coverageOpen)}>조회 범위 ${coverageOpen ? '접기' : '보기'}</button>`}
     <span className="ct-coverage" data-visible=${coverageOpen || busy}>
-      <span>${personal ? props.accountLabel + ' · 내 Keeper' : '운영자와 내가 소유한 Keeper · 공용 기록'}</span>
+      <span>${personal ? props.accountLabel + ' · 개인 Keeper' : '운영 Keeper와 개인 Keeper · 공용 기록'}</span>
       ${summaries && html`<span>개인 도구 호출은 요약으로 표시됩니다.</span>`}
       ${decisions.reads.map(read => read.page?.coverage && html`<span key=${read.label}>${read.page.coverage}</span>`)}
       ${sources.length > 0 && html`
@@ -436,11 +436,11 @@ function TimelineFeed(props: ConnectedProps & { requested: ConnectorTimelineTarg
       `}
       ${receipts.length > 0 && html`<span>수발신 ${receipts.length.toLocaleString()}건</span>`}
       ${patchRead.kind === 'ready' && patchRead.value.rows.length > 0 && html`
-        <span>패치 · 케이블별 마지막 신호, 큐에 남은 사건, 전하지 않은 사건</span>`}
+        <span>패치 · 케이블별 마지막 신호, 대기열에 남은 사건, 전하지 않은 사건</span>`}
     </span>
     ${patchRead.kind === 'loading' && html`<span role="status">패치 조회 중…</span>`}
     ${patchIssue && html`<span role="alert" className="ct-partial">${patchIssue}
-      <button type="button" onClick=${patches.refresh}>패치 다시 읽기</button>
+      <button type="button" onClick=${patches.refresh}>패치 다시 불러오기</button>
     </span>`}
     ${external.pending && html`<span role="status">수발신 조회 중…</span>`}
     ${external.failed && html`<span role="alert" className="ct-partial">

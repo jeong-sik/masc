@@ -113,8 +113,8 @@ export function groupWrites(input: {
           store.update((prev) => prev && { ...prev, groups: moveKeeperBetweenGroups(prev.groups, keeperName, groupId) })
           pushShellToast(
             groupId === null
-              ? `${keeperName} 을 그룹에서 뺐습니다`
-              : `${keeperName} 을 ${groupNameById.get(groupId) ?? groupId} 그룹에 넣었습니다`,
+              ? `${keeperName}을(를) 그룹에서 뺐습니다`
+              : `${keeperName}을(를) ${groupNameById.get(groupId) ?? groupId} 그룹에 넣었습니다`,
             'success',
           )
           return

@@ -8,5 +8,5 @@ export const flows = {
 export const outcomes = {
   ...decisionStates,
   succeeded: '완료', failed: '실패', deferred: '보류', unsettled: '미확정', malformed: '상태 확인 불가',
-  observed: '변경 감지', signal: '마지막 신호', pending: 'Keeper 큐에 남음', attention: '전하지 않음',
+  observed: '변경 감지', signal: '마지막 신호', pending: 'Keeper 대기열에 남음', attention: '전하지 않음',
 } satisfies Record<TimelineOutcome, string>

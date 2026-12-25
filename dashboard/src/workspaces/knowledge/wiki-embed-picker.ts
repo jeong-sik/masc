@@ -53,7 +53,7 @@ export type WikiEmbedPages =
 
 const MAX_PICKER_RESULTS = 40
 
-const NO_ARTIFACT_LIST_MESSAGE = '발행된 아티팩트 목록을 받지 못했습니다.'
+const NO_ARTIFACT_LIST_MESSAGE = '발행된 산출물 목록을 받지 못했습니다.'
 
 const NO_PAGES: readonly WikiEmbedPage[] = []
 const NO_ARTIFACTS: readonly PublishedArtifactItem[] = []
@@ -157,10 +157,10 @@ function WikiEmbedSearchAnswer(props: {
   const searchRef = usePreloadedQuery<WikiSearchQuery>(wikiSearchQuery, props.queryRef).wikiSearch
   const search = useFragment<WikiSearchResults_search$key>(wikiSearchResultsFragment, searchRef)
   if (search.results.length === 0) {
-    return html`<div className="kn-embed-picker-list"><span className="dtable-absent">일치하는 위키 페이지가 없습니다.</span></div>`
+    return html`<div className="kn-embed-picker-list"><span className="dtable-absent">일치하는 Wiki 페이지가 없습니다.</span></div>`
   }
   return html`
-    <div className="kn-embed-picker-list" role="list" aria-label="삽입할 위키 페이지 검색 결과">
+    <div className="kn-embed-picker-list" role="list" aria-label="삽입할 Wiki 페이지 검색 결과">
       ${search.results.map((hit, index) => html`
         <${WikiEmbedSearchHit}
           key=${index}
@@ -269,7 +269,7 @@ export function WikiEmbedPicker({
         data-testid="wiki-embed-picker-trigger"
         disabled
       >
-        위키·아티팩트 삽입 ▾
+        Wiki·산출물 삽입 ▾
       </button>
     `
   }
@@ -292,21 +292,21 @@ export function WikiEmbedPicker({
             />
           `}
         >
-          <${Suspense} fallback=${html`<span className="dtable-absent">위키 검색 중…</span>`}>
+          <${Suspense} fallback=${html`<span className="dtable-absent">Wiki 검색 중…</span>`}>
             ${searchQueryRef
               ? html`<${WikiEmbedSearchAnswer}
                   queryRef=${searchQueryRef}
                   currentSlug=${currentSlug}
                   onSelectPage=${(slug: string) => selectEmbed(formatWikiEmbed(slug))}
                 />`
-              : html`<span className="dtable-absent">위키 검색 중…</span>`}
+              : html`<span className="dtable-absent">Wiki 검색 중…</span>`}
           <//>
         <//>
       `
     }
     switch (wikiPages.kind) {
       case 'loading':
-        return html`<span className="dtable-absent">위키 목록 불러오는 중…</span>`
+        return html`<span className="dtable-absent">Wiki 목록 불러오는 중…</span>`
       case 'failed':
         return html`
           <${RetryNotice}
@@ -319,10 +319,10 @@ export function WikiEmbedPicker({
         break
     }
     if (filteredPages.length === 0) {
-      return html`<div className="kn-embed-picker-list"><span className="dtable-absent">일치하는 위키 페이지가 없습니다.</span></div>`
+      return html`<div className="kn-embed-picker-list"><span className="dtable-absent">일치하는 Wiki 페이지가 없습니다.</span></div>`
     }
     return html`
-      <div className="kn-embed-picker-list" role="list" aria-label="삽입할 위키 페이지 목록">
+      <div className="kn-embed-picker-list" role="list" aria-label="삽입할 Wiki 페이지 목록">
         ${filteredPages.map((page) => html`
           <${WikiEmbedPageOption}
             key=${page.slug}
@@ -344,7 +344,7 @@ export function WikiEmbedPicker({
     if (!canListArtifacts || artifactsObs === null) {
       return html`
         <div className="kn-notice kn-notice--info" role="status">
-          아티팩트 목록 조회는 워크스페이스 멤버(Worker 또는 Admin) 권한이 필요합니다.
+          산출물 목록 조회는 작업 공간 구성원(Worker 또는 Admin) 권한이 필요합니다.
         </div>
       `
     }
@@ -359,13 +359,13 @@ export function WikiEmbedPicker({
       `
     }
     if (artifactsObs.kind === 'loading') {
-      return html`<span className="dtable-absent">아티팩트 목록 불러오는 중…</span>`
+      return html`<span className="dtable-absent">산출물 목록 불러오는 중…</span>`
     }
     if (filteredArtifacts.length === 0) {
-      return html`<div className="kn-embed-picker-list"><span className="dtable-absent">일치하는 아티팩트가 없습니다.</span></div>`
+      return html`<div className="kn-embed-picker-list"><span className="dtable-absent">일치하는 산출물이 없습니다.</span></div>`
     }
     return html`
-      <div className="kn-embed-picker-list" role="list" aria-label="삽입할 아티팩트 목록">
+      <div className="kn-embed-picker-list" role="list" aria-label="삽입할 산출물 목록">
         ${filteredArtifacts.map((item) => html`
           <div key=${item.id} role="listitem">
             <button
@@ -404,12 +404,12 @@ export function WikiEmbedPicker({
         }
       }}
       closeOnSelect=${false}
-      triggerLabel="위키·아티팩트 삽입 ▾"
+      triggerLabel="Wiki·산출물 삽입 ▾"
       triggerClassName="btn-ghost kn-btn-compact"
       triggerTestId="wiki-embed-picker-trigger"
       popoverTestId="wiki-embed-picker-popover"
       popoverClassName="kn-embed-picker-popover"
-      ariaLabel="위키·아티팩트 삽입"
+      ariaLabel="Wiki·산출물 삽입"
     >
       ${() => html`
         <div className="kn-chips" ...${sourceTabs.list} aria-label="삽입 대상 종류">
@@ -420,7 +420,7 @@ export function WikiEmbedPicker({
             data-testid="wiki-embed-tab-wiki"
             onClick=${() => setTab('wiki')}
           >
-            위키
+            Wiki
             ${wikiPages.kind === 'ready' && html`
               <span className="kn-count">${wikiPages.pages.length}</span>
             `}
@@ -432,7 +432,7 @@ export function WikiEmbedPicker({
             data-testid="wiki-embed-tab-artifact"
             onClick=${() => setTab('artifact')}
           >
-            아티팩트
+            산출물
             ${artifacts.length > 0 && html`
               <span className="kn-count">${artifacts.length}</span>
             `}
@@ -453,13 +453,13 @@ export function WikiEmbedPicker({
             <input
               type="search"
               className="kn-input"
-              placeholder=${tab === 'wiki' ? '위키 제목, slug, 태그 검색…' : '아티팩트 제목, ID 검색…'}
+              placeholder=${tab === 'wiki' ? 'Wiki 제목, slug, 태그 검색…' : '산출물 제목, ID 검색…'}
               value=${query}
               onInput=${(event: SyntheticEvent) => {
                 setQuery((event.target as HTMLInputElement).value)
                 setSubmittedSearch(null)
               }}
-              aria-label=${tab === 'wiki' ? '위키 임베드 검색' : '아티팩트 임베드 검색'}
+              aria-label=${tab === 'wiki' ? 'Wiki 임베드 검색' : '산출물 임베드 검색'}
               data-testid="wiki-embed-picker-search"
             />
           </form>

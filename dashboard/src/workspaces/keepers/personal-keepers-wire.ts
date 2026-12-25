@@ -922,7 +922,7 @@ function requireSignedInMemberSession(): Result<true, ApiError> {
       kind: 'forbidden',
       status: null,
       code: 'member_session_required',
-      message: '개인 Keeper API(/api/v1/auth/keepers)는 로그인된 멤버 세션 전용입니다.',
+      message: '개인 Keeper 기능은 로그인된 구성원 세션 전용입니다.',
       retryable: false,
     })
   }

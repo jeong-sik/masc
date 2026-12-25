@@ -688,7 +688,7 @@ export function mapRelayDashboardGateQueue(
   approvalQueue: DashboardGateQueueQuery['response']['dashboardGate']['approvalQueue'] | null | undefined,
 ): RelayGateQueueDecodeResult {
   if (!approvalQueue) {
-    return { ok: false, unavailable: false, error: 'Channel Gate 응답 형식이 잘못되었습니다.' }
+    return { ok: false, unavailable: false, error: '채널 Gate 응답 형식이 잘못되었습니다.' }
   }
   switch (approvalQueue.__typename) {
     case 'DashboardGateApprovalQueueUnavailable': {
@@ -734,7 +734,7 @@ export function mapRelayDashboardGateQueue(
       return {
         ok: false,
         unavailable: false,
-        error: `알 수 없는 Channel Gate 대기열 응답 형식입니다: ${String(unnamed)}`,
+        error: `알 수 없는 채널 Gate 대기열 응답 형식입니다: ${String(unnamed)}`,
       }
     }
   }
@@ -778,7 +778,7 @@ export async function readDashboardGateRaw(
   )
   if (!res.ok) return res
   if (!res.value?.dashboardGate) {
-    return err(decodeFailed('Channel Gate 응답 형식이 잘못되었습니다.'))
+    return err(decodeFailed('채널 Gate 응답 형식이 잘못되었습니다.'))
   }
   return ok(res.value.dashboardGate)
 }

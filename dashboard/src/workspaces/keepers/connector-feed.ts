@@ -229,7 +229,7 @@ function Frame({ personal, picked, pressed, onPress, nameOf, controls, notice, r
     </div>
     ${notice && html`<div className="cf-notice">${notice}</div>`}
     ${row.length > 0 && html`
-      <div className="cf-faces ap-scroll-shadow-x" role="group" aria-label=${personal ? '내 Keeper 고르기' : 'Keeper 고르기'}>
+      <div className="cf-faces ap-scroll-shadow-x" role="group" aria-label=${personal ? '개인 Keeper 고르기' : 'Keeper 고르기'}>
         ${row.map(name => html`
           <button key=${name} type="button" aria-pressed=${picked?.name === name} data-news=${withNews?.has(name)}
             ref=${name === pressed ? backToFace : undefined} onClick=${() => onPress(name, row)}>

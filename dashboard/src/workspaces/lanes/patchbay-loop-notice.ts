@@ -27,8 +27,8 @@ export function loopStepText(
   const cable = step.patchId === patch.id ? patch.cables.find((one) => one.id === step.cableId) : undefined
   const flow = cable !== undefined
     ? describeCableFlow(cable, groupNameById, new Map(patch.utilities.map((util) => [util.id, util])))
-    : `패치 ${step.patchId} 의 케이블 ${step.cableId}`
-  return step.keeperName === null ? flow : `${flow} (${step.keeperName} 의 턴을 엽니다)`
+    : `패치 ${step.patchId}의 케이블 ${step.cableId}`
+  return step.keeperName === null ? flow : `${flow} (${step.keeperName}의 턴을 엽니다)`
 }
 
 /** Whether the loop passes a Keeper's turn. One that does not is made of Add-on actions, new readings and deliberations only. */
@@ -41,7 +41,7 @@ const UNPLUG_BREAKS_LOOP = '케이블 하나를 빼면 고리가 끊깁니다.'
 /** How the reader breaks the loop. Only a delivery that opens a Keeper's turn can wait for the next turn. */
 export function loopWayOutText(steps: readonly PatchbayLoopStep[]): string {
   return opensATurn(steps)
-    ? `${UNPLUG_BREAKS_LOOP} Keeper 로 가는 케이블 하나를 「${wakeModeText('CARRY')}」으로 바꾸면 저장할 수 있습니다. 그때 고리는 그 Keeper 의 주기 점검마다 턴 하나씩 이어집니다.`
+    ? `${UNPLUG_BREAKS_LOOP} Keeper로 가는 케이블 하나를 「${wakeModeText('CARRY')}」으로 바꾸면 저장할 수 있습니다. 그때 고리는 그 Keeper의 주기 점검마다 턴 하나씩 이어집니다.`
     : UNPLUG_BREAKS_LOOP
 }
 

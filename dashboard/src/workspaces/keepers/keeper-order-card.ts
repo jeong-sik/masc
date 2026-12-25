@@ -54,7 +54,7 @@ function withoutSettings(trouble: string | null) {
     ? html`<p role="status">${say('모델 순서를 읽는 중입니다.', 'Reading the model orders.')}</p>`
     : html`<${Banner}
         text=${`${say('모델 순서를 읽지 못했습니다.', 'Could not read the model orders.')} ${trouble}`.trim()}
-        action=${say('다시 읽기', 'Read again')} onAct=${() => { void modelsRead.refresh('manual') }}
+        action=${say('다시 불러오기', 'Reload')} onAct=${() => { void modelsRead.refresh('manual') }}
       />`
 }
 

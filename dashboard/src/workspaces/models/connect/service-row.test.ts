@@ -49,11 +49,11 @@ const lookAgain = () => act(async () => { fireEvent.click(screen.getByRole('butt
 
 it('takes the word of a missing program off the screen behind it, once that is installed and looked for again', async () => {
   const { settings, computer } = await open({ installed: false })
-  expect(headline()).toContain('Claude Code가 이 컴퓨터에 없습니다')
+  expect(headline()).toContain('이 컴퓨터에 Claude Code 프로그램이 없습니다')
   computer.has = claude
   settings.now = withAccount({ state: 'UNVERIFIED', cause: null, until: null })
   await lookAgain()
-  expect(headline()).not.toContain('Claude Code가 이 컴퓨터에 없습니다')
+  expect(headline()).not.toContain('이 컴퓨터에 Claude Code 프로그램이 없습니다')
   expect(signInAgain()).not.toBeNull()
 })
 

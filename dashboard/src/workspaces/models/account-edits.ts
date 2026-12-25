@@ -51,11 +51,11 @@ export function moveAccount(service: ModelService, account: ModelAccount, to: nu
     service,
     {
       says: {
-        ko: `${service.label} 서비스에서 「${account.label}」 계정을 ${to + 1}번으로 옮겼습니다.`,
+        ko: `${service.label} 제공자에서 「${account.label}」 계정을 ${to + 1}번으로 옮겼습니다.`,
         en: `Moved “${account.label}” to number ${to + 1} in ${service.label}.`,
       },
       deed: {
-        ko: `${service.label} 서비스에서 「${account.label}」 계정을 ${to + 1}번으로 옮긴 것`,
+        ko: `${service.label} 제공자에서 「${account.label}」 계정을 ${to + 1}번으로 옮긴 것`,
         en: `moving “${account.label}” to number ${to + 1} in ${service.label}`,
       },
     },
@@ -106,8 +106,8 @@ export function setStart(service: ModelService, start: 'FIRST' | 'BY_KEEPER'): E
     service,
     start === 'FIRST'
       ? {
-          says: { ko: `${service.label} 서비스는 1번 계정부터 부릅니다.`, en: `${service.label} is now called from account 1.` },
-          deed: { ko: `${service.label} 서비스를 1번 계정부터 부르게 한 것`, en: `calling ${service.label} from account 1` },
+          says: { ko: `${service.label} 제공자는 1번 계정부터 부릅니다.`, en: `${service.label} is now called from account 1.` },
+          deed: { ko: `${service.label} 제공자를 1번 계정부터 부르게 한 것`, en: `calling ${service.label} from account 1` },
         }
       : {
           says: { ko: `Keeper를 ${service.label} 계정들에 나눠 둡니다.`, en: `Keepers are now spread over the ${service.label} accounts.` },
@@ -212,7 +212,7 @@ function accountSettingParts(account: ModelAccount, setting: AccountSetting): Pi
     case 'label':
       return {
         title: { ko: `「${account.label}」 계정의 새 이름 「${setting.label}」`, en: `Rename “${account.label}” to “${setting.label}”` },
-        says: { ko: `계정 이름을 바꿨습니다. 새 이름은 「${setting.label}」 입니다.`, en: `Renamed the account to “${setting.label}”.` },
+        says: { ko: `계정 이름을 바꿨습니다. 새 이름은 「${setting.label}」입니다.`, en: `Renamed the account to “${setting.label}”.` },
         deed: { ko: `「${account.label}」 계정의 이름을 바꾼 것`, en: `renaming “${account.label}”` },
         drawn: { label: setting.label },
         body: { label: setting.label },

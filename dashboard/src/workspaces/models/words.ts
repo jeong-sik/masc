@@ -17,8 +17,8 @@ export const GONE: BilingualCopy = { ko: '바꾸려던 것이 그 사이에 없�
 
 /** Said of a save that got no answer, while the settings cannot be read either. */
 export const UNHEARD: BilingualCopy = {
-  ko: '저장됐는지 아직 모릅니다. 서버와 다시 이어지거나 [다시 읽기]를 누르면 확인합니다.',
-  en: 'It is not known yet whether this was saved. It is checked when the server is back, or when you press Read again.',
+  ko: '저장됐는지 아직 모릅니다. 서버와 다시 이어지거나 [다시 불러오기]를 누르면 확인합니다.',
+  en: 'It is not known yet whether this was saved. It is checked when the server is back, or when you press Reload.',
 }
 
 /** Who goes by an order, as the subject of a sentence. `null` when nobody does. */
@@ -32,15 +32,15 @@ export function usersWords(keepers: number, jobs: number): BilingualCopy | null 
 
 /** `null` is the choice that leaves the effort to the service. */
 export function effortWords(effort: string | null): BilingualCopy {
-  return effort === null ? { ko: '서비스에 맡기기', en: 'Up to the service' } : same(effort)
+  return effort === null ? { ko: '제공자에 맡기기', en: 'Up to the service' } : same(effort)
 }
 
 /** The effort that turns thinking off. */
 export const NO_EFFORT = 'none'
 
 export const EFFORT_NOT_TAKEN: BilingualCopy = {
-  ko: '이 모델이 받지 않는 강도입니다. 다른 것을 고르세요.',
-  en: 'This model does not take this effort. Choose another one.',
+  ko: '이 모델이 지원하지 않는 추론 강도입니다. 다른 값을 고르세요.',
+  en: 'This model does not support this reasoning effort. Choose another one.',
 }
 export const CANNOT_JUDGE: BilingualCopy = { ko: '이 모델은 이 일을 할 수 없습니다.', en: 'This model cannot do this job.' }
 
@@ -64,13 +64,13 @@ export const mannerLostWords = ({ ko, en }: BilingualCopy): string =>
 /** What a step sends along with each call belongs to its service, so it is left behind when the step goes to another one. */
 export function leftBehindWords(values: ModelStep['request']): string {
   const list = [...new Set(values.map(({ key, valueJson }) => `${key} ${valueJson}`))].join(', ')
-  return say(`함께 보내던 값(${list})은 새 서비스로 가져가지 않습니다.`, `The values sent along (${list}) do not go to another service.`)
+  return say(`함께 보내던 값(${list})은 새 제공자로 가져가지 않습니다.`, `The values sent along (${list}) do not go to another service.`)
 }
 
 /** Said of the accounts some steps name, which are of the service they go away from. */
 export function accountsLeftWords(labels: readonly string[]): string {
   const list = [...new Set(labels)].join(', ')
-  return say(`칸에 따로 적은 계정(${list})은 새 서비스로 가져가지 않습니다.`, `The accounts that steps name (${list}) do not go to another service.`)
+  return say(`칸에 따로 적은 계정(${list})은 새 제공자로 가져가지 않습니다.`, `The accounts that steps name (${list}) do not go to another service.`)
 }
 
 /** What an account costs, by who sends the bill. */
@@ -125,7 +125,7 @@ export function jobWords(id: string): Named {
       }
     case 'board_attention_exact':
       return {
-        name: { ko: 'Board 글 전달', en: 'Board delivery' },
+        name: { ko: 'Board 글 전하기', en: 'Board delivery' },
         about: { ko: '새 글을 어느 Keeper가 볼지 고릅니다.', en: 'Picks which Keeper should see a new post.' },
       }
     case 'candle_appraiser':
@@ -185,13 +185,13 @@ export function fusionWords(seats: readonly string[]): BilingualCopy {
     const dot = seat.lastIndexOf('.')
     const words = fusionSeatWords(seat.slice(dot + 1))
     const preset = seat.slice(0, Math.max(dot, 0))
-    if (words === null || preset === '') unknown.push(same(`Fusion ${seat}`))
+    if (words === null || preset === '') unknown.push({ ko: `패널 심의 ${seat}`, en: `panel deliberation ${seat}` })
     else inPresets.set(preset, [...(inPresets.get(preset) ?? []), words])
   }
   const all: readonly BilingualCopy[] = [
     ...[...inPresets].map(([preset, words]) => ({
-      ko: `Fusion 「${preset}」의 ${words.map(({ ko }) => ko).join('과 ')}`,
-      en: `the ${words.map(({ en }) => en).join(' and ')} of Fusion “${preset}”`,
+      ko: `패널 심의 「${preset}」의 ${words.map(({ ko }) => ko).join(' · ')}`,
+      en: `the ${words.map(({ en }) => en).join(' and ')} of panel deliberation “${preset}”`,
     })),
     ...unknown,
   ]
@@ -210,7 +210,7 @@ export function fusionUses({ name, fusionSeats: seats }: ModelOrder, orders: rea
   const whole = fusionPresets({ fusionSeats: seats }).filter((preset) => !split.has(preset))
   const parts = seats.filter((seat) => split.has(presetOf(seat)))
   const all: readonly BilingualCopy[] = [
-    ...(whole.length > 0 ? [{ ko: `Fusion ${whole.map((preset) => `「${preset}」`).join(', ')}`, en: `Fusion ${whole.map((preset) => `“${preset}”`).join(', ')}` }] : []),
+    ...(whole.length > 0 ? [{ ko: `패널 심의 ${whole.map((preset) => `「${preset}」`).join(', ')}`, en: `panel deliberation ${whole.map((preset) => `“${preset}”`).join(', ')}` }] : []),
     ...(parts.length > 0 ? [fusionWords(parts)] : []),
   ]
   const [ko, en] = [all.map((copy) => copy.ko).join(', '), all.map((copy) => copy.en).join(', ')]

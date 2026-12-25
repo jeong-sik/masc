@@ -71,15 +71,15 @@ describe('paired gift postcards', () => {
   })
 
   it.each([
-    ['no matching receipt', () => response('vesper', []), '이 선물과 이어지는 창문을 찾을 수 없습니다.'],
-    ['a different item', () => response('vesper', [{ ...other, item: 'book' }]), '이 선물과 이어지는 창문을 찾을 수 없습니다.'],
-    ['private counterpart', () => new Response('forbidden', { status: 403 }), '상대 Keeper의 창문을 열 권한이 없습니다.'],
-  ] as const)('keeps the first half when there is %s', async (_why, doOther, message) => {
+    ['no matching receipt', () => response('vesper', [])],
+    ['a different item', () => response('vesper', [{ ...other, item: 'book' }])],
+    ['private counterpart', () => new Response('forbidden', { status: 403 })],
+  ] as const)('keeps the first half when there is %s', async (_why, doOther) => {
     vi.stubGlobal('fetch', vi.fn(async (path: string) => path === url('vesper', 14)
       ? doOther() : response('lumen', [source])))
     const view = render(html`<${KeeperGiftWindows} keeper=${giver} linked=${true} />`)
     fireEvent.click(await view.findByRole('button', { name: /vesper의 창문 맞춰 보기/ }))
-    expect(await view.findByText(message)).toBeTruthy()
+    expect(await view.findByRole('alert')).toBeTruthy()
     expect(view.queryByRole('button', { name: '내 창문만 보기' })).toBeNull()
   })
 

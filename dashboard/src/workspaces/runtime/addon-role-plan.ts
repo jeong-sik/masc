@@ -15,7 +15,7 @@ export class RoleError extends Error {}
 
 export const wordsOf = (error: unknown): string => (error instanceof RoleError
   ? error.message
-  : say('플러그인의 검수 역할을 읽지 못했습니다. 플러그인과 서버 연결을 확인하세요.', 'Could not read the roles of the plugin. Check the plugin and the connection to the server.'))
+  : say('Add-on의 검수 역할을 읽지 못했습니다. Add-on과 서버 연결을 확인하세요.', 'Could not read the roles of the Add-on. Check the Add-on and the connection to the server.'))
 
 export interface ReviewRole {
   readonly id: string
@@ -92,7 +92,7 @@ export function manualRoles(names: readonly string[]): ReviewPanel {
 
 function invalid(): never {
   throw new RoleError(say(
-    '플러그인의 검수 설정을 읽을 수 없습니다. 설치한 버전과 역할 목록을 확인하세요.',
+    'Add-on의 검수 설정을 읽을 수 없습니다. 설치한 버전과 역할 목록을 확인하세요.',
     'Could not make out the review settings of the plugin. Check its version and its list of roles.',
   ))
 }

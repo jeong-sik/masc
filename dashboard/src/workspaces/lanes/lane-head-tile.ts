@@ -57,8 +57,8 @@ const BUILT_IN_COVERS: Readonly<Record<BuiltInCoverSlug, BuiltInCover>> = {
   'data-prism': { label: '데이터·분석', subtitle: '통계·지표·벤치', src: coverDataPrism },
   'design-atelier': { label: '디자인·UI', subtitle: '화면·레이아웃·테마', src: coverDesignAtelier },
   'incident-rescue': { label: '장애 대응', subtitle: '긴급·핫픽스·복구', src: coverIncidentRescue },
-  'knowledge-archive': { label: '지식·메모리', subtitle: '위키·색인·회고', src: coverKnowledgeArchive },
-  'schedule-chronos': { label: '스케줄·배치', subtitle: '정기·예약·크론', src: coverScheduleChronos },
+  'knowledge-archive': { label: '지식·기억', subtitle: 'Wiki·색인·회고', src: coverKnowledgeArchive },
+  'schedule-chronos': { label: '예약·배치', subtitle: '정기·예약·크론', src: coverScheduleChronos },
   'solo-workbench': { label: '단독 공방', subtitle: '단독 집중 작업', src: coverSoloWorkbench },
 }
 

@@ -14,7 +14,7 @@ import { noModelsWords, type CheckOffer, type OfferedModels } from './account-ch
 const UP_TO_SERVICE = ''
 const THINKING = ['on', 'off'] as const
 
-const upToService = () => resolveCopy({ ko: '서비스에 맡기기', en: 'Up to the service' })
+const upToService = () => resolveCopy({ ko: '제공자에 맡기기', en: 'Up to the service' })
 
 function thinkingWord(value: typeof THINKING[number]): string {
   switch (value) {

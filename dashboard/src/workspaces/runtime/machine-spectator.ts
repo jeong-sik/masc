@@ -457,7 +457,7 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
 
   useEffect(() => {
     if (!canAccessMemberWorkspace(authSession.peek())) {
-      setStatus('실시간 화면을 보려면 워크스페이스 멤버로 로그인하세요.')
+      setStatus('실시간 화면을 보려면 작업 공간 구성원으로 로그인하세요.')
       return
     }
     const controller = new AbortController()
@@ -488,7 +488,7 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
     }
     const stopForScopeChange = () => {
       clearFrame()
-      setStatus('워크스페이스 연결을 확인할 수 없습니다. 관전을 다시 여세요.')
+      setStatus('작업 공간 연결을 확인할 수 없습니다. 관전을 다시 여세요.')
       controller.abort()
       retry?.()
     }

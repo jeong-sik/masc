@@ -193,13 +193,13 @@ export function usePresetOutputs(
               이 자리에서 나가는 케이블은 저장하지 않습니다. 있어야 할 출력이 안 보이면 설치 설정을 확인하세요.</p>
           `}
           <p className="pb-sheet-sub">출력을 하나 이상 연결하세요. 일반 패치로 꺼진 채 저장합니다.
-            개인 Keeper에게는 신호가 가지 않습니다. 운영자 Keeper와 기존 배선을 확인한 뒤 켜세요.</p>
+            개인 Keeper에게는 신호가 가지 않습니다. 운영 Keeper와 기존 배선을 확인한 뒤 켜세요.</p>
           <p className="pb-sheet-sub">설치 두 곳이 같은 이름의 도구를 한 Keeper에게 내보이면 그 도구는 빠집니다.
             수신자마다 한 설치의 도구만 보이게 설정하세요.</p>
         `}
       ${stale && html`<p role="status">설치 상태를 다시 읽어야 적용할 수 있습니다.</p>`}
       ${!loading && (stale || !payload) && html`<button className="pb-btn" type="button" disabled=${saving}
-        onClick=${() => void readLaneAddons('manual')}>설치 다시 읽기</button>`}
+        onClick=${() => void readLaneAddons('manual')}>설치 다시 불러오기</button>`}
     </section>
   `
   return { ...binding, controls, stale, stillCurrent }

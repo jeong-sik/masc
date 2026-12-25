@@ -752,7 +752,7 @@ describe('MarkdownContent workspace media & rich embeds', () => {
     const container = document.createElement('div')
     document.body.append(container)
     try {
-      // 1. Initial render: both missing -> shows "문서 없음" / "아티팩트 없음"
+      // 1. Initial render: both missing -> shows "문서 없음" / "산출물 없음"
       act(() => {
         render(h(MarkdownContent, {
           document: true,
@@ -761,7 +761,7 @@ describe('MarkdownContent workspace media & rich embeds', () => {
       })
       await waitFor(() => {
         expect(container.querySelector('a.masc-embed-card--wiki')?.textContent).toContain('문서 없음')
-        expect(container.querySelector('a.masc-embed-card--artifact')?.textContent).toContain('아티팩트 없음')
+        expect(container.querySelector('a.masc-embed-card--artifact')?.textContent).toContain('산출물 없음')
       })
 
       // 2. Author saves new Wiki page (WikiTab calls resourceCache.invalidateTopic('wiki'))
@@ -785,7 +785,7 @@ describe('MarkdownContent workspace media & rich embeds', () => {
         expect(wikiCard?.textContent).not.toContain('문서 없음')
         const artCard = container.querySelector('a.masc-embed-card--artifact')
         expect(artCard?.textContent).toContain('Fresh Artifact')
-        expect(artCard?.textContent).not.toContain('아티팩트 없음')
+        expect(artCard?.textContent).not.toContain('산출물 없음')
       })
 
       // 3. A new Wiki hydration reads the latest revision without an index TTL.

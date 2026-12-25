@@ -197,10 +197,10 @@ it('asks for each number a job needs as it is refused for it, and sends all of t
   await chooseEffort('high')
   server.next(() => ({ kind: 'refused', refusals: [{ code: 'count_missing', account: 'a', place: job }] }))
   await saveForm()
-  expect(within(editor()).getByLabelText<HTMLInputElement>('동시에 부르는 수').value).toBe('4')
+  expect(within(editor()).getByLabelText<HTMLInputElement>('동시 호출 제한').value).toBe('4')
   server.next(() => ({ kind: 'refused', refusals: [{ code: 'limit_missing', job: job.name }] }))
   await saveForm()
-  fireEvent.change(within(editor()).getByLabelText('답 길이'), { target: { value: '9000' } })
+  fireEvent.change(within(editor()).getByLabelText('출력 길이'), { target: { value: '9000' } })
   server.next(() => ({ kind: 'refused', refusals: [{ code: 'cannot_judge', place: job }] }))
   await saveForm()
   expect(server.sent[2]?.changes).toMatchObject([{ steps: [{ effort: 'high' }] }, { account: 'a', max_concurrent: 4 }, { max_output_tokens: 9000 }])
@@ -680,7 +680,7 @@ it('has the file read in with one press, once what the server refused in it is c
   open()
   server.now = at('r1', { running: false, changedRevision: 'corrected' })
   server.saves(at('r2'))
-  await press(screen.getByRole('button', { name: /다시 읽기/ }))
+  await press(screen.getByRole('button', { name: /다시 불러오기/ }))
   expect([server.sent, server.held.value.revision]).toEqual([[{ revision: 'corrected', changes: [] }], 'r2'])
 })
 
@@ -689,7 +689,7 @@ it('says with the same press why the server does not take in what was corrected'
   open()
   server.now = at('r1', { running: false, changedRevision: 'corrected' })
   server.next(() => ({ kind: 'turned_down', message: 'line 3' }))
-  await press(screen.getByRole('button', { name: /다시 읽기/ }))
+  await press(screen.getByRole('button', { name: /다시 불러오기/ }))
   expect(screen.getAllByRole('alert').some((alert) => alert.textContent?.includes('line 3'))).toBe(true)
 })
 
@@ -697,7 +697,7 @@ it('only reads again for somebody who may not change the settings', async () => 
   server.begin(at('r1', { running: false, refusal: 'no order is called "main"' }))
   render(html`<${Scene} mayChange=${false} />`)
   server.now = at('r1', { running: false, changedRevision: 'corrected' })
-  await press(screen.getByRole('button', { name: /다시 읽기/ }))
+  await press(screen.getByRole('button', { name: /다시 불러오기/ }))
   expect([server.sent, server.held.value.changedRevision]).toEqual([[], 'corrected'])
 })
 
@@ -705,10 +705,10 @@ it('has a corrected file read in by a server that waits for it, before the first
   server.begin(at('r1', { running: false, changedRevision: 'corrected', orders: [], defaultOrder: null }))
   open()
   server.saves(at('r2', { orders: [], defaultOrder: null }))
-  const [readIn] = screen.getAllByRole('button', { name: '지금 읽기' })
+  const [readIn] = screen.getAllByRole('button', { name: '지금 불러오기' })
   if (!readIn) throw new Error('nothing to read it in with')
   await press(readIn)
-  expect([server.sent, screen.queryByRole('button', { name: '지금 읽기' })]).toMatchObject([[{ changes: [] }], null])
+  expect([server.sent, screen.queryByRole('button', { name: '지금 불러오기' })]).toMatchObject([[{ changes: [] }], null])
 })
 
 it('saves what is chosen in an open form, and takes the last save back, once a changed file is read in', async () => {
@@ -728,7 +728,7 @@ it('saves what is chosen in an open form, and takes the last save back, once a c
   expect([server.sent.length, saveButton().getAttribute('aria-disabled')]).toEqual([2, 'true'])
 
   server.saves(at('r3', { contextCap: 20_000 }))
-  const [readAgain] = screen.getAllByRole('button', { name: '다시 읽기' })
+  const [readAgain] = screen.getAllByRole('button', { name: '다시 불러오기' })
   if (!readAgain) throw new Error('nothing to read again with')
   await act(async () => {
     fireEvent.click(readAgain)

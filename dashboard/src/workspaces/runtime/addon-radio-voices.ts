@@ -16,7 +16,7 @@ interface Audition { route: RadioVoiceRoute; label: string; text: string; back: 
 type Clip = { sample: Audition; id?: string; audio?: Blob; error?: string }
 
 function message(error: unknown) {
-  return error instanceof Error ? error.message : 'Radio 애드온의 응답을 확인하지 못했습니다.'
+  return error instanceof Error ? error.message : 'Radio Add-on의 응답을 확인하지 못했습니다.'
 }
 
 function speakerRole(role: string) {
@@ -174,7 +174,7 @@ function Desk({ session, shown, suspended }: { session: RadioVoiceSession; shown
           </select>
         </label>`}
         <button className="rv-reload" type="button" disabled=${!!busy} onClick=${() => void request(false)}>
-          <${RotateCw} size=${14} />${busy === 'loading' ? '불러오는 중' : dirty ? '변경 취소 후 다시 읽기' : '다시 읽기'}
+          <${RotateCw} size=${14} />${busy === 'loading' ? '불러오는 중' : dirty ? '변경 취소 후 다시 불러오기' : '다시 불러오기'}
         </button>
       </div>
       ${issue && html`<p role="alert">${issue}</p>`}
@@ -273,7 +273,7 @@ function RadioConnection({ instance, epoch, unavailable, room, opened }:
     return () => lifetime.abort()
   }, [epoch, instance.instance_id, instance.incarnation])
   if (denied) return html`<p role="alert">운영자 권한을 확인해 주세요.</p>`
-  if (!connection) return html`<p role="status">같은 작업공간의 관리자 화면에서 열어 주세요.</p>`
+  if (!connection) return html`<p role="status">같은 작업 공간의 관리자 화면에서 열어 주세요.</p>`
   // Each desk mounts when its room first opens and then stays, hidden, so a draft survives a switch.
   return html`
     ${opened.has('voices') && html`<div hidden=${room === 'settings'}>

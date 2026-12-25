@@ -56,7 +56,7 @@ it('lets the account in again once the file with its corrected command is read i
 
   server.saves(at('r2'))
   const band = screen.getByRole('alert')
-  await act(async () => { fireEvent.click(within(band).getByRole('button', { name: '다시 읽기' })) })
+  await act(async () => { fireEvent.click(within(band).getByRole('button', { name: '다시 불러오기' })) })
   await vi.waitFor(() => { expect(screen.queryByTestId('connect-misdirected')).toBeNull() })
   expect(signInAgain()).not.toBeNull()
   expect(server.sent).toEqual([{ revision: 'corrected', changes: [] }])

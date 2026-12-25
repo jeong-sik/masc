@@ -84,7 +84,7 @@ export interface TimelinePatch {
   readonly to: string
   readonly status: string
   readonly connection: { providerId: 'patchbay'; providerLabel: 'Patchbay' }
-  readonly operation: '마지막 신호' | 'Keeper 큐에 남음' | '전하지 않음'
+  readonly operation: '마지막 신호' | 'Keeper 대기열에 남음' | '전하지 않음'
   readonly outcome: 'signal' | 'pending' | 'attention'
   readonly instant: Date | null
   readonly day: string
@@ -167,7 +167,7 @@ export function receiptRow(receipt: Receipt): TimelineReceipt {
   const detailLabel = service === 'webhook' && receipt.detail ? ACTIVITY_DETAIL_LABELS[receipt.detail] : ''
   const { uploads, headline, outcome, hasFileIssues } = receiptDelivery(receipt)
   const search = [providerLabel, providerAliases[service], event && 'CloudEvents', event?.type, event?.source,
-    githubEvent && 'GitHub', githubEvent, keeper ?? '공용 워크스페이스', label, operation, message?.author,
+    githubEvent && 'GitHub', githubEvent, keeper ?? '공용 작업 공간', label, operation, message?.author,
     message?.writer === 'operator' ? '운영자 operator' : undefined, message?.text,
     ...(message?.files ?? []).map(file => file.name),
     ...(message ? receiptDocumentSearch(message) : []),

@@ -373,7 +373,7 @@ function decodeKeeperMemoryFacts(
   keeper: string,
 ): Result<KeeperMemoryFactsGraphData, ApiError> {
   if (answer.keeper !== keeper) {
-    return err(decodeFailed('요청한 키퍼와 기억 기록의 소유자가 다릅니다.'))
+    return err(decodeFailed('요청한 Keeper와 기억 기록의 소유자가 다릅니다.'))
   }
   const ordinary = ordinaryBranchOf(answer.ordinary)
   if (!ordinary.ok) return ordinary

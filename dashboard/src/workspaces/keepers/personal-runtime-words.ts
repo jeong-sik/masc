@@ -33,7 +33,7 @@ function notOfferedWords(why: NotOffered): NotOfferedWords {
       return { tone: 'warn', short: say('설정을 읽지 못했습니다', 'Settings not read'), reason: `${settingsUnread()}.` }
     case 'service_gone':
       return stopped(
-        say('서비스가 빠졌습니다', 'Service removed'),
+        say('제공자가 빠졌습니다', 'Service removed'),
         serviceGoneWords(),
       )
     case 'model_refused':
@@ -46,7 +46,7 @@ function notOfferedWords(why: NotOffered): NotOfferedWords {
     case 'key_unreadable':
       return stopped(say('키 파일을 못 읽습니다', 'Key file not read'), say('이 계정의 키 파일을 읽을 수 없습니다.', 'The key file of this account cannot be read.'))
     case 'calls_refused':
-      return stopped(say('호출이 막혔습니다', 'Calls blocked'), say('서버가 이 서비스의 호출을 막고 있습니다.', 'The server blocks calls to this service.'))
+      return stopped(say('호출이 막혔습니다', 'Calls blocked'), say('서버가 이 제공자의 호출을 막고 있습니다.', 'The server blocks calls to this service.'))
     case 'state_unknown':
       return stopped(say('계정 상태를 모릅니다', 'Account state unknown'), say('이 계정을 쓸 수 있는지 알 수 없습니다.', 'It is not known whether this account can be used.'))
     case 'not_listed':

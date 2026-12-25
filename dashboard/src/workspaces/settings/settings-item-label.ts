@@ -7,7 +7,7 @@ export const SETTINGS_ITEM_LABEL: Readonly<Record<SettingsItem, string>> = {
   groups: '그룹',
   runtime: '모델·계정·배정 (runtime.toml)',
   prompt_overrides: '바꾼 프롬프트',
-  skills: 'Skill',
+  skills: '스킬',
   keepers: 'Keeper 선언',
   patches: '패치',
   lane_addons: 'Lane Add-on 선언',
@@ -21,7 +21,7 @@ export const SETTINGS_ITEM_LABEL: Readonly<Record<SettingsItem, string>> = {
 }
 
 export const SECRET_GROUP_LABEL: Readonly<Record<SecretGroup, string>> = {
-  keeper_values: 'Keeper 비밀값',
+  keeper_values: 'Keeper 시크릿',
   provider_keys: 'API 키',
   connector_tokens: 'Discord·Telegram·Slack 토큰',
 }

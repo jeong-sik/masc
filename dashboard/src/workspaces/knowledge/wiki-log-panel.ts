@@ -69,7 +69,7 @@ export function WikiLogPanel(props: { readonly onSelectPage: (slug: string) => v
   const log = useWikiRead<WikiLogPanelQuery>(wikiLogPanelQuery, LATEST_ENTRIES)
   return html`
     <div className="kn-detail-pad kn-scroll-pad">
-      <h3 className="kn-section-title">Wiki Revision Log</h3>
+      <h3 className="kn-section-title">Wiki 변경 이력</h3>
       <${WikiAnswer}
         label="Wiki 로그"
         read=${log}

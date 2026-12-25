@@ -134,9 +134,9 @@ function RoutingEditor({
         ${notice.savedId && patchLink(notice.savedId)}
         <button type="button" className="btn-ghost" onClick=${() => reload('initial')}>목록 열기</button>
       </div>`
-    : html`<button type="button" className="btn-ghost" onClick=${readAgain}>다시 읽기</button>`
+    : html`<button type="button" className="btn-ghost" onClick=${readAgain}>다시 불러오기</button>`
   if (!editor) return html`<div className="apt-body">${notice ? html`${feedback} ${retry}`
-    : html`<p role="status">연결을 읽고 있어요…</p>`}</div>`
+    : html`<p role="status">연결을 불러오는 중…</p>`}</div>`
 
   const { snapshot, selected, draft } = editor
   const base = typeof selected === 'string' ? null : selected
@@ -189,7 +189,7 @@ function RoutingEditor({
       select(result.snapshot, result.patch)
       setNotice({ kind: 'saved', message: draft.enabled
         ? 'Patch 연결을 저장했습니다. 워커의 담당자 승인과 알림 권한은 별도로 확인해 주세요.'
-        : '연결을 저장했습니다. Patch는 꺼져 있어요. 워커 설정을 확인한 뒤 Patchbay에서 켜세요.' })
+        : '연결을 저장했습니다. Patch는 꺼져 있습니다. 워커 설정을 확인한 뒤 Patchbay에서 켜세요.' })
     } else if (result.kind !== 'cancelled') setNotice(result)
   }
 
@@ -290,12 +290,12 @@ function RoutingEditor({
         && html`<p>진행 중인 턴에 알리는 신호는 개인만 받을 수 있습니다.</p>`}
       ${hasOther && html`<p>다른 형식의 연결은 Patchbay에서 편집합니다.</p>`}
       ${limited
-        ? html`<p>여기서는 운영 Keeper로 확인된 사람만 고를 수 있어요. 팀의 인원도 같은 기준으로 셉니다.</p>`
-        : !people.some(p => p.members?.length !== 0) && html`<p>먼저 Keeper를 등록하거나 팀에 멤버를 추가하세요.</p>`}
-      ${repeated && html`<p>한 신호에 여러 곳을 연결했어요. 같은 사람이 개인과 팀을 겸할 수 있습니다.</p>`}
+        ? html`<p>여기서는 운영 Keeper로 확인된 담당자만 고를 수 있습니다. 팀의 인원도 같은 기준으로 셉니다.</p>`
+        : !people.some(p => p.members?.length !== 0) && html`<p>먼저 Keeper를 등록하거나 팀에 구성원을 추가하세요.</p>`}
+      ${repeated && html`<p>한 신호에 여러 곳을 연결했습니다. 같은 담당자가 개인과 팀을 겸할 수 있습니다.</p>`}
       ${dirty && html`<p>변경 ${changed.length}건 · 해제 ${removed}건. ${draft.enabled
         ? '다음 신호에서 모델 비용이 발생할 수 있습니다.' : 'Patch가 꺼져 있어 전달을 시작하지 않습니다.'}
-        <small>워커 설정을 확인하세요. 제작과 검수를 다른 사람이 맡아야 하거나 알림 전담자가 정해져 있을 수 있어요.</small></p>`}
+        <small>워커 설정을 확인하세요. 제작과 검수를 다른 담당자가 맡아야 하거나 알림 전담자가 정해져 있을 수 있습니다.</small></p>`}
       ${feedback}
       <div className="apt-footer">
         ${needsReload ? retry : html`

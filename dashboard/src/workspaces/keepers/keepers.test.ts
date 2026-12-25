@@ -1232,7 +1232,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     }))
     await loadKeeperRoster('manual')
     const view = render(html`<${KeeperChatTab} keeper=${alpha} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
-    const input = view.getByLabelText('Keeper 채팅 입력') as HTMLTextAreaElement
+    const input = view.getByLabelText('Keeper 대화 입력') as HTMLTextAreaElement
     requests.length = 0
     submitting = true
     if (scenario === 'replaced' || scenario === 'failed') workspace = 'new'
@@ -1243,7 +1243,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
         await waitFor(() => expect(requests).toEqual(['turns', 'listing']))
         expect(readKeeperRosterSources().turns.kind).not.toBe('value')
         release()
-        await view.findByText('Keeper 워크스페이스를 확인하지 못했습니다. 대상을 확인한 뒤 다시 보내세요.')
+        await view.findByText('Keeper 작업 공간을 확인하지 못했습니다. 대상을 확인한 뒤 다시 보내세요.')
         const { roster, turns } = readKeeperRosterSources()
         expect(roster.kind === 'value' && roster.data.observerInstance).toBe('new')
         expect(turns.kind === 'value' && turns.data.get('alpha')?.chat_control_token).toBe('new-token')
@@ -1255,7 +1255,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
         expect(writes[0]!.admission_intent).toBeUndefined()
         expect(requests).toEqual(['turns'])
       } else {
-        await view.findByText('Keeper 워크스페이스를 확인하지 못했습니다. 대상을 확인한 뒤 다시 보내세요.')
+        await view.findByText('Keeper 작업 공간을 확인하지 못했습니다. 대상을 확인한 뒤 다시 보내세요.')
         expect(writes).toEqual([])
         expect(input.value).toBe('intent from old workspace')
         expect(requests).toEqual(['turns'])
@@ -1299,7 +1299,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     }))
     await loadKeeperRoster('manual')
     const view = render(html`<${KeeperChatTab} keeper=${alpha} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
-    const input = view.getByLabelText('Keeper 채팅 입력') as HTMLTextAreaElement
+    const input = view.getByLabelText('Keeper 대화 입력') as HTMLTextAreaElement
     requests.length = 0
     submitting = true
     if (scenario === 'replaced') workspace = 'new'
@@ -1309,7 +1309,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       if (scenario === 'replaced') {
         await waitFor(() => expect(requests).toEqual(['turns', 'listing']))
         release()
-        await view.findByText('Keeper 워크스페이스를 확인하지 못했습니다. 대상을 확인한 뒤 다시 보내세요.')
+        await view.findByText('Keeper 작업 공간을 확인하지 못했습니다. 대상을 확인한 뒤 다시 보내세요.')
         expect(writes).toEqual([])
         expect(input.value).toBe('intent from old workspace')
       } else {
@@ -1734,7 +1734,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     vi.spyOn(opener, 'focus').mockImplementation(() => {})
     fireEvent.keyDown(name, { key: 'Escape' })
     await waitFor(() => expect(view.queryByRole('dialog', { name: '새 Keeper 만들기' })).toBeNull())
-    expect(document.activeElement).toBe(view.getByRole('region', { name: 'Keeper 워크스페이스' }))
+    expect(document.activeElement).toBe(view.getByRole('region', { name: 'Keeper 작업 공간' }))
   })
 
   it.each([
@@ -2329,7 +2329,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const chat = render(html`<${KeeperChatTab} keeper=${makeRosterKeeper()} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
 
     // 101 queued operations start collapsed to a 1-line summary bar; expand to inspect all pages
-    await chat.findByText('채팅 큐 101건')
+    await chat.findByText('대화 대기열 101건')
     expect(mockFetch.mock.calls.map(([input]) => String(input))).toContain(
       '/api/v1/keepers/code-reviewer-sister/chat/operations?state=queued&after_sequence=100',
     )
@@ -2622,7 +2622,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     observer!.enqueue(waitingChange(keeper.name))
     await waitFor(() => expect(view.container.textContent).toContain('TUI request'))
 
-    const input = view.getByLabelText('Keeper 채팅 입력')
+    const input = view.getByLabelText('Keeper 대화 입력')
     fireEvent.input(input, { target: { value: 'Browser request' } })
     fireEvent.keyDown(input, { key: 'Enter' })
     await waitFor(() => expect(browserSend).toBeDefined())
@@ -2960,12 +2960,12 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const step = { phase: 'workspace_memory', turn_ref: null, started_at_unix: now - 4, state: 'active', finished_at_unix: null, elapsed_ns: null }
 
     send(step)
-    await waitFor(() => expect(sentence()).toMatch(/^작업 중 · 준비 중 · 작업공간 메모리 · [45]s · Keeper 턴$/))
+    await waitFor(() => expect(sentence()).toMatch(/^작업 중 · 준비 중 · 공유 기억 · [45]s · Keeper 턴$/))
     expect(progress()?.getAttribute('data-tone')).toBe('info')
 
     // The step is done and the server has seen nothing after it yet: no time runs.
     send({ ...step, state: 'prepared', finished_at_unix: now - 1, elapsed_ns: '3000000000' })
-    await waitFor(() => expect(sentence()).toBe('작업 중 · 작업공간 메모리 준비 완료 · Keeper 턴'))
+    await waitFor(() => expect(sentence()).toBe('작업 중 · 공유 기억 준비 완료 · Keeper 턴'))
 
     // A step that did not finish: the turn is not said to be working.
     send({ ...step, phase: 'tools', state: 'raised', finished_at_unix: now, elapsed_ns: '4000000000' })
@@ -3156,7 +3156,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       html`<${KeeperChatTab} keeper=${makeRosterKeeper()} onInspect=${vi.fn()} onMutated=${vi.fn()} />`,
     )
 
-    const input = getByLabelText('Keeper 채팅 입력') as HTMLTextAreaElement
+    const input = getByLabelText('Keeper 대화 입력') as HTMLTextAreaElement
     // Hangul IME composition Enter must NOT submit mid-composition (P1-6)
     fireEvent.input(input, { target: { value: '한글 조합중' } })
     fireEvent.keyDown(input, { key: 'Enter', isComposing: true })
@@ -3240,7 +3240,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       html`<${KeeperChatTab} keeper=${makeRosterKeeper()} onInspect=${vi.fn()} onMutated=${vi.fn()} />`,
     )
 
-    const input = getByLabelText('Keeper 채팅 입력') as HTMLTextAreaElement
+    const input = getByLabelText('Keeper 대화 입력') as HTMLTextAreaElement
     fireEvent.input(input, { target: { value: 'First question' } })
     fireEvent.keyDown(input, { key: 'Enter' })
     await waitFor(() => expect(streamBodies.length).toBe(1))
@@ -3327,7 +3327,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       html`<${KeeperChatTab} keeper=${makeRosterKeeper({ chat_control_token: null })} onInspect=${vi.fn()} onMutated=${vi.fn()} />`,
     )
 
-    const input = getByLabelText('Keeper 채팅 입력') as HTMLTextAreaElement
+    const input = getByLabelText('Keeper 대화 입력') as HTMLTextAreaElement
     fireEvent.input(input, { target: { value: 'First question' } })
     fireEvent.keyDown(input, { key: 'Enter' })
     await waitFor(() => expect(streamBodies.length).toBe(1))
@@ -3376,11 +3376,11 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(traceReads).toEqual([])
 
     fireEvent.keyDown(window, { key: '.', metaKey: true })
-    expect(await view.findByRole('tab', { name: 'Trace' })).toBeTruthy()
+    expect(await view.findByRole('tab', { name: '실행 추적' })).toBeTruthy()
     await waitFor(() => expect([...traceReads].sort()).toEqual(['raw-traces', 'tool-calls', 'turn-records']))
 
     fireEvent.click(view.getByRole('button', { name: '닫기' }))
-    expect(view.queryByRole('tab', { name: 'Trace' })).toBeNull()
+    expect(view.queryByRole('tab', { name: '실행 추적' })).toBeNull()
   })
 
   it('renders 3-way discriminated Memory tab states and Config CAS 409 conflict_cas alert', async () => {
@@ -3478,7 +3478,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     fireEvent.click(mem.getByRole('button', { name: '자세히 보기' }))
     await waitFor(() => {
       expect(mem.container.querySelector('[data-branch="read_error"]')?.textContent).toContain('corrupted ordinary snapshot')
-      expect(mem.container.querySelector('[data-branch="absent"]')?.textContent).toContain('present: false')
+      expect(mem.container.querySelector('[data-branch="absent"]')?.textContent).toContain('스냅샷 없음')
       expect(mem.container.textContent).toContain('archived 45 · observations 12 · archived through epoch 2 · covers t45')
     })
     mem.unmount()
@@ -3642,7 +3642,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     )
     await waitFor(() => expect(ws.getByRole('heading', { name: 'code-reviewer-sister' })).toBeTruthy())
     expect(ws.container.querySelector('main.kp-stage')).toBeNull()
-    expect(ws.container.querySelector('section.kp-stage[aria-label="Keeper 워크스페이스"]')).not.toBeNull()
+    expect(ws.container.querySelector('section.kp-stage[aria-label="Keeper 작업 공간"]')).not.toBeNull()
     fireEvent.click(ws.getByTestId('keeper-meta-menu'))
     expect(ws.getByTestId('keeper-status-says').textContent).toBe('지금 일하는지 확인하는 중입니다.')
     fireEvent.click(ws.getByTestId('keeper-meta-menu'))
@@ -3682,33 +3682,33 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const glassesPreview = { name: '안경 미리보기' }
     const requestDraft = { name: 'Keeper에게 보낼 문구' }
     fireEvent.click(await wardrobe.findByRole('button', glassesPreview))
-    fireEvent.click(wardrobe.getByText('Keeper 채팅 요청 문구'))
+    fireEvent.click(wardrobe.getByText('Keeper 대화 요청 문구'))
     const draft = wardrobe.getByRole('textbox', requestDraft) as HTMLTextAreaElement
     expect(draft.value).toBe('glasses 장신구를 최대 0 milli-Candle에 구매하고 착용해 줘.')
     expect(draft.readOnly).toBe(true)
 
     let releaseWallet!: () => void
     walletRefresh = new Promise<void>(resolve => { releaseWallet = resolve })
-    const prepare = wardrobe.getByText('채팅 초안에 담기', { selector: 'button' })
+    const prepare = wardrobe.getByText('대화 초안에 담기', { selector: 'button' })
     const refresh = wardrobe.getByRole('button', { name: '새로고침' })
     act(() => {
       refresh.click()
       prepare.click()
     })
     expect(openDraft).not.toHaveBeenCalled()
-    expect(wardrobe.queryByText('채팅 초안에 담기')).toBeNull()
-    expect(wardrobe.queryByText('Keeper 채팅 요청 문구')).toBeNull()
+    expect(wardrobe.queryByText('대화 초안에 담기')).toBeNull()
+    expect(wardrobe.queryByText('Keeper 대화 요청 문구')).toBeNull()
     await act(async () => releaseWallet())
     await wardrobe.findByText(/Candle 상점이 꺼져 있습니다/)
-    expect(wardrobe.queryByText('채팅 초안에 담기')).toBeNull()
+    expect(wardrobe.queryByText('대화 초안에 담기')).toBeNull()
 
     walletRefresh = null
     ownsGlasses = true
     act(() => { bumpSessionEpoch() })
-    expect(wardrobe.queryByText('Keeper 채팅 요청 문구')).toBeNull()
+    expect(wardrobe.queryByText('Keeper 대화 요청 문구')).toBeNull()
     fireEvent.click(await wardrobe.findByRole('button', glassesPreview))
     expect(wardrobe.getByRole('button', glassesPreview).getAttribute('aria-pressed')).toBe('true')
-    expect(wardrobe.queryByText('Keeper 채팅 요청 문구')).toBeNull()
+    expect(wardrobe.queryByText('Keeper 대화 요청 문구')).toBeNull()
     expect(fetch.mock.calls.every(([, init]) => (init?.method ?? 'GET') === 'GET')).toBe(true)
   })
 
@@ -3746,12 +3746,12 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     }
     resetRouterForTests(`/keepers/${keeper.name}/chat`)
     const view = render(html`<${RoutedKeepers} />`)
-    const composer = async () => await view.findByLabelText('Keeper 채팅 입력') as HTMLTextAreaElement
-    const openWardrobe = () => fireEvent.click(view.getByText('초상화 · 캔들', { selector: 'button' }))
+    const composer = async () => await view.findByLabelText('Keeper 대화 입력') as HTMLTextAreaElement
+    const openWardrobe = () => fireEvent.click(view.getByText('초상화 · Candle', { selector: 'button' }))
     const stageItem = async (name: string) => {
       openWardrobe()
       fireEvent.click(await view.findByLabelText(`${name} 미리보기`))
-      fireEvent.click(await view.findByText('채팅 초안에 담기', { selector: 'button' }))
+      fireEvent.click(await view.findByText('대화 초안에 담기', { selector: 'button' }))
       expect(currentRoute.peek().path).toBe(`/keepers/${keeper.name}/chat`)
       return composer()
     }
@@ -3780,7 +3780,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       expect((await composer()).value).toBe('')
       act(() => resetRouterForTests(`/keepers/${privateKeeper.name}/portrait-candle`))
       fireEvent.click(await view.findByLabelText('안경 미리보기'))
-      expect(view.queryByText('채팅 초안에 담기', { selector: 'button' })).toBeNull()
+      expect(view.queryByText('대화 초안에 담기', { selector: 'button' })).toBeNull()
       expect(writes).toEqual(['/api/v1/attachments'])
     } finally {
       view.unmount()
@@ -3803,7 +3803,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       return Response.json({ messages: [], operations: [] })
     }))
     const view = render(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
-    const input = view.getByLabelText('Keeper 채팅 입력') as HTMLTextAreaElement
+    const input = view.getByLabelText('Keeper 대화 입력') as HTMLTextAreaElement
     fireEvent.input(input, { target: { value: 'first request' } })
     fireEvent.keyDown(input, { key: 'Enter', metaKey: true })
     fireEvent.input(input, { target: { value: 'next unsent request' } })
@@ -3838,7 +3838,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       }))
       const view = render(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
       try {
-        const input = view.getByLabelText('Keeper 채팅 입력') as HTMLTextAreaElement
+        const input = view.getByLabelText('Keeper 대화 입력') as HTMLTextAreaElement
         fireEvent.input(input, { target: { value: 'The PR already merged' } })
         fireEvent.keyDown(input, { key: 'Enter', metaKey: true })
         await waitFor(() => expect(bodies).toHaveLength(1))
@@ -3881,7 +3881,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       }))
       const view = render(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
       try {
-        const input = view.getByLabelText('Keeper 채팅 입력') as HTMLTextAreaElement
+        const input = view.getByLabelText('Keeper 대화 입력') as HTMLTextAreaElement
         fireEvent.input(input, { target: { value: 'first via Enter' } })
         fireEvent.keyDown(input, { key: 'Enter' })
         await waitFor(() => expect(view.container.textContent).toContain('전송 대기'))
@@ -3919,7 +3919,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       }))
       const view = render(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
       try {
-        const input = view.getByLabelText('Keeper 채팅 입력') as HTMLTextAreaElement
+        const input = view.getByLabelText('Keeper 대화 입력') as HTMLTextAreaElement
         fireEvent.input(input, { target: { value: 'cut it' } })
         fireEvent.keyDown(input, { key: 'Enter', metaKey: true })
         fireEvent.keyDown(input, { key: 'Enter' })
@@ -3951,7 +3951,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const view = render(html`<${KeeperChatTab}
       keeper=${makeRosterKeeper({ chat_control_token: null })} onInspect=${vi.fn()} onMutated=${vi.fn()}
     />`)
-    const input = view.getByLabelText('Keeper 채팅 입력')
+    const input = view.getByLabelText('Keeper 대화 입력')
     fireEvent.input(input, { target: { value: 'Steer current Keeper' } })
     fireEvent.keyDown(input, { key: 'Enter', metaKey: true })
     await waitFor(() => expect(mockFetch.mock.calls.some(([url]) => isKeepersTurnsGqlUrl(String(url)))).toBe(true))
@@ -4109,7 +4109,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
 
     // P2-2: Clear/Reset require confirmation inside TargetLockedAction
     const cmp = render(html`<${KeeperDebugCompanion} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} onClose=${vi.fn()} onInspect=${vi.fn()} />`)
-    fireEvent.click(cmp.getByRole('tab', { name: 'Context' }))
+    fireEvent.click(cmp.getByRole('tab', { name: '컨텍스트' }))
     await waitFor(() => expect(cmp.getByRole('button', { name: 'Clear Context…' })).toBeTruthy())
     fireEvent.click(cmp.getByRole('button', { name: 'Clear Context…' }))
     await waitFor(() => {
@@ -4230,7 +4230,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     vi.stubGlobal('fetch', mockFetch)
 
     const chat = render(html`<${KeeperChatTab} keeper=${makeRosterKeeper()} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
-    const input = chat.getByLabelText('Keeper 채팅 입력') as HTMLTextAreaElement
+    const input = chat.getByLabelText('Keeper 대화 입력') as HTMLTextAreaElement
     fireEvent.input(input, { target: { value: 'Trigger cut stream' } })
     fireEvent.keyDown(input, { key: 'Enter' })
 
@@ -4334,12 +4334,12 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     await view.findByText('저장된 노트', { exact: true })
     expect(note.value).toBe('')
     await view.findByRole('alert')
-    fireEvent.click(view.getByRole('button', { name: '샌드박스 다시 읽기' }))
+    fireEvent.click(view.getByRole('button', { name: '샌드박스 다시 불러오기' }))
     await view.findByText(/Route unavailable/)
     expect(view.queryByText('현재 조회에서 샌드박스 텔레메트리 행을 찾지 못했습니다.')).toBeNull()
-    fireEvent.click(view.getByRole('button', { name: '샌드박스 다시 읽기' }))
+    fireEvent.click(view.getByRole('button', { name: '샌드박스 다시 불러오기' }))
     await view.findByText('현재 조회에서 샌드박스 텔레메트리 행을 찾지 못했습니다.')
-    fireEvent.click(view.getByRole('button', { name: '샌드박스 다시 읽기' }))
+    fireEvent.click(view.getByRole('button', { name: '샌드박스 다시 불러오기' }))
     await view.findByText('microvm')
     expect(sandboxReads).toBe(4)
     expect(mockFetch.mock.calls.filter(([url]) => graphqlOperation(String(url)) === 'KeeperLinkedTasksApiQuery')).toHaveLength(1)
@@ -4401,20 +4401,20 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     await waitFor(() =>
       expect(region.textContent).toContain(
         partial
-          ? '작업공간 전체 25건 중 1건 조회'
+          ? '작업 공간 전체 25건 중 1건 조회'
           : (matching ? 'Retained review' : '조회된 담당 작업 없음'),
       ),
     )
-    expect(region.textContent?.includes('작업공간 전체 25건 중 1건 조회')).toBe(partial)
+    expect(region.textContent?.includes('작업 공간 전체 25건 중 1건 조회')).toBe(partial)
     expect(region.textContent).not.toContain('Linked Tasks (25)')
     if (matching) {
       expect(view.getByText('Retained review')).toBeTruthy()
     } else if (partial) {
-      expect(region.textContent).not.toContain('Linked Tasks (0)')
+      expect(region.textContent).not.toContain('연결된 Task (0)')
       expect(region.textContent).not.toContain('조회된 담당 작업 없음')
       expect(region.textContent).toContain('이 조회 결과에서 담당 작업을 찾지 못했습니다.')
     } else {
-      expect(region.textContent).toContain('Linked Tasks (0)')
+      expect(region.textContent).toContain('연결된 Task (0)')
       expect(region.textContent).toContain('조회된 담당 작업 없음')
     }
     view.unmount()
@@ -4452,7 +4452,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const view = render(html`<${KeeperWorkSandboxTab} keeperName=${keeper} ownership=${{ kind: 'operator' }} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     const region = view.getByRole('region', { name: '연결된 작업' })
     await waitFor(() => expect(region.textContent).toContain('Claimed by hermes'))
-    expect(region.textContent).toContain('Linked Tasks (2)')
+    expect(region.textContent).toContain('연결된 Task (2)')
     expect(region.textContent).toContain('Awaiting proof')
     expect(region.textContent).not.toContain('Unassigned todo')
     expect(region.textContent).not.toContain('Done by other')
@@ -4536,7 +4536,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     // 6. Header -> Admin CAN trigger Emergency Shutdown on Person Keeper, CANNOT Boot/Pause/Delete
     const hdr = render(html`<${KeeperHeader} keeper=${otherPersonKeeper} activeTab="work-sandbox" onSelectTab=${vi.fn()} onLifecycleMutated=${vi.fn()} onDeleted=${vi.fn()} />`)
     expect(hdr.getByTestId('keeper-ownership-badge').textContent).toContain('Person Keeper')
-    expect(hdr.queryByRole('button', { name: '잠시 멈추기' })).toBeNull()
+    expect(hdr.queryByRole('button', { name: '일시정지' })).toBeNull()
     expect(hdr.queryByRole('button', { name: '삭제' })).toBeNull()
     fireEvent.click(hdr.getByTestId('keeper-emergency-shutdown-btn'))
     await waitFor(() => {
@@ -4647,7 +4647,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       return Response.json({}, { status: 404 })
     })
     const view = render(html`<${KeeperWorkSandboxTab} keeperName="hermes" ownership=${{ kind: 'operator' }} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
-    await view.findByRole('heading', { name: 'Tool Calls (1)' })
+    await view.findByRole('heading', { name: '도구 호출 내역 (1)' })
     expect(view.getByRole('heading', { name: 'Tool Stats (24h · 1 calls)' })).toBeTruthy()
     expect(view.container.textContent).not.toContain('recovered append error')
   })
@@ -4704,7 +4704,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       fireEvent(tools, new Event('toggle'))
     }
     release()
-    const verify = await view.findByRole('button', { name: /저널 확인 후 일반 기억 다시 읽기/ }) as HTMLButtonElement
+    const verify = await view.findByRole('button', { name: /저널 확인 후 일반 기억 다시 불러오기/ }) as HTMLButtonElement
     expect(submit().disabled).toBe(true)
     expect(view.queryByText('Before recovery')).toBeNull()
     fireEvent.click(verify)
@@ -4754,15 +4754,15 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     }))
     const view = render(html`<${RoutedScreen} screen=${KeeperMemoryTab} keeperName=${keeper} ownership=${{ kind: 'operator' }} />`)
     fireEvent.click(view.getByRole('button', { name: '자세히 보기' }))
-    const facts = within(await view.findByRole('region', { name: 'Ordinary Memory Facts' }))
+    const facts = within(await view.findByRole('region', { name: '일반 기억' }))
     await facts.findByText('Keeper fact body')
-    expect(view.getByRole('heading', { name: 'Memory Journal (—)' })).toBeTruthy()
+    expect(view.getByRole('heading', { name: '기억 저널 (—)' })).toBeTruthy()
     expect(view.queryByText('메모리 저널 기록 없음')).toBeNull()
     await act(async () => { resolveJournal(json({ error: 'Journal unavailable' }, 503)) })
     expect((await view.findByRole('alert')).textContent).toContain('Journal unavailable')
     expect(facts.getByText('Keeper fact body')).toBeTruthy()
-    fireEvent.click(view.getByRole('button', { name: '메모리 저널 다시 읽기' }))
-    await view.findByRole('heading', { name: 'Memory Journal (0)' })
+    fireEvent.click(view.getByRole('button', { name: '메모리 저널 다시 불러오기' }))
+    await view.findByRole('heading', { name: '기억 저널 (0)' })
     expect(factReads).toBe(1)
 
     fireEvent.click(view.getByRole('button', { name: '철회 선택' }))
@@ -4849,7 +4849,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     })
 
     // 4. Sending a new message (4 -> 6 msgs -> 2400px) forces scroll to bottom & transitions user bubble to Delivered
-    const composer = chat.getByLabelText('Keeper 채팅 입력') as HTMLTextAreaElement
+    const composer = chat.getByLabelText('Keeper 대화 입력') as HTMLTextAreaElement
     fireEvent.input(composer, { target: { value: 'New question' } })
     fireEvent.keyDown(composer, { key: 'Enter' })
     await waitFor(() => {
@@ -4910,7 +4910,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(header(turn('autonomous', { activity: 'failed', open_activities: [] }))).toMatchObject({ says: '● 자율 턴 · 시도 실패', tone: 'brass' })
     expect(header(turn('autonomous', {
       activity: 'preparing', open_activities: [], preparation: { state: 'active', phase: 'workspace_memory', started_at_unix: 15 },
-    }))).toMatchObject({ says: '● 자율 턴 · 준비 중 · 작업공간 메모리', tone: 'brass' })
+    }))).toMatchObject({ says: '● 자율 턴 · 준비 중 · 공유 기억', tone: 'brass' })
     expect(header(turn('autonomous', {
       activity: 'preparing', open_activities: [], preparation: { state: 'cancelled', phase: 'context', started_at_unix: 15 },
     }))).toMatchObject({ says: '● 자율 턴 · 컨텍스트 준비 취소', tone: 'brass' })
@@ -4980,11 +4980,11 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       html`<${KeeperHeader} keeper=${runningKeeper} activeTab="chat" onSelectTab=${vi.fn()} onLifecycleMutated=${vi.fn()} onDeleted=${vi.fn()} />`,
     )
     expect(r1.queryByRole('button', { name: '켜기' })).toBeNull()
-    expect(r1.queryByRole('button', { name: '잠시 멈추기' })).not.toBeNull()
+    expect(r1.queryByRole('button', { name: '일시정지' })).not.toBeNull()
     // Idle booted keeper tucks Interrupt Turn and Delete into the ⋯ overflow menu
-    expect(r1.queryByRole('button', { name: '하던 일 멈추기' })).toBeNull()
+    expect(r1.queryByRole('button', { name: '현재 턴 중단' })).toBeNull()
     fireEvent.click(r1.getByTestId('keeper-actions-menu'))
-    expect(r1.getByTestId('keeper-actions-popover').textContent).toContain('하던 일 멈추기')
+    expect(r1.getByTestId('keeper-actions-popover').textContent).toContain('현재 턴 중단')
     expect(r1.getByTestId('keeper-actions-popover').textContent).toContain('삭제')
     r1.unmount()
 
@@ -4999,7 +4999,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const rActive = render(
       html`<${KeeperHeader} keeper=${activeTurnKeeper} activeTab="chat" onSelectTab=${vi.fn()} onLifecycleMutated=${vi.fn()} onDeleted=${vi.fn()} />`,
     )
-    expect(rActive.queryByRole('button', { name: '하던 일 멈추기' })).not.toBeNull()
+    expect(rActive.queryByRole('button', { name: '현재 턴 중단' })).not.toBeNull()
     rActive.unmount()
 
     const pausedKeeper = makeRosterKeeper({ keepalive_running: false, status: 'paused', phase: 'paused', paused: true })
@@ -5008,8 +5008,8 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       html`<${KeeperHeader} keeper=${pausedKeeper} activeTab="chat" onSelectTab=${vi.fn()} onLifecycleMutated=${vi.fn()} onDeleted=${vi.fn()} />`,
     )
     expect(r2.queryByRole('button', { name: '켜기' })).toBeNull()
-    expect(r2.queryByRole('button', { name: '이어서 하기' })).not.toBeNull()
-    expect(r2.queryByRole('button', { name: '잠시 멈추기' })).toBeNull()
+    expect(r2.queryByRole('button', { name: '재개' })).not.toBeNull()
+    expect(r2.queryByRole('button', { name: '일시정지' })).toBeNull()
     r2.unmount()
 
     const unbootedKeeper = makeRosterKeeper({ keepalive_running: false, status: 'unbooted', phase: 'offline', paused: false })
@@ -5018,10 +5018,10 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       html`<${KeeperHeader} keeper=${unbootedKeeper} activeTab="chat" onSelectTab=${vi.fn()} onLifecycleMutated=${vi.fn()} onDeleted=${vi.fn()} />`,
     )
     expect(r3.queryByRole('button', { name: '켜기' })).not.toBeNull()
-    expect(r3.queryByRole('button', { name: '잠시 멈추기' })).toBeNull()
-    expect(r3.queryByRole('button', { name: '하던 일 멈추기' })).toBeNull()
+    expect(r3.queryByRole('button', { name: '일시정지' })).toBeNull()
+    expect(r3.queryByRole('button', { name: '현재 턴 중단' })).toBeNull()
     fireEvent.click(r3.getByTestId('keeper-actions-menu'))
-    expect(r3.getByTestId('keeper-actions-popover').textContent).not.toContain('하던 일 멈추기')
+    expect(r3.getByTestId('keeper-actions-popover').textContent).not.toContain('현재 턴 중단')
     expect(r3.getByTestId('keeper-actions-popover').textContent).toContain('삭제')
     r3.unmount()
 
@@ -5039,7 +5039,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const r = render(
       html`<${KeeperHeader} keeper=${makeRosterKeeper({ active_turn: { lane: 'chat_operation', started_at_unix: 10, preview: null } })} activeTab="chat" onSelectTab=${vi.fn()} onLifecycleMutated=${vi.fn()} onDeleted=${vi.fn()} />`,
     )
-    const stop = r.getByRole('button', { name: '하던 일 멈추기' })
+    const stop = r.getByRole('button', { name: '현재 턴 중단' })
     fireEvent.click(stop)
     await waitFor(() => expect(r.getByRole('alert').textContent).toContain('지금 도는 턴이 없습니다'))
     fireEvent.click(stop)
@@ -5433,7 +5433,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(runNextCalls[0]).toEqual({ name: 'code-reviewer-sister', request_id: 'queued-1' })
 
     // 2. Start streaming first turn
-    const input = getByLabelText('Keeper 채팅 입력') as HTMLTextAreaElement
+    const input = getByLabelText('Keeper 대화 입력') as HTMLTextAreaElement
     fireEvent.input(input, { target: { value: 'First turn' } })
     fireEvent.keyDown(input, { key: 'Enter' })
     await waitFor(() => expect(container.textContent).toContain('First partial'))
@@ -5820,7 +5820,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       expect(view.queryAllByText('Hello from TUI!')).toHaveLength(1)
 
       // 4. Direct POST /chat/stream + simultaneous observer frames (own opId, batch executionId, follower op) must NOT double-append
-      const input = view.getByLabelText('Keeper 채팅 입력') as HTMLTextAreaElement
+      const input = view.getByLabelText('Keeper 대화 입력') as HTMLTextAreaElement
       fireEvent.input(input, { target: { value: 'Direct browser message' } })
       fireEvent.keyDown(input, { key: 'Enter' })
       await waitFor(() => expect(directStreamCtrl).toBeDefined())
@@ -6283,7 +6283,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     vi.stubGlobal('fetch', mockFetch)
 
     const chat = render(html`<${KeeperChatTab} keeper=${makeRosterKeeper()} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
-    const input = chat.getByLabelText('Keeper 채팅 입력') as HTMLTextAreaElement
+    const input = chat.getByLabelText('Keeper 대화 입력') as HTMLTextAreaElement
     fireEvent.input(input, { target: { value: 'Check persistence' } })
     fireEvent.keyDown(input, { key: 'Enter' })
 
@@ -6327,7 +6327,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const keeper = makeRosterKeeper({ name: 'ack-loss-original-fixture' })
     const mount = () => render(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
     const first = mount()
-    const input = first.getByLabelText('Keeper 채팅 입력')
+    const input = first.getByLabelText('Keeper 대화 입력')
     fireEvent.input(input, { target: { value: 'Original request after ACK loss' } })
     fireEvent.keyDown(input, { key: 'Enter' })
     await waitFor(() => {
@@ -6440,7 +6440,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     vi.stubGlobal('fetch', mockFetch)
 
     const chat = render(html`<${KeeperChatTab} keeper=${makeRosterKeeper()} onInspect=${vi.fn()} onMutated=${onMutated} />`)
-    const input = chat.getByLabelText('Keeper 채팅 입력') as HTMLTextAreaElement
+    const input = chat.getByLabelText('Keeper 대화 입력') as HTMLTextAreaElement
 
     // 1. Start main streaming turn
     fireEvent.input(input, { target: { value: 'Long running turn' } })
@@ -6546,7 +6546,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       await waitFor(() => expect(historyCalls).toBeGreaterThanOrEqual(1))
       await waitFor(() => expect(queueCalls).toBeGreaterThanOrEqual(1))
 
-      const input = chat.getByLabelText('Keeper 채팅 입력') as HTMLTextAreaElement
+      const input = chat.getByLabelText('Keeper 대화 입력') as HTMLTextAreaElement
 
       // 1. Start active streaming turn
       fireEvent.input(input, { target: { value: 'Active streaming turn' } })
@@ -6697,7 +6697,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const first = mount()
     let reopened: ReturnType<typeof render> | undefined
     try {
-      const input = first.getByLabelText('Keeper 채팅 입력') as HTMLTextAreaElement
+      const input = first.getByLabelText('Keeper 대화 입력') as HTMLTextAreaElement
       fireEvent.input(input, { target: { value: 'Main turn' } })
       fireEvent.keyDown(input, { key: 'Enter' })
       await waitFor(() => expect(first.container.textContent).toContain('Streaming turn...'))
@@ -6768,7 +6768,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
 
     // 3. KeeperDebugCompanion skips /api/v1/config/schema on Config Diff tab and renders admin-locked state
     const cmp = render(html`<${KeeperDebugCompanion} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} onClose=${vi.fn()} onInspect=${vi.fn()} />`)
-    fireEvent.click(cmp.getByRole('tab', { name: 'Config Diff' }))
+    fireEvent.click(cmp.getByRole('tab', { name: '설정 비교' }))
     expect(cmp.getByTestId('companion-config-diff-admin-locked')).toBeTruthy()
     expect(seenUrls.some((u) => u.includes('/api/v1/config/schema'))).toBe(false)
     cmp.unmount()
@@ -6902,7 +6902,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const hdrView = render(
       html`<${KeeperHeader} keeper=${makeRosterKeeper()} activeTab="chat" onSelectTab=${vi.fn()} onLifecycleMutated=${vi.fn()} onDeleted=${vi.fn()} />`,
     )
-    expect(hdrView.queryByRole('button', { name: '잠시 멈추기' })).toBeNull()
+    expect(hdrView.queryByRole('button', { name: '일시정지' })).toBeNull()
     expect(hdrView.queryByRole('button', { name: '삭제' })).toBeNull()
     hdrView.unmount()
 
@@ -6922,7 +6922,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     // 3. KeeperDebugCompanion Context tab under Worker: skips CanAdmin /prompt-captures, /prompt-capture, /checkpoints, /provider-input
     seenUrls.length = 0
     const workerCmp = render(html`<${KeeperDebugCompanion} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} onClose=${vi.fn()} onInspect=${vi.fn()} />`)
-    fireEvent.click(workerCmp.getByRole('tab', { name: 'Context' }))
+    fireEvent.click(workerCmp.getByRole('tab', { name: '컨텍스트' }))
     await waitFor(() => {
       expect(seenUrls.some((u) => u.includes('/turn-records'))).toBe(true)
     })
@@ -6941,7 +6941,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const playerCmp = render(html`<${KeeperDebugCompanion} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} onClose=${vi.fn()} onInspect=${vi.fn()} />`)
     expect(playerCmp.getByTestId('companion-turn-records-locked')).toBeTruthy()
     await act(async () => {
-      fireEvent.click(playerCmp.getByRole('tab', { name: 'Context' }))
+      fireEvent.click(playerCmp.getByRole('tab', { name: '컨텍스트' }))
     })
     expect(playerCmp.getByTestId('companion-context-locked')).toBeTruthy()
     expect(playerCmp.getByTestId('companion-last-prompt-admin-locked')).toBeTruthy()
@@ -7015,7 +7015,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(chat.queryByRole('button', { name: '실행 결과 불러오기' })).toBeNull()
 
     // Trigger cut stream under Worker -> 0x /chat/events & no 저널 복구 button
-    const composer = chat.getByLabelText('Keeper 채팅 입력') as HTMLTextAreaElement
+    const composer = chat.getByLabelText('Keeper 대화 입력') as HTMLTextAreaElement
     fireEvent.input(composer, { target: { value: 'Trigger cut stream' } })
     fireEvent.keyDown(composer, { key: 'Enter' })
     await waitFor(() => expect(chat.container.textContent).toContain('Partial before cut'))
@@ -7037,9 +7037,9 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const workerHdr = render(
       html`<${KeeperHeader} keeper=${activeTurnKeeper} activeTab="chat" onSelectTab=${vi.fn()} onLifecycleMutated=${vi.fn()} onDeleted=${vi.fn()} />`,
     )
-    expect(workerHdr.queryByRole('button', { name: '잠시 멈추기' })).toBeNull()
+    expect(workerHdr.queryByRole('button', { name: '일시정지' })).toBeNull()
     expect(workerHdr.queryByRole('button', { name: '삭제' })).toBeNull()
-    const interruptBtn = workerHdr.getByRole('button', { name: '하던 일 멈추기' })
+    const interruptBtn = workerHdr.getByRole('button', { name: '현재 턴 중단' })
     fireEvent.click(interruptBtn)
     await waitFor(() => {
       expect(seenUrls.some((u) => u.includes('/api/v1/keepers/turn/interrupt'))).toBe(true)
@@ -7051,7 +7051,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       html`<${KeeperHeader} keeper=${makeRosterKeeper()} activeTab="chat" onSelectTab=${vi.fn()} onLifecycleMutated=${vi.fn()} onDeleted=${vi.fn()} />`,
     )
     fireEvent.click(idleHdr.getByTestId('keeper-actions-menu'))
-    expect(idleHdr.getByTestId('keeper-actions-popover').textContent).toContain('하던 일 멈추기')
+    expect(idleHdr.getByTestId('keeper-actions-popover').textContent).toContain('현재 턴 중단')
     expect(idleHdr.getByTestId('keeper-actions-popover').textContent).not.toContain('삭제')
     idleHdr.unmount()
 
@@ -7060,7 +7060,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const playerHdr = render(
       html`<${KeeperHeader} keeper=${activeTurnKeeper} activeTab="chat" onSelectTab=${vi.fn()} onLifecycleMutated=${vi.fn()} onDeleted=${vi.fn()} />`,
     )
-    expect(playerHdr.queryByRole('button', { name: '하던 일 멈추기' })).toBeNull()
+    expect(playerHdr.queryByRole('button', { name: '현재 턴 중단' })).toBeNull()
     playerHdr.unmount()
   })
 
@@ -7121,7 +7121,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       vi.stubGlobal('fetch', mockFetch)
 
       const chat = render(html`<${KeeperChatTab} keeper=${makeRosterKeeper()} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
-      const input = chat.getByLabelText('Keeper 채팅 입력') as HTMLTextAreaElement
+      const input = chat.getByLabelText('Keeper 대화 입력') as HTMLTextAreaElement
       fireEvent.input(input, { target: { value: 'Trigger cut with pending rAF' } })
       fireEvent.keyDown(input, { key: 'Enter' })
 
@@ -7238,7 +7238,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     try {
       await chat.findByText(baseline.content)
       await waitFor(() => expect(observerConnected.value).toBe(true))
-      const input = chat.getByLabelText('Keeper 채팅 입력')
+      const input = chat.getByLabelText('Keeper 대화 입력')
       fireEvent.input(input, { target: { value: 'Check the current answer' } })
       fireEvent.keyDown(input, { key: 'Enter' })
       await waitFor(() => expect(heldHistory).toHaveLength(1))
@@ -7506,7 +7506,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(readParts).toEqual([])
     expect(readFormationOrigins).toEqual([])
     expect(within(confirmed).queryByRole('list', { name: '저장된 입력 순서' })).toBeNull()
-    expect(within(confirmed).getByText('공급자 요청 메시지')).toBeTruthy()
+    expect(within(confirmed).getByText('제공자 요청 메시지')).toBeTruthy()
     expect(within(confirmed).queryByRole('list', { name: '실제 요청 메시지 순서' })).toBeNull()
     const inputOverview = within(confirmed).getByRole('list', { name: '입력 유형별 바로 열기' })
     expect(within(inputOverview).getAllByRole('button').map((button) => button.getAttribute('aria-label')))
@@ -7569,7 +7569,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     fireEvent.click(await within(reopenedPart!).findByRole('button', { name: '근거 대화' }))
     expect(readFormationOrigins).toEqual(['automatic_digest', null])
     expect(readFormationReplyIds).toEqual(['new', 'new'])
-    const context = await chat.findByRole('tab', { name: 'Context' })
+    const context = await chat.findByRole('tab', { name: '컨텍스트' })
     expect(context.getAttribute('aria-selected')).toBe('true')
     expect(chat.queryByTestId('keeper-reply-evidence')).toBeNull()
     await waitFor(() => {
@@ -7748,7 +7748,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     // The companion's later recent read no longer includes the exact turn named by the badge.
     oldestOutsideWindow = true
     fireEvent.click(chat.container.querySelectorAll('[data-testid="chat-turn-cache-hit"]')[0]!)
-    const contextTab = await chat.findByRole('tab', { name: 'Context' })
+    const contextTab = await chat.findByRole('tab', { name: '컨텍스트' })
     await waitFor(() => {
       expect(contextTab.getAttribute('aria-selected')).toBe('true')
       expect(chat.container.textContent).toContain('Prompt Cache (4-Segment) · #1')
@@ -7758,9 +7758,9 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
 
     // Closing and reopening via ⌘. opens the default Trace tab (not hijacked by stale focusTurn)
     fireEvent.click(chat.getByRole('button', { name: '닫기' }))
-    expect(chat.queryByRole('tab', { name: 'Context' })).toBeNull()
+    expect(chat.queryByRole('tab', { name: '컨텍스트' })).toBeNull()
     fireEvent.keyDown(window, { key: '.', metaKey: true })
-    const traceTab = await chat.findByRole('tab', { name: 'Trace' })
+    const traceTab = await chat.findByRole('tab', { name: '실행 추적' })
     await waitFor(() => expect(traceTab.getAttribute('aria-selected')).toBe('true'))
     chat.unmount()
 
@@ -7772,7 +7772,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     oldestOutsideWindow = true
     fireEvent.click(workerChat.container.querySelectorAll('[data-testid="chat-turn-cache-hit"]')[0]!)
     await waitFor(() => {
-      expect(workerChat.getByRole('tab', { name: 'Context' }).getAttribute('aria-selected')).toBe('true')
+      expect(workerChat.getByRole('tab', { name: '컨텍스트' }).getAttribute('aria-selected')).toBe('true')
       expect(workerChat.container.textContent).toContain('Prompt Cache (4-Segment) · #1')
     })
     oldestRetained = false

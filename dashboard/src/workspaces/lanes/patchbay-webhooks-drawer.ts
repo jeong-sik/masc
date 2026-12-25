@@ -444,7 +444,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
       setCreateId('')
       setCreateError(null)
       onSelectInstallation(id)
-      pushShellToast(`새 트리거 설치 "${id}" 를 만들었습니다.`, 'success')
+      pushShellToast(`새 트리거 설치 "${id}"을(를) 만들었습니다.`, 'success')
       onRefreshAll()
     } finally {
       if (mountedRef.current && createGenRef.current === gen) setCreateBusy(false)

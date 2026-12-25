@@ -83,11 +83,11 @@ const HTTP_WEBHOOK_WIZARD_CHOICES: readonly WizardTriggerChoice[] = [
     defaultBindingId: 'google-apps-script',
     defaultPort: 'script_event',
     setupSteps: [
-      'Google 계정마다 script.google.com 에서 새 프로젝트를 만들고 아래 코드를 붙여 넣습니다. 계정 여러 개가 같은 코드와 토큰을 써도 account 로 구분됩니다.',
-      'installTriggers 를 한 번 실행하고 권한을 허용합니다. 그 뒤로 캘린더가 바뀌거나 새 메일이 오면 이 주소로 보냅니다.',
-      'Apps Script 와 iPhone 은 이 컴퓨터 밖에서 보냅니다. 위 수신 주소가 localhost 면 터널을 먼저 켜세요.',
-      'iPhone 단축어는 URL의 콘텐츠 가져오기에서 방법 POST, 헤더 Authorization: Bearer <토큰>, 요청 본문 JSON 으로 같은 주소를 부릅니다.',
-      '단축어 본문에는 id 를 넣고 값으로 현재 날짜(ISO 8601)를 고르세요. 본문이 매번 같으면 두 번째부터는 받지 않습니다.',
+      'Google 계정마다 script.google.com에서 새 프로젝트를 만들고 아래 코드를 붙여 넣습니다. 계정 여러 개가 같은 코드와 토큰을 써도 account로 구분됩니다.',
+      'installTriggers를 한 번 실행하고 권한을 허용합니다. 그 뒤로 캘린더가 바뀌거나 새 메일이 오면 이 주소로 보냅니다.',
+      'Apps Script와 iPhone은 이 컴퓨터 밖에서 보냅니다. 위 수신 주소가 localhost면 터널을 먼저 켜세요.',
+      'iPhone 단축어는 URL의 콘텐츠 가져오기에서 방법 POST, 헤더 Authorization: Bearer <토큰>, 요청 본문 JSON으로 같은 주소를 부릅니다.',
+      '단축어 본문에는 id를 넣고 값으로 현재 날짜(ISO 8601)를 고르세요. 본문이 매번 같으면 두 번째부터는 받지 않습니다.',
     ],
     example: 'apps_script',
   },
@@ -120,7 +120,7 @@ const SIGNAL_SETUP_STEPS: Readonly<Record<SignalTriggerKind, readonly string[]>>
   ],
   unix: [
     '아래 브리지 명령을 실행하면 소유자 전용(0600) Unix 도메인 소켓 파일이 생성됩니다.',
-    'git hook · Hammerspoon · 셸 스크립트에서 `signal-send unix` 로 로컬 이벤트를 즉시 전달하세요.',
+    'git hook · Hammerspoon · 셸 스크립트에서 `signal-send unix`로 로컬 이벤트를 즉시 전달하세요.',
   ],
   net_presence: [
     '아래 브리지 명령을 실행하면 Wi-Fi SSID 전환 또는 지정 호스트의 온라인·오프라인 변화를 감지합니다.',
@@ -171,7 +171,7 @@ const SIGNAL_SETUP_STEPS: Readonly<Record<SignalTriggerKind, readonly string[]>>
     'Apple 단축어·Siri·Twilio 전화/SMS와 연결하려면 아래 로컬 HTTP 브리지 명령을 실행하면 됩니다.',
   ],
   cron_pulse: [
-    '아래 브리지 명령을 실행하면 지정한 크론 스케줄 또는 초 간격마다 규칙적으로 신호를 보냅니다.',
+    '아래 브리지 명령을 실행하면 지정한 크론 예약 또는 초 간격마다 규칙적으로 신호를 보냅니다.',
     '정기 브리핑이나 점검을 담당하는 Keeper에 케이블을 연결하세요.',
   ],
   git_watch: [

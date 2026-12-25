@@ -210,7 +210,7 @@ export function InvitesTab(): ReactElement {
                             ${joined !== null && html`<${ShortId} value=${joined} what="사용한 계정 ID" />`}
                           </div>
                           <div className="ap-muted mono">
-                            발급: ${inv.issuer.kind === 'local_operator' ? '로컬 오퍼레이터' : html`<${ShortId} value=${inv.issuer.userId} what="발급자 ID" />`} ·
+                            발급: ${inv.issuer.kind === 'local_operator' ? '로컬 운영자' : html`<${ShortId} value=${inv.issuer.userId} what="발급자 ID" />`} ·
                             만료 ${new Date(inv.expiresAtMs).toISOString().slice(0, 16).replace('T', ' ')}
                           </div>
                         </div>

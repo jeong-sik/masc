@@ -481,7 +481,7 @@ describe('Keeper schedules card', () => {
     authSession.value = makePlayerSession()
     const view = renderCard()
     expect(apiGet).not.toHaveBeenCalled()
-    expect(view.container.textContent).toContain('예약 조회는 워크스페이스 멤버 로그인 후 사용할 수 있습니다.')
+    expect(view.container.textContent).toContain('예약 조회는 작업 공간 구성원 로그인 후 사용할 수 있습니다.')
     expect(view.container.querySelectorAll('button')).toHaveLength(0)
   })
 

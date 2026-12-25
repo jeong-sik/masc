@@ -515,20 +515,20 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
   function renderEmptyDetail() {
     if (keepersLoading) return html`<div className="kp-empty" role="status">개인 Keeper 목록 불러오는 중…</div>`
     if (keepersError) return props.entityId ? listFailure : null
-    if (!props.entityId) return html`<div className="kp-empty">표시할 개인 Keeper를 선택하거나 "+ Create Keeper"로 새로 만드세요.</div>`
+    if (!props.entityId) return html`<div className="kp-empty">표시할 개인 Keeper를 선택하거나 새 Keeper를 만드세요.</div>`
     return html`
       <div className="kp-scroll-pane">
         <div className="kp-card" data-testid="ma-keeper-not-found" role="status">
           <h3>개인 Keeper를 찾을 수 없습니다: ${props.entityId}</h3>
           <p className="kp-roster-sub kp-wrap-text">
-            현재 계정(<code className="mono">${session.accountId}</code>)이 소유한 <code>/api/v1/auth/keepers</code> 목록에 해당 Keeper가 없습니다.
+            현재 계정(<code className="mono">${session.accountId}</code>)이 소유한 개인 Keeper 목록에 해당 Keeper가 없습니다.
           </p>
           <div className="kp-lifecycle-bar">
             <button type="button" className="btn-ghost" onClick=${() => props.onNavigate(`${ROUTE.keepers}?scope=personal`)}>
               목록으로 돌아가기
             </button>
             <button type="button" className="btn-primary" onClick=${() => setCreateOpen(true)}>
-              + Create Keeper
+              + 새 Keeper 만들기
             </button>
           </div>
         </div>
@@ -637,7 +637,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
       <aside ref=${rosterRef} className="kp-roster" aria-label="개인 Keeper 목록" tabIndex="-1">
         <div className="kp-roster-head">
           ${props.scopeSlot}
-          <h2 className="sr-only">Personal Keepers${count !== null && ` (${count})`}</h2>
+          <h2 className="sr-only">개인 Keeper${count !== null && ` (${count})`}</h2>
           <div className="kp-roster-find">
             <input
               type="search"
@@ -669,8 +669,8 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
                   <div className="kp-empty" data-testid="ma-keepers-empty">
                     ${keepers.length === 0
                       ? mobile
-                        ? '소유한 개인 Keeper가 없습니다. + 단추로 새 Keeper를 만드세요.'
-                        : '소유한 개인 Keeper가 없습니다. "+ Create Keeper"로 새 Keeper를 만드세요.'
+                        ? '소유한 개인 Keeper가 없습니다. + 버튼으로 새 Keeper를 만드세요.'
+                        : '소유한 개인 Keeper가 없습니다. "+ 새 Keeper 만들기"로 새 Keeper를 만드세요.'
                       : '검색 조건에 일치하는 개인 Keeper가 없습니다.'}
                   </div>
                 `
@@ -718,7 +718,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
       </aside>
 
       <!-- Right Stage -->
-      <section className="kp-stage" aria-label="개인 Keeper 워크스페이스" tabIndex="-1">
+      <section className="kp-stage" aria-label="개인 Keeper 작업 공간" tabIndex="-1">
         ${!activeKeeper
           ? renderEmptyDetail()
           : html`
@@ -734,7 +734,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
                     <div className="kp-hero-text">
                       <h1 className="kp-hero-name">${activeKeeper.keeper_id}</h1>
                       <div className="kp-pill-row">
-                        <span className="kp-pill" data-tone="info">Personal Keeper</span>
+                        <span className="kp-pill" data-tone="info">개인 Keeper</span>
                         ${activeWords !== null && html`
                           <span className="kp-pill" data-tone=${activeWords.tone} data-testid="ma-keeper-runtime-pill">
                             ${activeWords.pill}
@@ -806,12 +806,12 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
                       </div>
                       <p className="kp-roster-sub kp-wrap-text" data-testid="ma-readers-state">
                         ${activeKeeper.readers === 'shared_pool'
-                          ? '공유 풀에 들어 있습니다. Workspace 상태를 읽을 수 있는 모두가 이 Keeper를 읽습니다.'
+                          ? '공유 풀에 들어 있습니다. 작업 공간 상태를 읽을 수 있는 모두가 이 Keeper를 읽습니다.'
                           : '나만 읽습니다.'}
                       </p>
                       <p className="kp-roster-sub kp-wrap-text">
-                        공유 풀에 넣으면 Workspace 상태를 읽을 수 있는 모두가 이 Keeper의 대화, trace, 도구 결과, 기억을 원문 그대로 읽습니다.
-                        도구 결과에 비밀값이 섞여 있으면 그것도 보입니다. 공유 풀은 읽기만 합니다. 턴은 계속 나만 보냅니다.
+                        공유 풀에 넣으면 작업 공간 상태를 읽을 수 있는 모두가 이 Keeper의 대화, 실행 기록, 도구 결과, 기억을 원문 그대로 읽습니다.
+                        도구 결과에 시크릿이 섞여 있으면 그것도 보입니다. 공유 풀은 읽기만 합니다. 턴은 계속 나만 보냅니다.
                       </p>
                       <div className="kp-lifecycle-bar">
                         <button
@@ -841,11 +841,10 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
                       role="status"
                     >
                       <div className="kp-card-head">
-                        <h3>TOML Config, Secrets & OAuth Tools (Operator Fleet 전용)</h3>
+                        <h3>설정 파일, 시크릿 · 외부 도구 (운영 Keeper 전용)</h3>
                       </div>
                       <p className="kp-roster-sub kp-wrap-text">
-                        Keeper TOML 설정 스키마 CAS, 쓰기 전용 시크릿 환경변수(<code>/api/v1/keepers/:k/secrets</code>),
-                        로그인한 서비스의 도구(<code>/api/v1/keepers/oauth/attached-tools</code>)는 Operator Fleet Keeper에서 관리합니다.
+                        Keeper TOML 설정, 쓰기 전용 시크릿 환경변수, 로그인한 서비스의 도구는 운영 Keeper에서 관리합니다.
                         ${resolveCopy({ ko: `내 구독과 API 키는 「${MY_ACCOUNTS.ko}」에서 관리하세요.`, en: `Your subscriptions and API keys are in ${MY_ACCOUNTS.en}.` })}
                       </p>
                       <div className="kp-lifecycle-bar">
@@ -854,7 +853,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
                           className="btn-primary"
                           onClick=${() => handleSelectTab('chat')}
                         >
-                          Chat으로 돌아가기
+                          대화로 돌아가기
                         </button>
                         ${props.onSwitchToOperatorFleet && html`
                           <button
@@ -862,7 +861,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
                             className="btn-ghost"
                             onClick=${props.onSwitchToOperatorFleet}
                           >
-                            Operator Fleet 보기 →
+                            운영 Keeper 보기 →
                           </button>
                         `}
                       </div>
@@ -908,31 +907,31 @@ function operatorFleetTabDetails(tab: 'memory' | 'portrait-candle' | 'work-sandb
     case 'memory':
       return {
         description:
-          '개인 Keeper의 Memory OS는 소유자 전용 개인 컨텍스트로 관리되며, Operator Fleet 메모리 관리(/api/v1/keepers/:k/memory-*)는 Operator Fleet에서 확인할 수 있습니다.',
+          '개인 Keeper의 기억은 소유자 전용 개인 컨텍스트로 관리되며, 운영 Keeper 기억 관리는 운영 Keeper 화면에서 확인할 수 있습니다.',
         secondary: { label: openScreenLabel(ROUTE.knowledgeMemory), path: ROUTE.knowledgeMemory },
       }
     case 'portrait-candle':
       return {
         description:
-          `초상화 장신구 상점(/api/v1/keepers/:k/items)은 Operator Fleet Keeper 대상입니다. 워크스페이스 전체 Candle 원장은 「${resolveCopy(menuPath(ROUTE.workCandle))}」에서 볼 수 있습니다.`,
+          `초상화 장신구 상점은 운영 Keeper 대상입니다. 작업 공간 전체 Candle 원장은 「${resolveCopy(menuPath(ROUTE.workCandle))}」에서 볼 수 있습니다.`,
         secondary: { label: openScreenLabel(ROUTE.workCandle), path: ROUTE.workCandle },
       }
     case 'work-sandbox':
       return {
         description:
-          `Operator Fleet 운영자 노트·도구 통계·샌드박스 세부 제어는 Operator Fleet에서 제공합니다. 워크스페이스 작업은 「${resolveCopy(menuPath(ROUTE.workTasks))}」에서 확인할 수 있습니다.`,
+          `운영자 노트·도구 통계·샌드박스 세부 제어는 운영 Keeper에서 제공합니다. 작업 공간 Task는 「${resolveCopy(menuPath(ROUTE.workTasks))}」에서 확인할 수 있습니다.`,
         secondary: { label: openScreenLabel(ROUTE.workTasks), path: ROUTE.workTasks },
       }
     case 'files':
       return {
         description:
-          'Keeper 작업 폴더 탐색(/api/v1/workspace/children·file)과 언어 서버 질문(/api/v1/lsp/question)은 Operator Fleet Keeper 대상이며 Operator Fleet에서 볼 수 있습니다.',
+          'Keeper 작업 폴더 탐색과 언어 서버(LSP) 조회는 운영 Keeper 대상이며 운영 Keeper 화면에서 볼 수 있습니다.',
         secondary: null,
       }
     case 'prompt':
       return {
         description:
-          'Operator Fleet 턴별 프롬프트 캡처(/prompt-captures, /prompt-capture, /prompt-diff)와 Provider 요청(/provider-input)은 Operator Fleet에서 조회할 수 있습니다.',
+          '턴별 프롬프트 캡처와 제공자 요청 조회는 운영 Keeper 화면에서 확인할 수 있습니다.',
         secondary: null,
       }
   }
@@ -958,16 +957,16 @@ function OperatorFleetTabNotice(props: {
       >
         <div className="kp-card-head">
           <h3>${resolveCopy(keeperScreenCopy(props.tab, PERSONAL_QUERY))} · ${props.keeperId}</h3>
-          <span className="kp-pill" data-tone="info">Operator Fleet</span>
+          <span className="kp-pill" data-tone="info">운영 Keeper</span>
         </div>
         <p className="kp-roster-sub kp-wrap-text">${details.description}</p>
         <div className="kp-lifecycle-bar">
           <button type="button" className="btn-primary" onClick=${props.onBackToChat}>
-            Chat으로 돌아가기
+            대화로 돌아가기
           </button>
           ${props.onSwitchToOperatorFleet && html`
             <button type="button" className="btn-ghost" onClick=${props.onSwitchToOperatorFleet}>
-              Operator Fleet 보기 →
+              운영 Keeper 보기 →
             </button>
           `}
           ${secondary !== null && html`

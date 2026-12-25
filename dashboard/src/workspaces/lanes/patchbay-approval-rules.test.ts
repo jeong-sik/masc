@@ -33,7 +33,7 @@ describe('Patchbay tool approval', () => {
     expect(apply.disabled).toBe(true)
     fireEvent.change(view.getByRole('combobox'), { target: { value: 'desk' } })
     fireEvent.click(view.getByLabelText('초대받은 손님'))
-    fireEvent.click(view.getByLabelText('외부 애드온'))
+    fireEvent.click(view.getByLabelText('외부 Add-on'))
     expect(apply.disabled).toBe(true)
     fireEvent.click(view.getByLabelText('다른 주체에게 위임'))
     expect(apply.disabled).toBe(false)

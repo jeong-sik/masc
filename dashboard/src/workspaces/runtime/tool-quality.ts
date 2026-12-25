@@ -268,7 +268,7 @@ export function ToolQualityBody(props: {
     return html`
       <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', alignItems: 'flex-start' }}>
         <div className="ap-error" role="alert" data-testid="tool-quality-failed">도구 호출 품질을 읽지 못했습니다: ${obs.error.message}</div>
-        ${onRetry && html`<${RefreshButton} onRefresh=${onRetry} label="다시 읽기" />`}
+        ${onRetry && html`<${RefreshButton} onRefresh=${onRetry} label="다시 불러오기" />`}
       </div>
     `
   }

@@ -71,8 +71,8 @@ export function useKeptEdits(input: {
     const name = restored.patch.name || restored.patch.id
     pushShellToast(
       asked !== null && asked !== restored.patch.id
-        ? `저장하지 않은 패치 ${name} 을 다시 열었습니다. 고른 패치는 열지 않았습니다. 패치 선택에서 고르면 저장할지 버릴지 묻습니다.`
-        : `저장하지 않은 패치 ${name} 을 다시 열었습니다. 저장 버튼으로 반영할 수 있습니다.`,
+        ? `저장하지 않은 패치 ${name}을(를) 다시 열었습니다. 고른 패치는 열지 않았습니다. 패치 선택에서 고르면 저장할지 버릴지 묻습니다.`
+        : `저장하지 않은 패치 ${name}을(를) 다시 열었습니다. 저장 버튼으로 반영할 수 있습니다.`,
       'info',
     )
   }, [restored, askedPatchIdRef])

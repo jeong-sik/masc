@@ -1034,7 +1034,7 @@ export function TasksTab(props: TasksTabProps) {
                       props.onNavigate(entityPath(ROUTE.workTasks, idQuery))
                     }}
                   >
-                    「${idQuery}」를 Task ID 로 보관함까지 찾기
+                    「${idQuery}」를 Task ID로 보관함까지 찾기
                   </button>
                 </div>
               `}
@@ -1325,7 +1325,7 @@ export function TasksTab(props: TasksTabProps) {
                 <section className="wk-section" aria-label="Task 검증 판정">
                   <div className="wk-section-head">
                     <h3 className="wk-section-title">
-                      Verification Verdicts <span className="wk-chip-count">(${visibleVerificationRead?.kind === 'ready' && verificationCoverageNotices.length === 0 ? taskVerifications.length : '—'})</span>
+                      검증 판정 <span className="wk-chip-count">(${visibleVerificationRead?.kind === 'ready' && verificationCoverageNotices.length === 0 ? taskVerifications.length : '—'})</span>
                     </h3>
                     <div className="wk-pane-status-slot">
                       ${(!visibleVerificationRead || visibleVerificationRead.kind === 'loading') && html`

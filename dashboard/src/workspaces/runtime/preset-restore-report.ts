@@ -42,13 +42,13 @@ function Part({ title, when, part }: { title: string; when: string; part: PartRe
 function RuntimeLine({ runtime }: { runtime: RuntimeOutcome }) {
   switch (runtime.status) {
     case 'unchanged':
-      return html`<div style=${noteStyle}>runtime.toml 은 그대로입니다.</div>`
+      return html`<div style=${noteStyle}>runtime.toml은 그대로입니다.</div>`
     case 'committed': {
       const { commit, exact_output_registry: registry } = runtime
       const idleJobs = idleJobsNotice(registry)
       return html`
         <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
-          <div style=${noteStyle}>runtime.toml 의 배정과 내부 작업을 바꿨습니다.</div>
+          <div style=${noteStyle}>runtime.toml의 배정과 내부 작업을 바꿨습니다.</div>
           ${runtime.comments_lost && html`<div style=${{ ...noteStyle, color: 'var(--warn-fg)' }}>다시 쓴 설정 안에 있던 주석은 파일에서 사라졌습니다. 되돌려도 돌아오지 않습니다.</div>`}
           ${commit.durability === 'unconfirmed' && html`<div style=${{ ...noteStyle, color: 'var(--warn-fg)' }}>디스크에 남았는지 확인하지 못했습니다: ${commit.durability_detail}</div>`}
           ${commit.warnings.map(w => html`<div key=${w.code} style=${{ ...noteStyle, color: 'var(--warn-fg)' }}>${w.code}: ${w.detail}</div>`)}
@@ -95,10 +95,10 @@ export function RestoreReportView({ report, onDismiss }: { report: RestoreReport
       </div>
       <div style=${noteStyle}>
         복원 전 상태는 <span className="mono">${report.autosave}</span> 프리셋에 있습니다. 그 프리셋을 복원하면 프롬프트 override, Runtime 배정, 내부 작업은 되돌아갑니다.
-        Keeper instructions 는 그 프리셋에 있는 것만 다시 씁니다.
+        Keeper instructions는 그 프리셋에 있는 것만 다시 씁니다.
       </div>
       <${Part} title="프롬프트 override" when="바로 적용됩니다." part=${report.prompt_overrides} />
-      <${Part} title="Keeper instructions" when="각 Keeper 를 다시 올릴 때 적용됩니다." part=${report.instructions} />
+      <${Part} title="Keeper instructions" when="각 Keeper를 다시 올릴 때 적용됩니다." part=${report.instructions} />
       <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
         <strong style=${{ fontSize: 'var(--fs-13)' }}>Runtime 배정 · 내부 작업</strong>
         <${RuntimeLine} runtime=${report.runtime} />

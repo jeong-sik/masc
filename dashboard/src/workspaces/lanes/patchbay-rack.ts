@@ -820,7 +820,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
   `
   if (practice !== null && (snapshot === null || draft === null)) {
     return html`
-      <section className="pb-root" aria-label="패치베이 실습">
+      <section className="pb-root" aria-label="Patchbay 실습">
         ${practiceBar}
         ${loading ? html`<p role="status">실습을 불러오는 중입니다.</p>` : html`
           <p className="pb-alert" role="alert" data-testid="patchbay-error">
@@ -1028,7 +1028,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
       className="pb-root"
       data-testid="patchbay-rack-root"
       data-fullscreen=${fullscreen ? 'true' : 'false'}
-      aria-label="패치베이"
+      aria-label="Patchbay"
       onClick=${menu.close}
     >
       ${practiceBar ?? header}

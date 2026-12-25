@@ -122,11 +122,11 @@ export function wakeModeText(mode: PatchbayWakeMode): string {
 export function patchbayMemberLabel(status: PatchbayMemberStatus): string {
   switch (status) {
     case 'BUSY':
-      return '패치베이 표시 · 처리 중'
+      return 'Patchbay 표시 · 처리 중'
     case 'IDLE':
-      return '패치베이 표시 · 유휴'
+      return 'Patchbay 표시 · 대기 중'
     case 'STOPPED':
-      return '패치베이 표시 · 멈춤'
+      return 'Patchbay 표시 · 멈춤'
   }
 }
 

@@ -63,7 +63,7 @@ function askWaiting(ask: PendingAskItem, observedAt: number): WaitingItem {
   return waitingItem(ask.askId, {
     id: `ask:waiting:${ask.askId}`,
     kind: 'ask',
-    title: `새 Ask · ${ask.keeper}`,
+    title: `새 Keeper 질문 · ${ask.keeper}`,
     body: clipNotificationText(ask.prompt),
     at: askedAtMs(ask.askedAt, observedAt),
   }, inboxItemPath('keeper_ask', ask.askId), ask.pushedToOperator)

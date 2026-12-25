@@ -1412,7 +1412,7 @@ export async function publishArtifactDraft(
     }
   }
   if (!res.ok) return res
-  return ok({ status: 'error', message: '아티팩트 발행 응답을 해석할 수 없습니다.' })
+  return ok({ status: 'error', message: '산출물 발행 응답을 해석할 수 없습니다.' })
 }
 
 function extractStructuredErrorDetails(error: ApiError): {

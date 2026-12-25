@@ -777,7 +777,7 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
         ${panel && html`<div className="ct-panel" id=${panelId}>
           <div className="ct-panel-head">
             ${panel === 'date' ? html`<strong>활동일</strong>` : html`
-              <input type="search" aria-label="필터 내 검색" value=${needle} placeholder=${panel === 'keepers' ? 'Keeper 찾기' : panel === 'scopes' ? '워크스페이스, 프로젝트, 패치, Task 찾기' : '서비스 찾기'}
+              <input type="search" aria-label="필터 내 검색" value=${needle} placeholder=${panel === 'keepers' ? 'Keeper 찾기' : panel === 'scopes' ? '작업 공간, 프로젝트, 패치, Task 찾기' : '서비스 찾기'}
                 onChange=${(e: ChangeEvent<HTMLInputElement>) => setNeedle(input(e))}
                 onKeyDown=${(e: ReactKeyboardEvent<HTMLInputElement>) => {
                   if (!isDismissEscape(e)) return
@@ -899,18 +899,18 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
           </label>`}
         ${hasEventTimes && timeBasis === 'occurred' && html`<span>불러온 이벤트 기준 · 발생 시각이 없으면 수신 시각을 사용합니다.</span>`}
         ${preferences && directPatch && preferences.view.patches !== 'all' && html`
-          <span role="status">이 링크를 보는 동안 패치베이를 모두 표시합니다.</span>`}
+          <span role="status">이 링크를 보는 동안 Patchbay를 모두 표시합니다.</span>`}
         ${preferences && !personal && !directPatch && html`
           <label className="ct-webhook-mode" data-quiet=${preferences.view.patches !== 'all'}
             title="표시할 기록만 고릅니다. 패치 케이블은 계속 신호를 전합니다.">
             <${Cable} size=${14} aria-hidden="true" />
-            <select value=${preferences.view.patches} aria-label="패치베이 표시"
+            <select value=${preferences.view.patches} aria-label="Patchbay 표시"
               onChange=${(e: ChangeEvent<HTMLSelectElement>) => {
                 const patches = input(e)
                 if (patches === 'all' || patches === 'hidden') showPatches(patches)
               }}>
-              <option value="all">패치베이 모두</option>
-              <option value="hidden">패치베이 숨김${hidden.length > 0 ? ` · ${hidden.length.toLocaleString()}건` : ''}</option>
+              <option value="all">Patchbay 모두</option>
+              <option value="hidden">Patchbay 숨김${hidden.length > 0 ? ` · ${hidden.length.toLocaleString()}건` : ''}</option>
             </select>
           </label>`}
         ${preferences && !summaries && directTools && preferences.view.rawTools !== 'all' && html`
@@ -937,8 +937,8 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
             ${webhookConflict}
             <button type="button" className="ct-next" onClick=${() => showWebhooks('all')}>웹훅 모두로 변경</button>`
             : hiddenMatches > 0 ? html`
-              패치베이 숨김 설정으로 일치하는 패치 기록 ${hiddenMatches.toLocaleString()}건을 볼 수 없습니다.
-              <button type="button" className="ct-next" onClick=${() => showPatches('all')}>패치베이 모두로 변경</button>`
+              Patchbay 숨김 설정으로 일치하는 패치 기록 ${hiddenMatches.toLocaleString()}건을 볼 수 없습니다.
+              <button type="button" className="ct-next" onClick=${() => showPatches('all')}>Patchbay 모두로 변경</button>`
             : hiddenRawMatches > 0 ? html`
               원문 전용 숨김 설정으로 일치하는 템플릿 없는 호출 ${hiddenRawMatches.toLocaleString()}건을 볼 수 없습니다.
               <button type="button" className="ct-next" onClick=${() => showRawTools('all')}>원문 전용 모두로 변경</button>`

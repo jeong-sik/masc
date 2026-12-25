@@ -11,7 +11,7 @@ export async function saveTriggerPolicy(connector: 'slack' | 'discord', policy: 
   const file = await fetchConfigSchemaApi(TARGET)
   if (!file.ok) throw new Error(file.error.message)
   // The write would reach the workspace opened meanwhile.
-  if (!isEpochCurrent(epoch)) throw new Error('저장하는 동안 다른 워크스페이스가 열렸습니다.')
+  if (!isEpochCurrent(epoch)) throw new Error('저장하는 동안 다른 작업 공간이 열렸습니다.')
   const saved = await postConfigPatchApi({
     target: TARGET,
     expectedSha256: file.value.file_sha256,

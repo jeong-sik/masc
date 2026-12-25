@@ -208,11 +208,11 @@ export function ReposTab({ title, actions, onRefresh, onInspect }: ReposTabProps
       if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
       await Promise.all([loadRepos('manual'), loadPulls('manual')])
       if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-      pushShellToast(discovered.length > 0 ? `작업공간에서 저장소 ${discovered.length}개를 찾아 등록했습니다.` : '작업공간에 새로 등록할 저장소가 없습니다.', 'success')
+      pushShellToast(discovered.length > 0 ? `작업 공간에서 저장소 ${discovered.length}개를 찾아 등록했습니다.` : '작업 공간에 새로 등록할 저장소가 없습니다.', 'success')
     } catch (err) {
       if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
       const msg = err instanceof Error ? err.message : String(err)
-      pushShellToast(`작업공간에서 저장소를 찾지 못했습니다: ${msg}`, 'error')
+      pushShellToast(`작업 공간에서 저장소를 찾지 못했습니다: ${msg}`, 'error')
     } finally {
       if (mountedRef.current) setScanning(false)
     }
@@ -307,7 +307,7 @@ export function ReposTab({ title, actions, onRefresh, onInspect }: ReposTabProps
       <div className="ap-tab-body" data-testid="settings-repositories">
         <header className="set-page-head">${title}</header>
         <div className="rp-empty" data-testid="infra-repos-mode-notice" role="status">
-          저장소 목록을 조회하려면 워크스페이스 멤버(Worker 또는 Admin) 권한이 필요합니다.
+          저장소 목록을 조회하려면 작업 공간 구성원(Worker 또는 Admin) 권한이 필요합니다.
         </div>
       </div>
     `
@@ -323,7 +323,7 @@ export function ReposTab({ title, actions, onRefresh, onInspect }: ReposTabProps
           <${RefreshButton} onRefresh=${refreshAll} />
           ${admin && html`
             <button type="button" className="btn-ghost" disabled=${scanning} onClick=${() => void handleScan()}>
-              ${scanning ? '찾는 중…' : '작업공간 폴더에서 저장소 모두 찾아 등록'}
+              ${scanning ? '찾는 중…' : '작업 공간 폴더에서 저장소 모두 찾아 등록'}
             </button>
             ${!none && html`
               <button type="button" className=${showAddForm ? 'btn-ghost' : 'btn-primary'} aria-expanded=${showAddForm} onClick=${() => setShowAddForm((v) => !v)}>

@@ -60,7 +60,7 @@ export interface SubscriptionConfig {
 function decodeOptionalFlag(record: Record<string, unknown>, field: string, context: string): boolean {
   const value = record[field]
   if (value === undefined) return false
-  if (typeof value !== 'boolean') throw new Error(`${context}: ${field} 는 boolean 이어야 합니다 (${describeWireType(value)} 수신).`)
+  if (typeof value !== 'boolean') throw new Error(`${context}: ${field}은(는) boolean이어야 합니다 (${describeWireType(value)} 수신).`)
   return value
 }
 
@@ -77,7 +77,7 @@ function decodeSubscription(raw: unknown, context: string): LaneSubscription {
 
 function expectFlag(record: Record<string, unknown>, field: string, context: string): boolean {
   const value = record[field]
-  if (typeof value !== 'boolean') throw new Error(`${context}: ${field} 는 boolean 이어야 합니다 (${describeWireType(value)} 수신).`)
+  if (typeof value !== 'boolean') throw new Error(`${context}: ${field}은(는) boolean이어야 합니다 (${describeWireType(value)} 수신).`)
   return value
 }
 
@@ -101,7 +101,7 @@ export function decodeSubscriptionConfig(raw: unknown): SubscriptionConfig {
   const record = expectWireRecord(raw, context)
   const revision = record.source_revision
   if (revision !== null && typeof revision !== 'string') {
-    throw new Error(`${context}: source_revision 은 문자열이나 null 이어야 합니다 (${describeWireType(revision)} 수신).`)
+    throw new Error(`${context}: source_revision은 문자열이나 null이어야 합니다 (${describeWireType(revision)} 수신).`)
   }
   const readings = new Map<string, SubscriptionReading>()
   for (const [index, state] of expectRequiredArrayField<unknown>(record, 'reader_states', context).entries()) {

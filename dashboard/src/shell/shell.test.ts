@@ -354,19 +354,19 @@ describe('Proposal A+ Shell components', () => {
     const askEmpty = '대기 중인 Keeper 질문이 없습니다.'
     const strip = () => container.querySelector('[data-testid="fast-approval-strip"]')
     const inboxBadge = () => container.querySelector('[data-testid="inbox-pill"] .ap-top-count')?.textContent
-    expect(container.textContent).toContain('Pending Tool Approvals (조회 대기)')
-    expect(container.textContent).toContain('Open Keeper Asks (조회 대기)')
+    expect(container.textContent).toContain('도구 승인 대기 (조회 대기)')
+    expect(container.textContent).toContain('열린 Keeper 질문 (조회 대기)')
     expect(container.textContent).not.toContain(askEmpty)
     expect(strip()).toBeNull()
     expect(inboxBadge()).toBe('?')
 
     release()
     await waitFor(() => {
-      expect(container.textContent).toContain('Pending Tool Approvals (조회 실패)')
-      expect(container.textContent).toContain('Open Keeper Asks (조회 실패)')
-      expect(container.textContent).toContain('Channel Gate Approvals (조회 실패)')
-      expect(container.textContent).toContain('Goal Confirmations (조회 실패)')
-      expect(container.textContent).toContain('Awaiting Verifications (조회 실패)')
+      expect(container.textContent).toContain('도구 승인 대기 (조회 실패)')
+      expect(container.textContent).toContain('열린 Keeper 질문 (조회 실패)')
+      expect(container.textContent).toContain('채널 Gate 승인 (조회 실패)')
+      expect(container.textContent).toContain('Goal 완료 확인 (조회 실패)')
+      expect(container.textContent).toContain('검증 대기 (조회 실패)')
     })
     expect(container.textContent).not.toContain(askEmpty)
     expect(strip()).toBeNull()
@@ -473,7 +473,7 @@ describe('Proposal A+ Shell components', () => {
       return [found.category, found.label]
     }
     expect([ROUTE.workInbox, ROUTE.accountProviders, ROUTE.runtimeUsage, ROUTE.settingsRepositories].map(row)).toEqual([
-      ['Work', '승인 · 질문'], ['계정', '내 모델 계정'], ['관측', '사용량 · 비용'], ['설정', 'Git 저장소'],
+      ['작업', '승인 · 질문'], ['계정', '내 모델 계정'], ['관측', '사용량 · 비용'], ['설정', 'Git 저장소'],
     ])
   })
 
@@ -771,16 +771,16 @@ describe('Proposal A+ Shell components', () => {
     await act(async () => {
       await new Promise((r) => setTimeout(r, 30))
     })
-    expect(container.textContent).toContain('Channel Gate Approvals (1)')
+    expect(container.textContent).toContain('채널 Gate 승인 (1)')
     // The read keeps the instant the row began to wait, beside the server's count of seconds.
     expect(pendingGateApprovals.value).toMatchObject([
       { id: 'g-1', phase: 'human_required', waitingSec: 42, requestedAt: 1800000000.5 },
     ])
-    expect(container.textContent).toContain('Goal Confirmations (1)')
+    expect(container.textContent).toContain('Goal 완료 확인 (1)')
     expect(pendingGoalConfirmations.value).toMatchObject([
       { goalId: 'goal-1', title: 'Release v0.83', updatedAt: '2026-11-25T00:00:00Z' },
     ])
-    expect(container.textContent).toContain('Awaiting Verifications (1)')
+    expect(container.textContent).toContain('검증 대기 (1)')
     expect(container.textContent).toContain('Nightly patrol')
     expect(container.textContent).toContain('due=2026-11-26T00:00:00Z')
     expect(container.textContent).toContain('표시 제한으로 일부 예약만 표시됩니다')
@@ -1183,7 +1183,7 @@ describe('Proposal A+ Shell components', () => {
     await act(async () => {
       await new Promise((r) => setTimeout(r, 30))
     })
-    expect(container.textContent).toContain('Pending Tool Approvals (조회 실패)')
+    expect(container.textContent).toContain('도구 승인 대기 (조회 실패)')
     expect(container.textContent).toContain('도구 승인 조회 실패')
     expect(container.textContent).toContain('일부 미확인')
     vi.unstubAllGlobals()
@@ -1237,7 +1237,7 @@ describe('Proposal A+ Shell components', () => {
       await new Promise((r) => setTimeout(r, 20))
     })
     expect(container.textContent).toContain('검증 일부만 확인')
-    expect(container.textContent).toContain('Awaiting Verifications (일부만 확인)')
+    expect(container.textContent).toContain('검증 대기 (일부만 확인)')
     expect(container.textContent).toContain('읽기 불가 2건')
 
     // The longest wait comes first; a row without a readable time comes last.
@@ -1762,7 +1762,7 @@ describe('Proposal A+ Shell components', () => {
     await waitFor(() => {
       expect(container.querySelector('[data-subtab="addon:librarian"]')?.getAttribute('aria-current')).toBe('page')
     })
-    expect(container.querySelector('[data-subtab="workflows"]')?.textContent).toContain('Workflows')
+    expect(container.querySelector('[data-subtab="workflows"]')?.textContent).toContain('워크플로')
   })
 
   it('renders no Lane Add-on menu on other subtabs or while none is declared', async () => {
@@ -1943,10 +1943,10 @@ describe('Proposal A+ Shell components', () => {
     const playerLanes = container.querySelector('[data-nav-id="lanes"]') as HTMLAnchorElement
     const playerSettings = container.querySelector('[data-nav-id="settings"]') as HTMLAnchorElement
     expect(playerLanes.getAttribute('data-rbac-locked')).toBe('true')
-    expect(playerLanes.getAttribute('aria-label')).toContain('(멤버 전용)')
-    expect(playerLanes.querySelector('.ap-rail-lock')?.getAttribute('aria-label')).toBe('멤버 전용')
-    expect(playerSettings.getAttribute('aria-label')).toContain('(멤버 전용)')
-    expect(playerSettings.querySelector('.ap-rail-lock')?.getAttribute('aria-label')).toBe('멤버 전용')
+    expect(playerLanes.getAttribute('aria-label')).toContain('(구성원 전용)')
+    expect(playerLanes.querySelector('.ap-rail-lock')?.getAttribute('aria-label')).toBe('구성원 전용')
+    expect(playerSettings.getAttribute('aria-label')).toContain('(구성원 전용)')
+    expect(playerSettings.querySelector('.ap-rail-lock')?.getAttribute('aria-label')).toBe('구성원 전용')
 
     const playerProfile = container.querySelector('[data-subtab="profile"]') as HTMLAnchorElement
     const playerMembers = container.querySelector('[data-subtab="members"]') as HTMLAnchorElement
@@ -2062,7 +2062,7 @@ describe('Proposal A+ Shell components', () => {
     expect(container.querySelector('[data-testid="keeper-l2-bar"]')).toBeNull()
     // The Keeper header hides its own copy of these five at every width, so they have to be here.
     expect([...container.querySelectorAll('nav[data-keeper-detail-nav] .ap-subtab')].map(tab => tab.textContent))
-      .toEqual(['대화', '기억', '작업공간', '초상화 · 캔들', '설정'])
+      .toEqual(['대화', '기억', '작업 공간', '초상화 · Candle', '설정'])
 
     // NavRail shortcut keycap badges are hidden from screen readers.
     expect(container.querySelector('.ap-rail-kbd')?.getAttribute('aria-hidden')).toBe('true')

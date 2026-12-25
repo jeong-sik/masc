@@ -52,7 +52,7 @@ function verdictFor(check: Check, name: string, settings: ModelSettings): Verdic
 function elsewhereWords(plan: CallPlan, hasModel: boolean): string | null {
   if (plan.kind === 'called') {
     return say(
-      '이 서비스를 쓰는 모델마다 부를 계정을 따로 골라 두었습니다. 여기를 닫고 순서 카드에서 그 모델에 이 계정도 고르세요.',
+      '이 제공자를 쓰는 모델마다 부를 계정을 따로 골라 두었습니다. 여기를 닫고 순서 카드에서 그 모델에 이 계정도 고르세요.',
       'The models of this service each name the accounts they use. Close this, and choose this account too for one of them, on the card of its order.',
     )
   }

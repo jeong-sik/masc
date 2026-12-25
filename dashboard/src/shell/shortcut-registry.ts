@@ -46,12 +46,12 @@ export const SHORTCUT_REGISTRY: readonly ShortcutEntry[] = Object.freeze([
     id: 'nav-trunks',
     group: 'navigation',
     keys: ['1', '–', '6'],
-    label: { ko: '워크스페이스 전환', en: 'Switch workspace' },
+    label: { ko: '작업 공간 전환', en: 'Switch workspace' },
     description: {
-      ko: '1 Lanes · 2 Work · 3 Keepers · 4 Knowledge · 5 관측 · 6 모델로 즉시 이동합니다.',
+      ko: '1 Lanes · 2 작업 · 3 Keepers · 4 지식 · 5 관측 · 6 모델로 즉시 이동합니다.',
       en: 'Jump to 1 Lanes, 2 Work, 3 Keepers, 4 Knowledge, 5 Observability, or 6 Models.',
     },
-    keywords: ['1', '2', '3', '4', '5', '6', 'lanes', 'work', 'keepers', 'knowledge', 'observability', 'models', '워크스페이스', '이동'],
+    keywords: ['1', '2', '3', '4', '5', '6', 'lanes', 'work', 'keepers', 'knowledge', 'observability', 'models', '작업 공간', '워크스페이스', '이동'],
   },
   {
     id: 'nav-subtabs',
@@ -59,7 +59,7 @@ export const SHORTCUT_REGISTRY: readonly ShortcutEntry[] = Object.freeze([
     keys: ['[', ']'],
     label: { ko: '상위 탭 이전 · 다음', en: 'Previous / next top tab' },
     description: {
-      ko: '현재 워크스페이스의 잠기지 않은 L1 탭(또는 Keeper 5개 그룹)을 순환합니다.',
+      ko: '현재 작업 공간의 잠기지 않은 L1 탭(또는 Keeper 5개 그룹)을 순환합니다.',
       en: 'Cycle unlocked L1 tabs in the current workspace (or the 5 Keeper groups).',
     },
     keywords: ['[', ']', 'bracket', 'tab', 'subtab', '이전', '다음', '탭'],
@@ -112,7 +112,7 @@ export const SHORTCUT_REGISTRY: readonly ShortcutEntry[] = Object.freeze([
     id: 'action-queue-ctx',
     group: 'actions',
     keys: ['⌘T'],
-    label: { ko: '대기열과 컨텍스트', en: 'Queue & Context' },
+    label: { ko: '대기열 · 컨텍스트', en: 'Queue & Context' },
     description: {
       ko: '대기열과 컨텍스트 빠른 보기 드로어를 엽니다 (Ctrl+T 포함).',
       en: 'Toggle the Queue & Context quick-peek drawer (or Ctrl+T).',
@@ -123,10 +123,10 @@ export const SHORTCUT_REGISTRY: readonly ShortcutEntry[] = Object.freeze([
     id: 'action-incidents',
     group: 'actions',
     keys: ['i'],
-    label: { ko: '장애 기록', en: 'Incidents drawer' },
+    label: { ko: '장애 이력', en: 'Incidents drawer' },
     description: {
-      ko: '지난 장애를 모은 서랍을 열고 닫습니다.',
-      en: 'Toggle the read-only historical incidents (Ch3) drawer.',
+      ko: '읽기 전용 과거 장애 이력 드로어를 열고 닫습니다.',
+      en: 'Toggle the read-only historical incidents drawer.',
     },
     keywords: ['i', 'incident', 'error', 'alert', '장애', '인시던트', '이력'],
   },
@@ -136,7 +136,7 @@ export const SHORTCUT_REGISTRY: readonly ShortcutEntry[] = Object.freeze([
     keys: ['Alt+B'],
     label: { ko: 'Keeper 목록 집중 모드', en: 'Toggle Keeper roster focus' },
     description: {
-      ko: '좌측 Keeper 목록을 접어 대화·작업공간·설정 폭을 넓힙니다.',
+      ko: '좌측 Keeper 목록을 접어 대화·작업 공간·설정 폭을 넓힙니다.',
       en: 'Collapse the Keeper roster pane to widen chat, workspace, and settings.',
     },
     keywords: ['alt', 'b', 'keeper', 'roster', 'zen', 'focus', '목록', '집중'],

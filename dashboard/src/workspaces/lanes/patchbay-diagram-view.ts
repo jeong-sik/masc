@@ -169,7 +169,7 @@ export function PatchDiagram(props: {
     }
     case 'layout_mismatch':
       return html`<${DiagramNote}
-        text=${`단 배치가 케이블 ${diagram.cableId} 와 맞지 않아 그림을 그릴 수 없습니다. 새로고침한 뒤 다시 보세요.`}
+        text=${`단 배치가 케이블 ${diagram.cableId}와 맞지 않아 그림을 그릴 수 없습니다. 새로고침한 뒤 다시 보세요.`}
         alert=${true}
         testId="pb-diagram-mismatch"
       />`

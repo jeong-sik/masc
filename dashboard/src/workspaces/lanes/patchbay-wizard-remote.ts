@@ -436,7 +436,7 @@ function TeamField(props: TargetFieldProps) {
         >특정 팀 선택<//>
       </div>
       ${choice.allPublicTeams && html`
-        <span className="pb-wiz-hint">이 워크스페이스의 모든 공개 팀에서 선택한 이벤트를 받습니다.</span>
+        <span className="pb-wiz-hint">이 작업 공간의 모든 공개 팀에서 선택한 이벤트를 받습니다.</span>
       `}
       ${!choice.allPublicTeams && teams.length > 0 && html`
         <select

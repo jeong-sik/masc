@@ -78,7 +78,7 @@ export function undeliveredText(reason: CableUndeliveredReason): string {
     case 'receiver_refused':
       return '받는 쪽이 거절함'
     case 'keeper_absent':
-      return '그 이름의 Keeper 가 없음'
+      return '그 이름의 Keeper가 없음'
     case 'operator_patch_required':
       return '운영자 권한 패치만 받는 Keeper'
     case 'owner_mismatch':
@@ -86,9 +86,9 @@ export function undeliveredText(reason: CableUndeliveredReason): string {
     case 'patch_owner_inactive':
       return '패치 주인의 계정이 꺼짐'
     case 'addon_not_live':
-      return 'Add-on 이 떠 있지 않음'
+      return 'Add-on이 떠 있지 않음'
     case 'addon_ambiguous':
-      return '떠 있는 Add-on 이 둘 이상'
+      return '떠 있는 Add-on이 둘 이상'
     case 'goal_links_unread':
       return 'Goal 연결을 읽지 못함'
     case 'no_group_member':

@@ -922,7 +922,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
                 onClick=${() => onNavigate(patchbayPath())}
               >
                 <span className="ln-cable" aria-hidden="true"></span>
-                패치베이
+                Patchbay
               </button>
               <button
                 type="button"
@@ -959,8 +959,8 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
                 href=${`#${patchbayPracticePath('course-1')}`}
                 target="_blank"
                 rel="noopener"
-                aria-label="패치베이 실습 (새 탭)"
-              >패치베이 실습 <span aria-hidden="true">↗</span></a>
+                aria-label="Patchbay 실습 (새 탭)"
+              >Patchbay 실습 <span aria-hidden="true">↗</span></a>
             `}
             <${RefreshButton}
               icon=${refreshIcon(mobile)}

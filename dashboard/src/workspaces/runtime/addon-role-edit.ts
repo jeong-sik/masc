@@ -62,19 +62,19 @@ function misfitOf(settings: ModelSettings, role: ReviewRole, { service, model, l
   const { title, images, singleUserMessage } = role
   if ((offerOf(settings, service, model) ?? listed)?.takesImages !== true) {
     return images === null ? {
-      ko: `플러그인이 「${title}」에 그림을 보내는지 알려 주지 않습니다. ${model} 모델은 그림을 받는다고 알려져 있지 않으니 다른 모델을 고르세요.`,
-      en: `The plugin does not say whether it sends images to “${title}”, and ${model} is not known to take them. Choose another model.`,
+      ko: `Add-on이 「${title}」에 이미지를 보내는지 알려 주지 않습니다. ${model} 모델은 이미지를 받는다고 알려져 있지 않으니 다른 모델을 고르세요.`,
+      en: `The Add-on does not say whether it sends images to “${title}”, and ${model} is not known to take them. Choose another model.`,
     } : {
-      ko: `「${title}」에는 그림이 필요한데, ${model} 모델이 그림을 받는다고 알려져 있지 않습니다. 다른 모델을 고르세요.`,
+      ko: `「${title}」에는 이미지가 필요한데, ${model} 모델이 이미지를 받는다고 알려져 있지 않습니다. 다른 모델을 고르세요.`,
       en: `“${title}” needs images, and ${model} is not known to take them. Choose another model.`,
     }
   }
   if (singleUserMessage || serviceNamed(settings, service)?.kind !== 'CLIENT') return null
   return singleUserMessage === null ? {
-    ko: `플러그인이 「${title}」에 그림을 어떻게 보내는지 알려 주지 않습니다. 여러 메시지로 나눠 보내면 공식 클라이언트는 받지 못하니 API 서비스의 모델을 고르세요.`,
-    en: `The plugin does not say how it sends images to “${title}”. Over several messages an official client cannot take them, so choose a model of an API service.`,
+    ko: `Add-on이 「${title}」에 이미지를 어떻게 보내는지 알려 주지 않습니다. 여러 메시지로 나눠 보내면 공식 클라이언트는 받지 못하니 API 서비스의 모델을 고르세요.`,
+    en: `The Add-on does not say how it sends images to “${title}”. Over several messages an official client cannot take them, so choose a model of an API service.`,
   } : {
-    ko: `「${title}」 역할은 그림을 여러 메시지로 나눠 보냅니다. 공식 클라이언트는 그렇게 받지 못하니 API 서비스의 모델을 고르세요.`,
+    ko: `「${title}」 역할은 이미지를 여러 메시지로 나눠 보냅니다. 공식 클라이언트는 그렇게 받지 못하니 API 서비스의 모델을 고르세요.`,
     en: `“${title}” sends its images over several messages, which an official client cannot take. Choose a model of an API service.`,
   }
 }

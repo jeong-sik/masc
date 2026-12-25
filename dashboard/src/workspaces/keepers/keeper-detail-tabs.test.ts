@@ -30,7 +30,7 @@ describe('Keeper detail navigation', () => {
     `)
     const settings = view.getByRole('tab', { name: '설정' })
     const chat = view.getByRole('tab', { name: '대화' })
-    const workspace = view.getByRole('tab', { name: '작업공간' })
+    const workspace = view.getByRole('tab', { name: '작업 공간' })
     expect(view.getAllByRole('tab')).toHaveLength(5)
     act(() => { settings.focus() })
     expect(fireEvent.keyDown(settings, { key: 'ArrowLeft', altKey: true })).toBe(true)

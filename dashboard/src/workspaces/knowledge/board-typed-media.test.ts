@@ -175,7 +175,7 @@ describe('Board typed audio and MIDI attachments', () => {
 
       expect(view.container.querySelector('audio')).toBeNull()
       expect(view.queryByText('불러오기')).toBeNull()
-      expect(view.getAllByText('워크스페이스 멤버 권한이 있어야 여기서 재생할 수 있습니다.')).toHaveLength(2)
+      expect(view.getAllByText('작업 공간 구성원 권한이 있어야 여기서 재생할 수 있습니다.')).toHaveLength(2)
       expect(view.getByText('원본 열기').getAttribute('href')).toBe('https://example.com/a.mp3')
     } finally {
       cleanup()
@@ -325,7 +325,7 @@ describe('Board typed video and YouTube attachments', () => {
       expect(lockedView.container.querySelector('video')).toBeNull()
       expect(lockedView.container.querySelector('iframe')).toBeNull()
       expect(lockedView.queryByTestId('youtube-play-btn')).toBeNull()
-      expect(lockedView.getAllByText('워크스페이스 멤버 권한이 있어야 여기서 재생할 수 있습니다.')).toHaveLength(2)
+      expect(lockedView.getAllByText('작업 공간 구성원 권한이 있어야 여기서 재생할 수 있습니다.')).toHaveLength(2)
       expect(lockedView.getAllByText('원본 열기').map((link) => link.getAttribute('href'))).toEqual([
         'https://example.com/a.mp4',
         YOUTUBE_URL,

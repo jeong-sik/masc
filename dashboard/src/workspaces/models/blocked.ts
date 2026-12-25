@@ -42,7 +42,7 @@ function Behind({ onReadIn }: Heard) {
   const when = clockWords(read, nowSecondsSignal.value)
   return html`<${Banner}
     text=${say(`지금 상태를 읽지 못했습니다. ${when.ko}에 읽은 내용입니다.`, `Could not read what holds now. Last read: ${when.en}.`)}
-    action=${say('다시 읽기', 'Read again')} onAct=${() => readAgain(mayChange, onReadIn)}
+    action=${say('다시 불러오기', 'Reload')} onAct=${() => readAgain(mayChange, onReadIn)}
   />`
 }
 
@@ -77,7 +77,7 @@ function FileChanged({ file, onReadIn }: Heard & { readonly file: string }) {
         return ''
     }
   }
-  const action = stored.running || trouble ? say('다시 읽기', 'Read again') : say('지금 읽기', 'Read it now')
+  const action = stored.running || trouble ? say('다시 불러오기', 'Reload') : say('지금 불러오기', 'Load now')
   return html`<${Banner} text=${text()} action=${action} onAct=${() => { void heard(modelsLine.readFile(), onReadIn) }} />`
 }
 

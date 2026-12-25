@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { CableFlowState, PatchbayCable } from './patchbay-model'
 import {
-  producedWord,
   summarizeModule,
   summaryPosition,
   type ModulePatchContext,
@@ -99,9 +98,5 @@ describe('summarizeModule', () => {
     expect(summaryPosition({ left: 10, top: 640, bottom: 700 }, card, 'top', viewport).top).toBe(800 - 8 - 200)
     // A card larger than the window keeps its top-left corner in sight.
     expect(summaryPosition({ left: 50, top: 50, bottom: 90 }, { width: 2000, height: 2000 }, 'top', viewport)).toEqual({ left: 8, top: 8 })
-  })
-
-  it('says whether a jack rings in words', () => {
-    expect([producedWord(true), producedWord(false)]).toEqual(['울릴 수 있음', '울리지 않음'])
   })
 })

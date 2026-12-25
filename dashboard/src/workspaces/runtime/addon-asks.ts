@@ -18,7 +18,7 @@ import { asNonEmptyString } from '../../lib/json-coerce'
 
 function decodeMode(raw: string, context: string): AskQuestionItem['mode'] {
   if (raw === 'single' || raw === 'multi') return raw
-  throw new Error(`${context}: 알 수 없는 답변 방식 "${raw}" 입니다.`)
+  throw new Error(`${context}: 알 수 없는 답변 방식 "${raw}"입니다.`)
 }
 
 function decodeChoice(raw: unknown, context: string): AskChoiceItem {

@@ -54,7 +54,7 @@ export function UnsavedAsk(props: {
         disabled=${saving}
         onClick=${props.onDiscard}
       >
-        ${move.kind === 'revert' ? '버리고 다시 읽기' : '버리고 계속'}
+        ${move.kind === 'revert' ? '버리고 다시 불러오기' : '버리고 계속'}
       </button>
       <button
         type="button"

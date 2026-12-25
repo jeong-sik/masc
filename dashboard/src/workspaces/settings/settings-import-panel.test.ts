@@ -151,7 +151,7 @@ describe('Settings: opening the file of another server', () => {
     ])
     expect(find('settings-import-saved')?.textContent).toContain('3개를 저장했습니다.')
     expect(find('settings-import-saved')?.textContent).toContain('1개는 저장하지 못했거나')
-    expect(find('settings-import-saved')?.textContent).toContain('새로 가져온 Keeper 는 켜야 움직입니다.')
+    expect(find('settings-import-saved')?.textContent).toContain('새로 가져온 Keeper는 켜야 움직입니다.')
     expect(find('settings-import-saved')?.textContent).toContain('서버를 다시 켜면 쓰이는 것: discord')
     expect(line('runtime.toml').querySelector('[data-outcome="conflict"]')).not.toBeNull()
     expect(line('alpha.toml').querySelector('[data-outcome="written"]')).not.toBeNull()
@@ -168,7 +168,7 @@ describe('Settings: opening the file of another server', () => {
 
   it('opens the settings without the secrets when no passphrase is typed', async () => {
     pick(JSON.stringify({ settings: SETTINGS, secrets: SECRETS }))
-    await vi.waitFor(() => expect(find('settings-import-open')?.textContent).toContain('비밀값 없이 열기'))
+    await vi.waitFor(() => expect(find('settings-import-open')?.textContent).toContain('시크릿 없이 열기'))
     press('settings-import-open')
     await compared()
     expect(paths()).toEqual(['preview'])

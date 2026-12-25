@@ -132,7 +132,7 @@ describe('NotificationDiffer · Tasks', () => {
     ])
     expect(seeds[0]).toMatchObject({ kind: 'task', title: 'Task 승인 · sangsu', href: '/work/tasks/task-a' })
     expect(seeds[0]?.body).toBe('[task-a] 알림 기능 구현')
-    expect(seeds[1]).toMatchObject({ kind: 'task', title: 'Task 거절 · code-reviewer' })
+    expect(seeds[1]).toMatchObject({ kind: 'task', title: 'Task 반려 · code-reviewer' })
     expect(differ.ingestTasks([
       task({ id: 'task-a', status: 'Done', updatedAt: '2026-12-11T07:02:00.000Z' }),
       task({ id: 'task-b', status: 'InProgress', assignee: 'code-reviewer', updatedAt: '2026-12-11T07:03:00.000Z' }),
@@ -150,7 +150,7 @@ describe('NotificationDiffer · Tasks', () => {
       // Back in the producer's queue with the rejection nobody has answered.
       task({ id: 'task-back', status: 'Claimed', unansweredRejection: {} as TaskFeedItem['unansweredRejection'] }),
     ], OBSERVED)
-    expect(seeds.map((seed) => seed.title)).toEqual(['Task 승인 · sangsu', 'Task 거절 · sangsu'])
+    expect(seeds.map((seed) => seed.title)).toEqual(['Task 승인 · sangsu', 'Task 반려 · sangsu'])
   })
 
   it('reports no verdict where the feeds show none', () => {

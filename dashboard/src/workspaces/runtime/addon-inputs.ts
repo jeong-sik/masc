@@ -181,19 +181,19 @@ export function visibilityNarrowingNotice(
         case 'shared':
           return null
         case 'operator':
-          return '이 출력을 이으면 읽기 범위가 shared 에서 operator 로 좁아져 Keeper·일반 구성원에게 행과 도구가 숨겨지며, 선언에 operator_authority = true 가 필요합니다.'
+          return '이 출력을 이으면 읽기 범위가 shared에서 operator로 좁아져 Keeper·일반 구성원에게 행과 도구가 숨겨지며, 선언에 operator_authority = true가 필요합니다.'
         case 'keeper':
-          return `이 출력을 이으면 읽기 범위가 shared 에서 Keeper ${producer.keeper} 전용으로 좁아지며, 선언에 operator_authority = true 가 필요합니다.`
+          return `이 출력을 이으면 읽기 범위가 shared에서 Keeper ${producer.keeper} 전용으로 좁아지며, 선언에 operator_authority = true가 필요합니다.`
       }
     case 'keeper':
       switch (producer.kind) {
         case 'shared':
           return null
         case 'operator':
-          return `이 출력을 이으면 읽기 범위가 Keeper ${consumerVisibility.keeper} 전용에서 operator 로 좁아져 Keeper·일반 구성원에게 행과 도구가 숨겨지며, 선언에 operator_authority = true 가 필요합니다.`
+          return `이 출력을 이으면 읽기 범위가 Keeper ${consumerVisibility.keeper} 전용에서 operator로 좁아져 Keeper·일반 구성원에게 행과 도구가 숨겨지며, 선언에 operator_authority = true가 필요합니다.`
         case 'keeper':
           if (producer.keeper === consumerVisibility.keeper) return null
-          return `이 출력을 이으면 다른 Keeper(${producer.keeper})의 출력을 함께 읽어 읽기 범위가 Keeper ${consumerVisibility.keeper} 전용에서 operator 로 좁아지며, 선언에 operator_authority = true 가 필요합니다.`
+          return `이 출력을 이으면 다른 Keeper(${producer.keeper})의 출력을 함께 읽어 읽기 범위가 Keeper ${consumerVisibility.keeper} 전용에서 operator로 좁아지며, 선언에 operator_authority = true가 필요합니다.`
       }
   }
 }

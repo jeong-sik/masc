@@ -75,7 +75,7 @@ export function runQueuedChatOperationNext(
       kind: 'forbidden',
       status: null,
       code: 'admin_only',
-      message: '지금 실행(/api/v1/keepers/turn/run-next)은 관리자 전용입니다.',
+      message: '지금 실행 기능은 관리자 전용입니다.',
       retryable: false,
     }))
   }

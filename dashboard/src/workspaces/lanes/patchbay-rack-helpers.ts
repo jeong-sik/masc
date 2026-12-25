@@ -197,13 +197,13 @@ export function pendingMoveQuestion(move: PendingMove, patch: Pick<PatchbayPatch
   const patchName = patch.name || patch.id
   switch (move.kind) {
     case 'revert':
-      return `서버에서 목록을 다시 읽고 ‘${patch.id}’의 초안을 버릴까요? 서버에 없는 내용은 먼저 복사해 두세요.`
+      return `서버에서 목록을 다시 불러오고 ‘${patch.id}’의 초안을 버리시겠습니까? 서버에 없는 내용은 먼저 복사해 두세요.`
     case 'open':
-      return `${patchName} 에 저장하지 않은 변경이 있습니다. 다른 패치를 열기 전에 어떻게 하시겠습니까?`
+      return `${patchName}에 저장하지 않은 변경이 있습니다. 다른 패치를 열기 전에 어떻게 하시겠습니까?`
     case 'new':
-      return `${patchName} 에 저장하지 않은 변경이 있습니다. 새 패치를 만들기 전에 어떻게 하시겠습니까?`
+      return `${patchName}에 저장하지 않은 변경이 있습니다. 새 패치를 만들기 전에 어떻게 하시겠습니까?`
     case 'template':
-      return `${patchName} 에 저장하지 않은 변경이 있습니다. 템플릿을 새 패치로 열기 전에 어떻게 하시겠습니까?`
+      return `${patchName}에 저장하지 않은 변경이 있습니다. 템플릿을 새 패치로 열기 전에 어떻게 하시겠습니까?`
   }
 }
 

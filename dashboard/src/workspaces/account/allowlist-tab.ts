@@ -81,13 +81,13 @@ export function AllowlistTab(): ReactElement {
     if (provider === 'github') {
       const parsed = Number(trimmed)
       if (!Number.isSafeInteger(parsed) || parsed <= 0 || String(parsed) !== trimmed) {
-        setError('GitHub user_id 는 양의 정수여야 합니다.')
+        setError('GitHub user_id는 양의 정수여야 합니다.')
         return
       }
       identity = { provider: 'github', userId: parsed }
     } else {
       if (!GOOGLE_SUB_RE.test(trimmed)) {
-        setError('Google sub 는 공백 없는 1~255자 ASCII 문자열이어야 합니다.')
+        setError('Google sub는 공백 없는 1~255자 ASCII 문자열이어야 합니다.')
         return
       }
       identity = { provider: 'google', sub: trimmed }
@@ -140,7 +140,7 @@ export function AllowlistTab(): ReactElement {
           <div>
             <h2 className="ap-card-title">로그인 허용 목록에 추가</h2>
             <p className="ap-card-sub">
-              Google subject 또는 GitHub 숫자 user ID 를 등록하면 구성원으로 즉시 로그인합니다.
+              Google subject 또는 GitHub 숫자 user ID를 등록하면 구성원으로 즉시 로그인합니다.
             </p>
           </div>
         </header>

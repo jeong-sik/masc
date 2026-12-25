@@ -146,7 +146,7 @@ export function PresetRoles({ roster, saving, disabledNote, qualificationOf, onC
 
   const seatRow = (group: PatchbayTemplateGroup, seat: Seat) => {
     const notes = [
-      seat.member ? '지금 멤버' : null,
+      seat.member ? '지금 구성원' : null,
       qualificationNote(seat.qualification),
       seat.chosenOther !== null ? `${seat.chosenOther}에 고름`
         : seat.now === null ? null

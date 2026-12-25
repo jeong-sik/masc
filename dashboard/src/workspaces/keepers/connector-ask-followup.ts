@@ -39,7 +39,7 @@ function finished(disposition: Turn['disposition']): string {
     case 'CANCELLED': return '답을 받은 턴이 취소되었습니다'
     case 'SKIPPED': return '답을 받은 턴을 건너뛰었습니다'
     case 'FAILED': return '답을 받은 턴이 실패했습니다'
-    case 'RESTED': return '런타임이 쉬는 중이라 답을 받은 턴이 멈췄습니다'
+    case 'RESTED': return '런타임이 휴식 중이라 답을 받은 턴이 멈췄습니다'
     default: return '답을 받은 턴이 끝났지만 결과를 알 수 없습니다'
   }
 }

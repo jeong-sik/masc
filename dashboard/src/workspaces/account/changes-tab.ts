@@ -222,7 +222,7 @@ export function ChangesTab(): ReactElement {
         </button>
       `}
       ${!loading && older && !more && html`
-        <p className="ap-muted" data-testid="account-changes-older">이보다 오래된 기록은 서버의 authz.jsonl 에 있습니다</p>
+        <p className="ap-muted" data-testid="account-changes-older">이보다 오래된 기록은 서버의 authz.jsonl에 있습니다</p>
       `}
       ${!loading && head !== null && html`
         <p className="ap-muted mono" data-testid="account-changes-head">기록 머리 #${head.seq} · ${head.hash}</p>

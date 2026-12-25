@@ -126,10 +126,10 @@ export function ScheduleActionDialog({ dialog, keepers, defaultKeeper, busy, err
   const edit = dialog.kind === 'create' || dialog.kind === 'edit'
   const oneShotOnly = definition?.kind === 'keeper' && (definition.delivery === 'receipt' || definition.watch !== null)
   const labels = dialog.kind === 'cancel'
-    ? '예정된 실행을 중단하고 Keeper 큐의 대기 요청을 회수합니다. 취소 기록은 전체 이력에서 확인할 수 있습니다.'
+    ? '예정된 실행을 중단하고 Keeper 대기열의 대기 요청을 회수합니다. 취소 기록은 전체 이력에서 확인할 수 있습니다.'
     : dialog.kind === 'delete'
       ? '이 예약과 보존된 실행 기록을 삭제합니다.'
-      : '현재 워크스페이스의 종료된 예약과 보존된 실행 기록을 정리합니다.'
+      : '현재 작업 공간의 종료된 예약과 보존된 실행 기록을 정리합니다.'
 
   const failure = validation ? (validation.field ? null : validation.message) : error
   useLayoutEffect(() => {
@@ -212,7 +212,7 @@ export function ScheduleActionDialog({ dialog, keepers, defaultKeeper, busy, err
                   <label htmlFor="schedule-delivery">전달 방식</label>
                   <select id="schedule-delivery" name="delivery" className="wk-select" defaultValue=${definition?.delivery ?? 'queue'}>
                     <option value="queue">Keeper 받은함</option>
-                    <option value="patchbay">패치베이 예약 신호</option>
+                    <option value="patchbay">Patchbay 예약 신호</option>
                   </select>
                 </div>
               `}

@@ -281,7 +281,7 @@ describe('Account tabs filter & keyboard navigation', () => {
 
     expect(container.querySelector('.ap-card-sub')?.textContent).toContain('관리자 전용 화면입니다.')
     expect(container.querySelector('[data-testid="account-changes-older"]')?.textContent)
-      .toBe('이보다 오래된 기록은 서버의 authz.jsonl 에 있습니다')
+      .toBe('이보다 오래된 기록은 서버의 authz.jsonl에 있습니다')
 
     const search = container.querySelector<HTMLInputElement>('[data-shortcut-search="true"]')!
     fireEvent.keyDown(window, { key: '/', code: 'Slash' })

@@ -97,7 +97,7 @@ export function KeeperChatComposer(props: {
         className="kp-textarea"
         rows=${mobile ? 1 : 3}
         placeholder=${mobile ? '메시지' : `${keeper.name}에게 메시지 입력…`}
-        aria-label="Keeper 채팅 입력"
+        aria-label="Keeper 대화 입력"
         value=${text}
         onInput=${(e: SyntheticEvent<HTMLTextAreaElement>) => {
           draft.text.value = e.currentTarget.value

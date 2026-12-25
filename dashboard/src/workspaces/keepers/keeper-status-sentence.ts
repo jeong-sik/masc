@@ -130,7 +130,7 @@ function actionRequired(reason: ActionReason | null, isPersonal: boolean): Keepe
       return sentence('bad', 'Keeper 설정이 잘못돼서 턴을 시작하지 못했습니다.', 'Keeper 설정을 고쳐 주세요.')
     case 'authorization_refused':
       return sentence('bad', '모델 제공자가 권한을 이유로 요청을 거절했습니다.', isPersonal
-        ? '이 Keeper의 주인이 「Personal」의 「이 Keeper의 모델」에서 다른 모델을 골라야 합니다.'
+        ? '이 Keeper의 소유자가 「개인 Keeper」의 「이 Keeper의 모델」에서 다른 모델을 골라야 합니다.'
         : '「설정」의 「모델 순서」에서 다른 순서를 고르세요.')
     case 'transcript_corruption':
       return sentence('bad', '대화 기록이 깨져서 다음 턴도 같은 곳에서 실패합니다.', '저장된 대화 기록 체크포인트를 지워 주세요.')
@@ -164,12 +164,12 @@ function operatorFault(
 
 function resting(releaseAt: string | null): KeeperStatusSentence {
   return releaseAt === null
-    ? sentence('warn', '부를 수 있는 모델이 모두 쉬고 있고, 언제 풀릴지는 알 수 없습니다.')
-    : sentence('warn', `부를 수 있는 모델이 모두 쉬어서 ${formatDueAt(releaseAt)}까지 일을 못 받습니다.`)
+    ? sentence('warn', '부를 수 있는 모델이 모두 휴식 중이며, 해제 시각을 알 수 없습니다.')
+    : sentence('warn', `부를 수 있는 모델이 모두 휴식 중이라 ${formatDueAt(releaseAt)}까지 작업을 받을 수 없습니다.`)
 }
 
 function ready(reading: KeeperStatusReading, health: 'healthy' | 'idle'): KeeperStatusSentence {
-  if (reading.keeper.active_turn !== null) return sentence('ok', '일하는 중입니다.')
+  if (reading.keeper.active_turn !== null) return sentence('ok', '작업 중입니다.')
   switch (reading.turnStatus) {
     case 'loading':
       return sentence('pending', '지금 일하는지 확인하는 중입니다.')

@@ -97,7 +97,7 @@ function layOutClaims() {
   })
 }
 
-async function openTab(section: 'Ordinary Memory Facts' | 'Source-Bound Memory Facts') {
+async function openTab(section: '일반 기억' | '근거 연결 기억') {
   const view = render(html`<${RoutedScreen} screen=${KeeperMemoryTab} keeperName=${KEEPER} ownership=${{ kind: 'operator' }} />`)
   fireEvent.click(view.getByRole('button', { name: '자세히 보기' }))
   const table = await waitFor(() => {
@@ -127,7 +127,7 @@ describe('Keeper memory fact tables', () => {
 
   it('opens with the fact seen last on top and says so in the header', async () => {
     serveMemory([ordinaryFact('a', 'seen first', 100), ordinaryFact('b', 'seen last', 300), ordinaryFact('c', 'seen between', 200)])
-    const { view, table } = await openTab('Ordinary Memory Facts')
+    const { view, table } = await openTab('일반 기억')
 
     expect(cells(table, 'Claim').map((cell) => cell.textContent?.trim())).toEqual(['seen last', 'seen between', 'seen first'])
     expect(table.querySelector('th[aria-sort="descending"]')?.textContent).toContain('마지막 확인')
@@ -153,13 +153,13 @@ describe('Keeper memory fact tables', () => {
 
   it('shows the head of a digest and keeps the whole of it as the tooltip', async () => {
     serveMemory([ordinaryFact('b', 'a claim', 300)], [sourceBoundFact('a bound claim')])
-    const { view, table } = await openTab('Ordinary Memory Facts')
+    const { view, table } = await openTab('일반 기억')
 
     const id = cells(table, 'ID')[0]?.querySelector('span')
     expect(id?.textContent).toBe('b'.repeat(8))
     expect(id?.getAttribute('title')).toBe(digest('b'))
 
-    const sha = view.container.querySelector('[aria-label="Source-Bound Memory Facts"] td[data-label="SHA256"] span')
+    const sha = view.container.querySelector('[aria-label="근거 연결 기억"] td[data-label="SHA256"] span')
     expect(sha?.textContent).toBe('e'.repeat(8))
     expect(sha?.getAttribute('title')).toBe(digest('e'))
   })
@@ -189,7 +189,7 @@ describe('Keeper memory fact tables', () => {
 
   it('marks the row picked for retraction', async () => {
     serveMemory([ordinaryFact('a', 'kept', 300), ordinaryFact('b', 'picked', 200)])
-    const { view, table } = await openTab('Ordinary Memory Facts')
+    const { view, table } = await openTab('일반 기억')
     const row = cells(table, 'Claim').find((cell) => cell.textContent?.includes('picked'))?.closest('tr')
     expect(row?.getAttribute('data-selected')).toBeNull()
 
@@ -203,7 +203,7 @@ describe('Keeper memory fact tables', () => {
   it('cuts a claim that runs past its lines and opens it on request', async () => {
     layOutClaims()
     serveMemory([ordinaryFact('a', 'a long claim', 300), ordinaryFact('b', 'a brief claim', 200)])
-    const { table } = await openTab('Ordinary Memory Facts')
+    const { table } = await openTab('일반 기억')
     const [long, brief] = cells(table, 'Claim')
 
     expect(brief?.querySelector('button')).toBeNull()
@@ -239,7 +239,7 @@ describe('Keeper memory fact tables', () => {
         sourceBoundFact('a long second claim', 'docs/guides/recovery.md'),
       ],
     )
-    const { table } = await openTab('Source-Bound Memory Facts')
+    const { table } = await openTab('근거 연결 기억')
     await waitFor(() => expect(table.querySelectorAll('td[data-label="Claim"] button')).toHaveLength(2))
 
     const first = cells(table, 'Claim').find((cell) => cell.textContent?.includes('first'))
@@ -259,7 +259,7 @@ describe('Keeper memory fact tables', () => {
         sourceBoundFact('the second claim', 'docs/guides/recovery.md'),
       ],
     )
-    const { view, table } = await openTab('Source-Bound Memory Facts')
+    const { view, table } = await openTab('근거 연결 기억')
     const rowOf = (word: string) => cells(table, 'Claim').find((cell) => cell.textContent?.includes(word))?.closest('tr')
     const second = rowOf('second')
     expect(second).toBeTruthy()
@@ -273,7 +273,7 @@ describe('Keeper memory fact tables', () => {
   it('shows the claims of another keeper cut, whatever was opened before', async () => {
     layOutClaims()
     serveMemory([ordinaryFact('a', 'a long claim', 300)])
-    const { view, table } = await openTab('Ordinary Memory Facts')
+    const { view, table } = await openTab('일반 기억')
     fireEvent.click(await waitFor(() => {
       const button = cells(table, 'Claim')[0]?.querySelector('button')
       expect(button).toBeTruthy()
@@ -286,7 +286,7 @@ describe('Keeper memory fact tables', () => {
     fireEvent.click(view.getByRole('button', { name: '자세히 보기' }))
 
     await waitFor(() => {
-      const claim = view.container.querySelector('[aria-label="Ordinary Memory Facts"] .kp-mem-claim')
+      const claim = view.container.querySelector('[aria-label="일반 기억"] .kp-mem-claim')
       expect(claim).toBeTruthy()
       expect(claim?.hasAttribute('data-open')).toBe(false)
     })
@@ -367,7 +367,7 @@ describe('Keeper memory fact tables', () => {
       return json({})
     }))
 
-    const { view } = await openTab('Ordinary Memory Facts')
+    const { view } = await openTab('일반 기억')
     expect(view.container.textContent).toContain('observations 27')
     expect(view.container.textContent).not.toContain('verified 0')
     expect(view.container.querySelector('[data-testid="keeper-mg-shell"]')).not.toBeNull()
@@ -447,7 +447,7 @@ describe('Keeper memory fact tables', () => {
       return json({})
     }))
 
-    const { view } = await openTab('Ordinary Memory Facts')
+    const { view } = await openTab('일반 기억')
     fireEvent.click(view.container.querySelector('[data-testid="mg-tab-merge"]')!)
     await waitFor(() => expect(view.container.textContent).toContain('기억 병합 · 변천 파이프라인'))
 

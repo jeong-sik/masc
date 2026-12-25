@@ -76,7 +76,7 @@ it('shows one loading status on the default Work route and retries a failed Goal
   const main = within(app.getByRole('main'))
   // The workspace entry has resolved and Goals itself has suspended.
   await waitFor(() => expect(chunk.mount).toHaveBeenCalled())
-  expect(main.getByRole('status').textContent).toBe('워크스페이스 불러오는 중…')
+  expect(main.getByRole('status').textContent).toBe('화면을 불러오는 중…')
   expect(chunk.load).toHaveBeenCalledTimes(1)
 
   chunk.fail(new Error('temporary module failure'))
@@ -95,7 +95,7 @@ it.each(['GoalsTab', 'WorkWorkspace'] as const)('can mount a cold %s on its own'
   const module = await import('./index')
   const view = render(routed(module[entry], props))
 
-  expect((await view.findByRole('status')).textContent).toBe('워크스페이스 불러오는 중…')
+  expect((await view.findByRole('status')).textContent).toBe('화면을 불러오는 중…')
   chunk.release(ready)
   await view.findByRole('heading', { name: 'Goals ready' })
   expect(view.queryByRole('status')).toBeNull()

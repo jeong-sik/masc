@@ -23,8 +23,8 @@ interface Props {
 
 export function KeeperGiftWindows(props: Props) {
   if (!canAccessKeeperPrivateContent(props.keeper.ownership, authSession.value)) {
-    return props.linked ? html`<section className="kp-card" aria-label="이어지는 창문">
-      <h3>이어지는 창문</h3><p role="status">이 Keeper의 선물 엽서를 열 권한이 없습니다.</p>
+    return props.linked ? html`<section className="kp-card" aria-label="선물 기록">
+      <h3>선물 기록</h3><p role="status">이 Keeper의 선물 엽서를 열 권한이 없습니다.</p>
     </section>` : null
   }
   return html`<${GiftShelf} key=${JSON.stringify([sessionEpoch.value, props.keeper.name, keeperOwnershipKey(props.keeper.ownership)])}
@@ -58,8 +58,8 @@ function GiftShelf({ keeper, linked }: Props) {
   const gift = gifts?.find(row => row.seq === selection) ?? gifts?.[0]
   if (!linked && !gift && !read.error) return null
 
-  return html`<section className="kp-card" aria-label="이어지는 창문" tabIndex="-1" ref=${gallery}>
-    <div className="kp-card-head"><h3>이어지는 창문</h3>
+  return html`<section className="kp-card" aria-label="선물 기록" tabIndex="-1" ref=${gallery}>
+    <div className="kp-card-head"><h3>선물 기록</h3>
       ${gifts && gifts.length > 1 && html`<label>선물 기록
         <select className="kp-select" value=${String(gift?.seq ?? '')} onChange=${(e: SyntheticEvent) =>
           setSelection(Number((e.currentTarget as HTMLSelectElement).value))}>
@@ -100,7 +100,7 @@ async function matchGift(receipt: GiftWindowReceipt, signal: AbortSignal): Promi
   }
   return sameGift(receipt, opposite.value[0]) && opposite.value[0]?.role !== receipt.role
     ? { kind: 'joined' }
-    : { kind: 'failure', message: '이 선물과 이어지는 창문을 찾을 수 없습니다.' }
+    : { kind: 'failure', message: '이 선물의 기록을 찾을 수 없습니다.' }
 }
 
 function GiftCard({ receipt, itemLabel, onChoose, refresh }: {
@@ -127,7 +127,7 @@ function GiftCard({ receipt, itemLabel, onChoose, refresh }: {
   const loading = wantPair && reveal === null
   if (reveal?.kind === 'source_lost') return html`<div className="kp-lifecycle-bar">
     <span role="alert">${reveal.message}</span>
-    <button type="button" className="btn-ghost" onClick=${() => void refresh()}>선물 엽서 다시 읽기</button>
+    <button type="button" className="btn-ghost" onClick=${() => void refresh()}>선물 엽서 다시 불러오기</button>
   </div>`
 
   const joined = reveal?.kind === 'joined'

@@ -19,7 +19,7 @@ function decodeKeeperPurgeResponse(value: unknown, requestedName: string): Keepe
   if (!isRecord(value) || value.ok !== true || value.accepted !== true
       || value.target_kind !== 'keeper' || value.keeper_name !== requestedName.trim()
       || typeof value.operation_id !== 'string' || value.operation_id.trim() === '') {
-    throw new Error('키퍼 삭제 접수 응답의 대상 또는 작업 ID가 올바르지 않습니다')
+    throw new Error('Keeper 삭제 접수 응답의 대상 또는 작업 ID가 올바르지 않습니다')
   }
   return {
     ok: true, accepted: true, target_kind: 'keeper',

@@ -76,9 +76,9 @@ const keeperFields = new Map<string, FieldCopy>([
     description: '「직접 켤 때만」을 고르면 서버를 다시 켤 때 함께 켜지지 않습니다. 모든 Keeper의 「스스로 일하기」가 꺼져 있으면 무엇을 골라도 스스로 깨어나지 않습니다.',
   }],
   ['keeper.instructions', { label: '개별 지시문', description: `공유 프롬프트 뒤에 붙습니다. ${LATER_IN_CLAUDE_CODE}` }],
-  ['keeper.mention_targets', { label: '멘션 이름', description: '보드에서 부를 이름을 쉼표로 구분하세요.' }],
+  ['keeper.mention_targets', { label: '멘션 이름', description: 'Board에서 부를 이름을 쉼표로 구분하세요.' }],
   ['keeper.board_interests', {
-    label: '보드 관심 주제',
+    label: 'Board 관심 주제',
     description: '멘션 없이도 읽을 주제를 쉼표로 구분하세요. 비우면 주제 검색을 끕니다.',
   }],
   ['keeper.skills.names', { label: '스킬', description: '패키지 이름을 쉼표로 구분하세요.' }],
@@ -92,8 +92,8 @@ const keeperFields = new Map<string, FieldCopy>([
   ['keeper.microvm_memory', { label: 'microVM 메모리', description: 'microVM 전용입니다. 2g, 512m처럼 적으세요. 비우면 모든 Keeper의 크기를 씁니다.' }],
   ['keeper.microvm_cpus', { label: 'microVM CPU 수', description: 'microVM 전용입니다. 비우면 모든 Keeper의 수를 씁니다.' }],
   ['keeper.observation_run', {
-    label: '관찰 실행 상자',
-    description: '승인 판정 전에 명령을 돌려 볼 상자를 고르세요. Docker에서는 쓸 수 없습니다.',
+    label: '샌드박스',
+    description: '승인 판정 전에 실행할 샌드박스를 선택하세요. Docker에서는 쓸 수 없습니다.',
   }],
   ['keeper.always_allow', {
     label: '도구 승인 생략',
@@ -101,7 +101,7 @@ const keeperFields = new Map<string, FieldCopy>([
   }],
   ['keeper.remote_endpoint', { label: '원격 SSH 연결', description: '명령을 실행할 때 쓰는 연결입니다. 등록한 SSH 서버에서 고릅니다.' }],
   ['keeper.tools.native', { label: 'CLI 내장 도구', description: 'Claude Code나 Codex가 처음부터 가진 도구입니다.' }],
-  ['keeper.tools.masc_enabled', { label: 'MASC 도구 사용', description: '워크스페이스 도구에 대한 접근을 허용합니다.' }],
+  ['keeper.tools.masc_enabled', { label: 'MASC 도구 사용', description: '작업 공간 도구에 대한 접근을 허용합니다.' }],
   ['keeper.tools.deny', { label: '차단할 도구', description: '모델에서 숨길 도구 이름을 쉼표로 구분하세요.' }],
   ['keeper.tools.attached_allow', { label: '허용할 연동 도구', description: '연결된 서비스의 도구 이름을 쉼표로 구분하세요.' }],
   ['keeper.voice_always_allow', {
@@ -110,7 +110,7 @@ const keeperFields = new Map<string, FieldCopy>([
   }],
   ['keeper.telemetry_feedback_enabled', {
     label: '추론 통계를 다음 턴에 포함',
-    description: '워크스페이스의 모델 오류율, 응답 지연, 토큰 사용량을 요약합니다. 기본 집계 기간은 24시간입니다.',
+    description: '작업 공간의 모델 오류율, 응답 지연, 토큰 사용량을 요약합니다. 기본 집계 기간은 24시간입니다.',
   }],
   ['keeper.telemetry_feedback_window_hours', { label: '추론 통계 집계 기간 (시간)', description: '추론 통계에 넣을 최근 시간입니다.' }],
   ['keeper.meter', { label: '사용량 표시줄', description: 'Keeper가 한 턴의 요청마다 자기 회차, 토큰, 비용을 봅니다.' }],

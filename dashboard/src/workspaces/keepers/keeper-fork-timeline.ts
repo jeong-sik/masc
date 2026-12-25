@@ -22,7 +22,7 @@ export function elapsed(seconds: number | null): string {
 export const kindName = { thought: '개인 작업', panel: '방송 패널', slack: 'Slack 스레드', discord: 'Discord 채널' } satisfies Record<KeeperFork['kind'], string>
 const phaseName = {
   awaiting_snapshot: '초대 확인 중', waiting: '대기', running: '실행 중', stopping: '중지 중',
-  dispatching: '전송 중', ready: '부모 큐 대기', joined: '부모 큐 도착',
+  dispatching: '전송 중', ready: '부모 대기열 대기', joined: '부모 대기열 도착',
 } satisfies Record<KeeperFork['phase'], string>
 const resultName = {
   proposed: '제안 작성', applied: '처리 확인', failed: '실패', handed_back: 'Keeper 턴으로 넘김',
@@ -43,7 +43,7 @@ function channelState(row: KeeperFork): { label: string; tone: string } | null {
   switch (row.result) {
     case null: return null
     case 'applied': return joined ? { label: channelWork.applied, tone: 'ok' } : { label: '대화 기록 대기', tone: 'info' }
-    case 'handed_back': return joined ? { label: channelWork.handed_back, tone: 'info' } : { label: 'Keeper 큐로 넘기는 중', tone: 'info' }
+    case 'handed_back': return joined ? { label: channelWork.handed_back, tone: 'info' } : { label: 'Keeper 대기열로 넘기는 중', tone: 'info' }
     case 'uncertain': return { label: channelWork.uncertain, tone: 'warn' }
     case 'cancelled': return { label: channelWork.cancelled, tone: 'warn' }
     // The decoder refuses these for a channel reply.
@@ -166,7 +166,7 @@ export function ForkDetail({ row, report }: { row: KeeperFork; report: ForkSnaps
       ${row.last_returned_at !== null && html`<dt>재대기</dt><dd>${elapsed((row.settled_at ?? report.sampled_at) - row.last_returned_at)}</dd>`}
       <dt>결과 기록 순번</dt><dd>${row.sequence ? `#${row.sequence} · ` : ''}${work}</dd>
       ${row.station_state && html`<dt>방송국 응답</dt><dd>${stationName[row.station_state]}</dd>`}
-      <dt>${!channel ? '부모 큐' : handedBack ? 'Keeper 큐' : '대화 기록'}</dt><dd>${joined ? showAt(row.joined_at!) : row.settled_at === null ? '결과 대기' : '도착 미확인'}</dd>
+      <dt>${!channel ? '부모 대기열' : handedBack ? 'Keeper 대기열' : '대화 기록'}</dt><dd>${joined ? showAt(row.joined_at!) : row.settled_at === null ? '결과 대기' : '도착 미확인'}</dd>
       ${!channel && html`<dt>턴 입력</dt><dd>${opening ? `#${opening.turn} · ${showAt(opening.at)}` : standby}</dd>`}
       ${row.observed_turns > 1 && html`<dt>확인한 턴</dt><dd>${row.observed_turns}회 · 최근 턴 표시</dd>`}
       ${usage && html`<dt>보관된 결과</dt><dd>입력 ${usage.input_tokens ?? '—'} · 출력 ${usage.output_tokens ?? '—'} 토큰</dd>`}
@@ -176,8 +176,8 @@ export function ForkDetail({ row, report }: { row: KeeperFork; report: ForkSnaps
     </dl>
     ${channel && !handedBack && html`<p>같은 대화에 결과를 기록합니다. 이 기록은 부모 턴을 새로 열지 않습니다.</p>`}
     ${channel && handedBack && html`<p>${joined
-      ? '보낸 답이 없어 이 메시지를 Keeper 의 다음 턴에 넘겼습니다. 같은 방의 다음 메시지는 그 턴을 기다립니다.'
-      : '보낸 답이 없어 이 메시지를 Keeper 의 다음 턴에 넘기는 중입니다.'}</p>`}
+      ? '보낸 답이 없어 이 메시지를 Keeper의 다음 턴에 넘겼습니다. 같은 방의 다음 메시지는 그 턴을 기다립니다.'
+      : '보낸 답이 없어 이 메시지를 Keeper의 다음 턴에 넘기는 중입니다.'}</p>`}
     ${channel && row.result === 'uncertain' && html`<p className="kf-warning">${joined
       ? '답이 방에 닿았는지 확인하지 못했습니다. 같은 답을 다시 보내지 않고, 방은 다음 메시지를 받습니다.'
       : '답이 방에 닿았는지 확인하지 못했습니다. 같은 답을 다시 보내지 않습니다. 대화 기록에 남긴 뒤 방이 다음 메시지를 받습니다.'}</p>`}

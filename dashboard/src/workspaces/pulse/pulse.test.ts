@@ -1340,13 +1340,13 @@ describe('PulseWorkspace DOM Integration', () => {
     await waitFor(() => expect(rows()).toHaveLength(5))
     expect(rows().map((row) => text(row, '.pulse-attn-title').replace(/\s*\(\d+\)$/, ''))).toEqual([
       '⚠ 도구 승인 요청 · bash',
-      '⚠ Channel Gate 승인 요청 · masc_git_push',
+      '⚠ 채널 Gate 승인 요청 · masc_git_push',
       'Keeper 질문',
       'Goal 완료 확인 · Ship the release',
       '검증이 판정 없이 멈춤 · Verify the fix',
     ])
     expect(rows().slice(1).map((row) => text(row, '.pulse-attn-detail'))).toEqual([
-      'sample-keeper · Auto Judge 완료 · Human 판단 필요',
+      'sample-keeper · 자동 판정 완료 · 운영자 판정이 필요합니다',
       'sample-keeper · Which branch?',
       'goal-1',
       'task-stopped · by=other-keeper · 판정을 받지 못함 · no evaluator runtime',
@@ -1361,9 +1361,9 @@ describe('PulseWorkspace DOM Integration', () => {
     const elsewherePill = view.container.querySelector('[data-attention-elsewhere="true"]')
     expect(elsewherePill?.textContent?.trim()).toBe('판정 대기 2건')
     expect(elsewherePill?.getAttribute('title'))
-      .toBe('목록 밖: 판정 중인 Channel Gate 1건 · 판정을 기다리는 검증 1건 (「승인 · 질문」·「Task」에 있음)')
+      .toBe('목록 밖: 판정 중인 채널 Gate 1건 · 판정을 기다리는 검증 1건 (「승인 · 질문」·「Task」에 있음)')
     expect(elsewherePill?.getAttribute('aria-label'))
-      .toBe('목록 밖: 판정 중인 Channel Gate 1건 · 판정을 기다리는 검증 1건 (「승인 · 질문」·「Task」에 있음)')
+      .toBe('목록 밖: 판정 중인 채널 Gate 1건 · 판정을 기다리는 검증 1건 (「승인 · 질문」·「Task」에 있음)')
 
     const go = (row: HTMLElement): void => {
       fireEvent.click([...row.querySelectorAll('button')].find((button) => button.textContent?.trim() === '이동')!)
@@ -1601,7 +1601,7 @@ describe('PulseWorkspace DOM Integration', () => {
     await waitFor(() => expect(empty()).not.toBeNull())
 
     act(() => { pendingGateApprovals.value = [heldGate('gate-1', 'blocked', Date.now() / 1000 - 30)] })
-    await waitFor(() => expect(titles()).toEqual(['⚠ Channel Gate 승인 요청 · masc_git_push']))
+    await waitFor(() => expect(titles()).toEqual(['⚠ 채널 Gate 승인 요청 · masc_git_push']))
     expect(empty()).toBeNull()
 
     // A row Auto Judge is deciding is not in the list, and the queue says one is elsewhere.
@@ -1610,7 +1610,7 @@ describe('PulseWorkspace DOM Integration', () => {
     const gateElsewhere = view.container.querySelector('[data-attention-elsewhere="true"]')
     expect(gateElsewhere?.textContent?.trim()).toBe('판정 대기 1건')
     expect(gateElsewhere?.getAttribute('title'))
-      .toBe('목록 밖: 판정 중인 Channel Gate 1건 (「승인 · 질문」·「Task」에 있음)')
+      .toBe('목록 밖: 판정 중인 채널 Gate 1건 (「승인 · 질문」·「Task」에 있음)')
 
     act(() => { pendingGateApprovals.value = [] })
     await waitFor(() => expect(view.container.querySelector('[data-attention-elsewhere="true"]')).toBeNull())
@@ -1636,13 +1636,13 @@ describe('PulseWorkspace DOM Integration', () => {
     const alerts = (): string =>
       [...view.container.querySelectorAll('[role="alert"]')].map((alert) => alert.textContent ?? '').join('\n')
     await waitFor(() => expect(unchecked()).toContain('검증 대기 (일부만 확인: 읽기 불가 3건)'))
-    expect(unchecked()).not.toContain('Channel Gate')
+    expect(unchecked()).not.toContain('채널 Gate')
     expect(alerts()).toContain('Goal 확인 조회 실패: HTTP 503')
     expect(view.container.querySelector('[data-testid="pulse-attn-empty"]')).toBeNull()
 
     // The read came back without that queue: now it is unchecked.
     act(() => { hitlLoading.value = false })
-    await waitFor(() => expect(unchecked()).toContain('Channel Gate (조회 대기)'))
+    await waitFor(() => expect(unchecked()).toContain('채널 Gate (조회 대기)'))
     expect(view.container.querySelector('.pulse-attn-list')).toBeNull()
     expect(view.container.querySelector('[data-testid="pulse-attn-empty"]')).toBeNull()
 
@@ -1690,7 +1690,7 @@ describe('PulseWorkspace DOM Integration', () => {
       shellReads.map((name) => fetchMock.mock.calls.filter(([input]) => String(input).includes(name)).length)
     const titles = (): string[] =>
       [...view.container.querySelectorAll('.pulse-attn-row .pulse-attn-title')].map((el) => el.textContent?.trim() ?? '')
-    await waitFor(() => expect(alerts()).toContain('Channel Gate 조회 실패: HTTP 503'))
+    await waitFor(() => expect(alerts()).toContain('채널 Gate 조회 실패: HTTP 503'))
     // Coming on screen reads Pulse's own sources and leaves the shell's alone.
     expect(asked()).toEqual([0, 0, 0, 0, 0])
     expect(titles()).toEqual([])
@@ -1700,7 +1700,7 @@ describe('PulseWorkspace DOM Integration', () => {
     expect(asked()).toEqual([1, 1, 1, 1, 1])
     // The held call says when it lapses.
     expect(view.container.querySelectorAll('[data-testid="pulse-attn-expiry"]')).toHaveLength(1)
-    await waitFor(() => expect(alerts()).not.toContain('Channel Gate 조회 실패'))
+    await waitFor(() => expect(alerts()).not.toContain('채널 Gate 조회 실패'))
   })
 
   it('marks the queue late once a re-read of the shell lists has been out for a while, and not while the first is', async () => {

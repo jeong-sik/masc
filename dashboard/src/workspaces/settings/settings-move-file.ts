@@ -24,7 +24,7 @@ export function readMoveFile(text: string): MoveFile {
     throw new Error('이전 버전에서 만든 파일입니다. 두 서버를 같은 버전으로 맞춘 뒤 다시 내보내세요.')
   }
   if (!isRecord(raw) || (raw.settings === undefined && raw.secrets === undefined)) {
-    throw new Error('masc 가 내보낸 파일이 아닙니다.')
+    throw new Error('MASC가 내보낸 파일이 아닙니다.')
   }
   return { settings: raw.settings, secrets: raw.secrets }
 }

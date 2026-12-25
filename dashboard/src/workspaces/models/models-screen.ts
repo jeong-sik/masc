@@ -241,7 +241,7 @@ function Unread({ reason }: { readonly reason: string }) {
     <${Head} />
     <${Banner}
       text=${`${say('모델 설정을 읽지 못했습니다.', 'Could not read the model settings.')} ${reason}`.trim()}
-      action=${say('다시 읽기', 'Read again')} onAct=${() => readAgain(canManageWorkspaceContent(authSession.peek()))}
+      action=${say('다시 불러오기', 'Reload')} onAct=${() => readAgain(canManageWorkspaceContent(authSession.peek()))}
     />
   `
 }

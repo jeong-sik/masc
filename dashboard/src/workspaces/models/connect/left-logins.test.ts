@@ -77,7 +77,7 @@ it('says that the folders could not be read, reads them again, and shows nothing
   const answer = vi.fn(async () => json({ error: 'locked' }, 503))
   vi.stubGlobal('fetch', answer)
   const { container } = await open()
-  const again = async () => within(await screen.findByRole('alert')).getByRole('button', { name: '다시 읽기' })
+  const again = async () => within(await screen.findByRole('alert')).getByRole('button', { name: '다시 불러오기' })
   await again()
   answer.mockImplementation(async () => json({ accounts: [folder('codex', 'k1', { state: 'read', email: 'ada@example.test', plan: [] })] }))
   fireEvent.click(await again())

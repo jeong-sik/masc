@@ -298,7 +298,7 @@ async function writePreset(job: {
     case 'saved':
       return { kind: 'saved', patch: res.value.patch, written }
     case 'already_exists':
-      return failed(`${res.value.id} 은 이미 저장돼 있어 덮어쓰지 않았습니다. 새로고침으로 목록을 다시 읽은 뒤 적용해 주세요.`, '')
+      return failed(`${res.value.id}은(는) 이미 저장돼 있어 덮어쓰지 않았습니다. 새로고침으로 목록을 다시 읽은 뒤 적용해 주세요.`, '')
     case 'validation_failure':
     case 'authority_denied':
     case 'walk_refused':

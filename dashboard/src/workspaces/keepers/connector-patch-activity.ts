@@ -49,7 +49,7 @@ const connection = { providerId: 'patchbay', providerLabel: 'Patchbay' } as cons
 
 const operations = {
   signal: '마지막 신호',
-  pending: 'Keeper 큐에 남음',
+  pending: 'Keeper 대기열에 남음',
   attention: '전하지 않음',
 } as const satisfies Record<TimelinePatch['outcome'], TimelinePatch['operation']>
 
@@ -92,7 +92,7 @@ function patchActivity(data: Snapshot): Observation {
       if (waiting != null && waiting.rowCount > 0) {
         rows.push(observation({
           ...base, id: JSON.stringify(['queued', patch.id, cable.id]), ts: waiting.oldestAt ?? Number.NaN,
-          outcome: 'pending', status: `큐에 남은 사건 ${waiting.rowCount}건`,
+          outcome: 'pending', status: `대기열에 남은 사건 ${waiting.rowCount}건`,
         }))
       }
       for (const one of passage.undelivered) {

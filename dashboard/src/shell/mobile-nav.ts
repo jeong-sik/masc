@@ -160,7 +160,7 @@ export function MobileNav(): ReactElement {
             }}
           >
             <${ShellIcon} name="layers" size=${16} />
-            <span>대기열과 컨텍스트</span>
+            <span>대기열 · 컨텍스트</span>
           </button>
           <button
             type="button"
@@ -171,7 +171,7 @@ export function MobileNav(): ReactElement {
             }}
           >
             <${ShellIcon} name="alert" size=${16} />
-            <span>장애 기록 ${unreadInc > 0 ? html`(<span className="tnum">${unreadInc}</span>)` : ''}</span>
+            <span>장애 이력 ${unreadInc > 0 ? html`(<span className="tnum">${unreadInc}</span>)` : ''}</span>
           </button>
         </div>
       </div>
@@ -221,7 +221,7 @@ export function MobileNav(): ReactElement {
         onClick=${() => { mobileMoreOpen.value = !moreOpen }}
       >
         <${ShellIcon} name="more" size=${18} />
-        <span>More</span>
+        <span>더 보기</span>
         ${unreadInc > 0 && html`<span className="ap-mobile-count tnum" aria-hidden="true">${unreadInc}</span>`}
       </button>
     </nav>

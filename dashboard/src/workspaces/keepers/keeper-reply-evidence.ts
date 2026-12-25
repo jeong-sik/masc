@@ -111,7 +111,7 @@ function RecordedInputOverview({ snapshot, selectedIndex, wireRows, onOpenInput,
   return html`
     <figure className="kp-reply-input-overview" aria-labelledby=${captionId}>
       <figcaption id=${captionId}>
-        <span>공급자 변환 전 입력</span>
+        <span>제공자 변환 전 입력</span>
         <span className="tnum">${snapshot.parts.length}개 · 저장 순서</span>
       </figcaption>
       <div className="kp-reply-input-band" aria-hidden="true" style=${bandStyle}>

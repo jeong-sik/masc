@@ -989,7 +989,7 @@ export function classifyQuotaScope(
     return {
       kind: 'overage',
       inUse: overageInUse,
-      badge: overageInUse ? '추가 크레딧 사용 중' : '추가 크레딧 활성',
+      badge: overageInUse ? '추가 크레딧 사용 중' : '추가 크레딧 대기',
     }
   }
 

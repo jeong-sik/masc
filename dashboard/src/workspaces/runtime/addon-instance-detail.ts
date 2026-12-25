@@ -277,7 +277,7 @@ export function buildAction(variant: Json, draft: Readonly<Record<string, string
       try {
         action.push([name, JSON.parse(text) as unknown])
       } catch {
-        throw new Error(`${name}: JSON 이 아닙니다.`)
+        throw new Error(`${name}: JSON이 아닙니다.`)
       }
     }
   }

@@ -131,7 +131,7 @@ export function ModelPicker({ uses, calls, isPicked, onPick }: ModelPickerProps)
           aria-autocomplete="list"
           aria-activedescendant=${current === -1 ? undefined : optionId(current)}
           aria-label=${say('모델 찾기', 'Find a model')}
-          placeholder=${say('모델이나 서비스 이름', 'Model or service name')}
+          placeholder=${say('모델이나 제공자 이름', 'Model or service name')}
           autoComplete="off"
           spellCheck=${false}
           value=${query}
@@ -179,7 +179,7 @@ export function ModelPicker({ uses, calls, isPicked, onPick }: ModelPickerProps)
           </div>
         `)}
         ${unfit.map(({ name, label }) => html`
-          <p key=${name} className="mdl-options-none">${say(`${label} 서비스의 이 모델은 이 일을 할 수 없습니다.`, `The one of ${label} cannot do this.`)}</p>
+          <p key=${name} className="mdl-options-none">${say(`${label} 제공자의 이 모델은 이 일을 할 수 없습니다.`, `The one of ${label} cannot do this.`)}</p>
         `)}
         ${!rows.some((row) => row.kind === 'model') && unfit.length === 0 && html`<p className="mdl-options-none">${say('맞는 모델이 없습니다.', 'No model matches.')}</p>`}
       </div>

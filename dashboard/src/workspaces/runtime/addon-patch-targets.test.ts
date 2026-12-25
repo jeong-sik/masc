@@ -495,7 +495,7 @@ it('stops an in-flight edit when the locked server comparison fails', async () =
   await t.screen.findByRole('alert')
   expect(t.savePatch).toHaveBeenCalledWith(patch.id, reassigned.toml, false, patch.revision)
   expect(t.screen.queryByRole('button', { name: '연결 저장' })).toBeNull()
-  expect(t.screen.getByRole('button', { name: '다시 읽기' })).toBeTruthy()
+  expect(t.screen.getByRole('button', { name: '다시 불러오기' })).toBeTruthy()
 })
 
 it.each(['member', 'group', 'output', 'installation'] as const)('marks an acknowledged write for recheck on %s drift', async drift => {
@@ -541,7 +541,7 @@ it('retains edits on authority denial and asks to read back an unconfirmed write
   expect(t.screen.getByLabelText('초안 검토 담당자')).toHaveProperty('value', solo)
   t.savePatch.mockResolvedValueOnce(ok({ kind: 'saved', patch: reassigned }))
   t.save()
-  await t.screen.findByRole('button', { name: '다시 읽기' })
+  await t.screen.findByRole('button', { name: '다시 불러오기' })
   expect(t.screen.queryByRole('status')).toBeNull()
   expect(t.savePatch).toHaveBeenCalledTimes(2)
 })

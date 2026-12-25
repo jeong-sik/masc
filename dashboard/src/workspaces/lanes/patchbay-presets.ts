@@ -26,7 +26,7 @@ export interface PatchbayPresetCategoryMeta {
 const CATEGORY_SECTIONS: { readonly [K in PatchbayTemplateCategory]: { readonly id: K; readonly label: string } } = {
   starter: { id: 'starter', label: '입문 · 1~2선 기본 패치' },
   tools_addons: { id: 'tools_addons', label: '도구 감지 · Add-on 패치' },
-  operations: { id: 'operations', label: '운영 · 검증 보고 · 보드 순찰' },
+  operations: { id: 'operations', label: '운영 · 검증 보고 · Board 순찰' },
   // A category named after a kind uses that kind's one name.
   pipeline: { id: 'pipeline', label: `${LANE_ARCHETYPE_META.pipeline.label} (심화)` },
 }

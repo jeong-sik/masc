@@ -15,7 +15,7 @@ function restartNote(provider: WebhookTunnelProviderId, state: WebhookTunnelStat
       return '서버를 다시 켜면 터널이 꺼집니다. 주소는 이 기기의 Tailscale 이름이라, 여기서 다시 켜면 같은 주소를 씁니다.'
     case 'cloudflared': {
       const lead = state === 'running' ? '이 주소는 임시입니다.' : 'Cloudflare Quick Tunnel 주소는 임시입니다.'
-      return `${lead} 서버를 다시 켜면 터널이 꺼지고, 다시 켜면 주소가 바뀝니다. 외부 서비스에 등록한 Webhook 은 새 주소로 다시 등록해야 합니다.`
+      return `${lead} 서버를 다시 켜면 터널이 꺼지고, 다시 켜면 주소가 바뀝니다. 외부 서비스에 등록한 Webhook은 새 주소로 다시 등록해야 합니다.`
     }
   }
 }
@@ -80,11 +80,11 @@ export function PatchbayWebhookTunnelStrip() {
       <div className="pb-wiz-tunnel-head">
         <span>${status.state === 'starting'
           ? '공개 HTTPS 터널을 여는 중입니다.'
-          : '공개 HTTPS 터널이 꺼져 있습니다. 터널 주소로 등록한 외부 Webhook 은 지금 도착하지 않습니다.'}</span>
+          : '공개 HTTPS 터널이 꺼져 있습니다. 터널 주소로 등록한 외부 Webhook은 지금 도착하지 않습니다.'}</span>
         ${provider !== null && html`
           <div className="pb-wiz-tunnel-actions">
             ${installed.length > 1 && html`
-              <div className="pb-wiz-tunnel-providers" role="group" aria-label="터널 공급자 선택">
+              <div className="pb-wiz-tunnel-providers" role="group" aria-label="터널 제공자 선택">
                 ${installed.map((p) => html`
                   <button
                     key=${p.id}
@@ -118,7 +118,7 @@ export function PatchbayWebhookTunnelStrip() {
         ? html`<span className="pb-wiz-tunnel-scope">${restartNote(provider, status.state)}</span>`
         : html`
             <div className="pb-wiz-tunnel-row">
-              <span>호스트 PATH 에 터널 도구가 없습니다:</span>
+              <span>호스트 PATH에 터널 도구가 없습니다:</span>
               ${status.availableProviders.map((p) => html`<code key=${p.id} className="mono">${p.installHint}</code>`)}
             </div>
           `}

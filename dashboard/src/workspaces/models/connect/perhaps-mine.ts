@@ -22,7 +22,7 @@ export function PerhapsMine({ flow, row, outcome }: {
   const settle = (isMine: boolean) => () => { void flow.settle(row, isMine) }
   return html`
     <div ref=${holder} className="mdl-ask" role="group" aria-label=${say('연결한 계정 확인', 'Which account it is')} data-testid="connect-perhaps">
-      <p role="alert">${outcomeWords(outcome, stored)} ${say('방금 연결한 계정이 맞나요?', 'Is it the one you just connected?')}</p>
+      <p role="alert">${outcomeWords(outcome, stored)} ${say('방금 연결한 계정이 맞습니까?', 'Is it the one you just connected?')}</p>
       <div className="mdl-form-acts">
         <${Press} look="primary" onPress=${settle(true)}>${say('맞습니다', 'Yes, it is')}<//>
         <${Press} onPress=${settle(false)}>${say('아닙니다', 'No')}<//>

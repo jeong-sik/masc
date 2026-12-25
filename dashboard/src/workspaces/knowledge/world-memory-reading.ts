@@ -11,7 +11,7 @@ import { hasPartialWorldHistory, type WorldClaimRow, type WorldDiffViewModel } f
 import './world-memory-reading.css'
 
 const LENSES = [
-  ['recent', '최근 변화'], ['changed', '변화가 잦은 기억'], ['participants', '현재 참여 키퍼순'],
+  ['recent', '최근 변화'], ['changed', '변화가 잦은 기억'], ['participants', '현재 참여 Keeper순'],
 ] as const
 type Lens = typeof LENSES[number][0]
 const dateStyle = { dateStyle: 'medium', timeStyle: 'short' } as const
@@ -142,7 +142,7 @@ export function WorldMemoryReading(props: {
     ${lens !== 'participants' && unresolvedRelations > 0 && html`<p className="wc-coverage">이 기간의 공개 관계 추가 ${unresolvedRelations}건은 연결된 기억의 원문을 확인할 수 없습니다.</p>`}
     ${status !== 'ready' && html`<p className="wc-empty" role="status">${subject}${status === 'loading' ? '을 불러오는 중입니다.'
       : status === 'failed' ? '을 불러오지 못했습니다.' : '을 확인할 수 없습니다.'}</p>`}
-    ${currentFallback && html`<h2>현재 공유된 기억 · 참여 키퍼순</h2>`}
+    ${currentFallback && html`<h2>현재 공유된 기억 · 참여 Keeper순</h2>`}
     ${status === 'ready' && (rows.length === 0 || currentFallback) && html`<p className="wc-empty" role="status">${lens === 'participants' ? '현재 조회된 공유 기억이 없습니다.'
         : partial ? '확인 가능한 변경 기록에서 이 조건에 맞는 기억을 찾지 못했습니다.'
         : lens === 'changed' ? '조회한 기간에 기억의 수정, 지지 변화, 철회 또는 공개 관계 추가가 없습니다.' : '조회한 기간의 기록에 공유 기억의 변화가 없습니다.'}</p>`}
@@ -154,7 +154,7 @@ export function WorldMemoryReading(props: {
           return html`<li key=${row.key}>
             <h2>${heading}</h2>
             ${ranking === 'participants' ? html`<p className="wm-reading-meta">${row.participants.length
-              ? '현재 참여 ' + row.participants.length + '명 · ' + row.participants.join(', ') : '참여 키퍼 미기록'}</p>`
+              ? '현재 참여 ' + row.participants.length + '명 · ' + row.participants.join(', ') : '참여 Keeper 미기록'}</p>`
               : event && html`<${RecordText} event=${event} heading=${heading} />`}
             ${ranking === 'changed' && html`<p className="wm-reading-meta">이 기간에 기록된 변화 ${row.revisions}건</p>`}
             <div className="wm-reading-actions">

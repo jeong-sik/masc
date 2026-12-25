@@ -47,7 +47,7 @@ const unread = () => new RoleError(say('서버가 지금 부르는 모델을 읽
 
 async function operator({ target, epoch }: Owner, body: Record<string, unknown>) {
   const result = await callOperator(epoch, untilAnswered(), target.address, body)
-  if (!result) throw new RoleError(say('플러그인과 이어지지 않았습니다. 플러그인이 켜져 있는지 확인하세요.', 'The plugin did not answer. See whether it is running.'))
+  if (!result) throw new RoleError(say('Add-on과 이어지지 않았습니다. Add-on이 켜져 있는지 확인하세요.', 'The Add-on did not answer. See whether it is running.'))
   return result
 }
 
@@ -66,8 +66,8 @@ async function askPanel(owner: Owner, save?: { expected_revision: string; plan: 
   if (reply.status !== 'confirmed') {
     const why = isRecord(reply.result) && typeof reply.result.message === 'string' ? ` ${reply.result.message}` : ''
     throw new RoleError(save
-      ? say(`플러그인이 명단을 받지 않았습니다.${why}`, `The plugin did not take the list.${why}`)
-      : say('플러그인이 검수자 명단을 알려 주지 않았습니다.', 'The plugin did not give its reviewers.'))
+      ? say(`Add-on이 명단을 받지 않았습니다.${why}`, `The Add-on did not take the list.${why}`)
+      : say('Add-on이 검수자 명단을 알려 주지 않았습니다.', 'The Add-on did not give its reviewers.'))
   }
   return { result: reply.result }
 }
@@ -132,7 +132,7 @@ export async function loadRoles(owner: Owner): Promise<RoleReading> {
 
 /** Has the plugin write down who reviews in some roles, `null` for whoever the job calls. It refuses when somebody changed its lists meanwhile. */
 export async function saveVoters(owner: Owner, { panel: read, names }: RoleReading, lists: ReadonlyMap<string, readonly Voter[] | null>): Promise<void> {
-  if (read.revision === null) throw new RoleError(say('이 플러그인은 검수자 명단을 두지 않습니다.', 'This plugin keeps no list of reviewers.'))
+  if (read.revision === null) throw new RoleError(say('이 Add-on은 검수자 명단을 두지 않습니다.', 'This Add-on keeps no list of reviewers.'))
   const plan: Record<string, readonly Voter[]> = { ...read.plan }
   for (const [role, voters] of lists) {
     if (voters) plan[role] = voters
@@ -140,6 +140,6 @@ export async function saveVoters(owner: Owner, { panel: read, names }: RoleReadi
   }
   const panel = panelOf(owner, await askPanel(owner, { expected_revision: read.revision, plan }), names)
   if (panel.unreadable || !samePlan(panel.plan, plan)) {
-    throw new RoleError(say('플러그인이 다른 명단을 돌려줬습니다. 명단을 확인하세요.', 'The plugin gave back other reviewers. Check them.'))
+    throw new RoleError(say('Add-on이 다른 명단을 돌려줬습니다. 명단을 확인하세요.', 'The Add-on gave back other reviewers. Check them.'))
   }
 }

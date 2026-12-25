@@ -372,7 +372,7 @@ export function formatBasisLabel(basis: KeeperFactBasis): string {
     case 'observed':
       return '관측'
     case 'observed_board':
-      return basis.commentId ? `보드 ${basis.postId}#${basis.commentId}` : `보드 ${basis.postId}`
+      return basis.commentId ? `Board ${basis.postId}#${basis.commentId}` : `Board ${basis.postId}`
     case 'derived':
       return `유도 (${basis.derivations.length})`
     case 'personal':

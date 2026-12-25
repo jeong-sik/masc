@@ -96,7 +96,7 @@ function AssignAll({ owner, reading, waits, trouble, teams }: {
   const canAssign = waits === null && teams.every(([role, team]) => votersOf(role, team, reading).ok)
   return html`
     <p role="alert" className="arp-warning">${say(
-      '플러그인이 저장해 둔 검수자 명단을 읽지 못해 검수를 시작하지 않습니다. 역할마다 인원과 모델 고정을 다시 정하고 배정하세요. 멈춘 의뢰는 그 뒤에 다시 여세요.',
+      'Add-on이 저장해 둔 검수자 명단을 읽지 못해 검수를 시작하지 않습니다. 역할마다 인원과 모델 고정을 다시 정하고 배정하세요. 멈춘 의뢰는 그 뒤에 다시 여세요.',
       'The plugin cannot read the reviewers it has saved, and starts no review. Set how many review in each role and whether one is pinned, and assign them. Then reopen the commissions that stopped.',
     )}</p>
     ${trouble !== null && html`<p role="alert" className="arp-warning">${trouble}</p>`}
@@ -135,7 +135,7 @@ function Roles({ target, epoch, onRead }: Omit<Props, 'module' | 'expanded'> & {
     return () => { isLeft = true }
   }, [asOf])
 
-  const readAgain = trouble !== null && html`<${Banner} text=${trouble} action=${say('다시 읽기', 'Read again')} onAct=${() => setRound(round + 1)} />`
+  const readAgain = trouble !== null && html`<${Banner} text=${trouble} action=${say('다시 불러오기', 'Reload')} onAct=${() => setRound(round + 1)} />`
   if (!read) return readAgain || html`<p role="status">${say('검수 역할을 읽는 중입니다.', 'Reading the roles.')}</p>`
 
   const { reading } = read
@@ -189,7 +189,7 @@ function withoutSettings(trouble: string | null) {
     ? html`<p role="status">${say('모델 설정을 읽는 중입니다.', 'Reading the model settings.')}</p>`
     : html`<${Banner}
         text=${`${say('모델 설정을 읽지 못했습니다.', 'Could not read the model settings.')} ${trouble}`.trim()}
-        action=${say('다시 읽기', 'Read again')} onAct=${() => { void modelsRead.refresh('manual') }}
+        action=${say('다시 불러오기', 'Reload')} onAct=${() => { void modelsRead.refresh('manual') }}
       />`
 }
 

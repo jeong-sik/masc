@@ -10,7 +10,7 @@
  * the cable ever did.
  * A line that added a row to a Keeper's queue also says whether the queue held the row at that read
  * (`patchbay-queued-rows.ts`).
- * The list is read when the reader opens it and on 다시 읽기. It does not refresh by itself.
+ * The list is read when the reader opens it and on 다시 불러오기. It does not refresh by itself.
  * The rack's read of the whole record says from when the record holds lines and how many lines it could not
  * read; the list says both, since its counts depend on them.
  */
@@ -192,7 +192,7 @@ export const CABLE_PASSAGES_TEXT = {
   open: PASSAGE_RECORD_WORD,
   region: `이 케이블의 ${PASSAGE_RECORD_WORD}`,
   reading: `${PASSAGE_RECORD_WORD}을 읽는 중…`,
-  reread: '다시 읽기',
+  reread: '다시 불러오기',
   none: `이 케이블의 ${PASSAGE_RECORD_WORD}이 남아 있지 않습니다.`,
 } as const
 

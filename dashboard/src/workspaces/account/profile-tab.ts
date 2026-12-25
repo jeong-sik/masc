@@ -102,7 +102,7 @@ export function ProfileSessionsTab({
     const label = wsLabel.trim()
     const baseUrl = wsBaseUrl.trim()
     if (!label) {
-      setWsError('워크스페이스 이름을 입력하세요.')
+      setWsError('작업 공간 이름을 입력하세요.')
       return
     }
     const path = baseUrl === '' ? '' : workspacePath(baseUrl)
@@ -123,14 +123,14 @@ export function ProfileSessionsTab({
     ])
     setWsLabel('')
     setWsBaseUrl('')
-    pushShellToast(`워크스페이스 추가됨: ${label}`, 'success')
+    pushShellToast(`작업 공간 추가됨: ${label}`, 'success')
   }
 
   const handleRemoveWorkspace = (id: string) => {
     if (targets.length <= 1) return
     const label = targets.find((t) => t.id === id)?.label ?? id
     registerWorkspaceTargets(targets.filter((t) => t.id !== id))
-    pushShellToast(`워크스페이스 제거됨: ${label}`, 'info')
+    pushShellToast(`작업 공간 제거됨: ${label}`, 'info')
   }
 
   return html`
@@ -168,7 +168,7 @@ export function ProfileSessionsTab({
 
       <section className="ap-card">
         <header className="ap-card-head">
-          <h2 className="ap-card-title">워크스페이스 (${targets.length})</h2>
+          <h2 className="ap-card-title">작업 공간 (${targets.length})</h2>
         </header>
 
         <ul className="ap-acct-list">
@@ -189,7 +189,7 @@ export function ProfileSessionsTab({
                         className="btn-ghost"
                         onClick=${() => {
                           if (selectWorkspace(target.id)) {
-                            pushShellToast(`워크스페이스 전환: ${target.label}`, 'info')
+                            pushShellToast(`작업 공간 전환: ${target.label}`, 'info')
                             void startObserverStream()
                           }
                         }}
@@ -214,7 +214,7 @@ export function ProfileSessionsTab({
 
         <form className="ap-form-row" onSubmit=${handleAddWorkspace}>
           <label className="ap-field">
-            <span>워크스페이스 이름</span>
+            <span>작업 공간 이름</span>
             <input
               type="text"
               className="ap-input"
@@ -233,7 +233,7 @@ export function ProfileSessionsTab({
               onInput=${(e: SyntheticEvent) => setWsBaseUrl((e.currentTarget as HTMLInputElement).value)}
             />
           </label>
-          <button type="submit" className="btn-ghost">워크스페이스 추가</button>
+          <button type="submit" className="btn-ghost">작업 공간 추가</button>
         </form>
         ${wsError && html`<div className="ap-inline-alert ap-inline-alert--err" role="alert">${wsError}</div>`}
       </section>

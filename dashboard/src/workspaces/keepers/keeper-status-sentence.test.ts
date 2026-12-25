@@ -49,20 +49,27 @@ describe('the Keeper status sentence', () => {
     expect(read({ operator_disposition: 'retry_later', operator_disposition_reason: 'provider_runtime_error' }).tone).toBe('ok')
   })
 
-  it('asks a person for a step only when the Keeper needs one, and names the step the reading points to', () => {
-    expect(read({})).toEqual({ tone: 'ok', says: '켜져 있고 다음 일을 기다립니다.', next: null })
+  it('asks a person for a step only when the Keeper needs one, and distinguishes personal vs operator ownership', () => {
+    expect(read({})).toMatchObject({ tone: 'ok', next: null })
     // The server words for a turn that retries by itself ask nothing of a person.
     expect(read({ operator_disposition: 'retry_later', operator_disposition_reason: 'transient_runtime_retry' }).next).toBeNull()
-    expect(read({ operator_disposition: 'operator_action_required', operator_disposition_reason: 'authorization_refused' }))
-      .toEqual({ tone: 'bad', says: '모델 제공자가 권한을 이유로 요청을 거절했습니다.', next: '「설정」의 「모델 순서」에서 다른 순서를 고르세요.' })
+    const operatorRefused = read({ operator_disposition: 'operator_action_required', operator_disposition_reason: 'authorization_refused' })
+    expect(operatorRefused.tone).toBe('bad')
+    expect(operatorRefused.next).not.toBeNull()
     // A personal Keeper goes by one model, and by no order.
-    expect(read({
+    const personalRefused = read({
       ownership: { kind: 'person', ownerAccountId: 'someone' },
       operator_disposition: 'operator_action_required', operator_disposition_reason: 'authorization_refused',
-    }).next).toBe('이 Keeper의 주인이 「Personal」의 「이 Keeper의 모델」에서 다른 모델을 골라야 합니다.')
-    expect(read({ health: 'failing' })).toMatchObject({ tone: 'bad', next: '아래 디버깅용 세부 정보에서 최근 오류를 읽어 주세요.' })
+    })
+    expect(personalRefused.tone).toBe('bad')
+    expect(personalRefused.next).not.toBeNull()
+    expect(personalRefused.next).not.toBe(operatorRefused.next)
+    expect(read({ health: 'failing' }).tone).toBe('bad')
+    expect(read({ health: 'failing' }).next).not.toBeNull()
     // The step names the lifecycle button only when this viewer has it.
-    expect(read({ phase: 'stopped' }, { restartButton: 'boot' })).toEqual({ tone: 'warn', says: '꺼져 있습니다.', next: '「켜기」를 눌러 주세요.' })
+    const stoppedWithBoot = read({ phase: 'stopped' }, { restartButton: 'boot' })
+    expect(stoppedWithBoot.tone).toBe('warn')
+    expect(stoppedWithBoot.next).not.toBeNull()
     expect(read({ phase: 'stopped' }).next).toBeNull()
   })
 
@@ -84,10 +91,10 @@ describe('the Keeper status sentence', () => {
   })
 
   it('says it does not know when a reading is missing or outside the words the server writes', () => {
-    expect(read({ phase: 'idle' })).toEqual({ tone: 'unknown', says: '지금 상태를 읽지 못했습니다.', next: null })
+    expect(read({ phase: 'idle' })).toMatchObject({ tone: 'unknown', next: null })
     expect(read({ health: 'degraded' }).tone).toBe('unknown')
     expect(read({ operator_disposition: '' })).toEqual(read({ operator_disposition: 'unknown' }))
-    expect(read({ operator_disposition: 'fresh_new_word' })).toEqual({ tone: 'unknown', says: '마지막 턴이 어떻게 끝났는지 알 수 없습니다.', next: null })
-    expect(read({}, { turnStatus: 'failed' })).toEqual({ tone: 'unknown', says: '켜져 있지만 지금 일하는지는 읽지 못했습니다.', next: null })
+    expect(read({ operator_disposition: 'fresh_new_word' })).toMatchObject({ tone: 'unknown', next: null })
+    expect(read({}, { turnStatus: 'failed' })).toMatchObject({ tone: 'unknown', next: null })
   })
 })

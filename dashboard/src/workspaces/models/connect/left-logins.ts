@@ -105,7 +105,7 @@ export function LeftLogins({ session, connections, query }: { readonly session: 
     return html`
       <div className="mdl-note" role="alert">
         <p className="mdl-note-text">${say('남은 로그인 폴더를 읽지 못했습니다.', 'Could not read the login folders that are left.')} ${read.error.message}</p>
-        <div className="mdl-note-acts"><${Press} onPress=${() => { void look() }}>${say('다시 읽기', 'Read again')}<//></div>
+        <div className="mdl-note-acts"><${Press} onPress=${() => { void look() }}>${say('다시 불러오기', 'Reload')}<//></div>
       </div>
     `
   }

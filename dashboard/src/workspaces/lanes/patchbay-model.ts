@@ -27,7 +27,7 @@ import {
 } from './patchbay-address'
 import { gateLeaves, gateText, parseGate, type Gate } from './patchbay-gate'
 import { isUndeliveredFault, undeliveredText, type CableUndeliveredReason } from './patchbay-undelivered'
-import { COMMON_COPY } from '../../lib/copy'
+import { GOAL_PHASE_COPY } from '../../lib/copy'
 import { formatDurationCompound } from '../../lib/format-time'
 
 export type { LaneArchetype }
@@ -1819,11 +1819,11 @@ function humanTokenLabel(token: string): string {
 
 export function utilityKindLabel(kind: PatchbayUtilityKind): string {
   switch (kind) {
-    case 'FUSION_INPUT': return 'Fusion 입력'
-    case 'FUSION_PANEL': return 'Panel'
-    case 'FUSION_JUDGE': return '1차 Judge'
-    case 'FUSION_FINAL': return '최종 Judge'
-    case 'FUSION_OUTPUT': return 'Fusion 결과'
+    case 'FUSION_INPUT': return '패널 심의 입력'
+    case 'FUSION_PANEL': return '심의 패널'
+    case 'FUSION_JUDGE': return '1차 판정'
+    case 'FUSION_FINAL': return '최종 판정'
+    case 'FUSION_OUTPUT': return '패널 심의 결과'
     case 'GATE':
       return '통과 조건'
     case 'SWITCH':
@@ -1840,7 +1840,7 @@ export function domainSourceLabel(source: PatchbayDomainSource): string {
     case 'verifier':
       return '검증'
     case 'board':
-      return '보드'
+      return 'Board'
   }
 }
 
@@ -1862,7 +1862,7 @@ export function humanFilterLabel(filter: string, channelNames?: ChannelNames): s
     case 'has_ref:addon_output':
       return 'Add-on 출력 포함'
     case 'has_ref:board_post':
-      return '보드 글 포함'
+      return 'Board 글 포함'
     case 'has_ref:schedule_occurrence':
       return '예약 회차 참조 포함'
     case 'has_ref:check':
@@ -2023,10 +2023,10 @@ export function humanModuleTitle(
 ): string {
   switch (addr.kind) {
     case 'fusion':
-      return `Fusion ${addr.id}`
+      return `패널 심의 ${addr.id}`
     case 'domain':
       return addr.source === 'board' && addr.subBoard !== undefined
-        ? `보드 ${addr.subBoard}`
+        ? `Board ${addr.subBoard}`
         : domainSourceLabel(addr.source)
     case 'goal':
       return `목표 ${addr.id}`
@@ -2053,7 +2053,7 @@ export function outEventLabel(out: ParsedOutJack): string {
   if (out.port.kind !== 'goal_event') return portLabelOn(out.owner.kind, out.portName)
   const event = out.port.event
   return event === 'criterion_reviewed' ? '성공조건 심사'
-    : event === 'phase_changed' ? '단계 변경' : GOAL_PHASE_LABELS[event]
+    : event === 'phase_changed' ? '단계 변경' : GOAL_PHASE_COPY[event].ko
 }
 
 export function shortJackLabel(
@@ -2355,9 +2355,9 @@ export function newestUndelivered(
 /** What a cable is called when it did not make a delivery and has made none since. */
 export const UNDELIVERED_WORD = '전하지 않음'
 /** What a cable or a jack is called when the server says nothing rings its sending jack. */
-export const SILENT_JACK_WORD = '울리지 않음'
+export const SILENT_JACK_WORD = '출력 없음'
 /** Why such a cable waits for nothing, in a sentence. */
-export const SILENT_JACK_REASON = '이 잭은 지금 울릴 수 없습니다'
+export const SILENT_JACK_REASON = '이 잭에서는 지금 출력이 발생하지 않습니다'
 /** What a cable is called when the server could not read the passage record. */
 export const PASSAGE_UNREAD_WORD = '통과 기록 모름'
 
@@ -2448,19 +2448,8 @@ export function formatCableRecordKo(
 
 /* ── Zero-DSL Structured Korean Dropdown Codecs (Gate / Filter) ──────── */
 
-const GOAL_PHASE_LABELS: Record<GoalPhase, string> = {
-  Executing: '실행 중',
-  Verifying: '검증 중',
-  Awaiting_confirmation: '확인 대기',
-  Blocked: '차단됨',
-  Paused: COMMON_COPY.paused.ko,
-  Completed: '완료',
-  Dropped: '중단',
-}
-
-/** Goal jacks and gate conditions use the same lowercase wire phases. */
 export const GOAL_PHASE_OPTIONS = GOAL_PHASES.map((phase) => ({
-  phase, value: phase.toLowerCase(), label: GOAL_PHASE_LABELS[phase],
+  phase, value: phase.toLowerCase(), label: GOAL_PHASE_COPY[phase].ko,
 }))
 
 export const DEFAULT_GOAL_PHASE = 'executing'

@@ -16,8 +16,8 @@ export const SLACK_GUEST_WORDS = Object.freeze({
   withdrawing: '폐기하는 중…',
   withdrawn: '초대 코드를 폐기했습니다.',
   codeLead: '초대받은 사람이 이 앱에 DM으로 코드만 보내면 손님이 됩니다.',
-  reviewTools: '패치베이 열기 (새 탭)',
-  personalRules: '개인 Keeper는 초대만으로 승인 규칙이 생기지 않습니다. 승인이 필요하면 운영자에게 패치베이에서 대상 작업을 고르고 패치를 켜서 저장해 달라고 요청하세요.',
+  reviewTools: 'Patchbay 열기 (새 탭)',
+  personalRules: '개인 Keeper는 초대만으로 승인 규칙이 생기지 않습니다. 승인이 필요하면 운영자에게 Patchbay에서 대상 작업을 고르고 패치를 켜서 저장해 달라고 요청하세요.',
   sharedMemory: '이 Keeper의 대화와 기억은 다른 대화에도 쓰일 수 있습니다.',
   guestMore: '초대하는 방법과 승인 규칙',
   ownerPill: '주인',
@@ -64,15 +64,15 @@ export const SLACK_GUEST_WORDS = Object.freeze({
   invitationCopied: '초대 문구를 복사했습니다. 초대할 사람에게 붙여 넣어 보내세요.',
   invitationLead: '초대 문구에는 코드와 쓰는 방법이 들어 있습니다. 앱 이름이 Keeper 이름과 다르면 붙여 넣은 뒤 고쳐 주세요.',
   invitationText: (keeper: string, code: string, time: string) => [
-    `Slack에서 ${keeper} 앱과 대화할 수 있게 초대해요.`,
+    `Slack에서 ${keeper} 앱과 대화할 수 있게 초대합니다.`,
     '',
     `1. Slack 검색창에서 ${keeper} 앱을 찾아 DM을 열어 주세요.`,
     '2. 아래 코드만 복사해서 그대로 보내 주세요.',
     '',
     code,
     '',
-    '손님이 됐다는 답이 오면 끝이에요. 그다음부터는 DM이나 채널 멘션으로 말을 걸면 돼요.',
-    `코드는 ${time}까지 한 번만 쓸 수 있어요. 다른 사람에게 전달하지 말아 주세요.`,
+    '초대가 완료되었다는 답이 오면 끝입니다. 그다음부터는 DM이나 채널 멘션으로 말을 걸면 됩니다.',
+    `코드는 ${time}까지 한 번만 쓸 수 있습니다. 다른 사람에게 전달하지 말아 주세요.`,
   ].join('\n'),
 })
 
@@ -105,7 +105,7 @@ const UNREACHABLE = '서버에 닿지 못했습니다. 잠시 뒤에 다시 해 
 /** The server's code for a guest path it did not open. Nobody was let in. */
 const PATCHES_REFUSED_CODE = 'guest_path_patches_refused'
 const PATCHES_REFUSED =
-  '읽지 못한 패치에 이 Keeper의 손님 길이 있을 수 있습니다. 패치베이의 「설정 오류」에 나온 패치를 고친 뒤 다시 해 보세요.'
+  '읽지 못한 패치에 이 Keeper의 초대 사용자 경로가 있을 수 있습니다. Patchbay의 「설정 오류」에 나온 패치를 고친 뒤 다시 해 보세요.'
 
 /** The server's code for a removal that ended the named grant and not the
  *  account's older ones. Naming the same grant again finds nothing. */
@@ -120,7 +120,7 @@ export function guestChangeFailure(act: Exclude<SlackGuestAct, 'read'>, error: A
   if (act === 'code' && error.kind === 'server' && error.status === 500) {
     switch (error.code) {
       case 'guest_path_patch_not_saved':
-        return { reload: false, message: '손님 요청 경로를 준비하지 못해 코드를 발급하지 않았습니다. 서버 관리자에게 패치베이 설정과 서버 로그 확인을 요청하세요.' }
+        return { reload: false, message: '초대 사용자 요청 경로를 준비하지 못해 코드를 발급하지 않았습니다. 서버 관리자에게 Patchbay 설정과 서버 로그 확인을 요청하세요.' }
       case 'guest_invitation_reference_failed':
         return { reload: false, message: '초대 관리 ID를 만들지 못해 코드를 발급하지 않았습니다. 다시 시도해도 같으면 서버 관리자에게 문의하세요.' }
     }

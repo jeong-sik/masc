@@ -32,7 +32,7 @@ function ProgressCard({ progress, target, run }: { progress: Progress; target: Q
         <span className="lw-status">${statusLabel(progress)}</span>
       </div>
       ${delivery ? html`<${WorkshopDeliverySteps} delivery=${delivery} failed=${progress.failed} closed=${progress.kind === 'closed'} />`
-      : progress.deliveryUnreadable ? html`<p className="lw-warning" role="status">업로드·게시 상태를 읽지 못했어요.</p>`
+      : progress.deliveryUnreadable ? html`<p className="lw-warning" role="status">업로드·게시 상태를 읽지 못했습니다.</p>`
       : html`<ol className="lw-steps" aria-label="현재 단계">
         ${steps.map((step, i) => html`
           <li key=${step} aria-current=${step === progress.step ? 'step' : undefined}>
@@ -44,7 +44,7 @@ function ProgressCard({ progress, target, run }: { progress: Progress; target: Q
       ${run && (progress.deliveryUnreadable || progress.deliveryConflict) && html`
         <details><summary>서버 기록과 대조할 작업 번호</summary><code>${run}</code></details>`}
       ${delivery?.service === 'disabled' && progress.kind !== 'closed' && html`
-        <p className="lw-warning">이 작업은 서버 제출이 꺼져 있어요. 진행 기록과 결과를 서버에 전송하지 않아요.</p>`}
+        <p className="lw-warning">이 작업은 서버 제출이 꺼져 있습니다. 진행 기록과 결과를 서버에 전송하지 않습니다.</p>`}
       <${WorkshopLinks} progress=${progress} run=${run} />
       ${discord && html`<p className="lw-delivery">Discord · ${milestones[discord.milestone]} ${deliveries[discord.delivery]}</p>`}
       ${run && progress.checks && html`<${WorkshopChecks} target=${target} run=${run} checks=${progress.checks} />`}
@@ -237,8 +237,8 @@ function WorkshopSession(props: Props) {
     if (conflict) return '작업 번호는 같지만 질문이나 제출 범위를 확인할 수 없습니다. 기존 요청을 먼저 확인해 주세요.'
     switch (receipt?.state) {
       case 'sending': return '접수 결과를 기다리고 있습니다.'
-      case 'queued': return '서버가 요청을 받았습니다. 플러그인이 처리할 차례를 기다립니다.'
-      case 'running': return '플러그인이 요청을 확인하고 있습니다. 아직 제작 시작은 확인되지 않았습니다.'
+      case 'queued': return '서버가 요청을 받았습니다. Add-on이 처리할 차례를 기다립니다.'
+      case 'running': return 'Add-on이 요청을 확인하고 있습니다. 아직 제작 시작은 확인되지 않았습니다.'
       case 'unverified': return '접수 응답을 확인하지 못했습니다. 같은 요청을 다시 보내지 않고 결과만 조회할 수 있습니다.'
       case 'unknown': return ended ? null : '접수 결과가 불분명합니다. 담당자가 작업 번호를 확인할 때까지 같은 질문을 다시 의뢰하지 마세요.'
       case 'rejected': return receipt.reason
@@ -285,14 +285,14 @@ function WorkshopSession(props: Props) {
             <p className="lw-warning" aria-live="polite">${runs.length
               ? '최신 작업 목록을 확인하지 못했습니다. 마지막으로 확인한 기록만 표시합니다.'
               : '작업 목록을 확인하지 못했습니다. 같은 질문을 다시 의뢰하기 전에 목록을 다시 읽어 주세요.'}</p>
-            ${!history && html`<button type="button" className="btn-ghost" onClick=${props.refresh}>작업 목록 다시 읽기</button>`}
+            ${!history && html`<button type="button" className="btn-ghost" onClick=${props.refresh}>작업 목록 다시 불러오기</button>`}
           </div>`}
         ${browsing ? html`<${LibraryPanel} library=${library} query=${query} change=${setQuery}
           refresh=${props.refresh} draft=${enabled && editing ? begin : null} />`
         : history ? html`
           <div className="lw-row">
             <h2>진행 상황</h2>
-            <button type="button" className="btn-ghost" onClick=${props.refresh}>다시 읽기</button>
+            <button type="button" className="btn-ghost" onClick=${props.refresh}>다시 불러오기</button>
           </div>
           ${observed && runs.length > 0 ? html`<p>진행·확인 대기 ${pending}건 · 종료 ${runs.length - pending}건</p>`
             : observed && html`<p>이번 조회에 표시할 작업 기록이 없습니다.</p>`}

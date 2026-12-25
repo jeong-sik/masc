@@ -10,6 +10,7 @@
  */
 
 import { html } from '../../lib/html'
+import { tCommon } from '../../lib/copy'
 import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 import {
   authSession,
@@ -569,7 +570,7 @@ export function KeeperSandboxTerminal(props: KeeperSandboxTerminalProps) {
         await navigator.clipboard.writeText(text)
         pushShellToast('터미널 출력을 클립보드에 복사했습니다.', 'success')
       } else {
-        pushShellToast('이 환경에서는 클립보드 복사를 지원하지 않습니다.', 'warning')
+        pushShellToast(tCommon('clipboardUnsupported'), 'warning')
       }
     } catch {
       pushShellToast('클립보드 복사에 실패했습니다.', 'error')
@@ -796,10 +797,10 @@ export function KeeperSandboxTerminal(props: KeeperSandboxTerminalProps) {
                   ${termState.lines.length > 0
                     ? '현재 필터와 일치하는 출력 줄이 없습니다.'
                     : termState.noTask
-                      ? '실행 중인 명령이 없습니다. 지난 기록은 아래 Tool Calls에 있습니다.'
+                      ? '실행 중인 명령이 없습니다. 지난 기록은 아래 도구 호출에 있습니다.'
                       : connStatus === 'connecting'
                         ? '실시간 샌드박스 출력 스트림에 연결 중…'
-                        : '실시간 출력이 없습니다. 지난 기록은 아래 Tool Calls에 있습니다.'}
+                        : '실시간 출력이 없습니다. 지난 기록은 아래 도구 호출에 있습니다.'}
                 </div>
               `
             : filteredLines.map((line) => {

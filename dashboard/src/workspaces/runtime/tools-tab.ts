@@ -425,7 +425,7 @@ function mapSkillsCatalogData(
   switch (data.__typename) {
     case 'SkillCatalogReady': {
       if (!Array.isArray(data.surfaces)) {
-        return err(decodeFailed('Query.skills: "surfaces" 는 배열이어야 합니다.', 'invalid_skills_catalog'))
+        return err(decodeFailed('Query.skills: "surfaces"는 배열이어야 합니다.', 'invalid_skills_catalog'))
       }
       const skills: SkillSummaryItem[] = []
       for (const surface of data.surfaces) {
@@ -1169,7 +1169,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
 
       ${!canReadMember && html`
         <div className="wka-card" data-testid="tools-section-mode-notice" role="status" style=${{ fontSize: 'var(--fs-13)', color: 'var(--fg-2)' }}>
-          워크스페이스 구성원(Admin/Worker)만 볼 수 있습니다.
+          작업 공간 구성원(Admin/Worker)만 볼 수 있습니다.
         </div>
       `}
 

@@ -279,7 +279,7 @@ export function ViewTools(props: ViewToolsProps) {
         ref=${props.fullscreenRef}
         data-testid="pb-fullscreen-toggle"
         aria-pressed=${fullscreen}
-        title=${fullscreen ? '랙 전체화면을 닫습니다 (Esc)' : '랙만 화면 가득 보입니다 (Esc 로 닫습니다)'}
+        title=${fullscreen ? '랙 전체화면을 닫습니다 (Esc)' : '랙만 화면 가득 보입니다 (Esc로 닫습니다)'}
         onClick=${(e: ReactMouseEvent<HTMLButtonElement>) => {
           e.stopPropagation()
           props.onToggleFullscreen()

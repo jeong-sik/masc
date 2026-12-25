@@ -7,15 +7,15 @@ const changes = {
   repeated: '남은 문제', new: '새 문제', found: '발견', missing: '재확인 안 됨', cleared: '같은 검사 통과',
 }
 const messages = {
-  inspecting: '새 초안을 검사 중입니다. 아래는 마지막으로 끝난 검사예요.',
-  cancelling: '취소 결과를 확인할 때까지 작업을 멈췄어요. 이전 결과는 참고용입니다.',
-  recording: '통과한 초안의 제작 기록을 저장하고 있어요.',
-  record_unknown: '중복 기록을 막기 위해 정지했습니다. 관리자가 수정 이력을 확인해야 해요.',
-  changed: '검사 중 초안이 바뀌었습니다. 이전 결과는 새 초안에 적용되지 않아요.',
+  inspecting: '새 초안을 검사 중입니다. 아래는 마지막으로 끝난 검사입니다.',
+  cancelling: '취소 결과를 확인할 때까지 작업을 멈췄습니다. 이전 결과는 참고용입니다.',
+  recording: '통과한 초안의 제작 기록을 저장하고 있습니다.',
+  record_unknown: '중복 기록을 막기 위해 정지했습니다. 관리자가 수정 이력을 확인해야 합니다.',
+  changed: '검사 중 초안이 바뀌었습니다. 이전 결과는 새 초안에 적용되지 않습니다.',
   unavailable: '이번 검사를 마치지 못했습니다. 마지막으로 확인된 결과만 표시합니다.',
-  ready: '사전 검사를 마쳤어요. 제작 담당자가 기록하면 정식 검사가 시작돼요.',
+  ready: '사전 검사를 마쳤습니다. 제작 담당자가 기록하면 정식 검사가 시작됩니다.',
   edit: '표시된 화면과 조작을 확인한 뒤 같은 작업에서 다시 검사하세요.',
-  history: '제작 중 확인한 결과예요. 정식 검사와 최종 승인은 별도로 진행합니다.',
+  history: '제작 중 확인한 결과입니다. 정식 검사와 최종 승인은 별도로 진행합니다.',
 }
 const priority = { repeated: 0, new: 1, found: 2, missing: 3, cleared: 4 }
 const where = (c: Change) => (c.after ?? c.before)!.viewport?.replace('x', ' × ')
@@ -111,8 +111,8 @@ function Scene({ item, paired }: { item: Change; paired: boolean }) {
         </div>
         <div className="wc-legend"><span>본 그림</span><span>고정 요소</span><span>겹침</span></div>
       `}
-      <p>${done ? '이전에 실패한 항목이 같은 조건에서 통과했어요.'
-        : missing ? '최근 검사에 같은 조건의 결과가 없어 해결 여부를 판단할 수 없어요.' : finding.tip}</p>
+      <p>${done ? '이전에 실패한 항목이 같은 조건에서 통과했습니다.'
+        : missing ? '최근 검사에 같은 조건의 결과가 없어 해결 여부를 판단할 수 없습니다.' : finding.tip}</p>
       ${after && html`<${Actions} finding=${after} previous=${false} />`}
       ${before?.actions.length && (done || missing) ? html`<${Actions} finding=${before} previous=${true} />` : null}
       ${before?.actions.length && change === 'repeated' ? html`
@@ -123,7 +123,7 @@ function Scene({ item, paired }: { item: Change; paired: boolean }) {
 
 function Placement({ rows }: { rows: NonNullable<Comparison['movements']> }) {
   return html`<aside className="wc-placement" aria-label="보조 그림 위치 변화">
-    <strong>보조 그림 일부가 아래로 이동했어요</strong>
+    <strong>보조 그림 일부가 아래로 이동했습니다</strong>
     <p>본 그림 곁에 있는 보조 그림 수</p>
     <ul>
       ${rows.map(row => html`<li className="wc-line" key=${row.viewport}>

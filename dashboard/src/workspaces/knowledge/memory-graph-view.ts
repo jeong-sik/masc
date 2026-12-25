@@ -348,7 +348,7 @@ function FormationTreePane({
       <${GraphPageControls} label="포메이션 트리 페이지" count=${rows.length}
         page=${page} pageSize=${TREE_NODES_PER_PAGE}
         onPage=${(page: number) => setPageRequest({ scope, selectedId, page })} />
-      <div ref=${panelRef} className="mg-tree-panel" data-testid="mg-tree-pane" role="region" aria-label="Memory Formation Tree">
+      <div ref=${panelRef} className="mg-tree-panel" data-testid="mg-tree-pane" role="region" aria-label="기억 형성 트리">
         ${[...groups].map(([cluster, nodes]) => html`
           <details key=${cluster.id} className="mg-tree-cluster" open=${true}>
             <summary className="mg-tree-summary">
@@ -368,7 +368,7 @@ function FormationTreePane({
                         ${highlightedClaimIds && html`
                           <span className="kn-badge">${highlightedClaimIds.has(node.rawId) ? '직접 일치' : '연결된 기억'}</span>
                         `}
-                        ${node.hasSourceBound && html`<span className="kn-badge kn-badge--ok">Source-Bound</span>`}
+                        ${node.hasSourceBound && html`<span className="kn-badge kn-badge--ok">근거 연결</span>`}
                         ${layout.mode === 'world' && node.keepers.slice(0, 3).map((k) => html`
                           <${KeeperBadge} key=${k} id=${k} />
                         `)}
@@ -2155,7 +2155,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
               <span className="kn-badge">${selectedNode.badge}</span>
               <span className="mono">${selectedNode.rawId}</span>
               ${selectedNode.revision !== null && html`<span className="mono">r${selectedNode.revision}</span>`}
-              ${selectedNode.hasSourceBound && html`<span className="kn-badge kn-badge--ok">Source-Bound</span>`}
+              ${selectedNode.hasSourceBound && html`<span className="kn-badge kn-badge--ok">근거 연결</span>`}
             </div>
             <div className="mg-zoom-bar">
               ${props.onTogglePinnedClaim && selectedNode.kind === 'claim' && html`

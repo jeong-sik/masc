@@ -55,15 +55,15 @@ export function resolveCopy(entry: BilingualCopy, lang: UiLang = currentUiLang()
 
 /**
  * Dashboard L0 trunk & footer anchor labels (`ko` | `en`).
- * Domain proper nouns (`Lanes`, `Work`, `Keepers`, `Knowledge`, `Pulse`,
- * `Task`, `Goal`, `Board`, `Wiki`, `Add-on`, `Candle`, `Slack`)
+ * Domain proper nouns (`Lanes`, `Keepers`, `Pulse`, `Task`, `Goal`,
+ * `Board`, `Wiki`, `Patchbay`, `Add-on`, `Candle`, `Slack`)
  * follow `SPEC.md` §7.1.1 & §7.4.
  */
 export const NAV_TRUNK_COPY = Object.freeze({
   lanes: { ko: 'Lanes', en: 'Lanes' },
-  work: { ko: 'Work', en: 'Work' },
+  work: { ko: '작업', en: 'Work' },
   keepers: { ko: 'Keepers', en: 'Keepers' },
-  knowledge: { ko: 'Knowledge', en: 'Knowledge' },
+  knowledge: { ko: '지식', en: 'Knowledge' },
   observability: { ko: '관측', en: 'Observability' },
   models: { ko: '모델', en: 'Models' },
   settings: { ko: '설정', en: 'Settings' },
@@ -72,8 +72,8 @@ export const NAV_TRUNK_COPY = Object.freeze({
 
 export const NAV_TRUNK_SHORT_COPY = Object.freeze({
   lanes: { ko: 'Lanes', en: 'Lanes' },
-  work: { ko: 'Work', en: 'Work' },
-  keepers: { ko: '키퍼', en: 'Keepers' },
+  work: { ko: '작업', en: 'Work' },
+  keepers: { ko: 'Keepers', en: 'Keepers' },
   knowledge: { ko: '지식', en: 'Knowledge' },
   observability: { ko: '관측', en: 'Obs' },
   models: { ko: '모델', en: 'Models' },
@@ -83,7 +83,7 @@ export const NAV_TRUNK_SHORT_COPY = Object.freeze({
 
 /** Grouped L1 TopBar subtab labels (`Observability` 10→4, `Account` 9→2). */
 export const NAV_SUBTAB_COPY = Object.freeze({
-  workflows: { ko: 'Workflows', en: 'Workflows' },
+  workflows: { ko: '워크플로', en: 'Workflows' },
   addons: { ko: 'Add-on', en: 'Add-ons' },
   goals: { ko: 'Goal', en: 'Goals' },
   tasks: { ko: 'Task', en: 'Tasks' },
@@ -128,14 +128,14 @@ export const NAV_L2_SEGMENT_COPY = Object.freeze({
 export const KEEPER_GROUP_COPY = Object.freeze({
   chat: { ko: '대화', en: 'Chat' },
   memory: { ko: '기억', en: 'Memory' },
-  workspace: { ko: '작업공간', en: 'Workspace' },
-  'portrait-candle': { ko: '초상화 · 캔들', en: 'Portrait & Candle' },
+  workspace: { ko: '작업 공간', en: 'Workspace' },
+  'portrait-candle': { ko: '초상화 · Candle', en: 'Portrait & Candle' },
   settings: { ko: '설정', en: 'Settings' },
 } as const satisfies Record<string, BilingualCopy>)
 
 export type KeeperGroupCopyKey = keyof typeof KEEPER_GROUP_COPY
 
-/** Keeper Detail L2 `<SegmentedControl>` labels under `작업공간` and `설정`. */
+/** Keeper Detail L2 `<SegmentedControl>` labels under `작업 공간` and `설정`. */
 export const KEEPER_SEGMENT_COPY = Object.freeze({
   'work-sandbox': { ko: '하는 일 · 실행 상태', en: 'Work & Status' },
   files: { ko: '파일', en: 'Files' },
@@ -146,7 +146,7 @@ export const KEEPER_SEGMENT_COPY = Object.freeze({
 
 export const NAV_ACCESS_COPY = Object.freeze({
   adminOnly: { ko: '관리자 전용', en: 'Admin only' },
-  memberOnly: { ko: '멤버 전용', en: 'Member only' },
+  memberOnly: { ko: '구성원 전용', en: 'Member only' },
   selectTab: { ko: '탭 선택', en: 'Select tab' },
   subtabsSuffix: { ko: '하위 탭', en: 'subtabs' },
   keeperDetailTabs: { ko: 'Keeper 상세 탭', en: 'Keeper detail tabs' },
@@ -175,14 +175,18 @@ export const COMMON_COPY = Object.freeze({
   close: { ko: '닫기', en: 'Close' },
   resetDefault: { ko: '기본값 복원', en: 'Reset to default' },
   revertChange: { ko: '변경 취소', en: 'Revert change' },
-  removed: { ko: '제거 예정', en: 'Removed' },
+  removed: { ko: '제거됨', en: 'Removed' },
   recoverable: { ko: '복구 가능', en: 'Recoverable' },
   fatal: { ko: '치명적', en: 'Fatal' },
   errorOccurred: { ko: '오류가 발생했습니다.', en: 'An error occurred.' },
+  clipboardUnsupported: {
+    ko: '클립보드 복사를 지원하지 않는 환경입니다.',
+    en: 'Clipboard copy is not supported in this environment.',
+  },
   applyPatch: { ko: '패치 적용', en: 'Apply Patch' },
   readOnly: { ko: '읽기 전용', en: 'Read-only' },
   paused: { ko: '일시정지', en: 'Paused' },
-  secret: { ko: '비밀', en: 'Secret' },
+  secret: { ko: '시크릿', en: 'Secret' },
   splitHandleHint: {
     ko: '드래그 또는 방향키로 조절, 더블클릭/Enter로 기본값 복원',
     en: 'Drag or use arrow keys to resize; double-click or press Enter to reset',
@@ -219,8 +223,8 @@ export const COMMON_COPY = Object.freeze({
     en: 'Read-only on account servers.',
   },
   localOperatorAuthDesc: {
-    ko: '호스트 로컬 운영자 모드입니다. masc login의 ?token=을 인식해 URL 기록에서 제거하며, 토큰은 탭 범위 sessionStorage에만 보관합니다(localStorage 미사용).',
-    en: 'Local host operator mode. Accepts ?token= from masc login (stripped from URL history) and keeps the bearer in tab-scoped sessionStorage (never localStorage).',
+    ko: '호스트 로컬 운영자 모드입니다. masc dashboard의 일회용 링크나 로컬 운영자 키로 HttpOnly 세션 쿠키를 발급받아 인증하며, 웹 스토리지에 토큰을 저장하지 않습니다.',
+    en: 'Local host operator mode. Authenticates with an HttpOnly session cookie via a one-time link from masc dashboard or the local operator key (never stored in Web Storage).',
   },
 } as const satisfies Record<string, BilingualCopy>)
 
@@ -250,6 +254,20 @@ export const TASK_STATUS_COPY = Object.freeze({
   Done: { ko: '완료', en: 'Done' },
   Cancelled: { ko: '취소됨', en: 'Cancelled' },
 } as const satisfies Record<string, BilingualCopy>)
+
+/** A Goal's phase, shared across Work, Pulse, and Patchbay so every screen
+ *  shows the exact same canonical Korean/English state label. */
+export const GOAL_PHASE_COPY = Object.freeze({
+  Executing: { ko: '실행 중', en: 'Executing' },
+  Verifying: { ko: '검증 중', en: 'Verifying' },
+  Awaiting_confirmation: { ko: '확인 대기', en: 'Awaiting confirmation' },
+  Blocked: { ko: '차단됨', en: 'Blocked' },
+  Paused: { ko: '일시정지', en: 'Paused' },
+  Completed: { ko: '완료', en: 'Completed' },
+  Dropped: { ko: '중단', en: 'Dropped' },
+} as const satisfies Record<string, BilingualCopy>)
+
+export type GoalPhaseCopyKey = keyof typeof GOAL_PHASE_COPY
 
 export const RELOAD_SCOPE_COPY = Object.freeze({
   hot_reload: {

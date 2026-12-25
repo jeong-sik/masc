@@ -37,7 +37,7 @@ function sentenceOf(stored: ModelSettings, undo: Undo): string {
     case 'saved':
       return say(`되돌렸습니다: ${deed.ko}`, `Taken back: ${deed.en}`)
     case 'overtaken':
-      return say('그 사이에 설정이 바뀌었습니다. 그래도 되돌릴까요?', 'The settings changed meanwhile. Take it back anyway?')
+      return say('그 사이에 설정이 바뀌었습니다. 그래도 되돌리시겠습니까?', 'The settings changed meanwhile. Take it back anyway?')
     case 'refused':
       return [say('되돌리지 못했습니다.', 'Could not take it back.'), ...reasonsOf(outcome, stored)].join(' ')
     case 'gone': {
@@ -62,7 +62,7 @@ function lateWords(out: Out): string {
       return out.isUnheard ? resolveCopy(UNHEARD) : say('저장하는 중입니다.', 'Saving.')
     case 'take_back':
       return out.isUnheard
-        ? say('되돌렸는지 아직 모릅니다. 서버와 다시 이어지거나 [다시 읽기]를 누르면 확인합니다.', 'It is not known yet whether this was taken back. It is checked when the server is back, or when you press Read again.')
+        ? say('되돌렸는지 아직 모릅니다. 서버와 다시 이어지거나 [다시 불러오기]를 누르면 확인합니다.', 'It is not known yet whether this was taken back. It is checked when the server is back, or when you press Reload.')
         : say('되돌리는 중입니다.', 'Taking it back.')
     case 'read_file':
       return say('바뀐 설정 파일을 읽는 중입니다.', 'Reading the changed settings file.')
@@ -70,7 +70,7 @@ function lateWords(out: Out): string {
 }
 
 function ReadAgain() {
-  return html`<button type="button" className="btn-ghost btn-sm" onClick=${() => { void modelsRead.refresh('manual') }}>${say('다시 읽기', 'Read again')}</button>`
+  return html`<button type="button" className="btn-ghost btn-sm" onClick=${() => { void modelsRead.refresh('manual') }}>${say('다시 불러오기', 'Reload')}</button>`
 }
 
 /** `name` says what it takes back, where the line about it does not stand beside it. */

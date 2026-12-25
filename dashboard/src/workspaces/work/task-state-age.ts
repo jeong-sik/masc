@@ -16,6 +16,7 @@
 //   producer again. So does its place in the order.
 
 import { html } from '../../lib/html'
+import { TASK_STATUS_COPY } from '../../lib/copy'
 import { earliestFirst } from '../../lib/earliest-first'
 import { formatDuration, readInstantMs } from '../../lib/format-time'
 import { nowSecondsSignal, useNowSecondsTicker } from '../../lib/now-signal'
@@ -81,15 +82,15 @@ export function taskStateAgeText(task: TimedTask, nowMs: number): string | null 
     case 'Todo':
       return `만든 지 ${elapsed}`
     case 'Claimed':
-      return `맡은 지 ${elapsed}`
+      return `${TASK_STATUS_COPY.Claimed.ko}된 지 ${elapsed}`
     case 'InProgress':
-      return `시작한 지 ${elapsed}`
+      return `${TASK_STATUS_COPY.InProgress.ko} ${elapsed}`
     case 'AwaitingVerification':
-      return `${elapsed}째 검증 대기`
+      return `${elapsed}째 ${TASK_STATUS_COPY.AwaitingVerification.ko}`
     case 'Done':
-      return `${elapsed} 전 완료`
+      return `${elapsed} 전 ${TASK_STATUS_COPY.Done.ko}`
     case 'Cancelled':
-      return `${elapsed} 전 취소`
+      return `${elapsed} 전 ${TASK_STATUS_COPY.Cancelled.ko}`
   }
 }
 

@@ -12,6 +12,7 @@
  */
 
 import { html } from '../../lib/html'
+import { tCommon } from '../../lib/copy'
 import {
   useCallback,
   useEffect,
@@ -454,7 +455,7 @@ export function HwpEditorModal({
         setCopiedSavedId(true)
         pushShellToast('새 첨부 ID를 복사했습니다.', 'success')
       } else {
-        pushShellToast('클립보드 복사를 지원하지 않는 환경입니다.', 'warning')
+        pushShellToast(tCommon('clipboardUnsupported'), 'warning')
       }
     })
   }, [savedAttachment])

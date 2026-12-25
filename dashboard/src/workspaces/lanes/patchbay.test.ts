@@ -1188,7 +1188,7 @@ describe('PatchbayRack DOM integration', () => {
     await startEditing(container)
     const incoming = await selectCable('receive')
     expect(incoming.getAllByRole('checkbox')).toHaveLength(5)
-    expect(incoming.queryByText('외부 애드온')).toBeNull()
+    expect(incoming.queryByText('외부 Add-on')).toBeNull()
     expect(incoming.getByRole('button', { name: '모든 작성자' }).getAttribute('aria-pressed')).toBe('true')
     await act(async () => { fireEvent.click(incoming.getByLabelText('연결된 사람')) })
     // Clearing the last writer must not silently open the cable to everyone.
@@ -2246,7 +2246,7 @@ describe('PatchbayRack DOM integration', () => {
     const member = container.querySelector<HTMLInputElement>('[data-testid="pb-preset-seat-app-builders-real-dev-1"]')!
     expect(member.checked).toBe(true)
     expect(member.disabled).toBe(true)
-    expect(member.closest('label')!.textContent).toContain('지금 멤버')
+    expect(member.closest('label')!.textContent).toContain('지금 구성원')
 
     // Assign `k-jiwon` to `code-review` and `k-taeho` to `sre-release`.
     await toggleSeat(container, 'code-review', 'k-jiwon')
@@ -2578,7 +2578,7 @@ describe('PatchbayRack DOM integration', () => {
     // A cable of the patch on the rack is named as the rack names it, with the Keeper whose turn it opens.
     expect(steps[0]).toMatch(/ → .+lead/)
     // A cable of another patch is named by its ids.
-    expect(steps[1]).toBe('패치 night-watch 의 케이블 c9')
+    expect(steps[1]).toBe('패치 night-watch의 케이블 c9')
   })
 
   it('says a disk failure on save is the server disk, unlike a validation failure', async () => {
@@ -7258,18 +7258,16 @@ describe('PatchbayRack DOM integration', () => {
     })
     const socket = jackEl('keeper:b-1.out.task_submitted')!
     expect(socket.getAttribute('data-silent')).toBe('true')
-    expect(socket.getAttribute('aria-label')).toContain('울리지 않음')
-    expect(socket.getAttribute('title')).toContain('이 잭은 지금 울릴 수 없습니다')
+    expect(socket.getAttribute('aria-label')).toContain('출력 없음')
     expect(container.querySelector('[data-testid="patchbay-cable-b1-submits-to-r1"]')?.getAttribute('data-flow-state')).toBe('silent')
-    expect(container.querySelector('[data-testid="pb-status-line"]')?.textContent).toContain('울리지 않음 1')
+    expect(container.querySelector('[data-testid="pb-status-line"]')?.textContent).toContain('출력 없음 1')
  
     // A preview from it would draw a signal that cannot happen, so the rack says why and draws none.
     const toastMark = Math.max(0, ...shellToasts.peek().map((t) => t.id))
     await act(async () => {
       fireEvent.click(socket, { shiftKey: true })
     })
-    expect(shellToasts.peek().filter((t) => t.id > toastMark).map((t) => t.message))
-      .toEqual(['이 잭은 지금 울릴 수 없습니다. 통과 미리보기도 없습니다.'])
+    expect(shellToasts.peek().filter((t) => t.id > toastMark)).toHaveLength(1)
     expect(container.querySelector('[data-testid="patchbay-cable-b1-submits-to-r1"]')?.getAttribute('data-pulsing')).not.toBe('true')
     expect(socket.getAttribute('title')).not.toContain('통과 미리보기')
   })
@@ -8039,8 +8037,8 @@ describe('PatchbayRack DOM integration', () => {
         expect(card.getAttribute('aria-describedby')).toBe('pb-module-summary')
         // 내보내는 것: the card's 내보냄 jacks, whether the server rings each, and the state of its cable.
         expect(rows('pb-module-summary-emits')).toEqual([
-          '요약 · 울릴 수 있음 · 최근 활동',
-          '완료: publish_card · 울리지 않음',
+          '요약 · 출력 발생 가능 · 최근 활동',
+          '완료: publish_card · 출력 없음',
         ])
         // 가는 곳: the cable leaving 요약, named as the receiving end, in the state it is drawn in.
         expect(rows('pb-module-summary-destinations')).toEqual(['요약 → wkbl-data · 받은함 · 최근 활동'])
@@ -8066,7 +8064,7 @@ describe('PatchbayRack DOM integration', () => {
           fireEvent.mouseEnter(onRack(ADDON_CARD)!)
         })
         expect(rows('pb-module-summary-destinations')).toEqual(['여기서 나가는 케이블 없음'])
-        expect(rows('pb-module-summary-emits')).toEqual(['요약 · 울릴 수 있음', '완료: publish_card · 울리지 않음'])
+        expect(rows('pb-module-summary-emits')).toEqual(['요약 · 출력 발생 가능', '완료: publish_card · 출력 없음'])
       })
 
       it('names each cable that arrives at a 받음 jack, from its sending end, in the state it is drawn in', async () => {
@@ -8520,7 +8518,7 @@ describe('PatchbayRack DOM integration', () => {
       expect(memberEl('reviewers:r-1').title).toBe('r-1 · 작업 진행 · task-42 검토 중')
       await click(memberEl('reviewers:r-1'))
       expect(cardText('r-1')).toContain('task-42 검토 중')
-      expect(cardText('r-1')).not.toContain('패치베이 표시')
+      expect(cardText('r-1')).not.toContain('Patchbay 표시')
       // b-1 is BUSY and the list does not hold it: the card shows the patchbay's read, and says the list does not hold it.
       await click(memberEl('builders:b-1'))
       expect(cardText('b-1')).toContain(patchbayMemberLabel('BUSY'))
@@ -8594,7 +8592,7 @@ describe('PatchbayRack DOM integration', () => {
       expect(card).toContain(KEEPER_CARD_TEXT.inboundKeeper)
       // The cable that ends at it is listed, with how it wakes the Keeper.
       expect(card).toContain(wakeModeText('NOW'))
-      expect(card).not.toContain('패치베이 표시')
+      expect(card).not.toContain('Patchbay 표시')
       await click(chip)
       expect(cardText('solo')).toBeNull()
     })

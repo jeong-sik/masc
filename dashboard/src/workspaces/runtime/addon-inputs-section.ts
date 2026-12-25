@@ -48,8 +48,8 @@ export interface AddonInputsSectionProps {
 
 const STANDING_NOTE: Readonly<Record<InputStanding, string | null>> = {
   applied: null,
-  file_only: 'worker 에 아직 없음',
-  worker_only: '파일에서 빠짐 · worker 에 아직 남음',
+  file_only: 'worker에 아직 없음',
+  worker_only: '파일에서 빠짐 · worker에 아직 남음',
 }
 
 interface SourceDraft {
@@ -80,8 +80,8 @@ function reads(row: InputRow): string {
       return `← ${input.installationId}${input.outputId === null ? ' · 출력 전체' : ` / ${input.outputId}`}`
     case 'browser_document':
       return spec?.kind === 'browser_document'
-        ? `← ${input.installationId} 의 문서 (tab #${spec.tabId})`
-        : `← ${input.installationId} 의 문서`
+        ? `← ${input.installationId}의 문서 (tab #${spec.tabId})`
+        : `← ${input.installationId}의 문서`
     case 'snapshot_file':
       return spec?.kind === 'snapshot_file' ? `snapshot_file · ${spec.path}` : input.kind
     case 'msx_capture':
@@ -109,12 +109,12 @@ function buildSourceSpec(kind: NonLaneSourceKind, draft: SourceDraft): { readonl
       const targetId = draft.targetId.trim()
       const environment = draft.environment.trim()
       const requestId = draft.requestId.trim()
-      if (installationId === '') return { reason: '브라우저 설치 id 를 적어 주세요.' }
-      if (clientId === '') return { reason: '브라우저 client_id (UUID) 를 적어 주세요.' }
-      if (tabId === null) return { reason: 'tab_id 는 0 이상의 정수여야 합니다.' }
-      if (targetId === '') return { reason: 'target_id 를 적어 주세요.' }
-      if (environment === '') return { reason: 'environment 를 적어 주세요.' }
-      if (requestId === '') return { reason: 'request_id 를 적어 주세요.' }
+      if (installationId === '') return { reason: '브라우저 설치 id를 적어 주세요.' }
+      if (clientId === '') return { reason: '브라우저 client_id (UUID)를 적어 주세요.' }
+      if (tabId === null) return { reason: 'tab_id는 0 이상의 정수여야 합니다.' }
+      if (targetId === '') return { reason: 'target_id를 적어 주세요.' }
+      if (environment === '') return { reason: 'environment를 적어 주세요.' }
+      if (requestId === '') return { reason: 'request_id를 적어 주세요.' }
       return {
         spec: {
           kind: 'browser_document',
@@ -167,8 +167,8 @@ export function AddonInputsSection({ rows, candidates, visibility = null, locked
   const heldByAnotherKind = held !== null && held.input.kind !== 'lane_output'
   const ready = candidate !== null && sourceId !== '' && !heldByAnotherKind
   const blocked = locked
-    ?? (heldByAnotherKind ? '그 id 는 다른 종류의 입력이 쓰고 있습니다.'
-      : candidate !== null && sourceId === '' ? '입력 id 를 적어 주세요.'
+    ?? (heldByAnotherKind ? '그 id는 다른 종류의 입력이 쓰고 있습니다.'
+      : candidate !== null && sourceId === '' ? '입력 id를 적어 주세요.'
       : undefined)
 
   const shownSourceId = typedSourceId ?? suggestedSourceIdForKind(sourceKind, taken)
@@ -178,8 +178,8 @@ export function AddonInputsSection({ rows, candidates, visibility = null, locked
   const built = buildSourceSpec(sourceKind, draft)
   const sourceReady = trimmedSourceId !== '' && !heldByAnotherSourceKind && 'spec' in built
   const sourceBlocked = locked
-    ?? (heldByAnotherSourceKind ? '그 id 는 다른 종류의 입력이 쓰고 있습니다.'
-      : trimmedSourceId === '' ? '소스 id 를 적어 주세요.'
+    ?? (heldByAnotherSourceKind ? '그 id는 다른 종류의 입력이 쓰고 있습니다.'
+      : trimmedSourceId === '' ? '소스 id를 적어 주세요.'
       : 'reason' in built ? built.reason
       : undefined)
 
@@ -412,14 +412,14 @@ function buildRecordSpec(
       return { spec: { kind: 'board', visibilities: draft.visibilities } }
     case 'repository': {
       const repositoryId = draft.repositoryId.trim()
-      if (repositoryId === '') return { reason: 'repository_id 를 적어 주세요.' }
+      if (repositoryId === '') return { reason: 'repository_id를 적어 주세요.' }
       const parsed = parseRecordPaths(draft.pathsText)
       if (!parsed.ok) return { reason: parsed.error }
       return { spec: { kind: 'repository', repositoryId, paths: parsed.value } }
     }
     case 'github_pulls': {
       const repositoryId = draft.repositoryId.trim()
-      if (repositoryId === '') return { reason: 'repository_id 를 적어 주세요.' }
+      if (repositoryId === '') return { reason: 'repository_id를 적어 주세요.' }
       return { spec: { kind: 'github_pulls', repositoryId } }
     }
   }
@@ -446,9 +446,9 @@ export function AddonRecordsSection({ rows, locked, onChange }: AddonRecordsSect
   const built = buildRecordSpec(recordKind, draft)
   const ready = sourceId !== '' && !heldByAnotherKind && !heldUnreadable && 'spec' in built
   const blocked = locked
-    ?? (heldByAnotherKind ? '그 id 는 다른 종류의 기록 권한이 쓰고 있습니다.'
+    ?? (heldByAnotherKind ? '그 id는 다른 종류의 기록 권한이 쓰고 있습니다.'
       : heldUnreadable ? UNREADABLE_RECORD_HINT
-      : sourceId === '' ? '기록 권한 id 를 적어 주세요.'
+      : sourceId === '' ? '기록 권한 id를 적어 주세요.'
       : 'reason' in built ? built.reason
       : undefined)
 

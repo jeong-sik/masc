@@ -85,7 +85,7 @@ function Gallery({ items, read }: { items: readonly Source[]; read: ReadFrame })
     void Promise.all(images).then(pictures => { if (!controller.signal.aborted) setImages(pictures) })
     return () => { controller.abort(); dialog.current?.close?.() }
   }, [])
-  if (!images) return html`<p role="status">화면을 확인하고 있어요…</p>`
+  if (!images) return html`<p role="status">화면을 확인하는 중…</p>`
   const available = images.filter(i => i.src)
   const previous = available.find(i => i.side === 'previous')
   const current = available.find(i => i.side === 'current')
@@ -104,7 +104,7 @@ function Gallery({ items, read }: { items: readonly Source[]; read: ReadFrame })
           <img src=${image.src} alt=${title(image) + ' 정지 화면'} onError=${() => broken(image.side)} />
           <span>${title(image)} · 확대</span>
         </button>`
-        : html`<p key=${image.side} role="status">${title(image)} 화면을 확인하지 못했어요. 접었다가 다시 열어 보세요.</p>`)}
+        : html`<p key=${image.side} role="status">${title(image)} 화면을 확인하지 못했습니다. 접었다가 다시 열어 보세요.</p>`)}
     </div>
     <dialog className="wc-zoom" ref=${dialog} aria-label="검사 화면 확대"
       onKeyDown=${(event: KeyboardEvent<HTMLDialogElement>) => event.stopPropagation()}>
@@ -140,7 +140,7 @@ function Gallery({ items, read }: { items: readonly Source[]; read: ReadFrame })
             : html`<span>${title(active)}</span>
                 <button type="button" className="btn-ghost" onClick=${() => enlarge(!original)}>
                   ${original ? '한 화면에 맞추기' : '원본 크기'}</button>`}
-        </div>` : html`<p role="status">화면을 불러올 수 없어요.</p>`}
+        </div>` : html`<p role="status">화면을 불러올 수 없습니다.</p>`}
     </dialog>
   `
 }
@@ -159,7 +159,7 @@ export function DraftFrames({ report, viewport, read }: { report: Comparison; vi
     </button>
     <div hidden=${!open} id=${id}>
       ${open && html`
-        <small>검사 중 저장한 정지 화면입니다. 조작 중 겹침이 생긴 순간과 다를 수 있어요.</small>
+        <small>검사 중 저장한 정지 화면입니다. 조작 중 겹침이 생긴 순간과 다를 수 있습니다.</small>
         <${Gallery} key=${JSON.stringify(items)} items=${items} read=${read} />
       `}
     </div>

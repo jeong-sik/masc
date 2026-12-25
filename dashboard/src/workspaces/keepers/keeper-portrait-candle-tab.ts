@@ -282,12 +282,12 @@ function Wardrobe({ route, keeper, onOpenChatDraft }: Pick<KeeperPortraitCandleT
             <button type="button" className="btn-primary" onClick=${() => {
               if (!loadAbortRef.current) onOpenChatDraft(requestText)
             }}>
-              채팅 초안에 담기
+              대화 초안에 담기
             </button>
           `}
           ${requestText && html`
             <details>
-              <summary>Keeper 채팅 요청 문구</summary>
+              <summary>Keeper 대화 요청 문구</summary>
               <textarea className="kp-input" aria-label="Keeper에게 보낼 문구" readOnly value=${requestText}
                 onFocus=${(e: ReactFocusEvent) => (e.currentTarget as HTMLTextAreaElement).select()} />
             </details>
@@ -406,7 +406,7 @@ function Wardrobe({ route, keeper, onOpenChatDraft }: Pick<KeeperPortraitCandleT
             : !canReadItems
               ? html`
                   <div className="kp-empty" data-testid="candle-catalog-member-locked" role="status">
-                    Candle 상점 카탈로그 조회는 워크스페이스 멤버 로그인 세션 전용입니다.
+                    Candle 상점 카탈로그 조회는 작업 공간 구성원 로그인 세션 전용입니다.
                   </div>
                 `
               : loading

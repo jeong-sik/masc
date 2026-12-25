@@ -526,7 +526,7 @@ function noteChip(
         kind: 'credit_or_note',
         label,
         displayLabel,
-        text: u.in_use ? '추가 크레딧 사용 중' : '추가 크레딧 활성',
+        text: u.in_use ? '추가 크레딧 사용 중' : '추가 크레딧 대기',
         isCredit: true,
         exhausted: false,
         observedAt,

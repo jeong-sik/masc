@@ -200,7 +200,7 @@ export function useWizardWiring(input: {
 
     const result = await write(withCable(draft, added, rack.takenPatchIds), draft === null, {
       sessionEnded: '세션이 변경되어 케이블 저장 결과를 반영하지 않았습니다.',
-      idTaken: (id) => `패치 ID "${id}" 가 이미 존재해 목록을 새로고침했습니다. 패치베이에서 직접 연결해 주세요.`,
+      idTaken: (id) => `패치 ID "${id}"이(가) 이미 존재해 목록을 새로고침했습니다. Patchbay에서 직접 연결해 주세요.`,
     }, (saved) => {
       store.update((prev) => prev && { ...prev, patches: recordSavedPatch(prev.patches, saved) })
       const now = latestRef.current
@@ -231,7 +231,7 @@ export function useWizardWiring(input: {
     if (!rack.writable) return { ok: false, message: '읽기 전용 상태에서는 패치를 변경할 수 없습니다.' }
     if (draft === null) return { ok: false, message: '현재 열린 패치가 없습니다.' }
     if (target.patchId !== undefined && draft.id !== target.patchId) {
-      return { ok: false, message: '패치베이에서 다른 패치로 전환되었습니다. 해당 패치를 연 뒤 저장·활성화해 주세요.' }
+      return { ok: false, message: 'Patchbay에서 다른 패치로 전환되었습니다. 해당 패치를 연 뒤 저장·활성화해 주세요.' }
     }
     if (!draft.cables.some((c) => c.fromJack === target.fromJack && c.toJack === target.toJack)) {
       return { ok: false, message: '현재 패치에서 방금 연결한 케이블이 제거되었거나 되돌려졌습니다.' }
@@ -251,7 +251,7 @@ export function useWizardWiring(input: {
       mode === 'save_draft' && rack.isNew,
       {
         sessionEnded: '세션이 변경되어 패치 저장 결과를 반영하지 않았습니다.',
-        idTaken: (id) => `패치 ID "${id}" 가 이미 존재해 목록을 새로고침했습니다.`,
+        idTaken: (id) => `패치 ID "${id}"이(가) 이미 존재해 목록을 새로고침했습니다.`,
       },
       (saved) => {
         store.update((prev) => prev && {

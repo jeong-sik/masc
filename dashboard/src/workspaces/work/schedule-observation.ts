@@ -459,9 +459,9 @@ export function holdLabel(kind: string): string {
   switch (kind) {
     case 'waiting_until': return '예약 전달 시각 대기'
     case 'previous_occurrence_unconsumed': return '이전 회차 처리 대기'
-    case 'target_unread': return '애드온 선언 읽기 대기'
-    case 'no_worker': return '애드온 워커 대기'
-    case 'in_queue': return '애드온에서 차례 대기'
+    case 'target_unread': return 'Add-on 선언 읽기 대기'
+    case 'no_worker': return 'Add-on 워커 대기'
+    case 'in_queue': return 'Add-on에서 차례 대기'
     default: return kind
   }
 }
@@ -518,10 +518,10 @@ function reactionAxis(reaction: ScheduleReaction): AxisReading {
   switch (status) {
     case 'matched_consumed_ack': {
       const outcome = reaction.outcome
-      if (outcome === null) return axisResult(['큐 처리 확인', 'info'])
+      if (outcome === null) return axisResult(['대기열 처리 확인', 'info'])
       return axisResult([turnOutcome(outcome), outcome === 'failed' ? 'err' : outcome === 'completed' ? 'ok' : 'info'])
     }
-    case 'matched_terminal_cancelled': return axisResult(['큐에서 취소', 'idle'])
+    case 'matched_terminal_cancelled': return axisResult(['대기열에서 취소', 'idle'])
     case 'matched_turn_finished':
       return axisResult([turnOutcome(reaction.outcome), reaction.outcome === 'failed' ? 'err' : 'info'])
     case 'matched_turn_started': return axisResult(['턴 시작 관측', 'info'])
@@ -541,17 +541,17 @@ function reactionAxis(reaction: ScheduleReaction): AxisReading {
 }
 
 function queueAxis(queueStatus: QueueStatus | UnknownStatus): AxisReading {
-  if (typeof queueStatus !== 'string') return axisProblem(`알 수 없는 큐 상태 · ${unknownStatusText(queueStatus)}`)
+  if (typeof queueStatus !== 'string') return axisProblem(`알 수 없는 대기열 상태 · ${unknownStatusText(queueStatus)}`)
   switch (queueStatus) {
-    case 'matched_pending': return axisResult(['Keeper 큐 대기', 'warn'])
-    case 'matched_terminal_completed': return axisResult(['큐 처리 확인', 'ok'])
+    case 'matched_pending': return axisResult(['Keeper 대기열 대기', 'warn'])
+    case 'matched_terminal_completed': return axisResult(['대기열 처리 확인', 'ok'])
     case 'matched_terminal_cancelled':
     case 'withdrawn_at_cancel':
-    case 'retained_terminal_wake': return axisResult(['큐에서 취소', 'idle'])
-    case 'terminal_projection_pending': return axisResult(['큐 종료 기록 반영 중', 'info'])
-    case 'transfer_projection_pending': return axisResult(['다른 Keeper 로 옮기는 중', 'info'])
-    case 'evidence_invalid': return axisProblem('큐 기록 불일치')
-    case 'read_error': return axisProblem('큐 조회 실패')
+    case 'retained_terminal_wake': return axisResult(['대기열에서 취소', 'idle'])
+    case 'terminal_projection_pending': return axisResult(['대기열 종료 기록 반영 중', 'info'])
+    case 'transfer_projection_pending': return axisResult(['다른 Keeper로 옮기는 중', 'info'])
+    case 'evidence_invalid': return axisProblem('대기열 기록 불일치')
+    case 'read_error': return axisProblem('대기열 조회 실패')
     case 'unrecognized_receipt': return axisProblem('전달 영수증 해석 실패')
     case 'not_found': return SILENT_AXIS
     default: {
@@ -572,7 +572,7 @@ export function runStatus(run: ScheduleRun | null, queueStatus?: QueueStatus | U
   if (queue.kind === 'problem') return queue.label
   if (run.receipt === 'masc.lane_act.handed_over') return ['레인 인계', 'info']
   if (run.receipt === 'masc.keeper_receipt.delivered') return ['예약 영수증 전달', 'info']
-  if (run.receipt === 'masc.patchbay.tick_emitted') return ['패치베이 예약 신호 전달', 'info']
+  if (run.receipt === 'masc.patchbay.tick_emitted') return ['Patchbay 예약 신호 전달', 'info']
   if (run.status === 'succeeded') return ['전달 성공 · 턴 확인 전', 'info']
   return ['회차 상태 미확인', 'idle']
 }

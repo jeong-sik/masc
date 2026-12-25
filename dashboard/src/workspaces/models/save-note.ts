@@ -22,7 +22,7 @@ function sentenceOf({ edit, why }: Unsaved, stored: ModelSettings): string {
     case 'refused':
       return say('아직 저장하지 않았습니다.', 'Not saved yet.')
     case 'overtaken':
-      return say('그 사이에 다른 곳에서 여기를 바꿨습니다. 그래도 바꿀까요?', 'Somebody changed this meanwhile. Change it anyway?')
+      return say('그 사이에 다른 곳에서 여기를 바꿨습니다. 그래도 바꾸시겠습니까?', 'Somebody changed this meanwhile. Change it anyway?')
     case 'gone':
       return resolveCopy(edit.gone ?? GONE)
     case 'failed':
@@ -72,7 +72,7 @@ function Note({ unsaved, title, number, onNumber, onWithout, children }: {
 export function FormNote({ saving }: { readonly saving: Saving }) {
   const { isBlocked, isUnheard } = useModels()
   if (saving.isOut && isUnheard) {
-    return html`<${Banner} text=${resolveCopy(UNHEARD)} action=${say('다시 읽기', 'Read again')} onAct=${() => { void modelsRead.refresh('manual') }} />`
+    return html`<${Banner} text=${resolveCopy(UNHEARD)} action=${say('다시 불러오기', 'Reload')} onAct=${() => { void modelsRead.refresh('manual') }} />`
   }
   if (isBlocked) return html`<${Blocked} />`
   return saving.unsaved && html`<${Note} unsaved=${saving.unsaved} number=${saving.number} onNumber=${saving.writeNumber} onWithout=${saving.again} />`

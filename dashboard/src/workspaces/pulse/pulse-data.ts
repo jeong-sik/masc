@@ -633,7 +633,7 @@ export type RelayPulseGoalsUnion =
 
 function requireNonNegInt(value: number, label: string): number {
   if (!Number.isSafeInteger(value) || value < 0) {
-    throw new Error(`${label} 는 0 이상의 정수여야 합니다: ${value}`)
+    throw new Error(`${label}은(는) 0 이상의 정수여야 합니다: ${value}`)
   }
   return value
 }

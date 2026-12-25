@@ -53,7 +53,7 @@ describe('Google Workspace reads', () => {
     expect(read('googledrive_get_shared_drive_metadata', drive, { sharedDriveId: 'b' })).toBeNull()
     for (const result of [read('googledrive_list_shared_drives', { sharedDrives: [drive] }),
       read('googledrive_get_shared_drive_metadata', drive)]) {
-      expect(result).toMatchObject({ items: [{ title: 'Studio', metadata: { access: '멤버 전용' } }] })
+      expect(result).toMatchObject({ items: [{ title: 'Studio', metadata: { access: '구성원 전용' } }] })
     }
   })
 

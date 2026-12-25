@@ -48,14 +48,14 @@ export function evaluateTargetLock(params: {
   if (params.currentEpoch !== params.lockedEpoch) {
     return {
       locked: true,
-      reason: `세션 또는 워크스페이스가 변경되었습니다 (epoch ${params.lockedEpoch} → ${params.currentEpoch}). 대상을 다시 확인하세요.`,
+      reason: `세션 또는 작업 공간이 변경되었습니다 (epoch ${params.lockedEpoch} → ${params.currentEpoch}). 대상을 다시 확인하세요.`,
       lockedEpoch: params.lockedEpoch,
     }
   }
   if (params.currentWorkspaceId !== params.target.workspaceId) {
     return {
       locked: true,
-      reason: `활성 워크스페이스(${params.currentWorkspaceId})가 대상(${params.target.workspaceId})과 일치하지 않습니다.`,
+      reason: `활성 작업 공간(${params.currentWorkspaceId})이 대상(${params.target.workspaceId})과 일치하지 않습니다.`,
       lockedEpoch: params.lockedEpoch,
     }
   }

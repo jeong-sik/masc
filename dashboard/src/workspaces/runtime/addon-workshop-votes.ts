@@ -51,7 +51,7 @@ function Ballots({ votes, previous, labels }: { votes: readonly Vote[]; previous
           ${previous.has(v) && previous.get(v)!.verdict !== v.verdict && html`
             <p className="wc-changed">이전 판정 · ${conclusions[previous.get(v)!.verdict]} → ${conclusions[v.verdict]}</p>`}
           ${v.note && html`<p>${v.note}</p>`}
-          ${!v.note && !target(v) && html`<p>${v.verdict === 'pending' ? '응답을 기다리고 있어요.' : '상세 기록 없음'}</p>`}
+          ${!v.note && !target(v) && html`<p>${v.verdict === 'pending' ? '응답을 기다리고 있습니다.' : '상세 기록 없음'}</p>`}
         </div>
       </li>`)}
     </ul>
@@ -65,11 +65,11 @@ function Ballots({ votes, previous, labels }: { votes: readonly Vote[]; previous
 }
 
 const guidance = {
-  pending: '모든 담당자의 답변이 도착해야 판정을 마칠 수 있어요.',
-  revise: '지적이 남아 있어요. 다른 모델이 동의해도 수정이 필요합니다.',
-  blocked: '근거가 부족하거나 판정을 확인할 수 없는 항목이 있어요.',
+  pending: '모든 담당자의 답변이 도착해야 판정을 마칠 수 있습니다.',
+  revise: '지적이 남아 있습니다. 다른 모델이 동의해도 수정이 필요합니다.',
+  blocked: '근거가 부족하거나 판정을 확인할 수 없는 항목이 있습니다.',
   cross_check: '독립 검수자가 모델이 지적한 장면을 원본과 대조합니다.',
-  accept: '모델이 모든 검사 항목에 동의했어요.',
+  accept: '모델이 모든 검사 항목에 동의했습니다.',
 }
 function Round({ panel, history, identities, labels }: { panel: Review; history: readonly Review[]; identities?: ModelIdentityIndex; labels?: ModelLabelIndex }) {
   const { decision, keeper, votes } = panel
@@ -92,14 +92,14 @@ function Round({ panel, history, identities, labels }: { panel: Review; history:
       ${panel.archived ? html`<p>이전 검수 방식에서 남긴 참고 기록입니다.</p>`
         : !keeper && (covered || decision !== 'accept') && html`<p>${guidance[decision]}</p>`}
       ${models && html`<div className="wc-line wc-final"><b>${models}</b></div>`}
-      ${!covered ? html`<p>전체 배정과 응답을 대조하지 못했어요. 기록이 있는 항목만 보여 드립니다.</p>` : html`<div className="wc-summary">
+      ${!covered ? html`<p>전체 배정과 응답을 대조하지 못했습니다. 기록이 있는 항목만 보여 드립니다.</p>` : html`<div className="wc-summary">
         <strong>검토 항목 ${votes.length}건</strong>
         <span>동의 ${agreed}</span><span>확인 필요 ${votes.length - agreed - pending}</span><span>대기 ${pending}</span>
       </div>`}
     </div>
-    ${panel.retries > 0 && html`<p>교체된 요청 ${panel.retries}건은 중복 집계에서 제외했어요.</p>`}
-    ${votes.some(v => v.model === null) && html`<p>모델명이 기록되지 않은 응답은 확인된 연결까지만 표시해요.</p>`}
-    ${previous.size > 0 && html`<p>같은 모델과 역할이 맡은 ${previous.size}건을 이전 검수와 비교했어요.
+    ${panel.retries > 0 && html`<p>교체된 요청 ${panel.retries}건은 중복 집계에서 제외했습니다.</p>`}
+    ${votes.some(v => v.model === null) && html`<p>모델명이 기록되지 않은 응답은 확인된 연결까지만 표시합니다.</p>`}
+    ${previous.size > 0 && html`<p>같은 모델과 역할이 맡은 ${previous.size}건을 이전 검수와 비교했습니다.
       ${panel.stage === 'page' && '그림과 화면 너비, 조작 순서를 대조하고 판독 질문이 달라진 독자 항목은 제외합니다.'}</p>`}
     ${(changes.length > 0 || issues.length > 0 && issues.length < votes.length) && html`
       <div className="lw-switch" role="group" aria-label="판정 필터">
@@ -139,7 +139,7 @@ export function ModelVotes({ result, selected, select, identities, labels }: {
         })}
       </select>
     </label>`}
-    ${result.omitted > 0 && html`<small>응답 크기 제한으로 이전 기록 ${result.omitted}건은 생략했어요.</small>`}
+    ${result.omitted > 0 && html`<small>응답 크기 제한으로 이전 기록 ${result.omitted}건은 생략했습니다.</small>`}
     <${Round} key=${current.revision} panel=${current} history=${result.panels} identities=${identities} labels=${labels} />
   </section>`
 }

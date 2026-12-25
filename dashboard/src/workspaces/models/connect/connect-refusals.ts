@@ -63,7 +63,7 @@ export function connectRefusalWords(refusal: ConnectRefusal, settings: ModelSett
     case 'not_on_this_computer':
       return say(`이 컴퓨터에 없습니다: ${refusal.missing}`, `Not on this computer: ${refusal.missing}`)
     case 'not_a_key':
-      return say('키로 쓸 수 없는 글입니다. 키만 한 줄로 붙여 넣으세요.', 'This is no key. Paste the key alone, on one line.')
+      return say('올바른 API 키 형식이 아닙니다. 키만 한 줄로 붙여 넣으세요.', 'Invalid API key format. Paste the key alone, on one line.')
     case 'key_refused':
       return say('서버가 키를 받아 주지 않습니다. 맞는 키를 넣으세요.', 'The server does not accept the key. Paste the right one.')
     case 'not_a_model_server':

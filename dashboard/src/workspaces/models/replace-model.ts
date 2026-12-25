@@ -70,7 +70,7 @@ function Places({ used, thinks, keeps }: {
               <span>${placeName(place)}</span>
               ${place.step.effort && html`<span className="mdl-step-manner">${place.step.effort}</span>`}
               ${place.step.request.map((value) => html`<span key=${value.key} className="mdl-step-manner">${value.key} ${value.valueJson}</span>`)}
-              ${refuses && html`<span>${say('새 모델이 받지 않는 강도입니다. 아래에서 고르세요.', 'The new model does not take this effort. Choose one below.')}</span>`}
+              ${refuses && html`<span>${say('새 모델이 지원하지 않는 추론 강도입니다. 아래에서 고르세요.', 'The new model does not support this reasoning effort. Choose one below.')}</span>`}
             </li>
           `
         })}
@@ -194,7 +194,7 @@ export function ReplaceModel({ onClose }: { readonly onClose: () => void }) {
           `}
           ${used && html`<${Places} used=${used} thinks=${thinks} keeps=${draft !== null && effort === KEEP} />`}
           ${isCleared && html`
-            <p className="mdl-hint">${say('새 모델은 추론 강도를 받지 않아 비웁니다.', 'The new model takes no effort, so it is left out.')}</p>
+            <p className="mdl-hint">${say('새 모델은 추론 강도 설정을 지원하지 않아 비웁니다.', 'The new model does not support reasoning effort, so it is left out.')}</p>
           `}
           ${isCleared && thinks.thinkingSwitch && places.some(({ step }) => step.effort === NO_EFFORT) && html`
             <p className="mdl-hint">${say('생각하기를 꺼 둔 칸도 비웁니다. 바꾼 뒤에 다시 끄세요.', 'Steps with thinking off lose that too. Turn it off again afterwards.')}</p>

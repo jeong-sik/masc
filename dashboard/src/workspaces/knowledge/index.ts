@@ -60,7 +60,7 @@ export function KnowledgeWorkspace(props: WorkspaceViewProps) {
   const activeTab = normalizeKnowledgeSubroute(props.subroute)
 
   return html`
-    <section className="kn-root" aria-label="Knowledge workspace">
+    <section className="kn-root" aria-label="지식 작업 공간">
       <div className="kn-body">
         ${activeTab === 'board' && html`<${BoardTab} ...${props} />`}
         ${activeTab !== 'board' && html`

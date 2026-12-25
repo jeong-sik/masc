@@ -48,7 +48,7 @@ function RenameBar(props: FormBarProps & {
         value=${form.description}
         onInput=${typed(props.onDescription)}
       />
-      <span className="pb-route-text mono" title="패치 ID 는 저장한 뒤 바꿀 수 없습니다">ID ${form.patchId}</span>
+      <span className="pb-route-text mono" title="패치 ID는 저장한 뒤 바꿀 수 없습니다">ID ${form.patchId}</span>
       <button type="submit" className="pb-btn pb-btn--primary">적용</button>
       <button type="button" className="pb-btn" onClick=${props.onCancel}>취소</button>
     </form>

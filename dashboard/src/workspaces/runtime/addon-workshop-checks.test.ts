@@ -452,7 +452,7 @@ it('does not reinterpret a stale receipt as an approval or a command to retry th
   await screen.findByRole('alert')
   expect(screen.queryByText('승인')).toBeNull()
   respond = async () => answer(report)
-  fireEvent.click(screen.getByRole('button', { name: '다시 읽기' }))
+  fireEvent.click(screen.getByRole('button', { name: '다시 불러오기' }))
   await screen.findByRole('region', { name: '초안 사전 검사' })
   expect(refresh).toHaveBeenCalledOnce()
   expect(operatorCalls().every(([url]) => url.endsWith('/operator'))).toBe(true)
@@ -527,7 +527,7 @@ it('fetches RuntimeResolvedQuery on a cold cache to reject duplicate same-family
   const view = render(mount(modelsOnly))
   fireEvent.click(screen.getByRole('button', { name: '모델별 판정' }))
   const alert = await screen.findByRole('alert')
-  expect(alert.textContent).toContain('대조하지 못했어요')
+  expect(alert.textContent).toContain('대조하지 못했습니다')
   expect(screen.queryByText('승인')).toBeNull()
   expect(catalogCalls()).toHaveLength(1)
 

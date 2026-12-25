@@ -187,7 +187,7 @@ describe('another module in a card\'s seat on the stages', () => {
     const { reseat } = deferredReseat()
     const show = await mount({ reseat })
     expect(q('pb-stage-seat-keeper:coordinator')?.title).toBe(
-      '읽어 온 Keeper·그룹 가운데 이 이름이 없습니다. 「바꾸기」로 실제 Keeper·그룹을 앉히세요',
+      '읽어 온 Keeper·그룹 가운데 이 이름이 없습니다. 「바꾸기」로 실제 Keeper·그룹을 배치하세요',
     )
     // Read-only, with no server to ask, or with nobody to seat: the mark stays and promises no button.
     for (const without of [{ reseat, connectBlockedReason: '읽기 전용입니다.' }, { reseat: undefined }, { reseat, seatOccupants: [] }]) {
@@ -231,7 +231,7 @@ describe('another module in a card\'s seat on the stages', () => {
     const show = await mount({ reseat, onDocked })
     await click('pb-stage-reseat-btn-keeper:coordinator')
     await choose('keeper:coordinator', 'keeper:bob')
-    expect(submitButton('keeper:coordinator').textContent?.trim()).toBe('앉히기')
+    expect(submitButton('keeper:coordinator').textContent?.trim()).toBe('배치하기')
     await click('pb-stage-reseat-submit-keeper:coordinator')
 
     expect(calls).toHaveLength(1)
@@ -278,7 +278,7 @@ describe('another module in a card\'s seat on the stages', () => {
     await click('pb-stage-reseat-submit-keeper:coordinator')
     await calls[0]!.answer(ok({ kind: 'validation_failure', reason: '[[cables]][1].to: group does not expose in.inbox' }))
     expect(q('pb-stage-reseat-refusal-keeper:coordinator')?.textContent?.trim()).toBe(
-      '앉히지 못했습니다: [[cables]][1].to: group does not expose in.inbox',
+      '배치하지 못했습니다: [[cables]][1].to: group does not expose in.inbox',
     )
     expect(onDocked).not.toHaveBeenCalled()
     // The form is still open with the choice, and takes another.
@@ -291,7 +291,7 @@ describe('another module in a card\'s seat on the stages', () => {
     expect(q('pb-stage-reseat-refusal-keeper:coordinator')).toBeNull()
 
     await calls[1]!.answer({ ok: false, error: { kind: 'network', status: null, code: null, message: 'offline', retryable: true } })
-    expect(q('pb-stage-reseat-refusal-keeper:coordinator')?.textContent?.trim()).toBe('앉히지 못했습니다: 서버에 묻지 못했습니다: offline')
+    expect(q('pb-stage-reseat-refusal-keeper:coordinator')?.textContent?.trim()).toBe('배치하지 못했습니다: 서버에 묻지 못했습니다: offline')
     expect(submitButton('keeper:coordinator').disabled).toBe(false)
   })
 

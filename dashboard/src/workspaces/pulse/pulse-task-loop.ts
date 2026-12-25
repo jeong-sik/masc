@@ -215,7 +215,7 @@ function PulseTaskLoopDetails(props: {
   const data = useFragment(pulseTaskLoopDetailsFragment, props.snapshotRef)
   const raw = data as unknown as Record<string, unknown>
   const afterRaw = raw.afterRejection
-  if (!isRecord(afterRaw)) throw new Error('검증 루프 응답에 afterRejection 이 없습니다.')
+  if (!isRecord(afterRaw)) throw new Error('검증 루프 응답에 afterRejection이 없습니다.')
   const after: TaskLoopAfterRejection = {
     resubmitted: count(afterRaw, 'resubmitted'),
     released: count(afterRaw, 'released'),
@@ -391,7 +391,7 @@ export function PulseTaskLoopCard(props: {
   const body = () => {
     switch (opening.kind) {
       case 'not_permitted':
-        return html`<div className="pulse-empty">워크스페이스 구성원만 조회할 수 있습니다.</div>`
+        return html`<div className="pulse-empty">작업 공간 구성원만 조회할 수 있습니다.</div>`
       case 'reading':
         return html`<${PulseTaskLoopLoadingFallback} />`
       case 'unreadable':

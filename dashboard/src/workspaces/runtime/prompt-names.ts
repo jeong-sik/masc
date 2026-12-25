@@ -26,7 +26,7 @@ const GROUPS: readonly PromptGroupSpec[] = [
       ['keeper', 'Keeper 공통 지침', '도구를 쓰는 방법과 일을 이어 가는 방법을 적습니다.'],
       ['keeper.worldview', '이 세계의 가치관', '무엇을 잘한 일로 치는지 적습니다. 비워 두어도 됩니다.'],
       ['keeper.identity', '자기 이름 알려 주기', 'Keeper에게 자기가 누구인지 알려 줍니다.'],
-      ['keeper.workspace', '작업공간 안내', '작업 폴더와 경로를 쓰는 방법을 알려 줍니다.'],
+      ['keeper.workspace', '작업 공간 안내', '작업 폴더와 경로를 쓰는 방법을 알려 줍니다.'],
     ],
   },
   {
@@ -57,7 +57,7 @@ const GROUPS: readonly PromptGroupSpec[] = [
     title: { ko: '판정', en: 'Judgements' },
     prompts: [
       ['judge.effect', '승인 요청 판정', 'Keeper가 밖에 하려는 일을 허락할지, 막을지, 사람에게 물을지 정합니다.'],
-      ['judge.board', '새 글을 볼 Keeper 판정', '게시판에 올라온 글이 그 Keeper에게 관련 있는지 정합니다.'],
+      ['judge.board', '새 글을 볼 Keeper 판정', 'Board에 올라온 글이 그 Keeper에게 관련 있는지 정합니다.'],
       ['judge.tool_call', '패치 심판의 도구 호출 판정', '패치가 고른 도구 호출을 실행할지, 막을지, 사람에게 물을지 정합니다. 기준은 패치에 적습니다.'],
       ['verification', 'Task 완료 확인', 'Task가 정말 끝났는지 증거와 견줍니다.'],
       ['goal_criterion_review.criterion', 'Goal 성공 조건 심사', '성공 조건이 구체적이고 이룰 수 있는지 봅니다.'],
@@ -69,18 +69,18 @@ const GROUPS: readonly PromptGroupSpec[] = [
     prompts: [
       ['keeper.vision.extraction_query', '받은 이미지를 글로 옮기기', '첨부 이미지를 처음 받았을 때 무엇을 옮겨 적을지 정합니다.'],
       ['keeper.vision.request_header', '이미지를 읽어 달라는 말의 첫 줄', '이미지를 글로 옮길 때와 이미지에 대해 물을 때 맨 앞에 붙습니다.'],
-      ['keeper.vision.output', '이미지 답의 모양', '이미지를 읽은 답을 어떤 모양으로 돌려줄지 정합니다.'],
+      ['keeper.vision.output', '이미지 출력 형식', '이미지를 읽은 결과를 어떤 형식으로 돌려줄지 정합니다.'],
       ['keeper.postcard.memory', '기억 엽서', '기억 한 장면을 엽서 그림으로 그리는 방법입니다.'],
       ['keeper.postcard.visit', '방문 그림', 'Keeper가 찾아간 장면을 그리는 방법입니다.'],
       ['keeper.postcard.subject', '그림 속 Keeper의 모습', '엽서와 방문 그림에 그릴 Keeper의 생김새입니다.'],
     ],
   },
   {
-    title: { ko: 'Fusion', en: 'Fusion' },
+    title: { ko: '패널 심의', en: 'Panel deliberation' },
     prompts: [
       ['fusion.judge', '답을 모으는 심판', '여러 모델의 답을 하나로 모읍니다.'],
       ['fusion.judge.meta', '심판들의 답을 모으는 심판', '심판이 여럿일 때 심판들의 답을 다시 하나로 모읍니다.'],
-      ['fusion.judge.output', '심판의 기준과 답의 모양', '무엇을 근거로 고를지, 어떤 모양으로 답할지 정합니다.'],
+      ['fusion.judge.output', '심판의 기준과 출력 형식', '무엇을 근거로 고를지, 어떤 형식으로 답할지 정합니다.'],
     ],
   },
   {

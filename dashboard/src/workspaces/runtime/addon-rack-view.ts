@@ -131,13 +131,13 @@ const JOIN_LABEL: Readonly<Record<JoinState, string>> = {
   other_run: '다른 묶음이라 받지 못함',
   producer_stopped: '보내는 모듈이 꺼져 있음',
   producer_missing: '보내는 모듈이 없음',
-  producer_ambiguous: '같은 이름으로 도는 worker 가 여럿이라 받지 못함',
+  producer_ambiguous: '같은 이름으로 도는 worker가 여럿이라 받지 못함',
 }
 const REFRESH_LABEL: Readonly<Record<RackWiring['refreshPolicy'], string>> = { every_hint: '신호가 올 때마다', source_changes: '소스가 바뀐 때만' }
 const VISIBILITY_LABEL: Readonly<Record<RackVisibility['kind'], string>> = { shared: '모두', operator: '운영자만', keeper: 'Keeper 하나만' }
 
 const TRIGGER_LABEL: Readonly<Record<RackTrigger, string>> = {
-  keeper_tool: 'Keeper 도구가 끝나거나 Machine·Browser 가 바뀔 때마다',
+  keeper_tool: 'Keeper 도구가 끝나거나 Machine·Browser가 바뀔 때마다',
   msx_change: 'MSX 조작이 끝날 때마다',
   dos_change: 'DOS 조작이 끝날 때마다',
   browser_change: 'Browser 조작이 끝날 때마다',
@@ -150,23 +150,23 @@ const FOLLOW_LABEL: Readonly<Record<JoinState, string>> = {
   producer_stopped: '가 꺼져 있음 · 다시 켜져 새 관측을 남기면 깨어나 다시 읽음',
   other_run: '는 다른 묶음이라 새 관측을 남겨도 이 모듈을 깨우지 않음',
   producer_missing: '라는 설치가 없어 깨어날 일이 없음',
-  producer_ambiguous: '로 붙은 worker 가 여럿이라 깨어나도 읽지 못함',
+  producer_ambiguous: '로 붙은 worker가 여럿이라 깨어나도 읽지 못함',
 }
 
 function toolsLine(effect: Extract<RackEffect, { kind: 'tools_offered' }>): string {
   switch (effect.readers) {
     case 'every_keeper': {
-      const clash = effect.clashing.length === 0 ? '' : ` · 그중 ${effect.clashing.join(' ')} 는 다른 모듈과 겹쳐 양쪽 다 빠짐`
-      return `Keeper 의 도구 찾기에 이름 ${effect.count}개를 내놓음${clash}`
+      const clash = effect.clashing.length === 0 ? '' : ` · 그중 ${effect.clashing.join(' ')}은(는) 다른 모듈과 겹쳐 양쪽 다 빠짐`
+      return `Keeper의 도구 찾기에 이름 ${effect.count}개를 내놓음${clash}`
     }
     case 'one_keeper': {
-      const clash = effect.clashing.length === 0 ? '' : ` · 그중 ${effect.clashing.join(' ')} 는 그 Keeper 가 읽는 다른 모듈과 겹쳐 빠짐`
-      return `읽을 수 있는 Keeper 의 도구 찾기에만 이름 ${effect.count}개를 내놓음${clash}`
+      const clash = effect.clashing.length === 0 ? '' : ` · 그중 ${effect.clashing.join(' ')}은(는) 그 Keeper가 읽는 다른 모듈과 겹쳐 빠짐`
+      return `읽을 수 있는 Keeper의 도구 찾기에만 이름 ${effect.count}개를 내놓음${clash}`
     }
     case 'operator_only':
-      return `도구 이름 ${effect.count}개 · 운영자만 읽는 설치라 Keeper 의 도구 찾기에는 나오지 않음`
+      return `도구 이름 ${effect.count}개 · 운영자만 읽는 설치라 Keeper의 도구 찾기에는 나오지 않음`
     case 'browser_host':
-      return `도구 이름 ${effect.count}개 · Browser host 만 부르고 Keeper 의 도구 찾기에는 나오지 않음`
+      return `도구 이름 ${effect.count}개 · Browser host만 부르고 Keeper의 도구 찾기에는 나오지 않음`
     case 'unknown':
       return `도구 이름 ${effect.count}개 · 읽기 범위가 아직 정해지지 않았음`
   }
@@ -180,23 +180,23 @@ function effectLine(effect: RackEffect) {
       return html`<span className="mono">${effect.installationId}</span> ${FOLLOW_LABEL[effect.join]}`
     case 'equal_input':
       return effect.runs
-        ? '다시 읽은 내용이 지난번과 같아도 worker 가 돎'
-        : '다시 읽으라는 신호에는, 읽은 내용이 지난번과 같으면 worker 를 돌리지 않음'
+        ? '다시 읽은 내용이 지난번과 같아도 worker가 돎'
+        : '다시 읽으라는 신호에는, 읽은 내용이 지난번과 같으면 worker를 돌리지 않음'
     case 'records_read':
       return `운영자 권한으로 기록을 읽음${effect.mayReachModel ? ' · 읽은 글이 모델로 갈 수 있음' : ''}${effect.mayReachSearch ? ' · 웹 검색 질의로 나갈 수 있음' : ''}`
     case 'model_asked':
       return html`모델에 답을 청함 <span className="mono">${effect.outputs.join(' ')}</span>`
     case 'host_sampling':
-      return 'worker 가 host 의 모델에 직접 물을 수 있음'
+      return 'worker가 host의 모델에 직접 물을 수 있음'
     case 'web_search':
-      return 'worker 가 host 에 웹 검색을 청할 수 있음'
+      return 'worker가 host에 웹 검색을 청할 수 있음'
     case 'tools_offered':
       return toolsLine(effect)
     case 'wakes': {
       const woken = effect.moduleIds.length === 0 ? null
         : html`새 관측을 남길 때마다 <span className="mono">${effect.moduleIds.join(' ')}</span> 를 깨움`
       const failed = effect.failedModuleIds.length === 0 ? null
-        : html`실패한 채 붙어 있는 <span className="mono">${effect.failedModuleIds.join(' ')}</span> 는 worker 가 아직 돌고 있을 때만 깨움`
+        : html`실패한 채 붙어 있는 <span className="mono">${effect.failedModuleIds.join(' ')}</span>은(는) worker가 아직 돌고 있을 때만 깨움`
       return html`${woken}${woken !== null && failed !== null ? ' · ' : ''}${failed}`
     }
   }
@@ -207,9 +207,9 @@ function readingText(link: SubscriptionLink): string {
   const { reading } = link
   if (reading !== null && reading.kind === 'unavailable') return `읽지 못함 · ${reading.reason}`
   // What the server sent was read with the operator's access, which says nothing of a Keeper that may not read the module.
-  if (link.keeperMayRead === false) return '이 Keeper 는 이 모듈을 읽을 수 없음 · 모듈의 읽을 수 있는 사람에 들지 않음'
+  if (link.keeperMayRead === false) return '이 Keeper는 이 모듈을 읽을 수 없음 · 모듈의 읽을 수 있는 사람에 들지 않음'
   if (reading === null) return '읽는 자리 모름'
-  return `${reading.newObservations ? '안 읽은 관측 있음' : '다 읽음'} ${reading.afterSequence}/${reading.latestSequence}${reading.replaced ? ' · worker 가 바뀜' : ''}`
+  return `${reading.newObservations ? '안 읽은 관측 있음' : '다 읽음'} ${reading.afterSequence}/${reading.latestSequence}${reading.replaced ? ' · worker가 바뀜' : ''}`
 }
 
 export { shortIdentifier }
@@ -349,7 +349,7 @@ function WakeToggleButton(props: { readonly subscription: LaneSubscription; read
       disabled=${editing.busy}
       aria-pressed=${subscription.wake}
       data-toggle-wake=${subscription.keeperName}
-      aria-label=${`Keeper ${subscription.keeperName} 의 ${subscription.outputId} 구독 새 관측 시 깨우기`}
+      aria-label=${`Keeper ${subscription.keeperName}의 ${subscription.outputId} 구독 새 관측 시 깨우기`}
       onClick=${() => editing.setWake(subscription, nextWake)}
     >
       ${subscription.wake ? '깨우기 끄기' : '새 관측 시 깨우기'}
@@ -361,7 +361,7 @@ function UnsubscribeButton(props: { readonly subscription: LaneSubscription; rea
   const { subscription, editing } = props
   return html`
     <button type="button" className="btn-ghost rack-unsubscribe" disabled=${editing.busy}
-      aria-label=${`Keeper ${subscription.keeperName} 의 ${subscription.outputId} 구독 삭제`}
+      aria-label=${`Keeper ${subscription.keeperName}의 ${subscription.outputId} 구독 삭제`}
       onClick=${() => editing.unsubscribe(subscription)}>삭제</button>
   `
 }
@@ -464,10 +464,10 @@ export function AddonRackView(props: AddonRackViewProps) {
         `)}
       </svg>`}
       ${configuration !== null && !configuration.complete && html`
-        <div className="ap-error" role="status">설정 파일 일부를 읽지 못해 목록에 빠진 플러그인이 있습니다.</div>
+        <div className="ap-error" role="status">설정 파일 일부를 읽지 못해 목록에 빠진 Add-on이 있습니다.</div>
       `}
       ${rack.shared.map((group) => section('함께 실행', group.runId, group.modules))}
-      ${rack.solo.length > 0 && section('개별 플러그인', null, rack.solo)}
+      ${rack.solo.length > 0 && section('개별 Add-on', null, rack.solo)}
       ${rack.unplaced.length > 0 && section('별도 실행 또는 연결 대기', null, rack.unplaced)}
       ${keepers.length > 0 && html`
         <section className="rack-group rack-keepers" aria-label="Keeper 구독" data-testid="addon-rack-keepers">
@@ -475,7 +475,7 @@ export function AddonRackView(props: AddonRackViewProps) {
             <span>Keeper</span>
             <span>다음 대화에서 새 결과를 받아 볼 Keeper</span>
             ${props.subscriptionsReadAt !== null && html`
-              <span data-testid="addon-subscriptions-read-at">읽는 자리는 ${formatTimeHms(Math.floor(props.subscriptionsReadAt / 1000))} 에 읽은 것</span>
+              <span data-testid="addon-subscriptions-read-at">읽는 자리는 ${formatTimeHms(Math.floor(props.subscriptionsReadAt / 1000))}에 읽은 것</span>
             `}
           </header>
           <div className="rack-keeper-row">
@@ -692,11 +692,11 @@ export function AddonModuleFacts({ module, rack, subscriptions, subscriptionEdit
               ${strays.map(({ subscription }) => html`
                 <div key=${`${subscription.keeperName}:${subscription.runId}:${subscription.outputId}`} className="rack-reason">
                   Keeper <span className="mono">${subscription.keeperName}</span> 가 묶음 <span className="mono">${subscription.runId}</span> 의
-                  <span className="mono"> ${subscription.outputId}</span> 를 구독함 · 이 모듈은 그 묶음에 없음${subscribable !== null && ' · 옮긴 구독은 이 묶음의 관측을 처음부터 읽음'}
+                  <span className="mono"> ${subscription.outputId}</span>을(를) 구독함 · 이 모듈은 그 묶음에 없음${subscribable !== null && ' · 옮긴 구독은 이 묶음의 관측을 처음부터 읽음'}
                   ${subscribable !== null && html`
                     <button type="button" className="btn-ghost rack-unsubscribe" disabled=${subscribable.editing.busy}
                       data-move-subscription=${subscription.keeperName}
-                      aria-label=${`Keeper ${subscription.keeperName} 의 ${subscription.outputId} 구독을 이 묶음으로 옮기기`}
+                      aria-label=${`Keeper ${subscription.keeperName}의 ${subscription.outputId} 구독을 이 묶음으로 옮기기`}
                       onClick=${() => subscribable.editing.move(subscription, subscribable.runId)}>이 묶음으로 옮기기</button>
                   `}
                   ${subscriptionEditing !== null && html`<${UnsubscribeButton} subscription=${subscription} editing=${subscriptionEditing} />`}
@@ -717,8 +717,8 @@ export function AddonModuleFacts({ module, rack, subscriptions, subscriptionEdit
       </dl>
       ${(effects.length > 0 || subscribingKeepers.length > 0) && html`
         <div className="rack-effects" data-testid="addon-module-effects">
-          <h3>연결된 플러그인이 실행 중일 때</h3>
-          ${!active.has(module.id) && html`<p className="rack-effects-note">현재 이 플러그인의 실행 상태를 확인하세요.</p>`}
+          <h3>연결된 Add-on이 실행 중일 때</h3>
+          ${!active.has(module.id) && html`<p className="rack-effects-note">현재 이 Add-on의 실행 상태를 확인하세요.</p>`}
           <ul>
             ${effects.map((effect, idx) => html`<li key=${idx} data-effect=${effect.kind}>${effectLine(effect)}</li>`)}
             ${subscribingKeepers.length > 0 && html`
@@ -726,7 +726,7 @@ export function AddonModuleFacts({ module, rack, subscriptions, subscriptionEdit
                 Keeper <span className="mono">${subscribingKeepers.join(' ')}</span> 가 다음에 돌 때 새 관측의 참조를 봄
                 ${wakingKeepers.length > 0
                   ? html` · 그중 <span className="mono">${wakingKeepers.join(' ')}</span> 는 새 관측이 나오면 1회 깨우기 예약됨`
-                  : ' · Keeper 를 깨우지는 않음'}
+                  : ' · Keeper를 깨우지는 않음'}
               </li>
             `}
           </ul>

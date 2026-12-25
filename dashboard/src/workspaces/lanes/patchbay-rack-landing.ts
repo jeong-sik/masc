@@ -123,7 +123,7 @@ export function useSnapshotLanding(input: SnapshotLandingInput): SnapshotLanding
       if (listed !== null) take(listed)
       const freeId = nextFreePatchId(takenId, usedIds)
       desk.takeId(takenId, freeId)
-      const notice = `${takenId} 은 이미 저장돼 있어 덮어쓰지 않았습니다. 초안 ID 를 ${freeId} 로 바꿨습니다. 저장을 다시 눌러 주세요.`
+      const notice = `${takenId}은(는) 이미 저장돼 있어 덮어쓰지 않았습니다. 초안 ID를 ${freeId}(으)로 바꿨습니다. 저장을 다시 눌러 주세요.`
       writes.setNotice(notice)
       pushShellToast(notice, 'error')
     },

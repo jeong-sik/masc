@@ -458,7 +458,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
           <button type="button" className="btn-ghost" onClick=${closeDeleteModal}>취소</button>
         </div>
         ${deleteError && html`<div className="ap-error" role="alert">${deleteError}</div>`}
-        <p className="ov-sub">다음 아티팩트가 영구 제거됩니다:</p>
+        <p className="ov-sub">다음 산출물이 영구 제거됩니다:</p>
         <ul>
           ${PURGE_ARTIFACTS.map((item) => html`<li key=${item}>${item}</li>`)}
         </ul>
@@ -711,7 +711,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                     ${turnBreakdown && (turnBreakdown.failed > 0 || turnBreakdown.rested > 0) && html`
                       <div className="kp-diag-row">
                         <strong>24h 턴 내역</strong>: 성공 ${turnBreakdown.ok} · 휴식 ${turnBreakdown.rested} · 실패 ${turnBreakdown.failed}
-                        <div className="kp-diag-lane-meta">시작 계기: 예약 ${turnBreakdown.causes.scheduled} · 반응 ${turnBreakdown.causes.reacted} · 채팅 ${turnBreakdown.causes.chat} · 스스로 ${turnBreakdown.causes.own} · 모름 ${turnBreakdown.causes.unknown}</div>
+                        <div className="kp-diag-lane-meta">시작 계기: 예약 ${turnBreakdown.causes.scheduled} · 반응 ${turnBreakdown.causes.reacted} · 대화 ${turnBreakdown.causes.chat} · 스스로 ${turnBreakdown.causes.own} · 모름 ${turnBreakdown.causes.unknown}</div>
                       </div>
                     `}
                   </section>

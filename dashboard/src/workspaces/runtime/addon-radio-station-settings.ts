@@ -7,7 +7,7 @@ import {
 import type { RadioVoiceSession } from './radio-voices'
 
 function message(error: unknown) {
-  return error instanceof Error ? error.message : 'Radio 애드온의 응답을 확인하지 못했습니다.'
+  return error instanceof Error ? error.message : 'Radio Add-on의 응답을 확인하지 못했습니다.'
 }
 
 export function StationSettingsDesk({ session }: { session: RadioVoiceSession }) {
@@ -81,7 +81,7 @@ export function StationSettingsDesk({ session }: { session: RadioVoiceSession })
         <p className="rv-hint">station.toml의 [station] 표에서 한 줄짜리 값만 보입니다.
           목록, 채널, 편성표는 파일에서 고치세요.</p>
         <button className="rv-reload" type="button" disabled=${!!busy} onClick=${() => void request(false)}>
-          <${RotateCw} size=${14} />${busy === 'loading' ? '불러오는 중' : dirty ? '변경 취소 후 다시 읽기' : '다시 읽기'}
+          <${RotateCw} size=${14} />${busy === 'loading' ? '불러오는 중' : dirty ? '변경 취소 후 다시 불러오기' : '다시 불러오기'}
         </button>
       </div>
       ${issue && html`<p role="alert">${issue}</p>`}

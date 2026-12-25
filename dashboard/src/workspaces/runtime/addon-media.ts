@@ -117,10 +117,10 @@ export function bindMedia(
   const current = () => !signal.aborted && isEpochCurrent(epoch) && sameOrigin() && canAccessAdmin(authSession.peek())
   const address = { instance_id: instance.instance_id, expected_incarnation: instance.incarnation }
   const call = async (body: Record<string, unknown>) => {
-    if (!current()) throw new Error('연결된 작업공간이 바뀌었습니다.')
+    if (!current()) throw new Error('연결된 작업 공간이 바뀌었습니다.')
     const response = await apiMutate<unknown>('POST', path, { ...address, ...body },
       { signal, cache: 'no-store', timeoutMs: DEFAULT_POST_TIMEOUT_MS })
-    if (!current()) throw new Error('연결된 작업공간이 바뀌었습니다.')
+    if (!current()) throw new Error('연결된 작업 공간이 바뀌었습니다.')
     if (!response.ok) {
       // The operator can deny access before the workspace session refreshes.
       if (response.error.status === 401 || response.error.status === 403) onDenied()

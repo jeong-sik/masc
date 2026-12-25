@@ -71,9 +71,9 @@ export function slackAppMissingScopesNote(app: SlackAppRow): ReactElement | null
   if (missing === null || missing.length === 0) return null
   return html`
     <p className="ap-service-note" data-testid="slack-app-missing-scopes">
-      Slack 이 이 앱의 봇 토큰에 주지 않은 권한이 ${missing.length}개 있습니다:${' '}
+      Slack이 이 앱의 봇 토큰에 주지 않은 권한이 ${missing.length}개 있습니다:${' '}
       <code>${missing.join(', ')}</code>.
-      앱이 열릴 때 Slack 이 알려 준 권한과 견준 목록입니다. api.slack.com 의 앱 설정에서 권한을
+      앱이 열릴 때 Slack이 알려 준 권한과 비교한 목록입니다. api.slack.com의 앱 설정에서 권한을
       더하고 워크스페이스에 다시 설치한 뒤, 앱 토큰과 봇 토큰을 다시 넣어 저장하세요.
     </p>
   `

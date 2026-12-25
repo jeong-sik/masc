@@ -455,7 +455,7 @@ function senderExample(completion: WizardCompletion, endpoint: string, keys: Hel
   // The script sends a Bearer token. Another protocol gets the curl test that matches it.
   if (choice.example === 'apps_script' && protocol === 'bearer_v1') {
     return {
-      title: 'Apps Script 에 붙여 넣을 코드', name: 'Apps Script 코드', copy: '코드 복사',
+      title: 'Apps Script에 붙여 넣을 코드', name: 'Apps Script 코드', copy: '코드 복사',
       text: buildAppsScriptExample(endpoint, secret),
     }
   }

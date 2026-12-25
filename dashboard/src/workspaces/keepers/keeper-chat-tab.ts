@@ -95,7 +95,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
               ? '개인 Keeper의 대화·이력·승인·질문은 소유자 전용입니다.'
               : unknownOwnership
                 ? 'Keeper 소유권을 확인할 수 없어 대화 접근이 차단되었습니다.'
-                : '워크스페이스 구성원(Admin/Worker)만 Keeper 대화에 접근할 수 있습니다.'}
+                : '작업 공간 구성원(Admin/Worker)만 Keeper 대화에 접근할 수 있습니다.'}
           </p>
         </div>
       </div>

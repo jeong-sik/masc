@@ -121,8 +121,8 @@ export function FusionStrip({ look, jacks, profile }: {
   return html`
     <article className="pb-strip-card pb-strip-card--top" data-testid=${`pb-mod-${address}`}
       data-unused=${look.unused ? 'true' : 'false'} data-dimmed=${look.dimmed ? 'true' : 'false'}>
-      <div className="pb-strip-body"><span className="pb-kicker">Fusion</span><h2 className="pb-strip-title">${id}</h2></div>
-      <${JackBay} shelf="top" module=${`Fusion ${id}`} inPorts=${[input]} outPorts=${out} jacks=${jacks} />
+      <div className="pb-strip-body"><span className="pb-kicker">패널 심의</span><h2 className="pb-strip-title">${id}</h2></div>
+      <${JackBay} shelf="top" module=${`패널 심의 ${id}`} inPorts=${[input]} outPorts=${out} jacks=${jacks} />
     </article>`
 }
 

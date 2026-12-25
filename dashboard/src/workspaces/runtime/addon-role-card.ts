@@ -118,7 +118,7 @@ const teamWords = ({ size, pinned }: Team): string =>
 function listWords(role: ReviewRole, { size, pinned }: Team, isAway: boolean): string {
   const most = role.seats.length
   if (size > most) {
-    return `${say(`검수자 ${size}명 가운데 ${most}명만 이 설치에서 허용됩니다.`, `This installation allows ${most} of the ${counted(size, 'reviewer')}.`)}${most === 0 ? say(' 플러그인 설치 설정에서 이 역할을 허용하세요.', ' Allow the role in the settings of the installation.') : ''}`
+    return `${say(`검수자 ${size}명 가운데 ${most}명만 이 설치에서 허용됩니다.`, `This installation allows ${most} of the ${counted(size, 'reviewer')}.`)}${most === 0 ? say(' Add-on 설치 설정에서 이 역할을 허용하세요.', ' Allow the role in the settings of the installation.') : ''}`
   }
   if (isAway) return say('모델이 바뀌어 검수가 멈춰 있습니다.', 'The models have changed, and the reviews of this role wait.')
   if (pinned) return say('이 모델로 고정했습니다. 다른 모델은 이 역할을 검수하지 않습니다.', 'Pinned. No other model reviews in this role.')
@@ -192,7 +192,7 @@ export function RoleCard(props: RoleCardProps) {
         ${rows.map((job, index) => html`<${Reviewer} key=${job} seat=${{ role, index, job, firstJob }} owner=${owner} reading=${reading} team=${team} />`)}
       </ol>
       <${reading.panel.unreadable ? ListAnew : List} ...${props} />
-      ${role.limited && role.seats.length > 0 && html`<p className="mdl-hint">${say('검수자를 더 두려면 플러그인 설치 설정에서 출력을 더 허용하세요.', 'To add more reviewers, allow more outputs in the settings of the installation.')}</p>`}
+      ${role.limited && role.seats.length > 0 && html`<p className="mdl-hint">${say('검수자를 더 두려면 Add-on 설치 설정에서 출력을 더 허용하세요.', 'To add more reviewers, allow more outputs in the settings of the installation.')}</p>`}
     </section>
   `
 }

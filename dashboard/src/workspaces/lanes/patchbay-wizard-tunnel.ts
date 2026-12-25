@@ -112,7 +112,7 @@ function ClosedTunnel(props: {
       ${installed.length > 0 && html`
         <div className="pb-wiz-tunnel-actions">
           ${installed.length > 1 && html`
-            <div className="pb-wiz-tunnel-providers" role="group" aria-label="터널 공급자 선택">
+            <div className="pb-wiz-tunnel-providers" role="group" aria-label="터널 제공자 선택">
               ${installed.map((p) => html`
                 <${ToggleChip}
                   key=${p.id}

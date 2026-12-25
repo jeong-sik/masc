@@ -169,7 +169,7 @@ function trackLabel(label: string, index: number, trackCount: number): string {
   return trackCount === 1 ? label : `${label}, ${trackCount}줄 중 ${index + 1}번째`
 }
 
-const OPEN_PATCH_HINT = '패치베이에서 이 패치 열기'
+const OPEN_PATCH_HINT = 'Patchbay에서 이 패치 열기'
 
 /**
  * The patch's name is the row's button. Its pane stretches over the whole row, so a click anywhere opens
@@ -359,7 +359,7 @@ export function FlowSection(props: FlowSectionProps) {
       `}
       ${list !== null && list.passageReadError !== null && html`
         <p className="ap-error sev-warn" role="status" data-testid="lanes-flows-passages-failed">
-          통과 기록을 읽지 못해 마지막 통과 시각과 큐에 남은 사건이 빠졌을 수 있습니다: ${list.passageReadError}
+          통과 기록을 읽지 못해 마지막 통과 시각과 대기열에 남은 사건이 빠졌을 수 있습니다: ${list.passageReadError}
         </p>
       `}
       ${list !== null && list.unreadQueues.length > 0 && html`
@@ -370,8 +370,8 @@ export function FlowSection(props: FlowSectionProps) {
 
       ${list !== null && totalAny === 0 && html`
         <div className="ap-card ln-flows-empty" data-testid="lanes-flows-empty">
-          <p className="ap-muted">저장된 패치가 없습니다. 패치베이에서 패치를 저장하면 여기에 흐름으로 표시됩니다.</p>
-          <button type="button" className="btn-ghost" onClick=${props.onOpenPatchbay}>패치베이 열기</button>
+          <p className="ap-muted">저장된 패치가 없습니다. Patchbay에서 패치를 저장하면 여기에 흐름으로 표시됩니다.</p>
+          <button type="button" className="btn-ghost" onClick=${props.onOpenPatchbay}>Patchbay 열기</button>
         </div>
       `}
 

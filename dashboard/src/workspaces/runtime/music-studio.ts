@@ -60,11 +60,11 @@ function placementOf(addons: Observed<LaneAddonsPayload>, instanceId: string, in
 function placementMessage(placement: Exclude<Placement, { readonly kind: 'here' }>): string {
   switch (placement.kind) {
     case 'checking':
-      return 'Music Studio Lane 을 가진 Add-on 설치 확인 중…'
+      return 'Music Studio Lane을 가진 Add-on 설치 확인 중…'
     case 'elsewhere':
-      return `실행 중인 Music Studio Lane 은 다른 Add-on 설치(${placement.address})에 있습니다.`
+      return `실행 중인 Music Studio Lane은 다른 Add-on 설치(${placement.address})에 있습니다.`
     case 'nowhere':
-      return '실행 중인 Music Studio Lane 을 가진 Add-on 설치를 찾지 못했습니다. Lanes → Add-on 에서 확인하세요.'
+      return '실행 중인 Music Studio Lane을 가진 Add-on 설치를 찾지 못했습니다. Lanes → Add-on에서 확인하세요.'
     case 'unread':
       return placement.reason
   }
@@ -135,7 +135,7 @@ export function MusicStudio({ route, installationId }: MusicStudioProps) {
     const asset = new URL(resolveWorkspaceUrl(`/api/v1/music/assets/${revision}/studio.mjs`), location.origin)
     if (asset.origin !== location.origin) {
       style.remove()
-      setError('선택한 작업공간의 Dashboard에서 Music을 여세요.')
+      setError('선택한 작업 공간의 Dashboard에서 Music을 여세요.')
       return
     }
     const url = asset.href
@@ -197,8 +197,8 @@ export function MusicStudio({ route, installationId }: MusicStudioProps) {
       ${available === 'absent'
         ? latestCapability?.state === 'absent' && missingForMusic(latestCapability.missing)
         : available === 'inactive'
-          ? '이 워크스페이스의 Music Studio Lane이 실행 중이지 않습니다. Lanes → Add-on에서 연결 상태를 확인하세요.'
-        : 'Music Add-on 을 확인할 수 없습니다.'}
+          ? '이 작업 공간의 Music Studio Lane이 실행 중이지 않습니다. Lanes → Add-on에서 연결 상태를 확인하세요.'
+        : 'Music Add-on을 확인할 수 없습니다.'}
       ${available === 'inactive' && html`
         <button type="button" className="btn-ghost btn-compact" onClick=${() => navigate(entityPath(ROUTE.lanesAddons, installationId))}>
           Add-on 설치 보기

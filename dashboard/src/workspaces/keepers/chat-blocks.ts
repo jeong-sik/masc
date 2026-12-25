@@ -1148,7 +1148,7 @@ export function formatTurnLaneLabel(lane: string): string {
       return '예약 턴'
     case 'board':
     case 'board_attention':
-      return '보드 턴'
+      return 'Board 턴'
     case 'chat':
     case 'chat_operation':
     case 'direct':
@@ -1192,7 +1192,7 @@ export function formatWaitingSourceLabel(source: string): string {
   switch (source) {
     case 'event_queue_pending':
     case 'event_queue':
-      return '이벤트 큐'
+      return '이벤트 대기열'
     case 'chat_operation_queued':
       return '대화 대기'
     case 'chat_operation_running':

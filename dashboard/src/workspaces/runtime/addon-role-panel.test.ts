@@ -165,7 +165,7 @@ it('sends no list to a plugin that was started again after the model was saved',
   await press('설계 검수', /claude-sonnet-5-6/)
   studio.isRestarted = true
   await choose(/^gemini-4-carbon-high/)
-  await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('플러그인과 이어지지 않았습니다.'))
+  await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Add-on과 이어지지 않았습니다.'))
   expect(await canAssign()).toBe(false)
   expect(studio.wrote).toEqual(['models'])
   expect(studio.plan).toEqual(before)
@@ -261,10 +261,10 @@ it('says why the plugin did not take a list that followed a save, also when it i
   studio.refuses = '지금은 명단을 바꿀 수 없습니다.'
   await choose(/^gemini-4-carbon-high/)
   await says(HELD)
-  await says('플러그인이 명단을 받지 않았습니다. 지금은 명단을 바꿀 수 없습니다.')
+  await says('Add-on이 명단을 받지 않았습니다. 지금은 명단을 바꿀 수 없습니다.')
   fold()
   fold()
-  await says('플러그인이 명단을 받지 않았습니다. 지금은 명단을 바꿀 수 없습니다.')
+  await says('Add-on이 명단을 받지 않았습니다. 지금은 명단을 바꿀 수 없습니다.')
   studio.refuses = undefined
   await waitFor(async () => expect(await canAssign()).toBe(true))
   await assign()
@@ -274,7 +274,7 @@ it('says why the plugin did not take a list that followed a save, also when it i
 
 it('keeps saying why the list of one role was not taken after another role was saved', async () => {
   const { studio, calls } = mount(team())
-  const why = '플러그인이 명단을 받지 않았습니다. 지금은 명단을 바꿀 수 없습니다.'
+  const why = 'Add-on이 명단을 받지 않았습니다. 지금은 명단을 바꿀 수 없습니다.'
   await press('설계 검수', /claude-sonnet-5-6/)
   studio.refuses = '지금은 명단을 바꿀 수 없습니다.'
   await choose(/^gemini-4-carbon-high/)
@@ -409,7 +409,7 @@ it('gives no role a model that one of them cannot use, and says which', async ()
   const { studio } = mount()
   await every()
   await choose(/^claude-opus-5-6/)
-  expect((await editor()).getByText(/^「그림 판독」 역할은 그림을 여러 메시지로 나눠 보냅니다/)).toBeTruthy()
+  expect((await editor()).getByText(/^「그림 판독」 역할은 이미지를 여러 메시지로 나눠 보냅니다/)).toBeTruthy()
   expect(studio.wrote).toEqual([])
 })
 
@@ -426,7 +426,7 @@ it.each([
 
 it.each([
   ['a model that cannot review', 'model_unsupported', '이 모델은 이 일을 할 수 없습니다.'],
-  ['an effort the model does not take', 'effort_invalid', '이 모델이 받지 않는 강도입니다. 다른 것을 고르세요.'],
+  ['an effort the model does not take', 'effort_invalid', '이 모델이 지원하지 않는 추론 강도입니다. 다른 값을 고르세요.'],
 ] as const)('says on the step that the server refuses %s, and saves it neither in the list nor for another reviewer', async (_, status, why) => {
   const studio = team().give('outline_peer', [makeStep('antigravity', 'gemini-4-carbon-high', { ownAccounts: ['g'] })])
   studio.judged = { 'gemini-4-carbon-high': status }
@@ -496,7 +496,7 @@ it('writes every list anew in one press where the plugin cannot read them, with 
   await pick('사실 대조', '1명')
   studio.refuses = '지금은 명단을 바꿀 수 없습니다.'
   fireEvent.click(screen.getByRole('button', { name: ANEW }))
-  expect(await screen.findByText('플러그인이 명단을 받지 않았습니다. 지금은 명단을 바꿀 수 없습니다.')).toBeTruthy()
+  expect(await screen.findByText('Add-on이 명단을 받지 않았습니다. 지금은 명단을 바꿀 수 없습니다.')).toBeTruthy()
   studio.refuses = undefined
   await waitFor(() => expect(screen.getByRole('button', { name: ANEW }).getAttribute('aria-disabled')).toBe('false'))
   fireEvent.click(screen.getByRole('button', { name: ANEW }))
@@ -517,7 +517,7 @@ it('writes no list anew while a reviewer has nobody to call, and lets nobody go 
   await says('명단에는 없습니다.')
   studio.refuses = '지금은 명단을 바꿀 수 없습니다.'
   fireEvent.click(screen.getByRole('button', { name: ANEW }))
-  expect(await screen.findByText('플러그인이 명단을 받지 않았습니다. 지금은 명단을 바꿀 수 없습니다.')).toBeTruthy()
+  expect(await screen.findByText('Add-on이 명단을 받지 않았습니다. 지금은 명단을 바꿀 수 없습니다.')).toBeTruthy()
 })
 
 it('offers no pin to a plugin that does not know it', async () => {
@@ -530,7 +530,7 @@ it('says that the plugin did not take the list, and reads what it has', async ()
   await pick('설계 검수', '2명 모두 통과')
   studio.approval = 'other'
   await assign()
-  await says(/^플러그인이 명단을 받지 않았습니다/)
+  await says(/^Add-on이 명단을 받지 않았습니다/)
   expect(studio.plan).toEqual({})
   await waitFor(async () => expect(await canAssign()).toBe(true))
   await assign()
@@ -543,7 +543,7 @@ it('keeps a client out of a role that sends its pictures over several messages, 
   await choose(/^claude-opus-5-6/)
   expect((await editor()).getByText(/API 서비스의 모델을 고르세요/)).toBeTruthy()
   await choose(/^unsaid/)
-  expect((await editor()).getByText(/unsaid 모델이 그림을 받는다고 알려져 있지 않습니다/)).toBeTruthy()
+  expect((await editor()).getByText(/unsaid 모델이 이미지를 받는다고 알려져 있지 않습니다/)).toBeTruthy()
   expect(studio.wrote).toEqual([])
 })
 
@@ -564,7 +564,7 @@ it.each([
   ['a seat missing in between', ['outline', 'outline_third', 'image', 'check']],
 ])('offers no team with %s allowed, and says where to allow them', async (_, granted) => {
   mount(new Studio(), { granted })
-  await says(/플러그인 설치 설정에서 출력을 더 허용하세요/)
+  await says(/Add-on 설치 설정에서 출력을 더 허용하세요/)
   expect((await role('설계 검수')).queryByRole('radio')).toBeNull()
 })
 
@@ -608,9 +608,9 @@ it('asks an older plugin for no team', async () => {
   expect(outline.queryByRole('status')).toBeNull()
   fireEvent.click(outline.getByRole('button', { name: /claude-opus-5-6/ }))
   await choose(/^claude-sonnet-5-6/)
-  expect((await editor()).getByText(/^플러그인이 「outline」에 그림을 어떻게 보내는지 알려 주지 않습니다/)).toBeTruthy()
+  expect((await editor()).getByText(/^Add-on이 「outline」에 이미지를 어떻게 보내는지 알려 주지 않습니다/)).toBeTruthy()
   await choose(/^unsaid/)
-  expect((await editor()).getByText(/^플러그인이 「outline」에 그림을 보내는지 알려 주지 않습니다/)).toBeTruthy()
+  expect((await editor()).getByText(/^Add-on이 「outline」에 이미지를 보내는지 알려 주지 않습니다/)).toBeTruthy()
   await choose(/^glm-6/)
   await waitFor(() => expect(studio.wrote).toEqual(['models']))
 })

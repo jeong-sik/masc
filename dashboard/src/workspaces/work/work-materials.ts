@@ -73,7 +73,7 @@ function MaterialPreview({ artifact, onNavigate }: {
         : read.kind === 'loading'
           ? html`<p role="status" className="wk-muted-sm">자료 불러오는 중…</p>`
           : html`<div className="wk-notice wk-notice--warn">자료를 불러오지 못했습니다.
-              <button type="button" className="btn-ghost" onClick=${() => setAttempt(attempt + 1)}>다시 읽기</button>
+              <button type="button" className="btn-ghost" onClick=${() => setAttempt(attempt + 1)}>다시 불러오기</button>
             </div>`)}
       <a href=${`#${route}`} onClick=${(event: ReactMouseEvent) => {
         if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {

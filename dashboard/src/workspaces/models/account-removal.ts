@@ -57,7 +57,7 @@ export function AccountRemoval({ service, account, onClose }: AccountRemovalProp
   const { places } = lost
   const bare = emptied(stored, 'order', places)
   const called = bare.length === 0 ? calledBy(stored, account.name, places) : null
-  const title = say(`「${account.label}」 계정의 연결을 끊을까요?`, `Disconnect “${account.label}”?`)
+  const title = say(`「${account.label}」 계정의 연결을 끊으시겠습니까?`, `Disconnect “${account.label}”?`)
   return html`
     <div className="mdl-note" role="group" aria-label=${title} data-testid="models-account-removal" onKeyDown=${preventRepeatedEnter}>
       <div className="mdl-note-text">

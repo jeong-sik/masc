@@ -123,7 +123,7 @@ function SignInGate({
       if (!mountedRef.current) return
       if (result.ok) {
         setOperatorKey('')
-        pushShellToast('로컬 오퍼레이터 세션으로 로그인되었습니다.', 'success')
+        pushShellToast('로컬 운영자 세션으로 로그인되었습니다.', 'success')
         void startObserverStream()
       } else {
         setLoginError(result.error)
@@ -139,10 +139,10 @@ function SignInGate({
     <section className="ap-card ap-signin-gate" data-testid="account-signin-gate">
       <header className="ap-card-head">
         <div>
-          <span className="ap-eyebrow">OPERATOR SIGN IN</span>
+          <span className="ap-eyebrow">운영자 로그인</span>
           <h2 className="ap-card-title">MASC 로그인</h2>
           <p className="ap-card-sub">
-            이 워크스페이스의 Keeper 를 보고 다루려면 로그인해 주세요.
+            이 작업 공간의 Keeper를 보고 다루려면 로그인해 주세요.
           </p>
         </div>
       </header>
@@ -158,18 +158,18 @@ function SignInGate({
             ${google && github
               ? '로그인하러 가기 (Google / GitHub)'
               : google
-                ? 'Google OIDC 로 로그인하러 가기'
-                : 'GitHub OAuth 로 로그인하러 가기'}
+                ? 'Google OIDC로 로그인하러 가기'
+                : 'GitHub OAuth로 로그인하러 가기'}
           </a>
           <p className="ap-muted">
-            서버 로그인 페이지(<code>/</code>)로 이동합니다. 엄격한 CSP 때문에 OAuth 폼은 그 페이지에서만 보낼 수 있고, 로그인하면 <code>/dashboard#/account</code> 로 돌아옵니다.
+            서버 로그인 페이지(<code>/</code>)로 이동합니다. 엄격한 CSP 때문에 OAuth 폼은 그 페이지에서만 보낼 수 있고, 로그인하면 <code>/dashboard#/account</code>로 돌아옵니다.
           </p>
         `}
 
         ${localOperator && html`
           <p className="ap-muted" data-testid="local-operator-login-hint">
-            이 서버를 돌리는 컴퓨터의 터미널에서 <code>masc dashboard</code> 를 실행하면
-            로그인된 채로 이 화면이 열립니다. 아니면 워크스페이스의
+            이 서버를 돌리는 컴퓨터의 터미널에서 <code>masc dashboard</code>를 실행하면
+            로그인된 채로 이 화면이 열립니다. 아니면 작업 공간의
             <code>.masc/auth/local-operator.key</code> 파일 내용을 아래에 붙여 넣으세요.
           </p>
           <form
@@ -178,7 +178,7 @@ function SignInGate({
             onSubmit=${(e: SyntheticEvent) => { void handleLocalLogin(e) }}
           >
             <label className="ap-field ap-field--grow">
-              <span>로컬 오퍼레이터 키</span>
+              <span>로컬 운영자 키</span>
               <input
                 type="password"
                 className="ap-input mono"
@@ -193,7 +193,7 @@ function SignInGate({
               />
             </label>
             <button type="submit" className="btn-primary" disabled=${submitting}>
-              ${submitting ? '로그인하는 중…' : '로컬 오퍼레이터로 로그인'}
+              ${submitting ? '로그인하는 중…' : '로컬 운영자로 로그인'}
             </button>
           </form>
           ${loginError && html`
@@ -205,7 +205,7 @@ function SignInGate({
 
         ${noneAvailable && html`
           <div className="ap-inline-alert ap-inline-alert--warn" role="alert">
-            이 서버의 <code>/health</code> capabilities 에 켜진 로그인 방법(Google OIDC, GitHub OAuth, Local Operator)이 없습니다.
+            이 서버에 활성화된 로그인 방법(Google OIDC, GitHub OAuth, 로컬 운영자)이 없습니다.
           </div>
         `}
       </div>
@@ -291,7 +291,7 @@ export function AccountWorkspace(props: WorkspaceViewProps): ReactElement {
             : activeSection?.access === 'member' && !isMember
               ? html`
                   <section className="ap-card" role="status" data-testid="account-role-restricted">
-                    <h2 className="ap-card-title">멤버 전용 영역</h2>
+                    <h2 className="ap-card-title">구성원 전용 영역</h2>
                     <p className="ap-muted">
                       현재 역할(<code className="mono">${session.role}</code>)은 <strong>${resolveCopy(activeSection.labelCopy, lang)}</strong> 화면을 쓸 수 없습니다.
                     </p>

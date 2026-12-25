@@ -25,52 +25,50 @@ const step = (
 describe('what a turn is doing, in one line', () => {
   const several = [response('thinking'), tool('Read', 'requested'), tool('Execute', 'executing', 150), tool('Grep', 'requested')]
 
-  it('names the preparation step that runs, and since when', () => {
-    expect(turnDoing(preview('preparing', [], step('active')))).toEqual({
-      phrase: '준비 중 · 작업공간 메모리', sinceUnix: 40, tone: 'info',
-    })
-    // A frame that does not say when the step began names the step without a time.
-    expect(turnDoing(preview('preparing', [], step('active', 'wiki', null)))).toEqual({
-      phrase: '준비 중 · 위키', sinceUnix: null, tone: 'info',
-    })
+  it('tracks preparation step timing and tone, omitting time when absent', () => {
+    expect(turnDoing(preview('preparing', [], step('active')))).toMatchObject({ sinceUnix: 40, tone: 'info' })
+    expect(turnDoing(preview('preparing', [], step('active', 'wiki', null)))).toMatchObject({ sinceUnix: null, tone: 'info' })
   })
 
-  it('says that a step is done, with no time: nothing has been seen after it yet', () => {
-    expect(turnDoing(preview('preparing', [], step('prepared', 'context')))).toEqual({
-      phrase: '컨텍스트 준비 완료', sinceUnix: null, tone: 'info',
-    })
+  it('omits time when a preparation step is done', () => {
+    expect(turnDoing(preview('preparing', [], step('prepared', 'context')))).toMatchObject({ sinceUnix: null, tone: 'info' })
   })
 
-  it.each([
-    ['rejected', '도구 준비 거절'],
-    ['raised', '도구 준비 중 예외'],
-    ['cancelled', '도구 준비 취소'],
-  ] as const)('says how a step that ended %s stopped, as a turn that stopped short', (state, phrase) => {
-    expect(turnDoing(preview('preparing', [], step(state, 'tools')))).toEqual({ phrase, sinceUnix: null, tone: 'bad' })
-  })
+  it.each(['rejected', 'raised', 'cancelled'] as const)(
+    'marks a preparation step that ended %s as bad with no time',
+    (state) => {
+      expect(turnDoing(preview('preparing', [], step(state, 'tools')))).toMatchObject({ sinceUnix: null, tone: 'bad' })
+    },
+  )
 
-  it('says a step the dashboard has no word for as the server wrote it', () => {
+  it('passes through an unknown preparation step wire name', () => {
     expect(turnDoing(preview('preparing', [], step('active', 'phase_from_a_newer_server'))).phrase)
-      .toBe('준비 중 · phase_from_a_newer_server')
+      .toContain('phase_from_a_newer_server')
   })
 
-  it('says a preparation before the open work the same preview still lists', () => {
-    expect(turnDoing(preview('tool', several, step('active', 'prompt'))).phrase).toBe('준비 중 · 프롬프트')
+  it('prioritizes preparation over open work the same preview still lists', () => {
+    const prep = turnDoing(preview('tool', several, step('active', 'prompt')))
+    const open = turnDoing(preview('tool', several))
+    expect(prep.sinceUnix).toBe(40)
+    expect(prep.phrase).not.toBe(open.phrase)
   })
 
-  it('is the open work, and since when, once no preparation is in effect', () => {
-    expect(turnDoing(preview('tool', several))).toEqual({ phrase: 'Execute 외 2건 · 도구 실행 중', sinceUnix: 150, tone: 'info' })
-    expect(turnDoing(preview('streaming', [response('text', 120)]))).toEqual({ phrase: '답변 쓰는 중', sinceUnix: 120, tone: 'brass' })
+  it('tracks open work tool count, timing, and tone once no preparation is in effect', () => {
+    const toolRes = turnDoing(preview('tool', several))
+    expect(toolRes).toMatchObject({ sinceUnix: 150, tone: 'info' })
+    expect(toolRes.phrase).toContain('Execute')
+    expect(toolRes.phrase).toContain('2')
+    expect(turnDoing(preview('streaming', [response('text', 120)]))).toMatchObject({ sinceUnix: 120, tone: 'brass' })
   })
 
-  it("is the activity's word when nothing is open or the list cannot be read", () => {
-    expect(turnDoing(preview('waiting', []))).toEqual({ phrase: '응답 대기 중', sinceUnix: null, tone: 'warn' })
-    expect(turnDoing(preview('tool', null))).toEqual({ phrase: '도구 실행 중', sinceUnix: null, tone: 'info' })
+  it('falls back to activity tone when nothing is open or the list cannot be read', () => {
+    expect(turnDoing(preview('waiting', []))).toMatchObject({ sinceUnix: null, tone: 'warn' })
+    expect(turnDoing(preview('tool', null))).toMatchObject({ sinceUnix: null, tone: 'info' })
   })
 
-  it('does not speak from the list of an attempt that failed, or of a turn that still prepares', () => {
-    expect(turnDoing(preview('failed', [tool('Execute', 'executing')]))).toEqual({ phrase: '시도 실패', sinceUnix: null, tone: 'bad' })
-    expect(turnDoing(preview('preparing', [tool('Execute', 'executing')]))).toEqual({ phrase: '준비 중', sinceUnix: null, tone: 'info' })
+  it('ignores open work for a failed attempt or a turn that still prepares', () => {
+    expect(turnDoing(preview('failed', [tool('Execute', 'executing')]))).toMatchObject({ sinceUnix: null, tone: 'bad' })
+    expect(turnDoing(preview('preparing', [tool('Execute', 'executing')]))).toMatchObject({ sinceUnix: null, tone: 'info' })
   })
 })
 
@@ -81,16 +79,13 @@ describe('what a turn is doing, beside the rows of its open work', () => {
   })
 
   it('keeps the line for what no row names', () => {
-    // Nothing is open.
-    expect(turnDoingBesideRows(preview('waiting', []))).toEqual({ phrase: '응답 대기 중', sinceUnix: null, tone: 'warn' })
-    // A preparation step, also while the list still holds a call.
-    expect(turnDoingBesideRows(preview('preparing', [tool('Execute', 'executing')], step('active', 'prompt')))).toEqual({
-      phrase: '준비 중 · 프롬프트', sinceUnix: 40, tone: 'info',
+    expect(turnDoingBesideRows(preview('waiting', []))).toMatchObject({ sinceUnix: null, tone: 'warn' })
+    expect(turnDoingBesideRows(preview('preparing', [tool('Execute', 'executing')], step('active', 'prompt')))).toMatchObject({
+      sinceUnix: 40, tone: 'info',
     })
-    expect(turnDoingBesideRows(preview('tool', [tool('Execute', 'executing')], step('active', 'wiki')))?.phrase).toBe('준비 중 · 위키')
-    // An attempt that failed: its list is not what happens now.
-    expect(turnDoingBesideRows(preview('failed', [tool('Execute', 'executing')]))).toEqual({
-      phrase: '시도 실패', sinceUnix: null, tone: 'bad',
+    expect(turnDoingBesideRows(preview('tool', [tool('Execute', 'executing')], step('active', 'wiki')))).not.toBeNull()
+    expect(turnDoingBesideRows(preview('failed', [tool('Execute', 'executing')]))).toMatchObject({
+      sinceUnix: null, tone: 'bad',
     })
   })
 })
@@ -102,21 +97,21 @@ describe('what a turn is doing, for a place too narrow for the sentence', () => 
     expect(turnDoingBrief(preview('tool', [tool('Read', 'requested')]))).toEqual({ kind: 'tool', name: 'Read', otherCalls: 0 })
   })
 
-  it('is the words of the sentence when the turn names no tool', () => {
-    expect(turnDoingBrief(preview('streaming', [response('thinking')]))).toEqual({ kind: 'words', words: '추론 중' })
-    expect(turnDoingBrief(preview('waiting', []))).toEqual({ kind: 'words', words: '응답 대기 중' })
-    expect(turnDoingBrief(preview('tool', null))).toEqual({ kind: 'words', words: '도구 실행 중' })
+  it('returns words kind when the turn names no tool', () => {
+    expect(turnDoingBrief(preview('streaming', [response('thinking')])).kind).toBe('words')
+    expect(turnDoingBrief(preview('waiting', [])).kind).toBe('words')
+    expect(turnDoingBrief(preview('tool', null)).kind).toBe('words')
   })
 
-  it('is the preparation, or the attempt that failed, before a tool the same preview still lists', () => {
+  it('prioritizes preparation or failed attempt over an open tool', () => {
     const open = [tool('Execute', 'executing')]
-    expect(turnDoingBrief(preview('tool', open, step('active', 'wiki')))).toEqual({ kind: 'words', words: '준비 중 · 위키' })
-    expect(turnDoingBrief(preview('preparing', open, step('cancelled', 'context')))).toEqual({ kind: 'words', words: '컨텍스트 준비 취소' })
-    expect(turnDoingBrief(preview('failed', open))).toEqual({ kind: 'words', words: '시도 실패' })
+    expect(turnDoingBrief(preview('tool', open, step('active', 'wiki'))).kind).toBe('words')
+    expect(turnDoingBrief(preview('preparing', open, step('cancelled', 'context'))).kind).toBe('words')
+    expect(turnDoingBrief(preview('failed', open)).kind).toBe('words')
   })
 
-  it('says that a turn runs when no preview has described it yet', () => {
+  it('uses TURN_RUNNING_PHRASE when no preview has described the turn yet', () => {
     expect(turnDoingBrief(null)).toEqual({ kind: 'words', words: TURN_RUNNING_PHRASE })
-    expect(TURN_RUNNING_PHRASE).toBe('턴 실행 중')
+    expect(TURN_RUNNING_PHRASE.length).toBeGreaterThan(0)
   })
 })

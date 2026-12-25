@@ -176,7 +176,7 @@ it('keeps the read conversation and says why a later read failed until one succe
   expect((await view.findByRole('alert')).textContent).toContain('새 대화를 읽지 못해')
   expect(within(log).getByText('안녕하세요')).toBeTruthy()
 
-  fireEvent.click(view.getByRole('button', { name: '다시 읽기' }))
+  fireEvent.click(view.getByRole('button', { name: '다시 불러오기' }))
   expect(await view.findByText('다시 왔어요')).toBeTruthy()
   expect(view.queryByRole('alert')).toBeNull()
   expect(calls).toHaveLength(3)

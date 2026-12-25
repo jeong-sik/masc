@@ -32,10 +32,10 @@ interface LoadedEvidence {
 
 type Failure = 'stale' | 'invalid' | 'large' | 'unavailable'
 const messages: Record<Failure, string> = {
-  stale: '새 검사 결과가 도착했어요. 진행 상황을 새로 읽어 주세요.',
-  invalid: '결과와 검수 대상을 대조하지 못했어요. 최신 기록을 확인해 주세요.',
+  stale: '새 검사 결과가 도착했습니다. 진행 상황을 다시 불러오세요.',
+  invalid: '결과와 검수 대상을 대조하지 못했습니다. 최신 기록을 확인해 주세요.',
   large: '한 번에 읽을 수 있는 분량을 넘었습니다. 담당자에게 작업 기록을 요청하세요.',
-  unavailable: '상세 기록을 불러오지 못했습니다. 플러그인 연결과 관리자 권한을 확인하세요.',
+  unavailable: '상세 기록을 불러오지 못했습니다. Add-on 연결과 관리자 권한을 확인하세요.',
 }
 
 async function load(
@@ -115,7 +115,7 @@ function Read(props: Props & { page: Page; choose: (p: Page) => void; selections
     void load(props, controller.signal, retry > 0 ? 'manual' : 'mount').then(finish, () => finish('unavailable'))
     return () => controller.abort()
   }, [epoch, retry])
-  if (!result) return html`<p role="status">검사 기록을 읽고 있어요…</p>`
+  if (!result) return html`<p role="status">검사 기록을 불러오는 중…</p>`
   if (typeof result === 'string') return html`<div className="wc-error">
     <p role="alert" className="lw-warning">${messages[result]}</p>
     <button type="button" className="btn-ghost" onClick=${() => {
@@ -123,7 +123,7 @@ function Read(props: Props & { page: Page; choose: (p: Page) => void; selections
       if (result === 'stale' || result === 'invalid') props.target.refresh()
       setResult(null)
       setRetry(n => n + 1)
-    }}>다시 읽기</button>
+    }}>다시 불러오기</button>
   </div>`
   return html`<${WorkshopResults} result=${result.evidence} page=${props.page} choose=${props.choose} selections=${props.selections}
     frames=${readFrame(props.target, props.run, props.checks)} identities=${result.identities} labels=${result.labels} />`

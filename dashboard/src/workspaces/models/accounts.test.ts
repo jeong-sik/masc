@@ -38,7 +38,7 @@ describe('the card of a service', () => {
     const account = makeAccount('home', 0, { standing: { state: 'BLOCKED_ACCOUNT', cause: 'PROGRAM_MISSING', until: null } })
     const claude = makeService('claude-code', [account], { label: 'Claude Code' })
     draw(claude, [makeOrder('main', [])])
-    fireEvent.click(screen.getByRole('button', { name: 'Claude Code가 이 컴퓨터에 없습니다' }))
+    fireEvent.click(screen.getByRole('button', { name: '이 컴퓨터에 Claude Code 프로그램이 없습니다' }))
     expect(connectOpening.value).toEqual({ service: 'claude-code', account: 'home' })
     expect(wayInWords(claude, account)).not.toContain('로그인')
   })
@@ -57,7 +57,7 @@ describe('the services', () => {
   it('folds those nothing uses, but not while that is all of them', () => {
     const { unmount } = render(page([idle, called, off]))
     expect(names()).toEqual([called.label])
-    fireEvent.click(screen.getByRole('button', { name: '쓰지 않는 서비스 2개 보기' }))
+    fireEvent.click(screen.getByRole('button', { name: '쓰지 않는 제공자 2개 보기' }))
     expect(names()).toEqual([called.label, idle.label, off.label])
     unmount()
     const { rerender } = render(page([idle, off]))

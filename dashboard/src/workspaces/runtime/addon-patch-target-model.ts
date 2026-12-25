@@ -114,7 +114,7 @@ export function targetProblem(draft: PatchbayPatch, cable: PatchbayCable, snapsh
   if (peers.some(p => p.cables.some(c => c.fromJack === cable.fromJack && c.toJack === cable.toJack))) {
     return '다른 활성 Patch가 이미 이 신호를 같은 곳에 전달합니다.'
   }
-  if (!wakeOptionsFor(cable).some(w => w.mode === cable.wake)) return '진행 중인 턴에 보내는 신호는 개인만 받을 수 있어요.'
+  if (!wakeOptionsFor(cable).some(w => w.mode === cable.wake)) return '진행 중인 턴에 보내는 신호는 개인만 받을 수 있습니다.'
   const fits = canConnectJacks(cable.fromJack, cable.toJack, draft.utilities,
     draft.cables.filter(c => c.id !== cable.id), { isAdmin: true, peerEnabledPatches: peers })
   return fits.ok ? null : rejectReasonCode(fits.reason)

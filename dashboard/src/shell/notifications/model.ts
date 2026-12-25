@@ -18,10 +18,10 @@ export const SHELL_NOTIFICATION_KINDS: readonly ShellNotificationKind[] = [
 export const SHELL_NOTIFICATION_KIND_LABELS: Readonly<Record<ShellNotificationKind, string>> = {
   board: 'Board',
   task: 'Task',
-  ask: 'Ask',
-  approval: 'Approval',
-  schedule: 'Schedule',
-  runtime: 'Runtime',
+  ask: '질문',
+  approval: '승인',
+  schedule: '예약',
+  runtime: '런타임',
 }
 
 /** One event before the store assigns its read state. */

@@ -77,7 +77,7 @@ function sharedDrive(row: Row): ConnectorItem | null {
   if (!title || !asString(row.id)) return null
   const restrictions = asRecord(row.restrictions)
   if (hasError(restrictions)) return null
-  const access = [restrictions?.driveMembersOnly === true && '멤버 전용',
+  const access = [restrictions?.driveMembersOnly === true && '구성원 전용',
     restrictions?.domainUsersOnly === true && '조직 전용'].filter(Boolean).join(' · ')
   return { kind: 'folder', title, href: null, metadata: meta({
     author: row.creator, updated: date(row.createTime), status: row.hidden === true ? '숨김' : undefined, access,

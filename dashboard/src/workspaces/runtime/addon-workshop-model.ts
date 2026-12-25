@@ -243,7 +243,7 @@ function progressOf(fields: Json): (Progress & Pick<WorkshopRun, 'scope'>) | nul
   // Keep local work and the independent review visible, even in history.
   // The server receipt and local setting disagree about what was sent.
   if (scope === 'conflict') return { ...local, deliveryConflict: true, href: null, headline: failure ?? '제출 상태 확인 필요',
-    detail: '제출 설정과 전송 기록이 달라요. 서버 작업 기록에서 전송 여부를 확인해 주세요.' }
+    detail: '제출 설정과 전송 기록이 다릅니다. 서버 작업 기록에서 전송 여부를 확인해 주세요.' }
   const url = published && (!('delivery' in raw) || delivery?.publication === 'published') ? publicLink(raw.public_url) : null
   return { ...local, headline: failure ?? headline, delivery,
     detail: failure && !delivery ? `${detail} · ${headline}` : detail,
@@ -290,8 +290,8 @@ function rejection(raw: unknown) {
     case 'scope_changed': return '제출 설정이 바뀌었습니다. 설정을 새로 읽고 확인해 주세요.'
     case 'already_in_progress_or_submitted': return '다른 대화에서 같은 작업을 진행했습니다. 원래 대화에서 확인해 주세요.'
     case 'invalid_topic': return '질문 길이와 내용을 확인해 주세요.'
-    case 'invalid_space': return '페이지를 만들 공간이 설정되지 않았습니다. 플러그인 설정을 확인하세요.'
-    default: return '요청을 시작하지 못했습니다. 플러그인 연결과 실행 기록을 확인해 주세요.'
+    case 'invalid_space': return '페이지를 만들 공간이 설정되지 않았습니다. Add-on 설정을 확인하세요.'
+    default: return '요청을 시작하지 못했습니다. Add-on 연결과 실행 기록을 확인해 주세요.'
   }
 }
 

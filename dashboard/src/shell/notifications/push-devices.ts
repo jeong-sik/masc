@@ -21,9 +21,9 @@ import {
 } from './web-push-device'
 
 const UNAVAILABLE_TEXT: Readonly<Record<PushUnavailable, string>> = {
-  'insecure-origin': '이 주소는 HTTPS 나 localhost 가 아니라서 대시보드를 닫으면 알림을 받을 수 없습니다.',
+  'insecure-origin': '이 주소는 HTTPS나 localhost가 아니라서 대시보드를 닫으면 알림을 받을 수 없습니다.',
   'no-service-worker': '이 브라우저는 대시보드를 닫으면 알림을 받을 수 없습니다.',
-  'no-push': '이 브라우저는 대시보드를 닫으면 알림을 받을 수 없습니다. iPhone·iPad 는 Safari 의 「홈 화면에 추가」로 연 대시보드에서 받습니다.',
+  'no-push': '이 브라우저는 대시보드를 닫으면 알림을 받을 수 없습니다. iPhone·iPad는 Safari의 「홈 화면에 추가」로 연 대시보드에서 받습니다.',
 }
 
 type Loaded =

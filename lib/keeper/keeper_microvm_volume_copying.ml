@@ -108,8 +108,8 @@ let go_on_without_copy ~run ~timeout_sec ~base_path ~keeper_name ~created_at =
   let open Result.Syntax in
   let* record = Record.load ~base_path ~keeper_name in
   match Record.stopped_while_working ~base_path ~created_at record with
-  | None -> Ok false
-  | Some copy ->
+  | None -> Ok ()
+  | Some { Record.copy; working_on = _ } ->
     let+ () = Record.update ~base_path ~keeper_name Record.copy_given_up in
     (match
        delete_unfinished ~run ~timeout_sec ~base_path ~keeper_name ~copy
@@ -117,8 +117,7 @@ let go_on_without_copy ~run ~timeout_sec ~base_path ~keeper_name ~created_at =
      | Ok () -> ()
      | Error detail ->
        Log.Keeper.warn ~keeper_name "unfinished copy %s, which no Keeper uses, was not deleted: %s"
-         copy detail);
-    true
+         copy detail)
 ;;
 
 (* The Keeper was removed while its copy was made, and the removal did not see

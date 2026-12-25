@@ -77,6 +77,26 @@ model_id = "speaking"
 provider_name = "wire"
 task = "speech"
 
+[[models]]
+model_id = "renowned"
+provider_name = "wire"
+supported_models = ["renowned-latest"]
+base = "openai_chat_extended"
+max_context_tokens = 131072
+
+[[providers]]
+id = "gemini"
+kind = "gemini"
+base_url = "https://gemini.invalid"
+request_path = ""
+auth = "api-key"
+capabilities_base = "gemini"
+
+[[models]]
+model_id = "starlight"
+provider_name = "gemini"
+max_context_tokens = 1048576
+
 # One provider on two wires, each with a preset of its own.
 [[providers]]
 id = "cloud"
@@ -1000,6 +1020,55 @@ let test_a_save_answers_for_the_accounts_it_calls () =
       (config [ hosted_by_both; short ] ^ miswritten ^ native))
 ;;
 
+(* An account at Vertex that goes by a name of its own runs the models the
+   catalog lists for Google's API. *)
+let vertex =
+  account
+    "vertex"
+    "vertex-gemini"
+    "https://us-central1-aiplatform.googleapis.com/v1/projects/fixture-project/locations/us-central1/publishers/google"
+;;
+
+let test_a_model_at_vertex_is_one_of_google () =
+  let at_vertex = Printf.sprintf {|service = "vertex", model = %S|} in
+  check
+    (list (pair string int))
+    "it takes what the catalog says"
+    [ "vertex.starlight", 1048576; "codex-one.short", 272000 ]
+    (windows (config [ at_vertex "starlight"; short ] ^ vertex));
+  check
+    (list string)
+    "one the catalog does not list is refused"
+    [ step_path 1 ".model" ]
+    (refused (config [ at_vertex "unheard-of"; short ] ^ vertex));
+  let { Runtime_model_offers.models; unknown_model_efforts = _ } =
+    Runtime_model_offers.of_service
+      (Llm_provider.Catalog_snapshot.current ())
+      (parsed (accounts ^ vertex))
+      (Http "vertex")
+  in
+  check
+    (list (pair string (option int)))
+    "whoever picks a model is offered it"
+    [ "starlight", Some 1048576 ]
+    (List.map (fun ({ model; window; _ } : Runtime_model_offers.t) -> model, window) models)
+;;
+
+(* The catalog says the window of a model by its other names too, and the
+   request asks for the row of the one name it has. *)
+let test_a_server_comes_up_past_a_model_by_another_name () =
+  with_file (fun ~path ~write ->
+    write (config [ {|service = "wire", model = "renowned-latest"|}; short ]);
+    match Runtime.init_default_degraded_report ~config_path:path with
+    | Error error -> failf "the server did not come up: %s" error
+    | Ok () ->
+      check
+        (list string)
+        "the server can say which step it goes past"
+        [ step_path 1 ".model" ]
+        (passed_over ()))
+;;
+
 (* What answered goes on answering, or the save says so. A step beside it that
    nobody answered yet does not take the blame. *)
 let test_a_save_stops_nobody_who_answered () =
@@ -1420,6 +1489,10 @@ let () =
         ; case
             "a step waits for the account that takes its level"
             test_a_step_waits_for_the_account_that_takes_its_level
+        ; case "a model at Vertex is one of Google" test_a_model_at_vertex_is_one_of_google
+        ; case
+            "a server comes up past a model by another name"
+            test_a_server_comes_up_past_a_model_by_another_name
         ; case
             "a server comes up past an account nobody can call"
             test_a_server_comes_up_past_an_account_nobody_can_call

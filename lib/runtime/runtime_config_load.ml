@@ -408,7 +408,6 @@ let materialize_config
   let* () =
     validate_exact_lane_cli_slot_seats ~runtimes:read_accounts active_exact_output_lanes
   in
-  let* () = validate_runtime_max_context read_accounts in
   let* () = validate_runtime_thinking_requests read_accounts in
   (* Every runtime on one provider account must declare the account's
      allowance alike: admission keeps one allowance per account. *)

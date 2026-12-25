@@ -463,8 +463,8 @@ let run_acp (config : Runtime_execution.acp_client) turn candidate =
     match admission, Keeper_turn_input_limit.input_limit_of_runtime (Some runtime) with
     | Error error, (Some _ | None) -> Attempt.refused_before_dispatch error
     | Ok _, None ->
-      (* Load rejects an ACP runtime without max-context
-         (Runtime_config_validation.validate_runtime_max_context). *)
+      (* Load refuses a step whose call comes to no window
+         (Runtime_order_admission). *)
       Attempt.refused_before_dispatch
         (Host.config_error
            ~field:Runtime_number_key.(name Max_context)
@@ -545,7 +545,7 @@ let run_claude_code (config : Runtime_execution.claude_code) turn candidate =
       ~on_busy:refused
       (fun () ->
          (* Runtime load refuses a declaration the client cannot take
-            ([Runtime_config_validation.validate_runtime_max_context]), so an
+            ([Runtime_config_validation.window_below_client_floor]), so an
             [Error] here is a runtime that skipped that load. *)
          match
            Runtime_claude_command.autocompact_window

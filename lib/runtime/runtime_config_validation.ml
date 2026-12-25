@@ -253,44 +253,6 @@ let window_below_client_floor { window; way } =
   | By_claude_code, None | (Over_http _ | By_another_client), (Some _ | None) -> None
 ;;
 
-let client_compact_window_refusal (r : t) =
-  Option.map
-    (fun declared_window ->
-       Client_compact_window_below_floor
-         { runtime_id = r.id
-         ; declared_window
-         ; client_floor = Runtime_claude_command.autocompact_window_floor_tokens
-         })
-    (window_below_client_floor (call_of_runtime r))
-;;
-
-(* Every materialized runtime must resolve a positive context window from the
-   runtime.toml override or the AGENT_CORE capability catalog. A binding that leaves
-   both unset is a config error rejected here, not a runtime defaulted to a
-   fallback window. *)
-let validate_runtime_max_context (runtimes : t list)
-  : (unit, load_failure) result
-  =
-  match
-    List.find_opt
-      (fun (r : t) -> Option.is_none (resolve_max_context_of_runtime r))
-      runtimes
-  with
-  | Some r ->
-    Error
-      (Max_context_absent
-         { runtime_id = r.id
-         ; execution_model =
-             (match Runtime_execution.model_id r.execution with
-              | Some model_id -> model_id
-              | None -> "<official-client-selected>")
-         })
-  | None ->
-    (match List.find_map client_compact_window_refusal runtimes with
-     | None -> Ok ()
-     | Some failure -> Error failure)
-;;
-
 (* A model nobody describes reasons no more than its wire's defaults say, and
    those say it does not. Admission then finds nothing to switch off, and a
    request told to stop the reasoning goes out without the switch. *)

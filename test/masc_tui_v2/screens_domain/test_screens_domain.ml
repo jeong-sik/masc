@@ -3426,6 +3426,28 @@ let test_studio_navigation_renders_workbench () =
     (render_into ~cols:140 ~rows:40 (fun ~cache ~rect grid ->
          Screen_knowledge.render ~model ~cache ~rect grid))
 
+let test_put_clipped_keeps_spaces () =
+  (* The columns taken, and where [a] and [b] are, from the left edge. *)
+  let drawn text =
+    let grid = Cell_grid.create ~cols:12 ~rows:1 in
+    let took =
+      Domain_helpers.put_clipped ~grid
+        ~clip:(Rect.make ~x:0 ~y:0 ~w:12 ~h:1)
+        ~x:0 ~y:0 ~max_w:12 ~style:Style.default text
+    in
+    let at letter =
+      List.find_opt
+        (fun x -> (Cell_grid.get grid ~x ~y:0).glyph = Cell_grid.Ascii letter)
+        (List.init 12 Fun.id)
+    in
+    (took, (at 'a', at 'b'))
+  in
+  let shown = Alcotest.(pair int (pair (option int) (option int))) in
+  Alcotest.check shown "spaces before, between and after" (7, (Some 2, Some 5))
+    (drawn "  a  b ");
+  Alcotest.check shown "a line break and the indent after it" (5, (Some 2, Some 4))
+    (drawn "  a\n\n      b")
+
 let () =
   Alcotest.run "masc_tui_screens_domain"
     [
@@ -3483,5 +3505,7 @@ let () =
             `Quick test_wave2_tools_artifacts_board_renders;
           Alcotest.test_case "Screen_file_peek.classify_peek pure mode dispatch"
             `Quick test_screen_file_peek_classify_modes;
+          Alcotest.test_case "a row keeps its indent, its columns and its last space"
+            `Quick test_put_clipped_keeps_spaces;
         ] );
     ]

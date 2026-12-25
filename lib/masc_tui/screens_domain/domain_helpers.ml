@@ -74,10 +74,19 @@ let card_spec ?subtitle ?badge ?hotkey ?footer_hint ?(focused = false)
 
 let sanitize_single_line = Text_util.sanitize_single_line
 
+(* The indent of a line says nothing once the line follows another one. *)
+let join_lines text =
+  if not (String.contains text '\n') then text
+  else
+    String.split_on_char '\n' text
+    |> List.mapi (fun i line -> if i = 0 then line else String.trim line)
+    |> List.filteri (fun i line -> i = 0 || not (String.equal line ""))
+    |> String.concat " "
+
 let put_clipped ~grid ~clip ~x ~y ~max_w ~style text =
   if max_w <= 0 || Rect.is_empty clip then 0
   else
-    let clean = sanitize_single_line text in
+    let clean = Text_util.sanitize_literal_line (join_lines text) in
     let fitted = Grapheme.truncate_to_width ~max_width:max_w clean in
     Cell_grid.put_text ~clip grid ~x ~y ~style fitted
 

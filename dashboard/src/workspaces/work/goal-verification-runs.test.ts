@@ -391,12 +391,14 @@ describe('Goals tab: a verdict reaches its run, and a Goal pages through its own
 
   it("reads a Goal's runs when asked, then asks the server for the next page of that Goal", async () => {
     const { runs, graphqlCalls } = await openTwoPages()
-    expect(rowParts(within(runs).getAllByTestId('goal-verification-run')[2])).toEqual({
+    const unknownRow = within(runs).getAllByTestId('goal-verification-run')[2]
+    expect(rowParts(unknownRow)).toEqual({
       runId: 'run-1',
-      status: '알 수 없는 결과 (GoalVerificationOutcomeFuture). 페이지를 새로고침하세요.',
+      status: '알 수 없는 결과 (GoalVerificationOutcomeFuture)',
       line: 'verifier-a · runtime-x',
       note: '',
     })
+    expect(text(unknownRow ?? null)).toContain('페이지를 새로고침하세요.')
     expect(within(runs).queryByRole('button', { name: '실행 기록 더 보기' })).toBeNull()
     expect(graphqlCalls.map((call) => call.operationName)).toEqual([
       'GoalsTabGoalsQuery',

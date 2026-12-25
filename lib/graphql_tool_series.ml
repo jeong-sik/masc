@@ -47,47 +47,43 @@ let failure_classes () =
             c.operator_cancelled)
       ]
 
-let stat_fields failure_classes (project : 'row -> Tool_metrics_series.stat) =
+let stat failure_classes =
   let field name typ read =
     Schema.field name ~typ ~args:Arg.[]
-      ~resolve:(fun _ row -> read (project row))
+      ~resolve:(fun _ (s : Tool_metrics_series.stat) -> read s)
   in
   let count = Schema.non_null Schema.int in
-  [ field "callCount" count (fun s -> s.call_count)
-  ; field "failureCount" count (fun s -> s.failure_count)
-  ; field "failureClasses" (Schema.non_null failure_classes)
-      (fun s -> s.failure_classes)
-  ; field "failureUnclassifiedCount" count (fun s -> s.failure_unclassified_count)
-  ; field "deferredCount" count (fun s -> s.deferred_count)
-  ; field "totalMs" (Schema.non_null Schema.float) (fun s -> s.total_ms)
-  ; field "p50Ms" Schema.float (fun s -> s.p50_ms)
-  ; field "p95Ms" Schema.float (fun s -> s.p95_ms)
-  ; field "maxMs" Schema.float (fun s -> s.max_ms)
-  ]
-
-let tool_usage stat =
-  Schema.obj "ToolSeriesToolUsage"
+  Schema.obj "ToolSeriesStat"
     ~fields:
-      [ Schema.field "name"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (u : Tool_metrics_series.tool_usage) -> u.name)
-      ; Schema.field "usage"
-          ~typ:(Schema.non_null stat)
-          ~args:Arg.[]
-          ~resolve:(fun _ (u : Tool_metrics_series.tool_usage) -> u.usage)
+      [ field "callCount" count (fun s -> s.call_count)
+      ; field "failureCount" count (fun s -> s.failure_count)
+      ; field "failureClasses" (Schema.non_null failure_classes)
+          (fun s -> s.failure_classes)
+      ; field "failureUnclassifiedCount" count
+          (fun s -> s.failure_unclassified_count)
+      ; field "deferredCount" count (fun s -> s.deferred_count)
+      ; field "totalMs" (Schema.non_null Schema.float) (fun s -> s.total_ms)
+      ; field "p50Ms" Schema.float (fun s -> s.p50_ms)
+      ; field "p95Ms" Schema.float (fun s -> s.p95_ms)
+      ; field "maxMs" Schema.float (fun s -> s.max_ms)
       ]
 
-let bucket failure_classes =
-  let start =
-    Schema.field "start" ~typ:(Schema.non_null Schema.float) ~args:Arg.[]
-      ~resolve:(fun _ (b : Tool_metrics_series.bucket) -> b.start)
+let bucket () =
+  let field name typ read =
+    Schema.field name ~typ ~args:Arg.[]
+      ~resolve:(fun _ (b : Tool_metrics_series.bucket) -> read b)
   in
+  let count = Schema.non_null Schema.int in
   Schema.obj "ToolSeriesBucket"
-    ~fields:(start :: stat_fields failure_classes
-                       (fun (b : Tool_metrics_series.bucket) -> b.summary))
+    ~fields:
+      [ field "start" (Schema.non_null Schema.float) (fun b -> b.start)
+      ; field "callCount" count (fun b -> b.summary.call_count)
+      ; field "failureCount" count (fun b -> b.summary.failure_count)
+      ; field "deferredCount" count (fun b -> b.summary.deferred_count)
+      ; field "p95Ms" Schema.float (fun b -> b.summary.p95_ms)
+      ]
 
-let series ~bucket ~stat ~usage =
+let series ~bucket ~stat =
   Schema.obj "ToolSeries"
     ~fields:
       [ Schema.field "generatedAt"
@@ -110,16 +106,8 @@ let series ~bucket ~stat ~usage =
           ~typ:(Schema.non_null stat)
           ~args:Arg.[]
           ~resolve:(fun _ (s : Tool_metrics_series.t) -> s.total)
-      ; Schema.field "topByTime"
-          ~typ:
-            (Schema.non_null
-               (Schema.list (Schema.non_null usage)))
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : Tool_metrics_series.t) -> s.top_by_time)
       ]
 
 let make () =
-  let classes = failure_classes () in
-  let stat = Schema.obj "ToolSeriesStat" ~fields:(stat_fields classes Fun.id) in
-  let series = series ~bucket:(bucket classes) ~stat ~usage:(tool_usage stat) in
-  { stat; series }
+  let stat = stat (failure_classes ()) in
+  { stat; series = series ~bucket:(bucket ()) ~stat }

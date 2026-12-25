@@ -8,7 +8,12 @@ module Keeper_shutdown_types = Masc.Keeper_shutdown_types
 module Keeper_shutdown_store = Masc.Keeper_shutdown_store
 module Keeper_types_profile = Masc.Keeper_types_profile
 module Otel_metric_store = Masc.Otel_metric_store
-module Server_keeper_waiting_inventory = Masc.Server_keeper_waiting_inventory
+module Server_keeper_waiting_inventory = struct
+  include Masc.Server_keeper_waiting_inventory
+
+  (* Read as an Operator Keeper's turn. The test of who reads calls the tool. *)
+  let dashboard_json = dashboard_json ~caller:Masc.Keeper_access.Operator_keeper_turn
+end
 
 (* Fixture tick for create and modify: the runner's floor tick, below every
    interval these fixtures declare, so the runner-tick check never refuses one
@@ -117,6 +122,12 @@ let metric_value name ~labels =
 
 let check_metric_float label name ~labels expected =
   check bool label true (Float.equal expected (metric_value name ~labels))
+;;
+
+(* The gauges count the whole fleet, so the server's own read writes them and
+   a read for one caller leaves them alone. *)
+let record_fleet_gauges config =
+  ignore (Server_keeper_waiting_inventory.health_json config : Yojson.Safe.t)
 ;;
 
 let human id : Schedule_domain.actor =
@@ -268,8 +279,8 @@ let check_owner_action_for_pending_queue config keeper_name =
   check_action "a paused manual owner is never told to start" "keeper_drain_event_queue"
 ;;
 
-(* Everyone who reads the inventory reads the same rows, so what a person's
-   patch told their Keeper is not in them. An operator Keeper's is. *)
+(* Everyone who may read a Keeper reads the same row, so what a person's patch
+   told their Keeper is not in it. An operator Keeper's is. *)
 let test_a_persons_patch_is_not_quoted () =
   with_workspace
   @@ fun config ->
@@ -318,6 +329,7 @@ let test_event_queue_pending_is_visible () =
     ~keeper_name
     (queue_of_list [ pending ]);
   let json = Server_keeper_waiting_inventory.dashboard_json config in
+  record_fleet_gauges config;
   check_metric_float "event pending metric"
     Otel_metric_store.metric_keeper_waiting_count
     ~labels:[ "scope", "keeper"; "source", "event_queue_pending" ]
@@ -787,6 +799,7 @@ let test_owner_shutdown_row_is_deferred () =
        | Error error ->
          fail (Keeper_owner_registry.command_error_to_string error));
       let json = Server_keeper_waiting_inventory.dashboard_json config in
+      record_fleet_gauges config;
       check_metric_float "Owner shutdown metric"
         Otel_metric_store.metric_keeper_waiting_count
         ~labels:[ "scope", "keeper"; "source", "owner_shutdown" ]
@@ -974,6 +987,7 @@ let test_keeper_owned_schedule_waiting_rows_are_lane_scoped () =
        ~scheduled_by:(automated "unknown-scheduler")
       : Schedule_domain.schedule_request);
   let json = Server_keeper_waiting_inventory.dashboard_json config in
+  record_fleet_gauges config;
   check_metric_float "keeper schedule metric"
     Otel_metric_store.metric_keeper_waiting_count
     ~labels:[ "scope", "keeper"; "source", "schedule_waiting" ]
@@ -1062,13 +1076,20 @@ let test_due_schedule_waits_from_its_due_time () =
     check string "due schedule row" "schedule_waiting" (json_string_member "source" row);
     check (float 0.0) "a due reservation waits from its due time" 200.0
       U.(row |> member "since" |> to_number);
-    let summary_age = U.(json |> member "oldest_age_seconds" |> to_number) in
-    check bool "a due reservation has a waiting age" true (summary_age > 0.0);
-    (* One row, one clock: the per-source metric reads the same wait. *)
-    check (float 0.0) "the schedule age metric counts from the due time" summary_age
-      (metric_value
-         Otel_metric_store.metric_keeper_waiting_age_seconds
-         ~labels:[ "scope", "keeper"; "source", "schedule_waiting" ])
+    check bool "a due reservation has a waiting age" true
+      (U.(json |> member "oldest_age_seconds" |> to_number) > 0.0);
+    (* The per-source metric reads the same wait. The fleet's read has its own
+       clock, so its age lies between the two taken around it. *)
+    let before = Time_compat.now () in
+    record_fleet_gauges config;
+    let after = Time_compat.now () in
+    let age =
+      metric_value
+        Otel_metric_store.metric_keeper_waiting_age_seconds
+        ~labels:[ "scope", "keeper"; "source", "schedule_waiting" ]
+    in
+    check bool "the schedule age metric counts from the due time" true
+      (before -. 200.0 <= age && age <= after -. 200.0)
   | rows -> failf "expected one due schedule row, got %d" (List.length rows)
 ;;
 
@@ -1092,6 +1113,7 @@ let test_live_turn_keeper_is_busy_without_waiting_rows () =
         ~wake:Keeper_registry.Proactive_tick
         keeper_name;
       let json = Server_keeper_waiting_inventory.dashboard_json config in
+      record_fleet_gauges config;
       check_metric_float "busy keeper metric"
         Otel_metric_store.metric_keeper_waiting_keeper_count
         ~labels:[ "state", "busy" ]
@@ -1441,6 +1463,167 @@ let test_scoped_schedules_keep_participant_identity () =
     (U.(failed |> member "global_waiting_on" |> to_list) |> List.map (json_string_member "source"))
 ;;
 
+let keeper_wake_payload ~keeper_name ~message =
+  `Assoc
+    [ "kind", `String "masc.keeper_wake"
+    ; "body", `Assoc [ "keeper_name", `String keeper_name; "message", `String message ]
+    ]
+;;
+
+(* Who may read the Keeper that made a schedule may not read the Keeper it
+   wakes: a person can share one of their Keepers and keep the other. The
+   maker's row reaches every reader of the maker, so it gives the schedule's id
+   and leaves the words to the woken Keeper's row. Operator Keepers have the
+   same readers, so a row of theirs keeps the words. *)
+let test_a_schedule_is_quoted_to_readers_of_the_woken_keeper () =
+  let module W = Server_keeper_waiting_inventory in
+  with_workspace
+  @@ fun config ->
+  Masc_test_rbac_fixture.with_fixture
+    ~base_path:config.Workspace_utils_backend_setup.base_path
+  @@ fun (accounts : Masc_test_rbac_fixture.t) ->
+  List.iter (ensure_keeper config) [ "shared"; "private"; "lead"; "crew" ];
+  List.iter
+    (fun keeper_name ->
+       Masc_test_rbac_fixture.create_person_keeper accounts
+         ~owner:accounts.worker_user_id ~keeper_id:keeper_name ~engine_name:keeper_name)
+    [ "shared"; "private" ];
+  List.iter (Masc_test_rbac_fixture.register_operator_keeper accounts) [ "lead"; "crew" ];
+  List.iter
+    (fun (schedule_id, maker, keeper_name, message) ->
+       ignore
+         (create_schedule_exn
+            ~payload:(keeper_wake_payload ~keeper_name ~message)
+            config ~schedule_id ~scheduled_by:(automated maker)
+          : Schedule_domain.schedule_request))
+    [ "sched-private", "shared", "private", "words for the private Keeper"
+    ; "sched-crew", "lead", "crew", "words for the crew"
+    ];
+  let inventory keeper_name =
+    Yojson.Safe.to_string (W.dashboard_json_for_keeper config ~keeper_name)
+  in
+  let turns keeper_name =
+    match W.keeper_turns_by_name config with
+    | Ok (Waiting_by_name rows) ->
+      (List.assoc keeper_name rows : W.keeper_turn_waiting).waiting_heads
+      |> List.map (fun (head : W.waiting_row) -> head.what)
+      |> String.concat "\n"
+    | Ok (Waiting_unavailable _) | Error _ -> fail "every waiting source is readable"
+  in
+  List.iter
+    (fun (read, answer) ->
+       check bool (read ^ " names the schedule its Keeper made") true
+         (String_util.contains_substring (answer "shared") "sched-private");
+       check bool (read ^ " does not quote it") false
+         (String_util.contains_substring (answer "shared") "words for the private Keeper");
+       check bool (read ^ " quotes what one Operator Keeper tells another") true
+         (String_util.contains_substring (answer "lead") "words for the crew"))
+    [ "the inventory", inventory; "the turns", turns ];
+  check bool "the woken Keeper's inventory quotes it" true
+    (String_util.contains_substring (inventory "private") "words for the private Keeper")
+;;
+
+let session_of user role =
+  Masc.Keeper_access.Caller
+    { (Masc_test_deps.operator_caller ()) with
+      Masc.Auth_gate.principal = Authz_types.Principal.Human user
+    ; role
+    }
+;;
+
+(* The tool answers with the Keepers its caller may read, what waits on them,
+   and counts of those rows alone. Only an administrator is told what waits for
+   an operator to confirm. *)
+let test_the_tool_answers_what_its_caller_may_read () =
+  with_workspace
+  @@ fun config ->
+  Masc_test_rbac_fixture.with_fixture
+    ~base_path:config.Workspace_utils_backend_setup.base_path
+  @@ fun (accounts : Masc_test_rbac_fixture.t) ->
+  List.iter (ensure_keeper config) [ "fleet"; "personal" ];
+  Masc_test_rbac_fixture.register_operator_keeper accounts "fleet";
+  Masc_test_rbac_fixture.create_person_keeper accounts
+    ~owner:accounts.worker_user_id ~keeper_id:"personal" ~engine_name:"personal";
+  List.iter
+    (fun (schedule_id, keeper_name, message) ->
+       ignore
+         (create_schedule_exn
+            ~payload:(keeper_wake_payload ~keeper_name ~message)
+            config ~schedule_id ~scheduled_by:(human "operator")
+          : Schedule_domain.schedule_request))
+    [ "sched-fleet", "fleet", "words for the fleet"
+    ; "sched-personal", "personal", "words for the person"
+    ; "sched-later", "not-registered", "words for a later Keeper"
+    ];
+  let broadcast = pending_confirm_fixture () in
+  write_pending_confirms_exn
+    config
+    [ broadcast
+    ; { broadcast with
+        Operator_pending_confirm.action_type = "keeper_message"
+      ; Operator_pending_confirm.target_type = "keeper"
+      ; Operator_pending_confirm.target_id = Some "personal"
+      ; Operator_pending_confirm.delegated_tool = "masc_keeper_delegate"
+      ; Operator_pending_confirm.confirm_token = "confirm-personal"
+      }
+    ];
+  record_fleet_gauges config;
+  let context : Masc.Tool_misc.context =
+    { config; agent_name = "reader"; help_schemas = [] }
+  in
+  let check_read reader caller ~keepers ~schedules ~confirms ~hidden =
+    let json =
+      match
+        Masc.Tool_misc.dispatch ~keeper_caller:caller context
+          ~name:"masc_keeper_waiting_inventory" ~args:(`Assoc [])
+      with
+      | Some result when Tool_result.is_success result -> Tool_result.data result
+      | Some result -> fail (reader ^ ": " ^ Tool_result.message result)
+      | None -> fail "the waiting inventory tool did not answer"
+    in
+    let ids field =
+      U.(json |> member "rows" |> to_list)
+      |> List.filter_map (fun row ->
+        U.(row |> member "detail" |> member field |> to_string_option))
+      |> List.sort String.compare
+    in
+    check (list string) (reader ^ ": the Keepers") keepers
+      (U.(json |> member "keepers" |> to_list)
+       |> List.map (json_string_member "keeper_name"));
+    check (list string) (reader ^ ": the schedules") schedules (ids "schedule_id");
+    check (list string) (reader ^ ": the confirmations") confirms (ids "confirm_token");
+    check int (reader ^ ": no count of another row")
+      (List.length schedules + List.length confirms)
+      (json_int_member "total_row_count" json);
+    let answer = Yojson.Safe.to_string json in
+    List.iter
+      (fun words ->
+         check bool (reader ^ " does not read: " ^ words) false
+           (String_util.contains_substring answer words))
+      hidden
+  in
+  check_read
+    "a member"
+    (session_of accounts.worker_user_id Masc_domain.Worker)
+    ~keepers:[ "personal" ]
+    ~schedules:[ "sched-personal" ]
+    ~confirms:[]
+    ~hidden:[ "words for the fleet"; "words for a later Keeper"; broadcast.trace_id ];
+  (* The Keeper of "sched-later" has no owner yet, so nobody but an
+     administrator could find that schedule. *)
+  check_read
+    "an administrator"
+    (session_of accounts.admin_user_id Masc_domain.Admin)
+    ~keepers:[ "fleet" ]
+    ~schedules:[ "sched-fleet"; "sched-later" ]
+    ~confirms:[ broadcast.confirm_token ]
+    ~hidden:[ "words for the person"; "confirm-personal" ];
+  check_metric_float "the gauge still counts the schedules of both Keepers"
+    Otel_metric_store.metric_keeper_waiting_count
+    ~labels:[ "scope", "keeper"; "source", "schedule_waiting" ]
+    2.0
+;;
+
 let test_nonlive_keeper_has_no_current_execution () =
   with_workspace @@ fun config ->
   let keeper_name = "retained-turn" in
@@ -1471,6 +1654,7 @@ let test_corrupt_schedule_ledger_is_read_error () =
     (Filename.concat (Workspace_utils.masc_dir config) "schedules.json")
     "{not-json";
   let json = Server_keeper_waiting_inventory.dashboard_json config in
+  record_fleet_gauges config;
   check_metric_float "global read error metric"
     Otel_metric_store.metric_keeper_waiting_count
     ~labels:[ "scope", "global"; "source", "read_error" ]
@@ -1500,6 +1684,7 @@ let test_keeper_name_discovery_failure_is_read_error () =
    | Error _ -> ()
    | Ok _ -> fail "an unreadable keeper census cannot supply turns");
   let json = Server_keeper_waiting_inventory.dashboard_json config in
+  record_fleet_gauges config;
   check_metric_float "global keeper-name read error metric"
     Otel_metric_store.metric_keeper_waiting_count
     ~labels:[ "scope", "global"; "source", "read_error" ]
@@ -1534,6 +1719,7 @@ let test_corrupt_external_attention_is_read_error () =
        ~keeper_name)
     "{not-json\n";
   let json = Server_keeper_waiting_inventory.dashboard_json config in
+  record_fleet_gauges config;
   check_metric_float "keeper external-attention read error metric"
     Otel_metric_store.metric_keeper_waiting_count
     ~labels:[ "scope", "keeper"; "source", "read_error" ]
@@ -1580,6 +1766,7 @@ let test_global_pending_confirm_is_actionable_row () =
     config
     [ pending_confirm_fixture () ];
   let json = Server_keeper_waiting_inventory.dashboard_json config in
+  record_fleet_gauges config;
   check_metric_float "global pending-confirm metric"
     Otel_metric_store.metric_keeper_waiting_count
     ~labels:[ "scope", "global"; "source", "operator_pending_confirm" ]
@@ -1615,6 +1802,7 @@ let test_corrupt_pending_confirms_is_read_error () =
   @@ fun config ->
   save_text (Operator_pending_confirm.pending_confirms_path config) "{not-json";
   let json = Server_keeper_waiting_inventory.dashboard_json config in
+  record_fleet_gauges config;
   check_metric_float "global pending-confirm read error metric"
     Otel_metric_store.metric_keeper_waiting_count
     ~labels:[ "scope", "global"; "source", "read_error" ]
@@ -2084,6 +2272,10 @@ let () =
             test_keeper_wake_schedule_what_prefers_human_summary
         ; test_case "scoped schedules preserve participants" `Quick test_scoped_schedules_keep_participant_identity
         ; test_case "scoped confirmations preserve targets" `Quick test_scoped_confirmations_keep_target_identity
+        ; test_case "a schedule is quoted to readers of the woken Keeper" `Quick
+            test_a_schedule_is_quoted_to_readers_of_the_woken_keeper
+        ; test_case "the tool answers what its caller may read" `Quick
+            test_the_tool_answers_what_its_caller_may_read
         ; test_case "nonlive keeper has no current execution" `Quick test_nonlive_keeper_has_no_current_execution
         ; test_case "live turn keeper is busy without waiting rows" `Quick
             test_live_turn_keeper_is_busy_without_waiting_rows

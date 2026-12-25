@@ -3,8 +3,12 @@
     The actions reported here are suggestions, never authority to act on
     a previously observed entry. *)
 
-val dashboard_json : Workspace.config -> Yojson.Safe.t
-(** Cross-subsystem keeper waiting/deferred read model for dashboard tools.
+val dashboard_json : caller:Keeper_access.caller -> Workspace.config -> Yojson.Safe.t
+(** Cross-subsystem keeper waiting/deferred read model for dashboard tools,
+    holding what [caller] may read: the Keepers [caller] holds [Private_read]
+    on, the schedules {!Tool_schedule.schedule_readable_by} admits, and operator
+    confirmations when {!Keeper_access.holds_admin} does. Every count comes from
+    those rows alone. It does not overwrite fleet-wide waiting metrics.
     This parent-library module is shared by server and tool entrypoints; it may
     join MASC stores, but it does not add a dashboard dependency to lower
     keeper/runtime libraries. *)
@@ -23,7 +27,10 @@ val health_placeholder : status:Health_status.t -> Yojson.Safe.t
 val dashboard_json_for_keeper :
   Workspace.config -> keeper_name:string -> Yojson.Safe.t
 (** The same typed projection narrowed to one keeper for latency-sensitive
-    detail surfaces. It does not overwrite fleet-wide waiting metrics. *)
+    detail surfaces, for a reader who may read that keeper. A schedule that
+    wakes that keeper is quoted, and so is one from an Operator Keeper to
+    another, because the two have the same readers. Any other schedule shows
+    its id. It does not overwrite fleet-wide waiting metrics. *)
 
 type waiting_source =
   | Event_queue_pending
@@ -154,6 +161,8 @@ type turns_waiting =
 val keeper_turns_by_name :
   Workspace.config -> (turns_waiting, string) result
 (** Every Keeper's waiting from one name census, in [String.compare] order.
+    A Keeper's rows are for a reader who may read that Keeper, and show a
+    schedule as {!dashboard_json_for_keeper} does.
     [Error] means the census itself could not be read. The scan runs on the
     domain pool, and calls that overlap share it: a call that arrives before
     the scan starts takes its answer, and one that arrives later waits for the

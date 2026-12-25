@@ -216,14 +216,21 @@ let authorize_schedule_row_keeper
        authorize_lane_installation_keeper ~config ~caller ~scope ~installation_id)
 ;;
 
-let schedule_readable_by ~config ~caller (request : Schedule_domain.schedule_request) =
-  Result.is_ok
-    (authorize_schedule_row_keeper
-       ~config
-       ~caller
-       ~scope:Keeper_access_scope.Private_read
-       ~allow_unregistered_for_admin:false
-       request)
+(* A schedule is read by who reads the Keeper it wakes. Nobody reads a Keeper
+   that is not registered, and an Admin session or an Operator Keeper's turn
+   may make a schedule for one. Those two read its row, or nobody could find
+   it again. *)
+let authorize_schedule_read ~config ~caller request =
+  authorize_schedule_row_keeper
+    ~config
+    ~caller
+    ~scope:Keeper_access_scope.Private_read
+    ~allow_unregistered_for_admin:true
+    request
+;;
+
+let schedule_readable_by ~config ~caller request =
+  Result.is_ok (authorize_schedule_read ~config ~caller request)
 ;;
 
 let plain result = Result.map_error (fun message -> Refusal message) result
@@ -1065,7 +1072,7 @@ let absent_schedule_refusal ~config ~caller state ~schedule_id =
           it. The ledger drops the row of a finished schedule, and \
           masc_schedule_notes_list refuses ids without a row because \
           wake-target authorization requires the schedule row. \
-          masc_schedule_list returns the ids the ledger holds now."
+          masc_schedule_list returns the ids you may read now."
          schedule_id)
 ;;
 
@@ -1835,8 +1842,13 @@ let cursor_of_args ~owner ~status args =
    Schedule ids are random, though, so a row created while a caller walks the
    pages lands anywhere in that order: one that sorts before the cursor is on
    none of the remaining pages, and a listing started again from the first
-   page shows it. *)
-let handle_list ~tool_name ~start_time ctx args =
+   page shows it.
+
+   A row the caller may not read is left out before the page is cut, so
+   neither the length of a page nor [next_cursor] tells that it exists. The
+   caller is judged last: the judgement of a lane action waits while a lane is
+   attached or detached, and a row no page would show is no reason to wait. *)
+let handle_list ~keeper_caller ~tool_name ~start_time ctx args =
   let parsed =
     let* owner = owner_filter_of_args ctx args in
     let* status = status_of_arg args in
@@ -1861,7 +1873,8 @@ let handle_list ~tool_name ~start_time ctx args =
          |> List.filter (fun request ->
            after_cursor request
            && status_selected status request
-           && owner_filter_matches owner request)
+           && owner_filter_matches owner request
+           && schedule_readable_by ~config:ctx.config ~caller:keeper_caller request)
          |> List.sort
               (fun
                   (left : Schedule_domain.schedule_request)
@@ -1907,14 +1920,7 @@ let handle_get ~keeper_caller ~tool_name ~start_time ctx args =
          ~start_time
          (absent_schedule_refusal ~config:ctx.config ~caller:keeper_caller state ~schedule_id)
      | Some request ->
-       (match
-          authorize_schedule_row_keeper
-            ~config:ctx.config
-            ~caller:keeper_caller
-            ~scope:Keeper_access_scope.Private_read
-            ~allow_unregistered_for_admin:false
-            request
-        with
+       (match authorize_schedule_read ~config:ctx.config ~caller:keeper_caller request with
         | Error refusal -> refusal_result ~tool_name ~start_time refusal
         | Ok () ->
           let last_wake =
@@ -2267,14 +2273,7 @@ let handle_notes_list ~keeper_caller ~tool_name ~start_time ctx args =
             (absent_schedule_refusal ~config:ctx.config ~caller:keeper_caller state ~schedule_id)
         | Some request ->
           (match
-             let* () =
-               authorize_schedule_row_keeper
-                 ~config:ctx.config
-                 ~caller:keeper_caller
-                 ~scope:Keeper_access_scope.Private_read
-                 ~allow_unregistered_for_admin:false
-                 request
-             in
+             let* () = authorize_schedule_read ~config:ctx.config ~caller:keeper_caller request in
              check_note_target args request
            with
            | Error refusal -> refusal_result ~tool_name ~start_time refusal
@@ -2323,7 +2322,7 @@ let dispatch ?judged_keeper ~keeper_caller ?written_in ctx ~name ~args
          ~action:Create_schedule
          ~kind:Schedule_payload_projection.Keeper_wake)
   | Some { action = Update_request; _ } -> handle (handle_update ~keeper_caller ?written_in)
-  | Some { action = List_requests; _ } -> handle handle_list
+  | Some { action = List_requests; _ } -> handle (handle_list ~keeper_caller)
   | Some { action = Get_request; _ } -> handle (handle_get ~keeper_caller)
   | Some { action = Cancel_request; _ } -> handle (handle_cancel ~keeper_caller)
   | Some { action = Add_note; _ } -> handle (handle_note_add ~keeper_caller)

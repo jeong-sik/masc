@@ -203,6 +203,98 @@ let test_list_pages_by_schedule_id () =
     (Tool_result.data second |> member "next_cursor" = `Null)
 ;;
 
+(* [run] gets a member, who owns the Keeper "personal", and an administrator.
+   "fleet" is an Operator Keeper. *)
+let with_two_readers config run =
+  Masc_test_rbac_fixture.with_fixture ~base_path:config.Workspace.base_path
+  @@ fun (accounts : Masc_test_rbac_fixture.t) ->
+  Masc_test_rbac_fixture.register_operator_keeper accounts "fleet";
+  Masc_test_rbac_fixture.create_person_keeper accounts
+    ~owner:accounts.worker_user_id ~keeper_id:"personal" ~engine_name:"personal";
+  let session_of user role =
+    Keeper_access.Caller
+      { (Masc_test_deps.operator_caller ()) with
+        Auth_gate.principal = Authz_types.Principal.Human user
+      ; role
+      }
+  in
+  run
+    ~member:(session_of accounts.worker_user_id Masc_domain.Worker)
+    ~admin:(session_of accounts.admin_user_id Masc_domain.Admin)
+;;
+
+let store_keeper_wakes config rows =
+  List.iter
+    (fun (schedule_id, keeper_name, message) ->
+       ignore
+         (create_service_exn config ~schedule_id ~due_at:future_due_at
+            ~payload:(keeper_wake_payload_for keeper_name message) ()
+          : Schedule_domain.schedule_request))
+    rows
+;;
+
+(* Every second row wakes a Keeper the caller may not read. Such a row is left
+   out before the page is cut: a full page holds [limit] rows the caller reads,
+   and a cursor promises one more of those. *)
+let test_list_pages_hold_the_rows_the_caller_may_read () =
+  with_config
+  @@ fun config ->
+  with_two_readers config
+  @@ fun ~member ~admin ->
+  store_keeper_wakes config
+    [ "sched-1", "personal", "words for the person"
+    ; "sched-2", "fleet", "words for the fleet"
+    ; "sched-3", "personal", "words for the person"
+    ; "sched-4", "fleet", "words for the fleet"
+    ];
+  let rec pages ?cursor ~hidden keeper_caller limit =
+    let from_cursor =
+      match cursor with
+      | None -> []
+      | Some cursor -> [ "cursor", `String cursor ]
+    in
+    let result =
+      dispatch_exn ~keeper_caller config Tool_schemas_schedule.List_requests
+        (`Assoc ([ "owner", `String "all"; "limit", `Int limit ] @ from_cursor))
+    in
+    let page = Tool_result.data result in
+    check bool ("a page does not quote: " ^ hidden) false
+      (String_util.contains_substring (Yojson.Safe.to_string page) hidden);
+    let ids = listed_ids result in
+    match Yojson.Safe.Util.(page |> member "next_cursor" |> to_string_option) with
+    | None -> [ ids ]
+    | Some cursor -> ids :: pages ~cursor ~hidden keeper_caller limit
+  in
+  check (list (list string)) "a member's rows fill one page" [ [ "sched-1"; "sched-3" ] ]
+    (pages ~hidden:"words for the fleet" member 2);
+  check (list (list string)) "one row a page" [ [ "sched-1" ]; [ "sched-3" ] ]
+    (pages ~hidden:"words for the fleet" member 1);
+  check (list (list string)) "an administrator is not shown a member's Keeper"
+    [ [ "sched-2"; "sched-4" ] ]
+    (pages ~hidden:"words for the person" admin 2)
+;;
+
+(* An administrator may make a schedule for a Keeper nobody registered yet.
+   That Keeper has no owner, so only an administrator can find the row again. *)
+let test_an_administrator_finds_the_schedule_of_an_unregistered_keeper () =
+  with_config
+  @@ fun config ->
+  with_two_readers config
+  @@ fun ~member ~admin ->
+  store_keeper_wakes config [ "sched-later", "not-registered", "words for a later Keeper" ];
+  let lists_and_gets keeper_caller =
+    ( listed_ids
+        (dispatch_exn ~keeper_caller config Tool_schemas_schedule.List_requests
+           (`Assoc [ "owner", `String "all" ]))
+    , Tool_result.is_success
+        (dispatch_exn ~keeper_caller config Tool_schemas_schedule.Get_request
+           (`Assoc [ "schedule_id", `String "sched-later" ])) )
+  in
+  check (pair (list string) bool) "an administrator" ([ "sched-later" ], true)
+    (lists_and_gets admin);
+  check (pair (list string) bool) "a member" ([], false) (lists_and_gets member)
+;;
+
 (* An MCP caller that gave no name has only a name the endpoint minted for
    its session, which nobody owns across sessions. Where the tool would stand
    on the caller's name -- owner=self, the scheduler, the canceller, a note's
@@ -1193,6 +1285,10 @@ let suites =
             test_list_reads_the_owner_it_is_asked_for
       ; test_case "list pages by schedule_id" `Quick
             test_list_pages_by_schedule_id
+      ; test_case "list pages hold the rows the caller may read" `Quick
+            test_list_pages_hold_the_rows_the_caller_may_read
+      ; test_case "an administrator finds the schedule of an unregistered Keeper" `Quick
+            test_an_administrator_finds_the_schedule_of_an_unregistered_keeper
       ; test_case "an unnamed caller names the actor itself" `Quick
             test_an_unnamed_caller_names_the_actor_itself
       ; test_case "the recorded actor is the caller, not an argument" `Quick

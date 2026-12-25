@@ -118,10 +118,18 @@ let schedule_ctx
   }
 ;;
 
-let dispatch_exn ?continuation_channel ?caller config action args =
+let dispatch_exn
+      ?continuation_channel
+      ?caller
+      ?(keeper_caller = Keeper_access.Operator_keeper_turn)
+      config
+      action
+      args
+  =
   let name = schedule_tool_name action in
   match
-    Tool_schedule.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn
+    Tool_schedule.dispatch
+      ~keeper_caller
       (schedule_ctx ?continuation_channel ?caller config)
       ~name
       ~args

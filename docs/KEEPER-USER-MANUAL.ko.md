@@ -1360,9 +1360,10 @@ TUI의 **작업 → 일정**에서 **w**를 누르면 선택한 행의 Keeper로
 예약 지연을 조사할 때는 GraphQL에 그 예약 하나를 물어봅니다.
 `scheduledAutomation(scheduleId: "<id>")`의 답에서 다음을 구분합니다.
 
-- `lastWake.dispatchReceipt`는 전달 당시의 접수 기록입니다. enqueue나 그 안의
-  `awaiting_ack`만으로 현재 소비 여부를 판단할 수 없습니다.
-  `masc_schedule_get`은 같은 기록을 `last_wake.dispatch_receipt`로 돌려줍니다.
+- `lastWake.dispatchReceipt`는 전달할 때 무엇을 넘겼는지 알려 줍니다. enqueue만으로
+  현재 소비 여부를 판단할 수 없습니다. `masc_schedule_get`은 접수 기록 전체를
+  `last_wake.dispatch_receipt`로 돌려줍니다. 그 안의 `awaiting_ack`로도 판단할 수
+  없습니다.
   그 옆의 `last_wake.current_consumption`은 반응 원장을 지금 읽은 값입니다.
   `lastWake.keeperReactionEvidence.status`와 같은 값이고, GraphQL은 대문자로 적습니다.
 - `keeperQueueEvidence`는 현재 대기·소비 관측을 schedule instance,

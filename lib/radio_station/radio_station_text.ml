@@ -104,12 +104,14 @@ let spoken ~most value =
   then Error "must be natural spoken words without addresses, file paths or markup"
   else Ok phrase
 
-let https_url value =
-  let value = Json.stripped value in
+let most_in_an_address = 2048
+
+let https_url said =
+  let value = Json.stripped said in
   let scheme = "https://" in
   let refused = Error "must be an https:// address" in
   let length = String.length scheme in
-  if String.length value > 2048 || not (String.is_valid_utf_8 value)
+  if not (String.is_valid_utf_8 said) || List.compare_length_with (scalars said) most_in_an_address > 0
      || not (String.starts_with ~prefix:scheme (String.lowercase_ascii value))
   then refused
   else

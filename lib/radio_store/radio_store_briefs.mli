@@ -81,4 +81,5 @@ val save :
   Radio_store_database.writing -> Iana_zone.t -> slot -> asked:asked option -> author:string option ->
   revision:string -> edit -> at:float -> (notes, refusal) result
 (** [asked]: when the request was for this very slot. [author]: [None] is the
-    operator. *)
+    operator. A passage of a publisher's video is saved as it is: the caller
+    looks at [Radio_store.Excerpt.still_allowed] first. *)

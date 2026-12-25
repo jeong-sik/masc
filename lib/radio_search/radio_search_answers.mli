@@ -10,6 +10,9 @@ type t = {
     of text. An answer without a list of songs where the service has one is an
     [Error]: it does not say that there are none. *)
 
+val rounded : float -> int
+(** Of two whole seconds that are as near, the even one. *)
+
 (** {1 Apple Music and iTunes}
 
     A song without a length is left out. *)

@@ -49,7 +49,7 @@ let year : Yojson.Safe.t -> int option = function
 
 let isrc part = Option.bind (text part) Radio_recording.isrc_of_string
 
-(* -- Lengths. Of two seconds that are as near, Python takes the even one. -- *)
+(* -- Lengths. -- *)
 
 let rounded seconds =
   let below = Float.floor seconds in

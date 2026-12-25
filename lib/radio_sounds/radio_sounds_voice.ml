@@ -1,0 +1,34 @@
+type t = string
+
+let shortest_name = 8
+let longest_name = 80
+let most_bytes = 16 * 1024 * 1024
+
+let character = function
+  | 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '_' | '-' -> true
+  | _ -> false
+
+let of_string name = match Filename.chop_suffix_opt ~suffix:".mp3" name with
+  | Some id
+    when shortest_name <= String.length id && String.length id <= longest_name && String.for_all character id ->
+    Some name
+  | Some _ | None -> None
+
+let fits name ~most (seen : Fs_compat.owned_regular_file_snapshot) =
+  if 0 < seen.file_size && seen.file_size <= most then Ok ()
+  else Error (Printf.sprintf "%s has %d bytes" name seen.file_size)
+
+let found name snapshot ~most = function
+  | Error error -> Error (Fs_compat.owned_regular_file_read_error_to_string error)
+  | Ok None -> Ok None
+  | Ok (Some file) -> Result.map (fun () -> Some file) (fits name ~most (snapshot file))
+
+let look ~folder name =
+  found name Fun.id ~most:most_bytes
+    (Fs_compat.observe_owned_regular_file ~owner_uid:(Unix.geteuid ()) ~ownership_root:folder
+       (Filename.concat folder name))
+
+let read ~folder name ~most =
+  found name (fun (file : Fs_compat.owned_regular_file_contents) -> file.snapshot) ~most
+    (Fs_compat.load_owned_regular_file_with_snapshot ~owner_uid:(Unix.geteuid ()) ~single_link:true
+       ~ownership_root:folder (Filename.concat folder name))

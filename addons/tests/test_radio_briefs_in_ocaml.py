@@ -299,7 +299,8 @@ def changed(rng: random.Random, before: Fields) -> Fields:
 def page(rng: random.Random) -> Fields:
     return {"artist": rng.choice(("산울림", "Bj\u006f\u0308rk", " Nina ")), "title": rng.choice(SHOWS),
             "publisher": "음악 차트", "fact": "그 주에 처음 올랐다.",
-            "url": rng.choice(("https://chart.example.org/w/1?a=b#c", "https://chart.example.org:8443/x"))}
+            "url": rng.choice(("https://chart.example.org/w/1?a=b#c", "https://chart.example.org:8443/x",
+                               "https://chart.example.org/" + "가" * 700))}
 
 
 def source(rng: random.Random, kind: str, month: str) -> Fields:
@@ -324,7 +325,7 @@ WRONG: tuple[object, ...] = (
     "https://example.org:/", "https://example.org:0/", "https://example.org:65535/", "https://example.org:65536/",
     "https://example.org:x/", "https://a@example.org/", "https://example.org/a b", "https://example.org:080/a",
     "HTTPS://Example.org/A", " https://example.org/ ", "https://example.org/" + "x" * 2028,
-    "https://example.org/" + "x" * 2029)
+    "https://example.org/" + "x" * 2029, "https://example.org/" + "가" * 2028, "https://example.org/" + "가" * 2029)
 
 
 def spoiled(rng: random.Random, value: Fields) -> Fields:

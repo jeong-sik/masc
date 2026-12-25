@@ -51,8 +51,11 @@ let has_a_place url =
 
 let address reading key fields =
   let* text = words reading most_in_an_address key fields in
-  let* url = Text.https_url text in
-  if has_a_place url then Ok url else refused key "an https address"
+  match reading with
+  | Kept -> Ok text
+  | New ->
+    let* url = Text.https_url text in
+    if has_a_place url then Ok url else refused key "an https address"
 
 let page_fields = [ "artist"; "title"; "publisher"; "fact"; "url" ]
 

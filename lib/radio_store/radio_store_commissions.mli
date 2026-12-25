@@ -57,8 +57,10 @@ val ask_for_plan :
   Radio_store_database.writing -> day -> binding:string -> Radio_store_briefs.slot list ->
   returns:(string -> string option) -> at:float -> (unit, string) result
 (** Unless every programme of the day has notes, or the editor got this call
-    already. *)
+    already. The caller asks {!is_ahead} first: this one does not look whether
+    the day has begun. *)
 
 val plan_still_asked :
   Radio_store_database.t -> day -> Radio_store_briefs.slot list -> Radio_store_signal.payload -> (bool, string) result
-(** Whether a signal of {!ask_for_plan} is still right. *)
+(** Whether a signal of {!ask_for_plan} is still right while the day
+    {!is_ahead}. *)

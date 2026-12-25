@@ -293,37 +293,6 @@ def build_parser() -> argparse.ArgumentParser:
         p = sub.add_parser(ctl, help=f"Send {ctl} control command")
         p.add_argument("--channel", default="")
 
-    hreq = sub.add_parser("human-requests", help="List Keeper-to-Human operator requests")
-    hreq.add_argument("--status", choices=("pending", "answered", "expired", "withdrawn"), default="")
-    hreq.add_argument("--channel", default="")
-    hreq.add_argument("--keeper", default="")
-    hreq.add_argument("--limit", type=int, default=30)
-
-    hrep = sub.add_parser("human-reply", help="Answer or approve/reject a Keeper's human request")
-    hrep.add_argument("--ticket", required=True)
-    hrep.add_argument("--decision", choices=("approve", "reject", "answer"), required=True)
-    hrep.add_argument("--message", required=True)
-    hrep.add_argument("--option", default="")
-    hrep.add_argument("--asset-id", default="")
-    hrep.add_argument("--url", default="")
-
-    areq = sub.add_parser("agent-requests", help="List external Agent intake requests")
-    areq.add_argument("--status", choices=("pending", "accepted", "queued", "aired", "declined"), default="")
-    areq.add_argument("--channel", default="")
-    areq.add_argument("--kind", default="")
-    areq.add_argument("--limit", type=int, default=30)
-
-    asub = sub.add_parser("agent-submit", help="Submit an external Agent request via operator authority")
-    asub.add_argument("--agent-id", required=True)
-    asub.add_argument("--agent-name", default="")
-    asub.add_argument("--channel", default="main")
-    asub.add_argument("--kind", required=True)
-    asub.add_argument("--title", required=True)
-    asub.add_argument("--message", required=True)
-    asub.add_argument("--media-url", default="")
-    asub.add_argument("--asset-id", default="")
-    asub.add_argument("--request-id", default="")
-
     media_p = sub.add_parser("media", help="Register, list, or inspect multimedia vault assets")
     media_p.add_argument("--action", choices=("list", "get", "register"), default="list")
     media_p.add_argument("--title", default="")
@@ -535,56 +504,6 @@ def main():
                 "action": "close_channel",
                 "channel_id": _slug(args.channel_id, "channel-id"),
             })
-        elif args.cmd == "human-requests":
-            payload = {"limit": args.limit}
-            if args.status:
-                payload["status"] = args.status
-            if args.channel:
-                payload["channel"] = _slug(args.channel, "channel")
-            if args.keeper:
-                if not HANDLE_RE.fullmatch(args.keeper) or ".." in args.keeper:
-                    raise RadioCtlError(f"Invalid keeper handle: {args.keeper}")
-                payload["keeper"] = args.keeper
-            out = client.invoke("radio_human_requests", payload)
-        elif args.cmd == "human-reply":
-            payload = {
-                "ticket": args.ticket,
-                "decision": args.decision,
-                "message": args.message,
-            }
-            if args.option:
-                payload["selected_option"] = args.option
-            if args.asset_id:
-                payload["asset_id"] = args.asset_id
-            if args.url:
-                payload["url"] = args.url
-            out = client.invoke("radio_human_reply", payload)
-        elif args.cmd == "agent-requests":
-            payload = {"limit": args.limit}
-            if args.status:
-                payload["status"] = args.status
-            if args.channel:
-                payload["channel"] = _slug(args.channel, "channel")
-            if args.kind:
-                payload["kind"] = args.kind
-            out = client.invoke("radio_agent_requests", payload)
-        elif args.cmd == "agent-submit":
-            payload = {
-                "agent_id": args.agent_id,
-                "channel": _slug(args.channel, "channel"),
-                "kind": args.kind,
-                "title": args.title,
-                "message": args.message,
-            }
-            for k, v in (
-                ("agent_name", args.agent_name),
-                ("media_url", args.media_url),
-                ("asset_id", args.asset_id),
-                ("request_id", args.request_id),
-            ):
-                if v:
-                    payload[k] = v
-            out = client.invoke("radio_agent_submit", payload)
         elif args.cmd == "media":
             payload = {"action": args.action}
             if args.action == "list":

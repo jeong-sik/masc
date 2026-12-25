@@ -900,7 +900,7 @@ enabled = {str(lounge).lower()}''')
         call, = [row["id"] for row in self.store.due_signals(self.clock())
                  if row["kind"] == SignalKind.BREAK_DUE and row["binding"] == "mic-host-a"]
         now = self.clock()
-        other = self.store.enqueue_signal(binding="mic-host-a", kind=SignalKind.HUMAN_REPLY,
+        other = self.store.enqueue_signal(binding="mic-host-a", kind=SignalKind.SCRIPT_CHANGES,
                                           dedup_key="other", now=now, payload={"channel": "main"})
         for _ in range(8):
             for sid in (call, other):
@@ -4564,12 +4564,12 @@ panelists = ["guest-d"]
         for i in range(20):
             self.store.enqueue_signal(binding="panel-guest-c", kind=SignalKind.PANEL_ASK,
                                       payload={"channel": "main"}, dedup_key=f"panel-{i}", now=self.clock())
-        self.store.enqueue_signal(binding="requests", kind=SignalKind.EXTERNAL_AGENT_REQUEST,
-                                  payload={"channel": "main"}, dedup_key="external", now=self.clock())
+        self.store.enqueue_signal(binding="script-host-a", kind=SignalKind.SCRIPT_CHANGES,
+                                  payload={"channel": "main"}, dedup_key="changes", now=self.clock())
         with patch("worker.deliver", return_value=("webhook:request", False)) as send:
             count = await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air, now=self.clock())
         self.assertEqual(count, 1)
-        self.assertEqual(send.call_args.args[5], SignalKind.EXTERNAL_AGENT_REQUEST)
+        self.assertEqual(send.call_args.args[5], SignalKind.SCRIPT_CHANGES)
         self.assertEqual(self.store.pending_signals_count(), 20)
 
     async def test_accepted_relief_voice_and_song_yield_to_another_live_shift(self):
@@ -4725,13 +4725,13 @@ panelists = ["guest-d"]
 
         # A backlog on one route can fill the page before the DJ is due.
         for n in range(25):
-            self.store.enqueue_signal(binding="desk-editor", kind=SignalKind.HUMAN_REPLY,
+            self.store.enqueue_signal(binding="desk-editor", kind=SignalKind.SCRIPT_CHANGES,
                                       payload={"channel": "main"}, dedup_key=f"desk-{n}", now=n + 1)
         with patch("worker.deliver", deliver):
             task = asyncio.create_task(signal_loop(self.air, self.root, 8935, "radio"))
             try:
                 await asyncio.wait_for(entered.wait(), 3)
-                dj = self.store.enqueue_signal(binding="mic-host-a", kind=SignalKind.HUMAN_REPLY,
+                dj = self.store.enqueue_signal(binding="mic-host-a", kind=SignalKind.SCRIPT_CHANGES,
                                                payload={"channel": "main"}, dedup_key="dj", now=50)
                 await asyncio.wait_for(heard.wait(), 3)
                 self.assertEqual(calls, ["desk-editor", "mic-host-a"])
@@ -4763,7 +4763,7 @@ panelists = ["guest-d"]
 
         count = SIGNAL_BATCH_CONCURRENCY + 3
         for i in range(count):
-            sig = self.store.enqueue_signal(binding=f"desk-{i}", kind=SignalKind.HUMAN_REPLY,
+            sig = self.store.enqueue_signal(binding=f"desk-{i}", kind=SignalKind.SCRIPT_CHANGES,
                                             payload={"channel": "main"}, dedup_key=f"note-{i}", now=i + 1)
             if i < 2:
                 self.store.db.execute("UPDATE signals SET return_binding='return-shared' WHERE id=?", (sig,))
@@ -4784,7 +4784,7 @@ panelists = ["guest-d"]
     async def test_signal_retry_keeps_the_signed_event_and_checks_the_late_receipt(self):
         import patchbay_signal
 
-        sid = self.store.enqueue_signal(binding="mic-host-a", kind=SignalKind.HUMAN_REPLY,
+        sid = self.store.enqueue_signal(binding="mic-host-a", kind=SignalKind.SHIFT_INVITE,
                                         payload={"channel": "main"}, dedup_key="slow-host", now=1)
         expected = patchbay_signal.event_id("radio", "mic-host-a", sid)
         bodies = []
@@ -4805,7 +4805,8 @@ panelists = ["guest-d"]
 
         with patch.object(patchbay_signal, "signing_key", return_value=b"k" * 32), \
              patch.object(patchbay_signal.shutil, "which", return_value="/usr/bin/curl"), \
-             patch.object(patchbay_signal.asyncio, "create_subprocess_exec", side_effect=SlowReceiver):
+             patch.object(patchbay_signal.asyncio, "create_subprocess_exec", side_effect=SlowReceiver), \
+             patch.object(self.air, "signal_current", return_value=True):
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
             self.assertTrue(self.store.signal_pending(sid))
             self.clock.advance(3)
@@ -4824,13 +4825,13 @@ panelists = ["guest-d"]
         original = self.store.mark_signal_delivered
         sleep = asyncio.sleep
         for n in range(SIGNAL_BATCH_CONCURRENCY):
-            self.store.enqueue_signal(binding=f"desk-{n}", kind=SignalKind.HUMAN_REPLY,
+            self.store.enqueue_signal(binding=f"desk-{n}", kind=SignalKind.SCRIPT_CHANGES,
                                       payload={"channel": "main"}, dedup_key=f"request-{n}", now=n + 2)
 
         async def send(_ws, _port, _inst, target, signal_id, _kind, **options):
             seen.append(target)
             if len(seen) == SIGNAL_BATCH_CONCURRENCY:
-                self.store.enqueue_signal(binding="mic-host-a", kind=SignalKind.HUMAN_REPLY,
+                self.store.enqueue_signal(binding="mic-host-a", kind=SignalKind.SCRIPT_CHANGES,
                                           payload={"channel": "main"}, dedup_key="dj", now=self.clock())
             if target == "mic-host-a":
                 arrived.set()
@@ -4858,7 +4859,7 @@ panelists = ["guest-d"]
     async def test_signal_loop_waits_before_retrying_unrecorded_delivery(self):
         for outcome in ("sent", "rejected", "error"):
             with self.subTest(outcome=outcome):
-                self.store.enqueue_signal(binding="mic-host-a", kind=SignalKind.HUMAN_REPLY,
+                self.store.enqueue_signal(binding="mic-host-a", kind=SignalKind.SCRIPT_CHANGES,
                                           payload={"channel": "main"}, dedup_key=outcome, now=1)
                 attempts = []
                 retried = asyncio.Event()

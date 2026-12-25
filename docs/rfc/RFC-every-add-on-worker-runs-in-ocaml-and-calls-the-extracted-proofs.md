@@ -324,27 +324,27 @@ candle-appraiser 는 서버가 싣는 컨테이너 패키지다(`lib/lane_addon/
 radio 는 이 RFC 의 일반 절차(§5)를 따르지 않는다. radio RFC §6 의 0~6층과 그 되돌리기(§6.3)를 따른다.
 
 - radio RFC 3~5층 동안은 Python 핵심과 OCaml 핵심이 둘 다 있다. 3층 실행기가 같은 시나리오를 두 워커에 넣어 비교하고, 5층의 되돌리기는 워커 명령을 되돌리는 것이다. 이 RFC 의 「두 벌 없음」은 radio 에 걸지 않는다.
-- Python 핵심과 그 시험은 radio RFC 6층에서 지운다. 옮긴 자식 21개의 Python 파일과 시험도 같이 지운다. 이 RFC 의 8층은 그 6층과 같은 PR 이다.
+- Python 핵심과 그 시험은 radio RFC 6층에서 지운다. 옮긴 자식 19개의 Python 파일과 시험도 같이 지운다. 이 RFC 의 8층은 그 6층과 같은 PR 이다.
 - 시계를 누가 맡는지는 선언의 `arguments` 가 말한다. `--station-socket` 이 있으면 그 방송국이, 없으면 MASC 안의 워커가 맡는다.
   - 지금은 게시할 때마다 설치 스크립트가 명령을 새로 써서, 소켓을 빠뜨리면 시계가 말없이 옮겨 갈 수 있다. 그것을 막는 것이 `scripts/install-radio.py` 의 `_keep_clock_owner` 다. masc 를 새로 깔아도 선언은 그대로이므로 이 확인은 스크립트의 게시와 함께 없어진다.
   - 소켓을 적지 않은 워커는 시계 잠금을 잡지 못하면 끝난다. 다른 방송국이 잠금을 쥐고 있고 `arguments` 에 `--station-socket` 을 적으면 된다고 이유에 적는다.
 - 서비스 관리자가 따로 띄우는 `public_receiver.py` 와 `station_service.py`(`docs/rfc/RFC-an-installed-radio-station-follows-the-masc-install.md:146`, `:221~224`)도 radio RFC 5층의 전환 때 OCaml 명령으로 바꾼다. 바꾸지 않으면 옛 Python 프로세스가 계속 돈다. 어느 폴더의 프로그램을 띄우고 새 판을 무엇으로 아는지는 이 층에서 정한다.
-- radio RFC §5 의 Python 자식 27개 가운데 음성 합성 여섯 파일만 Python 으로 남는다. 나머지 21개는 OCaml 로 옮긴다. 파일마다의 행선지는 아래 표에 있다.
+- radio RFC §5 의 Python 자식 25개 가운데 음성 합성 여섯 파일만 Python 으로 남는다. 나머지 19개는 OCaml 로 옮긴다. 파일마다의 행선지는 아래 표에 있다.
 - `addons/tests/keeper_fork_station.py` 는 `test/test_keeper_fork_timeline.ml:336` 의 짝으로 방송국 역할을 한다. 이 층에서 같은 일을 OCaml 시험 도우미가 맡고, `docs/guides/KEEPER-FORKS.md` 의 실행 절차를 고친다.
 - `stdio_fixture.py` 는 이 층에서 지운다. `scripts/ci/addon-tests-each-file.sh` 는 남는 시험 하나를 돌리므로 둔다. 브라우저 시험 다섯(`.cjs` `.mjs`)도 남는다.
 - 바깥 작성자 안내(§3 끝)를 이 층에서 고친다. 그 뒤 저장소에는 `protocol.py` 가 없다.
 
-#### radio 자식 27개의 행선지
+#### radio 자식 25개의 행선지
 
-radio RFC §5 는 자식 27개를 네 묶음으로 나눈다. 가르는 기준은 Python 전용 음성 모델 라이브러리를 쓰는가다. 이 절의 `.py` 경로는 `addons/radio/` 아래다.
+radio RFC §5 는 자식 25개를 네 묶음으로 나눈다. 가르는 기준은 Python 전용 음성 모델 라이브러리를 쓰는가다. 이 절의 `.py` 경로는 `addons/radio/` 아래다.
 
 | radio RFC §5 묶음 | Python 으로 남는다 | OCaml 로 옮긴다 |
 |---|---|---|
 | 목소리와 소리 처리 10 | `say_live` `voice_server` `voice_meari` `voice_voxtream` `local_voice`(서버 쪽) | `voice` `spot_mix` `voice_desk` `voice_config` `spotify_bridge` |
 | 바깥에서 가져오기 9 | `weather_voice` | `news_wire` `weather_desk` `weather_kma` `weather_points` `weather_audio` `traffic` `search` `report_excerpt` |
-| 보관함 5 | — | `hub` `media_vault` `stage` `human_bridge` `external_intake` |
+| 보관함 3 | — | `hub` `media_vault` `stage` |
 | 하루 정리 3 | — | `daily_studio` `daily_page` `daily_view` |
-| 합 27 | 6 | 21 |
+| 합 25 | 6 | 19 |
 
 남는 여섯은 음성 모델을 돌린다.
 
@@ -353,7 +353,7 @@ radio RFC §5 는 자식 27개를 네 묶음으로 나눈다. 가르는 기준�
 - `voice_meari` 는 `onnxruntime` 을, `voice_voxtream` 은 `torch` 를 쓴다(`voice_meari.py:21`, `voice_voxtream.py:8`).
 - `local_voice` 는 서버 쪽 함수(`reserve_model` `listener` `serve`)만 남는다. `voice_server` 가 이 함수로 소켓을 연다(`voice_server.py:16`).
 
-옮기는 21개는 음성 모델을 돌리지 않는다.
+옮기는 19개는 음성 모델을 돌리지 않는다.
 
 - 바깥 라이브러리는 `aiohttp` 하나만 쓴다(`voice.py:158`, `news_wire.py:171`, `traffic.py:111`, `weather_kma.py:220`). 나머지는 표준 라이브러리와 바깥 명령(`ffmpeg`, `yt-dlp`, `say`, `masc voice-render`)이다.
 - HTTP·WebSocket·SQLite·XML·HTML·zip·HMAC 은 masc 가 이미 쓰는 라이브러리가 맡는다(`dune-project:124`, `:146`, `:173`, `:181`, `:195`, `:198~199`).
@@ -368,7 +368,7 @@ radio RFC §5 는 자식 27개를 네 묶음으로 나눈다. 가르는 기준�
   - `weather_voice` 는 표준 입력의 JSON 을 받아 MP3 파일을 쓴다(`weather_voice.py:25`, `:50`).
   - `voice_server` 는 `local_voice` 소켓으로 PCM 을 돌려준다.
 - `local_voice` 의 클라이언트 쪽(`synthesize_local`, `engine_running`)은 OCaml 이 맡는다(`local_voice.py:71`, `:124`). 두 쪽은 소켓 이름(`:30~38`)과 PCM 머리(`:27`)를 같이 지킨다.
-- 옮기는 21개는 radio RFC 3층에서 OCaml 핵심과 같이 짓는다. 그래서 3층이 핵심 import 를 끊는 자식은 남는 여섯뿐이다.
+- 옮기는 19개는 radio RFC 3층에서 OCaml 핵심과 같이 짓는다. 그래서 3층이 핵심 import 를 끊는 자식은 남는 여섯뿐이다.
 - `broadcast.sqlite3` 는 옮긴 보관함만, 라디오 DB 는 핵심만 쓴다. 파일마다 쓰는 쪽이 하나라는 radio RFC §5.1 의 규칙은 그대로다.
 - 남는 시험 `addons/tests/test_radio_voice_server.py`(140줄)는 지우지 않는다. 이 시험이 import 하는 `models`(`:13`)는 radio RFC 3층이 `voice_server.py` 의 import 와 같이 끊는다.
 

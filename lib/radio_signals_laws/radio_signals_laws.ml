@@ -27,9 +27,6 @@ type kind =
 | Panel_reply
 | Newsroom_brief
 | Listener_request
-| Human_request
-| Human_reply
-| External_agent_request
 
 type reason =
 | Idle
@@ -110,11 +107,6 @@ let priority = function
 | Listener_request ->
   Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
     (Stdlib.Int.succ 0))))
-| Human_request -> highest
-| Human_reply -> highest
-| External_agent_request ->
-  Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ
-    (Stdlib.Int.succ 0))))
 
 (** val live_call : kind -> bool **)
 
@@ -134,9 +126,6 @@ let live_call = function
 | Panel_reply -> true
 | Newsroom_brief -> false
 | Listener_request -> false
-| Human_request -> false
-| Human_reply -> false
-| External_agent_request -> false
 
 (** val live_only : kind -> bool **)
 
@@ -156,9 +145,6 @@ let live_only k = match k with
 | Panel_reply -> live_call k
 | Newsroom_brief -> true
 | Listener_request -> true
-| Human_request -> live_call k
-| Human_reply -> live_call k
-| External_agent_request -> live_call k
 
 (** val urgent : kind -> bool **)
 
@@ -187,10 +173,7 @@ let resumable c =
      | Panel_ask -> false
      | Panel_reply -> false
      | Newsroom_brief -> false
-     | Listener_request -> false
-     | Human_request -> false
-     | Human_reply -> false
-     | External_agent_request -> false)
+     | Listener_request -> false)
   | Pre_break -> false
   | Pre_break_reminder -> false
   | Panel_timeout -> false
@@ -294,24 +277,6 @@ let restorable again c why =
      | Primary_returned -> false
      | Out_of_attempts -> false
      | Closed -> false)
-  | Human_request ->
-    (match why with
-     | Superseded -> again
-     | Primary_returned -> false
-     | Out_of_attempts -> false
-     | Closed -> false)
-  | Human_reply ->
-    (match why with
-     | Superseded -> again
-     | Primary_returned -> false
-     | Out_of_attempts -> false
-     | Closed -> false)
-  | External_agent_request ->
-    (match why with
-     | Superseded -> again
-     | Primary_returned -> false
-     | Out_of_attempts -> false
-     | Closed -> false)
 
 type request =
 | Leaves
@@ -350,9 +315,6 @@ let private_ask c =
   | Panel_reply -> false
   | Newsroom_brief -> false
   | Listener_request -> false
-  | Human_request -> false
-  | Human_reply -> false
-  | External_agent_request -> false
 
 (** val story_cue : call -> bool **)
 
@@ -373,9 +335,6 @@ let story_cue c =
   | Panel_reply -> false
   | Newsroom_brief -> false
   | Listener_request -> false
-  | Human_request -> false
-  | Human_reply -> false
-  | External_agent_request -> false
 
 (** val added : call -> signal **)
 
@@ -415,9 +374,6 @@ let on_the_return c =
   | Panel_reply -> true
   | Newsroom_brief -> false
   | Listener_request -> false
-  | Human_request -> false
-  | Human_reply -> false
-  | External_agent_request -> false
 
 (** val needed : signal option -> bool **)
 
@@ -477,9 +433,6 @@ let answered_by_speaking c =
   | Panel_reply -> false
   | Newsroom_brief -> false
   | Listener_request -> false
-  | Human_request -> false
-  | Human_reply -> false
-  | External_agent_request -> false
 
 (** val due : bool -> bool -> bool -> signal -> bool **)
 
@@ -500,10 +453,7 @@ let due on_air early queued s =
      | Panel_ask -> (||) ((&&) early s.sg_call.cl_early) (negb queued)
      | Panel_reply -> true
      | Newsroom_brief -> true
-     | Listener_request -> true
-     | Human_request -> true
-     | Human_reply -> true
-     | External_agent_request -> true)
+     | Listener_request -> true)
 
 (** val may_send : signal -> signal -> bool **)
 
@@ -548,10 +498,7 @@ let settles definitive s =
              | Day_plan -> true
              | Reserve_needed -> true
              | Another_reason -> false)
-          | Listener_request -> false
-          | Human_request -> false
-          | Human_reply -> false
-          | External_agent_request -> false)
+          | Listener_request -> false)
      | Primary_returned ->
        (match s.sg_call.cl_kind with
         | Studio_cue -> false
@@ -568,10 +515,7 @@ let settles definitive s =
         | Panel_ask -> false
         | Panel_reply -> false
         | Newsroom_brief -> false
-        | Listener_request -> false
-        | Human_request -> false
-        | Human_reply -> false
-        | External_agent_request -> false)
+        | Listener_request -> false)
      | Out_of_attempts -> false
      | Closed -> false)
   | Delivered -> false
@@ -687,10 +631,7 @@ let never_left s =
        | Panel_ask -> true
        | Panel_reply -> false
        | Newsroom_brief -> false
-       | Listener_request -> false
-       | Human_request -> false
-       | Human_reply -> false
-       | External_agent_request -> false))
+       | Listener_request -> false))
     (match s.sg_live_from with
      | Some _ -> true
      | None -> false)
@@ -745,9 +686,6 @@ let stands holds = function
 | Panel_reply -> holds
 | Newsroom_brief -> true
 | Listener_request -> true
-| Human_request -> true
-| Human_reply -> true
-| External_agent_request -> true
 
 (** val paused : signal -> stop -> bool **)
 
@@ -792,9 +730,6 @@ let paused s why =
      | Out_of_attempts -> false
      | Closed -> false)
   | Listener_request -> false
-  | Human_request -> false
-  | Human_reply -> false
-  | External_agent_request -> false
 
 (** val watched : bool -> signal -> watch **)
 

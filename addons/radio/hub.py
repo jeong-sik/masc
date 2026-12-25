@@ -1,9 +1,8 @@
-"""Unified multimedia & governance hub for the MASC Radio Broadcast Station.
+"""Unified multimedia hub for the MASC Radio Broadcast Station.
 
-Bundles the station's MediaVault, StageDirector, HumanBridge, and ExternalIntake
-over a dedicated private SQLite WAL database (`<state_dir>/broadcast.sqlite3`)
-so all multimedia assets, video/visual stage cues, human approval tickets, and
-external agent submissions share one durable, crash-safe store.
+Bundles the station's MediaVault and StageDirector over a dedicated private
+SQLite WAL database (`<state_dir>/broadcast.sqlite3`) so multimedia assets and
+video/visual stage cues share one durable, crash-safe store.
 """
 
 from __future__ import annotations
@@ -13,15 +12,13 @@ from pathlib import Path
 import sqlite3
 import time
 
-from external_intake import ExternalIntake
-from human_bridge import HumanBridge
 from media_vault import MediaVault
 from models import directory
 from stage import StageDirector
 
 
 class BroadcastHub:
-    """Container owning MediaVault, StageDirector, HumanBridge, and ExternalIntake."""
+    """Container owning MediaVault and StageDirector."""
 
     def __init__(
         self,
@@ -56,8 +53,6 @@ class BroadcastHub:
             clock=clock,
         )
         self.stage = StageDirector(self.db, clock=clock, lookup_file_meta=self.vault.lookup_file_meta)
-        self.human = HumanBridge(self.db, clock=clock)
-        self.external = ExternalIntake(self.db, clock=clock)
         self._closed = False
 
     def close(self) -> None:

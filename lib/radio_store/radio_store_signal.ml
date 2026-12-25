@@ -26,7 +26,7 @@ type kept = {
 let kinds =
   Laws.[ Studio_cue; Script_review; Script_changes; Script_queued; Break_due; Break_reminder; Shift_prepare;
          Shift_start; Shift_closing; Shift_invite; Standby_offer; Panel_ask; Panel_reply; Newsroom_brief;
-         Listener_request; Human_request; Human_reply; External_agent_request ]
+         Listener_request ]
 
 let kind_to_string = function
   | Laws.Studio_cue -> "radio_studio_cue"
@@ -44,9 +44,6 @@ let kind_to_string = function
   | Laws.Panel_reply -> "radio_panel_reply"
   | Laws.Newsroom_brief -> "radio_newsroom_brief"
   | Laws.Listener_request -> "radio_listener_request"
-  | Laws.Human_request -> "radio_human_request"
-  | Laws.Human_reply -> "radio_human_reply"
-  | Laws.External_agent_request -> "radio_external_agent_request"
 
 let kind_of_string text = List.find_opt (fun kind -> String.equal (kind_to_string kind) text) kinds
 

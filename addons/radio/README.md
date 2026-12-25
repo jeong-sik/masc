@@ -307,15 +307,6 @@ participating Keepers through Patchbay cables.
   the preceding slot's `panel_recap` for review. After a reading slot, with any
   empty hours after it, it names no presenter; `last_reading` and `last_track`
   are the last book and song since that slot began.
-- **Keeper ↔ Human operator bridge (`radio_ask_human`, `radio_human_requests`, `radio_human_reply`)**:
-  Autonomous Keepers can request editorial approvals, rights clearances, custom
-  assets, or live answers from the human operator; replies are strictly gated to
-  the authenticated `lane_operator` port (`scripts/radio-ctl.py human-reply`).
-- **External Agent intake (`POST /agent/request`, `GET /agent/request/{ticket}`, `radio_agent_requests`, `radio_agent_resolve`)**:
-  HMAC-SHA256 authenticated, timestamp-checked (`±300s`), scope-enforced,
-  rate-limited intake for external Agents submitting song/video requests, topic
-  pitches, news tips, or media. All external content is sanitized and fenced as
-  `untrusted_content: true`.
 - **Voice mastering & synthesis fallback chain**: ElevenLabs API → optional MASC
   Runtime TTS (`--runtime-tts` via `masc voice-render`) → local Supertonic ONNX
   (`say_live.py`) → macOS `say` (via stdin) + `ffmpeg` lead-in/tail padding
@@ -356,9 +347,8 @@ participating Keepers through Patchbay cables.
   pauses script updates when the newest entries leave the window. Select
   **Back to Latest Scripts** to resume live updates.
 - **Shipped MASC Patchbay Preset (`11 · 방송국 운영`)**: `config/patch-templates/preset-broadcast-station/` (`patch.toml` and the four groups in `groups/`)
-  wires external Agent and human requests, media generation, stage cues, live host
-  script review and a director QC switch (`approve` → `addon:radio/radio.in.refresh`,
-  `reject` → producer revision). The installer wires invitations to each named panelist.
+  wires media generation, stage cues, live host script review and a director QC switch
+  (`approve` → `addon:radio/radio.in.refresh`, `reject` → producer revision). The installer wires invitations to each named panelist.
 
 ## External Data Directory Layout
 
@@ -400,8 +390,6 @@ Create an owner-only directory (`chmod 700 /path/to/radio-data`) containing:
   reading the cached lengths measures every recording again.
 - `library.json` (`chmod 600`, optional): Initial seed tracks across YouTube,
   Spotify, Apple Music, and SoundCloud imported into the shared catalog.
-- `agent-clients.json` (`chmod 600`, optional): HMAC-SHA256 credentials for
-  external Agent clients (`{"agent-id": {"name": "...", "secret": "<64-hex>", "scopes": [...], "rpm": 12}}`).
 - `apple-music.jwt` (`chmod 600`, optional): Apple MusicKit developer JWT.
 - `spotify.toml` (`chmod 600`, optional): Spotify Web API Client Credentials
   TOML (`[spotify]` with `client_id` and `client_secret`) auto-discovered from
@@ -739,16 +727,6 @@ whenever the plan changes. The normal station breaks use the shorter excerpts.
   announcement still fits. Joining during the music keeps the live position.
   Receivers that only understand `station_music` keep the scheduled song.
   The programme, playlist and next microphone time are unchanged.
-
-### External Agent HTTP Signature Protocol
-
-When `--agent-clients` is configured, external Agents sign requests with:
-
-- `X-Radio-Agent`: `<client_id>`
-- `X-Radio-Timestamp`: Unix epoch seconds (must be within `±300s`)
-- `X-Radio-Signature`: `sha256=<hmac_sha256_hex(secret, f"{ts}.{METHOD}.{path}.".encode("utf-8") + body)>`
-  - For `POST /agent/request`, `METHOD` is `POST`, `path` is `/agent/request`, `body` is the raw JSON request body, and replaying an identical signed request within the skew window is rejected (`replay_detected`).
-  - For `GET /agent/request/{ticket}`, `METHOD` is `GET`, `path` is `/agent/request/<ticket>`, and `body` is empty (`b""`).
 
 ## Daily production desk
 
@@ -2288,8 +2266,7 @@ set -- \
   --origin https://radio.example.org \
   --python /path/to/web-venv/bin/python \
   --ffmpeg /opt/homebrew/bin/ffmpeg \
-  --elevenlabs-key-file /path/to/radio-data/elevenlabs.key \
-  --agent-clients /path/to/radio-data/agent-clients.json
+  --elevenlabs-key-file /path/to/radio-data/elevenlabs.key
 python3 scripts/install-radio.py "$@"
 ```
 
@@ -3411,10 +3388,6 @@ python3 scripts/radio-ctl.py --base-path /path/to/masc-workspace --masc-port 893
 python3 scripts/radio-ctl.py --base-path /path/to/masc-workspace --masc-port 8935 scripts --channel main --include-closed
 python3 scripts/radio-ctl.py --base-path /path/to/masc-workspace --masc-port 8935 scripts --script-id <id>
 python3 scripts/radio-ctl.py --base-path /path/to/masc-workspace --masc-port 8935 redispatch-script --script-id <id> --revision <revision> --delivery-id <delivery-id>
-python3 scripts/radio-ctl.py --base-path /path/to/masc-workspace --masc-port 8935 human-requests --status pending
-python3 scripts/radio-ctl.py --base-path /path/to/masc-workspace --masc-port 8935 human-reply \
-  --ticket <ticket> --decision approve --message "Approved for prime time"
-python3 scripts/radio-ctl.py --base-path /path/to/masc-workspace --masc-port 8935 agent-requests --status pending
 python3 scripts/radio-ctl.py --base-path /path/to/masc-workspace --masc-port 8935 generate \
   --kind image --title "Late Night Cinema" --prompt "Warm amber studio skyline" --channel cinema
 python3 scripts/radio-ctl.py --base-path /path/to/masc-workspace --masc-port 8935 cue \

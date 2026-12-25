@@ -649,8 +649,6 @@ def _signal_priority(kind: SignalKind | str) -> int:
         SignalKind.PANEL_ASK,
         SignalKind.PANEL_REPLY,
         SignalKind.STANDBY_OFFER,
-        SignalKind.HUMAN_REQUEST,
-        SignalKind.HUMAN_REPLY,
     ):
         return 10
     if k in (SignalKind.SHIFT_START, SignalKind.SHIFT_CLOSING, SignalKind.BREAK_REMINDER):
@@ -661,7 +659,7 @@ def _signal_priority(kind: SignalKind | str) -> int:
         return 7
     if k == SignalKind.SHIFT_INVITE:
         return 6
-    if k in (SignalKind.LISTENER_REQUEST, SignalKind.EXTERNAL_AGENT_REQUEST):
+    if k == SignalKind.LISTENER_REQUEST:
         return 5
     return 1
 

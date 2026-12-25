@@ -275,14 +275,14 @@ L12 의 「마지막으로 나간 회차」는 지금도 DB 에 있다. `station
 | 맡는 쪽 | 모듈 |
 |---|---|
 | OCaml 핵심 `masc-radio-addon-worker` | 시계와 저장: `air` `store` `models` `inputs` `station_breaks` `programme_music` `reserve_music` `readings` `reading_clock` `chapter_break` `song_rotation` `audio_files`. Keeper 업무: `script_desk` `programme_briefs` `studio_desk` `studio_editor` `reserve_desk` `editorial` `shift_log` `airplay` `music_research` `panel_mix`. 입구와 출구: `worker` `radio_mcp` `station_service` `web` `voice_buffer` `listening` `listener_tally` `patchbay_signal` |
-| Python 자식 프로세스 | 목소리와 소리 처리: `voice` `local_voice` `voice_server` `voice_meari` `voice_voxtream` `voice_desk` `voice_config` `say_live` `spot_mix` `spotify_bridge`. 바깥에서 가져오기: `news_wire` `weather_*`(5개) `traffic` `search` `report_excerpt`. 보관함: `hub` `media_vault` `stage` `human_bridge` `external_intake`. 하루 정리: `daily_studio` `daily_page` `daily_view` |
+| Python 자식 프로세스 | 목소리와 소리 처리: `voice` `local_voice` `voice_server` `voice_meari` `voice_voxtream` `voice_desk` `voice_config` `say_live` `spot_mix` `spotify_bridge`. 바깥에서 가져오기: `news_wire` `weather_*`(5개) `traffic` `search` `report_excerpt`. 보관함: `hub` `media_vault` `stage`. 하루 정리: `daily_studio` `daily_page` `daily_view` |
 | 따로 도는 수신기 | `public_receiver` `receiver_breaks` |
 
 `standby` 는 2층에서 지운다. `panel_mix` 는 대기열을 읽고 끼어들 말을 고르므로 핵심이 맡고, 소리 섞기만 자식에게 맡긴다.
 
 `search` 는 찾기만 한다. 같은 녹음인지, 어느 유튜브 영상인지, 제목이 라이브인지 반주인지, 영상 제목에서 누가 가수이고 무엇이 곡인지는 `radio_recording` 묶음에서 뽑은 함수가 정한다. 그 함수가 답하지 않으면 고르지 않고 나중에 다시 묻는다.
 
-지금은 자식 쪽 27개 가운데 19개가 핵심 쪽 모듈을 import 한다(대부분 `models`·`inputs`, 그 밖에 `store`·`editorial`·`station_breaks` 등). 수신기는 `web`·`models`·`station_breaks` 를, 설치기는 `models`·`patchbay_signal` 을 import 한다. 3층에서 이 연결을 끊는다.
+지금은 자식 쪽 25개 가운데 17개가 핵심 쪽 모듈을 import 한다(대부분 `models`·`inputs`, 그 밖에 `store`·`editorial`·`station_breaks` 등). 수신기는 `web`·`models`·`station_breaks` 를, 설치기는 `models`·`patchbay_signal` 을 import 한다. 3층에서 이 연결을 끊는다.
 
 - 자식은 설정 파일을 읽지 않는다. 필요한 값은 핵심이 메시지에 넣어 준다.
 - 메시지 타입과 입력 확인은 자식용 모듈 하나(`child_messages.py`)에 둔다. 수신기는 자기에게 필요한 HTTP 도우미와 자연 소리 로더를 자기 모듈에 둔다.
@@ -292,7 +292,7 @@ L12 의 「마지막으로 나간 회차」는 지금도 DB 에 있다. `station
 
 - OCaml 핵심이 자식을 띄우고, 죽으면 다시 띄운다. 워커 명령은 지금처럼 하나다. 둘은 표준 입출력으로 한 줄에 JSON 하나씩 주고받는다. 소리와 이미지는 파일 경로로 넘긴다.
 - **라디오 DB 는 핵심만 쓴다.** 자식은 읽기 전용 연결을 쓴다. 지금 `daily_studio` 가 그렇게 읽는다. `news_wire` 의 기사 저장과 `search` 의 곡 저장은 자식이 결과를 돌려주고 핵심이 확인과 쓰기를 한 트랜잭션으로 한다.
-- **`broadcast.sqlite3` 는 자식만 쓴다.** `radio_media`, `radio_agent_*`, `radio_human_requests` 같은 도구와 외부 요청 HTTP 입구는 핵심이 받아 자식에게 넘긴다. 핵심은 스테이지 상태를 읽기 전용으로 읽는다.
+- **`broadcast.sqlite3` 는 자식만 쓴다.** `radio_media` 같은 도구는 핵심이 받아 자식에게 넘긴다. 핵심은 스테이지 상태를 읽기 전용으로 읽는다.
 - `radio_speak` 는 지금처럼 합성이 끝날 때까지 답하지 않는다. 길이를 안 뒤에 자리를 다시 확인한다.
 - 자식에게 맡긴 일은 DB 에 적지 않는다. 지금도 합성 중에 프로세스가 죽으면 그 일은 사라진다.
 - 시작할 때 자식이 아는 메시지 이름 목록을 보낸다. 핵심의 목록과 다르면 워커가 시작하지 않는다. OCaml 바이너리는 masc 릴리스로, Python 은 `install-radio.py` 로 나가서 버전이 어긋날 수 있기 때문이다.

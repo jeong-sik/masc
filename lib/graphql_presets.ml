@@ -85,11 +85,6 @@ let preset_prompt_override_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (e : Prompt_override_persistence.entry) ->
             String.length e.value)
-      ; Schema.field "authoredAgainst"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (e : Prompt_override_persistence.entry) ->
-            e.authored_against)
       ; Schema.field "templateVariables"
           ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
           ~args:Arg.[]
@@ -238,29 +233,6 @@ let preset_saved_settings_typ =
             match r with Ok _ -> None | Error reason -> Some reason)
       ]
 
-type preset_prompt_file_row =
-  { ppf_key : string
-  ; ppf_path : string option
-  ; ppf_source : Prompt_registry_types.prompt_source
-  }
-
-let preset_prompt_file_typ =
-  Schema.obj "PresetPromptFile"
-    ~fields:
-      [ Schema.field "key"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : preset_prompt_file_row) -> r.ppf_key)
-      ; Schema.field "path"
-          ~typ:Schema.string
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : preset_prompt_file_row) -> r.ppf_path)
-      ; Schema.field "source"
-          ~typ:(Schema.non_null Graphql_prompts.prompt_source_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : preset_prompt_file_row) -> r.ppf_source)
-      ]
-
 type preset_default_prompts_status =
   | Pdps_unknown
   | Pdps_matches
@@ -347,7 +319,6 @@ type preset_detail_found =
   ; pdf_directory : string
   ; pdf_saved_settings : (bool, string) result
   ; pdf_jobs_back_to_default : Prompt_preset.back_to_default list option
-  ; pdf_prompt_files : preset_prompt_file_row list
   ; pdf_default_prompts : Prompt_preset.default_comparison
   }
 
@@ -372,12 +343,6 @@ let preset_detail_found_typ =
           ~typ:(Schema.list (Schema.non_null preset_job_back_to_default_typ))
           ~args:Arg.[]
           ~resolve:(fun _ (d : preset_detail_found) -> d.pdf_jobs_back_to_default)
-      ; Schema.field "promptFiles"
-          ~typ:
-            (Schema.non_null
-               (Schema.list (Schema.non_null preset_prompt_file_typ)))
-          ~args:Arg.[]
-          ~resolve:(fun _ (d : preset_detail_found) -> d.pdf_prompt_files)
       ; Schema.field "defaultPrompts"
           ~typ:(Schema.non_null preset_default_prompts_typ)
           ~args:Arg.[]

@@ -64,3 +64,27 @@ val remove_apple_volumes_by_names :
   -> (unit, string) result
 (** Delete each named Apple volume and confirm every name is absent in one
     settling [container volume list --format json] inventory. *)
+
+type apple_volume_names =
+  [ `Legacy of string * string
+  | `Workspace_scoped of string * string
+  ]
+(** The work volume, then the build volume. *)
+
+val resolve_apple_volume_names_with :
+  probe:(volume_name:string -> volume_probe_outcome) ->
+  base_path:string ->
+  keeper_name:string ->
+  (apple_volume_names, string) result
+(** Which volumes this workspace's Keeper mounts on Apple: the
+    workspace-scoped pair when its work volume exists, else the legacy pair
+    when that work volume exists, else the scoped pair a fresh boot creates.
+    A failed probe is an [Error], never absence. This names volumes; it does
+    not establish who else uses a legacy one. *)
+
+val resolve_apple_volume_names :
+  base_path:string ->
+  keeper_name:string ->
+  timeout_sec:float ->
+  (apple_volume_names, string) result
+(** {!resolve_apple_volume_names_with} over {!apple_volume_probe}. *)

@@ -34,13 +34,13 @@ Linux에서 Keeper를 만드는 방법은
 
 | 값 | 부팅 결과 | 작업 볼륨·격리 동작 |
 |---|---|---|
-| `apple_container` | 뜬다 | sparse ext4 작업 볼륨(`masc-keeper-work-<keeper>`)과 부팅마다 새로 만드는 빌드 볼륨(`masc-keeper-build-<keeper>`)을 붙인다. Keeper 해산 시 소유권을 확인할 수 없으면 볼륨 자동 삭제를 건너뛴다 |
+| `apple_container` | 뜬다 | sparse ext4 작업 볼륨(`masc-keeper-ws-<작업 공간 해시>-work-<keeper>`)과 부팅마다 새로 만드는 빌드 볼륨(`masc-keeper-ws-<작업 공간 해시>-build-<keeper>`)을 붙인다. 그 작업 볼륨이 없고 옛 이름(`masc-keeper-work-<keeper>`)의 볼륨이 있으면 옛 이름의 작업·빌드 볼륨을 붙인다. Keeper 해산 시 소유권을 확인할 수 없으면 볼륨 자동 삭제를 건너뛴다 |
 | `nerdctl_kata` | 뜬다 (`network_mode = "none"` 또는 `"inherit"`) | `nerdctl volume create` + `inspect` 로 호스트 관리형 디렉터리 볼륨을 확인해 붙인다 (`capacity_enforced=false; host filesystem capacity applies`). `network_mode = "policy"` 는 지원하지 않는다 |
 | `microsandbox` | `microvm_constraint_unexpressible` | 작업 볼륨(`msb volume create --kind dir`)은 준비되지만, `msb 0.6.16` 에 `--cap-drop` 과 `--read-only` 가 없어 프로필이 요구하는 격리 플래그를 줄 수 없으므로 부팅을 거절한다 |
 
-현재 볼륨 이름에는 작업 공간이 포함되지 않는다. 같은 런타임 저장소에서 서로
+옛 이름의 Apple 볼륨과 다른 백엔드의 볼륨 이름에는 작업 공간이 포함되지 않는다. 같은 런타임 저장소에서 서로
 다른 작업 공간의 Keeper가 같은 이름을 쓰면 같은 작업 볼륨을 재사용할 수 있다.
-Apple 빌드 볼륨은 새 게스트 부팅 때 재생성되므로 같은 이름을 공유하는 구성을
+옛 이름의 Apple 빌드 볼륨은 새 게스트 부팅 때 재생성되므로 같은 이름을 공유하는 구성을
 피해야 한다. 실행 중인 게스트 목록이 비어 있어도 중지된 Keeper의 소유권을 알 수
 없다. Apple 볼륨 자동 정리는 소유권 확인 기능이 생길 때까지 건너뛰며, 남은 볼륨은
 디스크를 차지할 수 있다.
@@ -139,7 +139,7 @@ shim 만 Effect 명령마다 다시 probe 하므로, 바꾸면 재시작 없이 
 받아 놓고 `mv` 두 번으로 바꾸면 그 순간이 가장 짧다.
 
 게스트가 마운트하는 것: 설정 디렉터리(읽기 전용, `/tmp/masc-runtime/.masc/config`),
-GitHub identity 스냅샷, 작업 볼륨(`masc-keeper-work-<keeper>` →
+GitHub identity 스냅샷, 작업 볼륨(위 표의 이름 →
 `/masc-work`), shim 디렉터리(읽기 전용, `/opt/masc-exec-shim`), 자기 이미지의
 shim 설정 디렉터리(읽기 전용, `/opt/masc-exec-shim-config`), 그리고
 메모리 파일시스템 `/tmp`(`--tmpfs /tmp`). 마지막 것은 관측 상자가
@@ -257,7 +257,7 @@ Docker 없이 Apple container 로 빌드할 때: 빌드 컨테이너에 `--dns` 
 마운트하고 있으므로 게스트 안에서 `cp` 하면 된다.
 
 복사나 소유권 변경 전에 대상 볼륨을 쓰는 모든 작업 공간의 소유자를 확인한다.
-볼륨 이름에는 작업 공간이 없으므로 다른 작업 공간의 중지된 Keeper가 같은 경로를
+옛 이름의 볼륨에는 작업 공간이 없으므로 다른 작업 공간의 중지된 Keeper가 같은 경로를
 쓸 수도 있다. 소유권이나 대상의 기존 내용이 불명확하면 아래 복사를 진행하지 않는다.
 
 ```bash
@@ -276,9 +276,12 @@ container exec --user $U:20 masc-keeper-vm-<keeper>-<hash> \
 
 # 3. _build 링크는 일괄 삭제하지 않는다. 관리 대상과 다른 링크를 구별해 확인한다.
 
-# 3b. 게스트가 이미 없으면 호스트 디렉터리와 볼륨을 같이 붙인 일회용 컨테이너로
+# 3b. 게스트가 이미 없으면 호스트 디렉터리와 볼륨을 같이 붙인 일회용 컨테이너로.
+#     <작업 볼륨>은 그 Keeper가 쓰는 볼륨의 이름이다. 새 이름의 볼륨이 있으면 그것을,
+#     없으면 옛 이름의 볼륨을 쓴다.
+container volume list --format json | jq -r '.[].id' | grep -E -- '-work-<keeper>$'
 container run --rm --user 0:0 \
-  -v "<base-path>/.masc/playground/microvm/<keeper>":/src:ro -v masc-keeper-work-<keeper>:/masc-work \
+  -v "<base-path>/.masc/playground/microvm/<keeper>":/src:ro -v <작업 볼륨>:/masc-work \
   <Keeper 이미지의 reference> sh -c "mkdir -p -m 0777 /masc-work/<keeper> \
     && cp -a /src/. /masc-work/<keeper>/ && chown -R $U:20 /masc-work/<keeper>"
 

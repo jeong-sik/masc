@@ -75,10 +75,37 @@ let index_volume_list = function
 
 (* [container volume list --format json] returns the same entry shape as
    [container volume inspect NAME] for every volume on the host in one CLI call.
-   Sampling lazily per sweep avoids N sequential subprocess spawns on boot and
-   repeated failing inspect calls on every pulse for absent keeper volumes,
-   while staying zero-subprocess on steady-state pulses when every volume's
-   image source is already cached in [Watch.latest]. *)
+   One listing per sweep answers both which volumes a Keeper mounts and where
+   their images are, so a pulse spawns one subprocess however many Keepers it
+   covers, and none when no Keeper is image-backed. *)
+let once read =
+  let result = ref None in
+  fun () ->
+    match !result with
+    | Some answer -> answer
+    | None ->
+      let answer = read () in
+      result := Some answer;
+      answer
+;;
+
+(* A listing with a row that cannot be named proves no absence, so each name
+   is then asked for on its own, as boot asks. *)
+let probe_from_list ~list_volumes ~fallback_probe ~volume_name =
+  try
+    match list_volumes () with
+    | Error detail -> Keeper_sandbox_microvm.Volume_probe_failed detail
+    | Ok json ->
+      (match Keeper_sandbox_microvm.volume_names_of_json json with
+       | Error _ -> fallback_probe ~volume_name
+       | Ok names when List.exists (String.equal volume_name) names ->
+         Keeper_sandbox_microvm.Volume_present
+       | Ok _ -> Keeper_sandbox_microvm.Volume_absent)
+  with
+  | Eio.Cancel.Cancelled _ as exn -> raise exn
+  | exn -> Keeper_sandbox_microvm.Volume_probe_failed (Printexc.to_string exn)
+;;
+
 let inspect_from_list ~list_volumes ~fallback_inspect =
   let snapshot = ref None in
   let load () =
@@ -289,7 +316,7 @@ let observe_volume ~notices ~now ~inspect ~read_image ~post
       keeper_name volume.name (Printexc.to_string exn)
 ;;
 
-let workspace_volumes ~(config : Workspace.config) () =
+let workspace_volumes ~(config : Workspace.config) ~now ~probe () =
   match Keeper_owner_registry.all_projections ~base_path:config.base_path with
   | Error _ -> []
   | Ok projections ->
@@ -298,10 +325,18 @@ let workspace_volumes ~(config : Workspace.config) () =
          match projection.meta with
          | None -> []
          | Some meta ->
-           (match Watch.volumes_of_durable_meta ~base_path:config.base_path meta with
+           let previous, selection =
+             Watch.select ~now:(now ()) ~probe ~base_path:config.base_path meta
+           in
+           (match selection.Watch.volumes with
             | Ok volumes -> List.map (fun volume -> meta.name, volume) volumes
             | Error detail ->
-              Log.Server.debug "keeper volume filesystem sweep keeper=%s: %s" meta.name detail;
+              (match previous with
+               | Some { Watch.volumes = Error previous_detail; _ }
+                 when String.equal previous_detail detail -> ()
+               | Some { Watch.volumes = Ok _ | Error _; _ } | None ->
+                 Log.Server.warn
+                   "keeper volume filesystem unread keeper=%s: %s" meta.name detail);
               []))
       projections
 ;;
@@ -359,9 +394,17 @@ let start ~sw ~clock ~config =
     ~on_error:(Server_bootstrap_loops_fiber.log_server_fiber_crash "keeper_volume_filesystem")
     (fun () ->
        let rec tick () =
+         let now = Time_compat.now in
+         let list_volumes = once list_volumes in
          let batch_inspect = inspect_from_list ~list_volumes ~fallback_inspect:inspect in
-         sweep ~notices ~now:Time_compat.now ~inspect:batch_inspect ~read_image ~post ~warn_uncertain
-           ~volumes:(workspace_volumes ~config);
+         let probe =
+           probe_from_list ~list_volumes ~fallback_probe:(fun ~volume_name ->
+             Keeper_sandbox_microvm.apple_volume_probe
+               ~volume_name
+               ~timeout_sec:(Env_config_sandbox.Shell_timeout.timeout_sec ~bucket:Io ()))
+         in
+         sweep ~notices ~now ~inspect:batch_inspect ~read_image ~post ~warn_uncertain
+           ~volumes:(workspace_volumes ~config ~now ~probe);
          Eio.Time.sleep clock (Env_config_runtime_services.Timeouts.maintenance_pulse_interval_sec ());
          tick ()
        in

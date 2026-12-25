@@ -54,7 +54,6 @@ val apple_listing_row_id :
 
 type discard_read_failure =
   | Discard_backend_unsupported of Keeper_microvm_backend.t
-  | Discard_volume_name_invalid of string
   | Discard_inspect_unavailable of Keeper_microvm_cli_output.error
   | Discard_inspect_failed of Unix.process_status
   | Discard_inspect_invalid_json
@@ -70,7 +69,7 @@ type work_volume_discard_default =
 val apple_volume_inspect_argv : volume_name:string -> string list
 
 val read_work_volume_discard_default :
-  backend:Keeper_microvm_backend.t -> keeper_name:string -> timeout_sec:float ->
+  backend:Keeper_microvm_backend.t -> volume_name:string -> timeout_sec:float ->
   work_volume_discard_default
 
 val discard_read_failure_message : discard_read_failure -> string

@@ -208,7 +208,6 @@ let remove_apple_volume_helper ~run ~timeout_sec ~remove_timeout_sec ~name ~help
 
 type discard_read_failure =
   | Discard_backend_unsupported of Backend.t
-  | Discard_volume_name_invalid of string
   | Discard_inspect_unavailable of Keeper_microvm_cli_output.error
   | Discard_inspect_failed of Unix.process_status
   | Discard_inspect_invalid_json
@@ -225,37 +224,33 @@ let apple_volume_inspect_argv ~volume_name =
   command_argv_for Backend.Apple_container @ [ "volume"; "inspect"; volume_name ]
 ;;
 
-let read_work_volume_discard_default ~backend ~keeper_name ~timeout_sec =
+let read_work_volume_discard_default ~backend ~volume_name:expected ~timeout_sec =
   let unreadable failure = Superblock_unreadable failure in
   match (backend : Backend.t) with
   | Backend.Microsandbox | Backend.Nerdctl_kata -> unreadable (Discard_backend_unsupported backend)
   | Backend.Apple_container ->
-    match work_volume_name ~keeper_name with
-    | Error detail -> unreadable (Discard_volume_name_invalid detail)
-    | Ok expected ->
-      match Keeper_microvm_cli_output.read ~timeout_sec ~argv:(apple_volume_inspect_argv ~volume_name:expected) with
-      | Error error -> unreadable (Discard_inspect_unavailable error)
-      | Ok ((Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _) as status, _) when status <> Unix.WEXITED 0 ->
-        unreadable (Discard_inspect_failed status)
-      | Ok ((Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _), stdout) ->
-        match Yojson.Safe.from_string stdout with
-        | exception Yojson.Json_error _ -> unreadable Discard_inspect_invalid_json
-        | json ->
-          match Keeper_volume_filesystem.image_of_inspect json with
-          | Error failure -> unreadable (Discard_inspect_invalid failure)
-          | Ok image when image.volume <> expected ->
-            unreadable (Discard_volume_mismatch {expected; actual=image.volume})
-          | Ok image ->
-            Eio_guard.run_in_systhread ~label:"microvm-discard-default" (fun () ->
-              match Keeper_volume_filesystem.read_discard_default_image ~path:image.source with
-              | Ok Keeper_volume_filesystem.Discard_default_set -> Discard_default_set
-              | Ok Keeper_volume_filesystem.Discard_default_absent -> Discard_default_absent
-              | Error failure -> unreadable (Discard_image_unreadable failure))
+    match Keeper_microvm_cli_output.read ~timeout_sec ~argv:(apple_volume_inspect_argv ~volume_name:expected) with
+    | Error error -> unreadable (Discard_inspect_unavailable error)
+    | Ok ((Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _) as status, _) when status <> Unix.WEXITED 0 ->
+      unreadable (Discard_inspect_failed status)
+    | Ok ((Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _), stdout) ->
+      match Yojson.Safe.from_string stdout with
+      | exception Yojson.Json_error _ -> unreadable Discard_inspect_invalid_json
+      | json ->
+        match Keeper_volume_filesystem.image_of_inspect json with
+        | Error failure -> unreadable (Discard_inspect_invalid failure)
+        | Ok image when image.volume <> expected ->
+          unreadable (Discard_volume_mismatch {expected; actual=image.volume})
+        | Ok image ->
+          Eio_guard.run_in_systhread ~label:"microvm-discard-default" (fun () ->
+            match Keeper_volume_filesystem.read_discard_default_image ~path:image.source with
+            | Ok Keeper_volume_filesystem.Discard_default_set -> Discard_default_set
+            | Ok Keeper_volume_filesystem.Discard_default_absent -> Discard_default_absent
+            | Error failure -> unreadable (Discard_image_unreadable failure))
 ;;
 
 let discard_read_failure_message = function
   | Discard_backend_unsupported backend -> "discard observation unsupported for " ^ Backend.to_string backend
-  | Discard_volume_name_invalid detail -> detail
   | Discard_inspect_unavailable error -> Keeper_microvm_cli_output.error_message error
   | Discard_inspect_failed status -> "volume inspect " ^ Process_exit_text.label status
   | Discard_inspect_invalid_json -> "volume inspect returned invalid JSON"

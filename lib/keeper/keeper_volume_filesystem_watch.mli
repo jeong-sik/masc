@@ -35,18 +35,37 @@ type observation =
   ; result : (reading, failure) result
   }
 
-val volumes_of_meta : Keeper_meta_contract.keeper_meta -> volume list
-(** The volumes an image-backed Keeper owns: the work and build volumes of a
+val image_backed : Keeper_meta_contract.keeper_meta -> bool
+(** Whether the Keeper's volumes are disk images with a superblock to read: a
     [Micro_vm] Keeper on [Apple_container]. Other profiles and backends keep
-    their tree in host directories, which have no superblock to read.
-    [meta] must be effective: see {!volumes_of_durable_meta}. *)
+    their tree in host directories. [meta] must be effective: durable meta
+    carries a placeholder [sandbox_profile]. *)
 
-val volumes_of_durable_meta :
-  base_path:string -> Keeper_meta_contract.keeper_meta -> (volume list, string) result
-(** {!volumes_of_meta} after the Keeper's TOML is overlaid. Durable meta (a
-    persisted snapshot, the Owner projection) carries a placeholder
-    [sandbox_profile], so {!volumes_of_meta} on it finds no volume. [Error]
-    is an invalid Keeper profile. *)
+type selection =
+  { selected_at : float
+  ; volumes : (volume list, string) result
+      (** [Error] when it could not be established which volumes the Keeper
+          mounts, or when its profile is invalid. *)
+  }
+
+val select :
+  now:float ->
+  probe:(volume_name:string -> Keeper_sandbox_microvm.volume_probe_outcome) ->
+  base_path:string ->
+  Keeper_meta_contract.keeper_meta ->
+  selection option * selection
+(** Which volumes the Keeper mounts, by the rule boot uses
+    ({!Keeper_sandbox_microvm.resolve_apple_volume_names_with}), after the
+    Keeper's TOML is overlaid on [meta]. The answer is kept as the latest and
+    returned beside the previous latest. A Keeper that is not
+    {!image_backed} has no volumes. *)
+
+val latest_selection : base_path:string -> keeper_name:string -> selection option
+
+val selected_work_volume :
+  base_path:string -> keeper_name:string -> (string, string) result
+(** The work volume of {!latest_selection}, or why there is none to name.
+    Spawns nothing. *)
 
 val observe :
   now:float ->

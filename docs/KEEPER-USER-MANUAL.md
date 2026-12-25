@@ -582,8 +582,12 @@ Docker's guest working directory is `/home/keeper/playground/<name>/` and
 its host directory is under `<base>/.masc/playground/`. A microVM executes
 under `/masc-work/<sanitized-name>/` on a runtime-managed named volume;
 remote_ssh uses its configured endpoint root.
-The microVM volume name does not include the workspace, so same-named
-Keepers using one runtime store can share a tree across workspaces.
+On Apple container a new volume carries the workspace in its name
+(`masc-keeper-ws-<workspace hash>-work-<name>`), so it is not shared across
+workspaces. When that volume is absent and one with the older name
+(`masc-keeper-work-<name>`) exists, the Keeper keeps using the older one. The
+older name, and the names on other backends, do not include the workspace, so
+same-named Keepers using one runtime store can share such a tree.
 
 Only the endpoint user may enter a remote_ssh Keeper's directory
 (`remote_root/<keeper>`); bootstrap creates it at mode `0700`. When group or

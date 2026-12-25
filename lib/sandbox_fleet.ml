@@ -220,7 +220,14 @@ let build ~base_path ~probe ~endpoints ?apple_inventory ?tool_series ?(volume_gc
                | Sock_present _ -> incr microvm_socket_present
                | Sock_absent _ | Sock_non_socket _ | Sock_unreadable -> ());
               let mg_volume =
-                match Keeper_sandbox_microvm.work_volume_name ~keeper_name with
+                let name =
+                  match backend with
+                  | Some Keeper_microvm_backend.Apple_container ->
+                    Keeper_volume_filesystem_watch.selected_work_volume ~base_path ~keeper_name
+                  | Some (Keeper_microvm_backend.Microsandbox | Keeper_microvm_backend.Nerdctl_kata)
+                  | None -> Keeper_sandbox_microvm.work_volume_name ~keeper_name
+                in
+                match name with
                 | Ok vname -> Vol_declared vname
                 | Error msg -> Vol_invalid msg
               in

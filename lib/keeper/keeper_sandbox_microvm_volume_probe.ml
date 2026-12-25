@@ -434,3 +434,52 @@ let remove_apple_volumes_by_names ~run ~timeout_sec ~volume_names =
             (Process_exit_text.label status)
             (output_for_log ~stdout ~stderr)))
 ;;
+
+type apple_volume_names =
+  [ `Legacy of string * string
+  | `Workspace_scoped of string * string
+  ]
+
+(** The one place that decides which work and build volume a Keeper's Apple
+    guest mounts. Boot, the damage watch and the status reads all ask it, so
+    none of them names a volume the guest does not use. *)
+let resolve_apple_volume_names_with ~probe ~base_path ~keeper_name : (apple_volume_names, string) result =
+  let open Result.Syntax in
+  let* scoped_work =
+    scoped_work_volume_name ~base_path ~keeper_name
+    |> Result.map_error (fun message -> "microvm_work_volume_unnamed: " ^ message)
+  in
+  let* scoped_build =
+    scoped_build_volume_name ~base_path ~keeper_name
+    |> Result.map_error (fun message -> "microvm_build_volume_unnamed: " ^ message)
+  in
+  match probe ~volume_name:scoped_work with
+  | Volume_present ->
+    Ok (`Workspace_scoped (scoped_work, scoped_build))
+  | Volume_probe_failed message ->
+    Error ("microvm_work_volume_probe_failed: " ^ message)
+  | Volume_absent ->
+    let* legacy_work =
+      work_volume_name ~keeper_name
+      |> Result.map_error (fun message -> "microvm_work_volume_unnamed: " ^ message)
+    in
+    let* legacy_build =
+      build_volume_name ~keeper_name
+      |> Result.map_error (fun message -> "microvm_build_volume_unnamed: " ^ message)
+    in
+    (match probe ~volume_name:legacy_work with
+     | Volume_present ->
+       Ok (`Legacy (legacy_work, legacy_build))
+     | Volume_probe_failed message ->
+       Error ("microvm_work_volume_probe_failed: " ^ message)
+     | Volume_absent ->
+       Ok (`Workspace_scoped (scoped_work, scoped_build)))
+;;
+
+let resolve_apple_volume_names ~base_path ~keeper_name ~timeout_sec =
+  resolve_apple_volume_names_with
+    ~probe:(fun ~volume_name ->
+      apple_volume_probe ~volume_name ~timeout_sec)
+    ~base_path
+    ~keeper_name
+;;

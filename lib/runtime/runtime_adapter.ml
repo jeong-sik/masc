@@ -1710,19 +1710,28 @@ let acp_execution (provider : Runtime_schema.provider)
     (match provider.acp, provider.credentials with
      | None, (None | Some (Env _ | Inline _ | File _)) ->
        Error (Printf.sprintf "provider %S uses protocol acp without typed ACP options" provider.id)
-     | Some _, Some (Env _ | Inline _) ->
-       Error
-         (Printf.sprintf
-            "provider %S uses protocol acp and accepts only a file credential (or none)"
-            provider.id)
-     | Some _, Some (File path) when Filename.is_relative path ->
-       Error
-         (Printf.sprintf
-            "provider %S uses protocol acp with a relative credential path %S"
-            provider.id
-            path)
-     | Some options, Some (File path) -> Ok (make_acp_execution options ~oauth_source:(Some path))
-     | Some options, None -> Ok (make_acp_execution options ~oauth_source:None))
+     | Some options, None -> Ok (make_acp_execution options ~oauth_source:None)
+     | Some options, Some credential ->
+       (match options.driver, credential with
+        | (Kimi_code | Mistral_vibe | Muse_code | Grok_build), (Env _ | Inline _ | File _) ->
+          Error
+            (Printf.sprintf
+               "provider %S runs %S on the login of this computer and must not declare \
+                credentials"
+               provider.id
+               command)
+        | Antigravity, (Env _ | Inline _) ->
+          Error
+            (Printf.sprintf
+               "provider %S uses protocol acp and accepts only a file credential (or none)"
+               provider.id)
+        | Antigravity, File path when Filename.is_relative path ->
+          Error
+            (Printf.sprintf
+               "provider %S uses protocol acp with a relative credential path %S"
+               provider.id
+               path)
+        | Antigravity, File path -> Ok (make_acp_execution options ~oauth_source:(Some path))))
 ;;
 
 let refuse_anthropic_thinking_control_on_official_client

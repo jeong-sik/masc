@@ -152,10 +152,13 @@ let quota_scope_of_materialized
      | Some admission -> Ok (Runtime_credential_selection.quota_scope admission)
      | None -> Error "HTTP materialization has no credential selection")
   | Runtime_execution.Acp acp ->
-    (match provider.credentials with
-     | Some (Runtime_schema.Env _ | Runtime_schema.File _) ->
-       Ok (Runtime_quota_window.scope_of_credential ~provider_id:provider.id provider.credentials)
-     | Some (Runtime_schema.Inline _) | None ->
+    (match acp.oauth_source with
+     | Some path ->
+       Ok
+         (Runtime_quota_window.scope_of_credential
+            ~provider_id:provider.id
+            (Some (Runtime_schema.File path)))
+     | None ->
        Ok
          (Runtime_quota_window.scope_of_acp_client ~driver:acp.driver ~strip_env:acp.strip_env))
 ;;

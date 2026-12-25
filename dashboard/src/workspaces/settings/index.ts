@@ -36,7 +36,7 @@ import {
 import { NAV_TRUNK_COPY, currentUiLang, resolveCopy, tCommon } from '../../lib/copy'
 import { isUnmodifiedKeyDown } from '../../lib/keyboard'
 import { ROUTE, RUNTIME_TOML_PATH, sharedStoragePath } from '../../routes/paths'
-import { SETTINGS_MEMBER_PAGES } from '../../routes/router'
+import { SETTINGS_MEMBER_PAGES, navigate } from '../../routes/router'
 import { EmptyState, ErrorState, LoadingState } from '../../components/common/feedback-state'
 import { UnifiedDiffView } from '../../components/common/unified-diff'
 import { extractCommandTrigger } from '../../components/primitives/command-search'
@@ -134,9 +134,19 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   const pageId = settingsPageOf(props.route)?.id ?? null
 
   // What is typed belongs to the page it was typed on, so another page starts with an empty box.
-  const [search, setSearch] = useState<{ readonly page: SettingsPageId | null; readonly text: string }>({ page: pageId, text: '' })
+  // An address may carry the words of a search. It speaks until a person types.
+  const asked = routeQuery.q ?? ''
+  const [search, setSearch] = useState<{ readonly page: SettingsPageId | null; readonly text: string }>({ page: pageId, text: asked })
+  const [lastAsked, setLastAsked] = useState(asked)
+  if (lastAsked !== asked) {
+    setLastAsked(asked)
+    if (asked !== '') setSearch({ page: pageId, text: asked })
+  }
   const searchQuery = search.page === pageId ? search.text : ''
-  const setSearchQuery = (text: string) => setSearch({ page: pageId, text })
+  const setSearchQuery = (text: string) => {
+    setSearch({ page: pageId, text })
+    if (asked !== '') navigate(addressOfPage(pageId ?? HOME_ID), { replace: true })
+  }
   const [showKeyPaths, setShowKeyPaths] = useState<boolean>(false)
   const { copiedKey, copyConfigKey } = useCopyConfigKey()
   // Sections a person opened or closed, by page and section.
@@ -835,7 +845,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
 
       <div className="set-page" data-page=${pageId ?? HOME_ID}>
         ${(searching || !ownsHead) && html`<div className="set-page-head">
-          ${searching ? heading(`「${effectiveSearchQuery}」${found.isNear ? '에 가까운 것' : ''} ${shownCount}개`, true) : pageTitle}
+          ${searching ? heading(`「${effectiveSearchQuery}」${schemaData === null ? ' 찾기' : `${found.isNear ? '에 가까운 것' : ''} ${shownCount}개`}`, true) : pageTitle}
           ${!adminLocked && (pageId === null || searching || openFields.length > 0) && html`
             <div className="set-page-actions">
               <button
@@ -869,7 +879,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
           <${SettingsHome} pages=${pages} onOpenPage=${selectPage} onOpenField=${openField} showKeyPath=${keyPathsVisible} />
         `}
 
-        ${foundPages.length > 0 && html`
+        ${schemaData !== null && foundPages.length > 0 && html`
           <${SettingsHome} pages=${foundPages} onOpenPage=${selectPage} onOpenField=${openField} />
         `}
 

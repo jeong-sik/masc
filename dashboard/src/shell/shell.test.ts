@@ -32,8 +32,8 @@ import { readOpenAsksFeed, readSchedulesFeed } from './notifications/feed'
 import { resetTimeWindowForTests, timeWindow } from '../core/time-window'
 import { apiGet, apiMutate } from '../core/transport'
 import { initUserPrefs, resetUserPrefs } from '../lib/user-prefs'
-import { ROUTE } from '../routes/paths'
-import { ACCOUNT_SUBROUTES, currentRoute, navigate, OBSERVABILITY_SUBROUTES, resetRouterForTests, WORKSPACE_NAV } from '../routes/router'
+import { ROUTE, settingsSearchPath } from '../routes/paths'
+import { ACCOUNT_SUBROUTES, currentRoute, navigate, OBSERVABILITY_SUBROUTES, resetRouterForTests, resolveRoute, WORKSPACE_NAV } from '../routes/router'
 import { LANE_ADDONS_CACHE_KEY, type LaneAddonsPayload } from '../workspaces/runtime/types'
 import { App, ShellToastHost } from '../app'
 import { CommandPalette, buildPaletteCommands } from './command-palette'
@@ -533,6 +533,27 @@ describe('Proposal A+ Shell components', () => {
     fireEvent.click(item)
     expect(currentRoute.value.path).toBe('/account/profile')
     expect(commandPaletteOpen.value).toBe(true)
+  })
+
+  it('hands words no command has to the settings search, for those who may open the settings', async () => {
+    const admin = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
+    authSession.value = admin
+    commandPaletteOpen.value = true
+    await act(async () => { render(h(CommandPalette, {}), { container }) })
+    const input = container.querySelector('.ap-cmdk-input')!
+    const found = () => container.querySelector('[data-command-id="setting:search"]')
+    expect(found()).toBeNull()
+    fireEvent.input(input, { target: { value: ' qqqq 간격 ' } })
+    expect(found()).not.toBeNull()
+
+    await act(async () => { authSession.value = makePlayerSession() })
+    expect(found()).toBeNull()
+
+    await act(async () => { authSession.value = admin })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(currentRoute.value).toMatchObject({ workspace: 'settings', query: { q: 'qqqq 간격' } })
+    expect(currentRoute.value).toEqual(resolveRoute(settingsSearchPath('qqqq 간격')))
+    expect(commandPaletteOpen.value).toBe(false)
   })
 
   it('toggles high contrast from a palette search', async () => {

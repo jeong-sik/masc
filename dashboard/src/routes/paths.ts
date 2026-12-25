@@ -49,6 +49,11 @@ export const HOST_STORAGE_PATH = `${ROUTE.infraSandboxes}?section=storage`
 
 /** The text of runtime.toml, under the advanced settings. */
 export const RUNTIME_TOML_PATH = `${ROUTE.settings}?section=toml`
+
+/** The settings that hold the words, whatever page they stand on. */
+export function settingsSearchPath(words: string): string {
+  return `${ROUTE.settings}?q=${encodeURIComponent(words)}`
+}
 export const LANES_VIEW_QUERY = 'view'
 export const LANES_PATCH_QUERY = 'patch'
 export const LANES_PRACTICE_QUERY = 'practice'

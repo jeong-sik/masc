@@ -6,7 +6,7 @@
  */
 
 import { html } from '../lib/html'
-import { connectorSetupPath, connectorTimelineTarget, HOST_STORAGE_PATH, patchbayPath, patchbayTriggersPath, ROUTE, RUNTIME_TOML_PATH } from '../routes/paths'
+import { connectorSetupPath, connectorTimelineTarget, HOST_STORAGE_PATH, patchbayPath, patchbayTriggersPath, ROUTE, RUNTIME_TOML_PATH, settingsSearchPath } from '../routes/paths'
 import { NAV_ACCESS_COPY, currentUiLang, resolveCopy, type BilingualCopy } from '../lib/copy'
 import { SETTINGS_PAGES } from '../workspaces/settings/settings-catalog'
 import { isDismissEscape, isImeComposing, isUnmodifiedKeyDown } from '../lib/keyboard'
@@ -471,6 +471,21 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
   return cmds
 }
 
+/** The last row of a search. The commands name pages; this one hands the words to the search over every setting. */
+export function settingsSearchCommand(session: AuthSession, query: string): PaletteCommand | null {
+  const words = query.trim()
+  if (words === '' || isRouteLockedForSession('admin', session)) return null
+  const path = settingsSearchPath(words)
+  return {
+    id: 'setting:search',
+    label: `설정에서 「${words}」 찾기`,
+    category: menuName('settings'),
+    group: 'Setting',
+    destination: path,
+    run: () => navigate(path),
+  }
+}
+
 function renderHighlightedLabel(label: string, ranges: readonly [number, number][]): ReactElement {
   if (ranges.length === 0) return html`<span>${label}</span>`
   const parts: (string | ReactElement)[] = []
@@ -510,7 +525,11 @@ export function CommandPalette(): ReactElement | null {
     [session, mobile, activeTheme.value, activeContrast.value, userPrefs.value],
   )
   const searcher = useMemo(() => createCommandSearcher(commands), [commands])
-  const results = useMemo(() => searcher.search(query, 30), [searcher, query])
+  const results = useMemo(() => {
+    const item = settingsSearchCommand(session, query)
+    const found = searcher.search(query, 30)
+    return item === null ? found : [...found, { item, labelRanges: [], score: found.length }]
+  }, [searcher, session, query])
 
   useEffect(() => {
     setSelectedIdx(0)

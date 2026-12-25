@@ -824,7 +824,7 @@ describe('workspaces/runtime', () => {
             {
               scope_id: 'scope-claude',
               source: 'claude_code.rate_limit_event',
-              kind: 'five_hour',
+              window: { kind: 'five_hour' },
               limit_id: null,
               observed_at: nowSec - 1080,
               resets_at: nowSec + 10_800,

@@ -17,6 +17,7 @@ import {
 } from './runtime-info-format'
 import { standingOf, UNVERIFIED } from './runtime-standing.test-fixture'
 import type {
+  ProviderUsageHistoryPoint,
   ProviderUsageScope,
   ProviderUsageWindow,
   RuntimeAssignment,
@@ -244,14 +245,16 @@ describe('runtime info clarity surfaces', () => {
     expect(view.container.querySelector('.rt-impact-chips .kb-chip')?.textContent).toContain('alpha-keeper')
   })
 
-  function drawerOf(account: Partial<ProviderUsageScope>, runtimes: readonly RuntimeResolution[]) {
+  function drawerOf(account: Partial<ProviderUsageScope>, runtimes: readonly RuntimeResolution[], points: readonly ProviderUsageHistoryPoint[] = []) {
     const [enriched] = enrichQuotaScopes({
       scopes: [makeScope(runtimes.map((rt) => rt.id), account)],
       accountEmails: new Map(),
       runtimes,
       lanes: [],
       assignments: [],
-      history: null,
+      history: points.length === 0 ? null : {
+        state: 'ready', days: 7, generated_at: NOW, sampling: 'daily', unreadable_reports: 0, reported_no_windows: [], undecodable_points: 0, points,
+      },
       nowUnix: NOW,
     })
     const onInspect = vi.fn<(next: WorkspaceInspectPayload) => void>()
@@ -264,6 +267,7 @@ describe('runtime info clarity surfaces', () => {
     })
     const view = render(onInspect.mock.calls[0]![0].render!())
     return {
+      view,
       text: view.container.textContent,
       account: view.getByTestId('quota-detail-standing').textContent,
       runtimes: view.getByTestId('quota-detail-runtimes').textContent,
@@ -289,6 +293,21 @@ describe('runtime info clarity surfaces', () => {
     expect(text).toContain(`${OWN_LIMIT_WORDS.MONTH.ko} (b)`)
     expect(text).not.toContain('window')
     expect(text).not.toContain('monthly')
+  })
+
+  it('names a limit in the history of the drawer too, and tells its days apart by no id', () => {
+    const month = (limit_id: string, day: number): ProviderUsageHistoryPoint => ({
+      scope_id: makeScope([]).scope_id, source: 'fixture', limit_id, window: { kind: 'own_limit', limit: 'MONTH', label: 'monthly' },
+      observed_at: NOW - day * 86_400, resets_at: null, utilization: { unit: 'percent', value: 12 },
+    })
+    const rows = (points: readonly ProviderUsageHistoryPoint[]) => {
+      const { view } = drawerOf({}, [makeRuntime({})], points)
+      const names = [...view.container.querySelectorAll('tbody tr')].map((row) => row.children[1]?.textContent)
+      view.unmount()
+      return names
+    }
+    expect(rows([month('a', 0), month('a', 1)])).toEqual([OWN_LIMIT_WORDS.MONTH.ko, OWN_LIMIT_WORDS.MONTH.ko])
+    expect(rows([month('a', 0), month('b', 0)])).toEqual([`${OWN_LIMIT_WORDS.MONTH.ko} (a)`, `${OWN_LIMIT_WORDS.MONTH.ko} (b)`])
   })
 
   it('says in the drawer when a refusing account and its runtime were last refused', () => {

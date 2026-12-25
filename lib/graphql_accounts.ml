@@ -229,8 +229,8 @@ let usage_utilization_as_usd =
              ~resolve:(fun _ ((_, limit) : float * float option) -> limit)
          ])
 
-let usage_window_kind_of (window : Runtime_provider_usage_window.window) =
-  match window.kind with
+let usage_window_kind_of ~limit_id (kind : Runtime_provider_usage_window.window_kind) =
+  match kind with
   | Runtime_provider_usage_window.Five_hour ->
       usage_window_kind_as_named Uwn_five_hour
   | Runtime_provider_usage_window.Seven_day ->
@@ -239,7 +239,7 @@ let usage_window_kind_of (window : Runtime_provider_usage_window.window) =
       usage_window_kind_as_minutes
         (Runtime_provider_usage_window.Positive_minutes.to_int minutes)
   | Runtime_provider_usage_window.Provider_label label ->
-      usage_window_kind_as_label (label, Runtime_provider_usage_window.own_limit window)
+      usage_window_kind_as_label (label, Runtime_provider_usage_window.own_limit ~limit_id kind)
 
 let usage_utilization_of (u : Runtime_provider_usage_window.utilization) =
   match u with
@@ -280,7 +280,8 @@ let usage_window_typ =
           ~typ:(Schema.non_null usage_window_kind_typ)
           ~args:Arg.[]
           ~resolve:(fun _ (r : Runtime_provider_usage_window.recorded) ->
-            usage_window_kind_of r.Runtime_provider_usage_window.window)
+            let window = r.Runtime_provider_usage_window.window in
+            usage_window_kind_of ~limit_id:window.limit_id window.kind)
       ; Schema.field "utilization"
           ~typ:(Schema.non_null usage_utilization_typ)
           ~args:Arg.[]

@@ -303,7 +303,7 @@ let test_provider_usage_history_journal_and_unavailable () =
             points {
               scopeId
               source
-              kind
+              kind { __typename ... on UsageWindowKindNamed { name } ... on UsageWindowKindMinutes { minutes } ... on UsageWindowKindLabel { label limit } }
               limitId
               observedAt
               resetsAt
@@ -490,12 +490,22 @@ let test_journal_parity () =
     exec_ok ~config
       {|{ providerUsageHistory(days: 7) {
             ... on ProviderUsageHistoryReady {
-              unreadableReports points { kind value }
+              unreadableReports points {
+                kind { __typename ... on UsageWindowKindNamed { name } ... on UsageWindowKindMinutes { minutes } ... on UsageWindowKindLabel { label limit } }
+                value
+              }
             }
           }}|}
     |> member "data" |> member "providerUsageHistory"
   in
-  let kinds h = h |> member "points" |> to_list |> List.map (fun p -> member "kind" p |> to_string) in
+  let kinds h =
+    h |> member "points" |> to_list |> List.map (fun p ->
+      let kind = member "kind" p in
+      match kind |> member "__typename" |> to_string with
+      | "UsageWindowKindNamed" -> kind |> member "name" |> to_string
+      | "UsageWindowKindMinutes" -> string_of_int (kind |> member "minutes" |> to_int)
+      | _ -> kind |> member "limit" |> to_string)
+  in
   Dated_jsonl.append store
     (`List [row ~scope:"key" ~source:"openrouter.key" ~kind:"provider:credit limit"
              ~observed_at:now ["unit", `String "usd"; "value", `Float 1.; "limit", `Null]]);
@@ -512,9 +522,9 @@ let test_journal_parity () =
               ["unit", `String "percent"; "value", `Int 12; "role", `String "unknown"]]);
   let updated = read () in
   Alcotest.(check (list string)) "legacy label normalized"
-    [ "provider:API key credit limit" ] (kinds initial);
+    [ "KEY_CREDIT" ] (kinds initial);
   Alcotest.(check (list string)) "valid windows in server order"
-    [ "five_hour"; "duration_60m"; "duration_240m"; "provider:API key credit limit" ]
+    [ "FIVE_HOUR"; "60"; "240"; "KEY_CREDIT" ]
     (kinds updated);
   Alcotest.(check int) "invalid role reported"
     1 (updated |> member "unreadableReports" |> to_int)

@@ -30,10 +30,6 @@ val absorb : t -> t -> t
     the day files' projections oldest first answers what consuming their
     rows in that order would have. *)
 
-val kind_to_wire : Runtime_provider_usage_window.window_kind -> string
-(** Canonical stored/wire spelling of a window kind
-    (["five_hour"], ["seven_day"], ["duration_<N>m"], or ["provider:<label>"]). *)
-
 type reported_no_windows =
   { scope_id : string
   ; observed_at : float

@@ -301,16 +301,18 @@ function windowDisplayBaseLabel(kind: ProviderUsageWindowKind): string {
   return windowLengthLabel(kind)
 }
 
+type LimitedWindow = Pick<ProviderUsageWindow, 'window' | 'limit_id'>
+
 /** A window by its raw canonical label and human display label. Its limit id joins
  *  each label only to tell it apart from another window of the same account and length. */
 export function windowLabels(
-  window: ProviderUsageWindow,
-  accountWindows: readonly ProviderUsageWindow[],
+  window: LimitedWindow,
+  accountWindows: readonly LimitedWindow[],
 ): { readonly label: string; readonly displayLabel: string } {
   const length = windowLengthLabel(window.window)
   const displayBase = windowDisplayBaseLabel(window.window)
-  const sameLength = accountWindows.filter((other) => windowLengthLabel(other.window) === length).length
-  if (window.limit_id === null || sameLength < 2) {
+  const limitsOfLength = new Set(accountWindows.filter((other) => windowLengthLabel(other.window) === length).map((other) => other.limit_id))
+  if (window.limit_id === null || limitsOfLength.size < 2) {
     return { label: length, displayLabel: displayBase }
   }
   return {

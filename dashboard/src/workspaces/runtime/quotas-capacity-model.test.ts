@@ -387,7 +387,7 @@ describe('computeSevenDayCapacity', () => {
         {
           scope_id: 'ag_1',
           source: 'fixture',
-          kind: 'seven_day',
+          window: { kind: 'seven_day' },
           limit_id: null,
           observed_at: NOW - DAY,
           resets_at: resetAt,
@@ -461,7 +461,7 @@ describe('computeSevenDayCapacity', () => {
       reported_no_windows: [],
       undecodable_points: 0,
       points: [
-        { scope_id: 'cc_a', source: 'fixture', kind: 'seven_day', limit_id: null, observed_at: NOW - DAY, resets_at: NOW + 1 * DAY, utilization: { unit: 'percent', value: 0 } },
+        { scope_id: 'cc_a', source: 'fixture', window: { kind: 'seven_day' }, limit_id: null, observed_at: NOW - DAY, resets_at: NOW + 1 * DAY, utilization: { unit: 'percent', value: 0 } },
       ],
     }
     const metrics = readyMetrics({

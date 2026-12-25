@@ -36,7 +36,7 @@ function ready(points: readonly RelayPoint[], extra: Partial<ReadyResult> = {}):
 const basePoint: RelayPoint = {
   scopeId: 'provider:claude_one',
   source: 'anthropic.oauth_usage',
-  kind: 'five_hour',
+  kind: { __typename: 'UsageWindowKindNamed', name: 'FIVE_HOUR' },
   limitId: null,
   observedAt: 1_799_999_000,
   resetsAt: 1_800_003_600,
@@ -135,7 +135,7 @@ describe('fetchProviderUsageHistory', () => {
             points: [{
               scope_id: 'provider:claude_one',
               source: 'anthropic.oauth_usage',
-              kind: 'five_hour',
+              window: { kind: 'five_hour' },
               limit_id: null,
               observed_at: 1_799_999_000,
               resets_at: null,

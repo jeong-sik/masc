@@ -213,17 +213,16 @@ function isFinitePositive(value: number | null | undefined): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value > 0
 }
 
-function historyKindOfWindowKind(kind: ProviderUsageWindowKind): string {
-  switch (kind.kind) {
+function isSameWindow(a: ProviderUsageWindowKind, b: ProviderUsageWindowKind): boolean {
+  switch (a.kind) {
     case 'five_hour':
-      return 'five_hour'
     case 'seven_day':
-      return 'seven_day'
+      return b.kind === a.kind
     case 'duration_minutes':
-      return `duration_${kind.minutes}m`
+      return b.kind === a.kind && b.minutes === a.minutes
     case 'own_limit':
     case 'provider_label':
-      return `provider:${kind.label}`
+      return b.kind === a.kind && b.label === a.label
   }
 }
 
@@ -585,14 +584,13 @@ function calibrateTurnsPerPct(
       ) {
         continue
       }
-      const kindKey = historyKindOfWindowKind(s.window.window)
       const scopeTurnsWindow = sumRuntimeTurns(s.account.enriched.scope.runtime_ids, metricById)
       if (scopeTurnsWindow <= 0) continue
 
       const priorCandidates = historyPoints
         .filter((pt) =>
           pt.scope_id === s.account.scopeId
-          && pt.kind === kindKey
+          && isSameWindow(pt.window, s.window.window)
           && pt.limit_id === s.window.limit_id
           && pt.resets_at === s.window.resets_at
           && Number.isFinite(pt.observed_at)

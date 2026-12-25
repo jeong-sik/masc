@@ -47,8 +47,15 @@ val install_lane_addon_exported_tools_reader :
 
 val make_fields :
   authorize:('ctx -> parent:string -> field:string -> (authorized, Gql_field_error.t) result) ->
+  window_kind_typ:('ctx, 'window_kind) Gql_field_error.Schema.abstract_typ ->
+  window_kind_of:
+    (limit_id:string option ->
+    Runtime_provider_usage_window.window_kind ->
+    ('ctx, 'window_kind) Gql_field_error.Schema.abstract_value) ->
   ('ctx, unit) Gql_field_error.Schema.field list
-(** [make_fields ~authorize] returns [[ dashboardTools; providerUsageHistory ]].
+(** The fields [dashboardTools] and [providerUsageHistory]. [window_kind_typ] and
+    [window_kind_of] are how the accounts say which limit a window is, so the
+    history says it in the same type.
     [authorize] must enforce [CanReadState] for [dashboardTools] and
     [CanAdmin] for [providerUsageHistory]. *)
 

@@ -445,7 +445,10 @@ let candle_query_fields =
     | Ok live -> Ok live.Graphql_request_context.candle_request)
 
 let runtime_tools_usage_query_fields =
-  Graphql_runtime_tools_usage.make_fields ~authorize:(fun ctx ~parent ~field ->
+  Graphql_runtime_tools_usage.make_fields
+    ~window_kind_typ:Graphql_accounts.usage_window_kind_typ
+    ~window_kind_of:Graphql_accounts.usage_window_kind_of
+    ~authorize:(fun ctx ~parent ~field ->
     match Graphql_field_permissions.authorize_entry ctx ~parent ~field with
     | Error msg -> Error msg
     | Ok live ->

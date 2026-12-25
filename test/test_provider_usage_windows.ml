@@ -807,7 +807,7 @@ let test_zai_quota_limit () =
        zai_quota_limit_response);
   check bool "the count of tool calls is known, whatever its length is called" true
     (match Usage.decode_zai_quota_limit (Yojson.Safe.from_string zai_quota_limit_response) with
-     | Ok { windows; source = _ } -> List.map Usage.own_limit windows = [ Some Usage.Tool_calls; None ]
+     | Ok { windows; source = _ } -> List.map (fun (w : Usage.window) -> Usage.own_limit ~limit_id:w.limit_id w.kind) windows = [ Some Usage.Tool_calls; None ]
      | Error _ -> false);
   check (list string) "same limit type with known and unknown unit codes stays distinct"
     [ "limit=CREDIT_LIMIT five_hour percent 12 resets=- role=unclassified"
@@ -909,7 +909,7 @@ let test_kimi_coding_usages () =
 ;;
 
 let test_what_an_account_spent_or_has_left_is_named () =
-  let limits report = List.map Usage.own_limit (decode_ok report).Usage.windows in
+  let limits report = List.map (fun (w : Usage.window) -> Usage.own_limit ~limit_id:w.limit_id w.kind) (decode_ok report).Usage.windows in
   check bool "what an OpenRouter key without a limit has spent" true
     (limits
        (Usage.decode_openrouter_key

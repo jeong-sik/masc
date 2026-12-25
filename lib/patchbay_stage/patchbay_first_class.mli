@@ -35,6 +35,8 @@ type module_addr =
           control characters, as [schedule:.] followed by a percent-encoded
           UTF-8 component with dots escaped too. Plain IDs stay literal. *)
   | Mod_addon of { run_id : string; installation_id : string }
+      (** The two IDs as the declaration has them. The address writes an ID that
+          holds a dot, a blank or a slash the way a schedule's is written. *)
   | Mod_tool of string
   | Mod_utility of slug
   | Mod_walk of slug

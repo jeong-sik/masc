@@ -310,9 +310,9 @@ let test_a_template_asks_what_it_is () =
   let drop ?answers () = drop ~ctx ?answers (template Board.Tpl_addon) (on_gap 1) in
   check_asks "an add-on's two names" [ "run_id"; "installation_id" ] (drop ());
   let questions, rejection =
-    rejected "an address no add-on takes"
+    rejected "a blank name"
       (drop
-         ~answers:[ ("run_id", text "run1"); ("installation_id", text "bad/slash") ]
+         ~answers:[ ("run_id", text "run1"); ("installation_id", text " ") ]
          ())
   in
   Alcotest.(check (list string)) "the same questions come back"
@@ -322,9 +322,9 @@ let test_a_template_asks_what_it_is () =
   | Drop.Answer_invalid _ | Drop.Answer_missing _ | Drop.Answers_refused _ ->
       Alcotest.failf "expected installation_id to be wrong, got %s"
         (Drop.rejection_to_string rejection));
-  drop ~answers:[ ("run_id", text "run1"); ("installation_id", text "ego") ] ()
+  drop ~answers:[ ("run_id", text "run1"); ("installation_id", text "ego.main") ] ()
   |> committed "both names"
-  |> check_bays "the add-on in its bay" [ [ "keeper:a" ]; [ "addon:run1/ego" ] ]
+  |> check_bays "the add-on in its bay" [ [ "keeper:a" ]; [ "addon:run1/.ego%2Emain" ] ]
 
 let test_a_group_card_asks_which_input () =
   let drop ?answers () =

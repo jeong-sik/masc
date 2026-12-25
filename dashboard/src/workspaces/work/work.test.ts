@@ -38,7 +38,7 @@ import { getRelayEnvironment, resetRelayEnvironmentForTest } from '../../core/re
 import { resourceCache } from '../../core/resource-cache'
 import { resetPortraitCacheForTests } from '../../lib/portrait-cache'
 import { shellToasts, viewportWidth } from '../../shell/shell-state'
-import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
+import { makePlayerSession, makeSignedInSession, type SignedInSession } from '../../test-support/auth-session'
 import { mapRelayCandleTabLedger } from '../../api/candle-relay'
 import { graphqlOperation, parseGraphqlRequest } from '../../test-support/graphql-request'
 import {
@@ -5078,10 +5078,12 @@ describe('workspaces/work', () => {
   // archive is one an earlier build stranded there, and the backlog controls
   // would not reach it either.
   it.each(['done', 'todo', 'claimed', 'in_progress'] as const)('Tasks reads a linked %s task out of the archive and shows it without the backlog controls', async (status) => {
-    authSession.value = makeSignedInSession({ role: 'admin' })
+    const viewer = makeSignedInSession({ role: 'admin' })
+    authSession.value = viewer
     const fetchMock = taskLinkFetch(
       () => taskInspectionResponse('task-old', 'archive', {
-        task: gqlTask({ id: 'task-old', title: 'Archived task', status, assignee: 'sangsu', priority: 2, goalId: null }),
+        // The viewer holds it, so only the archive can hide Start and Release.
+        task: gqlTask({ id: 'task-old', title: 'Archived task', status, assignee: viewer.accountId, priority: 2, goalId: null }),
       }),
       (url) => parseGraphqlRequest(url)?.op === 'TaskHistorySectionQuery'
         ? jsonResponse(gqlTaskHistoryFirstRead('task-old', gqlTaskHistoryPage([{ offset: 1, event: { kind: 'step-1' } }]), 'TaskInspectionArchive'))
@@ -5126,8 +5128,9 @@ describe('workspaces/work', () => {
   })
 
   it('Tasks tells a worker nothing about admin-only controls on an archived task, and keeps them for a backlog one', async () => {
-    authSession.value = makeSignedInSession({ role: 'worker' })
-    const claimed = gqlTask({ id: 'task-old', title: 'Old task', status: 'claimed', assignee: 'sangsu', priority: 2, goalId: null })
+    const viewer = makeSignedInSession({ role: 'worker' })
+    authSession.value = viewer
+    const claimed = gqlTask({ id: 'task-old', title: 'Old task', status: 'claimed', assignee: viewer.accountId, priority: 2, goalId: null })
     globalThis.fetch = taskLinkFetch(() => taskInspectionResponse('task-old', 'archive', { task: claimed })) as typeof fetch
     render(
       html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" entityId="task-old" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
@@ -5153,6 +5156,33 @@ describe('workspaces/work', () => {
     expect(detailButtonNames()).toContain('Start (진행 시작)')
     expect(detail.querySelector('[data-testid="task-admin-locked"]')).not.toBeNull()
     expect(detail.querySelector('[data-testid="task-link-goal-admin-locked"]')).not.toBeNull()
+  })
+
+  it.each([
+    ['claimed', ['Start (진행 시작)', 'Release (담당 해제)']],
+    ['in_progress', ['Release']],
+  ] as const)('Tasks lets only the account that holds a task start or release it: %s', async (status, holderActions) => {
+    const holder = makeSignedInSession({ role: 'worker', accountId: 'acct-holder' })
+    globalThis.fetch = taskLinkFetch(() => taskInspectionResponse('task-held', 'backlog', {
+      task: gqlTask({ id: 'task-held', title: 'Held task', status, assignee: holder.accountId, priority: 2, goalId: null }),
+    })) as typeof fetch
+    const actionsShownTo = async (session: SignedInSession) => {
+      render(null, { container })
+      resourceCache.clearAll()
+      authSession.value = session
+      render(
+        html`<${RoutedScreen} screen=${WorkWorkspace} subroute="tasks" entityId="task-held" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+        { container },
+      )
+      await flushUi(6)
+      return detailButtonNames()
+    }
+
+    expect(await actionsShownTo(holder)).toEqual(expect.arrayContaining([...holderActions]))
+    const adminActions = await actionsShownTo(makeSignedInSession({ role: 'admin' }))
+    for (const action of holderActions) expect(adminActions).not.toContain(action)
+    // The server lets an admin end a Task that somebody else holds.
+    expect(adminActions).toContain('Cancel Task')
   })
 
   it('Tasks reads where a linked task is again after it deletes it', async () => {

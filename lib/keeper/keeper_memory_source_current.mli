@@ -15,7 +15,7 @@
 
 type file_source =
   { path : string
-  ; sha256 : string
+  ; sha256 : Agent_core_sha256.t
   }
 
 type revalidation_scope =
@@ -43,7 +43,7 @@ type invalidation =
 
 type observed_invalidation =
   { invalidation : invalidation
-  ; previous_sha256 : string
+  ; previous_sha256 : Agent_core_sha256.t
   }
 
 type t =
@@ -188,7 +188,7 @@ val read_for_recall :
     The original notification exception propagates afterwards. *)
 val upsert_file_fact :
   ?clock:float Eio.Time.clock_ty Eio.Resource.t
-  -> ?expected_sha256:Keeper_memory_file.digest
+  -> ?expected_sha256:Agent_core_sha256.t
   -> ordinary_facts:(keepers_dir:string -> (Keeper_memory_os_types.fact list, string) result)
   -> config:Workspace.config
   -> meta:Keeper_meta_contract.keeper_meta
@@ -205,7 +205,7 @@ val upsert_file_fact :
     Reserved exceptions propagate with their original backtrace. *)
 val upsert_file_fact_with_outcome :
   ?clock:float Eio.Time.clock_ty Eio.Resource.t
-  -> ?expected_sha256:Keeper_memory_file.digest
+  -> ?expected_sha256:Agent_core_sha256.t
   -> ordinary_facts:(keepers_dir:string -> (Keeper_memory_os_types.fact list, string) result)
   -> config:Workspace.config
   -> meta:Keeper_meta_contract.keeper_meta

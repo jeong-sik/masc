@@ -3162,7 +3162,7 @@ let test_combined_growth () =
         [ { claim = String.make 180 's'; first_seen = 10.
           ; source =
               { path = "plan.txt"
-              ; sha256 = Masc.Keeper_memory_file.(digest_to_wire (digest "v1"))
+              ; sha256 = Agent_core_sha256.digest_string "v1"
               }
           } ]
     ; invalidations = [] }

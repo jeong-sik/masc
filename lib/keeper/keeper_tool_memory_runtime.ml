@@ -331,7 +331,7 @@ let fact_match_fields (m : fact_match) =
     ; "store", `String (fact_store_to_string m.store)
     ; "first_seen", Keeper_memory_time.json m.first_seen
     ; "source_path", `String source.path
-    ; "source_sha256", `String source.sha256
+    ; "source_sha256", `String (Keeper_memory_file.digest_to_wire source.sha256)
     ]
 ;;
 
@@ -1558,7 +1558,8 @@ let keeper_memory_write_with_outcome
                ; Write_receipt_key.outcome, `String "persisted_source_bound_current"
                ; Write_receipt_key.store, `String "source_bound_current_memory"
                ; Write_receipt_key.source_path, `String source_path
-               ; Write_receipt_key.source_sha256, `String source_sha256
+               ; ( Write_receipt_key.source_sha256
+                 , `String (Keeper_memory_file.digest_to_wire source_sha256) )
                ]
            | None ->
              let detail =

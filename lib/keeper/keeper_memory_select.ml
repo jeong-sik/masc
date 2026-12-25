@@ -37,7 +37,7 @@ let source_id (fact : Source.fact) =
       (Yojson.Safe.to_string
          (`Assoc
             [ "path", `String fact.source.path
-            ; "sha256", `String fact.source.sha256
+            ; "sha256", `String (Keeper_memory_file.digest_to_wire fact.source.sha256)
             ; "claim", `String fact.claim
             ]))
 ;;
@@ -46,7 +46,7 @@ let source_json (fact : Source.fact) =
   `Assoc
     [ "claim", `String fact.claim
     ; "source_path", `String fact.source.path
-    ; "source_sha256", `String fact.source.sha256
+    ; "source_sha256", `String (Keeper_memory_file.digest_to_wire fact.source.sha256)
     ]
 ;;
 

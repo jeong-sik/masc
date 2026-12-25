@@ -80,7 +80,7 @@ type memory_write_error_kind =
   | Commit_receipt_inconsistent
   | No_memory_write_error
 
-type file_binding = { path : string; expected_sha256 : Keeper_memory_file.digest option }
+type file_binding = { path : string; expected_sha256 : Agent_core_sha256.t option }
 
 type memory_write_validation =
   | Memory_write_ok of

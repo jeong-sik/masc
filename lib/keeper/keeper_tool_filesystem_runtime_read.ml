@@ -446,7 +446,8 @@ let handle_read_file
             else
               let source_fields =
                 [ "source_path", `String (Keeper_alerting_path.confined_relative_path confined)
-                ; "source_sha256", `String (Keeper_memory_file.digest bytes |> Keeper_memory_file.digest_to_wire)
+                ; ( "source_sha256"
+                  , `String (Keeper_memory_file.digest_to_wire (Agent_core_sha256.digest_string bytes)) )
                 ] in
               Ok (payload_of_slice ~source_fields ~first_line:1 ~scan_complete:true bytes)
           | None ->

@@ -21,7 +21,8 @@ let source_bound pairs : Source_current.t =
   ; updated_at = 1.
   ; trace_id = "trace"
   ; facts = List.map (fun (path, claim) : Source_current.fact ->
-      { claim; first_seen = 0.; source = { path; sha256 = sha (path ^ " bytes") } }) pairs
+      { claim; first_seen = 0.
+      ; source = { path; sha256 = Agent_core_sha256.digest_string (path ^ " bytes") } }) pairs
   ; invalidations = []
   }
 
@@ -370,7 +371,8 @@ let ordinary_seen facts : Os_current.t =
 let source_bound_seen facts : Source_current.t =
   { (source_bound []) with
     facts = List.map (fun (path, claim, first_seen) : Source_current.fact ->
-      { claim; first_seen; source = { path; sha256 = sha (path ^ " bytes") } }) facts }
+      { claim; first_seen
+      ; source = { path; sha256 = Agent_core_sha256.digest_string (path ^ " bytes") } }) facts }
 
 let test_new_facts_are_oldest_first () =
   let result =

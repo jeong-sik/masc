@@ -7,7 +7,7 @@ let max_source_bytes = Keeper_memory_file.max_bytes
 
 type file_source =
   { path : string
-  ; sha256 : string
+  ; sha256 : Agent_core_sha256.t
   }
 
 type revalidation_scope =
@@ -18,7 +18,7 @@ module Source_identity_set = Set.Make (struct
   type t = file_source
   let compare left right =
     let path = String.compare left.path right.path in
-    if path <> 0 then path else String.compare left.sha256 right.sha256
+    if path <> 0 then path else Agent_core_sha256.compare left.sha256 right.sha256
 end)
 
 type fact =
@@ -40,7 +40,7 @@ type invalidation =
 
 type observed_invalidation =
   { invalidation : invalidation
-  ; previous_sha256 : string
+  ; previous_sha256 : Agent_core_sha256.t
   }
 
 type t =
@@ -133,18 +133,14 @@ let valid_source_path value =
   && not (String.contains value '\r')
 ;;
 
-let valid_sha256 value = Option.is_some (Keeper_memory_file.digest_of_wire value)
-
 let valid_timestamp = Keeper_memory_time.valid
-
-let sha256 content = Keeper_memory_file.(digest_to_wire (digest content))
 
 let render_fact ?(verified = true) fact =
   Printf.sprintf
     "- [category=fact recorded=%s source=file:%S source_sha256=%s%s] %s"
     (Keeper_memory_time.label fact.first_seen)
     fact.source.path
-    fact.source.sha256
+    (Keeper_memory_file.digest_to_wire fact.source.sha256)
     (if verified then "" else " unverified=source_unreadable_this_turn")
     fact.claim
 ;;
@@ -171,7 +167,7 @@ let source_to_json source =
   `Assoc
     [ "kind", `String "file"
     ; "path", `String source.path
-    ; "sha256", `String source.sha256
+    ; "sha256", `String (Keeper_memory_file.digest_to_wire source.sha256)
     ]
 ;;
 
@@ -181,11 +177,12 @@ let source_of_json = function
     (match
        List.assoc_opt "kind" fields
        , List.assoc_opt "path" fields
-       , List.assoc_opt "sha256" fields
+       , Option.bind (List.assoc_opt "sha256" fields) (function
+           | `String digest -> Keeper_memory_file.digest_of_wire digest
+           | _ -> None)
      with
-     | Some (`String "file"), Some (`String path), Some (`String digest)
-       when valid_source_path path && valid_sha256 digest ->
-       Ok { path; sha256 = digest }
+     | Some (`String "file"), Some (`String path), Some sha256 when valid_source_path path ->
+       Ok { path; sha256 }
      | _ -> Error "source is not a file with a one-line path and a sha256 digest")
   | _ -> Error "source is not a JSON object"
 ;;
@@ -228,7 +225,9 @@ let invalidation_fields invalidation =
 let invalidation_to_json invalidation = `Assoc (invalidation_fields invalidation)
 
 let observed_invalidation_to_json observed =
-  `Assoc (("previous_sha256", `String observed.previous_sha256) :: invalidation_fields observed.invalidation)
+  `Assoc
+    (("previous_sha256", `String (Keeper_memory_file.digest_to_wire observed.previous_sha256))
+     :: invalidation_fields observed.invalidation)
 ;;
 
 let invalidation_of_json = function
@@ -677,7 +676,7 @@ let upsert_file_fact_recording stage
                    if
                      String.equal fact.source.path source_path
                      && String.equal fact.claim claim
-                     && String.equal fact.source.sha256 incoming_source.sha256
+                     && Agent_core_sha256.equal fact.source.sha256 incoming_source.sha256
                    then Some fact.first_seen
                    else None)
                 snapshot.facts
@@ -732,11 +731,12 @@ let upsert_file_fact_recording stage
       let build location previous =
         let* content = read_source ~config ~meta ~source_path
           |> Result.map_error (fun failure -> Source_read_failed failure) in
-        let observed = Keeper_memory_file.digest content in
+        let sha256 = Agent_core_sha256.digest_string content in
         match expected_sha256 with
-        | Some expected when expected <> observed -> Error Source_changed_since_read
+        | Some expected when not (Agent_core_sha256.equal expected sha256) ->
+          Error Source_changed_since_read
         | Some _ | None ->
-          let source = { path = source_path; sha256 = Keeper_memory_file.digest_to_wire observed } in
+          let source = { path = source_path; sha256 } in
           Result.map_error store_error (propose location source previous)
       in
       let keeper_id = meta.Keeper_meta_contract.name in
@@ -869,7 +869,8 @@ let revalidate_at ?(scope = All_sources) ?clock ~config ~meta ~keepers_dir ~now 
                  | Stopped_after_unanswered_read -> keep_unverified step fact
                  | Asking ->
                    (match read_source ~config ~meta ~source_path:fact.source.path with
-                    | Ok content when String.equal (sha256 content) fact.source.sha256 ->
+                    | Ok content
+                      when Agent_core_sha256.(equal (digest_string content) fact.source.sha256) ->
                       { step with kept_rev = fact :: step.kept_rev }
                     | Ok _ ->
                       Log.Keeper.warn

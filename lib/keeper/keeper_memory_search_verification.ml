@@ -46,7 +46,8 @@ let report ~base_path ~keeper_name ~limit { deferred; invalidated } =
       | sources ->
         "incomplete",
         [ "deferred_sources", `List (List.map (fun (source : Source.file_source) ->
-              `Assoc ["source_path", `String source.path; "source_sha256", `String source.sha256]) sources)
+              `Assoc ["source_path", `String source.path;
+                      "source_sha256", `String (Keeper_memory_file.digest_to_wire source.sha256)]) sources)
         ; "guidance", `String "Query-matching stored claims could not be verified and were withheld. Retry relevant retrieval before drawing a negative conclusion; no claim body is supplied."
         ] in
     let changes, artifacts = invalidation_fields ~base_path ~keeper_name ~limit invalidated in

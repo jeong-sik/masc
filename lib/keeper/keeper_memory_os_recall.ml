@@ -61,7 +61,7 @@ type deferred_reason = Source_unreadable_this_turn
 
 type deferred_source =
   { source_path : string
-  ; source_sha256 : string
+  ; source_sha256 : Agent_core_sha256.t
   ; reason : deferred_reason
   }
 
@@ -70,7 +70,7 @@ let render_deferred source =
     | Source_unreadable_this_turn -> "source_unreadable_this_turn" in
   Printf.sprintf
     "- [deferred source=file:%S source_sha256=%s reason=%s] Claim withheld; re-read this source before using its historical claim."
-    source.source_path source.source_sha256 reason
+    source.source_path (Keeper_memory_file.digest_to_wire source.source_sha256) reason
 
 let source_text = function
   | Absent ->

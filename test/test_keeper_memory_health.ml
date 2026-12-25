@@ -159,7 +159,7 @@ let write_snapshot ?(now = test_now) ?(invalidated = []) ~keepers_dir ~keeper_id
   snap
 ;;
 
-let source_sha256 = "sha256:" ^ String.make 64 'a'
+let source_sha256 = Agent_core_sha256.digest_string "evidence"
 
 let write_source_snapshot ~keepers_dir ~keeper_id ~facts ~invalidations =
   Fs_compat.mkdir_p keepers_dir;

@@ -2159,7 +2159,7 @@ let test_invalidation_rendering_is_monotone () =
     ; first_seen = 100.0
     ; source =
         { path = source_path
-        ; sha256 = "sha256:" ^ String.make 64 'a'
+        ; sha256 = Agent_core_sha256.digest_string "source"
         }
     }
   in

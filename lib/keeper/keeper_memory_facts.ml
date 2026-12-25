@@ -229,7 +229,7 @@ let source_fact_json (fact : Source.fact) =
     [ "claim", `String fact.claim
     ; "first_seen", `Float fact.first_seen
     ; "path", `String fact.source.path
-    ; "sha256", `String fact.source.sha256
+    ; "sha256", `String (Keeper_memory_file.digest_to_wire fact.source.sha256)
     ]
 ;;
 

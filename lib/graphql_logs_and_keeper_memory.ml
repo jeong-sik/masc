@@ -1274,7 +1274,7 @@ let make_fields (type ctx)
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
             ~resolve:(fun _ (f : Keeper_memory_source_current.fact) ->
-              f.source.sha256)
+              Keeper_memory_file.digest_to_wire f.source.sha256)
         ]
   in
   let source_invalidation_typ =

@@ -1516,7 +1516,6 @@ let fetches_for_workspace ~force (m : Model.t) =
                             else []
                         | None -> [])
                     | Runtime_state.Sec_prompts
-                    | Runtime_state.Sec_params
                     | Runtime_state.Sec_async_requests ->
                         []
                 in
@@ -1529,10 +1528,6 @@ let fetches_for_workspace ~force (m : Model.t) =
                      (presets_allowed
                      && needs_fetch ~force m.runtime.presets_listing)
                      Cmd.Get_presets
-                |> add_if
-                     ((force || not m.runtime.runtime_params_absent)
-                     && needs_fetch ~force m.runtime.runtime_params)
-                     Cmd.Get_runtime_params
                 |> add_if
                      ((force
                       || (not m.runtime.async_requests_absent)

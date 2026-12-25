@@ -8,17 +8,17 @@ import type { GateConnectorRow } from '../../api/schemas/gate-connectors'
 import { SLACK_AGENT_BOT_SCOPES } from '../runtime/slack-agent-manifest'
 
 const {
-  mockSetRuntimeParam,
+  mockSaveTriggerPolicy,
   mockCopyToClipboard,
   mockPushShellToast,
 } = vi.hoisted(() => ({
-  mockSetRuntimeParam: vi.fn<(key: string, value: unknown) => Promise<void>>(),
+  mockSaveTriggerPolicy: vi.fn<(connector: 'slack' | 'discord', policy: string) => Promise<void>>(),
   mockCopyToClipboard: vi.fn<(text: string) => Promise<boolean>>(),
   mockPushShellToast: vi.fn<(message: string, tone?: string, durationMs?: number) => number>(),
 }))
 
-vi.mock('../../api/dashboard-runtime', () => ({
-  setRuntimeParam: mockSetRuntimeParam,
+vi.mock('./connector-policy-save', () => ({
+  saveTriggerPolicy: mockSaveTriggerPolicy,
 }))
 
 vi.mock('../../components/common/copyable-code', () => ({
@@ -103,7 +103,7 @@ function sampleSlackRow(overrides: Partial<GateConnectorRow> = {}): GateConnecto
 }
 
 beforeEach(() => {
-  mockSetRuntimeParam.mockReset().mockResolvedValue(undefined)
+  mockSaveTriggerPolicy.mockReset().mockResolvedValue(undefined)
   mockCopyToClipboard.mockReset().mockResolvedValue(true)
   mockPushShellToast.mockReset().mockReturnValue(1)
 })
@@ -174,11 +174,11 @@ describe('ConnectorPolicyEditor', () => {
       fireEvent.change(input, { target: { value } })
       expect(save.disabled).toBe(true)
       fireEvent.submit(view.getByTestId('connector-policy-editor-discord'))
-      expect(mockSetRuntimeParam).not.toHaveBeenCalled()
+      expect(mockSaveTriggerPolicy).not.toHaveBeenCalled()
     }
     fireEvent.change(input, { target: { value: ' 18446744073709551615 ' } })
     fireEvent.click(save)
-    await waitFor(() => expect(mockSetRuntimeParam).toHaveBeenCalledWith('discord.trigger_policy', 'user_only:18446744073709551615'))
+    await waitFor(() => expect(mockSaveTriggerPolicy).toHaveBeenCalledWith('discord', 'user_only:18446744073709551615'))
   })
 
   it.each([
@@ -204,7 +204,7 @@ describe('ConnectorPolicyEditor', () => {
     view.rerender(editor(later))
     expectShown(view, later)
     expect(save.disabled).toBe(true)
-    expect(mockSetRuntimeParam).not.toHaveBeenCalled()
+    expect(mockSaveTriggerPolicy).not.toHaveBeenCalled()
   })
 
   it.each([
@@ -212,7 +212,7 @@ describe('ConnectorPolicyEditor', () => {
     ['discord', 'user_only:321'],
   ] as const)('keeps newer %s server values when save finishes late', async (connector, newer) => {
     let finish!: () => void
-    mockSetRuntimeParam.mockImplementationOnce(() => new Promise<void>((resolve) => { finish = resolve }))
+    mockSaveTriggerPolicy.mockImplementationOnce(() => new Promise<void>((resolve) => { finish = resolve }))
     const onSaved = vi.fn()
     const editor = (policy: string) => html`
       <${ConnectorPolicyEditor} connector=${connector} currentPolicy=${policy} canAdmin=${true} onSaved=${onSaved} />
@@ -266,7 +266,7 @@ describe('ConnectorPolicyEditor', () => {
     expect(save.disabled).toBe(false)
   })
 
-  it('saves mention_only via setRuntimeParam and offers no Slack policy that names a person', async () => {
+  it('saves mention_only and offers no Slack policy that names a person', async () => {
     const onSaved = vi.fn()
     const view = render(
       html`
@@ -289,7 +289,7 @@ describe('ConnectorPolicyEditor', () => {
 
     fireEvent.click(saveBtn)
     await waitFor(() =>
-      expect(mockSetRuntimeParam).toHaveBeenCalledWith('slack.trigger_policy', 'mention_only'),
+      expect(mockSaveTriggerPolicy).toHaveBeenCalledWith('slack', 'mention_only'),
     )
     expect(onSaved).toHaveBeenCalledTimes(1)
     expect(mockPushShellToast).toHaveBeenCalledTimes(1)
@@ -315,7 +315,7 @@ describe('ConnectorPolicyEditor', () => {
 
   it('unlocks saving state and drops stale completion on sessionEpoch transition', async () => {
     let resolveSave: (() => void) | undefined
-    mockSetRuntimeParam.mockImplementation(
+    mockSaveTriggerPolicy.mockImplementation(
       () =>
         new Promise<void>((resolve) => {
           resolveSave = resolve
@@ -392,11 +392,11 @@ describe('ConnectorPolicyEditor', () => {
     // Switching connector mid-save notifies parent via onSaved (to invalidate caches) while
     // dropping the stale toast and resetting the new connector's draft cleanly.
     let resolveSave: (() => void) | undefined
-    mockSetRuntimeParam.mockImplementationOnce(
+    mockSaveTriggerPolicy.mockImplementationOnce(
       () => new Promise<void>((resolve) => { resolveSave = resolve }),
     )
     fireEvent.click(view.getByTestId('connector-policy-save-btn'))
-    await waitFor(() => expect(mockSetRuntimeParam).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(mockSaveTriggerPolicy).toHaveBeenCalledTimes(1))
 
     view.rerender(
       html`

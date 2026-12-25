@@ -15,6 +15,11 @@ type load_error =
   | Runtime_toml_invalid of { path : string; detail : string }
   | Trigger_policy_invalid of { path : string; detail : string }
 
+val gateway_left_off : string -> string
+(** What a gateway that did not start on a refused policy tells the operator.
+    A corrected runtime.toml is read from the next save on, but it does not
+    turn the gateway on. *)
+
 module type CONNECTOR = sig
   type policy
 

@@ -834,7 +834,7 @@
   test_env_keeper_scrub
   test_keeper_wire_capture
   test_board_rest_routes
-  test_runtime_param_changes
+  test_keeper_cadence_wake
   test_runtime_model_input_tail_window
   test_keeper_model_input_demotion
   test_keeper_message_measurement_memo
@@ -1171,7 +1171,7 @@
   test_log_severity_outcome_level
   test_keeper_wire_capture
   test_board_rest_routes
-  test_runtime_param_changes
+  test_keeper_cadence_wake
   test_runtime_model_input_tail_window
   test_keeper_model_input_demotion
   test_keeper_message_measurement_memo
@@ -1791,7 +1791,7 @@
 (tests
  (names
   test_keeper_turn_interrupt
-  test_runtime_params
+  test_keeper_crash_persistence
   test_config_dir_resolver
   test_workspace_coverage
   test_dashboard_tool_failure_parity
@@ -1919,7 +1919,7 @@
   test_board_core_payload)
  (modules
   test_keeper_turn_interrupt
-  test_runtime_params
+  test_keeper_crash_persistence
   test_config_dir_resolver
   test_workspace_coverage
   test_dashboard_tool_failure_parity

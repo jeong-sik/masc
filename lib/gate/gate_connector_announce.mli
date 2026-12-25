@@ -15,7 +15,7 @@
 
 val discord : string
 val slack : string
-(** Canonical connector ids shared with the trigger-policy parameters without
+(** Canonical connector ids shared with {!Connector_policy_in_force} without
     depending on either connector's state module. *)
 
 val install : (connector_id:string -> unit) -> unit

@@ -797,19 +797,6 @@ let inline_modal_for kind =
             secret = false;
           };
         ]
-    | Nav.Runtime_param_set_form { param_key } ->
-        [
-          {
-            Model.key = "value";
-            label =
-              Say.make
-                ~ko:(Printf.sprintf "파라미터 값 JSON/문자열 (%s)" param_key)
-                ~en:(Printf.sprintf "Parameter JSON or scalar value (%s)" param_key);
-            value = "";
-            required = true;
-            secret = false;
-          };
-        ]
     | Nav.Addon_decl_form { file_name; mode; _ } -> (
         match mode with
         | `Create ->
@@ -927,7 +914,6 @@ let inline_modal_for kind =
     | Nav.Skill_delete_confirm _
     | Nav.Prompt_override_form _
     | Nav.Preset_create_form
-    | Nav.Runtime_param_set_form _
     | Nav.Addon_decl_form _
     | Nav.Addon_act_form _
     | Nav.Browser_interact_form _

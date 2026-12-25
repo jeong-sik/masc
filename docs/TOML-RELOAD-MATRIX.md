@@ -50,8 +50,7 @@ The key distinction is:
 
 Operational meaning:
 
-- A setting has one place. A `runtime.toml` key is not also a
-  `Runtime_params` parameter.
+- A setting has one place, its `runtime.toml` key.
 - `applies` in
   [`keeper_runtime_setting_registry.ml`](../lib/config/keeper_runtime_setting_registry.ml)
   says when a saved value takes effect. A row is `On_save` when every consumer

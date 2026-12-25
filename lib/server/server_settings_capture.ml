@@ -458,20 +458,6 @@ let read_presets ~base_path ~masc_root =
     (Filename.concat masc_root Prompt_preset.presets_dirname)
 ;;
 
-(* The values in force, not the file: a save the disk refused is only logged. *)
-let read_live_parameters () =
-  Runtime_params.registry ()
-  |> List.filter_map
-       (fun
-           ( key
-           , current
-           , (_ : Yojson.Safe.t)
-           , has_override
-           , (_ : Runtime_params.param_meta option) )
-         -> if has_override then Some (key, json_text current) else None)
-  |> fun documents -> Ok (reading documents)
-;;
-
 (* A lone user name is an account for a web URL, where a token is written so,
    and the plain login of [ssh://git@host]. *)
 let url_holds_an_account url =
@@ -733,7 +719,6 @@ let read_item { config; base_path; masc_root; config_root; keepers_dir; bundled_
   | Item.Patches -> read_patches ~config_root
   | Item.Lane_addons -> read_lane_addons ~config_root
   | Item.Candle_policy -> read_candle_policy ~config_root
-  | Item.Live_parameters -> read_live_parameters ()
   | Item.Repositories -> read_repositories ~base_path
   | Item.Presets -> read_presets ~base_path ~masc_root
   | Item.Approval_modes -> read_approval_modes ~base_path
@@ -751,7 +736,6 @@ let read_under_locks = function
   | Item.Patches
   | Item.Lane_addons
   | Item.Candle_policy
-  | Item.Live_parameters
   | Item.Repositories
   | Item.Presets
   | Item.Approval_modes
@@ -956,7 +940,6 @@ let count item documents =
   | Item.Patches
   | Item.Lane_addons
   | Item.Candle_policy
-  | Item.Live_parameters
   | Item.Repositories
   | Item.Approval_modes
   | Item.Lane_subscriptions

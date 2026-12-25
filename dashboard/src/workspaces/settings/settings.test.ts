@@ -17,7 +17,6 @@ import { SettingsWorkspace } from './index'
 import { SETTINGS_PAGES } from './settings-catalog'
 import { updateStagedEdits } from './settings-drafts'
 import { runtimeTomlSourceGeneration } from '../../lib/runtime-toml-source-generation'
-import { LIVE_VALUES_TITLE } from '../runtime/live-values-title'
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -1216,7 +1215,7 @@ describe('workspaces/settings', () => {
     expect(container.querySelector('[data-field-key="server.log_level"] .set-field-key')?.textContent).toBe('server.log_level')
   })
 
-  it('edits the file itself on its page, and opens the live parameters by address', async () => {
+  it('edits the file itself on its page', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       if (String(input).startsWith('/api/v1/config/schema')) {
         return jsonResponse({
@@ -1229,34 +1228,11 @@ describe('workspaces/settings', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    resetRouterForTests('/settings?section=params')
+    resetRouterForTests('/settings?section=toml')
     render(html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="" onNavigate=${navigate} onInspect=${vi.fn()} />`, { container })
-    const advPanel = await vi.waitFor(() => {
-      const el = container.querySelector('[data-testid="settings-file-panel"]')
-      expect(el).not.toBeNull()
-      return el!
-    })
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="settings-file-panel"]')).not.toBeNull())
     expect(container.querySelector('nav a[aria-current="page"]')?.textContent?.trim()).toBe('설정 파일')
     expect(container.querySelector('.set-nav-divider')?.getAttribute('role')).toBe('separator')
-    const radios = [...advPanel.querySelectorAll<HTMLButtonElement>('[role="radio"]')]
-    const paramsBtn = radios.find((b) => b.textContent?.includes(LIVE_VALUES_TITLE))!
-    const tomlBtn = radios.find((b) => b.textContent?.includes('runtime.toml'))!
-    expect(paramsBtn.getAttribute('aria-checked')).toBe('true')
-    expect(tomlBtn.getAttribute('aria-checked')).toBe('false')
-
-    fireEvent.click(tomlBtn)
-    await vi.waitFor(() => {
-      expect(currentRoute.peek().workspace).toBe('settings')
-      expect(currentRoute.peek().query.section).toBe('toml')
-      expect(tomlBtn.getAttribute('aria-checked')).toBe('true')
-    })
-
-    fireEvent.click(paramsBtn)
-    await vi.waitFor(() => {
-      expect(currentRoute.peek().workspace).toBe('settings')
-      expect(currentRoute.peek().query.section).toBe('params')
-      expect(paramsBtn.getAttribute('aria-checked')).toBe('true')
-    })
   })
 
   it('reports clipboard copy failure without showing a check mark and confirms copy on success', async () => {

@@ -137,7 +137,6 @@ type inline_action_kind =
   | Skill_delete_confirm of { reference : string }
   | Prompt_override_form of { key : string }
   | Preset_create_form
-  | Runtime_param_set_form of { param_key : string }
   | Addon_decl_form of {
       file_name : string;
       mode : [ `Create | `Save ];
@@ -576,7 +575,6 @@ let inline_action_tag = function
   | Skill_delete_confirm _ -> 34
   | Prompt_override_form _ -> 35
   | Preset_create_form -> 36
-  | Runtime_param_set_form _ -> 37
   | Addon_decl_form _ -> 42
   | Addon_act_form _ -> 43
   | Browser_interact_form _ -> 44
@@ -643,8 +641,6 @@ let equal_inline_action_kind a b =
         String.equal x.reference y.reference
     | Prompt_override_form x, Prompt_override_form y ->
         String.equal x.key y.key
-    | Runtime_param_set_form x, Runtime_param_set_form y ->
-        String.equal x.param_key y.param_key
     | Addon_decl_form x, Addon_decl_form y ->
         String.equal x.file_name y.file_name
         && (match (x.mode, y.mode) with
@@ -732,7 +728,6 @@ let equal_inline_action_kind a b =
       | Skill_delete_confirm _
       | Prompt_override_form _
       | Preset_create_form
-      | Runtime_param_set_form _
       | Addon_decl_form _
       | Addon_act_form _
       | Browser_interact_form _

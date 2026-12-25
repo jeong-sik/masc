@@ -231,7 +231,7 @@ Type a `/` command in the focused composer and press `Enter`
 | `/gate <subcmd>` | HITL Gate & Always-Approve operator controls (`rules`, `mode`, `external-mode`, `del-rule`, `approve-always`, `retry`, `keeper-mode`, `ack-uncertain`, `restore-late`) |
 | `/exec <tool> [args_json]` | Invoke an MCP tool directly via stateless MCP `2026-07-28` (`POST /mcp`) |
 | `/skill <subcmd>` | Skill catalog & SKILL.md editor (`refresh`, `new`, `read`, `edit`, `delete`) |
-| `/prompt <subcmd>` | System prompt overrides & runtime params (`set`, `clear`, `param-set`, `param-clear`) |
+| `/prompt <subcmd>` | System prompt overrides (`set`, `clear`) |
 | `/preset <subcmd>` | Workspace preset management (`list`, `show`, `save`, `create`, `restore`, `delete`) |
 | `/addon <subcmd>` | Lane Add-on operator controls (`attach`, `detach`, `observe`, `retain`, `act`, `evidence`, `decl-read`, `decl-new`, `slice`, `asks`, `answer`, `operator`) |
 | `/browser <subcmd>` | Browser (Ego) operator controls (`scene`, `screenshot`, `interact`, `command`) |
@@ -627,11 +627,10 @@ Six 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
      (GraphQL `Query.toolQuality`), gate tool events
      (GraphQL `Query.gateToolEvents`), and per-keeper waiting inventory
      (GraphQL `Query.keeperWaitingInventory`).
-   - **Prompts & Presets**: 4-section manager (`< / >`) for system
+   - **Prompts & Presets**: 3-section manager (`< / >`) for system
      **Prompts** (`e` override, `x` reset), **Presets** (`n` create, `x`
      delete, `a` opens the detail and asks, a second `a` there restores),
-     **Runtime Params** (`e` set, `x` clear; the list is
-     GraphQL `Query.runtimeParams`), and live
+     and live
      **Async Requests** (GraphQL `Query.asyncRequests`).
 5. **Connectors**: dedicated 3-pane screen (`Tab` switches panes). Left top:
    Channel Gate Connectors with their bound channels and binding count (`n`

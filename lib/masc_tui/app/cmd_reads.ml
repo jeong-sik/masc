@@ -1394,13 +1394,6 @@ let rec execute_get t ~epoch req =
                 }
             in
             Msg.Http_reply { epoch; reply }
-        | Cmd.Get_runtime_params ->
-            let reply =
-              Msg.Reply_runtime_params
-                (fetch_and_decode_get t ~path
-                   ~decode:Wire_runtime_params.decode_runtime_params)
-            in
-            Msg.Http_reply { epoch; reply }
         | Cmd.Get_exact_lane_run_detail { run_id } ->
             let reply =
               Msg.Reply_exact_lane_run_detail

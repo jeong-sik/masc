@@ -59,7 +59,6 @@ let ack_matches_modal ~for_modal (modal : Model.inline_modal_state) =
        | Nav.Skill_delete_confirm _
        | Nav.Prompt_override_form _
        | Nav.Preset_create_form
-       | Nav.Runtime_param_set_form _
        | Nav.Addon_decl_form _
        | Nav.Addon_act_form _
        | Nav.Browser_interact_form _

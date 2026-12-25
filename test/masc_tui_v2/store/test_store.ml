@@ -30799,7 +30799,7 @@ let () =
                          true
                      | _ -> false)
                    cmds_del_ok);
-              (* /prompt set & clear, param-set & param-clear *)
+              (* /prompt set & clear *)
               let _, cmds_ps =
                 run_slash m1 "/prompt set system.hello hi there"
               in
@@ -30835,24 +30835,7 @@ let () =
                          true
                      | _ -> false)
                    cmds_pc);
-              let _, cmds_rp =
-                run_slash m1 "/prompt param-set keeper.max_turns 16"
-              in
-              Alcotest.(check bool) "/prompt param-set emits Post_runtime_param_set"
-                true
-                (List.exists
-                   (function
-                     | Cmd.Http_post
-                         {
-                           req =
-                             Cmd.Post_runtime_param_set
-                               { param_key = "keeper.max_turns"; value = `Int 16; modal_submission_id = None };
-                           _;
-                         } ->
-                         true
-                     | _ -> false)
-                   cmds_rp);
-              (* /preset list jumps to Tools_prompts_presets and fetches prompts/presets/params/async *)
+              (* /preset list jumps to Tools_prompts_presets and fetches prompts/presets/async *)
               let m_pr, cmds_pr = run_slash m1 "/preset list" in
               Alcotest.(check bool) "Tools_prompts_presets fetches Get_prompts"
                 true
@@ -30866,13 +30849,6 @@ let () =
                 (List.exists
                    (function
                      | Cmd.Http_get { req = Cmd.Get_presets; _ } -> true
-                     | _ -> false)
-                   cmds_pr);
-              Alcotest.(check bool)
-                "Tools_prompts_presets fetches Get_runtime_params" true
-                (List.exists
-                   (function
-                     | Cmd.Http_get { req = Cmd.Get_runtime_params; _ } -> true
                      | _ -> false)
                    cmds_pr);
               Alcotest.(check bool)
@@ -37875,27 +37851,10 @@ let () =
                   template_variables = [];
                 }
               in
-              let mk_param ?(has_override = false) key :
-                  Wire_runtime_params.runtime_param_item =
-                {
-                  key;
-                  current = (if has_override then `Int 42 else `Int 10);
-                  default = `Int 10;
-                  has_override;
-                  description = Some ("desc-" ^ key);
-                  value_type = Some "int";
-                  choices = [];
-                }
-              in
               let prompt_keys rt =
                 List.map
                   (fun (p : Wire_prompts.prompt_item) -> p.key)
                   (Runtime_prompts_store.filtered_prompts rt)
-              in
-              let param_keys rt =
-                List.map
-                  (fun (p : Wire_runtime_params.runtime_param_item) -> p.key)
-                  (Runtime_prompts_store.filtered_runtime_params rt)
               in
               let prompts_cat : Wire_prompts.prompts_catalog =
                 {
@@ -37998,60 +37957,6 @@ let () =
               Alcotest.(check int)
                 "hiding selected default resets detail_scroll_offset" 0
                 rt_p_clamped.detail_scroll_offset;
-              let params_snap : Wire_runtime_params.runtime_params_snapshot =
-                {
-                  parameters =
-                    [
-                      mk_param "p.def.1";
-                      mk_param ~has_override:true "p.set.1";
-                      mk_param "p.def.2";
-                      mk_param ~has_override:true "p.set.2";
-                    ];
-                }
-              in
-              let rt_par =
-                rt_base
-                |> Runtime_state.set_prompts_presets_section
-                     Runtime_state.Sec_params
-                |> Runtime_prompts_store.apply_runtime_params ~observed_at:t0
-                     params_snap
-              in
-              Alcotest.(check (list string))
-                "Sec_params focused mode stably sorts [SET] and hides [DEF]"
-                [ "p.set.1"; "p.set.2" ]
-                (param_keys rt_par);
-              Alcotest.(check int)
-                "Sec_params pp_hidden_default_count counts hidden defaults" 2
-                (Runtime_prompts_store.pp_hidden_default_count rt_par);
-              Alcotest.(check (list string))
-                "Sec_params all mode stably sorts [SET] -> [DEF]"
-                [ "p.set.1"; "p.set.2"; "p.def.1"; "p.def.2" ]
-                (param_keys (Runtime_prompts_store.toggle_pp_customized_only rt_par));
-              let rt_par_search = rt_par |> Runtime_store.set_filter "p.def" in
-              Alcotest.(check (list string))
-                "Sec_params filter finds defaults while pp_customized_only=true"
-                [ "p.def.1"; "p.def.2" ]
-                (param_keys rt_par_search);
-              Alcotest.(check int)
-                "Sec_params pp_hidden_default_count is 0 during active search" 0
-                (Runtime_prompts_store.pp_hidden_default_count rt_par_search);
-              let rt_par_clean =
-                rt_base
-                |> Runtime_state.set_prompts_presets_section
-                     Runtime_state.Sec_params
-                |> Runtime_prompts_store.apply_runtime_params ~observed_at:t0
-                     {
-                       parameters =
-                         [ mk_param "p.clean.1"; mk_param "p.clean.2" ];
-                     }
-              in
-              Alcotest.(check (list string))
-                "Sec_params falls back to all defaults when 0 overrides exist"
-                [ "p.clean.1"; "p.clean.2" ]
-                (param_keys rt_par_clean);
-              Alcotest.(check int)
-                "Sec_params fallback reports 0 hidden defaults" 0
-                (Runtime_prompts_store.pp_hidden_default_count rt_par_clean);
               Alcotest.(check int)
                 "Sec_presets reports 0 hidden defaults" 0
                 (Runtime_prompts_store.pp_hidden_default_count
@@ -38106,36 +38011,6 @@ let () =
                 (Option.map
                    (fun (p : Wire_prompts.prompt_item) -> p.key)
                    (Runtime_prompts_store.selected_prompt_item m_p2.runtime));
-              let m_params =
-                {
-                  m0 with
-                  nav = { m0.nav with workspace = Nav.Runtime; pane_index = 0 };
-                  runtime = { rt_par with pp_selected_index = 1 };
-                }
-              in
-              let m_par1, _ =
-                Update.step ~now:t0 m_params (Msg.Key_event alt_m)
-              in
-              Alcotest.(check bool) "Alt+M toggles Sec_params to show all"
-                false m_par1.runtime.pp_customized_only;
-              Alcotest.(check (option string))
-                "Alt+M preserves selected param key when showing all"
-                (Some "p.set.2")
-                (Option.map
-                   (fun (p : Wire_runtime_params.runtime_param_item) -> p.key)
-                   (Runtime_prompts_store.selected_runtime_param m_par1.runtime));
-              let m_par2, _ =
-                Update.step ~now:t0 m_par1 (Msg.Key_event alt_m)
-              in
-              Alcotest.(check bool)
-                "2nd Alt+M toggles Sec_params back to focused" true
-                m_par2.runtime.pp_customized_only;
-              Alcotest.(check (option string))
-                "2nd Alt+M preserves selected param key"
-                (Some "p.set.2")
-                (Option.map
-                   (fun (p : Wire_runtime_params.runtime_param_item) -> p.key)
-                   (Runtime_prompts_store.selected_runtime_param m_par2.runtime));
               let m_presets =
                 {
                   m_prompts with

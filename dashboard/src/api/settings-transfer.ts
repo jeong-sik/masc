@@ -21,7 +21,6 @@ export const SETTINGS_ITEMS = [
   'patches',
   'lane_addons',
   'candle_policy',
-  'live_parameters',
   'repositories',
   'presets',
   'approval_modes',

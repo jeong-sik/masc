@@ -94,8 +94,6 @@ type skill_action =
 type prompt_action =
   | Prompt_set of { key : string; value : string option }
   | Prompt_clear of string
-  | Param_set of { key : string; value_raw : string option }
-  | Param_clear of string
 
 type preset_action =
   | Preset_list

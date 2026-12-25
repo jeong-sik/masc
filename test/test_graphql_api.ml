@@ -528,7 +528,6 @@ let test_permission_set_narrowing_denies_reads () =
     ; ("prompts", "{ prompts { heldBack { key } } }")
     ; ("repositoryPulls", "{ repositoryPulls { repositoriesError } }")
     ; ("publishedArtifactChecks", "{ publishedArtifactChecks { __typename } }")
-    ; ("runtimeParams", "{ runtimeParams { key } }")
     ; ("laneRuns", "{ laneRuns { runId } }")
     ; ("laneRunsPage", "{ laneRunsPage { count } }")
     ; ("laneRun", "{ laneRun(runId: \"run-1\") { __typename } }")
@@ -626,7 +625,6 @@ let test_permission_set_narrowing_denies_reads () =
     ; "presets"
     ; "preset"
     ; "skills"
-    ; "runtimeParams"
     ; "taskLoop"
     ; "workspaceMemoryContext"
     ; "harnessHealth"

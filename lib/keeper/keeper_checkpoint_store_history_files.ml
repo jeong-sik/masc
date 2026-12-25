@@ -46,10 +46,9 @@ let list_agent_core_history_files ~(session_dir : string) : string list =
    which way to lean is theirs to say, so the window is the runtime.toml key
    [maintenance.checkpoint_history_retained] rather than a number a deploy fixed.
 
-   This store does not read it. A setting read can raise (its default is read
-   from the environment), and in here it would raise inside the best-effort
-   archive wrapper that swallows it, so the prune would stop without ever
-   saying so. The caller reads the setting and passes the answer in; the
+   This store does not read it. A setting read can raise, and in here it would
+   raise inside the best-effort archive wrapper that swallows it, so the prune
+   would stop without ever saying so. The caller reads the setting and passes the answer in; the
    stale-guard "raw Domain saves through Unix context" test saves from a raw
    Domain that way. *)
 

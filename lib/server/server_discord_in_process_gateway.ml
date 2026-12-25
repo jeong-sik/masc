@@ -78,35 +78,19 @@ let resolved_trigger_policy_for_base_path ~base_path =
 ;;
 
 let trigger_policy_sync_mu = Cross_context_mutex.create ()
-let last_discord_policy_commit_order : Runtime_config_projection.config_commit_order option ref = ref None
-let last_discord_override_clear_order : Runtime_config_projection.config_commit_order option ref = ref None
 
-let apply_trigger_policy ?commit_order ?clear_override_for_base_path ?actor policy =
+(* Read and put in force under one lock, so the caller that finishes last took
+   the newest file. *)
+let take_saved_trigger_policy ~base_path =
   Cross_context_mutex.with_lock trigger_policy_sync_mu (fun () ->
-    let apply_in_order latest apply =
-      match commit_order, !latest with
-      | Some order, Some prev when Runtime_config_projection.compare_config_commit_order order prev < 0 -> ()
-      | _ ->
-        Option.iter (fun order -> latest := Some order) commit_order;
-        apply ()
-    in
-    apply_in_order last_discord_policy_commit_order (fun () ->
-      Connector_trigger_params.set_discord_configured policy);
-    (* A later enable reads the committed default but never clears an
-       override. A pending explicit policy edit must still do that once. *)
-    Option.iter
-      (fun base_path ->
-         apply_in_order last_discord_override_clear_order (fun () ->
-           Runtime_params.clear ~base_path ?actor Connector_trigger_params.discord))
-      clear_override_for_base_path)
+    resolved_trigger_policy_for_base_path ~base_path
+    |> Result.map (fun policy ->
+      Connector_policy_in_force.set_discord policy;
+      policy))
 ;;
 
-(* What the gateway judges by right now: the operator's override when the
-   params surface holds one, otherwise what runtime.toml said at boot. Read
-   per step by the client, so a change lands on the next message. *)
-let current_trigger_policy () =
-  Runtime_params.get Connector_trigger_params.discord
-;;
+(* Read per step by the client, so a change lands on the next message. *)
+let current_trigger_policy = Connector_policy_in_force.discord
 
 (* ---------------------------------------------------------------- *)
 (* Inbound delivery                                                 *)
@@ -2255,11 +2239,13 @@ let start_supervised_gateway (host : host_runtime) ~token =
   end
 ;;
 
-let start_for_host_if_enabled ?commit_order (host : host_runtime) =
+let start_for_host_if_enabled (host : host_runtime) =
   let base_path = (Mcp_server.workspace_config host.state).Workspace.base_path in
-  match resolved_trigger_policy_for_base_path ~base_path with
+  match take_saved_trigger_policy ~base_path with
   | Error error ->
-    let detail = trigger_policy_load_error_to_string error in
+    let detail =
+      Connector_trigger_policy.gateway_left_off (trigger_policy_load_error_to_string error)
+    in
     State.record_startup_error detail;
     Log.Server.error
       "Discord trigger-policy configuration rejected; gateway not started (%s)"
@@ -2272,7 +2258,6 @@ let start_for_host_if_enabled ?commit_order (host : host_runtime) =
        Log.Server.warn
          "Discord runtime.toml rule matches no author until corrected (%s)"
          detail);
-    apply_trigger_policy ?commit_order configured;
     State.clear_startup_error ();
     match Env_config_discord.connector_state () with
     | Env_config_discord.Invalid_configuration detail ->
@@ -2326,7 +2311,7 @@ let set_enabled ?commit_order ~enabled () =
               if already_running then (
                 State.clear_startup_error ();
                 Ok ())
-              else start_for_host_if_enabled ?commit_order host
+              else start_for_host_if_enabled host
             in
             Gate_connector_announce.changed ~connector_id:State.connector_id;
             res

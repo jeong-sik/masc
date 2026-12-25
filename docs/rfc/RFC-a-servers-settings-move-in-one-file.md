@@ -47,7 +47,6 @@ Keeper 선언은 그룹 파일이 있어야 저장된다. `commit_declaration` �
 | `Patches` | `config/patches/*.toml` | `Patchbay_patch_store.save` |
 | `Lane_addons` | `config/lane-addons/*.toml` | `Lane_addon_declaration_files.save_declaration` |
 | `Candle_policy` | `config/candle.toml` | 새로 만든다 |
-| `Live_parameters` | `runtime_params.json` | `Runtime_params.set_by_key` |
 | `Repositories` | `config/repositories.toml` | `Repo_store` |
 | `Presets` | `presets/<name>/` | `Prompt_preset.create`, 있으면 `save` |
 | `Approval_modes` | `gate/mode.json`, `external-mode.json`, `tool-approval-modes.json` | `Keeper_gate_mode`, `Keeper_tool_approval_mode` |
@@ -87,7 +86,7 @@ JSON 하나다. 화면은 서버가 만든 두 부분을 그대로 한 파일에
 
 - 파일을 옮기는 항목은 원래 바이트를 지킨다. 빈 목록, `false`, 빠진 칸을 서로 바꾸지 않는다.
 - Skill 과 프리셋은 파일마다 문서 하나로 담고, 미리 보기와 적용은 폴더 하나를 한 줄로 본다. 반만 옮긴 폴더는 쓸 수 없기 때문이다.
-- 한 파일에 여러 줄이 든 저장소는 줄 하나가 문서 하나다. 프롬프트 override, 실시간 파라미터, 저장소 목록, 승인 모드, 구독, 채널 연결, 예약이 그렇다. 그래야 줄마다 견주고 고를 수 있다. 여기에만 뜻이 있는 칸(저장소의 `status`, `created_at`, `updated_at`)은 담지 않는다.
+- 한 파일에 여러 줄이 든 저장소는 줄 하나가 문서 하나다. 프롬프트 override, 저장소 목록, 승인 모드, 구독, 채널 연결, 예약이 그렇다. 그래야 줄마다 견주고 고를 수 있다. 여기에만 뜻이 있는 칸(저장소의 `status`, `created_at`, `updated_at`)은 담지 않는다.
 - 못 읽거나 해석이 안 되는 문서가 있으면 내보내기 전체가 실패한다. 줄어든 파일을 완전한 것처럼 주지 않는다.
 - 문서는 UTF-8 글이어야 한다. 그림 같은 파일이 든 Skill 이 있으면 그 이름을 대고 실패한다. 실행 권한이 있는 Skill 파일도 같다. JSON 에는 권한을 적을 자리가 없고, 권한이 빠진 스크립트는 새 서버에서 이유 없이 실패한다. 운영 설치의 Skill 파일 25개는 모두 글이고 실행 권한이 없다.
 - `origin` 은 출처 표시다. 가져올 자리를 정하는 데 쓰지 않는다.
@@ -122,10 +121,10 @@ Add-on 선언은 패키지가 여기 깔려 있어야 저장된다. 없으면 `R
 
 - 견주는 것은 그 문서 하나다. Keeper 의 저장 함수는 `runtime.toml` 전체 revision 도 같이 견주는데, 같은 적용에서 앞서 `runtime.toml` 을 썼으면 반드시 어긋난다. 그래서 그 부분은 미리 보기의 값이 아니라 쓰기 직전에 읽은 값을 준다.
 - 저장하는 길에 잠금과 revision 검사가 있으면 그것을 쓴다. 그룹은 그룹 잠금 안에서 읽고 견주고 쓴다.
-- revision 검사가 없는 저장소(프롬프트 override, 실시간 파라미터, 저장소 목록, 프리셋, 승인 모드, 구독, 채널 연결)에는 「판정할 때 본 값이 그대로일 때만 쓴다」는 저장을 둔다. 화면의 저장이 쓰는 잠금 안에서 견주고, 다르면 쓰지 않고 `Conflict` 다. 한 항목의 문서는 함께 판정하고 차례로 쓰므로, 이 검사가 없으면 앞 문서를 쓰는 동안 고친 뒤 문서를 덮는다. 구독은 읽은 뒤 저장하기 전에 파일이 바뀌면 `Refused` 로 답한다. 이때도 쓰지 않는다.
+- revision 검사가 없는 저장소(프롬프트 override, 저장소 목록, 프리셋, 승인 모드, 구독, 채널 연결)에는 「판정할 때 본 값이 그대로일 때만 쓴다」는 저장을 둔다. 화면의 저장이 쓰는 잠금 안에서 견주고, 다르면 쓰지 않고 `Conflict` 다. 한 항목의 문서는 함께 판정하고 차례로 쓰므로, 이 검사가 없으면 앞 문서를 쓰는 동안 고친 뒤 문서를 덮는다. 구독은 읽은 뒤 저장하기 전에 파일이 바뀌면 `Refused` 로 답한다. 이때도 쓰지 않는다.
 - 서비스 연결 정의와 Candle 정책은 이 기능만 쓰는 파일이다. 적용끼리 겹치지 않게 잠그고, 쓰기 직전에 파일을 다시 읽어 견준다. 그 순간에 사람이 편집기로 저장한 것은 막지 못한다.
 
-결과는 문서마다 `Written`, `Unchanged`, `Refused`, `Conflict`, `Unconfirmed` 중 하나다. `Runtime_params` 처럼 디스크에 못 써도 성공이라고 답하는 저장은 쓴 뒤 파일을 다시 읽어, 다르면 `Unconfirmed` 로 적는다. 화면은 `Add` 와 `Change` 를 모두 체크해 둔다. 덮고 싶지 않은 것은 차이를 보고 뺀다.
+결과는 문서마다 `Written`, `Unchanged`, `Refused`, `Conflict`, `Unconfirmed` 중 하나다. 디스크에 못 써도 성공이라고 답하는 저장은 쓴 뒤 파일을 다시 읽어, 다르면 `Unconfirmed` 로 적는다. 화면은 `Add` 와 `Change` 를 모두 체크해 둔다. 덮고 싶지 않은 것은 차이를 보고 뺀다.
 
 전체를 하나로 되돌리지는 않는다. 저장 모듈이 여럿이고 잠금도 따로라서, 되돌린다고 말하면 거짓이 된다. 같은 파일을 다시 올리면 이미 들어간 것은 `Same` 이 되므로 남은 것만 이어서 하면 된다.
 
@@ -161,7 +160,7 @@ Add-on 선언은 패키지가 여기 깔려 있어야 저장된다. 없으면 `R
 
 | 문서 | 언제부터 |
 |---|---|
-| 패치, Lane Add-on, Candle 정책, 실시간 파라미터, 승인 모드 | 저장한 때 |
+| 패치, Lane Add-on, Candle 정책, 승인 모드 | 저장한 때 |
 | 저장소의 `auto_sync` | 다음 동기화 |
 | 예약 | 다음 시각 |
 | Keeper | 여기서 켠 적이 없는 이름은 운영자가 켠 때(`Keeper_runtime.autoboot_exclusion_reason`). 켠 적이 있는 이름은 다음 재시작에 파일의 `activation_mode` 대로 |

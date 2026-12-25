@@ -512,61 +512,32 @@ let test_an_app_message_queues_exact_slack_ts () =
 
 module Gw = Slack_gateway_state
 
-(* -- the params plane above env and TOML -------------------------- *)
+(* -- the policy in force ------------------------------------------ *)
 
-(* The gateway publishes what it resolved from env and runtime.toml, and the
-   param answers with that until an operator overrides it from the params
-   surface. This is the layer that lets a policy change take effect without a
-   restart, so what it must hold is: an override wins, and clearing one returns
-   to the configured answer rather than to the hardcoded baseline. *)
-
-let installed_policy () = ps (Runtime_params.get Connector_trigger_params.slack)
-
-let set_override policy =
-  match Runtime_params.set Connector_trigger_params.slack policy with
-  | Ok () -> ()
-  | Error detail -> fail ("override rejected: " ^ detail)
-;;
-
-let with_clean_override f =
-  Fun.protect
-    ~finally:(fun () -> Runtime_params.clear Connector_trigger_params.slack)
-    f
-;;
+let installed_policy () = ps (Connector_policy_in_force.slack ())
 
 let test_start_without_transport_publishes_configured_policy () =
   with_temp_dir @@ fun base_path ->
   write_policy base_path "all";
   Masc_test_deps.with_workspace base_path @@ fun () ->
-  with_clean_override @@ fun () ->
   let previous_connector = Env_config_slack.connector_state () in
   Fun.protect
     ~finally:(fun () ->
       Env_config_slack.configure_connector previous_connector;
       State.clear_startup_error ();
-      Connector_trigger_params.set_slack_configured Gw.Mention_or_thread)
+      Connector_policy_in_force.set_slack Gw.Mention_or_thread)
     (fun () ->
       Eio_main.run @@ fun env ->
       Eio.Switch.run @@ fun sw ->
       let state = Mcp_server.For_testing.create_state ~base_path in
       List.iter (fun connector ->
         Env_config_slack.configure_connector connector;
-        List.iter (fun override ->
-          Connector_trigger_params.set_slack_configured Gw.Mention_or_thread;
-          Runtime_params.clear Connector_trigger_params.slack;
-          Option.iter set_override override;
-          G.start ~sw ~env ~state;
-          let expected = Option.value ~default:Gw.All override in
-          List.iter (fun json ->
-            check string "start without transport reports the effective policy"
-              (ps expected)
-              Yojson.Safe.Util.(json |> member "trigger_policy" |> to_string))
-            [ State.status_json () ];
-          check bool "transport remains disconnected" false (State.connected ());
-          Runtime_params.clear Connector_trigger_params.slack;
-          check string "clearing exposes the configuration published by start"
-            (ps Gw.All) (installed_policy ()))
-          [None; Some Gw.Mention_only])
+        Connector_policy_in_force.set_slack Gw.Mention_or_thread;
+        G.start ~sw ~env ~state;
+        check string "start without transport reports the file's policy"
+          (ps Gw.All)
+          Yojson.Safe.Util.(State.status_json () |> member "trigger_policy" |> to_string);
+        check bool "transport remains disconnected" false (State.connected ()))
         [Env_config_slack.Enabled; Env_config_slack.Disabled])
 ;;
 
@@ -574,19 +545,19 @@ let test_start_without_token_preserves_policy_error () =
   with_temp_dir @@ fun base_path ->
   write_policy base_path "mention_ony";
   Masc_test_deps.with_workspace base_path @@ fun () ->
-  with_clean_override @@ fun () ->
   let previous_connector = Env_config_slack.connector_state () in
   Fun.protect
     ~finally:(fun () ->
       Env_config_slack.configure_connector previous_connector;
       State.clear_startup_error ();
-      Connector_trigger_params.set_slack_configured Gw.Mention_or_thread)
+      Connector_policy_in_force.set_slack Gw.Mention_or_thread)
     (fun () ->
       Env_config_slack.configure_connector Env_config_slack.Enabled;
-      Connector_trigger_params.set_slack_configured Gw.All;
-      Runtime_params.clear Connector_trigger_params.slack;
+      Connector_policy_in_force.set_slack Gw.All;
       let expected_error = match G.resolved_trigger_policy () with
-        | Error error -> G.trigger_policy_load_error_to_string error
+        | Error error ->
+          Connector_trigger_policy.gateway_left_off
+            (G.trigger_policy_load_error_to_string error)
         | Ok _ -> fail "fixture must reject its invalid configured policy" in
       Eio_main.run @@ fun env ->
       Eio.Switch.run @@ fun sw ->
@@ -598,80 +569,6 @@ let test_start_without_token_preserves_policy_error () =
       check string "invalid configuration did not publish a fallback"
         (ps Gw.All) (installed_policy ());
       check bool "invalid policy did not start transport" false (State.connected ()))
-;;
-
-let test_configured_answers_without_override () =
-  with_clean_override (fun () ->
-    Runtime_params.clear Connector_trigger_params.slack;
-    Connector_trigger_params.set_slack_configured Gw.All;
-    check string "the configured policy answers when nothing overrides it"
-      (ps Gw.All) (installed_policy ()))
-;;
-
-let test_override_wins_over_configured () =
-  with_clean_override (fun () ->
-    Connector_trigger_params.set_slack_configured Gw.All;
-    set_override Gw.Mention_only;
-    check string "an operator override outranks env and TOML"
-      (ps Gw.Mention_only) (installed_policy ()))
-;;
-
-let test_clear_returns_to_configured () =
-  with_clean_override (fun () ->
-    Connector_trigger_params.set_slack_configured Gw.Mention_or_thread;
-    set_override Gw.All;
-    Runtime_params.clear Connector_trigger_params.slack;
-    check string "clearing returns to what env and TOML said, not the baseline"
-      (ps Gw.Mention_or_thread) (installed_policy ()))
-;;
-
-(* The runtime parameter commits before persistence/audit. Status must follow
-   the committed policy even when the subsequent audit append fails, and
-   clearing an override must expose the configured policy again. *)
-let test_status_follows_param_set_clear_and_failed_audit () =
-  with_temp_dir @@ fun base_path ->
-  Masc_test_deps.with_workspace base_path (fun () ->
-    with_clean_override (fun () ->
-      Connector_trigger_params.set_slack_configured Gw.Mention_or_thread;
-      let key = Runtime_params.key Connector_trigger_params.slack in
-      let mutate f =
-        match f () with
-        | Ok (_ : Runtime_params.json_change) -> ()
-        | Error detail -> fail ("param mutation rejected: " ^ detail)
-      in
-      let check_surfaces expected =
-        check string "dispatch reads the committed policy" (ps expected)
-          (installed_policy ());
-        List.iter
-          (fun json ->
-            check string "connector status reads the committed policy" (ps expected)
-              Yojson.Safe.Util.(json |> member "trigger_policy" |> to_string))
-          [ State.status_json () ]
-      in
-      mutate (fun () -> Runtime_params.set_by_key_with_change ~base_path key (`String "all"));
-      check_surfaces Gw.All;
-      let retained_status = State.status_json () in
-      mutate (fun () -> Runtime_params.clear_by_key_with_change ~base_path key);
-      check_surfaces Gw.Mention_or_thread;
-      check string "retained status is an immutable observation" "all"
-        Yojson.Safe.Util.(retained_status |> member "trigger_policy" |> to_string);
-      (* A fresh audit destination avoids any previously opened append handle.
-         The parameter file remains writable; only the audit append fails. *)
-      let failing_base = Filename.concat base_path "audit-failure" in
-      let audit_path = Filename.concat
-          (Common.masc_dir_from_base_path ~base_path:failing_base) "param_audit.jsonl" in
-      Fs_compat.mkdir_p audit_path;
-      let audit_failed =
-        try
-          mutate (fun () ->
-            Runtime_params.set_by_key_with_change ~base_path:failing_base key
-              (`String "mention_only"));
-          false
-        with
-        | Sys_error _ | Unix.Unix_error _ | Eio.Io _ | Fs_compat.Append_io_error _ -> true
-      in
-      check bool "the post-commit audit append failed" true audit_failed;
-      check_surfaces Gw.Mention_only))
 ;;
 
 let expect_value = function Ok value -> value | Error detail -> fail detail
@@ -4531,18 +4428,10 @@ let () =
         ; test_case "inbound Slack files ride the operation without a download" `Quick
             test_inbound_slack_files_ride_the_operation
         ] )
-    ; ( "params_plane"
-      , [ test_case "start without transport publishes configuration and keeps overrides" `Quick
+    ; ( "policy_in_force"
+      , [ test_case "start without transport puts the file's policy in force" `Quick
             test_start_without_transport_publishes_configured_policy
         ; test_case "start without token keeps the strict policy error" `Quick
             test_start_without_token_preserves_policy_error
-        ; test_case "configured answers without an override" `Quick
-            test_configured_answers_without_override
-        ; test_case "override wins over configured" `Quick
-            test_override_wins_over_configured
-        ; test_case "clear returns to configured" `Quick
-            test_clear_returns_to_configured
-        ; test_case "status follows set, clear and post-commit audit failure" `Quick
-            test_status_follows_param_set_clear_and_failed_audit
         ] )
     ]

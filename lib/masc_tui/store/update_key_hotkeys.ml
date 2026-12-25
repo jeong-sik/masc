@@ -235,8 +235,7 @@ let dispatch_contextual_hotkey ~now (m : Model.t)
                                 m.runtime.tools_subview
                                 Runtime_state.Tools_prompts_presets
                            && (match m.runtime.pp_section with
-                              | Runtime_state.Sec_prompts
-                              | Runtime_state.Sec_params ->
+                              | Runtime_state.Sec_prompts ->
                                   true
                               | Runtime_state.Sec_presets
                               | Runtime_state.Sec_async_requests ->

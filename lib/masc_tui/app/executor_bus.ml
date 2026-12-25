@@ -206,7 +206,6 @@ let get_request_keys ~epoch ~path ~requested_at (req : Cmd.get_request) =
   | Cmd.Get_prompts
   | Cmd.Get_presets
   | Cmd.Get_preset_show _
-  | Cmd.Get_runtime_params
   | Cmd.Get_exact_lane_run_detail _
   | Cmd.Get_goal_confirmation _
   | Cmd.Get_lane_addon_declaration _

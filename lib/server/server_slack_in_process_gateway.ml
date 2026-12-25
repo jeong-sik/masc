@@ -102,36 +102,19 @@ let resolved_trigger_policy_for_base_path ~base_path =
 ;;
 
 let trigger_policy_sync_mu = Cross_context_mutex.create ()
-let last_slack_policy_commit_order : Runtime_config_projection.config_commit_order option ref = ref None
-let last_slack_override_clear_order : Runtime_config_projection.config_commit_order option ref = ref None
 
-let apply_trigger_policy ?commit_order ?clear_override_for_base_path ?actor policy =
+(* Read and put in force under one lock, so the caller that finishes last took
+   the newest file. *)
+let take_saved_trigger_policy ~base_path =
   Cross_context_mutex.with_lock trigger_policy_sync_mu (fun () ->
-    let apply_in_order latest apply =
-      match commit_order, !latest with
-      | Some order, Some prev when Runtime_config_projection.compare_config_commit_order order prev < 0 -> ()
-      | _ ->
-        Option.iter (fun order -> latest := Some order) commit_order;
-        apply ()
-    in
-    apply_in_order last_slack_policy_commit_order (fun () ->
-      Connector_trigger_params.set_slack_configured policy);
-    (* A later enable reads the committed default but never clears an
-       override. A pending explicit policy edit must still do that once. *)
-    Option.iter
-      (fun base_path ->
-         apply_in_order last_slack_override_clear_order (fun () ->
-           Runtime_params.clear ~base_path ?actor Connector_trigger_params.slack))
-      clear_override_for_base_path)
+    resolved_trigger_policy_for_base_path ~base_path
+    |> Result.map (fun policy ->
+      Connector_policy_in_force.set_slack policy;
+      policy))
 ;;
 
-(* What the gateway judges by right now: the operator's override when the
-   params surface holds one, otherwise what runtime.toml said at boot. Read
-   per step by the client, so a change lands on the next message. *)
-let current_trigger_policy () =
-  Runtime_params.get Connector_trigger_params.slack
-;;
-;;
+(* Read per step by the client, so a change lands on the next message. *)
+let current_trigger_policy = Connector_policy_in_force.slack
 
 (* ---------------------------------------------------------------- *)
 (* Metadata helpers (mirror the Discord gateway)                    *)
@@ -2989,17 +2972,18 @@ let set_enabled ?commit_order ~enabled () =
             Error "Slack gateway host switch is shutting down"
           | Some host -> (
             let base_path = (Mcp_server.workspace_config host.state).Workspace.base_path in
-            match resolved_trigger_policy_for_base_path ~base_path with
+            match take_saved_trigger_policy ~base_path with
             | Error error ->
-              let detail = trigger_policy_load_error_to_string error in
+              let detail =
+                Connector_trigger_policy.gateway_left_off (trigger_policy_load_error_to_string error)
+              in
               State.record_startup_error detail;
               Gate_connector_announce.changed ~connector_id:Gate_connector_announce.slack;
               Log.Server.error
                 "Slack trigger-policy configuration rejected during hot-enable (%s)"
                 detail;
               Error detail
-            | Ok configured ->
-              apply_trigger_policy ?commit_order configured;
+            | Ok (_ : Gw.trigger_policy) ->
               State.clear_startup_error ();
               let already_running =
                 Stdlib.Mutex.protect controller_mu (fun () ->
@@ -3054,9 +3038,11 @@ let start_gateways ~sw ~env ~state =
     Stdlib.Mutex.protect controller_mu (fun () -> host_runtime_ref := Some host);
     Eio.Switch.on_release sw (fun () -> release_host_runtime host);
     let base_path = (Mcp_server.workspace_config state).Workspace.base_path in
-    match resolved_trigger_policy_for_base_path ~base_path with
+    match take_saved_trigger_policy ~base_path with
     | Error error ->
-      let detail = trigger_policy_load_error_to_string error in
+      let detail =
+        Connector_trigger_policy.gateway_left_off (trigger_policy_load_error_to_string error)
+      in
       Stdlib.Mutex.protect controller_mu (fun () -> supervisor_state := Stopped);
       Slack_apps.set_keeper_apps ~folder_problems:[] [];
       State.record_startup_error detail;
@@ -3064,12 +3050,10 @@ let start_gateways ~sw ~env ~state =
         "Slack trigger-policy configuration rejected; gateway not \
          started (%s)"
         detail
-    | Ok configured ->
-      (* Publish configuration before disabled/token admission; transport state
-         must not substitute a baseline for the operator's configured policy.
-         Once for every app: the policy is not per app (RFC
-         a-keeper-has-its-own-slack-app §3.3). *)
-      apply_trigger_policy configured;
+    | Ok (_ : Gw.trigger_policy) ->
+      (* In force before disabled/token admission: transport state must not
+         substitute a baseline for the policy in the file. One for every app:
+         the policy is not per app (RFC a-keeper-has-its-own-slack-app §3.3). *)
       State.clear_startup_error ();
       match Env_config_slack.connector_state () with
       | Invalid_configuration detail ->

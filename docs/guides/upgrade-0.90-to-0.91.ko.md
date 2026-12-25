@@ -261,9 +261,9 @@ awk '/^[[:space:]]*\[/ { search = /^[[:space:]]*\[web_search\]/ }
 ## 「다시 시작하지 않고 바꾸는 값」에 저장한 설정
 
 0.90.0은 몇몇 설정을 `.masc/runtime_params.json`에 따로 저장하고 `runtime.toml`보다 앞세웠습니다.
-0.91.0은 아래 설정을 `runtime.toml`에서만 읽습니다 (#62713, #62724). **`runtime_params.json`에 저장한
-값이 있으면 0.91.0을 처음 켜기 전에 옮겨 적습니다.** 옮기지 않은 값은 쓰이지 않고, 서버가 켜질 때
-로그에 이름과 값만 남습니다.
+0.91.0은 그 파일을 읽지 않고, 모든 설정을 `runtime.toml`에서 읽습니다 (#62713, #62724, #62732).
+**`runtime_params.json`에 저장한 값이 있으면 옮겨 적고 그 파일을 치워야 0.91.0이 켜집니다.** 값이 남아
+있으면 설치 전 검사와 서버가 남은 이름을 알리고 멈춥니다.
 
 ```sh
 BASE=/path/to/workspace
@@ -271,14 +271,24 @@ cp "$BASE/.masc/runtime_params.json" ~/runtime_params-0.90.0.json
 jq . "$BASE/.masc/runtime_params.json"
 ```
 
-파일이 없거나 비어 있으면 이 절은 끝입니다. 복사본은 지우지 않습니다. 0.91.0이 이 파일을 다시 쓰면
-옛 이름이 빠지므로, 0.90.0으로 돌아갈 때 필요합니다.
+파일이 없거나 비어 있으면 이 절은 끝입니다.
 
+**0.90.0 서버를 끈 뒤에 `runtime.toml`에 적습니다.** 0.90.0은 아래 표의 새 키를 몰라서, 키가 들어 있으면
+켜지지 않습니다. 다 적었으면 `runtime_params.json`을 지웁니다. `param_audit.jsonl`도 지워도 됩니다.
+0.90.0으로 돌아갈 때는 새로 적은 키를 `runtime.toml`에서 빼고 복사본을 제자리에 둡니다.
+
+서버는 값을 옮겼는지까지는 확인하지 않습니다. 옮기지 않고 파일만 지우면 이렇게 됩니다.
+
+- **`slack.trigger_policy`나 `discord.trigger_policy`가 있으면 꼭 먼저 옮깁니다.** 답할 글을 좁혀 두고
+  옮기지 않으면 `runtime.toml`의 조건이 쓰여, 더 많은 사람의 글이 턴이 됩니다.
+- **`keeper.chat_redact_identity_scalars`를 `true`로 저장했으면 꼭 먼저 옮깁니다.** 옮기지 않으면 채팅과
+  도구 결과에 나온 계정 이름이 그대로 보입니다. 토큰과 비밀번호는 옮기지 않아도 늘 가립니다.
 - **`schedule.terminal_retention_days`를 7보다 길게 저장했으면 꼭 먼저 옮깁니다.** 옮기지 않고 켜면
   7일이 지난 끝난 스케줄과 깨움 기록이 바로 지워지고, 되돌릴 수 없습니다.
 - **정리를 끄거나 늦춰 두었으면 꼭 먼저 옮깁니다.** `keeper_remote_workspace_cleanup_enabled`나
   `keeper_build_cleanup_enabled`를 `false`로 저장한 곳은 옮기지 않고 켜면 정리가 다시 돌아, 오래
-  손대지 않은 원격 작업 폴더와 빌드 폴더를 지웁니다. 두 정리의 `_retention_sec`를 늘려 둔 곳도 같습니다.
+  손대지 않은 원격 작업 폴더와 빌드 폴더를 지웁니다. 원격 작업 폴더는 커밋하지 않은 파일까지 지워지고,
+  되돌릴 수 없습니다. 두 정리의 `_retention_sec`를 늘려 둔 곳도 같습니다.
 - `keeper.checkpoint_history_retained`를 3보다 크게 저장했으면 먼저 옮깁니다. 옮기지 않으면 다음
   저장에서 3개만 남습니다.
 - `keeper.keepalive_interval_sec`를 옮기지 않으면 Keeper가 스스로 깨는 간격이 `runtime.toml`의
@@ -286,7 +296,8 @@ jq . "$BASE/.masc/runtime_params.json"
 - 환경 변수 `MASC_KEEPER_HEARTBEAT_INTERVAL_SEC`가 있으면 이제 환경 변수가 이깁니다. 0.90.0에서는
   저장한 값이 이겼습니다.
 
-왼쪽 이름의 값을 오른쪽 표와 키에 적습니다.
+왼쪽 이름의 값을 오른쪽 표와 키에 적습니다. `[turn]`처럼 그 표가 `runtime.toml`에 이미 있으면 새로 만들지
+말고 그 안에 키를 적습니다. 같은 표나 키가 두 번 있으면 파일 전체를 읽지 못합니다.
 
 | `runtime_params.json` | `runtime.toml` |
 |---|---|
@@ -321,8 +332,14 @@ jq . "$BASE/.masc/runtime_params.json"
 | `keeper_remote_workspace_cleanup_enabled` | `[workspace_cleanup]` `remote` |
 | `keeper_remote_workspace_cleanup_retention_sec` | `[workspace_cleanup]` `remote_retention_sec` |
 | `keeper_remote_workspace_cleanup_timeout_sec` | `[workspace_cleanup]` `remote_timeout_sec` |
+| `slack.trigger_policy` | `[slack]` `trigger_policy` |
+| `discord.trigger_policy` | `[discord]` `trigger_policy` |
 
 `dashboard.max_path_length`, `dashboard.max_message_length`, `dashboard.max_pending_tasks`,
 `dashboard.max_recent_messages`, `dashboard.min_border_length`는 없어졌습니다. 옮기지 않습니다.
 
-0.90.0에서 내보낸 설정 파일에 이 값들이 들어 있으면 그 줄은 거절됩니다. 들여온 뒤 위 표대로 적습니다.
+0.90.0에서 설정을 내보낼 때는 「실시간 파라미터」를 빼고 내보냅니다. 들어 있으면 0.91.0이 그 파일을
+들여오지 않습니다. 이미 내보낸 파일은 `items`에서 `"item": "live_parameters"`인 항목을 지우고 들여옵니다.
+
+이 값을 바꾸던 `POST /api/v1/runtime/params/set`과 `/clear`, GraphQL의 `runtimeParams`, TUI의
+`/prompt param-set`과 `/prompt param-clear`는 없어졌습니다. 설정 화면이나 `masc config set`으로 바꿉니다.

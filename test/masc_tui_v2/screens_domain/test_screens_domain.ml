@@ -2413,21 +2413,6 @@ let test_wave2_tools_artifacts_board_renders () =
              ];
            unreadable = [ { name = "corrupt"; reason = "bad json" } ];
          }
-    |> Runtime_prompts_store.apply_runtime_params ~observed_at:now_mono
-         {
-           parameters =
-             [
-               {
-                 key = "keeper.max_turns";
-                 current = `Int 16;
-                 default = `Int 8;
-                 has_override = true;
-                 description = Some "Max turns";
-                 value_type = Some "int";
-                 choices = [];
-               };
-             ];
-         }
     |> Runtime_prompts_store.apply_async_requests ~observed_at:now_mono
          {
            state =
@@ -2464,7 +2449,6 @@ let test_wave2_tools_artifacts_board_renders () =
     [
       ("Prompts", Runtime_state.Sec_prompts);
       ("Presets", Runtime_state.Sec_presets);
-      ("Params", Runtime_state.Sec_params);
       ("Async", Runtime_state.Sec_async_requests);
     ];
   let rt_sd =

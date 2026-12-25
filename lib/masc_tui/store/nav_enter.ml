@@ -468,7 +468,6 @@ let enter_plan (m : Model.t) : enter_plan =
                             ]
                       | None -> Enter_noop)
                   | Runtime_state.Sec_prompts
-                  | Runtime_state.Sec_params
                   | Runtime_state.Sec_async_requests ->
                       Enter_noop)
               | Runtime_state.Tools_usage_calls

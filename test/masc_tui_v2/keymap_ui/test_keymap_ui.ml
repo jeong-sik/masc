@@ -360,11 +360,6 @@ let test_slash_37_commands () =
              { key = "system.greeting"; value = Some "hello world" }) );
       ( "/prompt clear system.greeting",
         Slash.Prompt (Slash.Prompt_clear "system.greeting") );
-      ( "/prompt param-set keeper.max_turns 12",
-        Slash.Prompt
-          (Slash.Param_set { key = "keeper.max_turns"; value_raw = Some "12" }) );
-      ( "/prompt param-clear keeper.max_turns",
-        Slash.Prompt (Slash.Param_clear "keeper.max_turns") );
       ("/preset", Slash.Preset Slash.Preset_list);
       ("/preset list", Slash.Preset Slash.Preset_list);
       ("/preset show baseline", Slash.Preset (Slash.Preset_show "baseline"));
@@ -432,8 +427,8 @@ let test_slash_37_commands () =
     (List.mem "/gate mode" (Slash.complete ~prefix:"/gate m"));
   Alcotest.(check bool) "/skill completion lists refresh" true
     (List.mem "/skill refresh" (Slash.complete ~prefix:"/skill r"));
-  Alcotest.(check bool) "/prompt completion lists param-set" true
-    (List.mem "/prompt param-set" (Slash.complete ~prefix:"/prompt p"));
+  Alcotest.(check bool) "/prompt completion lists clear" true
+    (List.mem "/prompt clear" (Slash.complete ~prefix:"/prompt c"));
   Alcotest.(check bool) "/preset completion lists restore" true
     (List.mem "/preset restore" (Slash.complete ~prefix:"/preset r"));
   Alcotest.(check bool) "/addon completion lists attach" true

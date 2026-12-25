@@ -146,7 +146,6 @@ let cycle_focus_pane ~now (m : Model.t) (dir : Keymap.cycle_dir) =
                 | Nav.Skill_delete_confirm _
                 | Nav.Prompt_override_form _
                 | Nav.Preset_create_form
-                | Nav.Runtime_param_set_form _
                 | Nav.Addon_decl_form _
                 | Nav.Addon_act_form _
                 | Nav.Browser_interact_form _

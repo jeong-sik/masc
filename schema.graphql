@@ -7077,7 +7077,6 @@ type Query {
   publishedArtifactChecks: ArtifactChecksResult!
   runtimeConfigRaw: RuntimeConfigRaw!
   workspaceMemoryContext: WorkspaceMemoryContext!
-  runtimeParams: [RuntimeParam!]!
   keeperMetrics(keeper: String!): KeeperMetrics!
   taskLoop(window: TaskLoopWindow!): TaskLoopResult!
   setupInventory: SetupInventory!
@@ -7448,44 +7447,6 @@ type RuntimeObservablesSnapshot {
   eventBus: [RuntimeEventBusMetrics!]!
   pool: RuntimePoolMetrics!
 }
-
-type RuntimeParam {
-  key: String!
-  current: RuntimeParamValue
-  default: RuntimeParamValue
-  hasOverride: Boolean!
-  meta: RuntimeParamMeta
-}
-
-type RuntimeParamBoolValue {
-  boolValue: Boolean!
-}
-
-type RuntimeParamFloatValue {
-  floatValue: Float!
-}
-
-type RuntimeParamIntValue {
-  intValue: Int!
-}
-
-type RuntimeParamMeta {
-  description: String!
-  valueType: String!
-  minValue: RuntimeParamValue
-  maxValue: RuntimeParamValue
-  choices: [String!]!
-}
-
-type RuntimeParamStructuredValue {
-  json: String!
-}
-
-type RuntimeParamTextValue {
-  textValue: String!
-}
-
-union RuntimeParamValue = RuntimeParamBoolValue | RuntimeParamFloatValue | RuntimeParamIntValue | RuntimeParamStructuredValue | RuntimeParamTextValue
 
 type RuntimePoolMetrics {
   idle: Int

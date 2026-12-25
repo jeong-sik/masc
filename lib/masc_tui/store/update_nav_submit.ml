@@ -1514,26 +1514,6 @@ let submit_inline_modal ~now (m : Model.t) =
                         req = Cmd.Post_preset_create { name; description };
                       };
                   ] )
-          | Nav.Runtime_param_set_form { param_key } ->
-              let raw =
-                String.trim (Modal_form.modal_field_value ~key:"value" modal)
-              in
-              if String.equal raw "" then
-                set_modal_error "Parameter value is required"
-              else
-                let value =
-                  try Yojson.Safe.from_string raw
-                  with Yojson.Json_error _ -> `String raw
-                in
-                let modal_submission_id, next = Model.modal_mark_submitting_with_id modal m in
-                ( next
-                , [
-                    Cmd.Http_post
-                      {
-                        epoch = m.epoch;
-                        req = Cmd.Post_runtime_param_set { modal_submission_id = Some modal_submission_id; param_key; value };
-                      };
-                  ] )
           | Nav.Addon_decl_form
                  { file_name = modal_fn; mode; expected_source_revision } ->
               let file_name =

@@ -214,14 +214,13 @@ type get_request =
   | Get_gate_tool_events of { window_minutes : int option }
   | Get_keeper_waiting_inventory of { keeper : string }
   | Get_keeper_board_attention_status of { keeper : string }
-  (* Wave 4 Layer 3: Skill Editor, Async Requests, Prompts, Presets & Runtime Params *)
+  (* Wave 4 Layer 3: Skill Editor, Async Requests, Prompts, Presets *)
   | Get_skill_editor_sources
   | Get_skill_editor_tools
   | Get_async_requests
   | Get_prompts
   | Get_presets
   | Get_preset_show of { name : string }
-  | Get_runtime_params
   (* Wave 4 Layer 4: Exact Run Detail & Lane Add-ons *)
   | Get_exact_lane_run_detail of { run_id : string }
   | Get_goal_confirmation of { goal_id : string }
@@ -528,7 +527,7 @@ type post_request =
       tool_name : string;
       arguments : Yojson.Safe.t;
     }
-  (* Wave 4 Layer 3: Skill Editor, Prompts, Presets & Runtime Params *)
+  (* Wave 4 Layer 3: Skill Editor, Prompts, Presets *)
   | Post_skill_editor_read of {
       reference : string;
       reference_json : Yojson.Safe.t;
@@ -568,12 +567,6 @@ type post_request =
   | Post_preset_create of { name : string; description : string }
   | Post_preset_restore of { name : string }
   | Post_preset_delete of { name : string }
-  | Post_runtime_param_set of {
-      param_key : string;
-      value : Yojson.Safe.t;
-      modal_submission_id : int option;
-    }
-  | Post_runtime_param_clear of { param_key : string }
   (* Lane Add-ons & Browser Operator *)
   | Post_lane_addon_declaration_save of {
       mode : [ `Create | `Save ];

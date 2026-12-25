@@ -1257,19 +1257,6 @@ let execution =
                    | Some s -> Graphql_request_context.record_backing_stamp live s
                    | None -> Graphql_request_context.taint_response_cache live);
                   Ok view)))
-    ; Schema.io_field "runtimeParams"
-        ~typ:(Schema.non_null (Schema.list (Schema.non_null Graphql_runtime_config.runtime_param_typ)))
-        ~args:Arg.[]
-        ~resolve:(fun info () ->
-          match
-            Graphql_field_permissions.authorize_entry info.ctx ~parent:"Query" ~field:"runtimeParams"
-          with
-          | Error msg -> Error msg
-          | Ok _live ->
-              (* The registry sits behind an Eio mutex that only a fiber may
-                 take, so this stays on the request fiber and does not go to
-                 the pool. The rows come back sorted by key. *)
-              Ok (Runtime_params.registry ()))
     ; Schema.io_field "keeperMetrics"
         ~typ:(Schema.non_null Graphql_keeper_records.keeper_metrics_typ)
         ~args:Arg.[ Arg.arg "keeper" ~typ:(Arg.non_null Arg.string) ]

@@ -46,20 +46,12 @@ val load_trigger_policy_from_toml :
 val resolved_trigger_policy :
   unit -> (Discord_gateway_client.trigger_policy, trigger_policy_load_error) result
 (** Read the stored rule as in {!trigger_policy_toml_load}. Only an unset
-    or blank value selects {!default_trigger_policy}. A runtime override
-    takes precedence when the gateway evaluates the rule. *)
+    or blank value selects {!default_trigger_policy}. *)
 
-val apply_trigger_policy :
-  ?commit_order:Runtime_config_projection.config_commit_order ->
-  ?clear_override_for_base_path:string ->
-  ?actor:string ->
-  Discord_gateway_client.trigger_policy ->
-  unit
-(** Apply a new configured [discord.trigger_policy] under the shared
-    cross-context policy lock and commit-order fence, optionally clearing any
-    live runtime override for [clear_override_for_base_path]. Older
-    [commit_order] calls are ignored so concurrent hot-enables or out-of-order
-    [config/patch] syncs never roll back newer edits. *)
+val take_saved_trigger_policy :
+  base_path:string -> (Discord_gateway_client.trigger_policy, trigger_policy_load_error) result
+(** Read the policy from the runtime.toml of [base_path] and judge by it from
+    the next message on. After an error the one in force stays. *)
 
 val request_directory_refresh :
   sw:Eio.Switch.t ->

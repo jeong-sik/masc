@@ -652,58 +652,6 @@ let prompt ~now (m : Model.t) (act : Slash.prompt_action) =
               req = Cmd.Post_prompt_override { key; value = None; modal_submission_id = None };
             };
         ] )
-  | Slash.Param_set { key; value_raw = None } ->
-      let m1, cmds =
-        Nav_forms.open_inline_modal m
-          (Nav.Runtime_param_set_form { param_key = key })
-      in
-      let cur_val =
-        match Observed.to_option m.runtime.runtime_params with
-        | Some rp -> (
-            match
-              List.find_opt
-                (fun (p : Wire_runtime_params.runtime_param_item) ->
-                  String.equal p.key key)
-                rp.parameters
-            with
-            | Some p -> Some (Yojson.Safe.to_string p.current)
-            | None -> None)
-        | None -> None
-      in
-      let m2 =
-        match cur_val with
-        | Some v -> prefill_field ~key:"value" ~value:v m1
-        | None -> m1
-      in
-      (m2, cmds)
-  | Slash.Param_set { key; value_raw = Some raw } ->
-      let value =
-        try Yojson.Safe.from_string (String.trim raw)
-        with Yojson.Json_error _ -> `String raw
-      in
-      ( Model.with_toast ~now ~level:Model.Toast_info
-          (Say.make ~ko:("런타임 파라미터 설정 중: " ^ key)
-             ~en:("Setting runtime param: " ^ key))
-          m
-      , [
-          Cmd.Http_post
-            {
-              epoch = m.epoch;
-              req = Cmd.Post_runtime_param_set { param_key = key; value; modal_submission_id = None };
-            };
-        ] )
-  | Slash.Param_clear key ->
-      ( Model.with_toast ~now ~level:Model.Toast_info
-          (Say.make ~ko:("런타임 파라미터 기본값 복원 중: " ^ key)
-             ~en:("Clearing runtime param: " ^ key))
-          m
-      , [
-          Cmd.Http_post
-            {
-              epoch = m.epoch;
-              req = Cmd.Post_runtime_param_clear { param_key = key };
-            };
-        ] )
 
 let preset ~now (m : Model.t) (act : Slash.preset_action) =
   let jump_to_presets (m_in : Model.t) =

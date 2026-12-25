@@ -18,7 +18,6 @@ type tools_subview =
 type prompts_presets_section =
   | Sec_prompts
   | Sec_presets
-  | Sec_params
   | Sec_async_requests
 
 type preset_restore =
@@ -117,8 +116,6 @@ type t = {
   pending_preset_select : string option;
   preset_detail : (string * Wire_presets.preset_detail) Observed.t;
   preset_restore : (string * preset_restore) option;
-  runtime_params : Wire_runtime_params.runtime_params_snapshot Observed.t;
-  runtime_params_absent : bool;
   pp_customized_only : bool;
   pp_section : prompts_presets_section;
   pp_selected_index : int;
@@ -201,13 +198,11 @@ let equal_prompts_presets_section a b =
   match (a, b) with
   | Sec_prompts, Sec_prompts
   | Sec_presets, Sec_presets
-  | Sec_params, Sec_params
   | Sec_async_requests, Sec_async_requests ->
       true
-  | Sec_prompts, (Sec_presets | Sec_params | Sec_async_requests)
-  | Sec_presets, (Sec_prompts | Sec_params | Sec_async_requests)
-  | Sec_params, (Sec_prompts | Sec_presets | Sec_async_requests)
-  | Sec_async_requests, (Sec_prompts | Sec_presets | Sec_params) ->
+  | Sec_prompts, (Sec_presets | Sec_async_requests)
+  | Sec_presets, (Sec_prompts | Sec_async_requests)
+  | Sec_async_requests, (Sec_prompts | Sec_presets) ->
       false
 
 let empty =
@@ -272,8 +267,6 @@ let empty =
     pending_preset_select = None;
     preset_detail = Observed.absent;
     preset_restore = None;
-    runtime_params = Observed.unreported;
-    runtime_params_absent = false;
     pp_customized_only = true;
     pp_section = Sec_prompts;
     pp_selected_index = 0;

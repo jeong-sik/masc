@@ -539,33 +539,3 @@ let preset_restore ~now ~name
                  ~en:("Restored, answer not read: " ^ name ^ " · see its detail"))
               next
           , cmds @ reads ))
-
-let runtime_params ~now
-    (result : (Wire_runtime_params.runtime_params_snapshot, Msg.http_error) result) (m : Model.t) =
-  match result with
-  | Ok rp ->
-      let runtime =
-        Runtime_prompts_store.apply_runtime_params ~observed_at:now rp m.runtime
-      in
-      ({ m with runtime }, [])
-  | Error err -> (
-      match err with
-      | Msg.Http_error { status = 404; _ } ->
-          ( on_runtime
-              (fun (x : Runtime_state.t) ->
-                {
-                  x with
-                  runtime_params = Observed.absent;
-                  runtime_params_absent = true;
-                })
-              m
-          , [] )
-      | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
-      | Msg.Decode_error _ ->
-          Update_reply_failure.read_err_reply ~now
-            ~fail:
-              (fun { settle_failed_read } ->
-                (on_runtime (fun (x : Runtime_state.t) ->
-                   { x with runtime_params = settle_failed_read x.runtime_params })))
-            ~source:Health.Source_client_http ~ko:"런타임 파라미터 조회"
-            ~en:"Runtime params fetch" err m)

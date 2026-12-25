@@ -382,10 +382,6 @@ let apply_http_reply ~now (m : Model.t) reply =
       Update_http_settings.preset_restore ~now ~name result m
   | Msg.Reply_preset_mutation { label; result } ->
       Update_reply_runtime.preset ~now ~label result m
-  | Msg.Reply_runtime_params result ->
-      Update_http_settings.runtime_params ~now result m
-  | Msg.Reply_runtime_param_mutation { modal_submission_id; param_key; cleared; result } ->
-      Update_reply_editor.parameter ~now ~modal_submission_id ~param_key ~cleared result m
   | Msg.Reply_exact_lane_run_detail { run_id; result } ->
       Update_http_runtime.exact_lane_run_detail ~now ~run_id result m
   | Msg.Reply_goal_confirmation { goal_id; result } ->

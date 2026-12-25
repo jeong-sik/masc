@@ -172,6 +172,9 @@ val startup_failure_disposition : state_ready:bool -> startup_failure_dispositio
 
 type owner_initialization_error =
   | Runtime_config_read_failed of string
+  | Settings_kept_apart of string
+      (** {!Server_retired_settings_file.check} found settings outside
+          runtime.toml. *)
   | Native_execution_runtime_failed of Runtime_agent_execution_runtime.initialization_error
   | Native_execution_runtime_unavailable
   | Domain_budget_exceeded of Domain_budget.error

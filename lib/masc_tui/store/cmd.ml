@@ -205,7 +205,6 @@ type get_request =
   | Get_prompts
   | Get_presets
   | Get_preset_show of { name : string }
-  | Get_runtime_params
   | Get_exact_lane_run_detail of { run_id : string }
   | Get_goal_confirmation of { goal_id : string }
   | Get_lane_addon_declaration of { source_path : string }
@@ -546,12 +545,6 @@ type post_request =
   | Post_preset_create of { name : string; description : string }
   | Post_preset_restore of { name : string }
   | Post_preset_delete of { name : string }
-  | Post_runtime_param_set of {
-      param_key : string;
-      value : Yojson.Safe.t;
-      modal_submission_id : int option;
-    }
-  | Post_runtime_param_clear of { param_key : string }
   | Post_lane_addon_declaration_save of {
       mode : [ `Create | `Save ];
       file_name : string;
@@ -941,7 +934,6 @@ let get_request_path = function
   | Get_prompts -> Wire_prompts.prompts_catalog_path
   | Get_presets -> Wire_presets.presets_listing_path
   | Get_preset_show { name } -> Wire_presets.preset_show_path ~name
-  | Get_runtime_params -> Wire_runtime_params.runtime_params_path
   | Get_exact_lane_run_detail { run_id } ->
       Wire_lane_runs.exact_lane_run_detail_path ~run_id
   | Get_goal_confirmation { goal_id } ->
@@ -1064,8 +1056,6 @@ let post_request_path = function
   | Post_preset_create _ -> Wire_presets.preset_create_path
   | Post_preset_restore _ -> Wire_presets.preset_restore_path
   | Post_preset_delete _ -> Wire_presets.preset_delete_path
-  | Post_runtime_param_set _ -> Wire_runtime_params.runtime_param_set_path
-  | Post_runtime_param_clear _ -> Wire_runtime_params.runtime_param_clear_path
   | Post_lane_addon_declaration_save _ ->
       Wire_lane_addons.lane_addon_declaration_save_path
   | Post_lane_addon_observe _ -> Wire_lane_addons.lane_addon_observe_path
@@ -1094,8 +1084,6 @@ let mcp_tool_name_of_post_request = function
   | Post_preset_create _
   | Post_preset_restore _
   | Post_preset_delete _
-  | Post_runtime_param_set _
-  | Post_runtime_param_clear _
   | Post_hitl_late_approval_restore
   | Post_gate_resolution_policy _
   | Post_gate_mode _
@@ -1416,10 +1404,6 @@ let post_request_body = function
       Wire_presets.encode_preset_save ~name ~description
   | Post_preset_restore { name } | Post_preset_delete { name } ->
       Wire_presets.encode_preset_name ~name
-  | Post_runtime_param_set { param_key; value; _ } ->
-      Wire_runtime_params.encode_runtime_param_set ~param_key ~value
-  | Post_runtime_param_clear { param_key } ->
-      Wire_runtime_params.encode_runtime_param_clear ~param_key
   | Post_lane_addon_declaration_save
       { mode; file_name; source_text; expected_source_revision } ->
       Wire_lane_addons.encode_addon_declaration_save ~mode ~file_name ~source_text
@@ -1557,7 +1541,6 @@ let timeout_sec_for_get : get_request -> float = function
   | Get_prompts
   | Get_presets
   | Get_preset_show _
-  | Get_runtime_params
   | Get_exact_lane_run_detail _
   | Get_goal_confirmation _
   | Get_lane_addon_declaration _
@@ -1736,8 +1719,6 @@ let wait_for_post : post_request -> post_wait = function
   | Post_preset_create _
   | Post_preset_restore _
   | Post_preset_delete _
-  | Post_runtime_param_set _
-  | Post_runtime_param_clear _
   | Post_lane_addon_declaration_save _
   | Post_lane_addon_observe _
   | Post_lane_addon_retain _

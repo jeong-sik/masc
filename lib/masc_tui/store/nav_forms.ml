@@ -126,7 +126,6 @@ let open_inline_modal (m : Model.t) kind =
     | Nav.Skill_create_form
     | Nav.Prompt_override_form _
     | Nav.Preset_create_form
-    | Nav.Runtime_param_set_form _
     | Nav.Addon_decl_form _
     | Nav.Addon_act_form _
     | Nav.Browser_interact_form _ ->

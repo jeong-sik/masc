@@ -736,7 +736,7 @@ type http_reply =
       refresh_late : bool;
       result : (unit, http_error) result;
     }
-  (* Wave 4 Layer 3: Skill Editor, Async Requests, Prompts, Presets & Runtime Params *)
+  (* Wave 4 Layer 3: Skill Editor, Async Requests, Prompts, Presets *)
   | Reply_skill_editor_sources of (string list, http_error) result
   | Reply_skill_editor_tools of
       (Wire_skills.skill_authoring_tool list, http_error) result
@@ -782,14 +782,6 @@ type http_reply =
     }
   | Reply_preset_mutation of {
       label : Say.t;
-      result : (unit, http_error) result;
-    }
-  | Reply_runtime_params of
-      (Wire_runtime_params.runtime_params_snapshot, http_error) result
-  | Reply_runtime_param_mutation of {
-      modal_submission_id : int option;
-      param_key : string;
-      cleared : bool;
       result : (unit, http_error) result;
     }
   (* Wave 4 Layer 4 *)

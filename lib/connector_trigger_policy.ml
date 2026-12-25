@@ -3,6 +3,11 @@ type load_error =
   | Runtime_toml_invalid of { path : string; detail : string }
   | Trigger_policy_invalid of { path : string; detail : string }
 
+let gateway_left_off detail =
+  detail
+  ^ ". The connection is off. Correct that file, then turn the connection off and \
+     on again or restart the server"
+
 module type CONNECTOR = sig
   type policy
 

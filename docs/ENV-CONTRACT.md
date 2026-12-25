@@ -13,9 +13,7 @@ The core rule is simple:
 - Accessor-shaped code such as `let foo () = Sys.getenv_opt ...` does not imply
   shell-level hot reload.
 - A running process only observes new env values when the process itself calls
-  `Unix.putenv`, when an in-process boot override store is consulted, or when
-  the value is modeled as separate runtime parameter state such as
-  `Runtime_params`.
+  `Unix.putenv` or when an in-process boot override store is consulted.
 
 Use this document together with [`TOML-RELOAD-MATRIX.md`](./TOML-RELOAD-MATRIX.md).
 
@@ -26,7 +24,7 @@ Use this document together with [`TOML-RELOAD-MATRIX.md`](./TOML-RELOAD-MATRIX.m
 | `boot_static` | Requires process restart | socket bind, config root resolution, startup seeding |
 | `sweep_dynamic` | Applied on next supervisor sweep or periodic reconcile | running keeper declarative profile sync |
 | `request_dynamic` | Applied on next request/turn/lookup | `runtime.toml` `[fusion]`, `On_save` rows of the registry |
-| `immediate_dynamic` | Applied immediately inside the running process | `Runtime_params.set` for the connector trigger policies |
+| `immediate_dynamic` | Applied immediately inside the running process | `trigger_policy` of `[slack]` and `[discord]`, from every committed `runtime.toml` |
 
 ## Default Policy
 
@@ -35,8 +33,7 @@ following is true:
 
 1. The process mutates its own effective config inside the process, such as
    `Unix.putenv` or a boot override store.
-2. The effective value is mediated through `Runtime_params`.
-3. The consumer explicitly re-reads the source on the next request/turn and the
+2. The consumer explicitly re-reads the source on the next request/turn and the
    surrounding subsystem is not already structurally fixed at boot.
 
 The important operational distinction is:
@@ -91,21 +88,19 @@ Representative code paths:
 ### 2. Settings that change while the server runs
 
 A setting lives in one place, `runtime.toml`, and the registry says of each
-when a saved value takes effect. `Runtime_params` holds one more value for each
-of `slack.trigger_policy` and `discord.trigger_policy`, which wins over the
-file until the connection card saves one.
+when a saved value takes effect. The connector tables are read by their
+gateways, not through the registry.
 
 | Where it lives | Examples | A changed value holds |
 | --- | --- | --- |
 | `runtime.toml`, `On_save` in the registry | `heartbeat.interval_sec`, `heartbeat.turn_tick_sec`, `maintenance.terminal_schedule_retention_days` | from the save on; the server reads these rows again after each commit of the file |
 | `runtime.toml`, `After_restart` in the registry | `supervisor.sweep_sec`, `heartbeat.stage_timing_ring_size` | after `masc restart` |
-| `Runtime_params` (`.masc/runtime_params.json`) | `slack.trigger_policy`, `discord.trigger_policy` | from the next message on |
+| `runtime.toml`, read by the gateways | `slack.trigger_policy`, `discord.trigger_policy` | from the next message on |
 
 Representative code paths:
 
 - [`keeper_runtime_setting_registry.ml`](../lib/config/keeper_runtime_setting_registry.ml)
 - [`server_runtime_config_broadcast.ml`](../lib/server/server_runtime_config_broadcast.ml)
-- [`runtime_params.ml`](../lib/core/runtime_params.ml)
 - [`keeper_config.ml`](../lib/keeper/keeper_config.ml)
 - [`server_routes_http_routes_activity.ml`](../lib/server/server_routes_http_routes_activity.ml)
 

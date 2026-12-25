@@ -444,6 +444,27 @@ let test_lease_owner_rejects_invalid_and_self exe () = with_workspace (fun root 
   check string "a rejected lease boundary is unchanged" malformed_root
     (read (lease_root root)))
 
+let test_settings_kept_apart_refused exe () = with_workspace (fun root ->
+  write_runtime_config root (seed ());
+  let kept = Filename.concat root ".masc/runtime_params.json" in
+  List.iter (fun text ->
+    write kept text;
+    let (_ : string) = passes ("a file that holds no setting: " ^ text) (run_helper exe root []) in
+    ())
+    [ ""; "{}\n" ];
+  write kept {|{"slack.trigger_policy": "mention_only", "schedule.terminal_retention_days": 30}|};
+  let output = refuses "settings left in the file are refused" (run_helper exe root []) in
+  reports output kept;
+  reports output "slack.trigger_policy, schedule.terminal_retention_days";
+  List.iter (fun text ->
+    write kept text;
+    let (_ : string) = refuses ("a file nobody can read: " ^ text) (run_helper exe root []) in
+    ())
+    [ "{"; "[]" ];
+  Sys.remove kept;
+  let (_ : string) = passes "the check passes once the file is gone" (run_helper exe root []) in
+  ())
+
 let () =
   let exe = Sys.getenv "MASC_TEST_DEPLOYMENT_PREFLIGHT_EXE" in
   run "deployment runtime config"
@@ -451,6 +472,8 @@ let () =
      [test_case "the shipped seed passes" `Quick (test_seed_passes exe);
       test_case "an escaping Skill source is refused" `Quick
         (test_invalid_source_refused exe);
+      test_case "settings kept outside runtime.toml are refused" `Quick
+        (test_settings_kept_apart_refused exe);
       test_case "a relative BasePath reads the real file" `Quick
         (test_relative_base_path_reads_the_file exe);
       test_case "an unknown Keeper setting is refused" `Quick

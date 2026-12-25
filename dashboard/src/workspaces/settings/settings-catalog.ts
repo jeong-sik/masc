@@ -168,25 +168,21 @@ export const SETTINGS_PAGES = [
   {
     id: 'file',
     title: { ko: '설정 파일', en: 'Settings file' },
-    about: { ko: 'runtime.toml을 직접 고치고, 다시 시작하지 않고 바꾸는 값을 고칩니다.', en: 'Edit runtime.toml itself, and the values that change without a restart.' },
+    about: { ko: 'runtime.toml을 직접 고칩니다.', en: 'Edit runtime.toml itself.' },
     sections: [],
   },
 ] as const satisfies readonly SettingsPageSpec[]
 
 export type SettingsPageId = (typeof SETTINGS_PAGES)[number]['id']
 
-/** The section of an address that opens the values which change without a restart. */
-export const PARAMS_SECTION = 'params'
-
 /** The page a settings address opens; undefined is the home. */
 export function settingsPageOf(route: Pick<ResolvedRoute, 'subroute' | 'query'>): (typeof SETTINGS_PAGES)[number] | undefined {
   const named = route.subroute === 'runtime' ? route.query.section : route.subroute
-  const id = named === 'toml' || named === PARAMS_SECTION ? 'file' : named
+  const id = named === 'toml' ? 'file' : named
   return SETTINGS_PAGES.find((page) => page.id === id)
 }
 
-/** Values the connection cards set. A card changes when Slack or Discord answers as a live value, which the server
- *  uses ahead of the one in the file. */
+/** Values the connection cards set. */
 export const EDITED_ON_CONNECTION_CARDS: ReadonlySet<string> = new Set([
   'slack.enabled', 'slack.trigger_policy', 'discord.enabled', 'discord.trigger_policy', 'telegram.enabled',
   'imessage.enabled', 'imessage.reply_mode', 'imessage.poll_interval_sec', 'imessage.chat_db_path',

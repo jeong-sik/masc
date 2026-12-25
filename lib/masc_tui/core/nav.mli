@@ -143,7 +143,6 @@ type inline_action_kind =
   | Skill_delete_confirm of { reference : string }
   | Prompt_override_form of { key : string }
   | Preset_create_form
-  | Runtime_param_set_form of { param_key : string }
   | Addon_decl_form of {
       file_name : string;
       mode : [ `Create | `Save ];

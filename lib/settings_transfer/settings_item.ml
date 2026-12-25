@@ -8,7 +8,6 @@ type t =
   | Patches
   | Lane_addons
   | Candle_policy
-  | Live_parameters
   | Repositories
   | Presets
   | Approval_modes
@@ -28,13 +27,12 @@ let position = function
   | Patches -> 6
   | Lane_addons -> 7
   | Candle_policy -> 8
-  | Live_parameters -> 9
-  | Repositories -> 10
-  | Presets -> 11
-  | Approval_modes -> 12
-  | Lane_subscriptions -> 13
-  | Channel_bindings -> 14
-  | Schedules -> 15
+  | Repositories -> 9
+  | Presets -> 10
+  | Approval_modes -> 11
+  | Lane_subscriptions -> 12
+  | Channel_bindings -> 13
+  | Schedules -> 14
 
 let all =
   [ Identity_overrides
@@ -46,7 +44,6 @@ let all =
   ; Patches
   ; Lane_addons
   ; Candle_policy
-  ; Live_parameters
   ; Repositories
   ; Presets
   ; Approval_modes
@@ -65,7 +62,6 @@ let to_string = function
   | Patches -> "patches"
   | Lane_addons -> "lane_addons"
   | Candle_policy -> "candle_policy"
-  | Live_parameters -> "live_parameters"
   | Repositories -> "repositories"
   | Presets -> "presets"
   | Approval_modes -> "approval_modes"

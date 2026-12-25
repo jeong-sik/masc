@@ -360,7 +360,7 @@ let read_status ~audit_limit =
     binding_rows;
     binding_read;
     recent_audit;
-    trigger_policy = Runtime_params.get Connector_trigger_params.discord;
+    trigger_policy = Connector_policy_in_force.discord ();
     last_ready = Atomic.get last_ready;
     bot_user_name = Atomic.get last_bot_user_name;
     guild_count = List.length (current_guild_ids ());

@@ -270,7 +270,7 @@ type wake_reason =
   | Proactive_tick
   | Woken of Keeper_event_queue.stimulus_payload list
   | Chat_request
-      (** The chat lane ({!Keeper_turn.run_keeper_invocation_turn_admitted})
+      (** The chat lane ({!Keeper_turn.handle_keeper_msg_admitted})
           entered the turn. It carries no stimulus payload: a chat turn is
           claimed from the Owner's durable operation ledger, not selected from
           the event queue, so there is nothing in

@@ -838,53 +838,6 @@ let dispatch_keeper_msg ~submitted_by ?continuation_channel ctx ~message : tool_
        message)
 ;;
 
-let dispatch_keeper_msg_stream_admitted
-      ~operation_id
-      ~admission_token
-      ?on_text_delta
-      ?on_event
-      ?on_tool_stream_observation
-      ?on_tool_result_ready
-      ?approval_gate
-      ?continuation_channel
-      ~chat_writer
-      ctx
-      ~message
-      ~input_speaker
-      ~input_writers
-      ~input_marker
-  =
-  let name = Keeper_tool_name.(to_string Keeper_msg) in
-  let ctx = resolve_ctx ctx ~name in
-  let dispatch =
-    handle_keeper_msg_stream_admitted
-      ~operation_id
-      ~admission_token
-      ~input_speaker
-      ~input_writers
-      ~input_marker
-      ?on_text_delta
-      ?on_event
-      ?on_tool_stream_observation
-      ?on_tool_result_ready
-      ?approval_gate
-      ?continuation_channel
-      ~chat_writer
-      ctx
-      message
-  in
-  Some
-    (match dispatch with
-     | Keeper_turn.Turn_settled { result; reply_capture } ->
-       Keeper_turn.Turn_settled
-         { result = tool_result_with_tool_name ~tool_name:name result; reply_capture }
-     | Keeper_turn.Turn_failed { result; failure; turn_ref } ->
-       Keeper_turn.Turn_failed
-         { result = tool_result_with_tool_name ~tool_name:name result
-         ; failure
-         ; turn_ref
-         })
-
 (* ================================================================ *)
 (* Tool_spec registration                                           *)
 (* ================================================================ *)

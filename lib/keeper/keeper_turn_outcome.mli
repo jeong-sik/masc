@@ -1,7 +1,7 @@
 (** producer-typed turn outcome.
 
-    The keeper reply payload declares at the write boundary whether its
-    [reply] text is model output ([Visible_reply]), absent from the
+    A turn's answer ({!Keeper_turn.answer}) says beside its words whether
+    they are model output ([Visible_reply]), absent from the
     visible surface ([No_visible_reply]), a continuation boundary
     ([Continuation_checkpoint]), a stalled operation that saved nothing and
     goes back to the queue to run again from its input ([Input_restart]),
@@ -19,7 +19,7 @@
     [Awaiting_gate_approval] is the end of a run whose request waits for an
     approval. A tool call that needs one is parked and the run goes on, so the
     Keeper has often told the person what it waits for by the time the run
-    ends. [reply] is those words, or [""] when it said nothing. They are not
+    ends. The answer has those words, or [""] when it said nothing. They are not
     the answer of the request: the run that resumes with the decision writes
     that. {!Keeper_turn} produces it when it suspends the request.
 
@@ -59,15 +59,8 @@ val to_label : t -> string
 val of_label : string -> t option
 (** Inverse of {!to_label}; [None] on any other string. *)
 
-val wire_key : string
-(** JSON field name carrying the label in the keeper reply payload:
-    ["turn_outcome"]. *)
-
-val turn_ref_wire_key : string
-(** JSON field name carrying the turn's join key in the keeper reply
-    payload: ["turn_ref"].  Shared by the producer
-    ({!Keeper_turn} reply_json) and the server that reads the payload, so the
-    wire name cannot drift. *)
+val answer_comes_later : t -> bool
+(** The turn is over, and a later turn answers the person. *)
 
 val of_result_surface : response_text:string -> Runtime_agent.stop_reason -> t
 (** Classify the reply-surface contract for a completed keeper run.
@@ -80,18 +73,3 @@ val of_result_surface : response_text:string -> Runtime_agent.stop_reason -> t
     {!Keeper_turn} decides that. A
     runtime execution-limit observation does not create a MASC lifecycle
     gate. *)
-
-type decode_error =
-  | Payload_missing
-  | Payload_not_object
-  | Turn_outcome_missing
-  | Turn_outcome_duplicate
-  | Turn_outcome_not_string
-  | Turn_outcome_unknown of string
-
-val decode_error_to_string : decode_error -> string
-
-val of_reply_payload : Yojson.Safe.t option -> (t, decode_error) result
-(** Decode the required current [turn_outcome] contract. Missing, malformed,
-    duplicate, or unknown values are explicit errors; there is no legacy
-    visible-reply default. *)

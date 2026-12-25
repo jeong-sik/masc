@@ -64,7 +64,7 @@ Keeper 는 「답은 `keeper_surface_post` 로 보내고, 글은 운영자에게
 
 ## 3. 계약
 
-1. 채널에 남는 답은 그 턴의 `Reply_details` 가 정한다. 판정은 `Keeper_chat_blocks.connector_projection` 을 그대로 쓴다. direct reply 경로(`Keeper_tool_surface_ops.direct_reply_projection`)도 같은 함수를 쓴다.
+1. 채널에 남는 답은 그 턴의 `Reply_details` 가 정한다. 판정은 `Keeper_chat_blocks.connector_projection` 을 그대로 쓴다.
    - `Visible_reply` 이고 글이 있으면 그 `reply` 가 남는다.
    - `No_visible_reply`·`Terminal_effect_settled` 이면 답이 남지 않는다.
    - `Continuation_checkpoint` 는 상태 글이 남는다. Discord 는 지금까지 checkpoint 에서 쌓인 글을 보냈는데, 이제 상태 글을 보낸다.

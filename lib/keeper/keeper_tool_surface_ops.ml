@@ -711,41 +711,6 @@ let resolve_keeper ctx message =
     ~config:ctx.config
     (Keeper_invocation_contract.direct_message_target_name message)
 
-type direct_reply_decode_error =
-  | Turn_outcome_decode_error of Keeper_turn_outcome.decode_error
-  | Visible_reply_missing_reply
-
-let direct_reply_decode_error_to_string = function
-  | Turn_outcome_decode_error error ->
-    Keeper_turn_outcome.decode_error_to_string error
-  | Visible_reply_missing_reply ->
-    "keeper reply payload is missing reply for visible_reply"
-;;
-
-let direct_reply_projection json =
-  match Keeper_turn_outcome.of_reply_payload (Some json) with
-  | Ok Keeper_turn_outcome.Visible_reply ->
-    (match Json_util.get_string json "reply" with
-     | Some reply ->
-       Ok
-         (Keeper_chat_blocks.connector_projection
-            ~turn_outcome:Keeper_turn_outcome.Visible_reply
-            ~reply:(Some reply))
-     | None -> Error Visible_reply_missing_reply)
-  | Ok
-      (( Keeper_turn_outcome.Continuation_checkpoint
-       | Keeper_turn_outcome.Input_restart
-       | Keeper_turn_outcome.Terminal_effect_settled
-       | Keeper_turn_outcome.Awaiting_gate_approval
-       | Keeper_turn_outcome.Handed_to_next_turn
-       | Keeper_turn_outcome.No_visible_reply ) as turn_outcome) ->
-    Ok
-      (Keeper_chat_blocks.connector_projection
-         ~turn_outcome
-         ~reply:(Json_util.get_string json "reply"))
-  | Error error -> Error (Turn_outcome_decode_error error)
-;;
-
 let owner_operation_error_code error =
   Keeper_chat_public_error.(code (of_command_error error))
 ;;
@@ -1460,75 +1425,6 @@ let keeper_delegate_cancel_body ?judged_keeper ~(config : Workspace.config) ~cal
         | Ok operation ->
           tool_result_ok_data (Keeper_owner.Chat_operation.to_json operation)))
 ;;
-
-let complete_keeper_msg_stream_result : Turn.dispatch -> Turn.dispatch = function
-  | Turn.Turn_failed _ as dispatch -> dispatch
-  | Turn.Turn_settled { result; _ } as dispatch when not (tool_result_success result) ->
-    dispatch
-  | Turn.Turn_settled { result; reply_capture } ->
-    invalidate_keeper_list_cache ();
-    let result =
-      tool_result_ok_data
-        (annotate_keeper_json ~runtime_class:"keeper" (Tool_result.data result))
-    in
-    Turn.Turn_settled { result; reply_capture }
-
-let handle_keeper_msg_stream_admitted
-      ~operation_id
-      ~admission_token
-      ~input_speaker
-      ~input_writers
-      ~input_marker
-      ?on_text_delta
-      ?on_event
-      ?on_tool_stream_observation
-      ?on_tool_result_ready
-      ?approval_gate
-      ?continuation_channel
-      ~chat_writer
-      ctx
-      message
-  =
-  let raw_name =
-    Keeper_invocation_contract.direct_message_target_name message
-  in
-  match
-    Keeper_invocation_contract.direct_message_with_keeper_name message raw_name
-  with
-  | Error error ->
-    let detail = Keeper_invocation_contract.request_error_to_string error in
-    let failure =
-      { Keeper_request_failure.cause =
-          Keeper_request_failure.Invocation_rejected { detail }
-      }
-    in
-    Turn.Turn_failed
-      { result =
-          tool_result_error
-            ~class_:Tool_result.Policy_rejection
-            (Keeper_request_failure.summary failure)
-      ; failure
-      ; turn_ref = None
-      }
-  | Ok message ->
-    let event_bus = Event_bus_slots.get_keeper () in
-    Turn.handle_keeper_msg_admitted
-      ~operation_id
-      ~admission_token
-      ~input_speaker
-      ~input_writers
-      ~input_marker
-      ?on_text_delta
-      ?on_event
-      ?on_tool_stream_observation
-      ?on_tool_result_ready
-      ?approval_gate
-      ?event_bus
-      ?continuation_channel
-      ~chat_writer
-      ctx
-      message
-    |> complete_keeper_msg_stream_result
 
 (* ctx-free body for keeper_dispatch_ref path. *)
 let resolve_keeper_meta_config ?judged_keeper ~(config : Workspace.config) args =

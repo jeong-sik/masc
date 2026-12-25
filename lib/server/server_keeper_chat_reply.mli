@@ -1,4 +1,4 @@
-(** The answer of a Keeper turn: the dispatch that produces it and the reply contract it must meet. *)
+(** The answer of a Keeper turn: the dispatch that produces it, and what of it a reader gets. *)
 
 (** {1 Reply chunks} *)
 
@@ -11,46 +11,7 @@ val split_keeper_reply_chunks : string -> string list
 
 (** {1 The answer of a turn} *)
 
-type canonical_reply_payload_error =
-  | Malformed_reply_json of { parser_detail : string }
-  | Reply_payload_not_object
-  | Missing_payload_field of string
-  | Duplicate_payload_field of string
-  | Invalid_payload_field_type of string
-  | Unknown_turn_outcome
-  | Invalid_turn_ref
-  | Invalid_external_effect_target of string
-
-type canonical_reply_payload =
-  { turn_outcome : Keeper_turn_outcome.t
-  ; turn_ref : Ids.Turn_ref.t
-  ; external_effect_target : Keeper_surface_post.delivery_target option
-      (** Completed surface-post evidence. Required for [Terminal_effect_settled]
-          and optional for [Continuation_checkpoint], where completed delivery
-          does not settle the unfinished operation. Rejected on other outcomes. *)
-  ; visible_reply : string
-      (** The words a reader gets, with secrets hidden. [""] when a tool already
-          delivered the reply. *)
-  }
-
-val canonical_reply_payload_error_to_string :
-  canonical_reply_payload_error -> string
-
 val keeper_tool_failure_log_details : tool_name:string -> agent_name:string -> duration_ms:int -> streaming:bool -> error_body:string -> failure_class:Tool_result.tool_failure_class -> [> `Assoc of (string * [> `Bool of bool | `Int of int | `String of string ]) list ]
-
-(** What a Keeper's turn answered. *)
-type dispatched =
-  | Settled of
-      { body : string  (** The reply payload ({!canonical_reply_payload_of_body}). *)
-      ; reply_capture : Keeper_reply_capture.t option
-      }
-  | Refused of
-      { failure_class : Tool_result.tool_failure_class
-      ; message : string
-      ; failure : (Keeper_request_failure.t * Ids.Turn_ref.t option) option
-          (** Why, and which turn it was. [None] when the turn gave only
-              [message]. *)
-      }
 
 val execute_keeper_stream_tool_streaming :
   sw:Eio.Switch.t ->
@@ -75,19 +36,25 @@ val execute_keeper_stream_tool_streaming :
   input_writers:Outside_text_writer.identity list ->
   input_marker:Keeper_input_marker.t ->
   continuation_channel:Keeper_continuation_channel.t ->
-  dispatched
+  Keeper_turn.dispatch
 (** Runs the admitted turn, which reports to the three callbacks while it goes,
     and records the call in the audit log, telemetry and the tool registry. A
-    crash and an operator's interrupt come back as [Refused]; only the
+    crash and an operator's interrupt come back as [Turn_failed]; only the
     cancellation of this fiber is raised. There is no timeout here: the turn's
     own limits end it. *)
 
-val canonical_reply_payload_of_body : redact_text:(string -> string) -> string -> (canonical_reply_payload, canonical_reply_payload_error) result
+type public_reply = private
+  { visible_reply : string
+      (** The Keeper's words with secrets hidden. [""] when a tool delivered
+          the message itself. *)
+  ; turn_outcome : Keeper_turn_outcome.t
+  ; turn_ref : Ids.Turn_ref.t
+  ; delivered_to : Keeper_surface_post.delivery_target option
+  }
+(** What readers and the chat rows get of an answer. *)
 
-val reply_contract_field_of_payload_error : canonical_reply_payload_error -> Keeper_request_failure.reply_contract_field
+val public_reply : redact_text:(string -> string) -> Keeper_turn.answer -> public_reply
 
 val persisted_error_reply : string -> string
 
-val turn_ref_of_body_opt : string -> Ids.Turn_ref.t option
-
-val projection_failure_issue : canonical_reply_payload -> Connector_laws.issue
+val projection_failure_issue : public_reply -> Connector_laws.issue

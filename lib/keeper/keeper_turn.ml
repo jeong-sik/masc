@@ -22,34 +22,29 @@ open Otel_spans
 
 type tool_result = Keeper_types_profile.tool_result
 
+type answer =
+  { text : string
+  ; turn_outcome : Keeper_turn_outcome.t
+  ; turn_ref : Ids.Turn_ref.t
+  ; delivered_to : Keeper_surface_post.delivery_target option
+  ; reply_capture : Keeper_reply_capture.t option
+  }
+
 type dispatch =
-  | Turn_settled of
-      { result : tool_result
-      ; reply_capture : Keeper_reply_capture.t option
-      }
+  | Turn_answered of answer
   | Turn_failed of
-      { result : tool_result
+      { failure_class : Tool_result.tool_failure_class
       ; failure : Keeper_request_failure.t
       ; turn_ref : Ids.Turn_ref.t option
       }
 
-(* The turn answers with a tool result the caller already knows how to carry,
-   and — when it failed — with the typed cause beside it. Two constructors
-   rather than an optional field: a failed turn always has a cause, and the
-   server should not have to invent one for a case the types allow but no
-   producer builds. Encoding the cause into [Tool_result.data] and decoding it
-   in the server would be a JSON round trip inside one process, and [`Ran]
-   drops [data] anyway (RFC-0454 §2.2, last bullet). *)
-let dispatch_ok ?reply_capture result = Turn_settled { result; reply_capture }
+let answered ?(text = "") ?delivered_to ?reply_capture ~turn_ref turn_outcome =
+  Turn_answered { text; turn_outcome; turn_ref; delivered_to; reply_capture }
+;;
 
-let dispatch_failed ~class_ ?tool_name ?(turn_ref = None) cause =
-  let failure = { Keeper_request_failure.cause } in
+let dispatch_failed ~class_ ?(turn_ref = None) cause =
   Turn_failed
-    { result =
-        tool_result_error ?tool_name ~class_ (Keeper_request_failure.summary failure)
-    ; failure
-    ; turn_ref
-    }
+    { failure_class = class_; failure = { Keeper_request_failure.cause }; turn_ref }
 ;;
 
 (* The request ends here and the Keeper's next turn answers it. The person does
@@ -63,18 +58,7 @@ let dispatch_handed_over ~keeper_name ~turn_ref
    | Keeper_direct_gate_continuation.Could_not_go_on why ->
      Log.Keeper.warn ~keeper_name
        "request could not go on and is left to the Keeper's next turn: %s" why);
-  dispatch_ok
-    (Tool_result.make_deferred ~tool_name:"masc_keeper_msg"
-       ~start_time:(Tool_timing.start ())
-       ~data:
-         (`Assoc
-            [ "reply", `String ""
-            ; ( Keeper_turn_outcome.wire_key
-              , `String (Keeper_turn_outcome.to_label Keeper_turn_outcome.Handed_to_next_turn) )
-            ; Keeper_turn_outcome.turn_ref_wire_key, Ids.Turn_ref.to_yojson turn_ref
-            ; "tool_call_evidence", `List []
-            ])
-       ())
+  answered ~turn_ref Keeper_turn_outcome.Handed_to_next_turn
 ;;
 
 let handle_keeper_up = Keeper_turn_up.handle_keeper_up
@@ -258,10 +242,10 @@ let observe_dispatch ~continuation_committed dispatch =
   if continuation_committed then Keeper_transition_audit.Turn_deferred
   else
     match dispatch with
-    | Turn_settled { result = Tool_result.Completed _; _ } -> Keeper_transition_audit.Turn_substantive
-    | Turn_settled { result = Tool_result.Deferred _; _ } -> Keeper_transition_audit.Turn_deferred
-    | Turn_settled { result = Tool_result.Failed error; _ } ->
-      fail (Tool_result.tool_failure_class_to_string error.class_)
+    | Turn_answered { turn_outcome; _ } ->
+      if Keeper_turn_outcome.answer_comes_later turn_outcome
+      then Keeper_transition_audit.Turn_deferred
+      else Keeper_transition_audit.Turn_substantive
     | Turn_failed { failure; _ } ->
       fail (Keeper_request_failure.Failure_kind.to_wire
               (Keeper_request_failure.failure_kind failure))
@@ -291,10 +275,6 @@ let turn_resources_error failure =
   let detail =
     Keeper_publication_recovery_scope.failure_to_string failure
   in
-  (* The payload said "runtime_failure" while the call beside it set
-     Dependency_unavailable, so anything reading the payload got the opposite
-     answer from anything reading the result. One value now feeds both. *)
-  let class_ = Tool_result.Dependency_unavailable in
   let resource =
     match failure with
     | Keeper_publication_recovery_scope.Registry_entry_not_found _ ->
@@ -302,23 +282,8 @@ let turn_resources_error failure =
     | Keeper_publication_recovery_scope.Registry_entry_unhealthy _ ->
       Keeper_request_failure.Registry_entry_unhealthy
   in
-  Turn_failed
-    { result =
-        tool_result_error_data
-          ~class_
-          ~tool_name:Keeper_tool_name.(to_string Keeper_msg)
-          (`Assoc
-             [ "error", `String "keeper_turn_resources_unavailable"
-             ; ( "failure_class"
-               , `String (Tool_result.tool_failure_class_to_string class_) )
-             ; "detail", `String detail
-             ])
-    ; failure =
-        { Keeper_request_failure.cause =
-            Keeper_request_failure.Turn_resources_unavailable { resource; detail }
-        }
-    ; turn_ref = None
-    }
+  dispatch_failed ~class_:Tool_result.Dependency_unavailable
+    (Keeper_request_failure.Turn_resources_unavailable { resource; detail })
 ;;
 
 let require_registered_keeper ~base_path ~name ~action =
@@ -378,7 +343,7 @@ let preflight_keeper_delegate ctx request =
 
     The wrapper is intentionally thin: it does not duplicate metrics,
     receipt, or meta writes — those remain in
-    [run_keeper_invocation_turn_admitted].  It only restores FSM observability so
+    [handle_keeper_msg_admitted].  It only restores FSM observability so
     direct and autonomous turns share the same state-machine read model. *)
 let run_direct_turn_with_fsm ~base_path ~(keeper_name : string) ~(turn_id : int) f =
   Keeper_turn_fsm.emit_transition
@@ -459,7 +424,6 @@ let run_keeper_invocation_turn_admitted_inner
       ~(input_speaker : Keeper_input_speaker.t)
       ~(input_writers : Outside_text_writer.identity list)
       ~(input_marker : Keeper_input_marker.t)
-      ?on_text_delta
       ?on_event
       ?on_tool_stream_observation
       ?on_tool_result_ready
@@ -472,25 +436,6 @@ let run_keeper_invocation_turn_admitted_inner
   : dispatch
   =
   let request = Keeper_invocation_contract.direct_message_request direct_message in
-  let on_event =
-    match on_event with
-    | Some cb -> Some cb
-    | None ->
-        (match on_text_delta with
-         | None -> None
-         | Some cb -> Some (fun (evt : Agent_core.Types.sse_event) ->
-             match evt with
-             | Agent_core.Types.ContentBlockDelta { delta = TextDelta text; _ } -> cb text
-             | Agent_core.Types.ContentBlockDelta { delta = (Agent_core.Types.TextSnapshot _ | ((Agent_core.Types.ThinkingDelta _ | Agent_core.Types.ThinkingSnapshot _) | (Agent_core.Types.ThinkingSignatureDelta _ | (Agent_core.Types.RedactedThinkingSnapshot _ | (Agent_core.Types.ReasoningDetailsDelta _ | (Agent_core.Types.InputJsonDelta _ | (Agent_core.Types.InputJsonSnapshot _ | Agent_core.Types.MediaDelta _)))))));_}
-             | Agent_core.Types.MessageStop | Agent_core.Types.InlineContentReplay _ | Agent_core.Types.ResponsesOutputItems _ | Agent_core.Types.PromptProgress _ | Agent_core.Types.Ping | Agent_core.Types.Connected
-             | Agent_core.Types.MessageStart _ | Agent_core.Types.ContentBlockStart _
-             | Agent_core.Types.ContentBlockStop _ | Agent_core.Types.MessageDelta _
-             | Agent_core.Types.SSEError _ | Agent_core.Types.NDJSONError _
-             | Agent_core.Types.SSEParseFailed _ | Agent_core.Types.SSEUndeclaredReasoningMember _ | Agent_core.Types.NDJSONParseFailed _
-             | Agent_core.Types.SSEUnknownEventType _ | Agent_core.Types.SSEUnsupportedPart _
-             | Agent_core.Types.SSEUnsupportedResponse _ | Agent_core.Types.Timeout _
-             | Agent_core.Types.StreamIncomplete _ -> ()))
-  in
   let name = Keeper_invocation_contract.target_name request in
   let message = Keeper_invocation_contract.prompt request in
   (* One admitted operation owns the observation state across all provider
@@ -1221,13 +1166,8 @@ let run_keeper_invocation_turn_admitted_inner
                   commit_ended_turn ();
                   restart_keepalive_after_message_turn ctx meta;
                   Progress.stop_tracking turn_task_id;
-                  dispatch_ok
-                  @@ Tool_result.make_deferred ~tool_name:"masc_keeper_msg"
-                    ~start_time:(Tool_timing.start ())
-                    ~data:(`Assoc ["reply", `String words_before_waiting;
-                      Keeper_turn_outcome.wire_key, `String (Keeper_turn_outcome.to_label Keeper_turn_outcome.Awaiting_gate_approval);
-                      Keeper_turn_outcome.turn_ref_wire_key, Ids.Turn_ref.to_yojson turn_ref;
-                      "tool_call_evidence", `List []]) ()
+                  answered ~text:words_before_waiting ~turn_ref
+                    Keeper_turn_outcome.Awaiting_gate_approval
                 | Ok false ->
 		            match run_result with
             | Error _ when Option.is_some !deferred_lane ->
@@ -1247,15 +1187,7 @@ let run_keeper_invocation_turn_admitted_inner
                    (Keeper_request_failure.Turn_continuation_unpersisted
                       { stage = Keeper_request_failure.Runtime_continuation_defer; detail })
                | Ok () ->
-                 dispatch_ok
-                 @@ Tool_result.make_deferred ~tool_name:"masc_keeper_msg"
-                   ~start_time:(Tool_timing.start ())
-                   ~data:(`Assoc [
-                     "reply", `String "";
-                     Keeper_turn_outcome.wire_key,
-                       `String (Keeper_turn_outcome.to_label Keeper_turn_outcome.Continuation_checkpoint);
-                     Keeper_turn_outcome.turn_ref_wire_key, Ids.Turn_ref.to_yojson turn_ref;
-                     "tool_call_evidence", `List []]) ())
+                 answered ~turn_ref Keeper_turn_outcome.Continuation_checkpoint)
             | Error _
               when !input_restart_requested ->
               let deferred =
@@ -1273,15 +1205,7 @@ let run_keeper_invocation_turn_admitted_inner
                    (Keeper_request_failure.Turn_continuation_unpersisted
                       { stage = Keeper_request_failure.Runtime_continuation_defer; detail })
                | Ok () ->
-                 dispatch_ok
-                 @@ Tool_result.make_deferred ~tool_name:"masc_keeper_msg"
-                   ~start_time:(Tool_timing.start ())
-                   ~data:(`Assoc [
-                     "reply", `String "";
-                     Keeper_turn_outcome.wire_key,
-                       `String (Keeper_turn_outcome.to_label Keeper_turn_outcome.Input_restart);
-                     Keeper_turn_outcome.turn_ref_wire_key, Ids.Turn_ref.to_yojson turn_ref;
-                     "tool_call_evidence", `List []]) ())
+                 answered ~turn_ref Keeper_turn_outcome.Input_restart)
             | Error err ->
               let preparation_retained =
                 match Keeper_internal_error.guidance_preparation_failure err, resume with
@@ -1400,57 +1324,14 @@ let run_keeper_invocation_turn_admitted_inner
               restart_keepalive_after_message_turn ctx updated_meta;
               Progress.Tracker.complete turn_tracker
                 ~message:(Printf.sprintf "Turn completed: %d tool calls" (Keeper_agent_result.tool_call_count result)) ();
-              let reply_json =
-                let surface_model_used = Keeper_agent_run.runtime_lane_label in
-                let tool_call_evidence =
-                  result.tool_calls
-                  |> List.filter_map (fun detail ->
-                         match detail.Keeper_agent_run.route_evidence with
-                         | Some _ ->
-                             Some
-                               (Keeper_agent_run.tool_call_detail_to_json
-                                  detail)
-                         | None -> None)
-                in
-                let terminal_effect_fields =
-                  match result.terminal_effect_receipt with
-                  | Some (Keeper_tool_execution.Surface_post_completed target) ->
-                    [ ( Keeper_surface_post.delivery_target_wire_key
-                      , Keeper_surface_post.delivery_target_to_yojson
-                          (Keeper_surface_post.delivery_target_of_post_target
-                             target) )
-                    ]
-                  | Some (Keeper_tool_execution.Receipt_wait_requested _) | None -> []
-                in
-                `Assoc ([
-                  ("reply", `String result.response_text);
-                  ( Keeper_turn_outcome.wire_key,
-                    `String
-                      (Keeper_turn_outcome.to_label
-                         result.turn_outcome) );
-                  ("model", `String surface_model_used);
-                  ("turns", `Int result.turn_count);
-                  ( "tool_call_evidence",
-                    `List tool_call_evidence );
-                  ( "usage"
-                  , Option.fold
-                      ~none:`Null
-                      ~some:Keeper_usage_resolution.to_json
-                      updated_meta.runtime.last_usage_resolution );
-                  (* The turn's join key, minted once from the
-                     pre-turn snapshot above. The server persists it on the
-                     chat row via append_turn ?turn_ref. *)
-                  ( Keeper_turn_outcome.turn_ref_wire_key,
-                    Ids.Turn_ref.to_yojson turn_ref );
-                ] @ terminal_effect_fields)
+              let delivered_to =
+                match result.terminal_effect_receipt with
+                | Some (Keeper_tool_execution.Surface_post_completed target) ->
+                  Some (Keeper_surface_post.delivery_target_of_post_target target)
+                | Some (Keeper_tool_execution.Receipt_wait_requested _) | None -> None
               in
-              (if checkpoint_yield then
-                 dispatch_ok
-                   (Tool_result.make_deferred ~tool_name:"masc_keeper_msg"
-                     ~start_time:(Tool_timing.start ()) ~data:reply_json ())
-               else
-                 dispatch_ok ?reply_capture:settlement.reply_capture
-                   (tool_result_ok_data reply_json)))
+              answered ~text:result.response_text ?delivered_to
+                ?reply_capture:settlement.reply_capture ~turn_ref result.turn_outcome)
 
 ))))
 
@@ -1472,12 +1353,12 @@ let run_keeper_invocation_turn_admitted_inner
    exceptional exit. Its own failure must not replace the turn's result or
    mask an in-flight cancellation, so it is swallowed and logged the way the
    autonomous lane's turn cleanup does. *)
-let run_keeper_invocation_turn_admitted
+let handle_keeper_msg_admitted
       ~operation_id
+      ~admission_token:_
       ~input_speaker
       ~input_writers
       ~input_marker
-      ?on_text_delta
       ?on_event
       ?on_tool_stream_observation
       ?on_tool_result_ready
@@ -1485,8 +1366,8 @@ let run_keeper_invocation_turn_admitted
       ?event_bus
       ?continuation_channel
       ~chat_writer
-      ~direct_message
       ctx
+      direct_message
   : dispatch
   =
   let base_path = ctx.config.base_path in
@@ -1555,7 +1436,6 @@ let run_keeper_invocation_turn_admitted
       ~input_speaker
       ~input_writers
       ~input_marker
-      ?on_text_delta
       ?on_event
       ?on_tool_stream_observation
       ?on_tool_result_ready
@@ -1568,38 +1448,4 @@ let run_keeper_invocation_turn_admitted
   in
   run_observed_dispatch ~name
     ~continuation_committed:(fun () -> !continuation_committed) ~finish invoke
-;;
-
-let handle_keeper_msg_admitted
-      ~operation_id
-      ~admission_token:_
-      ~input_speaker
-      ~input_writers
-      ~input_marker
-      ?on_text_delta
-      ?on_event
-      ?on_tool_stream_observation
-      ?on_tool_result_ready
-      ?approval_gate
-      ?event_bus
-      ?continuation_channel
-      ~chat_writer
-      ctx
-      direct_message
-  =
-  run_keeper_invocation_turn_admitted
-    ~operation_id
-    ~input_speaker
-    ~input_writers
-    ~input_marker
-    ?on_text_delta
-    ?on_event
-    ?on_tool_stream_observation
-    ?on_tool_result_ready
-    ?approval_gate
-    ?event_bus
-    ?continuation_channel
-    ~chat_writer
-    ~direct_message
-    ctx
 ;;

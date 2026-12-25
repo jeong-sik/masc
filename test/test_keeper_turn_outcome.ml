@@ -1,25 +1,24 @@
-(* producer-typed turn outcome.
-
-   The reply payload's [turn_outcome] field is the only carrier of the
-   checkpoint/visible/no-visible distinction; the legacy "Continuation
-   checkpoint saved;" prefix sniff is deleted.  These tests pin:
-   - the closed label codec (round-trip, unknown -> None),
-   - the stop_reason -> outcome mapping (single mapping site),
-   - response_text-aware result-surface classification,
-   - payload decode policy: absent/malformed/unknown fails closed,
-   - prefix deadness: checkpoint-shaped reply TEXT alone never
-     classifies as a checkpoint. *)
+(* What a turn answered, and what of it a reader and the chat rows get. *)
 
 open Alcotest
 
 module TO = Masc.Keeper_turn_outcome
-module Ops = Masc.Keeper_tool_surface_ops
 module Rows = Server_keeper_chat_rows
 
 let outcome : TO.t testable =
   testable
     (fun fmt t -> Format.pp_print_string fmt (TO.to_label t))
     TO.equal
+
+let answer ?(text = "") ?delivered_to turn_outcome : Masc.Keeper_turn.answer =
+  { text
+  ; turn_outcome
+  ; turn_ref = Ids.Turn_ref.make ~trace_id:"an-answer" ~absolute_turn:3
+  ; delivered_to
+  ; reply_capture = None
+  }
+
+let public_reply = Server_keeper_chat_reply.public_reply ~redact_text:Fun.id
 
 let all =
   [ TO.Visible_reply
@@ -151,135 +150,27 @@ let test_external_effect_completed_has_no_direct_reply_error () =
   check bool "a turn that only thought has nothing to show" true
     (Rows.shows_nothing ~reply:"" ~turn_outcome:TO.No_visible_reply None)
 
-let test_canonical_payload_carries_delivery_target () =
-  let turn_ref = Ids.Turn_ref.make ~trace_id:"post-target" ~absolute_turn:3 in
-  let body_for outcome target_json =
-    `Assoc
-      ([ "reply", `String ""
-       ; TO.wire_key, `String (TO.to_label outcome)
-       ; TO.turn_ref_wire_key, Ids.Turn_ref.to_yojson turn_ref
-       ]
-       @ target_json)
-    |> Yojson.Safe.to_string
-  in
-  let body_with = body_for TO.Terminal_effect_settled in
-  let receipt =
-    [ Masc.Keeper_surface_post.delivery_target_wire_key, `Assoc [ "kind", `String "dashboard" ] ]
-  in
-  List.iter (fun (outcome, target, expected) ->
-    match Server_routes_http_keeper_stream.For_testing.canonical_reply_payload_of_body ~redact_text:Fun.id
-            (body_for outcome target) with
-    | Error error -> fail (Server_keeper_chat_reply.canonical_reply_payload_error_to_string error)
-    | Ok reply ->
-      check string "persistence and projection preserve a confirmed effect"
-        expected (Masc.Keeper_chat_notice.to_wire (Server_routes_http_keeper_stream.For_testing.projection_failure_issue reply)))
-    [ TO.Terminal_effect_settled, receipt, "effect_committed"
-    ; TO.Continuation_checkpoint, receipt, "effect_committed"
-    ; TO.Continuation_checkpoint, [], "check_effect"
-    ; TO.Visible_reply, [], "check_effect" ];
-  (match
-     Server_routes_http_keeper_stream.For_testing.canonical_reply_payload_of_body ~redact_text:Fun.id
-       (body_with
-          [ ( Masc.Keeper_surface_post.delivery_target_wire_key
-            , `Assoc [ "kind", `String "dashboard" ] )
-          ])
-   with
-   | Ok canonical ->
-     (match canonical.external_effect_target with
-      | Some Masc.Keeper_surface_post.Delivered_to_dashboard -> ()
-      | Some _ | None ->
-        fail "dashboard delivery target was not decoded from the payload")
-   | Error error ->
-     fail
-       (Server_keeper_chat_reply.canonical_reply_payload_error_to_string
-          error));
-  (* The outcome and the receipt come from the same terminal_effect_state
-     (keeper_agent_run.ml), so a completed external effect always serializes
-     its target. A payload claiming the outcome without one is rejected rather
-     than projected as a null destination. *)
-  (match
-     Server_routes_http_keeper_stream.For_testing.canonical_reply_payload_of_body ~redact_text:Fun.id
-       (body_with [])
-   with
-   | Error (Server_keeper_chat_reply.Missing_payload_field field) ->
-     check string "the missing field is named" "external_effect_target" field
-   | Error other ->
-     fail
-       (Server_keeper_chat_reply.canonical_reply_payload_error_to_string
-          other)
-   | Ok _ ->
-     fail "External_effect_completed without a target must be rejected");
-  (* Absence is the ordinary shape for every other outcome. *)
-  (match
-     Server_routes_http_keeper_stream.For_testing.canonical_reply_payload_of_body ~redact_text:Fun.id
-       (body_for TO.Visible_reply [])
-   with
-   | Ok canonical ->
-     (match canonical.external_effect_target with
-      | None -> ()
-      | Some _ -> fail "a visible reply carries no delivery target")
-   | Error error ->
-     fail
-       (Server_keeper_chat_reply.canonical_reply_payload_error_to_string
-          error));
-  (* The other direction: a target on an outcome that completed no external
-     effect is rejected, so [Some] alone proves the outcome. *)
-  (match
-     Server_routes_http_keeper_stream.For_testing.canonical_reply_payload_of_body ~redact_text:Fun.id
-       (body_for TO.Visible_reply
-          [ ( Masc.Keeper_surface_post.delivery_target_wire_key
-            , `Assoc [ "kind", `String "dashboard" ] )
-          ])
-   with
-   | Error (Server_keeper_chat_reply.Invalid_external_effect_target _) -> ()
-   | Error error ->
-     fail
-       (Server_keeper_chat_reply.canonical_reply_payload_error_to_string
-          error)
-   | Ok _ -> fail "a delivery target on a visible reply must reject the payload");
-  match
-    Server_routes_http_keeper_stream.For_testing.canonical_reply_payload_of_body ~redact_text:Fun.id
-      (body_with
-         [ ( Masc.Keeper_surface_post.delivery_target_wire_key
-           , `Assoc [ "kind", `String "telegram" ] )
-         ])
-  with
-  | Error (Server_keeper_chat_reply.Invalid_external_effect_target _) -> ()
-  | Error error ->
-    fail
-      (Server_keeper_chat_reply.canonical_reply_payload_error_to_string
-         error)
-  | Ok _ -> fail "unknown delivery target kind must reject the payload"
+let test_a_late_failure_keeps_a_confirmed_delivery () =
+  List.iter
+    (fun (answer, expected) ->
+       check string "a failure after the turn says what was delivered" expected
+         (Masc.Keeper_chat_notice.to_wire
+            (Server_keeper_chat_reply.projection_failure_issue (public_reply answer))))
+    [ ( answer ~delivered_to:Masc.Keeper_surface_post.Delivered_to_dashboard
+          TO.Terminal_effect_settled
+      , "effect_committed" )
+    ; ( answer ~delivered_to:Masc.Keeper_surface_post.Delivered_to_dashboard
+          TO.Continuation_checkpoint
+      , "effect_committed" )
+    ; answer TO.Continuation_checkpoint, "check_effect"
+    ; answer TO.Visible_reply, "check_effect"
+    ]
 
-let test_external_effect_status_survives_server_projection () =
-  (* A run that stops for an approval without a word still ends its turn. *)
-  let turn_outcome = TO.Awaiting_gate_approval in
-  let turn_ref = Ids.Turn_ref.make ~trace_id:"gate-ack" ~absolute_turn:2 in
-  let body =
-    `Assoc
-      [ "reply", `String ""
-      ; TO.wire_key, `String (TO.to_label turn_outcome)
-      ; TO.turn_ref_wire_key, Ids.Turn_ref.to_yojson turn_ref
-      ]
-    |> Yojson.Safe.to_string
-  in
-  match
-    Server_routes_http_keeper_stream.For_testing.canonical_reply_payload_of_body ~redact_text:Fun.id body
-  with
-  | Error error ->
-    fail
-      (Server_keeper_chat_reply.canonical_reply_payload_error_to_string
-         error)
-  | Ok canonical ->
-    check outcome "server preserves typed Gate wait" TO.Awaiting_gate_approval
-      canonical.turn_outcome;
-    check string "server keeps control status out of reply text" "" canonical.visible_reply;
-    check bool "server accepts typed control status without prose" false
-      (Rows.shows_nothing ~reply:canonical.visible_reply
-         ~turn_outcome:canonical.turn_outcome None);
-    check string "typed Gate wait keeps the exact turn ref"
-      (Ids.Turn_ref.to_string turn_ref)
-      (Ids.Turn_ref.to_string canonical.turn_ref)
+let test_a_wordless_wait_for_an_approval_still_ends_its_turn () =
+  let reply = public_reply (answer TO.Awaiting_gate_approval) in
+  check outcome "the wait stays typed" TO.Awaiting_gate_approval reply.turn_outcome;
+  check bool "it is not a missing reply" false
+    (Rows.shows_nothing ~reply:reply.visible_reply ~turn_outcome:reply.turn_outcome None)
 
 let test_visible_caption_and_media_persist_as_complete_body () =
   let media = Masc.Keeper_chat_blocks.Image { src = "/media/generated.png"; cap = None; mime_type = None } in
@@ -773,180 +664,66 @@ let test_terminal_externalization_failure_contract () =
   | Some _ | None ->
     fail "an over-budget completed output was not recorded as an inline budget failure"
 
-let payload fields = Some (`Assoc fields)
+let kept_rows : Rows.kept testable =
+  testable
+    (fun fmt (kept : Rows.kept) ->
+       match kept with
+       | Answer words -> Format.fprintf fmt "Answer %S" words
+       | Row_without_answer words -> Format.fprintf fmt "Row_without_answer %S" words
+       | Words_before_waiting words -> Format.fprintf fmt "Words_before_waiting %S" words
+       | Tool_calls_only -> Format.pp_print_string fmt "Tool_calls_only")
+    ( = )
 
-let decoded_exn payload =
-  match TO.of_reply_payload payload with
-  | Ok outcome -> outcome
-  | Error error -> fail (TO.decode_error_to_string error)
-
-let check_decode_error label expected payload =
-  match TO.of_reply_payload payload with
-  | Error actual -> check bool label true (actual = expected)
-  | Ok actual ->
-    failf "%s: unexpectedly decoded %s" label (TO.to_label actual)
-
-let test_payload_decode () =
-  check_decode_error "no payload fails closed" TO.Payload_missing None;
-  check_decode_error "field absent fails closed" TO.Turn_outcome_missing
-    (payload [ ("reply", `String "hi") ]);
-  check outcome "checkpoint label" TO.Continuation_checkpoint
-    (decoded_exn
-       (payload [ (TO.wire_key, `String "continuation_checkpoint") ]));
-  check outcome "visible label" TO.Visible_reply
-    (decoded_exn
-       (payload [ (TO.wire_key, `String "visible_reply") ]));
-  check outcome "completed external effect label" TO.Terminal_effect_settled
-    (decoded_exn
-       (payload [ (TO.wire_key, `String "external_effect_completed") ]));
-  check outcome "no visible reply label" TO.No_visible_reply
-    (decoded_exn
-       (payload [ (TO.wire_key, `String "no_visible_reply") ]));
-  check_decode_error "unknown label fails closed"
-    (TO.Turn_outcome_unknown "deferred")
-    (payload [ (TO.wire_key, `String "deferred") ]);
-  check_decode_error "duplicate label fails closed" TO.Turn_outcome_duplicate
-    (payload
-       [ (TO.wire_key, `String "visible_reply")
-       ; (TO.wire_key, `String "no_visible_reply")
-       ]);
-  check_decode_error "non-string label fails closed" TO.Turn_outcome_not_string
-    (payload [ (TO.wire_key, `Int 1) ]);
-  check_decode_error "non-object payload fails closed" TO.Payload_not_object
-    (Some (`List []))
-
-let checkpoint_text =
-  "Continuation checkpoint saved; keeper remains scheduled for the next \
-   cycle."
-
-(* The reply text no longer participates in classification: a reply that
-   *looks* like the synthetic notice but is declared visible stays
-   visible, and the declared checkpoint suppresses regardless of text. *)
-let test_prefix_is_dead () =
-  check outcome "checkpoint-shaped text, declared visible"
-    TO.Visible_reply
-    (decoded_exn
-       (payload
-          [ ("reply", `String checkpoint_text);
-            (TO.wire_key, `String "visible_reply")
-          ]));
-  check outcome "ordinary text, declared checkpoint"
-    TO.Continuation_checkpoint
-    (decoded_exn
-       (payload
-         [ ("reply", `String "all done");
-           (TO.wire_key, `String "continuation_checkpoint")
-          ]));
-  check outcome "ordinary text, declared no visible reply"
-    TO.No_visible_reply
-    (decoded_exn
-       (payload
-          [ ("reply", `String "all done");
-            (TO.wire_key, `String "no_visible_reply")
-          ]))
-
-let kept_row name ~turn_outcome ~reply expected =
-  match Rows.kept_of_reply ~waits:false ~turn_outcome ~reply with
-  | Rows.Row_without_answer observed -> check string name expected observed
-  | Rows.Answer _ | Rows.Words_before_waiting _ | Rows.Tool_calls_only ->
-    fail (name ^ ": the keeper's words were dropped")
-
-(* Pending control boundaries retain the response while execution continues.
-   Completed terminal tools own their delivery instead. *)
-let test_control_turn_keeps_spoken_words () =
+let test_the_rows_every_reply_leaves () =
   let words = "    첫 줄\n    둘째 줄  \n\n" in
-  kept_row "continuation checkpoint keeps the words"
-    ~turn_outcome:TO.Continuation_checkpoint ~reply:words words;
-  kept_row "pending external effect keeps the words"
-    ~turn_outcome:TO.Awaiting_gate_approval ~reply:words words
+  let leaves name ~waits ~reply expected =
+    List.iter
+      (fun turn_outcome ->
+         check kept_rows (name ^ ", " ^ TO.to_label turn_outcome) (expected turn_outcome)
+           (Rows.kept_of_reply ~waits ~turn_outcome ~reply))
+      all
+  in
+  leaves "last run, with words" ~waits:false ~reply:words (function
+    | TO.Visible_reply -> Rows.Answer words
+    | Continuation_checkpoint | Awaiting_gate_approval -> Row_without_answer words
+    | No_visible_reply -> Row_without_answer ""
+    | Terminal_effect_settled | Input_restart | Handed_to_next_turn -> Tool_calls_only);
+  leaves "the request waits, with words" ~waits:true ~reply:words (function
+    | TO.Awaiting_gate_approval -> Rows.Words_before_waiting words
+    | Visible_reply | Continuation_checkpoint | No_visible_reply | Terminal_effect_settled
+    | Input_restart | Handed_to_next_turn -> Tool_calls_only);
+  List.iter
+    (fun blank ->
+       leaves "last run, without words" ~waits:false ~reply:blank (function
+         | TO.Visible_reply | Continuation_checkpoint | Awaiting_gate_approval
+         | No_visible_reply -> Rows.Row_without_answer ""
+         | Terminal_effect_settled | Input_restart | Handed_to_next_turn -> Tool_calls_only);
+       leaves "the request waits, without words" ~waits:true ~reply:blank (fun _ ->
+         Rows.Tool_calls_only))
+    [ ""; " \n" ]
 
 let test_terminal_tool_owns_public_reply () =
   let diagnostic = "I should explain the operator's intent before ending the turn." in
-  let turn_ref = Ids.Turn_ref.make ~trace_id:"terminal-tool-ownership" ~absolute_turn:5 in
-  let receipt_key = Masc.Keeper_surface_post.delivery_target_wire_key in
-  let source_payload =
-    `Assoc
-      [ "reply", `String diagnostic
-      ; TO.wire_key, `String (TO.to_label TO.Terminal_effect_settled)
-      ; TO.turn_ref_wire_key, Ids.Turn_ref.to_yojson turn_ref
-      ; receipt_key, `Assoc [ "kind", `String "dashboard" ]
-      ]
+  let settled =
+    public_reply
+      (answer ~text:diagnostic ~delivered_to:Masc.Keeper_surface_post.Delivered_to_dashboard
+         TO.Terminal_effect_settled)
   in
-  let body = Yojson.Safe.to_string source_payload in
-  let canonical =
-    match Server_routes_http_keeper_stream.For_testing.canonical_reply_payload_of_body ~redact_text:Fun.id body with
-    | Ok canonical -> canonical
-    | Error error ->
-      fail (Server_keeper_chat_reply.canonical_reply_payload_error_to_string error)
-  in
-  check string "source diagnostics remain intact" diagnostic
-    Yojson.Safe.Util.(source_payload |> member "reply" |> to_string);
-  check outcome "settled ownership is preserved" TO.Terminal_effect_settled
-    canonical.turn_outcome;
-  check string "terminal Reply_details source contains no second reply" ""
-    canonical.visible_reply;
-  check bool "delivery receipt remains available" true
-    (canonical.external_effect_target = Some Masc.Keeper_surface_post.Delivered_to_dashboard);
-  let ordinary_body =
-    `Assoc
-      [ "reply", `String diagnostic
-      ; TO.wire_key, `String (TO.to_label TO.Visible_reply)
-      ; TO.turn_ref_wire_key, Ids.Turn_ref.to_yojson turn_ref
-      ]
-    |> Yojson.Safe.to_string
-  in
-  (match Server_routes_http_keeper_stream.For_testing.canonical_reply_payload_of_body
-           ~redact_text:Fun.id ordinary_body with
-   | Ok ordinary ->
-     check string "identical words remain public for a reply-owned outcome"
-       diagnostic ordinary.visible_reply
-   | Error error -> fail (Server_keeper_chat_reply.canonical_reply_payload_error_to_string error));
-  (* Even an unprojected source string cannot bypass the persistence decision. *)
-  check bool "terminal tool delivery writes no assistant row" true
-    (Rows.kept_of_reply ~waits:false ~turn_outcome:canonical.turn_outcome ~reply:diagnostic
-     = Rows.Tool_calls_only);
+  check string "the words beside the tool are not a second reply" "" settled.visible_reply;
+  check bool "the delivery stays known" true
+    (settled.delivered_to = Some Masc.Keeper_surface_post.Delivered_to_dashboard);
+  check string "the same words are the reply when no tool delivered one" diagnostic
+    (public_reply (answer ~text:diagnostic TO.Visible_reply)).visible_reply;
   match Masc.Keeper_chat_blocks.connector_projection
-          ~turn_outcome:canonical.turn_outcome ~reply:(Some diagnostic) with
+          ~turn_outcome:settled.turn_outcome ~reply:(Some diagnostic) with
   | Masc.Keeper_chat_blocks.Connector_no_visible_reply -> ()
   | _ -> fail "connector and HTTP disagree on terminal tool reply ownership"
 
-let test_wordless_control_turn_delivery () =
-  (* A wordless checkpoint still writes its row: the typed status block is the
-     row's content. A wordless completed effect writes no row at all, because
-     its tool-call record is the whole of what the turn did. *)
-  kept_row "wordless checkpoint still writes a row"
-    ~turn_outcome:TO.Continuation_checkpoint ~reply:"" "";
-  kept_row "wordless pending effect still writes a row"
-    ~turn_outcome:TO.Awaiting_gate_approval ~reply:"" "";
-  check bool "a wordless completed effect writes no assistant row" true
-    (Rows.kept_of_reply ~waits:false ~turn_outcome:TO.Terminal_effect_settled ~reply:""
-     = Rows.Tool_calls_only)
-
-(* The next turn writes and sends the answer, so this end of the request is
-   neither a missing reply nor a row of its own. *)
+(* The next turn writes and sends the answer. *)
 let test_a_handed_over_request_is_no_missing_reply () =
-  let body =
-    `Assoc
-      [ "reply", `String ""
-      ; TO.wire_key, `String (TO.to_label TO.Handed_to_next_turn)
-      ; ( TO.turn_ref_wire_key
-        , Ids.Turn_ref.to_yojson (Ids.Turn_ref.make ~trace_id:"handed-over" ~absolute_turn:7) )
-      ]
-    |> Yojson.Safe.to_string
-  in
-  let module Stream = Server_routes_http_keeper_stream.For_testing in
-  let canonical =
-    match Stream.canonical_reply_payload_of_body ~redact_text:Fun.id body with
-    | Ok canonical -> canonical
-    | Error error -> fail (Server_keeper_chat_reply.canonical_reply_payload_error_to_string error)
-  in
+  let reply = public_reply (answer TO.Handed_to_next_turn) in
   check bool "it is not a failed reply" false
-    (Rows.shows_nothing ~reply:canonical.visible_reply ~turn_outcome:canonical.turn_outcome
-       None);
-  check bool "it writes no answer row" true
-    (Rows.kept_of_reply ~waits:false ~turn_outcome:canonical.turn_outcome
-       ~reply:canonical.visible_reply
-     = Rows.Tool_calls_only)
+    (Rows.shows_nothing ~reply:reply.visible_reply ~turn_outcome:reply.turn_outcome None)
 
 let test_media_only_queued_reply_uses_delivery_path () =
   let media =
@@ -955,8 +732,7 @@ let test_media_only_queued_reply_uses_delivery_path () =
           { src = "/media/generated.png"; cap = None; mime_type = None } ]
   in
   check bool "media alone is something to show" false
-    (Rows.shows_nothing ~reply:"" ~turn_outcome:TO.No_visible_reply media);
-  kept_row "a reply of media alone has a row" ~turn_outcome:TO.No_visible_reply ~reply:"" ""
+    (Rows.shows_nothing ~reply:"" ~turn_outcome:TO.No_visible_reply media)
 
 let test_media_continuation_uses_assistant_delivery_path () =
   (* A continuation with accumulated media still persists one assistant row:
@@ -1009,8 +785,6 @@ let test_continuation_status_uses_assistant_delivery_path () =
         ]
     ]
 
-let body fields = `Assoc fields
-
 let test_connector_projection_keeps_external_wait_typed () =
   let project reply =
     Masc.Keeper_chat_blocks.connector_projection ~turn_outcome:TO.Awaiting_gate_approval ~reply in
@@ -1048,21 +822,6 @@ let test_connector_projection_suppresses_completed_external_effect () =
   | Connector_no_visible_reply -> ()
   | Connector_status _ | Connector_text _ | Connector_waiting_text _ ->
     fail "completed external effect must not emit a duplicate connector reply"
-
-let test_direct_reply_projection_keeps_external_wait_typed () =
-  match
-    Ops.direct_reply_projection
-      (body
-         [ ("reply", `String "")
-         ; ("turn_outcome", `String "external_effect_pending")
-         ])
-  with
-  | Ok (Connector_status { kind = Awaiting_gate_approval }) -> ()
-  | Ok (Connector_status { kind = Continuation_checkpoint })
-  | Ok (Connector_text _ | Connector_waiting_text _ | Connector_no_visible_reply) ->
-    fail "direct reply collapsed external-effect wait into silence"
-  | Error error ->
-    fail (Ops.direct_reply_decode_error_to_string error)
 
 (* A reply the provider did not stream is published as deltas cut from the
    stored reply, and Discord and Slack post those deltas joined. The joined
@@ -1114,10 +873,10 @@ let () =
             test_receipt_wait_ends_the_turn_on_a_checkpoint;
           test_case "completed external effect has no direct reply error" `Quick
             test_external_effect_completed_has_no_direct_reply_error;
-          test_case "external effect status survives server projection" `Quick
-            test_external_effect_status_survives_server_projection;
-          test_case "canonical payload carries the delivery target" `Quick
-            test_canonical_payload_carries_delivery_target;
+          test_case "a wordless wait for an approval still ends its turn" `Quick
+            test_a_wordless_wait_for_an_approval_still_ends_its_turn;
+          test_case "a late failure keeps a confirmed delivery" `Quick
+            test_a_late_failure_keeps_a_confirmed_delivery;
           test_case "external effect status becomes persisted chat block" `Quick
             test_external_effect_status_becomes_persisted_chat_block;
           test_case "words before an approval replace the status block" `Quick
@@ -1143,16 +902,12 @@ let () =
           test_case "terminal externalization failure contract" `Quick
             test_terminal_externalization_failure_contract;
         ] );
-      ( "payload_decode",
+      ( "reader",
         [
-          test_case "decode policy" `Quick test_payload_decode;
-          test_case "prefix is dead" `Quick test_prefix_is_dead;
-          test_case "control turn keeps the keeper's words" `Quick
-            test_control_turn_keeps_spoken_words;
+          test_case "the rows every reply leaves" `Quick
+            test_the_rows_every_reply_leaves;
           test_case "terminal tool owns the public reply" `Quick
             test_terminal_tool_owns_public_reply;
-          test_case "wordless control turn delivery" `Quick
-            test_wordless_control_turn_delivery;
           test_case "a handed-over request is no missing reply" `Quick
             test_a_handed_over_request_is_no_missing_reply;
           test_case "media-only queued reply uses delivery path" `Quick
@@ -1166,7 +921,7 @@ let () =
           test_case "continuation status persists as a chat block" `Quick
             test_continuation_status_becomes_persisted_chat_block;
         ] );
-      ( "direct_reply",
+      ( "connector",
         [
           test_case "connector projection keeps external wait typed" `Quick
             test_connector_projection_keeps_external_wait_typed;
@@ -1174,8 +929,6 @@ let () =
             test_connector_projection_keeps_continuation_typed;
           test_case "connector projection suppresses completed effect" `Quick
             test_connector_projection_suppresses_completed_external_effect;
-          test_case "direct reply keeps external wait typed" `Quick
-            test_direct_reply_projection_keeps_external_wait_typed;
         ] );
       ( "reply chunks",
         [

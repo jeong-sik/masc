@@ -601,8 +601,6 @@ let delivery_target_of_yojson json =
      | None -> Error "delivery target is missing kind")
   | _ -> Error "delivery target must be a JSON object"
 
-let delivery_target_wire_key = "external_effect_target"
-
 let resolve_target ~surface ~channel_id ?continuation_channel
     ?requested_thread_ts ?native_reply
     ?(discord_thread_parent = fun (_ : string) -> None)

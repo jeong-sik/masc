@@ -847,8 +847,15 @@ let test_settlement_span () =
 
 let test_direct_dispatch_span () =
   let module Audit = Keeper_transition_audit in
-  let tool_name = "masc_keeper_msg" and start_time = Tool_timing.start () in
-  let settled result = Keeper_turn.Turn_settled { result; reply_capture = None } in
+  let answered turn_outcome =
+    Keeper_turn.Turn_answered
+      { text = ""
+      ; turn_outcome
+      ; turn_ref = Ids.Turn_ref.make ~trace_id:"dispatch-span" ~absolute_turn:1
+      ; delivered_to = None
+      ; reply_capture = None
+      }
+  in
   let check ?(continuation_committed = false) expected outcome dispatch =
     let finishes = ref [] in
     let actual = observe_span ~expected ~outcome:(Some outcome) (fun () ->
@@ -859,13 +866,12 @@ let test_direct_dispatch_span () =
     Alcotest.(check bool) "dispatch passes through" true (actual == dispatch);
     Alcotest.(check bool) "registry and span agree" true (!finishes = [outcome])
   in
-  check None Audit.Turn_substantive (settled (Tool_result.make_ok ~tool_name ~start_time ()));
-  check None Audit.Turn_deferred (settled (Tool_result.make_deferred ~tool_name ~start_time ()));
-  let class_ = Tool_result.Runtime_failure in
-  let result = Tool_result.make_err ~tool_name ~start_time ~class_ "private detail" in
-  check (Some (Tool_result.tool_failure_class_to_string class_)) Audit.Turn_failed (settled result);
+  check None Audit.Turn_substantive (answered Keeper_turn_outcome.Visible_reply);
+  check None Audit.Turn_deferred (answered Keeper_turn_outcome.Continuation_checkpoint);
   let failure = Keeper_request_failure.of_core_error (Agent_core.Error.Internal "not a label") in
-  let failed = Keeper_turn.Turn_failed { result; failure; turn_ref = None } in
+  let failed =
+    Keeper_turn.Turn_failed
+      { failure_class = Tool_result.Runtime_failure; failure; turn_ref = None } in
   let label = Keeper_request_failure.Failure_kind.to_wire
     (Keeper_request_failure.failure_kind failure) in
   check (Some label) Audit.Turn_failed failed;

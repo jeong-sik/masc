@@ -4039,64 +4039,20 @@ let test_keeper_chat_user_only_persists_attachment_refs_not_raw_media () =
           | _ -> fail "expected one persisted user-only attachment")
       | _ -> fail "expected one persisted user message")
 
-let test_canonical_reply_payload_keeps_empty_typed_reply () =
-  let turn_ref =
-    Ids.Turn_ref.make ~trace_id:"canonical-empty" ~absolute_turn:1
-    |> Ids.Turn_ref.to_string
-  in
-  let body =
-    Yojson.Safe.to_string
-      (`Assoc
-        [
-          ("runtime_class", `String "keeper");
-          ("turn_outcome", `String "visible_reply");
-          ("turn_ref", `String turn_ref);
-          ("reply", `String "");
-          ( "tool_call_evidence",
-            `List
-              [
-                `Assoc
-                  [
-                    ("name", `String "keeper_context_status");
-                    ("status", `String "ok");
-                  ];
-              ] );
-        ])
-  in
-  match
-    Server_routes_http_keeper_stream.For_testing.canonical_reply_payload_of_body
-      ~redact_text:Fun.id body
-  with
-  | Error error ->
-    fail
-      (Server_keeper_chat_reply.canonical_reply_payload_error_to_string
-         error)
-  | Ok canonical ->
-    check string "empty reply stays empty" "" canonical.visible_reply;
-    check bool "typed visible outcome is preserved" true
-      (Keeper_turn_outcome.equal canonical.turn_outcome
-         Keeper_turn_outcome.Visible_reply)
-
 let test_continuation_preserves_completed_delivery_without_completing_operation () =
   let turn_ref = Ids.Turn_ref.make ~trace_id:"continuation-with-delivery" ~absolute_turn:2 in
-  let receipt = `Assoc ["kind", `String "dashboard"] in
-  let payload = `Assoc
-      [ "reply", `String "Progress posted; remaining work is saved."
-      ; Keeper_turn_outcome.wire_key,
-        `String (Keeper_turn_outcome.to_label Keeper_turn_outcome.Continuation_checkpoint)
-      ; Keeper_turn_outcome.turn_ref_wire_key, Ids.Turn_ref.to_yojson turn_ref
-      ; Keeper_surface_post.delivery_target_wire_key, receipt ] in
-  let canonical = match Server_routes_http_keeper_stream.For_testing.canonical_reply_payload_of_body
-      ~redact_text:Fun.id (Yojson.Safe.to_string payload) with
-    | Ok value -> value
-    | Error error -> fail (Server_keeper_chat_reply.canonical_reply_payload_error_to_string error) in
-  check bool "delivery evidence does not replace continuation outcome" true
-    (canonical.turn_outcome = Keeper_turn_outcome.Continuation_checkpoint);
-  check bool "completed surface post remains available to event projection" true
-    (canonical.external_effect_target = Some Keeper_surface_post.Delivered_to_dashboard);
+  let reply =
+    Server_keeper_chat_reply.public_reply ~redact_text:Fun.id
+      { text = "Progress posted; remaining work is saved."
+      ; turn_outcome = Keeper_turn_outcome.Continuation_checkpoint
+      ; turn_ref
+      ; delivered_to = Some Keeper_surface_post.Delivered_to_dashboard
+      ; reply_capture = None
+      }
+  in
   check bool "continuation remains a valid direct reply" false
-    (Server_keeper_chat_rows.shows_nothing ~reply:canonical.visible_reply
-       ~turn_outcome:canonical.turn_outcome None);
+    (Server_keeper_chat_rows.shows_nothing ~reply:reply.visible_reply
+       ~turn_outcome:reply.turn_outcome None);
   let checkpoint : Keeper_semantic_execution.official_client_checkpoint =
     { client_kind = Codex; runtime_id = "codex.test"; session_id = "original-thread";
       turn_id = "yielded-turn"; tool_surface_sha256 = String.make 64 'a';
@@ -4139,85 +4095,25 @@ let test_a_handed_over_turn_ends_its_running_operation () =
   | Keeper_operation_runner.Operation_succeeded _ | Keeper_operation_runner.Operation_handed_over _ ->
     fail "a channel that failed was not reported"
 
-let test_canonical_reply_payload_redacts_reply () =
-  let turn_ref =
-    Ids.Turn_ref.make ~trace_id:"canonical-visible" ~absolute_turn:9
-  in
-  let body =
-    Yojson.Safe.to_string
-      (`Assoc
-        [
-          ("runtime_class", `String "keeper");
-          ("turn_outcome", `String "visible_reply");
-          ("turn_ref", Ids.Turn_ref.to_yojson turn_ref);
-          ("reply", `String "    api_key=secret Done.  \n\n");
-        ])
-  in
+let test_public_reply_hides_secrets_and_keeps_whitespace () =
   let redact_text = function
     | "    api_key=secret Done.  \n\n" -> "    api_key=[redacted] Done.  \n\n"
     | text -> text
   in
-  match
-    Server_routes_http_keeper_stream.For_testing.canonical_reply_payload_of_body
-      ~redact_text body
-  with
-  | Error error ->
-    fail
-      (Server_keeper_chat_reply.canonical_reply_payload_error_to_string
-         error)
-  | Ok canonical ->
-    check string "visible reply is redacted without changing whitespace"
-      "    api_key=[redacted] Done.  \n\n"
-      canonical.visible_reply;
-    check string "stream chunk reassembly keeps the same redacted text"
-      canonical.visible_reply
-      (String.concat "" (Server_keeper_chat_reply.split_keeper_reply_chunks
-         canonical.visible_reply));
-    check bool "turn_ref identity is preserved" true
-      (Ids.Turn_ref.equal turn_ref canonical.turn_ref);
-    check bool "turn outcome is unchanged" true
-      (Keeper_turn_outcome.equal canonical.turn_outcome
-         Keeper_turn_outcome.Visible_reply)
-
-let test_canonical_reply_payload_rejects_noncanonical_success_bodies () =
-  let parse body =
-    Server_routes_http_keeper_stream.For_testing.canonical_reply_payload_of_body
-      ~redact_text:Fun.id body
+  let reply =
+    Server_keeper_chat_reply.public_reply ~redact_text
+      { text = "    api_key=secret Done.  \n\n"
+      ; turn_outcome = Keeper_turn_outcome.Visible_reply
+      ; turn_ref = Ids.Turn_ref.make ~trace_id:"public-reply" ~absolute_turn:9
+      ; delivered_to = None
+      ; reply_capture = None
+      }
   in
-  let assert_error label accepts body =
-    match parse body with
-    | Error error when accepts error -> ()
-    | Error error ->
-      failf "%s: unexpected error %s" label
-        (Server_keeper_chat_reply.canonical_reply_payload_error_to_string
-           error)
-    | Ok _ -> failf "%s: malformed success body was accepted" label
-  in
-  assert_error "invalid JSON"
-    (function
-      | Server_keeper_chat_reply.Malformed_reply_json _ -> true
-      | _ -> false)
-    "not-json";
-  assert_error "non-object JSON"
-    (function
-      | Server_keeper_chat_reply.Reply_payload_not_object -> true
-      | _ -> false)
-    {|"raw text"|};
-  assert_error "duplicate reply field"
-    (function
-      | Server_keeper_chat_reply.Duplicate_payload_field "reply" -> true
-      | _ -> false)
-    {|{"reply":"a","reply":"b","turn_outcome":"visible_reply","turn_ref":"trace#1"}|};
-  assert_error "unknown outcome"
-    (function
-      | Server_keeper_chat_reply.Unknown_turn_outcome -> true
-      | _ -> false)
-    {|{"reply":"ok","turn_outcome":"guessed","turn_ref":"trace#1"}|};
-  assert_error "invalid turn ref"
-    (function
-      | Server_keeper_chat_reply.Invalid_turn_ref -> true
-      | _ -> false)
-    {|{"reply":"ok","turn_outcome":"visible_reply","turn_ref":"invalid"}|}
+  check string "the secret is hidden and the whitespace stays"
+    "    api_key=[redacted] Done.  \n\n" reply.visible_reply;
+  check string "stream chunk reassembly keeps the same redacted text" reply.visible_reply
+    (String.concat ""
+       (Server_keeper_chat_reply.split_keeper_reply_chunks reply.visible_reply))
 
 let test_keeper_tool_failure_log_details_include_preview_and_class () =
   let error_body = String.make 260 'x' in
@@ -4996,16 +4892,12 @@ let () =
             test_keeper_chat_history_persists_attachment_refs_not_raw_media;
           test_case "user-only chat history persists attachment refs not raw media" `Quick
             test_keeper_chat_user_only_persists_attachment_refs_not_raw_media;
-          test_case "canonical reply keeps empty typed reply" `Quick
-            test_canonical_reply_payload_keeps_empty_typed_reply;
           test_case "continuation retains completed delivery without operation success" `Quick
             test_continuation_preserves_completed_delivery_without_completing_operation;
           test_case "a handed-over turn ends its running operation" `Quick
             test_a_handed_over_turn_ends_its_running_operation;
-          test_case "canonical reply redacts text" `Quick
-            test_canonical_reply_payload_redacts_reply;
-          test_case "canonical reply rejects malformed success bodies" `Quick
-            test_canonical_reply_payload_rejects_noncanonical_success_bodies;
+          test_case "a public reply hides secrets and keeps whitespace" `Quick
+            test_public_reply_hides_secrets_and_keeps_whitespace;
           test_case "tool failure log details include error body and failure_class"
             `Quick test_keeper_tool_failure_log_details_include_preview_and_class;
           test_case "runtime run_blocks appends multimodal input to AGENT_CORE agent" `Quick

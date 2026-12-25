@@ -9,20 +9,29 @@
 (** Tool handler return type: (success, message). *)
 type tool_result = Keeper_types_profile.tool_result
 
-(** What an admitted chat turn answers with: the tool result its caller
-    carries, and — when the turn failed — the typed cause beside it.
-    The cause crosses this boundary as the value it is; the
-    tool result's [data] is dropped downstream, so encoding it there and
-    decoding it back would be a JSON round trip inside one process. *)
+(** What a turn left for the person who asked. *)
+type answer =
+  { text : string
+      (** The Keeper's own words, as the model wrote them. [""] when it said
+          nothing. *)
+  ; turn_outcome : Keeper_turn_outcome.t
+  ; turn_ref : Ids.Turn_ref.t
+  ; delivered_to : Keeper_surface_post.delivery_target option
+      (** Where a tool already delivered a message. [Terminal_effect_settled]
+          always has it. [Continuation_checkpoint] has it when the Keeper
+          posted before it stopped, which does not finish the request. No
+          other outcome has it. {!Keeper_turn_reply.of_run} pairs the two. *)
+  ; reply_capture : Keeper_reply_capture.t option
+      (** The record of the provider input that wrote [text]. *)
+  }
+
 type dispatch =
-  | Turn_settled of
-      { result : tool_result
-      ; reply_capture : Keeper_reply_capture.t option
-      }
+  | Turn_answered of answer
   | Turn_failed of
-      { result : tool_result
+      { failure_class : Tool_result.tool_failure_class
       ; failure : Keeper_request_failure.t
       ; turn_ref : Ids.Turn_ref.t option
+          (** [None] when the request ended before it became a turn. *)
       }
 
 (** Start or reconfigure a keeper agent. *)
@@ -32,14 +41,6 @@ val handle_keeper_up :
   Yojson.Safe.t ->
   tool_result
 
-(** Send a message to a running keeper agent.
-
-    When [on_text_delta] is provided, the initial MODEL call uses streaming
-    and forwards text deltas through the callback in real time. Follow-up
-    calls (tool loops, corrections, prompt fallback) run in batch mode.
-    If streaming fails, the function falls back to batch automatically.
-
-    @since 2.110.0 *)
 val preflight_keeper_msg_resolved :
   base_path:string ->
   meta:Keeper_meta_contract.keeper_meta ->
@@ -127,7 +128,6 @@ val handle_keeper_msg_admitted :
   input_speaker:Keeper_input_speaker.t ->
   input_writers:Outside_text_writer.identity list ->
   input_marker:Keeper_input_marker.t ->
-  ?on_text_delta:(string -> unit) ->
   ?on_event:(Agent_core.Types.sse_event -> unit) ->
   ?on_tool_stream_observation:
     (Keeper_hooks_agent_core.tool_stream_observation -> unit) ->

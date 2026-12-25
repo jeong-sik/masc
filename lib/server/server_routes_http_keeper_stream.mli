@@ -215,11 +215,6 @@ module For_testing : sig
   val turn_instructions_for_request : Server_keeper_chat_request.keeper_chat_stream_request -> string option
   val direct_message_of_request :
     Server_keeper_chat_request.keeper_chat_stream_request -> Keeper_invocation_contract.direct_message
-  val canonical_reply_payload_of_body :
-    redact_text:(string -> string) ->
-    string ->
-    (Server_keeper_chat_reply.canonical_reply_payload, Server_keeper_chat_reply.canonical_reply_payload_error) result
-  val projection_failure_issue : Server_keeper_chat_reply.canonical_reply_payload -> Keeper_chat_notice.t
   val surface_context_to_instructions : Yojson.Safe.t -> string option
   val keeper_tool_failure_log_details :
     tool_name:string ->

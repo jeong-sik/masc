@@ -96,7 +96,7 @@ type turn =
 
 (* How the turn ended, before its reader is told. *)
 type ending =
-  | Answered of Reply.canonical_reply_payload
+  | Answered of Reply.public_reply
   | Stopped of
       { message : string
       ; failure : turn_failure
@@ -294,7 +294,8 @@ let stopped ~message ~kind ~issue ~turn_ref written =
    the message it failed to answer stays pending for the Keeper's next turn,
    and the Keeper never reads the error as its own words. Media that was
    already shown live stays with it. *)
-let refuse_with turn ~kind ~failure_kind ~issue ~turn_ref message =
+let refuse turn ~kind ~turn_ref (failure : Keeper_request_failure.t) =
+  let message = Keeper_request_failure.summary failure in
   if Option.is_some turn_ref then turn.answered_by <- turn_ref;
   Otel_metric_store.inc_counter
     Keeper_metrics.(to_string ChatTransportFailures)
@@ -306,56 +307,17 @@ let refuse_with turn ~kind ~failure_kind ~issue ~turn_ref message =
   write turn ?blocks:(made_media turn) ?turn_ref
     ~tool_calls:(Keeper_turn_stream.tool_calls_for_failure turn.stream)
     (Transcript.Request_failed
-       { content = Reply.persisted_error_reply message; failure_kind = Some failure_kind })
-  |> stopped ~message ~kind ~issue ~turn_ref
+       { content = Reply.persisted_error_reply message
+       ; failure_kind = Some (Keeper_request_failure.failure_kind failure)
+       })
+  |> stopped ~message ~kind ~issue:(Keeper_chat_notice.of_request failure) ~turn_ref
 ;;
 
-let refuse turn ~kind ~turn_ref (failure : Keeper_request_failure.t) =
-  refuse_with turn ~kind ~turn_ref
-    ~failure_kind:(Keeper_request_failure.failure_kind failure)
-    ~issue:(Keeper_chat_notice.of_request failure)
-    (Keeper_request_failure.summary failure)
-;;
-
-let refuse_dispatch turn ~failure_class ~message failure =
+let kind_of_failed_turn : Tool_result.tool_failure_class -> queued_turn_failure_kind = function
   (* An operator's interrupt is a cancelled turn, not a crash (#28810). *)
-  let kind, failure_kind, issue =
-    match (failure_class : Tool_result.tool_failure_class) with
-    | Operator_cancelled ->
-      ( Turn_cancelled
-      , Keeper_request_failure.Failure_kind.Cancelled
-      , Keeper_chat_notice.interrupted )
-    | Dependency_unavailable | Policy_rejection | Runtime_failure | Workflow_rejection ->
-      ( Turn_failed
-      , Keeper_request_failure.Failure_kind.No_answer
-      , Keeper_chat_notice.unspecified )
-  in
-  match failure with
-  | Some (failure, turn_ref) -> refuse turn ~kind ~turn_ref failure
-  | None -> refuse_with turn ~kind ~failure_kind ~issue ~turn_ref:None message
-;;
-
-let refuse_payload turn ~body error =
-  let detail = Reply.canonical_reply_payload_error_to_string error in
-  let logged =
-    match (error : Reply.canonical_reply_payload_error) with
-    | Malformed_reply_json { parser_detail } -> redact_text turn parser_detail
-    | Reply_payload_not_object
-    | Missing_payload_field _
-    | Duplicate_payload_field _
-    | Invalid_payload_field_type _
-    | Unknown_turn_outcome
-    | Invalid_turn_ref
-    | Invalid_external_effect_target _ -> detail
-  in
-  Log.Keeper.error
-    "keeper_stream: canonical terminal projection rejected keeper=%s error=%s"
-    (keeper_name turn) logged;
-  refuse turn ~kind:Stream_projection_failed ~turn_ref:(Reply.turn_ref_of_body_opt body)
-    { cause =
-        Reply_contract_rejected
-          { field = Reply.reply_contract_field_of_payload_error error; detail }
-    }
+  | Operator_cancelled -> Turn_cancelled
+  | Dependency_unavailable | Policy_rejection | Runtime_failure | Workflow_rejection ->
+    Turn_failed
 ;;
 
 (* The record of the provider input behind the answer, when it is this turn's. *)
@@ -369,7 +331,7 @@ let capture_of_turn ~turn_ref (capture : Keeper_reply_capture.t option) =
     unobserved
 ;;
 
-let keep_reply turn ~blocks ~reply_capture (reply : Reply.canonical_reply_payload) =
+let keep_reply turn ~blocks ~reply_capture (reply : Reply.public_reply) =
   let turn_ref = reply.turn_ref in
   let tool_calls = Keeper_turn_stream.tool_calls turn.stream in
   let open Result.Syntax in
@@ -392,8 +354,9 @@ let keep_reply turn ~blocks ~reply_capture (reply : Reply.canonical_reply_payloa
   | Tool_calls_only -> write turn ~turn_ref ~tool_calls Transcript.Runtime_deferred
 ;;
 
-let deliver turn ~reply_capture (reply : Reply.canonical_reply_payload) =
-  let { turn_ref; turn_outcome; visible_reply; _ } : Reply.canonical_reply_payload = reply in
+let deliver turn (answer : Keeper_turn.answer) =
+  let reply = Reply.public_reply ~redact_text:(redact_text turn) answer in
+  let { turn_ref; turn_outcome; visible_reply; _ } : Reply.public_reply = reply in
   turn.answered_by <- Some turn_ref;
   let blocks = Rows.blocks_of_reply ~reply:visible_reply ~turn_outcome (made_media turn) in
   if Rows.shows_nothing ~reply:visible_reply ~turn_outcome blocks
@@ -401,7 +364,7 @@ let deliver turn ~reply_capture (reply : Reply.canonical_reply_payload) =
     refuse turn ~kind:Turn_failed ~turn_ref:(Some turn_ref)
       { cause = Keeper_request_failure.No_visible_reply }
   else (
-    match keep_reply turn ~blocks ~reply_capture reply with
+    match keep_reply turn ~blocks ~reply_capture:answer.reply_capture reply with
     | Ok () -> Answered reply
     | Error detail ->
       let detail = Keeper_request_failure.sanitize_person_text detail in
@@ -416,15 +379,12 @@ let deliver turn ~reply_capture (reply : Reply.canonical_reply_payload) =
         })
 ;;
 
-let settle turn (dispatched : (Reply.dispatched, Keeper_request_failure.t) result) =
+let settle turn (dispatched : (Keeper_turn.dispatch, Keeper_request_failure.t) result) =
   match dispatched with
   | Error failure -> refuse turn ~kind:Turn_failed ~turn_ref:None failure
-  | Ok (Refused { failure_class; message; failure }) ->
-    refuse_dispatch turn ~failure_class ~message failure
-  | Ok (Settled { body; reply_capture }) ->
-    (match Reply.canonical_reply_payload_of_body ~redact_text:(redact_text turn) body with
-     | Error error -> refuse_payload turn ~body error
-     | Ok reply -> deliver turn ~reply_capture reply)
+  | Ok (Keeper_turn.Turn_failed { failure_class; failure; turn_ref }) ->
+    refuse turn ~kind:(kind_of_failed_turn failure_class) ~turn_ref failure
+  | Ok (Keeper_turn.Turn_answered answer) -> deliver turn answer
 ;;
 
 (* A turn that an operator's interrupt or a crash ended. The Owner writes its
@@ -492,12 +452,9 @@ let operation_name turn =
   Keeper_owner.Chat_operation.Operation_id.to_string turn.submission.operation_id
 ;;
 
-let publish_reply turn ~bridge ~run_id (reply : Reply.canonical_reply_payload) =
+let publish_reply turn ~bridge ~run_id (reply : Reply.public_reply) =
   let publish = Keeper_chat_events.publish turn.events in
-  let { visible_reply; turn_outcome; turn_ref; external_effect_target }
-    : Reply.canonical_reply_payload =
-    reply
-  in
+  let { visible_reply; turn_outcome; turn_ref; delivered_to } : Reply.public_reply = reply in
   let projection =
     Keeper_chat_blocks.connector_projection ~turn_outcome ~reply:(Some visible_reply)
   in
@@ -518,7 +475,7 @@ let publish_reply turn ~bridge ~run_id (reply : Reply.canonical_reply_payload) =
        });
   Option.iter
     (fun target -> publish (External_effect_completed { target }))
-    external_effect_target;
+    delivered_to;
   (match projection with
    | Connector_status { kind } ->
      publish (Status_block { kind });
@@ -535,7 +492,7 @@ let publish_reply turn ~bridge ~run_id (reply : Reply.canonical_reply_payload) =
   publish (Run_finished { run_id })
 ;;
 
-let outcome_of_reply (reply : Reply.canonical_reply_payload) =
+let outcome_of_reply (reply : Reply.public_reply) =
   let outcome_ref = Ids.Turn_ref.to_string reply.turn_ref in
   match reply.turn_outcome with
   | Handed_to_next_turn -> Handed_over { outcome_ref }

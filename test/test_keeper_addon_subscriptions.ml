@@ -75,11 +75,11 @@ let with_field f =
       Fs_compat.set_fs (Eio.Stdenv.fs env);
       let config = Masc.Workspace.default_config base_path in
       ignore (Masc.Workspace.init config ~agent_name:None);
-      let ask ?reads_keeper () =
+      let ask ~reads_keeper () =
         let response =
-          Masc.Graphql_api.handle_query ~config
+          Masc_test_graphql.handle_query ~config
             ~caller:(Masc_test_deps.operator_caller ())
-            ?reads_keeper ~query:field_query ()
+            ~reads_keeper ~query:field_query ()
         in
         Alcotest.(check bool) "HTTP 200" true (response.status = `OK);
         Yojson.Safe.from_string response.body
@@ -127,10 +127,8 @@ let test_field_answers_only_the_keepers_the_caller_may_read () =
     ]
     (field_lines (ask ~reads_keeper:reads_only_first ()))
 
-let test_field_fails_without_a_judge_and_for_a_file_that_does_not_read () =
+let test_field_fails_for_a_file_that_does_not_read () =
   with_field @@ fun ~file ~ask ->
-  write_file file three_rows;
-  Alcotest.(check bool) "no judge: an error, and no rows" true (refused (ask ()));
   write_file file "subscriptions = \"all\"\n";
   Alcotest.(check bool) "a file that is not subscriptions: an error, and no rows" true
     (refused (ask ~reads_keeper:reads_every_keeper ()))
@@ -140,7 +138,7 @@ let () =
     [ ( "field",
         [ Alcotest.test_case "answers only the Keepers the caller may read" `Quick
             test_field_answers_only_the_keepers_the_caller_may_read;
-          Alcotest.test_case "fails without a judge and for a file that does not read"
-            `Quick test_field_fails_without_a_judge_and_for_a_file_that_does_not_read;
+          Alcotest.test_case "fails for a file that does not read" `Quick
+            test_field_fails_for_a_file_that_does_not_read;
         ] );
     ]

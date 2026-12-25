@@ -2058,8 +2058,7 @@ let load_ask auth
       | Some row ->
           Graphql_node_ref.Found (ask_row_view ~declaration_id ask_id row))
 
-let make_bundle ?(receipt_readers = fun _ ->
-    Error (Gql_field_error.Forbidden "Webhook receipt authority unavailable")) ~authorize () =
+let make_bundle ~receipt_readers ~authorize () =
   let receipt_typ = Schema.obj "LaneAddonWebhookReceipt" ~fields:
     [ Schema.field "observedAt" ~typ:(Schema.non_null Schema.float) ~args:Arg.[]
         ~resolve:(fun _ (row : External_activity.webhook_receipt) -> row.observed_at)

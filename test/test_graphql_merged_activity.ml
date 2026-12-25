@@ -39,7 +39,7 @@ let with_workspace f =
 let exec_ok ~config ?(caller = Masc_test_deps.operator_caller ())
     ?reads_keeper ?authz_state ?variables_json query =
   let resp =
-    Graphql_api.handle_query ~config ~caller ?reads_keeper ?authz_state
+    Masc_test_graphql.handle_query ~config ~caller ?reads_keeper ?authz_state
       ?variables_json ~allow_mutations:false ~query ()
   in
   (match resp.status with
@@ -198,40 +198,6 @@ let test_empty_workspace_creates_no_store_and_reports_authz () =
     (data |> member "mergedActivityConnection" |> member "totalLoaded" |> to_int);
   Alcotest.(check int) "empty forks occupied" 0
     (data |> member "keeperForksFleet" |> member "totalOccupied" |> to_int);
-
-  (* Missing authz_state fails closed for both FORK_WALK and keeperForksFleet *)
-  let no_authz_forks =
-    exec_ok ~config ~reads_keeper:(fun _ -> true)
-      {|
-      {
-        mergedActivityConnection(first: 10, sources: [FORK_WALK]) {
-          totalLoaded
-          degradedSources
-        }
-        keeperForksFleet {
-          totalOccupied
-        }
-      }
-      |}
-  in
-  (* A failing non-null root nulls the whole data object. Read the degraded
-     connection alone as well, so the two assertions test different paths. *)
-  Alcotest.(check bool) "non-null root failure bubbles" true
-    (List.assoc_opt "data" (to_assoc no_authz_forks) = Some `Null);
-  Alcotest.(check bool) "missing authz_state fails keeperForksFleet" true
-    (List.exists
-       (fun error -> member "path" error = `List [ `String "keeperForksFleet" ])
-       (error_list no_authz_forks));
-  let only_feed =
-    exec_ok ~config ~reads_keeper:(fun _ -> true)
-      "{ mergedActivityConnection(sources: [FORK_WALK]) { degradedSources } }"
-  in
-  let no_authz_degraded =
-    only_feed |> member "data" |> member "mergedActivityConnection"
-    |> member "degradedSources" |> to_list |> List.map to_string
-  in
-  Alcotest.(check bool) "missing authz_state degrades FORK_WALK" true
-    (List.mem "fork_walk:authz_state_unavailable" no_authz_degraded);
 
   let worker_caller =
     { (Masc_test_deps.operator_caller ()) with

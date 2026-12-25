@@ -3,7 +3,6 @@ open Test_graphql_api_fixture
 module Graphql_field_permissions = Masc.Graphql_field_permissions
 
 module Graphql_response_cache = Masc.Graphql_response_cache
-module Graphql_api = Masc.Graphql_api
 
 module Auth_gate = Masc.Auth_gate
 
@@ -128,8 +127,7 @@ let test_person_integrations_query () =
 
 (* Query.personalKeepers lists the Keepers the caller owns from the
    authorization state of the request. [of_owned] maps a Keeper the state
-   holds, and the field refuses a caller who owns none and an entry point that
-   supplied no state. *)
+   holds, and the field refuses a caller who cannot own one. *)
 let test_personal_keepers_view_maps_owned () =
   let owner = id_or_fail "owner" (Authz_types.User_id.of_string "user-pk-1") in
   let turn_scope =
@@ -186,23 +184,19 @@ let test_personal_keepers_query () =
     {|{ personalKeepers { keeperId engineName runtimeId readers } }|}
   in
   let open Yojson.Safe.Util in
-  let ask ?authz_state caller =
+  let ask caller =
     let response =
-      Graphql_api.handle_query ~config ~caller ?authz_state ~query ()
+      Masc_test_graphql.handle_query ~config ~caller ~query ()
     in
     Yojson.Safe.from_string response.body
   in
   let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
-  let answer = ask ~authz_state:Authz_state.empty worker in
+  let answer = ask worker in
   Alcotest.(check bool) "a human Worker is admitted" true
     (member "errors" answer = `Null);
   Alcotest.(check int) "a person who made no Keeper owns none" 0
     (answer |> member "data" |> member "personalKeepers" |> to_list
      |> List.length);
-  let without_state = ask worker in
-  Alcotest.(check bool)
-    "an entry point that supplied no state fails closed" true
-    (List.length (without_state |> member "errors" |> to_list) >= 1);
   let player = { worker with Auth_gate.role = Masc_domain.Player } in
   let service =
     { worker with
@@ -213,7 +207,7 @@ let test_personal_keepers_query () =
   in
   List.iter
     (fun (label, caller) ->
-      let denied = ask ~authz_state:Authz_state.empty caller in
+      let denied = ask caller in
       Alcotest.(check bool)
         (label ^ " is refused") true
         (List.length (denied |> member "errors" |> to_list) >= 1))

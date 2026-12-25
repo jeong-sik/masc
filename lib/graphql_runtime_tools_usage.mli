@@ -26,7 +26,7 @@ val create_request : Workspace.config -> request
 type authorized =
   { request : request
   ; caller : Auth_gate.authenticated
-  ; authz_state : Authz_state.t option
+  ; authz_state : Authz_state.t
   }
 
 val install_provider_usage_history_reader :

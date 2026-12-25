@@ -2,7 +2,6 @@
     the same calls through the stream encoder and verify that the chart,
     window totals and all failure classes agree. *)
 
-module Graphql_api = Masc.Graphql_api
 module Workspace = Masc.Workspace
 module Series = Tool_metrics_series
 module Wire = Masc_tui_protocol.Wire_tool_series
@@ -127,7 +126,7 @@ let ask_path ~fixture path =
     Ok fixture
   in
   let resp =
-    Graphql_api.handle_query ~config
+    Masc_test_graphql.handle_query ~config
       ~caller:(Masc_test_deps.operator_caller ())
       ~tool_series:reader ~allow_mutations:false ~variables_json ~query ()
   in
@@ -204,7 +203,7 @@ let test_filtered_tool_series_args_and_totals () =
      workflowRejection operatorCancelled } }"
   in
   let resp =
-    Graphql_api.handle_query ~config
+    Masc_test_graphql.handle_query ~config
       ~caller:(Masc_test_deps.operator_caller ())
       ~tool_series:reader ~allow_mutations:false
       ~variables_json:
@@ -298,7 +297,7 @@ let test_unreadable_answers_are_errors () =
    | Error msg -> Alcotest.failf "the baseline answer must decode: %s" msg);
   is_error "GraphQL errors"
     (Yojson.Safe.from_string
-       {|{"errors":[{"message":"Tool series reader is not configured"}],"data":null}|});
+       {|{"errors":[{"message":"the records could not be read"}],"data":null}|});
   is_error "no toolSeries" (Yojson.Safe.from_string {|{"data":{}}|});
   is_error "no buckets" (answer_with_total ~buckets:"");
   is_error "a call without a p95"
@@ -421,7 +420,7 @@ let test_unreadable_summary_answers_are_errors () =
    | Error msg -> Alcotest.failf "the baseline summary answer must decode: %s" msg);
   is_error "GraphQL errors"
     (Yojson.Safe.from_string
-       {|{"errors":[{"message":"Tool series reader is not configured"}],"data":null}|});
+       {|{"errors":[{"message":"the records could not be read"}],"data":null}|});
   is_error "missing total" (answer ~buckets:base_bucket);
   is_error "empty buckets" (summary_answer ~buckets:"" ());
   is_error "missing failureClasses"

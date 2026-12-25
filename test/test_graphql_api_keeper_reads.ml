@@ -2,15 +2,13 @@ open Test_graphql_api_fixture
 
 module Graphql_field_permissions = Masc.Graphql_field_permissions
 
-module Graphql_api = Masc.Graphql_api
 
 module Auth_gate = Masc.Auth_gate
 module Keeper_cost_view = Masc.Keeper_cost_view
 
 (* Query.keeperCosts hands the window the server's reader answered over as
    typed fields: a sum no sample reported is null, the three sample counts stay
-   apart, a reader that is not supplied fails closed, and a reader's refusal
-   is the field's error. *)
+   apart, and a reader's refusal is the field's error. *)
 let test_keeper_costs_query () =
   with_workspace @@ fun ~base_path:_ ~config ->
   let open Yojson.Safe.Util in
@@ -129,9 +127,6 @@ let test_keeper_costs_query () =
     ];
   Alcotest.check triple "a row of nulls counts them as unreported" (0, 2, 0)
     (counts_of beta "costSamples");
-  Alcotest.(check bool) "an entry point that supplied no reader fails closed"
-    true
-    (List.length (errors (exec_ok ~config ~variables_json query)) >= 1);
   let refusal = "window must be a whole number of minutes from 1 to 1440, got 0" in
   let refused =
     exec_ok ~config
@@ -257,10 +252,9 @@ let test_keeper_gateway_spend_rows_reach_their_fields () =
 (* Query.toolSeries hands the chart the buckets, totals, failure classes, and
    top-by-time tools of Tool_metrics_series. The width is an enum, [sinceHours]
    left out is 24, [utcOffsetMin] and [toolName] reach the reader as written
-   (inline or as variables, or None when omitted). An entry point that supplied
-   no reader, a reader's refusal, an unknown width, and a caller without
-   CanReadState each end in an error, and the last two never reach the
-   reader. *)
+   (inline or as variables, or None when omitted). A reader's refusal, an
+   unknown width, and a caller without CanReadState each end in an error, and
+   the last two never reach the reader. *)
 let test_tool_series_query () =
   with_workspace @@ fun ~base_path:_ ~config ->
   let open Yojson.Safe.Util in
@@ -444,11 +438,6 @@ let test_tool_series_query () =
   Alcotest.check asked_t "variables reach the reader"
     [ ((6.0, Tool_metrics_series.Day), (Some (-300), Some "tool_execute")) ]
     !asked;
-  Alcotest.(check (list string))
-    "an entry point that supplied no reader fails closed"
-    [ "Tool series reader is not configured" ]
-    (messages
-       (exec_ok ~config "{ toolSeries(bucket: HOUR) { generatedAt } }"));
   let refusal = "window is longer than 31 days" in
   Alcotest.(check (list string)) "the reader's refusal is the field's error"
     [ refusal ]
@@ -461,7 +450,7 @@ let test_tool_series_query () =
      execution, whichever stage the schema checks enum literals at. *)
   asked := [];
   let unknown_width =
-    Graphql_api.handle_query ~config
+    Masc_test_graphql.handle_query ~config
       ~caller:(Masc_test_deps.operator_caller ()) ~tool_series:reader
       ~query:"{ toolSeries(bucket: WEEK) { generatedAt } }" ()
   in
@@ -550,9 +539,9 @@ let test_gate_tool_events_query () =
    keeperToolCallsByExecutionIds answer one Keeper's private records, as the GET
    reads of the same records do. Those REST reads ask the caller's private-read
    right for that Keeper and no stronger capability, so these fields declare
-   CanReadState and leave the Keeper to the resolver's read judge. A caller with
-   no judge is refused, not answered with an empty page, and a judge that
-   refuses the Keeper refuses the read for an Admin and a Worker alike. *)
+   CanReadState and leave the Keeper to the resolver's read judge. A
+   judge that refuses the Keeper refuses the read for an Admin and a Worker
+   alike. *)
 let test_keeper_private_reads_declare_read_state_and_judge_the_keeper () =
   let open Yojson.Safe.Util in
   with_workspace @@ fun ~base_path:_ ~config ->
@@ -585,7 +574,7 @@ let test_keeper_private_reads_declare_read_state_and_judge_the_keeper () =
     (queries "alpha");
   let errors_of ?reads_keeper ~caller query =
     let response =
-      Graphql_api.handle_query ~config ~caller ?reads_keeper ~query ()
+      Masc_test_graphql.handle_query ~config ~caller ?reads_keeper ~query ()
     in
     Yojson.Safe.from_string response.body |> member "errors" |> to_list
   in
@@ -597,13 +586,6 @@ let test_keeper_private_reads_declare_read_state_and_judge_the_keeper () =
   in
   List.iter
     (fun caller ->
-      List.iter
-        (fun (field_name, query) ->
-          Alcotest.(check (list string))
-            (field_name ^ ": a caller with no Keeper read judge is refused")
-            [ "Keeper read judge is not configured" ]
-            (List.map message_of_error (errors_of ~caller query)))
-        (queries "alpha");
       List.iter
         (fun (field_name, query) ->
           let errors =
@@ -701,7 +683,7 @@ let test_keeper_failed_turns_reads_causes_from_decision_logs () =
     ; ("gamma", Masc.Keeper_turn_pulse.Turn_failed)
     ];
   let response =
-    Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
+    Masc_test_graphql.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
       ~reads_keeper:(fun keeper -> keeper <> "gamma")
       ~query:
         "{ keeperFailedTurns(keepers: [\"alpha\", \"beta\", \"gamma\", \"alpha\"]) \
@@ -796,7 +778,7 @@ let test_worker_reads_admitted_keeper_records () =
     }
   |} in
   let response =
-    Graphql_api.handle_query ~config ~caller ~reads_keeper:(String.equal keeper) ~query ()
+    Masc_test_graphql.handle_query ~config ~caller ~reads_keeper:(String.equal keeper) ~query ()
   in
   let json = Yojson.Safe.from_string response.body in
   if response.status <> `OK || member "errors" json <> `Null then
@@ -856,7 +838,7 @@ let test_keeper_late_approval_attempts_query () =
 let suites =
   let open Alcotest in
   [ ( "keeperCosts"
-    , [ test_case "hands the reader's window over typed, fails closed without a reader and carries its refusal"
+    , [ test_case "hands the reader's window over typed and carries its refusal"
             `Quick test_keeper_costs_query
       ] )
   ; ( "keeperGatewaySpend"
@@ -866,7 +848,7 @@ let suites =
             `Quick test_keeper_gateway_spend_rows_reach_their_fields
       ] )
   ; ( "toolSeries"
-    , [ test_case "hands the chart's buckets, totals and top tools over typed, passes width, span, offset and tool through and fails closed without a reader"
+    , [ test_case "hands the chart's buckets, totals and top tools over typed, and passes width, span, offset and tool through"
             `Quick test_tool_series_query
       ] )
   ; ( "keeperLateApprovalAttempts"

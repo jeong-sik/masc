@@ -9,8 +9,8 @@ open Result.Syntax
 type authorized =
   { config : Workspace.config
   ; caller : Auth_gate.authenticated
-  ; reads_keeper : (string -> bool) option
-  ; authz_state : Authz_state.t option
+  ; reads_keeper : string -> bool
+  ; authz_state : Authz_state.t
   ; observer_instance_id : string
   ; read_turn_census :
       Workspace.config -> (Waiting.turns_waiting, string) result
@@ -365,10 +365,7 @@ type roster_page =
   }
 
 let ownership_of_name authz_state name =
-  match
-    Option.bind authz_state (fun (state : Authz_state.t) ->
-      Authz_keeper_state.engine_owner state.Authz_state.keepers name)
-  with
+  match Authz_keeper_state.engine_owner authz_state.Authz_state.keepers name with
   | Some Authz_keeper_state.Operator ->
       { own_kind = Ownership_operator; own_account_id = None }
   | Some (Authz_keeper_state.Person (owner, _)) ->
@@ -612,18 +609,15 @@ let keeper_of_row ~authz_state ~portrait ~candle_balance ~candle_revision ~turns
   ; turns
   }
 
-let current_authz_head authz_state =
-  match authz_state with
+let current_authz_head () =
+  match Runtime_account_access.current_multi_account_zone () with
   | None -> None
-  | Some _ -> (
-      match Runtime_account_access.current_multi_account_zone () with
-      | None -> None
-      | Some (zone, _now_ms) -> (
-          match Authz_zone.read zone with
-          | Ok trusted ->
-              let snap = (trusted :> Authz_zone.snapshot) in
-              Some (Authz_record.next_seq snap.Authz_zone.head)
-          | Error (_ : Authz_zone.uncertain) -> None))
+  | Some (zone, _now_ms) -> (
+      match Authz_zone.read zone with
+      | Ok trusted ->
+          let snap = (trusted :> Authz_zone.snapshot) in
+          Some (Authz_record.next_seq snap.Authz_zone.head)
+      | Error (_ : Authz_zone.uncertain) -> None)
 
 (* Candle wallet observations go to active Admin browser sessions only. *)
 let candle_observation ~(auth : authorized) =
@@ -706,7 +700,7 @@ let read_keepers_page ~(auth : authorized) ~turns ~fresh ~limit ~name ~offset =
               Option.map
                 (fun (window : Keeper_roster_page.window) ->
                   Keeper_roster_page.scoped_revision ~instance ~admin:is_admin
-                    ~authz_head:(current_authz_head auth.authz_state)
+                    ~authz_head:(current_authz_head ())
                     window.roster_revision)
                 window
           ; rp_name = Option.map Keeper_id.Keeper_name.to_string name
@@ -824,8 +818,6 @@ let open_tool_view_of (t : Preview.open_tool) : open_tool_view =
   ; otv_reach = Option.map Keeper_tool_reach.to_wire t.reach
   }
 
-let keeper_read_policy_missing = "Keeper read policy is not configured"
-
 let read_turn_census ~(auth : authorized) =
   auth.read_turn_census auth.config
   |> Result.map_error (Printf.sprintf "keeper name census failed: %s")
@@ -889,21 +881,18 @@ let readable_turn_of ~base_path ~preparation_details_for census keeper_name =
         }
 
 let read_keeper_turns ~(auth : authorized) ~preparation_details_for =
-  match auth.reads_keeper with
-  | None -> Error keeper_read_policy_missing
-  | Some reads_keeper ->
-      Result.map
-        (fun census ->
-          { ts_observer_instance_id = auth.observer_instance_id
-          ; ts_keepers =
-              census_names census
-              |> List.filter reads_keeper
-              |> List.map
-                   (readable_turn_of ~base_path:auth.config.base_path
-                      ~preparation_details_for census)
-          ; ts_waiting_errors = census_waiting_errors census
-          })
-        (read_turn_census ~auth)
+  Result.map
+    (fun census ->
+      { ts_observer_instance_id = auth.observer_instance_id
+      ; ts_keepers =
+          census_names census
+          |> List.filter auth.reads_keeper
+          |> List.map
+               (readable_turn_of ~base_path:auth.config.base_path
+                  ~preparation_details_for census)
+      ; ts_waiting_errors = census_waiting_errors census
+      })
+    (read_turn_census ~auth)
 
 (* The reader of [Keeper.activeTurn] for one page, whose Keepers share it, or
    for one [keeper_reader], whose Keepers share it too. A request that asks for
@@ -932,18 +921,15 @@ let read_keeper_turns ~(auth : authorized) ~preparation_details_for =
 let turn_reader ~(auth : authorized) : turn_reader =
   let census = lazy (read_turn_census ~auth) in
   fun keeper_name ->
-    match auth.reads_keeper with
-    | None -> Error keeper_read_policy_missing
-    | Some reads_keeper ->
-        let name = Keeper_id.Keeper_name.to_string keeper_name in
-        if not (reads_keeper name) then Ok (Turn_refused { trf_keeper_name = name })
-        else
-          Result.map
-            (fun census ->
-              Turn_readable
-                (readable_turn_of ~base_path:auth.config.base_path
-                   ~preparation_details_for:None census name))
-            (Lazy.force census)
+    let name = Keeper_id.Keeper_name.to_string keeper_name in
+    if not (auth.reads_keeper name) then Ok (Turn_refused { trf_keeper_name = name })
+    else
+      Result.map
+        (fun census ->
+          Turn_readable
+            (readable_turn_of ~base_path:auth.config.base_path
+               ~preparation_details_for:None census name))
+        (Lazy.force census)
 
 module Name_map = Map.Make (Keeper_id.Keeper_name)
 

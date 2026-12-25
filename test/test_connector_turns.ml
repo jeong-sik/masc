@@ -1046,7 +1046,7 @@ let path keys json = List.fold_left (fun json key -> member key json) json keys
 
 let query ws ?(reads_keeper = Fun.const true) ?(variables = []) text =
   let response =
-    Graphql_api.handle_query ~config:ws.config ~caller:(Masc_test_deps.operator_caller ())
+    Masc_test_graphql.handle_query ~config:ws.config ~caller:(Masc_test_deps.operator_caller ())
       ~reads_keeper ~board_reader:Masc_board_handlers.Board_access.Operator
       ~variables_json:(`Assoc variables) ~query:text ()
   in

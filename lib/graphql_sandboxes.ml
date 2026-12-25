@@ -20,7 +20,7 @@ type fleet_request = fleet_result Lazy.t
 type authorized =
   { fleet : fleet_request
   ; caller : Auth_gate.authenticated
-  ; authz_state : Authz_state.t option
+  ; authz_state : Authz_state.t
   }
 
 type keeper_sandbox_found =
@@ -126,21 +126,13 @@ let create_request ~base_path : fleet_request =
 let read_keeper_sandbox ~(auth : authorized) ~keeper :
     (keeper_sandbox_result, Gql_field_error.t) result =
   let keeper = String.trim keeper in
-  let* state =
-    match auth.authz_state with
-    | Some s -> Ok s
-    | None ->
-        Error
-          (Gql_field_error.Failed
-             "Keeper authorization state is not configured")
-  in
   if not (Keeper_config.validate_name keeper) then
     Ok
       (Ks_invalid_name
          { ksm_keeper = keeper; ksm_message = "invalid keeper name" })
   else
     let* () =
-      Graphql_keeper_access.permitted ~state ~caller:auth.caller
+      Graphql_keeper_access.permitted ~state:auth.authz_state ~caller:auth.caller
         ~scope:Keeper_access_scope.Sandbox_or_stop keeper
     in
     match Lazy.force auth.fleet with

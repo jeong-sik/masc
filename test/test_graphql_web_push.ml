@@ -1,10 +1,9 @@
 (* The four Web Push fields of
    docs/rfc/RFC-a-wait-reaches-the-operator-with-the-dashboard-closed.md
-   section 3.2, through Graphql_api.handle_query: who may call them, that a
+   section 3.2, through Masc_test_graphql.handle_query: who may call them, that a
    subscription saved from one session is removed from another by its id, and
    that nothing answered carries an endpoint or a key. *)
 
-module Graphql_api = Masc.Graphql_api
 module Workspace = Masc.Workspace
 module Auth_gate = Masc.Auth_gate
 open Yojson.Safe.Util
@@ -66,7 +65,7 @@ let admin_service () =
 
 let run ~config ?(caller = admin ()) ?variables_json query =
   let response =
-    Graphql_api.handle_query ~config ~caller ~allow_mutations:true ?variables_json ~query ()
+    Masc_test_graphql.handle_query ~config ~caller ~allow_mutations:true ?variables_json ~query ()
   in
   (match response.status with
    | `OK -> ()

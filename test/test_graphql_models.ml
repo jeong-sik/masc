@@ -199,7 +199,7 @@ let query =
 ;;
 
 let answer ?(caller = Masc_test_deps.operator_caller ()) ?(query = query) config =
-  let response = Graphql_api.handle_query ~config ~caller ~allow_mutations:false ~query () in
+  let response = Masc_test_graphql.handle_query ~config ~caller ~allow_mutations:false ~query () in
   Yojson.Safe.from_string response.body
 ;;
 

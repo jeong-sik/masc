@@ -91,11 +91,11 @@ describe('readKeeperToolApprovals', () => {
   it('returns the server error instead of an empty list when the read is refused', async () => {
     const { fetchImpl } = graphqlAnswer({
       data: null,
-      errors: [{ message: 'Keeper read judge is not configured' }],
+      errors: [{ message: 'the approvals could not be read' }],
     })
     const res = await readKeeperToolApprovals({ fetchImpl })
     expect(res.ok).toBe(false)
     if (res.ok) return
-    expect(res.error.message).toContain('Keeper read judge is not configured')
+    expect(res.error.message).toContain('the approvals could not be read')
   })
 })

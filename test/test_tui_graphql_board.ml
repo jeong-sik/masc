@@ -4,13 +4,12 @@
     Runs the exact GET paths generated from
     [lib/masc_tui/protocol/board_posts_graphql/board_posts_graphql.atd] and
     [lib/masc_tui/protocol/board_post_graphql/board_post_graphql.atd]
-    against the live [Masc.Graphql_api.handle_query] and decodes the server's
+    against the live [Masc_test_graphql.handle_query] and decodes the server's
     answers through [Wire_board.decode_board_feed],
     [Wire_board.decode_board_feed_meta],
     [Wire_board.decode_board_thread], and
     [Wire_board.decode_board_thread_meta]. *)
 
-module Graphql_api = Masc.Graphql_api
 module Workspace = Masc.Workspace
 module Board = Masc.Board
 module Board_dispatch = Masc.Board_dispatch
@@ -94,7 +93,7 @@ let ask_path ~config ?(board_reader = Board_access.Operator) path =
     | None -> Alcotest.failf "missing variables param in %s" path
   in
   let resp =
-    Graphql_api.handle_query ~config
+    Masc_test_graphql.handle_query ~config
       ~caller:(Masc_test_deps.operator_caller ())
       ~board_reader ~allow_mutations:false ~variables_json ~query ()
   in

@@ -2,11 +2,10 @@
 
     Exercises the exact query generated from
     [lib/masc_tui/protocol/planning_graphql.atd] against live
-    [Masc.Graphql_api.handle_query] and decodes the server's JSON response
+    [Masc_test_graphql.handle_query] and decodes the server's JSON response
     through [Masc_tui_protocol.Wire_planning.decode_planning_graphql]. *)
 
 module Graphql_planning = Masc.Graphql_planning
-module Graphql_api = Masc.Graphql_api
 module Workspace = Masc.Workspace
 module Wire_planning = Masc_tui_protocol.Wire_planning
 module Wire_goals = Masc_tui_protocol.Wire_goals
@@ -209,7 +208,7 @@ let test_live_graphql_snapshot_roundtrip () =
   List.iter
     (fun (label, query_text) ->
       let resp =
-        Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
+        Masc_test_graphql.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
           ~allow_mutations:false ~query:query_text ()
       in
       (match resp.status with
@@ -253,7 +252,7 @@ let test_live_graphql_unavailable_roundtrip () =
   Out_channel.with_open_bin goals_file (fun oc -> output_string oc "{broken");
   Graphql_planning.invalidate_planning_cache ~base_path ();
   let resp =
-    Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
+    Masc_test_graphql.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
       ~allow_mutations:false ~query:Planning_query.compact_query ()
   in
   (match resp.status with

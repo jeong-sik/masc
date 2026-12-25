@@ -355,15 +355,12 @@ let keeper_board_attention_typ =
       ]
 
 (* A read of one Keeper's records. The caller's private-read right for that
-   Keeper is judged before the name is looked at, and a context that supplies
-   no judge fails the read instead of listing a Keeper nobody could judge. *)
+   Keeper is judged before the name is looked at. *)
 let read_readable_keeper ?(submit = Domain_pool_ref.submit_io_or_inline) ~name
     (live : Graphql_request_context.live_ctx) keeper read =
-  match live.Graphql_request_context.reads_keeper with
-  | None -> Error (Gql_field_error.Failed "Keeper read judge is not configured")
-  | Some reads_keeper ->
-      Graphql_keeper_access.readable ~reads_keeper keeper
-      |> Result.map (fun () -> submit ~name read)
+  Graphql_keeper_access.readable
+    ~reads_keeper:live.Graphql_request_context.sources.reads_keeper keeper
+  |> Result.map (fun () -> submit ~name read)
 
 (* One Keeper's waiting inventory: the rows the Keeper waits on beside the
    rows no Keeper owns. [source] and [wakeProducer] carry the names the

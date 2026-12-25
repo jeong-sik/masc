@@ -333,7 +333,7 @@ let rec without fields = function
 
 let answer config read =
   let response =
-    Graphql_api.handle_query ~config
+    Masc_test_graphql.handle_query ~config
       ~caller:(Masc_test_deps.operator_caller ())
       ~reads_keeper:(fun _ -> true)
       ~allow_mutations:false ~variables_json:read.variables

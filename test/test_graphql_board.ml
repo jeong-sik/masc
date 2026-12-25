@@ -2,12 +2,11 @@
     ([Query.boardSubBoards], [Query.boardPost], [Query.boardPosts]).
 
     Covers [Board_access.reader] Direct-post privacy, human-member authorization
-    (denying [Player], [Service], narrowed workers, and missing [board_reader]),
+    (denying [Player], [Service] and narrowed workers),
     sub-board reader-scoped counts, comment pagination/ancestry, filtering, and
     succession chain projection. *)
 
 module Graphql_field_permissions = Masc.Graphql_field_permissions
-module Graphql_api = Masc.Graphql_api
 module Graphql_node_ref = Masc.Graphql_node_ref
 module Workspace = Masc.Workspace
 module Auth_gate = Masc.Auth_gate
@@ -118,7 +117,7 @@ let with_board_workspace f =
 let exec_ok ~config ?(caller = Masc_test_deps.operator_caller ())
     ?board_reader ?reads_attachment ?reads_keeper query =
   let response =
-    Graphql_api.handle_query ~config ~caller ?board_reader ?reads_attachment
+    Masc_test_graphql.handle_query ~config ~caller ?board_reader ?reads_attachment
       ?reads_keeper ~query ()
   in
   (match response.status with
@@ -205,9 +204,9 @@ let test_field_permissions_and_uppercase_enums () =
         (enum_name ^ " values") expected_values actual_values)
     expected_enums
 
-(* The callers every Board root refuses, with the Board reader each request
-   carries: a Player, a Service, a caller whose permission set has no read, and
-   a member whose request came without a Board reader. *)
+(* The callers every Board root refuses, whatever Board reader the request
+   carries: a Player, a Service and a caller whose permission set has no
+   read. *)
 let refused_callers () =
   let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
   let player = { worker with Auth_gate.role = Masc_domain.Player } in
@@ -237,11 +236,9 @@ let refused_callers () =
            })
       ()
   in
-  let operator = Some Board_access.Operator in
-  [ ("Player", player, operator)
-  ; ("Service", service, operator)
-  ; ("narrowed worker", narrowed_no_read, operator)
-  ; ("missing board_reader", worker, None)
+  [ ("Player", player)
+  ; ("Service", service)
+  ; ("narrowed worker", narrowed_no_read)
   ]
 
 (* A workspace member who owns no Keeper. *)
@@ -255,7 +252,7 @@ let error_messages response =
   | errors ->
       to_list errors |> List.map (fun e -> e |> member "message" |> to_string)
 
-let test_authorization_denials_and_missing_reader () =
+let test_authorization_denials () =
   with_board_workspace @@ fun ~base_path:_ ~config ->
   let queries =
     [ ("boardSubBoards", "{ boardSubBoards { __typename } }")
@@ -267,11 +264,13 @@ let test_authorization_denials_and_missing_reader () =
   List.iter
     (fun (name, q) ->
       List.iter
-        (fun (label, caller, board_reader) ->
+        (fun (label, caller) ->
           Alcotest.(check bool)
             (Printf.sprintf "%s denied on Query.%s" label name)
             true
-            (error_messages (exec_ok ~config ~caller ?board_reader q) <> []))
+            (error_messages
+               (exec_ok ~config ~caller ~board_reader:Board_access.Operator q)
+             <> []))
         (refused_callers ()))
     queries
 
@@ -718,10 +717,6 @@ let test_attachment_node_is_the_posts_attachment () =
   refused "the judge refuses"
     [ "ephemeral attachment belongs to another keeper" ]
     (read ~allow:false meta.id);
-  refused "no judge"
-    [ "Attachment access is not configured" ]
-    (read_node ~config ~caller:worker ~board_reader:(member_reader "bob")
-       ~on:"Attachment" ~fields:"id" (Graphql_node_ref.Attachment meta.id));
   let sidecar =
     let store = Attachment_store.create ~base_path in
     let rec find dir =
@@ -770,13 +765,14 @@ let test_board_nodes_refuse_whom_their_roots_refuse () =
   List.iter
     (fun (type_name, root_query, node_ref) ->
       List.iter
-        (fun (caller_label, caller, board_reader) ->
+        (fun (caller_label, caller) ->
+          let board_reader = Board_access.Operator in
           let label = Printf.sprintf "%s, %s" type_name caller_label in
           let refusal =
-            error_messages (exec_ok ~config ~caller ?board_reader root_query)
+            error_messages (exec_ok ~config ~caller ~board_reader root_query)
           in
           let response =
-            read_node ~config ~caller ?board_reader ~on:type_name ~fields:"id"
+            read_node ~config ~caller ~board_reader ~on:type_name ~fields:"id"
               node_ref
           in
           Alcotest.(check bool) (label ^ ": the root refuses") true
@@ -1546,8 +1542,8 @@ let () =
     [ ( "schema_and_auth"
       , [ Alcotest.test_case "field_permissions and uppercase enums" `Quick
             test_field_permissions_and_uppercase_enums
-        ; Alcotest.test_case "Player, Service, narrowed worker, and missing reader denied"
-            `Quick test_authorization_denials_and_missing_reader
+        ; Alcotest.test_case "Player, Service and narrowed worker denied" `Quick
+            test_authorization_denials
         ; Alcotest.test_case "a Board Node refuses whom its root refuses" `Quick
             test_board_nodes_refuse_whom_their_roots_refuse
         ] )

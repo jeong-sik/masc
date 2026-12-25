@@ -2,7 +2,6 @@ module Graphql_planning = Masc.Graphql_planning
 module Graphql_harness_health = Masc.Graphql_harness_health
 module Graphql_workspace_memory = Masc.Graphql_workspace_memory
 
-module Graphql_api = Masc.Graphql_api
 
 module Workspace = Masc.Workspace
 module Auth_gate = Masc.Auth_gate
@@ -66,7 +65,7 @@ let exec_ok ~config ?(caller = Masc_test_deps.operator_caller ())
     ?allow_mutations ?reads_keeper ?board_reader ?reads_attachment ?variables_json
     ?operation_name query =
   let response =
-    Graphql_api.handle_query ~config ~caller ?keeper_costs
+    Masc_test_graphql.handle_query ~config ~caller ?keeper_costs
       ?runtime_probe ?tool_series ?models_metrics ?allow_mutations
       ?reads_keeper ?board_reader ?reads_attachment ?variables_json
       ?operation_name ~query ()

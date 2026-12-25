@@ -13,11 +13,6 @@
 
 type response_status = [ `OK | `Bad_request ]
 
-type response = {
-  status : response_status;
-  body : string;
-}
-
 type http_payload =
   | Response_json of Yojson.Basic.t
   | Response_error_body of string
@@ -96,87 +91,6 @@ val usage_record :
     [None] when the observation makes no record (already logged). Run it off
     the request path. *)
 
-val handle_query :
-  config:Workspace.config ->
-  caller:Auth_gate.authenticated ->
-  ?keeper_costs:(window_minutes:int -> (Keeper_cost_view.t, string) result) ->
-  ?runtime_probe:(force:bool -> Runtime_probe_view.envelope) ->
-  ?tool_series:
-    (since_hours:float ->
-     width:Tool_metrics_series.width ->
-     ?utc_offset_min:int ->
-     ?tool_name:string ->
-     unit ->
-     (Tool_metrics_series.t, string) result) ->
-  ?models_metrics:
-    (window_minutes:int ->
-     bucket_minutes:int ->
-     (Model_inference_metrics.aggregate, string) result) ->
-  ?reads_keeper:(string -> bool) ->
-  ?keeper_turn_census:
-    (Workspace.config ->
-     (Server_keeper_waiting_inventory.turns_waiting, string) result) ->
-  ?board_reader:Masc_board_handlers.Board_access.reader ->
-  ?reads_attachment:(Attachment_store.t -> Attachment_store.meta -> bool) ->
-  ?authz_state:Authz_state.t ->
-  ?observer_instance_id:string ->
-  ?allow_mutations:bool ->
-  ?variables_json:Yojson.Safe.t ->
-  ?operation_name:string ->
-  query:string ->
-  unit ->
-  response
-(** Execute a single GraphQL operation given already-extracted parameters (used
-    by [GET /graphql?query=...] with [~allow_mutations:false] and by
-    {!handle_request}). Never raises on malformed input or invalid queries.
-    [caller] is the caller the auth gate admitted. Every field permission
-    and every Patchbay read and write is judged against it.
-    [keeper_costs] reads the cost window for
-    a window in minutes and refuses one outside its range; when it is omitted,
-    queries selecting [Query.keeperCosts] fail closed with a GraphQL error.
-    [runtime_probe] reads the runtime reachability probe the server's probe loop
-    last found; [~force:true] asks the loop for a new probe and still answers
-    the value it has. When it is omitted, queries selecting [Query.runtimeProbe]
-    fail closed with a GraphQL error.
-    [tool_series] reads the tool-call series for the last [since_hours] hours
-    in buckets of [width], optionally shifted to [utc_offset_min] (default 0)
-    and filtered to [tool_name], and refuses a window or filter it cannot
-    build; when it is omitted, queries selecting [Query.toolSeries] fail closed
-    with a GraphQL error.
-    [models_metrics] reads the per-model inference metrics for the last
-    [window_minutes] minutes in buckets of [bucket_minutes] and refuses a
-    window or bucket it cannot build; when it is omitted, queries selecting
-    [Query.modelsMetrics] fail closed with a GraphQL error.
-    [reads_keeper keeper] says whether the
-    caller may read that Keeper's private records. When it is omitted, queries
-    selecting [Query.keeperToolApprovals], [Query.keeperIdentityConnections],
-    [Query.keeperAddonSubscriptions], [Query.sharedStorageCandidates],
-    [Mutation.changeSharedStorageGrant] or a [KeeperToolApproval] node fail
-    closed with a GraphQL error. [Query.sharedStorage] still answers saved
-    grants to an administrator, with every Keeper identity unverified.
-    [Query.sharedStorageAddons], [Query.sharedStoragePresets],
-    [Mutation.changeSharedStorageAddonGrant],
-    [Mutation.registerSharedStoragePreset] and [Mutation.removeSharedStorage]
-    operate on workspace installations and server-approved host presets
-    independently of Keepers.
-    [keeper_turn_census] reads the Keeper census with waiting summaries that
-    [Query.keeperTurns] and [Keeper.activeTurn] answer from; it defaults to
-    {!Server_keeper_waiting_inventory.keeper_turns_by_name}.
-    [board_reader] is the caller's Board reader;
-    when it is omitted, queries selecting [Query.boardHearths],
-    [Query.boardSubBoards], [Query.boardPost], or [Query.boardPosts] fail
-    closed with a GraphQL error.
-    [reads_attachment] says whether the caller may read a stored attachment;
-    when it is omitted, [node(id:)] of an [Attachment] fails closed with a
-    GraphQL error.
-    [authz_state] is the authorization state the request was judged against:
-    when it is omitted, queries selecting [Query.personalKeepers] or
-    [Query.providerAccounts] fail closed with a GraphQL error, and
-    [Query.dashboardGate] sends no original input.
-    [observer_instance_id] identifies the captured workspace scope instance
-    ([Server_observer_scope.instance_id]); it defaults to
-    {!Build_identity.runtime_instance_id} when omitted. *)
-
 (** RFC the-registry-knows-who-reads-each-field §3.5 「받기」: the document a
     request names, by its text or by a persisted document id. *)
 type request_document = Query_text of string | Document_id of string
@@ -202,103 +116,40 @@ val document_id_of : request_document -> string option
 val handle_query_http :
   config:Workspace.config ->
   caller:Auth_gate.authenticated ->
-  ?keeper_costs:(window_minutes:int -> (Keeper_cost_view.t, string) result) ->
-  ?runtime_probe:(force:bool -> Runtime_probe_view.envelope) ->
-  ?tool_series:
-    (since_hours:float ->
-     width:Tool_metrics_series.width ->
-     ?utc_offset_min:int ->
-     ?tool_name:string ->
-     unit ->
-     (Tool_metrics_series.t, string) result) ->
-  ?models_metrics:
-    (window_minutes:int ->
-     bucket_minutes:int ->
-     (Model_inference_metrics.aggregate, string) result) ->
-  ?reads_keeper:(string -> bool) ->
-  ?keeper_turn_census:
-    (Workspace.config ->
-     (Server_keeper_waiting_inventory.turns_waiting, string) result) ->
-  ?board_reader:Masc_board_handlers.Board_access.reader ->
-  ?reads_attachment:(Attachment_store.t -> Attachment_store.meta -> bool) ->
-  ?authz_state:Authz_state.t ->
-  ?observer_instance_id:string ->
+  sources:Graphql_request_context.sources ->
   ?usage_client:Graphql_hive_usage_report.client ->
   ?document_id:string ->
-  ?allow_mutations:bool ->
+  allow_mutations:bool ->
   ?variables_json:Yojson.Safe.t ->
   ?operation_name:string ->
   query:string ->
   unit ->
   http_response
-(** Like {!handle_query}, returning the unserialized {!Yojson.Basic.t} response
-    together with precomputed [has_data] and [has_errors] flags so HTTP
-    handlers can serialize, hash, and compress in a single CPU-pool job without
-    re-parsing the encoded JSON string. [usage_client] is the client the
-    request's headers name ({!usage_client_of_headers}); the usage record
-    carries it when layer 3 is on. [document_id] is the id [query] was found
-    by ({!document_id_of}), for the same record. *)
+(** Execute a single GraphQL operation given already-extracted parameters (used
+    by [GET /graphql?query=...] with [~allow_mutations:false] and by
+    {!handle_request_http}). Never raises on malformed input or invalid
+    queries. [caller] is the caller the auth gate admitted. Every field
+    permission and every Patchbay read and write is judged against it, and
+    [sources] answers for it.
+
+    The answer is the unserialized {!Yojson.Basic.t} together with precomputed
+    [has_data] and [has_errors] flags, so HTTP handlers can serialize, hash,
+    and compress in a single CPU-pool job without re-parsing the encoded JSON
+    string. [usage_client] is the client the request's headers name
+    ({!usage_client_of_headers}); the usage record carries it when layer 3 is
+    on. [document_id] is the id [query] was found by ({!document_id_of}), for
+    the same record. *)
 
 val handle_request_http :
   config:Workspace.config ->
   caller:Auth_gate.authenticated ->
-  ?keeper_costs:(window_minutes:int -> (Keeper_cost_view.t, string) result) ->
-  ?runtime_probe:(force:bool -> Runtime_probe_view.envelope) ->
-  ?tool_series:
-    (since_hours:float ->
-     width:Tool_metrics_series.width ->
-     ?utc_offset_min:int ->
-     ?tool_name:string ->
-     unit ->
-     (Tool_metrics_series.t, string) result) ->
-  ?models_metrics:
-    (window_minutes:int ->
-     bucket_minutes:int ->
-     (Model_inference_metrics.aggregate, string) result) ->
-  ?reads_keeper:(string -> bool) ->
-  ?keeper_turn_census:
-    (Workspace.config ->
-     (Server_keeper_waiting_inventory.turns_waiting, string) result) ->
-  ?board_reader:Masc_board_handlers.Board_access.reader ->
-  ?reads_attachment:(Attachment_store.t -> Attachment_store.meta -> bool) ->
-  ?authz_state:Authz_state.t ->
-  ?observer_instance_id:string ->
+  sources:Graphql_request_context.sources ->
   ?usage_client:Graphql_hive_usage_report.client ->
   find_document:(string -> (string, Dashboard_graphql_documents.lookup_error) result) ->
   string ->
   http_response
-(** Like {!handle_request}, returning {!http_response} for HTTP handlers.
-    [usage_client] is as for {!handle_query_http}. *)
-
-val handle_request :
-  config:Workspace.config ->
-  caller:Auth_gate.authenticated ->
-  ?keeper_costs:(window_minutes:int -> (Keeper_cost_view.t, string) result) ->
-  ?runtime_probe:(force:bool -> Runtime_probe_view.envelope) ->
-  ?tool_series:
-    (since_hours:float ->
-     width:Tool_metrics_series.width ->
-     ?utc_offset_min:int ->
-     ?tool_name:string ->
-     unit ->
-     (Tool_metrics_series.t, string) result) ->
-  ?models_metrics:
-    (window_minutes:int ->
-     bucket_minutes:int ->
-     (Model_inference_metrics.aggregate, string) result) ->
-  ?reads_keeper:(string -> bool) ->
-  ?keeper_turn_census:
-    (Workspace.config ->
-     (Server_keeper_waiting_inventory.turns_waiting, string) result) ->
-  ?board_reader:Masc_board_handlers.Board_access.reader ->
-  ?reads_attachment:(Attachment_store.t -> Attachment_store.meta -> bool) ->
-  ?authz_state:Authz_state.t ->
-  ?observer_instance_id:string ->
-  find_document:(string -> (string, Dashboard_graphql_documents.lookup_error) result) ->
-  string ->
-  response
 (** Parse a JSON HTTP POST body ([\{ "query": ..., "variables"?, "operationName"? \}]
-    or [\{ "documentId": ..., ... \}]) and dispatch to {!handle_query}. A
+    or [\{ "documentId": ..., ... \}]) and dispatch to {!handle_query_http}. A
     [documentId] is looked up with [find_document] ({!document_query});
     both fields together are refused ({!request_document}). Rejects
     non-object [variables]. *)

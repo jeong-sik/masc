@@ -514,14 +514,14 @@ let test_graphql_lists_the_key_account =
       }
     in
     let response =
-      Masc.Graphql_api.handle_query
+      Masc_test_graphql.handle_query
         ~config:(Workspace_utils.default_config base_path)
         ~caller
         ~authz_state:(state_of alice)
         ~query:{|{ providerAccounts { accounts { providerAccountId integrationId kind blocked } } }|}
         ()
     in
-    let answer = Yojson.Safe.from_string response.Masc.Graphql_api.body in
+    let answer = Yojson.Safe.from_string response.Masc_test_graphql.body in
     let member name json = Yojson.Safe.Util.member name json in
     Alcotest.(check bool) "the query is answered without errors" true (member "errors" answer = `Null);
     let accounts =

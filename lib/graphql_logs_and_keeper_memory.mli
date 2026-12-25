@@ -21,8 +21,8 @@
 type authorized =
   { config : Workspace.config
   ; caller : Auth_gate.authenticated
-  ; reads_keeper : (string -> bool) option
-  ; authz_state : Authz_state.t option
+  ; reads_keeper : string -> bool
+  ; authz_state : Authz_state.t
   }
 
 val make_fields :
@@ -41,9 +41,8 @@ val make_fields :
      ; keeperPersonalMemory
      ; keeperMemoryHealth
     ]].
-    Every Keeper-scoped read fails closed when its authorization judge
-    ([reads_keeper] or [authz_state]) is [None] and returns
-    {!Gql_field_error.Forbidden} when the caller is unauthorized. *)
+    Every Keeper-scoped read returns {!Gql_field_error.Forbidden} when the
+    caller is unauthorized. *)
 
 module For_testing : sig
   val with_sandbox_logs_reader :

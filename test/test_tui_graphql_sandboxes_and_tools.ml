@@ -4,7 +4,7 @@
     Exercises the exact percent-encoded [GET /graphql?query=...] URLs built by
     [Wire_infra.infra_sandboxes_path], [Wire_infra.infra_sandbox_keeper_path],
     and [Wire_tool_catalog.dashboard_tools_path] against live
-    [Masc.Graphql_api.handle_query] and decodes the server's JSON responses
+    [Masc_test_graphql.handle_query] and decodes the server's JSON responses
     through the TUI ATD decoders. *)
 
 open Masc
@@ -111,7 +111,7 @@ let exec_get_path ~config ?(caller = Masc_test_deps.operator_caller ())
     Option.map Yojson.Safe.from_string (Uri.get_query_param uri "variables")
   in
   let resp =
-    Graphql_api.handle_query ~config ~caller ?authz_state ?variables_json
+    Masc_test_graphql.handle_query ~config ~caller ?authz_state ?variables_json
       ~allow_mutations:false ~query ()
   in
   (match resp.status with

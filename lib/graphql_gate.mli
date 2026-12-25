@@ -8,7 +8,7 @@
 
 type authorized =
   { config : Workspace.config
-  ; reads_keeper : (string -> bool) option
+  ; reads_keeper : string -> bool
   ; answers_keeper : string -> bool
         (** Whether the reader may answer a question of this Keeper. *)
   }
@@ -30,8 +30,8 @@ val load_keeper_ask :
   authorized -> Graphql_node_ref.keeper_ask -> ask_row_view Graphql_node_ref.loaded
 (** The question [keeperAsks(keeper:, includeResolved: true)] lists under this
     id for the same reader. [Forbidden] when the reader cannot read the Keeper,
-    [Hidden] when that Keeper asked no such question, [Failed] when
-    [reads_keeper] is [None] or the Keeper's log cannot be read. *)
+    [Hidden] when that Keeper asked no such question, [Failed] when the
+    Keeper's log cannot be read. *)
 
 val make_bundle :
   authorize:('ctx -> parent:string -> field:string -> (authorized, Gql_field_error.t) result) ->
@@ -40,5 +40,5 @@ val make_bundle :
 (** Build the [KeeperAsk] type and the root [Query] fields once when
     constructing the schema. [authorize] must enforce
     [Graphql_field_permissions.field_permissions] before any store read runs. [keeperAsks]
-    fails closed when [reads_keeper] is [None] and filters every single-keeper
-    and fleet result through [reads_keeper] on the calling fiber. *)
+    filters every single-keeper and fleet result through [reads_keeper] on the
+    calling fiber. *)

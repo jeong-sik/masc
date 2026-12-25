@@ -63,9 +63,9 @@ let narrowed_no_read_caller () : Auth_gate.authenticated =
 
 (* A case that tests who reads names its caller; the rest run as the operator. *)
 let exec_raw ~config ?(caller = Masc_test_deps.operator_caller ()) ?reads_keeper ?authz_state query =
-  let response = Graphql_api.handle_query ~config ~caller ?reads_keeper ?authz_state ~query () in
-  Alcotest.(check bool) "HTTP 200" true (response.Graphql_api.status = `OK);
-  Yojson.Safe.from_string response.Graphql_api.body
+  let response = Masc_test_graphql.handle_query ~config ~caller ?reads_keeper ?authz_state ~query () in
+  Alcotest.(check bool) "HTTP 200" true (response.Masc_test_graphql.status = `OK);
+  Yojson.Safe.from_string response.Masc_test_graphql.body
 ;;
 
 let errors_of json =
@@ -266,9 +266,7 @@ let test_a_reader_sees_its_own_keepers_rows () =
     (read_by_worker |> member "recentResolved" |> member "page" |> member "matched" |> to_int);
   Alcotest.(check (list (list string)))
     "and still does after a reader's answer" [ [ mine; other ]; [ mine; other ]; [ mine; other ] ]
-    (rows (read_by_operator ()));
-  Alcotest.(check int) "a reader nobody can judge is refused" 1
-    (List.length (errors_of (exec_raw ~config ~caller:(worker_caller ()) query)))
+    (rows (read_by_operator ()))
 ;;
 
 (* The whole input reaches every reader of the Keeper with its secret values masked,
@@ -370,7 +368,7 @@ let test_only_a_decider_gets_the_original_input () =
   check_reader ~authz_state:operators "a service, which decides nothing" service ~original:None;
   check_reader ~authz_state:persons "an administrator, of another person's own Keeper" admin
     ~original:None;
-  check_reader "a caller judged against no state" admin ~original:None
+  check_reader "a caller the state does not name" admin ~original:None
 ;;
 
 (* 2. Modes, mode file invalidation, invalid mode sanitization, and judge lane. *)

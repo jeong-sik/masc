@@ -4,7 +4,6 @@ module Graphql_field_permissions = Masc.Graphql_field_permissions
 
 module Graphql_mounted_fields = Masc.Graphql_mounted_fields
 
-module Graphql_api = Masc.Graphql_api
 module Graphql_node_ref = Masc.Graphql_node_ref
 module Workspace = Masc.Workspace
 module Auth_gate = Masc.Auth_gate
@@ -323,7 +322,7 @@ let test_mcp_clients_and_node_roundtrip () =
     (unavailable |> member "data" |> member "node" = `Null)
 
 (* Query.providerAccounts reads the accounts of the person the caller is, so
-   it needs the authorization state of the request and a membership in it.
+   it needs a membership in the authorization state of the request.
    A Player and a service are refused at the gate, and a person the state
    does not know fails with that, not as an empty list. *)
 let test_provider_accounts_query () =
@@ -332,15 +331,15 @@ let test_provider_accounts_query () =
     {|{ providerAccounts { accounts { providerAccountId integrationId kind blocked } runtimes { runtimeId providerAccountId model effort thinking unread } } }|}
   in
   let open Yojson.Safe.Util in
-  let ask ?authz_state caller =
+  let ask caller =
     let response =
-      Graphql_api.handle_query ~config ~caller ?authz_state ~query ()
+      Masc_test_graphql.handle_query ~config ~caller ~query ()
     in
     Yojson.Safe.from_string response.body
   in
   let errors answer = answer |> member "errors" |> to_list in
   let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
-  let unknown_person = ask ~authz_state:Authz_state.empty worker in
+  let unknown_person = ask worker in
   Alcotest.(check bool)
     "a person the state has no membership for is an error, not an empty list"
     true
@@ -351,8 +350,6 @@ let test_provider_accounts_query () =
              (Masc.Provider_accounts_view.error_message
                 Masc.Provider_accounts_view.No_membership))
        (errors unknown_person));
-  Alcotest.(check bool) "an entry point that supplied no state fails closed" true
-    (List.length (errors (ask worker)) >= 1);
   let player = { worker with Auth_gate.role = Masc_domain.Player } in
   let service =
     { worker with
@@ -363,7 +360,7 @@ let test_provider_accounts_query () =
   in
   List.iter
     (fun (label, caller) ->
-      let denied = ask ~authz_state:Authz_state.empty caller in
+      let denied = ask caller in
       Alcotest.(check bool)
         (label ^ " is refused") true
         (List.length (errors denied) >= 1))
@@ -784,8 +781,8 @@ let test_runtime_resolved_query () =
    and its transport are enum values, a provider that was not asked says
    reachable null, the value's age is null before a probe has landed, and
    [force] reaches the reader as the caller wrote it (inline, as a variable, or
-   left out, which is false). A caller without CanReadState, and an entry point
-   that supplied no reader, get an error and the reader is never asked. *)
+   left out, which is false). A caller without CanReadState gets an error
+   and the reader is never asked. *)
 let test_runtime_probe_query () =
   with_workspace @@ fun ~base_path:_ ~config ->
   let open Yojson.Safe.Util in
@@ -931,16 +928,8 @@ let test_runtime_probe_query () =
        (Printf.sprintf "{ runtimeProbe(force: false) { %s } }" selection));
   Alcotest.(check (list bool)) "a variable and an explicit false reach the reader"
     [ true; false ] (List.rev !asked);
-  let messages json =
-    List.filter_map (fun e -> to_string_option (member "message" e)) (errors json)
-  in
-  Alcotest.(check (list string))
-    "an entry point that supplied no reader fails closed"
-    [ "Runtime probe reader is not configured" ]
-    (messages
-       (exec_ok ~config (Printf.sprintf "{ runtimeProbe { %s } }" selection)));
   (* A forced read wakes the probe loop, so a caller the gate turns away must
-     not reach the reader even when the entry point supplied one. *)
+     not reach the reader. *)
   let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
   let player = { worker with Auth_gate.role = Masc_domain.Player } in
   let ps_id =
@@ -1061,8 +1050,7 @@ let test_runtime_metrics_query () =
    and per model the row the view draws with its buckets. A model is named by
    its public runtime-lane label, never by the model key. [bucketMinutes] left
    out is 0, and both arguments reach the reader as the caller wrote them
-   (inline or as variables). An entry point that supplied no reader, a reader's
-   refusal, an argument left out, and a caller without CanReadState each end in
+   (inline or as variables). A reader's refusal, an argument left out, and a caller without CanReadState each end in
    an error, and the last two never reach the reader. *)
 let test_models_metrics_query () =
   with_workspace @@ fun ~base_path:_ ~config ->
@@ -1275,11 +1263,6 @@ let test_models_metrics_query () =
   in
   Alcotest.(check int) "variables answer" 0 (List.length (errors by_variable));
   Alcotest.check asked_t "variables reach the reader" [ (30, 5) ] !asked;
-  Alcotest.(check (list string))
-    "an entry point that supplied no reader fails closed"
-    [ "Models metrics reader is not configured" ]
-    (messages
-       (exec_ok ~config "{ modelsMetrics(windowMinutes: 60) { windowMinutes } }"));
   let refusal = "window must be between 1 and 10080 minutes" in
   Alcotest.(check (list string)) "the reader's refusal is the field's error"
     [ refusal ]
@@ -1289,7 +1272,7 @@ let test_models_metrics_query () =
           "{ modelsMetrics(windowMinutes: 99999) { windowMinutes } }"));
   asked := [];
   let no_window =
-    Graphql_api.handle_query ~config
+    Masc_test_graphql.handle_query ~config
       ~caller:(Masc_test_deps.operator_caller ()) ~models_metrics:reader
       ~query:"{ modelsMetrics { windowMinutes } }" ()
   in
@@ -1566,7 +1549,7 @@ let suites =
             `Quick test_runtime_accounts_query
       ] )
   ; ( "runtimeProbe"
-    , [ test_case "hands the loop's probe over typed, passes force through and fails closed without a reader"
+    , [ test_case "hands the loop's probe over typed and passes force through"
             `Quick test_runtime_probe_query
       ] )
   ; ( "runtimeMetrics"
@@ -1574,7 +1557,7 @@ let suites =
             `Quick test_runtime_metrics_query
       ] )
   ; ( "modelsMetrics"
-    , [ test_case "hands the Models view's rows over typed under their lane labels, passes the window and bucket through and fails closed without a reader"
+    , [ test_case "hands the Models view's rows over typed under their lane labels and passes the window and bucket through"
             `Quick test_models_metrics_query
       ] )
   ; ( "providerAccounts"

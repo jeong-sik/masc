@@ -20,11 +20,10 @@ val late_approval_as_unavailable :
   (Graphql_request_context.ctx, [ `KeeperLateApprovalResult ]) Gql_field_error.Schema.abstract_value
 
 val visible_keeper_tool_approvals :
-  Graphql_request_context.live_ctx ->
-  (Keeper_tool_approval_registry.pending list, Gql_field_error.t) result
+  Graphql_request_context.live_ctx -> Keeper_tool_approval_registry.pending list
 
 val keeper_tool_approval_node :
-  (Graphql_request_context.live_ctx * (string -> bool), string, Keeper_tool_approval_registry.pending) Graphql_nodes.node_entry
+  (Graphql_request_context.live_ctx, string, Keeper_tool_approval_registry.pending) Graphql_nodes.node_entry
 
 type keeper_tool_approval_modes_snapshot = {
   approval_modes_overrides : (string * Keeper_tool_approval_mode.mode) list;
@@ -35,8 +34,7 @@ val keeper_tool_approval_modes_typ :
   (Graphql_request_context.ctx, keeper_tool_approval_modes_snapshot option) Gql_field_error.Schema.typ
 
 val visible_keeper_tool_approval_modes :
-  Graphql_request_context.live_ctx ->
-  (keeper_tool_approval_modes_snapshot, Gql_field_error.t) result
+  Graphql_request_context.live_ctx -> keeper_tool_approval_modes_snapshot
 
 val gate_tool_events_typ :
   (Graphql_request_context.ctx, Keeper_gate_tool_events.t option) Gql_field_error.Schema.typ

@@ -72,7 +72,7 @@ let make_player_caller () =
 let exec_api ~config ?(caller = Masc_test_deps.operator_caller ())
     ?reads_keeper query =
   let resp =
-    Graphql_api.handle_query ~config ~caller ?reads_keeper
+    Masc_test_graphql.handle_query ~config ~caller ?reads_keeper
       ~allow_mutations:false ~query ()
   in
   (match resp.status with
@@ -151,12 +151,6 @@ let test_memory_diff_world_keeper_and_privacy () =
     (wd |> member "source" |> to_string);
   Alcotest.(check (option string)) "world window" (Some "WINDOW_24H")
     (wd |> member "range" |> member "window" |> to_string_option);
-  (* Keeper diff without reads_keeper fails closed with no extensions *)
-  let no_judge =
-    exec_api ~config ~caller:worker
-      "{ memoryDiff(scope: KEEPER, keeper: \"alpha\") { __typename } }"
-  in
-  assert_failed_no_extensions "keeper diff missing judge" no_judge;
   (* Keeper diff with reads_keeper=false returns FORBIDDEN *)
   let denied =
     exec_api ~config ~caller:worker ~reads_keeper:(fun _ -> false)

@@ -53,7 +53,7 @@ let with_workspace f =
 let exec_ok ~config ?(caller = Masc_test_deps.operator_caller ())
     ?variables_json query =
   let resp =
-    Graphql_api.handle_query ~config ~caller ?variables_json
+    Masc_test_graphql.handle_query ~config ~caller ?variables_json
       ~allow_mutations:false ~query ()
   in
   (match resp.status with
@@ -325,7 +325,7 @@ let test_inspect_unavailable_is_request_scoped () =
        ; access = Lane_addon_sources.Operator_configuration
        }
   in
-  let schema = Schema.schema (Graphql_lane_addons.make_bundle ~authorize ()).query_fields in
+  let schema = Schema.schema (Graphql_lane_addons.make_bundle ~receipt_readers:(fun _ -> Ok []) ~authorize ()).query_fields in
   let doc =
     match Graphql_parser.parse
       "{ a: laneAddons { __typename } b: laneAddons { __typename } }"

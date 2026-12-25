@@ -2,12 +2,11 @@
 
     Runs the query generated from
     [lib/masc_tui/protocol/personal_keepers_graphql/personal_keepers_graphql.atd]
-    against the live [Masc.Graphql_api.handle_query] and decodes the server's
+    against the live [Masc_test_graphql.handle_query] and decodes the server's
     answer through [Masc_tui_protocol.Wire_personal_keepers.decode_keepers_list].
     A field the ATD selects that the schema does not have fails here and not on
     the personal Keepers list. *)
 
-module Graphql_api = Masc.Graphql_api
 module Workspace = Masc.Workspace
 module Wire = Masc_tui_protocol.Wire_personal_keepers
 module Keepers_query = Masc_tui_protocol.Personal_keepers_graphql_query
@@ -54,7 +53,7 @@ let test_query_fits_get_budget () =
 let test_live_roundtrip_via_atdgen () =
   with_workspace @@ fun ~config ->
   let resp =
-    Graphql_api.handle_query ~config
+    Masc_test_graphql.handle_query ~config
       ~caller:(Masc_test_deps.operator_caller ())
       ~authz_state:Authz_state.empty ~allow_mutations:false
       ~query:Keepers_query.compact_query ()

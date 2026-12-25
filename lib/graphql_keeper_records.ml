@@ -768,75 +768,73 @@ let keeper_failed_turns_typ =
    cannot be read fails the answer and names its Keeper: its failed turns are
    unknown, and an answer without them would read as fewer failures. *)
 let read_keeper_failed_turns (live : Graphql_request_context.live_ctx) keepers =
-  match live.Graphql_request_context.reads_keeper with
-  | None -> Error (Gql_field_error.Failed "Keeper read judge is not configured")
-  | Some reads_keeper -> (
-      let readable, hidden =
-        List.partition reads_keeper (List.sort_uniq String.compare keepers)
+  let readable, hidden =
+    List.partition live.Graphql_request_context.sources.reads_keeper
+      (List.sort_uniq String.compare keepers)
+  in
+  match
+    List.find_opt (fun keeper -> not (Keeper_config.validate_name keeper)) readable
+  with
+  | Some invalid ->
+      Error (Gql_field_error.Failed (Keeper_config.invalid_name_error invalid))
+  | None ->
+      let now = Time_compat.now () in
+      let readings =
+        Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+            List.map
+              (fun keeper_name ->
+                ( keeper_name
+                , Keeper_failed_turns.read ~config:live.Graphql_request_context.workspace_config ~now
+                    ~keeper_name ))
+              readable)
       in
-      match
-        List.find_opt (fun keeper -> not (Keeper_config.validate_name keeper)) readable
-      with
-      | Some invalid ->
-          Error (Gql_field_error.Failed (Keeper_config.invalid_name_error invalid))
-      | None ->
-          let now = Time_compat.now () in
-          let readings =
-            Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+      let read, failed =
+        List.partition_map
+          (fun (keeper, reading) ->
+            match reading with
+            | Ok (r : Keeper_failed_turns.reading) -> Either.Left (keeper, r)
+            | Error exn_class ->
+                Either.Right
+                  (Printf.sprintf "%s (%s)" keeper
+                     (Keeper_memory_recall_exn_class.to_label exn_class)))
+          readings
+      in
+      match failed with
+      | _ :: _ ->
+          Error
+            (Gql_field_error.Failed
+               ("decision log unreadable: " ^ String.concat ", " failed))
+      | [] ->
+          let sum f =
+            List.fold_left (fun total (_, r) -> total + f r) 0 read
+          in
+          Ok
+            {
+              failed_turns_window_start = Keeper_failed_turns.window_start ~now;
+              failed_turns_rows =
+                List.concat_map (fun (_, (r : Keeper_failed_turns.reading)) -> r.rows) read
+                |> List.stable_sort (fun (a : Keeper_failed_turns.row) b ->
+                       Float.compare b.at a.at);
+              failed_turns_unreadable_rows =
+                sum (fun (r : Keeper_failed_turns.reading) -> r.unreadable_rows);
+              failed_turns_without_cause =
+                sum (fun (r : Keeper_failed_turns.reading) ->
+                    r.failed_rows_without_cause);
+              failed_turns_pulse_failed =
+                List.fold_left
+                  (fun total (keeper_name, _) ->
+                    match
+                      Keeper_turn_pulse.get
+                        ~base_path:live.Graphql_request_context.workspace_config.base_path ~keeper_name
+                    with
+                    | Some pulse ->
+                        total + Keeper_turn_pulse.failed_in_window ~now pulse
+                    | None -> total)
+                  0 read;
+              failed_turns_known_since =
                 List.map
-                  (fun keeper_name ->
-                    ( keeper_name
-                    , Keeper_failed_turns.read ~config:live.Graphql_request_context.workspace_config ~now
-                        ~keeper_name ))
-                  readable)
-          in
-          let read, failed =
-            List.partition_map
-              (fun (keeper, reading) ->
-                match reading with
-                | Ok (r : Keeper_failed_turns.reading) -> Either.Left (keeper, r)
-                | Error exn_class ->
-                    Either.Right
-                      (Printf.sprintf "%s (%s)" keeper
-                         (Keeper_memory_recall_exn_class.to_label exn_class)))
-              readings
-          in
-          match failed with
-          | _ :: _ ->
-              Error
-                (Gql_field_error.Failed
-                   ("decision log unreadable: " ^ String.concat ", " failed))
-          | [] ->
-              let sum f =
-                List.fold_left (fun total (_, r) -> total + f r) 0 read
-              in
-              Ok
-                {
-                  failed_turns_window_start = Keeper_failed_turns.window_start ~now;
-                  failed_turns_rows =
-                    List.concat_map (fun (_, (r : Keeper_failed_turns.reading)) -> r.rows) read
-                    |> List.stable_sort (fun (a : Keeper_failed_turns.row) b ->
-                           Float.compare b.at a.at);
-                  failed_turns_unreadable_rows =
-                    sum (fun (r : Keeper_failed_turns.reading) -> r.unreadable_rows);
-                  failed_turns_without_cause =
-                    sum (fun (r : Keeper_failed_turns.reading) ->
-                        r.failed_rows_without_cause);
-                  failed_turns_pulse_failed =
-                    List.fold_left
-                      (fun total (keeper_name, _) ->
-                        match
-                          Keeper_turn_pulse.get
-                            ~base_path:live.Graphql_request_context.workspace_config.base_path ~keeper_name
-                        with
-                        | Some pulse ->
-                            total + Keeper_turn_pulse.failed_in_window ~now pulse
-                        | None -> total)
-                      0 read;
-                  failed_turns_known_since =
-                    List.map
-                      (fun (keeper, (r : Keeper_failed_turns.reading)) ->
-                        (keeper, r.known_since))
-                      read;
-                  failed_turns_hidden_keepers = List.length hidden;
-                })
+                  (fun (keeper, (r : Keeper_failed_turns.reading)) ->
+                    (keeper, r.known_since))
+                  read;
+              failed_turns_hidden_keepers = List.length hidden;
+            }

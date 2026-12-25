@@ -54,10 +54,10 @@ val load_ask :
     root's detail when the questions cannot be read. *)
 
 val make_bundle :
-  ?receipt_readers:('ctx -> (External_activity.owner list, Gql_field_error.t) result) ->
+  receipt_readers:('ctx -> (External_activity.owner list, Gql_field_error.t) result) ->
   authorize:('ctx -> parent:string -> field:string -> (authorized, Gql_field_error.t) result) ->
   unit -> 'ctx bundle
-(** [make_bundle ~authorize ()] builds the [LaneAddonAsk] type and these root
+(** [make_bundle ~receipt_readers ~authorize ()] builds the [LaneAddonAsk] type and these root
     fields once, when constructing the schema:
     - [Query.laneAddons(instanceId: String, includeRetained: Boolean)] ([CanReadState])
     - [Query.laneAddonAsks(expectedBasePath: String, expectedMascRoot: String, includeResolved: Boolean)] ([CanReadState])

@@ -2,7 +2,7 @@
 
     Runs the query generated from
     [lib/masc_tui/protocol/runtime_accounts_graphql/runtime_accounts_graphql.atd]
-    against the live [Masc.Graphql_api.handle_query] and decodes the server's
+    against the live [Masc_test_graphql.handle_query] and decodes the server's
     answer through
     [Masc_tui_protocol.Wire_account_usage.decode_provider_usage_windows]. A field or
     union member the ATD selects that the schema does not have fails the
@@ -143,7 +143,7 @@ let test_live_roundtrip_via_atdgen () =
             ]
         };
       let resp =
-        Graphql_api.handle_query ~config
+        Masc_test_graphql.handle_query ~config
           ~caller:(Masc_test_deps.operator_caller ())
           ~allow_mutations:false ~query:Accounts_query.compact_query ()
       in

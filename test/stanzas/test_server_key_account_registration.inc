@@ -22,5 +22,6 @@
   masc.runtime
   masc.server
   masc.string_util
+  masc_test_graphql
   unix
   yojson))

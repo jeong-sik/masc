@@ -329,7 +329,7 @@ let s3_probe_reply = function
 
 type authorized =
   { config : Workspace.config
-  ; reads_keeper : (string -> bool) option
+  ; reads_keeper : string -> bool
   ; actor : string
   }
 
@@ -540,9 +540,7 @@ let browse_error_message ~preview_limit = function
 let make_grant_fields ~authorize =
   let keeper_authority ctx ~parent ~field =
     let* auth = authorize ctx ~parent ~field in
-    match auth.reads_keeper with
-    | None -> Error (Gql_field_error.Failed "Keeper read judge is not configured")
-    | Some reads -> Ok (auth.config, reads, auth.actor)
+    Ok (auth.config, auth.reads_keeper, auth.actor)
   in
   let candidate =
     Schema.obj "SharedStorageCandidate"

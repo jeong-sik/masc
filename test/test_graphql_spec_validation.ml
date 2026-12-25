@@ -277,7 +277,7 @@ let test_introspection_meta_validation () =
   with_workspace @@ fun ~base_path:_ ~config ->
   let open Yojson.Safe.Util in
   let resp =
-    Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
+    Masc_test_graphql.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
       ~allow_mutations:false ~operation_name:"IntrospectionQuery" ~query:playground_introspection ()
   in
   Alcotest.(check bool) "Playground IntrospectionQuery executes OK" true
@@ -315,7 +315,7 @@ let test_operation_execution () =
   let open Yojson.Safe.Util in
   let run ?variables_json ?operation_name query =
     let response =
-      Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
+      Masc_test_graphql.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
         ?variables_json ?operation_name ~query ()
     in
     let json = Yojson.Safe.from_string response.body in
@@ -383,7 +383,7 @@ let test_section_6_variable_coercion () =
   in
   (* Missing required non-null variable -> HTTP 200 with errors and no data *)
   let missing_resp =
-    Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
+    Masc_test_graphql.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
       ~variables_json:(`Assoc [])
       ~query:enum_query ()
   in
@@ -400,7 +400,7 @@ let test_section_6_variable_coercion () =
     "query Q($window: TaskLoopWindow! = WEEK) { taskLoop(window: $window) { __typename } }"
   in
   let explicit_null_resp =
-    Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
+    Masc_test_graphql.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
       ~variables_json:(`Assoc [ ("window", `Null) ])
       ~query:default_query ()
   in
@@ -414,7 +414,7 @@ let test_section_6_variable_coercion () =
 
   (* Omitting defaulted non-null variable applies default and succeeds *)
   let defaulted_resp =
-    Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
+    Masc_test_graphql.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
       ~variables_json:(`Assoc [])
       ~query:default_query ()
   in
@@ -426,7 +426,7 @@ let test_section_6_variable_coercion () =
 
   (* Extra undeclared runtime variable key is ignored per §6.1.2 *)
   let extra_resp =
-    Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
+    Masc_test_graphql.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
       ~variables_json:
         (`Assoc
           [ ("window", `String "WEEK"); ("undeclaredExtra", `Int 999) ])
@@ -537,7 +537,7 @@ let test_field_permissions_introspection_coverage () =
         n: __type(name: "Node") { possibleTypes { name } }
       }|}
   in
-  let resp = Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ()) ~query () in
+  let resp = Masc_test_graphql.handle_query ~config ~caller:(Masc_test_deps.operator_caller ()) ~query () in
   Alcotest.(check bool) "introspection query OK" true (resp.status = `OK);
   let json = Yojson.Safe.from_string resp.body in
   let data = json |> member "data" in
@@ -576,7 +576,7 @@ let no_document_ids id = Alcotest.failf "this request names no document id: %s" 
 let test_handle_request_envelope () =
   with_workspace @@ fun ~base_path:_ ~config ->
   let assert_bad label body =
-    let resp = Graphql_api.handle_request ~config ~caller:(Masc_test_deps.operator_caller ())
+    let resp = Masc_test_graphql.handle_request ~config ~caller:(Masc_test_deps.operator_caller ())
       ~find_document:no_document_ids body in
     Alcotest.(check bool)
       (label ^ " rejected with Bad_request")
@@ -596,14 +596,14 @@ let test_handle_request_envelope () =
   assert_bad "non-object extensions"
     {|{"query": "{ __typename }", "extensions": [1]}|};
   let ok_resp =
-    Graphql_api.handle_request ~config ~caller:(Masc_test_deps.operator_caller ())
+    Masc_test_graphql.handle_request ~config ~caller:(Masc_test_deps.operator_caller ())
       ~find_document:no_document_ids
       {|{"query": "{ __typename }", "operationName": null, "extensions": null}|}
   in
   Alcotest.(check bool) "null operationName and extensions accepted" true
     (ok_resp.status = `OK);
   let ok_ext_resp =
-    Graphql_api.handle_request ~config ~caller:(Masc_test_deps.operator_caller ())
+    Masc_test_graphql.handle_request ~config ~caller:(Masc_test_deps.operator_caller ())
       ~find_document:no_document_ids
       {|{"query": "{ __typename }", "extensions": {"persistedQuery": {"version": 1}}}|}
   in
@@ -616,7 +616,7 @@ let test_relay_connections_e2e () =
   let open Yojson.Safe.Util in
   let run_ok query =
     let resp =
-      Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
+      Masc_test_graphql.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
         ~query ()
     in
     Alcotest.(check bool) "HTTP 200 OK" true (resp.status = `OK);
@@ -934,7 +934,7 @@ let test_relay_connections_nonempty_e2e () =
   in
   let run_ok ?variables_json query =
     let resp =
-      Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
+      Masc_test_graphql.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
         ?variables_json ~query ()
     in
     Alcotest.(check bool) "HTTP 200 OK" true (resp.status = `OK);

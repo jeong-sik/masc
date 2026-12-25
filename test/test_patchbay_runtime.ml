@@ -2228,7 +2228,7 @@ let json =
    with [waiting] as the fields asked of the rows still in a queue. *)
 let queried_cables_with ~waiting ~config =
   let response =
-    Masc.Graphql_api.handle_query ~config
+    Masc_test_graphql.handle_query ~config
       ~caller:(Masc_test_deps.operator_caller ())
       ~allow_mutations:false
       ~query:
@@ -3174,7 +3174,7 @@ let test_a_stored_loop_is_named_on_its_patch () =
             ~to_:"keeper:alpha.in.inbox"
         ]);
   let response =
-    Masc.Graphql_api.handle_query ~config
+    Masc_test_graphql.handle_query ~config
       ~caller:(Masc_test_deps.operator_caller ())
       ~allow_mutations:false
       ~query:

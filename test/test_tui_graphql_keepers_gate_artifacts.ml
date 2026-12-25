@@ -6,7 +6,7 @@
     [Wire_keeper_turns.keepers_turns_path], [Wire_gate.gate_path],
     [Wire_artifacts.published_artifacts_path], and
     [Wire_artifacts.published_artifact_detail_path] against live
-    [Masc.Graphql_api.handle_query] and decodes the server's JSON responses
+    [Masc_test_graphql.handle_query] and decodes the server's JSON responses
     through the TUI ATD decoders. *)
 
 open Masc
@@ -105,7 +105,7 @@ let exec_get_path ~config ?(caller = Masc_test_deps.operator_caller ())
     Option.map Yojson.Safe.from_string (Uri.get_query_param uri "variables")
   in
   let resp =
-    Graphql_api.handle_query ~config ~caller ?reads_keeper ?observer_instance_id
+    Masc_test_graphql.handle_query ~config ~caller ?reads_keeper ?observer_instance_id
       ~allow_mutations:false ?operation_name ?variables_json ~query ()
   in
   (match resp.status with

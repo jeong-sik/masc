@@ -9,7 +9,7 @@
 
 type authorized =
   { config : Workspace.config
-  ; reads_keeper : (string -> bool) option
+  ; reads_keeper : string -> bool
   }
 
 type 'ctx fields =

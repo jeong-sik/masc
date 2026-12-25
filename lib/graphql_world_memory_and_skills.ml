@@ -3,7 +3,7 @@ module Arg = Schema.Arg
 
 type authorized =
   { config : Workspace.config
-  ; reads_keeper : (string -> bool) option
+  ; reads_keeper : string -> bool
   }
 
 type 'ctx fields =
@@ -1097,34 +1097,23 @@ let make_fields (type ctx)
         ~resolve:(fun info () ->
           match authorize info.ctx ~parent:"Query" ~field:"worldMemory" with
           | Error msg -> Error msg
-          | Ok auth -> (
-              (* The writer rows name Keepers, so each is judged by the
-                 caller's per-Keeper read right; an entry point without a
-                 judge fails the read rather than listing every Keeper. *)
-              match auth.reads_keeper with
-              | None ->
-                  Error (Gql_field_error.Failed "Keeper read judge is not configured")
-              | Some visible ->
-                  let config = auth.config in
-                  (* Reads world_memory.db, and each writer's turn log. *)
-                  (match
-                     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
-                       (fun () ->
-                          Result.map
-                            (fun wm_view ->
-                               { wm_view
-                               ; wm_writers =
-                                   Keeper_memory_writer_health.section
-                                     ~visible ~config
-                               })
-                            (World_memory_view.read ~base_path:config.base_path))
-                   with
-                   | Ok read -> Ok read
-                   | Error err ->
-                       Error
-                         (Gql_field_error.Failed
-                            ("world memory db unavailable: "
-                             ^ World_memory_store.error_to_string err)))))
+          | Ok { config; reads_keeper } ->
+              (* Reads world_memory.db, and each writer's turn log. The writer
+                 rows name Keepers, so each is judged by the caller's
+                 per-Keeper read right. *)
+              Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+                  Result.map
+                    (fun wm_view ->
+                       { wm_view
+                       ; wm_writers =
+                           Keeper_memory_writer_health.section
+                             ~visible:reads_keeper ~config
+                       })
+                    (World_memory_view.read ~base_path:config.base_path))
+              |> Result.map_error (fun err ->
+                     Gql_field_error.Failed
+                       ("world memory db unavailable: "
+                        ^ World_memory_store.error_to_string err)))
   end in
   { verification_requests_field = M.verification_requests_field
   ; skills_field = M.skills_field

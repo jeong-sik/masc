@@ -2,7 +2,7 @@
 
     Runs the query generated from
     [lib/masc_tui/protocol/runtime_resolved_graphql/runtime_resolved_graphql.atd]
-    against the live [Masc.Graphql_api.handle_query] and decodes the server's
+    against the live [Masc_test_graphql.handle_query] and decodes the server's
     answer through [Masc_tui_protocol.Wire_runtime_resolved.decode_runtime_resolved]. A
     field the ATD selects that the schema does not have, or an enum value one
     side renames, fails here and not on the Runtime screen. *)
@@ -105,7 +105,7 @@ let test_live_roundtrip_via_atdgen () =
        | Error detail ->
            Alcotest.failf "fixture runtime.toml should load: %s" detail);
       let resp =
-        Graphql_api.handle_query ~config
+        Masc_test_graphql.handle_query ~config
           ~caller:(Masc_test_deps.operator_caller ())
           ~allow_mutations:false ~query:Resolved_query.compact_query ()
       in

@@ -41,12 +41,10 @@ let read_board_hearths (live : Graphql_request_context.live_ctx) =
       (Gql_field_error.Forbidden
          "member access requires an active workspace member")
   else
-    match live.Graphql_request_context.board_reader with
-    | None -> Error (Gql_field_error.Failed "Board reader is not configured")
-    | Some reader ->
-        Ok
-          (Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-               Board_dispatch.list_hearths ~reader ()))
+    let reader = live.Graphql_request_context.sources.board_reader in
+    Ok
+      (Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+           Board_dispatch.list_hearths ~reader ()))
 
 let tool_series_types = Graphql_tool_series.make ()
 
@@ -163,30 +161,25 @@ let keeper_identity_connections_field =
       with
       | Error msg -> Error msg
       | Ok live ->
-          (match live.Graphql_request_context.reads_keeper with
-           | None -> Error (Gql_field_error.Failed "Keeper read judge is not configured")
-           | Some reads_keeper ->
-               (* The judge comes first, as in [read_readable_keeper]: a name
-                  the caller may not read gets no row and no word about its
-                  shape. A readable name becomes a path segment of the store,
-                  so it has to be a Keeper name. *)
-               let readable = List.filter reads_keeper keepers in
-               (match
-                  List.find_opt
-                    (fun keeper -> not (Keeper_config.validate_name keeper))
-                    readable
-                with
-                | Some invalid ->
-                    Error
-                      (Gql_field_error.Failed
-                         (Keeper_config.invalid_name_error invalid))
-                | None ->
-                    let base_path = live.Graphql_request_context.workspace_config.base_path in
-                    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
-                      (fun () ->
-                        Graphql_keeper_identity_connections.read ~base_path
-                          ~keepers:readable
-                        |> Result.map_error Gql_field_error.failed))))
+          (* The judge comes first, as in [Graphql_keeper_access.readable]: a
+             name the caller may not read gets no row and no word about its
+             shape. A readable name becomes a path segment of the store, so it
+             has to be a Keeper name. *)
+          let readable =
+            List.filter live.Graphql_request_context.sources.reads_keeper keepers
+          in
+          (match
+             List.find_opt
+               (fun keeper -> not (Keeper_config.validate_name keeper))
+               readable
+           with
+           | Some invalid ->
+               Error (Gql_field_error.Failed (Keeper_config.invalid_name_error invalid))
+           | None ->
+               let base_path = live.Graphql_request_context.workspace_config.base_path in
+               Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+                   Graphql_keeper_identity_connections.read ~base_path ~keepers:readable
+                   |> Result.map_error Gql_field_error.failed)))
 
 (* Each row is judged by the caller's per-Keeper read right, as
    [keeper_identity_connections_field] judges its names. The file read hops to
@@ -197,12 +190,10 @@ let keeper_addon_subscriptions_field =
     match Graphql_field_permissions.authorize_entry ctx ~parent:"Query" ~field:"keeperAddonSubscriptions" with
     | Error msg -> Error msg
     | Ok live ->
-        (match live.Graphql_request_context.reads_keeper with
-         | None -> Error (Gql_field_error.Failed "Keeper read judge is not configured")
-         | Some reads_keeper ->
-             Graphql_keeper_addon_subscriptions.read
-               ~config:live.Graphql_request_context.workspace_config ~reads_keeper
-             |> Result.map_error Gql_field_error.failed))
+        Graphql_keeper_addon_subscriptions.read
+          ~config:live.Graphql_request_context.workspace_config
+          ~reads_keeper:live.Graphql_request_context.sources.reads_keeper
+        |> Result.map_error Gql_field_error.failed)
 
 let dashboard_shell_field =
   Graphql_dashboard_shell.make_field ~authorize:(fun ctx ->
@@ -225,7 +216,7 @@ let shared_storage_field =
     match Graphql_field_permissions.authorize_entry ctx ~parent:"Query" ~field:"sharedStorage" with
     | Error msg -> Error msg
     | Ok live ->
-        let reads_keeper = Option.value live.Graphql_request_context.reads_keeper ~default:(Fun.const false) in
+        let reads_keeper = live.Graphql_request_context.sources.reads_keeper in
         let base_path = live.Graphql_request_context.workspace_config.base_path in
         Keeper_storage.inspect ~base_path ~reads_keeper
         |> Result.map (fun folders -> base_path, folders)
@@ -239,7 +230,7 @@ let storage_candidate_fields, storage_mutation_fields =
     | Ok live ->
         Ok
           { Graphql_shared_storage.config = live.Graphql_request_context.workspace_config
-          ; reads_keeper = live.Graphql_request_context.reads_keeper
+          ; reads_keeper = live.Graphql_request_context.sources.reads_keeper
           ; actor = Auth_gate.actor_of_principal live.Graphql_request_context.caller.Auth_gate.principal
           })
 
@@ -267,17 +258,14 @@ let authorize_board ctx ~field =
           (Gql_field_error.Forbidden
              "member access requires an active workspace member")
       else
-        match live.Graphql_request_context.board_reader with
-        | None -> Error (Gql_field_error.Failed "Board reader is not configured")
-        | Some reader ->
-            Ok
-              { Graphql_board.base_path = live.Graphql_request_context.workspace_config.base_path
-              ; reader
-              ; actor =
-                  Some
-                    (Auth_gate.actor_of_principal
-                       live.Graphql_request_context.caller.Auth_gate.principal)
-              }
+        Ok
+          { Graphql_board.base_path = live.Graphql_request_context.workspace_config.base_path
+          ; reader = live.Graphql_request_context.sources.board_reader
+          ; actor =
+              Some
+                (Auth_gate.actor_of_principal
+                   live.Graphql_request_context.caller.Auth_gate.principal)
+          }
 
 let board_bundle = Graphql_board.make_bundle ~authorize:authorize_board
 
@@ -289,14 +277,11 @@ let board_post_memories_field =
     match Graphql_field_permissions.authorize_entry ctx ~parent:"Query" ~field, authorize_board ctx ~field with
     | Error msg, _ | _, Error msg -> Error msg
     | Ok live, Ok { Graphql_board.base_path; reader; actor = _ } ->
-        (match live.Graphql_request_context.reads_keeper with
-         | None -> Error (Gql_field_error.Failed "Keeper read judge is not configured")
-         | Some reads_keeper ->
-             (* Decodes the memory snapshot of every Keeper the caller may read. *)
-             Domain_pool_ref.submit_cpu_or_inline
-               ~name:"Graphql_api.board_post_memories" (fun () ->
-                 Graphql_board_post_memories.read ~base_path ~reads_keeper ~reader)
-             |> Result.map_error Gql_field_error.failed))
+        let reads_keeper = live.Graphql_request_context.sources.reads_keeper in
+        (* Decodes the memory snapshot of every Keeper the caller may read. *)
+        Domain_pool_ref.submit_cpu_or_inline ~name:"Graphql_api.board_post_memories"
+          (fun () -> Graphql_board_post_memories.read ~base_path ~reads_keeper ~reader)
+        |> Result.map_error Gql_field_error.failed)
 
 let make_board_node_entry node_type ~load typ =
   {
@@ -326,15 +311,11 @@ let authorize_attachment ctx =
   let field = Graphql_field_permissions.node_root_field Graphql_node_ref.Attachment_node in
   match Graphql_field_permissions.authorize_entry ctx ~parent:"Query" ~field, authorize_board ctx ~field with
   | Error msg, _ | _, Error msg -> Error msg
-  | Ok live, Ok { Graphql_board.base_path; _ } -> (
-      match live.Graphql_request_context.reads_attachment with
-      | None ->
-          Error (Gql_field_error.Failed "Attachment access is not configured")
-      | Some reads_attachment ->
-          Ok
-            { Graphql_board.store = Attachment_store.create ~base_path
-            ; reads_attachment
-            })
+  | Ok live, Ok { Graphql_board.base_path; _ } ->
+      Ok
+        { Graphql_board.store = Attachment_store.create ~base_path
+        ; reads_attachment = live.Graphql_request_context.sources.reads_attachment
+        }
 
 let attachment_node =
   {
@@ -350,7 +331,7 @@ let authorize_gate ctx ~parent ~field =
   | Ok live ->
       Ok
         { Graphql_gate.config = live.Graphql_request_context.workspace_config
-        ; reads_keeper = live.Graphql_request_context.reads_keeper
+        ; reads_keeper = live.Graphql_request_context.sources.reads_keeper
         ; answers_keeper = Graphql_field_permissions.caller_answers_keeper live
         }
 
@@ -403,20 +384,18 @@ let dashboard_gate_fields =
     ~authorize:(fun ctx ~parent ~field ->
       let open Result.Syntax in
       let* live = Graphql_field_permissions.authorize_entry ctx ~parent ~field in
-      let* reader =
-        match Auth_gate.holds live.Graphql_request_context.caller Masc_domain.CanAdmin, live.Graphql_request_context.reads_keeper with
-        | Ok _, _ ->
+      let reader =
+        match Auth_gate.holds live.Graphql_request_context.caller Masc_domain.CanAdmin with
+        | Ok _ ->
             let decides keeper =
-              match live.Graphql_request_context.authz_state with
-              | None -> false
-              | Some state ->
-                  Option.is_some
-                    (Keeper_access.gate_decider ~state ~caller:live.Graphql_request_context.caller ~keeper)
+              Option.is_some
+                (Keeper_access.gate_decider
+                   ~state:live.Graphql_request_context.sources.authz_state
+                   ~caller:live.Graphql_request_context.caller ~keeper)
             in
-            Ok (Graphql_dashboard_gate.Decides_requests { decides })
-        | Error _, Some reads_keeper -> Ok (Graphql_dashboard_gate.Reads_keepers reads_keeper)
-        | Error _, None ->
-            Error (Gql_field_error.Failed "Keeper read judge is not configured")
+            Graphql_dashboard_gate.Decides_requests { decides }
+        | Error _ ->
+            Graphql_dashboard_gate.Reads_keepers live.Graphql_request_context.sources.reads_keeper
       in
       Ok { Graphql_dashboard_gate.config = live.Graphql_request_context.workspace_config; reader })
 
@@ -435,7 +414,7 @@ let sandboxes_query_fields =
         Ok
           { Graphql_sandboxes.fleet = live.Graphql_request_context.sandbox_request
           ; caller = live.Graphql_request_context.caller
-          ; authz_state = live.Graphql_request_context.authz_state
+          ; authz_state = live.Graphql_request_context.sources.authz_state
           })
 
 let candle_query_fields =
@@ -455,7 +434,7 @@ let runtime_tools_usage_query_fields =
         Ok
           { Graphql_runtime_tools_usage.request = Lazy.force live.Graphql_request_context.runtime_tools_usage_request
           ; caller = live.Graphql_request_context.caller
-          ; authz_state = live.Graphql_request_context.authz_state
+          ; authz_state = live.Graphql_request_context.sources.authz_state
           })
 
 
@@ -467,8 +446,8 @@ let logs_and_keeper_memory_query_fields =
         Ok
           { Graphql_logs_and_keeper_memory.config = live.Graphql_request_context.workspace_config
           ; caller = live.Graphql_request_context.caller
-          ; reads_keeper = live.Graphql_request_context.reads_keeper
-          ; authz_state = live.Graphql_request_context.authz_state
+          ; reads_keeper = live.Graphql_request_context.sources.reads_keeper
+          ; authz_state = live.Graphql_request_context.sources.authz_state
           })
 
 let ops_core_query_fields =
@@ -481,7 +460,7 @@ let ops_core_query_fields =
             { Graphql_ops_core.config = live.Graphql_request_context.workspace_config
             ; operator_id =
                 Auth_gate.actor_of_principal live.Graphql_request_context.caller.Auth_gate.principal
-            ; reads_keeper = live.Graphql_request_context.reads_keeper
+            ; reads_keeper = live.Graphql_request_context.sources.reads_keeper
             })
     ~goal_typ:Graphql_entity_graph.goal_typ ~task_typ:Graphql_entity_graph.task_typ ~goal_store_unavailable_typ:Graphql_planning.goal_store_unavailable_typ
 
@@ -502,8 +481,11 @@ let lane_addons_bundle =
       | Error err -> Error err
       | Ok live ->
           Graphql_merged_activity.webhook_receipt_readers
-            { config = live.Graphql_request_context.workspace_config; caller = live.Graphql_request_context.caller
-            ; reads_keeper = live.Graphql_request_context.reads_keeper; authz_state = live.Graphql_request_context.authz_state })
+            { config = live.Graphql_request_context.workspace_config
+            ; caller = live.Graphql_request_context.caller
+            ; reads_keeper = live.Graphql_request_context.sources.reads_keeper
+            ; authz_state = live.Graphql_request_context.sources.authz_state
+            })
     ~authorize:authorize_lane_addons ()
 
 let lane_addon_ask_node =
@@ -525,15 +507,15 @@ let merged_activity_query_fields =
         Ok
           { Graphql_merged_activity.config = live.Graphql_request_context.workspace_config
           ; caller = live.Graphql_request_context.caller
-          ; reads_keeper = live.Graphql_request_context.reads_keeper
-          ; authz_state = live.Graphql_request_context.authz_state
+          ; reads_keeper = live.Graphql_request_context.sources.reads_keeper
+          ; authz_state = live.Graphql_request_context.sources.authz_state
           })
 
 let authorize_connector_turns ctx ~parent ~field =
   Result.map
     (fun (live : Graphql_request_context.live_ctx) ->
       { Graphql_connector_turns.config = live.Graphql_request_context.workspace_config
-      ; reads_keeper = live.Graphql_request_context.reads_keeper
+      ; reads_keeper = live.Graphql_request_context.sources.reads_keeper
       })
     (Graphql_field_permissions.authorize_entry ctx ~parent ~field)
 
@@ -604,7 +586,7 @@ let world_memory_and_skills_fields =
     | Ok live ->
         Ok
           { Graphql_world_memory_and_skills.config = live.Graphql_request_context.workspace_config
-          ; reads_keeper = live.Graphql_request_context.reads_keeper
+          ; reads_keeper = live.Graphql_request_context.sources.reads_keeper
           })
 
 (* ------------------------------------------------------------------------- *)
@@ -692,15 +674,9 @@ let models_metrics_query_field =
       with
       | Error msg -> Error msg
       | Ok live ->
-          (match live.Graphql_request_context.models_metrics with
-           | None ->
-               Error
-                 (Gql_field_error.Failed
-                    "Models metrics reader is not configured")
-           | Some read ->
-               read ~window_minutes
-                 ~bucket_minutes:(Option.value bucket_minutes ~default:0)
-               |> Result.map_error Gql_field_error.failed))
+          live.Graphql_request_context.sources.models_metrics ~window_minutes
+            ~bucket_minutes:(Option.value bucket_minutes ~default:0)
+          |> Result.map_error Gql_field_error.failed)
 
 (* Executes on a pool domain ([Graphql_execution.create]'s [pool_fields]): the
    root reads the runtime snapshot, the quota cells and the slots of each

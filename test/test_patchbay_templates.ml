@@ -705,7 +705,7 @@ let test_query_offers_the_shipped_templates () =
       if not (Sys.file_exists config_root) then Unix.mkdir config_root 0o700;
       Masc_test_deps.with_workspace base_path @@ fun () ->
       let response =
-        Masc.Graphql_api.handle_query ~config
+        Masc_test_graphql.handle_query ~config
           ~caller:(Masc_test_deps.operator_caller ())
           ~query:
             "{ patchbay { templates { templateId patch { id cables { id } } \

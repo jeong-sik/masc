@@ -1,4 +1,4 @@
-(** Contract tests for standalone [Graphql_logs_and_keeper_memory]:
+(** Contract tests for [Graphql_logs_and_keeper_memory]:
     - [Query.dashboardLogs]
     - [Query.keeperSandboxLogs]
     - [Query.keeperMemoryFacts]
@@ -66,7 +66,7 @@ let make_worker_caller () =
 let exec_ok ~config ?(caller = Masc_test_deps.operator_caller ()) ?reads_keeper
     ?authz_state query =
   let resp =
-    Graphql_api.handle_query ~config ~caller ?reads_keeper ?authz_state
+    Masc_test_graphql.handle_query ~config ~caller ?reads_keeper ?authz_state
       ~allow_mutations:false ~query ()
   in
   (match resp.status with
@@ -240,9 +240,6 @@ let test_keeper_sandbox_logs_authz_and_variants () =
      running stdout stderr error } } ... on KeeperSandboxLogsNotFound { keeper \
      message } ... on KeeperSandboxLogsBackendFailed { keeper message } } }"
   in
-  (* Fail closed when authz_state is absent *)
-  let no_state = exec_ok ~config query in
-  check_failed_not_forbidden "missing authz_state fails closed" no_state;
   (* Blank keeper name rejected *)
   let blank =
     exec_ok ~config "{ keeperSandboxLogs(keeper: \"   \") { __typename } }"
@@ -399,15 +396,6 @@ let test_keeper_memory_reads_privacy_and_absent () =
         (exec_ok ~config ~caller:(make_worker_caller ())
            ~reads_keeper:(fun _ -> false) q))
     [ ("facts", facts_q); ("journal", journal_q) ];
-  (* Fail closed when reads_keeper judge is missing *)
-  List.iter
-    (fun (label, q) ->
-      check_failed_not_forbidden (label ^ " missing judge") (exec_ok ~config q))
-    [ ("facts", facts_q)
-    ; ("journal", journal_q)
-    ; ("internals", internals_q)
-    ; ("personal", personal_q)
-    ];
   (* FORBIDDEN when reads_keeper denies keeper *)
   let deny_all _ = false in
   List.iter
@@ -457,8 +445,6 @@ let test_keeper_memory_health_filtering_and_totals () =
      observedFacts snapshotBytes } alertSummary { totalAlerts warnAlerts \
      errorAlerts keepersWithAlerts } } }"
   in
-  (* Fail closed when reads_keeper is missing *)
-  check_failed_not_forbidden "health missing judge" (exec_ok ~config fleet_q);
   (* Empty keeper string rejected *)
   let empty_k =
     exec_ok ~config ~reads_keeper:(fun _ -> true)
@@ -516,37 +502,6 @@ let test_keeper_memory_health_filtering_and_totals () =
       Alcotest.(check int) "single totals.facts" 5
         (smh |> member "totals" |> member "facts" |> to_int))
 
-let test_standalone_polymorphic_ctx () =
-  with_workspace @@ fun ~base_path:_ ~config ->
-  let module Schema = Gql_field_error.Schema in
-  let schema =
-    Schema.schema
-      (Graphql_logs_and_keeper_memory.make_fields
-         ~authorize:(fun ctx ~parent:_ ~field:_ -> Ok ctx))
-  in
-  let ctx : Graphql_logs_and_keeper_memory.authorized =
-    { config
-    ; caller = Masc_test_deps.operator_caller ()
-    ; reads_keeper = Some (fun _ -> true)
-    ; authz_state = None
-    }
-  in
-  let q =
-    "{ dashboardLogs(limit: 1) { source } keeperMemoryHealth { schema keepers \
-     { keeperId } } }"
-  in
-  match Graphql_parser.parse q with
-  | Error err -> Alcotest.failf "parse failed: %s" err
-  | Ok doc -> (
-      match Schema.execute schema ctx doc with
-      | Ok (`Response json) ->
-          let parsed = Yojson.Safe.from_string (Yojson.Basic.to_string json) in
-          Alcotest.(check int) "standalone schema zero errors" 0
-            (List.length (error_list parsed))
-      | Ok (`Stream _) -> Alcotest.fail "unexpected stream"
-      | Error err ->
-          Alcotest.failf "execute failed: %s" (Yojson.Basic.to_string err))
-
 let () =
   Alcotest.run "graphql_logs_and_keeper_memory"
     [ ( "dashboardLogs"
@@ -566,9 +521,5 @@ let () =
     ; ( "keeperMemoryHealth"
       , [ Alcotest.test_case "reads_keeper filtering and totals" `Quick
             test_keeper_memory_health_filtering_and_totals
-        ] )
-    ; ( "standalone"
-      , [ Alcotest.test_case "polymorphic ctx execution" `Quick
-            test_standalone_polymorphic_ctx
         ] )
     ]

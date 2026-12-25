@@ -2,7 +2,6 @@
     [Query.keeperAsks] and [Query.scheduledAutomation] ({!Masc.Graphql_gate}). *)
 
 module Graphql_field_permissions = Masc.Graphql_field_permissions
-module Graphql_api = Masc.Graphql_api
 module Workspace = Masc.Workspace
 module Auth_gate = Masc.Auth_gate
 module Keeper_ask = Masc.Keeper_ask
@@ -50,7 +49,7 @@ let with_workspace f =
 let exec_ok ~config ?(caller = Masc_test_deps.operator_caller ())
     ?reads_keeper ?variables_json query =
   let response =
-    Graphql_api.handle_query ~config ~caller ?reads_keeper ?variables_json
+    Masc_test_graphql.handle_query ~config ~caller ?reads_keeper ?variables_json
       ~query ()
   in
   (match response.status with
@@ -163,7 +162,7 @@ let insert_schedule config ~schedule_id ~due_at ?expires_at ?recurrence
 (* Query.keeperAsks tests                                                     *)
 (* ------------------------------------------------------------------------- *)
 
-let test_keeper_asks_fail_closed_and_authz () =
+let test_keeper_asks_authz () =
   let open Yojson.Safe.Util in
   with_workspace @@ fun ~base_path:_ ~config ->
   Alcotest.(check bool)
@@ -173,16 +172,6 @@ let test_keeper_asks_fail_closed_and_authz () =
          parent = "Query" && field = "keeperAsks"
          && perm = Graphql_field_permissions.Holds Masc_domain.CanReadState)
        Graphql_field_permissions.field_permissions);
-  (* Fail closed when reads_keeper judge is absent. *)
-  Alcotest.(check (list string))
-    "fleet query fails closed without judge"
-    [ "Keeper read judge is not configured" ]
-    (exec_ok ~config "{ keeperAsks { __typename } }" |> error_messages);
-  Alcotest.(check (list string))
-    "single-keeper query fails closed without judge"
-    [ "Keeper read judge is not configured" ]
-    (exec_ok ~config {|{ keeperAsks(keeper: "alpha") { __typename } }|}
-    |> error_messages);
   (* Narrowed worker without CanReadState is denied even with a permissive judge. *)
   let narrowed = make_narrowed_worker () in
   let narrowed_errs =
@@ -709,18 +698,18 @@ let test_keeper_ask_node_refuses_as_its_root () =
     Masc.Graphql_node_ref.(
       encode (Keeper_ask { keeper_name = "alpha"; ask_id }))
   in
-  let root ?reads_keeper () =
-    exec_ok ~config ?reads_keeper
+  let root ~reads_keeper =
+    exec_ok ~config ~reads_keeper
       {|{ keeperAsks(keeper: "alpha") {
             __typename ... on KeeperAsksUnavailable { detail }
           } }|}
   in
-  let check_same_refusal label ?reads_keeper () =
-    let refused = coded_errors (root ?reads_keeper ()) in
+  let check_same_refusal label ~reads_keeper =
+    let refused = coded_errors (root ~reads_keeper) in
     Alcotest.(check bool) (label ^ ": the root refuses") true (refused <> []);
     List.iter
       (fun ask_id ->
-        let answer = read_keeper_ask_node ~config ?reads_keeper (id_of ~ask_id) in
+        let answer = read_keeper_ask_node ~config ~reads_keeper (id_of ~ask_id) in
         Alcotest.(check (list (pair string (option string))))
           (Printf.sprintf
              "%s: the Node of %s refuses with the root's message and code" label
@@ -729,18 +718,17 @@ let test_keeper_ask_node_refuses_as_its_root () =
         check_json (label ^ ": a refused Node is null") `Null (node_of answer))
       [ "ask-1"; "never-asked" ]
   in
-  check_same_refusal "no judge" ();
   let reads_all_but_alpha keeper = keeper <> "alpha" in
-  check_same_refusal "an unreadable Keeper" ~reads_keeper:reads_all_but_alpha ();
+  check_same_refusal "an unreadable Keeper" ~reads_keeper:reads_all_but_alpha;
   Fs_compat.save_file
     (Keeper_ask_store.log_path ~base_path ~keeper_name:"alpha")
     "{broken-json\n{broken-final-row\n";
   (* The judge answers before the log is read, so a caller who cannot read the
      Keeper does not learn that its log is damaged. *)
   check_same_refusal "an unreadable Keeper with a damaged log"
-    ~reads_keeper:reads_all_but_alpha ();
+    ~reads_keeper:reads_all_but_alpha;
   let detail =
-    root ~reads_keeper:(Fun.const true) ()
+    root ~reads_keeper:(Fun.const true)
     |> member "data" |> member "keeperAsks" |> member "detail" |> to_string
   in
   let answer =
@@ -1197,8 +1185,8 @@ let test_scheduled_automation_corrupt_store_sanitizes_host_paths () =
 let () =
   Alcotest.run "graphql_gate"
     [ ( "keeperAsks"
-      , [ Alcotest.test_case "fail-closed judge, RBAC narrowing, and not-found"
-            `Quick test_keeper_asks_fail_closed_and_authz
+      , [ Alcotest.test_case "RBAC narrowing and not-found"
+            `Quick test_keeper_asks_authz
         ; Alcotest.test_case
             "single-keeper, includeResolved, all 3 resolutions, and fleet filtering"
             `Quick test_keeper_asks_single_and_fleet_lifecycle

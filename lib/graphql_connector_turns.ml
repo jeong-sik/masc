@@ -6,7 +6,7 @@ module Turns = Keeper_connector_turns
 
 type authorized =
   { config : Workspace.config
-  ; reads_keeper : (string -> bool) option
+  ; reads_keeper : string -> bool
   }
 
 type 'ctx bundle =
@@ -14,22 +14,18 @@ type 'ctx bundle =
   ; query_fields : ('ctx, unit) Schema.field list
   }
 
-let read_judge_missing = Gql_field_error.Failed "Keeper read judge is not configured"
-
 let load_turn (auth : authorized) ({ keeper_name; turn_ref } : Graphql_node_ref.keeper_turn) =
-  match auth.reads_keeper with
-  | None -> Graphql_node_ref.Failed read_judge_missing
-  | Some _ when not (Keeper_config.validate_name keeper_name) -> Graphql_node_ref.Hidden
-  | Some reads_keeper when not (reads_keeper keeper_name) ->
-      Graphql_node_ref.Forbidden (Keeper_access.denial_to_string Keeper_access.Denied_access)
-  | Some _ -> (
-      match
-        Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-            Turns.find ~config:auth.config ~keeper_name ~turn_ref)
-      with
-      | Ok (Some turn) -> Graphql_node_ref.Found turn
-      | Ok None -> Graphql_node_ref.Hidden
-      | Error detail -> Graphql_node_ref.Failed (Gql_field_error.Failed detail))
+  if not (Keeper_config.validate_name keeper_name) then Graphql_node_ref.Hidden
+  else if not (auth.reads_keeper keeper_name) then
+    Graphql_node_ref.Forbidden (Keeper_access.denial_to_string Keeper_access.Denied_access)
+  else
+    match
+      Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+          Turns.find ~config:auth.config ~keeper_name ~turn_ref)
+    with
+    | Ok (Some turn) -> Graphql_node_ref.Found turn
+    | Ok None -> Graphql_node_ref.Hidden
+    | Error detail -> Graphql_node_ref.Failed (Gql_field_error.Failed detail)
 
 (* {1 The connection} *)
 
@@ -125,10 +121,9 @@ let edges_of turns =
     turns
 
 let read (auth : authorized) ~direction ~keepers =
-  let* reads_keeper = Option.to_result ~none:read_judge_missing auth.reads_keeper in
   let* names = named_keepers auth keepers in
   let readable, hidden =
-    List.partition reads_keeper (List.sort_uniq String.compare names)
+    List.partition auth.reads_keeper (List.sort_uniq String.compare names)
   in
   let hidden_keepers = List.length hidden in
   let now = Unix.gettimeofday () in

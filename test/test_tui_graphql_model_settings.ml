@@ -2,7 +2,7 @@
 
     Runs the queries generated from
     [lib/masc_tui/protocol/model_settings_graphql/model_settings_graphql.atd]
-    against [Masc.Graphql_api.handle_query] and reads the answers as the screen
+    against [Masc_test_graphql.handle_query] and reads the answers as the screen
     does. A field the server does not have and a name that only one side
     changes fail here and not on the screen. *)
 
@@ -109,7 +109,7 @@ let with_server use =
 
 let read config ~query decode =
   let answer =
-    Masc.Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
+    Masc_test_graphql.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
       ~allow_mutations:false ~query ()
   in
   match decode (Yojson.Safe.from_string answer.body) with

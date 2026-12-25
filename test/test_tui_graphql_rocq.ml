@@ -24,7 +24,7 @@ let with_checkout f =
   Unix.mkdir (path "artifacts/rocq") 0o700;
   Masc_test_deps.with_process_env "MASC_LAUNCH_SOURCE_ROOT" (Some root) @@ fun () ->
   let fetch () =
-    let reply = Masc.Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
+    let reply = Masc_test_graphql.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
         ~allow_mutations:false ~query:Query.compact_query () in
     match reply.status with
     | `Bad_request -> fail reply.body

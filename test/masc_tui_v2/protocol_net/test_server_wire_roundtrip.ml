@@ -732,7 +732,7 @@ let read_tools_via_graphql () =
     }
   in
   let response =
-    Masc.Graphql_api.handle_query
+    Masc_test_graphql.handle_query
       ~config:(Masc.Workspace.default_config (Filename.get_temp_dir_name ()))
       ~caller ~allow_mutations:false ~variables_json:(`Assoc [])
       ~query:Masc_tui_protocol.Dashboard_tools_graphql_query.compact_query ()
@@ -1464,7 +1464,7 @@ let test_board_comment_votes_roundtrip () =
             }
           in
           let response =
-            Masc.Graphql_api.handle_query ~config ~caller ~board_reader:reader
+            Masc_test_graphql.handle_query ~config ~caller ~board_reader:reader
               ~allow_mutations:false
               ~variables_json:(`Assoc [ ("id", `String post_id) ])
               ~query:Masc_tui_protocol.Board_post_graphql_query.compact_query ()
@@ -1612,7 +1612,7 @@ let operator_caller () : Masc.Auth_gate.authenticated =
    server's GraphQL handler, decoded by the TUI. *)
 let verification_evidence_read ~config ~task_id ~verification_id =
   let response =
-    Masc.Graphql_api.handle_query ~config ~caller:(operator_caller ())
+    Masc_test_graphql.handle_query ~config ~caller:(operator_caller ())
       ~variables_json:
         (`Assoc
            [ ("taskId", `String task_id)
@@ -1697,7 +1697,7 @@ let test_verification_evidence_roundtrip () =
    GraphQL handler, decoded by the TUI. *)
 let wiki_page_read ~config ~slug =
   let response =
-    Masc.Graphql_api.handle_query ~config ~caller:(operator_caller ())
+    Masc_test_graphql.handle_query ~config ~caller:(operator_caller ())
       ~variables_json:(`Assoc [ ("slug", `String slug) ])
       ~query:Masc_tui_protocol.Wiki_page_graphql_query.query ()
   in
@@ -1706,10 +1706,10 @@ let wiki_page_read ~config ~slug =
 
 (* The world memory as the TUI reads it: its own generated query, run by the
    server's GraphQL handler, decoded by the TUI. *)
-let world_memory_read ?reads_keeper ~config () =
+let world_memory_read ~reads_keeper ~config () =
   let response =
-    Masc.Graphql_api.handle_query ~config ~caller:(operator_caller ())
-      ?reads_keeper ~variables_json:(`Assoc [])
+    Masc_test_graphql.handle_query ~config ~caller:(operator_caller ())
+      ~reads_keeper ~variables_json:(`Assoc [])
       ~query:Masc_tui_protocol.World_memory_graphql_query.query ()
   in
   Alcotest.(check bool) "HTTP 200" true (response.status = `OK);
@@ -1736,9 +1736,6 @@ let test_world_memory_roundtrip () =
              (wm.briefing.status = Wire_world_memory.Briefing_missing);
            Alcotest.(check bool) "this process runs no writer table" true
              (wm.librarian_writers = Wire_world_memory.Writers_none_in_process));
-      (match world_memory_read ~config () with
-       | Ok _ -> Alcotest.fail "a read with no Keeper judge must be refused"
-       | Error _ -> ());
       let scope = "workspace" in
       let fact_id claim =
         Masc.World_memory_types.fact_id_of_claim
@@ -2836,7 +2833,7 @@ let test_declared_keepers_roster_roundtrip () =
    counts as a fill. *)
 let turn_records_answer ~config ~reads_keeper ~keeper ~limit =
   let response =
-    Masc.Graphql_api.handle_query ~config ~caller:(operator_caller ())
+    Masc_test_graphql.handle_query ~config ~caller:(operator_caller ())
       ~reads_keeper
       ~variables_json:(`Assoc [ ("keeper", `String keeper); ("limit", `Int limit) ])
       ~query:Masc_tui_protocol.Keeper_turn_records_graphql_query.query ()
@@ -3627,7 +3624,7 @@ let test_served_path_prefixes_match_server_routes () =
    server's GraphQL handler, decoded by the TUI. *)
 let verification_requests_read ~config ~view =
   let response =
-    Masc.Graphql_api.handle_query ~config ~caller:(operator_caller ())
+    Masc_test_graphql.handle_query ~config ~caller:(operator_caller ())
       ~variables_json:
         (`Assoc
            [ ("view", `String view); ("limit", `Int 50); ("offset", `Int 0) ])

@@ -2,12 +2,11 @@
 
     Runs the query generated from
     [lib/masc_tui/protocol/person_integrations_graphql/person_integrations_graphql.atd]
-    against the live [Masc.Graphql_api.handle_query] and decodes the server's
+    against the live [Masc_test_graphql.handle_query] and decodes the server's
     answer through [Masc_tui_protocol.Wire_account.decode_person_integrations_snapshot].
     A field the ATD selects that the schema does not have, or an enum value one
     side renames, fails here and not on the Accounts overlay. *)
 
-module Graphql_api = Masc.Graphql_api
 module Workspace = Masc.Workspace
 module Wire_account = Masc_tui_protocol.Wire_account
 module Integrations_query = Masc_tui_protocol.Person_integrations_graphql_query
@@ -87,7 +86,7 @@ let test_live_roundtrip_via_atdgen () =
     | Error detail -> Alcotest.failf "fixture runtime.toml should load: %s" detail
   in
   let resp =
-    Graphql_api.handle_query ~config
+    Masc_test_graphql.handle_query ~config
       ~caller:(Masc_test_deps.operator_caller ())
       ~allow_mutations:false ~query:Integrations_query.compact_query ()
   in

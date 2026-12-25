@@ -5,8 +5,7 @@
     are not entries here.
 
     Polymorphic in ['ctx] so this module never depends on {!Graphql_api} or
-    [masc.server]. Every Keeper-scoped source fails closed when [reads_keeper]
-    or [authz_state] is [None]; [External_activity.Installation] requires an
+    [masc.server]. [External_activity.Installation] requires an
     Admin non-PAT session; [FORK_WALK] and [keeperForksFleet] require
     [Keeper_access_scope.Operator_admin] (matching REST
     [/api/v1/keepers/<name>/forks]). Each upstream reader inspects a bounded
@@ -31,8 +30,8 @@ val fork_view_name : fork_view -> string
 type authorized =
   { config : Workspace.config
   ; caller : Auth_gate.authenticated
-  ; reads_keeper : (string -> bool) option
-  ; authz_state : Authz_state.t option
+  ; reads_keeper : string -> bool
+  ; authz_state : Authz_state.t
   }
 
 val webhook_receipt_readers :

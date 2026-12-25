@@ -191,7 +191,7 @@ let test_a_turn_record_prune_tells_its_keeper () =
    that query keeps. *)
 let ledger_status ~config =
   let response =
-    Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
+    Masc_test_graphql.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
       ~query:"{ workspaceMemoryLedger { status } }" ()
   in
   Yojson.Safe.(

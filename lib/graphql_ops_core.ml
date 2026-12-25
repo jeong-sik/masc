@@ -7,7 +7,7 @@ module Cfk = Shared_types.Config_field_kind
 type authorized =
   { config : Workspace.config
   ; operator_id : string
-  ; reads_keeper : (string -> bool) option
+  ; reads_keeper : string -> bool
   }
 
 ;;
@@ -411,11 +411,8 @@ let parse_memory_diff_args ~reads_keeper ~scope ~keeper ~window ~from_rev ~to_re
     | Mds_keeper, None ->
       Error (Gql_field_error.Failed "keeper parameter is required when scope=KEEPER")
     | Mds_keeper, Some k ->
-      (match reads_keeper with
-       | None -> Error (Gql_field_error.Failed "Keeper read judge is not configured")
-       | Some reads_keeper ->
-         Graphql_keeper_access.readable ~reads_keeper k
-         |> Result.map (fun () -> Mdp.Scope_keeper k))
+      Graphql_keeper_access.readable ~reads_keeper k
+      |> Result.map (fun () -> Mdp.Scope_keeper k)
   in
   let* parsed_range =
     match window, from_rev, to_rev with

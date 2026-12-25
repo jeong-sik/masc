@@ -34,17 +34,6 @@ let run_blocking_resource_result f =
       Error (Mcp_error_code.Internal_error, Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message err)))
 ;;
 
-(* An Admin reads every scope; anyone else reads as the name they act under. *)
-type resource_caller =
-  | Operator_admin
-  | Named_reader of string
-
-let resource_caller_of (sender : Request_principal.t) =
-  match sender.role with
-  | Masc_domain.Admin -> Operator_admin
-  | Masc_domain.Worker | Masc_domain.Player -> Named_reader sender.agent_name
-;;
-
 type resource_target =
   | Tool_help_index
   | Tool_help of string
@@ -177,49 +166,81 @@ let briefing_to_json = function
       ]
 ;;
 
-let authorize_world_memory_log_reader = function
-  | Operator_admin -> Ok ()
-  | Named_reader (_ : string) ->
+let authorize_world_memory_log_reader (sender : Request_principal.t) =
+  match sender.role with
+  | Masc_domain.Admin -> Ok ()
+  | Masc_domain.Worker | Masc_domain.Player ->
     Error
       ( Mcp_error_code.Insufficient_scope
       , "World memory change log resource requires admin permission" )
 ;;
 
-let world_scope_visible_to_caller ~caller (scope : World_memory_types.scope) =
-  match caller with
-  | Operator_admin -> true
-  | Named_reader agent_name ->
-    (match World_memory_types.private_scope_owner scope with
-     | None -> true
-     | Some owner -> String.equal owner agent_name)
+(* Whether the caller of this request reads what the Keeper of this name keeps
+   to itself. Every row below that belongs to one Keeper is shown by this
+   answer (RFC keeper-events-reach-their-readers D7). *)
+let reads_keeper ~(sender : Request_principal.t) keeper =
+  Keeper_access.check_in_process
+    ~caller:(Keeper_access.Caller sender.caller)
+    ~scope:Keeper_access_scope.Private_read
+    ~keeper
 ;;
 
-let world_memory_reader = function
-  | Operator_admin -> World_memory_types.Operator_reader
-  | Named_reader agent_name -> World_memory_types.Keeper_reader agent_name
+let reads_scope ~sender (scope : World_memory_types.scope) =
+  match World_memory_types.private_scope_owner scope with
+  | None -> true
+  | Some owner -> reads_keeper ~sender owner
 ;;
 
-let legacy_fact_ref_visible_to_caller ~caller (fact_ref : Workspace_memory_ledger.fact_ref) =
-  match caller with
-  | Operator_admin -> true
-  | Named_reader agent_name ->
-    (match fact_ref with
-     | Workspace_memory_ledger.Ordinary { keeper_id; _ }
-     | Workspace_memory_ledger.Source_bound { keeper_id; _ } ->
-       String.equal keeper_id agent_name)
+(* The evidence of a change names whose fact it is. A row written before
+   changes kept their evidence does not, so it is shown to nobody. *)
+let reads_change ~sender (event : World_memory_types.change_event) =
+  match event.evidence with
+  | Some (World_memory_types.Fact_written { previous; current }) ->
+    reads_scope ~sender current.version_scope
+    && Option.fold
+         ~none:true
+         ~some:(fun (version : World_memory_types.fact_version) ->
+           reads_scope ~sender version.version_scope)
+         previous
+  | Some
+      (World_memory_types.Edge_written
+        { from_scope; to_scope; from_fact_id = (_ : string); to_fact_id = (_ : string) }) ->
+    reads_scope ~sender from_scope && reads_scope ~sender to_scope
+  | None ->
+    (match event.kind with
+     | World_memory_types.Index_upserted | World_memory_types.Digest_committed -> true
+     | World_memory_types.Fact_upserted
+     | World_memory_types.Fact_lifecycle_changed
+     | World_memory_types.Edge_added -> false)
+;;
+
+let reads_fact_ref ~sender (fact_ref : Workspace_memory_ledger.fact_ref) =
+  match fact_ref with
+  | Workspace_memory_ledger.Ordinary { keeper_id; _ }
+  | Workspace_memory_ledger.Source_bound { keeper_id; _ } -> reads_keeper ~sender keeper_id
+;;
+
+(* The curator's log entry about one classified fact carries its reference; an
+   entry about a claim, a conflict or the briefing carries none. *)
+let reads_ledger_change ~sender (entry : Workspace_memory_log.change_entry) =
+  match Json_util.assoc_member_opt "fact" entry.payload with
+  | None -> true
+  | Some fact_ref ->
+    (match Workspace_memory_ledger.fact_ref_of_json fact_ref with
+     | Ok fact_ref -> reads_fact_ref ~sender fact_ref
+     | Error (_ : string) -> false)
 ;;
 
 (* Storage read/decode errors have no narrower variant in [Mcp_error_code.t]
    than [Internal_error] (unlike malformed URIs or unknown keepers, which use
    [Invalid_params]). *)
-let read_world_memory_mvcc_claims_json ~caller ~base_path =
+let read_world_memory_mvcc_claims_json ~sender ~base_path =
   match World_memory_store.read_snapshot ~include_inactive:false ~base_path () with
   | Ok { facts; edges; digest = digest_opt; _ } ->
     let visible_facts =
       facts
-      |> List.filter (fun (f : World_memory_types.world_fact) ->
-        world_scope_visible_to_caller ~caller f.scope)
-      |> List.map (World_memory_types.scrub_fact ~reader:(world_memory_reader caller))
+      |> List.filter (fun (f : World_memory_types.world_fact) -> reads_scope ~sender f.scope)
+      |> List.map (World_memory_types.scrub_fact ~reads_keeper:(reads_keeper ~sender))
     in
     let visible_ids =
       List.fold_left
@@ -229,14 +250,11 @@ let read_world_memory_mvcc_claims_json ~caller ~base_path =
         visible_facts
     in
     let visible_edges =
-      match caller with
-      | Operator_admin -> edges
-      | Named_reader (_ : string) ->
-        List.filter
-          (fun (e : World_memory_types.world_edge) ->
-             Set_util.StringSet.mem e.from_fact_id visible_ids
-             && Set_util.StringSet.mem e.to_fact_id visible_ids)
-          edges
+      List.filter
+        (fun (e : World_memory_types.world_edge) ->
+           Set_util.StringSet.mem e.from_fact_id visible_ids
+           && Set_util.StringSet.mem e.to_fact_id visible_ids)
+        edges
     in
     let digest_json =
       match digest_opt with
@@ -294,28 +312,24 @@ let read_world_memory_index_json ~base_path =
          ])
 ;;
 
-let read_world_memory_fact_json ~caller ~base_path ~fact_id =
-  let visible_scope =
-    match caller with
-    | Operator_admin -> None
-    | Named_reader (_ : string) ->
-      Some (world_scope_visible_to_caller ~caller)
-  in
+let read_world_memory_fact_json ~sender ~base_path ~fact_id =
   match
-    World_memory_store.read_fact_with_edges ~include_inactive:false ?visible_scope
-      ~base_path ~fact_id ()
+    World_memory_store.read_fact_with_edges ~include_inactive:false
+      ~visible_scope:(reads_scope ~sender) ~base_path ~fact_id ()
   with
   | Error err ->
     Error (Mcp_error_code.Internal_error, World_memory_store.error_to_string err)
   | Ok None -> Ok None
   | Ok (Some (fact, edges)) ->
-    if not (world_scope_visible_to_caller ~caller fact.scope)
+    if not (reads_scope ~sender fact.scope)
     then
       Error
         ( Mcp_error_code.Insufficient_scope
-        , "World memory fact scope is restricted to its owning keeper or admin" )
+        , "World memory fact scope is restricted to those who read its owning keeper" )
     else
-      let scrubbed = World_memory_types.scrub_fact ~reader:(world_memory_reader caller) fact in
+      let scrubbed =
+        World_memory_types.scrub_fact ~reads_keeper:(reads_keeper ~sender) fact
+      in
       Ok
         (Some
            (`Assoc
@@ -326,15 +340,18 @@ let read_world_memory_fact_json ~caller ~base_path ~fact_id =
               ]))
 ;;
 
-let read_world_memory_mvcc_log_json ~since_seq ~limit ~base_path =
+let read_world_memory_mvcc_log_json ~sender ~since_seq ~limit ~base_path =
   match World_memory_store.read_change_log ~base_path ~since_seq ~limit with
   | Error err -> Error (Mcp_error_code.Internal_error, World_memory_store.error_to_string err)
   | Ok (events, last_seq) ->
+    (* The cursor passes the withheld changes too, so a page that shows none
+       still leads to the next one. *)
     let next_since_seq =
       match List.rev events with
       | last :: _ -> last.seq
       | [] -> since_seq
     in
+    let shown = List.filter (reads_change ~sender) events in
     Ok
       (`Assoc
          [ "schema", `String "world.memory.log.v2"
@@ -344,11 +361,12 @@ let read_world_memory_mvcc_log_json ~since_seq ~limit ~base_path =
          ; "limit", `Int limit
          ; "has_more", `Bool (next_since_seq < last_seq)
          ; "next_since_seq", `Int next_since_seq
-         ; "committed_changes", `List (List.map World_memory_types.change_event_to_json events)
+         ; "withheld_change_count", `Int (List.length events - List.length shown)
+         ; "committed_changes", `List (List.map World_memory_types.change_event_to_json shown)
          ])
 ;;
 
-let rec read_world_memory_claims_json ?(attempt = 1) ~caller ~briefing_template ~base_path () =
+let rec read_world_memory_claims_json ?(attempt = 1) ~sender ~briefing_template ~base_path () =
   match Workspace_memory_ledger.observe_with_briefing_template ~briefing_template ~base_path with
   | Workspace_memory_ledger.Missing ->
     Ok
@@ -367,13 +385,13 @@ let rec read_world_memory_claims_json ?(attempt = 1) ~caller ~briefing_template 
        if not (String.equal (Workspace_memory_ledger.sha256 ledger) descriptor.ledger_sha256)
        then
          if attempt < 2 then
-           read_world_memory_claims_json ~attempt:(attempt + 1) ~caller ~briefing_template ~base_path ()
+           read_world_memory_claims_json ~attempt:(attempt + 1) ~sender ~briefing_template ~base_path ()
          else
            Error (Mcp_error_code.Internal_error, "workspace ledger changed during the read")
        else
          let module String_map = Map.Make (String) in
          let add_member map id fact_ref =
-           if legacy_fact_ref_visible_to_caller ~caller fact_ref
+           if reads_fact_ref ~sender fact_ref
            then
              let prev = Option.value ~default:[] (String_map.find_opt id map) in
              String_map.add id (Workspace_memory_ledger.fact_ref_to_json fact_ref :: prev) map
@@ -441,7 +459,7 @@ let take_prefix_rev_rem n items =
   loop [] n items
 ;;
 
-let read_world_memory_log_json ~since_seq ~limit ~base_path =
+let read_world_memory_log_json ~sender ~since_seq ~limit ~base_path =
   let log_path = Workspace_memory_log.log_path ~base_path in
   match Workspace_memory_log.recover_file ~path:log_path with
   | Error err -> Error (Mcp_error_code.Internal_error, Workspace_memory_log.error_to_string err)
@@ -459,10 +477,11 @@ let read_world_memory_log_json ~since_seq ~limit ~base_path =
       | last :: _ -> last.seq
       | [] -> since_seq
     in
+    let shown = List.filter (reads_ledger_change ~sender) page_entries in
     let committed_changes =
       List.map
         (fun entry -> Workspace_memory_log.record_to_yojson (Workspace_memory_log.Change entry))
-        page_entries
+        shown
     in
     let incomplete_batches =
       List.map
@@ -484,6 +503,7 @@ let read_world_memory_log_json ~since_seq ~limit ~base_path =
         ; "total_committed_changes", `Int total_committed_changes
         ; "has_more", `Bool has_more
         ; "next_since_seq", `Int next_since_seq
+        ; "withheld_change_count", `Int (List.length page_entries - List.length shown)
         ; "committed_changes", `List committed_changes
         ; "incomplete_batches", `List incomplete_batches
         ; "aborted_batches", `List (List.map (fun id -> `String id) report.aborted_batches)
@@ -596,11 +616,8 @@ let filter_ordinary_snapshot_for_reader
     { snap with facts = surviving_facts; change }, withheld_count)
 ;;
 
-let authorize_keeper_memory_caller ~resource_label ~(sender : Request_principal.t) ~keeper =
-  if Keeper_access.check_in_process
-       ~caller:(Keeper_access.Caller sender.caller)
-       ~scope:Keeper_access_scope.Private_read
-       ~keeper:(Keeper_id.Keeper_name.to_string keeper)
+let authorize_keeper_memory_caller ~resource_label ~sender ~keeper =
+  if reads_keeper ~sender (Keeper_id.Keeper_name.to_string keeper)
   then Ok ()
   else
     Error
@@ -1103,8 +1120,59 @@ let read_world_resource ~base_path ~world ~curator =
   Result.map (fun json -> Some (`Text ("application/json", Yojson.Safe.pretty_to_string json))) data
 ;;
 
+(* The names under which the caller holds a temporary attachment. The HTTP
+   routes serve an attachment to a signed-in member only, and so does this
+   door. *)
+let attachment_readers (sender : Request_principal.t) =
+  if Auth_gate.is_human_member sender.caller
+  then
+    Ok
+      (Masc_board_handlers.Board_access.names
+         (Keeper_access.board_reader_in_process sender.caller))
+  else
+    Error
+      (Mcp_error_code.Insufficient_scope, "Attachment resource is open to a signed-in member only")
+;;
+
+let read_attachment ~sender ~base_path raw_id =
+  let open Result.Syntax in
+  let unreadable error =
+    Mcp_error_code.Internal_error, Attachment_store.get_error_to_string error
+  in
+  let* sha256 =
+    Attachment_store.parse_id raw_id
+    |> Result.map_error (fun detail -> Mcp_error_code.Invalid_params, detail)
+  in
+  let* readers = attachment_readers sender in
+  run_blocking_resource_result (fun () ->
+    let store = Attachment_store.create ~base_path in
+    let* meta =
+      Attachment_store.get_meta_by_sha256 store ~sha256 |> Result.map_error unreadable
+    in
+    match meta with
+    | None -> Ok None
+    | Some meta ->
+      let* readable =
+        Attachment_store.readable_by store ~readers meta |> Result.map_error unreadable
+      in
+      if not readable
+      then
+        Error
+          ( Mcp_error_code.Insufficient_scope
+          , "Ephemeral attachment is held by no Keeper this caller sees" )
+      else
+        let* bytes =
+          Attachment_store.get_bytes_by_sha256 store ~sha256 |> Result.map_error unreadable
+        in
+        let mime_type =
+          if Attachment_store.is_opaque_binary meta
+          then "application/octet-stream"
+          else meta.mime_type
+        in
+        Ok (Option.map (fun bytes -> `Blob (mime_type, Base64.encode_string bytes)) bytes))
+;;
+
 let handle_read_resource_eio ~sender state id params =
-  let caller = resource_caller_of sender in
   match params with
   | None -> Mcp_error_code.response ~id Mcp_error_code.Invalid_params "Missing params"
   | Some (`Assoc _ as p) ->
@@ -1478,13 +1546,13 @@ let handle_read_resource_eio ~sender state id params =
           | World_memory_claims ->
               let base_path = config.base_path in
               read_world_resource ~base_path
-                ~world:(fun () -> read_world_memory_mvcc_claims_json ~caller ~base_path)
+                ~world:(fun () -> read_world_memory_mvcc_claims_json ~sender ~base_path)
                 ~curator:(fun () ->
                   let briefing_template =
                     (Prompt_registry.resolve_prompt Prompt_names.workspace_memory_briefing).effective
                   in
                   run_blocking_resource_result (fun () ->
-                    read_world_memory_claims_json ~caller ~briefing_template ~base_path ()))
+                    read_world_memory_claims_json ~sender ~briefing_template ~base_path ()))
           | World_memory_digest ->
               (match read_world_memory_digest_json ~base_path:config.base_path with
                | Ok json -> Ok (Some (`Text ("application/json", Yojson.Safe.pretty_to_string json)))
@@ -1494,13 +1562,13 @@ let handle_read_resource_eio ~sender state id params =
                | Ok json -> Ok (Some (`Text ("application/json", Yojson.Safe.pretty_to_string json)))
                | Error err -> Error err)
           | World_memory_fact fact_id ->
-              (match read_world_memory_fact_json ~caller ~base_path:config.base_path ~fact_id with
+              (match read_world_memory_fact_json ~sender ~base_path:config.base_path ~fact_id with
                | Ok None -> Ok None
                | Ok (Some json) ->
                  Ok (Some (`Text ("application/json", Yojson.Safe.pretty_to_string json)))
                | Error err -> Error err)
           | World_memory_log ->
-              (match authorize_world_memory_log_reader caller with
+              (match authorize_world_memory_log_reader sender with
                | Error err -> Error err
                | Ok () ->
                  let since_seq = max 0 (Mcp_server.int_query_param uri "since_seq" ~default:0) in
@@ -1510,10 +1578,11 @@ let handle_read_resource_eio ~sender state id params =
                  in
                  let base_path = config.base_path in
                  read_world_resource ~base_path
-                   ~world:(fun () -> read_world_memory_mvcc_log_json ~since_seq ~limit ~base_path)
+                   ~world:(fun () ->
+                     read_world_memory_mvcc_log_json ~sender ~since_seq ~limit ~base_path)
                    ~curator:(fun () ->
                      run_blocking_resource_result (fun () ->
-                       read_world_memory_log_json ~since_seq ~limit ~base_path)))
+                       read_world_memory_log_json ~sender ~since_seq ~limit ~base_path)))
           | Keeper_memory keeper ->
               (match read_keeper_memory_json ~config ~sender ~keeper with
                | Ok None -> Ok None
@@ -1529,53 +1598,7 @@ let handle_read_resource_eio ~sender state id params =
                | Ok (Some json) ->
                  Ok (Some (`Text ("application/json", Yojson.Safe.pretty_to_string json)))
                | Error err -> Error err)
-          | Attachment raw_id ->
-              (match Attachment_store.parse_id raw_id with
-               | Error msg -> Error (Mcp_error_code.Invalid_params, msg)
-               | Ok sha256 ->
-                 run_blocking_resource_result (fun () ->
-                   let store = Attachment_store.create ~base_path:config.base_path in
-                   match Attachment_store.get_meta_by_sha256 store ~sha256 with
-                   | Error err ->
-                     Error
-                       ( Mcp_error_code.Internal_error
-                       , Attachment_store.get_error_to_string err )
-                   | Ok None -> Ok None
-                   | Ok (Some meta) ->
-                     let allowed =
-                       match meta.retention with
-                       | Attachment_store.Durable -> Ok ()
-                       | Attachment_store.Ephemeral _ ->
-                         (match caller with
-                          | Operator_admin -> Ok ()
-                          | Named_reader agent_name ->
-                            (match Attachment_store.check_ephemeral_pin store ~keeper:agent_name ~sha256 with
-                             | Ok true -> Ok ()
-                             | Ok false ->
-                               Error
-                                 ( Mcp_error_code.Insufficient_scope
-                                 , "Ephemeral attachment resource requires admin permission or matching keeper pin" )
-                             | Error detail ->
-                               Error
-                                 ( Mcp_error_code.Internal_error
-                                 , Attachment_store.get_error_to_string (Attachment_store.Read_failed detail) )))
-                     in
-                     (match allowed with
-                      | Error _ as err -> err
-                      | Ok () ->
-                        (match Attachment_store.get_bytes_by_sha256 store ~sha256 with
-                         | Error err ->
-                           Error
-                             ( Mcp_error_code.Internal_error
-                             , Attachment_store.get_error_to_string err )
-                         | Ok None -> Ok None
-                         | Ok (Some bytes) ->
-                           let mime_type =
-                             if Attachment_store.is_opaque_binary meta
-                             then "application/octet-stream"
-                             else meta.mime_type
-                           in
-                           Ok (Some (`Blob (mime_type, Base64.encode_string bytes)))))))
+          | Attachment raw_id -> read_attachment ~sender ~base_path:config.base_path raw_id
           | Unknown _ -> Ok None
         in
 

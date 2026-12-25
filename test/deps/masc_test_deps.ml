@@ -792,6 +792,23 @@ let operator_caller () = gate_caller ~role:Masc_domain.Admin "test-operator"
 (** {!operator_caller} for an MCP request. *)
 let operator_principal = Masc.Request_principal.of_caller (operator_caller ())
 
+(** The caller the gate admits for the credential of the service [name]. *)
+let service_caller name : Masc.Auth_gate.authenticated =
+  let id label = function
+    | Ok id -> id
+    | Error err -> failwith (label ^ ": " ^ Authz_id.error_to_string err)
+  in
+  { Masc.Auth_gate.principal =
+      Authz_types.Principal.Service (id "service id" (Authz_types.Service_id.of_string name))
+  ; binding =
+      Masc.Auth_gate.Service_credential
+        (id "service credential id"
+           (Authz_types.Service_credential_id.of_string "test-service-credential"))
+  ; pat_binding = Authz_types.Pat_binding.Not_pat
+  ; role = Masc_domain.Worker
+  ; narrowing = Auth.Unnarrowed
+  }
+
 (* Which sandbox a fixture's keeper runs in.
 
    Nothing used to answer this, so the profile came from the placeholder

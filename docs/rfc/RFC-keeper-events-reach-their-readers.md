@@ -393,9 +393,9 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
 - 실행 화면과 운영 보기의 칸. 풀에 든 Keeper 라도 D5 대로다(§3.12).
 - `Operators` 주제와 `/api/v1/operator`. 그대로 `CanAdmin` 이다.
 - Keeper 읽기 규칙을 부르지 않는 읽기 다섯.
-  - 보드 독자(`lib/server/server_auth.ml:811`), 직접 요청 상대(`lib/server/server_account_dashboard_bridge.ml:233`), 첨부(`lib/server/server_routes_http_routes_attachments.ml:649`)는 `visible_keeper_names` 로 가른다. Admin 은 자기 Keeper 와 운영자 Keeper 를, Member 는 자기 Keeper 만 갖는다(`lib/keeper_access.ml`).
-  - MCP resource(`lib/mcp_server_eio_protocol.ml:732`)와 게시 artifact 의 호스트 정보(`lib/server/server_routes_http_routes_published_artifacts.ml:102`)는 Admin 인지로 가른다.
-    - Keeper memory 와 world memory resource 는 D7 이 `Private_read` 로 옮긴다.
+  - 보드 독자(`lib/server/server_auth.ml:811`), 직접 요청 상대(`lib/server/server_account_dashboard_bridge.ml:233`), 첨부(HTTP 는 `lib/server/server_routes_http_routes_attachments.ml:649`, MCP 는 `masc://attachments/{id}`)는 `visible_keeper_names` 로 가른다. Admin 은 자기 Keeper 와 운영자 Keeper 를, Member 는 자기 Keeper 만 갖는다(`lib/keeper_access.ml`).
+  - MCP resource `masc://world-memory/log` 와 게시 artifact 의 호스트 정보(`lib/server/server_routes_http_routes_published_artifacts.ml:102`)는 Admin 인지로 가른다.
+    - Keeper memory 와, world memory resource 가 싣는 Keeper 의 비공개 사실·출처·변경은 `Private_read` 로 판정한다(D7).
   - 그래서 풀의 사람은 공유된 Keeper 의 채팅은 읽어도 그 첨부는 열지 못한다. 필요해지면 첨부도 같은 판정으로 옮긴다.
 - 주인인지로만 가르는 읽기 하나.
   - 주인이 미리보기에서 나눈 대화 기록(`/api/v1/auth/keepers/conversation`, `masc_my_keeper_conversation`)은 주인의 namespace 에 있고 주인만 읽는다. 풀의 사람은 `Keeper k` 주제로 두 가지만 받는다. 대화가 늘었다는 알림(`keeper_chat_appended`, 내용 없음)과 답의 끝 240바이트까지 담은 진행 frame 이다. 주인의 메시지와 답 전체는 받지 않는다.
@@ -670,7 +670,7 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
 | 9b | executor 가 부른 쪽 값을 받는다. `Names_keeper` 칸의 이름을 `Keeper_name.of_string` 으로 바꿔 판정하고, 판정한 이름을 handler 에 넘긴다. 거짓이면 handler 를 부르지 않는다. PAT 로 Keeper 를 바꾸는 도구와 사람 Keeper 에 턴을 보내는 HTTP 길은 `Manage_own_keeper` 도 본다. `masc://keepers/{keeper}/memory` resource 도 같은 칸을 받는다(D7, §6-8) | `lib/mcp_server_eio_execute.ml`, `lib/mcp_server_eio.ml`, `lib/mcp_server_eio_resource.ml`, `lib/server/server_mcp_transport_http.ml`, `Names_keeper` handler, HTTP 턴 길 | `test/test_mcp_server_eio.ml`(Keeper memory 자원을 Admin 세션은 읽고 Worker 는 -32007 로 거절된다), `test/test_mcp_tool_matrix_cases.ml`(Keeper 를 고르는 도구가 handler 전에 부른 쪽으로 판정된다) |
 | 9c | Keeper 의 턴이 부른 쪽 값(`Person_keeper_turn`, `Operator_keeper_turn`, `Unresolved_turn`)을 넘긴다. 운영자 Keeper 의 턴은 Admin 세션 규칙으로 판정한다. lane evidence callback 이 부른 쪽 값을 받는다(D7, §6-7) | `lib/keeper/keeper_tool_surface.ml`, `lib/keeper_access.{ml,mli}`, `lib/lane_addon/lane_addon_runtime.{ml,mli}` | 없음 |
 | 9d | `Resolves_keeper` handler 가 찾은 Keeper 를 부른 쪽 값으로 판정한다. 같은 handler 를 쓰는 HTTP 길도 부른 쪽 값을 넘긴다(D7) | schedule·sandbox 멈추기·운영자 확인·`masc_keeper_delegate_status_many` handler, `/api/v1/operator/confirm` 길 | `test/test_schedule_tool_wiring.ml`(행이 사라진 예약의 `masc_schedule_notes_list` 는 거절된다) |
-| 10 | `masc_keeper_status` 는 했다. 나머지 `Carries_keepers` handler 가 부른 쪽 값으로 못 읽는 Keeper 의 행이나 원문 칸을 뺀다(D7) | `masc_keeper_audit`, waiting inventory, schedule 목록, world memory resource, `masc://events` 의 handler, `/api/v1/dashboard/scheduled-automation` 길 | §8 의 MCP 시험(여러 Keeper 를 싣는 도구) |
+| 10 | `masc_keeper_status` 와 world memory resource 는 했다. 나머지 `Carries_keepers` handler 가 부른 쪽 값으로 못 읽는 Keeper 의 행이나 원문 칸을 뺀다(D7) | `masc_keeper_audit`, waiting inventory, schedule 목록, `masc://events` 의 handler, `/api/v1/dashboard/scheduled-automation` 길 | §8 의 MCP 시험(여러 Keeper 를 싣는 도구) |
 
 - 층 2 의 세션 시험은 고치기 전 코드에서 먼저 돌린다. 실패한 hosted run 을 PR 본문에 적고 나서 고친다.
 - 층 2 는 41개 파일과 훅을 부르는 곳을 바꾼다. 대부분 `~about:Workspace` 한 줄이다. 훅 타입을 바꾸면 컴파일러가 훅을 부르는 곳을 모두 짚는다.

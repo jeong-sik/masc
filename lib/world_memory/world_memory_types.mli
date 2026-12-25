@@ -133,20 +133,13 @@ val is_private_scope : scope -> bool
     a Keeper-local Memory OS fact ID. *)
 val is_world_fact_id : string -> bool
 
-(** Who reads a fact: an operator, the named Keeper, or anybody the workspace
-    shows its memory to. *)
-type reader =
-  | Operator_reader
-  | Keeper_reader of string
-  | Workspace_reader
-
 (** Every proposing Keeper stays. The [source_fact_ids] of a proposal name facts
-    in that Keeper's own memory, so an operator sees all of them, a Keeper sees
-    those of its own proposals and a workspace reader sees none. *)
-val scrub_provenance : reader:reader -> provenance -> provenance
+    in that Keeper's own memory, so they stay only where the reader reads the
+    Keeper: [reads_keeper keeper_id]. *)
+val scrub_provenance : reads_keeper:(string -> bool) -> provenance -> provenance
 
 (** Apply {!scrub_provenance} to [fact.provenance]. *)
-val scrub_fact : reader:reader -> world_fact -> world_fact
+val scrub_fact : reads_keeper:(string -> bool) -> world_fact -> world_fact
 
 (** Validate and normalize a single facet tag: non-empty, at most
     {!max_facet_bytes}, and free of ASCII control characters including ['\n'],

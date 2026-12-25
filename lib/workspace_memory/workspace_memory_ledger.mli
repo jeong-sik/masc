@@ -24,6 +24,9 @@ type fact_ref =
       }
 
 val fact_ref_to_json : fact_ref -> Yojson.Safe.t
+val fact_ref_of_json : Yojson.Safe.t -> (fact_ref, string) result
+(** Reads back what {!fact_ref_to_json} wrote, such as the fact an entry of the
+    curator's log names. Unknown, missing and repeated fields are rejected. *)
 
 val compare_fact_ref : fact_ref -> fact_ref -> int
 (** Total order: Keeper, then store (ordinary before source-bound), then path,

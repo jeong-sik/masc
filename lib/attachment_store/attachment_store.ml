@@ -1375,6 +1375,27 @@ let check_ephemeral_pin t ~keeper ~sha256 =
   with_store_lock (fun () -> check_ephemeral_pin_unlocked t ~keeper ~sha256)
 ;;
 
+(* One held pin is enough, so a pin that cannot be read decides the answer only
+   when no other one is held. *)
+let readable_by_unlocked t ~readers (meta : meta) =
+  match meta.retention with
+  | Durable -> Ok true
+  | Ephemeral _ ->
+    let rec any_held otherwise = function
+      | [] -> otherwise
+      | reader :: rest ->
+        (match check_ephemeral_pin_unlocked t ~keeper:reader ~sha256:meta.sha256 with
+         | Ok true -> Ok true
+         | Ok false -> any_held otherwise rest
+         | Error detail -> any_held (Error (Read_failed detail)) rest)
+    in
+    any_held (Ok false) readers
+;;
+
+let readable_by t ~readers meta =
+  with_store_lock (fun () -> readable_by_unlocked t ~readers meta)
+;;
+
 let can_keeper_read t ~keeper ~id_or_sha256 =
   match parse_id_or_sha256 id_or_sha256 with
   | Error _ -> Error (Invalid_id id_or_sha256)
@@ -1383,10 +1404,7 @@ let can_keeper_read t ~keeper ~id_or_sha256 =
       match read_meta_by_validated_sha256 t ~id:(id_prefix ^ sha256) sha256 with
       | Error _ as err -> err
       | Ok None -> Ok false
-      | Ok (Some { retention = Durable; _ }) -> Ok true
-      | Ok (Some { retention = Ephemeral _; _ }) ->
-        check_ephemeral_pin_unlocked t ~keeper ~sha256
-        |> Result.map_error (fun detail -> Read_failed detail))
+      | Ok (Some meta) -> readable_by_unlocked t ~readers:[ keeper ] meta)
 ;;
 
 let is_pinned_elsewhere_unlocked t ~excluding_keeper sha256 =

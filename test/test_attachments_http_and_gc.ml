@@ -1110,7 +1110,13 @@ let test_gc_scope_non_halt_and_reachability () =
 ;;
 
 let test_mcp_attachment_resource () =
-  with_router (fun ~env:_ ~fx:_ ~base_path ~state ~router:_ ~worker:_ ~player:_ ->
+  with_router ~operator_keepers:[ "op-keeper" ]
+    (fun ~env:_ ~fx ~base_path ~state ~router:_ ~worker:_ ~player:_ ->
+    Masc_test_rbac_fixture.create_person_keeper
+      fx
+      ~owner:fx.worker_user_id
+      ~keeper_id:"keeper-worker-1"
+      ~engine_name:"worker-keeper";
     (* Template discovery: masc://attachments/{id} advertised in resource_templates *)
     Alcotest.(check bool)
       "masc://attachments/{id} registered in Mcp_server.resource_templates"
@@ -1125,91 +1131,73 @@ let test_mcp_attachment_resource () =
       Att.put ~origin:Att.Model_generated ~created_by:"keeper" ~retention:Att.Durable store ~bytes:png
       |> Result.get_ok
     in
-    let uri = "masc://attachments/" ^ meta.id in
-    let resp =
+    let session ~role user_id =
+      Masc_test_deps.gate_principal ~role (Authz_types.User_id.to_string user_id)
+    in
+    let owner = session ~role:Masc_domain.Worker fx.worker_user_id in
+    let admin = session ~role:Masc_domain.Admin fx.admin_user_id in
+    let service =
+      Masc.Request_principal.of_caller (Masc_test_deps.service_caller "worker-keeper")
+    in
+    let uri_of id = "masc://attachments/" ^ id in
+    let read ~sender id =
       Masc.Mcp_server_eio_resource.handle_read_resource_eio
-        ~sender:(Masc_test_deps.gate_principal "reader")
+        ~sender
         state
         (`Int 7)
-        (Some (`Assoc [ "uri", `String uri ]))
+        (Some (`Assoc [ "uri", `String (uri_of id) ]))
     in
+    let uri = uri_of meta.id in
     let open Yojson.Safe.Util in
-    let contents = resp |> member "result" |> member "contents" |> to_list in
+    let contents_of response =
+      response |> member "result" |> member "contents" |> to_list
+    in
+    let error_code response =
+      response |> member "error" |> member "code" |> to_int
+    in
+    let contents = contents_of (read ~sender:owner meta.id) in
     Alcotest.(check int) "one content entry" 1 (List.length contents);
     let item = List.hd contents in
     Alcotest.(check string) "uri echoed" uri (item |> member "uri" |> to_string);
     Alcotest.(check string) "mimeType" "image/png" (item |> member "mimeType" |> to_string);
     let blob_b64 = item |> member "blob" |> to_string in
     Alcotest.(check string) "decoded blob matches raw PNG" png (Base64.decode_exn blob_b64);
-    (* Ephemeral attachment MCP caller scope enforcement *)
-    let eph_png = make_png ~width:10 ~height:10 ~seed:43 in
-    let eph_meta =
-      Att.put
-        ~origin:Att.Tool_capture
-        ~created_by:"keeper:alpha"
-        ~retention:(Att.Ephemeral { keeper = "alpha" })
-        store
-        ~bytes:eph_png
-      |> Result.get_ok
+    (* The answers of the HTTP route: a member reads a durable attachment and
+       what a Keeper they see holds, a service reads none. *)
+    let held_by keeper ~seed =
+      let held =
+        Att.put
+          ~origin:Att.Tool_capture
+          ~created_by:("keeper:" ^ keeper)
+          ~retention:(Att.Ephemeral { keeper })
+          store
+          ~bytes:(make_png ~width:10 ~height:10 ~seed)
+        |> Result.get_ok
+      in
+      held.Att.id
     in
-    let eph_uri = "masc://attachments/" ^ eph_meta.id in
-    let eph_admin =
-      Masc.Mcp_server_eio_resource.handle_read_resource_eio
-        ~sender:Masc_test_deps.operator_principal
-        state
-        (`Int 10)
-        (Some (`Assoc [ "uri", `String eph_uri ]))
+    let of_owner = held_by "worker-keeper" ~seed:43 in
+    let of_operator = held_by "op-keeper" ~seed:44 in
+    let check_reads what sender id =
+      Alcotest.(check int) what 1 (List.length (contents_of (read ~sender id)))
     in
-    Alcotest.(check int)
-      "an Admin reads an ephemeral attachment"
-      1
-      (eph_admin |> member "result" |> member "contents" |> to_list |> List.length);
-    let eph_owner =
-      Masc.Mcp_server_eio_resource.handle_read_resource_eio
-        ~sender:(Masc_test_deps.gate_principal "alpha")
-        state
-        (`Int 11)
-        (Some (`Assoc [ "uri", `String eph_uri ]))
+    let check_refused what ~code sender id =
+      Alcotest.(check int) what code (error_code (read ~sender id))
     in
-    Alcotest.(check int)
-      "MCP owning keeper reads ephemeral"
-      1
-      (eph_owner |> member "result" |> member "contents" |> to_list |> List.length);
-    let eph_other =
-      Masc.Mcp_server_eio_resource.handle_read_resource_eio
-        ~sender:(Masc_test_deps.gate_principal "beta")
-        state
-        (`Int 12)
-        (Some (`Assoc [ "uri", `String eph_uri ]))
-    in
-    Alcotest.(check int)
-      "MCP sibling keeper denied ephemeral (-32007 Insufficient_scope)"
-      (-32007)
-      (eph_other |> member "error" |> member "code" |> to_int);
+    check_reads "the owner reads what their Keeper holds" owner of_owner;
+    check_refused "an administrator does not" ~code:(-32007) admin of_owner;
+    check_refused "nor does a service with the Keeper's name" ~code:(-32007) service of_owner;
+    check_reads "an administrator reads what an Operator Keeper holds" admin of_operator;
+    check_refused "a member does not" ~code:(-32007) owner of_operator;
+    check_refused "a service reads no durable attachment" ~code:(-32007) service meta.id;
     (* Invalid attachment id -> JSON-RPC Invalid_params (-32602) *)
-    let bad_resp =
-      Masc.Mcp_server_eio_resource.handle_read_resource_eio
-        ~sender:(Masc_test_deps.gate_principal "reader")
-        state
-        (`Int 8)
-        (Some (`Assoc [ "uri", `String "masc://attachments/not-valid" ]))
-    in
-    Alcotest.(check int)
-      "invalid id jsonrpc code"
-      (-32602)
-      (bad_resp |> member "error" |> member "code" |> to_int);
+    check_refused "invalid id jsonrpc code" ~code:(-32602) owner "not-valid";
     (* Absent valid id -> JSON-RPC -32602 Resource not found *)
-    let missing_resp =
-      Masc.Mcp_server_eio_resource.handle_read_resource_eio
-        ~sender:(Masc_test_deps.gate_principal "reader")
-        state
-        (`Int 9)
-        (Some (`Assoc [ "uri", `String ("masc://attachments/att_" ^ String.make 64 'f') ]))
-    in
-    Alcotest.(check int)
+    check_refused
       "missing id jsonrpc code"
-      (-32602)
-      (missing_resp |> member "error" |> member "code" |> to_int))
+      ~code:(-32602)
+      owner
+      ("att_" ^ String.make 64 'f'))
 ;;
 
 let generate_tiny_mp4_in_eio () =

@@ -364,6 +364,12 @@ val evicted_marker_exists : t -> sha256:string -> bool
     attachment's pin, metadata and bytes, so [true] names eviction; a purge
     via {!delete_unreferenced} removes the marker with everything else. *)
 
+val readable_by : t -> readers:string list -> meta -> (bool, get_error) result
+(** Whether a caller who goes by the names [readers] may read the attachment of
+    [meta]: a [Durable] one is open to every caller the door lets ask, an
+    [Ephemeral] one to a reader that holds a pin on it. [Error _] when a pin
+    cannot be read and no other reader holds one. *)
+
 val can_keeper_read :
   t -> keeper:string -> id_or_sha256:string -> (bool, get_error) result
 (** [Ok true] iff the attachment exists and is either [Durable] or currently

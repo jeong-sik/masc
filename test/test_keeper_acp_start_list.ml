@@ -224,7 +224,7 @@ let test_the_ledger_gets_the_range_that_was_sent () =
     Keeper_client_tool_outbox.run_carrier ~base_path:dir ~keeper_name:keeper_id
       ~artifact_reader_available:false ~viewer:Unowned_only ~read_media:None
     |> Keeper_client_tool_outbox.run_carrier_load
-    |> Result.fold ~ok:Fun.id ~error:fail
+    |> Result.fold ~ok:Fun.id ~error:(fun message -> fail message)
   in
   let turn : Keeper_acp_start_range.turn =
     { keeper_name = keeper_id

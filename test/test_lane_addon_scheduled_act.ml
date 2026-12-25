@@ -616,6 +616,18 @@ let test_an_act_on_the_operators_installation_needs_an_administrator_now () =
     is_refused ~config ~worker ~now:207. ~scheduled_by:(automated "planner") "a-keeper";
     is_refused ~config ~worker ~now:208. ~scheduled_by:{ operator with id = member } "no-longer-an-administrator")
 
+(* That nobody can tell who may act refuses nobody. *)
+let test_an_act_waits_while_the_accounts_cannot_be_read () =
+  with_accounts (fun ~clock ~config ~worker ~accounts ~own:_ ~serve ->
+    serve The_operator;
+    ignore (create_schedule ~recurrence:Schedule_domain.One_shot
+        ~scheduled_by:{ operator with id = Masc_test_rbac_fixture.admin_actor accounts }
+        ~schedule_id:"the-operator" config);
+    ignore (Masc_test_rbac_fixture.with_unreadable_zone (fun () -> tick config ~now:201.));
+    check string "it stays due" "due" (status config "the-operator");
+    ignore (start_and_accept ~clock ~config ~worker ~now:216. "the-operator");
+    check string "it is done once they can" "succeeded" (status config "the-operator"))
+
 let test_an_act_its_maker_may_not_ask_for_is_not_scheduled () =
   with_accounts (fun ~clock:_ ~config ~worker:_ ~accounts ~own:_ ~serve ->
     let administrator = Masc_test_rbac_fixture.admin_actor accounts in
@@ -703,6 +715,8 @@ let () =
             test_an_act_on_a_keepers_installation_is_judged_as_its_scheduler
         ; test_case "an act on the operator's installation needs an administrator now" `Quick
             test_an_act_on_the_operators_installation_needs_an_administrator_now
+        ; test_case "an act waits while the accounts cannot be read" `Quick
+            test_an_act_waits_while_the_accounts_cannot_be_read
         ; test_case "an act its maker may not ask for is not scheduled" `Quick
             test_an_act_its_maker_may_not_ask_for_is_not_scheduled
         ; test_case "a change is refused for a scheduler who may not act" `Quick

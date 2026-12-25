@@ -187,8 +187,9 @@ request:
   Keeper's as that Keeper. On an installation that not everyone may read, the
   schedule of a person whose account was disabled, or who is no longer an
   administrator where only the operator may act, is refused with
-  `action_refused`. Removing a Keeper cancels the Lane action schedules it
-  created.
+  `action_refused`. While the server cannot read its authorization records, an
+  occurrence for such an installation stays due. Removing a Keeper cancels the
+  Lane action schedules it created.
 - The occurrence stays due until its action has started. Then it succeeds, and
   its schedule history names the receipt (`installation_id`, `instance_id`,
   `request_id`). What came of the action is the receipt's to say.

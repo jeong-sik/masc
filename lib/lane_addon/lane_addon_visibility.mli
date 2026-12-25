@@ -16,6 +16,9 @@ val refused : Keeper_access.refusal -> Lane_addon_operation.error
 val require_visibility_for_caller :
   access:Lane_addon_sources.access -> keeper_caller:Keeper_access.caller ->
   scope:Keeper_access_scope.t -> visibility -> (unit, Lane_addon_operation.error) result
+(** Whether the caller may do [scope] to such an installation now.
+    [Policy_rejected] when they may not, and [Authorization_unread] when the
+    authorization records cannot be read, so who may is not known. *)
 
 (** Who reads a listing: the Lane authority the request came with, and who
     asks. *)

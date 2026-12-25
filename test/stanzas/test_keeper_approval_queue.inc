@@ -1,6 +1,15 @@
 (test
  (name test_keeper_approval_queue)
- (modules test_keeper_approval_queue)
+ (modules
+   test_keeper_approval_queue
+   test_keeper_approval_queue_attempts
+   test_keeper_approval_queue_audit
+   test_keeper_approval_queue_decisions
+   test_keeper_approval_queue_fixture
+   test_keeper_approval_queue_replays
+   test_keeper_approval_queue_retirement
+   test_keeper_approval_queue_snapshots
+   test_keeper_approval_queue_submissions)
  (deps (source_tree %{workspace_root}/config/prompts))
  (libraries alcotest masc masc.keeper_approval masc.keeper_checkpoint_ref masc_test_deps eio_main))
 

@@ -1,6 +1,15 @@
 (test
  (name test_keeper_tool_dispatch_runtime)
- (modules test_keeper_tool_dispatch_runtime)
+ (modules
+   test_keeper_tool_dispatch_runtime
+   test_keeper_tool_dispatch_runtime_approvals
+   test_keeper_tool_dispatch_runtime_calls
+   test_keeper_tool_dispatch_runtime_fixture
+   test_keeper_tool_dispatch_runtime_frozen
+   test_keeper_tool_dispatch_runtime_gate
+   test_keeper_tool_dispatch_runtime_publication
+   test_keeper_tool_dispatch_runtime_surfaces
+   test_keeper_tool_dispatch_runtime_turns)
  (deps
   ../bin/masc_native_addon_launcher.exe
   (source_tree %{workspace_root}/config/prompts))

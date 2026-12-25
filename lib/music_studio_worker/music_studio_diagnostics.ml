@@ -1,4 +1,4 @@
-module Shape = Music_studio_shape
+module Shape = Argument_shape
 module Store = Music_studio_store
 
 open Result.Syntax

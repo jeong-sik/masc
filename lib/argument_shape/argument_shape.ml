@@ -40,6 +40,25 @@ let text_of ?longest () =
 let text = text_of ()
 let at_most longest = text_of ~longest ()
 
+let any_text =
+  { schema = typed "string" [];
+    read = fun name value -> match value with
+      | `String text when String_util.is_valid_utf8 text -> Ok text
+      | _ -> Error (name ^ " must be UTF-8 text") }
+
+let one_of words =
+  let known = List.map fst words in
+  { schema = typed "string" [ "enum", `List (List.map (fun word -> `String word) known) ];
+    read = fun name value ->
+      let found = match value with `String word -> List.assoc_opt word words | _ -> None in
+      Option.to_result found ~none:(Printf.sprintf "%s must be one of %s" name (String.concat ", " known)) }
+
+let checked further shape =
+  { schema = shape.schema;
+    read = fun name value ->
+      let* found = shape.read name value in
+      Result.map_error (fun why -> name ^ " " ^ why) (further found) }
+
 let whole ~least ~most =
   { schema = typed "integer" [ "minimum", `Int least; "maximum", `Int most ];
     read = fun name value -> match value with

@@ -18,7 +18,7 @@
   eio.unix
   masc.addon_database
   masc.addon_worker
-  masc.json_field
+  masc.argument_shape
   masc.lane_addon_call_context
   masc.lane_addon_tool_result
   masc.lane_worker_manifest
@@ -26,13 +26,11 @@
   masc.lane_worker_server
   masc.masc_core
   masc.sqlite_file
-  masc.string_util
   masc.studio_arrangement_laws
   masc.tool_types
   mcp_protocol
   mcp_protocol.eio
   unix
-  uucp
   uuidm
   yojson))
 

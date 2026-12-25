@@ -20,7 +20,7 @@ and in_a_song =
   | Read_request of string * question  (** With the rows to go on from. *)
   | Hand_in of string * Request.phrase
 
-type export = { name : string; does : Laws.doing; says : string; takes : keepers Music_studio_shape.t }
+type export = { name : string; does : Laws.doing; says : string; takes : keepers Argument_shape.t }
 
 val exports : export list
 
@@ -37,10 +37,10 @@ type musicians =
   | Keepers_of of string * int
   | Share of { project : string; keeper : string; shared : bool }
 
-val action : (Laws.doing * musicians) Music_studio_shape.t
+val action : (Laws.doing * musicians) Argument_shape.t
 (** The argument of {!operator}. *)
 
-val observation : unit Music_studio_shape.t
+val observation : unit Argument_shape.t
 (** The argument of {!observe}. *)
 
 val all : Mcp_protocol.Mcp_types.tool list

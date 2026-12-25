@@ -10,6 +10,7 @@ import type { LanesLookPref } from '../../../lib/user-prefs'
 import btop from './btop/small.webp'
 import cult from './cult/small.webp'
 import glass from './glass/small.webp'
+import ink from './ink/small.webp'
 import type { LookModule } from './look'
 import machine from './machine/small.webp'
 
@@ -59,5 +60,13 @@ export const LOOKS: Readonly<Record<LookId, LookEntry>> = {
     accent: 'oklch(0.513 0.197 30)',
     small: machine,
     load: () => import('./machine/index'),
+  },
+  ink: {
+    name: '먹',
+    ground: 'oklch(0.926 0.017 88)',
+    ink: 'oklch(0.235 0.011 61)',
+    accent: 'oklch(0.476 0.164 30)',
+    small: ink,
+    load: () => import('./ink/index'),
   },
 }

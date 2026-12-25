@@ -6,8 +6,11 @@
  (private_modules
   tool_schema_contract
   tcp_address_race
+  completion_attempt
   complete_stream_error
+  complete_stream_progress
   complete_stream_state
+  complete_stream_wire
   openai_error_envelope
   openai_stream_state
   anthropic_stream

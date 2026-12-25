@@ -364,19 +364,6 @@ let emit_token_usage_metrics
       ~output_tokens
 ;;
 
-(* The provider-kind sum currently contains only HTTP-backed transports. Keep
-   this exhaustive boundary predicate until the transport type itself carries
-   a non-HTTP variant; adding a provider kind then becomes a compiler-visible
-   decision instead of silently inheriting a wildcard branch. *)
-let requires_non_http_transport = function
-  | Provider_config.Anthropic
-  | Provider_config.Kimi
-  | Provider_config.OpenAI_compat
-  | Provider_config.Ollama
-  | Provider_config.Gemini
-  | Provider_config.Glm -> false
-;;
-
 (* Agent Core contract (capability axis) — fail loud when an explicit thinking-control
    request cannot be satisfied by the resolved typed capability contract.
 

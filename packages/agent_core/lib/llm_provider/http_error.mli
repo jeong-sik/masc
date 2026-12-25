@@ -68,7 +68,6 @@ type stream_production =
   | Streaming_heartbeat
   | Streaming_substrate
   | Streaming_done
-  | Streaming_unknown
 [@@deriving yojson, show]
 
 (** Where a stream reader stands before its first output: waiting for the

@@ -743,7 +743,6 @@ let test_every_production_has_its_own_idle_phase_label () =
     ; Http_error.Streaming_heartbeat, "stream_idle:streaming_heartbeat"
     ; Http_error.Streaming_substrate, "stream_idle:streaming_substrate"
     ; Http_error.Streaming_done, "stream_idle:streaming_done"
-    ; Http_error.Streaming_unknown, "stream_idle:streaming_unknown"
     ]
   in
   List.iter

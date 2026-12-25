@@ -1,25 +1,19 @@
-(** Terminal telemetry label for a provider-owned error envelope. Distinct
-    from a wire failure: the response was structurally valid. *)
-val provider_reported_terminal_label : string
-
-(** Terminal telemetry label for a provider capability that AGENT_CORE does not
-    project. This is distinct from a malformed or unknown wire payload. *)
-val capability_mismatch_terminal_label : string
+(** Terminal telemetry label for a stream that ended with this failure, given
+    the [http_error] the stream returns for it. A provider's error envelope and
+    a capability AGENT_CORE does not project are not wire failures: the response
+    was structurally valid. A provider condition declared inside the stream (429
+    or 5xx) is returned as [HttpError] by {!http_error_of_stream_error} and is
+    labelled with that status, e.g. ["sse_stream_error: HTTP 502"]. *)
+val terminal_label
+  :  wire_format:Http_error.provider_wire_format
+  -> Types.stream_error
+  -> Http_error.http_error
+  -> string
 
 (** Terminal telemetry label for a wire-contract failure in the given format.
     Derived from the same format value as the returned typed error, so the
     published summary cannot name a different wire format than the failure. *)
 val wire_error_terminal_label : Http_error.provider_wire_format -> string
-
-(** Terminal telemetry label for an [http_error] the stream returns when no
-    stream event named the failure first, e.g. ["sse_stream_error: HTTP 502"].
-    A provider condition declared inside the stream (429 or 5xx) is returned as
-    [HttpError] by {!http_error_of_stream_error}, so its summary takes this
-    label from the returned error instead of {!provider_reported_terminal_label}. *)
-val returned_error_terminal_label
-  :  Http_error.provider_wire_format
-  -> Http_error.http_error
-  -> string
 
 (** One payload unit (a joined SSE event, or a single line) exceeded the byte
     limit the reader was armed with. *)

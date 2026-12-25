@@ -39,6 +39,13 @@ let gemini_url ~(config : Provider_config.t) ~stream =
   if stream then base ^ "?alt=sse" else base
 ;;
 
+let request_url ~(config : Provider_config.t) ~stream =
+  match config.kind with
+  | Provider_config.Gemini -> gemini_url ~config ~stream
+  | Anthropic | Kimi | OpenAI_compat | Ollama | Glm ->
+    config.base_url ^ config.request_path
+;;
+
 let gemini_predict_url ~(config : Provider_config.t) =
   gemini_model_url (gemini_target ~config) "predict"
 ;;

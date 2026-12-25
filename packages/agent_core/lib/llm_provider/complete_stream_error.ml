@@ -48,8 +48,8 @@ let wire_error_terminal_label wire_format =
   Http_error.provider_wire_format_to_string wire_format ^ "_wire_error"
 ;;
 
-(* The label for an [http_error] the stream returns when no event named the
-   failure first. A provider condition declared inside the stream is returned
+(* The label for a failure that is named by the [http_error] the stream returns
+   for it. A provider condition declared inside the stream is returned
    as [HttpError] ([http_error_of_stream_error] below), so its summary takes
    this label from that returned error rather than
    [provider_reported_terminal_label], which names a returned
@@ -98,6 +98,19 @@ let http_error_of_oversized_payload ~wire_format ~actual_bytes ~limit_bytes
          | None ->
            Printf.sprintf "%s payload exceeded the %d byte limit" wire_label limit_bytes)
     }
+;;
+
+let terminal_label ~wire_format (failure : Types.stream_error) returned =
+  match failure with
+  | Stream_provider_error { provider_status = None; _ } -> provider_reported_terminal_label
+  | Stream_provider_error { provider_status = Some _; _ } ->
+    returned_error_terminal_label wire_format returned
+  | Stream_parse_failed _
+  | Stream_ndjson_parse_failed _
+  | Stream_unknown_event _
+  | Stream_incomplete _ -> wire_error_terminal_label wire_format
+  | Stream_unsupported_part _ | Stream_unsupported_response _ ->
+    capability_mismatch_terminal_label
 ;;
 
 let%test "terminal labels name the wire format the failure carries" =

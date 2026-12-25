@@ -4,8 +4,8 @@
 
     Only the names something outside this module uses are listed. The compiler
     reports a helper nothing calls (warning 32), which it cannot for a value
-    the module exports. [Complete_stream] and [Complete_sync] include this
-    module, so what they re-export is this interface. *)
+    the module exports. [Complete_sync] includes this module, so what it
+    re-exports is this interface. *)
 
 (** {1 Latency} *)
 
@@ -71,8 +71,6 @@ val emit_token_usage_metrics
   -> unit
 
 (** {1 Request admission} *)
-
-val requires_non_http_transport : Provider_config.provider_kind -> bool
 
 type thinking_control_request_rejection =
   | Enable_not_declared

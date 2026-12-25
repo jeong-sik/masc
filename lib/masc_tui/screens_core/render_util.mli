@@ -59,6 +59,11 @@ val freshness_pill :
 val attention_kind_tag : Health.attention_kind -> Say.t
 val attention_kind_keeper : Health.attention_kind -> string option
 
+val unread_board_note : Wire_board.board_feed Observed.t -> Say.t option
+(** What stands beside a list of Board posts when the server could not read
+    the whole Board: that posts can be missing, and which counts can be wrong.
+    [None] when it read everything, and before a feed has arrived. *)
+
 val format_hhmm_with_offset : tz_offset_sec:int -> float -> string option
 (** Pure wall-clock [HH:MM] formatter from Unix epoch seconds shifted by
     [tz_offset_sec] ([None] when [<= 0.0] or non-finite). *)

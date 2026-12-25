@@ -33,13 +33,6 @@ let post_kind_of_string = function
 
 let classify_post_kind (p : post) = p.post_kind
 
-let is_signal_post ?(exclude_automation = false) (p : post) : bool =
-  match p.post_kind with
-  | System_post -> false
-  | Automation_post -> not exclude_automation
-  | Human_post -> true
-;;
-
 let post_classification_reason (p : post) =
   match p.meta_json with
   | Some (`Assoc fields) ->

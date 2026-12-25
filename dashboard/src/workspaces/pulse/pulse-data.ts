@@ -21,6 +21,7 @@
 import { graphql, readInlineData } from 'relay-runtime'
 import { batch } from '@preact/signals-react'
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
+import { unreadBoardNote } from '../../lib/board-sources'
 import { err, ok, type Result } from '../../lib/result'
 import { authSession, canAccessAdmin, canAccessMemberWorkspace } from '../../core/auth'
 import { fetchRelayQuery } from '../../core/relay-environment'
@@ -31,10 +32,7 @@ import type { DashboardShellGroup } from '../../types/keeper-group'
 import type { PulseGoalRow_goal$key } from '../../__generated__/PulseGoalRow_goal.graphql'
 import type { PulseGoalsQuery } from '../../__generated__/PulseGoalsQuery.graphql'
 import type { PulseDataKeeperCostsQuery } from '../../__generated__/PulseDataKeeperCostsQuery.graphql'
-import type {
-  PulseDataBoardPostsQuery,
-  PulseDataBoardPostsQuery$data,
-} from '../../__generated__/PulseDataBoardPostsQuery.graphql'
+import type { PulseDataBoardPostsQuery } from '../../__generated__/PulseDataBoardPostsQuery.graphql'
 import type {
   PulseDataKeepersQuery,
   PulseDataKeepersQuery$data,
@@ -68,7 +66,7 @@ import {
 import { noticeNamesFor, type ServerRead } from '../../core/observer-notice'
 import { observedAbsent, resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
 import type {
-  PulseBoardPost,
+  PulseBoard,
   PulseCandleDigest,
   PulseGoalSummary,
   PulseGoalsSnapshot,
@@ -732,64 +730,29 @@ async function fetchPulseGoals(signal: AbortSignal): Promise<Result<PulseGoalsSn
 
 const pulseDataBoardPostsQuery = graphql`
   query PulseDataBoardPostsQuery {
-    boardPosts(sortBy: RECENT, limit: 24, excludeSystem: true) {
-      posts {
-        postId
-        title
-        body
-        author
-        hearth
-        createdAtIso
-        replyCount
-        metaJson
+    boardPosts(first: 24, sortBy: RECENT, excludeSystem: true, excludeSuperseded: true) {
+      edges {
+        node {
+          postId
+          title
+          body
+          author
+          hearth
+          createdAtIso
+          replyCount
+          predecessorCount
+        }
       }
+      unreadableSources
     }
   }
 `
 
-function parseBoardMetaSuccessionParent(metaJson: string | null | undefined): string | null {
-  if (typeof metaJson !== 'string' || metaJson.trim().length === 0) return null
-  try {
-    const parsed: unknown = JSON.parse(metaJson)
-    return isRecord(parsed) ? asNonEmptyString(parsed.succession_parent_id) : null
-  } catch {
-    return null
-  }
-}
-
-export function mapRelayPulseBoardPosts(
-  page: PulseDataBoardPostsQuery$data['boardPosts'] | null | undefined,
-): Result<readonly PulseBoardPost[], ApiError> {
-  if (!page || !Array.isArray(page.posts as unknown)) {
-    return err(decodeFailed('Query.boardPosts 응답에서 posts 목록을 확인할 수 없습니다.', 'invalid_board_posts'))
-  }
-  const out: PulseBoardPost[] = []
-  for (const p of page.posts) {
-    if (!isRecord(p)) continue
-    const id = asNonEmptyString(p.postId)
-    const author = asNonEmptyString(p.author)
-    if (!id || !author) continue
-    out.push({
-      id,
-      title: asNonEmptyString(p.title) ?? '',
-      body: asNonEmptyString(p.body) ?? '',
-      author,
-      hearth: asNonEmptyString(p.hearth),
-      created_at: asNonEmptyString(p.createdAtIso),
-      reply_count: asFiniteNumber(p.replyCount) ?? 0,
-      mentions: [],
-      succession_parent_id: parseBoardMetaSuccessionParent(p.metaJson),
-    })
-  }
-  return ok(out)
-}
-
-async function fetchPulseBoardPosts(
-  signal: AbortSignal,
-): Promise<Result<readonly PulseBoardPost[], ApiError>> {
+async function fetchPulseBoard(signal: AbortSignal): Promise<Result<PulseBoard, ApiError>> {
   const res = await fetchRelayQuery<PulseDataBoardPostsQuery>(pulseDataBoardPostsQuery, {}, { signal })
   if (!res.ok) return res
-  return mapRelayPulseBoardPosts(res.value.boardPosts)
+  const { edges, unreadableSources } = res.value.boardPosts
+  return ok({ posts: edges.map((edge) => edge.node), unread: unreadBoardNote(unreadableSources) })
 }
 
 const pulseDataWorldMemoryQuery = graphql`
@@ -881,7 +844,7 @@ export interface PulseLoadBundle {
   readonly runtimeAccounts: Observed<RuntimeAccountsPayload>
   readonly runtimeMetrics24h: Observed<RuntimeMetrics24hSnapshot>
   readonly goals: Observed<PulseGoalsSnapshot>
-  readonly board: Observed<readonly PulseBoardPost[]>
+  readonly board: Observed<PulseBoard>
   readonly worldMemory: Observed<PulseWorldMemoryDigest>
   readonly candle: Observed<PulseCandleDigest>
 }
@@ -899,7 +862,7 @@ export function readPulseBundle(): PulseLoadBundle {
     runtimeAccounts: readRuntimeAccounts(),
     runtimeMetrics24h: readRuntimeMetrics(),
     goals: resourceCache.observe<PulseGoalsSnapshot>(PULSE_CACHE_KEYS.goals).value,
-    board: resourceCache.observe<readonly PulseBoardPost[]>(PULSE_CACHE_KEYS.board).value,
+    board: resourceCache.observe<PulseBoard>(PULSE_CACHE_KEYS.board).value,
     worldMemory: resourceCache.observe<PulseWorldMemoryDigest>(PULSE_CACHE_KEYS.worldMemory).value,
     candle: resourceCache.observe<PulseCandleDigest>(PULSE_CACHE_KEYS.candle).value,
   }
@@ -933,7 +896,7 @@ const PULSE_RESOURCE_TOPICS = {
   runtimeAccounts: RUNTIME_ACCOUNTS_TOPICS,
   runtimeMetrics24h: RUNTIME_METRICS_TOPICS,
   goals: ['goal', 'goals', 'goal_projection_changed', 'verification_requests', 'task'],
-  board: ['board', 'board_changed', 'board_post', 'board_comment'],
+  board: ['board'],
   worldMemory: ['memory', 'world_memory'],
   taskLoop: ['task'],
   candle: ['candle', 'goal'],
@@ -989,9 +952,9 @@ function readPulseSources(reason: FetchReason, canReadOperatorReads: boolean): P
       (signal) => wrapResult(fetchPulseGoals(signal)),
       { ttlMs: 20_000, topics: PULSE_RESOURCE_TOPICS.goals, reason, retainOnRetryableError: true },
     ),
-    resourceCache.fetch<readonly PulseBoardPost[]>(
+    resourceCache.fetch<PulseBoard>(
       PULSE_CACHE_KEYS.board,
-      (signal) => wrapResult(fetchPulseBoardPosts(signal)),
+      (signal) => wrapResult(fetchPulseBoard(signal)),
       { ttlMs: 20_000, topics: PULSE_RESOURCE_TOPICS.board, reason, retainOnRetryableError: true },
     ),
     resourceCache.fetch<PulseWorldMemoryDigest>(

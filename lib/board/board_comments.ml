@@ -110,6 +110,11 @@ let require_reply_parent_unlocked store pid parent_cid =
               asked asked))
 ;;
 
+let validate_parent_unlocked store ~reader ~post_id ~audience post =
+  Board_comment_admission.validate_parent ~reader ~post_id ~audience post
+    ~find_post:(fun id -> Hashtbl.find_opt store.posts (Post_id.to_string id))
+;;
+
 let add_comment_with_audience
       store
       ~reader
@@ -154,7 +159,7 @@ let add_comment_with_audience
         match Hashtbl.find_opt store.posts (Post_id.to_string pid) with
         | None -> Error (Post_not_found post_id)
         | Some post ->
-          let* () = Board_comment_admission.validate_parent ~reader ~post_id ~audience post in
+          let* () = validate_parent_unlocked store ~reader ~post_id ~audience post in
           let* () = require_reply_parent_unlocked store pid parent_cid in
           (match
              duplicate_comment_error_unlocked store pid ~author_id ~parent_cid ~content
@@ -219,7 +224,7 @@ let add_comment_with_audience
               match Hashtbl.find_opt store.posts (Post_id.to_string pid) with
               | None -> Error (Post_not_found post_id)
               | Some post ->
-                let* () = Board_comment_admission.validate_parent ~reader ~post_id ~audience post in
+                let* () = validate_parent_unlocked store ~reader ~post_id ~audience post in
                 (* Read again from the model this commit publishes, like the
                    checks around it. The sweep is not what this guards
                    against: the check before the append already covers it. *)

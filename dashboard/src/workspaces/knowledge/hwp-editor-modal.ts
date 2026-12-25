@@ -33,31 +33,19 @@ import {
 import { formatAttachmentBytes } from '../../components/attachments/validation'
 import { copyToClipboard } from '../../components/common/copyable-code'
 import { authSession, canWriteWorkspaceContent, isEpochCurrent, sessionEpoch } from '../../core/auth'
-import { apiMutate } from '../../core/transport'
 import { pushShellToast } from '../../shell/shell-state'
 import { describeHwpStudioUrlRejection, resolveSameOriginHwpStudioUrl } from './hwp-studio-config'
 
 export type HwpEditFormat = 'hwp' | 'hwpx'
 
-export type HwpEditorOriginContext =
-  | {
-      readonly kind: 'board'
-      readonly postId: string
-      readonly parentCommentId?: string | null
-      readonly onPostEdited?: (attachment: AttachmentRef, caption: string) => Promise<void> | void
-      readonly onPosted?: (attachment: AttachmentRef, caption: string) => void
-    }
-  | {
-      readonly kind: 'chat'
-      readonly keeperName?: string
-      readonly onPostEdited: (attachment: AttachmentRef, caption: string) => Promise<void> | void
-      readonly onPosted?: (attachment: AttachmentRef, caption: string) => void
-    }
+/** Posts an edited copy where the document came from. Rejects with why it could not. */
+export type PublishEditedCopy = (copy: AttachmentRef, caption: string) => Promise<void>
 
 export interface HwpEditorModalProps {
   readonly attachment: AttachmentRef
   readonly onClose: () => void
-  readonly originContext?: HwpEditorOriginContext
+  /** Without it the edited copy is only stored. */
+  readonly publishEdited?: PublishEditedCopy
   readonly onSaved?: (saved: AttachmentRef, caption: string) => void
   readonly studioUrl?: string
   readonly requestTimeoutMs?: number
@@ -151,7 +139,7 @@ function classifyEditorInitError(cause: unknown): { readonly title: string; read
 export function HwpEditorModal({
   attachment,
   onClose,
-  originContext,
+  publishEdited,
   onSaved,
   studioUrl,
   requestTimeoutMs,
@@ -341,36 +329,13 @@ export function HwpEditorModal({
   ])
 
   const publishToOrigin = useCallback(
-    async (newAttachment: AttachmentRef, caption: string) => {
-      if (!originContext || !isEditorSessionCurrent()) return
+    async (copy: AttachmentRef, caption: string) => {
+      if (!publishEdited || !isEditorSessionCurrent()) return
       setOriginPostState({ kind: 'posting' })
       try {
-        if (originContext.kind === 'board') {
-          if (originContext.onPostEdited) {
-            await originContext.onPostEdited(newAttachment, caption)
-          } else {
-            const body: Record<string, unknown> = {
-              post_id: originContext.postId,
-              author: 'operator',
-              content: caption,
-              attachment_ids: [newAttachment.attachment_id || newAttachment.id],
-            }
-            if (originContext.parentCommentId) {
-              body.parent_id = originContext.parentCommentId
-            }
-            const res = await apiMutate<unknown>('POST', '/api/v1/tools/masc_board_comment', body, {
-              fetchImpl,
-            })
-            if (!res.ok) {
-              throw new Error(res.error.message)
-            }
-          }
-        } else {
-          await originContext.onPostEdited(newAttachment, caption)
-        }
+        await publishEdited(copy, caption)
         if (!isEditorSessionCurrent()) return
         setOriginPostState({ kind: 'posted', caption })
-        originContext.onPosted?.(newAttachment, caption)
         pushShellToast(`「${caption}」으로 새 첨부를 게시했습니다.`, 'success')
       } catch (cause) {
         if (!isEditorSessionCurrent()) return
@@ -379,7 +344,7 @@ export function HwpEditorModal({
         pushShellToast(message, 'warning')
       }
     },
-    [fetchImpl, isEditorSessionCurrent, originContext],
+    [isEditorSessionCurrent, publishEdited],
   )
 
   const handleSave = useCallback(async () => {
@@ -420,9 +385,7 @@ export function HwpEditorModal({
       setSavedAttachment(uploaded.value)
       pushShellToast(`새 첨부로 저장 완료 (${editedName}) — 원본은 그대로 유지됩니다.`, 'success')
       onSaved?.(uploaded.value, caption)
-      if (originContext) {
-        await publishToOrigin(uploaded.value, caption)
-      }
+      await publishToOrigin(uploaded.value, caption)
     } catch (cause) {
       if (!isEditorSessionCurrent()) return
       const message = cause instanceof Error ? cause.message : '문서 내보내기에 실패했습니다.'
@@ -432,7 +395,7 @@ export function HwpEditorModal({
       savingRef.current = false
       if (mountedRef.current) setSaving(false)
     }
-  }, [attachment, editFormat, fetchImpl, isEditorSessionCurrent, loadState.kind, onSaved, originContext, publishToOrigin, saving])
+  }, [attachment, editFormat, fetchImpl, isEditorSessionCurrent, loadState.kind, onSaved, publishToOrigin, saving])
 
   const handleDownloadSaved = useCallback(() => {
     if (!savedAttachment) return

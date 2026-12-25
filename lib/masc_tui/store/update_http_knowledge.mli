@@ -20,21 +20,10 @@ val board_feed :
     dropped: the change of filter sent the read that answers it, or the
     Board sends it when it is shown again. *)
 
-val board_feed_meta :
-  filter:Wire_board.Feed_filter.t ->
-  Wire_board.board_feed_meta ->
-  Model.t ->
-  Model.t * Cmd.t list
-
 val board_thread :
   now:Clock.Mono.t ->
   post_id:string ->
   ( Wire_board.board_post * Wire_board.board_comment list , Msg.http_error ) result ->
-  Model.t ->
-  Model.t * Cmd.t list
-
-val board_thread_meta :
-  Wire_board.board_thread_meta ->
   Model.t ->
   Model.t * Cmd.t list
 

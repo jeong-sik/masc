@@ -861,9 +861,7 @@ let enter_hint (m : Model.t) =
           match Observed.to_option m.knowledge.board with
           | None -> false
           | Some feed ->
-              List.exists
-                (fun (p : Wire_board.board_post) -> p.is_signal)
-                feed.posts)
+              List.exists Wire_board.is_signal feed.posts)
     in
     if has_target then Enter_hint_dive else Enter_hint_hidden
   else if
@@ -891,7 +889,7 @@ let enter_hint (m : Model.t) =
           else
             List.exists
               (fun (p : Wire_board.board_post) ->
-                (not k.board_signal_only || p.is_signal)
+                (not k.board_signal_only || Wire_board.is_signal p)
                 && (match k.board_hearth with
                     | None -> true
                     | Some h ->

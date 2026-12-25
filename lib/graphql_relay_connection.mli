@@ -52,16 +52,22 @@ val decode_float_bits_hex : string -> (float, string) result
 (** Fixed-width, lowercase IEEE-754 bits. Zero has one representation.
     Only finite cursor timestamps are accepted. *)
 
+val cursor_of_text : prefix:string -> string -> string
+(** [cursor_of_text ~prefix text] returns [Base64("<prefix>:<text>")]: the
+    cursor of a list whose order its own store keeps.
+    @raise Invalid_argument if [prefix = ""] or [prefix] contains [':']. *)
+
+val text_of_cursor : prefix:string -> string -> (string, string) result
+(** [text_of_cursor ~prefix cursor] gives the text back, verifying canonical
+    Base64 and the exact ["<prefix>:"] prefix. *)
+
 val encode_key_cursor : 'k key_codec -> 'k -> string
-(** [encode_key_cursor codec key] returns
-    [Base64("<codec.prefix>:<codec.encode_key key>")].
+(** The {!cursor_of_text} of [codec.encode_key key].
     @raise Invalid_argument if [codec.prefix = ""] or [codec.prefix] contains
     [':']. *)
 
 val decode_key_cursor : 'k key_codec -> string -> ('k, string) result
-(** [decode_key_cursor codec cursor] strictly decodes [cursor], verifying
-    canonical Base64, exact ["<codec.prefix>:"] prefix, and
-    [codec.decode_key]. *)
+(** {!text_of_cursor}, then [codec.decode_key]. *)
 
 type 'k keyset
 

@@ -22,7 +22,8 @@ let shown (m : Model.t) =
   let inside = Surface_frame.ui_card_inner in
   match m.knowledge.active_tab with
   | Nav.Knowledge_board ->
-      (Knowledge_panes.board_feed (inside (Knowledge_panes.board ~bp body m).list)).posts.h
+      let feed = inside (Knowledge_panes.board ~bp body m).list in
+      (Knowledge_panes.board_feed feed m.knowledge).posts.h
   | Nav.Knowledge_wiki ->
       let tree = inside (Knowledge_panes.wiki ~bp body m).aside in
       (Knowledge_panes.wiki_tree tree m.knowledge).pages.h

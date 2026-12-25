@@ -23,10 +23,10 @@
  * catch it.
  */
 
+import type { FeedBoardPostsQuery$data } from '../../__generated__/FeedBoardPostsQuery.graphql'
 import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
 import { ROUTE, entityPath } from '../../routes/paths'
 import { scheduleHistoryRoute } from '../../routes/work-tasks-view'
-import type { BoardPostItem } from '../../workspaces/knowledge/types'
 import {
   runStatus,
   scheduleKey,
@@ -37,9 +37,7 @@ import { jobWords } from '../../workspaces/models/words'
 import type { TaskItem, TaskStatus } from '../../workspaces/work/types'
 import { clipNotificationText, type ShellNotificationSeed } from './model'
 
-export type BoardFeedPost = Pick<
-  BoardPostItem, 'id' | 'title' | 'author' | 'commentCount' | 'createdAt' | 'postKind'
->
+export type BoardFeedPost = FeedBoardPostsQuery$data['boardPosts']['edges'][number]['node']
 
 export type TaskFeedItem = Pick<
   TaskItem, 'id' | 'title' | 'status' | 'assignee' | 'updatedAt' | 'unansweredRejection'
@@ -223,7 +221,8 @@ function runtimeAlertClearedTitle(alert: RuntimeAlertRow): string {
 }
 
 export class NotificationDiffer {
-  private board: Map<string, number> | null = null
+  /** The replies of each post, by post id. `null` where they were never counted. */
+  private board: Map<string, number | null> | null = null
   private boardNewestCreatedAt = 0
   private tasks: Map<string, string> | null = null
   private taskRejections: Map<string, boolean> | null = null
@@ -298,40 +297,42 @@ export class NotificationDiffer {
     return seeds
   }
 
-  ingestBoard(posts: readonly BoardFeedPost[], observedAt: number): ShellNotificationSeed[] {
+  /** Without `countsReplies` the counts of `posts` can be too low, so the last ones stand. */
+  ingestBoard(posts: readonly BoardFeedPost[], observedAt: number, countsReplies = true): ShellNotificationSeed[] {
     const seeds: ShellNotificationSeed[] = []
-    const next = new Map<string, number>()
+    const next = new Map<string, number | null>()
     for (const post of posts) {
-      next.set(post.id, post.commentCount)
+      const prevCount = this.board?.get(post.postId)
+      const replyCount = countsReplies ? post.replyCount : prevCount ?? null
+      next.set(post.postId, replyCount)
       if (this.board === null) {
-        this.boardNewestCreatedAt = Math.max(this.boardNewestCreatedAt, epochMs(post.createdAt, 0))
+        this.boardNewestCreatedAt = Math.max(this.boardNewestCreatedAt, epochMs(post.createdAtIso, 0))
         continue
       }
-      if (post.postKind === 'automation' || post.postKind === 'system') continue
-      const createdAt = epochMs(post.createdAt, Number.NaN)
-      const prevCount = this.board.get(post.id)
+      if (post.postKind === 'AUTOMATION' || post.postKind === 'SYSTEM') continue
+      const createdAt = epochMs(post.createdAtIso, Number.NaN)
       if (prevCount === undefined) {
         // Unknown to the baseline. A post is new only when it is younger than
         // every post the baseline held; an older post re-entering the window
         // (a reply lifted it) is not news.
         if (!Number.isNaN(createdAt) && createdAt > this.boardNewestCreatedAt) {
           seeds.push({
-            id: `board:post:${post.id}`,
+            id: `board:post:${post.postId}`,
             kind: 'board',
             title: `새 글 · ${post.author}`,
-            body: clipNotificationText(post.title) || '(제목 없음)',
+            body: clipNotificationText(post.title),
             at: createdAt,
-            href: entityPath(ROUTE.knowledgeBoard, post.id),
+            href: entityPath(ROUTE.knowledgeBoard, post.postId),
           })
         }
-      } else if (post.commentCount > prevCount) {
+      } else if (prevCount !== null && replyCount !== null && replyCount > prevCount) {
         seeds.push({
-          id: `board:comment:${post.id}:${post.commentCount}`,
+          id: `board:comment:${post.postId}:${replyCount}`,
           kind: 'board',
           title: `새 답글 · ${post.author}의 글`,
-          body: `「${clipNotificationText(post.title, 80) || '(제목 없음)'}」에 답글이 ${post.commentCount - prevCount}건 달렸습니다.`,
+          body: `「${clipNotificationText(post.title, 80)}」에 답글이 ${replyCount - prevCount}건 달렸습니다.`,
           at: observedAt,
-          href: entityPath(ROUTE.knowledgeBoard, post.id),
+          href: entityPath(ROUTE.knowledgeBoard, post.postId),
         })
       }
       if (!Number.isNaN(createdAt)) this.boardNewestCreatedAt = Math.max(this.boardNewestCreatedAt, createdAt)

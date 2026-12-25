@@ -681,33 +681,29 @@ export function buildTeamHandoffPulse(
   for (const post of posts) {
     if (results.length >= limit) break
     const extractedMentions = new Set<string>()
-    for (const m of post.mentions) {
-      if (m && m !== post.author) extractedMentions.add(m)
-    }
     scanMentions(post.title, post.author, extractedMentions)
     scanMentions(post.body, post.author, extractedMentions)
     const targets = [...extractedMentions]
-    const isSuccession = post.succession_parent_id !== null
-    const kind: PulseHandoffItem['kind'] = isSuccession
+    const kind: PulseHandoffItem['kind'] = post.predecessorCount > 0
       ? 'succession'
       : targets.length > 0
         ? 'handoff'
         : 'collab'
 
-    if (kind === 'collab' && post.reply_count === 0 && !knownSet.has(post.author)) {
+    if (kind === 'collab' && post.replyCount === 0 && !knownSet.has(post.author)) {
       continue
     }
 
     results.push({
-      id: post.id,
+      id: post.postId,
       fromKeeper: post.author,
       toKeepers: targets.slice(0, 3),
       kind,
-      title: post.title || post.body.slice(0, 72),
-      hearth: post.hearth,
-      replyCount: post.reply_count,
-      createdAt: post.created_at,
-      route: entityPath(ROUTE.knowledgeBoard, post.id),
+      title: post.title,
+      hearth: post.hearth ?? null,
+      replyCount: post.replyCount,
+      createdAt: post.createdAtIso,
+      route: entityPath(ROUTE.knowledgeBoard, post.postId),
     })
   }
 

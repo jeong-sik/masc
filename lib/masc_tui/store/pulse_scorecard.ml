@@ -80,14 +80,16 @@ let effective_scorecard m : Wire_dashboard_shell.daily_scorecard =
           if now_u > 0.0 then
             List.fold_left
               (fun acc (p : Wire_board.board_post) ->
-                if p.is_signal && p.created_at_unix >= now_u -. 86400.0 then
-                  acc + 1
+                if
+                  Wire_board.is_signal p
+                  && p.created_at_unix >= now_u -. 86400.0
+                then acc + 1
                 else acc)
               0 feed.posts
           else
             List.fold_left
               (fun acc (p : Wire_board.board_post) ->
-                if p.is_signal then acc + 1 else acc)
+                if Wire_board.is_signal p then acc + 1 else acc)
               0 feed.posts
         in
         Observed.known ~observed_at:obs_at n

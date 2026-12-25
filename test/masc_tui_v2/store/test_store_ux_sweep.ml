@@ -982,12 +982,11 @@ let test_ux_sweep_12_fixes () =
       author_karma = Observed.unreported;
       created_at_unix = 1000.0;
       updated_at_unix = None;
-      is_signal = true;
       pinned = false;
       typed_media = [];
       attachments = [];
-      succession_chain_root_id = None;
-      chain_depth = None;
+      line = None;
+      extras = None;
     }
   in
   let post1 = mk_post "post-1" "Short Post" "Short two-line body.\nLine 2." in
@@ -996,8 +995,8 @@ let test_ux_sweep_12_fixes () =
     List.init 20 (fun i ->
         {
           Wire_board.id = Printf.sprintf "c-%d" i;
-          post_id = "post-1";
           parent_id = None;
+          audience_label = None;
           author = "beta";
           body = Printf.sprintf "Comment #%d discussing details." i;
           score = 1;
@@ -1016,9 +1015,8 @@ let test_ux_sweep_12_fixes () =
           Observed.known ~observed_at:t0
             {
               Wire_board.posts = [ post1; post2 ];
-              count = 2;
-              sort_by = "recent";
-              signal_only = true;
+              has_more = false;
+              unreadable_sources = [];
             };
         active_thread = Observed.known ~observed_at:t0 (post1, many_comments);
       }
@@ -1107,9 +1105,8 @@ let test_ux_sweep_12_fixes () =
                    Ok
                     {
                       Wire_board.posts = [ post1; post2 ];
-                      count = 2;
-                      sort_by = "recent";
-                      signal_only = true;
+                      has_more = false;
+                      unreadable_sources = [];
                     };
                };
          })
@@ -1334,9 +1331,8 @@ let test_ux_sweep_12_fixes () =
           Observed.known ~observed_at:t0
             {
               Wire_board.posts = [ long_post_a; short_post_b ];
-              count = 2;
-              sort_by = "recent";
-              signal_only = true;
+              has_more = false;
+              unreadable_sources = [];
             };
         active_thread = Observed.known ~observed_at:t0 (long_post_a, many_comments);
         active_thread_target = Some "post-a";
@@ -1355,7 +1351,7 @@ let test_ux_sweep_12_fixes () =
   let comments =
     List.map
       (fun (comment : Wire_board.board_comment) ->
-        { comment with post_id = "post-a"; body = expanded_comment })
+        { comment with body = expanded_comment })
       many_comments
   in
   let reader =

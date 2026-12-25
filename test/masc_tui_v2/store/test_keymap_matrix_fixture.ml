@@ -193,16 +193,16 @@ let mk_post ~id ~title ~author ~signal : Wire_board.board_post =
        line 6\nBody line 7\nBody line 8";
     author;
     hearth = Some "engineering";
-    post_kind = Some Wire_board.Human_post;
+    post_kind =
+      Some (if signal then Wire_board.Human_post else Wire_board.System_post);
     visibility = Some Wire_board.Vis_public;
     created_at_unix = 1700000000.0;
     updated_at_unix = Some 1700000100.0;
     score = 5;
     comment_count = 2;
     author_karma = obs 42;
-    succession_chain_root_id = None;
-    chain_depth = None;
-    is_signal = signal;
+    line = None;
+    extras = None;
     pinned = false;
     typed_media = [];
     attachments = [];
@@ -647,9 +647,8 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
     |> Knowledge_board_store.apply_board ~observed_at:t0
          {
            posts;
-           count = List.length posts;
-           sort_by = "recent";
-           signal_only = true;
+           has_more = false;
+           unreadable_sources = [];
          }
     |> Knowledge_documents_store.apply_wiki_index ~observed_at:t0
          {

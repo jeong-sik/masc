@@ -1,3 +1,12 @@
+input AddBoardCommentInput {
+  attachmentIds: [String!]
+  content: String!
+  parentId: ID
+  postId: ID!
+}
+
+union AddBoardCommentResult = BoardCommentAdded | BoardWriteFailed
+
 enum AgentStatus {
   ACTIVE
   BUSY
@@ -94,7 +103,6 @@ type Attachment implements Node {
   height: Int
   filename: String
   origin: AttachmentOrigin!
-  createdAtUnix: Float!
   retention: String!
 }
 
@@ -110,6 +118,13 @@ enum AttachmentOrigin {
   TOOL_CAPTURE
   MODEL_GENERATED
   CONNECTOR_INBOUND
+}
+
+union AttachmentResult = Attachment | AttachmentUnavailable
+
+type AttachmentUnavailable {
+  attachmentId: String!
+  detail: String!
 }
 
 union BoardAudience = BoardAudienceBroadcast | BoardAudienceDiscoverable | BoardAudienceTargets | BoardAudienceThreadParticipants
@@ -130,48 +145,56 @@ type BoardAudienceThreadParticipants {
   threadParticipants: Boolean!
 }
 
-type BoardComment implements Node {
+type BoardComment implements BoardEntry & Node {
   id: ID!
   commentId: String!
-  postId: String!
-  parentId: String
+  post: BoardPost
+  parent: BoardComment
+  ancestors: [BoardComment!]!
   author: String!
   content: String!
   audience: BoardAudience
   createdAt: Float!
   createdAtIso: String!
-  expiresAt: Float!
-  votesUp: Int!
-  votesDown: Int!
+  attachments: [AttachmentResult!]!
   votes: Int!
-  currentVote: BoardVoteDirection
-  reactions: [BoardReactionSummary!]!
+  currentVote: BoardCurrentVote
+  reactions: [BoardReactionSummary!]
   supportedReactionEmojis: [String!]!
-  attachmentIds: [String!]!
-  attachments: [Attachment!]!
 }
 
-type BoardCommentContextItem {
-  threadOffset: Int!
+type BoardCommentAdded {
   comment: BoardComment!
 }
 
-union BoardCommentIntake = BoardCommentIntakeClosed | BoardCommentIntakeOpen
-
-type BoardCommentIntakeClosed {
-  closed: BoardPostCloseState!
+type BoardCommentConnection {
+  edges: [BoardCommentEdge!]!
+  pageInfo: PageInfo!
 }
 
-type BoardCommentIntakeOpen {
-  open: Boolean!
+type BoardCommentEdge {
+  cursor: String!
+  node: BoardComment!
 }
 
-type BoardCommentPageInfo {
-  offset: Int!
-  returned: Int!
-  total: Int!
-  hasMore: Boolean!
-  nextOffset: Int
+enum BoardCurrentVote {
+  UP
+  DOWN
+  NONE
+}
+
+interface BoardEntry {
+  id: ID!
+  votes: Int!
+  currentVote: BoardCurrentVote
+  reactions: [BoardReactionSummary!]
+  supportedReactionEmojis: [String!]!
+}
+
+union BoardEntryWriteResult = BoardEntryWritten | BoardWriteFailed
+
+type BoardEntryWritten {
+  entry: BoardEntry
 }
 
 type BoardFlair {
@@ -185,69 +208,103 @@ type BoardHearth {
   count: Int!
 }
 
-type BoardPost implements Node {
+type BoardPost implements BoardEntry & Node {
   id: ID!
   postId: String!
   author: String!
   authorKarma: Int!
   title: String!
   body: String!
+  flair: BoardFlair
   postKind: BoardPostKind!
   visibility: BoardVisibility!
   audience: BoardAudience
-  isSignal: Boolean!
-  classificationReason: String
+  origin: BoardPostOrigin
   hearth: String
-  threadId: String
   pinned: Boolean!
-  votesUp: Int!
-  votesDown: Int!
-  votes: Int!
-  currentVote: BoardVoteDirection
-  replyCount: Int!
   createdAt: Float!
   createdAtIso: String!
-  contentUpdatedAt: Float!
   updatedAt: Float!
   updatedAtIso: String!
-  expiresAt: Float!
-  origin: BoardPostOrigin
   closed: BoardPostCloseState
-  flair: BoardFlair
-  reactions: [BoardReactionSummary!]!
+  predecessors: [BoardPost!]!
+  predecessorCount: Int!
+  successor: BoardPost
+  attachments: [AttachmentResult!]!
+  attachmentCount: Int!
+  media: [BoardPostMedia!]!
+  replyCount: Int!
+  comments(after: String, before: String, first: Int, last: Int): BoardCommentConnection!
+  comment(id: String!): BoardComment
+  votes: Int!
+  currentVote: BoardCurrentVote
+  reactions: [BoardReactionSummary!]
   supportedReactionEmojis: [String!]!
-  attachmentIds: [String!]!
-  attachments: [Attachment!]!
-  metaJson: String
-  successionChainRootId: String
-  chainDepth: Int!
 }
 
 type BoardPostCloseState {
   closedBy: String!
-  closedAt: Float!
-  closedAtIso: String!
-  successorId: String
   summary: String
 }
 
-type BoardPostFound {
-  post: BoardPost!
-  comments: [BoardComment!]!
-  commentPage: BoardCommentPageInfo!
-  commentContext: [BoardCommentContextItem!]!
-  commentRevision: String!
-  commentIntake: BoardCommentIntake!
+type BoardPostConnection {
+  edges: [BoardPostEdge!]!
+  pageInfo: PageInfo!
+  unreadableSources: [BoardSource!]!
 }
 
-type BoardPostInvalidPage {
+type BoardPostCreated {
+  post: BoardPost!
+}
+
+type BoardPostCreationUnconfirmed {
   detail: String!
+}
+
+type BoardPostDeleted {
+  deletedId: ID!
+}
+
+type BoardPostDeletionPending {
+  deletedId: ID
+  detail: String!
+}
+
+type BoardPostEdge {
+  cursor: String!
+  node: BoardPost!
 }
 
 enum BoardPostKind {
   HUMAN
   AUTOMATION
   SYSTEM
+}
+
+union BoardPostMedia = BoardPostMediaArtifact | BoardPostMediaUrl
+
+type BoardPostMediaArtifact {
+  kind: BoardPostMediaKind!
+  name: String
+  sha256: String!
+  bytes: Int!
+}
+
+enum BoardPostMediaKind {
+  IMAGE
+  VIDEO
+  YOUTUBE
+  EXTERNAL_LINK
+  FILE
+  AUDIO
+  SCORE
+  MIDI
+}
+
+type BoardPostMediaUrl {
+  kind: BoardPostMediaKind!
+  name: String
+  url: String!
 }
 
 type BoardPostMemories {
@@ -275,35 +332,18 @@ type BoardPostNotFound {
 
 type BoardPostOrigin {
   turnRef: String
-  source: String
 }
 
-union BoardPostResult = BoardPostFound | BoardPostInvalidPage | BoardPostNotFound | BoardPostUnavailable
+union BoardPostResult = BoardPost | BoardPostNotFound | BoardPostUnavailable
 
 type BoardPostUnavailable {
   detail: String!
-}
-
-type BoardPostsPage {
-  generatedAt: String!
-  posts: [BoardPost!]!
-  count: Int!
-  limit: Int!
-  offset: Int!
-  hasMore: Boolean!
-  total: Int
-  sortBy: BoardSortOrder!
-  signalOnly: Boolean!
-  filteredOutCount: Int!
-  signalScanTruncated: Boolean!
-  successionChainScope: BoardSuccessionChainScope!
 }
 
 type BoardReactionSummary {
   emoji: String!
   count: Int!
   reacted: Boolean!
-  recentUserIds: [String!]!
 }
 
 enum BoardSortOrder {
@@ -314,23 +354,19 @@ enum BoardSortOrder {
   DISCUSSED
 }
 
+enum BoardSource {
+  POSTS
+  COMMENTS
+  VOTES
+  REACTIONS
+}
+
 type BoardSubBoard implements Node {
   id: ID!
-  subBoardId: String!
   slug: String!
   name: String!
   description: String!
-  owner: String!
-  members: [String!]!
-  access: BoardSubBoardAccess!
-  createdAt: Float!
   postCount: Int!
-}
-
-enum BoardSubBoardAccess {
-  OPEN
-  MEMBERS_ONLY
-  OWNER_ONLY
 }
 
 type BoardSubBoardsReady {
@@ -343,11 +379,6 @@ type BoardSubBoardsUnavailable {
   detail: String!
 }
 
-enum BoardSuccessionChainScope {
-  FULL
-  BOUNDED
-}
-
 enum BoardVisibility {
   PUBLIC
   UNLISTED
@@ -358,6 +389,10 @@ enum BoardVisibility {
 enum BoardVoteDirection {
   UP
   DOWN
+}
+
+type BoardWriteFailed {
+  detail: String!
 }
 
 type CandleAllocation {
@@ -523,6 +558,11 @@ enum CandleUnattributedReason {
   ALL_UNRELATED
   NO_RELATED_KEEPERS
   WINDOW_RELEASED
+}
+
+input CastBoardVoteInput {
+  direction: BoardVoteDirection!
+  targetId: ID!
 }
 
 type CheckHarnessUpload {
@@ -741,6 +781,15 @@ type ConnectorTurnsUnread {
   keeperName: String!
   detail: String!
 }
+
+input CreateBoardPostInput {
+  attachmentIds: [String!]
+  body: String!
+  hearth: String
+  title: String!
+}
+
+union CreateBoardPostResult = BoardPostCreated | BoardPostCreationUnconfirmed | BoardWriteFailed
 
 union DashboardEffectiveKeeperSurface = DashboardEffectiveKeeperSurfaceAvailable | DashboardEffectiveKeeperSurfaceUnavailable
 
@@ -1296,6 +1345,12 @@ type DashboardTools {
   tools: [DashboardToolInventoryEntry!]!
   effectiveKeeperSurface: DashboardEffectiveKeeperSurface
 }
+
+input DeleteBoardPostInput {
+  postId: ID!
+}
+
+union DeleteBoardPostResult = BoardPostDeleted | BoardPostDeletionPending | BoardWriteFailed
 
 union DeleteKeeperGroupResult = DeleteKeeperGroupSuccess | GroupHasMembers | KeeperGroupNotFound | KeeperGroupValidationFailure
 
@@ -5325,6 +5380,12 @@ type Mutation {
   saveWikiPage(input: SaveWikiPageInput!): SaveWikiPageResult!
   saveWebPushSubscription(auth: String!, endpoint: String!, p256dh: String!): WebPushSubscription!
   deleteWebPushSubscription(id: String!): Boolean!
+  createBoardPost(input: CreateBoardPostInput!): CreateBoardPostResult!
+  addBoardComment(input: AddBoardCommentInput!): AddBoardCommentResult!
+  castBoardVote(input: CastBoardVoteInput!): BoardEntryWriteResult!
+  toggleBoardReaction(input: ToggleBoardReactionInput!): BoardEntryWriteResult!
+  setBoardPostPinned(input: SetBoardPostPinnedInput!): BoardEntryWriteResult!
+  deleteBoardPost(input: DeleteBoardPostInput!): DeleteBoardPostResult!
 }
 
 interface Node {
@@ -6699,8 +6760,8 @@ type Query {
   sharedStorageEntries(directory: [String!], keeperName: String!, storage: String!): SharedStorageDirectoryListing!
   sharedStorageFile(directory: [String!], keeperName: String!, name: String!, storage: String!): SharedStorageFileRead!
   boardSubBoards: BoardSubBoardsResult!
-  boardPost(commentFocus: String, commentLimit: Int, commentOffset: Int, id: String!): BoardPostResult!
-  boardPosts(author: String, excludeAutomation: Boolean, excludeSystem: Boolean, hearth: String, limit: Int, offset: Int, query: String, signalOnly: Boolean, sortBy: BoardSortOrder, subBoard: String): BoardPostsPage!
+  boardPost(id: String!): BoardPostResult!
+  boardPosts(after: String, excludeSuperseded: Boolean, excludeSystem: Boolean, first: Int!, hearth: String, query: String, sortBy: BoardSortOrder!): BoardPostConnection!
   keeperAsks(includeResolved: Boolean, keeper: String): KeeperAsksResult!
   scheduledAutomation(activeOnly: Boolean, cursor: String, payloadTarget: String, scheduleId: String): ScheduledAutomationResult!
   publishedArtifacts: PublishedArtifactsResult!
@@ -7761,6 +7822,11 @@ type ScheduledAutomationUnavailable {
   detail: String!
 }
 
+input SetBoardPostPinnedInput {
+  pinned: Boolean!
+  postId: ID!
+}
+
 union SetKeeperGroupResult = KeeperGroupNotFound | KeeperGroupValidationFailure | KeeperProfileNotFound | SetKeeperGroupSuccess
 
 type SetKeeperGroupSuccess {
@@ -8300,6 +8366,11 @@ union TasksResult = TasksBacklogUnavailable | TasksSnapshot
 type TasksSnapshot {
   currentTasks: [Task!]!
   backlog: TaskBacklogCounts!
+}
+
+input ToggleBoardReactionInput {
+  emoji: String!
+  targetId: ID!
 }
 
 type ToolQuality {

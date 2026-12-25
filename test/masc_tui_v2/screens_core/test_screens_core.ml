@@ -442,9 +442,8 @@ let populated_model ~cols ~rows ~lang =
             score = 5;
             comment_count = 12;
             author_karma = obs 42;
-            succession_chain_root_id = Some "p-root-1";
-            chain_depth = Some 22;
-            is_signal = true;
+            line = Some { Wire_board.root_id = "p-root-1"; position = 22; length = 22 };
+            extras = None;
             pinned = false;
             typed_media = [];
             attachments = [];
@@ -462,9 +461,8 @@ let populated_model ~cols ~rows ~lang =
             score = 8;
             comment_count = 4;
             author_karma = obs 90;
-            succession_chain_root_id = None;
-            chain_depth = None;
-            is_signal = true;
+            line = None;
+            extras = None;
             pinned = false;
             typed_media = [];
             attachments = [];
@@ -482,17 +480,15 @@ let populated_model ~cols ~rows ~lang =
             score = 999;
             comment_count = 999;
             author_karma = obs 0;
-            succession_chain_root_id = None;
-            chain_depth = None;
-            is_signal = false;
+            line = None;
+            extras = None;
             pinned = false;
             typed_media = [];
             attachments = [];
           };
         ];
-      count = 3;
-      sort_by = "recent";
-      signal_only = true;
+      has_more = false;
+      unreadable_sources = [];
     }
   in
   let world_memory : Wire_world_memory.world_memory =

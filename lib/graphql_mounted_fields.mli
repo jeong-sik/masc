@@ -54,6 +54,9 @@ val web_push_query_fields :
 
 val board_bundle : Graphql_request_context.ctx Graphql_board.bundle
 
+val board_mutation_fields :
+  (Graphql_request_context.ctx, unit) Gql_field_error.Schema.field list
+
 val board_post_memories_field : (Graphql_request_context.ctx, unit) Gql_field_error.Schema.field
 
 val gate_bundle : Graphql_request_context.ctx Graphql_gate.bundle

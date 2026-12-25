@@ -109,10 +109,10 @@ let knowledge_detail_max_scroll (m : Model.t) =
               in
               let after_vote = max 0 (content.h - vote_used) in
               let header_used =
-                match p.succession_chain_root_id, p.chain_depth with
-                | Some _, Some d when d > 1 && after_vote > 0 ->
+                match p.line with
+                | Some { Wire_board.position; _ } when position > 1 && after_vote > 0 ->
                     if after_vote >= 2 then 2 else 1
-                | _ -> if after_vote >= 6 then 1 else 0
+                | Some _ | None -> if after_vote >= 6 then 1 else 0
               in
               let rem = max 0 (after_vote - header_used) in
               let body_lines =

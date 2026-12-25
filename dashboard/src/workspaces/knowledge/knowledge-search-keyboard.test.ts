@@ -52,33 +52,6 @@ function jsonResponse(body: unknown, status = 200): Response {
   })
 }
 
-function gqlBoardPostRow(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-  return {
-    postId: 'post-default',
-    author: 'alpha',
-    title: 'Post Title',
-    body: 'Post body',
-    origin: null,
-    hearth: 'ops',
-    postKind: 'HUMAN',
-    visibility: 'PUBLIC',
-    audience: null,
-    pinned: false,
-    votes: 0,
-    currentVote: null,
-    replyCount: 0,
-    createdAtIso: '2026-11-26T00:00:00Z',
-    updatedAtIso: '2026-11-26T00:00:00Z',
-    reactions: [],
-    supportedReactionEmojis: [],
-    attachments: [],
-    metaJson: null,
-    closed: null,
-    successionChainRootId: null, chainDepth: 0, isSignal: true,
-    ...overrides,
-  }
-}
-
 function makeWikiPage(index: number): Record<string, unknown> {
   const slug = `page-${String(index).padStart(2, '0')}`
   return {
@@ -169,88 +142,6 @@ describe('Knowledge keyboard Home/End navigation and IME-safe Escape parity', ()
     resetTimeWindowForTests()
     resetRouterForTests()
     resourceCache.clearAll()
-  })
-
-  it('supports Home/End jumping and scrolling on BoardTab plus 2-step IME-safe Escape on 게시판 검색', async () => {
-    const posts = Array.from({ length: 40 }, (_, i) => gqlBoardPostRow({
-      postId: `p-${i}`,
-      title: `Board Post ${i}`,
-      body: `Body ${i}`,
-      createdAtIso: new Date(Date.UTC(2026, 10, 26, 0, i, 0)).toISOString(),
-    }))
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const gql = parseGraphqlRequest(input, init)
-      if (gql?.op === 'BoardTabHearthsQuery') return jsonResponse({ data: { boardHearths: [] } })
-      if (gql?.op === 'BoardTabSubBoardsQuery') {
-        return jsonResponse({ data: { boardSubBoards: { __typename: 'BoardSubBoardsReady', subBoards: [] } } })
-      }
-      if (gql?.op === 'BoardTabPostsQuery') {
-        return jsonResponse({
-          data: { boardPosts: { hasMore: false, filteredOutCount: 0, signalScanTruncated: false, posts } },
-        })
-      }
-      if (gql?.op === 'BoardTabPostQuery') {
-        const picked = posts.find((p) => p.postId === gql.vars.id) ?? posts[0]!
-        return jsonResponse({
-          data: {
-            boardPost: {
-              __typename: 'BoardPostFound',
-              post: picked,
-              comments: [],
-              commentPage: { offset: 0, returned: 0, total: 0, nextOffset: null },
-              commentContext: [],
-            },
-          },
-        })
-      }
-      return jsonResponse({})
-    }) as typeof fetch
-
-    await openTab('board')
-    await vi.waitFor(() => {
-      expect(container.querySelectorAll('.vlist-row').length).toBeGreaterThan(0)
-    })
-    const vlist = container.querySelector<HTMLElement>('.vlist')!
-    expect(vlist.scrollTop).toBe(0)
-
-    act(() => {
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }))
-    })
-    await vi.waitFor(() => {
-      const lastBtn = container.querySelector<HTMLButtonElement>('.vlist-row[data-index="39"] > button')
-      expect(lastBtn?.getAttribute('data-kbd-cursor')).toBe('true')
-    })
-    expect(vlist.scrollTop).toBeGreaterThan(0)
-
-    // Blur back outside `.vlist` before verifying window Home jump.
-    act(() => {
-      if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }))
-    })
-    await vi.waitFor(() => {
-      const firstBtn = container.querySelector<HTMLButtonElement>('.vlist-row[data-index="0"] > button')
-      expect(firstBtn?.getAttribute('data-kbd-cursor')).toBe('true')
-    })
-    expect(vlist.scrollTop).toBe(0)
-
-    // 2-step IME-safe Escape on 게시판 검색
-    const search = container.querySelector<HTMLInputElement>('input[aria-label="게시판 검색"]')!
-    search.focus()
-    fireEvent.input(search, { target: { value: 'Board Post 5' } })
-    expect(search.value).toBe('Board Post 5')
-
-    const composingEsc = dispatchEscape(search, { isComposing: true })
-    expect(composingEsc.defaultPrevented).toBe(false)
-    expect(search.value).toBe('Board Post 5')
-    expect(document.activeElement).toBe(search)
-
-    const clearEsc = dispatchEscape(search)
-    expect(clearEsc.defaultPrevented).toBe(true)
-    expect(search.value).toBe('')
-    expect(document.activeElement).toBe(search)
-
-    dispatchEscape(search)
-    expect(document.activeElement).not.toBe(search)
   })
 
   it('supports Home/End, external-focus guard, and 2-step Escape on ArtifactsTab', async () => {

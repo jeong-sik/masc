@@ -1165,6 +1165,29 @@ let test_list_posts_text_query_matches_each_field () =
   Alcotest.(check (list string)) "each field matches" expected (found "zqneedle");
   Alcotest.(check (list string)) "case does not matter" expected (found "ZqNeEdLe")
 
+(* The words may stand in any order and in different fields, and the one that
+   is being typed may be half there. *)
+let test_list_posts_text_query_holds_every_word () =
+  let create ~title content =
+    let post =
+      get_created
+        (Board_dispatch.create_post ~author:"typed-writer" ~title ~content
+           ~post_kind:Board.Human_post ())
+    in
+    Board.Post_id.to_string post.id
+  in
+  let both = create ~title:"Zqdeploy finished" "The zqreport is below" in
+  let _one_word = create ~title:"Zqdeploy planned" "Not started" in
+  let found text_query =
+    Board_dispatch.list_posts ~reader:Masc_board_handlers.Board_access.Operator
+      ~sort_by:Board_dispatch.Recent ~text_query ~limit:50 ()
+    |> post_ids
+  in
+  Alcotest.(check (list string)) "both words, in another order" [ both ]
+    (found "zqreport zqdeploy");
+  Alcotest.(check (list string)) "a word of two letters is the start of one"
+    [ both ] (found "zqdeploy fi")
+
 (* Hot without a full scan cuts a window of the top 500 posts before any
    filter runs. A text query reads every post, so a match ranked past that
    window is still found. *)
@@ -3611,16 +3634,16 @@ let test_direct_reads_and_aggregates () =
   ignore (Result.get_ok (Board_dispatch.vote ~reader:Masc_board_handlers.Board_access.Operator ~voter:"peer" ~post_id:public_id ~direction:Board.Up));
   ignore (Result.get_ok (Board_dispatch.vote_comment ~reader:Masc_board_handlers.Board_access.Operator ~voter:"peer"
     ~comment_id:(Board.Comment_id.to_string comment.id) ~direction:Board.Up));
-  Alcotest.(check int) "operator sees both earned votes" 2
-    (Board_dispatch.get_agent_karma ~reader:Masc_board_handlers.Board_access.Operator ~agent_name:owner);
+  let karma reader = Board_dispatch.get_all_karma ~reader () in
+  Alcotest.(check (list (pair string int))) "operator sees both earned votes" [owner, 2]
+    (karma Masc_board_handlers.Board_access.Operator);
   let store = Board_dispatch.backend () in
   let cached = store.Board.karma_cache in
-  Alcotest.(check int) "non-reader cannot infer private comment karma" 1
-    (Board_dispatch.get_agent_karma ~reader:stranger ~agent_name:owner);
+  Alcotest.(check (list (pair string int))) "non-reader cannot infer private comment karma" [owner, 1]
+    (karma stranger);
   Alcotest.(check bool) "reader projection reuses the shared karma index" true
     (cached == store.Board.karma_cache);
-  Alcotest.(check int) "target sees both votes" 2
-    (Board_dispatch.get_agent_karma ~reader:target ~agent_name:owner);
+  Alcotest.(check (list (pair string int))) "target sees both votes" [owner, 2] (karma target);
   let reactions = match Board_dispatch.list_reactions_batch ~reader:stranger
     ~targets:[Board.Reaction_post, private_id; Board.Reaction_post, public_id] () with
     | Ok rows -> rows
@@ -3763,6 +3786,8 @@ let () =
         (with_eio test_recent_author_match_applies_before_limit);
       Alcotest.test_case "text query matches each field" `Quick
         (with_eio test_list_posts_text_query_matches_each_field);
+      Alcotest.test_case "list_posts text query holds every word" `Quick
+        (with_eio test_list_posts_text_query_holds_every_word);
       Alcotest.test_case "text query reads past the Hot window" `Quick
         (with_eio test_list_posts_text_query_reads_past_the_hot_window);
       Alcotest.test_case "text query keeps readers and ignores blank text" `Quick

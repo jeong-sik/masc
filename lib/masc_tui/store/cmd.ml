@@ -47,13 +47,9 @@ type get_request =
   | Get_machine_screen of Wire_machine_stream.subscription
   | Get_keeper_items of { target : Wire_wardrobe.target; generation : int }
   | Get_candle_ledger of { limit : int option }
-  | Get_board_feed of {
-      filter : Wire_board.Feed_filter.t;
-      limit : int option;
-      offset : int option;
-    }
+  | Get_board_feed of { filter : Wire_board.Feed_filter.t }
   | Get_board_hearths
-  | Get_board_thread of { post_id : string; comment_limit : int option }
+  | Get_board_thread of { post_id : string }
   | Get_wiki_index
   | Get_wiki_page of { page : string }
   | Get_wiki_log of { limit : int }
@@ -737,6 +733,8 @@ let provider_accounts_read (account : Account_store.t) =
 let integrations_read (account : Account_store.t) =
   Get_auth_integrations (account.integrations_generation + 1)
 
+let board_feed_posts = 50
+
 let get_request_path = function
   | Get_health -> Wire_common.health_path
   | Get_auth_whoami -> Wire_common.auth_whoami_path
@@ -774,14 +772,10 @@ let get_request_path = function
   | Get_machine_screen { source; _ } -> Wire_machine_stream.screen_path source
   | Get_keeper_items { target; _ } -> Wire_wardrobe.path target
   | Get_candle_ledger { limit } -> Wire_candle.candle_ledger_path ?limit ()
-  | Get_board_feed
-      { filter = { Wire_board.Feed_filter.sort_by; hearth; signal_only }; limit; offset } ->
-      Wire_board.board_list_path
-        ~sort_by:(Wire_board.board_sort_to_string sort_by)
-        ?hearth ~signal_only ?limit ?offset ()
+  | Get_board_feed { filter } ->
+      Wire_board.board_list_path filter ~limit:board_feed_posts
   | Get_board_hearths -> Wire_board.board_hearths_path
-  | Get_board_thread { post_id; comment_limit } ->
-      Wire_board.board_post_path ~post_id ?comment_limit ()
+  | Get_board_thread { post_id } -> Wire_board.board_post_path ~post_id
   | Get_wiki_index -> Wire_wiki.wiki_index_path
   | Get_wiki_page { page } -> Wire_wiki.wiki_page_path ~page
   | Get_wiki_log { limit } -> Wire_wiki.wiki_log_path ~limit

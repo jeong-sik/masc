@@ -1,12 +1,6 @@
-(** Contract tests for standalone Board GraphQL queries
-    ([Query.boardSubBoards], [Query.boardPost], [Query.boardPosts]).
+(** What each reader gets of the Board over GraphQL: its lists page by page,
+    one post with its thread, its Nodes, and the object each write changed. *)
 
-    Covers [Board_access.reader] Direct-post privacy, human-member authorization
-    (denying [Player], [Service] and narrowed workers),
-    sub-board reader-scoped counts, comment pagination/ancestry, filtering, and
-    succession chain projection. *)
-
-module Graphql_field_permissions = Masc.Graphql_field_permissions
 module Graphql_node_ref = Masc.Graphql_node_ref
 module Workspace = Masc.Workspace
 module Auth_gate = Masc.Auth_gate
@@ -146,71 +140,18 @@ let add_comment ~reader ~post_id ~author ?parent_id content =
   | Ok comment -> Board.Comment_id.to_string comment.Board.id
   | Error err -> Alcotest.fail (Board.show_board_error err)
 
-let is_uppercase_enum_name s =
-  String.length s > 0
-  && String.for_all
-       (fun c ->
-         (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c = '_')
-       s
+let ok = function
+  | Ok value -> value
+  | Error err -> Alcotest.fail (Board.show_board_error err)
 
-let test_field_permissions_and_uppercase_enums () =
-  with_board_workspace @@ fun ~base_path:_ ~config ->
-  List.iter
-    (fun field_name ->
-      Alcotest.(check bool)
-        ("field_permissions declares Query." ^ field_name)
-        true
-        (List.exists
-           (fun (parent, field, gate) ->
-             String.equal parent "Query"
-             && String.equal field field_name
-             && gate = Graphql_field_permissions.Holds Masc_domain.CanReadState)
-           Graphql_field_permissions.field_permissions))
-    [ "boardSubBoards"; "boardPost"; "boardPosts"; "boardPostMemories" ];
-  let expected_enums =
-    [ ("BoardSubBoardAccess", [ "OPEN"; "MEMBERS_ONLY"; "OWNER_ONLY" ])
-    ; ("BoardVisibility", [ "PUBLIC"; "UNLISTED"; "INTERNAL"; "DIRECT" ])
-    ; ("BoardPostKind", [ "HUMAN"; "AUTOMATION"; "SYSTEM" ])
-    ; ( "BoardSortOrder"
-      , [ "HOT"; "TRENDING"; "RECENT"; "UPDATED"; "DISCUSSED" ] )
-    ; ("BoardVoteDirection", [ "UP"; "DOWN" ])
-    ; ("AttachmentMediaKind", [ "IMAGE"; "AUDIO"; "VIDEO"; "DOCUMENT" ])
-    ; ( "AttachmentOrigin"
-      , [ "USER_UPLOAD"; "TOOL_CAPTURE"; "MODEL_GENERATED"; "CONNECTOR_INBOUND" ] )
-    ; ("BoardSuccessionChainScope", [ "FULL"; "BOUNDED" ])
-    ]
-  in
-  let open Yojson.Safe.Util in
-  List.iter
-    (fun (enum_name, expected_values) ->
-      let query =
-        Printf.sprintf
-          {|{ __type(name: %S) { kind enumValues { name } } }|} enum_name
-      in
-      let json = exec_ok ~config query in
-      let typ = json |> member "data" |> member "__type" in
-      Alcotest.(check string)
-        (enum_name ^ " kind") "ENUM"
-        (typ |> member "kind" |> to_string);
-      let actual_values =
-        typ |> member "enumValues" |> to_list
-        |> List.map (fun ev -> ev |> member "name" |> to_string)
-      in
-      List.iter
-        (fun v ->
-          Alcotest.(check bool)
-            (enum_name ^ "." ^ v ^ " uppercase")
-            true (is_uppercase_enum_name v))
-        actual_values;
-      Alcotest.(check (list string))
-        (enum_name ^ " values") expected_values actual_values)
-    expected_enums
+(* A member of the workspace, with the actor name [user-board-1]. *)
+let a_worker () = make_worker_caller ~narrowing:Auth.Unnarrowed ()
 
-(* The callers every Board root refuses, whatever Board reader the request
+(* The callers every Board field refuses, whatever Board reader the request
    carries: a Player, a Service and a caller whose permission set has no
    read. *)
 let refused_callers () =
-  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+  let worker = a_worker () in
   let player = { worker with Auth_gate.role = Masc_domain.Player } in
   let service =
     {
@@ -254,27 +195,49 @@ let error_messages response =
   | errors ->
       to_list errors |> List.map (fun e -> e |> member "message" |> to_string)
 
-let test_authorization_denials () =
-  with_board_workspace @@ fun ~base_path:_ ~config ->
-  let queries =
-    [ ("boardSubBoards", "{ boardSubBoards { __typename } }")
-    ; ("boardPost", {|{ boardPost(id: "p-missing") { __typename } }|})
-    ; ("boardPosts", "{ boardPosts { count } }")
-    ; ("boardPostMemories", "{ boardPostMemories { unreadableKeepers } }")
-    ]
+(* [field] of the answer to a request that nothing in it refuses. *)
+let ask ~config ?(caller = a_worker ()) ?(board_reader = Board_access.Operator)
+    query field =
+  let response = exec_ok ~config ~caller ~board_reader query in
+  Alcotest.(check (list string)) "no error" [] (error_messages response);
+  Yojson.Safe.Util.(response |> member "data" |> member field)
+
+let refusal ~config ?(caller = a_worker ()) query =
+  match
+    error_messages
+      (exec_ok ~config ~caller ~board_reader:Board_access.Operator query)
+  with
+  | [ message ] -> message
+  | messages ->
+      Alcotest.failf "one refusal, got %d" (List.length messages)
+
+let text field json = Yojson.Safe.Util.(json |> member field |> to_string)
+let number field json = Yojson.Safe.Util.(json |> member field |> to_int)
+let flag field json = Yojson.Safe.Util.(json |> member field |> to_bool)
+let rows field json = Yojson.Safe.Util.(json |> member field |> to_list)
+let texts field json = List.map (text field) json
+
+let nodes connection =
+  List.map (Yojson.Safe.Util.member "node") (rows "edges" connection)
+
+let page_info connection = Yojson.Safe.Util.member "pageInfo" connection
+
+(* How often a query waits for the Board's write lock. *)
+let lock_waits query =
+  let module Hooks = Masc_board_handlers.Board_metrics_hooks in
+  let quiet : Hooks.observer =
+    { observe_persist_lock_acquire_sec = ignore
+    ; observe_persist_lock_held_sec = ignore
+    ; inc_dispatch_flusher_start_outcome = (fun () -> ())
+    }
   in
-  List.iter
-    (fun (name, q) ->
-      List.iter
-        (fun (label, caller) ->
-          Alcotest.(check bool)
-            (Printf.sprintf "%s denied on Query.%s" label name)
-            true
-            (error_messages
-               (exec_ok ~config ~caller ~board_reader:Board_access.Operator q)
-             <> []))
-        (refused_callers ()))
-    queries
+  let taken = ref 0 in
+  Hooks.set_observer
+    { quiet with observe_persist_lock_held_sec = (fun _ -> incr taken) };
+  Fun.protect
+    ~finally:(fun () -> Hooks.set_observer quiet)
+    (fun () -> ignore (query () : Yojson.Safe.t));
+  !taken
 
 let create_sub_board ~slug ~access =
   match
@@ -295,9 +258,7 @@ let read_node ~config ~caller ?board_reader ?reads_attachment ~on ~fields node_r
 let node_of response =
   Yojson.Safe.Util.(response |> member "data" |> member "node")
 
-let sub_board_fields =
-  "id subBoardId slug name description owner members access createdAt \
-   postCount"
+let sub_board_fields = "id slug name description postCount"
 
 let sub_boards_query =
   Printf.sprintf
@@ -311,7 +272,7 @@ let sub_boards_query =
 let test_sub_board_node_is_the_listed_sub_board () =
   with_board_workspace @@ fun ~base_path ~config ->
   let open Yojson.Safe.Util in
-  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+  let worker = a_worker () in
   let general = create_sub_board ~slug:"general" ~access:Board.Open in
   let secret = create_sub_board ~slug:"secret-room" ~access:Board.Members_only in
   ignore (create_post ~hearth:"general" ~title:"Public note" "visible to all");
@@ -333,8 +294,9 @@ let test_sub_board_node_is_the_listed_sub_board () =
       List.find
         (fun row ->
           String.equal
-            (row |> member "subBoardId" |> to_string)
-            (Board.Sub_board_id.to_string id))
+            (row |> member "id" |> to_string)
+            (Graphql_node_ref.encode
+               (Graphql_node_ref.Board (Graphql_node_ref.Sub_board id))))
         rows
     in
     List.iter
@@ -380,26 +342,34 @@ let post_node_ref post_id =
 let audience_fields =
   "audience { __typename ... on BoardAudienceTargets { targets } }"
 
-(* Every field of [BoardPost]. *)
-let post_fields =
-  "id postId author authorKarma title body postKind visibility isSignal "
-  ^ audience_fields
-  ^ " classificationReason hearth threadId pinned votesUp votesDown votes \
-     currentVote replyCount createdAt createdAtIso contentUpdatedAt updatedAt \
-     updatedAtIso expiresAt origin { turnRef source } \
-     closed { closedBy closedAt closedAtIso successorId \
-     summary } flair { name emoji label } reactions { emoji count reacted \
-     recentUserIds } supportedReactionEmojis attachmentIds attachments { \
-     attachmentId } metaJson successionChainRootId chainDepth"
+let entry_fields =
+  "votes currentVote reactions { emoji count reacted } supportedReactionEmojis"
 
-let read_post_root ~config ~caller ~board_reader ~fields post_id =
-  exec_ok ~config ~caller ~board_reader
+(* Every field of [BoardPost] but [comment]. *)
+let post_fields =
+  "id postId author authorKarma title body flair { name emoji label } postKind \
+   visibility "
+  ^ audience_fields
+  ^ " origin { turnRef } hearth pinned createdAt createdAtIso updatedAt \
+     updatedAtIso closed { closedBy summary } predecessors { postId } \
+     predecessorCount successor { postId } attachments { __typename } \
+     attachmentCount media { __typename } replyCount \
+     comments(last: 2) { edges { cursor node { commentId } } pageInfo { \
+     hasPreviousPage } } "
+  ^ entry_fields
+
+let read_post_root ~config ?caller ~board_reader ~fields post_id =
+  ask ~config ?caller ~board_reader
     (Printf.sprintf
-       "{ boardPost(id: %S) { __typename ... on BoardPostFound { %s } ... on \
+       "{ boardPost(id: %S) { __typename ... on BoardPost { %s } ... on \
         BoardPostUnavailable { detail } } }"
        post_id fields)
-  |> fun response ->
-  Yojson.Safe.Util.(response |> member "data" |> member "boardPost")
+    "boardPost"
+
+let close ~successor post_id =
+  ok
+    (Board_dispatch.set_closed ~post_id ~closed_by:"alice"
+       ~successor:(Board.Successor successor) ~summary:"continued" ())
 
 let pool_jobs name =
   let open Yojson.Safe.Util in
@@ -426,9 +396,9 @@ let test_a_board_query_is_answered_on_a_worker () =
     Printf.sprintf
       "{ boardSubBoards { ... on BoardSubBoardsReady { subBoards { slug postCount } } } \
          boardHearths { name count } \
-         boardPosts(sortBy: RECENT) { count posts { %s } } \
-         boardPost(id: %S) { ... on BoardPostFound { post { %s } comments { content \
-         reactions { emoji } } } } }"
+         boardPosts(first: 10, sortBy: RECENT) { edges { node { %s } } } \
+         boardPost(id: %S) { ... on BoardPost { %s thread: comments(first: 10) { \
+         edges { node { content reactions { emoji } } } } } } }"
       post_fields post_id post_fields
   in
   let answer () =
@@ -446,31 +416,25 @@ let test_a_board_query_is_answered_on_a_worker () =
   Alcotest.(check int) "in one job" 1 (graphql_pool_jobs () - jobs)
 
 (* [boardPosts], [boardPost] and [node(id:)] give one post the same values.
-   The post has a vote and a reaction of the caller and stands second in a
-   chain, so those values are not the ones a post without them has
+   The post has a vote and a reaction of the caller and continues another, so
+   those values are not the ones a post without them has
    (RFC every-entity-is-a-node §3.1 point 4). *)
 let test_post_node_is_the_listed_post () =
   with_board_workspace @@ fun ~base_path ~config ->
   let open Yojson.Safe.Util in
-  let ok = function
-    | Ok value -> value
-    | Error err -> Alcotest.fail (Board.show_board_error err)
-  in
-  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+  let worker = a_worker () in
   let operator = Board_access.Operator in
+  let bob = member_reader "bob" in
   let first = create_post ~author:"alice" ~title:"Plan v1" "first" in
   let post_id =
-    create_post ~author:"alice" ~hearth:"ops"
-      ~meta_json:(`Assoc [ ("tag", `String "v2") ])
-      ~title:"Plan v2" "[flair:insight] Hello @bob"
+    create_post ~author:"alice" ~hearth:"ops" ~title:"Plan v2"
+      "[flair:insight] Hello @bob"
   in
   let direct =
     create_post ~author:"alice" ~visibility:Board.Direct ~title:"Private"
       "for @bob only"
   in
-  ok
-    (Board_dispatch.set_closed ~post_id:first ~closed_by:"alice"
-       ~successor:(Board.Successor post_id) ~summary:"continued" ());
+  close first ~successor:post_id;
   ignore (add_comment ~reader:operator ~post_id ~author:"bob" "a reply");
   ignore
     (ok
@@ -483,22 +447,24 @@ let test_post_node_is_the_listed_post () =
           ~target_type:Board.Reaction_post ~target_id:post_id
           ~user_id:"user-board-1" ~emoji:"👍")
       : Board_dispatch.reaction_write);
-  let read board_reader id =
-    read_node ~config ~caller:worker ~board_reader ~on:"BoardPost"
-      ~fields:post_fields (post_node_ref id)
+  let read ?(fields = post_fields) board_reader id =
+    read_node ~config ~caller:worker ~board_reader ~on:"BoardPost" ~fields
+      (post_node_ref id)
   in
-  let rows =
-    exec_ok ~config ~caller:worker ~board_reader:(member_reader "bob")
+  let listed =
+    ask ~config ~board_reader:bob
       (Printf.sprintf
-         "{ boardPosts(sortBy: RECENT) { posts { __typename %s } } }"
+         "{ boardPosts(first: 3, sortBy: RECENT) { edges { node { __typename \
+          %s } } } }"
          post_fields)
-    |> member "data" |> member "boardPosts" |> member "posts" |> to_list
+      "boardPosts"
+    |> nodes
   in
-  Alcotest.(check int) "bob is listed every post" 3 (List.length rows);
+  Alcotest.(check int) "bob is listed every post" 3 (List.length listed);
   List.iter
     (fun row ->
-      let id = row |> member "postId" |> to_string in
-      let response = read (member_reader "bob") id in
+      let id = text "postId" row in
+      let response = read bob id in
       Alcotest.(check (list string)) "no error" [] (error_messages response);
       Alcotest.(check string) "node gives the listed row"
         (Yojson.Safe.to_string row)
@@ -506,48 +472,35 @@ let test_post_node_is_the_listed_post () =
       Alcotest.(check string) "boardPost gives the listed row"
         (Yojson.Safe.to_string row)
         (Yojson.Safe.to_string
-           (read_post_root ~config ~caller:worker ~board_reader:(member_reader "bob")
-              ~fields:(Printf.sprintf "post { __typename %s }" post_fields)
-              id
-           |> member "post")))
-    rows;
-  let lock_waits ~limit fields =
-    let module Hooks = Masc_board_handlers.Board_metrics_hooks in
-    let quiet : Hooks.observer =
-      { observe_persist_lock_acquire_sec = ignore
-      ; observe_persist_lock_held_sec = ignore
-      ; inc_dispatch_flusher_start_outcome = (fun () -> ())
-      }
-    in
-    let taken = ref 0 in
-    Hooks.set_observer { quiet with observe_persist_lock_held_sec = (fun _ -> incr taken) };
-    Fun.protect ~finally:(fun () -> Hooks.set_observer quiet) (fun () ->
-      let response =
-        exec_ok ~config ~caller:worker ~board_reader:(member_reader "bob")
-          (Printf.sprintf "{ boardPosts(sortBy: RECENT, limit: %d) { posts { %s } } }"
-             limit fields)
-      in
-      Alcotest.(check (list string)) "no error" [] (error_messages response));
-    !taken
+           (read_post_root ~config ~board_reader:bob ~fields:post_fields id)))
+    listed;
+  let waits ~first fields =
+    lock_waits (fun () ->
+        ask ~config ~board_reader:bob
+          (Printf.sprintf
+             "{ boardPosts(first: %d, sortBy: RECENT) { edges { node { %s } } } }"
+             first fields)
+          "boardPosts")
   in
-  let listed = lock_waits ~limit:3 "postId title body author replyCount" in
-  Alcotest.(check int) "votes take the write lock once for the page" (listed + 1)
-    (lock_waits ~limit:3 "currentVote");
-  Alcotest.(check int) "and once for a page of one post" (listed + 1)
-    (lock_waits ~limit:1 "currentVote");
-  Alcotest.(check int) "reactions take it once for the page" (listed + 1)
-    (lock_waits ~limit:3 "reactions { emoji }");
-  let node = node_of (read (member_reader "bob") post_id) in
-  Alcotest.(check string) "the caller's vote" "UP"
-    (node |> member "currentVote" |> to_string);
+  let plain = waits ~first:3 "postId title body author replyCount" in
+  Alcotest.(check int) "votes take the write lock once for the page" (plain + 1)
+    (waits ~first:3 "currentVote");
+  Alcotest.(check int) "and once for a page of one post" (plain + 1)
+    (waits ~first:1 "currentVote");
+  Alcotest.(check int) "reactions take it once for the page" (plain + 1)
+    (waits ~first:3 "reactions { emoji }");
+  let node = node_of (read bob post_id) in
+  Alcotest.(check string) "the caller's vote" "UP" (text "currentVote" node);
   Alcotest.(check (list bool)) "the caller's reaction" [ true ]
-    (node |> member "reactions" |> to_list
-    |> List.map (fun r -> r |> member "reacted" |> to_bool));
-  Alcotest.(check int) "the author's karma" 1
-    (node |> member "authorKarma" |> to_int);
-  Alcotest.(check int) "the reply" 1 (node |> member "replyCount" |> to_int);
-  Alcotest.(check int) "the place in the chain" 1
-    (node |> member "chainDepth" |> to_int);
+    (List.map (flag "reacted") (rows "reactions" node));
+  Alcotest.(check int) "the author's karma" 1 (number "authorKarma" node);
+  Alcotest.(check int) "the reply" 1 (number "replyCount" node);
+  Alcotest.(check string) "the flair" "insight"
+    (text "name" (member "flair" node));
+  Alcotest.(check (list string)) "whom it names" [ "bob" ]
+    (rows "targets" (member "audience" node) |> List.map to_string);
+  Alcotest.(check (pair (list string) int)) "the post it continues" ([ first ], 1)
+    (texts "postId" (rows "predecessors" node), number "predecessorCount" node);
   let hidden = read (member_reader "charlie") direct in
   Alcotest.(check (list string)) "a hidden Direct post is no error" []
     (error_messages hidden);
@@ -555,17 +508,19 @@ let test_post_node_is_the_listed_post () =
     (node_of hidden = `Null);
   let root_detail () =
     let root =
-      read_post_root ~config ~caller:worker ~board_reader:operator
-        ~fields:"post { id }" post_id
+      read_post_root ~config ~board_reader:operator ~fields:"id" post_id
     in
     Alcotest.(check string) "boardPost is unavailable" "BoardPostUnavailable"
-      (root |> member "__typename" |> to_string);
-    root |> member "detail" |> to_string
+      (text "__typename" root);
+    text "detail" root
   in
   damage_file ~base_path Board.comments_path;
-  ignore (root_detail () : string);
-  Alcotest.(check string) "a post needs no comments" "BoardPost"
-    (node_of (read operator post_id) |> member "__typename" |> to_string);
+  Alcotest.(check string) "a post needs no comments" post_id
+    (text "postId" (node_of (read ~fields:"postId" operator post_id)));
+  Alcotest.(check (list string)) "its thread names the failure boardPost names"
+    [ root_detail () ]
+    (error_messages
+       (read ~fields:"comments(last: 1) { edges { cursor } }" operator post_id));
   damage_file ~base_path Board.persist_path;
   let unreadable = read operator post_id in
   Alcotest.(check (list string)) "node names the failure boardPost names"
@@ -573,29 +528,64 @@ let test_post_node_is_the_listed_post () =
   Alcotest.(check bool) "an unread post is null" true
     (node_of unreadable = `Null)
 
+(* A post that somebody voted on, reacted to and commented on, so that each of
+   the Board's files has a row. *)
+let post_with_everything () =
+  let reader = Board_access.Operator in
+  let post_id = create_post ~title:"Note" "for everyone" in
+  ignore (add_comment ~reader ~post_id ~author:"bob" "noted" : string);
+  ignore
+    (ok
+       (Board_dispatch.vote ~reader ~voter:"user-board-1" ~post_id
+          ~direction:Board.Up)
+      : int);
+  ignore
+    (ok
+       (Board_dispatch.toggle_reaction ~reader
+          ~target_type:Board.Reaction_post ~target_id:post_id
+          ~user_id:"user-board-1" ~emoji:"👍")
+      : Board_dispatch.reaction_write);
+  post_id
+
+(* Votes that were not all read are not "no vote", and so with reactions. *)
+let test_unread_marks_are_null () =
+  with_board_workspace @@ fun ~base_path ~config ->
+  let post_id = post_with_everything () in
+  let quiet = create_post ~title:"Quiet" "nobody voted" in
+  let mark field id =
+    read_post_root ~config ~board_reader:Board_access.Operator
+      ~fields:"currentVote reactions { emoji }" id
+    |> Yojson.Safe.Util.member field
+  in
+  Alcotest.(check string) "no vote has its own word" "NONE"
+    (Yojson.Safe.Util.to_string (mark "currentVote" quiet));
+  List.iter
+    (fun (path_of, unread, whole) ->
+      while_damaged ~base_path path_of (fun () ->
+          Alcotest.(check (pair bool bool)) (unread ^ " alone") (true, false)
+            (mark unread post_id = `Null, mark whole post_id = `Null)))
+    [ (Board.vote_log_path, "currentVote", "reactions")
+    ; (Board.reactions_path, "reactions", "currentVote")
+    ]
+
 let comment_node_ref comment_id =
-  match Board.Comment_id.of_string comment_id with
-  | Ok id -> Graphql_node_ref.Board (Graphql_node_ref.Comment id)
-  | Error err -> Alcotest.fail (Board.show_board_error err)
+  Graphql_node_ref.Board
+    (Graphql_node_ref.Comment (ok (Board.Comment_id.of_string comment_id)))
 
 (* Every field of [BoardComment]. *)
 let comment_fields =
-  "id commentId postId parentId author content " ^ audience_fields
-  ^ " createdAt createdAtIso expiresAt votesUp votesDown votes currentVote \
-     reactions { emoji count reacted recentUserIds } supportedReactionEmojis \
-     attachmentIds attachments { attachmentId }"
+  "id commentId post { postId } parent { commentId } ancestors { commentId } \
+   author content "
+  ^ audience_fields
+  ^ " createdAt createdAtIso attachments { __typename } " ^ entry_fields
 
 (* [node(id:)] gives a comment as its post's thread does, and only to a reader
    of that post (RFC every-entity-is-a-node §3.1 point 4). *)
 let test_comment_node_is_the_thread_comment () =
   with_board_workspace @@ fun ~base_path ~config ->
-  let open Yojson.Safe.Util in
-  let ok = function
-    | Ok value -> value
-    | Error err -> Alcotest.fail (Board.show_board_error err)
-  in
-  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+  let worker = a_worker () in
   let operator = Board_access.Operator in
+  let bob = member_reader "bob" in
   let read board_reader id =
     read_node ~config ~caller:worker ~board_reader ~on:"BoardComment"
       ~fields:comment_fields (comment_node_ref id)
@@ -621,27 +611,39 @@ let test_comment_node_is_the_thread_comment () =
           ~user_id:"user-board-1" ~emoji:"👍")
       : Board_dispatch.reaction_write);
   let thread =
-    read_post_root ~config ~caller:worker ~board_reader:(member_reader "bob")
-      ~fields:(Printf.sprintf "comments { __typename %s }" comment_fields)
+    read_post_root ~config ~board_reader:bob
+      ~fields:
+        (Printf.sprintf
+           "comments(first: 10) { edges { node { __typename %s } } }"
+           comment_fields)
       direct
-    |> member "comments" |> to_list
+    |> Yojson.Safe.Util.member "comments"
+    |> nodes
   in
   Alcotest.(check (list string)) "the thread has both comments" [ root; reply ]
-    (List.map (fun row -> row |> member "commentId" |> to_string) thread);
+    (texts "commentId" thread);
   List.iter
     (fun row ->
-      let response = read (member_reader "bob") (row |> member "commentId" |> to_string) in
+      let id = text "commentId" row in
+      let response = read bob id in
       Alcotest.(check (list string)) "no error" [] (error_messages response);
       Alcotest.(check string) "node gives the thread's row"
         (Yojson.Safe.to_string row)
-        (Yojson.Safe.to_string (node_of response)))
+        (Yojson.Safe.to_string (node_of response));
+      Alcotest.(check string) "comment(id:) gives the thread's row"
+        (Yojson.Safe.to_string row)
+        (Yojson.Safe.to_string
+           (read_post_root ~config ~board_reader:bob
+              ~fields:
+                (Printf.sprintf "comment(id: %S) { __typename %s }" id
+                   comment_fields)
+              direct
+           |> Yojson.Safe.Util.member "comment")))
     thread;
-  let node = node_of (read (member_reader "bob") reply) in
-  Alcotest.(check string) "the caller's vote" "DOWN"
-    (node |> member "currentVote" |> to_string);
+  let node = node_of (read bob reply) in
+  Alcotest.(check string) "the caller's vote" "DOWN" (text "currentVote" node);
   Alcotest.(check (list bool)) "the caller's reaction" [ true ]
-    (node |> member "reactions" |> to_list
-    |> List.map (fun r -> r |> member "reacted" |> to_bool));
+    (List.map (flag "reacted") (rows "reactions" node));
   let is_absent label response =
     Alcotest.(check (list string)) (label ^ ": no error") []
       (error_messages response);
@@ -659,12 +661,11 @@ let test_comment_node_is_the_thread_comment () =
    | Board.Deletion_decision_pending detail
    | Board.Deletion_persistence_pending detail ->
        Alcotest.fail detail);
-  is_absent "a comment deleted with its post" (read (member_reader "bob") reply);
+  is_absent "a comment deleted with its post" (read bob reply);
   let fails_as_boardPost_does () =
     let detail =
-      read_post_root ~config ~caller:worker ~board_reader:operator
-        ~fields:"post { id }" kept
-      |> member "detail" |> to_string
+      text "detail"
+        (read_post_root ~config ~board_reader:operator ~fields:"id" kept)
     in
     List.iter
       (fun (label, comment_id) ->
@@ -682,12 +683,12 @@ let test_comment_node_is_the_thread_comment () =
   while_damaged ~base_path Board.persist_path fails_as_boardPost_does;
   while_damaged ~base_path Board.comments_path fails_as_boardPost_does;
   Alcotest.(check string) "the comment reads again once both files are whole"
-    "BoardComment"
-    (node_of (read operator kept_comment) |> member "__typename" |> to_string)
+    kept_comment
+    (text "commentId" (node_of (read operator kept_comment)))
 
 let attachment_fields =
   "id attachmentId sha256 url mimeType kind bytes width height filename origin \
-   createdAtUnix retention"
+   retention"
 
 let put_attachment ~base_path ~retention bytes =
   let store = Attachment_store.create ~base_path in
@@ -705,7 +706,7 @@ let put_attachment ~base_path ~retention bytes =
 let test_attachment_node_is_the_posts_attachment () =
   with_board_workspace @@ fun ~base_path ~config ->
   let open Yojson.Safe.Util in
-  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+  let worker = a_worker () in
   let meta = put_attachment ~base_path ~retention:Attachment_store.Durable "a note" in
   let post_id =
     match
@@ -727,10 +728,12 @@ let test_attachment_node_is_the_posts_attachment () =
       (Graphql_node_ref.Attachment id)
   in
   let on_post =
-    read_post_root ~config ~caller:worker ~board_reader:(member_reader "bob")
-      ~fields:(Printf.sprintf "post { attachments { __typename %s } }" attachment_fields)
+    read_post_root ~config ~board_reader:(member_reader "bob")
+      ~fields:
+        (Printf.sprintf "attachments { __typename ... on Attachment { %s } }"
+           attachment_fields)
       post_id
-    |> member "post" |> member "attachments" |> to_list
+    |> rows "attachments"
   in
   let answer = read meta.id in
   Alcotest.(check (list string)) "no error" [] (error_messages answer);
@@ -744,12 +747,15 @@ let test_attachment_node_is_the_posts_attachment () =
    | Ok _ -> ()
    | Error err -> Alcotest.fail (Board.show_board_error err));
   let on_comment =
-    read_post_root ~config ~caller:worker ~board_reader:(member_reader "bob")
+    read_post_root ~config ~board_reader:(member_reader "bob")
       ~fields:
-        (Printf.sprintf "comments { attachments { __typename %s } }" attachment_fields)
+        (Printf.sprintf
+           "comments(last: 1) { edges { node { attachments { __typename ... on \
+            Attachment { %s } } } } }"
+           attachment_fields)
       post_id
-    |> member "comments" |> to_list
-    |> List.concat_map (fun comment -> comment |> member "attachments" |> to_list)
+    |> member "comments" |> nodes
+    |> List.concat_map (rows "attachments")
   in
   Alcotest.(check (list string)) "a comment gives the same attachment"
     (List.map Yojson.Safe.to_string on_post)
@@ -778,8 +784,23 @@ let test_attachment_node_is_the_posts_attachment () =
     | [ path ] -> path
     | paths -> Alcotest.failf "one metadata file, got %d" (List.length paths)
   in
+  (* The post keeps the id of a file it cannot give. *)
+  let not_given () =
+    let post =
+      read_post_root ~config ~board_reader:(member_reader "bob") post_id
+        ~fields:
+          "attachmentCount attachments { ... on AttachmentUnavailable { \
+           attachmentId } }"
+    in
+    Alcotest.(check int) "it still counts" 1 (number "attachmentCount" post);
+    texts "attachmentId" (rows "attachments" post)
+  in
   Fs_compat.save_file sidecar "{broken";
-  refused "a damaged file" [ "attachment unreadable" ] (read meta.id)
+  refused "a damaged file" [ "attachment unreadable" ] (read meta.id);
+  Alcotest.(check (list string)) "a damaged file on its post" [ meta.id ]
+    (not_given ());
+  Sys.remove sidecar;
+  Alcotest.(check (list string)) "a file that is gone" [ meta.id ] (not_given ())
 
 (* A Board Node makes the check of its root field, so the callers that root
    refuses get its message for an object that exists. *)
@@ -830,347 +851,53 @@ let test_board_nodes_refuse_whom_their_roots_refuse () =
         (refused_callers ()))
     nodes
 
-let test_board_sub_boards_and_reader_counts () =
-  with_board_workspace @@ fun ~base_path:_ ~config ->
-  let open Yojson.Safe.Util in
-  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
-  let operator = Board_access.Operator in
-  let create_sb ~slug ~name ~access =
-    match
-      Board_dispatch.create_sub_board ~reader:operator ~slug ~name
-        ~description:(name ^ " desc") ~owner:"owner-a" ~members:[ "member-b" ]
-        ~access ()
-    with
-    | Ok sb -> Board.Sub_board_id.to_string sb.Board.id
-    | Error err -> Alcotest.fail (Board.show_board_error err)
-  in
-  let sb_open = create_sb ~slug:"general" ~name:"General" ~access:Board.Open in
-  let _sb_members =
-    create_sb ~slug:"secret-room" ~name:"Secret Room" ~access:Board.Members_only
-  in
-  let _sb_owner =
-    create_sb ~slug:"owner-desk" ~name:"Owner Desk" ~access:Board.Owner_only
-  in
-  ignore (create_post ~hearth:"general" ~title:"Public note" "visible to all");
-  ignore
-    (create_post ~author:"member-b" ~visibility:Board.Direct
-       ~hearth:"secret-room" ~title:"Private DM" "for @bob only");
-  let q =
-    {|{
-        boardSubBoards {
-          __typename
-          ... on BoardSubBoardsReady {
-            subBoards { subBoardId slug name description owner members access postCount }
-          }
-        }
-      }|}
-  in
-  let query_for reader =
-    let resp = exec_ok ~config ~caller:worker ~board_reader:reader q in
-    Alcotest.(check bool) "no errors" true (member "errors" resp = `Null);
-    let node = resp |> member "data" |> member "boardSubBoards" in
-    Alcotest.(check string)
-      "ready union" "BoardSubBoardsReady"
-      (node |> member "__typename" |> to_string);
-    node |> member "subBoards" |> to_list
-  in
-  let outsider =
-    Board_access.Workspace_member
-      { actor_id = "charlie"; owned_keeper_ids = [] }
-  in
-  let outsider_rows = query_for outsider in
-  Alcotest.(check int) "3 sub-boards" 3 (List.length outsider_rows);
-  let find_by_slug slug rows =
-    List.find (fun r -> String.equal (r |> member "slug" |> to_string) slug) rows
-  in
-  let gen = find_by_slug "general" outsider_rows in
-  Alcotest.(check string) "subBoardId" sb_open (gen |> member "subBoardId" |> to_string);
-  Alcotest.(check string) "OPEN enum" "OPEN" (gen |> member "access" |> to_string);
-  Alcotest.(check int) "general count" 1 (gen |> member "postCount" |> to_int);
-  let sec_outsider = find_by_slug "secret-room" outsider_rows in
-  Alcotest.(check string)
-    "MEMBERS_ONLY enum" "MEMBERS_ONLY"
-    (sec_outsider |> member "access" |> to_string);
-  Alcotest.(check int)
-    "outsider cannot see Direct post in sub-board count" 0
-    (sec_outsider |> member "postCount" |> to_int);
-  let own_row = find_by_slug "owner-desk" outsider_rows in
-  Alcotest.(check string)
-    "OWNER_ONLY enum" "OWNER_ONLY"
-    (own_row |> member "access" |> to_string);
-  let bob_reader =
-    Board_access.Workspace_member { actor_id = "bob"; owned_keeper_ids = [] }
-  in
-  let bob_rows = query_for bob_reader in
-  let sec_bob = find_by_slug "secret-room" bob_rows in
-  Alcotest.(check int)
-    "addressed recipient sees Direct post in sub-board count" 1
-    (sec_bob |> member "postCount" |> to_int)
-
-let test_board_post_detail_and_direct_privacy () =
+let test_who_reads_a_direct_post () =
   with_board_workspace @@ fun ~base_path ~config ->
-  let open Yojson.Safe.Util in
-  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
-  let admin = Masc_test_deps.operator_caller () in
-  let operator = Board_access.Operator in
-  let post_id =
-    create_post ~author:"alice" ~hearth:"ops"
-      ~meta_json:(`Assoc [ ("tag", `String "v1") ])
-      ~title:"Incident note" "[flair:insight] Hello @bob"
-  in
-  let c1 = add_comment ~reader:operator ~post_id ~author:"bob" "root comment" in
-  let c2 =
-    add_comment ~reader:operator ~post_id ~author:"alice" ~parent_id:c1
-      "nested reply"
-  in
-  (match
-     Board_dispatch.toggle_reaction ~reader:operator
-       ~target_type:Board.Reaction_post ~target_id:post_id
-       ~user_id:"user-board-1" ~emoji:"👍"
-   with
-   | Ok (_ : Board_dispatch.reaction_write) -> ()
-   | Error err -> Alcotest.fail (Board.show_board_error err));
-  (match
-     Board_dispatch.vote ~reader:operator ~voter:"user-board-1" ~post_id
-       ~direction:Board.Up
-   with
-   | Ok (_ : int) -> ()
-   | Error err -> Alcotest.fail (Board.show_board_error err));
-  let detail_q =
-    Printf.sprintf
-      {|{
-          boardPost(id: %S, commentOffset: 1, commentLimit: 1) {
-            __typename
-            ... on BoardPostFound {
-              post {
-                postId author title body postKind visibility isSignal hearth
-                votes currentVote metaJson
-                flair { name emoji label }
-                audience {
-                  __typename
-                  ... on BoardAudienceTargets { targets }
-                  ... on BoardAudienceBroadcast { broadcast }
-                }
-                reactions { emoji count reacted }
-              }
-              comments { commentId parentId content }
-              commentPage { offset returned total hasMore nextOffset }
-              commentContext { threadOffset comment { commentId parentId } }
-              commentRevision
-              commentIntake {
-                __typename
-                ... on BoardCommentIntakeOpen { open }
-                ... on BoardCommentIntakeClosed { closed { closedBy summary successorId } }
-              }
-            }
-            ... on BoardPostNotFound { postId }
-            ... on BoardPostInvalidPage { detail }
-          }
-        }|}
-      post_id
-  in
-  let bob_reader =
-    Board_access.Workspace_member { actor_id = "bob"; owned_keeper_ids = [] }
-  in
-  let resp = exec_ok ~config ~caller:worker ~board_reader:bob_reader detail_q in
-  Alcotest.(check bool) "no errors" true (member "errors" resp = `Null);
-  let node = resp |> member "data" |> member "boardPost" in
-  Alcotest.(check string)
-    "BoardPostFound" "BoardPostFound"
-    (node |> member "__typename" |> to_string);
-  let post = node |> member "post" in
-  Alcotest.(check string) "postId" post_id (post |> member "postId" |> to_string);
-  Alcotest.(check int) "votes 1" 1 (post |> member "votes" |> to_int);
-  Alcotest.(check string) "currentVote UP" "UP" (post |> member "currentVote" |> to_string);
-  let reactions = post |> member "reactions" |> to_list in
-  Alcotest.(check int) "1 reaction summary" 1 (List.length reactions);
-  Alcotest.(check string) "reaction emoji" "👍" (List.hd reactions |> member "emoji" |> to_string);
-  Alcotest.(check int) "reaction count" 1 (List.hd reactions |> member "count" |> to_int);
-  Alcotest.(check bool) "reaction reacted true" true (List.hd reactions |> member "reacted" |> to_bool);
-  Alcotest.(check string) "flair" "insight" (post |> member "flair" |> member "name" |> to_string);
-  Alcotest.(check string)
-    "audience union" "BoardAudienceTargets"
-    (post |> member "audience" |> member "__typename" |> to_string);
-  Alcotest.(check (list string))
-    "audience targets" [ "bob" ]
-    (post |> member "audience" |> member "targets" |> to_list |> List.map to_string);
-  let comments = node |> member "comments" |> to_list in
-  Alcotest.(check int) "page size 1" 1 (List.length comments);
-  Alcotest.(check string)
-    "second comment returned" c2
-    (List.hd comments |> member "commentId" |> to_string);
-  let ctx = node |> member "commentContext" |> to_list in
-  Alcotest.(check int)
-    "commentContext includes parent ancestry + page item" 2 (List.length ctx);
-  Alcotest.(check (list int))
-    "threadOffsets" [ 0; 1 ]
-    (List.map (fun r -> r |> member "threadOffset" |> to_int) ctx);
-  let cp = node |> member "commentPage" in
-  Alcotest.(check int) "offset" 1 (cp |> member "offset" |> to_int);
-  Alcotest.(check int) "total" 2 (cp |> member "total" |> to_int);
-  Alcotest.(check bool) "hasMore false" false (cp |> member "hasMore" |> to_bool);
-  Alcotest.(check string)
-    "intake open" "BoardCommentIntakeOpen"
-    (node |> member "commentIntake" |> member "__typename" |> to_string);
-
-  (* Invalid comment page returns BoardPostInvalidPage *)
-  let bad_page_q =
-    Printf.sprintf
-      {|{ boardPost(id: %S, commentOffset: 99, commentLimit: 10) { __typename ... on BoardPostInvalidPage { detail } } }|}
-      post_id
-  in
-  let bad_resp =
-    exec_ok ~config ~caller:worker ~board_reader:bob_reader bad_page_q
-  in
-  Alcotest.(check string)
-    "out-of-range offset -> BoardPostInvalidPage" "BoardPostInvalidPage"
-    (bad_resp |> member "data" |> member "boardPost" |> member "__typename"
-     |> to_string);
-
-  (* Direct post privacy: non-addressed Workspace_member (even Admin!) gets BoardPostNotFound *)
-  let dm_id =
+  let bob = member_reader "bob" in
+  let note = create_post ~author:"alice" ~title:"Note" "Hello @bob" in
+  let direct =
     create_post ~author:"alice" ~visibility:Board.Direct ~title:"Secret"
       "Private note for @keeper-bob"
   in
-  let dm_q =
-    Printf.sprintf
-      {|{ boardPost(id: %S) { __typename ... on BoardPostFound { post { postId visibility } } ... on BoardPostNotFound { postId } } }|}
-      dm_id
+  (* The comments file is there once something was written in it. *)
+  ignore
+    (add_comment ~reader:Board_access.Operator ~post_id:note ~author:"alice" "Seen"
+      : string);
+  let answer ?caller board_reader id =
+    let post = read_post_root ~config ?caller ~board_reader ~fields:"postId" id in
+    ( text "__typename" post
+    , Yojson.Safe.Util.(member "detail" post |> to_string_option) )
   in
-  let non_addressed_admin =
+  let answered = Alcotest.(pair string (option string)) in
+  let not_found = ("BoardPostNotFound", None) in
+  let other_admin =
     Board_access.Workspace_member
       { actor_id = "admin-other"; owned_keeper_ids = [ "keeper-other" ] }
   in
-  let denied_dm =
-    exec_ok ~config ~caller:admin ~board_reader:non_addressed_admin dm_q
-  in
-  Alcotest.(check string)
-    "non-addressed Admin gets BoardPostNotFound on Direct post"
-    "BoardPostNotFound"
-    (denied_dm |> member "data" |> member "boardPost" |> member "__typename"
-     |> to_string);
-  let dm_oob_q =
-    Printf.sprintf
-      {|{ boardPost(id: %S, commentOffset: 99, commentLimit: 10) { __typename ... on BoardPostNotFound { postId } ... on BoardPostInvalidPage { detail } } }|}
-      dm_id
-  in
-  let denied_dm_oob =
-    exec_ok ~config ~caller:admin ~board_reader:non_addressed_admin dm_oob_q
-  in
-  Alcotest.(check string)
-    "non-addressed Admin with out-of-range offset still gets BoardPostNotFound (no comment-count leak)"
-    "BoardPostNotFound"
-    (denied_dm_oob |> member "data" |> member "boardPost" |> member "__typename"
-     |> to_string);
-  let keeper_owner_reader =
-    Board_access.Workspace_member
-      { actor_id = "bob"; owned_keeper_ids = [ "keeper-bob" ] }
-  in
-  let allowed_dm =
-    exec_ok ~config ~caller:worker ~board_reader:keeper_owner_reader dm_q
-  in
-  Alcotest.(check string)
-    "keeper owner gets BoardPostFound on Direct post" "BoardPostFound"
-    (allowed_dm |> member "data" |> member "boardPost" |> member "__typename"
-     |> to_string);
-
+  Alcotest.check answered "an Admin it does not name" not_found
+    (answer ~caller:(Masc_test_deps.operator_caller ()) other_admin direct);
+  Alcotest.check answered "the owner of the Keeper it names" ("BoardPost", None)
+    (answer
+       (Board_access.Workspace_member
+          { actor_id = "bob"; owned_keeper_ids = [ "keeper-bob" ] })
+       direct);
   (* Comments that were not all read make a readable thread unavailable. A
      hidden post still answers as an absent one does. *)
   damage_file ~base_path Board.comments_path;
-  let answer board_reader id =
-    let node =
-      exec_ok ~config ~caller:worker ~board_reader
-        (Printf.sprintf
-           {|{ boardPost(id: %S) { __typename ... on BoardPostUnavailable { detail } } }|}
-           id)
-      |> member "data" |> member "boardPost"
-    in
-    ( node |> member "__typename" |> to_string
-    , node |> member "detail" |> to_string_option )
-  in
-  let answered = Alcotest.(pair string (option string)) in
   let unavailable =
     ("BoardPostUnavailable", Some "I/O error: Board data is unavailable.")
   in
   Alcotest.check answered "a readable thread names no file and no row"
-    unavailable (answer bob_reader post_id);
-  Alcotest.check answered "a hidden post stays not found"
-    ("BoardPostNotFound", None) (answer non_addressed_admin dm_id);
-  Alcotest.check answered "an absent post is not found"
-    ("BoardPostNotFound", None)
-    (answer bob_reader Board.Post_id.(to_string (generate ())));
+    unavailable (answer bob note);
+  Alcotest.check answered "a hidden post stays not found" not_found
+    (answer other_admin direct);
+  Alcotest.check answered "an absent post is not found" not_found
+    (answer bob Board.Post_id.(to_string (generate ())));
   Alcotest.check answered "whoever may read it is told" unavailable
-    (answer operator dm_id)
+    (answer Board_access.Operator direct)
 
-(* [commentContext] carries what a page's replies answer to, and the comment a
-   link names, however far back they are. [commentRevision] changes with the
-   thread's shape, not with its votes. *)
-let test_board_post_comment_context_and_revision () =
+let test_a_thread_is_paged_from_either_end () =
   with_board_workspace @@ fun ~base_path:_ ~config ->
-  let open Yojson.Safe.Util in
-  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
-  let reader = Board_access.Operator in
-  let post_id = create_post ~author:"alice" ~title:"Long thread" "current state" in
-  let add ?parent_id content =
-    add_comment ~reader ~post_id ~author:"alice" ?parent_id content
-  in
-  let root = add "root" in
-  let old_reply = add ~parent_id:root "old reply" in
-  for n = 1 to 20 do
-    ignore (add (string_of_int n) : string)
-  done;
-  let newest_reply = add ~parent_id:root "newest reply" in
-  let read ?focus () =
-    let focus =
-      match focus with
-      | None -> ""
-      | Some id -> Printf.sprintf ", commentFocus: %S" id
-    in
-    let node =
-      exec_ok ~config ~caller:worker ~board_reader:reader
-        (Printf.sprintf
-           {|{ boardPost(id: %S%s) { ... on BoardPostFound {
-                comments { commentId } commentContext { comment { commentId } } commentRevision } } }|}
-           post_id focus)
-      |> member "data" |> member "boardPost"
-    in
-    let id row = row |> member "commentId" |> to_string in
-    ( node |> member "comments" |> to_list |> List.map id
-    , node |> member "commentContext" |> to_list
-      |> List.map (fun row -> id (member "comment" row))
-    , node |> member "commentRevision" |> to_string )
-  in
-  let page, context, revision = read () in
-  Alcotest.(check (pair bool bool)) "the page holds the reply, not its old parent"
-    (true, false)
-    (List.mem newest_reply page, List.mem root page);
-  Alcotest.(check (list string)) "the context adds the parent" (root :: page) context;
-  let _, focused, _ = read ~focus:old_reply () in
-  Alcotest.(check (list string)) "a focused comment joins it"
-    (root :: old_reply :: page) focused;
-  let _, absent, _ = read ~focus:"deleted-comment" () in
-  Alcotest.(check (list string)) "an absent one changes nothing" context absent;
-  (match
-     Board_dispatch.vote_comment ~reader ~comment_id:newest_reply ~voter:"bob"
-       ~direction:Board.Up
-   with
-   | Ok _ -> ()
-   | Error err -> Alcotest.fail (Board.show_board_error err));
-  let _, _, after_vote = read () in
-  Alcotest.(check string) "a vote keeps the revision" revision after_vote;
-  ignore (add "one more" : string);
-  let _, _, after_comment = read () in
-  Alcotest.(check bool) "a comment changes it" false
-    (String.equal revision after_comment)
-
-(* A reader who names no page gets the end of the thread. *)
-let test_board_post_opens_on_the_newest_comments () =
-  with_board_workspace @@ fun ~base_path:_ ~config ->
-  let open Yojson.Safe.Util in
-  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
-  let board_reader =
-    Board_access.Workspace_member { actor_id = "bob"; owned_keeper_ids = [] }
-  in
   let post_id = create_post ~author:"alice" ~title:"Long thread" "current state" in
   for n = 1 to 25 do
     ignore
@@ -1178,339 +905,690 @@ let test_board_post_opens_on_the_newest_comments () =
          (Printf.sprintf "comment %02d" n)
         : string)
   done;
-  let read args =
-    let node =
-      exec_ok ~config ~caller:worker ~board_reader
+  let thread args =
+    read_post_root ~config ~board_reader:(member_reader "bob") post_id
+      ~fields:
         (Printf.sprintf
-           {|{ boardPost(id: %S%s) { ... on BoardPostFound { comments { content } commentPage { offset total nextOffset } } } }|}
-           post_id args)
-      |> member "data" |> member "boardPost"
-    in
-    ( node |> member "comments" |> to_list |> List.map (fun c -> c |> member "content" |> to_string)
-    , node |> member "commentPage" )
+           "comments(%s) { edges { node { content } } pageInfo { hasNextPage \
+            hasPreviousPage startCursor endCursor } }"
+           args)
+    |> Yojson.Safe.Util.member "comments"
   in
   let numbered first last =
     List.init (last - first + 1) (fun i -> Printf.sprintf "comment %02d" (first + i))
   in
-  let newest, page = read "" in
-  Alcotest.(check (list string)) "the newest twenty" (numbered 6 25) newest;
-  Alcotest.(check int) "they start at the sixth" 5 (page |> member "offset" |> to_int);
-  Alcotest.(check int) "the whole thread is counted" 25 (page |> member "total" |> to_int);
-  let oldest, page = read ", commentOffset: 0" in
-  Alcotest.(check (list string)) "offset zero reads the oldest" (numbered 1 20) oldest;
-  Alcotest.(check int) "and names the next page" 20 (page |> member "nextOffset" |> to_int);
-  Alcotest.(check (list string)) "the end of the thread is an empty page" []
-    (fst (read ", commentOffset: 25"))
-
-let test_two_closed_posts_with_one_successor_are_one_chain () =
-  with_board_workspace @@ fun ~base_path:_ ~config ->
-  let open Yojson.Safe.Util in
-  let first = create_post ~author:"alice" ~title:"First" "one plan" in
-  let second = create_post ~author:"alice" ~title:"Second" "another plan" in
-  let joined = create_post ~author:"alice" ~title:"Joined" "both plans" in
+  let more page =
+    (flag "hasPreviousPage" (page_info page), flag "hasNextPage" (page_info page))
+  in
+  let holds label page (first, last) sides =
+    Alcotest.(check (list string)) label (numbered first last)
+      (texts "content" (nodes page));
+    Alcotest.(check (pair bool bool)) (label ^ ": is there more") sides (more page)
+  in
+  let newest = thread "last: 20" in
+  holds "the newest" newest (6, 25) (true, false);
+  holds "what comes before them"
+    (thread
+       (Printf.sprintf "last: 20, before: %S"
+          (text "startCursor" (page_info newest))))
+    (1, 5) (false, true);
+  let oldest = thread "first: 20" in
+  holds "the oldest" oldest (1, 20) (false, true);
+  holds "what comes after them"
+    (thread
+       (Printf.sprintf "first: 20, after: %S"
+          (text "endCursor" (page_info oldest))))
+    (21, 25) (true, false);
   List.iter
-    (fun post_id ->
-      match
-        Board_dispatch.set_closed ~post_id ~closed_by:"alice"
-          ~successor:(Board.Successor joined) ~summary:"continued together" ()
-      with
-      | Ok () -> ()
-      | Error err -> Alcotest.fail (Board.show_board_error err))
-    [ first; second ];
-  let page =
-    exec_ok ~config
-      ~caller:(make_worker_caller ~narrowing:Auth.Unnarrowed ())
-      ~board_reader:Board_access.Operator
-      {|{ boardPosts(sortBy: RECENT) { posts { postId successionChainRootId chainDepth } } }|}
-  in
-  let rows =
-    page |> member "data" |> member "boardPosts" |> member "posts" |> to_list
-    |> List.map (fun row ->
-           ( row |> member "postId" |> to_string,
-             ( row |> member "successionChainRootId" |> to_string_option,
-               row |> member "chainDepth" |> to_int ) ))
-  in
-  let position = Alcotest.(option (pair (option string) int)) in
-  List.iter
-    (fun (label, post_id, depth) ->
-      Alcotest.check position label
-        (Some (Some first, depth))
-        (List.assoc_opt post_id rows))
-    [ ("first", first, 0); ("second", second, 0); ("joined", joined, 1) ]
+    (fun args ->
+      ignore
+        (refusal ~config
+           (Printf.sprintf
+              "{ boardPost(id: %S) { ... on BoardPost { comments%s { edges { \
+               cursor } } } } }"
+              post_id args)
+          : string))
+    [ ""; "(first: 0)"; "(last: 1001)"; "(first: 5, after: \"x\")" ]
 
-let test_board_posts_filters_chains_and_direct_privacy () =
+(* A page carries the end of a thread, so a reply on it can answer a comment
+   from long before. *)
+let test_a_comment_leads_to_what_it_answers () =
   with_board_workspace @@ fun ~base_path:_ ~config ->
+  let post_id = create_post ~author:"alice" ~title:"Long thread" "current state" in
+  let add ?parent_id content =
+    add_comment ~reader:Board_access.Operator ~post_id ~author:"alice" ?parent_id
+      content
+  in
+  let root = add "root" in
+  let old_reply = add ~parent_id:root "old reply" in
+  for n = 1 to 20 do
+    ignore (add (string_of_int n) : string)
+  done;
+  let newest = add ~parent_id:old_reply "newest reply" in
+  let post =
+    read_post_root ~config ~board_reader:Board_access.Operator post_id
+      ~fields:
+        (Printf.sprintf
+           "comments(last: 1) { edges { node { commentId parent { commentId } \
+            ancestors { commentId } } } } named: comment(id: %S) { commentId \
+            ancestors { commentId } } deleted: comment(id: \"deleted-comment\") \
+            { commentId }"
+           old_reply)
+  in
   let open Yojson.Safe.Util in
-  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
-  let operator = Board_access.Operator in
-  let sb_id =
-    match
-      Board_dispatch.create_sub_board ~reader:operator ~slug:"release"
-        ~name:"Release" ~description:"Releases" ~owner:"alice" ~members:[]
-        ~access:Board.Open ()
-    with
-    | Ok sb -> Board.Sub_board_id.to_string sb.Board.id
-    | Error err -> Alcotest.fail (Board.show_board_error err)
+  let lead comment = texts "commentId" (rows "ancestors" comment) in
+  let page = nodes (member "comments" post) in
+  Alcotest.(check (list string)) "the page" [ newest ] (texts "commentId" page);
+  Alcotest.(check (list string)) "what the newest answers" [ old_reply ]
+    (List.map (fun comment -> text "commentId" (member "parent" comment)) page);
+  Alcotest.(check (list (list string))) "from the first of the thread down"
+    [ [ root; old_reply ] ]
+    (List.map lead page);
+  Alcotest.(check (pair string (list string))) "the comment a link names"
+    (old_reply, [ root ])
+    (text "commentId" (member "named" post), lead (member "named" post));
+  Alcotest.(check bool) "a comment that is gone" true
+    (member "deleted" post = `Null);
+  let waits fields =
+    lock_waits (fun () ->
+        read_post_root ~config ~board_reader:Board_access.Operator post_id
+          ~fields:
+            (Printf.sprintf "comments(last: 1) { edges { node { %s } } }" fields))
   in
-  let p_root =
-    create_post ~author:"alice" ~hearth:"release" ~title:"Release v1"
-      "Initial release plan"
+  Alcotest.(check int) "its vote and those of what it answers are one read"
+    (waits "currentVote")
+    (waits
+       "currentVote parent { currentVote } ancestors { currentVote post { \
+        postId } }")
+
+(* A reader who may not see the later post is not told which it is. *)
+let test_a_closed_post_leads_to_the_later_one () =
+  with_board_workspace @@ fun ~base_path:_ ~config ->
+  let first = create_post ~author:"alice" ~title:"Plan v1" "first" in
+  let later =
+    create_post ~author:"alice" ~visibility:Board.Direct ~title:"Plan v2"
+      "for @bob only"
   in
-  let p_next =
-    create_post ~author:"alice" ~hearth:"release" ~title:"Release v2"
-      "Follow-up release plan"
+  close first ~successor:later;
+  let successor reader =
+    read_post_root ~config ~board_reader:(member_reader reader) first
+      ~fields:"successor { postId predecessors { postId } }"
+    |> Yojson.Safe.Util.member "successor"
   in
-  (match
-     Board_dispatch.set_closed ~post_id:p_root ~closed_by:"alice"
-       ~successor:(Board.Successor p_next) ~summary:"continued in v2" ()
-   with
-   | Ok () -> ()
-   | Error err -> Alcotest.fail (Board.show_board_error err));
-  let _p_sys =
+  let seen = successor "bob" in
+  Alcotest.(check (pair string (list string))) "which leads back" (later, [ first ])
+    (text "postId" seen, texts "postId" (rows "predecessors" seen));
+  Alcotest.(check bool) "a later post out of sight" true
+    (successor "charlie" = `Null)
+
+let posts_page ~config ?board_reader args =
+  ask ~config ?board_reader
+    (Printf.sprintf
+       "{ boardPosts(%s) { edges { cursor node { postId } } pageInfo { \
+        hasNextPage endCursor } } }"
+       args)
+    "boardPosts"
+
+let post_ids page = texts "postId" (nodes page)
+
+let test_posts_are_paged_in_every_order () =
+  with_board_workspace @@ fun ~base_path:_ ~config ->
+  let reader = Board_access.Operator in
+  let posts =
+    List.init 7 (fun n ->
+        create_post
+          ~author:(Printf.sprintf "author-%d" n)
+          ~title:(Printf.sprintf "Post %d" n)
+          (Printf.sprintf "text %d" n))
+  in
+  List.iteri
+    (fun n post_id ->
+      if n mod 3 = 0 then
+        ignore
+          (ok (Board_dispatch.vote ~reader ~voter:"bob" ~post_id ~direction:Board.Up)
+            : int);
+      if n mod 2 = 0 then
+        ignore (add_comment ~reader ~post_id ~author:"bob" "noted" : string))
+    posts;
+  let after page = Printf.sprintf ", after: %S" (text "endCursor" (page_info page)) in
+  let rec walk args from =
+    let page = posts_page ~config (args ^ from) in
+    if flag "hasNextPage" (page_info page) then
+      post_ids page @ walk args (after page)
+    else post_ids page
+  in
+  let sorted = List.sort String.compare in
+  List.iter
+    (fun order ->
+      let whole =
+        post_ids (posts_page ~config ("first: 500, sortBy: " ^ order))
+      in
+      Alcotest.(check (list string)) (order ^ " has every post once")
+        (sorted posts) (sorted whole);
+      Alcotest.(check (list string)) (order ^ " is the same page by page") whole
+        (walk ("first: 2, sortBy: " ^ order) ""))
+    [ "HOT"; "TRENDING"; "RECENT"; "UPDATED"; "DISCUSSED" ];
+  let first_page = posts_page ~config "first: 2, sortBy: RECENT" in
+  let whole = post_ids (posts_page ~config "first: 500, sortBy: RECENT") in
+  ignore (create_post ~title:"Late" "written between two pages" : string);
+  Alcotest.(check (list string)) "a new post does not move the next page"
+    (List.take 2 (List.drop 2 whole))
+    (post_ids (posts_page ~config ("first: 2, sortBy: RECENT" ^ after first_page)));
+  List.iter
+    (fun args ->
+      ignore
+        (refusal ~config
+           (Printf.sprintf
+              "{ boardPosts(%s) { pageInfo { hasNextPage } } }" args)
+          : string))
+    [ "first: 2, sortBy: HOT" ^ after first_page
+    ; "first: 0, sortBy: HOT"
+    ; "first: 1001, sortBy: HOT"
+    ]
+
+(* The rows that were read are listed, and what was not read is named beside
+   them. *)
+let test_a_page_names_what_was_not_read () =
+  with_board_workspace @@ fun ~base_path ~config ->
+  let post_id = post_with_everything () in
+  let listed label unread =
+    let page =
+      ask ~config
+        "{ boardPosts(first: 5, sortBy: HOT) { edges { node { postId } } \
+         unreadableSources } }"
+        "boardPosts"
+    in
+    Alcotest.(check (pair (list string) (list string)))
+      label ([ post_id ], unread)
+      ( post_ids page
+      , List.map Yojson.Safe.Util.to_string (rows "unreadableSources" page) )
+  in
+  listed "a whole Board" [];
+  List.iter
+    (fun (path_of, name) ->
+      while_damaged ~base_path path_of (fun () -> listed name [ name ]))
+    [ (Board.persist_path, "POSTS")
+    ; (Board.comments_path, "COMMENTS")
+    ; (Board.vote_log_path, "VOTES")
+    ; (Board.reactions_path, "REACTIONS")
+    ]
+
+(* A page of comments counts by the size a query asks for, and the posts before
+   one count each. [comment], [ancestors] and [successor] count as one. *)
+let test_a_request_reads_only_so_much () =
+  with_board_workspace @@ fun ~base_path:_ ~config ->
+  let reader = Board_access.Operator in
+  let node_id node_ref = Graphql_node_ref.encode node_ref in
+  let post_id = create_post ~author:"alice" ~title:"Plan" "on Friday" in
+  let post = node_id (post_node_ref post_id) in
+  let comment_id = add_comment ~reader ~post_id ~author:"alice" "noted" in
+  let reply =
+    add_comment ~reader ~post_id ~author:"alice" ~parent_id:comment_id "thanks"
+  in
+  let next = create_post ~title:"Next" "goes on here" in
+  List.iter
+    (close ~successor:next)
+    [ post_id; create_post ~title:"Another start" "also goes on there" ];
+  let refusals ~before (target, selection) =
+    exec_ok ~config ~caller:(a_worker ()) ~board_reader:reader
+      (Printf.sprintf
+         "{ before: node(id: %S) { ... on BoardPost { all: comments(first: \
+          1000) { edges { cursor } } more: comments(first: %d) { edges { \
+          cursor } } } } last: node(id: %S) { %s } }"
+         post (before - 1000) target selection)
+    |> error_messages |> List.length
+  in
+  List.iter
+    (fun (label, rows, edge) ->
+      Alcotest.(check (pair int int)) label (0, 1)
+        (refusals ~before:(2000 - rows) edge, refusals ~before:(2001 - rows) edge))
+    [ ( "a page of one comment"
+      , 1
+      , (post, "... on BoardPost { comments(first: 1) { edges { cursor } } }") )
+    ; ( "one comment"
+      , 1
+      , ( post
+        , Printf.sprintf "... on BoardPost { comment(id: %S) { id } }"
+            comment_id ) )
+    ; ( "what a comment answers"
+      , 1
+      , ( node_id (comment_node_ref reply)
+        , "... on BoardComment { ancestors { id } }" ) )
+    ; ("the later post", 1, (post, "... on BoardPost { successor { id } }"))
+    ; ( "both posts a later one continues"
+      , 2
+      , ( node_id (post_node_ref next)
+        , "... on BoardPost { predecessors { id } }" ) )
+    ]
+
+(* A post the filters or the reader leave out takes no place on a page. *)
+let test_a_page_holds_only_what_was_asked_for () =
+  with_board_workspace @@ fun ~base_path:_ ~config ->
+  let bob = member_reader "bob" in
+  let charlie = member_reader "charlie" in
+  (* Both name a verification, and neither is a post of MASC itself. *)
+  let plan =
+    create_post ~author:"alice" ~hearth:"release" ~title:"Verify: release plan"
+      "on Friday"
+  in
+  let lunch =
+    create_post ~author:"keeper-a" ~post_kind:Board.Automation_post
+      ~meta_json:(`Assoc [ ("kind", `String "verification") ])
+      ~title:"Lunch" "noodles"
+  in
+  let tick =
     create_post ~author:"system" ~post_kind:Board.System_post ~hearth:"release"
       ~title:"System tick" "noise"
   in
-  let p_dm =
-    create_post ~author:"alice" ~visibility:Board.Direct ~hearth:"release"
-      ~title:"Secret release DM" "only for @bob"
+  let direct =
+    create_post ~author:"alice" ~visibility:Board.Direct ~hearth:"acquisition"
+      ~title:"Unannounced" "only for @bob"
   in
-  let feed_q ~args =
-    Printf.sprintf
-      {|{
-          boardPosts(%s) {
-            count limit offset hasMore total sortBy signalOnly
-            filteredOutCount signalScanTruncated successionChainScope
-            posts { postId title successionChainRootId chainDepth }
-          }
-        }|}
-      args
+  let listed ?(board_reader = bob) args =
+    let page =
+      posts_page ~config ~board_reader ("sortBy: RECENT, " ^ args)
+    in
+    (post_ids page, flag "hasNextPage" (page_info page))
   in
-  let charlie_reader =
-    Board_access.Workspace_member
-      { actor_id = "charlie"; owned_keeper_ids = [] }
-  in
-  (* 1. subBoard filter by subBoardId + signalOnly filters out System_post and hides Direct post *)
-  let by_sb_id =
-    exec_ok ~config ~caller:worker ~board_reader:charlie_reader
-      (feed_q
-         ~args:
-           (Printf.sprintf {|subBoard: %S, signalOnly: true, sortBy: RECENT|}
-              sb_id))
-  in
-  Alcotest.(check bool) "no errors" true (member "errors" by_sb_id = `Null);
-  let page = by_sb_id |> member "data" |> member "boardPosts" in
-  let ids =
-    page |> member "posts" |> to_list
-    |> List.map (fun p -> p |> member "postId" |> to_string)
-  in
-  Alcotest.(check bool) "Direct post hidden from outsider feed" false (List.mem p_dm ids);
-  Alcotest.(check int) "only 2 human release posts visible" 2 (List.length ids);
-  Alcotest.(check int)
-    "system post counted in filteredOutCount" 1
-    (page |> member "filteredOutCount" |> to_int);
-  Alcotest.(check string)
-    "successionChainScope FULL" "FULL"
-    (page |> member "successionChainScope" |> to_string);
-  let next_row =
-    List.find
-      (fun p -> String.equal (p |> member "postId" |> to_string) p_next)
-      (page |> member "posts" |> to_list)
-  in
-  Alcotest.(check string)
-    "successionChainRootId points to root" p_root
-    (next_row |> member "successionChainRootId" |> to_string);
-  Alcotest.(check int) "chainDepth 1" 1 (next_row |> member "chainDepth" |> to_int);
-  (* The single read gives each chain post the position the list gives it
-     (RFC every-entity-is-a-node §3.2 row 1). *)
-  let chain_position json =
-    ( json |> member "successionChainRootId" |> to_string_option,
-      json |> member "chainDepth" |> to_int )
-  in
-  List.iter
-    (fun post_id ->
-      let list_row =
-        List.find
-          (fun p -> String.equal (p |> member "postId" |> to_string) post_id)
-          (page |> member "posts" |> to_list)
-      in
-      let single =
-        exec_ok ~config ~caller:worker ~board_reader:charlie_reader
-          (Printf.sprintf
-             {|{ boardPost(id: %S) { ... on BoardPostFound { post { successionChainRootId chainDepth } } } }|}
-             post_id)
-      in
-      Alcotest.(check (pair (option string) int))
-        (post_id ^ ": boardPost gives the list's chain position")
-        (chain_position list_row)
-        (chain_position
-           (single |> member "data" |> member "boardPost" |> member "post")))
-    [ p_root; p_next ];
-
-  (* 2. Addressed recipient sees the Direct post in boardPosts *)
-  let bob_reader =
-    Board_access.Workspace_member { actor_id = "bob"; owned_keeper_ids = [] }
-  in
-  let bob_resp =
-    exec_ok ~config ~caller:worker ~board_reader:bob_reader
-      (feed_q ~args:{|subBoard: "release", excludeSystem: true, sortBy: RECENT|})
-  in
-  let bob_ids =
-    bob_resp |> member "data" |> member "boardPosts" |> member "posts" |> to_list
-    |> List.map (fun p -> p |> member "postId" |> to_string)
-  in
-  Alcotest.(check bool) "recipient sees Direct post" true (List.mem p_dm bob_ids);
-
+  let page = Alcotest.(pair (list string) bool) in
+  Alcotest.check page "whom a Direct post names" ([ direct; tick ], true)
+    (listed "first: 2");
+  Alcotest.check page "anyone else" ([ tick; lunch ], true)
+    (listed ~board_reader:charlie "first: 2");
+  Alcotest.check page "no System posts" ([ direct; lunch; plan ], false)
+    (listed "first: 3, excludeSystem: true");
+  Alcotest.check page "one hearth" ([ tick; plan ], false)
+    (listed "first: 2, hearth: \" Release \"");
+  Alcotest.check page "a text" ([ plan ], false)
+    (listed "first: 1, query: \"friday\"");
   (* A hearth only a Direct post uses is a name, and names leak. *)
-  ignore
-    (create_post ~author:"alice" ~visibility:Board.Direct ~hearth:"acquisition"
-       ~title:"Unannounced" "only for @bob" : string);
   let hearths board_reader =
-    exec_ok ~config ~caller:worker ~board_reader "{ boardHearths { name } }"
-    |> member "data" |> member "boardHearths" |> to_list
-    |> List.map (fun h -> h |> member "name" |> to_string)
+    match ask ~config ~board_reader "{ boardHearths { name } }" "boardHearths" with
+    | `List hearths -> texts "name" hearths
+    | _ -> Alcotest.fail "boardHearths is a list"
   in
-  Alcotest.(check bool) "an outsider is not told the hearth" false
-    (List.mem "acquisition" (hearths charlie_reader));
-  Alcotest.(check bool) "the recipient is" true
-    (List.mem "acquisition" (hearths bob_reader));
+  Alcotest.(check (pair bool bool)) "who is told the hearth" (false, true)
+    ( List.mem "acquisition" (hearths charlie)
+    , List.mem "acquisition" (hearths bob) )
 
-  (* 3. Unknown subBoard returns clean empty page *)
-  let empty_resp =
-    exec_ok ~config ~caller:worker ~board_reader:charlie_reader
-      (feed_q ~args:{|subBoard: "sb-does-not-exist"|})
-  in
-  Alcotest.(check int)
-    "unknown subBoard -> 0 posts" 0
-    (empty_resp |> member "data" |> member "boardPosts" |> member "count"
-     |> to_int);
+(* The posts listed for one reader when a post gives way to the one that
+   continues it: each with the posts before it, and those with theirs. *)
+let lines ~config ?(args = "") name =
+  ask ~config ~board_reader:(member_reader name)
+    (Printf.sprintf
+       "{ boardPosts(first: 10, sortBy: RECENT, excludeSuperseded: true%s) { \
+        edges { node { postId predecessors { postId predecessors { postId } } } \
+        } } }"
+       args)
+    "boardPosts"
+  |> nodes
+  |> List.map (fun post ->
+         ( text "postId" post
+         , rows "predecessors" post
+           |> List.map (fun before ->
+                  (text "postId" before, texts "postId" (rows "predecessors" before)))
+         ))
 
-  (* 5. Closed post reports BoardCommentIntakeClosed with successorId *)
-  let closed_q =
-    Printf.sprintf
-      {|{
-          boardPost(id: %S) {
-            __typename
-            ... on BoardPostFound {
-              commentIntake {
-                __typename
-                ... on BoardCommentIntakeClosed { closed { closedBy successorId summary } }
-              }
-            }
-          }
-        }|}
-      p_root
-  in
-  let closed_resp =
-    exec_ok ~config ~caller:worker ~board_reader:charlie_reader closed_q
-  in
-  let intake =
-    closed_resp |> member "data" |> member "boardPost" |> member "commentIntake"
-  in
-  Alcotest.(check string)
-    "closed post intake union" "BoardCommentIntakeClosed"
-    (intake |> member "__typename" |> to_string);
-  Alcotest.(check string)
-    "closed post successorId" p_next
-    (intake |> member "closed" |> member "successorId" |> to_string);
+let line = Alcotest.(list (pair string (list (pair string (list string)))))
 
-  (* 4. Conflicting subBoard + hearth fails closed with GraphQL error *)
-  let conflict_resp =
-    exec_ok ~config ~caller:worker ~board_reader:charlie_reader
-      (feed_q ~args:{|subBoard: "release", hearth: "ops"|})
+let test_the_latest_of_a_line_of_posts_has_the_rest () =
+  with_board_workspace @@ fun ~base_path:_ ~config ->
+  let first = create_post ~author:"alice" ~title:"First" "one plan" in
+  let second = create_post ~author:"alice" ~title:"Second" "another plan" in
+  let joined =
+    create_post ~author:"alice" ~visibility:Board.Direct ~title:"Joined"
+      "both plans, for @bob"
   in
-  Alcotest.(check bool)
-    "conflicting subBoard + hearth returns error" true
-    (List.length (conflict_resp |> member "errors" |> to_list) >= 1)
+  let last = create_post ~author:"alice" ~title:"Last" "the outcome" in
+  close first ~successor:joined;
+  close second ~successor:joined;
+  close joined ~successor:last;
+  Alcotest.check line "newest first, each with what came before it"
+    [ (last, [ (joined, [ second; first ]); (second, []); (first, []) ]) ]
+    (lines ~config "bob");
+  Alcotest.check line "a post the reader cannot see is passed over"
+    [ (last, [ (second, []); (first, []) ]) ]
+    (lines ~config "charlie");
+  Alcotest.check line "a post gives way only to one that is listed"
+    [ (second, []); (first, []) ]
+    (lines ~config ~args:", query: \"plan\"" "charlie")
 
-let test_signal_feed_judges_a_post_by_its_kind () =
+(* Posts closed for each other have no latest one. *)
+let test_posts_that_continue_each_other_both_stay () =
+  with_board_workspace @@ fun ~base_path:_ ~config ->
+  let day = create_post ~title:"Day" "goes on at night" in
+  let night = create_post ~title:"Night" "goes on by day" in
+  close day ~successor:night;
+  close night ~successor:day;
+  Alcotest.check line "both, each after the other"
+    [ (night, [ (day, [ night ]) ]); (day, [ (night, [ day ]) ]) ]
+    (lines ~config "bob")
+
+let test_media_a_post_carries () =
+  with_board_workspace @@ fun ~base_path:_ ~config ->
+  let sha256 = String.make 64 'a' in
+  let reference =
+    match
+      Tool_output.make_artifact_ref ~sha256 ~bytes:42 ~preview:""
+        ~mime:"audio/midi"
+    with
+    | Ok reference -> reference
+    | Error error -> Alcotest.fail (Tool_output.make_error_to_string error)
+  in
+  let post_id =
+    create_post ~title:"A song" "listen"
+      ~meta_json:
+        (`Assoc
+          [ ( "attachments"
+            , `List
+                (List.map Board_tool_attachment.to_json
+                   [ Board_tool_attachment.Url
+                       { kind = Board_tool_attachment.Audio
+                       ; url = "https://example.com/song.mp3"
+                       ; name = Some "song.mp3"
+                       }
+                   ; Board_tool_attachment.Artifact
+                       { kind = Board_tool_attachment.Midi
+                       ; reference
+                       ; name = None
+                       }
+                   ]) )
+          ])
+  in
+  let media =
+    read_post_root ~config ~board_reader:Board_access.Operator post_id
+      ~fields:
+        "media { __typename ... on BoardPostMediaUrl { kind name url } ... on \
+         BoardPostMediaArtifact { kind name sha256 bytes } }"
+    |> rows "media"
+  in
+  Alcotest.(check (list string)) "each with where it is kept"
+    (List.map Yojson.Safe.to_string
+       [ `Assoc
+           [ ("__typename", `String "BoardPostMediaUrl")
+           ; ("kind", `String "AUDIO")
+           ; ("name", `String "song.mp3")
+           ; ("url", `String "https://example.com/song.mp3")
+           ]
+       ; `Assoc
+           [ ("__typename", `String "BoardPostMediaArtifact")
+           ; ("kind", `String "MIDI")
+           ; ("name", `Null)
+           ; ("sha256", `String sha256)
+           ; ("bytes", `Int 42)
+           ]
+       ])
+    (List.map Yojson.Safe.to_string media)
+
+(* What one mutation answers for the member [user-board-1]. *)
+let write ~config ?caller ?(board_reader = member_reader "user-board-1") name
+    input selection =
+  ask ~config ?caller ~board_reader
+    (Printf.sprintf
+       "mutation { %s(input: { %s }) { __typename ... on BoardWriteFailed { \
+        detail } %s } }"
+       name input selection)
+    name
+
+let fails label answer =
+  Alcotest.(check string) label "BoardWriteFailed" (text "__typename" answer)
+
+let post_ref post_id = Graphql_node_ref.encode (post_node_ref post_id)
+
+let comment_ref comment_id =
+  Graphql_node_ref.encode (comment_node_ref comment_id)
+
+let a_direct_post () =
+  create_post ~author:"alice" ~visibility:Board.Direct ~title:"Private"
+    "for @bob only"
+
+let test_a_written_post_and_comment_come_back () =
   with_board_workspace @@ fun ~base_path:_ ~config ->
   let open Yojson.Safe.Util in
-  let by_a_person =
-    create_post ~title:"Verify: login fix on staging" "please try it"
+  let create input =
+    write ~config "createBoardPost" input
+      "... on BoardPostCreated { post { id postId author title body hearth } }"
   in
-  let by_a_keeper =
-    create_post ~author:"keeper-a" ~post_kind:Board.Automation_post
-      ~meta_json:(`Assoc [ ("kind", `String "verification") ])
-      ~title:"[verify] login fix" "it works"
+  let post =
+    member "post"
+      (create {|title: " Plan ", body: "on Friday", hearth: "release"|})
   in
-  let (_ : string) =
-    create_post ~author:"system" ~post_kind:Board.System_post
-      ~title:"Login fix" "verification requested"
+  let post_id = text "postId" post in
+  Alcotest.(check string) "the post" (post_ref post_id) (text "id" post);
+  Alcotest.(check (list string)) "by the caller, as it was written"
+    [ "user-board-1"; "on Friday"; "release" ]
+    (List.map (fun field -> text field post) [ "author"; "body"; "hearth" ]);
+  Alcotest.(check (list string)) "it is on the Board" [ post_id ]
+    (post_ids (posts_page ~config "first: 5, sortBy: RECENT"));
+  let comment input =
+    write ~config "addBoardComment" input
+      "... on BoardCommentAdded { comment { id author parent { id } post { id \
+       replyCount } } }"
   in
-  let feed =
-    exec_ok ~config
-      ~caller:(make_worker_caller ~narrowing:Auth.Unnarrowed ())
-      ~board_reader:Board_access.Operator
-      {|{ boardPosts(signalOnly: true, sortBy: RECENT) { filteredOutCount posts { postId } } }|}
-    |> member "data" |> member "boardPosts"
+  let on_post = Printf.sprintf "postId: %S, " (post_ref post_id) in
+  let first = comment (on_post ^ {|content: "noted"|}) in
+  let first_id = text "id" (member "comment" first) in
+  Alcotest.(check string) "the comment is the caller's" "user-board-1"
+    (text "author" (member "comment" first));
+  let changed = member "post" (member "comment" first) in
+  Alcotest.(check (pair string int)) "with the post it changed"
+    (post_ref post_id, 1)
+    (text "id" changed, number "replyCount" changed);
+  let reply =
+    comment
+      (on_post ^ Printf.sprintf {|parentId: %S, content: "thanks"|} first_id)
   in
-  Alcotest.(check (list string)) "people's and Keepers' posts are in the feed"
-    (List.sort String.compare [ by_a_person; by_a_keeper ])
-    (feed |> member "posts" |> to_list
-     |> List.map (fun post -> post |> member "postId" |> to_string)
-     |> List.sort String.compare);
-  Alcotest.(check int) "MASC's own post is not" 1
-    (feed |> member "filteredOutCount" |> to_int)
+  Alcotest.(check string) "a reply leads to what it answers" first_id
+    (text "id" (member "parent" (member "comment" reply)));
+  fails "a post without a title" (create {|title: "  ", body: "text"|});
+  fails "an empty comment" (comment (on_post ^ {|content: "  "|}));
+  fails "a comment on a post the caller cannot see"
+    (comment
+       (Printf.sprintf {|postId: %S, content: "hello"|}
+          (post_ref (a_direct_post ()))));
+  let late () = comment (on_post ^ {|content: "late"|}) in
+  close post_id ~successor:(create_post ~title:"Next" "goes on here");
+  fails "a comment on a closed post" (late ());
+  let private_id = a_direct_post () in
+  close post_id ~successor:private_id;
+  Alcotest.(check bool) "which does not name a later post they cannot see"
+    false
+    (String_util.contains_substring (text "detail" (late ())) private_id);
+  Alcotest.(check int) "none of them was written" 2
+    (number "replyCount"
+       (read_post_root ~config ~board_reader:Board_access.Operator
+          ~fields:"replyCount" post_id));
+  ignore
+    (refusal ~config
+       (Printf.sprintf
+          {|mutation { addBoardComment(input: { postId: %S, content: "x" }) { __typename } }|}
+          first_id)
+      : string)
 
-(* A chain through a Direct post the reader cannot see: the reader's chains
-   stop at the hidden post, and boardPost and boardPosts give each visible
-   post the same position (RFC every-entity-is-a-node §3.2 row 1). *)
-let test_board_post_chain_matches_the_list_for_the_reader () =
+let test_uploads_stay_with_what_names_them () =
+  with_board_workspace @@ fun ~base_path ~config ->
+  let store = Attachment_store.create ~base_path in
+  let upload bytes =
+    (put_attachment ~base_path
+       ~retention:(Attachment_store.Ephemeral { keeper = "alice" })
+       bytes)
+      .id
+  in
+  let is_kept id =
+    match Attachment_store.get_meta store ~id with
+    | Ok (Some { retention = Attachment_store.Durable; _ }) -> true
+    | Ok (Some { retention = Attachment_store.Ephemeral _; _ }) -> false
+    | Ok None -> Alcotest.fail "the attachment is gone"
+    | Error error -> Alcotest.fail (Attachment_store.get_error_to_string error)
+  in
+  let create ids =
+    write ~config "createBoardPost"
+      (Printf.sprintf {|title: "With files", body: "see them", attachmentIds: [%s]|}
+         (String.concat ", " (List.map (Printf.sprintf "%S") ids)))
+      "... on BoardPostCreated { post { postId attachments { ... on \
+       Attachment { attachmentId } } } }"
+  in
+  let posted = upload "a note" in
+  let post = Yojson.Safe.Util.member "post" (create [ posted; posted ]) in
+  Alcotest.(check (list string)) "the post has the upload once" [ posted ]
+    (texts "attachmentId" (rows "attachments" post));
+  Alcotest.(check bool) "and it is kept" true (is_kept posted);
+  fails "an upload the store does not have"
+    (create [ "att_" ^ String.make 64 '0' ]);
+  Alcotest.(check (list string)) "no post without it" [ text "postId" post ]
+    (post_ids (posts_page ~config "first: 5, sortBy: RECENT"));
+  let unused = upload "another note" in
+  fails "a comment on a post the caller cannot see"
+    (write ~config "addBoardComment"
+       (Printf.sprintf {|postId: %S, content: "hello", attachmentIds: [%S]|}
+          (post_ref (a_direct_post ()))
+          unused)
+       "");
+  Alcotest.(check bool) "its upload is not kept" false (is_kept unused)
+
+let test_votes_and_reactions_come_back () =
   with_board_workspace @@ fun ~base_path:_ ~config ->
   let open Yojson.Safe.Util in
-  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
-  let first = create_post ~author:"alice" ~title:"Plan v1" "first" in
-  let hidden =
-    create_post ~author:"alice" ~visibility:Board.Direct ~title:"Plan v2"
-      "only for @bob"
+  let post_id = create_post ~author:"alice" ~title:"Plan" "on Friday" in
+  let comment_id =
+    add_comment ~reader:Board_access.Operator ~post_id ~author:"alice" "or later"
   in
-  let last = create_post ~author:"alice" ~title:"Plan v3" "last" in
+  let on_entry name target input =
+    write ~config name
+      (Printf.sprintf "targetId: %S, %s" target input)
+      "... on BoardEntryWritten { entry { id votes currentVote reactions { \
+       emoji count reacted } } }"
+  in
+  let vote target direction =
+    on_entry "castBoardVote" target ("direction: " ^ direction)
+  in
+  let react target = on_entry "toggleBoardReaction" target {|emoji: "👍"|} in
   List.iter
-    (fun (post_id, successor) ->
-      match
-        Board_dispatch.set_closed ~post_id ~closed_by:"alice"
-          ~successor:(Board.Successor successor) ~summary:"continued" ()
-      with
-      | Ok () -> ()
-      | Error err -> Alcotest.fail (Board.show_board_error err))
-    [ (first, hidden); (hidden, last) ];
-  let charlie =
-    Board_access.Workspace_member { actor_id = "charlie"; owned_keeper_ids = [] }
+    (fun (label, target) ->
+      let voted direction =
+        let entry = member "entry" (vote target direction) in
+        Alcotest.(check string) (label ^ " comes back") target (text "id" entry);
+        (number "votes" entry, text "currentVote" entry)
+      in
+      let vote_of = Alcotest.(pair int string) in
+      Alcotest.check vote_of (label ^ ": a vote") (1, "UP") (voted "UP");
+      Alcotest.check vote_of (label ^ ": the same vote again") (1, "UP")
+        (voted "UP");
+      Alcotest.check vote_of (label ^ ": the other way") (-1, "DOWN")
+        (voted "DOWN");
+      let reactions () =
+        rows "reactions" (member "entry" (react target))
+        |> List.map (fun reaction ->
+               ( text "emoji" reaction
+               , number "count" reaction
+               , flag "reacted" reaction ))
+      in
+      let shown = Alcotest.(list (triple string int bool)) in
+      Alcotest.check shown (label ^ ": a reaction") [ ("👍", 1, true) ]
+        (reactions ());
+      Alcotest.check shown (label ^ ": taken back") [] (reactions ()))
+    [ ("a post", post_ref post_id); ("a comment", comment_ref comment_id) ];
+  fails "an emoji the Board does not have"
+    (on_entry "toggleBoardReaction" (post_ref post_id) {|emoji: "🦀"|});
+  fails "a vote on one's own post"
+    (vote
+       (post_ref (create_post ~author:"user-board-1" ~title:"Mine" "a thought"))
+       "UP");
+  let hidden = post_ref (a_direct_post ()) in
+  fails "a vote on a post the caller cannot see" (vote hidden "UP");
+  fails "a reaction to it" (react hidden);
+  let sub_board = create_sub_board ~slug:"general" ~access:Board.Open in
+  ignore
+    (refusal ~config
+       (Printf.sprintf
+          "mutation { castBoardVote(input: { targetId: %S, direction: UP }) { \
+           __typename } }"
+          (Graphql_node_ref.encode
+             (Graphql_node_ref.Board (Graphql_node_ref.Sub_board sub_board))))
+      : string)
+
+let test_an_admin_pins_and_deletes () =
+  with_board_workspace @@ fun ~base_path:_ ~config ->
+  let caller = Masc_test_deps.operator_caller () in
+  let post_id = create_post ~author:"alice" ~title:"Plan" "on Friday" in
+  let id = post_ref post_id in
+  let pin pinned =
+    write ~config ~caller "setBoardPostPinned"
+      (Printf.sprintf "postId: %S, pinned: %b" id pinned)
+      "... on BoardEntryWritten { entry { id ... on BoardPost { pinned } } }"
+    |> Yojson.Safe.Util.member "entry"
+    |> flag "pinned"
   in
-  let chain_position json =
-    ( json |> member "successionChainRootId" |> to_string_option,
-      json |> member "chainDepth" |> to_int )
+  let pinned = pin true in
+  Alcotest.(check (pair bool bool)) "pinned, then not" (true, false)
+    (pinned, pin false);
+  let delete () =
+    write ~config ~caller "deleteBoardPost"
+      (Printf.sprintf "postId: %S" id)
+      "... on BoardPostDeleted { deletedId }"
   in
-  let list_rows =
-    exec_ok ~config ~caller:worker ~board_reader:charlie
-      {|{ boardPosts(sortBy: RECENT) { posts { postId successionChainRootId chainDepth } } }|}
-    |> member "data" |> member "boardPosts" |> member "posts" |> to_list
+  Alcotest.(check string) "the id of what is gone" id (text "deletedId" (delete ()));
+  Alcotest.(check (list string)) "it is off the Board" []
+    (post_ids (posts_page ~config "first: 5, sortBy: RECENT"));
+  fails "a post that is gone" (delete ());
+  let hidden = a_direct_post () in
+  let on_hidden name input =
+    write ~config ~caller name
+      (Printf.sprintf "postId: %S%s" (post_ref hidden) input)
+      ""
   in
-  Alcotest.(check bool) "the reader does not see the Direct post" false
-    (List.exists
-       (fun row -> String.equal (row |> member "postId" |> to_string) hidden)
-       list_rows);
+  fails "a pin on a post the Admin cannot see"
+    (on_hidden "setBoardPostPinned" ", pinned: true");
+  fails "its deletion" (on_hidden "deleteBoardPost" "");
+  Alcotest.(check bool) "it stays as it was" false
+    (flag "pinned"
+       (read_post_root ~config ~board_reader:Board_access.Operator
+          ~fields:"pinned" hidden))
+
+let test_who_may_ask () =
+  with_board_workspace @@ fun ~base_path:_ ~config ->
+  let id = post_ref (create_post ~title:"Note" "for everyone") in
+  let on_post name field input =
+    Printf.sprintf "mutation { %s(input: { %s: %S%s }) { __typename } }" name
+      field id input
+  in
+  let for_an_admin =
+    [ on_post "setBoardPostPinned" "postId" ", pinned: true"
+    ; on_post "deleteBoardPost" "postId" ""
+    ]
+  in
+  let for_members =
+    [ "{ boardSubBoards { __typename } }"
+    ; {|{ boardPost(id: "p-missing") { __typename } }|}
+    ; "{ boardPosts(first: 1, sortBy: RECENT) { pageInfo { hasNextPage } } }"
+    ; "{ boardPostMemories { unreadableKeepers } }"
+    ; {|mutation { createBoardPost(input: { title: "t", body: "b" }) { __typename } }|}
+    ; on_post "addBoardComment" "postId" {|, content: "c"|}
+    ; on_post "castBoardVote" "targetId" ", direction: UP"
+    ; on_post "toggleBoardReaction" "targetId" {|, emoji: "👍"|}
+    ]
+  in
+  let refuses (label, caller) request =
+    Alcotest.(check bool)
+      (Printf.sprintf "%s: %s" label request)
+      true
+      (error_messages
+         (exec_ok ~config ~caller ~board_reader:Board_access.Operator request)
+       <> [])
+  in
   List.iter
-    (fun (post_id, expected) ->
-      let list_row =
-        List.find
-          (fun row -> String.equal (row |> member "postId" |> to_string) post_id)
-          list_rows
-      in
-      let single =
-        exec_ok ~config ~caller:worker ~board_reader:charlie
-          (Printf.sprintf
-             {|{ boardPost(id: %S) { ... on BoardPostFound { post { successionChainRootId chainDepth } } } }|}
-             post_id)
-        |> member "data" |> member "boardPost" |> member "post"
-      in
-      Alcotest.(check (pair (option string) int))
-        (post_id ^ ": the list's position for this reader") expected
-        (chain_position list_row);
-      Alcotest.(check (pair (option string) int))
-        (post_id ^ ": boardPost gives the same position") expected
-        (chain_position single))
-    [ (first, (Some first, 0)); (last, (None, 0)) ]
+    (fun caller -> List.iter (refuses caller) (for_members @ for_an_admin))
+    (refused_callers ());
+  List.iter (refuses ("a Worker", a_worker ())) for_an_admin;
+  let left =
+    read_post_root ~config ~board_reader:Board_access.Operator
+      ~fields:"votes pinned replyCount"
+      (match posts_page ~config "first: 5, sortBy: RECENT" |> post_ids with
+       | [ post_id ] -> post_id
+       | ids -> Alcotest.failf "one post, got %d" (List.length ids))
+  in
+  Alcotest.(check (triple int bool int)) "nothing was written" (0, false, 0)
+    (number "votes" left, flag "pinned" left, number "replyCount" left)
 
 let write_memory ~base_path ~keeper text =
   let path =
@@ -1642,45 +1720,57 @@ let test_memories_are_decoded_once_for_a_request () =
   Alcotest.(check int) "one job makes the answer" 1 (graphql_pool_jobs () - jobs)
 
 let () =
+  let quick name test = Alcotest.test_case name `Quick test in
   Alcotest.run "graphql_board"
-    [ ( "schema_and_auth"
-      , [ Alcotest.test_case "field_permissions and uppercase enums" `Quick
-            test_field_permissions_and_uppercase_enums
-        ; Alcotest.test_case "Player, Service and narrowed worker denied" `Quick
-            test_authorization_denials
-        ; Alcotest.test_case "a Board Node refuses whom its root refuses" `Quick
+    [ ( "who may ask"
+      , [ quick "a Board field refuses whom it is not for" test_who_may_ask
+        ; quick "a Board Node refuses whom its root refuses"
             test_board_nodes_refuse_whom_their_roots_refuse
+        ; quick "a Direct post is read by whom it names" test_who_reads_a_direct_post
         ] )
-    ; ( "board_reads"
-      , [ Alcotest.test_case "Query.boardSubBoards reader-scoped postCount and access enum"
-            `Quick test_board_sub_boards_and_reader_counts
-        ; Alcotest.test_case "Query.boardPost comments, ancestry, invalid page, and Direct privacy"
-            `Quick test_board_post_detail_and_direct_privacy
-        ; Alcotest.test_case "Query.boardPost opens on the newest comments" `Quick
-            test_board_post_opens_on_the_newest_comments
-        ; Alcotest.test_case "Query.boardPost keeps a comment's ancestors and revision" `Quick
-            test_board_post_comment_context_and_revision
-        ; Alcotest.test_case "Query.boardPosts filters, subBoard, chains, and Direct privacy"
-            `Quick test_board_posts_filters_chains_and_direct_privacy
-        ; Alcotest.test_case "the signal feed judges a post by its kind" `Quick
-            test_signal_feed_judges_a_post_by_its_kind
-        ; Alcotest.test_case "two closed posts with one successor are one chain"
-            `Quick test_two_closed_posts_with_one_successor_are_one_chain
-        ; Alcotest.test_case "boardPost and boardPosts agree on a chain the reader sees in part"
-            `Quick test_board_post_chain_matches_the_list_for_the_reader
-        ; Alcotest.test_case "a Board query is answered on a worker" `Quick
-            test_a_board_query_is_answered_on_a_worker
-        ; Alcotest.test_case "a BoardPost Node is the listed post" `Quick
+    ; ( "one object, one answer"
+      , [ quick "a BoardPost Node is the listed post"
             test_post_node_is_the_listed_post
-        ; Alcotest.test_case "a BoardComment Node is the thread's comment" `Quick
+        ; quick "a BoardComment Node is the thread's comment"
             test_comment_node_is_the_thread_comment
-        ; Alcotest.test_case "a BoardSubBoard Node is the listed sub-board" `Quick
+        ; quick "a BoardSubBoard Node is the listed sub-board"
             test_sub_board_node_is_the_listed_sub_board
-        ; Alcotest.test_case "an Attachment Node is the post's attachment" `Quick
+        ; quick "an Attachment Node is the post's attachment"
             test_attachment_node_is_the_posts_attachment
-        ; Alcotest.test_case "memories of one post are put together" `Quick
+        ; quick "unread votes and reactions are null" test_unread_marks_are_null
+        ; quick "media keep their kind and place" test_media_a_post_carries
+        ] )
+    ; ( "lists"
+      , [ quick "posts are paged in every order" test_posts_are_paged_in_every_order
+        ; quick "a page holds only what was asked for"
+            test_a_page_holds_only_what_was_asked_for
+        ; quick "a page names what was not read"
+            test_a_page_names_what_was_not_read
+        ; quick "a request reads only so much"
+            test_a_request_reads_only_so_much
+        ; quick "a post has the posts it continues"
+            test_the_latest_of_a_line_of_posts_has_the_rest
+        ; quick "a closed post leads to the later one"
+            test_a_closed_post_leads_to_the_later_one
+        ; quick "posts that continue each other both stay"
+            test_posts_that_continue_each_other_both_stay
+        ; quick "a thread is paged from either end"
+            test_a_thread_is_paged_from_either_end
+        ; quick "a comment leads to what it answers"
+            test_a_comment_leads_to_what_it_answers
+        ; quick "memories of one post are put together"
             test_memories_of_one_post_are_put_together
-        ; Alcotest.test_case "memories are decoded once for a request" `Quick
+        ; quick "memories are decoded once for a request"
             test_memories_are_decoded_once_for_a_request
+        ; quick "a Board query is answered on a worker"
+            test_a_board_query_is_answered_on_a_worker
+        ] )
+    ; ( "writes"
+      , [ quick "a written post and comment come back"
+            test_a_written_post_and_comment_come_back
+        ; quick "uploads stay with what names them"
+            test_uploads_stay_with_what_names_them
+        ; quick "votes and reactions come back" test_votes_and_reactions_come_back
+        ; quick "an Admin pins and deletes" test_an_admin_pins_and_deletes
         ] )
     ]

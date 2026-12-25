@@ -1811,6 +1811,227 @@ let test_unknown_topic_reads_the_rail_on_every_screen () =
         rail)
     [ ("Keepers", Nav.Keepers); ("Pulse", Nav.Pulse) ]
 
+(* The Board. A private post, a vote on a comment and a reaction come without
+   the post's id, so a Board notice reads the list again and the list's answer
+   reads the open post again, whichever post the notice was about. *)
+let board_changed = Wire_observer.Board_changed { post_id = None }
+
+let open_post : Wire_board.board_post =
+  {
+    id = "p-1";
+    title = "Release";
+    body = "What is left to do";
+    author = "alpha";
+    hearth = None;
+    post_kind = Some Wire_board.Human_post;
+    visibility = Some Wire_board.Vis_public;
+    created_at_unix = 100.0;
+    updated_at_unix = None;
+    score = 0;
+    comment_count = 1;
+    author_karma = Observed.unreported;
+    line = None;
+    extras = None;
+    pinned = false;
+    typed_media = [];
+    attachments = [];
+  }
+
+let comment id : Wire_board.board_comment =
+  {
+    id;
+    parent_id = None;
+    author = "beta";
+    body = "comment " ^ id;
+    audience_label = None;
+    created_at_unix = 110.0;
+    score = 0;
+    attachments = [];
+  }
+
+let list_answers_with posts (m : Model.t) =
+  receive m
+    (Msg.Reply_board_feed
+       {
+         filter = Knowledge_board_store.board_filter m.knowledge;
+         result =
+           Ok { Wire_board.posts; has_more = false; unreadable_sources = [] };
+       })
+
+let list_answers m = list_answers_with [ open_post ] m
+
+let post_answers comments (m : Model.t) =
+  receive m
+    (Msg.Reply_board_thread
+       {
+         post_id = open_post.id;
+         result = Ok (open_post, List.map comment comments);
+       })
+
+(* The Board after its first reads, with the post open. *)
+let reading_a_post comments =
+  on_workspace Nav.Knowledge
+  |> list_answers |> fst |> post_answers comments |> fst
+
+let post_reads cmds =
+  get_count
+    (function
+      | Cmd.Get_board_thread { post_id } -> String.equal post_id open_post.id
+      | _ -> false)
+    cmds
+
+let comments_shown (m : Model.t) =
+  match Observed.to_option m.knowledge.active_thread with
+  | Some (_, comments) ->
+      List.map (fun (c : Wire_board.board_comment) -> c.id) comments
+  | None -> []
+
+let press text (m : Model.t) =
+  Update.step ~now:t0 m
+    (Msg.Key_event
+       {
+         key = Keymap.Input.Char text;
+         mods = { ctrl = false; alt = false; shift = false };
+       })
+
+let test_a_board_notice_brings_the_new_comment () =
+  let noticed, _ = deliver_notice board_changed (reading_a_post [ "c-1" ]) in
+  let listed, cmds = list_answers noticed in
+  Alcotest.(check int) "the list's answer reads the open post" 1
+    (post_reads cmds);
+  Alcotest.(check (list string)) "which stays on the screen meanwhile"
+    [ "c-1" ] (comments_shown listed);
+  let answered, _ = post_answers [ "c-1"; "c-2" ] listed in
+  Alcotest.(check (list string)) "the new comment is shown" [ "c-1"; "c-2" ]
+    (comments_shown answered);
+  Alcotest.(check int) "and nothing is left to read" 0
+    (post_reads (snd (list_answers answered)))
+
+(* The answer on its way may be older than the notice. *)
+let test_a_board_notice_while_the_post_is_read () =
+  let older m = fst (post_answers [ "c-1" ] m) in
+  let newer m = fst (post_answers [ "c-1"; "c-2" ] m) in
+  let nothing_left m =
+    Alcotest.(check int) "and then no more" 0
+      (post_reads (snd (list_answers m)))
+  in
+  let reading, _ = list_answers (on_workspace Nav.Knowledge) in
+  let noticed, _ = deliver_notice board_changed reading in
+  let listed, cmds = list_answers (older noticed) in
+  Alcotest.(check int) "the post is read once more" 1 (post_reads cmds);
+  nothing_left (newer listed);
+  let listed, cmds = list_answers noticed in
+  Alcotest.(check int) "so it is when the list answers first" 1
+    (post_reads cmds);
+  nothing_left (newer (older listed))
+
+(* Pulse has read the list already, so the key itself asks for the post. *)
+let test_a_board_notice_while_the_board_opens () =
+  let on_pulse, _ = list_answers (on_workspace Nav.Pulse) in
+  let opened, _ = press "3" on_pulse in
+  let noticed, _ = deliver_notice board_changed opened in
+  let older, _ = post_answers [ "c-1" ] noticed in
+  Alcotest.(check int) "the post is read once more" 1
+    (post_reads (snd (list_answers older)))
+
+(* The tabs of Knowledge share one list position, so on another tab it can
+   point at another post. *)
+let test_an_answer_on_another_tab_reaches_the_post () =
+  let reading, _ =
+    list_answers_with
+      [ open_post; { open_post with id = "p-2" } ]
+      (on_workspace Nav.Knowledge)
+  in
+  let on_wiki =
+    { reading with
+      knowledge =
+        { (Knowledge_store.set_tab Nav.Knowledge_wiki reading.knowledge) with
+          selected_index = 1 } }
+  in
+  let answered, _ = post_answers [ "c-1" ] on_wiki in
+  Alcotest.(check (list string)) "the comments are there on the way back"
+    [ "c-1" ] (comments_shown answered);
+  let failed, _ =
+    receive on_wiki
+      (Msg.Reply_board_thread
+         {
+           post_id = open_post.id;
+           result =
+             Error
+               (Msg.Http_error { status = 503; body = "busy"; api_error = None });
+         })
+  in
+  let back =
+    { failed with
+      knowledge = Knowledge_store.set_tab Nav.Knowledge_board failed.knowledge }
+  in
+  Alcotest.(check int) "and a read that failed there is sent again" 1
+    (post_reads (View_fetches.fetches_for_current_view back))
+
+(* Each refused read leaves an entry in the list of problems. *)
+let test_a_post_refused_for_good_is_not_read_again () =
+  let listed, _ = list_answers (on_workspace Nav.Knowledge) in
+  let refused, _ =
+    receive listed
+      (Msg.Reply_board_thread
+         {
+           post_id = open_post.id;
+           result = Error (Msg.Decode_error "board post p-1 not found");
+         })
+  in
+  let noticed, _ = deliver_notice board_changed refused in
+  Alcotest.(check int) "a later notice does not ask for it" 0
+    (post_reads (snd (list_answers noticed)))
+
+let test_a_board_notice_on_another_screen_waits_for_the_board () =
+  let m = reading_a_post [ "c-1" ] in
+  let elsewhere = { m with nav = { m.nav with workspace = Nav.Pulse } } in
+  let noticed, _ = deliver_notice board_changed elsewhere in
+  let listed, cmds = list_answers noticed in
+  Alcotest.(check int) "the post is not read while it is hidden" 0
+    (post_reads cmds);
+  let _, cmds =
+    Update.execute_action ~now:t0 listed (Keymap.Switch_workspace Nav.Knowledge)
+  in
+  Alcotest.(check int) "the Board reads it when it is shown" 1
+    (post_reads cmds)
+
+let test_an_answer_behind_an_inspector_reaches_the_post () =
+  let reading, _ = list_answers (on_workspace Nav.Knowledge) in
+  let covered =
+    { reading with
+      nav = { reading.nav with inspector = Some (Nav.Tool_inspector "bash") } }
+  in
+  let answered, _ = post_answers [ "c-1" ] covered in
+  Alcotest.(check (list string)) "the comments are there when it closes"
+    [ "c-1" ] (comments_shown answered)
+
+let test_a_reread_leaves_the_reader_in_place () =
+  let read_again m =
+    let noticed, _ = deliver_notice board_changed m in
+    let listed, _ = list_answers noticed in
+    fst (post_answers [ "c-1"; "c-2" ] listed)
+  in
+  let m = reading_a_post [ "c-1"; "c-2" ] in
+  let on_post = { m with nav = { m.nav with pane_index = 1 } } in
+  let opened (m : Model.t) = m.knowledge.thread_selected_comment in
+  let first, _ = press ">" (read_again on_post) in
+  Alcotest.(check (option string)) "[>] on the post opens its first comment"
+    (Some "c-1") (opened first);
+  let second, _ = press ">" (read_again first) in
+  Alcotest.(check (option string)) "[>] on a comment opens the next one"
+    (Some "c-2") (opened second);
+  let armed, _ = press "+" on_post in
+  let _, cmds = press "+" (read_again armed) in
+  Alcotest.(check bool) "the second [+] sends the vote" true
+    (List.exists
+       (function
+         | Cmd.Http_post
+             { req = Cmd.Post_board_vote { post_id; direction = `Up }; _ } ->
+             String.equal post_id open_post.id
+         | _ -> false)
+       (Cmd.flatten cmds))
+
 let () =
   Alcotest.run "notice_reads"
     [
@@ -1923,6 +2144,23 @@ let () =
             test_unknown_topic_rereads_the_screen_and_records_the_name_once;
           Alcotest.test_case "read the rail's lists on every screen" `Quick
             test_unknown_topic_reads_the_rail_on_every_screen ] );
+      ( "Board notices and the open post",
+        [ Alcotest.test_case "a notice brings the new comment" `Quick
+            test_a_board_notice_brings_the_new_comment;
+          Alcotest.test_case "a notice during the read asks once more" `Quick
+            test_a_board_notice_while_the_post_is_read;
+          Alcotest.test_case "so does a notice while the Board opens" `Quick
+            test_a_board_notice_while_the_board_opens;
+          Alcotest.test_case "an answer on another tab reaches the post" `Quick
+            test_an_answer_on_another_tab_reaches_the_post;
+          Alcotest.test_case "a post refused for good is left alone" `Quick
+            test_a_post_refused_for_good_is_not_read_again;
+          Alcotest.test_case "a notice on another screen waits for the Board"
+            `Quick test_a_board_notice_on_another_screen_waits_for_the_board;
+          Alcotest.test_case "an answer behind an inspector reaches the post"
+            `Quick test_an_answer_behind_an_inspector_reaches_the_post;
+          Alcotest.test_case "a re-read leaves the reader in place" `Quick
+            test_a_reread_leaves_the_reader_in_place ] );
       ( "schedule queue notices",
         [ Alcotest.test_case "invalidate a hidden schedule page" `Quick
             test_queue_notice_invalidates_hidden_schedule_page;

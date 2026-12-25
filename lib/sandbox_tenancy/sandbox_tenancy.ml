@@ -150,11 +150,6 @@ let tenants_dirname = "tenants"
 let corporations_dirname = "corps"
 let host_global_dirnames = [ tenants_dirname; corporations_dirname ]
 
-let host_global_keeper_root ~remote_base_root ~keeper_id =
-  if List.mem (String.lowercase_ascii keeper_id) host_global_dirnames then
-    Error (Printf.sprintf "reserved host-global Keeper name: %S" keeper_id)
-  else Ok (Filename.concat remote_base_root keeper_id)
-
 let keeper_tenant_root ~remote_base_root ~tenant_id ~corporation_id ~keeper_id =
   match validate_remote_abs_dir ~label:"remote_base_root" remote_base_root with
   | Error _ as err -> err
@@ -179,7 +174,7 @@ let keeper_tenant_root ~remote_base_root ~tenant_id ~corporation_id ~keeper_id =
            (match (tenant_res, corp_res) with
             | Error _ as err, _ -> err
             | _, (Error _ as err) -> err
-            | Ok None, Ok None -> host_global_keeper_root ~remote_base_root:base ~keeper_id:keeper
+            | Ok None, Ok None -> Ok (Filename.concat base keeper)
             | Ok (Some tenant), Ok None ->
                 Ok
                   (Printf.sprintf "%s/%s/%s/keepers/%s" base tenants_dirname tenant

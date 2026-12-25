@@ -42,12 +42,8 @@ val corporations_dirname : string
 
 val host_global_dirnames : string list
 (** What a remote root holds beside the folder of each Keeper that belongs to
-    no tenant and no corporation. *)
-
-(** Append a previously validated Keeper name to the host-global base,
-    rejecting ASCII case variants of the tenant and corporation tree names. *)
-val host_global_keeper_root :
-  remote_base_root:string -> keeper_id:string -> (string, string) result
+    no tenant and no corporation. No Keeper can have one of these names
+    ([Keeper_id.Keeper_name] of [masc.keeper_registry]). *)
 
 val keeper_tenant_root :
   remote_base_root:string ->

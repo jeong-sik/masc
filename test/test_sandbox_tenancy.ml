@@ -70,8 +70,6 @@ let test_ssh_layout_and_keeper_roots () =
   in
   List.iter
     (fun keeper_id ->
-      Alcotest.(check bool) ("reject host-global " ^ keeper_id) true
-        (Result.is_error (root ~tenant_id:None ~corporation_id:None keeper_id));
       Alcotest.(check string) "tenant keeps the scoped Keeper name"
         ("/masc-work/tenants/alpha/keepers/" ^ keeper_id)
         (unwrap_ok "tenant Keeper"
@@ -80,12 +78,7 @@ let test_ssh_layout_and_keeper_roots () =
         ("/masc-work/corps/research/keepers/" ^ keeper_id)
         (unwrap_ok "corporation Keeper"
            (root ~tenant_id:None ~corporation_id:(Some "research") keeper_id)))
-    [ "tenants"; "corps" ];
-  List.iter
-    (fun keeper_id ->
-      Alcotest.(check bool) ("reject host-global alias " ^ keeper_id) true
-        (Result.is_error (root ~tenant_id:None ~corporation_id:None keeper_id)))
-    [ "TeNaNtS"; "CORPS" ];
+    [ "keeper-1" ];
   Alcotest.(check string) "ordinary host-global Keeper"
     "/masc-work/keeper-1"
     (unwrap_ok "host-global Keeper" (root ~tenant_id:None ~corporation_id:None "keeper-1"))

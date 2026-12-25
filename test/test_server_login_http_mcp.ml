@@ -1080,18 +1080,22 @@ let a_person_reads_the_jacks_over_mcp () =
       ; {|{"jack":"keeper:alpha.out.connector_message","produced":true,"operator_only":false,"own_keeper_only":true}|}
       ; {|{"jack":"keeper:alpha.out.owner_mention","produced":true,"operator_only":true,"own_keeper_only":false}|}
       ; {|{"jack":"keeper:alpha.out.connector_answer","produced":true,"operator_only":false,"own_keeper_only":true}|}
+      ; {|{"jack":"keeper:alpha.out.tool_input","produced":true,"operator_only":true,"own_keeper_only":false}|}
       ; {|{"jack":"keeper:alpha.in.inbox","operator_only":false,"own_keeper_only":false}|}
       ; {|{"jack":"keeper:alpha.in.connector_turn","operator_only":false,"own_keeper_only":true}|}
       ; {|{"jack":"keeper:alpha.in.connector_reply","operator_only":false,"own_keeper_only":true}|}
+      ; {|{"jack":"keeper:alpha.in.tool_run","operator_only":true,"own_keeper_only":false}|}
       ]
       (let alpha = jacks ~module_:"keeper:alpha" () in
        [ row "out_jacks" "keeper:alpha.out.turn_closed" alpha
        ; row "out_jacks" "keeper:alpha.out.connector_message" alpha
        ; row "out_jacks" "keeper:alpha.out.owner_mention" alpha
        ; row "out_jacks" "keeper:alpha.out.connector_answer" alpha
+       ; row "out_jacks" "keeper:alpha.out.tool_input" alpha
        ; row "in_jacks" "keeper:alpha.in.inbox" alpha
        ; row "in_jacks" "keeper:alpha.in.connector_turn" alpha
        ; row "in_jacks" "keeper:alpha.in.connector_reply" alpha
+       ; row "in_jacks" "keeper:alpha.in.tool_run" alpha
        ]);
     let group = jacks ~module_:"group:review" () in
     Alcotest.(check (list string))

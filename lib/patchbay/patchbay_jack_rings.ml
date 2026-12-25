@@ -137,9 +137,7 @@ let rings ~installed ~kinds ~walks ~asks ~fired (jack : FC.out_jack) =
   &&
   match source jack with
   | Observer -> Patchbay_producer.produces ~walks jack
-  | Connector_path | Owner_mention -> true
-  (* The Gate does not follow the cable yet. *)
-  | Tool_input -> false
+  | Connector_path | Owner_mention | Tool_input -> true
   | Utility_output -> fired jack
   | Addon_output output_id ->
       declares ~installed jack (fun addon ->

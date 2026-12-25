@@ -42,6 +42,19 @@ does not grant access to the Keeper. out.owner_mention brings the channel \
 posts in which someone calls the owner of the Keeper's Slack app. Its cable \
 goes to the same Keeper's in.inbox with wake = "now" and when = \
 "channel:C0123456789", with commas between channel ids, or "channel:any". \
+out.tool_input goes to the same Keeper's in.tool_run: the judge that the \
+cable names lets each tool call that reaches the approval Gate run, stops it \
+or hands it to a person. The patch declares that judge in [[judges]] with an \
+id and instructions. Set when to kinds of call, as \
+"effect:posts_elsewhere,writes_outside", or to "any". Only calls that reach \
+that Gate are judged: commands, code queries, web search and fetch, channel \
+posts, threads, reactions and speech, renaming or closing a Slack session, \
+file writes outside the Keeper's own folder, tools of attached services, \
+also those that only read, clearing or stopping a Keeper, and starting or \
+stopping its sandbox. The rest runs without the judge, such as \
+keeper_identity_resource and keeper_identity_rest, Board posts, messages to \
+other Keepers, schedules, the wiki, the browser and add-on tools. \
+Only an operator's patch holds out.owner_mention or out.tool_input. \
 A module address that does not parse, or a module the server does not \
 offer you, is an error."""
 defer_loading = true

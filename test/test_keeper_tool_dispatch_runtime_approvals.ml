@@ -77,6 +77,46 @@ let test_manual_gate_defers_web_tools_before_network () =
                 [ search; fetch ];
               check int "Manual Gate executes no WebFetch callback" 0 !fetch_calls)))
 
+(* A patch's tool cable decides before the call starts, whatever the mode is. *)
+let test_a_tool_cable_decides_before_a_call_starts () =
+  with_exec_fixture "keeper_tool_dispatch_tool_cable"
+    (fun ~config ~meta ~publication_recovery ~ctx_work ->
+      (match
+         Masc.Keeper_gate_mode.set config ~actor:"test" Masc.Keeper_gate_mode.Always_allow
+       with
+       | Ok _ -> ()
+       | Error detail -> fail ("failed to open the Gate: " ^ detail));
+      Tool_cable_fixture.(
+        write ~base_path:config.Workspace.base_path (patch ~keeper:meta.name ()));
+      let fetch_calls = ref 0 in
+      let input = `Assoc [ "url", `String "https://example.com/page" ] in
+      let fetch () =
+        Masc.Tool_misc.with_web_fetch_http_get_for_test
+          (fun ~timeout_sec:_ ~headers:_ ~max_response_bytes:_ _url ->
+            incr fetch_calls;
+            Ok (Some 200, "a page"))
+          (fun () ->
+            execute_call_on_full_surface
+              ~config ~meta ~publication_recovery ~ctx_work ~name:"WebFetch" ~input ())
+      in
+      Tool_cable_fixture.(with_host (fun () -> stops ~note:"nobody asked for this page"))
+        (fun heard ->
+          let stopped = fetch () in
+          check bool "a stopped call failed before it began" true
+            (stopped.KTE.disposition = Tool_result.Failed Tool_result.Workflow_rejection
+             && stopped.failure_effect_disposition = Tool_result.Proven_pre_effect);
+          check bool "the Keeper reads why" true
+            (String_util.contains_substring stopped.raw_output "nobody asked for this page");
+          check int "nothing left" 0 !fetch_calls;
+          check string "what the judge is told the call does"
+            (Outside_text_vocabulary.effect_name
+               Masc.Keeper_tool_effect_vocabulary.(kind web_fetch))
+            (Yojson.Safe.Util.to_string (Tool_cable_fixture.shown heard "effect")));
+      Tool_cable_fixture.(with_host (fun () -> lets_run)) (fun _ ->
+        check string "a call that is let run" "success"
+          (outcome_label (fetch ()).KTE.disposition));
+      check int "is made once" 1 !fetch_calls)
+
 let test_approved_web_search_grant_executes_exact_request () =
   with_exec_fixture "keeper_tool_dispatch_approved_web_search"
     (fun ~config ~meta ~publication_recovery ~ctx_work ->
@@ -1395,6 +1435,47 @@ let test_manual_gate_defers_tool_execute_before_process () =
         Yojson.Safe.Util.(data |> member "gate" |> member "decision" |> to_string);
       check bool "Manual Gate starts no process" false (Sys.file_exists marker))
 
+let test_a_tool_cable_stops_a_command_before_its_process () =
+  with_exec_fixture
+    ~require_sandbox:true
+    "keeper_tool_dispatch_tool_cable_execute"
+    (fun ~config ~meta ~publication_recovery ~ctx_work ->
+      (match
+         Masc.Keeper_gate_mode.set config ~actor:"test" Masc.Keeper_gate_mode.Always_allow
+       with
+       | Ok _ -> ()
+       | Error detail -> fail ("failed to open the Gate: " ^ detail));
+      Tool_cable_fixture.(
+        write ~base_path:config.Workspace.base_path (patch ~keeper:meta.name ()));
+      let marker = playground_file ~config ~meta "must-not-execute" in
+      Tool_cable_fixture.(with_host (fun () -> stops ~note:"nobody asked for this file"))
+        (fun heard ->
+          let stopped =
+            execute_call_on_full_surface
+              ~config
+              ~meta
+              ~publication_recovery
+              ~ctx_work
+              ?turn_sandbox_factory:(Masc_test_deps.fixture_turn_sandbox_factory ~config ~meta)
+              ~name:"Execute"
+              ~input:
+                (`Assoc
+                   [ "argv", `List [ `String "touch"; `String marker ]
+                   ; "cwd", `String (KES.keeper_playground_root ~config ~meta)
+                   ; "timeout_sec", `Float 5.0
+                   ])
+              ()
+          in
+          check bool "a stopped command failed before it began" true
+            (stopped.KTE.disposition = Tool_result.Failed Tool_result.Workflow_rejection
+             && stopped.failure_effect_disposition = Tool_result.Proven_pre_effect);
+          check bool "the Keeper reads why" true
+            (String_util.contains_substring stopped.raw_output "nobody asked for this file");
+          check string "the judge was told that it runs code"
+            (Outside_text_vocabulary.effect_name Outside_text_laws.Runs_code)
+            (Yojson.Safe.Util.to_string (Tool_cable_fixture.shown heard "effect")));
+      check bool "no process started" false (Sys.file_exists marker))
+
 (* RFC a-desk-runs-an-outside-runner-as-its-owner D6: an approved
    [run_in_background] Execute is started in the background by Gate replay,
    after its approval is consumed, instead of holding the turn until it ends. *)
@@ -1625,6 +1706,8 @@ let suites =
   [ ( "approved calls"
     , [ test_case "Manual Gate defers web tools before network" `Quick
         test_manual_gate_defers_web_tools_before_network
+      ; test_case "a tool cable decides before a call starts" `Quick
+        test_a_tool_cable_decides_before_a_call_starts
       ; test_case "approved WebSearch grant executes exact request" `Quick
         test_approved_web_search_grant_executes_exact_request
       ; test_case "approved WebSearch replays without model resubmission" `Quick
@@ -1651,6 +1734,8 @@ let suites =
         test_unsupported_approved_operation_retains_exact_model_issued_path
       ; test_case "Manual Gate defers tool_execute before process" `Quick
         test_manual_gate_defers_tool_execute_before_process
+      ; test_case "a tool cable stops a command before its process" `Quick
+        test_a_tool_cable_stops_a_command_before_its_process
       ; test_case "approved background Execute refused start settles failed" `Quick
         test_approved_background_execute_refused_start_settles_failed
       ; test_case "approved background Execute starts on a worker" `Quick

@@ -353,6 +353,44 @@ let test_keeper_effects_allow_exact_dispatch () =
        observed)
 ;;
 
+(* A patch's tool cable answers before the mode, for these calls too. The judge
+   is told what each call does as the vocabulary has it, and a call it stops is
+   never made. *)
+let test_a_tool_cable_answers_for_keeper_effects () =
+  with_clean_gate_runtime @@ fun () ->
+  let base_path = temp_dir "keeper-gate-cable" in
+  Fun.protect ~finally:(fun () -> remove_tree base_path) @@ fun () ->
+  let config = Workspace.default_config base_path in
+  ignore (install_exn ~base_path);
+  select_workspace config Keeper_gate_mode.Always_allow;
+  let meta = make_meta "gate-cable-keeper" in
+  Tool_cable_fixture.(write ~base_path (patch ~keeper:meta.name ()));
+  with_publication_recovery ~registry_root:base_path ~meta
+  @@ fun publication_recovery ->
+  with_keeper_dispatch_probe @@ fun calls ->
+  let call name =
+    Keeper_tool_in_process_runtime.handle_masc_keeper_with_outcome
+      ~publication_recovery_provider:publication_recovery.provider
+      ~config ~meta ~name ~args:(`Assoc [ "opaque", `String name ]) ()
+  in
+  List.iter
+    (fun name ->
+      Tool_cable_fixture.(with_host (fun () -> stops ~note:"not asked for"))
+        (fun heard ->
+           expect_failed (name ^ " is stopped") Tool_result.Workflow_rejection (call name);
+           check yojson (name ^ ": what it does")
+             (`String
+                (Outside_text_vocabulary.effect_name
+                   (Keeper_tool_effect_vocabulary.kind (Keeper_tool_effect_vocabulary.keeper name))))
+             (Tool_cable_fixture.shown heard "effect"));
+      check int (name ^ " was not made") 0 (List.length !calls))
+    keeper_effect_names;
+  Tool_cable_fixture.(with_host (fun () -> lets_run)) (fun _ ->
+    List.iter (fun name -> expect_completed (name ^ " runs") (call name)) keeper_effect_names);
+  check (list string) "each call that was let run was made once" keeper_effect_names
+    (List.rev_map fst !calls)
+;;
+
 (* Speak reaches the Gate only from a runtime that could actually speak: its
    handler asks the Eio context for a switch, a clock and a net first, and
    without all three it returns a text-fallback payload and never authorizes
@@ -704,6 +742,10 @@ let () =
             "Allow dispatches exact sandbox/lifecycle effect"
             `Quick
             test_keeper_effects_allow_exact_dispatch
+        ; test_case
+            "a tool cable answers for them too"
+            `Quick
+            test_a_tool_cable_answers_for_keeper_effects
         ] )
     ; ( "voice"
       , [ test_case

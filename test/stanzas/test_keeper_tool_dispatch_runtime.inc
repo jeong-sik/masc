@@ -20,6 +20,7 @@
   sandbox_read_fixture
   machine_worker_fixture
   masc_test_deps
+  tool_cable_fixture
   masc.keeper_chat_operations
   masc.keeper_execution_scope
   masc.keeper_registry

@@ -58,6 +58,12 @@ val outside_text_problems : base_path:string -> string Outside_text_laws.rule li
     launch restrictions on direct MCP servers. They do not prevent saving
     a rule the host can enforce by withholding those connections. *)
 
+val tool_cable_problems : base_path:string -> Patchbay_toml.patch_doc -> string list
+(** One sentence for each tool cable of an enabled patch whose Keeper does not
+    exist, and for each of its judges whose model order is not loaded. {!save}
+    refuses such a patch. A file written by hand can hold one, and a Keeper or an
+    order can leave after the save. *)
+
 val revision : Patchbay_toml.patch_doc -> string
 (** The SHA-256, in lowercase hex, of the document as the server writes it
     ({!Patchbay_toml.to_toml_string}). *)
@@ -105,8 +111,8 @@ val save :
 (** Validates [id], creates the config root and takes the patches lock.
     Inside the lock it reads the stored file, checks [replaces] against it,
     parses [toml], checks [caller] with {!Patchbay_toml.authorize_write},
-    checks approval rules, Fusion wiring and the model orders that the judges
-    of an enabled patch name, and writes with {!Patchbay_toml.save_atomic}.
+    checks approval rules, Fusion wiring, the model orders that the judges of
+    an enabled patch name and the Keepers that its tool cables name, and writes with {!Patchbay_toml.save_atomic}.
 
     If the existing patch has approval rules, a replacement must mention
     [outside_text]. An explicit empty array clears all rules. The same

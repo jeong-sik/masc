@@ -782,14 +782,13 @@ let has_runtime_source ?utilities ?walks (jack : FC.out_jack) =
   &&
   match jack.port with
   (* A utility passes on what reaches it. The host follows a connector path's
-     cables itself, for each connector message and answer, and the cable of a
-     post that calls the owner: no event of a producer rings them. *)
+     cables itself, for each connector message and answer, the cable of a post
+     that calls the owner, and the cable of a tool call at the Gate: no event
+     of a producer rings them. *)
   | FC.Out_utility_fire | FC.Out_switch_branch _ | FC.Out_connector_message
   | FC.Out_owner_mention
-  | FC.Out_connector_answer _ ->
+  | FC.Out_connector_answer _ | FC.Out_tool_input _ ->
       true
-  (* The Gate does not follow the cable yet, so a save refuses it. *)
-  | FC.Out_tool_input _ -> false
   | FC.Out_all | FC.Out_turn_closed | FC.Out_approval_requested
   | FC.Out_approval_approved | FC.Out_approval_rejected | FC.Out_task_submitted
   | FC.Out_task_created | FC.Out_task_claimed | FC.Out_task_started

@@ -49,6 +49,14 @@ let law_cable ~patch_id (cable : Patchbay_signal.cable) =
     cable_to = law_target ~patch_id cable.to_jack;
   }
 
+let wired ~patch_id cables =
+  List.filter_map
+    (fun cable ->
+      match (law_cable ~patch_id cable).Laws.cable_from with
+      | Laws.From_tool_input (keeper, (_ : law_judge option)) -> Some keeper
+      | Laws.From_elsewhere -> None)
+    cables
+
 let check patches =
   let judges =
     List.concat_map

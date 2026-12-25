@@ -64,6 +64,7 @@ type snapshot_view = {
   configured_keeper_names : string list;
   outside_text_readable : bool;
   outside_text_problems : string list;
+      (** What stops an approval rule or a tool cable from doing its work. *)
   walk_tool_names : string list;
   walk_memory_names : string list;
   walk_host_keeper_names : string list;

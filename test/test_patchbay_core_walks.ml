@@ -871,22 +871,50 @@ let test_scanning_holds_a_tool_cable_to_its_laws () =
              (row.id_or_file, row.reason = Patchbay_toml.Refused_walk_law))
            scan.refused_patches))
 
-(* No Gate follows the cable yet, so no save writes one that would do nothing. *)
-let test_a_tool_cable_nothing_follows_is_not_saved () =
-  let doc = read_calls (call_judge ^ call_cable judged_by_check) in
+(* A save holds the cable to the same laws, over the patches that are enabled
+   beside it. *)
+let test_a_save_holds_a_tool_cable_to_its_laws () =
   with_temp_dir (fun config_root ->
-      match
+      let save doc =
         Patchbay_toml.save_atomic ~receiver ~config_root
           ~caller:(Patchbay_toml.Operator (Patchbay_toml.Owner.of_string "operator"))
           ~existing:None
           ~group_members:(fun (_ : Patchbay_first_class.slug) -> [])
           ~is_operator_keeper:(String.equal "imp")
           doc
-      with
-      | Error (Patchbay_toml.Save_unproduced_cables [ { cable_id; from_jack = _ } ]) ->
-          Alcotest.(check string) "the save names the cable" "calls" cable_id
-      | Error other -> Alcotest.fail (save_error_text other)
-      | Ok () -> Alcotest.fail "a cable nothing follows was saved")
+      in
+      let saved label doc =
+        match save doc with
+        | Ok () -> ()
+        | Error refused -> Alcotest.fail (label ^ ": " ^ save_error_text refused)
+      in
+      let refused label law doc =
+        match save doc with
+        | Error (Patchbay_toml.Save_walk_refused refusals) ->
+            Alcotest.(check bool) label true
+              (refusals = [ Patchbay_wiring.Tool_cable_law law ])
+        | Error other -> Alcotest.fail (label ^ ": " ^ save_error_text other)
+        | Ok () -> Alcotest.fail (label ^ ": it was saved")
+      in
+      let judged ?enabled id =
+        let doc = read_calls ~id (call_judge ^ call_cable judged_by_check) in
+        { doc with enabled = Option.value enabled ~default:doc.enabled }
+      in
+      let of_imp patch_id = { Patchbay_tool_cables.keeper = "imp"; patch_id } in
+      refused "a cable that names no judge"
+        (Tool_cable_laws.Tool_input_unjudged (of_imp "calls"))
+        (read_calls (call_cable "judge = \"\"\n"));
+      saved "a judged cable" (judged "calls");
+      refused "a second judge of the same Keeper's calls"
+        (Tool_cable_laws.Tool_input_twice (of_imp "other"))
+        (judged "other");
+      saved "a second one that is switched off" (judged ~enabled:false "other");
+      (* A file put in the folder by hand that breaks a law on its own. *)
+      Out_channel.with_open_bin
+        (Patchbay_toml.patch_file_path ~config_root ~id:"broken")
+        (fun file ->
+          output_string file (calls_head ^ of_an_operator ^ call_cable "judge = \"\"\n"));
+      saved "beside a broken patch for the same Keeper" (judged "calls"))
 
 (* The kinds of call the cable takes, by the names [[outside_text]] asks with. *)
 let test_a_tool_input_cable_chooses_its_calls () =
@@ -1751,8 +1779,8 @@ let suites =
             test_a_tool_cable_keeps_its_laws
       ; Alcotest.test_case "a scan holds a tool cable to its laws" `Quick
             test_scanning_holds_a_tool_cable_to_its_laws
-      ; Alcotest.test_case "a tool cable nothing follows is not saved" `Quick
-            test_a_tool_cable_nothing_follows_is_not_saved
+      ; Alcotest.test_case "a save holds a tool cable to its laws" `Quick
+            test_a_save_holds_a_tool_cable_to_its_laws
       ; Alcotest.test_case "a tool cable is read for its own Keeper" `Quick
             test_a_tool_cable_is_read_for_its_own_keeper
       ; Alcotest.test_case "a file nobody can read may hold a tool cable" `Quick

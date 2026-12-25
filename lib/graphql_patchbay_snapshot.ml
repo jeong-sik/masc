@@ -385,7 +385,11 @@ let load_snapshot ~(config : Workspace_utils.config)
       (match rules with
        | Outside_text_laws.Rules_read rows when Graphql_refused_files.is_operator_access access ->
            Patch_store.outside_text_problems ~base_path rows
-       | Outside_text_laws.Rules_read _ | Outside_text_laws.Rules_unread -> []);
+       | Outside_text_laws.Rules_read _ | Outside_text_laws.Rules_unread -> [])
+      @
+      (if Graphql_refused_files.is_operator_access access
+       then List.concat_map (Patch_store.tool_cable_problems ~base_path) patch_docs
+       else []);
     walk_tool_names = Patchbay_walks.all_tool_names;
     walk_memory_names = Patchbay_walks.all_memory_names;
     walk_host_keeper_names =

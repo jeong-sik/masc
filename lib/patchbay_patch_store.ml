@@ -261,31 +261,31 @@ let check_enabled_fusion_wiring ~base_path (patch : Patchbay_toml.patch_doc) =
                    Fusion_seat_graph.error_to_string error) in
     List.fold_left (fun result preset -> Result.bind result (fun () -> check preset)) (Ok ()) presets
 
+(* The operator can install a policy before the first launch, so a declaration is
+   enough. The owner registry is authoritative in account mode, even for a stopped
+   Keeper. *)
+let keeper_standing ~base_path keeper_name =
+  let declared () =
+    Sys.file_exists
+      (Filename.concat
+         (Config_dir_resolver.keepers_dir_for_base_path ~base_path)
+         (keeper_name ^ Config_dir_resolver.keeper_toml_suffix))
+  in
+  match Runtime_account_access.keeper_access_environment () with
+  | Multi_account_zone _ ->
+    (match Runtime_account_access.engine_keeper_admission keeper_name with
+     | Registered_operator_keeper | Active_person_keeper _ -> `Registered
+     | Unregistered_keeper -> if declared () then `Declared else `Absent
+     | Owner_disabled _ | Authz_uncertain -> `Absent)
+  | Test_operator_access | No_keeper_access ->
+    if Keeper_registry.is_registered ~base_path keeper_name then `Registered
+    else if declared () then `Declared
+    else `Absent
+
 let inspect_outside_text ~base_path rows =
   let notices = ref [] in
   let keeper keeper_name : Patchbay_toml.outside_text_keeper =
-    (* The operator can install a policy before the first launch, so a
-       declaration is enough. The owner registry is authoritative in account
-       mode, even for a stopped Keeper. *)
-    let declared () =
-      Sys.file_exists
-        (Filename.concat
-           (Config_dir_resolver.keepers_dir_for_base_path ~base_path)
-           (keeper_name ^ Config_dir_resolver.keeper_toml_suffix))
-    in
-    let standing =
-      match Runtime_account_access.keeper_access_environment () with
-      | Multi_account_zone _ ->
-        (match Runtime_account_access.engine_keeper_admission keeper_name with
-         | Registered_operator_keeper | Active_person_keeper _ -> `Registered
-         | Unregistered_keeper -> if declared () then `Declared else `Absent
-         | Owner_disabled _ | Authz_uncertain -> `Absent)
-      | Test_operator_access | No_keeper_access ->
-        if Keeper_registry.is_registered ~base_path keeper_name then `Registered
-        else if declared () then `Declared
-        else `Absent
-    in
-    match standing with
+    match keeper_standing ~base_path keeper_name with
     | `Absent -> Not_registered
     | `Declared ->
       (* Keeper_native_posture rechecks the patch at launch. *)
@@ -324,23 +324,39 @@ let check_outside_text ~base_path (doc : Patchbay_toml.patch_doc) =
     | [], _ -> Ok ()
     | first :: _, _ -> Error first
 
-(* Turning a patch off must still work after an order is renamed or gone. *)
-let check_judge_orders (doc : Patchbay_toml.patch_doc) =
-  let orders = List.map Runtime_lane.id (Runtime.lanes ()) in
-  let unknown (judge : Patchbay_judges.judge) =
+(* Nothing is delivered along a tool cable, so no failed delivery tells that its
+   Keeper does not exist or that its judge has no model left to ask. A patch that
+   is off takes no call, and turning one off must still work after a Keeper or an
+   order is renamed or gone. *)
+let tool_cable_problems ~base_path (doc : Patchbay_toml.patch_doc) =
+  let missing_keeper ({ keeper; patch_id } : Patchbay_tool_cables.wired_keeper) =
+    match keeper_standing ~base_path keeper with
+    | `Registered | `Declared -> None
+    | `Absent ->
+        Some
+          (Printf.sprintf
+             "패치 %s의 도구 케이블이 가리키는 %s가 등록된 Keeper 목록에 없습니다."
+             patch_id keeper)
+  in
+  let missing_order orders (judge : Patchbay_judges.judge) =
     match judge.order with
-    | Some name when not (List.exists (String.equal name) orders) -> Some (judge.id, name)
+    | Some name when not (List.exists (String.equal name) orders) ->
+        Some
+          (Printf.sprintf
+             "패치 %s의 심판 %s에 적힌 모델 순서 %s가 없습니다. 이대로면 심판이 답하지 못해, 맡은 도구 호출이 모두 멈춥니다."
+             doc.id (Patchbay_first_class.slug_to_string judge.id) name)
     | Some (_ : string) | None -> None
   in
-  if not doc.enabled then Ok ()
+  if not doc.enabled then []
   else
-    match List.find_map unknown doc.judges with
-    | None -> Ok ()
-    | Some (id, name) ->
-        Error
-          (Printf.sprintf
-             "judge '%s' asks the model order '%s', and no loaded order has that name"
-             (Patchbay_first_class.slug_to_string id) name)
+    let orders = List.map Runtime_lane.id (Runtime.lanes ()) in
+    List.filter_map missing_keeper (Patchbay_tool_cables.wired ~patch_id:doc.id doc.cables)
+    @ List.filter_map (missing_order orders) doc.judges
+
+let check_tool_cables ~base_path doc =
+  match tool_cable_problems ~base_path doc with
+  | [] -> Ok ()
+  | first :: _ -> Error first
 
 let revision_of_canonical_toml = Agent_core_sha256.hex
 
@@ -500,7 +516,7 @@ let submit ~publish ~(config : Workspace_utils.config)
                               (let* () = check_outside_text ~base_path:config.base_path candidate in
                                let* () =
                                  check_enabled_fusion_wiring ~base_path:config.base_path candidate in
-                               check_judge_orders candidate)
+                               check_tool_cables ~base_path:config.base_path candidate)
                               |> Result.map_error (fun detail -> Patchbay_toml.Save_rejected detail) in
                             match Result.bind checked (fun () ->
                               publish ~config_root ~caller

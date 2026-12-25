@@ -4422,7 +4422,7 @@
 (test
  (name test_keeper_tool_filesystem_remote_write)
  (modules test_keeper_tool_filesystem_remote_write)
- (libraries astring masc_test_deps exec_ssh_protocol eio_main))
+ (libraries astring masc_test_deps tool_cable_fixture exec_ssh_protocol eio_main))
 
 (test
  (name test_keeper_remote_path)

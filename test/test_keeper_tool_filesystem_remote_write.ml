@@ -586,6 +586,87 @@ let test_declared_root_write_waits_when_the_gate_defers () =
   check bool "nothing written" true (nothing_written f)
 ;;
 
+(* The judge of a tool cable stopped the write, or the Gate could not decide it:
+   nothing is written, that is known, and the Keeper reads why. *)
+let test_declared_root_write_that_may_not_run () =
+  with_eio @@ fun () ->
+  let stopped =
+    Keeper_gate.Refused
+      { Keeper_gate.taken =
+          { Keeper_gate.patch_id = "a-patch"
+          ; cable_id = "a-cable"
+          ; judge_id = "a-judge"
+          ; call_id = "a-call"
+          }
+      ; stop =
+          Tool_cable_laws.Stop_judged
+            (Patch_walk_laws.Off_instructions, "nobody asked for this file")
+      }
+  in
+  let undecided =
+    Keeper_gate.Unavailable
+      (Keeper_gate.Approval_grant_consumption_in_progress "approval-1")
+  in
+  List.iter
+    (fun (label, decision, class_, says) ->
+      let f = declared_fixture ~mode:"ok" in
+      let result, asked =
+        handle_declared f ~decision
+          [ "path", `String "/app/out.txt"
+          ; "mode", `String "overwrite"
+          ; "content", `String "done\n"
+          ]
+      in
+      check bool (label ^ ": it failed") true (failed_as class_ result);
+      check bool (label ^ ": before any effect") true
+        (result.failure_effect_disposition = Tool_result.Proven_pre_effect);
+      check bool (label ^ ": it says why") true
+        (String_util.contains_substring result.raw_output says);
+      check int (label ^ ": asked once") 1 (List.length asked);
+      check bool (label ^ ": nothing written") true (nothing_written f))
+    [ "stopped", stopped, Tool_result.Workflow_rejection, "nobody asked for this file"
+    ; "undecided", undecided, Tool_result.Dependency_unavailable, "gate_unavailable"
+    ]
+;;
+
+(* The Gate that such a write really asks, with a patch's judge before it. *)
+let test_a_tool_cable_decides_a_declared_root_write () =
+  with_eio @@ fun () ->
+  let f = declared_fixture ~mode:"ok" in
+  let base_path = f.config.Workspace.base_path in
+  let reset = Keeper_approval_queue.For_testing.reset_runtime_state in
+  reset ();
+  Fun.protect ~finally:reset @@ fun () ->
+  (match Keeper_approval_queue.install_persistence ~base_path with
+   | Ok _ -> ()
+   | Error error -> fail (Keeper_approval_queue_result.install_error_to_string error));
+  Tool_cable_fixture.(
+    write ~base_path (patch ~keeper:f.meta.Keeper_meta_contract.name ()));
+  let write () =
+    Keeper_tool_filesystem_remote_write.handle_with_endpoint
+      ~declared_root_writes:
+        (Keeper_tool_filesystem_runtime_write_gate.declared_root_writes ~config:f.config
+           ~meta:f.meta ())
+      ~named:None ~endpoint:f.endpoint ~config:f.config ~meta:f.meta
+      ~args:
+        (`Assoc
+           [ "path", `String "/app/out.txt"
+           ; "mode", `String "overwrite"
+           ; "content", `String "done\n"
+           ])
+  in
+  Tool_cable_fixture.(with_host (fun () -> stops ~note:"nobody asked for this file"))
+    (fun heard ->
+      check bool "stopped" true (failed_as Tool_result.Workflow_rejection (write ()));
+      check bool "nothing written" true (nothing_written f);
+      check string "the judge was told that it persists"
+        (Outside_text_vocabulary.effect_name Outside_text_laws.Persists)
+        (Yojson.Safe.Util.to_string (Tool_cable_fixture.shown heard "effect")));
+  Tool_cable_fixture.(with_host (fun () -> lets_run)) (fun _ ->
+    check bool "let run" true (completed (write ())));
+  check string "written once it was let run" "done\n" (snd (write_frame f))
+;;
+
 let test_undeclared_path_is_refused_without_asking () =
   with_eio @@ fun () ->
   let f = declared_fixture ~mode:"ok" in
@@ -1311,6 +1392,10 @@ let () =
               test_declared_root_write_lands_when_the_gate_allows
           ; test_case "declared root write waits when the Gate defers" `Quick
               test_declared_root_write_waits_when_the_gate_defers
+          ; test_case "declared root write that may not run" `Quick
+              test_declared_root_write_that_may_not_run
+          ; test_case "a tool cable decides a declared root write" `Quick
+              test_a_tool_cable_decides_a_declared_root_write
           ; test_case "undeclared path is refused without asking" `Quick
               test_undeclared_path_is_refused_without_asking
           ; test_case "refused declared roots keep the playground jail" `Quick

@@ -1995,6 +1995,25 @@ let test_native_none_fallback_helpers () =
        List.iter (check_policy ~may_skip:false) ["fallback-read"; "fallback-undeclared"])
 ;;
 
+(* A patch that has a person or a judge decide the Keeper's calls. *)
+let policies =
+  [ ( "a rule"
+    , fun ~enabled keeper ->
+        Printf.sprintf
+          {|[patch]
+name = "review"
+operator_authority = true
+enabled = %b
+[[outside_text]]
+keeper = %S
+writers = ["guest"]
+ask = ["posts_elsewhere"]
+|}
+          enabled keeper )
+  ; "a judge", fun ~enabled keeper -> Tool_cable_fixture.patch ~enabled ~keeper ()
+  ]
+;;
+
 let test_patch_survives_a_native_posture_change () =
   let keeper_name = "patch-on-launch" in
   with_declared_keepers [keeper_name] @@ fun ~base_path ->
@@ -2016,25 +2035,20 @@ let test_patch_survives_a_native_posture_change () =
   let config_root = (Config_dir_resolver.resolve_for_base_path ~base_path).config_root.path in
   let path = Patchbay_toml.patch_file_path ~config_root ~id:"review" in
   Fs_compat.mkdir_p (Filename.dirname path);
-  let patch keeper =
-    Out_channel.with_open_text path (fun out ->
-      Printf.fprintf out {|[patch]
-name = "review"
-operator_authority = true
-[[outside_text]]
-keeper = %S
-writers = ["web"]
-ask = ["hands_off"]
-|} keeper)
-  in
   write_posture ~base_path ~keeper_name Runtime_native_tools.Native_full;
   check_launch "no policy" Native_full;
-  patch "somebody-else";
-  check_launch "an unrelated policy" Native_full;
-  patch keeper_name;
-  check_launch "the client still obeys a policy after switching to full" Native_read;
-  Sys.remove path;
-  check_launch "the operator released the policy" Native_full
+  List.iter (fun (kind, policy) ->
+    let patch keeper =
+      Out_channel.with_open_text path (fun out -> output_string out (policy ~enabled:true keeper))
+    in
+    let check_launch label = check_launch (kind ^ ": " ^ label) in
+    patch "somebody-else";
+    check_launch "an unrelated policy" Native_full;
+    patch keeper_name;
+    check_launch "the client still obeys a policy after switching to full" Native_read;
+    Sys.remove path;
+    check_launch "the operator released the policy" Native_full)
+    policies
 ;;
 
 let test_approval_holds_declared_servers () =
@@ -2052,18 +2066,6 @@ let test_approval_holds_declared_servers () =
   let config_root = (Config_dir_resolver.resolve_for_base_path ~base_path).config_root.path in
   let path = Patchbay_toml.patch_file_path ~config_root ~id:"review" in
   Fs_compat.mkdir_p (Filename.dirname path);
-  let patch ~enabled keeper =
-    Out_channel.with_open_text path (fun out ->
-      Printf.fprintf out {|[patch]
-name = "review"
-operator_authority = true
-enabled = %b
-[[outside_text]]
-keeper = %S
-writers = ["guest"]
-ask = ["posts_elsewhere"]
-|} enabled keeper)
-  in
   let resolve client =
     match Keeper_native_posture.resolve ~base_path ~keeper_name
             ~posture_source:Runtime_native_tools.Declared_on_disk client with
@@ -2075,7 +2077,10 @@ ask = ["posts_elsewhere"]
     (Keeper_native_posture.supports_direct_mcp (Runtime_execution.Claude_code claude));
   check bool "Codex does not launch profile servers" false
     (Keeper_native_posture.supports_direct_mcp (Runtime_execution.Codex_app_server codex));
-  List.iter (fun native ->
+  List.iter (fun (kind, policy) -> List.iter (fun native ->
+    let patch ~enabled keeper =
+      Out_channel.with_open_text path (fun out -> output_string out (policy ~enabled keeper))
+    in
     Out_channel.with_open_text declaration (fun out ->
       Printf.fprintf out {|[keeper]
 instructions = "fixture"
@@ -2085,6 +2090,7 @@ native = %S
 docs = "https://example.org/mcp"
 |} (Runtime_native_tools.to_string native));
     let expect label posture servers =
+      let label = kind ^ ": " ^ label in
       let launch = resolve client in
       check bool label true (launch.posture = posture);
       check int label servers (List.length launch.mcp_servers)
@@ -2104,7 +2110,8 @@ docs = "https://example.org/mcp"
     expect "unreadable rules cannot open the direct connection" reviewed 0;
     Sys.remove path;
     expect "connection returns when the policy is removed" native 1)
-    [Runtime_native_tools.Native_none; Native_read; Native_full]
+    [Runtime_native_tools.Native_none; Native_read; Native_full])
+    policies
 ;;
 
 let test_turn_uses_one_native_profile () =

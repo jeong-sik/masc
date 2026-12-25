@@ -80,6 +80,18 @@ generic Gate mode:
   rationale and provenance;
 - `Manual`: persist a nonblocking HITL request and return `Deferred`.
 
+An operator's patch may name a judge for the calls of one Keeper: a cable from
+the Keeper's `out.tool_input` to its own `in.tool_run`, whose `judge` is one of
+the patch's `[[judges]]` and whose `when` lists kinds of effect. A judge is a
+model of its own, not a Keeper: it has the instructions of the patch, the call
+and the turn before it, and no tools. A call of a listed kind that reaches the
+Gate is then not asked about in the mode above. The calling turn waits for the
+judge, which lets the call run, stops it with a reason that the Keeper reads, or
+hands it to a person. A judge that gives no verdict stops the call. An approval
+already given for this very call, the Keeper's `always_allow` and an exact Always
+rule stand without a judge. A call that the same request asked about before the
+cable was wired waits for that answer, from a person or `Auto_judge`.
+
 There is no separate effect-request domain object, fixed risk class,
 privileged floor, product-specific exemption, or hidden authorization
 hierarchy. A Gate request references the original registered operation and

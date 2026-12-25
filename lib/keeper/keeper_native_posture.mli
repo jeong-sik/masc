@@ -44,9 +44,10 @@ val resolve
   -> (t, Agent_core.Error.t) result
 (** Resolve the Keeper declaration, approval mode, client capability and
     account boundary before a session claim. The working directory and
-    declared MCP servers come from that same read. Where Patchbay requires
-    human approval or its rules cannot be read, the launch omits external
-    servers the client could call directly. A program-defined posture
+    declared MCP servers come from that same read. Where a patch has a person
+    or a judge decide this Keeper's calls, or the patches cannot be read, the
+    launch omits external servers the client could call directly. A
+    program-defined posture
     opens no profile and never degrades. Failure to load a required profile
     is a configuration error. *)
 

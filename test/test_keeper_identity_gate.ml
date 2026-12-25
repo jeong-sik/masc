@@ -1079,6 +1079,38 @@ let test_missing_result_owner_refuses_before_network () =
    | Error error -> check Alcotest.bool "ownerless request is not retryable" false error.recoverable);
   check Alcotest.int "no session or tool request without a result owner" 0 (List.length !sent)
 
+(* A patch's tool cable answers for an attached service too, whatever the
+   external lane says. A call that its judge stops never leaves. *)
+let test_a_tool_cable_answers_for_a_service () =
+  let base_path = temp_base () in
+  install_queue ~base_path;
+  allow_external ~base_path;
+  project_token ~base_path;
+  Tool_cable_fixture.(write ~base_path (patch ~keeper:keeper_name ()));
+  let tool = offered ~read_only:false "editJiraIssue" in
+  let arguments = `Assoc [ ("key", `String "PK-1") ] in
+  Tool_cable_fixture.(with_host (fun () -> stops ~note:"nobody asked for this")) (fun heard ->
+      let answer, observed =
+        observed_calls (fun () ->
+            execute ~post:(unreachable_transport ()) ~base_path tool arguments)
+      in
+      (match answer with
+       | Ok output -> Alcotest.failf "a stopped call ran: %s" output.Agent_core.Types.content
+       | Error error ->
+           check Alcotest.bool "the Keeper reads why" true
+             (contains ~needle:"nobody asked for this" error.Agent_core.Types.message));
+      let failure = failure_of (the_one_observed_call observed) in
+      check str "the observers hear of a stop"
+        (Tool_result.tool_failure_class_to_string Tool_result.Workflow_rejection)
+        (Tool_result.tool_failure_class_to_string failure.Tool_result.class_);
+      check Alcotest.bool "the judge read which tool of the service" true
+        (contains ~needle:"editJiraIssue"
+           (Yojson.Safe.to_string (Tool_cable_fixture.shown heard "arguments"))));
+  let post, sent = recording_transport () in
+  Tool_cable_fixture.(with_host (fun () -> lets_run)) (fun _ ->
+      ignore (output_ok (execute ~post ~base_path tool arguments)));
+  check Alcotest.int "a call let run goes out once" 1 (List.length (tool_calls sent))
+
 let test_shared_images_are_retained_for_one_call () =
   let module Log = Masc.Keeper_tool_call_log in
   let base_path = temp_base () in
@@ -1684,6 +1716,8 @@ let () =
             `Quick test_opening_the_external_lane_is_its_own_gesture;
           Alcotest.test_case "the external lane defaults to manual" `Quick
             test_the_external_lane_defaults_to_manual;
+          Alcotest.test_case "a tool cable answers for an attached service" `Quick
+            test_a_tool_cable_answers_for_a_service;
         ] );
       ( "the answer",
         [ Alcotest.test_case "a large answer reaches the model as a reference"

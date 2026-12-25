@@ -28,6 +28,12 @@ let start t ~country ~unavailable id =
     let* due = Recordings.due t.db id ~now:(t.now ()) in
     if not (due && Services.can_ask t.services) then Ok None
     else begin
+      (* A search that [sw] does not run any more would never be over. *)
+      let* () =
+        match Eio.Switch.get_error t.sw with
+        | None -> Ok ()
+        | Some over -> Error (Printexc.to_string over)
+      in
       let search, over = Eio.Promise.create () in
       Hashtbl.replace t.open_ id search;
       Eio.Fiber.fork_daemon ~sw:t.sw (fun () ->

@@ -14,7 +14,7 @@ val start :
 (** Looks for the other recordings of a song by {!Radio_search_links.link}. When
     the song is being looked for already, it is that search. [None] when
     {!Radio_store.Recordings.due} says that it is not time, or there is nobody to
-    ask. *)
+    ask. An [Error] when it would start one after the end of [sw]. *)
 
 val wait : search -> (Radio_search_links.linked, string) result
 (** An exception while looking is an [Error] too. *)

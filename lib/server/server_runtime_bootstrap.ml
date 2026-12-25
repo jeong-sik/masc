@@ -1338,8 +1338,12 @@ let initialize_owner_state_blocking
       ~base_path:(Mcp_server.workspace_config state).base_path
       ~interval_sec:(Env_config.Process_memory_log.interval_sec ());
   Log.Server.info "Bootstrap completed in %.1fs" (Eio.Time.now clock -. t1);
-  let stale_threshold_hours = 12 in
   let build = Build_identity.current () in
+  Log.Server.info
+    "Server version %s, commit %s"
+    build.release_version
+    (Option.value build.binary_commit ~default:"not stamped");
+  let stale_threshold_hours = 12 in
   (match build.binary_commit, build.binary_commit_age_seconds with
    | Some binary_commit, Some age
      when age > stale_threshold_hours * Masc_time_constants.hour_int ->

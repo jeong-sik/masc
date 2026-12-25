@@ -485,8 +485,9 @@ let lane_run_detail_as_not_found =
 let lane_run_detail_as_ambiguous =
   Schema.add_type lane_run_detail_result_typ lane_run_detail_ambiguous_typ
 
-(* A list and its page aliases must filter the same rows. Share the verifier
-   snapshots with their own top-level queries, including the skipped-scan rule. *)
+(* A list and its page aliases must filter the same rows. The verifier runs
+   are the reads this request shares with [verificationRuns] and a Goal's
+   [verificationRuns]. *)
 let load_lane_runs_memoized (live : Graphql_request_context.live_ctx) =
   Graphql_request_context.memoize "lane_runs" live.Graphql_request_context.lane_runs_cache (fun () ->
       let mlr_exact_runs =
@@ -494,10 +495,7 @@ let load_lane_runs_memoized (live : Graphql_request_context.live_ctx) =
       in
       let mlr_verification_runs = (Graphql_request_context.load_verification_runs_memoized live).Graphql_request_context.mvr_runs in
       let mlr_goal_verification_runs =
-        (Graphql_request_context.load_goal_verification_runs_memoized live).Graphql_request_context.mgvr_rows
-        |> List.filter_map (function
-          | Goal_verification_run_registry.Review run -> Some run
-          | Goal_verification_run_registry.Scan_skipped _ -> None)
+        (Graphql_request_context.load_goal_verification_runs_memoized live).Graphql_request_context.mgvr_reviews
       in
       { Graphql_request_context.mlr_generated_at = Masc_domain.now_iso ()
       ; mlr_exact_runs

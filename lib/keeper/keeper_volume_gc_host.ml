@@ -99,3 +99,26 @@ let choose_volume_again Apple_container_answered ~base_path ~timeout_sec ~keeper
     ~keeper_name
     ~created_at
 ;;
+
+let old_volumes Apple_container_answered ~base_path ~image ~timeout_sec request =
+  let module Answer = Keeper_microvm_old_volume_answer in
+  let module Removal = Keeper_microvm_old_volume_removal in
+  let locked = Keeper_turn_sandbox_runtime_registry.with_microvm_inventory_lock in
+  let run = run_cli in
+  match (request : Answer.request) with
+  | Answer.Report ->
+    locked (fun () -> Removal.read ~run ~timeout_sec ~base_path ~image)
+    |> Result.map
+         (Answer.listing_to_json ~on_disk:(fun volume ->
+            Keeper_microvm_volume_copying.on_disk ~run ~timeout_sec ~volume))
+  | Answer.Delete volumes ->
+    Ok
+      (Answer.deletion_to_json
+         (locked (fun () -> Removal.delete ~run ~timeout_sec ~base_path ~image ~volumes)))
+  | Answer.Workspace_gone { volume; workspace } ->
+    locked (fun () ->
+      Removal.workspace_is_gone ~run ~timeout_sec ~base_path ~image ~volume ~workspace
+        ~at:(Keeper_meta_contract.now_iso ()))
+    |> Result.map (fun () ->
+      `Assoc [ "volume", `String volume; "gone_workspace", `String workspace ])
+;;

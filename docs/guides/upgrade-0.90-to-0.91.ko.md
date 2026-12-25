@@ -17,12 +17,16 @@
    - **[백업-1]의 `masc-0.89.0-backup.tar`는 `masc-0.90.0-backup.tar`로.** 그대로 두면 0.90.0으로 올릴 때
      만든 백업을 덮어씁니다.
 3. **설정을 고칩니다.** 이 안내의 나머지 절에서 `runtime.toml`과 `.masc`의 파일을 고치라는 것을 합니다.
+   **보관한 Add-on 증거가 있으면 [그 절](#보관한-add-on-증거)의 명령도 이때 실행합니다.** 건너뛰고 0.91.0을
+   켜면 보관한 파일이 지워집니다.
 4. **검사하고 설치합니다.** 0.90 안내의 [4단계](upgrade-0.89-to-0.90.ko.md#4-검사하고-설치하기)에서
    [검사-1], [검사-2], [설치-1]만 차례로 실행합니다. 거기 있는 [고치기-task]는 0.90.0으로 올릴 때의
    일입니다. 검사가 거절하면 고친 뒤에 설치합니다. 설치 끝에 `a carried Add-on package` 경고가 나오면
    [설치-2]도 실행합니다.
-   검사가 `lane-addon tool request owners`를 거절하면 [없앤 Add-on의 요청 기록](#없앤-add-on의-요청-기록)을
-   봅니다. **검사의 `fresh state:` 줄대로 지우지 않습니다.**
+   검사가 `lane-addon tool request owners`를 거절하거나 `unclassified:` 줄에
+   `lane-addons/tool-request-owners-settled`를 적으면
+   [없앤 Add-on의 요청 기록](#없앤-add-on의-요청-기록)을 봅니다. **검사의 `fresh state:` 줄대로 지우지
+   않습니다.**
 5. **켠 뒤** [화면을 새로 엽니다](#켠-뒤).
 
 돌아가려면 [되돌아가야 한다면](#되돌아가야-한다면)을 봅니다.
@@ -138,42 +142,41 @@ Python 확인을 한 번 더 실행해 「괜찮습니다」가 나오는지 봅
 
 ## 없앤 Add-on의 요청 기록
 
-[검사-1]이나 [검사-2]가 `lane-addon tool request owners`를 거절할 때만 봅니다. 서버는 멈춘 채로 둡니다.
+[검사-1]이나 [검사-2]가 `lane-addon tool request owners`를 거절하거나, `unclassified:` 줄에
+`lane-addons/tool-request-owners-settled`를 적을 때만 봅니다. 서버는 멈춘 채로 둡니다.
 
 **거절됐다고 모두 지우지 않습니다.** 지금 쓰는 Task 검증, Goal 검증, Candle 감정, 이미지 읽기의 요청도 같은 곳에
 있고, 본문이 없거나 내용이 틀려도 같은 이름으로 거절합니다. 검사의 `fresh state:` 줄은 거절한 요청 하나가
 아니라 같은 종류의 요청이 모두 든 폴더 둘을 말합니다.
 
-이 변경으로 지울 것은 11월에 없앤 Add-on이 남긴 요청뿐입니다. 0.91.0은 그 Add-on만 쓰던 이벤트
-`preparation_intended`, `preparation_observed`, `replacement_intended`, `replacement_observed`,
-`refusal_settled`를 읽지 않습니다 (#62674). 아래 명령이 그 이벤트가 든 요청의 파일과 종류를 보여 줍니다.
-아무것도 지우지 않습니다.
+이 변경으로 지울 것은 11월에 없앤 Add-on 둘(Curator와 Librarian)이 남긴 것뿐입니다. 0.91.0에는 그 요청을 읽는
+곳이 없습니다 (#62674, #62722). 아래 명령이 그 요청의 파일과 종류를 보여 줍니다. 아무것도 지우지 않습니다.
 
 ```sh
 BASE=/path/to/workspace
 OWNERS="$BASE/.masc/lane-addons/tool-request-owners"
 if [ -d "$OWNERS" ]; then
   find -H "$OWNERS" -type f -name '*.json' -exec jq -r '
-    select(any(.progress[]; .event | IN("preparation_intended", "preparation_observed",
-      "replacement_intended", "replacement_observed", "refusal_settled")))
+    select(.scope == "workspace-curator" or (.scope | startswith("keeper-librarian-")))
     | "\(input_filename)\t\(.scope)"' {} \;
 else
   echo "폴더가 없습니다: $OWNERS"
 fi
 ```
 
-「폴더가 없습니다」가 나오면 `BASE`를 고쳐 다시 실행합니다. `jq`의 오류가 나온 파일은 이 이벤트가 있는지 모르는
-것이므로 지우지 않습니다.
+「폴더가 없습니다」가 나오면 `BASE`를 고쳐 다시 실행합니다. `jq`의 오류가 나온 파일은 종류를 모르는 것이므로
+지우지 않습니다.
 
-- **지웁니다:** 명령에 나온 파일이 검사의 `refusal:` 줄에도 있고, 그 줄이 `unknown request progress event`로
-  끝나고, 종류가 `workspace-curator`이거나 `keeper-librarian-`으로 시작할 때. 그 파일만 지웁니다.
+- **지웁니다:** 명령에 나온 파일이 든 폴더. 한 폴더에는 한 종류의 요청만 있습니다. `tool-request-bodies/`에 이름이
+  같은 폴더가 있으면 그 요청의 본문이니 함께 지웁니다.
+- **지웁니다:** `lane-addons/tool-request-owners-settled` 폴더. 끝난 요청을 옮겨 두던 곳이고 이제 쓰지 않습니다.
+  검사가 거절하지는 않지만, 남아 있으면 `tool-blob-maintenance`가 아무것도 지우지 않습니다.
 - **지우지 않습니다:** 나머지 모두. 이 변경 때문에 거절된 것이 아닙니다. `refusal:` 줄의 까닭을 읽고
   [저장 상태 거절 해결](DURABLE-STORE-HARD-CUT.md#lane-add-on-tool-request-owners)에서 그 까닭만 찾습니다.
   그 문서의 지우는 순서는 폴더를 통째로 지우므로 따르지 않습니다. 까닭을 모르면 설치하지 않고 0.90.0에
   머뭅니다. 아직 설치 전이므로, 3번에서 고친 설정을 되돌리고 서버를 다시 켜면 됩니다.
 
-지운 뒤 [검사-1]과 [검사-2]를 다시 실행하고, 통과하면 「올리는 순서」 4번의 [설치-1]로 돌아갑니다. 지운 요청의
-본문은 `tool-request-bodies/`에 남습니다. 검사는 그것을 거절하지 않으니 그대로 둡니다.
+지운 뒤 [검사-1]과 [검사-2]를 다시 실행하고, 통과하면 「올리는 순서」 4번의 [설치-1]로 돌아갑니다.
 
 ## 켠 뒤
 
@@ -220,6 +223,101 @@ fi
 - **여러 Keeper가 함께 쓰는 로그인:** 0.90.0에는 없는 기능입니다 (#62642, #62652). 함께 쓰게 한 Keeper는
   자기 로그인이 지워지고 함께 쓰는 로그인만 남으므로, 백업 없이 돌아가면 그 서비스에 다시 로그인해야
   합니다.
+
+## 보관한 Add-on 증거
+
+**`masc_lane_evidence`로 보관한 묶음이나, Operator Quiz와 TRPG 테이블에서 `export`로 내보낸 기록이
+있으면 0.91.0을 처음 켜기 전에 아래 명령을 실행합니다.** 그냥 켜면 처음이나 그다음 시작에서 그 파일이
+지워지고, 백업이 없으면 되찾을 수 없습니다 (#62722).
+
+0.91.0은 서버를 시작할 때마다 `.masc/lane-addons`에서 어느 기록도 가리키지 않는 증거 파일(그림, 소리,
+JSON)을 지웁니다. 밖에서 찾을 수 있는 증거에는 지우지 말라는 기록을 따로 남깁니다. 위의 묶음과 내보낸
+기록, 그리고 Add-on이 읽은 글입니다. **0.90.0까지의 버전은 이 기록을 남기지 않습니다.** 아래 명령이 묶음,
+내보낸 기록, 퀴즈가 읽은 글의 기록을 대신 만듭니다.
+
+서버를 멈추고 실행합니다. `BASE`에는 작업 공간의 경로를 적습니다. 지킬 것이 없으면 아무것도 바꾸지
+않으니, 있는지 모르면 실행합니다. 증거가 많으면 1분쯤 걸립니다.
+
+```sh
+BASE=/path/to/workspace
+python3 - "$BASE/.masc/lane-addons" <<'PY'
+import json, os, re, sys
+
+os.umask(0o077)
+root = sys.argv[1]
+if not os.path.isdir(root):
+    sys.exit("폴더가 없습니다: %s\nBASE가 맞으면 Add-on을 쓴 적이 없는 작업 공간입니다. 할 일이 없습니다." % root)
+evidence, preserved = (os.path.join(root, name) for name in ("evidence", "preserved"))
+digest = re.compile(rb"(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])")
+
+def files(folder):
+    for entry in sorted(os.scandir(folder), key=lambda e: e.name) if os.path.isdir(folder) else []:
+        if entry.is_dir(follow_symlinks=False):
+            yield from files(entry.path)
+        elif entry.is_file(follow_symlinks=False):
+            yield entry.path
+
+def read(path):
+    with open(path, "rb") as f:
+        return f.read()
+
+def objects(lines):
+    try:
+        return all(isinstance(json.loads(line), dict) for line in lines)
+    except ValueError:
+        return False
+
+def kind(data):
+    if data.startswith(b'{"instance_id":'):
+        fields = {"instance_id", "binding", "row_ids", "observations"}
+        return "보관한 묶음" if objects([data]) and set(json.loads(data)) == fields else None
+    lines = [line for line in data.split(b"\n") if line.strip()]
+    return "내보낸 기록" if b"\n" in data and lines and objects(lines) else None
+
+stored, keep = {}, {}
+for path in files(evidence):
+    name, extension = os.path.splitext(os.path.basename(path))
+    if extension == ".json":
+        stored[name] = path
+        found = kind(read(path))
+        if found:
+            keep[name] = found
+
+native = os.path.join(root, "native-state")
+for owner in sorted(os.listdir(native)) if os.path.isdir(native) else []:
+    quiz = os.path.join(native, owner, "state", "operator-quiz")
+    for path in files(quiz):
+        for name in digest.findall(read(path)):
+            if name.decode() in stored:
+                keep.setdefault(name.decode(), "퀴즈가 읽은 글")
+
+for name, found in sorted(keep.items(), key=lambda item: (item[1], item[0])):
+    folder = os.path.join(preserved, name[:2])
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, name + ".json")
+    with open(path + ".masc-new", "w", encoding="utf-8") as f:
+        f.write('{"uri":"lane-evidence:%s","sha256":"%s"}' % (name, name))
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(path + ".masc-new", path)
+    print("남깁니다:", found, stored[name])
+print("== 끝: %d개" % len(keep))
+PY
+```
+
+- 나온 줄은 지우지 않도록 해 둔 파일입니다. 줄마다 JSON이 하나씩 든 파일은 내보낸 기록으로 봅니다.
+- 필요 없는 것은 `.masc/lane-addons/preserved/`에서 이름이 같은 기록을 지웁니다. 다음에 서버를 켤 때 그
+  파일도 지워집니다. 증거 파일을 직접 지우지 않습니다.
+- 서버가 시작할 때 몇 개를 지웠는지는 서버 로그에 남습니다.
+- 직접 만든 Add-on이 `read_records`나 `read_file`로 읽은 글은 찾지 않습니다. 그 글도 지키려면 명령의
+  `operator-quiz`를 그 Add-on이 상태 폴더에 만드는 폴더의 이름으로 바꿔 한 번 더 실행합니다.
+- **0.90.0으로 되돌아갈 때:** 0.91.0을 켜기 전의 백업을 풀면 `.masc/lane-addons/preserved` 폴더도 함께
+  없어지니 할 일이 없습니다. 백업을 풀 수 없으면 서버를 멈춘 채로 그 폴더를 `.masc` 밖으로 옮겨 둡니다.
+  **지우지 않습니다.** 다시 올릴 때 씁니다. 0.90.0이 모르는 폴더라, 제자리에 남아 있으면
+  `tool-blob-maintenance`가 아무것도 지우지 않습니다.
+- **되돌아갔다가 0.91.0으로 다시 올릴 때:** 처음 올릴 때처럼 0.91.0을 켜기 전에 합니다. 옮겨 둔 폴더가
+  있으면 제자리에 놓고, 위의 명령을 한 번 더 실행합니다. 0.90.0에서 새로 보관한 것은 그때 기록이
+  생깁니다. 명령은 이미 있는 기록을 지우지 않습니다.
 
 ## 웹 검색 순서
 

@@ -776,7 +776,9 @@ Goal 등)은 정리할 때까지 비어 있거나 오류를 반환합니다.
 
 `v0.90.0`보다 새 버전은 `runtime.toml`의 `[web_search]`에 `provider`나 `fallbacks`가 있으면 켜지지
 않습니다. **설치하기 전에** [0.90.0에서 0.91.0으로 올리기](guides/upgrade-0.90-to-0.91.ko.md)대로
-고칩니다.
+고칩니다. 시작할 때마다 주인 없는 Add-on 증거 파일도 지웁니다. `masc_lane_evidence`로 보관했거나
+`export`로 내보낸 것이 있으면 **처음 켜기 전에** 같은 안내의
+[보관한 Add-on 증거](guides/upgrade-0.90-to-0.91.ko.md#보관한-add-on-증거)대로 지킵니다.
 
 실행 중인 서버는 설치만으로 교체되지 않습니다. 진행 중인 작업을 정리한 뒤 서버를
 재시작하고 `masc --version`, `/health?full=1`, 대시보드를 다시 확인합니다.

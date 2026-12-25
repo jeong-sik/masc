@@ -351,6 +351,7 @@ let redact_approval_lifecycle redaction lifecycle =
   in
   { lifecycle with
     tool_name = Option.map (redact_string redaction) lifecycle.tool_name
+  ; held_tool = Option.map (redact_string redaction) lifecycle.held_tool
   ; call_summary =
       (* For Execute it is the first line of the command. *)
       Option.map

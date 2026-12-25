@@ -15,9 +15,8 @@
     [approval_lifecycle_at_slot] reads the lifecycle stored at a slot: the
     provenance index names the row, and the transcript is read from its end back
     to that row. [approval_continuation_settled] asks the index alone whether
-    the continuation has its row, and [approval_request_call_summary] returns
-    the call summary of the request row. [approval_lifecycle_is_replay] sorts
-    the phases.
+    the continuation has its row, and [approval_request_lifecycle] returns the
+    request row. [approval_lifecycle_is_replay] sorts the phases.
     [Keeper_chat_store] includes this module. *)
 open Keeper_approval_lifecycle
 open Keeper_chat_types
@@ -54,8 +53,8 @@ val approval_continuation_settled :
   approval_id:string ->
   bool
 
-val approval_request_call_summary :
+val approval_request_lifecycle :
   base_dir:string ->
   keeper_name:string ->
   approval_id:string ->
-  string option
+  approval_lifecycle option

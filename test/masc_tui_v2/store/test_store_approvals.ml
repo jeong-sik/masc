@@ -204,9 +204,34 @@ let test_p1_work_inbox_ask_approval_sync () =
         (Some "tool:ap-1") jumped.attention.selected_id)
     [ Work_store.Inbox_rules; Work_store.Inbox_history ]
 
+(* A step that holds another tool's call reads as a step of that tool, not of
+   the operation the approval is stored under. *)
+let test_a_step_reads_as_the_tool_it_holds () =
+  let step ~tool_name ~held_tool : Wire_chat_history.approval_step =
+    { tool_name = Some tool_name
+    ; held_tool
+    ; phase = Keeper_approval_lifecycle.Approval_resolved_approved
+    ; decided_by = Some Keeper_approval_lifecycle.Auto_judge
+    ; call_summary = None
+    }
+  in
+  let held =
+    Approval_step_words.line
+      (step ~tool_name:"outside_text_auto" ~held_tool:(Some "WebSearch"))
+  in
+  Alcotest.(check bool) "as the held tool" true
+    (Say.equal held
+       (Approval_step_words.line (step ~tool_name:"WebSearch" ~held_tool:None)));
+  Alcotest.(check bool) "not as the operation" false
+    (Say.equal held
+       (Approval_step_words.line (step ~tool_name:"outside_text_auto" ~held_tool:None)))
+;;
+
 let suites =
   [ ( "approvals"
-    , [ Alcotest.test_case "P1 #2: Work_inbox Ask/Approval focus, choice & copy sync"
+    , [ Alcotest.test_case "a step reads as the tool it holds" `Quick
+            test_a_step_reads_as_the_tool_it_holds
+      ; Alcotest.test_case "P1 #2: Work_inbox Ask/Approval focus, choice & copy sync"
             `Quick test_p1_work_inbox_ask_approval_sync
       ; Alcotest.test_case
             "Wave 4 Layer 2: HITL Gate CRUD/modes/retry, Tools quality & MCP executor"

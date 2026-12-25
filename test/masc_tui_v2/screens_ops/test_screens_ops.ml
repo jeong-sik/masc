@@ -3397,6 +3397,7 @@ let test_tool_expand_live_trace_pagination_and_row_count_parity () =
           Wire_chat_history.Role_approval
             {
               tool_name = Some "bash";
+              held_tool = None;
               phase = Keeper_approval_lifecycle.Approval_requested;
               decided_by = None;
               call_summary = Some "git status";

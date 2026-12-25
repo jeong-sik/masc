@@ -49,6 +49,7 @@ type chat_peer =
 
 type approval_step = {
   tool_name : string option;
+  held_tool : string option;
   phase : Keeper_approval_lifecycle.approval_lifecycle_phase;
   decided_by : Keeper_approval_lifecycle.decision_source option;
   call_summary : string option;
@@ -240,8 +241,9 @@ let decode_system_role json =
           Keeper_approval_lifecycle.decision_source_of_string step
       in
       let* tool_name = optional_nonblank_string step "tool_name" in
+      let* held_tool = optional_nonblank_string step "held_tool" in
       let* call_summary = optional_nonblank_string step "call_summary" in
-      Ok (Role_approval { tool_name; phase; decided_by; call_summary })
+      Ok (Role_approval { tool_name; held_tool; phase; decided_by; call_summary })
 
 let decode_chat_role json =
   let* raw = required_string_field json "role" in

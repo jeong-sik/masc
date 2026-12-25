@@ -220,6 +220,7 @@ let test_approval_row_once () =
   let lifecycle : K.approval_lifecycle =
     { approval_id = "approval-row"
     ; tool_name = Some "Write"
+    ; held_tool = None
     ; phase = Keeper_approval_lifecycle.Approval_requested
     ; artifact_ref = None
     ; call_summary = None

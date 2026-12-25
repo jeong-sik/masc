@@ -66,6 +66,7 @@ type stream_lifecycle_event =
 type approval_lifecycle =
   { approval_id : string
   ; tool_name : string option
+  ; held_tool : string option
   ; phase : approval_lifecycle_phase
   ; artifact_ref : Tool_output.artifact_ref option
   ; call_summary : string option

@@ -51,6 +51,13 @@ let scoped_review operation =
 
 let is_scoped_review operation = Option.is_some (scoped_review operation)
 
+let held_tool_key = "tool"
+
+let held_tool ~operation ~input =
+  Option.bind (scoped_review operation) (fun (Person_only | Judge_first) ->
+    Json_util.get_string_nonempty input held_tool_key)
+;;
+
 let connector_reaction_gate_operation = "connector_reaction"
 
 let connector_thread_gate_operation = "connector_thread"

@@ -199,6 +199,8 @@ let record_pending ~call_summary (entry : pending_approval) =
        ~keeper_name:entry.keeper_name
        { Keeper_chat_store.approval_id = entry.id
        ; tool_name = Some entry.tool_name
+       ; held_tool =
+           Keeper_gate_types.held_tool ~operation:entry.tool_name ~input:entry.input
        ; phase = Keeper_approval_lifecycle.Approval_requested
        ; artifact_ref = None
        ; call_summary
@@ -268,12 +270,8 @@ let record_summary_updated ~now (entry : pending_approval) =
 (* An outside-text review is queued under the Gate operation that asks it. Its
    input names the tool it holds, and the decision history shows that name. *)
 let held_tool_field (entry : pending_approval) =
-  if Keeper_gate_types.is_scoped_review entry.tool_name
-  then (
-    match Json_util.assoc_string_opt "tool" entry.input with
-    | Some tool -> [ "held_tool", `String tool ]
-    | None -> [])
-  else []
+  Keeper_gate_types.held_tool ~operation:entry.tool_name ~input:entry.input
+  |> Json_util.string_field_if_present "held_tool"
 ;;
 
 (* The decision's [Resolved] row, without any broadcast. [attempt] says
@@ -363,17 +361,25 @@ let resolve_entry
   resolved_receipt
 ;;
 
-(* Every phase row after the request copies the request row's line. The
-   producer stated it once, on the Gate request, and only [record_pending] had
-   it in hand; a resolution, replay, or continuation writer has the approval id
-   and nothing of the producer, so it reads the stored statement back rather
-   than deriving one from the input. [None] when the request row is absent or
-   carried none. *)
-let requested_call_summary ~base_path ~keeper_name ~approval_id =
-  Keeper_chat_store.approval_request_call_summary
-    ~base_dir:base_path
-    ~keeper_name
-    ~approval_id
+type requested_call =
+  { held_tool : string option
+  ; call_summary : string option
+  }
+
+(* Every phase row after the request copies what the request row says of the
+   call. Only [record_pending] had the request in hand; a resolution, replay,
+   or continuation writer has the approval id and nothing of the producer, so
+   it reads the stored row back rather than deriving either from the input.
+   Both are [None] when the request row is absent. *)
+let requested_call ~base_path ~keeper_name ~approval_id =
+  match
+    Keeper_chat_store.approval_request_lifecycle
+      ~base_dir:base_path
+      ~keeper_name
+      ~approval_id
+  with
+  | None -> { held_tool = None; call_summary = None }
+  | Some { Keeper_chat_store.held_tool; call_summary; _ } -> { held_tool; call_summary }
 ;;
 
 let ensure_resolution_chat_projection
@@ -389,14 +395,16 @@ let ensure_resolution_chat_projection
     | Decision.Approve -> Keeper_approval_lifecycle.Approval_resolved_approved
     | Decision.Reject _ -> Keeper_approval_lifecycle.Approval_resolved_rejected
   in
+  let { held_tool; call_summary } = requested_call ~base_path ~keeper_name ~approval_id in
   append_chat_projection
     ~base_path
     ~keeper_name
     { Keeper_chat_store.approval_id
     ; tool_name
+    ; held_tool
     ; phase
     ; artifact_ref = None
-    ; call_summary = requested_call_summary ~base_path ~keeper_name ~approval_id
+    ; call_summary
     ; decided_by
     }
 ;;
@@ -409,7 +417,7 @@ let replay_chat_projection
       ~tool_name
       ~outcome
   =
-  let call_summary = requested_call_summary ~base_path ~keeper_name ~approval_id in
+  let { held_tool; call_summary } = requested_call ~base_path ~keeper_name ~approval_id in
   let phase, artifact_ref =
     match outcome with
     | Replay_applied { artifact_ref; retained_artifacts = _ } ->
@@ -427,6 +435,7 @@ let replay_chat_projection
     ~lifecycle:
       { Keeper_chat_store.approval_id
       ; tool_name
+      ; held_tool
       ; phase
       ; artifact_ref = Some artifact_ref
       ; call_summary
@@ -480,6 +489,7 @@ let project_settled_continuation
   | Continuation_waiting_for_replay -> Ok Continuation_not_ready
   | Continuation_left_for_next_turn -> Ok Continuation_left
   | Continuation_ready tool_name ->
+    let { held_tool; call_summary } = requested_call ~base_path ~keeper_name ~approval_id in
     Result.map
       (fun result -> Continuation_appended result)
       (Keeper_chat_store.append_approval_lifecycle_once
@@ -488,10 +498,10 @@ let project_settled_continuation
          ~lifecycle:
            { Keeper_chat_store.approval_id
            ; tool_name
+           ; held_tool
            ; phase
            ; artifact_ref = None
-           ; call_summary =
-               requested_call_summary ~base_path ~keeper_name ~approval_id
+           ; call_summary
            ; decided_by = None
            })
 ;;

@@ -1504,6 +1504,7 @@ let test_window_keeps_tool_lines_of_retained_turns () =
       let lifecycle : K.approval_lifecycle =
         { approval_id = "appr_window"
         ; tool_name = Some "Execute"
+        ; held_tool = None
         ; phase = Keeper_approval_lifecycle.Approval_resolved_approved
         ; artifact_ref = None
         ; call_summary = None
@@ -4552,6 +4553,7 @@ let test_approval_lifecycle_rows_are_typed_idempotent_system_receipts () =
       let resolved : K.approval_lifecycle =
         { approval_id
         ; tool_name = Some "Execute"
+        ; held_tool = None
         ; phase = Keeper_approval_lifecycle.Approval_resolved_approved
         ; artifact_ref = None
         ; call_summary = None
@@ -4589,6 +4591,7 @@ let test_approval_lifecycle_rows_are_typed_idempotent_system_receipts () =
       let replay : K.approval_lifecycle =
         { approval_id
         ; tool_name = Some "Execute"
+        ; held_tool = None
         ; phase = Keeper_approval_lifecycle.Approval_replay_applied
         ; artifact_ref = Some artifact_ref
         ; call_summary = None
@@ -4601,6 +4604,7 @@ let test_approval_lifecycle_rows_are_typed_idempotent_system_receipts () =
       let continuation : K.approval_lifecycle =
         { approval_id
         ; tool_name = Some "Execute"
+        ; held_tool = None
         ; phase = Keeper_approval_lifecycle.Approval_continuation_recorded
         ; artifact_ref = None
         ; call_summary = None
@@ -4657,6 +4661,7 @@ let test_approval_lifecycle_redacts_and_compares_artifact_preview () =
       let lifecycle : K.approval_lifecycle =
         { approval_id = "appr_preview_redaction"
         ; tool_name = Some ("Execute " ^ secret)
+        ; held_tool = None
         ; phase = Keeper_approval_lifecycle.Approval_replay_applied
         ; artifact_ref = Some artifact_ref
         ; call_summary = Some ("git log -- " ^ secret)
@@ -4703,8 +4708,8 @@ let test_the_approval_row_masks_the_secrets_of_its_command () =
       in
       let approval_id = "appr_command_secret" in
       let row phase call_summary : K.approval_lifecycle =
-        { approval_id; tool_name = Some "Execute"; phase; artifact_ref = None; call_summary
-        ; decided_by = None }
+        { approval_id; tool_name = Some "Execute"; held_tool = None; phase
+        ; artifact_ref = None; call_summary; decided_by = None }
       in
       let append lifecycle =
         match K.append_approval_lifecycle_once ~base_dir ~keeper_name ~lifecycle with
@@ -4714,7 +4719,9 @@ let test_the_approval_row_masks_the_secrets_of_its_command () =
       append
         (row Keeper_approval_lifecycle.Approval_requested (Some (command value known)));
       let shown = Some (command "[REDACTED]" "[REDACTED]") in
-      let copied = K.approval_request_call_summary ~base_dir ~keeper_name ~approval_id
+      let copied =
+        Option.bind (K.approval_request_lifecycle ~base_dir ~keeper_name ~approval_id)
+          (fun request -> request.K.call_summary)
       in
       Alcotest.(check (option string)) "the line a later row copies" shown copied;
       append (row Keeper_approval_lifecycle.Approval_resolved_approved copied);
@@ -4748,6 +4755,7 @@ let test_approval_replay_reconciliation_appends_one_typed_correction () =
       let stale : K.approval_lifecycle =
         { approval_id = "appr_replay_correction"
         ; tool_name = Some "tool_execute"
+        ; held_tool = None
         ; phase = Keeper_approval_lifecycle.Approval_replay_failed
         ; artifact_ref = Some (artifact_ref 'd' 955)
         ; call_summary = None
@@ -4878,6 +4886,7 @@ let test_all_replay_terminal_phases_roundtrip () =
           let lifecycle : K.approval_lifecycle =
             { approval_id = Printf.sprintf "appr_phase_%d" index
             ; tool_name = Some "Execute"
+            ; held_tool = None
             ; phase
             ; artifact_ref = Some artifact_ref
             ; call_summary = None

@@ -53,8 +53,13 @@ let line (step : Wire_chat_history.approval_step) =
   in
   (* A tool's name and a command line come from outside the terminal. *)
   let shown text = Chat_secrets.scrub_secrets_in_text text |> Text_util.sanitize_single_line in
+  let tool =
+    match step.held_tool with
+    | Some _ as held -> held
+    | None -> step.tool_name
+  in
   let named =
-    List.filter_map Fun.id [ step.tool_name; what_it_does ]
+    List.filter_map Fun.id [ tool; what_it_does ]
     |> List.map (fun text -> Say.literal (shown text))
   in
   Say.concat ~sep:" · " (said step :: named)

@@ -1259,6 +1259,7 @@ let test_canonical_replay_repairs_stale_chat_receipt_once () =
        let stale_lifecycle : Chat_store.approval_lifecycle =
          { approval_id
          ; tool_name = Some "external-effect"
+         ; held_tool = None
          ; phase = Keeper_approval_lifecycle.Approval_replay_failed
          ; artifact_ref = Some stale_ref
          ; call_summary = None

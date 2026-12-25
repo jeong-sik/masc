@@ -113,6 +113,7 @@ let test_rows_without_a_message_are_left_out () =
   let approval : Store.approval_lifecycle =
     { approval_id = "approval-1"
     ; tool_name = Some "masc_exec"
+    ; held_tool = None
     ; phase = Approval_requested
     ; artifact_ref = None
     ; call_summary = None

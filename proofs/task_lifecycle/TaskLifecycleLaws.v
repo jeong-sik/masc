@@ -1189,6 +1189,40 @@ Proof.
   rewrite F. reflexivity.
 Qed.
 
+Lemma installs_apart tid other next moved rows :
+  key tid <> key other ->
+  install tid next (install other moved rows) = install other moved (install tid next rows).
+Proof.
+  intro Diff. unfold install. rewrite !map_map. apply map_ext. intro r.
+  assert (Mine : hit other (tid, next) = false).
+  { destruct (hit other (tid, next)) eqn:H; [apply same_key in H; contradiction|reflexivity]. }
+  assert (Theirs : hit tid (other, moved) = false).
+  { destruct (hit tid (other, moved)) eqn:H; [apply same_key in H; simpl in H; congruence|reflexivity]. }
+  unfold replace_if_selected.
+  destruct (hit other r) eqn:O; destruct (hit tid r) eqn:T;
+    rewrite ?Mine, ?Theirs, ?O, ?T; try reflexivity.
+  apply same_key in O. apply same_key in T. congruence.
+Qed.
+
+Definition moved (rows : list (task_id * st_t)) (moves : list (task_id * st_t)) :=
+  fold_left (fun rows move => install (fst move) (snd move) rows) moves rows.
+
+(** A move can be decided on one read of the rows and written on a later one.
+    When only other Tasks moved in between, this Task reads the same, and the
+    rows end as if the others had moved after it. *)
+Theorem moves_of_other_tasks_do_not_matter tid next moves : forall rows,
+  Forall (fun move => key tid <> key (fst move)) moves ->
+  lookup tid (moved rows moves) = lookup tid rows /\
+  install tid next (moved rows moves) = moved (install tid next rows) moves.
+Proof.
+  induction moves as [|[other st] moves IH]; intros rows Apart; [split; reflexivity|].
+  inversion Apart as [|? ? Diff Rest]; subst. simpl in Diff.
+  destruct (IH (install other st rows) Rest) as [Read Write].
+  unfold moved in *. simpl. rewrite Read, Write. split.
+  - apply commit_frame. congruence.
+  - now rewrite installs_apart by exact Diff.
+Qed.
+
 (** One [Commit] is a decision on the locked primary snapshot. A fresh
     auto-start has two consecutive decisions at the same key. Absence,
     ambiguity and refused decisions cannot add an authorization. *)
@@ -1408,6 +1442,100 @@ Qed.
 
 End Ownership.
 End Core.
+
+(** ** Reading what a submission names
+
+    Reading a producer's files can take minutes, and one lock covers every
+    Task. So no lock is held for it. The first look at the Task, under the
+    lock, says what has to be read and gives the lock back with nothing
+    written. The look after the reading decides again, from the Task as it is
+    by then. It writes what was read, or nothing. *)
+Module Reading.
+
+Inductive step (obligation evidence : Type) :=
+| Commit (request : option (obligation * evidence))
+| Read (needed : obligation)
+| Overtaken.
+Arguments Commit {obligation evidence} _.
+Arguments Read {obligation evidence} _.
+Arguments Overtaken {obligation evidence}.
+
+Section Look.
+Context {obligation evidence : Type}.
+Variable same : obligation -> obligation -> bool.
+
+(** [read] is the evidence read before this look and the obligation it was
+    read for. [needed] is the obligation that this look decided, for a move
+    that needs evidence. *)
+Definition next (read : option (obligation * evidence)) (needed : option obligation)
+    : step obligation evidence :=
+  match read, needed with
+  | None, None => Commit None
+  | None, Some o => Read o
+  | Some (read_for, found), Some o =>
+      if same read_for o then Commit (Some (o, found)) else Overtaken
+  | Some _, None => Overtaken
+  end.
+
+Theorem a_request_holds_what_was_read_for_it read needed o found :
+  next read needed = Commit (Some (o, found)) <->
+  needed = Some o /\ exists read_for, read = Some (read_for, found) /\ same read_for o = true.
+Proof.
+  unfold next. destruct read as [[r f]|], needed as [n|].
+  - destruct (same r n) eqn:S; split.
+    + intro H. inversion H; subst. eauto.
+    + intros [N (r' & R & _)]. inversion N; inversion R; subst. reflexivity.
+    + discriminate.
+    + intros [N (r' & R & S')]. inversion N; inversion R; subst. congruence.
+  - split; [discriminate|intros [F _]; discriminate].
+  - split; [discriminate|intros [_ (r' & R & _)]; discriminate].
+  - split; [discriminate|intros [F _]; discriminate].
+Qed.
+
+Theorem no_submission_commits_without_evidence read needed :
+  next read needed = Commit None <-> read = None /\ needed = None.
+Proof.
+  unfold next. destruct read as [[r f]|], needed as [n|];
+    [destruct (same r n)| | |]; intuition discriminate.
+Qed.
+
+(** One reading is enough: a look that has something read never asks for more. *)
+Theorem only_the_first_look_reads read needed o :
+  next read needed = Read o <-> read = None /\ needed = Some o.
+Proof.
+  unfold next. destruct read as [[r f]|], needed as [n|];
+    [destruct (same r n)| | |]; intuition congruence.
+Qed.
+
+Theorem overtaken_iff read needed :
+  next read needed = Overtaken <->
+  exists read_for found, read = Some (read_for, found) /\
+    forall o, needed = Some o -> same read_for o = false.
+Proof.
+  unfold next. destruct read as [[r f]|], needed as [n|].
+  - destruct (same r n) eqn:S; split; try discriminate.
+    + intros (r' & f' & R & Moved). inversion R; subst.
+      specialize (Moved _ eq_refl). congruence.
+    + intros _. exists r, f. split; [reflexivity|]. intros o E. inversion E; subst. exact S.
+    + reflexivity.
+  - split; [|reflexivity]. intros _. exists r, f. split; [reflexivity|discriminate].
+  - split; [discriminate|intros (r' & f' & R & _); discriminate].
+  - split; [discriminate|intros (r' & f' & R & _); discriminate].
+Qed.
+End Look.
+
+(** A caller may name the backlog version that it decided on. The first look
+    holds it to that. Other Tasks move while the evidence is read, and the
+    version moves with them. What the caller decided still stands when its own
+    Task did not change ([moves_of_other_tasks_do_not_matter]). [unchanged]
+    is that comparison, and there is none at the first look. *)
+Definition version_stands (at_version : bool) (unchanged : option bool) : bool :=
+  at_version || match unchanged with Some same => same | None => false end.
+
+Theorem version_stands_iff at_version unchanged :
+  version_stands at_version unchanged = true <-> at_version = true \/ unchanged = Some true.
+Proof. destruct at_version, unchanged as [[]|]; simpl; intuition discriminate. Qed.
+End Reading.
 
 (** Authority of a verdict read by a previous recovery pass. The locked
     pending relation is the source for a new publication. A queue dedup key,

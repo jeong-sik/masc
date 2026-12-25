@@ -239,8 +239,8 @@ let test_interleaved_verdict () =
     in
     let submitted () =
       let prepared = ref None in
-      ignore (require (submit (fun ~task:_ ~assignee ~verification_id ~claim:_ ->
-        prepared := Some (assignee, verification_id); Ok ())));
+      ignore (require (submit (fun ~task_id:_ ~assignee ~verification_id ~claim:_ ->
+        prepared := Some (assignee, verification_id); Ok (fun ~task:_ -> Ok ()))));
       match status () with
       | D.AwaitingVerification {assignee; verification_id; _}
         when !prepared = Some (assignee, verification_id) && String.equal assignee owner ->
@@ -251,8 +251,14 @@ let test_interleaved_verdict () =
     start other_id;
     let other = task other_id in
     let before = read () in
-    let failed = submit (fun ~task:_ ~assignee:_ ~verification_id:_ ~claim:_ -> Error "offline") in
-    Alcotest.(check bool) "preparation failure" true (Result.is_error failed && read () = before);
+    let check_refused label prepare =
+      let refused = Result.is_error (submit prepare) in
+      Alcotest.(check bool) label true (refused && read () = before)
+    in
+    check_refused "evidence that could not be read"
+      (fun ~task_id:_ ~assignee:_ ~verification_id:_ ~claim:_ -> Error "offline");
+    check_refused "request that could not be written"
+      (fun ~task_id:_ ~assignee:_ ~verification_id:_ ~claim:_ -> Ok (fun ~task:_ -> Error "full"));
     let second = submitted () in
     let verdict authority verification_id verdict =
       Workspace_task.commit_verdict_r config ~task_id ~verification_id ~authority ~verdict ()

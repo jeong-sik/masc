@@ -145,21 +145,23 @@ let handle_transition ~tool_name ~start_time ctx args =
      diagnostic read failure does not reject submission; cancellation still
      propagates through the existing preparation/commit boundary. *)
   let submission_receipt = ref None in
-  let prepare_verification_request ~task ~assignee ~verification_id ~claim =
+  let prepare_verification_request ~task_id ~assignee ~verification_id ~claim =
     let open Result.Syntax in
-    let* () = (Atomic.get Workspace_hooks.verification_submit_request_fn)
-      ctx.config ~task ~assignee ~verification_id ~claim in
-    let receipt = match Workspace_verification_store.submission_receipt
-      ~base_path:ctx.config.base_path ~request_id:verification_id
-      ~task_id ~worker:assignee with
-      | Ok receipt -> receipt
-      | Error reason -> `Assoc ["verification_id", `String verification_id;
-          "diagnostics_unavailable", `String
-            (Workspace_verification_store.evidence_access_failure_to_string
-              ~request_id:verification_id reason)]
-    in
-    submission_receipt := Some receipt;
-    Ok ()
+    let* write_request = (Atomic.get Workspace_hooks.verification_prepare_request_fn)
+      ctx.config ~task_id ~assignee ~verification_id ~claim in
+    Ok (fun ~task ->
+      let* () = write_request ~task in
+      let receipt = match Workspace_verification_store.submission_receipt
+        ~base_path:ctx.config.base_path ~request_id:verification_id
+        ~task_id ~worker:assignee with
+        | Ok receipt -> receipt
+        | Error reason -> `Assoc ["verification_id", `String verification_id;
+            "diagnostics_unavailable", `String
+              (Workspace_verification_store.evidence_access_failure_to_string
+                ~request_id:verification_id reason)]
+      in
+      submission_receipt := Some receipt;
+      Ok ())
   in
   let result =
     Workspace.transition_task_r

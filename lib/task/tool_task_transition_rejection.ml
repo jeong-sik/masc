@@ -13,6 +13,7 @@ let payload (rejection : Masc_domain.Task_error.transition_rejected) =
       [ "current_assignee", `String current_assignee ]
     | Masc_domain.Task_error.Claim_required ->
       "task_submit_requires_claimed_or_started", Some true, []
+    | Masc_domain.Task_error.Overtaken -> "task_submit_overtaken", Some true, []
   in
   Workflow_rejection_payload.payload
     ~rule_id ?recoverable

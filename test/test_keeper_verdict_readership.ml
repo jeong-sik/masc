@@ -173,10 +173,11 @@ let with_rejection f =
   let resubmit () =
     ignore (checked (Workspace.transition_task_r config ~agent_name:keeper_name ~task_id
       ~action:D.Submit_for_verification
-      ~prepare_verification_request:(fun ~task ~assignee ~verification_id ~claim:_ ->
-        Verification.create_request ~base_path ~request_id:verification_id
-          ~task_id:task.D.id ~output:(`Assoc []) ~criteria:[] ~worker:assignee ()
-        |> Result.map (fun _ -> ()))
+      ~prepare_verification_request:(fun ~task_id ~assignee ~verification_id ~claim:_ ->
+        Ok (fun ~task:_ ->
+          Verification.create_request ~base_path ~request_id:verification_id
+            ~task_id ~output:(`Assoc []) ~criteria:[] ~worker:assignee ()
+          |> Result.map (fun _ -> ())))
       ~notes:"note:review the revised evidence" ()))
   in
   f ~base_path ~keepers_dir ~source ~resubmit config

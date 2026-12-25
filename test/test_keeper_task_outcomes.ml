@@ -1205,19 +1205,20 @@ let peer_review_contract : Masc_domain.task_contract =
   ; verify_gate_evidence = []
   }
 
-(* [verification_submit_request_fn] defaults to an error and is filled at boot
+(* [verification_prepare_request_fn] defaults to an error and is filled at boot
    by the server (`Verification_run_registry.install_global`). These two cases
    exercise the outcome the task tool returns, not the storage boundary behind
    it, so they stand in a persisting hook for the duration. Restored after, so
    a case that should see the absent-hook error still does. *)
 let with_verification_persistence f =
-  let previous = Atomic.get Workspace_hooks.verification_submit_request_fn in
+  let previous = Atomic.get Workspace_hooks.verification_prepare_request_fn in
   Atomic.set
-    Workspace_hooks.verification_submit_request_fn
-    (fun _config ~task:_ ~assignee:_ ~verification_id:_ ~claim:_ -> Ok ());
+    Workspace_hooks.verification_prepare_request_fn
+    (fun _config ~task_id:_ ~assignee:_ ~verification_id:_ ~claim:_ ->
+       Ok (fun ~task:_ -> Ok ()));
   Fun.protect
     ~finally:(fun () ->
-      Atomic.set Workspace_hooks.verification_submit_request_fn previous)
+      Atomic.set Workspace_hooks.verification_prepare_request_fn previous)
     f
 ;;
 
@@ -1279,10 +1280,10 @@ let test_contract_done_submits_for_verification () =
 
 let test_done_receipt_is_bound_to_the_captured_request () =
   let base_path = temp_dir () in
-  let previous = Atomic.get Workspace_hooks.verification_submit_request_fn in
+  let previous = Atomic.get Workspace_hooks.verification_prepare_request_fn in
   let notify_previous = Atomic.get Workspace_hooks.verification_notify_submit_fn in
   Fun.protect ~finally:(fun () ->
-    Atomic.set Workspace_hooks.verification_submit_request_fn previous;
+    Atomic.set Workspace_hooks.verification_prepare_request_fn previous;
     Atomic.set Workspace_hooks.verification_notify_submit_fn notify_previous;
     cleanup_dir base_path) (fun () ->
     let config = Masc.Workspace.default_config base_path in
@@ -1294,19 +1295,19 @@ let test_done_receipt_is_bound_to_the_captured_request () =
     (match Masc.Workspace.claim_task_r config ~agent_name ~task_id:"task-001" () with
      | Ok _ -> () | Error err -> fail (Masc_domain.masc_error_to_string err));
     let prepared = ref [] in
-    Atomic.set Workspace_hooks.verification_submit_request_fn
-      (fun config ~(task : Masc_domain.task) ~assignee ~verification_id ~claim:_ ->
+    Atomic.set Workspace_hooks.verification_prepare_request_fn
+      (fun config ~task_id ~assignee ~verification_id ~claim:_ -> Ok (fun ~task:_ ->
         let open Workspace_verification_store in
         let items = [Evidence_artifact { reference = "artifact:repo/present";
             content = "private artifact body"; bytes = 21 };
           Evidence_artifact_unreadable { reference = "artifact:evidence/missing";
             reason = Evidence_read_error ("No such file: " ^ verification_id) }] in
         match Masc.Verification.create_request ~base_path:config.base_path
-          ~task_id:task.id ~request_id:verification_id ~worker:assignee ~criteria:[]
+          ~task_id ~request_id:verification_id ~worker:assignee ~criteria:[]
           ~output:(`Assoc ["submitted_evidence", `List
             (List.map submitted_evidence_item_to_yojson items)]) () with
         | Error detail -> Error detail
-        | Ok _ -> prepared := verification_id :: !prepared; Ok ());
+        | Ok _ -> prepared := verification_id :: !prepared; Ok ()));
     (* Notification removes the saved request. The receipt must already have
        captured this request's metadata, independent of subsequent state. *)
     Atomic.set Workspace_hooks.verification_notify_submit_fn

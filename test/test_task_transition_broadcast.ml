@@ -82,7 +82,9 @@ let contents config ~baseline_seq =
 (* Every transition into [AwaitingVerification] persists a request before it
    commits, and this suite has no verification store. The stub stands in for
    one and writes nothing, so the path under test is unchanged. *)
-let stub_verification_request ~task:_ ~assignee:_ ~verification_id:_ ~claim:_ = Ok ()
+let stub_verification_request ~task_id:_ ~assignee:_ ~verification_id:_ ~claim:_ =
+  Ok (fun ~task:_ -> Ok ())
+;;
 
 let transition config ~task_id ~action
       ?prepare_verification_request ?(reason = "") ?(notes = "") () =

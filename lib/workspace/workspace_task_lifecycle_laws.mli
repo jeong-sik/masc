@@ -128,6 +128,20 @@ val focus_after_rejection :
   ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a2 -> 'a2) -> 'a1 -> 'a2
   -> 'a2 option -> ('a2 * ('a1, 'a3, 'a4, 'a5) status) list -> 'a2
 
+module Reading :
+ sig
+  type ('obligation, 'evidence) step =
+  | Commit of ('obligation * 'evidence) option
+  | Read of 'obligation
+  | Overtaken
+
+  val next :
+    ('a1 -> 'a1 -> bool) -> ('a1 * 'a2) option -> 'a1 option -> ('a1, 'a2)
+    step
+
+  val version_stands : bool -> bool option -> bool
+ end
+
 module VerdictDelivery :
  sig
   type standing =

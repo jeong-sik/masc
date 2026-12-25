@@ -29,7 +29,7 @@
 
 | 층 | 어디 | 무엇을 다시 정하나 |
 |---|---|---|
-| 제출 | `lib/verification_protocol.ml:126` `create_submit_request`, `Workspace_verification_store.snapshot_submitted_evidence*` | `artifact:` 와 board·fusion·task 만 푼다. URL 은 `note:` 안에 풀리지 않은 채 남는다 |
+| 제출 | `lib/verification_protocol.ml` `prepare_submit_request`, `Workspace_verification_store.snapshot_submitted_evidence*` | `artifact:` 와 board·fusion·task 만 푼다. URL 은 `note:` 안에 풀리지 않은 채 남는다 |
 | 검증 시작 | `lib/verification_authority_tools.ml` `create_task_review`, `root_layout` | producer root 의 유무를 다시 정하고 lookup 문단 세 종류 중 하나를 프롬프트에 넣는다 |
 | 검증 중 | `Read_file`·`Search_files`·`Web_fetch` | 판정자가 같은 증거를 다시 읽는다. 결과는 발췌만 남는다 |
 | 프롬프트 | `config/prompts/verification.md:12` | 「스냅샷은 제출 시점, 조회 결과는 조회 시점의 상태입니다」. 둘이 다를 때를 LLM 에게 맡긴다. lookup 절과 posture 절이 그 차이를 설명한다 |
@@ -64,7 +64,7 @@
 
 ### D1. 참조는 경계 하나에서 모델 호출 전에 풀린다
 
-- 경계는 `Verification_protocol.create_submit_request` 하나다. 들어오는 길은 둘이다. Keeper 의 `keeper_task_done` 과 MCP 의 `masc_transition submit_for_verification` 다. Goal 의 증명 요청은 7층에서 같은 resolver 를 부른다.
+- 경계는 `Verification_protocol.prepare_submit_request` 하나다. 들어오는 길은 둘이다. Keeper 의 `keeper_task_done` 과 MCP 의 `masc_transition submit_for_verification` 다. Goal 의 증명 요청은 7층에서 같은 resolver 를 부른다.
 - 입력은 생산자가 낸 참조 목록이다. 모두 `classify_evidence_reference` 하나로 가른다.
 - 출력은 기록이다. 참조 하나가 `Read` 아니면 `Unreadable` 이다. 모델을 부르기 전에 정해지고 요청과 함께 영속된다(`docs/constitution.xml` 의 `persist_before_model_call`).
 

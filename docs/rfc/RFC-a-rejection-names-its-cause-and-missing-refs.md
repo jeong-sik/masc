@@ -99,7 +99,7 @@ REJECT 는 선택으로 세 목록을 싣는다. 논문의 ErrorObject 가 싣�
 
 ### D3. 같은 입력의 재제출은 경계에서 형식으로 거절한다 (운영자 결정)
 
-직전 거절의 제출과 풀린 증거 스냅샷(참조와 내용 해시)이 같은 재제출은 `create_submit_request` 에서 거절한다. 새 규칙 아이디 하나(`task_submit_repeats_rejected_evidence`, `error_class: "deterministic"`, `recoverable: true`)에 직전 `verification_id` 를 실는다. 선례는 같은 자리의 `unresolvable_evidence_ref` 다. 판정자가 못 읽을 참조를 제출 때 거절한 것과 같은 급이다. 제출을 거절하는 정책이라 증거 경계 RFC 의 D3 처럼 운영자가 정한다. 사람 판정이 같은 증거로 다시 내라고 한 경우의 출구도 그때 정한다.
+직전 거절의 제출과 풀린 증거 스냅샷(참조와 내용 해시)이 같은 재제출은 `prepare_submit_request` 에서 거절한다. 새 규칙 아이디 하나(`task_submit_repeats_rejected_evidence`, `error_class: "deterministic"`, `recoverable: true`)에 직전 `verification_id` 를 실는다. 선례는 같은 자리의 `unresolvable_evidence_ref` 다. 판정자가 못 읽을 참조를 제출 때 거절한 것과 같은 급이다. 제출을 거절하는 정책이라 증거 경계 RFC 의 D3 처럼 운영자가 정한다. 사람 판정이 같은 증거로 다시 내라고 한 경우의 출구도 그때 정한다.
 
 ### D4. 판정과 제출을 연결해 네 지표를 센다
 
@@ -147,7 +147,7 @@ REJECT 는 선택으로 세 목록을 싣는다. 논문의 ErrorObject 가 싣�
 
 호출처 수. `notify_reject_verification` 언급은 정의·선언·주석·호출 4곳에 호출처는 1곳. 훅 `verification_notify_verdict_fn` 언급은 lib 에 6곳(`lib/workspace/workspace_hooks.mli:320`, `.ml:431`, `lib/workspace/workspace_task_transitions.ml:1292`, `lib/workspace_metric_hooks.ml:530`, `lib/patchbay_runtime.ml:2626`, `.mli:178`)이고 test 에 17줄 더 있다.
 
-D3 은 `lib/verification_protocol.ml` 의 `create_submit_request`, `lib/task/tool_task_completion_review.ml`·`.mli`, `lib/task/tool_task_transition_rejection.ml`(규칙 아이디) 이다. 수는 설계를 확정한 뒤 다시 센다.
+D3 은 `lib/verification_protocol.ml` 의 `prepare_submit_request`, `lib/task/tool_task_completion_review.ml`·`.mli`, `lib/task/tool_task_transition_rejection.ml`(규칙 아이디) 이다. 수는 설계를 확정한 뒤 다시 센다.
 
 ## 6. 착지 순서
 

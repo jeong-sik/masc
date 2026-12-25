@@ -331,19 +331,21 @@ let task_terminal_committed_fn
   Atomic.make
     (fun _config ~actor:_ ~task:_ -> Task_terminal_delivered)
 
-let verification_submit_request_fn
+type verification_request_writer = task:Masc_domain.task -> (unit, string) result
+
+let verification_prepare_request_fn
   : (Workspace_utils_backend_setup.config ->
-     task:Masc_domain.task ->
+     task_id:string ->
      assignee:string ->
      verification_id:string ->
      claim:Masc_domain.verification_claim ->
-     (unit, string) result) Atomic.t
+     (verification_request_writer, string) result) Atomic.t
   = Atomic.make
-      (fun _config ~(task : Masc_domain.task) ~assignee ~verification_id ~claim:_ ->
+      (fun _config ~task_id ~assignee ~verification_id ~claim:_ ->
          Error
            (Printf.sprintf
               "verification request persistence hook is not installed (task=%s assignee=%s verification_id=%s)"
-              task.id
+              task_id
               assignee
               verification_id))
 

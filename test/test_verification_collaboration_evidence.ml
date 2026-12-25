@@ -91,12 +91,21 @@ let new_task config ~title ~description =
 
 let task_args id = `Assoc ["task_ids", `List [`String id]]
 
+(* Reads what the producer submits and writes its request, as a submission
+   does. *)
+let submit_request config (task : Masc_domain.task) ~verification_id evidence_refs =
+  let open Result.Syntax in
+  let* write_request = Verification_protocol.prepare_submit_request ~config ~task_id:task.id
+    ~assignee:"producer" ~verification_id
+    ~claim:(Masc_domain.Completion_evidence {evidence_refs}) in
+  write_request ~task
+
 let test_task_sources_preserve_committed_state () = with_fixture (fun config ->
   let open Yojson.Safe.Util in
   let prior = new_task config ~title:"Prior approval" ~description:"Produce the first increment" in
   List.iter (fun action -> match Workspace.transition_task_r config ~agent_name:"producer"
     ~task_id:prior.id ~action ~notes:"First increment evidence"
-    ~prepare_verification_request:(Verification_protocol.create_submit_request ~config) () with
+    ~prepare_verification_request:(Verification_protocol.prepare_submit_request ~config) () with
     | Ok _ -> ()
     | Error error -> failf "prior %s: %s" (Masc_domain.task_action_to_string action)
         (Masc_error.to_string error))
@@ -130,9 +139,8 @@ let test_task_sources_preserve_committed_state () = with_fixture (fun config ->
       (source |> member "backlog_version" |> to_int);
     check string "one batch retains one primary timestamp" primary.last_updated
       (source |> member "backlog_last_updated" |> to_string)) [prior.id;next.id];
-  Verification_protocol.create_submit_request ~config ~task:next ~assignee:"producer"
-    ~verification_id:"next-with-prior-source"
-    ~claim:(Masc_domain.Completion_evidence {evidence_refs=[reference]}) |> require "next submission";
+  submit_request config next ~verification_id:"next-with-prior-source" [reference]
+    |> require "next submission";
   let request = Verification.load_request config.base_path "next-with-prior-source" |> require "next request" in
   let items = match member "submitted_evidence" request.output with
     | `List rows -> List.map (fun row -> Store.submitted_evidence_item_of_yojson row |> require "Task evidence decode") rows
@@ -338,8 +346,7 @@ let test_task_request_persists_snapshot () = with_fixture (fun config ->
   let task = List.hd (Workspace.read_backlog config).tasks in
   check bool "fixture has no contract" true (Option.is_none task.contract);
   let since_seq = (Log.Ring.bounds ()).total - 1 in
-  Verification_protocol.create_submit_request ~config ~task ~assignee:"producer"
-    ~verification_id:"snapshot-request" ~claim:(Masc_domain.Completion_evidence {evidence_refs=[board_ref p]})
+  submit_request config task ~verification_id:"snapshot-request" [board_ref p]
     |> require "submit request";
   let request = Verification.load_request config.base_path "snapshot-request" |> require "load request" in
   let items = match Yojson.Safe.Util.member "submitted_evidence" request.output with
@@ -361,8 +368,7 @@ let test_task_request_persists_snapshot () = with_fixture (fun config ->
   let surface = VAT.create ~config ~producer:"producer" ~submitted_evidence:items |> require "request-bound surface" in
   Board_dispatch.delete_post ~authorization:Board.Operator_deletion ~post_id:(Board.Post_id.to_string p.id) |> require_durable_deletion "remove source";
   ignore (read surface "masc_board_post_get" (post_args p));
-  (match Verification_protocol.create_submit_request ~config ~task ~assignee:"producer"
-    ~verification_id:"missing-request" ~claim:(Masc_domain.Completion_evidence {evidence_refs=[board_ref p]}) with
+  (match submit_request config task ~verification_id:"missing-request" [board_ref p] with
    | Error _ -> () | Ok _ -> fail "submission with missing source committed");
   check bool "failed capture writes no verification request" true
     (Result.is_error (Verification.load_request config.base_path "missing-request")))

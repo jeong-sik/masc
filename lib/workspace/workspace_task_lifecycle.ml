@@ -212,6 +212,15 @@ let decide_verdict
 
 let retires_rejection action = Laws.Rejection.retired_by (action_to_laws action)
 
+type ('obligation, 'evidence) evidence_step =
+      ('obligation, 'evidence) Laws.Reading.step =
+  | Commit of ('obligation * 'evidence) option
+  | Read of 'obligation
+  | Overtaken
+
+let evidence_step ~same ~read ~needed = Laws.Reading.next same read needed
+let version_stands ~at_version ~unchanged = Laws.Reading.version_stands at_version unchanged
+
 let can_stage_verdict ~task_id decided approvals =
   let present value = not (String.equal (String.trim value) "") in
   Laws.can_stage_verdict

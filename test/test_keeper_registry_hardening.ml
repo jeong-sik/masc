@@ -1043,9 +1043,8 @@ let test_terminal_hook_degradation_does_not_invalidate_task_commit () =
          Masc.Workspace.transition_task_r config
            ~agent_name:"external" ~task_id ~action
            ~reason:"Exercise terminal hook delivery after an explicit cancellation"
-           ~prepare_verification_request:(fun ~task ~assignee ~verification_id ~claim ->
-             Masc.Verification_protocol.create_submit_request
-               ~config ~task ~assignee ~verification_id ~claim)
+           ~prepare_verification_request:
+             (Masc.Verification_protocol.prepare_submit_request ~config)
            ()
        in
        let terminal_with hook title =

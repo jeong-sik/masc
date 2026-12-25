@@ -21,6 +21,7 @@ module Task_error = struct
   type transition_rejection =
     | Current_owner_required of { current_assignee : string }
     | Claim_required
+    | Overtaken
 
   type transition_rejected =
     { task_id : string
@@ -67,7 +68,13 @@ module Task_error = struct
            (Types_core.task_status_to_string task_status)
            (Types_core.task_action_to_string action)
            task_id requested_agent
-           (String.concat ";" (List.map Types_core.task_action_to_string valid_next_actions)))
+           (String.concat ";" (List.map Types_core.task_action_to_string valid_next_actions))
+       | Overtaken ->
+         Printf.sprintf
+           "Task %s changed while the submitted evidence was read and is %s now. This \
+            submission was not recorded. Look at the Task before you submit again."
+           task_id
+           (Types_core.task_status_to_string task_status))
 
   let to_string = function
     | NotFound id ->

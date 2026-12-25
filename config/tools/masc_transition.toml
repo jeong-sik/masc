@@ -32,7 +32,8 @@ type = "integer"
 description = """
 Optional CAS guard (current backlog.version). A mismatch is refused with \
 rule_id task_backlog_version_conflict; the refusal carries expected_version and \
-current_version"""
+current_version. submit_for_verification compares it when it begins. Another Task \
+that moves while the evidence is read does not refuse the submission."""
 
 [[params]]
 name = "expected_workspace"

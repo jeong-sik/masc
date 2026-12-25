@@ -340,9 +340,11 @@ let test_a_submission_keeps_the_run_it_names () =
       (Workspace.get_tasks_safe config)
   in
   let submit verification_id evidence_refs =
-    Verification_protocol.create_submit_request ~config ~task ~assignee:"keeper-d"
-      ~verification_id
-      ~claim:(Masc_domain.Completion_evidence { evidence_refs })
+    Result.bind
+      (Verification_protocol.prepare_submit_request ~config ~task_id ~assignee:"keeper-d"
+         ~verification_id
+         ~claim:(Masc_domain.Completion_evidence { evidence_refs }))
+      (fun write_request -> write_request ~task)
   in
   let not_submitted what expected verification_id evidence_refs =
     check (result unit string) what (Error expected) (submit verification_id evidence_refs);

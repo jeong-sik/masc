@@ -23,6 +23,7 @@ Extraction "workspace_task_lifecycle_laws.ml"
   is_active_for
   holds_active
   focus_after_rejection
+  Reading.next Reading.version_stands
   VerdictDelivery.inspect VerdictDelivery.matches_done
   VerdictConfirmation.settle
   Rejection.active Rejection.finish Rejection.recheck Rejection.retired_by.

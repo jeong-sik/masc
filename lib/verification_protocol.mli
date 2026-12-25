@@ -4,22 +4,26 @@
 
 (** {1 Submit phase} *)
 
-val create_submit_request :
+val prepare_submit_request :
   config:Workspace.config ->
-  task:Masc_domain.task ->
+  task_id:string ->
   assignee:string ->
   verification_id:string ->
   claim:Masc_domain.verification_claim ->
-  (unit, string) result
-(** [create_submit_request ~config ~task ~assignee ~verification_id ~claim]
-    persists the request record the completion authority reads.
-    The Task FSM caller passes the already-transitioned snapshot whose status
-    and handoff it will commit. [claim] contains the current producer evidence;
-    the protocol does not merge another handoff into it. Returns
-    [Error _] when persistence fails, and when an [artifact:] reference is
+  (Workspace_hooks.verification_request_writer, string) result
+(** [prepare_submit_request ~config ~task_id ~assignee ~verification_id ~claim]
+    reads the submitted evidence and answers with the writer of the request
+    record that the completion authority reads. It holds no backlog lock: one
+    file after another is read from the producer's machine. [claim] contains
+    the current producer evidence; the protocol does not merge another handoff
+    into it. Returns [Error _] when an [artifact:] reference is
     submitted without a trustworthy producer tree. A declared endpoint
     needs a current snapshot belonging to the assignee. Host reads bind
     one root before capture. Notes need no artifact reader.
+
+    The Task FSM caller gives the writer the already-transitioned snapshot
+    whose status and handoff it will commit. The writer returns [Error _] when
+    persistence fails.
 
     A [check:] reference is captured with masc's own comparison of the
     submitted files with the ones that run saw: the same, the same with files
@@ -34,7 +38,8 @@ val delete_verification_request :
   (unit, string) result
 (** Compensation: remove the verification record for
     [verification_id] when its task_status commit did not land, so the two
-    stores never disagree. A missing record is success (idempotent). *)
+    stores never disagree, and the files stored for it. A missing record is
+    success (idempotent). *)
 
 val notify_submit_for_verification :
   config:Workspace.config ->
@@ -45,8 +50,8 @@ val notify_submit_for_verification :
   unit
 (** [notify_submit_for_verification ...] emits the
     [masc/verification/requested] SSE event without mutating state.
-    Used by callers that have already created the board post via
-    {!create_submit_request} but need a separate SSE broadcast. *)
+    Used by callers that have already written the request record
+    ({!prepare_submit_request}) but need a separate SSE broadcast. *)
 
 (** {1 Task verdict notifications} *)
 

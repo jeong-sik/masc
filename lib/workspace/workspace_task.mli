@@ -47,14 +47,21 @@ type transition_outcome = Workspace_task_transitions.transition_outcome =
   ; noop : bool
   }
 
+(** [prepare_verification_request] stands in for
+    {!Workspace_hooks.verification_prepare_request_fn}. A submission calls it
+    with the backlog lock given back, then decides again from the Task as it is
+    by then. A Task that moved meanwhile refuses: it was cancelled or released,
+    say, a newer submission was accepted, or the one it would replace was
+    rejected. [expected_version] is compared before the evidence is read. With
+    it, any change of this Task meanwhile refuses. Other Tasks may move. *)
 val transition_task_outcome_r :
   config -> agent_name:string -> task_id:string -> action:Masc_domain.task_action ->
   ?prepare_verification_request:
-    (task:Masc_domain.task ->
+    (task_id:string ->
      assignee:string ->
      verification_id:string ->
      claim:Masc_domain.verification_claim ->
-     (unit, string) result) ->
+     (Workspace_hooks.verification_request_writer, string) result) ->
   ?expected_version:int -> ?notes:string -> ?reason:string ->
   ?handoff_context:Masc_domain.task_handoff_context ->
   unit -> transition_outcome Masc_domain.masc_result
@@ -100,11 +107,11 @@ val commit_verdict_r :
 val transition_task_r :
   config -> agent_name:string -> task_id:string -> action:Masc_domain.task_action ->
   ?prepare_verification_request:
-    (task:Masc_domain.task ->
+    (task_id:string ->
      assignee:string ->
      verification_id:string ->
      claim:Masc_domain.verification_claim ->
-     (unit, string) result) ->
+     (Workspace_hooks.verification_request_writer, string) result) ->
   ?expected_version:int -> ?notes:string -> ?reason:string ->
   ?handoff_context:Masc_domain.task_handoff_context ->
   unit -> string Masc_domain.masc_result

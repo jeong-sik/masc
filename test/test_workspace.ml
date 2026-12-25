@@ -1735,10 +1735,7 @@ let test_holder_cancel_of_a_pending_submission_ends_the_task () =
     (match
        Workspace.transition_task_r config ~agent_name:test_agent_a ~task_id:"task-001"
          ~action:Masc_domain.Submit_for_verification ~notes:"evidence"
-         ~prepare_verification_request:
-           (fun ~task ~assignee ~verification_id ~claim ->
-              Verification_protocol.create_submit_request
-                ~config ~task ~assignee ~verification_id ~claim)
+         ~prepare_verification_request:(Verification_protocol.prepare_submit_request ~config)
          ()
      with
      | Ok _ -> ()
@@ -1879,8 +1876,7 @@ let test_operator_cancel_pending_submission_refuses_late_verdict () =
       ~handoff_context:{ summary = "owner evidence"; reason = None; next_step = None;
         failure_mode = None; evidence_refs = [];
         updated_at = Some "2026-10-21T00:00:00Z"; updated_by = Some test_agent_a }
-      ~prepare_verification_request:(fun ~task ~assignee ~verification_id ~claim ->
-        Verification_protocol.create_submit_request ~config ~task ~assignee ~verification_id ~claim) () with
+      ~prepare_verification_request:(Verification_protocol.prepare_submit_request ~config) () with
      | Ok _ -> () | Error e -> Alcotest.fail (Masc_domain.masc_error_to_string e));
     let verification_id = verification_id_for_task config "task-001" in
     let before = find_task config "task-001" in
@@ -1925,14 +1921,7 @@ let test_operator_verdict_boundary_is_reachable () =
         ~task_id:"task-001"
         ~action:Masc_domain.Submit_for_verification
         ~notes:"evidence"
-        ~prepare_verification_request:
-          (fun ~task ~assignee ~verification_id ~claim ->
-             Verification_protocol.create_submit_request
-               ~config
-               ~task
-               ~assignee
-               ~verification_id
-               ~claim)
+        ~prepare_verification_request:(Verification_protocol.prepare_submit_request ~config)
         ()
     in
     Alcotest.(check bool) "submit with evidence snapshot" true
@@ -2013,10 +2002,7 @@ let test_operator_verdict_on_a_superseded_submission_is_refused () =
       match
         Workspace.transition_task_r config ~agent_name:test_agent_a ~task_id:"task-001"
           ~action:Masc_domain.Submit_for_verification ~notes
-          ~prepare_verification_request:
-            (fun ~task ~assignee ~verification_id ~claim ->
-               Verification_protocol.create_submit_request
-                 ~config ~task ~assignee ~verification_id ~claim)
+          ~prepare_verification_request:(Verification_protocol.prepare_submit_request ~config)
           ()
       with
       | Ok _ -> verification_id_for_task config "task-001"

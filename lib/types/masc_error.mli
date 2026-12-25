@@ -9,6 +9,10 @@ module Task_error : sig
   type transition_rejection =
     | Current_owner_required of { current_assignee : string }
     | Claim_required
+    | Overtaken
+      (** The Task changed while the submitted evidence was read, so what was
+          read may no longer be what the producer would submit. Nothing was
+          recorded. *)
 
   type transition_rejected =
     { task_id : string

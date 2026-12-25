@@ -545,10 +545,11 @@ let test_superseded_rejection_is_retired_before_projection () =
   seed stimulus;
   ignore (rejection_workspace_ok (Workspace.transition_task_r config
     ~agent_name:"intake-sources" ~task_id ~action:Masc_domain.Submit_for_verification
-    ~prepare_verification_request:(fun ~task ~assignee ~verification_id ~claim:_ ->
-      Verification.create_request ~base_path:config.base_path ~request_id:verification_id
-        ~task_id:task.Masc_domain.id ~output:(`Assoc []) ~criteria:[] ~worker:assignee ()
-      |> Result.map (fun _ -> ()))
+    ~prepare_verification_request:(fun ~task_id ~assignee ~verification_id ~claim:_ ->
+      Ok (fun ~task:_ ->
+        Verification.create_request ~base_path:config.base_path ~request_id:verification_id
+          ~task_id ~output:(`Assoc []) ~criteria:[] ~worker:assignee ()
+        |> Result.map (fun _ -> ())))
     ~notes:"note:repaired the evidence and resubmitted" ()));
   let before = rejection_ok (Workspace_backlog.read_backlog_r config) in
   let readable = seed_board "independent work after superseded rejection" in

@@ -407,6 +407,37 @@ let focus_after_rejection actor_eqb task_eqb key producer rejected_task current_
          else rejected_task
   | None -> rejected_task
 
+module Reading =
+ struct
+  type ('obligation, 'evidence) step =
+  | Commit of ('obligation * 'evidence) option
+  | Read of 'obligation
+  | Overtaken
+
+  (** val next :
+      ('a1 -> 'a1 -> bool) -> ('a1 * 'a2) option -> 'a1 option -> ('a1, 'a2)
+      step **)
+
+  let next same read needed =
+    match read with
+    | Some p ->
+      let (read_for, found) = p in
+      (match needed with
+       | Some o ->
+         if same read_for o then Commit (Some (o, found)) else Overtaken
+       | None -> Overtaken)
+    | None -> (match needed with
+               | Some o -> Read o
+               | None -> Commit None)
+
+  (** val version_stands : bool -> bool option -> bool **)
+
+  let version_stands at_version unchanged =
+    (||) at_version (match unchanged with
+                     | Some same -> same
+                     | None -> false)
+ end
+
 module VerdictDelivery =
  struct
   type standing =

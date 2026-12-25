@@ -26,6 +26,8 @@ Print Assumptions terminal_is_final.
 Print Assumptions cancellation_standing.
 Print Assumptions commit_one.
 Print Assumptions commit_frame.
+Print Assumptions installs_apart.
+Print Assumptions moves_of_other_tasks_do_not_matter.
 Print Assumptions every_task_accounted.
 Print Assumptions pending_requires_prior_hold.
 Print Assumptions done_requires_live_approval.
@@ -36,6 +38,11 @@ Print Assumptions pending_has_answer_and_retry.
 Print Assumptions rejected_can_resubmit.
 Print Assumptions pending_and_closed_exclude_active.
 Print Assumptions simultaneous_work_and_review.
+Print Assumptions Reading.a_request_holds_what_was_read_for_it.
+Print Assumptions Reading.no_submission_commits_without_evidence.
+Print Assumptions Reading.only_the_first_look_reads.
+Print Assumptions Reading.overtaken_iff.
+Print Assumptions Reading.version_stands_iff.
 Print Assumptions creation_available_iff.
 Print Assumptions allocation_exact.
 Print Assumptions allocation_fresh_and_bounded.
@@ -84,6 +91,8 @@ Print Assumptions Composition.Creation.reserved_range.
 Print Assumptions Composition.Creation.late_link_refuses.
 Print Assumptions Composition.Capture.candidate_iff.
 Print Assumptions Composition.Capture.prepared_iff.
+Print Assumptions Composition.Capture.evidence_read_before_the_lock_fits_the_commit.
+Print Assumptions Composition.Capture.a_newer_submission_stays.
 Print Assumptions Composition.Capture.endpoint_submission_iff.
 Print Assumptions Composition.Capture.host_submission_iff.
 Print Assumptions Composition.Capture.refused_retains_task.

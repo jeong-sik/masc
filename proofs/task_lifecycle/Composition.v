@@ -547,6 +547,43 @@ Proof.
   rewrite !prepared_iff, <- Routes. simpl. tauto.
 Qed.
 
+(** The evidence is read with no lock held, so [later], the row under the next
+    look, need not be the row that asked for it. An obligation names the row
+    that it was decided on. *)
+Definition owed (s : state) := option_map (fun row => (s, fst (fst row))) (candidate s).
+
+(** So what is written was asked for by the same row: the producer, its ticket
+    and its tree are the ones that were read for. *)
+Theorem evidence_read_before_the_lock_fits_the_commit {found : Type}
+    (same : state * actor -> state * actor -> bool) s a t v reader (read : found) later o kept :
+  (forall x y, same x y = true -> x = y) ->
+  prepare s = Some (a,t,v,reader) ->
+  T.Reading.next same (Some ((s, a), read)) (owed later) = T.Reading.Commit (Some (o, kept)) ->
+  o = (s, a) /\ kept = read /\ prepare later = Some (a,t,v,reader).
+Proof.
+  intros Exact Ready Step.
+  apply T.Reading.a_request_holds_what_was_read_for_it in Step as [Owed (r & Read & Same)].
+  inversion Read; subst r kept. apply Exact in Same. subst o. unfold owed in Owed.
+  destruct (candidate later) as [row|]; [|discriminate].
+  simpl in Owed. injection Owed as Row _. rewrite Row. auto.
+Qed.
+
+(** A submission that was accepted while an older one was still being read is
+    not replaced by it. *)
+Theorem a_newer_submission_stays {found : Type}
+    (same : state * actor -> state * actor -> bool) s a (read : found) b since sent newer :
+  (forall x y, same x y = true -> x = y) ->
+  (forall c u m, s <> T.AwaitingVerification c u m newer) ->
+  T.Reading.next same (Some ((s, a), read))
+    (owed (T.AwaitingVerification b since sent newer)) = T.Reading.Overtaken.
+Proof.
+  intros Exact Fresh. apply T.Reading.overtaken_iff. exists (s, a), read.
+  split; [reflexivity|]. intros o Owed. destruct (same (s, a) o) eqn:Same; [|reflexivity].
+  apply Exact in Same. subst o. unfold owed in Owed.
+  destruct (candidate _) as [row|]; [|discriminate].
+  simpl in Owed. injection Owed as Row _. symmetry in Row. now apply Fresh in Row.
+Qed.
+
 Definition after (committed : bool) s :=
   match prepare s with
   | Some (a,t,v,_) => if committed then T.AwaitingVerification a t submitted v else s

@@ -127,6 +127,36 @@ val can_stage_verdict :
     rejection without a relation is read as obsolete. *)
 val retires_rejection : Masc_domain.task_action -> bool
 
+(** What a look at a Task under the backlog lock does about the evidence that
+    its move needs. Reading a producer's files can take minutes and one lock
+    covers every Task, so the evidence is read between two looks, with no lock
+    held. *)
+type ('obligation, 'evidence) evidence_step =
+      ('obligation, 'evidence) Workspace_task_lifecycle_laws.Reading.step =
+  | Commit of ('obligation * 'evidence) option
+      (** Write the move, with the request for this evidence when it needs one. *)
+  | Read of 'obligation
+      (** Write nothing, give the lock back and read this. *)
+  | Overtaken
+      (** Write nothing: the evidence was read for another obligation than this
+          look decided. *)
+
+(** [read] is what was read before this look and the obligation it was read
+    for. [needed] is the obligation that this look decided. A move that needs
+    evidence never commits without it, and a look that was given some asks for
+    no more. *)
+val evidence_step :
+  same:('obligation -> 'obligation -> bool) ->
+  read:('obligation * 'evidence) option ->
+  needed:'obligation option ->
+  ('obligation, 'evidence) evidence_step
+
+(** Whether the backlog version that a caller named still stands.
+    [unchanged] is [None] at the first look, which holds the caller to the
+    version. At the second it says whether the Task is the one the first look
+    saw: other Tasks may have moved the version while the evidence was read. *)
+val version_stands : at_version:bool -> unchanged:bool option -> bool
+
 (** The task the producer keeps as [current_task] once a rejection returns
     [rejected_task] to them. The rejected task takes the focus unless
     [current_task] names a different task in [tasks] that [producer] still

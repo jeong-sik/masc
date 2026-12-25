@@ -3,6 +3,7 @@ val app : 'a1 list -> 'a1 list -> 'a1 list
 
 module Nat :
  sig
+  val divmod : int -> int -> int -> int -> int * int
  end
 
 val find : ('a1 -> bool) -> 'a1 list -> 'a1 option

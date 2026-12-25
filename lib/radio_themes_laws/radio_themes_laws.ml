@@ -10,6 +10,17 @@ let app x =
 
 module Nat =
  struct
+  (** val divmod : int -> int -> int -> int -> int * int **)
+
+  let rec divmod x y q u =
+    (fun z s n -> if n <= 0 then z () else s (n - 1))
+      (fun _ -> (q, u))
+      (fun x' ->
+      (fun z s n -> if n <= 0 then z () else s (n - 1))
+        (fun _ -> divmod x' y (Stdlib.Int.succ q) y)
+        (fun u' -> divmod x' y q u')
+        u)
+      x
  end
 
 (** val find : ('a1 -> bool) -> 'a1 list -> 'a1 option **)

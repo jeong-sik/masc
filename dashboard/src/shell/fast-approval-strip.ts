@@ -242,7 +242,7 @@ export function FastApprovalStrip(): ReactElement | null {
                 <span className="ap-fast-question">${approval.question}</span>
               `}
             </div>
-            <div className="ap-fast-actions">
+            <div className="ap-fast-actions" onKeyDown=${preventRepeatedEnter}>
               ${approval.viewerCanAnswer
                 ? html`
                     <button

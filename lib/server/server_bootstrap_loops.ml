@@ -1876,39 +1876,27 @@ let start_keeper_loops_owned
              report.deferred
              report.rejected
              report.corrupt_rows);
-  (* Register observation cancellation together with Keeper-owner stopping. *)
-  (try
-     let cancel_orphan_observation =
-       Workspace_orphan_observation.start ~sw ~clock (Mcp_server.workspace_config state)
-     in
-     Shutdown_hooks.register_keeper_shutdown (fun () ->
-       let base_path = (Mcp_server.workspace_config state).base_path in
-       (match Keeper_owner_registry.begin_stopping_all ~base_path with
-        | Error Keeper_owner_registry.Inventory_stopping -> ()
-        | Error
-            (( Keeper_owner_registry.Inventory_not_installed _
-             | Keeper_owner_registry.Owner_not_found _
-             | Keeper_owner_registry.Owner_unavailable _
-             | Keeper_owner_registry.Owner_initialization_failed _ ) as error) ->
-          Log.Keeper.error
-            "keeper_owner: shutdown inventory fence failed error=%s"
-            (Keeper_owner_registry.lookup_error_to_string error)
-        | Ok results ->
-          List.iter
-            (function
-              | Ok () -> ()
-              | Error error ->
-                Log.Keeper.error
-                  "keeper_owner: shutdown child settlement failed error=%s"
-                  (Keeper_owner_error.error_to_string error))
-            results);
-       cancel_orphan_observation ())
-   with
-   | Eio.Cancel.Cancelled _ as e -> raise e
-   | exn ->
-     Log.Server.error
-       "subsystem orphan observation failed to start: %s"
-       (Printexc.to_string exn));
+  Shutdown_hooks.register_keeper_shutdown (fun () ->
+    let base_path = (Mcp_server.workspace_config state).base_path in
+    match Keeper_owner_registry.begin_stopping_all ~base_path with
+    | Error Keeper_owner_registry.Inventory_stopping -> ()
+    | Error
+        (( Keeper_owner_registry.Inventory_not_installed _
+         | Keeper_owner_registry.Owner_not_found _
+         | Keeper_owner_registry.Owner_unavailable _
+         | Keeper_owner_registry.Owner_initialization_failed _ ) as error) ->
+      Log.Keeper.error
+        "keeper_owner: shutdown inventory fence failed error=%s"
+        (Keeper_owner_registry.lookup_error_to_string error)
+    | Ok results ->
+      List.iter
+        (function
+          | Ok () -> ()
+          | Error error ->
+            Log.Keeper.error
+              "keeper_owner: shutdown child settlement failed error=%s"
+              (Keeper_owner_error.error_to_string error))
+        results);
   fork_subsystem "session_cleanup" (fun () ->
     Session.start_mcp_session_cleanup_loop ~sw ~clock ());
   (* No verification_timeout fork: completion-authority obligations remain

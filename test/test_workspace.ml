@@ -12,6 +12,5 @@ let () =
        ; Test_workspace_backlog_commit.suites
        ; Test_workspace_verdicts.suites
        ; Test_workspace_cancel.suites
-       ; Test_workspace_orphans.suites
        ; Test_workspace_observation.suites
        ])

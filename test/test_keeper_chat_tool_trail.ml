@@ -55,12 +55,9 @@ let test_subject_pattern_before_path () =
     (Some "agent block")
 ;;
 
-(* The known keys are a preference, not a gate. A shape none of them matches is
-   still named by its arguments, because the alternative is a bare tool name:
-   on one live keeper three of six calls had no matching key
-   ([keeper_tasks_audit {"limit":20}], [masc_agent_timeline
-   {"agent_name":…,"limit":5,…}], [masc_agent_card {}]) and scrolled back
-   saying only that some tool ran. *)
+(* The known keys are a preference, not a gate. A shape none of them matches
+   ([{"limit":20}]) is still named by its arguments, because the alternative is
+   a bare tool name, which says only that some tool ran. *)
 (* [keeper_skill] carries its identity one level down, and the whole-object
    fallback below could not reach it: the envelope
    [{"identity":{"source_id":"…","package_id":"…"] spends the 72-cell budget
@@ -126,7 +123,7 @@ let test_subject_names_the_live_masc_shapes () =
     ~args:
       {|{"agent_name":"keeper-bandleader-agent","limit":5,"include_tasks":true}|}
     (Some "keeper-bandleader-agent");
-  check_subject "an audit with only a limit still says its limit"
+  check_subject "a call with only a limit still says its limit"
     ~args:{|{"limit":20}|}
     (Some {|{"limit":20}|});
   check_subject "a card with no arguments names nothing" ~args:"{}" None;

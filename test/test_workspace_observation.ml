@@ -1,16 +1,16 @@
 open Masc
 open Test_workspace_fixture
 
-let keeper_meta_for_goal_filter agent_name =
+let keeper_meta agent_name =
   let json =
     `Assoc
       [ ("name", `String agent_name)
-      ; ("trace_id", `String "trace-goal-filter")
+      ; ("trace_id", `String "trace-keeper-meta")
       ]
   in
   match Masc_test_deps.meta_of_json_fixture json with
   | Ok meta -> meta
-  | Error err -> Alcotest.fail ("keeper_meta_for_goal_filter failed: " ^ err)
+  | Error err -> Alcotest.fail ("keeper_meta failed: " ^ err)
 
 let test_read_backlog_snapshot_falls_back_to_unscoped_claimable_task () =
   with_test_env (fun config ->
@@ -19,7 +19,7 @@ let test_read_backlog_snapshot_falls_back_to_unscoped_claimable_task () =
       Masc_test_deps.add_task config ~goal_id:"goal-b" ~title:"Goal B work"
         ~priority:1 ~description:""
     in
-    let meta = keeper_meta_for_goal_filter keeper in
+    let meta = keeper_meta keeper in
     let snapshot =
       Keeper_world_observation_inputs.read_backlog_snapshot
         ~config
@@ -40,7 +40,7 @@ let test_read_backlog_snapshot_preserves_unreadable_observation () =
       | Error message -> Alcotest.fail message
     in
     let current_task_meta =
-      { (keeper_meta_for_self_filter "keeper-backlog-recovery-agent") with
+      { (keeper_meta "keeper-backlog-recovery-agent") with
         current_task_id = Some task_id
       }
     in
@@ -70,7 +70,7 @@ let test_read_backlog_snapshot_preserves_unreadable_observation () =
      | Keeper_world_observation_inputs.Current_task_missing _
      | Keeper_world_observation_inputs.Current_task_unavailable _ ->
        Alcotest.fail "valid recovery source was not preserved");
-    let meta = keeper_meta_for_self_filter "keeper-backlog-recovery-agent" in
+    let meta = keeper_meta "keeper-backlog-recovery-agent" in
     let snapshot =
       Keeper_world_observation_inputs.read_backlog_snapshot
         ~config
@@ -87,7 +87,7 @@ let test_read_backlog_snapshot_preserves_unreadable_observation () =
       None
       snapshot.revision;
     write_corrupt (Workspace.backlog_recovery_path config);
-    let meta = keeper_meta_for_self_filter "keeper-backlog-failure-agent" in
+    let meta = keeper_meta "keeper-backlog-failure-agent" in
     let snapshot =
       Keeper_world_observation_inputs.read_backlog_snapshot
         ~config
@@ -151,7 +151,7 @@ let test_read_current_task_preserves_unavailable_and_missing () =
         ~description:""
     in
     let meta =
-      { (keeper_meta_for_self_filter "keeper-current-task-observation-agent") with
+      { (keeper_meta "keeper-current-task-observation-agent") with
         current_task_id = Some task_id
       }
     in
@@ -221,7 +221,7 @@ let test_an_observation_reads_its_stores_in_one_job () =
     List.iter
       (fun title -> ignore (Masc_test_deps.add_task config ~title ~priority:1 ~description:""))
       [ "first"; "second" ];
-    let meta = keeper_meta_for_goal_filter "keeper-pool-observation" in
+    let meta = keeper_meta "keeper-pool-observation" in
     let active_goals = Keeper_world_observation_inputs.in_progress_goal_ids ~config in
     let ids rows =
       List.map

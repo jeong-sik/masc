@@ -35,8 +35,6 @@ val metric_tasks : string
 val metric_errors : string
 val metric_error_events : string
 val metric_workspace_route_failures : string
-(** Gauge of orphaned tasks, labeled by status_class. *)
-val metric_orphan_tasks : string
 
 val metric_sse_reconnects : string
 val metric_sse_idle_evictions : string

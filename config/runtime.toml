@@ -364,10 +364,11 @@ compaction_keep_ratio = 0.25
 # prune, the periodic prune, the orphan hygiene sweep and the tool metrics
 # hydration all use this one window. Read when the server starts.
 jsonl_retention_days = 30
-# Seconds between maintenance pulses, at least 1. The orphan observation, the
-# volume reports and other background passes wait one pulse between runs, and
-# a goal or completion obligation that cannot settle yet is retried one pulse
-# later.
+# Seconds between maintenance pulses, at least 1. Some background passes wait
+# one pulse between runs. Others have their own interval and wait one pulse
+# only before their first run. A goal or completion obligation that cannot
+# settle yet waits one pulse before the next try, or longer while every model
+# that could judge it rests.
 pulse_interval_sec = 60.0
 # Seconds the server waits between two passes over the repositories with
 # auto_sync on, at least 1. A pass syncs each repository whose own

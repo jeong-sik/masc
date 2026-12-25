@@ -106,30 +106,6 @@ let find_task config task_id =
   Workspace.get_tasks_raw config
   |> List.find_opt (fun (t : Masc_domain.task) -> String.equal t.id task_id)
 
-(* What deleting an agent from the dashboard leaves: no record and no name. *)
-let delete_agent config ~agent_name =
-  let name = Workspace.resolve_agent_name config agent_name in
-  ignore
-    (Workspace.update_state config (fun state ->
-       { state with
-         active_agents =
-           List.filter (fun active -> not (String.equal active name)) state.active_agents
-       }));
-  Workspace_utils_ops.delete_path config
-    (Filename.concat (Workspace.agents_dir config) (name ^ ".json"))
-;;
-
-let keeper_meta_for_self_filter agent_name =
-  let json =
-    `Assoc
-      [ ("name", `String agent_name)
-      ; ("trace_id", `String "trace-self-filter")
-      ]
-  in
-  match Masc_test_deps.meta_of_json_fixture json with
-  | Ok meta -> meta
-  | Error err -> Alcotest.fail ("keeper_meta_for_self_filter failed: " ^ err)
-
 let temp_workspace_dir () =
   let dir =
     Filename.concat

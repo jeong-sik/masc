@@ -253,14 +253,10 @@ let shorten ~redact_text s =
 (* The keys above are a preference, not a gate. They name the argument that
    identifies a call best when the shape is known; when none of them is
    present, the whole argument object is still a better answer than nothing.
-
-   It used to return [None] there, and [render_rows] drew the bare tool name.
-   On one live keeper that was three of six calls: [keeper_tasks_audit
-   {"limit":20}], [masc_agent_timeline {"agent_name":…,"limit":5,…}] and
-   [masc_agent_card {}] all scrolled back as a name with no argument, so a turn
-   that read a specific agent's timeline looked the same as one that read
-   anything else. An empty object is the one case that legitimately says
-   nothing, and [value_text] already answers [None] for it. *)
+   Under a bare tool name, [masc_agent_timeline {"agent_name":…,"limit":5,…}]
+   looks the same whichever agent's timeline the turn read. An empty object
+   ([masc_agent_card {}]) is the one case that legitimately says nothing, and
+   [value_text] already answers [None] for it. *)
 (* Objects whose own subject is one level down. [keeper_skill] takes an
    [identity] of {source_id, package_id, name}, and the whole-object fallback
    below spends the 72-cell budget on the envelope: the [name] value starts

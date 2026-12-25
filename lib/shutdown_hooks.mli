@@ -1,8 +1,8 @@
 (** Shutdown_hooks — centralised graceful shutdown sequencer.
 
     Wired into the SIGINT / SIGTERM signal handlers in
-    [bin/main_eio] and [bin/main_stdio_eio]; stops Keeper owners and
-    workspace observation first, then drains SSE sessions and
+    [bin/main_eio] and [bin/main_stdio_eio]; stops Keeper owners
+    first, then drains SSE sessions and
     clears session-identity state. Each step is timed via
     [Unix.gettimeofday] and logged through [Log.Server.info] so
     operators can attribute slow shutdowns to a specific stage.
@@ -14,7 +14,7 @@
     @since 0.5.0 *)
 
 val register_keeper_shutdown : (unit -> unit) -> unit
-(** Stash the Keeper-owner and workspace-observation shutdown function for
+(** Stash the Keeper-owner shutdown function for
     {!run_all} to invoke first during shutdown. The slot is a single-writer
     [Atomic.t]; calling [register_keeper_shutdown] more than
     once silently overwrites the previous value (last-writer
@@ -45,7 +45,7 @@ val hive_usage_send : unit -> (unit -> unit) option
 val run_all : unit -> unit
 (** Run the shutdown sequence in order:
 
-    1. Stop the registered Keeper owners and workspace observation (if any)
+    1. Stop the registered Keeper owners (if any)
        under cancellation protection. The phase timeout cannot advance to
        cancelling the server switch before their original terminal persistence
        attempts finish. The process deadline remains the backstop for a stuck drain.

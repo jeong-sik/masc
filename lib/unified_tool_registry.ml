@@ -27,7 +27,6 @@ let keeper_task_tool_names =
     Keeper_tooling.Name.to_string
     Keeper_tooling.Name.
       [ Tasks_list
-      ; Tasks_audit
       ; Broadcast
       ; Task_create
       ; Task_claim

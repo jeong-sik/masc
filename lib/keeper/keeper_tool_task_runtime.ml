@@ -590,36 +590,6 @@ let handle_keeper_task_tool_with_outcome
          | payload -> payload
        in
        Keeper_tool_execution.success_data data))
-    | Keeper_tooling.Name.Tasks_audit ->
-    let limit = Safe_ops.json_int ~default:20 "limit" args |> max 1 |> min 50 in
-    let orphans =
-      Workspace.audit_orphan_tasks config
-      |> List.filter (fun (_, assignee) -> assignee <> meta.name)
-    in
-    let orphans = List.filteri (fun i _ -> i < limit) orphans in
-    let items =
-      List.map
-        (fun (task, assignee) ->
-           let task : Masc_domain.task = task in
-           `Assoc
-             [ "task_id", `String task.id
-             ; "title", `String task.title
-             ; "assignee", `String assignee
-             ; "status", `String (Masc_domain.string_of_task_status task.task_status)
-             ])
-        orphans
-    in
-    Keeper_tool_execution.success
-      (Yojson.Safe.to_string
-         (`Assoc
-            [ "orphan_count", `Int (List.length orphans)
-            ; "orphans", `List items
-            ; ( "typed_outcome"
-              , Keeper_tool_outcome.to_json
-                  (if orphans = []
-                   then Keeper_tool_outcome.No_progress { reason = No_work_available }
-                   else Keeper_tool_outcome.Progress) )
-            ]))
     | Keeper_tooling.Name.Broadcast ->
     let message = Safe_ops.json_string ~default:"" "content" args |> String.trim in
     let task_cache_signal_result = Workspace_broadcast.task_cache_signal_of_args args in

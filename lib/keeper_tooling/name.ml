@@ -15,7 +15,6 @@ type t =
   | Task_done
   | Task_cancel
   | Task_release
-  | Tasks_audit
   | Tasks_list
 
 let to_string = function
@@ -25,7 +24,6 @@ let to_string = function
   | Task_done -> "keeper_task_done"
   | Task_cancel -> "keeper_task_cancel"
   | Task_release -> "keeper_task_release"
-  | Tasks_audit -> "keeper_tasks_audit"
   | Tasks_list -> "keeper_tasks_list"
 ;;
 
@@ -36,7 +34,6 @@ let of_string = function
   | "keeper_task_done" -> Some Task_done
   | "keeper_task_cancel" -> Some Task_cancel
   | "keeper_task_release" -> Some Task_release
-  | "keeper_tasks_audit" -> Some Tasks_audit
   | "keeper_tasks_list" -> Some Tasks_list
   | _ -> None
 ;;

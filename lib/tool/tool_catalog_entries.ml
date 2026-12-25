@@ -458,7 +458,6 @@ let catalog_rows : (string * Keeper_access_scope.column * metadata) list =
     ("keeper_voice_clip", Own_keepers, keeper_shard_write);
     ("keeper_voice_listen", Own_keepers, keeper_shard_write);
     ("keeper_voice_agent", Own_keepers, keeper_shard_read);
-    ("keeper_tasks_audit", No_keeper, keeper_shard_read);
     ("keeper_broadcast", No_keeper, keeper_shard_write);
     ("keeper_task_create", No_keeper, keeper_shard_add_task);
     ("tool_edit_file", Own_keepers, keeper_shard_write);

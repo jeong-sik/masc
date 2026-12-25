@@ -66,7 +66,8 @@ val find_keeper : string -> t
 (** The Keepers with this name typed, so it stands first. *)
 
 val find_order : Wire_models.t -> from:string option -> orders_for -> t
-(** Starts on [from], and where a Keeper that is there already walks now. *)
+(** Starts on [from]. When one of the Keepers is on that order already, or there is
+    no [from], it starts on the first order none of them is on. *)
 
 val open_menu : Wire_models.t -> Models_rows.t -> t
 (** Starts on its first item. *)

@@ -356,6 +356,10 @@ def on_spotify(name: str) -> list[object]:
     return ["named", "spotify", "KR", 5, name]
 
 
+def on_apple(country: str, most: int) -> list[object]:
+    return ["named", "apple_music", country, most, "a"]
+
+
 HERE: list[object] = ["on apple", "KR", [], links.VIDEO]
 NOTHING, REFUSED = (200, "{}"), (401, "{}")
 SOLD = 200, json.dumps(links.written(("apple", "named", "KR", ""), [links.palette(links.ON_APPLE, 217, links.CODE)]))
@@ -382,6 +386,10 @@ SCENES = {
     "songs that were found are remembered for ten minutes": (
         Moment(0, on_spotify("a"), (token(3600), FOUND)), Moment(599, on_spotify(" A "), ()),
         Moment(1, on_spotify("a"), (FOUND,))),
+    "each service, country and number of songs is remembered by itself": (
+        Moment(0, on_apple("KR", 5), (SOLD,)), Moment(0, on_apple("US", 5), (SOLD,)),
+        Moment(0, on_apple("KR", 3), (SOLD,)), Moment(0, on_spotify("a"), (token(3600), FOUND)),
+        Moment(0, on_apple("KR", 5), ())),
     "a song that a shop does not have is looked for again after 15 minutes": (
         Moment(0, HERE, (NOTHING, NOTHING)), Moment(899, HERE, ()),
         Moment(1, HERE, (NOTHING, NOTHING))),

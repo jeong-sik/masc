@@ -9,6 +9,12 @@ val volume_names_of_json : Yojson.Safe.t -> (string list, string) result
 
 val apple_volume_list_argv : unit -> string list
 
+val list_apple_volumes :
+  run:(timeout_sec:float -> string list -> Unix.process_status * string * string) ->
+  timeout_sec:float ->
+  (string list, string) result
+(** The name of every Apple volume of this machine. *)
+
 type volume_probe_outcome =
   | Volume_present
   | Volume_absent

@@ -39,23 +39,56 @@ let links =
 
 (* The parser decodes query names before classification. Keep redaction markers
    readable, including when a block description is projected a second time. *)
-let pct_encoder = Uri.pct_encoder ~query_value:(`Custom (`Query_value, "[]", "")) ()
+let pct_encoder =
+  Uri.pct_encoder ~query_value:(`Custom (`Query_value, "[]", ""))
+    ~fragment:(`Custom (`Fragment, "[]", "")) ()
+
+(* The reviewer decides on the text, so it is masked as an approval is: what
+   stands around a secret stays in view. *)
+let mask = Approval_text_mask.redact ~redact_text:Secret_patterns.redact_text
+
+(* A secret that the message still carries has a marker of its own.
+   [[REDACTED]] says that the value is not in the message. *)
+let credential = "[credential]"
+let carried value = if String.equal value "[REDACTED]" then value else credential
+
+(* One parameter of a URL, as [Uri.to_string] prints it. *)
+let parameter =
+  let open Re in
+  compile
+    (seq [ group (set "?&"); group (rep1 (compl [ set "?&#=" ])); char '='
+         ; group (rep1 (compl [ set "&#" ])) ])
+
+(* The value of a parameter can be a URL with parameters of its own. *)
+let rec hide_parameters url =
+  let hide found =
+    let name = Re.Group.get found 2 and value = Re.Group.get found 3 in
+    let shown =
+      if Secret_patterns.is_sensitive_config_key (Uri.pct_decode name)
+      then carried value
+      else hide_parameters value
+    in
+    Re.Group.get found 1 ^ name ^ "=" ^ shown
+  in
+  Re.replace parameter ~f:hide url
 
 let destination raw =
   let uri = Uri.of_string raw in
   match Uri.scheme uri, Uri.host uri with
   | Some ("https" | "http"), Some host
     when host <> "" && not (Re.execp private_paths (Uri.pct_decode (Uri.path uri))) ->
-    let parameter (name, values) =
-      if values <> [] && Secret_patterns.is_sensitive_config_key name
-      then name, [ "[REDACTED]" ]
-      else name, values
+    let user =
+      match Uri.user uri, Uri.password uri with
+      | (None | Some ""), _ -> ""
+      (* The redaction of a message takes out a user with a password. *)
+      | Some _, Some password when password <> "" -> ""
+      | Some _, (None | Some _) -> credential ^ " "
     in
-    let uri = Uri.with_userinfo uri None in
-    let uri = Uri.with_query uri (List.map parameter (Uri.query uri)) in
-    Public (Uri.to_string ~pct_encoder uri
-            |> Secret_patterns.redact_url_query_secrets
-            |> Observability_redact.redact_text)
+    Public (user
+            ^ (Uri.with_userinfo uri None
+               |> Uri.to_string ~pct_encoder
+               |> mask
+               |> hide_parameters))
   | _ -> Private
 
 let display = function Public url -> url | Private -> "[link]"
@@ -103,7 +136,7 @@ let text value =
   |> Re.replace links ~f:(fun group -> display (destination (Re.Group.get group 0)))
   |> Re.replace attachment ~f:hide_id
   |> media
-  |> Observability_redact.redact_text
+  |> mask
 
 let given key value = Option.map (fun value -> key, `String value) value
 let fields values = List.filter_map Fun.id values
@@ -136,7 +169,7 @@ let part ~redact = function
     let entries =
       List.map (fun (name, value) ->
         let value =
-          if Secret_patterns.is_sensitive_key name then "[REDACTED]" else redact value
+          if Secret_patterns.is_sensitive_key name then carried value else redact value
         in
         `Assoc [ "name", `String (redact name); "text", `String value ]) values
     in

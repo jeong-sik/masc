@@ -5,7 +5,9 @@ type destination = private Public of string | Private
 
 val destination : string -> destination
 (** Public web destinations retain their path and ordinary parameters.
-    Credentials, signed values and private resource paths stay out. *)
+    Credentials, signed values and private resource paths stay out. A credential
+    that the message still carries is shown as [[credential]]. A [[REDACTED]]
+    stays as it is: the message no longer holds that value. *)
 
 type block =
   | Link of { destination : destination; title : string; description : string option }

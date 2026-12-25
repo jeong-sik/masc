@@ -3073,7 +3073,7 @@ let test_one_review_before_the_whole_reply () =
   match reviews with
   | [draft, []] ->
     List.iter (fun word -> check bool word true (contains draft word))
-      [ answer; "Chart"; "Quarterly totals"; "https://example.org/hidden?sig=[REDACTED]" ];
+      [ answer; "Chart"; "Quarterly totals"; "https://example.org/hidden?sig=[credential]" ];
     List.iter (fun word -> check bool word false (contains draft word))
       [ "old link"; "early draft"; "private-work"; "private-link" ]
   | _ -> fail "expected one review before any Discord request"
@@ -3214,7 +3214,7 @@ let test_review_link_and_image () =
   match reviews with
   | [draft, []] ->
     List.iter (fun value -> check bool value true (contains draft value))
-      [ "https://docs.example.org/work?d=project"; "https://img.example.org/map.png?token=[REDACTED]" ];
+      [ "https://docs.example.org/work?d=project"; "https://img.example.org/map.png?token=[credential]" ];
     List.iter (fun value -> check bool value false (contains draft value))
       [ "private-map"; "files.example.org"; "private-id"; "private.example.org"; "private-source" ]
   | _ -> fail "expected the link and image to be reviewed in one draft"
@@ -3230,6 +3230,8 @@ let test_review_masks_confidential_text () =
     ^ "https://example.org/a?signature=secret-query&d=visible "
     ^ "<https://person:secret-pass@news.example.org/report?%73ig=signed-value|the report> "
     ^ "https://single-user@outside.example.org/x?client_secret=private-client&topic=public "
+    ^ "https://example.org/go?next=https://example.org/in?token=private-nested "
+    ^ "https://example.org/b?token=[REDACTED] "
     ^ "file:///private-file attachment://private-upload.png "
     ^ "https://masc.example.org/api/v1/attachments/private-download "
     ^ "https://masc.example.org/api%2Fv1%2Fvoice/audio/private-clip "
@@ -3247,12 +3249,15 @@ let test_review_masks_confidential_text () =
     check bool "the media label remains" true (contains draft "chart");
     List.iter (fun secret -> check bool "no private values" false (contains draft secret))
       [ id; other; alias; "secret-query"; "secret-header"; "person"; "secret-pass"
-      ; "single-user"; "signed-value"; "private-client"; "private-file"; "private-upload"
+      ; "single-user"; "signed-value"; "private-client"; "private-nested"; "private-file"; "private-upload"
       ; "masc.example.org"; "private-download"; "private-clip"; "private-media" ];
+    (* What the answer still carries is told apart from what was taken out of it. *)
     List.iter (fun visible -> check bool visible true (contains draft visible))
-      [ "https://example.org/a?signature=[REDACTED]&d=visible"
-      ; "<https://news.example.org/report?sig=[REDACTED]|the report>"
-      ; "https://outside.example.org/x?client_secret=[REDACTED]&topic=public" ]
+      [ "https://example.org/a?signature=[credential]&d=visible"
+      ; "<https://news.example.org/report?sig=[credential]|the report>"
+      ; "[credential] https://outside.example.org/x?client_secret=[credential]&topic=public"
+      ; "https://example.org/go?next=https://example.org/in?token=[credential]"
+      ; "https://example.org/b?token=[REDACTED]" ]
   | _ -> fail "expected the selected answer once"
 ;;
 

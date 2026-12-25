@@ -748,7 +748,7 @@ let test_a_question_asked_in_slack_goes_to_that_thread_through_the_gate () =
     (Keeper_ask_store.open_ask_count ~base_path ~keeper_name:"alpha")
 ;;
 
-let replay_held_question ?slack_question_edit ~config ~slack_send () =
+let replay_held_question ?release_post ?slack_question_edit ~config ~slack_send () =
   let module Approval = Keeper_approval_queue in
   let base_path = config.Workspace.base_path in
   let pending = match Approval.list_pending_entries_for_workspace ~base_path with
@@ -772,7 +772,7 @@ let replay_held_question ?slack_question_edit ~config ~slack_send () =
     |> Option.get
   in
   let result = Keeper_surface_post_send.For_testing.replay_connector_post_with_senders
-      ~config ~meta ~continuation_channel ~gate_grant ~slack_send ?slack_question_edit replay in
+      ~config ~meta ?release_post ~continuation_channel ~gate_grant ~slack_send ?slack_question_edit replay in
   check bool "the exact approval reached replay" true
     (Approval.approved_resolution_request ~base_path ~id = Ok None);
   result
@@ -828,12 +828,15 @@ let test_a_question_hides_its_secret_and_nothing_around_it () =
   check_shown "the held post" (Yojson.Safe.to_string approved);
   check bool "a choice whose secret is masked still has its button" true
     (Option.is_some (Slack_ask_choice.first_action_id (Yojson.Safe.Util.member "blocks" approved)));
-  let sent = ref None in
+  let sent = ref None and reviewed = ref [] in
   let (_ : Keeper_tool_execution.t) =
     replay_held_question ~config
+      ~release_post:(fun _ ~draft -> reviewed := draft :: !reviewed; Ok ())
       ~slack_send:(fun ~thread_ts:_ ~channel:_ ~content ~blocks:_ ~mention_user_ids:_ ->
         sent := Some content;
         Ok (Some "1765960001.000200")) () in
+  check int "the answer cable reads the question once" 1 (List.length !reviewed);
+  List.iter (check_shown "the reviewer's copy") !reviewed;
   check (option string) "the approved question is what goes out"
     (Some Yojson.Safe.Util.(approved |> member "content" |> to_string)) !sent
 ;;

@@ -1032,10 +1032,10 @@ let the_reviewer_never_receives_channel_resources () =
          |> List.length);
       check bool "the request label remains" true (Astring.String.is_infix ~affix:"the agenda" event);
       check bool "request destination remains" true
-        (Astring.String.is_infix ~affix:"https://example.org/input?sig=[REDACTED]" event);
+        (Astring.String.is_infix ~affix:"https://example.org/input?sig=[credential]" event);
       List.iter (fun affix -> check bool "visible detail" true (Astring.String.is_infix ~affix draft))
         [ "the result"; "Coverage"; "Plan"; "Narration"; "audio/mpeg"; "182"; "Summary"
-        ; "https://example.org/result?sig=[REDACTED]"; "https://example.org/plan?d=agenda" ];
+        ; "https://example.org/result?sig=[credential]"; "https://example.org/plan?d=agenda" ];
       List.iter
         (fun affix -> check bool "private resource" false (Astring.String.is_infix ~affix (event ^ draft)))
         [ "secret-input"; "user:pass"; "secret-query"; "private-audio"; "private-image"; "private-source"

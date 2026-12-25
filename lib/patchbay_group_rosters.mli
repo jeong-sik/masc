@@ -16,9 +16,9 @@ val keeper_status : base_path:string -> string -> Patchbay_engine.member_status
     not) and the queue holds a row other than a carried one
     ({!Keeper_keepalive_signal.carried}). A cycle whose request waits behind
     the Keeper's chat turn is under way for as long as it waits. A queue that
-    cannot be read counts as holding such a row. A row queued without a wake
-    waits for the periodic boundary and does not count; a [carry] cable's row
-    is one. A row the heartbeat cannot use
+    cannot be read counts as holding such a row. A low row the heartbeat does
+    not follow up waits for the periodic boundary and does not count; a
+    [carry] cable's row is one. A row the heartbeat cannot use
     ({!Keeper_arrived_stimuli.usable_wake_input}) stays queued for inspection
     and does not count either. A fork with neither turn authority, or one
     proven missing or addressed to a different lifetime, does not count.

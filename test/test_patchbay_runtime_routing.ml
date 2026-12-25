@@ -1043,28 +1043,36 @@ let test_boot_nonce_event_ids_and_group_all_idle () =
       Alcotest.(check int)
         "a latched wake with only a carried row leaves its Keeper idle" 3
         (List.length (coordinator_rows ()));
-      (* 6. A channel message is queued low and its producer wakes the
-         Keeper: the cycle the wake starts opens a turn for the message. *)
-      (match
-         Masc.Keeper_registry_event_queue.enqueue_stimulus_once_durable_result
-           ~base_path:config.base_path "rev-b"
+      let queue_low_for_rev_b post_id payload =
+        match
+          Masc.Keeper_registry_event_queue.enqueue_stimulus_once_durable_result
+            ~base_path:config.base_path "rev-b"
+            {
+              Keeper_event_queue.post_id;
+              urgency = Keeper_event_queue.Low;
+              arrived_at = now;
+              payload;
+            }
+        with
+        | Masc.Keeper_registry_event_queue.Stimulus_enqueued -> ()
+        | Masc.Keeper_registry_event_queue.Stimulus_already_present
+        | Masc.Keeper_registry_event_queue.Stimulus_shutdown_reserved _
+        | Masc.Keeper_registry_event_queue.Stimulus_storage_error _ ->
+            Alcotest.failf "rev-b's queue did not take %s" post_id
+      in
+      (* 6. A Board post that calls no one is queued low. A wake sent for
+         something else starts a cycle, and the cycle opens a turn for it. *)
+      queue_low_for_rev_b "ev-post"
+        (Keeper_event_queue.Board_signal
            {
-             Keeper_event_queue.post_id = "ev-ambient";
-             urgency = Keeper_event_queue.Low;
-             arrived_at = now;
-             payload =
-               Keeper_event_queue.Connector_attention
-                 {
-                   event_id = "ev-ambient";
-                   channel = Keeper_continuation_channel.unrouted "test";
-                 };
-           }
-       with
-      | Masc.Keeper_registry_event_queue.Stimulus_enqueued -> ()
-      | Masc.Keeper_registry_event_queue.Stimulus_already_present
-      | Masc.Keeper_registry_event_queue.Stimulus_shutdown_reserved _
-      | Masc.Keeper_registry_event_queue.Stimulus_storage_error _ ->
-          Alcotest.fail "rev-b's queue did not take the channel message");
+             kind = Keeper_event_queue.Post_created;
+             author = "someone";
+             title = "a post";
+             content = "for whoever reads it";
+             hearth = None;
+             updated_at = None;
+             audience = Keeper_event_queue.Audience_discoverable;
+           });
       Patchbay_runtime.on_keeper_idle ~config ~now ~keeper_name:"rev-a" ();
       Alcotest.(check int)
         "a latched wake with a row to read keeps the group at work" 3
@@ -1078,14 +1086,34 @@ let test_boot_nonce_event_ids_and_group_all_idle () =
         (List.length (coordinator_rows ()));
       (* 8. rev-b's heartbeat took the wake and started its cycle, and the
          cycle waits behind rev-b's chat turn. No wake is latched any more;
-         the cycle still opens a turn for the message. *)
+         the cycle still opens a turn for the post. *)
       Masc.Keeper_wake_flag.set rev_b.cycle_before_turn true;
       Patchbay_runtime.on_keeper_idle ~config ~now ~keeper_name:"rev-a" ();
       Alcotest.(check int)
         "a cycle before its turn with a row to read keeps the group at work" 4
         (List.length (coordinator_rows ()));
       Masc.Keeper_wake_flag.set rev_b.cycle_before_turn false;
-      (* 9. A [now] row is work the group has not started. The delivery
+      (* 9. A channel message is queued low as well, but the end of a turn
+         opens the next one for it. With no wake latched it still keeps rev-b
+         at work. *)
+      queue_low_for_rev_b "ev-channel"
+        (Keeper_event_queue.Connector_attention
+           {
+             event_id = "ev-channel";
+             channel = Keeper_continuation_channel.unrouted "test";
+           });
+      Patchbay_runtime.on_keeper_idle ~config ~now ~keeper_name:"rev-a" ();
+      Alcotest.(check int)
+        "a waiting channel message keeps the group at work" 4
+        (List.length (coordinator_rows ()));
+      (match
+         Keeper_event_queue_persistence.update_result
+           ~base_path:config.base_path ~keeper_name:"rev-b" (fun _ ->
+             Keeper_event_queue.empty)
+       with
+      | Ok () -> ()
+      | Error detail -> Alcotest.failf "rev-b's queue was not emptied: %s" detail);
+      (* 10. A [now] row is work the group has not started. The delivery
          latches a wake; the row keeps rev-b at work without it. *)
       queue_for_rev_b ~event_id:"ev-waking" ~wake:Patchbay_first_class.Wake_now;
       Masc.Keeper_wake_flag.set rev_b.fiber_wakeup false;

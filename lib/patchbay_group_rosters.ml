@@ -11,11 +11,12 @@ module StringMap = Map.Make (String)
    that is due (a wake is latched) or under way and still before its turn
    ([cycle_due]) opens a turn for any row but a carried one
    ([Keeper_keepalive_signal.carried]); a cycle whose request waits behind
-   the Keeper's chat turn is under way for as long as it waits. A row queued
-   without a wake waits for the periodic boundary, so the Keeper it waits
+   the Keeper's chat turn is under way for as long as it waits. A low row that
+   is not followed up waits for the periodic boundary, so the Keeper it waits
    for is free: a [carry] cable's row is one, a reaction on the Board
-   another. A due cycle with no such row to serve opens no turn either; the
-   row its wake was sent for went into the turn that was running. A row the
+   another. A channel message is low too, but it is followed up. A due cycle
+   with no row to serve opens no turn either; the row its wake was sent for
+   went into the turn that was running. A row the
    heartbeat cannot use ([Keeper_arrived_stimuli.usable_wake_input]: a time
    that is not finite, a malformed Task verdict) stays queued for inspection
    and opens no turn, so it does not count. Neither does a row that opens no

@@ -480,8 +480,11 @@ let test_urgency_and_payload_decide_the_mode_of_a_row () =
   in
   check "an immediate message steers" Arrived.Steer Queue.Immediate message;
   check "an immediate connector message steers" Arrived.Steer Queue.Immediate connector;
-  check "a connector message that is not immediate follows up" Arrived.FollowUp Queue.Low
-    connector;
+  List.iter
+    (fun urgency ->
+       check "a connector message that is not immediate follows up" Arrived.FollowUp urgency
+         connector)
+    [ Queue.Normal; Queue.Low ];
   check "a tool result follows up at low urgency" Arrived.FollowUp Queue.Low
     (Queue.Tool_result_ready { tr_receipt_id = "receipt"; tr_channel = (Keeper_continuation_channel.unrouted "test receipt") });
   check "the bootstrap row follows up" Arrived.FollowUp Queue.Normal Queue.Bootstrap;

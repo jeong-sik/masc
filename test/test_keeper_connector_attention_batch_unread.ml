@@ -439,10 +439,18 @@ let test_a_message_of_another_conversation_opens_the_next_turn () =
       check (list string) "one conversation is answered" answers
         (List.map (fun (source : Q.stimulus) -> source.post_id)
            (Keeper_heartbeat_source_batch.stimuli taken));
-      complete_batch ~base_path ~keeper_name ~meta taken;
+      let settled =
+        Loop.settle_turn_batch
+          ~complete:(fun selection ->
+            Keeper_registry_event_queue.terminalize_pending_turn_completed_result ~base_path
+              keeper_name ~applied_at:1000. ~selection
+            |> Loop.turn_terminal_settlement ~label:"fixture"
+            |> Option.some)
+          (Keeper_heartbeat_source_batch.selections taken)
+      in
       check bool "the next turn opens at once" another
         (Loop.For_testing.next_cycle_starts_now ~after_failure:None ~rollover:Loop.No_rollover
-           ~stimuli_acked:true
+           ~stimuli_acked:(Loop.batch_settled settled)
            ~pending_stimulus:(fun () ->
              Loop.For_testing.pending_stimulus_remains ~ctx ~keeper_name ~waiting_for_slack:false))
     in

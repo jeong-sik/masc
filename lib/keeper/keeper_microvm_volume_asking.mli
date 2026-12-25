@@ -1,0 +1,39 @@
+(** Which Apple work volume a boot uses, when the operator has to say so.
+
+    {!Keeper_microvm_volume_choice} decides from what is on this machine. When
+    it can not, this module writes one question where the operator sees the
+    questions of that Keeper, refuses the boot, and carries the answer out on a
+    later boot. The answer reaches the Keeper as any other answer does.
+
+    §3.2 of docs/rfc/RFC-a-volume-without-a-known-owner-is-not-guessed.md. *)
+
+type t =
+  { run : Keeper_microvm_volume_copying.run
+  ; run_helper : string list -> Unix.process_status * string * string
+        (** Runs a copy, with no time limit. *)
+  ; available_bytes : string -> (int, string) result
+  ; in_background : (unit -> unit) -> (unit, string) result
+        (** Runs a job that outlives the turn. *)
+  ; timeout_sec : float
+  ; base_path : string
+  ; keeper_name : string
+  ; created_at : string  (** When this Keeper was created. *)
+  ; image : string
+  }
+
+val in_background : (unit -> unit) -> (unit, string) result
+(** Under the server's root switch. [Error] when there is none. *)
+
+val for_boot : t -> (string, string) result
+(** The work volume to start on. It is there, or the record says that it is
+    being made. The Keeper's own guest is stopped.
+
+    An [Error] starts with [microvm_volume_choice_waiting] while a question is
+    open, [microvm_volume_copying] while an answered copy runs, and
+    [microvm_volume_unknown] when the listing, the record or the marker cannot
+    be read. An answer that is not one of the choices, a withdrawn question and
+    a copy that failed are each followed by a new question. *)
+
+val waiting : base_path:string -> keeper_name:string -> string option
+(** Why this Keeper's guest does not start until something happens to its
+    volume. Reads only what this server wrote. *)

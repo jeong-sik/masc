@@ -79,22 +79,22 @@ type apple_volume_names =
     volume carries no workspace in its name. *)
 
 val resolve_apple_volume_names_with :
-  probe:(volume_name:string -> volume_probe_outcome) ->
+  list:(unit -> (string list, string) result) ->
   base_path:string ->
   keeper_name:string ->
+  created_at:string ->
   (apple_volume_names, string) result
-(** Which volumes this workspace's Keeper mounts on Apple: the
-    workspace-scoped work volume when it exists, else the legacy work volume
-    when that exists, else the scoped one a fresh boot creates. The build
-    volume is the workspace-scoped one in every case. The legacy volume is
-    passed over when {!Keeper_microvm_volume_record} says a removed Keeper of
-    this name left it. A failed probe or an unreadable record is an [Error],
-    never absence. This names volumes; it does not establish who else
-    uses a legacy one. *)
+(** Which volumes this workspace's Keeper mounts on Apple, for a reader that
+    does not boot. [list] names every Apple volume of this machine. The build
+    volume is the workspace-scoped one in every case. An [Error] while the
+    operator has to choose, or while the record or the listing cannot be read,
+    is never absence. This names volumes; it does not establish who else uses a
+    legacy one. *)
 
 val resolve_apple_volume_names :
   base_path:string ->
   keeper_name:string ->
+  created_at:string ->
   timeout_sec:float ->
   (apple_volume_names, string) result
-(** {!resolve_apple_volume_names_with} over {!apple_volume_probe}. *)
+(** {!resolve_apple_volume_names_with} over {!list_apple_volumes}. *)

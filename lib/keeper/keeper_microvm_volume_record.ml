@@ -615,23 +615,48 @@ let copying ~base_path ~created_at ~source ~copy ~given_up ~at record =
       }
 ;;
 
-let copied ~base_path ~created_at ~copy ~legacy_work ~at record =
-  let from_legacy =
-    match record with
-    | Some { used = Some { volume; _ }; _ } -> String.equal volume legacy_work
-    | Some { used = None; _ } | None -> false
-  in
-  let next = in_use ~base_path ~created_at ~volume:copy ~legacy_work record in
-  let chosen = { answer = Copy; at } in
-  let next = { next with chosen = Some chosen } in
+let making ~base_path ~created_at ~volume ~legacy_work record =
+  { (in_use ~base_path ~created_at ~volume ~legacy_work record) with
+    used = Some { volume; keeper_created_at = created_at; state = Making }
+  }
+;;
+
+(* From [source] to another volume because the operator answered so. *)
+let chose ~source ~because ~legacy_work next =
+  let next = { next with chosen = Some because } in
   (* Who uses a volume of the older name is kept on the volume. *)
-  if from_legacy
+  if String.equal source legacy_work
   then
     { next with
-      leaving = Some { old_volume = legacy_work; because = chosen }
+      leaving = Some { old_volume = legacy_work; because }
     ; leftovers = without legacy_work next.leftovers
     }
-  else next
+  else
+    { next with leftovers = with_leftover next.leftovers ~volume:source ~kind:Superseded }
+;;
+
+let copied ~base_path ~created_at ~copy ~legacy_work ~at record =
+  let next = in_use ~base_path ~created_at ~volume:copy ~legacy_work record in
+  let because = { answer = Copy; at } in
+  match record with
+  | Some { used = Some { volume = source; _ }; _ } -> chose ~source ~because ~legacy_work next
+  | Some { used = None; _ } | None -> { next with chosen = Some because }
+;;
+
+let starting_empty ~base_path ~created_at ~source ~volume ~legacy_work ~at record =
+  let next = making ~base_path ~created_at ~volume ~legacy_work record in
+  let because = { answer = Start_empty; at } in
+  match source with
+  | Some source -> chose ~source ~because ~legacy_work next
+  | None -> { next with chosen = Some because }
+;;
+
+let staying ~base_path ~created_at ~volume ~shared_with ~legacy_work ~at record =
+  let next = in_use ~base_path ~created_at ~volume ~legacy_work record in
+  { next with
+    chosen = Some { answer = Keep; at }
+  ; shared_with = List.sort_uniq String.compare (shared_with @ next.shared_with)
+  }
 ;;
 
 let deleted ~volume =
@@ -717,6 +742,13 @@ let note_in_use ~base_path ~keeper_name ~created_at ~volume =
   let* legacy_work = Keeper_sandbox_microvm_work_volume.work_volume_name ~keeper_name in
   update ~base_path ~keeper_name (fun record ->
     Some (in_use ~base_path ~created_at ~volume ~legacy_work record))
+;;
+
+let note_making ~base_path ~keeper_name ~created_at ~volume =
+  let open Result.Syntax in
+  let* legacy_work = Keeper_sandbox_microvm_work_volume.work_volume_name ~keeper_name in
+  update ~base_path ~keeper_name (fun record ->
+    Some (making ~base_path ~created_at ~volume ~legacy_work record))
 ;;
 
 let note_keeper_removed ~base_path ~keeper_name =

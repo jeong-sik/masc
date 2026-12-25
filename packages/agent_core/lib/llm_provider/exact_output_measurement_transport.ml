@@ -66,9 +66,9 @@ let validate_uri url =
   if String.exists (fun c -> c = '\n' || c = '\r') url
   then invalid_url url "contains line break"
   else
-    match Uri.of_string url with
-    | exception Invalid_argument detail -> invalid_url url detail
-    | uri ->
+    match Url_text.read url with
+    | None -> invalid_url url "unreadable host"
+    | Some uri ->
       let* scheme =
         match Option.map String.lowercase_ascii (Uri.scheme uri) with
         | Some "http" -> Ok Origin_http

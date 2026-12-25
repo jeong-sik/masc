@@ -264,9 +264,9 @@ let has_malformed_https_origin redirect_uri =
   match read_redirect redirect_uri with
   | Ok _ -> false
   | Error `Malformed ->
-    (match Uri.of_string redirect_uri with
-     | exception Failure _ -> false
-     | uri ->
+    (match Url_text.read redirect_uri with
+     | None -> false
+     | Some uri ->
        (match Uri.scheme uri with
         | Some "https" -> true
         | Some _ | None -> false))

@@ -105,14 +105,14 @@ let valid_https_url url =
   in
   if not clean then false
   else
-    match Uri.of_string url with
-    | parsed ->
+    match Url_text.read url with
+    | None -> false
+    | Some parsed ->
       (match Uri.scheme parsed, Uri.host parsed, Uri.userinfo parsed with
        | Some scheme, Some host, None ->
          String.equal (String.lowercase_ascii scheme) "https"
          && not (String.equal host "")
        | _ -> false)
-    | exception Invalid_argument _ -> false
 ;;
 
 (* A name is the file's name: a reader prints it beside the attachment and

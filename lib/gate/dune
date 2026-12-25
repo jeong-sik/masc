@@ -74,6 +74,7 @@
   eio
   eio.unix
   uri
+  masc.url_text
   mtime
   re
   ; existing

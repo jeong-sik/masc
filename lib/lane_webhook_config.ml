@@ -52,12 +52,12 @@ let identity_to_json = function
   | Keeper keeper -> `Assoc ["kind",`String "keeper";"keeper",`String keeper]
   | Installation -> `Assoc ["kind",`String "installation"]
 let destination value =
-  try
-    let uri = Uri.of_string value in
+  match Url_text.read value with
+  | None -> Error "invalid webhook destination"
+  | Some uri ->
     match Uri.scheme uri,Uri.host uri,Uri.userinfo uri,Uri.fragment uri with
     | Some "https",Some host,None,None when host<>"" -> Ok value
     | _ -> Error "webhook destination must be HTTPS without userinfo or fragment"
-  with Invalid_argument _ -> Error "invalid webhook destination"
 let parse_one json =
   let* f = Json_decode_fields.object_fields ~context:"webhook" ~required:["id";"identity";"direction";"secret_name";"protocol"]
     ~optional:["output_id";"action_id";"destination";"timestamp_tolerance_seconds";"deliver_when"] json in

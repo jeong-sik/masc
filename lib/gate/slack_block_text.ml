@@ -73,7 +73,9 @@ let rec get_text ~render (item : Yojson.Safe.t) =
   | _ -> None
 
 let public_link raw =
-  let uri = Uri.of_string raw in
+  match Url_text.read raw with
+  | None -> None
+  | Some uri ->
   match Uri.scheme uri, Uri.host uri, Uri.userinfo uri with
   | Some ("https" | "http"), Some host, None
     when host <> "" && not (String.exists (function

@@ -47,7 +47,7 @@ let test_ssh_layout_and_keeper_roots () =
       "keeper root corp-a"
       (Sandbox_tenancy.keeper_tenant_root
          ~remote_base_root:"/masc-work"
-         ~tenant_id:(Some "op-alpha")
+         ~tenant_id:"op-alpha"
          ~corporation_id:(Some "corp-quant")
          ~keeper_id:"keeper-1")
   in
@@ -56,7 +56,7 @@ let test_ssh_layout_and_keeper_roots () =
       "keeper root corp-b"
       (Sandbox_tenancy.keeper_tenant_root
          ~remote_base_root:"/masc-work"
-         ~tenant_id:(Some "op-beta")
+         ~tenant_id:"op-beta"
          ~corporation_id:(Some "corp-quant")
          ~keeper_id:"keeper-1")
   in
@@ -64,24 +64,20 @@ let test_ssh_layout_and_keeper_roots () =
     "multi-operator roots stay isolated on shared SSH host"
     false
     (String.equal root_a root_b);
-  let root ~tenant_id ~corporation_id keeper_id =
+  let in_tenant ~corporation_id keeper_id =
     Sandbox_tenancy.keeper_tenant_root
-      ~remote_base_root:"/masc-work" ~tenant_id ~corporation_id ~keeper_id
+      ~remote_base_root:"/masc-work" ~tenant_id:"alpha" ~corporation_id ~keeper_id
   in
   List.iter
     (fun keeper_id ->
       Alcotest.(check string) "tenant keeps the scoped Keeper name"
         ("/masc-work/tenants/alpha/keepers/" ^ keeper_id)
-        (unwrap_ok "tenant Keeper"
-           (root ~tenant_id:(Some "alpha") ~corporation_id:None keeper_id));
+        (unwrap_ok "tenant Keeper" (in_tenant ~corporation_id:None keeper_id));
       Alcotest.(check string) "corporation keeps the scoped Keeper name"
-        ("/masc-work/corps/research/keepers/" ^ keeper_id)
+        ("/masc-work/tenants/alpha/corps/research/keepers/" ^ keeper_id)
         (unwrap_ok "corporation Keeper"
-           (root ~tenant_id:None ~corporation_id:(Some "research") keeper_id)))
-    [ "keeper-1" ];
-  Alcotest.(check string) "ordinary host-global Keeper"
-    "/masc-work/keeper-1"
-    (unwrap_ok "host-global Keeper" (root ~tenant_id:None ~corporation_id:None "keeper-1"))
+           (in_tenant ~corporation_id:(Some "research") keeper_id)))
+    [ "keeper-1" ]
 
 let test_checkpoint_header_and_io_gates () =
   Alcotest.(check string)

@@ -200,6 +200,13 @@ sys.exit(subprocess.run(["/bin/sh", "-c", command], env=env).returncode)
         self.assertIn("tenant_remote_home", result.stderr)
         self.assertFalse(self.events.exists())
 
+    # The server looks for a Keeper of a corporation inside a tenant only.
+    def test_a_corporation_without_its_tenant_is_rejected_before_ssh(self):
+        result = self.run_bootstrap("--corporation", "research", "--keeper", "keeper-a")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertFalse(self.events.exists())
+        self.assertFalse(self.workspace.exists())
+
     def test_reinstall_keeps_host_tool_environment(self):
         self.config.write_text(
             "remote_root=/old-root\nenv_allowlist=OLD\n"

@@ -202,33 +202,27 @@ let test_dashboard_tools_joins_list_and_usage () =
     ];
   let view =
     read_tools ~config
-      {|generatedAt totalCalls distinctToolsCalled registeredCount neverCalledCount
-        toolDistribution { total publicCount visible hidden }
-        catalogUsage {
-          visibleTotal visibleCalled visibleWithoutObservedCall hiddenCalled outsideCatalogCalled
-        }
+      {|totalCalls distinctToolsCalled registeredCount
         tools {
-          name backendToolName description dispatchRegistered directCallAllowed visibility
-          requiredPermission domain family surfaces docRefs promptHints
-          usage { name callCount failureCount deferredCount p95Ms durationObservedCount }
-        }
-        usageByTool {
-          name publicNames callCount successCount deferredCount failureCount
-          durationObservedCount p50Ms p95Ms p99Ms meanMs
-        }
-        neverCalled { name publicNames }|}
+          name backendToolName description directCallAllowed visibility
+          requiredPermission domain family surfaces docRefs
+          usage {
+            publicNames callCount failureCount deferredCount p95Ms durationObservedCount
+          }
+        }|}
   in
   let tools = view |> member "tools" in
   Alcotest.(check int) "an alias does not inflate the total" 5
     (view |> member "totalCalls" |> to_int);
+  Alcotest.(check int) "every name with a call is counted once" 3
+    (view |> member "distinctToolsCalled" |> to_int);
   let shown = named alias tools |> member "usage" in
   Alcotest.(check string) "the alias names its backend" backend
     (named alias tools |> member "backendToolName" |> to_string);
   Alcotest.(check bool) "both names show one observation" true
     (Yojson.Safe.equal shown (named backend tools |> member "usage"));
-  let counted = named backend (view |> member "usageByTool") in
   Alcotest.(check bool) "the count names the alias a model calls" true
-    (List.mem (`String alias) (counted |> member "publicNames" |> to_list));
+    (List.mem (`String alias) (shown |> member "publicNames" |> to_list));
   Alcotest.(check int) "every outcome is a call" 3 (shown |> member "callCount" |> to_int);
   Alcotest.(check int) "only timed calls rank" 2
     (shown |> member "durationObservedCount" |> to_int);

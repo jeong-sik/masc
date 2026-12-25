@@ -9,10 +9,8 @@ type entry =
   ; domain : Tool_domain.t
   ; family : string option
   ; surfaces : Capability_registry.surface list
-  ; dispatch_registered : bool
   ; metadata : Tool_catalog.metadata option
   ; doc_refs : string list
-  ; prompt_hints : string list
   }
 
 let family_of name =
@@ -24,25 +22,21 @@ let family_of name =
 ;;
 
 (* The embedded schemas, backend assignments and projection membership are
-   fixed when the program is built. Metadata, dispatch and rendered help can
-   change after boot, so [inventory] reads those each time. *)
+   fixed when the program is built. Metadata can change after boot, so
+   [inventory] reads it each time. *)
 let rows = Capability_registry.inventory_from Config.raw_all_tool_schemas
 
 let inventory registry =
   List.map
     (fun (row : Capability_registry.inventory_row) ->
-      let doc_refs, prompt_hints = Tool_help_registry.references row.name in
       { name = row.name
       ; backend = row.backend
       ; description = row.description
       ; domain = row.domain
       ; family = family_of row.name
       ; surfaces = row.surfaces
-      ; dispatch_registered =
-          Option.is_some (Tool_dispatch.Snapshot.lookup_tag registry row.name)
       ; metadata = Tool_dispatch.Snapshot.metadata registry row.name
-      ; doc_refs
-      ; prompt_hints
+      ; doc_refs = Tool_help_registry.doc_refs row.name
       })
     rows
 ;;

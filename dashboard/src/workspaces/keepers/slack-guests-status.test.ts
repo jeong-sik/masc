@@ -19,6 +19,9 @@ describe('slackGuestStatus', () => {
 
   it('requires next action when an owner is unregistered and includes former guest count', () => {
     const status = slackGuestStatus({ ...base, owner: { state: 'unregistered' }, guestPath: null, formerGuestCount: 3 })
+    const ownerOnly = slackGuestStatus(base)
+    expect(status.tone).toBe('warn')
+    expect(status.now).not.toBe(ownerOnly.now)
     expect(status.next).toContain('3명')
   })
 
@@ -27,24 +30,30 @@ describe('slackGuestStatus', () => {
   })
 
   it('names the unreadable file before anything else', () => {
+    const open = slackGuestStatus({ ...base, grants: [grant] })
     const status = slackGuestStatus({
       ...base, grants: [grant], formerGuestCount: 2,
       guestPath: { state: 'unreadable', files: [{ patch: 'slack-guests', reason: 'invalid_schema' }] },
     })
     expect(status.tone).toBe('warn')
+    expect(status.now).not.toBe(open.now)
     expect(status.next).toContain('slack-guests')
   })
 
   it.each(['off', 'writer_filtered', 'not_vouched'] as const)('names the patch when the path is %s', state => {
+    const open = slackGuestStatus({ ...base, grants: [grant] })
     const status = slackGuestStatus({ ...base, grants: [grant], guestPath: { state, patchId: 'guests' } })
     expect(status.tone).toBe('warn')
+    expect(status.now).not.toBe(open.now)
     expect(status.next).toContain('guests')
   })
 
   it('warns with a recovery step when the path is missing and current guests have grants', () => {
+    const open = slackGuestStatus({ ...base, grants: [grant] })
     const withGrants = slackGuestStatus({ ...base, grants: [grant], guestPath: { state: 'not_wired' } })
     const withoutGrants = slackGuestStatus({ ...base, guestPath: { state: 'not_wired' } })
     expect(withGrants.tone).toBe('warn')
+    expect(withGrants.now).not.toBe(open.now)
     expect(withGrants.next).not.toBeNull()
     expect(withoutGrants.next).not.toBeNull()
     expect(withGrants.next).not.toBe(withoutGrants.next)

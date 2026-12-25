@@ -2972,7 +2972,7 @@ describe('workspaces/work', () => {
     expect(freeInput.value).toBe('')
 
     const submitAskBtn = [...container.querySelectorAll('button')].find((b) =>
-      b.textContent?.includes('답변 제출 (Submit Answer)'),
+      b.textContent?.trim() === '답변 제출',
     ) as HTMLButtonElement
     expect(submitAskBtn).toBeDefined()
     clock.pass(500)

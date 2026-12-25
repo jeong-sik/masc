@@ -218,7 +218,7 @@ describe('Inbox › gate payload', () => {
       },
     })
     expect(gate.pending[0]?.phase).toBeNull()
-    expect(gatePhaseLabel(gate.pending[0]?.phase ?? null)).not.toContain('Human required')
+    expect(gatePhaseLabel(gate.pending[0]?.phase ?? null)).not.toBe(gatePhaseLabel('human_required'))
   })
 
   it('reads a current phase and the Auto Judge disposition', async () => {

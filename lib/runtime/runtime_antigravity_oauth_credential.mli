@@ -102,8 +102,8 @@ val login_of_keychain_value : string -> (string, undecodable) result
 val keychain_account_email :
   string -> (Runtime_account_email_text.t, keychain_rejection) result
 
-val principal_sha256 : Runtime_account_email_text.t -> string
-(** Lowercase hex SHA-256 of [["id_token_email", email]]. *)
+val principal_sha256 : Runtime_account_email_text.t -> Agent_core_sha256.t
+(** SHA-256 of [["id_token_email", email]]. *)
 
 val rejection_to_string : rejection -> string
 

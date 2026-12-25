@@ -831,7 +831,8 @@ let test_login_account_ignores_the_token_envelope () =
     | Ok email -> C.principal_sha256 email
     | Error rejection -> fail (C.rejection_to_string rejection) in
   List.iter (fun (label, fixture) ->
-    check string label (principal fixture) (principal (without_envelope fixture)))
+    check bool label true
+      (Agent_core_sha256.equal (principal fixture) (principal (without_envelope fixture))))
     [ "agy 1.2 login", Masc_test_deps.antigravity_oauth_fixture "fixture"
     ; "agy 1.5 login", Masc_test_deps.antigravity_id_token_email_fixture "fixture" ]
 ;;
@@ -851,7 +852,7 @@ let test_both_login_shapes_name_the_stored_principal () =
           ^ ".synthetic-signature") ]) in
   List.iter (fun (label, login) ->
     match C.account_email login with
-    | Ok account -> check string label stored (C.principal_sha256 account)
+    | Ok account -> check string label stored (Agent_core_sha256.to_hex (C.principal_sha256 account))
     | Error rejection -> fail (label ^ ": " ^ C.rejection_to_string rejection))
     [ "agy 1.5 id_token_email", Yojson.Safe.to_string (`Assoc [ "id_token_email", `String email ])
     ; "agy 1.2 id_token from https://accounts.google.com", openid "https://accounts.google.com"

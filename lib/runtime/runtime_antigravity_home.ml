@@ -721,11 +721,10 @@ let parse_generation_record ~path body =
   try match Yojson.Safe.from_string body with
   | `Assoc fields when List.length fields = 2 ->
     (match List.assoc_opt "account_sha256" fields, List.assoc_opt "revision" fields with
-     | Some (`String account_sha256), Some (`String revision)
-       when String_util.is_lowercase_sha256_hex account_sha256 ->
-       (match Random_id.parse_uuid_v7 revision with
-        | Ok revision -> Ok (account_sha256, revision)
-        | Error _ -> invalid ())
+     | Some (`String account_sha256), Some (`String revision) ->
+       (match Agent_core_sha256.of_hex account_sha256, Random_id.parse_uuid_v7 revision with
+        | Ok account_sha256, Ok revision -> Ok (account_sha256, revision)
+        | Error (_ : Agent_core_sha256.hex_error), _ | _, Error _ -> invalid ())
      | _ -> invalid ())
   | _ -> invalid ()
   with Yojson.Json_error _ -> invalid ()
@@ -753,7 +752,7 @@ let check_managed_keychain ~home_dir ~account_sha256 ~read_keychain =
       |> Result.map_error (fun rejection ->
         Unrecognized_managed_keychain { path = keychain_path; rejection }) in
     let keychain_sha256 = Runtime_antigravity_oauth_credential.principal_sha256 email in
-    if String.equal keychain_sha256 account_sha256 then Ok ()
+    if Agent_core_sha256.equal keychain_sha256 account_sha256 then Ok ()
     else Error (generation_error keychain_path "managed keychain principal differs from the selected generation")
 ;;
 
@@ -781,7 +780,7 @@ let existing_generation ~store ~revision ~account_sha256 ~source_bytes ~read_key
     | Some file ->
       let* managed_sha256 =
         account_digest ~unrecognized:managed_unrecognized ~path:oauth_path file.content in
-      if String.equal managed_sha256 account_sha256 then Ok ()
+      if Agent_core_sha256.equal managed_sha256 account_sha256 then Ok ()
       else Error (generation_error oauth_path "managed credential principal differs from the selected generation") in
   let* () = check_managed_keychain ~home_dir ~account_sha256 ~read_keychain in
   let* () = match credential with
@@ -909,7 +908,7 @@ let select_generation ~sync_store
         Ok None
     | Some file -> parse_generation_record ~path:record_path file.content |> Result.map Option.some in
   match previous with
-  | Some (previous_sha256, revision) when String.equal account_sha256 previous_sha256 ->
+  | Some (previous_sha256, revision) when Agent_core_sha256.equal account_sha256 previous_sha256 ->
     let* paths =
       existing_generation ~store ~revision ~account_sha256 ~source_bytes ~read_keychain in
     (* A prior pointer rename can be visible after its parent fsync failed.
@@ -944,8 +943,9 @@ let select_generation ~sync_store
        discard_unpublished ();
        Error error
      | Ok paths ->
-       let record = Yojson.Safe.to_string (`Assoc ["account_sha256", `String account_sha256;
-                                                 "revision", `String revision]) in
+       let record = Yojson.Safe.to_string (`Assoc [
+         "account_sha256", `String (Agent_core_sha256.to_hex account_sha256);
+         "revision", `String revision]) in
        (match publish_pointer record_path record with
         | Ok () -> Ok paths
         | Error failure ->

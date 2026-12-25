@@ -4,6 +4,7 @@ import {
   createContext, useContext, useEffect, useEffectEvent, useRef, useState,
   type ReactNode, type RefObject, type SyntheticEvent,
 } from 'react'
+import { deepestActiveElement } from '../../lib/focus-scope'
 import { useFocusScope } from '../../lib/use-focus-scope'
 
 interface DialogOverlayProps {
@@ -43,7 +44,7 @@ function registerDialog(panel: HTMLElement, parent: HTMLElement | null, initial:
   // parent underneath it and preserve the original external return target.
   const childIndex = dialogs.findIndex(dialog => dialog.parent === panel)
   const child = dialogs[childIndex]
-  const opener = child ? child.opener : document.activeElement
+  const opener = child ? child.opener : deepestActiveElement()
   const entry = { panel, parent, opener: opener instanceof HTMLElement ? opener : null }
   if (child) {
     child.opener = initial

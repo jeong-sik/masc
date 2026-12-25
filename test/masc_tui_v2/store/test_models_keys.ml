@@ -269,11 +269,15 @@ let test_a_job_leaves_the_default_order () =
   Alcotest.check sent "with the models of the order"
     (writes [ Set_job_steps { job; steps = Some (specs settings "main") } ])
     requests;
-  let _, requests = press (letters "+grok-4.7" @ [ enter ]) follows in
-  Alcotest.check sent "or with one that somebody chose"
-    (writes
-       [ Set_job_steps { job; steps = Some [ plain_spec "openrouter" "x-ai/grok-4.7" ] } ])
-    requests
+  let with_one from =
+    let _, requests = press (letters "+grok-4.7" @ [ enter ]) from in
+    Alcotest.check sent "or with one that somebody chose"
+      (writes
+         [ Set_job_steps { job; steps = Some [ plain_spec "openrouter" "x-ai/grok-4.7" ] } ])
+      requests
+  in
+  with_one follows;
+  with_one (on (Line (Job job)) settings)
 
 let test_a_job_is_first_told_how_long_its_answers_may_be () =
   let name = "librarian_memory" in

@@ -424,7 +424,8 @@ Definition of_one_recording (choice : list (found recording song)) : Prop :=
   exists one others, choice = one :: others
     /\ forall y, In y others -> together same one y = true.
 
-Lemma every_choice_is_of_one_recording : forall l,
+Lemma every_choice_is_of_one_recording :
+  forall l : list (found recording song),
   Forall of_one_recording (choices same l).
 Proof.
   intros l. induction l as [| x rest IH]; [apply Forall_nil |].
@@ -442,7 +443,8 @@ Proof.
     exact (Each c (proj1 C)).
 Qed.
 
-Theorem a_choice_is_one_recording : forall l one others y,
+Theorem a_choice_is_one_recording :
+  forall (l : list (found recording song)) one others y,
   In (one :: others) (choices same l) -> In y others ->
   together same one y = true.
 Proof.
@@ -452,7 +454,7 @@ Proof.
   injection E as E E'. subst one'. subst others'. exact (All y I).
 Qed.
 
-Theorem a_recording_is_one_choice : forall l,
+Theorem a_recording_is_one_choice : forall l : list (found recording song),
   ForallOrdPairs (fun a b => forall x y, In x a -> In y b ->
                              together same x y = false) (choices same l).
 Proof.

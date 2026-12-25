@@ -355,6 +355,42 @@ let test_tmp_is_open_without_a_declaration () =
     [ "/tmp/masc"; "/tmp"; "/tmp/"; "//tmp/masc"; "/a/../tmp/masc" ]
 ;;
 
+(* A call says whose text it reads before it runs, and its handler opens the
+   file afterwards. Both must take the same names for the endpoint's /tmp. *)
+let test_a_call_names_the_tmp_its_handler_opens () =
+  let module Lane = Keeper_sandbox_remote_lane in
+  let endpoint = shared_endpoint ~allowed_paths:[ "/masc-shared/team" ] in
+  let check opens (path, cwd) =
+    let label = Printf.sprintf "%S under %S" path (Option.value cwd ~default:"no cwd") in
+    let opened_in_tmp =
+      match Lane.declared_lookup_of_endpoint endpoint ~path ~cwd with
+      | Lane.Declared_path opened -> Lane.in_shared_tmp opened
+      | Lane.Not_an_endpoint_spelling
+      | Lane.Outside_declared_roots { declared_roots = (_ : string list) } -> false
+    in
+    Alcotest.(check bool) (label ^ " is opened there") opens opened_in_tmp;
+    Alcotest.(check bool) (label ^ " is named there") opens
+      (Lane.names_shared_tmp Keeper_types_profile_sandbox.Remote_ssh ~path ~cwd)
+  in
+  List.iter (check true)
+    [ "/tmp", None
+    ; "/tmp/notes.txt", None
+    ; "//tmp/./a/../notes.txt", None
+    ; "/srv/../tmp/notes.txt", None
+    ; "notes.txt", Some "/tmp"
+    ; "", Some "/tmp/run"
+    ];
+  List.iter (check false)
+    [ "/tmp/../etc/passwd", None
+    ; "/tmpfile", None
+    ; "/var/tmp/notes.txt", None
+    ; "/masc-shared/team/notes.txt", None
+    ; "../etc/passwd", Some "/tmp"
+    ; "notes.txt", Some "tmp"
+    ; "tmp/notes.txt", None
+    ]
+;;
+
 let tree_outside_refusal =
   Keeper_alerting_path.refusal_of_rejection
     (Keeper_alerting_path.Outside_sandbox { raw = "/masc-shared" })
@@ -437,6 +473,8 @@ let () =
             test_the_parent_of_a_declared_root_is_outside_it
         ; Alcotest.test_case "/tmp is open without a declaration" `Quick
             test_tmp_is_open_without_a_declaration
+        ; Alcotest.test_case "a call names the /tmp its handler opens" `Quick
+            test_a_call_names_the_tmp_its_handler_opens
         ; Alcotest.test_case "a refusal names the declared roots" `Quick
             test_a_refusal_names_the_declared_roots
         ; Alcotest.test_case "no declared roots, refusal unchanged" `Quick

@@ -67,10 +67,18 @@ val in_shared_tmp : string -> bool
     keeper of the endpoint and every account on that machine can leave a file
     or a link there. *)
 
+val names_shared_tmp :
+  Keeper_types_profile_sandbox.sandbox_profile -> path:string -> cwd:string option -> bool
+(** Whether a file tool of a keeper on this profile names a path in /tmp of an
+    SSH endpoint, by the spelling {!declared_lookup_of_endpoint} reads. Whether
+    that endpoint opens it is not asked, so where [remote_root] lies in /tmp the
+    absolute name of the keeper's own file counts too. A link is not followed.
+    A Docker or Micro_vm keeper's file tools open no /tmp of the sandbox. *)
+
 (** Where a path the keeper's tree refused stands against the endpoint's
     declared roots: its [allowed_paths], and /tmp, which every endpoint opens
     to its commands without a declaration. /tmp is left out on an endpoint
-    whose [remote_root] lies in it. *)
+    whose [remote_root] is spelled inside it. *)
 type declared_lookup =
   | Not_an_endpoint_spelling
       (** A relative [path] with no [cwd] or a relative one names the

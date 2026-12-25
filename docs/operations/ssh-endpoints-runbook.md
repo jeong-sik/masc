@@ -286,7 +286,7 @@ Every Effect command runs in the Effect box. The box opens the Keeper's own
 root and `/tmp` read-write; `/usr`, `/bin`, `/sbin`, `/lib`, `/lib64`, `/etc`,
 `/opt`, `/proc` and `/sys` read-only; `/dev/null` read-write and `/dev/zero`,
 `/dev/urandom`, `/dev/random` read-only; then `read_roots` read-only and
-`write_roots` read-write. Network is not restricted. Another Keeper's root on the same endpoint is refused by the kernel, however the path to it is spelled, provided remote_root is outside /tmp: the box opens /tmp read-write to every payload, and the config check does not refuse a remote_root under /tmp. Keep remote_root outside /tmp. The file tools leave `/tmp` closed on an endpoint whose remote_root lies in it. Where `/tmp` is itself a link, `Read` and `Edit` end in `sandbox_root_moved`; `Write` follows it, as commands do.
+`write_roots` read-write. Network is not restricted. Another Keeper's root on the same endpoint is refused by the kernel, however the path to it is spelled, provided remote_root is outside /tmp: the box opens /tmp read-write to every payload, and the config check does not refuse a remote_root under /tmp. Keep remote_root outside /tmp, also after its links are followed. The file tools leave `/tmp` closed on an endpoint whose remote_root is spelled inside it. They do not notice a link that leads remote_root into `/tmp`, and then open `/tmp` with every Keeper's root in it. Where `/tmp` is itself a link, `Read` and `Edit` end in `sandbox_root_moved`; `Write` follows it, as commands do.
 `HOME` is the Keeper's root whatever the env file declares, so a Keeper no
 longer reads the account's `~/.gitconfig`, `~/.npmrc`, `~/.netrc` or
 `~/.ssh` as its own. `TMPDIR` is a `.tmp` directory under the root; when the
@@ -435,12 +435,18 @@ shared paths. Keepers on one endpoint share the following resources:
   keeper that runs a file another one put there runs it with its own token.
   The shim config therefore refuses a `read_roots` entry, a `path` entry and
   an `env_file` under either. `Read` and `Grep` open `/tmp` without approval,
-  so what one keeper leaves there another can read. `Read` refuses a file that
+  so what one keeper leaves there another can read. They show a file as it is:
+  a token that a command's output would mask is not masked in theirs. The
+  session record takes a file read there as text of an `unknown` writer, as it
+  takes a command's output. An approval rule asks after such text only when it
+  lists `unknown`, and the shipped templates do not. `Read` refuses a file that
   a link leads to outside `/tmp`. `Grep` follows the links in the path it is
-  given, to whatever the box opens to commands. `Write` and `Edit` refuse a
-  file that is itself a link and a path that leads out of `/tmp`. They write in
-  an `allowed_paths` folder below `/tmp` only while it is a folder and not a
-  link.
+  given, to whatever the box opens to commands, and the record goes by the name
+  in the call: through a link in the Keeper's own folder, a file in `/tmp`
+  counts as the Keeper's. `Write` and `Edit` refuse a
+  file that is itself a link, a named pipe or a device, and a path that leads
+  out of `/tmp`. They write in an `allowed_paths` folder below `/tmp` only
+  while it is a folder and not a link.
 - signals and metadata. A keeper can still signal its neighbours' processes
   and change the mode of their files. Landlock does not restrict those calls.
   Direct access to file contents is subject to the box's filesystem rules.

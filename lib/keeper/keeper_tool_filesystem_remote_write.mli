@@ -98,7 +98,7 @@ val declared_root_write_argv :
     endpoint it resolves the directory it writes in and exits
     {!declared_root_escape_exit}, writing nothing and naming the reason on
     stderr, unless that directory is physically under one of [roots] and the
-    target is neither a symbolic link nor a directory. It exits
+    target is a plain file or a new name. It exits
     {!declared_root_unresolved_exit} when no root, or a directory on the way,
     can be resolved. The roots are resolved when it runs: a root that is itself
     a link is followed, except a root below /tmp, where anyone can leave a link

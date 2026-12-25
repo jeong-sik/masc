@@ -922,11 +922,11 @@ let test_a_failed_payload_proves_that_nothing_was_written () =
    an earlier case in this executable has installed a SIGCHLD handler, as a
    full run does and a lone case does not, a bare [Unix.waitpid] here is cut
    short by EINTR; the runner polls the child and retries EINTR. *)
-let run_payload ?env ~stdin argv =
+let run_payload ?timeout_sec ?env ~stdin argv =
   match argv with
   | "sh" :: _ ->
     let status, stdout, stderr =
-      Process_eio.run_argv_with_stdin_and_status_split ?env ~stdin_content:stdin argv
+      Process_eio.run_argv_with_stdin_and_status_split ?timeout_sec ?env ~stdin_content:stdin argv
     in
     print_string stdout;
     prerr_string stderr;
@@ -1257,6 +1257,28 @@ let test_declared_payload_that_fails_leaves_nothing_behind () =
          ~swap:
            (Printf.sprintf "%s \"$@\"; kill -KILL $$" (Filename.quote (executable_on_path "mv"))))
     ~exit:(128 + 9) ~bytes:[ "x"; "originalx" ]
+;;
+
+(* An open of a named pipe waits for a writer, so a payload that opened one
+   would hold the call until its time is up. It refuses the pipe first. *)
+let test_declared_payload_refuses_a_named_pipe () =
+  skip_on_macos_without_the_payload_forms ();
+  let app = temp_dir () in
+  let pipe = Filename.concat app "pipe" in
+  Unix.mkfifo pipe 0o600;
+  List.iter
+    (fun mode ->
+       check bool "the pipe is refused" true
+         (run_payload ~timeout_sec:20.0 ~stdin:"x"
+            (Keeper_tool_filesystem_remote_write.declared_root_write_argv ~mode
+               ~endpoint_path:pipe ~roots:[ app ])
+          = Unix.WEXITED Keeper_tool_filesystem_remote_write.declared_root_escape_exit))
+    [ Keeper_tool_filesystem_remote_write.Replace_whole
+    ; Keeper_tool_filesystem_remote_write.Replace_source { source_bytes = 1 }
+    ; Keeper_tool_filesystem_remote_write.Append_tail
+    ];
+  check bool "it is still a pipe" true ((Unix.lstat pipe).Unix.st_kind = Unix.S_FIFO);
+  check (array string) "and stands alone in its folder" [| "pipe" |] (Sys.readdir app)
 ;;
 
 (* Anyone on the machine can put a link in the place of a folder below /tmp. A
@@ -1690,6 +1712,8 @@ let () =
               test_declared_payload_does_not_write_through_a_later_link
           ; test_case "a declared payload that fails leaves nothing behind" `Quick
               test_declared_payload_that_fails_leaves_nothing_behind
+          ; test_case "a declared payload refuses a named pipe" `Quick
+              test_declared_payload_refuses_a_named_pipe
           ; test_case "the declared payload does not follow a linked root below /tmp" `Quick
               test_declared_payload_does_not_follow_a_linked_root_below_tmp
           ; test_case "patch without a source is a workflow rejection" `Quick

@@ -56,15 +56,18 @@ let append_script = "set -e; d=$(dirname \"$1\"); mkdir -p \"$d\"; cat >> \"$1\"
    - a captured path carries a marker through [$(...)], which would otherwise
      drop a trailing newline from a name, and the target's directory and
      name are split by parameter expansion, which keeps it;
-   - a target that is a link or a directory is refused, and [mv -T] never
-     moves into a directory that a racing link could put there;
+   - a target that is there and is no plain file is refused: a link, a
+     directory, or a named pipe, whose open would wait for a writer. [mv -T]
+     never moves into a directory that a racing link could put there;
    - the bytes and the mode go to the temporary file by the descriptor that
      holds it ([/proc/self/fd/3]) and not by its name, and only when the kernel
      says the descriptor is the file made here. In /tmp another keeper of the
      account can put a link in the file's place. It is opened for reading,
      because an open for writing would create what such a link names. The
      kernel is asked again right before the rename, so a file that lost its
-     name while the bytes were arriving is not reported as written.
+     name while the bytes were arriving is not reported as written. A name
+     taken between that answer and the rename is not seen: a shell renames by
+     name, so what took it becomes the target and the write counts as done.
    A refusal of the path exits {!declared_root_escape_exit}. No declared root,
    or a directory on the way, that cannot be resolved exits
    {!declared_root_unresolved_exit}. A file here that lost its name to
@@ -133,6 +136,7 @@ let declared_root_prelude =
     ; "done"
     ; "if [ -L \"./$b\" ]; then refuse target_is_symbolic_link; fi"
     ; "if [ -d \"./$b\" ]; then refuse target_is_directory; fi"
+    ; "if [ -e \"./$b\" ] && [ ! -f \"./$b\" ]; then refuse target_is_not_a_regular_file; fi"
     ]
 ;;
 

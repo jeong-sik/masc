@@ -131,9 +131,9 @@ let in_shared_tmp path =
 ;;
 
 (* Every endpoint opens /tmp to its commands without a declaration, so it
-   joins the roots the operator declared. It stays out where [remote_root]
-   lies in it: a root that holds the keepers' folders would open them to each
-   other, which is why the parser refuses such an [allowed_paths] entry. *)
+   joins the roots the operator declared. It stays out where [remote_root] is
+   spelled inside it: a root that holds the keepers' folders would open them to
+   each other, which is why the parser refuses such an [allowed_paths] entry. *)
 let declared_roots (endpoint : Exec_ssh_endpoint.t) =
   let shared_tmp = Exec_ssh_protocol.effect_shared_tmp in
   if in_shared_tmp endpoint.remote_root || List.mem shared_tmp endpoint.allowed_paths
@@ -187,6 +187,17 @@ let endpoint_spelling_of_args ~path ~cwd =
   | false, _ -> Some path
   | true, Some cwd when not (Filename.is_relative cwd) -> Some (Filename.concat cwd path)
   | true, (Some _ | None) -> None
+;;
+
+(* Settled from the names alone, so a call can say whose text it reads before
+   it runs. Every path a declared lookup opens in /tmp was spelled so. *)
+let names_shared_tmp profile ~path ~cwd =
+  match (profile : Keeper_types_profile_sandbox.sandbox_profile) with
+  | Docker | Micro_vm -> false
+  | Remote_ssh ->
+    (match endpoint_spelling_of_args ~path ~cwd with
+     | Some spelling -> in_shared_tmp spelling
+     | None -> false)
 ;;
 
 let declared_lookup_of_endpoint endpoint ~path ~cwd =

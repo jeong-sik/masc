@@ -23,7 +23,7 @@ type destination = Surface of [ `Post | `Reaction | `Slack_session ] | Question
 
 type handling = Fixed of t | Addressed of destination
 
-let classify ~command_writers (descriptor : D.t) input =
+let classify ~command_writers ~file_writers (descriptor : D.t) input =
   let known kind writers = Fixed (known kind writers) in
   let name = descriptor.D.internal_name in
   match descriptor.D.runtime_handler with
@@ -36,7 +36,10 @@ let classify ~command_writers (descriptor : D.t) input =
   | D.Tool_execute ->
     let stored_stdin = Keeper_tool_execute_typed_input.reads_stored_result input in
     known V.runs_command (command_writers ~stored_stdin)
-  | D.Tool_search_files | D.Tool_read_file -> known L.Within workspace
+  | D.Tool_search_files | D.Tool_read_file ->
+    let given name = String.trim (Safe_ops.json_string ~default:"" name input) in
+    let cwd = match given "cwd" with "" -> None | cwd -> Some cwd in
+    known L.Within (file_writers ~path:(given "path") ~cwd)
   | D.Tool_edit_file | D.Tool_write_file | D.Tool_ide_annotate ->
     known V.writes_file nothing
   | D.Tool_lane_status | D.Tool_context_status | D.Tool_skill_validate
@@ -96,7 +99,7 @@ let classify ~command_writers (descriptor : D.t) input =
   | D.Tool_masc_keeper_dispatch -> Fixed (V.keeper name)
   | D.Tool_masc_file_dispatch -> Fixed (V.file name)
   | D.Tool_masc_wiki_dispatch -> Fixed (V.wiki name)
-  | D.Tool_analyze_image | D.Tool_read_image -> Fixed (V.image_read input)
+  | D.Tool_analyze_image | D.Tool_read_image -> Fixed (V.image_read ~file_writers input)
   (* The operator's image model, and a renderer on the host. Both keep what
      they made as an attachment. *)
   | D.Tool_generate_image | D.Tool_music_render -> known L.Persists nothing
@@ -107,15 +110,24 @@ let of_call ~sandbox:(profile, mode) descriptor input =
     let offline = Keeper_types_profile_sandbox.command_is_offline profile mode in
     Before_call (L.command_writers offline stored_stdin)
   in
-  match classify ~command_writers descriptor input with
+  (* Every account of an SSH host writes to its /tmp. A file there is anyone's
+     text, as it is when a command prints it. *)
+  let file_writers ~path ~cwd =
+    if Keeper_sandbox_remote_lane.names_shared_tmp profile ~path ~cwd then unknown else workspace
+  in
+  match classify ~command_writers ~file_writers descriptor input with
   | Fixed res -> res
   | Addressed _ -> Known { effect_kind = At_handler; writers = nothing }
 ;;
 
 let with_destination ~fixed ~resolve descriptor input =
-  (* Reading just the kind needs no sandbox facts about command output. *)
+  (* Reading just the kind needs no sandbox facts about whose text comes in. *)
   match
-    classify ~command_writers:(fun ~stored_stdin:(_ : bool) -> At_handler) descriptor input
+    classify
+      ~command_writers:(fun ~stored_stdin:(_ : bool) -> At_handler)
+      ~file_writers:(fun ~path:(_ : string) ~cwd:(_ : string option) -> At_handler)
+      descriptor
+      input
   with
   | Addressed destination -> resolve destination
   | Fixed known -> fixed (V.kind known)

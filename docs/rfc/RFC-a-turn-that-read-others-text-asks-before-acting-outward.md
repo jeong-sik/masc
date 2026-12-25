@@ -310,12 +310,13 @@ type effect_kind =
   - `keeper_surface_post`, `keeper_surface_react`: 대상을 풀어 낸 값이 이 턴의 `continuation_channel` 과 같은 대화면 `Answers_here`, 아니면 `Posts_elsewhere`. 같은 대화는 채널 종류, 채널 id, 스레드가 같을 때다. 사용자 id 와 workspace 는 비교하지 않는다.
   - `Tool_peer_artifact`: 공유 폴더로 보내기는 `Posts_elsewhere`(`lib/keeper/keeper_tool_approval_policy.ml:25-31`).
   - `Write`, `Edit`: `Persists`. 작업 공간 파일은 다음 세션이 `Workspace` 로 읽는다.
+  - `Read`, `Grep`: `Within`. 결과 신원은 `Workspace` 다. SSH 기계의 `/tmp` 를 이름으로 댄 호출만 `Unknown` 이다. 그 기계의 모든 계정이 `/tmp` 에 쓴다. 같은 파일을 명령으로 읽어도 `Unknown` 이라서, 도구를 바꾸면 빠지는 길을 막는다. 부르기 전에 입력의 `path` 와 `cwd` 로 정한다(`Keeper_sandbox_remote_lane.names_shared_tmp`). 처리기가 파일을 열 때도 같은 이름을 읽는다. 링크를 따라가는 `Grep` 은 §5.
   - `Execute`: `Runs_code`. 결과 신원은 그 호출의 샌드박스 네트워크 모드로 정한다(`lib/keeper_types_profile_sandbox/keeper_types_profile_sandbox.mli:9-17`, 호출 기록의 `network_mode` `lib/keeper_tool_call_log_context.mli:32`).
     - `Network_none`: `Workspace`. 저장된 결과를 표준 입력으로 읽는 명령(`stdin_result`)은 `Unknown` 을 더한다. 저장소는 그 결과를 누가 썼는지 남기지 않는다. 같은 결과를 `keeper_artifact_read` 로 읽어도 `Unknown` 이다.
     - `Network_inherit`, `Network_policy`, 모드를 모름(`None`): `Unknown`.
     - 네트워크가 열린 명령(`gh issue view`, `gh api`, `curl`)은 남의 글을 가져온다. 같은 글을 웹 가져오기로 읽으면 `Web` 인데 명령으로 읽으면 빠지는 길을 막는다.
     - `Network_policy` 에서 프록시가 통과시킨 도메인을 호출마다 묶을 수 있으면, 나중에 그 도메인의 `Web_domain` 으로 좁힌다(확인 필요).
-  - 이미지 읽기·분석(`keeper_image_read`, `keeper_analyze_image`): `Within`. 처리기와 결과 신원이 같은 함수(`Keeper_image_source.sandbox_path`)로 고른다. 저장된 첨부(`artifact`, `attachment_id`) 없이 `path` 만 주면 샌드박스 파일이고 `Workspace` 다. 둘을 함께 주면 분석 도구는 거절한다. 그 밖은 저장된 첨부이고 `Unknown` 이다. 커넥터가 받은 첨부일 수 있는데, 첨부 저장소는 보낸 사람을 남기지 않는다.
+  - 이미지 읽기·분석(`keeper_image_read`, `keeper_analyze_image`): `Within`. 처리기와 결과 신원이 같은 함수(`Keeper_image_source.sandbox_path`)로 고른다. 저장된 첨부(`artifact`, `attachment_id`) 없이 `path` 만 주면 샌드박스 파일이고, 신원은 `Read` 와 같이 정한다. 둘을 함께 주면 분석 도구는 거절한다. 그 밖은 저장된 첨부이고 `Unknown` 이다. 커넥터가 받은 첨부일 수 있는데, 첨부 저장소는 보낸 사람을 남기지 않는다.
   - Board, 예약, fork, 작업 도구: 읽기 동작은 `Within`, 쓰기 동작은 `Hands_off` 나 `Persists`.
   - 예약: 만들기는 `Persists`. Add-on 동작 예약은 `Writes_outside`. 둘 다 줄에 세션 기록과 주인공을 싣는다(§3.5).
   - 기다림(`keeper_receipt_wait`): 결과 신원은 기다린 원래 호출의 결과 신원이다.
@@ -339,7 +340,7 @@ type effect_kind =
 - 저장소 줄: Board 글, Task, 기억, 헌장 규범, 스킬, 위키, 예약과 예약 메시지, Add-on 동작 예약.
 - 패치 배달: Keeper 출력 잭에서 나간 사건이 다른 Keeper 받은편지함에 닿으면 보낸 Keeper 의 세션 기록. walk 출력은 walk 를 깨운 사건의 기록과 walk 가 쓴 검색 결과의 도메인.
 - 보낸 글 기록: 이 Keeper 가 보통 턴에서 Slack·Discord 로 보낸 글. 여러 Keeper 가 한 앱을 쓰므로, 다시 읽은 글은 그 글의 `ts` 가 이 Keeper 의 보낸 글 기록에 있을 때만 그 기록을 쓴다. 없으면 `Bot` 이다.
-- 작업 공간 파일에는 기록 칸이 없다. 그래서 다시 읽으면 `Workspace` 다. `Write`·`Edit` 는 `Persists` 로 묻는 칸에 걸린다. 네트워크가 열린 명령이 받아 적은 파일도 다음 세션에서는 `Workspace` 다(§5).
+- 작업 공간 파일에는 기록 칸이 없다. 그래서 다시 읽으면 `Workspace` 다. `Write`·`Edit` 는 `Persists` 로 묻는 칸에 걸린다. 네트워크가 열린 명령이 받아 적은 파일도 다음 세션에서는 `Workspace` 다(§5). SSH 기계의 `/tmp` 에 있는 파일만 `Unknown` 이다(§3.4).
 
 저장 형식: 줄에 기록 칸을 더한다. 이 RFC 뒤에 쓴 줄은 칸을 꼭 가진다. 칸이 없는 줄은 `{Unknown}` 으로 읽는다. 옛 줄을 바꾸는 migration 도, 옛 형식 reader 도 만들지 않는다. 기록하지 않았다는 사실을 그대로 읽는다.
 헌장 규범과 Keeper 가 낸 스킬도 칸이 없으면 `{Unknown}` 이다. 그러면 줄이 `unknown` 을 적은 Keeper 는 모든 세션이 묻는다. 그래서 대시보드에서 운영자가 지금 있는 규범과 스킬을 하나씩 확인할 수 있게 한다. 확인은 운영자가 쓴 것으로 기록한다(`Operator_console` 이나 운영자 `Masc_person`). 운영자가 직접 하는 일이라 migration 이 아니다.
@@ -490,6 +491,7 @@ ask = ["posts_elsewhere", "hands_off", "persists", "writes_outside", "sends_to_n
   - 글쓴이 칸이 없는 저장소에서 온 줄. 3층이 저장소마다 칸을 더하면 잡는다.
   - 다른 Keeper 가 넘긴 글. 손님 글을 읽은 Keeper 가 다른 Keeper 에게 일을 맡기면 받은 쪽은 묻지 않는다. 맡기는 일(`hands_off`)은 넘기는 쪽에서 묻는다. 맡긴 일의 답은 답한 쪽의 기록을 싣고 온다(§3.5).
   - 웹 검색·가져오기와 네트워크가 열린 명령의 결과. 지금은 모두 `{Unknown}` 이고 `Web_domain` 을 만드는 코드가 없다. 템플릿의 `web` 은 그 코드가 생길 때부터 듣는다.
+  - SSH 기계의 `/tmp` 에서 읽은 파일(§3.4).
 
 ### 3.8 Lane Add-on 선언
 
@@ -626,7 +628,8 @@ Rocq suite `proofs/outside_text` 에서 증명하고 `ExtrOcamlBasic` 으로 `li
 - 비밀 흐름. 같은 대화에 답하기(`Answers_here`)는 줄이 적었을 때만 묻고, 턴의 마지막 답은 묻지 않는다. 그래서 여럿이 보는 채널 스레드에서 주인의 사적 기록을 답에 넣게 하는 주입은 이 RFC 로 막히지 않는다. 다음 RFC 에서 읽은 기록의 비밀 표시와 답할 곳의 청중으로 다룬다.
 - 값 단위 추적. 모델이 남의 글을 실제로 따랐는지는 보지 않는다.
 - 기본 내장 도구로 하는 일. `Native_full` Keeper 에는 줄을 적지 못한다(§3.6).
-- 네트워크가 열린 명령이 받아 적은 파일을 다음 세션이 읽는 길. 작업 공간 파일에는 기록 칸이 없어서 `Workspace` 로 읽힌다. 파일마다 기록을 달려면 샌드박스 파일 시스템을 감싸야 한다. 그래서 이 RFC 밖에 둔다. 이 길을 막으려는 운영자는 줄의 `writers` 에 `workspace_file` 을 넣는다.
+- 네트워크가 열린 명령이 받아 적은 파일을 다음 세션이 읽는 길. 작업 공간 파일에는 기록 칸이 없어서 `Workspace` 로 읽힌다. 파일마다 기록을 달려면 샌드박스 파일 시스템을 감싸야 한다. 그래서 이 RFC 밖에 둔다. 이 길을 막으려는 운영자는 줄의 `writers` 에 `workspace_file` 을 넣는다. SSH 기계의 `/tmp` 에 적은 파일까지 막으려면 `unknown` 도 넣는다(§3.4).
+- 링크를 따라가는 `Grep`. `Grep` 은 받은 경로가 링크면 그 끝을 찾아 읽는다. 호출에는 링크의 이름만 있어서, Keeper 폴더의 링크가 SSH 기계의 `/tmp` 로 가도 `Workspace` 로 남는다. `Read` 는 폴더 밖으로 나가는 링크를 거절한다.
 - 격리 읽기 walk.
 - Slack 검색(W2).
 - 입장과 답장 검토는 채널 배선(`RFC-connector-requests-and-human-approval.md`)에서 정한다. 도구 실행 조건은 이 문서의 규칙을 공통으로 쓴다.

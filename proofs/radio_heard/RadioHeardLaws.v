@@ -202,7 +202,9 @@ Proof.
 Qed.
 
 (** In whatever order things happen, and however often the program is started
-    again, an episode is paid for once. *)
+    again, an episode is delivered at most once. This counts what the command
+    delivers. The server behind it may pass a recording on to a second paid
+    service when the first one fails. *)
 Theorem an_episode_is_delivered_at_most_once : forall s events,
   w_delivered (run s events fresh) <= 1.
 Proof.

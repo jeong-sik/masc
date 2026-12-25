@@ -3,9 +3,10 @@
     a media payload or establish execution authority. *)
 type t
 val read : base_path:string -> (t, string) result
-(** Strictly scan canonical workspace original metadata once per install
-    observation. Any malformed record or intent binding rejects the inventory.
-    The caller preserves deliveries when this observation is unavailable. *)
+(** Strictly read the original metadata of {!Lane_addon_request_approval.scope},
+    the only originals that carry approvals, once per install observation. Any
+    malformed record or intent binding there rejects the inventory. The caller
+    preserves deliveries when this observation is unavailable. *)
 val protects :
   t -> approval_id:string ->
   matches:(Keeper_approval_request_fingerprint.exact_request -> bool) -> bool

@@ -3417,7 +3417,7 @@ let owner_advance ~store ~expected event =
 
 let retain_approval_reader ~base_path ~request_id ~request ~approval_id =
   let store = original_store ~base_path in
-  let scope = "queue-approval-reference-fixture" in
+  let scope = Original_approval.scope in
   Original_owner.retain ~store ~scope ~request_id
     ~installation_id:(Original_owner.installation_id (Original_owner.Manual "queue-fixture"))
     ~package_id:"queue-fixture" ~tool:"read" ~summary:(`Assoc [])
@@ -3572,7 +3572,7 @@ let test_unreadable_original_inventory_keeps_spent_deliveries () =
     consume_grant_exn ~base_path ~keeper_name ~input approval_id;
     acknowledge_wake ~base_path ~keeper_name;
     let store = original_store ~base_path in
-    (match Original_store.save_tool_request_owner store ~scope:"unreadable-fixture"
+    (match Original_store.save_tool_request_owner store ~scope:Original_approval.scope
         ~request_id:"broken-original" (`Assoc []) with
      | Ok () -> () | Error detail -> Alcotest.fail detail);
     let report = reinstall_exn ~base_path in
@@ -3580,6 +3580,24 @@ let test_unreadable_original_inventory_keeps_spent_deliveries () =
     Alcotest.(check bool) "retirement reports original inventory failure" true
       (Option.is_some report.delivery_retirement_error);
     check_delivery_kept ~base_path approval_id)
+;;
+
+(* Only one scope of originals can name an approval, so a malformed record of
+   another says nothing about who still reads a decision. *)
+let test_unreadable_original_of_another_scope_releases_spent_deliveries () =
+  with_spent_fixture "queue-other-original-unavailable" (fun ~base_path ~keeper_name ->
+    let input = `Assoc ["target", `String "other-original"] in
+    let approval_id, _ = approve_with_wake ~base_path ~keeper_name ~input in
+    consume_grant_exn ~base_path ~keeper_name ~input approval_id;
+    acknowledge_wake ~base_path ~keeper_name;
+    (match Original_store.save_tool_request_owner (original_store ~base_path)
+        ~scope:"another-scope" ~request_id:"broken-original" (`Assoc []) with
+     | Ok () -> () | Error detail -> Alcotest.fail detail);
+    let report = reinstall_exn ~base_path in
+    Alcotest.(check int) "the spent delivery is retired" 1 report.retired_deliveries;
+    Alcotest.(check bool) "the other scope reports no failure" true
+      (Option.is_none report.delivery_retirement_error);
+    check_delivery_retired ~base_path approval_id)
 ;;
 
 (* #38541: a delivery is the decision's only durable copy until its
@@ -8122,6 +8140,8 @@ let () =
             test_linked_original_keeps_consumed_delivery_for_gone_keeper
         ; Alcotest.test_case "unreadable original inventory keeps spent deliveries" `Quick
             test_unreadable_original_inventory_keeps_spent_deliveries
+        ; Alcotest.test_case "unreadable original of another scope releases spent deliveries" `Quick
+            test_unreadable_original_of_another_scope_releases_spent_deliveries
         ; Alcotest.test_case
             "install confirms an appended resolution without a second row"
             `Quick

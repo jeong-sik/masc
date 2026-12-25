@@ -375,8 +375,6 @@ let fold_all_records_with ~after_inventory ~store ~init ~f =
       let* acc = f acc record in
       visit acc rest in
   visit init (List.rev records_rev)
-let fold_all_records ~store ~init ~f =
-  fold_all_records_with ~after_inventory:(fun () -> ()) ~store ~init ~f
 let fold_all_with ~after_inventory ~store ~init ~f =
   fold_all_records_with ~after_inventory ~store ~init ~f:(fun acc record ->
     let* original = load_listed ~store record in
@@ -442,6 +440,11 @@ let advance_record_events_with ~save ~store ~(expected : Record.t) ~events =
   let* progress = match events with
     | [] -> Error (Invalid_transition "progress event batch is empty")
     | _ -> append_events expected.progress events in
+  let* () =
+    if Option.is_none (Lane_addon_request_progress.approval progress)
+       || String.equal expected.scope Lane_addon_request_approval.scope
+    then Ok ()
+    else Error (Invalid_transition "originals of this scope carry no approval") in
   let next = {expected with progress} in
   let unavailable detail = Ownership_error (Store_unavailable detail) in
   with_record_write_lock ~store ~scope:expected.scope ~request_id:expected.request_id (fun () ->

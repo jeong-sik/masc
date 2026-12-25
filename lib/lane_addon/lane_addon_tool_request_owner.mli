@@ -106,15 +106,6 @@ val fold_all :
     passing one restored original at a time to [f] so callers do not retain
     every original request body in memory simultaneously. Any scope, record or
     body error rejects the whole fold without returning partial results. *)
-val fold_all_records :
-  store:Lane_addon_store.t ->
-  init:'a ->
-  f:('a -> Record.t -> ('a, error) result) ->
-  ('a, error) result
-(** The same all-scope directory and record validation as {!fold_all}, passing
-    each record without its body. A caller that needs one original's request
-    reads it with {!load_listed} inside [f]; an error [f] returns rejects the
-    whole fold. Bodies [f] does not read are not validated. *)
 val load_scope : store:Lane_addon_store.t -> scope:string -> (retained list, error) result
 (** Every original of the scope with the request body it names, in directory
     order, read in one read of the scope: the records and the bodies under one
@@ -177,7 +168,8 @@ val advance_events : store:Lane_addon_store.t -> expected:retained ->
   events:Lane_addon_request_progress.event list -> (publication, update_error) result
 (** Validate a nonempty list of canonical events in order, then check the
     entire original expected record and publish the final progress once.
-    Empty lists and invalid transitions are refused before reading or writing
+    Empty lists, invalid transitions and an approval fact outside
+    {!Lane_addon_request_approval.scope} are refused before reading or writing
     the record; no partial batch is published.
     Only the record is read and rewritten; the body it names is neither
     read nor written, and the request is compared by its digest. An exact

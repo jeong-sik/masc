@@ -42,14 +42,6 @@ let rec claim_due_maintenance ~base_path ~now =
     else claim_due_maintenance ~base_path ~now
   | Some _ | None -> None
 
-let sample_of_row (row : Tool_metrics_store.row) =
-  let* disposition = Tool_measurement.disposition_of_string row.disposition in
-  Ok
-    { Tool_metrics.tool_name = row.tool_name
-    ; disposition
-    ; duration_ms = row.duration_ms
-    }
-
 let announce_written ~base_path =
   Dashboard_observation_commit.written ~base_path ~scope:`Workspace `Tool_metrics
 
@@ -155,10 +147,11 @@ let hydrate ~base_path ~retention_days =
   record_hydrated ~base_path ~retention_days ~now:(Time_compat.now ());
   Tool_metrics.replace_samples (fun add ->
     let* loaded_records =
-      Tool_metrics_store.iter_all ~masc_root ~f:(fun row ->
-        let* sample = sample_of_row row in
-        add sample;
-        Ok ())
+      Tool_metrics_store.iter_all ~masc_root
+        ~f:(fun ~tool_name ~disposition ~duration_ms ->
+          let* disposition = Tool_measurement.disposition_of_string disposition in
+          add { Tool_metrics.tool_name; disposition; duration_ms };
+          Ok ())
     in
     Ok { loaded_records; pruned_records })
 

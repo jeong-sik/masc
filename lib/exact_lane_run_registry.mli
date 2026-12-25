@@ -189,7 +189,10 @@ type payload_sweep_status =
 (** [Replay_not_trusted] means the existing replay gate refused cleanup.
     [Root_absent] means the root lookup observed [ENOENT]; [Root_unavailable]
     means lookup or listing failed and the existing warning identifies it.
-    [Swept] visited the listed root entries; nonzero [failed_root_entries] means
+    [Swept] visited the listed root entries. It opened neither the directory of
+    a retired run nor that of a run whose completion its producer recorded; a
+    file that an earlier attempt to complete such a run left behind stays until
+    the run is evicted. Nonzero [failed_root_entries] means
     partial failure, not a successful complete cleanup. [Sweep_scope_failed]
     preserves the completed traversal's counts if root-scope settlement fails;
     this is a root resource failure, not another failed root entry. *)
@@ -208,8 +211,9 @@ val startup_observation : t -> startup_observation
 
 val create : ?path:string -> unit -> t
 val replay : string -> t
-(** Startup sweep binds the payload root and run directories through no-follow
-    descriptors. Unreferenced leaf links are unlinked, never traversed. The
+(** Startup sweep binds the payload root and the run directories it opens
+    through no-follow descriptors. Unreferenced leaf links in them are
+    unlinked, never traversed. The
     existing typed replay gate and retained digest names remain authoritative.
     This per-pass binding is not a boot lease or atomic inode-conditional unlink. *)
 

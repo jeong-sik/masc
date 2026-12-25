@@ -507,6 +507,30 @@ let test_seed_leaves_a_recorded_keeper_alone () =
     check_known "the recorded pulse stays" (at_slot 99) (seeded config "live"))
 ;;
 
+(* A start of the server seeds every Keeper that has metadata, several at a
+   time and on the domain pool. *)
+let test_seed_all_fills_every_keeper_but_a_live_one () =
+  with_workspace (fun config log_path ->
+    let base_path = config.Masc.Workspace.base_path in
+    List.iter
+      (fun keeper_name ->
+         write_lines (Masc.Keeper_types_profile.keeper_meta_path config keeper_name) [ "{}" ];
+         write_turns (log_path keeper_name) [ at_slot 90 ])
+      [ "first"; "live"; "second" ];
+    Pulse.record ~base_path ~keeper_name:"live" ~at:(at_slot 99) ~cause:Pulse.Own Pulse.Turn_failed;
+    Eio_main.run (fun env ->
+      Eio.Switch.run (fun sw ->
+        Domain_pool_ref.set (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+        Fun.protect ~finally:Domain_pool_ref.clear_for_tests (fun () ->
+          Pulse.seed_all_from_decision_logs ~now ~config ())));
+    let known label expected keeper_name =
+      check_known label expected (Pulse.get ~base_path ~keeper_name)
+    in
+    known "the first Keeper is known from its log" (at_slot 90) "first";
+    known "so is the second" (at_slot 90) "second";
+    known "the pulse of the live one stays" (at_slot 99) "live")
+;;
+
 let test_turns_in_window_uses_now () =
   Pulse.reset_for_tests ();
   let record slot outcome =
@@ -577,6 +601,8 @@ let () =
             test_the_last_answer_is_the_latest_one
         ; Alcotest.test_case "seed leaves a recorded keeper alone" `Quick
             test_seed_leaves_a_recorded_keeper_alone
+        ; Alcotest.test_case "seed all fills every keeper but a live one" `Quick
+            test_seed_all_fills_every_keeper_but_a_live_one
         ] )
     ]
 ;;

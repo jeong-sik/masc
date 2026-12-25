@@ -56,35 +56,33 @@ let parse_action = function
       | Some (`String value) -> Ok value
       | Some _ | None -> Error (Invalid_request (key ^ " must be a string")) in
     let* name = get "action" in
-    let allowed = match name with
-      | "say" -> ["action"; "client_id"; "machine"; "message_id"; "text"]
-      | "read" -> ["action"; "client_id"; "machine"; "before"]
-      | "join" | "leave" -> ["action"; "client_id"; "machine"]
-      | _ -> [] in
-    if List.exists (fun (key, _) -> not (List.mem key allowed)) fields
-       || List.length fields <> List.length (List.sort_uniq String.compare (List.map fst fields))
-    then Error (Invalid_request "unknown or duplicate room field")
-    else
-      let* client_id = get "client_id" in
-      let* client_id = identifier "client_id" client_id in
-      let* machine = get "machine" in
-      let* machine = machine_of_string machine in
-      let* operation = match name with
-        | "join" -> Ok Join
-        | "leave" -> Ok Leave
-        | "read" -> (match List.assoc_opt "before" fields with
-            | None -> Ok (Read None)
-            | Some (`Int n) when n > 0 -> Ok (Read (Some n))
-            | Some _ -> Error (Invalid_request "before must be a positive message id"))
-        | "say" ->
-          let* message_id = get "message_id" in
-          let* message_id = identifier "message_id" message_id in
-          let* text = get "text" in
-          if not (has_non_space text) || String.length text > 4096 || not (String.is_valid_utf_8 text)
-          then Error (Invalid_request "text must be 1..4096 UTF-8 bytes and contain a non-space character")
-          else Ok (Say {message_id; text})
-        | _ -> Error (Invalid_request "action must be join, read, say or leave") in
-      Ok { client_id; machine; operation }
+    let closed ?optional required =
+      Json_decode_fields.object_members ~context:"room request"
+        ~required:("action" :: "client_id" :: "machine" :: required) ?optional fields
+      |> Result.map_error (fun detail -> Invalid_request detail) in
+    let* client_id = get "client_id" in
+    let* client_id = identifier "client_id" client_id in
+    let* machine = get "machine" in
+    let* machine = machine_of_string machine in
+    let* operation = match name with
+      | "join" -> let+ () = closed [] in Join
+      | "leave" -> let+ () = closed [] in Leave
+      | "read" ->
+        let* () = closed ~optional:["before"] [] in
+        (match List.assoc_opt "before" fields with
+         | None -> Ok (Read None)
+         | Some (`Int n) when n > 0 -> Ok (Read (Some n))
+         | Some _ -> Error (Invalid_request "before must be a positive message id"))
+      | "say" ->
+        let* () = closed ["message_id"; "text"] in
+        let* message_id = get "message_id" in
+        let* message_id = identifier "message_id" message_id in
+        let* text = get "text" in
+        if not (has_non_space text) || String.length text > 4096 || not (String.is_valid_utf_8 text)
+        then Error (Invalid_request "text must be 1..4096 UTF-8 bytes and contain a non-space character")
+        else Ok (Say {message_id; text})
+      | _ -> Error (Invalid_request "action must be join, read, say or leave") in
+    Ok { client_id; machine; operation }
   | _ -> Error (Invalid_request "room request must be an object")
 
 type presence_operation = Join | Leave

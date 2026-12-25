@@ -32,26 +32,22 @@ let receipt_contract =
   let strings values = `List (List.map (fun value -> `String value) values) in
   `Assoc ["declaredMembers",strings declared_members;"popupMembers",strings popup_members;
     "requiredPopupStringMembers",strings popup_required_string_members]
-let distinct_members fields =
-  let names = List.map fst fields in
-  List.length (List.sort_uniq String.compare names) = List.length names
 let nonempty_string_member key fields = match List.assoc_opt key fields with
   | Some (`String text) -> text <> ""
   | None | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _) -> false
-let popup_declared = function
-  | `Assoc fields ->
-    distinct_members fields
-    && List.for_all (fun (member, _) -> List.mem member popup_members) fields
-    && List.for_all (fun key -> nonempty_string_member key fields) popup_required_string_members
-  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> false
+let popup_declared value =
+  match Json_decode_fields.object_fields ~context:"popup" ~required:popup_required_string_members
+    ~optional:popup_members value with
+  | Ok fields -> List.for_all (fun key -> nonempty_string_member key fields) popup_required_string_members
+  | Error _ -> false
 let popups_declared fields = match List.assoc_opt "popups" fields with
   | None -> true
   | Some (`List popups) -> List.for_all popup_declared popups
   | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _) -> false
 let answer_of_json value = Laws.answer_of_said (match value with
   | `Assoc fields ->
-    let declared = distinct_members fields
-      && List.for_all (fun (member, _) -> List.mem member declared_members) fields
+    let declared = Result.is_ok (Json_decode_fields.object_members ~context:"native receipt"
+        ~required:[] ~optional:declared_members fields)
       && popups_declared fields in
     let dialog = match List.assoc_opt "dialog" fields with
       | None -> Laws.No_dialog
@@ -66,15 +62,16 @@ let resolution_of_wire = function
   | "transient" -> Some Transient
   | "permanent" -> Some Permanent
   | _ -> None
-let answer_of_error gesture value = Laws.answer_of_error gesture (match value with
-  | `Assoc fields when distinct_members fields && List.length fields = 2 ->
+let answer_of_error gesture value = Laws.answer_of_error gesture (
+  match Json_decode_fields.object_fields ~context:"native error" ~required:["name"; "kind"] value with
+  | Ok fields ->
     (match List.assoc_opt "name" fields, List.assoc_opt "kind" fields with
      | Some (`String name), Some (`String kind) when name = resolution_error_name ->
        (match resolution_of_wire kind with
         | Some resolution -> Laws.Target_not_resolved resolution
         | None -> Another_error)
      | (None | Some _), (None | Some _) -> Another_error)
-  | `Assoc _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> Another_error)
+  | Error _ -> Another_error)
 let answer_of_window ~expected completion =
   if Window.matches completion expected then Ok (Native_window_tail completion)
   else Error "native input completion belongs to another invocation"

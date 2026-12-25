@@ -19,10 +19,8 @@ let script = {js|async function stopNativeLoading(task, args) {
 
 open Result.Syntax
 let receipt ~space_id ~tab_id ~label value =
-  let* fields = match value with
-    | `Assoc fields when List.sort String.compare (List.map fst fields) =
-        List.sort String.compare ["spaceId";"label";"targetId";"openedBy";"method";"returned"] -> Ok fields
-    | _ -> Error "invalid native loading recovery fields" in
+  let* fields = Json_decode_fields.object_fields ~context:"native loading recovery"
+    ~required:["spaceId";"label";"targetId";"openedBy";"method";"returned"] value in
   let field key = List.assoc key fields in
   let* () = if field "spaceId" = `Int space_id && field "label" = `String label
       && field "method" = `String "Page.stopLoading" && field "returned" = `Bool true

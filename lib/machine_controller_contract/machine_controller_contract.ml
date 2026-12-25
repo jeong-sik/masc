@@ -24,22 +24,21 @@ let name = function
   | `Null -> Ok None
   | `String name when name <> "" && String.equal name (String.trim name) -> Ok (Some name)
   | _ -> Error "invalid controller name"
-let admission_of_json = function
-  | `Assoc fields when List.sort String.compare (List.map fst fields)
-      = ["handoff_target"; "observed_holder"; "release"] ->
-      let* observed_holder = name (List.assoc "observed_holder" fields) in
-      let* handoff_target = name (List.assoc "handoff_target" fields) in
-      let* release = match List.assoc "release" fields with
-        | `Null -> Ok None
-        | `String "keeper_stopped" -> Ok (Some Keeper_stopped)
-        | `String "credential_expired" -> Ok (Some Credential_expired)
-        | `String "no_credential" -> Ok (Some No_credential)
-        | `String "participant_departed" -> Ok (Some Participant_departed)
-        | _ -> Error "invalid controller departure" in
-      if release <> None && observed_holder = None then
-        Error "controller release requires an observed holder"
-      else Ok { observed_holder; release; handoff_target }
-  | _ -> Error "invalid or duplicate controller admission fields"
+let admission_of_json json =
+  let* fields = Json_decode_fields.object_fields ~context:"controller admission"
+    ~required:["observed_holder"; "release"; "handoff_target"] json in
+  let* observed_holder = name (List.assoc "observed_holder" fields) in
+  let* handoff_target = name (List.assoc "handoff_target" fields) in
+  let* release = match List.assoc "release" fields with
+    | `Null -> Ok None
+    | `String "keeper_stopped" -> Ok (Some Keeper_stopped)
+    | `String "credential_expired" -> Ok (Some Credential_expired)
+    | `String "no_credential" -> Ok (Some No_credential)
+    | `String "participant_departed" -> Ok (Some Participant_departed)
+    | _ -> Error "invalid controller departure" in
+  if release <> None && observed_holder = None then
+    Error "controller release requires an observed holder"
+  else Ok { observed_holder; release; handoff_target }
 let admission_schema = `Assoc [
   "type", `String "object"; "additionalProperties", `Bool false;
   "required", `List (List.map (fun s -> `String s)

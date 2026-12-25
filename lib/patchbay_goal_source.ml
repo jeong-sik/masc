@@ -28,20 +28,19 @@ module Cursor = struct
           [ "kind", `String "after_line"; "position", `Int position; "line_sha256", `String line_sha256 ]
 
   let of_yojson json =
-    let names_are expected members =
-      List.sort String.compare (List.map fst members) = List.sort String.compare expected
-    in
     match json with
     | `Assoc members ->
+        let exact required = Json_decode_fields.object_members ~context:"goal ledger cursor" ~required members in
         (match List.assoc_opt "kind" members with
-         | Some (`String "start_of_file") when names_are [ "kind" ] members -> Ok Start_of_file
-         | Some (`String "after_line") when names_are [ "kind"; "position"; "line_sha256" ] members ->
+         | Some (`String "start_of_file") -> let+ () = exact [ "kind" ] in Start_of_file
+         | Some (`String "after_line") ->
+             let* () = exact [ "kind"; "position"; "line_sha256" ] in
              (match List.assoc_opt "position" members, List.assoc_opt "line_sha256" members with
               | Some (`Int position), Some (`String line_sha256)
                 when position >= 1 && String.trim line_sha256 <> "" ->
                   Ok (After_line { position; line_sha256 })
               | _ -> Error "goal ledger cursor: after_line needs a position from 1 and a digest")
-         | Some (`String kind) -> Error ("goal ledger cursor: unknown kind or fields for " ^ kind)
+         | Some (`String kind) -> Error ("goal ledger cursor: unknown kind " ^ kind)
          | _ -> Error "goal ledger cursor: kind must be a string")
     | _ -> Error "goal ledger cursor must be an object"
 end

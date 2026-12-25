@@ -15,18 +15,18 @@ let ego_page_fields page = [
   "targetId",`String page.target_id;
   "openedBy",`String (match page.opened_by with Agent_created -> "agent" | Unknown_origin -> "unknown")]
 let ego_page_to_json page = `Assoc (ego_page_fields page)
-let ego_page_of_json = function
-  | `Assoc fields when List.sort String.compare (List.map fst fields)=["label";"openedBy";"targetId"] ->
-    (match List.assoc_opt "label" fields,List.assoc_opt "targetId" fields,List.assoc_opt "openedBy" fields with
-     | Some label,Some (`String target_id),Some (`String origin) when String.trim target_id<>"" ->
-       let label=match label with `Null -> Ok None
-         | `String value when String.trim value<>"" -> Ok (Some value)
-         | _ -> Error "invalid Ego Page label" in
-       let opened_by=match origin with "agent" -> Ok Agent_created | "unknown" -> Ok Unknown_origin
-         | _ -> Error "unknown Ego Page origin" in
-       Result.bind label (fun label -> Result.map (fun opened_by -> {label;target_id;opened_by}) opened_by)
-     | (None|Some _),(None|Some _),(None|Some _) -> Error "invalid Ego Page provenance")
-  | _ -> Error "invalid or duplicate Ego Page provenance fields"
+let ego_page_of_json json =
+  let open Result.Syntax in
+  let* fields=Json_decode_fields.object_fields ~context:"Ego Page" ~required:["label";"targetId";"openedBy"] json in
+  match List.assoc_opt "label" fields,List.assoc_opt "targetId" fields,List.assoc_opt "openedBy" fields with
+  | Some label,Some (`String target_id),Some (`String origin) when String.trim target_id<>"" ->
+    let* label=match label with `Null -> Ok None
+      | `String value when String.trim value<>"" -> Ok (Some value)
+      | _ -> Error "invalid Ego Page label" in
+    let* opened_by=match origin with "agent" -> Ok Agent_created | "unknown" -> Ok Unknown_origin
+      | _ -> Error "unknown Ego Page origin" in
+    Ok {label;target_id;opened_by}
+  | (None|Some _),(None|Some _),(None|Some _) -> Error "invalid Ego Page provenance"
 type tab = { id : int; title : string; url : string; active : bool; window_id : int option;
   dialog : dialog_observation; ego_page : ego_page option }
 type selection = Requested of tab | Active of tab | None_active
@@ -39,28 +39,25 @@ let parse_client_id = function
      | Some (`String value) -> Result.map Option.some (Browser_lane.client_id_of_string value)
      | _ -> Error "invalid_client_id")
   | _ -> Error "body must be a JSON object"
-let parse_request = function
-  | `Assoc fields ->
-    let lane_error = "lane must be " ^ Browser_lane.Lane_name.expected in
-    let* source = match List.assoc_opt "lane" fields with
-      | None -> Ok None
-      | Some (`String raw) -> Option.to_result ~none:lane_error (Browser_lane.Lane_name.of_wire raw)
-          |> Result.map Option.some
-      | Some _ -> Error lane_error in
-    let* tab_id = match List.assoc_opt "tabId" fields with
-      | None -> Ok None
-      | Some (`Int id) when id >= 0 -> Ok (Some id)
-      | _ -> Error "tabId must be a nonnegative integer" in
-    let* client_id = parse_client_id (`Assoc fields) in
-    let* route = match source, client_id with
-      | None, None -> Ok Browser_selection.Automatic
-      | (None | Some Live), Some selected ->
-          Ok (Browser_selection.Exact (Browser_lane.Live_route (Some selected)))
-      | Some Live, None -> Ok (Browser_selection.Exact (Browser_lane.Live_route None)) in
-    let* () = if List.for_all (fun (key, _) -> List.mem key ["lane";"tabId";"clientId"]) fields
-      then Ok () else Error "unknown browser read argument" in
-    Ok {route; tab_id}
-  | _ -> Error "body must be a JSON object"
+let parse_request json =
+  let* fields = Json_decode_fields.object_fields ~context:"browser read" ~required:[] ~optional:["lane";"tabId";"clientId"] json in
+  let lane_error = "lane must be " ^ Browser_lane.Lane_name.expected in
+  let* source = match List.assoc_opt "lane" fields with
+    | None -> Ok None
+    | Some (`String raw) -> Option.to_result ~none:lane_error (Browser_lane.Lane_name.of_wire raw)
+        |> Result.map Option.some
+    | Some _ -> Error lane_error in
+  let* tab_id = match List.assoc_opt "tabId" fields with
+    | None -> Ok None
+    | Some (`Int id) when id >= 0 -> Ok (Some id)
+    | _ -> Error "tabId must be a nonnegative integer" in
+  let* client_id = parse_client_id json in
+  let* route = match source, client_id with
+    | None, None -> Ok Browser_selection.Automatic
+    | (None | Some Live), Some selected ->
+        Ok (Browser_selection.Exact (Browser_lane.Live_route (Some selected)))
+    | Some Live, None -> Ok (Browser_selection.Exact (Browser_lane.Live_route None)) in
+  Ok {route; tab_id}
 let decode_tab json =
   let* ()=match json with
     | `Assoc fields when List.length fields=List.length (List.sort_uniq String.compare (List.map fst fields)) -> Ok ()
@@ -211,13 +208,12 @@ let parse_capture_request json =
   | Some _ -> Ok request
   | None -> Error "tabId is required for a screenshot"
 
-let parse_screenshot_request = function
-  | `Assoc fields when List.for_all (fun (key,_) -> List.mem key ["lane";"clientId";"tabId";"screenshotOptions"]) fields
-      && List.length fields=List.length (List.sort_uniq String.compare (List.map fst fields)) ->
-    let* request=parse_capture_request (`Assoc (List.remove_assoc "screenshotOptions" fields)) in
-    let* options=Browser_lane.Capture.of_optional_json (List.assoc_opt "screenshotOptions" fields) in
-    Ok (request,options)
-  | _ -> Error "unknown or duplicate screenshot request fields"
+let parse_screenshot_request json =
+  let* fields=Json_decode_fields.object_fields ~context:"screenshot request" ~required:[]
+    ~optional:["lane";"clientId";"tabId";"screenshotOptions"] json in
+  let* request=parse_capture_request (`Assoc (List.remove_assoc "screenshotOptions" fields)) in
+  let* options=Browser_lane.Capture.of_optional_json (List.assoc_opt "screenshotOptions" fields) in
+  Ok (request,options)
 
 let capture_image_from ~binding ~tab_id ~started data =
   let selected=Browser_binding.selected binding in

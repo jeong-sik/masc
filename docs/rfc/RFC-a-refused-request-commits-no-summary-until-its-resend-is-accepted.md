@@ -33,7 +33,7 @@ related: ["compaction-anchor-names-a-turn-atom", "the-anchor-keeps-what-a-person
 3. 그 콜백이 `commit_compaction_for_evicted ~trigger:Provider_context_overflow` 를 부른다. `Keeper_compaction.compact_evicted_messages` 가 한 트랜잭션 안에서 직전 요약을 읽고, 밀려난 구간을 접고, 다음 회차 번호로 커밋한다. 결과는 `state.compaction_anchor` 에도 올라가 다시 보내는 요청 맨 앞에 실린다. 크기는 거절된 요청의 바이트로 묶인다(`refusal_anchor_budget`).
 4. 다시 보낸다. 크기와 무관한 거절이면 `resend_holding` 이 앞을 되돌린다. 커밋은 되돌리지 않는다.
 
-같은 걸음을 두 길이 쓴다. 사다리(`turn_boundary_resend_sequence`, `this_turn_start_resend_sequence`)는 다시 보낸 결과를 손에 쥔다. 실행 중 길(`in_run_narrower`)은 Agent Core 가 같은 run 에서 다시 묻고, 그 결과를 이 모듈이 따로 받지 않는다.
+같은 걸음을 두 길이 쓴다. 사다리(`turn_boundary_resend_sequence`, `this_turn_start_resend_sequence`)는 다시 보낸 결과를 손에 쥔다. 실행 중 길(`Keeper_in_run_candidates`)은 Agent Core 가 같은 run 에서 다시 묻고, 그 결과를 이 모듈이 따로 받지 않는다.
 
 ## 3. 규칙
 
@@ -54,7 +54,7 @@ related: ["compaction-anchor-names-a-turn-atom", "the-anchor-keeps-what-a-person
 ## 5. 정할 것
 
 - **D1. 대기 요약의 회차 번호.** 요약 메시지 첫 줄은 `[compaction anchor epoch=N …]` 다. 대기 요약은 아직 번호가 없다. (가) `base_epoch + 1` 을 적고 R6 이 다르면 다시 만든다. (나) 번호 없이 싣는다. (가)는 받아들여진 요청과 커밋 뒤 요청의 바이트가 같아 캐시가 이어진다. (나)는 커밋 뒤 첫 요청이 그 줄에서 캐시를 놓친다. (가)를 권한다.
-- **D2. 실행 중 길의 결과 자리.** `in_run_narrower` 의 후보가 만든 요청이 받아들여졌는지 아는 자리가 지금 없다. `AfterTurn` 훅에서 대기 요약을 커밋하고, run 이 오류로 끝나면 버리는 방법이 있다. 이 길에서 같은 run 이 다른 걸음을 더 밟으면 대기 요약을 그 걸음이 다시 만든다.
+- **D2. 실행 중 길의 결과 자리.** `Keeper_in_run_candidates` 의 후보가 만든 요청이 받아들여졌는지 아는 자리가 지금 없다. `AfterTurn` 훅에서 대기 요약을 커밋하고, run 이 오류로 끝나면 버리는 방법이 있다. 이 길에서 같은 run 이 다른 걸음을 더 밟으면 대기 요약을 그 걸음이 다시 만든다.
 - **D3. 커밋 실패.** 받아들여진 뒤 커밋이 실패하면(저장소 오류) 지금처럼 경고를 남기고 넘어간다. 그 턴 요청은 이미 대기 요약을 실어 보냈으므로, 다음 턴은 커밋된 요약으로 돌아가 앞부분 캐시를 한 번 놓친다.
 
 ## 6. 구현 순서

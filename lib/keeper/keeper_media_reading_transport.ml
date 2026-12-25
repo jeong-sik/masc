@@ -16,11 +16,7 @@ let request_not_sent (value : t) = match value.value with
   | Remote.Execution_unavailable (Remote.Transport_unavailable _ | Remote.Peer_receipt_missing
       | Remote.Invalid_receipt _ | Remote.Shim_refused_without_receipt) -> false
 
-let fields names = function
-  | `Assoc values when List.sort String.compare (List.map fst values)
-      = List.sort String.compare names -> Ok values
-  | `Assoc _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
-    Error "invalid media transport fields"
+let fields required json = Json_decode_fields.object_fields ~context:"media transport" ~required json
 let text values key = Json_util.require_field_string ~surface:schema key values
 let bool values key = match List.assoc_opt key values with
   | Some (`Bool value) -> Ok value

@@ -36,20 +36,24 @@ let error_message = function
   | Interpreter_missing ->
     "Login needs Python 3. Reinstall the complete MASC release to restore its bundled Python, or install Python 3 and retry."
 
-let input_of_json = function
-  | `Assoc fields when List.length fields = 2 ->
-    (match List.assoc_opt "kind" fields, List.assoc_opt "text" fields,
+let input_of_json json =
+  match
+    Json_decode_fields.object_fields ~context:"login input"
+      ~required:["kind"] ~optional:["text"; "key"] json
+  with
+  | Error _ -> Error Invalid_input
+  | Ok fields ->
+    (match List.assoc "kind" fields, List.assoc_opt "text" fields,
            List.assoc_opt "key" fields with
-     | Some (`String "text"), Some (`String text), None
+     | `String "text", Some (`String text), None
        when String.length text <= 65536 (* One transport input frame, not a session budget. *)
          && String_util.is_valid_utf8 text
          && not (String.exists (function '\000'..'\031' | '\127' -> true | _ -> false) text) -> Ok (Text text)
-     | Some (`String "key"), None, Some (`String key) ->
+     | `String "key", None, Some (`String key) ->
        (match key with
         | "enter" -> Ok (Key Enter) | "up" -> Ok (Key Up) | "down" -> Ok (Key Down)
         | "tab" -> Ok (Key Tab) | "eof" -> Ok (Key Eof) | _ -> Error Invalid_input)
      | _ -> Error Invalid_input)
-  | _ -> Error Invalid_input
 
 let id t = t.id
 let registry = Hashtbl.create 8

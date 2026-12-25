@@ -61,6 +61,7 @@
   mtime.clock.os
    masc.agent_core.digest
   large_array
+  masc.json_field
   dune-build-info
   cstruct
   optint

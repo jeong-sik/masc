@@ -138,27 +138,26 @@ let deferred_label = function
     , "The supplied sources did not settle how this memory should be used." )
 ;;
 
-let parse = function
-  | `Assoc fields ->
-    if
-      List.sort_uniq String.compare (List.map fst fields)
-      <> List.sort String.compare (List.map fst fields)
-      || List.exists (fun (key, _) -> key <> "purpose" && key <> "limit") fields
-    then Error "Unknown or duplicate argument."
-    else
-      let* purpose =
-        match List.assoc_opt "purpose" fields with
-        | Some (`String text) when String.trim text <> "" -> Ok text
-        | _ -> Error "purpose must be a nonblank string."
-      in
-      let* limit =
-        match List.assoc_opt "limit" fields with
-        | None -> Ok None
-        | Some (`Int value) when value > 0 -> Ok (Some value)
-        | _ -> Error "limit must be a positive integer when supplied."
-      in
-      Ok (purpose, limit)
-  | _ -> Error "Expected an argument object."
+let parse json =
+  let* fields =
+    Json_decode_fields.object_fields
+      ~context:"memory selection arguments"
+      ~required:[ "purpose" ]
+      ~optional:[ "limit" ]
+      json
+  in
+  let* purpose =
+    match List.assoc "purpose" fields with
+    | `String text when String.trim text <> "" -> Ok text
+    | _ -> Error "purpose must be a nonblank string."
+  in
+  let* limit =
+    match List.assoc_opt "limit" fields with
+    | None -> Ok None
+    | Some (`Int value) when value > 0 -> Ok (Some value)
+    | _ -> Error "limit must be a positive integer when supplied."
+  in
+  Ok (purpose, limit)
 ;;
 
 let handle ?turn_ref ~clock ~config ~(meta : Keeper_meta_contract.keeper_meta) ~args () =

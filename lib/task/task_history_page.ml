@@ -21,7 +21,7 @@ let cursor_of_string encoded =
   | Error _ -> Error Invalid_cursor
   | Ok bytes ->
     (match Yojson.Safe.from_string bytes with
-     | `Assoc fields when List.length fields=10 ->
+     | `Assoc fields ->
        let text name = match List.assoc_opt name fields with
          | Some (`String value) when value<>"" && value=String.trim value -> Some value
          | Some _ | None -> None in

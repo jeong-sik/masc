@@ -717,27 +717,29 @@ let transition_wal_entry_of_json owner = function
   | `Assoc fields ->
     (match List.assoc_opt "schema" fields with
      | Some (`String schema) when String.equal schema transition_wal_schema ->
-       (match List.sort (fun (left, _) (right, _) -> String.compare left right) fields with
-        | [ ("base_path", `String base_path)
-          ; ("keeper_name", `String keeper_name)
-          ; ("outbox_entry", entry)
-          ; ("pre_state", pre_state)
-          ; ("schema", `String row_schema)
-          ] ->
-          if not (String.equal row_schema schema)
-          then Error "transition WAL schema field changed during decode"
-          else if
-            not
-              (String.equal base_path (Owner_lock.base_path owner)
-               && String.equal keeper_name (keeper_name_of_owner owner))
-          then Error "transition WAL row owner does not match its Keeper lane"
-          else
-            Result.bind (owned_state_of_yojson owner pre_state) (fun pre_state ->
-              Result.bind (State.outbox_entry_of_yojson entry) (fun outbox_entry ->
-                if transition_belongs_to owner outbox_entry.receipt
-                then validate_transition_wal_row pre_state outbox_entry
-                else Error "transition WAL operation does not belong to this Keeper or source"))
-        | _ -> Error "transition WAL row fields are not exact")
+       let open Result.Syntax in
+       let* () =
+         Json_decode_fields.object_members
+           ~context:"transition WAL row"
+           ~required:[ "schema"; "base_path"; "keeper_name"; "pre_state"; "outbox_entry" ]
+           fields
+       in
+       let names key expected =
+         match List.assoc key fields with
+         | `String value -> String.equal value expected
+         | _ -> false
+       in
+       if
+         not
+           (names "base_path" (Owner_lock.base_path owner)
+            && names "keeper_name" (keeper_name_of_owner owner))
+       then Error "transition WAL row owner does not match its Keeper lane"
+       else
+         let* pre_state = owned_state_of_yojson owner (List.assoc "pre_state" fields) in
+         let* outbox_entry = State.outbox_entry_of_yojson (List.assoc "outbox_entry" fields) in
+         if transition_belongs_to owner outbox_entry.receipt
+         then validate_transition_wal_row pre_state outbox_entry
+         else Error "transition WAL operation does not belong to this Keeper or source"
      | Some (`String schema) ->
        Error (Printf.sprintf "unsupported transition WAL schema: %s" schema)
      | Some _ | None -> Error "transition WAL schema must be a string")

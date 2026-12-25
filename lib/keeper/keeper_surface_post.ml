@@ -580,19 +580,19 @@ let delivery_target_of_yojson json =
          | Keeper_continuation_channel.Kind_imessage ->
            (let kind = Keeper_continuation_channel.channel_word_of_kind
                 (Keeper_continuation_channel.kind_of_channel_word kind) in
-       if List.sort String.compare (List.map fst fields) <> ["channel_id";"kind";"native_route"] then
-         Error "native delivery metadata requires exactly kind, channel_id, native_route"
-       else (match List.assoc_opt "native_route" fields with
-        | None -> Error "native delivery target is missing native_route"
-        | Some value -> Result.bind (Keeper_native_origin_reply.of_yojson value) (fun route ->
-          Result.bind (field "channel_id" fields) (fun channel_id ->
+            let open Result.Syntax in
+            let* () =
+              Json_decode_fields.object_members ~context:"native delivery metadata"
+                ~required:["kind";"channel_id";"native_route"] fields in
+            let* route = Keeper_native_origin_reply.of_yojson (List.assoc "native_route" fields) in
+            let* channel_id = field "channel_id" fields in
             if
               Keeper_continuation_channel.kind_of_channel_word kind
               = Keeper_continuation_channel.kind_of_channel_word
                   (Keeper_native_origin_reply.connector route)
               && channel_id = Keeper_native_origin_reply.destination_id route
             then Ok (Delivered_to_native route)
-            else Error "native delivery metadata differs from its route"))))
+            else Error "native delivery metadata differs from its route")
          | Keeper_continuation_channel.Kind_keeper
          | Keeper_continuation_channel.Kind_gate_label _
          | Keeper_continuation_channel.Kind_blank ->

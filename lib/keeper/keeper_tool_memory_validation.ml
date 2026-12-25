@@ -280,8 +280,8 @@ let premise_id_expectation =
    in 2026-09-01..15, one was later written again with rule_id and premise_ids
    intact. The same keeper's next successful write carried neither in the other
    53, ten of them with the refused content. Naming the field and what it takes
-   is the answer [Keeper_invocation_contract.exact_fields] already gives for an
-   unknown field.
+   is the answer [Keeper_invocation_contract.request_of_json] already gives for
+   an unknown field.
 
    The kinds answering [] already carry their own coordinates: a source read
    failure reports the path and the operation, and the rest name a single field

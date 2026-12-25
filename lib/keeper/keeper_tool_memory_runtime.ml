@@ -693,13 +693,19 @@ let current_cursor_of_json = function
      | Error _ -> Error Cursor_invalid
      | Ok bytes ->
        (match Yojson.Safe.from_string bytes with
-        | `Assoc fields when List.length fields = 2 ->
-          (match List.assoc_opt "revision" fields, List.assoc_opt "offset" fields with
-           | Some (`String previous), Some (`Int offset) when offset > 0 ->
-             Ok (Some (previous, offset))
-           | _ -> Error Cursor_invalid)
-        | _ -> Error Cursor_invalid
-        | exception Yojson.Json_error _ -> Error Cursor_invalid))
+        | exception Yojson.Json_error _ -> Error Cursor_invalid
+        | json ->
+          (match
+             Json_decode_fields.object_fields
+               ~context:"memory search cursor"
+               ~required:[ "revision"; "offset" ]
+               json
+           with
+           | Error _ -> Error Cursor_invalid
+           | Ok fields ->
+             (match List.assoc "revision" fields, List.assoc "offset" fields with
+              | `String previous, `Int offset when offset > 0 -> Ok (Some (previous, offset))
+              | _ -> Error Cursor_invalid))))
   | _ -> Error Cursor_invalid
 ;;
 

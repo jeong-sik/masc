@@ -31,20 +31,21 @@ let of_yojson json =
       (Printf.sprintf "discord_origin: expected {%s: %s, %s} or {%s: %s}" kind_field
          triggered_by_kind user_id_field kind_field not_triggered_kind)
   in
-  let names_are expected fields =
-    List.sort String.compare (List.map fst fields) = List.sort String.compare expected
-  in
+  let open Result.Syntax in
   match json with
   | `Assoc fields -> (
-      match (List.assoc_opt kind_field fields, List.assoc_opt user_id_field fields) with
-      | Some (`String kind), Some (`String user_id)
-        when String.equal kind triggered_by_kind && names_are [ kind_field; user_id_field ] fields ->
-          if String.trim user_id = "" then
-            Error (Printf.sprintf "discord_origin: %s is blank" user_id_field)
-          else Ok (Triggered_by user_id)
-      | Some (`String kind), None
-        when String.equal kind not_triggered_kind && names_are [ kind_field ] fields ->
-          Ok Not_triggered
-      | (Some _ | None), (Some _ | None) -> unknown)
+      let exact required =
+        Json_decode_fields.object_members ~context:"discord_origin" ~required fields
+      in
+      match List.assoc_opt kind_field fields with
+      | Some (`String kind) when String.equal kind triggered_by_kind -> (
+          let* () = exact [ kind_field; user_id_field ] in
+          match List.assoc user_id_field fields with
+          | `String user_id when String.trim user_id <> "" -> Ok (Triggered_by user_id)
+          | _ -> Error (Printf.sprintf "discord_origin: %s must be a non-blank string" user_id_field))
+      | Some (`String kind) when String.equal kind not_triggered_kind ->
+          let+ () = exact [ kind_field ] in
+          Not_triggered
+      | Some _ | None -> unknown)
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
       Error "discord_origin: expected an object"

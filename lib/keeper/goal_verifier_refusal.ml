@@ -109,7 +109,10 @@ let ended_run evidence =
         | Error _, _ | _, Error _ -> None)
      | _ ->
        (match List.assoc_opt "run" fields with
-        | Some encoded_run when List.length fields = 1 ->
+        | Some encoded_run
+          when Result.is_ok
+                 (Json_decode_fields.object_members ~context:"ended goal run"
+                    ~required:["run"] fields) ->
           (match run_of_json encoded_run with
            | Ok run -> Some (Owner_exited {run})
            | Error _ -> None)

@@ -106,9 +106,7 @@ let state_to_json = function
         | Agent.Retire -> "retire"
         | Agent.Operator_repair_required Agent.Effect_outcome_unknown -> "effect_outcome_unknown")]
 
-let exact keys = function
-  | `Assoc fields when List.sort String.compare (List.map fst fields) = List.sort String.compare keys -> Ok fields
-  | _ -> Error "native call object fields do not match its schema"
+let exact required json = Json_decode_fields.object_fields ~context:"native call" ~required json
 let field key fields = List.assoc key fields
 let string key fields = match field key fields with `String value -> Ok value | _ -> Error ("native call " ^ key ^ " must be a string")
 let int key fields = match field key fields with `Int value -> Ok value | _ -> Error ("native call " ^ key ^ " must be an integer")

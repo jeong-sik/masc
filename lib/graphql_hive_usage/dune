@@ -10,4 +10,4 @@
  (wrapped false)
  (flags
   (:standard -w +4))
- (libraries digestif graphql_parser yojson))
+ (libraries digestif graphql_parser masc.json_field yojson))

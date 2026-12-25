@@ -449,7 +449,7 @@ let test_a_failure_deep_in_nested_lists_names_its_element () =
   in
   Alcotest.(check string)
     "an unknown message field names the message"
-    "Checkpoint v19 message[2]: $ has unknown field extra"
+    "Checkpoint v19 message[2]: $ fields mismatch (unknown=[extra])"
     (decode_detail (checkpoint_json_with_raw_messages [ valid; valid; unknown_field ]))
 ;;
 

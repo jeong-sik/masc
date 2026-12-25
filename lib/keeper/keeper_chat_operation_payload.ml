@@ -78,21 +78,6 @@ let attachment_source_schema = "masc.keeper_chat_operation.source.v6"
 let choice_source_schema = "masc.keeper_chat_operation.source.v7"
 let input_schema = "masc.keeper_chat_operation.input.v1"
 
-let strict_fields ~context ~expected = function
-  | `Assoc fields ->
-    let names = List.map fst fields in
-    if List.length names <> List.length (List.sort_uniq String.compare names)
-    then Error (context ^ " must contain unique fields")
-    else
-      (match List.find_opt (fun name -> not (List.mem name expected)) names with
-       | Some name -> Error (Printf.sprintf "%s has unknown field %s" context name)
-       | None ->
-         (match List.find_opt (fun name -> not (List.mem_assoc name fields)) expected with
-          | Some name -> Error (Printf.sprintf "%s is missing field %s" context name)
-          | None -> Ok fields))
-  | _ -> Error (context ^ " must be a JSON object")
-;;
-
 let input_to_json ~message ~user_blocks ~turn_instructions ~surface_context
       ~attachments =
   `Assoc
@@ -366,7 +351,7 @@ let person_caller_of_json = function
     let open Result.Syntax in
     let context = "Keeper chat operation person_caller" in
     let* fields =
-      strict_fields ~context ~expected:[ "user_id"; "stored_scope" ] json
+      Json_decode_fields.object_fields ~context ~required:[ "user_id"; "stored_scope" ] json
     in
     let* raw_user_id = string_field ~context fields "user_id" in
     let* user_id =
@@ -378,9 +363,9 @@ let person_caller_of_json = function
        member order [runtimes; channels; allowed_effects]. Validate strictly and
        normalize key order before decoding the scope. *)
     let* scope_fields =
-      strict_fields
+      Json_decode_fields.object_fields
         ~context:(context ^ " stored_scope")
-        ~expected:[ "runtimes"; "channels"; "allowed_effects" ]
+        ~required:[ "runtimes"; "channels"; "allowed_effects" ]
         (List.assoc "stored_scope" fields)
     in
     let normalized_scope_json =
@@ -552,8 +537,8 @@ let decode_connector_attachments ~continuation_channel ~external_message_id json
     let rec loop seen acc = function
     | [] -> Ok (List.rev acc)
     | value :: rest ->
-      let* fields = strict_fields ~context:"Connector attachment"
-        ~expected:[ "kind"; "attachment_id" ] value in
+      let* fields = Json_decode_fields.object_fields ~context:"Connector attachment"
+        ~required:[ "kind"; "attachment_id" ] value in
       let* kind = string_field ~context:"Connector attachment" fields "kind" in
       let* id = string_field ~context:"Connector attachment" fields "attachment_id" in
       if not (String.equal kind discord_file_kind)
@@ -569,8 +554,8 @@ let decode_connector_attachments ~continuation_channel ~external_message_id json
     let rec loop seen acc = function
     | [] -> Ok (List.rev acc)
     | value :: rest ->
-      let* fields = strict_fields ~context
-        ~expected:[ "kind"; "file_id"; "name"; "mimetype"; "size" ] value in
+      let* fields = Json_decode_fields.object_fields ~context
+        ~required:[ "kind"; "file_id"; "name"; "mimetype"; "size" ] value in
       let* kind = string_field ~context fields "kind" in
       let* file_id = string_field ~context fields "file_id" in
       let* name = nullable_string ~context fields "name" in
@@ -611,8 +596,8 @@ let source_of_json json =
     | _ -> Error "Keeper chat operation source schema is unsupported"
   in
   let* fields =
-    strict_fields ~context
-      ~expected:
+    Json_decode_fields.object_fields ~context
+      ~required:
         ([ "schema"
         ; "submitted_by"
         ; "thread_id"
@@ -821,8 +806,8 @@ let input_of_json json =
   let open Result.Syntax in
   let context = "Keeper chat operation input" in
   let* fields =
-    strict_fields ~context
-      ~expected:
+    Json_decode_fields.object_fields ~context
+      ~required:
         [ "schema"
         ; "message"
         ; "user_blocks"

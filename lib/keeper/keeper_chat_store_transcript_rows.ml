@@ -141,32 +141,32 @@ let projected_row_line raw_line (message : chat_message) =
   | _ -> raw_line
 ;;
 
-let captured_row_of_json = function
-  | `Assoc fields when List.sort String.compare (List.map fst fields) = ["projected_line";"raw_line"] ->
-    (match List.assoc "raw_line" fields, List.assoc "projected_line" fields with
-     | `String raw_line, `String projected_line ->
-       let decode line =
-         try
-           let value = Llm_provider.Compact_json.from_string line in
-           match value with
-           | `Assoc fields when List.length fields = List.length (List.sort_uniq String.compare (List.map fst fields)) ->
-             (match parse_transcript_json_strict ~path:"captured chat row"
-                ~redaction:Keeper_secret_redaction.empty ~position:(Line_number 1) value with
-              | `Message message when Float.is_finite message.ts -> Ok (fields, message)
-              | `Message _ -> Error "captured chat timestamp is not finite"
-              | `Unreadable error -> Error (strict_decode_error_to_string error))
-           | _ -> Error "invalid or duplicate captured chat row fields"
-         with Yojson.Json_error detail -> Error detail in
-       let open Result.Syntax in
-       let* raw_fields, _ = decode raw_line in
-       let* projected_fields, captured_message = decode projected_line in
-       let immutable fields = List.filter (fun (key, _) -> not (List.mem key redacted_row_fields)) fields in
-       if not (Yojson.Safe.equal (`Assoc (immutable raw_fields)) (`Assoc (immutable projected_fields)))
-          || List.sort String.compare (List.map fst raw_fields) <> List.sort String.compare (List.map fst projected_fields)
-       then Error "captured chat projection changed original identity or field presence"
-       else Ok {raw_line; projected_line; captured_message}
-     | _ -> Error "captured chat rows must contain original strings")
-  | _ -> Error "unexpected captured chat row fields"
+let captured_row_of_json json =
+  let open Result.Syntax in
+  let* fields = Json_decode_fields.object_fields
+      ~context:"captured chat row" ~required:["raw_line";"projected_line"] json in
+  match List.assoc "raw_line" fields, List.assoc "projected_line" fields with
+  | `String raw_line, `String projected_line ->
+    let decode line =
+      try
+        let value = Llm_provider.Compact_json.from_string line in
+        match value with
+        | `Assoc fields when List.length fields = List.length (List.sort_uniq String.compare (List.map fst fields)) ->
+          (match parse_transcript_json_strict ~path:"captured chat row"
+             ~redaction:Keeper_secret_redaction.empty ~position:(Line_number 1) value with
+           | `Message message when Float.is_finite message.ts -> Ok (fields, message)
+           | `Message _ -> Error "captured chat timestamp is not finite"
+           | `Unreadable error -> Error (strict_decode_error_to_string error))
+        | _ -> Error "invalid or duplicate captured chat row fields"
+      with Yojson.Json_error detail -> Error detail in
+    let* raw_fields, _ = decode raw_line in
+    let* projected_fields, captured_message = decode projected_line in
+    let immutable fields = List.filter (fun (key, _) -> not (List.mem key redacted_row_fields)) fields in
+    if not (Yojson.Safe.equal (`Assoc (immutable raw_fields)) (`Assoc (immutable projected_fields)))
+       || List.sort String.compare (List.map fst raw_fields) <> List.sort String.compare (List.map fst projected_fields)
+    then Error "captured chat projection changed original identity or field presence"
+    else Ok {raw_line; projected_line; captured_message}
+  | _ -> Error "captured chat rows must contain original strings"
 ;;
 
 (* Decoding uses the trimmed slice. A capture must instead keep all bytes

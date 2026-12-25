@@ -80,38 +80,38 @@ let save ~workspace ~actor t = filesystem (fun () ->
     (Yojson.Safe.to_string (`Assoc ["scope", `String scope; "receipt", to_json t]));
   Ok ())
 
-let decode ~login_id = function
-  | `Assoc fields when List.length fields = List.length (List.sort_uniq String.compare (List.map fst fields))
-      && List.for_all (fun (key, _) -> List.mem key
-        ["login_id"; "integration_id"; "status"; "invocation_verified"; "account_ref"; "account";
-         "authentication"]) fields ->
-    let* integration_id = match List.assoc_opt "login_id" fields, List.assoc_opt "integration_id" fields,
-        List.assoc_opt "invocation_verified" fields with
-      | Some (`String stored_id), Some (`String integration_id), Some (`Bool false)
-        when String.equal stored_id login_id && String.trim integration_id <> "" -> Ok integration_id
-      | _ -> Error Unavailable in
-    let* account = match List.assoc_opt "account_ref" fields, List.assoc_opt "account" fields with
-      | None, None -> Ok Unselected
-      | Some (`String value), None -> Runtime_setup_accounts.reference_of_string value
-          |> Result.map (fun reference -> Published reference) |> Result.map_error (fun _ -> Unavailable)
-      | None, Some (`String label) when String.equal label linked_label -> Ok Linked
-      | None, Some (`String label) when String.equal label keyring_host_label -> Ok Keyring_host
-      | _ -> Error Unavailable in
-    let* status = match List.assoc_opt "status" fields, List.assoc_opt "authentication" fields with
-      | Some (`String "running"), None -> Ok Running
-      | Some (`String "failed"), None -> Ok Failed
-      | Some (`String "cancelled"), None -> Ok Cancelled
-      | Some (`String "interrupted"), None -> Ok Interrupted
-      | Some (`String "complete"), Some (`String "authenticated") -> Ok (Complete Authenticated)
-      | Some (`String "complete"), Some (`String "login_completed") -> Ok (Complete Login_completed)
-      | _ -> Error Unavailable in
-    (match status, account with
-     | Complete _, Unselected -> Error Unavailable
-     | (Running | Failed | Cancelled | Interrupted), Linked -> Error Unavailable
-     | Complete _, (Published _ | Linked | Keyring_host)
-     | (Running | Failed | Cancelled | Interrupted), (Unselected | Published _ | Keyring_host) ->
-       Ok {login_id; integration_id; account; status})
-  | _ -> Error Unavailable
+let decode ~login_id json =
+  let* fields =
+    Json_decode_fields.object_fields ~context:"login receipt"
+      ~required:["login_id"; "integration_id"; "status"; "invocation_verified"]
+      ~optional:["account_ref"; "account"; "authentication"] json
+    |> Result.map_error (fun _ -> Unavailable) in
+  let* integration_id = match List.assoc "login_id" fields, List.assoc "integration_id" fields,
+      List.assoc "invocation_verified" fields with
+    | `String stored_id, `String integration_id, `Bool false
+      when String.equal stored_id login_id && String.trim integration_id <> "" -> Ok integration_id
+    | _ -> Error Unavailable in
+  let* account = match List.assoc_opt "account_ref" fields, List.assoc_opt "account" fields with
+    | None, None -> Ok Unselected
+    | Some (`String value), None -> Runtime_setup_accounts.reference_of_string value
+        |> Result.map (fun reference -> Published reference) |> Result.map_error (fun _ -> Unavailable)
+    | None, Some (`String label) when String.equal label linked_label -> Ok Linked
+    | None, Some (`String label) when String.equal label keyring_host_label -> Ok Keyring_host
+    | _ -> Error Unavailable in
+  let* status = match List.assoc "status" fields, List.assoc_opt "authentication" fields with
+    | `String "running", None -> Ok Running
+    | `String "failed", None -> Ok Failed
+    | `String "cancelled", None -> Ok Cancelled
+    | `String "interrupted", None -> Ok Interrupted
+    | `String "complete", Some (`String "authenticated") -> Ok (Complete Authenticated)
+    | `String "complete", Some (`String "login_completed") -> Ok (Complete Login_completed)
+    | _ -> Error Unavailable in
+  match status, account with
+  | Complete _, Unselected -> Error Unavailable
+  | (Running | Failed | Cancelled | Interrupted), Linked -> Error Unavailable
+  | Complete _, (Published _ | Linked | Keyring_host)
+  | (Running | Failed | Cancelled | Interrupted), (Unselected | Published _ | Keyring_host) ->
+    Ok {login_id; integration_id; account; status}
 
 let load ~workspace ~actor ~login_id = filesystem (fun () ->
   if not (Auth.is_generated_token_shape login_id) then Error Not_found else
@@ -123,11 +123,11 @@ let load ~workspace ~actor ~login_id = filesystem (fun () ->
     | Ok (Some file) when file.snapshot.owner_uid = Unix.geteuid ()
         && file.snapshot.permissions land 0o077 = 0 -> Ok file.content
     | Ok (Some _) | Error _ -> Error Unavailable in
-  try match Yojson.Safe.from_string contents with
-    | `Assoc fields when List.sort String.compare (List.map fst fields) = ["receipt"; "scope"] ->
-      (match List.assoc "scope" fields with
-       | `String value when Eqaf.equal value scope -> decode ~login_id (List.assoc "receipt" fields)
-       | `String _ -> Error Not_found
-       | _ -> Error Unavailable)
-    | _ -> Error Unavailable
-  with Yojson.Json_error _ -> Error Unavailable)
+  let* json = try Ok (Yojson.Safe.from_string contents) with Yojson.Json_error _ -> Error Unavailable in
+  let* fields =
+    Json_decode_fields.object_fields ~context:"stored login receipt" ~required:["scope"; "receipt"] json
+    |> Result.map_error (fun _ -> Unavailable) in
+  match List.assoc "scope" fields with
+  | `String value when Eqaf.equal value scope -> decode ~login_id (List.assoc "receipt" fields)
+  | `String _ -> Error Not_found
+  | _ -> Error Unavailable)

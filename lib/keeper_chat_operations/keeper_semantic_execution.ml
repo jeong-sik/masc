@@ -1182,9 +1182,8 @@ let to_json execution =
          ; "created_at", `Float execution.created_at
          ; "updated_at", `Float execution.updated_at ]
 
-let exact names = function
-  | `Assoc fields when List.sort String.compare (List.map fst fields) = List.sort String.compare names -> Ok fields
-  | _ -> Error "missing, duplicate, or unexpected fields"
+let exact ?optional required json =
+  Json_decode_fields.object_fields ~context:"semantic execution" ~required ?optional json
 let field name fields = List.assoc name fields
 let string name fields = match field name fields with `String value -> Ok value | _ -> Error (name ^ " must be a string")
 let int64 name fields = match field name fields with
@@ -1208,14 +1207,13 @@ let source_of_json json =
   let* source_sha256 = string "source_sha256" fields in
   source_member ~post_id ~admitted_revision ~checkpoint_retentions ~source_sha256
 let terminal_of_json json =
-  let names = match json with `Assoc fields when List.mem_assoc "detail" fields -> ["kind";"detail"] | _ -> ["kind"] in
-  let* fields = exact names json in
+  let* fields = exact ["kind"] ~optional:["detail"] json in
   let* kind = string "kind" fields in
-  match kind, names with
-  | "completed", ["kind"] -> Ok Completed
-  | "handed_over", ["kind"] -> Ok Handed_over
-  | "cancelled", ["kind"] -> Ok Cancelled
-  | "failed", ["kind";"detail"] ->
+  match kind, List.mem_assoc "detail" fields with
+  | "completed", false -> Ok Completed
+  | "handed_over", false -> Ok Handed_over
+  | "cancelled", false -> Ok Cancelled
+  | "failed", true ->
       let* detail = string "detail" fields in
       if String.trim detail = "" then Error "failure detail must not be blank" else Ok (Failed detail)
   | _ -> Error "invalid terminal state"
@@ -1239,14 +1237,11 @@ let gate_obligation_of_json json =
   let* input_hash = string "input_hash" fields in
   gate_obligation ~approval_id ~tool_name ~input_hash
 let receipt_state_of_json json =
-  let names = match json with
-    | `Assoc fields when List.mem_assoc "resolution" fields -> ["kind";"resolution"]
-    | _ -> ["kind"] in
-  let* fields = exact names json in
+  let* fields = exact ["kind"] ~optional:["resolution"] json in
   let* kind = string "kind" fields in
-  match kind, names with
-  | "pending", ["kind"] -> Ok Pending
-  | "arrived", ["kind";"resolution"] ->
+  match kind, List.mem_assoc "resolution" fields with
+  | "pending", false -> Ok Pending
+  | "arrived", true ->
       let* resolution = string "resolution" fields in
       (match resolution with
        | "receipt_in_outbox" -> Ok (Arrived Receipt_in_outbox)
@@ -1259,13 +1254,12 @@ let receipt_obligation_of_json json =
   let* state = receipt_state_of_json (field "state" fields) in
   receipt_obligation ~request_id ~state
 let runtime_retry_of_json json =
-      let names = match json with
-        | `Assoc fields when List.mem_assoc "not_before" fields ->
+      let* fields =
+        exact
           ["kind"; "checkpoint"; "assignment_id"; "failed_runtime_id";
-           "next_runtime_id"; "later_runtime_ids"; "not_before"]
-        | _ -> ["kind"; "checkpoint"; "assignment_id"; "failed_runtime_id";
-                "next_runtime_id"; "later_runtime_ids"] in
-      let* fields = exact names json in
+           "next_runtime_id"; "later_runtime_ids"]
+          ~optional:["not_before"]
+          json in
       let* kind = string "kind" fields in
       let* () = if kind = "runtime_retry" then Ok () else Error "invalid frozen runtime retry kind" in
       let* checkpoint = checkpoint_of_json (field "checkpoint" fields) in
@@ -1290,17 +1284,14 @@ let runtime_retry_of_json json =
         | Some _ -> Error "not_before must be a finite nonnegative time" in
       runtime_retry ~not_before ~checkpoint ~assignment_id ~failed_runtime_id ~next_runtime_id ~later_runtime_ids
 let agent_core_gate_wait_of_json json =
-  let json = match json with
-    | `Assoc fields when not (List.mem_assoc "runtime_retry" fields) -> `Assoc (("runtime_retry", `Null) :: fields)
-    | json -> json in
-  let* fields = exact ["checkpoint";"obligations";"runtime_retry"] json in
+  let* fields = exact ["checkpoint";"obligations"] ~optional:["runtime_retry"] json in
   let* checkpoint = checkpoint_of_json (field "checkpoint" fields) in
   let* obligations = match field "obligations" fields with
     | `List rows -> decode_list gate_obligation_of_json rows
     | _ -> Error "Gate obligations must be a list" in
-  match field "runtime_retry" fields with
-  | `Null -> gate_wait ~checkpoint ~obligations
-  | json -> let* runtime_retry = runtime_retry_of_json json in
+  match List.assoc_opt "runtime_retry" fields with
+  | None | Some `Null -> gate_wait ~checkpoint ~obligations
+  | Some json -> let* runtime_retry = runtime_retry_of_json json in
       gate_wait_with_runtime_retry ~checkpoint ~obligations ~runtime_retry
 let official_client_checkpoint_of_json json =
     let* native = exact ["client_kind"; "runtime_id"; "session_id"; "turn_id"; "tool_surface_sha256"; "frame"] json in
@@ -1347,10 +1338,8 @@ let runtime_suffix_of_json json =
     | _ -> Error "runtime suffix must be a list" in
   runtime_suffix ~assignment_id ~failed_runtime_id ~next_runtime_id ~later_runtime_ids
 let gate_binding_of_json json =
-  let names = ["approval_ids";"obligations";"runtime_suffix";"preparation"] @
-    (match json with `Assoc fields -> List.filter (fun name -> List.mem_assoc name fields)
-      ["unconfirmed_wait"] | _ -> []) in
-  let* fields = exact names json in
+  let* fields =
+    exact ["approval_ids";"obligations";"runtime_suffix";"preparation"] ~optional:["unconfirmed_wait"] json in
   let* approval_ids = match field "approval_ids" fields with
     | `List rows -> decode_list (function `String value -> Ok value | _ -> Error "approval id must be a string") rows
     | _ -> Error "approval ids must be a list" in

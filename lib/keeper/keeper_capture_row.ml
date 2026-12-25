@@ -2,14 +2,6 @@ open Result.Syntax
 
 type fields = (string * Yojson.Safe.t) list
 
-let exact_fields expected fields =
-  (* Each row lists distinct keys. Equal cardinality plus membership of every
-     key also excludes unknown and duplicate fields, without building a
-     filtered list for each key in every retained message and tool schema. *)
-  List.length expected = List.length fields
-  && List.for_all (fun name -> List.mem_assoc name fields) expected
-;;
-
 let field name fields =
   match List.assoc_opt name fields with
   | Some value -> Ok value
@@ -40,16 +32,15 @@ let artifact_to_json artifact =
     ]
 ;;
 
-let artifact_of_json = function
-  | `Assoc fields when exact_fields [ "bytes"; "content_ref" ] fields ->
-    let* bytes_json = field "bytes" fields in
-    let* bytes = nonnegative_int "artifact.bytes" bytes_json in
-    let* content_ref_json = field "content_ref" fields in
-    let* content_ref = nonempty_string "artifact.content_ref" content_ref_json in
-    Ok { art_bytes = bytes; art_content_ref = content_ref }
-  | `Assoc _ -> Error "artifact fields are not exact"
-  | `List _ | `String _ | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Null ->
-    Error "artifact must be an object"
+let artifact_of_json json =
+  let* fields =
+    Json_decode_fields.object_fields ~context:"artifact" ~required:[ "bytes"; "content_ref" ] json
+  in
+  let* bytes = nonnegative_int "artifact.bytes" (List.assoc "bytes" fields) in
+  let* content_ref =
+    nonempty_string "artifact.content_ref" (List.assoc "content_ref" fields)
+  in
+  Ok { art_bytes = bytes; art_content_ref = content_ref }
 ;;
 
 module Artifact_key = struct

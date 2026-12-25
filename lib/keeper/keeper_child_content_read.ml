@@ -114,13 +114,9 @@ let to_json = function
   | Failure page -> envelope "masc.child_content.error.v1" page.coverage
       ["error",`String (code_to_string page.error)]
 
-let fields allowed = function
-  | `Assoc values ->
-      let names=List.map fst values in
-      if List.length names<>List.length (List.sort_uniq String.compare names)
-        || List.sort String.compare names<>List.sort String.compare allowed
-      then Error (Invalid_shape "missing, duplicate or unknown object member") else Ok values
-  | _ -> Error (Invalid_shape "expected object")
+let fields required json =
+  Json_decode_fields.object_fields ~context:"child content" ~required json
+  |> Result.map_error (fun detail -> Invalid_shape detail)
 let member name values =
   match List.assoc_opt name values with Some value -> Ok value | None -> Error (Invalid_shape "missing member")
 let string = function `String value -> Ok value | _ -> Error (Invalid_shape "expected string")

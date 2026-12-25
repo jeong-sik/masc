@@ -199,10 +199,9 @@ type decode_error =
       { at : string
       ; field : string
       }
-  | Unknown_field of
-      { at : string
-      ; field : string
-      }
+  | Invalid_object of Json_decode_fields.decode_error
+      (** The object does not hold exactly the fields its kind has; [context]
+          is the JSON path. *)
   | Duplicate_field of
       { at : string
       ; field : string

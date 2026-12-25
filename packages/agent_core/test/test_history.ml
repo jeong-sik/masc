@@ -489,7 +489,9 @@ let test_decode_rejects () =
        hello);
   check
     "stored source with data"
-    (H.Unknown_field { at = "$.source"; field = "data" })
+    (H.Invalid_object
+       (Json_decode_fields.Object_mismatch
+          { context = "$.source"; unknown = [ "data" ]; repeated = []; missing = [] }))
     (Printf.sprintf
        {|{"type":"image","source":{"type":"stored","media_type":"image/png","sha256":"%s","bytes":5,"data":"aGk="}}|}
        hello);
@@ -501,8 +503,16 @@ let test_decode_rejects () =
        hello);
   check
     "unknown field"
-    (H.Unknown_field { at = "$"; field = "cache_control" })
+    (H.Invalid_object
+       (Json_decode_fields.Object_mismatch
+          { context = "$"; unknown = [ "cache_control" ]; repeated = []; missing = [] }))
     {|{"type":"text","text":"a","cache_control":{}}|};
+  check
+    "missing field"
+    (H.Invalid_object
+       (Json_decode_fields.Object_mismatch
+          { context = "$"; unknown = []; repeated = []; missing = [ "text" ] }))
+    {|{"type":"text"}|};
   check
     "duplicate field"
     (H.Duplicate_field { at = "$"; field = "text" })

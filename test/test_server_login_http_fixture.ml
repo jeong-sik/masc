@@ -732,3 +732,17 @@ let send_async ~clock browser router ~meth ~path ?(headers = []) ?(body = "") ()
   keep browser reply;
   reply
 ;;
+
+(* The process has one Board store, and [create_state_eio] binds it to the
+   first BasePath it opens. A second root in the same process is refused
+   (#47388). A test that opens a root of its own deletes it on the way out, so
+   it starts and ends with no Board store bound. *)
+let with_unbound_board f =
+  Fun.protect ~finally:Masc.Board.reset_global_for_test
+  @@ fun () ->
+  Fun.protect ~finally:Masc.Board_dispatch.reset_for_test
+  @@ fun () ->
+  Masc.Board.reset_global_for_test ();
+  Masc.Board_dispatch.reset_for_test ();
+  f ()
+;;

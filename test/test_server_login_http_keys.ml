@@ -1200,19 +1200,6 @@ let a_member_keeper_receives_a_direct_post () =
 ;;
 
 let local_operator_session_is_told_apart_and_issues_an_mcp_pat () =
-  (* The process has one Board store, and [create_state_eio] binds it to the
-     first BasePath it opens. A second root in the same process is refused
-     (#47388). The check that opens a root of its own deletes it on the way
-     out, so it starts and ends with no Board store bound. *)
-  let with_unbound_board f =
-    Fun.protect ~finally:Masc.Board.reset_global_for_test
-    @@ fun () ->
-    Fun.protect ~finally:Masc.Board_dispatch.reset_for_test
-    @@ fun () ->
-    Masc.Board.reset_global_for_test ();
-    Masc.Board_dispatch.reset_for_test ();
-    f ()
-  in
   let check_oauth_admin_refused () =
     with_installation (fun t ->
       let admin = fresh_browser () in

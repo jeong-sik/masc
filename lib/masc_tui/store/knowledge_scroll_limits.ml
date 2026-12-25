@@ -37,6 +37,7 @@ let wiki_preview_max_scroll ~bp ~theme ~lang (frame : Wiki_card_layout.frame)
 
 let code_right_pane_line_count (m : Model.t) : int =
   let c = m.infra.code in
+  let length_of rows = Option.fold ~none:0 ~some:List.length rows in
   match c.right_mode with
   | Infra_store.Code_file -> (
       match Infra_store.open_file_for_current m.infra with
@@ -45,40 +46,18 @@ let code_right_pane_line_count (m : Model.t) : int =
   | Infra_store.Code_search_results -> 0
   | Infra_store.Code_lsp_results -> List.length (Infra_store.lsp_hover_lines m.infra)
   | Infra_store.Code_git_status -> (
-      match Observed.to_option c.git_status with
-      | Some (sc, st) when Wire_infra.equal_workspace_scope sc c.scope ->
-          2 + List.length st.changes
-      | Some _ | None -> 0)
-  | Infra_store.Code_git_branches -> (
-      match Observed.to_option c.git_branches with
-      | Some (sc, bs) when Wire_infra.equal_workspace_scope sc c.scope ->
-          List.length bs
-      | Some _ | None -> 0)
-  | Infra_store.Code_git_worktrees -> (
-      match Observed.to_option c.git_worktrees with
-      | Some (sc, ws) when Wire_infra.equal_workspace_scope sc c.scope ->
-          List.length ws
-      | Some _ | None -> 0)
-  | Infra_store.Code_git_blame -> (
-      let expected_path = Infra_store.active_code_file_path m.infra in
-      match Observed.to_option c.git_blame with
-      | Some (sc, path, bs)
-        when Wire_infra.equal_workspace_scope sc c.scope
-             && (match expected_path with
-                | Some exp -> String.equal exp path
-                | None -> true) ->
-          List.length bs
-      | Some _ | None -> 0)
-  | Infra_store.Code_git_log -> (
-      let expected_path = Infra_store.active_code_file_path m.infra in
-      match Observed.to_option c.git_log with
-      | Some (sc, path, cs)
-        when Wire_infra.equal_workspace_scope sc c.scope
-             && (match expected_path with
-                | Some exp -> String.equal exp path
-                | None -> true) ->
-          List.length cs
-      | Some _ | None -> 0)
+      match Infra_store.code_answer m.infra c.git_status with
+      | Some status -> 2 + List.length status.changes
+      | None -> 0)
+  | Infra_store.Code_git_branches ->
+      length_of (Infra_store.code_answer m.infra c.git_branches)
+  | Infra_store.Code_git_worktrees ->
+      length_of (Infra_store.code_answer m.infra c.git_worktrees)
+  | Infra_store.Code_git_blame ->
+      length_of
+        (Option.map snd (Infra_store.code_file_answer m.infra c.git_blame))
+  | Infra_store.Code_git_log ->
+      length_of (Option.map snd (Infra_store.code_file_answer m.infra c.git_log))
   | Infra_store.Code_review ->
       let left_ratio =
         Sidebar_layout.effective_split_ratio_for_width

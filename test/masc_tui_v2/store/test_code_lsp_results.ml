@@ -186,6 +186,28 @@ let file_model scope =
 
 let step m k = Update.step ~now:t0 m (Msg.Key_event k)
 
+let test_a_reading_is_shown_only_where_it_was_made () =
+  let here = Wire_infra.Ws_keeper "alpha" and there = Wire_infra.Ws_keeper "beta" in
+  let infra = (file_model here).infra in
+  let read v = Observed.known ~observed_at:t0 v in
+  Alcotest.(check (list (option int))) "a tree's reading: this tree, another"
+    [ Some 1; None ]
+    [ Infra_store.code_answer infra (read (here, 1));
+      Infra_store.code_answer infra (read (there, 1)) ];
+  Alcotest.(check (list (option (pair string int))))
+    "a file's reading: this file, another file, another tree"
+    [ Some ("lib/a.ml", 1); None; None ]
+    [ Infra_store.code_file_answer infra (read (here, "lib/a.ml", 1));
+      Infra_store.code_file_answer infra (read (here, "lib/b.ml", 1));
+      Infra_store.code_file_answer infra (read (there, "lib/a.ml", 1)) ]
+
+let test_the_cursor_waits_for_the_file_being_read () =
+  let m = file_model (Wire_infra.Ws_keeper "alpha") in
+  let m = { m with infra = Infra_store.set_code_active_file (Some "lib/b.ml") m.infra } in
+  let m, _ = step m (key Keymap.Input.Down) in
+  Alcotest.(check int) "the file read before does not move it" 0
+    m.infra.code.file_cursor_line
+
 let test_q_then_d_asks_about_the_picked_name () =
   let m = file_model (Wire_infra.Ws_keeper "alpha") in
   let m, _ = step m (key Keymap.Input.Down) in
@@ -343,6 +365,13 @@ let () =
             test_enter_opens_a_place_in_the_tree;
           Alcotest.test_case "enter only shows a place outside the tree" `Quick
             test_enter_only_shows_a_place_outside_the_tree;
+        ] );
+      ( "what a reading is of",
+        [
+          Alcotest.test_case "a reading of another tree or file is not shown" `Quick
+            test_a_reading_is_shown_only_where_it_was_made;
+          Alcotest.test_case "the cursor waits for the file being read" `Quick
+            test_the_cursor_waits_for_the_file_being_read;
         ] );
       ( "name picker",
         [

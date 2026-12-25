@@ -1246,12 +1246,71 @@ let sandbox_inspector_event_count ~keeper t =
 
 let adjust_scroll = Store_scroll.adjust_scroll
 
+let code_answer t reading =
+  match Observed.to_option reading with
+  | Some (scope, answer)
+    when Wire_infra.equal_workspace_scope scope t.code.scope ->
+      Some answer
+  | Some _ | None -> None
+
+let visible_code_tree_nodes t =
+  let rec flatten_dir dir =
+    match String_map.find_opt dir t.code.children_by_dir with
+    | None -> []
+    | Some nodes ->
+        List.concat_map
+          (fun (n : Wire_infra.workspace_tree_node) ->
+            if n.has_children && String_set.mem n.path t.code.expanded_dirs then
+              n :: flatten_dir n.path
+            else [ n ])
+          nodes
+  in
+  let all_nodes = flatten_dir "" in
+  let q = String.trim t.filter_query in
+  if String.equal q "" then all_nodes
+  else
+    List.filter
+      (fun (n : Wire_infra.workspace_tree_node) ->
+        Text_util.contains_ci ~needle:q n.path || Text_util.contains_ci ~needle:q n.label)
+      all_nodes
+
+let selected_code_tree_node t =
+  let nodes = visible_code_tree_nodes t in
+  List.nth_opt nodes (Text_util.clamp_index (List.length nodes) t.code.tree_selected_index)
+
+let active_code_file_path t =
+  match t.code.active_file_path with
+  | Some p when not (String.equal (String.trim p) "") -> Some p
+  | Some _ | None -> (
+      match selected_code_tree_node t with
+      | Some n when not n.has_children -> Some n.path
+      | Some _ | None -> (
+          match Observed.to_option t.code.open_file with
+          | Some (sc, p, _) when Wire_infra.equal_workspace_scope sc t.code.scope
+            ->
+              Some p
+          | Some _ | None -> None))
+
+let path_matches_active_code ~path t =
+  match active_code_file_path t with
+  | Some exp -> String.equal exp path
+  | None -> true
+
+let code_file_answer t reading =
+  match Observed.to_option reading with
+  | Some (scope, path, answer)
+    when Wire_infra.equal_workspace_scope scope t.code.scope
+         && path_matches_active_code ~path t ->
+      Some (path, answer)
+  | Some _ | None -> None
+
+let open_file_for_current t =
+  Option.map snd (code_file_answer t t.code.open_file)
+
 let review_changes t =
-  match Observed.to_option t.code.git_status with
-  | Some (sc, (st : Wire_infra.git_status_snapshot))
-    when Wire_infra.equal_workspace_scope sc t.code.scope ->
-      st.changes
-  | Some _ | None -> []
+  match code_answer t t.code.git_status with
+  | Some (status : Wire_infra.git_status_snapshot) -> status.changes
+  | None -> []
 
 let review_selected_index t =
   match t.code.active_file_path with
@@ -1442,11 +1501,10 @@ let move_selection ~fleet ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~d
                 { t with code = { t.code with name_picker = Some { picker with selected } } }
             | None ->
             let lines =
-              match Observed.to_option t.code.open_file with
-              | Some (sc, _, fc)
-                when Wire_infra.equal_workspace_scope sc t.code.scope ->
-                  List.length (String.split_on_char '\n' fc.content)
-              | Some _ | None -> 0
+              match open_file_for_current t with
+              | Some file ->
+                  List.length (String.split_on_char '\n' file.content)
+              | None -> 0
             in
             let max_scroll =
               match max_detail_scroll with
@@ -1474,11 +1532,9 @@ let move_selection ~fleet ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~d
             { t with code = { t.code with file_cursor_line; file_scroll_offset } })
         | Code_search_results ->
             let len =
-              match Observed.to_option t.code.search_result with
-              | Some (sc, sr)
-                when Wire_infra.equal_workspace_scope sc t.code.scope ->
-                  List.length sr.matches
-              | Some _ | None -> 0
+              match code_answer t t.code.search_result with
+              | Some found -> List.length found.matches
+              | None -> 0
             in
             let search_selected_index =
               Text_util.clamp_index len (t.code.search_selected_index + delta)
@@ -1923,31 +1979,6 @@ let set_code_scope scope t =
   if Wire_infra.equal_workspace_scope scope t.code.scope then t
   else { t with code = { empty_code_state with scope } }
 
-let visible_code_tree_nodes t =
-  let rec flatten_dir dir =
-    match String_map.find_opt dir t.code.children_by_dir with
-    | None -> []
-    | Some nodes ->
-        List.concat_map
-          (fun (n : Wire_infra.workspace_tree_node) ->
-            if n.has_children && String_set.mem n.path t.code.expanded_dirs then
-              n :: flatten_dir n.path
-            else [ n ])
-          nodes
-  in
-  let all_nodes = flatten_dir "" in
-  let q = String.trim t.filter_query in
-  if String.equal q "" then all_nodes
-  else
-    List.filter
-      (fun (n : Wire_infra.workspace_tree_node) ->
-        Text_util.contains_ci ~needle:q n.path || Text_util.contains_ci ~needle:q n.label)
-      all_nodes
-
-let selected_code_tree_node t =
-  let nodes = visible_code_tree_nodes t in
-  List.nth_opt nodes (Text_util.clamp_index (List.length nodes) t.code.tree_selected_index)
-
 let toggle_code_dir dir t =
   let expanded_dirs =
     if String_set.mem dir t.code.expanded_dirs then
@@ -2010,24 +2041,6 @@ let set_code_active_file active_file_path t =
       };
   }
 
-let active_code_file_path t =
-  match t.code.active_file_path with
-  | Some p when not (String.equal (String.trim p) "") -> Some p
-  | Some _ | None -> (
-      match selected_code_tree_node t with
-      | Some n when not n.has_children -> Some n.path
-      | Some _ | None -> (
-          match Observed.to_option t.code.open_file with
-          | Some (sc, p, _) when Wire_infra.equal_workspace_scope sc t.code.scope
-            ->
-              Some p
-          | Some _ | None -> None))
-
-let path_matches_active_code ~path t =
-  match active_code_file_path t with
-  | Some exp -> String.equal exp path
-  | None -> true
-
 let apply_workspace_file ~observed_at ~scope ~path content t =
   if
     (not (Wire_infra.equal_workspace_scope scope t.code.scope))
@@ -2074,14 +2087,6 @@ let apply_workspace_file ~observed_at ~scope ~path content t =
              | Some _ | None -> None);
         };
     }
-
-let open_file_for_current t =
-  match Observed.to_option t.code.open_file with
-  | Some (sc, p, content)
-    when Wire_infra.equal_workspace_scope sc t.code.scope
-         && path_matches_active_code ~path:p t ->
-      Some content
-  | Some _ | None -> None
 
 (* --- the names on the cursor's line ------------------------------------- *)
 

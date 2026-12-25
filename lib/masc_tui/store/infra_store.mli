@@ -421,6 +421,19 @@ val apply_workspace_file :
 val set_code_active_file : string option -> t -> t
 val active_code_file_path : t -> string option
 val open_file_for_current : t -> Wire_infra.workspace_file_content option
+
+val code_answer :
+  t -> (Wire_infra.workspace_scope * 'answer) Observed.t -> 'answer option
+(** What a reading of the Code tab holds, if it is about the tree that the tab
+    shows now. *)
+
+val code_file_answer :
+  t ->
+  (Wire_infra.workspace_scope * string * 'answer) Observed.t ->
+  (string * 'answer) option
+(** Like {!code_answer}, with its path, for a reading of one file: the one
+    {!active_code_file_path} names, or any when it names none. *)
+
 val review_changes : t -> Wire_infra.git_status_change list
 (** Changed files of the current scope's git status, in server order. *)
 

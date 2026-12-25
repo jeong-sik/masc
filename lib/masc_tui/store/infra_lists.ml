@@ -49,11 +49,9 @@ let acting_keepers (m : Model.t) : string list =
 
 let code_fuzzy_matches ~query (m : Model.t) : string list =
   let files =
-    match Observed.to_option m.infra.code.files_catalog with
-    | Some (sc, cat) when Wire_infra.equal_workspace_scope sc m.infra.code.scope
-      ->
-        cat.files
-    | Some _ | None -> []
+    match Infra_store.code_answer m.infra m.infra.code.files_catalog with
+    | Some catalog -> catalog.files
+    | None -> []
   in
   let q = String.trim query in
   if String.equal q "" then List.take 20 files

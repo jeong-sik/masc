@@ -293,11 +293,12 @@ export interface RemoteWebhookRepoOption {
   readonly id: string
 }
 
-export interface RemoteWebhookCredentialOption {
-  readonly kind: 'repositories_token' | 'keeper'
-  readonly keeper: string | null
-  readonly label: string
-}
+/** Who registers: the server with its own repository token, or a Keeper with its login. */
+export type RemoteWebhookCredential =
+  | { readonly kind: 'repositories_token' }
+  | { readonly kind: 'keeper'; readonly keeper: string }
+
+export type RemoteWebhookCredentialOption = RemoteWebhookCredential & { readonly label: string }
 
 export interface RemoteLinearTeamOption {
   readonly id: string
@@ -327,8 +328,7 @@ export type RemoteWebhookRegistrationRequest =
       readonly bindingId: string
       readonly expectedSourceRevision: string
       readonly repoSlug: string
-      readonly credentialKind: 'repositories_token' | 'keeper'
-      readonly credentialKeeper?: string | null
+      readonly credential: RemoteWebhookCredential
       readonly events: readonly string[]
     }
   | ({
@@ -1304,11 +1304,8 @@ export function decodeRemoteWebhookTargets(
     if (kind !== 'repositories_token' && kind !== 'keeper') {
       throw new Error(`${itemCtx}: 예상치 못한 인증 종류 "${kind}" 입니다.`)
     }
-    return {
-      kind,
-      keeper: expectNullableString(item, 'keeper', itemCtx),
-      label: expectRequiredStringField(item, 'label', itemCtx),
-    }
+    const label = expectRequiredStringField(item, 'label', itemCtx)
+    return kind === 'keeper' ? { kind, keeper: expectRequiredStringField(item, 'keeper', itemCtx), label } : { kind, label }
   })
   const teamsRaw = expectRequiredArrayField<unknown>(rec, 'teams', context)
   const teams: RemoteLinearTeamOption[] = teamsRaw.map((entry, idx) => {
@@ -1393,10 +1390,8 @@ export function registerRemoteWebhook(
           binding_id: req.bindingId,
           expected_source_revision: req.expectedSourceRevision,
           repo_slug: req.repoSlug,
-          credential_kind: req.credentialKind,
-          ...(req.credentialKind === 'keeper' && req.credentialKeeper
-            ? { credential_keeper: req.credentialKeeper }
-            : {}),
+          credential_kind: req.credential.kind,
+          ...(req.credential.kind === 'keeper' ? { credential_keeper: req.credential.keeper } : {}),
           events: [...req.events],
         }
       : {

@@ -68,3 +68,28 @@ test('markup that would carry its neighbours along is refused', () => {
   const all = elements(wrapped), h1In = all.find(e => e.tag === 'h1')!.holder
   assert.equal(all.find(e => e.mark === h1In)!.tag, 'header')
 })
+
+test('an element that is in both texts is told by both of its marks, and what was edited by the later one', () => {
+  const made = (...edits: Edit[]) => {
+    const r = edit(page, edits)
+    assert.ok(r.ok, JSON.stringify(r))
+    const before = elements(page), after = elements(r.source), said = (all: typeof after, source: string, mark: string) => { const e = all.find(x => x.mark === mark)!; return source.slice(e.from, e.to) }
+    return { now: (mark: string) => r.marks.find(([b]) => b === mark)?.[1], gone: before.filter(e => !r.marks.some(([b]) => b === e.mark)).map(e => e.tag), edited: r.edited.map(m => said(after, r.source, m)) }
+  }
+  const [thursday, friday] = elements(page).filter(e => e.tag === 'li').map(e => e.mark), b = markOf('b'), svg = markOf('svg')
+
+  const put = made({ kind: 'put', html: '<li>일<li>월', where: 'before', of: thursday! })
+  assert.equal(put.now(thursday!), 'e6')
+  assert.deepEqual(put.edited, ['<li>일', '<li>월'])
+  // The smallest element that holds what was written, however much of the text around it was sent.
+  assert.deepEqual(made({ kind: 'swap', in: undefined, old: '<p>하루 <b>60</b>개만', new: '<p>하루 <b>48</b>개만' }).edited, ['<b>48</b>'])
+  // One that was written out again whole, with a class, is still the same one, and so is what it holds.
+  const again = made({ kind: 'swap', in: undefined, old: read(page, markOf('ul'))!, new: read(page, markOf('ul'))!.replace('class="days"', 'class="week"') })
+  assert.deepEqual([again.now(markOf('ul')), again.now(friday!), again.gone], [markOf('ul'), friday, []])
+  // Later changes move what earlier ones have written.
+  const twice = made({ kind: 'swap', in: b, old: '60', new: '48' }, { kind: 'move', mark: markOf('p'), where: 'first', of: markOf('main') }, { kind: 'remove', mark: thursday! })
+  assert.deepEqual(twice.gone, ['li'])
+  assert.deepEqual(twice.edited, ['<p>하루 <b>48</b>개만 굽습니다.<br>연남동</p>', '<b>48</b>'])
+  assert.equal(twice.now(svg), 'e9')
+  assert.deepEqual(made({ kind: 'swap', in: undefined, old: 'var(--ink)', new: 'red' }).edited, [])
+})

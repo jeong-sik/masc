@@ -201,21 +201,27 @@ export function readRows(source: string): Rows | undefined {
   }) }
 }
 
-/** A foundation without a line that is wrong, or every line that is. */
+/** What every foundation begins with. */
+export const BEGIN = 'begin with a line that says "foundation" and a name, such as: foundation october-clay'
+
+/** What the rows come to, or every one of them that is wrong. */
+export function foundationOf({ name, about, rows }: Rows): Read<Foundation> {
+  const problems = rows.flatMap(({ line, wrong }) => (wrong === undefined ? [] : [{ line, why: wrong }]))
+  if (problems.length) return { ok: false, problems }
+  const made = rows.flatMap(({ made }) => made ?? [])
+  return { ok: true, value: { name, about, definitions: made.filter((m): m is Definition => !isPromise(m)), promises: made.filter(isPromise) } }
+}
+
 export function readFoundation(source: string): Read<Foundation> {
   const read = readRows(source)
-  if (!read) return { ok: false, problems: [{ line: 1, why: 'begin with "foundation name"' }] }
-  const problems = read.rows.flatMap(({ line, wrong }) => (wrong === undefined ? [] : [{ line, why: wrong }]))
-  if (problems.length) return { ok: false, problems }
-  const made = read.rows.flatMap(({ made }) => made ?? [])
-  return { ok: true, value: { name: read.name, about: read.about, definitions: made.filter((m): m is Definition => !isPromise(m)), promises: made.filter(isPromise) } }
+  return read ? foundationOf(read) : { ok: false, problems: [{ line: 1, why: BEGIN }] }
 }
 
 // -- What a name needs. --
 
 export interface Need { readonly name: string; readonly needs: readonly string[] }
-/** The names that the value of one name is made of. */
-export const needsOf = (d: Definition): string[] => [...new Set([...namesIn(d.value), ...namesIn(d.dark)])]
+/** The names that a value is made of, or that a promise is about. */
+export const needsOf = (made: Definition | Promise_): string[] => [...new Set(isPromise(made) ? made.of : [...namesIn(made.value), ...namesIn(made.dark)])]
 /** Every name with the names its value is made of, in the order written. */
 export const needs = ({ definitions }: Foundation): Need[] => definitions.map(d => ({ name: d.name, needs: needsOf(d) }))
 

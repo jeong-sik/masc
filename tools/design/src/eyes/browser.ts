@@ -1,15 +1,16 @@
 // A headless Chromium that this program starts, and talks to over a pipe. No
 // port is opened, so nothing else on the machine can reach it.
 import { type ChildProcess, spawn } from 'node:child_process'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Readable, Writable } from 'node:stream'
 
 type Json = Record<string, unknown>
 interface Message { id?: number; method?: string; params?: Json; result?: Json; error?: { message: string }; sessionId?: string }
-interface Waiting { method: string; resolve: (result: Json) => void; reject: (why: Error) => void }
+interface Waiting { method: string; sessionId: string | undefined; resolve: (result: Json) => void; reject: (why: Error) => void }
 
+/** The browser ended, or the process that held one of its pages. */
 export class BrowserGone extends Error {}
 
 /** A function that runs in the page. It is sent as text, and so are the functions in `uses`, which it calls there by their names. */
@@ -27,7 +28,9 @@ export interface Page {
 export interface Browser {
   readonly product: string
   open(): Promise<Page>
+  /** Ends it, and takes its folder away. */
   close(): Promise<void>
+  /** Comes when it has ended, for whatever reason. */
   readonly gone: Promise<void>
 }
 
@@ -41,23 +44,52 @@ const FLAGS = [
   '--font-render-hinting=none', '--disable-lcd-text', '--disable-partial-raster',
 ]
 
-export async function startBrowser(program: string): Promise<Browser> {
-  const profile = await mkdtemp(join(tmpdir(), 'design-eyes-'))
+/** The folder of a browser names the program that started it. */
+const PROFILE = /^design-eyes-(\d+)-/
+const TRIES = { maxRetries: 5, retryDelay: 200 }
+
+/**
+ * Takes away the folders of programs that were killed. A browser ends by
+ * itself when the program that holds its pipe is gone, but its folder stays.
+ */
+export async function clearProfiles(): Promise<void> {
+  const here = tmpdir()
+  for (const name of await readdir(here)) {
+    const owner = Number(PROFILE.exec(name)?.[1])
+    if (owner && !runs(owner)) await rm(join(here, name), { recursive: true, force: true, ...TRIES })
+  }
+}
+const runs = (program: number): boolean => {
+  try { process.kill(program, 0); return true }
+  // One that belongs to another user runs too.
+  catch (problem) { return problem instanceof Error && 'code' in problem && problem.code === 'EPERM' }
+}
+
+/** Starts a browser. `ending` stops it, also while it is still starting. */
+export async function startBrowser(program: string, ending?: AbortSignal): Promise<Browser> {
+  const profile = await mkdtemp(join(tmpdir(), `design-eyes-${process.pid}-`))
   const child: ChildProcess = spawn(program, [...FLAGS, `--user-data-dir=${profile}`, 'about:blank'],
-    { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] })
+    // It draws what others wrote, so it gets nothing of what this program was given: no variable, and no home but its own folder.
+    { env: { HOME: profile, TMPDIR: profile }, stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'], killSignal: 'SIGKILL', ...(ending ? { signal: ending } : {}) })
   const write = child.stdio[3] as Writable, read = child.stdio[4] as Readable
   const waiting = new Map<number, Waiting>(), listeners = new Map<string, Set<(m: Message) => void>>()
   let next = 0, alive = true
   let left: () => void
   const gone = new Promise<void>(resolve => { left = resolve })
+  let cleared: Promise<void> | undefined
+  /** Tells those who wait for the browser, or for one of its pages, that no answer comes. */
+  const lose = (why: string, sessionId?: string) => {
+    for (const [id, asked] of waiting) if (sessionId === undefined || asked.sessionId === sessionId) { waiting.delete(id); asked.reject(new BrowserGone(`${asked.method}: ${why}`)) }
+  }
   const end = (why: string) => {
     if (!alive) return
     alive = false
-    for (const { reject, method } of waiting.values()) reject(new BrowserGone(`${method}: ${why}`))
-    waiting.clear()
-    void rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => undefined).then(left)
+    lose(why)
+    cleared = rm(profile, { recursive: true, force: true, ...TRIES }).catch(() => undefined)
+    left()
   }
-  child.once('error', problem => end(problem.message))
+  // A program that never ran has no exit. One that was told to end has both.
+  child.once('error', problem => { if (child.pid === undefined) end(problem.message) })
   child.once('exit', (code, signal) => end(`the browser ended (${signal ?? code})`))
   write.on('error', () => undefined)
 
@@ -82,7 +114,7 @@ export async function startBrowser(program: string): Promise<Browser> {
   const send = (method: string, params: Json, sessionId?: string) => new Promise<Json>((resolve, reject) => {
     if (!alive) { reject(new BrowserGone(`${method}: the browser is not running`)); return }
     const id = ++next
-    waiting.set(id, { method, resolve, reject })
+    waiting.set(id, { method, sessionId, resolve, reject })
     write.write(`${JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) })}\0`)
   })
 
@@ -92,7 +124,7 @@ export async function startBrowser(program: string): Promise<Browser> {
     return () => { set.delete(heard); if (!set.size) listeners.delete(key) }
   }
 
-  const { product } = await send('Browser.getVersion', {})
+  const { product } = await send('Browser.getVersion', {}).catch(async (problem: unknown) => { await cleared; throw problem })
   return {
     product: String(product),
     gone,
@@ -102,7 +134,11 @@ export async function startBrowser(program: string): Promise<Browser> {
       const { targetId } = await send('Target.createTarget', { url: 'about:blank', browserContextId })
       const { sessionId: session } = await send('Target.attachToTarget', { targetId, flatten: true })
       const id = String(session)
-      const call = (method: string, params: Json = {}) => send(method, params, id)
+      let here = true
+      // The process of a page can die alone, such as for want of memory. The
+      // browser goes on then, and never answers what was asked of that page.
+      listen(id, 'Inspector.targetCrashed', () => { here = false; lose('the page ended', id) })
+      const call = (method: string, params: Json = {}) => (here ? send(method, params, id) : Promise.reject(new BrowserGone(`${method}: the page has ended`)))
       return {
         call,
         async run(work, ...input) {
@@ -112,10 +148,15 @@ export async function startBrowser(program: string): Promise<Browser> {
           if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text)
           return result?.value as never
         },
-        once: method => new Promise((resolve, reject) => {
-          const stop = listen(id, method, m => { stop(); resolve(m.params ?? {}) })
-          void gone.then(() => { stop(); reject(new BrowserGone(`${method}: the browser ended`)) })
-        }),
+        once(method) {
+          const heard = new Promise<Json>((resolve, reject) => {
+            const mark = ++next, stop = listen(id, method, m => { stop(); waiting.delete(mark); resolve(m.params ?? {}) })
+            waiting.set(mark, { method, sessionId: id, resolve, reject })
+          })
+          // Whoever asked can have given up by the time that the browser ends.
+          heard.catch(() => undefined)
+          return heard
+        },
         on: (method, heard) => { listen(id, method, m => heard(m.params ?? {})) },
         async close() {
           for (const key of [...listeners.keys()]) if (key.startsWith(`${id} `)) listeners.delete(key)
@@ -128,6 +169,7 @@ export async function startBrowser(program: string): Promise<Browser> {
       // itself on a machine with 500 programs waiting, it had not after 27 minutes.
       child.kill('SIGKILL')
       await gone
+      await cleared
     },
   }
 }

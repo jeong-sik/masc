@@ -7,7 +7,7 @@ import { toWoff2 } from './cut.ts'
 import { families } from './faces.ts'
 import type { FontStore, Lacking, Unfetched } from './fonts.ts'
 import type { Foundation } from './foundation.ts'
-import { fold } from './board.ts'
+import { fold, type Sized } from './board.ts'
 import { ground } from './ground.ts'
 import { house } from './house.ts'
 import { lettersOf } from './letters.ts'
@@ -71,8 +71,8 @@ const whole = (fonts: string) => {
 
 export interface Hand {
   make(job: Job): Promise<Made>
-  /** A part of a sheet at its own size, or larger. */
-  look(job: Job, frame: Frame, where: string | Region, scale: number): Promise<Buffer | undefined>
+  /** An element of a sheet at its own size or larger, by a selector, or the whole of it. None when it is not drawn there. */
+  look(job: Job, frame: Frame, where: string | undefined, scale: number): Promise<Sized | undefined>
 }
 
 const rules = (cuts: readonly Cut[], packed: boolean) => cuts.map(c => face(c, packed ? toWoff2(c.data) : undefined)).join('\n')
@@ -117,7 +117,7 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
     make: job => drawn(job,
       async (drawing, seen): Promise<Shown> => {
         const picture = await drawing.picture()
-        return { seen, picture, glance: await fold(browser, { picture, width: seen.whole.width, height: seen.whole.height }) }
+        return { seen, picture, glance: (await fold(browser, { picture, width: seen.whole.width, height: seen.whole.height })).picture }
       },
       async (drawing, parts, shown, { cuts, unfetched, lacking }): Promise<Made> => {
         const values: Values = job.foundation?.values ?? new Map(), last = shown.at(-1)!.seen, carried = new Set(cuts.map(c => c.family.toLowerCase()))
@@ -134,8 +134,11 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
         }
       }),
     look: (job, frame, where, scale) => drawn({ ...job, frames: [frame] },
-      async drawing => { const region = typeof where === 'string' ? await drawing.find(where) : where; return region && await drawing.picture(region, scale) },
-      async (_drawing, _parts, [picture]) => picture),
+      async (drawing, { whole }): Promise<Sized | undefined> => {
+        const region: Region | undefined = where === undefined ? whole : await drawing.find(where)
+        return region?.width && region.height ? { picture: await drawing.picture(region, scale), width: Math.round(region.width * scale), height: Math.round(region.height * scale) } : undefined
+      },
+      async (_drawing, _parts, [seen]) => seen),
   }
 }
 

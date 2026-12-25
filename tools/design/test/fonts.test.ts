@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { families } from '../src/faces.ts'
-import { styleFor, styleOf, weightFor } from '../src/fonts.ts'
+import { styleOf } from '../src/fetch.ts'
+import { styleFor, weightFor } from '../src/fonts.ts'
 import { lettersOf } from '../src/letters.ts'
 import { levelled } from '../src/level.ts'
 

@@ -258,6 +258,8 @@ export type Why =
   | 'no_place'
   /** Kept bytes are gone or are not what their name says. */
   | 'bytes_differ'
+  /** Something in this program is wrong. The words are for whoever mends it. */
+  | 'fault'
 
 export interface No { readonly why: Why; /** For whoever asked, a line each. */ readonly say: readonly string[] }
 

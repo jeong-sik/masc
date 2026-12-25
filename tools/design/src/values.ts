@@ -87,7 +87,7 @@ export function settle(foundation: Foundation, names: readonly string[]): Read<V
       values.set(name, { light, dark })
     } catch (problem) {
       if (!(problem instanceof Refusal)) throw problem
-      problems.push({ line: d.line, why: `${name}: ${problem.message}` })
+      problems.push({ line: d.line, why: problem.message })
     }
   }
   const screen = values.get(SCREEN)?.light

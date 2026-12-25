@@ -13,6 +13,7 @@ import { cross, write } from './src/cross.ts'
 import { describe } from './src/css.ts'
 import { findBrowser } from './src/find-browser.ts'
 import { FACETS, type Foundation, needs, readFoundation } from './src/foundation.ts'
+import { openFetcher } from './src/fetch.ts'
 import { openFonts } from './src/fonts.ts'
 import { nameOf, readFrame } from './src/frames.ts'
 import { orderOf } from './src/order.ts'
@@ -22,6 +23,7 @@ import { openHand } from './src/studio.ts'
 import { tell } from './src/tell.ts'
 import type { Asset } from './src/compose.ts'
 import { settle, type Values } from './src/values.ts'
+import { wantedBy } from './src/wanted.ts'
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
@@ -58,9 +60,11 @@ async function draw(sheet: string): Promise<void> {
   if (values.assets) for (const f of await readdir(values.assets)) { const type = TYPES[extname(f).toLowerCase()]; if (type) assets.set(f, { name: f, type, data: await readFile(join(values.assets, f)) }) }
   const base = values.foundation ? await foundationAt(values.foundation) : undefined
   const foundation = base && { read: base, values: valued(base) }
-  const started = performance.now(), browser = await startBrowser(program)
+  const started = performance.now(), html = await readFile(sheet, 'utf8'), fonts = openFonts(values.fonts)
+  for (const { family, why } of await openFetcher(fonts).bring(wantedBy([html, ...parts.map(p => p.html)], foundation?.values ?? new Map()))) say(`"${family}" could not be fetched: ${why}`)
+  const browser = await startBrowser(program)
   try {
-    const made = await openHand(browser, openFonts(values.fonts)).make({ html: await readFile(sheet, 'utf8'), lang: values.lang, foundation, parts, assets, frames })
+    const made = await openHand(browser, fonts).make({ html, lang: values.lang, foundation, parts, assets, frames })
     await mkdir(values.out, { recursive: true })
     const stem = join(values.out, basename(sheet, extname(sheet)))
     await writeFile(`${stem}.page.html`, made.page)

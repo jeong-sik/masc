@@ -65,7 +65,16 @@ export type Edit =
   | { readonly kind: 'move'; readonly mark: string; readonly where: Where; readonly of: string }
   | { readonly kind: 'remove'; readonly mark: string }
 
-export type Edited = { readonly ok: true; readonly source: string } | { readonly ok: false; readonly edit: number; readonly why: string }
+export type Edited =
+  | {
+    readonly ok: true
+    readonly source: string
+    /** The elements that are in both texts, by their marks before and after. */
+    readonly marks: readonly (readonly [string, string])[]
+    /** What was put, moved or written anew, by its mark after the change. What was removed has none, and a change of a style sheet is in no element. */
+    readonly edited: readonly string[]
+  }
+  | { readonly ok: false; readonly edit: number; readonly why: string }
 
 class Refusal extends Error {}
 const refuse = (why: string): never => { throw new Refusal(why) }
@@ -114,9 +123,24 @@ function changesOf(source: string, all: readonly Element[], edit: Edit): Change[
   }
 }
 
-interface Version { readonly source: string; /** Those that are left of the version it started from, with their first marks. */ readonly left: readonly Element[] }
+interface Version {
+  readonly source: string
+  /** Those that are left of the version it started from, with their first marks. */
+  readonly left: readonly Element[]
+  /** Where the changes so far have written. */
+  readonly written: readonly Span[]
+}
 
-function applied({ source, left }: Version, edit: Edit): Version {
+/** The part of a change that is not the same before and after. */
+function core({ from, to, text }: Change, source: string): Span & { readonly text: string } {
+  const old = source.slice(from, to), most = Math.min(old.length, text.length)
+  let start = 0, end = 0
+  while (start < most && old[start] === text[start]) start++
+  while (end < most - start && old.at(-1 - end) === text.at(-1 - end)) end++
+  return { from: from + start, to: to - end, text: text.slice(start, text.length - end) }
+}
+
+function applied({ source, left, written }: Version, edit: Edit): Version {
   const changes = changesOf(source, left, edit), starts = new Map<Change, number>()
   let text = '', done = 0
   for (const c of changes) { text += source.slice(done, c.from); starts.set(c, text.length); text += c.text; done = c.to }
@@ -149,7 +173,50 @@ function applied({ source, left }: Version, edit: Edit): Version {
     const holder = holderOf(after)
     if (holder !== e.holder && !(edit.kind === 'move' && e.mark === edit.mark)) astray(`${e.mark} would stand in ${holder ?? 'the page itself'}`)
   }
-  return { source: text, left: [...kept].map(([e, after]) => ({ ...after, mark: e.mark, holder: holderOf(after) })) }
+  // An element that was written out again with something else in it is still that element.
+  const cores = changes.map(c => ({ change: c, core: core(c, source) }))
+  if (edit.kind === 'swap') for (const e of left) for (const { change, core } of cores) {
+    if (kept.has(e) || e.from < change.from || e.from >= change.to) continue
+    const start = starts.get(change)!, at = e.from < core.from ? start + e.from - change.from : e.from >= core.to ? start + change.text.length - (change.to - e.from) : -1, after = byPlace.get(at)
+    if (after?.tag === e.tag) { kept.set(e, after); first.set(after.mark, e.mark) }
+  }
+  /** Where the writing of an earlier change is now. */
+  const follow = (place: Span): Span => {
+    const carried = changes.find(c => c.moved && within(place, c.moved)), by = carried && starts.get(carried)! - carried.moved!.from
+    if (by !== undefined) return { from: place.from + by, to: place.to + by }
+    const now = (at: number, end: boolean): number => {
+      const over = changes.find(c => c.from < at && at < c.to)
+      if (over) return starts.get(over)! + (end ? over.text.length : 0)
+      return at + changes.reduce((n, c) => (c.to < at || (c.to === at && (c.from < c.to || !end)) ? n + c.text.length - (c.to - c.from) : n), 0)
+    }
+    const from = now(place.from, false)
+    return { from, to: Math.max(from, now(place.to, true)) }
+  }
+  return {
+    source: text,
+    left: [...kept].map(([e, after]) => ({ ...after, mark: e.mark, holder: holderOf(after) })),
+    written: [...written.map(follow), ...cores.flatMap(({ change, core }) => {
+      const from = starts.get(change)! + core.from - change.from
+      return core.text || edit.kind === 'swap' ? [{ from, to: from + core.text.length }] : []
+    })],
+  }
+}
+
+const STYLES = /<style\b[^>]*>[^]*?<\/style\s*>/gi
+
+/** The elements that lie whole in one of these places, or else the one that holds the place. */
+function markedIn(source: string, all: readonly Element[], places: readonly Span[]): string[] {
+  const styles = [...source.matchAll(STYLES)].map(m => ({ from: m.index, to: m.index + m[0].length }))
+  const found = places.flatMap(place => {
+    if (styles.some(s => within(place, s))) return []
+    const inside = all.filter(e => within(e, place)), top = inside.filter(e => !inside.some(o => o.mark === e.holder))
+    let beside = '', at = place.from
+    for (const e of top) { beside += source.slice(at, e.from); at = e.to }
+    if (top.length && !(beside + source.slice(at, place.to)).trim()) return top.map(e => e.mark)
+    const around = all.findLast(e => within(place, e))
+    return around ? [around.mark] : top.map(e => e.mark)
+  })
+  return all.map(e => e.mark).filter(mark => found.includes(mark))
 }
 
 /**
@@ -157,7 +224,7 @@ function applied({ source, left }: Version, edit: Edit): Version {
  * given, also after earlier changes have moved things.
  */
 export function edit(source: string, edits: readonly Edit[]): Edited {
-  let version: Version = { source, left: elements(source) }
+  let version: Version = { source, left: elements(source), written: [] }
   for (const [i, one] of edits.entries()) {
     try { version = applied(version, one) }
     catch (problem) {
@@ -165,5 +232,10 @@ export function edit(source: string, edits: readonly Edit[]): Edited {
       return { ok: false, edit: i, why: problem.message }
     }
   }
-  return { ok: true, source: version.source }
+  const after = elements(version.source), byPlace = new Map(after.map(e => [e.from, e.mark]))
+  return {
+    ok: true, source: version.source,
+    marks: version.left.flatMap(e => { const now = byPlace.get(e.from); return now ? [[e.mark, now] as const] : [] }),
+    edited: markedIn(version.source, after, version.written),
+  }
 }

@@ -133,7 +133,12 @@ let git_command_requiring_execution s = List.find_opt (fun v -> String.equal (gi
 
    The network read itself is not what the judge is for: the [web_fetch]
    capability is admitted here. What the judge answers is whether an effect
-   lands. This correction does not change the existing gh policy. *)
+   lands. This correction does not change the existing gh policy.
+
+   Without [-R], gh finds the repository through git, and through [ssh -G] for
+   a remote written as [git@github.com:...]. The home configuration of ssh can
+   have it run a program then ([Match exec]). Like git's [trace2.*], that is
+   not looked for. *)
 (** The gh verbs that only read, keyed by family. Closed on purpose: a verb
     that is not listed goes to the judge, and admitting one is a reviewed
     change here rather than a configuration knob. *)

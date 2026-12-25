@@ -125,6 +125,13 @@ let test_observation_table_is_fully_read () =
   passes "git rev-parse of the commit in use" [ "git"; "rev-parse"; "--short"; "HEAD" ];
   passes "git rev-parse through -C" [ "git"; "-C"; "masc"; "rev-parse"; "--show-toplevel" ];
   passes "git rev-parse of a branch" [ "git"; "rev-parse"; "--short"; "origin/main"; "main" ];
+  passes "git rev-parse of a branch that may be missing"
+    [ "git"; "rev-parse"; "--quiet"; "--verify"; "refs/heads/other" ];
+  passes "git rev-parse of twelve digits" [ "git"; "rev-parse"; "--short=12"; "HEAD" ];
+  passes "git rev-parse of the shared folder"
+    [ "git"; "rev-parse"; "--path-format=absolute"; "--git-common-dir" ];
+  requires_observation "git rev-parse of what stands behind a name"
+    [ "git"; "rev-parse"; "--verify"; "HEAD^{commit}" ];
   List.iter
     (fun name ->
       requires_observation ("git rev-parse may open an object: " ^ name)

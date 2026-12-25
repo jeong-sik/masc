@@ -13,6 +13,7 @@ import {
 } from './lane-identity'
 import { writerFilterLabel } from './patchbay-channel-writers'
 import { channelFilterLabel, isChannelFilter, NO_CHANNEL_YET, type ChannelNames } from './patchbay-channel-filter'
+import { effectFilterLabel, isEffectFilter } from './patchbay-effect-filter'
 import { GOAL_PHASES, type GoalPhase } from '../work/types'
 import {
   isBlank,
@@ -208,11 +209,12 @@ export interface PatchbayCable {
   readonly whenFilter: string
   readonly excludeActor: boolean
   readonly gate: string | null
-  /**
-   * The walk that reviews the answer before it is posted, on a cable from `out.connector_answer` only.
-   * Null or absent means the answer goes straight to the channel.
-   */
+  /** The walk that reviews a connector answer before it is posted. Null or absent means the answer goes straight to
+   *  the channel. */
   readonly review?: string | null
+  /** The patch's judge of the tool calls the cable carries. Null or absent until one is chosen; the server saves no
+   *  tool cable without one. */
+  readonly judge?: string | null
   readonly lastSubjectKey?: string | null
   readonly lastFiredAt?: number | null
   /**
@@ -239,8 +241,8 @@ export interface PatchbayCable {
 
 // A routing edit invalidates both a saved observation and a preview.
 export function cableSignature(cable: PatchbayCable): string {
-  const { id, fromJack, toJack, wake, whenFilter, excludeActor, gate, review } = cable
-  return JSON.stringify([id, fromJack, toJack, wake, whenFilter, excludeActor, gate, review ?? null])
+  const { id, fromJack, toJack, wake, whenFilter, excludeActor, gate, review, judge } = cable
+  return JSON.stringify([id, fromJack, toJack, wake, whenFilter, excludeActor, gate, review ?? null, judge ?? null])
 }
 
 export interface PatchbayUndelivered {
@@ -334,6 +336,14 @@ export interface PatchbayWalk {
   readonly instructions: string
 }
 
+/** A model that judges tool calls for its patch. It is no Keeper: it reads its own instructions and the call. */
+export interface PatchbayJudge {
+  readonly id: string
+  /** The model order it asks, by name. Null is the default order. */
+  readonly order: string | null
+  readonly instructions: string
+}
+
 export interface PatchbayOutsideTextRule {
   readonly keeper: string
   readonly writers: readonly string[]
@@ -372,11 +382,14 @@ export interface PatchbayPatch {
   readonly utilities: readonly PatchbayUtility[]
   /** `[[walks]]` as stored, in the order declared. */
   readonly walks: readonly PatchbayWalk[]
+  /** `[[judges]]` as stored, in the order declared. Absent means none. */
+  readonly judges?: readonly PatchbayJudge[]
   readonly outsideText?: readonly PatchbayOutsideTextRule[]
   /** Shared only by edits of this file, including across a return to Rack.
    *  The last accepted save advances the base. Observer reads never do. */
-  readonly editBase?: { current: Pick<PatchbayPatch, 'id' | 'revision' | 'outsideText'> | null }
+  readonly editBase?: { current: Pick<PatchbayPatch, 'id' | 'revision' | 'outsideText' | 'judges' | 'cables'> | null }
   readonly clearedOutsideText?: boolean
+  readonly clearedJudges?: boolean
   readonly cables: readonly PatchbayCable[]
 }
 
@@ -540,6 +553,8 @@ export type ParsedOutPort =
   | { readonly kind: 'connector_answer' }
   /** Someone else's channel post called the owner of the Keeper's Slack app. */
   | { readonly kind: 'owner_mention' }
+  /** The Keeper's tool call reached the Gate and has not run. */
+  | { readonly kind: 'tool_input' }
 
 export type ParsedInPort =
   | { readonly kind: 'keeper_inbox' }
@@ -556,6 +571,8 @@ export type ParsedInPort =
   | { readonly kind: 'connector_turn' }
   /** The Keeper's answer returns to the originating conversation. */
   | { readonly kind: 'connector_reply' }
+  /** The Keeper's tool call runs. */
+  | { readonly kind: 'tool_run' }
 
 export interface ParsedOutJack {
   readonly raw: string
@@ -756,6 +773,7 @@ function parseOutPort(owner: ParsedModuleAddr, name: string): ParsedOutPort | nu
     case 'connector_message':
     case 'connector_answer':
     case 'owner_mention':
+    case 'tool_input':
       return owner.kind === 'keeper' ? { kind: name } : null
     default:
       return null
@@ -785,7 +803,9 @@ function parseInPort(target: ParsedModuleAddr, name: string): ParsedInPort | nul
   }
 
   if (name === 'inbox') return { kind: 'keeper_inbox' }
-  if (name === 'connector_turn' || name === 'connector_reply') return target.kind === 'keeper' ? { kind: name } : null
+  if (name === 'connector_turn' || name === 'connector_reply' || name === 'tool_run') {
+    return target.kind === 'keeper' ? { kind: name } : null
+  }
   if (name === 'dispatch_one') return { kind: 'group_dispatch_one' }
   if (name === 'route_owner') return { kind: 'group_route_owner' }
   if (name === 'broadcast') return { kind: 'group_broadcast' }
@@ -857,6 +877,7 @@ export function cableDelivery(cable: Pick<PatchbayCable, 'toJack'>):
     case 'walk_run': return { kind: 'port', label: portLabelOn('walk', 'run') }
     case 'connector_turn': return { kind: 'port', label: shortPortLabel('connector_turn') }
     case 'connector_reply': return { kind: 'port', label: shortPortLabel('connector_reply') }
+    case 'tool_run': return { kind: 'port', label: shortPortLabel('tool_run') }
   }
 }
 
@@ -869,12 +890,13 @@ export function cableDelivery(cable: Pick<PatchbayCable, 'toJack'>):
 function carriesPayloadRef(port: ParsedOutPort): boolean {
   switch (port.kind) {
     case 'group_all_idle':
-    // A block or a failure stored no answer, and a connector cable carries no stored record.
+    // A block or a failure stored no answer, and a connector or tool cable carries no stored record.
     case 'walk_blocked':
     case 'walk_failed':
     case 'connector_message':
     case 'connector_answer':
     case 'owner_mention':
+    case 'tool_input':
       return false
     case 'walk_answered':
     case 'board_event':
@@ -1042,19 +1064,20 @@ function detectTurnlessCycle(
   return null
 }
 
-/** As the server's `Patchbay_toml.needs_operator_authority`: a walk, or a cable into a port that acts for a Keeper or
- *  an Add-on. A fusion seat is the dashboard's way of writing such a cable. A connector path is written as an operator's
- *  unless the patch belongs to a person: the server then asks whether the Keeper is theirs. Posts that call an app's
- *  owner reach a Keeper through an operator's patch only. */
+/** As the server's `Patchbay_toml.needs_operator_authority`: a walk, a judge, or a cable into a port that acts for a
+ *  Keeper or an Add-on. A fusion seat is the dashboard's way of writing such a cable. A connector path is written as
+ *  an operator's unless the patch belongs to a person: the server then asks whether the Keeper is theirs. Posts that
+ *  call an app's owner reach a Keeper through an operator's patch only, and so do a Keeper's tool calls their judge. */
 export function patchRequiresOperatorAuthority(
   patch: Pick<PatchbayPatch, 'operatorAuthority' | 'cables'>
-    & Partial<Pick<PatchbayPatch, 'owned' | 'utilities' | 'walks' | 'outsideText'>>,
+    & Partial<Pick<PatchbayPatch, 'owned' | 'utilities' | 'walks' | 'judges' | 'outsideText'>>,
 ): boolean {
   return patch.operatorAuthority || patch.utilities?.some(isFusionSeat) === true
     || (patch.outsideText?.length ?? 0) > 0
     || (patch.walks !== undefined && patch.walks.length > 0)
+    || (patch.judges?.length ?? 0) > 0
     || patch.cables.some((cable) => {
-      if (bringsOwnerMentions(cable)) return true
+      if (bringsOwnerMentions(cable) || judgesToolCalls(cable)) return true
       const port = parseInJack(cable.toJack)?.port
       if (port === undefined) return false
       return inPortNeedsOperatorAuthority(port.kind) || (isConnectorInPort(port) && patch.owned !== true)
@@ -1082,9 +1105,14 @@ export function bringsOwnerMentions(cable: Pick<PatchbayCable, 'fromJack'>): boo
   return parseOutJack(cable.fromJack)?.port.kind === 'owner_mention'
 }
 
+/** A cable that takes a Keeper's tool calls to their judge before they run. */
+export function judgesToolCalls(cable: Pick<PatchbayCable, 'fromJack' | 'toJack'>): boolean {
+  return parseOutJack(cable.fromJack)?.port.kind === 'tool_input' || parseInJack(cable.toJack)?.port.kind === 'tool_run'
+}
+
 /** As `Patchbay_first_class.requires_operator_authority_in_port`: these ports act for a Keeper or an Add-on. */
 function inPortNeedsOperatorAuthority(kind: ParsedInPort['kind']): boolean {
-  return kind === 'addon_act' || kind === 'fusion_deliberate' || kind === 'walk_run'
+  return kind === 'addon_act' || kind === 'fusion_deliberate' || kind === 'walk_run' || kind === 'tool_run'
 }
 
 export interface ConnectJackOptions {
@@ -1147,6 +1175,13 @@ export function canConnectJacks(
       || from.owner.name !== to.target.name) return { ok: false, reason: 'incompatible_module_port' }
     if (options?.isAdmin === false) return { ok: false, reason: 'operator_authority_required' }
   }
+  if (from.port.kind === 'tool_input' || to.port.kind === 'tool_run') {
+    if (from.port.kind !== 'tool_input' || to.port.kind !== 'tool_run' || from.owner.kind !== 'keeper'
+      || to.target.kind !== 'keeper' || from.owner.name !== to.target.name) {
+      return { ok: false, reason: 'incompatible_module_port' }
+    }
+    if (options?.isAdmin === false) return { ok: false, reason: 'operator_authority_required' }
+  }
   if (from.owner.kind === 'schedule' && (to.target.kind !== 'keeper' || to.port.kind !== 'keeper_inbox')) {
     return { ok: false, reason: 'incompatible_module_port' }
   }
@@ -1187,7 +1222,7 @@ export function canConnectJacks(
       if (!carriesPayloadRef(from.port)) return { ok: false, reason: 'incompatible_payload_ref' }
       break
     case 'keeper':
-      if (!isConnectorInPort(to.port) && to.port.kind !== 'keeper_inbox') {
+      if (!isConnectorInPort(to.port) && to.port.kind !== 'keeper_inbox' && to.port.kind !== 'tool_run') {
         return { ok: false, reason: 'incompatible_module_port' }
       }
       break
@@ -1432,15 +1467,20 @@ function renderTomlStringArray(items: readonly string[]): string {
  * - Emits strictly allowed keys per utility kind (`gate` -> `gate`, `switch` -> `branches`).
  */
 export function renderPatchToml(patch: PatchbayPatch): string {
+  // The server refuses a save that leaves out the rules or the judges it has stored, unless the text says they are
+  // none. A deliberate removal belongs to the same revision as the whole save.
   const base = patch.editBase?.current
-  // A deliberate removal belongs to the same revision as the whole save.
-  const clear = patch.clearedOutsideText && patch.outsideText?.length === 0
-    && base?.id === patch.id && base.revision && (base.outsideText?.length ?? 0) > 0
+  const stored = base?.id === patch.id && base.revision ? base : null
+  const cleared = [
+    ...(patch.clearedOutsideText && patch.outsideText?.length === 0 && (stored?.outsideText?.length ?? 0) > 0
+      ? ['outside_text = []'] : []),
+    ...(patch.clearedJudges && patch.judges?.length === 0 && (stored?.judges?.length ?? 0) > 0 ? ['judges = []'] : []),
+  ]
   const effectiveAuthority = patchRequiresOperatorAuthority(patch)
   const archetype = parseLaneArchetype(patch.archetype ?? null)
   const cover = normalizeLaneCover(patch.cover ?? null)
   const lines: string[] = [
-    ...(clear ? ['outside_text = []', ''] : []),
+    ...(cleared.length > 0 ? [...cleared, ''] : []),
     '[patch]',
     `name = ${quoteTomlString(patch.name.trim() || patch.id)}`,
     `description = ${quoteTomlString(patch.description)}`,
@@ -1513,6 +1553,13 @@ export function renderPatchToml(patch: PatchbayPatch): string {
     lines.push(`instructions = ${quoteTomlString(walk.instructions)}`)
   }
 
+  for (const judge of patch.judges ?? []) {
+    lines.push('', '[[judges]]')
+    lines.push(`id = ${quoteTomlString(judge.id)}`)
+    if (judge.order !== null) lines.push(`order = ${quoteTomlString(judge.order)}`)
+    lines.push(`instructions = ${quoteTomlString(judge.instructions)}`)
+  }
+
   for (const cable of patch.cables) {
     lines.push('')
     lines.push('[[cables]]')
@@ -1523,12 +1570,14 @@ export function renderPatchToml(patch: PatchbayPatch): string {
     const when = cable.whenFilter.trim()
     lines.push(`when = ${quoteTomlString(carriesConnector(cable) ? when : when || 'any')}`)
     lines.push(`exclude_actor = ${cable.excludeActor ? 'true' : 'false'}`)
-    // A connector answer cable says who reviews it, "" for no one; the server refuses one that does not say. A name
-    // left on any other cable is written too, so the server refuses it instead of the save dropping it.
+    // A connector answer cable says who reviews it, "" for no one; the server refuses one that does not say. A tool
+    // cable with no judge yet writes "" too, and the server's refusal says what is missing. A name left on any
+    // other cable is written too, so the server refuses it instead of the save dropping it.
     const reviewer = cable.review ?? null
-    if (reviewer !== null || parseOutJack(cable.fromJack)?.port.kind === 'connector_answer') {
-      lines.push(`review = ${quoteTomlString(reviewer ?? '')}`)
-    }
+    const judge = cable.judge ?? null
+    const sends = parseOutJack(cable.fromJack)?.port.kind
+    if (reviewer !== null || sends === 'connector_answer') lines.push(`review = ${quoteTomlString(reviewer ?? '')}`)
+    if (judge !== null || sends === 'tool_input') lines.push(`judge = ${quoteTomlString(judge ?? '')}`)
     if (cable.gate !== null && cable.gate.trim().length > 0) {
       lines.push(`gate = ${quoteTomlString(cable.gate.trim())}`)
     }
@@ -1794,6 +1843,7 @@ export function humanFilterLabel(filter: string, channelNames?: ChannelNames): s
     case 'has_ref:check':
       return '검사 참조 포함'
     default:
+      if (isEffectFilter(filter)) return effectFilterLabel(filter)
       return isChannelFilter(filter) ? channelFilterLabel(filter, channelNames) : writerFilterLabel(filter)
   }
 }
@@ -1893,6 +1943,10 @@ export function shortPortLabel(port: string): string {
       return '채널 답변'
     case 'owner_mention':
       return '주인을 부른 채널 글'
+    case 'tool_input':
+      return '도구 호출'
+    case 'tool_run':
+      return '도구 실행'
     case 'connector_turn':
       return '채널 턴'
     case 'connector_reply':
@@ -2089,9 +2143,9 @@ export function buildFlowSummaryChips(
       return util ? utilityKindLabel(util.kind) : inp.target.id
     }
     if (inp.target.kind === 'addon') return `${inp.target.installationId} ${port}`
-    // A channel turn and its reply do not go through the Keeper's inbox, so the Keeper's name alone
+    // A channel turn, its reply and a tool call do not go through the Keeper's inbox, so the Keeper's name alone
     // would read as a wake by it.
-    if (isConnectorInPort(inp.port)) return `${humanModuleTitle(inp.target, groupNameById, utilById)} ${port}`
+    if (isConnectorInPort(inp.port) || inp.port.kind === 'tool_run') return `${humanModuleTitle(inp.target, groupNameById, utilById)} ${port}`
     return humanModuleTitle(inp.target, groupNameById, utilById)
   }
 

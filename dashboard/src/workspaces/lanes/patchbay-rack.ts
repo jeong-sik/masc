@@ -63,17 +63,20 @@ import {
   useOpenKeeperCard,
   type KeeperCards,
 } from './patchbay-keeper-cards'
+import { Judges } from './patchbay-judges'
 import { loopOf, LoopNotice } from './patchbay-loop-notice'
 import {
   buildFlowSummaryChips,
   extractJackModuleKey,
   filterPatchByGoal,
   formatCableRecordKo,
+  judgesToolCalls,
   parseOutJack,
   renderPatchToml,
   shortJackLabel,
   type PatchbayAddonPort,
   type PatchbayGroup,
+  type PatchbayJudge,
   type PatchbayPatch,
   type PatchbaySnapshot,
 } from './patchbay-model'
@@ -963,8 +966,10 @@ export function PatchbayRack(input: PatchbayRackProps) {
           cable=${selectedCable}
           locked=${rights.shapeLocked}
           walks=${draft?.walks ?? []}
+          judges=${draft?.judges ?? []}
           tools=${shelf.allTools}
           writers=${snapshot?.outsideTextPolicy?.writers ?? NO_NAMES}
+          effects=${snapshot?.outsideTextPolicy?.effects ?? NO_NAMES}
           slackChannels=${slackChannels.get(ownerMentionKeeper(selectedCable) ?? '')}
           channelNames=${channelNames}
           gateChoices=${gateChoices}
@@ -1093,6 +1098,19 @@ export function PatchbayRack(input: PatchbayRackProps) {
         />
       `}
 
+      ${!inWalkthrough && draft && ((draft.judges?.length ?? 0) > 0 || cables.some(judgesToolCalls)) && html`
+        <${Judges}
+          key=${`judges:${draft.id}`}
+          judges=${draft.judges ?? []}
+          editable=${isAdmin && !rights.shapeLocked && !draft.owned}
+          onChange=${(judges: readonly PatchbayJudge[]) =>
+            edit((prev) => ({
+              ...prev, judges,
+              clearedJudges: preset === null && judges.length === 0 && (prev.judges?.length ?? 0) > 0,
+            }))}
+        />
+      `}
+
       ${showToml && draft !== null && html`
         <pre className="pb-toml-drawer mono" data-testid="patchbay-toml-preview">${renderPatchToml(draft)}</pre>
       `}
@@ -1165,7 +1183,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
           onDocked=${(patch: PatchbayPatch, what: string) => {
             if (draft?.id !== patch.id) return
             const next = clonePatch({
-              ...patch, revision: draft.revision, editBase: draft.editBase, clearedOutsideText: draft.clearedOutsideText,
+              ...patch, revision: draft.revision, editBase: draft.editBase,
+              clearedOutsideText: draft.clearedOutsideText, clearedJudges: draft.clearedJudges,
             })
             desk.laidOutRef.current = next
             desk.replace(next)

@@ -782,6 +782,7 @@ function relayPatch(
     toml: `[patch]\nname = "${name}"\n`,
     utilities: [],
     outsideText: [],
+    judges: [],
     walks: [],
     cables: (over.cables ?? []).map((cable, i) => ({
       id: `c-${i}`,

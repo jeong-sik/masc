@@ -5,9 +5,12 @@ import { mergeApprovalRules } from './patchbay-approval-rules'
 import { recordSavedPatch } from './patchbay-cable-activity'
 import { forgetUnwiredHidden } from './patchbay-hidden-modules'
 import {
+  judgesToolCalls,
   nextUniqueSlug,
   renderPatchToml,
+  type PatchbayCable,
   type PatchbayGroup,
+  type PatchbayJudge,
   type PatchbayPatch,
 } from './patchbay-model'
 import { usePresetOutputs } from './patchbay-preset-outputs'
@@ -95,6 +98,22 @@ export interface PresetPlan {
   readonly savesCopy: boolean
   /** The approval rules of the replaced patch. They stay, ahead of the preset's own. */
   readonly keptRules: NonNullable<PatchbayPatch['outsideText']>
+  /** The judges of the replaced patch that the save writes differently, because the patch on the rack has its own
+   *  with the same id. */
+  readonly replacedJudges: readonly PatchbayJudge[]
+  /** The cables that take tool calls to the judges of the replaced patch. They stay with those judges, but for the
+   *  cable of a Keeper whose tool calls the patch on the rack takes itself: a Keeper has one. */
+  readonly keptToolCables: readonly PatchbayCable[]
+}
+
+/** The preset's cables, then the kept ones. A kept cable whose id the preset uses takes a free one. */
+function withKeptCables(own: readonly PatchbayCable[], kept: readonly PatchbayCable[]): readonly PatchbayCable[] {
+  const cables = [...own]
+  for (const cable of kept) {
+    const ids = cables.map((one) => one.id)
+    cables.push(ids.includes(cable.id) ? { ...cable, id: nextUniqueSlug('cable', ids) } : cable)
+  }
+  return cables
 }
 
 /** The sheet and the save share one plan. The Add-on jacks of a template that binds its outputs are examples until
@@ -115,20 +134,36 @@ function planPreset(input: {
   const protectsDraft = id === heldDraftId
   const savesCopy = protectsDraft || (target !== null && input.mode === 'new')
   const keptRules = savesCopy ? [] : target?.outsideText ?? []
+  const raw = input.boundPatch ?? shown ?? preset.patch
+  const ownJudges = new Map((raw.judges ?? []).map((judge) => [judge.id, judge]))
+  const storedJudges = savesCopy ? [] : target?.judges ?? []
+  const replacedJudges = storedJudges.filter((stored) => {
+    const own = ownJudges.get(stored.id)
+    return own !== undefined && (own.order !== stored.order || own.instructions !== stored.instructions)
+  })
+  const judgedJacks = new Set(raw.cables.filter(judgesToolCalls).map((cable) => cable.fromJack))
+  const keptToolCables = savesCopy ? []
+    : (target?.cables ?? []).filter((cable) => judgesToolCalls(cable) && !judgedJacks.has(cable.fromJack))
   const copyId = nextUniqueSlug(id, heldDraftId ? [...takenPatchIds, heldDraftId] : takenPatchIds)
 
   const patch = (): PatchbayPatch | null => {
     if (input.outputBlocked) return null
-    const raw = input.boundPatch ?? shown ?? preset.patch
     if (!savesCopy) {
-      if (keptRules.length === 0) return raw
-      return { ...raw, outsideText: mergeApprovalRules(keptRules, raw.outsideText ?? []) }
+      // The judges of the replaced patch stay too, but for one whose id the preset gives to its own.
+      const keptJudges = storedJudges.filter((judge) => !ownJudges.has(judge.id))
+      if (keptRules.length === 0 && keptJudges.length === 0 && keptToolCables.length === 0) return raw
+      return {
+        ...raw,
+        ...(keptRules.length > 0 && { outsideText: mergeApprovalRules(keptRules, raw.outsideText ?? []) }),
+        ...(keptJudges.length > 0 && { judges: [...keptJudges, ...raw.judges ?? []] }),
+        ...(keptToolCables.length > 0 && { cables: withKeptCables(raw.cables, keptToolCables) }),
+      }
     }
     const base = raw.name.trim() || preset.patch.name || id
     const name = base.endsWith('(사본)') ? base : `${base} (사본)`
     return { ...raw, id: copyId, name, enabled: false, editBase: undefined }
   }
-  return { patch: patch(), target, copyId, protectsDraft, savesCopy, keptRules }
+  return { patch: patch(), target, copyId, protectsDraft, savesCopy, keptRules, replacedJudges, keptToolCables }
 }
 
 interface Seat {

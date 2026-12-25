@@ -106,6 +106,7 @@ import { parseGraphqlRequest } from '../../test-support/graphql-request'
 import { KEEPER_CARD_TEXT, patchbayMemberLabel, wakeModeText, type KeeperNowIndex } from './patchbay-keeper-card'
 import { WALK_CARD_TEXT } from './patchbay-walk-card'
 import { WALK_FORM_TEXT } from './patchbay-walk-form'
+import { refusedReasonLabel } from './patchbay-refused-reason'
 import { WALK_REFUSED_LEAD, walkLawText } from './patchbay-walk-law'
 import { traceCablePulse, traceSignalFlow } from './patchbay-signal-flow'
 import {
@@ -4059,7 +4060,7 @@ describe('PatchbayRack DOM integration', () => {
       ],
     })
     const refused = container.querySelector<HTMLElement>('[data-testid="pb-fault-patch-imp-guests.toml"]')!
-    expect(refused.textContent).toContain('imp-guests.toml · walk 규칙 위반')
+    expect(refused.textContent).toContain(`imp-guests.toml · ${refusedReasonLabel('walk_law')}`)
     expect(refused.querySelector('.pb-fault-detail')?.textContent).toBe(detail)
     expect(refused.title).toBe('walk_law')
     // A code this screen does not know is shown as the server sent it.
@@ -4185,7 +4186,10 @@ describe('PatchbayRack DOM integration', () => {
     const added = { keeper: 'host', writers: ['web'], ask: ['runs_code'] }
     const duplicate = { keeper: 'host', writers: ['web', 'guest'], ask: ['hands_off', 'persists'] }
     const template = { ...studio, patch: { ...studio.patch, outsideText: [added, duplicate] } }
-    const target = { ...studio.patch, revision: 'bound-base', enabled: true,
+    const toolCable: PatchbayCable = { ...studio.patch.cables[0]!,
+      fromJack: 'keeper:host.out.tool_input', toJack: 'keeper:host.in.tool_run', judge: 'post-check' }
+    const target = { ...studio.patch, revision: 'bound-base', enabled: true, cables: [...studio.patch.cables.slice(1), toolCable],
+      judges: [{ id: 'post-check', order: null, instructions: 'Stop a wrong post.' }],
       outsideText: [retained, { keeper: 'separate', writers: ['guest'], ask: ['writes_outside'] }] }
     const { selectInstallation, submit, saved, transport } = await mountBindingSheet(
       undefined, { ...STUDIO_SETUP, templates: [template], target },
@@ -4193,6 +4197,7 @@ describe('PatchbayRack DOM integration', () => {
     selectInstallation()
     if (mode === 'overwrite') await act(async () => { fireEvent.click(q('pb-preset-mode-overwrite')!) })
     const summary = q('pb-preset-approval')?.textContent
+    const judgesOff = q('pb-preset-judges-off')
     await act(async () => { fireEvent.click(submit()) })
     expect(saved).toHaveLength(1)
     const toml = saved[0]!.toml
@@ -4204,16 +4209,55 @@ describe('PatchbayRack DOM integration', () => {
       expect(revision).toBe('bound-base')
       expect(toml).toContain('ask = ["persists", "hands_off"]')
       expect(toml).toContain('keeper = "separate"')
+      expect(toml).toContain('[[judges]]\nid = "post-check"')
+      // The judge judges nothing without the cable that takes the calls to it.
+      expect(toml).toContain('from = "keeper:host.out.tool_input"')
+      expect(toml).toContain('judge = "post-check"')
+      const cableIds = [...toml.matchAll(/\[\[cables\]\]\nid = "([^"]+)"/gu)].map(([, id]) => id)
+      expect(cableIds).toHaveLength(new Set(cableIds).size)
+      expect(judgesOff?.textContent).toContain('심판이 도구 호출을 판정하지 않습니다')
       expect(toml.match(/\[\[outside_text\]\]/gu)).toHaveLength(3)
       expect(summary).toContain('separate')
       expect(summary).toContain('기존 승인 규칙도 적용되지 않습니다')
     } else {
       expect(revision).toBeUndefined()
       expect(toml).not.toContain('separate')
+      expect(toml).not.toContain('[[judges]]')
+      expect(toml).not.toContain('tool_input')
+      expect(judgesOff).toBeNull()
       expect(toml.match(/\[\[outside_text\]\]/gu)).toHaveLength(2)
       expect(summary).not.toContain('separate')
     }
     expect(summary).toContain('코드 실행')
+    act(() => { resourceCache.clearAll() })
+  })
+
+  it('saves one cable for the tool calls of a Keeper and names the judge that the preset replaces', async () => {
+    const toolCable = (keeper: string, whenFilter: string): PatchbayCable => ({ ...studio.patch.cables[0]!, id: `judged-${keeper}`,
+      fromJack: `keeper:${keeper}.out.tool_input`, toJack: `keeper:${keeper}.in.tool_run`, whenFilter, judge: 'post-check' })
+    const judge = (id: string, instructions: string) => ({ id, order: null, instructions })
+    const template = { ...studio, patch: { ...studio.patch,
+      cables: [...studio.patch.cables, toolCable('host', 'effect:runs_code')],
+      judges: [judge('post-check', 'Stop a command.'), judge('same', 'Stop nothing.')] } }
+    const target = { ...studio.patch, revision: 'bound-base', enabled: true,
+      cables: [toolCable('host', 'effect:answers_here'), toolCable('guest', 'effect:answers_here')],
+      judges: [judge('post-check', 'Stop a wrong post.'), judge('same', 'Stop nothing.')] }
+    const { selectInstallation, submit, saved } = await mountBindingSheet(
+      undefined, { ...STUDIO_SETUP, templates: [template], target },
+    )
+    selectInstallation()
+    expect(q('pb-preset-judges-replaced')).toBeNull()
+    await act(async () => { fireEvent.click(q('pb-preset-mode-overwrite')!) })
+    const replaced = q('pb-preset-judges-replaced')?.textContent
+    await act(async () => { fireEvent.click(submit()) })
+    const toml = saved[0]!.toml
+    expect(toml.match(/from = "keeper:host\.out\.tool_input"/gu)).toHaveLength(1)
+    expect(toml).toContain('when = "effect:runs_code"')
+    expect(toml).toContain('from = "keeper:guest.out.tool_input"')
+    expect(toml.match(/\[\[judges\]\]/gu)).toHaveLength(2)
+    expect(toml).toContain('Stop a command.')
+    expect(replaced).toContain('post-check')
+    expect(replaced).not.toContain('same')
     act(() => { resourceCache.clearAll() })
   })
 
@@ -5750,6 +5794,21 @@ describe('PatchbayRack DOM integration', () => {
       await save()
       if (later === 'succeeded') noClear(wrote(transport, 1))
       else expect(wrote(transport, 1)).toMatch(rootClear)
+    })
+
+    it('clears the stored judges with the save that removes the last one, and not after it', async () => {
+      const transport = makeMockTransport([])
+      const base = withRules([])
+      const judged = { ...base.patches[0]!, judges: [{ id: 'check', order: null, instructions: 'Stop a wrong post.' }] }
+      vi.mocked(transport.savePatch).mockResolvedValueOnce(ok({ kind: 'saved', patch: { ...judged, judges: [], revision: 'none' } }))
+      await mountRack({ ...base, patches: [judged, base.patches[1]!] }, { transport })
+      await start()
+      await click(within(q('pb-judges')!).getByText('심판 삭제'))
+      await save()
+      expect(wrote(transport)).toMatch(/^judges = \[\]\n\n\[patch\]/u)
+      await click(powerButton())
+      await save()
+      expect(wrote(transport, 1)).not.toMatch(/^judges\s*=/mu)
     })
 
     it('sends one root clear for the last removed row, retries a failed save, then forgets it', async () => {
@@ -8796,6 +8855,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                   ],
                   revision: 'relay-document',
                   outsideText: [{ keeper: 'b-1', writers: ['guest', 'web'], ask: ['runs_code'] }],
+                  judges: [{ id: 'post-check', order: 'careful', instructions: 'Stop a wrong post.' }, { id: 'usual', order: null, instructions: 'Ask me.' }],
                   walks: [
                     {
                       id: 'imp-guest',
@@ -8851,6 +8911,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                   ],
                   revision: 'relay-document',
                   outsideText: [],
+                  judges: [],
                   walks: [],
                   cables: [
                     {
@@ -8888,6 +8949,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                     toml: '[patch]\nname = "만들고 검수하기"\n',
                     utilities: [],
                     outsideText: [],
+                    judges: [],
                     walks: [],
                     cables: [
                       {
@@ -8985,6 +9047,10 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
     expect(protectedPatch!.revision).toBe('relay-document')
     expect(res.value.patches.map((patch) => patch.cables[0]?.turns)).toEqual([null, []])
     expect(protectedPatch!.outsideText).toEqual([{ keeper: 'b-1', writers: ['guest', 'web'], ask: ['runs_code'] }])
+    expect(protectedPatch!.judges).toEqual([
+      { id: 'post-check', order: 'careful', instructions: 'Stop a wrong post.' },
+      { id: 'usual', order: null, instructions: 'Ask me.' },
+    ])
     expect(renderPatchToml({ ...protectedPatch!, name: 'Renamed' }))
       .toContain('[[outside_text]]\nkeeper = "b-1"\nwriters = ["guest", "web"]\nask = ["runs_code"]')
     expect(res.value.patches.map((p) => p.walks)).toEqual([
@@ -9309,6 +9375,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                   utilities: [],
                   revision: 'relay-document',
                   outsideText: [],
+                  judges: [],
                   walks: [],
                   cables: [],
                 },
@@ -9402,6 +9469,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
           utilities: [],
           revision: 'relay-document',
           outsideText: [],
+          judges: [],
           walks: [],
           cables: [],
         },

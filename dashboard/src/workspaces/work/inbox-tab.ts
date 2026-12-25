@@ -101,6 +101,7 @@ import { LinkedItemAbsent, MasterDetail } from '../../components/primitives/mast
 import { ApprovalInputPreview, GateInputPreview } from './approval-input-preview'
 import { approvalRuleLabel } from '../lanes/patchbay-approval-labels'
 import { SettingsLink } from '../settings/settings-link'
+import { cableHandoverText, readCableHandover } from './cable-handover'
 import { outsideTextQuestion } from './outside-text-question'
 import './inbox.css'
 import { answersOf, EMPTY_ASK_DRAFT, sendAskAnswer, withAnswer, type AskAnswerDraft, type AskDraft } from './ask-answer'
@@ -217,7 +218,7 @@ function gateModeLabel(mode: GateMode): string {
  *  call is filed, and the row does not say which case it was. */
 const PERSON_ONLY_CASES: readonly string[] = [
   '손님이 시킨 일일 때',
-  '대화에 글쓴이를 확인하지 못한 글이 있을 때',
+  '일을 시킨 사람을 확인하지 못했을 때',
   'Slack 에서 받은 일이 승인을 요구할 때',
   `요청이 올라올 때 승인 방식이 「${gateModeLabel('manual')}」였거나, 승인 방식을 읽지 못했을 때`,
   'Patchbay 의 승인 규칙을 읽지 못했을 때',
@@ -331,6 +332,7 @@ export function mapRelayDashboardGateToInbox(
             keeper,
             toolName,
             outsideText: outsideTextQuestion(toolName, input),
+            cableHandover: readCableHandover(row.cableHandover),
             input,
             inputMasked: row.inputMasked,
             originalInput: row.originalInputJson ?? null,
@@ -1814,6 +1816,14 @@ export function InboxTab(props: WorkspaceViewProps) {
                 <span className="wk-kv-v">${gateRowPhase(selectedEntry.item).detail}</span>
               </div>
             </div>
+            ${selectedEntry.item.cableHandover && html`
+              <div className="wk-notice wk-notice--info" data-testid="inbox-gate-cable-handover">
+                ${cableHandoverText(selectedEntry.item.cableHandover)}
+                ${selectedEntry.item.cableHandover.kind === 'judge_asks' && html`
+                  <${MarkdownContent} text=${selectedEntry.item.cableHandover.note} />
+                `}
+              </div>
+            `}
             ${personAnswersDespiteMode(selectedEntry.item, gate?.gateMode ?? null) && html`
               <div className="wk-notice wk-notice--info" data-testid="inbox-gate-person-only">
                 자동 승인을 켜 두어도 이 요청은 사람이 답합니다. 다음 가운데 하나일 때 그렇습니다.

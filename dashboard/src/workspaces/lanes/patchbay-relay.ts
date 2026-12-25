@@ -348,6 +348,11 @@ const patchbayRelayPatchFragment = graphql`
       review
       instructions
     }
+    judges {
+      id
+      order
+      instructions
+    }
     cables {
       id
       fromJack
@@ -358,6 +363,7 @@ const patchbayRelayPatchFragment = graphql`
       excludeActor
       gate
       review
+      judge
       lastSubjectKey
       lastFiredAt
       passage {
@@ -1079,6 +1085,7 @@ function mapPatch(p: PatchbayRelayPatch_patch$data): PatchbayPatch {
     excludeActor: c.excludeActor,
     gate: c.gate ?? null,
     review: c.review ?? null,
+    judge: c.judge ?? null,
     lastSubjectKey: c.lastSubjectKey ?? null,
     lastFiredAt: c.lastFiredAt ?? null,
     fromJackProduced: c.fromJackProduced,
@@ -1122,6 +1129,7 @@ function mapPatch(p: PatchbayRelayPatch_patch$data): PatchbayPatch {
       review: w.review ?? null,
       instructions: w.instructions,
     })),
+    judges: p.judges.map((judge) => ({ id: judge.id, order: judge.order ?? null, instructions: judge.instructions })),
     cables,
   }
 }

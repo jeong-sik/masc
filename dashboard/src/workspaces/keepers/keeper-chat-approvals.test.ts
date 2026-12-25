@@ -175,6 +175,20 @@ describe('approvals in the Keeper chat', () => {
     expect(card('appr-2')).not.toBeNull()
   })
 
+  it('says who left the call to a person when a patch\'s judge did, in the judge\'s words', async () => {
+    queue = [
+      { ...queue[0], cableHandover: { __typename: 'DashboardGateCableHandoverJudgeAsks', patchId: 'calls', judgeId: 'call-check', note: 'who asked for this post?' } },
+      { ...queue[1], cableHandover: { __typename: 'DashboardGateCableHandoverPatchesUnread', patchesUnread: true } },
+    ]
+    pendingGateApprovals.value = [gate('appr-2', 200), gate('appr-1', 100)]
+    const { card } = open()
+    await waitFor(() => expect(card('appr-1')!.textContent).toContain('who asked for this post?'))
+    expect(card('appr-1')!.textContent).toContain('call-check')
+    expect(card('appr-1')!.textContent).toContain('calls')
+    // No judge read this one, so it has no words to show.
+    expect(card('appr-2')!.querySelector('.kp-approval-note')).toBeNull()
+  })
+
   it('asks for a reason on the card before it refuses a Gate request', async () => {
     pendingGateApprovals.value = [gate('appr-1', 100)]
     const { view, card } = open()

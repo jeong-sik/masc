@@ -153,6 +153,7 @@ export type InPortName =
   | 'run'
   | 'connector_turn'
   | 'connector_reply'
+  | 'tool_run'
 
 /** A jack a module sends from. An Add-on names its own outputs, so a port can be any name. */
 export function outJack(module: string, port: string): string {

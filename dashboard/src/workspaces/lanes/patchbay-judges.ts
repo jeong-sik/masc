@@ -1,0 +1,135 @@
+/**
+ * The models that judge tool calls for a patch (`[[judges]]`): what each is told, and the model order it asks.
+ *
+ * A judge is no Keeper. It reads its own instructions, the record of the turn and the call, and takes no Keeper's
+ * instructions, memory or model. It is written in the patch file alone, so it goes when the patch goes. A tool cable
+ * names its judge by id, so the id is chosen once, when the judge is added.
+ */
+
+import { useEffect, useId, useState, type SyntheticEvent } from 'react'
+import { html } from '../../lib/html'
+import { loadModelSettings, modelSettings } from '../runtime/model-names'
+import { isBlank, validatePatchSlug } from './patchbay-address'
+import './patchbay-approval-rules.css'
+import './patchbay-judges.css'
+import { nextUniqueSlug, type PatchbayJudge } from './patchbay-model'
+
+export interface JudgesProps {
+  readonly judges: readonly PatchbayJudge[]
+  readonly editable: boolean
+  readonly onChange: (judges: readonly PatchbayJudge[]) => void
+}
+
+function idProblem(id: string, taken: readonly string[]): string | null {
+  if (!validatePatchSlug(id)) return 'ID는 영문 소문자와 숫자로 64자까지 씁니다. 하이픈은 글자 사이에 하나씩만 넣습니다.'
+  return taken.includes(id) ? '이 패치에 같은 ID의 심판이 있습니다.' : null
+}
+
+function OrderField({ order, onChange }: {
+  readonly order: string | null
+  readonly onChange: (order: string | null) => void
+}) {
+  const settings = modelSettings.value
+  const names = settings?.orders.map(({ name }) => name) ?? []
+  const unlisted = order !== null && !names.includes(order)
+  return html`<label>모델 순서
+    <select className="pb-dsl-select" data-testid="pb-judge-order" value=${order ?? ''}
+      aria-invalid=${unlisted && settings !== null}
+      onChange=${(event: SyntheticEvent<HTMLSelectElement>) => {
+        const name = event.currentTarget.value
+        onChange(name === '' ? null : name)
+      }}>
+      <option value="">기본 순서${settings?.defaultOrder ? ` (${settings.defaultOrder})` : ''}</option>
+      ${names.map((name) => html`<option key=${name} value=${name}>${name}</option>`)}
+      ${unlisted && html`<option value=${order}>${order}${settings !== null && ' (목록에 없음)'}</option>`}
+    </select>
+  </label>`
+}
+
+function Instructions({ judge, onChange }: {
+  readonly judge: PatchbayJudge
+  readonly onChange: (judge: PatchbayJudge) => void
+}) {
+  return html`
+    <label className="pb-judge-instructions">
+      <span>지시문</span>
+      <textarea rows="5" data-testid="pb-judge-instructions" value=${judge.instructions}
+        placeholder="어떤 호출을 실행하고, 멈추고, 사람에게 넘길지 적으세요."
+        onInput=${(event: SyntheticEvent<HTMLTextAreaElement>) =>
+          onChange({ ...judge, instructions: event.currentTarget.value })}></textarea>
+    </label>
+    ${isBlank(judge.instructions) && html`<p role="status">지시문이 있어야 패치를 저장할 수 있습니다.</p>`}
+  `
+}
+
+function NewJudge({ takenIds, onAdd, onCancel }: {
+  readonly takenIds: readonly string[]
+  readonly onAdd: (judge: PatchbayJudge) => void
+  readonly onCancel: () => void
+}) {
+  const [judge, setJudge] = useState<PatchbayJudge>(() =>
+    ({ id: nextUniqueSlug('judge', takenIds), order: null, instructions: '' }))
+  const problemId = useId()
+  const problem = idProblem(judge.id, takenIds)
+  return html`
+    <div className="pb-approval-row" data-testid="pb-judge-new">
+      <div className="pb-judge-new">
+        <span>ID</span>
+        <input type="text" className="pb-judge-id mono" aria-label="심판 ID" data-testid="pb-judge-id" value=${judge.id}
+          aria-invalid=${problem !== null} aria-describedby=${problem === null ? undefined : problemId}
+          onInput=${(event: SyntheticEvent<HTMLInputElement>) => setJudge({ ...judge, id: event.currentTarget.value })} />
+        <${OrderField} order=${judge.order} onChange=${(order: string | null) => setJudge({ ...judge, order })} />
+      </div>
+      ${problem !== null && html`<p role="status" id=${problemId}>${problem}</p>`}
+      <${Instructions} judge=${judge} onChange=${setJudge} />
+      <div className="pb-approval-actions">
+        <button type="button" data-testid="pb-judge-add" disabled=${problem !== null || isBlank(judge.instructions)}
+          onClick=${() => onAdd(judge)}>패치에 추가</button>
+        <button type="button" onClick=${onCancel}>취소</button>
+      </div>
+    </div>
+  `
+}
+
+export function Judges({ judges, editable, onChange }: JudgesProps) {
+  const [adding, setAdding] = useState(false)
+  // Shown because a tool cable needs a judge: open while there is none to choose.
+  const [startsOpen] = useState(judges.length === 0)
+  useEffect(() => { if (editable) void loadModelSettings('mount') }, [editable])
+  if (!editable && judges.length === 0) return null
+  return html`
+    <div className="pb-approval" data-testid="pb-judges">
+      <details open=${startsOpen}>
+        <summary>도구 호출 심판 · ${judges.length}개</summary>
+        <div className="pb-approval-body">
+          <p>심판은 Keeper와 별개인 모델입니다. 여기 적은 지시문, 그 턴의 기록, 도구 호출을 읽고 실행할지, 멈출지, 사람에게 넘길지 정합니다. 앞서 부른 도구의 결과는 보지 못합니다. 패치를 지우면 함께 없어집니다.</p>
+          <p>심판이 허용한 호출은 Gate 방식이 무엇이든 실행됩니다. 이미 승인한 호출과 늘 허용한 Keeper나 호출은 심판에게 가지 않습니다.</p>
+          ${judges.map((judge) => {
+            const change = (next: PatchbayJudge) => onChange(judges.map((other) => (other.id === judge.id ? next : other)))
+            return html`
+              <div className="pb-approval-row" key=${judge.id}>
+                <div className="pb-approval-head">
+                  <strong className="mono">${judge.id}</strong>
+                  ${editable
+                    ? html`<${OrderField} order=${judge.order} onChange=${(order: string | null) => change({ ...judge, order })} />
+                        <button type="button" onClick=${() => onChange(judges.filter((other) => other.id !== judge.id))}>심판 삭제</button>`
+                    : html`<span>${judge.order === null ? '기본 모델 순서' : `모델 순서 ${judge.order}`}</span>`}
+                </div>
+                ${editable
+                  ? html`<${Instructions} judge=${judge} onChange=${change} />`
+                  : html`<p className="pb-judge-text">${judge.instructions}</p>`}
+              </div>
+            `
+          })}
+          ${editable && (adding
+            ? html`<${NewJudge} takenIds=${judges.map(({ id }) => id)} onCancel=${() => setAdding(false)}
+                onAdd=${(judge: PatchbayJudge) => {
+                  onChange([...judges, judge])
+                  setAdding(false)
+                }} />`
+            : html`<button type="button" data-testid="pb-judge-start" onClick=${() => setAdding(true)}>심판 추가</button>`)}
+        </div>
+      </details>
+    </div>
+  `
+}

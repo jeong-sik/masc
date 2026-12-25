@@ -98,8 +98,8 @@ function downstreamCablesFromTarget(
   }
 
   if (!crossAsyncBoundaries) return []
-  // A reply leaves the channel turn without starting another one.
-  if (parsed.port.kind === 'connector_reply') return []
+  // A reply leaves the channel turn, and a tool call runs inside its turn: neither starts another one.
+  if (parsed.port.kind === 'connector_reply' || parsed.port.kind === 'tool_run') return []
   // A connector turn also emits ordinary turn events. Only messages from the channel can open one, and only someone's
   // channel post can call the owner.
   const connectorTurn = parsed.port.kind === 'connector_turn'

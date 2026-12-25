@@ -423,10 +423,15 @@ export function KeepersStrip(props: KeepersStripProps) {
   const inPorts = keepers.flatMap((k) => {
     const key = keeperKey(k.name)
     const inbox = bayInPort(jacks.wired, key, 'inbox', k.name, 'orange')
-    const channelIn = (port: 'connector_turn' | 'connector_reply') =>
+    const keeperIn = (port: 'connector_turn' | 'connector_reply' | 'tool_run') =>
       ({ ...bayInPort(jacks.wired, key, port, shortPortLabel(port), 'orange'), owner: k.name })
-    const inputs = [channelIn('connector_turn'), channelIn('connector_reply')]
-    return [inbox, ...inputs.filter((input) => channelWiring !== 'none' || input.wired)]
+    const inputs = [keeperIn('connector_turn'), keeperIn('connector_reply')]
+    const run = keeperIn('tool_run')
+    return [
+      inbox,
+      ...inputs.filter((input) => channelWiring !== 'none' || input.wired),
+      ...(channelWiring === 'operator' || run.wired ? [run] : []),
+    ]
   })
   const startsChecks = new Set(groups.filter((g) => g.checks.length > 0).flatMap((g) => g.members.map((m) => m.name)))
   const outPorts = keepers.flatMap((k): readonly BayPort[] => {

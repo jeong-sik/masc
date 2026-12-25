@@ -489,6 +489,7 @@ export function gqlDashboardGatePendingItem(
       __typename: 'DashboardGateDispositionReady',
       ready: true,
     },
+    cableHandover: null,
     phase: 'QUEUED',
     waitsForPerson: false,
     pushedToOperator: false,

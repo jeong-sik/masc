@@ -128,12 +128,13 @@ let graphql_measure_direction_name = function
   | Gmd_at_least -> "AT_LEAST"
   | Gmd_at_most -> "AT_MOST"
 
-let goal_phase_kind_typ =
-  Schema.enum "GoalPhaseKind"
-    ~values:
-      (List.map
-         (fun v -> Schema.enum_value (goal_phase_kind_name v) ~value:v)
-         Goal_phase.Kind.all)
+let goal_phase_kind_enum_values =
+  List.map
+    (fun v -> Schema.enum_value (goal_phase_kind_name v) ~value:v)
+    Goal_phase.Kind.all
+
+let goal_phase_kind_typ = Schema.enum "GoalPhaseKind" ~values:goal_phase_kind_enum_values
+let goal_phase_kind_arg_typ = Arg.enum "GoalPhaseKind" ~values:goal_phase_kind_enum_values
 
 let goal_resumable_phase_typ =
   Schema.enum "GoalResumablePhase"

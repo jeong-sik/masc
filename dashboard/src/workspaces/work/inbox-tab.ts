@@ -39,6 +39,7 @@ import type { DashboardGateReadModeStatus_mode$data } from '../../__generated__/
 import { GoalConfirm } from './goal-confirm'
 import { useSettledDecision } from './settled-decision'
 import { inboxGoalsRead, useAwaitingGoals } from './inbox-goals'
+import { readGoalMeasureText } from './planning-relay'
 import {
   activeWorkspaceId,
   authSession,
@@ -602,7 +603,7 @@ function inboxEntryPath(entry: InboxEntry): string {
     case 'keeper_ask': return inboxItemPath(entry.kind, entry.item.askId)
     case 'addon_ask': return inboxItemPath(entry.kind, addonAskKey(entry.item))
     case 'channel_gate': return inboxItemPath(entry.kind, entry.item.id)
-    case 'goal_confirmation': return inboxItemPath(entry.kind, entry.goal.id)
+    case 'goal_confirmation': return inboxItemPath(entry.kind, entry.goal.goalId)
     case 'schedule_failure': return inboxItemPath(entry.kind, entry.item.scheduleId, entry.item.scheduleInstanceId)
   }
 }
@@ -737,9 +738,9 @@ function inboxEntryMatchesSearch(entry: InboxEntry, normalizedSearch: string): b
       ], normalizedSearch)
     case 'goal_confirmation':
       return matchesSearchText([
-        entry.goal.id,
+        entry.goal.goalId,
         entry.goal.title,
-        entry.goal.measureText,
+        readGoalMeasureText(entry.goal.measure),
         entry.goal.procedure,
         'goal confirm',
         '목표 완료 확인',
@@ -1007,7 +1008,7 @@ export function InboxTab(props: WorkspaceViewProps) {
       list.push({ kind: 'channel_gate', key: `gate:${item.id}`, waitingSinceMs: waitingSinceGateRead(item, gateReadAtMs), item })
     }
     for (const goal of goals) {
-      list.push({ kind: 'goal_confirmation', key: `goal:${goal.id}`, waitingSinceMs: waitingSinceProven(goal), goal })
+      list.push({ kind: 'goal_confirmation', key: `goal:${goal.goalId}`, waitingSinceMs: waitingSinceProven(goal), goal })
     }
     for (const item of scheduleFailures) {
       list.push({
@@ -1796,7 +1797,7 @@ export function InboxTab(props: WorkspaceViewProps) {
                 <button
                   type="button"
                   className="btn-ghost"
-                  onClick=${() => props.onNavigate(entityPath(ROUTE.workGoals, selectedEntry.goal.id))}
+                  onClick=${() => props.onNavigate(entityPath(ROUTE.workGoals, selectedEntry.goal.goalId))}
                 >
                   목표 상세로 이동 →
                 </button>
@@ -1804,7 +1805,7 @@ export function InboxTab(props: WorkspaceViewProps) {
             </div>
             <${GoalConfirm}
               key=${selectedEntry.key}
-              goal=${selectedEntry.goal.confirm}
+              goal=${selectedEntry.goal}
               canConfirm=${canDecideInboxEntry(selectedEntry, session) && !isOver}
               visible=${detailVisible}
               disabled=${actionDisabled}

@@ -25,6 +25,7 @@ import { decodeWaitingSummary, startReasonLabel } from '../keepers/turn-context'
 import type { KeeperRosterItem, KeeperTurnPreparation, TurnActivity } from '../keepers/types'
 import { rackOf } from '../runtime/addon-rack'
 import type { LaneAddonDeclaration, LaneAddonInstanceRow } from '../runtime/types'
+import { inboxGoalsRead } from '../work/inbox-goals'
 import type { GoalItem, TaskItem } from '../work/types'
 import { buildFlowList, type FlowRow, type FlowStation } from './lanes-flows'
 import { buildLanesList, keeperActivity, turnViewOf } from './lanes-model'
@@ -1842,6 +1843,38 @@ describe('WorkflowsTab DOM integration', () => {
     expect(q('lanes-goal-attention')).toBeNull()
     await new Promise((r) => setTimeout(r, 80))
     expect(workflowsQueryCalls).toBe(2)
+  })
+
+  it('counts a Goal once the Shell has read that it waits, without another request', async () => {
+    const blocked = jsonGoal('g-2', '막힌 목표', 'BLOCKED')
+    let goals: readonly unknown[] = [jsonGoal('g-1', '문서 검증 완료', 'EXECUTING'), blocked]
+    stubServer({ planning: () => ({ __typename: 'PlanningSnapshot', goals }) })
+    await mount()
+    await waitFor(() => expect(q('lanes-goal-attention')?.textContent).toContain('확인할 Goal 1'))
+    const listReads = graphqlReads('WorkflowsTabQuery')
+
+    // The Shell's read is the first to bring the proof.
+    goals = [{
+      ...jsonGoal('g-1', '문서 검증 완료', 'AWAITING_CONFIRMATION'),
+      pushedToOperator: null,
+      verification: {
+        __typename: 'GoalVerificationRecord',
+        completion: {
+          __typename: 'GoalProofProven',
+          verdict: {
+            requestId: 'req-1',
+            verificationRunId: 'run-1',
+            criterion: { revision: 'rev-g-1' },
+            actor: 'verifier-a',
+            recordedAt: '2026-12-08T00:00:00Z',
+            evidence: { __typename: 'EvidenceNote', reference: 'note-1' },
+          },
+        },
+      },
+    }, blocked]
+    await act(async () => { await inboxGoalsRead.refresh('manual') })
+    expect(q('lanes-goal-attention')?.textContent).toContain('확인할 Goal 2')
+    expect(graphqlReads('WorkflowsTabQuery')).toBe(listReads)
   })
 
   it('keeps the Patchbay editor mounted across awaiting_answer -> answered and hands it the goals each later read brings', async () => {

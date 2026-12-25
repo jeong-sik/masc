@@ -140,6 +140,7 @@ function gqlGoal(opts: {
     lastReviewNote: null,
     createdAt: '2026-12-07T00:00:00Z',
     updatedAt: '2026-12-07T00:00:00Z',
+    pushedToOperator: null,
     criterionReview: opts.criterionReview ?? { __typename: 'GoalCriterionReviewUnchecked', unchecked: true },
     verification: opts.verification ?? {
       __typename: 'GoalVerificationRecord',

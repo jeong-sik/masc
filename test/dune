@@ -3434,7 +3434,7 @@
 (test
  (name test_graphql_spec_validation)
  (modules test_graphql_spec_validation)
- (libraries masc_test_deps masc.goal_measure graphql_parser))
+ (libraries masc_test_deps graphql_parser))
 
 (include stanzas/test_graphql_goal_verification_run_links.inc)
 (include stanzas/test_graphql_gate.inc)

@@ -88,38 +88,6 @@ let task_contract_typ =
             c.verify_gate_evidence)
       ]
 
-let task_key_codec : (string * string) Graphql_relay_connection.key_codec =
-  {
-    prefix = "Task";
-    encode_key =
-      (fun (created_at, task_id) ->
-        Base64.encode_string created_at ^ ":" ^ task_id);
-    decode_key =
-      (fun raw ->
-        match String.index_opt raw ':' with
-        | None -> Error "Missing Task cursor separator"
-        | Some sep ->
-            let b64_ts = String.sub raw 0 sep in
-            let task_id =
-              String.sub raw (sep + 1) (String.length raw - sep - 1)
-            in
-            if String.length task_id = 0 then Error "Empty Task cursor id"
-            else
-              (match Base64.decode b64_ts with
-               | Error _ -> Error "Invalid Task cursor timestamp"
-               | Ok created_at -> Ok (created_at, task_id)));
-    equal_key =
-      (fun (c1, id1) (c2, id2) ->
-        String.equal c1 c2 && String.equal id1 id2);
-    compare_key =
-      (fun (c1, id1) (c2, id2) ->
-        match String.compare c2 c1 with
-        | 0 -> String.compare id2 id1
-        | order -> order);
-  }
-
-let task_connection_key (task : Masc_domain.task) = task.created_at, task.id
-
 type task_rejection_delivery =
   | Task_rejection_awaiting_delivery
   | Task_rejection_delivered

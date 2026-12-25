@@ -16,16 +16,6 @@ type goal_verification_runs_snapshot = {
   gvr_rows : Goal_verification_run_registry.row list;
 }
 
-let verification_run_key_codec =
-  Graphql_connections.make_timed_id_key_codec ~prefix:"VerificationRun"
-
-let verification_run_connection_typ =
-  Graphql_connections.make_connection_typ ~prefix:"VerificationRun"
-    ~total_count_doc:
-      "Count of verification runs retained in this snapshot window (bounded by \
-       registry retention, not an unbounded historical total)."
-    Graphql_entity_graph.verification_run_typ
-
 let verification_runs_snapshot_typ =
   Schema.obj "VerificationRunsSnapshot"
     ~fields:
@@ -38,16 +28,6 @@ let verification_runs_snapshot_typ =
             (Schema.non_null (Schema.list (Schema.non_null Graphql_entity_graph.verification_run_typ)))
           ~args:Arg.[]
           ~resolve:(fun _ (s : Graphql_verification_runs.verification_runs_snapshot) -> s.Graphql_verification_runs.vr_runs)
-      ; Graphql_connections.keyset_connection_field
-          ~doc:
-            "Relay cursor connection over verification runs retained in this \
-             snapshot window by descending (startedAt, verificationId). \
-             totalCount reflects the retained snapshot window."
-          ~name:"runsConnection" ~codec:verification_run_key_codec
-          ~key_of:(fun (r : Verification_run_registry.run) ->
-            (r.started_at, r.verification_id))
-          ~map_node:Fun.id ~conn_typ:verification_run_connection_typ
-          ~items:(fun (s : Graphql_verification_runs.verification_runs_snapshot) -> s.Graphql_verification_runs.vr_runs)
       ]
 
 let verification_runs_unavailable_typ =
@@ -110,22 +90,6 @@ let wrap_goal_verification_row = function
           gvs_unavailable = unavailable;
         }
 
-let goal_verification_row_key_codec =
-  Graphql_connections.make_timed_id_key_codec ~prefix:"GoalVerificationRow"
-
-let goal_verification_row_key = function
-  | Goal_verification_run_registry.Review run -> (run.started_at, run.run_id)
-  | Goal_verification_run_registry.Scan_skipped { run_id; started_at; _ } ->
-      (started_at, run_id)
-
-let goal_verification_row_connection_typ =
-  Graphql_connections.make_connection_typ ~prefix:"GoalVerificationRow"
-    ~total_count_doc:
-      "Count of goal verification rows retained in this snapshot window \
-       (bounded by per-kind registry retention, not an unbounded historical \
-       total)."
-    goal_verification_row_typ
-
 let goal_verification_runs_snapshot_typ =
   Schema.obj "GoalVerificationRunsSnapshot"
     ~fields:
@@ -141,14 +105,4 @@ let goal_verification_runs_snapshot_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (s : goal_verification_runs_snapshot) ->
             List.map wrap_goal_verification_row s.gvr_rows)
-      ; Graphql_connections.keyset_connection_field
-          ~doc:
-            "Relay cursor connection over goal verification rows retained in \
-             this snapshot window by descending (startedAt, runId). \
-             totalCount reflects the retained snapshot window."
-          ~name:"rowsConnection" ~codec:goal_verification_row_key_codec
-          ~key_of:goal_verification_row_key
-          ~map_node:wrap_goal_verification_row
-          ~conn_typ:goal_verification_row_connection_typ
-          ~items:(fun (s : goal_verification_runs_snapshot) -> s.gvr_rows)
       ]

@@ -267,7 +267,7 @@ let take same taken onto from =
      (Stdlib.List.filter (fun it ->
        (&&) (among same it.key there) (negb (among same it.key (keys onto))))
        from)),
-  (keys (under taken (unmoved same (keys came) own))))
+  (keys (unmoved same (keys came) own)))
 
 type ('name, 'heading, 'words) telling = { asked : ('name, 'heading, 'words)
                                                    line list;

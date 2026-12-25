@@ -1,0 +1,11 @@
+From MascRadioReports Require Import RadioReportsLaws.
+
+Print Assumptions a_report_holds_from_its_measurement_on.
+Print Assumptions an_old_answer_is_refused.
+Print Assumptions the_first_place_with_a_measurement_speaks.
+Print Assumptions a_national_report_names_a_place_of_every_area.
+Print Assumptions without_an_area_there_is_no_national_report.
+Print Assumptions every_place_is_recorded_once.
+Print Assumptions the_local_places_start_with_the_national_ones.
+Print Assumptions the_coldest_and_the_warmest_are_named.
+Print Assumptions the_coldest_is_not_the_warmest.

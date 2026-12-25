@@ -1,0 +1,20 @@
+(include_subdirs no)
+
+;; The public reports that a radio station reads out: the weather of the Korean
+;; weather service and the traffic of the city of Seoul (radio RFC #60381 layer
+;; 3). It reads what they publish and says it in Korean; proofs/radio_reports
+;; says when a report still holds and which places it names. addons/radio does
+;; the same in Python until the core moves.
+
+(library
+ (name radio_reports)
+ (public_name masc.radio_reports)
+ (libraries
+  masc.addon_records
+  masc.markup_document
+  masc.radio_reports_laws
+  masc.radio_station
+  masc.result_list
+  ptime
+  uri
+  yojson))

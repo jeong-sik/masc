@@ -5462,6 +5462,7 @@ type ModelMediaSeat {
   seat: ModelMediaSeatKind!
   step: ModelStep
   answersNow: ModelPosition
+  picked: ModelPick
 }
 
 enum ModelMediaSeatKind {
@@ -5490,6 +5491,12 @@ type ModelOrder {
   fusionSeats: [String!]!
   goesOnToSpare: Boolean!
   spareUnreached: [Int!]!
+}
+
+type ModelPick {
+  model: String!
+  effort: String
+  account: String!
 }
 
 type ModelPosition {

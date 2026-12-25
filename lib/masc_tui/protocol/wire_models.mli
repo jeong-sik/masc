@@ -36,6 +36,13 @@ type spec = {
 
 val equal_spec : spec -> spec -> bool
 
+(** A model MASC chose, and the account it calls it on. *)
+type pick = {
+  model : string;
+  effort : effort option;
+  account : string;
+}
+
 type call = {
   account : string;
   runtime_id : string;
@@ -263,6 +270,10 @@ type media = {
   step : step option;  (** [None] leaves the choice to MASC. *)
   answers_now : position option;
       (** The one call of [step], when it is answered now. *)
+  picked : pick option;
+      (** What reads images now while nobody chose a model for it. [None] when no
+          model can, and for the seat that makes them: there it depends on the
+          Keeper that asks. *)
 }
 
 type t = {

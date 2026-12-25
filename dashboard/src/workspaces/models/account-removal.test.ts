@@ -85,7 +85,7 @@ it('takes no step that somebody added after the person has seen which ones go', 
 it('leaves an image seat alone that another account of the service takes over', async () => {
   // Of a seat only the account it calls now is told.
   const two = makeService('codex', [makeAccount('work', 0), makeAccount('home', 1)])
-  act(() => { server.held.value = server.now = at('r1', { services: [two], orders: [makeOrder('main', [glm])], media: [{ seat: 'READS_IMAGES', step: sol, answersNow: null }] }) })
+  act(() => { server.held.value = server.now = at('r1', { services: [two], orders: [makeOrder('main', [glm])], media: [{ seat: 'READS_IMAGES', step: sol, answersNow: null, picked: null }] }) })
   const form = await opened()
   expect(form.queryByTestId('models-account-lost')).toBeNull()
 })

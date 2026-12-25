@@ -90,6 +90,13 @@ type job =
   ; resumes_at : float option  (** As {!order.resumes_at}. *)
   }
 
+type answerer =
+  { service : Runtime_service.t
+  ; model : string
+  ; effort : Llm_provider.Reasoning_effort.t option
+  ; account : string
+  }
+
 type seat =
   { seat : Runtime_schema.media_seat
   ; step : step option  (** [None] when the file leaves the choice to MASC. *)
@@ -97,6 +104,11 @@ type seat =
     (** The one call of [step], when it is answered now. [None] too while there is no
         [step]. When nobody answers it, nobody reads images, but MASC goes on to
         another model that makes them. *)
+  ; picked : answerer option
+    (** The model MASC calls first to read images while nobody chose one, as
+        {!Keeper_vision_tool.vision_runtime_ids} orders them. [None] when there
+        is a [step], when no model can be called now, and for the seat that
+        makes images: there it depends on the Keeper that asks. *)
   }
 
 type place =
@@ -107,13 +119,6 @@ type place =
 type skip =
   { place : place
   ; standing : Runtime_standing.standing
-  }
-
-type answerer =
-  { service : Runtime_service.t
-  ; model : string
-  ; effort : Llm_provider.Reasoning_effort.t option
-  ; account : string
   }
 
 type answer =

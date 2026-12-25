@@ -159,10 +159,17 @@ type job = {
   resumes_at <json name="resumesAt"> : float nullable;
 }
 
+type pick = {
+  model : string;
+  effort : string nullable;
+  account : string;
+}
+
 type media_seat = {
   seat : string;
   step : step nullable;
   answers_now <json name="answersNow"> : position nullable;
+  picked : pick nullable;
 }
 
 type model_settings = {

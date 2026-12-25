@@ -14,7 +14,7 @@ import type { Edit } from './edit'
 import { InlineField } from './inline-field'
 import { isAway, isUndone, isVacant, JobGap, stuckWords, waitsForAnOrder } from './job-gap'
 import { setJob, setSeat, type JobSetting } from './job-edits'
-import { callAt, ownSteps, seatName, type ModelJob, type ModelMediaSeat } from './model-types'
+import { callAt, ownSteps, seatName, type ModelJob, type ModelMediaSeat, type ModelSettings } from './model-types'
 import { useModels } from './models-view'
 import { lengthNote, readLength, type Reading } from './readings'
 import type { Spot } from './parts'
@@ -23,7 +23,7 @@ import type { Save } from './saving'
 import { StepChip } from './step-chip'
 import { draftOf, type StepDraft } from './step-draft'
 import { Misfit, StepEditor } from './step-editor'
-import { addonOf, counted, jobWords, say, seatKindWords, seatWords, tokenText, tokenWords } from './words'
+import { accountName, addonOf, counted, jobWords, modelWords, say, seatKindWords, seatWords, tokenText, tokenWords } from './words'
 
 /** Gives the focus back to the button that opened something, once that is closed. */
 function useFocusBack(isOpen: boolean): (element: HTMLElement | null) => void {
@@ -121,6 +121,18 @@ function JobRow({ job, stuck, isFolded, isLinked }: {
   `
 }
 
+/**
+ * What reads images while nobody chose a model for it. The server says it of the settings it runs, so
+ * nothing is said while a change waits to be saved. What makes images depends on the Keeper that asks.
+ */
+function pickedWords(stored: ModelSettings, kind: ModelMediaSeat['seat']): string | null {
+  const saved = stored.media.find(({ seat }) => seat === kind)
+  if (kind !== 'READS_IMAGES' || !saved || saved.step || !stored.running) return null
+  if (!saved.picked) return say('지금은 부를 수 있는 모델이 없습니다.', 'No model can be called right now.')
+  const [model, account] = [modelWords(saved.picked), accountName(stored, saved.picked.account)]
+  return say(`지금은 ${model.ko}, ${account.ko}입니다.`, `Right now it is ${model.en}, ${account.en}.`)
+}
+
 function SeatRow({ media, isFolded }: { readonly media: ModelMediaSeat; readonly isFolded: boolean }) {
   const { seat: kind, step, answersNow } = media
   const { stored, mayChange, canChange } = useModels()
@@ -146,7 +158,7 @@ function SeatRow({ media, isFolded }: { readonly media: ModelMediaSeat; readonly
                 step=${step} place=${null} answering=${callAt([step], answersNow) ?? null} isOpen=${open !== null} onOpen=${toggle} register=${register}
               /></li>`
             : html`<li className="mdl-unset">
-                <span className="mdl-hint">${say('정하지 않아 MASC가 고릅니다.', 'Not set, so MASC picks one.')}</span>
+                <span className="mdl-hint">${say('정하지 않아 MASC가 고릅니다.', 'Not set, so MASC picks one.')} ${pickedWords(stored, kind)}</span>
                 ${mayChange && toggle && html`
                   <button
                     ref=${register} type="button" className="btn-ghost btn-sm" aria-expanded=${open ? 'true' : 'false'}

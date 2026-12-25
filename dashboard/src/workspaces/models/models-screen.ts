@@ -166,6 +166,11 @@ export const modelsScreenQueryNode = graphql`
           step
           account
         }
+        picked {
+          model
+          effort
+          account
+        }
       }
     }
   }

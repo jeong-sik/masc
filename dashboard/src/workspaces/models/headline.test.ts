@@ -36,7 +36,7 @@ it('blames no account while the server has not read a file that is fine', () => 
 it('counts the internal jobs that nobody does, and images that nobody reads', () => {
   const luna = makeStep('codex', 'luna')
   const jobs = [makeJob('stuck', [luna]), makeJob('well', [luna], { answersNow: { step: 0, account: 'a' } }), makeJob('off', [luna], { enabled: false })]
-  const away = (seat: 'READS_IMAGES' | 'MAKES_IMAGES') => [{ seat, step: luna, answersNow: null }]
+  const away = (seat: 'READS_IMAGES' | 'MAKES_IMAGES') => [{ seat, step: luna, answersNow: null, picked: null }]
   expect(headlineOf({ jobs, media: away('READS_IMAGES') })).toContain('내부 작업 2개')
   // Another model makes the images while the chosen one is away.
   expect(headlineOf({ jobs, media: away('MAKES_IMAGES') })).toContain('내부 작업 1개')

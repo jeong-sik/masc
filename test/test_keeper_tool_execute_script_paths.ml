@@ -43,6 +43,9 @@ let suite =
   ; dest_test "each -C from the one before, and the rest from the last"
       [ "/tmp/a"; "/tmp/a/b"; "/tmp/a/b/.git" ]
       "git --git-dir=.git -C /tmp/a -C b status"
+  ; dest_test "a cd behind || has run or has not"
+      [ "/tmp/a"; "/tmp/b"; "/tmp/a/x"; "/tmp/b/x" ]
+      "cd /tmp/a || cd /tmp/b && rm x"
   ; empty_test "git without -C or worktree-add owns nothing" "git status --short"
   ; dest_test "mkdir literal targets" [ "/tmp/a"; "/tmp/b" ] "mkdir -p /tmp/a /tmp/b"
   ; dest_test "rm flags skipped" [ "/tmp/a" ] "rm -rf /tmp/a"

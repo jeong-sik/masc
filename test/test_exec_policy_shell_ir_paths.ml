@@ -172,6 +172,8 @@ let test_cd_operand_is_judged_by_its_path () =
       ; "a step that runs when the cd fails", script ("cd a || rm " ^ etc_seen_from_the_workdir ^ "/passwd")
       ; ( "a step behind a cd that did not run"
         , script ("true || cd a; rm " ^ etc_seen_from_the_workdir ^ "/passwd") )
+      ; ( "a step behind a cd that runs when the one in front fails"
+        , script "cd a && false || cd /tmp && rm ../etc/passwd" )
       ])
 ;;
 

@@ -27,7 +27,9 @@
    so is what a line makes of its own folders: a link that an earlier
    step makes is not followed, a step behind [;] is read as if the [cd]
    in front of it had led where it says, and so is [c] in
-   [cd a && b || c], which also runs when that [cd] fails —
+   [cd a && b || c], which also runs when that [cd] fails; where more
+   than one [cd] stands behind a [||], the line is read as if none of
+   them had run and as if the last one had —
    this module only ever narrows what was previously never judged at
    all, it does not newly reject commands the gate already ran. Every
    destination it DOES name is judged by the caller's own whitelist
@@ -65,6 +67,26 @@ let enter folder name =
   match read_from folder name with
   | Some path -> Below path
   | None -> Not_on_the_line
+;;
+
+(* Where the shell stands between two steps of a line. A step behind [||] can
+   be a [cd], and whether it runs is not on the line. So both folders are kept,
+   and a name is judged from each. *)
+type place =
+  { if_left_out : folder  (* no [cd] behind a [||] has run *)
+  ; if_run : folder  (* the last one has *)
+  }
+
+let at folder = { if_left_out = folder; if_run = folder }
+
+let read_from_place { if_left_out; if_run } name =
+  List.sort_uniq
+    String.compare
+    (List.filter_map (fun folder -> read_from folder name) [ if_left_out; if_run ])
+;;
+
+let enter_from_place { if_left_out; if_run } name =
+  { if_left_out = enter if_left_out name; if_run = enter if_run name }
 ;;
 
 let bin_name (bin : Masc_exec.Exec_program.t) : string =
@@ -542,7 +564,7 @@ let judge_operands
      looks for no substitution inside them. *)
   let rec walk
       ~(names : (Masc_exec.Shell_invocation.shell * taken_for) list)
-      ~(effective_cwd : folder ref)
+      ~(effective_cwd : place ref)
       ~(handed : handed)
       (node : Masc_exec.Shell_ir.t)
     : (unit, string) result
@@ -556,11 +578,11 @@ let judge_operands
       in
       let stage_cwd =
         match written.cwd with
-        | Some scope -> ref (enter !effective_cwd (Masc_exec.Path_scope.raw scope))
+        | Some scope -> ref (enter_from_place !effective_cwd (Masc_exec.Path_scope.raw scope))
         | None -> effective_cwd
       in
       let extras =
-        List.filter_map (read_from !effective_cwd) (stage_extra_destinations written)
+        List.concat_map (read_from_place !effective_cwd) (stage_extra_destinations written)
       in
       (match judge_destinations ~judge extras with
        | Error _ as err -> err
@@ -628,7 +650,7 @@ let judge_operands
                in
                (match
                   judge_destinations ~judge
-                    (List.filter_map (read_from !stage_cwd) destinations)
+                    (List.concat_map (read_from_place !stage_cwd) destinations)
                 with
                 | Error _ as err -> err
                 | Ok () ->
@@ -636,9 +658,9 @@ let judge_operands
                    then
                      effective_cwd
                      := (match named with
-                         | Destinations [ name ] -> enter !stage_cwd name
+                         | Destinations [ name ] -> enter_from_place !stage_cwd name
                          | Destinations ([] | _ :: _ :: _) | Outside_vocabulary ->
-                           Not_on_the_line));
+                           at Not_on_the_line));
                   Ok ()))))
     | Masc_exec.Shell_ir.Pipeline stages ->
       walk_subshells_last ~names ~parent_cwd:!effective_cwd ~handed stages
@@ -651,9 +673,10 @@ let judge_operands
           | Error _ as err -> err
           | Ok () -> walk_sequence ~names ~effective_cwd ~started_in ~handed tail))
   (* Each step is read as if the ones in front of it had done what they say.
-     Then a step behind [||] does not run and moves no folder. It runs when the
-     step in front of it did not succeed, and the shell is then still in
-     [started_in], where that step began: [cd a || rm x] removes no [a/x].
+     Then a step behind [||] does not run. It runs when the step in front of it
+     did not succeed, and the shell is then still in [started_in], where that
+     step began: [cd a || rm x] removes no [a/x], and [cd a || cd b && rm x]
+     removes [a/x] or [b/x].
      In [cd a && b || c] the [cd] can be the one that failed. [c] is read from
      [a] alone: a judge that followed every folder would have up to twice as
      many of them at each further [cd]. *)
@@ -672,7 +695,11 @@ let judge_operands
         | _ :: _ -> Nothing_handed
       in
       (match walk ~names ~effective_cwd:effective_cwd_here ~handed:handed_here part with
-       | Ok () -> walk_sequence ~names ~effective_cwd ~started_in ~handed rest
+       | Ok () ->
+         let ended_in = !effective_cwd_here in
+         if ended_in <> started_in
+         then effective_cwd := { !effective_cwd with if_run = ended_in.if_run };
+         walk_sequence ~names ~effective_cwd ~started_in ~handed rest
        | Error _ as err -> err)
   (* A text is judged from the cwd of the stage that runs it. *)
   and walk_parsed ~names ~parent_cwd ~handed = function
@@ -745,5 +772,5 @@ let judge_operands
        | Ok () -> walk_subshells_last ~names ~parent_cwd ~handed rest
        | Error _ as err -> err)
   in
-  walk ~names:[] ~effective_cwd:(ref Here) ~handed:Nothing_handed ir
+  walk ~names:[] ~effective_cwd:(ref (at Here)) ~handed:Nothing_handed ir
 ;;

@@ -652,21 +652,6 @@ let content_has_reasoning =
     | Text _ | ToolUse _ | ToolReference _ | ToolResult _ | Image _ | Document _ | Audio _ -> false)
 ;;
 
-let content_has_tool_use content =
-  List.exists (function
-    | ToolUse _ -> true
-    | Text _
-    | Thinking _
-    | ReasoningDetails _
-    | RedactedThinking _
-    | ToolReference _
-    | ToolResult _
-    | Image _
-    | Document _
-    | Audio _ -> false)
-    content
-;;
-
 let content_has_visible_assistant_text content =
   List.exists (function
     | Text text -> not (Api_common.string_is_blank text)
@@ -702,7 +687,7 @@ let openai_assistant_has_wire_payload (dialect : Reasoning_dialect.t) content =
   let reasoning_details = assistant_reasoning_details_of_blocks content in
   let include_reasoning_details = replays_reasoning_details dialect in
   content_has_visible_assistant_text content
-  || content_has_tool_use content
+  || Reasoning_history_projection.content_has_tool_use content
   || (not (Api_common.string_is_blank reasoning_content))
   || (include_reasoning_details && reasoning_details <> None)
 ;;

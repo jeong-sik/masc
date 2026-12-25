@@ -5,33 +5,21 @@ type change =
     }
   | Process of Sse_event.Types.dashboard_observation_topic
 
-type subscription = { callback : change -> unit }
-let mutex = Stdlib.Mutex.create ()
-let subscriptions : subscription list ref = ref []
-
-let subscribe callback =
-  let subscription = { callback } in
-  Stdlib.Mutex.protect mutex (fun () -> subscriptions := subscription :: !subscriptions);
-  fun () -> Stdlib.Mutex.protect mutex (fun () ->
-    subscriptions := List.filter (fun current -> current != subscription) !subscriptions)
-;;
+let subscribers : (change -> unit) Subscriber_list.t = Subscriber_list.create ()
+let subscribe callback = Subscriber_list.add subscribers callback
 
 let notify change =
-  let current = Stdlib.Mutex.protect mutex (fun () -> !subscriptions) in
-  match current with
-  | [] -> ()
-  | _ :: _ ->
-      List.iter (fun subscription ->
-        match subscription.callback change with
-        | () -> ()
-        | exception exn ->
-            (* The write outcome belongs to the store. A subscriber's
-               cancellation cannot replace it; the writer's next suspension
-               still observes the writer's own cancellation. *)
-            (match Log.Server.warn "dashboard commit subscriber failed: %s"
-              (Printexc.exn_slot_name exn) with
-             | () -> ()
-             | exception _ -> ())) current
+  List.iter (fun callback ->
+    match callback change with
+    | () -> ()
+    | exception exn ->
+        (* The write outcome belongs to the store. A subscriber's
+           cancellation cannot replace it; the writer's next suspension
+           still observes the writer's own cancellation. *)
+        (match Log.Server.warn "dashboard commit subscriber failed: %s"
+          (Printexc.exn_slot_name exn) with
+         | () -> ()
+         | exception _ -> ())) (Subscriber_list.current subscribers)
 ;;
 
 let written ~base_path ~scope topic =

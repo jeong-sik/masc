@@ -374,14 +374,6 @@ let close_all_blocks state =
   }
 ;;
 
-let message_start_equal
-    (left_id, left_model, left_usage)
-    (right_id, right_model, right_usage) =
-  String.equal left_id right_id
-  && String.equal left_model right_model
-  && Option.equal ( = ) left_usage right_usage
-;;
-
 let terminal_event_failure reason state =
   capture_failure
     (Types.Stream_parse_failed { reason; raw = "" })
@@ -500,7 +492,7 @@ let normalize_event state event =
   | Types.MessageStart { id; model; usage }
     when state.message_lifecycle = Accepting_content
          && state.completion = Awaiting_stop
-         && Option.equal message_start_equal (Some (id, model, usage)) state.message_start ->
+         && Option.equal ( = ) (Some (id, model, usage)) state.message_start ->
     (* A replayed prelude must not restart delivery or reset a newer delta.
        Conflicting starts and starts after a terminal still reach transition_open. *)
     Ok None

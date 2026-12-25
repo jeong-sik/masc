@@ -10,51 +10,6 @@ type error =
   | Issuer_mismatch of { url : string; expected : string; actual : string }
   | No_authorization_server of string
 
-let max_issuer_display_bytes = 240
-
-let sanitize_display_value text =
-  let len = String.length text in
-  let buf = Buffer.create (min len max_issuer_display_bytes) in
-  let is_dropped_codepoint cp =
-    (cp >= 0x80 && cp <= 0x9F)
-    || cp = 0x061C
-    || cp = 0x200E
-    || cp = 0x200F
-    || (cp >= 0x202A && cp <= 0x202E)
-    || (cp >= 0x2066 && cp <= 0x2069)
-  in
-  let rec loop i in_space =
-    if i >= len then false
-    else
-      let decode = String.get_utf_8_uchar text i in
-      let step = max 1 (Uchar.utf_decode_length decode) in
-      let valid = Uchar.utf_decode_is_valid decode in
-      let cp = if valid then Uchar.to_int (Uchar.utf_decode_uchar decode) else -1 in
-      let is_ws =
-        (step = 1 && Char.Ascii.is_white text.[i])
-        || (valid && (cp = 0x2028 || cp = 0x2029))
-      in
-      let is_dropped =
-        if step = 1 then (not is_ws) && Char.Ascii.is_control text.[i]
-        else valid && is_dropped_codepoint cp
-      in
-      if is_ws then loop (i + step) (Buffer.length buf > 0)
-      else if is_dropped then loop (i + step) in_space
-      else
-        let need_space = in_space && Buffer.length buf > 0 in
-        let emitted = if valid then step else 3 in
-        let added = emitted + if need_space then 1 else 0 in
-        if Buffer.length buf + added > max_issuer_display_bytes then true
-        else (
-          if need_space then Buffer.add_char buf ' ';
-          if valid then Buffer.add_substring buf text i step
-          else Buffer.add_utf_8_uchar buf Uchar.rep;
-          loop (i + step) false)
-  in
-  let truncated = loop 0 false in
-  if truncated then Buffer.add_string buf "...";
-  Buffer.contents buf
-
 let error_to_string = function
   | Bad_mcp_url url -> Printf.sprintf "%S is not an https URL with a host" url
   | Transport { url; detail } ->
@@ -72,7 +27,7 @@ let error_to_string = function
   | Issuer_mismatch { url; expected; actual } ->
     Printf.sprintf
       "%s returned metadata for issuer %s, which does not match expected authorization server %s"
-      url (sanitize_display_value actual) (sanitize_display_value expected)
+      url (Keeper_oauth_answer_text.display actual) (Keeper_oauth_answer_text.display expected)
   | No_authorization_server resource ->
     Printf.sprintf
       "%s published its metadata but named no authorization server" resource

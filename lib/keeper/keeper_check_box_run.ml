@@ -88,12 +88,6 @@ let join root name =
   if String.ends_with ~suffix:"/" root then root ^ name else root ^ "/" ^ name
 ;;
 
-let status_text = function
-  | Unix.WEXITED code -> Printf.sprintf "exit %d" code
-  | Unix.WSIGNALED signal -> Printf.sprintf "signal %d" signal
-  | Unix.WSTOPPED signal -> Printf.sprintf "stopped by signal %d" signal
-;;
-
 (* The run's record, the queue of the Keeper that started it and a Task's
    evidence each keep what the box wrote about a step that failed. *)
 let box_words_max_bytes = 8 * 1024
@@ -104,7 +98,7 @@ let step_failure status stderr =
       (String.trim stderr)
   in
   let end_ = if cut then Printf.sprintf " (cut at %d bytes)" box_words_max_bytes else "" in
-  status_text status ^ ": " ^ words ^ end_
+  Process_exit_text.short status ^ ": " ^ words ^ end_
 ;;
 
 let send ?stdin run argv =

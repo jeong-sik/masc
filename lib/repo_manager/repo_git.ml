@@ -110,12 +110,7 @@ let split_lines text =
    module runs says why it failed on standard error, so standard output is
    never quoted (#48500, #52175). *)
 let git_failure_detail args status ~stderr =
-  let status_text =
-    match status with
-    | Unix.WEXITED code -> Printf.sprintf "exit %d" code
-    | Unix.WSIGNALED signal -> Printf.sprintf "signal %d" signal
-    | Unix.WSTOPPED signal -> Printf.sprintf "stopped %d" signal
-  in
+  let status_text = Process_exit_text.short status in
   let detail =
     match String.trim stderr with
     | "" -> status_text

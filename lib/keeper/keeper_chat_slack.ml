@@ -946,7 +946,7 @@ let adapter_loop_with_transport
                        | Slack_chat_stream.Transport _ ) as error) ->
                     failed_append st ~response ~wire:candidate_wire ~confirmed:None error)
                | Keeper_chat_slack_stream.Streaming_text { response = streamed_response; wire = streamed_wire } ->
-                 if not (Keeper_chat_slack_stream.same_text_response streamed_response response) then ()
+                 if not (Keeper_chat_events.same_text_response streamed_response response) then ()
                  else if
                    String.length candidate_wire <= String.length streamed_wire
                    || not (String.starts_with ~prefix:streamed_wire candidate_wire)
@@ -1175,7 +1175,7 @@ let adapter_loop_with_transport
       let preview_mentions = !stream_mentionable in
       let selected_preview =
         match Keeper_chat_slack_stream.stream_response !stream with
-        | Some owner -> Option.exists (Keeper_chat_slack_stream.same_text_response owner) selected
+        | Some owner -> Option.exists (Keeper_chat_events.same_text_response owner) selected
         | None -> false
       in
       let turn_mentionable = if selected_preview then preview_mentions else current_mentions () in
@@ -1515,7 +1515,7 @@ let adapter_loop_with_transport
          | Admitted admitted | Server_written admitted ->
            ownership := admitted;
            (match Keeper_chat_slack_stream.stream_response !stream with
-            | Some prev when not (Keeper_chat_slack_stream.same_text_response prev response) ->
+            | Some prev when not (Keeper_chat_events.same_text_response prev response) ->
               discard_stream_for_replacement ()
             | Some _ | None -> ());
            draft := Keeper_chat_reply_draft.append_text !draft ~response text;
@@ -1530,7 +1530,7 @@ let adapter_loop_with_transport
         (* The final response can be selected without a delta of its own. *)
         (match !stream, details.terminal_stream_scope with
          | Keeper_chat_slack_stream.Unconfirmed_preview { response = Some response; _ }, Some _ ->
-           if not (Option.exists (Keeper_chat_slack_stream.same_text_response response) settled.selected_response)
+           if not (Option.exists (Keeper_chat_events.same_text_response response) settled.selected_response)
            then discard_stream_for_replacement ()
          | Keeper_chat_slack_stream.Unconfirmed_preview { response = None; _ }, _
          | Keeper_chat_slack_stream.Unconfirmed_preview _, None

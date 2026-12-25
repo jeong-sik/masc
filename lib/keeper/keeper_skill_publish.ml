@@ -23,15 +23,6 @@ let request_error_message = function
 
 let field_names = [ "package_id"; "source_text"; "evidence" ]
 
-let evidence_strings items =
-  let rec loop acc = function
-    | [] -> Ok (List.rev acc)
-    | `String value :: rest -> loop (value :: acc) rest
-    | _ :: _ -> Error (Malformed "evidence entries must be strings")
-  in
-  loop [] items
-;;
-
 let request ~config ~capability_surface ~keeper_name =
   ignore (config, capability_surface);
   function
@@ -48,7 +39,10 @@ let request ~config ~capability_surface ~keeper_name =
          Skill_reference.package_id_of_directory directory
          |> Result.map_error (fun error -> Invalid_package_id error)
        in
-       let* strings = evidence_strings items in
+       let* strings =
+         Keeper_skill_tool.evidence_strings items
+         |> Result.map_error (fun message -> Malformed message)
+       in
        let* evidence =
          Publish.evidence_of_list strings
          |> Result.map_error (fun error -> Invalid_evidence error)
@@ -65,30 +59,16 @@ let request ~config ~capability_surface ~keeper_name =
   | _ -> Error (Malformed "Expected package_id, evidence and source_text")
 ;;
 
-let failure ~class_ ~effect_disposition ~code ~message fields =
-  Keeper_tool_execution.failure_data
-    ~class_
-    ~effect_disposition
-    ~message
-    (`Assoc
-       ([ "ok", `Bool false; "error", `String code; "message", `String message ] @ fields))
-;;
-
 let refusal_class_and_effect = function
   | Publish.Request_refused -> Tool_result.Policy_rejection, Tool_result.Proven_pre_effect
   | Source_unavailable -> Tool_result.Dependency_unavailable, Tool_result.Proven_pre_effect
   | Write_outcome_unknown -> Tool_result.Runtime_failure, Tool_result.Effect_outcome_unknown
 ;;
 
-let audit_fields = function
-  | Publish.Audit_call_returned -> [ "audit_status", `String "audit_call_returned" ]
-  | Publish.Audit_unconfirmed -> [ "audit_status", `String "unconfirmed" ]
-;;
-
 let handle ~descriptors ~capability_surface ~config ~keeper_name ~args =
   match request ~config ~capability_surface ~keeper_name args with
   | Error error ->
-    failure
+    Keeper_skill_tool.failure
       ~class_:Tool_result.Policy_rejection
       ~effect_disposition:Tool_result.Proven_pre_effect
       ~code:(request_error_code error)
@@ -120,7 +100,7 @@ let handle ~descriptors ~capability_surface ~config ~keeper_name ~args =
      | Ok { Publish.creation = Publish.Created_and_published { reference; snapshot_revision; kind; diagnostics }; audit } ->
        Keeper_tool_execution.success_data
          (`Assoc
-            (identity @ audit_fields audit
+            (identity @ Keeper_skill_tool.audit_fields audit
              @ [ "ok", `Bool true
                ; "status", `String "created_and_published"
                ; "reference", Skill_reference.to_yojson reference
@@ -140,7 +120,7 @@ let handle ~descriptors ~capability_surface ~config ~keeper_name ~args =
           package_already_exists. *)
        Keeper_tool_execution.success_data
          (`Assoc
-            (identity @ audit_fields audit
+            (identity @ Keeper_skill_tool.audit_fields audit
              @ [ "ok", `Bool true
                ; "status", `String "created_but_shadowed"
                ; "reference", Skill_reference.to_yojson reference
@@ -165,12 +145,12 @@ let handle ~descriptors ~capability_surface ~config ~keeper_name ~args =
        (* SKILL.md is on disk, so a retry answers package_already_exists; the
           Keeper learns the write committed and why later turns cannot see it
           yet. *)
-       failure
+       Keeper_skill_tool.failure
          ~class_:Tool_result.Runtime_failure
          ~effect_disposition:Tool_result.Proven_post_effect
          ~code:"created_but_unpublished"
          ~message:reason
-         (identity @ audit_fields audit
+         (identity @ Keeper_skill_tool.audit_fields audit
           @ [ "status", `String "created_but_unpublished"
             ; "reference", Skill_reference.to_yojson reference
             ; "reason", `String reason
@@ -179,7 +159,7 @@ let handle ~descriptors ~capability_surface ~config ~keeper_name ~args =
               , `List (List.map (fun value -> `String value) diagnostics) )
             ])
      | Error Publish.Not_installed ->
-       failure
+       Keeper_skill_tool.failure
          ~class_:Tool_result.Dependency_unavailable
          ~effect_disposition:Tool_result.Proven_pre_effect
          ~code:"skill_publish_not_installed"
@@ -187,6 +167,6 @@ let handle ~descriptors ~capability_surface ~config ~keeper_name ~args =
          identity
      | Error (Refused { code; message; cause; audit }) ->
        let class_, effect_disposition = refusal_class_and_effect cause in
-       let audit_fields = match audit with None -> [] | Some value -> audit_fields value in
-       failure ~class_ ~effect_disposition ~code ~message (identity @ audit_fields))
+       let audit_fields = match audit with None -> [] | Some value -> Keeper_skill_tool.audit_fields value in
+       Keeper_skill_tool.failure ~class_ ~effect_disposition ~code ~message (identity @ audit_fields))
 ;;

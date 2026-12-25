@@ -31,6 +31,10 @@ val snapshot_to_string : snapshot -> string
     that still holds the reservation. *)
 val release_outcome_to_string : release_outcome -> string
 
+(** The text of a failure, followed by how the reservation was released when
+    the operation that failed held one. *)
+val failure_with_release : string -> release_outcome option -> string
+
 val acquire :
   base_path:string ->
   keeper_name:string ->

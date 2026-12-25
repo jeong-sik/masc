@@ -7,11 +7,7 @@ module Result_of_call = Keeper_tool_execution
 
 open Result.Syntax
 
-let refuse detail =
-  Error
-    (Result_of_call.failure ~class_:Tool_result.Policy_rejection
-       ~effect_disposition:Tool_result.Proven_pre_effect detail)
-;;
+let refuse detail = Error (Result_of_call.refused detail)
 
 let fault ?(effect_disposition = Tool_result.Proven_pre_effect) detail =
   Error (Result_of_call.failure ~class_:Tool_result.Runtime_failure ~effect_disposition detail)

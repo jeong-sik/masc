@@ -65,6 +65,11 @@ let release_outcome_to_string = function
   | Release_not_owner owner -> "release_not_owner: " ^ snapshot_to_string owner
 ;;
 
+let failure_with_release failure = function
+  | None -> failure
+  | Some outcome -> failure ^ "; reservation_release=" ^ release_outcome_to_string outcome
+;;
+
 let canonical_key ~base_path ~keeper_name =
   Keeper_registry_types.registry_key_for_base_path ~base_path (String.trim keeper_name)
 ;;

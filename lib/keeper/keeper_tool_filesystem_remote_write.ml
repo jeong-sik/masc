@@ -196,12 +196,6 @@ let confined_is_keeper_playground ~(config : Workspace.config) ~(meta : keeper_m
     (normalized (Keeper_sandbox.host_root_abs_of_meta ~config meta))
 ;;
 
-let describe_status = function
-  | Unix.WEXITED code -> Printf.sprintf "exit %d" code
-  | Unix.WSIGNALED signal -> Printf.sprintf "signal %d" signal
-  | Unix.WSTOPPED signal -> Printf.sprintf "stopped %d" signal
-;;
-
 (* Each command names its capture. [Text_capture] is a preview: it drops the
    middle of a long output, and a patch source is written back as the file. *)
 let run ~stdout_mode ~endpoint ~cwd ~argv ~stdin =
@@ -469,7 +463,7 @@ let handle_content_with_endpoint
                ran_failure ~class_:Tool_result.Runtime_failure ~target
                  (Printf.sprintf
                     "remote write failed (%s) on endpoint %s: %s"
-                    (describe_status status)
+                    (Process_exit_text.short status)
                     (Keeper_sandbox_remote.name endpoint)
                     (Exec_policy.truncate_for_log stderr))
            in
@@ -557,7 +551,7 @@ let handle_content_with_endpoint
                  let read_failure status stderr =
                    failure ~class_:Tool_result.Runtime_failure
                      (Printf.sprintf "remote read of the patch source failed (%s) on endpoint %s: %s"
-                        (describe_status status) (Keeper_sandbox_remote.name endpoint)
+                        (Process_exit_text.short status) (Keeper_sandbox_remote.name endpoint)
                         (Exec_policy.truncate_for_log stderr))
                  in
                  let status, current, stderr =

@@ -303,16 +303,3 @@ let declared_root_writes ~config ~meta ?continuation_channel ?gate_context ?gate
     Keeper_tool_filesystem_remote_write.Replay_declared_root
       { endpoint_matches = replay_endpoint_matches ~approved; patch_source_matches; authorize }
 ;;
-
-let confined_write_is_keeper_playground
-      ~(config : Workspace.config)
-      ~(meta : keeper_meta)
-      confined
-  =
-  let normalized path =
-    Keeper_alerting_path.normalize_path_for_check_stripped path
-  in
-  String.equal
-    (normalized (Keeper_alerting_path.confined_root confined))
-    (normalized (Keeper_sandbox.host_root_abs_of_meta ~config meta))
-;;

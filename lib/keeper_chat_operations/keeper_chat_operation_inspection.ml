@@ -41,7 +41,7 @@ let read_batch_member_inputs db =
         else if rc = Sqlite3.Rc.ROW then
           let* input = Rows.retained_batch_input stmt in
           read (input :: acc)
-        else Error (Keeper_chat_operation_store.Store_unavailable (sqlite_error db "inspect durable batch member inputs" rc))
+        else Error (Keeper_chat_operation_store.Store_unavailable (Sqlite_file.failure db "inspect durable batch member inputs" rc))
       in read [])
 ;;
 
@@ -102,7 +102,7 @@ let inspect_store_with ~scope ~path =
                 | All_durable_records -> true
                 | Outstanding_integrity_audit | Pending_inputs -> not (Operation.is_terminal operation.state) in
               read (if keep then operation :: acc else acc)
-            else Error (Keeper_chat_operation_store.Store_unavailable (sqlite_error db "inspect durable operations" rc))
+            else Error (Keeper_chat_operation_store.Store_unavailable (Sqlite_file.failure db "inspect durable operations" rc))
           in read [])
     in
     let* batch_member_inputs =

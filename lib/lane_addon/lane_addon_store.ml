@@ -30,9 +30,6 @@ let protect f =
       Error (Printf.sprintf "file lock timeout (%s) on %s after %d attempts" caller path attempts)
 (* Also sync existing ancestors: they may have been created by a preceding
    attempt whose parent sync failed. A retry must establish the entire path. *)
-let sync_parent_directory parent =
-  let fd = Unix.openfile parent [Unix.O_RDONLY; Unix.O_CLOEXEC] 0 in
-  Fun.protect ~finally:(fun () -> Unix.close fd) (fun () -> Unix.fsync fd)
 let rec sync_existing_parent ~sync_parent directory =
   try sync_parent directory with
   | Unix.Unix_error (Unix.ENOENT, _, _) as exn ->
@@ -119,7 +116,7 @@ let write_with ~sync_parent t relative bytes = protect (fun () ->
   let path = Filename.concat t.root relative in
   durable_directory t ~sync_parent (Filename.dirname path);
   Fs_compat.save_file_atomic_strict path bytes)
-let write = write_with ~sync_parent:sync_parent_directory
+let write = write_with ~sync_parent:Directory_fsync.run
 (* A retained blob is JSON, one PNG file or one WAV file. The format names the
    file and the URI, so a PNG or a WAV is never kept under a .json name
    (#49804). *)
@@ -231,14 +228,14 @@ let promote_flat_retained_file t kind hash = protect (fun () ->
      | Flat_verified ->
        let canonical_dir = Filename.dirname canonical_abs in
        let flat_dir = Filename.dirname flat_abs in
-       durable_directory t ~sync_parent:sync_parent_directory canonical_dir;
+       durable_directory t ~sync_parent:Directory_fsync.run canonical_dir;
        let* rechecked = owned_path_kind t canonical_relative in
        (match rechecked with
         | Fs_compat.Exact_missing ->
           (match Unix.rename flat_abs canonical_abs with
            | () ->
-             sync_parent_directory canonical_dir;
-             sync_parent_directory flat_dir;
+             Directory_fsync.run canonical_dir;
+             Directory_fsync.run flat_dir;
              Ok Flat_promoted
            | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
              let* raced = owned_path_kind t canonical_relative in
@@ -256,7 +253,7 @@ let promote_flat_retained_file t kind hash = protect (fun () ->
            | Some _ ->
              (try Unix.unlink flat_abs
               with Unix.Unix_error (Unix.ENOENT, _, _) -> ());
-             sync_parent_directory flat_dir;
+             Directory_fsync.run flat_dir;
              Ok Flat_deduplicated)
         | Fs_compat.Exact_unknown | Fs_compat.Exact_kind (Unix.S_DIR | Unix.S_CHR
             | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK) ->
@@ -576,7 +573,7 @@ type binding_write_error =
 let save_binding_staged_with ~replace_file t ~instance_id json =
   let* path = protect (fun () ->
     let path = Filename.concat t.root (binding_path instance_id) in
-    durable_directory t ~sync_parent:sync_parent_directory (Filename.dirname path);
+    durable_directory t ~sync_parent:Directory_fsync.run (Filename.dirname path);
     Ok path) |> Result.map_error (fun detail -> Binding_rejected detail) in
   replace_file path (Yojson.Safe.to_string json)
   |> Result.map_error (fun failure -> Binding_publication_failed failure)
@@ -592,7 +589,7 @@ let remove_record_with ~sync_parent t relative = protect (fun () ->
   Ok ())
 let remove_binding_with ~sync_parent t ~instance_id =
   remove_record_with ~sync_parent t (binding_path instance_id)
-let remove_binding = remove_binding_with ~sync_parent:sync_parent_directory
+let remove_binding = remove_binding_with ~sync_parent:Directory_fsync.run
 let action_file request_id = Agent_core_sha256.hex request_id ^ ".json"
 let action_path ~instance_id ~request_id =
   Filename.concat actions_directory (Filename.concat (Agent_core_sha256.hex instance_id) (action_file request_id))
@@ -603,9 +600,9 @@ let save_record_with ~sync_parent t relative json = protect (fun () ->
   Fs_compat.save_file_atomic_strict path (Yojson.Safe.to_string json))
 let save_action_with ~sync_parent t ~instance_id ~request_id json =
   save_record_with ~sync_parent t (action_path ~instance_id ~request_id) json
-let save_action = save_action_with ~sync_parent:sync_parent_directory
+let save_action = save_action_with ~sync_parent:Directory_fsync.run
 let remove_action t ~instance_id ~request_id =
-  remove_record_with ~sync_parent:sync_parent_directory t (action_path ~instance_id ~request_id)
+  remove_record_with ~sync_parent:Directory_fsync.run t (action_path ~instance_id ~request_id)
 (* Keyed by the declaration id, not the instance id: an attach mints a new
    instance id, and a restarted worker must find what the host retained. *)
 let exact_request_directory ~declaration_id =
@@ -642,7 +639,7 @@ let exact_directory path =
      | Unix.S_DIR -> Ok Exact_directory_present
      | Unix.S_REG | S_CHR | S_BLK | S_LNK | S_FIFO | S_SOCK -> Ok Exact_directory_refused)
 let save_exact_request t ~declaration_id ~request_id json =
-  save_record_with ~sync_parent:sync_parent_directory t (exact_request_path ~declaration_id ~request_id) json
+  save_record_with ~sync_parent:Directory_fsync.run t (exact_request_path ~declaration_id ~request_id) json
 let tool_request_owner_path ~scope ~request_id =
   Filename.concat tool_request_owners_directory (Filename.concat (Agent_core_sha256.hex scope) (Agent_core_sha256.hex request_id ^ ".json"))
 let with_tool_request_owner_directory_serialization t ~directory_name work =
@@ -657,7 +654,7 @@ let with_tool_request_owner_serialization t ~scope work =
   with_tool_request_owner_directory_serialization t ~directory_name:(Agent_core_sha256.hex scope) work
 let save_tool_request_owner t ~scope ~request_id json =
   protect (fun () -> with_tool_request_owner_serialization t ~scope (fun () ->
-    save_record_with ~sync_parent:sync_parent_directory t (tool_request_owner_path ~scope ~request_id) json))
+    save_record_with ~sync_parent:Directory_fsync.run t (tool_request_owner_path ~scope ~request_id) json))
 let broadcasts_directory = "broadcasts"
 
 let broadcast_path ~instance_id ~request_id =
@@ -792,7 +789,7 @@ let binding_inventory_with ~sync_parent ~root =
         | Ok () -> issues
         | Error detail -> (directory,detail)::issues in
       { records=List.rev records; issues=List.rev issues; complete=issues=[] }
-let binding_inventory = binding_inventory_with ~sync_parent:sync_parent_directory
+let binding_inventory = binding_inventory_with ~sync_parent:Directory_fsync.run
 let sampling_directory instance_id = Filename.concat "sampling" (Agent_core_sha256.hex instance_id)
 let save_sampling_request t ~instance_id ~request_id json =
   write t (Filename.concat (sampling_directory instance_id) (Agent_core_sha256.hex request_id ^ ".json"))
@@ -837,7 +834,7 @@ let remove_instance_folder_with ~sync_parent t folder = protect (fun () ->
   forget_synced_directory_tree t path;
   sync_existing_parent ~sync_parent (Filename.dirname path);
   Ok ())
-let remove_instance_folder = remove_instance_folder_with ~sync_parent:sync_parent_directory
+let remove_instance_folder = remove_instance_folder_with ~sync_parent:Directory_fsync.run
 type record_verification = Visible | Durable
 (* [Republished]: the path names another file by the end of the read, so
    the bytes read belong to a file the path no longer names. *)
@@ -1089,7 +1086,7 @@ let save_tool_request_body t ~scope ~request_digest bytes =
     | Some observed ->
       if observed=bytes then Ok () else Error "existing request body differs from its content digest"
     | None ->
-      write_with ~sync_parent:sync_parent_directory t (tool_request_body_path ~scope ~request_digest) bytes))
+      write_with ~sync_parent:Directory_fsync.run t (tool_request_body_path ~scope ~request_digest) bytes))
 (* [rmdir] alone, never recursively: true when the directory was there and
    empty. *)
 let remove_empty_directory directory =
@@ -1328,7 +1325,7 @@ let prune_empty_tool_request_body_scopes t =
           entries
       in
       if !removed_count > 0 then
-        sync_existing_parent ~sync_parent:sync_parent_directory directory;
+        sync_existing_parent ~sync_parent:Directory_fsync.run directory;
       let* () = result in
       Ok !removed_count)
 
@@ -1471,7 +1468,7 @@ let read_binding_file path =
    publication of terminal records/absence before admitting replacement. *)
 let confirm_bindings_directory t =
   protect (fun () ->
-    sync_existing_parent ~sync_parent:sync_parent_directory (Filename.concat t.root bindings_directory);
+    sync_existing_parent ~sync_parent:Directory_fsync.run (Filename.concat t.root bindings_directory);
     Ok ())
 let binding_names directory = protect (fun () ->
   match Fs_compat.exact_path_kind directory with

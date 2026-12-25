@@ -128,16 +128,6 @@ let stream_response = function
 
 let stream_has_markdown stream = Option.is_some (stream_response stream)
 
-let same_text_response (a : Keeper_chat_events.text_response)
-    (b : Keeper_chat_events.text_response) =
-  match a, b with
-  | Keeper_chat_events.Observed_response a, Keeper_chat_events.Observed_response b ->
-    Int.equal a.response_generation b.response_generation
-    && Int.equal a.response_scope b.response_scope
-  | Keeper_chat_events.Server_text, Keeper_chat_events.Server_text -> true
-  | Keeper_chat_events.Observed_response _, Keeper_chat_events.Server_text
-  | Keeper_chat_events.Server_text, Keeper_chat_events.Observed_response _ ->
-    false
 
 let same_preview_wire ~target_wire wire =
   String.equal wire (Keeper_chat_slack_text.without_trailing_space target_wire)

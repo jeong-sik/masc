@@ -111,7 +111,9 @@ val read_with_deferred_snapshot_digest
 val keeper_id_of_filename : string -> string option
 (** Parse this store's filename suffix without filesystem access. *)
 
-val list_keeper_ids_for_keepers_dir : keepers_dir:string -> string list
+val list_present_keeper_ids : keepers_dir:string -> suffix:string -> string list
+(** The owners of [<id><suffix>] files in [keepers_dir], sorted. None when it
+    is no directory; [Sys_error] when it is one that cannot be listed. *)
 
 val list_keeper_ids_with_suffix :
   keepers_dir:string -> suffix:string -> (string list, string) result

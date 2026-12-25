@@ -93,8 +93,6 @@ val stream_response : stream -> Keeper_chat_events.text_response option
 
 val stream_has_markdown : stream -> bool
 
-val same_text_response : Keeper_chat_events.text_response -> Keeper_chat_events.text_response -> bool
-
 val same_preview_wire : target_wire:string -> String.t -> bool
 
 val preview_observation : stream -> target_wire:string -> same_wire:(string -> bool) -> Connector_laws.preview_observation

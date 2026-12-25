@@ -299,3 +299,6 @@ val observe_prefix_drops
   -> stream:bool
   -> prefix_verdict
   -> unit
+
+(** Whether a message's content calls a tool. *)
+val content_has_tool_use : 'source Types.content_block_with list -> bool

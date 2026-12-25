@@ -105,16 +105,6 @@ let path_for_keepers_dir ~keepers_dir ~keeper_id =
 let keeper_id_of_filename filename = Filename.chop_suffix_opt ~suffix filename
 ;;
 
-let list_keeper_ids_for_keepers_dir ~keepers_dir =
-  if not (Fs_compat.is_directory keepers_dir)
-  then []
-  else
-    Sys.readdir keepers_dir
-    |> Array.to_list
-    |> List.filter_map keeper_id_of_filename
-    |> List.sort String.compare
-;;
-
 let invalidation_reason_to_string = function
   | Source_changed -> "source_changed"
   | Source_unavailable -> "source_unavailable"

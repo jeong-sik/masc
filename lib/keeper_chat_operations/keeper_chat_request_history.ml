@@ -194,7 +194,7 @@ let request_index_slice db index ~next_sequence ~scan_limit =
                 Error (Keeper_chat_operation_store.Integrity_error "request index sender is not text")
             in
             read (remaining - 1) (Int64.succ sequence) candidates
-        else Error (Keeper_chat_operation_store.Store_unavailable (sqlite_error db operation rc))
+        else Error (Keeper_chat_operation_store.Store_unavailable (Sqlite_file.failure db operation rc))
     in
     read scan_limit index.through_sequence index.candidates)
 ;;
@@ -214,7 +214,7 @@ let request_index_exact db ~sender ~validate_source cursor =
       else Error (Keeper_chat_operation_store.Integrity_error "indexed request admission no longer matches the journal")
     else if rc = Sqlite3.Rc.DONE
     then Error (Keeper_chat_operation_store.Integrity_error "indexed request no longer establishes the sender")
-    else Error (Keeper_chat_operation_store.Store_unavailable (sqlite_error db operation rc)))
+    else Error (Keeper_chat_operation_store.Store_unavailable (Sqlite_file.failure db operation rc)))
 ;;
 
 let request_index_page db index ~sender ~validate_source ~before ~limit =

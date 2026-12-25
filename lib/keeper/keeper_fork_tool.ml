@@ -8,10 +8,7 @@ module Context = Keeper_tool_call_log_context
 
 open Result.Syntax
 let io f = Systhread_host.run ~label:"keeper-fork-request" f
-let refuse detail =
-  Error (Result_of_call.failure ~class_:Tool_result.Policy_rejection
-           ~effect_disposition:Tool_result.Proven_pre_effect detail)
-;;
+let refuse detail = Error (Result_of_call.refused detail)
 let policy = function Ok x -> Ok x | Error why -> refuse why
 
 let stored ?mutation = function

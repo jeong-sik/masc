@@ -42,11 +42,11 @@ let load_canonical_bytes_strict path =
               || opened.Unix.st_ino <> path_stats.Unix.st_ino
            then Error (changed_while_read ())
            else (
-             let identity = canonical_identity_of_stats opened in
-             match Fd_read_exact.read fd ~length:identity.size with
+             let identity = File_version_cache.version_of_stats opened in
+             match Fd_read_exact.read fd ~length:identity.File_version_cache.size with
              | None -> Error (changed_while_read ())
              | Some content ->
-               if canonical_identity_equal identity (canonical_identity_of_stats (Unix.fstat fd))
+               if File_version_cache.same_version identity (File_version_cache.version_of_stats (Unix.fstat fd))
                then Ok (Some (identity, content))
                else Error (changed_while_read ())))
        with
@@ -79,7 +79,7 @@ let known_of_summary summary =
 
 (* The head on disk now, parsed, with the identity of the file read. *)
 let parsed_canonical ~canonical_path
-  : ((canonical_identity * Objects.head) option, checkpoint_load_error) result =
+  : ((File_version_cache.version * Objects.head) option, checkpoint_load_error) result =
   match load_canonical_bytes_strict canonical_path with
   | Error _ as error -> error
   | Ok None -> Ok None
@@ -234,7 +234,7 @@ let remove_undecodable_canonical ~(session_dir : string) ~(session_id : string)
           let canonical_path = agent_core_checkpoint_path ~session_dir ~session_id in
           let unlink_and_sync () =
             Unix.unlink canonical_path;
-            match Keeper_fs_durable_directory.fsync_directory session_dir with
+            match Directory_fsync.run session_dir with
             | () -> Ok (Removed { undecodable })
             | exception ((Unix.Unix_error _ | Fun.Finally_raised _) as exn) ->
               Error (Removal_durability_unknown (Printexc.to_string exn))

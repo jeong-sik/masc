@@ -1,0 +1,59 @@
+(** Who presents a channel. The timetable names a presenter, and a shift can put
+    another in their stead or say that they let the programme go.
+    [Radio_shifts_laws] decides, and never gives one presenter two channels at
+    the same instant. *)
+
+type t = {
+  channel : Radio_station.Config.channel;
+  on_air : Radio_station.Schedule.on_air;
+  presenter : string option;
+  shift : Radio_store_shifts.kept option;
+      (** The shift that names them, or that says why nobody presents. Its
+          status and note are those that the next {!tidy} would write. *)
+}
+
+val now :
+  Radio_store_database.t -> Radio_station.Config.t -> Radio_station.Config.channel -> at:float -> (t, string) result
+
+val key : t -> (string option, string) result
+(** The name of this programme for whatever is made for it. Another presenter or
+    another booking is another programme. None between two programmes and on a
+    closed channel. *)
+
+(** {1 One presenter among the channels} *)
+
+val channel_of :
+  Radio_store_database.t -> Radio_station.Config.t -> string -> at:float ->
+  (Radio_station.Config.channel option, string) result
+(** The channel that they present. *)
+
+val shift_of :
+  Radio_store_database.t -> Radio_station.Config.t -> string -> at:float ->
+  (Radio_store_shifts.kept option, string) result
+(** The shift that they are on, unless the timetable took it away since. *)
+
+val elsewhere :
+  Radio_store_database.t -> Radio_station.Config.t -> channel:string -> at:float -> (string list, string) result
+(** Everybody who presents another channel. *)
+
+val in_the_way :
+  Radio_store_database.t -> Radio_station.Config.t -> host:string -> channel:string -> start:int -> until:int ->
+  (string option, string) result
+(** Another channel that has them in these hours, by a shift or by the
+    timetable. *)
+
+(** {1 What a tick writes} *)
+
+val tidy :
+  Radio_store_database.writing -> Radio_station.Config.t -> was_on_air:string list -> now:float -> (unit, string) result
+(** After the station was changed. The channels in [was_on_air] that are closed
+    or gone leave the air. A shift ends when its programme is gone, or when its
+    presenter is no longer one of the station's. *)
+
+val enter :
+  Radio_store_database.writing -> Radio_station.Config.t -> Radio_station.Config.channel -> now:float ->
+  (t * string option, string) result
+(** Ends the shifts of the channel that are over, lets its presenter in and
+    notes which programme they are on the air with. Next to what {!now} says
+    comes the presenter who is in: nobody while the records still have them on
+    another channel. *)

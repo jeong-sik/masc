@@ -8,6 +8,7 @@ module Search = Radio_store_search
 module Seed = Radio_store_seed
 module Shifts = Radio_store_shifts
 module Standby = Radio_store_standby
+module Presenters = Radio_store_presenters
 module Signal = Radio_store_signal
 module Signals = Radio_store_signals
 module Piece = Radio_store_piece

@@ -19,3 +19,10 @@ Print Assumptions an_offer_that_lapses_has_passed.
 Print Assumptions who_passed_was_asked.
 Print Assumptions a_relief_that_comes_settles_it.
 Print Assumptions everybody_was_asked_before_nobody_comes.
+Print Assumptions a_reading_has_no_presenter.
+Print Assumptions who_took_the_shift_presents.
+Print Assumptions who_let_go_is_not_called_back.
+Print Assumptions nobody_has_two_microphones.
+Print Assumptions the_timetables_presenter_is_enough.
+Print Assumptions a_tick_does_not_change_who_presents.
+Print Assumptions a_presenter_enters_once.

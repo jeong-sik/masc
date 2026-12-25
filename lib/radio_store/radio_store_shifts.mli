@@ -71,5 +71,12 @@ val held_by : Radio_store_database.t -> kept -> string -> at:float -> planned:bo
 
 val released_by : Radio_store_database.t -> Radio_shifts_laws.shift -> string -> (bool, string) result
 
+val before : Radio_store_database.t -> Radio_shifts_laws.shift -> (Radio_shifts_laws.shift list, string) result
+(** What the place of this shift was before, the latest first. Notes are not
+    kept. *)
+
+val hours : Radio_store_database.t -> Radio_shifts_laws.shift -> (Radio_shifts_laws.shift list, string) result
+(** The shifts of the same presenter, on every channel, that meet this one. *)
+
 val programme : Radio_store_database.t -> string -> (string option, string) result
 (** The last programme that was on the air for a shift. *)

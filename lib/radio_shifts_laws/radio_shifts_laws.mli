@@ -11,6 +11,8 @@ val existsb : ('a1 -> bool) -> 'a1 list -> bool
 
 val forallb : ('a1 -> bool) -> 'a1 list -> bool
 
+val filter : ('a1 -> bool) -> 'a1 list -> 'a1 list
+
 val find : ('a1 -> bool) -> 'a1 list -> 'a1 option
 
 type status =
@@ -132,3 +134,58 @@ type relief =
 | Unanswered
 
 val relief_from : string list -> int -> int -> offer list -> relief
+
+type slot = { sl_start : int; sl_end : int; sl_title : string;
+              sl_host : string option; sl_open : bool; sl_empty : bool;
+              sl_reads : bool }
+
+val hosted : slot -> bool
+
+val names : slot -> string -> bool
+
+val of_slot : slot -> shift -> bool
+
+type timetable = string -> int -> slot option
+
+val still_planned : timetable -> shift -> bool
+
+val counts : slot -> shift -> bool
+
+val expected : status -> bool
+
+val without_presenter : shift -> shift
+
+val without_programme : shift -> shift
+
+val tidied : timetable -> (string -> bool) -> shift -> shift option
+
+type microphone = { mc_host : string option; mc_shift : shift option }
+
+val nobody : shift option -> microphone
+
+val promised : string -> slot -> string -> shift
+
+val by_timetable :
+  timetable -> shift list -> string -> slot -> shift option -> microphone
+
+val let_go : slot -> shift -> shift list -> bool
+
+val by_shift :
+  timetable -> shift list -> shift list -> string -> slot -> shift ->
+  microphone
+
+val still_here : (string -> bool) -> shift -> shift
+
+val presents :
+  timetable -> (string -> bool) -> shift list -> shift list -> string -> slot
+  -> shift option -> microphone
+
+type entrance =
+| Nobody_enters
+| Goes_on
+| Enters_anew of string
+| Takes_it_up of shift
+
+val entering : microphone -> entrance
+
+val opened : string -> slot -> string -> shift

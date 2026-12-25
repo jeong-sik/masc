@@ -43,7 +43,7 @@ type resolver =
   kind:kind -> media_type:string -> (reader, resolution_failure) result
 
 type original_reference =
-  { request_id : string; original_digest : string; execution_id : string }
+  { request_id : string; original_digest : Agent_core_sha256.t; execution_id : string }
 
 let original_reference original =
   { request_id = Keeper_media_reading_original.request_id original
@@ -405,7 +405,7 @@ let identity_json (identity : reader_identity) =
 
 let original_reference_json (original : original_reference) =
   `Assoc [ "request_id", `String original.request_id
-         ; "original_digest", `String original.original_digest
+         ; "original_digest", `String (Agent_core_sha256.to_hex original.original_digest)
          ; "execution_id", `String original.execution_id ]
 ;;
 

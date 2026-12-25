@@ -146,13 +146,15 @@ let test_public_origin_constructor_must_be_restorable () =
 
 let test_intent_and_exact_wait_link () =
   let request = exact () in
-  let intent = get (Approval.intent ~request_id:"original-a" ~request_digest:digest_a ~request) in
+  let request_digest = Agent_core_sha256.digest_string "the original body" in
+  let intent = get (Approval.intent ~request_id:"original-a" ~request_digest ~request) in
   let restored = get (Approval.intent_of_json (Approval.intent_to_json intent)) in
   check bool "complete immutable intent round trip" true (Approval.equal_intent intent restored);
   check string "original ID" "original-a" (Approval.original_request_id restored);
-  check string "original body digest" digest_a (Approval.original_request_digest restored);
+  check bool "original body digest" true
+    (Agent_core_sha256.equal request_digest (Approval.original_request_digest restored));
   check bool "exact Gate identity retained" true (Fingerprint.equal_exact_request request (Approval.request restored));
-  let other = get (Approval.intent ~request_id:"original-b" ~request_digest:digest_a ~request) in
+  let other = get (Approval.intent ~request_id:"original-b" ~request_digest ~request) in
   check bool "another original gets another intent identity" false
     (String.equal (Approval.intent_digest intent) (Approval.intent_digest other));
   let wait = get (Approval.wait intent ~approval_id:"approval-1" ~input_hash:(Fingerprint.input_hash request)) in

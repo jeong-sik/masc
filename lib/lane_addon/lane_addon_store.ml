@@ -1134,12 +1134,12 @@ let tool_request_owner_record t ~scope ~request_id =
   Ok (Option.join result)
 let load_tool_request_owner t ~scope ~request_id =
   serialized_tool_request_read t ~scope (fun () -> tool_request_owner_record t ~scope ~request_id)
+let tool_request_body_name request_digest = Agent_core_sha256.to_hex request_digest ^ ".json"
 let tool_request_body_path ~scope ~request_digest =
-  Filename.concat tool_request_bodies_directory (Filename.concat (digest scope) (request_digest ^ ".json"))
+  Filename.concat tool_request_bodies_directory
+    (Filename.concat (digest scope) (tool_request_body_name request_digest))
 let tool_request_body t ~scope ~request_digest =
-  let* () = if String_util.is_lowercase_sha256_hex request_digest then Ok ()
-    else Error "a request body is named by a SHA-256 digest" in
-  let name = request_digest ^ ".json" in
+  let name = tool_request_body_name request_digest in
   let* body = read_tool_request_scope ~namespace:tool_request_bodies_directory ~sync_parent:Unix.fsync t ~scope
     (fun ~owner_uid held names ->
       if not (List.mem name names) then Ok None
@@ -1164,7 +1164,7 @@ let load_tool_request t ~scope ~request_id ~name_body =
 let save_tool_request_body t ~scope ~request_digest bytes =
   (* Hashing a body of megabytes is work for the CPU pool, not for the fiber. *)
   let named = Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-    String.equal (digest bytes) request_digest) in
+    Agent_core_sha256.(equal (digest_string bytes) request_digest)) in
   let* () = if named then Ok ()
     else Error "a request body must be named by the digest of its bytes" in
   protect (fun () -> with_tool_request_owner_serialization t ~scope (fun () ->
@@ -1335,7 +1335,7 @@ let tool_requests_with_bodies t ~scope ~request_digest_of ~choose =
     let rec read acc = function
       | [] -> Ok (List.rev acc)
       | (_, _, request_digest) :: rest ->
-        let name = request_digest ^ ".json" in
+        let name = tool_request_body_name request_digest in
         if not (Hashtbl.mem present name) then read (None :: acc) rest
         else
           let* body =
@@ -1405,7 +1405,7 @@ let observe_tool_request_owner_metadata_with ~after_listing ~sync_file ~sync_par
           | Unknown_entry -> Error "unknown entry in original request namespace"
           | Record_entry ->
             let stem = Filename.chop_suffix name ".json" in
-            if not (String_util.is_lowercase_sha256_hex stem)
+            if Result.is_error (Agent_core_sha256.of_hex stem)
             then Error "observed original metadata filename is not a SHA-256 key"
             else
               let* bytes = read_owned_tool_request_bytes ~sync_file ~sync_parent ~owner_uid held name in
@@ -1432,7 +1432,7 @@ let fold_tool_request_owner_inventory_all_with ~check_staged ~serialize_scopes t
               if current=names then Ok acc
               else Error "original request scope membership changed during inventory"
             | directory_name::rest ->
-              if not (String_util.is_lowercase_sha256_hex directory_name) then
+              if Result.is_error (Agent_core_sha256.of_hex directory_name) then
                 Error "unknown directory in original request scope namespace"
               else
                 let read_scope () =
@@ -1501,7 +1501,7 @@ let prune_empty_tool_request_body_scopes t =
       let entries =
         Sys.readdir directory
         |> Array.to_list
-        |> List.filter String_util.is_lowercase_sha256_hex
+        |> List.filter (fun name -> Result.is_ok (Agent_core_sha256.of_hex name))
         |> List.sort String.compare
       in
       let removed_count = ref 0 in

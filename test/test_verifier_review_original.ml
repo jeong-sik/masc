@@ -85,7 +85,7 @@ let test_round_trip_preserves_lookup_and_image () =
   (* digest is stable across the round trip *)
   let d1 = match V.digest original with Ok d -> d | Error e -> failwith e in
   let d2 = match V.digest restored with Ok d -> d | Error e -> failwith e in
-  assert (String.equal d1 d2)
+  assert (Agent_core_sha256.equal d1 d2)
 
 let test_other_verification_original_is_rejected () =
   (* an original prepared for one verification must not apply to a different
@@ -105,7 +105,7 @@ let test_other_verification_original_is_rejected () =
        the value cannot be passed off as the first verification's original *)
     let d1 = match V.digest original with Ok d -> d | Error e -> failwith e in
     let d2 = match V.digest other with Ok d -> d | Error e -> failwith e in
-    assert (not (String.equal d1 d2));
+    assert (not (Agent_core_sha256.equal d1 d2));
     assert (not (String.equal (V.verification_id other) (V.verification_id original)))
   | Error detail -> failwith ("of_json rejected retagged original: " ^ detail)
 

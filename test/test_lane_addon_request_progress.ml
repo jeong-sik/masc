@@ -283,9 +283,10 @@ let test_fiber_with_a_domain_pool_loads_the_same_record () = with_store (fun roo
   let outside = load store in
   let inside = on_fiber_with_pool (fun () -> load store) in
   Alcotest.check json "request" outside.request inside.request;
-  Alcotest.(check string) "digest" outside.request_digest inside.request_digest;
+  let digest_text (record : Owner.retained) = Agent_core_sha256.to_hex record.request_digest in
+  Alcotest.(check string) "digest" (digest_text outside) (digest_text inside);
   let bodies = Filename.concat (Filename.concat root "tool-request-bodies") (Store.digest scope) in
-  let body = Filename.concat bodies (outside.request_digest ^ ".json") in
+  let body = Filename.concat bodies (digest_text outside ^ ".json") in
   Out_channel.with_open_bin body (fun channel -> Out_channel.output_string channel "{\"input\":\"another\"}");
   let error value = match value with
     | Error error -> Owner.error_to_string error
@@ -506,7 +507,7 @@ let test_progress_rewrites_only_the_record_and_its_size_ignores_the_request () =
 
 let test_an_interrupted_retain_is_completed_by_the_next_retain () = with_store (fun root store ->
   let bytes = Yojson.Safe.to_string (get (Lane_addon_action.canonical request)) in
-  get (Store.save_tool_request_body store ~scope ~request_digest:(Store.digest bytes) bytes);
+  get (Store.save_tool_request_body store ~scope ~request_digest:(Agent_core_sha256.digest_string bytes) bytes);
   let body = body_path root in
   let identity = Unix.stat body in
   Alcotest.(check bool) "a body no record names is not an original request" true
@@ -519,7 +520,7 @@ let test_an_interrupted_retain_is_completed_by_the_next_retain () = with_store (
 
 let test_a_corrupted_orphan_body_cannot_be_published_by_retain () = with_store (fun root store ->
   let bytes = Yojson.Safe.to_string (get (Lane_addon_action.canonical request)) in
-  get (Store.save_tool_request_body store ~scope ~request_digest:(Store.digest bytes) bytes);
+  get (Store.save_tool_request_body store ~scope ~request_digest:(Agent_core_sha256.digest_string bytes) bytes);
   let body = body_path root in
   let corrupted = "changed before any record named it" in
   save body corrupted;
@@ -557,7 +558,8 @@ let test_a_record_without_its_body_is_an_error_not_absence () = with_store (fun 
   save body (original ^ " ");
   refused "a changed body";
   save body original;
-  let named bytes = get (Store.save_tool_request_body store ~scope ~request_digest:(Store.digest bytes) bytes);
+  let named bytes = get (Store.save_tool_request_body store ~scope
+      ~request_digest:(Agent_core_sha256.digest_string bytes) bytes);
     get (Store.save_tool_request_owner store ~scope ~request_id (replace "request_digest" (`String (Store.digest bytes)) wire)) in
   named {|{"z":1,"a":2}|};
   refused "a body that is not canonical JSON";
@@ -621,17 +623,16 @@ let test_staged_successor_input_survives_publication_cuts () = with_store (fun r
     ~installation_id:pending.installation_id ~package_id:pending.package_id ~tool:pending.tool
     ~summary:`Null ~request:restored);
   let child=some (owned (Owner.load ~store:(reopen ()) ~scope:child_scope ~request_id:child_id)) in
-  Alcotest.(check string) "child publication names the staged digest" successor.request_digest child.request_digest;
+  Alcotest.(check string) "child publication names the staged digest" successor.request_digest
+    (Agent_core_sha256.to_hex child.request_digest);
   let acknowledged=stored store pending (Progress.Successor_observed child_id) in
   check_events "restart preserves the same child acknowledgement" (events acknowledged) (load (reopen ()));
-  let path=Filename.concat root (Store.tool_request_body_path ~scope:child_scope ~request_digest:successor.request_digest) in
+  let path=Filename.concat root (Store.tool_request_body_path ~scope:child_scope ~request_digest:child.request_digest) in
   let bytes=Fs_compat.load_file path in
   let refuses ()=Alcotest.(check bool) "missing or changed staged input cannot be reconstructed" true
     (Result.is_error (Owner.load_successor_request ~store:(reopen ()) ~scope:child_scope successor)) in
   save path (bytes ^ " "); refuses ();
-  Sys.remove path; refuses ();
-  Alcotest.(check bool) "a digest cannot address an arbitrary path" true
-    (Result.is_error (Store.load_tool_request_body store ~scope:child_scope ~request_digest:"../outside")))
+  Sys.remove path; refuses ())
 
 module Approval = Lane_addon_request_approval
 module Fingerprint = Keeper_approval_request_fingerprint

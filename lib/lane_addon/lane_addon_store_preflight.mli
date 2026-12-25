@@ -55,7 +55,8 @@ type decoder =
 
 type tool_request_reader = scope:string -> request_id:string ->
   (Lane_addon_tool_request_owner.retained option, string) result
-type request_body_reader = scope:string -> request_digest:string -> (Yojson.Safe.t, string) result
+type request_body_reader =
+  scope:string -> request_digest:Agent_core_sha256.t -> (Yojson.Safe.t, string) result
 type tool_request_scope_reader = scope:string ->
   (Lane_addon_tool_request_owner.retained list, string) result
 type tool_request_records_reader = scope:string ->

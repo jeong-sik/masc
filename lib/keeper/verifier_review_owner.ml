@@ -28,7 +28,7 @@ let summary_of (original : V.t) : (Yojson.Safe.t, string) result =
       [ "schema", `String V.schema
       ; "verification_id", `String (V.verification_id original)
       ; "attempt", `Int (V.attempt original)
-      ; "original_digest", `String digest
+      ; "original_digest", `String (Agent_core_sha256.to_hex digest)
       ])
 
 type retain_error =
@@ -138,7 +138,7 @@ let retained_of_record ~installation_id ~package_id (record : Owner.retained) =
   if not (String.equal record.request_id key)
   then Error (Printf.sprintf "the record at key %s holds the original of %s" record.request_id key)
   else if not (String.equal record.tool tool_name
-    && String.equal record.request_digest digest
+    && Agent_core_sha256.equal record.request_digest digest
     && Yojson.Safe.equal record.summary summary)
   then Error (Printf.sprintf "the record at key %s does not describe the original it holds" key)
   else if not (String.equal record.installation_id installation_id
@@ -277,7 +277,8 @@ let result_of_json json =
 let judgment_to_json ~original ~notes result =
   let* digest=V.digest original in
   Ok (`Assoc ["schema",`String "verifier_host_judgment/v1";
-    "original_digest",`String digest;"result",result_to_json result;"notes",`String notes])
+    "original_digest",`String (Agent_core_sha256.to_hex digest);
+    "result",result_to_json result;"notes",`String notes])
 
 let judgment_of_json ~original json =
   let* digest=V.digest original in
@@ -285,7 +286,7 @@ let judgment_of_json ~original json =
   | `Assoc fields when List.sort String.compare (List.map fst fields)=
       ["notes";"original_digest";"result";"schema"]
       && List.assoc "schema" fields=`String "verifier_host_judgment/v1"
-      && List.assoc "original_digest" fields=`String digest ->
+      && List.assoc "original_digest" fields=`String (Agent_core_sha256.to_hex digest) ->
     let* result=result_of_json (List.assoc "result" fields) in
     (match result.AR.verdict,List.assoc "notes" fields with
      | Some _,`String notes when String.trim notes<>"" -> Ok (result,notes)
@@ -471,7 +472,7 @@ let next_attempt ~store ~verification_id ~installation_id ~package_id ~lookup =
   let retain_child parent successor child =
     let* digest = V.digest child |> Result.map_error (fun d -> Corrupt_original d) in
     if not (V.is_successor_of ~parent:parent.original child)
-      || successor.Progress.request_digest<>digest then
+      || successor.Progress.request_digest<>Agent_core_sha256.to_hex digest then
       Error (Corrupt_original "verifier successor changed its question or intended input")
     else
       let* () = retain ~store ~verification_id ~attempt:(V.attempt child)
@@ -553,7 +554,7 @@ let frontier_retained ~store ~verification_id ~installation_id ~package_id =
       let* digest = V.digest child.original |> Result.map_error (fun d -> Corrupt_original d) in
       if String.equal expected_key successor.request_id
          && V.is_successor_of ~parent:parent.original child.original
-         && String.equal successor.request_digest digest
+         && String.equal successor.request_digest (Agent_core_sha256.to_hex digest)
       then walk child tail
       else Error (Corrupt_original "verifier successor changed its question or intended input")
     | Progress.Subdividing (refusal, _), [] ->

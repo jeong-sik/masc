@@ -130,7 +130,7 @@ let test_stored_goal_preparation_and_actual_visual_lookup () = with_workspace (f
   let subject = A.goal_review_subject authority in
   let prepared = original authority in
   let store = Lane_addon_store.create ~root:(Filename.concat (Workspace.masc_dir config) "lane-addons") in
-  let digest = get (V.digest prepared) in
+  let digest = Agent_core_sha256.to_hex (get (V.digest prepared)) in
   owner_result (Owner.retain ~store ~scope:"goal-proof-original-fixture"
     ~request_id:subject.request_id ~installation_id:"goal-verifier-fixture" ~package_id:"goal-proof-fixture"
     ~tool:"goal_proof_review" ~summary:(`Assoc ["original_digest", `String digest]) ~request:(V.to_json prepared));
@@ -142,7 +142,8 @@ let test_stored_goal_preparation_and_actual_visual_lookup () = with_workspace (f
     Alcotest.(check string) "stored Goal prompt remains exact" (V.prompt prepared) (V.prompt restored);
     Alcotest.(check string) "stored system message remains exact"
       (V.system_instructions prepared) (V.system_instructions restored);
-    Alcotest.(check string) "full original digest remains exact" digest (get (V.digest restored));
+    Alcotest.(check string) "full original digest remains exact" digest
+      (Agent_core_sha256.to_hex (get (V.digest restored)));
     Alcotest.(check bool) "same full host capability admits original" true (admits restored authority);
     Alcotest.(check bool) "complete original evidence survives storage" true
       (Yojson.Safe.equal (V.to_json prepared) (V.to_json restored));
@@ -251,7 +252,7 @@ let test_reported_source_is_captured_without_changing_authority () =
     check_prompt_observation "full current report and source reach original" prepared
       (Ok (Some first));
     let captured = V.to_json prepared in
-    let digest = get (V.digest prepared) in
+    let digest = Agent_core_sha256.to_hex (get (V.digest prepared)) in
     let second = reported config goal_id ~value:"2/3"
       ~source:"https://example.com/frozen/second-evidence" in
     let fresh = authority config goal_id in
@@ -266,7 +267,7 @@ let test_reported_source_is_captured_without_changing_authority () =
     Alcotest.(check string) "later report cannot rerender captured prompt"
       (V.prompt prepared) (V.prompt restored);
     Alcotest.(check string) "later report cannot change original digest"
-      digest (get (V.digest restored));
+      digest (Agent_core_sha256.to_hex (get (V.digest restored)));
     (* The current schema still admits retained originals whose prompts were
        captured before reported-measurement context existed. *)
     let older = match captured with

@@ -222,7 +222,7 @@ let declared_original t retained =
   | Some declarations ->
     (match List.filter (fun (declaration : Runtime_schema.media_reader_decl) ->
         String.equal declaration.id old.id) declarations with
-     | [declaration] when String.equal (Original.declaration_digest declaration)
+     | [declaration] when Agent_core_sha256.equal (Original.declaration_digest declaration)
          (Original.declaration_digest old) -> Ok declaration
      | [] | [_] | _ :: _ :: _ -> Error (Media.Declaration_changed old.id))
 

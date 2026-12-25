@@ -768,7 +768,7 @@ let test_commit_unknown_recovers_exact_original () = with_workspace (fun config 
     let result=loaded (run store a 0) in
     let digest=get (V.digest first) in
     let before=`Assoc ["verification_id",`String verification_id;"phase",`String "awaiting"] in
-    let after=`Assoc ["original_digest",`String digest;"review",O.result_to_json result;
+    let after=`Assoc ["original_digest",`String (Agent_core_sha256.to_hex digest);"review",O.result_to_json result;
       "notes",`String (domain_notes result);"verification_id",`String verification_id;"phase",`String "rejected"] in
     let domain=ref before and commits=ref 0 and readable=ref true in
     let observe (_:P.change)=if !readable then Ok !domain else Error "the Task store is closed" in

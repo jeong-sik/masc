@@ -42,7 +42,8 @@ let decoder_name = function
 
 type tool_request_reader = scope:string -> request_id:string ->
   (Lane_addon_tool_request_owner.retained option, string) result
-type request_body_reader = scope:string -> request_digest:string -> (Yojson.Safe.t, string) result
+type request_body_reader =
+  scope:string -> request_digest:Agent_core_sha256.t -> (Yojson.Safe.t, string) result
 type tool_request_scope_reader = scope:string ->
   (Lane_addon_tool_request_owner.retained list, string) result
 type tool_request_records_reader = scope:string ->
@@ -782,7 +783,8 @@ let scan_with ?(validate_tool_request=(fun () ~read:_ ~read_scope:_ ~read_record
                     refused report
                       { path; decoder; delete
                       ; detail = Printf.sprintf "scope=%S request_id=%S request_digest=%s: %s"
-                          (Record.scope record) (Record.request_id record) (Record.request_digest record) detail } in
+                          (Record.scope record) (Record.request_id record)
+                          (Agent_core_sha256.to_hex (Record.request_digest record)) detail } in
                 (match
                    validate_tool_request ~read ~read_scope ~read_records ~read_body ~read_archive
                      original

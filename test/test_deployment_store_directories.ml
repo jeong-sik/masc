@@ -647,19 +647,19 @@ let owner_request_bytes = Yojson.Safe.to_string owner_request
 let tool_request_owner ~scope ~request_id ~schema ~request_digest =
   `Assoc ["schema", `String schema; "scope", `String scope; "request_id", `String request_id
          ; "installation_id", `String {|["configuration","curator"]|}; "package_id", `String "curator"
-         ; "tool", `String "read"; "request_digest", `String request_digest; "summary", `Null
+         ; "tool", `String "read"; "request_digest", `String (Agent_core_sha256.to_hex request_digest); "summary", `Null
          ; "progress", Lane_addon_request_progress.to_json Lane_addon_request_progress.captured]
 
 let test_lane_addon_tool_request_owners () = with_lane_store (fun base root ->
   let path id = grouped root Lane_addon_store.tool_request_owners_directory ~group:"scope" ~id in
-  let request_digest = Lane_addon_store.digest owner_request_bytes in
+  let request_digest = Agent_core_sha256.digest_string owner_request_bytes in
   let body = Filename.concat root (Lane_addon_store.tool_request_body_path ~scope:"scope" ~request_digest) in
   Fs_compat.mkdir_p (Filename.dirname body);
   write body owner_request_bytes;
   let owner = tool_request_owner ~scope:"scope" ~schema:"lane.addon.tool-request-owner.v4" in
   put (path "current") (owner ~request_id:"current" ~request_digest);
   put (path "without-body")
-    (owner ~request_id:"without-body" ~request_digest:(Lane_addon_store.digest "a body never published"));
+    (owner ~request_id:"without-body" ~request_digest:(Agent_core_sha256.digest_string "a body never published"));
   (* Records of an earlier schema, which carry the request, are refused. *)
   let carrying_request ~request_id ~schema =
     match tool_request_owner ~scope:"scope" ~request_id ~schema ~request_digest with
@@ -697,7 +697,7 @@ let test_a_record_settled_while_it_is_checked_is_absent () = with_lane_store (fu
   let path id = grouped root Lane_addon_store.tool_request_owners_directory ~group:"scope" ~id in
   let body_of request =
     let bytes = Yojson.Safe.to_string request in
-    let request_digest = Lane_addon_store.digest bytes in
+    let request_digest = Agent_core_sha256.digest_string bytes in
     let body = Filename.concat root (Lane_addon_store.tool_request_body_path ~scope:"scope" ~request_digest) in
     Fs_compat.mkdir_p (Filename.dirname body);
     write body bytes;
@@ -720,7 +720,7 @@ let test_a_record_settled_while_it_is_checked_is_absent () = with_lane_store (fu
 let test_body_reuse_observes_current_bytes () =
   let module Reader=Lane_addon_tool_request_owner.Published_reader in
   let scope="scope" in
-  let request_digest=Lane_addon_store.digest owner_request_bytes in
+  let request_digest=Agent_core_sha256.digest_string owner_request_bytes in
   let current=ref (Ok (Some owner_request_bytes)) and reads=ref 0 in
   let reader=Reader.create ~read_body:(fun ~scope:read_scope ~request_digest:read_digest ->
     incr reads;
@@ -746,7 +746,7 @@ let test_body_reuse_observes_current_bytes () =
 let test_body_changed_between_records_is_refused () =
   List.iter (fun remove -> with_lane_store (fun base root ->
     let scope="scope" in
-    let request_digest=Lane_addon_store.digest owner_request_bytes in
+    let request_digest=Agent_core_sha256.digest_string owner_request_bytes in
     let body=Filename.concat root (Lane_addon_store.tool_request_body_path ~scope ~request_digest) in
     Fs_compat.mkdir_p (Filename.dirname body);
     write body owner_request_bytes;
@@ -773,7 +773,7 @@ let test_body_changed_between_records_is_refused () =
 let test_a_record_read_again_from_the_same_bytes_is_the_same_record () = with_lane_store (fun base root ->
   let scope="scope" in
   let path id = grouped root Lane_addon_store.tool_request_owners_directory ~group:scope ~id in
-  let request_digest=Lane_addon_store.digest owner_request_bytes in
+  let request_digest=Agent_core_sha256.digest_string owner_request_bytes in
   let body=Filename.concat root (Lane_addon_store.tool_request_body_path ~scope ~request_digest) in
   Fs_compat.mkdir_p (Filename.dirname body);
   write body owner_request_bytes;

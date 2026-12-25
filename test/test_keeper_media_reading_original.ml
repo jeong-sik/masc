@@ -150,7 +150,8 @@ let test_complete_round_trip () = with_fixture @@ fun fixture ->
   let body_path = Filename.concat (Store.root fixture.store)
       (Store.tool_request_body_path ~scope:Owner.scope ~request_digest:record.request_digest) in
   let body_bytes = load body_path in
-  check string "actual canonical body digest" (Original.original_digest value) (Store.digest body_bytes);
+  check string "actual canonical body digest"
+    (Agent_core_sha256.to_hex (Original.original_digest value)) (Store.digest body_bytes);
   let disk = Yojson.Safe.from_string body_bytes in
   json_equal "integral host budget is stored as an integer" (`Int 15) (at ["capture"; "launch"; "budget_sec"] disk);
   let restored = original (Original.restore record) in
@@ -227,7 +228,7 @@ let test_captured_bytes_cannot_be_rebound () = with_fixture @@ fun fixture ->
     (String.equal (Original.request_id value) (Original.request_id overlap));
   List.iter (fun (label, changed) ->
     check bool (label ^ " changes semantic digest without changing ID or revision") false
-      (String.equal (Original.declaration_digest declaration) (Original.declaration_digest changed)))
+      (Agent_core_sha256.equal (Original.declaration_digest declaration) (Original.declaration_digest changed)))
     ["command", {declaration with command="another-command"};
      "argument bytes", {declaration with args=[""; "--stdio"; "value with spaces"]};
      "ordered support", {declaration with media_types=[other_mime; mime; mime]}]
@@ -242,7 +243,8 @@ let test_valid_looking_wrong_subject_cannot_hide_unknown () = with_fixture @@ fu
   let reread = match generic (Generic.load ~store:fixture.store ~scope:Owner.scope ~request_id:record.request_id) with
     | Some record -> record | None -> fail "altered summary erased the record" in
   check_unknown reread;
-  check string "body digest remains unchanged" record.request_digest reread.request_digest;
+  check bool "body digest remains unchanged" true
+    (Agent_core_sha256.equal record.request_digest reread.request_digest);
   json_equal "body remains unchanged" record.request reread.request;
   rejects "valid-looking different subject cannot filter away the unknown original"
     (Owner.discover_subject ~store:fixture.store fixture.subject)

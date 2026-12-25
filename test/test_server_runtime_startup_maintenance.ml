@@ -449,7 +449,7 @@ let test_prune_settled_verifier_executions () =
    | Error err -> Alcotest.fail (Masc.Lane_addon_tool_request_owner.error_to_string err));
   let live_digest =
     match Masc.Lane_addon_tool_request_owner.request_digest live_req with
-    | Ok d -> d
+    | Ok d -> Agent_core_sha256.to_hex d
     | Error d -> Alcotest.fail d
   in
   let settled_old_digest = String.make 64 'b' in

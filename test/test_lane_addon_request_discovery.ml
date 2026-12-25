@@ -47,17 +47,15 @@ let test_restart_discovers_original_input_progress_and_scope () = with_store (fu
     (Owner.Record.installation_id restored))
 
 (* One read of a scope carries every record with the body it names. *)
-let is_digest digest =
-  String.length digest = 64
-  && String.for_all (fun c -> (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) digest
 let request_digest_of = function
   | `Assoc fields -> (match List.assoc_opt "request_digest" fields with
-      | Some (`String digest) when is_digest digest -> Ok digest
+      | Some (`String digest) -> Agent_core_sha256.of_hex digest
+        |> Result.map_error Agent_core_sha256.hex_error_to_string
       | Some _ | None -> Error "original request record names no request digest")
   | _ -> Error "invalid original request record"
 let body_path store digest =
   Filename.concat (Store.root store)
-    (Filename.concat "tool-request-bodies" (Filename.concat (Store.digest scope) (digest ^ ".json")))
+    (Store.tool_request_body_path ~scope ~request_digest:digest)
 let scope_rows ?(scope=scope) ?digest_of store () =
   Store.tool_request_scope_with_bodies store ~scope
     ~request_digest_of:(Option.value digest_of ~default:request_digest_of)
@@ -179,11 +177,11 @@ let test_reload_keeps_the_verified_body_and_refuses_another_digest () = with_sto
   Alcotest.check json "reload carries the body the first load verified" request reloaded.request;
   let other = some (owned (load store "b")) in
   Alcotest.(check bool) "the other original names another body" false
-    (String.equal other.request_digest original.request_digest);
+    (Agent_core_sha256.equal other.request_digest original.request_digest);
   let record = Yojson.Safe.from_file (path root "a") in
   let renamed = match record with
     | `Assoc fields -> `Assoc (List.map (fun (key,value) ->
-        if key="request_digest" then key,`String other.request_digest else key,value) fields)
+        if key="request_digest" then key,`String (Agent_core_sha256.to_hex other.request_digest) else key,value) fields)
     | _ -> Alcotest.fail "original record is not an object" in
   save (path root "a") (Yojson.Safe.to_string renamed);
   (match Owner.reload ~store original with

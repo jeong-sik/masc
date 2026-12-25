@@ -833,7 +833,8 @@ let test_actual_goal_commit_reply_loss_and_conflict () =
         | Some record -> record | None -> Alcotest.fail "actual Goal proof vanished" in
       let before = Goal_verification.record_to_yojson (read ()) in
       let after = `Assoc ["schema", `String "goal_proof_commit/v1";
-        "original_digest", `String (get (V.digest original)); "receipt", judgment] in
+        "original_digest", `String (Agent_core_sha256.to_hex (get (V.digest original)));
+        "receipt", judgment] in
       let applications = ref 0 and readable = ref true in
       let observe (_:P.change) =
         if not !readable then Error "Goal store closed" else

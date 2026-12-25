@@ -71,7 +71,7 @@ val production_readers_with_runner :
     for deterministic verification. *)
 
 type original_reference = private
-  { request_id : string; original_digest : string; execution_id : string }
+  { request_id : string; original_digest : Agent_core_sha256.t; execution_id : string }
 val original_reference : Keeper_media_reading_original.t -> original_reference
 
 type reading = private

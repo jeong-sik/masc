@@ -65,7 +65,7 @@ let test_successor_is_named () = with_store (fun root store ->
   let parent = retain store ~scope:any_scope "parent" in
   let parent = advance store parent Progress.Dispatch_intended in
   let parent = advance store parent (Progress.Refused {stage=Progress.Execution;evidence=`String "too large"}) in
-  let digest = get (Owner.request_digest (request "child")) in
+  let digest = Agent_core_sha256.to_hex (get (Owner.request_digest (request "child"))) in
   let parent = advance store parent (Progress.Successor_intended {request_id="child";request_digest=digest}) in
   ignore (advance store parent (Progress.Successor_observed "child"));
   settle store child;
@@ -185,7 +185,7 @@ let test_retired_scopes_do_not_abort_sweep_and_prune_empty_dirs () =
     let parent = retain store ~scope "retired-parent" in
     let parent = advance store parent Progress.Dispatch_intended in
     let parent = advance store parent (Progress.Refused { stage = Progress.Execution; evidence = `String "retry" }) in
-    let digest = get (Owner.request_digest (request "retired-child")) in
+    let digest = Agent_core_sha256.to_hex (get (Owner.request_digest (request "retired-child"))) in
     let parent = advance store parent (Progress.Successor_intended { request_id = "retired-child"; request_digest = digest }) in
     ignore (advance store parent (Progress.Successor_observed "retired-child"));
     settle store child;

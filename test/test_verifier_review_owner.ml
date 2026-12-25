@@ -193,7 +193,7 @@ let routing_fixture ?(summary_edit=Fun.id) ?(body_edit=Fun.id) ?(supported=false
     replace_field "schema" (`String "unrecognised-review-original") (V.to_json original) in
   let request = body_edit request in
   let request = fixture_get (Masc.Lane_addon_action.canonical request) in
-  let digest = fixture_get (Raw_owner.request_digest request) in
+  let digest = Agent_core_sha256.to_hex (fixture_get (Raw_owner.request_digest request)) in
   let schema = Yojson.Safe.Util.member "schema" request in
   let summary = summary_edit (`Assoc ["schema",schema;"verification_id",`String summary_id;
     "attempt",`Int 0;"original_digest",`String digest]) in
@@ -445,10 +445,10 @@ let test_retained_commits_check_each_record_they_read () =
   let body =
     fixture_get (Masc.Lane_addon_action.canonical (V.to_json (make_original ~verification_id:"vrf-read" ~attempt:1)))
     |> Yojson.Safe.to_string in
-  let request_digest = Store.digest body in
+  let request_digest = Agent_core_sha256.digest_string body in
   ignore (fixture_get (Store.save_tool_request_body store ~scope:O.scope ~request_digest body));
   (match Store.save_tool_request_owner store ~scope:O.scope ~request_id
-    (replace_field "request_digest" (`String request_digest) record) with
+    (replace_field "request_digest" (`String (Agent_core_sha256.to_hex request_digest)) record) with
    | Ok () -> ()
    | Error detail -> failwith ("record edit failed: " ^ detail));
   (match O.retained_commits ~store ~verification_id:"vrf-read" ~installation_id:"i" ~package_id:"p" with
@@ -780,7 +780,7 @@ let test_an_original_is_hashed_on_the_pool () =
   let before = seals () in
   let original = prepare () in
   assert (seals () = before + 1);
-  assert (String.equal (digest original) (digest in_place));
+  assert (Agent_core_sha256.equal (digest original) (digest in_place));
   let named, saved = written () in
   (match O.retain ~store ~verification_id ~attempt:0 ~installation_id:"i" ~package_id:"p" original with
    | Ok () -> ()

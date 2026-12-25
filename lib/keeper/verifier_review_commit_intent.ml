@@ -47,7 +47,7 @@ let decode ~original ~judgment ~authority (change:P.change) =
       ["authority_actor";"notes";"original_digest";"producer";"review";"schema";
        "started_at";"task_id";"verification_id"]
       && member "schema" change.after=`String "verifier_domain_commit/v1"
-      && member "original_digest" change.after=`String original_digest
+      && member "original_digest" change.after=`String (Agent_core_sha256.to_hex original_digest)
       && member "verification_id" change.after=`String verification_id
       && member "task_id" change.after=`String task_id
       && member "producer" change.after=`String (Verifier_review_original.review_request original).AR.agent_name
@@ -88,7 +88,8 @@ let prepare ~original ~judgment ~authority ~before =
   let* original_digest=V.digest original in
   let request=V.review_request original in
   let after=`Assoc ["schema",`String "verifier_domain_commit/v1";
-    "original_digest",`String original_digest;"verification_id",`String (V.verification_id original);
+    "original_digest",`String (Agent_core_sha256.to_hex original_digest);
+    "verification_id",`String (V.verification_id original);
     "task_id",`String request.AR.task_id;"producer",`String request.agent_name;
     "authority_actor",`String (Masc_domain.completion_authority_actor authority);
     "review",O.result_to_json result;"notes",`String notes;"started_at",`String started_at] in

@@ -27,7 +27,7 @@ let read ~base_path =
         let request = Approval.request intent in
         if not (String.equal (Approval.original_request_id intent)
                   (Owner.Record.request_id record)
-                && String.equal (Approval.original_request_digest intent)
+                && Agent_core_sha256.equal (Approval.original_request_digest intent)
                   (Owner.Record.request_digest record)
                 && String.equal (Fingerprint.base_path request) base_path)
         then Error (Owner.Invalid_request

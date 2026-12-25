@@ -106,7 +106,7 @@ let corrupt_semantic_body fixture =
   let bytes = Yojson.Safe.to_string request in
   let digest = Store.digest bytes in
   get (Store.save_tool_request_body fixture.store ~scope:Media_owner.scope
-    ~request_digest:digest bytes);
+    ~request_digest:(Agent_core_sha256.digest_string bytes) bytes);
   let summary = replace "original_digest" (`String digest) fixture.retained.summary in
   let record = Owner.to_json fixture.retained
     |> replace "request_digest" (`String digest)
@@ -114,7 +114,8 @@ let corrupt_semantic_body fixture =
   get (Store.save_tool_request_owner fixture.store ~scope:Media_owner.scope
     ~request_id:fixture.retained.request_id record);
   let loaded = generic_load fixture in
-  check string "generic reader verified the replacement body digest" digest loaded.request_digest;
+  check string "generic reader verified the replacement body digest" digest
+    (Agent_core_sha256.to_hex loaded.request_digest);
   check bool "generic reader restored the complete corrupt semantic body" true
     (Yojson.Safe.equal request loaded.request)
 
@@ -127,8 +128,8 @@ let corrupt_host_header fixture =
   let loaded = generic_load fixture in
   check string "generic reader accepts the well-formed foreign host identity"
     foreign loaded.installation_id;
-  check string "header corruption keeps the valid body digest"
-    fixture.retained.request_digest loaded.request_digest
+  check bool "header corruption keeps the valid body digest" true
+    (Agent_core_sha256.equal fixture.retained.request_digest loaded.request_digest)
 
 type output = { status : Unix.process_status; stdout : string; stderr : string }
 

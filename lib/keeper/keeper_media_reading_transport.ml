@@ -110,7 +110,7 @@ let make_link ~original ~not_sent (reference : Tool_output.artifact_ref) =
       && Option.is_none reference.answer_fingerprint) "invalid normalized media transport artifact" in
   let+ json = Lane_addon_json.canonical (`Assoc
     ["schema",`String link_schema;"request_id",`String (Original.request_id original);
-     "request_digest",`String (Original.original_digest original);
+     "request_digest",`String (Agent_core_sha256.to_hex (Original.original_digest original));
      "execution_id",`String (Original.execution_id original);"request_not_sent",`Bool not_sent;
      "artifact",Tool_output.normalized_artifact_ref_to_json reference]) in
   { reference; not_sent; json }
@@ -124,7 +124,8 @@ let link_of_json ~original json =
     let* () = checked in let* actual = text values key in
     require (actual=expected) ("media transport link differs in " ^ key)) (Ok ())
     ["schema",link_schema;"request_id",Original.request_id original;
-     "request_digest",Original.original_digest original;"execution_id",Original.execution_id original] in
+     "request_digest",Agent_core_sha256.to_hex (Original.original_digest original);
+     "execution_id",Original.execution_id original] in
   let* not_sent = bool values "request_not_sent" in
   let* reference = match Tool_output.normalized_artifact_ref_of_json (List.assoc "artifact" values) with
     | Tool_output.Decoded_normalized_artifact_ref reference -> Ok reference

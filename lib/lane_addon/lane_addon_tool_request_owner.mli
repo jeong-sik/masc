@@ -22,7 +22,7 @@ module Record : sig
   val installation_id : t -> string
   val package_id : t -> string
   val tool : t -> string
-  val request_digest : t -> string
+  val request_digest : t -> Agent_core_sha256.t
   val summary : t -> Yojson.Safe.t
   (** The consumer's canonical index of the request, fixed at {!retain}. The
       store does not read it; the consumer checks it against the request. *)
@@ -34,12 +34,12 @@ type retained = private {
   installation_id : string;
   package_id : string;
   tool : string;
-  request_digest : string;
+  request_digest : Agent_core_sha256.t;
   summary : Yojson.Safe.t;
   request : Yojson.Safe.t;
   progress : Lane_addon_request_progress.t;
 }
-val request_digest : Yojson.Safe.t -> (string, string) result
+val request_digest : Yojson.Safe.t -> (Agent_core_sha256.t, string) result
 (** The digest a record names a request by: of its canonical JSON bytes. *)
 val to_json : retained -> Yojson.Safe.t
 (** Complete immutable binding and progress metadata, without the original
@@ -143,14 +143,15 @@ val load_successor_request : store:Lane_addon_store.t -> scope:string ->
 module Published_reader : sig
   type t
   val create :
-    read_body:(scope:string -> request_digest:string -> (string option, string) result) -> t
+    read_body:(scope:string -> request_digest:Agent_core_sha256.t -> (string option, string) result) -> t
   (** A read-only decoder owned by one preflight scope scan. Every read calls
       the supplied port again. Only successful digest/JSON/canonical checks
       are reused, and only when the newly read bytes equal the verified bytes
       exactly, under the same scope and digest. Missing, changed and unreadable
       bodies cannot borrow a previous verdict. Discard the reader after the
       scope scan; it observes no live authority and authorizes no effects. *)
-  val request : t -> scope:string -> request_digest:string -> (Yojson.Safe.t, string) result
+  val request :
+    t -> scope:string -> request_digest:Agent_core_sha256.t -> (Yojson.Safe.t, string) result
   val read : t -> directory_name:string -> file_name:string -> Yojson.Safe.t -> (retained, string) result
   (** Decode the complete current record and its physical scope/file identity,
       then read its current body through {!request}. Returns the verified

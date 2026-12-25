@@ -63,7 +63,7 @@ val create :
 
 val original_subject : t -> subject
 val declaration : t -> Runtime_schema.media_reader_decl
-val declaration_digest : Runtime_schema.media_reader_decl -> string
+val declaration_digest : Runtime_schema.media_reader_decl -> Agent_core_sha256.t
 val launch : t -> Keeper_sandbox_remote.Stdio_request.binding
 val arguments : t -> Yojson.Safe.t
 val data_uri : t -> string
@@ -73,7 +73,7 @@ val task_id : t -> string option
 val continuation_channel : t -> Keeper_continuation_channel.t
 val request_id : t -> string
 val execution_id : t -> string
-val original_digest : t -> string
+val original_digest : t -> Agent_core_sha256.t
 (** SHA-256 of the complete canonical original JSON, including its request ID.
     The request ID itself hashes the complete capture before adding that ID. *)
 
@@ -86,7 +86,7 @@ val of_json : Yojson.Safe.t -> (t, error) result
 
 val summary : t -> Yojson.Safe.t
 val summary_subject :
-  request_id:string -> request_digest:string -> Yojson.Safe.t ->
+  request_id:string -> request_digest:Agent_core_sha256.t -> Yojson.Safe.t ->
   (subject, error) result
 (** Validate the complete summary schema, request/execution ID and digest
     forms, and bind its request ID/body digest to the actual discovered record

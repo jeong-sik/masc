@@ -18,7 +18,7 @@ let installation_of_id encoded =
 module Record = struct
   type t = {
     scope : string; request_id : string; installation_id : string;
-    package_id : string; tool : string; request_digest : string; summary : Yojson.Safe.t;
+    package_id : string; tool : string; request_digest : Agent_core_sha256.t; summary : Yojson.Safe.t;
     progress : Lane_addon_request_progress.t;
   }
   let scope r = r.scope
@@ -32,7 +32,7 @@ module Record = struct
 end
 type retained = {
   scope : string; request_id : string; installation_id : string;
-  package_id : string; tool : string; request_digest : string; summary : Yojson.Safe.t;
+  package_id : string; tool : string; request_digest : Agent_core_sha256.t; summary : Yojson.Safe.t;
   request : Yojson.Safe.t; progress : Lane_addon_request_progress.t;
 }
 let schema = "lane.addon.tool-request-owner.v4"
@@ -48,7 +48,7 @@ let named_body request =
   Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
     let+ request = Lane_addon_action.canonical request in
     let bytes = Yojson.Safe.to_string request in
-    request, bytes, Lane_addon_store.digest bytes)
+    request, bytes, Agent_core_sha256.digest_string bytes)
 let request_digest request = Result.map (fun (_, _, digest) -> digest) (named_body request)
 (* The record names its request by digest; the body is stored once beside it,
    so progress rewrites only this record. The summary is the consumer's own
@@ -56,7 +56,7 @@ let request_digest request = Result.map (fun (_, _, digest) -> digest) (named_bo
 let to_json (r : retained) = `Assoc ["schema", `String schema;
   "scope", `String r.scope; "request_id", `String r.request_id;
   "installation_id", `String r.installation_id; "package_id", `String r.package_id;
-  "tool", `String r.tool; "request_digest", `String r.request_digest; "summary", r.summary;
+  "tool", `String r.tool; "request_digest", `String (Agent_core_sha256.to_hex r.request_digest); "summary", r.summary;
   "progress", Lane_addon_request_progress.to_json r.progress]
 let with_request (r : Record.t) request : retained =
   {scope=r.scope; request_id=r.request_id; installation_id=r.installation_id; package_id=r.package_id;
@@ -80,8 +80,9 @@ let decode_record ~scope ~request_id json =
   let* package_id = text "package_id" in
   let* tool = text "tool" in
   let* request_digest = text "request_digest" in
-  let* () = if String_util.is_lowercase_sha256_hex request_digest then Ok ()
-    else Error "original request digest is not a SHA-256 digest" in
+  let* request_digest = Agent_core_sha256.of_hex request_digest
+    |> Result.map_error (fun (_ : Agent_core_sha256.hex_error) ->
+      "original request digest is not a SHA-256 digest") in
   (* Like the body, the summary must already be the canonical form retain wrote. *)
   let stored_summary = List.assoc "summary" fields in
   let* summary = Lane_addon_action.canonical stored_summary in
@@ -109,7 +110,7 @@ let decode ~scope ~request_id json =
    so it retains at most ~350 KiB and never caches invalid/error verdicts. *)
 let verified_canonical_max_entries = 4096
 let verified_canonical_lock = Stdlib.Mutex.create ()
-let verified_canonical_digests : (string, unit) Hashtbl.t = Hashtbl.create 256
+let verified_canonical_digests : (Agent_core_sha256.t, unit) Hashtbl.t = Hashtbl.create 256
 
 let is_verified_canonical digest =
   Stdlib.Mutex.protect verified_canonical_lock (fun () ->
@@ -123,7 +124,7 @@ let remember_verified_canonical digest =
       Hashtbl.replace verified_canonical_digests digest ()))
 
 let check_body_digest ~request_digest bytes =
-  if String.equal (Lane_addon_store.digest bytes) request_digest then Ok ()
+  if Agent_core_sha256.(equal (digest_string bytes) request_digest) then Ok ()
   else Error "original request body does not match its record's digest"
 let check_body ~request_digest bytes =
   let* () = check_body_digest ~request_digest bytes in
@@ -155,7 +156,7 @@ let request_of_body ~request_digest = function
 let same_identity (a : Record.t) (b : Record.t) =
   String.equal a.scope b.scope && String.equal a.request_id b.request_id
   && String.equal a.installation_id b.installation_id && String.equal a.package_id b.package_id
-  && String.equal a.tool b.tool && String.equal a.request_digest b.request_digest
+  && String.equal a.tool b.tool && Agent_core_sha256.equal a.request_digest b.request_digest
   && Yojson.Safe.equal a.summary b.summary
 let same_listed (a : Record.t) (b : Record.t) = same_identity a b && a.progress = b.progress
 let listed (r : retained) : Record.t =
@@ -258,8 +259,8 @@ let observe ~store ~scope =
 module Published_reader = struct
   type verified = { bytes : string; request : Yojson.Safe.t }
   type t = {
-    read_body : scope:string -> request_digest:string -> (string option, string) result;
-    verified : (string * string, verified) Hashtbl.t;
+    read_body : scope:string -> request_digest:Agent_core_sha256.t -> (string option, string) result;
+    verified : (string * Agent_core_sha256.t, verified) Hashtbl.t;
   }
   let create ~read_body = {read_body; verified=Hashtbl.create 0}
   let request reader ~scope ~request_digest =
@@ -320,10 +321,13 @@ let load_record ~store ~scope ~request_id =
   | Some json -> decode ~scope ~request_id json |> unavailable |> Result.map Option.some
 (* The digest a record names its body by, read before the record is decoded:
    the whole scope's bodies are read under the same hold as its records. *)
-let request_digest_of = function
+let request_digest_of json =
+  let unnamed = "original request record names no request digest" in
+  match json with
   | `Assoc fields -> (match List.assoc_opt "request_digest" fields with
-      | Some (`String digest) when String_util.is_lowercase_sha256_hex digest -> Ok digest
-      | Some _ | None -> Error "original request record names no request digest")
+      | Some (`String digest) -> Agent_core_sha256.of_hex digest
+        |> Result.map_error (fun (_ : Agent_core_sha256.hex_error) -> unnamed)
+      | Some _ | None -> Error unnamed)
   | _ -> Error "invalid original request record"
 (* The originals one read of the store brought back, each checked as [load]
    checks one. The records and the bodies they name are read under one hold of
@@ -393,12 +397,14 @@ let prepare_successor ~store ~scope ~request_id ~request =
   let* _, bytes, request_digest = named_body request
     |> Result.map_error (fun detail -> Invalid_request detail) in
   let* () = Lane_addon_store.save_tool_request_body store ~scope ~request_digest bytes |> unavailable in
-  Ok {Lane_addon_request_progress.request_id;request_digest}
+  Ok {Lane_addon_request_progress.request_id;request_digest=Agent_core_sha256.to_hex request_digest}
 let load_successor_request ~store ~scope (successor : Lane_addon_request_progress.successor) =
   let* () = validate_identity ["scope",scope;"request_id",successor.request_id] in
-  let* bytes = Lane_addon_store.load_tool_request_body store ~scope
-    ~request_digest:successor.request_digest |> unavailable in
-  request_of_body ~request_digest:successor.request_digest bytes |> unavailable
+  let* request_digest = Agent_core_sha256.of_hex successor.request_digest
+    |> Result.map_error (fun (_ : Agent_core_sha256.hex_error) ->
+      Store_unavailable "a request body is named by a SHA-256 digest") in
+  let* bytes = Lane_addon_store.load_tool_request_body store ~scope ~request_digest |> unavailable in
+  request_of_body ~request_digest bytes |> unavailable
 let with_record_write_lock ~store ~scope ~request_id f =
   let key =
     Filename.concat (Lane_addon_store.root store)

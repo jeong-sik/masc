@@ -239,21 +239,23 @@ val load_tool_request_owner : t -> scope:string -> request_id:string -> (Yojson.
     throughout these checks; external changes still refuse. Large records are
     reread in bounded chunks against the complete first observation, including
     the final partial chunk and EOF, without another file-sized allocation. *)
-val tool_request_body_path : scope:string -> request_digest:string -> string
+val tool_request_body_path : scope:string -> request_digest:Agent_core_sha256.t -> string
 (** One original request body, relative to {!root}: beside the scope's
     records, not inside their directory, which holds only records. *)
-val save_tool_request_body : t -> scope:string -> request_digest:string -> string -> (unit, string) result
-(** Publish one original request body, named by the {!digest} of its bytes.
+val save_tool_request_body :
+  t -> scope:string -> request_digest:Agent_core_sha256.t -> string -> (unit, string) result
+(** Publish one original request body, named by the SHA-256 of its bytes.
     Bytes that do not match [request_digest] are refused before writing.
     An existing identical body is strictly reobserved without replacement.
     A different or unreadable existing body is preserved and refused. Same
     serializer and durability as record publication. *)
-val load_tool_request_body : t -> scope:string -> request_digest:string -> (string option, string) result
-(** Read one staged or published body under its scope serializer. Only a
-    SHA-256 name is accepted; the consumer verifies canonical bytes against
-    that digest. A body alone grants no ownership or execution authority. *)
+val load_tool_request_body :
+  t -> scope:string -> request_digest:Agent_core_sha256.t -> (string option, string) result
+(** Read one staged or published body under its scope serializer. The consumer
+    verifies canonical bytes against that digest. A body alone grants no
+    ownership or execution authority. *)
 val load_tool_request : t -> scope:string -> request_id:string ->
-  name_body:(Yojson.Safe.t -> ('record * string, string) result) ->
+  name_body:(Yojson.Safe.t -> ('record * Agent_core_sha256.t, string) result) ->
   (('record * string option) option, string) result
 (** One original: its record, decoded by [name_body] into the caller's value
     and the digest naming its body, and that body's bytes. Both are read under
@@ -276,7 +278,8 @@ val with_tool_request_settlement_barrier : t -> (unit -> 'a) -> ('a, string) res
     the barrier is released. Cancellation after admission does not establish
     that a move did not happen. This is not a cross-process lock or an atomic
     inventory snapshot; cooperative writers hold the workspace process lease. *)
-val settle_tool_request : t -> scope:string -> date:string -> request_id:string -> request_digest:string ->
+val settle_tool_request :
+  t -> scope:string -> date:string -> request_id:string -> request_digest:Agent_core_sha256.t ->
   check_record:(Yojson.Safe.t option -> (bool, string) result) -> (bool, string) result
 (** Move one original's record from the scope into the settled archive under
     [date], syncing both directories after the rename, then remove its body
@@ -316,7 +319,7 @@ val tool_request_owner_inventory : t -> scope:string -> ((string * Yojson.Safe.t
     atomic multi-record transaction; callers retain their process lease and
     serialization and revalidate the original record before effects. *)
 val tool_request_scope_with_bodies : t -> scope:string ->
-  request_digest_of:(Yojson.Safe.t -> (string, string) result) ->
+  request_digest_of:(Yojson.Safe.t -> (Agent_core_sha256.t, string) result) ->
   ((string * Yojson.Safe.t * string option) list option, string) result
 (** Every record of a scope with the body it names, in directory order. Each
     file is read with the same owned-descriptor checks as
@@ -329,7 +332,7 @@ val tool_request_scope_with_bodies : t -> scope:string ->
     transaction; callers revalidate the original record before effects. *)
 val tool_request_chain_with_bodies : t -> scope:string ->
   request_id_at:(int -> string) ->
-  request_digest_of:(Yojson.Safe.t -> (string, string) result) ->
+  request_digest_of:(Yojson.Safe.t -> (Agent_core_sha256.t, string) result) ->
   ((string * Yojson.Safe.t * string option) list option, string) result
 (** The records a caller numbers from zero, [request_id_at 0] first, up to the
     first number that has no record, each read as

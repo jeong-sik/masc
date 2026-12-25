@@ -245,7 +245,7 @@ let commit_proof ~config ~store ~registry retained =
   let* receipt = worker (W.retained_judgment retained) in
   let* digest = invalid (V.digest original) in
   let after = `Assoc ["schema", `String "goal_verifier_host_commit/v1";
-    "original_digest", `String digest; "receipt", receipt;
+    "original_digest", `String (Agent_core_sha256.to_hex digest); "receipt", receipt;
     "goal_id", `String subject.goal_id; "request_id", `String subject.request_id;
     "criterion", Goal_store.criterion_to_yojson subject.criterion;
     "verification_run_id", `String run.run_id; "authority_actor", `String authority_actor;

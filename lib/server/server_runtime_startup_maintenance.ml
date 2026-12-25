@@ -468,6 +468,8 @@ let rec remove_owned_tree_nofollow ~expected_uid path =
     Error "refusing to remove non-regular filesystem entry"
 ;;
 
+module Digest_set = Set.Make (Agent_core_sha256)
+
 let prune_settled_verifier_executions ?now ~base_path ~days () =
   if days <= 0
   then Ok 0
@@ -488,7 +490,7 @@ let prune_settled_verifier_executions ?now ~base_path ~days () =
        | Error err -> Error (Lane_addon_tool_request_owner.error_to_string err)
        | Ok records ->
          let live_digests =
-           Set_util.StringSet.of_list
+           Digest_set.of_list
              (List.map Lane_addon_tool_request_owner.Record.request_digest records)
          in
          (* NDT-OK: settled verifier execution retention is wall-clock mtime based. *)
@@ -501,9 +503,10 @@ let prune_settled_verifier_executions ?now ~base_path ~days () =
             let removed =
               List.fold_left
                 (fun count name ->
-                   if String_util.is_lowercase_sha256_hex name
-                      && not (Set_util.StringSet.mem name live_digests)
-                   then (
+                   match Agent_core_sha256.of_hex name with
+                   | Error _ -> count
+                   | Ok digest when Digest_set.mem digest live_digests -> count
+                   | Ok _ ->
                      let path = Filename.concat exec_root name in
                      match Unix.lstat path with
                      | stat when stat.Unix.st_kind = Unix.S_DIR && stat.Unix.st_uid = expected_uid ->
@@ -515,7 +518,6 @@ let prune_settled_verifier_executions ?now ~base_path ~days () =
                         | Some _ | None -> count)
                      | _ -> count
                      | exception Unix.Unix_error _ -> count)
-                   else count)
                 0
                 entries
             in

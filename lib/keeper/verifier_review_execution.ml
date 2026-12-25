@@ -10,14 +10,14 @@ let schema = "verifier_review_execution/v1"
 
 let keeper_name original =
   let* digest = V.digest original in
-  Ok ("completion-review-" ^ digest)
+  Ok ("completion-review-" ^ Agent_core_sha256.to_hex digest)
 
 let dirname = "verifier-executions"
 
 let session_root ~base_path original =
   let* digest = V.digest original in
   Ok (Filename.concat (Filename.concat
-    (Common.masc_dir_from_base_path ~base_path) dirname) digest)
+    (Common.masc_dir_from_base_path ~base_path) dirname) (Agent_core_sha256.to_hex digest))
 
 let execution_to_json = function
   | Types_core.Native_execution {call_id} ->
@@ -43,7 +43,8 @@ let capture ~original ~runtime_id ~execution =
   let* keeper_name = keeper_name original in
   let* _ = execution_of_json (execution_to_json execution) in
   if String.trim runtime_id = "" then Error "review execution runtime is blank"
-  else Ok (`Assoc ["schema",`String schema;"original_digest",`String original_digest;
+  else Ok (`Assoc ["schema",`String schema;
+    "original_digest",`String (Agent_core_sha256.to_hex original_digest);
     "keeper_name",`String keeper_name;"runtime_id",`String runtime_id;
     "execution",execution_to_json execution])
 
@@ -65,7 +66,8 @@ let decode ~original json =
   let* _ = capture ~original ~runtime_id ~execution in
   let* expected_digest = V.digest original in
   let* expected_keeper = keeper_name original in
-  if version <> schema || original_digest <> expected_digest || captured_keeper_name <> expected_keeper
+  if version <> schema || original_digest <> Agent_core_sha256.to_hex expected_digest
+    || captured_keeper_name <> expected_keeper
   then Error "review execution does not bind its exact original"
   else Ok {keeper_name=captured_keeper_name;runtime_id;execution}
 

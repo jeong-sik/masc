@@ -37,7 +37,7 @@ let interruption_of_label label =
   | Ok View.Raised -> Ok Raised
   | Ok View.Retention_failed -> Error "unknown Goal review interruption"
   | Error _ -> Error "unknown Goal review interruption"
-type retry_grant = {parent_digest : string; requested_by : string}
+type retry_grant = {parent_digest : Agent_core_sha256.t; requested_by : string}
 type retained = {record : Owner.retained; original : V.t; run : run_identity}
 type observation_issue =
   | Unattributable_metadata
@@ -95,15 +95,17 @@ let goal_run (run : run_identity) : View.run_identity =
    parent intent has become durable. The summary remains an observation index. *)
 let grant_json = function
   | None -> `Null
-  | Some grant -> `Assoc ["parent_digest", `String grant.parent_digest; "requested_by", `String grant.requested_by]
+  | Some grant -> `Assoc ["parent_digest", `String (Agent_core_sha256.to_hex grant.parent_digest);
+      "requested_by", `String grant.requested_by]
 let grant_of_json = function
   | `Null -> Ok None
   | json ->
     let* fields = closed_object ~required:["parent_digest"; "requested_by"] json in
     let* parent_digest = text "parent_digest" fields in
     let* requested_by = text "requested_by" fields in
-    if String_util.is_lowercase_sha256_hex parent_digest then Ok (Some {parent_digest; requested_by})
-    else Error "invalid Goal retry parent digest"
+    let+ parent_digest = Agent_core_sha256.of_hex parent_digest
+      |> Result.map_error (fun (_ : Agent_core_sha256.hex_error) -> "invalid Goal retry parent digest") in
+    Some {parent_digest; requested_by}
 let request_json original run explicit_retry =
   `Assoc ["schema", `String "goal_verifier_request/v1";
     "original", V.to_json original; "run", run_json run; "explicit_retry", grant_json explicit_retry]
@@ -148,7 +150,7 @@ let summary original run =
   let* digest = V.digest original in
   let* _ = run_of_json (run_json run) in
   Lane_addon_action.canonical (`Assoc ["schema", `String "goal_verifier_owner/v1";
-    "original_digest", `String digest; "run", run_json run])
+    "original_digest", `String (Agent_core_sha256.to_hex digest); "run", run_json run])
 
 let validate_record ~installation_id ~package_id (record : Owner.retained) =
   let* original, run, explicit_retry = decode (request_of_json record.request) in
@@ -161,7 +163,7 @@ let validate_record ~installation_id ~package_id (record : Owner.retained) =
   let* expected_summary = decode (summary original run) in
   let* expected_digest = decode (Owner.request_digest (request_json original run explicit_retry)) in
   if record.scope <> scope || record.tool <> tool_name || record.request_id <> expected_key
-    || record.request_digest <> expected_digest || summary_run <> run
+    || not (Agent_core_sha256.equal record.request_digest expected_digest) || summary_run <> run
     || not (Yojson.Safe.equal expected_summary record.summary) then
     invalid "Goal verifier owner identity or complete original differs"
   else if record.installation_id <> installation_id || record.package_id <> package_id then
@@ -345,7 +347,7 @@ let progress (retained : retained) = retained.record.progress
 let receipt_json retained (receipt : receipt) =
   let* digest = V.digest retained.original in
   Ok (`Assoc ["schema", `String "goal_verifier_receipt/v1";
-    "original_digest", `String digest; "run", run_json receipt.run;
+    "original_digest", `String (Agent_core_sha256.to_hex digest); "run", run_json receipt.run;
     (* This existing codec describes only the shared structured reviewer
        result. No Task request, producer or Task-store identity is reused. *)
     "result", Verifier_review_owner.result_to_json receipt.result;
@@ -379,7 +381,7 @@ let receipt_of_json retained json =
   let* tools_json = field "tools" fields in
   let* tools = tools_of_json tools_json in
   let* elapsed_s = Json_util.require_field_float ~surface:scope "elapsed_s" fields in
-  if version <> "goal_verifier_receipt/v1" || digest <> expected_digest
+  if version <> "goal_verifier_receipt/v1" || digest <> Agent_core_sha256.to_hex expected_digest
     || run <> retained.run || not (Float.is_finite elapsed_s) || elapsed_s < 0. then
     Error "Goal verifier receipt differs from its original or fixed run"
   else Ok {run; result; tools; elapsed_s}
@@ -588,7 +590,7 @@ let reload ~store retained =
     ~request_id:subject.request_id ~attempt:(V.attempt retained.original) in
   match current with
   | None -> invalid "Goal original disappeared before execution"
-  | Some current when current.record.request_digest = retained.record.request_digest
+  | Some current when Agent_core_sha256.equal current.record.request_digest retained.record.request_digest
       && Yojson.Safe.equal current.record.summary retained.record.summary -> Ok current
   | Some _ -> invalid "Goal original or fixed run changed before execution"
 
@@ -656,7 +658,7 @@ let select_frontier ~automatic ~authority ~store ~installation_id ~package_id ~g
         (match explicit_retry with
          | None when automatic_retry -> Ok ()
          | None -> invalid "Goal successor lacks a typed automatic retry"
-         | Some grant when grant.parent_digest = parent.record.request_digest ->
+         | Some grant when Agent_core_sha256.equal grant.parent_digest parent.record.request_digest ->
            decode (Verifier_review_owner.terminal_result disposition)
          | Some _ -> invalid "Goal explicit retry names another parent")
       | View.Authority_moved _ ->
@@ -672,14 +674,14 @@ let select_frontier ~automatic ~authority ~store ~installation_id ~package_id ~g
          | (View.Cancelled | View.Retention_failed), None -> Ok ()
          | View.Raised, None -> invalid "Goal successor lacks a typed automatic retry"
          | (View.Cancelled | View.Raised | View.Retention_failed), Some grant
-           when grant.parent_digest = parent.record.request_digest -> Ok ()
+           when Agent_core_sha256.equal grant.parent_digest parent.record.request_digest -> Ok ()
          | (View.Cancelled | View.Raised | View.Retention_failed), Some _ ->
            invalid "Goal explicit retry names another parent")
       | View.Owner_exited {run} ->
         let* () = verify_fixed_run parent ~mismatch:"Goal owner-less dispatch differs from its fixed run" run in
         (match explicit_retry with
          | None -> Ok ()
-         | Some grant when grant.parent_digest = parent.record.request_digest -> Ok ()
+         | Some grant when Agent_core_sha256.equal grant.parent_digest parent.record.request_digest -> Ok ()
          | Some _ -> invalid "Goal explicit retry names another parent") in
     (* The parent's [Successor_intended] digest pins the child's whole body,
        so its lookup grants are the ones it was prepared with. Here the child
@@ -731,7 +733,7 @@ let select_frontier ~automatic ~authority ~store ~installation_id ~package_id ~g
       (match rest with
        | [] -> walk child []
        | existing::tail ->
-         if existing.record.request_digest = child.record.request_digest
+         if Agent_core_sha256.equal existing.record.request_digest child.record.request_digest
            && existing.record.request_id = child.record.request_id
            && Yojson.Safe.equal existing.record.summary child.record.summary
          then walk child tail else invalid "Goal inventory differs from its original linked child")

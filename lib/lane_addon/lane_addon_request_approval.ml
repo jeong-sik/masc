@@ -3,7 +3,7 @@ let ( let* ) = Result.bind
 
 type intent =
   { request_id : string
-  ; request_digest : string
+  ; request_digest : Agent_core_sha256.t
   ; request : Fingerprint.exact_request
   ; digest : string
   ; json : Yojson.Safe.t
@@ -23,15 +23,14 @@ let identity label value =
   then Error (label ^ " must be nonblank text without NUL") else Ok ()
 
 let sha256 label value =
-  if String_util.is_lowercase_sha256_hex value then Ok ()
-  else Error (label ^ " must be a lowercase SHA-256")
+  Agent_core_sha256.of_hex value
+  |> Result.map_error (fun (_ : Agent_core_sha256.hex_error) -> label ^ " must be a lowercase SHA-256")
 
 let intent ~request_id ~request_digest ~request =
   let* () = identity "original request_id" request_id in
-  let* () = sha256 "original request_digest" request_digest in
   let fields =
     ["schema", `String intent_schema; "original_request_id", `String request_id;
-     "original_request_digest", `String request_digest;
+     "original_request_digest", `String (Agent_core_sha256.to_hex request_digest);
      "exact_request", Fingerprint.exact_request_to_json request] in
   let* capture = Lane_addon_json.canonical (`Assoc fields) in
   let digest = Fingerprint.request_fingerprint capture in
@@ -65,17 +64,18 @@ let intent_of_json json =
   let* () = if String.equal schema intent_schema then Ok () else Error "unknown approval intent schema" in
   let* request_id = text values "original_request_id" in
   let* request_digest = text values "original_request_digest" in
+  let* request_digest = sha256 "original request_digest" request_digest in
   let* request = Fingerprint.exact_request_of_json (List.assoc "exact_request" values) in
   let* recorded_digest = text values "intent_digest" in
-  let* () = sha256 "intent_digest" recorded_digest in
+  let* _ = sha256 "intent_digest" recorded_digest in
   let* value = intent ~request_id ~request_digest ~request in
   if String.equal value.digest recorded_digest && Yojson.Safe.equal value.json json then Ok value
   else Error "approval intent digest or canonical capture mismatch"
 
 let make_wait ~intent_digest ~approval_id ~input_hash =
-  let* () = sha256 "intent_digest" intent_digest in
+  let* _ = sha256 "intent_digest" intent_digest in
   let* () = identity "approval_id" approval_id in
-  let* () = sha256 "input_hash" input_hash in
+  let* _ = sha256 "input_hash" input_hash in
   let* json = Lane_addon_json.canonical (`Assoc
     ["schema", `String wait_schema; "intent_digest", `String intent_digest;
      "approval_id", `String approval_id; "input_hash", `String input_hash]) in

@@ -15,7 +15,7 @@ let error_to_string = function
 let invalid detail = Error (Invalid_binding detail)
 let checked result = Result.map_error (fun detail -> Invalid_binding detail) result
 let canonical json = checked (Lane_addon_action.canonical json)
-let hash json = Lane_addon_store.digest (Yojson.Safe.to_string json)
+let hash json = Agent_core_sha256.digest_string (Yojson.Safe.to_string json)
 let object_ fields = `Assoc (List.sort (fun (a, _) (b, _) -> String.compare a b) fields)
 let optional encode = function None -> `Null | Some value -> encode value
 
@@ -44,10 +44,9 @@ let identity label value =
   no_nul label value
 
 let sha256 label value =
-  match Agent_core_sha256.of_hex value with
-  | Ok _ -> Ok ()
-  | Error _ ->
-    invalid (Printf.sprintf "%s: sha256 %S is not 64 lowercase hex characters" label value)
+  Agent_core_sha256.of_hex value
+  |> Result.map_error (fun (_ : Agent_core_sha256.hex_error) -> Invalid_binding
+       (Printf.sprintf "%s: sha256 %S is not 64 lowercase hex characters" label value))
 
 let absolute_path label value =
   let* () = identity label value in
@@ -264,7 +263,7 @@ type t =
   ; execution_id : string
   ; request_id : string
   ; json : Yojson.Safe.t
-  ; digest : string
+  ; digest : Agent_core_sha256.t
   }
 
 let schema = "keeper.media-reading-original.v1"
@@ -290,14 +289,14 @@ let create ~execution_id ~source ~declaration ~launch ~causal_context ~task_id ~
   let* capture = canonical (object_
     ["schema", `String schema; "subject", subject_to_json source.subject;
      "declaration", declaration_to_json declaration;
-     "declaration_digest", `String (declaration_digest declaration);
+     "declaration_digest", `String (Agent_core_sha256.to_hex (declaration_digest declaration));
      "launch", Request.binding_to_json launch; "execution_id", `String execution_id;
      "arguments", object_ ["uri", `String source.uri];
      "origin", Keeper_approval_origin.to_yojson (origin_of_context causal_context);
      "causal_context", causal_to_json causal_context;
      "task_id", optional (fun value -> `String value) task_id;
      "continuation_channel", Channel.to_yojson continuation_channel]) in
-  let request_id = request_prefix ^ hash capture in
+  let request_id = request_prefix ^ Agent_core_sha256.to_hex (hash capture) in
   let json = object_ ["request_id", `String request_id; "capture", capture] in
   Ok { source; declaration; launch; causal_context; task_id; continuation_channel;
        execution_id; request_id; json; digest = hash json }
@@ -330,7 +329,7 @@ let of_json json =
   let* source = source_of_arguments subject (List.assoc "arguments" values) in
   let* declaration = declaration_of_json (List.assoc "declaration" values) in
   let* expected_declaration = text values "declaration_digest" in
-  let* () = if String.equal expected_declaration (declaration_digest declaration) then Ok ()
+  let* () = if String.equal expected_declaration (Agent_core_sha256.to_hex (declaration_digest declaration)) then Ok ()
     else invalid "declaration digest mismatch" in
   let* launch = checked (Request.binding_of_json (List.assoc "launch" values)) in
   let* execution_id = text values "execution_id" in
@@ -353,8 +352,8 @@ let of_json json =
 let summary original =
   object_ ["schema", `String summary_schema; "subject", subject_to_json original.source.subject;
            "request_id", `String original.request_id; "execution_id", `String original.execution_id;
-           "original_digest", `String original.digest;
-           "declaration_digest", `String (declaration_digest original.declaration)]
+           "original_digest", `String (Agent_core_sha256.to_hex original.digest);
+           "declaration_digest", `String (Agent_core_sha256.to_hex (declaration_digest original.declaration))]
 
 let summary_subject ~request_id:expected_request_id ~request_digest json =
   let* json = canonical json in
@@ -363,17 +362,17 @@ let summary_subject ~request_id:expected_request_id ~request_digest json =
   let* version = text values "schema" in
   let* () = if String.equal version summary_schema then Ok () else invalid "unknown summary schema" in
   let* request_id = text values "request_id" in
-  let* () = if String.starts_with ~prefix:request_prefix request_id then
+  let* _ = if String.starts_with ~prefix:request_prefix request_id then
       sha256 "request_id" (String.sub request_id (String.length request_prefix)
         (String.length request_id - String.length request_prefix))
     else invalid "unknown media request ID form" in
   let* execution_id = text values "execution_id" in
   let* () = identity "execution_id" execution_id in
   let* original_digest = text values "original_digest" in
-  let* () = sha256 "original_digest" original_digest in
+  let* original_digest = sha256 "original_digest" original_digest in
   let* declaration_digest = text values "declaration_digest" in
-  let* () = sha256 "declaration_digest" declaration_digest in
-  if not (String.equal request_id expected_request_id && String.equal original_digest request_digest)
+  let* _ = sha256 "declaration_digest" declaration_digest in
+  if not (String.equal request_id expected_request_id && Agent_core_sha256.equal original_digest request_digest)
   then invalid "summary request identity or body digest differs from the discovered record"
   else subject_of_json (List.assoc "subject" values)
 
@@ -382,6 +381,6 @@ let restore (retained : Lane_addon_tool_request_owner.retained) =
   let* retained_summary = canonical retained.summary in
   let* expected_summary = canonical (summary original) in
   if String.equal retained.request_id original.request_id
-     && String.equal retained.request_digest original.digest
+     && Agent_core_sha256.equal retained.request_digest original.digest
      && Yojson.Safe.equal retained_summary expected_summary
   then Ok original else invalid "retained record differs from its original identity, digest or summary"

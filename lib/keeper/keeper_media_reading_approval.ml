@@ -8,7 +8,7 @@ let input original =
   `Assoc
     [ "schema", `String "keeper-media-reading-approval.v1"
     ; "request_id", `String (Original.request_id original)
-    ; "request_digest", `String (Original.original_digest original)
+    ; "request_digest", `String (Agent_core_sha256.to_hex (Original.original_digest original))
     ; "execution_id", `String (Original.execution_id original)
     ]
 

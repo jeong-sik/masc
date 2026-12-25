@@ -6,14 +6,14 @@ type intent
 type wait
 
 val intent :
-  request_id:string -> request_digest:string ->
+  request_id:string -> request_digest:Agent_core_sha256.t ->
   request:Keeper_approval_request_fingerprint.exact_request ->
   (intent, string) result
 (** Bind one original ID/body digest and complete captured Gate identity.
     Compute the intent digest from those canonical bytes. *)
 
 val original_request_id : intent -> string
-val original_request_digest : intent -> string
+val original_request_digest : intent -> Agent_core_sha256.t
 val request : intent -> Keeper_approval_request_fingerprint.exact_request
 val intent_digest : intent -> string
 val equal_intent : intent -> intent -> bool

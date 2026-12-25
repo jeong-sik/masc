@@ -44,7 +44,7 @@ let link ~original reference =
   let* json = Lane_addon_json.canonical (`Assoc
     [ "schema", `String schema
     ; "request_id", `String (Original.request_id original)
-    ; "request_digest", `String (Original.original_digest original)
+    ; "request_digest", `String (Agent_core_sha256.to_hex (Original.original_digest original))
     ; "execution_id", `String (Original.execution_id original)
     ; "artifact", Tool_output.normalized_artifact_ref_to_json reference
     ]) in
@@ -72,7 +72,8 @@ let link_of_json ~original json =
   let* values = fields json in
   let* () = check_text values "schema" schema in
   let* () = check_text values "request_id" (Original.request_id original) in
-  let* () = check_text values "request_digest" (Original.original_digest original) in
+  let* () = check_text values "request_digest"
+      (Agent_core_sha256.to_hex (Original.original_digest original)) in
   let* () = check_text values "execution_id" (Original.execution_id original) in
   let* reference =
     match Tool_output.normalized_artifact_ref_of_json (List.assoc "artifact" values) with

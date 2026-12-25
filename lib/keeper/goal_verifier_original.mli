@@ -56,7 +56,7 @@ val of_json : Yojson.Safe.t -> (t, string) result
     and malformed nested criterion, evidence or measurement. Never rerender a
     retained prompt against today's templates when restoring its original
     bytes. *)
-val digest : t -> (string, string) result
+val digest : t -> (Agent_core_sha256.t, string) result
 
 type successor_error =
   | Question_changed

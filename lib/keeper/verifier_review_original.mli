@@ -93,7 +93,7 @@ val of_json : Yojson.Safe.t -> (t, string) result
     field types must match, and the fixed subject, question and lookup grants
     round-trip unchanged. Unknown or missing fields are errors. *)
 
-val digest : t -> (string, string) result
+val digest : t -> (Agent_core_sha256.t, string) result
 (** SHA-256 of the canonical JSON of {!to_json}. Equal originals have equal
     digests whatever the key order they were read in. *)
 

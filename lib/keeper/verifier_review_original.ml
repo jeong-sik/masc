@@ -120,7 +120,7 @@ type content =
    follows from the content, so equal originals stay equal values. *)
 type t =
   { content : content
-  ; digest : (string, string) result
+  ; digest : (Agent_core_sha256.t, string) result
   }
 
 (* A refused input and a prompt template that cannot be rendered now are
@@ -519,7 +519,7 @@ let seal content =
   let digest =
     Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
       let* canonical = Lane_addon_action.canonical (content_to_json content) in
-      Ok (Lane_addon_store.digest (Yojson.Safe.to_string canonical)))
+      Ok (Agent_core_sha256.digest_string (Yojson.Safe.to_string canonical)))
   in
   { content; digest }
 ;;

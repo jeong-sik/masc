@@ -79,8 +79,7 @@ let announces same on_air made_for =
 
 let rec following same heard = function
 | [] -> []
-| one :: later ->
-  if same one heard then later else following same heard later
+| one :: later -> if same one heard then later else following same heard later
 
 (** val next_in_turn :
     ('a1 -> 'a1 -> bool) -> ('a1 -> bool) -> 'a1 option -> 'a1 list -> 'a1

@@ -761,36 +761,43 @@ let persistent_agent_names_with_profiles config ~read_meta =
   snapshot, persistent
 ;;
 
+(* A record is the file of a Keeper name. The readers below take a text a
+   caller sent, and a text no Keeper can be named has no record: no file is
+   opened for it. *)
+let requested_record config name =
+  match Keeper_id.Keeper_name.of_string (String.trim name) with
+  | Error (_ : string) -> None
+  | Ok keeper_name ->
+    let requested_name = Keeper_id.Keeper_name.to_string keeper_name in
+    Some (requested_name, keeper_meta_path config requested_name)
+;;
+
 let read_meta_resolved config name : ((string * Keeper_meta_contract.keeper_meta) option, string) result =
-  let requested_name = String.trim name in
-  if requested_name = ""
-  then Ok None
-  else
-    read_meta_file_path
-      (keeper_meta_path config requested_name)
+  match requested_record config name with
+  | None -> Ok None
+  | Some (requested_name, path) ->
+    read_meta_file_path path
     |> Result.map (Option.map (fun meta -> requested_name, meta))
 ;;
 
 let read_meta_presence config name : (meta_presence, string) result =
-  let requested_name = String.trim name in
-  if requested_name = ""
-  then Ok Meta_absent
-  else
-    read_meta_file_path_presence
-      (keeper_meta_path config requested_name)
+  match requested_record config name with
+  | None -> Ok Meta_absent
+  | Some (_requested_name, path) -> read_meta_file_path_presence path
 ;;
 
 let read_meta config name : (Keeper_meta_contract.keeper_meta option, string) result =
-  let requested_name = String.trim name in
-  let path = keeper_meta_path config requested_name in
-  if Env_config.KeeperRuntime.debug ()
-  then
-    Log.Keeper.debug
-      "read_meta name=%s path=%s exists=%b"
-      requested_name
-      path
-      (Fs_compat.file_exists path);
-  if requested_name = "" then Ok None else read_meta_file_path path
+  match requested_record config name with
+  | None -> Ok None
+  | Some (requested_name, path) ->
+    if Env_config.KeeperRuntime.debug ()
+    then
+      Log.Keeper.debug
+        "read_meta name=%s path=%s exists=%b"
+        requested_name
+        path
+        (Fs_compat.file_exists path);
+    read_meta_file_path path
 ;;
 
 let read_effective_meta_resolved config name
@@ -823,12 +830,8 @@ let read_effective_meta_presence_named config name
   match Keeper_identity.Keeper_id.of_string name with
   | None -> Error "keeper name is empty"
   | Some keeper_id ->
-    let requested_name = String.trim name in
     let presence =
-      match
-        read_meta_file_path_presence
-          (keeper_meta_path config requested_name)
-      with
+      match read_meta_presence config name with
       | Error _ as err -> err
       | Ok (Meta_absent | Meta_not_current _) as presence -> presence
       | Ok (Meta_present meta) ->

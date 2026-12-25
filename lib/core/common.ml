@@ -230,6 +230,8 @@ let keepers_root_store_dirnames =
 let is_keepers_root_store_dirname name =
   List.mem (String.lowercase_ascii name) keepers_root_store_dirnames
 
+let secrets_dirname = "secrets"
+
 (* What [.masc/secrets] holds beside the folder of each Keeper. *)
 let shared_secrets_dirname = "base"
 let webhook_grants_dirname = "webhook-keepers"

@@ -29,7 +29,7 @@ type loaded_secret_root =
 
 let shared_scope_dirname = Common.shared_secrets_dirname
 
-let secrets_dirname = "secrets"
+let secrets_dirname = Common.secrets_dirname
 
 let workspace_secret_root ~base_path ~keeper_dir =
   Filename.concat

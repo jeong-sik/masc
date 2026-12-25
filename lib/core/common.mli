@@ -206,6 +206,10 @@ val is_keepers_root_store_dirname : string -> bool
     case: on a case-insensitive filesystem (macOS APFS by default)
     [keepers/Tool_Usage] is the same directory as [keepers/tool_usage]. *)
 
+val secrets_dirname : string
+(** The folder of [.masc] with a folder of secrets for each Keeper, under its
+    name, and the three folders below beside them. Value is ["secrets"]. *)
+
 val shared_secrets_dirname : string
 (** The folder of [.masc/secrets] that every Keeper receives beside its own.
     Value is ["base"]. *)

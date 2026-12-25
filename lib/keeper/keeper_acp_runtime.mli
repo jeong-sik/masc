@@ -201,11 +201,9 @@ module For_testing : sig
 
   (** The rollover a turn missed because its count came after the prompt's
       response: [Some (used_tokens, limit_tokens)] when the session's newest
-      count reached [threshold], as in {!rollover_of_usage}, never for a Gate
-      continuation. *)
+      count reached [threshold], as in {!rollover_of_usage}. *)
   val rollover_before_resume
-    :  is_gate_continuation:bool
-    -> threshold:float option
+    :  threshold:float option
     -> input_limit:Llm_provider.Input_budget.t
     -> Runtime_acp_connection.session_context option
     -> (int * int) option

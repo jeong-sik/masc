@@ -12,14 +12,23 @@ type settings =
   ; effort : Llm_provider.Reasoning_effort.t option
   }
 
+type otherwise =
+  | Fail
+  | Start_over of
+      { outgrown : Connection.session_context option -> Keeper_acp_rollover.rollover option }
+
 type resume =
   { session_id : string
   ; prompt : string
+  ; otherwise : otherwise
   }
 
 type start_from =
   | Planned
-  | Outgrown
+  | Outgrown of
+      { session_id : string
+      ; rollover : Keeper_acp_rollover.rollover
+      }
   | Lost
 
 type turn =
@@ -28,8 +37,6 @@ type turn =
   ; claim : Claim.t
   ; response_clock : Response_clock.t
   ; before_send : (unit -> (unit, string) result) option
-  ; must_resume : bool
-  ; outgrown : session_id:string -> Connection.session_context option -> bool
   ; compose_start : start_from -> (Keeper_acp_prompt.start, Agent_core.Error.t) result
   }
 
@@ -136,35 +143,42 @@ let unresumable turn =
   Error Keeper_official_client_session_refusal.(core_error Gate_continuation_unresumable)
 ;;
 
-let go_on ({ host = { entry; _ }; settings; _ } as turn) { session_id; prompt } =
+let go_on ({ host = { entry; _ }; settings; _ } as turn) { session_id; prompt; otherwise } =
   let held session = { session; prompt; sent = Held_by_client_session } in
   match Session.current entry.session with
   | Some session when String.equal session_id (Session.info session).session_id ->
     let latest = Connection.latest_session_context entry.client ~session_id in
     Session.observe_latest session latest;
-    if turn.outgrown ~session_id latest
-    then start turn Outgrown
-    else
-      Session.reconfigure
-        entry.client
-        session
-        ~mode:settings.mode
-        ~model:settings.model
-        ?effort:settings.effort
-        ()
-      |> Result.map (fun () -> held session)
-      |> Result.map_error (refused turn)
+    let outgrown =
+      match otherwise with
+      | Fail -> None
+      | Start_over { outgrown } -> outgrown latest
+    in
+    (match outgrown with
+     | Some rollover -> start turn (Outgrown { session_id; rollover })
+     | None ->
+       Session.reconfigure
+         entry.client
+         session
+         ~mode:settings.mode
+         ~model:settings.model
+         ?effort:settings.effort
+         ()
+       |> Result.map (fun () -> held session)
+       |> Result.map_error (refused turn))
   | Some _ | None ->
     Session.close_current entry.session ~close:(close entry);
-    (match reopen turn ~session_id with
-     | Some (Ok info) -> Ok (held (Session.resume entry.session info))
-     | None -> if turn.must_resume then unresumable turn else start turn Lost
-     | Some (Error error) ->
+    (match reopen turn ~session_id, otherwise with
+     | Some (Ok info), (Fail | Start_over _) -> Ok (held (Session.resume entry.session info))
+     | None, Fail -> unresumable turn
+     | None, Start_over _ -> start turn Lost
+     | Some (Error error), Fail ->
+       leave_if_broken turn error;
+       unresumable turn
+     | Some (Error error), Start_over _ ->
        let at = Time_compat.now () in
        leave_if_broken turn error;
-       if turn.must_resume
-       then unresumable turn
-       else if Connection.is_alive entry.client
+       if Connection.is_alive entry.client
        then start turn Lost
        else
          (* Only here is the refusal the turn's result, so only here does its

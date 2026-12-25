@@ -584,6 +584,7 @@ let run_without_lifecycle
       prepared.messages
   in
   let composed_context = prepared.composed_context in
+  let is_gate_continuation = Option.is_some official_client_continuation in
   (* A resume carries only its delta. A fresh start cannot declare what it
      holds until the host has selected its system channel and the opening
      message has been fitted. Settlement uses the transmitted input below. *)
@@ -606,7 +607,18 @@ let run_without_lifecycle
         Keeper_acp_prompt.resume ~keeper_name ~driver:config.driver ~carrier:results.resume_carrier
           ~held ~system_notice ~goal prepared
       in
-      Some { session_id; prompt = delivery.prompt }, delivery.held_context
+      let otherwise : Open_session.otherwise =
+        if is_gate_continuation
+        then Fail
+        else
+          Start_over
+            { outgrown =
+                Keeper_acp_rollover.rollover_before_resume
+                  ~threshold:(Runtime.context_rollover_threshold_of_runtime_id runtime_id)
+                  ~input_limit
+            }
+      in
+      Some { session_id; prompt = delivery.prompt; otherwise }, delivery.held_context
   in
   let effective_effort =
     Runtime_acp_driver.resolve_effective_effort
@@ -767,37 +779,19 @@ let run_without_lifecycle
       Claim.fails_as claim (Keeper_acp_error.session_failure_of_acp_error err);
       Error (Keeper_acp_error.acp_error_to_core_error err)
   in
-  let is_gate_continuation = Option.is_some official_client_continuation in
   let module Response = Keeper_official_client_attempt.Response_clock in
+  let compact_for_rollover rollover =
+    Keeper_acp_compaction.compact_for_rollover
+      ?keep_ratio:(Runtime.compaction_keep_ratio_of_runtime_id runtime_id)
+      ~keepers_dir
+      ~keeper_id:keeper_name
+      ~history_front
+      ~rollover
+      ~initial_messages
+      ()
+  in
   let execute_on (host : Keeper_acp_host.host) =
     let entry = host.entry in
-    let outgrown ~session_id latest =
-      match
-        Keeper_acp_rollover.rollover_before_resume
-          ~is_gate_continuation
-          ~threshold:(Runtime.context_rollover_threshold_of_runtime_id runtime_id)
-          ~input_limit
-          latest
-      with
-      | None -> false
-      | Some rollover ->
-        Keeper_acp_compaction.compact_for_rollover
-          ?keep_ratio:(Runtime.compaction_keep_ratio_of_runtime_id runtime_id)
-          ~keepers_dir
-          ~keeper_id:keeper_name
-          ~history_front
-          ~rollover
-          ~initial_messages
-          ();
-        Log.Keeper.info
-          ~keeper_name
-          "ACP session %s reached the rollover threshold after its last turn \
-           settled (%d/%d tokens); compacted anchor and starting a fresh session"
-          session_id
-          rollover.Keeper_acp_rollover.used_tokens
-          rollover.Keeper_acp_rollover.limit_tokens;
-        true
-    in
     Keeper_acp_host.run_turn host (fun () ->
       let* () =
         if goal_images <> [] && not (Runtime_acp_connection.capabilities entry.Keeper_acp_host.client).image_prompt
@@ -825,7 +819,16 @@ let run_without_lifecycle
         (* A session the turn meant to resume was given no start. One that
            ran out of room prefers the handoff list, as a planned rollover
            does. *)
-        | Outgrown -> fitted_start ~use_meta_append ~prefer_handoff:true ~whole:None
+        | Outgrown { session_id; rollover } ->
+          compact_for_rollover rollover;
+          Log.Keeper.info
+            ~keeper_name
+            "ACP session %s reached the rollover threshold after its last turn \
+             settled (%d/%d tokens); compacted anchor and starting a fresh session"
+            session_id
+            rollover.used_tokens
+            rollover.limit_tokens;
+          fitted_start ~use_meta_append ~prefer_handoff:true ~whole:None
         | Lost -> fitted_start ~use_meta_append ~prefer_handoff:false ~whole:None
       in
       let* { Open_session.session; prompt = active_prompt_text; sent = transmitted } =
@@ -835,8 +838,6 @@ let run_without_lifecycle
           ; claim
           ; response_clock
           ; before_send
-          ; must_resume = is_gate_continuation
-          ; outgrown
           ; compose_start
           }
           resume
@@ -1329,19 +1330,7 @@ let run_without_lifecycle
                ]
            else `Assoc []
          in
-         let after_append () =
-           Option.iter
-             (fun rollover ->
-                Keeper_acp_compaction.compact_for_rollover
-                  ?keep_ratio:(Runtime.compaction_keep_ratio_of_runtime_id runtime_id)
-                  ~keepers_dir
-                  ~keeper_id:keeper_name
-                  ~history_front
-                  ~rollover
-                  ~initial_messages
-                  ())
-             rollover
-         in
+         let after_append () = Option.iter compact_for_rollover rollover in
          stage_history
            ~tool_calls_json:acp_tool_calls_json
            ~assistant_output:prompt_res.text
@@ -1602,10 +1591,10 @@ module For_testing = struct
   let should_fence_tool_call_started = Keeper_acp_stream.should_fence_tool_call_started
   let process_config_sha256 = Keeper_acp_host.process_config_sha256
 
-  let rollover_before_resume ~is_gate_continuation ~threshold ~input_limit latest =
+  let rollover_before_resume ~threshold ~input_limit latest =
     Option.map
       (fun { Keeper_acp_rollover.used_tokens; limit_tokens } -> used_tokens, limit_tokens)
-      (Keeper_acp_rollover.rollover_before_resume ~is_gate_continuation ~threshold ~input_limit latest)
+      (Keeper_acp_rollover.rollover_before_resume ~threshold ~input_limit latest)
   ;;
   let record_rollover_marker = Keeper_acp_rollover.record_rollover_marker
   let rollover_marker_matches = Keeper_acp_rollover.rollover_marker_matches

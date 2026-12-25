@@ -252,6 +252,44 @@ let test_a_leftover_made_elsewhere () =
        Alcotest.check names "the one in use stays" [ own ~base_path "alice" ] machine.volumes)
 ;;
 
+let test_a_mark_that_cannot_be_taken_back () =
+  with_machine
+    ~volumes:(fun ~base_path:_ -> [])
+    (fun ~base_path ~other ~gone machine ->
+       let first = own ~base_path:other "alice" in
+       note ~base_path:other ~keeper_name:"alice" first;
+       Unix.rename other gone;
+       Unix.rmdir base_path;
+       Unix.rename gone base_path;
+       Masc.Keeper_fs.clear_dir_cache ();
+       note ~base_path ~keeper_name:"alice" (own ~base_path "alice");
+       machine.volumes <- [ first; own ~base_path "alice" ];
+       ok
+         (Removal.workspace_is_gone ~run:(run machine) ~timeout_sec:5.0 ~base_path ~image:"image"
+            ~keeper_here:(keeper_here machine) ~volume:first ~workspace:other ~at:created_at);
+       let still_marked () =
+         let listing = read ~base_path machine in
+         Answer.listing_to_json ~on_disk:(fun _ -> Ok 4096) listing
+         |> Yojson.Safe.Util.member "still_marked_gone"
+         |> Yojson.Safe.Util.to_list
+         |> List.map (fun row -> Yojson.Safe.Util.(member "keeper" row |> to_string))
+       in
+       Alcotest.check names "nothing is there to take back" [] (still_marked ());
+       Unix.mkdir other 0o700;
+       (* A folder where the record's second file belongs, so that it cannot be written. *)
+       let second_file = Record.path ~base_path ~keeper_name:"alice" ^ ".kept" in
+       Sys.remove second_file;
+       Unix.mkdir second_file 0o700;
+       Alcotest.check names "the operator is told" [ "alice" ] (still_marked ());
+       Alcotest.check outcomes "the volume is held while the folder is there" [ first, "held" ]
+         (delete ~base_path machine [ first ]);
+       Unix.rmdir second_file;
+       Alcotest.check names "the next listing writes it" [] (still_marked ());
+       Unix.rmdir other;
+       Alcotest.check outcomes "and the volume stays held" [ first, "held" ]
+         (delete ~base_path machine [ first ]))
+;;
+
 let test_a_keeper_here_may_start_on_it () =
   with_machine
     ~volumes:(fun ~base_path:_ -> [ work "alice" ])
@@ -379,6 +417,8 @@ let () =
             test_a_leftover_leaves_the_record
         ; Alcotest.test_case "a workspace that is gone" `Quick test_a_workspace_that_is_gone
         ; Alcotest.test_case "a leftover made elsewhere" `Quick test_a_leftover_made_elsewhere
+        ; Alcotest.test_case "a mark that cannot be taken back" `Quick
+            test_a_mark_that_cannot_be_taken_back
         ; Alcotest.test_case "a Keeper here may start on it" `Quick
             test_a_keeper_here_may_start_on_it
         ; Alcotest.test_case "what another workspace says" `Quick

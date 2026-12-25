@@ -19,6 +19,10 @@ type listing =
   ; unreadable_records : (string * string) list
       (** Keepers whose record cannot be read, and why. The leftovers it names
           are not among [volumes]. *)
+  ; still_marked_gone : (string * string) list
+      (** Keepers with a volume of a workspace that was said to be gone and is there
+          again, when that could not be written, and why. Once the workspace is out
+          of sight, the volume can be deleted. *)
   }
 
 val read :

@@ -25,8 +25,9 @@
    substitution, an unparseable subscript) is left to the box's
    existing authority exactly as it was before this module existed, and
    so is what a line makes of its own folders: a link that an earlier
-   step makes is not followed, and a step behind [;] is read as if the
-   [cd] in front of it had led where it says —
+   step makes is not followed, a step behind [;] is read as if the [cd]
+   in front of it had led where it says, and so is [c] in
+   [cd a && b || c], which also runs when that [cd] fails —
    this module only ever narrows what was previously never judged at
    all, it does not newly reject commands the gate already ran. Every
    destination it DOES name is judged by the caller's own whitelist
@@ -652,7 +653,10 @@ let judge_operands
   (* Each step is read as if the ones in front of it had done what they say.
      Then a step behind [||] does not run and moves no folder. It runs when the
      step in front of it did not succeed, and the shell is then still in
-     [started_in], where that step began: [cd a || rm x] removes no [a/x]. *)
+     [started_in], where that step began: [cd a || rm x] removes no [a/x].
+     In [cd a && b || c] the [cd] can be the one that failed. [c] is read from
+     [a] alone: a judge that followed every folder would have up to twice as
+     many of them at each further [cd]. *)
   and walk_sequence ~names ~effective_cwd ~started_in ~handed = function
     | [] -> Ok ()
     | (connector, part) :: rest ->

@@ -88,7 +88,12 @@ type outbound_frame =
   | Context of context_submission_method
 
 type io =
-  { send : ?on_response_sent:(unit -> unit) -> outbound_frame -> Yojson.Safe.t -> unit
+  { send :
+      ?on_write_start:(unit -> unit)
+      -> ?on_response_sent:(unit -> unit)
+      -> outbound_frame
+      -> Yojson.Safe.t
+      -> unit
   ; receive : unit -> (wire_message, Runtime_codex_error.error) result
   ; set_receive_phase : Runtime_codex_config.receive_phase -> unit
   }
@@ -108,9 +113,10 @@ let send_control_request io ~id ~method_ ~params =
   io.send Control (`Assoc [ "id", `Int id; "method", `String method_; "params", params ])
 ;;
 
-let send_context_request io request ~id ~params =
+let send_context_request ?on_write_start io request ~id ~params =
   let method_ = context_request_method request in
   io.send
+    ?on_write_start
     (Context method_)
     (`Assoc
        [ "id", `Int id

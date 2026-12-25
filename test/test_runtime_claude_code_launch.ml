@@ -432,7 +432,10 @@ let test_system_prompt_file_is_written_on_the_pool_and_never_stays () =
     |> List.sort String.compare
   in
   let with_file use =
-    Runtime_claude_code.with_system_prompt_file (Some contents) (function
+    Runtime_claude_code.with_system_prompt_file
+      ~with_admission_timeout:(fun write -> write ())
+      (Some contents)
+      (function
       | None -> fail "a prompt was given but no file was made"
       | Some path -> use path)
   in
@@ -479,6 +482,61 @@ let test_system_prompt_file_is_written_on_the_pool_and_never_stays () =
        "write_system_prompt_file_on_pool")
 ;;
 
+(* The first wait of a turn with native tools is the look for a person's
+   account folder. A turn without them skips that and waits for the client's
+   program. *)
+let test_a_wait_for_a_worker_is_bounded () =
+  with_fixture [ Emit assistant; Emit result ] (fun path ->
+    Eio_main.run
+    @@ fun env ->
+    Eio.Switch.run
+    @@ fun sw ->
+    let clock = Eio.Stdenv.clock env in
+    let pool = Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env) in
+    Domain_pool_ref.set pool;
+    Fun.protect ~finally:Domain_pool_ref.clear_for_tests
+    @@ fun () ->
+    let started, announce_started = Eio.Promise.create () in
+    let release, release_worker = Eio.Promise.create () in
+    let held =
+      Domain_pool.submit_cpu_async ~name:__FUNCTION__ ~sw pool (fun () ->
+        Eio.Promise.resolve announce_started ();
+        Eio.Promise.await release)
+    in
+    (* Release before the switch joins the held job, also on a failed check. *)
+    Fun.protect ~finally:(fun () -> Eio.Promise.resolve release_worker ()) (fun () ->
+      Eio.Time.with_timeout_exn clock 10.0 (fun () ->
+        Eio.Promise.await started;
+        List.iter
+          (fun (name, native) ->
+            let config =
+              { (Runtime_claude_command.default_config ~cwd:"/tmp") with
+                cli_path = path
+              ; native
+              ; admission_timeout_s = 0.3
+              }
+            in
+            match
+              Runtime_claude_code.run_turn
+                ~mgr:(Eio.Stdenv.process_mgr env)
+                ~clock
+                ~cwd:Eio.Path.(Eio.Stdenv.fs env / "/tmp")
+                ~on_spawned:(fun () -> fail (name ^ ": the client was started"))
+                ~account:(fixture_account ())
+                config
+                ~prompt:"fixture"
+                ~images:[]
+            with
+            | Error (Runtime_claude_error.Timeout { seconds; _ }) ->
+              check (float 0.001) (name ^ ": admission bound") 0.3 seconds
+            | Error error -> fail (Runtime_claude_error.error_to_string error)
+            | Ok _ -> fail (name ^ ": an occupied worker admitted a turn"))
+          [ "native tools", Runtime_native_tools.Native_read
+          ; "no native tools", Runtime_native_tools.Native_none
+          ]));
+    Eio.Promise.await_exn held)
+;;
+
 let suites =
   [ ( "native posture argv (RFC-0390)"
     , [ test_case
@@ -512,6 +570,10 @@ let suites =
   ; ( "system prompt file"
     , [ test_case "written on the pool, never left behind" `Quick
           test_system_prompt_file_is_written_on_the_pool_and_never_stays
+      ] )
+  ; ( "worker wait"
+    , [ test_case "a busy worker does not hold a turn past admission" `Quick
+          test_a_wait_for_a_worker_is_bounded
       ] )
   ; ( "session"
     , [ test_case "resume identity" `Quick test_resume_preserves_session_identity

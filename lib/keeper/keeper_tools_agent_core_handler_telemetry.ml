@@ -227,7 +227,7 @@ let publish ~origin ~config ~keeper_name ~keeper_turn_id ~input ~output
     broadcast_keeper_tool_call_event ~keeper_name ~keeper_turn_id ~tool_name ~duration_ms
       ~disposition:result ?error_text ~extra_fields ~site ~ts ());
   report "decision" (fun () ->
-    let result_bytes = String.length (Tool_result.message result) in
+    let result_bytes = Tool_result.with_message result String.length in
     append_tool_exec_decision_log ~config ~keeper_name ~site
       (`Assoc
          ([ "ts_unix", `Float ts

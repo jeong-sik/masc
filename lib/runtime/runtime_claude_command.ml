@@ -296,13 +296,20 @@ let validate_process_config config =
 
 (* A person can install the client or move it while the server runs, so it is
    looked for at each start and not when the settings are read. A name that is
-   found nowhere stays as it is, and the start refuses it. *)
+   found nowhere stays as it is, and the start refuses it. The search stats
+   the name in each folder of PATH, on a worker. *)
 let find_program ~command =
-  Runtime_official_cli_install.spawn_path Runtime_official_cli_install.Claude ~command
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+    Runtime_official_cli_install.spawn_path Runtime_official_cli_install.Claude ~command)
 ;;
 
-let with_program config =
-  match find_program ~command:config.cli_path with
+let with_program ~clock config =
+  match
+    Runtime_claude_error.Shared_json.with_idle_timeout clock config.admission_timeout_s (fun () ->
+      find_program ~command:config.cli_path)
+  with
+  | exception Runtime_claude_error.Shared_json.Idle_timeout seconds ->
+    Error (Runtime_claude_error.Timeout (Runtime_timeout_payload.of_seconds seconds))
   | Ok cli_path -> Ok { config with cli_path }
   | Error (Runtime_official_cli_install.Working_directory_unavailable error) ->
     Error (Runtime_claude_error.Spawn_refused (Process_eio.Spawn_failed { executable = config.cli_path; error }))

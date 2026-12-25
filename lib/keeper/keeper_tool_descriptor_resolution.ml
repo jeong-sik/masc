@@ -62,10 +62,7 @@ let validate_descriptor_input ~tool_name
     ()
 ;;
 
-let prepare_model_input_for_descriptor ~tool_name
-      (descriptor : Keeper_tool_descriptor.t) ~input
-  =
-  let validate = validate_descriptor_input ~tool_name descriptor in
+let prepared_input ~validate (descriptor : Keeper_tool_descriptor.t) ~input =
   let translate =
     Keeper_tool_descriptor.translate_input_for_descriptor descriptor
   in
@@ -78,6 +75,10 @@ let prepare_model_input_for_descriptor ~tool_name
     validate (translate input)
   | Keeper_tool_descriptor.Shape_changing _ ->
     Result.map translate (validate input)
+;;
+
+let prepare_model_input_for_descriptor ~tool_name descriptor ~input =
+  prepared_input ~validate:(validate_descriptor_input ~tool_name descriptor) descriptor ~input
 ;;
 
 (* The descriptor the model is offered under [tool_name], matched after
@@ -94,12 +95,16 @@ let model_name_descriptor ~tool_name =
 
 let validated_descriptor_and_input_for_tool_call ~tool_name ~input =
   Option.map
-    (fun descriptor ->
-       prepare_model_input_for_descriptor
-         ~tool_name:(Tool_transport_prefix.strip tool_name)
-         descriptor
-         ~input
-       |> Result.map (fun prepared_input -> descriptor, prepared_input))
+    (fun (descriptor : Keeper_tool_descriptor.t) ->
+       let validate args =
+         Tool_input_validation.check_args
+           ~internal_name:descriptor.internal_name
+           ~schema:descriptor.input_schema
+           ~name:(Tool_transport_prefix.strip tool_name)
+           ~args
+       in
+       prepared_input ~validate descriptor ~input
+       |> Result.map (fun prepared -> descriptor, prepared))
     (model_name_descriptor ~tool_name)
 ;;
 

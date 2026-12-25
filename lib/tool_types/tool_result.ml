@@ -195,6 +195,15 @@ let message : result -> string = function
   | Failed { message; _ } -> message
 ;;
 
+let with_message (result : result) f =
+  match result with
+  | Completed { data; _ } | Deferred { data; _ } ->
+    (match data with
+     | `String text -> f text
+     | other -> Json_text.encode_to_end ~name:__FUNCTION__ other f)
+  | Failed { message; _ } -> f message
+;;
+
 let failure_class : result -> tool_failure_class option = function
   | Completed _ | Deferred _ -> None
   | Failed { class_; _ } -> Some class_

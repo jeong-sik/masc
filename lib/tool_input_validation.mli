@@ -107,6 +107,16 @@ val validate_args :
   unit ->
   (Yojson.Safe.t, Tool_result.result) result
 
+(** The answer of {!validate_args} with no telemetry and no log line, for a
+    caller that asks about a call it does not run. The call is validated, and
+    counted, when it is dispatched. Pure, so any domain may ask. *)
+val check_args :
+  internal_name:string ->
+  schema:Yojson.Safe.t ->
+  name:string ->
+  args:Yojson.Safe.t ->
+  (Yojson.Safe.t, Tool_result.result) result
+
 type schema_shape = Tool_input_contract.schema_shape =
   { properties : string list
   ; required : string list

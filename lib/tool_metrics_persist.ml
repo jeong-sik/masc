@@ -127,7 +127,7 @@ let enqueue ~base_path ?caller (result : Tool_result.result) =
   in
   (* The size of the message the dispatcher returned. The keeper tool ledger's
      [result_bytes] is this same message's length. *)
-  let result_bytes = String.length (Tool_result.message result) in
+  let result_bytes = Tool_result.with_message result String.length in
   let result = Fun.protect ~finally:(fun () -> announce_written ~base_path)
       (fun () ->
         to_its_end_off_domain (fun () ->

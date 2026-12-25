@@ -44,6 +44,7 @@
   domain_pool_ref
   domain_mailbox
   pool_work
+  json_text
   systhread_host
   scheduler_lag
   masc_runtime_events

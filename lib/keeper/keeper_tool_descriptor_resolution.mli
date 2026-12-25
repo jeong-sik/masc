@@ -29,7 +29,8 @@ val validated_descriptor_and_input_for_tool_call :
 (** [Some] only for a name the model is offered
     ([Keeper_tool_descriptor.keeper_model_names]), matched after
     [Tool_transport_prefix.strip]: [input] is checked once and translated to
-    the handler shape. [None] for a name only registered for a descriptor (an
+    the handler shape. It asks about a call and runs none, so the check is not
+    counted or logged, and it may run on a worker. [None] for a name only registered for a descriptor (an
     internal name behind a public one, an operator-only name, a transport
     alias, or a name of a descriptor whose model schema has errors) and for a
     name with no descriptor. *)

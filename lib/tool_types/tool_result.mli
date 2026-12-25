@@ -168,6 +168,12 @@ type result =
     returns [err.message]. *)
 val message : result -> string
 
+(** [with_message result f] is [f (message result)]. {!message} writes a
+    structured answer out on the domain that asks; this one writes a long
+    answer on the pool, and runs [f] there. The tool has already acted, so a
+    cancelled caller still waits for the text. *)
+val with_message : result -> (string -> 'a) -> 'a
+
 (** [Completed _] and [Deferred _] return [None]; [Failed err] returns
     [Some err.class_]. *)
 val failure_class : result -> tool_failure_class option

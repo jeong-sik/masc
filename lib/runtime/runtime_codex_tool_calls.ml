@@ -207,7 +207,7 @@ let with_turn_dispatch io ~terminal_tools_closed
             (* Only the consumer writes stdin. The
                worker retains the exact response until that consumer can
                decide whether the vendor turn still exists. *)
-            let tool_io = { io with Runtime_codex_wire.send = (fun ?on_response_sent frame json -> response := Some (frame, json, on_response_sent)) } in
+            let tool_io = { io with Runtime_codex_wire.send = (fun ?on_write_start:_ ?on_response_sent frame json -> response := Some (frame, json, on_response_sent)) } in
             let outcome =
               if !vendor_closed && Agent_core.Tool.effect_of tool.Runtime_codex_turn.call_effect arguments = Agent_core.Tool.Effect_possible then begin
                 send_dynamic_tool_response tool_io ~id

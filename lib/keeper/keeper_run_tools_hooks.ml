@@ -482,14 +482,18 @@ let assemble_hooks
           (fun
             ~tool_name ~input ~output_text ~progress_io_fingerprints ~execution_evidence ~observation:_ ~success ~duration_ms
             ~provider ~typed_outcome ->
-            serialize_tool_observer (fun () ->
-              let route_evidence =
+            (* Repairs and parses the whole answer, so a worker does it, and
+               before the observer's lock is taken. The tool has already run,
+               so a cancel does not end this wait. *)
+            let route_evidence =
+              Domain_pool_ref.submit_cpu_to_end_or_inline ~name:__FUNCTION__ (fun () ->
                 Keeper_tool_call_log.route_evidence_json_of_tool_io
                   ~tool_name
                   ~input
                   ~output_text
-                  ~execution_evidence
-              in
+                  ~execution_evidence)
+            in
+            serialize_tool_observer (fun () ->
               (* Reuse the same raw fingerprints as the ledger. The
                  observer only receives output safe for route evidence. *)
               (match Keeper_registry.get ~base_path:config.base_path meta.name with

@@ -579,7 +579,7 @@ let get_live = (fun state request reqd ->
     | Error detail -> respond request reqd (Error (Lane_addon_operation.Request_rejected detail))
     | Ok (source, since) ->
         (match live_read ~config:(Mcp_server.workspace_config state) source ~since with
-         | Ok (Live_no_screen json | Live_unchanged json) -> Http.Response.json_value_on_cpu ~compress:true ~request
+         | Ok (Live_no_screen json | Live_unchanged json) -> Http.Response.json_value ~compress:true ~request
              ~extra_headers:(Server_auth.admitted_cors_headers request) json reqd
          | Ok (Live_full { blob; blob_bytes; screen; fields; observation_seq; refreshing; mark = _;
                            picture = _; max_bytes = _; evidence = _ }) ->

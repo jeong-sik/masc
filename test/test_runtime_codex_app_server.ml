@@ -3895,60 +3895,118 @@ let test_sleep_item_is_not_a_tool () =
           | _ -> fail "a sleep was projected as a tool"))
 ;;
 
-let test_worker_encoding_wait_is_bounded () =
+(* [f] on a pool of one worker. [hold ()] keeps that worker busy until [f] is
+   over. The release comes before the switch joins the held job, a failed
+   assertion included. The time limit is longer than the admission bounds and
+   the cleanup of the client together, so it ends only a wait with no bound. *)
+let with_one_worker f =
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let previous_pool = Domain_pool_ref.get () in
+  Eio.Switch.on_release sw (fun () ->
+    match previous_pool with
+    | None -> Domain_pool_ref.clear_for_tests ()
+    | Some pool -> Domain_pool_ref.set pool);
+  let pool = Domain_pool.create ~sw ~domain_count:1 env#domain_mgr in
+  Domain_pool_ref.set pool;
+  let release, release_worker = Eio.Promise.create () in
+  let hold () =
+    let started, announce_started = Eio.Promise.create () in
+    let _ : unit Eio.Promise.or_exn =
+      Domain_pool.submit_cpu_async ~name:__FUNCTION__ ~sw pool (fun () ->
+        Eio.Promise.resolve announce_started ();
+        Eio.Promise.await release)
+    in
+    Eio.Promise.await started
+  in
+  Fun.protect ~finally:(fun () -> Eio.Promise.resolve release_worker ()) (fun () ->
+    Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 10.0 (fun () -> f ~env ~hold))
+;;
+
+let check_ended_at_the_admission_bound ~name ~admission_timeout_s ~sent outcome =
+  (match outcome with
+   | Error (Runtime_codex_error.Timeout { seconds; turn_accepted = (Some false | None); _ }) ->
+     check (float 0.001) (name ^ ": admission bound") admission_timeout_s seconds
+   | Error error -> fail (Runtime_codex_error.error_to_string error)
+   | Ok _ -> fail (name ^ ": occupied worker admitted a turn"));
+  check int (name ^ ": no prompt transmission callback") 0 sent
+;;
+
+let test_a_wait_for_a_worker_is_bounded () =
   let captured = Filename.temp_file "codex-worker-wait-" ".jsonl" in
   Fun.protect ~finally:(fun () -> Sys.remove captured) (fun () ->
     with_fixture ~capture_path:captured
       [ init_result; account_chatgpt; thread_result; turn_result; turn_completed ]
       (fun path ->
-        Eio_main.run @@ fun env ->
-        Eio.Switch.run @@ fun sw ->
-        let clock = Eio.Stdenv.clock env in
-        let previous_pool = Domain_pool_ref.get () in
-        Eio.Switch.on_release sw (fun () ->
-          match previous_pool with
-          | None -> Domain_pool_ref.clear_for_tests ()
-          | Some pool -> Domain_pool_ref.set pool);
-        let pool = Domain_pool.create ~sw ~domain_count:1 env#domain_mgr in
-        Domain_pool_ref.set pool;
-        let started, announce_started = Eio.Promise.create () in
-        let release, release_worker = Eio.Promise.create () in
-        let held = Domain_pool.submit_cpu_async ~name:__FUNCTION__ ~sw pool (fun () ->
-          Eio.Promise.resolve announce_started ();
-          Eio.Promise.await release) in
-        (* Release before the switch joins the held job, including on a
-           failed assertion or cancellation. The outer test watchdog detects
-           an unbounded queue wait; it is longer than both admission windows
-           and the two process cleanup grace periods. *)
-        Fun.protect ~finally:(fun () -> Eio.Promise.resolve release_worker ())
-          (fun () -> Eio.Time.with_timeout_exn clock 10.0 (fun () ->
-            Eio.Promise.await started;
-            List.iter
-              (fun (name, admission_timeout_s) ->
-                let sent = ref 0 in
-                let config =
-                  { (Runtime_codex_config.default_config ()) with
-                    cli_path = path; admission_timeout_s }
-                in
-                let outcome = Runtime_codex_app_server.run_turn
-                    ~thread:(Runtime_codex_config.Persistent Runtime_codex_config.Start)
-                    ~mgr:(Eio.Stdenv.process_mgr env) ~clock
-                    ~cwd:Eio.Path.(Eio.Stdenv.fs env / "/tmp")
-                    ~on_prompt_sent:(fun () -> incr sent)
-                    ~account:(fixture_account ())
-                    config ~prompt:"fixture" ~images:[] in
-                (match outcome with
-                 | Error (Runtime_codex_error.Timeout
-                            { seconds; turn_accepted = (Some false | None); _ }) ->
-                   check (float 0.001) (name ^ ": admission bound")
-                     admission_timeout_s seconds
-                 | Error error -> fail (Runtime_codex_error.error_to_string error)
-                 | Ok _ -> fail (name ^ ": occupied worker admitted a turn"));
-                check int (name ^ ": no prompt transmission callback") 0 !sent;
-                check string (name ^ ": no request reached the child") ""
-                  (In_channel.with_open_bin captured In_channel.input_all))
-              [ "admission", 0.3 ]));
-        Eio.Promise.await_exn held))
+        with_one_worker @@ fun ~env ~hold ->
+        hold ();
+        List.iter
+          (fun (name, thread, native) ->
+            let admission_timeout_s = 0.3 in
+            let sent = ref 0 in
+            let config =
+              { (Runtime_codex_config.default_config ()) with
+                cli_path = path; admission_timeout_s; native }
+            in
+            let outcome =
+              Runtime_codex_app_server.run_turn
+                ~thread
+                ~mgr:(Eio.Stdenv.process_mgr env) ~clock:(Eio.Stdenv.clock env)
+                ~cwd:Eio.Path.(Eio.Stdenv.fs env / "/tmp")
+                ~on_prompt_sent:(fun () -> incr sent)
+                ~account:(fixture_account ())
+                config ~prompt:"fixture" ~images:[]
+            in
+            check_ended_at_the_admission_bound ~name ~admission_timeout_s ~sent:!sent outcome;
+            check string (name ^ ": no request reached the child") ""
+              (In_channel.with_open_bin captured In_channel.input_all))
+          (* The first wait of a turn with native tools is the look for a
+             person's account folder. A turn without them skips that and
+             waits for the client's program. *)
+          [ "native tools"
+          , Runtime_codex_config.Persistent Runtime_codex_config.Start
+          , Runtime_native_tools.Native_read
+          ; "no native tools", Runtime_codex_config.Ephemeral, Runtime_native_tools.Native_none
+          ]))
+;;
+
+(* The worker is free for the launch and busy when the turn's own request is
+   written, so only the wait of that write is left to end. *)
+let test_a_request_waits_for_a_worker_within_admission () =
+  let captured = Filename.temp_file "codex-worker-write-" ".jsonl" in
+  Fun.protect ~finally:(fun () -> Sys.remove captured) (fun () ->
+    with_fixture ~capture_path:captured
+      [ init_result; account_chatgpt; thread_result; turn_result; turn_completed ]
+      (fun path ->
+        with_one_worker @@ fun ~env ~hold ->
+        (* The client also has to start and answer within this bound. *)
+        let admission_timeout_s = 2.0 in
+        let sent = ref 0 in
+        let config =
+          { (Runtime_codex_config.default_config ()) with cli_path = path; admission_timeout_s }
+        in
+        let outcome =
+          Runtime_codex_app_server.run_turn
+            ~thread:(Runtime_codex_config.Persistent Runtime_codex_config.Start)
+            ~mgr:(Eio.Stdenv.process_mgr env) ~clock:(Eio.Stdenv.clock env)
+            ~cwd:Eio.Path.(Eio.Stdenv.fs env / "/tmp")
+            ~on_turn_starting:(fun ~thread_id:_ ->
+              hold ();
+              Ok ())
+            ~on_prompt_sent:(fun () -> incr sent)
+            ~account:(fixture_account ())
+            config ~prompt:"fixture" ~images:[]
+        in
+        check_ended_at_the_admission_bound ~name:"turn/start" ~admission_timeout_s ~sent:!sent outcome;
+        let methods =
+          In_channel.with_open_bin captured In_channel.input_lines
+          |> List.map (fun line ->
+            Yojson.Safe.from_string line
+            |> Yojson.Safe.Util.member "method"
+            |> Yojson.Safe.Util.to_string)
+        in
+        check bool "the thread was asked for" true (List.mem "thread/start" methods);
+        check bool "the turn was not" false (List.mem "turn/start" methods)))
 ;;
 
 let test_worker_rejects_invalid_developer_instructions () =
@@ -9688,9 +9746,13 @@ let () =
             `Quick
             test_sleep_item_is_not_a_tool
         ; test_case
-            "worker encoding wait shares dispatch bounds"
+            "a busy worker does not hold a turn past admission"
             `Quick
-            test_worker_encoding_wait_is_bounded
+            test_a_wait_for_a_worker_is_bounded
+        ; test_case
+            "a busy worker does not hold a turn's request past admission"
+            `Quick
+            test_a_request_waits_for_a_worker_within_admission
         ; test_case
             "worker rejects invalid developer instructions before writing"
             `Quick

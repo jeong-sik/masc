@@ -164,7 +164,7 @@ let rule_reads_on_the_pool () =
     (fun lane -> counted |> member lane |> member "by_name" |> to_list)
     [ "read"; "background" ]
   |> List.filter (fun job ->
-    String.ends_with ~suffix:"Keeper_outside_text.rules" (job |> member "name" |> to_string))
+    String.ends_with ~suffix:"Keeper_outside_text.rules_and_effect" (job |> member "name" |> to_string))
   |> List.fold_left (fun sum job -> sum + (job |> member "count" |> to_int)) 0
 ;;
 

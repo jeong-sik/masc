@@ -257,7 +257,7 @@ let handle_keeper_get_subroutes state req request reqd =
                 json))
      with
      | Ok json ->
-       Http.Response.json_value_on_cpu ~compress:true ~request:req json reqd
+       Http.Response.json_value ~compress:true ~request:req json reqd
      | Error detail ->
        Http.Response.json_value ~status:`Not_found
          (`Assoc [ "error", `String detail ])

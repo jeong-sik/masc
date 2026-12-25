@@ -190,30 +190,41 @@ let client_argv ~cli_path ~home_overrides ~full_boundary (config : Runtime_codex
   @ account_apps_overrides
 ;;
 
-let with_spawned_client ?(on_context_submission = fun _ -> ()) ~mgr ~clock ~cwd ~account config run =
-  (* Under a MASC permissions profile Codex's file-system sandbox helper runs
-     the client again by the path it was started with. Started through a link
-     (an installer's [~/.local/bin/codex]), the session does not start: "fs
-     sandbox helper failed". Started by its real path, or by a script that
-     runs the real path, it does (codex-cli 0.179.0,
-     RFC-a-keeper-built-in-tool-reads-only-its-own-folder §1.2). A command
-     that resolves to no file is refused as a missing executable, as the
-     spawn would. *)
-  let* cli_path =
-    match Runtime_official_cli_install.spawn_path Runtime_official_cli_install.Codex ~command:config.Runtime_codex_config.cli_path with
+(* Under a MASC permissions profile Codex's file-system sandbox helper runs
+   the client again by the path it was started with. Started through a link
+   (an installer's [~/.local/bin/codex]), the session does not start: "fs
+   sandbox helper failed". Started by its real path, or by a script that
+   runs the real path, it does (codex-cli 0.179.0,
+   RFC-a-keeper-built-in-tool-reads-only-its-own-folder §1.2). A command
+   that resolves to no file is refused as a missing executable, as the
+   spawn would. The search stats the name in each folder of PATH, on a
+   worker. *)
+let real_program ~cli_path =
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+    match Runtime_official_cli_install.spawn_path Runtime_official_cli_install.Codex ~command:cli_path with
     | Error (Runtime_official_cli_install.Working_directory_unavailable error) ->
-      Error (Runtime_codex_error.Spawn_refused (Process_eio.Spawn_failed { executable = config.Runtime_codex_config.cli_path; error }))
+      Error (Runtime_codex_error.Spawn_refused (Process_eio.Spawn_failed { executable = cli_path; error }))
     | Ok path when Filename.is_relative path ->
       (* [spawn_path] anchors every path it finds and returns a bare name it
          did not find unchanged. *)
-      Error (Runtime_codex_error.Spawn_refused (Process_eio.Executable_not_found config.Runtime_codex_config.cli_path))
+      Error (Runtime_codex_error.Spawn_refused (Process_eio.Executable_not_found cli_path))
     | Ok path ->
       (match Unix.realpath path with
        | real_path -> Ok real_path
        | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
-         Error (Runtime_codex_error.Spawn_refused (Process_eio.Executable_not_found config.Runtime_codex_config.cli_path))
+         Error (Runtime_codex_error.Spawn_refused (Process_eio.Executable_not_found cli_path))
        | exception Unix.Unix_error (error, _, _) ->
-         Error (Runtime_codex_error.Spawn_refused (Process_eio.Spawn_failed { executable = config.Runtime_codex_config.cli_path; error })))
+         Error (Runtime_codex_error.Spawn_refused (Process_eio.Spawn_failed { executable = cli_path; error }))))
+;;
+
+let with_spawned_client ?(on_context_submission = fun _ -> ()) ~mgr ~clock ~cwd ~account config run =
+  (* A job waits for a free worker, so the wait has the admission bound that a
+     frame [send] writes has. *)
+  let within_admission wait =
+    with_idle_timeout clock config.Runtime_codex_config.admission_timeout_s wait
+  in
+  let* cli_path =
+    within_admission (fun () -> real_program ~cli_path:config.Runtime_codex_config.cli_path)
   in
   let* full_boundary =
     match config.Runtime_codex_config.full_shell_boundary with
@@ -231,13 +242,18 @@ let with_spawned_client ?(on_context_submission = fun _ -> ()) ~mgr ~clock ~cwd 
       in
       Ok (Some resolved)
   in
-  let* home_overrides = home_overrides ~account config in
-  let* environment = client_environment ?isolated_home:config.Runtime_codex_config.isolated_home account in
-  let environment =
-    Runtime_child_environment.set
-      (config.Runtime_codex_config.git_author_environment
-       @ Option.fold ~none:[] ~some:(fun home -> [ "HOME", home ]) config.Runtime_codex_config.user_home)
-      environment
+  (* Both read and parse the config.toml of the home. *)
+  let* home_overrides, environment =
+    within_admission @@ fun () ->
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+      let* home_overrides = home_overrides ~account config in
+      let* environment = client_environment ?isolated_home:config.Runtime_codex_config.isolated_home account in
+      Ok
+        ( home_overrides
+        , Runtime_child_environment.set
+            (config.Runtime_codex_config.git_author_environment
+             @ Option.fold ~none:[] ~some:(fun home -> [ "HOME", home ]) config.Runtime_codex_config.user_home)
+            environment ))
   in
   Eio.Switch.run (fun sw ->
     let stderr_tail = Stderr.create ~limit:stderr_tail_bytes in
@@ -257,7 +273,7 @@ let with_spawned_client ?(on_context_submission = fun _ -> ()) ~mgr ~clock ~cwd 
       `Stop_daemon);
     let reader = Eio.Buf_read.of_flow ~max_size:max_wire_line_bytes stdout_r in
     let receive_phase = ref Runtime_codex_config.Awaiting_admission in
-    let send ?on_response_sent frame json =
+    let send ?on_write_start ?on_response_sent frame json =
       with_idle_timeout clock
         config.Runtime_codex_config.admission_timeout_s
         (fun () ->
@@ -280,6 +296,7 @@ let with_spawned_client ?(on_context_submission = fun _ -> ()) ~mgr ~clock ~cwd 
                       | None -> "<unknown>"));
               payload)
           in
+          Option.iter (fun report -> report ()) on_write_start;
           Process_eio.write_line stdin_w payload);
       Runtime_official_client_tool.notify_response_sent on_response_sent;
       (* Outside the write deadline: a completed frame must not become an

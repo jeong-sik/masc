@@ -96,9 +96,9 @@ let test_wire_parity () =
   let serve encoder ~compress encoding json =
     wire_response ~clock:(Eio.Stdenv.clock env) ~headers:["accept-encoding", encoding] "/json"
       ~handler:(fun reqd -> match encoder with
-        | Inline -> Response.json_value
-            ~status:`Accepted ~extra_headers ~compress json reqd
-        | Worker -> Response.json_value_on_cpu
+        | Inline -> Response.json
+            ~status:`Accepted ~extra_headers ~compress (Yojson.Safe.to_string json) reqd
+        | Worker -> Response.json_value
             ~status:`Accepted ~extra_headers ~compress json reqd) in
   List.iter (fun installed ->
     Executor_pool_ref.For_testing.with_pool_option installed @@ fun () ->
@@ -127,5 +127,24 @@ let test_wire_parity () =
     ) ["identity", true, None; "gzip", true, Some "gzip"; "gzip", false, None]
   ) [None; Some pool]
 
+(* The text is written where it is asked for only while it is short. *)
+let test_encode_domain () =
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let pool = Eio.Executor_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env) in
+  let owner = Domain.self () in
+  let text_of length : Yojson.Safe.t =
+    `Assoc [ "text", `String (String.make length 'x'); "n", `Intlit "7"; "none", `Null ] in
+  let short = text_of 16 and long = text_of Json_text.inline_bytes in
+  let written json =
+    Json_text.encode ~name:__FUNCTION__ json (fun text -> text, Domain.self () = owner) in
+  let answer = pair string bool in
+  Executor_pool_ref.For_testing.with_pool_option (Some pool) (fun () ->
+    check answer "a short text stays" (Yojson.Safe.to_string short, true) (written short);
+    check answer "a long text leaves" (Yojson.Safe.to_string long, false) (written long));
+  Executor_pool_ref.For_testing.with_pool_option None (fun () ->
+    check answer "no pool, no move" (Yojson.Safe.to_string long, true) (written long))
+
 let () = run "H2 worker JSON" ["wire", [
-  test_case "identity, gzip, headers and fresh JSON with and without pool" `Quick test_wire_parity]]
+  test_case "identity, gzip, headers and fresh JSON with and without pool" `Quick test_wire_parity];
+  "encode", [test_case "only a long text leaves the caller's domain" `Quick test_encode_domain]]

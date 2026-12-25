@@ -102,7 +102,7 @@ let handle_records_get state req reqd name =
     match keeper_turn_record_lookup_response
             ~config:(Mcp_server.workspace_config state) ~keeper_name:name req with
     | Some (`OK, json) ->
-      Http.Response.json_value_on_cpu ~status:`OK ~compress:true ~request:req json reqd
+      Http.Response.json_value ~status:`OK ~compress:true ~request:req json reqd
     | Some ((`Bad_request | `Not_found | `Service_unavailable) as status, json) ->
       Http.Response.json_value ~status json reqd
     | None ->
@@ -227,7 +227,7 @@ let handle_records_get state req reqd name =
       ("memory_os", memory_os);
       ("entries", `List entries);
     ] in
-    Http.Response.json_value_on_cpu ~compress:true ~request:req json reqd)
+    Http.Response.json_value ~compress:true ~request:req json reqd)
 ;;
 
 let handle_transcript_get state req reqd name =
@@ -249,7 +249,7 @@ let handle_transcript_get state req reqd name =
         ~config:(Mcp_server.workspace_config state) ~keeper_name:name req
     with
     | `OK, json ->
-      Http.Response.json_value_on_cpu ~status:`OK ~compress:true ~request:req json reqd
+      Http.Response.json_value ~status:`OK ~compress:true ~request:req json reqd
     | (`Bad_request | `Service_unavailable) as status, json ->
       Http.Response.json_value ~status json reqd
 ;;

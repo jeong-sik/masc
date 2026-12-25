@@ -101,9 +101,12 @@ let stream_post_sse_start ~deps ~origin ~session_id ~protocol_version ~sw ~clock
 
 let stream_post_sse_finish response = Server_sse_response.close response
 
+let message_frame json =
+  Json_text.encode ~name:__FUNCTION__ json (fun text ->
+    Sse.format_event ~event_type:"message" text)
+
 let stream_post_sse_json ~session_id response (json : Yojson.Safe.t) =
-  if not (send_post_sse ~session_id response
-            (Sse.format_event ~event_type:"message" (Yojson.Safe.to_string json)))
+  if not (send_post_sse ~session_id response (message_frame json))
   then
     Log.Server.debug "SSE json send failed for session %s" session_id
 
@@ -556,11 +559,7 @@ let handle_post_mcp ~deps ?(profile = Full) request reqd =
                                     Http_reqd.respond_with_string reqd response
                                       body
                                 | json when wants_sse ->
-                                    let event =
-                                      Sse.format_event ~event_type:"message"
-                                        (Yojson.Safe.to_string json)
-                                    in
-                                    let body = sse_prime_event () ^ event in
+                                    let body = sse_prime_event () ^ message_frame json in
                                     let headers =
                                       timed_headers
                                         (("content-length",
@@ -574,7 +573,9 @@ let handle_post_mcp ~deps ?(profile = Full) request reqd =
                                     Http_reqd.respond_with_string reqd response
                                       body
                                 | json ->
-                                    let body = Yojson.Safe.to_string json in
+                                    let body =
+                                      Json_text.encode ~name:__FUNCTION__ json Fun.id
+                                    in
                                     let headers =
                                       timed_headers
                                         (("transfer-encoding", "chunked")

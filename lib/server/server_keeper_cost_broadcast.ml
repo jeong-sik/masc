@@ -18,9 +18,13 @@ let install ~sw ~clock ~(config : Workspace.config) =
         if Eio.Stream.is_empty wake then Eio.Stream.add wake ()));
   Eio.Fiber.fork_daemon ~sw (fun () ->
     let rec watch () =
+      (* Goes over every kept row of every Keeper, each time one row leaves. A
+         row kept meanwhile stays in [wake], so the wait below ends at once. *)
+      let now = Eio.Time.now clock in
       let next =
-        Dashboard_http_keeper_feeds.keeper_costs_next_change ~base_path:config.base_path
-          ~now:(Eio.Time.now clock)
+        Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+          Dashboard_http_keeper_feeds.keeper_costs_next_change ~base_path:config.base_path
+            ~now)
       in
       (match next with
        | None -> Eio.Stream.take wake
@@ -34,7 +38,9 @@ let install ~sw ~clock ~(config : Workspace.config) =
                 Eio.Time.sleep_until clock at;
                 `Left_window)
           with
-          | `Kept_rows_changed -> ()
+          (* The row can have left while the job above waited for a worker, and
+             the next look counts only rows still to leave. *)
+          | `Kept_rows_changed -> if at <= Eio.Time.now clock then announce ()
           | `Left_window -> announce ()));
       watch ()
     in

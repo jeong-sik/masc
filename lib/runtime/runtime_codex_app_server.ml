@@ -342,9 +342,11 @@ let run_protocol io (config : Runtime_codex_config.config) ~on_undelivered_tool_
     invoke_state_callback ~stage:"turn starting callback" (fun () ->
       on_turn_starting ~thread_id)
   in
+  let writing = ref false in
   let* () =
     try
       Runtime_codex_wire.send_context_request io Runtime_codex_wire.Start_turn ~id:turn_request_id
+        ~on_write_start:(fun () -> writing := true)
         ~params:
           (`Assoc
              ([ "threadId", `String thread_id
@@ -368,6 +370,10 @@ let run_protocol io (config : Runtime_codex_config.config) ~on_undelivered_tool_
     with
     | exn when Keeper_operator_interrupt.is_operator_interrupt exn -> raise exn
     | Eio.Cancel.Cancelled _ as exn -> raise exn
+    (* The admission bound ran out in the wait for a worker, before any byte
+       was written: the client has no turn. After the write starts its
+       delivery is unknown, so the same bound ending it is a failed write. *)
+    | Idle_timeout _ as exn when not !writing -> raise exn
     | Eio.Time.Timeout as exn -> raise exn
     | exn ->
       Llm_provider.Reserved_exn.reraise_if_reserved exn;
@@ -593,14 +599,21 @@ let run_turn ?(on_protocol_result = ignore) ?(dynamic_tools = []) ?(on_undeliver
   let result =
     (* The native tools of a turn reach what the user of
        the server process can read, and a multi-account process allows none
-       (plan D3c). Judged before anything starts. *)
-    match Runtime_account_access.authorize_native_for_account account config.Runtime_codex_config.native with
-    | Error refusal ->
-      Error (Runtime_codex_error.Invalid_config (Runtime_account_access.native_refusal_to_string refusal))
-    | Ok () ->
+       (plan D3c). Judged before anything starts. The look for a person's
+       folder waits for a free worker, so it has the admission bound, which
+       the checks of the input found usable. *)
     match validate_turn_input ~dynamic_tools ~thread ~cwd config ~prompt ~images with
     | Error _ as error -> error
     | Ok protocol_cwd ->
+    match
+      with_idle_timeout clock config.Runtime_codex_config.admission_timeout_s (fun () ->
+        Runtime_account_access.authorize_native_for_account account config.Runtime_codex_config.native)
+    with
+    | exception Idle_timeout seconds ->
+      Error (Runtime_codex_error.Timeout (Runtime_timeout_payload.of_codex ~seconds ~turn_accepted:false))
+    | Error refusal ->
+      Error (Runtime_codex_error.Invalid_config (Runtime_account_access.native_refusal_to_string refusal))
+    | Ok () ->
       (* Eight keepers starting a turn in the same second produced eight
          identical lines with nothing to tell them apart (2026-08-22
          01:36:25Z, seven within one second). The thread is the only identity

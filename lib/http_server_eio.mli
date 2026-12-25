@@ -220,19 +220,11 @@ module Response : sig
     -> Http_reqd.t
     -> unit
 
+  (** Answer one immutable JSON value. Writing it out, its validators and its
+      compression are one job of the shared CPU executor, unless the text is
+      short ({!Json_text.encode}). The caller's scoped headers and request are
+      read before that job, and only the caller fiber writes the socket. *)
   val json_value
-    :  ?status:Httpun.Status.t
-    -> ?compress:bool
-    -> ?extra_headers:(string * string) list
-    -> ?request:Httpun.Request.t
-    -> Yojson.Safe.t
-    -> Http_reqd.t
-    -> unit
-
-  (** Serialize, select validators and encode one immutable JSON response on
-      the shared CPU executor. Request selection and socket writes remain on
-      the caller fiber. Falls back inline when no executor is installed. *)
-  val json_value_on_cpu
     :  ?status:Httpun.Status.t
     -> ?compress:bool
     -> ?extra_headers:(string * string) list

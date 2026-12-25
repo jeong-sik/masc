@@ -467,7 +467,9 @@ let handle_list_tools_eio
   let (_, _, _, (reading : Lane_addon_exports.export_snapshot)) =
     addon_exports_for_request ~profile ~bearer state
   in
+  (* Looks up the metadata and the descriptor of every tool. *)
   let tools =
+    Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ @@ fun () ->
     (TP.tool_schemas_for_profile ~include_hidden state profile
       |> List.map (fun (schema : Masc_domain.tool_schema) ->
           schema.name, TP.tool_json_for_profile ?usage_summary profile schema))

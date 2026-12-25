@@ -10,6 +10,20 @@ let tool_ok ?(tool_name = "") message =
   Tool_result.make_ok ~tool_name ~start_time:(Tool_timing.start ()) ~data:(`String message) ()
 ;;
 
+let test_with_message_gives_the_message () =
+  let ok data = Tool_result.make_ok ~tool_name:"probe" ~start_time:(Tool_timing.start ()) ~data () in
+  let long = String.make (Json_text.inline_bytes + 1) 'x' in
+  List.iter
+    (fun (what, result) ->
+      Alcotest.(check string) what
+        (Tool_result.message result)
+        (Tool_result.with_message result Fun.id))
+    [ "bare text", ok (`String long)
+    ; "short answer", ok (`Assoc [ "n", `Int 1 ])
+    ; "long answer", ok (`Assoc [ "text", `String long ])
+    ]
+;;
+
 let test_schema tool =
   { Masc_domain.name = tool
   ; description = "test tool " ^ tool
@@ -769,6 +783,10 @@ let () =
             `Quick
             test_cancelled_timeout_classifies_as_dependency_unavailable
 
+        ; Alcotest.test_case
+            "with_message gives the message"
+            `Quick
+            test_with_message_gives_the_message
         ; Alcotest.test_case
             "disposition preserves typed payload"
             `Quick

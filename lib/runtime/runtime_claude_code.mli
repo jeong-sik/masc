@@ -41,15 +41,22 @@ val purge_project :
     rotate out. [project] is the real path the turns of the project started
     in. [cli_path] is the client command, looked for as a turn does. It asks [claude --version] first, and starts [claude purge --yes]
     only on 2.1.288 or later, with the environment of a turn and no settings
-    layer. [timeout_s] bounds the two together. [cwd] is where the CLI starts
+    layer. [timeout_s] bounds the two together, and before them the look for
+    the command. [cwd] is where the CLI starts
     and the directory capability its stdout file is opened through, as for
     {!Runtime_claude_auth_status.probe_subscription}. *)
 
-val with_system_prompt_file : string option -> (string option -> 'a) -> 'a
-(** [with_system_prompt_file (Some contents) use] writes [contents] to a new
-    file only its owner can read, calls [use] with the file's absolute path,
-    and removes the file when [use] returns, raises or is cancelled. [None]
-    makes no file. Exposed so a test can hold what stays on disk. *)
+val with_system_prompt_file
+  :  with_admission_timeout:((unit -> string) -> string)
+  -> string option
+  -> (string option -> 'a)
+  -> 'a
+(** [with_system_prompt_file ~with_admission_timeout (Some contents) use]
+    writes [contents] to a new file only its owner can read, calls [use] with
+    the file's absolute path, and removes the file when [use] returns, raises
+    or is cancelled. The write waits for a free worker, so it runs inside
+    [with_admission_timeout]. [None] makes no file. Exposed so a test can hold
+    what stays on disk. *)
 
 val run_turn :
   ?on_protocol_result:((Runtime_claude_turn.turn_result, Runtime_claude_error.error) result -> unit) ->

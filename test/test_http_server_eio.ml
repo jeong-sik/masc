@@ -1111,7 +1111,7 @@ let compute_json_on_worker ~request body reqd =
 
 let worker_json_responders =
   [ "value", (fun reqd ->
-      Response.json_value_on_cpu (Yojson.Safe.from_string worker_json_body) reqd)
+      Response.json_value (Yojson.Safe.from_string worker_json_body) reqd)
   ; "computed value", (fun reqd ->
       compute_json_on_worker ~request:(Masc.Http_reqd.request reqd) worker_json_body reqd)
   ; "string", (fun reqd -> Response.json worker_json_body reqd)
@@ -1134,7 +1134,7 @@ let test_json_worker_wire_parity () =
         Response.json_lazy ~request ~etag:(Response.weak_etag_value body)
           (fun () -> body) reqd)
     ; (fun ~request body reqd ->
-        Response.json_value_on_cpu ~request (Yojson.Safe.from_string body) reqd)
+        Response.json_value ~request (Yojson.Safe.from_string body) reqd)
     ; compute_json_on_worker
     ] in
   List.iter (fun respond ->
@@ -1163,7 +1163,7 @@ let test_workspace_read_receipt_reaches_json_and_conditional_wire () =
         Response.json_lazy ~request ~etag:(Response.weak_etag_value body)
           (fun () -> body) reqd)
     ; (fun ~request body reqd ->
-        Response.json_value_on_cpu ~request (Yojson.Safe.from_string body) reqd)
+        Response.json_value ~request (Yojson.Safe.from_string body) reqd)
     ; compute_json_on_worker
     ] in
   List.iter (fun respond ->

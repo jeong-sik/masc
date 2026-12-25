@@ -413,7 +413,7 @@ let add_routes ~sw ~clock router =
            Domain_pool_ref.submit_io_or_inline ~name:"dashboard_schedule_failures" (fun () ->
              Server_dashboard_schedule_failures.to_json config)
          in
-         Http.Response.json_value_on_cpu ~compress:true ~request:req json reqd
+         Http.Response.json_value ~compress:true ~request:req json reqd
        )
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/diagnostics/memprof" (fun _state _agent_name req reqd ->
             let json = Server_diagnostics_memprof.report_json () in

@@ -138,14 +138,15 @@ let description ~room question answer =
 
 let asking_failed detail = "microvm_volume_question_not_written: " ^ detail
 
-let volume_question t question =
+(* [going]: the unfinished copy that is deleted before copying starts again. *)
+let volume_question t ~going question =
   let open Result.Syntax in
   let answers = Choice.answers question in
   let room =
     if List.mem Record.Copy answers
     then
       Copying.room ~run:t.run ~available_bytes:t.available_bytes ~timeout_sec:t.timeout_sec
-        ~source:(Choice.source question) ~going:None
+        ~source:(Choice.source question) ~going
     else Error "not asked"
   in
   let* choices =
@@ -306,16 +307,22 @@ let write_ask ~base_path ~keeper_name ~ask_id ~failure ~context questions =
 
 let ask t ~record ~ask_id ~failure question =
   let open Result.Syntax in
-  let* about_volume = volume_question t question in
-  let* questions =
+  let unfinished =
     match question, record with
     | Choice.Copy_unfinished _, Some { Record.copying_to = Some copy; _ }
       when Names.is_copy_work_volume_name ~base_path:t.base_path ~keeper_name:t.keeper_name copy ->
-      let+ about_copy = unfinished_question copy in
-      [ about_volume; about_copy ]
+      Some copy
     | ( ( Choice.Shared _ | Choice.Moved _ | Choice.Removed_keeper _ | Choice.Copy_unfinished _
         | Choice.Missing _ )
-      , (Some _ | None) ) -> Ok [ about_volume ]
+      , (Some _ | None) ) -> None
+  in
+  let* about_volume = volume_question t ~going:unfinished question in
+  let* questions =
+    match unfinished with
+    | None -> Ok [ about_volume ]
+    | Some copy ->
+      let+ about_copy = unfinished_question copy in
+      [ about_volume; about_copy ]
   in
   write_ask ~base_path:t.base_path ~keeper_name:t.keeper_name ~ask_id ~failure questions
     ~context:

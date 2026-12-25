@@ -193,6 +193,17 @@ let record machine =
 
 let context machine = Option.value (open_ask machine).Ask.context ~default:""
 
+(* What it says of taking a copy. *)
+let copying_says machine affix =
+  let copying =
+    List.concat_map (fun (question : Ask.question) -> question.choices)
+      (open_ask machine).Ask.questions
+    |> List.find (fun (choice : Ask.choice) -> String.equal choice.choice_id "copy")
+  in
+  Alcotest.(check bool) ("the copy says: " ^ affix) true
+    (Astring.String.is_infix ~affix (Option.value copying.description ~default:""))
+;;
+
 let test_nothing_is_asked_when_it_is_clear () =
   with_machine ~volumes:[] (fun machine ->
     starts_on "a new Keeper" (own ~base_path:machine.base_path) machine;
@@ -368,7 +379,10 @@ let test_an_unfinished_copy_goes_when_the_operator_says_so () =
   let after label deletion ~still_there =
     with_machine ~claimed:[] (fun machine ->
       let copy = unfinished machine in
+      (* Just under 0.05 GiB, and over it with what the unfinished copy takes. *)
+      machine.free <- 53_687_000;
       waits (label ^ ": the copy did not finish") machine;
+      copying_says machine "지금 0.1 GiB 남아 있습니다";
       answer machine "start_empty"
         ~also:[ "unfinished_copy", Ask.Chose { choice_ids = [ deletion ] } ];
       starts_on (label ^ ": an empty volume") (own ~base_path:machine.base_path) machine;
@@ -538,17 +552,6 @@ let test_a_copy_chosen_later_that_fails () =
     Alcotest.(check string) "it is asked once" asked (open_ask machine).Ask.ask_id;
     Alcotest.(check bool) "what could not be deleted is on the list" true
       (Record.left_behind (Some (record machine)) ~volume:copy))
-;;
-
-(* What it says of taking a copy. *)
-let copying_says machine affix =
-  let copying =
-    List.concat_map (fun (question : Ask.question) -> question.choices)
-      (open_ask machine).Ask.questions
-    |> List.find (fun (choice : Ask.choice) -> String.equal choice.choice_id "copy")
-  in
-  Alcotest.(check bool) ("the copy says: " ^ affix) true
-    (Astring.String.is_infix ~affix (Option.value copying.description ~default:""))
 ;;
 
 let test_a_copy_chosen_later_when_the_server_stops () =

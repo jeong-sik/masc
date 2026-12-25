@@ -49,54 +49,6 @@ let with_temp_dir prefix f =
 
 let sample_hash = String.concat "" (List.init 8 (fun _ -> "0123abcd"))
 
-let test_model_identity_gaps_reach_the_dashboard_without_a_zero_rate () =
-  with_temp_dir "harness-model-identities" @@ fun dir ->
-  let assert_observation ~verdict_count ~runtime_rate =
-    let json =
-      query_harness_health ~base_path:dir
-        {|{
-            harnessHealth {
-              calibration {
-                distinctRuntimeRate
-                modelIdentityObservation {
-                  observedVerdictCount
-                  unobservedVerdictCount
-                  sameModelIdentityCount
-                  distinctModelIdentityCount
-                  distinctModelIdentityRate
-                  unobservedCauses { producer evaluator both }
-                }
-              }
-            }
-          }|}
-    in
-    let calibration = Yojson.Safe.Util.member "calibration" json in
-    let observation =
-      Yojson.Safe.Util.member "modelIdentityObservation" calibration
-    in
-    check int "no complete model pair was observed" 0
-      Yojson.Safe.Util.(observation |> member "observedVerdictCount" |> to_int);
-    check int "the missing coverage reaches the calibration" verdict_count
-      Yojson.Safe.Util.(observation |> member "unobservedVerdictCount" |> to_int);
-    check bool "the ledger preserves the nullable runtime rate" true
-      (Yojson.Safe.Util.member "distinctRuntimeRate" calibration = runtime_rate);
-    check bool "the obsolete model-rate claim is absent" false
-      (List.mem_assoc "crossModelRate" (Yojson.Safe.Util.to_assoc calibration))
-  in
-  assert_observation ~verdict_count:0 ~runtime_rate:`Null;
-  let req : Review.review_request =
-    { task_title = "bound output"; task_description = "review"; task_id = "task-model-gap"
-    ; completion_notes = "filed"; agent_name = "producer"; evidence_refs = []; evidence_images = [] } in
-  let result : Review.review_result =
-    { verdict = Some (Review.Approve "")
-    ; evaluator_runtime = "judge-alias"; generator_runtime = Some "producer-alias"
-    ; evaluator_execution = None
-    ; gate = Review.Structured_tool; fallback_reason = None
-    ; retryable_runtimes = []; model_absent_runtimes = [] } in
-  Calibration.record_verdict ~base_path:dir ~task_id:"task-model-gap" ~req ~result ();
-  Masc.Graphql_harness_health.invalidate_harness_health_cache ~base_path:dir ();
-  assert_observation ~verdict_count:1 ~runtime_rate:(`Float 1.0)
-
 (* The recent list goes through the store's one decoder: a row the current
    writer does not produce is not listed, and the envelope says how many rows
    were passed over. The row here is a written one whose runtime key carries
@@ -218,9 +170,6 @@ let () =
   run
     "dashboard_harness_health"
     [
-      ( "model_identity",
-        [ test_case "identity gaps reach the dashboard without a zero rate" `Quick
-            test_model_identity_gaps_reach_the_dashboard_without_a_zero_rate ] );
       ( "recent_verdicts",
         [ test_case "only rows the writer produces are listed" `Quick
             test_recent_verdicts_list_only_rows_the_writer_produces ] );

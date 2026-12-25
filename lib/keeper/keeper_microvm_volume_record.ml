@@ -251,8 +251,89 @@ let of_json =
   | _ -> Error "the record is not an object"
 ;;
 
-let load ~base_path ~keeper_name =
-  let path = path ~base_path ~keeper_name in
+(* ── What another version wrote ────────────────────────────────── *)
+
+let without volume = List.filter (fun row -> not (String.equal row.left_volume volume))
+
+let with_leftover leftovers ~volume ~kind =
+  without volume leftovers @ [ { left_volume = volume; kind } ]
+;;
+
+let names record ~volume =
+  match record with
+  | None -> false
+  | Some { used; copying_to; leftovers; _ } ->
+    Option.fold ~none:false ~some:(fun used -> String.equal used.volume volume) used
+    || Option.fold ~none:false ~some:(String.equal volume) copying_to
+    || List.exists (fun row -> String.equal row.left_volume volume) leftovers
+;;
+
+(* The first version of the record drops every later field when it writes, and
+   does not start on a copy. It never touches this second file, whose name no
+   Keeper's record can have: that ends in [.json]. *)
+let kept_path ~base_path ~keeper_name = path ~base_path ~keeper_name ^ ".kept"
+
+let written_by_first_version = function
+  | `Assoc fields ->
+    (match String_assoc.find "copying_to" fields with
+     | Missing -> true
+     | One _ | Duplicate -> false)
+  | _ -> false
+;;
+
+(* [kept] is what this version wrote last, [written] what the first version made
+   of it since. While the Keeper is the same one, it goes back to the volume it
+   had here. After another one was made, [written] holds, and what [kept] knows
+   of goes on the list of leftovers. A volume of the older name does not: who
+   uses it is kept on the volume. *)
+let after_first_version ~legacy_work ~kept written =
+  let used_row = function
+    | Some { volume; _ } when not (String.equal volume legacy_work) ->
+      [ { left_volume = volume; kind = Superseded } ]
+    | Some _ | None -> []
+  in
+  let adding record rows =
+    List.fold_left
+      (fun record row ->
+         if names (Some record) ~volume:row.left_volume
+         then record
+         else { record with leftovers = record.leftovers @ [ row ] })
+      record rows
+  in
+  let same_keeper =
+    match kept.used, written.used with
+    | Some kept, Some written ->
+      String.equal kept.keeper_created_at written.keeper_created_at
+    | Some _, None | None, (Some _ | None) -> false
+  in
+  if same_keeper
+  then
+    adding { kept with removal = written.removal } (written.leftovers @ used_row written.used)
+  else (
+    let copying =
+      Option.to_list
+        (Option.map (fun volume -> { left_volume = volume; kind = Partial_copy }) kept.copying_to)
+    in
+    (* It writes a partial copy back as one that was used. *)
+    let is_partial volume =
+      List.exists
+        (fun row ->
+           String.equal row.left_volume volume
+           &&
+           match row.kind with
+           | Partial_copy -> true
+           | Superseded | Removed_keeper_legacy -> false)
+        kept.leftovers
+    in
+    let leftovers =
+      List.map
+        (fun row -> if is_partial row.left_volume then { row with kind = Partial_copy } else row)
+        written.leftovers
+    in
+    adding { written with leftovers } (kept.leftovers @ used_row kept.used @ copying))
+;;
+
+let read_file path =
   let unreadable detail =
     Error (Printf.sprintf "microvm_volume_record_unreadable: %s: %s" path detail)
   in
@@ -264,12 +345,29 @@ let load ~base_path ~keeper_name =
      | exception Yojson.Json_error detail -> unreadable detail
      | json ->
        (match of_json json with
-        | Ok record -> Ok (Some record)
+        | Ok record -> Ok (Some (record, written_by_first_version json))
         | Error detail -> unreadable detail))
 ;;
 
+let load ~base_path ~keeper_name =
+  let open Result.Syntax in
+  let* written = read_file (path ~base_path ~keeper_name) in
+  match written with
+  | None -> Ok None
+  | Some (record, false) -> Ok (Some record)
+  | Some (written, true) ->
+    let* kept = read_file (kept_path ~base_path ~keeper_name) in
+    (match kept with
+     | None -> Ok (Some written)
+     | Some (kept, _) ->
+       let+ legacy_work = Keeper_sandbox_microvm_work_volume.work_volume_name ~keeper_name in
+       Some (after_first_version ~legacy_work ~kept written))
+;;
+
 let store ~base_path ~keeper_name record =
+  let open Result.Syntax in
   let path = path ~base_path ~keeper_name in
+  let kept_path = kept_path ~base_path ~keeper_name in
   let to_keep =
     match record with
     | None -> None
@@ -278,13 +376,22 @@ let store ~base_path ~keeper_name record =
        | Settled, None, [] -> None
        | Settled, Some _, _ | Settled, None, _ :: _ | Unfinished, _, _ -> record)
   in
+  let remove path =
+    Keeper_fs.remove_file_durable path
+    |> Result.map_error Keeper_fs.durable_remove_error_to_string
+  in
+  let save path record =
+    Keeper_fs.save_json_durable_atomic path (to_json record)
+    |> Result.map_error Keeper_fs.durable_write_error_to_string
+  in
+  (* The record itself goes last: until it is written, the one before holds. *)
   (match to_keep with
    | None ->
-     Keeper_fs.remove_file_durable path
-     |> Result.map_error Keeper_fs.durable_remove_error_to_string
+     let* () = remove kept_path in
+     remove path
    | Some record ->
-     Keeper_fs.save_json_durable_atomic path (to_json record)
-     |> Result.map_error Keeper_fs.durable_write_error_to_string)
+     let* () = save kept_path record in
+     save path record)
   |> Result.map_error (fun detail ->
     Printf.sprintf "microvm_volume_record_not_written: %s: %s" path detail)
 ;;
@@ -368,12 +475,6 @@ let previous_keeper ~base_path ~created_at record =
 ;;
 
 (* ── Changes ───────────────────────────────────────────────────── *)
-
-let without volume = List.filter (fun row -> not (String.equal row.left_volume volume))
-
-let with_leftover leftovers ~volume ~kind =
-  without volume leftovers @ [ { left_volume = volume; kind } ]
-;;
 
 let with_legacy leftovers ~legacy_work =
   with_leftover leftovers ~volume:legacy_work ~kind:Removed_keeper_legacy

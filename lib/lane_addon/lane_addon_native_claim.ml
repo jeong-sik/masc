@@ -8,7 +8,7 @@ let native_claim_root store = Filename.concat (Lane_addon_store.root store) nati
    slot, named by the digest of the installation id. *)
 let native_claim_directory store ~id =
   Filename.concat (native_claim_root store) (Lane_addon_store.digest id)
-let is_installation_slot = String_util.is_lowercase_sha256_hex
+let is_installation_slot name = Result.is_ok (Agent_core_sha256.of_hex name)
 let native_directories store installation_id =
   [native_claim_directory store ~id:installation_id]
 let native_result result = Result.map_error (fun error ->

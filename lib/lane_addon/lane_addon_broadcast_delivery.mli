@@ -15,7 +15,7 @@ type payload = {
   sender_authority : sender_authority;
   caller : string;
   operation_id : Request_id.t;
-  artifact_sha256 : string;
+  artifact_sha256 : Agent_core_sha256.t;
   content : string;
   recipients : string list;
 }

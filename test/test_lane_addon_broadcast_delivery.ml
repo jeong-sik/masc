@@ -15,7 +15,7 @@ let fixture f =
   Fun.protect ~finally:(fun () -> remove root) (fun () -> f root (D.create ~root))
 let operation = require (D.Request_id.of_string "evidence-request-1")
 let payload : D.payload = {sender_authority=D.External_sender;caller="operator";operation_id=operation;
-  artifact_sha256=String.make 64 'a';content="Original immutable evidence pointer";
+  artifact_sha256=Agent_core_sha256.digest_string "original artifact";content="Original immutable evidence pointer";
   recipients=["keeper-a";"keeper-b"]}
 let test_sender_snapshot_uses_verified_standing () =
   let registered=["keeper-b";"keeper-a"] in
@@ -86,7 +86,7 @@ let test_collision_and_unknown_states () = fixture (fun root ledger ->
   let _admitted=require (D.admit ledger payload) in
   List.iter (fun replacement -> check bool "same key cannot replace evidence or audience" true
     (D.admit ledger replacement=Error D.Conflict))
-    [{payload with sender_authority=D.Keeper_sender};{payload with content="different"};{payload with artifact_sha256=String.make 64 'b'};
+    [{payload with sender_authority=D.Keeper_sender};{payload with content="different"};{payload with artifact_sha256=Agent_core_sha256.digest_string "another artifact"};
      {payload with recipients=["keeper-c"]}];
   check bool "another caller cannot find this operation" true
     (D.find ledger ~caller:"foreign" ~operation_id:operation=Ok None);

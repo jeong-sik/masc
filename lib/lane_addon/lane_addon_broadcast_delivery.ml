@@ -26,8 +26,8 @@ let sender_snapshot ~caller ~access ~registered =
       then Ok (Keeper_sender,names (List.filter (fun (id,_) -> not (Id.equal id keeper)) registered))
       else Ok (External_sender,names registered)
   | Lane_addon_sources.Unauthenticated -> Error "Fleet sender lacks verified authority"
-type payload = {sender_authority:sender_authority;caller:string;operation_id:Request_id.t;artifact_sha256:string;
-                content:string;recipients:string list}
+type payload = {sender_authority:sender_authority;caller:string;operation_id:Request_id.t;
+                artifact_sha256:Agent_core_sha256.t;content:string;recipients:string list}
 type record = {payload:payload;workspace_request_id:Request_id.t;
                workspace:workspace_state;recipients:(string * recipient_state) list}
 type error = Invalid_input of string | Conflict | Unknown_operation | Corrupt of string | Io_error of string
@@ -41,10 +41,8 @@ let transaction t path decide = match t.io with
 let existing_transaction t path decide = match t.io with
   | None -> Fs_compat.update_existing_private_file_durable_locked_result path decide
   | Some io -> Fs_compat.update_existing_private_file_durable_locked_with_io_for_testing ~io path decide
-let valid_digest = String_util.is_lowercase_sha256_hex
 let validate (p : payload) =
   if String.trim p.caller="" || String.trim p.content="" then Error (Invalid_input "caller and content are required")
-  else if not (valid_digest p.artifact_sha256) then Error (Invalid_input "artifact SHA-256 is required")
   else if List.exists (fun name -> String.trim name="") p.recipients
     || List.length p.recipients <> List.length (List.sort_uniq String.compare p.recipients)
   then Error (Invalid_input "recipient snapshot must contain unique nonblank names") else Ok ()
@@ -61,7 +59,7 @@ let text fields key = match List.assoc key fields with
 let authority_json = function Keeper_sender -> `String "keeper" | External_sender -> `String "external"
 let event_payload p = `Assoc ["event",`String "admitted";"sender_authority",authority_json p.sender_authority;"caller",`String p.caller;
   "operation_id",`String (Request_id.to_string p.operation_id);
-  "artifact_sha256",`String p.artifact_sha256;"content",`String p.content;
+  "artifact_sha256",`String (Agent_core_sha256.to_hex p.artifact_sha256);"content",`String p.content;
   "recipients",`List (List.map (fun v -> `String v) p.recipients)]
 let initial json =
   let* f = exact ["event";"sender_authority";"caller";"operation_id";"artifact_sha256";"content";"recipients"] json in
@@ -72,7 +70,10 @@ let initial json =
     | _ -> Error (Corrupt "unknown sender authority") in
   let* caller = text f "caller" in let* operation = text f "operation_id" in
   let* operation_id = Request_id.of_string operation |> Result.map_error (fun e -> Corrupt e) in
-  let* artifact_sha256 = text f "artifact_sha256" in let* content = text f "content" in
+  let* artifact_sha256 = text f "artifact_sha256" in
+  let* artifact_sha256 = Agent_core_sha256.of_hex artifact_sha256
+    |> Result.map_error (fun (_ : Agent_core_sha256.hex_error) -> Corrupt "artifact SHA-256 is required") in
+  let* content = text f "content" in
   let* recipients = match List.assoc "recipients" f with
     | `List names ->
       let rec loop acc = function
@@ -327,8 +328,8 @@ let pending_markers_after_scan t ~after_scan = protect (fun () ->
 let pending_markers t = pending_markers_after_scan t ~after_scan:(fun () -> ())
 let reconcile t name = protect (fun () ->
   if not (Filename.check_suffix name ".jsonl") then Ok Retired else
-  let digest=String.sub name 0 (String.length name-6) in
-  if not (valid_digest digest) then Error (Corrupt "invalid pending journal filename") else
+  if Result.is_error (Agent_core_sha256.of_hex (Filename.chop_suffix name ".jsonl"))
+  then Error (Corrupt "invalid pending journal filename") else
   let filename=Filename.concat t.root name in
   let outcome=existing_transaction t filename
     (fun bytes ->

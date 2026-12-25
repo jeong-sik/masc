@@ -5248,7 +5248,7 @@
 (test
  (name test_lane_addon_broadcast_delivery)
  (modules test_lane_addon_broadcast_delivery)
- (libraries masc masc.fs_compat alcotest unix yojson))
+ (libraries masc masc.agent_core.digest masc.fs_compat alcotest unix yojson))
 
 (include stanzas/test_candle_purchase_flow.inc)
 

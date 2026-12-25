@@ -44,10 +44,8 @@ let is_shard_name s =
   String.length s = 2 && is_lower_hex s.[0] && is_lower_hex s.[1]
 
 let match_suffix ~ext name =
-  let ext_len = String.length ext in
-  if String.length name = 64 + ext_len && Filename.check_suffix name ext then
-    let stem = String.sub name 0 64 in
-    if String_util.is_lowercase_sha256_hex stem then Some stem else None
+  if Filename.check_suffix name ext then
+    Result.to_option (Agent_core_sha256.of_hex (Filename.chop_suffix name ext))
   else None
 
 let classify_retained_name area name =
@@ -132,7 +130,7 @@ let scan_file ~refuse_symlink ~on_digest path =
                         let overflow = ref false in
                         let flush () =
                           if (not !overflow) && Buffer.length run_buf = 64 then
-                            on_digest (Buffer.contents run_buf);
+                            Result.iter on_digest (Agent_core_sha256.of_hex (Buffer.contents run_buf));
                           Buffer.clear run_buf;
                           overflow := false
                         in
@@ -271,7 +269,7 @@ let collect_area_candidates ~euid ~now ~in_flight_grace_sec ~reachable ~area ~di
                       (fun child_acc child_name ->
                         let* () = child_acc in
                         match classify_retained_name area child_name with
-                        | Some hash when String.equal (String.sub hash 0 2) name ->
+                        | Some hash when String.equal (String.sub (Agent_core_sha256.to_hex hash) 0 2) name ->
                             inspect_candidate ~shard_dir:(Some entry_path) ~hash
                               (Filename.concat entry_path child_name)
                         | Some _ | None -> Ok ())
@@ -321,7 +319,7 @@ let sweep_unreachable ?(now = Unix.gettimeofday ()) ?(in_flight_grace_sec = 300.
       let rec close_worklist () =
         if Queue.is_empty worklist then Ok ()
         else
-          let hash = Queue.pop worklist in
+          let hash = Agent_core_sha256.to_hex (Queue.pop worklist) in
           let shard = String.sub hash 0 2 in
           let filename = hash ^ ".json" in
           let* () =

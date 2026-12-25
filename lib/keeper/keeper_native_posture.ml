@@ -276,8 +276,10 @@ type t =
   ; mcp_servers : Runtime_external_mcp_server.t list
   }
 
-(* A single policy read covers both unmediated paths for this candidate.
-   The settings projection still observes the declared profile. *)
+(* A call that the client makes by itself passes neither a rule that asks a
+   person nor a judge of a tool cable. One reading of the patches covers both
+   such paths for this candidate. The settings projection still observes the
+   declared profile. *)
 let launch ~base_path ~keeper_name ~servers client declaration =
   let* posture, change = decide ~keeper_name client declaration in
   let full = posture = Runtime_native_tools.Native_full in
@@ -285,14 +287,15 @@ let launch ~base_path ~keeper_name ~servers client declaration =
   let review =
     (full || direct_mcp)
     && (let config_root = (Config_dir_resolver.resolve_for_base_path ~base_path).config_root.path in
-        match Patchbay_toml.outside_text_rules_for ~config_root ~keeper_name with
-        | Outside_text_laws.Rules_read [] -> false
-        | Rules_read (_ :: _) | Rules_unread -> true)
+        (match Patchbay_toml.outside_text_rules_for ~config_root ~keeper_name with
+         | Outside_text_laws.Rules_read [] -> false
+         | Rules_read (_ :: _) | Rules_unread -> true)
+        || Patchbay_tool_path.may_judge ~config_root ~keeper_name)
   in
   let* posture, change =
     if not (review && full) then Ok (posture, change)
     else
-      let reason = "Patchbay human approval cannot cover full built-in tools" in
+      let reason = "Patchbay cannot review the calls of full built-in tools" in
       match declaration with
       | Required _ -> Error (config_error ~field:"required_native_posture" reason)
       | Profile _ ->

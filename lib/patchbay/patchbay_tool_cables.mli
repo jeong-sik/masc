@@ -21,6 +21,9 @@ val check :
     Keeper's tool input with the judge the cable names, and one to
     [keeper:<k>.in.tool_run] ends at a tool's run. Every other end is elsewhere. *)
 
+val wired : patch_id:string -> Patchbay_signal.cable list -> wired_keeper list
+(** The Keepers whose tool calls the cables take. *)
+
 val refused_keeper : refusal -> wired_keeper
 (** The Keeper whose jack is plugged wrongly, in the patch of the cable. For
     [Tool_input_twice] that is the later of the two cables in the order {!check}

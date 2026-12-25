@@ -68,7 +68,9 @@ Any other TOML key fails closed as `unknown keeper TOML keys`.
 `[keeper.tools.mcp_servers]` names remote MCP servers as `name = "URL"`. The
 Keeper's Claude Code turns connect to them next to masc's own server, with every
 tool of each allowed. Their calls do not pass through masc tool handlers or the
-Gate. masc holds no token: sign each Claude account home in once with
+Gate, so a turn starts without these servers while a patch has a person or a
+judge decide the Keeper's calls. masc holds no token: sign each Claude account
+home in once with
 `claude mcp add -s user --transport http <name> <URL>` and
 `claude mcp login <name>`, with `CLAUDE_CONFIG_DIR` set to that home. Other
 clients do not receive these servers yet. See

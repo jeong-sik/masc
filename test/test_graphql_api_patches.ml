@@ -167,6 +167,12 @@ let heard_patchbay_notices ~id f =
       let answer = f () in
       (answer, !heard))
 
+let declare_keeper ~base_path name =
+  mkdir_p (Config_dir_resolver.keepers_dir_for_base_path ~base_path);
+  write_raw
+    (Config_dir_resolver.keeper_toml_path_for_base_path ~base_path name)
+    "[keeper]\ninstructions = \"Seated by the test.\"\n"
+
 (* A patchbay mutation that stores something tells the open racks to read
    again with one notice; a refused one stored nothing and sends none. A
    group seat is announced by the Keeper snapshot invalidation, wired as the
@@ -174,10 +180,7 @@ let heard_patchbay_notices ~id f =
 let test_patchbay_mutations_announce_only_what_they_store () =
   with_workspace @@ fun ~base_path ~config ->
   Masc.Workspace_dataset_event.install_store_observers ();
-  mkdir_p (Config_dir_resolver.keepers_dir_for_base_path ~base_path);
-  write_raw
-    (Config_dir_resolver.keeper_toml_path_for_base_path ~base_path "alpha")
-    "[keeper]\ninstructions = \"Seated by the test.\"\n";
+  declare_keeper ~base_path "alpha";
   let admin = make_admin_caller ~narrowing:Auth.Unnarrowed () in
   let mutate ~label ~field ~variables query =
     heard_patchbay_notices ~id:("patchbay-notice:" ^ label) (fun () ->
@@ -332,11 +335,13 @@ system_prompt = "Right lens."
   Alcotest.(check string) "a Keeper cannot edit the protected graph" "PatchAuthorityDenied"
     (gql_string (gql_member "__typename" (save worker)))
 
-(* An enabled patch that breaks a walk law is refused with the law's name and
-   the walk it is about, so a client shows the law in its own words. The same
-   patch switched off is saved: the laws are checked for a patch that runs. *)
-let test_patchbay_save_names_the_walk_laws_it_refuses () =
-  with_workspace @@ fun ~base_path:_ ~config ->
+(* An enabled patch that breaks a wiring law is refused with the law's name and
+   the walk or the Keeper it is about, so a client shows the law in its own
+   words. The same patch switched off is saved: the laws are checked for a patch
+   that runs. *)
+let test_patchbay_save_names_the_wiring_laws_it_refuses () =
+  with_workspace @@ fun ~base_path ~config ->
+  declare_keeper ~base_path "alpha";
   let admin = make_admin_caller ~narrowing:Auth.Unnarrowed () in
   let save_mut =
     {|mutation SavePatch($id: String!, $toml: String!) {
@@ -348,39 +353,85 @@ let test_patchbay_save_names_the_walk_laws_it_refuses () =
         }
       }|}
   in
-  let save ~enabled =
+  let save ~id ~enabled wiring =
     let toml =
       Printf.sprintf
-        "[patch]\nname = \"Walk Law\"\ndescription = \"\"\nenabled = %b\n\
-         operator_authority = true\n\n\
-         [[walks]]\nid = \"solo\"\nkeeper = \"alpha\"\nreview = \"ghost\"\n"
-        enabled
+        "[patch]\nname = \"Wiring Law\"\ndescription = \"\"\nenabled = %b\n\
+         operator_authority = true\n\n%s"
+        enabled wiring
     in
     exec_ok ~config ~caller:admin
-      ~variables_json:
-        (`Assoc [ ("id", `String "walk-law"); ("toml", `String toml) ])
+      ~variables_json:(`Assoc [ ("id", `String id); ("toml", `String toml) ])
       save_mut
     |> gql_member "data" |> gql_member "savePatch"
   in
-  let refused = save ~enabled:true in
-  Alcotest.(check string)
-    "an enabled patch whose walk names a reviewer it does not declare"
-    "PatchWalkLawFailure"
-    (gql_string (gql_member "__typename" refused));
-  Alcotest.(check bool)
-    "REVIEW_MISSING names the walk and no Keeper" true
-    (gql_member "refusals" refused |> gql_list
-    |> List.exists (fun refusal ->
-           gql_member "law" refusal = `String "REVIEW_MISSING"
-           && gql_member "walk" refusal = `String "solo"
-           && gql_member "keeper" refusal = `Null));
-  Alcotest.(check string)
-    "the same patch switched off is saved" "SavePatchSuccess"
-    (gql_string (gql_member "__typename" (save ~enabled:false)))
+  List.iter
+    (fun (id, wiring, refusal) ->
+      let refused = save ~id ~enabled:true wiring in
+      Alcotest.(check string)
+        (id ^ ": enabled") "PatchWalkLawFailure"
+        (gql_string (gql_member "__typename" refused));
+      Alcotest.(check bool)
+        (id ^ ": the law, and the walk or the Keeper") true
+        (List.mem (`Assoc refusal) (gql_list (gql_member "refusals" refused)));
+      Alcotest.(check string)
+        (id ^ ": switched off") "SavePatchSuccess"
+        (gql_string (gql_member "__typename" (save ~id ~enabled:false wiring))))
+    [ ( "a-reviewer-nobody-declares"
+      , "[[walks]]\nid = \"solo\"\nkeeper = \"alpha\"\nreview = \"ghost\"\n"
+      , [ ("law", `String "REVIEW_MISSING")
+        ; ("walk", `String "solo")
+        ; ("keeper", `Null)
+        ] )
+    ; ( "a-tool-cable-with-no-judge"
+      , "[[cables]]\nid = \"calls\"\nfrom = \"keeper:alpha.out.tool_input\"\n\
+         to = \"keeper:alpha.in.tool_run\"\njudge = \"\"\n"
+      , [ ("law", `String "TOOL_INPUT_UNJUDGED")
+        ; ("walk", `Null)
+        ; ("keeper", `String "alpha")
+        ] )
+    ]
+
+let patchbay_problems ~config ~caller =
+  exec_ok ~config ~caller "{ patchbay { outsideTextProblems } }"
+  |> gql_member "data" |> gql_member "patchbay"
+  |> gql_member "outsideTextProblems" |> gql_list |> List.length
+
+(* No delivery fails for a tool cable of a Keeper that does not exist. The save
+   says it, and so does the list of problems once the Keeper is gone. *)
+let test_patchbay_tool_cable_names_a_keeper_that_exists () =
+  with_workspace @@ fun ~base_path ~config ->
+  let caller = make_admin_caller ~narrowing:Auth.Unnarrowed () in
+  let save ~enabled =
+    let toml =
+      Printf.sprintf
+        "[patch]\nname = \"Judged\"\nenabled = %b\noperator_authority = true\n\n\
+         [[judges]]\nid = \"check\"\ninstructions = \"Read it.\"\n\n\
+         [[cables]]\nid = \"calls\"\nfrom = \"keeper:alpha.out.tool_input\"\n\
+         to = \"keeper:alpha.in.tool_run\"\njudge = \"check\"\n"
+        enabled
+    in
+    exec_ok ~config ~caller
+      ~variables_json:(`Assoc [ ("toml", `String toml) ])
+      {|mutation($toml: String!) { savePatch(id: "judged", toml: $toml) { __typename } }|}
+    |> gql_member "data" |> gql_member "savePatch" |> gql_member "__typename"
+    |> gql_string
+  in
+  let problems () = patchbay_problems ~config ~caller in
+  Alcotest.(check string) "a Keeper nobody has" "PatchValidationFailure" (save ~enabled:true);
+  Alcotest.(check string) "the same patch switched off" "SavePatchSuccess"
+    (save ~enabled:false);
+  Alcotest.(check int) "a patch that is off has no problem" 0 (problems ());
+  declare_keeper ~base_path "alpha";
+  Alcotest.(check string) "a Keeper that is declared" "SavePatchSuccess" (save ~enabled:true);
+  Alcotest.(check int) "it has no problem" 0 (problems ());
+  Sys.remove (Config_dir_resolver.keeper_toml_path_for_base_path ~base_path "alpha");
+  Alcotest.(check int) "the Keeper has left" 1 (problems ())
 
 (* A judge asks the models of an order, so an enabled patch names only one that
-   is loaded. A Keeper that sends a judge is told about its authority, even when
-   the rest of the patch is malformed. *)
+   is loaded. An order that is renamed later stops every call of the judge, and the
+   list of problems says so. A Keeper that sends a judge is told about its
+   authority, even when the rest of the patch is malformed. *)
 let test_patchbay_judge_asks_a_loaded_order () =
   with_workspace @@ fun ~base_path ~config ->
   let saved = Runtime_config_commit.For_testing.snapshot () in
@@ -432,7 +483,17 @@ let test_patchbay_judge_asks_a_loaded_order () =
   answers "the same patch switched off" "SavePatchSuccess"
     (save ~caller:admin (judged ~enabled:false "order = \"gone\"\n"));
   answers "a Keeper's malformed patch with a judge" "PatchAuthorityDenied"
-    (save ~caller:worker "[patch]\n[[judges]]\nid = \"check\"\n")
+    (save ~caller:worker "[patch]\n[[judges]]\nid = \"check\"\n");
+  let problems () = patchbay_problems ~config ~caller:admin in
+  Alcotest.(check int) "a patch that is off has no problem" 0 (problems ());
+  answers "the patch switched on with a loaded order" "SavePatchSuccess"
+    (save ~caller:admin (judged "order = \"codex\"\n"));
+  Alcotest.(check int) "it has no problem" 0 (problems ());
+  write_raw config_path
+    (Str.global_replace (Str.regexp_string "orders.codex") "orders.renamed"
+       runtime_accounts_toml);
+  ok_or_fail "load the renamed order" (Runtime.init_default ~config_path);
+  Alcotest.(check int) "the order has another name now" 1 (problems ())
 
 let test_patchbay_save_and_delete_patch_authority () =
   with_workspace @@ fun ~base_path:_ ~config ->
@@ -1316,8 +1377,10 @@ let suites =
   [ ( "patchbay patches"
     , [ test_case "savePatch and deletePatch validation and 2-tier authority"
             `Quick test_patchbay_save_and_delete_patch_authority
-      ; test_case "savePatch names the walk laws an enabled patch breaks"
-            `Quick test_patchbay_save_names_the_walk_laws_it_refuses
+      ; test_case "savePatch names the wiring laws an enabled patch breaks" `Quick
+            test_patchbay_save_names_the_wiring_laws_it_refuses
+      ; test_case "a tool cable names a Keeper that exists" `Quick
+            test_patchbay_tool_cable_names_a_keeper_that_exists
       ; test_case "a judge asks an order that is loaded" `Quick
             test_patchbay_judge_asks_a_loaded_order
       ; Alcotest.test_case "Fusion preset template survives a directed edit and GraphQL save"

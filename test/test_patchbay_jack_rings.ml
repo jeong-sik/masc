@@ -366,7 +366,7 @@ let rows_of_port : FC.out_port -> (string * FC.out_jack * expect) list =
   | FC.Out_connector_answer _ ->
       [ ("a Keeper's answers to its guests, which the host follows", jack (FC.Mod_keeper "k") (FC.Out_connector_answer { review = None }), Rings) ]
   | FC.Out_tool_input _ ->
-      [ ("a Keeper's tool calls, which the Gate does not send on yet", jack (FC.Mod_keeper "k") (FC.Out_tool_input { judge = None }), Silent) ]
+      [ ("a Keeper's tool calls, which the Gate follows itself", jack (FC.Mod_keeper "k") (FC.Out_tool_input { judge = None }), Rings) ]
 
 (* One constructor per out port, without its argument. A new port stops
    [kind_of_port] from compiling until it has a kind, then [sample_of_kind]

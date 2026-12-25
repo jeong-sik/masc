@@ -793,6 +793,24 @@ let test_a_measurement_the_ledger_would_refuse_is_not_kept () = with_workspace (
   check (list string) "the readable measurement reached the ledger" ["one"]
     (List.map (text "observed_value") (rows config ~goal_id "measured")))
 
+(* goals.json keeps a control character as a space. The same title sent again
+   is the same criterion: it earns no new revision, and the review that the
+   first write asked for is about the Goal that is kept. *)
+let test_a_title_with_control_characters_is_one_criterion () = with_workspace (fun config ->
+  let upsert more =
+    call config (Person_client "planner") "masc_goal_upsert"
+      (("title", `String "\027[1mShip it\027[0m") :: more) in
+  let created = upsert
+    [ "measure", Goal_measure.to_yojson (Goal_measure_fixture.done_when "1")
+    ; "procedure", `String "ledger-owner/source.txt" ] in
+  let goal_id = text "goal_id" created in
+  let revision = (goal config goal_id).criterion_revision in
+  check string "the review is asked for the stored criterion" revision
+    (U.member "criterion_review" created |> text "criterion_revision");
+  ignore (upsert ["id", `String goal_id]);
+  check string "the same title keeps its criterion revision" revision
+    (goal config goal_id).criterion_revision)
+
 (* Terminal output quoted in a measurement. The content revision, the evidence
    reference and the comparison with the previous reading are about the words
    that goals.json keeps, so the row does not conflict with itself and the
@@ -868,6 +886,8 @@ let () =
             test_pending_measurement_and_ledger_agree
         ; test_case "a measurement the ledger would refuse is not kept" `Quick
             test_a_measurement_the_ledger_would_refuse_is_not_kept
+        ; test_case "a title with control characters is one criterion" `Quick
+            test_a_title_with_control_characters_is_one_criterion
         ; test_case "a measurement that quotes a terminal is recorded" `Quick
             test_a_measurement_that_quotes_a_terminal_is_recorded
         ; test_case "a phase row needs a phase move" `Quick test_a_phase_row_needs_a_phase_move

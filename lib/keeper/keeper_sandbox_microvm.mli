@@ -657,7 +657,8 @@ type apple_volume_names =
   [ `Legacy of string * string
   | `Workspace_scoped of string * string
   ]
-(** The work volume, then the build volume. *)
+(** The work volume, then the build volume. [`Legacy] says that the work
+    volume carries no workspace in its name. *)
 
 val resolve_apple_volume_names_with :
   probe:(volume_name:string -> volume_probe_outcome) ->
@@ -665,10 +666,11 @@ val resolve_apple_volume_names_with :
   keeper_name:string ->
   (apple_volume_names, string) result
 (** Which volumes this workspace's Keeper mounts on Apple: the
-    workspace-scoped pair when its work volume exists, else the legacy pair
-    when that work volume exists, else the scoped pair a fresh boot creates.
-    A failed probe is an [Error], never absence. This names volumes; it does
-    not establish who else uses a legacy one. *)
+    workspace-scoped work volume when it exists, else the legacy work volume
+    when that exists, else the scoped one a fresh boot creates. The build
+    volume is the workspace-scoped one in every case. A failed probe is an
+    [Error], never absence. This names volumes; it does not establish who else
+    uses a legacy one. *)
 
 val resolve_apple_volume_names :
   base_path:string ->

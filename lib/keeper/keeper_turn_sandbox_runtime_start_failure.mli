@@ -91,6 +91,17 @@ val microvm_start_failure_message : microvm_start_failure -> string
 val microvm_start_failure_cause :
   microvm_start_failure -> github_identity_preparation_error
 
+val observed_apple_volume_names :
+  base_path:string ->
+  keeper_name:string ->
+  Keeper_microvm_boot_plan.guest_mount list ->
+  string option * string option
+(** The work and the build volume a running guest mounts, each only when it is
+    one this Keeper's boot can have named: with the workspace in it, or the
+    older name without. [None] is a mount that is missing or carries another
+    name. {!requested_apple_plan} given no name asks for one of these, so the
+    comparison finds the guest different and does not adopt it. *)
+
 val requested_apple_plan :
   ?work_volume_name:string ->
   ?build_volume_name:string ->

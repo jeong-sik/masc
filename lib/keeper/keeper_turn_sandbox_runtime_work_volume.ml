@@ -37,7 +37,9 @@ let microvm_work_volume ~volume_name ~backend ~keeper_name ~timeout_sec =
      | Ok _ -> Ok volume_name)
 ;;
 
-(** The build volume, `Apple_container` only: `msb` and `nerdctl`
+(** The build volume, `Apple_container` only, and only under the name
+    {!resolve_apple_volume_names} answered, which carries this workspace:
+    what stands under that name is deleted. `msb` and `nerdctl`
     back their named work volumes with a host directory, so a guest [rm -rf
     _build] already returns host disk immediately there and this volume is
     not provisioned for them -- [None], not a refusal, since its absence
@@ -51,28 +53,18 @@ let microvm_work_volume ~volume_name ~backend ~keeper_name ~timeout_sec =
     {!microvm_work_volume} keeps its own volume across), so "fresh boot"
     and "empty build volume" coincide by construction, and every guest
     restart is a host-disk reclaim. *)
-let microvm_build_volume ~volume_name ~backend ~keeper_name ~timeout_sec =
-  match (backend : Keeper_microvm_backend.t) with
-  | Keeper_microvm_backend.Microsandbox | Keeper_microvm_backend.Nerdctl_kata -> Ok None
-  | Keeper_microvm_backend.Apple_container ->
-    let resolved =
-      match volume_name with
-      | Some name -> Ok name
-      | None ->
-        Keeper_sandbox_microvm.build_volume_name ~keeper_name
-        |> Result.map_error (fun message -> "microvm_build_volume_unnamed: " ^ message)
-    in
-    (match resolved with
+let microvm_build_volume ~volume_name ~timeout_sec =
+  match volume_name with
+  | None -> Ok None
+  | Some volume_name ->
+    (match
+       Keeper_sandbox_microvm.recreate_apple_build_volume
+         ~volume_name
+         ~size:(Env_config_sandbox.Runtime.microvm_build_volume_size ())
+         ~timeout_sec
+     with
      | Error _ as err -> err
-     | Ok volume_name ->
-       (match
-          Keeper_sandbox_microvm.recreate_apple_build_volume
-            ~volume_name
-            ~size:(Env_config_sandbox.Runtime.microvm_build_volume_size ())
-            ~timeout_sec
-        with
-        | Error _ as err -> err
-        | Ok _ -> Ok (Some volume_name)))
+     | Ok _ -> Ok (Some volume_name))
 ;;
 
 let microvm_shim_host_dir (t : t) =
@@ -211,7 +203,7 @@ let microvm_guest_provisions ?apple_volumes (t : t) ~backend ~(shim : boot_shim)
       | (Keeper_microvm_backend.Microsandbox | Keeper_microvm_backend.Nerdctl_kata), _ ->
         Ok None
     in
-    let work_override, build_override, needs_legacy_claim =
+    let work_override, apple_build_volume, needs_legacy_claim =
       match apple_resolution with
       | Some (`Legacy (work, build)) -> Some work, Some build, true
       | Some (`Workspace_scoped (work, build)) -> Some work, Some build, false
@@ -226,7 +218,7 @@ let microvm_guest_provisions ?apple_volumes (t : t) ~backend ~(shim : boot_shim)
       else Ok ()
     in
     let* build_volume_name =
-      microvm_build_volume ~volume_name:build_override ~backend ~keeper_name:t.meta.name ~timeout_sec
+      microvm_build_volume ~volume_name:apple_build_volume ~timeout_sec
     in
     let* shim_host_dir = prepare_microvm_shim_dir t ~backend in
     let* shim_config_host_dir = microvm_shim_config_host_dir t in

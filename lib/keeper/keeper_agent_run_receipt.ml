@@ -115,12 +115,6 @@ let finalize
            |> Keeper_execution_receipt.error_kind_of_string)
       , Some (Agent_core.Error.to_string err) )
   in
-  (* Carried from the accumulator whatever the turn did: the match here had
-     one arm and never read [turn_result]. *)
-  let completion_contract_result
-      : Keeper_execution_receipt.completion_contract_result =
-    acc.receipt_completion_contract_result
-  in
   let terminal_reason : Keeper_terminal_reason.t =
     match turn_result with
     | Ok _ ->
@@ -185,8 +179,12 @@ let finalize
         Option.fold ~none:false
           ~some:(fun (answer : Keeper_run_facts.answer) -> answer.has_text)
           answer
-    ; completion_contract_result
-    ; actionable_signal = acc.receipt_actionable_signal
+    ; completion_contract_result =
+        Option.fold ~none:Keeper_execution_receipt.Completion_observation_unknown
+          ~some:(fun (answer : Keeper_run_facts.answer) -> answer.completion)
+          answer
+    ; actionable_signal =
+        Option.bind answer (fun (answer : Keeper_run_facts.answer) -> answer.actionable_signal)
     ; tool_surface =
         { turn_lane = acc.tool_surface.turn_lane }
     ; sandbox_kind = Keeper_execution_receipt.sandbox_kind_of_meta meta

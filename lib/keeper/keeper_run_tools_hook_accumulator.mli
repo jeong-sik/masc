@@ -19,10 +19,6 @@ type hook_accumulator =
   ; mutable current_turn : int
   ; mutable tool_surface : Keeper_agent_tool_surface.tool_surface_metrics
   ; mutable requested_tool_names : string list
-  ; mutable receipt_completion_contract_result :
-      Keeper_execution_receipt.completion_contract_result
-  ; mutable receipt_actionable_signal :
-      Keeper_contract_classifier.actionable_signal option
   ; mutable prompt_blocks : Turn_record.prompt_block list
   ; mutable extra_system_context_assembly : Keeper_context_assembly.t option
     (** The renderer-issued proof from the latest assembly. [None] means the

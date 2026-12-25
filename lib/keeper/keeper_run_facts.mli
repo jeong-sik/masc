@@ -9,7 +9,12 @@ type answer =
   { agent_core_turns : int
   ; selected_model : string option
   ; stop_reason : Runtime_agent.stop_reason
-  ; has_text : bool  (** Set by {!answer_finalized}; [false] until then. *)
+  ; has_text : bool  (** The reply has words, not a blank or a stop. *)
+  ; completion : Keeper_execution_receipt.completion_contract_result
+      (** What the turn's tools and words show it finished. *)
+  ; actionable_signal : Keeper_contract_classifier.actionable_signal option
+      (** What the world gave the Keeper to do when the turn began. [None] for
+          a turn that was handed no observation. *)
   }
 
 type facts =
@@ -55,8 +60,10 @@ val runtime_observed : t -> Runtime_observation.runtime_observation -> unit
 
 (** {1 The answer} *)
 
-val answered : t -> Keeper_turn_driver.named_run_result -> unit
-
-val answer_finalized : t -> has_text:bool -> unit
-(** Whether the model's text was not blank, before the turn withheld any of
-    it. *)
+val answered :
+  t ->
+  has_text:bool ->
+  completion:Keeper_execution_receipt.completion_contract_result ->
+  actionable_signal:Keeper_contract_classifier.actionable_signal option ->
+  Keeper_turn_driver.named_run_result ->
+  unit

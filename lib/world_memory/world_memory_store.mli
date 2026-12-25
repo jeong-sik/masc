@@ -274,12 +274,14 @@ val upsert_index_entry
 (** Atomically reconcile the full [world_index] table in ONE off-domain SQLite
     WAL transaction: skips unchanged entries (matching metadata + [sha256]),
     upserts new/changed entries, prunes stale/deleted entries, and recomputes
-    the immutable {!world_digest}. Returns
+    the immutable {!world_digest}. [unread] holds the entry ids whose source is
+    there and did not open: their rows stay as they are. Returns
     [(upserted_count, pruned_count, digest, digest_changed)]. *)
 val sync_index_batch
   :  base_path:string
   -> now:float
   -> actor:string
+  -> unread:string list
   -> index_sync_input list
   -> (int * int * world_digest * bool, store_error) result
 

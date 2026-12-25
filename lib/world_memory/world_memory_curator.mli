@@ -36,12 +36,15 @@ val fold_shared_claims_sync
 
 (** Scan workspace Wiki pages, published workspace artifacts, and built-in MCP
     resources into the unified [world_index] table and commit an updated
-    world digest. Returns the number of indexed entries and the latest digest. *)
+    world digest. Returns the number of indexed entries and the latest digest.
+    A page or artifact that is there and did not open keeps the entry it has.
+    [Error] carries the reason and leaves the index as it was: a Wiki or
+    artifact folder that does not list is not an empty one. *)
 val sync_wiki_and_artifacts_sync
   :  base_path:string
   -> now:float
   -> unit
-  -> (int * world_digest, World_memory_store.store_error) result
+  -> (int * world_digest, string) result
 
 (** Handle to a running single-fiber async World Curator bound to an Eio switch. *)
 type t

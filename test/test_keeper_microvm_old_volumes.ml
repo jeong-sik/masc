@@ -179,6 +179,19 @@ let test_a_moved_folder () =
     check ~here:there ~listed ~record:forgotten "the record does not know the old path"
       (row "origin unknown");
     Unix.rmdir root_here;
+    (* Two links in a circle: looking there fails, which is not "nothing there". *)
+    let circle = root_here ^ "-circle" in
+    Unix.symlink circle root_here;
+    Unix.symlink root_here circle;
+    Alcotest.(check bool) "an old path that cannot be looked at holds the volume" true
+      (match
+         Old.list ~base_path:there ~keeper_name ~record:(load ~here:there) ~listed
+           ~users:(fun _ -> Ok []) ~claims:not_read
+           ~standing_of_other:(fun _ -> Old.Not_answered)
+       with
+       | Ok [ { Old.obstacles = [ Old.Unreadable _ ]; _ } ] -> true
+       | Ok _ | Error _ -> false);
+    Unix.unlink root_here;
     update ~here:there
       (Record.removed ~base_path:there ~deleted:[ own ~base_path:there ] ~kept:[]
          ~legacy_work:older_work ~legacy_present:false);

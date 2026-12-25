@@ -121,8 +121,11 @@ let superseded ~base_path ~volume ~record ~users =
   let origin =
     match Record.path_of_volume ~base_path record ~volume with
     | None -> [ Origin_unknown ]
-    | Some path when Record.another_folder_at ~base_path path -> [ Another_workspace_at path ]
-    | Some _ -> []
+    | Some path ->
+      (match Record.at_path ~base_path path with
+       | Record.No_folder | Record.This_folder -> []
+       | Record.Another_folder -> [ Another_workspace_at path ]
+       | Record.Not_known detail -> [ Unreadable detail ])
   in
   { volume; kind = Superseded; workspaces = []; obstacles = origin @ containers users ~volume }
 ;;

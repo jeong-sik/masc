@@ -297,23 +297,41 @@ let of_json =
 
 (* ── Which folder a record is of ───────────────────────────────── *)
 
-let another_folder_at ~base_path path =
+type at_path =
+  | No_folder
+  | This_folder
+  | Another_folder
+  | Not_known of string
+
+let at_path ~base_path path =
   let here = workspace_of ~base_path in
+  let not_known path error =
+    Not_known (Printf.sprintf "%s: %s" path (Unix.error_message error))
+  in
   if String.equal path here
-  then false
+  then This_folder
   else
-    match Unix.stat path, Unix.stat here with
-    | exception Unix.Unix_error _ -> false
-    | there, here ->
-      there.Unix.st_kind = Unix.S_DIR
-      && not (there.Unix.st_dev = here.Unix.st_dev && there.Unix.st_ino = here.Unix.st_ino)
+    match Unix.stat path with
+    | exception Unix.Unix_error ((Unix.ENOENT | Unix.ENOTDIR), _, _) -> No_folder
+    | exception Unix.Unix_error (error, _, _) -> not_known path error
+    | there when there.Unix.st_kind <> Unix.S_DIR -> No_folder
+    | there ->
+      (match Unix.stat here with
+       | exception Unix.Unix_error (error, _, _) -> not_known here error
+       | here ->
+         if there.Unix.st_dev = here.Unix.st_dev && there.Unix.st_ino = here.Unix.st_ino
+         then This_folder
+         else Another_folder)
 ;;
 
 (* A moved folder left nothing at the recorded path, or left a link to
    itself there. Another folder standing there means this one is a copy. *)
 let of_this_folder ~base_path = function
-  | Some record when not (another_folder_at ~base_path record.workspace) -> Some record
-  | Some _ | None -> None
+  | None -> None
+  | Some record ->
+    (match at_path ~base_path record.workspace with
+     | Another_folder -> None
+     | No_folder | This_folder | Not_known _ -> Some record)
 ;;
 
 (* [record] is of this folder, which may have been elsewhere when it was written. *)

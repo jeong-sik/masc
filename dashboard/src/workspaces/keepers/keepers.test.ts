@@ -3476,7 +3476,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
 
     fireEvent.click(cfg.getByRole('button', { name: '저장' }))
     await waitFor(() => {
-      expect(cfg.container.querySelector('[data-cas-conflict="true"]')).toBeTruthy()
+      expect(cfg.container.querySelector('[data-testid="settings-cas-conflict"]')).toBeTruthy()
     })
   })
 

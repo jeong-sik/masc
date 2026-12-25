@@ -248,7 +248,7 @@ function renderAlpha() {
   const view = render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="alpha" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`)
   return {
     view,
-    diff: () => view.container.querySelector('.kp-diff')?.textContent ?? null,
+    diff: () => view.container.querySelector('[data-testid="settings-unified-diff"]')?.textContent ?? null,
     contextInput: () => waitFor(() => view.getByLabelText('컨텍스트 크기 (토큰)')),
     pickActivation: (value: string) =>
       fireEvent.change(view.getByLabelText('언제 일하나'), { target: { value } }),
@@ -1112,12 +1112,12 @@ describe('KeeperConfigTab categories', () => {
     expect(input.matches(':disabled')).toBe(true)
     answer(json({ error: { code: 'store_unavailable', message: 'offline' } }, 503))
     await waitFor(() => expect(view.container.querySelector('[data-revision]')).toBeNull())
-    expect(view.getByText('저장했습니다')).toBeTruthy()
-    expect(document.activeElement).toBe(within(view.getByRole('region', { name: '지시문 · 동작' })).getByRole('alert'))
+    expect(view.getByText('저장했습니다.')).toBeTruthy()
+    expect(document.activeElement!.contains(within(view.getByRole('region', { name: '지시문 · 동작' })).getByRole('alert'))).toBe(true)
     expect(view.queryByRole('button', { name: '저장' })).toBeNull()
     fireEvent.click(view.getByRole('button', { name: '설정 새로고침' }))
     expect((await contextInput()).matches(':disabled')).toBe(false)
-    expect(view.getByText('저장했습니다')).toBeTruthy()
+    expect(view.getByText('저장했습니다.')).toBeTruthy()
     expect(api.patchBodies).toHaveLength(1)
   })
 
@@ -1329,21 +1329,23 @@ describe('KeeperConfigTab Diff preview', () => {
     expect(error.isConnected).toBe(true)
   })
 
-  it('returns keyboard focus to the receipt unless the user has moved on during a preview', async () => {
+  it('returns keyboard focus to the answer unless the user has moved on during a preview', async () => {
     const api = stubConfigApi({ holdPatchReply: true })
     const tab = renderAlpha()
     const input = await tab.contextInput()
     fireEvent.input(input, { target: { value: '32768' } })
     const preview = tab.view.getByRole('button', { name: '바뀌는 것 보기' })
     for (const moved of [false, true]) {
+      // The same button closes what the first round opened.
+      if (moved) fireEvent.click(preview)
       preview.focus()
       tab.preview()
       await waitFor(() => expect(preview.matches(':disabled')).toBe(true))
       if (moved) input.focus()
       api.releasePatchReplies()
       await waitFor(() => expect(preview.matches(':disabled')).toBe(false))
-      const receipt = tab.view.getByText('저장하면 바뀌는 것').closest('[role="status"]')
-      expect(document.activeElement).toBe(moved ? input : receipt)
+      const answer = tab.view.getByRole('heading', { name: '저장하면 바뀌는 것' })
+      expect(document.activeElement).toBe(moved ? input : answer)
     }
   })
 
@@ -1369,10 +1371,10 @@ describe('KeeperConfigTab Diff preview', () => {
 
     fireEvent.input(await tab.contextInput(), { target: { value: '400000' } })
     tab.apply()
-    await waitFor(() => expect(tab.view.getByText('저장했습니다')).toBeTruthy())
+    await waitFor(() => expect(tab.view.getByText('저장했습니다.')).toBeTruthy())
 
     tab.pickActivation('manual')
-    expect(tab.view.getByText('저장했습니다')).toBeTruthy()
+    expect(tab.view.getByText('저장했습니다.')).toBeTruthy()
     expect(tab.diff()).toContain('+keeper.max_context_override = 400000')
   })
 })
@@ -1441,14 +1443,14 @@ describe('KeeperConfigTab edits that wait', () => {
     })
     const { view, contextInput, apply } = renderAlpha()
     fireEvent.input(await contextInput(), { target: { value: '8192' } })
-    const named = () => within(view.container).queryAllByRole('status')
-      .some((status) => status.textContent?.includes(nameOf(contextSize(stored))))
+    const named = () => within(view.getByRole('region', { name: '설정 저장' })).queryAllByRole('listitem')
+      .some((notice) => notice.textContent?.includes(nameOf(contextSize(stored))))
     expect(named()).toBe(false)
 
     stored = 1000
     apply()
     const conflict = await waitFor(() => {
-      const box = view.container.querySelector<HTMLElement>('[data-cas-conflict]')
+      const box = view.queryByTestId('settings-cas-conflict')
       expect(box).not.toBeNull()
       return box!
     })
@@ -1463,6 +1465,79 @@ describe('KeeperConfigTab edits that wait', () => {
     expect(api.patchBodies[1]).toMatchObject({
       expected_sha256: 'sha-1000', changes: [{ full_key: 'keeper.max_context_override', value: 8192 }],
     })
+  })
+
+  it('puts edits back after they were all dropped, until the next save', async () => {
+    const api = stubConfigApi()
+    const { view, contextInput, pickActivation, apply } = renderAlpha()
+    const input = await contextInput()
+    fireEvent.input(input, { target: { value: '8192' } })
+    pickActivation('manual')
+    const drop = view.getByRole('button', { name: '모두 취소' })
+    drop.focus()
+    fireEvent.click(drop)
+    expect(valueOf(input)).toBe('400')
+    expect(asksBeforeClosing()).toBe(false)
+
+    // The same button puts them back, so a pressed one never leaves with the focus.
+    expect(document.activeElement).toBe(drop)
+    fireEvent.click(drop)
+    expect(valueOf(input)).toBe('8192')
+
+    fireEvent.click(drop)
+    pickActivation('manual')
+    apply()
+    await waitFor(() => expect(api.patchBodies).toHaveLength(1))
+    expect(api.patchBodies[0]!.changes).toHaveLength(1)
+    await waitFor(() => expect(view.getByText('저장했습니다.')).toBeTruthy())
+    expect(view.queryByRole('button', { name: '취소한 변경 되살리기' })).toBeNull()
+  })
+
+  it('puts back every edit that was dropped, not only the last', async () => {
+    stubConfigApi()
+    const { view, contextInput, pickActivation } = renderAlpha()
+    const input = await contextInput()
+    const dropAll = () => fireEvent.click(view.getByRole('button', { name: '모두 취소' }))
+    fireEvent.input(input, { target: { value: '8192' } })
+    dropAll()
+    pickActivation('manual')
+    dropAll()
+    fireEvent.click(view.getByRole('button', { name: '취소한 변경 되살리기' }))
+    expect(valueOf(input)).toBe('8192')
+    expect(valueOf(view.getByLabelText('언제 일하나'))).toBe('manual')
+  })
+
+  it('does not put back an edit that the file says by now', async () => {
+    let stored = 400
+    stubConfigApi({ readSchema: () => envelope({
+      ...CONTEXT_AND_ACTIVATION_SCHEMA,
+      categories: [category('keepers_runtime', [keeperField('max_context_override', 'integer', stored)])],
+    }) })
+    const { view, contextInput } = renderAlpha()
+    fireEvent.input(await contextInput(), { target: { value: '8192' } })
+    fireEvent.click(view.getByRole('button', { name: '모두 취소' }))
+    stored = 8192
+    fireEvent.click(view.getByRole('button', { name: '설정 새로고침' }))
+    await waitFor(async () => expect(valueOf(await contextInput())).toBe('8192'))
+    fireEvent.click(view.getByRole('button', { name: '취소한 변경 되살리기' }))
+    expect(asksBeforeClosing()).toBe(false)
+  })
+
+  it('takes the receipt of a save away once another save is sent', async () => {
+    let patchStatus: number | undefined
+    const api = stubConfigApi({ patchStatus: () => patchStatus })
+    const { view, contextInput, apply } = renderAlpha()
+    fireEvent.input(await contextInput(), { target: { value: '8192' } })
+    apply()
+    await view.findByTestId('settings-apply-receipt')
+    // The file is read again before the next edit.
+    await waitFor(async () => expect(valueOf(await contextInput())).toBe('400'))
+
+    patchStatus = 503
+    fireEvent.input(await contextInput(), { target: { value: '9000' } })
+    apply()
+    await waitFor(() => expect(api.patchBodies).toHaveLength(2))
+    await waitFor(() => expect(view.queryByTestId('settings-apply-receipt')).toBeNull())
   })
 
   it.each([undefined, 503])('settles a save whose tab was left before the answer (status %s)', async (patchStatus) => {

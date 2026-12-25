@@ -1,4 +1,4 @@
-import { useRef, type MouseEvent, type RefObject } from 'react'
+import { useRef, type MouseEvent } from 'react'
 import type { ConfigFieldSpec } from '../../api/config-schema'
 import { html } from '../../lib/html'
 import { variableAfterSave, type FieldChange } from './settings-change-preview'
@@ -35,7 +35,7 @@ export function whenEditsApply(edits: readonly FieldChange[]): EditsApply {
   return { onSave: used.length - afterRestart, afterRestart, held: edits.length - used.length }
 }
 
-function sayWhenEditsApply({ onSave, afterRestart, held }: EditsApply): string {
+export function sayWhenEditsApply({ onSave, afterRestart, held }: EditsApply): string {
   if (onSave + afterRestart === 0) return '환경변수가 정하는 설정이라 저장해도 서버는 지금 값을 씁니다'
   const used = afterRestart === 0 ? '저장하면 적용됩니다'
     : onSave === 0 ? `저장하고 ${RESTART}`
@@ -48,8 +48,8 @@ interface SaveBarProps {
   readonly count: number
   /** What the bar says while nothing is edited. Null where the page has no field to edit, or saves above them on its own. */
   readonly resting: string | null
-  /** When the waiting edits are used. Null while one of them cannot be saved or is no longer a known setting. */
-  readonly applies: EditsApply | null
+  /** Says when the waiting edits are used. Null while one of them cannot be saved or is no longer a known setting. */
+  readonly applies: string | null
   readonly notices: readonly EditNotice[]
   /** Drops the edit a notice is about. */
   readonly onDrop: (fullKey: string) => void
@@ -58,35 +58,35 @@ interface SaveBarProps {
   readonly blocked: boolean
   /** The open list of what a save changes, or null while it is closed. */
   readonly previewId: string | null
-  readonly saveButtonRef: RefObject<HTMLButtonElement | null>
   readonly onDiscard: () => void
+  /** Puts back what was dropped last. Null when there is nothing to put back. */
+  readonly onPutBack: (() => void) | null
   /** Opens or closes that list. */
   readonly onPreview: (event: MouseEvent<HTMLButtonElement>) => void
   readonly onSave: (event: MouseEvent<HTMLButtonElement>) => void
 }
 
-/** Stays at the bottom of the settings page, in view wherever it is scrolled:
- *  before the first edit it says how a change is saved, and then it saves. */
+/** Before the first edit it says how a change is saved, and then it saves. */
 export function SettingsSaveBar({
-  count, resting, applies, notices, onDrop, busy, blocked, previewId, saveButtonRef, onDiscard, onPreview, onSave,
+  count, resting, applies, notices, onDrop, busy, blocked, previewId, onDiscard, onPutBack, onPreview, onSave,
 }: SaveBarProps) {
   const discardButton = useRef<HTMLButtonElement>(null)
-  if (count === 0 && resting === null) return null
+  if (count === 0 && resting === null && onPutBack === null) return null
   // The pressed 「빼기」 leaves with its row, so focus moves first: to the next
-  // row's 「빼기」, then to the first action that can be pressed.
+  // row's 「빼기」, then to 「모두 취소」, which puts back once no edit is left.
   const drop = (event: MouseEvent<HTMLButtonElement>, fullKey: string) => {
     const row = event.currentTarget.closest('li')
-    const neighbour = (row?.nextElementSibling ?? row?.previousElementSibling)?.querySelector('button') ?? null
-    const save = saveButtonRef.current
-    const next = neighbour ?? (save && !save.disabled ? save : discardButton.current)
+    const neighbour = (row?.nextElementSibling ?? row?.previousElementSibling)?.querySelector('button')
+    const next = neighbour ?? discardButton.current
     next?.focus()
     onDrop(fullKey)
   }
   return html`
     <div className="set-save-bar" role="region" aria-label="설정 저장" data-edited=${count > 0 ? 'true' : undefined} data-testid="settings-save-bar">
       <span className="set-save-bar-text">${count > 0
-        ? `저장하지 않은 변경 ${count}개${applies === null ? '' : ` · ${sayWhenEditsApply(applies)}`}`
+        ? `저장하지 않은 변경 ${count}개${applies === null ? '' : ` · ${applies}`}`
         : resting}</span>
+      <span className="sr-only" role="status">${busy === 'preview' ? '확인하는 중' : busy === 'apply' ? '저장하는 중' : ''}</span>
       ${notices.length > 0 ? html`
         <ul className="set-save-bar-notices" aria-label="저장하기 전에 볼 것">
           ${notices.map(({ key, name, text }) => html`
@@ -105,10 +105,21 @@ export function SettingsSaveBar({
         </ul>
       ` : null}
       <div className="set-save-bar-actions">
-        ${count > 0 && html`
-          <button type="button" className="btn-ghost" ref=${discardButton} disabled=${busy === 'apply'} onClick=${onDiscard}>
-            모두 취소
+        ${(count > 0 || onPutBack !== null) && html`
+          <button
+            type="button"
+            className="btn-ghost"
+            ref=${discardButton}
+            disabled=${busy === 'apply'}
+            onClick=${({ detail }: MouseEvent) => {
+              // The second click of a double one was for the button that stood here before.
+              if (detail < 2) (count > 0 ? onDiscard : onPutBack)?.()
+            }}
+          >
+            ${count > 0 ? '모두 취소' : '취소한 변경 되살리기'}
           </button>
+        `}
+        ${count > 0 && html`
           <button
             type="button"
             className="btn-ghost"
@@ -120,7 +131,7 @@ export function SettingsSaveBar({
             ${busy === 'preview' ? '확인하는 중…' : previewId === null ? '바뀌는 것 보기' : '바뀌는 것 접기'}
           </button>
         `}
-        <button type="button" className="btn-primary" ref=${saveButtonRef} disabled=${blocked || busy !== null} onClick=${onSave}>
+        <button type="button" className="btn-primary" disabled=${blocked || busy !== null} onClick=${onSave}>
           ${/* Once the edits are saved the bar rests while the file is read again. */ busy === 'apply' && count > 0 ? '저장하는 중…' : '저장'}
         </button>
       </div>

@@ -81,3 +81,8 @@ export async function settleLateSave(keeper: string, written: KeeperEdits): Prom
   await onScreen.get(keeper)?.()
   forgetKeeperEdits(keeper, written)
 }
+
+/** Puts edits back that `forgetKeeperEdits` left out. One made since stays as it is. */
+export function putBackKeeperEdits(keeper: string, dropped: KeeperEdits): void {
+  put(keeper, { ...dropped, ...edits.peek().get(keeper) })
+}

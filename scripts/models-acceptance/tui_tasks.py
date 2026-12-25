@@ -39,7 +39,7 @@ ANSWERED = "응답했습니다"
 # What the terminal calls a job that the dashboard still calls something else.
 JOBS: Mapping[str, str] = {"게시판 글 전하기": "Board 글 전달"}
 # The line the jobs without anything to say are folded behind.
-FOLDED = r"(다른 )?작업 \d+개 보기"
+FOLDED = r"▸ (다른 )?작업 \d+개 보기"
 # The letters somebody types to find a thing on a list: the part of its name that tells it from the ones around it.
 SEARCHED: Mapping[str, str] = {
     "gpt-6.2-sol": "sol", "gpt-6.3-astra": "astra", "claude-opus-5-5": "opus", "claude-opus-5-6": "opus", "glm-5.4": "5.4",

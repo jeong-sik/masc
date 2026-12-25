@@ -1,5 +1,9 @@
 (** In which order the songs that were found are shown. *)
 
+val label : string -> string
+(** A name without the difference between capital and small letters, and with
+    one blank wherever it has some. *)
+
 type 'a t = 'a Radio_catalog_laws.choice
 (** A found song, and what the order depends on. *)
 

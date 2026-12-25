@@ -1926,25 +1926,28 @@ let test_board_activity_does_not_complete_tasks () =
   let post_id = id other_post in
   ignore (runtime "masc_board_comment"
     (make_args ["post_id", `String post_id; "content", `String "Discussion is Board activity"]));
+  (* The Board takes an id with a blank beside it. The record has the stored id. *)
   ignore (runtime "masc_board_vote"
-    (make_args ["post_id", `String post_id; "direction", `String "up"]));
+    (make_args ["post_id", `String (" " ^ post_id); "direction", `String "up"]));
   let other_comment = dispatch_result "masc_board_comment"
     (make_args ["post_id", `String post_id; "author", `String "other-author";
       "content", `String "Another comment"]) in
   Alcotest.(check bool) "other author's comment created" true (Tool_result.is_success other_comment);
   let comment_id = id other_comment in
   ignore (runtime "masc_board_comment_vote"
-    (make_args ["comment_id", `String comment_id; "direction", `String "up"]));
+    (make_args ["comment_id", `String (comment_id ^ "\n"); "direction", `String "up"]));
+  ignore (runtime "masc_board_delete" (make_args ["post_id", `String (posted ^ "\n")]));
   let board = Event_kind.Board.to_string in
   let expected = [board Event_kind.Board.Posted, "post", posted;
     board Event_kind.Board.Commented, "post", post_id;
     board Event_kind.Board.Voted, "post", post_id;
-    board Event_kind.Board.Voted, "comment", comment_id] in
+    board Event_kind.Board.Voted, "comment", comment_id;
+    board Event_kind.Board.Deleted, "post", posted] in
   let events = Activity_graph.list_events config ~after_seq:0 ~limit:(List.length expected)
     ~kinds:(List.sort_uniq String.compare (List.map (fun (kind, _, _) -> kind) expected))
     ~keep:(fun (event : Activity_graph.event) ->
       event.actor = Some (Server_utils.board_actor_entity agent_name)) () in
-  Alcotest.(check int) "all four Board actions remain observable" (List.length expected) (List.length events);
+  Alcotest.(check int) "every Board action remains observable" (List.length expected) (List.length events);
   List.iter (fun (kind, subject_kind, subject_id) ->
     Alcotest.(check bool) "actual Board subject and kind retained" true
       (List.exists (fun (event : Activity_graph.event) -> event.kind = kind

@@ -1,0 +1,16 @@
+(** One request to somebody else. *)
+
+type reply = { status : int; headers : (string * string) list; body : string }
+
+type send = seconds:float -> most:int -> Radio_search.Services.request -> (reply, string) result
+
+val send : _ Eio.Time.clock -> send
+(** Follows no redirect. [Error] when there was no whole reply after so many
+    seconds, or one of more than [most] bytes, and it tells nothing of the
+    request's headers. Runs in {!Masc_http_client.with_scoped_pool}. *)
+
+val header : string -> reply -> string option
+(** Capital and small letters are the same in its name. *)
+
+val search : send -> Radio_search.Services.send
+(** For a search, which a person waits for. *)

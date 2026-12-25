@@ -20,6 +20,7 @@ let found ({ song; measured; upload } : Answers.t) =
       or_null (fun isrc -> words (Radio_recording.isrc_to_string isrc)) about.de_isrc; or_null words upload ]
 
 let all_found songs = Ok (`List (List.map found songs))
+let list_found songs = Result.bind songs all_found
 let one_found song = all_found (Option.to_list song)
 
 (* -- A song of the order: its id, artist, title and channel, whether it was
@@ -37,10 +38,10 @@ let choice asked = function
   | _ -> Error "not a song"
 
 let act db = function
-  | `List [ `String "apple search"; answer ] -> all_found (Answers.apple_search answer)
-  | `List [ `String "apple songs"; answer ] -> all_found (Answers.apple_songs answer)
-  | `List [ `String "itunes"; answer ] -> all_found (Answers.itunes answer)
-  | `List [ `String "spotify search"; answer ] -> all_found (Answers.spotify_search answer)
+  | `List [ `String "apple search"; answer ] -> list_found (Answers.apple_search answer)
+  | `List [ `String "apple songs"; answer ] -> list_found (Answers.apple_songs answer)
+  | `List [ `String "itunes"; answer ] -> list_found (Answers.itunes answer)
+  | `List [ `String "spotify search"; answer ] -> list_found (Answers.spotify_search answer)
   | `List [ `String "spotify song"; answer ] -> one_found (Answers.spotify_song answer)
   | `List [ `String "page"; `String link; answer ] ->
     let* place = Option.to_result (Track.of_link link) ~none:"not a link of a song" in

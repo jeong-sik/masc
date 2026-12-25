@@ -59,6 +59,7 @@ LOGIN_FILES = (
     SPOTIFY.format("", "one"), SPOTIFY.format("one two", "one"), SPOTIFY.format("one", "one:two"),
     SPOTIFY.format("one", "a\tb"), SPOTIFY.format("a" * 256, "one"), SPOTIFY.format("a" * 257, "one"),
     SPOTIFY.format("one", "one") + 'market = "KR"\n', SPOTIFY.format("one", "one") + "[apple]\n",
+    '[spotify]\nclient_id = "one"\ns3cret = "client_secret"\n', '[s3cret]\n',
     '[spotify]\nclient_id = "one"\nclient_secret = "s3cret\n', SPOTIFY.format("one", "one") + "#" * MOST_BYTES)
 
 type Reply = tuple[int, str] | None
@@ -362,6 +363,8 @@ def on_apple(country: str, most: int) -> list[object]:
 
 HERE: list[object] = ["on apple", "KR", [], links.VIDEO]
 NOTHING, REFUSED = (200, "{}"), (401, "{}")
+# Apple Music leaves out its songs when it finds none. "{}" is no answer from it.
+NOT_SOLD = 200, '{"results": {}}'
 SOLD = 200, json.dumps(links.written(("apple", "named", "KR", ""), [links.palette(links.ON_APPLE, 217, links.CODE)]))
 FOUND = 200, json.dumps(links.written(("spotify", "named", "", ""), [links.palette(links.ON_SPOTIFY, 217)]))
 # How long something is remembered, to the second.
@@ -391,8 +394,8 @@ SCENES = {
         Moment(0, on_apple("KR", 3), (SOLD,)), Moment(0, on_spotify("a"), (token(3600), FOUND)),
         Moment(0, on_apple("KR", 5), ())),
     "a song that a shop does not have is looked for again after 15 minutes": (
-        Moment(0, HERE, (NOTHING, NOTHING)), Moment(899, HERE, ()),
-        Moment(1, HERE, (NOTHING, NOTHING))),
+        Moment(0, HERE, (NOT_SOLD, NOT_SOLD)), Moment(899, HERE, ()),
+        Moment(1, HERE, (NOT_SOLD, NOT_SOLD))),
     "a song that a shop has is looked for again after an hour": (
         Moment(0, HERE, (SOLD,)), Moment(3_599, HERE, ()), Moment(1, HERE, (SOLD,))),
 }

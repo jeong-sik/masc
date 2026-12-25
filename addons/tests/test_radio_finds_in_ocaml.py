@@ -186,7 +186,7 @@ async def finds(rng: random.Random, services: Services) -> list[tuple[records.Re
 
     for _ in range(ANSWERS):
         songs = some(apple_song)
-        services.answer = rng.choice(({"results": {"songs": {"data": songs}}},) * 9 + ({"results": {}}, {}))
+        services.answer = rng.choice(({"results": {"songs": {"data": songs}}},) * 9 + ({"results": {}},))
         ask(["apple search", services.answer],
             services._search_apple_catalog_sync("a song", 6, "KR", exact_storefront=True) or [])
         songs = some(apple_song)
@@ -337,6 +337,19 @@ class FindsInOcaml(unittest.TestCase):
         kinds = {request[0] for request, _ in asked}
         few = {name: seen[name] for kind in kinds for name in (f"{kind}: some", f"{kind}: none") if seen[name] < 5}
         self.assertEqual(few, {})
+
+    def test_an_answer_without_its_list_does_not_say_that_there_is_nothing(self) -> None:
+        """The Python station takes it for an answer without songs, and remembers that."""
+        kinds = ("apple search", "apple songs", "itunes", "spotify search")
+        asked: list[records.Request] = [[kind, {}] for kind in kinds]
+        for part in (None, 3, "songs", {}):
+            asked += [["apple search", {"results": {"songs": {"data": part}}}],
+                      ["apple search", {"results": {"songs": part}}],
+                      ["apple songs", {"data": part}], ["itunes", {"results": part}],
+                      ["spotify search", {"tracks": {"items": part}}], ["spotify search", {"tracks": part}]]
+        with tempfile.TemporaryDirectory() as folder:
+            said = records.ask(Path(folder) / "records", asked)
+        self.assertEqual([request for request, answer in zip(asked, said, strict=True) if "refused" not in answer], [])
 
 
 if __name__ == "__main__":

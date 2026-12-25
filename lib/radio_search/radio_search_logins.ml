@@ -36,13 +36,17 @@ let client text =
   let* text = word text in
   if String.contains text ':' then Error "must have no colon" else Ok text
 
+(* A password can stand where a key should be, so no unknown key is named. *)
+let only keys table =
+  Result.map_error (fun _ -> "it has more than a client_id and a client_secret") (Table.only keys table)
+
 let read_spotify text =
   (* What the parser says may quote the file. *)
   let* document = Result.map_error (fun _ -> "it is not TOML") (Otoml_strings.parse text) in
   let* document = Table.table "the file" document in
-  let* () = Table.only [ "spotify" ] document in
+  let* () = only [ "spotify" ] document in
   let* login = Table.inside document "spotify" in
-  let* () = Table.only [ "client_id"; "client_secret" ] login in
+  let* () = only [ "client_id"; "client_secret" ] login in
   let* client = Table.required client login "client_id" in
   let* secret = Table.required word login "client_secret" in
   Ok { client; secret }

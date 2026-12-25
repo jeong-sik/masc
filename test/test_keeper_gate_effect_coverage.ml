@@ -348,7 +348,7 @@ let test_keeper_effects_allow_exact_dispatch () =
 let test_a_tool_cable_answers_for_keeper_effects () =
   with_clean_gate_runtime @@ fun () ->
   let base_path = temp_dir "keeper-gate-cable" in
-  Fun.protect ~finally:(fun () -> remove_tree base_path) @@ fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
   let config = Workspace.default_config base_path in
   ignore (install_exn ~base_path);
   select_workspace config Keeper_gate_mode.Always_allow;

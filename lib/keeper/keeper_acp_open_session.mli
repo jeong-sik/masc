@@ -26,9 +26,13 @@ type resume =
   ; otherwise : otherwise
   }
 
+type plan =
+  | Start of Keeper_acp_start_range.t  (** With the history chosen for it. *)
+  | Resume of resume
+
 (** Why the turn begins a session. *)
 type start_from =
-  | Planned  (** It had none to go on with. *)
+  | Planned of Keeper_acp_start_range.t  (** It had none to go on with. *)
   | Outgrown of
       { session_id : string
       ; rollover : Keeper_acp_rollover.rollover
@@ -41,18 +45,20 @@ type turn =
   ; claim : Keeper_official_client_claim.t
   ; response_clock : Keeper_official_client_attempt.Response_clock.t
   ; before_send : (unit -> (unit, string) result) option
-  ; compose_start : start_from -> (Keeper_acp_prompt.start, Agent_core.Error.t) result
+  ; compose_start : start_from -> (Keeper_acp_start_range.opening, Agent_core.Error.t) result
   }
 
 type opened =
   { session : Keeper_acp_session.t
   ; prompt : string
   ; sent : Keeper_official_client_host.transmitted_model_input
+  ; on_ledger : Keeper_acp_start_ledger.sent_start option
+        (** As in {!Keeper_acp_start_range.t}. [None] for a session that went
+            on: it was sent no range. *)
   }
 
-val open_session : turn -> resume option -> (opened, Agent_core.Error.t) result
-(** [None] begins a session. A [resume] keeps its session when the host still
-    has it. The error of a refused session has told the claim what the turn
+val open_session : turn -> plan -> (opened, Agent_core.Error.t) result
+(** A [Resume] keeps its session when the host still has it. The error of a refused session has told the claim what the turn
     failed of; an error of {!turn.compose_start} is returned as it is. *)
 
 val close : Keeper_acp_host.pool_entry -> string -> unit

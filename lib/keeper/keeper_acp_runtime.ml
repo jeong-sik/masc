@@ -7,6 +7,7 @@ module Session = Keeper_acp_session
 module Open_session = Keeper_acp_open_session
 module Exchange = Keeper_acp_exchange
 module Start_list = Keeper_acp_start_list
+module Start_range = Keeper_acp_start_range
 
 (** Unified Keeper projection for persistent ACP v1 official runtimes
     (Antigravity, Kimi Code, Mistral Vibe, Muse Code). *)
@@ -463,7 +464,6 @@ let run_without_lifecycle
   let* (results : Keeper_acp_prompt.results) =
     retained_results prepared |> Result.map_error Keeper_acp_error.internal_error
   in
-  let carrier = results.start_carrier in
   let planned_fresh_rollover =
     Option.is_none official_client_continuation
     &&
@@ -478,16 +478,7 @@ let run_without_lifecycle
     | Some { session_id; _ } when keeps_session && not planned_fresh_rollover -> Some session_id
     | Some _ | None -> None
   in
-  let raw_prepared_messages = prepared.messages in
-  (* Only history enters the range projection. Each cut reserves the
-     results in the form that the same run will append afterwards. *)
-  let reserved_bytes () =
-    String.length prepared.system_prompt
-    + String.length goal_text
-    + Option.fold ~none:0 ~some:Host.measure_message_bytes
-        (Keeper_client_tool_outbox.carrier_message carrier)
-  in
-  let finish messages =
+  let project_source messages =
     try Host.project_source model_input_projection messages with
     | Eio.Cancel.Cancelled _ as exn -> raise exn
     | exn when Keeper_operator_interrupt.is_operator_interrupt exn -> raise exn
@@ -497,136 +488,52 @@ let run_without_lifecycle
         (Keeper_acp_error.internal_error
            (runtime_label ^ " model input projection raised: " ^ Printexc.to_string exn))
   in
-  let sent_start = ref None in
-  (* The capacity a start's range is cut to. [history_budget], when given, is
-     the history the opening message may carry under the bytes its host keeps
-     whole ([Keeper_acp_start_fit]); the window rule's capacity still bounds
-     the range. The window reserve stays, so the range holds at most
-     [history_budget] bytes under the measure the cut counts in. *)
-  let project_start_messages ?history_budget ~prefer_handoff messages =
-    let reserved_bytes = reserved_bytes () in
-    let start_capacity_bytes =
-      match history_budget with
-      | None -> capacity_bytes
-      | Some budget -> Int.min capacity_bytes (reserved_bytes + budget)
-    in
-    let project
-          ~argument_projection
-          ~first_message ~carried_front_seed ~librarian_front ~turn_start ~on_window ~on_front messages
-      =
-      Host.start_range_projection
-        ~input_source
-        ?argument_projection
-        ~capacity_bytes:start_capacity_bytes
-        ~unbounded_capacity_bytes
-        ~reserved_bytes
-        ?on_model_input_window_observation:on_window
-        ?carried_front_seed
-        ?librarian_front
-        ~on_carried_front:on_front
-        ~turn_start
-        ~first_message
-        ~base_path
-        ~keeper_name
-        ~runtime_id
-        ~finish
-        messages
-    in
-    let observe_front front ~transmitted_bytes ~sends_from =
-      Option.iter (fun observe -> observe front ~transmitted_bytes ~sends_from) on_carried_front
-    in
-    let start =
-      Start_list.load
-        ~keepers_dir
-        ~keeper_id:keeper_name
-        ~prefer_handoff
-        ~history_front
-        ~initial:initial_messages
-        messages
-    in
-    match start with
-    | Start_list.From_turn messages ->
-      let first_message = Keeper_turn_history.front_first_message history_front in
-      (* The same list the host composes from, so atom positions agree. *)
-      let openings = Runtime_model_input_tail_window.openings_from ~first_message messages in
-      let carried_front_seed =
-        match Keeper_request_source.trace_id input_source with
-        | None -> carried_front_seed
-        | Some session_id ->
-          Keeper_acp_start_ledger.seed_past_max_context
-            ~keeper_name
-            ~runtime_id
-            ~session_id
-            ~input_limit
-            ~librarian_front
-            ~turn_start
-            ~openings
-            carried_front_seed
-      in
-      project
-        ~argument_projection:
-          (Option.bind argument_source (fun source ->
-             Host.argument_projection source ~tools:prepared.tools ~history_prefix:[]))
-        ~first_message
-        ~carried_front_seed
-        ~librarian_front
-        ~turn_start
-        ~on_window:on_model_input_window_observation
-        ~on_front:(fun front ~transmitted_bytes ~place ->
-          sent_start := Some { Keeper_acp_start_ledger.openings; place };
-          observe_front
-            front
-            ~transmitted_bytes
-            ~sends_from:(Keeper_request_start.From_message place))
-        messages
-    | Start_list.From_handoff handoff ->
-      (* The recorded fronts and the size ledger hold places in the history.
-         This list has none, so neither is read or written for it. Its turns
-         hold their tool calls as text, so it has no call or result that could
-         go as an address. *)
-      project
-        ~argument_projection:None
-        ~first_message:0
-        ~carried_front_seed:None
-        ~librarian_front:
-          (Option.map (Start_list.read_end ~history:initial_messages handoff) librarian_front)
-        ~turn_start:Start_list.turn_start
-        ~on_window:
-          (Option.map
-             (fun observe window -> observe (Start_list.window_observation window))
-             on_model_input_window_observation)
-        ~on_front:(fun front ~transmitted_bytes ~place:_ ->
-          (* A fit before this one may have composed the turn's list. *)
-          sent_start := None;
-          observe_front
-            front
-            ~transmitted_bytes
-            ~sends_from:Keeper_request_start.From_handoff_list)
-        (Start_list.messages start)
+  let start_turn : Start_range.turn =
+    { keeper_name
+    ; keepers_dir
+    ; base_path
+    ; runtime_id
+    ; driver = config.driver
+    ; input_source
+    ; input_limit
+    ; initial_messages
+    ; prepared
+    ; goal = goal_text
+    ; carrier = results.start_carrier
+    ; history_front
+    ; turn_start
+    ; carried_front_seed
+    ; librarian_front
+    ; argument_source
+    ; capacity_bytes
+    ; unbounded_capacity_bytes
+    ; project_source
+    ; on_window = on_model_input_window_observation
+    ; on_front = on_carried_front
+    }
   in
-  let start_prefers_handoff =
-    Keeper_acp_rollover.prefer_handoff_for_start ~planned_fresh_rollover ~force_fresh_retry
-  in
-  let* messages =
-    match resumed_session with
-    | Some _ -> finish raw_prepared_messages
-    | None ->
-      project_start_messages ~prefer_handoff:start_prefers_handoff raw_prepared_messages
-  in
-  let prepared = { prepared with Host.messages } in
-  let* () =
+  let require_task_message =
     Keeper_official_task_reference.require_preserved ~reference:historical_task_message
-      prepared.messages
   in
   let composed_context = prepared.composed_context in
   let is_gate_continuation = Option.is_some official_client_continuation in
   (* A resume carries only its delta. A fresh start cannot declare what it
      holds until the host has selected its system channel and the opening
      message has been fitted. Settlement uses the transmitted input below. *)
-  let (resume : Open_session.resume option), held_context =
+  let* (plan : Open_session.plan), held_context =
     match resumed_session with
-    | None -> None, []
+    | None ->
+      let* range =
+        Start_range.choose start_turn
+          ~prefer_handoff:
+            (Keeper_acp_rollover.prefer_handoff_for_start ~planned_fresh_rollover
+               ~force_fresh_retry)
+      in
+      let+ () = require_task_message range.messages in
+      Open_session.Start range, []
     | Some session_id ->
+      let* messages = project_source prepared.messages in
+      let+ () = require_task_message messages in
       let goal =
         Keeper_turn_bridge.prepend_resume_handoff ~input_source ~base_path ~keeper_name
           ~client_kind:Acp ~runtime_id ~session_id ~goal:goal_text
@@ -640,7 +547,7 @@ let run_without_lifecycle
          address decision separate in case the host needs a fresh start. *)
       let delivery =
         Keeper_acp_prompt.resume ~keeper_name ~driver:config.driver ~carrier:results.resume_carrier
-          ~held ~system_notice ~goal prepared
+          ~held ~system_notice ~goal { prepared with messages }
       in
       let otherwise : Open_session.otherwise =
         if is_gate_continuation
@@ -653,7 +560,8 @@ let run_without_lifecycle
                   ~input_limit
             }
       in
-      Some { session_id; prompt = delivery.prompt; otherwise }, delivery.held_context
+      ( Open_session.Resume { session_id; prompt = delivery.prompt; otherwise }
+      , delivery.held_context )
   in
   let effective_effort =
     Runtime_acp_driver.resolve_effective_effort
@@ -673,9 +581,9 @@ let run_without_lifecycle
     }
   in
   let raw_trace_prompt =
-    match resume with
-    | Some { prompt; _ } -> prompt
-    | None -> goal_text
+    match plan with
+    | Resume { prompt; _ } -> prompt
+    | Start _ -> goal_text
   in
   let raw_trace_run =
     Host.start_raw_trace
@@ -780,31 +688,16 @@ let run_without_lifecycle
     then (local_fit.reduced <- true; true)
     else false
   in
-  let fitted_start ~use_meta_append ~prefer_handoff ~whole =
-    let* messages =
-      match whole with
-      | Some messages -> Ok messages
-      | None -> project_start_messages ~prefer_handoff raw_prepared_messages
-    in
-    let project_within ~history_budget =
-      project_start_messages ~history_budget ~prefer_handoff raw_prepared_messages
-      |> Result.map_error (fun error ->
-        if reserved_bytes () + history_budget < capacity_bytes
-           && Keeper_context_overflow.is_size_refusal error
-        then Keeper_acp_start_fit.Budget_refused
-        else Keeper_acp_start_fit.Compose_failed error)
-    in
-    match
-      Keeper_acp_prompt.start ~reduce_previous ~keeper_name ~driver:config.driver ~carrier
-        ~use_meta_append ~started_at:(Time_compat.now ()) ~goal:goal_text ~project_within
-        { prepared with Host.messages }
-    with
-    | Ok start -> Ok start
-    | Error (Keeper_acp_start_fit.Failed error) -> Error error
-    | Error (Keeper_acp_start_fit.Over over) ->
-      let err = Runtime_acp_error.Message_over_client_limit over in
-      Claim.fails_as claim (Keeper_acp_error.session_failure_of_acp_error err);
-      Error (Keeper_acp_error.acp_error_to_core_error err)
+  let over_client_limit over =
+    let error = Runtime_acp_error.Message_over_client_limit over in
+    Claim.fails_as claim (Keeper_acp_error.session_failure_of_acp_error error);
+    Keeper_acp_error.acp_error_to_core_error error
+  in
+  let open_with ~use_meta_append range =
+    Start_range.open_with start_turn ~reduce_previous ~use_meta_append range
+    |> Result.map_error (function
+      | Keeper_acp_start_fit.Failed error -> error
+      | Keeper_acp_start_fit.Over over -> over_client_limit over)
   in
   let module Response = Keeper_official_client_attempt.Response_clock in
   let compact_for_rollover rollover =
@@ -840,9 +733,7 @@ let run_without_lifecycle
       in
       let compose_start (from : Open_session.start_from) =
         match from with
-        | Planned ->
-          fitted_start ~use_meta_append ~prefer_handoff:start_prefers_handoff
-            ~whole:(Some prepared.messages)
+        | Planned range -> open_with ~use_meta_append range
         (* A session the turn meant to resume was given no start. One that
            ran out of room prefers the handoff list, as a planned rollover
            does. *)
@@ -855,10 +746,13 @@ let run_without_lifecycle
             session_id
             rollover.used_tokens
             rollover.limit_tokens;
-          fitted_start ~use_meta_append ~prefer_handoff:true ~whole:None
-        | Lost -> fitted_start ~use_meta_append ~prefer_handoff:false ~whole:None
+          let* range = Start_range.choose start_turn ~prefer_handoff:true in
+          open_with ~use_meta_append range
+        | Lost ->
+          let* range = Start_range.choose start_turn ~prefer_handoff:false in
+          open_with ~use_meta_append range
       in
-      let* { Open_session.session; prompt = active_prompt_text; sent = transmitted } =
+      let* { Open_session.session; prompt = active_prompt_text; sent = transmitted; on_ledger } =
         Open_session.open_session
           { host
           ; settings = session_settings
@@ -867,7 +761,7 @@ let run_without_lifecycle
           ; before_send
           ; compose_start
           }
-          resume
+          plan
       in
       let session_info = Session.info session in
       let session_id = session_info.session_id in
@@ -886,9 +780,7 @@ let run_without_lifecycle
           ~message_bytes:(Runtime_acp_client.prompt_text_bytes prompt_blocks)
         |> Result.map_error (fun over ->
           ignore (reduce_previous () : bool);
-          let err = Runtime_acp_error.Message_over_client_limit over in
-          Claim.fails_as claim (Keeper_acp_error.session_failure_of_acp_error err);
-          Keeper_acp_error.acp_error_to_core_error err)
+          over_client_limit over)
       in
       let allowed_tool_names =
         List.map (fun (tool : Host.dynamic_tool) -> tool.name) dynamic_tools
@@ -1006,16 +898,13 @@ let run_without_lifecycle
             ~context_size:answer.usage.context_size
             ~input_limit
         in
-        (* A resumed session sent no range, so its count describes nothing masc
-           chose. Without a count nothing is written: that would replace the
-           count the ledger already holds for this pair. *)
-        (match transmitted, !sent_start, Keeper_request_source.trace_id input_source, context_used with
-         | Whole_input_transmitted _, Some sent, Some session_id, Some used_tokens
-           when used_tokens > 0 ->
+        (* Without a count nothing is written: that would replace the count the
+           ledger already holds for this pair. *)
+        (match on_ledger, Keeper_request_source.trace_id input_source, context_used with
+         | Some sent, Some session_id, Some used_tokens when used_tokens > 0 ->
            Keeper_acp_start_ledger.observe_count ~keeper_name ~runtime_id ~session_id
              ~system_prompt:prepared.system_prompt ~tools:prepared.tools ~used_tokens sent
-         | (Whole_input_transmitted _ | Held_by_client_session), (Some _ | None), (Some _ | None)
-         , (Some _ | None) -> ());
+         | (Some _ | None), (Some _ | None), (Some _ | None) -> ());
         if Option.is_some rollover
         then (
           Open_session.close entry session_id;

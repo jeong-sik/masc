@@ -642,8 +642,7 @@ let test_lanes_accessor_returns_declared_lanes () =
       (List.map Runtime_lane.id (Runtime.lanes ())))
 
 (* [runtime].spare: an operator Keeper's turn walks the spare lane's candidates
-   after its own (RFC a-stuck-keeper-spills-to-a-spare-lane-and-the-operator-is-told,
-   단계 1). [reserve] repeats [own_b], which the walk calls once, and holds
+   after its own. [reserve] repeats [own_b], which the walk calls once, and holds
    [spare_d], whose window is smaller than the smallest of [mine]'s, which the
    walk never calls. *)
 let spare_lane_toml ~spare =

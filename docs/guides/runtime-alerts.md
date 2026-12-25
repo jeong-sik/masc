@@ -1,21 +1,30 @@
 # Runtime alerts: what only a person can clear
 
-The server keeps one list of runtime blocks that wait for a person
-([RFC](../rfc/RFC-a-stuck-keeper-spills-to-a-spare-lane-and-the-operator-is-told.md)).
-The list holds four kinds of alert.
+The server keeps one list of runtime blocks that wait for a person. The list
+holds four kinds of alert.
 
-- `account_needs_person`: the service refused the account's credential,
-  refused to serve the account until it is paid for (HTTP 402, or an official
-  client that says the plan ended or a payment is due) without a time it will
-  serve it again, refused even the smallest request, there is no key for the account (the
-  settings declare none, or the one they declare cannot be read), or MASC cannot
-  use the `config.toml` of its Codex home. It clears when the key and the home
-  are repaired and no refusal holds, or when nothing calls the account any
-  more. The server reads a key file and a Codex home again when it starts and
-  when `runtime.toml` is saved. A refusal holds until a call on the account gets
-  an answer after it. A payment refusal also clears when the service states a
-  time it will serve the account again. A refused credential also clears when an operator signs in
-  to that account again and the client confirms it.
+- `account_needs_person`: MASC cannot use an account until a person does
+  something about it. `cause` says why:
+  - `credential_rejected`: the service refused the account's credential.
+  - `payment_refused`: the service refused to serve the account until it is
+    paid for, and stated no time it will serve it again. It answered HTTP 402,
+    or its official client said that the plan ended or a payment is due. Claude
+    Code answers the same when an organization has turned off subscription
+    sign-in; its administrator has to turn it on.
+  - `every_request_refused`: the service refused even the smallest request and
+    gave no reason a program can read. Anthropic's API can answer this way when
+    the credit balance is too low or a spend limit is reached.
+  - `key_unreadable`: there is no key for the account. The settings declare
+    none, or the one they declare cannot be read.
+  - `home_unusable`: MASC cannot use the `config.toml` of the account's Codex
+    home.
+
+  A refusal holds until a call on the account gets an answer after it. A
+  payment refusal also clears when the service states a time it will serve the
+  account again, and a refused credential when an operator signs in to that
+  account again and the client confirms it. The server reads a key file and a
+  Codex home again when it starts and when `runtime.toml` is saved. The alert
+  also clears when nothing calls the account any more.
 - `no_callable_candidate`: every step of the order that operator Keepers use,
   the steps of the spare order included, rests until a time its service
   stated. It clears when one of them can be called again or when the Keepers
@@ -35,6 +44,21 @@ The list holds four kinds of alert.
   stays an `account_needs_person`. While this alert is open, another account
   that is refused joins `runtime_ids` and one that recovers leaves it, with no
   notice of its own.
+
+A spent limit raises no `account_needs_person` when the service states no end
+for it: it opens again by itself.
+
+A turn whose every step failed, the steps of the spare order included, raises
+no alert of its own. A network failure, a rate limit or a timeout passes by
+itself. Two refusals do not, and a Keeper's turn that meets them does not add
+them to this list:
+
+- The service refuses the account with HTTP 403 and gives no reason a program
+  can read.
+- The service does not have the model any more (HTTP 404).
+
+The failed turn says what the service answered. MASC counts neither failures
+nor minutes toward an alert.
 
 The server computes the list from what it holds in memory and does not store
 it. After a restart, refusals and rests learned before are unknown until the
@@ -82,8 +106,7 @@ server sees them again. The list does not report them as cleared.
 }
 ```
 
-- `cause` is `credential_rejected`, `payment_refused`, `every_request_refused`,
-  `key_unreadable` or `home_unusable`.
+- `cause` is one of the five listed above under `account_needs_person`.
 - A runtime id names an account and what a step asks of it:
   `<account>.<model>`, followed by the effort and the other values of the step.
   `runtime_ids` lists the ones that call the account, and `slot_ids` the ones of

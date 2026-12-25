@@ -1,11 +1,16 @@
-(** What the operator is told only a person can clear (RFC
-    a-stuck-keeper-spills-to-a-spare-lane-and-the-operator-is-told, 제안 2).
+(** What the operator is told only a person can clear.
 
     The list is read from process state each time it is asked for and is not
     stored. It names facts and the account scope or assignment they are about;
-    it carries no provider text. *)
+    it carries no provider text.
 
-(** Why a configured account needs a person (제안 2 가). *)
+    A turn whose every candidate failed, the spare ones included, raises no
+    alert of its own. A network failure, a rate limit or a timeout passes. An
+    account refused with a 403 that gives no reason and a model the provider no
+    longer has (404) do not, and a Keeper's turn that meets them leaves nothing
+    here. *)
+
+(** Why a configured account needs a person. *)
 type account_cause =
   | Credential_rejected
       (** the provider refused the credential: a 401, or an official client
@@ -39,7 +44,7 @@ type alert =
       ; release_runtime_id : string  (** the candidate that releases then *)
       ; keepers : string list  (** the running operator Keepers on it, sorted *)
       }
-      (** 제안 2 나: every candidate an operator Keeper's walk on this
+      (** Every candidate an operator Keeper's walk on this
           assignment holds, spare candidates included, rests until a time its
           provider stated, so the walk calls nothing. *)
   | Verifier_lane_blocked of

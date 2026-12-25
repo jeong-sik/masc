@@ -26,9 +26,8 @@ type store_observation =
   ; read : store_read
   }
 
-val read : names:string list -> Otel_metric_store.metric list * store_observation list
-(** Copy named cells and take the matching immutable store observations
-    from one publication. Empty stores before the first sample. Each store
+val store_observations : unit -> store_observation list
+(** The stores of the last sample. Empty before the first one. Each store
     retains the timestamp of its own walk across cache hits. Totals count
     regular-file path entries and their logical byte sizes. *)
 

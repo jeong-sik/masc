@@ -206,6 +206,17 @@ let test_wrong_client_pin_refuses () =
     (error_code "skills/get" refused);
   Alcotest.(check string) "wrong sha pin names the refusal kind"
     "approval_invalidated" (error_reason "skills/get" refused);
+  let short =
+    call ~base_path "skills/get"
+      (Some
+         (`Assoc
+           [ ("name", `String "demo-skill");
+             ("expectedSha256", `String (String.sub wrong_sha 0 63)) ]))
+  in
+  Alcotest.(check int) "a pin that is no digest is invalid params" (-32602)
+    (error_code "skills/get" short);
+  Alcotest.(check bool) "and does not say that the Skill changed" false
+    (List.mem_assoc "data" (error_fields "skills/get" short));
   let refused_size =
     call ~base_path "skills/get"
       (Some

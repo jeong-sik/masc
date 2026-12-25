@@ -124,6 +124,16 @@ let string_param fields key =
   | Some (`String value) -> Ok (Some value)
   | Some _ -> Error (Printf.sprintf "params.%s must be a string" key)
 
+let content_revision_param fields key =
+  let* text = string_param fields key in
+  match text with
+  | None -> Ok None
+  | Some text ->
+    Skill_reference.content_revision_of_string text
+    |> Result.map Option.some
+    |> Result.map_error (fun error ->
+      Printf.sprintf "params.%s: %s" key (Agent_core_sha256.hex_error_to_string error))
+
 let int_param fields key =
   match List.assoc_opt key fields with
   | None | Some `Null -> Ok None
@@ -134,7 +144,7 @@ let get_params params =
   match params with
   | Some (`Assoc fields) ->
     let* name = string_param fields "name" in
-    let* expected_sha256 = string_param fields "expectedSha256" in
+    let* expected_sha256 = content_revision_param fields "expectedSha256" in
     let* expected_size = int_param fields "expectedSize" in
     (match name with
      | Some name when name <> "" -> Ok (name, expected_sha256, expected_size)
@@ -176,9 +186,10 @@ let serve_verified_entry ~id ~path ~expected_sha256 ~expected_size
              entry.document.name)
       in
       match expected_sha256, expected_size with
-      | Some expected, _ when not (String.equal expected observed_sha256) ->
+      | Some expected, _
+        when not (Skill_reference.equal_content_revision expected observed) ->
         invalidated
-          [ "expectedSha256", `String expected
+          [ "expectedSha256", `String (Skill_reference.content_revision_to_string expected)
           ; "observedSha256", `String observed_sha256
           ]
       | _, Some expected when expected <> observed_size ->

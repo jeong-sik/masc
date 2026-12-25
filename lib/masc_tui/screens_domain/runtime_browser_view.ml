@@ -195,9 +195,12 @@ let draw ~(model : Model.t) ~cache
       let sel_cl_label =
         match Runtime_browser_store.selected_browser_client rt with
         | Some cl ->
-            Printf.sprintf "%s (%d) · %s"
-              (Say.resolve lang (Say.make ~ko:"열린 탭" ~en:"Open Tabs"))
-              (List.length tabs)
+            Printf.sprintf "%s · %s"
+              (Format_val.title_with_count
+                 (Say.resolve lang (Say.make ~ko:"열린 탭" ~en:"Open Tabs"))
+                 (Observed.map
+                    (fun _ -> List.length tabs)
+                    (Runtime_browser_store.browser_tabs_for ~client_id:cl.client_id rt)))
               (H.short_hash ~len:10 cl.client_id)
         | None -> Say.resolve lang (Say.make ~ko:"열린 탭" ~en:"Open Tabs")
       in

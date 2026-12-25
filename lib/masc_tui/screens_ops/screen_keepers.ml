@@ -1492,9 +1492,9 @@ let render_with_history_rows
         {
           (Card.default_spec
              ~title:
-               (Printf.sprintf "%s (%d)"
+               (Format_val.title_with_count
                   (Ops_common.say model ~ko:"Keeper 플릿" ~en:"Keepers Fleet")
-                  (List.length all_ks)))
+                  (Observed.map (fun _ -> List.length all_ks) model.fleet.keepers)))
           with
           subtitle =
             Some
@@ -1502,8 +1502,9 @@ let render_with_history_rows
                  (Nav.keepers_fleet_mode_label model.fleet.fleet_mode)
               ^ trunc_suffix);
           badge =
-            Some
-              (if stale_roster then
+            Option.map
+              (fun _ ->
+               if stale_roster then
                  {
                    Card.glyph = Some Glyph.Transport_stale;
                    text = Printf.sprintf "%d/%d" hc.active hc.total;
@@ -1522,7 +1523,8 @@ let render_with_history_rows
                        (if counts.attn + counts.failing > 0 then
                           Theme.Status_attention
                         else Theme.Status_ok);
-                 });
+                 })
+              (Observed.to_option model.fleet.keepers);
           hotkey =
             Some
               (Ops_common.say model ~ko:"[Enter/z] 확대 · [ / ] 모드"

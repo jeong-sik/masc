@@ -54,20 +54,20 @@ let briefing_status_display ~lang = function
 let draw_world_and_librarian ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     ~bp ~lang ~(auth_session : Rbac.auth_session) ~(k : Knowledge_state.t)
     ~focused =
-  let wm_opt = Observed.to_option k.world_memory in
-  let conflicts_n = match wm_opt with Some w -> w.conflicts_count | None -> 0 in
   let badge =
-    if conflicts_n > 0 then
-      Some
-        (H.make_badge ~glyph:Glyph.Action_required ~tone:Theme.Status_attention
-           (Say.resolve lang
-              (Say.make
-                 ~ko:(Printf.sprintf "%d 실시간 충돌" conflicts_n)
-                 ~en:(Printf.sprintf "%d LIVE CONFLICTS" conflicts_n))))
-    else
-      Some
-        (H.make_badge ~glyph:Glyph.Live_healthy ~tone:Theme.Status_ok
-           (Say.resolve lang (Say.make ~ko:"충돌 0" ~en:"0 conflicts")))
+    match Observed.to_option k.world_memory with
+    | Some { conflicts_count; _ } when conflicts_count > 0 ->
+        Some
+          (H.make_badge ~glyph:Glyph.Action_required ~tone:Theme.Status_attention
+             (Say.resolve lang
+                (Say.make
+                   ~ko:(Printf.sprintf "%d 실시간 충돌" conflicts_count)
+                   ~en:(Printf.sprintf "%d LIVE CONFLICTS" conflicts_count))))
+    | Some _ ->
+        Some
+          (H.make_badge ~glyph:Glyph.Live_healthy ~tone:Theme.Status_ok
+             (Say.resolve lang (Say.make ~ko:"충돌 0" ~en:"0 conflicts")))
+    | None -> None
   in
   let wm_hotkey =
     if Rbac.is_allowed auth_session Rbac.Admin_only then

@@ -148,7 +148,7 @@ let build_decay_curve_samples ~circulating_c ~half_life_sec =
 
 let draw_candle_kpi_strip grid ~(rect : Rect.t) ~(theme : Theme.t)
     ~(model : Model.t) ~cache ~ledger_opt ~unlinked_n ~unattrib_n ~fenced_n =
-  let circ_str, issued_str, burned_str, hl_label, active_k, policy_s =
+  let circ_str, issued_str, burned_str, hl_label, active_s, policy_s =
     match ledger_opt with
     | Some (l : Wire_candle.candle_ledger) ->
         let hl =
@@ -161,11 +161,11 @@ let draw_candle_kpi_strip grid ~(rect : Rect.t) ~(theme : Theme.t)
         , Ops_common.format_milli_string l.issued_milli
         , Ops_common.format_milli_string l.burned_milli
         , hl
-        , l.active_keepers
+        , Int.to_string l.active_keepers
         , human_policy ~lang:model.lang l.policy_configuration )
     | None ->
         let dash = Glyph.to_utf8 Glyph.Missing_absent in
-        (dash, dash, dash, dash, 0, dash)
+        (dash, dash, dash, dash, dash, dash)
   in
   let spec : Card.spec =
     {
@@ -226,7 +226,12 @@ let draw_candle_kpi_strip grid ~(rect : Rect.t) ~(theme : Theme.t)
       end
     in
     let diag_hero, diag_st, diag_sub =
-      if unattrib_n > 0 || fenced_n > 0 || unlinked_n > 0 then
+      if Option.is_none ledger_opt then
+        ( Glyph.to_utf8 Glyph.Missing_absent
+        , Typography.whisper ~bg theme
+        , Ops_common.say model ~ko:"Candle 원장을 아직 읽지 못함"
+            ~en:"Candle ledger not read yet" )
+      else if unattrib_n > 0 || fenced_n > 0 || unlinked_n > 0 then
         ( Printf.sprintf "%s %s"
             (Glyph.to_utf8 Glyph.Warning_triangle)
             (Ops_common.say model
@@ -250,8 +255,8 @@ let draw_candle_kpi_strip grid ~(rect : Rect.t) ~(theme : Theme.t)
         , Glyph.to_utf8 Glyph.Ai_spark ^ " " ^ circ_str
         , Typography.ai ~bg ~bold:true theme
         , Ops_common.say model
-            ~ko:(Printf.sprintf "보유 Keeper %d명" active_k)
-            ~en:(Printf.sprintf "%d active Keepers" active_k)
+            ~ko:(Printf.sprintf "보유 Keeper %s명" active_s)
+            ~en:(Printf.sprintf "%s active Keepers" active_s)
         , Typography.whisper ~bg theme );
         ( Ops_common.say model ~ko:"발행" ~en:"Issued"
         , issued_str

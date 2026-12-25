@@ -47,6 +47,10 @@ val format_observed : unit_kind -> float Observed.t -> lang:Say.lang -> string
 (** Format an observed float without ever collapsing [Unreported], [Absent],
     [Loading], or [Failed] into ["0"]. *)
 
+val title_with_count : string -> int Observed.t -> string
+(** [title (n)] for a list that was read, and [title] alone for one that was
+    not: ["(0)"] would say the list is empty. *)
+
 val format_cost : cost_state -> lang:Say.lang -> string
 (** Format cost/credit state with explicit ["$0 Sub"] / ["$0 Exhausted"] /
     ["? Unreported"] spelling. *)

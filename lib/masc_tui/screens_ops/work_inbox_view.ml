@@ -417,10 +417,11 @@ let render_inbox_rules ~(model : Model.t) ~cache ~(rect : Rect.t)
     {
       (Card.default_spec
          ~title:
-           (Printf.sprintf "%s (%d)"
+           (Format_val.title_with_count
               (Ops_common.say model ~ko:"Always-Approve 규칙"
                  ~en:"Always-Approve Rules")
-              (List.length rules)))
+              (if Option.is_some rules_err then Observed.unreported
+               else Observed.map (fun _ -> List.length rules) model.work.gate_snapshot)))
       with
       hotkey =
         Some
@@ -644,10 +645,11 @@ let render_inbox_history ~(model : Model.t) ~cache ~(rect : Rect.t)
     {
       (Card.default_spec
          ~title:
-           (Printf.sprintf "%s (%d)"
+           (Format_val.title_with_count
               (Ops_common.say model ~ko:"최근 Gate 결정 이력"
                  ~en:"Recent Gate Decisions")
-              (List.length rows_data)))
+              (if Option.is_some hist_err && rows_data = [] then Observed.unreported
+               else Observed.map (fun _ -> List.length rows_data) model.work.gate_snapshot)))
       with
       focused = Pane_focus.pane_focused model 0;
       subtitle = history_status;
@@ -774,10 +776,10 @@ let render_inbox_history ~(model : Model.t) ~cache ~(rect : Rect.t)
       {
         (Card.default_spec
            ~title:
-             (Printf.sprintf "%s (%d)"
+             (Format_val.title_with_count
                 (Ops_common.say model ~ko:"불확실 늦은 승인 시도 (HITL Recovery)"
                    ~en:"Uncertain Late-Approval Attempts (HITL Recovery)")
-                (List.length late_rows)))
+                (Observed.map List.length model.work.late_approval_attempts)))
         with
         hotkey =
           if Rbac.can_admin model.auth_session then

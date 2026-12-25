@@ -388,10 +388,32 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t)
         | Wire_lane_addons.Addon_retained -> acc)
       0 addons
   in
-  let decl_count =
+  let addons_label =
+    let name = Say.resolve lang (Say.make ~ko:"Add-on" ~en:"Add-ons") in
     match Observed.to_option rt.lane_addons with
-    | Some snap -> List.length snap.declarations
-    | None -> 0
+    | Some snap ->
+        Printf.sprintf "%s %d/%d (%d decl)" name live_addons (List.length addons)
+          (List.length snap.declarations)
+    | None -> name
+  in
+  let browser_label =
+    let name = Say.resolve lang (Say.make ~ko:"브라우저" ~en:"Browser") in
+    let tabs_label =
+      match
+        Option.bind (Runtime_browser_store.selected_browser_client rt)
+          (fun (client : Wire_browser_lane.browser_client_row) ->
+            Observed.to_option
+              (Runtime_browser_store.browser_tabs_for ~client_id:client.client_id rt))
+      with
+      | Some _ ->
+          Printf.sprintf " · %s %d"
+            (Say.resolve lang (Say.make ~ko:"탭" ~en:"Tabs"))
+            (List.length tabs)
+      | None -> ""
+    in
+    match Observed.to_option rt.browser_lane with
+    | Some _ -> Printf.sprintf "%s %d%s" name (List.length clients) tabs_label
+    | None -> name
   in
   let browser_issues =
     match Observed.to_option rt.browser_lane with
@@ -418,21 +440,13 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t)
   let pills =
     [
       {
-        H.label =
-          Printf.sprintf "%s %d/%d (%d decl)"
-            (Say.resolve lang (Say.make ~ko:"Add-on" ~en:"Add-ons"))
-            live_addons (List.length addons) decl_count;
+        H.label = addons_label;
         active = (not rt.addon_catalog_mode) && Pane_focus.pane_focused model 0;
         tone = Some (if live_addons > 0 then Theme.Status_ok else Theme.Status_historical);
         glyph = Some (if live_addons > 0 then Glyph.Live_healthy else Glyph.Live_idle);
       };
       {
-        H.label =
-          Printf.sprintf "%s %d · %s %d"
-            (Say.resolve lang (Say.make ~ko:"브라우저" ~en:"Browser"))
-            (List.length clients)
-            (Say.resolve lang (Say.make ~ko:"탭" ~en:"Tabs"))
-            (List.length tabs);
+        H.label = browser_label;
         active = (not rt.addon_catalog_mode) && Pane_focus.pane_focused model 1;
         tone = Some (if clients <> [] then Theme.Status_active else Theme.Status_historical);
         glyph = None;

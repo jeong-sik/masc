@@ -255,8 +255,8 @@ let with_parked_call f =
       Mcp_transport_protocol.make_response ~id
         (`Assoc [ "content", `List []; "isError", `Bool false ])
     in
-    let rpc ?(profile = Masc.Mcp_server_eio.Full) ?(extension = true) ?(elicitation = false)
-          method_ fields =
+    let rpc ?(sender = Masc_test_deps.operator_principal) ?(profile = Masc.Mcp_server_eio.Full)
+          ?(extension = true) ?(elicitation = false) method_ fields =
       let capabilities =
         (if extension
          then [ "extensions", `Assoc [ Masc.Mcp_task_methods.extension_id, `Assoc [] ] ]
@@ -268,7 +268,7 @@ let with_parked_call f =
           [ Mcp_transport_protocol.protocol_version_meta_key, `String "2026-07-28"
           ; Mcp_transport_protocol.client_capabilities_meta_key, `Assoc capabilities ]
       in
-      Masc.Mcp_server_eio_protocol.handle_request ~sender:Masc_test_deps.operator_principal
+      Masc.Mcp_server_eio_protocol.handle_request ~sender
         ~handle_call_tool_eio
         ~handle_read_resource_eio:(fun ?caller:_ ?keeper_caller:_ _state _id _params -> `Assoc [])
         ~clock ~sw ~profile state
@@ -337,6 +337,52 @@ let test_a_confirmed_call_gets_its_task_id_after_the_answer () =
     check yojson "and completes" (`String "completed")
       (result_field "status" (poll_until_done ~clock ~get (result_field "taskId" accepted)));
     check int "ran once" 1 !calls)
+;;
+
+let test_only_a_permitted_caller_is_asked_to_confirm () =
+  with_parked_call (fun ~clock:_ ~sw:_ ~calls ~release:_ ~rpc ->
+    let worker = Masc_test_deps.gate_principal "test-worker" in
+    let admin_pat =
+      Masc_test_deps.gate_principal ~role:Masc_domain.Admin
+        ~pat_binding:
+          (Authz_types.Pat_binding.Pat
+             { Authz_types.Pat_scope.scope = Authz_types.Delegate_policy.neutral_direct
+             ; expires_at = None
+             })
+        "test-pat"
+    in
+    let post = [ "post_id", `String "p-none" ] in
+    let board = [ "sub_board_id", `String "sb-none" ] in
+    let sweep = [ "dry_run", `Bool false ] in
+    let keeper = [ "name", `String "none" ] in
+    List.iter
+      (fun (label, sender, name, arguments, permitted) ->
+         let label = label ^ ", " ^ name in
+         let response =
+           rpc ~sender ~elicitation:true "tools/call"
+             [ "name", `String name; "arguments", `Assoc arguments ]
+         in
+         if permitted
+         then
+           check yojson (label ^ " is asked") (`String "input_required")
+             (result_field "resultType" response)
+         else (
+           check yojson (label ^ " is not asked") (`String "complete")
+             (result_field "resultType" response);
+           check yojson (label ^ " is refused") (`Bool true) (result_field "isError" response);
+           check yojson (label ^ " learns why") (`String "insufficient_role")
+             (U.member "auth_error_code" (result_field "structuredContent" response))))
+      [ "worker", worker, "masc_board_delete", post, false
+      ; "worker", worker, "masc_board_cleanup", sweep, false
+      ; "worker", worker, "masc_keeper_clear", keeper, false
+      ; "worker", worker, "masc_board_sub_board_delete", board, true
+      ; "admin's PAT", admin_pat, "masc_board_delete", post, false
+      ; "admin", Masc_test_deps.operator_principal, "masc_board_delete", post, true
+      ; "admin", Masc_test_deps.operator_principal, "masc_board_cleanup", sweep, true
+      ; "admin", Masc_test_deps.operator_principal, "masc_keeper_clear", keeper, true
+      ; "admin", Masc_test_deps.operator_principal, "masc_board_sub_board_delete", board, true
+      ];
+    check int "and nothing ran" 0 !calls)
 ;;
 
 let test_a_client_that_cannot_poll_waits_for_the_result () =
@@ -1544,6 +1590,8 @@ let () =
           test_case "a slow call gets a task id" `Quick test_a_slow_call_gets_a_task_id;
           test_case "a confirmed call gets its task id after the answer" `Quick
             test_a_confirmed_call_gets_its_task_id_after_the_answer;
+          test_case "only a permitted caller is asked to confirm" `Quick
+            test_only_a_permitted_caller_is_asked_to_confirm;
           test_case "a client that cannot poll waits for the result" `Quick
             test_a_client_that_cannot_poll_waits_for_the_result;
           test_case "typed outcome alone controls projection" `Quick

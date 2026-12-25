@@ -40,6 +40,7 @@ type gate_outcome =
   | Proceed of bool
   | Ask of pending
   | Refuse of { message : string; decision : decision option }
+  | Forbidden of Masc_domain.masc_error
 
 let decision_to_string = function
   | Accept -> "accept"
@@ -152,8 +153,8 @@ let decode_responses ~request_id responses =
       | _ -> Error "inputResponses must carry exactly the pending request")
   | Some _ -> Error "inputResponses must be an object"
 
-let evaluate ~stateless ~supports_form_elicitation ~owner ~tool_name ~arguments
-    ~request_state ~input_responses =
+let evaluate ~stateless ~supports_form_elicitation ~authorization ~owner ~tool_name
+    ~arguments ~request_state ~input_responses =
   let dry_cleanup =
     (match Tool_name.Board_name.of_string tool_name with
      | Some name ->
@@ -177,33 +178,34 @@ let evaluate ~stateless ~supports_form_elicitation ~owner ~tool_name ~arguments
           decision = None;
         }
     else Proceed false)
-  else if not supports_form_elicitation
-  then
-    Refuse
-      {
-        message =
-          "destructive tool requires user confirmation, and this client's \
-           capabilities do not declare form elicitation; the call was not executed";
-        decision = None;
-      }
   else
-    match owner, request_state, input_responses with
-    | None, _, _ ->
+    match authorization, owner, request_state, input_responses with
+    (* First, so nobody is asked to confirm a call that cannot run. *)
+    | Error err, _, _, _ -> Forbidden err
+    | Ok (), _, _, _ when not supports_form_elicitation ->
+      Refuse
+        {
+          message =
+            "destructive tool requires user confirmation, and this client's \
+             capabilities do not declare form elicitation; the call was not executed";
+          decision = None;
+        }
+    | Ok (), None, _, _ ->
       Refuse
         { message = "destructive tool confirmation requires an authenticated client"
         ; decision = None
         }
-    | Some _, None, Some _ ->
+    | Ok (), Some _, None, Some _ ->
         Refuse
           {
             message = "elicitation answer requires an issued request state";
             decision = None;
           }
-    | Some owner, None, None ->
+    | Ok (), Some owner, None, None ->
         let pending = new_pending ~owner ~tool_name ~arguments in
         register_pending pending;
         Ask pending
-    | Some owner, Some state_id, _ -> (
+    | Ok (), Some owner, Some state_id, _ -> (
         match take_pending ~owner state_id with
         | None ->
             Refuse

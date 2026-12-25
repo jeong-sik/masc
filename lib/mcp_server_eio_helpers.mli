@@ -47,3 +47,7 @@ val wait_for_message_eio :
     - [None] on timeout, on [register]-failure mid-wait, or on a
       non-cancel exception during the loop;
     - [Eio.Cancel.Cancelled] is propagated unchanged. *)
+
+val auth_refusal_data : Masc_domain.masc_error -> Yojson.Safe.t
+(** The structured data of a tool call refused for its caller's permission:
+    that nothing ran, and the error's stable code. *)

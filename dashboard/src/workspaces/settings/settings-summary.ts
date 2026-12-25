@@ -3,7 +3,7 @@
  * page the values this workspace changed on it. It edits nothing.
  */
 
-import { ArrowRight, Check, ChevronRight, Copy } from 'lucide-react'
+import { Check, ChevronRight, Copy } from 'lucide-react'
 import type { ConfigFieldSpec as ConfigField } from '../../api/config-schema'
 import { html } from '../../lib/html'
 import { changeValueText } from './settings-change-preview'
@@ -132,9 +132,8 @@ function ChangedValues({ page, onOpenField, showKeyPath, copiedKey, onCopyKey }:
             </div>
           </div>
           <div className="set-change-values">
-            <${ValueOnOneLine} side="기본값" text=${changeValueText(field, valueBefore(field))} className="set-change-before" />
-            <${ArrowRight} size=${14} aria-hidden="true" />
             <${ValueOnOneLine} side="지금" text=${changeValueText(field, field.current_value)} className="set-change-after" />
+            <${ValueOnOneLine} side="기본값" text=${changeValueText(field, valueBefore(field))} className="set-change-before" />
           </div>
         </li>
       `

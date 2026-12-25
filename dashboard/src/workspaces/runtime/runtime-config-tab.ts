@@ -181,8 +181,8 @@ function RuntimeTomlEditor({ epoch }: { epoch: number }) {
 
   return html`
     <section className="flex min-w-0 flex-col gap-2 px-4 py-4 sm:px-6" aria-labelledby="runtime-config-title">
-      <h2 className="text-base font-semibold" id="runtime-config-title">runtime.toml 원문 편집</h2>
-      <p className="ap-muted">설정 화면의 값이 적힌 파일입니다. 글로 고치고 「변경 미리보기」로 확인한 뒤 저장합니다. 설정 화면에서 바로 적용된다고 표시한 값 말고는 <code>masc restart</code> 뒤에 적용됩니다. 계정과 모델, 순서는 모델 화면에서 고치세요.</p>
+      <h2 className="text-base font-semibold" id="runtime-config-title">runtime.toml</h2>
+      <p className="ap-muted">설정 화면의 값이 적힌 파일입니다. 글로 고치고 「변경 미리보기」로 확인한 뒤 저장합니다. 저장한 값은 대부분 <code>masc restart</code> 뒤에 적용됩니다. 모델 순서도 이 파일에 있지만, 모델 화면에서 고치면 다음 턴부터 바로 씁니다.</p>
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" className="btn-ghost" disabled=${busy !== null} onClick=${() => void load()}>
           파일 다시 읽기
@@ -202,7 +202,7 @@ function RuntimeTomlEditor({ epoch }: { epoch: number }) {
         </section>
       `}
       ${base && html`
-        <label htmlFor="runtime-config-source">runtime.toml 원문</label>
+        <label className="sr-only" htmlFor="runtime-config-source">runtime.toml 원문</label>
         <textarea id="runtime-config-source" className="ap-textarea mono w-full" rows="18" wrap="off" spellCheck=${false}
           value=${draft} readOnly=${busy !== null} onInput=${(event: SyntheticEvent) => {
             runtimeTomlDraft.value = { base, text: (event.currentTarget as HTMLTextAreaElement).value }

@@ -139,7 +139,7 @@ export function PatsTab(): ReactElement {
           <div>
             <h2 className="ap-card-title">개인 액세스 토큰 발급</h2>
             <p className="ap-card-sub">
-              터미널의 <code>masc</code>나 MCP 클라이언트가 이 계정으로 접속할 때 씁니다. 토큰은 만든 뒤 한 번만 보여 줍니다.
+              터미널의 <code>masc</code>나 Claude Code 같은 프로그램에 넣으면 그 프로그램이 이 계정으로 접속합니다. 토큰은 만든 뒤 한 번만 보여 줍니다.
             </p>
           </div>
         </header>

@@ -145,7 +145,7 @@ export function KeeperSlackBotForm({ keeperName, noKeeperLeft = false, keeperPic
         <li>
           같은 앱에서 받은 두 토큰을 아래에 넣으세요.
         </li>
-        ${!replacing && html`<li>연결한 뒤 주인(일을 시킬 사람)을 등록하면 답하기 시작합니다.</li>`}
+        ${!replacing && html`<li>연결한 뒤 그 Keeper의 설정에서 주인(일을 시킬 사람)을 등록합니다. 주인이 있어야 답합니다.</li>`}
       </ol>
       <div className="kp-secret-fields">
         <div className="ap-field">

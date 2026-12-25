@@ -25,10 +25,10 @@ export interface SettingsPageSpec {
 export const SETTINGS_PAGES = [
   {
     id: 'connectors',
-    title: { ko: '메신저', en: 'Messengers' },
+    title: { ko: '메신저 · 웹훅', en: 'Messengers & webhooks' },
     about: {
-      ko: 'Slack, Discord 같은 메신저를 Keeper에게 잇습니다.',
-      en: 'Connect messengers such as Slack and Discord to Keepers.',
+      ko: 'Slack, Discord 같은 메신저와 웹훅을 Keeper에게 잇습니다.',
+      en: 'Connect messengers such as Slack and Discord, and webhooks, to Keepers.',
     },
     sections: [
       { id: 'slack', title: { ko: 'Slack 연결을 확인하고 다시 잇는 시간', en: 'Checking and restoring the Slack connection' }, holds: ['slack', 'slack_socket', 'slack_events', 'slack_caches'], closed: true },
@@ -53,7 +53,7 @@ export const SETTINGS_PAGES = [
     about: { ko: 'Keeper가 웹에서 찾을 때 쓰는 서비스를 정합니다.', en: 'Choose the service Keepers search the web with.' },
     sections: [
       { id: 'service', title: { ko: '서비스', en: 'Services' }, note: {
-        ko: '여기서는 찾는 순서를 정합니다. 키는 서버를 켜는 셸에 아래 이름의 환경변수로 넣고 `masc restart`로 다시 시작합니다.',
+        ko: '키는 이 화면에 넣지 않습니다. 서버를 켜는 셸에 아래 이름의 환경변수로 넣고 `masc restart`로 다시 시작합니다.',
         en: 'Set each key as the environment variable named below, in the shell that runs `masc restart`.',
       }, holds: ['web_search.provider_order', 'web_search.searxng_url', 'BRAVE_SEARCH_API_KEY', 'TAVILY_API_KEY', 'EXA_API_KEY', 'OLLAMA_API_KEY', 'ZAI_API_KEY'] },
       { id: 'time', title: { ko: '시간', en: 'Time' }, holds: ['web_search.timeout_sec', 'web_search.cache_ttl_sec'] },
@@ -62,31 +62,52 @@ export const SETTINGS_PAGES = [
   },
   {
     id: 'keepers',
-    title: { ko: 'Keeper · 자율 실행', en: 'Keepers & Autonomy' },
-    about: { ko: 'Keeper가 스스로 일을 시작하는 때와 한 턴에 담는 것, 승인을 기다리는 방법을 정합니다.', en: 'Choose when Keepers start work by themselves, what a turn carries and how approvals wait.' },
+    title: { ko: 'Keeper가 일하는 때 · 한 턴', en: 'When Keepers work & turns' },
+    about: { ko: '모든 Keeper가 스스로 일을 시작하는 때와 한 턴에 담는 것을 정합니다.', en: 'Choose when Keepers start work by themselves and what a turn carries.' },
     sections: [
       { id: 'start', title: { ko: '일을 시작하는 때', en: 'When a Keeper starts work' }, note: {
         ko: '모든 Keeper에 적용됩니다. Keeper가 깨어나거나 글을 받아 일을 시작하고 마칠 때까지가 한 턴입니다.',
         en: 'Applies to every Keeper. A turn runs from when a Keeper wakes or is written to until it is done.',
       }, holds: ['autonomous.enabled', 'reactive.enabled', 'heartbeat.interval_sec', 'autonomous.wake_prompt'] },
-      { id: 'stalled', title: { ko: '모델이 답하다 멈추거나 한도에 걸렸을 때', en: 'When a model stalls or hits a limit' }, holds: ['turn.stall_retry_max', 'turn.stall_retry_interval_sec', 'heartbeat.rate_limit_backoff_cap_sec'] },
-      { id: 'turn', title: { ko: '한 턴에 담는 것', en: 'What a turn carries' }, holds: ['turn.admission_max_events', 'turn.compaction_anchor_max_bytes', 'turn.own_turns_max', 'turn.own_board_posts_max', 'turn.fleet_messages_max', 'wiki_contents.enabled'] },
-      { id: 'answers', title: { ko: '모델의 답', en: 'Model answers' }, holds: ['turn.enable_thinking', 'turn.temperature', 'turn.first_event_timeout_sec', 'turn.stream_idle_timeout_sec', 'turn.provider_call_deadline_sec', 'heartbeat.body_timeout_sec'] },
-      { id: 'approval', title: { ko: '승인', en: 'Approvals' }, holds: ['approval'] },
-      { id: 'readers', title: { ko: 'Keeper 기록을 읽는 사람', en: 'Who reads Keeper records' }, holds: ['keeper_readers', 'turn.redact_account_names'] },
-      { id: 'skills', title: { ko: 'Skill', en: 'Skills' }, holds: ['skills'], closed: true },
+      { id: 'turn', title: { ko: '한 턴에 담는 것', en: 'What a turn carries' }, holds: ['turn.admission_max_events', 'turn.compaction_anchor_max_bytes', 'turn.own_turns_max', 'turn.own_board_posts_max', 'turn.fleet_messages_max'] },
       { id: 'patches', title: { ko: '패치 실행', en: 'Patch runs' }, holds: ['patch_walks'], closed: true },
-      { id: 'fusion', title: { ko: 'Fusion', en: 'Fusion' }, holds: ['fusion', 'fusion.presets'], closed: true },
       { id: 'cycles', title: { ko: '안에서 도는 주기', en: 'Internal cycles' }, holds: ['heartbeat', 'turn', 'autonomous', 'reactive', 'bootstrap.listener_retry_interval_sec'], closed: true },
     ],
   },
   {
+    id: 'answers',
+    title: { ko: '모델 답 · Fusion', en: 'Model answers & Fusion' },
+    about: { ko: 'Keeper가 받는 답의 성격과 답을 기다리는 시간, Fusion을 정합니다.', en: 'Set how models answer Keepers, how long to wait for them, and Fusion.' },
+    sections: [
+      { id: 'answers', title: { ko: '답의 성격', en: 'What answers are like' }, note: {
+        ko: '모든 Keeper에 적용됩니다. 어떤 모델을 부를지는 [모델 화면](#/models)에서 정합니다.',
+        en: 'Applies to every Keeper. The [Models screen](#/models) sets which model is called.',
+      }, holds: ['turn.enable_thinking', 'turn.temperature'] },
+      { id: 'fusion', title: { ko: 'Fusion', en: 'Fusion' }, holds: ['fusion', 'fusion.presets'], closed: true },
+      { id: 'waits', title: { ko: '답을 기다리는 시간', en: 'How long to wait for an answer' }, holds: ['turn.first_event_timeout_sec', 'turn.stream_idle_timeout_sec', 'turn.provider_call_deadline_sec', 'heartbeat.body_timeout_sec'] },
+      { id: 'stalled', title: { ko: '모델이 답하다 멈추거나 한도에 걸렸을 때', en: 'When a model stalls or hits a limit' }, holds: ['turn.stall_retry_max', 'turn.stall_retry_interval_sec', 'heartbeat.rate_limit_backoff_cap_sec'] },
+    ],
+  },
+  {
+    id: 'access',
+    title: { ko: '승인 · 시크릿 · 공개 범위', en: 'Approvals, secrets & who sees what' },
+    about: { ko: '도구를 쓰기 전의 승인, 시크릿을 읽는 곳, Keeper 기록을 읽는 사람을 정합니다.', en: 'Set how approvals wait, where secrets are read from, and who reads Keeper records.' },
+    sections: [
+      { id: 'approval', title: { ko: '도구를 쓰기 전의 승인', en: 'Approvals before a tool runs' }, holds: ['approval'] },
+      { id: 'readers', title: { ko: 'Keeper 기록을 읽는 사람', en: 'Who reads Keeper records' }, holds: ['keeper_readers'] },
+      { id: 'hidden', title: { ko: '채팅과 도구 결과에서 가리는 것', en: 'What chat and tool results hide' }, holds: ['turn.redact_account_names'] },
+      { id: 'one-password', title: { ko: '1Password에서 시크릿 읽기', en: 'Reading secrets from 1Password' }, holds: ['one_password'] },
+    ],
+  },
+  {
     id: 'memory',
-    title: { ko: 'Keeper 기억', en: 'Keeper memory' },
-    about: { ko: 'Keeper가 턴마다 받는 기억과 쌓아 두는 기억의 크기를 정합니다.', en: 'Choose how much memory a Keeper gets each turn and how much it keeps.' },
+    title: { ko: 'Keeper 기억 · Skill · Wiki', en: 'Keeper memory, Skills & Wiki' },
+    about: { ko: 'Keeper가 턴마다 받는 기억의 크기와 Skill을 찾는 곳, Wiki 목차를 정합니다.', en: 'Choose how much memory a Keeper gets each turn, where Skills are found, and the Wiki contents.' },
     sections: [
       { id: 'each-turn', title: { ko: '턴마다 보내는 기억', en: 'Memory sent each turn' }, holds: ['memory_os.recall', 'memory_os.digest_max_bytes'] },
       { id: 'made', title: { ko: '기억 만들기', en: 'Making memories' }, holds: ['memory_os.librarian', 'memory_os.read_max_turns', 'memory_os.facts_max_bytes', 'memory_os'] },
+      { id: 'skills', title: { ko: 'Skill', en: 'Skills' }, holds: ['skills'] },
+      { id: 'wiki', title: { ko: 'Wiki', en: 'Wiki' }, holds: ['wiki_contents'] },
     ],
   },
   {
@@ -148,21 +169,20 @@ export const SETTINGS_PAGES = [
       { id: 'sessions', title: { ko: 'MCP 세션', en: 'MCP sessions' }, holds: ['session', 'transport.list_page_size'], closed: true },
       { id: 'dashboard', title: { ko: '대시보드', en: 'Dashboard' }, holds: ['dashboard', 'operator', 'tui', 'transport.dev_mutation_origins'], closed: true },
       { id: 'oauth', title: { ko: 'MASC가 밖의 서비스에 알리는 이름과 주소', en: 'Names and addresses MASC gives outside services' }, holds: ['keeper_oauth', 'mcp_client'], closed: true },
-      { id: 'one-password', title: { ko: '1Password에서 시크릿 읽기', en: 'Reading secrets from 1Password' }, holds: ['one_password'], closed: true },
       { id: 'connections', title: { ko: '연결과 버퍼', en: 'Connections and buffers' }, holds: ['transport', 'host_pressure', 'supervisor'], closed: true },
     ],
   },
   {
     id: 'records',
-    title: { ko: '기록 보관', en: 'Records' },
-    about: { ko: '기록을 며칠 동안, 얼마나 크게 둘지 정합니다.', en: 'Choose how long records are kept and how large they get.' },
+    title: { ko: '기록 보관 · 로그 · 지표', en: 'Records, logs & metrics' },
+    about: { ko: '기록을 며칠 동안 두고 무엇을 로그에 남길지, 지표를 어디로 보낼지 정합니다.', en: 'Choose how long records are kept, what is logged, and where metrics are sent.' },
     sections: [
       { id: 'days', title: { ko: '보관하는 기간과 수', en: 'How long and how many' }, holds: ['maintenance.jsonl_retention_days', 'maintenance.runtime_manifest_retention_days', 'maintenance.terminal_schedule_retention_days', 'maintenance.task_archive_retention_days', 'maintenance.checkpoint_history_retained'] },
       { id: 'wire', title: { ko: '모델과 주고받은 원문', en: 'Raw exchanges with models' }, holds: ['wire_capture'] },
       { id: 'log', title: { ko: '서버 로그', en: 'Server log' }, holds: ['debug', 'process_memory_log'] },
+      { id: 'otel', title: { ko: '지표와 추적 보내기 (OpenTelemetry)', en: 'Sending metrics and traces (OpenTelemetry)' }, holds: ['otel'] },
       { id: 'board', title: { ko: '게시판 저장', en: 'Writing the Board' }, holds: ['board'], closed: true },
       { id: 'size', title: { ko: '기록 파일의 크기', en: 'Size of record files' }, holds: ['metrics'], closed: true },
-      { id: 'otel', title: { ko: '밖으로 보내기 (OpenTelemetry)', en: 'Sending out (OpenTelemetry)' }, holds: ['otel'], closed: true },
       { id: 'cycles', title: { ko: '정리하고 확인하는 주기', en: 'Cleanup and check cycles' }, holds: ['maintenance', 'repositories'], closed: true },
     ],
   },
@@ -194,7 +214,7 @@ export const EDITED_ON_CONNECTION_CARDS: ReadonlySet<string> = new Set([
 export const PAGE_OF_SERVER_CATEGORY: Readonly<Record<string, SettingsPageId>> = {
   runtime_providers: 'connectors',
   economy_connectors: 'connectors',
-  routing_failover: 'keepers',
+  routing_failover: 'answers',
   keepers_autonomy: 'keepers',
   memory_knowledge: 'memory',
   sandbox_infra: 'sandbox',

@@ -25,7 +25,9 @@
   line-height: 1.45;
 }
 
-.conn-heading { font-size: var(--fs-15); margin: 0 var(--sp-1) 0 0; }
+.conn-heading { font-size: var(--fs-15); font-weight: 600; margin: 0 var(--sp-1) 0 0; }
+.conn-webhooks { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); }
+.conn-webhooks > a { margin-inline-start: auto; }
 
 /* ── Connector Selector Strip ── */
 .conn-strip {

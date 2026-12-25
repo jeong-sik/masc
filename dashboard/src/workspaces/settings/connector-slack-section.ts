@@ -1,4 +1,4 @@
-// Slack connector section for Settings → 메신저.
+// Slack connector section for Settings → 메신저 · 웹훅.
 // Step 1: Each Keeper's own bot, and the form that gives a Keeper one. Slack
 //         reaches a Keeper only through that Keeper's own app. The Keeper's
 //         config tab replaces or removes it, so each row leads there. An

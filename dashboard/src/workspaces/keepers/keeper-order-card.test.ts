@@ -92,7 +92,7 @@ it('leads to the Models screen while there is no order, and offers to read again
   serve(makeSettings({ defaultOrder: null, keepers: makeExample().keepers }))
   const empty = render(html`<${KeeperOrderCard} keeperName="planner" />`)
   expect(await empty.findByText(/아직 모델 순서가 없습니다/)).toBeTruthy()
-  expect(empty.getByRole('link', { name: '모델 화면에서 고치기' }).getAttribute('href')).toBe('#/models')
+  expect(empty.getByRole('link', { name: /모델 화면에서 고치기/ }).getAttribute('href')).toBe('#/models')
   empty.unmount()
 
   resourceCache.clearAll()

@@ -41,9 +41,9 @@ describe('where a setting is listed', () => {
       category('routing_failover', [field('fusion.enabled'), field('fusion.presets.trio.judge'), field('fusion.presets.duo.judge')]),
       category('sandbox_infra', [field('exec.ssh.pools."build box".host', { kind: 'ssh_pool', id: 'build box' })]),
     )).toEqual([
-      ['keepers', 'Fusion', true, ['fusion.enabled']],
-      ['keepers', 'Fusion · trio', true, ['fusion.presets.trio.judge']],
-      ['keepers', 'Fusion · duo', true, ['fusion.presets.duo.judge']],
+      ['answers', 'Fusion', true, ['fusion.enabled']],
+      ['answers', 'Fusion · trio', true, ['fusion.presets.trio.judge']],
+      ['answers', 'Fusion · duo', true, ['fusion.presets.duo.judge']],
       ['sandbox', `${titleOf('sandbox', 'ssh')} · build box`, true, ['exec.ssh.pools."build box".host']],
     ])
   })

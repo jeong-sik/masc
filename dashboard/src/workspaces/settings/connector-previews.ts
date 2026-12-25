@@ -1,4 +1,4 @@
-// Live abstracted Slack & Discord thread preview primitives for Settings → 메신저.
+// Live abstracted Slack & Discord thread preview primitives for Settings → 메신저 · 웹훅.
 // Pure semantic HTML styled with MASC OKLCH tokens via connectors-panel.css (zero inline hex, zero external images).
 
 import type { ReactElement } from 'react'

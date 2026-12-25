@@ -177,6 +177,7 @@ button.mdl-step[data-tone="now"]:hover { background: color-mix(in oklab, var(--i
 .mdl-step-model { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--sp-1); min-inline-size: 0; }
 .mdl-step-name { font-weight: 600; overflow-wrap: anywhere; }
 .mdl-step-manner { color: var(--fg-2); font-size: var(--fs-12); }
+.mdl-step-opens { flex: none; align-self: center; margin-inline-start: auto; color: var(--fg-3); }
 .mdl-step[data-tone="rest"] .mdl-step-name, .mdl-step[data-tone="bad"] .mdl-step-name, .mdl-step[data-tone="off"] .mdl-step-name { color: var(--fg-3); }
 .mdl-step-line {
   grid-column: 1 / -1;

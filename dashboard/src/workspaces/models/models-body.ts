@@ -4,6 +4,7 @@ import { useState, type ReactNode } from 'react'
 import { NAV_TRUNK_COPY, resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { preventRepeatedEnter } from '../../lib/keyboard'
+import { ROUTE } from '../../routes/paths'
 import { Accounts } from './accounts'
 import { Blocked } from './blocked'
 import { ConnectWindow } from './connect/connect-window'
@@ -36,6 +37,7 @@ export function Body() {
       ${mayChange && html`
         <div className="mdl-head-acts" onKeyDown=${preventRepeatedEnter}>
           <${WayBack} />
+          <a className="btn-ghost" href=${`#${ROUTE.settings}?section=answers`}>${say('모델 답 · Fusion 설정 →', 'Model answers & Fusion settings →')}</a>
           ${everyStep(stored).length > 0 && html`<button type="button" className="btn-ghost" onClick=${() => setReplaces(true)}>${say('모든 곳에서 모델 바꾸기', 'Replace a model everywhere')}</button>`}
           <button type="button" className="btn-ghost" data-focus-home onClick=${() => openConnect()}>${say('모델 계정 연결', 'Connect a model account')}</button>
         </div>

@@ -1,6 +1,7 @@
 /** One step of a list: the model, its accounts, and what they can do now. */
 
 import { useState, type DragEvent, type KeyboardEvent } from 'react'
+import { ChevronDown } from 'lucide-react'
 import { html } from '../../lib/html'
 import { resolveCopy } from '../../lib/copy'
 import { dragged, dragProps, isPastMiddle, landing, letGo, moveByKeys, pointed } from './dragging'
@@ -114,6 +115,7 @@ export function StepChip({ step, place, answering, isOpen, onOpen, register }: S
     <span className="mdl-step-model">
       <span className="mdl-step-name">${step.model}</span>
       ${manner && html`<span className="mdl-step-manner">${resolveCopy(manner)}</span>`}
+      ${mayChange && html`<${ChevronDown} className="mdl-step-opens" size=${14} aria-hidden="true" />`}
     </span>
     <span className="mdl-step-line"><${AccountDots} step=${step} /><span>${line()}</span></span>
   `

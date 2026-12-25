@@ -5,6 +5,7 @@ let internal_error = Keeper_official_client_host.internal_error
 
 module Host = Keeper_official_client_host
 module Claim = Keeper_official_client_claim
+module Finish = Keeper_official_client_finish
 
 type successful_tool_completion =
   | No_successful_tool_completion
@@ -1642,51 +1643,41 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
        submission, so a refusal with this unset never disturbed the vendor
        thread ([Claim.untouched]). *)
     let thread_request_transmitted = ref false in
-    let started_at = Time_compat.now () in
+    let model = Option.value config.model ~default:runtime_id in
+    let finish : Finish.turn =
+      { runtime_label
+      ; keeper_name
+      ; keeper_turn_id
+      ; runtime_id
+      ; ordinal = turn_count
+      ; turns_used = turn_count
+      ; started_at = Time_compat.now ()
+      ; hooks
+      }
+    in
+    let settle ~holding ~session_id ~turn_id () =
+      let+ settled = Claim.settle ~holding claim ~session_id ~turn_id in
+      Option.iter on_session_settled settled
+    in
     let settle_host_stop stop =
       match (Claim.held claim).Keeper_official_client_session_store.phase with
       | Turn_inflight { session_id; turn_id = Some turn_id; _ } ->
-        let projected =
-          Host.host_stop_result
-            ~keeper_name
-            ?keeper_turn_id
-            ~runtime_id
-            ~model:(Option.value client_config.model ~default:runtime_id)
-            ~session_id
-            ~turn_id
-            ~provider_turn_ordinal:turn_count
-            ~turns_used:turn_count
-            ~latency_ms:
-              (Some (Int.of_float ((Time_compat.now () -. started_at) *. 1000.0)))
-              (* A host stop ends the turn from inside a tool call, before
-                 the app-server's thread/tokenUsage/updated for the response
-                 that asked for it arrives. Frames of earlier responses in
-                 the turn were already reported on the stream. *)
+        let+ result =
+          Finish.stopped finish ~model ~session_id ~turn_id
+            (* A host stop ends the turn from inside a tool call, before the
+               app-server's thread/tokenUsage/updated for the response that
+               asked for it arrives. Frames of earlier responses in the turn
+               were already reported on the stream. *)
             ~request_context:None
+            (* A tool boundary does not report whether Codex compacted the
+               thread. Re-send context on the next Resume rather than treating
+               an unobserved copy as held. The standing System is held either
+               way: a compaction re-renders it from [developerInstructions]. *)
+            ~settle:(settle ~holding:system_plan.persistent_context ~session_id ~turn_id)
             stop
         in
-        let* () =
-          match projected with
-          | Error _ -> Ok ()
-          | Ok result ->
-            Host.invoke_turn_completion_hooks
-              ~runtime_label
-              ~keeper_name
-              ~turn_count
-              ~hooks
-              result.response
-        in
-        (* A tool boundary does not report whether Codex compacted the
-           thread. Re-send context on the next Resume rather than treating
-           an unobserved copy as held. The standing System is held either
-           way: a compaction re-renders it from [developerInstructions]. *)
-        let* settled =
-          Claim.settle ~holding:system_plan.persistent_context claim ~session_id ~turn_id
-        in
-        Option.iter on_session_settled settled;
-        let* result = projected in
         on_results_ready (Some (Keeper_client_tool_outbox.pending_consumption [tool_outbox]));
-        Ok result
+        result
       | Ready | Start _ | Active _ | Turn_inflight { turn_id = None; _ }
       | Recovery_required _ | Settled _ ->
         Error
@@ -1822,13 +1813,10 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
      with
      | Error (Runtime_codex_error.Stopped_by_host stop) ->
        Claim.fails_as claim (Recovery Host_hook_failed);
-       (match stop, !terminal_error with
-        | Host.Terminal_tool_boundary _, _
-          when Option.is_some on_official_client_tool_boundary -> settle_host_stop stop
-        | ( Host.Terminal_tool_boundary _
-          , Some detail ) -> Error (internal_error detail)
-        | ( Host.Terminal_tool_boundary _
-          , None ) -> settle_host_stop stop)
+       (match !terminal_error with
+        | Some detail when Option.is_none on_official_client_tool_boundary ->
+          Error (internal_error detail)
+        | Some _ | None -> settle_host_stop stop)
      | Error
            ( ( Runtime_codex_error.Rpc_error _
              | Runtime_codex_error.Account_read_failed _ )
@@ -1895,21 +1883,9 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
             ~reading:(effect_reading ()) error);
        (match !prompt_sent_at, !terminal_http_failure with
         | Some sent, Some (status, received) ->
-            let latency_ms =
-              Int.of_float (Mtime.Span.to_float_ns (Mtime.span sent received) /. 1e6)
-            in
-            let capture =
-              Runtime_observation.create_attempt_capture
-                ~runtime_id ~keeper_name ?turn_id:keeper_turn_id ()
-            in
-            Runtime_observation.record_attempt_terminal capture
-              ~model_id:(Option.value config.model ~default:runtime_id)
-              ~latency_ms:(Some latency_ms)
-              ~error:(Some (Printf.sprintf "Codex reported HTTP %d" status));
-            on_failed_execution
-              (Runtime_observation.runtime_observation_of_capture ~selected_model:None
-                 ~capture ~attempt_details_source:"codex_http_error"
-                 ~agent_core_internal_runtime_allowed:false ())
+          on_failed_execution
+            (Finish.refused_over_http finish ~source:"codex_http_error" ~model ~status ~sent
+               ~received)
         | None, _ | Some _, None -> ());
        Error (codex_error_to_core_error ~runtime_id error)
      | Ok turn ->
@@ -1937,7 +1913,6 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
          | None -> Ok ()
          | Some detail -> Error (internal_error detail)
        in
-       let latency_ms = Int.of_float ((Time_compat.now () -. started_at) *. 1000.0) in
        (* The spend is the thread's running count, resolved against the
           previous count of the same thread; a repeated frame adds nothing.
           The newest request's [last] rides apart as the context it
@@ -1945,7 +1920,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
           A turn whose count a context-window fill replaced has no one count
           that measures it, so it reports no spend rather than the count
           that restarted from zero. *)
-       let spend, reported_cache_usage, request_context =
+       let usage, cache, request_context =
          match turn.usage with
          | Some (Runtime_codex_turn.Thread_count { last; thread_total }) ->
            ( Some (api_usage_of_token_usage thread_total)
@@ -1953,91 +1928,36 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
            , Some (request_context_of_last_usage last) )
          | Some Runtime_codex_turn.Thread_count_replaced | None -> None, None, None
        in
-       let media_blocks =
-         List.map
-           (fun (media : Runtime_codex_turn.media_output) ->
-              Agent_core.Types.Image
-                { media_type = media.mime_type
-                ; source =
-                    Llm_provider.Types.Base64
-                      (Base64.encode_string media.data_bytes)
-                })
-           turn.media_outputs
-       in
-       let text_blocks =
-         if String.equal turn.text "" && media_blocks <> []
-         then []
-         else [ Agent_core.Types.Text turn.text ]
-       in
-       let response =
-         { Agent_core.Types.id = turn.turn_id
-         ; model = turn.model
-         ; unreadable_tool_uses = []
-         ; stop_reason = EndTurn
-         ; content = text_blocks @ media_blocks
-         ; usage = spend
-         ; telemetry =
-             Some
-               { Agent_core.Types.default_inference_telemetry with
-                 request_latency_ms = Some latency_ms
-               ; canonical_model_id = Some turn.model
-               ; reported_cache_usage
-               }
-         }
-       in
-       let* () =
-         Host.invoke_turn_completion_hooks
-           ~runtime_label
-           ~keeper_name
-           ~turn_count
-           ~hooks
-           response
-       in
-       let* settled =
-         Claim.settle ~holding:!settled_held_context claim ~session_id:turn.thread_id
-           ~turn_id:turn.turn_id
-       in
-       Option.iter on_session_settled settled;
-       let stop_reason : Runtime_agent.stop_reason =
-         Completed { provider_turn_ordinal = turn_count }
+       let+ result =
+         Finish.completed finish ~source:"codex_app_server"
+           ~settle:(fun () ->
+             settle ~holding:!settled_held_context ~session_id:turn.thread_id
+               ~turn_id:turn.turn_id ())
+           { id = turn.turn_id
+           ; model = turn.model
+           ; session_id = turn.thread_id
+           ; resumed = turn.resumed
+           ; stop_reason = EndTurn
+           ; content =
+               Finish.content ~text:turn.text
+                 ~images:
+                   (List.map
+                      (fun (media : Runtime_codex_turn.media_output) ->
+                         media.mime_type, media.data_bytes)
+                      turn.media_outputs)
+           ; usage
+           ; cache
+           ; usage_scope =
+               (match usage with
+                | Some _ -> Runtime_usage_scope.Conversation_cumulative
+                | None -> Runtime_usage_scope.Usage_scope_unavailable)
+           ; request_context
+           ; context_window = turn.model_context_window
+           }
        in
        on_results_ready (Some (Keeper_client_tool_outbox.pending_consumption
          (tool_outbox :: Option.to_list !produced_results)));
-       let capture =
-         Runtime_observation.create_attempt_capture
-           ~runtime_id ~keeper_name ?turn_id:keeper_turn_id ()
-       in
-       Runtime_observation.record_attempt_terminal
-         capture
-         ~model_id:turn.model
-         ~latency_ms:(Some latency_ms)
-         ~error:None;
-       let runtime_observation =
-         Runtime_observation.runtime_observation_of_capture
-           ~selected_model:(Some turn.model)
-           ~capture
-           ~attempt_details_source:"codex_app_server"
-           ~agent_core_internal_runtime_allowed:false
-           ~usage_scope:
-             (match spend with
-              | Some _ -> Runtime_usage_scope.Conversation_cumulative
-              | None -> Runtime_usage_scope.Usage_scope_unavailable)
-           ?request_context
-           ?reported_context_window:turn.model_context_window
-           ()
-       in
-       Ok
-         { Runtime_agent.response
-         ; checkpoint = None
-         ; session_id = turn.thread_id
-         ; session_resumed = Some turn.resumed
-         ; turns = turn_count
-         ; trace_ref = None
-         ; run_validation = None
-         ; runtime_observation = Some runtime_observation
-         ; cooperative_boundary = None
-         ; stop_reason
-         }))
+       result))
     in
     let outcome =
       Result.map (Host.finish_raw_success ~keeper_name raw_trace_run) turn_result

@@ -2,6 +2,7 @@ open Result.Syntax
 module Host = Keeper_official_client_host
 module Session_store = Keeper_official_client_session_store
 module Claim = Keeper_official_client_claim
+module Finish = Keeper_official_client_finish
 module Session = Keeper_acp_session
 module Start_list = Keeper_acp_start_list
 
@@ -707,7 +708,17 @@ let run_without_lifecycle
   let* claim =
     Claim.take found ~session:claim_session ~tool_surface_sha256 ~context_frontier ~raw_trace_run
   in
-  let started_at = Time_compat.now () in
+  let finish : Finish.turn =
+    { runtime_label
+    ; keeper_name
+    ; keeper_turn_id
+    ; runtime_id
+    ; ordinal = hook_turn_count
+    ; turns_used = turn_count
+    ; started_at = Time_compat.now ()
+    ; hooks
+    }
+  in
   (* The point at which the host compacts during a turn, against the same limit
      the turn-end rollover reads. *)
   let agent_compaction =
@@ -1493,7 +1504,7 @@ let run_without_lifecycle
   in
   (* The exact range and receipt form sent by a fresh session can differ
      from the planned start or resume. Compaction invalidates either set. *)
-  let settle ~session_id ~turn_id ~transmitted ~clear =
+  let settle ~session_id ~turn_id ~transmitted ~clear () =
     let held_context =
       if clear
       then []
@@ -1504,7 +1515,8 @@ let run_without_lifecycle
           Host.start_held_context ~turn_observation:prepared.turn_observation
             ?composed_context messages)
     in
-    Claim.settle ~holding:held_context claim ~session_id ~turn_id
+    let+ settled = Claim.settle ~holding:held_context claim ~session_id ~turn_id in
+    Option.iter on_session_settled settled
   in
   let turn_result =
     Claim.run claim (fun () ->
@@ -1520,54 +1532,27 @@ let run_without_lifecycle
           |> Result.map_error Keeper_acp_error.internal_error
         in
         Claim.fails_as claim (Recovery Host_hook_failed);
-        let latency_ms =
-          Int.of_float (Float.max 0.0 ((Time_compat.now () -. started_at) *. 1000.0))
-        in
-        let projected =
-          Host.host_stop_result
-            ~keeper_name
-            ?keeper_turn_id
-            ~runtime_id
-            ~model:effective_model
-            ~session_id
-            ~turn_id
-            ~provider_turn_ordinal:hook_turn_count
-            ~turns_used:turn_count
-            ~latency_ms:(Some latency_ms)
-            ~request_context:None
+        let result =
+          Finish.stopped finish ~model:effective_model ~session_id ~turn_id ~request_context:None
+            ~settle:(fun () ->
+              (* The same rule as a completed turn: a compaction the stopped
+                 prompt saw, or one masc cannot rule out, clears held_context. *)
+              let clear = Session.settlement_clears_held ~keeper_name ~session_id stopped_compaction in
+              let+ () = settle ~session_id ~turn_id ~transmitted ~clear () in
+              if planned_fresh_rollover || force_fresh_retry
+              then Keeper_acp_rollover.clear_rollover_marker ~base_path ~keeper_id:keeper_name)
             stop
         in
-        let* () =
-          match projected with
-          | Error _ -> Ok ()
-          | Ok result ->
-            Host.invoke_turn_completion_hooks
-              ~runtime_label
-              ~keeper_name
-              ~turn_count:hook_turn_count
-              ~hooks
-              result.response
-        in
-        (* The same rule as a completed turn: a compaction the stopped prompt
-           saw, or one masc cannot rule out, clears held_context. *)
-        let compacted =
-          Session.settlement_clears_held ~keeper_name ~session_id stopped_compaction
-        in
-        let* settled = settle ~session_id ~turn_id ~transmitted ~clear:compacted in
-        if planned_fresh_rollover || force_fresh_retry
-        then Keeper_acp_rollover.clear_rollover_marker ~base_path ~keeper_id:keeper_name;
-        Option.iter on_session_settled settled;
         (* Keep the tools of host-stopped turns in replay once accepted.
            These turns have no visible assistant text. *)
-        (match projected with
-         | Ok _ ->
-           stage_history
-             ~tool_calls_json:acp_tool_calls_json
-             ~assistant_output:""
-             ~usage_json:(`Assoc [])
-             ~after_append:(fun () -> ())
-         | Error _ -> ());
-        projected
+        if Result.is_ok result
+        then
+          stage_history
+            ~tool_calls_json:acp_tool_calls_json
+            ~assistant_output:""
+            ~usage_json:(`Assoc [])
+            ~after_append:(fun () -> ());
+        result
       | Ok
           (`Completed
               ( prompt_res
@@ -1590,13 +1575,7 @@ let run_without_lifecycle
           | None -> Ok ()
           | Some detail -> Error (Keeper_acp_error.internal_error detail)
         in
-        let latency_ms =
-          Int.of_float (Float.max 0.0 ((Time_compat.now () -. started_at) *. 1000.0))
-        in
         let usage = Keeper_acp_usage.api_usage_of_acp_usage ~driver:config.driver prompt_res.usage in
-        (* The cache counts the stream report and the completion hook both
-           carry. *)
-        let reported_cache = Keeper_acp_usage.reported_cache_usage_of_acp_usage prompt_res.usage in
         let nonzero_usage = Keeper_acp_usage.usage_is_nonzero usage in
         Keeper_acp_usage.log_usage_source ~keeper_name ~turn_id prompt_res.usage_source;
         (match on_usage_report with
@@ -1616,61 +1595,40 @@ let run_without_lifecycle
                 ~vendor_total_tokens:(Some prompt_res.usage.total_tokens)
                 prompt_res.usage)
          | None -> ());
-        let media_blocks =
-          List.map
-            (fun (media : Runtime_acp_media.media_output) ->
-               Agent_core.Types.Image
-                 { media_type = media.mime_type
-                 ; source =
-                     Llm_provider.Types.Base64
-                       (Base64.encode_string media.data_bytes)
-                 })
-            prompt_res.media_outputs
-        in
-        let text_blocks =
-          if String.equal prompt_res.text "" && media_blocks <> []
+        let thought =
+          if String.trim prompt_res.thought = ""
           then []
-          else [ Agent_core.Types.Text prompt_res.text ]
+          else [ Agent_core.Types.Thinking { signature = None; content = prompt_res.thought } ]
         in
-        let content =
-          (if String.trim prompt_res.thought <> ""
-           then
-             [ Agent_core.Types.Thinking
-                 { signature = None; content = prompt_res.thought }
-             ]
-           else [])
-          @ text_blocks
-          @ media_blocks
+        let+ result =
+          Finish.completed finish
+            ~source:("acp_" ^ Runtime_acp_driver.driver_to_string config.driver)
+            ~settle:
+              (settle ~session_id ~turn_id ~transmitted
+                 ~clear:(compacted || Option.is_some rollover))
+            { id = turn_id
+            ; model = effective_model
+            ; session_id
+            ; resumed
+            ; stop_reason = Keeper_acp_usage.stop_reason_of_acp_stop_reason prompt_res.stop_reason
+            ; content =
+                thought
+                @ Finish.content ~text:prompt_res.text
+                    ~images:
+                      (List.map
+                         (fun (media : Runtime_acp_media.media_output) ->
+                            media.mime_type, media.data_bytes)
+                         prompt_res.media_outputs)
+            ; usage = (if nonzero_usage then Some usage else None)
+            ; cache =
+                (if nonzero_usage
+                 then Some (Keeper_acp_usage.reported_cache_usage_of_acp_usage prompt_res.usage)
+                 else None)
+            ; usage_scope = Keeper_acp_usage.usage_scope_of_driver config.driver
+            ; request_context = Keeper_acp_usage.held_context_of_usage prompt_res.usage
+            ; context_window = None
+            }
         in
-        let response : Agent_core.Types.api_response =
-          { id = turn_id
-          ; model = effective_model
-          ; unreadable_tool_uses = []
-          ; stop_reason = Keeper_acp_usage.stop_reason_of_acp_stop_reason prompt_res.stop_reason
-          ; content
-          ; usage = if nonzero_usage then Some usage else None
-          ; telemetry =
-              Some
-                { Agent_core.Types.default_inference_telemetry with
-                  request_latency_ms = Some latency_ms
-                ; canonical_model_id = Some effective_model
-                ; reported_cache_usage =
-                    if nonzero_usage then Some reported_cache else None
-                }
-          }
-        in
-        let* () =
-          Host.invoke_turn_completion_hooks
-            ~runtime_label
-            ~keeper_name
-            ~turn_count:hook_turn_count
-            ~hooks
-            response
-        in
-        let* settled =
-          settle ~session_id ~turn_id ~transmitted ~clear:(compacted || Option.is_some rollover)
-        in
-        Option.iter on_session_settled settled;
         (* The host can still refuse the response after the vendor settled.
            Its resolution owns publication of this row and its compaction. *)
         (let usage_json =
@@ -1714,38 +1672,7 @@ let run_without_lifecycle
          | None ->
           if planned_fresh_rollover || force_fresh_retry
           then Keeper_acp_rollover.clear_rollover_marker ~base_path ~keeper_id:keeper_name);
-        let capture =
-          Runtime_observation.create_attempt_capture
-            ~runtime_id ~keeper_name ?turn_id:keeper_turn_id ()
-        in
-        Runtime_observation.record_attempt_terminal
-          capture
-          ~model_id:effective_model
-          ~latency_ms:(Some latency_ms)
-          ~error:None;
-        let runtime_observation =
-          Runtime_observation.runtime_observation_of_capture
-            ~selected_model:(Some effective_model)
-            ~capture
-            ~attempt_details_source:("acp_" ^ Runtime_acp_driver.driver_to_string config.driver)
-            ~agent_core_internal_runtime_allowed:false
-            ~usage_scope:(Keeper_acp_usage.usage_scope_of_driver config.driver)
-            ?request_context:
-              (Keeper_acp_usage.held_context_of_usage prompt_res.usage)
-            ()
-        in
-        Ok
-          { Runtime_agent.response
-          ; checkpoint = None
-          ; session_id
-          ; session_resumed = Some resumed
-          ; turns = turn_count
-          ; trace_ref = None
-          ; run_validation = None
-          ; runtime_observation = Some runtime_observation
-          ; cooperative_boundary = None
-          ; stop_reason = Completed { provider_turn_ordinal = hook_turn_count }
-          })
+        result)
   in
   let turn_result =
     let* result = turn_result in

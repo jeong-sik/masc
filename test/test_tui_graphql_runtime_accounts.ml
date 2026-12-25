@@ -171,9 +171,10 @@ let test_live_roundtrip_via_atdgen () =
         | None -> Alcotest.failf "no account lists runtime %s" id
       in
       let claude = account "tr_claude.sonnet" in
+      (* The windows come by limit id, those without one first, then by kind. *)
       (match claude.state with
        | Wire_account_usage.Account_reported
-           [ five_hour; ninety; extra; unknown ] ->
+           [ five_hour; unknown; extra; ninety ] ->
            Alcotest.(check bool) "the first window is the five-hour window" true
              (five_hour.kind = Wire_account_usage.Window_five_hour);
            Alcotest.(check bool) "its utilization is the recorded fraction" true
@@ -184,7 +185,7 @@ let test_live_roundtrip_via_atdgen () =
              true (five_hour.source = Some Wire_account_usage.Other_usage);
            Alcotest.(check bool) "it carries the reset" true
              (five_hour.resets_at_unix = Some 1790187000.0);
-           Alcotest.(check bool) "the second window is the 90-minute one" true
+           Alcotest.(check bool) "the last window is the 90-minute one" true
              (ninety.kind = Wire_account_usage.Window_duration_minutes 90);
            Alcotest.(check bool) "its limit id and unlimited credit survive" true
              (ninety.limit_id = Some "extra"

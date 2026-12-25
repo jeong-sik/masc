@@ -302,22 +302,23 @@ module type ROWS = sig
     channel_id:string ->
     keeper_name:string ->
     actor_name:string ->
-    (Yojson.Safe.t, string) result
+    (Yojson.Safe.t, Channel_gate_binding_store.mutation_error) result
   (** Create or update a channel-to-keeper binding. *)
 
   val unbind :
     channel_id:string ->
     actor_name:string ->
-    (Yojson.Safe.t, string) result
-  (** Remove a channel-to-keeper binding. *)
+    (Yojson.Safe.t, Channel_gate_binding_store.mutation_error) result
+  (** Remove a channel-to-keeper binding. A channel without one is
+      [Binding_missing], and no audit row is written for it. *)
 
   val unbind_if_keeper :
     channel_id:string ->
     expected_keeper_name:string ->
     actor_name:string ->
-    (Yojson.Safe.t, string) result
+    (Yojson.Safe.t, Channel_gate_binding_store.mutation_error) result
   (** Remove only if the channel is still owned by [expected_keeper_name].
-      Returns an error without mutation when ownership changed. *)
+      Another owner is [Binding_owner_changed], and nothing is written. *)
 
   val bound_channels :
     keeper_name:string ->

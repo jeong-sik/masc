@@ -387,7 +387,7 @@ let write_channel_binding { agent = actor_name; _ } { name; text; here } =
       | Channel_gate_binding_store.Mutation_audit_failed { binding_rollback_error = Some _; _ } ->
         Unconfirmed reason
       | Channel_gate_binding_store.Mutation_audit_failed { binding_rollback_error = None; _ }
-      | Channel_gate_binding_store.Mutation_rejected _
+      | Channel_gate_binding_store.Mutation_refused _
       | Channel_gate_binding_store.Mutation_read_failed _
       | Channel_gate_binding_store.Mutation_write_failed _ -> Refused reason)
   in

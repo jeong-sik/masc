@@ -127,36 +127,29 @@ let resolve_keeper_for_channel_result ~channel_id =
     (Store.find_binding_by_channel_id bindings ~channel_id)) (Store.read_bindings_result store)
 let bound_channels ~keeper_name = Store.bound_channels_result store ~keeper_name
 
-type mutation = Bind of string | Unbind of string option
-let mutate_row ?still mutation ~channel_id ~actor_name =
+(* The chat ID as Telegram writes it. The row is found by its text, so a
+   second spelling of the same number would be a second row. *)
+let canonical_chat_id channel_id =
   let channel_id=String.trim channel_id in
+  let refuse detail=Error (Store.Mutation_refused (Store.Invalid_binding detail)) in
   match Int64.of_string_opt channel_id with
-  | None -> Error (Store.Mutation_rejected "Telegram binding requires a numeric chat ID")
+  | None -> refuse "Telegram binding requires a numeric chat ID"
   | Some id when id=0L || Int64.to_string id<>channel_id ->
-    Error (Store.Mutation_rejected "Telegram binding requires the canonical numeric chat ID")
-  | Some _ ->
-    let still=Option.map (fun still bindings ->
-      still (Store.find_binding_by_channel_id bindings ~channel_id)) still in
-    Store.mutate_bindings ?still store ~decide:(fun bindings ->
-      let previous=Store.find_binding_by_channel_id bindings ~channel_id in
-      let previous_keeper=Option.fold ~none:"" ~some:(fun (b:Store.binding) -> b.keeper_name) previous in
-      let rest=List.filter(fun (b:Store.binding)->b.channel_id<>channel_id) bindings in
-      let* action,keeper_name,updated=match mutation with
-        | Bind keeper_name when String.trim keeper_name="" -> Error "keeper_name is required"
-        | Bind keeper_name -> Ok("bind",keeper_name,({Store.channel_id;keeper_name}::rest))
-        | Unbind (Some expected) when previous_keeper<>expected -> Error "Telegram binding ownership changed"
-        | Unbind (None | Some _) -> Ok("unbind",previous_keeper,rest) in
-      let event=Store.{timestamp=Gate_time_util.iso8601_of_unix(Unix.gettimeofday());action;
-        channel_id;keeper_name;actor_id=actor_name;actor_name;previous_keeper} in
-      Ok(List.sort(fun (a:Store.binding) b->String.compare a.channel_id b.channel_id) updated,event,()))
-let mutate mutation ~channel_id ~actor_name =
-  mutate_row mutation ~channel_id ~actor_name
-  |> Result.map_error Store.mutation_error_to_string |> Result.map(fun ()->status_json ())
+    refuse "Telegram binding requires the canonical numeric chat ID"
+  | Some _ -> Ok channel_id
 let bind_if ~still ~channel_id ~keeper_name ~actor_name =
-  mutate_row ~still (Bind(String.trim keeper_name)) ~channel_id ~actor_name
-let bind ~channel_id ~keeper_name ~actor_name = mutate (Bind(String.trim keeper_name)) ~channel_id ~actor_name
-let unbind ~channel_id ~actor_name = mutate (Unbind None) ~channel_id ~actor_name
-let unbind_if_keeper ~channel_id ~expected_keeper_name ~actor_name = mutate (Unbind(Some expected_keeper_name)) ~channel_id ~actor_name
+  let* channel_id=canonical_chat_id channel_id in
+  Store.bind ~still store ~channel_id ~keeper_name ~actor_name
+let bind ~channel_id ~keeper_name ~actor_name =
+  let* channel_id=canonical_chat_id channel_id in
+  Store.bind store ~channel_id ~keeper_name ~actor_name |> Result.map(fun ()->status_json ())
+let unbind_owned ?expected_keeper_name ~channel_id ~actor_name () =
+  let* channel_id=canonical_chat_id channel_id in
+  Store.unbind store ?expected_keeper_name ~channel_id ~actor_name ()
+  |> Result.map(fun ()->status_json ())
+let unbind ~channel_id ~actor_name = unbind_owned ~channel_id ~actor_name ()
+let unbind_if_keeper ~channel_id ~expected_keeper_name ~actor_name =
+  unbind_owned ~expected_keeper_name ~channel_id ~actor_name ()
 
 (* The documented 4096-character sendMessage boundary. Count UTF-16 units
    conservatively so astral scalars never overrun either character convention;

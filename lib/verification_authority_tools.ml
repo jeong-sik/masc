@@ -760,6 +760,14 @@ let held_text t sha256 =
     (fun text -> text.held)
 ;;
 
+(* The review loop sends the judge's results through [lookup_result_projection],
+   so a page is held to that projection's ceiling, the one the bridge applies to
+   it. *)
+let fits_ceiling =
+  Tool_projection.within_ceiling
+    ~model_projection:Task.Anti_rationalization.lookup_result_projection
+;;
+
 (* The producer's meta binds the jail. [turn_sandbox_factory] is a keeper-turn
    construct and the judge has no turn of its own, so it passes [None] — the
    one caller outside a turn. That names what the judge lacks, not what it may
@@ -776,14 +784,6 @@ let run t tool ~args =
   in
   match t.producer_scope, tool with
   | Keeper_producer {meta=producer_meta; _}, Read_file ->
-    (* The review loop sends the judge's results through
-       [lookup_result_projection], so a Read page is held to that projection's
-       ceiling, the one the bridge applies to it. *)
-    let fits_ceiling text =
-      Tool_projection.within_ceiling
-        ~model_projection:Task.Anti_rationalization.lookup_result_projection
-        text
-    in
     (match t.read_authority with
      | None -> Keeper_tool_filesystem_runtime.handle_read_file_with_outcome
          ~fits_ceiling ~turn_sandbox_factory:None ~config:t.config ~meta:producer_meta ~args
@@ -839,6 +839,7 @@ let run t tool ~args =
     let result =
       Tool_misc_web_fetch.handle
         ~base_path:t.config.Workspace.base_path
+        ~fits_ceiling
         ~tool_name:(tool_name Web_fetch)
         ~start_time:(Tool_timing.start ())
         args

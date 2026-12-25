@@ -538,45 +538,52 @@ let offload_full_text ?base_path ~source_url ~title ~fetched_at_unix text =
        | Unix.Unix_error (err, _, _) -> Error (Unix.error_message err)
        | Sys_error message -> Error message)
 
-(* What comes back of a text that has more than [max_chars] characters. *)
-type window =
+(* A stored text and what a window shows of it. Both parts are the whole text
+   until {!cut} makes them shorter. *)
+type stored_text =
   { head : string
   ; tail : string
   ; total_chars : int
+  ; total_bytes : int
+  ; outline : string option
+  ; offloaded : (string * (unit, string) result, string) result
   }
 
-(* [None] for a text that comes back whole. The share of the head and of the
-   tail is counted in characters, so a cut that finds no line end near it is
-   still between two characters. *)
-let window_of ~max_chars text =
-  let total_chars = String_util.utf8_length text in
-  if total_chars <= max_chars then None
-  else
-    let total_bytes = String.length text in
-    let head_end =
-      String_util.utf8_offset text
-        ~chars:(max_chars * truncation_head_share_num / truncation_share_den)
-    in
-    let tail_from =
-      String_util.utf8_offset ~from:head_end text ~chars:(total_chars - max_chars)
-    in
-    let head_stop =
-      if head_end = 0 then 0
-      else
-        match String.rindex_from_opt text (head_end - 1) '\n' with
-        | Some idx when idx > 0 -> idx
-        | Some _ | None -> head_end
-    in
-    let tail_start =
+(* The first [chars] characters of [text], back to a line end. *)
+let first_lines text ~chars =
+  let head_end = String_util.utf8_offset text ~chars in
+  let head_stop =
+    if head_end = 0 || head_end = String.length text then head_end
+    else
+      match String.rindex_from_opt text (head_end - 1) '\n' with
+      | Some idx when idx > 0 -> idx
+      | Some _ | None -> head_end
+  in
+  String.sub text 0 head_stop
+
+(* The last [chars] characters of [text], on from a line start. *)
+let last_lines text ~chars =
+  let total_bytes = String.length text in
+  let tail_from =
+    String_util.utf8_offset text ~chars:(String_util.utf8_length text - chars)
+  in
+  let tail_start =
+    if tail_from = 0 then 0
+    else
       match String.index_from_opt text tail_from '\n' with
       | Some idx when idx + 1 < total_bytes -> idx + 1
       | Some _ | None -> tail_from
-    in
-    Some
-      { head = String.sub text 0 head_stop
-      ; tail = String.sub text tail_start (total_bytes - tail_start)
-      ; total_chars
-      }
+  in
+  String.sub text tail_start (total_bytes - tail_start)
+
+(* The share of the head and of the tail is counted in characters, so a cut that
+   finds no line end near it is still between two characters. *)
+let cut stored ~max_chars =
+  let head_chars = max_chars * truncation_head_share_num / truncation_share_den in
+  { stored with
+    head = first_lines stored.head ~chars:head_chars
+  ; tail = last_lines stored.tail ~chars:(max_chars - head_chars)
+  }
 
 let outline_max_entries = 32
 
@@ -645,52 +652,133 @@ let outline_block text =
       in
       Some (String.concat "\n" (header :: rows))
 
-let truncate_text ?base_path ~window ~source_url ~title ~fetched_at_unix text =
-  match window with
-  | None -> text, false, None
-  | Some { head; tail; total_chars } ->
-    let offloaded = offload_full_text ?base_path ~source_url ~title ~fetched_at_unix text in
-    (* The limit is in characters, but keeper_artifact_read pages by byte: what
-       is left out stands between these two byte counts. *)
-    let counts =
-      Printf.sprintf
-        "total_chars=%d total_bytes=%d kept_head_bytes=%d kept_tail_bytes=%d"
-        total_chars (String.length text) (String.length head) (String.length tail)
-    in
-    let marker =
-      match offloaded with
-      | Ok (sha256, index) -> (
-          let base =
-            Printf.sprintf "[TRUNCATED %s full_text_sha256=%s]" counts sha256
-          in
-          (* A failed index append never demotes a successful
-             offload — the artifact is the truth and the index only a
-             projection — but it does not pass silently either. The
-             marker carries the reason, mirroring full_text_unavailable. *)
-          let base =
-            match index with
-            | Ok () -> base
-            | Error reason ->
-                String.concat "\n"
-                  [ base; Printf.sprintf "[index_unavailable=%s]" reason ]
-          in
-          (* The outline only ships when the offload succeeded: its
-             offsets address the artifact file, and a map without an
-             address surface would send the keeper nowhere. *)
-          match outline_block text with
-          | None -> base
-          | Some outline -> String.concat "\n" [ base; outline ])
-      | Error reason ->
-          Printf.sprintf "[TRUNCATED %s full_text_unavailable=%s]" counts reason
-    in
-    ( String.concat "\n\n" [ head; marker; tail ]
-    , true
-    , match offloaded with Ok (sha256, _) -> Some sha256 | Error _ -> None )
+let stored_text ~offloaded text =
+  { head = text
+  ; tail = text
+  ; total_chars = String_util.utf8_length text
+  ; total_bytes = String.length text
+  ; outline = outline_block text
+  ; offloaded
+  }
+
+let window_text { head; tail; total_chars; total_bytes; outline; offloaded } =
+  (* The limit is in characters, but keeper_artifact_read pages by byte: what
+     is left out stands between these two byte counts. *)
+  let counts =
+    Printf.sprintf
+      "total_chars=%d total_bytes=%d kept_head_bytes=%d kept_tail_bytes=%d"
+      total_chars total_bytes (String.length head) (String.length tail)
+  in
+  let marker =
+    match offloaded with
+    | Ok (sha256, index) -> (
+        let base =
+          Printf.sprintf "[TRUNCATED %s full_text_sha256=%s]" counts sha256
+        in
+        (* A failed index append never demotes a successful
+           offload — the artifact is the truth and the index only a
+           projection — but it does not pass silently either. The
+           marker carries the reason, mirroring full_text_unavailable. *)
+        let base =
+          match index with
+          | Ok () -> base
+          | Error reason ->
+              String.concat "\n"
+                [ base; Printf.sprintf "[index_unavailable=%s]" reason ]
+        in
+        (* The outline only ships when the offload succeeded: its
+           offsets address the artifact file, and a map without an
+           address surface would send the keeper nowhere. *)
+        match outline with
+        | None -> base
+        | Some outline -> String.concat "\n" [ base; outline ])
+    | Error reason ->
+        Printf.sprintf "[TRUNCATED %s full_text_unavailable=%s]" counts reason
+  in
+  String.concat "\n\n" [ head; marker; tail ]
+
+(* What comes back of a page. A whole one is stored only when an answer has to
+   cut it. *)
+type shown =
+  | Whole of { text : string; stored : stored_text option }
+  | Window of stored_text
+
+(* The answer about a page but for its text, and how the text is stored. *)
+type fetched =
+  { shown : shown
+  ; before_text : (string * Yojson.Safe.t) list
+  ; after_text : (string * Yojson.Safe.t) list
+  ; offload : string -> (string * (unit, string) result, string) result
+  }
+
+let with_full_text_stored fetched =
+  match fetched.shown with
+  | Whole { text; stored = None } ->
+    let stored = stored_text ~offloaded:(fetched.offload text) text in
+    { fetched with shown = Whole { text; stored = Some stored } }
+  | Whole { text = _; stored = Some _ } | Window _ -> fetched
+
+let answer_of fetched ~max_chars =
+  let window stored =
+    let stored = cut stored ~max_chars in
+    window_text stored, true, Option.map fst (Result.to_option stored.offloaded)
+  in
+  let text, truncated, full_text_sha256 =
+    match fetched.shown with
+    | Window stored -> window stored
+    | Whole { text = _; stored = Some stored } when stored.total_chars > max_chars ->
+      window stored
+    | Whole { text; stored = _ } -> text, false, None
+  in
+  Tool_args.ok_assoc
+    (List.concat
+       [ fetched.before_text
+       ; [ "text", `String text
+         ; "content_chars", `Int (String_util.utf8_length text)
+         ; "truncated", `Bool truncated
+         ]
+       ; (match full_text_sha256 with
+          | Some sha256 -> [ "full_text_sha256", `String sha256 ]
+          | None -> [])
+       ; fetched.after_text
+       ])
+
+(* An answer above what its reader is sent whole is stored and seen through a
+   short preview, or refused. An answer grows with the characters it may hold,
+   but for the marker that a page loses once it comes back whole, so the number
+   is found by halving. Cutting and rendering are CPU work and run on the domain
+   pool; [store] writes files and stays on the fiber. *)
+let widest_answer ~fits_ceiling ~max_chars ~store
+    ~(answer : _ -> max_chars:int -> Yojson.Safe.t) pages =
+  let on_pool job = Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ job in
+  let fits answer = fits_ceiling (Yojson.Safe.to_string answer) in
+  let asked =
+    on_pool (fun () ->
+      let asked = answer pages ~max_chars in
+      if fits asked then Some asked else None)
+  in
+  match asked with
+  | Some asked -> asked
+  | None ->
+    let pages = store pages in
+    on_pool (fun () ->
+      let rec most low high =
+        if low >= high then low
+        else
+          let middle = low + ((high - low + 1) / 2) in
+          if fits (answer pages ~max_chars:middle)
+          then most middle high
+          else most low (middle - 1)
+      in
+      let max_chars =
+        if fits (answer pages ~max_chars:1) then most 1 (max_chars - 1) else max_chars
+      in
+      answer pages ~max_chars)
 
 (** Response cache. Authorization and admission belong to the Keeper Gate; this
     leaf does not maintain a second, process-local request limiter. *)
 type cache_entry = {
-  response : Yojson.Safe.t;
+  fetched : fetched;
   expires_at : float;
 }
 
@@ -711,18 +799,18 @@ let cache_lookup key now =
           (fun _ entry -> Stdlib.Float.compare entry.expires_at now > 0)
           current
       in
-      let response =
-        Option.map (fun entry -> entry.response) (Cache_by_key.find_opt key next)
+      let fetched =
+        Option.map (fun entry -> entry.fetched) (Cache_by_key.find_opt key next)
       in
       if Atomic.compare_and_set cache_entries current next
-      then response
+      then fetched
       else publish_pruned_snapshot ()
     in
     publish_pruned_snapshot ())
 
 let max_cache_entries = 256
 
-let cache_store key response now =
+let cache_store key fetched now =
   let ttl = cache_ttl_sec () in
   if Stdlib.Float.compare ttl 0.0 > 0
   then
@@ -752,7 +840,7 @@ let cache_store key response now =
           | None -> pruned
         else pruned
       in
-      Cache_by_key.add key { response; expires_at = now +. ttl } trimmed)
+      Cache_by_key.add key { fetched; expires_at = now +. ttl } trimmed)
 
 (* Typed fetch-failure variant. Each arm carries
    the data needed to render an operator-facing message AND a
@@ -988,25 +1076,30 @@ let fetch_impl ~base_path ~url ~timeout_sec ~extract_mode ~max_chars ~fetched_at
                  calling fiber they held the main domain 430-625 ms per fetch
                  (2026-09-06 trace, label [tool masc_web_fetch]), so they run
                  as one job on the domain pool when one is installed, together
-                 with the count of the characters. [truncate_text] stays on the
-                 fiber: it offloads the full text to a file. *)
-              let page, window =
-                Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+                 with the count of the characters, and the cut as another.
+                 [offload] stays on the fiber: it writes the full text to a
+                 file. *)
+              let on_pool job =
+                Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ job
+              in
+              let page, total_chars =
+                on_pool (fun () ->
                   let page = read_page ~extract_mode ~content_kind response.body in
-                  page, window_of ~max_chars page.text)
+                  page, String_util.utf8_length page.text)
               in
-              let text, truncated, full_text_sha256 =
-                truncate_text ?base_path ~window ~source_url:response.final_url ~title:page.title
-                  ~fetched_at_unix page.text
+              let offload =
+                offload_full_text ?base_path ~source_url:response.final_url
+                  ~title:page.title ~fetched_at_unix
               in
-              Ok
-                ( response
-                , status
-                , content_kind
-                , page
-                , text
-                , truncated
-                , full_text_sha256 ))
+              let shown =
+                if total_chars <= max_chars
+                then Whole { text = page.text; stored = None }
+                else
+                  let offloaded = offload page.text in
+                  on_pool (fun () ->
+                    Window (cut (stored_text ~offloaded page.text) ~max_chars))
+              in
+              Ok (response, status, content_kind, page, shown, offload))
       | Some status -> Error (Http_status status)
       | None -> Error No_http_status)
 
@@ -1024,19 +1117,23 @@ let fetch_impl ~base_path ~url ~timeout_sec ~extract_mode ~max_chars ~fetched_at
    variant carries its own [fetch_failure_class], assigned at the
    call site that constructs it. Avoids string-based classification. *)
 
-let handle ?base_path ~tool_name ~start_time args : Tool_result.result =
+let max_chars_of args =
+  max 1 (min max_chars_cap (get_int args "maxChars" default_max_chars))
+
+let fetch ?base_path ~tool_name ~start_time args : (fetched, Tool_result.result) result =
   let url = String.trim (get_string args "url" "") in
   let timeout = max 1 (min 60 (get_int args "timeout" default_timeout_sec)) in
-  let max_chars = max 1 (min max_chars_cap (get_int args "maxChars" default_max_chars)) in
+  let max_chars = max_chars_of args in
   let extract_mode_raw =
     get_string args "extractMode" (extract_mode_to_string default_extract_mode)
   in
   let make_workflow_err message =
-    Tool_result.make_err
-      ~tool_name
-      ~class_:Tool_result.Workflow_rejection
-      ~start_time
-      message
+    Error
+      (Tool_result.make_err
+         ~tool_name
+         ~class_:Tool_result.Workflow_rejection
+         ~start_time
+         message)
   in
   if not (valid_url url) then
     make_workflow_err "url must be a valid http or https URL"
@@ -1048,9 +1145,6 @@ let handle ?base_path ~tool_name ~start_time args : Tool_result.result =
     | None -> make_workflow_err "extractMode must be one of: markdown, text"
     | Some extract_mode ->
       let extract_mode_label = extract_mode_to_string extract_mode in
-      let ok_from_data data =
-        Tool_result.make_ok ~tool_name ~start_time ~data ()
-      in
       let now = Unix.gettimeofday () in
       let cache_scope =
         match resolve_base_path base_path with
@@ -1063,7 +1157,7 @@ let handle ?base_path ~tool_name ~start_time args : Tool_result.result =
           [ cache_scope; url; Int.to_string timeout; extract_mode_label; Int.to_string max_chars ]
       in
       match cache_lookup key now with
-      | Some cached -> ok_from_data cached
+      | Some cached -> Ok cached
       | None ->
         (match fetch_impl ~base_path ~url ~timeout_sec:timeout ~extract_mode ~max_chars
                  ~fetched_at_unix:(Tool_timing.started_at start_time) with
@@ -1072,10 +1166,9 @@ let handle ?base_path ~tool_name ~start_time args : Tool_result.result =
                         , http_status
                         , content_kind
                         , page
-                        , text
-                        , truncated
-                        , full_text_sha256 ) ->
-                        let fields =
+                        , shown
+                        , offload ) ->
+                        let before_text =
                           [
                             ("url", `String url);
                             ("final_url", `String response.final_url);
@@ -1085,15 +1178,9 @@ let handle ?base_path ~tool_name ~start_time args : Tool_result.result =
                             ("content_kind", `String (content_kind_to_string content_kind));
                             ( "extraction_source",
                               `String (extraction_source_to_string page.source) );
-                            ("text", `String text);
-                            ("content_chars", `Int (String_util.utf8_length text));
-                            ("truncated", `Bool truncated);
                           ]
-                          @
-                          (match full_text_sha256 with
-                          | Some sha256 -> [ ("full_text_sha256", `String sha256) ]
-                          | None -> [])
-                          @
+                        in
+                        let after_text =
                           (match response.content_type with
                           | Some value -> [ ("content_type", `String value) ]
                           | None -> [])
@@ -1110,9 +1197,9 @@ let handle ?base_path ~tool_name ~start_time args : Tool_result.result =
                           | Some d -> [ ("description", `String d) ]
                           | None -> [])
                         in
-                        let data = Tool_args.ok_assoc fields in
-                        cache_store key data now;
-                        ok_from_data data
+                        let fetched = { shown; before_text; after_text; offload } in
+                        cache_store key fetched now;
+                        Ok fetched
          | Error failure ->
            let metadata =
              match failure with
@@ -1122,9 +1209,20 @@ let handle ?base_path ~tool_name ~start_time args : Tool_result.result =
              | Redirect_limit_exceeded | Unsupported_content_type _
              | Destination_refused _ | Resolution_unavailable -> None
            in
-           Tool_result.make_err
-             ~tool_name
-             ~class_:(fetch_failure_class failure)
-             ~start_time
-             ?metadata
-             (fetch_failure_to_string failure))
+           Error
+             (Tool_result.make_err
+                ~tool_name
+                ~class_:(fetch_failure_class failure)
+                ~start_time
+                ?metadata
+                (fetch_failure_to_string failure)))
+
+let handle ?base_path ~fits_ceiling ~tool_name ~start_time args : Tool_result.result =
+  match fetch ?base_path ~tool_name ~start_time args with
+  | Error failed -> failed
+  | Ok fetched ->
+    let data =
+      widest_answer ~fits_ceiling ~max_chars:(max_chars_of args)
+        ~store:with_full_text_stored ~answer:answer_of fetched
+    in
+    Tool_result.make_ok ~tool_name ~start_time ~data ()

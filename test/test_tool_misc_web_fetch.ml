@@ -1,7 +1,11 @@
 open Alcotest
 
-let handle ?(extract_mode = "markdown") ?(max_chars = 5_000) url =
-  Masc.Tool_misc_web_fetch.handle ~tool_name:"masc_web_fetch"
+(* A reader that is sent every message whole. *)
+let every_message _ = true
+
+let handle ?(extract_mode = "markdown") ?(max_chars = 5_000)
+    ?(fits_ceiling = every_message) url =
+  Masc.Tool_misc_web_fetch.handle ~fits_ceiling ~tool_name:"masc_web_fetch"
     ~start_time:(Tool_timing.start ())
     (`Assoc
        [
@@ -100,6 +104,7 @@ let test_extraction_matches_on_the_pool ~env () =
       (fun () ->
         let call () =
           Masc.Tool_misc_web_fetch.handle
+            ~fits_ceiling:every_message
             ~tool_name:"masc_web_fetch"
             ~start_time:(Tool_timing.start ())
             (`Assoc
@@ -462,6 +467,131 @@ let test_max_chars_counts_characters () =
           check bool "and one quarter from its end" true
             (String.ends_with ~suffix:("]\n\n" ^ hangul 250) window)))
 
+(* Feature contract: a page is cut to what its reader is sent whole. Korean
+   text takes three bytes a character, so a page within maxChars can be a
+   message far above that. It comes back as the widest window that fits, and a
+   reader with more room gets it whole. *)
+let test_a_page_is_cut_to_what_its_reader_is_sent () =
+  let tmp_base =
+    Filename.concat (Filename.get_temp_dir_name ())
+      (Printf.sprintf "masc-web-fetch-ceiling-%d" (Unix.getpid ()))
+  in
+  Unix.mkdir tmp_base 0o755;
+  let line index = Printf.sprintf "한글 본문 줄 %04d" index in
+  let body = String.concat "\n" (List.init 2_000 line) in
+  Masc_test_deps.with_workspace tmp_base (fun () ->
+      Masc.Tool_misc_web_fetch.with_http_fetch_for_test
+        (fun ~timeout_sec:_ ~headers:_ ~max_response_bytes:_ url ->
+          Ok
+            { Masc.Tool_misc_web_fetch.http_status = Some 200
+            ; final_url = url
+            ; redirect_count = 0
+            ; content_type = Some "text/plain"
+            ; downloaded_bytes = Some (String.length body)
+            ; body
+            })
+        (fun () ->
+          let open Yojson.Safe.Util in
+          let read limit =
+            handle ~extract_mode:"text" ~max_chars:50_000
+              ~fits_ceiling:(fun message -> String.length message <= limit)
+              "https://example.com/ceiling"
+          in
+          let cut = read 20_000 in
+          let bytes = String.length (Tool_result.message cut) in
+          check bool "the message fits" true (bytes <= 20_000);
+          check bool "and uses the room there is" true (bytes > 19_000);
+          let cut = success_json cut in
+          check bool "the page is cut" true (cut |> member "truncated" |> to_bool);
+          let text = cut |> member "text" |> to_string in
+          check bool "it starts as the page does" true
+            (String.starts_with ~prefix:(line 0 ^ "\n" ^ line 1 ^ "\n") text);
+          check bool "it ends as the page does" true
+            (String.ends_with ~suffix:("\n" ^ line 1_998 ^ "\n" ^ line 1_999) text);
+          let sha256 = cut |> member "full_text_sha256" |> to_string in
+          (match Tool_blob_store.fetch (Tool_blob_store.create ~base_path:tmp_base) ~sha256 with
+           | Ok (Some stored) -> check string "the whole page is stored" body stored
+           | Ok None -> fail "the whole page is absent from the store"
+           | Error error -> fail (Tool_blob_store.fetch_error_to_string error));
+          let whole = success_json (read 100_000) in
+          check bool "more room, no cut" false (whole |> member "truncated" |> to_bool);
+          check string "the page comes back whole" body
+            (whole |> member "text" |> to_string)))
+
+(* Feature contract: the pages of a search are one message. When they do not fit
+   it together each of them gets fewer characters, a page shorter than that
+   stays whole, and the answer says how many each may have. *)
+let test_a_search_is_cut_to_what_its_reader_is_sent () =
+  let tmp_base =
+    Filename.concat (Filename.get_temp_dir_name ())
+      (Printf.sprintf "masc-web-search-ceiling-%d" (Unix.getpid ()))
+  in
+  Unix.mkdir tmp_base 0o755;
+  let short = 1 and long = [ 2; 3; 4; 5 ] in
+  let url page = Printf.sprintf "https://example.com/page-%d" page in
+  let line page index = Printf.sprintf "쪽 %d 줄 %04d" page index in
+  let last page = if page = short then 9 else 999 in
+  let body page = String.concat "\n" (List.init (last page + 1) (line page)) in
+  let search limit =
+    Masc.Tool_misc_web_enrichment.handle ~base_path:tmp_base
+      ~fits_ceiling:(fun message -> String.length message <= limit)
+      ~host:
+        (Runtime_account_access.authorize_host_without_request
+           Runtime_account_access.Web_search)
+      ~tool_name:"masc_web_search"
+      ~start_time:(Tool_timing.start ())
+      (`Assoc
+         [ ("query", `String "pages of a search"); ("includeContent", `Bool true) ])
+  in
+  Masc.Tool_misc_web_search.with_simulated_search_for_test
+    ~outcomes:
+      [ ( "brave"
+        , `Hits
+            (List.map
+               (fun page -> (Printf.sprintf "page %d" page, url page, "a snippet"))
+               (short :: long)) )
+      ]
+    (fun () ->
+      Masc.Tool_misc_web_fetch.with_http_fetch_for_test
+        (fun ~timeout_sec:_ ~headers:_ ~max_response_bytes:_ requested ->
+          let page =
+            List.find (fun page -> String.equal (url page) requested) (short :: long)
+          in
+          Ok
+            { Masc.Tool_misc_web_fetch.http_status = Some 200
+            ; final_url = requested
+            ; redirect_count = 0
+            ; content_type = Some "text/plain"
+            ; downloaded_bytes = None
+            ; body = body page
+            })
+        (fun () ->
+          let open Yojson.Safe.Util in
+          let result_of answer = success_json answer |> member "result" in
+          let max_chars answer =
+            result_of answer |> member "content_max_chars" |> to_int
+          in
+          let text answer = result_of answer |> member "content_text" |> to_string in
+          let roomy = search 1_000_000 in
+          check int "with room for all, a page has the characters asked for" 4_000
+            (max_chars roomy);
+          let limit = 15_000 in
+          check bool "that message is above the limit" true
+            (String.length (Tool_result.message roomy) > limit);
+          let cut = search limit in
+          check bool "the message fits" true
+            (String.length (Tool_result.message cut) <= limit);
+          check bool "each page has fewer characters" true (max_chars cut < 4_000);
+          check bool "the short page is whole" true
+            (String_util.contains_substring (text cut) (body short));
+          List.iter
+            (fun page ->
+              check bool (Printf.sprintf "page %d keeps its start" page) true
+                (String_util.contains_substring (text cut) (line page 0 ^ "\n" ^ line page 1));
+              check bool (Printf.sprintf "page %d keeps its end" page) true
+                (String_util.contains_substring (text cut) (line page (last page))))
+            long))
+
 (* Feature contract: when the truncated extraction carries markdown
    headings, the marker is followed by an [OUTLINE ...] byte-offset map
    addressing the offloaded blob — reading the artifact at a listed
@@ -723,7 +853,8 @@ let test_handle_trims_url_and_isolates_workspace_base_path () =
         })
     (fun () ->
       let call ~base_path =
-        Masc.Tool_misc_web_fetch.handle ~base_path ~tool_name:"masc_web_fetch"
+        Masc.Tool_misc_web_fetch.handle ~base_path ~fits_ceiling:every_message
+          ~tool_name:"masc_web_fetch"
           ~start_time:(Tool_timing.start ())
           (`Assoc
              [ ("url", `String "  https://example.com/multi-ws  ")
@@ -782,6 +913,10 @@ let () =
             test_truncation_preserves_utf8_boundaries;
           test_case "maxChars counts characters" `Quick
             test_max_chars_counts_characters;
+          test_case "a page is cut to what its reader is sent" `Quick
+            test_a_page_is_cut_to_what_its_reader_is_sent;
+          test_case "a search is cut to what its reader is sent" `Quick
+            test_a_search_is_cut_to_what_its_reader_is_sent;
           test_case "truncation outline maps headings" `Quick
             test_truncation_outline_maps_headings;
           test_case "destination boundary" `Quick test_destination_boundary;

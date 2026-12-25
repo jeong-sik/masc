@@ -181,6 +181,7 @@ let network_read_effect = function
 ;;
 
 let handle_web_search_with_outcome
+      ~fits_ceiling
       ~config
       ~(meta : keeper_meta)
       ?continuation_channel
@@ -205,6 +206,7 @@ let handle_web_search_with_outcome
   let start_time = Tool_timing.start () in
   Tool_misc_web_enrichment.handle
     ~base_path:config.Workspace_utils.base_path
+    ~fits_ceiling
     ~host:
       (Lane_addon_sources.host_account_for
          (Lane_addon_sources.Keeper meta.name)
@@ -216,6 +218,7 @@ let handle_web_search_with_outcome
 ;;
 
 let handle_web_fetch_with_outcome
+      ~fits_ceiling
       ~config
       ~(meta : keeper_meta)
       ?continuation_channel
@@ -238,6 +241,7 @@ let handle_web_fetch_with_outcome
   @@ fun _ ->
   Tool_misc_web_fetch.handle
     ~base_path:config.Workspace_utils.base_path
+    ~fits_ceiling
     ~tool_name:"masc_web_fetch"
     ~start_time:(Tool_timing.start ())
     args

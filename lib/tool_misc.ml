@@ -188,10 +188,12 @@ let handle_tool_help ~schemas ~tool_name ~start_time _ctx args : Tool_result.res
 
 (* PR-1b.8 / PR-1b.9 web_* handlers are already typed at the source.
    With dispatch lifting internally now, these wrappers can pass
-   the typed result straight through. *)
+   the typed result straight through. An MCP client is sent the whole
+   result, however long it is. *)
 let handle_web_search ~lane_access ~tool_name ~start_time ctx args : Tool_result.result =
   Tool_misc_web_enrichment.handle
     ~base_path:ctx.config.Workspace_utils.base_path
+    ~fits_ceiling:(fun _ -> true)
     ~host:(Lane_addon_sources.host_account_for lane_access Runtime_account_access.Web_search)
     ~tool_name
     ~start_time
@@ -200,6 +202,7 @@ let handle_web_search ~lane_access ~tool_name ~start_time ctx args : Tool_result
 let handle_web_fetch ~tool_name ~start_time ctx args : Tool_result.result =
   Tool_misc_web_fetch.handle
     ~base_path:ctx.config.Workspace_utils.base_path
+    ~fits_ceiling:(fun _ -> true)
     ~tool_name
     ~start_time
     args

@@ -14,13 +14,6 @@ let assoc_replace key value fields =
   in
   loop [] fields
 
-let json_field_int key = function
-  | `Assoc fields ->
-      (match List.assoc_opt key fields with
-       | Some (`Int value) -> Some value
-       | _ -> None)
-  | _ -> None
-
 let append_assoc_fields fields additions =
   List.fold_left
     (fun acc (key, value) -> assoc_replace key value acc)
@@ -149,67 +142,55 @@ let failed_page_content_note ~url message =
 (* What a result's [content_text] entry holds. The kinds are counted apart,
    so a reader never takes the engine's text for the fetched page. *)
 type hit_content =
-  | Page_fetched      (* the result's page, fetched with WebFetch *)
-  | Engine_text_kept  (* the page fetch failed; the engine's text stands in *)
-  | Unavailable       (* the page fetch failed and the engine gave no text *)
+  | Page_fetched of Tool_misc_web_fetch.fetched
+      (* the result's page, fetched with WebFetch *)
+  | Engine_text_kept of { text : string; fetch_error : string }
+      (* the page fetch failed; the engine's text stands in *)
+  | Unavailable of { fetch_error : string }
+      (* the page fetch failed and the engine gave no text *)
 
 let fetched_page_source = "fetched page"
 
-let fetch_page_content_for_search_hit ?base_path ~content_max_chars ~content_timeout url =
+let content_of_hit ?base_path ~content_max_chars ~content_timeout
+    (hit : Tool_misc_web_search.normalized_hit) =
   let fetch_args =
     `Assoc
-      [ "url", `String url
+      [ "url", `String hit.url
       ; "extractMode", `String "markdown"
       ; "maxChars", `Int content_max_chars
       ; "timeout", `Int content_timeout
       ]
   in
-  let start_time = Tool_timing.start () in
-  let fetch_result =
-    Tool_misc_web_fetch.handle
+  match
+    Tool_misc_web_fetch.fetch
       ?base_path
       ~tool_name:"masc_web_fetch"
-      ~start_time
+      ~start_time:(Tool_timing.start ())
       fetch_args
-  in
-  if Tool_result.is_success fetch_result then (
-    let data = Tool_result.data fetch_result in
-    match Json_util.get_string data "text" with
-    | None -> Error "WebFetch success payload missing text field"
-    | Some text ->
-        let fields =
-          [ "page_content_status", `String "ok"
-          ; "page_content_source", `String fetched_page_source
-          ; "page_content", `String text
-          ]
-        in
-        let fields =
-          match Json_util.get_string data "final_url" with
-          | Some value -> ("page_content_final_url", `String value) :: fields
-          | None -> fields
-        in
-        let fields =
-          match json_field_int "http_status" data with
-          | Some value -> ("page_content_http_status", `Int value) :: fields
-          | None -> fields
-        in
-        let fields =
-          match json_field_int "content_chars" data with
-          | Some value -> ("page_content_chars", `Int value) :: fields
-          | None -> fields
-        in
-        let fields =
-          match Json_util.get_bool data "truncated" with
-          | Some value -> ("page_content_truncated", `Bool value) :: fields
-          | None -> fields
-        in
-        let fields =
-          match Json_util.get_string data "title" with
-          | Some value -> ("page_content_title", `String value) :: fields
-          | None -> fields
-        in
-        Ok (List.rev fields))
-  else Error (Tool_result.message fetch_result)
+  with
+  | Ok page -> Page_fetched page
+  | Error failed ->
+      let fetch_error = Tool_result.message failed in
+      (match hit.engine_text with
+       | Some text -> Engine_text_kept { text; fetch_error }
+       | None -> Unavailable { fetch_error })
+
+(* What a result shows of WebFetch's answer, under the names it has there. *)
+let fetched_page_fields answer =
+  [ "page_content_status", `String "ok"
+  ; "page_content_source", `String fetched_page_source
+  ]
+  @ List.filter_map
+      (fun (name, shown_as) ->
+         Json_util.assoc_member_opt name answer
+         |> Option.map (fun value -> shown_as, value))
+      [ "text", "page_content"
+      ; "final_url", "page_content_final_url"
+      ; "http_status", "page_content_http_status"
+      ; "content_chars", "page_content_chars"
+      ; "truncated", "page_content_truncated"
+      ; "title", "page_content_title"
+      ]
 
 let failed_page_content_fields ~url message =
   [ "page_content_status", `String "error"
@@ -234,30 +215,33 @@ let engine_text_fields ~content_max_chars ~source ~fetch_error text =
   ; "page_content_error", `String ("page fetch failed: " ^ fetch_error)
   ]
 
-let enrich_web_search_hit ?base_path ~content_max_chars ~content_timeout
-    (hit : Tool_misc_web_search.normalized_hit) =
-  match
-    fetch_page_content_for_search_hit ?base_path ~content_max_chars ~content_timeout hit.url
-  with
-  | Ok fields -> fields, Page_fetched
-  | Error message ->
-      (match hit.engine_text with
-       | Some text ->
-           ( engine_text_fields ~content_max_chars ~source:hit.source
-               ~fetch_error:message text
-           , Engine_text_kept )
-       | None -> failed_page_content_fields ~url:hit.url message, Unavailable)
+let content_fields ~content_max_chars (hit : Tool_misc_web_search.normalized_hit) = function
+  | Page_fetched page ->
+      fetched_page_fields (Tool_misc_web_fetch.answer_of page ~max_chars:content_max_chars)
+  | Engine_text_kept { text; fetch_error } ->
+      engine_text_fields ~content_max_chars ~source:hit.source ~fetch_error text
+  | Unavailable { fetch_error } -> failed_page_content_fields ~url:hit.url fetch_error
+
+let with_full_texts_stored contents =
+  List.map
+    (fun (hit, content) ->
+       match content with
+       | Page_fetched page ->
+           hit, Page_fetched (Tool_misc_web_fetch.with_full_text_stored page)
+       | Engine_text_kept _ | Unavailable _ -> hit, content)
+    contents
 
 let content_counts contents =
   List.fold_left
-    (fun (fetched, engine_text, unavailable) (_, _, content) ->
+    (fun (fetched, engine_text, unavailable) (_, content) ->
        match content with
-       | Page_fetched -> (fetched + 1, engine_text, unavailable)
-       | Engine_text_kept -> (fetched, engine_text + 1, unavailable)
-       | Unavailable -> (fetched, engine_text, unavailable + 1))
+       | Page_fetched _ -> (fetched + 1, engine_text, unavailable)
+       | Engine_text_kept _ -> (fetched, engine_text + 1, unavailable)
+       | Unavailable _ -> (fetched, engine_text, unavailable + 1))
     (0, 0, 0) contents
 
-let enrich_web_search_payload ?base_path ~content_max_chars ~content_timeout hits data =
+let enrich_web_search_payload ?base_path ~fits_ceiling ~content_max_chars ~content_timeout
+    hits data =
   match data with
   | `Assoc fields ->
       (match List.assoc_opt "result" fields with
@@ -265,10 +249,7 @@ let enrich_web_search_payload ?base_path ~content_max_chars ~content_timeout hit
            let contents =
              List.map
                (fun hit ->
-                  let content_fields, content =
-                    enrich_web_search_hit ?base_path ~content_max_chars ~content_timeout hit
-                  in
-                  hit, content_fields, content)
+                  hit, content_of_hit ?base_path ~content_max_chars ~content_timeout hit)
                hits
            in
            let content_ok_count, content_engine_text_count, content_error_count =
@@ -278,32 +259,39 @@ let enrich_web_search_payload ?base_path ~content_max_chars ~content_timeout hit
               them into [results.[].page_content] doubled every byte
               through [Tool_result.message]'s whole-payload
               serialization with no reader on the structured copy. *)
-           let result_fields =
-             append_assoc_fields result_fields
-               [ "content_enriched", `Bool true
-               ; "content_fetch_mode", `String "best_effort"
-               ; "content_max_chars", `Int content_max_chars
-               ; "content_timeout", `Int content_timeout
-               ; "content_result_count", `Int content_ok_count
-               ; "content_engine_text_count", `Int content_engine_text_count
-               ; "content_error_count", `Int content_error_count
-               ; ( "content_text",
-                   `String
-                     (render_content_text
-                        ~content_max_chars
-                        ~content_timeout
-                        ~content_ok_count
-                        ~content_engine_text_count
-                        ~content_error_count
-                        result_fields
-                        (List.map (fun (hit, fields, _) -> (hit, fields)) contents)) )
-               ]
+           let answer contents ~max_chars:content_max_chars =
+             let result_fields =
+               append_assoc_fields result_fields
+                 [ "content_enriched", `Bool true
+                 ; "content_fetch_mode", `String "best_effort"
+                 ; "content_max_chars", `Int content_max_chars
+                 ; "content_timeout", `Int content_timeout
+                 ; "content_result_count", `Int content_ok_count
+                 ; "content_engine_text_count", `Int content_engine_text_count
+                 ; "content_error_count", `Int content_error_count
+                 ; ( "content_text",
+                     `String
+                       (render_content_text
+                          ~content_max_chars
+                          ~content_timeout
+                          ~content_ok_count
+                          ~content_engine_text_count
+                          ~content_error_count
+                          result_fields
+                          (List.map
+                             (fun (hit, content) ->
+                                hit, content_fields ~content_max_chars hit content)
+                             contents)) )
+                 ]
+             in
+             `Assoc (assoc_replace "result" (`Assoc result_fields) fields)
            in
-           `Assoc (assoc_replace "result" (`Assoc result_fields) fields)
+           Tool_misc_web_fetch.widest_answer ~fits_ceiling ~max_chars:content_max_chars
+             ~store:with_full_texts_stored ~answer contents
        | _ -> data)
   | _ -> data
 
-let handle ?base_path ~host ~tool_name ~start_time args =
+let handle ?base_path ~fits_ceiling ~host ~tool_name ~start_time args =
   if not (get_bool args "includeContent" false) then
     Tool_misc_web_search.handle ~host ~tool_name ~start_time args
   else
@@ -316,4 +304,5 @@ let handle ?base_path ~host ~tool_name ~start_time args =
       |> clamp_int ~min:1 ~max:60
     in
     Tool_misc_web_search.handle_with_rows ~host ~tool_name ~start_time args
-      ~on_rows:(enrich_web_search_payload ?base_path ~content_max_chars ~content_timeout)
+      ~on_rows:
+        (enrich_web_search_payload ?base_path ~fits_ceiling ~content_max_chars ~content_timeout)

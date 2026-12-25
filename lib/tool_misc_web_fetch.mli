@@ -22,8 +22,18 @@ val validate_redirect_target : string -> (unit, string) result
     address, no RFC 6761 localhost name).  Exposed so the per-hop
     boundary can be exercised without a network round trip. *)
 
-val handle : ?base_path:string -> tool_name:string -> start_time:Tool_timing.started -> Yojson.Safe.t -> Tool_result.result
-(** [handle ~tool_name ~start_time args] handles [masc_web_fetch] tool dispatch.
+val handle :
+  ?base_path:string ->
+  fits_ceiling:(string -> bool) ->
+  tool_name:string ->
+  start_time:Tool_timing.started ->
+  Yojson.Safe.t ->
+  Tool_result.result
+(** [handle ~fits_ceiling ~tool_name ~start_time args] handles [masc_web_fetch]
+    tool dispatch. [fits_ceiling] says whether the reader is sent a message
+    whole ({!Tool_projection.within_ceiling}). A page whose message does not fit
+    comes back as a window of fewer characters than [maxChars], the most that
+    fit.
     Required: [url] (string, http/https only).
     Optional: [timeout] (int, clamped to [\[1, 60\]], default {!default_timeout_sec}).
     Optional: [extractMode] ("markdown" or "text", default "markdown").
@@ -95,6 +105,40 @@ val handle : ?base_path:string -> tool_name:string -> start_time:Tool_timing.sta
       authorize access to the resource. HTTP failures are not cached.
     - [Runtime_failure]: missing status, too many redirects, or no network
       context to resolve the host. *)
+
+type fetched
+(** A page that was fetched, as [maxChars] lets it come back. A web search with
+    page texts makes one answer of several, so it has them all before it sees
+    how much of each fits. *)
+
+val fetch :
+  ?base_path:string ->
+  tool_name:string ->
+  start_time:Tool_timing.started ->
+  Yojson.Safe.t ->
+  (fetched, Tool_result.result) result
+(** The page that the arguments of {!handle} name, from the cache or from the
+    site. [Error] is the failed result of {!handle}. *)
+
+val with_full_text_stored : fetched -> fetched
+(** Stores the text of a page that came back whole, so that {!answer_of} can
+    cut it. The full text of a window is stored already. *)
+
+val answer_of : fetched -> max_chars:int -> Yojson.Safe.t
+(** The [data] of {!handle} with at most [max_chars] characters of the page. A
+    page that came back whole and is not stored comes back whole. *)
+
+val widest_answer :
+  fits_ceiling:(string -> bool) ->
+  max_chars:int ->
+  store:('pages -> 'pages) ->
+  answer:('pages -> max_chars:int -> Yojson.Safe.t) ->
+  'pages ->
+  Yojson.Safe.t
+(** [answer pages ~max_chars] when [fits_ceiling] holds for its message.
+    Otherwise the pages are stored with [store], and [answer] is asked with the
+    most characters whose message fits. When none does, it is asked with
+    [max_chars]. *)
 
 type fetch_response =
   { http_status : int option

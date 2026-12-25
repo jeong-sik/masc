@@ -11,5 +11,6 @@ Print Assumptions what_the_newsroom_decided_stays.
 Print Assumptions nobody_decides_on_words_that_are_gone.
 Print Assumptions the_newsroom_decides_once.
 Print Assumptions only_what_the_newsroom_wrote_is_offered.
+Print Assumptions what_was_tidied_away_is_not_offered_again.
 Print Assumptions the_transcript_does_not_reach_a_presenter.
 Print Assumptions handed_on_the_transcript_would_reach_a_presenter.

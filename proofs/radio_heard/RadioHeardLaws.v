@@ -419,14 +419,20 @@ Qed.
 
 (** ---- What a presenter gets ---- *)
 
+(** A piece without its passage cannot be compared with anything, so nobody
+    could accept a script about it. *)
 Definition offered {text piece : Type} (now : nat) (chosen : bool)
     (k : kept text piece) : option piece :=
   if in_use now chosen (k_until k)
-  then match k_decision k with
-       | Some d =>
-           match d with
-           | Wrote p => Some p
-           | Passed_over => None
+  then match k_passage k with
+       | Some _ =>
+           match k_decision k with
+           | Some made =>
+               match made with
+               | Wrote p => Some p
+               | Passed_over => None
+               end
+           | None => None
            end
        | None => None
        end
@@ -435,25 +441,50 @@ Definition offered {text piece : Type} (now : nat) (chosen : bool)
 Theorem only_what_the_newsroom_wrote_is_offered :
   forall (text piece : Type) now chosen (k : kept text piece) p,
   offered now chosen k = Some p ->
-  k_decision k = Some (Wrote p) /\ chosen = true /\ now < k_until k.
+  k_decision k = Some (Wrote p) /\ k_passage k <> None /\
+  chosen = true /\ now < k_until k.
 Proof.
   intros text piece now chosen k p. unfold offered.
   destruct (in_use now chosen (k_until k)) eqn:Use; [ | discriminate].
+  destruct (k_passage k) as [passage | ]; [ | discriminate].
   destruct (k_decision k) as [d | ]; [ | discriminate].
   destruct d as [q | ]; [ | discriminate].
   intros H. injection H as H. subst q.
-  split; [reflexivity | apply in_use_iff; exact Use].
+  split; [reflexivity | split; [discriminate | ]].
+  apply in_use_iff. exact Use.
 Qed.
 
-(** Whatever was said in the programme, a presenter is offered the same. *)
+(** A programme that left the settings and came back brings no old piece with
+    it: the passage is gone. *)
+Theorem what_was_tidied_away_is_not_offered_again :
+  forall (text piece : Type) now chosen (k : kept text piece) later still,
+  chosen = false \/ k_until k <= now ->
+  offered later still (tidied now chosen k) = None.
+Proof.
+  intros text piece now chosen k later still H.
+  destruct (no_words_are_left_after_their_time text piece now chosen k H)
+    as [_ Gone].
+  unfold offered. rewrite Gone.
+  destruct (in_use later still (k_until (tidied now chosen k))); reflexivity.
+Qed.
+
+(** Whatever was said in the programme, a presenter is offered the same. Only
+    whether there still is a passage counts. *)
 Theorem the_transcript_does_not_reach_a_presenter :
   forall (text other piece : Type) now chosen
          (a : kept text piece) (b : kept other piece),
   k_until a = k_until b -> k_decision a = k_decision b ->
+  (k_passage a = None <-> k_passage b = None) ->
   offered now chosen a = offered now chosen b.
 Proof.
   intros text other piece now chosen a b Until Decision. unfold offered.
-  rewrite Until, Decision. reflexivity.
+  rewrite Until, Decision.
+  destruct (k_passage a) as [s | ]; destruct (k_passage b) as [t | ];
+    intros [There Back].
+  - reflexivity.
+  - discriminate (Back eq_refl).
+  - discriminate (There eq_refl).
+  - reflexivity.
 Qed.
 
 (** A station that hands on the words while there is no piece. *)
@@ -467,9 +498,11 @@ Definition hands_the_words_on {text : Type} (now : nat) (chosen : bool)
 Theorem handed_on_the_transcript_would_reach_a_presenter :
   exists a b : kept nat nat,
   k_until a = k_until b /\ k_decision a = k_decision b /\
+  (k_passage a = None <-> k_passage b = None) /\
   hands_the_words_on 0 true a <> hands_the_words_on 0 true b.
 Proof.
   exists (Build_kept 1 (Some 1) None None), (Build_kept 1 (Some 2) None None).
   split; [reflexivity | split; [reflexivity | ]].
+  split; [split; intros _; reflexivity | ].
   intros H. vm_compute in H. discriminate H.
 Qed.

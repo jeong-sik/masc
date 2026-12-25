@@ -117,9 +117,13 @@ let decided now chosen v k =
 
 let offered now chosen k =
   if in_use now chosen k.k_until
-  then (match k.k_decision with
-        | Some d -> (match d with
-                     | Wrote p -> Some p
-                     | Passed_over -> None)
+  then (match k.k_passage with
+        | Some _ ->
+          (match k.k_decision with
+           | Some made ->
+             (match made with
+              | Wrote p -> Some p
+              | Passed_over -> None)
+           | None -> None)
         | None -> None)
   else None

@@ -2467,6 +2467,9 @@ let internal_descriptors : t list =
      operator reads the report before any execute deletes volumes. *)
   ; masc_misc_descriptor ~keeper_model_projection:Operator_only
        "sandbox_volume_gc" "masc_sandbox_volume_gc"
+  (* Whose files a Keeper works on is the operator's to say. *)
+  ; masc_misc_descriptor ~keeper_model_projection:Operator_only
+       "sandbox_volume_choose_again" "masc_sandbox_volume_choose_again"
   (* The ask chain — store, operator surfaces, answer→wake — was reachable
      only from the MCP lane: nothing in this registry named the tools, so the
      agent-core lane never advertised them and could not dispatch a call.

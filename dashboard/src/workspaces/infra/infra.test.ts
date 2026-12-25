@@ -1606,7 +1606,7 @@ describe('workspaces/infra', () => {
           })
       }
       if (url === '/api/v1/repositories/discover' && method === 'POST') {
-        return jsonResponse({ repositories: repos })
+        return jsonResponse({ total: 0 })
       }
       if (url === '/api/v1/repositories/repo-1' && method === 'DELETE') {
         repos = []

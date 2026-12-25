@@ -3165,6 +3165,35 @@ let test_keeper_settles_and_resumes () =
          (held_contexts (load_state base_path) = []))
 ;;
 
+(* Claude Code takes a changed tool list in a running conversation, so the
+   Keeper goes on in it. *)
+let test_a_changed_tool_list_keeps_the_conversation () =
+  let base_path = temp_workspace () in
+  let tool ?(description = "Return a fixture marker") name =
+    Agent_core.Tool.create ~name ~description ~parameters:[]
+      (fun _ ->
+        Ok { Agent_core.Types.content = "unused"; content_blocks = None; _meta = None })
+  in
+  Fun.protect ~finally:(fun () -> cleanup_tree base_path) (fun () ->
+    with_fixture
+      [ Emit (assistant ~turn_id:"turn" "ANSWER")
+      ; Emit (result ~turn_id:"turn" "ANSWER")
+      ]
+      (fun cli_path ->
+        let session tools =
+          match run_keeper_turn ~tools ~base_path ~cli_path ~goal:"GO" () with
+          | Ok turn -> turn.session_id
+          | Error error -> fail (Agent_core.Error.to_string error)
+        in
+        let first = session [ tool "probe_a" ] in
+        List.iter
+          (fun (label, tools) -> check string label first (session tools))
+          [ "a tool came", [ tool "probe_a"; tool "probe_b" ]
+          ; "a tool went", [ tool "probe_b" ]
+          ; "a text changed", [ tool ~description:"Another text" "probe_b" ]
+          ]))
+;;
+
 (* The historical task reference only exists on a resume of the operation's
    own vendor session, so it has to ride in the resume prompt too: the system
    prompt file it used to land in is not what a resumed session reads. *)
@@ -8571,6 +8600,8 @@ let () =
             test_start_authority_is_user_context_not_standing_system
         ; test_case "actual argument Start and held Resume" `Quick test_actual_start_demotes_arguments_but_resume_keeps_them_held
         ; test_case "settles and resumes" `Quick test_keeper_settles_and_resumes
+        ; test_case "a changed tool list keeps the conversation" `Quick
+            test_a_changed_tool_list_keeps_the_conversation
         ; test_case "blank completion completes and keeps the session" `Quick
             test_blank_completion_completes_and_keeps_session
         ; test_case "resume prompt carries the task reference" `Quick

@@ -311,7 +311,7 @@ type viewer =
 | 6. claim 과 재개 | `claim_next`(`:1881-1947`), `resume_direct_checkpoint`(`:2672-2704`), `Keeper_direct_checkpoint_continuation.load` 와 consume(`:43-83`) | 없음. 재개한 run 의 carrier 만 `Owner_and_unowned` 로 영수증을 읽어요(4.3) |
 | 7. 끝 | `settle_after_turn` 이 `Completed` 일 때만 지워요(`keeper_client_tool_outbox.ml:603-607`). `Settle` | `Settle` 이 `receipt_obligations` 를 비워요. `gate_obligations` 는 그대로 둬요(2.3) |
 
-- **[사실]** 공식 클라이언트는 `defer_official` 이 이미 있어요. 기다린 작업은 그 클라이언트의 세션이 그대로이고 도구가 같으면 세션의 마지막 턴 뒤에서 이어 가요. 그 사이 다른 턴이 그 세션에서 돌았어도 이어 가요. 세션이 없어졌거나 다른 세션으로 바뀌었거나 도구가 달라졌으면 그 까닭을 적고 끝나요(`Keeper_receipt_wait_state_laws.Place.resume`). ACP 클라이언트가 옛 세션을 다시 열지 못해도 까닭을 적고 끝나요.
+- **[사실]** 공식 클라이언트는 `defer_official` 이 이미 있어요. 기다린 작업은 그 클라이언트의 세션이 그대로이고 도구가 같으면 세션의 마지막 턴 뒤에서 이어 가요. 그 사이 다른 턴이 그 세션에서 돌았어도 이어 가요. 세션이 없어졌거나 다른 세션으로 바뀌었거나 도구가 달라졌으면 그 까닭을 적고 끝나요(`Keeper_receipt_wait_state_laws.Place.resume`). Claude Code 는 시작할 때마다 도구 목록을 다시 읽으므로, 도구만 달라졌으면 이어 가요. ACP 클라이언트가 옛 세션을 다시 열지 못해도 까닭을 적고 끝나요.
 - **[사실]** 재개 뒤 첫 요청의 입력은 체크포인트와 영수증 carrier 예요. 도는 중 입력은 바뀌지 않아요(부모 RFC 4.2).
 
 ## 7. hard cut

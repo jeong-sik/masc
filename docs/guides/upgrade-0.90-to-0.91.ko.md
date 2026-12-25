@@ -140,6 +140,10 @@ kind {
 | `duration_240m` | `minutes`의 `240` |
 | `provider:` 뒤의 이름 | `label`의 그 이름. masc가 아는 한도이면 `limit`에 종류도 나옵니다 |
 
+**Kimi 요금제의 한도는 이름도 바뀝니다** (#62812). `usage (provider resetTime)`이 `usage (provider reset time)`이 됩니다.
+전에 저장한 기록과 계정의 한도에도 새 이름으로 나옵니다. 이 이름을 글자로 비교하는 앱은 새 이름으로 고치거나,
+`limit`이 `WHOLE_PLAN`인지 봅니다.
+
 **모델 화면의 한도 종류 `ModelUsageWindow`에 값 14개가 더해집니다** (#62711, #62785). 전에는 `OTHER`로 나오던 한도가
 `MONTH`, `BALANCE`, `KEY_SPEND` 같은 이름으로 나옵니다. `OTHER`는 masc가 모르는 한도에만 남습니다. `OTHER`를 찾거나
 값을 모두 나열한 앱은 고칩니다.

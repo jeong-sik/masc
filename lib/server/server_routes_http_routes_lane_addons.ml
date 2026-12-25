@@ -998,10 +998,8 @@ let register_delivery ~sw ~clock =
         ~allow_unregistered_for_admin:false
         ~keeper:keeper_name_str
     with
-    | Keeper_access.Denied_access -> Error "caller is not authorized for this Keeper"
-    | Keeper_access.Denied_pat_lacks_own_keeper ->
-      Error (Auth_gate.reason_to_string Auth_gate.Pat_scope_lacks_own_keeper)
-    | Keeper_access.Allowed ->
+    | Error denial -> Error (Keeper_access.denial_to_string denial)
+    | Ok () ->
       (match current_server_state () with
        | None -> Error "server state is unavailable for Keeper evidence delivery"
        | Some state ->

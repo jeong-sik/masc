@@ -35,12 +35,7 @@ let require_reads_keeper (auth : authorized) :
 let require_readable_keeper (auth : authorized) keeper :
     (unit, Gql_field_error.t) result =
   let* reads_keeper = require_reads_keeper auth in
-  if not (reads_keeper keeper) then
-    Error
-      (Gql_field_error.Forbidden "caller is not authorized for this Keeper")
-  else if not (Keeper_config.validate_name keeper) then
-    Error (Gql_field_error.Failed (Keeper_config.invalid_name_error keeper))
-  else Ok ()
+  Graphql_keeper_access.readable ~reads_keeper keeper
 
 let require_sandbox_logs_access (auth : authorized) keeper :
     (unit, Gql_field_error.t) result =
@@ -52,18 +47,8 @@ let require_sandbox_logs_access (auth : authorized) keeper :
           (Gql_field_error.Failed
              "Keeper authorization state is not configured")
   in
-  if
-    not
-      (Keeper_access.check ~state ~caller:(Keeper_access.Caller auth.caller)
-         ~scope:Keeper_access_scope.Sandbox_or_stop ~keeper)
-  then
-    Error
-      (Gql_field_error.Forbidden "caller is not authorized for this Keeper")
-  else if not (Keeper_access.pat_allows_keeper_mutation auth.caller) then
-    Error
-      (Gql_field_error.Forbidden
-         (Auth_gate.reason_to_string Auth_gate.Pat_scope_lacks_own_keeper))
-  else Ok ()
+  Graphql_keeper_access.permitted ~state ~caller:auth.caller
+    ~scope:Keeper_access_scope.Sandbox_or_stop keeper
 
 (* ========================================================================= *)
 (* Query.dashboardLogs (/api/v1/dashboard/logs)                              *)
@@ -431,8 +416,7 @@ let read_keeper_memory_health ~(auth : authorized) ~keeper :
   match Option.map String.trim keeper with
   | Some "" -> Error (Gql_field_error.Failed "keeper is empty")
   | Some keeper when not (reads_keeper keeper) ->
-      Error
-        (Gql_field_error.Forbidden "caller is not authorized for this Keeper")
+      Error (Graphql_keeper_access.refused Keeper_access.Denied_access)
   | Some keeper ->
       let reading =
         on_worker (fun () -> Keeper_memory_health.read_row ~base_path ~keeper)

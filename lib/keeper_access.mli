@@ -1,7 +1,6 @@
 (** Who may read or move a Keeper (RFC keeper-events-reach-their-readers D4,
-    D6, D7). HTTP routes and hub events ask this one judgment, through
-    [Server_auth_context.check_keeper_access]; MCP calls and Keeper turns
-    join it in layer 9. It reads the caller, the authorization state, and the
+    D6, D7). HTTP routes, GraphQL fields, hub events, MCP calls and Keeper
+    turns ask this one judgment. It reads the caller, the authorization state, and the
     runtime configuration the server published; nothing of the HTTP layer. *)
 
 (** Who asks. *)
@@ -117,12 +116,27 @@ val check_in_process
   -> keeper:string
   -> bool
 
-(** Outcome of judging one named Keeper tool call against a single snapshot of
-    the process's authorization state. *)
-type keeper_judgment =
-  | Allowed
+(** Why a caller may not act on a Keeper. *)
+type denial =
   | Denied_access
+      (** The caller has no such right on the Keeper, or the authorization state
+          could not be read. A PAT that does not carry an administrator's right
+          on an Operator Keeper is denied here too. *)
   | Denied_pat_lacks_own_keeper
+      (** The person has the right on their own Keeper and their PAT does not
+          carry it. *)
+
+(** The sentence every surface answers a denial with. *)
+val denial_to_string : denial -> string
+
+(** {!check}, and for every scope but [Private_read] of a [Caller] also
+    {!pat_allows_keeper_mutation}. *)
+val judge
+  :  state:Authz_state.t
+  -> caller:caller
+  -> scope:Keeper_access_scope.t
+  -> keeper:string
+  -> (unit, denial) result
 
 (** Judges [caller] for [scope] on [keeper] against a single read of the
     published authorization zone. When [allow_unregistered_for_admin] is [true]
@@ -134,7 +148,7 @@ val judge_named_keeper
   -> scope:Keeper_access_scope.t
   -> allow_unregistered_for_admin:bool
   -> keeper:string
-  -> keeper_judgment
+  -> (unit, denial) result
 
 (** Fallback [caller] derived from an admitted {!Auth.request_principal} when a
     direct in-process caller (such as a unit test) invokes MCP dispatch without

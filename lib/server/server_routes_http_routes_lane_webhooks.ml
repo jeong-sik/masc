@@ -371,14 +371,6 @@ let declaration_webhooks_json ~base_path ~can_provision_installation ~can_provis
     "bindings", `List bindings;
   ]
 
-let can_mutate_keeper keeper =
-  match Server_auth_context.current () with
-  | Some { caller; state = authz } ->
-      Server_auth_context.check_keeper_access ~state:authz ~caller
-        ~scope:Server_auth_context.Private_mutate ~keeper
-      && Keeper_access.pat_allows_keeper_mutation caller
-  | None -> Server_auth.request_credential_standing () = Server_auth.Operator_credential
-
 let list_webhooks state _actor request reqd =
   let query = read_query request in
   let filter_result =
@@ -398,7 +390,7 @@ let list_webhooks state _actor request reqd =
         | Some { caller; _ } -> Server_auth_context.is_admin_session caller
         | None -> Server_auth.request_credential_standing () = Server_auth.Operator_credential
       in
-      let can_provision_keeper = can_mutate_keeper in
+      let can_provision_keeper = Server_auth_gate_wrappers.caller_mutates_keeper in
       let snapshot =
         Systhread_host.run ~label:"lane-addon-webhook-inventory" (fun () ->
           Lane_addon_config.load
@@ -539,7 +531,7 @@ let poke_inbound_webhook state _actor request reqd =
           let config = Mcp_server.workspace_config state in
           match
             Ingress.poke ~config ~installation_id ~binding_id ~expected_source_revision
-              ~can_trigger_keeper:can_mutate_keeper ~payload
+              ~can_trigger_keeper:Server_auth_gate_wrappers.caller_mutates_keeper ~payload
           with
           | Ok { event_id; acceptance; handoff } ->
               let state_str =
@@ -662,7 +654,7 @@ let caller_mutable_keepers config =
             List.sort_uniq String.compare (persisted @ configured))
         else []
   in
-  List.filter can_mutate_keeper candidates
+  List.filter Server_auth_gate_wrappers.caller_mutates_keeper candidates
 
 let remote_webhook_targets state _actor request reqd =
   let query = read_query request in
@@ -834,11 +826,11 @@ let register_remote_webhook state _actor request reqd =
             | Register_github { installation_id; binding_id; expected_source_revision; request = gh_req } ->
                 Server_webhook_remote_register.register_github
                   ~config ~installation_id ~binding_id ~expected_source_revision
-                  ~allow_keeper:can_mutate_keeper ~request:gh_req ()
+                  ~allow_keeper:Server_auth_gate_wrappers.caller_mutates_keeper ~request:gh_req ()
             | Register_linear { installation_id; binding_id; expected_source_revision; request = lin_req } ->
                 Server_webhook_remote_register.register_linear
                   ~config ~installation_id ~binding_id ~expected_source_revision
-                  ~allow_keeper:can_mutate_keeper ~request:lin_req ()
+                  ~allow_keeper:Server_auth_gate_wrappers.caller_mutates_keeper ~request:lin_req ()
           in
           match result with
           | Ok receipt ->

@@ -21,7 +21,7 @@ let load_turn (auth : authorized) ({ keeper_name; turn_ref } : Graphql_node_ref.
   | None -> Graphql_node_ref.Failed read_judge_missing
   | Some _ when not (Keeper_config.validate_name keeper_name) -> Graphql_node_ref.Hidden
   | Some reads_keeper when not (reads_keeper keeper_name) ->
-      Graphql_node_ref.Forbidden "caller is not authorized for this Keeper"
+      Graphql_node_ref.Forbidden (Keeper_access.denial_to_string Keeper_access.Denied_access)
   | Some _ -> (
       match
         Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->

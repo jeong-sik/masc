@@ -271,6 +271,9 @@ let test_permissions_and_keeper_access_policy () =
     "worker read-only PAT lacking Manage_own_keeper denied own keeper sandbox"
     (exec_ok ~config ~caller:read_only_worker_pat ~authz_state
        (keeper_query "worker-keeper"));
+  check_forbidden "the same PAT is denied the Keeper's tools"
+    (exec_ok ~config ~caller:read_only_worker_pat ~authz_state
+       "{ dashboardTools(keeper: \"worker-keeper\") { __typename } }");
   check_forbidden
     "admin PAT with Effect_scope.all (not naming Manage_operator_keeper) denied operator keeper"
     (exec_ok ~config ~caller:admin_pat ~authz_state (keeper_query "op-keeper"));
@@ -280,6 +283,19 @@ let test_permissions_and_keeper_access_policy () =
   check_forbidden "player denied Query.keeperSandbox"
     (exec_ok ~config ~caller:player_session ~authz_state
        (keeper_query "worker-keeper"))
+
+(* A caller who may not read the Keeper is not told that the name is malformed. *)
+let test_the_right_is_asked_before_the_name () =
+  let malformed = "not a name" in
+  let ask allowed =
+    Graphql_keeper_access.readable ~reads_keeper:(Fun.const allowed) malformed
+  in
+  Alcotest.(check bool) "an unreadable name is refused" true
+    (ask false = Error (Graphql_keeper_access.refused Keeper_access.Denied_access));
+  Alcotest.(check bool) "a readable name that is no Keeper name is an error" true
+    (ask true
+     = Error
+         (Gql_field_error.Failed (Keeper_config.invalid_name_error malformed)))
 
 let test_standalone_fallback_fleet_and_keeper_lookup () =
   with_workspace @@ fun ~base_path ~config ->
@@ -906,6 +922,8 @@ let () =
     ; ( "permissions_and_keeper_access"
       , [ Alcotest.test_case "field_permissions, CanAdmin, Sandbox_or_stop, PAT scopes"
             `Quick test_permissions_and_keeper_access_policy
+        ; Alcotest.test_case "the right is asked before the name" `Quick
+            test_the_right_is_asked_before_the_name
         ] )
     ; ( "standalone_fallback"
       , [ Alcotest.test_case "warm fallback fleet snapshot and per-keeper lookups"

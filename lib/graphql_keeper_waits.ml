@@ -362,13 +362,8 @@ let read_readable_keeper ?(submit = Domain_pool_ref.submit_io_or_inline) ~name
   match live.Graphql_request_context.reads_keeper with
   | None -> Error (Gql_field_error.Failed "Keeper read judge is not configured")
   | Some reads_keeper ->
-      if not (reads_keeper keeper) then
-        Error
-          (Gql_field_error.Forbidden
-             "caller is not authorized for this Keeper")
-      else if not (Keeper_config.validate_name keeper) then
-        Error (Gql_field_error.Failed (Keeper_config.invalid_name_error keeper))
-      else Ok (submit ~name read)
+      Graphql_keeper_access.readable ~reads_keeper keeper
+      |> Result.map (fun () -> submit ~name read)
 
 (* One Keeper's waiting inventory: the rows the Keeper waits on beside the
    rows no Keeper owns. [source] and [wakeProducer] carry the names the

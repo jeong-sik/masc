@@ -55,7 +55,12 @@ val with_human_member
   -> on_member:(Auth_gate.authenticated -> Authz_state.t -> unit)
   -> unit
 
-(** Guard a Keeper-scoped handler using {!Server_auth_context.check_keeper_access}.
+(** Whether the caller of the current request may change this Keeper
+    ({!Keeper_access.judge} for [Private_mutate]): what a read tells its caller
+    about the buttons that would answer 403. *)
+val caller_mutates_keeper : string -> bool
+
+(** Guard a Keeper-scoped handler using {!Keeper_access.judge}.
     Runs [allowed ()] when authorized, and answers 403 otherwise. *)
 val with_keeper_access
   :  Http_reqd.t

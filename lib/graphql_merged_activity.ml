@@ -135,14 +135,8 @@ let require_keeper_scope ~(auth : authorized) ~keeper_filter =
       match keeper_filter with
       | None -> Ok (judge, None)
       | Some name ->
-          if not (Keeper_config.validate_name name) then
-            Error
-              (Gql_field_error.Failed (Keeper_config.invalid_name_error name))
-          else if not (judge name) then
-            Error
-              (Gql_field_error.Forbidden
-                 "caller is not authorized for this Keeper")
-          else Ok (judge, Some name))
+          Graphql_keeper_access.readable ~reads_keeper:judge name
+          |> Result.map (fun () -> judge, Some name))
 
 let readable_keeper_names ~(config : Workspace.config) ~reads_keeper
     ~keeper_filter =

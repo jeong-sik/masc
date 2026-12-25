@@ -226,9 +226,10 @@ let caller_answers_keeper (live : Graphql_request_context.live_ctx) keeper =
   match live.Graphql_request_context.authz_state with
   | None -> false
   | Some state ->
-      Keeper_access.check ~state ~caller:(Keeper_access.Caller live.Graphql_request_context.caller)
-        ~scope:Keeper_access_scope.Private_mutate ~keeper
-      && Keeper_access.pat_allows_keeper_mutation live.Graphql_request_context.caller
+      Result.is_ok
+        (Keeper_access.judge ~state
+           ~caller:(Keeper_access.Caller live.Graphql_request_context.caller)
+           ~scope:Keeper_access_scope.Private_mutate ~keeper)
 
 (* The root field whose check each Node type takes (RFC every-entity-is-a-node
    §3.1 point 2). [node(id:)] and every edge to the type ask a caller what this

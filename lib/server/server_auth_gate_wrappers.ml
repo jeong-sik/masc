@@ -138,19 +138,31 @@ let with_human_member reqd ~on_member =
     else respond_forbidden reqd "member access requires an active workspace member"
 ;;
 
-let with_keeper_access reqd ~scope ~keeper f =
+let caller_mutates_keeper keeper =
   match Ctx.current () with
-  | None -> respond_forbidden reqd "caller is not authorized for this Keeper"
   | Some { Ctx.caller; state } ->
-    if not (Ctx.check_keeper_access ~state ~caller ~scope ~keeper)
-    then respond_forbidden reqd "caller is not authorized for this Keeper"
-    else if
-      (match scope with
-       | Ctx.Private_read -> false
-       | Ctx.Private_mutate | Ctx.Sandbox_or_stop | Ctx.Operator_admin -> true)
-      && not (Keeper_access.pat_allows_keeper_mutation caller)
-    then Ctx.respond reqd (Ctx.gate_error_answer Auth_gate.Pat_scope_lacks_own_keeper)
-    else f ()
+    Result.is_ok
+      (Keeper_access.judge
+         ~state
+         ~caller:(Keeper_access.Caller caller)
+         ~scope:Keeper_access_scope.Private_mutate
+         ~keeper)
+  | None -> false
+;;
+
+let with_keeper_access reqd ~scope ~keeper f =
+  let judged =
+    match Ctx.current () with
+    | None -> Error Keeper_access.Denied_access
+    | Some { Ctx.caller; state } ->
+      Keeper_access.judge ~state ~caller:(Keeper_access.Caller caller) ~scope ~keeper
+  in
+  match judged with
+  | Ok () -> f ()
+  | Error (Keeper_access.Denied_access as denial) ->
+    respond_forbidden reqd (Keeper_access.denial_to_string denial)
+  | Error Keeper_access.Denied_pat_lacks_own_keeper ->
+    Ctx.respond reqd (Ctx.gate_error_answer Auth_gate.Pat_scope_lacks_own_keeper)
 ;;
 
 let run_authorized_state
@@ -385,7 +397,12 @@ let decide_keeper_subpath ~scope ~keeper request =
      | Error reason -> Error reason
      | Ok (Auth_gate.Authenticated caller, authz_state, (_ : Auth_gate.request)) ->
        if not (Ctx.check_keeper_access ~state:authz_state ~caller ~scope ~keeper)
-       then Error (Refused (Ctx.refused Login_routes.Forbidden_403 "caller is not authorized for this Keeper"))
+       then
+         Error
+           (Refused
+              (Ctx.refused
+                 Login_routes.Forbidden_403
+                 (Keeper_access.denial_to_string Keeper_access.Denied_access)))
        else if is_unsafe && not (Keeper_access.pat_allows_keeper_mutation caller)
        then Error (Refused (Ctx.gate_error_answer Auth_gate.Pat_scope_lacks_own_keeper))
        else Ok (caller, authz_state)

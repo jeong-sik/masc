@@ -684,7 +684,7 @@ let make_grant_fields ~authorize =
         let* keeper = Name.of_string keeper_name |> Result.map_error Gql_field_error.failed in
         let* () =
           if reads_keeper keeper_name then Ok ()
-          else Error (Gql_field_error.Forbidden "Keeper is not readable by this caller.")
+          else Error (Graphql_keeper_access.refused Keeper_access.Denied_access)
         in
         let* () =
           Storage.validate_name storage
@@ -743,7 +743,7 @@ let make_grant_fields ~authorize =
         let* keeper = Name.of_string keeper_name |> Result.map_error Gql_field_error.failed in
         let* () =
           if reads_keeper keeper_name then Ok ()
-          else Error (Gql_field_error.Forbidden "Keeper is not readable by this caller.")
+          else Error (Graphql_keeper_access.refused Keeper_access.Denied_access)
         in
         let* () =
           Storage.validate_name storage

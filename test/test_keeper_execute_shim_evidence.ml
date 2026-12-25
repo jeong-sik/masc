@@ -574,6 +574,19 @@ let test_a_relative_path_is_read_from_the_endpoint_folder () =
     ["/srv/masc/playground/receipt-owner/checkout"]
     (List.map (text "cwd") (requests ()))
 
+(* A call that waits for no approval runs once, in the box that only observes,
+   and what it answers there is the result. That run is judged by the same
+   names. *)
+let test_an_observed_run_reads_a_relative_path_the_same_way () =
+  with_workspace ~private_home:true ~response_kind:"recorded" @@ fun _execute requests run _base_path ->
+  List.iter (fun argv -> ignore (run ~cwd:"checkout" ~always_allow:false argv))
+    [ ["cp"; "notes.txt"; "../notes.txt"]
+    ; ["sh"; "-c"; "cd $(git rev-parse --show-toplevel) && cp notes.txt ../../another-keeper/notes.txt"]
+    ];
+  check (list (pair string string)) "only the path in the Keeper's own root was tried"
+    ["observe", "/srv/masc/playground/receipt-owner/checkout"]
+    (List.map (fun row -> text "mode" row, text "cwd" row) (requests ()))
+
 let () =
   if Array.length Sys.argv > 1 && String.equal Sys.argv.(1) "--ssh-receipt-stub"
   then stub_main ()
@@ -584,6 +597,7 @@ let () =
       test_case "a call without its stored result runs nothing" `Quick test_a_call_without_its_stored_result_runs_nothing;
       test_case "an approved call reads the stored result it named" `Quick test_an_approved_call_reads_the_stored_result_it_named;
       test_case "a relative path is read from the folder on the endpoint" `Quick test_a_relative_path_is_read_from_the_endpoint_folder;
+      test_case "an observed run reads a relative path the same way" `Quick test_an_observed_run_reads_a_relative_path_the_same_way;
       test_case "Observe result is reused without Effect redispatch" `Quick test_observe_result_is_reused_by_actual_owner;
       test_case "missing and malformed receipts preserve exit and streams" `Quick test_unavailable_receipt_does_not_erase_process_result;
       test_case "boxed observation publishes no unapproved content" `Quick test_box_observation_stream_hides_unapproved_content;

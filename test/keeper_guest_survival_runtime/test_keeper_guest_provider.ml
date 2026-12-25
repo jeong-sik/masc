@@ -134,7 +134,9 @@ let fixture_work_mount_response ~root guest =
          fixture probes those, and #54406 switched Apple guests to scoped
          workspace storage. *)
       (match volume_name with
-       | Some name when (name = legacy_name || name = scoped_name) && volume_exists name ->
+       | Some name when (name = legacy_name || name = scoped_name
+           || Microvm.is_numbered_work_volume_name ~base_path:root ~keeper_name:keeper name)
+          && volume_exists name ->
          "mounted\n"
        | Some _ | None -> "")
     | _ :: _ :: _ -> fail "fixture has duplicate work mount destinations"

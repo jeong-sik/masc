@@ -93,7 +93,8 @@ let test_volume_names_parse_back_to_their_keeper () =
     ; "masc-keeper-work-../escape"
     ; "masc-keeper-ws-ZZZZZZZZ-work-polisher" (* uppercase/non-hex workspace hash *)
     ; "masc-keeper-ws-abc-work-polisher" (* short workspace hash *)
-    ; "masc-keeper-ws-abcd1234-work-" (* empty keeper name *) ]
+    ; "masc-keeper-ws-abcd1234-work-" (* empty keeper name *)
+    ; "masc-keeper-ws-abcd1234-new-1-polisher" (* only the record says who uses it *) ]
 ;;
 
 (* The CLI lists volume objects, not the names-only fixture inputs below. *)

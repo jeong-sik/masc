@@ -6341,23 +6341,50 @@ let test_a_boot_does_not_delete_or_use_a_volume_whose_removal_is_unfinished () =
     (Volume_record.previous_keeper ~base_path ~created_at:second
        (volume_record ~base_path ~keeper_name)
      = Volume_record.Removal_unfinished);
+  let starts_on () =
+    match
+      M.resolve_apple_volume_names_with ~base_path ~keeper_name ~probe:(fun ~volume_name ->
+        if List.mem volume_name !listed then M.Volume_present else M.Volume_absent)
+    with
+    | Ok (`Workspace_scoped (volume, _) | `Legacy (volume, _)) -> volume
+    | Error detail -> Alcotest.fail detail
+  in
+  let numbered number =
+    Result.get_ok (M.numbered_work_volume_name ~base_path ~keeper_name ~number)
+  in
+  let boots created_at =
+    written (finish ~created_at ());
+    let volume = starts_on () in
+    written (Volume_record.note_in_use ~base_path ~keeper_name ~created_at ~volume);
+    listed := List.sort_uniq String.compare (volume :: !listed);
+    volume
+  in
+  let remove () =
+    Runtime.remove_apple_keeper_volumes_for_workspace_with
+      ~run ~timeout_sec:5.0 ~base_path ~keeper_name ()
+  in
   (* It could be deleted now, but a Keeper created under a version that does
      not read the record may have worked on it since. *)
   deletable := true;
-  (match finish () with
-   | Ok () -> Alcotest.fail "a new Keeper may start on the removed Keeper's files"
-   | Error detail ->
-     List.iter
-       (fun affix ->
-          Alcotest.(check bool) ("the refusal names " ^ affix) true
-            (Astring.String.is_infix ~affix detail))
-       [ work; Volume_record.path ~base_path ~keeper_name ]);
-  Alcotest.(check (list string)) "the boot does not delete the volume" [ work ] !listed;
-  (* The operator deletes it by hand. *)
-  listed := [];
-  written (finish ());
-  Alcotest.(check bool) "nothing is left to record" true
-    (volume_record ~base_path ~keeper_name = None)
+  Alcotest.(check string) "the new Keeper starts on another volume" (numbered 1) (boots second);
+  Alcotest.(check string) "and stays on it" (numbered 1) (boots second);
+  Alcotest.(check bool) "the old volume is still there" true (List.mem work !listed);
+  written (remove ());
+  Alcotest.(check (list string)) "removing the new Keeper deletes only its own volume" [ work ]
+    !listed;
+  let third = "2026-12-03T00:00:00Z" and fourth = "2026-12-04T00:00:00Z" in
+  Alcotest.(check string) "the next Keeper does not start on the old volume" (numbered 1)
+    (boots third);
+  deletable := false;
+  Alcotest.(check bool) "its removal fails too" true (Result.is_error (remove ()));
+  Alcotest.(check string) "a volume that is left keeps its number" (numbered 2) (boots fourth);
+  (* The operator deletes the others by hand. *)
+  listed := [ numbered 2 ];
+  deletable := true;
+  written (remove ());
+  Alcotest.(check (list string)) "nothing is left on disk" [] !listed;
+  Alcotest.(check string) "a free name of the workspace is used again" work
+    (boots "2026-12-05T00:00:00Z")
 ;;
 
 (* Each case removes a Keeper the way finalization does, with the older volume
@@ -6440,7 +6467,9 @@ let test_a_removal_that_could_not_be_recorded_in_full_hands_over_no_files () =
   in
   finalize ~base_path ~teardown:(Error "guest state unknown")
     ~remove:(remove ~base_path ~listing:(volumes [ work ]));
-  refused "no record of the volume";
+  written (finish ~base_path ~created_at:second ~present:[ work ]);
+  Alcotest.(check bool) "an unrecorded volume of the removed Keeper is set aside" true
+    (Volume_record.withheld (volume_record ~base_path ~keeper_name) ~volume:work);
   Sys.remove (Volume_record.path ~base_path ~keeper_name);
   written (finish ~base_path ~created_at:second ~present:[ work ]);
   written (Volume_record.note_in_use ~base_path ~keeper_name ~created_at:first ~volume:work);
@@ -6526,7 +6555,14 @@ let test_a_running_guests_volumes_are_read_from_its_mounts () =
     (observed legacy_work scoped_build);
   let other = named (M.scoped_build_volume_name ~base_path:"/tmp/ws-other" ~keeper_name) in
   check "another workspace's build volume is not this Keeper's" (Some legacy_work, None)
-    (observed legacy_work other)
+    (observed legacy_work other);
+  let numbered ~base_path = named (M.numbered_work_volume_name ~base_path ~keeper_name ~number:2) in
+  check "a numbered work volume" (Some (numbered ~base_path), Some scoped_build)
+    (observed (numbered ~base_path) scoped_build);
+  check "another workspace's numbered volume is not this Keeper's" (None, Some scoped_build)
+    (observed (numbered ~base_path:"/tmp/ws-other") scoped_build);
+  check "a number is only for the work volume" (Some scoped_work, None)
+    (observed scoped_work (numbered ~base_path))
 ;;
 
 let test_resolve_apple_volume_names_prefers_scoped_over_legacy () =

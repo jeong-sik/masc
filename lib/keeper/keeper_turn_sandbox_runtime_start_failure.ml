@@ -182,16 +182,21 @@ let microvm_start_failure_cause failure =
    booted with the legacy build volume too, and it is still adopted. *)
 let observed_apple_volume_names ~base_path ~keeper_name mounts =
   let module Plan = Keeper_microvm_boot_plan in
-  let mounted_at guest_root names =
+  let mounted_at ?(numbered = false) guest_root names =
     let names = List.filter_map Result.to_option names in
+    let named name =
+      List.mem name names
+      || (numbered
+          && Keeper_sandbox_microvm.is_numbered_work_volume_name ~base_path ~keeper_name name)
+    in
     List.find_map
       (function
         | Plan.Named_volume { name; destination }
-          when String.equal destination guest_root && List.mem name names -> Some name
+          when String.equal destination guest_root && named name -> Some name
         | Plan.Named_volume _ | Plan.Tmpfs _ | Plan.Host_dir _ -> None)
       mounts
   in
-  ( mounted_at Keeper_sandbox_microvm.work_volume_guest_root
+  ( mounted_at ~numbered:true Keeper_sandbox_microvm.work_volume_guest_root
       [ Keeper_sandbox_microvm.scoped_work_volume_name ~base_path ~keeper_name
       ; Keeper_sandbox_microvm.work_volume_name ~keeper_name
       ]

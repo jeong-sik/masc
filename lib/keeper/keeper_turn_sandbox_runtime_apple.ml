@@ -244,9 +244,10 @@ let prepare_apple_first_handoff ~timeout_sec (t : t) snapshot ~container_name =
      Error (Adopted_guest_volume_unverified "microvm guest readiness changed during build preparation"))
 
 (* A guest still up for a removed Keeper of this name has that Keeper's files
-   mounted. A record that cannot be read does not stop a running guest: the
+   mounted, and one an older version started may be on a volume this Keeper no
+   longer uses. A record that cannot be read does not stop a running guest: the
    next boot refuses on it. *)
-let holds_removed_keeper_files (t : t) ~work_volume_name =
+let holds_files_of_another_volume (t : t) ~work_volume_name =
   let base_path = t.config.base_path and keeper_name = t.meta.name in
   match Keeper_microvm_volume_record.load ~base_path ~keeper_name with
   | Ok record ->
@@ -366,9 +367,9 @@ let start_apple_microvm_container ~fs ~scope ~timeout_sec (t : t) =
              ~budget_sec:timeout_sec
          with
          | Keeper_microvm_agent_socket.Agent_answered
-           when holds_removed_keeper_files t ~work_volume_name:adoption_work_volume_name ->
+           when holds_files_of_another_volume t ~work_volume_name:adoption_work_volume_name ->
            Log.Keeper.info
-             "microvm guest replaced instead of adopted keeper=%s name=%s: it holds a removed Keeper's files"
+             "microvm guest replaced instead of adopted keeper=%s name=%s: its volume is not the one this Keeper uses"
              t.meta.name container_name;
            Ok `Boot
          | Keeper_microvm_agent_socket.Agent_answered -> Ok `Adopt

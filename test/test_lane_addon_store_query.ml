@@ -268,8 +268,12 @@ let retained_json (reference : Types.evidence) = `Assoc [
   "sha256", Option.fold ~none:`Null ~some:(fun value -> `String value) reference.sha256]
 (* What a server start an hour later does. *)
 let sweep root =
-  match Lane_addon_retained_gc.sweep_unreachable ~now:(Unix.gettimeofday () +. 3600.)
-          ~lane_addons_root:root () with
+  match
+    Result.bind
+      (Lane_addon_retained_gc.choose ~now:(Unix.gettimeofday () +. 3600.)
+         ~lane_addons_root:root ())
+      (fun chosen -> Lane_addon_retained_gc.delete chosen)
+  with
   | Ok (_ : Lane_addon_retained_gc.report) -> ()
   | Error detail -> fail detail
 (* Only the caller of [freeze] holds the bundle's path and digest. The records

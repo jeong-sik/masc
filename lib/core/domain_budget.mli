@@ -31,9 +31,10 @@ type error =
       ; read_pool : int
       ; execution_codec : int
       }
-      (** [MASC_EXECUTOR_DOMAIN_COUNT] asked for more shared pool workers than
-          the default would take: the limit after the fixed domains, the read
-          pool and the codec runtime, or 1 on a host too small for that. *)
+      (** [operator.executor_domain_count] of runtime.toml asked for more shared
+          pool workers than the default would take: the limit after the fixed
+          domains, the read pool and the codec runtime, or 1 on a host too small
+          for that. *)
 
 val execution_codec_domains : int
 (** Agent Core execution codec workers when the host has room: 2. *)

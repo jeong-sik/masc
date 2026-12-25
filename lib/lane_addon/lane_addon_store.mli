@@ -48,7 +48,7 @@ val write_sampling_blob : t -> string -> (Lane_addon_types.evidence, string) res
     recovery publication use the same digest of this call's original bytes. *)
 val preserve : t -> Lane_addon_types.evidence -> (unit, string) result
 (** Keeps retained evidence for a holder whose own note of the address
-    {!Lane_addon_retained_gc.sweep_unreachable} does not read: a caller that got
+    {!Lane_addon_retained_gc.choose} does not read: a caller that got
     a path, or a worker that logs the digest in its state directory. Writes a
     durable record that names the evidence below {!preserved_directory}, so the
     evidence, and everything it names, stays until that record is deleted, which

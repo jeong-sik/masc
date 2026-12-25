@@ -71,9 +71,9 @@ let within_limit t = total t <= t.limit
 let error_to_string = function
   | Override_exceeds_limit { override; limit; fixed; read_pool; execution_codec } ->
     Printf.sprintf
-      "MASC_EXECUTOR_DOMAIN_COUNT=%d with %d fixed, %d read pool and %d execution codec \
-       domains makes %d, above the limit of %d (Domain.recommended_domain_count () - 1); \
-       set it to %d or less"
+      "operator.executor_domain_count = %d in runtime.toml, with %d fixed, %d read pool and \
+       %d execution codec domains, makes %d, above the limit of %d \
+       (Domain.recommended_domain_count () - 1); set it to %d or less"
       override fixed read_pool execution_codec
       (override + fixed + read_pool + execution_codec)
       limit

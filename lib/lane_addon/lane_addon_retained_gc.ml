@@ -25,6 +25,8 @@ type retained_file = {
 (* A retained file as it is on disk, and the digests that are written in it. *)
 type inspected = { file : retained_file; stat : Unix.stats; names : string list }
 
+(* [forgotten]: the files that go, each removable when it was looked at.
+   [quiet]: a file has not been written for the grace window. *)
 type chosen = {
   forgotten : inspected list;
   kept : int;
@@ -154,39 +156,58 @@ let read_names ~buffer path (before : Unix.stats) =
 
 (* Folds [items] on [domains] domains, this one included: each takes the next
    item that nobody took, until none is left, and the folds of all of them come
-   back. A domain stops at the first refusal of [go_on] or [f]. The other domains
-   end with the fold, because the server starts its own ones later. *)
+   back. After a refusal of [go_on] or [f] on one domain, none takes another
+   item. The other domains end with the fold, whatever ends it: the server starts
+   its own ones later, and nothing may be deleted by then. *)
 let fold_on_domains ~domains ~go_on ~init ~f items =
   let items = Array.of_list items in
   let next = Atomic.make 0 in
-  let work () =
-    let buffer = Bytes.create (digest_length + read_size) in
-    let rec take folded =
+  let rec take ~buffer folded =
+    let index = Atomic.fetch_and_add next 1 in
+    if index >= Array.length items then Ok folded
+    else
       let* () = go_on () in
-      let index = Atomic.fetch_and_add next 1 in
-      if index >= Array.length items then Ok folded
-      else
-        let* folded = f ~buffer folded items.(index) in
-        take folded
+      let* folded = f ~buffer folded items.(index) in
+      take ~buffer folded
+  in
+  let work heap () =
+    let folded =
+      match
+        Minor_heap.apply heap;
+        take ~buffer:(Bytes.create (digest_length + read_size)) init
+      with
+      | folded -> folded
+      | exception exn -> Error (Printexc.to_string exn)
     in
-    take init
+    if Result.is_error folded then Atomic.set next (Array.length items);
+    folded
   in
-  let others =
-    List.init
-      (Int.max 0 (Int.min (Array.length items) domains - 1))
-      (fun _ ->
-        Domain.spawn (fun () ->
-            Minor_heap.apply Minor_heap.Server;
-            work ()))
+  (* The host can refuse a domain its thread, and a refusal of the system is not
+     the [Failure] of the runtime. Fewer domains than asked for take longer, and
+     fold the same items. *)
+  let rec spawn others count =
+    if count <= 0 then others
+    else
+      match Domain.spawn (work Minor_heap.Server) with
+      | other -> spawn (other :: others) (count - 1)
+      | exception (_ : exn) -> others
   in
-  let mine = work () in
+  (* What ended a domain outside [work] is an error of its fold, and the rest are
+     still joined. *)
+  let join other =
+    match Domain.join other with
+    | folded -> folded
+    | exception exn -> Error (Printexc.to_string exn)
+  in
+  let others = spawn [] (Int.min (Array.length items) domains - 1) in
+  let mine = work Minor_heap.Runtime_default () in
   List.fold_left
     (fun folds fold ->
       let* folds = folds in
       let* fold = fold in
       Ok (fold :: folds))
     (Ok [])
-    (mine :: List.map Domain.join others)
+    (mine :: List.map join others)
 
 (* One entry of the live store: the digests in a file, or what a directory
    holds. *)
@@ -312,8 +333,8 @@ let choose ?(now = Unix.gettimeofday ()) ?(in_flight_grace_sec = 300.0)
   else if (not (Float.is_finite in_flight_grace_sec)) || in_flight_grace_sec < 0.0 then
     Error "in_flight_grace_sec must be finite and non-negative"
   else
-    (* Phase 1: read what the records name, in every top-level entry except
-       retained blobs, retained sequences, and native worker state. *)
+    (* Read what the records name, in every top-level entry except retained
+       blobs, retained sequences, and native worker state. *)
     let* top_entries = list_optional_dir lane_addons_root in
     let* named =
       top_entries
@@ -321,8 +342,7 @@ let choose ?(now = Unix.gettimeofday ()) ?(in_flight_grace_sec = 300.0)
       |> List.map (Filename.concat lane_addons_root)
       |> names_below ~domains ~go_on Names.empty
     in
-    (* Phase 2: look at every retained file, and read what the JSON ones
-       name. *)
+    (* Look at every retained file, and read what the JSON ones name. *)
     let* evidence =
       retained_files Evidence (Filename.concat lane_addons_root evidence_directory)
     in
@@ -339,9 +359,8 @@ let choose ?(now = Unix.gettimeofday ()) ?(in_flight_grace_sec = 300.0)
       (fun { file; names; stat = _ } ->
         Hashtbl.replace named_in file.digest (List.rev_append names (names_of file.digest)))
       inspected;
-    (* Phase 3: the proved rule says which files go. Validate every file that
-       no record leads to before any is unlinked, so safety errors fail closed
-       with zero deletions. *)
+    (* The proved rule says which files go. Validate every file that no record
+       leads to, so safety errors fail closed with zero deletions. *)
     let quiet (stat : Unix.stats) = now -. stat.st_mtime >= in_flight_grace_sec in
     let euid = Unix.geteuid () in
     let* kept, just_written, forgotten =
@@ -364,80 +383,82 @@ let choose ?(now = Unix.gettimeofday ()) ?(in_flight_grace_sec = 300.0)
     in
     Ok { forgotten; kept; just_written; quiet }
 
-let delete ?(go_on = fun () -> Ok ()) { forgotten; kept = kept_files; just_written; quiet } =
-  let euid = Unix.geteuid () in
-  (* Phase 4: unlink the validated files and re-check identity and grace
-     right before unlink to guard against concurrent swaps. *)
-  let protected_in_flight = ref just_written in
-  let deleted_evidence_files = ref 0 in
-  let deleted_sequence_files = ref 0 in
-  let deleted_bytes = ref 0L in
-  let touched_shards = Hashtbl.create 32 in
-  let* () =
-    List.fold_left
-      (fun acc { file; stat = expected; names = _ } ->
-        let* () = acc in
-        let* () = go_on () in
-        let* stat = lstat file.path in
-        match stat with
-        | None -> Ok ()
-        | Some stat ->
-            let* () = validate_removable_file ~euid file.path stat in
-            if not (same_identity expected stat) then
-              Error
-                (Printf.sprintf "%s: retained file identity changed before unlink" file.path)
-            else if not (quiet stat) then (
-              incr protected_in_flight;
-              Ok ())
-            else
-              match Unix.unlink file.path with
-              | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok ()
-              | exception Unix.Unix_error (err, _, _) ->
-                  Error (Printf.sprintf "unlink %s: %s" file.path (Unix.error_message err))
-              | () ->
-                  (match file.area with
-                   | Evidence -> incr deleted_evidence_files
-                   | Sequences -> incr deleted_sequence_files);
-                  deleted_bytes := Int64.add !deleted_bytes (Int64.of_int expected.Unix.st_size);
-                  (match file.shard_dir with
-                   | Some shard_dir -> Hashtbl.replace touched_shards shard_dir ()
-                   | None -> ());
-                  Ok ())
-      (Ok ()) forgotten
-  in
-  (* Phase 5: prune shard subdirectories that became empty after unlinking. *)
-  let pruned_shard_dirs = ref 0 in
-  let shard_list =
-    Hashtbl.fold (fun shard_dir () acc -> shard_dir :: acc) touched_shards []
-    |> List.sort String.compare
-  in
-  let* () =
-    List.fold_left
-      (fun acc shard_dir ->
-        let* () = acc in
-        match Unix.rmdir shard_dir with
-        | () ->
-            incr pruned_shard_dirs;
-            Ok ()
-        | exception Unix.Unix_error ((Unix.ENOTEMPTY | Unix.ENOENT | Unix.EEXIST), _, _) ->
-            Ok ()
-        | exception Unix.Unix_error (err, _, _) ->
-            Error (Printf.sprintf "rmdir %s: %s" shard_dir (Unix.error_message err)))
-      (Ok ()) shard_list
-  in
-  Ok
-    {
-      kept_files;
-      protected_in_flight = !protected_in_flight;
-      deleted_evidence_files = !deleted_evidence_files;
-      deleted_sequence_files = !deleted_sequence_files;
-      deleted_bytes = !deleted_bytes;
-      pruned_shard_dirs = !pruned_shard_dirs;
-    }
+let nothing_deleted =
+  {
+    kept_files = 0;
+    protected_in_flight = 0;
+    deleted_evidence_files = 0;
+    deleted_sequence_files = 0;
+    deleted_bytes = 0L;
+    pruned_shard_dirs = 0;
+  }
 
-let sweep_unreachable ?now ?in_flight_grace_sec ?domains ?go_on ~lane_addons_root () =
-  let* chosen = choose ?now ?in_flight_grace_sec ?domains ?go_on ~lane_addons_root () in
-  delete ?go_on chosen
+(* Unlinks one validated file, and re-checks its identity and the grace right
+   before that to guard against concurrent swaps. [shards] are the shard
+   directories that lost a file. *)
+let delete_one ~euid ~quiet ~buffer:(_ : Bytes.t) (report, shards)
+    { file; stat = expected; names = _ } =
+  let* stat = lstat file.path in
+  match stat with
+  | None -> Ok (report, shards)
+  | Some stat ->
+      let* () = validate_removable_file ~euid file.path stat in
+      if not (same_identity expected stat) then
+        Error (Printf.sprintf "%s: retained file identity changed before unlink" file.path)
+      else if not (quiet stat) then
+        Ok ({ report with protected_in_flight = report.protected_in_flight + 1 }, shards)
+      else
+        match Unix.unlink file.path with
+        | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok (report, shards)
+        | exception Unix.Unix_error (err, _, _) ->
+            Error (Printf.sprintf "unlink %s: %s" file.path (Unix.error_message err))
+        | () ->
+            let deleted_bytes =
+              Int64.add report.deleted_bytes (Int64.of_int expected.Unix.st_size)
+            in
+            let report =
+              match file.area with
+              | Evidence ->
+                  { report with
+                    deleted_evidence_files = report.deleted_evidence_files + 1; deleted_bytes }
+              | Sequences ->
+                  { report with
+                    deleted_sequence_files = report.deleted_sequence_files + 1; deleted_bytes }
+            in
+            Ok
+              ( report,
+                Option.fold ~none:shards ~some:(fun dir -> Names.add dir shards) file.shard_dir )
+
+let delete ?(domains = Domain.recommended_domain_count ()) ?(go_on = fun () -> Ok ())
+    { forgotten; kept; just_written; quiet } =
+  let euid = Unix.geteuid () in
+  let* folds =
+    fold_on_domains ~domains ~go_on ~init:(nothing_deleted, Names.empty)
+      ~f:(delete_one ~euid ~quiet) forgotten
+  in
+  let report, shards =
+    List.fold_left
+      (fun (all, all_shards) (one, shards) ->
+        ( { all with
+            protected_in_flight = all.protected_in_flight + one.protected_in_flight;
+            deleted_evidence_files = all.deleted_evidence_files + one.deleted_evidence_files;
+            deleted_sequence_files = all.deleted_sequence_files + one.deleted_sequence_files;
+            deleted_bytes = Int64.add all.deleted_bytes one.deleted_bytes },
+          Names.union all_shards shards ))
+      ({ nothing_deleted with kept_files = kept; protected_in_flight = just_written }, Names.empty)
+      folds
+  in
+  (* Prune the shard directories that this emptied. *)
+  Names.fold
+    (fun shard_dir report ->
+      let* report = report in
+      match Unix.rmdir shard_dir with
+      | () -> Ok { report with pruned_shard_dirs = report.pruned_shard_dirs + 1 }
+      | exception Unix.Unix_error ((Unix.ENOTEMPTY | Unix.ENOENT | Unix.EEXIST), _, _) ->
+          Ok report
+      | exception Unix.Unix_error (err, _, _) ->
+          Error (Printf.sprintf "rmdir %s: %s" shard_dir (Unix.error_message err)))
+    shards (Ok report)
 
 let rec verify_owned_subtree ~euid path =
   match Unix.lstat path with

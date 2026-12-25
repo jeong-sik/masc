@@ -1,6 +1,7 @@
 type running =
   { chosen : ((Lane_addon_retained_gc.chosen, string) result * float) Eio.Promise.or_exn
   ; awaited : bool Atomic.t  (* [finish] waits for the sweep. *)
+  ; domains : int
   ; go_on : unit -> (unit, string) result
   ; on_own_domain : 'a. (unit -> 'a) -> 'a
   }
@@ -23,12 +24,13 @@ let start ~sw ~domain_mgr ~domains ~base_path =
   let on_own_domain work = Eio.Domain_manager.run_raw domain_mgr work in
   { chosen = Eio.Fiber.fork_promise ~sw (fun () -> on_own_domain choose)
   ; awaited
+  ; domains
   ; go_on
   ; on_own_domain
   }
 ;;
 
-let finish { chosen; awaited; go_on; on_own_domain } =
+let finish { chosen; awaited; domains; go_on; on_own_domain } =
   Atomic.set awaited true;
   let asked = Unix.gettimeofday () in
   let swept () =
@@ -36,7 +38,7 @@ let finish { chosen; awaited; go_on; on_own_domain } =
     let deleting = Unix.gettimeofday () in
     let swept =
       Result.bind chosen (fun chosen ->
-        on_own_domain (fun () -> Lane_addon_retained_gc.delete ~go_on chosen))
+        on_own_domain (fun () -> Lane_addon_retained_gc.delete ~domains ~go_on chosen))
     in
     swept, chose_s +. (Unix.gettimeofday () -. deleting)
   in

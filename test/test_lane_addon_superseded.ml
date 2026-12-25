@@ -112,7 +112,15 @@ let test_census_counts_each_instance_files () =
     Alcotest.(check int64) "every observation file, the link not followed" 1157L
       report.observations_bytes
 
-module Gc = Lane_addon_retained_gc
+module Gc = struct
+  include Lane_addon_retained_gc
+
+  (* A whole sweep: what is chosen goes at once. *)
+  let sweep_unreachable ?now ?in_flight_grace_sec ?domains ?go_on ~lane_addons_root () =
+    Result.bind
+      (choose ?now ?in_flight_grace_sec ?domains ?go_on ~lane_addons_root ())
+      (fun chosen -> delete ?domains ?go_on chosen)
+end
 
 let rec remove_tree path =
   match Unix.lstat path with

@@ -304,5 +304,5 @@ let tool ~base_path ~config_dir =
     in
     (match decide input with
      | Boot_auto_bootstrap | Boot_multi_account -> Ok base_path
-     | Stop stop -> Error (messages input stop))
+     | Stop stop -> Error (messages ~base_path ~config_dir input stop))
 ;;

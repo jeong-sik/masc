@@ -171,7 +171,7 @@ let test_masc_start_claims_a_second_task_after_task_commit () =
       Cases.ensure_bound fixture;
       let config = Mcp_server.workspace_config fixture.state in
       ignore
-        (Masc.Workspace.add_task
+        (Masc_test_deps.add_task
            config
            ~title:"already owned"
            ~priority:3

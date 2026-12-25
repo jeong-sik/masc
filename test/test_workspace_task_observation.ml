@@ -418,7 +418,7 @@ let accepted label = function
 ;;
 
 let add_task config =
-  ignore (Workspace_task.add_task config ~title:"observed task" ~priority:1 ~description:"")
+  ignore (Masc_test_deps.add_task config ~title:"observed task" ~priority:1 ~description:"")
 ;;
 
 (* Each move as (action, agent_name). *)

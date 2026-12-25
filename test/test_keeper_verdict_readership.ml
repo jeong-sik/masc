@@ -154,7 +154,7 @@ let with_rejection f =
   with_workspace @@ fun ~base_path ~keepers_dir config ->
   let task_id = "task-001" and verification_id = "old-review" in
   let reason = "need a new revision" in
-  ignore (Workspace.add_task config ~title:"first" ~priority:1 ~description:"submitted");
+  ignore (Masc_test_deps.add_task config ~title:"first" ~priority:1 ~description:"submitted");
   let backlog = ok (Workspace_backlog.read_backlog_r config) in
   let tasks = List.map (fun (task : D.task) ->
     {task with task_status=D.AwaitingVerification

@@ -291,15 +291,15 @@ let test_open_count_all_terminal () =
 let test_add_task_persists_goal_link () =
   with_test_env (fun config ->
     with_mutation_counter (fun mutation_count ->
-      let result =
-        Workspace.add_task
+      let created =
+        Masc_test_deps.add_task
           ~goal_id:"goal-a"
           config
           ~title:"linked task"
           ~priority:1
           ~description:""
       in
-      check_bool "add_task succeeds" true (String.starts_with ~prefix:"Added task-001" result);
+      Alcotest.(check string) "the first task" "task-001" created.task_id;
       check_int "committed task mutation observed once" 1 (mutation_count ());
       let links = Workspace_goal_index.read_goal_task_links config in
       check_bool

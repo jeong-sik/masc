@@ -44,7 +44,7 @@ let persist_keeper config name =
        (Masc.Keeper_meta_json.meta_to_json meta))
 
 let add_task config ~title =
-  ignore (W.add_task config ~title ~priority:1 ~description:title)
+  ignore (Masc_test_deps.add_task config ~title ~priority:1 ~description:title)
 
 let set_status config ~task_id ~status =
   let backlog = ok (Workspace_backlog.read_backlog_r config) in

@@ -1,4 +1,4 @@
-(** Workspace_task_create — add_task, batch_add_tasks.
+(** Workspace_task_create — creating one Task or a batch.
 
     Extracted from Workspace_task to separate task creation from classification,
     claiming, and transitions.  All bindings are re-exported by [Workspace_task]
@@ -305,22 +305,6 @@ let add_task_with_result
        ~description)
 ;;
 
-let add_task ?contract ?goal_id ?created_by config ~title ~priority
-    ~description =
-  match
-    add_task_with_result
-      ?contract
-      ?goal_id
-      ?created_by
-      config
-      ~title
-      ~priority
-      ~description
-  with
-  | Ok created -> created.summary
-  | Error err -> add_task_error_to_string err
-;;
-
 (** Add multiple tasks in a batch *)
 let batch_add_tasks_unannounced_with_result ?created_by config tasks =
   ensure_initialized config;
@@ -453,28 +437,9 @@ let batch_add_tasks_unannounced_with_result ?created_by config tasks =
   | e -> Error (Batch_unexpected_error (Printexc.to_string e))
 ;;
 
-let batch_add_tasks_internal_with_result ?created_by config tasks =
+let batch_add_tasks_with_contracts_result ?created_by config tasks =
   Result.map
     (announce_created config)
     (batch_add_tasks_unannounced_with_result ?created_by config tasks)
 ;;
 
-let batch_add_tasks_internal ?created_by config tasks =
-  match batch_add_tasks_internal_with_result ?created_by config tasks with
-  | Ok created -> created.summary
-  | Error err -> batch_add_tasks_error_to_string err
-;;
-
-let batch_add_tasks ?created_by config tasks =
-  batch_add_tasks_internal
-    ?created_by
-    config
-    (List.map
-       (fun (title, priority, description, goal_id) ->
-          title, priority, description, None, goal_id)
-       tasks)
-;;
-
-let batch_add_tasks_with_contracts_result ?created_by config tasks =
-  batch_add_tasks_internal_with_result ?created_by config tasks
-;;

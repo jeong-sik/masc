@@ -1050,7 +1050,7 @@ let test_terminal_hook_degradation_does_not_invalidate_task_commit () =
        let terminal_with hook title =
          Atomic.set Workspace_hooks.task_terminal_committed_fn hook;
          ignore
-           (Workspace_task.add_task
+           (Masc_test_deps.add_task
               config
               ~title
               ~priority:2
@@ -1098,7 +1098,7 @@ let test_terminal_hook_degradation_does_not_invalidate_task_commit () =
             failwith "injected hook exception")
          "hook exception";
        let projection_task = "terminal snapshot after projection error" in
-       ignore (Workspace_task.add_task config ~title:projection_task ~priority:2 ~description:"");
+       ignore (Masc_test_deps.add_task config ~title:projection_task ~priority:2 ~description:"");
        let task = Masc.Workspace.get_tasks_raw config
          |> List.find (fun (task : Masc_domain.task) -> String.equal task.title projection_task) in
        (match transition_task task.id Masc_domain.Claim with
@@ -1126,7 +1126,7 @@ let test_terminal_hook_degradation_does_not_invalidate_task_commit () =
         | _ -> fail "committed terminal snapshot was lost or notified more than once");
        let cancellation_title = "hook cancellation" in
        ignore
-         (Workspace_task.add_task
+         (Masc_test_deps.add_task
             config
             ~title:cancellation_title
             ~priority:2

@@ -736,12 +736,8 @@ let handle_keeper_task_tool_with_outcome
                         ]))
               | Error err ->
                 (* Same shape as [Task_done] below: a task-creation
-                   failure is not progress, regardless of failure class.
-                   Previously [Workspace_task.add_task] folded [Error err] into
-                   a string and this branch always returned [ok:true,
-                   typed_outcome:Progress] regardless -- the keeper could not
-                   distinguish a durable write from a failed one. Class split
-                   is [task_create_failure_route] above. *)
+                   failure is not progress, regardless of failure class. Class
+                   split is [task_create_failure_route] above. *)
                 let message = Workspace_task.add_task_error_to_string err in
                 let typed_outcome = Keeper_tool_outcome.Error { reason = message } in
                 (match task_create_failure_route err with

@@ -202,6 +202,18 @@ let with_workspace root f =
     Fun.protect ~finally:Config_dir_resolver.reset f)
 ;;
 
+(* Creates a Task the test needs, and fails the test when it was not stored. *)
+let add_task ?contract ?goal_id ?created_by config ~title ~priority ~description =
+  match
+    Masc.Workspace.add_task_with_result ?contract ?goal_id ?created_by config ~title
+      ~priority ~description
+  with
+  | Ok created -> created
+  | Error error ->
+    Alcotest.failf "Task %S was not created: %s" title
+      (Masc.Workspace.add_task_error_to_string error)
+;;
+
 (* Standalone probes can also exercise code that reads the process workspace
    or filesystem. Run one such scope at a time per process. Use
    [Workspace.with_scratch_config] directly for independent parallel work. *)

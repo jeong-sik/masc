@@ -29,7 +29,7 @@ let with_workspace_runtime f =
         Masc_test_deps.cleanup_test_workspace base_path);
       let config = W.default_config base_path in
       ignore (W.init config ~agent_name:(Some "repair-producer"));
-      ignore (W.add_task config ~title:"recover rejected work" ~priority:1
+      ignore (Masc_test_deps.add_task config ~title:"recover rejected work" ~priority:1
                 ~description:"rejection must reach the producer after restart");
       f ~sw ~domain_mgr:(Eio.Stdenv.domain_mgr env) ~clock:(Eio.Stdenv.clock env) ~process_mgr:(Eio.Stdenv.process_mgr env) config))
 

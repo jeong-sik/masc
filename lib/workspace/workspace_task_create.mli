@@ -1,4 +1,4 @@
-(** Workspace_task_create — add_task, batch_add_tasks.
+(** Workspace_task_create — creating one Task or a batch.
 
     This module is [include]d by {!Workspace_task}; all bindings are part of
     the public Workspace interface.  Re-exports {!Workspace_utils} and
@@ -112,16 +112,6 @@ val add_task_unannounced_with_result :
 (** {!add_task_with_result} for a caller that creates the Task under a lock of
     its own: the caller announces it with {!announce_created} after releasing
     that lock. *)
-
-val add_task :
-  ?contract:Masc_domain.task_contract ->
-  ?goal_id:string ->
-  ?created_by:string ->
-  config -> title:string -> priority:int -> description:string -> string
-
-val batch_add_tasks :
-  ?created_by:string ->
-  config -> (string * int * string * string option) list -> string
 
 val batch_add_tasks_with_contracts_result :
   ?created_by:string ->

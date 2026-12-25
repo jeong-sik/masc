@@ -2050,10 +2050,12 @@ let test_goal_transition_workspace_roundtrip () =
    [expected_workspace], is refused. *)
 let test_task_cancel_roundtrip () =
   with_workspace (fun config expected_workspace ->
-      ignore
-        (Workspace.add_task config ~title:"Cancel from the terminal" ~priority:1
-           ~description:""
-          : string);
+      (match
+         Workspace.add_task_with_result config ~title:"Cancel from the terminal"
+           ~priority:1 ~description:""
+       with
+       | Ok _ -> ()
+       | Error error -> Alcotest.fail (Workspace.add_task_error_to_string error));
       let module Route = Server_routes_http_routes_verification.For_testing in
       let commit body =
         Route.commit_operator_cancel_json ~config ~operator_id:"operator-test"

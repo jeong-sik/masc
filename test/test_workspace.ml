@@ -175,8 +175,7 @@ let test_add_and_claim_task () =
   let _ = Workspace.init config ~agent_name:(Some "claude") in
 
   (* Add task *)
-  let add_result = Workspace.add_task config ~title:"Test Task" ~priority:1 ~description:"Test" in
-  Alcotest.(check bool) "add success" true (contains_check add_result);
+  let _ = Masc_test_deps.add_task config ~title:"Test Task" ~priority:1 ~description:"Test" in
 
   (* Claim task *)
   let claim_result = Workspace.claim_task_r config ~agent_name:"claude" ~task_id:"task-001" () in
@@ -211,8 +210,8 @@ let test_add_task_uses_archive_max_id () =
   in
   Yojson.Safe.to_file archive_path archive_json;
 
-  let result = Workspace.add_task config ~title:"Archive Test" ~priority:1 ~description:"" in
-  Alcotest.(check bool) "uses archive max id" true (str_contains result "task-006");
+  let created = Masc_test_deps.add_task config ~title:"Archive Test" ~priority:1 ~description:"" in
+  Alcotest.(check string) "uses archive max id" "task-006" created.task_id;
 
   let _ = Workspace.reset config in
   Unix.rmdir tmp_dir
@@ -278,7 +277,7 @@ let test_broadcast_replaces_terminal_task_cache_desync () =
       ()
   in
   let subject = Workspace.resolve_agent_name config "fixture-subject" in
-  let _ = Workspace.add_task config ~title:"Terminal task" ~priority:1 ~description:"" in
+  let _ = Masc_test_deps.add_task config ~title:"Terminal task" ~priority:1 ~description:"" in
   let _ = Workspace.claim_task_r config ~agent_name:subject ~task_id:"task-001" () in
   (match
      transition_done_r
@@ -468,7 +467,7 @@ let test_broadcast_replaces_terminal_task_cache_desync () =
     (current_task_for subject);
 
   let _ =
-    Workspace.add_task config ~title:"Active task" ~priority:1 ~description:""
+    Masc_test_deps.add_task config ~title:"Active task" ~priority:1 ~description:""
   in
   let _ = Workspace.claim_task_r config ~agent_name:subject ~task_id:"task-002" () in
   let active_content = "typed signal for a still-active canonical task" in
@@ -662,7 +661,7 @@ let with_memory_test_env f =
 let test_complete_without_claim () =
   with_test_env (fun config ->
     (* Add task but don't claim *)
-    let _ = Workspace.add_task config ~title:"Unclaimed" ~priority:1 ~description:"" in
+    let _ = Masc_test_deps.add_task config ~title:"Unclaimed" ~priority:1 ~description:"" in
 
     (* Try to complete without claiming - should fail *)
     let result = transition_done config ~agent_name:"claude" ~task_id:"task-001" ~notes:"" in
@@ -671,7 +670,7 @@ let test_complete_without_claim () =
 
 let test_complete_by_wrong_agent () =
   with_test_env (fun config ->
-    let _ = Workspace.add_task config ~title:"Test" ~priority:1 ~description:"" in
+    let _ = Masc_test_deps.add_task config ~title:"Test" ~priority:1 ~description:"" in
     let _ = Workspace.claim_task_r config ~agent_name:"claude" ~task_id:"task-001" () in
 
     (* Provider_f tries to complete claude's task - should fail *)
@@ -714,7 +713,7 @@ let test_claim_nonexistent_task () =
 
 let test_double_complete () =
   with_test_env (fun config ->
-    let _ = Workspace.add_task config ~title:"Test" ~priority:1 ~description:"" in
+    let _ = Masc_test_deps.add_task config ~title:"Test" ~priority:1 ~description:"" in
     let _ = Workspace.claim_task_r config ~agent_name:"claude" ~task_id:"task-001" () in
     let _ = transition_done config ~agent_name:"claude" ~task_id:"task-001" ~notes:"first" in
 
@@ -761,19 +760,21 @@ let test_double_join () =
 
 (* --- Boundary Value Tests --- *)
 
-let test_empty_task_title () =
+let test_a_task_is_stored_as_given () =
   with_test_env (fun config ->
-    (* Empty title should still work (or fail gracefully) *)
-    let result = Workspace.add_task config ~title:"" ~priority:1 ~description:"" in
-    (* Should either succeed or give clear error *)
-    Alcotest.(check bool) "empty title handled" true (String.length result > 0)
-  )
-
-let test_very_long_task_title () =
-  with_test_env (fun config ->
-    let long_title = String.make 1000 'x' in
-    let result = Workspace.add_task config ~title:long_title ~priority:1 ~description:"" in
-    Alcotest.(check bool) "long title handled" true (contains_check result)
+    let given =
+      [ "Zero", 0; "High", 999; "Urgent", -1; "日本語タスク", 1; String.make 1000 'x', 1 ]
+    in
+    List.iter
+      (fun (title, priority) ->
+         ignore (Masc_test_deps.add_task config ~title ~priority ~description:"中文描述"))
+      given;
+    Alcotest.(check (list (triple string int string)))
+      "title, priority and description"
+      (List.map (fun (title, priority) -> title, priority, "中文描述") given)
+      (Workspace.get_tasks_raw config
+       |> List.map (fun (task : Masc_domain.task) ->
+         task.title, task.priority, task.description))
   )
 
 let test_special_chars_in_message () =
@@ -794,20 +795,11 @@ let test_agent_name_with_special_chars () =
     Alcotest.(check bool) "special agent name" true (contains_check result)
   )
 
-let test_priority_boundaries () =
-  with_test_env (fun config ->
-    (* Test priority 0 and very high priority *)
-    let r1 = Workspace.add_task config ~title:"Zero" ~priority:0 ~description:"" in
-    let r2 = Workspace.add_task config ~title:"High" ~priority:999 ~description:"" in
-    Alcotest.(check bool) "priority 0" true (contains_check r1);
-    Alcotest.(check bool) "priority 999" true (contains_check r2)
-  )
-
 (* --- State Consistency Tests --- *)
 
 let test_task_state_after_claim () =
   with_test_env (fun config ->
-    let _ = Workspace.add_task config ~title:"State Test" ~priority:1 ~description:"" in
+    let _ = Masc_test_deps.add_task config ~title:"State Test" ~priority:1 ~description:"" in
     let _ = Workspace.claim_task_r config ~agent_name:"claude" ~task_id:"task-001" () in
 
     (* Verify task list shows claimed state *)
@@ -820,9 +812,9 @@ let test_task_state_after_claim () =
 let test_multiple_tasks_independent () =
   with_test_env (fun config ->
     (* Add multiple tasks *)
-    let _ = Workspace.add_task config ~title:"Task A" ~priority:1 ~description:"" in
-    let _ = Workspace.add_task config ~title:"Task B" ~priority:2 ~description:"" in
-    let _ = Workspace.add_task config ~title:"Task C" ~priority:3 ~description:"" in
+    let _ = Masc_test_deps.add_task config ~title:"Task A" ~priority:1 ~description:"" in
+    let _ = Masc_test_deps.add_task config ~title:"Task B" ~priority:2 ~description:"" in
+    let _ = Masc_test_deps.add_task config ~title:"Task C" ~priority:3 ~description:"" in
 
     (* Claim and complete two tasks independently. Current ownership guards keep
        one active task per agent, so use two agents to isolate task state. *)
@@ -844,7 +836,7 @@ let test_multiple_tasks_independent () =
 
 let test_rapid_claim_sequence () =
   with_test_env (fun config ->
-    let _ = Workspace.add_task config ~title:"Race" ~priority:1 ~description:"" in
+    let _ = Masc_test_deps.add_task config ~title:"Race" ~priority:1 ~description:"" in
 
     (* Simulate rapid claims from different agents *)
     let r1 = Workspace.claim_task_r config ~agent_name:"claude" ~task_id:"task-001" () in
@@ -860,9 +852,9 @@ let test_rapid_claim_sequence () =
 let test_multiple_agents_multiple_tasks () =
   with_test_env (fun config ->
     (* Setup: 3 tasks, 3 agents *)
-    let _ = Workspace.add_task config ~title:"A" ~priority:1 ~description:"" in
-    let _ = Workspace.add_task config ~title:"B" ~priority:2 ~description:"" in
-    let _ = Workspace.add_task config ~title:"C" ~priority:3 ~description:"" in
+    let _ = Masc_test_deps.add_task config ~title:"A" ~priority:1 ~description:"" in
+    let _ = Masc_test_deps.add_task config ~title:"B" ~priority:2 ~description:"" in
+    let _ = Masc_test_deps.add_task config ~title:"C" ~priority:3 ~description:"" in
 
     (* Each agent claims different task *)
     let r1 = Workspace.claim_task_r config ~agent_name:"claude" ~task_id:"task-001" () in
@@ -897,7 +889,7 @@ let test_operations_preserve_state () =
   with_test_env (fun config ->
     (* Do a bunch of operations *)
     let _ = Workspace.bind_session config ~agent_name:"gemini" ~capabilities:["test"] () in
-    let _ = Workspace.add_task config ~title:"X" ~priority:1 ~description:"" in
+    let _ = Masc_test_deps.add_task config ~title:"X" ~priority:1 ~description:"" in
     let _ = Workspace.broadcast ~audience:Workspace_broadcast.System_record config ~from_agent:"claude" ~content:"hello" in
 
     (* Status should show all state *)
@@ -937,7 +929,7 @@ let test_event_log_on_claim_done () =
 
   let config = workspace_config tmp_dir in
   let _ = Workspace.init config ~agent_name:(Some "claude") in
-  let _ = Workspace.add_task config ~title:"Test" ~priority:1 ~description:"" in
+  let _ = Masc_test_deps.add_task config ~title:"Test" ~priority:1 ~description:"" in
   let _ = Workspace.claim_task_r config ~agent_name:"claude" ~task_id:"task-001" () in
   let _ = transition_done config ~agent_name:"claude" ~task_id:"task-001" ~notes:"done" in
 
@@ -1205,7 +1197,7 @@ let test_fd_pressure_exn_classification () =
 
 let test_empty_agent_name_claim () =
   with_test_env (fun config ->
-    let _ = Workspace.add_task config ~title:"Test" ~priority:1 ~description:"" in
+    let _ = Masc_test_deps.add_task config ~title:"Test" ~priority:1 ~description:"" in
     (* Empty agent name should be rejected *)
     let result = Workspace.claim_task_r config ~agent_name:"" ~task_id:"task-001" () in
     Alcotest.(check bool) "empty agent rejected" true (Result.is_error result)
@@ -1248,14 +1240,8 @@ let test_emoji_in_message () =
     Alcotest.(check bool) "emoji preserved" true (str_contains result.rendered "🚀")
   )
 
-let test_unicode_task_title () =
-  with_test_env (fun config ->
-    let result = Workspace.add_task config ~title:"日本語タスク" ~priority:1 ~description:"中文描述" in
-    Alcotest.(check bool) "unicode task" true (contains_check result)
-  )
-
 let check_backlog_copies_use_compact_utf8 config =
-  ignore (Workspace.add_task config ~title:"공유 JSON" ~priority:1
+  ignore (Masc_test_deps.add_task config ~title:"공유 JSON" ~priority:1
     ~description:"initial");
   let before = Workspace.read_backlog config in
   let changed =
@@ -1309,7 +1295,7 @@ let test_backlog_copies_use_compact_utf8 () =
 
 let test_backlog_preserves_nonfinite_handoff () =
   with_test_env (fun config ->
-    ignore (Workspace.add_task config ~title:"retained handoff" ~priority:1
+    ignore (Masc_test_deps.add_task config ~title:"retained handoff" ~priority:1
       ~description:"before");
     let before = Workspace.read_backlog config in
     let raw = `List [`Float Float.nan; `Float infinity; `Float neg_infinity] in
@@ -1354,7 +1340,7 @@ let test_reset_clears_all_state () =
 
   let config = workspace_config tmp_dir in
   let _ = Workspace.init config ~agent_name:(Some "claude") in
-  let _ = Workspace.add_task config ~title:"Task" ~priority:1 ~description:"" in
+  let _ = Masc_test_deps.add_task config ~title:"Task" ~priority:1 ~description:"" in
   let _ = Workspace.broadcast ~audience:Workspace_broadcast.System_record config ~from_agent:"claude" ~content:"Hello" in
 
   (* Reset *)
@@ -1464,7 +1450,7 @@ let test_many_tasks () =
   with_test_env (fun config ->
     (* Add many tasks *)
     for i = 1 to 20 do
-      let _ = Workspace.add_task config ~title:(Printf.sprintf "Task %d" i) ~priority:i ~description:"" in
+      let _ = Masc_test_deps.add_task config ~title:(Printf.sprintf "Task %d" i) ~priority:i ~description:"" in
       ()
     done;
 
@@ -1477,17 +1463,6 @@ let test_many_tasks () =
 (* ============================================================ *)
 
 
-
-(* ============================================================ *)
-(* Negative Priority Tests                                      *)
-(* ============================================================ *)
-
-let test_negative_priority () =
-  with_test_env (fun config ->
-    let result = Workspace.add_task config ~title:"Urgent" ~priority:(-1) ~description:"" in
-    (* Negative priority should work (lower = more urgent) *)
-    Alcotest.(check bool) "negative priority" true (contains_check result)
-  )
 
 (* ============================================================ *)
 (* Security Tests (v2.1) - XSS Prevention                       *)
@@ -1555,7 +1530,7 @@ let test_approve_completion_credits_assignee () =
   with_test_env (fun config ->
     with_done_hook_recorder (fun recorded ->
       with_verdict_projection_recorders (fun terminal notifications ->
-      let _ = Workspace.add_task config ~title:"Parity Task" ~priority:1 ~description:"" in
+      let _ = Masc_test_deps.add_task config ~title:"Parity Task" ~priority:1 ~description:"" in
       let _ = Workspace.bind_session config ~agent_name:test_agent_a ~capabilities:[] () in
       let _ = Workspace.claim_task_r config ~agent_name:test_agent_a ~task_id:"task-001" () in
       let submitted =
@@ -1596,7 +1571,7 @@ let test_approve_completion_credits_assignee () =
 let test_operator_rejection_rebinds_producer () =
   with_test_env (fun config ->
     let _ =
-      Workspace.add_task
+      Masc_test_deps.add_task
         config
         ~title:"Rejected Task"
         ~priority:1
@@ -1660,8 +1635,8 @@ let test_operator_rejection_rebinds_producer () =
    producer's current task, with its backlog row untouched. *)
 let test_operator_rejection_keeps_other_active_task () =
   with_test_env (fun config ->
-    let _ = Workspace.add_task config ~title:"Rejected Task" ~priority:1 ~description:"" in
-    let _ = Workspace.add_task config ~title:"Next Task" ~priority:1 ~description:"" in
+    let _ = Masc_test_deps.add_task config ~title:"Rejected Task" ~priority:1 ~description:"" in
+    let _ = Masc_test_deps.add_task config ~title:"Next Task" ~priority:1 ~description:"" in
     let _ = Workspace.bind_session config ~agent_name:test_agent_a ~capabilities:[] () in
     let _ = Workspace.claim_task_r config ~agent_name:test_agent_a ~task_id:"task-001" () in
     let _ =
@@ -1709,7 +1684,7 @@ let message_log_has config content =
    of this file. *)
 let test_holder_cancel_ends_the_task () =
   with_test_env (fun config ->
-    let _ = Workspace.add_task config ~title:"Stop me" ~priority:1 ~description:"" in
+    let _ = Masc_test_deps.add_task config ~title:"Stop me" ~priority:1 ~description:"" in
     let _ = Workspace.bind_session config ~agent_name:test_agent_a ~capabilities:[] () in
     let _ = Workspace.claim_task_r config ~agent_name:test_agent_a ~task_id:"task-001" () in
     (match
@@ -1729,7 +1704,7 @@ let test_holder_cancel_ends_the_task () =
    nothing left to answer. *)
 let test_holder_cancel_of_a_pending_submission_ends_the_task () =
   with_test_env (fun config ->
-    let _ = Workspace.add_task config ~title:"Stop me" ~priority:1 ~description:"" in
+    let _ = Masc_test_deps.add_task config ~title:"Stop me" ~priority:1 ~description:"" in
     let _ = Workspace.bind_session config ~agent_name:test_agent_a ~capabilities:[] () in
     let _ = Workspace.claim_task_r config ~agent_name:test_agent_a ~task_id:"task-001" () in
     (match
@@ -1766,7 +1741,7 @@ let test_holder_cancel_of_a_pending_submission_ends_the_task () =
    announced it with the summary as its reason. *)
 let test_cancel_takes_its_reason_from_the_handoff_summary () =
   with_test_env (fun config ->
-    let _ = Workspace.add_task config ~title:"Stop me" ~priority:1 ~description:"" in
+    let _ = Masc_test_deps.add_task config ~title:"Stop me" ~priority:1 ~description:"" in
     let _ = Workspace.bind_session config ~agent_name:test_agent_a ~capabilities:[] () in
     let _ = Workspace.claim_task_r config ~agent_name:test_agent_a ~task_id:"task-001" () in
     (match
@@ -1803,7 +1778,7 @@ let operator_cancel_body config =
 
 let test_operator_cancel_clears_owner_and_is_idempotent () =
   with_test_env (fun config ->
-    ignore (Workspace.add_task config ~title:"Operator cancel" ~priority:1 ~description:"");
+    ignore (Masc_test_deps.add_task config ~title:"Operator cancel" ~priority:1 ~description:"");
     ignore (Workspace.bind_session config ~agent_name:test_agent_a ~capabilities:[] ());
     ignore (Workspace.claim_task_r config ~agent_name:test_agent_a ~task_id:"task-001" ());
     let require_ok = function
@@ -1849,7 +1824,7 @@ let test_operator_cancel_clears_owner_and_is_idempotent () =
 
 let test_operator_cancel_refuses_invalid_requests_without_write () =
   with_test_env (fun config ->
-    ignore (Workspace.add_task config ~title:"Keep me" ~priority:1 ~description:"");
+    ignore (Masc_test_deps.add_task config ~title:"Keep me" ~priority:1 ~description:"");
     let fields = operator_cancel_body config in
     let before = Workspace.read_backlog config in
     List.iter (fun fields ->
@@ -1868,7 +1843,7 @@ let test_operator_cancel_refuses_invalid_requests_without_write () =
 
 let test_operator_cancel_pending_submission_refuses_late_verdict () =
   with_test_env (fun config ->
-    ignore (Workspace.add_task config ~title:"Withdraw evidence" ~priority:1 ~description:"");
+    ignore (Masc_test_deps.add_task config ~title:"Withdraw evidence" ~priority:1 ~description:"");
     ignore (Workspace.bind_session config ~agent_name:test_agent_a ~capabilities:[] ());
     ignore (Workspace.claim_task_r config ~agent_name:test_agent_a ~task_id:"task-001" ());
     (match Workspace.transition_task_r config ~agent_name:test_agent_a ~task_id:"task-001"
@@ -1895,7 +1870,7 @@ let test_operator_cancel_pending_submission_refuses_late_verdict () =
 let test_operator_verdict_boundary_is_reachable () =
   with_test_env (fun config ->
     let _ =
-      Workspace.add_task
+      Masc_test_deps.add_task
         config
         ~title:"Operator Boundary Task"
         ~priority:1
@@ -1995,7 +1970,7 @@ let test_operator_verdict_parser_rejects_reasonless_rejection () =
    one with 409 and leaves the Task where it was. *)
 let test_operator_verdict_on_a_superseded_submission_is_refused () =
   with_test_env (fun config ->
-    let _ = Workspace.add_task config ~title:"Resubmitted" ~priority:1 ~description:"" in
+    let _ = Masc_test_deps.add_task config ~title:"Resubmitted" ~priority:1 ~description:"" in
     let _ = Workspace.bind_session config ~agent_name:test_agent_a ~capabilities:[] () in
     let _ = Workspace.claim_task_r config ~agent_name:test_agent_a ~task_id:"task-001" () in
     let submit notes =
@@ -2077,7 +2052,7 @@ let test_operator_verdict_parser_requires_verification_id () =
    the producer has to know what to fix. *)
 let test_verdict_rejects_blank_rejection_reason () =
   with_test_env (fun config ->
-    let _ = Workspace.add_task config ~title:"Justification Task" ~priority:1 ~description:"" in
+    let _ = Masc_test_deps.add_task config ~title:"Justification Task" ~priority:1 ~description:"" in
     let _ = Workspace.bind_session config ~agent_name:test_agent_a ~capabilities:[] () in
     let _ = Workspace.claim_task_r config ~agent_name:test_agent_a ~task_id:"task-001" () in
     let _ =
@@ -2106,7 +2081,7 @@ let test_verdict_rejects_blank_rejection_reason () =
 
 let test_default_task_done_requires_verification_submission () =
   with_test_env (fun config ->
-    let _ = Workspace.add_task config ~title:"Default Task" ~priority:1 ~description:"" in
+    let _ = Masc_test_deps.add_task config ~title:"Default Task" ~priority:1 ~description:"" in
     let _ = Workspace.bind_session config ~agent_name:test_agent_a ~capabilities:[] () in
     let _ = Workspace.claim_task_r config ~agent_name:test_agent_a ~task_id:"task-001" () in
     let direct =
@@ -2128,7 +2103,7 @@ let test_default_task_done_requires_verification_submission () =
 
 let test_audit_orphan_tasks () =
   with_test_env (fun config ->
-    let _ = Workspace.add_task config ~title:"Orphan Candidate" ~priority:1 ~description:"" in
+    let _ = Masc_test_deps.add_task config ~title:"Orphan Candidate" ~priority:1 ~description:"" in
     let _ = Workspace.bind_session config ~agent_name:test_agent_a ~capabilities:[] () in
     let _ = Workspace.claim_task_r config ~agent_name:test_agent_a ~task_id:"task-001" () in
     (* While agent is active, no orphans *)
@@ -2152,7 +2127,7 @@ let test_audit_orphan_awaiting_verification_tasks () =
   with_test_env (fun config ->
     (
         let _ =
-          Workspace.add_task config ~title:"Verification Orphan Candidate"
+          Masc_test_deps.add_task config ~title:"Verification Orphan Candidate"
             ~priority:1 ~description:""
         in
         let _ = Workspace.bind_session config ~agent_name:test_agent_a ~capabilities:[] () in
@@ -2182,7 +2157,7 @@ let test_audit_orphan_awaiting_verification_tasks () =
 
 let test_audit_orphan_ignores_elapsed_last_seen_for_active_agent () =
   with_test_env (fun config ->
-    let _ = Workspace.add_task config ~title:"Observed Task" ~priority:1 ~description:"" in
+    let _ = Masc_test_deps.add_task config ~title:"Observed Task" ~priority:1 ~description:"" in
     let agent = "observed-active-agent" in
     let _ = Workspace.bind_session config ~agent_name:agent ~capabilities:[] () in
     let _ = Workspace.claim_task_r config ~agent_name:agent ~task_id:"task-001" () in
@@ -2196,7 +2171,7 @@ let test_audit_orphan_ignores_elapsed_last_seen_for_active_agent () =
 let assert_prefixed_identity_does_not_claim_membership ~assignee ~active_name =
   with_test_env (fun config ->
     let _ =
-      Workspace.add_task
+      Masc_test_deps.add_task
         config
         ~title:"Identity Boundary"
         ~priority:1
@@ -2287,7 +2262,7 @@ let test_read_backlog_snapshot_falls_back_to_unscoped_claimable_task () =
   with_test_env (fun config ->
     let keeper = "keeper-goal-filter-agent" in
     let _ =
-      Workspace.add_task config ~goal_id:"goal-b" ~title:"Goal B work"
+      Masc_test_deps.add_task config ~goal_id:"goal-b" ~title:"Goal B work"
         ~priority:1 ~description:""
     in
     let meta = keeper_meta_for_goal_filter keeper in
@@ -2318,7 +2293,7 @@ let test_read_backlog_snapshot_preserves_unreadable_observation () =
     (* The recovery snapshot can only preserve a task the store already held;
        the setup step that creates it was missing. *)
     let _ =
-      Workspace.add_task
+      Masc_test_deps.add_task
         config
         ~title:"Backlog recovery observation"
         ~priority:1
@@ -2419,7 +2394,7 @@ let test_read_current_task_preserves_unavailable_and_missing () =
     (* The phases below remove this task and then corrupt the store, so the
        first phase needs it to exist; the setup step was missing. *)
     let _ =
-      Workspace.add_task
+      Masc_test_deps.add_task
         config
         ~title:"Current task observation"
         ~priority:1
@@ -2625,7 +2600,7 @@ let test_a_verdict_row_comes_before_its_follow_ups () =
     Fun.protect
       ~finally:(fun () -> Atomic.set Workspace_hooks.task_terminal_committed_fn previous)
       (fun () ->
-        let _ = Workspace.add_task config ~title:"Judged Task" ~priority:1 ~description:"" in
+        let _ = Masc_test_deps.add_task config ~title:"Judged Task" ~priority:1 ~description:"" in
         let _ = Workspace.bind_session config ~agent_name:test_agent_a ~capabilities:[] () in
         let _ = Workspace.claim_task_r config ~agent_name:test_agent_a ~task_id:"task-001" () in
         let _ =
@@ -2675,7 +2650,7 @@ let test_bug006_transition_with_unsuffixed_name () =
   with_test_env (fun config ->
     (* Join with canonical agent name to establish the identity recorded at claim time *)
     let _ = Workspace.bind_session config ~agent_name:"keeper-bob-agent" ~capabilities:["code"] () in
-    let _ = Workspace.add_task config ~title:"BUG-006 Task" ~priority:1 ~description:"" in
+    let _ = Masc_test_deps.add_task config ~title:"BUG-006 Task" ~priority:1 ~description:"" in
     (* Claim using the canonical name — assignee is recorded as "keeper-bob-agent" *)
     (match Workspace.claim_task_r config ~agent_name:"keeper-bob-agent" ~task_id:"task-001" () with
      | Ok _ -> ()
@@ -2694,7 +2669,7 @@ let test_bug006_transition_with_unsuffixed_name () =
 let test_bug006_cancel_with_unsuffixed_name () =
   with_test_env (fun config ->
     let _ = Workspace.bind_session config ~agent_name:"keeper-bob-agent" ~capabilities:["code"] () in
-    let _ = Workspace.add_task config ~title:"BUG-006 Cancel Task" ~priority:1 ~description:"" in
+    let _ = Masc_test_deps.add_task config ~title:"BUG-006 Cancel Task" ~priority:1 ~description:"" in
     (match Workspace.claim_task_r config ~agent_name:"keeper-bob-agent" ~task_id:"task-001" () with
      | Ok _ -> ()
      | Error e -> Alcotest.failf "claim failed: %s" (Masc_domain.show_masc_error e));
@@ -2727,7 +2702,7 @@ let test_empty_backlog_stop_signal () =
 
 let test_no_active_tasks_stop_signal () =
   with_test_env (fun config ->
-    let _ = Workspace.add_task config ~title:"Done Task" ~priority:1 ~description:"" in
+    let _ = Masc_test_deps.add_task config ~title:"Done Task" ~priority:1 ~description:"" in
     let _ = Workspace.claim_task_r config ~agent_name:"alice" ~task_id:"task-001" () in
     let _ = transition_done config ~agent_name:"alice" ~task_id:"task-001" ~notes:"done" in
     let result = Workspace.list_tasks config in
@@ -2750,7 +2725,7 @@ let test_status_filter_empty_reports_status () =
       "empty backlog without filter keeps No tasks."
       "No tasks."
       (Workspace.list_tasks config);
-    let _ = Workspace.add_task config ~title:"Active Task" ~priority:1 ~description:"" in
+    let _ = Masc_test_deps.add_task config ~title:"Active Task" ~priority:1 ~description:"" in
     let _ = Workspace.claim_task_r config ~agent_name:"alice" ~task_id:"task-001" () in
     let awaiting_result =
       Workspace.list_tasks ~status:Masc_domain.Task_status_tag.Awaiting_verification config
@@ -2770,7 +2745,7 @@ let test_status_filter_empty_reports_status () =
 
 let test_no_unclaimed_tasks_stop_signal () =
   with_test_env (fun config ->
-    let _ = Workspace.add_task config ~title:"Claimed" ~priority:1 ~description:"" in
+    let _ = Masc_test_deps.add_task config ~title:"Claimed" ~priority:1 ~description:"" in
     let _ = Workspace.claim_task_r config ~agent_name:"alice" ~task_id:"task-001" () in
     (* The empty claim pool is a typed variant, not a prose signal. *)
     match Workspace.claim_next_r config ~agent_name:"bob" () with
@@ -2861,7 +2836,7 @@ let check_recovery_copy_is_current label config =
    snapshot over that commit, nor delete the second's lock on release. *)
 let test_backlog_commit_refused_after_same_process_takeover () =
   with_test_env (fun config ->
-    ignore (Workspace.add_task config ~title:"lease" ~priority:1
+    ignore (Masc_test_deps.add_task config ~title:"lease" ~priority:1
       ~description:"initial");
     let config = { config with Workspace_utils.lock_expiry_minutes = 0 } in
     let lock_path = Workspace.backlog_lock_path config in
@@ -2946,7 +2921,7 @@ let observation_store_jobs () =
 let test_an_observation_reads_its_stores_in_one_job () =
   with_one_worker_pool (fun ~clock:_ (_ : Domain_pool.t) config ->
     List.iter
-      (fun title -> ignore (Workspace.add_task config ~title ~priority:1 ~description:""))
+      (fun title -> ignore (Masc_test_deps.add_task config ~title ~priority:1 ~description:""))
       [ "first"; "second" ];
     let meta = keeper_meta_for_goal_filter "keeper-pool-observation" in
     let active_goals = Keeper_world_observation_inputs.in_progress_goal_ids ~config in
@@ -2989,7 +2964,7 @@ let test_an_observation_reads_its_stores_in_one_job () =
    process"), which probes the lease fence from a child process. *)
 let test_queued_backlog_encode_refused_after_lease_loss () =
   with_one_worker_pool (fun ~clock:_ pool config ->
-    ignore (Workspace.add_task config ~title:"queued" ~priority:1
+    ignore (Masc_test_deps.add_task config ~title:"queued" ~priority:1
       ~description:"initial");
     let config = { config with Workspace_utils.lock_expiry_minutes = 0 } in
     let lock_path = Workspace.backlog_lock_path config in
@@ -3064,7 +3039,7 @@ let test_queued_backlog_encode_refused_after_lease_loss () =
    waits past a whole second so the two stamps cannot share one. *)
 let test_queued_backlog_encode_stamps_after_the_wait () =
   with_one_worker_pool (fun ~clock pool config ->
-    ignore (Workspace.add_task config ~title:"stamp" ~priority:1
+    ignore (Masc_test_deps.add_task config ~title:"stamp" ~priority:1
       ~description:"initial");
     let lock_path = Workspace.backlog_lock_path config in
     let snapshot_read, snapshot_read_r = Eio.Promise.create () in
@@ -3110,7 +3085,7 @@ let test_queued_backlog_encode_stamps_after_the_wait () =
    refused. *)
 let test_backlog_commit_uses_its_own_workspace_lease () =
   with_test_env (fun outer ->
-    ignore (Workspace.add_task outer ~title:"scoped" ~priority:1
+    ignore (Masc_test_deps.add_task outer ~title:"scoped" ~priority:1
       ~description:"initial");
     let inner_dir = temp_workspace_dir () in
     let inner =
@@ -3153,7 +3128,7 @@ let test_backlog_commit_uses_its_own_workspace_lease () =
    the write would have found no lease and published without any check. *)
 let test_backlog_commit_through_an_alias_path_uses_the_held_lease () =
   with_test_env (fun config ->
-    ignore (Workspace.add_task config ~title:"alias" ~priority:1
+    ignore (Masc_test_deps.add_task config ~title:"alias" ~priority:1
       ~description:"initial");
     let config = { config with Workspace_utils.lock_expiry_minutes = 0 } in
     let link = config.Workspace_utils.base_path ^ ".alias" in
@@ -3262,7 +3237,7 @@ let check_rival_waits_between_copy_writes ~clock config ~write =
 
 let test_backlog_commit_writes_both_copies_inside_the_fence () =
   with_one_worker_pool (fun ~clock _pool config ->
-    ignore (Workspace.add_task config ~title:"copies" ~priority:1
+    ignore (Masc_test_deps.add_task config ~title:"copies" ~priority:1
       ~description:"initial");
     let before = (Workspace.read_backlog config).version in
     check_rival_waits_between_copy_writes ~clock config ~write:(fun config ->
@@ -3282,7 +3257,7 @@ let test_backlog_commit_writes_both_copies_inside_the_fence () =
 
 let test_backlog_repair_writes_both_copies_inside_the_fence () =
   with_one_worker_pool (fun ~clock _pool config ->
-    ignore (Workspace.add_task config ~title:"repair" ~priority:1
+    ignore (Masc_test_deps.add_task config ~title:"repair" ~priority:1
       ~description:"initial");
     Out_channel.with_open_text (backlog_recovery_path config) (fun oc ->
       output_string oc "{}");
@@ -3302,7 +3277,7 @@ let test_backlog_repair_writes_both_copies_inside_the_fence () =
    still run, as they did before the recovery write moved into [publish]. *)
 let test_backlog_commit_settles_when_cancelled_after_primary () =
   with_memory_test_env (fun config ->
-    ignore (Workspace.add_task config ~title:"cancel" ~priority:1
+    ignore (Masc_test_deps.add_task config ~title:"cancel" ~priority:1
       ~description:"initial");
     let snapshot = Workspace.read_backlog config in
     let primary_written, primary_written_r = Eio.Promise.create () in
@@ -3357,7 +3332,7 @@ let test_backlog_commit_settles_when_cancelled_after_primary () =
    [write_backlog_result]. *)
 let test_backlog_repair_settles_when_cancelled_after_copies () =
   with_memory_test_env (fun config ->
-    ignore (Workspace.add_task config ~title:"repair-cancel" ~priority:1
+    ignore (Masc_test_deps.add_task config ~title:"repair-cancel" ~priority:1
       ~description:"initial");
     Out_channel.with_open_text (backlog_recovery_path config) (fun oc ->
       output_string oc "{}");
@@ -3431,8 +3406,8 @@ let test_backlog_miss_path_decodes_the_same_on_the_pool () =
   let tmp_dir = temp_workspace_dir () in
   let config = workspace_config tmp_dir in
   let _ = Workspace.init config ~agent_name:None in
-  let _ = Workspace.add_task config ~title:"Pooled decode" ~priority:1 ~description:"" in
-  let _ = Workspace.add_task config ~title:"Second task" ~priority:2 ~description:"" in
+  let _ = Masc_test_deps.add_task config ~title:"Pooled decode" ~priority:1 ~description:"" in
+  let _ = Masc_test_deps.add_task config ~title:"Second task" ~priority:2 ~description:"" in
   let read () =
     match Workspace_backlog.read_backlog_observation_with_source_r config with
     | Ok { Workspace_backlog.observed_backlog; recovered_from = None } -> observed_backlog
@@ -3520,11 +3495,10 @@ let () =
 
     (* === Robustness: Boundary Values === *)
     "boundary", [
-      Alcotest.test_case "empty task title" `Quick test_empty_task_title;
-      Alcotest.test_case "very long title" `Quick test_very_long_task_title;
+      Alcotest.test_case "a task is stored as given" `Quick
+        test_a_task_is_stored_as_given;
       Alcotest.test_case "special chars in message" `Quick test_special_chars_in_message;
       Alcotest.test_case "special agent name" `Quick test_agent_name_with_special_chars;
-      Alcotest.test_case "priority boundaries" `Quick test_priority_boundaries;
     ];
 
     (* === Robustness: State Consistency === *)
@@ -3587,7 +3561,6 @@ let () =
     "unicode", [
       Alcotest.test_case "korean agent name" `Quick test_korean_agent_name;
       Alcotest.test_case "emoji in message" `Quick test_emoji_in_message;
-      Alcotest.test_case "unicode task title" `Quick test_unicode_task_title;
       Alcotest.test_case "backlog copies use compact UTF-8" `Quick
         test_backlog_copies_use_compact_utf8;
       Alcotest.test_case "pooled backlog copies use compact UTF-8" `Quick
@@ -3640,9 +3613,6 @@ let () =
     (* === Portal Extended Tests === *)
 
     (* === Priority Tests === *)
-    "priority", [
-      Alcotest.test_case "negative priority" `Quick test_negative_priority;
-    ];
 
     (* === Security Tests (v2.1) === *)
     "security", [

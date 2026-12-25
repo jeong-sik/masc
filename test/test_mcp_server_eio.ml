@@ -2080,7 +2080,7 @@ let test_handle_request_tools_call_managed_profile_rejects_hidden_claim_alias ()
     Masc.Workspace.bind_session (Mcp_server.workspace_config state) ~agent_name:"codex" ~capabilities:[] ()
   in
   let _added =
-    Masc.Workspace.add_task (Mcp_server.workspace_config state) ~title:"managed-claim"
+    Masc_test_deps.add_task (Mcp_server.workspace_config state) ~title:"managed-claim"
       ~priority:2 ~description:""
   in
   let request = Yojson.Safe.to_string (`Assoc [
@@ -2261,7 +2261,7 @@ let test_handle_request_tools_call_transition_claim_guidance () =
     Masc.Workspace.bind_session (Mcp_server.workspace_config state) ~agent_name:"codex" ~capabilities:[] ()
   in
   ignore
-    (Masc.Workspace.add_task (Mcp_server.workspace_config state) ~title:"transition-claim"
+    (Masc_test_deps.add_task (Mcp_server.workspace_config state) ~title:"transition-claim"
        ~priority:2 ~description:"");
   let request =
     Yojson.Safe.to_string
@@ -2310,7 +2310,7 @@ let test_handle_request_tools_call_transition_claim_requires_action () =
     Masc.Workspace.bind_session (Mcp_server.workspace_config state) ~agent_name:"codex" ~capabilities:[] ()
   in
   ignore
-    (Masc.Workspace.add_task (Mcp_server.workspace_config state) ~title:"deprecated-claim"
+    (Masc_test_deps.add_task (Mcp_server.workspace_config state) ~title:"deprecated-claim"
        ~priority:2 ~description:"");
   let request =
     Yojson.Safe.to_string
@@ -2654,7 +2654,7 @@ let test_execute_tool_explicit_generated_alias_claim_next_not_rewritten_by_crede
   ignore (Masc.Workspace.init (Mcp_server.workspace_config state) ~agent_name:None);
   ignore (Masc.Workspace.bind_session (Mcp_server.workspace_config state) ~agent_name:"stable-admin" ~capabilities:[] ());
   ignore
-    (Masc.Workspace.add_task (Mcp_server.workspace_config state) ~title:"explicit-alias-claim-next"
+    (Masc_test_deps.add_task (Mcp_server.workspace_config state) ~title:"explicit-alias-claim-next"
        ~priority:2 ~description:"");
   let result =
     Mcp_eio.execute_tool_eio ~sw ~clock
@@ -2681,7 +2681,7 @@ let test_execute_tool_hyphenated_generated_alias_claim_next_rejected_without_mut
   let state = Mcp_eio.For_testing.create_state ~base_path () in
   ignore (Masc.Workspace.init (Mcp_server.workspace_config state) ~agent_name:None);
   ignore
-    (Masc.Workspace.add_task (Mcp_server.workspace_config state) ~title:"hyphenated-generated-alias-claim-next"
+    (Masc_test_deps.add_task (Mcp_server.workspace_config state) ~title:"hyphenated-generated-alias-claim-next"
        ~priority:2 ~description:"");
   let result =
     Mcp_eio.execute_tool_eio ~sw ~clock

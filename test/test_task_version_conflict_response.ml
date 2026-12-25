@@ -33,7 +33,7 @@ let with_workspace f =
   @@ fun () ->
   let config = Workspace.default_config dir in
   ignore (Workspace.init config ~agent_name:(Some agent));
-  ignore (Workspace.add_task config ~title:"guarded" ~priority:1 ~description:"");
+  ignore (Masc_test_deps.add_task config ~title:"guarded" ~priority:1 ~description:"");
   f config
 ;;
 

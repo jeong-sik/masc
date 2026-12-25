@@ -35,7 +35,7 @@ let with_fixture ?(claimed = 1) ?(owner_trace = "retry-original-trace") f =
         ignore (require Keeper_owner_registry.command_error_to_string
           (Keeper_owner_registry.create_meta ~base_path meta));
         let ids = List.init claimed (fun index ->
-          ignore (Workspace.add_task config ~title:"Retained work" ~priority:1 ~description:"");
+          ignore (Masc_test_deps.add_task config ~title:"Retained work" ~priority:1 ~description:"");
           let id = Printf.sprintf "task-%03d" (index + 1) in
           ignore (task (Workspace.claim_task_r config ~agent_name:keeper_name ~task_id:id ()));
           require Fun.id (Keeper_id.Task_id.of_string id)) in
@@ -129,7 +129,7 @@ let test_versions_and_precommit_race () =
     let version = (read config).version in
     let result = Retry.For_testing.prepare ~config ~keeper_name:operation.keeper_name
       ~operation_id:operation.operation_id ~expected_revision:operation.revision ~expected_backlog_version:version
-      ~on_guards_acquired:(fun () -> ignore (Workspace.add_task config ~title:"Concurrent backlog change" ~priority:1 ~description:"")) in
+      ~on_guards_acquired:(fun () -> ignore (Masc_test_deps.add_task config ~title:"Concurrent backlog change" ~priority:1 ~description:"")) in
     assert_refused_unchanged ~config ~operation (function Retry.Backlog_revision_conflict _ -> true | _ -> false) result);
   with_fixture (fun ~config ~operation ->
     let sibling = { operation with operation_id = Operation_id.generate (); owned_task_ids = []
@@ -151,7 +151,7 @@ let test_trace_fence_inventory_and_new_tasks () =
     assert_refused_unchanged ~config ~operation (function Retry.Admission_mismatch -> true | _ -> false)
       (prepare config operation));
   with_fixture (fun ~config ~operation ->
-    ignore (Workspace.add_task config ~title:"New owned work" ~priority:1 ~description:"");
+    ignore (Masc_test_deps.add_task config ~title:"New owned work" ~priority:1 ~description:"");
     ignore (task (Workspace.claim_task_r config ~agent_name:operation.keeper_name ~task_id:"task-002" ()));
     assert_refused_unchanged ~config ~operation (function Retry.New_owned_tasks ["task-002"] -> true | _ -> false)
       (prepare config operation));

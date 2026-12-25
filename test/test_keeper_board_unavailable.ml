@@ -494,7 +494,7 @@ let prepare_intake_rejection () =
   let reason = "submitted evidence does not prove the requested result" in
   let authority = Masc_domain.System_llm_agent {agent_run_id="intake-verifier"} in
   ignore (Workspace.init config ~agent_name:(Some producer));
-  ignore (Workspace.add_task config ~title:"repair rejected work" ~priority:1
+  ignore (Masc_test_deps.add_task config ~title:"repair rejected work" ~priority:1
     ~description:"exercise the durable rejection consumer boundary");
   let backlog = rejection_ok (Workspace_backlog.read_backlog_r config) in
   let task_id = match backlog.tasks with

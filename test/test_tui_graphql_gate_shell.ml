@@ -210,9 +210,8 @@ let test_generated_queries_and_get_paths () =
 let test_live_dashboard_shell_roundtrip () =
   with_workspace @@ fun ~base_path:_ ~config ->
   ignore
-    (Workspace.add_task config ~title:"Shell live task" ~priority:1
-       ~description:"counted by the Shell"
-      : string);
+    (Masc_test_deps.add_task config ~title:"Shell live task" ~priority:1
+       ~description:"counted by the Shell");
   let shell =
     ok_or_fail "decode the Shell"
       (Wire_dashboard_shell.decode_dashboard_shell ~observed_at

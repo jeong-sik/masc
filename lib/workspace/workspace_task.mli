@@ -8,7 +8,7 @@
     re-exported via [include]:
     - {!Workspace_task_classify} — state classification, task actor kind,
       working agents, event helpers
-    - {!Workspace_task_create} — dedup logic, add_task, batch_add_tasks
+    - {!Workspace_task_create} — creating one Task or a batch
     - {!Workspace_task_claim} — claim_task_r and claim helpers *)
 
 open! Workspace_utils

@@ -220,7 +220,7 @@ let test_each_read_answers_from_its_sources () =
   Alcotest.(check bool) "a cost nobody read is not a zero cost" true
     (card first "cost24hUsd" = `Null);
   ignore
-    (Workspace.add_task config ~title:"Shown" ~priority:1
+    (Masc_test_deps.add_task config ~title:"Shown" ~priority:1
        ~description:"counted by the next read");
   declare_keeper ~base_path ~group:"ops" "alpha";
   declare_keeper ~base_path "solo";
@@ -254,7 +254,7 @@ let test_an_unreadable_backlog_hides_only_the_tasks () =
   with_workspace @@ fun ~base_path ~config ->
   let open Yojson.Safe.Util in
   declare_keeper ~base_path "solo";
-  ignore (Workspace.add_task config ~title:"Lost" ~priority:1 ~description:"");
+  ignore (Masc_test_deps.add_task config ~title:"Lost" ~priority:1 ~description:"");
   (* The recovery copy answers for a damaged primary, so both are damaged. *)
   List.iter
     (fun path ->

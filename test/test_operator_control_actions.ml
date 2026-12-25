@@ -146,6 +146,50 @@ let test_task_inject_executes_after_confirmation () =
       Alcotest.(check int) "task injected after confirmation" 1
         (List.length tasks))
 
+let test_a_task_that_was_not_stored_is_an_error () =
+  Eio_main.run @@ fun env ->
+  ensure_fs env;
+  Eio.Switch.run @@ fun sw ->
+  let base_dir = temp_dir () in
+  Fun.protect
+    ~finally:(fun () -> cleanup_dir base_dir)
+    (fun () ->
+      let config = Workspace.default_config base_dir in
+      ignore (Workspace.init config ~agent_name:(Some "operator"));
+      let ctx = operator_ctx env sw config "operator" in
+      let staged =
+        Operator_control.action_json ctx
+          (`Assoc
+            [ "action_type", `String "task_inject"
+            ; ( "target_type"
+              , `String Operator_action_constants.workspace_target_type )
+            ; "payload", `Assoc [ "title", `String "Injected task" ]
+            ])
+        |> Result.get_ok
+      in
+      Workspace.write_json config (Workspace.backlog_path config) (`String "corrupt");
+      (match
+         Operator_control.confirm_json ctx
+           (`Assoc
+             [ "confirm_token", Yojson.Safe.Util.member "confirm_token" staged
+             ; "decision", `String "confirm"
+             ])
+       with
+       | Error _ -> ()
+       | Ok answer ->
+         Alcotest.failf "a Task that was not stored was answered as done: %s"
+           (Yojson.Safe.to_string answer));
+      let open Yojson.Safe.Util in
+      Alcotest.(check (list (pair string string)))
+        "the action log keeps the failure"
+        [ "confirmed", "error" ]
+        (Operator_control.snapshot_json ~actor:"operator" config
+         |> member "recent_actions" |> to_list
+         |> List.filter (fun row -> member "confirmation_state" row = `String "confirmed")
+         |> List.map (fun row ->
+           ( row |> member "confirmation_state" |> to_string
+           , row |> member "result_status" |> to_string ))))
+
 let test_the_snapshot_follows_pending_confirmations () =
   Eio_main.run @@ fun env ->
   ensure_fs env;
@@ -371,7 +415,7 @@ let test_operator_task_recovery_tool_is_strict_and_executes_exact_cas () =
       Alcotest.failf "expected one initialized agent, got %d" (List.length agents)
   in
   ignore
-    (Workspace.add_task
+    (Masc_test_deps.add_task
        config
        ~title:"Operator tool recovery"
        ~priority:1
@@ -516,7 +560,7 @@ let test_operator_task_recovery_reconciles_awaiting_verification_repair () =
             let config = Workspace.default_config base_dir in
             ignore (Workspace.init config ~agent_name:(Some "producer"));
             ignore
-              (Workspace.add_task
+              (Masc_test_deps.add_task
                  config
                  ~title:"Awaiting verification repair"
                  ~priority:1
@@ -842,6 +886,10 @@ let () =
             "task inject executes after confirmation"
             `Quick
             test_task_inject_executes_after_confirmation
+        ; Alcotest.test_case
+            "a task that was not stored is an error"
+            `Quick
+            test_a_task_that_was_not_stored_is_an_error
         ; Alcotest.test_case
             "a body actor cannot confirm another actor's action"
             `Quick

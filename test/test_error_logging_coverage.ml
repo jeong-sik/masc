@@ -43,7 +43,7 @@ let test_task_metric_is_not_recorded_without_a_real_start () =
   with_test_workspace @@ fun config ->
   ignore (Workspace.init config ~agent_name:(Some "test-agent"));
   ignore
-    (Workspace.add_task config ~title:"never claimed" ~priority:1
+    (Masc_test_deps.add_task config ~title:"never claimed" ~priority:1
        ~description:"cancelled straight from Todo");
   let recorded = ref 0 in
   let previous = Atomic.get Workspace_hooks.record_task_metric_fn in

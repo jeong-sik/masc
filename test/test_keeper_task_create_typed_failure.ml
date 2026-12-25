@@ -1,13 +1,8 @@
 (** Regression: [keeper_task_create] must surface a task-creation failure as
     a typed failure, never as [ok:true].
 
-    Before this fix, the handler called [Workspace_task.add_task], which
-    folds [add_task_with_result]'s [Error] into a display string and drops
-    it. This branch then unconditionally returned [ok:true,
-    typed_outcome:Progress] -- a failed explicit goal-link write (or backlog
-    write) was invisible to the keeper. See
-    [Workspace_task.add_task_with_result] for the typed error this now
-    surfaces instead. *)
+    A failed goal-link or backlog write is the typed error of
+    [Workspace_task.add_task_with_result]; the keeper has to see it. *)
 
 open Alcotest
 open Masc

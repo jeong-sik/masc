@@ -471,7 +471,7 @@ let with_workspace f =
       let config = W.default_config base_path in
       ignore (W.init config ~agent_name:(Some producer));
       ignore
-        (W.add_task config ~title:"build the page" ~priority:1
+        (Masc_test_deps.add_task config ~title:"build the page" ~priority:1
            ~description:"a page the reviewer reads");
       f config))
 ;;

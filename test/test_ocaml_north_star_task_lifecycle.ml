@@ -44,7 +44,7 @@ let with_config f =
 
 let add_task config =
   ignore
-    (Workspace.add_task
+    (Masc_test_deps.add_task
        config
        ~title:"north-star task"
        ~priority:3

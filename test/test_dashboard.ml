@@ -100,7 +100,7 @@ let damage_backlog config =
 let test_recovered_tasks () =
   with_workspace @@ fun config ->
   let module W = Lib.Workspace in
-  ignore (W.add_task config ~title:"preserved-task" ~priority:1 ~description:"recoverable");
+  ignore (Masc_test_deps.add_task config ~title:"preserved-task" ~priority:1 ~description:"recoverable");
   let version = (W.read_backlog config).version in
   damage_backlog config;
   let compact = Dashboard.generate_compact config in
@@ -244,7 +244,7 @@ let test_generate_max_bytes_cuts_the_task_rows () =
   with_workspace @@ fun config ->
   for index = 1 to 4 do
     ignore
-      (Lib.Workspace.add_task config
+      (Masc_test_deps.add_task config
          ~title:(Printf.sprintf "long-task-%d %s" index (String.make 300 'w'))
          ~priority:3 ~description:"d")
   done;

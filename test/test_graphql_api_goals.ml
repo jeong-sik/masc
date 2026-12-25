@@ -69,7 +69,7 @@ let test_planning_snapshot_and_node_roundtrip () =
       pending_events = []; measurement_revision_bound = None;
     };
   ignore
-    (Workspace.add_task config ~title:"GraphQL backlog task" ~priority:2
+    (Masc_test_deps.add_task config ~title:"GraphQL backlog task" ~priority:2
        ~description:"stage 1 check");
   Graphql_planning.invalidate_planning_cache ~base_path ();
   let query =

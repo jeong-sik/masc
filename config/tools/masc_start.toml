@@ -1,17 +1,9 @@
 name = "masc_start"
 domain = "keepers"
 description = """
-One-step onboarding: sets the active project root, joins as agent, and \
-optionally creates+claims a task."""
+One-step onboarding: joins this server's workspace as agent, and \
+optionally creates+claims a task. The answer names the workspace."""
 defer_loading = true
-
-[[params]]
-name = "path"
-type = "string"
-role = "path"
-description = """
-Project directory path (absolute, relative, or ~/...). Omit if the active \
-project scope is already set."""
 
 [[params]]
 name = "task_title"

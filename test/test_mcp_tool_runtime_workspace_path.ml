@@ -8,57 +8,14 @@ module Recovery_test = Fs_compat_test_support.Publication_recovery_for_testing
 
 ;;
 
-let restore_env name = function
-  | Some value -> Unix.putenv name value
-  | None -> Unix.putenv name ""
-;;
-
-let test_masc_start_tilde_rejects_empty_initial_home () =
+(* The server has one workspace. A call that names a folder expects its work
+   there, so it is refused before it makes a task in the workspace served. *)
+let test_masc_start_takes_no_folder () =
   Eio_main.run
   @@ fun env ->
   Eio.Switch.run
   @@ fun sw ->
-  let base_path = Cases.temp_dir "mcp-start-home-empty-" in
-  let saved_home = Sys.getenv_opt "HOME" in
-  Fun.protect
-    ~finally:(fun () ->
-      Cases.cleanup_dir base_path;
-      restore_env "HOME" saved_home)
-    (fun () ->
-      Masc_test_deps.with_workspace base_path @@ fun () ->
-      let fixture =
-        Cases.make_fixture
-          sw
-          ~proc_mgr:(Eio.Stdenv.process_mgr env)
-          ~fs:(Eio.Stdenv.fs env)
-          ~net:(Eio.Stdenv.net env)
-          ~mono_clock:(Eio.Stdenv.mono_clock env)
-          (Eio.Stdenv.clock env)
-          ~base_path
-          Cases.Fresh
-      in
-      let result =
-        Cases.execute_tool
-          fixture
-          ~name:"masc_start"
-          ~arguments:(`Assoc [ "path", `String "~" ])
-      in
-      Alcotest.(check bool) "rejected" false (Tool_result.is_success result);
-      let message = Tool_result.message result in
-      Alcotest.(check bool)
-        "reports missing HOME"
-        true
-        (String_util.contains_substring message "HOME is required to expand '~'"))
-;;
-
-(* Joining the workspace the server already serves keeps its scope: a
-   replacement would close every terminal's observer stream. *)
-let test_masc_start_on_the_active_workspace_keeps_its_scope () =
-  Eio_main.run
-  @@ fun env ->
-  Eio.Switch.run
-  @@ fun sw ->
-  let base_path = Cases.temp_dir "mcp-start-same-scope-" in
+  let base_path = Cases.temp_dir "mcp-start-other-folder-" in
   Fun.protect
     ~finally:(fun () -> Cases.cleanup_dir base_path)
     (fun () ->
@@ -71,28 +28,25 @@ let test_masc_start_on_the_active_workspace_keeps_its_scope () =
           ~mono_clock:(Eio.Stdenv.mono_clock env)
           (Eio.Stdenv.clock env)
           ~base_path
-          Cases.Fresh
+          Cases.Init_only
       in
-      let state = fixture.state in
-      let active = (Mcp_server.workspace_config state).Masc.Workspace.workspace_path in
-      let start () =
-        Cases.execute_tool fixture ~name:"masc_start"
-          ~arguments:(`Assoc [ "path", `String active ])
+      let start ~arguments = Cases.execute_tool fixture ~name:"masc_start" ~arguments in
+      let config = Mcp_server.workspace_config fixture.state in
+      let named =
+        start
+          ~arguments:
+            (`Assoc
+              [ ("path", `String fixture.worktree_dir)
+              ; ("task_title", `String "meant for another folder")
+              ])
       in
-      Alcotest.(check bool) "first join" true (Tool_result.is_success (start ()));
-      let before = Mcp_server.workspace_scope state in
-      Alcotest.(check bool) "second join" true (Tool_result.is_success (start ()));
-      Alcotest.(check bool) "same scope epoch" true
-        (Mcp_server.Workspace_scope_epoch.equal before.epoch
-           (Mcp_server.workspace_scope state).epoch);
-      Alcotest.(check bool) "scope not retired" false
-        (Eio.Promise.is_resolved (Mcp_server.workspace_scope_replaced before));
-      let spelled = Cases.execute_tool fixture ~name:"masc_start"
-          ~arguments:(`Assoc [ "path", `String (active ^ "/") ]) in
-      Alcotest.(check bool) "another spelling joins" true (Tool_result.is_success spelled);
-      Alcotest.(check bool) "another spelling keeps the scope" true
-        (Mcp_server.Workspace_scope_epoch.equal before.epoch
-           (Mcp_server.workspace_scope state).epoch))
+      Alcotest.(check bool) "refused" false (Tool_result.is_success named);
+      Alcotest.(check int) "no task in the workspace served" 0
+        (List.length (Masc.Workspace.get_tasks_raw config));
+      let joined = start ~arguments:(`Assoc []) in
+      Alcotest.(check bool) "joined" true (Tool_result.is_success joined);
+      Alcotest.(check bool) "the answer names the workspace" true
+        (String_util.contains_substring (Tool_result.message joined) config.base_path))
 ;;
 
 (* Identity uniqueness. A name that already names a Keeper is
@@ -139,8 +93,7 @@ let test_masc_start_refuses_a_keeper_name () =
         Cases.execute_tool
           fixture
           ~name:"masc_start"
-          ~arguments:
-            (`Assoc [ ("path", `String base_path) ])
+          ~arguments:(`Assoc [])
       in
       Alcotest.(check bool) "rejected" false (Tool_result.is_success result);
       let message = Tool_result.message result in
@@ -166,7 +119,7 @@ let test_masc_start_claims_a_second_task_after_task_commit () =
           ~mono_clock:(Eio.Stdenv.mono_clock env)
           (Eio.Stdenv.clock env)
           ~base_path
-          Cases.Fresh
+          Cases.Init_only
       in
       Cases.ensure_bound fixture;
       let config = Mcp_server.workspace_config fixture.state in
@@ -186,10 +139,7 @@ let test_masc_start_claims_a_second_task_after_task_commit () =
           fixture
           ~name:"masc_start"
           ~arguments:
-            (`Assoc
-              [ ("path", `String base_path)
-              ; ("task_title", `String "must remain visible")
-              ])
+            (`Assoc [ ("task_title", `String "must remain visible") ])
       in
       Alcotest.(check bool) "a second claim succeeds" true
         (Tool_result.is_success result);
@@ -205,7 +155,7 @@ let test_masc_start_claims_a_second_task_after_task_commit () =
       Alcotest.(check bool) "task id is returned" true
         (String_util.contains_substring message "task task-002");
       Alcotest.(check bool) "the compound onboarding steps are reported" true
-        (String_util.contains_substring message "project scope set, session bound"))
+        (String_util.contains_substring message "session bound"))
 ;;
 
 let test_masc_start_surfaces_current_task_failure_after_claim_commit () =
@@ -226,7 +176,7 @@ let test_masc_start_surfaces_current_task_failure_after_claim_commit () =
           ~mono_clock:(Eio.Stdenv.mono_clock env)
           (Eio.Stdenv.clock env)
           ~base_path
-          Cases.Fresh
+          Cases.Init_only
       in
       Cases.ensure_bound fixture;
       let config = Mcp_server.workspace_config fixture.state in
@@ -249,10 +199,7 @@ let test_masc_start_surfaces_current_task_failure_after_claim_commit () =
               fixture
               ~name:"masc_start"
               ~arguments:
-                (`Assoc
-                  [ ("path", `String base_path)
-                  ; ("task_title", `String "must remain claimed")
-                  ])
+                (`Assoc [ ("task_title", `String "must remain claimed") ])
           in
           Alcotest.(check bool) "current-task failure is not success" false
             (Tool_result.is_success result);
@@ -855,13 +802,9 @@ let () =
             `Quick
             test_workspace_scope_replacement_waiters_and_racing_updates
         ; Alcotest.test_case
-            "keeps the scope when joining the active workspace"
+            "takes no folder and names the workspace it joined"
             `Quick
-            test_masc_start_on_the_active_workspace_keeps_its_scope
-        ; Alcotest.test_case
-            "rejects tilde expansion when initial HOME is empty"
-            `Quick
-            test_masc_start_tilde_rejects_empty_initial_home
+            test_masc_start_takes_no_folder
         ; Alcotest.test_case
             "claims a second task after task commit"
             `Quick

@@ -99,8 +99,10 @@ curl -sS \
 연결 후 첫 작업은 다음 두 도구로 시작합니다.
 
 ```text
-masc_start(path="/path/to/project", task_title="첫 작업 설명")
+masc_start(task_title="첫 작업 설명")
 masc_status()
 ```
+
+작업 공간은 서버를 시작할 때 정한 하나입니다. `masc_start`의 답에 그 경로가 나옵니다.
 
 대시보드·TUI 로그인과 Admin 요청은 [로그인 가이드(영문)](guides/sign-in.md)를 참고하세요.

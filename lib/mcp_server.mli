@@ -238,11 +238,6 @@ type workspace_switch_error =
 
 val workspace_switch_error_to_string : workspace_switch_error -> string
 
-val validate_workspace_config :
-  server_state -> Workspace.config -> (unit, workspace_switch_error) result
-(** Pure process-root validation shared by workspace preparation and
-    {!set_workspace_config}. *)
-
 val set_workspace_config :
   server_state -> Workspace.config -> (unit, workspace_switch_error) result
 (** Atomically replace only the active workspace projection. The requested

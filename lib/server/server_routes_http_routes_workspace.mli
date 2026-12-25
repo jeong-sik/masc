@@ -12,7 +12,9 @@ type keeper_tree =
 (** How a request's workspace was resolved. [`Sandbox name] is a Keeper
     whose tree is in its sandbox: the children, file, files, search,
     branches, worktrees, log, blame and diff routes read it there, git status
-    answers as for a playground (404), and a save is refused. *)
+    answers as for a playground (404), and a save is refused.
+    [`KeeperUnknown name] is a name no Keeper has, or a Keeper the caller may
+    not open: one answer for both, so it does not say which. *)
 type source =
   [ `Project
   | `Repository of string
@@ -31,11 +33,18 @@ val resolve_workspace_base :
     the [?repo_id=] / [?keeper=] query params, plus the source tag naming how
     it was resolved.
 
+    A Keeper's tree opens to the caller the gate bound to this fiber
+    ({!Server_auth_context.current}) when {!Keeper_access.check} lets that
+    caller do [Sandbox_or_stop] to the Keeper; a PAT needs
+    [Manage_own_keeper] for it too. The caller is judged before the Keeper's
+    metadata is read. A refused caller, and a request with no bound caller,
+    get [`KeeperUnknown].
+
     This is the anchor for every repo-relative path the dashboard sends. The
     IDE LSP proxy resolves its connection anchor through the same function.
-    Missing/unknown scoped sources retain the project base for tree fallback;
-    [/api/v1/workspace/file] rejects those source tags before resolving or
-    reading a file, rather than serving a same-named project file. *)
+    Missing/unknown scoped sources retain the project base; the routes and the
+    proxy reject those source tags before resolving or reading a file, rather
+    than serving a same-named project file. *)
 
 (** Pure dispatch logic for the [?keeper=<name>] query param. Exposed
     for unit testing — production code goes through {!add_routes}. *)

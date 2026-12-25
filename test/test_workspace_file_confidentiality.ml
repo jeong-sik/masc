@@ -886,6 +886,23 @@ let workspace_http_response ?(meth = "GET") ?(body = "") ?(headers = []) ~router
     status, Yojson.Safe.from_string
       (String.sub raw (boundary + 4) (String.length raw - boundary - 4)))
 
+(* The folder of a Docker Keeper called [name], with the declaration and the
+   metadata the server finds it by. Each case registers whose Keeper it is. *)
+let keeper_root ~(config : Masc.Workspace.config) name =
+  let valid = function Ok value -> value | Error detail -> fail detail in
+  write_file
+    (Config_dir_resolver.keeper_toml_path_for_base_path ~base_path:config.base_path name)
+    "[keeper]\ninstructions = \"Scoped file read fixture\"\nsandbox_profile = \"docker\"\nsandbox_image = \"base\"\n";
+  let meta = valid (Masc_test_deps.meta_of_json_fixture (`Assoc ["name", `String name])) in
+  valid (Masc.Keeper_meta_store.replace_snapshot config meta);
+  match Masc.Keeper_meta_store.read_effective_meta config name with
+  | Ok (Some effective) ->
+      let root = Masc.Keeper_sandbox.host_root_abs_of_meta ~config effective in
+      mkdir_p root;
+      root
+  | Ok None -> fail "fixture Keeper metadata is unavailable"
+  | Error detail -> failf "fixture Keeper configuration: %s" detail
+
 type lost_file_scope =
   | Repository_scope of [ `Registration | `Directory ]
   | Keeper_scope of [ `Metadata | `Directory ]
@@ -955,24 +972,13 @@ let test_file_read_rejects_lost_scope lost () =
                     | `Directory -> rm_rf root in
                   root, "repo_id=selected", withdraw
               | Keeper_scope removed ->
-                  let meta = valid (Masc_test_deps.meta_of_json_fixture
-                      (`Assoc ["name", `String "selected"])) in
-                  let declaration = Config_dir_resolver.keeper_toml_path_for_base_path
-                      ~base_path meta.name in
-                  write_file declaration
-                    "[keeper]\ninstructions = \"Scoped file read fixture\"\nsandbox_profile = \"docker\"\nsandbox_image = \"base\"\n";
-                  valid (Masc.Keeper_meta_store.replace_snapshot config meta);
-                  let meta =
-                    match Masc.Keeper_meta_store.read_effective_meta config meta.name with
-                    | Ok (Some effective) -> effective
-                    | Ok None -> fail "fixture Keeper metadata is unavailable"
-                    | Error detail -> failf "fixture Keeper configuration: %s" detail in
-                  let root = Masc.Keeper_sandbox.host_root_abs_of_meta ~config meta in
-                  mkdir_p root;
+                  let name = "selected" in
+                  Masc_test_rbac_fixture.register_operator_keeper fx name;
+                  let root = keeper_root ~config name in
                   let withdraw () = match removed with
-                    | `Metadata -> valid (Masc.Keeper_meta_store.remove_snapshot config ~name:meta.name)
+                    | `Metadata -> valid (Masc.Keeper_meta_store.remove_snapshot config ~name)
                     | `Directory -> rm_rf root in
-                  root, "keeper=selected", withdraw
+                  root, "keeper=" ^ name, withdraw
             in
             catalog_git ~cwd:root ["init"; "-b"; "main"];
             write_file (Filename.concat root path) selected_content;
@@ -1041,10 +1047,9 @@ let test_file_read_rejects_lost_scope lost () =
             check string "the same-named project file really exists" project_content
               Yojson.Safe.Util.(body |> member "content" |> to_string)))))
 
-(* The production router over a fresh project workspace, read as a Worker
-   holding [CanReadState]. [get route params] sends a GET with the workspace
-   precondition bound. *)
-let with_workspace_read_routes f =
+(* The production router over a fresh project workspace. [get ~headers route
+   params] sends a GET with the workspace precondition bound. *)
+let with_workspace_routes f =
   let old_state = Server_auth.For_testing.snapshot_server_state () in
   let old_startup = Masc.Server_startup_state.snapshot () in
   let old_fs = Fs_compat.get_fs_opt () in
@@ -1076,17 +1081,102 @@ let with_workspace_read_routes f =
             (match Masc.Server_startup_state.mark_state_ready () with
              | Ok () -> ()
              | Error error -> fail (Masc.Server_startup_state.state_ready_error_to_string error));
-            let reader = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
             let encode = Uri.pct_encode ~component:`Query_value in
             let binding = "expected_base_path=" ^ encode (Unix.realpath base_path)
               ^ "&expected_masc_root=" ^ encode (Unix.realpath (Masc.Workspace.masc_dir config)) in
             let router = W.add_routes (Masc.Http_server_eio.Router.create ()) in
-            let get route params =
-              workspace_http_response ~headers:reader ~router
+            let get ~headers route params =
+              workspace_http_response ~headers ~router
                 (route ^ "?" ^ binding
                  ^ String.concat "" (List.map (fun (key, value) -> "&" ^ key ^ "=" ^ encode value) params))
             in
-            f ~base_path ~get))))
+            f ~fx ~state ~get))))
+
+(* The same routes, read as a Worker holding [CanReadState]. *)
+let with_workspace_read_routes f =
+  with_workspace_routes (fun ~fx ~state:(_ : Masc.Mcp_server.server_state) ~get ->
+    f ~base_path:fx.base_path
+      ~get:(get ~headers:(Masc_test_rbac_fixture.pat_headers fx.worker_pat)))
+
+(* A Keeper's working files open to its owner and to an Admin session. Anyone
+   else gets, on every route, the whole answer of a name no Keeper has, so the
+   answer does not say that the Keeper exists. *)
+let test_keeper_files_open_only_to_who_may_open_them () =
+  with_workspace_routes (fun ~fx ~state ~get ->
+    let config = Masc.Mcp_server.workspace_config state in
+    let operator_keeper = "operator-keeper" in
+    let admins_keeper = "admins-own-keeper" in
+    let members_keeper = "members-own-keeper" in
+    Masc_test_rbac_fixture.register_operator_keeper fx operator_keeper;
+    List.iter
+      (fun (owner, name) ->
+        Masc_test_rbac_fixture.create_person_keeper fx ~owner ~keeper_id:name ~engine_name:name)
+      [ fx.admin_user_id, admins_keeper; fx.worker_user_id, members_keeper ];
+    let path = "src/notes.ml" in
+    let content name = Printf.sprintf "let written_by = %S\n" name in
+    List.iter
+      (fun name -> write_file (Filename.concat (keeper_root ~config name) path) (content name))
+      [ operator_keeper; admins_keeper; members_keeper ];
+    let member_session = Masc_test_rbac_fixture.worker_headers fx in
+    let admin_session = Masc_test_rbac_fixture.admin_headers fx in
+    let read_state_pat =
+      match
+        Authz_pat.issue fx.zone ~user_id:fx.worker_user_id
+          ~draw:(fun () -> "pat-workspace-read-state")
+          ~scope:
+            { Authz_types.Authorization_scope.all with
+              allowed_effects =
+                Authz_types.Effect_scope.only
+                  (Authz_types.Effect.Set.singleton Authz_types.Effect.Read_state)
+            }
+          ~expires_at_ms:None
+      with
+      | Ok pat -> Masc_test_rbac_fixture.pat_headers pat
+      | Error error -> fail (Authz_write.error_to_string error)
+    in
+    let refused who headers keeper =
+      List.iter
+        (fun (route, params) ->
+          let read name = get ~headers route (("keeper", name) :: params) in
+          let status, body = read "no-such-keeper" in
+          check_workspace_http_status (route ^ ": a name no Keeper has") 404 status body;
+          check (pair int (testable Yojson.Safe.pp Yojson.Safe.equal))
+            (Printf.sprintf "%s: %s gets the answer of a name no Keeper has" route who)
+            (status, body) (read keeper))
+        [ "/api/v1/workspace/files", [ "path", "" ]
+        ; "/api/v1/workspace/children", [ "path", "" ]
+        ; "/api/v1/workspace/search", [ "path", ""; "q", "written_by" ]
+        ; "/api/v1/workspace/file", [ "path", path ]
+        ; "/api/v1/git/branches", [ "path", "" ]
+        ; "/api/v1/git/worktrees", [ "path", "" ]
+        ; "/api/v1/git/status", []
+        ; "/api/v1/git/blame", [ "path", path ]
+        ; "/api/v1/git/log", [ "path", path ]
+        ; "/api/v1/git/diff", [ "path", path ]
+        ]
+    in
+    let opens who headers keeper =
+      let status, body =
+        get ~headers "/api/v1/workspace/file" [ "keeper", keeper; "path", path ]
+      in
+      check_workspace_http_status (who ^ " opens the Keeper's file") 200 status body;
+      check string (who ^ " reads the file of the Keeper that was named") (content keeper)
+        Yojson.Safe.Util.(body |> member "content" |> to_string)
+    in
+    refused "a Member on an Operator Keeper" member_session operator_keeper;
+    refused "a Member on another person's Keeper" member_session admins_keeper;
+    refused "the owner's PAT without Manage_own_keeper" read_state_pat members_keeper;
+    opens "the owner" member_session members_keeper;
+    opens "the owner's PAT" (Masc_test_rbac_fixture.pat_headers fx.worker_pat) members_keeper;
+    opens "an Admin session on a person's Keeper" admin_session members_keeper;
+    opens "an Admin session on an Operator Keeper" admin_session operator_keeper;
+    (* No gate bound a caller to this fiber. *)
+    match
+      W.resolve_workspace_base ~state
+        ~uri:(Uri.of_string ("/api/v1/workspace/file?keeper=" ^ members_keeper))
+    with
+    | (_ : string), `KeeperUnknown (_ : string) -> ()
+    | (_ : string), _ -> fail "a Keeper's folder opened with no caller")
 
 (* The console lines logged while [f] runs. *)
 let with_logged_lines f =
@@ -1599,6 +1689,10 @@ let () =
     ; ( "git status scope"
       , [ test_case "a repository's GraphQL id names no repository" `Quick
             test_git_status_refuses_a_graphql_id
+        ] )
+    ; ( "Keeper files"
+      , [ test_case "open only to who may open the Keeper" `Quick
+            test_keeper_files_open_only_to_who_may_open_them
         ] )
     ; ( "selected file scope"
       , [ test_case "removed repository registration cannot read project file" `Quick

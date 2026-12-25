@@ -90,10 +90,10 @@ let failure_kind : Fs_compat.private_jsonl_transaction_error -> failure_kind = f
   | Fs_compat.Transaction_append_failed _ -> Outcome_unknown
 ;;
 
-(* The size the file has before the cut, to tell how much of it the cut took.
-   A missing file has no bytes. It is read before the lock is taken, so it is
-   exact only while no other process writes the file, which the server that
-   opens the file guarantees (see the interface). *)
+(* The size the file has now. A missing file has no bytes. An open reads it
+   before the cut, to tell how much of the file the cut took, and before the lock
+   is taken. There it is exact only while no other process writes the file, which
+   the server that opens the file guarantees (see the interface). *)
 let size_of_file ~path =
   match Unix.stat path with
   | stats -> Ok stats.Unix.st_size
@@ -291,6 +291,49 @@ module Make (F : Line_format) = struct
         ( { path; zone = Eio.Mutex.create (); head; cursor; stopped = Atomic.make None }
         , state
         , recovered )
+  ;;
+
+  (* The bytes of the file as they are now, or [None] when there is no file. The
+     read takes no lock, and [Fs_compat] refuses a file that changed while it was
+     read. When its size moved, the server that writes it appended a line, and
+     the file is read again. *)
+  let rec bytes_now ~path =
+    let unreadable detail = Error (Unreadable { path; detail }) in
+    match Unix.realpath (Filename.dirname path) with
+    | exception Unix.Unix_error (error, _, _) -> unreadable (Unix.error_message error)
+    | directory ->
+      let size_before = size_of_file ~path in
+      let size_moved () =
+        not (Result.equal ~ok:Int.equal ~error:String.equal size_before (size_of_file ~path))
+      in
+      (match
+         Fs_compat.load_owned_regular_file_with_snapshot
+           ~single_link:true
+           ~ownership_root:directory
+           (Filename.concat directory (Filename.basename path))
+       with
+       | Error (_ : Fs_compat.owned_regular_file_read_error) when size_moved () -> bytes_now ~path
+       | Error error -> unreadable (Fs_compat.owned_regular_file_read_error_to_string error)
+       | Ok None -> Ok None
+       | Ok (Some { Fs_compat.content; snapshot = _ }) -> Ok (Some content))
+  ;;
+
+  let look ~path ~init ~step =
+    Result.bind (bytes_now ~path) (fun read ->
+      let bytes = Option.value read ~default:"" in
+      let kept_bytes =
+        match String.rindex_opt bytes '\n' with
+        | None -> 0
+        | Some last -> last + 1
+      in
+      Result.map
+        (fun (state, head, line_count) ->
+          ( state
+          , head
+          , { contents = contents_of ~missing:(Option.is_none read) ~line_count
+            ; tail = tail_of ~size_before:(String.length bytes) ~kept_bytes
+            } ))
+        (replay ~path ~init ~step (String.sub bytes 0 kept_bytes)))
   ;;
 
   let append_error_to_string = function

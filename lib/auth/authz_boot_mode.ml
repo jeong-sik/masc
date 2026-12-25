@@ -111,8 +111,8 @@ let refusal_to_string = function
     "the external store records a multi-account installation that the authorization log does not \
      hold; the base path was restored to before its bootstrap"
   | Accounts_turned_off ->
-    "the last mode event in the authorization log is Off; single-user mode has been removed and \
-     this workspace cannot boot until recovered"
+    "the last mode event in the authorization log is Off; single-user mode has been removed, and \
+     no server starts on this workspace"
   | External_store_unreadable detail ->
     "the install record or the external store cannot be read, so the boot cannot tell whether \
      the base path was restored to before its bootstrap: " ^ detail

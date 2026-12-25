@@ -67,7 +67,7 @@ type refusal =
           a restore took the log back to before the bootstrap. *)
   | Accounts_turned_off
       (** The last mode event of the authorization log is [Off]. Single-user
-          mode has been removed, so the workspace stays closed until recovered. *)
+          mode has been removed, so no server starts on the workspace. *)
   | External_store_unreadable of string
       (** The install record or the external store cannot be read where the
           table needs to know whether the store holds an installation. *)

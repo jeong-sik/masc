@@ -94,11 +94,12 @@ with `masc dashboard --base-path <base>`. Every way in is in
   `masc auth bootstrap` writes an install record under
   `$XDG_CONFIG_HOME/masc/`, or `~/.config/masc/` when that is not set, and
   the record names the external store. The server and the other
-  `masc auth` commands find the store only through that record. Run them
-  with the same `HOME` and `XDG_CONFIG_HOME`, and do not move the base path
-  afterwards. A server that cannot match the store with the authorization
-  log stops (`AuthorizationUncertain`), and this build has no procedure
-  that makes the two agree again.
+  `masc auth` commands find the store only through that record, so run them
+  with the same `HOME` and `XDG_CONFIG_HOME`. A server that cannot match the
+  store with the authorization log stops (`AuthorizationUncertain`), as after
+  a move of the base path or a restore from a backup.
+  [Signing in](sign-in.md#when-the-accounts-keep-the-server-from-starting)
+  says how to go on.
 
 ### Create the login client
 
@@ -581,4 +582,6 @@ masc auth preview --base-path <scratch base> --github-client-id <client ID>
   one.
 - A workspace whose authorization log records a historical `Off` mode event
   refuses to start (`Accounts_turned_off`) and is not re-activated in place.
+  Move its `.masc` away, run `masc auth forget --base-path <base>`, and the
+  next start makes a new workspace there.
 - The API key of a person is not encrypted on disk.

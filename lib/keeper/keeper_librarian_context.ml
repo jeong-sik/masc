@@ -8,12 +8,11 @@ type retract_sources_error =
   | Retract_source_reference_empty of { index : int }
   | Retract_source_reference_duplicate of string
   | Retract_snapshot_not_found
-  | Retract_snapshot_sha256_invalid
   | Retract_snapshot_conflict of
       { expected_version : version
       ; observed_version : version option
-      ; expected_snapshot_sha256 : string
-      ; observed_snapshot_sha256 : string option
+      ; expected_snapshot_sha256 : Agent_core_sha256.t
+      ; observed_snapshot_sha256 : Agent_core_sha256.t option
       }
   | Retract_source_not_found of string
   | Retract_sources_persistence_failed of string
@@ -72,7 +71,7 @@ let snapshot_json (s : snapshot) = `Assoc
 let public_snapshot_json (s : snapshot) =
   snapshot_json {s with sources = List.map public_source s.sources}
 let snapshot_bytes snapshot = Yojson.Safe.to_string (snapshot_json snapshot) ^ "\n"
-let snapshot_sha256 snapshot = digest (snapshot_bytes snapshot)
+let snapshot_sha256 snapshot = Agent_core_sha256.digest_string (snapshot_bytes snapshot)
 let closed_object = Json_decode_fields.object_fields ~context:"working context"
 let field key fields = List.assoc key fields
 let nonempty = function
@@ -170,7 +169,7 @@ let load file = load_with_content file |> Result.map (Option.map fst)
 let load_with_snapshot_sha256 file =
   load_with_content file
   |> Result.map
-       (Option.map (fun (snapshot, bytes) -> snapshot, digest bytes))
+       (Option.map (fun (snapshot, bytes) -> snapshot, Agent_core_sha256.digest_string bytes))
 let describe_error = function Unavailable detail -> detail | Invalid {detail; _} -> "invalid working context: " ^ detail
 let read ~keepers_dir ~keeper_id = load (path ~keepers_dir ~keeper_id) |> Result.map_error describe_error
 (* Bytes that do not decode are no committed snapshot: [read_for_update]
@@ -318,9 +317,7 @@ let retract_sources
           (Set_util.StringSet.add reference seen)
           rest
   in
-  if not (String_util.is_lowercase_sha256_hex expected_snapshot_sha256)
-  then Error Retract_snapshot_sha256_invalid
-  else match source_references with
+  match source_references with
   | [] -> Error Retract_sources_empty
   | _ :: _ ->
     let* removed = validate 0 Set_util.StringSet.empty source_references in
@@ -337,7 +334,7 @@ let retract_sources
         when
           version snapshot <> expected_version
           || not
-               (String.equal
+               (Agent_core_sha256.equal
                   observed_snapshot_sha256
                   expected_snapshot_sha256) ->
         Error

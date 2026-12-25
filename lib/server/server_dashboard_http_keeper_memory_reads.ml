@@ -137,7 +137,7 @@ let handle_working_context_get state req reqd name =
       `Assoc
         [ "keeper", `String name
         ; "present", `Bool true
-        ; "snapshot_sha256", `String snapshot_sha256
+        ; "snapshot_sha256", `String (Agent_core_sha256.to_hex snapshot_sha256)
         ; "snapshot", Keeper_librarian_context.public_snapshot_json snapshot
         ]
   in

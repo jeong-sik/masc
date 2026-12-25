@@ -9,12 +9,11 @@ type retract_sources_error =
   | Retract_source_reference_empty of { index : int }
   | Retract_source_reference_duplicate of string
   | Retract_snapshot_not_found
-  | Retract_snapshot_sha256_invalid
   | Retract_snapshot_conflict of
       { expected_version : version
       ; observed_version : version option
-      ; expected_snapshot_sha256 : string
-      ; observed_snapshot_sha256 : string option
+      ; expected_snapshot_sha256 : Agent_core_sha256.t
+      ; observed_snapshot_sha256 : Agent_core_sha256.t option
       }
   | Retract_source_not_found of string
   | Retract_sources_persistence_failed of string
@@ -63,10 +62,10 @@ val read_committed_file : string -> (snapshot option, string) result
     rebuilds from the original inputs. A read failure is [Error]. *)
 val read : keepers_dir:string -> keeper_id:string -> (snapshot option, string) result
 val read_with_snapshot_sha256 : keepers_dir:string -> keeper_id:string ->
-  ((snapshot * string) option, string) result
-(** One decoded snapshot paired with the lowercase SHA-256 of its exact stored
+  ((snapshot * Agent_core_sha256.t) option, string) result
+(** One decoded snapshot paired with the SHA-256 of its exact stored
     bytes, suitable for the source-retraction generation+revision+hash CAS. *)
-val snapshot_sha256 : snapshot -> string
+val snapshot_sha256 : snapshot -> Agent_core_sha256.t
 (** SHA-256 of the exact canonical bytes the writer stores for [snapshot]. *)
 val read_for_update : keepers_dir:string -> keeper_id:string -> (snapshot option, string) result
 (** Invalid derived bytes are quarantined under their content hash while the
@@ -91,7 +90,7 @@ val settle_empty_if :
     After the write, each removed event record that no longer decodes is logged
     with its reference and the decoder's error. *)
 val retract_sources : keepers_dir:string -> keeper_id:string -> expected_version:version ->
-  expected_snapshot_sha256:string ->
+  expected_snapshot_sha256:Agent_core_sha256.t ->
   source_references:string list -> (snapshot, retract_sources_error) result
 (** Remove a non-empty set of exact source references under the working-context
     file lock and generation+revision+exact-byte SHA-256 CAS. Every reference

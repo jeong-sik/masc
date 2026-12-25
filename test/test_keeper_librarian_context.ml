@@ -422,9 +422,8 @@ let test_exact_source_retraction_preserves_and_reconsiders () =
       snapshot_sha256
     | Ok None | Error _ -> fail "second working-context hash is unavailable"
   in
-  check string "context receipt hash matches exact stored bytes"
-    second_snapshot_sha256
-    (Context.snapshot_sha256 second);
+  check bool "context receipt hash matches exact stored bytes" true
+    (Agent_core_sha256.equal second_snapshot_sha256 (Context.snapshot_sha256 second));
   (match
      Context.retract_sources
        ~keepers_dir
@@ -440,14 +439,14 @@ let test_exact_source_retraction_preserves_and_reconsiders () =
        ~keepers_dir
        ~keeper_id
        ~expected_version:(Context.version second)
-       ~expected_snapshot_sha256:(String.make 64 '0')
+       ~expected_snapshot_sha256:(Agent_core_sha256.digest_string "another snapshot")
        ~source_references:[a.reference]
    with
    | Error
        (Context.Retract_snapshot_conflict
           { observed_snapshot_sha256 = Some observed; _ }) ->
-     check string "context conflict reports the locked snapshot hash"
-       second_snapshot_sha256 observed
+     check bool "context conflict reports the locked snapshot hash" true
+       (Agent_core_sha256.equal second_snapshot_sha256 observed)
    | Error _ | Ok _ -> fail "wrong context hash did not fail closed");
   (match
      Context.retract_sources

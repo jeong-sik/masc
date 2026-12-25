@@ -41,7 +41,7 @@ type current_memory_request =
 type working_context_request =
   { plan_id : string
   ; expected_version : Context.version
-  ; expected_snapshot_sha256 : string
+  ; expected_snapshot_sha256 : Agent_core_sha256.t
   ; source_references : string list
   }
 
@@ -69,11 +69,9 @@ let positive_int name fields =
 
 let snapshot_sha256 fields =
   let* value = nonempty_trimmed_string "expected_snapshot_sha256" fields in
-  if String_util.is_lowercase_sha256_hex value
-  then Ok value
-  else
-    Error
-      "expected_snapshot_sha256 must be exactly 64 lowercase hexadecimal characters"
+  Agent_core_sha256.of_hex value
+  |> Result.map_error (fun (_ : Agent_core_sha256.hex_error) ->
+    "expected_snapshot_sha256 must be exactly 64 lowercase hexadecimal characters")
 ;;
 
 let list_field name fields =
@@ -373,10 +371,11 @@ let handle_working_context state ~actor request reqd keeper_name body =
             ; "keeper", `String keeper_name
             ; "plan_id", `String parsed.plan_id
             ; ( "expected_snapshot_sha256"
-              , `String parsed.expected_snapshot_sha256 )
+              , `String (Agent_core_sha256.to_hex parsed.expected_snapshot_sha256) )
             ; "generation", `String snapshot.generation
             ; "revision", `Int snapshot.revision
-            ; "snapshot_sha256", `String (Context.snapshot_sha256 snapshot)
+            ; ( "snapshot_sha256"
+              , `String (Agent_core_sha256.to_hex (Context.snapshot_sha256 snapshot)) )
             ; ( "retracted_source_references"
               , `List
                   (List.map
@@ -432,10 +431,6 @@ let handle_working_context state ~actor request reqd keeper_name body =
        respond_error request reqd ~status:`Not_found
          ~code:Server_refusal.Code.(Memory_cleanup Working_context_not_found)
          "working context snapshot not found"
-     | Error Context.Retract_snapshot_sha256_invalid ->
-       respond_error request reqd ~status:`Bad_request
-         ~code:Server_refusal.Code.(Memory_cleanup Invalid_expected_snapshot_sha256)
-         "expected_snapshot_sha256 is invalid"
      | Error
          (Context.Retract_snapshot_conflict
             { expected_version
@@ -458,13 +453,14 @@ let handle_working_context state ~actor request reqd keeper_name body =
             ; Server_refusal.code_field Server_refusal.Code.(Memory_cleanup Snapshot_conflict)
             ; "expected_generation", `String expected_generation
             ; "expected_revision", `Int expected_revision
-            ; "expected_snapshot_sha256", `String expected_snapshot_sha256
+            ; ( "expected_snapshot_sha256"
+              , `String (Agent_core_sha256.to_hex expected_snapshot_sha256) )
             ; "observed_generation", observed_generation
             ; "observed_revision", observed_revision
             ; ( "observed_snapshot_sha256"
               , match observed_snapshot_sha256 with
                 | None -> `Null
-                | Some value -> `String value )
+                | Some digest -> `String (Agent_core_sha256.to_hex digest) )
             ])
      | Error (Context.Retract_source_not_found reference) ->
        respond_error request reqd ~status:`Conflict

@@ -43,7 +43,7 @@ type current_memory_request =
 type working_context_request =
   { plan_id : string
   ; expected_version : Keeper_librarian_context.version
-  ; expected_snapshot_sha256 : string
+  ; expected_snapshot_sha256 : Agent_core_sha256.t
   ; source_references : string list
   }
 

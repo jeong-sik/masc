@@ -169,7 +169,6 @@ module Code = struct
   type memory_cleanup =
     | Duplicate_source_reference
     | Empty_source_references
-    | Invalid_expected_snapshot_sha256
     | Invalid_keeper_name
     | Invalid_source_reference
     | Memory_unwritable
@@ -496,7 +495,6 @@ module Code = struct
   let memory_cleanup_to_string = function
     | Duplicate_source_reference -> "duplicate_source_reference"
     | Empty_source_references -> "empty_source_references"
-    | Invalid_expected_snapshot_sha256 -> "invalid_expected_snapshot_sha256"
     | Invalid_keeper_name -> "invalid_keeper_name"
     | Invalid_source_reference -> "invalid_source_reference"
     | Memory_unwritable -> "memory_unwritable"
@@ -802,7 +800,6 @@ module Code = struct
   let memory_cleanup_default_status : memory_cleanup -> Httpun.Status.t = function
     | Duplicate_source_reference
     | Empty_source_references
-    | Invalid_expected_snapshot_sha256
     | Invalid_keeper_name
     | Invalid_source_reference -> `Bad_request
     | Working_context_not_found -> `Not_found

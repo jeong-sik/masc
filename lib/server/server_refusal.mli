@@ -172,7 +172,6 @@ module Code : sig
   type memory_cleanup =
     | Duplicate_source_reference
     | Empty_source_references
-    | Invalid_expected_snapshot_sha256
     | Invalid_keeper_name
     | Invalid_source_reference
     | Memory_unwritable

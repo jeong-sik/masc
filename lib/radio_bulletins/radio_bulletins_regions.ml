@@ -165,7 +165,9 @@ let record env reading limits ~endings pace report ~now ~wanted ~warn ~publish =
     match endings, voices.ffmpeg with
     | Some program, Some ffmpeg when left > 0. ->
       Radio_voices.Master.in_a_folder (fun folder ->
-        let share () = share (fun () -> Eio_unix.run_in_systhread (fun () -> written folder ~intro places)) in
+        let written () =
+          Fs_compat.Systhread_host.run ~label:"radio-weather-endings" (fun () -> written folder ~intro places) in
+        let share () = share written in
         let* () =
           follow env program ~ffmpeg ~folder ~words:(jobs report places) pace ~round:(List.length report.cities)
             ~seconds:left ~wanted ~warn share in

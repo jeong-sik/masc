@@ -42,15 +42,17 @@ val apple_keeper_owner_containers :
   -> (string list, string) result
 
 val apple_keeper_workspace_owner_containers :
-  run:(timeout_sec:float -> string list -> Unix.process_status * string * string)
+  ?helpers:string list
+  -> run:(timeout_sec:float -> string list -> Unix.process_status * string * string)
   -> timeout_sec:float
   -> workspace_hash:string
   -> keeper_name:string
+  -> unit
   -> (string list, string) result
 (** Observed containers referencing [(workspace_hash, keeper_name)] (matching
     scoping labels whose [base_path_hash] starts with [workspace_hash] and
     [keeper = keeper_name]), plus any volume helper container for
-    [keeper_name]. *)
+    [keeper_name] and any container named in [helpers]. *)
 
 val apple_work_volume_users :
   run:(timeout_sec:float -> string list -> Unix.process_status * string * string)

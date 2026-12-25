@@ -194,7 +194,7 @@ let markdown_pieces text =
 (* Tables use a separate cell allowance. A chart's accessible description
    can exceed its source when the renderer supplies point labels. Measure
    the projected message before separating visuals from their prose. *)
-let reply_pieces ~expand_images ~reserved text =
+let reply_pieces ?mask ~expand_images ~reserved text =
   let visuals =
     Keeper_chat_blocks.visual_spans text
     |> List.filter_map (function
@@ -210,8 +210,8 @@ let reply_pieces ~expand_images ~reserved text =
   in
   let fits_one_message () =
     let block_budget = Keeper_chat_slack_blocks.slack_max_blocks - reserved - List.length (Keeper_chat_slack_blocks.media_blocks_of_text ~expand_images text) - 1 in
-    let drawn = Keeper_chat_slack_text.draw_reply ~block_budget ~open_fence:Keep text in
-    Slack_limits.utf_16_units (Keeper_chat_slack_text.markdown_of_text ~mentionable:[] drawn.text)
+    let drawn = Keeper_chat_slack_text.draw_reply ?mask ~block_budget ~open_fence:Keep text in
+    Slack_limits.utf_16_units (Keeper_chat_slack_text.markdown_of_text ?mask ~mentionable:[] drawn.text)
     <= Slack_limits.markdown_text_chars
     && Keeper_chat_slack_text.fallback_chars drawn.visual_fallback <= Keeper_chat_slack_text.slack_post_text_limit
     && Keeper_chat_slack_text.fallback_chars (Keeper_chat_slack_text.accessible_reply text) <= Keeper_chat_slack_text.slack_post_text_limit

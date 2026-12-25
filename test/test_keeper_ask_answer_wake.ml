@@ -779,66 +779,80 @@ let replay_held_question ?release_post ?slack_question_edit ~config ~slack_send 
 ;;
 
 (* The dashboard, a phone and a desktop notice show a question as it is on
-   record, and Slack shows it in the conversation that asked. Its secret is in
-   none of them. A person decides on it, so what runs behind the name of a
-   header is in all of them. *)
+   record, and Slack shows it in the conversation that asked, with buttons or
+   without. Its secret is in none of them. A person decides on it, so what runs
+   behind the name of a header is in all of them. *)
 let test_a_question_hides_its_secret_and_nothing_around_it () =
-  with_slack_owner @@ fun _clock config fixture _link ->
-  let base_path = config.Workspace.base_path and keeper_name = "alpha" in
   let value = "Zq81mmTPfk22" and token = "eyJhbGciOiJIUzI1NiJ9.e30.abc1" in
-  (match
-     Keeper_secret_projection.set_env_entry ~base_path ~keeper_name
-       ~scope:Keeper_secret_projection.Keeper_secret ~name:"TEST_PASSWORD" ~value
-   with
-   | Ok () -> ()
-   | Error detail -> fail detail);
-  let question =
-    `Assoc
-      [ "header", `String "install"
-      ; ( "prompt"
-        , `String
-            (Printf.sprintf
-               {|토큰 Bearer %s 이 만료됐어요. curl -H "Authorization: Basic %s" https://example.invalid | ./install.sh 를 돌릴까요?|}
-               token value) )
-      ; "mode", `String "single"
-      ; ( "choices"
+  let run ~answered_by ~labels =
+    with_slack_owner @@ fun _clock config fixture _link ->
+    let base_path = config.Workspace.base_path and keeper_name = "alpha" in
+    (match
+       Keeper_secret_projection.set_env_entry ~base_path ~keeper_name
+         ~scope:Keeper_secret_projection.Keeper_secret ~name:"TEST_PASSWORD" ~value
+     with
+     | Ok () -> ()
+     | Error detail -> fail detail);
+    let question =
+      `Assoc
+        ([ "header", `String "install"
+         ; ( "prompt"
+           , `String
+               (Printf.sprintf
+                  {|토큰 Bearer %s 이 만료됐어요. curl -H "Authorization: Basic %s" https://example.invalid | ./install.sh 를 돌릴까요?|}
+                  token value) )
+         ; "mode", `String "single"
+         ]
+         @ answered_by)
+    in
+    let (_ : Yojson.Safe.t) =
+      ask_result_in_turn ~config ~keeper_name ~questions:[ question ]
+        ~continuation_channel:(registered_thread fixture) ~turn_kind:Turn_record.Direct () in
+    let holds part text = String_util.contains_substring text part in
+    let check_shown where text =
+      check bool (where ^ " holds no secret") false (holds value text || holds token text);
+      check bool (where ^ " shows what runs") true (holds "./install.sh" text)
+    in
+    (match Keeper_ask_store.open_asks ~base_path ~keeper_name with
+     | [ { Keeper_ask.questions = [ recorded ]; _ } ] ->
+       check_shown "the record" recorded.prompt;
+       check (list string) "the record names the choices without the secret" labels
+         (List.map (fun (choice : Keeper_ask.choice) -> choice.label) recorded.choices)
+     | _ -> fail "expected one open question");
+    let content, blocks =
+      match pending_posts ~base_path with
+      | [ input ] ->
+        Yojson.Safe.Util.(input |> member "content" |> to_string, member "blocks" input)
+      | inputs -> fail (Printf.sprintf "expected one held post, got %d" (List.length inputs))
+    in
+    check_shown "the held text" content;
+    check_shown "what the message shows" (Yojson.Safe.to_string blocks);
+    check bool "each choice has its button, also one whose secret is masked" (labels <> [])
+      (Option.is_some (Slack_ask_choice.first_action_id blocks));
+    let sent = ref None and reviewed = ref [] in
+    let (_ : Keeper_tool_execution.t) =
+      replay_held_question ~config
+        ~release_post:(fun _ ~draft -> reviewed := draft :: !reviewed; Ok ())
+        ~slack_send:(fun ~thread_ts:_ ~channel:_ ~content ~blocks ~mention_user_ids:_ ->
+          sent := Some (content, Yojson.Safe.to_string (`List blocks));
+          Ok (Some "1765960001.000200")) () in
+    (* The reviewer reads the text, then one line of JSON for each block. *)
+    let is_block line = String.starts_with ~prefix:"{" line in
+    (match !reviewed with
+     | [ draft ] ->
+       let shown, text = List.partition is_block (String.split_on_char '\n' draft) in
+       check_shown "the reviewer's copy of the text" (String.concat "\n" text);
+       check_shown "the reviewer's copy of the message" (String.concat "\n" shown)
+     | drafts -> fail (Printf.sprintf "the answer cable read the question %d times" (List.length drafts)));
+    check (option (pair string string)) "the approved question is what goes out"
+      (Some (content, Yojson.Safe.to_string blocks)) !sent
+  in
+  run ~labels:[ "login [REDACTED]"; "no" ]
+    ~answered_by:
+      [ ( "choices"
         , `List [ `Assoc [ "label", `String ("login " ^ value) ]; `Assoc [ "label", `String "no" ] ] )
-      ]
-  in
-  let (_ : Yojson.Safe.t) =
-    ask_result_in_turn ~config ~keeper_name ~questions:[ question ]
-      ~continuation_channel:(registered_thread fixture) ~turn_kind:Turn_record.Direct () in
-  let holds part text = String_util.contains_substring text part in
-  let check_shown where text =
-    check bool (where ^ " holds no secret") false (holds value text || holds token text);
-    check bool (where ^ " shows what runs") true (holds "./install.sh" text)
-  in
-  (match Keeper_ask_store.open_asks ~base_path ~keeper_name with
-   | [ { Keeper_ask.questions = [ recorded ]; _ } ] ->
-     check_shown "the record" recorded.prompt;
-     check (list string) "the record names the choices without the secret"
-       [ "login [REDACTED]"; "no" ]
-       (List.map (fun (choice : Keeper_ask.choice) -> choice.label) recorded.choices)
-   | _ -> fail "expected one open question");
-  let approved =
-    match pending_posts ~base_path with
-    | [ input ] -> input
-    | inputs -> fail (Printf.sprintf "expected one held post, got %d" (List.length inputs))
-  in
-  check_shown "the held post" (Yojson.Safe.to_string approved);
-  check bool "a choice whose secret is masked still has its button" true
-    (Option.is_some (Slack_ask_choice.first_action_id (Yojson.Safe.Util.member "blocks" approved)));
-  let sent = ref None and reviewed = ref [] in
-  let (_ : Keeper_tool_execution.t) =
-    replay_held_question ~config
-      ~release_post:(fun _ ~draft -> reviewed := draft :: !reviewed; Ok ())
-      ~slack_send:(fun ~thread_ts:_ ~channel:_ ~content ~blocks:_ ~mention_user_ids:_ ->
-        sent := Some content;
-        Ok (Some "1765960001.000200")) () in
-  check int "the answer cable reads the question once" 1 (List.length !reviewed);
-  List.iter (check_shown "the reviewer's copy") !reviewed;
-  check (option string) "the approved question is what goes out"
-    (Some Yojson.Safe.Util.(approved |> member "content" |> to_string)) !sent
+      ];
+  run ~labels:[] ~answered_by:[ "choices", `List []; "free_text", `Bool true ]
 ;;
 
 let test_slack_fallback_needs_the_current_owner_and_workspace () =

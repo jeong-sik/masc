@@ -69,7 +69,7 @@ let slack_question ~app_team_id ~channel_id ~thread_ts (ask : Keeper_ask.ask) =
        | Some message -> Ok message
        | None ->
          let text = Keeper_ask_slack_message.text ask in
-         Ok (text, Keeper_surface_slack_post.slack_text_blocks ~mention_user_ids:[] text))
+         Ok (text, Keeper_surface_slack_post.slack_question_blocks text))
   | Slack _ | Dashboard _ | Discord _ | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _ ->
     Error "the Slack question no longer matches the app's workspace or conversation"
 

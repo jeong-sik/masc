@@ -43,21 +43,21 @@ let rest_on_dashboard =
 
 (* masc posts a question by itself, as one message. A refusal would leave the
    person in Slack without a word of it, so a text that does not fit shows
-   the part that does. *)
-let slack_text_blocks ~mention_user_ids content =
-  let whole = generated_blocks ~mention_user_ids content in
+   the part that does.
+
+   The secrets of a question were masked before it was recorded. The cleaner of
+   a reply would also hide what stands behind a header name. *)
+let slack_question_blocks text =
+  let mask = Fun.id in
+  let drawn text = Keeper_chat_slack_blocks.content_blocks_of_text ~mask ~mentionable:[] text in
+  let whole = Keeper_chat_slack_blocks.limit_blocks_for_slack (drawn text) in
   match checked whole with
   | Ok blocks -> blocks
   | Error _ ->
-    (match
-       Keeper_chat_slack_pieces.reply_pieces ~expand_images:true ~reserved:1
-         (Keeper_chat_slack_text.redact content)
-     with
+    (match Keeper_chat_slack_pieces.reply_pieces ~mask ~expand_images:true ~reserved:1 text with
      | [] -> whole
      | first :: _ ->
-       Keeper_chat_slack_blocks.message_blocks_of_text ~mention_user_ids first
-       @ [ rest_on_dashboard ]
-       |> Keeper_chat_slack_blocks.limit_blocks_for_slack)
+       drawn first @ [ rest_on_dashboard ] |> Keeper_chat_slack_blocks.limit_blocks_for_slack)
 
 (* The blocks a Slack post carries. A message that shares files has no text
    of its own, so beside custom blocks its mentions and content go first as

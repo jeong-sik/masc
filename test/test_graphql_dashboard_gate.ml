@@ -368,7 +368,7 @@ let test_only_a_decider_gets_the_original_input () =
   check_reader ~authz_state:operators "a service, which decides nothing" service ~original:None;
   check_reader ~authz_state:persons "an administrator, of another person's own Keeper" admin
     ~original:None;
-  check_reader "a caller judged against no state" admin ~original:None
+  check_reader "a caller the state does not name" admin ~original:None
 ;;
 
 (* 2. Modes, mode file invalidation, invalid mode sanitization, and judge lane. *)

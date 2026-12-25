@@ -7,8 +7,9 @@ type response =
 
 let not_given name = Printf.sprintf "this test gave the request no %s" name
 
-(* A caller who may read no Keeper, no attachment and no private post, over
-   readers that fail: what a test does not name, its query does not read. *)
+(* What a test does not name, its query does not read: a reader or the Keeper
+   judge raises or answers an error. The Board reader is anonymous, no
+   attachment is readable and the authorization state is empty. *)
 let sources
       ?(keeper_costs = fun ~window_minutes:(_ : int) -> Error (not_given "keeper_costs"))
       ?(runtime_probe = fun ~force:(_ : bool) -> failwith (not_given "runtime_probe"))
@@ -19,7 +20,7 @@ let sources
       ?(models_metrics =
         fun ~window_minutes:(_ : int) ~bucket_minutes:(_ : int) ->
           Error (not_given "models_metrics"))
-      ?(reads_keeper = fun (_ : string) -> false)
+      ?(reads_keeper = fun (_ : string) -> failwith (not_given "reads_keeper"))
       ?(keeper_turn_census = Server_keeper_waiting_inventory.keeper_turns_by_name)
       ?(board_reader = Masc_board_handlers.Board_access.Anonymous)
       ?(reads_attachment =

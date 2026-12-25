@@ -63,8 +63,8 @@ let test_query ~base_path (query : query) =
   let denied = query ~caller:worker ~reads_keeper:(fun _ -> Alcotest.fail "read before authorization") () in
   check "ordinary workspace readers cannot see host paths or grants" true
     (Json.member "data" denied = `Null && Json.to_list (Json.member "errors" denied) <> []);
-  let read ?reads_keeper () =
-    match rows (query ?reads_keeper ()) with
+  let read ~reads_keeper () =
+    match rows (query ~reads_keeper ()) with
     | [folder] -> folder
     | _ -> Alcotest.fail "expected one registration"
   in
@@ -79,9 +79,9 @@ let test_query ~base_path (query : query) =
     ["audio-author", "READ_WRITE", "CURRENT"; "audio-listener", "READ", "UNVERIFIED"]
     (grants (read_all ()));
   persist ~base_path reader;
-  Alcotest.check expected "without reads_keeper the admin sees stored grants but no verified identities"
+  Alcotest.check expected "an admin who may read no Keeper sees stored grants but no verified identities"
     ["audio-author", "READ_WRITE", "UNVERIFIED"; "audio-listener", "READ", "UNVERIFIED"]
-    (grants (read ()));
+    (grants (read ~reads_keeper:(Fun.const false) ()));
   let folder = read_all () in
   check "registered host directory" true
     (Json.member "name" folder = `String name && Json.member "path" folder = `String path

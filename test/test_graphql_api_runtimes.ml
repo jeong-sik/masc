@@ -1549,7 +1549,7 @@ let suites =
             `Quick test_runtime_accounts_query
       ] )
   ; ( "runtimeProbe"
-    , [ test_case "hands the loop's probe over typed, passes force through and fails closed without a reader"
+    , [ test_case "hands the loop's probe over typed and passes force through"
             `Quick test_runtime_probe_query
       ] )
   ; ( "runtimeMetrics"
@@ -1557,7 +1557,7 @@ let suites =
             `Quick test_runtime_metrics_query
       ] )
   ; ( "modelsMetrics"
-    , [ test_case "hands the Models view's rows over typed under their lane labels, passes the window and bucket through and fails closed without a reader"
+    , [ test_case "hands the Models view's rows over typed under their lane labels and passes the window and bucket through"
             `Quick test_models_metrics_query
       ] )
   ; ( "providerAccounts"

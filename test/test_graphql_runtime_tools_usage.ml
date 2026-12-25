@@ -134,11 +134,11 @@ let test_authz_and_keeper_surface_access () =
   check_forbidden "player on providerUsageHistory" player history_q;
   check_forbidden "narrowed worker on dashboardTools" narrowed tools_q;
   check_forbidden "narrowed worker on providerUsageHistory" narrowed history_q;
-  (* dashboardTools(keeper:) fails closed when authz_state is absent. *)
+  (* An authorization state that names no Keeper lets nobody read one. *)
   let keeper_q =
     {|{ dashboardTools(keeper: "alpha") { effectiveKeeperSurface { __typename } } }|}
   in
-  check_forbidden "admin without authz_state on dashboardTools(keeper:)"
+  check_forbidden "admin over an empty authorization state on dashboardTools(keeper:)"
     (Masc_test_deps.operator_caller ()) keeper_q;
   (* With Authz_zone: Worker cannot inspect Operator Keeper alpha; Admin session can. *)
   Masc_test_rbac_fixture.with_fixture ~base_path ~operator_keepers:[ "alpha" ]

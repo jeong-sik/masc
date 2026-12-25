@@ -8,8 +8,7 @@ module Keeper_cost_view = Masc.Keeper_cost_view
 
 (* Query.keeperCosts hands the window the server's reader answered over as
    typed fields: a sum no sample reported is null, the three sample counts stay
-   apart, a reader that is not supplied fails closed, and a reader's refusal
-   is the field's error. *)
+   apart, and a reader's refusal is the field's error. *)
 let test_keeper_costs_query () =
   with_workspace @@ fun ~base_path:_ ~config ->
   let open Yojson.Safe.Util in
@@ -839,7 +838,7 @@ let test_keeper_late_approval_attempts_query () =
 let suites =
   let open Alcotest in
   [ ( "keeperCosts"
-    , [ test_case "hands the reader's window over typed, fails closed without a reader and carries its refusal"
+    , [ test_case "hands the reader's window over typed and carries its refusal"
             `Quick test_keeper_costs_query
       ] )
   ; ( "keeperGatewaySpend"
@@ -849,7 +848,7 @@ let suites =
             `Quick test_keeper_gateway_spend_rows_reach_their_fields
       ] )
   ; ( "toolSeries"
-    , [ test_case "hands the chart's buckets, totals and top tools over typed, passes width, span, offset and tool through and fails closed without a reader"
+    , [ test_case "hands the chart's buckets, totals and top tools over typed, and passes width, span, offset and tool through"
             `Quick test_tool_series_query
       ] )
   ; ( "keeperLateApprovalAttempts"

@@ -11,9 +11,16 @@ type cleanup =
   | Still_running  (** Its attempt from an earlier pass has not returned yet. *)
   | Finished of Sandboxes_graphql_t.keeper_cleanup_result
 
-(** The volumes that Keepers left, as the last report counted them.
-    [size_bytes] leaves out [size_unknown] of the [count]. *)
-type left_volumes = { count : int; size_bytes : int; size_unknown : int }
+(** The volumes that Keepers left, as the last report counted them. *)
+type left_volumes =
+  | Counted of
+      { count : int
+      ; size_bytes : int  (** Leaves out [size_unknown] of the [count]. *)
+      ; size_unknown : int
+      ; records_not_read : int
+          (** Keepers whose record was not read, so what they left is not counted. *)
+      }
+  | Not_read of string
 
 type row =
   | Heading of section
@@ -72,7 +79,8 @@ type summary_layout = {
 val ssh_catalog_unavailable : Wire_infra.sandboxes_snapshot -> bool
 
 val left_volumes : Wire_infra.sandboxes_snapshot -> left_volumes option
-(** [None] also when there are none. *)
+(** [None] when there are none and every record was read, or when the report
+    says nothing about them. *)
 
 val compact_notices :
   Wire_infra.sandboxes_snapshot ->

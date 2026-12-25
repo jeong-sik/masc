@@ -465,6 +465,7 @@ val keeper_tool_filesystem_gate_record_unavailable : string
 val keeper_tool_filesystem_path_required : string
 val keeper_tool_filesystem_patch_requires_old_string : string
 val keeper_tool_filesystem_patch_target_missing : string
+val keeper_tool_filesystem_patch_source_changed : string
 
 (** keeper.gate_replay.* — one slot per replay resolution state; composed per
     state arm, never one shared template. *)

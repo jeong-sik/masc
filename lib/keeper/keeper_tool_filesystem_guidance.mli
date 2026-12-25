@@ -35,6 +35,7 @@ type t =
   | Path_required
   | Patch_requires_old_string
   | Patch_target_missing
+  | Patch_source_changed
 
 (** Render the arm's managed template; on render failure log and return the
     bare data (never inline prose). *)
@@ -42,6 +43,8 @@ val text : t -> string
 
 val patch_requires_old_string_text : unit -> string
 
-(** Both lanes render these two no-payload sentences through these accessors
-    so an operator override rewrites host and remote results together. *)
+(** Both lanes render these no-payload sentences through these accessors so an
+    operator override rewrites host and remote results together. *)
 val patch_target_missing_text : unit -> string
+
+val patch_source_changed_text : unit -> string

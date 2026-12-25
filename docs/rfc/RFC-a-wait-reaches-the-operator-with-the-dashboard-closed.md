@@ -79,7 +79,7 @@ Keeper 가 질문을 하거나 승인을 기다리면, 지금은 두 곳에 알�
 - P-256 키 교환과 ECDSA 서명: `mirage-crypto-ec`(`dune-project:158`). 지금 masc 는 이 함수를 직접 부르지 않는다(`dune-project:152` 주석).
 - AES-128-GCM: `mirage-crypto`(`dune-project:155`). HMAC-SHA-256: `digestif`(`dune-project:181`). HKDF 는 `lib` 에 없다.
 - 바깥 HTTPS 요청: `Masc_http_client.request`. `?timeout_sec`, `?resolved_addresses` 를 받고 실패를 타입으로 돌려준다(`lib/masc_http_client/masc_http_client.mli:46-56`).
-- 바깥에서 받은 URL 의 접속 허용: `Outbound_address.resolve_allowed_host`. loopback·사설망·link-local 을 거절한다(`lib/outbound_address.mli:1-30`, `:58`).
+- 바깥에서 받은 URL 의 접속 허용: `Outbound_address.resolve_allowed_host`. loopback·사설망·link-local 을 거절한다(`lib/outbound_address/outbound_address.mli:1-30`, `:58`).
 - 잠금을 잡고 0600 파일을 만들거나 고치기: `Fs_compat_private_file_update.reconcile_private_file_durable_locked_result`(`.mli:25`).
 - 대시보드 쓰기는 GraphQL mutation 으로 한다. 필드마다 권한 줄이 있어야 하고, 없으면 거절한다(`lib/graphql_api.ml:92-241`, `:1805-1815`).
 - 대시보드 세션은 Admin 이면 `CanAdmin` 을 가진다. PAT 는 `CanAdmin` 을 갖지 못한다.

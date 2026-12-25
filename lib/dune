@@ -317,6 +317,7 @@
   masc.egress_host
   masc.egress_proxy_decision
   masc.egress_proxy_net
+  masc.outbound_address
   masc.toml_line_editor
   masc.auth
   ;; Sse's interface names Sse_about.t (delivery topics, reader functions), so

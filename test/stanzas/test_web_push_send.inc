@@ -5,4 +5,4 @@
  (name test_web_push_send)
  (modules test_web_push_send)
  (libraries alcotest digestif eio eio_main mirage-crypto mirage-crypto-ec unix uri yojson
-  masc_server masc.web_push masc_test_deps))
+  masc_server masc.outbound_address masc.web_push masc_test_deps))

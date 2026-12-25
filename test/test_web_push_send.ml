@@ -173,7 +173,7 @@ let test_each_answer_keeps_or_removes () =
         | Server_web_push.Status status -> string_of_int status
         | Server_web_push.No_response detail -> detail
         | Server_web_push.Refused_host refusal ->
-          Masc.Outbound_address.host_refusal_to_string refusal
+          Outbound_address.host_refusal_to_string refusal
       in
       Alcotest.(check (list string)) label (if kept then [ saved.id ] else []) (listed_ids dir))
     Server_web_push.
@@ -259,7 +259,7 @@ let test_a_local_endpoint_is_never_connected () =
                (Web_push_subscription.endpoint_of_string endpoint))
           ~headers:[] ~body:""
       with
-      | Server_web_push.Refused_host (_ : Masc.Outbound_address.host_refusal) -> ()
+      | Server_web_push.Refused_host (_ : Outbound_address.host_refusal) -> ()
       | Server_web_push.No_response detail -> Alcotest.failf "%s was tried: %s" endpoint detail
       | Server_web_push.Status status -> Alcotest.failf "%s answered %d" endpoint status)
     [ "https://127.0.0.1/push"; "https://localhost/push"; "https://[::1]/push"; "https://10.0.0.1/push" ]

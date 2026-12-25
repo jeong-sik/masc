@@ -22,6 +22,10 @@ val in_front : Model.t -> Answer_guard.front option
     so a request comes up again when sending fails, and for a goal, which [Y]
     only opens. *)
 
+val picked : before:Model.t -> after:Model.t -> Answer_guard.front option
+(** The question in the open question window, when the step from [before] to
+    [after] chose, changed or cleared its answer. *)
+
 val answered : Cmd.t list -> Answer_guard.request list
 (** The requests that these commands answer. *)
 

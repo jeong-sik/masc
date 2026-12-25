@@ -1565,18 +1565,22 @@ let hand_of_msg msg : Answer_guard.hand =
 
 let answer_guard_notice =
   Say.make
-    ~ko:"방금 올라온 요청이라 누른 것을 받지 않았습니다. 확인하고 다시 누르세요"
+    ~ko:
+      "방금 올라온 요청이라 누른 것을 받지 않았습니다. 확인하고, 잠시 쉬었다가 다시 \
+       누르세요"
     ~en:
       "This request has only just come up, so that press was not taken. Check \
-       it and press again"
+       it, pause for a moment and press again"
 
-(* The one place an answer leaves. It asks which request was answered, not with
-   which key, so [Y], [a] and Enter are held alike. *)
+(* The one place an answer leaves. It asks which request was answered, or which
+   question in the window got its answer, not with which key, so [Y], [a] and
+   Enter are held alike. *)
 let step ~now (m : Model.t) msg =
   let next, cmds = step_past_typing_guard ~now m msg in
   let hand = hand_of_msg msg in
   let answered = Attention_answers.answered cmds in
-  match Answer_guard.refuse ~now ~answered m.answer_guard hand with
+  let picked = Attention_answers.picked ~before:m ~after:next in
+  match Answer_guard.refuse ~now ~answered ~picked m.answer_guard hand with
   | Some answer_guard ->
       ( Model.with_toast ~now ~level:Model.Toast_warning answer_guard_notice
           { m with answer_guard }

@@ -342,7 +342,9 @@ Pending operator decisions appear in two places:
     itself or after an answer, a press that would answer it is not taken, and a
     toast says so. After such a press, pause for half a second and press again.
     A request you select yourself can be answered at once. The same holds for
-    the letters and `Enter` that answer an Ask.
+    the letters and `Enter` that answer an Ask. When an Ask has several
+    questions, a held `Enter` answers only the one that was on the screen when
+    you pressed it; the next question waits for a new press.
   - A Tool Approval answer toasts what the server did with it: the waiting
     call took it, the call had stopped waiting and the answer applies when
     the same call is retried, or no call was waiting. In the last case

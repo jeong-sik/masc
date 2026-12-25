@@ -333,6 +333,22 @@ let in_front (m : Model.t) : Answer_guard.front option =
           | Attention.Payload_ask ask -> row (Answer_guard.Question ask.ask_id)
           | Attention.Payload_goal_confirmation _ -> None))
 
+let picked ~(before : Model.t) ~(after : Model.t) : Answer_guard.front option =
+  match in_front before, before.ask_modal, after.ask_modal with
+  | Some ({ window_page = Some _; _ } as front), Some shown, Some next
+    when String.equal shown.ask.ask_id next.ask.ask_id -> (
+      match Ask_modal_draft.ask_modal_current_question shown with
+      | None -> None
+      | Some question ->
+          let was = Ask_modal_draft.ask_question_draft_for shown question in
+          let now_is = Ask_modal_draft.ask_question_draft_for next question in
+          if
+            Ask_modal_draft.equal_ask_answer_mode was.mode now_is.mode
+            && List.equal String.equal was.choice_ids now_is.choice_ids
+          then None
+          else Some front)
+  | (Some _ | None), (Some _ | None), (Some _ | None) -> None
+
 let answered cmds =
   List.filter_map
     ((function

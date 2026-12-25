@@ -30,28 +30,29 @@ let tool_approval ?(asked_at = 90.0) id : Wire_approvals.held_tool_approval =
     viewer_can_answer = true;
   }
 
-let question id : Wire_approvals.ask_row =
+let question ?(pages = [ "q1" ]) id : Wire_approvals.ask_row =
   {
     ask_id = id;
     keeper = "alpha";
     asked_at = 100.0;
     context = None;
     questions =
-      [
-        {
-          question_id = "q1";
-          header = "Lane";
-          prompt = "Which lane?";
-          mode = Wire_approvals.Ask_single;
-          allow_free_text = false;
-          free_text_hint = None;
-          choices =
-            [
-              { choice_id = "c1"; label = "Fast"; description = None };
-              { choice_id = "c2"; label = "Safe"; description = None };
-            ];
-        };
-      ];
+      List.map
+        (fun question_id : Wire_approvals.ask_question ->
+          {
+            question_id;
+            header = "Lane";
+            prompt = "Which lane?";
+            mode = Wire_approvals.Ask_single;
+            allow_free_text = false;
+            free_text_hint = None;
+            choices =
+              [
+                { choice_id = "c1"; label = "Fast"; description = None };
+                { choice_id = "c2"; label = "Safe"; description = None };
+              ];
+          })
+        pages;
     resolution = Wire_approvals.Ask_open;
     viewer_can_answer = true;
   }
@@ -198,6 +199,50 @@ let test_a_held_enter_opens_a_question_and_does_not_answer_it () =
   check_sent "the next question got no answer" []
     (snd (press_at (repeats ~from:10.0 0.5) enter taken))
 
+(* The questions of the open window that have an answer, sent or not. *)
+let chosen (m : Model.t) =
+  match m.ask_modal with
+  | None -> []
+  | Some modal ->
+      List.filter_map
+        (fun (q : Wire_approvals.ask_question) ->
+          Option.map
+            (fun _ -> q.question_id)
+            (Ask_modal_draft.ask_question_response modal q))
+        modal.ask.questions
+
+let test_a_held_enter_answers_one_page_of_a_question_window () =
+  let inbox =
+    reply ~now:loaded_at (first_screen ())
+      (Msg.Reply_asks (Ok [ question ~pages:[ "p1"; "p2"; "p3" ] "q" ]))
+    |> in_the_inbox
+  in
+  let opened, sent = press_at (held 0.5) enter inbox in
+  check_sent "the key that opened the window sent nothing" [] sent;
+  check_sent "and chose nothing" [] (chosen opened);
+  let first, sent = press_at (10.0 :: repeats ~from:10.0 0.5) enter opened in
+  check_sent "a held press sent nothing" [] sent;
+  check_sent "it chose for the page that was read" [ "p1" ] (chosen first);
+  let second, sent = press_at (20.0 :: repeats ~from:20.0 0.5) enter first in
+  check_sent "the next held press sent nothing" [] sent;
+  check_sent "it chose for the next page" [ "p1"; "p2" ] (chosen second);
+  check_sent "the press on the last page sends them all" [ "answer q" ]
+    (snd (press_at (30.0 :: repeats ~from:30.0 0.5) enter second))
+
+let test_moving_between_pages_is_not_held () =
+  let opened, _ =
+    reply ~now:loaded_at (first_screen ())
+      (Msg.Reply_asks (Ok [ question ~pages:[ "p1"; "p2"; "p3" ] "q" ]))
+    |> in_the_inbox
+    |> press_at [ 0.0 ] enter
+  in
+  let moved, _ = press_at [ 0.1; 0.2 ] (key Keymap.Input.Tab) opened in
+  Alcotest.(check (option int)) "Tab twice shows the third page" (Some 2)
+    (Option.map (fun (modal : Model.ask_modal) -> modal.question_idx)
+       moved.ask_modal);
+  check_sent "a choice there is taken at once" [ "p3" ]
+    (chosen (fst (press_at [ 0.3 ] (char_key "b") moved)))
+
 let failed = Error (Msg.Http_error { status = 500; body = ""; api_error = None })
 
 let test_a_held_key_does_not_send_a_failed_answer_again () =
@@ -323,7 +368,7 @@ let holding : G.t =
 
 let test_what_the_guard_leaves_alone () =
   let refuses answered hand =
-    Option.is_some (G.refuse ~now:(at 0.0) ~answered holding hand)
+    Option.is_some (G.refuse ~now:(at 0.0) ~answered ~picked:None holding hand)
   in
   Alcotest.(check bool) "a press on the held request" true
     (refuses [ G.Gate "one" ] (G.Key enter));
@@ -358,6 +403,8 @@ let () =
         ; case "answers one question" test_a_held_key_answers_one_question
         ; case "Enter opens a question and does not answer it"
             test_a_held_enter_opens_a_question_and_does_not_answer_it
+        ; case "Enter answers one page of a question window"
+            test_a_held_enter_answers_one_page_of_a_question_window
         ; case "a failed answer is not sent again"
             test_a_held_key_does_not_send_a_failed_answer_again
         ] )
@@ -370,6 +417,8 @@ let () =
             test_a_request_the_operator_went_to_is_answered_at_once
         ; case "another key in between shows the key was let go"
             test_another_key_in_between_shows_the_key_was_let_go
+        ; case "moving between pages is not held"
+            test_moving_between_pages_is_not_held
         ] )
     ; ( "a request that comes up by itself"
       , [ case "is not answered at once"

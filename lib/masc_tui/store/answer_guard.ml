@@ -59,14 +59,19 @@ let is_held ~moved_with hand =
       Keymap.Input.equal_key_event moved_with pressed
   | Some _, Other_input -> false
 
-let refuse ~now ~answered t hand =
+let refuse ~now ~answered ~picked t hand =
   match t with
   | Released -> None
   | Holding { front; moved_with; until } ->
+      let picks_unread =
+        Option.is_some moved_with
+        && Option.equal equal_front (Some front) picked
+      in
       if
         Clock.Mono.compare now until < 0
         && is_held ~moved_with hand
-        && List.exists (equal_request front.request) answered
+        && (picks_unread
+            || List.exists (equal_request front.request) answered)
       then
         let quiet = Clock.Mono.after_s now next_pause_s in
         Some

@@ -64,9 +64,20 @@ val next_pause_s : float
 (** Seconds without a press that a refused press asks for. It is longer than the
     gap between two repeats, so a key that stays down never gets through. *)
 
-val refuse : now:Clock.Mono.t -> answered:request list -> t -> hand -> t option
+val refuse :
+  now:Clock.Mono.t ->
+  answered:request list ->
+  picked:front option ->
+  t ->
+  hand ->
+  t option
 (** [Some guard] when the step answered a request that is still held. Its state
-    and commands are to be dropped, and [guard] is the guard to keep. *)
+    and commands are to be dropped, and [guard] is the guard to keep.
+
+    [picked] is the question in an open window whose answer the step chose
+    without sending it. A repeat of the key that brought that question up is
+    refused too: it would choose for a question nobody has read, and the answer
+    would leave later together with the others. *)
 
 val settle :
   now:Clock.Mono.t ->

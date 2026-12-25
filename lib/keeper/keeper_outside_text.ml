@@ -124,22 +124,37 @@ let record turn =
   Keeper_session_record.record (Keeper_tool_entry.place ~config:turn.config ~meta:turn.meta)
 ;;
 
-let classify turn ~identity_tool_index ~tool_name ~input () =
+(* What a call does, as far as its name and arguments tell. *)
+type described =
+  | Effect of Law.effect_kind
+  | Addressed of Keeper_tool_descriptor.t * Yojson.Safe.t
+
+let describe turn ~identity_tool_index ~tool_name ~input =
   let module D = Keeper_tool_descriptor_resolution in
   match D.validated_descriptor_and_input_for_tool_call ~tool_name ~input with
   | None ->
-    Ok (Target.fixed (Keeper_tool_approval_policy.undescribed_effect ~identity_tool_index ~tool_name))
+    Effect (Keeper_tool_approval_policy.undescribed_effect ~identity_tool_index ~tool_name)
   | Some (Error _) ->
     (* The handler refuses the same invalid input before it can act. *)
-    Ok (Target.fixed Law.Within)
+    Effect Law.Within
   | Some (Ok (descriptor, args)) ->
     let sandbox = Keeper_sandbox_runner.effective_sandbox_profile ~meta:turn.meta in
     match Keeper_tool_effect.of_call ~sandbox descriptor args with
-    | Known { effect_kind = Before_call kind; _ } -> Ok (Target.fixed kind)
-    | Known { effect_kind = At_handler; _ } ->
-      Target.resolve ~config:turn.config ~meta:turn.meta
-        ~continuation:turn.continuation ~descriptor ~args
-    | Unresolved -> Ok (Target.fixed Law.Writes_outside)
+    | Known { effect_kind = Before_call kind; _ } -> Effect kind
+    | Known { effect_kind = At_handler; _ } -> Addressed (descriptor, args)
+    | Unresolved -> Effect Law.Writes_outside
+;;
+
+(* Where an addressed call lands is read from the conversation it answers. *)
+let target_of turn = function
+  | Effect kind -> Ok (Target.fixed kind)
+  | Addressed (descriptor, args) ->
+    Target.resolve ~config:turn.config ~meta:turn.meta
+      ~continuation:turn.continuation ~descriptor ~args
+;;
+
+let classify turn ~identity_tool_index ~tool_name ~input () =
+  target_of turn (describe turn ~identity_tool_index ~tool_name ~input)
 ;;
 
 (* A guest's own turn is a person's to review even when the guest is also a
@@ -152,12 +167,25 @@ let judge_on turn =
       ~base_path:turn.config.base_path
 ;;
 
-(* Every tool call asks. A read lists the patch folder and stats each file in
-   it even when all of them are cached. *)
+let read_rules turn =
+  Patchbay_toml.outside_text_rules_for ~config_root:turn.config_root
+    ~keeper_name:turn.meta.name
+;;
+
 let rules turn =
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () -> read_rules turn)
+;;
+
+(* Every tool call asks, so both parts are one job. Reading the rules lists the
+   patch folder and stats each file in it even when all of them are cached, and
+   describing the call checks its arguments against the tool's schema. [None]:
+   no rule covers this turn and nothing else asked about the call. *)
+let rules_and_effect turn ~asked ~identity_tool_index ~tool_name ~input =
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-    Patchbay_toml.outside_text_rules_for ~config_root:turn.config_root
-      ~keeper_name:turn.meta.name)
+    match read_rules turn with
+    | Law.Rules_read [] when not asked -> None
+    | (Law.Rules_read _ | Law.Rules_unread) as rules ->
+      Some (rules, describe turn ~identity_tool_index ~tool_name ~input))
 ;;
 
 let account_fact facts team user = Writer.account_fact facts ~team ~user
@@ -201,17 +229,16 @@ let check ?before_review ?(approval_requested = false) turn ~identity_tool_index
     | Refused | Unverified _ | Guest _ | Manager _ | Observation -> approval_requested
   in
   let keeper = turn.meta.name in
-  let rules = rules turn in
-  let may_ask kind =
-    match rules with
-    | Law.Rules_read rows -> Law.askable kind && List.exists (Law.rule_asks kind) rows
-    | Law.Rules_unread -> Law.outward kind
-  in
-  match rules with
-  | Law.Rules_read [] when not bind_slack -> Run
-  | Law.Rules_read _ | Law.Rules_unread ->
+  match rules_and_effect turn ~asked:bind_slack ~identity_tool_index ~tool_name ~input with
+  | None -> Run
+  | Some (rules, described) ->
+    let may_ask kind =
+      match rules with
+      | Law.Rules_read rows -> Law.askable kind && List.exists (Law.rule_asks kind) rows
+      | Law.Rules_unread -> Law.outward kind
+    in
     let resolve = classify turn ~identity_tool_index ~tool_name ~input in
-    match resolve () with
+    match target_of turn described with
     | Error reason -> Reject reason
     | Ok target
       when not

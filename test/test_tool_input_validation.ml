@@ -1848,6 +1848,31 @@ let attr_string key attrs =
   | Some (`String value) -> Some value
   | _ -> None
 
+(* Asking about a call is not dispatching it: the answer is the one dispatch
+   gives, and only dispatch is counted. *)
+let test_check_args_answers_without_counting () =
+  let schema = make_schema ~required:[ "count" ] [ "count", "integer" ] in
+  let internal_name = "__tool_input_validation_asked" in
+  let name = "Asked" in
+  let answer = function
+    | Ok args -> "ok", Yojson.Safe.to_string args
+    | Error result -> "error", Yojson.Safe.to_string (Tool_result.data result)
+  in
+  List.iter
+    (fun (args, result, reason) ->
+      let before = validation_metric_value ~tool:internal_name ~result ~reason in
+      let asked = Tool_input_validation.check_args ~internal_name ~schema ~name ~args in
+      Alcotest.(check (float 0.0001)) (result ^ " is not counted") before
+        (validation_metric_value ~tool:internal_name ~result ~reason);
+      check_validation_metric_increment ~tool:internal_name ~result ~reason (fun () ->
+        Alcotest.(check (pair string string)) (result ^ " is the dispatch answer")
+          (answer
+             (Tool_input_validation.validate_args ~internal_name ~schema ~name ~args ()))
+          (answer asked)))
+    [ `Assoc [ "count", `Int 42 ], "pass", "valid"
+    ; `Assoc [ "count", `String "42" ], "fail", "invalid_args"
+    ]
+
 let test_validation_telemetry_records_pass_and_fail_counters () =
   let valid_tool = "__tool_input_validation_metric_valid" in
   let valid_schema = make_schema [ "count", "integer" ] in
@@ -3081,6 +3106,8 @@ let () =
     ("telemetry", [
       Alcotest.test_case "records pass and fail counters" `Quick
         test_validation_telemetry_records_pass_and_fail_counters;
+      Alcotest.test_case "asking about a call does not count it" `Quick
+        test_check_args_answers_without_counting;
       Alcotest.test_case "rejects retired transition aliases counter" `Quick
         test_validation_telemetry_rejects_retired_transition_aliases;
       Alcotest.test_case "emits OTel validation event" `Quick

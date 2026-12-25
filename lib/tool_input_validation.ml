@@ -16,31 +16,32 @@ let emit_validation_telemetry ~tool ~result ~reason =
     ()
 ;;
 
+let checked ~contract ~schema ~name ~args =
+  try
+    check_arguments ~contract ~schema ~name ~args
+  with
+  | Eio.Cancel.Cancelled _ as exn -> raise exn
+  | exn ->
+    let exception_text = Printexc.to_string exn in
+    Error
+      { tool_name = name
+      ; schema = None
+      ; violation = Validation_raised { exception_text }
+      ; message =
+          Printf.sprintf
+            "Tool '%s' parameter validation failed before dispatch: %s"
+            name
+            exception_text
+      }
+;;
+
 (* [name] is the name the caller used, and the message shows it. The
    rejection, its telemetry and its log line belong to [internal_name]: a
    Keeper calls [tool_execute] as [Execute], and every tool counter is keyed
    by the internal name. *)
 let validate_with_contract ~contract ?internal_name ~schema ~name ~args () =
   let tool = Option.value internal_name ~default:name in
-  let checked =
-    try
-      check_arguments ~contract ~schema ~name ~args
-    with
-    | Eio.Cancel.Cancelled _ as exn -> raise exn
-    | exn ->
-      let exception_text = Printexc.to_string exn in
-      Error
-        { tool_name = name
-        ; schema = None
-        ; violation = Validation_raised { exception_text }
-        ; message =
-            Printf.sprintf
-              "Tool '%s' parameter validation failed before dispatch: %s"
-              name
-              exception_text
-        }
-  in
-  match checked with
+  match checked ~contract ~schema ~name ~args with
   | Ok (prepared_args, accepted) ->
     emit_validation_telemetry ~tool ~result:"pass" ~reason:(accepted_reason accepted);
     (match accepted with
@@ -95,6 +96,14 @@ let validate_args ?internal_name ?schema ~name ~args () =
   match validate ?internal_name ?schema ~name ~args () with
   | Ok prepared_args -> Ok prepared_args
   | Error rejection -> Error (rejection_result ~start_time rejection)
+;;
+
+let check_args ~internal_name ~schema ~name ~args =
+  let start_time = Tool_timing.start () in
+  match checked ~contract:Host_tool ~schema:(Some schema) ~name ~args with
+  | Ok (prepared_args, (_ : accepted)) -> Ok prepared_args
+  | Error rejection ->
+    Error (rejection_result ~start_time { rejection with tool_name = internal_name })
 ;;
 
 let validation_action ~schema ~name ~args : Tool_dispatch.pre_hook_action =

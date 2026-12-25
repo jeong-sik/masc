@@ -908,6 +908,19 @@ let test_kimi_coding_usages () =
        {|{"limits":[{"window":{"duration":300,"timeUnit":"TIME_UNIT_MINUTE"},"detail":{"limit":"100","used":"20"}},{"window":{"duration":300,"timeUnit":"TIME_UNIT_MINUTE"},"detail":{"limit":"100","used":"90"}}]}|})
 ;;
 
+let test_what_an_account_spent_or_has_left_is_named () =
+  let limits report = List.map Usage.own_limit (decode_ok report).Usage.windows in
+  check bool "what an OpenRouter key without a limit has spent" true
+    (limits
+       (Usage.decode_openrouter_key
+          (Yojson.Safe.from_string {|{"data":{"limit":null,"limit_remaining":null,"usage":12.3456}}|}))
+     = [ Some Usage.Key_spend ]);
+  check bool "what is left in the Kimi wallet" true
+    (limits
+       (Usage.decode_kimi_coding_usages (Yojson.Safe.from_string kimi_coding_booster_response))
+     = [ Some Usage.Balance ])
+;;
+
 let test_kimi_booster_wallet () =
   check (list string) "the real wallet shape retains its CNY balance"
     [ "limit=- label \"booster credit balance\" credit CNY total=175 remaining=103.367 resets=- role=display_only_credit" ]
@@ -3178,6 +3191,7 @@ let () =
         ; test_case "OpenRouter USD reaches the accounts" `Quick test_openrouter_amounts_reach_the_accounts
         ; test_case "zai-quota-limit" `Quick test_zai_quota_limit
         ; test_case "kimi-coding-usages" `Quick test_kimi_coding_usages
+        ; test_case "what an account spent or has left is named" `Quick test_what_an_account_spent_or_has_left_is_named
         ; test_case "kimi booster wallet" `Quick test_kimi_booster_wallet
         ; test_case "ollama-balance" `Quick test_ollama_balance
         ; test_case "deepseek-balance" `Quick test_deepseek_balance

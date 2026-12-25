@@ -29,6 +29,7 @@ function lengthWords({ window, minutes }: ModelUsage): string | null {
     case 'WHOLE_PLAN':
     case 'CURRENT':
     case 'KEY_CREDIT':
+    case 'KEY_SPEND':
     case 'SESSION':
     case 'INCLUDED_CREDIT':
     case 'PURCHASED_CREDIT':

@@ -84,6 +84,7 @@ let usage_own_limit_name : Runtime_provider_usage_window.own_limit -> string = f
   | Whole_plan -> "WHOLE_PLAN"
   | Current -> "CURRENT"
   | Key_credit -> "KEY_CREDIT"
+  | Key_spend -> "KEY_SPEND"
   | Session -> "SESSION"
   | Included_credit -> "INCLUDED_CREDIT"
   | Purchased_credit -> "PURCHASED_CREDIT"

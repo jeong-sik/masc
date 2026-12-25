@@ -160,8 +160,10 @@ let claude_five_hour_extra_key = "five_hour_overage_included"
 let claude_seven_day_extra_key = "seven_day_overage_included"
 let claude_extra_credit_label = "overage credits"
 let openrouter_key_credit_label = "API key credit limit"
+let openrouter_key_spend_label = "API key usage (all time)"
 let openrouter_free_requests_label = "free model requests, daily"
 let kimi_plan_label = "usage (provider resetTime)"
+let kimi_booster_label = "booster credit balance"
 let codex_credit_label = "credit balance"
 let account_credit_label = "account credit balance"
 let account_balance_label = "account balance"
@@ -659,7 +661,7 @@ let openrouter_credit_window ~path fields =
        Ok (Some
          { limit_id = None
          ; model_group = None
-         ; kind = Provider_label "API key usage (all time)"
+         ; kind = Provider_label openrouter_key_spend_label
          ; role = Counts_other_use
          ; utilization = Usd { used; limit = None }
          ; resets_at = None
@@ -1050,7 +1052,7 @@ let kimi_booster_window ~path fields =
             (Some
                { limit_id = None
                ; model_group = None
-               ; kind = Provider_label "booster credit balance"
+               ; kind = Provider_label kimi_booster_label
                ; role = Display_only_credit
                ; utilization
                ; resets_at = None
@@ -1730,6 +1732,7 @@ type own_limit =
   | Whole_plan
   | Current
   | Key_credit
+  | Key_spend
   | Session
   | Included_credit
   | Purchased_credit
@@ -1749,11 +1752,13 @@ let own_limit_of_label label =
     ; kimi_plan_label, Whole_plan
     ; muse_current_window_key, Current
     ; openrouter_key_credit_label, Key_credit
+    ; openrouter_key_spend_label, Key_spend
     ; openrouter_free_requests_label, Free_requests
     ; ollama_session_label, Session
     ; ollama_included_credit_label, Included_credit
     ; ollama_purchased_credit_label, Purchased_credit
     ; codex_credit_label, Balance
+    ; kimi_booster_label, Balance
     ; account_credit_label, Balance
     ; account_balance_label, Balance
     ]

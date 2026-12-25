@@ -490,6 +490,7 @@ type own_limit =
   | Whole_plan  (** Kimi: the count of the plan, beside its shorter limits. *)
   | Current  (** Muse: a window whose length the answer does not state. *)
   | Key_credit  (** OpenRouter: the credit an API key may spend. *)
+  | Key_spend  (** OpenRouter: what a key without a limit has spent so far. *)
   | Session  (** Ollama, a legacy plan. *)
   | Included_credit  (** Ollama: what a credit plan includes each period. *)
   | Purchased_credit  (** Ollama. *)

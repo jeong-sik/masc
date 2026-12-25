@@ -100,6 +100,7 @@ type usage_window =
   | Whole_plan
   | Current
   | Key_credit
+  | Key_spend
   | Session
   | Included_credit
   | Purchased_credit

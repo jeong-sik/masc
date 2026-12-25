@@ -7,7 +7,6 @@ import {
   isWindowResetElapsed,
   maxUtilizationPct,
   windowResetForDisplay,
-  windowKindLabel,
   type ProviderUsageHistoryPoint,
   type ProviderCredentialSource,
   type ProviderUsageHistoryResponse,
@@ -109,8 +108,6 @@ export function credentialSourceLabel(source: ProviderCredentialSource): string 
 }
 
 export interface WindowBurnAnalysis {
-  readonly label: string
-  readonly limitId: string | null
   readonly durationSec: number | null
   readonly windowStartSec: number | null
   readonly observedAtSec: number
@@ -238,8 +235,6 @@ export function analyzeWindowBurn(w: ProviderUsageWindow, nowUnix: number): Wind
     : null
 
   return {
-    label: windowKindLabel(w.window),
-    limitId: w.limit_id,
     durationSec,
     windowStartSec,
     observedAtSec: w.observed_at,

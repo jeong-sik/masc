@@ -34,6 +34,7 @@ import {
   shouldHighlightCredentialState,
   standingTone,
 } from './runtime-info-format'
+import { windowLabels } from './quotas-overview-model'
 import { formatPastClock, formatPastInstant, formatQuotaClock, formatQuotaInstant } from './quotas-freshness'
 import './runtime-info-clarity.css'
 
@@ -336,9 +337,10 @@ export function openAccountDrawer(item: EnrichedQuotaScope, ctx: AccountDrawerCo
                         ? ' (보조)'
                         : ''
                     const text = drawerWindowText(rawWindow, burn, nowUnix)
+                    const labels = rawWindow === undefined ? null : windowLabels(rawWindow, scope.windows)
                     return html`
                       <div
-                        key=${`${burn.label}-${burn.limitId ?? bIdx}`}
+                        key=${bIdx}
                         style=${{
                           padding: 'var(--sp-2)',
                           borderRadius: 'var(--radius-sm)',
@@ -350,8 +352,8 @@ export function openAccountDrawer(item: EnrichedQuotaScope, ctx: AccountDrawerCo
                         }}
                       >
                         <div style=${{ display: 'flex', justifyContent: 'space-between', gap: 'var(--sp-2)', flexWrap: 'wrap', fontSize: 'var(--fs-12)' }}>
-                          <span className="mono" style=${{ fontWeight: 600 }}>
-                            ${burn.label}${burn.limitId ? ` (${burn.limitId})` : ''}${auxTag}
+                          <span className="mono" style=${{ fontWeight: 600 }} title=${labels?.label}>
+                            ${labels?.displayLabel}${auxTag}
                           </span>
                           <span className="mono tnum" style=${{ color: burn.spent ? 'var(--err-fg)' : 'var(--fg-2)', fontWeight: 600 }}>
                             ${text.value}${text.reset}

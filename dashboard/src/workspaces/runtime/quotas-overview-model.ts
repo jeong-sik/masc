@@ -303,7 +303,7 @@ function windowDisplayBaseLabel(kind: ProviderUsageWindowKind): string {
 
 /** A window by its raw canonical label and human display label. Its limit id joins
  *  each label only to tell it apart from another window of the same account and length. */
-function windowLabels(
+export function windowLabels(
   window: ProviderUsageWindow,
   accountWindows: readonly ProviderUsageWindow[],
 ): { readonly label: string; readonly displayLabel: string } {

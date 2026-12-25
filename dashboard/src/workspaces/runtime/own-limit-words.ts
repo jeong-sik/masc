@@ -12,6 +12,7 @@ export const OWN_LIMIT_WORDS: Readonly<Record<OwnLimit, BilingualCopy>> = {
   WHOLE_PLAN: { ko: '구독 전체', en: 'Whole plan' },
   CURRENT: { ko: '현재 구간', en: 'Current window' },
   KEY_CREDIT: { ko: '키 한도', en: 'Key limit' },
+  KEY_SPEND: { ko: '키 누적 사용액', en: 'Key spend so far' },
   SESSION: { ko: '세션 한도', en: 'Session limit' },
   INCLUDED_CREDIT: { ko: '포함된 크레딧', en: 'Included credit' },
   PURCHASED_CREDIT: { ko: '구매한 크레딧', en: 'Purchased credit' },

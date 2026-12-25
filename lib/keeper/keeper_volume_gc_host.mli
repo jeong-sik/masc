@@ -53,6 +53,13 @@ val choose_volume_again :
   -> created_at:string
   -> (string, string) result
 
+(** {!Keeper_microvm_old_volume_removal.left_volumes}. *)
+val left_volumes :
+  ready
+  -> base_path:string
+  -> timeout_sec:float
+  -> (Keeper_microvm_old_volume_removal.left_volumes, string) result
+
 (** {!Keeper_microvm_old_volume_removal}, answered as
     {!Keeper_microvm_old_volume_answer} writes it. No Keeper of this server
     starts while volumes are read or deleted. *)

@@ -111,6 +111,12 @@ let keeper_here ~base_path keeper_name =
      | Some names -> Ok (List.exists (String.equal keeper_name) names))
 ;;
 
+let left_volumes Apple_container_answered ~base_path ~timeout_sec =
+  Keeper_microvm_old_volume_removal.left_volumes ~run:run_cli ~timeout_sec ~base_path
+    ~on_disk:(fun volume ->
+      Keeper_microvm_volume_copying.on_disk ~run:run_cli ~timeout_sec ~volume)
+;;
+
 let old_volumes Apple_container_answered ~base_path ~image ~timeout_sec request =
   let module Answer = Keeper_microvm_old_volume_answer in
   let module Removal = Keeper_microvm_old_volume_removal in

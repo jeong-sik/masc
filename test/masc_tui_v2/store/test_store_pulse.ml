@@ -828,6 +828,71 @@ let test_ux_batch1_focus_resize_micro_zoom_and_cli_prefs () =
             | _ -> false) [@warning "-4"])
           (Cmd.flatten cmds)))
 
+(* The server sends a snapshot although it could not read a Keeper's settings
+   or find its endpoint, and the counts leave that Keeper out. *)
+let test_pulse_counts_keepers_by_sandbox () =
+  let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
+  let counts ~roster snapshot =
+    let fleet =
+      Fleet_roster.apply_roster_extras
+        {
+          sandbox_profiles = roster;
+          candle_balances_milli = [];
+          candle_summary = None;
+          turn_pulses = [];
+          diagnostics = [];
+          roster_total = None;
+          roster_truncated = false;
+        }
+        m0.fleet
+    in
+    let infra = Infra_store.apply_sandboxes ~observed_at:t0 snapshot m0.infra in
+    let hero = Pulse_scorecard.pulse_hero_metrics { m0 with fleet; infra } in
+    (hero.microvm_count, hero.ssh_count, hero.docker_count)
+  in
+  let check label expected ~roster snapshot =
+    Alcotest.(check (triple int int int)) label expected (counts ~roster snapshot)
+  in
+  let none = Tui_sandbox_fixture.fleet [] in
+  let on_ssh =
+    [ ("ssh-1", Wire_keepers_roster.Profile_remote_ssh);
+      ("ssh-2", Wire_keepers_roster.Profile_remote_ssh) ]
+  in
+  check "no Keeper at all" (0, 0, 0) ~roster:[] none;
+  check "the roster answers when no settings could be read" (0, 2, 0)
+    ~roster:on_ssh none;
+  check "Keepers whose endpoint is unknown still run over SSH" (0, 2, 0)
+    ~roster:[] { none with ssh_unbound_keepers_count = 2 };
+  check "they count with the others" (1, 3, 0) ~roster:on_ssh
+    { none with microvm_declared = 1; ssh_keepers_count = 2;
+      ssh_unbound_keepers_count = 1 }
+
+let test_pulse_verdicts_need_both_counts () =
+  let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
+  let known n = Observed.known ~observed_at:t0 n in
+  let check label expected ~passed ~rejected =
+    let scorecard =
+      { (Pulse_scorecard.effective_scorecard m0) with
+        verifications_passed_24h = passed; verifications_rejected_24h = rejected }
+    in
+    let fleet =
+      Fleet_roster.apply_shell ~observed_at:t0
+        { generated_at_unix = None; project = None; version = None;
+          scorecard_24h = scorecard; groups = [] }
+        m0.fleet
+    in
+    let hero = Pulse_scorecard.pulse_hero_metrics { m0 with fleet } in
+    Alcotest.(check bool) label true
+      (Observed.equal
+         (fun (p, r) (p', r') -> Int.equal p p' && Int.equal r r')
+         expected hero.verdicts_24h)
+  in
+  check "both counts" (known (5, 1)) ~passed:(known 5) ~rejected:(known 1);
+  check "the missing count says why" Observed.absent ~passed:(known 5)
+    ~rejected:Observed.absent;
+  check "no count" Observed.unreported ~passed:Observed.unreported
+    ~rejected:(known 1)
+
 let suites =
   [ ( "pulse"
     , [ Alcotest.test_case "Fix 2: Pulse strict 1-company-row Up/Down stepping"
@@ -844,5 +909,9 @@ let suites =
       ; Alcotest.test_case
             "UX Batch 1: Pulse Attention, Micro lock, resize clamp, zoom restore, Focus Pill & CLI prefs"
             `Quick test_ux_batch1_focus_resize_micro_zoom_and_cli_prefs
+      ; Alcotest.test_case "the band counts Keepers by sandbox"
+            `Quick test_pulse_counts_keepers_by_sandbox
+      ; Alcotest.test_case "the band's verdicts need both counts"
+            `Quick test_pulse_verdicts_need_both_counts
       ] )
   ]

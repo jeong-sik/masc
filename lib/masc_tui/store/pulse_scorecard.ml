@@ -4,7 +4,7 @@ open Masc_tui_protocol
 type pulse_hero_metrics = {
   running_keepers : int;
   total_keepers : int;
-  company_count : int;
+  failing_keepers : int;
   turns_24h : int Observed.t;
   tool_calls_24h : int Observed.t;
   tool_error_rate_pct : float Observed.t;
@@ -18,9 +18,7 @@ type pulse_hero_metrics = {
   tasks_done_total : int Observed.t;
   tasks_in_progress : int Observed.t;
   active_goals_count : int;
-  verifications_passed : int;
-  verifications_rejected : int;
-  verifications_awaiting : int;
+  verdicts_24h : (int * int) Observed.t;
   candle_circulating_milli : string option;
 }
 
@@ -120,27 +118,31 @@ let effective_scorecard m : Wire_dashboard_shell.daily_scorecard =
     cost_24h_usd = or_observed base.cost_24h_usd spend_from_rt;
   }
 
-let pulse_hero_metrics_with ?company_count ?scorecard m =
-  let sc = match scorecard with Some s -> s | None -> effective_scorecard m in
-  let keepers =
-    match Observed.to_option m.Model.fleet.keepers with Some ks -> ks | None -> []
+(* Keepers by where they run. Every Keeper has to name a sandbox, so a list
+   that counts none has read no Keeper's settings. The roster still knows the
+   sandbox a Keeper had last. *)
+let sandbox_counts m =
+  match Infra_store.sandbox_snapshot m.Model.infra with
+  | Some { microvm_declared; ssh_keepers_count; ssh_unbound_keepers_count;
+           docker_keepers_count; _ }
+    when microvm_declared + ssh_keepers_count + ssh_unbound_keepers_count
+         + docker_keepers_count > 0 ->
+      ( microvm_declared,
+        ssh_keepers_count + ssh_unbound_keepers_count,
+        docker_keepers_count )
+  | Some _ | None -> Fleet_roster.fleet_infra_counts m.Model.fleet
+
+let pulse_hero_metrics m =
+  let sc = effective_scorecard m in
+  let health =
+    Fleet_roster.fleet_health_counts
+      (Option.value ~default:[] (Observed.to_option m.Model.fleet.keepers))
   in
   let running_keepers, total_keepers =
     match Observed.to_option m.Model.fleet.fleet_reading with
-    | Some fr -> (fr.running_count, max fr.executable_count (List.length keepers))
-    | None ->
-        let run =
-          List.fold_left
-            (fun acc (k : Wire_keepers_roster.keeper_summary) ->
-              if k.keepalive_running && not k.paused then acc + 1 else acc)
-            0 keepers
-        in
-        (run, List.length keepers)
-  in
-  let company_count =
-    match company_count with
-    | Some n -> n
-    | None -> Fleet_roster.company_count m.Model.fleet
+    | _ when health.total > 0 -> (health.active, health.total)
+    | Some reading -> (reading.running_count, reading.executable_count)
+    | None -> (0, 0)
   in
   let daily = Runtime_tools_store.daily_tool_usage m.Model.runtime in
   let tool_calls_24h = Observed.map (fun (s : Wire_tool_series.summary) -> s.total_calls) daily in
@@ -156,12 +158,7 @@ let pulse_hero_metrics_with ?company_count ?scorecard m =
         ~deferred:s.total_deferred)
   in
   let p95_latency_ms = from_daily (fun s -> s.p95_ms) in
-  let microvm_count, ssh_count, docker_count =
-    match Infra_store.sandbox_snapshot m.Model.infra with
-    | Some sb ->
-        (sb.microvm_declared, sb.ssh_keepers_count, sb.docker_keepers_count)
-    | None -> Fleet_roster.fleet_infra_counts m.Model.fleet
-  in
+  let microvm_count, ssh_count, docker_count = sandbox_counts m in
   let active_goals_count =
     List.fold_left
       (fun acc (g : Wire_goals.goal) ->
@@ -174,15 +171,7 @@ let pulse_hero_metrics_with ?company_count ?scorecard m =
             acc)
       0 (Work_store.goals m.Model.work)
   in
-  let {
-    Work_store.passed = verifications_passed;
-    rejected = verifications_rejected;
-    pending = verifications_awaiting;
-    without_verdict = _;
-    superseded = _;
-  } =
-    Work_store.verification_pass_summary m.Model.work
-  in
+  let spend = Runtime_spend_store.effective_spend_24h_usd m.Model.runtime in
   let candle_circulating_milli =
     match Observed.to_option m.Model.work.candle_ledger with
     | Some l -> Some l.circulating_milli
@@ -195,13 +184,13 @@ let pulse_hero_metrics_with ?company_count ?scorecard m =
   {
     running_keepers;
     total_keepers;
-    company_count;
+    failing_keepers = health.failing;
     turns_24h = sc.turns_24h;
     tool_calls_24h;
     tool_error_rate_pct;
     p95_latency_ms;
     cache_hit_pct = Runtime_spend_store.effective_cache_hit_pct m.Model.runtime;
-    spend_24h_usd = Runtime_spend_store.effective_spend_24h_usd m.Model.runtime;
+    spend_24h_usd = or_observed spend sc.cost_24h_usd;
     microvm_count;
     ssh_count;
     docker_count;
@@ -209,13 +198,13 @@ let pulse_hero_metrics_with ?company_count ?scorecard m =
     tasks_done_total = sc.tasks_done_total;
     tasks_in_progress = sc.tasks_in_progress;
     active_goals_count;
-    verifications_passed;
-    verifications_rejected;
-    verifications_awaiting;
+    verdicts_24h =
+      Observed.bind sc.verifications_passed_24h (fun passed ->
+          Observed.map
+            (fun rejected -> (passed, rejected))
+            sc.verifications_rejected_24h);
     candle_circulating_milli;
   }
-
-let pulse_hero_metrics m = pulse_hero_metrics_with m
 
 let sync_effective_scorecard ~now:_ m =
   let eff = effective_scorecard m in

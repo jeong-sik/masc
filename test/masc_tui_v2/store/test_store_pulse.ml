@@ -828,6 +828,58 @@ let test_ux_batch1_focus_resize_micro_zoom_and_cli_prefs () =
             | _ -> false) [@warning "-4"])
           (Cmd.flatten cmds)))
 
+(* The server counts a Keeper it could not place as no sandbox at all, so three
+   zeros alone do not say that the fleet has none. *)
+let test_pulse_counts_the_sandboxes_a_snapshot_leaves_out () =
+  let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
+  let m =
+    {
+      m0 with
+      fleet =
+        Fleet_roster.apply_roster_extras
+          {
+            sandbox_profiles =
+              [
+                ("ssh-1", Wire_keepers_roster.Profile_remote_ssh);
+                ("ssh-2", Wire_keepers_roster.Profile_remote_ssh);
+              ];
+            candle_balances_milli = [];
+            candle_summary = None;
+            turn_pulses = [];
+            diagnostics = [];
+            roster_total = None;
+            roster_truncated = false;
+          }
+          m0.fleet;
+    }
+  in
+  let counts snapshot =
+    let hero =
+      Pulse_scorecard.pulse_hero_metrics
+        { m with infra = Infra_store.apply_sandboxes ~observed_at:t0 snapshot m.infra }
+    in
+    (hero.microvm_count, hero.ssh_count, hero.docker_count)
+  in
+  let none = Tui_sandbox_fixture.fleet [] in
+  let unobserved scope = { Wire_infra.scope; reason = "unread" } in
+  let check label expected snapshot =
+    Alcotest.(check (triple int int int)) label expected (counts snapshot)
+  in
+  check "a snapshot that places every Keeper says there is none" (0, 0, 0) none;
+  check "a session count nobody reports leaves no Keeper out" (0, 0, 0)
+    { none with unobserved_reasons = [ unobserved "remote_ssh_sessions" ] };
+  check "Keepers on an endpoint the server does not know are still counted" (0, 2, 0)
+    {
+      none with
+      ssh_unbound_keepers_count = 2;
+      unobserved_reasons =
+        [ unobserved "remote_ssh_endpoints"; unobserved "remote_ssh_sessions" ];
+    };
+  check "so is a Keeper whose settings the server could not read" (0, 2, 0)
+    { none with unobserved_reasons = [ unobserved "keeper:ssh-1" ] };
+  check "a snapshot that counts a sandbox is used as it is" (0, 0, 1)
+    { (Tui_sandbox_fixture.fleet [ "docker-1" ]) with ssh_unbound_keepers_count = 2 }
+
 let suites =
   [ ( "pulse"
     , [ Alcotest.test_case "Fix 2: Pulse strict 1-company-row Up/Down stepping"
@@ -844,5 +896,7 @@ let suites =
       ; Alcotest.test_case
             "UX Batch 1: Pulse Attention, Micro lock, resize clamp, zoom restore, Focus Pill & CLI prefs"
             `Quick test_ux_batch1_focus_resize_micro_zoom_and_cli_prefs
+      ; Alcotest.test_case "Pulse counts the sandboxes a snapshot leaves out" `Quick
+            test_pulse_counts_the_sandboxes_a_snapshot_leaves_out
       ] )
   ]

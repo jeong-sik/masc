@@ -31,8 +31,9 @@ val effective_scorecard : Model.t -> Wire_dashboard_shell.daily_scorecard
     and [knowledge.board] so Pulse never falls back to [—] when live data exists. *)
 
 val pulse_hero_metrics : Model.t -> pulse_hero_metrics
-(** Every number of the band across the top of Pulse. A screen draws them and
-    looks nowhere else for one that is missing. *)
+(** The numbers of the band across the top of Pulse that can come from more than
+    one place. A screen looks nowhere else for one of these that is missing; it
+    reads the band's other numbers from the model itself. *)
 
 val sync_effective_scorecard : now:Clock.Mono.t -> Model.t -> Model.t
 (** Project {!effective_scorecard} back onto [fleet.shell.scorecard_24h] when

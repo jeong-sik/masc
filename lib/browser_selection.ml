@@ -12,7 +12,6 @@ type snapshot = { live_activity : Lane.activity; live_clients : Lane.client_info
 
 let reason_to_wire = function
   | Explicit_browser -> "explicit_browser" | Existing_login -> "existing_login"
-let reason_of_wire s = List.find_opt (fun v -> String.equal (reason_to_wire v) s) all_of_reason
 let route_fields = function
   | Lane.Live_route client -> ["lane",`String "live";"clientId",(match client with
       | Some id -> `String (Lane.client_id_to_string id) | None -> `Null)]

@@ -183,14 +183,6 @@ val http_post_json_response_with_headers :
     its host runner by the remaining fractional seconds. An expired deadline
     returns an error without starting curl. *)
 
-val curl_post_json_response_argv_for_test :
-  timeout_sec:int ->
-  ?headers:(string * string) list ->
-  url:string ->
-  body_json:string ->
-  unit ->
-  string list
-
 val default_json_max_response_bytes : int
 (** The most response bytes a JSON POST through curl reads: its
     [--max-filesize], and the bound a caller collecting curl's output keeps. *)
@@ -210,4 +202,3 @@ val curl_post_json_response_argv_with_timeout :
     stdin, writes the status line and headers ahead of the body ([-i]), stops
     at [timeout_sec] seconds and refuses bodies over
     {!default_json_max_response_bytes}. *)
-

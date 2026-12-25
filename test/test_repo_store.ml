@@ -861,55 +861,11 @@ let test_register_discovered_skips_existing () =
 
 (* Reverse lookup tests. *)
 
-let with_two_absolute_repos f =
-  with_temp_base_path (fun base_path ->
-    init_empty_store base_path;
-    let masc_path = Filename.concat base_path "workspace/masc" in
-    let agent_core_path = Filename.concat base_path "workspace/agent_core" in
-    Unix.mkdir (Filename.concat base_path "workspace") 0o755;
-    Unix.mkdir masc_path 0o755;
-    Unix.mkdir agent_core_path 0o755;
-    let masc =
-      { (sample_repo "masc") with
-        url = "https://github.com/jeong-sik/masc"
-      ; local_path = masc_path
-      ; aliases = [ "masc-mcp" ]
-      }
-    in
-    let agent_core =
-      { (sample_repo "agent_core") with
-        url = "https://example.com/agent-core"
-      ; local_path = agent_core_path
-      }
-    in
-    (match Repo_store.save_all ~base_path [ masc; agent_core ] with
-     | Ok () -> ()
-     | Error e -> Alcotest.fail ("save_all: " ^ e));
-    f ~base_path ~masc_path ~agent_core_path)
-
-let test_find_url_by_id_known () =
-  with_two_absolute_repos (fun ~base_path ~masc_path:_ ~agent_core_path:_ ->
-    match Repo_store.find_url_by_id ~base_path "masc" with
-    | Ok (Some url) ->
-      Alcotest.(check string)
-        "masc url"
-        "https://github.com/jeong-sik/masc"
-        url
-    | Ok None -> Alcotest.fail "expected Some url for masc"
-    | Error error -> Alcotest.fail ("lookup failed: " ^ error))
-
-let test_find_url_by_id_unknown () =
-  with_two_absolute_repos (fun ~base_path ~masc_path:_ ~agent_core_path:_ ->
-    match Repo_store.find_url_by_id ~base_path "nonexistent" with
-    | Ok None -> ()
-    | Ok (Some s) -> Alcotest.fail ("expected None for unknown, got: " ^ s)
-    | Error error -> Alcotest.fail ("lookup failed: " ^ error))
-
 let test_lookup_preserves_catalog_error () =
   with_temp_base_path (fun base_path ->
       let path = Filename.concat base_path ".masc/config/repositories.toml" in
       write_file path "repository = \"broken\"\n";
-      match Repo_store.find_url_by_id ~base_path "masc" with
+      match Repo_store.load_all ~base_path with
       | Error error ->
         Alcotest.(check bool) "catalog error preserved" true
           (String_util.contains_substring error "repository must be a table")
@@ -1096,8 +1052,6 @@ let () =
         ] );
       ( "reverse_lookup (RFC-0128)",
         [
-          Alcotest.test_case "find_url_by_id known" `Quick test_find_url_by_id_known;
-          Alcotest.test_case "find_url_by_id unknown" `Quick test_find_url_by_id_unknown;
           Alcotest.test_case "catalog errors are preserved" `Quick
             test_lookup_preserves_catalog_error;
         ] );

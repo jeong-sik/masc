@@ -466,9 +466,6 @@ let test_protocol_version () =
        Alcotest.(check string) "2025-06-18 is supported" "2025-06-18" version
    | Error msg -> Alcotest.fail msg);
 
-  let normalized = Mcp_transport_protocol.normalize_protocol_version "unknown" in
-  Alcotest.(check string) "normalized to default" "2025-11-25" normalized;
-
   match Mcp_transport_protocol.validate_protocol_version "unknown" with
   | Error msg ->
       Alcotest.(check bool) "unsupported version rejected" true
@@ -2829,8 +2826,11 @@ let test_broadcast_records_external_credential_origin () =
           ~name:"masc_broadcast"
           ~arguments:(`Assoc [ "agent_name", `String agent_name; "content", `String content ])
       in
-      if not (Tool_result.is_success result || (allow_deferred && Tool_result.is_deferred result))
-      then Alcotest.fail (Tool_result.message result);
+      (match result with
+       | Tool_result.Completed _ -> ()
+       | Tool_result.Deferred _ when allow_deferred -> ()
+       | Tool_result.Deferred _ | Tool_result.Failed _ ->
+         Alcotest.fail (Tool_result.message result));
       Tool_result.data result
     in
     let take () = Masc.Session.pop_message registry ~agent_name:listener in

@@ -269,14 +269,8 @@ let curl_post_json_response_argv_with_timeout ~timeout_sec ~url =
     url;
   ]
 
-let curl_post_json_response_argv ~timeout_sec ?(headers = []) ~url ~body_json () =
-  let _ = headers, body_json in
-  curl_post_json_response_argv_with_timeout
-    ~timeout_sec:(float_of_int (max 1 timeout_sec)) ~url
-
 let curl_get_argv_for_test = curl_get_argv
 let curl_get_config_for_test = curl_get_config
-let curl_post_json_response_argv_for_test = curl_post_json_response_argv
 
 type transport_failure =
   | Curl_exited of int

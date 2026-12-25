@@ -43,8 +43,6 @@ let test_acquisition_and_owner_recheck () =
   let artifact = acquire calls in
   Fun.protect ~finally:(fun () -> D.remove artifact) (fun () ->
     check bool "acquisition never installed" false (List.exists (function [path] -> Filename.basename path="install" | _ -> false) !calls);
-    check string "download receipt does not attest installation" "not_attested"
-      Yojson.Safe.Util.(D.to_json artifact |> member "installation" |> to_string);
     let probes = ref 0 in
     let probe_run _ = incr probes; Error S.Command_failed in
     let run = function

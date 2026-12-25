@@ -23,7 +23,6 @@ val install_privileged : run:runner -> source:string -> sha256:string -> size:in
     root-owned copy. Always removes that private copy after completion. *)
 
 val remove : verified_artifact -> unit
-val to_json : verified_artifact -> Yojson.Safe.t
 val error_message : error -> string
 
 module For_testing : sig

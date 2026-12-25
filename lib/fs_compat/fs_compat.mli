@@ -2686,16 +2686,6 @@ val append_jsonl_rows_locked : string -> string -> unit
 val with_locked_jsonl_write_for_testing :
   prepare:(path:string -> Unix.file_descr -> string -> int -> int -> int) -> (unit -> 'a) -> 'a
 
-(** [append_jsonl_batch path jsons] writes multiple JSON entries to [path]
-    under one hold of the path lock, as one append. When it fails and its
-    bytes cannot be taken back (see {!append_lines}), the entries written
-    before the failure stay in the file, and writing the batch again
-    repeats them. More efficient than calling [append_jsonl]
-    repeatedly when batching pending entries. Uses the same joined-thread
-    and commit acknowledgement boundary as {!append_jsonl}.
-    No-op if [jsons] is empty. *)
-val append_jsonl_batch : string -> Yojson.Safe.t list -> unit
-
 (** [invalidate_cached_writer path] drops the cached [append_jsonl]
     writer for [path] (a no-op if none is cached). Call it after
     replacing the inode at [path] with [save_file_atomic]: the cached
@@ -2710,8 +2700,8 @@ val invalidate_cached_writer : string -> unit
 val reset_fd_cache_for_testing : unit -> unit
 
 (** Lease the cached writer directly. Test-only — production callers
-    should use {!append_jsonl} / {!append_jsonl_batch} so directory
-    creation, HOME guards, and per-path write serialization stay composed
+    should use {!append_jsonl} so directory creation,
+    HOME guards, and per-path write serialization stay composed
     at the public append boundary. *)
 val with_cached_writer_for_testing : string -> (Unix.file_descr -> 'a) -> 'a
 

@@ -276,15 +276,6 @@ val decide_modality_reroute :
     know which runtime is assigned, so callers holding runtimes use
     [decide_modality_reroute_for_runtime_candidates] instead. *)
 
-val content_blocks_for_run :
-  initial_messages:Agent_core.Types.message list ->
-  goal_blocks:Agent_core.Types.content_block list ->
-  Agent_core.Types.content_block list
-(** Active content blocks for a single Agent Core run: prior [initial_messages] plus
-    the current goal blocks. Keeper reroute and the runtime capability floor use
-    this same view so media retained in history cannot bypass pre-dispatch
-    gating on a later text-only follow-up. *)
-
 val input_capabilities_of_runtime :
   Runtime_instance.t -> Llm_provider.Capabilities.capabilities
 (** Effective input capabilities of a materialized runtime: provider caps overlaid
@@ -513,13 +504,6 @@ module For_testing : sig
   val required_modalities_of_content_blocks :
     Agent_core.Types.content_block list -> string list
 
-
-  val content_blocks_for_run :
-    initial_messages:Agent_core.Types.message list ->
-    goal_blocks:Agent_core.Types.content_block list ->
-    Agent_core.Types.content_block list
-
-
   val required_modalities_of_messages :
     Agent_core.Types.message list -> string list
 
@@ -557,11 +541,6 @@ module For_testing : sig
     Llm_provider.Capabilities.capabilities ->
     Agent_core.Types.content_block list ->
     (unit, Agent_core.Error.t) result
-
-  val apply_runtime_model_input_capabilities :
-    Llm_provider.Capabilities.capabilities ->
-    Runtime_schema.model_capabilities ->
-    Llm_provider.Capabilities.capabilities
 
   val select_agent_result :
     checkpoint:'checkpoint option ->

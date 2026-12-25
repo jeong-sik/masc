@@ -49,8 +49,6 @@ let test_install_revalidates () = with_package @@ fun path ->
     | _ -> fail "verification must use captured output, only elevation uses terminal" in
   let artifact = match A.verify ~run ~release:(release ()) ~path with
     | Ok artifact -> artifact | Error _ -> fail "fixture verification" in
-  check bool "verified download does not attest installation" true
-    (Yojson.Safe.Util.member "installation" (A.to_json artifact) = `String "not_attested");
   check bool "explicit installation invokes verified package" true (A.install ~executable_path:Sys.executable_name ~run ~elevate artifact = Ok ());
   check int "exactly one terminal elevation" 1 !elevations;
   let before = List.length !calls in

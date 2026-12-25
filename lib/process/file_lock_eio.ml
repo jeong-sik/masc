@@ -64,10 +64,6 @@ let on_lock_attempt_fn :
       Atomic.t =
   Atomic.make (fun ~caller:_ ~retries:_ ~elapsed_s:_ ~outcome:_ -> ())
 
-let observe_lock_attempt ~caller ~retries ~elapsed_s ~outcome =
-  try (Atomic.get on_lock_attempt_fn) ~caller ~retries ~elapsed_s ~outcome
-  with Eio.Cancel.Cancelled _ as e -> raise e | _ -> ()
-
 (* Scoped operations record the observation as soon as admission is
    decided, but invoke the consumer only after both locks have gone.
    A telemetry callback cannot change the checked inode before the body
@@ -242,11 +238,6 @@ let acquire_retrying ~record ~lock_path ~mode ~perm ~attempts ~pause ~current ~c
         Printexc.raise_with_backtrace exn bt
   in
   open_next attempts 0.
-
-let acquire_flock_retry ?clock:(_clock = None) ~lock_path ~mode ~perm
-    ?(max_attempts = default_attempts) ?(sleep_sec = retry_sleep_sec) ~caller () =
-  acquire_retrying ~record:observe_lock_attempt ~lock_path ~mode ~perm ~attempts:max_attempts ~caller
-    ~current:(fun _ -> true) ~pause:(fun () -> Unix.sleepf sleep_sec)
 
 let pause_before_retry clock () =
   match clock with
@@ -805,10 +796,6 @@ module For_testing = struct
     with_durable_lock_observed_with ~release_fd ~lock_path f
   ;;
 end
-
-(** Number of tracked lock paths (for diagnostics). *)
-let lock_count () = SMap.cardinal (Atomic.get table).entries
-
 
 external try_open_liveness_raw : string -> Unix.file_descr option
   = "masc_try_open_liveness_lock"

@@ -245,8 +245,7 @@ let test_eio_mixed_writers () =
         Fun.protect ~finally:Fs_compat.clear_fs (fun () ->
           Eio.Fiber.all
             [ (fun () -> Fs_compat.append_jsonl path (row "single" 1));
-              (fun () -> Fs_compat.append_jsonl_batch path
-                  [ row "batch" 1; row "batch" 2 ]);
+              (fun () -> append_rendered path [ row "batch" 1; row "batch" 2 ]);
               (fun () -> Fs_compat.append_lines path
                   (Yojson.Safe.to_string (row "string" 1) ^ "\n")) ]));
       let actual = read_lines path |> List.map Yojson.Safe.from_string in
@@ -260,7 +259,7 @@ let test_eio_mixed_writers () =
       check (list int) "batch order retained" [ 1; 2 ]
         (List.map (fun value -> Yojson.Safe.Util.(value |> member "index" |> to_int)) batch_rows))
 
-let test_eio_errors_and_empty_batch () =
+let test_eio_errors () =
   let dir = tmpdir "fs_compat_eio_error" in
   Fun.protect ~finally:(fun () -> Unix.rmdir dir) (fun () ->
     Eio_main.run (fun _env ->
@@ -270,12 +269,7 @@ let test_eio_errors_and_empty_batch () =
         | exception Fs_compat.Append_io_error { errno = Some Unix.EISDIR; _ } -> ()
       in
       refused (fun () -> Fs_compat.append_jsonl dir (`String "single"));
-      refused (fun () -> Fs_compat.append_jsonl_batch dir [ `String "batch" ]);
-      refused (fun () -> Fs_compat.append_jsonl_rows dir "\"rendered\"\n");
-      let absent = Filename.concat dir "absent/out.jsonl" in
-      Fs_compat.append_jsonl_batch absent [];
-      check bool "empty batch does not create parent" false
-        (Sys.file_exists (Filename.dirname absent))))
+      refused (fun () -> Fs_compat.append_jsonl_rows dir "\"rendered\"\n")))
 
 let test_cancelled_before_append append =
   let dir = tmpdir "fs_compat_cancel_before" in
@@ -355,28 +349,21 @@ let () =
         test_case "Eio single appends yield to their FIFO reader" `Quick
           (fun () -> test_eio_fifo_append (fun path rows ->
             List.iter (Fs_compat.append_jsonl path) rows));
-        test_case "Eio batch append yields to its FIFO reader" `Quick
-          (fun () -> test_eio_fifo_append Fs_compat.append_jsonl_batch);
         test_case "rendered rows reach the file as given" `Quick
           test_rendered_rows_reach_the_file_as_given;
         test_case "Eio rendered append yields to its FIFO reader" `Quick
           (fun () -> test_eio_fifo_append append_rendered);
         test_case "Eio mixed writers retain complete records" `Quick
           test_eio_mixed_writers;
-        test_case "Eio writer errors and empty batches retain their result" `Quick
-          test_eio_errors_and_empty_batch;
+        test_case "Eio writer errors reach the caller" `Quick test_eio_errors;
         test_case "single append cancelled before dispatch" `Quick
           (fun () -> test_cancelled_before_append (fun path rows ->
             List.iter (Fs_compat.append_jsonl path) rows));
-        test_case "batch append cancelled before dispatch" `Quick
-          (fun () -> test_cancelled_before_append Fs_compat.append_jsonl_batch);
         test_case "rendered append cancelled before dispatch" `Quick
           (fun () -> test_cancelled_before_append append_rendered);
         test_case "single append cancellation waits for commit acknowledgement" `Quick
           (fun () -> test_cancelled_during_append (fun path rows ->
             List.iter (Fs_compat.append_jsonl path) rows));
-        test_case "batch append cancellation waits for commit acknowledgement" `Quick
-          (fun () -> test_cancelled_during_append Fs_compat.append_jsonl_batch);
         test_case "rendered append cancellation waits for commit acknowledgement" `Quick
           (fun () -> test_cancelled_during_append append_rendered);
       ]

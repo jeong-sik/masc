@@ -40,7 +40,6 @@ module Attachment_id : sig
 
   val of_string : string -> (t, string) result
   val to_string : t -> string
-  val sha256 : t -> string
   val equal : t -> t -> bool
 end
 

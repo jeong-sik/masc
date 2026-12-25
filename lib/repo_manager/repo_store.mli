@@ -96,9 +96,3 @@ val register_discovered : base_path:string -> (repository list, string) result
 
     This is the operator-facing bulk registration path used by the repository
     discovery HTTP API. *)
-
-val find_url_by_id :
-  base_path:string -> repository_id -> (string option, string) result
-(** [find_url_by_id ~base_path id] returns the raw [url]
-    field for the given repository, or [None] when the repository is
-    not registered or has an empty URL. *)

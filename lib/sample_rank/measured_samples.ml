@@ -165,16 +165,6 @@ let linear t values p last =
     let a, b = pair t values first (first + 1) in
     Quantile_interpolation.interpolate a b weight
 
-let percentile_in_place rule p t =
-  if t.count = 0 then None
-  else
-    let last = t.count - 1 in
-    Some (match rule with
-      | Rounded -> single t t.values (Rank.rounded p last)
-      | Nearest_rank -> single t t.values (Rank.coverage p last)
-      | Strict_coverage -> single t t.values (Rank.strict_coverage p last)
-      | Linear -> linear t t.values p last)
-
 let discrete t values last index tail =
   let median, tail = pair t values (index Rank.P50 last) (index tail last) in
   Some { median; tail; maximum = t.maximum }

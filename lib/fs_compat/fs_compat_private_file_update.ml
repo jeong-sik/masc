@@ -895,24 +895,3 @@ let append_jsonl_rows_locked path rows =
     | Some prepare -> prepare ~path
     | None -> Unix.single_write_substring in
   append_jsonl_rows_using (append_lines_locked_unix ~write) path rows
-
-let append_jsonl_batch (path : string) (jsons : Yojson.Safe.t list) : unit =
-  if jsons = [] then ()
-  else begin
-    test_exec_home_guard ~op:"append_jsonl_batch" path;
-    let write () =
-      mkdir_p_unix (Stdlib.Filename.dirname path);
-      let buf = Buffer.create 4096 in
-      List.iter (fun json ->
-        Yojson.Safe.to_buffer buf json;
-        Buffer.add_char buf '\n'
-      ) jsons;
-      append_lines_unix path (Buffer.contents buf)
-    in
-    match execution_context () with
-    | Non_eio -> write ()
-    | Eio_fiber ->
-      Fs_compat_internal.Systhread_host.run
-        ~label:(labelled "fs-compat-append-jsonl-batch" path) write
-  end
-;;

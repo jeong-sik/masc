@@ -537,20 +537,6 @@ let run_to_yojson run =
      @ completion_fields)
 ;;
 
-(* A skipped scan is served with the goal_store_unavailable envelope's own
-   members, so the dashboard reads reason, field, file, mirror and reset step
-   under the keys every other surface spells. *)
-let row_to_yojson = function
-  | Review run -> run_to_yojson run
-  | Scan_skipped { run_id; started_at; unavailable } ->
-    `Assoc
-      ([ kind_field Scan_skipped_kind
-       ; "run_id", `String run_id
-       ; "started_at", `Float started_at
-       ]
-       @ Goal_unavailable_envelope.fields unavailable)
-;;
-
 module Global = Run_registry_core.Global (struct
     type nonrec t = t
 

@@ -661,15 +661,3 @@ let register_discovered ~base_path =
       | registered ->
         let* () = write_all ~base_path (existing @ registered) in
         Ok registered)
-
-let find_url_by_id ~base_path id =
-  let* repositories = load_all ~base_path in
-  Ok
-    (match
-       List.find_opt
-         (fun (repository : repository) -> String.equal repository.id id)
-         repositories
-     with
-     | Some repository when not (String.equal repository.url "") ->
-       Some repository.url
-     | Some _ | None -> None)

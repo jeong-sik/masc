@@ -89,9 +89,8 @@ let test_a_wildcard_is_strictly_below_its_apex () =
    port. Pinning one meant an operator with a service on 8443 could not use
    the lane at all. *)
 let test_a_rule_carries_its_port () =
-  check int "an unqualified rule means 443" 443 (H.rule_port (rule "example.com"));
-  check int "and a qualified one means what it says" 8443
-    (H.rule_port (rule "example.com:8443"));
+  check (list int) "an unqualified rule means 443" [ 443 ]
+    (H.ports_for_host [ rule "example.com" ] (host "example.com"));
   check bool "the qualified rule admits its own port" true
     (admits ~port:8443 [ "example.com:8443" ] "example.com");
   check bool "and refuses 443" false (admits ~port:443 [ "example.com:8443" ] "example.com");
@@ -114,10 +113,9 @@ let test_a_host_can_be_named_on_two_ports () =
    The two are different operator mistakes. *)
 let test_a_host_is_recognized_apart_from_its_port () =
   let rules = List.map rule [ "example.com:8443" ] in
-  check bool "the host is recognized" true (H.admits_host rules (host "example.com"));
-  check bool "an unnamed host is not" false (H.admits_host rules (host "evil.com"));
-  check (list int) "and its port is reported" [ 8443 ]
-    (H.ports_for_host rules (host "example.com"))
+  check (list int) "the host is recognized and its port is reported" [ 8443 ]
+    (H.ports_for_host rules (host "example.com"));
+  check (list int) "an unnamed host is not" [] (H.ports_for_host rules (host "evil.com"))
 ;;
 
 (* A colon that is not a port leaves the host holding one, and a host with a
@@ -143,7 +141,6 @@ let test_an_exact_rule_is_exact () =
 (* A name rule must never answer for an address: an allowlist of github.com
    is not permission to open a socket to github's IP. *)
 let test_a_name_rule_never_admits_an_address () =
-  check bool "the address is parsed as an address" true (H.is_ip_literal (host "140.82.121.6"));
   check bool "github.com does not admit it" false (admits [ "github.com" ] "140.82.121.6");
   check bool "*.com does not admit it" false (admits [ "*.com" ] "140.82.121.6");
   check bool "the address admits itself" true

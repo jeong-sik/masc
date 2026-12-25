@@ -385,29 +385,3 @@ let exit_code = function
   | Ended (Unix.WEXITED code) -> code
   | Ended (Unix.WSIGNALED signal | Unix.WSTOPPED signal) -> 128 + Sys.signal_to_int signal
   | Ended_unobserved -> 1
-
-type settled_start = {
-  server : owned_server;
-  host : string;
-  port : int;
-  outcome : exit_report health_outcome;
-}
-
-(* Newest first; [take_settled] turns it round. The waiter is a fiber of the
-   loop's own switch, but nothing here relies on that. *)
-type settled_starts = settled_start list Atomic.t
-
-let create_settled_starts () = Atomic.make []
-
-let rec keep starts settled =
-  let held = Atomic.get starts in
-  if not (Atomic.compare_and_set starts held (settled :: held)) then keep starts settled
-
-let await_start starts server ~host ~port ~health_ok ~attempts ~sleep ~on_settled =
-  let outcome =
-    wait_healthy ~health_ok ~child_exit:(fun () -> exit_report server) ~attempts ~sleep
-  in
-  keep starts { server; host; port; outcome };
-  on_settled ()
-
-let take_settled starts = List.rev (Atomic.exchange starts [])

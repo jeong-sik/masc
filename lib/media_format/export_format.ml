@@ -6,16 +6,6 @@ type t =
   | Hwpx
 [@@deriving enumerate]
 
-let equal a b =
-  match a, b with
-  | Docx, Docx | Pptx, Pptx | Pdf, Pdf | Xlsx, Xlsx | Hwpx, Hwpx -> true
-  | Docx, (Pptx | Pdf | Xlsx | Hwpx)
-  | Pptx, (Docx | Pdf | Xlsx | Hwpx)
-  | Pdf, (Docx | Pptx | Xlsx | Hwpx)
-  | Xlsx, (Docx | Pptx | Pdf | Hwpx)
-  | Hwpx, (Docx | Pptx | Pdf | Xlsx) -> false
-;;
-
 let to_string = function
   | Docx -> "docx"
   | Pptx -> "pptx"

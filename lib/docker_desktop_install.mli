@@ -7,7 +7,6 @@ type error = Unsupported_host | Invalid_checksum | Download_failed | Invalid_fil
 val error_message : error -> string
 type runner = string list -> (string, unit) result
 val acquire : host:Sandbox_readiness.host -> run:runner -> (verified_artifact, error) result
-val to_json : verified_artifact -> Yojson.Safe.t
 val remove : verified_artifact -> unit
 
 type cleanup = Cleaned | Pending of string

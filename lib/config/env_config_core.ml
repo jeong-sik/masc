@@ -11,8 +11,8 @@
       let lock_timeout = Env_config.Lock.timeout_seconds
 *)
 
-(** Raised by convenience functions ([masc_http_base_url]) when a required
-    environment variable is missing.  Prefer the [_result] variants for
+(** Raised by convenience functions when an environment variable is malformed
+    or a required one is missing.  Prefer the [_result] variants for
     structured error handling. *)
 exception Config_error of string
 
@@ -316,12 +316,7 @@ let http_base_url_toml_key = "transport.http_base_url"
 let http_base_url_setting = Printf.sprintf "%s of runtime.toml" http_base_url_toml_key
 let mcp_url_env_key = "MASC_URL"
 
-let rec masc_http_base_url () =
-  match masc_http_base_url_result () with
-  | Ok base -> base
-  | Error msg -> raise (Config_error msg)
-
-and masc_http_base_url_result () =
+let rec masc_http_base_url_result () =
   match masc_http_base_url_opt () with
   | Some base -> Ok base
   | None ->

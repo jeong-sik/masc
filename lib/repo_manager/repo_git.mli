@@ -168,11 +168,6 @@ val ahead_behind :
     [git rev-list --left-right --count <target_ref>...HEAD]. The target ref
     must already be fetched. Read-only with a bounded timeout. *)
 
-val get_recent_commits :
-  repository:repository -> branch:string -> limit:int -> (string list, string) result
-(** [get_recent_commits ~repository ~branch ~limit] returns the most recent
-    [limit] commits on [branch] as ["HASH subject"] lines. *)
-
 val status_summary :
   ?timeout_sec:float -> repository:repository -> unit -> (status_summary, string) result
 (** [status_summary ~repository] returns a read-only dirty-tree summary using

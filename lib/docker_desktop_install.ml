@@ -2,12 +2,11 @@ type error = Unsupported_host | Invalid_checksum | Download_failed | Invalid_fil
   | Digest_mismatch | Signature_rejected | Mount_failed | Installer_failed
   | Invalid_completion | Cleanup_required of string
 type runner = string list -> (string, unit) result
-type verified_artifact = {directory:string; path:string; sha256:string; size:int; url:string; version:string}
+type verified_artifact = {directory:string; path:string; sha256:string; size:int}
 type cleanup = Cleaned | Pending of string
 type completion = { cleanup : cleanup }
 type action_result = { completion : completion; service : Sandbox_readiness.entry }
 open Result.Syntax
-let publisher = "Developer ID Application: Docker Inc (9BNSXJN65R)"
 (* Explicit trust anchor measured from official Docker 4.90.0/238679 macOS ARM
    DMG. *)
 let requirement = "=anchor apple generic and identifier \"com.docker.docker\" and certificate leaf[subject.OU] = \"9BNSXJN65R\""
@@ -87,17 +86,11 @@ let acquire ~host ~run =
           Filename.concat app "Contents/Info.plist"] |> Result.map_error (fun () -> Invalid_file) in
         let version = String.trim version in
         if version="" || not (String.for_all (function '0'..'9'|'.' -> true | _ -> false) version)
-        then Error Invalid_file else Ok {directory;path;sha256;size;url;version}) in
+        then Error Invalid_file else Ok {directory;path;sha256;size}) in
       if not cleaned then Error (Cleanup_required directory) else
       match result with Ok artifact -> Ok artifact | Error _ as error -> preserve := false; error)
   with Sys_error _ | Unix.Unix_error _ -> Error Invalid_file
 let remove artifact = cleanup_directory ~directory:artifact.directory ~path:artifact.path
-let to_json artifact = `Assoc ["schema",`String "masc.verified_prerequisite.v1";
-  "backend",`String "docker";"version",`String artifact.version;
-  "source_url",`String artifact.url;"sha256",`String artifact.sha256;
-  "publisher",`String publisher;"platform_signature",`String "accepted";
-  "status",`String "verified_download";"installation",`String "not_attested";
-  "sandbox_readiness",`String "not_checked"]
 let completion_to_json completion = `Assoc ["schema",`String "masc.docker_install_completion.v1";
   "installation",`String "completed";
   "cleanup",(match completion.cleanup with Cleaned -> `Assoc ["state",`String "cleaned"]

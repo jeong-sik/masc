@@ -174,14 +174,6 @@ let send_message ?post ?clock ?(timeout_sec=Masc_http_client.default_request_tim
       |> add_optional "direct_messages_topic_id" int64_json direct_messages_topic_id
       |> add_optional "reply_parameters" (fun n -> `Assoc ["message_id",`Int n]) reply_to_message_id in
     call ?post ?clock ~timeout_sec client "sendMessage" fields parse_message_response
-let edit_message_text ?post ?clock ?(timeout_sec=Masc_http_client.default_request_timeout_sec)
-    client ~chat_id ~message_id ~text () =
-  if message_id <= 0 then Error (Invalid_request "message_id")
-  else if text = "" then Error (Invalid_request "text")
-  else call ?post ?clock ~timeout_sec client "editMessageText"
-    ["chat_id",int64_json chat_id;"message_id",`Int message_id;"text",`String text]
-    parse_message_response
-
 let get_me ?post ?clock ?(timeout_sec=Masc_http_client.default_request_timeout_sec) client () =
   call ?post ?clock ~timeout_sec client "getMe" []
     (fun ~status ~body ->

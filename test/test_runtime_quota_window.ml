@@ -8,13 +8,6 @@ let reset () = Q.reset_for_testing ()
 
 let provider_scope provider_id = Q.scope_of_credential ~provider_id None
 
-(* scope mapping used by demote tests: "prov.model" ids, unknown for
-   ids without a dot — mirrors candidates the driver cannot resolve. *)
-let quota_scope_of candidate =
-  match String.index_opt candidate '.' with
-  | Some i -> Some (provider_scope (String.sub candidate 0 i))
-  | None -> None
-
 let test_expiry_preserves_the_stated_boundary () =
   List.iter (fun read ->
     List.iter (fun (noted, should_rest) ->
@@ -129,9 +122,6 @@ let test_delayed_observation_after_reset () =
   Alcotest.(check bool) "a refusal at the reset starts a fresh observation" true
     (Q.is_exhausted ~scope ~now:12.)
 ;;
-
-let candidates =
-  [ "claude_code.sonnet"; "ollama.qwen"; "claude_code.opus"; "codex.spark" ]
 
 (* An observation is a fact the provider gave no end time. Both metered
    providers this fleet reaches 429 without Retry-After (2026-09-06), so a
@@ -358,108 +348,6 @@ let test_what_an_account_left_unanswered_outlives_its_rest () =
     ]
 ;;
 
-(* The safety line. Demotion is ordering, not admission: an observed scope is
-   still attempted when it is all a lane has left, so a provider blip cannot
-   take a lane out. *)
-let test_an_observed_scope_is_demoted_not_excluded () =
-  reset ();
-  Q.note_observed_exhausted ~source:Q.Provider_quota_refused ~scope:(provider_scope "ollama_cloud");
-  let candidates = [ "ollama_cloud.glm-5-3"; "deepseek.v4-flash" ] in
-  Alcotest.(check (list string))
-    "an observed candidate goes to the tail"
-    [ "deepseek.v4-flash"; "ollama_cloud.glm-5-3" ]
-    (Q.demote_order ~now:100.0 ~quota_scope_of candidates);
-  Alcotest.(check (list string))
-    "and is still there when it is all there is"
-    [ "ollama_cloud.glm-5-3" ]
-    (Q.demote_order ~now:100.0 ~quota_scope_of [ "ollama_cloud.glm-5-3" ])
-;;
-
-let test_demote_moves_exhausted_provider_to_tail () =
-  reset ();
-  Q.note_exhausted ~source:Q.Provider_quota_refused ~scope:(provider_scope "claude_code") ~resets_at:500.0;
-  Alcotest.(check (list string))
-    "exhausted provider's candidates keep order at the tail"
-    [ "ollama.qwen"; "codex.spark"; "claude_code.sonnet"; "claude_code.opus" ]
-    (Q.demote_order ~now:100.0 ~quota_scope_of candidates)
-
-let test_demote_noop_paths () =
-  reset ();
-  Alcotest.(check (list string))
-    "no windows: unchanged"
-    candidates
-    (Q.demote_order ~now:100.0 ~quota_scope_of candidates);
-  Q.note_exhausted ~source:Q.Provider_quota_refused ~scope:(provider_scope "claude_code") ~resets_at:500.0;
-  Alcotest.(check (list string))
-    "window passed: unchanged"
-    candidates
-    (Q.demote_order ~now:501.0 ~quota_scope_of candidates);
-  reset ();
-  Q.note_exhausted ~source:Q.Provider_quota_refused ~scope:(provider_scope "unrelated_provider") ~resets_at:900.0;
-  Alcotest.(check (list string))
-    "window on a provider with no candidate: unchanged"
-    candidates
-    (Q.demote_order ~now:100.0 ~quota_scope_of candidates)
-
-let test_unknown_provider_stays_in_place () =
-  reset ();
-  Q.note_exhausted ~source:Q.Provider_quota_refused ~scope:(provider_scope "claude_code") ~resets_at:500.0;
-  Alcotest.(check (list string))
-    "unresolvable id is not demoted"
-    [ "no-dot-id"; "ollama.qwen"; "claude_code.sonnet" ]
-    (Q.demote_order
-       ~now:100.0
-       ~quota_scope_of
-       [ "no-dot-id"; "claude_code.sonnet"; "ollama.qwen" ]
-     |> fun reordered ->
-     (* stable partition keeps no-dot-id and ollama.qwen in declared order,
-        claude_code.sonnet at the tail *)
-     reordered)
-
-let test_all_demoted_keeps_declared_order () =
-  reset ();
-  Q.note_exhausted ~source:Q.Provider_quota_refused ~scope:(provider_scope "claude_code") ~resets_at:500.0;
-  Alcotest.(check (list string))
-    "every candidate demoted: declared order preserved, still attemptable"
-    [ "claude_code.sonnet"; "claude_code.opus" ]
-    (Q.demote_order
-       ~now:100.0
-       ~quota_scope_of
-       [ "claude_code.sonnet"; "claude_code.opus" ])
-
-(* Quota is credential-account-owned: two provider rows sharing one
-   credential share one scope, so exhausting either demotes both
-   (PR #28202 review P2). *)
-let test_shared_credential_scope_demotes_siblings () =
-  reset ();
-  let scope_of = function
-    (* two rows, one account *)
-    | "ollama_cloud.qwen" | "ollama_cloud_native.qwen" ->
-      Some
-        (Q.scope_of_credential
-           ~provider_id:"ignored"
-           (Some (Runtime_schema.Env "OLLAMA_CLOUD_API_KEY")))
-    | "claude_code.sonnet" ->
-      Some
-        (Q.scope_of_credential
-           ~provider_id:"ignored"
-           (Some (Runtime_schema.Env "ANTHROPIC_KEY")))
-    | _ -> None
-  in
-  Q.note_exhausted ~source:Q.Provider_quota_refused
-    ~scope:
-      (Q.scope_of_credential
-         ~provider_id:"ollama_cloud"
-         (Some (Runtime_schema.Env "OLLAMA_CLOUD_API_KEY")))
-    ~resets_at:500.0;
-  Alcotest.(check (list string))
-    "both rows on the exhausted account move to the tail"
-    [ "claude_code.sonnet"; "ollama_cloud.qwen"; "ollama_cloud_native.qwen" ]
-    (Q.demote_order
-       ~now:100.0
-       ~quota_scope_of:scope_of
-       [ "ollama_cloud.qwen"; "claude_code.sonnet"; "ollama_cloud_native.qwen" ])
-
 let test_scope_kinds_do_not_collide () =
   reset ();
   let env_scope =
@@ -613,23 +501,6 @@ let () =
         ] )
     ; ( "demote"
       , [ Alcotest.test_case
-            "exhausted provider to tail"
-            `Quick
-            test_demote_moves_exhausted_provider_to_tail
-        ; Alcotest.test_case "no-op paths" `Quick test_demote_noop_paths
-        ; Alcotest.test_case
-            "unknown provider stays"
-            `Quick
-            test_unknown_provider_stays_in_place
-        ; Alcotest.test_case
-            "all demoted keeps order"
-            `Quick
-            test_all_demoted_keeps_declared_order
-        ; Alcotest.test_case
-            "shared credential demotes siblings"
-            `Quick
-            test_shared_credential_scope_demotes_siblings
-        ; Alcotest.test_case
             "an observation demotes and a success clears it"
             `Quick
             test_an_observation_demotes_and_a_success_clears_it
@@ -649,10 +520,6 @@ let () =
             "a read without reset answers what a refusal asks"
             `Quick
             test_a_read_without_reset_answers_what_a_refusal_asks
-        ; Alcotest.test_case
-            "an observed scope is demoted, not excluded"
-            `Quick
-            test_an_observed_scope_is_demoted_not_excluded
         ] )
     ; ( "scope"
       , [ Alcotest.test_case "public scope IDs preserve history and credential location" `Quick

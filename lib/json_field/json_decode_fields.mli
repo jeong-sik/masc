@@ -107,11 +107,6 @@ module Typed : sig
   (** Require a present JSON string field. Absent fails with {!Missing_field};
       present [null] or any non-string fails with {!Field_type_mismatch}. *)
 
-  val optional_string_field :
-    Yojson.Safe.t -> string -> (string option, decode_error) result
-  (** Absent or [null] returns [Ok None]; any non-string present value fails
-      with {!Field_type_mismatch}. *)
-
   val optional_nonblank_utf8_field :
     Yojson.Safe.t -> string -> (string option, decode_error) result
   (** Absent or [null] returns [Ok None]; a present string must be valid UTF-8
@@ -124,27 +119,6 @@ module Typed : sig
   val required_int_range_field :
     Yojson.Safe.t -> string -> min:int -> max:int -> (int, decode_error) result
   (** Like {!required_int_field}, additionally requiring [min <= v <= max]. *)
-
-  val optional_int_range_field :
-    Yojson.Safe.t ->
-    string ->
-    min:int ->
-    max:int ->
-    (int option, decode_error) result
-  (** Absent or [null] returns [Ok None]; a present integer must satisfy
-      [min <= v <= max]. *)
-
-  val required_bool_field :
-    Yojson.Safe.t -> string -> (bool, decode_error) result
-  (** Require a present JSON boolean field. *)
-
-  val decode_list :
-    context:string ->
-    ('a -> ('b, decode_error) result) ->
-    'a list ->
-    ('b list, decode_error) result
-  (** Preserve element order; wrap the first failed element in
-      {!Element_error} with its zero-based index. *)
 end
 
 val object_fields :

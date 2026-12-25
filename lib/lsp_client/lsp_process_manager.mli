@@ -155,12 +155,6 @@ type memo_line_refusal =
 
 val memo_line_refusal_to_string : memo_line_refusal -> string
 
-(** The comment markers a memo takes in the file at [path], or why it can
-    take none there: the extension names no language here, or the language
-    (JSON) has no comment. The writer spells the memo with them and the
-    reader looks for them, so the two agree on every file by construction. *)
-val memo_markers_of_path : string -> (Ide_memo.markers, memo_line_refusal) result
-
 type memo_line_error =
   | Unwritable of memo_line_refusal  (** the file takes no memo at all *)
   | Breaks_comment of string
@@ -176,9 +170,6 @@ val memo_line_error_to_string : memo_line_error -> string
     records the call both spell it here, so neither writes a line that turns
     the rest of the file into comment, string or code. *)
 val memo_line : path:string -> Ide_memo.t -> (string, memo_line_error) result
-
-(** Language → command mapping. Returns [(executable, argv)] or [None]. *)
-val command_for_lang : string -> (string * string list) option
 
 (** Detect language from file extension, as the wire id the IDE proxy speaks.
     ["unknown"] for a file no server here covers. *)

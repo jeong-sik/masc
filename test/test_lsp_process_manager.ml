@@ -325,7 +325,7 @@ let test_every_command_names_one_executable () =
       check (option string) (id ^ " argv starts with the executable") (Some executable)
         (List.nth_opt argv 0);
       check bool (id ^ " is reachable by wire id") true
-        (Lsp_process_manager.command_for_lang id = Some (executable, argv)))
+        (Lsp_process_manager.language_of_lang_id id = Some language))
     Lsp_process_manager.all_languages
 ;;
 
@@ -342,11 +342,10 @@ let test_covered_extensions_are_the_table () =
     (List.length covered = List.length (List.sort_uniq compare covered))
 ;;
 
-(* The memo a keeper leaves is a comment in the file's own syntax, so every
-   language that has one must spell a memo the reader reads back. Walked
-   over the list, so a language added with a marker the reader lacks fails
-   here rather than as a memo nobody sees. *)
-let test_every_language_with_comments_writes_a_memo_it_reads_back () =
+(* The memo a keeper leaves is a comment in the file's own syntax. Walked
+   over the list, so a language added without a comment syntax fails here
+   rather than as a refusal to a keeper. *)
+let test_every_language_with_comments_spells_a_memo () =
   let memo =
     { Ide_memo.author = "alpha"; kind = Agent_observation.Question; text = "why three" }
   in
@@ -358,10 +357,8 @@ let test_every_language_with_comments_writes_a_memo_it_reads_back () =
         check bool (id ^ " is the one language without comments") true
           (language = Lsp_process_manager.Json)
       | Some markers ->
-        (match Ide_memo.of_comment (Ide_memo.to_line markers memo) with
-         | Ide_memo.Memo read -> check bool (id ^ " reads its own memo back") true (read = memo)
-         | Ide_memo.Malformed why -> Alcotest.failf "%s: malformed: %s" id why
-         | Ide_memo.Not_a_memo -> Alcotest.failf "%s: the reader does not know its marker" id))
+        check bool (id ^ " holds the memo's body") true
+          (Ide_memo.contains ~sub:(Ide_memo.to_body memo) (Ide_memo.to_line markers memo)))
     Lsp_process_manager.all_languages;
   (match Lsp_process_manager.memo_line ~path:"notes/readme.md" memo with
    | Ok line ->
@@ -369,13 +366,12 @@ let test_every_language_with_comments_writes_a_memo_it_reads_back () =
        "<!-- masc(alpha) question: why three -->" line
    | Error error ->
      Alcotest.fail (Lsp_process_manager.memo_line_error_to_string error));
-  (match Lsp_process_manager.memo_markers_of_path "init.lua" with
-   | Ok (Ide_memo.Line "--") -> ()
-   | Ok markers ->
-     Alcotest.failf "lua: wrong markers: %s"
-       (Ide_memo.to_line markers memo)
-   | Error refusal ->
-     Alcotest.fail (Lsp_process_manager.memo_line_refusal_to_string refusal));
+  (match Lsp_process_manager.memo_line ~path:"init.lua" memo with
+   | Ok line ->
+     check string "lua spells it as a line comment"
+       "-- masc(alpha) question: why three" line
+   | Error error ->
+     Alcotest.fail (Lsp_process_manager.memo_line_error_to_string error));
   (match Lsp_process_manager.memo_line ~path:"data.json" memo with
    | Error (Lsp_process_manager.Unwritable
               (Lsp_process_manager.No_comment_syntax Lsp_process_manager.Json)) -> ()
@@ -498,8 +494,8 @@ let () =
             test_every_command_names_one_executable
         ; test_case "the covered extensions are the table read the other way" `Quick
             test_covered_extensions_are_the_table
-        ; test_case "every language with comments writes a memo it reads back" `Quick
-            test_every_language_with_comments_writes_a_memo_it_reads_back
+        ; test_case "every language with comments spells a memo" `Quick
+            test_every_language_with_comments_spells_a_memo
         ; test_case "memo text that would leave its comment is refused" `Quick
             test_memo_text_that_would_leave_its_comment_is_refused
         ; test_case "memo text with a line break is refused" `Quick

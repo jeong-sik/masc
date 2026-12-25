@@ -45,65 +45,6 @@ include Workspace_query
 (* Heartbeat & GC *)
 include Workspace_gc
 
-(* ============================================ *)
-(* Wire Workspace_hooks callbacks                    *)
-(* ============================================ *)
-
-(* #10358 (c1): make non-Eio-context drops observable.
-
-   The three try/with sites below catch [Stdlib.Effect.Unhandled] so the
-   lifecycle hook does not crash when invoked outside an Eio scheduler
-   (test path / bootstrap / non-Eio handler). Before this helper the
-   handler body was [-> ()] which silently dropped the entire Audit_log
-   + Telemetry pair — exactly matching the [#10358] 5-tag → 2-tag
-   attrition pattern observed in the durable ledger. We still swallow
-   the exception (the lifecycle hook must not propagate failures into
-   the caller's control flow), but we now emit a Warn log line and
-   bump [masc_workspace_telemetry_drop_total{event_family,event_kind}] so
-   operators can see in Grafana / log aggregation when production
-   paths are dispatching lifecycle outside an Eio fiber.
-
-   [event_family] / [event_kind] are derived from a closed sum
-   [Workspace_telemetry_drop_event.t] mirroring the [Read_drop_reason.t]
-   pattern. The counter itself is retained — the event itself is the
-   telemetry payload and the caller is a fire-and-forget lifecycle hook
-   with no [Result.t] chain to propagate to. The label cardinality is
-   compiler-bounded, so a new emit site cannot silently widen it. *)
-let warn_telemetry_drop ~(event : Workspace_telemetry_drop_event.t) exn =
-  let exn_str = Printexc.to_string exn in
-  let event_family = Workspace_telemetry_drop_event.family_to_wire event in
-  let event_kind = Workspace_telemetry_drop_event.kind_to_wire event in
-  let details =
-    `Assoc
-      [ "event_family", `String event_family
-      ; "event_kind", `String event_kind
-      ; "exception", `String exn_str
-      ]
-  in
-  (* Isolated silent side effects: the call sites that invoke this helper rely
-     on the "[Effect.Unhandled] is fully absorbed" contract. Each observability
-     side effect is wrapped separately so a failure in one (e.g. [Log.emit]
-     hitting a sink failure) does not skip the other. This path intentionally
-     uses [observe_silent] instead of [observe_or_default] because warning about
-     a failed warning can re-enter the same failing log backend and break the
-     caller contract. [Eio.Cancel.Cancelled] is still preserved. (#13096 review,
-     copilot P1; supersedes the single-try wrapping noted in codex P2.) *)
-  Telemetry_observe.observe_silent ~kind:"workspace_telemetry_drop_log" (fun () ->
-    Log.Workspace.emit
-      Log.Warn
-      ~details
-      (Printf.sprintf
-         "telemetry/audit dropped (non-Eio context): %s/%s"
-         event_family
-         event_kind));
-  Telemetry_observe.observe_silent ~kind:"workspace_telemetry_drop_metric" (fun () ->
-    (Atomic.get Workspace_hooks.workspace_telemetry_drop_fn) event)
-;;
-
-module For_testing = struct
-  let warn_telemetry_drop = warn_telemetry_drop
-end
-
 (* Exhaustive on [Masc_domain.task_action]: a new variant becomes a compile
    error here so the audit-log mapping cannot silently fall into the
    [Custom "task_<other>"] catch-all that the prior string-typed
@@ -212,5 +153,3 @@ let () =
                 ())
          active_agents)
 ;;
-
-

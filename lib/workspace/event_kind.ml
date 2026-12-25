@@ -56,11 +56,6 @@ module Message = struct
     | Broadcast -> "message.broadcast"
     | Mentioned -> "message.mentioned"
 
-  let of_string = function
-    | "message.broadcast" -> Some Broadcast
-    | "message.mentioned" -> Some Mentioned
-    | _ -> None
-
   let all = [ Broadcast; Mentioned ]
 end
 

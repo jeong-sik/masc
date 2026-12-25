@@ -10,22 +10,13 @@
     comment. [TEXT] is the rest of the line. The memo is the comment itself: it travels with the
     file into diffs, commits and reviews, and it moves with the line below
     it when the file is edited, which a line number stored elsewhere does
-    not. This module is the one place the grammar is spelled, for the
-    reader and for a writer composing one. *)
+    not. This module is the one place the grammar is spelled. *)
 
 type t =
   { author : string
   ; kind : Agent_observation.annotation_kind
   ; text : string
   }
-
-type parsed =
-  | Memo of t
-  | Malformed of string
-      (** The comment starts with [masc(] and does not finish the grammar:
-          the reason names what is missing, so a writer sees the memo it
-          meant to leave rather than a comment nobody reads. *)
-  | Not_a_memo  (** Any other comment, including one that does not close on its row. *)
 
 (** How a language spells a comment: a pair that encloses one, or a
     prefix that runs to the end of the line. *)
@@ -35,17 +26,6 @@ type markers =
       ; closes : string
       }
   | Line of string
-
-val known_markers : markers list
-(** The markers {!of_comment} strips: [(* *)], [/* */], [<!-- -->], [//],
-    [#] and [--]. A language whose comment syntax is not here writes memos
-    the reader cannot read back; the language table's test walks every
-    language through {!to_line} and {!of_comment} so that cannot happen
-    quietly. *)
-
-val of_comment : string -> parsed
-(** [of_comment token] reads a lexer's comment token, markers included. A
-    block comment must close on the same row. *)
 
 val to_line : markers -> t -> string
 (** The memo as one comment line in a language's syntax:
@@ -82,8 +62,7 @@ val breaks_comment : markers -> t -> string option
 
 val to_body : t -> string
 (** The comment body, without markers: ["masc(alpha) question: why"]. A
-    writer puts it inside the file's own comment syntax; [of_comment] reads
-    it back. *)
+    writer puts it inside the file's own comment syntax. *)
 
 val kind_word : Agent_observation.annotation_kind -> string option
 (** The grammar's word for a kind, and [None] for the plain comment, which

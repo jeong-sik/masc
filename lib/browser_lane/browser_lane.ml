@@ -1189,16 +1189,6 @@ let issue_live_with ~activity_check ?actor ?(only_if_idle = false) client ~verb 
            ignore (Eio.Promise.try_resolve interrupt ()); raise exn))
 let issue_live ?only_if_idle client ~verb ~timeout_sec =
   issue_live_with ~activity_check:(activity_refusal Lane_name.Live) ?only_if_idle client ~verb ~timeout_sec
-type backend_observation = Live_clients of int
-type inventory_observation = { activity : activity; backend : backend_observation }
-(* Reading inventory must not prune clients or resolve their waiting requests. *)
-let inventory_observation ?observed_activity lane =
-  let activity = match observed_activity with
-    | Some value -> value | None -> activity lane in
-  let backend = match lane with
-  | Lane_name.Live -> Live_clients (Eio.Mutex.use_ro clients_mutex (fun () ->
-      Hashtbl.fold (fun _ client count -> if connected client then count+1 else count) clients 0))
-  in { activity; backend }
 let issue_for_actor ~actor ~target ~verb ~timeout_sec =
   match target with
   | Live_client client -> issue_live_with ~activity_check:(activity_refusal Lane_name.Live) ?actor client ~verb ~timeout_sec

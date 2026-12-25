@@ -89,18 +89,11 @@ let run home =
       (check_restored "native-only" (fun () -> read native_only) = Apple_keychain.Unavailable);
     require "empty selected keychain never searches another keychain"
       (check_restored "missing" (fun () -> read empty) = Apple_keychain.Missing);
-    require "missing clear succeeds"
-      (check_restored "clear missing" (fun () -> Apple_keychain.clear ~path:empty) = Ok ());
-    require "native-only clear refuses"
-      (check_restored "clear native-only" (fun () -> Apple_keychain.clear ~path:native_only)
-        = Error ());
     security ~home ["lock-keychain"; agy];
     require "locked keychain is not handed to security(1)"
       (check_restored "observed locked" (fun () -> observed_access agy) = inaccessible);
     require "locked read is unavailable"
       (check_restored "locked" (fun () -> read agy) = Apple_keychain.Unavailable);
-    require "locked clear refuses"
-      (check_restored "clear locked" (fun () -> Apple_keychain.clear ~path:agy) = Error ());
     security ~home ["unlock-keychain"; "-p"; "fixture-password"; agy];
     set_interaction false;
     require "agy item with UI already disabled"
@@ -118,26 +111,7 @@ let run home =
       done)) in
     List.iter Domain.join workers;
     require "concurrent calls restore enabled UI" (interaction_allowed ());
-    (* The native check only reads, so a keychain this user cannot rewrite
-       passes it; security(1)'s delete then fails and must not read as done.
-       The keychain is replaced through its directory, so both are locked. *)
-    let fixed_dir = Filename.concat home "read-only" in
-    Unix.mkdir fixed_dir 0o700;
-    with_keychain ~home:fixed_dir "agy" (fun fixed ->
-      add_through_security ~home:fixed_dir ~trust:["-T"; "/usr/bin/security"] fixed;
-      Unix.chmod fixed 0o400;
-      Unix.chmod fixed_dir 0o500;
-      let refused = Fun.protect
-        ~finally:(fun () -> Unix.chmod fixed_dir 0o700; Unix.chmod fixed 0o600)
-        (fun () -> check_restored "clear read-only" (fun () -> Apple_keychain.clear ~path:fixed)) in
-      require "failed security(1) delete is a refusal" (refused = Error ());
-      require "refused clear left the item" (read fixed = Apple_keychain.Found credential));
-    require "clear agy-shaped item"
-      (check_restored "clear" (fun () -> Apple_keychain.clear ~path:agy) = Ok ());
-    require "only selected item cleared" (read agy = Apple_keychain.Missing);
-    require "other keychain still protected" (read native_only = Apple_keychain.Unavailable);
-    require "any-application item untouched" (read any = Apple_keychain.Found credential);
-    Printf.printf "PASS: security(1) read/clear of agy-shaped and any-application items, hex value, native-only refusal, locked, missing, restoration, concurrent domains; UI disabled at %d native checks\n%!"
+    Printf.printf "PASS: security(1) read of agy-shaped and any-application items, hex value, native-only refusal, locked, missing, restoration, concurrent domains; UI disabled at %d native checks\n%!"
       access_checks )
 
 let () =

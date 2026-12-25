@@ -1864,11 +1864,11 @@ let test_newline_and_row_are_one_write () =
   check (list int) "one write carries both" [ 1 + String.length row_a ] !lengths
 ;;
 
-let test_batch_starts_on_a_new_line () =
-  let path = line_start_file "batch.jsonl" in
+let test_rendered_rows_start_on_a_new_line () =
+  let path = line_start_file "rows.jsonl" in
   write_through_another_descriptor path unfinished;
-  Fs_compat.append_jsonl_batch path [ `Int 1; `Int 2 ];
-  check string "the batch starts on a new line" (unfinished ^ "\n1\n2\n") (read_all path)
+  Fs_compat.append_jsonl_rows path "1\n2\n";
+  check string "the rows start on a new line" (unfinished ^ "\n1\n2\n") (read_all path)
 ;;
 
 let tests () =
@@ -2098,9 +2098,9 @@ let tests () =
             `Quick
             test_newline_and_row_are_one_write
         ; test_case
-            "a batch starts on a new line"
+            "rendered rows start on a new line"
             `Quick
-            test_batch_starts_on_a_new_line
+            test_rendered_rows_start_on_a_new_line
         ] )
     ]
 ;;

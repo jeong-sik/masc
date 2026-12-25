@@ -78,7 +78,8 @@ let test_cancelled_review_preserves_its_observations_after_restart () =
   R.mark_completed registry ~run_id ~outcome:(R.Review_cancelled { detail }) ~evaluated_verdict:None
     ~tools:[ sample_tool () ] ~evaluator_runtime:"runtime-a" ~elapsed_s:2.5 ();
   let before = match R.get registry ~run_id with
-    | Some row -> R.row_to_yojson row |> Yojson.Safe.to_string
+    | Some (R.Review run) -> R.run_to_yojson run |> Yojson.Safe.to_string
+    | Some (R.Scan_skipped _) -> fail "a review was recorded as a skipped scan"
     | None -> fail "cancelled run was not recorded before restart"
   in
   match R.get (R.replay path) ~run_id with
@@ -215,28 +216,12 @@ let test_skipped_scan_replays_with_its_typed_value () =
   let registry = R.create ~path () in
   let run_id = "scan-skipped" in
   R.record_scan_skipped registry ~run_id ~started_at:30.0 ~unavailable;
-  (match R.get (R.replay path) ~run_id with
-   | Some (R.Scan_skipped { unavailable = replayed; started_at; _ }) ->
-     check bool "the typed value survives restart unchanged" true (replayed = unavailable);
-     check (float 0.) "the scan time survives restart" 30.0 started_at
-   | Some (R.Review _) -> fail "a skipped scan replayed as a review"
-   | None -> fail "a skipped scan vanished on replay");
-  match R.get registry ~run_id with
-  | Some row ->
-    let json = R.row_to_yojson row in
-    let member name = Yojson.Safe.Util.member name json in
-    check string "kind" "scan_skipped" (Yojson.Safe.Util.to_string (member "kind"));
-    check string "reason" "schema_rejected" (Yojson.Safe.Util.to_string (member "reason"));
-    check string "field" "criterion_revision" (Yojson.Safe.Util.to_string (member "field"));
-    check string "file" unavailable.file (Yojson.Safe.Util.to_string (member "file"));
-    check string "mirror status" "mirror_decodes"
-      (Yojson.Safe.Util.to_string (Yojson.Safe.Util.member "status" (member "mirror")));
-    check string "reset_step" "repair_field" (Yojson.Safe.Util.to_string (member "reset_step"));
-    check bool "no goal identity is invented" true
-      (List.for_all
-         (fun name -> Yojson.Safe.Util.member name json = `Null)
-         [ "goal_id"; "request_id"; "criterion"; "review_kind"; "status" ])
-  | None -> fail "a skipped scan was not recorded"
+  match R.get (R.replay path) ~run_id with
+  | Some (R.Scan_skipped { unavailable = replayed; started_at; _ }) ->
+    check bool "the typed value survives restart unchanged" true (replayed = unavailable);
+    check (float 0.) "the scan time survives restart" 30.0 started_at
+  | Some (R.Review _) -> fail "a skipped scan replayed as a review"
+  | None -> fail "a skipped scan vanished on replay"
 ;;
 
 let test_skipped_scan_replays_path_inspection () =

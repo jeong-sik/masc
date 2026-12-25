@@ -236,25 +236,6 @@ let parse_module_addr raw =
   | Some (prefix, _) ->
       Error (Printf.sprintf "unknown module address prefix '%s'" prefix)
 
-type cycle_boundary =
-  | Turn_bearing
-  | Turnless_async
-  | Combinational_zero_delay
-
-let cycle_boundary_of_addr = function
-  | Mod_keeper _ | Mod_group _ -> Turn_bearing
-  (* A walk borrows a Keeper's runtime for one sessionless run: no Keeper
-     turn stands on it, as on a Fusion deliberation. *)
-  | Mod_addon _ | Mod_fusion _ | Mod_walk _ -> Turnless_async
-  | Mod_utility _
-  | Mod_goal _
-  | Mod_tasks
-  | Mod_verifier
-  | Mod_board _
-  | Mod_schedule _
-  | Mod_tool _ ->
-      Combinational_zero_delay
-
 let is_output_only_addr = function
   | Mod_keeper _ | Mod_group _ | Mod_fusion _ | Mod_addon _ | Mod_utility _
   | Mod_walk _ ->

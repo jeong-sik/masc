@@ -22,12 +22,6 @@ let of_runtime t runtime_id =
   Option.value ~default:[] (Runtime_map.find_opt runtime_id t.by_runtime)
 ;;
 
-let of_grantee t principal =
-  Grant_map.bindings t.grants
-  |> List.filter (fun (_, grant) ->
-    Principal.equal grant.Runtime_grant.grantee principal)
-;;
-
 (* The design lets one (grantee, Runtime) pair hold one live delegate grant
    (design 4.2-1 requires a revoke before a second grant). The state holds what
    the log named, and ids do not sort by time (an id is any safe string), so a

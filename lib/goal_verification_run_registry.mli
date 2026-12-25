@@ -115,12 +115,6 @@ val status_label : run_status -> string
 val run_to_yojson : run -> Yojson.Safe.t
 (** A review row with [kind:"review"]. *)
 
-val row_to_yojson : row -> Yojson.Safe.t
-(** {!run_to_yojson} for a review; a skipped scan is
-    [{kind:"scan_skipped", run_id, started_at, reason, field, file, mirror,
-    reset_step}] — the goal_store_unavailable envelope's own members
-    ({!Goal_unavailable_envelope.fields}). *)
-
 val change_observer_fn : (unit -> unit) Atomic.t
 
 type global_install_error = Already_installed

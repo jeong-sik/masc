@@ -194,19 +194,6 @@ let test_parse_layer_missing_name () =
 
 (* ── read_latest tests ───────────────────────────────────────────── *)
 
-let test_list_agents_nonexistent_dir () =
-  let result = Eval_feed.list_agents ~base_path:"/nonexistent/path" in
-  check int "empty result" 0 (List.length result)
-
-let test_list_agents_with_dirs () =
-  let base = tmpdir "eval_agents" in
-  let eval_root = Filename.concat (Filename.concat base ".agent_core") "eval" in
-  mkdir_p (Filename.concat eval_root "keeper-b");
-  mkdir_p (Filename.concat eval_root "keeper-a");
-  write_file (Filename.concat eval_root "readme.txt") "ignore me";
-  let result = Eval_feed.list_agents ~base_path:base in
-  check (list string) "sorted agent dirs" [ "keeper-a"; "keeper-b" ] result
-
 let test_read_latest_empty_dir () =
   let base = tmpdir "eval_empty" in
   let result = Eval_feed.read_latest ~base_path:base ~agent_name:"keeper-a" ~limit:10 in
@@ -328,9 +315,7 @@ let test_owned_boundary_parent_component () =
 let test_owned_boundary_linked_agent () =
   with_owned_boundary_fixture @@ fun ~base ~root ~outside ->
   Unix.symlink outside (Filename.concat root "linked");
-  check_no_snapshots ~base "linked";
-  check (list string) "linked agent is not advertised" ["local"]
-    (Eval_feed.list_agents ~base_path:base)
+  check_no_snapshots ~base "linked"
 
 let test_owned_boundary_linked_json () =
   with_owned_boundary_fixture @@ fun ~base ~root ~outside ->
@@ -348,9 +333,7 @@ let check_owned_boundary_linked_root parent =
   mkdir_p (Filename.concat external_root "local");
   write_file (Filename.concat (Filename.concat external_root "local") "999.json") valid_snapshot_json;
   Unix.symlink outside target;
-  check_no_snapshots ~base "local";
-  check (list string) "linked storage root is not enumerated" []
-    (Eval_feed.list_agents ~base_path:base)
+  check_no_snapshots ~base "local"
 
 let test_owned_boundary_literal_names () =
   with_owned_boundary_fixture @@ fun ~base ~root ~outside:_ ->
@@ -367,8 +350,6 @@ let test_owned_boundary_relative_base () =
   let previous = Sys.getcwd () in
   Fun.protect ~finally:(fun () -> Sys.chdir previous) (fun () ->
     Sys.chdir (Filename.dirname base);
-    check (list string) "relative base preserves the same agents" ["local"]
-      (Eval_feed.list_agents ~base_path:"workspace");
     check int "relative base preserves retained snapshots" 1
       (List.length (Eval_feed.read_latest ~base_path:"workspace" ~agent_name:"local" ~limit:10)))
 
@@ -376,7 +357,6 @@ let test_owned_boundary_missing_is_quiet () =
   with_owned_boundary_fixture @@ fun ~base ~root ~outside:_ ->
   Fs_compat.remove_tree root;
   let cursor = (Log.Ring.bounds ()).total - 1 in
-  check (list string) "fresh workspace has no eval agents" [] (Eval_feed.list_agents ~base_path:base);
   check_no_snapshots ~base "local";
   check int "fresh-boot absence emits no warning" 0
     (List.length (Log.Ring.recent ~since_seq:cursor ~module_filter:"Dashboard" ()))
@@ -465,10 +445,6 @@ let () =
         ] );
       ( "read_latest",
         [
-          test_case "list_agents nonexistent directory" `Quick
-            test_list_agents_nonexistent_dir;
-          test_case "list_agents with dirs" `Quick
-            test_list_agents_with_dirs;
           test_case "empty directory" `Quick test_read_latest_empty_dir;
           test_case "nonexistent directory" `Quick
             test_read_latest_nonexistent_dir;

@@ -42,15 +42,6 @@ val read_verdict_json : Yojson.Safe.t -> (swiss_verdict_json, string) result
     Returns [Error] if [schema_version] is not [1] or required fields are
     missing. *)
 
-val list_agents : base_path:string -> string list
-(** Return sorted agent names that have eval data under
-    [<base_path>/.agent_core/eval/].  Returns an empty list when the
-    directory does not exist. Missing eval data is a normal fresh-boot
-    state and does not log a warning. Only direct, non-symlink directories
-    under the workspace-owned eval root are listed. Relative [base_path]
-    roots are resolved against the current working directory.
-    Filesystem failures produce an empty result; Eio cancellation propagates. *)
-
 val read_latest :
   base_path:string -> agent_name:string -> limit:int -> eval_snapshot list
 (** Read the most recent [limit] eval snapshots for [agent_name].

@@ -107,24 +107,6 @@ let whisper_cli_adapter =
   }
 ;;
 
-let adapters =
-  [ openai_compat_adapter
-  ; elevenlabs_direct_adapter
-  ; voice_mcp_adapter
-  ; macos_say_adapter
-  ; espeak_ng_adapter
-  ; whisper_cli_adapter
-  ]
-;;
-
-let resolve_adapter label =
-  let normalized = normalize_label label in
-  List.find_opt
-    (fun (adapter : adapter) ->
-       List.exists (fun alias -> normalize_label alias = normalized) adapter.aliases)
-    adapters
-;;
-
 let adapter_labels (adapter : adapter) =
   adapter.canonical_name :: Voice_config.string_of_endpoint_kind adapter.transport :: adapter.aliases
 ;;
@@ -140,7 +122,7 @@ let adapter_for_endpoint_kind = function
 
 let adapter_for_endpoint (endpoint : Voice_config.endpoint) =
   (* IDs name entries; only the declared kind chooses their transport.
-     Provider selection still accepts aliases through resolve_adapter. *)
+     Provider selection still accepts the aliases of the adapter. *)
   adapter_for_endpoint_kind endpoint.kind
 ;;
 

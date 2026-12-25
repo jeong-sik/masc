@@ -18,8 +18,8 @@
 (** {1 Exception} *)
 
 exception Config_error of string
-(** Raised by convenience functions ([masc_http_base_url]) when a required
-    environment variable is missing.  Prefer the [_result] variants for
+(** Raised by convenience functions when an environment variable is malformed
+    or a required one is missing.  Prefer the [_result] variants for
     structured error handling. *)
 
 (** {1 Raw env-var and typed boot-value access} *)
@@ -158,7 +158,6 @@ val masc_http_base_url_opt : unit -> string option
     [MASC_HOST]/[MASC_HTTP_PORT]; listener admission must use the actual bind
     configuration instead of re-reading potentially stale environment input. *)
 
-val masc_http_base_url : unit -> string
 val masc_http_base_url_result : unit -> (string, string) result
 
 (** {1 Base path / storage} *)

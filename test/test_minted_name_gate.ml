@@ -55,27 +55,13 @@ let test_resolved_external_never_transient_by_shape () =
     ]
 
 let test_resolved_external_real_nickname () =
-  (* A nickname actually produced by [Nickname.generate] / [generate_unique]
-     remains non-transient when it arrives as a caller-supplied external
-     identity. *)
+  (* A nickname actually produced by [Nickname.generate] remains non-transient
+     when it arrives as a caller-supplied external identity. *)
   let nick = Nickname.generate "role" in
-  check bool
-    (Printf.sprintf "Nickname.generate %S is a dictionary nickname" nick)
-    true
-    (Nickname.is_dictionary_generated_nickname nick);
   check bool
     (Printf.sprintf "Resolved_external %S (generated) is not transient" nick)
     false
-    (Caller.minted_name_is_transient (Caller.Resolved_external nick));
-  let nick_u = Nickname.generate_unique "role" in
-  check bool
-    (Printf.sprintf "Nickname.generate_unique %S is a dictionary nickname" nick_u)
-    true
-    (Nickname.is_dictionary_generated_nickname nick_u);
-  check bool
-    (Printf.sprintf "Resolved_external %S (generated unique) is not transient" nick_u)
-    false
-    (Caller.minted_name_is_transient (Caller.Resolved_external nick_u))
+    (Caller.minted_name_is_transient (Caller.Resolved_external nick))
 
 let test_to_string_total () =
   check string "Stable lowers to its string" "x"

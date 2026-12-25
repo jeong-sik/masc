@@ -782,7 +782,7 @@ let test_export_format_tar_and_validation () =
        Alcotest.(check bool)
          ("roundtrip " ^ token)
          true
-         (Option.equal Export_format.equal (Some fmt) (Export_format.of_string token)))
+         (Export_format.of_string token = Some fmt))
     Export_format.all;
   Alcotest.(check bool) "unknown format rejected" true (Option.is_none (Export_format.of_string "rtf"));
   Alcotest.(check bool) "uppercase rejected" true (Option.is_none (Export_format.of_string "PDF"));

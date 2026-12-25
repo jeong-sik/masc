@@ -49,11 +49,6 @@ module Attachment_id = struct
 
   let to_string s = s
 
-  let sha256 s =
-    let plen = String.length Attachment_store.id_prefix in
-    String.sub s plen (String.length s - plen)
-  ;;
-
   let equal = String.equal
 end
 

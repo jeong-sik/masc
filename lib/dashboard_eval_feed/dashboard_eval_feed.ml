@@ -189,20 +189,6 @@ let directory_names ~op ~base_path path =
   | Ok names -> names
   | Error error -> warn_owned_error ~op ~path error; []
 
-let list_agents ~base_path =
-  with_workspace_root ~op:"list_agents" ~base_path (fun base_path ->
-    let dir = eval_base ~base_path in
-    directory_names ~op:"list_agents" ~base_path dir
-    |> List.filter (fun name ->
-      let path = Filename.concat dir name in
-      match Fs_compat.exact_path_kind ~follow:false path with
-      | Fs_compat.Exact_kind Unix.S_DIR -> true
-      | Fs_compat.Exact_kind (Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK)
-      | Fs_compat.Exact_missing | Fs_compat.Exact_unknown -> false
-      | exception ((Unix.Unix_error _ | Sys_error _ | Eio.Io _) as error) ->
-        warn_unreadable ~op:"list_agents" ~path (Printexc.to_string error);
-        false))
-
 let read_latest ~base_path ~agent_name ~limit =
   match Fs_compat.owned_relative_path [agent_name] with
   | Error _ -> []

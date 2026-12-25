@@ -60,6 +60,36 @@ let test_snapshot_contains_raw_facts_without_admission () =
       check bool "no free-space floor" true (json |> member "min_free_bytes" = `Null))
 ;;
 
+(* The cached probe is taken before [masc_root] exists, so it names the
+   directory that will hold [masc_root]. A measurement made later names
+   [masc_root] itself. *)
+let test_a_measurement_does_not_come_from_the_cache () =
+  Disk.reset_for_tests ();
+  Eio_main.run
+  @@ fun _env ->
+  Eio_guard.enable ();
+  let base = Filename.temp_dir "disk-measure" "" in
+  let masc_root = Filename.concat base ".masc" in
+  Fun.protect
+    ~finally:(fun () ->
+      Eio_guard.disable ();
+      if Sys.file_exists masc_root then Unix.rmdir masc_root;
+      Unix.rmdir base)
+    (fun () ->
+      let cached_path () =
+        Yojson.Safe.Util.(
+          Disk.snapshot_json ~masc_root ()
+          |> member "filesystem" |> member "path" |> to_string)
+      in
+      check string "the probe before it exists measures its parent" base (cached_path ());
+      Unix.mkdir masc_root 0o755;
+      (match (Disk.measure ~masc_root ()).filesystem with
+       | Disk.Snapshot measured ->
+         check string "the measurement is taken now" masc_root measured.path
+       | Disk.Probe_error detail -> failf "the probe did not measure: %s" detail);
+      check string "and the cache keeps its own probe" base (cached_path ()))
+;;
+
 let make_snapshot ~available_bytes ~available_percent =
   Disk.Snapshot
     { path = "/tmp"
@@ -212,6 +242,8 @@ let () =
             test_classify_health_thresholds_and_enospc_recency
         ; test_case "snapshot recovers after ENOSPC recency window" `Quick
             test_snapshot_json_recovers_after_enospc_window
+        ; test_case "a measurement does not come from the cache" `Quick
+            test_a_measurement_does_not_come_from_the_cache
         ] )
     ; ( "change"
       , [ test_case "a reading changes when a reader would show it" `Quick

@@ -15,3 +15,8 @@ val encode : name:string -> Yojson.Safe.t -> (string -> 'a) -> 'a
     Both run in place when the text {!fits} in {!inline_bytes}, and otherwise
     in one CPU job of the pool under [name], which the caller waits for. [f]
     must be safe to run on another domain. *)
+
+val encode_to_end : name:string -> Yojson.Safe.t -> (string -> 'a) -> 'a
+(** {!encode} for a caller that must have the text: a cancellation of the
+    caller waits until the text is there, as it would if the caller's own
+    fiber wrote it without a suspension. *)

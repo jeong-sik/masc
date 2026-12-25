@@ -35,3 +35,10 @@ let encode ~name json f =
   then write ()
   else Pool_work.submit (Pool_work.cpu ~name write)
 ;;
+
+let encode_to_end ~name json f =
+  let write () = encode ~name json f in
+  match Eio_guard.execution_context () with
+  | Eio_guard.Eio_fiber -> Eio.Cancel.protect write
+  | Eio_guard.Non_eio -> write ()
+;;

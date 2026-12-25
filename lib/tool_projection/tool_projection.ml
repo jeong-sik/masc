@@ -110,10 +110,11 @@ let attach_artifact_manifest ?(projection = Tool_output.Reference_only) ~base_pa
   | Ok (_ :: _) ->
     (try
        let manifest =
-         Tool_output.artifact_manifest_to_json
-           ~content:(Tool_result.message result)
-           ~structured_content:(Tool_result.data result)
-         |> Yojson.Safe.to_string
+         Domain_pool_ref.submit_cpu_to_end_or_inline ~name:__FUNCTION__ (fun () ->
+           Tool_output.artifact_manifest_to_json
+             ~content:(Tool_result.message result)
+             ~structured_content:(Tool_result.data result)
+           |> Yojson.Safe.to_string)
        in
        let reference =
          Tool_blob_store.put_durable
@@ -483,7 +484,7 @@ let failed_text ~class_ ~message ~data_source ~metadata ~data =
    is stored when it is over the ceiling. *)
 let inline_text (tr : Tool_result.result) =
   match tr with
-  | Tool_result.Completed _ | Tool_result.Deferred _ -> Tool_result.message tr
+  | Tool_result.Completed _ | Tool_result.Deferred _ -> Tool_result.with_message tr Fun.id
   | Tool_result.Failed { class_; message; data_source; metadata; _ } ->
     (failed_text ~class_ ~message ~data_source ~metadata ~data:(Tool_result.data tr)).text
 ;;

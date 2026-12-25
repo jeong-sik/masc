@@ -35,6 +35,9 @@ let resolve_repeated_keys data =
   fst (Llm_provider.Json_object_keys.deduplicate data)
 ;;
 
+(* The tool has already acted, so a cancelled call still gets its text. *)
+let text_of data = Json_text.encode_to_end ~name:__FUNCTION__ data Fun.id
+
 let success raw_output =
   { retained_artifacts = []
   ; model_artifact = None
@@ -58,7 +61,7 @@ let success_data ?metadata data =
   let data = resolve_repeated_keys data in
   { retained_artifacts = []
   ; model_artifact = None
-  ; raw_output = Yojson.Safe.to_string data
+  ; raw_output = text_of data
   ; data = Some data
   ; content_blocks = None
   ; metadata
@@ -78,7 +81,7 @@ let deferred_data ?(effect_disposition = Tool_result.Effect_outcome_unknown) ?me
   let data = resolve_repeated_keys data in
   { retained_artifacts = []
   ; model_artifact = None
-  ; raw_output = Yojson.Safe.to_string data
+  ; raw_output = text_of data
   ; data = Some data
   ; content_blocks = None
   ; metadata
@@ -98,7 +101,7 @@ let deferred_external_effect_data ?approval_id ?(effect_disposition = Tool_resul
   let data = resolve_repeated_keys data in
   { retained_artifacts = []
   ; model_artifact = None
-  ; raw_output = Yojson.Safe.to_string data
+  ; raw_output = text_of data
   ; data = Some data
   ; content_blocks = None
   ; metadata
@@ -260,7 +263,7 @@ let of_tool_result
     | None -> (match result with
         | Tool_result.Failed failure -> failure.effect_disposition
         | Tool_result.Completed _ | Tool_result.Deferred _ -> Tool_result.Effect_outcome_unknown) in
-  let raw_output = Tool_result.message result in
+  let raw_output = Tool_result.with_message result Fun.id in
   let data = Some (Tool_result.data result) in
   match result with
   | Tool_result.Completed { metadata; content_blocks; _ } ->

@@ -147,9 +147,12 @@ val copying :
   source:string ->
   copy:string ->
   given_up:bool ->
+  at:string ->
   t option ->
   (t, string) result
-(** [copy] is to be made from [source], which stays the volume last used.
+(** [copy] is to be made from [source], which stays the volume last used. The
+    answer {!Copy} counts as carried out from here: when the copy stops, the
+    operator is asked anew and it does not start over by itself.
     [given_up]: the unfinished copy the record names is kept on the list of
     leftovers, not replaced. [Error] when the record names another volume than
     [source], or the removal of another Keeper is not finished. *)

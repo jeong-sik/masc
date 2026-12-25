@@ -754,6 +754,8 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   `
   // These two put their own actions beside the heading and have a search of their own.
   const ownsHead = pageId === 'repositories' || pageId === 'prompts'
+  // A file carries the settings of every page, so it stands only where all of them are looked at.
+  const wholeSettings = pageId === null || pageId === 'file'
   const panel = pageId === 'repositories' ? html`
       <${ReposTab} title=${pageTitle} actions=${openFields.length > 0 && !searching && keyPathToggle}
         onRefresh=${() => loadSchema('manual')} onInspect=${props.onInspect} />`
@@ -817,12 +819,14 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
               testId="settings-slash-menu"
             />
           </div>
-          <button type="button" className="btn-ghost" disabled=${busy !== null} onClick=${openSettingsExport}>
-            설정 내보내기
-          </button>
-          <button type="button" className="btn-ghost" disabled=${busy !== null} onClick=${openSettingsImport}>
-            설정 들여오기
-          </button>
+          ${wholeSettings && html`
+            <button type="button" className="btn-ghost" disabled=${busy !== null} onClick=${openSettingsExport}>
+              설정 내보내기
+            </button>
+            <button type="button" className="btn-ghost" disabled=${busy !== null} onClick=${openSettingsImport}>
+              설정 들여오기
+            </button>
+          `}
         </div>
         `}
       </header>

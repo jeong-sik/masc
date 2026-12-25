@@ -2,7 +2,7 @@ import { PanelLeftClose } from 'lucide-react'
 import { useToggleToolbar } from '../../components/primitives/use-manual-tabs'
 import { keeperGroupLabel } from '../../lib/keeper-group'
 /**
- * Left 260px Virtualized Keeper Roster + `+ Create Keeper` (`target=keeper_create`) Schema Drawer.
+ * Left 260px Virtualized Keeper Roster + `+ Keeper 만들기` (`target=keeper_create`) Schema Drawer.
  */
 
 import { html, lazy } from '../../lib/html'
@@ -398,7 +398,7 @@ export function KeeperRoster(props: KeeperRosterProps) {
                 ariaLabel="Keeper 목록"
                 keyboardNavigation=${true}
                 getItemKey=${getRosterKey}
-                empty=${html`<div className="kp-empty">일치하는 Keeper 없음</div>`}
+                empty=${html`<div className="kp-empty">${items.length === 0 ? '아직 Keeper가 없습니다' : '일치하는 Keeper 없음'}</div>`}
                 renderItem=${(listed: KeeperRosterItem) => {
                   const k = withObservedTurn(listed, props.turnPreviews?.get(listed.name))
                   const declaration = k.declaration ?? null

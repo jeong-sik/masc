@@ -861,6 +861,7 @@ let test_gemini_context_cache_single_flight_and_cancellation () =
            ())
       ~messages
       ()
+    |> Result.get_ok
   in
   (* 1. N=6 concurrent Eio fibers coalesce into ONE outbound POST /cachedContents *)
   Eio_main.run (fun env ->
@@ -1093,7 +1094,9 @@ let test_gemini_context_cache_negative_4xx_and_transient_retry () =
             ()
         in
         let resolve ?negative_ttl_s config =
-          let prefix = Backend_gemini.extract_cacheable_prefix ~config ~messages () in
+          let prefix =
+            Backend_gemini.extract_cacheable_prefix ~config ~messages () |> Result.get_ok
+          in
           Gemini_context_cache.resolve_or_create
             ~net:env#net
             ~clock:env#clock

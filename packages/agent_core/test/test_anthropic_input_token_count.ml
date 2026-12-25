@@ -1185,7 +1185,11 @@ let gemini_messages = [ msg User [ Text "Inspect artifact.png" ] ]
    fails here with its reason instead of leaving the mock waiting. *)
 let gemini_body_or_fail config =
   match
-    Count_tokens_sync.gemini_count_tokens_body ~config ~messages:gemini_messages ~tools:[ tool ]
+    Count_tokens_sync.gemini_count_tokens_body
+      ~target:(Complete_sampling.gemini_target ~config)
+      ~config
+      ~messages:gemini_messages
+      ~tools:[ tool ]
   with
   | Ok body -> body
   | Error (Http_error.AcceptRejected { reason }) -> fail ("Gemini count body refused: " ^ reason)

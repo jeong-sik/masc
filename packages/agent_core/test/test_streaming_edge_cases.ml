@@ -1377,12 +1377,6 @@ let test_ollama_event_edge_branches () =
   (match done_unknown_events with
    | [ MessageDelta { stop_reason = Some ContentFilter; _ }; MessageStop ] -> ()
    | _ -> fail "canonical content_filter reason should stay typed");
-  (* Ollama_wire.extract_kv_cache_read stays total on non-object JSON *)
-  List.iter
-    (fun non_obj ->
-       check bool "extract_kv_cache_read non-object returns None" true
-         (OL.extract_kv_cache_read non_obj = None))
-    [ `Null; `List []; `String "not-an-object"; `Int 42; `Bool true ];
   (* Negative prompt_eval_count clamps to >= 0 so cache_read <= input_tokens *)
   let input_excl, cache_excl, rep_excl =
     OL.resolve_prompt_tokens

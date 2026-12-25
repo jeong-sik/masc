@@ -226,10 +226,6 @@ val canonical_label_of_thinking_control_format : thinking_control_format -> stri
 val thinking_control_format_values : string list
 val token_of_thinking_control_format : thinking_control_format -> string option
 
-val encode_thinking_control_format
-  :  thinking_control_format
-  -> (thinking_control_format_fields, thinking_control_format_codec_error) result
-
 val decode_thinking_control_format
   :  thinking_control_format_fields
   -> (thinking_control_format, thinking_control_format_codec_error) result

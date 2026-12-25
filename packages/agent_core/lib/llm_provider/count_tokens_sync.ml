@@ -143,7 +143,7 @@ let count_anthropic_staged
      from the URL (cloud.google.com aiplatform.v1 CountTokensRequest). *)
 let vertex_count_tokens_fields = [ "contents"; "systemInstruction"; "tools"; "generationConfig" ]
 
-let build_gemini_count_tokens_body
+let gemini_count_tokens_body
       ~(target : Complete_sampling.gemini_target)
       ~config
       ~messages
@@ -177,11 +177,6 @@ let build_gemini_count_tokens_body
     Error (Http_error.AcceptRejected { reason = "Gemini request body is not a JSON object" })
 ;;
 
-let gemini_count_tokens_body ~config ~messages ~tools =
-  let target = Complete_sampling.gemini_target ~config in
-  build_gemini_count_tokens_body ~target ~config ~messages ~tools
-;;
-
 let count_gemini_staged
       ?connection_cache
       ?clock
@@ -194,7 +189,7 @@ let count_gemini_staged
   =
   let protocol = Input_token_count.Gemini_count_tokens in
   let target = Complete_sampling.gemini_target ~config in
-  match build_gemini_count_tokens_body ~target ~config ~messages ~tools with
+  match gemini_count_tokens_body ~target ~config ~messages ~tools with
   | Error error ->
     Error (Count_failed (Input_token_count.Transport error, Measurement_before_dispatch))
   | Ok body ->

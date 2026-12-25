@@ -158,7 +158,7 @@ let explicit_cache
       (request : Complete_common.serialized_http_request)
   =
   let resolve ttl_s =
-    match Backend_gemini.extract_cacheable_prefix_result ~config ~messages ~tools () with
+    match Backend_gemini.extract_cacheable_prefix ~config ~messages ~tools () with
     | Error reason ->
       Diag.warn
         "gemini_context_cache"

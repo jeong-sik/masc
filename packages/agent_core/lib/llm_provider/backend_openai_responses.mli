@@ -24,17 +24,6 @@ val project_history
     dispatches. *)
 
 
-(** Message metadata key used to replay OpenAI Responses assistant
-    ["phase"] values on stateless manual replay. Accepted values are
-    ["commentary"] and ["final_answer"]. *)
-val response_phase_metadata_key : string
-
-type response_phase =
-  | Commentary
-  | Final_answer
-
-val response_phase_metadata : response_phase -> string * Yojson.Safe.t
-
 type request_artifact
 
 val request_json : request_artifact -> Yojson.Safe.t

@@ -83,7 +83,7 @@ let test_all_wire_decoders_reject_deep_json_without_stack_overflow () =
   (match Llm_provider.Backend_openai_responses.parse_response_result deep_obj with
    | Error _ -> ()
    | Ok _ -> fail "Backend_openai_responses accepted 10000-deep JSON");
-  (match Llm_provider.Backend_ollama.parse_ollama_response deep_obj with
+  (match Llm_provider.Backend_ollama.parse_ollama_response_with_json deep_obj with
    | Error _ -> ()
    | Ok _ -> fail "Backend_ollama accepted 10000-deep JSON");
   (match
@@ -326,25 +326,6 @@ let test_saturating_non_negative_helpers_and_usage_addition () =
 ;;
 
 let test_ollama_tolerant_numbers_and_non_negative_clamping () =
-  let json =
-    `Assoc
-      [ "neg_int", `Int (-99)
-      ; "float_val", `Float 1234.9
-      ; "neg_float", `Float (-5.2)
-      ; "nan_float", `Float Float.nan
-      ; "huge_intlit", `Intlit "99999999999999999999999999999999"
-      ; "neg_intlit", `Intlit "-500"
-      ; "bad_str", `String "not-a-number"
-      ]
-  in
-  let opt = Llm_provider.Ollama_wire.optional_non_negative_int_member in
-  check (option int) "neg_int -> Some 0" (Some 0) (opt "neg_int" json);
-  check (option int) "float_val -> Some 1234" (Some 1234) (opt "float_val" json);
-  check (option int) "neg_float -> Some 0" (Some 0) (opt "neg_float" json);
-  check (option int) "nan_float -> None" None (opt "nan_float" json);
-  check (option int) "huge_intlit -> Some max_int" (Some Int.max_int) (opt "huge_intlit" json);
-  check (option int) "neg_intlit -> Some 0" (Some 0) (opt "neg_intlit" json);
-  check (option int) "bad_str -> None" None (opt "bad_str" json);
   let body =
     {|{"model":"qwen3","done":true,"done_reason":"stop","message":{"role":"assistant","content":"ok"},"prompt_eval_count":-10,"eval_count":7,"prompt_eval_duration":1500000.5,"eval_duration":999999999999999999999999999999,"load_duration":250.0}|}
   in
@@ -373,14 +354,16 @@ let test_ollama_tolerant_numbers_and_non_negative_clamping () =
      check bool "ollama all-negative counts clamp to 0 and map to None usage" true
        (Option.is_none chunk.oll_usage)
    | _ -> fail "Ollama_wire failed on all-negative counts");
-  match Llm_provider.Backend_ollama.parse_ollama_response body with
-  | Ok resp ->
+  match Llm_provider.Backend_ollama.parse_ollama_response_with_json body with
+  | Ok (_, resp) ->
     (match resp.usage with
      | Some u ->
        check int "backend_ollama input_tokens clamped" 0 u.input_tokens;
        check int "backend_ollama output_tokens preserved" 7 u.output_tokens
      | None -> fail "expected backend_ollama usage")
-  | Error e -> failf "Backend_ollama failed on float/intlit durations: %s" e
+  | Error error ->
+    failf "Backend_ollama failed on float/intlit durations: %s"
+      (Llm_provider.Backend_ollama.response_error_message error)
 ;;
 
 let test_provider_usage_parsers_clamp_negatives_and_saturate () =

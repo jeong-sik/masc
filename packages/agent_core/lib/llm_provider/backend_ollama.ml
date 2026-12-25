@@ -496,13 +496,3 @@ let parse_ollama_response_with_json
   with
   | Type_error (detail, _) | Undefined (detail, _) -> Error (malformed detail)
 ;;
-
-let parse_ollama_response_result ?content_inline_reasoning body =
-  parse_ollama_response_with_json ?content_inline_reasoning body |> Result.map snd
-;;
-
-let parse_ollama_response ?content_inline_reasoning body =
-  parse_ollama_response_result ?content_inline_reasoning body |> Result.map_error response_error_message
-;;
-
-(* ── Inline tests ────────────────────────────────── *)

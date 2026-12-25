@@ -1121,7 +1121,7 @@ val target_seats
     durable commit, recovery, retirement, or preference update.
 
     Each candidate measures and sends under one seat of its endpoint
-    ({!Provider_admission.take_first_seat_seq}). Later seat sources are
+    ({!Provider_admission.take_first_seat}). Later seat sources are
     resolved only as far as needed. A candidate whose endpoint is
     full is rejected as [Seats_full], without dispatch, when a later
     candidate gives a seat first; the flow then runs on that later

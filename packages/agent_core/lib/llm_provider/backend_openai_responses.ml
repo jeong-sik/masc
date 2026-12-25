@@ -35,39 +35,6 @@ let assoc_remove keys fields =
   List.filter (fun (key, _) -> not (List.mem key keys)) fields
 ;;
 
-let response_phase_metadata_key = "openai.responses.phase"
-
-type response_phase =
-  | Commentary
-  | Final_answer
-
-let response_phase_to_wire = function
-  | Commentary -> "commentary"
-  | Final_answer -> "final_answer"
-;;
-
-let response_phase_metadata phase =
-  response_phase_metadata_key, `String (response_phase_to_wire phase)
-;;
-
-let response_phase_of_metadata metadata =
-  match List.assoc_opt response_phase_metadata_key metadata with
-  | None -> None
-  | Some (`String "commentary") -> Some Commentary
-  | Some (`String "final_answer") -> Some Final_answer
-  | Some (`String raw) ->
-    invalid_arg
-      (Printf.sprintf
-         "Backend_openai_responses.phase: unsupported %s=%S"
-         response_phase_metadata_key
-         raw)
-  | Some (`Assoc _ | `List _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null) ->
-    invalid_arg
-      (Printf.sprintf
-         "Backend_openai_responses.phase: %s must be a string"
-         response_phase_metadata_key)
-;;
-
 let responses_raw_reasoning_item_of_redacted data =
   try
     match Json_util.from_string_bounded_exn data with
@@ -244,12 +211,6 @@ let output_text_content_part text =
   `Assoc [ "type", `String "output_text"; "text", `String (Utf8_sanitize.sanitize text) ]
 ;;
 
-let with_response_phase phase fields =
-  match phase with
-  | Some phase -> ("phase", `String (response_phase_to_wire phase)) :: fields
-  | None -> fields
-;;
-
 let message_item ~role content_blocks =
   match List.filter_map input_content_part_of_block content_blocks with
   | [] ->
@@ -262,7 +223,7 @@ let message_item ~role content_blocks =
   | parts -> [ `Assoc [ "role", `String role; "content", `List parts ] ]
 ;;
 
-let assistant_output_item_of_block ?phase = function
+let assistant_output_item_of_block = function
   | Thinking { content; _ } when not (Api_common.string_is_blank content) ->
     Some
       (`Assoc
@@ -275,12 +236,10 @@ let assistant_output_item_of_block ?phase = function
   | Text s when not (Api_common.string_is_blank s) ->
     Some
       (`Assoc
-          (with_response_phase
-             phase
-             [ "type", `String "message"
-             ; "role", `String "assistant"
-             ; "content", `List [ output_text_content_part s ]
-             ]))
+          [ "type", `String "message"
+          ; "role", `String "assistant"
+          ; "content", `List [ output_text_content_part s ]
+          ])
   | RedactedThinking data -> responses_raw_reasoning_item_of_redacted data
   | ToolUse { id; name; input } ->
     Some
@@ -414,13 +373,8 @@ let input_items_of_message (msg : message) =
   | Assistant ->
     (match Response_replay.of_metadata ~content:msg.content msg.metadata with
      | Error detail -> invalid_arg detail
-     | Ok (Some replay) ->
-       if List.mem_assoc response_phase_metadata_key msg.metadata then
-         invalid_arg "responses_replay:aggregate_phase_conflict";
-       input_items_of_native_groups msg.content replay
-     | Ok None ->
-       let phase = response_phase_of_metadata msg.metadata in
-       List.filter_map (assistant_output_item_of_block ?phase) msg.content)
+     | Ok (Some replay) -> input_items_of_native_groups msg.content replay
+     | Ok None -> List.filter_map assistant_output_item_of_block msg.content)
   | Tool -> tool_result_items msg.content
 ;;
 

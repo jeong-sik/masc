@@ -18,7 +18,8 @@ val count_tokens_url : Provider_config.t -> string
     any other base URL gets the Gemini Developer API shape,
     [{"generateContentRequest": {"model": "models/<model_id>", ...}}]. *)
 val gemini_count_tokens_body
-  :  config:Provider_config.t
+  :  target:Complete_sampling.gemini_target
+  -> config:Provider_config.t
   -> messages:Types.message list
   -> tools:Yojson.Safe.t list
   -> (string, Http_error.http_error) result

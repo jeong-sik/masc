@@ -1241,7 +1241,7 @@ let seat_for_candidate
       |> fun sources -> sources ()
     in
     (match
-       Provider_admission.take_first_seat_seq
+       Provider_admission.take_first_seat
          (None, Provider_admission.Endpoint_seats target.config)
          later
      with

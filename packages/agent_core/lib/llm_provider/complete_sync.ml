@@ -121,7 +121,7 @@ let parse_sync_response_projected ~project ?generation_dispatch ?(http_status = 
       without_observation (match parsed with
        | Ok value -> Ok value
        (* The same reading as the streaming path
-          ([Complete_stream_error.http_error_of_stream_error]): a 429 or 5xx
+          ([Complete_stream_error.project_stream_error]): a 429 or 5xx
           the error object declared inside the 200 is the refusal that status
           line would have been, classified from the error object alone; any
           other provider-reported error is provider-owned diagnostic data. *)

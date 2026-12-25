@@ -1603,7 +1603,9 @@ let test_explicit_cached_content_request_omits_prefix_fields () =
     ]
   in
   let messages = [ Types.user_msg "Hello" ] in
-  let prefix = Backend_gemini.extract_cacheable_prefix ~config ~messages ~tools () in
+  let prefix =
+    Backend_gemini.extract_cacheable_prefix ~config ~messages ~tools () |> Result.get_ok
+  in
   check bool "prefix extracts systemInstruction" true
     (Option.is_some prefix.system_instruction);
   check bool "prefix extracts tools" true (Option.is_some prefix.tools_json);
@@ -1832,7 +1834,7 @@ let test_explicit_cached_content_request_omits_prefix_fields () =
   let deep_json = String.make 10000 '[' ^ String.make 10000 ']' in
   check bool "400 deeply nested JSON does not stack overflow" false
     (Gemini_context_cache.is_cached_content_error (mk_http_err 400 deep_json));
-  (* extract_cacheable_prefix_result matches build_request_artifact image degradation
+  (* extract_cacheable_prefix matches build_request_artifact image degradation
      and returns Error instead of raising on invalid tool-result projection *)
   let no_image_caps =
     { Capabilities.gemini_capabilities with supports_image_input = false }
@@ -1855,7 +1857,7 @@ let test_explicit_cached_content_request_omits_prefix_fields () =
     ]
   in
   let degraded_prefix =
-    match Backend_gemini.extract_cacheable_prefix_result ~config:no_image_cfg ~messages:sys_with_image () with
+    match Backend_gemini.extract_cacheable_prefix ~config:no_image_cfg ~messages:sys_with_image () with
     | Ok p -> p
     | Error e -> fail ("expected degraded prefix Ok, got Error: " ^ e)
   in
@@ -1863,7 +1865,7 @@ let test_explicit_cached_content_request_omits_prefix_fields () =
     Backend_gemini.build_request ~config:no_image_cfg ~messages:sys_with_image ()
     |> parse_body
   in
-  check bool "extract_cacheable_prefix_result matches build_request_artifact systemInstruction" true
+  check bool "extract_cacheable_prefix matches build_request_artifact systemInstruction" true
     (degraded_prefix.system_instruction = Some (implicit_json |> member "systemInstruction"));
   let orphan_tool_msgs =
     [ { Types.origin = Types.Conversation
@@ -1883,7 +1885,7 @@ let test_explicit_cached_content_request_omits_prefix_fields () =
       }
     ]
   in
-  (match Backend_gemini.extract_cacheable_prefix_result ~config ~messages:orphan_tool_msgs () with
+  (match Backend_gemini.extract_cacheable_prefix ~config ~messages:orphan_tool_msgs () with
    | Error _ -> ()
    | Ok _ -> fail "orphan tool result should return Error instead of raising")
 ;;
@@ -1949,7 +1951,9 @@ let test_tool_config_omitted_when_tools_empty () =
          (json |> member "tools" = `Null);
        check bool (label ^ ": build_request omits toolConfig when tools=[]") true
          (json |> member "toolConfig" = `Null);
-       let prefix = Backend_gemini.extract_cacheable_prefix ~config ~messages ~tools:[] () in
+       let prefix =
+    Backend_gemini.extract_cacheable_prefix ~config ~messages ~tools:[] () |> Result.get_ok
+  in
        check bool (label ^ ": extract_cacheable_prefix omits tools_json when tools=[]") true
          (Option.is_none prefix.tools_json);
        check bool (label ^ ": extract_cacheable_prefix omits tool_config_json when tools=[]") true

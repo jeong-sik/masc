@@ -493,94 +493,6 @@ let openai_responses_config () =
     ()
 ;;
 
-let test_openai_responses_replays_assistant_phase_metadata () =
-  let config = openai_responses_config () in
-  let messages =
-    [ { origin = Llm_provider.Types.Conversation;  role = User
-      ; content = [ Text "continue" ]
-      ; name = None
-      ; tool_call_id = None
-      ; metadata = [ BOR.response_phase_metadata BOR.Final_answer ]
-      }
-    ; { origin = Llm_provider.Types.Conversation;  role = Assistant
-      ; content = [ Text "I will check." ]
-      ; name = None
-      ; tool_call_id = None
-      ; metadata = [ BOR.response_phase_metadata BOR.Commentary ]
-      }
-    ]
-  in
-  let body = BOR.build_request ~config ~messages () in
-  let json = Yojson.Safe.from_string body in
-  let open Yojson.Safe.Util in
-  let input = json |> member "input" |> to_list in
-  let user_item = List.nth input 0 in
-  let assistant_item = List.nth input 1 in
-  Alcotest.(check bool) "user phase omitted" true (user_item |> member "phase" = `Null);
-  Alcotest.(check string)
-    "assistant type"
-    "message"
-    (assistant_item |> member "type" |> to_string);
-  Alcotest.(check string)
-    "assistant phase"
-    "commentary"
-    (assistant_item |> member "phase" |> to_string)
-;;
-
-let unsupported_openai_responses_phase_message phase =
-  Printf.sprintf
-    "Backend_openai_responses.phase: unsupported %s=%S"
-    BOR.response_phase_metadata_key
-    phase
-;;
-
-let check_openai_responses_phase_metadata_rejected ~name ~metadata ~message =
-  let config = openai_responses_config () in
-  let messages =
-    [ { origin = Llm_provider.Types.Conversation;  role = Assistant
-      ; content = [ Text "drafting" ]
-      ; name = None
-      ; tool_call_id = None
-      ; metadata = [ metadata ]
-      }
-    ]
-  in
-  Alcotest.check_raises name (Invalid_argument message) (fun () ->
-    ignore (BOR.build_request ~config ~messages ()))
-;;
-
-let check_openai_responses_phase_rejected ~name ~phase =
-  check_openai_responses_phase_metadata_rejected
-    ~name
-    ~metadata:(BOR.response_phase_metadata_key, `String phase)
-    ~message:(unsupported_openai_responses_phase_message phase)
-;;
-
-let test_openai_responses_rejects_unknown_assistant_phase () =
-  check_openai_responses_phase_rejected
-    ~name:"unknown Responses phase rejected"
-    ~phase:"analysis"
-;;
-
-let test_openai_responses_rejects_padded_assistant_phase () =
-  check_openai_responses_phase_rejected
-    ~name:"padded Responses phase rejected"
-    ~phase:" commentary "
-;;
-
-let test_openai_responses_rejects_blank_assistant_phase () =
-  check_openai_responses_phase_rejected
-    ~name:"blank Responses phase rejected"
-    ~phase:"   "
-;;
-
-let test_openai_responses_rejects_non_string_assistant_phase () =
-  check_openai_responses_phase_metadata_rejected
-    ~name:"non-string Responses phase rejected"
-    ~metadata:(BOR.response_phase_metadata_key, `Int 1)
-    ~message:"Backend_openai_responses.phase: openai.responses.phase must be a string"
-;;
-
 let test_openai_stream_flag () =
   let config = PC.make ~kind:OpenAI_compat ~model_id:"m" ~base_url:"" () in
   let body = BO.build_request ~stream:true ~config ~messages:[ user_msg "hi" ] () in
@@ -684,9 +596,7 @@ let test_ollama_completion_marker () =
   in
   let staging = frame {|,"done":false|} in
   Alcotest.(check bool) "partial text and tools stay out of the sync response" true
-    (BOL.parse_ollama_response_result staging = Error BOL.Unfinished_response);
-  Alcotest.(check bool) "the public string-error parser also refuses a partial frame" true
-    (Result.is_error (BOL.parse_ollama_response staging));
+    (Result.map snd (BOL.parse_ollama_response_with_json staging) = Error BOL.Unfinished_response);
   (match Wire.parse_ollama_ndjson_chunk staging with
    | Wire.Ollama_chunk chunk ->
        Alcotest.(check bool) "delta is still open" false chunk.oll_is_done;
@@ -705,7 +615,7 @@ let test_ollama_completion_marker () =
   List.iter (fun (markers, diagnostic) ->
     let body = frame markers in
     Alcotest.(check bool) diagnostic true
-      (BOL.parse_ollama_response_result body
+      (Result.map snd (BOL.parse_ollama_response_with_json body)
        = Error (BOL.Malformed_response ("malformed_ollama_response:" ^ diagnostic)));
     match Wire.parse_ollama_ndjson_chunk body with
     | Wire.Ollama_parse_failed _ -> ()
@@ -713,7 +623,7 @@ let test_ollama_completion_marker () =
         Alcotest.failf "malformed streaming marker accepted: %s" markers)
     malformed_markers;
   let finished = frame {|,"done":true|} in
-  (match BOL.parse_ollama_response_result finished with
+  (match Result.map snd (BOL.parse_ollama_response_with_json finished) with
    | Ok { content = [ Text "draft"; ToolUse { id = "c"; name = "lookup"; _ } ]; stop_reason = StopToolUse; _ } -> ()
    | Ok _ -> Alcotest.fail "expected the final text and tool call"
    | Error error -> Alcotest.fail (BOL.response_error_message error));
@@ -731,8 +641,8 @@ let test_ollama_parse_parallel_tool_calls_object_arguments () =
            {"function":{"index":1,"name":"get_conditions","arguments":{"city":"London"}}}
          ]}}|}
   in
-  match BOL.parse_ollama_response body with
-  | Error msg -> Alcotest.fail msg
+  match Result.map snd (BOL.parse_ollama_response_with_json body) with
+  | Error error -> Alcotest.fail (BOL.response_error_message error)
   | Ok resp ->
     Alcotest.(check bool) "stop tool use" true (resp.stop_reason = StopToolUse);
     (match resp.content with
@@ -759,8 +669,8 @@ let test_ollama_parse_tool_call_preserves_explicit_id_and_string_arguments () =
            {"id":"call_explicit","function":{"name":"get_weather","arguments":"{\"city\":\"Seoul\"}"}}
          ]}}|}
   in
-  match BOL.parse_ollama_response body with
-  | Error msg -> Alcotest.fail msg
+  match Result.map snd (BOL.parse_ollama_response_with_json body) with
+  | Error error -> Alcotest.fail (BOL.response_error_message error)
   | Ok resp ->
     (match resp.content with
      | [ ToolUse tool_use ] ->
@@ -782,12 +692,12 @@ let test_ollama_parse_rejects_malformed_tool_call () =
            {"function":{"arguments":{"city":"Missing name"}}}
          ]}}|}
   in
-  match BOL.parse_ollama_response body with
+  match Result.map snd (BOL.parse_ollama_response_with_json body) with
   | Error msg ->
     Alcotest.(check string)
       "malformed tool call rejected"
       "malformed_ollama_tool_call:index:1:missing_name"
-      msg
+      (BOL.response_error_message msg)
   | Ok _ -> Alcotest.fail "expected malformed Ollama tool_call to fail closed"
 ;;
 
@@ -799,7 +709,7 @@ let test_ollama_parse_keeps_non_object_tool_arguments_unreadable () =
            {"function":{"name":"get_weather","arguments":"42"}}
          ]}}|}
   in
-  match BOL.parse_ollama_response body with
+  match Result.map snd (BOL.parse_ollama_response_with_json body) with
   | Ok response ->
     (* Not run and not repaired: the call leaves content for the unreadable
        list, and the response stands. *)
@@ -813,7 +723,9 @@ let test_ollama_parse_keeps_non_object_tool_arguments_unreadable () =
         | Llm_provider.Tool_call_input.Invalid_json message ->
           Alcotest.failf "expected not_object, got invalid json %s" message)
      | _ -> Alcotest.fail "expected one unreadable call")
-  | Error msg -> Alcotest.failf "the response stands without the call: %s" msg
+  | Error error ->
+    Alcotest.failf "the response stands without the call: %s"
+      (BOL.response_error_message error)
 ;;
 
 let ollama_tool_correlation_config () =
@@ -2777,26 +2689,6 @@ let () =
             test_kimi_direct_tool_result_uses_text_blocks
         ; test_case "stream flag" `Quick test_openai_stream_flag
         ; test_case "with json schema" `Quick test_openai_with_json_schema
-        ; test_case
-            "Responses assistant phase metadata"
-            `Quick
-            test_openai_responses_replays_assistant_phase_metadata
-        ; test_case
-            "Responses unknown phase rejected"
-            `Quick
-            test_openai_responses_rejects_unknown_assistant_phase
-        ; test_case
-            "Responses padded phase rejected"
-            `Quick
-            test_openai_responses_rejects_padded_assistant_phase
-        ; test_case
-            "Responses blank phase rejected"
-            `Quick
-            test_openai_responses_rejects_blank_assistant_phase
-        ; test_case
-            "Responses non-string phase rejected"
-            `Quick
-            test_openai_responses_rejects_non_string_assistant_phase
         ; test_case "ollama output schema" `Quick test_ollama_output_schema
         ; test_case
             "ollama gemma4 thinking uses template token"

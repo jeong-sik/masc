@@ -28,6 +28,18 @@ let make_config
     ()
 ;;
 
+let take_first_seat first rest =
+  Provider_admission.take_first_seat first (List.to_seq rest)
+;;
+
+(* The seat [source] gives without waiting: the refusal after it ends the
+   search before anything queues. *)
+let seat_now source =
+  Provider_admission.take_first_seat_until ((), source) (Seq.return (Error ()))
+  |> Result.map snd
+  |> Result.to_option
+;;
+
 let test_no_declaration_runs_directly () =
   let config = make_config ~base_url:"http://undeclared.test:1" () in
   let hits = ref 0 in
@@ -235,16 +247,15 @@ let test_account_shares_ordinary_and_exact_capacity () =
   let rotated = admitted ~pool:"admission-test-team" ~url:"https://new.test" ~key:"rotated" in
   let other = admitted ~pool:"admission-test-independent" ~url:"https://other.test" ~key:"other" in
   let clock = Eio.Stdenv.clock env in
-  let seats config = [ (), Provider_admission.Endpoint_seats config ] in
   publish_agreed [ "old", old; "new", rotated; "other", other ];
-  let _, held = Provider_admission.take_first_seat ((), Provider_admission.Endpoint_seats old) [] in
+  let _, held = take_first_seat ((), Provider_admission.Endpoint_seats old) [] in
   Fun.protect ~finally:(fun () -> Provider_admission.release_seat held) (fun () ->
     check bool "an exact seat includes its original physical endpoint" false
       (Provider_admission.seat_is_of_endpoint held rotated);
     check bool "an exact candidate cannot take the same permit twice" true
-      (Option.is_none (Provider_admission.try_first_seat (seats rotated)));
-    (match Provider_admission.try_first_seat (seats other) with
-     | Some ((), other_seat) -> Provider_admission.release_seat other_seat
+      (Option.is_none (seat_now (Provider_admission.Endpoint_seats rotated)));
+    (match seat_now (Provider_admission.Endpoint_seats other) with
+     | Some other_seat -> Provider_admission.release_seat other_seat
      | None -> fail "an independent account should have a free seat");
     let ran = Atomic.make false in
     Eio.Fiber.both
@@ -262,17 +273,17 @@ let test_legacy_holder_preserves_the_physical_ceiling () =
   let legacy = make_config ~base_url:"https://legacy-cap.test" ~max_concurrent_requests:1 () in
   let current = { legacy with admission_account = Some (account "physical-ceiling-test") } in
   let rotated = { current with api_key = Secret.of_string "rotated" } in
-  let _, held = Provider_admission.take_first_seat ((), Provider_admission.Endpoint_seats legacy) [] in
+  let _, held = take_first_seat ((), Provider_admission.Endpoint_seats legacy) [] in
   Fun.protect ~finally:(fun () -> Provider_admission.release_seat held) (fun () ->
     check bool "a named exact call still respects the older endpoint holder" true
-      (Option.is_none (Provider_admission.try_first_seat [ (), Endpoint_seats current ]));
+      (Option.is_none (seat_now (Provider_admission.Endpoint_seats current)));
     Eio.Fiber.both
       (fun () -> Provider_admission.with_admission ~config:current (fun () -> ()))
       (fun () ->
         await_queued ~clock ~config:legacy 1;
-        (match Provider_admission.try_first_seat [ (), Endpoint_seats rotated ] with
+        (match seat_now (Provider_admission.Endpoint_seats rotated) with
          | None -> fail "waiting on a physical endpoint must leave the shared account free"
-         | Some ((), seat) -> Provider_admission.release_seat seat);
+         | Some seat -> Provider_admission.release_seat seat);
         Provider_admission.release_seat held));
   match Provider_admission.snapshot_for ~config:current with
   | Some snapshot -> check int "every account permit returned" 0 snapshot.active
@@ -286,11 +297,11 @@ let test_exact_aliases_queue_once_on_their_shared_account () =
       ~admission_account:(account "exact-waiter-test") ~max_concurrent_requests:1 () in
   let b = { a with api_key = Secret.of_string "another-key" } in
   let source name config = name, Provider_admission.Endpoint_seats config in
-  let _, holder = Provider_admission.take_first_seat (source "a" a) [] in
+  let _, holder = take_first_seat (source "a" a) [] in
   Fun.protect ~finally:(fun () -> Provider_admission.release_seat holder) (fun () ->
     Eio.Fiber.both
       (fun () ->
-        let name, seat = Provider_admission.take_first_seat (source "a" a) [ source "b" b ] in
+        let name, seat = take_first_seat (source "a" a) [ source "b" b ] in
         Fun.protect ~finally:(fun () -> Provider_admission.release_seat seat)
           (fun () -> check string "the first available candidate wins" "a" name))
       (fun () ->
@@ -330,7 +341,7 @@ let test_dual_scheduler_livelock_with_admission () =
   in
   Fun.protect ~finally:remove_observer (fun () ->
     let _, legacy_seat =
-      Provider_admission.take_first_seat ((), Provider_admission.Endpoint_seats legacy) []
+      take_first_seat ((), Provider_admission.Endpoint_seats legacy) []
     in
     let all_done, resolve_all_done = Eio.Promise.create () in
     let run_caller () =
@@ -347,7 +358,7 @@ let test_dual_scheduler_livelock_with_admission () =
     Eio.Fiber.fork ~sw run_caller;
     await_queued ~clock ~config:legacy 2;
     let _, rotated_seat =
-      Provider_admission.take_first_seat ((), Provider_admission.Endpoint_seats rotated) []
+      take_first_seat ((), Provider_admission.Endpoint_seats rotated) []
     in
     Eio.Switch.on_release sw (fun () -> Provider_admission.release_seat rotated_seat);
     Eio.Fiber.fork ~sw run_caller;
@@ -387,7 +398,7 @@ let test_dual_scheduler_livelock_take_first_seat () =
   in
   let rotated = { current with api_key = Secret.of_string "rotated-key" } in
   let _, legacy_seat =
-    Provider_admission.take_first_seat ((), Provider_admission.Endpoint_seats legacy) []
+    take_first_seat ((), Provider_admission.Endpoint_seats legacy) []
   in
   let in_flight = Atomic.make 0 in
   let max_seen = Atomic.make 0 in
@@ -395,7 +406,7 @@ let test_dual_scheduler_livelock_take_first_seat () =
   let all_done, resolve_all_done = Eio.Promise.create () in
   let run_seat_caller () =
     let (), seat =
-      Provider_admission.take_first_seat ((), Provider_admission.Endpoint_seats current) []
+      take_first_seat ((), Provider_admission.Endpoint_seats current) []
     in
     Fun.protect
       ~finally:(fun () -> Provider_admission.release_seat seat)
@@ -412,7 +423,7 @@ let test_dual_scheduler_livelock_take_first_seat () =
    Eio.Fiber.fork ~sw run_seat_caller;
    await_queued ~clock ~config:legacy 2;
    let _, rotated_seat =
-     Provider_admission.take_first_seat ((), Provider_admission.Endpoint_seats rotated) []
+     take_first_seat ((), Provider_admission.Endpoint_seats rotated) []
    in
    Eio.Switch.on_release sw (fun () -> Provider_admission.release_seat rotated_seat);
    Eio.Fiber.fork ~sw run_seat_caller;
@@ -479,7 +490,7 @@ let test_priority_runs_first_across_keys_of_one_account () =
       let held =
         List.init max (fun _ ->
           snd
-            (Provider_admission.take_first_seat
+            (take_first_seat
                ((), Provider_admission.Endpoint_seats rotated)
                []))
       in
@@ -502,9 +513,9 @@ let test_priority_runs_first_across_keys_of_one_account () =
        Eio.Fiber.fork ~sw (run "chat" Admission_class.Priority);
        await_queued_in_pool ~clock ~current ~legacy (max + 1);
        (match
-          Provider_admission.try_first_seat [ (), Provider_admission.Endpoint_seats legacy ]
+          seat_now (Provider_admission.Endpoint_seats legacy)
         with
-        | Some ((), seat) ->
+        | Some seat ->
           endpoint_free := true;
           Provider_admission.release_seat seat
         | None -> ());
@@ -532,7 +543,7 @@ let test_priority_seat_passes_a_waiting_background_request () =
   in
   let current = { legacy with admission_account = Some (account "priority-seat-account") } in
   let _, held =
-    Provider_admission.take_first_seat ((), Provider_admission.Endpoint_seats current) []
+    take_first_seat ((), Provider_admission.Endpoint_seats current) []
   in
   let started = ref [] in
   (Eio.Switch.run @@ fun sw ->
@@ -544,7 +555,7 @@ let test_priority_seat_passes_a_waiting_background_request () =
    await_queued_in_pool ~clock ~current ~legacy 1;
    Eio.Fiber.fork ~sw (fun () ->
      let (), seat =
-       Provider_admission.take_first_seat
+       take_first_seat
          ( ()
          , Provider_admission.Endpoint_seats
              { current with admission_class = Admission_class.Priority } )
@@ -1378,9 +1389,9 @@ let test_a_seat_is_taken_at_the_first_endpoint_free_now () =
   @@ fun _env ->
   let a = seat_config "http://seat-first-free-a.test:1" in
   let b = seat_config "http://seat-first-free-b.test:1" in
-  let index_a, seat_a = Provider_admission.take_first_seat (0, endpoint a) [ 1, endpoint b ] in
+  let index_a, seat_a = take_first_seat (0, endpoint a) [ 1, endpoint b ] in
   check int "the first endpoint has a free permit" 0 index_a;
-  let index_b, seat_b = Provider_admission.take_first_seat (0, endpoint a) [ 1, endpoint b ] in
+  let index_b, seat_b = take_first_seat (0, endpoint a) [ 1, endpoint b ] in
   check int "a full first endpoint is passed for a free one" 1 index_b;
   check int "nothing queued on the full endpoint" 0 (queued a);
   Provider_admission.release_seat seat_a;
@@ -1393,8 +1404,8 @@ let test_an_endpoint_without_a_declaration_gives_a_seat_at_once () =
   @@ fun _env ->
   let a = seat_config "http://seat-undeclared-a.test:1" in
   let undeclared = make_config ~base_url:"http://seat-undeclared-u.test:1" () in
-  let _, seat_a = Provider_admission.take_first_seat (0, endpoint a) [] in
-  let index, seat = Provider_admission.take_first_seat (0, endpoint a) [ 1, endpoint undeclared ] in
+  let _, seat_a = take_first_seat (0, endpoint a) [] in
+  let index, seat = take_first_seat (0, endpoint a) [ 1, endpoint undeclared ] in
   check int "the endpoint without a declaration" 1 index;
   check int "nothing queued on the full endpoint" 0 (queued a);
   Provider_admission.release_seat seat;
@@ -1408,11 +1419,11 @@ let test_a_full_walk_waits_in_every_queue_and_keeps_the_first_permit () =
   let clock = Eio.Stdenv.clock env in
   let a = seat_config "http://seat-every-queue-a.test:1" in
   let b = seat_config "http://seat-every-queue-b.test:1" in
-  let _, seat_a = Provider_admission.take_first_seat (0, endpoint a) [] in
-  let _, seat_b = Provider_admission.take_first_seat (0, endpoint b) [] in
+  let _, seat_a = take_first_seat (0, endpoint a) [] in
+  let _, seat_b = take_first_seat (0, endpoint b) [] in
   let taken =
     Eio.Fiber.pair
-      (fun () -> Provider_admission.take_first_seat (0, endpoint a) [ 1, endpoint b ])
+      (fun () -> take_first_seat (0, endpoint a) [ 1, endpoint b ])
       (fun () ->
         await_queued ~clock ~config:a 1;
         await_queued ~clock ~config:b 1;
@@ -1438,11 +1449,11 @@ let test_a_permit_granted_after_the_first_goes_back () =
   let clock = Eio.Stdenv.clock env in
   let a = seat_config "http://seat-second-grant-a.test:1" in
   let b = seat_config "http://seat-second-grant-b.test:1" in
-  let _, seat_a = Provider_admission.take_first_seat (0, endpoint a) [] in
-  let _, seat_b = Provider_admission.take_first_seat (0, endpoint b) [] in
+  let _, seat_a = take_first_seat (0, endpoint a) [] in
+  let _, seat_b = take_first_seat (0, endpoint b) [] in
   let taken =
     Eio.Fiber.pair
-      (fun () -> Provider_admission.take_first_seat (0, endpoint a) [ 1, endpoint b ])
+      (fun () -> take_first_seat (0, endpoint a) [ 1, endpoint b ])
       (fun () ->
         await_queued ~clock ~config:a 1;
         await_queued ~clock ~config:b 1;
@@ -1464,13 +1475,13 @@ let test_a_cancelled_seat_wait_leaves_nothing_held_or_queued () =
   let clock = Eio.Stdenv.clock env in
   let a = seat_config "http://seat-cancelled-a.test:1" in
   let b = seat_config "http://seat-cancelled-b.test:1" in
-  let _, seat_a = Provider_admission.take_first_seat (0, endpoint a) [] in
-  let _, seat_b = Provider_admission.take_first_seat (0, endpoint b) [] in
+  let _, seat_a = take_first_seat (0, endpoint a) [] in
+  let _, seat_b = take_first_seat (0, endpoint b) [] in
   let outcome =
     Eio.Fiber.first
       (fun () ->
         let (_ : int * Provider_admission.seat) =
-          Provider_admission.take_first_seat (0, endpoint a) [ 1, endpoint b ]
+          take_first_seat (0, endpoint a) [ 1, endpoint b ]
         in
         `Seated)
       (fun () ->
@@ -1489,11 +1500,11 @@ let test_returning_a_seat_twice_returns_it_once () =
   Eio_main.run
   @@ fun _env ->
   let a = seat_config "http://seat-returned-twice.test:1" in
-  let _, seat = Provider_admission.take_first_seat (0, endpoint a) [] in
+  let _, seat = take_first_seat (0, endpoint a) [] in
   Provider_admission.release_seat seat;
   Provider_admission.release_seat seat;
   check int "the permit returned once" 0 (active a);
-  let _, again = Provider_admission.take_first_seat (0, endpoint a) [] in
+  let _, again = take_first_seat (0, endpoint a) [] in
   check int "the permit can be taken again" 1 (active a);
   Provider_admission.release_seat again
 ;;
@@ -1527,9 +1538,9 @@ let test_a_full_endpoint_is_passed_for_a_free_owned_scheduler () =
   @@ fun _env ->
   let a = seat_config "http://seat-owned-pass-a.test:1" in
   let owned = owned_scheduler () in
-  let _, seat_a = Provider_admission.take_first_seat (0, endpoint a) [] in
+  let _, seat_a = take_first_seat (0, endpoint a) [] in
   let index, seat =
-    Provider_admission.take_first_seat (0, endpoint a) [ 1, scheduler_source owned ]
+    take_first_seat (0, endpoint a) [ 1, scheduler_source owned ]
   in
   check int "the owned scheduler with a free permit" 1 index;
   check int "nothing queued on the full endpoint" 0 (queued a);
@@ -1545,12 +1556,12 @@ let test_a_full_walk_takes_the_first_permit_of_an_endpoint_or_an_owned_scheduler
   let clock = Eio.Stdenv.clock env in
   let a = seat_config "http://seat-owned-wait-a.test:1" in
   let owned = owned_scheduler () in
-  let _, seat_a = Provider_admission.take_first_seat (0, endpoint a) [] in
-  let _, held_owned = Provider_admission.take_first_seat (1, scheduler_source owned) [] in
+  let _, seat_a = take_first_seat (0, endpoint a) [] in
+  let _, held_owned = take_first_seat (1, scheduler_source owned) [] in
   let taken =
     Eio.Fiber.pair
       (fun () ->
-        Provider_admission.take_first_seat (0, endpoint a) [ 1, scheduler_source owned ])
+        take_first_seat (0, endpoint a) [ 1, scheduler_source owned ])
       (fun () ->
         await_queued ~clock ~config:a 1;
         await_owned_queued ~clock owned 1;
@@ -1566,37 +1577,14 @@ let test_a_full_walk_takes_the_first_permit_of_an_endpoint_or_an_owned_scheduler
   check (pair int int) "every permit returned" (0, 0) (active a, owned_active owned)
 ;;
 
-(* Asking without waiting takes the first source with a free permit and
-   leaves every other source as it was; when all are full nothing is taken
-   and nothing queues. *)
-let test_asking_without_waiting_takes_the_first_free_source () =
-  let full = owned_scheduler () in
-  check bool "the first source is full" true (Slot_scheduler.try_acquire full);
-  let free = owned_scheduler () in
-  (match
-     Provider_admission.try_first_seat [ 0, scheduler_source full; 1, scheduler_source free ]
-   with
-   | Some (owner, seat) ->
-     check int "the free source gave the seat" 1 owner;
-     check int "the seat holds its permit" 1 (owned_active free);
-     Provider_admission.release_seat seat;
-     check int "the permit went back" 0 (owned_active free)
-   | None -> fail "a free source gave no seat");
-  check int "the full source was left as it was" 1 (owned_active full);
-  check bool "no seat when every source is full" true
-    (Option.is_none (Provider_admission.try_first_seat [ 0, scheduler_source full ]));
-  check int "and no request queues" 0
-    (Slot_scheduler.snapshot full).Slot_scheduler.queue_length
-;;
-
 let test_undemanded_sources_are_not_resolved () =
   let first = owned_scheduler () and next = owned_scheduler () in
   let never () = fail "resolved a source beyond the chosen seat" in
   let a = "first", scheduler_source first and b = "next", scheduler_source next in
-  let owner, held = Provider_admission.take_first_seat_seq a never in
+  let owner, held = Provider_admission.take_first_seat a never in
   check string "first is free" "first" owner;
   Fun.protect ~finally:(fun () -> Provider_admission.release_seat held) (fun () ->
-    let owner, taken = Provider_admission.take_first_seat_seq a (Seq.cons b never) in
+    let owner, taken = Provider_admission.take_first_seat a (Seq.cons b never) in
     check string "first full, second free" "next" owner;
     Provider_admission.release_seat taken;
     let stop = Seq.cons (Error "before dispatch") never in
@@ -1617,9 +1605,9 @@ let test_a_seat_knows_the_endpoint_that_gave_it () =
   let b = seat_config "http://seat-of-endpoint-b.test:1" in
   let undeclared = make_config ~base_url:"http://seat-of-endpoint-u.test:1" () in
   let owned = owned_scheduler () in
-  let _, seat_a = Provider_admission.take_first_seat (0, endpoint a) [] in
-  let _, seat_u = Provider_admission.take_first_seat (0, endpoint undeclared) [] in
-  let _, seat_owned = Provider_admission.take_first_seat (0, scheduler_source owned) [] in
+  let _, seat_a = take_first_seat (0, endpoint a) [] in
+  let _, seat_u = take_first_seat (0, endpoint undeclared) [] in
+  let _, seat_owned = take_first_seat (0, scheduler_source owned) [] in
   check bool "a's seat is a's" true (Provider_admission.seat_is_of_endpoint seat_a a);
   check bool "a's seat is not b's" false (Provider_admission.seat_is_of_endpoint seat_a b);
   check
@@ -1761,10 +1749,6 @@ let () =
             "a seat knows the endpoint that gave it"
             `Quick
             test_a_seat_knows_the_endpoint_that_gave_it
-        ; test_case
-            "asking without waiting takes the first free source"
-            `Quick
-            test_asking_without_waiting_takes_the_first_free_source
         ] )
     ; ( "call_deadline"
       , [ test_case

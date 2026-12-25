@@ -63,7 +63,7 @@ let wire_error_terminal_label wire_format =
 
 (* The label for a failure that is named by the [http_error] the stream returns
    for it. A provider condition declared inside the stream is returned
-   as [HttpError] ([http_error_of_stream_error] below), so its summary takes
+   as [HttpError] ([project_stream_error] below), so its summary takes
    this label from that returned error rather than
    [provider_reported_terminal_label], which names a returned
    [Provider_reported_error]. *)
@@ -245,8 +245,4 @@ let project_stream_error
     in
     without_diagnostic (Http_error.ProviderFailure
       { kind = Http_error.Capability_mismatch { capability = Some capability }; message })
-;;
-
-let http_error_of_stream_error ?wire_format serr =
-  (project_stream_error ?wire_format serr).error
 ;;

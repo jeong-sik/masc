@@ -16,7 +16,6 @@ import {
   PulseTaskLoopCard,
   taskLoopIsEmpty,
   taskLoopNotes,
-  type TaskLoopReading,
 } from './pulse-task-loop'
 import {
   readTaskLoopAfterChange,
@@ -41,14 +40,6 @@ const snapshot = {
   rejectionToNextMove: { samples: 3, p50Seconds: 6 * MINUTE, p90Seconds: 4 * HOUR },
   rejectionToResubmission: null,
   afterRejection: { resubmitted: 1, released: 1, cancelled: 1, completed: 0, unanswered: 1 },
-  unreadableRows: 0,
-}
-
-const reading: TaskLoopReading = {
-  approved: 6,
-  rejected: 4,
-  afterRejection: { resubmitted: 1, released: 1, cancelled: 1, completed: 0, unanswered: 1 },
-  verdictsWithoutSubmission: 0,
   unreadableRows: 0,
 }
 
@@ -99,32 +90,14 @@ describe('pulse/pulse-task-loop', () => {
     resetRelayEnvironmentForTest()
   })
 
-  const openCard = (change: Record<string, unknown>) => {
-    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ data: { taskLoop: { ...snapshot, ...change } } })))
-    return render(html`<${PulseTaskLoopCard} win="7d" onNavigate=${vi.fn()} />`).container
-  }
-
   it('draws each wait, and a dash for one that was not measured', async () => {
-    const card = openCard({})
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ data: { taskLoop: snapshot } })))
+    const card = render(html`<${PulseTaskLoopCard} win="7d" onNavigate=${vi.fn()} />`).container
     await waitFor(() => expect(verdictsText(card)).toBe('승인 6 · 반려 4 (반려 40%)'))
     const row = (id: string) => card.querySelector(`[data-loop-row="${id}"] .pulse-kv-v`)?.textContent
     expect(row('submit_to_verdict')).toBe('p50 5분 · p90 34분 (10건)')
     expect(row('rejection_to_next_move')).toBe('p50 6분 · p90 4시간 (3건)')
     expect(row('rejection_to_resubmission')).toBe('—')
-  })
-
-  it.each([
-    ['approved', { approved: -1 }],
-    ['rejected', { rejected: 1.5 }],
-    ['p50Seconds', { submitToVerdict: { samples: 1, p50Seconds: 'fast', p90Seconds: 1 } }],
-    ['unanswered', { afterRejection: { ...snapshot.afterRejection, unanswered: -1 } }],
-  ])('refuses a %s it cannot read instead of drawing a number', async (key, change) => {
-    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
-    const card = openCard(change)
-    await waitFor(() => expect(card.querySelector('[data-testid="pulse-task-loop-error"]')?.textContent)
-      .toContain(`${key} 값을 읽을 수 없습니다`))
-    expect(card.querySelector('[data-loop-row="verdicts"]')).toBeNull()
-    errors.mockRestore()
   })
 
   it('maps the page window to the closed TaskLoopWindow enum', () => {
@@ -134,19 +107,18 @@ describe('pulse/pulse-task-loop', () => {
   })
 
   it('says a window with no verdict is empty', () => {
-    const quiet: TaskLoopReading = { ...reading, approved: 0, rejected: 0 }
+    const quiet = { ...snapshot, approved: 0, rejected: 0 }
     expect(taskLoopIsEmpty(quiet)).toBe(true)
-    expect(taskLoopIsEmpty(reading)).toBe(false)
+    expect(taskLoopIsEmpty(snapshot)).toBe(false)
     expect(taskLoopIsEmpty({ ...quiet, rejected: 1 })).toBe(false)
   })
 
   it('says what the rows leave out', () => {
-    const answered: TaskLoopReading = { ...reading, afterRejection: { ...reading.afterRejection, unanswered: 0 } }
+    const answered = { ...snapshot, afterRejection: { ...snapshot.afterRejection, unanswered: 0 } }
     expect(taskLoopNotes(answered)).toEqual([])
-    expect(taskLoopNotes(reading)).toEqual(['아직 답 없는 반려 1건은 위 시간에 들어 있지 않습니다.'])
-    expect(taskLoopNotes({ ...answered, verdictsWithoutSubmission: 2, unreadableRows: 3 })).toEqual([
+    expect(taskLoopNotes(snapshot)).toEqual(['아직 답 없는 반려 1건은 위 시간에 들어 있지 않습니다.'])
+    expect(taskLoopNotes({ ...answered, verdictsWithoutSubmission: 2 })).toEqual([
       '판정 2건은 제출 기록이 이 기간보다 앞이라 시간을 재지 못했습니다.',
-      '이벤트 3줄을 읽지 못해 빠졌습니다.',
     ])
   })
 

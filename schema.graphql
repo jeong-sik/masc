@@ -2165,19 +2165,10 @@ type GoalVerificationRecord {
 
 union GoalVerificationResult = GoalVerificationLedgerError | GoalVerificationRecord
 
-enum GoalVerificationReviewKind {
-  PROOF
-}
-
 type GoalVerificationReviewRun implements Node {
   id: ID!
   runId: String!
-  goalId: String!
-  requestId: String!
-  criterion: GoalCriterion!
-  reviewKind: GoalVerificationReviewKind!
   authorityActor: String!
-  startedAt: Float!
   state: GoalVerificationRunState!
   goal: Goal
 }
@@ -2199,14 +2190,10 @@ type GoalVerificationReviewRunUnavailable {
   reason: VerificationRunUnavailableReason!
 }
 
-union GoalVerificationRow = GoalVerificationReviewRun | GoalVerificationScanSkipped
-
 type GoalVerificationRunCompleted {
   outcome: GoalVerificationOutcome!
   evaluatedVerdict: GoalEvaluatedVerdict
   evaluatorRuntime: String
-  elapsedSeconds: Float!
-  tools: [VerificationToolObservation!]!
 }
 
 type GoalVerificationRunRunning {
@@ -2214,17 +2201,6 @@ type GoalVerificationRunRunning {
 }
 
 union GoalVerificationRunState = GoalVerificationRunCompleted | GoalVerificationRunRunning
-
-type GoalVerificationRunsSnapshot {
-  generatedAt: String!
-  rows: [GoalVerificationRow!]!
-}
-
-type GoalVerificationScanSkipped {
-  runId: String!
-  startedAt: Float!
-  unavailable: GoalStoreUnavailable!
-}
 
 union GoalsResult = ApprovalQueueUnavailable | GoalStoreUnavailable | GoalTaskLinksUnavailable | GoalsSnapshot
 
@@ -6781,7 +6757,6 @@ type Query {
   verificationEvidence(taskId: String!, verificationId: String!): VerificationEvidence!
   verificationSummary: VerificationSummaryResult!
   verificationRequests(limit: Int, offset: Int, taskId: String, view: VerificationRequestsView!): VerificationRequestsResult!
-  goalVerificationRuns: GoalVerificationRunsSnapshot!
   laneRuns(cursor: String, laneId: String, limit: Int, runKind: LaneRunKind, status: LaneRunStatusFilter): [LaneRun!]!
   laneRunsPage(cursor: String, laneId: String, limit: Int, runKind: LaneRunKind, status: LaneRunStatusFilter): LaneRunPage!
   laneRun(runId: String!): LaneRunDetailResult!

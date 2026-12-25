@@ -168,18 +168,10 @@ let test_review_run_round_trips_through_node () =
           run: node(id: "%s") {
             __typename
             id
-            ... on GoalVerificationReviewRun { runId goalId goal { goalId } }
+            ... on GoalVerificationReviewRun { runId goal { goalId } }
           }
           skipped: node(id: "%s") { id }
           missing: node(id: "%s") { id }
-          goalVerificationRuns {
-            rows {
-              __typename
-              ... on Node { __isNode: __typename id }
-              ... on GoalVerificationReviewRun { runId }
-              ... on GoalVerificationScanSkipped { runId }
-            }
-          }
         }|}
       (run_gid "gvl-node-run") (run_gid "gvl-node-skipped")
       (run_gid "gvl-node-never-registered")
@@ -204,30 +196,7 @@ let test_review_run_round_trips_through_node () =
     ((data |> member "skipped") = `Null);
   Alcotest.(check bool)
     "an unknown run id" true
-    ((data |> member "missing") = `Null);
-  let row run_id =
-    match
-      data |> member "goalVerificationRuns" |> member "rows" |> to_list
-      |> List.find_opt (fun row -> row |> member "runId" = `String run_id)
-    with
-    | Some row -> row
-    | None -> Alcotest.failf "no goalVerificationRuns row has runId %s" run_id
-  in
-  let review = row "gvl-node-run" in
-  Alcotest.(check string)
-    "a review row answers a Node fragment inside the row union"
-    "GoalVerificationReviewRun"
-    (review |> member "__isNode" |> to_string);
-  Alcotest.(check string)
-    "with its global id" (run_gid "gvl-node-run")
-    (review |> member "id" |> to_string);
-  let skipped = row "gvl-node-skipped" in
-  Alcotest.(check string)
-    "the skipped row is the skipped scan" "GoalVerificationScanSkipped"
-    (skipped |> member "__typename" |> to_string);
-  Alcotest.(check bool)
-    "a skipped-scan row does not answer the Node fragment" true
-    (skipped |> member "__isNode" = `Null && skipped |> member "id" = `Null)
+    ((data |> member "missing") = `Null)
 
 let connection_query ~(goal : Goal_store.goal) ~args =
   Printf.sprintf
@@ -236,7 +205,7 @@ let connection_query ~(goal : Goal_store.goal) ~args =
           ... on Goal {
             verificationRuns%s {
               totalCount
-              edges { cursor node { id runId goalId } }
+              edges { cursor node { id runId } }
               pageInfo { hasNextPage endCursor }
             }
           }
@@ -316,7 +285,7 @@ let verdict_selection =
         completion {
           __typename
           ... on GoalProofProven {
-            verdict { verificationRunId verificationRun { __typename ... on GoalVerificationReviewRun { id runId goalId } ... on GoalVerificationReviewRunUnavailable { reason } } }
+            verdict { verificationRunId verificationRun { __typename ... on GoalVerificationReviewRun { id runId goal { goalId } } ... on GoalVerificationReviewRunUnavailable { reason } } }
           }
         }
       }
@@ -388,7 +357,7 @@ let test_proof_verdict_links_to_its_review_run () =
     (run |> member "id" |> to_string);
   Alcotest.(check string)
     "the run belongs to the Goal" goal.id
-    (run |> member "goalId" |> to_string);
+    (run |> member "goal" |> member "goalId" |> to_string);
   Alcotest.(check (list string))
     "the same run is in the Goal's connection" [ "gvl-link-run" ]
     (edge_run_ids (goal_json |> member "verificationRuns"));

@@ -30,16 +30,6 @@ let verification_infrastructure_stage_name = function
   | Vis_review_preparation -> "REVIEW_PREPARATION"
   | Vis_lookup_surface -> "LOOKUP_SURFACE"
 
-type goal_verification_review_kind =
-  | Gvrk_proof
-[@@deriving enumerate]
-
-let goal_verification_review_kind_of = function
-  | Goal_verification_run_registry.Proof -> Gvrk_proof
-
-let goal_verification_review_kind_name = function
-  | Gvrk_proof -> "PROOF"
-
 type goal_evaluated_verdict_decision =
   | Gevd_approved
   | Gevd_rejected
@@ -338,17 +328,7 @@ type goal_verification_run_completed_view = {
   gvr_outcome : Goal_verification_run_registry.outcome;
   gvr_evaluated_verdict : Goal_verification_run_registry.evaluated_verdict option;
   gvr_evaluator_runtime : string option;
-  gvr_elapsed_seconds : float;
-  gvr_tools : Verification_run_registry.tool_observation list;
 }
-
-let goal_verification_review_kind_typ =
-  Schema.enum "GoalVerificationReviewKind"
-    ~values:
-      (List.map
-         (fun v ->
-           Schema.enum_value (goal_verification_review_kind_name v) ~value:v)
-         all_of_goal_verification_review_kind)
 
 let goal_evaluated_verdict_decision_typ =
   Schema.enum "GoalEvaluatedVerdictDecision"
@@ -475,18 +455,6 @@ let goal_verification_run_completed_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (c : goal_verification_run_completed_view) ->
             c.gvr_evaluator_runtime)
-      ; Schema.field "elapsedSeconds"
-          ~typ:(Schema.non_null Schema.float)
-          ~args:Arg.[]
-          ~resolve:(fun _ (c : goal_verification_run_completed_view) ->
-            c.gvr_elapsed_seconds)
-      ; Schema.field "tools"
-          ~typ:
-            (Schema.non_null
-               (Schema.list (Schema.non_null verification_tool_observation_typ)))
-          ~args:Arg.[]
-          ~resolve:(fun _ (c : goal_verification_run_completed_view) ->
-            c.gvr_tools)
       ]
 
 let goal_verification_run_state_typ :
@@ -526,8 +494,7 @@ let goal_verification_review_run_total_count_doc =
   Printf.sprintf
     "Count of this Goal's review runs that the verification-run registry still \
      holds. Across every Goal the registry keeps the %d completed review runs \
-     with the newest startedAt and the runs still running in this server \
-     process. Older completed runs leave this count as newer ones complete. \
-     A restart drops the running ones until the verifier publishes them \
-     again."
+     that started last and the runs still running in this server process. \
+     Older completed runs leave this count as newer ones complete. A restart \
+     drops the running ones until the verifier publishes them again."
     Goal_verification_run_registry.max_completed_retained

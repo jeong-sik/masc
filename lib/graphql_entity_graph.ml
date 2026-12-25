@@ -337,36 +337,11 @@ let entity_graph : entity_graph_types =
                 ~args:Arg.[]
                 ~resolve:(fun _ (r : Goal_verification_run_registry.run) ->
                   r.run_id)
-            ; Schema.field "goalId"
-                ~typ:(Schema.non_null Schema.string)
-                ~args:Arg.[]
-                ~resolve:(fun _ (r : Goal_verification_run_registry.run) ->
-                  r.goal_id)
-            ; Schema.field "requestId"
-                ~typ:(Schema.non_null Schema.string)
-                ~args:Arg.[]
-                ~resolve:(fun _ (r : Goal_verification_run_registry.run) ->
-                  r.request_id)
-            ; Schema.field "criterion"
-                ~typ:(Schema.non_null Graphql_goal_fields.goal_criterion_typ)
-                ~args:Arg.[]
-                ~resolve:(fun _ (r : Goal_verification_run_registry.run) ->
-                  r.criterion)
-            ; Schema.field "reviewKind"
-                ~typ:(Schema.non_null Graphql_verification_runs.goal_verification_review_kind_typ)
-                ~args:Arg.[]
-                ~resolve:(fun _ (r : Goal_verification_run_registry.run) ->
-                  Graphql_verification_runs.goal_verification_review_kind_of r.review_kind)
             ; Schema.field "authorityActor"
                 ~typ:(Schema.non_null Schema.string)
                 ~args:Arg.[]
                 ~resolve:(fun _ (r : Goal_verification_run_registry.run) ->
                   r.authority_actor)
-            ; Schema.field "startedAt"
-                ~typ:(Schema.non_null Schema.float)
-                ~args:Arg.[]
-                ~resolve:(fun _ (r : Goal_verification_run_registry.run) ->
-                  r.started_at)
             ; Schema.field "state"
                 ~typ:(Schema.non_null Graphql_verification_runs.goal_verification_run_state_typ)
                 ~args:Arg.[]
@@ -375,15 +350,12 @@ let entity_graph : entity_graph_types =
                   | Goal_verification_run_registry.Running ->
                       Graphql_verification_runs.gvr_state_as_running ()
                   | Goal_verification_run_registry.Completed
-                      { outcome; evaluated_verdict; evaluator_runtime;
-                        elapsed_s; tools } ->
+                      { outcome; evaluated_verdict; evaluator_runtime; _ } ->
                       Graphql_verification_runs.gvr_state_as_completed
                         {
                           Graphql_verification_runs.gvr_outcome = outcome;
                           gvr_evaluated_verdict = evaluated_verdict;
                           gvr_evaluator_runtime = evaluator_runtime;
-                          gvr_elapsed_seconds = elapsed_s;
-                          gvr_tools = tools;
                         })
             ; Schema.io_field "goal"
                 ~typ:self.eg_goal.Graphql_nodes.typ
@@ -834,8 +806,8 @@ let entity_graph : entity_graph_types =
             ; Schema.io_field
                 ~doc:
                   "Relay cursor connection over this Goal's review runs that \
-                   the verification-run registry still holds, newest first \
-                   by (startedAt, runId)."
+                   the verification-run registry still holds, newest start \
+                   first, then larger runId first."
                 "verificationRuns"
                 ~typ:
                   (Schema.non_null goal_verification_review_run_connection_typ)
@@ -1005,8 +977,6 @@ let entity_graph : entity_graph_types =
 let goal_typ = entity_graph.eg_goal.Graphql_nodes.typ
 let task_typ = entity_graph.eg_task.Graphql_nodes.typ
 let verification_run_typ = entity_graph.eg_verification_run.Graphql_nodes.typ
-let goal_verification_review_run_typ =
-  entity_graph.eg_goal_verification_review_run.Graphql_nodes.typ
 
 let keeper_edge : (Graphql_request_context.ctx, Graphql_keepers.keeper) Graphql_node_ref.pointed =
   { typ = entity_graph.eg_keeper.Graphql_nodes.typ

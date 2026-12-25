@@ -1,12 +1,5 @@
 (** GraphQL types for the parts of a verification run, of a Task and of a Goal: tools, stages, outcomes, and state. *)
 
-type goal_verification_review_kind =
-  | Gvrk_proof
-[@@deriving enumerate]
-
-val goal_verification_review_kind_of :
-  Goal_verification_run_registry.review_kind -> goal_verification_review_kind
-
 type verification_run_unavailable_reason = Vru_absent [@@deriving enumerate]
 
 val verification_run_result_typ :
@@ -50,12 +43,7 @@ type goal_verification_run_completed_view = {
   gvr_outcome : Goal_verification_run_registry.outcome;
   gvr_evaluated_verdict : Goal_verification_run_registry.evaluated_verdict option;
   gvr_evaluator_runtime : string option;
-  gvr_elapsed_seconds : float;
-  gvr_tools : Verification_run_registry.tool_observation list;
 }
-
-val goal_verification_review_kind_typ :
-  (Graphql_request_context.ctx, goal_verification_review_kind option) Gql_field_error.Schema.typ
 
 val goal_verification_run_state_typ :
   (Graphql_request_context.ctx, [ `GoalVerificationRunState ]) Gql_field_error.Schema.abstract_typ

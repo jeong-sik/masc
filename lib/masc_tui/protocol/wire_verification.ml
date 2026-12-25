@@ -258,7 +258,7 @@ type harness_verdict_row = {
   reason : string;
   evaluator_runtime : string;
   fallback_reason : string option;
-  notes_hash : string;
+  notes_hash : Agent_core_sha256.t;
 }
 
 type harness_calibration = {
@@ -287,19 +287,6 @@ type harness_health = {
   recent_verdicts : harness_verdict_row list;
   unreadable_verdicts_count : int;
 }
-
-let is_valid_notes_hash s =
-  let len = String.length s in
-  if len <> 64 then false
-  else
-    let rec loop i =
-      if i = 64 then true
-      else
-        let c = s.[i] in
-        if (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') then loop (i + 1)
-        else false
-    in
-    loop 0
 
 let harness_rail_status_to_string = function
   | Harness_health_graphql_t.HEALTHY -> "healthy"
@@ -336,6 +323,12 @@ let decode_harness_verdict_row_graphql
     (row : Harness_health_graphql_t.harness_verdict_row) :
     (harness_verdict_row, string) result =
   let* timestamp = require_finite_float "recentVerdicts[].timestamp" row.timestamp in
+  let* notes_hash =
+    Agent_core_sha256.of_hex row.notes_hash
+    |> Result.map_error (fun error ->
+           "harnessHealth.recentVerdicts[].notesHash: "
+           ^ Agent_core_sha256.hex_error_to_string error)
+  in
   let task_id = String.trim row.task_id in
   if String.equal task_id "" then
     Error "harnessHealth.recentVerdicts[].taskId must not be blank"
@@ -363,7 +356,7 @@ let decode_harness_verdict_row_graphql
         reason = row.reason;
         evaluator_runtime = row.evaluator_runtime;
         fallback_reason;
-        notes_hash = String.trim row.notes_hash;
+        notes_hash;
       }
 
 let decode_harness_health json =

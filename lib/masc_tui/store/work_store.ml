@@ -266,7 +266,7 @@ let preserve_harness_selection previous next =
           (fun (v : Wire_verification.harness_verdict_row) ->
             String.equal v.task_id selected.task_id
             && Float.equal v.timestamp selected.timestamp
-            && String.equal v.notes_hash selected.notes_hash)
+            && Agent_core_sha256.equal v.notes_hash selected.notes_hash)
           (filtered_harness_verdicts next)
       in
       let harness_scroll_offset =

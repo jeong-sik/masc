@@ -364,7 +364,7 @@ type post_request =
       expected_workspace : Wire_common.expected_workspace;
     }
   | Post_harness_overrule of {
-      notes_hash : string;
+      notes_hash : Agent_core_sha256.t;
       verdict : [ `Approve | `Reject ];
       reason : string;
     }
@@ -1274,7 +1274,7 @@ let post_request_body = function
       in
       `Assoc
         [
-          ("notes_hash", `String notes_hash);
+          ("notes_hash", `String (Agent_core_sha256.to_hex notes_hash));
           ("verdict", `String verdict_str);
           ("reason", `String reason);
         ]

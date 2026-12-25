@@ -3,4 +3,4 @@
 (library
  (name masc_tui_core)
  (wrapped true)
- (libraries mtime.clock.os))
+ (libraries masc.agent_core.digest mtime.clock.os))

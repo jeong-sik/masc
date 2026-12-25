@@ -4034,9 +4034,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
     true
     (Option.is_none m_vrej_done.inline_modal
      && Option.is_none m_vrej_done.nav.overlay);
-  let valid_hash64 =
-    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-  in
+  let valid_hash64 = Agent_core_sha256.digest_string "notes of task-100" in
   let m_hov_no_hh, _ = step m_vdive (char_key "h") in
   Alcotest.(check bool)
     "Verification_inspector [h] warns instead of opening empty modal when no harness verdict"
@@ -4115,7 +4113,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
                    };
                _;
              }
-           when String.equal notes_hash valid_hash64 ->
+           when Agent_core_sha256.equal notes_hash valid_hash64 ->
              true
          | _ -> false)
        cmds_hov);
@@ -16284,8 +16282,7 @@ let test_ux_batch2_modals_settings_overlays () =
             reason = "";
             evaluator_runtime = "claude";
             fallback_reason = None;
-            notes_hash =
-              "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+            notes_hash = Agent_core_sha256.digest_string "notes of tk-sample";
           };
         ];
       unreadable_verdicts_count = 0;
@@ -16314,7 +16311,11 @@ let test_ux_batch2_modals_settings_overlays () =
 
   let first = List.hd hh_valid_sample.recent_verdicts in
   let second =
-    { first with task_id = "tk-new"; notes_hash = String.make 64 'f' }
+    {
+      first with
+      task_id = "tk-new";
+      notes_hash = Agent_core_sha256.digest_string "notes of tk-new";
+    }
   in
   let apply_verdicts (m : Model.t) recent_verdicts =
     let reply = Msg.Reply_harness_health (Ok { hh_valid_sample with recent_verdicts }) in
@@ -18580,9 +18581,7 @@ let test_ux_sweep_12_fixes () =
     true (m_gd_back.nav.zoomed && m_gd_back.nav.pane_index = 1);
 
   (* === 8. Harness_overrule auto-seed + missing-hash block + Schedule_form prefill === *)
-  let hash64 =
-    "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
-  in
+  let hash64 = Agent_core_sha256.digest_string "notes of tk-1" in
   let m_gd_nohh_h, _ = step m_gd (char_k "h") in
   Alcotest.(check bool) "Item 8: Zoomed Goal [h] without harness verdict warns, no empty modal"
     true
@@ -18888,12 +18887,8 @@ let test_ux_sweep_12_fixes () =
   let _, reject_stale = Update_nav_submit.submit_inline_modal ~now:t0 waiting in
   Alcotest.(check int) "an open rejection form rechecks shelf life" 0 (List.length reject_stale);
   (* 9f. Finding #8: Goal_dive [h] prioritizes selected task's hash over first task *)
-  let hash_tk1 =
-    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-  in
-  let hash_tk2 =
-    "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-  in
+  let hash_tk1 = Agent_core_sha256.digest_string "notes of tk-1" in
+  let hash_tk2 = Agent_core_sha256.digest_string "notes of tk-2" in
   let mk_hv tid h : Wire_verification.harness_verdict_row =
     {
       timestamp = 1000.0;
@@ -18946,12 +18941,11 @@ let test_ux_sweep_12_fixes () =
     fst (step m1 (mk_key Keymap.Input.Down))
   in
   let m_gd_two_h, _ = step m_gd_two (char_k "h") in
-  Alcotest.(check string)
+  Alcotest.(check bool)
     "Item 8 (Finding #8): Zoomed Goal [h] on selected tk-2 seeds tk-2's hash (not tk-1)"
-    hash_tk2
-    (match m_gd_two_h.nav.overlay with
-     | Some (Nav.Inline_action (Nav.Harness_overrule hash)) -> hash
-     | _ -> "");
+    true
+    (Option.equal Nav.equal_overlay m_gd_two_h.nav.overlay
+       (Some (Nav.Inline_action (Nav.Harness_overrule hash_tk2))));
   Alcotest.(check (option string))
     "P3: open_harness_overrule_for_context focuses 'reason' field dynamically"
     (Some "reason")

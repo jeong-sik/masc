@@ -7333,18 +7333,10 @@ let test_connector_server_rows_decode () =
     [ {|{"state":"INVALID","reason":null}|}; "null" ]
 
 let test_wave3_live_wire_codecs () =
-  (* Surface 2: Harness health + strict 64-hex notes_hash + Verification Evidence/Summary/Rocq + Activity + Runtime Trace + Keeper Logs *)
+  (* Surface 2: Harness health + Verification Evidence/Summary/Rocq + Activity + Runtime Trace + Keeper Logs *)
   let valid_hash =
     "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
   in
-  Alcotest.(check bool) "valid 64 lowercase hex" true
-    (Wire_verification.is_valid_notes_hash valid_hash);
-  Alcotest.(check bool) "rejects uppercase hex" false
-    (Wire_verification.is_valid_notes_hash (String.uppercase_ascii valid_hash));
-  Alcotest.(check bool) "rejects 63-char hex" false
-    (Wire_verification.is_valid_notes_hash (String.sub valid_hash 0 63));
-  Alcotest.(check bool) "rejects non-hex" false
-    (Wire_verification.is_valid_notes_hash (String.make 64 'z'));
   (* The TUI reads harnessHealth over GraphQL (#57836), so the reply is a
      typed [Harness_health_graphql_t.query_root] encoded with [atdgen] inside
      the GraphQL [data] envelope, as the test_app stub does (#57860). *)
@@ -7418,7 +7410,7 @@ let test_wave3_live_wire_codecs () =
   Alcotest.(check string) "harness verdict" "approve"
     (Wire_verification.harness_verdict_label (List.hd hh.recent_verdicts));
   Alcotest.(check string) "harness notes_hash exact" valid_hash
-    (List.hd hh.recent_verdicts).notes_hash;
+    (Agent_core_sha256.to_hex (List.hd hh.recent_verdicts).notes_hash);
   let vev =
     expect_ok "decode_verification_evidence"
       (Wire_verification.decode_verification_evidence

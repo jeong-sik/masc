@@ -5,6 +5,7 @@
  (modules test_protocol_net)
  (libraries
   bigstringaf
+  masc.agent_core.digest
   decompress.de
   decompress.gz
   masc_tui_core

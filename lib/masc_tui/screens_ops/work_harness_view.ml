@@ -136,7 +136,9 @@ let render_harness ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                   | Wire_verification.Harness_reject -> Theme.Status_critical
                 in
                 {
-                  Table.id = Printf.sprintf "%d:%s:%s" i v.task_id v.notes_hash;
+                  Table.id =
+                    Printf.sprintf "%d:%s:%s" i v.task_id
+                      (Agent_core_sha256.to_hex v.notes_hash);
                   cells =
                     [
                       ( "verdict"

@@ -6366,8 +6366,8 @@ let test_wave2_100pct_menu_reachability_matrix () =
   Alcotest.(check bool) "an unreadable binding store arms nothing" true
     (Option.is_none m_unreadable_asked.Model.unbind_armed);
 
-  (* 5f. Harness_overrule dive callsites refuse empty modal when no 64-hex verdict is linked,
-     and reject 63-hex & task IDs while accepting exact 64-hex *)
+  (* 5f. Harness_overrule dive callsites refuse empty modal when no verdict is linked,
+     and submit sends the hash the form was opened for *)
   let m_vdive_check =
     {
       base with
@@ -6391,9 +6391,10 @@ let test_wave2_100pct_menu_reachability_matrix () =
       ("Zoomed Work > Tasks [h] warns instead of opening empty modal", m_tdive_check, char_key "h");
       ("Zoomed Work > Tasks [X] warns instead of opening empty modal", m_tdive_check, char_key ~shift:true "X");
     ];
-  let open_overrule hash_val =
+  let judged = Agent_core_sha256.digest_string "judged notes" in
+  let overrule =
     let m_ho, _ =
-      Nav_forms.open_inline_modal base (Nav.Harness_overrule hash_val)
+      Nav_forms.open_inline_modal base (Nav.Harness_overrule judged)
     in
     {
       m_ho with
@@ -6403,28 +6404,13 @@ let test_wave2_100pct_menu_reachability_matrix () =
           m_ho.inline_modal;
     }
   in
-  let hash63 = String.make 63 'a' in
-  let hash64 =
-    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-  in
-  List.iter
-    (fun (label, bad_val) ->
-      let m_err, bad_cmds = step (open_overrule bad_val) (mk_key Keymap.Input.Enter) in
-      Alcotest.(check int) (label ^ " emits 0 cmds") 0 (List.length bad_cmds);
-      Alcotest.(check bool) (label ^ " shows 64-hex modal error") true
-        (match m_err.inline_modal with
-        | Some (md : Model.inline_modal_state) ->
-            Option.equal String.equal md.error
-              (Some "notes_hash must be 64 lowercase hex characters")
-        | None -> false))
-    [ ("non-hex task ID", "task-123"); ("63-char hex", hash63) ];
-  let _, ok_cmds = step (open_overrule hash64) (mk_key Keymap.Input.Enter) in
-  Alcotest.(check bool) "Harness_overrule accepts valid 64-char lowercase hex"
+  let _, ok_cmds = step overrule (mk_key Keymap.Input.Enter) in
+  Alcotest.(check bool) "Harness_overrule sends the hash it was opened for"
     true
     (List.exists
        (function
          | Cmd.Http_post { req = Cmd.Post_harness_overrule { notes_hash; _ }; _ }
-           when String.equal notes_hash hash64 ->
+           when Agent_core_sha256.equal notes_hash judged ->
              true
          | _ -> false)
        ok_cmds);
@@ -6642,10 +6628,8 @@ let test_wave2_100pct_menu_reachability_matrix () =
 
 let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
   let base = populated_model ~cols:140 ~rows:30 ~lang:Say.Lang_en () in
-  let valid_hash =
-    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-  in
-  (* 2. Surface 2: Work_harness valid vs invalid notes_hash pre-seeding & Verification_inspector 4 tabs *)
+  let judged = Agent_core_sha256.digest_string "judged notes" in
+  (* 2. Surface 2: Work_harness notes_hash pre-seeding & Verification_inspector 4 tabs *)
   let hh_snap : Wire_verification.harness_health =
     {
       generated_at = 1795254000.0;
@@ -6673,27 +6657,15 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
         [
           {
             timestamp = 1795253900.0;
-            task_id = "task-valid";
-            task_title = "Valid hash verdict";
+            task_id = "task-judged";
+            task_title = "Judged task";
             agent_name = "alpha";
             gate = "completion";
             decision = Wire_verification.Harness_reject;
             reason = "";
             evaluator_runtime = "opus";
             fallback_reason = None;
-            notes_hash = valid_hash;
-          };
-          {
-            timestamp = 1795253800.0;
-            task_id = "task-bad";
-            task_title = "Bad hash verdict";
-            agent_name = "beta";
-            gate = "completion";
-            decision = Wire_verification.Harness_reject;
-            reason = "";
-            evaluator_runtime = "opus";
-            fallback_reason = None;
-            notes_hash = "not-a-valid-64-hex";
+            notes_hash = judged;
           };
         ];
       unreadable_verdicts_count = 0;
@@ -6710,15 +6682,9 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
     }
   in
   let m_hh_y, _ = step m_hh (char_key "y") in
-  Alcotest.(check bool) "Work_harness [y] pre-seeds valid 64-hex notes_hash" true
+  Alcotest.(check bool) "Work_harness [y] pre-seeds the selected verdict's notes_hash" true
     (Option.equal Nav.equal_overlay m_hh_y.nav.overlay
-       (Some (Nav.Inline_action (Nav.Harness_overrule valid_hash))));
-  let m_hh_bad = fst (step m_hh (mk_key Keymap.Input.Down)) in
-  let m_hh_bad_n, _ = step m_hh_bad (char_key "n") in
-  Alcotest.(check bool)
-    "Work_harness [n] refuses empty modal when notes_hash is invalid (warns instead)"
-    true
-    (Option.is_none m_hh_bad_n.nav.overlay && Option.is_some m_hh_bad_n.toast);
+       (Some (Nav.Inline_action (Nav.Harness_overrule judged))));
 
   let harness_reply model reply =
     fst

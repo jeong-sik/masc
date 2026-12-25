@@ -87,7 +87,7 @@ type inline_action_kind =
   | Btw_query
   | Gate_reject of string
   | Verification_reject of string
-  | Harness_overrule of string
+  | Harness_overrule of Agent_core_sha256.t
   | Task_cancel of string
   | Goal_drop of string
   | Schedule_form

@@ -898,13 +898,13 @@ let copy_hash ~now (m : Model.t) =
               && Nav.equal_work_tab m.work.active_tab Nav.Work_harness
             then
               match Work_store.selected_harness_verdict m.work with
-              | Some v when not (String.equal (String.trim v.notes_hash) "") ->
+              | Some v ->
                   ( Model.with_toast ~now ~level:Model.Toast_info
                       (Say.make ~ko:"notes_hash 복사됨"
                          ~en:"Copied notes_hash")
                       m
-                  , [ Cmd.Copy_clipboard v.notes_hash ] )
-              | Some _ | None -> (m, [])
+                  , [ Cmd.Copy_clipboard (Agent_core_sha256.to_hex v.notes_hash) ] )
+              | None -> (m, [])
             else (m, []))
 
 let copy_public_url ~now (m : Model.t) =

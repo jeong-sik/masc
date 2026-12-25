@@ -81,7 +81,7 @@ type inline_action_kind =
   | Btw_query
   | Gate_reject of string
   | Verification_reject of string
-  | Harness_overrule of string
+  | Harness_overrule of Agent_core_sha256.t
   | Task_cancel of string
   | Goal_drop of string
   | Schedule_form
@@ -616,13 +616,13 @@ let equal_inline_action_kind a b =
         true
     | Gate_reject x, Gate_reject y
     | Verification_reject x, Verification_reject y
-    | Harness_overrule x, Harness_overrule y
     | Task_cancel x, Task_cancel y
     | Goal_drop x, Goal_drop y
     | Github_token_form x, Github_token_form y
     | Keeper_clear_form x, Keeper_clear_form y
     | Keeper_operator_note_form x, Keeper_operator_note_form y ->
         String.equal x y
+    | Harness_overrule x, Harness_overrule y -> Agent_core_sha256.equal x y
     | Discord_reply_form a, Discord_reply_form b ->
         String.equal a.keeper b.keeper && String.equal a.chat_id b.chat_id
         && Option.equal String.equal a.guild_id b.guild_id

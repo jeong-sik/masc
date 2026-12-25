@@ -260,8 +260,8 @@ let test_fail_closed_on_errors_blank_task_id_and_malformed () =
   (match Wire_verification.decode_harness_health err_env with
   | Ok _ -> Alcotest.fail "expected GraphQL errors to fail closed"
   | Error msg -> Alcotest.(check string) "error message" "denied" msg);
-  let blank_task =
-    Yojson.Safe.from_string
+  let answer ~task_id ~notes_hash =
+    Printf.sprintf
       {|{"data":{"harnessHealth":{
           "generatedAt":1700000000.0,
           "scopeNote":"note",
@@ -270,14 +270,20 @@ let test_fail_closed_on_errors_blank_task_id_and_malformed () =
             "falsePositiveCount":0,"falseNegativeCount":0,"agreementRate":0.0,"fallbackCount":0,
             "distinctRuntimeCount":0,"verdictsWithGeneratorRuntime":0,"distinctRuntimeRate":null,
             "recentFallbackReasons":[],"unreadableRecordCount":0},
-          "recentVerdicts":[{"timestamp":1.0,"taskId":"   ","taskTitle":"t","agentName":"a",
+          "recentVerdicts":[{"timestamp":1.0,"taskId":"%s","taskTitle":"t","agentName":"a",
             "gate":"STRUCTURED_TOOL","decision":"APPROVE","reason":"","evaluatorRuntime":"r",
-            "fallbackReason":null,"notesHash":""}],
+            "fallbackReason":null,"notesHash":"%s"}],
           "recentVerdictsUnreadableCount":0}}}|}
+      task_id notes_hash
+    |> Yojson.Safe.from_string |> Wire_verification.decode_harness_health
   in
-  (match Wire_verification.decode_harness_health blank_task with
-  | Ok _ -> Alcotest.fail "expected blank taskId to fail closed"
-  | Error _ -> ());
+  let digest = String.make 64 'a' in
+  Alcotest.(check bool) "one verdict is read" true
+    (Result.is_ok (answer ~task_id:"task" ~notes_hash:digest));
+  Alcotest.(check bool) "blank taskId fails closed" true
+    (Result.is_error (answer ~task_id:"   " ~notes_hash:digest));
+  Alcotest.(check bool) "a notesHash that is no SHA-256 fails closed" true
+    (Result.is_error (answer ~task_id:"task" ~notes_hash:"aaaa"));
   let unknown_enum =
     Yojson.Safe.from_string
       {|{"data":{"harnessHealth":{

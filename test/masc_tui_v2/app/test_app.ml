@@ -4749,7 +4749,7 @@ let test_harness_followup_preserves_undrained_sample () =
                       reason = "";
                       evaluator_runtime = "";
                       fallback_reason = None;
-                      notes_hash = "";
+                      notes_hash = String.make 64 'a';
                     };
                   ];
                 recent_verdicts_unreadable_count = 0;

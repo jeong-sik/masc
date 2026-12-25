@@ -113,7 +113,7 @@ type harness_verdict_row = {
   reason : string;
   evaluator_runtime : string;
   fallback_reason : string option;
-  notes_hash : string;
+  notes_hash : Agent_core_sha256.t;
 }
 
 val harness_verdict_decision_to_string : harness_verdict_decision -> string
@@ -151,10 +151,6 @@ type harness_health = {
   recent_verdicts : harness_verdict_row list;
   unreadable_verdicts_count : int;
 }
-
-val is_valid_notes_hash : string -> bool
-(** Strict 64-character lowercase hexadecimal validator matching server
-    [POST /api/v1/dashboard/harness-label]. *)
 
 val decode_harness_health : Yojson.Safe.t -> (harness_health, string) result
 

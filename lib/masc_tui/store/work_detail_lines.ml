@@ -60,11 +60,8 @@ let harness_verdict_detail_lines ~width (m : Model.t) : Detail_text.styled_line 
             (Detail_text.wrap_lines ~width:w
                ("Fallback reason: " ^ Chat_secrets.scrub_secrets_in_text r))
       | None -> push "Fallback reason: none");
-      let hash_valid = Wire_verification.is_valid_notes_hash v.notes_hash in
-      push ~tone:(if hash_valid then Detail_text.Line_ok else Detail_text.Line_warn)
-        (Printf.sprintf "notes_hash (%s): %s"
-           (if hash_valid then "valid 64-hex" else "invalid/missing")
-           (if String.equal v.notes_hash "" then "-" else v.notes_hash)));
+      push ~tone:Detail_text.Line_ok
+        ("notes_hash (valid 64-hex): " ^ Agent_core_sha256.to_hex v.notes_hash));
   (match sample with
   | Some hh ->
       let c = hh.calibration in

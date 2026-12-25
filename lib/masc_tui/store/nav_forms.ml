@@ -211,17 +211,13 @@ let open_harness_overrule_for_context ~verdict ~now (m : Model.t) =
         m
     , [] )
   else
-  let valid_hash_of (v : Wire_verification.harness_verdict_row) =
-    if Wire_verification.is_valid_notes_hash v.notes_hash then Some v.notes_hash
-    else None
-  in
   let find_hash_for_task_ids task_ids =
     if task_ids = [] then None
     else
       List.find_map
         (fun (hv : Wire_verification.harness_verdict_row) ->
           if List.exists (String.equal hv.task_id) task_ids then
-            valid_hash_of hv
+            Some hv.notes_hash
           else None)
         (Work_store.harness_verdicts_list m.work)
   in
@@ -245,7 +241,7 @@ let open_harness_overrule_for_context ~verdict ~now (m : Model.t) =
         match m.nav.workspace, m.work.active_tab with
         | Nav.Work, Nav.Work_harness -> (
             match Work_store.selected_harness_verdict m.work with
-            | Some hv -> valid_hash_of hv
+            | Some hv -> Some hv.notes_hash
             | None -> None)
         | Nav.Work, Nav.Work_pipeline ->
             if Pane_layout.is_work_goal_zoomed m then (

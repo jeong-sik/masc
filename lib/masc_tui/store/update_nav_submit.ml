@@ -243,28 +243,23 @@ let submit_inline_modal ~now (m : Model.t) =
                   (Modal_form.modal_field_value ~key:"verdict" modal)
               in
               let reason = Modal_form.modal_field_value ~key:"reason" modal in
-              if not (Wire_verification.is_valid_notes_hash notes_hash) then
-                set_modal_error
-                  "notes_hash must be 64 lowercase hex characters"
-              else
-                match verdict_raw with
-                | "approve" | "reject" ->
-                    let verdict =
-                      if String.equal verdict_raw "reject" then `Reject
-                      else `Approve
-                    in
-                    ( mark_submitting m
-                    , [
-                        Cmd.Http_post
-                          {
-                            epoch = m.epoch;
-                            req =
-                              Cmd.Post_harness_overrule
-                                { notes_hash; verdict; reason };
-                          };
-                      ] )
-                | _ ->
-                    set_modal_error "Verdict must be 'approve' or 'reject'")
+              match verdict_raw with
+              | "approve" | "reject" ->
+                  let verdict =
+                    if String.equal verdict_raw "reject" then `Reject
+                    else `Approve
+                  in
+                  ( mark_submitting m
+                  , [
+                      Cmd.Http_post
+                        {
+                          epoch = m.epoch;
+                          req =
+                            Cmd.Post_harness_overrule
+                              { notes_hash; verdict; reason };
+                        };
+                    ] )
+              | _ -> set_modal_error "Verdict must be 'approve' or 'reject'")
           | Nav.Task_cancel task_id -> (
               let reason_raw = Modal_form.modal_field_value ~key:"reason" modal in
               let reason =

@@ -82,7 +82,8 @@ let inline_action_title ~lang (kind : Nav.inline_action_kind) =
   | Nav.Verification_reject id ->
       Say.resolve lang
         (Say.make ~ko:("검증 거절 · " ^ id) ~en:("Verification Reject · " ^ id))
-  | Nav.Harness_overrule id ->
+  | Nav.Harness_overrule notes_hash ->
+      let id = Agent_core_sha256.to_hex notes_hash in
       Say.resolve lang
         (Say.make ~ko:("판정 재정의 · " ^ id) ~en:("Harness Overrule · " ^ id))
   | Nav.Task_cancel id ->

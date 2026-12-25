@@ -1124,11 +1124,6 @@ let modal_field_help ~key =
   | "verdict" ->
       Some
         (Say.make ~ko:"허용: approve | reject" ~en:"Allowed: approve | reject")
-  | "notes_hash" ->
-      Some
-        (Say.make
-           ~ko:"64자리 소문자 16진수 해시"
-           ~en:"64 lowercase hex characters")
   | "recurrence" ->
       Some
         (Say.make

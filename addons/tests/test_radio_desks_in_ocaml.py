@@ -1,0 +1,376 @@
+"""What the operator does on the radio's pages, as Python (addons/radio/voice_desk.py and
+station_settings.py) and OCaml (Radio_voices.Desk and Radio_station.Desk) answer it. The
+voices are those of test_radio_voices_in_ocaml: programs and a server on this computer."""
+from __future__ import annotations
+
+import asyncio
+from collections import Counter
+import json
+from pathlib import Path
+import random
+import shutil
+import sys
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE), str(HERE.parent), str(HERE.parent / "radio")]
+import test_radio_voices_in_ocaml as voices  # noqa: E402  Skips this file without aiohttp.
+import aiohttp  # noqa: E402
+import test_radio_edits_in_ocaml as edits  # noqa: E402
+import test_radio_station_in_ocaml as stations  # noqa: E402
+import test_radio_store_in_ocaml as records  # noqa: E402
+from inputs import Refusal  # noqa: E402
+from models import LiveConfig, SpeechProfile, StationConfig  # noqa: E402
+from station_settings import StationSettings, _encode  # noqa: E402
+from test_radio_briefs_in_ocaml import Driver  # noqa: E402
+import tomllib  # noqa: E402
+import voice  # noqa: E402
+from voice_desk import VoiceDesk  # noqa: E402
+
+type Json = voices.Json
+type Step = list[Json] | str
+
+VISITS = 60
+ENVELOPE = 4096
+LAST = "the last"
+STATUS: Json = {"action": "status"}
+ROUTES: tuple[Json, ...] = (
+    "supertonic", "runtime", "eleven_flash_v2_5", {"model": "eleven_flash_v2_5", "voice": "default"},
+    {"model": "eleven_flash_v2_5", "voice": "warm"}, {"model": "eleven_v4_turbo"},
+    {"model": "eleven_v4_turbo", "voice": "warm"}, {"model": "eleven_v4_turbo", "voice": "nobody"},
+    {"model": "runtime"}, {"model": "supertonic", "voice": "M3"}, {"model": "studio-box", "voice": "low"},
+    {"model": "studio-box"}, {"model": "runtime", "voice": "warm"}, "no-such-model")
+WRONG: tuple[Json, ...] = (
+    {}, {"action": "sing"}, {"action": "status", "speaker": "sangsu"}, {"action": "save"}, {"action": 5},
+    {"action": "preview_result", "preview_id": "0" * 64}, {"action": "preview_result", "preview_id": "short"},
+    {"action": "save", "revision": "0" * 64, "speaker": "sangsu", "profile": {},
+     "values": [{"key": "name", "text": "b"}]})
+WRONG_PREVIEWS: tuple[dict[str, Json], ...] = (
+    {"speaker": "nobody"}, {"route": {"model": "studio-box"}}, {"route": "no-such-model"}, {"text": "소식 " * 40},
+    {"text": "[크게] 안녕"}, {"allow_paid": 1}, {"backchannel": "yes"}, {"loud": True}, {"revision": "0" * 64},
+    {"route": "runtime"}, {"route": {"model": "eleven_v4_turbo", "voice": "nobody"}, "allow_paid": True})
+WRONG_VALUES: tuple[Json, ...] = (
+    [], [{"key": "name"}], [{"key": "name", "text": "둘", "integer": 2}], [{"text": "이름 없음"}], ["name"],
+    [{"key": "name", "text": 5}], [{"key": "name", "boolean": True}], [{"key": "name", "size": 5}],
+    [{"key": "pre_break_seconds", "integer": 40.5}], [{"key": "channels", "text": "x"}])
+
+
+# -- What the operator finds. --
+
+
+def station_file(rng: random.Random) -> tuple[edits.Document, str]:
+    """One line for each setting, as Python needs it to change them, and comments."""
+    document = edits.some_station(rng)
+    settings, participants = document["station"], document["participants"]
+    assert isinstance(settings, dict) and isinstance(participants, dict)
+    settings.setdefault("name", "연습 방송국")
+    for key in [key for key in settings if key.endswith("_timeout_seconds")]:
+        # Nobody waits here for a voice that is slow because the computer is busy.
+        del settings[key]
+    speech = StationConfig._parse_station_doc(document).speech
+    parts = [f"{key} = {stations.toml(value)}\n" for key, value in document.items()
+             if key not in ("station", "participants")]
+    parts.append("# the station\n[station]\n")
+    parts += [f"{key} = {_encode(value) if isinstance(value, bool | int | str) else stations.toml(value)} # {key}\n"
+              for key, value in settings.items()]
+    parts.append("\n[participants]\n")
+    parts += [f"{key} = {stations.toml(value)}\n" for key, value in participants.items() if key != "speech"]
+    for who, profile in speech.items():
+        lines = "".join(f"{key} = {stations.toml(value)}\n" for key, value in profile.document().items())
+        parts.append(f'\n# how {who} speaks\n[participants.speech."{who}"]\n{lines}')
+    return document, "".join(parts)
+
+
+def some_numbers(rng: random.Random) -> dict[str, Json]:
+    names = {name: letter * 20 for name, letter in zip(
+        (*stations.KEEPERS, "warm", "default", "bad name", "two..dots", " blanks "), "ABCDEFGHIJKLM", strict=True)}
+    numbers: dict[str, Json] = {name: number for name, number in names.items() if rng.random() < 0.8}
+    return numbers | {"short": "x", "number": 5}
+
+
+def presets(model: Path) -> None:
+    folder = model / "voice_styles"
+    (folder / "folder.json").mkdir(parents=True)
+    for name in ("M3.json", "F1.json", "F2.txt", "-F3.json", "a b.json"):
+        (folder / name).write_text("{}")
+    (folder / "linked.json").symlink_to(folder / "F1.json")
+
+
+# -- What the operator does. --
+
+
+def some_words(rng: random.Random) -> str:
+    if rng.random() < 0.05:
+        return rng.choice(("", "소식 " * 40, "[크게] 안녕", "https://example.org/a"))
+    kinds = {"eleven": rng.choice(("good", "good", "slow", "none", "401")),
+             "masc": rng.choice(("good", "good", "fails")), "preset": rng.choice(("sound", "sound", "sound-broken"))}
+    return " ".join(("안녕", *(f"{name}={kind}" for name, kind in kinds.items()), "끝."))
+
+
+def one_deed(rng: random.Random, document: edits.Document, text: str, sounds: dict[str, bytes]) -> list[Step]:
+    """Something on one of the pages, usually after they have read it again."""
+    station = StationConfig._parse_station_doc(document)
+    hosts, panel = station.all_participants()
+    speakers = hosts + panel + station.all_standby_hosts() + station.all_newsroom() + list(station.speech)
+    speaker = rng.choice(speakers) if speakers and rng.random() < 0.85 else rng.choice((*stations.KEEPERS, "nobody"))
+    match rng.choice(("save", "save", "preview", "preview", "preview", "settings", "settings", "others")):
+        case "save":
+            page, steps = "radio_voices", [["radio_voices", {
+                "action": "save", "revision": LAST, "speaker": speaker,
+                "profile": edits.some_profile(rng, document)}]]
+        case "preview":
+            asked: dict[str, Json] = {
+                "action": "preview", "revision": LAST, "speaker": speaker, "route": rng.choice(ROUTES),
+                "text": some_words(rng)}
+            if rng.random() < 0.9:
+                asked["allow_paid"] = rng.random() < 0.95
+            if rng.random() < 0.3:
+                asked["backchannel"] = rng.choice((True, True, True, False, 1))
+            page = "radio_voices"
+            steps = [["frames", voices.turbo_frames(rng, sounds)], ["radio_voices", asked], "hear"]
+        case "settings":
+            settings = edits.settings_of(document)
+            values = [
+                {"key": key, {bool: "boolean", int: "integer", str: "text"}[type(value)]: value}
+                for key in rng.sample(sorted(settings), min(len(settings), rng.randint(1, 3)))
+                if (value := edits.another(rng, settings[key])) != settings[key]]
+            page, steps = "radio_settings", [["radio_settings", {"action": "save", "revision": LAST, "values": values}]]
+        case _:
+            file, written = rng.choice((
+                ("station.toml", f"{text}\n# somebody was here\n"), ("voices.json", json.dumps(some_numbers(rng)))))
+            return [["write", file, written]]
+    return steps if rng.random() < 0.2 else [[page, STATUS], *steps]
+
+
+def some_visit(rng: random.Random, document: edits.Document, text: str, sounds: dict[str, bytes]) -> list[Step]:
+    steps = [step for _ in range(rng.randint(3, 6)) for step in one_deed(rng, document, text, sounds)]
+    if rng.random() < 0.1:
+        steps += [["write", "station.toml", "[station\n"], ["radio_voices", STATUS]]
+    return [*steps, ["radio_settings", STATUS], ["radio_voices", STATUS]]
+
+
+# -- Both sides. --
+
+
+async def python_visit(station: voices.Station, address: str, live: str | None, most: int,
+                       steps: list[Step]) -> list[Json]:
+    config = LiveConfig(station.folder)
+    talking = voice.DialogueVoices(
+        config, live, audio_dir=station.audio, voices_path=station.names, elevenlabs_key_file=station.key,
+        voice_python=station.program("preset"), voice_model_dir=station.model if station.program("preset") else None,
+        runtime_tts=station.program("masc"), base_path=station.folder, masc_port=8935)
+    desk, settings = VoiceDesk(config, talking, most + ENVELOPE), StationSettings(config)
+    last = {"revision": "", "preview_id": ""}
+    frames: list[Json] = [None]
+
+    def connect(_: object, url: str, *, headers: dict[str, str]) -> voices.Conversation:
+        said = frames[-1]
+        if not isinstance(said, list):
+            raise aiohttp.ClientConnectionError("closed")
+        station.log.write(f"turbo {url} {headers['xi-api-key']}")
+        return voices.Conversation(station.log, said)
+
+    async def ask(page: VoiceDesk | StationSettings, asked: dict[str, Json]) -> Json:
+        changed: list[bool] = []
+        sent = {key: last[key] if value == LAST else value for key, value in asked.items()}
+        try:
+            answer = await page.invoke(sent, lambda: changed.append(True))
+        except (Refusal, KeyError, ValueError):
+            return {"refused": True, "changed": bool(changed)}
+        last.update({key: answer[key] for key in last if key in answer})
+        return {"ok": answer, "changed": bool(changed), "reads only": sent["action"] in ("status", "preview_result")}
+
+    answers: list[Json] = []
+    with (
+        mock.patch.object(voice, "ELEVENLABS_BASE", f"{address}/v1/text-to-speech"),
+        mock.patch.object(voice, "shutil", SimpleNamespace(
+            which=lambda name, **_: station.program(name) if name != "ffprobe" else None)),
+        mock.patch.object(aiohttp.ClientSession, "ws_connect", connect),
+    ):
+        # Everybody of the station finds ffmpeg when they start.
+        talking.ffmpeg = station.program("ffmpeg")
+        for step in steps:
+            match step:
+                case ["radio_voices", dict(asked)]:
+                    answers.append(await ask(desk, asked))
+                case ["radio_settings", dict(asked)]:
+                    answers.append(await ask(settings, asked))
+                case ["frames", said]:
+                    frames.append(said)
+                    answers.append(None)
+                case ["write", str(path), str(text)]:
+                    Path(path).write_text(text, encoding="utf-8")
+                    answers.append(None)
+                case "hear":
+                    if desk._preview:
+                        await desk._preview
+                    answers.append(await ask(desk, {"action": "preview_result", "preview_id": LAST}))
+                case _:
+                    raise AssertionError(step)
+        desk.close()
+    return answers
+
+
+def ocaml_visit(driver: Driver, station: voices.Station, address: str, live: str | None, most: int,
+                steps: list[Step]) -> list[Json]:
+    settings = dict(
+        folder=str(station.audio), log=str(station.log.path), names=str(station.names), key=str(station.key),
+        address=address, workspace=str(station.folder), model=str(station.model), script=voices.SCRIPT,
+        masc=station.program("masc"), python=station.program("preset"), say=station.program("say"),
+        ffmpeg=station.program("ffmpeg"), station=str(station.folder / "station.toml"), most=most, live=live)
+    answer = driver.ask(["visit", settings, steps])
+    if "ok" not in answer:
+        raise AssertionError(answer)
+    return answer["ok"]
+
+
+def alike(answer: Json) -> Json:
+    """Without what each side makes up, and why it refuses."""
+    if not isinstance(answer, dict):
+        return answer
+    said = answer.get("ok")
+    changed = answer.get("changed") in (True, "done")
+    if not isinstance(said, dict):
+        return {"refused": True, "changed": changed}
+    kept = {key: value for key, value in said.items() if key not in ("revision", "preview_id", "message")}
+    return {"ok": kept, "changed": changed, "reads only": answer["reads only"]}
+
+
+def revision(answer: Json) -> Json:
+    said = answer.get("ok") if isinstance(answer, dict) else None
+    return said.get("revision") if isinstance(said, dict) else None
+
+
+@unittest.skipUnless(shutil.which(records.PROGRAM), f"{records.PROGRAM} is not built")
+class DesksInOcaml(unittest.TestCase):
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name).resolve()
+        self.driver = Driver(self.folder / "ocaml")
+        self.addCleanup(self.driver.close)
+        self.sounds = voices.VoicesInOcaml.sounds(self, random.Random(64_000))
+
+    def stations(self, name: str, text: str, story: voices.Story) -> list[voices.Station]:
+        made = []
+        for side in ("python", "ocaml"):
+            station = voices.Station(self.folder / f"{name}-{side}", self.folder / "sounds", story)
+            station.kept("station.toml", text)
+            presets(station.model)
+            made.append(station)
+        return made
+
+    def visit(self, sides: list[voices.Station], live: str | None, most: int, steps: list[Step]) -> list[Json]:
+        """What both answer."""
+        answers = []
+        for number, station in enumerate(sides):
+            own = [["write", str(station.folder / str(step[1])), step[2]] if step[0] == "write" else step
+                   for step in steps]
+            with station.service() as address:
+                answers.append(ocaml_visit(self.driver, station, address, live, most, own) if number
+                               else asyncio.run(python_visit(station, address, live, most, own)))
+        python, ocaml = answers
+        for place, step in enumerate(steps):
+            with self.subTest(place=place, step=step, ocaml=ocaml[place]):
+                self.assertEqual(alike(ocaml[place]), alike(python[place]))
+        files = [(station.folder / "station.toml").read_text() for station in sides]
+        if revision(python[-1]):
+            self.assertEqual(revision(ocaml[-1]) == revision(python[-1]), files[0] == files[1])
+        self.assertEqual([re_read(text) for text in files[1:]], [re_read(files[0])])
+        self.assertEqual(sides[1].asked(), sides[0].asked())
+        for station in sides:
+            self.assertEqual(list(station.audio.iterdir()), [])
+            left = [path.name for path in station.folder.iterdir() if path.name.endswith((".new", ".tmp"))]
+            self.assertEqual(left, [])
+        return ocaml
+
+    def test_both_pages_say_and_change_the_same(self) -> None:
+        seen = Counter[str]()
+        for number in range(VISITS):
+            rng = random.Random(64_100 + number)
+            document, text = station_file(rng)
+            story = voices.Story(names=None if rng.random() < 0.1 else some_numbers(rng),
+                                 key=rng.choice(("a secret", "a secret", "a secret", None, "")),
+                                 missing=tuple(name for name in ("ffmpeg", "preset", "masc") if rng.random() < 0.1))
+            steps = some_visit(rng, document, text, self.sounds)
+            most = rng.choice((*[500_000] * 7, 30_000, 30_000, 1_800))
+            live = rng.choice((None, voices.FLASH, voices.TURBO, voices.RUNTIME, voices.PRESET))
+            with self.subTest(number=number, text=text):
+                answers = self.visit(self.stations(f"{number}", text, story), live, most, steps)
+                for step, answer in zip(steps, answers, strict=True):
+                    self.count(step, answer, seen)
+        self.assertGreater(min(seen[f"{what} {how}"] for what in ("save", "preview", "settings")
+                               for how in ("done", "refused")), 8, seen)
+        self.assertGreater(min(seen["ready"], seen["failed"], seen["status done"], seen["status refused"]), 8, seen)
+
+    def count(self, step: Step, answer: Json, seen: Counter[str]) -> None:
+        if not isinstance(answer, dict):
+            return
+        said = answer.get("ok")
+        if step == "hear":
+            seen[said["state"] if isinstance(said, dict) else "nothing to hear"] += 1
+        elif isinstance(step[1], dict):
+            action = step[1].get("action")
+            what = "settings" if (step[0], action) == ("radio_settings", "save") else action
+            seen[f"{what} {'done' if said else 'refused'}"] += 1
+
+    def test_the_pages_refuse_the_same(self) -> None:
+        text = ('[station]\nname = "하나"\npre_break_seconds = 40\n[participants]\nhosts = ["sangsu"]\n'
+                '[local_voices.studio-box]\nvoices = { low = "낮은 목소리" }\n')
+        good: dict[str, Json] = {"action": "preview", "revision": LAST, "speaker": "sangsu", "route": "supertonic",
+                                 "text": "안녕 preset=sound 끝."}
+        asked = [("radio_voices", {**good, **wrong}) for wrong in WRONG_PREVIEWS]
+        save: dict[str, Json] = {"action": "save", "revision": LAST, "profile": {"models": ["runtime"]}}
+        asked += [("radio_voices", {**save, "speaker": who}) for who in ("nobody", "two..dots", 5)]
+        asked += [("radio_settings", {"action": "save", "revision": LAST, "values": values}) for values in WRONG_VALUES]
+        asked += [(page, wrong) for page in ("radio_voices", "radio_settings") for wrong in WRONG]
+        steps = [step for page, wrong in asked for step in ([page, STATUS], [page, wrong])]
+        story = voices.Story(names={"sangsu": "A" * 20})
+        heard: list[Step] = [["radio_voices", STATUS], ["radio_voices", good], "hear"]
+        answers = self.visit(self.stations("wrong", text, story), None, 500_000,
+                             [*steps, *heard, ["radio_voices", {"action": "preview_result", "preview_id": "0" * 64}]])
+        self.assertEqual([answer for answer in answers[1:2 * len(asked):2] if alike(answer) != alike({})], [])
+        self.assertEqual((answers[-2]["ok"]["state"], "ok" in answers[-1]), ("ready", False))
+        # A recording that is too large for an answer.
+        answers = self.visit(self.stations("small", text, story), None, 30_000, heard)
+        self.assertEqual(answers[-1]["ok"]["state"], "failed")
+
+    def test_one_line_is_read_at_a_time_and_only_its_page_hears_it(self) -> None:
+        text = '[station]\nname = "하나"\n[participants]\nhosts = ["sangsu"]\n'
+        story = voices.Story(names={"sangsu": "A" * 20})
+        sides = self.stations("held", text, story)
+        for station in sides:
+            program = station.programs / "masc"
+            held = f'while [ ! -e "{station.folder}/go" ]; do sleep 0.02; done\n'
+            program.write_text(program.read_text().replace("words=$(cat)\n", f"words=$(cat)\n{held}"))
+        ask: dict[str, Json] = {"action": "preview", "revision": LAST, "speaker": "sangsu", "route": "runtime",
+                                "text": "안녕 masc=good 끝.", "allow_paid": True}
+        result: dict[str, Json] = {"action": "preview_result", "preview_id": LAST}
+        answers = self.visit(sides, None, 500_000, [
+            ["radio_voices", STATUS], ["radio_voices", ask], ["radio_voices", ask], ["radio_voices", result],
+            ["write", "go", ""], "hear", ["radio_voices", result], ["radio_voices", {**result, "preview_id": "0" * 64}],
+            ["radio_voices", ask], "hear", ["radio_voices", STATUS]])
+        states = [answer["ok"].get("state") if "ok" in answer else "refused"
+                  for answer in answers if isinstance(answer, dict)]
+        self.assertEqual(states, [None, "pending", "refused", "pending", "ready", "ready", "refused", "pending",
+                                  "ready", None])
+
+
+def re_read(text: str) -> tuple[Json, list[str]]:
+    """What the file says, with everybody's voices in one way, and its comments."""
+    try:
+        document = tomllib.loads(text)
+    except tomllib.TOMLDecodeError:
+        return text, []
+    engines = StationConfig._parse_station_doc(document).local_voices
+    speech = document.get("participants", {}).get("speech", {})
+    for who, profile in speech.items():
+        speech[who] = SpeechProfile.parse(profile, engines).document()
+    return document, sorted(line.strip() for line in text.splitlines() if line.strip().startswith("#"))
+
+
+if __name__ == "__main__":
+    unittest.main()

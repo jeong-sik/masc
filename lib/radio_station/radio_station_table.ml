@@ -44,6 +44,21 @@ let table place value = match fields_of value with
   | Some fields -> Ok { place; fields }
   | None -> error "%s must be a table" place
 
+let rec of_json : Yojson.Safe.t -> (Otoml.t, string) result = function
+  | `Bool value -> Ok (Otoml.TomlBoolean value)
+  | `Int value -> Ok (Otoml.TomlInteger value)
+  | `Float value -> Ok (Otoml.TomlFloat value)
+  | `String value -> Ok (Otoml.TomlString value)
+  | `List values -> Result.map (fun values -> Otoml.TomlArray values) (Masc_result_list.map of_json values)
+  | `Assoc fields ->
+    (match Addon_records.Json.repeated (List.map fst fields) with
+     | Some key -> error "%s is there twice" key
+     | None ->
+       Result.map (fun fields -> Otoml.TomlTable fields)
+         (Masc_result_list.map (fun (key, value) -> Result.map (fun value -> key, value) (of_json value)) fields))
+  | `Null -> Error "null is no value here"
+  | `Intlit digits -> error "%s is too large" digits
+
 let find table key = List.assoc_opt key table.fields
 
 (* A table inside another; one that is left out has nothing in it. *)

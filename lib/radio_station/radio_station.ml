@@ -5,6 +5,7 @@ module Table = Radio_station_table
 module Config = Radio_station_config
 module Document = Radio_station_document
 module Edit = Radio_station_edit
+module Desk = Radio_station_desk
 module Schedule = Radio_station_schedule
 module Lineup = Radio_station_lineup
 module Inspect = Radio_station_inspect

@@ -12,6 +12,10 @@ val error : ('a, unit, string, ('b, string) result) format4 -> 'a
 val table : string -> Otoml.t -> (table, string) result
 (** The table at a place. *)
 
+val of_json : Yojson.Safe.t -> (Otoml.t, string) result
+(** What a page asks for, so that one reader does for a file and for a page.
+    Refused: a [null], which a file cannot have, and a key that is there twice. *)
+
 val only : string list -> table -> (unit, string) result
 (** Refuses a key that is not in the list. *)
 

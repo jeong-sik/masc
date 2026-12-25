@@ -43,12 +43,9 @@ let change text values =
     checked text
 
 let route (route : Config.route) =
-  let voice = match route with
-    | Runtime -> None
-    | Eleven_flash voice | Eleven_turbo voice | Supertonic voice -> voice
-    | Local { voice; _ } -> Some voice in
   let field name text = name, Otoml.TomlString text in
-  Otoml.TomlInlineTable (field "model" (Config.route_name route) :: Option.to_list (Option.map (field "voice") voice))
+  let voice = Option.map (field "voice") (Config.route_voice route) in
+  Otoml.TomlInlineTable (field "model" (Config.route_name route) :: Option.to_list voice)
 
 (* [supertonic_voice] is another way to write the voice of a model. *)
 let fields (speech : Config.speech) =

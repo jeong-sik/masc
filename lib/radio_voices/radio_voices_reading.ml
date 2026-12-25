@@ -10,7 +10,7 @@ open Result.Syntax
 
 type voices = {
   folder : string;
-  names : string option;
+  numbers : unit -> ((string * string) list, string) result;
   eleven : Eleven.t;
   masc : Machine.masc option;
   preset : Machine.preset option;
@@ -283,9 +283,6 @@ let read t limits plan line ~wanted =
        | Error (trouble, why) ->
          let rest = give_rest t line candidate trouble in
          go ({ by = Some candidate.reader; why; rest } :: failures) later) in
-  let numbers = match t.voices.names with
-    | None -> Ok []
-    | Some path -> numbers path in
-  match candidates numbers plan line with
+  match candidates (t.voices.numbers ()) plan line with
   | Ok all -> go [] all
   | Error why -> Unvoiced, [ { by = None; why; rest = None } ]

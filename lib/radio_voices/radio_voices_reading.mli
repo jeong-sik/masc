@@ -4,7 +4,8 @@
 
 type voices = {
   folder : string;  (** For the recordings. *)
-  names : string option;  (** The file that gives the voice service's number of each voice, [voices.json]. *)
+  numbers : unit -> ((string * string) list, string) result;
+      (** The voice service's number of each voice, by its name: usually {!numbers} of a file. *)
   eleven : Radio_voices_eleven.t;
   masc : Radio_voices_machine.masc option;
   preset : Radio_voices_machine.preset option;
@@ -17,6 +18,9 @@ type t
 
 val create : Eio_unix.Stdenv.base -> voices -> t
 
+val numbers : string -> ((string * string) list, string) result
+(** From the station's [voices.json]. A file that is not there names nobody. *)
+
 (** Who may read. *)
 type plan =
   | Recorded  (** Whatever nobody waits for, such as the weather. *)
@@ -27,6 +31,9 @@ val plan :
   Radio_station.Config.speech option -> live:Radio_voices_laws.choice option -> Radio_voices_master.timing -> plan
 (** For a presenter with these settings. A short sound under somebody else's words
     can have voices of its own. *)
+
+val route_of : Radio_voices_laws.choice -> Radio_station.Config.route
+(** Its speech model, with the speaker's own voice. *)
 
 type line = {
   speaker : string;

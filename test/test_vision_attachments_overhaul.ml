@@ -945,7 +945,8 @@ let test_upload_first_ingress_agui_and_history_attachments () =
   let parsed =
     match
       Server_keeper_chat_request.parse_keeper_chat_stream_request
-        ~base_path:base_dir ~media_store req_body
+        ~stored_files:{ Server_keeper_chat_request.base_path = base_dir; readers = [] }
+        ~media_store req_body
     with
     | Ok p -> p
     | Error err -> fail ("upload-first parse failed: " ^ err)

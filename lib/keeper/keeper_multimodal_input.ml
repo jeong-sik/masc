@@ -677,9 +677,7 @@ let load_from_attachment_store ?base_path ~kind (media : user_media_block)
        let store = Attachment_store.create ~base_path:bp in
        let* meta =
          match Attachment_store.get_meta store ~id:media.attachment_id with
-         | Ok (Some meta) ->
-           ignore (Attachment_store.promote_to_durable store ~id:meta.id);
-           Ok meta
+         | Ok (Some meta) -> Ok meta
          | Ok None -> unavailable "Attachment metadata missing"
          | Error err -> read_error err
        in
@@ -733,54 +731,60 @@ let media_block_to_agent_core ?base_path ~attachments kind make_block media =
     (fun (_att, media_type, data) -> make_block ~media_type ~data ())
     (resolve_media_payload ?base_path ~attachments kind media)
 
-let hydrate_attachments ~base_path ~attachments blocks =
+let hydrate_attachments ~base_path ~readers ~attachments blocks =
   let store = Attachment_store.create ~base_path in
-  let resolve_canonical id ~fallback_name =
-    match Attachment_store.parse_id (String.trim id) with
-    | Error _ -> Ok None
-    | Ok _ ->
-      (match Attachment_store.get_meta store ~id:(String.trim id) with
-       | Ok (Some meta) ->
-         ignore (Attachment_store.promote_to_durable store ~id:meta.id);
-         Ok (Some (Keeper_chat_attachment.of_meta ~name:(reference_name fallback_name) meta))
-       | Ok None ->
-         Error (Printf.sprintf "attachment %S not found in attachment store" id)
-       | Error _ -> Error "Attachment metadata cannot be read")
-  in
-  let rec hydrate_existing acc = function
-    | [] -> Ok (List.rev acc)
-    | (att : Keeper_chat_store.attachment) :: rest ->
-      if String.equal (String.trim att.data) "" || is_attachment_url_ref att.data
-      then
-        let* resolved = resolve_canonical att.id ~fallback_name:att.name in
-        (match resolved with
-         | Some full -> hydrate_existing (full :: acc) rest
-         | None -> hydrate_existing (att :: acc) rest)
-      else hydrate_existing (att :: acc) rest
-  in
-  let* existing = hydrate_existing [] attachments in
-  let block_refs =
-    List.filter_map
-      (function
-        | User_text _ | User_image (Url_ref _) | User_image (File_id_ref _) -> None
-        | User_image (Attached media)
-        | User_document media
-        | User_audio media
-        | User_attachment media -> Some media)
+  let is_stored_id id = Result.is_ok (Attachment_store.parse_id id) in
+  (* The stored files that only a block names, with the name it gives them. *)
+  let unlisted =
+    List.fold_left
+      (fun found block ->
+         match block with
+         | User_text _ | User_image (Url_ref _) | User_image (File_id_ref _) -> found
+         | User_image (Attached media)
+         | User_document media
+         | User_audio media
+         | User_attachment media ->
+           let id = media.attachment_id in
+           if is_stored_id id
+              && Option.is_none (find_attachment ~attachments id)
+              && not (List.mem_assoc id found)
+           then found @ [ id, media.name ]
+           else found)
+      []
       blocks
   in
-  let rec add_missing acc = function
-    | [] -> Ok acc
-    | (media : user_media_block) :: rest ->
-      if List.exists (fun (att : Keeper_chat_store.attachment) -> String.equal att.id media.attachment_id) acc
-      then add_missing acc rest
-      else
-        let* resolved = resolve_canonical media.attachment_id ~fallback_name:media.name in
-        (match resolved with
-         | Some full -> add_missing (acc @ [ full ]) rest
-         | None -> add_missing acc rest)
+  let* () =
+    Attachment_store.promote_to_durable
+      store
+      ~readers
+      ~id:Fun.id
+      (List.filter_map
+         (fun (att : Keeper_chat_store.attachment) ->
+            if is_stored_id att.id then Some att.id else None)
+         attachments
+       @ List.map fst unlisted)
+    |> Result.map_error (function
+      | Attachment_store.Not_readable id ->
+        Printf.sprintf "attachment %S not found in attachment store" id
+      | Attachment_store.Promote_failed { item = (_ : string); error } ->
+        Log.Keeper.warn "attachment not kept for a chat message: %s"
+          (Keeper_chat_attachment.read_diagnostic error);
+        "Attachment storage is unavailable")
   in
-  add_missing existing block_refs
+  let stored id ~name =
+    match Attachment_store.get_meta store ~id with
+    | Ok (Some meta) -> Ok (Keeper_chat_attachment.of_meta ~name:(reference_name name) meta)
+    | Ok None | Error (_ : Attachment_store.get_error) ->
+      Error "Attachment metadata cannot be read"
+  in
+  let* from_list =
+    Masc_result_list.map
+      (fun (att : Keeper_chat_store.attachment) ->
+         if is_stored_id att.id then stored att.id ~name:att.name else Ok att)
+      attachments
+  in
+  let* from_blocks = Masc_result_list.map (fun (id, name) -> stored id ~name) unlisted in
+  Ok (from_list @ from_blocks)
 
 type document_projection =
   | Text_attachment of Text_format.t

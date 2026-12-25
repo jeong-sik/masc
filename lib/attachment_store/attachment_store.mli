@@ -347,9 +347,27 @@ val resize_png_to_cache_path :
     Returns [png_bytes] unchanged without writing [cache_path] when its
     dimensions are already within the quantized bound. *)
 
-val promote_to_durable : t -> id:string -> (meta option, get_error) result
-(** Atomically promote an [Ephemeral] attachment to [Durable]. Returns [Ok None]
-    if absent. *)
+type 'item promote_error =
+  | Not_readable of 'item
+      (** Its id names no attachment, or an [Ephemeral] one that no reader
+          holds. No attachment was changed. *)
+  | Promote_failed of
+      { item : 'item
+      ; error : get_error
+      }
+      (** The store could not be read or written at [item]. An attachment before
+          it may be [Durable] already; asking again is safe. *)
+
+val promote_to_durable :
+  t ->
+  readers:string list ->
+  id:('item -> string) ->
+  'item list ->
+  (unit, 'item promote_error) result
+(** Make the attachments that [items] name [Durable], for a caller who goes by
+    the names [readers]. A [Durable] attachment is open to every member, so its
+    id is not enough: each must be {!readable_by} [readers]. All are checked
+    before the first one changes. *)
 
 val check_ephemeral_pin : t -> keeper:string -> sha256:string -> (bool, string) result
 (** Whether [keeper] currently holds an owned regular ephemeral pin for the

@@ -64,9 +64,7 @@ let persisted_attachment ?redaction ~base_dir (att : attachment) =
   match existing_id with
   | Some att_id ->
     (match Attachment_store.get_meta store ~id:att_id with
-     | Ok (Some meta) ->
-       ignore (Attachment_store.promote_to_durable store ~id:meta.id);
-       Keeper_chat_attachment.of_meta ~name:(Some att.name) meta
+     | Ok (Some meta) -> Keeper_chat_attachment.of_meta ~name:(Some att.name) meta
      | Ok None | Error _ ->
        { att with
          id = att_id

@@ -179,7 +179,22 @@ let turn_instructions_for_request payload =
 
 let direct_message_of_request payload = payload.direct_message
 
-let parse_keeper_chat_stream_request ?base_path ~media_store body_str =
+type stored_files =
+  { base_path : string
+  ; readers : string list
+  }
+
+let required_string fields key =
+  match List.assoc_opt key fields with
+  | Some (`String value) -> Ok value
+  | Some _ -> Error (key ^ " must be a string")
+  | None -> Error (key ^ " is required")
+
+let keeper_name_of_request = function
+  | `Assoc fields -> required_string fields "name" |> Result.map String.trim
+  | (_ : Yojson.Safe.t) -> Error "request body must be a JSON object"
+
+let parse_keeper_chat_stream_request ?stored_files ~media_store body_str =
   try
     let open Result.Syntax in
     let json = Yojson.Safe.from_string body_str in
@@ -202,11 +217,6 @@ let parse_keeper_chat_stream_request ?base_path ~media_store body_str =
       Json_decode_fields.object_fields ~context:"request body" ~required ~optional json
       |> Result.map_error (fun detail ->
         Printf.sprintf "%s; accepted fields: %s" detail (String.concat ", " (required @ optional)))
-    in
-    let required_string key =
-      match List.assoc key fields with
-      | `String value -> Ok value
-      | _ -> Error (key ^ " must be a string")
     in
     let optional_string key =
       match List.assoc_opt key fields with
@@ -240,9 +250,9 @@ let parse_keeper_chat_stream_request ?base_path ~media_store body_str =
               |> Result.map (fun id -> Some (Keeper_owner_registry.Direct_operation_id id))
           | Some _, Some _ -> Error "interactive admission must name at most one exact interrupt target" in
         Ok (Interactive {control_token; target}) in
-    let* request_id = required_string "request_id" in
+    let* request_id = required_string fields "request_id" in
     let* request_id = Keeper_owner.Chat_operation.Operation_id.of_string request_id in
-    let* name = required_string "name" |> Result.map String.trim in
+    let* name = keeper_name_of_request json in
     let* raw_message = optional_string "message" in
     let* channel = optional_string "channel" |> Result.map String.trim in
     let* channel_user_id =
@@ -294,10 +304,11 @@ let parse_keeper_chat_stream_request ?base_path ~media_store body_str =
       Keeper_multimodal_input.normalize_user_blocks ~attachments user_blocks
     in
     let* attachments =
-      match base_path with
-      | Some bp ->
+      match stored_files with
+      | Some { base_path; readers } ->
         Keeper_multimodal_input.hydrate_attachments
-          ~base_path:bp
+          ~base_path
+          ~readers
           ~attachments
           user_blocks
       | None -> Ok attachments
@@ -334,7 +345,7 @@ let parse_keeper_chat_stream_request ?base_path ~media_store body_str =
       in
       let* direct_message =
         Keeper_invocation_contract.direct_message
-          ?base_path
+          ?base_path:(Option.map (fun (files : stored_files) -> files.base_path) stored_files)
           ~media_store
           ~keeper_name:name
           ~prompt:invocation_prompt

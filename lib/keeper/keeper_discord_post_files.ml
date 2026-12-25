@@ -131,12 +131,6 @@ let attachment_readable store ~keeper id =
      | Ok _ | Error _ -> Error (attachment_not_held id))
   | Ok true -> Ok ()
 
-let attachment_promoted store id =
-  match Attachment_store.promote_to_durable store ~id with
-  | Ok (Some _) -> Ok ()
-  | Ok None -> Error (attachment_not_held id)
-  | Error error -> Error (attachment_store_error id error)
-
 let each_attachment check ids =
   List.fold_left (fun acc id -> Result.bind acc (fun () -> check id)) (Ok ()) ids
 
@@ -164,13 +158,21 @@ let held ~base_path ~keeper files =
    and leaves its files as they were. Durable bytes stay alive while the
    pending gate record names them; attachment GC reads canonical ids anywhere
    in that tree. *)
-let promoted ~base_path files =
-  let store = Attachment_store.create ~base_path in
-  match files with
-  | Keeper_surface_post.Text_only -> Ok ()
-  | Keeper_surface_post.Files (first, rest) ->
-    each_attachment (attachment_promoted store) (first :: rest)
-  | Keeper_surface_post.Voice_message id -> attachment_promoted store id
+let promoted ~base_path ~keeper files =
+  let ids =
+    match files with
+    | Keeper_surface_post.Text_only -> []
+    | Keeper_surface_post.Files (first, rest) -> first :: rest
+    | Keeper_surface_post.Voice_message id -> [ id ]
+  in
+  Attachment_store.promote_to_durable
+    (Attachment_store.create ~base_path)
+    ~readers:[ keeper ]
+    ~id:Fun.id
+    ids
+  |> Result.map_error (function
+    | Attachment_store.Not_readable id -> attachment_not_held id
+    | Attachment_store.Promote_failed { item = id; error } -> attachment_store_error id error)
 
 let validate_uploads ~approved ~base_path ~content ?reply_to_message_id ~mention_user_ids files =
   let open Result.Syntax in

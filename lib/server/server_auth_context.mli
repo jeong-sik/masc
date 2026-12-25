@@ -46,11 +46,16 @@ val is_local_operator_session : state:Authz_state.t -> Auth_gate.authenticated -
     caller with too. *)
 val actor_of_principal : Authz_types.Principal.t -> string
 
+(** The names a caller may hold a temporary attachment under: its own, which an
+    upload carries, and the Keepers it sees
+    ({!Keeper_access.visible_keeper_names}). *)
+val attachment_readers : state:Authz_state.t -> Auth_gate.authenticated -> string list
+
 (** Whether the caller may read a stored attachment. A durable one is open to
     every member. An ephemeral one is open to its uploader and to a caller who
-    sees a Keeper that holds it ({!Keeper_access.visible_keeper_names}).
-    [Error _] when none of those pins is held and one of them could not be
-    read. Reads the pins on a system thread. *)
+    sees a Keeper that holds it ({!attachment_readers}). [Error _] when none of
+    those pins is held and one of them could not be read. Reads the pins on a
+    system thread. *)
 val may_read_attachment
   :  state:Authz_state.t
   -> caller:Auth_gate.authenticated

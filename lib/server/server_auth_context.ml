@@ -42,6 +42,10 @@ let is_local_operator_session ~state (caller : Auth_gate.authenticated) =
 
 let actor_of_principal = Auth_gate.actor_of_principal
 
+let attachment_readers ~state caller =
+  Masc_board_handlers.Board_access.names (Keeper_access.board_reader ~state caller)
+;;
+
 let may_read_attachment
       ~state
       ~(caller : Auth_gate.authenticated)
@@ -51,9 +55,7 @@ let may_read_attachment
   match meta.retention with
   | Attachment_store.Durable -> Ok true
   | Attachment_store.Ephemeral _ ->
-    let readers =
-      Masc_board_handlers.Board_access.names (Keeper_access.board_reader ~state caller)
-    in
+    let readers = attachment_readers ~state caller in
     Systhread_host.run ~label:__FUNCTION__ (fun () ->
       Attachment_store.readable_by store ~readers meta)
 ;;

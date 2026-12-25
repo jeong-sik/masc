@@ -1011,6 +1011,46 @@ let a_member_reads_what_the_workspace_shares () =
         "another Keeper's frame"
         403
         (status_of worker (attachment_path others_frame));
+      (* A chat message keeps the files it names, which opens them to everyone. *)
+      let hand_on_others_frame ~keeper =
+        (send
+           worker
+           router
+           ~meth:"POST"
+           ~path:"/api/v1/keepers/chat/stream"
+           ~headers:(("Content-Type", "application/json") :: changing ~csrf:worker_csrf ())
+           ~body:
+             (Yojson.Safe.to_string
+                (`Assoc
+                   [ "request_id", `String "req-others-frame"
+                   ; "name", `String keeper
+                   ; "message", `String "look"
+                   ; ( "user_blocks"
+                     , `List
+                         [ `Assoc
+                             [ "type", `String "attachment"
+                             ; "attachment_id", `String others_frame
+                             ]
+                         ] )
+                   ])))
+          .status
+      in
+      let others_frame_retention () =
+        match Attachment_store.get_meta attachments ~id:others_frame with
+        | Ok (Some meta) -> Attachment_store.retention_to_wire_string meta.retention
+        | Ok None -> Alcotest.fail "the frame is gone"
+        | Error error -> Alcotest.fail (Attachment_store.get_error_to_string error)
+      in
+      List.iter
+        (fun (label, keeper, status) ->
+          Alcotest.(check int) label status (hand_on_others_frame ~keeper);
+          Alcotest.(check string)
+            (label ^ ": the frame stays temporary")
+            "ephemeral"
+            (others_frame_retention ()))
+        [ "a chat message to a Keeper the member may not use", "kp-someone-else", 403
+        ; "a chat message to the member's own Keeper", engine_name, 400
+        ];
       List.iter
         (fun path ->
           Alcotest.(check int)

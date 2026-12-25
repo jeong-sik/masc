@@ -132,7 +132,7 @@ module For_testing : sig
     , string )
     result
   val parse_request :
-    ?base_path:string ->
+    ?stored_files:Server_keeper_chat_request.stored_files ->
     media_store:Agent_core.History.media_store ->
     string -> (Server_keeper_chat_request.keeper_chat_stream_request, string) result
 

@@ -13,8 +13,9 @@ val slack_files_held :
     by [keeper]. It changes no file. *)
 
 val slack_files_promoted :
-  base_path:string -> Keeper_surface_post.slack_files -> (unit, string) result
-(** Makes a Slack post's files durable right before the gate. *)
+  base_path:string -> keeper:string -> Keeper_surface_post.slack_files -> (unit, string) result
+(** Makes a Slack post's files durable right before the gate. [keeper] is
+    asked for again, as in {!Keeper_discord_post_files.promoted}. *)
 
 val slack_files_prepare :
   base_path:string ->

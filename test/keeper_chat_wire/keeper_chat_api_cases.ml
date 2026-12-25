@@ -315,7 +315,12 @@ let admission_json : Server_keeper_chat_request.admission_intent -> Yojson.Safe.
 ;;
 
 let parse_request ~base_path ~media_store body : Yojson.Safe.t =
-  match Server_keeper_chat_request.parse_keeper_chat_stream_request ~base_path ~media_store body with
+  match
+    Server_keeper_chat_request.parse_keeper_chat_stream_request
+      ~stored_files:{ Server_keeper_chat_request.base_path; readers = [] }
+      ~media_store
+      body
+  with
   | Error detail -> `Assoc [ "error", `String detail ]
   | Ok payload ->
     let since_seq =

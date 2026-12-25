@@ -410,7 +410,7 @@ let with_surface_post
             Keeper_discord_post_files.validate_uploads ~approved ~base_path ~content:safe_content
               ?reply_to_message_id ~mention_user_ids discord_files
         in
-        Keeper_discord_post_files.promoted ~base_path discord_files
+        Keeper_discord_post_files.promoted ~base_path ~keeper:meta.name discord_files
       with
       | Error message ->
         fail
@@ -468,7 +468,12 @@ let with_surface_post
          | Keeper_surface_post.To_slack { channel_id; thread_ts; blocks = _ } ->
       (match
          let open Result.Syntax in
-         let* () = Keeper_surface_slack_post.slack_files_promoted ~base_path:config.Workspace.base_path slack_files in
+         let* () =
+           Keeper_surface_slack_post.slack_files_promoted
+             ~base_path:config.Workspace.base_path
+             ~keeper:meta.name
+             slack_files
+         in
          match ask, slack_reach with
          | Some ask, Channel_gate_slack_state.Through_own_app { team_id } ->
            Keeper_surface_question.slack_question ~redaction ~app_team_id:team_id ~channel_id ~thread_ts ask

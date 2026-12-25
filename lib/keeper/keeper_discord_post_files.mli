@@ -56,5 +56,9 @@ val held :
     bytes are audio MASC can transcode. It changes no file. *)
 
 val promoted :
-  base_path:string -> Keeper_surface_post.discord_files -> (unit, string) result
-(** Makes every named attachment durable. *)
+  base_path:string ->
+  keeper:string ->
+  Keeper_surface_post.discord_files ->
+  (unit, string) result
+(** Makes every named attachment durable, or none when [keeper] may not read
+    one of them ({!Attachment_store.promote_to_durable}). *)

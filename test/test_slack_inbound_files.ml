@@ -164,6 +164,7 @@ let test_attachment_names_belong_to_the_message () =
    | _ -> fail "expected an unnamed Slack file");
   (match Keeper_multimodal_input.hydrate_attachments
            ~base_path:(Attachment_store.base_path store)
+           ~readers:[]
            ~attachments:[ { first with name = "" } ] [] with
    | Ok [ dashboard ] -> check string "dashboard defaults to the upload name" "prior.png" dashboard.name
    | Ok _ | Error _ -> fail "expected a hydrated dashboard reference");

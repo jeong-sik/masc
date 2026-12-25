@@ -241,6 +241,45 @@ let test_rejected_reply_keeps_ephemeral_attachment () =
   | Ok None -> Alcotest.fail "accepted attachment disappeared"
   | Error error -> Alcotest.fail (Attachment_store.get_error_to_string error)
 
+(* Attaching a file opens it to every member, so its id alone is not enough. *)
+let test_attachment_of_another_reader_is_refused () =
+  let attachments = Attachment_store.create ~base_path:(Env_config_core.base_path ()) in
+  let held ~keeper bytes =
+    match Attachment_store.put ~origin:Attachment_store.User_upload ~created_by:keeper
+        ~retention:(Attachment_store.Ephemeral { keeper }) attachments ~bytes with
+    | Ok metadata -> metadata.id
+    | Error error -> Alcotest.fail (Attachment_store.put_error_to_string error) in
+  let gif = "GIF89a\001\000\001\000\000\000\000;" in
+  let own = held ~keeper:"participant" gif in
+  let other = held ~keeper:"holder" (gif ^ "other") in
+  let retentions label expected =
+    Alcotest.(check (list string)) label expected
+      (List.map (fun id ->
+         match Attachment_store.get_meta attachments ~id with
+         | Ok (Some metadata) -> Attachment_store.retention_to_wire_string metadata.retention
+         | Ok None -> Alcotest.fail "an attachment disappeared"
+         | Error error -> Alcotest.fail (Attachment_store.get_error_to_string error))
+         [ own; other ]) in
+  let thread = get_created (Board_dispatch.create_post ~author:"publisher" ~content:"a thread"
+      ~post_kind:Board.Human_post ()) in
+  let submit tool fields ids =
+    Board_tool_dispatch.handle_tool
+      ~reader:(Masc_board_handlers.Board_access.named "participant")
+      ~result_boundary:Tool_output.Sent_to_client tool
+      (`Assoc (("author", `String "participant") :: ("content", `String "with a file")
+        :: ("attachment_ids", `List (List.map (fun id -> `String id) ids)) :: fields)) in
+  List.iter (fun (tool, fields) ->
+      List.iter (fun ids ->
+          Alcotest.(check bool) (tool ^ " is refused") true
+            (Option.is_some (Tool_result.failure_class (submit tool fields ids)));
+          retentions (tool ^ " leaves the files temporary") [ "ephemeral"; "ephemeral" ])
+        [ [ other ]; [ own; other ]; [ own; Attachment_store.id_prefix ^ String.make 64 '0' ] ])
+    [ "masc_board_post", []
+    ; "masc_board_comment", [ "post_id", `String (Board.Post_id.to_string thread.id) ] ];
+  Alcotest.(check bool) "the author's own file is accepted" true
+    (Option.is_none (Tool_result.failure_class (submit "masc_board_post" [] [ own ])));
+  retentions "and only that one is durable" [ "durable"; "ephemeral" ]
+
 let test_content_update_time_survives_activity_and_reload () =
   let get = function Ok value -> value | Error error -> Alcotest.fail (Board.show_board_error error) in
   let post = get_created (Board_dispatch.create_post ~author:"content-owner"
@@ -3695,6 +3734,8 @@ let () =
         (with_eio test_acknowledged_foreign_targets);
       Alcotest.test_case "rejected reply preserves ephemeral attachment" `Quick
         (with_eio test_rejected_reply_keeps_ephemeral_attachment);
+      Alcotest.test_case "an attachment its author cannot read is refused" `Quick
+        (with_eio test_attachment_of_another_reader_is_refused);
     ];
     "posts", [
       Alcotest.test_case "edit emits only changed content" `Quick (with_eio test_edit_emits_exact_signal_only_for_changed_content);

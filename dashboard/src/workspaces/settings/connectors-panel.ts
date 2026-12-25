@@ -29,7 +29,7 @@ import { connectorSetupPath, settingsConnectorsPath } from '../../routes/paths'
 import { useStreamRefresh } from '../provider-credentials/stream-refresh'
 import { channels, isChannel } from '../keepers/external-activity'
 import { summarizeConnectorTile, type ConnectorTileMeta } from './connector-status'
-import { ConnectorActivity, WebhookActivity, useLatestActivity } from './connector-activity'
+import { ConnectorActivity, useLatestActivity } from './connector-activity'
 import { ConnectorCheck } from './connector-check'
 import { DiscordConnectorSection } from './connector-discord-section'
 import { ConnectorOAuthSummary } from './connector-oauth-summary'
@@ -374,9 +374,6 @@ function ScopedConnectorPanel({
           </div>
         `}
       </div>
-
-      ${canReadMember && html`<${WebhookActivity} activity=${activity} personal=${!canAdmin}
-        canManage=${canManageWorkspaceContent(session)} />`}
 
       <${ConnectorOAuthSummary} key=${JSON.stringify([epoch, preselectedKeeper])}
         keeperNames=${privateNames}

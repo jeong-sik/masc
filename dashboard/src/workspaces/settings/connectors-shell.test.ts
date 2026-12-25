@@ -8,7 +8,7 @@ import {
   makeKeepersRosterGqlEnvelope,
 } from '../../test-support/keepers-graphql'
 import { html } from '../../lib/html'
-import { patchbayTriggersPath, ROUTE, settingsConnectorsPath } from '../../routes/paths'
+import { ROUTE, settingsConnectorsPath } from '../../routes/paths'
 import { SETTINGS_PAGES } from './settings-catalog'
 import {
   currentRoute,
@@ -189,7 +189,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
 
   function wireChecks(
     check: (body: unknown) => Promise<Response>,
-    records: (path: string) => Response,
+    records: (path: string) => Response | Promise<Response>,
     connectors = () => jsonResponse(gqlGateConnectorsEnvelope(SAMPLE_CONNECTORS)),
     mutate?: (path: string, body: unknown) => Response,
   ) {
@@ -220,11 +220,9 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
   const record = { id: 'a'.repeat(64), ts: 500, keeper: 'sangsu', service: 'discord', kind: 'ambient',
     state: 'received', label: 'room', installation: null, http_status: null, tenant_id: '341' }
 
-  it('shows confirmed traffic separately from observations and attempts, even when a newer Webhook failed', async () => {
+  it('shows confirmed traffic separately from observations and attempts', async () => {
     authSession.value = makeSignedInSession()
     const records = vi.fn(() => latest([
-      { id: 'f'.repeat(64), ts: 501, keeper: null, service: 'webhook', kind: 'webhook_rejected',
-        state: 'rejected', label: 'build', installation: 'studio', http_status: 401, detail: 'signature_invalid' },
       record,
       { ...record, id: 'b'.repeat(64), ts: 400, kind: 'reply', state: 'unconfirmed' },
       { ...record, id: 'c'.repeat(64), ts: 300, kind: 'post', state: 'confirmed' },
@@ -232,19 +230,32 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     const check = vi.fn(async () => jsonResponse({}, 404))
     wireChecks(check, records)
     const view = render(html`<${ConnectorsPanel} connector="discord" />`)
-    const panel = await view.findByRole('region', { name: 'Discord 수발신' })
+    const panel = await view.findByRole('region', { name: 'Discord에서 주고받은 글' })
     await waitFor(() => expect(panel.querySelectorAll('time')).toHaveLength(3))
     expect(panel.querySelector('[data-slot="inbound"] time')).toBeNull()
     for (const [slot, ts] of [['outbound', 300], ['issue', 400], ['ambient', 500]] as const) {
       expect(panel.querySelector(`[data-slot="${slot}"] time`)?.getAttribute('datetime')).toBe(new Date(ts * 1000).toISOString())
     }
     expect(panel.querySelector('[data-slot="issue"] a')?.getAttribute('href')).toBe('#/keepers?view=connectors&receipt=' + 'b'.repeat(64))
-    expect(view.container.querySelector('.conn-webhook [data-slot="issue"] a')?.getAttribute('href'))
-      .toBe('#/keepers?view=connectors&receipt=' + 'f'.repeat(64))
-    expect(view.container.querySelector('.conn-webhook summary')?.textContent).toContain('서명 불일치')
     expect(records).toHaveBeenCalledWith('/api/v1/external-activity/latest')
     expect(view.getByRole('link', { name: /기기 연결/ }).getAttribute('href')).toContain('setup=add')
     expect(check).not.toHaveBeenCalled()
+  })
+
+  it('draws records only where there are some, and keeps them while they are read again', async () => {
+    authSession.value = makeSignedInSession()
+    let answer = () => {}
+    const records = vi.fn((): Response | Promise<Response> => new Promise((resolve) => { answer = () => resolve(latest([])) }))
+      .mockImplementationOnce(() => latest([record]))
+    wireChecks(async () => jsonResponse({}, 404), records)
+    const view = render(html`<${ConnectorsPanel} connector="discord" />`)
+    const drawn = () => view.container.querySelector('[role=tabpanel] .conn-activity')
+    await waitFor(() => expect(drawn()).not.toBeNull())
+    fireEvent.click(view.getByRole('button', { name: '새로고침' }))
+    await waitFor(() => expect(records).toHaveBeenCalledTimes(2))
+    expect(drawn()).not.toBeNull()
+    answer()
+    await waitFor(() => expect(drawn()).toBeNull())
   })
 
   it('shows a missing supplemental file on the confirmed answer and its issue link', async () => {
@@ -256,7 +267,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     const older = { ...record, id: 'b'.repeat(64), ts: 400, kind: 'post', state: 'not_sent' }
     wireChecks(async () => jsonResponse({}, 404), () => latest([reply, older]))
     const view = render(html`<${ConnectorsPanel} connector="discord" />`)
-    const panel = await view.findByRole('region', { name: 'Discord 수발신' })
+    const panel = await view.findByRole('region', { name: 'Discord에서 주고받은 글' })
     await waitFor(() => expect(panel.querySelectorAll('time')).toHaveLength(2))
     for (const slot of ['outbound', 'issue']) {
       const link = panel.querySelector(`[data-slot="${slot}"] a`)
@@ -276,7 +287,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     const records = vi.fn(() => latest([post, reply]))
     wireChecks(async () => jsonResponse({}, 404), records)
     const view = render(html`<${ConnectorsPanel} connector="slack" />`)
-    const panel = await view.findByRole('region', { name: 'Slack 수발신' })
+    const panel = await view.findByRole('region', { name: 'Slack에서 주고받은 글' })
     await waitFor(() => expect(panel.querySelectorAll('time')).toHaveLength(2))
     expect(records).toHaveBeenCalledExactlyOnceWith('/api/v1/external-activity/mine/latest')
     expect(panel.querySelector('[data-slot="outbound"] a')?.getAttribute('href'))
@@ -600,24 +611,19 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     expect(slackTab.getAttribute('aria-selected')).toBe('true')
     expect(slackTab.textContent).toContain('전용 봇 2개')
     expect(discordTab.textContent).toContain('서버 2곳 · 연결 2개')
-    expect(telegramTab.textContent).toContain('봇 토큰 미설정')
+    expect(telegramTab.textContent).toContain('봇 없음')
     expect(imessageTab.textContent).toContain('macOS 전용 · 오프라인')
 
     // The steps that set the connection up come first, and what it carried after them.
     const setup = view.getByTestId('connector-detail-slack')
-    const records = view.getByRole('region', { name: 'Slack 수발신' })
-    const webhook = view.container.querySelector('.conn-webhook')!
+    const records = view.getByRole('region', { name: 'Slack에서 주고받은 글' })
     expect(setup.compareDocumentPosition(records) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(records.compareDocumentPosition(webhook) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(within(webhook as HTMLElement).getByRole('link', { name: 'Webhook 추가', hidden: true }).getAttribute('href'))
-      .toBe('#' + patchbayTriggersPath())
 
     // Switch to Discord -> updates active panel & preserves keeper query
     fireEvent.click(discordTab)
     expect(discordTab.getAttribute('aria-selected')).toBe('true')
     expect(view.getByTestId('connector-detail-discord')).toBeTruthy()
     expect(onNavigate).toHaveBeenCalledWith('/settings/connectors?connector=discord&keeper=sangsu')
-    expect(view.getByRole('region', { name: 'Discord 수발신' })).toBeTruthy()
 
     // Switch to Telegram & iMessage
     fireEvent.click(telegramTab)

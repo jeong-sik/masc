@@ -104,7 +104,7 @@ export function PromptDetail({ prompt: { entry, name, about, usedFrom }, canEdit
           onInput=${(e: SyntheticEvent) => onDraft(entry.key, (e.currentTarget as HTMLTextAreaElement).value)}
         />
         ${note !== null && html`<div role="alert" className="ap-error" data-testid="prompt-refusal">${note}</div>`}
-        <div style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-3)' }}>${usedFrom}${entry.source !== 'override' && ' 고친 뒤에도 기본 글로 되돌릴 수 있습니다.'}</div>
+        <div style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-3)' }}>${usedFrom}${entry.source !== 'override' && ' 고치면 「기본 글로 되돌리기」가 나옵니다.'}</div>
         <div style=${{ display: 'flex', gap: 'var(--sp-1)', flexWrap: 'wrap' }}>
           <button type="button" className="btn-primary" data-testid="prompt-save" disabled=${busy || !dirty} onClick=${() => void onSend({ action: 'set', key: entry.key, value: text })}>
             저장

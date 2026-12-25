@@ -12,21 +12,19 @@ import { useModels } from './models-view'
 import { OrderKeepers, useMoveKeeper } from './order-keepers'
 import { OrderMenu, OrderRemoval, OrderRename } from './order-menu'
 import { CardNote } from './save-note'
-import { stepState } from './standing-words'
 import { OrderWindow } from './window-choice'
 import { clockWords, fusionUses, say } from './words'
 
-/** What the server says of an order nobody can answer. While it runs no settings, that is no account's doing. */
+/** What the server says of an order nobody can answer. Its steps, right above, say why. While it runs no settings, that is no account's doing. */
 function StuckLine({ order }: { readonly order: ModelOrder }) {
   const { stored, now } = useModels()
   const saved = orderNamed(stored, order.name)
   if (!saved || saved.answersNow || saved.steps.length === 0 || !stored.running) return null
   const back = typeof saved.resumesAt === 'number' ? clockWords(saved.resumesAt, now) : null
-  const asks = saved.steps.map((step) => stepState(stored, step, now)).find((state) => state.tone === 'bad')
   return html`
     <p className="mdl-stuck">
       ${say('지금은 이 순서로 답할 수 없습니다.', 'Nothing in this order can answer right now.')}
-      ${' '}${back ? say(`${back.ko}에 돌아옵니다.`, `Back ${back.en}.`) : asks?.words && `${resolveCopy(asks.words)}.`}
+      ${back && ` ${say(`${back.ko}에 돌아옵니다.`, `Back ${back.en}.`)}`}
     </p>
   `
 }

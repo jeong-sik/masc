@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react'
-import { ArrowDownLeft, ArrowUpRight, ChevronRight, ExternalLink, CircleAlert, Eye, Webhook } from 'lucide-react'
+import { ArrowDownLeft, ArrowUpRight, ExternalLink, CircleAlert, Eye } from 'lucide-react'
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { isEpochCurrent } from '../../core/auth'
 import { apiGet } from '../../core/transport'
 import { html } from '../../lib/html'
-import { connectorTimelinePath, patchbayTriggersPath } from '../../routes/paths'
+import { connectorTimelinePath } from '../../routes/paths'
 import {
-  ACTIVITY_DETAIL_LABELS, activityPath, decodeLatest, providers, receiptActions, receiptDelivery, receiptStatus, type Receipt,
+  activityPath, decodeLatest, providers, receiptActions, receiptDelivery, type Receipt,
 } from '../keepers/external-activity'
 
 type Activity =
@@ -16,11 +16,12 @@ type Activity =
 // One scoped read for all services, independent of the timeline's saved
 // filters, current page and delivery volume. Never persist private receipts.
 export function useLatestActivity(enabled: boolean, personal: boolean, epoch: number, revision: number): Activity {
-  const [result, setResult] = useState<Activity>({ kind: 'loading' })
+  // A new read keeps the records of the last one on the page, but never those another session or scope was given.
+  const scope = `${epoch}/${personal}`
+  const [result, setResult] = useState<{ readonly scope: string; readonly activity: Activity } | null>(null)
   useEffect(() => {
     if (!enabled) return
     const controller = new AbortController()
-    setResult({ kind: 'loading' })
     const current = () => !controller.signal.aborted && isEpochCurrent(epoch)
     void apiGet(activityPath(personal) + '/latest', {
       signal: controller.signal,
@@ -28,13 +29,13 @@ export function useLatestActivity(enabled: boolean, personal: boolean, epoch: nu
       cache: 'no-store',
       decode: decodeLatest,
     }).then(response => {
-      if (current()) setResult(response.ok ? { kind: 'ready', entries: response.value } : { kind: 'error' })
+      if (current()) setResult({ scope, activity: response.ok ? { kind: 'ready', entries: response.value } : { kind: 'error' } })
     }).catch(() => {
-      if (current()) setResult({ kind: 'error' })
+      if (current()) setResult({ scope, activity: { kind: 'error' } })
     })
     return () => controller.abort()
-  }, [enabled, personal, epoch, revision])
-  return result
+  }, [enabled, personal, epoch, scope, revision])
+  return enabled && result?.scope === scope ? result.activity : { kind: 'loading' }
 }
 
 const stamp = new Intl.DateTimeFormat('ko-KR', {
@@ -48,31 +49,27 @@ export function ActivityTime({ date }: { date: Date }) {
   </time>`
 }
 
-function detail(row: Receipt): string {
-  if (row.service === 'webhook') {
-    const reason = row.detail && ACTIVITY_DETAIL_LABELS[row.detail]
-    return [reason || (row.state === 'received' || row.state === 'confirmed' ? '' : receiptStatus[row.state]),
-      row.http !== null && 'HTTP ' + row.http, row.label].filter(Boolean).join(' · ')
-  }
+type MessengerReceipt = Exclude<Receipt, { readonly service: 'webhook' }>
+type Service = MessengerReceipt['service']
+
+function detail(row: MessengerReceipt): string {
   const { hasFileIssues, headline } = receiptDelivery(row)
   const action = row.state === 'confirmed' && !hasFileIssues ? receiptActions[row.kind] : headline
   return [row.state === 'received' ? '' : action, row.keeper, row.tenantId].filter(Boolean).join(' · ')
 }
 
-export function lastTraffic(entries: readonly Receipt[], id: Receipt['service']) {
-  const receipts = entries.filter(item => item.service === id)
+function lastTraffic(entries: readonly Receipt[], id: Service) {
+  const receipts = entries.filter((item): item is MessengerReceipt => item.service === id)
   // A passive observation is not a message that addressed a Keeper. An
   // unconfirmed attempt cannot stand in for a confirmed delivery, either.
   return {
-    inbound: receipts.find(item => item.kind === 'message' || item.kind === 'webhook_in'),
+    inbound: receipts.find(item => item.kind === 'message'),
     ambient: receipts.find(item => item.kind === 'ambient'),
     outbound: receipts.find(item => item.state === 'confirmed'),
     // The same row can confirm an answer and report a missing attachment.
     issue: receipts.find(item => receiptDelivery(item).outcome !== 'succeeded'),
   }
 }
-
-type Service = Receipt['service']
 
 const slots = {
   inbound: { title: '최근 수신', Icon: ArrowDownLeft },
@@ -82,7 +79,7 @@ const slots = {
 } as const
 
 function RecordSlot({ slot, row, personal }: {
-  slot: keyof typeof slots; row?: Receipt; personal: boolean
+  slot: keyof typeof slots; row?: MessengerReceipt; personal: boolean
 }) {
   const { title, Icon } = slots[slot]
   const line = row ? detail(row) : ''
@@ -99,48 +96,24 @@ function RecordSlot({ slot, row, personal }: {
   </div>`
 }
 
-export function WebhookActivity({ activity, personal, canManage }: {
-  activity: Activity; personal: boolean; canManage: boolean
+/** What this messenger last carried, once it carried something. Until then the page is about connecting it. */
+export function ConnectorActivity({ id, activity, personal }: {
+  id: Service; activity: Activity; personal: boolean
 }) {
-  const latest = activity.kind === 'ready' ? lastTraffic(activity.entries, 'webhook') : null
-  return html`<details className="conn-webhook">
-    <summary>
-      <${ChevronRight} size=${14} aria-hidden="true" />
-      <${Webhook} size=${16} aria-hidden="true" /><strong>Webhook</strong>
-      ${latest ? html`
-        ${latest.inbound && html`<span>수신 <${ActivityTime} date=${new Date(latest.inbound.ts * 1000)} /></span>`}
-        ${latest.issue && html`<span data-tone="warn" title=${detail(latest.issue)}>
-          최근 문제 · ${detail(latest.issue)} · <${ActivityTime} date=${new Date(latest.issue.ts * 1000)} />
-        </span>`}
-        ${!latest.inbound && !latest.issue && html`<span>${latest.outbound ? '발신 기록 있음' : '기록 없음'}</span>`}
-      ` : html`<span>${activity.kind === 'loading' ? '조회 중…' : '조회 실패'}</span>`}
-    </summary>
-    <${ConnectorActivity} id="webhook" activity=${activity} personal=${personal} canManage=${canManage} />
-  </details>`
-}
-
-export function ConnectorActivity({ id, activity, personal, canManage }: {
-  id: Service; activity: Activity; personal: boolean; canManage?: boolean
-}) {
-  const webhook = id === 'webhook'
+  if (activity.kind === 'loading') return null
   const recent = activity.kind === 'ready' ? lastTraffic(activity.entries, id) : null
-  const scope = personal ? '내 Keeper' : webhook ? '조회 가능한 설치와 Keeper' : '조회 가능한 모든 Keeper'
-  const title = providers[id] + ' 수발신'
+  if (recent && !Object.values(recent).some(Boolean)) return null
+  const title = `${providers[id]}에서 주고받은 글`
   return html`<section className="conn-activity" aria-label=${title} data-service=${id}>
     <div className="conn-activity-heading">
-      ${webhook && html`<${Webhook} size=${17} aria-hidden="true" />`}
-      <h3>${title}</h3><span>${scope}</span>
+      <h3>${title}</h3><span>${personal ? '내 Keeper' : '내가 볼 수 있는 Keeper 모두'}</span>
       <a href=${'#' + connectorTimelinePath({ kind: 'service', service: id }, personal)}
-        aria-label=${providers[id] + ' 수발신 타임라인'}>타임라인 <${ExternalLink} size=${13} aria-hidden="true" /></a>
-      ${webhook && canManage && html`<a href=${'#' + patchbayTriggersPath()}>Webhook 추가</a>`}
+        aria-label=${`${title} 타임라인`}>타임라인 <${ExternalLink} size=${13} aria-hidden="true" /></a>
     </div>
-    ${recent && !Object.values(recent).some(Boolean) ? html`<p className="conn-activity-pending">아직 기록이 없습니다.</p>`
-      : recent ? html`<dl className="conn-records">
+    ${recent ? html`<dl className="conn-records">
         ${(Object.keys(slots) as (keyof typeof slots)[]).map(slot => slot === 'ambient' && !recent.ambient ? null
           : html`<${RecordSlot} key=${slot} slot=${slot} row=${recent[slot]} personal=${personal} />`)}
       </dl>`
-      : html`<p className="conn-activity-pending" role="status">
-        ${activity.kind === 'loading' ? '기록을 불러오는 중…' : '기록을 불러오지 못했습니다. 새로고침해 주세요.'}
-      </p>`}
+      : html`<p className="conn-activity-pending" role="status">기록을 불러오지 못했습니다. 새로고침해 주세요.</p>`}
   </section>`
 }

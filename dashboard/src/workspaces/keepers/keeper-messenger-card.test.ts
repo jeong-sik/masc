@@ -343,7 +343,7 @@ describe('KeeperMessengerCard', () => {
     expect(connections).not.toBeNull()
 
     const messengerCard = within(connections as HTMLElement).getByTestId('keeper-messenger-card')
-    const oauthCard = within(connections as HTMLElement).getByRole('region', { name: 'OAuth 연결 계정 및 도구' })
+    const oauthCard = within(connections as HTMLElement).getByRole('region', { name: '서비스 로그인' })
 
     await waitFor(() => {
       expect(within(messengerCard).getByTestId('keeper-slack-bot-card')).toBeTruthy()
@@ -351,7 +351,7 @@ describe('KeeperMessengerCard', () => {
     })
 
     // Exact heading name preserved for focus recovery tests in keeper-config-tab.test.ts.
-    expect(within(oauthCard).getByRole('heading', { name: 'OAuth 연결' })).toBeTruthy()
+    expect(within(oauthCard).getByRole('heading', { name: '서비스 로그인' })).toBeTruthy()
     expect(within(oauthCard).getByRole('link', { name: '도구 호출 기록' }).getAttribute('href'))
       .toBe('#/keepers?view=connectors&tools=sangsu')
     expect(within(messengerCard).queryByRole('group', { name: 'Slack' })).toBeNull()

@@ -61,6 +61,7 @@ import {
 import type { WorkspaceViewProps } from '../types'
 import { ConnectorsPanel } from './connectors-panel'
 import { SharedStoragePanel } from './shared-storage-panel'
+import { isOff, switchOf } from './settings-switches'
 import { PARAMS_SECTION, settingsPageOf, type SettingsPageId } from './settings-catalog'
 import { type FieldDraft, forgetStagedEdits, stagedEdits, updateStagedEdits } from './settings-drafts'
 import { revertButtonId, SettingsFieldRow } from './settings-field-row'
@@ -72,6 +73,7 @@ import { ChangeCards, changeValueText, fieldChanges, ReloadPill } from './settin
 import { SettingsExportPanel } from './settings-export-panel'
 import { SettingsImportPanel } from './settings-import-panel'
 import { SettingsSaveBar, whenASaveApplies, type EditNotice } from './settings-save-bar'
+import { besideSearchOrder, rowShowing } from './settings-search-order'
 import { SettingsHome } from './settings-summary'
 import type { TypedNumber } from './settings-number-input'
 import './settings-fields.css'
@@ -155,6 +157,8 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     setSearch({ page: null, text: '' })
     onNavigate(addressOfPage(id))
   }, [onNavigate])
+  // The setting a link named. It is drawn even while its switch is off.
+  const [linked, setLinked] = useState<string | null>(null)
   // A command leaves the search box for the heading of the page it opens.
   const openByCommand = useCallback((id: string, address: string) => {
     setSearch({ page: null, text: '' })
@@ -243,7 +247,9 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     }
     return fieldChanges(allFields, changes)
   }, [staged, allFields])
-  const needsRestart = previewChanges.some(({ field }) => field.reload_scope === 'restart_required')
+  const stagedFields = Object.keys(staged).map((key) => allFields.find((field) => field.full_key === key))
+  const editsApply = stagedFields.some((field) => field?.reload_scope === 'restart_required') ? 'after-restart'
+    : hasInvalidNumber || stagedFields.includes(undefined) ? null : 'on-save'
   const errorBanner = !failure?.changes || failure.changes === stagedList ? failure?.message : null
   const stagedCount = stagedList.length
   const dryRunResult = preview && !hasInvalidNumber && preview.changes === stagedList
@@ -262,9 +268,34 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   const keyPathsVisible = showKeyPaths || isDotKeyQuery(effectiveSearchQuery)
 
   // A search reaches every field, still under the name of its page and section.
+  // A setting whose switch is off changes nothing, so the page leaves it out and its switch says how many wait.
+  // One a person is editing stays, and a search finds every one of them.
+  const sleeping = useMemo<ReadonlyMap<string, string>>(() => {
+    const byKey = new Map((activePage?.fields ?? []).map((field) => [field.full_key, field]))
+    const valueNow = (field: ConfigField) => {
+      const draft = staged[field.full_key]?.draft
+      if (draft === undefined || draft.op === 'invalid_number') return field.current_value
+      return draft.op === 'remove' ? field.default_value : draft.value
+    }
+    const switchOff = (field: ConfigField): string | null => {
+      const governing = byKey.get(switchOf(field) ?? '')
+      if (governing === undefined) return null
+      return isOff(valueNow(governing)) ? governing.full_key : switchOff(governing)
+    }
+    return new Map([...byKey.values()].flatMap((field): [string, string][] => {
+      const off = field.full_key in staged || field.full_key === linked ? null : switchOff(field)
+      return off === null ? [] : [[field.full_key, off]]
+    }))
+  }, [activePage, staged, linked])
   const shownSections = useMemo<readonly (SettingsSection & { readonly key: string })[]>(() => {
     const q = effectiveSearchQuery.toLowerCase()
-    if (q === '') return (activePage?.sections ?? []).map((section) => ({ ...section, key: `${activePage!.id}/${section.id}` }))
+    if (q === '') {
+      return (activePage?.sections ?? []).map((section) => ({
+        ...section,
+        key: `${activePage!.id}/${section.id}`,
+        fields: besideSearchOrder(section.fields).filter((field) => !sleeping.has(field.full_key)),
+      })).filter((section) => section.fields.length > 0)
+    }
     return pages.flatMap((page) => page.sections.map((section) => {
       const title = `${page.title} · ${section.title}`
       return {
@@ -272,11 +303,11 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
         key: `${page.id}/${section.id}`,
         title,
         // A key also matches with spaces between its words, as the server writes it in English.
-        fields: section.fields.filter((field) =>
-          `${field.full_key} ${field.key.replace(/[_-]/g, ' ')} ${field.label ?? ''} ${field.description} ${title}`.toLowerCase().includes(q)),
+        fields: besideSearchOrder(section.fields.filter((field) =>
+          `${field.full_key} ${field.key.replace(/[_-]/g, ' ')} ${field.label ?? ''} ${field.description} ${title}`.toLowerCase().includes(q))),
       }
     })).filter((section) => section.fields.length > 0)
-  }, [pages, activePage, effectiveSearchQuery])
+  }, [pages, activePage, effectiveSearchQuery, sleeping])
   const shownCount = shownSections.reduce((count, section) => count + section.fields.length, 0)
   // A closed section opens by itself while it holds a changed value or an edit.
   const isSectionOpen = (section: SettingsSection & { readonly key: string }) => effectiveSearchQuery !== ''
@@ -305,13 +336,14 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   // The section opens even where the person closed it, so the field is drawn once the page opens.
   const openField = (id: SettingsPageId, fullKey: string) => {
     selectPage(id)
-    pendingFocus.current = { page: id, id: fieldId(fullKey) }
+    setLinked(fullKey)
     const section = pages.find((page) => page.id === id)?.sections
       .find((entry) => entry.fields.some((field) => field.full_key === fullKey))
+    pendingFocus.current = { page: id, id: fieldId(section ? rowShowing(fullKey, section.fields) : fullKey) }
     if (section) setToggled((prev) => ({ ...prev, [`${id}/${section.id}`]: true }))
   }
 
-  const focusInvalid = (key: string) => {
+  const goToField = (key: string) => {
     const current = document.getElementById(fieldId(key))
     if (current) current.focus()
     else {
@@ -367,8 +399,8 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     dropDraft(fullKey)
   }
 
-  const unstageField = (fullKey: string) => {
-    pendingFocus.current = { page: pageId, id: fieldId(fullKey) }
+  const unstageField = (fullKey: string, focus?: 'stays') => {
+    if (focus === undefined) pendingFocus.current = { page: pageId, id: fieldId(fullKey) }
     dropDraft(fullKey)
   }
 
@@ -621,6 +653,8 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
             copied=${copiedKey === field.full_key}
             saving=${busy === 'apply'}
             fieldOf=${fieldOf}
+            onGoTo=${goToField}
+            wakes=${effectiveSearchQuery === '' ? [...sleeping.values()].filter((key) => key === field.full_key).length : 0}
             onCopyKey=${(fullKey: string) => void copyConfigKey(fullKey)}
             onChange=${stageFieldChange}
             onTypedNumber=${stageTypedNumber}
@@ -753,7 +787,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
         <div className="set-full set-invalid-fields">
           <span>숫자 입력을 확인하세요.</span>
           ${invalidFields.map((field) => html`
-            <button className="btn-ghost" key=${field.full_key} type="button" onClick=${() => focusInvalid(field.full_key)}>
+            <button className="btn-ghost" key=${field.full_key} type="button" onClick=${() => goToField(field.full_key)}>
               ${field.label || field.key} (${field.full_key}) 수정
             </button>
           `)}
@@ -875,7 +909,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
           <${SettingsSaveBar}
             count=${adminLocked ? 0 : drafts.length}
             resting=${/* A page with a panel of its own saves there, and at other times than its fields. */ adminLocked || (panel !== null && !searching) ? null : whenASaveApplies(openFields)}
-            needsRestart=${needsRestart}
+            applies=${editsApply}
             notices=${editNotices}
             onDrop=${dropFromBar}
             busy=${busy}

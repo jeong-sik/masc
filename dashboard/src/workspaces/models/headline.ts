@@ -85,6 +85,11 @@ export function Headline() {
   }).length
   const waiting = waitingAccounts(stored)
   const misfits = countMisfits(stored)
+  const absent = stored.services.flatMap(({ name: service, label, accounts }) => {
+    const first = accounts.find(hasNoProgram)
+    return first ? [{ service, label, account: first.name }] : []
+  })
+  const [firstAbsent] = absent
   return html`
     <p className="mdl-headline">
       ${halt?.kind === 'refused' && html`
@@ -119,10 +124,9 @@ export function Headline() {
         `순서 ${passedOn}개는 앞 모델이 답하지 못해 다음 모델이 답합니다.`,
         `In ${counted(passedOn, 'order')} the first model cannot answer, so a later one does.`,
       )}</span>`}
-      ${stored.services.map(({ name, label, accounts }) => {
-        const first = accounts.find(hasNoProgram)
-        return first && html`<button key=${name} type="button" className="mdl-link" disabled=${!mayChange} onClick=${() => openConnect(name, first.name)}>${resolveCopy(notHereWords(label))}.</button>`
-      })}
+      ${firstAbsent && html`<button type="button" className="mdl-link" disabled=${!mayChange} onClick=${() => openConnect(firstAbsent.service, firstAbsent.account)}>${absent.length === 1
+        ? resolveCopy(notHereWords(firstAbsent.label))
+        : say(`모델 프로그램 ${absent.length}개가 이 컴퓨터에 없습니다`, `${absent.length} model programs are not on this computer`)}.</button>`}
       ${WAITS.map((wait) => {
         const those = waiting.filter((entry) => entry.wait === wait)
         const [first] = those

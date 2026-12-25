@@ -77,26 +77,23 @@ file:line, how to reproduce it, and what you think causes it.
 
 As an admin, open **Keepers → Operator**, choose a Keeper and open **설정 → 지시문 · 동작**
 (Settings → Instructions & Behavior).
-The number beside each TOML tab counts the fields it shows. Preview the combined
-diff from all edited tabs before applying the changes.
+Its three groups stand one under another on one page. Preview what the edits change
+(**바뀌는 것 보기**), then save them together (**저장**). They apply from the next turn.
 
 **Keyboard navigation**
 
-- Tab into the category list. Use Left, Right, Home or End to move, then Enter or Space to select. Tab continues into the panel.
-- Use the correction button beside an error to focus the corresponding field, even on another tab.
+- Use the correction button beside an error to focus the corresponding field. A folded field opens first.
 - Press ⌘K or Ctrl+K to open the command palette. Use Up and Down in the search box to choose a command and Enter to run it. Tab reaches the Close button. Escape returns to the previous screen.
 - In the workspace **Settings** search box, type `/` to open commands. Up and Down move through matches, Enter runs the command, Escape closes the list and Tab leaves it.
 
-| Tab | What it controls |
+| Group | What it controls |
 |---|---|
-| Context | Set the context size. Clear it to follow the window of the model that is called. |
-| Basics | Set the instructions, group, activation mode, mention names, board interests and skills. This Keeper's discovery topics live in `keeper.board_interests`. See **Settings → Board & Memory** for shared board and memory settings. |
-| Sandbox & tools | Choose the execution environment and tool access. Docker and microVM require an image name. Specify a microVM backend on servers outside macOS. Remote SSH requires a registered endpoint name. |
-| Voice approval | Enable `keeper.voice_always_allow` to let this Keeper speak without a separate approval. When off, the shared approval policy still applies. Microphone permissions stay unchanged. |
-| Inference stats | Enable `keeper.telemetry_feedback_enabled` to include recent model error rates, latency and token use in the next turn's context. The default window is 24 hours. |
+| Basics (at the top) | Set the instructions, group, activation mode, mention names, board interests and skills. This Keeper's discovery topics live in `keeper.board_interests`. **Settings → 판단 맡기기 (TypeSafe AI)** chooses how the Keepers that see a new post are picked, and **Settings → Keeper memory** how large their memory is. |
+| Sandbox & tools | Choose the execution environment and tool access. Docker and microVM require an image name. Specify a microVM backend on servers outside macOS. Remote SSH requires a registered endpoint name. Enable `keeper.voice_always_allow` to let this Keeper speak without a separate approval. When off, the shared approval policy still applies. Microphone permissions stay unchanged. |
+| Context | Set the context size. Clear it to follow the window of the model that is called. Enable `keeper.telemetry_feedback_enabled` to include recent model error rates, latency and token use in the next turn's context. The default window is 24 hours. |
 
-Which model answers is chosen above the tabs, on the **Model order** card. A press is
-saved at once and does not wait for you to apply the other changes. The choice goes into
+Which model answers is chosen under them, on the **Model order** card. A press is
+saved at once and does not wait for the save above. The choice goes into
 `[runtime.assignments]` in `runtime.toml`. A Keeper without one follows the default
 order. Orders and the models in them are made on the **Models** screen
 ([Which model answers](#which-model-answers)).
@@ -668,7 +665,7 @@ changes its device or inode, inspect the folder before running `set` again.
 The list shows the registered names and IDs, including any retired Keepers.
 
 Admins with write access can also connect and disconnect folders in
-**Settings → Shared folders** (`#/settings/storage`) in the Dashboard. **연결할 수 있는 곳**
+**Settings → Shared folders** (`#/settings/storage`) in the Dashboard. **폴더 더 연결하기**
 has one row for each cloud app folder, external drive and local folder the server
 found, and one for an S3 or Cloudflare R2 bucket. Register any other path with the
 commands above and refresh the screen. The same screen manages Keeper and Lane

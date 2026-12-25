@@ -1,7 +1,6 @@
 import { useRef, type MouseEvent, type RefObject } from 'react'
 import type { ConfigFieldSpec } from '../../api/config-schema'
 import { html } from '../../lib/html'
-import { reloadScopeNotice } from './types'
 
 /** Something to know about one waiting edit before it is saved. */
 export interface EditNotice {
@@ -16,9 +15,8 @@ const RESTART = '서버를 다시 시작하면 적용됩니다(서버 컴퓨터�
 export function whenASaveApplies(fields: readonly ConfigFieldSpec[]): string | null {
   const scopes = new Set(fields.filter((field) => field.writable).map((field) => field.reload_scope))
   if (scopes.size === 0) return null
-  if (!scopes.delete('restart_required')) return '저장하면 적용됩니다.'
-  const marks = [...scopes].map((scope) => `「${reloadScopeNotice(scope).label}」`)
-  return `저장하고 ${RESTART}.${marks.length > 0 ? ` ${marks.join(', ')} 표시가 있으면 다시 시작하지 않아도 됩니다.` : ''}`
+  // What applies sooner on a page like this says so on its own row or heading.
+  return scopes.has('restart_required') ? `저장하고 ${RESTART}.` : '저장하면 적용됩니다.'
 }
 
 interface SaveBarProps {
@@ -26,8 +24,8 @@ interface SaveBarProps {
   readonly count: number
   /** What the bar says while nothing is edited. Null where the page has no field to edit, or saves above them on its own. */
   readonly resting: string | null
-  /** Some edit is used only after the server starts again. */
-  readonly needsRestart: boolean
+  /** When the waiting edits are used. Null while one of them cannot be saved or is no longer a known setting. */
+  readonly applies: 'on-save' | 'after-restart' | null
   readonly notices: readonly EditNotice[]
   /** Drops the edit a notice is about. */
   readonly onDrop: (fullKey: string) => void
@@ -46,7 +44,7 @@ interface SaveBarProps {
 /** Stays at the bottom of the settings page, in view wherever it is scrolled:
  *  before the first edit it says how a change is saved, and then it saves. */
 export function SettingsSaveBar({
-  count, resting, needsRestart, notices, onDrop, busy, blocked, previewId, saveButtonRef, onDiscard, onPreview, onSave,
+  count, resting, applies, notices, onDrop, busy, blocked, previewId, saveButtonRef, onDiscard, onPreview, onSave,
 }: SaveBarProps) {
   const discardButton = useRef<HTMLButtonElement>(null)
   if (count === 0 && resting === null) return null
@@ -63,7 +61,7 @@ export function SettingsSaveBar({
   return html`
     <div className="set-save-bar" role="region" aria-label="설정 저장" data-edited=${count > 0 ? 'true' : undefined} data-testid="settings-save-bar">
       <span className="set-save-bar-text">${count > 0
-        ? `저장하지 않은 변경 ${count}개${needsRestart ? ` · 저장하고 ${RESTART}` : ''}`
+        ? `저장하지 않은 변경 ${count}개${applies === 'after-restart' ? ` · 저장하고 ${RESTART}` : applies === 'on-save' ? ' · 저장하면 적용됩니다' : ''}`
         : resting}</span>
       ${notices.length > 0 ? html`
         <ul className="set-save-bar-notices" aria-label="저장하기 전에 볼 것">

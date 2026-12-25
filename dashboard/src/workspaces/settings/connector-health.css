@@ -5,35 +5,6 @@
   min-height: var(--mobile-touch-target-min);
 }
 
-.conn-webhook {
-  color: var(--fg-2);
-  border: 1px solid var(--line-1);
-  border-radius: var(--radius-md);
-  font-size: var(--fs-12);
-  min-width: 0;
-}
-.conn-webhook summary {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--sp-1) var(--sp-2);
-  padding: var(--sp-2);
-  cursor: pointer;
-  list-style: none;
-}
-.conn-webhook summary::-webkit-details-marker { display: none; }
-.conn-webhook summary strong { color: var(--fg-1); }
-.conn-webhook summary span[data-tone="warn"] {
-  margin-inline-start: auto;
-  color: var(--warn-fg);
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.conn-webhook[open] summary { border-bottom: 1px solid var(--line-1); }
-.conn-webhook[open] summary svg:first-child { transform: rotate(90deg); }
-.conn-webhook[open] summary span { display: none; }
-
 .conn-health {
   border: 1px solid var(--line-1);
   border-radius: var(--radius-md);
@@ -44,6 +15,9 @@
   min-width: 0;
   margin-block-start: var(--sp-3);
 }
+
+/* No record yet, and nothing connected to check. */
+.conn-health:empty { display: none; }
 
 .conn-activity-heading,
 .conn-activity-heading a,
@@ -162,7 +136,6 @@
 }
 
 @container connector-panel (max-width: 500px) {
-  .conn-webhook summary span[data-tone="warn"] { margin-inline-start: 0; }
   .conn-panel .conn-records { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .conn-records .conn-record {
     display: grid;

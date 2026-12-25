@@ -1224,7 +1224,6 @@ body:has(.ap-shell[data-mobile="true"]) :where(
   .qo-now-acct-line,
   .dtable-sort-btn,
   .km-claim,
-  .conn-webhook > summary,
   .ap-select,
   .ap-viewbtn,
   .kp-mode-btn,

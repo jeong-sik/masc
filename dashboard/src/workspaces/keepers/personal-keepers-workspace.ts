@@ -860,7 +860,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
                       </div>
                       <p className="kp-roster-sub kp-wrap-text">
                         Keeper TOML 설정 스키마 CAS, 쓰기 전용 시크릿 환경변수(<code>/api/v1/keepers/:k/secrets</code>),
-                        OAuth 연결 도구(<code>/api/v1/keepers/oauth/attached-tools</code>)는 Operator Fleet Keeper에서 관리합니다.
+                        로그인한 서비스의 도구(<code>/api/v1/keepers/oauth/attached-tools</code>)는 Operator Fleet Keeper에서 관리합니다.
                         ${resolveCopy({ ko: `내 구독과 API 키는 「${MY_ACCOUNTS.ko}」에서 관리하세요.`, en: `Your subscriptions and API keys are in ${MY_ACCOUNTS.en}.` })}
                       </p>
                       <div className="kp-lifecycle-bar">

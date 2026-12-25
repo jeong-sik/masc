@@ -76,7 +76,7 @@ describe('where a setting is listed', () => {
         field('runtime.addon_exact_lanes.example.steps', { kind: 'addon_lane', id: 'example' }),
       ]),
       category('economy_connectors', [field('slack.enabled'), field('slack.trigger_policy'), field('slack.ack_timeout_sec'), field('imessage.reply_mode')]),
-    )).toEqual([['connectors', 'Slack 연결 시간', true, ['slack.ack_timeout_sec']]])
+    )).toEqual([['connectors', 'Slack 연결을 확인하고 다시 잇는 시간', true, ['slack.ack_timeout_sec']]])
   })
 
   it('names a setting in Korean where it has a name, and as the server does elsewhere', () => {

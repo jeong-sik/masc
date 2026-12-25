@@ -220,15 +220,9 @@ Home과 End는 처음과 끝으로 이동한다. Enter 또는 Space를 누를 �
 
 TUI(`lib/masc_tui/core/say.ml`)와 Dashboard(`dashboard/src/lib/copy.ts`)는 같은 언어 집합(`ko | en`)을 쓴다. 낱말은 화면마다 따로 적으며, 아래 표는 대시보드 쪽이다. 파서는 알 수 없는 언어 코드에 `None`/`null`을 반환한다(`strict_parse_no_default`).
 
-### 7.1 Settings Categories
+### 7.1 Settings
 
-| Key | Korean (`ko`) | English (`en`) |
-|-----|---------------|----------------|
-| `settings.general` | 일반 · UI | General & UI |
-| `settings.keepers` | 키퍼 · 회사 | Keepers & Companies |
-| `settings.sandbox` | 샌드박스 · SSH | Sandbox & SSH |
-| `settings.voice` | 음성 · 연동 | Voice & Integrations |
-| `settings.board_memory_candle` | 보드 · 기억 · 캔들 | Board, Memory & Candle |
+설정 화면의 이름, 순서와 묶음은 `dashboard/src/workspaces/settings/settings-catalog.ts`의 `SETTINGS_PAGES`에만 적는다.
 
 #### 7.1.1 Dashboard Navigation Hierarchy (`L0` → Grouped `L1` → `L2` `<SegmentedControl>`)
 

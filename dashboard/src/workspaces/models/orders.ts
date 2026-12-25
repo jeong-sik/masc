@@ -74,7 +74,7 @@ export function Orders() {
   return html`
     <section className="mdl-orders" aria-labelledby="mdl-orders-title">
       <header className="mdl-section-head">
-        <h2 id="mdl-orders-title">${say('순서', 'Order')}</h2>
+        <h2 id="mdl-orders-title">${say('모델 순서', 'Model order')}</h2>
         <p className="mdl-hint">${say('1번부터 부릅니다. 한도를 다 쓰거나 답하지 못하면 다음으로 넘어갑니다.', 'Number 1 is called first. When it cannot answer, the next one is.')}</p>
         <span className="mdl-gap" />
         <${ContextCap} />

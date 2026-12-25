@@ -32,39 +32,44 @@
   justify-content: flex-end;
 }
 
-.kp-config-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--sp-1);
-  margin-bottom: var(--sp-2);
+.kp-config-group + .kp-config-group {
+  margin-top: var(--sp-4);
+  padding-top: var(--sp-3);
+  border-top: 1px solid var(--line-1);
 }
 
-.kp-config-tabs .kp-tab {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--sp-1);
-  min-width: 0;
-  min-height: var(--btn-h, 32px);
-  padding: var(--sp-1) var(--sp-2);
-  border: 1px solid transparent;
-  border-radius: var(--radius-md);
-  white-space: normal;
-  overflow-wrap: anywhere;
+.kp-config-group > h4 {
+  margin: 0;
+  color: var(--fg-1);
+  font-size: var(--fs-14);
+  font-weight: 600;
 }
 
-.kp-config-tabs .kp-tab:hover {
-  background: var(--bg-2);
+/* A control under the save bar counts as out of view, so focus scrolls it above the bar (WCAG 2.2 SC 2.4.11). The room is
+   the bar's height and a gap. On a narrow phone the bar's words take their own row above the buttons. */
+.kp-scroll-pane:has(.kp-config-save) {
+  scroll-padding-block: var(--sp-3) 4rem;
 }
 
-.kp-config-tabs .kp-tab[aria-selected="true"] {
-  background: var(--selection-bg);
-  border-color: var(--focus);
+@media (max-width: 30rem) {
+  .kp-scroll-pane:has(.kp-config-save) { scroll-padding-bottom: 6.5rem; }
 }
 
-.kp-config-edit {
-  font-size: var(--fs-10);
-  color: var(--warn-fg);
+/* One save for every group, in view wherever the page is scrolled. */
+.kp-lifecycle-bar.kp-config-save {
+  position: sticky;
+  /* Down to the edge of the pane: what scrolls must not show under it. */
+  bottom: calc(-1 * var(--ws-pad, var(--sp-4)));
+  z-index: 1;
+  padding-block: var(--sp-2);
+  border-top: 1px solid var(--line-1);
+  background: var(--bg-1);
+}
+
+.kp-config-when {
+  margin-inline-end: auto;
+  color: var(--fg-2);
+  font-size: var(--fs-12);
 }
 
 .kp-config-sections .kp-field-row {
@@ -140,7 +145,7 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .kp-config-card :is(.kp-input, .kp-tab, .kp-config-list label, .btn-primary, .btn-ghost) {
+  .kp-config-card :is(.kp-input, .kp-config-list label, .btn-primary, .btn-ghost) {
     min-height: var(--mobile-touch-target-min, 44px);
   }
 }
@@ -196,6 +201,12 @@
   line-height: var(--lh-body);
   color: var(--fg-3);
   white-space: normal;
+}
+
+.kp-config-connections .kp-roster-sub a {
+  color: var(--info-fg);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
 }
 
 .kp-secret-list {

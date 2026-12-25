@@ -85,7 +85,7 @@ type Section = 'prompts' | 'presets'
 
 const SECTIONS: readonly (readonly [Section, string])[] = [
   ['prompts', '프롬프트'],
-  ['presets', '프리셋'],
+  ['presets', '프리셋 (저장해 둔 구성)'],
 ]
 
 const promptsTabCatalogQuery = graphql`
@@ -420,7 +420,7 @@ export function PromptsTab({ title }: { readonly title: ReactNode }) {
         <${RefreshButton} onRefresh=${() => loadPromptCatalog('manual')} />
       </div>
       <div className="pr-filters">
-        <label className="ap-touch-label"><input type="checkbox" checked=${withFragments} onChange=${() => setWithFragments(v => !v)} /> 끼워 넣는 조각도 보기</label>
+        <label className="ap-touch-label"><input type="checkbox" checked=${withFragments} onChange=${() => setWithFragments(v => !v)} /> 다른 글에 들어가는 조각도 보기</label>
         <label className="ap-touch-label"><input type="checkbox" checked=${onlyOverrides} onChange=${() => setOnlyOverrides(v => !v)} /> 고친 것만</label>
         ${(attentionCount > 0 || onlyAttention) && html`
           <button

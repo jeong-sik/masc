@@ -1,5 +1,6 @@
-/* A number's unit beside its box, and the pictures under it. */
+/* A number's unit with its box, and the pictures under it. */
 .set-number {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: var(--sp-1);
@@ -105,6 +106,17 @@
 
 .set-number > :is(.set-unit, .set-unit-select) {
   flex: none;
+}
+
+/* A unit nobody chooses stands inside the end of its box, so the boxes of a page end at one edge. */
+.set-number > .set-unit:not(.set-unit-read) {
+  position: absolute;
+  right: var(--sp-3);
+  pointer-events: none;
+}
+
+.set-number:has(> .set-unit:not(.set-unit-read)) > .set-field-input {
+  padding-right: 3.5rem;
 }
 
 .set-unit-select {

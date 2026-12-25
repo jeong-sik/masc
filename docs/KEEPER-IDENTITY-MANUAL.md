@@ -483,8 +483,9 @@ a request.
 #### Check a connection without sending a message or running a tool
 
 Open **Settings → 외부 연결** (`#/settings/connectors`) and select a messenger.
-The tiles show current status. **최근 수신** and **최근 발신 확인** show recorded
-inbound messages and confirmed outbound deliveries. Passive observations,
+The tiles show current status. Once the messenger has carried something,
+**최근 수신** and **최근 발신 확인** show the recorded inbound messages and
+confirmed outbound deliveries. Passive observations,
 unconfirmed sends and past failures have separate labels. Refresh to read
 the latest records. Administrators see the Keepers they may read. Members
 see their own Keepers.
@@ -508,7 +509,7 @@ resume the original list.
 |---|---|
 | Can the bot authenticate? | An administrator with write access can choose **봇 계정 점검** in Discord, Slack or Telegram. In Slack select the Keeper whose app to check first. Check the actual delivery history separately for a specific channel. |
 | Can the Mac prepare to read iMessage? | **DB 점검** prepares the incoming query without reading message contents or checking sending permissions. For an access failure check the database path and Full Disk Access for the app running MASC. |
-| Did a Webhook arrive? | Expand **Webhook** for latest receipts, confirmed deliveries and problems. You can inspect them without replaying an event. |
+| Did a Webhook arrive? | Open **커넥터 타임라인** for its receipts, confirmed deliveries and problems. You can inspect them without replaying an event. |
 | Which MCP account responds? | In **MCP 서비스**, select a Keeper and search by service. Choose **계정별 점검** and press **목록 점검** on one account. The browser remembers an explicit Keeper filter per workspace and signed-in account. |
 
 Administrators with write access can check operator Keepers and their own
@@ -806,7 +807,7 @@ or changing the filter does not run another search.
 A Keeper can hold more than one account of a service, each under a name of
 lowercase letters, digits and `-` (1–24 characters). The first login is the
 `default` account. To add another, open the Keeper's settings → the
-**OAuth 연결** card, press **계정 추가** on the service's row, name the account and
+**서비스 로그인** card, press **계정 추가** on the service's row, name the account and
 press **로그인**. The name field offers first the names that have an app filed
 but no login yet. A typed name shows which app it logs in with; a name already
 held logs that account in again and replaces its connection. Google asks which
@@ -844,7 +845,7 @@ login of another Keeper ended, even for the same account. When several Keepers
 use one login, you log in once, and once again when it ends. Only the
 operator's Keepers can be chosen.
 
-In the dashboard this is under **OAuth 연결** in a Keeper's settings.
+In the dashboard this is under **서비스 로그인** in a Keeper's settings.
 
 - Press **같이 쓰기** and choose the Keepers. A group's name chooses all of its
   Keepers. A Keeper with its own login says that this one replaces it.
@@ -899,7 +900,7 @@ request again to go on.
 - masc does not know which account you logged in to. Logging in again with
   another account moves every Keeper of the login to it. The page at the end of
   a login names them and does not close by itself. For a login started in the
-  dashboard, the dashboard closes that page and says under **OAuth 연결** who
+  dashboard, the dashboard closes that page and says under **서비스 로그인** who
   uses the login and who could not be added. `oauth/attempt-status` answers the
   same under `shared`.
 - A shared login of the same name for the same service is a refusal: writing

@@ -83,7 +83,7 @@ export function KeeperSecretsCard({ keeperName, mayChange }: {
   if (neverRan) {
     return html`
       <div className="kp-card-head"><h3>시크릿</h3></div>
-      <p className="kp-roster-sub kp-wrap-text" data-testid="keeper-secrets-never-ran">먼저 이 Keeper를 켜세요. 그 뒤에 환경변수로 넣을 값을 저장할 수 있습니다.</p>
+      <p className="kp-roster-sub kp-wrap-text" data-testid="keeper-secrets-never-ran">이 Keeper에게 줄 키와 비밀번호를 환경변수로 저장하는 곳입니다. Keeper를 한 번 켠 뒤에 저장할 수 있습니다.</p>
     `
   }
 

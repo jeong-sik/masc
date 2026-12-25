@@ -23,7 +23,9 @@ Print Assumptions ranking_keeps_every_song.
 Print Assumptions ranking_is_in_order.
 Print Assumptions a_page_has_the_saved_songs_and_the_first_others.
 Print Assumptions a_page_is_full.
+Print Assumptions a_page_leaves_the_order.
 Print Assumptions every_song_is_examined.
+Print Assumptions songs_are_examined_in_order.
 Print Assumptions a_shortlisted_song_can_be_heard.
 Print Assumptions a_shortlist_is_short.
 Print Assumptions typed_songs_are_shortlisted.

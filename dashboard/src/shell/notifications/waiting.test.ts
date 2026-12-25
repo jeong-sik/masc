@@ -18,6 +18,7 @@ import {
 import { activeWorkspaceId, authSession, resetAuthStateForTests, workspaceTargets } from '../../core/auth'
 import { inboxItemPath } from '../../routes/paths'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { makePendingAsk } from '../../test-support/pending-ask'
 import type { ShellNotification } from './model'
 import { leadWaitNotices } from './notice-lead'
 import { pushPermission, setPushOpener } from './push'
@@ -29,7 +30,7 @@ const WORKSPACE = 'ws-1'
 const ASKED_AT = 1_797_000_000
 
 function ask(askId: string): PendingAskItem {
-  return { askId, keeper: 'sangsu', prompt: '이대로 갈까요?', questionCount: 1, askedAt: ASKED_AT, workspaceId: WORKSPACE, pushedToOperator: true, revision: 'a-1' }
+  return makePendingAsk({ askId, prompt: '이대로 갈까요?', askedAt: ASKED_AT, workspaceId: WORKSPACE, pushedToOperator: true })
 }
 
 function approval(approvalId: string): PendingApprovalItem {

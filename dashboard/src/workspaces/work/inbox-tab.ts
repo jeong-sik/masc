@@ -55,7 +55,6 @@ import { resourceCache, type FetchReason, type Observed } from '../../core/resou
 import { apiGet, apiMutate, decodeFailed } from '../../core/transport'
 import { decodeScheduleFailures, scheduleFailuresPath } from './schedule-observation'
 import { isMobileViewport, pushShellToast, refreshPendingHitl, rereadHitlAfterDecision, visibleInboxAsk } from '../../shell/shell-state'
-import { decodeAskAnswerRefusal, readAskAnswerRecorded } from '../../api/keeper-asks'
 import { readOpenKeeperAsks } from '../../api/keeper-asks-read'
 import { askReturnNote } from '../../lib/ask-return-note'
 import { readKeeperToolApprovals, toolApprovalRefusalMessage } from '../../api/keeper-tool-approvals'
@@ -106,7 +105,8 @@ import { approvalRuleLabel } from '../lanes/patchbay-approval-labels'
 import { SettingsLink } from '../settings/settings-link'
 import { outsideTextQuestion } from './outside-text-question'
 import './inbox.css'
-import { answersOf, AskQuestionEditor, EMPTY_ASK_DRAFT, withAnswer, type AskAnswerDraft, type AskDraft } from './ask-question-editor'
+import { answersOf, EMPTY_ASK_DRAFT, sendAskAnswer, withAnswer, type AskAnswerDraft, type AskDraft } from './ask-answer'
+import { AskQuestionEditor } from './ask-question-editor'
 import { TargetLockedAction } from '../../components/primitives/target-locked-action'
 import { VirtualList } from '../../components/primitives/virtual-list'
 import {
@@ -1435,58 +1435,14 @@ export function InboxTab(props: WorkspaceViewProps) {
     }
     setBusy(true)
     setFeedback(null)
-    const res = await apiMutate<unknown>('POST', '/api/v1/keepers/ask-answer', {
-      name: ask.keeper,
-      ask_id: ask.askId,
-      answers: answered.answers,
-    })
+    const outcome = await sendAskAnswer(ask, answered.answers)
     if (!isEpochCurrent(epoch)) return
     setBusy(false)
-    const unconfirmedMessage = '답변 기록 여부를 확인할 수 없습니다. 질문 상태를 다시 확인합니다.'
-    if (res.ok) {
-      if (readAskAnswerRecorded(res.value, ask.askId) === true) {
-        clearAskDraft(ask.askId)
-        setFeedback({ kind: 'ok', message: `${ask.keeper} 질문(${ask.askId})에 답변을 기록했습니다.` })
-      } else {
-        setFeedback({ kind: 'err', message: unconfirmedMessage })
-      }
-    } else {
-      switch (decodeAskAnswerRefusal(res.error.status, res.error.body, ask.askId)) {
-        case 'keeper_shutting_down':
-          setFeedback({
-            kind: 'err',
-            message: `${ask.keeper}가 종료 중이라 답변을 기록하지 않았습니다. Keeper가 다시 켜진 뒤 보내 주세요.`,
-          })
-          return
-        case 'answered':
-          clearAskDraft(ask.askId)
-          setFeedback({ kind: 'err', message: '이미 답변이 기록된 질문입니다.' })
-          break
-        case 'withdrawn':
-          clearAskDraft(ask.askId)
-          setFeedback({ kind: 'err', message: '철회된 질문입니다.' })
-          break
-        case 'recording_unconfirmed':
-          setFeedback({ kind: 'err', message: unconfirmedMessage })
-          break
-        case null: {
-          const { kind, status, body } = res.error
-          const unconfirmedServerFailure = status !== null && status >= 500
-            && readAskAnswerRecorded(body, ask.askId) !== false
-          if (kind === 'decode' || kind === 'network' || kind === 'timeout'
-            || kind === 'aborted' || unconfirmedServerFailure) {
-            setFeedback({ kind: 'err', message: unconfirmedMessage })
-            break
-          }
-          if (kind === 'conflict_cas' || status === 409) {
-            setFeedback({ kind: 'err', message: '질문 상태를 다시 확인합니다.' })
-            break
-          }
-          setFeedback({ kind: 'err', message: `Ask 답변 제출 실패: ${res.error.message}` })
-          return
-        }
-      }
-    }
+    if (outcome.kind === 'recorded' || outcome.kind === 'closed') clearAskDraft(ask.askId)
+    setFeedback(outcome.kind === 'recorded'
+      ? { kind: 'ok', message: `${ask.keeper} 질문(${ask.askId})에 답변을 기록했습니다.` }
+      : { kind: 'err', message: outcome.message })
+    if (outcome.kind === 'refused') return
     rereadHitlAfterDecision(['asks'])
     resourceCache.invalidateTopic('ask')
     await loadInbox('manual', ['keeper_ask'])

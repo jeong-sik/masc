@@ -7,60 +7,10 @@ import { useId, type SyntheticEvent } from 'react'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { html } from '../../lib/html'
 import { isMobileViewport } from '../../shell/shell-state'
+import type { AskAnswerDraft, AskDraft } from './ask-answer'
 import type { AskQuestionItem } from './types'
 import './work.css'
 import './ask-question.css'
-
-/** The answer put down for one question. */
-export type AskAnswerDraft =
-  | { readonly kind: 'chose'; readonly choiceIds: readonly string[] }
-  | { readonly kind: 'wrote'; readonly text: string }
-  | { readonly kind: 'skipped' }
-
-/** What is put down for one ask so far, by question id. */
-export type AskDraft = ReadonlyMap<string, AskAnswerDraft>
-
-export const EMPTY_ASK_DRAFT: AskDraft = new Map()
-
-export function withAnswer(draft: AskDraft, questionId: string, answer: AskAnswerDraft | null): AskDraft {
-  const next = new Map(draft)
-  if (answer === null) next.delete(questionId)
-  else next.set(questionId, answer)
-  return next
-}
-
-type AskResponse =
-  | { readonly kind: 'chose'; readonly choice_ids: readonly string[] }
-  | { readonly kind: 'wrote'; readonly text: string }
-  | { readonly kind: 'skipped' }
-
-function responseOf(answer: AskAnswerDraft | undefined): AskResponse | null {
-  if (answer === undefined) return null
-  switch (answer.kind) {
-    case 'chose': return answer.choiceIds.length === 0 ? null : { kind: 'chose', choice_ids: answer.choiceIds }
-    case 'wrote': {
-      const text = answer.text.trim()
-      return text === '' ? null : { kind: 'wrote', text }
-    }
-    case 'skipped': return { kind: 'skipped' }
-  }
-}
-
-/** Answers as the server takes them, one for each question. */
-export type AskAnswers = readonly { readonly question_id: string; readonly response: AskResponse }[]
-
-/** The answers to send, or how many questions have none yet. A question is skipped only when the operator says so. */
-export function answersOf(questions: readonly AskQuestionItem[], draft: AskDraft):
-  | { readonly kind: 'complete'; readonly answers: AskAnswers }
-  | { readonly kind: 'missing'; readonly count: number } {
-  const answers = questions.flatMap(({ questionId }) => {
-    const response = responseOf(draft.get(questionId))
-    return response === null ? [] : [{ question_id: questionId, response }]
-  })
-  return answers.length === questions.length
-    ? { kind: 'complete', answers }
-    : { kind: 'missing', count: questions.length - answers.length }
-}
 
 function AskQuestion({ question: q, answer, locked, onAnswer }: {
   question: AskQuestionItem

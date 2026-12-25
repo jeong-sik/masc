@@ -145,11 +145,11 @@ export const SHORTCUT_REGISTRY: readonly ShortcutEntry[] = Object.freeze([
   {
     id: 'approval-fast',
     group: 'approval',
-    keys: ['Shift+Y', 'Shift+N'],
+    keys: ['Y', 'N'],
     label: { ko: '빠른 승인 · 거절', en: 'Fast approve / deny' },
     description: {
-      ko: '대기 중인 도구 승인 요청을 즉시 승인하거나 거절합니다 (입력 중에는 Alt+Y / Alt+N).',
-      en: 'Approve or deny the head tool approval request (Alt+Y / Alt+N while typing).',
+      ko: '대기 중인 도구 승인 요청을 즉시 승인하거나 거절합니다 (한글 자판에서는 Shift+Y / Shift+N, 입력 중에는 Alt+Y / Alt+N).',
+      en: 'Approve or deny the head tool approval request (Shift+Y / Shift+N on a Korean keyboard, Alt+Y / Alt+N while typing).',
     },
     keywords: ['y', 'n', 'shift', 'alt', 'approve', 'deny', 'hitl', '승인', '거절', 'inbox'],
     workspaces: ['work'],
@@ -158,10 +158,10 @@ export const SHORTCUT_REGISTRY: readonly ShortcutEntry[] = Object.freeze([
     id: 'approval-jump',
     group: 'approval',
     keys: ['Shift+J'],
-    label: { ko: '기다리는 승인 · 질문 열기', en: 'Open pending item in Inbox' },
+    label: { ko: '기다리는 승인 · 질문 열기', en: 'Open the waiting item' },
     description: {
-      ko: '기다리는 항목이 있는 「승인 · 질문」 화면으로 갑니다 (입력 중에는 Alt+J).',
-      en: 'Jump directly to Inbox for the pending ask, approval, or gate (Alt+J while typing).',
+      ko: '기다리는 질문을 지금 화면에서 펼치고, 다른 항목은 「승인 · 질문」 화면에서 엽니다 (입력 중에는 Alt+J).',
+      en: 'Unfold the waiting question on this screen, or open any other item in Inbox (Alt+J while typing).',
     },
     keywords: ['j', 'shift', 'alt', 'inbox', 'ask', 'approval', 'gate', '답변', '인박스', '질문'],
     workspaces: ['work'],

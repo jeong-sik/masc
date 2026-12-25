@@ -73,7 +73,7 @@ import {
   commandPaletteOpen,
   currentShellOverlay,
   dismissShellToast,
-  hasFastApprovalStripContent,
+  inboxPendingCount,
   installShellObservers,
   installViewportListener,
   isMobileViewport,
@@ -601,10 +601,12 @@ function drawWorkspace(
 }
 
 function FastApprovalHost(): ReactElement | null {
-  if (!hasFastApprovalStripContent.value) return null
+  // Loaded when something first waits. From then on it stays: a form open under it can outlast the last wait.
+  const [needed, setNeeded] = useState(false)
+  if (!needed && inboxPendingCount.value > 0) setNeeded(true)
   // On a phone Inbox lists what the strip would point to, right below it.
   const route = currentRoute.value
-  if (isMobileViewport.value && route.workspace === 'work' && route.subroute === 'inbox') return null
+  if (!needed || (isMobileViewport.value && route.workspace === 'work' && route.subroute === 'inbox')) return null
   return html`
     <${Suspense} fallback=${null}>
       <${LazyFastApprovalStrip} />

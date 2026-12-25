@@ -11,7 +11,6 @@ import { html } from '../../lib/html'
 import {
   useEffect,
   useImperativeHandle,
-  useLayoutEffect,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -34,6 +33,7 @@ import { ADMIN_DECISION_LOCKED, gateDecisionLabel, KEEPER_ANSWER_LOCKED } from '
 import { isImeComposing } from '../../lib/keyboard'
 import { nowSecondsSignal, useNowSecondsTicker } from '../../lib/now-signal'
 import { err, ok, type Result } from '../../lib/result'
+import { useSettled } from '../../lib/settled-press'
 import { isRecord } from '../../lib/type-guards'
 import {
   isMobileViewport,
@@ -222,11 +222,6 @@ export interface KeeperChatApprovalsHandle {
   readonly run: (command: ApprovalCommand) => Promise<boolean>
 }
 
-// A card that is answered here or elsewhere lets the next one move up under the pointer, and a request that has
-// just been read makes its card taller, as does the line for a reason, which can open with an old reason in it. A
-// click this soon after was aimed at what stood there before.
-const SETTLE_MS = 500
-
 function WaitedFor({ askedAt }: { readonly askedAt: number }) {
   useNowSecondsTicker()
   return html`<span className="kp-waiting-age">${formatDuration(Math.max(0, nowSecondsSignal.value - askedAt))}째 대기</span>`
@@ -319,16 +314,15 @@ export function KeeperChatApprovals(props: {
   // The card a command would answer now, for the hint on its buttons. `/help` and `/btw` are not on their way to one.
   const answers = OTHER_COMMAND.test(props.draft) ? null : typing ? target : top
 
+  // A card that is answered here or elsewhere lets the next one move up under the pointer, and a request that has
+  // just been read makes its card taller, as does the line for a reason, which can open with an old reason in it.
   const layout = [
     reasonFor,
     ...rows.map((row) => `${row.id}:${revisionOf(row)}:${requests?.get(row.id)?.phase}`),
   ].join(' ')
-  const movedAt = useRef(0)
-  useLayoutEffect(() => {
-    movedAt.current = performance.now()
-  }, [layout])
+  const settled = useSettled(layout)
   const press = (act: () => void) => () => {
-    if (performance.now() - movedAt.current >= SETTLE_MS) act()
+    if (settled()) act()
     else pushShellToast('카드가 방금 바뀌어 누른 것을 받지 않았습니다. 요청을 확인하고 다시 누르세요.', 'warning')
   }
 

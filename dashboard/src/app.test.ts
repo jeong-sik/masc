@@ -19,6 +19,7 @@ import { isKeeperToolApprovalsRead, keeperToolApprovalsData } from './test-suppo
 import { isLaneAddonsRelayUrl, laneAddonsRelayData } from './test-support/lane-addons-graphql'
 import {
   gqlDashboardGateQueueData,
+  gqlKeeperAsk,
   gqlKeeperAsksListData,
   isDashboardGateQueueRead,
   isKeeperAsksOpenRead,
@@ -40,7 +41,9 @@ import {
   commandPaletteMounted,
   commandPaletteOpen,
   historicalIncidents,
+  inboxPendingCount,
   railExpanded,
+  refreshPendingHitl,
   resetShellStateForTests,
 } from './shell/shell-state'
 
@@ -483,6 +486,41 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
     navigate('/work/goals')
     expect(currentRoute.value.path).toBe('/work/goals')
   })
+
+  it('keeps a question that was opened under the top bar on another screen, and after the last wait is gone', async () => {
+    // Files of their own, read here so that nothing below waits for them.
+    await Promise.all([import('./shell/fast-approval-strip'), import('./shell/ask-strip-panel')])
+    let asks = [gqlKeeperAsk()]
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input)
+      if (url === '/health') return jsonResponse({ version: '0.81.0', account_mode: 'Multi_account' })
+      if (url === '/auth/session') {
+        return jsonResponse({ user_id: 'u-admin', csrf_token: 'csrf-1', expires_at_ms: Date.now() + 3_600_000 })
+      }
+      if (url === '/api/v1/auth/whoami') {
+        return jsonResponse({ principal: { kind: 'human', id: 'u-admin' }, role: 'admin' })
+      }
+      if (url === '/api/v1/auth/events') {
+        return new Response(new ReadableStream<Uint8Array>(), { status: 200, headers: observerHeaders })
+      }
+      if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData(asks) })
+      return jsonResponse({}, 404)
+    })
+    window.innerWidth = 1440
+    await act(async () => {
+      render(h(App, {}), { container })
+    })
+
+    fireEvent.click(await within(container).findByRole('button', { name: /Shift\+J$/ }))
+    const form = await within(container).findByRole('region', { name: /의 질문$/ })
+    await act(async () => { navigate('/settings') })
+    expect(form.isConnected).toBe(true)
+
+    asks = []
+    await act(() => refreshPendingHitl(undefined, { sources: ['asks'] }))
+    expect(inboxPendingCount.value).toBe(0)
+    expect(form.isConnected).toBe(true)
+  }, 60_000)
 
   it('reloads the document when a workspace chunk fails to load', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({ version: '0.81.0' }))

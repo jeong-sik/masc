@@ -14,6 +14,7 @@ import {
   gqlScheduleRequestFromRest,
   gqlScheduledAutomationPageData,
 } from '../../test-support/gate-graphql'
+import { makePendingAsk } from '../../test-support/pending-ask'
 import { NotificationsOverlayBody } from '../notifications-overlay'
 import { activeOverlay, hitlSourceStatus, pendingAsks, resetShellStateForTests } from '../shell-state'
 import { TopBar } from '../top-bar'
@@ -310,9 +311,7 @@ describe('shell notifications · feeds to badge to panel', () => {
   it('tells the next account nothing that already waited in its workspace', () => {
     const stop = installShellNotifications()
     const readAsks = (...askIds: string[]) => batch(() => {
-      pendingAsks.value = askIds.map((askId) => ({
-        askId, keeper: 'sangsu', prompt: '이대로 갈까요?', questionCount: 1, askedAt: null, workspaceId: 'default', pushedToOperator: null, revision: askId,
-      }))
+      pendingAsks.value = askIds.map((askId) => makePendingAsk({ askId, askedAt: null }))
       hitlSourceStatus.value = { ...hitlSourceStatus.peek(), asks: { kind: 'ok' } }
     })
     try {

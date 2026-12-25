@@ -11,6 +11,7 @@ import btop from './btop/small.webp'
 import cult from './cult/small.webp'
 import glass from './glass/small.webp'
 import type { LookModule } from './look'
+import machine from './machine/small.webp'
 
 export type LookId = Exclude<LanesLookPref, 'list'>
 
@@ -50,5 +51,13 @@ export const LOOKS: Readonly<Record<LookId, LookEntry>> = {
     accent: 'oklch(0.894 0.072 85)',
     small: btop,
     load: () => import('./btop/index'),
+  },
+  machine: {
+    name: '기계',
+    ground: 'oklch(0.977 0.013 87)',
+    ink: 'oklch(0.323 0.018 67)',
+    accent: 'oklch(0.513 0.197 30)',
+    small: machine,
+    load: () => import('./machine/index'),
   },
 }

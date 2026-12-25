@@ -94,17 +94,6 @@ val receipt_path :
 
 (** {1 Reading [Lane_addon_runtime] answers} *)
 
-(** Extracts sorted unique [instance_id] values from a [Lane_addon_runtime]
-    [Inspect] snapshot where [runtime_presence = "live"], [run_id] matches, and
-    [configuration.id = installation_id]. RFC rule 3: a dispatch goes ahead
-    only when this list holds exactly one instance; with none or several the
-    caller writes no receipt and sends no [Act]. *)
-val resolve_live_instances :
-  run_id:string ->
-  installation_id:string ->
-  Yojson.Safe.t ->
-  (string list, string) result
-
 (** Decoded state of a [Lane_addon_action.to_json] receipt. *)
 type lane_worker_state =
   | Worker_queued

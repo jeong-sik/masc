@@ -24,13 +24,7 @@ let owed = OS.create ()
    none. [terminal] is the Fusion ending the request was made for, when it was
    made for one, and [prepared] the webhook sender already built for it. *)
 let lane ?request ?terminal ?prepared ~(config : Workspace.config) () : AD.lane =
-  let inspect () =
-    Lane_addon_runtime.dispatch ~caller:requester
-      ~access:Lane_addon_sources.Operator_configuration ~config
-      ~operation:Lane_addon_operation.Inspect (`Assoc [])
-    |> Result.map_error Lane_addon_operation.error_to_string
-  in
-  { inspect
+  { live_instances = Lane_addon_inventory.live_of_declaration ~config
   ; act =
       (fun body ->
         let sent =
@@ -69,7 +63,7 @@ let lane ?request ?terminal ?prepared ~(config : Workspace.config) () : AD.lane 
         let* retained =
           Lane_addon_action_dispatch.retained_action ~config ~instance_id ~request_id
         in
-        (* The ledger names only an instance [Inspect] showed live, and an
+        (* The ledger names only an instance that was live, and an
            instance is live only after its binding record is written. So a
            recorded instance without one had its records removed. *)
         match retained with

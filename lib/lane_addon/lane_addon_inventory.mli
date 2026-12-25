@@ -36,6 +36,11 @@ val live_instances : config:Workspace.config -> inventory_instance list
 (** The instances this process holds, by instance id. Reads memory only: no
     retained record is read and nothing is reconciled. *)
 
+val live_of_declaration :
+  config:Workspace.config -> run_id:string -> installation_id:string -> string list
+(** The ids of the {!live_instances} that one declaration runs in one world, in
+    order. A cable names an add-on this way. *)
+
 type inventory_issue = {
   issue_path : string;
   issue_owner : Lane_addon_retained_binding.retained_owner;

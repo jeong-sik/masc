@@ -137,6 +137,12 @@ let live_instances ~config = Eio_context.run_on_owner_domain (fun () ->
   match Hashtbl.find_opt Lane_addon_instance.managers (Lane_addon_instance.store_directory config) with
   | None -> []
   | Some m -> List.map live_instance (Lane_addon_instance.entries m))
+let live_of_declaration ~config ~run_id ~installation_id =
+  live_instances ~config |> List.filter_map (fun (instance : inventory_instance) ->
+    match instance.configuration with
+    | Some owner when String.equal instance.run_id run_id
+        && String.equal owner.Lane_addon_retained_binding.id installation_id -> Some instance.instance_id
+    | Some _ | None -> None)
 (* The stored records are decoded on the thread that read them, as
    [read_retained_bindings] judges them, and the detached ones, nearly all of
    them, are left there: no declaration waits on a stopped worker

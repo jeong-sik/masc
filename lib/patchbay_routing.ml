@@ -57,64 +57,45 @@ let trigger_addon_refresh ~(config : Workspace.config) ~run_id ~installation_id
     ~cable_id : Patchbay_passage.outcome =
   try
     match
-      Lane_addon_runtime.dispatch ~caller:"patchbay_runtime"
-        ~access:Lane_addon_sources.Operator_configuration ~config
-        ~operation:Lane_addon_operation.Inspect (`Assoc [])
+      Lane_addon_inventory.live_of_declaration ~config ~run_id ~installation_id
     with
-    | Error err ->
-        let detail = Lane_addon_operation.error_to_string err in
+    | [] ->
         Log.Keeper.info
-          "patchbay_runtime: addon refresh inspect skipped cable=%s %s/%s: %s"
-          cable_id run_id installation_id detail;
-        Patchbay_passage.Refused { detail }
-    | Ok snap_json -> (
-        match
-          Patchbay_addon_chain.resolve_live_instances ~run_id ~installation_id
-            snap_json
-        with
-        | Error detail ->
-            Log.Keeper.warn
-              "patchbay_runtime: addon refresh inspect unreadable cable=%s \
-               %s/%s: %s"
-              cable_id run_id installation_id detail;
-            Patchbay_passage.Refused { detail }
-        | Ok [] ->
-            Log.Keeper.info
-              "patchbay_runtime: addon refresh target not live cable=%s %s/%s"
-              cable_id run_id installation_id;
-            Lane_addon_instance.notify_activity ~config
-              ~activity:Lane_addon_sources.Tool_completed;
-            Patchbay_passage.Not_delivered Patchbay_passage.Addon_not_live
-        | Ok ids -> (
-            let failures =
-              List.filter_map
-                (fun instance_id ->
-                  match
-                    Lane_addon_runtime.dispatch ~caller:"patchbay_runtime"
-                      ~access:Lane_addon_sources.Operator_configuration ~config
-                      ~operation:Lane_addon_operation.Observe
-                      (`Assoc [ ("instance_id", `String instance_id) ])
-                  with
-                  | Ok _ -> None
-                  | Error err ->
-                      let detail = Lane_addon_operation.error_to_string err in
-                      Log.Keeper.warn
-                        "patchbay_runtime: addon refresh observe failed \
-                         cable=%s instance=%s: %s"
-                        cable_id instance_id detail;
-                      Some (Printf.sprintf "instance %s: %s" instance_id detail))
-                ids
-            in
-            match failures with
-            | [] -> Patchbay_passage.Delivered { row_id = None }
-            | _ :: _ ->
-                Patchbay_passage.Refused
-                  {
-                    detail =
-                      Printf.sprintf "%d of %d observes failed: %s"
-                        (List.length failures) (List.length ids)
-                        (String.concat "; " failures);
-                  }))
+          "patchbay_runtime: addon refresh target not live cable=%s %s/%s"
+          cable_id run_id installation_id;
+        Lane_addon_instance.notify_activity ~config
+          ~activity:Lane_addon_sources.Tool_completed;
+        Patchbay_passage.Not_delivered Patchbay_passage.Addon_not_live
+    | ids -> (
+        let failures =
+          List.filter_map
+            (fun instance_id ->
+              match
+                Lane_addon_runtime.dispatch ~caller:"patchbay_runtime"
+                  ~access:Lane_addon_sources.Operator_configuration ~config
+                  ~operation:Lane_addon_operation.Observe
+                  (`Assoc [ ("instance_id", `String instance_id) ])
+              with
+              | Ok _ -> None
+              | Error err ->
+                  let detail = Lane_addon_operation.error_to_string err in
+                  Log.Keeper.warn
+                    "patchbay_runtime: addon refresh observe failed cable=%s \
+                     instance=%s: %s"
+                    cable_id instance_id detail;
+                  Some (Printf.sprintf "instance %s: %s" instance_id detail))
+            ids
+        in
+        match failures with
+        | [] -> Patchbay_passage.Delivered { row_id = None }
+        | _ :: _ ->
+            Patchbay_passage.Refused
+              {
+                detail =
+                  Printf.sprintf "%d of %d observes failed: %s"
+                    (List.length failures) (List.length ids)
+                    (String.concat "; " failures);
+              })
   with
   | Eio.Cancel.Cancelled _ as exn -> raise exn
   | exn ->

@@ -1773,6 +1773,14 @@ let test_live_inspection_leaves_out_retained_instances () =
     check (list string) "the whole inspection lists the retained instances too"
       (List.sort String.compare (id :: retained)) (ids Lane_addon_operation.Inspect);
     check (list string) "the live inspection lists only what runs" [id] (ids Lane_addon_operation.Inspect_live);
+    let running ~run_id ~installation_id =
+      Lane_addon_inventory.live_of_declaration ~config ~run_id ~installation_id in
+    check (list string) "a cable finds what the declaration runs, no record beside it" [id]
+      (running ~run_id:"declared-world" ~installation_id:"observer");
+    check (list string) "the declaration runs nothing in another world" []
+      (running ~run_id:"another-world" ~installation_id:"observer");
+    check (list string) "another declaration runs nothing" []
+      (running ~run_id:"declared-world" ~installation_id:"dos-counter");
     detach clock config id)
 
 (* A pass works from one reading of the records while cleanups and workers go

@@ -342,9 +342,11 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     })).filter((section) => section.fields.length > 0)
   }, [pages, activePage, effectiveSearchQuery, found, sleeping])
   const shownCount = foundPages.length + shownSections.reduce((count, section) => count + section.fields.length, 0)
-  // A closed section opens by itself while it holds a changed value or an edit.
+  // The section the address names.
+  const linkedSection = shownSections.find((section) => section.id === routeQuery.open)?.key
+  // A closed section opens by itself while a link names it or it holds a changed value or an edit.
   const isSectionOpen = (section: SettingsSection & { readonly key: string }) => effectiveSearchQuery !== ''
-    || (toggled[section.key] ?? (!section.closed || section.fields.some((field) => isChanged(field) || field.full_key in staged)))
+    || (toggled[section.key] ?? (!section.closed || section.key === linkedSection || section.fields.some((field) => isChanged(field) || field.full_key in staged)))
   const openFields = shownSections.filter(isSectionOpen).flatMap((section) => section.fields)
   // The save bar says when a save applies. Where that is at once for all that is shown, no row says it again.
   const isAllAtOnce = openFields.every((field) => !field.writable || field.reload_scope === 'hot_reload')
@@ -363,6 +365,13 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     if (control && !control.matches(':disabled')) control.focus()
     else fieldsRef.current?.focus()
   }, [staged, shownSections, toggled, pageId])
+
+  useLayoutEffect(() => {
+    if (linkedSection === undefined) return
+    const section = fieldsRef.current?.querySelector<HTMLElement>(`[data-section="${CSS.escape(linkedSection)}"]`)
+    section?.scrollIntoView({ block: 'start' })
+    section?.querySelector<HTMLElement>('.set-section-toggle')?.focus({ preventScroll: true })
+  }, [linkedSection])
 
   const invalidFields = hasInvalidNumber
     ? allFields.filter((field) => staged[field.full_key]?.draft.op === 'invalid_number')

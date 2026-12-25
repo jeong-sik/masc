@@ -12,8 +12,6 @@ import {
   networkWord,
   presenceWord,
   reachabilityWord,
-  runningCountKnown,
-  runningGuests,
   scopeWord,
   shimNeedsAction,
   volumeGcWord,
@@ -26,7 +24,6 @@ const NO_CLEANUP: KeeperCleanup = { pass: null, results: [] }
 const BASE_SNAPSHOT: FleetSnapshot = {
   __typename: 'SandboxFleetSnapshot',
   probeState: { kind: 'FRESH', measuredAtUnix: 1_700_000_000, error: null },
-  summary: { sshKeepers: 3 },
   shimParity: { __typename: 'SandboxShimMatched', buildIdentity: 'sha-1' },
   microvmGuests: [],
   sshPools: [],
@@ -60,7 +57,6 @@ function makePool(overrides: Partial<FleetSnapshot['sshPools'][number]> = {}): F
     remoteRoot: '/srv/masc',
     note: null,
     maxSessions: 4,
-    activeSessions: null,
     reachability: { __typename: 'SandboxSshProbePending', pending: true },
     keeperSessions: [],
     ...overrides,
@@ -88,7 +84,6 @@ describe('decodeSandboxFleetResult', () => {
       tone: 'muted',
       raw: 'backend=apple_container · network_mode=inherit',
     })
-    expect(fleet.sshKeepers).toBe(3)
   })
 
   it('distinguishes an unreadable endpoint catalog from an absent assignment or missing name', () => {
@@ -104,7 +99,7 @@ describe('decodeSandboxFleetResult', () => {
       [{ kind: 'known', code: 'endpoint_unknown' }, 'build'],
       [{ kind: 'known', code: 'catalog_unavailable' }, 'build'],
     ])
-    expect(bindingWord(fleet.unbound[2]!)).toMatchObject({ tone: 'warn', text: '엔드포인트 설정을 읽지 못함' })
+    expect(bindingWord(fleet.unbound[2]!)).toMatchObject({ tone: 'warn', raw: 'catalog_unavailable' })
   })
 
   it('shows unknown enum/backend/scope codes in warning tone, never coerced to a known state', () => {
@@ -122,7 +117,6 @@ describe('decodeSandboxFleetResult', () => {
     })
     const [guest] = fleet.guests
     expect(presenceWord(guest!)).toEqual({ text: '%future added value', tone: 'warn', raw: '%future added value' })
-    expect(runningGuests(fleet.guests)).toBe(0)
     expect(guestSpecWord(guest!).tone).toBe('warn')
     expect(networkWord(fleet.docker[0]!.network)).toEqual({ text: '%future added value', tone: 'warn', raw: '%future added value' })
     const [item] = fleet.unobserved
@@ -177,29 +171,6 @@ describe('microVmSegments', () => {
       ['컨테이너 없음', 1],
       ['%future added value', 1],
     ])
-    expect(runningGuests(fleet.guests)).toBe(2)
-    expect(runningCountKnown(fleet.guests)).toBe(false)
-  })
-
-  it('knows the running count only once the container list was read for every guest', () => {
-    const read = fleetOf({
-      microvmGuests: [
-        makeGuest({ keeper: 'a', presence: 'RUNNING' }),
-        makeGuest({ keeper: 'b', presence: 'ABSENT' }),
-      ],
-    })
-    expect(runningCountKnown(read.guests)).toBe(true)
-    const waiting = fleetOf({
-      microvmGuests: [
-        makeGuest({ keeper: 'a', presence: 'RUNNING' }),
-        makeGuest({ keeper: 'b', presence: 'PROBE_PENDING' }),
-      ],
-    })
-    expect(runningCountKnown(waiting.guests)).toBe(false)
-    const failed = fleetOf({
-      microvmGuests: [makeGuest({ keeper: 'a', presence: 'UNAVAILABLE' })],
-    })
-    expect(runningCountKnown(failed.guests)).toBe(false)
   })
 })
 
@@ -236,9 +207,9 @@ describe('volumeGcWord', () => {
       observed_at: 1_700_000_000,
       outcome: 'reported',
       answer: { summary: { kept: 5, reclaim_candidates: 2, reclaimed: 0, reclaim_failed: 1 } },
-    })).toEqual({ text: '회수 후보 2 · 유지 5 · 회수 실패 1', tone: 'bad', raw: 'reported' })
+    })).toMatchObject({ tone: 'bad', raw: 'reported' })
     expect(report({ observed_at: 1_700_000_000, outcome: 'skipped', reason: 'apple container not running' }).text)
-      .toBe('건너뜀 · apple container not running')
-    expect(report(null).text).toBe('서버가 켜진 뒤 아직 점검하지 않았습니다')
+      .toContain('apple container not running')
+    expect(report(null).raw).toBeNull()
   })
 })

@@ -51,9 +51,6 @@ export const sandboxesRelayFleetQuery = graphql`
           measuredAtUnix
           error
         }
-        summary {
-          sshKeepers
-        }
         shimParity {
           __typename
           ... on SandboxShimMatched {
@@ -120,7 +117,6 @@ export const sandboxesRelayFleetQuery = graphql`
           remoteRoot
           note
           maxSessions
-          activeSessions
           reachability {
             __typename
             ... on SandboxSshProbePending {

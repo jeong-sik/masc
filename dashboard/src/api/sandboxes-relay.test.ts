@@ -102,7 +102,6 @@ describe('fetchSandboxFleet', () => {
     const snapRes = await fetchSandboxFleet({ fetchImpl: snapFetch as unknown as typeof fetch })
     expect(snapRes.ok).toBe(true)
     if (snapRes.ok && !('observation' in snapRes.value)) {
-      expect(snapRes.value.sshKeepers).toBe(2)
       expect(snapRes.value.guests).toHaveLength(1)
       expect(snapRes.value.guests[0]?.keeper).toBe('alpha')
       expect(snapRes.value.docker[0]?.keeper).toBe('dock-1')

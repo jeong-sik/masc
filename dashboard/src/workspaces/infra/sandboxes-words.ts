@@ -1,6 +1,6 @@
 /**
  * Infra > Sandboxes: the words the tab shows for what sandboxes-model.ts reads,
- * and the counts behind the MicroVM bar.
+ * and the MicroVM guests counted by state.
  *
  * Everything here is pure. A code this build does not know is shown as the
  * server wrote it, in a warning tone, never as a known state.
@@ -24,7 +24,6 @@ import type {
   SshPool,
   UnboundKeeper,
   Unobserved,
-  UnobservedReason,
   UnobservedScope,
   VolumeGcOutcome,
   VolumeGcReport,
@@ -191,11 +190,6 @@ export function reachabilityWord(pool: SshPool): Word {
   }
 }
 
-/** "미보고 / 8": an active count the server does not send is not zero. */
-export function sessionsText(pool: SshPool): string {
-  return `${pool.activeSessions ?? NOT_REPORTED} / ${pool.maxSessions ?? '없음'}`
-}
-
 const SSH_DEFAULT_PORT = 22
 
 export function formatSshHost(pool: SshPool): string {
@@ -206,9 +200,9 @@ export function formatSshHost(pool: SshPool): string {
 }
 
 const BINDING_WORDS: Record<BindingState, Wording> = {
-  unbound: { text: '연결 안 됨', tone: 'warn' },
-  endpoint_unknown: { text: '설정에 없는 엔드포인트', tone: 'bad' },
-  catalog_unavailable: { text: '엔드포인트 설정을 읽지 못함', tone: 'warn' },
+  unbound: { text: '고르지 않음', tone: 'warn' },
+  endpoint_unknown: { text: '설정에 없는 서버', tone: 'bad' },
+  catalog_unavailable: { text: 'SSH 서버 설정을 읽지 못함', tone: 'warn' },
 }
 
 export function bindingWord(keeper: UnboundKeeper): Word {
@@ -218,7 +212,7 @@ export function bindingWord(keeper: UnboundKeeper): Word {
 const SCOPE_WORDS: Record<UnobservedScope, Wording> = {
   tool_metrics: { text: '24시간 도구 지표', tone: 'warn' },
   apple_container: { text: 'Apple 컨테이너 목록', tone: 'warn' },
-  remote_ssh_endpoints: { text: 'SSH 엔드포인트 설정', tone: 'warn' },
+  remote_ssh_endpoints: { text: 'SSH 서버 설정', tone: 'warn' },
   remote_ssh_sessions: { text: 'SSH 활성 세션', tone: 'warn' },
 }
 
@@ -226,12 +220,17 @@ export function scopeWord(item: Unobserved): Word {
   return wordOf(item.scope, SCOPE_WORDS, `범위 ${NOT_REPORTED}`)
 }
 
-const REASON_WORDS: Record<UnobservedReason, Wording> = {
-  ssh_active_sessions_unreported: { text: '서버가 아직 세지 않습니다', tone: 'muted' },
-}
-
-export function reasonWord(item: Unobserved): Word {
-  return wordOf(item.reason, REASON_WORDS, `이유 ${NOT_REPORTED}`)
+/** Whether this screen draws something from what the server could not read. The
+ *  open SSH sessions, which the server never counts, and the tool counts are
+ *  not on it, and the container list says nothing while no Keeper uses MicroVM. */
+export function missingHere(item: Unobserved, fleet: SandboxFleet): boolean {
+  if (item.scope.kind !== 'known') return true
+  switch (item.scope.code) {
+    case 'tool_metrics':
+    case 'remote_ssh_sessions': return false
+    case 'apple_container': return fleet.guests.length > 0
+    case 'remote_ssh_endpoints': return true
+  }
 }
 
 const VOLUME_GC_WORDS: Record<VolumeGcOutcome, Wording> = {
@@ -247,10 +246,10 @@ export function volumeGcWord(report: VolumeGcReport | null): Word {
   const counts = report.counts
   if (counts !== null) {
     const parts = [
-      `회수 후보 ${counts.reclaimCandidates ?? NOT_REPORTED}`,
-      `유지 ${counts.kept ?? NOT_REPORTED}`,
-      ...(counts.reclaimed !== null && counts.reclaimed > 0 ? [`회수 ${counts.reclaimed}`] : []),
-      ...(counts.reclaimFailed !== null && counts.reclaimFailed > 0 ? [`회수 실패 ${counts.reclaimFailed}`] : []),
+      `지울 수 있는 것 ${counts.reclaimCandidates ?? NOT_REPORTED}`,
+      `남겨 둘 것 ${counts.kept ?? NOT_REPORTED}`,
+      ...(counts.reclaimed !== null && counts.reclaimed > 0 ? [`지움 ${counts.reclaimed}`] : []),
+      ...(counts.reclaimFailed !== null && counts.reclaimFailed > 0 ? [`지우지 못함 ${counts.reclaimFailed}`] : []),
     ]
     const tone: Tone = counts.reclaimFailed !== null && counts.reclaimFailed > 0 ? 'bad' : outcome.tone
     return { text: parts.join(' · '), tone, raw: outcome.raw }
@@ -258,7 +257,7 @@ export function volumeGcWord(report: VolumeGcReport | null): Word {
   return report.reason !== null ? { ...outcome, text: `${outcome.text} · ${report.reason}` } : outcome
 }
 
-// ── MicroVM container bar ───────────────────────────────────────────────
+// ── MicroVM guests by state ───────────────────────────────────────────────
 
 export interface Segment {
   readonly word: Word
@@ -284,7 +283,7 @@ function presenceOrder(read: CodeRead<GuestPresence>): number {
   }
 }
 
-/** The guests counted by state for the "n / m" bar, listed first. */
+/** The guests counted by state, those that run first. */
 export function microVmSegments(guests: readonly MicroVmGuest[]): readonly Segment[] {
   const byKey = new Map<string, { readonly word: Word; readonly order: number; count: number }>()
   for (const guest of guests) {
@@ -299,29 +298,8 @@ export function microVmSegments(guests: readonly MicroVmGuest[]): readonly Segme
     .map(({ word, count }) => ({ word, count }))
 }
 
-export function runningGuests(guests: readonly MicroVmGuest[]): number {
-  return guests.filter((guest) => guest.presence.kind === 'known' && guest.presence.code === 'running').length
-}
-
-/** Whether the container list was read for a guest in this state. */
-const PRESENCE_READ: Record<GuestPresence, boolean> = {
-  running: true,
-  stopped: true,
-  present: true,
-  absent: true,
-  probe_pending: false,
-  unavailable: false,
-}
-
-/** The running count is known once the container list was read for every
- *  guest. A guest still waiting for the first read, or one the list could not
- *  be read for, leaves the count unknown rather than zero. */
-export function runningCountKnown(guests: readonly MicroVmGuest[]): boolean {
-  return guests.every((guest) => guest.presence.kind === 'known' && PRESENCE_READ[guest.presence.code])
-}
-
 /** The server could not read the SSH endpoint settings, so it sent no pools
- *  and counted no Keepers in them: those counts are unknown, not zero. */
+ *  and none is known: that is not zero. */
 export function sshEndpointsUnread(fleet: SandboxFleet): boolean {
   return fleet.unobserved.some((item) => item.scope.kind === 'known' && item.scope.code === 'remote_ssh_endpoints')
 }

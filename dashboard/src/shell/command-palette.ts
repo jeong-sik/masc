@@ -6,7 +6,7 @@
  */
 
 import { html } from '../lib/html'
-import { connectorSetupPath, connectorTimelineTarget, HOST_STORAGE_PATH, patchbayPath, patchbayTriggersPath, ROUTE, RUNTIME_TOML_PATH, settingsSearchPath } from '../routes/paths'
+import { connectorSetupPath, connectorTimelineTarget, patchbayPath, patchbayTriggersPath, ROUTE, RUNTIME_TOML_PATH, settingsSearchPath } from '../routes/paths'
 import { NAV_ACCESS_COPY, currentUiLang, resolveCopy, type BilingualCopy } from '../lib/copy'
 import { SETTINGS_PAGES, settingsPagePath } from '../workspaces/settings/settings-catalog'
 import { isDismissEscape, isImeComposing, isUnmodifiedKeyDown } from '../lib/keyboard'
@@ -140,16 +140,6 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
     })
   }
 
-  cmds.push({
-    id: 'route:host-storage',
-    label: '호스트 스토리지',
-    category: menuName('observability'),
-    keywords: ['host storage', 'disk', 'space', '디스크', '용량', '저장소', '여유 공간'],
-    group: 'Route',
-    destination: HOST_STORAGE_PATH,
-    locked: adminLocked,
-    run: () => navigate(HOST_STORAGE_PATH),
-  })
   const rack = patchbayPath()
   cmds.push({
     id: 'route:patchbay',

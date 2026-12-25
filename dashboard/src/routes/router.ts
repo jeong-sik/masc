@@ -217,6 +217,7 @@ export const OBSERVABILITY_SUBROUTES: readonly SubrouteMeta[] = Object.freeze([
   { id: 'job-runs', labelCopy: NAV_L2_SEGMENT_COPY['job-runs'], path: ROUTE.jobRuns, access: 'admin', defaultProvenance: 'SYNCED' },
   { id: 'tools', labelCopy: NAV_SUBTAB_COPY.tools, path: ROUTE.runtimeTools, access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
   { id: 'sandboxes', labelCopy: NAV_L2_SEGMENT_COPY.sandboxes, path: ROUTE.infraSandboxes, access: 'admin', defaultProvenance: 'SYNCED' },
+  { id: 'disk', labelCopy: NAV_L2_SEGMENT_COPY.disk, path: ROUTE.infraDisk, access: 'admin', defaultProvenance: 'SYNCED' },
   { id: 'logs', labelCopy: NAV_L2_SEGMENT_COPY.logs, path: ROUTE.infraLogs, access: 'admin', defaultProvenance: 'LIVE SSE' },
 ])
 
@@ -320,7 +321,7 @@ export const WORKSPACE_NAV: readonly WorkspaceNavDef[] = Object.freeze([
       { id: 'pulse', labelCopy: NAV_SUBTAB_COPY.pulse, path: ROUTE.pulse, access: 'member', activeSubroutes: ['pulse'], supportsTimeWindow: true, defaultProvenance: 'LIVE SSE' },
       { id: 'quotas', labelCopy: NAV_SUBTAB_COPY.quotas, path: ROUTE.runtimeQuotas, access: 'member', activeSubroutes: ['quotas', 'quotas-limits', 'quotas-usage', 'efficiency', 'job-runs'], supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
       { id: 'tools', labelCopy: NAV_SUBTAB_COPY.tools, path: ROUTE.runtimeTools, access: 'member', activeSubroutes: ['tools'], supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
-      { id: 'sandboxes', labelCopy: NAV_SUBTAB_COPY.sandboxes, path: ROUTE.infraSandboxes, access: 'admin', activeSubroutes: ['sandboxes', 'logs'], defaultProvenance: 'SYNCED' },
+      { id: 'sandboxes', labelCopy: NAV_SUBTAB_COPY.sandboxes, path: ROUTE.infraSandboxes, access: 'admin', activeSubroutes: ['sandboxes', 'disk', 'logs'], defaultProvenance: 'SYNCED' },
     ],
   },
   {
@@ -398,6 +399,7 @@ export const ROUTE_MANIFEST: readonly APlusRouteEntry[] = Object.freeze([
   { id: 'obs-job-runs', workspace: 'observability', subroute: 'job-runs', path: ROUTE.jobRuns, keywords: ['job', 'run', 'history', 'exact', 'judge', 'verifier', 'librarian', '내부 작업', '기록', '이력', '검증', '심판'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'obs-tools', workspace: 'observability', subroute: 'tools', path: ROUTE.runtimeTools, keywords: ['tool', 'skill', '도구', 'mcp', 'skills', '스킬', '호출', '실패율'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
   { id: 'obs-sandboxes', workspace: 'observability', subroute: 'sandboxes', path: ROUTE.infraSandboxes, keywords: ['sandbox', 'microvm', 'ssh', 'docker', '샌드박스'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
+  { id: 'obs-disk', workspace: 'observability', subroute: 'disk', path: ROUTE.infraDisk, keywords: ['disk', 'host storage', 'space', 'volume', '디스크', '용량', '저장소', '여유 공간', '저장 공간', '볼륨', '정리'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'obs-logs', workspace: 'observability', subroute: 'logs', path: ROUTE.infraLogs, keywords: ['log', 'logs', 'stream', '로그', 'live', 'sse', 'activity', '서버 로그', '활동 기록'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'LIVE SSE' },
   { id: 'models', workspace: 'models', subroute: 'models', path: ROUTE.models, keywords: ['model', 'models', 'account', 'order', 'login', 'subscription', 'api key', 'quota', '모델', '계정', '순서', '구독', '로그인', '한도', '추론 강도', 'claude', 'codex', 'lane', '레인', 'failover', '페일오버', 'routing', '라우팅', 'provider', '제공자', '프로바이더', 'runtime', '런타임'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'settings', workspace: 'settings', subroute: 'runtime', path: ROUTE.settings, keywords: ['setting', 'config', 'toml', 'schema', '설정', 'diff', 'runtime.toml', 'patch'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },

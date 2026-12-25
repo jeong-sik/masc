@@ -192,7 +192,7 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
     expect(view.getByText('100%')).toBeTruthy()
     expect(view.getByRole('columnheader', { name: /비중/ })).toBeTruthy()
 
-    fireEvent.click(view.getByRole('button', { name: '런타임 저장소 새로고침' }))
+    fireEvent.click(view.getByRole('button', { name: 'MASC가 쌓은 기록 다시 세기' }))
     await waitFor(() => expect(toggle.textContent).toContain('4개 중 2개 집계 미완료'))
     expect(view.getByText('부분 집계 · 128 B')).toBeTruthy()
     expect(view.getByText('탐색 깊이 제한')).toBeTruthy()
@@ -211,17 +211,13 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
       <${HostStorageCard} hostStorage=${hostStorage} fetchObservables=${false} onInspect=${inspect} />
     `
     const view = render(card(null))
-    expect(view.queryByTestId('sandbox-host-storage-toggle')).toBeNull()
+    expect(view.queryByTestId('host-storage-raw')).toBeNull()
     view.rerender(card({ status: 'ok', filesystem: { available_bytes: 4 * GIB } }))
     expect(view.queryByRole('meter')).toBeNull()
     const disk = { status: 'ok', filesystem: { capacity_percent: 0 } }
     view.rerender(card(disk))
     expect(view.getByRole('meter').getAttribute('aria-valuenow')).toBe('0')
-    expect(view.queryByTestId('sandbox-host-storage-body')).toBeNull()
-    fireEvent.click(view.getByTestId('sandbox-host-storage-toggle'))
-    const body = view.getByTestId('sandbox-host-storage-body')
-    expect(body.textContent).toContain('capacity_percent')
-    fireEvent.click(view.getByRole('button', { name: '패널에서 열기' }))
+    fireEvent.click(view.getByTestId('host-storage-raw'))
     expect(inspect).toHaveBeenCalledWith(expect.objectContaining({ data: disk, kind: 'host_storage' }))
   })
 
@@ -574,8 +570,7 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
 
     fireEvent.click(pill)
     expect(currentRoute.value.workspace).toBe('observability')
-    expect(currentRoute.value.subroute).toBe('sandboxes')
-    expect(currentRoute.value.query.section).toBe('storage')
+    expect(currentRoute.value.subroute).toBe('disk')
   })
 
   it('reports low space to workers without offering a locked admin route', async () => {
@@ -731,7 +726,7 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
     const tableBeforeRefresh = view.container.querySelector('.hst-store-table')
     expect(tableBeforeRefresh).not.toBeNull()
 
-    const refreshBtn = view.getByRole('button', { name: '런타임 저장소 새로고침' })
+    const refreshBtn = view.getByRole('button', { name: 'MASC가 쌓은 기록 다시 세기' })
     refreshBtn.focus()
     fireEvent.click(refreshBtn)
 
@@ -780,7 +775,7 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
     vi.stubGlobal('fetch', fetcher)
     try {
       const view = render(html`<${HostStorageCard} hostStorage=${null} />`)
-      const button = view.getByRole('button', { name: '런타임 저장소 새로고침' })
+      const button = view.getByRole('button', { name: 'MASC가 쌓은 기록 다시 세기' })
       const timeOut = async () => {
         expect(button.getAttribute('aria-busy')).toBe('true')
         expect(button.getAttribute('aria-disabled')).toBe('true')
@@ -865,7 +860,7 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
       })
 
       // Start an in-flight refresh in epoch 2, then switch epoch mid-refresh.
-      const refreshBtn = view.getByRole('button', { name: '런타임 저장소 새로고침' }) as HTMLButtonElement
+      const refreshBtn = view.getByRole('button', { name: 'MASC가 쌓은 기록 다시 세기' }) as HTMLButtonElement
       fireEvent.click(refreshBtn)
       await waitFor(() => expect(refreshBtn.getAttribute('aria-disabled')).toBe('true'))
 

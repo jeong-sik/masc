@@ -50,53 +50,13 @@
 
 .sbx-host { font-size: var(--fs-12); }
 
-/* ── Disk warning: the first line while the disk needs a hand ── */
-.sbx-disk-warning {
+/* ── The guests by state, beside the heading while they differ ── */
+.sbx-states {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: var(--sp-2) var(--sp-3);
-  padding: var(--sp-2) var(--sp-3);
-  border: 1px solid var(--warn-border);
-  border-radius: var(--radius-md);
-  background: var(--warn-soft);
-  color: var(--fg-1);
+  gap: 0 var(--sp-3);
+  margin: 0;
   font-size: var(--fs-12);
-}
-
-.sbx-disk-warning[data-tone="bad"] {
-  border-color: var(--err-border);
-  background: var(--err-soft);
-}
-
-.sbx-disk-warning-bar {
-  flex: 1 1 120px;
-  max-width: 240px;
-}
-
-/* ── MicroVM running: "n / m" over a bar split by state ── */
-.sbx-kpi-bar {
-  display: flex;
-  height: 6px;
-  margin-top: var(--sp-2);
-  overflow: hidden;
-  border-radius: var(--radius-pill);
-  background: var(--bg-3);
-}
-
-.sbx-seg { background: var(--line-2); }
-.sbx-seg[data-tone="ok"] { background: var(--ok); }
-.sbx-seg[data-tone="info"] { background: var(--info); }
-.sbx-seg[data-tone="idle"] { background: var(--idle); }
-.sbx-seg[data-tone="warn"] { background: var(--warn); }
-.sbx-seg[data-tone="bad"] { background: var(--err); }
-
-.sbx-kpi-legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 var(--sp-2);
-  margin-top: var(--sp-1);
-  font-size: var(--fs-11);
 }
 
 /* ── Tables: an empty one is a line; a shared column is said once ── */
@@ -130,8 +90,7 @@
   gap: var(--sp-1);
 }
 
-.sbx-same-k,
-.sbx-same-n { color: var(--fg-3); }
+.sbx-same-k { color: var(--fg-3); }
 
 /* ── Shim build marks and the unobserved list ── */
 .sbx-shim-ids {
@@ -158,13 +117,21 @@
 .sbx-gc-row {
   display: flex;
   align-items: center;
-  gap: var(--sp-1);
-  padding-right: var(--sp-2);
+  gap: var(--sp-2);
 }
 
-.sbx-gc-trigger {
-  flex: 1 1 auto;
-  min-width: 0;
+.sbx-gc-line { flex: 1 1 auto; }
+
+.sbx-gc-line h2 {
+  margin: 0;
+  color: var(--fg-1);
+  font-size: var(--fs-13);
+  font-weight: 600;
+}
+
+.sbx-gc-how {
+  color: var(--fg-3);
+  font-size: var(--fs-11);
 }
 
 .sbx-gc-summary {

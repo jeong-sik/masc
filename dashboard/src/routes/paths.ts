@@ -26,6 +26,7 @@ export const ROUTE = {
   jobRuns: '/observability/job-runs',
   runtimeTools: '/observability/tools',
   infraSandboxes: '/observability/sandboxes',
+  infraDisk: '/observability/disk',
   infraLogs: '/observability/logs',
   models: '/models',
   settings: '/settings',
@@ -44,8 +45,6 @@ export const ROUTE = {
   accountAllowlist: '/account/allowlist',
   accountChanges: '/account/changes',
 } as const
-
-export const HOST_STORAGE_PATH = `${ROUTE.infraSandboxes}?section=storage`
 
 /** The text of runtime.toml, under the advanced settings. */
 export const RUNTIME_TOML_PATH = `${ROUTE.settings}?section=toml`

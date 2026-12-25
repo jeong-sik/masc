@@ -15,7 +15,7 @@ import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { COPY_CONFIG_KEY_FAILURE_MESSAGE } from './use-copy-config-key'
 import type { WorkspaceInspectPayload } from '../types'
 import { SettingsWorkspace } from './index'
-import { SETTINGS_PAGES } from './settings-catalog'
+import { SETTINGS_PAGES, settingsPagePath } from './settings-catalog'
 import { updateStagedEdits } from './settings-drafts'
 import { runtimeTomlSourceGeneration } from '../../lib/runtime-toml-source-generation'
 
@@ -1061,6 +1061,12 @@ describe('workspaces/settings', () => {
     // A page that holds more than settings is found by its name.
     type(SETTINGS_PAGES.find((page) => page.id === 'prompts')!.title.ko)
     expect(container.querySelector('.set-home-page[data-page="prompts"] button')).not.toBeNull()
+
+    // A link that names a rarely changed section opens it and puts focus on it.
+    type('')
+    act(() => { navigate(settingsPagePath('records', 'size')) })
+    await vi.waitFor(() => expect(document.activeElement).toBe(size()))
+    expect(container.querySelector('[data-field-key="metrics.max_bytes"]')).not.toBeNull()
   })
 
   it('opens on the words an address asks for, until a person types', async () => {

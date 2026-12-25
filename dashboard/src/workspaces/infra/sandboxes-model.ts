@@ -38,8 +38,6 @@ const VOLUME_GC_OUTCOMES = ['reported', 'skipped', 'failed'] as const
 /** A Keeper whose TOML would not load comes as `keeper:<name>`, one string.
  *  It reads as an unknown scope and shows as written. */
 const UNOBSERVED_SCOPES = ['tool_metrics', 'apple_container', 'remote_ssh_endpoints', 'remote_ssh_sessions'] as const
-/** Every other reason is the server's own error text. */
-const UNOBSERVED_REASONS = ['ssh_active_sessions_unreported'] as const
 
 export type ProbeKind = typeof PROBE_KINDS[number]
 export type ShimStatus = typeof SHIM_STATUSES[number]
@@ -51,7 +49,6 @@ export type ReachabilityCode = typeof REACHABILITIES[number]
 export type BindingState = typeof BINDING_STATES[number]
 export type VolumeGcOutcome = typeof VOLUME_GC_OUTCOMES[number]
 export type UnobservedScope = typeof UNOBSERVED_SCOPES[number]
-export type UnobservedReason = typeof UNOBSERVED_REASONS[number]
 
 // ── The decoded read ────────────────────────────────────────────────────
 
@@ -104,8 +101,6 @@ export interface SshPool {
   readonly remoteRoot: string | null
   readonly note: string | null
   readonly maxSessions: number | null
-  /** The server does not count these yet and sends null. */
-  readonly activeSessions: number | null
   /** Null when the row has no `reachability`. */
   readonly reachability: Reachability | null
   /** The Keepers bound to the pool's endpoint, each once. Null when the row
@@ -143,13 +138,12 @@ export interface VolumeGcReport {
 
 export interface Unobserved {
   readonly scope: CodeRead<UnobservedScope>
-  readonly reason: CodeRead<UnobservedReason>
+  /** The server's own text for why. */
+  readonly reason: string | null
 }
 
 export interface SandboxFleet {
   readonly probe: ProbeState
-  /** Keepers bound to a configured SSH endpoint, as the server counted them. */
-  readonly sshKeepers: number | null
   readonly shim: ShimParity
   readonly guests: readonly MicroVmGuest[]
   readonly pools: readonly SshPool[]
@@ -466,7 +460,6 @@ export function decodeSandboxFleetResult(
             measuredAt: asFiniteNumber(result.probeState.measuredAtUnix),
             error: text(result.probeState.error),
           },
-          sshKeepers: asFiniteNumber(result.summary.sshKeepers),
           shim: decodeShimParity(result.shimParity),
           guests: rawGuests.map((guest) => ({
             keeper: text(guest.keeper),
@@ -487,7 +480,6 @@ export function decodeSandboxFleetResult(
             remoteRoot: text(pool.remoteRoot),
             note: text(pool.note),
             maxSessions: asFiniteNumber(pool.maxSessions),
-            activeSessions: asFiniteNumber(pool.activeSessions),
             reachability: decodeReachability(pool.reachability),
             keepers: distinctNames(pool.keeperSessions.map((session) => session.keeper)),
           })),
@@ -506,7 +498,7 @@ export function decodeSandboxFleetResult(
           hostStorage,
           unobserved: rawUnobserved.map((row) => ({
             scope: readCode(row.scope, UNOBSERVED_SCOPES),
-            reason: readCode(row.reason, UNOBSERVED_REASONS),
+            reason: text(row.reason),
           })),
         },
       }

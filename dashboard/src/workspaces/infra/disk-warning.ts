@@ -1,17 +1,7 @@
-/**
- * Host disk pressure in words, and the line the Sandboxes tab puts first
- * while the disk needs a hand (RFC runtime-and-infra-screens D5, rule 1).
- */
+/** Host disk pressure in words. */
 
-import { html } from '../../lib/html'
-import { useMemo } from 'react'
 import type { SentCode } from '../../lib/wire-decode'
-import {
-  classifyDiskPressure,
-  decodeDiskObservation,
-  type DiskPressureLevel,
-  type DiskStatusReason,
-} from '../../shell/shell-state'
+import type { DiskPressureLevel, DiskStatusReason } from '../../shell/shell-state'
 
 export type DiskTone = 'ok' | 'warn' | 'bad' | 'muted'
 
@@ -69,47 +59,4 @@ export function diskReasonCodes(reasons: readonly SentCode<DiskStatusReason>[]):
     }
   })
   return codes.length > 0 ? codes.join(' · ') : undefined
-}
-
-const PERCENT_MAX = 100
-
-/** The level, the used share as a bar, and why. Nothing while the disk is
- *  fine or unread. */
-export function DiskWarningLine(props: {
-  readonly hostStorage: Record<string, unknown> | null
-  readonly onOpen: () => void
-}) {
-  const decoded = useMemo(() => decodeDiskObservation(props.hostStorage), [props.hostStorage])
-  if (decoded === null) return null
-  const { level } = classifyDiskPressure(decoded)
-  if (level === 'ok') return null
-  const tone = pressureTone(level, true)
-  const percent = decoded.filesystem?.capacityPercent ?? null
-  const filled = percent === null ? null : Math.max(0, Math.min(PERCENT_MAX, percent))
-  const words = [
-    ...(percent !== null ? [`사용률 ${percent.toFixed(1)}%`] : []),
-    ...decoded.statusReasons.map(diskReasonText),
-  ]
-  const title = [diskReasonCodes(decoded.statusReasons), decoded.filesystem?.error ?? undefined]
-    .filter((part): part is string => part !== undefined)
-    .join('\n')
-  return html`
-    <div className="sbx-disk-warning" role="alert" data-tone=${tone} data-testid="sandbox-disk-warning" title=${title || undefined}>
-      <span className="hst-badge" data-tone=${tone}>디스크 ${pressureBadgeLabel(level, true)}</span>
-      ${filled !== null && html`
-        <div
-          className="hst-bar-track sbx-disk-warning-bar"
-          role="progressbar"
-          aria-label="호스트 디스크 사용률"
-          aria-valuemin=${0}
-          aria-valuemax=${PERCENT_MAX}
-          aria-valuenow=${Math.round(filled)}
-        >
-          <div className="hst-bar-fill" data-tone=${tone} style=${{ width: `${filled}%` }} />
-        </div>
-      `}
-      ${words.length > 0 && html`<span className="tnum">${words.join(' · ')}</span>`}
-      <button type="button" className="btn-ghost" onClick=${props.onOpen}>저장 공간 보기</button>
-    </div>
-  `
 }

@@ -36,22 +36,14 @@ val checkpoint_for_replay_persistence :
   response_text:string ->
   ?suppress_visible_response:bool ->
   stop_reason:Runtime_agent.stop_reason ->
-  exclude_thought_from_replay:bool ->
   Agent_core.Checkpoint.t ->
   (Agent_core.Checkpoint.t * replay_suffix_prune_reason option, string) result
-(** [exclude_thought_from_replay] says this turn's wake cue and final text are
-    an internal thought rather than conversation. The caller reads it
-    from the history source label the turn already carries, so nothing here
-    inspects the text.
-
-    A turn whose suffix records a ToolUse/ToolResult keeps that record and loses
-    the trailing Assistant note and its immediately preceding retained runtime
-    context. Context for earlier retained responses remains intact.
-    A turn that called nothing leaves replay
-    unchanged: its wake cue and note both go, because neither is something the
-    next turn should read as dialogue. Direct turns pass [false], and none of
-    this applies to them. The argument is labelled and required so a
-    new caller states which kind of turn it is finalizing. *)
+(** The messages the next turn reads. A turn of any kind keeps its input, its
+    tool calls and results, and what it said last. Two things leave: a last
+    response whose effect already reached the reader
+    ([suppress_visible_response]), and a last response with no visible text.
+    The stored context just before such a response leaves with it. The reason
+    names which of the two was dropped. *)
 
 val select_finalization_checkpoint :
   last_persisted_checkpoint:Agent_core.Checkpoint.t option ->

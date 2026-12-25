@@ -464,6 +464,7 @@ let gate review ?(cycle_grants = []) ~causal_context ~on_deferred () =
     { keeper_name; base_path
     ; input = question review
     ; operation = Gate.scoped_review_operation (review_for review.answerer)
+    ; effect_kind = review.target.kind
     ; call_summary = Some (redact_text (review.tool_name ^ " · " ^ because review))
     ; causal_context
     ; task_id = Option.map Keeper_id.Task_id.to_string turn.meta.current_task_id

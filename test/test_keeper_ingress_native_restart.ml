@@ -264,7 +264,8 @@ let check_resume_authority ~env ~root binding =
 (* The call that needs a person. The host makes no such call itself, so the
    model that gets the approval makes it. *)
 let reviewed_call root : Keeper_gate.request =
-  {keeper_name; operation=Keeper_gate.(scoped_review_operation Person_only); call_summary=None;
+  {keeper_name; operation=Keeper_gate.(scoped_review_operation Person_only);
+   effect_kind=Outside_text_laws.Writes_outside; call_summary=None;
    input=`Assoc ["message", `String article_text]; base_path=root; sandbox_profile=None;
    causal_context=None; task_id=None; continuation_channel=None}
 let authorize ~answer:_ ~approved:_ = Keeper_gate.Eligible

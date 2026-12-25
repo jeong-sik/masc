@@ -1071,6 +1071,7 @@ let test_consumed_without_outcome_is_terminal_indeterminate () =
        let request : Masc.Keeper_gate.request =
          { keeper_name = meta.name
          ; operation = "network_read"
+         ; effect_kind = Outside_text_laws.Sends_to_network
          ; call_summary = None
          ; input =
              `Assoc
@@ -1156,6 +1157,7 @@ let test_interrupted_review_leaves_the_approval_of_a_post () =
        let request : Masc.Keeper_gate.request =
          { keeper_name = meta.name
          ; operation = Masc.Keeper_gate.connector_post_gate_operation
+         ; effect_kind = Outside_text_laws.Answers_here
          ; call_summary = None
          ; input =
              Masc.Keeper_connector_post_replay.connector_post_gate_input
@@ -1263,6 +1265,7 @@ let test_unsupported_approved_operation_retains_exact_model_issued_path () =
        let request : Masc.Keeper_gate.request =
          { keeper_name = meta.name
          ; operation = "unreplayed_operation"
+         ; effect_kind = Outside_text_laws.Writes_outside
          ; call_summary = None
          ; input = `Assoc [ "message", `String exact_tail ]
          ; base_path = config.base_path

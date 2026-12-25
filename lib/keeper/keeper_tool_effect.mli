@@ -77,6 +77,17 @@ val post_effect :
     ({!landing}), else [Posts_elsewhere]. A reaction or a Slack session change
     gives the target it resolved in the same form. *)
 
+val slack_reaction_effect :
+  base_path:string ->
+  keeper_name:string ->
+  continuation:Keeper_continuation_channel.t option ->
+  channel_id:string ->
+  message_ts:string ->
+  Outside_text_laws.effect_kind
+(** As {!post_effect}, for a reaction that names a Slack message. The Keeper's
+    stored chat says which thread the message is in; a message it does not hold
+    is [Posts_elsewhere]. *)
+
 val ask_effect :
   continuation:Keeper_continuation_channel.t option ->
   asked:Keeper_continuation_channel.t ->

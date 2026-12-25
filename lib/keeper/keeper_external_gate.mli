@@ -10,6 +10,7 @@ val with_gate_execution :
   ?gate_context:(unit -> Keeper_gate.causal_context) ->
   ?gate_grant:Keeper_gate.cycle_grant ->
   operation:string ->
+  effect_kind:Outside_text_laws.effect_kind ->
   input:Yojson.Safe.t ->
   call_summary:string option ->
   (Keeper_gate.authorization_source -> Keeper_tool_execution.t) ->
@@ -25,6 +26,7 @@ val with_external_gate_execution :
   ?gate_context:(unit -> Keeper_gate.causal_context) ->
   ?gate_grant:Keeper_gate.cycle_grant ->
   operation:string ->
+  effect_kind:Outside_text_laws.effect_kind ->
   input:Yojson.Safe.t ->
   call_summary:string option ->
   (Keeper_gate.authorization_source -> Keeper_tool_execution.t) ->
@@ -46,6 +48,7 @@ val with_prepared_gate_execution :
   ?gate_context:(unit -> Keeper_gate.causal_context) ->
   ?gate_grant:Keeper_gate.cycle_grant ->
   operation:string ->
+  effect_kind:Outside_text_laws.effect_kind ->
   input:Yojson.Safe.t ->
   call_summary:string option ->
   (unit ->
@@ -62,6 +65,7 @@ val with_external_gate_tool_result_option :
   ?gate_context:(unit -> Keeper_gate.causal_context) ->
   ?gate_grant:Keeper_gate.cycle_grant ->
   operation:string ->
+  effect_kind:Outside_text_laws.effect_kind ->
   input:Yojson.Safe.t ->
   call_summary:string option ->
   (unit -> Tool_result.result option) ->

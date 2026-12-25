@@ -291,6 +291,7 @@ let execute_through_gate
   let request : Gate.request =
     { keeper_name = "settlement"
     ; operation = "tool_execute"
+    ; effect_kind = Outside_text_laws.Runs_code
     ; input = `Assoc [ "input", `Assoc [ "argv", `List (List.map (fun arg -> `String arg) argv)
           ; "intent", `String (match intent with Masc.Keeper_tool_execute_typed_input.Auto -> "auto" | Request_effect -> "request_effect") ] ]
     ; call_summary = None
@@ -586,6 +587,7 @@ let test_observed_capture_is_returned_without_second_child () =
   let request : Gate.request =
     { keeper_name = "settlement"
     ; operation = "tool_execute"
+    ; effect_kind = Outside_text_laws.Runs_code
     ; input = `Assoc [ "input", `Assoc [ "argv", `List (List.map (fun arg -> `String arg) argv) ] ]
     ; call_summary = None
     ; base_path

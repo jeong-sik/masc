@@ -54,6 +54,7 @@ let run ~base_path ~container ~missing_container ~receipt_path ~workdir =
       ~dispatch in
     let request : Gate.request =
       { keeper_name = "docker-probe"; operation = "tool_execute"
+      ; effect_kind = Outside_text_laws.Runs_code
       ; input = `Assoc ["input", `Assoc ["argv", `List (List.map (fun a -> `String a) argv)]]
       ; call_summary = None; base_path; causal_context = None; task_id = None
       ; continuation_channel = None
@@ -121,6 +122,7 @@ let run ~base_path ~container ~missing_container ~receipt_path ~workdir =
     ~dispatch:(fun _ -> fail "missing shim dispatched a payload") in
   let request : Gate.request =
     { keeper_name = "docker-probe"; operation = "tool_execute"
+      ; effect_kind = Outside_text_laws.Runs_code
     ; input = `Assoc ["input", `Assoc ["argv", `List [`String "/bin/ls"]]]
     ; call_summary = None; base_path; causal_context = None; task_id = None
     ; continuation_channel = None; sandbox_profile = Some Keeper_types_profile_sandbox.Docker } in

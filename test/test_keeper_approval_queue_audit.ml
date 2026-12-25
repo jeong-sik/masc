@@ -48,6 +48,7 @@ let test_audit_store_failure_keeps_defer_committed_and_visible () =
        let request : Gate.request =
          { keeper_name
          ; operation = "external-effect"
+         ; effect_kind = Outside_text_laws.Writes_outside
          ; call_summary = None
          ; input = `Assoc [ "target", `String "store-create" ]
          ; base_path
@@ -201,6 +202,7 @@ let test_audit_append_failure_keeps_resolution_rule_and_grant_committed () =
        let request : Gate.request =
          { keeper_name
          ; operation = "external-effect"
+         ; effect_kind = Outside_text_laws.Writes_outside
          ; call_summary = None
          ; input
          ; base_path
@@ -314,6 +316,7 @@ let test_cancelled_audit_observation_preserves_committed_allow () =
        let request : Gate.request =
          { keeper_name
          ; operation = "external-effect"
+         ; effect_kind = Outside_text_laws.Writes_outside
          ; call_summary = None
          ; input = `Assoc [ "target", `String "cancelled-observer" ]
          ; base_path

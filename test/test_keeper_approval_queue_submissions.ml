@@ -258,7 +258,8 @@ let test_mixed_hitl_board_origin_keeps_exact_grant_separate () =
        let current n = Origin.from_admission (Origin.Admitted mixed_selections) ~turn_ref:(turn n) |> Result.get_ok in
        let request origin input : Gate.request =
          let causal = Causal.create ~turn_id:(Some 200) ~origin ~initial:(`Assoc []) in
-         {keeper_name; operation="external-effect"; call_summary=None; input; base_path
+         {keeper_name; operation="external-effect"; effect_kind=Outside_text_laws.Writes_outside
+         ; call_summary=None; input; base_path
          ; causal_context=Some (Causal.snapshot (Causal.fork causal)); task_id=None
          ; continuation_channel=Some channel; sandbox_profile=None} in
        let decide origin input = Gate.decide_external_service ~cycle_grant:grant

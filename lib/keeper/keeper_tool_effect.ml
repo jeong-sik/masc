@@ -35,9 +35,10 @@ let classify ~command_writers (descriptor : D.t) input =
             [ Lane_addon_tool_export.installation_id export.owner, export.tool.name ]))
   | D.Tool_execute ->
     let stored_stdin = Keeper_tool_execute_typed_input.reads_stored_result input in
-    known L.Runs_code (command_writers ~stored_stdin)
+    known V.runs_command (command_writers ~stored_stdin)
   | D.Tool_search_files | D.Tool_read_file -> known L.Within workspace
-  | D.Tool_edit_file | D.Tool_write_file | D.Tool_ide_annotate -> known L.Persists nothing
+  | D.Tool_edit_file | D.Tool_write_file | D.Tool_ide_annotate ->
+    known V.writes_file nothing
   | D.Tool_lane_status | D.Tool_context_status | D.Tool_skill_validate
   | D.Tool_identity_link ->
     known L.Within nothing
@@ -62,8 +63,7 @@ let classify ~command_writers (descriptor : D.t) input =
   | D.Tool_surface_post -> Addressed (Surface `Post)
   | D.Tool_surface_react -> Addressed (Surface `Reaction)
   | D.Tool_surface_slack_session -> Addressed (Surface `Slack_session)
-  (* A new thread is a new conversation. *)
-  | D.Tool_surface_start_thread -> known L.Posts_elsewhere nothing
+  | D.Tool_surface_start_thread -> known V.starts_thread nothing
   | D.Tool_voice_dispatch -> Fixed (V.voice name)
   | D.Tool_task_dispatch -> Fixed (V.task name)
   | D.Tool_board_dispatch -> Fixed (V.board name)
@@ -90,7 +90,7 @@ let classify ~command_writers (descriptor : D.t) input =
   | D.Tool_keeper_fork_dispatch -> Fixed (V.fork name)
   | D.Tool_keeper_check_dispatch -> Fixed (V.check name)
   (* A language server bounded to the sandbox root. *)
-  | D.Tool_keeper_code_query_dispatch -> known L.Runs_code workspace
+  | D.Tool_keeper_code_query_dispatch -> known V.queries_code workspace
   (* The awaited call's writers. *)
   | D.Tool_receipt_wait -> known L.Within At_handler
   | D.Tool_masc_keeper_dispatch -> Fixed (V.keeper name)
@@ -118,8 +118,7 @@ let with_destination ~fixed ~resolve descriptor input =
     classify ~command_writers:(fun ~stored_stdin:(_ : bool) -> At_handler) descriptor input
   with
   | Addressed destination -> resolve destination
-  | Fixed (Known { effect_kind = Before_call kind; _ }) -> fixed kind
-  | Fixed (Known { effect_kind = At_handler; _ } | Unresolved) -> fixed (L.tool_effect L.Unresolved)
+  | Fixed known -> fixed (V.kind known)
 ;;
 
 let same_thread a b = Option.equal String.equal a b
@@ -159,6 +158,41 @@ let landing ~continuation target =
 ;;
 
 let post_effect ~continuation target = L.landing_effect (landing ~continuation target)
+
+(* A Slack reaction names a message, not its thread. A thread root is its
+   own timestamp. For replies require the exact stored message and surface.
+   Absent or conflicting evidence cannot establish that a reply is local. *)
+let slack_reaction_effect ~base_path ~keeper_name ~continuation ~channel_id ~message_ts =
+  match (continuation : Channel.t option) with
+  | Some (Slack here) when String.equal channel_id here.channel_id ->
+    if Option.equal String.equal here.thread_ts (Some message_ts) then L.Answers_here
+    else
+      let destination (row : Keeper_chat_store.chat_message) =
+        match row.surface, row.external_message_id with
+        | Some (Surface_ref.Slack item), Some id
+          when String.equal message_ts id && String.equal channel_id item.channel_id
+               && Option.equal String.equal here.team_id item.team_id ->
+          Some (post_effect ~continuation
+            (Keeper_surface_post.To_slack { channel_id; thread_ts = item.thread_ts; blocks = None }))
+        | None, _ | Some (Surface_ref.Dashboard _ | Discord _ | Slack _ | Webhook _
+                            | Agent | Broadcast | Gate _), _ -> None
+      in
+      (match
+         Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+           Keeper_chat_store.load_result ~base_dir:base_path ~keeper_name)
+       with
+       | Error _ -> L.Posts_elsewhere
+       | Ok rows ->
+         match List.filter_map destination rows with
+         | [] -> L.Posts_elsewhere
+         | (_ :: _) as evidence ->
+           if List.for_all (( = ) L.Answers_here) evidence
+           then L.Answers_here
+           else L.Posts_elsewhere)
+  | None
+  | Some (Channel.Slack _ | Dashboard _ | Discord _ | Telegram _ | Imessage _
+         | Gate _ | Keeper _ | Unrouted _) -> L.Posts_elsewhere
+;;
 
 let ask_effect ~continuation ~asked =
   match continuation with

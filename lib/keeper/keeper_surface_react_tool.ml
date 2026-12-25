@@ -14,6 +14,16 @@ let discord_react ~authorize ~channel_id ~message_id ~emoji =
     ~channel_id ~message_id ~emoji ()
 ;;
 
+let reaction_effect ~base_path ~keeper_name ~continuation = function
+  | Keeper_surface_reaction.Discord { channel_id; message_id = _; emoji = _ } ->
+    Keeper_tool_effect.post_effect ~continuation
+      (Keeper_surface_post.To_discord
+         { channel_id = Discord_rest_client.snowflake_to_string channel_id })
+  | Keeper_surface_reaction.Slack { channel_id; message_ts; emoji = _ } ->
+    Keeper_tool_effect.slack_reaction_effect ~base_path ~keeper_name ~continuation
+      ~channel_id ~message_ts
+;;
+
 (* Both entry points capture the conversation's parent before the Gate. A
    retry must check that same route even if the gateway registry changes. *)
 let replay_connector_reaction
@@ -38,6 +48,9 @@ let replay_connector_reaction
     ?gate_context
     ?gate_grant
     ~operation:Keeper_gate.connector_reaction_gate_operation
+    ~effect_kind:
+      (reaction_effect ~base_path:config.Workspace.base_path ~keeper_name:meta.name
+         ~continuation:continuation_channel reaction)
     ~input:(Keeper_surface_reaction.gate_input reaction)
     ~call_summary:(Some (Keeper_surface_reaction.call_summary reaction))
   @@ fun _ ->

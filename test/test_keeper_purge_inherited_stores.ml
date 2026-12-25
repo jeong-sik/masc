@@ -335,6 +335,7 @@ let test_purge_removes_always_allowed_rules_and_blocks_successor () =
       let gate_request keeper_name input : Gate.request =
         { keeper_name
         ; operation = "external-effect"
+        ; effect_kind = Outside_text_laws.Writes_outside
         ; call_summary = None
         ; input
         ; base_path

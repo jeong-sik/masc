@@ -154,6 +154,7 @@ let decide
       ?continuation_channel
       ?gate_context
       ?gate_grant
+      ~provider
       ~(call : replay_call)
       ()
   =
@@ -167,6 +168,9 @@ let decide
       ~keeper_always_allow:(Option.value ~default:false meta.always_allow)
       { keeper_name = meta.name
       ; operation = gate_operation
+      ; effect_kind =
+          Keeper_identity_tool_index.(
+            effect_kind (declared_use provider ~remote_name:call.remote_name))
       ; input = call.input
       ; call_summary = call_summary call
       ; sandbox_profile = None
@@ -460,6 +464,7 @@ let agent_tool
            ?continuation_channel
            ?gate_context
            ?gate_grant
+           ~provider
            ~call
            ()
        with
@@ -598,6 +603,7 @@ let replay_call_with_outcome
          ?continuation_channel
          ?gate_context
          ~gate_grant
+         ~provider
          ~call
          ()
      with

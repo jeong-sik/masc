@@ -37,6 +37,7 @@ let with_workspace f =
 
 let request ~base_path ~keeper_name : Gate.request =
   { keeper_name; base_path; operation = "filesystem_write"
+  ; effect_kind = Outside_text_laws.Persists
   ; input = `Assoc [ "path", `String "reviewed.txt"; "content", `String "approved" ]
   ; call_summary = None; causal_context = None; task_id = None
   ; continuation_channel = None; sandbox_profile = None

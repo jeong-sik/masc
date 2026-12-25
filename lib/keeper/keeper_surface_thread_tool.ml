@@ -59,6 +59,7 @@ let replay_connector_thread_with_outcome
     ?gate_context
     ?gate_grant
     ~operation:Keeper_gate.connector_thread_gate_operation
+    ~effect_kind:Keeper_tool_effect_vocabulary.starts_thread
     ~input:(Keeper_surface_thread.gate_input thread)
     ~call_summary:(Some (Keeper_surface_thread.call_summary thread))
   @@ fun () ->

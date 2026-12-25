@@ -73,6 +73,7 @@ type context =
 let gate_request context replay : Gate.request =
   { Gate.keeper_name = context.host
   ; operation = Gate.network_read_gate_operation
+  ; effect_kind = Network_read.network_read_effect replay
   ; input = Network_read.network_read_gate_input replay
   ; call_summary = Network_read.network_read_call_summary replay
   ; base_path = context.workspace_base

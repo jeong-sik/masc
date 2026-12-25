@@ -1416,6 +1416,7 @@ module Media_replay_tests = struct
       let intended = advance_record (Owner.record retained) [Progress.Approval_intended intent] in
       let request : Gate.request =
         {base_path;keeper_name;operation=Gate.media_read_gate_operation;
+         effect_kind=Outside_text_laws.Within;
          input=Keeper_media_reading_approval.input captured;call_summary=None;
          causal_context=None;task_id=None;continuation_channel=Some channel;sandbox_profile=None} in
       let approval_id = match Gate.decide ~intent:Keeper_tool_execute_typed_input.Request_effect

@@ -44,6 +44,7 @@ let with_workspace f =
 
 let request ~base_path ~keeper_name ~operation input : Gate.request =
   { keeper_name; base_path; operation; input
+  ; effect_kind = Outside_text_laws.Writes_outside
   ; call_summary = None; causal_context = None; task_id = None
   ; continuation_channel = None; sandbox_profile = None
   }

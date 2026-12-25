@@ -23,6 +23,31 @@ type t =
       (** A name the handler's vocabulary does not have, or an input the tool
           cannot read: [Writes_outside] with [{Unknown}] (§3.4). *)
 
+val kind : t -> Outside_text_laws.effect_kind
+(** The kind known before the call. A call that only its handler can place, and
+    one the vocabulary does not have, are [Writes_outside]. *)
+
+(** {1 Kinds that a handler asks the Gate with}
+
+    These handlers ask the Gate themselves, where they hold no descriptor.
+    {!Keeper_tool_effect} takes the kind of the tool from here too, so an
+    outside-text rule and a tool cable go by one kind of one call. *)
+
+val runs_command : Outside_text_laws.effect_kind
+(** [Tool_execute]. *)
+
+val queries_code : Outside_text_laws.effect_kind
+(** [Tool_keeper_code_query_dispatch]. *)
+
+val writes_file : Outside_text_laws.effect_kind
+(** [Tool_edit_file], [Tool_write_file] and [Tool_ide_annotate]. *)
+
+val starts_thread : Outside_text_laws.effect_kind
+(** [Tool_surface_start_thread]: a new thread is a new conversation. *)
+
+val reads_image : Outside_text_laws.effect_kind
+(** {!image_read}: the operator's own reader sees the image. *)
+
 (** {1 Tools a handler tells apart by name}
 
     Each takes the name the handler receives, the descriptor's internal

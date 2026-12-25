@@ -43,6 +43,7 @@ let gate_decision
       ?gate_context
       ?gate_grant
       ~operation
+      ~effect_kind
       ~input
       ~call_summary
       ()
@@ -54,6 +55,7 @@ let gate_decision
       ~keeper_always_allow:(Option.value ~default:false meta.always_allow)
       { keeper_name = meta.name
       ; operation
+      ; effect_kind
       ; input
       ; call_summary
       ; sandbox_profile = None
@@ -107,6 +109,7 @@ let with_external_gate_tool_result_option
       ?gate_context
       ?gate_grant
       ~operation
+      ~effect_kind
       ~input
       ~call_summary
       continue
@@ -119,6 +122,7 @@ let with_external_gate_tool_result_option
       ?gate_context
       ?gate_grant
       ~operation
+      ~effect_kind
       ~input
       ~call_summary
       ()
@@ -149,6 +153,7 @@ let with_gate_execution
       ?gate_context
       ?gate_grant
       ~operation
+      ~effect_kind
       ~input
       ~call_summary
       continue
@@ -162,6 +167,7 @@ let with_gate_execution
       ?gate_context
       ?gate_grant
       ~operation
+      ~effect_kind
       ~input
       ~call_summary
       ()
@@ -198,6 +204,7 @@ let with_prepared_gate_execution
       ?gate_context
       ?gate_grant
       ~operation
+      ~effect_kind
       ~input
       ~call_summary
       prepare
@@ -210,6 +217,7 @@ let with_prepared_gate_execution
       ?gate_context
       ?gate_grant
       ~operation
+      ~effect_kind
       ~input
       ~call_summary
   in

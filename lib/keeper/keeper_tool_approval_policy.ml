@@ -110,10 +110,9 @@ let undescribed_kind ~identity_tool_index tool_name =
 let undescribed_effect ~identity_tool_index ~tool_name =
   match undescribed_kind ~identity_tool_index tool_name with
   | Control -> Outside_text_laws.Within
-  (* As [Tool_identity_resource]: a query the model chose goes to the service. *)
-  | Attached_service Declared_read -> Outside_text_laws.Sends_to_network
+  | Attached_service use -> Keeper_identity_tool_index.effect_kind use
   | Addon_export export -> Lane_addon_tool_export.effect_kind export
-  | Attached_service Undeclared | Unknown -> Outside_text_laws.Writes_outside
+  | Unknown -> Outside_text_laws.Writes_outside
 ;;
 
 let verdict_for ~identity_tool_index ~tool_name ~input =

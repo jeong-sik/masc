@@ -40,6 +40,8 @@ val network_read_call_summary : network_read_replay -> string option
     and the replay engine both state it through this function. [None] when
     the leaf's argument is absent, not a string, or blank. *)
 
+val network_read_effect : network_read_replay -> Outside_text_laws.effect_kind
+
 val network_read_gate_input : network_read_replay -> Yojson.Safe.t
 (** The Gate envelope a network_read call submits:
     [{"capability": "web_search" | "web_fetch", "input": <args>}].

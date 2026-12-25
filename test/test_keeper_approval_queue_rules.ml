@@ -156,6 +156,7 @@ let test_gate_allows_only_the_exact_persisted_rule () =
        let request : Gate.request =
          { keeper_name = "keeper"
          ; operation = "external-effect"
+         ; effect_kind = Outside_text_laws.Writes_outside
          ; call_summary = None
          ; input
          ; base_path
@@ -817,6 +818,7 @@ let test_duplicate_persisted_rules_reject_whole_store () =
 let gate_request ~base_path : Gate.request =
   { keeper_name = "keeper"
   ; operation = "external-effect"
+  ; effect_kind = Outside_text_laws.Writes_outside
   ; call_summary = None
   ; input = `Assoc [ "target", `String "exact" ]
   ; base_path

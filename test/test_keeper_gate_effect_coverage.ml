@@ -469,6 +469,7 @@ let test_auto_judge_allows_speak_as_local_output_without_a_judge () =
   let request operation =
     { Keeper_gate.keeper_name = "voice-gate-keeper"
     ; operation
+    ; effect_kind = Outside_text_laws.Posts_elsewhere
     ; input = `Assoc [ "message", `String "gate coverage probe" ]
     ; call_summary = None
     ; base_path
@@ -545,6 +546,7 @@ let observation_unavailable_once () =
 let network_probe_request base_path =
   { Keeper_gate.keeper_name = "network-gate-keeper"
   ; operation = Keeper_gate.tool_execute_gate_operation
+  ; effect_kind = Outside_text_laws.Runs_code
   ; input =
       `Assoc
         [ ( "input"

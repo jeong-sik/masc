@@ -194,6 +194,7 @@ let decide_file_write
     ~keeper_always_allow:(Option.value ~default:false meta.always_allow)
     { keeper_name = meta.name
     ; operation = gate_operation
+    ; effect_kind = Keeper_tool_effect_vocabulary.writes_file
     ; input
     ; call_summary = write_call_summary ~requested_target
     ; sandbox_profile = None

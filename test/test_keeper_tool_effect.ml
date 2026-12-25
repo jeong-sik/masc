@@ -127,6 +127,15 @@ let test_a_dispatch_reads_its_vocabulary () =
   check "unresolved"
     (call { listed with Keeper_tool_descriptor.internal_name = "masc_keeper_not_a_tool" })
 
+(* The kind stated before a call runs. What only the handler can place, and
+   what the vocabulary does not have, is treated as writing outside. *)
+let test_the_kind_before_a_call () =
+  let same expected actual = Alcotest.(check string) expected expected (kind (V.kind actual)) in
+  same "persists" (V.keeper (Keeper_tool_name.to_string Keeper_tool_name.Keeper_clear));
+  same "writes_outside" (E.of_call ~sandbox:Sandbox.(Docker, Network_none)
+                           (descriptor "keeper_surface_post") (`Assoc []));
+  same "writes_outside" (V.keeper "masc_keeper_not_a_tool")
+
 let slack ~thread =
   match
     Keeper_continuation_channel.slack ~sender_team_id:(Some "T1") ~team_id:(Some "T1")
@@ -347,6 +356,7 @@ let () =
     [ ( "effect"
       , [ Alcotest.test_case "command result follows network mode" `Quick
             test_command_result_follows_network_mode
+        ; Alcotest.test_case "the kind stated before a call" `Quick test_the_kind_before_a_call
         ; Alcotest.test_case "a piped result is not the workspace's" `Quick
             test_a_piped_result_is_not_the_workspaces
         ; Alcotest.test_case "an exported tool names its Add-on" `Quick

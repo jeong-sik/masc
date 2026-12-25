@@ -244,6 +244,7 @@ let gate_request retained : Keeper_gate.request =
   let subject = Original.original_subject original in
   { keeper_name = Original.subject_keeper_name subject;
     operation = Keeper_gate.media_read_gate_operation;
+    effect_kind = Keeper_tool_effect_vocabulary.reads_image;
     input = Media_approval.input original;
     call_summary = Some ("Read attachment with " ^ (Original.declaration original).id);
     base_path = Original.subject_base_path subject;

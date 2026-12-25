@@ -2465,7 +2465,6 @@ type HarnessCalibrationStats {
   verdictsWithGeneratorRuntime: Int!
   distinctRuntimeCount: Int!
   distinctRuntimeRate: Float
-  modelIdentityObservation: HarnessModelIdentityObservation!
   unreadableRecordCount: Int!
 }
 
@@ -2487,21 +2486,6 @@ type HarnessHealthSnapshot {
   recentVerdicts: [HarnessVerdictRow!]!
   recentVerdictsUnreadableCount: Int!
   recentVerdictsConnection(after: String, before: String, first: Int, last: Int): HarnessVerdictConnection!
-}
-
-type HarnessModelIdentityObservation {
-  observedVerdictCount: Int!
-  unobservedVerdictCount: Int!
-  sameModelIdentityCount: Int!
-  distinctModelIdentityCount: Int!
-  distinctModelIdentityRate: Float
-  unobservedCauses: HarnessModelIdentityUnobservedCauses!
-}
-
-type HarnessModelIdentityUnobservedCauses {
-  producer: Int!
-  evaluator: Int!
-  both: Int!
 }
 
 type HarnessVerdictConnection {

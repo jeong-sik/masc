@@ -110,7 +110,6 @@ let git_read_subcommands =
   ]
 
 (* git-status may execute the repository-configured core.fsmonitor hook.
-   git-ls-files needs the same evidence as git-status.
    git-diff/git-log document --output and external helpers. git-grep may
    invoke a pager; reflog includes write/delete/expire actions. Whatchanged
    shares log's machinery, and builtin/blame.c enables textconv for both

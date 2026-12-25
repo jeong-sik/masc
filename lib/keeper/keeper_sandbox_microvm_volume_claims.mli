@@ -100,6 +100,7 @@ val leave_apple_volume :
 type apple_volume_claim_release =
   | Kept_for_claimants of string list
   | Kept_for_containers of string list
+  | Kept_unclaimed
   | Skipped_unverified of string
 
 val release_apple_work_volume_claim :
@@ -109,4 +110,5 @@ val release_apple_work_volume_claim :
   -> volume_name:string
   -> image:string
   -> claimant:string
+  -> at:string
   -> apple_volume_claim_release

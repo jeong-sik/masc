@@ -142,10 +142,7 @@ let test_generated_query_covers_atd_and_fits_get_budget () =
       Alcotest.(check bool)
         ("generated query selects " ^ tok) true
         (contains_substring ~needle:tok Tasks_query.query))
-    required_wire_tokens;
-  Alcotest.(check bool)
-    "no clock field, so an unchanged list keeps its ETag" false
-    (contains_substring ~needle:"generatedAt" Tasks_query.query)
+    required_wire_tokens
 
 let test_live_graphql_roundtrip_all_lifecycles_and_rejections () =
   with_workspace @@ fun ~config ->

@@ -1290,15 +1290,41 @@ supports-image-output = true
   let by name =
     `Assoc [ "model", `String "gpt-image-2"; "effort", `Null; "account", `String name ]
   in
-  let chosen =
-    "\n[runtime.media]\nimage_generator = { service = \"brush\", model = \"gpt-image-2\" }\n"
+  let choose service =
+    Printf.sprintf
+      "\n[runtime.media]\nimage_generator = { service = %S, model = \"gpt-image-2\" }\n"
+      service
   in
+  let chosen = choose "brush" in
   check json "the first that makes them, when nobody chose one" (by "brush")
     (picked [ "brush"; "pen" ] []);
   check json "nothing while the chosen one answers" `Null (picked ~chosen [ "brush"; "pen" ] []);
   check json "another while that one rests" (by "pen")
     (picked ~chosen [ "brush"; "pen" ] [ "brush" ]);
-  check json "and nobody when there is no other" `Null (picked ~chosen [ "brush" ] [ "brush" ])
+  check json "and nobody when there is no other" `Null (picked ~chosen [ "brush" ] [ "brush" ]);
+  let acp =
+    {|
+[providers.muse]
+protocol = "acp"
+driver = "muse_code"
+command = "/usr/bin/true"
+
+[runtime.orders.muse]
+steps = [{ service = "muse_code", model = "gpt-image-2" }]
+
+[runtime.services.muse_code.models.gpt-image-2]
+max-context = 200000
+
+[runtime.services.muse_code.models.gpt-image-2.capabilities]
+supports-image-output = true
+|}
+  in
+  let chosen = acp ^ choose "muse_code" in
+  check json "an ACP client answers for itself" `Null (picked ~chosen [ "pen" ] []);
+  check json "and nobody after it, since its refusal ends the request" `Null
+    (picked ~chosen [ "pen" ] [ "muse" ]);
+  check json "though one that nobody chose stands in for another" (by "muse")
+    (picked ~chosen:(acp ^ choose "brush") [ "brush" ] [ "brush" ])
 ;;
 
 let revision text =

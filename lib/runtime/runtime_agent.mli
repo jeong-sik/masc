@@ -401,7 +401,8 @@ val image_generator_at : now:float -> ?away:string -> unit -> image_generator_ta
 (** Of {!image_generator_candidates}, the first whose account is not known at [now] to
     be spent, refused or limited: what makes an image for a Keeper whose own account
     makes none. [away] is the label of the chosen one, when that one does not answer.
-    [None] means that nobody makes images now. *)
+    [None] means that nobody makes images now. That is so too while an [away] of an
+    ACP client can be called: its refusal ends the request. *)
 
 val image_generators_not_callable :
   ?active_runtime:Runtime_instance.t ->

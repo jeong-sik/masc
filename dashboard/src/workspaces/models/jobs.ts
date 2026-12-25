@@ -10,6 +10,7 @@ import { html } from '../../lib/html'
 import { resolveCopy } from '../../lib/copy'
 import { ShellIcon } from '../../shell/icons'
 import { Chain, StepRefusal } from './chain'
+import { stepKeys } from './chain-edits'
 import type { Edit } from './edit'
 import { InlineField } from './inline-field'
 import { allRun, isAway, isUndone, isUnfilled, isVacant, JobGap, stuckWords, waitsForAnOrder } from './job-gap'
@@ -121,13 +122,15 @@ function JobRow({ job, stuck, isFolded, isLinked }: {
   `
 }
 
+const keyOf = (step: ModelMediaSeat['step']): string | undefined => stepKeys(step ? [step] : [])[0]
+
 /**
  * The model MASC finds for a seat by itself: while nobody chose one, and to make images also while the chosen
  * one is away. The server says it of the settings it runs, so nothing is said while a change waits to be saved.
  */
 function pickedWords(stored: ModelSettings, { seat: kind, step }: ModelMediaSeat): string | null {
   const saved = stored.media.find(({ seat }) => seat === kind)
-  if (!saved || !stored.running || Boolean(saved.step) !== Boolean(step)) return null
+  if (!saved || !stored.running || keyOf(saved.step) !== keyOf(step)) return null
   const named = saved.picked && { model: modelWords(saved.picked), account: accountName(stored, saved.picked.account) }
   if (!saved.step) {
     return named

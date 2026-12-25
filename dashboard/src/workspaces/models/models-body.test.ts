@@ -261,6 +261,17 @@ it('names what makes images while the chosen model is away, and says whether a j
   expect(seen(null, { step: 0, account: 'a' })).toEqual([false, false, true])
 })
 
+it('says nothing of who stands in while another model waits to be saved', async () => {
+  server.begin(at('r1', { media: [{ seat: 'MAKES_IMAGES', step: terra, answersNow: null, picked: { model: 'sol', effort: null, account: 'a' } }] }))
+  open()
+  const said = () => document.querySelector('.mdl-jobs')?.textContent?.includes('대신 부르는')
+  expect(said()).toBe(true)
+  server.next(() => new Promise(() => {}))
+  await act(async () => { void modelsLine.save(setSeat('makes_images', draftOf(first, terra), added)) })
+  expect(screen.getByTestId('models-seat').textContent).toContain('luna')
+  expect(said()).toBe(false)
+})
+
 it('leads past the orders to the internal jobs', async () => {
   const scrolled = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => {})
   server.begin(at('r1', { jobs: [makeJob('well', [terra], { answersNow: { step: 0, account: 'a' } })] }))

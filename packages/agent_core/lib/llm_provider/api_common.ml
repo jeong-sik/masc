@@ -181,8 +181,9 @@ let base64_media_payload ~backend ~block = function
    both typed: [document_wire_form] says which native part the wire has (there
    is no wildcard: a wire with no document part says so), and
    [Capabilities.supports_document_input] says whether the resolved model row
-   accepts one. Admission runs before serialization, so each serializer arm has
-   exactly one native form and never needs a fallback. *)
+   accepts one. [degrade_document_messages] applies both before serialization,
+   so each serializer arm has exactly one native form and never needs a
+   fallback. *)
 
 type document_wire_form =
   | Document_source_block (** Anthropic Messages: [{"type":"document","source":{…}}]. *)
@@ -196,84 +197,13 @@ type document_wire_form =
         a scalar [content] plus an [images] array; a document placed in
         [images] is an image as far as the server is concerned. *)
 
-let document_wire_form_to_string = function
-  | Document_source_block -> "an Anthropic document source block"
-  | Document_inline_data -> "a Gemini inlineData part"
-  | Document_input_file_part -> "an OpenAI Responses input_file part"
-  | Document_chat_file_part -> "an OpenAI Chat Completions file part"
-  | Document_unrepresentable -> "no document part"
-;;
-
-type document_admission_error =
-  | Document_wire_has_no_representation of
-      { wire_form : document_wire_form
-      ; media_type : string
-      }
-  | Document_input_not_declared of
-      { model_id : string
-      ; media_type : string
-      }
-
-let document_admission_error_to_string = function
-  | Document_wire_has_no_representation { wire_form; media_type } ->
-    Printf.sprintf
-      "document block (media_type %S) cannot be placed on this wire: it has %s"
-      media_type
-      (document_wire_form_to_string wire_form)
-  | Document_input_not_declared { model_id; media_type } ->
-    Printf.sprintf
-      "document block (media_type %S) rejected: model %S does not declare \
-       supports_document_input"
-      media_type
-      model_id
-;;
-
-let admit_document_blocks ~wire_form ~model_id ~supports_document_input blocks =
-  let rec loop = function
-    | [] -> Ok ()
-    | Document { media_type; _ } :: rest ->
-      (match wire_form with
-       | Document_unrepresentable ->
-         Error (Document_wire_has_no_representation { wire_form; media_type })
-       | Document_source_block
-       | Document_inline_data
-       | Document_input_file_part
-       | Document_chat_file_part ->
-         if supports_document_input
-         then loop rest
-         else Error (Document_input_not_declared { model_id; media_type }))
-    | ( Text _
-      | Thinking _
-      | ReasoningDetails _
-      | RedactedThinking _
-      | ToolUse _
-      | ToolReference _
-      | ToolResult _
-      | Image _
-      | Audio _ )
-      :: rest -> loop rest
-  in
-  loop blocks
-;;
-
-(* agent-core boundary — degrade, not reject.
-   [admit_document_*] answers "may this document reach the wire"; when it may
-   not, the earlier design raised [Invalid_argument], which
-   [Complete.complete]'s wrapper turned into a rejected turn. That is right for
-   a document the caller is introducing now, but the same functions walk the
-   ENTIRE message history every turn, so a document resident in an
-   already-answered turn permanently sank every later turn of that conversation
-   against a model without the capability — retroactively, for state written
-   before this behaviour existed.
-
-   The wire still must not carry a document as some other modality (the audit's
-   actual defect: a PDF relabelled [image_url]). So instead of relabelling or
-   rejecting, an unrepresentable document is replaced with a visible text block
-   that names what was dropped. This is not silent: the model — and through it
-   the user — sees that a document was omitted and why, which is the honest
-   degraded outcome for a conversation whose model cannot read documents. A
-   model that CAN carry the document (capability declared, wire has a document
-   part) keeps its native block untouched. *)
+(* A document the wire or the model cannot carry is replaced with a visible
+   text block, not refused. The request builders walk the ENTIRE message
+   history every turn, so refusing would sink every later turn of a
+   conversation that already holds one, for state written before the model was
+   chosen. The block names what was dropped, so the model — and through it the
+   user — sees the omission. A model that can carry the document keeps its
+   native block untouched. *)
 let document_omitted_note ~media_type =
   Printf.sprintf
     "[document omitted: this model does not accept document input (media_type %s)]"

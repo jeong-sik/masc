@@ -1,12 +1,13 @@
-(** Document admission and per-wire media serialization (agent-core boundary).
+(** Documents a wire cannot carry, and per-wire media serialization (agent-core
+    boundary).
 
     The OpenAI-compatible Chat Completions serializer used to emit a [Document]
     block as an [image_url] part: the same typed block reached the model as a
     picture, and no layer reported the substitution. These cases pin the three
     properties that replaced it —
 
-    - a document bound for a wire/row that cannot carry one is a typed, visible
-      outcome, never an image part;
+    - a document bound for a wire/row that cannot carry one becomes a visible
+      text block, never an image part;
     - wires that do carry documents still emit their own native form;
     - image and audio payloads are byte-identical to the pre-fix serializer
       on every wire, except that since #35252 user-direct media degrade to
@@ -23,10 +24,6 @@ open Alcotest
 open Llm_provider
 
 let json = testable (Fmt.of_to_string Yojson.Safe.to_string) ( = )
-
-let admission_error =
-  testable (Fmt.of_to_string Api_common.document_admission_error_to_string) ( = )
-;;
 
 (* Substring search kept local so the suite needs no extra dependency. *)
 let contains ~needle haystack =
@@ -61,67 +58,7 @@ let openai_config model_id =
     ()
 ;;
 
-(* ── (a) inadmissible document is a typed outcome, not an image ───────── *)
-
-let test_admission_rejects_undeclared_row () =
-  let error =
-    match
-      Api_common.admit_document_blocks
-        ~wire_form:Api_common.Document_chat_file_part
-        ~model_id:"undeclared-model"
-        ~supports_document_input:false
-        [ Types.Text "prefix"; document_block ]
-    with
-    | Ok () -> failwith "expected an admission error"
-    | Error error -> error
-  in
-  match error with
-  | Api_common.Document_input_not_declared { model_id; media_type } ->
-    check string "model named" "undeclared-model" model_id;
-    check string "media type named" "application/pdf" media_type
-  | Api_common.Document_wire_has_no_representation _ ->
-    failwith "expected Document_input_not_declared"
-;;
-
-let test_admission_rejects_wire_without_document_part () =
-  let error =
-    match
-      Api_common.admit_document_blocks
-        ~wire_form:Api_common.Document_unrepresentable
-          (* A row that declares document support still cannot use a wire that
-             has no document part; the wire form alone decides here. *)
-        ~model_id:"declared-model"
-        ~supports_document_input:true
-        [ document_block ]
-    with
-    | Ok () -> failwith "expected an admission error"
-    | Error error -> error
-  in
-  match error with
-  | Api_common.Document_wire_has_no_representation { wire_form; media_type } ->
-    check
-      string
-      "wire form named"
-      "no document part"
-      (Api_common.document_wire_form_to_string wire_form);
-    check string "media type named" "application/pdf" media_type
-  | Api_common.Document_input_not_declared _ ->
-    failwith "expected Document_wire_has_no_representation"
-;;
-
-let test_admission_ignores_image_and_audio () =
-  (* Image/audio admission is deliberately untouched: a row that declares no
-     document support must not start rejecting the media it carries today. *)
-  check
-    (result unit admission_error)
-    "image and audio admitted"
-    (Ok ())
-    (Api_common.admit_document_blocks
-       ~wire_form:Api_common.Document_unrepresentable
-       ~model_id:"undeclared-model"
-       ~supports_document_input:false
-       [ Types.Text "prefix"; image_block; audio_block ])
-;;
+(* ── (a) a document the wire cannot carry is named, not sent as an image ─ *)
 
 let test_openai_chat_request_degrades_undeclared_document () =
   (* End-to-end through the request builder. The pre-fix binary produced
@@ -610,20 +547,8 @@ let test_document_degradation_descends_nested_tool_results () =
 let () =
   run
     "media_document_admission"
-    [ ( "inadmissible documents are typed outcomes"
+    [ ( "documents a wire cannot carry"
       , [ test_case
-            "undeclared row is rejected by name"
-            `Quick
-            test_admission_rejects_undeclared_row
-        ; test_case
-            "wire without a document part is rejected by name"
-            `Quick
-            test_admission_rejects_wire_without_document_part
-        ; test_case
-            "image and audio are not gated"
-            `Quick
-            test_admission_ignores_image_and_audio
-        ; test_case
             "openai chat request degrades document to a placeholder, not image_url"
             `Quick
             test_openai_chat_request_degrades_undeclared_document

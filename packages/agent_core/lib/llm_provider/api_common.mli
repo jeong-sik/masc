@@ -53,17 +53,15 @@ val base64_media_payload
   -> Types.media_source
   -> string
 
-(** {2 Document admission}
+(** {2 Documents a wire cannot carry}
 
-    A [Document] block must never be emitted as some other modality (agent-core boundary:
-    the OpenAI-compatible Chat Completions serializer used to relabel it
-    [image_url], so the model saw a picture where the caller sent a file, and
-    nothing reported it). Two typed facts decide whether a document may go out:
-    which native part the wire has ({!document_wire_form}) and whether the
-    resolved model row accepts documents
-    ([Capabilities.supports_document_input]). {!admit_document_blocks} checks
-    both before serialization, so every serializer's [Document] arm has exactly
-    one native form and no fallback. *)
+    A [Document] block must never be emitted as some other modality (agent-core
+    boundary): a server cannot tell a PDF sent as [image_url] from a picture.
+    Two typed facts decide whether a document may go out: which native part the
+    wire has ({!document_wire_form}) and whether the resolved model row accepts
+    documents ([Capabilities.supports_document_input]).
+    {!degrade_document_messages} applies both before serialization, so every
+    serializer's [Document] arm has exactly one native form and no fallback. *)
 
 (** Native document representation of a request wire. No wildcard arm: a wire
     with no document part declares {!Document_unrepresentable}. *)
@@ -76,32 +74,6 @@ type document_wire_form =
   | Document_unrepresentable
   (** Ollama native [/api/chat]: scalar [content] plus an [images] array
           only. *)
-
-val document_wire_form_to_string : document_wire_form -> string
-
-type document_admission_error =
-  | Document_wire_has_no_representation of
-      { wire_form : document_wire_form
-      ; media_type : string
-      }
-  | Document_input_not_declared of
-      { model_id : string
-      ; media_type : string
-      }
-
-val document_admission_error_to_string : document_admission_error -> string
-
-(** [admit_document_blocks ~wire_form ~model_id ~supports_document_input blocks]
-    is [Ok ()] when every [Document] in [blocks] may be placed on a wire whose
-    native form is [wire_form], and [Error] naming the first one that may not.
-    Only [Document] blocks are inspected: image and audio admission is
-    unchanged, so this cannot alter what a working provider emits for them. *)
-val admit_document_blocks
-  :  wire_form:document_wire_form
-  -> model_id:string
-  -> supports_document_input:bool
-  -> Types.content_block list
-  -> (unit, document_admission_error) result
 
 (** The visible text block an unrepresentable document is replaced with. Names
     the media type so the omission is legible to the model and, through it, the

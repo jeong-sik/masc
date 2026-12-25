@@ -55,7 +55,8 @@ val path : Workspace_utils.config -> string
 val load : Workspace_utils.config -> (t list, string) result
 (** An unreadable primary is an error. A missing primary with an existing
     recovery mirror is an error, rather than an empty snapshot. There is at
-    most one observation per Goal; a new one replaces its previous revision. *)
+    most one observation per Goal; a new one replaces its previous revision.
+    A measurement still in the Goal event outbox counts. Waits for no lock. *)
 
 val latest_for_goal : (t list, string) result -> Goal_store.goal -> observation
 (** Select from an already-read source by exact Goal ID and current criterion

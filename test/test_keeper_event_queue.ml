@@ -290,6 +290,58 @@ let test_transition_outbox_resume ~(source : Keeper_event_queue.stimulus) =
       | Error error -> Alcotest.fail (Recovery.projection_error_to_string error)))
 ;;
 
+(* The holder of a Keeper's intake may need a pool worker to go on. A
+   projection that waits for that intake leaves the only worker free. *)
+let test_projection_waits_for_intake_off_the_pool ~source =
+  let module Recovery = Masc.Keeper_event_queue_recovery in
+  let module Fence = Masc.Keeper_shutdown_intake_fence in
+  let base_path = temp_dir "transition-wait-off-pool" in
+  Fun.protect ~finally:(fun () -> rm_rf base_path) (fun () ->
+    let from_keeper = "waiting-source" in
+    stage_transfer ~base_path ~from_keeper ~to_keeper:"waiting-target" ~source
+      ~operation_id:"waiting-transfer";
+    Eio_main.run @@ fun env ->
+    Eio.Switch.run @@ fun sw ->
+    let clock = Eio.Stdenv.clock env in
+    let pool = Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env) in
+    Executor_pool_ref.For_testing.with_pool (Domain_pool.executor_pool pool) (fun () ->
+      let use_the_worker () =
+        match
+          Eio.Time.with_timeout clock 20.0 (fun () ->
+            Ok (Executor_pool_ref.submit_strict ~name:"intake-holder" (fun () -> ())))
+        with
+        | Ok (Ok ()) -> ()
+        | Ok (Error error) ->
+          Alcotest.fail (Executor_pool_ref.strict_submit_error_to_string error)
+        | Error `Timeout ->
+          Alcotest.fail "a projection that waits for the intake keeps the only worker"
+      in
+      let projection =
+        match
+          Fence.run_durable_intake_if_open ~base_path ~keeper_name:from_keeper (fun _ ->
+            let projection =
+              Eio.Fiber.fork_promise ~sw (fun () ->
+                Recovery.project_owner_result ~base_path ~keeper_name:from_keeper)
+            in
+            (* The holder and the projection take the worker in turns until
+               the projection reaches the intake. *)
+            for _ = 1 to 8 do
+              use_the_worker ()
+            done;
+            Alcotest.(check bool) "the projection waits for the held intake" true
+              (Option.is_none (Eio.Promise.peek projection));
+            projection)
+        with
+        | Fence.Intake_committed projection -> projection
+        | Fence.Intake_shutdown_reserved _ -> Alcotest.fail "fresh source was shutdown-fenced"
+      in
+      match Eio.Promise.await_exn projection with
+      | Ok Recovery.Transition_converged -> ()
+      | Ok (Recovery.No_pending_transition | Recovery.Claim_busy) ->
+        Alcotest.fail "the released intake did not let the projection converge"
+      | Error error -> Alcotest.fail (Recovery.projection_error_to_string error)))
+;;
+
 let test_async_transition_page ~source =
   let module Supervisor = Server_transition_outbox_recovery in
   let module Recovery = Masc.Keeper_event_queue_recovery in
@@ -305,10 +357,7 @@ let test_async_transition_page ~source =
     let pending_transitions keeper =
       load_queue_state ~base_path ~keeper_name:keeper
       |> Keeper_event_queue_state.transition_outbox in
-    (* Two executor domains permit the original page and independent durable
-       work to share actual capacity; no physical overlap is inferred for a
-       saturated single-worker deployment. *)
-    with_strict_executor ~domain_count:2 (fun () ->
+    with_strict_executor (fun () ->
       let budget = match Recovery.owner_budget ~max_owners:1 with
         | Ok budget -> budget
         | Error error -> Alcotest.fail (Recovery.owner_budget_error_to_string error) in
@@ -1252,6 +1301,7 @@ let () =
   let board_stim =
     { post_id = "p1"; urgency = Normal; arrived_at = 0.0; payload = board_payload () }
   in
+  test_projection_waits_for_intake_off_the_pool ~source:board_stim;
   test_async_transition_page ~source:board_stim;
   test_transition_outbox_resume ~source:board_stim;
   (* P0-6: a blocked Transfer_accepted head (target shutdown-fenced) must not

@@ -171,6 +171,27 @@ let with_owner_claim owner f =
       (fun () -> Owner_claim_acquired (f ()))
 ;;
 
+(* Reads and writes of durable state run on a worker of the shared pool. The
+   intake fences and the ledger lock around them are taken on the calling
+   fiber: a holder of one of those may need a worker to go on, so a job that
+   waited for it on a worker would keep it waiting. *)
+let on_worker ~name work =
+  match Executor_pool_ref.submit_strict ~name work with
+  | Ok outcome -> outcome
+  | Error (Executor_pool_ref.Work_failed failure) ->
+    Error (Unexpected_projection_failure failure)
+  | Error
+      ((Executor_pool_ref.Pool_unavailable
+       | Executor_pool_ref.Caller_not_in_eio
+       | Executor_pool_ref.Submission_failed _) as error) ->
+    Error (Executor_unavailable error)
+;;
+
+let load_state ~base_path ~keeper_name =
+  Persistence.load_state_result ~base_path ~keeper_name
+  |> Result.map_error (fun detail -> Outbox_unavailable detail)
+;;
+
 let wake_transfer_target ~base_path target_keeper =
   ignore
     (Keeper_registry.wakeup_running
@@ -248,8 +269,8 @@ let project_transfer_target_result
             { target_keeper = transfer.to_keeper; cause }))
 ;;
 
-(* Bound one recovery drain pass so a deep transition outbox cannot pin
-   [Executor_pool_ref] / [owner_claims] indefinitely in a single turn. *)
+(* Bound one recovery drain pass so a deep transition outbox cannot keep its
+   owner claim indefinitely in a single turn. *)
 let max_drain_entries_per_pass = 64
 
 let outbox_entry_id (entry : Persistence.outbox_entry) =
@@ -283,8 +304,9 @@ let project_claimed_owner owner ~unvisited =
   let base_path = Persistence.owner_identity_base_path owner in
   let keeper_name = Persistence.owner_identity_keeper_name owner in
   let project_open_owner ?target_intake_token ~expected_transition_id () =
-    match Persistence.load_state_result ~base_path ~keeper_name with
-    | Error detail -> Error (Outbox_unavailable detail)
+    on_worker ~name:__FUNCTION__ @@ fun () ->
+    match load_state ~base_path ~keeper_name with
+    | Error error -> Error error
     | Ok state ->
       (match
          List.find_opt
@@ -335,11 +357,16 @@ let project_claimed_owner owner ~unvisited =
            ~from_keeper:keeper_name
            ~to_keeper:transfer.to_keeper
            (fun ~source_intake_token:_ ~target_intake_token ->
-              Schedule_store.with_ledger_lock
-                (Workspace.default_config base_path)
-                (fun () ->
-                   project_open_owner ~target_intake_token
-                     ~expected_transition_id:transition_id ()))
+              match
+                Schedule_store.with_ledger_lock_r
+                  (Workspace.default_config base_path)
+                  (fun () ->
+                     project_open_owner ~target_intake_token
+                       ~expected_transition_id:transition_id ())
+              with
+              | Ok result -> result
+              | Error error ->
+                Error (Outbox_unavailable (Masc_domain.masc_error_to_string error)))
        with
        | Keeper_shutdown_intake_fence.Transfer_intake_committed result ->
          `Step result
@@ -385,8 +412,8 @@ let project_claimed_owner owner ~unvisited =
          in
          drain ~budget:(budget - 1) ~first_error ~converged remaining)
   in
-  match Persistence.load_state_result ~base_path ~keeper_name with
-  | Error detail -> Error (Outbox_unavailable detail), unvisited
+  match on_worker ~name:__FUNCTION__ (fun () -> load_state ~base_path ~keeper_name) with
+  | Error error -> Error error, unvisited
   | Ok state ->
     let pending = Keeper_event_queue_state.transition_outbox state in
     (* Use the current durable order and drop ids another projector retired.
@@ -441,25 +468,18 @@ let project_resolved_owner owner ~resume =
     outcome, resume
 ;;
 
-let project_owner_result_inline ~base_path ~keeper_name ~resume =
-  match Persistence.resolve_owner_identity ~base_path ~keeper_name with
-  | Error error -> Error (Owner_unavailable error), resume
+let project_owner ~base_path ~keeper_name ~resume =
+  match
+    on_worker ~name:__FUNCTION__ (fun () ->
+      Persistence.resolve_owner_identity ~base_path ~keeper_name
+      |> Result.map_error (fun error -> Owner_unavailable error))
+  with
+  | Error error -> Error error, resume
   | Ok owner -> project_resolved_owner owner ~resume
 ;;
 
 let project_owner_result ~base_path ~keeper_name =
-  match
-    Executor_pool_ref.submit_strict ~name:__FUNCTION__ (fun () ->
-      project_owner_result_inline ~base_path ~keeper_name ~resume:None |> fst)
-  with
-  | Ok outcome -> outcome
-  | Error (Executor_pool_ref.Work_failed failure) ->
-    Error (Unexpected_projection_failure failure)
-  | Error
-      ((Executor_pool_ref.Pool_unavailable
-       | Executor_pool_ref.Caller_not_in_eio
-       | Executor_pool_ref.Submission_failed _) as error) ->
-    Error (Executor_unavailable error)
+  project_owner ~base_path ~keeper_name ~resume:None |> fst
 ;;
 
 let ordered_owner_page ~budget:(Owner_budget max_owners) ~after_keeper names =
@@ -491,7 +511,7 @@ let ordered_owner_page ~budget:(Owner_budget max_owners) ~after_keeper names =
   names, selected, deferred, after_keeper
 ;;
 
-let project_discovery_inline
+let project_discovery
     ~base_path
     ~budget
     ~cursor
@@ -529,7 +549,7 @@ let project_discovery_inline
       (fun (unfinished, report) keeper_name ->
          let resume = String_map.find_opt keeper_name unfinished in
          let outcome, resume =
-           project_owner_result_inline ~base_path ~keeper_name ~resume
+           project_owner ~base_path ~keeper_name ~resume
          in
          let unfinished =
            match resume with
@@ -579,13 +599,9 @@ let project_discovery_inline
 let project_discovered_bounded ~base_path ~budget ~cursor =
   match
     Executor_pool_ref.submit_strict ~name:__FUNCTION__ (fun () ->
-      let discovery =
-        Keeper_event_queue_persistence.discover_keeper_names_with_durable_state
-          ~base_path
-      in
-      project_discovery_inline ~base_path ~budget ~cursor discovery)
+      Persistence.discover_keeper_names_with_durable_state ~base_path)
   with
-  | Ok page -> page
+  | Ok discovery -> project_discovery ~base_path ~budget ~cursor discovery
   | Error error ->
     let discovery_error =
       match error with

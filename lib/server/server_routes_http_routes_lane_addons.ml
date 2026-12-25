@@ -1067,8 +1067,7 @@ let add_routes ~sw ~clock router =
                  |> Result.map_error (fun detail ->
                    Lane_addon_subscription.Request_rejected detail)
                in
-               Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-                 Lane_addon_subscription.handle ~access ~keeper_caller ~config:(Mcp_server.workspace_config state) ~caller args)
+               Lane_addon_subscription.handle ~access ~keeper_caller ~config:(Mcp_server.workspace_config state) ~caller args
              in
              respond request reqd
                (Result.map_error

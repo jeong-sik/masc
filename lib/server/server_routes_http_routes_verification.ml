@@ -455,9 +455,8 @@ let add_routes router =
              let config = Mcp_server.workspace_config state in
              Http.Request.read_body_async reqd (fun body ->
                let status, json =
-                 Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-                   commit_link_task_goal_body ~config ~operator_id ~task_id body
-                   |> link_task_goal_response)
+                 commit_link_task_goal_body ~config ~operator_id ~task_id body
+                 |> link_task_goal_response
                in
                respond_json_value_with_cors ~status request reqd json))
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/dashboard/tasks/cancel" (fun state operator_id request reqd ->

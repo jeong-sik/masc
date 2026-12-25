@@ -70,14 +70,16 @@ val add_task_error_to_string : add_task_error -> string
 val batch_add_tasks_error_to_string : batch_add_tasks_error -> string
 
 type 'a unannounced
-(** A creation's result, with the Tasks it committed that no observer has
-    heard of yet. Only {!announce_created} opens it. *)
+(** A creation's result, with the Tasks it committed that nobody has heard of
+    yet. Only {!announce_created} opens it. *)
 
 val announce_created : config -> 'a unannounced -> 'a
-(** Calls {!Workspace_hooks.observe_task_created_fn} once for each Task the
-    creation committed, in order, and returns the creation's result. A caller
-    calls it after releasing every lock it created the Tasks under. An
-    exception an observer raises is logged and the next Task is still
+(** Broadcasts the creation, calls {!Workspace_hooks.observe_task_created_fn}
+    once for each Task it committed, in order, and returns its result. A caller
+    calls it after releasing every lock it created the Tasks under: a title can
+    name a Keeper, and the broadcast then waits for that Keeper's intake, whose
+    holder may wait for one of those locks. A broadcast that is not stored and
+    an exception an observer raises are logged, and the rest is still
     announced; a cancellation propagates. *)
 
 (** Creates one new task identity per successful call. Titles are opaque display

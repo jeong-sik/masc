@@ -261,8 +261,8 @@ let read_lane ?(lane_access = Lane_addon_sources.Unauthenticated) ~keeper_caller
     | Error error -> unanswered (lane_error error) in
   match read with
   | Lane_updates ->
-      (match Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-        Lane_addon_subscription.handle_attributed ~access:lane_access ~keeper_caller ~config:ctx.config ~caller args) with
+      (match
+         Lane_addon_subscription.handle_attributed ~access:lane_access ~keeper_caller ~config:ctx.config ~caller args with
         | Ok (data, output) -> answered (Option.to_list output) data
         | Error (Lane_addon_subscription.Policy_rejected message) ->
             unanswered (Tool_result.make_err ~tool_name:name ~start_time:start

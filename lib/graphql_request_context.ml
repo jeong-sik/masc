@@ -226,11 +226,7 @@ let make_live_ctx ~(config : Workspace_utils.config) ~caller ~sources =
       lane_addons_request = Graphql_lane_addons.create_request config;
       goal_links_lookup;
       goal_activity_lookup;
-      measurement_lookup =
-        lazy
-          (Domain_pool_ref.submit_io_or_inline
-             ~name:"Graphql_api.load_goal_measurement" (fun () ->
-               Goal_measurement.load config));
+      measurement_lookup = lazy (Goal_measurement.load config);
       goals_cache = ref None;
       tasks_cache;
       task_goal_map_cache = ref None;

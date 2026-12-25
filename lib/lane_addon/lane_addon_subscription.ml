@@ -424,6 +424,7 @@ let configuration_snapshot ~io ~keeper_caller ~access ~caller config subscriptio
 
 let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ~keeper_caller ~config ~caller ~operation args =
   let result =
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
   Eio_guard.run_in_systhread ~label:"lane-subscription-dispatch" (fun () ->
   protect_error (fun () -> Mutex.protect mutex (fun () ->
   let* subscriptions,revision = load config |> request_error in
@@ -665,8 +666,10 @@ let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ~keeper_calle
       reader ~scope:Keeper_access_scope.Private_mutate
         ~required:["run_id";"installation_id";"output_id";"receipt"]
         ~request:(fun () ->
-          field "receipt" args |> request_error |> Result.map (fun receipt -> Acknowledging receipt)))))
+          field "receipt" args |> request_error |> Result.map (fun receipt -> Acknowledging receipt))))))
   in
+  (* On the calling fiber: the observer waits for a Keeper's intake, whose
+     holder may need a worker of the pool. *)
   (match operation, result with
    | Save, Ok _ -> notify_save_observer ~config
    | Save, Error _ | (Inspect | Read | Acknowledge), _ -> ());

@@ -1954,10 +1954,8 @@ let make_fields (type ctx)
         | Error err -> Error err
         | Ok auth ->
           let outcome =
-            Domain_pool_ref.submit_io_or_inline ~name:"Graphql_ops_core.goalConfirmation"
-              (fun () ->
-                 read_goal_confirmation ~config:auth.config ~operator_id:auth.operator_id
-                   ~goal_id ~expected_base_path ~expected_masc_root)
+            read_goal_confirmation ~config:auth.config ~operator_id:auth.operator_id
+              ~goal_id ~expected_base_path ~expected_masc_root
           in
           Ok
             (match outcome with

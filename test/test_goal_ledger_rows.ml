@@ -709,6 +709,24 @@ let test_criterion_and_deletion_during_measurement_recovery () = with_workspace 
   | Ok rows -> check bool "recovery does not restore a deleted Goal's latest row" false
       (List.exists (fun (item : Goal_measurement.t) -> String.equal item.goal_id deleted_id) rows))
 
+(* A job of the shared pool reads the measurements, and the holder of the Goal
+   lock may need that pool to go on. So a read does not wait for the lock, also
+   while a measurement is still in the outbox. *)
+let test_a_pending_measurement_is_read_while_the_goal_lock_is_held () = with_workspace (fun config ->
+  let goal_id = create config (Person_client "planner") "Measured under a held lock" in
+  interrupt_measurement config ~goal_id ~value:"M1" After_measurement_commit;
+  Eio.Switch.run (fun sw ->
+    let held, hold = Eio.Promise.create () in
+    let released, release = Eio.Promise.create () in
+    Eio.Fiber.fork ~sw (fun () ->
+      Workspace_utils.with_file_lock config (Goal_store.goals_path config) (fun () ->
+        Eio.Promise.resolve hold ();
+        Eio.Promise.await released));
+    Eio.Promise.await held;
+    Fun.protect ~finally:(Eio.Promise.resolve release) (fun () ->
+      check string "the committed measurement is read" "M1"
+        (read_latest config goal_id).observed_value)))
+
 let test_measurement_owns_the_revision () = with_workspace (fun config ->
   let goal_id = create config (Person_client "planner") "Exclusive measurement revision" in
   let path = Goal_store.goals_path config in
@@ -799,6 +817,8 @@ let () =
             test_measurement_commit_survives_each_delivery_boundary
         ; test_case "criterion edits and deletion while a measurement is pending" `Quick
             test_criterion_and_deletion_during_measurement_recovery
+        ; test_case "a pending measurement is read while the Goal lock is held" `Quick
+            test_a_pending_measurement_is_read_while_the_goal_lock_is_held
         ; test_case "a measurement owns its revision" `Quick test_measurement_owns_the_revision
         ; test_case "snapshot and ledger refuse the same invalid measurement" `Quick
             test_pending_measurement_and_ledger_agree

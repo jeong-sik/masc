@@ -214,9 +214,11 @@ let withheld record ~volume =
 ;;
 
 let removal_pending ~base_path = function
-  | Some { workspace; used = Some { volume; state = Removing; _ }; _ }
-    when String.equal workspace (workspace_of ~base_path) -> Some volume
-  | Some _ | None -> None
+  | Some { workspace; used = Some { volume; state; _ }; _ } ->
+    (match state with
+     | Removing when String.equal workspace (workspace_of ~base_path) -> Some volume
+     | Removing | In_use -> None)
+  | Some { used = None; _ } | None -> None
 ;;
 
 (* ── Changes ───────────────────────────────────────────────────── *)

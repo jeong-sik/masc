@@ -543,34 +543,8 @@ let run_keeper_invocation_turn_admitted_inner
           ; session_dir
           ; session_id
           } in
-        let* admission = Keeper_direct_native_continuation.load ~binding in
-        match admission with
-        | Keeper_direct_native_continuation.Resume resumed ->
-          let* gate_resume = Keeper_direct_gate_continuation.reload
-              ~config:ctx.config ~keeper_name:meta.name ~operation_id in
-          Ok (binding, Some resumed, None, gate_resume, source, operation)
-        | Keeper_direct_native_continuation.Terminal_pending _ ->
-          Error "native execution is terminal and awaiting Owner settlement; it cannot be dispatched again"
-        | Keeper_direct_native_continuation.No_pending ->
-          let* direct_resume, gate_resume = (match Keeper_direct_gate_continuation.load
-          ~config:ctx.config ~meta ~operation_id ~session_dir with
-        | Error why -> Error (Keeper_direct_gate_continuation.not_resumed_to_string why)
-        | Ok (Some admission) -> Ok (Some (Keeper_agent_run.Gate_continuation admission), Some admission)
-        | Ok None ->
-          let* direct_resume = (match Keeper_direct_checkpoint_continuation.load
-              ~base_path:ctx.config.base_path ~keeper_name:meta.name ~operation_id ~session_dir ~session_id with
-           | Error _ as error -> error
-           | Ok (Some admission) -> Ok (Some (Keeper_agent_run.Checkpoint_continuation admission))
-           | Ok None -> Keeper_direct_runtime_continuation.load
-               ~base_path:ctx.config.base_path ~keeper_name:meta.name ~operation_id
-               ~session_dir ~session_id
-               |> Result.map (Option.map (fun admission -> Keeper_agent_run.Runtime_continuation admission))) in
-          let* gate_resume = match direct_resume with
-            | None -> Ok None
-            | Some _ -> Keeper_direct_gate_continuation.reload
-                ~config:ctx.config ~keeper_name:meta.name ~operation_id in
-          Ok (direct_resume, gate_resume)) in
-          Ok (binding, None, direct_resume, gate_resume, source, operation)
+        let+ resume, gate_resume = Keeper_turn_resume.load ~config:ctx.config ~meta ~binding in
+        binding, resume, gate_resume, source, operation
       in
       (match native_admission with
        | Error detail ->
@@ -579,17 +553,17 @@ let run_keeper_invocation_turn_admitted_inner
            ~turn_ref:(Some turn_ref)
            (Keeper_request_failure.Turn_continuation_unpersisted
               { stage = Keeper_request_failure.Continuation_load; detail })
-       | Ok (native_binding, native_resume, direct_resume, gate_resume, source, operation) ->
+       | Ok (native_binding, resume, gate_resume, source, operation) ->
       (* An operation that stalled with nothing saved waits in the queue as an
          input restart. Claiming it takes the restart up, and this turn then
          starts from the admitted input like any other. An operation that
          resumes a checkpoint or a native call owns its own state, so it never
          carries one. *)
-      let input_restarts_used = match native_resume, direct_resume with
-        | None, None ->
+      let input_restarts_used = match (resume : Keeper_turn_resume.t) with
+        | Admitted_input ->
           Keeper_direct_input_restart.begin_ ~base_path:ctx.config.base_path
             ~keeper_name:meta.name ~operation_id
-        | Some _, (None | Some _) | None, Some _ -> Ok 0 in
+        | Native_call _ | Checkpoint _ | Runtime_retry _ | Gate_decision _ -> Ok 0 in
       match input_restarts_used with
        | Error detail ->
          dispatch_failed
@@ -604,8 +578,8 @@ let run_keeper_invocation_turn_admitted_inner
          checkpoint was checked and saved by its [load] above; a native,
          Gate or official checkpoint continuation has no way back. *)
       let operation_start : Keeper_lane_walk.operation_start =
-        match native_resume, direct_resume with
-        | None, None ->
+        match resume with
+        | Admitted_input ->
           Keeper_lane_walk.From_admitted_input
             { on_input_restart =
                 (fun () ->
@@ -614,16 +588,18 @@ let run_keeper_invocation_turn_admitted_inner
                   if admitted then input_restart_requested := true;
                   admitted)
             }
-        | None, Some (Keeper_agent_run.Runtime_continuation _) ->
-          Keeper_lane_walk.From_runtime_retry
-        | Some _, (None | Some _)
-        | None, Some (Keeper_agent_run.Checkpoint_continuation _ | Keeper_agent_run.Gate_continuation _) ->
+        | Runtime_retry _ -> Keeper_lane_walk.From_runtime_retry
+        | Native_call _ | Checkpoint _ | Gate_decision _ ->
           Keeper_lane_walk.From_other_continuation in
       let person_caller = source.person_caller in
+      (* A continuation's history already holds what was recalled for it. *)
+      let recall_route = match resume with
+        | Admitted_input -> continuation_channel
+        | Native_call _ | Checkpoint _ | Runtime_retry _ | Gate_decision _ -> None in
       let connector_recall () =
-        match continuation_channel, native_resume, direct_resume,
+        match recall_route,
               operation.batch_membership, source.external_message_id, operation.input with
-        | Some route, None, None, None, Some _, Some input ->
+        | Some route, None, Some _, Some input ->
           Domain_pool_ref.submit_io_or_inline ~name:"direct_connector_memory_recall" (fun () ->
             Cancel_safe.protect
               ~on_exn:(fun _ -> Error "recent connector evidence unavailable")
@@ -644,13 +620,10 @@ let run_keeper_invocation_turn_admitted_inner
       let failure_release_at = ref None in
       let produced_checkpoint = ref None in
       let gate_ids = ref [] in
-      let runtime_resume = match direct_resume with
-        | Some (Keeper_agent_run.Runtime_continuation admission) -> Some admission
-        | Some (Keeper_agent_run.Checkpoint_continuation _ | Keeper_agent_run.Gate_continuation _) | None -> None in
-      let resume_lane = match runtime_resume, gate_resume with
-        | Some admission, _ -> Some (Keeper_direct_runtime_continuation.lane admission)
-        | None, Some admission -> Keeper_direct_gate_continuation.runtime_lane admission
-        | None, None -> None in
+      let resume_lane = match resume with
+        | Runtime_retry admission -> Some (Keeper_direct_runtime_continuation.lane admission)
+        | Admitted_input | Native_call _ | Checkpoint _ | Gate_decision _ ->
+          Option.bind gate_resume Keeper_direct_gate_continuation.runtime_lane in
       (* RFC vision-delegation §2.3 site 1 (fresh input). For a keeper whose
          runtime cannot take an image on its own,
          evict each image to the artifact store + an eager analyze_image reading
@@ -660,9 +633,9 @@ let run_keeper_invocation_turn_admitted_inner
          strips it from a text-only runtime's dispatch view while the
          reference itself stays requestable. A runtime that
          takes the image itself keeps it — seeing the pixels beats a reading. *)
-      let official_checkpoint_resume = Option.bind direct_resume (function
-        | Keeper_agent_run.Checkpoint_continuation admission -> Keeper_direct_checkpoint_continuation.official_client admission
-        | Keeper_agent_run.Runtime_continuation _ | Keeper_agent_run.Gate_continuation _ -> None) in
+      let official_checkpoint_resume = match resume with
+        | Checkpoint admission -> Keeper_direct_checkpoint_continuation.official_client admission
+        | Admitted_input | Native_call _ | Runtime_retry _ | Gate_decision _ -> None in
       (* The source belongs to the admitted operation, before an official
          continuation replaces its User input with a host-authored resume cue. *)
       let direct_input_source =
@@ -670,16 +643,15 @@ let run_keeper_invocation_turn_admitted_inner
           (Keeper_direct_input_source.of_admitted_input ~operation_id ~speaker:input_speaker
              ~input_marker)
       in
-      let official_task_reference = Option.bind direct_resume (function
-        | Keeper_agent_run.Checkpoint_continuation admission ->
-          Option.map (fun original_turn -> Keeper_official_task_reference.create
-            ~operation_id ~message ~original_turn)
-            (Keeper_direct_checkpoint_continuation.official_client_original_turn admission)
-        | Keeper_agent_run.Gate_continuation admission ->
-          Option.map (fun original_turn -> Keeper_official_task_reference.create
-            ~operation_id ~message ~original_turn)
-            (Keeper_direct_gate_continuation.official_client admission)
-        | Keeper_agent_run.Runtime_continuation _ -> None) in
+      let official_original_turn = match resume with
+        | Checkpoint admission ->
+          Keeper_direct_checkpoint_continuation.official_client_original_turn admission
+        | Gate_decision admission -> Keeper_direct_gate_continuation.official_client admission
+        | Admitted_input | Native_call _ | Runtime_retry _ -> None in
+      let official_task_reference =
+        Option.map (fun original_turn ->
+            Keeper_official_task_reference.create ~operation_id ~message ~original_turn)
+          official_original_turn in
       let user_blocks =
         if Option.is_some official_checkpoint_resume then None
         else user_blocks
@@ -691,11 +663,12 @@ let run_keeper_invocation_turn_admitted_inner
           ~about:(Keeper_event_topic.of_keeper_name name) ~total_steps:5 ()
       in
       Progress.Tracker.step turn_tracker ~message:"Preparing keeper turn configuration" ();
-      let selected_runtime = match native_resume with
-        | Some resumed -> Ok (Keeper_direct_native_continuation.runtime_id resumed)
-        | None -> (match official_checkpoint_resume with
-        | Some checkpoint -> Ok checkpoint.Keeper_semantic_execution.runtime_id
-        | None -> resolve_direct_turn_runtime_id ~meta ~resume_lane ~gate_resume) in
+      let selected_runtime = match resume, official_checkpoint_resume with
+        | Native_call resumed, _ -> Ok (Keeper_direct_native_continuation.runtime_id resumed)
+        | (Admitted_input | Checkpoint _ | Runtime_retry _ | Gate_decision _), Some checkpoint ->
+          Ok checkpoint.Keeper_semantic_execution.runtime_id
+        | (Admitted_input | Checkpoint _ | Runtime_retry _ | Gate_decision _), None ->
+          resolve_direct_turn_runtime_id ~meta ~resume_lane ~gate_resume in
       match selected_runtime with
       | Error detail ->
         Progress.stop_tracking turn_task_id;
@@ -706,9 +679,9 @@ let run_keeper_invocation_turn_admitted_inner
       | Ok turn_runtime_id ->
       (* The preference is scoped to this original direct input. A saved
          operation's continuation always owns the path it resumes on. *)
-      let model_choice = match native_resume, direct_resume with
-        | None, None -> Option.bind source.model_choice (fun choice -> choice.preferred)
-        | Some _, _ | None, Some _ -> None
+      let model_choice = match resume with
+        | Admitted_input -> Option.bind source.model_choice (fun choice -> choice.preferred)
+        | Native_call _ | Checkpoint _ | Runtime_retry _ | Gate_decision _ -> None
       in
       (* The recent conversation is read once here, so the lines the prompt
          shows are the lines whose writers go on the record. *)
@@ -927,14 +900,14 @@ let run_keeper_invocation_turn_admitted_inner
                            checkpoint. A Core checkpoint stays suspended until the
                            runtime has prepared guidance and is ready to enter. *)
                         let* () =
-                          (match direct_resume with
-                           | None | Some (Keeper_agent_run.Gate_continuation _) -> Ok ()
-                           | Some (Keeper_agent_run.Checkpoint_continuation admission) ->
+                          (match resume with
+                           | Admitted_input | Native_call _ | Gate_decision _ -> Ok ()
+                           | Checkpoint admission ->
                              (match Keeper_direct_checkpoint_continuation.official_client admission with
                               | Some _ -> Keeper_direct_checkpoint_continuation.consume
                                   ~base_path:ctx.config.base_path ~keeper_name:meta.name ~operation_id admission
                               | None -> Ok ())
-                           | Some (Keeper_agent_run.Runtime_continuation admission) ->
+                           | Runtime_retry admission ->
                              Keeper_direct_runtime_continuation.consume
                                ~base_path:ctx.config.base_path ~keeper_name:meta.name ~operation_id admission)
                           |> Result.map_error (fun detail -> Agent_core.Error.Internal detail)
@@ -965,8 +938,8 @@ let run_keeper_invocation_turn_admitted_inner
                                       ~approval_admission:(Keeper_approval_origin.Direct_request operation_id)
                                       ~preview
                                       ~observation_token
-                                      ?direct_resume
-                                      ~native_continuation:{ binding = native_binding; resumed = native_resume }
+                                      ~resume
+                                      ~native_binding
                                       ?official_task_reference
                                       ?hitl_resolutions:(Option.map
                                         (fun admission -> Keeper_hitl_resolution_batch.singleton
@@ -1064,11 +1037,10 @@ let run_keeper_invocation_turn_admitted_inner
                       && (match run_result with
                           | Error error ->
                             Option.is_some !deferred_lane
-                            || (match direct_resume with
-                                | Some (Keeper_agent_run.Checkpoint_continuation _) ->
+                            || (match resume with
+                                | Checkpoint _ ->
                                   Option.is_some (Keeper_internal_error.guidance_preparation_failure error)
-                                | Some (Keeper_agent_run.Gate_continuation _ | Keeper_agent_run.Runtime_continuation _)
-                                | None -> false)
+                                | Admitted_input | Native_call _ | Runtime_retry _ | Gate_decision _ -> false)
                           | Ok {Keeper_agent_run.stop_reason=Runtime_agent.InputRequired _; _} -> false
                           | Ok {Keeper_agent_run.stop_reason=(Runtime_agent.Completed _
                                 | Runtime_agent.Yielded_to_durable_stimulus _ | Runtime_agent.Rolled_over _);
@@ -1261,13 +1233,13 @@ let run_keeper_invocation_turn_admitted_inner
                      "tool_call_evidence", `List []]) ())
             | Error err ->
               let preparation_retained =
-                match Keeper_internal_error.guidance_preparation_failure err, direct_resume with
-                | Some _, Some (Keeper_agent_run.Checkpoint_continuation admission) ->
+                match Keeper_internal_error.guidance_preparation_failure err, resume with
+                | Some _, Checkpoint admission ->
                   Keeper_direct_checkpoint_continuation.wait_preparation
                     ~base_path:ctx.config.base_path ~keeper_name:meta.name ~operation_id
                     ~execution_digest:native_binding.execution_digest ~failure:err admission
                   |> Result.map on_continuation_committed
-                | Some _, (None | Some (Keeper_agent_run.Gate_continuation _ | Runtime_continuation _))
+                | Some _, (Admitted_input | Native_call _ | Runtime_retry _ | Gate_decision _)
                 | None, _ -> Ok () in
               let e_str = Agent_core.Error.to_string err in
               let cause = match preparation_retained with

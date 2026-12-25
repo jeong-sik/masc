@@ -303,6 +303,7 @@ let run (ctx : ctx)
                    (Keeper_turn_principal.Spoke
                       (Keeper_unified_prompt.autonomous_input_speaker observation))
                  ~opening:ctx.opening
+                 ~resume:Keeper_turn_resume.Admitted_input
                  ~skill_snapshot
                  ~tool_authority
                  ~runtime_id:execution.runtime_id

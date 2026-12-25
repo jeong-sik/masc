@@ -14,21 +14,6 @@ module Contract_helpers = Keeper_agent_run_contract_helpers
 module Turn_helpers = Keeper_agent_run_turn_helpers
 module Requests = Keeper_turn_requests
 
-type native_continuation =
-  { binding : Keeper_direct_native_continuation.binding
-  ; resumed : Keeper_direct_native_continuation.resumed option
-  }
-
-type direct_continuation =
-  | Checkpoint_continuation of Keeper_direct_checkpoint_continuation.admission
-  | Runtime_continuation of Keeper_direct_runtime_continuation.admission
-  | Gate_continuation of Keeper_direct_gate_continuation.admission
-
-let direct_checkpoint = function
-  | Checkpoint_continuation admission -> Keeper_direct_checkpoint_continuation.checkpoint admission
-  | Runtime_continuation admission -> Some (Keeper_direct_runtime_continuation.checkpoint admission)
-  | Gate_continuation admission -> Keeper_direct_gate_continuation.checkpoint admission
-
 let progress_keeper_tool_names_for_contract =
   Contract_helpers.progress_keeper_tool_names_for_contract
 ;;
@@ -330,8 +315,8 @@ let run_turn
       ?tool_result_commit_policy
       ?approval_gate
       ?(trajectory_acc : Trajectory.accumulator option)
-      ?direct_resume
-      ?native_continuation
+      ~(resume : Keeper_turn_resume.t)
+      ?native_binding
       ?official_task_reference
       ?on_gate_evidence_admitted
       ?model_choice
@@ -367,32 +352,12 @@ let run_turn
     Keeper_turn_principal.of_turn ~walk_owner ~turn_speaker:speaker
       ~dashboard_sender:(Keeper_turn_opening.dashboard_sender opening) ~chat_writer
   in
-  let native_binding, native_resume = match native_continuation with
-    | None -> None, None
-    | Some { binding; resumed } -> Some binding, resumed in
-  let on_checkpoint_prepared = match direct_resume, native_binding with
-    | Some (Checkpoint_continuation admission), Some binding ->
-      let entered = ref false in
-      Some (fun () ->
-        if !entered then Ok ()
-        else
-          let result = match Keeper_direct_checkpoint_continuation.official_client admission with
-            | Some _ ->
-              Keeper_owner_registry.enter_direct_preparation ~base_path:binding.base_path ~keeper_name:binding.keeper_name
-                ~operation_id:binding.operation_id ~execution_digest:binding.execution_digest
-              |> Result.map_error Keeper_owner_registry.command_error_to_string
-            | None -> Keeper_direct_checkpoint_continuation.consume
-                ~base_path:binding.base_path ~keeper_name:binding.keeper_name ~operation_id:binding.operation_id admission in
-          Result.map (fun () -> entered := true) result
-          |> Result.map_error (fun detail -> Agent_core.Error.Internal detail))
-    | Some (Gate_continuation _ | Runtime_continuation _), _
-    | None, _ | Some _, None -> None in
   (* Restore the whole native context before prompt/tool setup closes over
      it. The same object must reach Core so new load receipts, repetition
      observations and injector updates are persisted together. *)
-  let shared_context = match native_resume with
-    | Some resumed -> Some (Keeper_direct_native_continuation.restored_context resumed)
-    | None -> shared_context in
+  let shared_context = match resume with
+    | Native_call resumed -> Some (Keeper_direct_native_continuation.restored_context resumed)
+    | Admitted_input | Checkpoint _ | Runtime_retry _ | Gate_decision _ -> shared_context in
   let preview = match preview with
     | Some _ as preview -> preview
     | None -> Some (Keeper_turn_preview.reset ~base_path:config.base_path ~keeper_name:meta.name
@@ -469,20 +434,7 @@ let run_turn
   Eio_context.with_turn_switch turn_sw
   @@ fun () ->
   let runtime_id_string = runtime_id in
-  let admitted = match native_resume with
-    | Some resumed ->
-      Some
-        { Keeper_turn_start.checkpoint = Keeper_direct_native_continuation.checkpoint resumed
-        ; recorded_system =
-            Some
-              { runtime_id = Keeper_direct_native_continuation.runtime_id resumed
-              ; text = Keeper_direct_native_continuation.system_prompt resumed
-              }
-        }
-    | None ->
-      Option.bind direct_resume direct_checkpoint
-      |> Option.map (fun checkpoint -> { Keeper_turn_start.checkpoint; recorded_system = None })
-  in
+  let admitted = Keeper_turn_resume.admitted resume in
   (* Steps 0–4: inference params, session dir, checkpoint, base prompt,
      working context, checkpoint hygiene — all in Keeper_run_context. *)
   (* Not a [let*] bind. Result.bind put every later expression -- including the
@@ -663,18 +615,19 @@ let run_turn
   (* Capture before prompt/Gate/provider admission can synthesize a missing
      ToolResult. Native journal recovery starts from its retained initial seed,
      not the latest checkpoint that may already contain replayed settlements. *)
-  let argument_demotion_seed = match native_resume with
-    | Some resumed -> Keeper_direct_native_continuation.initial_messages resumed
-    | None -> Keeper_context_runtime.messages_of_context ctx.ctx_work
+  let demotion_seed = match resume with
+    | Native_call resumed -> Keeper_direct_native_continuation.initial_messages resumed
+    | Admitted_input | Checkpoint _ | Runtime_retry _ | Gate_decision _ ->
+      Keeper_context_runtime.messages_of_context ctx.ctx_work
   in
   (* Steps 5-6: turn prompt, memory/temporal context, prompt metrics,
      and user message append — Keeper_run_prompt. *)
   let prompt_user_turn_record =
-    if Option.is_some native_resume then Keeper_run_prompt.Skip_already_checkpointed_user_turn
-    else match direct_resume,
-      Option.fold ~none:[] ~some:Keeper_hitl_resolution_batch.resolutions hitl_resolutions with
-    | Some _, _ | None, _ :: _ -> Keeper_run_prompt.Skip_already_checkpointed_user_turn
-    | None, [] -> user_turn_record
+    match resume, Option.fold ~none:[] ~some:Keeper_hitl_resolution_batch.resolutions hitl_resolutions with
+    | Admitted_input, [] -> user_turn_record
+    | Admitted_input, _ :: _
+    | (Native_call _ | Checkpoint _ | Runtime_retry _ | Gate_decision _), _ ->
+      Keeper_run_prompt.Skip_already_checkpointed_user_turn
   in
   let prompt_ctx =
     Keeper_turn_preview.with_preparation ~writer:preview ~turn_ref:(Some turn_ref)
@@ -704,15 +657,6 @@ let run_turn
   in
   let ctx_work = prompt_ctx.Keeper_run_prompt.ctx_work in
   (* 7. Set up agent — delegated to Keeper_run_tools_setup *)
-    let official_client_continuation = match direct_resume with
-      | Some (Gate_continuation admission) -> Keeper_direct_gate_continuation.official_client admission
-      | Some (Checkpoint_continuation admission) -> Keeper_direct_checkpoint_continuation.official_client admission
-      | Some (Runtime_continuation _) | None -> None in
-    let native_scope = match official_client_continuation, repetition_execution with
-      | Some checkpoint, Some execution -> Keeper_repetition_scope.Execution.resume execution checkpoint.frame
-        |> Result.map_error Keeper_repetition_snapshot.error_to_string
-      | Some _, None -> Error "native Gate resume has no original direct execution"
-      | None, _ -> Ok () in
   (* An execution that ended without committing -- a server stop, a Keeper
      stopped mid-turn -- left its readings as raw ledger rows only. They are
      settled under their own turn before this execution starts counting. The
@@ -734,7 +678,7 @@ let run_turn
              |> Result.map_error Keeper_owner_registry.command_error_to_string))
       ~continuation:continuation_channel
   in
-  let setup = match native_scope with
+  let setup = match Keeper_turn_resume.resume_scope resume repetition_execution with
     | Error detail -> Error (checkpoint_persistence_error ~keeper_name:meta.name ~detail)
     | Ok () -> Keeper_turn_preview.with_preparation_result
       ~writer:preview ~turn_ref:(Some turn_ref)
@@ -778,10 +722,7 @@ let run_turn
       ~dynamic_context
       ~history_messages
       ~shared_context
-      ~accepted_receipt_waits:
-        (match native_resume with
-         | Some resumed -> Keeper_direct_native_continuation.accepted_receipt_waits resumed
-         | None -> [])
+      ~accepted_receipt_waits:(Keeper_turn_resume.accepted_receipt_waits resume)
       ~start_turn_count
       ~keeper_turn_id:manifest_keeper_turn_id
       ~turn_kind
@@ -879,137 +820,29 @@ let run_turn
           "prepared Gate input observation failed turn_ref=%s: %s"
           (Ids.Turn_ref.to_string turn_ref) (Printexc.to_string exn))
       on_gate_inputs_prepared;
-    let user_message = prepared_gate_input.text in
-    let user_blocks =
-      match user_blocks, prepared_gate_input.replay_evidence with
-      | Some blocks, _ when Option.is_some official_client_continuation ->
-        Some (blocks @ prepared_gate_input.resolution_blocks)
-      | Some blocks, evidence ->
-        Some
-          (List.fold_left
-             (fun blocks evidence ->
-                Keeper_gate_replay.append_model_evidence_block evidence blocks)
-             blocks evidence)
-      | None, _ -> None
+    let input =
+      Keeper_turn_input.admit_answers ~resume ~answers:prepared_gate_input
+        ~answered_asks:answered_ask_inputs ~metadata:input_metadata ~keeper_name:meta.name ~session
+        ?on_evidence_admitted:on_gate_evidence_admitted
+        { context = ctx_work
+        ; history = ctx.Keeper_run_context.history
+        ; messages = history_messages
+        ; demotion_seed
+        ; checkpoint = resume_agent_core_checkpoint
+        ; user_message
+        ; user_blocks
+        ; already_in_history = false
+        }
     in
-    let admission =
-      (* Explicit block inputs may carry new user media or instructions beyond
-         the stored resolution. Preserve their existing input path until those
-         blocks have their own durable admission identity. *)
-      if Option.is_some official_client_continuation then Ok None else
-      match prepared_gate_input.resolutions, prepared_gate_input.replay_evidence, user_blocks with
-      | _ :: _, evidence :: remaining_evidence, blocks
-        when Option.is_none blocks || (match direct_resume with
-          | Some (Gate_continuation _) -> true
-          | Some (Checkpoint_continuation _ | Runtime_continuation _) | None -> false) ->
-        (match Keeper_gate_replay.approval_input evidence with
-         | Error error -> Error (Keeper_approval_input_admission.error_to_string error)
-         | Ok (identity, message) ->
-           let checkpoint = Keeper_context_runtime.checkpoint_of_context ctx_work in
-           let checkpoint = { checkpoint with Agent_core.Checkpoint.session_id = trace_id } in
-           (* Each answered Ask is its own User message here, so it carries its
-              answerer as the speaker. Stamped before admission so the admitted
-              copy already carries it; the admission digest leaves the speaker
-              out, so stamping does not change what was admitted. *)
-           let co_inputs =
-             List.fold_left
-               (fun result evidence ->
-                  Result.bind result (fun inputs_rev ->
-                    Keeper_gate_replay.approval_input evidence
-                    |> Result.map_error Keeper_approval_input_admission.error_to_string
-                    |> Result.map (fun input -> input :: inputs_rev)))
-               (Ok []) remaining_evidence
-             |> Result.map List.rev
-           in
-           let co_inputs =
-             List.fold_left
-               (fun result
-                    ({ Keeper_unified_prompt.ask_id
-                     ; evidence_fingerprint
-                     ; text
-                     ; answered_by
-                     }) ->
-                 Result.bind result (fun inputs ->
-                   let message =
-                     Agent_core.Types.make_message
-                       ~metadata:
-                         (Keeper_input_speaker.metadata
-                            (Keeper_input_speaker.Person answered_by))
-                       ~role:Agent_core.Types.User
-                       [ Agent_core.Types.Text text ]
-                   in
-                   Keeper_approval_input_admission.answered_ask_identity
-                     ~ask_id
-                     ~evidence_fingerprint
-                   |> Result.map_error Keeper_approval_input_admission.error_to_string
-                   |> Result.map (fun identity -> inputs @ [ identity, message ])))
-               co_inputs
-               answered_ask_inputs
-           in
-           Result.bind co_inputs (fun co_inputs ->
-             Keeper_approval_input_checkpoint.admit ~co_inputs ~keeper_name:meta.name
-               ~session_dir:session.session_dir ~identity ~message
-               (Keeper_turn_history.with_checkpoint ctx.Keeper_run_context.history checkpoint)
-             |> Result.map (fun checkpoint -> Some checkpoint)))
-      | _ -> Ok None
-    in
-    match admission with
-    (* Checkpoint admission failed, so the turn never dispatched. Same shape as
-       the setup and context-preparation exits above: no receipt, no lanes. *)
+    match input with
+    (* The answers could not be saved, so the turn never dispatched. Same shape
+       as the setup and context-preparation exits above: no receipt, no lanes. *)
     | Error detail ->
       Keeper_agent_result.not_dispatched
         (checkpoint_persistence_error ~keeper_name:meta.name ~detail)
-    | Ok admitted_checkpoint ->
-    let admitted_checkpoint = match native_resume with
-      | Some resumed -> Some (Keeper_direct_native_continuation.checkpoint resumed)
-      | None -> (match admitted_checkpoint, direct_resume with
-      | Some checkpoint, _ -> Some checkpoint
-      | None, Some admission -> direct_checkpoint admission
-      | None, None -> None) in
-    let evidence_admission = match on_gate_evidence_admitted, admitted_checkpoint with
-      | None, _ -> Ok ()
-      | Some callback, Some checkpoint -> callback checkpoint
-      | Some _, None -> Error "direct Gate continuation has no admitted checkpoint" in
-    match evidence_admission with
-    | Error detail ->
-      Keeper_agent_result.not_dispatched
-        (checkpoint_persistence_error ~keeper_name:meta.name ~detail)
-    | Ok () ->
-    let continue_from_checkpoint = Option.is_some admitted_checkpoint in
-    let ctx_work, history, history_messages, argument_demotion_seed, resume_agent_core_checkpoint,
-        user_message, user_blocks =
-      match admitted_checkpoint with
-      | Some checkpoint ->
-        let history = Keeper_turn_history.Full checkpoint in
-        ( Keeper_context_runtime.context_of_turn_history history
-        , history
-        , checkpoint.Agent_core.Checkpoint.messages
-        (* The seed is bound to the history by position, and this one is
-           whole whatever part of it the turn read. *)
-        , Keeper_turn_history.from_message_zero ctx.Keeper_run_context.history
-            ~whole:checkpoint argument_demotion_seed
-        , Some checkpoint
-        (* Native continuation reads the persisted input without appending
-           this goal. Official vendor sessions still require explicit current
-           input; their resume API does not import this canonical history. *)
-        , user_message
-        , user_blocks )
-      | None ->
-        let ctx_work =
-          match prepared_gate_input.resolutions with
-          | [] -> ctx_work
-          | _ :: _ ->
-            Keeper_context_runtime.append ctx_work
-              (Agent_core.Types.make_message ~metadata:input_metadata
-                 ~role:Agent_core.Types.User [ Agent_core.Types.Text user_message ])
-        in
-        ( ctx_work
-        , ctx.Keeper_run_context.history
-        , history_messages
-        , argument_demotion_seed
-        , resume_agent_core_checkpoint
-        , user_message
-        , user_blocks )
+    | Ok input ->
+    let { Keeper_turn_input.context = ctx_work; history; messages = history_messages; user_message; _ } =
+      input
     in
     let cleanup_agent_setup () =
       Turn_helpers.cleanup_agent_setup ~keeper_name:meta.name s
@@ -1210,7 +1043,7 @@ let run_turn
          let checkpoint_sidecar = ctx_work.checkpoint.Agent_core.Checkpoint.working_context in
          let source = match native_binding with
            | Some _ -> Keeper_turn_checkpoint.Native_continuation
-           | None -> Keeper_turn_checkpoint.Keeper_checkpoint resume_agent_core_checkpoint
+           | None -> Keeper_turn_checkpoint.Keeper_checkpoint input.checkpoint
          in
          let checkpoints =
            Keeper_turn_checkpoint.create ~base_path:config.base_path ~keeper_name:meta.name
@@ -1227,15 +1060,16 @@ let run_turn
          let pre_tool_rejects = ref [] in
          let hooks = Keeper_turn_checkpoint.observe_stop_reason checkpoints hooks in
          let call_run_named ~initial_messages () =
-                let dispatch_input ~dispatch = match native_resume with
-                  | Some resumed ->
+                let dispatch_input ~dispatch = match resume with
+                  | Native_call resumed ->
                     (* Core's journal owns completion of an interrupted tool
                        cycle. Do not synthesize results before settled effects
                        have been replayed into its exact retained checkpoint. *)
                     let checkpoint = Keeper_direct_native_continuation.checkpoint resumed in
                     dispatch ~checkpoint:(Some checkpoint) checkpoint.messages
-                  | None -> dispatch_after_provider_transcript_admission
-                      ~messages:initial_messages ~checkpoint:resume_agent_core_checkpoint ~dispatch in
+                  | Admitted_input | Checkpoint _ | Runtime_retry _ | Gate_decision _ ->
+                    dispatch_after_provider_transcript_admission
+                      ~messages:initial_messages ~checkpoint:input.checkpoint ~dispatch in
                 (* Keeper does not impose a cumulative turn, time, token, or cost
                    budget. Explicit cancellation and provider/tool progress
                    boundaries settle the lane, while usage remains observational. *)
@@ -1246,22 +1080,23 @@ let run_turn
                       ?continuation_channel
                       ~on_memory_capacity_refusal:s.Keeper_run_tools_hooks.on_memory_capacity_refusal
                       ~fork_history:s.fork_history
-                      ~runtime_id:(match native_resume with
-                        | None -> runtime_id_string
-                        | Some _ -> Keeper_meta_contract.runtime_id_of_meta meta)
+                      ~runtime_id:(match resume with
+                        | Native_call _ -> Keeper_meta_contract.runtime_id_of_meta meta
+                        | Admitted_input | Checkpoint _ | Runtime_retry _ | Gate_decision _ ->
+                          runtime_id_string)
                       ~base_path:config.base_path
                       ~media_store:(Tool_blob_media_store.of_base_path ~base_path:config.base_path)
                       ~media_readers:s.Keeper_run_tools_hooks.media_readers
                       ~keeper_name:meta.name
                       ~walk_owner
                       ~pre_tool_rejects
-                      ~continue_from_checkpoint
+                      ~continue_from_checkpoint:input.already_in_history
                       ?native_binding
                       ?direct_scope:
                         (Option.map Keeper_repetition_scope.Execution.scope
                            repetition_execution)
                       ~goal:user_message
-                      ?goal_blocks:user_blocks
+                      ?goal_blocks:input.user_blocks
                       ~goal_metadata:input_metadata
                       ~keeper_turn_ref:turn_ref
                       ~input_source:(Keeper_request_source.Keeper_history
@@ -1282,7 +1117,7 @@ let run_turn
                       ~initial_messages
                       ~history_front:
                         (Keeper_turn_history.front ~session_dir:session.session_dir history)
-                      ~argument_demotion_seed
+                      ~argument_demotion_seed:input.demotion_seed
                       ~this_turn_opening:
                         (Keeper_run_prompt.this_turn_opening prompt_user_turn_record)
                       ~model_input_projection:
@@ -1321,8 +1156,9 @@ let run_turn
                       ~terminal_effect_state:s.terminal_effect_state
                       ?enable_thinking:(Keeper_config.keeper_enable_thinking ())
                       ?cooperative_yield_probe
-                      ?official_client_continuation
-                      ?on_checkpoint_prepared
+                      ?official_client_continuation:(Keeper_turn_resume.official_client resume)
+                      ?on_checkpoint_prepared:
+                        (Keeper_turn_resume.on_checkpoint_prepared resume native_binding)
                       ?official_task_reference
                       ~on_official_client_tool_boundary
                       ?agent_core_checkpoint:checkpoint
@@ -1389,12 +1225,12 @@ let run_turn
                         acc.Keeper_run_tools_hook_accumulator.extra_system_context_assembly)
                       ~on_request_attribution:
                         (fun ~runtime_id ~tools ~transmitted ->
-                           (match direct_resume with
-                            | Some (Gate_continuation admission) ->
+                           (match resume with
+                            | Gate_decision admission ->
                               (match
                                  Keeper_direct_gate_continuation.observe_native_input
                                    ~prepared:prepared_gate_input
-                                   ?blocks:user_blocks
+                                   ?blocks:input.user_blocks
                                    ~config
                                    ~user_message:original_gate_message
                                    admission
@@ -1402,7 +1238,7 @@ let run_turn
                                with
                                | Ok () -> ()
                                | Error detail -> failwith detail)
-                            | Some (Checkpoint_continuation _ | Runtime_continuation _) | None -> ());
+                            | Admitted_input | Native_call _ | Checkpoint _ | Runtime_retry _ -> ());
                            Requests.note_handed_to_client requests ~runtime_id ~tools ~transmitted)
                       ~on_reply_request:(Requests.note_reply requests)
                       ~on_request_wire_observation:(Requests.note_sent requests)

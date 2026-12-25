@@ -363,13 +363,7 @@ let () =
             test_manual_command_starts_a_server;
         ] );
       ( "start_stop",
-        [ Alcotest.test_case "start then stop is reaped" `Quick test_start_stop_reaped;
-          Alcotest.test_case "a process with domains starts a server" `Quick
-            test_a_process_with_domains_starts_a_server;
-          Alcotest.test_case "stop waits for the server's own shutdown" `Quick
-            test_stop_waits_for_the_servers_own_shutdown;
-          Alcotest.test_case "SIGKILL waits out the server's own limit" `Quick
-            test_kill_waits_out_the_servers_own_limit ]
+        [ Alcotest.test_case "start then stop is reaped" `Quick test_start_stop_reaped ]
       );
       ( "startup_output",
         [
@@ -384,5 +378,14 @@ let () =
           Alcotest.test_case "the tail read keeps the last line whole" `Quick
             test_the_tail_read_keeps_the_last_line_whole;
           Alcotest.test_case "last line of text" `Quick test_last_line_of_text;
+        ] );
+      ( "owned_server",
+        [
+          Alcotest.test_case "a process with domains starts a server" `Quick
+            test_a_process_with_domains_starts_a_server;
+          Alcotest.test_case "stop waits for the server's own shutdown" `Quick
+            test_stop_waits_for_the_servers_own_shutdown;
+          Alcotest.test_case "SIGKILL waits out the server's own limit" `Quick
+            test_kill_waits_out_the_servers_own_limit;
         ] );
     ]

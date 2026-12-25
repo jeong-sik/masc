@@ -98,8 +98,7 @@ type context_observation =
   }
 
 type roster_ready_row =
-  { rr_keeper_id : string option
-  ; rr_group : string option
+  { rr_group : string option
   ; rr_ownership : ownership
   ; rr_sandbox_profile : string
   ; rr_status : string
@@ -420,8 +419,7 @@ let roster_row_of_reading ~authz_state ~boot_refusal ~portrait ~candle_balance
   | Ready ready ->
       let meta = ready.meta in
       Row_ready
-        { rr_keeper_id = Option.map Keeper_id.Uid.to_string meta.keeper_id
-        ; rr_group = ready.group
+        { rr_group = ready.group
         ; rr_ownership = ownership
         ; rr_sandbox_profile = sandbox_profile_of_meta meta
         ; rr_status = ready.status
@@ -1371,16 +1369,6 @@ let make_roster_types ~node_typ ~turn_entry_union ~inject_turn_entry ~turns_snap
             ~args:Arg.[]
             ~resolve:(fun _ (k : keeper) ->
               Keeper_id.Keeper_name.to_string k.keeper_name)
-        ; Schema.field "keeperId"
-            ~typ:Schema.string
-            ~args:Arg.[]
-            ~resolve:(fun _ (k : keeper) ->
-              (* Only a started Keeper has a uid. An unreadable row's stored
-                 metadata may be another Keeper's, so its uid is not this
-                 Keeper's. *)
-              match k.observation with
-              | Row_ready r -> r.rr_keeper_id
-              | Row_declared _ | Row_unreadable _ -> None)
         ; Schema.field "observation"
             ~typ:(Schema.non_null roster_row_union)
             ~args:Arg.[]

@@ -1,0 +1,292 @@
+(* Which volume a Keeper's Apple guest starts on. A wrong answer here hands a
+   Keeper another Keeper's files, or an empty folder without a word. *)
+
+module Choice = Masc.Keeper_microvm_volume_choice
+module Record = Masc.Keeper_microvm_volume_record
+module Microvm = Masc.Keeper_sandbox_microvm
+
+let keeper_name = "alice"
+let created_at = "2026-12-01T00:00:00Z"
+let earlier = "2026-11-01T00:00:00Z"
+
+let ok = function
+  | Ok value -> value
+  | Error detail -> Alcotest.fail detail
+;;
+
+let legacy = ok (Microvm.work_volume_name ~keeper_name)
+let own ~base_path = ok (Microvm.scoped_work_volume_name ~base_path ~keeper_name)
+
+let numbered ~base_path number =
+  ok (Microvm.numbered_work_volume_name ~base_path ~keeper_name ~number)
+;;
+
+let copy ~base_path number =
+  ok (Microvm.copy_work_volume_name ~base_path ~keeper_name ~number)
+;;
+
+(* Two folders that exist, and one that does not. *)
+let with_folders run =
+  let root = Filename.temp_dir "masc-volume-choice" "" in
+  Fun.protect
+    ~finally:(fun () -> Fs_compat.remove_tree root)
+    (fun () ->
+       let folder name =
+         let path = Filename.concat root name in
+         Unix.mkdir path 0o700;
+         path
+       in
+       run ~here:(folder "here") ~other:(folder "other") ~gone:(Filename.concat root "gone"))
+;;
+
+let used ?(state = Record.In_use) ?(keeper_created_at = created_at) volume =
+  Some { Record.volume; keeper_created_at; state }
+;;
+
+let record ?used ?copying_to ?(shared_with = []) ?(removal = Record.Settled) ?(leftovers = [])
+      workspace
+  =
+  { Record.workspace = Record.workspace_of ~base_path:workspace
+  ; used
+  ; copying_to
+  ; chosen = None
+  ; shared_with
+  ; removal
+  ; leftovers
+  }
+;;
+
+let decision_to_string = function
+  | Choice.Use volume -> "use " ^ volume
+  | Choice.Make volume -> "make " ^ volume
+  | Choice.Gone volume -> "gone " ^ volume
+  | Choice.Unknown _ -> "unknown"
+  | Choice.Ask (Choice.Shared { volume; others }) ->
+    Printf.sprintf "shared %s with %s" volume (String.concat "," others)
+  | Choice.Ask (Choice.Moved { volume; from }) -> Printf.sprintf "moved %s from %s" volume from
+  | Choice.Ask (Choice.Removed_keeper { volume; must_copy }) ->
+    Printf.sprintf "removed keeper's %s, must copy %b" volume must_copy
+  | Choice.Ask (Choice.Copy_unfinished { source; source_present; can_keep }) ->
+    Printf.sprintf "copy of %s unfinished, present %b, can keep %b" source source_present
+      can_keep
+;;
+
+let no_claims () = Alcotest.fail "the marker was read when nothing depends on it"
+let claims ?(departed = []) paths () = Ok { Choice.paths; departed }
+
+let check ?(legacy_claims = no_claims) ?record ~here ~listed label expected =
+  Alcotest.(check string)
+    label
+    (decision_to_string expected)
+    (decision_to_string
+       (Choice.decide ~base_path:here ~keeper_name ~created_at ~record:(Ok record)
+          ~listed:(Ok listed) ~legacy_claims))
+;;
+
+let test_without_a_record () =
+  with_folders (fun ~here ~other ~gone:_ ->
+    let own = own ~base_path:here in
+    check ~here ~listed:[] "a new Keeper" (Choice.Make own);
+    check ~here ~listed:[ own; legacy ] "its own volume comes before the older one"
+      (Choice.Use own);
+    check ~here ~listed:[ legacy ] ~legacy_claims:(claims []) "nobody is on the marker"
+      (Choice.Use legacy);
+    check ~here ~listed:[ legacy ] ~legacy_claims:(claims [ here ]) "only this workspace is"
+      (Choice.Use legacy);
+    check ~here ~listed:[ legacy ] ~legacy_claims:(claims [ here; other ])
+      "another workspace is"
+      (Choice.Ask (Choice.Shared { volume = legacy; others = [ other ] }));
+    check ~here ~listed:[ legacy ] ~legacy_claims:(claims ~departed:[ other ] [ here; other ])
+      "the other one left" (Choice.Use legacy);
+    check ~here ~listed:[ legacy ] ~legacy_claims:(fun () -> Error "unreadable")
+      "the marker cannot be read" (Choice.Unknown "");
+    check ~here ~listed:[ own; copy ~base_path:here 1 ] "a copy no record names"
+      (Choice.Unknown ""))
+;;
+
+let test_what_cannot_be_read_is_not_an_answer () =
+  with_folders (fun ~here ~other:_ ~gone:_ ->
+    let decide ~record ~listed =
+      decision_to_string
+        (Choice.decide ~base_path:here ~keeper_name ~created_at ~record ~listed
+           ~legacy_claims:no_claims)
+    in
+    Alcotest.(check string) "no listing" "unknown" (decide ~record:(Ok None) ~listed:(Error ""));
+    Alcotest.(check string) "no record" "unknown" (decide ~record:(Error "") ~listed:(Ok [])))
+;;
+
+let test_the_recorded_volume_is_the_one () =
+  with_folders (fun ~here ~other ~gone:_ ->
+    let own = own ~base_path:here and copy = copy ~base_path:here 1 in
+    let on ?shared_with volume = record ?used:(used volume) ?shared_with here in
+    check ~here ~record:(on copy) ~listed:[ copy; own; legacy ] "a finished copy"
+      (Choice.Use copy);
+    check ~here ~record:(on copy) ~listed:[ own; legacy ] "it does not fall back to another"
+      (Choice.Gone copy);
+    check ~here ~record:(on legacy) ~listed:[ own; legacy ] ~legacy_claims:(claims [ here; other ])
+      "the marker is read again on every boot"
+      (Choice.Ask (Choice.Shared { volume = legacy; others = [ other ] }));
+    let agreed = on ~shared_with:[ other ] legacy in
+    check ~here ~record:agreed ~listed:[ legacy ] ~legacy_claims:(claims [ here; other ])
+      "a workspace the operator was warned about" (Choice.Use legacy);
+    check ~here ~record:agreed ~listed:[ legacy ]
+      ~legacy_claims:(claims [ here; other; "/later" ])
+      "one that came later"
+      (Choice.Ask (Choice.Shared { volume = legacy; others = [ "/later" ] })))
+;;
+
+let test_a_moved_or_copied_folder () =
+  with_folders (fun ~here ~other ~gone ->
+    let was ~at ?state ?copying_to volume = record ?used:(used ?state volume) ?copying_to at in
+    let old = own ~base_path:gone in
+    let from = Record.workspace_of ~base_path:gone in
+    let moved volume = Choice.Ask (Choice.Moved { volume; from }) in
+    check ~here ~record:(was ~at:gone old) ~listed:[ old; legacy ] "a moved folder asks"
+      (moved old);
+    check ~here ~record:(was ~at:gone old) ~listed:[ legacy ] "its volume is gone"
+      (Choice.Gone old);
+    check ~here ~record:(was ~at:gone ~copying_to:(copy ~base_path:gone 1) old)
+      ~listed:[ old; copy ~base_path:gone 1 ]
+      "it was copying: the original, not half a copy" (moved old);
+    check ~here ~record:(was ~at:gone ~state:Record.Making old) ~listed:[]
+      "it was making an empty volume: nothing to ask about"
+      (Choice.Make (own ~base_path:here));
+    check ~here ~record:(was ~at:gone ~state:Record.Making old) ~listed:[ old ]
+      "an older version may have worked there" (moved old);
+    check ~here ~record:(was ~at:gone legacy) ~listed:[ legacy ]
+      ~legacy_claims:(claims [ gone; here ]) "the older name has no path in it"
+      (Choice.Ask (Choice.Shared { volume = legacy; others = [ gone ] }));
+    let original = own ~base_path:other in
+    check ~here ~record:(was ~at:other original) ~listed:[ original; legacy ]
+      "a copied folder uses none of the original's volumes"
+      (Choice.Make (own ~base_path:here)))
+;;
+
+let test_an_unfinished_copy_or_a_new_volume () =
+  with_folders (fun ~here ~other:_ ~gone:_ ->
+    let own = own ~base_path:here and copy = copy ~base_path:here 1 in
+    let copying = record ?used:(used legacy) ~copying_to:copy here in
+    let unfinished ~source_present =
+      Choice.Ask (Choice.Copy_unfinished { source = legacy; source_present; can_keep = true })
+    in
+    check ~here ~record:copying ~listed:[ legacy; copy ] "a copy is not started on by being there"
+      (unfinished ~source_present:true);
+    check ~here ~record:copying ~listed:[ copy ] "the original is gone"
+      (unfinished ~source_present:false);
+    let making = record ?used:(used ~state:Record.Making own) here in
+    check ~here ~record:making ~listed:[] "making an empty volume goes on" (Choice.Make own);
+    check ~here ~record:making ~listed:[ own ] "it was made" (Choice.Use own);
+    let left kind left_volume = { Record.left_volume; kind } in
+    check ~here
+      ~record:(record ?used:(used own) ~leftovers:[ left Record.Partial_copy copy ] here)
+      ~listed:[ own; copy ] "half a copy left behind stops nothing" (Choice.Use own))
+;;
+
+let test_after_a_keeper_was_removed () =
+  with_folders (fun ~here ~other:_ ~gone ->
+    let own_here = own ~base_path:here in
+    let left left_volume = { Record.left_volume; kind = Record.Superseded } in
+    check ~here ~record:(record ~leftovers:[ left own_here ] here) ~listed:[ own_here; legacy ]
+      "its volume is left" (Choice.Make (numbered ~base_path:here 1));
+    check ~here ~record:(record ~leftovers:[ left own_here ] here)
+      ~listed:[ own_here; numbered ~base_path:here 1 ] "a number that is taken is passed over"
+      (Choice.Make (numbered ~base_path:here 2));
+    check ~here
+      ~record:(record ?used:(used (own ~base_path:gone)) ~removal:Record.Unfinished gone)
+      ~listed:[ own ~base_path:gone ] "the folder moved too: nothing is asked"
+      (Choice.Make own_here);
+    check ~here ~record:(record ?used:(used own_here) ~removal:Record.Unfinished here)
+      ~listed:[ own_here ] "its removal stopped, and it is still here" (Choice.Use own_here);
+    check ~here
+      ~record:
+        (record ?used:(used ~keeper_created_at:earlier own_here) ~removal:Record.Unfinished here)
+      ~listed:[ own_here ] "the removed Keeper's volume is passed over"
+      (Choice.Make (numbered ~base_path:here 1));
+    let removed ~at volume = record ?used:(used ~keeper_created_at:earlier volume) at in
+    let asks volume must_copy = Choice.Ask (Choice.Removed_keeper { volume; must_copy }) in
+    let copy_here = copy ~base_path:here 1 in
+    check ~here ~record:(removed ~at:here copy_here) ~listed:[ copy_here; own_here ]
+      "an older version removed it" (asks copy_here false);
+    check ~here ~record:(removed ~at:gone (own ~base_path:gone))
+      ~listed:[ own ~base_path:gone ] "and the folder moved" (asks (own ~base_path:gone) true);
+    check ~here ~record:(removed ~at:here own_here) ~listed:[ legacy ] "nothing is left of it"
+      (Choice.Make own_here))
+;;
+
+let test_the_answers_that_are_offered () =
+  let check label expected question =
+    Alcotest.(check bool) label true (Choice.answers question = expected)
+  in
+  check "a shared volume" [ Record.Copy; Record.Start_empty; Record.Keep ]
+    (Choice.Shared { volume = legacy; others = [] });
+  check "a moved folder does not stay on a volume named by its old path"
+    [ Record.Copy; Record.Start_empty ]
+    (Choice.Moved { volume = legacy; from = "/old" });
+  check "nor on a removed Keeper's" [ Record.Copy; Record.Start_empty ]
+    (Choice.Removed_keeper { volume = legacy; must_copy = true });
+  check "a removed Keeper's volume here" [ Record.Keep; Record.Start_empty ]
+    (Choice.Removed_keeper { volume = legacy; must_copy = false });
+  check "without the original only an empty volume is left" [ Record.Start_empty ]
+    (Choice.Copy_unfinished { source = legacy; source_present = false; can_keep = true })
+;;
+
+(* A server of the version before writes and reads this file too. *)
+let test_the_record_file () =
+  with_folders (fun ~here ~other:_ ~gone:_ ->
+    let path = Record.path ~base_path:here ~keeper_name in
+    let write text =
+      Fs_compat.mkdir_p (Filename.dirname path);
+      Fs_compat.save_file path text
+    in
+    let load () = Record.load ~base_path:here ~keeper_name in
+    write
+      (Printf.sprintf
+         {|{"workspace":%S,"used":{"volume":"v","keeper_created_at":%S},"removal":"settled","leftovers":[]}|}
+         here created_at);
+    Alcotest.(check bool) "the first version's record is read" true
+      (load () = Ok (Some { (record ?used:(used "v") here) with Record.workspace = here }));
+    let full =
+      { (record ?used:(used ~state:Record.Making "v") ~copying_to:"c" ~shared_with:[ "/other" ]
+           ~leftovers:[ { Record.left_volume = "p"; kind = Record.Partial_copy } ] here)
+        with Record.chosen = Some { Record.answer = Record.Keep; at = created_at }
+      }
+    in
+    ok (Record.update ~base_path:here ~keeper_name (fun _ -> Some full));
+    Alcotest.(check bool) "every field comes back" true (load () = Ok (Some full));
+    ok (Record.note_in_use ~base_path:here ~keeper_name ~created_at ~volume:"v");
+    (match load () with
+     | Ok (Some kept) ->
+       Alcotest.(check (list string)) "a boot on the same volume keeps what was agreed"
+         [ "/other" ] kept.Record.shared_with
+     | Ok None | Error _ -> Alcotest.fail "the record is gone");
+    ok (Record.note_in_use ~base_path:here ~keeper_name ~created_at ~volume:"w");
+    (match load () with
+     | Ok (Some changed) ->
+       Alcotest.(check (list string)) "another volume starts with nothing agreed" []
+         changed.Record.shared_with;
+       Alcotest.(check (option string)) "and with no copy" None changed.Record.copying_to;
+       Alcotest.(check bool) "the partial copy is on the list" true
+         (Record.left_behind (Some changed) ~volume:"c")
+     | Ok None | Error _ -> Alcotest.fail "the record is gone");
+    write {|{"workspace":"/ws","used":null,"copying_to":3,"removal":"settled","leftovers":[]}|};
+    Alcotest.(check bool) "a field of another type is refused" true (Result.is_error (load ())))
+;;
+
+let () =
+  Alcotest.run "keeper_microvm_volume_choice"
+    [ ( "choice"
+      , [ Alcotest.test_case "without a record" `Quick test_without_a_record
+        ; Alcotest.test_case "what cannot be read is not an answer" `Quick
+            test_what_cannot_be_read_is_not_an_answer
+        ; Alcotest.test_case "the recorded volume is the one" `Quick
+            test_the_recorded_volume_is_the_one
+        ; Alcotest.test_case "a moved or copied folder" `Quick test_a_moved_or_copied_folder
+        ; Alcotest.test_case "an unfinished copy or a new volume" `Quick
+            test_an_unfinished_copy_or_a_new_volume
+        ; Alcotest.test_case "after a Keeper was removed" `Quick test_after_a_keeper_was_removed
+        ; Alcotest.test_case "the answers that are offered" `Quick
+            test_the_answers_that_are_offered
+        ] )
+    ; "record", [ Alcotest.test_case "the file" `Quick test_the_record_file ]
+    ]
+;;

@@ -217,9 +217,7 @@ let not_a_persons keeper =
 
 let keeper context ~name content =
   let* keeper = stem name in
-  let* () =
-    if Keeper_config.validate_name keeper then Ok () else Error "it is not a Keeper name"
-  in
+  let* (_ : Keeper_id.Keeper_name.t) = Keeper_id.Keeper_name.of_string keeper in
   let* () = not_a_persons keeper in
   let* defaults = keeper_defaults ~name content in
   let* () =

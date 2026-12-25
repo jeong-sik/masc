@@ -717,7 +717,10 @@ let install_shim ssh ~privilege (endpoint : Exec_ssh_endpoint.t) shim_path =
 ;;
 
 let validate_keeper_name ~tenant ~corporation endpoint keeper =
-  let* name = Keeper_id.Keeper_name.of_string (String.trim keeper) in
+  let* name =
+    Keeper_id.Keeper_name.of_string (String.trim keeper)
+    |> Result.map_error (Printf.sprintf "invalid keeper name %S: %s" keeper)
+  in
   let keeper = Keeper_id.Keeper_name.to_string name in
   let* (_ : string) = effective_keeper_root ~tenant ~corporation endpoint keeper in
   Ok keeper

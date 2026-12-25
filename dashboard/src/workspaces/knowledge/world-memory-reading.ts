@@ -1,6 +1,7 @@
 import { html } from '../../lib/html'
 import { useMemo, useState, type MouseEvent as ReactMouseEvent } from 'react'
-import type { TimeWindow } from '../../core/time-window'
+import { TIME_WINDOWS, type TimeWindow } from '../../core/time-window'
+import { PERIOD_WORDS, PeriodSwitch } from '../../components/common/period-switch'
 import { currentUiLang } from '../../lib/copy'
 import { SettingsLink } from '../settings/settings-link'
 import { labelForWorldEdgeKind } from './memory-graph-model'
@@ -131,6 +132,7 @@ export function WorldMemoryReading(props: {
           <button key=${id} type="button" className="btn-ghost btn-sm" aria-pressed=${lens === id}
             onClick=${() => { setLens(id); setPage(0) }}>${label}</button>`)}
       </div>
+      <${PeriodSwitch} choices=${TIME_WINDOWS} of="바뀐 기억" />
       <div className="kn-actions">
         <${SettingsLink} page="memory" className="btn-ghost" />
         <button type="button" className="btn-ghost" onClick=${(e: ReactMouseEvent) => props.onDive(e.currentTarget as HTMLButtonElement)}>관계와 상세</button>
@@ -160,7 +162,7 @@ export function WorldMemoryReading(props: {
                 onClick=${(e: ReactMouseEvent) => props.onDive(e.currentTarget as HTMLButtonElement, undefined, event)}>변경 원문</button>`}
               ${row.changes.length > 0 && (ranking === 'participants' || row.changes.length > 1) && html`<button type="button" className="wc-link"
                 aria-expanded=${expanded === row.key} onClick=${() => setExpanded(expanded === row.key ? null : row.key)}>
-                ${props.window} 기록 ${row.changes.length}건</button>`}
+                ${PERIOD_WORDS[props.window]} 기록 ${row.changes.length}건</button>`}
               ${row.claim && html`<button type="button" className="wc-link"
                 onClick=${(e: ReactMouseEvent) => props.onDive(e.currentTarget as HTMLButtonElement, row.claim, ranking === 'participants' ? undefined : event)}>이 기억의 관계</button>`}
             </div>

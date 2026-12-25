@@ -3,8 +3,7 @@
  *
  * Left:   Vercel-style Account & Workspace Switcher (`[Avatar · @principal (role) / Workspace ▾]`)
  *         — zero conflation with LLM Providers; workspace switch calls `selectWorkspace()` (bumps `sessionEpoch`).
- * Center: L1 Sub-Tabs (a workspace's sub-tabs, or a Keeper's entity tabs) + Global `[24h | 7d | 30d]` Time-Window Pill
- *         (visible where the route's `supportsTimeWindow` says the page reads it).
+ * Center: L1 Sub-Tabs (a workspace's sub-tabs, or a Keeper's entity tabs).
  * Right:  `[⌘K]` and `[알림 (N)]` stay. The rest shows only while it has something to say: low disk, a server that
  *         starts, a lost stream or two different builds (with a connection and build popover), `[승인·질문 (N)]`,
  *         `[장애 기록 (N)]`. Without a sign the palette opens the same places.
@@ -44,7 +43,6 @@ import {
   viewProvenance,
   type ViewProvenance,
 } from '../core/observer'
-import { TIME_WINDOWS, setTimeWindow, timeWindow } from '../core/time-window'
 import { apiMutate } from '../core/transport'
 import { focusNavigationControl } from '../lib/keyboard'
 import { NAV_ACCESS_COPY, NAV_SUBTAB_COPY, currentUiLang, resolveCopy } from '../lib/copy'
@@ -64,7 +62,6 @@ import {
 } from '../routes/router'
 import { KeeperSegmentBar } from './keeper-segment-bar'
 import './shell-ux.css'
-import { PopoverMenu } from '../components/primitives/popover-menu'
 import { RefreshButton } from '../components/primitives/refresh-button'
 import { preloadWorkspaceSubroute } from '../workspaces/registry'
 import { LaneAddonCategoryTitled } from './lane-addon-category-glyph'
@@ -548,7 +545,6 @@ export function TopBar(): ReactElement {
   const unreadNotif = unreadNotificationCount.value
   const overlay = activeOverlay.value
   const incidentsOpen = overlay?.kind === 'incidents'
-  const win = timeWindow.value
   const lang = currentUiLang()
   const navLabel = resolveCopy(navDef.labelCopy, lang)
 
@@ -717,41 +713,6 @@ export function TopBar(): ReactElement {
       `}
 
       <div className="ap-topbar-right">
-        ${route.supportsTimeWindow && (mobile
-          ? html`
-              <${PopoverMenu}
-                triggerLabel=${html`<span className="tnum">${win}</span>`}
-                triggerIcon=${html`<${ShellIcon} name="chevron" size=${11} />`}
-                triggerClassName="ap-top-btn ap-win-compact-trigger"
-                triggerTestId="time-window-pill"
-                popoverTestId="time-window-menu"
-                align="right"
-                ariaLabel=${`시간 창 선택 (${win})`}
-                items=${TIME_WINDOWS.map((w) => ({
-                  id: w,
-                  label: w,
-                  active: win === w,
-                  testId: `time-window-option-${w}`,
-                  onSelect: () => setTimeWindow(w),
-                }))}
-              />
-            `
-          : html`
-              <div className="ap-win-group" role="group" aria-label="시간 창 선택" data-testid="time-window-pill">
-                ${TIME_WINDOWS.map((w) => html`
-                  <button
-                    key=${w}
-                    type="button"
-                    className=${`ap-win-btn tnum${win === w ? ' is-active' : ''}`}
-                    aria-pressed=${win === w ? 'true' : 'false'}
-                    onClick=${() => setTimeWindow(w)}
-                  >
-                    ${w}
-                  </button>
-                `)}
-              </div>
-            `)}
-
         <button
           ref=${paletteRef}
           type="button"

@@ -484,8 +484,9 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     await view.findByRole('button', { name: /Measured calibration · 관계도에서 보기/ })
     await openTab('관계 행렬')
     await view.findByRole('region', { name: '관계 행렬' })
-    // The top bar picks the period for every view; none has a picker of its own.
-    expect(view.queryAllByRole('button', { name: /^(24시간|7일|30일|24h|7d|30d)$/ })).toEqual([])
+    // One switch above picks the period for every view; none has a picker of its own.
+    expect(view.getAllByRole('radio').map((radio) => radio.closest('[data-testid]')?.getAttribute('data-testid')))
+      .toEqual(['period-switch', 'period-switch', 'period-switch'])
     expect(drawMap).not.toHaveBeenCalled()
 
     await openTab('관계도')

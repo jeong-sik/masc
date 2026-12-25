@@ -48,7 +48,8 @@ import { noticeNamesFor, type ServerRead } from '../../core/observer-notice'
 import { useFollowedReads } from '../../core/followed-reads'
 import { useLateRead } from '../../core/late-read'
 import { formatObserved, observedValue, resourceCache, type FetchReason } from '../../core/resource-cache'
-import { TIME_WINDOW_PARAM, timeWindow, type TimeWindow } from '../../core/time-window'
+import { TIME_WINDOW_PARAM, TIME_WINDOWS, timeWindow, type TimeWindow } from '../../core/time-window'
+import { PERIOD_WORDS, PeriodSwitch } from '../../components/common/period-switch'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import { type ApiError, apiGetV2, apiMutate, decodeFailed } from '../../core/transport'
 import { copyToClipboard } from '../../components/common/copyable-code'
@@ -637,6 +638,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
   const recoveryUnavailable = isSharedWorkspaceReadOnly(session)
   const directRequestAccess = recoveryUnavailable ? 'shared' : canReadMember ? 'available' : 'unavailable'
   const activeWin: TimeWindow = timeWindow.value
+  const period = PERIOD_WORDS[activeWin]
   const epoch = sessionEpoch.value
   const worldRead = resourceCache.observeKeepingLastValue<WorldMemoryBundle>(WORLD_KEY)
   const worldObs = worldRead.value
@@ -1427,7 +1429,10 @@ export function MemoryTab(props: WorkspaceViewProps) {
           onDive=${openReadingDive} />
       </div>
       ${diving && html`
-      <button type="button" className="btn-ghost wm-back" ref=${returnButton} onClick=${() => setDiveEpoch(null)}>← 기억 목록으로</button>
+      <div className="wm-dive-bar">
+        <button type="button" className="btn-ghost" ref=${returnButton} onClick=${() => setDiveEpoch(null)}>← 기억 목록으로</button>
+        <${PeriodSwitch} choices=${TIME_WINDOWS} of="바뀐 기억" />
+      </div>
       ${world && worldGraphLayout && fullWorldGraph && readWorldBundles && worldParticipation && html`
         <${MemoryGraphView}
           primaryLayout=${worldGraphLayout}
@@ -1524,7 +1529,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
             </div>
           `}
           <div className="ov-kpi">
-            <div className="ov-kpi-k">바뀐 기억 (${activeWin})</div>
+            <div className="ov-kpi-k">바뀐 기억 · ${period}</div>
             <div className="ov-kpi-v kn-kpi-compact">
               ${formatObserved(diffObs, diff => `+${diff.counts.added} / ~${diff.counts.updated} / -${diff.counts.retracted}`)}
             </div>
@@ -1550,9 +1555,8 @@ export function MemoryTab(props: WorkspaceViewProps) {
 
       ${diffData && html`<${UPlotChart}
           id="world-memory-flow"
-          title=${`기억이 늘고 준 흐름 (${activeWin})`}
-          subtitle=${html`<span className="mono kn-sub-id">scope=world · window=${activeWin}
-            ${!hasFlowTotal && flowChartData[0].length > 0 && ' · 구간 끝 수량을 확인할 수 없어 증감만 표시합니다.'}</span>`}
+          title=${`기억이 늘고 준 흐름 · ${period}`}
+          subtitle=${!hasFlowTotal && flowChartData[0].length > 0 && html`<span className="kn-sub-id">구간 끝 수량을 확인할 수 없어 증감만 표시합니다.</span>`}
           data=${flowChartData}
           series=${hasFlowTotal ? MEMORY_FLOW_SERIES : MEMORY_FLOW_SERIES.slice(0, 2)}
           height=${210}
@@ -1598,7 +1602,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
             </button>
           `}
           <button type="button" ...${sectionTabs.tab('diff')} className="btn-ghost btn-sm" onClick=${() => setSection('diff')}>
-            바뀐 기억 (${activeWin})
+            바뀐 기억 · ${period}
           </button>
           ${world && html`<button type="button" ...${sectionTabs.tab('writers')} className="btn-ghost btn-sm" onClick=${() => setSection('writers')}>
             Librarian Writers <span className="kn-count">${world.writers.length}</span>
@@ -1705,7 +1709,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
               </div>
             `}
             ${diffData !== null && (activeDiffEntries.length === 0
-              ? html`<span className="dtable-absent">${activeWin} 기간 내 ${diffSubTab} 항목이 없습니다.</span>`
+              ? html`<span className="dtable-absent">${period} 동안 ${diffSubTab} 항목이 없습니다.</span>`
               : activeDiffEntries.map((item) => html`
                   <details key=${item.key} className="ap-disclosure" data-testid="memory-diff-entry">
                     <summary className="ap-disclosure-trigger">
@@ -1873,7 +1877,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
       <${ReadState}
         reads=${[
           { label: '공유 기억', observation: worldObs, late: worldLate },
-          { label: `${activeWin} 변경 기록`, observation: diffObs, late: diffLate },
+          { label: `${period} 변경 기록`, observation: diffObs, late: diffLate },
         ]}
         onReread=${() => rereadWithRequests('manual')}
       />

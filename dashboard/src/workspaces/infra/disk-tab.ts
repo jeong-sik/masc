@@ -10,7 +10,7 @@ import { SettingsLink } from '../settings/settings-link'
 import { HostStorageCard } from './host-storage-card'
 import { KeeperCleanupSection } from './keeper-cleanup-section'
 import { Ago } from './repos-sections'
-import { FleetReadState, useSandboxFleet } from './sandbox-fleet-read'
+import { FleetReadState, MEASURE_AGAIN, useSandboxFleet } from './sandbox-fleet-read'
 import type { SandboxFleet } from './sandboxes-model'
 import { WordText } from './sandboxes-tables'
 import { volumeGcWord } from './sandboxes-words'
@@ -67,7 +67,7 @@ export function DiskTab({ onInspect }: WorkspaceViewProps) {
         ${reading.mayRead && html`
           <div className="sbx-head-actions">
             <${SettingsLink} page="sandbox" section="cleanup" className="btn-ghost" />
-            <${RefreshButton} onRefresh=${reading.again} />
+            <${RefreshButton} label=${MEASURE_AGAIN} onRefresh=${reading.again} />
           </div>
         `}
       </header>

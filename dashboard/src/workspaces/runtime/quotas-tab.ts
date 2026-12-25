@@ -46,7 +46,7 @@ import {
   type Observed,
 } from '../../core'
 import { followReads } from '../../core/observer-notice'
-import { RefreshButton } from '../../components/primitives'
+import { ReadAgain } from '../../components/common/read-state'
 import { restClockDelayMs, someRestIsOver } from './quota-rest-groups'
 import { loginsOf } from './call-words'
 import { loadModelSettings, modelSettings } from './model-names'
@@ -416,9 +416,7 @@ export function QuotasTab(props: WorkspaceViewProps & { readonly screen: QuotasS
             ${freshnessText(freshness, nowUnix)}
           </p>
         </div>
-        <div style=${{ display: 'flex', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
-          <${RefreshButton} onRefresh=${refresh} />
-        </div>
+        <${ReadAgain} reads=${screenReads[screen]} onReread=${refresh} />
       </header>
 
       ${resolvedObs.kind === 'failed' && html`

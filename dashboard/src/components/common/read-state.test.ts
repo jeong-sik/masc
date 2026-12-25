@@ -2,10 +2,13 @@ import { act, fireEvent, render, screen } from '@testing-library/react'
 import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { observedFailed, observedLoading, observedValue, type Observed } from '../../core/resource-cache'
+import type { ApiError } from '../../core/transport'
 import { html } from '../../lib/html'
-import { ReadState } from './read-state'
+import { READ_LATE_AFTER_MS } from '../../core/late-read'
+import { ReadAgain, ReadState } from './read-state'
 
-const FAILED = observedFailed({ kind: 'network', status: null, code: null, message: '서버에 닿지 않습니다', retryable: true })
+const UNREACHED: ApiError = { kind: 'network', status: null, code: null, message: '서버에 닿지 않습니다', retryable: true }
+const FAILED = observedFailed(UNREACHED)
 
 /** A list whose reads answer when the test says so. */
 function mountList() {
@@ -32,6 +35,28 @@ function mountList() {
     }),
   }
 }
+
+describe('ReadAgain', () => {
+  beforeEach(() => { vi.useFakeTimers() })
+  afterEach(() => { vi.useRealTimers() })
+  const shown = () => screen.queryByTestId('read-again') !== null
+
+  it('stands while a read has failed, kept value or not, and while one stays out too long', () => {
+    const reread = vi.fn(() => Promise.resolve())
+    const view = render(html`<${ReadAgain} reads=${[observedValue([])]} onReread=${reread} />`)
+    const after = (...reads: Observed<unknown>[]) => {
+      view.rerender(html`<${ReadAgain} reads=${reads} onReread=${reread} />`)
+      return shown()
+    }
+    expect(shown()).toBe(false)
+    expect(after(observedValue([]), FAILED)).toBe(true)
+    expect(after({ kind: 'value', data: [], stale: true, updatedAt: 0, refreshError: UNREACHED })).toBe(true)
+    expect(after(observedLoading())).toBe(false)
+    act(() => { vi.advanceTimersByTime(READ_LATE_AFTER_MS) })
+    expect(shown()).toBe(true)
+    expect(after(observedValue([]))).toBe(false)
+  })
+})
 
 const button = () => screen.getByRole('button', { name: /^다시 읽기/ })
 const strip = () => screen.queryByTestId('read-state')

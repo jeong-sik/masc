@@ -4,10 +4,9 @@
  * One turn can send several requests. Tool failures are on Tools > 호출 and
  * account limits on 한도.
  *
- * On 24h the charts follow /api/v1/models/metrics/stream; on 7d and 30d they
- * are the last read, and 30d draws the 7 days the server answers. The tokens by
- * hour and model (`Query.runtimeMetrics`, an Admin read) and the Keeper table
- * (usage-keepers.ts) are always the last 24 hours.
+ * On 24h the charts follow /api/v1/models/metrics/stream; on 7d they are the
+ * last read. The tokens by hour and model (`Query.runtimeMetrics`, an Admin
+ * read) and the Keeper table (usage-keepers.ts) are always the last 24 hours.
  */
 
 import { html } from '../../lib/html'
@@ -33,6 +32,7 @@ import {
   isEpochCurrent,
   markViewSynced,
   observerSseInstanceId,
+  offeredWindow,
   resourceCache,
   sessionEpoch,
   subscribeObserverFrames,
@@ -42,7 +42,7 @@ import {
   type Observed,
   type TimeWindow,
 } from '../../core'
-import { RefreshButton, UPlotChart, type UPlotSeriesSpec } from '../../components/primitives'
+import { UPlotChart, type UPlotSeriesSpec } from '../../components/primitives'
 import {
   decodeModelsMetricsPayload,
   formatCompactNumber,
@@ -67,6 +67,8 @@ import { callNames, loadCallNames } from './model-names'
 import { canReadOperatorAccounts, loadRuntimeMetrics, readRuntimeMetrics } from './operator-accounts-read'
 import type { OverviewRead } from './quotas-overview-parts'
 import { TokensSection } from './quotas-tokens'
+import { PeriodSwitch } from '../../components/common/period-switch'
+import { ReadAgain } from '../../components/common/read-state'
 import { ChartTotal } from './chart-total'
 import { UsageKeepers, loadKeeperCosts, readKeeperCosts } from './usage-keepers'
 import { decodeFailed } from '../../core/transport'
@@ -185,11 +187,13 @@ function decodeLiveModels(raw: unknown): ModelsMetricsPayload | null {
   return matchesModelWindow(data, windowToModelsParams('24h')) ? data : null
 }
 
-function windowToModelsParams(win: TimeWindow): { windowMinutes: number; bucketMinutes: number } {
+/** The server answers seven days at most (`modelsMetrics`). */
+const PERIODS = ['24h', '7d'] as const satisfies readonly TimeWindow[]
+
+function windowToModelsParams(win: typeof PERIODS[number]): { windowMinutes: number; bucketMinutes: number } {
   switch (win) {
     case '24h': return { windowMinutes: 1440, bucketMinutes: 60 }
     case '7d': return { windowMinutes: 10_080, bucketMinutes: 360 }
-    case '30d': return { windowMinutes: 10_080, bucketMinutes: 720 }
   }
 }
 
@@ -206,12 +210,6 @@ const REQUEST_SERIES: readonly UPlotSeriesSpec[] = [
 ]
 
 const usdText = (_series: number, raw: number | null): string => raw === null ? '미보고' : formatUsd(raw)
-
-const WINDOW_LABEL: Record<TimeWindow, string> = {
-  '24h': '최근 24시간',
-  '7d': '최근 7일',
-  '30d': '최근 7일',
-}
 
 function tokensRead(obs: Observed<RuntimeMetrics24hSnapshot>): OverviewRead<RuntimeMetrics24hSnapshot> {
   switch (obs.kind) {
@@ -238,7 +236,7 @@ function UsageTokens() {
 }
 
 export function UsageTab(props: WorkspaceViewProps) {
-  const win = timeWindow.value
+  const win = offeredWindow(timeWindow.value, PERIODS)
   const session = authSession.value
   const canReadMember = canAccessMemberWorkspace(session)
   const sseInstanceId = canReadMember ? observerSseInstanceId.value : null
@@ -323,10 +321,11 @@ export function UsageTab(props: WorkspaceViewProps) {
     }
   }, [win, epoch, session.kind, canReadMember])
 
+  const costsObs = readKeeperCosts()
+  const metricsObs = readRuntimeMetrics()
   const effectiveModels = canReadMember && modelsObs.kind === 'value' ? modelsObs.data : null
   const live = !!stream?.live && stream.value === effectiveModels
   const snapshotError = canReadMember && !effectiveModels ? snapshotUnavailableReason(modelsObs) : null
-  const period = WINDOW_LABEL[win]
 
   const buckets = useMemo(() => aggregateModelBuckets(effectiveModels), [effectiveModels])
   const cost = useMemo(() => reportedCost(buckets), [buckets])
@@ -354,10 +353,7 @@ export function UsageTab(props: WorkspaceViewProps) {
   return html`
     <div ref=${rootRef} className="ov" data-testid="runtime-usage-tab">
       <header className="ov-head">
-        <div>
-          <h1>${resolveCopy(NAV_L2_SEGMENT_COPY.usage)}</h1>
-          ${win === '30d' && html`<p className="ov-sub">비용과 캐시 기록은 7일 치까지 볼 수 있습니다.</p>`}
-        </div>
+        <h1>${resolveCopy(NAV_L2_SEGMENT_COPY.usage)}</h1>
         <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
           ${buckets.length > 0 && win === '24h' && html`
             <span
@@ -367,7 +363,7 @@ export function UsageTab(props: WorkspaceViewProps) {
               style=${{ fontSize: 'var(--fs-11)', color: live ? 'var(--ok-fg)' : 'var(--fg-3)' }}
             >${live ? '● 실시간' : '○ 마지막으로 읽은 값'}</span>
           `}
-          <${RefreshButton} onRefresh=${() => loadSnapshots('manual')} />
+          <${ReadAgain} reads=${[modelsObs, costsObs, metricsObs]} onReread=${() => loadSnapshots('manual')} />
         </div>
       </header>
 
@@ -375,15 +371,18 @@ export function UsageTab(props: WorkspaceViewProps) {
         <div className="ap-error" role="alert">실시간 갱신이 끊겼습니다: ${stream.error}</div>
       `}
 
-      ${nothing ? html`<div className="wka-card dtable-absent">${period} 동안 모델을 부르지 않았습니다.</div>` : html`
-        <section className="us-charts" aria-label="시간별 비용, 모델 요청과 캐시">
+      <div className="wka-h" style=${{ margin: 0 }}>
+        <h2>추이</h2>
+        <${PeriodSwitch} choices=${PERIODS} of="추이" />
+      </div>
+      ${nothing ? html`<div className="wka-card dtable-absent">이 기간에 모델을 부르지 않았습니다.</div>` : html`
+        <section className="us-charts" aria-label="추이">
           <${UPlotChart}
-            heading="h2"
+            heading="h3"
             id="usage-spend-chart"
             title="비용"
             subtitle=${html`<${ChartTotal}
               value=${cost.usd !== null ? formatUsd(cost.usd) : null}
-              period=${period}
               note=${cost.usd !== null && cost.shortBuckets > 0 ? '일부 모델은 비용 미보고' : null}
             />`}
             data=${charts.cost}
@@ -395,10 +394,10 @@ export function UsageTab(props: WorkspaceViewProps) {
           />
 
           <${UPlotChart}
-            heading="h2"
+            heading="h3"
             id="usage-requests-chart"
             title="모델 요청"
-            subtitle=${html`<${ChartTotal} value=${effectiveModels ? formatCompactNumber(effectiveModels.total_entries) : null} period=${period} />`}
+            subtitle=${html`<${ChartTotal} value=${effectiveModels ? formatCompactNumber(effectiveModels.total_entries) : null} />`}
             data=${charts.requests}
             series=${REQUEST_SERIES}
             height=${190}
@@ -407,12 +406,11 @@ export function UsageTab(props: WorkspaceViewProps) {
           />
 
           <${UPlotChart}
-            heading="h2"
+            heading="h3"
             id="usage-cache-chart"
             title="프롬프트 캐시 적중률"
             subtitle=${html`<${ChartTotal}
               value=${cacheHitPct !== null ? formatPercent(cacheHitPct) : null}
-              period=${period}
               note=${buckets.length > 0 ? cacheBucketCoverage : null}
             />`}
             data=${charts.cache}
@@ -425,7 +423,7 @@ export function UsageTab(props: WorkspaceViewProps) {
       `}
 
       ${!nothing && canReadOperatorAccounts(session) && html`<${UsageTokens} />`}
-      <${UsageKeepers} costs=${readKeeperCosts()} onNavigate=${props.onNavigate} />
+      <${UsageKeepers} costs=${costsObs} onNavigate=${props.onNavigate} />
     </div>
   `
 }

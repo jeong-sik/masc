@@ -30,7 +30,7 @@ import { schedulePagePath } from '../workspaces/work/schedule-observation'
 import { loadSchedulePage } from '../workspaces/work/schedule-read'
 import { readOpenKeeperAsks } from '../api/keeper-asks-read'
 import { readOpenAsksFeed, readSchedulesFeed } from './notifications/feed'
-import { resetTimeWindowForTests, timeWindow } from '../core/time-window'
+import { resetTimeWindowForTests } from '../core/time-window'
 import { apiGet, apiMutate } from '../core/transport'
 import { initUserPrefs, resetUserPrefs } from '../lib/user-prefs'
 import { ROUTE, settingsSearchPath } from '../routes/paths'
@@ -292,7 +292,7 @@ describe('Proposal A+ Shell components', () => {
     expect(railExpanded.value).toBe(false)
   })
 
-  it('TopBar switches workspace targets (bumping sessionEpoch), shows Time-Window pill on telemetry routes only, and opens provenance popover', async () => {
+  it('TopBar switches workspace targets (bumping sessionEpoch) and opens provenance popover', async () => {
     authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
     registerWorkspaceTargets([
       { id: 'default', label: 'Primary Local' },
@@ -302,20 +302,6 @@ describe('Proposal A+ Shell components', () => {
     await act(async () => {
       render(h(TopBar, {}), { container })
     })
-
-    // On /pulse -> time window pill is visible
-    expect(container.querySelector('[data-testid="time-window-pill"]')).not.toBeNull()
-    const btn7d = [...container.querySelectorAll('.ap-win-btn')].find((b) => b.textContent === '7d') as HTMLButtonElement
-    await act(async () => {
-      fireEvent.click(btn7d)
-    })
-    expect(timeWindow.value).toBe('7d')
-
-    // Navigate to /settings (non-telemetry) -> time window pill hides
-    await act(async () => {
-      navigate('/settings')
-    })
-    expect(container.querySelector('[data-testid="time-window-pill"]')).toBeNull()
 
     // Provenance pill opens connection/build popover (no permanent amber top warning banner)
     const provBtn = container.querySelector('[data-testid="provenance-pill"]') as HTMLButtonElement
@@ -1862,20 +1848,6 @@ describe('Proposal A+ Shell components', () => {
     await act(async () => { await Promise.resolve() })
     expect([...picker.options].find((o) => o.value === '/observability/sandboxes')?.disabled).toBe(true)
 
-    // Mobile time-window selector uses compact PopoverMenu trigger with data-testid="time-window-pill"
-    const winTrigger = container.querySelector('[data-testid="time-window-pill"]') as HTMLButtonElement
-    expect(winTrigger.tagName).toBe('BUTTON')
-    expect(winTrigger.textContent?.trim()).toBe('24h')
-    await act(async () => {
-      fireEvent.click(winTrigger)
-    })
-    const opt30d = container.querySelector('[data-testid="time-window-option-30d"]') as HTMLButtonElement
-    expect(opt30d).not.toBeNull()
-    await act(async () => {
-      fireEvent.click(opt30d)
-    })
-    expect(timeWindow.value).toBe('30d')
-
     // Routes without L1 sub-tabs (/keepers) omit .ap-mobile-subtabs
     await act(async () => {
       navigate('/keepers')
@@ -2024,7 +1996,7 @@ describe('Proposal A+ Shell components', () => {
 
     await act(async () => {
       render(h(ObservabilityWorkspace, {
-        route: { path: '/observability/quotas', workspace: 'observability', subroute: 'quotas', query: {}, access: 'member', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
+        route: { path: '/observability/quotas', workspace: 'observability', subroute: 'quotas', query: {}, access: 'member', defaultProvenance: 'SYNCED' },
         subroute: 'quotas',
         onNavigate,
         onInspect: vi.fn(),
@@ -2053,7 +2025,7 @@ describe('Proposal A+ Shell components', () => {
     authSession.value = makePlayerSession()
     await act(async () => {
       render(h(AccountWorkspace, {
-        route: { path: '/account/profile', workspace: 'account', subroute: 'profile', query: {}, access: 'public', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
+        route: { path: '/account/profile', workspace: 'account', subroute: 'profile', query: {}, access: 'public', defaultProvenance: 'SYNCED' },
         subroute: 'profile',
         onNavigate: vi.fn(),
         onInspect: vi.fn(),
@@ -2067,7 +2039,7 @@ describe('Proposal A+ Shell components', () => {
     authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
     await act(async () => {
       render(h(AccountWorkspace, {
-        route: { path: '/account/members', workspace: 'account', subroute: 'members', query: {}, access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
+        route: { path: '/account/members', workspace: 'account', subroute: 'members', query: {}, access: 'admin', defaultProvenance: 'SYNCED' },
         subroute: 'members',
         onNavigate: vi.fn(),
         onInspect: vi.fn(),

@@ -12,7 +12,7 @@ import { matchesEveryWord } from '../../lib/match-words'
 import { useCallback, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react'
 import { apiMutate, authSession, canAccessAdmin, currentSessionEpoch, isEpochCurrent } from '../../core'
 import { RefreshButton } from '../../components/primitives'
-import { FleetReadState, useSandboxFleet } from './sandbox-fleet-read'
+import { FleetReadState, MEASURE_AGAIN, useSandboxFleet } from './sandbox-fleet-read'
 import type { ShimParity, Unobserved } from './sandboxes-model'
 import {
   bindingWord,
@@ -198,7 +198,7 @@ export function SandboxesTab({ onNavigate }: WorkspaceViewProps) {
           `}
           ${mayRead && html`
             <${SettingsLink} page="sandbox" className="btn-ghost" />
-            <${RefreshButton} onRefresh=${measureAgain} />
+            <${RefreshButton} label=${MEASURE_AGAIN} onRefresh=${measureAgain} />
           `}
         </div>
       </header>

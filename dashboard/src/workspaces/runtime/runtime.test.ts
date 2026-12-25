@@ -27,6 +27,7 @@ import {
   selectWorkspace,
   setObserverSseInstanceId,
   setTimeWindow,
+  timeWindow,
 } from '../../core'
 import * as observer from '../../core/observer'
 import * as transport from '../../core/transport'
@@ -210,6 +211,21 @@ function runtimeRow(id: string, providerId: string, overrides: Partial<RuntimeRe
     standing: UNVERIFIED,
     last_success: null,
     ...overrides,
+  }
+}
+
+/** The returned function lets a minute pass, longer than any kept read here counts as fresh, and then says that the
+ *  stream skipped something. The screens under test read again. */
+function followResync(): () => void {
+  const listeners = new Set<(reason: string) => void>()
+  vi.spyOn(observer, 'subscribeObserverResync').mockImplementation((listener) => {
+    listeners.add(listener)
+    return () => { listeners.delete(listener) }
+  })
+  return () => {
+    const later = Date.now() + 61_000
+    vi.spyOn(Date, 'now').mockImplementation(() => later)
+    act(() => { for (const listener of listeners) listener('observer_eof') })
   }
 }
 
@@ -1046,6 +1062,7 @@ describe('workspaces/runtime', () => {
   it('enforces 2+1 SSE discipline on Usage: live SSE ONLY on 24h, snapshot on 7d/30d, clamps keeper-costs?window=1440', async () => {
     const sseCalls: { url: string; instanceHeader: string | undefined }[] = []
     const keeperCostWindows: unknown[] = []
+    const modelWindows: string[] = []
     const operations = new Set<string | null>()
     authSession.value = makeSignedInSession({ role: 'admin' })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -1063,6 +1080,7 @@ describe('workspaces/runtime', () => {
       }
       if (operation === 'UsageTabModelsMetricsQuery') {
         const params = modelWindow(relay?.vars)
+        modelWindows.push(`${params.windowMinutes}/${params.bucketMinutes}`)
         const first = Date.UTC(2026, 11, 1) / 1000
         return jsonResponse({
           data: {
@@ -1172,7 +1190,11 @@ describe('workspaces/runtime', () => {
     expect(unreadCells[0]!.getAttribute('title')).toContain('턴 기록을 읽지 못했습니다')
 
     // Switch to 7d -> MUST release view-scoped SSE stream, stay snapshot-only, and NEVER request keeper-costs > 1440
-    setTimeWindow('7d')
+    const periods = [...container.querySelectorAll<HTMLButtonElement>('[data-testid="period-switch"] [role="radio"]')]
+    // The server answers seven days at most, so no longer period is offered.
+    expect(periods).toHaveLength(2)
+    act(() => periods[1]!.click())
+    expect(timeWindow.value).toBe('7d')
     await vi.waitFor(() => {
       expect(activeViewStreamKey.value).toBeNull()
       expect(container.querySelector('[data-testid="usage-stream-badge"]')).toBeNull()
@@ -1180,6 +1202,12 @@ describe('workspaces/runtime', () => {
     expect(sseCalls).toHaveLength(1)
     expect(keeperCostWindows.length).toBeGreaterThan(0)
     expect(keeperCostWindows.every(minutes => minutes === 1440)).toBe(true)
+
+    // A month chosen on another screen reads the longest period offered here.
+    act(() => setTimeWindow('30d'))
+    await flushUi(0)
+    expect(periods[1]!.getAttribute('aria-checked')).toBe('true')
+    expect(new Set(modelWindows)).toEqual(new Set(['1440/60', '10080/360']))
   })
 
   it('requires a current metric frame and falls back on malformed or disconnected streams', async () => {
@@ -4930,17 +4958,18 @@ describe('workspaces/runtime', () => {
     )
     const head = () => container.querySelector('[data-testid="quotas-freshness"]')
     const table = () => container.querySelector('[data-testid="qo-gateway-spend"]')
-    const refresh = async () => {
-      await act(() => container.querySelector<HTMLButtonElement>('.refresh-btn[data-label="새로고침"]')!.click())
-    }
+    const resync = followResync()
+    const button = () => container.querySelector<HTMLButtonElement>('[data-testid="read-again"] button')
     showScreen('quotas-limits')
     await vi.waitFor(() => {
       expect(table()?.textContent).toContain('studio-one')
       expect(head()?.textContent).toContain('읽은 시각')
     })
     expect(spendReads).toBe(1)
+    // The screen follows the server by itself: there is nothing to press until a read fails.
+    expect(button()).toBeNull()
     spendDown = true
-    await refresh()
+    resync()
     await vi.waitFor(() => {
       expect(spendReads).toBe(2)
       expect(head()?.textContent).toContain('gateway ledger restarting')
@@ -4951,7 +4980,7 @@ describe('workspaces/runtime', () => {
     expect(head()?.textContent).not.toContain('gateway ledger restarting')
     showScreen('quotas-limits')
     reportsGo = false
-    await refresh()
+    await act(() => button()!.click())
     await vi.waitFor(() => expect(table()).toBeNull())
     expect(head()?.textContent).not.toContain('gateway ledger restarting')
     expect(spendReads).toBe(2)
@@ -5051,6 +5080,7 @@ describe('workspaces/runtime', () => {
       return jsonResponse({})
     }) as typeof fetch
 
+    const resync = followResync()
     render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     // The account row lists the runtime the runtime document holds.
     const acmeRow = () => container.querySelector('[data-testid="qo-now-account-scope-acme"]')?.textContent ?? ''
@@ -5059,8 +5089,7 @@ describe('workspaces/runtime', () => {
     })
 
     resolvedDown = true
-    const refresh = [...container.querySelectorAll('button')].find((b) => b.textContent?.includes('새로고침'))!
-    fireEvent.click(refresh)
+    resync()
     await vi.waitFor(() => {
       expect(container.querySelector('[data-testid="quotas-freshness"]')?.textContent).toContain('runtime document busy')
     })
@@ -5131,6 +5160,7 @@ describe('workspaces/runtime', () => {
       return jsonResponse({})
     }) as typeof fetch
 
+    const resync = followResync()
     render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="usage" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       expect(container.textContent).toContain('cost-keeper-a')
@@ -5138,9 +5168,7 @@ describe('workspaces/runtime', () => {
     expect(container.querySelector('[data-testid="usage-keepers-refresh-failed"]')).toBeNull()
 
     costsDown = true
-    const refresh = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.trim() === '새로고침')
-    expect(refresh).toBeDefined()
-    refresh!.click()
+    resync()
     await vi.waitFor(() => {
       expect(container.querySelector('[data-testid="usage-keepers-refresh-failed"]')?.textContent)
         .toContain('마지막 조회 · 갱신 실패')

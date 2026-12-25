@@ -17,6 +17,8 @@
   patchbay_jack_rings
   patchbay_walks
   patchbay_judges
+  patchbay_tool_cables
+  patchbay_wiring
   patchbay_toml
   patchbay_connector_path
   patchbay_dock
@@ -38,6 +40,8 @@
   masc.patchbay_loop_laws
   ; What a patch may declare as a walk and wire to it.
   masc.patch_walk_laws
+  ; What a patch may wire between a Keeper's tool call and its run.
+  masc.tool_cable_laws
   masc.outside_text_laws
   ; Which channels a cable takes, as the connector laws judge it. A group file
   ; and a patch file are parsed once per version of the file.

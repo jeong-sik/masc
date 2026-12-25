@@ -5709,6 +5709,7 @@
   masc.patchbay_loop_laws
   masc.patchbay_stage
   masc.patch_walk_laws
+  masc.tool_cable_laws
   fs_compat
   unix))
 

@@ -82,9 +82,10 @@ let offered_out_jack_view ?utilities ~rings owner port =
         }
   | Error _ -> None
 
-(* The walk laws ([Patchbay_walks]) let [out.connector_message] go only to the
+(* The wiring laws ([Patchbay_wiring]) let [out.connector_message] go only to the
    same Keeper's [in.connector_turn], and [out.connector_answer] only to its
-   [in.connector_reply]. A patch holds both cables or neither. *)
+   [in.connector_reply]. A patch holds both cables or neither. [out.tool_input]
+   goes only to the same Keeper's [in.tool_run]. *)
 let out_jack_authority jack =
   match Patchbay_jack_rings.source jack with
   | Patchbay_jack_rings.Connector_path ->

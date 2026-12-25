@@ -611,7 +611,7 @@ wake = "now"
             (Sys.file_exists (Patchbay_toml.patches_dir ~config_root))
       | Error (Patchbay_toml.Save_walk_refused refusals) ->
           Alcotest.failf "unexpected walk refusal: %s"
-            (String.concat "; " (List.map Patchbay_walks.refusal_to_string refusals))
+            (String.concat "; " (List.map Patchbay_wiring.refusal_to_string refusals))
       | Error (Patchbay_toml.Save_unproduced_cables errs) ->
           Alcotest.failf "an external cover came back as unproduced cables: %s"
             (errs
@@ -675,7 +675,7 @@ let test_save_atomic_storage_failure_is_not_a_rejection () =
                 enabled msg
           | Error (Patchbay_toml.Save_walk_refused refusals) ->
               Alcotest.failf "unexpected walk refusal: %s"
-                (String.concat "; " (List.map Patchbay_walks.refusal_to_string refusals))
+                (String.concat "; " (List.map Patchbay_wiring.refusal_to_string refusals))
           | Error (Patchbay_toml.Save_unproduced_cables errs) ->
               Alcotest.failf
                 "enabled=%b: a disk failure came back as unproduced cables: %s"
@@ -733,7 +733,7 @@ let test_save_atomic_write_failure_names_the_write_step () =
           Alcotest.failf "a failed write came back as a rejection: %s" msg
       | Error (Patchbay_toml.Save_walk_refused refusals) ->
           Alcotest.failf "unexpected walk refusal: %s"
-            (String.concat "; " (List.map Patchbay_walks.refusal_to_string refusals))
+            (String.concat "; " (List.map Patchbay_wiring.refusal_to_string refusals))
       | Error (Patchbay_toml.Save_unproduced_cables errs) ->
           Alcotest.failf "a failed write came back as unproduced cables: %s"
             (errs
@@ -846,7 +846,7 @@ let test_cross_patch_union_save_scan_and_engine () =
             msg
       | Error (Patchbay_toml.Save_walk_refused refusals) ->
           Alcotest.failf "unexpected walk refusal: %s"
-            (String.concat "; " (List.map Patchbay_walks.refusal_to_string refusals))
+            (String.concat "; " (List.map Patchbay_wiring.refusal_to_string refusals))
       | Error (Patchbay_toml.Save_unproduced_cables errs) ->
           Alcotest.failf
             "a cross-patch cycle came back as unproduced cables: %s"
@@ -880,7 +880,7 @@ let test_cross_patch_union_save_scan_and_engine () =
             msg
       | Error (Patchbay_toml.Save_walk_refused refusals) ->
           Alcotest.failf "unexpected walk refusal: %s"
-            (String.concat "; " (List.map Patchbay_walks.refusal_to_string refusals))
+            (String.concat "; " (List.map Patchbay_wiring.refusal_to_string refusals))
       | Error (Patchbay_toml.Save_unproduced_cables errs) ->
           Alcotest.failf
             "re-enable cross-patch cycle came back as unproduced cables: %s"

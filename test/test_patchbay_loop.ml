@@ -497,7 +497,7 @@ let test_saving_refuses_the_patch_that_closes_a_loop () =
            Alcotest.failf "the first patch was not written: %s" detail
        | Error (Patchbay_toml.Save_walk_refused refusals) ->
            Alcotest.failf "unexpected walk refusal: %s"
-             (String.concat "; " (List.map Patchbay_walks.refusal_to_string refusals))
+             (String.concat "; " (List.map Patchbay_wiring.refusal_to_string refusals))
        | Error (Patchbay_toml.Save_unproduced_cables cables) ->
            Alcotest.failf "the first patch names a jack no event rings: %s"
              (String.concat "; " (List.map Patchbay_toml.unproduced_cable_to_string cables)));
@@ -520,7 +520,7 @@ let test_saving_refuses_the_patch_that_closes_a_loop () =
            Alcotest.failf "the second patch was not read: %s" detail
        | Error (Patchbay_toml.Save_walk_refused refusals) ->
            Alcotest.failf "unexpected walk refusal: %s"
-             (String.concat "; " (List.map Patchbay_walks.refusal_to_string refusals))
+             (String.concat "; " (List.map Patchbay_wiring.refusal_to_string refusals))
        | Error (Patchbay_toml.Save_unproduced_cables cables) ->
            Alcotest.failf "the second patch names a jack no event rings: %s"
              (String.concat "; " (List.map Patchbay_toml.unproduced_cable_to_string cables))
@@ -533,7 +533,7 @@ let test_saving_refuses_the_patch_that_closes_a_loop () =
           Alcotest.failf "the carry patch was not written: %s" detail
       | Error (Patchbay_toml.Save_walk_refused refusals) ->
           Alcotest.failf "unexpected walk refusal: %s"
-            (String.concat "; " (List.map Patchbay_walks.refusal_to_string refusals))
+            (String.concat "; " (List.map Patchbay_wiring.refusal_to_string refusals))
       | Error (Patchbay_toml.Save_unproduced_cables cables) ->
           Alcotest.failf "the carry patch names a jack no event rings: %s"
             (String.concat "; " (List.map Patchbay_toml.unproduced_cable_to_string cables)))

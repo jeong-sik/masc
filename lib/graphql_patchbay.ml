@@ -1565,9 +1565,9 @@ let make_fields (type ctx)
   let walk_refusal_typ =
     Schema.obj "PatchbayWalkRefusal"
       ~doc:
-        "One walk law an enabled patch breaks. It is about a walk of the \
-         patch (walk) or about the cables the patch plugs into the guest \
-         jacks of a Keeper (keeper): one of the two is set."
+        "One wiring law an enabled patch breaks. It is about a walk of the \
+         patch (walk) or about the cables the patch plugs into the connector \
+         or tool jacks of a Keeper (keeper): one of the two is set."
       ~fields:
         [ Schema.field "law"
             ~typ:(Schema.non_null walk_law_typ)
@@ -1580,13 +1580,13 @@ let make_fields (type ctx)
         ; Schema.field "keeper"
             ~typ:Schema.string
             ~args:Arg.[]
-            ~resolve:(fun _ (r : Graphql_patch_edits.walk_refusal_view) -> r.Graphql_patch_edits.refused_connector_keeper)
+            ~resolve:(fun _ (r : Graphql_patch_edits.walk_refusal_view) -> r.Graphql_patch_edits.refused_keeper)
         ]
   in
   let patch_walk_law_failure_typ =
     Schema.obj "PatchWalkLawFailure"
       ~doc:
-        "The patch is enabled and breaks the walk laws. Nothing was written. \
+        "The patch is enabled and breaks the wiring laws. Nothing was written. \
          A patch that is switched off is saved without this check."
       ~fields:
         [ Schema.field "refusals"
@@ -1594,7 +1594,7 @@ let make_fields (type ctx)
               (Schema.non_null
                  (Schema.list (Schema.non_null walk_refusal_typ)))
             ~args:Arg.[]
-            ~resolve:(fun _ (refusals : Patchbay_walks.refusal list) ->
+            ~resolve:(fun _ (refusals : Patchbay_wiring.refusal list) ->
               List.map Graphql_patch_edits.walk_refusal_view refusals)
         ]
   in

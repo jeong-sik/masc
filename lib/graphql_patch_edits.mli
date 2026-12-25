@@ -1,4 +1,4 @@
-(** What the patch editor asks for: a draft shown, docked or reseated, and a patch saved or deleted, with the walk laws a save broke. *)
+(** What the patch editor asks for: a draft shown, docked or reseated, and a patch saved or deleted, with the wiring laws a save broke. *)
 
 type walk_law =
   | Law_duplicate_walk
@@ -18,6 +18,11 @@ type walk_law =
   | Law_connector_message_twice
   | Law_connector_answer_twice
   | Law_connector_path_unpaired
+  | Law_tool_input_elsewhere
+  | Law_tool_run_other_input
+  | Law_tool_input_unjudged
+  | Law_tool_judge_unknown
+  | Law_tool_input_twice
 [@@deriving enumerate]
 
 val walk_law_name : walk_law -> string
@@ -25,15 +30,15 @@ val walk_law_name : walk_law -> string
 type walk_refusal_view = {
   law : walk_law;
   refused_walk : string option;
-  refused_connector_keeper : string option;
+  refused_keeper : string option;
 }
 
-val walk_refusal_view : Patchbay_walks.refusal -> walk_refusal_view
+val walk_refusal_view : Patchbay_wiring.refusal -> walk_refusal_view
 
 type save_patch_outcome =
   | Save_patch_ok of Graphql_patch_view.patch_view
   | Save_patch_validation_failure of string
-  | Save_patch_walk_law_failure of Patchbay_walks.refusal list
+  | Save_patch_walk_law_failure of Patchbay_wiring.refusal list
   | Save_patch_authority_denied of string
   | Save_patch_already_exists of string
   | Save_patch_storage_failure of Patchbay_patch_store.storage_failure

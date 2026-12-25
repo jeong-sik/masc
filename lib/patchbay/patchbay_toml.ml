@@ -59,6 +59,9 @@ let authority_is_operator = function
 
 let has_operator_authority (doc : patch_doc) = authority_is_operator doc.authority
 
+let wiring (doc : patch_doc) : Patchbay_wiring.patch =
+  { patch_id = doc.id; walks = doc.walks; judges = doc.judges; cables = doc.cables }
+
 let walk_ids (walks : Patchbay_walks.walk list) =
   List.map (fun (walk : Patchbay_walks.walk) -> walk.id) walks
 
@@ -2022,14 +2025,13 @@ let scan_read = function
               sorted_docs ([], [])
       in
       (* A file put in the folder by hand never went through [save_atomic],
-         so the enabled patches that are left are held here to the walk laws
+         so the enabled patches that are left are held here to the wiring laws
          a file can break by what is written in it. *)
       let walk_refusals =
-        Patchbay_walks.check_written
-          (List.filter_map
-             (fun (d : patch_doc) ->
-               if d.enabled then Some (d.id, d.walks, d.cables) else None)
-             active_patches)
+        Patchbay_wiring.check_written
+          (active_patches
+          |> List.filter (fun (d : patch_doc) -> d.enabled)
+          |> List.map wiring)
       in
       let active_patches, walk_refused =
         List.fold_right
@@ -2037,7 +2039,7 @@ let scan_read = function
             match
               List.filter
                 (fun refusal ->
-                  String.equal (Patchbay_walks.refused_patch refusal) d.id)
+                  String.equal (Patchbay_wiring.refused_patch refusal) d.id)
                 walk_refusals
             with
             | [] -> (d :: keep, quarantined)
@@ -2048,7 +2050,7 @@ let scan_read = function
                     reason = Refused_walk_law;
                     detail =
                       String.concat "; "
-                        (List.map Patchbay_walks.refusal_to_string own);
+                        (List.map Patchbay_wiring.refusal_to_string own);
                   }
                   :: quarantined ))
           active_patches ([], [])
@@ -2186,7 +2188,7 @@ type storage_step = Read_patches_dir | Make_patches_dir | Write_patch_file
 type save_error =
   | Save_rejected of string
   | Save_unproduced_cables of unproduced_cable list
-  | Save_walk_refused of Patchbay_walks.refusal list
+  | Save_walk_refused of Patchbay_wiring.refusal list
   | Save_storage_failed of { step : storage_step; detail : string }
 
 let checked_for_save ~config_root ~caller ~existing ~group_members
@@ -2286,27 +2288,32 @@ let checked_for_save ~config_root ~caller ~existing ~group_members
                                         (Save_rejected
                                            (Patchbay_loop.loop_to_string steps))
                                 in
-                                (* The walk laws, as [scan_dir] reads them:
+                                (* The wiring laws, as [scan_dir] reads them:
                                    over this patch alone, so that no peer's
                                    cable completes its connector path, and then
-                                   over the same patches together. Only a
-                                   refusal about this patch refuses the save.
-                                   This patch goes last: a Keeper whose
-                                   guests a peer already answers is refused
-                                   in the later of the two. *)
+                                   beside the peers that break none on their
+                                   own. Only a refusal about this patch refuses
+                                   the save. This patch goes last: a Keeper
+                                   whose guests a peer already answers, or
+                                   whose tool calls a peer already judges, is
+                                   refused in the later of the two. *)
                                 let walk_laws () =
+                                  let sound_peers =
+                                    List.filter
+                                      (fun peer ->
+                                        List.is_empty
+                                          (Patchbay_wiring.check_written [ wiring peer ]))
+                                      peer_enabled
+                                  in
                                   let hold patches =
                                     match
                                       List.filter
                                         (fun refusal ->
                                           String.equal
-                                            (Patchbay_walks.refused_patch refusal)
+                                            (Patchbay_wiring.refused_patch refusal)
                                             valid_id)
-                                        (Patchbay_walks.check ~is_operator_keeper
-                                           (List.map
-                                              (fun (p : patch_doc) ->
-                                                (p.id, p.walks, p.cables))
-                                              patches))
+                                        (Patchbay_wiring.check ~is_operator_keeper
+                                           (List.map wiring patches))
                                     with
                                     | [] -> Ok ()
                                     | _ :: _ as refusals ->
@@ -2314,7 +2321,7 @@ let checked_for_save ~config_root ~caller ~existing ~group_members
                                   in
                                   Result.bind
                                     (hold [ normalized ])
-                                    (fun () -> hold (peer_enabled @ [ normalized ]))
+                                    (fun () -> hold (sound_peers @ [ normalized ]))
                                 in
                                 let after_cycles () =
                                   Result.bind (no_loop ()) walk_laws

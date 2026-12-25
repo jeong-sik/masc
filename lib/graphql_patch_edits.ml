@@ -1,10 +1,11 @@
 module Patch_store = Patchbay_patch_store
 module Offered_jacks = Patchbay_offered_jacks
 
-(* Which walk law a save broke. A refusal of the laws also carries what it is
+(* Which wiring law a save broke. A refusal of the laws also carries what it is
    about, so the schema's enum lists the laws here, in the order the laws
-   declare their refusals. [walk_law_of_refusal] names one for every refusal
-   the laws have. *)
+   declare their refusals: those of walks and connector paths, then those of
+   tool cables. [walk_law_of_refusal] names one for every refusal the laws
+   have. *)
 type walk_law =
   | Law_duplicate_walk
   | Law_host_not_operator
@@ -23,9 +24,14 @@ type walk_law =
   | Law_connector_message_twice
   | Law_connector_answer_twice
   | Law_connector_path_unpaired
+  | Law_tool_input_elsewhere
+  | Law_tool_run_other_input
+  | Law_tool_input_unjudged
+  | Law_tool_judge_unknown
+  | Law_tool_input_twice
 [@@deriving enumerate]
 
-let walk_law_of_refusal : Patchbay_walks.refusal -> walk_law = function
+let law_of_walk_refusal : Patchbay_walks.refusal -> walk_law = function
   | Patch_walk_laws.Duplicate_walk _ -> Law_duplicate_walk
   | Patch_walk_laws.Host_not_operator _ -> Law_host_not_operator
   | Patch_walk_laws.Digest_sends_outside _ -> Law_digest_sends_outside
@@ -43,6 +49,17 @@ let walk_law_of_refusal : Patchbay_walks.refusal -> walk_law = function
   | Patch_walk_laws.Connector_message_twice _ -> Law_connector_message_twice
   | Patch_walk_laws.Connector_answer_twice _ -> Law_connector_answer_twice
   | Patch_walk_laws.Connector_path_unpaired _ -> Law_connector_path_unpaired
+
+let law_of_tool_cable_refusal : Patchbay_tool_cables.refusal -> walk_law = function
+  | Tool_cable_laws.Tool_input_elsewhere _ -> Law_tool_input_elsewhere
+  | Tool_cable_laws.Tool_run_other_input _ -> Law_tool_run_other_input
+  | Tool_cable_laws.Tool_input_unjudged _ -> Law_tool_input_unjudged
+  | Tool_cable_laws.Tool_judge_unknown _ -> Law_tool_judge_unknown
+  | Tool_cable_laws.Tool_input_twice _ -> Law_tool_input_twice
+
+let walk_law_of_refusal : Patchbay_wiring.refusal -> walk_law = function
+  | Patchbay_wiring.Walk_law refusal -> law_of_walk_refusal refusal
+  | Patchbay_wiring.Tool_cable_law refusal -> law_of_tool_cable_refusal refusal
 
 let walk_law_name = function
   | Law_duplicate_walk -> "DUPLICATE_WALK"
@@ -62,37 +79,49 @@ let walk_law_name = function
   | Law_connector_message_twice -> "CONNECTOR_MESSAGE_TWICE"
   | Law_connector_answer_twice -> "CONNECTOR_ANSWER_TWICE"
   | Law_connector_path_unpaired -> "CONNECTOR_PATH_UNPAIRED"
+  | Law_tool_input_elsewhere -> "TOOL_INPUT_ELSEWHERE"
+  | Law_tool_run_other_input -> "TOOL_RUN_OTHER_INPUT"
+  | Law_tool_input_unjudged -> "TOOL_INPUT_UNJUDGED"
+  | Law_tool_judge_unknown -> "TOOL_JUDGE_UNKNOWN"
+  | Law_tool_input_twice -> "TOOL_INPUT_TWICE"
 
 (* One refusal as a client reads it: the law, and the walk or the Keeper it
    is about. A refusal names one of the two. *)
 type walk_refusal_view = {
   law : walk_law;
   refused_walk : string option;
-  refused_connector_keeper : string option;
+  refused_keeper : string option;
 }
 
-let walk_refusal_view (refusal : Patchbay_walks.refusal) =
+let walk_refusal_view (refusal : Patchbay_wiring.refusal) =
   let law = walk_law_of_refusal refusal in
-  match Patchbay_walks.refused refusal with
-  | Patchbay_walks.Refused_walk ((_ : string), walk) ->
-      {
-        law;
-        refused_walk = Some (Patchbay_first_class.slug_to_string walk);
-        refused_connector_keeper = None;
-      }
-  | Patchbay_walks.Refused_connector_cable
-      { Patchbay_walks.connector_keeper; patch_id = (_ : string) } ->
-      { law; refused_walk = None; refused_connector_keeper = Some connector_keeper }
+  let about_keeper keeper =
+    { law; refused_walk = None; refused_keeper = Some keeper }
+  in
+  match refusal with
+  | Patchbay_wiring.Tool_cable_law refusal ->
+      about_keeper (Patchbay_tool_cables.refused_keeper refusal).keeper
+  | Patchbay_wiring.Walk_law refusal -> (
+      match Patchbay_walks.refused refusal with
+      | Patchbay_walks.Refused_walk ((_ : string), walk) ->
+          {
+            law;
+            refused_walk = Some (Patchbay_first_class.slug_to_string walk);
+            refused_keeper = None;
+          }
+      | Patchbay_walks.Refused_connector_cable
+          { Patchbay_walks.connector_keeper; patch_id = (_ : string) } ->
+          about_keeper connector_keeper)
 
 (* [*_storage_failure] is the server's disk: the patches directory, its lock
    or a patch file could not be read or written. [*_validation_failure] is the
    request: the id or the TOML the caller sent. [Save_patch_walk_law_failure]
-   is the request too: the patch is enabled and breaks the walk laws, and
+   is the request too: the patch is enabled and breaks the wiring laws, and
    each refusal says which law and for which walk or Keeper. *)
 type save_patch_outcome =
   | Save_patch_ok of Graphql_patch_view.patch_view
   | Save_patch_validation_failure of string
-  | Save_patch_walk_law_failure of Patchbay_walks.refusal list
+  | Save_patch_walk_law_failure of Patchbay_wiring.refusal list
   | Save_patch_authority_denied of string
   | Save_patch_already_exists of string
   | Save_patch_storage_failure of Patch_store.storage_failure

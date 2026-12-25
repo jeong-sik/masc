@@ -57,7 +57,7 @@ let must_parse_patch ~id toml =
 let save_error_text = function
   | Patchbay_toml.Save_rejected msg -> msg
   | Patchbay_toml.Save_walk_refused refusals ->
-      String.concat "; " (List.map Patchbay_walks.refusal_to_string refusals)
+      String.concat "; " (List.map Patchbay_wiring.refusal_to_string refusals)
   | Patchbay_toml.Save_unproduced_cables errs ->
       errs
       |> List.map Patchbay_toml.unproduced_cable_to_string

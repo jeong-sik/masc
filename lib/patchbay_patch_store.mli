@@ -85,8 +85,8 @@ type save_outcome =
   | Save_jack_refused of string
       (** A cable of the TOML names a jack the grammar does not know, or starts
           from one that nothing rings. *)
-  | Save_walk_law_failure of Patchbay_walks.refusal list
-      (** The patch is enabled and breaks the walk laws. *)
+  | Save_walk_law_failure of Patchbay_wiring.refusal list
+      (** The patch is enabled and breaks the wiring laws. *)
   | Save_authority_denied of string
   | Save_already_exists of string
       (** [replaces] was [Nothing] and a file already holds the id. *)

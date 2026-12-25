@@ -1,0 +1,336 @@
+(* Deleting the old volumes the operator names, over a [container] that is only
+   a list of volumes. *)
+
+module Removal = Masc.Keeper_microvm_old_volume_removal
+module Old = Masc.Keeper_microvm_old_volumes
+module Answer = Masc.Keeper_microvm_old_volume_answer
+module Record = Masc.Keeper_microvm_volume_record
+module Scripts = Masc.Keeper_sandbox_microvm_volume_claim_scripts
+module Microvm = Masc.Keeper_sandbox_microvm
+
+let ok = function
+  | Ok value -> value
+  | Error detail -> Alcotest.fail detail
+;;
+
+let created_at = "2026-12-01T00:00:00Z"
+let work keeper_name = ok (Microvm.work_volume_name ~keeper_name)
+let build keeper_name = ok (Microvm.build_volume_name ~keeper_name)
+let own ~base_path keeper_name = ok (Microvm.scoped_work_volume_name ~base_path ~keeper_name)
+
+type machine =
+  { mutable volumes : string list
+  ; mutable claimed : string list
+  ; mutable left : string list
+  ; mutable containers : Yojson.Safe.t list
+  ; mutable keeps : string list  (** Volumes whose deletion fails. *)
+  ; mutable deleted : string list
+  ; mutable read_on : string list
+  }
+
+let strings values = `List (List.map (fun value -> `String value) values)
+
+let run machine ~timeout_sec:_ argv =
+  let answer json = Unix.WEXITED 0, Yojson.Safe.to_string json, "" in
+  match argv with
+  | [ "container"; "volume"; "list"; "--format"; "json" ] ->
+    answer (`List (List.map (fun id -> `Assoc [ "id", `String id ]) machine.volumes))
+  | [ "container"; "list"; "--all"; "--format"; "json" ] -> answer (`List machine.containers)
+  | [ "container"; "volume"; "delete"; volume ] ->
+    if List.mem volume machine.keeps
+    then Unix.WEXITED 1, "", "volume is in use"
+    else (
+      machine.volumes <- List.filter (fun name -> name <> volume) machine.volumes;
+      machine.deleted <- machine.deleted @ [ volume ];
+      Unix.WEXITED 0, "", "")
+  | "container" :: "run" :: _ ->
+    let rec value_of flag = function
+      | name :: value :: _ when String.equal name flag -> Some value
+      | _ :: rest -> value_of flag rest
+      | [] -> None
+    in
+    let entry =
+      List.find_map
+        (fun value ->
+           let prefix = "MASC_VOLUME_LEFT_ENTRY=" in
+           if String.starts_with ~prefix value
+           then
+             Some
+               (String.sub value (String.length prefix)
+                  (String.length value - String.length prefix))
+           else None)
+        argv
+    in
+    (match entry with
+     | Some entry ->
+       (match Yojson.Safe.from_string entry with
+        | `Assoc fields ->
+          (match List.assoc_opt "workspace" fields with
+           | Some (`String workspace) -> machine.left <- workspace :: machine.left
+           | Some _ | None -> Alcotest.fail "the entry names no workspace")
+        | _ -> Alcotest.fail "the entry is not an object");
+       Unix.WEXITED 0, "left\n", ""
+     | None ->
+       machine.read_on <- Option.to_list (value_of "--volume" argv) @ machine.read_on;
+       answer
+         (`Assoc
+             [ ("claims", if machine.claimed = [] then `Null else strings machine.claimed)
+             ; ( "left"
+               , `List
+                   (List.map (fun path -> `Assoc [ "workspace", `String path ]) machine.left) )
+             ]))
+  | _ -> Alcotest.failf "unexpected command: %s" (String.concat " " argv)
+;;
+
+let with_machine ~volumes check =
+  let root = Filename.temp_dir "masc-old-volume-removal" "" in
+  Fun.protect
+    ~finally:(fun () -> Fs_compat.remove_tree root)
+    (fun () ->
+       let folder name =
+         let path = Filename.concat root name in
+         Unix.mkdir path 0o700;
+         path
+       in
+       let base_path = folder "here" in
+       check ~base_path ~other:(folder "other") ~gone:(Filename.concat root "gone")
+         { volumes = volumes ~base_path
+         ; claimed = []
+         ; left = []
+         ; containers = []
+         ; keeps = []
+         ; deleted = []
+         ; read_on = []
+         })
+;;
+
+let read ~base_path machine =
+  ok (Removal.read ~run:(run machine) ~timeout_sec:5.0 ~base_path ~image:"image")
+;;
+
+let delete ~base_path machine volumes =
+  Removal.delete ~run:(run machine) ~timeout_sec:5.0 ~base_path ~image:"image" ~volumes
+  |> List.map (fun (volume, outcome) ->
+    ( volume
+    , match outcome with
+      | Removal.Deleted -> "deleted"
+      | Removal.Not_listed -> "not listed"
+      | Removal.Held _ -> "held"
+      | Removal.Failed _ -> "failed" ))
+;;
+
+let outcomes = Alcotest.(list (pair string string))
+let names = Alcotest.(list string)
+
+let choosable listing =
+  List.filter_map
+    (fun { Removal.old = { Old.volume; obstacles; _ }; _ } ->
+       if obstacles = [] then Some volume else None)
+    listing.Removal.volumes
+;;
+
+let note ~base_path ~keeper_name volume =
+  ok (Record.note_in_use ~base_path ~keeper_name ~created_at ~volume)
+;;
+
+let test_only_what_is_named_is_deleted () =
+  with_machine
+    ~volumes:(fun ~base_path:_ -> [ work "alice"; build "alice"; work "bob"; "not-masc" ])
+    (fun ~base_path ~other:_ ~gone:_ machine ->
+       machine.claimed <- [ base_path ];
+       machine.left <- [ base_path ];
+       Alcotest.check names "all three may go" [ work "alice"; build "alice"; work "bob" ]
+         (choosable (read ~base_path machine));
+       Alcotest.check names "reading deletes nothing" [] machine.deleted;
+       Alcotest.check outcomes "the named ones, the build volume first"
+         [ build "alice", "deleted"; work "alice", "deleted"; "not-masc", "not listed" ]
+         (delete ~base_path machine [ work "alice"; "not-masc"; build "alice" ]);
+       Alcotest.check names "in that order" [ build "alice"; work "alice" ] machine.deleted;
+       Alcotest.check names "the others stay" [ work "bob"; "not-masc" ] machine.volumes)
+;;
+
+let test_it_is_judged_again () =
+  with_machine
+    ~volumes:(fun ~base_path:_ -> [ work "alice" ])
+    (fun ~base_path ~other ~gone:_ machine ->
+       machine.claimed <- [ base_path; other ];
+       machine.left <- [ base_path; other ];
+       Alcotest.check names "it may go" [ work "alice" ] (choosable (read ~base_path machine));
+       machine.left <- [ base_path ];
+       Alcotest.check outcomes "another workspace came back" [ work "alice", "held" ]
+         (delete ~base_path machine [ work "alice" ]);
+       machine.left <- [ base_path; other ];
+       machine.containers <-
+         [ `Assoc [ "id", `String (Scripts.volume_claim_helper_name ~keeper_name:"alice") ] ];
+       machine.read_on <- [];
+       Alcotest.check outcomes "a container may use it" [ work "alice", "held" ]
+         (delete ~base_path machine [ work "alice" ]);
+       Alcotest.check names "and then it is not mounted beside it" [] machine.read_on;
+       machine.containers <- [];
+       machine.keeps <- [ work "alice" ];
+       Alcotest.check outcomes "the runtime refuses" [ work "alice", "failed" ]
+         (delete ~base_path machine [ work "alice" ]);
+       Alcotest.check names "nothing was deleted" [] machine.deleted)
+;;
+
+let test_a_leftover_leaves_the_record () =
+  with_machine
+    ~volumes:(fun ~base_path -> [ own ~base_path "alice" ])
+    (fun ~base_path ~other:_ ~gone:_ machine ->
+       let first = own ~base_path "alice" in
+       let second =
+         ok (Microvm.numbered_work_volume_name ~base_path ~keeper_name:"alice" ~number:1)
+       in
+       machine.volumes <- [ first; second ];
+       note ~base_path ~keeper_name:"alice" first;
+       note ~base_path ~keeper_name:"alice" second;
+       Alcotest.check outcomes "the one in use is not an old one"
+         (List.sort compare [ first, "deleted"; second, "not listed" ])
+         (List.sort compare (delete ~base_path machine [ first; second ]));
+       Alcotest.(check bool) "it is off the list" false
+         (Record.left_behind (ok (Record.load ~base_path ~keeper_name:"alice")) ~volume:first);
+       Alcotest.check names "the one in use stays" [ second ] machine.volumes)
+;;
+
+let test_a_workspace_that_is_gone () =
+  with_machine
+    ~volumes:(fun ~base_path:_ -> [ work "alice" ])
+    (fun ~base_path ~other ~gone machine ->
+       machine.claimed <- [ base_path; other; gone ];
+       machine.left <- [ base_path ];
+       let say workspace =
+         Removal.workspace_is_gone ~run:(run machine) ~timeout_sec:5.0 ~base_path ~image:"image"
+           ~volume:(work "alice") ~workspace ~at:created_at
+       in
+       Alcotest.(check bool) "not one whose folder is there" true (Result.is_error (say other));
+       Alcotest.(check bool) "nor one the volume does not name" true
+         (Result.is_error (say "/never/named"));
+       Alcotest.check names "nothing was written" [ base_path ] machine.left;
+       ok (say gone);
+       Alcotest.check names "written on the volume" [ gone; base_path ] machine.left;
+       Alcotest.check outcomes "the other one still holds it" [ work "alice", "held" ]
+         (delete ~base_path machine [ work "alice" ]))
+;;
+
+let test_what_another_workspace_says () =
+  with_machine
+    ~volumes:(fun ~base_path:_ -> [ work "alice"; work "bob" ])
+    (fun ~base_path ~other ~gone machine ->
+       machine.claimed <- [ other; gone ];
+       note ~base_path:other ~keeper_name:"alice" (work "alice");
+       let standing keeper_name =
+         (read ~base_path machine).Removal.volumes
+         |> List.find (fun row -> String.equal row.Removal.keeper_name keeper_name)
+         |> fun row -> row.Removal.old.Old.workspaces
+       in
+       Alcotest.(check bool) "its record names the volume" true
+         (List.assoc other (standing "alice") = Old.Uses_it);
+       Alcotest.(check bool) "it has no record" true
+         (List.assoc other (standing "bob") = Old.Not_answered);
+       Alcotest.(check bool) "nothing is at the path" true
+         (List.assoc gone (standing "bob") = Old.Folder_missing))
+;;
+
+let test_a_record_that_cannot_be_read () =
+  with_machine
+    ~volumes:(fun ~base_path:_ -> [ work "alice" ])
+    (fun ~base_path ~other:_ ~gone:_ machine ->
+       machine.claimed <- [ base_path ];
+       machine.left <- [ base_path ];
+       note ~base_path ~keeper_name:"alice" (own ~base_path "alice");
+       Out_channel.with_open_bin (Record.path ~base_path ~keeper_name:"alice") (fun out ->
+         output_string out "{");
+       let listing = read ~base_path machine in
+       Alcotest.check names "the Keeper is named" [ "alice" ]
+         (List.map fst listing.Removal.unreadable_records);
+       Alcotest.check names "its volume is held" [] (choosable listing);
+       Alcotest.check outcomes "and is not deleted" [ work "alice", "held" ]
+         (delete ~base_path machine [ work "alice" ]))
+;;
+
+let test_what_the_tool_is_asked () =
+  let asked fields =
+    match Answer.request_of_args (`Assoc fields) with
+    | Ok Answer.Report -> "report"
+    | Ok (Answer.Delete volumes) -> "delete " ^ String.concat " " volumes
+    | Ok (Answer.Workspace_gone { volume; workspace }) -> workspace ^ " left " ^ volume
+    | Error _ -> "refused"
+  in
+  let volume = "volume", `String "v" in
+  let gone = "gone_workspace", `String "/gone" in
+  let delete names = "delete", strings names in
+  List.iter
+    (fun (expected, fields) ->
+       Alcotest.(check string) (Yojson.Safe.to_string (`Assoc fields)) expected (asked fields))
+    [ "report", []
+    ; "report", [ "image", `String "base" ]
+    ; "delete a b", [ delete [ "a"; "b"; "a" ] ]
+    ; "/gone left v", [ volume; gone ]
+    ; "refused", [ delete [] ]
+    ; "refused", [ "delete", `String "a" ]
+    ; "refused", [ volume ]
+    ; "refused", [ gone ]
+    ; "refused", [ "volume", `String " "; gone ]
+    ; "refused", [ delete [ "a" ]; volume; gone ]
+    ; "refused", [ delete [ "a" ]; volume ]
+    ]
+;;
+
+let test_what_the_tool_answers () =
+  with_machine
+    ~volumes:(fun ~base_path:_ -> [ work "alice"; work "bob" ])
+    (fun ~base_path ~other:_ ~gone machine ->
+       machine.claimed <- [ base_path; gone ];
+       machine.left <- [ base_path ];
+       let member = Yojson.Safe.Util.member in
+       let on_disk volume = if volume = work "alice" then Ok 4096 else Error "no answer" in
+       let rows =
+         Answer.listing_to_json ~on_disk (read ~base_path machine)
+         |> member "volumes"
+         |> Yojson.Safe.Util.to_list
+       in
+       let row keeper_name =
+         List.find (fun row -> member "keeper" row = `String keeper_name) rows
+       in
+       let json = Alcotest.testable Yojson.Safe.pp Yojson.Safe.equal in
+       let is label expected field row = Alcotest.check json label expected (member field row) in
+       is "its size" (`Int 4096) "size_bytes" (row "alice");
+       is "a size that is not known" `Null "size_bytes" (row "bob");
+       is "it may not go" (`Bool false) "can_delete" (row "alice");
+       is "who is named on it"
+         (`List
+             (List.sort compare [ base_path, "left"; gone, "folder_missing" ]
+              |> List.map (fun (path, standing) ->
+                `Assoc [ "path", `String path; "standing", `String standing ])))
+         "workspaces" (row "alice");
+       (match member "obstacles" (row "alice") with
+        | `List [ held ] -> is "what holds it" (`String "held_by") "kind" held
+        | _ -> Alcotest.fail "one obstacle was expected");
+       machine.left <- [ base_path; gone ];
+       (match
+          Answer.listing_to_json ~on_disk (read ~base_path machine) |> member "volumes"
+        with
+        | `List (first :: _) -> is "nothing holds it" (`Bool true) "can_delete" first
+        | _ -> Alcotest.fail "volumes were expected"))
+;;
+
+let () =
+  Alcotest.run "keeper_microvm_old_volume_removal"
+    [ ( "removal"
+      , [ Alcotest.test_case "only what is named is deleted" `Quick
+            test_only_what_is_named_is_deleted
+        ; Alcotest.test_case "it is judged again" `Quick test_it_is_judged_again
+        ; Alcotest.test_case "a leftover leaves the record" `Quick
+            test_a_leftover_leaves_the_record
+        ; Alcotest.test_case "a workspace that is gone" `Quick test_a_workspace_that_is_gone
+        ; Alcotest.test_case "what another workspace says" `Quick
+            test_what_another_workspace_says
+        ; Alcotest.test_case "a record that cannot be read" `Quick
+            test_a_record_that_cannot_be_read
+        ] )
+    ; ( "tool"
+      , [ Alcotest.test_case "what it is asked" `Quick test_what_the_tool_is_asked
+        ; Alcotest.test_case "what it answers" `Quick test_what_the_tool_answers
+        ] )
+    ]
+;;

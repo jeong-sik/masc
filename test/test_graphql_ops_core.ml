@@ -614,6 +614,19 @@ let test_task_history_tool () =
   with_workspace @@ fun ~base_path:_ ~config ->
   let task_id = add_history_task config in
   write_two_days config ~task_id;
+  (* A call can name this Task and carry a private request. Neither history
+     includes the call alongside the ledger's four changes. *)
+  ignore
+    (Activity_graph.emit config ~kind:"tool.called"
+       ~payload:
+         (`Assoc
+           [ "task_id", `String task_id
+           ; "tool_name", `String "masc_transition"
+           ; "success", `Bool false
+           ; "tool_args_preview", `String "meant for one person"
+           ])
+       ()
+     : Activity_graph.event);
   let ask limit =
     match
       Task.Tool.dispatch
@@ -626,9 +639,9 @@ let test_task_history_tool () =
     | None -> Alcotest.fail "masc_task_history has no route"
   in
   let changes answer = answer |> member "changes" |> to_list |> List.map change_number in
-  Alcotest.(check (list int)) "the screen's changes"
-    (history_changes (history_page ~config ~task_id 100))
-    (changes (ask 100));
+  let screen = history_changes (history_page ~config ~task_id 100) in
+  Alcotest.(check (list int)) "only the ledger's changes" [ 4; 3; 2; 1 ] screen;
+  Alcotest.(check (list int)) "the screen's changes" screen (changes (ask 100));
   let newest = ask 3 in
   Alcotest.(check (list int)) "the newest three" [ 4; 3; 2 ] (changes newest);
   Alcotest.(check int) "and how many are older" 1 (newest |> member "older_changes" |> to_int)

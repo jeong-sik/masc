@@ -1,34 +1,39 @@
-(* The status is read back with the codec that wrote it
-   ([Exec_core.process_status_of_json]) and classified by the module that
-   owns the timeout convention ([Process_eio.exit_reason_of_status]). Matching
-   the kind strings here had drifted from the producer: it looked for
-   "signaled" and "timeout", which no tool output writes, so a signal and a
-   timeout both fell to "unknown_error". *)
-let classify_process_status (json : Yojson.Safe.t) : string option =
-  match Json_util.assoc_member_opt "status" json with
-  | None -> None
-  | Some status ->
-    let op = Safe_ops.json_string_opt "op" json |> Option.value ~default:"tool" in
-    (match Exec_core.process_status_of_json status with
-     | Error _ -> Some (Printf.sprintf "%s_status_unreadable" op)
-     | Ok status ->
-       (match Process_eio.exit_reason_of_status status with
-        | Process_eio.Completed 0 -> None
-        | Process_eio.Completed code -> Some (Printf.sprintf "%s_exit_%d" op code)
-        | Process_eio.Timed_out -> Some (Printf.sprintf "%s_timeout" op)
-        | Process_eio.Signaled signal -> Some (Printf.sprintf "%s_signaled_%d" op signal)
-        | Process_eio.Stopped signal -> Some (Printf.sprintf "%s_stopped_%d" op signal)))
+(* How the process of a failed call ended, or [None] when the call ran none or
+   the process exited with 0. The status is read back with the codec that wrote
+   it ([Exec_core.process_status_of_json]) and classified by the module that
+   owns the timeout convention ([Process_eio.exit_reason_of_status]). A tool
+   that runs no process may write its own words under [status]; the codec
+   refuses those. *)
+let process_failure_kind record =
+  let status =
+    Option.bind
+      (Json_util.assoc_member_opt "route_evidence" record)
+      (Json_util.assoc_member_opt "status")
+  in
+  match Option.map Exec_core.process_status_of_json status with
+  | None | Some (Error _) -> None
+  | Some (Ok status) ->
+    (match Process_eio.exit_reason_of_status status with
+     | Process_eio.Completed 0 -> None
+     | Process_eio.Completed code -> Some (Printf.sprintf "exit_%d" code)
+     | Process_eio.Timed_out -> Some "timeout"
+     | Process_eio.Signaled signal -> Some (Printf.sprintf "signaled_%d" signal)
+     | Process_eio.Stopped signal -> Some (Printf.sprintf "stopped_%d" signal))
 
-let classify_failure_output (output : string) : string =
-  if String.length output = 0 then "empty_output"
-  else
-    match Yojson.Safe.from_string output with
-    | j ->
-      (match Safe_ops.json_string_opt "error" j with
-       | Some error when String.trim error <> "" -> error
-       | _ ->
-         classify_process_status j |> Option.value ~default:"unknown_error")
-    | exception Yojson.Json_error _ -> "unstructured_failure"
+(* The answer goes to everybody who may read the workspace, and the output of a
+   failed call can quote what was said to one person. So the kind comes from the
+   row's typed fields, and the output is not read. *)
+let failure_kind record =
+  match process_failure_kind record with
+  | Some kind -> kind
+  | None ->
+    (match
+       Option.bind
+         (Safe_ops.json_string_opt "failure_class" record)
+         Tool_result.tool_failure_class_of_string
+     with
+     | Some class_ -> Tool_result.tool_failure_class_to_string class_
+     | None -> "unclassified")
 
 let bucket_key record field ~default =
   Safe_ops.json_string_opt field record |> Option.value ~default
@@ -363,21 +368,6 @@ let projected_row_ts = function
   | Proj_settled row -> row.sr_ts
   | Proj_deferred ts | Proj_unsettled ts | Proj_malformed ts -> ts
 
-let failure_output_of_record record =
-  match record with
-  | `Assoc fields ->
-    (match List.assoc_opt "output" fields with
-     | Some (`String s) -> s
-     | Some (`Assoc [("_blob", `Assoc blob)]) ->
-       (* Normalized blob object — failure classifier wants the
-          preview (where the error JSON body lives) rather than
-          the marker envelope. *)
-       (match List.assoc_opt "preview" blob with
-        | Some (`String p) -> p
-        | _ -> "")
-     | _ -> "")
-  | _ -> ""
-
 let project_record ~ts record : projected_row option =
   match tool_outcome_of_record record, result_bytes_of_record record with
   | (Lifecycle_event | Composition_summary), (None | Some _) -> None
@@ -416,10 +406,7 @@ let project_record ~ts record : projected_row option =
       | `Assoc fields -> Option.is_some (List.assoc_opt "truncated_to" fields)
       | _ -> false
     in
-    let failure_category =
-      if ok then None
-      else Some (classify_failure_output (failure_output_of_record record))
-    in
+    let failure_category = if ok then None else Some (failure_kind record) in
     Some
       (Proj_settled
          { sr_ts = ts

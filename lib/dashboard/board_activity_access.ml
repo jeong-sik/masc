@@ -49,35 +49,19 @@ let targets (event : Activity_graph.event) =
   in
   List.filter_map Fun.id (direct @ indirect) |> List.sort_uniq Stdlib.compare
 
-(* The other outcomes carry an error's reason or the resource in conflict. *)
-let outcomes_without_text =
-  List.map Keeper_tool_outcome.to_json
-    [ Keeper_tool_outcome.Progress
-    ; Keeper_tool_outcome.No_progress { reason = Keeper_tool_outcome.No_work_available }
-    ]
-
-(* Whether a tool row's field is known to hold no text of the call's request,
-   result or error. *)
-let is_call_metadata = function
-  | ("tool_name" | "source" | "provider" | "keeper_name"), `String _ -> true
-  | ("success" | "tool_io_redacted"), `Bool _ -> true
-  | ("duration_ms" | "agent_core_turn" | "keeper_turn_id"), (`Int _ | `Null) -> true
-  | "task_id", `String id -> Result.is_ok (Validation.Id_shape.parse id)
-  | ("task_id" | "error" | "tool_args_preview" | "typed_outcome"), `Null -> true
-  | "typed_outcome", outcome -> List.exists (Yojson.Safe.equal outcome) outcomes_without_text
-  | _ -> false
-
 let keep reader (event : Activity_graph.event) =
   match Event_kind.Board.of_string event.kind with
   | None ->
-    (* The log still holds rows that carry a call's arguments or its error.
-       Nothing in a tool row says who may read those words, so such a row is
-       shown to nobody here. *)
+    (* The log still holds rows that carry a call's arguments or its error, and
+       broadcasts that carry the message of the error that ended a turn. Nothing
+       in such a row says who may read those words, so it is shown to nobody
+       here. *)
     (match Activity_event_kind.of_string event.kind with
-     | Keeper_turn _ | Other _ -> true
+     | Keeper_turn _ | Other _ ->
+       Option.is_none (Json_util.assoc_member_opt "error_message" event.payload)
      | Tool_execution _ ->
        (match event.payload with
-        | `Assoc fields -> List.for_all is_call_metadata fields
+        | `Assoc fields -> List.for_all Tool_execution_row.is_call_metadata fields
         | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> false))
   | Some (Event_kind.Board.Posted | Commented | Voted | Deleted) ->
     match targets event with

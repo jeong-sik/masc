@@ -1036,10 +1036,14 @@ let publish_impl
                     in
                     if latest.revision = initial_draft.base_publication + 1
                        && String.equal latest.body.sha256 rendered_sha256
+                       && metadata_unchanged
                     then
                       (* Idempotent recovery after Base_uncertain: publication
                          already landed; only record the Published line in the
-                         draft journal without publishing another revision. *)
+                         draft journal without publishing another revision. A
+                         call that names other metadata is not that call sent
+                         again: someone else published this body, and the names
+                         given here would be dropped. *)
                       record_published_line initial_snapshot initial_history latest
                     else if latest.revision = initial_draft.base_publication
                             && String.equal latest.body.sha256 initial_draft.base_sha256

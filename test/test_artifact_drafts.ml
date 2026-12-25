@@ -676,6 +676,73 @@ let test_publish_again_compares_the_named_metadata () =
     ; "goal link cleared", (fun () -> publish ~goal_id:Artifact.Clear ())
     ]
 
+let test_publish_does_not_drop_the_named_title () =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  with_temp_dir @@ fun base_path ->
+  let content = "# Original\n" in
+  let art, rev = publish_doc ~base_path ~format:"markdown" ~content in
+  let view =
+    match Store.open_draft ~base_path ~actor:"alice" ~artifact_id:art.id ~revision:rev.revision () with
+    | Ok v -> v
+    | Error err -> Alcotest.fail (Store.open_error_message err)
+  in
+  (* Someone else keeps the body and changes only the title. *)
+  let renamed =
+    Artifact.request_of_json
+      (`Assoc
+         [ "id", `String art.id
+         ; "expected_revision", `Int rev.revision
+         ; "title", `String "Theirs"
+         ; "summary", `String rev.summary
+         ; "format", `String "markdown"
+         ; "content", `String content
+         ])
+    |> require
+  in
+  let theirs =
+    match Artifacts.publish ~base_path ~author:"bob" renamed with
+    | Ok (_, published) -> published.revision
+    | Error err -> Alcotest.fail (Artifacts.error_message err)
+  in
+  let publish ?title () =
+    Store.publish ~base_path ~actor:"alice" ~target:view.draft.target
+      ~draft_revision:view.draft.rev ?title ()
+  in
+  (match publish ~title:"Mine" () with
+   | Store.Publication_moved { latest } ->
+     Alcotest.(check int) "names their revision" theirs latest
+   | Store.Published { publication; _ } ->
+     Alcotest.failf "said published while the title is %S" publication.title
+   | _ -> Alcotest.fail "expected Publication_moved");
+  (* Without a title the draft takes their revision, and then mine publishes. *)
+  (match publish () with
+   | Store.Published { publication; draft; _ } ->
+     Alcotest.(check int) "no new revision" theirs publication.revision;
+     Alcotest.(check int) "draft base" theirs draft.base_publication
+   | _ -> Alcotest.fail "expected Published at their revision");
+  (match publish ~title:"Mine" () with
+   | Store.Published { publication; already_current = false; _ } ->
+     Alcotest.(check int) "next revision" (theirs + 1) publication.revision;
+     Alcotest.(check string) "my title" "Mine" publication.title
+   | _ -> Alcotest.fail "expected my title published");
+  (* A call that names a title and is left uncertain still recovers when the
+     same call is sent again. *)
+  (match
+     Store.For_testing.publish_with_draft_append_hook
+       ~after_publish:(fun () -> Error "simulated crash")
+       ~base_path ~actor:"alice" ~target:view.draft.target
+       ~draft_revision:view.draft.rev ~title:"Mine again" ()
+   with
+   | Store.Base_uncertain { publication } ->
+     Alcotest.(check int) "landed revision" (theirs + 2) publication
+   | _ -> Alcotest.fail "expected Base_uncertain");
+  match publish ~title:"Mine again" () with
+  | Store.Published { publication; draft; already_current = false } ->
+    Alcotest.(check int) "recovered, not published twice" (theirs + 2) publication.revision;
+    Alcotest.(check int) "draft base recorded" (theirs + 2) draft.base_publication
+  | _ -> Alcotest.fail "expected recovery of the named title"
+
 let test_publish_preserves_untouched_bare_urls () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -1050,6 +1117,7 @@ let () =
     ; "publish_preflight",
       [ Alcotest.test_case "publish, base_uncertain recovery & preflight v2 refusal" `Quick test_publish_base_uncertain_recovery_and_preflight
       ; Alcotest.test_case "publish again compares the named metadata" `Quick test_publish_again_compares_the_named_metadata
+      ; Alcotest.test_case "publish does not drop the named title" `Quick test_publish_does_not_drop_the_named_title
       ; Alcotest.test_case "publish preserves untouched bare URLs verbatim" `Quick test_publish_preserves_untouched_bare_urls
       ]
     ; "export",

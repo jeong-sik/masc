@@ -221,7 +221,10 @@ val publish :
     draft. Returns [Publication_moved] when an external publication advanced
     past [base_publication], and [Base_uncertain] if publication succeeded but
     recording [Published] in the draft failed (idempotently recoverable by
-    retrying the same call). *)
+    retrying the same call). An external publication one past the base with
+    this same body is [Publication_moved] only when the call names a title,
+    summary or link it does not have; a call that names none adopts it as the
+    draft's base. *)
 
 type export_result =
   | Exported of

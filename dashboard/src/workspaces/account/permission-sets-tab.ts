@@ -13,6 +13,7 @@
  */
 
 import { html } from '../../lib/html'
+import { matchesEveryWord } from '../../lib/match-words'
 import {
   type ReactElement,
   useCallback,
@@ -27,7 +28,6 @@ import { pushShellToast } from '../../shell/shell-state'
 import './account-ux.css'
 import {
   AccountFilterBar,
-  matchesAccountQuery,
   useAccountListNav,
   useAccountSlashSearchFocus,
 } from './account-keyboard'
@@ -483,7 +483,7 @@ export function PermissionSetsTab(): ReactElement {
     }
   }
 
-  const filteredSets = sets.filter((record) => matchesAccountQuery(query, [
+  const filteredSets = sets.filter((record) => matchesEveryWord(query, [
     record.name,
     record.id,
     ...record.permissions,

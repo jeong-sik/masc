@@ -15,6 +15,7 @@
 
 import { NAV_L2_SEGMENT_COPY, resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
+import { matchesEveryWord } from '../../lib/match-words'
 import { useEffect, useMemo, useRef, useState, type ReactElement, type SyntheticEvent } from 'react'
 import {
   apiMutate,
@@ -40,7 +41,6 @@ import { PersonalKeyForm } from './personal-key-form'
 import './account-ux.css'
 import {
   AccountFilterBar,
-  matchesAccountQuery,
   useAccountListNav,
   useAccountSlashSearchFocus,
 } from './account-keyboard'
@@ -269,7 +269,7 @@ export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): React
 
   const anyBusy = busy !== null || savingKey || login.busy !== null
   const filteredAccounts = useMemo(
-    () => accounts.filter((acc, i) => matchesAccountQuery(query, providerAccountSearchFields(acc, integrations, `acct-${i}`))),
+    () => accounts.filter((acc, i) => matchesEveryWord(query, providerAccountSearchFields(acc, integrations, `acct-${i}`))),
     [accounts, integrations, query],
   )
   const filteredRefs = useMemo(

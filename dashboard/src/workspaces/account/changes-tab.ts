@@ -10,13 +10,13 @@
  */
 
 import { html } from '../../lib/html'
+import { matchesEveryWord } from '../../lib/match-words'
 import { type ReactElement, useCallback, useEffect, useRef, useState } from 'react'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import './account-ux.css'
 import {
   AccountFilterBar,
-  matchesAccountQuery,
   useAccountListNav,
   useAccountSlashSearchFocus,
 } from './account-keyboard'
@@ -136,7 +136,7 @@ export function ChangesTab(): ReactElement {
   const filteredChanges = changes.filter((entry) => {
     const author = authorWords(entry.author)
     const refs = changeRefs(entry.change)
-    return matchesAccountQuery(query, [
+    return matchesEveryWord(query, [
       String(entry.seq),
       author.label,
       author.id,

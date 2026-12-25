@@ -49,21 +49,6 @@ function isBlockedContext(target: EventTarget | null): boolean {
   return false
 }
 
-export function matchesAccountQuery(
-  query: string,
-  fields: readonly (string | null | undefined)[],
-): boolean {
-  const normalized = query.trim().toLowerCase()
-  if (normalized.length === 0) return true
-  const tokens = normalized.split(/\s+/).filter((t) => t.length > 0)
-  if (tokens.length === 0) return true
-  const haystack = fields
-    .filter((f): f is string => typeof f === 'string' && f.length > 0)
-    .join('\n')
-    .toLowerCase()
-  return tokens.every((token) => haystack.includes(token))
-}
-
 export type AccountListNavAction = 'next' | 'prev' | 'activate'
 
 export function accountListNavAction(event: KeyEvent): AccountListNavAction | null {

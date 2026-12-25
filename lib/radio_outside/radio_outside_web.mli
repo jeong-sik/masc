@@ -2,6 +2,9 @@
 
 type reply = { status : int; headers : (string * string) list; body : string }
 
+val station : string
+(** What the one that asks calls itself, in the [User-Agent] of each request. *)
+
 type send = seconds:float -> most:int -> Radio_search.Services.request -> (reply, string) result
 
 val send : _ Eio.Time.clock -> send

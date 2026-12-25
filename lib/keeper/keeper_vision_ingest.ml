@@ -202,10 +202,9 @@ let extraction_query () =
    present (prod turn). Absent (tests / pre-bootstrap) -> [None]; the caller then
    emits an unread placeholder. Provider cancellation, when configured, is
    owned by the shared Provider boundary. *)
-(* [exclude_runtime_ids] is required rather than optional: an optional argument
-   in front of labelled ones only cannot be erased (warning 16), and a new
-   caller of the read boundary should have to decide what its walk already
-   spent rather than inherit an empty set by default. *)
+(* [exclude_runtime_ids] is required rather than optional: a new caller of the
+   read boundary should have to decide what its walk already spent rather than
+   inherit an empty set by default. *)
 let eager_read ~base_path ~exclude_runtime_ids image
   : (string, string) result option
   =

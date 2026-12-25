@@ -123,7 +123,8 @@ let channel directory db =
   let address = D.address ~workspace:"private-guild" ~channel:"private-channel" ~speaker:"private-user"
       ~receiver:"private-app" ~message:"private-message" ~route:(Discord {parent=None;binding=Exact})
     |> require in
-  let d = D.make address ~uid:"private-owner" ~digest:"private-input" ~source:(`Assoc ["member",`String "private"])
+  let d = D.make address ~uid:"private-owner" ~digest:(Agent_core_sha256.digest_string "private-input")
+      ~source:(`Assoc ["member",`String "private"])
     |> require in
   let input : Keeper_fork.input = {keeper;trace;parent=D.audience d;source=Dialogue d;task=None;basis=None;
     route="private-route";persona="private-persona";subject="private-subject";context="private-question"} in

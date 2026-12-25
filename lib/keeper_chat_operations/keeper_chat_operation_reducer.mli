@@ -7,7 +7,7 @@ type command =
   | Requeue_continuation
   | Edit_queued of
       { input : Yojson.Safe.t
-      ; execution_digest : string
+      ; execution_digest : Agent_core_sha256.t
       }
   | Move_queued of { sequence : int64 }
   | Cancel_queued of { completed_at : float }

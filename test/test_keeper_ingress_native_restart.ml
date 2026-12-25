@@ -239,7 +239,8 @@ let check_resume_authority ~env ~root binding =
   let seed = retained ~session_dir:binding.session_dir call.seed_checkpoint in
   check_original_input seed;
   check string "Active call stays on its saved runtime" runtime_id call.runtime_id;
-  check string "receipt binds original execution digest" binding.execution_digest call.operation_digest;
+  check bool "receipt binds original execution digest" true
+    (Agent_core_sha256.equal binding.execution_digest call.operation_digest);
   let runtime = Runtime_agent_execution_runtime.get () |> Option.get in
   let dir = Eio.Path.(env#fs / binding.session_dir / "native-executions" / call.call_id) in
   let projection = Agent_core.Agent.open_execution_projection ~runtime ~dir call.locator
@@ -252,7 +253,7 @@ let check_resume_authority ~env ~root binding =
     | Node_opened _ | Node_closed _ | Node_updated _ -> None) in
   check int "Core has one committed target ToolResult before checkpoint" 1 (List.length results);
   let before = native_state binding in
-  (match Native.load ~binding:{binding with execution_digest=String.make 64 '0'} with
+  (match Native.load ~binding:{binding with execution_digest=Agent_core_sha256.digest_string "foreign input"} with
    | Error _ -> () | Ok _ -> fail "foreign operation digest reused the Active receipt");
   check bool "refused digest does not alter receipt" true
     (Keeper_native_call.equal_state before (native_state binding));
@@ -444,8 +445,9 @@ streaming = false
     check bool "Owner preserves original ID" true
       (Keeper_chat_operation.Operation_id.equal operation_id operation.operation_id);
     let digest_path = Filename.concat root "original-execution-digest" in
-    if fresh then write digest_path operation.execution_digest
-    else check string "execution digest is unchanged after restart" (read digest_path) operation.execution_digest;
+    let digest_text = Agent_core_sha256.to_hex operation.execution_digest in
+    if fresh then write digest_path digest_text
+    else check string "execution digest is unchanged after restart" (read digest_path) digest_text;
     let binding : Native.binding = {base_path=root;keeper_name;operation_id;
       execution_digest=operation.execution_digest;session_dir;session_id} in
     if not fresh then resumed_proof := Some (check_resume_authority ~env ~root binding);

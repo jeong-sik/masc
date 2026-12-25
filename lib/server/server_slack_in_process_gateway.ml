@@ -1689,7 +1689,7 @@ let confirm_recorded_operation ~base_dir ~(app : gateway_app) ~registration ~tea
         ~turn_instructions:None ~surface_context ~attachments:[]
     in
     let* digest = Op.admission_digest ~source:operation.source ~input |> retryable in
-    if String.equal digest operation.admission_digest then Ok Gw.Durable_accepted
+    if Agent_core_sha256.equal digest operation.admission_digest then Ok Gw.Durable_accepted
     else unproven ()
 
 (* Older ambient receipts have a writer on the accepted transcript row,

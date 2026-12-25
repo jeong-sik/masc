@@ -109,7 +109,7 @@ let previous_turn store ~scoped ~alias ~digest =
     | Scoped_turn -> exact
     | Legacy_turn -> older
     | Identity_conflict | No_turn -> None in
-  let matches = Option.exists (fun (op:Op.t) -> String.equal digest op.admission_digest) turn in
+  let matches = Option.exists (fun (op:Op.t) -> Agent_core_sha256.equal digest op.admission_digest) turn in
   Ok (L.turn_record identity matches,turn)
 ;;
 
@@ -126,14 +126,14 @@ let record ~base_path ~keeper ~operation ~alias =
 let decide ~keeper ~busy ~offer ~operation_id ~digest ~ordinary ~(turn:Op.t option) ~(fork:S.row option) store =
   let operation = Id.to_string operation_id in
   let conflict () = Error (Keeper_chat_operation_store.Idempotency_conflict operation_id) in
-  let matches observed = if String.equal digest observed then L.Matching else L.Conflict in
+  let matches observed = if Agent_core_sha256.equal digest observed then L.Matching else L.Conflict in
   let channel = match fork with
     | None -> L.Unseen
     | Some {input={source=Dialogue d;_};_} -> matches d.digest
     | Some {input={source=(Thought _ | Panel_delivery _ | Panel _);_};_} -> L.Conflict in
   let* pending = match offer,turn,fork with
     | Some o,None,None ->
-      if String.equal keeper o.snapshot.keeper && String.equal digest o.dialogue.digest
+      if String.equal keeper o.snapshot.keeper && Agent_core_sha256.equal digest o.dialogue.digest
          && String.equal operation (D.operation o.dialogue.address)
       then Keeper_fork_order.pending_turn store o.dialogue.address
       else conflict ()

@@ -7,10 +7,10 @@ open Result.Syntax
 
 let scope_key id = Yojson.Safe.to_string (Keeper_execution_scope_id.to_json id)
 
-let validate_digest field value =
-  if String_util.is_lowercase_sha256_hex value
-  then Ok value
-  else Error (Integrity_error (field ^ " is not lowercase SHA-256 hex"))
+let digest_of_stored field stored =
+  Agent_core_sha256.of_hex stored
+  |> Result.map_error (fun (_ : Agent_core_sha256.hex_error) ->
+    Integrity_error (field ^ " is not lowercase SHA-256 hex"))
 ;;
 
 let json_of_stored field stored =
@@ -80,10 +80,10 @@ let operation stmt =
     |> Result.map_error (fun detail -> Integrity_error detail)
   in
   let* admission_digest =
-    validate_digest "admission_digest" (Sqlite3.column_text stmt 1)
+    digest_of_stored "admission_digest" (Sqlite3.column_text stmt 1)
   in
   let* execution_digest =
-    validate_digest "execution_digest" (Sqlite3.column_text stmt 2)
+    digest_of_stored "execution_digest" (Sqlite3.column_text stmt 2)
   in
   let sequence = Sqlite3.column_int64 stmt 3 in
   if Int64.compare sequence 0L < 0
@@ -100,7 +100,7 @@ let operation stmt =
       | Some input ->
           let* actual = Operation.execution_digest input
             |> Result.map_error (fun detail -> Integrity_error detail) in
-          if String.equal (Agent_core_sha256.to_hex actual) execution_digest then Ok ()
+          if Agent_core_sha256.equal actual execution_digest then Ok ()
           else Error (Integrity_error "input_json does not match execution_digest")
     in
     let created_at = Sqlite3.column_double stmt 7 in
@@ -205,18 +205,18 @@ let input_checkpoint stmt =
 let batch_membership stmt =
   let* execution_id = Id.of_string (Sqlite3.column_text stmt 0)
     |> Result.map_error (fun detail -> Integrity_error detail) in
-  let* input_digest = validate_digest "batch admitted digest" (Sqlite3.column_text stmt 1) in
+  let* input_digest = digest_of_stored "batch admitted digest" (Sqlite3.column_text stmt 1) in
   Ok { Operation.execution_id; input_digest }
 ;;
 
 let check_batch_digest input raw =
-  let* digest = validate_digest "batch admitted digest" raw in
+  let* digest = digest_of_stored "batch admitted digest" raw in
   match input with
   | None -> Ok digest
   | Some input ->
     let* actual = Operation.execution_digest input
       |> Result.map_error (fun detail -> Integrity_error detail) in
-    if String.equal (Agent_core_sha256.to_hex actual) digest then Ok digest
+    if Agent_core_sha256.equal actual digest then Ok digest
     else Error (Integrity_error "batch original input digest mismatch")
 ;;
 

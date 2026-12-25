@@ -84,12 +84,12 @@ let defer_direct_gate store ~now ~operation_id ~execution_digest ~waiting =
     let* state = direct_gate_state store ~operation_id in
     match operation.state, state with
     | Operation.Queued, Some state when Semantic.equal_gate_wait state.waiting waiting
-        && operation.execution_digest = execution_digest -> Ok operation
+        && Agent_core_sha256.equal operation.execution_digest execution_digest -> Ok operation
     | (Operation.Queued | Operation.Running _ | Operation.Succeeded _ | Operation.Failed _ | Operation.Cancelled _), _ ->
       Error (Keeper_chat_operation_store.Integrity_error "Gate wait commit is not confirmed") in
   let result = Keeper_chat_operation_store.with_transaction store (fun () ->
     let* operation = Keeper_chat_operation_store.operation_or_unknown store.Keeper_chat_operation_store.db operation_id in
-    if operation.execution_digest <> execution_digest then Error (Keeper_chat_operation_store.Invalid_input "Gate wait input digest changed")
+    if not (Agent_core_sha256.equal operation.execution_digest execution_digest) then Error (Keeper_chat_operation_store.Invalid_input "Gate wait input digest changed")
     else match operation.state with
     | Operation.Queued -> readback ()
     | Operation.Succeeded _ | Operation.Failed _ | Operation.Cancelled _ -> Error (Keeper_chat_operation_store.Not_running operation_id)
@@ -122,12 +122,12 @@ let defer_direct_gate_reconciliation store ~now ~operation_id ~execution_digest 
     let* observed_binding = direct_gate_binding store ~operation_id in
     match operation.state, observed_binding with
     | Operation.Queued, Some observed
-        when observed = binding && operation.execution_digest = execution_digest -> Ok operation
+        when observed = binding && Agent_core_sha256.equal operation.execution_digest execution_digest -> Ok operation
     | (Operation.Queued | Operation.Running _ | Operation.Succeeded _ | Operation.Failed _ | Operation.Cancelled _), _ ->
       Error (Keeper_chat_operation_store.Integrity_error "Gate wait commit is not confirmed") in
   let result = Keeper_chat_operation_store.with_transaction store (fun () ->
     let* operation = Keeper_chat_operation_store.operation_or_unknown store.Keeper_chat_operation_store.db operation_id in
-    if operation.execution_digest <> execution_digest then Error (Keeper_chat_operation_store.Invalid_input "Gate wait input digest changed")
+    if not (Agent_core_sha256.equal operation.execution_digest execution_digest) then Error (Keeper_chat_operation_store.Invalid_input "Gate wait input digest changed")
     else match operation.state with
     | Operation.Queued -> readback ()
     | Operation.Succeeded _ | Operation.Failed _ | Operation.Cancelled _ -> Error (Keeper_chat_operation_store.Not_running operation_id)

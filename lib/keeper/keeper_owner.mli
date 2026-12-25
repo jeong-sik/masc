@@ -297,7 +297,7 @@ val advance_autonomous_input_checkpoint : ?allow_turn_reset:bool -> t ->
 
 val advance_direct_input_checkpoint : ?allow_turn_reset:bool -> t ->
   writer:input_checkpoint_writer ->
-  operation_id:Chat_operation.Operation_id.t -> execution_digest:string ->
+  operation_id:Chat_operation.Operation_id.t -> execution_digest:Agent_core_sha256.t ->
   call_id:string -> observed:Keeper_checkpoint_ref.t -> checkpoint:Keeper_checkpoint_ref.t ->
   (input_checkpoint_writer, Keeper_owner_error.error) result
 (** Revalidate current trace, original child token and lane in the mailbox,
@@ -308,7 +308,7 @@ val advance_direct_input_checkpoint : ?allow_turn_reset:bool -> t ->
     reconcile both durable relations before any further publication. *)
 
 val bind_retired_input_cut : t -> writer:input_checkpoint_writer ->
-  operation_id:Chat_operation.Operation_id.t -> execution_digest:string ->
+  operation_id:Chat_operation.Operation_id.t -> execution_digest:Agent_core_sha256.t ->
   observed:Keeper_native_call.state -> call:Keeper_native_call.t ->
   cut:Keeper_input_history_cut.binding -> (input_checkpoint_writer, Keeper_owner_error.error) result
 (** Admit a new call and the exact retired-response cut together. This requires
@@ -318,17 +318,17 @@ val bind_retired_input_cut : t -> writer:input_checkpoint_writer ->
     one, or the same call again when its scope resumes. A stopping Owner refuses
     it with [Owner_stopping]. Checkpoint and terminal receipts are still
     accepted while it stops. *)
-val bind_direct_native_call : t -> operation_id:Chat_operation.Operation_id.t -> execution_digest:string ->
+val bind_direct_native_call : t -> operation_id:Chat_operation.Operation_id.t -> execution_digest:Agent_core_sha256.t ->
   observed:Keeper_native_call.state -> call:Keeper_native_call.t -> (unit, Keeper_owner_error.error) result
 
-val checkpoint_direct_native_call : t -> operation_id:Chat_operation.Operation_id.t -> execution_digest:string ->
+val checkpoint_direct_native_call : t -> operation_id:Chat_operation.Operation_id.t -> execution_digest:Agent_core_sha256.t ->
   call_id:string -> observed:Keeper_checkpoint_ref.t -> checkpoint:Keeper_checkpoint_ref.t -> (unit, Keeper_owner_error.error) result
 
-val terminal_direct_native_call : t -> operation_id:Chat_operation.Operation_id.t -> execution_digest:string ->
+val terminal_direct_native_call : t -> operation_id:Chat_operation.Operation_id.t -> execution_digest:Agent_core_sha256.t ->
   call_id:string -> disposition:Agent_core.Agent.execution_terminal_disposition -> (unit, Keeper_owner_error.error) result
 
 val defer_direct_checkpoint : ?receipt_waits:Keeper_semantic_execution.receipt_obligation list -> t ->
-  operation_id:Chat_operation.Operation_id.t -> execution_digest:string ->
+  operation_id:Chat_operation.Operation_id.t -> execution_digest:Agent_core_sha256.t ->
   checkpoint:Keeper_semantic_execution.gate_checkpoint -> (Chat_operation.t, Keeper_owner_error.error) result
 (** [receipt_waits] ends the turn on background receipts: the requests join the
     execution's owner record in the same transaction (see
@@ -407,7 +407,7 @@ val direct_runtime_retry : t -> operation_id:Chat_operation.Operation_id.t ->
   (Keeper_semantic_execution.runtime_retry option, Keeper_owner_error.error) result
 
 val defer_direct_runtime_retry : ?retry_wait:runtime_retry_wait -> t -> operation_id:Chat_operation.Operation_id.t ->
-  execution_digest:string -> continuation:Keeper_semantic_execution.runtime_retry ->
+  execution_digest:Agent_core_sha256.t -> continuation:Keeper_semantic_execution.runtime_retry ->
   (Chat_operation.t, Keeper_owner_error.error) result
 (** A cooling retry can advance the Owner's pending observation wake. A later
     retry does not postpone an earlier wake. This schedules observation only;
@@ -418,7 +418,7 @@ val resume_direct_runtime_retry : t -> operation_id:Chat_operation.Operation_id.
   observed:Keeper_semantic_execution.runtime_retry -> (unit, Keeper_owner_error.error) result
 
 val defer_direct_input_restart : t -> operation_id:Chat_operation.Operation_id.t ->
-  execution_digest:string -> restart:Keeper_semantic_execution.input_restart ->
+  execution_digest:Agent_core_sha256.t -> restart:Keeper_semantic_execution.input_restart ->
   (Chat_operation.t, Keeper_owner_error.error) result
 (** Queue a running operation whose turn stalled before it saved any tool
     result, to run again from its admitted input once the restart's earliest
@@ -561,7 +561,7 @@ val direct_gate_obligations : t -> operation_id:Chat_operation.Operation_id.t ->
 val direct_gate_told : t -> operation_id:Chat_operation.Operation_id.t ->
   (Keeper_semantic_execution.gate_obligation option, Keeper_owner_error.error) result
 
-val defer_direct_gate : t -> operation_id:Chat_operation.Operation_id.t -> execution_digest:string ->
+val defer_direct_gate : t -> operation_id:Chat_operation.Operation_id.t -> execution_digest:Agent_core_sha256.t ->
   waiting:Keeper_semantic_execution.gate_wait -> (Chat_operation.t, Keeper_owner_error.error) result
 
 val resolve_direct_gate : t -> operation_id:Chat_operation.Operation_id.t ->
@@ -575,7 +575,7 @@ val direct_gate_waits : t -> ((Chat_operation.Operation_id.t * Keeper_semantic_e
 val discharge_direct_gate : t -> operation_id:Chat_operation.Operation_id.t ->
   obligation:Keeper_semantic_execution.gate_obligation -> (unit, Keeper_owner_error.error) result
 
-val defer_direct_gate_reconciliation : t -> operation_id:Chat_operation.Operation_id.t -> execution_digest:string ->
+val defer_direct_gate_reconciliation : t -> operation_id:Chat_operation.Operation_id.t -> execution_digest:Agent_core_sha256.t ->
   binding:Keeper_semantic_execution.gate_binding -> diagnostic:string -> (Chat_operation.t, Keeper_owner_error.error) result
 
 val direct_gate_binding : t -> operation_id:Chat_operation.Operation_id.t ->
@@ -590,7 +590,7 @@ val direct_preparation_wait : t -> operation_id:Chat_operation.Operation_id.t ->
   (Keeper_chat_preparation_wait.preparation_wait_observation option,Keeper_owner_error.error) result
 
 val wait_direct_preparation : t -> operation_id:Chat_operation.Operation_id.t ->
-  execution_digest:string -> observed:Keeper_semantic_execution.gate_checkpoint ->
+  execution_digest:Agent_core_sha256.t -> observed:Keeper_semantic_execution.gate_checkpoint ->
   failure:Agent_core.Error.t -> (Chat_operation.t,Keeper_owner_error.error) result
 (** Requires the inherited exact executing child and a positive typed guidance
     preparation failure. No generic Config/transport failure grants this action. *)
@@ -599,7 +599,7 @@ val wait_direct_preparation : t -> operation_id:Chat_operation.Operation_id.t ->
     Storage recovery may admit that same operation; reread its state and
     preparation wait before issuing another revision-checked retry. *)
 val retry_direct_preparation : t -> operation_id:Chat_operation.Operation_id.t ->
-  expected_revision:int64 -> execution_digest:string -> (Chat_operation.t,Keeper_owner_error.error) result
+  expected_revision:int64 -> execution_digest:Agent_core_sha256.t -> (Chat_operation.t,Keeper_owner_error.error) result
 
 val enter_direct_preparation : t -> operation_id:Keeper_chat_operation.Operation_id.t ->
-  execution_digest:string -> (unit,Keeper_owner_error.error) result
+  execution_digest:Agent_core_sha256.t -> (unit,Keeper_owner_error.error) result

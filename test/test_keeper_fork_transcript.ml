@@ -48,7 +48,8 @@ let envelope ?(channel="456") ?(speaker="789") ?root ~uid ~network ~event () =
    | _ -> Alcotest.fail "fixture source missing");
   check "no substituted user message"
     (Result.is_error (Keeper_fork_channel.validate ~keeper ~message:"changed" d));
-  let owner_mismatch = D.make address ~uid:d.uid ~digest:"other" ~source:d.source |> require in
+  let owner_mismatch =
+    D.make address ~uid:d.uid ~digest:(Agent_core_sha256.digest_string "other") ~source:d.source |> require in
   check "no borrowed operation digest"
     (Result.is_error (Keeper_fork_channel.validate ~keeper ~message owner_mismatch));
   let input : F.input =

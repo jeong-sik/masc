@@ -20,7 +20,7 @@ let defer_direct_input_wait store ~now ~operation_id ~execution_digest ~(waiting
     let* operation = Keeper_chat_operation_store.operation_or_unknown store.Keeper_chat_operation_store.db operation_id in
     let* execution = Keeper_chat_execution_record.direct_execution_with_db store.Keeper_chat_operation_store.db operation in
     match operation.state,Keeper_chat_execution_record.input_wait_state execution with
-    | Operation.Queued,Some expected when operation.execution_digest=execution_digest
+    | Operation.Queued,Some expected when Agent_core_sha256.equal operation.execution_digest execution_digest
         && Semantic.equal_input_wait expected waiting -> Ok operation
     | (Operation.Queued | Operation.Running _ | Operation.Succeeded _ | Operation.Failed _ | Operation.Cancelled _),(Some _ | None) ->
       Error (Keeper_chat_operation_store.Invalid_input "input wait does not match the original queued continuation") in
@@ -28,7 +28,7 @@ let defer_direct_input_wait store ~now ~operation_id ~execution_digest ~(waiting
   let* _ = Keeper_chat_operation_store.with_transaction store (fun () ->
     let* () = exact_owner () in
     let* operation = Keeper_chat_operation_store.operation_or_unknown store.Keeper_chat_operation_store.db operation_id in
-    if operation.execution_digest<>execution_digest then Error (Keeper_chat_operation_store.Invalid_input "input wait execution digest changed")
+    if not (Agent_core_sha256.equal operation.execution_digest execution_digest) then Error (Keeper_chat_operation_store.Invalid_input "input wait execution digest changed")
     else match operation.state with
     | Operation.Queued -> read_existing ()
     | Operation.Succeeded _ | Operation.Failed _ | Operation.Cancelled _ -> Error (Keeper_chat_operation_store.Not_running operation_id)
@@ -78,7 +78,7 @@ let prepare_direct_input_response store ~now ~operation_id ~execution_digest ~(i
   let* () = Keeper_chat_operation_store.ensure_open store in
   Keeper_chat_operation_store.with_transaction store (fun () ->
     let* operation = Keeper_chat_operation_store.operation_or_unknown store.Keeper_chat_operation_store.db operation_id in
-    if operation.execution_digest <> execution_digest then Error (Keeper_chat_operation_store.Invalid_input "input response intent execution digest changed")
+    if not (Agent_core_sha256.equal operation.execution_digest execution_digest) then Error (Keeper_chat_operation_store.Invalid_input "input response intent execution digest changed")
     else match operation.state with
     | Operation.Running _ | Operation.Succeeded _ | Operation.Failed _ | Operation.Cancelled _ ->
       Error (Keeper_chat_operation_store.Not_queued operation_id)
@@ -105,7 +105,7 @@ let resolve_direct_input_wait store ~now ~operation_id ~execution_digest
   let* () = Keeper_chat_operation_store.ensure_open store in
   Keeper_chat_operation_store.with_transaction store (fun () ->
     let* operation = Keeper_chat_operation_store.operation_or_unknown store.Keeper_chat_operation_store.db operation_id in
-    if operation.execution_digest <> execution_digest then Error (Keeper_chat_operation_store.Invalid_input "input response execution digest changed")
+    if not (Agent_core_sha256.equal operation.execution_digest execution_digest) then Error (Keeper_chat_operation_store.Invalid_input "input response execution digest changed")
     else match operation.state with
     | Operation.Running _ | Operation.Succeeded _ | Operation.Failed _ | Operation.Cancelled _ ->
       Error (Keeper_chat_operation_store.Not_queued operation_id)

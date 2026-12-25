@@ -9,9 +9,8 @@ let id_exn raw =
   | Error detail -> fail detail
 ;;
 
-let valid_digest_initial = String.make 64 'a'
-let valid_digest_edited = String.make 64 'b'
-let invalid_digest_short = String.make 63 'c'
+let digest_initial = Agent_core_sha256.digest_string "initial"
+let digest_edited = Agent_core_sha256.digest_string "edited"
 let initial_input = `Assoc [ "text", `String "initial" ]
 let edited_input = `Assoc [ "text", `String "edited" ]
 let source_json = `Assoc [ "kind", `String "dashboard"; "identity", `String "alice" ]
@@ -68,7 +67,7 @@ type state_spec =
 type cmd_spec =
   | Spec_start of bool
   | Spec_requeue
-  | Spec_edit of bool
+  | Spec_edit
   | Spec_move of bool
   | Spec_cancel of bool
   | Spec_succeed of bool * bool
@@ -78,7 +77,7 @@ type expected_outcome =
   | Exp_ok of
       { next_state : state_spec
       ; expected_input : Yojson.Safe.t option
-      ; expected_digest : string
+      ; expected_digest : Agent_core_sha256.t
       ; expected_sequence : int64
       }
   | Exp_err of Reducer.error
@@ -90,9 +89,9 @@ let mk_operation role state_spec : Operation.t =
     match role with
     | Spec_standalone -> op_id, None
     | Spec_leader ->
-      op_id, Some { Operation.execution_id = op_id; input_digest = valid_digest_initial }
+      op_id, Some { Operation.execution_id = op_id; input_digest = digest_initial }
     | Spec_member ->
-      member_id, Some { Operation.execution_id = op_id; input_digest = valid_digest_initial }
+      member_id, Some { Operation.execution_id = op_id; input_digest = digest_initial }
   in
   let state, input =
     match state_spec with
@@ -110,8 +109,8 @@ let mk_operation role state_spec : Operation.t =
   in
   { operation_id
   ; batch_membership
-  ; admission_digest = "admission-fixed"
-  ; execution_digest = valid_digest_initial
+  ; admission_digest = Agent_core_sha256.digest_string "admission"
+  ; execution_digest = digest_initial
   ; sequence = 5L
   ; source = source_json
   ; input
@@ -124,10 +123,8 @@ let mk_command = function
   | Spec_start true -> Reducer.Start { started_at = 120.0 }
   | Spec_start false -> Reducer.Start { started_at = -1.0 }
   | Spec_requeue -> Reducer.Requeue_continuation
-  | Spec_edit true ->
-    Reducer.Edit_queued { input = edited_input; execution_digest = valid_digest_edited }
-  | Spec_edit false ->
-    Reducer.Edit_queued { input = edited_input; execution_digest = invalid_digest_short }
+  | Spec_edit ->
+    Reducer.Edit_queued { input = edited_input; execution_digest = digest_edited }
   | Spec_move true -> Reducer.Move_queued { sequence = 42L }
   | Spec_move false -> Reducer.Move_queued { sequence = -1L }
   | Spec_cancel true -> Reducer.Cancel_queued { completed_at = 130.0 }
@@ -156,7 +153,7 @@ let independent_oracle role state_spec cmd_spec : expected_outcome =
          "message belongs to a shared execution; operate on batch_execution_id")
   | Spec_leader ->
     (match cmd_spec with
-     | Spec_edit _ ->
+     | Spec_edit ->
        Exp_err (Reducer.Invalid_input "shared execution input is already frozen")
      | _ ->
        (match cmd_spec, state_spec with
@@ -164,7 +161,7 @@ let independent_oracle role state_spec cmd_spec : expected_outcome =
           Exp_ok
             { next_state = Spec_running
             ; expected_input = Some initial_input
-            ; expected_digest = valid_digest_initial
+            ; expected_digest = digest_initial
             ; expected_sequence = 5L
             }
         | Spec_start false, Spec_queued ->
@@ -173,14 +170,14 @@ let independent_oracle role state_spec cmd_spec : expected_outcome =
           Exp_ok
             { next_state = Spec_queued
             ; expected_input = Some initial_input
-            ; expected_digest = valid_digest_initial
+            ; expected_digest = digest_initial
             ; expected_sequence = 5L
             }
         | Spec_move true, Spec_queued ->
           Exp_ok
             { next_state = Spec_queued
             ; expected_input = Some initial_input
-            ; expected_digest = valid_digest_initial
+            ; expected_digest = digest_initial
             ; expected_sequence = 42L
             }
         | Spec_move false, Spec_queued ->
@@ -189,7 +186,7 @@ let independent_oracle role state_spec cmd_spec : expected_outcome =
           Exp_ok
             { next_state = Spec_cancelled
             ; expected_input = None
-            ; expected_digest = valid_digest_initial
+            ; expected_digest = digest_initial
             ; expected_sequence = 5L
             }
         | Spec_cancel false, Spec_queued ->
@@ -204,7 +201,7 @@ let independent_oracle role state_spec cmd_spec : expected_outcome =
           Exp_ok
             { next_state = Spec_succeeded
             ; expected_input = None
-            ; expected_digest = valid_digest_initial
+            ; expected_digest = digest_initial
             ; expected_sequence = 5L
             }
         | Spec_fail (false, _), Spec_running ->
@@ -216,19 +213,19 @@ let independent_oracle role state_spec cmd_spec : expected_outcome =
           Exp_ok
             { next_state = Spec_failed
             ; expected_input = None
-            ; expected_digest = valid_digest_initial
+            ; expected_digest = digest_initial
             ; expected_sequence = 5L
             }
         | (Spec_start _ | Spec_move _ | Spec_cancel _), _ -> Exp_err Reducer.Not_queued
         | (Spec_requeue | Spec_succeed _ | Spec_fail _), _ -> Exp_err Reducer.Not_running
-        | Spec_edit _, _ -> assert false))
+        | Spec_edit, _ -> assert false))
   | Spec_standalone ->
     (match cmd_spec, state_spec with
      | Spec_start true, Spec_queued ->
        Exp_ok
          { next_state = Spec_running
          ; expected_input = Some initial_input
-         ; expected_digest = valid_digest_initial
+         ; expected_digest = digest_initial
          ; expected_sequence = 5L
          }
      | Spec_start false, Spec_queued ->
@@ -237,23 +234,21 @@ let independent_oracle role state_spec cmd_spec : expected_outcome =
        Exp_ok
          { next_state = Spec_queued
          ; expected_input = Some initial_input
-         ; expected_digest = valid_digest_initial
+         ; expected_digest = digest_initial
          ; expected_sequence = 5L
          }
-     | Spec_edit true, Spec_queued ->
+     | Spec_edit, Spec_queued ->
        Exp_ok
          { next_state = Spec_queued
          ; expected_input = Some edited_input
-         ; expected_digest = valid_digest_edited
+         ; expected_digest = digest_edited
          ; expected_sequence = 5L
          }
-     | Spec_edit false, Spec_queued ->
-       Exp_err (Reducer.Invalid_input "execution_digest must be lowercase SHA-256 hex")
      | Spec_move true, Spec_queued ->
        Exp_ok
          { next_state = Spec_queued
          ; expected_input = Some initial_input
-         ; expected_digest = valid_digest_initial
+         ; expected_digest = digest_initial
          ; expected_sequence = 42L
          }
      | Spec_move false, Spec_queued ->
@@ -262,7 +257,7 @@ let independent_oracle role state_spec cmd_spec : expected_outcome =
        Exp_ok
          { next_state = Spec_cancelled
          ; expected_input = None
-         ; expected_digest = valid_digest_initial
+         ; expected_digest = digest_initial
          ; expected_sequence = 5L
          }
      | Spec_cancel false, Spec_queued ->
@@ -277,7 +272,7 @@ let independent_oracle role state_spec cmd_spec : expected_outcome =
        Exp_ok
          { next_state = Spec_succeeded
          ; expected_input = None
-         ; expected_digest = valid_digest_initial
+         ; expected_digest = digest_initial
          ; expected_sequence = 5L
          }
      | Spec_fail (false, _), Spec_running ->
@@ -289,10 +284,10 @@ let independent_oracle role state_spec cmd_spec : expected_outcome =
        Exp_ok
          { next_state = Spec_failed
          ; expected_input = None
-         ; expected_digest = valid_digest_initial
+         ; expected_digest = digest_initial
          ; expected_sequence = 5L
          }
-     | (Spec_start _ | Spec_edit _ | Spec_move _ | Spec_cancel _), _ ->
+     | (Spec_start _ | Spec_edit | Spec_move _ | Spec_cancel _), _ ->
        Exp_err Reducer.Not_queued
      | (Spec_requeue | Spec_succeed _ | Spec_fail _), _ -> Exp_err Reducer.Not_running)
 ;;
@@ -310,7 +305,7 @@ let expected_state_value = function
   | Spec_cancelled -> Operation.Cancelled { completed_at = 130.0 }
 ;;
 
-let test_exhaustive_255_cell_matrix () =
+let test_exhaustive_240_cell_matrix () =
   let roles = [ Spec_standalone; Spec_leader; Spec_member ] in
   let states =
     [ Spec_queued; Spec_running; Spec_succeeded; Spec_failed; Spec_cancelled ]
@@ -319,8 +314,7 @@ let test_exhaustive_255_cell_matrix () =
     [ Spec_start false
     ; Spec_start true
     ; Spec_requeue
-    ; Spec_edit false
-    ; Spec_edit true
+    ; Spec_edit
     ; Spec_move false
     ; Spec_move true
     ; Spec_cancel false
@@ -360,7 +354,8 @@ let test_exhaustive_255_cell_matrix () =
                   true
                   (next.state = expected_state_value exp.next_state);
                 check bool "input policy applied" true (next.input = exp.expected_input);
-                check string "execution_digest" exp.expected_digest next.execution_digest;
+                check bool "execution_digest" true
+                  (Agent_core_sha256.equal exp.expected_digest next.execution_digest);
                 check int64 "sequence" exp.expected_sequence next.sequence;
                 check
                   bool
@@ -372,7 +367,8 @@ let test_exhaustive_255_cell_matrix () =
                   "immutable batch_membership"
                   true
                   (op.batch_membership = next.batch_membership);
-                check string "immutable admission_digest" op.admission_digest next.admission_digest;
+                check bool "immutable admission_digest" true
+                  (Agent_core_sha256.equal op.admission_digest next.admission_digest);
                 check bool "immutable source" true (op.source = next.source);
                 check (float 0.0) "immutable created_at" op.created_at next.created_at;
                 if Operation.is_terminal next.state
@@ -386,7 +382,7 @@ let test_exhaustive_255_cell_matrix () =
             cmds)
         states)
     roles;
-  check int "full 3x5x17 reducer matrix cells" 255 !count
+  check int "full 3x5x16 reducer matrix cells" 240 !count
 ;;
 
 let test_precedence_and_nonblank_preservation () =
@@ -446,23 +442,13 @@ let test_precedence_and_nonblank_preservation () =
      check string "failure.detail preserves original text" "  keep-detail  " detail
    | Ok _ -> fail "unexpected state or non-None input for Fail_running"
    | Error err -> fail (Reducer.error_to_string err));
-  (* Move_queued at sequence 0L is accepted; a 65-char digest is rejected. *)
+  (* Move_queued at sequence 0L is accepted. *)
   let queued = mk_operation Spec_standalone Spec_queued in
-  (match Reducer.apply queued (Reducer.Move_queued { sequence = 0L }) with
-   | Ok { sequence = 0L; state = Operation.Queued; input; _ } ->
-     check bool "Move_queued 0L preserves input" true (input = Some initial_input)
-   | Ok _ -> fail "unexpected operation shape for Move_queued 0L"
-   | Error err -> fail (Reducer.error_to_string err));
-  check
-    bool
-    "65-char overlong execution_digest rejected"
-    true
-    (Reducer.apply
-       queued
-       (Reducer.Edit_queued
-          { input = edited_input; execution_digest = String.make 65 'd' })
-     = Error
-         (Reducer.Invalid_input "execution_digest must be lowercase SHA-256 hex"))
+  match Reducer.apply queued (Reducer.Move_queued { sequence = 0L }) with
+  | Ok { sequence = 0L; state = Operation.Queued; input; _ } ->
+    check bool "Move_queued 0L preserves input" true (input = Some initial_input)
+  | Ok _ -> fail "unexpected operation shape for Move_queued 0L"
+  | Error err -> fail (Reducer.error_to_string err)
 ;;
 
 let () =
@@ -476,9 +462,9 @@ let () =
         ] )
     ; ( "reducer-matrix"
       , [ test_case
-            "exhaustive 255-cell (role x state x cmd) oracle"
+            "exhaustive 240-cell (role x state x cmd) oracle"
             `Quick
-            test_exhaustive_255_cell_matrix
+            test_exhaustive_240_cell_matrix
         ; test_case
             "precedence rules and untrimmed nonblank preservation"
             `Quick

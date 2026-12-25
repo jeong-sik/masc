@@ -13,7 +13,7 @@ val direct_gate_told : Keeper_chat_operation_store.t -> operation_id:Operation.O
     can still be made. A run that goes on takes it along: on another runtime,
     from a checkpoint, or with the native call that a server stop cut. *)
 
-val defer_direct_gate : Keeper_chat_operation_store.t -> now:float -> operation_id:Operation.Operation_id.t -> execution_digest:string ->
+val defer_direct_gate : Keeper_chat_operation_store.t -> now:float -> operation_id:Operation.Operation_id.t -> execution_digest:Agent_core_sha256.t ->
   waiting:Semantic.gate_wait -> (Operation.t, Keeper_chat_operation_store.error) result
 
 val resolve_direct_gate : Keeper_chat_operation_store.t -> now:float -> operation_id:Operation.Operation_id.t ->
@@ -27,7 +27,7 @@ val discharge_direct_gate : Keeper_chat_operation_store.t -> now:float -> operat
 
 val direct_gate_waits : Keeper_chat_operation_store.t -> ((Operation.Operation_id.t * Semantic.gate_wait_state) list, Keeper_chat_operation_store.error) result
 
-val defer_direct_gate_reconciliation : Keeper_chat_operation_store.t -> now:float -> operation_id:Operation.Operation_id.t -> execution_digest:string ->
+val defer_direct_gate_reconciliation : Keeper_chat_operation_store.t -> now:float -> operation_id:Operation.Operation_id.t -> execution_digest:Agent_core_sha256.t ->
   binding:Semantic.gate_binding -> diagnostic:string -> (Operation.t, Keeper_chat_operation_store.error) result
 
 val direct_gate_binding : Keeper_chat_operation_store.t -> operation_id:Operation.Operation_id.t -> (Semantic.gate_binding option, Keeper_chat_operation_store.error) result

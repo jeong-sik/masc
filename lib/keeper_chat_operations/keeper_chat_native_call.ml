@@ -15,7 +15,7 @@ let direct_native_call store ~operation_id =
 
 let apply_direct_native_call_with_db store ~now ~operation_id ~execution_digest change =
     let* operation = Keeper_chat_operation_store.operation_or_unknown store.Keeper_chat_operation_store.db operation_id in
-    let* () = if operation.execution_digest = execution_digest then Ok ()
+    let* () = if Agent_core_sha256.equal operation.execution_digest execution_digest then Ok ()
       else Error (Keeper_chat_operation_store.Invalid_input "native call operation digest changed") in
     match operation.state with
     | Operation.Queued | Operation.Succeeded _ | Operation.Failed _ | Operation.Cancelled _ -> Error (Keeper_chat_operation_store.Not_running operation_id)

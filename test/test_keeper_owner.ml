@@ -8178,7 +8178,7 @@ let test_input_writer_is_bound_to_child_and_predecessor () =
        (Keeper_owner.advance_autonomous_input_checkpoint owner ~writer:stale ~checkpoint:(checkpoint "stale"));
      refused "autonomous writer borrowed direct lane authority"
        (Keeper_owner.advance_direct_input_checkpoint owner ~writer ~operation_id:(operation_id "unowned")
-         ~execution_digest:"unowned" ~call_id:"unowned" ~observed:(checkpoint "wait") ~checkpoint:(checkpoint "wrong lane"));
+         ~execution_digest:(Agent_core_sha256.digest_string "unowned") ~call_id:"unowned" ~observed:(checkpoint "wait") ~checkpoint:(checkpoint "wrong lane"));
      ignore (Keeper_owner.advance_autonomous_input_checkpoint owner ~writer ~checkpoint:(checkpoint "consumed") |> owner_ok)) with
    | Ok (`Ran ()) -> ()
    | Ok (`Busy _ | `Interrupted) | Error _ -> fail "autonomous writer did not execute");

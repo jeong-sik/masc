@@ -122,13 +122,13 @@ let state_name = function
   | Cancelled _ -> State_name.Cancelled
 ;;
 
-type batch_membership = { execution_id : Operation_id.t; input_digest : string }
+type batch_membership = { execution_id : Operation_id.t; input_digest : Agent_core_sha256.t }
 
 type t =
   { operation_id : Operation_id.t
   ; batch_membership : batch_membership option
-  ; admission_digest : string
-  ; execution_digest : string
+  ; admission_digest : Agent_core_sha256.t
+  ; execution_digest : Agent_core_sha256.t
   ; sequence : int64
   ; source : Yojson.Safe.t
   ; input : Yojson.Safe.t option
@@ -178,8 +178,8 @@ let to_json_with_failure ~failure_fields operation =
      ; "operation_id", `String (Operation_id.to_string operation.operation_id)
      ; "sequence", `String (Int64.to_string operation.sequence)
      ; "created_at", `Float operation.created_at
-     ; "admission_digest", `String operation.admission_digest
-     ; "execution_digest", `String operation.execution_digest
+     ; "admission_digest", `String (Agent_core_sha256.to_hex operation.admission_digest)
+     ; "execution_digest", `String (Agent_core_sha256.to_hex operation.execution_digest)
      ; "source", operation.source
      ; ( "input"
        , match operation.input with
@@ -189,7 +189,7 @@ let to_json_with_failure ~failure_fields operation =
      @ (match operation.batch_membership with
         | None -> []
         | Some member -> ["batch_execution_id", `String (Operation_id.to_string member.execution_id);
-            "batch_input_digest", `String member.input_digest])
+            "batch_input_digest", `String (Agent_core_sha256.to_hex member.input_digest)])
      @ state_fields ~failure_fields operation)
 ;;
 
@@ -311,5 +311,5 @@ let execution_digest input =
 
 let admission_digest ~source ~input =
   canonical_json_string (`Assoc [ "source", source; "input", input ])
-  |> Result.map (fun text -> Agent_core_sha256.(digest_string text |> to_hex))
+  |> Result.map (fun text -> Agent_core_sha256.digest_string text)
 ;;

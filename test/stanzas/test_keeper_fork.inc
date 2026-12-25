@@ -1,7 +1,7 @@
 (test
  (name test_keeper_fork)
  (modules test_keeper_fork)
- (libraries masc.keeper_fork masc.keeper_scheduling_laws alcotest eio eio_main sqlite3 unix yojson))
+ (libraries masc.agent_core.digest masc.keeper_fork masc.keeper_scheduling_laws alcotest eio eio_main sqlite3 unix yojson))
 
 (test
  (name test_keeper_fork_intake)
@@ -11,7 +11,7 @@
 (test
  (name test_keeper_fork_routing)
  (modules test_keeper_fork_routing)
- (libraries alcotest masc masc.keeper_fork masc.keeper_registry masc.keeper_runtime masc.keeper_scheduling_laws unix yojson))
+ (libraries alcotest masc masc.agent_core.digest masc.keeper_fork masc.keeper_registry masc.keeper_runtime masc.keeper_scheduling_laws unix yojson))
 
 (test
  (name test_keeper_fork_radio)
@@ -64,7 +64,7 @@
 (test
  (name test_keeper_fork_observation)
  (modules test_keeper_fork_observation)
- (libraries masc masc.masc_types masc.keeper_fork masc.keeper_scheduling_laws
+ (libraries masc masc.agent_core.digest masc.masc_types masc.keeper_fork masc.keeper_scheduling_laws
   masc.fs_compat alcotest unix yojson))
 
 (test

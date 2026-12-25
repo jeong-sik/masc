@@ -133,7 +133,7 @@ let test_exact_idempotency_and_terminal_dedupe () =
   check
     string
     "wire projection keeps execution identity"
-    first.execution_digest
+    (Agent_core_sha256.to_hex first.execution_digest)
     Yojson.Safe.Util.(Operation.to_json first |> member "execution_digest" |> to_string);
   (match
      store_ok
@@ -220,9 +220,9 @@ let test_fifo_edit_move_cancel () =
     store_ok (Keeper_chat_operation_queue.edit_queued store ~operation_id:second_id ~input:(input "edited"))
   in
   check bool "admission digest stable after edit" true
-    (String.equal second.admission_digest edited.admission_digest);
+    (Agent_core_sha256.equal second.admission_digest edited.admission_digest);
   check bool "execution digest changes after edit" false
-    (String.equal second.execution_digest edited.execution_digest);
+    (Agent_core_sha256.equal second.execution_digest edited.execution_digest);
   let moved = store_ok (Keeper_chat_operation_queue.move_queued_to_end store ~now:3.5 ~operation_id:first_id) in
   check bool "move allocates a later sequence" true
     (Int64.compare moved.sequence first.sequence > 0);

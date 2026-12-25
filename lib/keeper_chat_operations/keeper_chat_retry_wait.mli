@@ -14,7 +14,7 @@ val direct_runtime_retry :
     input digest. Terminal, edited or mismatched input cannot authorize replay. *)
 
 val defer_direct_runtime_retry :
-  Keeper_chat_operation_store.t -> now:float -> operation_id:Operation.Operation_id.t -> execution_digest:string ->
+  Keeper_chat_operation_store.t -> now:float -> operation_id:Operation.Operation_id.t -> execution_digest:Agent_core_sha256.t ->
   continuation:Semantic.runtime_retry -> (Operation.t, Keeper_chat_operation_store.error) result
 (** Atomically preserve the original operation input and frozen checkpoint/runtime
     authority in the existing semantic journal, and return the same operation to
@@ -36,7 +36,7 @@ val update_direct_runtime_retry_wait :
     [false] when another transition has replaced or consumed the witness. *)
 
 val defer_direct_input_restart :
-  Keeper_chat_operation_store.t -> now:float -> operation_id:Operation.Operation_id.t -> execution_digest:string ->
+  Keeper_chat_operation_store.t -> now:float -> operation_id:Operation.Operation_id.t -> execution_digest:Agent_core_sha256.t ->
   restart:Semantic.input_restart -> (Operation.t, Keeper_chat_operation_store.error) result
 (** Return a running direct operation whose turn stalled before it saved any
     tool result to the queue, holding its admitted input, the run count and the

@@ -10,7 +10,8 @@ let diagnostic = "provider failed: " ^ sentinel ^ "; storage target=" ^ target
 
 let operation state : Operation.t =
   { operation_id; batch_membership = None
-  ; admission_digest = "admission"; execution_digest = "execution"
+  ; admission_digest = Agent_core_sha256.digest_string "admission"
+  ; execution_digest = Agent_core_sha256.digest_string "execution"
   ; sequence = 7L; source = `Assoc ["kind", `String "human"]
   ; input = None; state; created_at = 100. }
 ;;
@@ -87,7 +88,7 @@ let test_status_projection_keeps_state_and_drops_the_request () =
     @ failed
   in
   let batch =
-    ({ execution_id = operation_id; input_digest = "batch-input-digest" }
+    ({ execution_id = operation_id; input_digest = Agent_core_sha256.digest_string "batch input" }
      : Operation.batch_membership)
   in
   let carried_fact_names =

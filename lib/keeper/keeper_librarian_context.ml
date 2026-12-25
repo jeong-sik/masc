@@ -46,7 +46,7 @@ let stimulus_of_source (source : source) =
   then Some (Keeper_event_queue.stimulus_of_yojson source.content)
   else None
 let source_of_chat (operation : Keeper_chat_operation.t) =
-  { reference = Printf.sprintf "chat:%s:%s" (Keeper_chat_operation.Operation_id.to_string operation.operation_id) operation.execution_digest
+  { reference = Printf.sprintf "chat:%s:%s" (Keeper_chat_operation.Operation_id.to_string operation.operation_id) (Agent_core_sha256.to_hex operation.execution_digest)
   ; content = Keeper_chat_operation.to_json operation }
 (* Retain the exact source for replay and snapshot comparison. A model or
    reader only needs the channel coordinates stored within that source. *)

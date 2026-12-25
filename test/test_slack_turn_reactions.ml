@@ -61,8 +61,8 @@ let row id state : Op.t =
        | Ok id -> id
        | Error detail -> fail detail)
   ; batch_membership = None
-  ; admission_digest = "admission"
-  ; execution_digest = "execution"
+  ; admission_digest = Agent_core_sha256.digest_string "admission"
+  ; execution_digest = Agent_core_sha256.digest_string "execution"
   ; sequence = 0L
   ; source = `Null
   ; input = None

@@ -270,23 +270,23 @@ val advance_autonomous_input_checkpoint : allow_turn_reset:bool -> base_path:str
   (Keeper_owner.input_checkpoint_writer, command_error) result
 val advance_direct_input_checkpoint : allow_turn_reset:bool -> base_path:string -> keeper_name:string ->
   writer:Keeper_owner.input_checkpoint_writer -> operation_id:Keeper_chat_operation.Operation_id.t ->
-  execution_digest:string -> call_id:string -> observed:Keeper_checkpoint_ref.t ->
+  execution_digest:Agent_core_sha256.t -> call_id:string -> observed:Keeper_checkpoint_ref.t ->
   checkpoint:Keeper_checkpoint_ref.t -> (Keeper_owner.input_checkpoint_writer, command_error) result
 (** Writer capture uses admission lookup; durable reads and publication reach
     an existing stopping Owner so its draining child can record actual input. *)
 val bind_retired_input_cut : base_path:string -> keeper_name:string -> writer:Keeper_owner.input_checkpoint_writer ->
-  operation_id:Keeper_chat_operation.Operation_id.t -> execution_digest:string ->
+  operation_id:Keeper_chat_operation.Operation_id.t -> execution_digest:Agent_core_sha256.t ->
   observed:Keeper_native_call.state -> call:Keeper_native_call.t ->
   cut:Keeper_input_history_cut.binding -> (Keeper_owner.input_checkpoint_writer, command_error) result
 (** Admit a new call and the exact retired-response cut together. This requires
     the current direct child and refuses stopping/shutdown admission. *)
-val bind_direct_native_call : base_path:string -> keeper_name:string -> operation_id:Keeper_chat_operation.Operation_id.t -> execution_digest:string ->
+val bind_direct_native_call : base_path:string -> keeper_name:string -> operation_id:Keeper_chat_operation.Operation_id.t -> execution_digest:Agent_core_sha256.t ->
   observed:Keeper_native_call.state -> call:Keeper_native_call.t -> (unit, command_error) result
-val checkpoint_direct_native_call : base_path:string -> keeper_name:string -> operation_id:Keeper_chat_operation.Operation_id.t -> execution_digest:string ->
+val checkpoint_direct_native_call : base_path:string -> keeper_name:string -> operation_id:Keeper_chat_operation.Operation_id.t -> execution_digest:Agent_core_sha256.t ->
   call_id:string -> observed:Keeper_checkpoint_ref.t -> checkpoint:Keeper_checkpoint_ref.t -> (unit, command_error) result
-val terminal_direct_native_call : base_path:string -> keeper_name:string -> operation_id:Keeper_chat_operation.Operation_id.t -> execution_digest:string ->
+val terminal_direct_native_call : base_path:string -> keeper_name:string -> operation_id:Keeper_chat_operation.Operation_id.t -> execution_digest:Agent_core_sha256.t ->
   call_id:string -> disposition:Agent_core.Agent.execution_terminal_disposition -> (unit, command_error) result
-val defer_direct_checkpoint : base_path:string -> keeper_name:string -> operation_id:Keeper_chat_operation.Operation_id.t -> execution_digest:string ->
+val defer_direct_checkpoint : base_path:string -> keeper_name:string -> operation_id:Keeper_chat_operation.Operation_id.t -> execution_digest:Agent_core_sha256.t ->
   checkpoint:Keeper_semantic_execution.gate_checkpoint ->
   receipt_waits:Keeper_semantic_execution.receipt_obligation list -> (Keeper_owner.Chat_operation.t, command_error) result
 val receipt_arrived : base_path:string -> keeper_name:string -> request_id:string ->
@@ -330,14 +330,14 @@ val direct_runtime_retry : base_path:string -> keeper_name:string ->
   operation_id:Keeper_chat_operation.Operation_id.t ->
   (Keeper_semantic_execution.runtime_retry option, command_error) result
 val defer_direct_runtime_retry : base_path:string -> keeper_name:string ->
-  operation_id:Keeper_chat_operation.Operation_id.t -> execution_digest:string ->
+  operation_id:Keeper_chat_operation.Operation_id.t -> execution_digest:Agent_core_sha256.t ->
   continuation:Keeper_semantic_execution.runtime_retry -> retry_wait:Keeper_owner.runtime_retry_wait option ->
   (Keeper_chat_operation.t, command_error) result
 val resume_direct_runtime_retry : base_path:string -> keeper_name:string ->
   operation_id:Keeper_chat_operation.Operation_id.t -> observed:Keeper_semantic_execution.runtime_retry ->
   (unit, command_error) result
 val defer_direct_input_restart : base_path:string -> keeper_name:string ->
-  operation_id:Keeper_chat_operation.Operation_id.t -> execution_digest:string ->
+  operation_id:Keeper_chat_operation.Operation_id.t -> execution_digest:Agent_core_sha256.t ->
   restart:Keeper_semantic_execution.input_restart -> (Keeper_chat_operation.t, command_error) result
 val begin_direct_input_restart : base_path:string -> keeper_name:string ->
   operation_id:Keeper_chat_operation.Operation_id.t ->
@@ -472,7 +472,7 @@ val direct_gate_told : base_path:string -> keeper_name:string -> operation_id:Ke
   (Keeper_semantic_execution.gate_obligation option, command_error) result
 (** {!Keeper_chat_gate_wait.direct_gate_told}. *)
 val defer_direct_gate : base_path:string -> keeper_name:string -> operation_id:Keeper_chat_operation.Operation_id.t ->
-  execution_digest:string -> waiting:Keeper_semantic_execution.gate_wait -> (Keeper_chat_operation.t, command_error) result
+  execution_digest:Agent_core_sha256.t -> waiting:Keeper_semantic_execution.gate_wait -> (Keeper_chat_operation.t, command_error) result
 val resolve_direct_gate : base_path:string -> keeper_name:string -> operation_id:Keeper_chat_operation.Operation_id.t ->
   resolution:Keeper_semantic_execution.gate_resolution -> (Keeper_chat_operation.t, command_error) result
 val resume_direct_gate : base_path:string -> keeper_name:string -> operation_id:Keeper_chat_operation.Operation_id.t ->
@@ -480,7 +480,7 @@ val resume_direct_gate : base_path:string -> keeper_name:string -> operation_id:
 val discharge_direct_gate : base_path:string -> keeper_name:string -> operation_id:Keeper_chat_operation.Operation_id.t ->
   obligation:Keeper_semantic_execution.gate_obligation -> (unit, command_error) result
 
-val defer_direct_gate_reconciliation : base_path:string -> keeper_name:string -> operation_id:Keeper_chat_operation.Operation_id.t -> execution_digest:string ->
+val defer_direct_gate_reconciliation : base_path:string -> keeper_name:string -> operation_id:Keeper_chat_operation.Operation_id.t -> execution_digest:Agent_core_sha256.t ->
   binding:Keeper_semantic_execution.gate_binding -> diagnostic:string -> (Keeper_chat_operation.t, command_error) result
 
 val direct_gate_binding : base_path:string -> keeper_name:string -> operation_id:Keeper_chat_operation.Operation_id.t ->
@@ -495,12 +495,12 @@ val direct_preparation_wait : base_path:string -> keeper_name:string ->
   operation_id:Keeper_chat_operation.Operation_id.t ->
   (Keeper_chat_preparation_wait.preparation_wait_observation option,command_error) result
 val wait_direct_preparation : base_path:string -> keeper_name:string ->
-  operation_id:Keeper_chat_operation.Operation_id.t -> execution_digest:string ->
+  operation_id:Keeper_chat_operation.Operation_id.t -> execution_digest:Agent_core_sha256.t ->
   observed:Keeper_semantic_execution.gate_checkpoint -> failure:Agent_core.Error.t ->
   (Keeper_owner.Chat_operation.t,command_error) result
 val retry_direct_preparation : base_path:string -> keeper_name:string ->
-  operation_id:Keeper_chat_operation.Operation_id.t -> expected_revision:int64 -> execution_digest:string ->
+  operation_id:Keeper_chat_operation.Operation_id.t -> expected_revision:int64 -> execution_digest:Agent_core_sha256.t ->
   (Keeper_owner.Chat_operation.t,command_error) result
 
 val enter_direct_preparation : base_path:string -> keeper_name:string -> operation_id:Keeper_chat_operation.Operation_id.t ->
-  execution_digest:string -> (unit,command_error) result
+  execution_digest:Agent_core_sha256.t -> (unit,command_error) result

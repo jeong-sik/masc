@@ -62,13 +62,15 @@ let test_same_operation_survives_and_completes () = with_path (fun path ->
     check bool "same operation queued" true (queued.state = Operation.Queued);
     check bool "original input retained" true (queued.input = original.input);
     check bool "channel and thread retained" true (queued.source = original.source);
-    check string "same execution digest" original.execution_digest queued.execution_digest;
+    check bool "same execution digest" true
+      (Agent_core_sha256.equal original.execution_digest queued.execution_digest);
     assert_bound store retry;
     original.admission_digest) in
   with_open path (fun store ->
     check int "queued continuation is not interrupted" 0 (List.length (Keeper_chat_operation_settlement.settle_running_without_executor ~cause:Keeper_chat_operation_settlement.After_process_restart store ~now:20. |> ok));
     let claimed = claim store in
-    check string "same admission identity" admission_digest claimed.admission_digest;
+    check bool "same admission identity" true
+      (Agent_core_sha256.equal admission_digest claimed.admission_digest);
     check bool "attachments and instructions intact" true (claimed.input = Some input);
     assert_bound store retry;
     Keeper_chat_retry_wait.resume_direct_runtime_retry store ~now:21. ~operation_id ~observed:retry |> ok;
@@ -109,7 +111,7 @@ let test_interrupted_resumed_effects_are_not_replayed () = with_path (fun path -
 let test_binding_and_edit_refusal () = with_path (fun path -> with_open path (fun store ->
   let original = admitted store in
   rejected (Keeper_chat_retry_wait.defer_direct_runtime_retry store ~now:12. ~operation_id
-    ~execution_digest:(String.make 64 '0') ~continuation:(continuation ()));
+    ~execution_digest:(Agent_core_sha256.digest_string "different input") ~continuation:(continuation ()));
   check bool "wrong digest did not clear input" true ((current store).input = Some input);
   ignore (defer store original (continuation ()) |> ok);
   rejected (Keeper_chat_operation_queue.edit_queued store ~operation_id ~input:(`Assoc ["message", `String "different work"]));
@@ -721,8 +723,10 @@ let test_official_checkpoint_retains_session_input_and_cancel_boundary () = with
     let observed = current store in
     check bool "same admitted operation survives" true
       (Operation.Operation_id.equal first.operation_id observed.operation_id);
-    check string "same admission digest survives" first.admission_digest observed.admission_digest;
-    check string "same execution digest survives" first.execution_digest observed.execution_digest;
+    check bool "same admission digest survives" true
+      (Agent_core_sha256.equal first.admission_digest observed.admission_digest);
+    check bool "same execution digest survives" true
+      (Agent_core_sha256.equal first.execution_digest observed.execution_digest);
     check bool "original source and task payload survive" true
       (observed.source = first.source && observed.input = first.input);
     check bool "reopen preserves the official authority" true

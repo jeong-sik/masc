@@ -1913,7 +1913,8 @@ let asked_request ?dashboard_sender ?(account = "") ?workspace_id ?sender_keeper
     | Error detail -> failf "no source: %s" detail
   in
   { Keeper_chat_operation.operation_id = get (Keeper_operation_id.of_string "asked")
-  ; batch_membership = None; admission_digest = ""; execution_digest = ""; sequence = 1L
+  ; batch_membership = None; admission_digest = Agent_core_sha256.digest_string "admission"
+  ; execution_digest = Agent_core_sha256.digest_string "execution"; sequence = 1L
   ; source; input = None; state = Keeper_chat_operation.Queued; created_at = 1.0 }
 ;;
 

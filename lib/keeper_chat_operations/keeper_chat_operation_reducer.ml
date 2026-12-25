@@ -6,7 +6,7 @@ type command =
   | Requeue_continuation
   | Edit_queued of
       { input : Yojson.Safe.t
-      ; execution_digest : string
+      ; execution_digest : Agent_core_sha256.t
       }
   | Move_queued of { sequence : int64 }
   | Cancel_queued of { completed_at : float }
@@ -53,8 +53,9 @@ let command_to_laws = function
     Laws.Cmd_start
       (Result.is_ok (Operation.validate_timestamp ~field:"started_at" started_at))
   | Requeue_continuation -> Laws.Cmd_requeue_continuation
-  | Edit_queued { input = _; execution_digest } ->
-    Laws.Cmd_edit_queued (String.length execution_digest = 64)
+  | Edit_queued { input = _; execution_digest = _ } ->
+    (* The proven decision asks if the digest is well formed. A digest is. *)
+    Laws.Cmd_edit_queued true
   | Move_queued { sequence } ->
     Laws.Cmd_move_queued (Int64.compare sequence 0L >= 0)
   | Cancel_queued { completed_at } ->

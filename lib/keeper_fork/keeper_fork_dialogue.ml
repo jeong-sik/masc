@@ -24,7 +24,7 @@ type address =
 type t =
   { address : address
   ; uid : string
-  ; digest : string
+  ; digest : Agent_core_sha256.t
   ; source : Yojson.Safe.t
   }
 
@@ -53,7 +53,7 @@ let address ~route ~workspace ~channel ~speaker ~receiver ~message =
 
 let make address ~uid ~digest ~source =
   match source with
-  | `Assoc (_::_) when exact uid && exact digest -> Ok {address;uid;digest;source}
+  | `Assoc (_::_) when exact uid -> Ok {address;uid;digest;source}
   | _ -> Error "missing conversation identity"
 ;;
 
@@ -108,7 +108,8 @@ let reader a =
 let audience d = hash (`List [reader d.address; text d.uid])
 
 let to_json d =
-  `List [reader d.address; text d.address.message; text d.uid; text d.digest; d.source]
+  `List [reader d.address; text d.address.message; text d.uid;
+         text (Agent_core_sha256.to_hex d.digest); d.source]
 ;;
 
 let route_of_json = function
@@ -129,6 +130,8 @@ let of_json = function
            `String message; `String uid; `String digest; source] ->
     let* route = route_of_json encoded in
     let* target = address ~route ~workspace ~channel ~speaker ~receiver ~message in
+    let* digest = Agent_core_sha256.of_hex digest
+      |> Result.map_error (fun (_ : Agent_core_sha256.hex_error) -> "invalid conversation digest") in
     make target ~uid ~digest ~source
   | _ -> Error "invalid conversation envelope"
 ;;

@@ -21,7 +21,7 @@ val batch_membership :
   Sqlite3.stmt -> (Keeper_chat_operation.batch_membership, Keeper_chat_sqlite.Store_error.t) result
 
 val batch_member : Sqlite3.stmt ->
-  (Keeper_operation_id.t * Yojson.Safe.t option * string, Keeper_chat_sqlite.Store_error.t) result
+  (Keeper_operation_id.t * Yojson.Safe.t option * Agent_core_sha256.t, Keeper_chat_sqlite.Store_error.t) result
 
 val retained_batch_input : Sqlite3.stmt -> (Yojson.Safe.t, Keeper_chat_sqlite.Store_error.t) result
 

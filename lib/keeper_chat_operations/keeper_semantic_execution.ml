@@ -470,7 +470,7 @@ let validate_native_call ~id ~input_sha256 ~phase native_call =
   | No_native_call -> Ok ()
   | Active call | Terminal_unacknowledged (call, _) ->
     if Option.is_none (Scope_id.direct_operation_id id) then Error "native call requires a direct operation"
-    else if call.operation_digest <> Agent_core_sha256.to_hex input_sha256 then
+    else if not (Agent_core_sha256.equal call.operation_digest input_sha256) then
       Error "native call operation digest changed"
     else match phase, native_call with
       | (Preparing | Ready | Preparing_checkpoint _ | Preparation_wait _ | Suspended _), _ -> Error "native call has no running or terminal execution"
@@ -555,7 +555,6 @@ let append_native_history history call =
 
 let validate_native_history ~id ~input_sha256 ~native_call history =
   let module Ids = Set.Make (String) in
-  let operation_digest = Agent_core_sha256.to_hex input_sha256 in
   let rec validate call_ids locators = function
     | [] -> Ok ()
     | (reference : Keeper_native_call.history_ref) :: rest ->
@@ -563,7 +562,7 @@ let validate_native_history ~id ~input_sha256 ~native_call history =
           (Agent_core.Agent.execution_locator_to_yojson reference.locator) in
       if Option.is_none (Scope_id.direct_operation_id id) then
         Error "native history requires a direct operation"
-      else if reference.operation_digest <> operation_digest then
+      else if not (Agent_core_sha256.equal reference.operation_digest input_sha256) then
         Error "historical native operation digest changed"
       else if Ids.mem reference.call_id call_ids || Ids.mem locator locators then
         Error "native history repeats a call identity or locator"

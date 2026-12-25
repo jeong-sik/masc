@@ -43,14 +43,14 @@ let defer_direct_runtime_retry store ~now ~operation_id ~execution_digest ~conti
     let* operation = Keeper_chat_operation_store.operation_or_unknown store.Keeper_chat_operation_store.db operation_id in
     let* execution = Keeper_chat_execution_record.direct_execution_with_db store.Keeper_chat_operation_store.db operation in
     match operation.state, pending_retry execution with
-    | Operation.Queued, Some existing when String.equal operation.execution_digest execution_digest
+    | Operation.Queued, Some existing when Agent_core_sha256.equal operation.execution_digest execution_digest
         && Semantic.equal_runtime_retry existing continuation -> Ok operation
     | (Operation.Queued | Operation.Running _ | Operation.Succeeded _
        | Operation.Failed _ | Operation.Cancelled _), (Some _ | None) ->
       Error (Keeper_chat_operation_store.Integrity_error "direct continuation commit is not confirmed") in
   let result = Keeper_chat_operation_store.with_transaction store (fun () ->
     let* operation = Keeper_chat_operation_store.operation_or_unknown store.Keeper_chat_operation_store.db operation_id in
-    if not (String.equal operation.execution_digest execution_digest)
+    if not (Agent_core_sha256.equal operation.execution_digest execution_digest)
     then Error (Keeper_chat_operation_store.Invalid_input "direct continuation execution digest changed")
     else match operation.state with
     | Operation.Queued -> read_existing ()
@@ -129,14 +129,14 @@ let defer_direct_input_restart store ~now ~operation_id ~execution_digest ~resta
     let* operation = Keeper_chat_operation_store.operation_or_unknown store.Keeper_chat_operation_store.db operation_id in
     let* execution = Keeper_chat_execution_record.direct_execution_with_db store.Keeper_chat_operation_store.db operation in
     match operation.state, pending_input_restart execution with
-    | Operation.Queued, Some existing when String.equal operation.execution_digest execution_digest
+    | Operation.Queued, Some existing when Agent_core_sha256.equal operation.execution_digest execution_digest
         && Semantic.equal_input_restart existing restart -> Ok operation
     | (Operation.Queued | Operation.Running _ | Operation.Succeeded _
        | Operation.Failed _ | Operation.Cancelled _), (Some _ | None) ->
       Error (Keeper_chat_operation_store.Integrity_error "direct input restart commit is not confirmed") in
   let result = Keeper_chat_operation_store.with_transaction store (fun () ->
     let* operation = Keeper_chat_operation_store.operation_or_unknown store.Keeper_chat_operation_store.db operation_id in
-    if not (String.equal operation.execution_digest execution_digest)
+    if not (Agent_core_sha256.equal operation.execution_digest execution_digest)
     then Error (Keeper_chat_operation_store.Invalid_input "direct input restart execution digest changed")
     else match operation.state with
     | Operation.Queued -> read_existing ()

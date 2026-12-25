@@ -58,7 +58,8 @@ let test_a_stalled_turn_waits_then_runs_again_from_its_input () = with_path (fun
     let queued = defer store original (restart ~attempt:1 ~earliest_start:100.) |> ok in
     check bool "same operation back in the queue" true (queued.state = Operation.Queued);
     check bool "admitted input retained" true (queued.input = original.input);
-    check string "same execution digest" original.execution_digest queued.execution_digest;
+    check bool "same execution digest" true
+      (Agent_core_sha256.equal original.execution_digest queued.execution_digest);
     check bool "the restart names its attempt" true (waits_as_restart store ~attempt:1);
     check bool "the settlement of a deferred child finds the bound restart" true
       (match bound_restart store with Some bound -> bound.Semantic.attempt = 1 | None -> false);
@@ -135,7 +136,8 @@ let test_the_same_restart_commits_once () = with_path (fun path -> with_open pat
 let test_a_restart_needs_the_admitted_digest () = with_path (fun path -> with_open path (fun store ->
   ignore (admitted store);
   rejected (Keeper_chat_retry_wait.defer_direct_input_restart store ~now:12. ~operation_id
-    ~execution_digest:(String.make 64 '0') ~restart:(restart ~attempt:1 ~earliest_start:100.));
+    ~execution_digest:(Agent_core_sha256.digest_string "different input")
+    ~restart:(restart ~attempt:1 ~earliest_start:100.));
   check bool "the operation keeps running" true
     (match (current store).state with Operation.Running _ -> true | _ -> false)))
 

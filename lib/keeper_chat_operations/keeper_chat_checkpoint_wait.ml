@@ -37,7 +37,7 @@ let defer_direct_checkpoint_locked ~receipt_waits store ~now ~operation_id ~exec
     let* operation = Keeper_chat_operation_store.operation_or_unknown store.Keeper_chat_operation_store.db operation_id in
     let* execution = Keeper_chat_execution_record.direct_execution_with_db store.Keeper_chat_operation_store.db operation in
     match operation.state, pending_checkpoint execution with
-    | Operation.Queued, Some existing when String.equal operation.execution_digest execution_digest
+    | Operation.Queued, Some existing when Agent_core_sha256.equal operation.execution_digest execution_digest
         && Semantic.equal_gate_checkpoint existing checkpoint
         && owns_receipt_waits execution receipt_waits -> Ok operation
     | (Operation.Queued | Operation.Running _ | Operation.Succeeded _
@@ -45,7 +45,7 @@ let defer_direct_checkpoint_locked ~receipt_waits store ~now ~operation_id ~exec
       Error (Keeper_chat_operation_store.Integrity_error "direct continuation commit is not confirmed") in
   let result = Keeper_chat_operation_store.with_transaction store (fun () ->
     let* operation = Keeper_chat_operation_store.operation_or_unknown store.Keeper_chat_operation_store.db operation_id in
-    if not (String.equal operation.execution_digest execution_digest)
+    if not (Agent_core_sha256.equal operation.execution_digest execution_digest)
     then Error (Keeper_chat_operation_store.Invalid_input "direct continuation execution digest changed")
     else match operation.state with
     | Operation.Queued -> read_existing ()

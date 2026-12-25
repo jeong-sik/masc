@@ -6,7 +6,7 @@ type binding =
   { base_path : string
   ; keeper_name : string
   ; operation_id : Keeper_chat_operation.Operation_id.t
-  ; execution_digest : string
+  ; execution_digest : Agent_core_sha256.t
   ; session_dir : string
   ; session_id : string
   }

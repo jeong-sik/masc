@@ -16,7 +16,7 @@ val queue_cutoff : Keeper_owner_actor.t -> (float, Keeper_owner_error.error) res
 val defer :
   Keeper_owner_actor.t ->
   operation_id:Keeper_chat_operation.Operation_id.t ->
-  execution_digest:string ->
+  execution_digest:Agent_core_sha256.t ->
   continuation:Keeper_semantic_execution.runtime_retry ->
   retry_wait:Keeper_owner_command.runtime_retry_wait option ->
   (Keeper_chat_operation.t, Keeper_owner_error.error) result
@@ -24,7 +24,7 @@ val defer :
 val defer_input_restart :
   Keeper_owner_actor.t ->
   operation_id:Keeper_chat_operation.Operation_id.t ->
-  execution_digest:string ->
+  execution_digest:Agent_core_sha256.t ->
   restart:Keeper_semantic_execution.input_restart ->
   (Keeper_chat_operation.t, Keeper_owner_error.error) result
 

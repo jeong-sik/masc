@@ -20,7 +20,7 @@ type retry_witness =
   }
 
 type preparation_wait_intent =
-  { preparation_operation:Operation_id.t; preparation_digest:string;
+  { preparation_operation:Operation_id.t; preparation_digest:Agent_core_sha256.t;
     preparation_checkpoint:Keeper_semantic_execution.gate_checkpoint;
     preparation_failure:Agent_core.Error.t; preparation_child:Keeper_interrupt_token.t }
 

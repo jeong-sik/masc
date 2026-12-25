@@ -5,7 +5,7 @@ type api = New_input of { seed_message_count : int } | Continue_from_checkpoint
 type t = private
   { call_id : string
   ; runtime_id : string
-  ; operation_digest : string
+  ; operation_digest : Agent_core_sha256.t
   ; api : api
   ; seed_checkpoint : Keeper_checkpoint_ref.t
   ; checkpoint : Keeper_checkpoint_ref.t
@@ -20,7 +20,7 @@ type state =
 type history_ref = private
   { call_id : string
   ; runtime_id : string
-  ; operation_digest : string
+  ; operation_digest : Agent_core_sha256.t
   ; trace_id : Keeper_id.Trace_id.t
   ; locator : Agent_core.Agent.execution_locator
   }
@@ -48,7 +48,7 @@ val unknown_effect_disposition : Agent_core.Agent.execution_terminal_disposition
     it may have run without being settled. *)
 
 val create :
-  call_id:string -> runtime_id:string -> operation_digest:string -> api:api ->
+  call_id:string -> runtime_id:string -> operation_digest:Agent_core_sha256.t -> api:api ->
   seed_checkpoint:Keeper_checkpoint_ref.t -> locator:Agent_core.Agent.execution_locator ->
   (t, string) result
 

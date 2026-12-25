@@ -23,8 +23,8 @@ let insert_queued db operation =
     "INSERT INTO operations(operation_id, admission_digest, execution_digest, sequence, source_json, input_json, state, created_at, started_at, completed_at, outcome_ref, failure_kind, failure_detail) VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, NULL, NULL, NULL, NULL, NULL)"
     (fun stmt ->
        let* () = bind_text db stmt ~operation:"bind operation id" 1 (Id.to_string operation.operation_id) in
-       let* () = bind_text db stmt ~operation:"bind admission digest" 2 operation.admission_digest in
-       let* () = bind_text db stmt ~operation:"bind execution digest" 3 operation.execution_digest in
+       let* () = bind_text db stmt ~operation:"bind admission digest" 2 (Agent_core_sha256.to_hex operation.admission_digest) in
+       let* () = bind_text db stmt ~operation:"bind execution digest" 3 (Agent_core_sha256.to_hex operation.execution_digest) in
        let* () = bind_int64 db stmt ~operation:"bind operation sequence" 4 operation.sequence in
        let* () = bind_text db stmt ~operation:"bind operation source" 5 source_json in
        let* () = bind_text db stmt ~operation:"bind operation input" 6 input_json in
@@ -34,7 +34,7 @@ let insert_queued db operation =
 
 let same_admission expected observed =
   Id.equal expected.Operation.operation_id observed.Operation.operation_id
-  && String.equal expected.admission_digest observed.admission_digest
+  && Agent_core_sha256.equal expected.admission_digest observed.admission_digest
 ;;
 
 type batch_plan = { members : Id.t list; input : Yojson.Safe.t }
@@ -95,7 +95,6 @@ let submit ?priority store ~now ~operation_id ~source ~input =
   in
   let* execution_digest =
     Operation.execution_digest input
-    |> Result.map Agent_core_sha256.to_hex
     |> Result.map_error (fun detail -> Keeper_chat_operation_store.Invalid_input detail)
   in
   let* source_json = Keeper_chat_operation_store.canonical_json "source" source in
@@ -107,7 +106,7 @@ let submit ?priority store ~now ~operation_id ~source ~input =
     Keeper_chat_operation_store.with_transaction store (fun () ->
       let* existing = Keeper_chat_operation_store.get_with_db store.Keeper_chat_operation_store.db operation_id in
       match existing with
-      | Some operation when String.equal operation.admission_digest admission_digest ->
+      | Some operation when Agent_core_sha256.equal operation.admission_digest admission_digest ->
         let* operation = Keeper_chat_operation_store.project_batch_with_db store.Keeper_chat_operation_store.db operation in
         Ok (Existing operation)
       | Some _ -> Error (Keeper_chat_operation_store.Idempotency_conflict operation_id)
@@ -279,7 +278,6 @@ let freeze_batch_with_db db ~may_start ~select (head : Operation.t) =
       let* input_json = Keeper_chat_operation_store.canonical_json "batch input" plan.input in
       let* input = Rows.json_of_stored "batch input" input_json in
       let* execution_digest = Operation.execution_digest input
-        |> Result.map Agent_core_sha256.to_hex
         |> Result.map_error (fun detail -> Keeper_chat_operation_store.Invalid_input detail) in
       let* () = List.fold_left (fun result (position, (operation : Operation.t)) ->
         let* () = result in
@@ -288,7 +286,8 @@ let freeze_batch_with_db db ~may_start ~select (head : Operation.t) =
             let* () = bind_text db stmt ~operation:"bind member" 1 (Id.to_string operation.operation_id) in
             let* () = bind_text db stmt ~operation:"bind batch owner" 2 (Id.to_string head.operation_id) in
             let* () = bind_int64 db stmt ~operation:"bind position" 3 (Int64.of_int position) in
-            let* () = bind_text db stmt ~operation:"bind frozen digest" 4 operation.execution_digest in
+            let* () = bind_text db stmt ~operation:"bind frozen digest" 4
+              (Agent_core_sha256.to_hex operation.execution_digest) in
             let* input = Rows.required_option "batch member input" operation.input in
             let* original = Keeper_chat_operation_store.canonical_json "batch member input" input in
             let* () = bind_text db stmt ~operation:"bind frozen original" 5 original in
@@ -296,7 +295,7 @@ let freeze_batch_with_db db ~may_start ~select (head : Operation.t) =
       let* () = with_statement db ~operation:"freeze batch input"
         "UPDATE operations SET input_json = ?, execution_digest = ? WHERE operation_id = ? AND state = 'queued'" (fun stmt ->
           let* () = bind_text db stmt ~operation:"bind batch input" 1 input_json in
-          let* () = bind_text db stmt ~operation:"bind batch digest" 2 execution_digest in
+          let* () = bind_text db stmt ~operation:"bind batch digest" 2 (Agent_core_sha256.to_hex execution_digest) in
           let* () = bind_text db stmt ~operation:"bind batch owner" 3 (Id.to_string head.operation_id) in
           expect_done db stmt ~operation:"freeze batch input") in
       Ok { head with input = Some input; execution_digest; batch_membership = Some { Operation.execution_id = head.operation_id; input_digest = head.execution_digest } }
@@ -418,7 +417,6 @@ let edit_queued store ~operation_id ~input =
   let* () = Keeper_chat_operation_store.ensure_open store in
   let* execution_digest =
     Operation.execution_digest input
-    |> Result.map Agent_core_sha256.to_hex
     |> Result.map_error (fun detail -> Keeper_chat_operation_store.Invalid_input detail)
   in
   let* input_json = Keeper_chat_operation_store.canonical_json "input" input in
@@ -439,7 +437,8 @@ let edit_queued store ~operation_id ~input =
       "UPDATE operations SET input_json = ?, execution_digest = ? WHERE operation_id = ? AND state = 'queued'"
       (fun stmt ->
          let* () = bind_text store.Keeper_chat_operation_store.db stmt ~operation:"bind edited input" 1 input_json in
-         let* () = bind_text store.Keeper_chat_operation_store.db stmt ~operation:"bind edited digest" 2 execution_digest in
+         let* () = bind_text store.Keeper_chat_operation_store.db stmt ~operation:"bind edited digest" 2
+           (Agent_core_sha256.to_hex execution_digest) in
          let* () = bind_text store.Keeper_chat_operation_store.db stmt ~operation:"bind edited operation" 3 (Id.to_string operation_id) in
          let* () = expect_done store.Keeper_chat_operation_store.db stmt ~operation:"edit queued operation" in
          if Sqlite3.changes store.Keeper_chat_operation_store.db = 1 then Ok expected else Error (Keeper_chat_operation_store.Not_queued operation_id)))

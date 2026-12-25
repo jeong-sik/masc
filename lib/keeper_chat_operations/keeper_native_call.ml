@@ -6,7 +6,7 @@ type api = New_input of { seed_message_count : int } | Continue_from_checkpoint
 type t =
   { call_id : string
   ; runtime_id : string
-  ; operation_digest : string
+  ; operation_digest : Agent_core_sha256.t
   ; api : api
   ; seed_checkpoint : Ref.t
   ; checkpoint : Ref.t
@@ -25,12 +25,9 @@ let valid_component value = match Uuidm.of_string value with
   | Some uuid -> String.equal (Uuidm.to_string uuid) value
   | None -> false
 
-let valid_digest = String_util.is_lowercase_sha256_hex
-
 let create ~call_id ~runtime_id ~operation_digest ~api ~seed_checkpoint ~locator =
   let* () = if valid_component call_id then Ok () else Error "invalid native call directory identity" in
   let* () = if String.trim runtime_id <> "" then Ok () else Error "native call runtime is empty" in
-  let* () = if valid_digest operation_digest then Ok () else Error "invalid native operation digest" in
   let* () = match api with
     | New_input {seed_message_count} when seed_message_count < 0 -> Error "negative native seed length"
     | New_input _ | Continue_from_checkpoint -> Ok () in
@@ -45,7 +42,7 @@ let advance call ~observed ~checkpoint =
 
 let equal left right =
   left.call_id = right.call_id && left.runtime_id = right.runtime_id
-  && left.operation_digest = right.operation_digest && left.api = right.api
+  && Agent_core_sha256.equal left.operation_digest right.operation_digest && left.api = right.api
   && Ref.equal left.seed_checkpoint right.seed_checkpoint
   && Ref.equal left.checkpoint right.checkpoint
   && Yojson.Safe.equal (Agent.execution_locator_to_yojson left.locator)
@@ -88,7 +85,7 @@ let checkpoint_json (value : Ref.t) = `Assoc [
 
 let call_json call = `Assoc [
   "call_id", `String call.call_id; "runtime_id", `String call.runtime_id;
-  "operation_digest", `String call.operation_digest;
+  "operation_digest", `String (Agent_core_sha256.to_hex call.operation_digest);
   "api", (match call.api with
     | New_input {seed_message_count} -> `Assoc ["kind", `String "new_input"; "seed_message_count", `Int seed_message_count]
     | Continue_from_checkpoint -> `Assoc ["kind", `String "continue_from_checkpoint"]);
@@ -114,6 +111,10 @@ let exact keys = function
 let field key fields = List.assoc key fields
 let string key fields = match field key fields with `String value -> Ok value | _ -> Error ("native call " ^ key ^ " must be a string")
 let int key fields = match field key fields with `Int value -> Ok value | _ -> Error ("native call " ^ key ^ " must be an integer")
+let operation_digest ~invalid fields =
+  let* text = string "operation_digest" fields in
+  Agent_core_sha256.of_hex text
+  |> Result.map_error (fun (_ : Agent_core_sha256.hex_error) -> invalid)
 let checkpoint_of_json json =
   let* fields = exact ["trace_id"; "turn_count"; "sha256"] json in
   let* trace = string "trace_id" fields in
@@ -135,7 +136,7 @@ let call_of_json json =
   let* fields = exact ["call_id"; "runtime_id"; "operation_digest"; "api"; "seed_checkpoint"; "checkpoint"; "locator"] json in
   let* call_id = string "call_id" fields in
   let* runtime_id = string "runtime_id" fields in
-  let* operation_digest = string "operation_digest" fields in
+  let* operation_digest = operation_digest ~invalid:"invalid native operation digest" fields in
   let* api = api_of_json (field "api" fields) in
   let* seed_checkpoint = checkpoint_of_json (field "seed_checkpoint" fields) in
   let* checkpoint = checkpoint_of_json (field "checkpoint" fields) in
@@ -173,7 +174,7 @@ let unknown_effect_disposition =
 type history_ref =
   { call_id : string
   ; runtime_id : string
-  ; operation_digest : string
+  ; operation_digest : Agent_core_sha256.t
   ; trace_id : Keeper_id.Trace_id.t
   ; locator : Agent.execution_locator
   }
@@ -185,7 +186,7 @@ let history_ref (call : t) =
 
 let equal_history_ref (left : history_ref) (right : history_ref) =
   left.call_id = right.call_id && left.runtime_id = right.runtime_id
-  && left.operation_digest = right.operation_digest
+  && Agent_core_sha256.equal left.operation_digest right.operation_digest
   && Keeper_id.Trace_id.equal left.trace_id right.trace_id
   && Yojson.Safe.equal (Agent.execution_locator_to_yojson left.locator)
        (Agent.execution_locator_to_yojson right.locator)
@@ -193,7 +194,7 @@ let equal_history_ref (left : history_ref) (right : history_ref) =
 let history_ref_to_json (reference : history_ref) = `Assoc [
   "call_id", `String reference.call_id;
   "runtime_id", `String reference.runtime_id;
-  "operation_digest", `String reference.operation_digest;
+  "operation_digest", `String (Agent_core_sha256.to_hex reference.operation_digest);
   "trace_id", `String (Keeper_id.Trace_id.to_string reference.trace_id);
   "locator", Agent.execution_locator_to_yojson reference.locator]
 
@@ -201,11 +202,10 @@ let history_ref_of_json json =
   let* fields = exact ["call_id"; "runtime_id"; "operation_digest"; "trace_id"; "locator"] json in
   let* call_id = string "call_id" fields in
   let* runtime_id = string "runtime_id" fields in
-  let* operation_digest = string "operation_digest" fields in
+  let* operation_digest = operation_digest ~invalid:"invalid historical operation digest" fields in
   let* trace = string "trace_id" fields in
   let* trace_id = Keeper_id.Trace_id.of_string trace in
   let* locator = Agent.execution_locator_of_yojson (field "locator" fields) in
   if not (valid_component call_id) then Error "invalid historical native call identity"
   else if String.trim runtime_id = "" then Error "historical native runtime is empty"
-  else if not (valid_digest operation_digest) then Error "invalid historical operation digest"
   else Ok {call_id; runtime_id; operation_digest; trace_id; locator}

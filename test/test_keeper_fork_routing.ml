@@ -34,7 +34,7 @@ let test_operation_keys () =
 
 let test_memory () =
   let request a =
-    D.make a ~uid:"keeper" ~digest:"d" ~source:(`Assoc ["speaker",`String a.speaker])
+    D.make a ~uid:"keeper" ~digest:(Agent_core_sha256.digest_string "admission") ~source:(`Assoc ["speaker",`String a.speaker])
     |> Result.get_ok in
   let a = conversation slack in
   let b = conversation ~message:"10" slack in

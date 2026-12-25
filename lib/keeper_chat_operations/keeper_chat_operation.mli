@@ -64,13 +64,13 @@ end
 
 val state_name : state -> State_name.t
 
-type batch_membership = { execution_id : Operation_id.t; input_digest : string }
+type batch_membership = { execution_id : Operation_id.t; input_digest : Agent_core_sha256.t }
 
 type t =
   { operation_id : Operation_id.t
   ; batch_membership : batch_membership option
-  ; admission_digest : string
-  ; execution_digest : string
+  ; admission_digest : Agent_core_sha256.t
+  ; execution_digest : Agent_core_sha256.t
   ; sequence : int64
   ; source : Yojson.Safe.t
   ; input : Yojson.Safe.t option
@@ -125,7 +125,8 @@ val canonical_json
     non-finite floats. *)
 
 val canonical_json_string : Yojson.Safe.t -> (string, string) result
-val admission_digest : source:Yojson.Safe.t -> input:Yojson.Safe.t -> (string, string) result
+val admission_digest :
+  source:Yojson.Safe.t -> input:Yojson.Safe.t -> (Agent_core_sha256.t, string) result
 val execution_digest : Yojson.Safe.t -> (Agent_core_sha256.t, string) result
 val validate_timestamp : field:string -> float -> (unit, string) result
 val validate_nonblank : field:string -> string -> (string, string) result

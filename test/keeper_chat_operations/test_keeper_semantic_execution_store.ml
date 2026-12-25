@@ -12,7 +12,6 @@ let uuid n =
   match Uuidm.of_string (Printf.sprintf "00000000-0000-4000-8000-%012d" n) with
   | Some id -> id | None -> fail "invalid fixture UUID"
 let scope_id n = Scope.autonomous_admission (uuid n)
-let hash text = Agent_core_sha256.(digest_string text |> to_hex)
 let source ?(retentions = 0) n =
   Execution.source_member ~post_id:(Printf.sprintf "source-%d" n)
     ~admitted_revision:(Int64.of_int n) ~checkpoint_retentions:retentions
@@ -617,8 +616,8 @@ let test_input_survives_checkpoint_deferral_and_independent_work () =
     let cp = checkpoint () in
     let deferred = defer_checkpoint store ~now:21. claimed cp in
     let waiting = get store id in
-    check string "admission digest binds actual claimed input" claimed.execution_digest
-      (Agent_core_sha256.to_hex waiting.input_sha256);
+    check bool "admission digest binds actual claimed input" true
+      (Agent_core_sha256.equal claimed.execution_digest waiting.input_sha256);
     check bool "checkpoint keeps original request pending with admitted input" true
       (deferred.state = Chat.Queued && deferred.input = Some input);
     let b = claim store ~now:22. in
@@ -796,7 +795,7 @@ let test_preparation_wait_preserves_official_checkpoint ?(agent_core=false) ?ret
       assert_execution_error (Keeper_chat_preparation_wait.retry_direct_preparation store ~now:13. ~operation_id
         ~expected_revision:(Int64.pred waiting.revision) ~execution_digest:operation.execution_digest);
       assert_execution_error (Keeper_chat_preparation_wait.retry_direct_preparation store ~now:13. ~operation_id
-        ~expected_revision:waiting.revision ~execution_digest:(hash "another input"));
+        ~expected_revision:waiting.revision ~execution_digest:(Agent_core_sha256.digest_string "another input"));
       check bool "failed retry keeps exact blocked state" true
         (Keeper_chat_preparation_wait.direct_preparation_wait store ~operation_id |> store_ok = Some waiting);
       Option.iter Keeper_chat_operation_store.For_testing.fail_next_commit retry_fault;

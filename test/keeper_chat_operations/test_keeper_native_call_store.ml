@@ -515,7 +515,7 @@ let test_stale_checkpoint_digest_and_commit_readback () = with_store @@ fun _pat
   commit store operation (Native.Checkpoint {call_id; observed=checkpoint 1; checkpoint=checkpoint 2});
   rejected "stale checkpoint accepted" (mutate store operation (Native.Checkpoint {call_id; observed=checkpoint 1; checkpoint=checkpoint 3}));
   rejected "wrong operation digest accepted"
-    (Keeper_chat_native_call.update_direct_native_call store ~now:4. ~operation_id ~execution_digest:(String.make 64 'a')
+    (Keeper_chat_native_call.update_direct_native_call store ~now:4. ~operation_id ~execution_digest:(Agent_core_sha256.digest_string "another input")
        (Native.Terminal {call_id; disposition=disposition Agent.Retire}));
   (match Keeper_chat_operation_settlement.succeed_running store ~now:4. ~operation_id ~outcome_ref:"missing-core-receipt" with
    | Error Keeper_chat_operation_store.Native_call_unsettled -> ()

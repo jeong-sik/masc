@@ -6,7 +6,7 @@ module Operation = Keeper_chat_operation
 val direct_checkpoint : Keeper_chat_operation_store.t -> operation_id:Operation.Operation_id.t -> (Keeper_semantic_execution.gate_checkpoint option, Keeper_chat_operation_store.error) result
 
 val defer_direct_checkpoint : ?receipt_waits:Keeper_semantic_execution.receipt_obligation list -> Keeper_chat_operation_store.t -> now:float ->
-  operation_id:Operation.Operation_id.t -> execution_digest:string ->
+  operation_id:Operation.Operation_id.t -> execution_digest:Agent_core_sha256.t ->
   checkpoint:Keeper_semantic_execution.gate_checkpoint -> (Operation.t, Keeper_chat_operation_store.error) result
 (** With [receipt_waits], the same transaction first adds each of those requests
     to the execution (Await_receipt) and then ends the turn, so the turn waits

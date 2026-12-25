@@ -28,5 +28,5 @@ module For_testing : sig
 end
 
 val wait_preparation : base_path:string -> keeper_name:string ->
-  operation_id:Keeper_chat_operation.Operation_id.t -> execution_digest:string ->
+  operation_id:Keeper_chat_operation.Operation_id.t -> execution_digest:Agent_core_sha256.t ->
   failure:Agent_core.Error.t -> admission -> (unit,string) result

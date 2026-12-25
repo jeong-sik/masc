@@ -7,12 +7,12 @@ val direct_native_call : Keeper_chat_operation_store.t -> operation_id:Operation
   (Keeper_native_call.state, Keeper_chat_operation_store.error) result
 
 val update_direct_native_call : Keeper_chat_operation_store.t -> now:float -> operation_id:Operation.Operation_id.t ->
-  execution_digest:string -> Keeper_native_call.change -> (unit, Keeper_chat_operation_store.error) result
+  execution_digest:Agent_core_sha256.t -> Keeper_native_call.change -> (unit, Keeper_chat_operation_store.error) result
 (** Owner-serialized native-call identity and checkpoint CAS. Every change
     verifies the current direct-operation execution digest. *)
 
 val update_direct_input_checkpoint : ?allow_turn_reset:bool -> Keeper_chat_operation_store.t -> now:float ->
-  operation_id:Operation.Operation_id.t -> execution_digest:string ->
+  operation_id:Operation.Operation_id.t -> execution_digest:Agent_core_sha256.t ->
   call_id:string -> observed:Keeper_checkpoint_ref.t ->
   observed_input:Keeper_checkpoint_ref.t option -> checkpoint:Keeper_checkpoint_ref.t ->
   (Keeper_chat_input_checkpoint.input_checkpoint_update, Keeper_chat_operation_store.error) result
@@ -24,7 +24,7 @@ val update_direct_input_checkpoint : ?allow_turn_reset:bool -> Keeper_chat_opera
     readback alone is not confirmation and blind retry is not permitted. *)
 
 val bind_direct_input_checkpoint : Keeper_chat_operation_store.t -> now:float ->
-  operation_id:Operation.Operation_id.t -> execution_digest:string ->
+  operation_id:Operation.Operation_id.t -> execution_digest:Agent_core_sha256.t ->
   observed:Keeper_native_call.state -> call:Keeper_native_call.t ->
   observed_input:Keeper_checkpoint_ref.t option -> checkpoint:Keeper_checkpoint_ref.t ->
   (Keeper_chat_input_checkpoint.input_checkpoint_update, Keeper_chat_operation_store.error) result
@@ -34,4 +34,4 @@ val bind_direct_input_checkpoint : Keeper_chat_operation_store.t -> now:float ->
 
 val native_call_of_execution : Semantic.t option -> Keeper_native_call.state
 
-val apply_direct_native_call_with_db : Keeper_chat_operation_store.t -> now:float -> operation_id:Keeper_chat_operation.Operation_id.t -> execution_digest:string -> Keeper_native_call.change -> (Semantic.t, Keeper_chat_sqlite.Store_error.t) result
+val apply_direct_native_call_with_db : Keeper_chat_operation_store.t -> now:float -> operation_id:Keeper_chat_operation.Operation_id.t -> execution_digest:Agent_core_sha256.t -> Keeper_native_call.change -> (Semantic.t, Keeper_chat_sqlite.Store_error.t) result

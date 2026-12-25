@@ -6,7 +6,7 @@ val direct_input_wait : Keeper_chat_operation_store.t -> operation_id:Operation.
   (Keeper_semantic_execution.input_wait option, Keeper_chat_operation_store.error) result
 
 val defer_direct_input_wait : Keeper_chat_operation_store.t -> now:float -> operation_id:Operation.Operation_id.t ->
-  execution_digest:string -> waiting:Keeper_semantic_execution.input_wait -> (Operation.t, Keeper_chat_operation_store.error) result
+  execution_digest:Agent_core_sha256.t -> waiting:Keeper_semantic_execution.input_wait -> (Operation.t, Keeper_chat_operation_store.error) result
 (** Atomic original direct-operation input wait. The Owner must first validate
     its original child, trace and exact retained request. The transaction checks
     current input ownership, the execution digest and matching native Retire;
@@ -26,7 +26,7 @@ val direct_input_branch : Keeper_chat_operation_store.t -> operation_id:Operatio
 (** Read this exact operation's stored branch, never the trace's global head. *)
 
 val prepare_direct_input_response : Keeper_chat_operation_store.t -> now:float -> operation_id:Operation.Operation_id.t ->
-  execution_digest:string -> intent:Keeper_semantic_execution.input_response_intent ->
+  execution_digest:Agent_core_sha256.t -> intent:Keeper_semantic_execution.input_response_intent ->
   (unit, Keeper_chat_operation_store.error) result
 (** Record one response intent under the original queued operation/digest/wait,
     acknowledged native state and current input predecessor in one transaction.
@@ -40,7 +40,7 @@ val prepare_direct_input_response : Keeper_chat_operation_store.t -> now:float -
     uncertainty stays Error without readback-to-success or cleanup authority. *)
 
 val resolve_direct_input_wait : Keeper_chat_operation_store.t -> now:float -> operation_id:Operation.Operation_id.t ->
-  execution_digest:string -> installed:Keeper_semantic_execution.input_response_intent ->
+  execution_digest:Agent_core_sha256.t -> installed:Keeper_semantic_execution.input_response_intent ->
   (unit, Keeper_chat_operation_store.error) result
 (** The Owner first validates its exclusive response child and sealed physical
     installation receipt. One transaction consumes the exact queued wait and

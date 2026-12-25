@@ -129,7 +129,7 @@ let test_only_retired_native_can_wait () = with_path @@ fun path -> with_store p
 let test_stale_digest_and_checkpoint_refuse () = with_path @@ fun path -> with_store path @@ fun store ->
   let operation=admit store in retire store operation Agent.Retire;
   let before=native store in
-  (match Keeper_chat_input_wait.defer_direct_input_wait store ~now:6. ~operation_id:original ~execution_digest:"another digest" ~waiting with
+  (match Keeper_chat_input_wait.defer_direct_input_wait store ~now:6. ~operation_id:original ~execution_digest:(Agent_core_sha256.digest_string "another input") ~waiting with
    | Error (Keeper_chat_operation_store.Invalid_input _) -> () | _ -> fail "foreign digest permitted wait");
   let changed=checkpoint "same-turn different input" in
   (match Keeper_chat_input_checkpoint.update_input_checkpoint store ~observed:(Some owned) ~checkpoint:changed |> ok with
@@ -249,7 +249,7 @@ let test_response_advances_original_and_input_together () = with_path @@ fun pat
 let test_response_stale_wait_digest_and_input_refuse () = with_path @@ fun path -> with_store path @@ fun store ->
   let operation=admit store in retire store operation Agent.Retire;ignore (defer store operation waiting |> ok);
   prepare store operation (canonical waiting) |> ok;
-  rejected (Keeper_chat_input_wait.resolve_direct_input_wait store ~now:7. ~operation_id:original ~execution_digest:"foreign" ~installed:(canonical waiting));
+  rejected (Keeper_chat_input_wait.resolve_direct_input_wait store ~now:7. ~operation_id:original ~execution_digest:(Agent_core_sha256.digest_string "foreign") ~installed:(canonical waiting));
   let wrong=Semantic.input_wait ~checkpoint:owned ~pending:{pending with run_id="another-run"} |> value in
   rejected (respond store operation (canonical wrong));
   rejected (Semantic.input_response_intent ~waiting ~source:owned ~candidate:owned
@@ -359,7 +359,7 @@ let test_intent_conflicts_and_newer_input_preserve_facts () = with_path @@ fun p
     changed ~waiting ~source:(response_checkpoint 3 "another source") ~candidate:response_candidate ~response:response_intent.response;
     changed ~waiting ~source:response_source ~candidate:(response_checkpoint 3 "another candidate") ~response:response_intent.response;
     changed ~waiting:forged_wait ~source:response_source ~candidate:response_candidate ~response:response_intent.response];
-  rejected (Keeper_chat_input_wait.prepare_direct_input_response store ~now:8. ~operation_id:original ~execution_digest:"foreign" ~intent:response_intent);
+  rejected (Keeper_chat_input_wait.prepare_direct_input_response store ~now:8. ~operation_id:original ~execution_digest:(Agent_core_sha256.digest_string "foreign") ~intent:response_intent);
   let newer=response_checkpoint 4 "actual newer published global input" in
   (match Keeper_chat_input_checkpoint.update_input_checkpoint store ~observed:(Some owned) ~checkpoint:newer |> ok with
    | Keeper_chat_input_checkpoint.Input_checkpoint_updated -> () | Input_checkpoint_source_changed _ -> fail "new input fixture did not publish");
@@ -508,7 +508,7 @@ let branch_locator = Agent.execution_locator_of_yojson
   (`Assoc ["version",`Int 1;"run_id",`String "execution-run-direct-input-branch"]) |> value
 let bind_branch execution =
   let call=Native.create ~call_id:branch_call_id ~runtime_id:"native.primary"
-    ~operation_digest:(Agent_core_sha256.to_hex execution.Semantic.input_sha256)
+    ~operation_digest:execution.Semantic.input_sha256
     ~api:Native.Continue_from_checkpoint ~seed_checkpoint:response_candidate ~locator:branch_locator |> value in
   let execution=Semantic.update_native_call ~now:21. ~expected:Native.No_native_call ~replacement:(Native.Active call) execution
     |> Result.map_error Semantic.error_to_string |> value in

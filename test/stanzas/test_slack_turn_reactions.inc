@@ -6,6 +6,7 @@
  (libraries
   alcotest
   masc
+  masc.agent_core.digest
   masc.gate
   masc.keeper_chat_operations
   masc.keeper_operation_identity

@@ -87,8 +87,7 @@ let operation_record keeper_name operation_id state : Keeper_chat_operation.t =
   let input=`Assoc ["message",`String "unanswered request"] in
   {operation_id; batch_membership=None;
    admission_digest=Keeper_chat_operation.admission_digest ~source ~input |> Result.get_ok;
-   execution_digest=Keeper_chat_operation.execution_digest input |> Result.get_ok
-     |> Agent_core_sha256.to_hex;
+   execution_digest=Keeper_chat_operation.execution_digest input |> Result.get_ok;
    sequence=0L; source; input=None; created_at=1.; state}
 
 let failed_operation ?(kind = Keeper_chat_operation.Turn_cancelled) ?(completed_at = 42.)
@@ -971,7 +970,7 @@ let open_native_call () =
     |> Result.get_ok in
   Keeper_native_call.create ~call_id:"019a0010-1000-7000-8000-000000000040"
     ~runtime_id:"native.primary"
-    ~operation_digest:Agent_core_sha256.(to_hex (digest_string "input"))
+    ~operation_digest:(Agent_core_sha256.digest_string "input")
     ~api:Keeper_native_call.Continue_from_checkpoint ~seed_checkpoint ~locator
   |> Result.get_ok
 

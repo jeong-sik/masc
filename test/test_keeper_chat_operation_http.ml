@@ -991,8 +991,9 @@ let test_public_operation_source_integrity_tracks_actual_redaction () =
     let operation source : Keeper_owner.Chat_operation.t =
       let operation_id = match Keeper_owner.Chat_operation.Operation_id.of_string "peer-integrity" with
         | Ok id -> id | Error detail -> fail detail in
-      { operation_id; batch_membership=None; admission_digest="admission";
-        execution_digest="execution"; sequence=1L; source; input=None;
+      { operation_id; batch_membership=None;
+        admission_digest=Agent_core_sha256.digest_string "admission";
+        execution_digest=Agent_core_sha256.digest_string "execution"; sequence=1L; source; input=None;
         state=Queued; created_at=100. } in
     let project ~redaction source =
       Api.For_testing.public_operation_json ~redaction (operation source) in

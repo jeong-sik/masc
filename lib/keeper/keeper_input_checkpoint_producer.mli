@@ -32,7 +32,7 @@ val prepare : base_path:string -> keeper_name:string -> session_dir:string ->
     lineage. *)
 val bind_retired_input_cut : t -> cut:Keeper_input_history_cut.t ->
   seed:Keeper_checkpoint_store.exact_checkpoint_snapshot ->
-  operation_id:Keeper_chat_operation.Operation_id.t -> execution_digest:string ->
+  operation_id:Keeper_chat_operation.Operation_id.t -> execution_digest:Agent_core_sha256.t ->
   observed:Keeper_native_call.state -> call:Keeper_native_call.t -> (t, error) result
 (** Retain the verified cut, bind its actual seed, then atomically publish input
     ownership and the next native call. Failure never grants replay authority. *)
@@ -40,7 +40,7 @@ val publish_autonomous : t -> Keeper_turn_history.t -> (t, error) result
 (** Retain [history]'s checkpoint and publish it as the autonomous input
     wait's reference. A tail is retained as the whole history it continues. *)
 val publish_direct : t -> operation_id:Keeper_chat_operation.Operation_id.t ->
-  execution_digest:string -> call_id:string -> observed:Keeper_checkpoint_ref.t ->
+  execution_digest:Agent_core_sha256.t -> call_id:string -> observed:Keeper_checkpoint_ref.t ->
   Keeper_turn_history.t -> (t * Keeper_checkpoint_ref.t, error) result
 (** Retain [history]'s checkpoint durably, a tail as the whole history it
     continues, then publish with the captured Owner witness.

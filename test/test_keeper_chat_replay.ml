@@ -667,7 +667,8 @@ let test_a_quiet_stream_follows_the_operation () =
   let module Op = Keeper_owner.Chat_operation in
   let operation state : Op.t =
     { operation_id = Op.Operation_id.of_string "op-idle" |> Result.get_ok
-    ; batch_membership = None; admission_digest = ""; execution_digest = ""
+    ; batch_membership = None; admission_digest = Agent_core_sha256.digest_string "admission"
+    ; execution_digest = Agent_core_sha256.digest_string "execution"
     ; sequence = 0L; source = `Null; input = None; state; created_at = 0.0 }
   in
   let idle state =

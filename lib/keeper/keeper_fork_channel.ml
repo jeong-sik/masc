@@ -53,6 +53,6 @@ let make ~keeper ~address ~uid ~source ~message =
 
 let validate ~keeper ~message (d:D.t) =
   let* source,s,digest = checked ~keeper ~address:d.address ~source:d.source ~message in
-  if String.equal digest d.digest && source=d.source then Ok s
+  if Agent_core_sha256.equal digest d.digest && source=d.source then Ok s
   else Error "channel request changed after admission"
 ;;

@@ -8,7 +8,7 @@ type binding =
   { base_path : string
   ; keeper_name : string
   ; operation_id : Keeper_chat_operation.Operation_id.t
-  ; execution_digest : string
+  ; execution_digest : Agent_core_sha256.t
   ; session_dir : string
   ; session_id : string
   }
@@ -85,7 +85,7 @@ let load_checkpoint binding reference =
   load_checkpoint_snapshot binding reference |> Result.map Checkpoint.exact_snapshot_checkpoint
 
 let restore_checkpoints binding (call : Native.t) =
-  let* () = if call.operation_digest = binding.execution_digest then Ok ()
+  let* () = if Agent_core_sha256.equal call.operation_digest binding.execution_digest then Ok ()
     else Error "native call operation input changed" in
   let* seed = load_checkpoint binding call.seed_checkpoint in
   let* checkpoint = load_checkpoint binding call.checkpoint in
@@ -114,7 +114,7 @@ let execution_dir binding call_id =
     Ok Eio.Path.(fs / binding.session_dir / "native-executions" / call_id)
 
 let open_projection_using runtime binding (call : Native.t) =
-  let* () = if call.operation_digest = binding.execution_digest then Ok ()
+  let* () = if Agent_core_sha256.equal call.operation_digest binding.execution_digest then Ok ()
     else Error "native call operation input changed before journal inspection" in
   let* dir = execution_dir binding call.call_id in
   Agent.open_execution_projection ~runtime ~dir call.locator
@@ -256,7 +256,7 @@ let load ~binding =
      | Some terminal -> Ok (Terminal_pending (call, terminal.disposition))
      | None -> restore binding call |> Result.map (fun resumed -> Resume resumed))
   | Native.Terminal_unacknowledged (call, disposition) ->
-    let* () = if call.operation_digest = binding.execution_digest then Ok ()
+    let* () = if Agent_core_sha256.equal call.operation_digest binding.execution_digest then Ok ()
       else Error "terminal native call operation input changed" in
     Ok (Terminal_pending (call, disposition))
 
@@ -271,7 +271,7 @@ let authorize_incomplete_response_cut ~binding ~front ~checkpoint () =
   let* observed=state binding in
   let* source=match observed with
     | Native.Terminal_unacknowledged (call,{Agent.recovery=Retire;_}) ->
-      let* ()=if call.operation_digest=binding.execution_digest then Ok ()
+      let* ()=if Agent_core_sha256.equal call.operation_digest binding.execution_digest then Ok ()
         else Error "native call input changed before response cut" in
       load_checkpoint_snapshot binding call.checkpoint
     | No_native_call | Active _

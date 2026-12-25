@@ -800,7 +800,7 @@ let handle_get ~direct_request_index ~credential_request state request reqd = fu
                | None -> `Null
                | Some waiting -> `Assoc [
                    "expected_revision", `Intlit (Int64.to_string waiting.revision);
-                   "execution_digest", `String waiting.execution_digest;
+                   "execution_digest", `String (Agent_core_sha256.to_hex waiting.execution_digest);
                    "detail", `String (Keeper_secret_redaction.redact_text redaction waiting.waiting.detail)] in
              let json = match json with
                | `Assoc fields -> `Assoc (fields @ ["preparation_wait",preparation_wait])
@@ -888,7 +888,10 @@ let parse_preparation_retry body =
          | _ -> Error (invalid_input "expected_revision must be a non-negative int64"))
       | _ -> Error (invalid_input "expected_revision must be a non-negative int64") in
     let* execution_digest = match List.assoc "execution_digest" fields with
-      | `String value -> Ok value
+      | `String value ->
+        Agent_core_sha256.of_hex value
+        |> Result.map_error (fun error ->
+          invalid_input ("execution_digest: " ^ Agent_core_sha256.hex_error_to_string error))
       | _ -> Error (invalid_input "execution_digest must be a string") in
     Ok (expected_revision,execution_digest)
 ;;

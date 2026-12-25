@@ -3,7 +3,7 @@ open Result.Syntax
 module Semantic = Keeper_semantic_execution
 
 type preparation_wait_observation =
-  { revision : int64; execution_digest : string; waiting : Semantic.preparation_wait }
+  { revision : int64; execution_digest : Agent_core_sha256.t; waiting : Semantic.preparation_wait }
 
 let direct_preparation_wait store ~operation_id =
   let* () = Keeper_chat_operation_store.ensure_open store in
@@ -26,7 +26,7 @@ let wait_direct_preparation store ~now ~operation_id ~execution_digest ~observed
     let* waiting = direct_preparation_wait store ~operation_id in
     match operation.state, waiting with
     | Operation.Queued, Some waiting
-        when String.equal execution_digest waiting.execution_digest
+        when Agent_core_sha256.equal execution_digest waiting.execution_digest
           && Semantic.equal_gate_checkpoint observed waiting.waiting.checkpoint
           && String.equal detail waiting.waiting.detail -> Ok operation
     | (Operation.Queued | Operation.Running _ | Operation.Succeeded _
@@ -37,7 +37,7 @@ let wait_direct_preparation store ~now ~operation_id ~execution_digest ~observed
       Error (Keeper_chat_operation_store.Integrity_error "preparation wait commit is not confirmed") in
   let result = Keeper_chat_operation_store.with_transaction store (fun () ->
     let* operation = Keeper_chat_operation_store.operation_or_unknown store.Keeper_chat_operation_store.db operation_id in
-    if not (String.equal operation.execution_digest execution_digest)
+    if not (Agent_core_sha256.equal operation.execution_digest execution_digest)
     then Error (Keeper_chat_operation_store.Invalid_input "preparation wait execution digest changed")
     else match operation.state with
     | Operation.Queued -> read_confirmed ()
@@ -101,7 +101,7 @@ let enter_direct_preparation store ~now ~operation_id ~execution_digest =
   (* An uncertain admission write is never reconciled into client entry. *)
   Keeper_chat_operation_store.with_transaction store (fun () ->
     let* operation = Keeper_chat_operation_store.operation_or_unknown store.Keeper_chat_operation_store.db operation_id in
-    if not (String.equal operation.execution_digest execution_digest)
+    if not (Agent_core_sha256.equal operation.execution_digest execution_digest)
     then Error (Keeper_chat_operation_store.Invalid_input "preparation dispatch execution digest changed")
     else match operation.state with
     | Operation.Running _ ->
@@ -138,7 +138,7 @@ let retry_direct_preparation store ~now ~operation_id ~expected_revision ~execut
        | Some _ | None -> Error (Keeper_chat_operation_store.Integrity_error "preparation retry commit is not confirmed")) in
   let result = Keeper_chat_operation_store.with_transaction store (fun () ->
     let* operation = Keeper_chat_operation_store.operation_or_unknown store.Keeper_chat_operation_store.db operation_id in
-    if not (String.equal operation.execution_digest execution_digest)
+    if not (Agent_core_sha256.equal operation.execution_digest execution_digest)
     then Error (Keeper_chat_operation_store.Invalid_input "preparation retry execution digest changed")
     else match operation.state with
     | Operation.Running _ | Operation.Succeeded _ | Operation.Failed _ | Operation.Cancelled _ -> Error (Keeper_chat_operation_store.Not_queued operation_id)

@@ -19,13 +19,14 @@ type address = private
 type t = private
   { address : address
   ; uid : string
-  ; digest : string
+  ; digest : Agent_core_sha256.t
   ; source : Yojson.Safe.t
   }
 
 val address : route:route -> workspace:string -> channel:string -> speaker:string ->
   receiver:string -> message:string -> (address, string) result
-val make : address -> uid:string -> digest:string -> source:Yojson.Safe.t -> (t, string) result
+val make :
+  address -> uid:string -> digest:Agent_core_sha256.t -> source:Yojson.Safe.t -> (t, string) result
 val network : address -> string
 val operation : address -> string
 val slack_prefix : string

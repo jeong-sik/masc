@@ -32,6 +32,6 @@ val native_call_writer : Keeper_owner_actor.t -> string -> Keeper_owner_command.
 val update_native_call :
   Keeper_owner_actor.t ->
   operation_id:Keeper_chat_operation.Operation_id.t ->
-  execution_digest:string ->
+  execution_digest:Agent_core_sha256.t ->
   Keeper_native_call.change ->
   (unit, Keeper_owner_error.error) result

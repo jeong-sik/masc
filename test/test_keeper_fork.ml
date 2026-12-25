@@ -53,7 +53,7 @@ let dialogue ?(speaker="A") ?(team="home") ?(uid="u")
     else D.Slack {root;sender_team=Some team} in
   let address = D.address ~workspace:"studio" ~channel ~route ~message ~speaker ~receiver:"bot"
     |> Result.get_ok in
-  let envelope = D.make address ~uid ~digest:("event-" ^ message)
+  let envelope = D.make address ~uid ~digest:(Agent_core_sha256.digest_string ("event-" ^ message))
     ~source:(`Assoc ["author",`String speaker]) |> Result.get_ok in
   {(input message) with task=None;basis=None;parent=D.audience envelope;
    context="question-" ^ message;source=Dialogue envelope},envelope

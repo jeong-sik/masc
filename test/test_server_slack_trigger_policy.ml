@@ -2440,7 +2440,7 @@ let test_a_recovered_direct_message_stays_a_direct_message () =
   let replay = queued () in
   check bool "one unchanged admission after ACK loss" true
     (operation.source = replay.source && operation.input = replay.input
-     && String.equal operation.admission_digest replay.admission_digest);
+     && Agent_core_sha256.equal operation.admission_digest replay.admission_digest);
   check int "no ambient wake for an admitted DM" 0 (List.length (pending_queue base))
 
 let test_message_and_mention_keep_the_first_admission () =

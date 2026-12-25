@@ -68,7 +68,7 @@ type history_clear_writer =
 
 type input_response_writer =
   { response_child:Keeper_interrupt_token.t; response_operation:Operation_id.t;
-    response_digest:string; response_authority:Keeper_input_wait_response.authority }
+    response_digest:Agent_core_sha256.t; response_authority:Keeper_input_wait_response.authority }
 
 type input_checkpoint_writer =
   { input_trace : Keeper_id.Trace_id.t
@@ -83,12 +83,12 @@ type input_checkpoint_change =
       ; allow_turn_reset : bool
       }
   | Direct_input of
-      { operation_id : Operation_id.t; execution_digest : string; call_id : string
+      { operation_id : Operation_id.t; execution_digest : Agent_core_sha256.t; call_id : string
       ; observed : Keeper_checkpoint_ref.t; checkpoint : Keeper_checkpoint_ref.t
       ; allow_turn_reset : bool }
 
 type retired_input_cut =
-  { operation_id:Operation_id.t; execution_digest:string;
+  { operation_id:Operation_id.t; execution_digest:Agent_core_sha256.t;
     observed:Keeper_native_call.state; call:Keeper_native_call.t;
     cut:Keeper_input_history_cut.binding }
 
@@ -118,15 +118,15 @@ type _ command =
   | Apply_meta :
       Keeper_owner_reducer.meta_command * Keeper_input_birth.seed option
       -> (Keeper_meta_contract.keeper_meta option) command
-  | Enter_direct_preparation : {operation_id:Operation_id.t;execution_digest:string;child:Keeper_interrupt_token.t} ->
+  | Enter_direct_preparation : {operation_id:Operation_id.t;execution_digest:Agent_core_sha256.t;child:Keeper_interrupt_token.t} ->
       unit command
   | Wait_direct_preparation :
-      { operation_id:Operation_id.t; execution_digest:string;
+      { operation_id:Operation_id.t; execution_digest:Agent_core_sha256.t;
         observed:Keeper_semantic_execution.gate_checkpoint;
         failure:Agent_core.Error.t; child:Keeper_interrupt_token.t } ->
       Chat_operation.t command
   | Retry_direct_preparation :
-      { operation_id:Operation_id.t; expected_revision:int64; execution_digest:string } ->
+      { operation_id:Operation_id.t; expected_revision:int64; execution_digest:Agent_core_sha256.t } ->
       Chat_operation.t command
   | Begin_direct_input_response : {operation_id:Operation_id.t;
       observed:Keeper_semantic_execution.input_wait; child:Keeper_interrupt_token.t} ->
@@ -148,7 +148,7 @@ type _ command =
   | Bind_retired_input_cut : input_checkpoint_writer * retired_input_cut ->
       input_checkpoint_writer command
   | Update_direct_native_call :
-      {operation_id:Operation_id.t; execution_digest:string; change:Keeper_native_call.change} -> unit command
+      {operation_id:Operation_id.t; execution_digest:Agent_core_sha256.t; change:Keeper_native_call.change} -> unit command
   | Receipt_arrived :
       { request_id : string; resolution : Keeper_semantic_execution.receipt_resolution } ->
       Keeper_chat_receipts.receipt_resolution_outcome command
@@ -156,11 +156,11 @@ type _ command =
       { request_id : string; retain : unit -> (unit, string) result } ->
       Keeper_chat_receipts.receipt_resolution_outcome command
   | Defer_direct_runtime_retry :
-      { operation_id : Operation_id.t; execution_digest : string;
+      { operation_id : Operation_id.t; execution_digest : Agent_core_sha256.t;
         continuation : Keeper_semantic_execution.runtime_retry; retry_wait : runtime_retry_wait option } ->
       Chat_operation.t command
   | Defer_direct_input_restart :
-      { operation_id : Operation_id.t; execution_digest : string;
+      { operation_id : Operation_id.t; execution_digest : Agent_core_sha256.t;
         restart : Keeper_semantic_execution.input_restart } ->
       Chat_operation.t command
   | Resolve_direct_gate : {operation_id:Operation_id.t; resolution:Keeper_semantic_execution.gate_resolution} ->

@@ -120,7 +120,9 @@ let destination raw =
   (* What the message's own cleaner takes out of the link as it is written gets the
      marker of a value that is gone. A secret that shows only once the link is decoded
      goes out with it. *)
-  let uri = Uri.of_string (Secret_patterns.redact_text link) in
+  match Url_text.read (Secret_patterns.redact_text link) with
+  | None -> Private
+  | Some uri ->
   match Uri.scheme uri, Uri.host uri with
   | Some ("https" | "http"), Some host
     when host <> "" && not (Re.execp private_paths (Uri.pct_decode (Uri.path uri))) ->

@@ -63,12 +63,15 @@ val preflight_keeper_delegate :
     Core run that left the decision of its request open, so it ends the
     operation with the cause the Gate layer names, or with the detail of the
     record the Gate layer could not read. Both endings carry the run's
-    own error, so the turn failure is recorded whichever way it ends. *)
+    own error, so the turn failure is recorded whichever way it ends. A client
+    that refused to go on before it read the decision did no work that could
+    fail, so that request ends as {!Keeper_turn_outcome.Handed_to_next_turn}. *)
 type gate_ending =
   | Gate_continues
       (** No Gate was resumed, the run succeeded, or the request of an Agent
           Core run received its decision or takes it along: the turn goes on to
           settle or suspend. *)
+  | Gate_handed_over of string  (** Why the request does not go on itself. *)
   | Gate_ended of
       { run_error : Agent_core.Error.t
       ; ending : (Keeper_request_failure.cause, string) result
@@ -87,7 +90,7 @@ module For_testing : sig
       record that cannot be loaded. *)
   val gate_ending :
     failed_run_end:(run_error:Agent_core.Error.t -> 'admission ->
-                    (Keeper_request_failure.cause option, string) result) ->
+                    (Keeper_direct_gate_continuation.request_end, string) result) ->
     gate_resume:'admission option ->
     run_result:('ok, Agent_core.Error.t) result ->
     gate_ending

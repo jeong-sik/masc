@@ -112,15 +112,14 @@ let confirm_deferred a ~operation_id =
          Error (Keeper_chat_operation_store.Integrity_error "deferred operation is not queued")))
 ;;
 
-let settle_succeeded (a : Actor.t) ~operation_id ~policy ~outcome_ref =
+let settle_unfailed (a : Actor.t) ~write ~operation_id ~policy ~outcome_ref =
   Result.bind (settle_native_call a ~operation_id ~policy) (function
     | Runner.Native_call_left_for_restart_recovery ->
       left_for_restart a ~operation_id ~reported:"success"
     | Runner.Native_call_settleable ->
       let completed_at = a.now () in
       Store.write a ~label:"succeed running Keeper chat operation" (fun store ->
-        Keeper_chat_operation_settlement.succeed_running store
-          ~now:completed_at ~operation_id ~outcome_ref)
+        write store ~now:completed_at ~operation_id ~outcome_ref)
       |> Result.map (fun (_ : Chat_operation.t) ->
            match Actor.turn_in_flight a with
            | Some { Keeper_turn_slot.lane = Keeper_turn_slot.Chat_operation; started_at; _ } ->
@@ -188,10 +187,14 @@ let settle_execution (a : Actor.t) claimed_operation_id execution ~ended =
     Runner.active_native_call_policy ~owner_stopping:(Actor.stopping a) ~ended execution
   in
   match claimed_operation_id, execution with
-  | None, (Runner.Operation_deferred | Runner.Operation_succeeded _ | Runner.Operation_failed _) -> Ok ()
+  | None, (Runner.Operation_deferred | Runner.Operation_succeeded _ | Runner.Operation_handed_over _ | Runner.Operation_failed _) -> Ok ()
   | Some operation_id, Runner.Operation_deferred -> confirm_deferred a ~operation_id
   | Some operation_id, Runner.Operation_succeeded { outcome_ref } ->
-    settle_succeeded a ~operation_id ~policy ~outcome_ref
+    settle_unfailed a ~write:Keeper_chat_operation_settlement.succeed_running
+      ~operation_id ~policy ~outcome_ref
+  | Some operation_id, Runner.Operation_handed_over { outcome_ref } ->
+    settle_unfailed a ~write:Keeper_chat_operation_settlement.hand_over_running
+      ~operation_id ~policy ~outcome_ref
   | Some operation_id, Runner.Operation_failed failure ->
     settle_failed a ~operation_id ~policy ~preparation_wait failure
 ;;
@@ -211,7 +214,7 @@ let project_settlement a ~claimed_operation_id execution =
   | Ok operations ->
     let accepted = match operations with
       | [] -> Some execution
-      | first :: _ -> Runner.accepted_execution first
+      | first :: _ -> Runner.settled_execution ~reported:execution first
     in
     Option.iter (Store.project_execution a ~claimed_operation_id ~operations) accepted
 ;;

@@ -635,25 +635,34 @@ let test_gate_ending_keeps_the_run_error_when_the_session_is_unreadable () =
   (match ending (Error "session store unreadable") ~gate_resume:(Some ()) ~run_result:failed with
    | Keeper_turn.Gate_ended { run_error = kept; ending = Error "session store unreadable" } ->
      Alcotest.(check bool) "an unreadable session keeps the run's error" true (kept == run_error)
-   | Keeper_turn.Gate_ended _ | Keeper_turn.Gate_continues ->
+   | Keeper_turn.Gate_ended _ | Keeper_turn.Gate_handed_over _ | Keeper_turn.Gate_continues ->
      Alcotest.fail "an unreadable session record lost the ended Gate or its detail");
-  (match ending (Ok (Some cause)) ~gate_resume:(Some ()) ~run_result:failed with
+  (match ending (Ok (Keeper_direct_gate_continuation.Ends_with cause)) ~gate_resume:(Some ()) ~run_result:failed with
    | Keeper_turn.Gate_ended { run_error = kept; ending = Ok named } ->
      Alcotest.(check bool) "a named cause keeps the run's error" true (kept == run_error);
      Alcotest.(check bool) "the operation ends with the named cause" true (named == cause)
-   | Keeper_turn.Gate_ended _ | Keeper_turn.Gate_continues ->
+   | Keeper_turn.Gate_ended _ | Keeper_turn.Gate_handed_over _ | Keeper_turn.Gate_continues ->
      Alcotest.fail "a named Gate cause did not end the operation");
-  (match ending (Ok None) ~gate_resume:(Some ()) ~run_result:failed with
+  (match ending (Ok Keeper_direct_gate_continuation.Stays_open) ~gate_resume:(Some ())
+           ~run_result:failed with
    | Keeper_turn.Gate_continues -> ()
-   | Keeper_turn.Gate_ended _ -> Alcotest.fail "an Agent Core Gate ended instead of suspending");
-  Alcotest.(check int) "each failed resumed run asks the Gate layer once" 3 !calls;
+   | Keeper_turn.Gate_ended _ | Keeper_turn.Gate_handed_over _ ->
+     Alcotest.fail "an Agent Core Gate ended instead of suspending");
+  (match ending (Ok (Keeper_direct_gate_continuation.Goes_to_next_turn "the session moved on"))
+           ~gate_resume:(Some ()) ~run_result:failed with
+   | Keeper_turn.Gate_handed_over "the session moved on" -> ()
+   | Keeper_turn.Gate_handed_over _ | Keeper_turn.Gate_ended _ | Keeper_turn.Gate_continues ->
+     Alcotest.fail "a decision left to the next turn did not hand the request over");
+  Alcotest.(check int) "each failed resumed run asks the Gate layer once" 4 !calls;
   (match ending (Error "unused") ~gate_resume:None ~run_result:failed with
    | Keeper_turn.Gate_continues -> ()
-   | Keeper_turn.Gate_ended _ -> Alcotest.fail "a turn without a Gate ended as a Gate");
+   | Keeper_turn.Gate_ended _ | Keeper_turn.Gate_handed_over _ ->
+     Alcotest.fail "a turn without a Gate ended as a Gate");
   (match ending (Error "unused") ~gate_resume:(Some ()) ~run_result:(Ok ()) with
    | Keeper_turn.Gate_continues -> ()
-   | Keeper_turn.Gate_ended _ -> Alcotest.fail "a successful resumed run ended as failed");
-  Alcotest.(check int) "a turn without a failed resumed run does not ask the Gate layer" 3
+   | Keeper_turn.Gate_ended _ | Keeper_turn.Gate_handed_over _ ->
+     Alcotest.fail "a successful resumed run ended as failed");
+  Alcotest.(check int) "a turn without a failed resumed run does not ask the Gate layer" 4
     !calls
 
 let record_failed_turn ~config ~meta err =

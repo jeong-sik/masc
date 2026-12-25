@@ -5,14 +5,24 @@ val checkpoint : admission -> Agent_core.Checkpoint.t option
 val official_client : admission -> Keeper_semantic_execution.official_client_checkpoint option
 val resolution : admission -> Keeper_event_queue.hitl_resolution
 
+(** Why the Keeper's next turn takes a decision over from its request. *)
+type left_to_next_turn =
+  | Conversation_elsewhere of string
+      (** The conversation no longer stands where the request stopped in it, as
+          when another turn went on with it. Nothing failed. *)
+  | Could_not_go_on of string
+      (** The conversation, or the runtime for it, could not be read or saved. *)
+
 (** Why a request that waited for an approval does not go on, and who does. *)
 type not_resumed =
-  | Decision_unusable of string  (** nobody: the approval can no longer be used *)
-  | Request_ended of string
-      (** the Keeper's next turn: the decision is left to it *)
-
-val not_resumed_to_string : not_resumed -> string
-(** For the person who sent the request. It says whether to send it again. *)
+  | Wait_unreadable of string
+      (** not known: the store could not say whether the request waits at all *)
+  | Decision_unusable of string
+      (** nobody: the approval can no longer be used, so the person has to send
+          the request again *)
+  | Next_turn_goes_on of left_to_next_turn
+      (** the Keeper's next turn: the decision is left to it, and the request
+          ends without a failure *)
 
 val load : config:Workspace.config -> meta:Keeper_meta_contract.keeper_meta ->
   operation_id:Keeper_chat_operation.Operation_id.t -> session_dir:string ->
@@ -95,19 +105,26 @@ val finish_run : config:Workspace.config -> keeper_name:string ->
     The original output error is retained. A completed run whose decision cannot
     be settled ends with that error. *)
 
-(** The cause a failed official-client continuation ends its operation with.
-    Such a continuation cannot be suspended again: its lane returns no Agent
-    Core checkpoint and the failed resume left its session unsettled. The cause
-    is [Gate_session_full] when the session is durably [Vendor_session_full]
-    from this Gate's own resume, and the cause that [run_error] names otherwise.
-    Any other run ends its operation with that cause when it {!Left} the
-    decision, because a wait for a decided approval would be over at once.
-    Otherwise it is [None], and the request goes on or ends like any other. When
-    the client refused to go on before it read the decision, the cause says what
-    {!Request_ended} says. *)
+(** What a failed resumed run means for its request. *)
+type request_end =
+  | Stays_open  (** It goes on or ends like any other. *)
+  | Ends_with of Keeper_request_failure.cause
+  | Goes_to_next_turn of string
+      (** The client refused to go on before it read the decision, for the
+          reason given. As {!Conversation_elsewhere}: nothing failed at the
+          work. *)
+
+(** A failed official-client continuation cannot be suspended again: its lane
+    returns no Agent Core checkpoint and the failed resume left its session
+    unsettled. So it [Ends_with] [Gate_session_full] when the session is durably
+    [Vendor_session_full] from this Gate's own resume, [Goes_to_next_turn] when
+    the client refused it and {!Left} the decision, and otherwise [Ends_with]
+    the cause that [run_error] names. Any other run ends its request in the same
+    way when it {!Left} the decision, because a wait for a decided approval
+    would be over at once. Otherwise the request [Stays_open]. *)
 val failed_run_end : config:Workspace.config -> keeper_name:string ->
   run_error:Agent_core.Error.t -> admission * run_end ->
-  (Keeper_request_failure.cause option, string) result
+  (request_end, string) result
 
 (** The full-session decision {!failed_run_end} makes once the session is
     loaded: [Some] only

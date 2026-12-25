@@ -1418,7 +1418,9 @@ status: reference
   전이면 같은 thread에서 줄여 다시 보내는 재시도가 아직 가능하다.
   Gate 이어가기가 다른 이유로 실패해도 다시 걸 수 없다. 실패한 실행은
   checkpoint를 남기지 않고, 세션도 `Settled`가 아니다. 그래서 operation은 그
-  실패 원인 그대로 실패한다.
+  실패 원인 그대로 실패한다. 클라이언트가 결정을 읽기 전에 이어가기를 거절한 경우는
+  실패가 아니다. operation은 `Handed_to_next_turn`으로 끝나고, Keeper의 다음 턴이 그
+  결정을 받아 답한다.
   → [Keeper_direct_gate_continuation.failed_run_end](../../lib/keeper/keeper_direct_gate_continuation.mli)
 
 **Turn Configuration Error (턴 구성 오류)**

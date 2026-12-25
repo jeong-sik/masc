@@ -683,6 +683,7 @@ type turn_outcome =
 | Input_restart
 | Terminal_effect_settled
 | Awaiting_gate_approval
+| Handed_to_next_turn
 | No_visible_reply
 
 type media_disposition =
@@ -712,6 +713,7 @@ let reply_plan outcome text =
     ((match text with
       | Some value -> Waiting_text value
       | None -> Show_approval), Include_media)
+  | Handed_to_next_turn -> (No_body, Omit_media)
   | No_visible_reply -> (No_body, Include_media)
 
 (** val retire_settlement :

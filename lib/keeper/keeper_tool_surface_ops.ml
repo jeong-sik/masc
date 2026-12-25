@@ -737,6 +737,7 @@ let direct_reply_projection json =
        | Keeper_turn_outcome.Input_restart
        | Keeper_turn_outcome.Terminal_effect_settled
        | Keeper_turn_outcome.Awaiting_gate_approval
+       | Keeper_turn_outcome.Handed_to_next_turn
        | Keeper_turn_outcome.No_visible_reply ) as turn_outcome) ->
     Ok
       (Keeper_chat_blocks.connector_projection

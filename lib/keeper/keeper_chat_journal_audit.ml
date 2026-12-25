@@ -169,7 +169,7 @@ let is_sent_during_turn (row : Store.chat_message) =
    assistant row, and the post is not the answer. Every other ending owes an
    answer row or a settled effect, so there a lone post is a divergence. *)
 let ends_without_answer_row : Keeper_turn_outcome.t -> bool = function
-  | No_visible_reply | Input_restart -> true
+  | No_visible_reply | Input_restart | Handed_to_next_turn -> true
   | Visible_reply | Continuation_checkpoint | Terminal_effect_settled
   | Awaiting_gate_approval -> false
 ;;

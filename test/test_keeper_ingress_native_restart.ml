@@ -584,14 +584,14 @@ streaming = false
   if approved && child then (
     (match next_settled () with
      | Keeper_operation_runner.Operation_deferred -> ()
-     | Operation_succeeded _ -> fail "the operation did not stop for its review"
+     | Operation_succeeded _ | Operation_handed_over _ -> fail "the operation did not stop for its review"
      | Operation_failed {detail;_} -> fail detail);
     approve_review ~config ~meta root);
   if child || cut = Settled_result then (
     (match next_settled () with
      | Keeper_operation_runner.Operation_succeeded _ -> ()
      | Operation_failed {detail;_} -> fail detail
-     | Operation_deferred -> fail "fixture unexpectedly deferred");
+     | Operation_handed_over _ | Operation_deferred -> fail "fixture unexpectedly deferred");
     let operation = Registry.exact_operation ~base_path:root ~keeper_name operation_id |> require "final operation" |> Option.get in
     check bool "Owner committed the exact terminal receipt" true
       (match operation.state with

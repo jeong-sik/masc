@@ -113,6 +113,7 @@ let finalize
     | Keeper_turn_outcome.Continuation_checkpoint
     | Keeper_turn_outcome.Input_restart
     | Keeper_turn_outcome.Awaiting_gate_approval
+    | Keeper_turn_outcome.Handed_to_next_turn
     | Keeper_turn_outcome.No_visible_reply -> false
   in
   (* Who started the turn is not among the reasons: a turn nobody asked for

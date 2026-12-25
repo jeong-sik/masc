@@ -154,6 +154,7 @@ export type KeeperTurnOutcome =
   | 'input_restart'
   | 'external_effect_completed'
   | 'external_effect_pending'
+  | 'handed_to_next_turn'
   | 'no_visible_reply'
 
 type KeeperToolStreamOccurrence = {

@@ -8396,10 +8396,11 @@ let test_direct_gate_current_history_resume ?(through_cycle=false) ?(failed_prod
         check bool "the decision releases the request although its conversation is replaced" true
           (Option.is_some (Masc.Keeper_owner.claim_next_operation owner |> require "claim the decided request"));
         (match Gate.load ~config ~meta ~operation_id ~session_dir with
-         | Error (Gate.Request_ended _) -> ()
+         | Error (Gate.Next_turn_goes_on (Gate.Conversation_elsewhere _)) -> ()
+         | Error (Gate.Next_turn_goes_on (Gate.Could_not_go_on why) | Gate.Wait_unreadable why) -> fail why
          | Error (Gate.Decision_unusable _) -> fail "the replaced conversation cost the request its decision"
          | Ok _ -> fail "a later native session took the place of the original one");
-        check bool "the refused request keeps its answer, so the failed run ends it" true
+        check bool "the refused request keeps its answer for the next turn" true
           (match Registry.direct_gate_state ~base_path ~keeper_name ~operation_id |> require "refused wait" with
            | Some {Keeper_semantic_execution.resolution=Some _; _} -> true
            | Some {Keeper_semantic_execution.resolution=None; _} | None -> false));
@@ -8497,7 +8498,10 @@ let test_direct_gate_current_history_resume ?(through_cycle=false) ?(failed_prod
         match Gate.load ~config ~meta ~operation_id ~session_dir with
         | Ok (Some value) -> value
         | Ok None -> fail "missing Gate admission"
-        | Error why -> failf "admit current history: %s" (Gate.not_resumed_to_string why)
+        | Error
+            ( Gate.Wait_unreadable why | Gate.Decision_unusable why
+            | Gate.Next_turn_goes_on (Gate.Conversation_elsewhere why | Gate.Could_not_go_on why) ) ->
+          failf "admit current history: %s" why
       in
       let admission =
         match runtime_lane with
@@ -8694,10 +8698,7 @@ tools-support = false
          check bool "a request that the client refused leaves its decision to the next turn" true
            ((Gate.failed_run_end ~config ~keeper_name ~run_error:refusal (admission, Gate.Left)
              |> require "refused continuation end")
-            = Some (Keeper_request_failure.Turn_continuation_unpersisted
-                { stage = Keeper_request_failure.Continuation_load
-                ; detail = Gate.not_resumed_to_string
-                    (Gate.Request_ended (Refusal.to_string Refusal.Gate_continuation_unresumable)) }));
+            = Gate.Goes_to_next_turn (Refusal.to_string Refusal.Gate_continuation_unresumable));
          let waiting = Masc.Keeper_registry_event_queue.pending_selections_result ~base_path keeper_name
            |> require "wake before transmission" in
          List.iter (fun (selection : Keeper_event_queue_state.pending_selection) ->
@@ -8770,10 +8771,11 @@ tools-support = false
            let run_failure = (Keeper_request_failure.of_core_error failure).cause in
            match Gate.failed_run_end ~config ~keeper_name ~run_error:failure (admission, Gate.Left)
                  |> require "end of a resume refused for its size" with
-           | Some (Keeper_request_failure.Core {category=Agent_core.Error.Api_category; _} as cause) ->
+           | Gate.Ends_with (Keeper_request_failure.Core {category=Agent_core.Error.Api_category; _} as cause) ->
              check bool "operation ends with the refusal itself" true (cause = run_failure)
-           | Some _ -> fail "a refused Gate continuation ended with another cause than its refusal"
-           | None -> fail "a refused official-client Gate continuation was suspended again")
+           | Gate.Ends_with _ | Gate.Goes_to_next_turn _ ->
+             fail "a refused Gate continuation ended with another cause than its refusal"
+           | Gate.Stays_open -> fail "a refused official-client Gate continuation was suspended again")
          else (
          (match resumed.Masc.Keeper_codex_runtime.outcome.result with Ok _ -> () | Error e -> fail (Agent_core.Error.to_string e));
          if one_shot then (
@@ -8827,7 +8829,7 @@ tools-support = false
         (finish ~model_answered:false ~goes_on:true admission (Error run_error)
          = (Error run_error, Gate.Left));
       check bool "a run that left the decision ends the request" true
-        (end_of_a_failed_run (admission, Gate.Left) = Some run_failure);
+        (end_of_a_failed_run (admission, Gate.Left) = Gate.Ends_with run_failure);
       Gate.discharge ~config ~keeper_name ~operation_id ~user_message:"Finish the original research"
         ~checkpoint admission |> require "discharge only admitted evidence";
       Gate.discharge ~config ~keeper_name ~operation_id ~user_message:"Finish the original research"
@@ -8843,7 +8845,7 @@ tools-support = false
             (finish ~model_answered ~goes_on:true admission (Error run_error)
              = (Error run_error, Gate.Taken_along))) [ false; true ];
         check bool "its request does not end" true
-          (end_of_a_failed_run (admission, Gate.Taken_along) = None);
+          (end_of_a_failed_run (admission, Gate.Taken_along) = Gate.Stays_open);
         let delivery = Masc.Keeper_approval_queue.approved_resolution_delivery ~base_path ~id:approval_id
           |> require "approval after those runs" in
         check bool "none of these runs closed the approval" true (delivery.progress = Unspent);
@@ -8871,7 +8873,7 @@ tools-support = false
       check bool "the last run settles the approval and keeps its result" true
         (finish ~model_answered:(not used) ~goes_on:used admission ended = (ended, Gate.Received));
       check bool "a request that is past its approval may wait for the next one" true
-        (end_of_a_failed_run (admission, Gate.Received) = None));
+        (end_of_a_failed_run (admission, Gate.Received) = Gate.Stays_open));
       if not native_resume_refused then (
       check bool "all Gate obligations accounted" true
         ((Registry.direct_gate_obligations ~base_path ~keeper_name ~operation_id |> require "obligations") = []);

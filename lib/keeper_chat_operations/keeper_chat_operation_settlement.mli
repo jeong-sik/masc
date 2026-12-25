@@ -20,6 +20,18 @@ val succeed_running
   -> outcome_ref:string
   -> (Operation.t, Keeper_chat_operation_store.error) result
 
+val hand_over_running
+  :  Keeper_chat_operation_store.t
+  -> now:float
+  -> operation_id:Operation.Operation_id.t
+  -> outcome_ref:string
+  -> (Operation.t, Keeper_chat_operation_store.error) result
+(** {!succeed_running} for a request whose decision goes to the Keeper's next
+    turn. The operation is [Succeeded], because nothing failed and nobody has
+    to act on it. Its execution ends as {!Keeper_semantic_execution.Handed_over}
+    and still names the approval, so the intake of the next turn finds the
+    decision. Refused when the execution owes no approval. *)
+
 val fail_running
   :  ?issue:Connector_laws.issue
   -> Keeper_chat_operation_store.t

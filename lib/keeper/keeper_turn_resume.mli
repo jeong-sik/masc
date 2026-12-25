@@ -14,11 +14,17 @@ type t =
   | Gate_decision of Keeper_direct_gate_continuation.admission
       (** A turn that waited for an approval, now decided. *)
 
+type not_loaded =
+  | Unloadable of string  (** The operation fails, with this for the person. *)
+  | Handed_to_next_turn of Keeper_direct_gate_continuation.left_to_next_turn
+      (** {!Keeper_direct_gate_continuation.Next_turn_goes_on}, with its reason:
+          the operation ends without a failure. *)
+
 val load :
   config:Workspace.config ->
   meta:Keeper_meta_contract.keeper_meta ->
   binding:Keeper_direct_native_continuation.binding ->
-  (t * Keeper_direct_gate_continuation.admission option, string) result
+  (t * Keeper_direct_gate_continuation.admission option, not_loaded) result
 (** The operation of [binding] and the approval it takes along: the one that
     was decided, or one an earlier run read and did not use
     ({!Keeper_direct_gate_continuation.reload}). An operation on its admitted

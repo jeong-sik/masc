@@ -220,7 +220,8 @@ let run_call ~scenario root =
      on_execution_settled=(fun ~keeper_name:_ ~claimed_operation_id:_ ~operations:_ ~execution ->
        match execution with
        | Keeper_operation_runner.Operation_deferred -> ()
-       | Keeper_operation_runner.Operation_succeeded _ | Keeper_operation_runner.Operation_failed _ ->
+       | Keeper_operation_runner.Operation_succeeded _ | Keeper_operation_runner.Operation_handed_over _
+       | Keeper_operation_runner.Operation_failed _ ->
          Eio.Promise.resolve resolve_settled execution); on_interrupted_by_restart = (fun ~keeper_name:_ ~operations:_ -> ()); on_queued_operation_cancelled = (fun ~keeper_name:_ ~operations:_ -> ())} in
   Registry.install_from_store ~sw ~operation_runner:(Some runner)
     workspace |> require "install Owner" |> ignore;
@@ -236,7 +237,8 @@ let run_call ~scenario root =
       (fun () -> Eio.Promise.await settled) with
    | Keeper_operation_runner.Operation_succeeded _ -> ()
    | Keeper_operation_runner.Operation_failed {detail; _} -> fail detail
-   | Keeper_operation_runner.Operation_deferred -> fail "the operation stayed deferred");
+   | Keeper_operation_runner.Operation_handed_over _ | Keeper_operation_runner.Operation_deferred ->
+     fail "the operation stayed deferred");
   check bool "the Owner acknowledges the retired call" true
     (Keeper_native_call.equal_state Keeper_native_call.No_native_call (read_call ()));
   check (list string) "settlement leaves only what could not be removed"

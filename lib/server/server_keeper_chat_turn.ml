@@ -33,6 +33,7 @@ and queued_turn_failure_kind =
 
 and queued_turn_outcome =
   | Delivered of { outcome_ref : string }
+  | Handed_over of { outcome_ref : string }
   | Failed of
       { kind : queued_turn_failure_kind
       ; detail : string
@@ -104,12 +105,13 @@ let empty_reply_delivery_plan ~has_visible_blocks ~has_tool_calls =
    persisted without a second assistant row, even when the source run contains
    diagnostic prose. Pending control boundaries still preserve their words.
    An input restart has no words to keep: the operation runs again from its
-   input, and the row that answers is the next attempt's. *)
+   input, and the row that answers is the next attempt's. Neither has a request
+   that goes to the Keeper's next turn: that turn writes the answer. *)
 let control_turn_delivery ~turn_outcome ~spoken =
   match (turn_outcome : Keeper_turn_outcome.t), spoken with
   | (Continuation_checkpoint | Awaiting_gate_approval), spoken ->
     `Assistant_row (Option.value spoken ~default:"")
-  | (Terminal_effect_settled | Input_restart), _ -> `Tool_calls_only
+  | (Terminal_effect_settled | Input_restart | Handed_to_next_turn), _ -> `Tool_calls_only
   | (Visible_reply | No_visible_reply), spoken ->
     (* Reached by their own arms, which carry the same answer for words. *)
     `Assistant_row (Option.value spoken ~default:"")
@@ -894,11 +896,27 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
                    | Error _ as error -> error
                  in
                  let turn_outcome = canonical_reply.Server_keeper_chat_reply.turn_outcome in
+                 let hand_over () =
+                   Result.bind (persist_tool_calls_only ()) (fun () ->
+                     Result.map
+                       (fun () ->
+                          Some
+                            (Handed_over
+                               { outcome_ref =
+                                   Ids.Turn_ref.to_string
+                                     canonical_reply.Server_keeper_chat_reply.turn_ref
+                               }))
+                       (publish_tool_transcript_bindings tool_calls))
+                 in
                  let delivery_result =
                    match pending_direct_continuation () with
                    | Error detail -> Error detail
                    | Ok (Some _) ->
                      (match turn_outcome with
+                      | Keeper_turn_outcome.Handed_to_next_turn ->
+                        (* The stored wait stands until the Owner settles the
+                           request, so this end can meet it here. *)
+                        hand_over ()
                       | Keeper_turn_outcome.Awaiting_gate_approval
                         when String.trim visible_reply <> "" ->
                         (* The person was told something. With no row of it the
@@ -908,18 +926,20 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
                         append_queued_words_before_waiting_once ~content:visible_reply
                           ~turn_ref:canonical_reply.Server_keeper_chat_reply.turn_ref
                           ~tool_calls ?blocks ()
+                        |> delivered_after_persist
                       | Keeper_turn_outcome.Awaiting_gate_approval
                       | Keeper_turn_outcome.Continuation_checkpoint
                       | Keeper_turn_outcome.Input_restart
                       | Keeper_turn_outcome.Terminal_effect_settled
                       | Keeper_turn_outcome.Visible_reply
-                      | Keeper_turn_outcome.No_visible_reply -> persist_tool_calls_only ())
-                     |> delivered_after_persist
+                      | Keeper_turn_outcome.No_visible_reply ->
+                        persist_tool_calls_only () |> delivered_after_persist)
                    | Ok None ->
                    let spoken =
                      if String.trim visible_reply = "" then None else Some visible_reply
                    in
                    match turn_outcome, spoken with
+                   | Keeper_turn_outcome.Handed_to_next_turn, _ -> hand_over ()
                    | ( ( Keeper_turn_outcome.Continuation_checkpoint
                        | Keeper_turn_outcome.Input_restart
                        | Keeper_turn_outcome.Awaiting_gate_approval
@@ -1036,7 +1056,7 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
                         ~tool_name:"masc_keeper_msg"
                         ~start_time
                         detail
-                  | Some (Delivered _) | None ->
+                  | Some (Delivered _ | Handed_over _) | None ->
                       stage_completion
                         (Completion_terminal
                            { status = Server_keeper_chat_reply.Stream_done canonical_reply

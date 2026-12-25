@@ -157,8 +157,11 @@ when there is none. A record that leaves a field out is refused. One key is
 there only when it has something to say: a request that was cancelled or failed
 while its stop for an approval was only half saved has `unbound_approvals` in
 its settled phase, a list that is never empty. A build from before #62682
-refuses such a record. Earlier records are refused without conversion or
-inferred empty history.
+refuses such a record. A request that left its approved work to the Keeper's
+next turn has the terminal kind `handed_over`. A build from before #62858
+refuses such a record. One of them is enough for that build to refuse the
+Keeper's whole `chat-operations.sqlite3`. Earlier records are refused without
+conversion or inferred empty history.
 Both ordinary open paths check every semantic row, including settled records,
 and its indexed scope, revision and phase before configuring the existing
 database. Deployment preflight also reads every durable record. Refusal names

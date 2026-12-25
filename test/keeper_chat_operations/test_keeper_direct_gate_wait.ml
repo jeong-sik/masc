@@ -107,6 +107,8 @@ let test_an_ended_request_answers_for_its_approval () =
     with_store path (fun store ->
       let operation = admit store in
       check facts "it runs and has not stopped" (Some ("Running", false)) (shown path);
+      rejected (Keeper_chat_operation_settlement.hand_over_running store ~now:2. ~operation_id:original
+        ~outcome_ref:"it asked for no approval");
       suspend store operation |> ignore;
       check facts "it waits" (Some ("Queued", true)) (shown path);
       Keeper_chat_operation_settlement.cancel_queued store ~now:4. ~operation_id:original |> ok |> ignore;
@@ -130,8 +132,29 @@ let test_an_ended_request_answers_for_its_approval () =
     Keeper_chat_gate_wait.resume_direct_gate store ~now:5. ~operation_id:original ~waiting ~resolution |> ok;
     check facts "it goes on" (Some ("Running", true)) (shown path);
     Keeper_chat_gate_wait.discharge_direct_gate store ~now:6. ~operation_id:original ~obligation |> ok;
+    rejected (Keeper_chat_operation_settlement.hand_over_running store ~now:7. ~operation_id:original
+      ~outcome_ref:"nothing is left to hand over");
     Keeper_chat_operation_settlement.succeed_running store ~now:7. ~operation_id:original ~outcome_ref:"answered" |> ok |> ignore;
-    check facts "it finished" (Some ("Succeeded", false)) (shown path)))
+    check facts "it finished" (Some ("Succeeded", false)) (shown path)));
+  (* The conversation of the request cannot go on, before the run starts or when
+     its client refuses it. The request did not fail, it cannot be recorded as
+     answered, and the next turn still finds the decision under its name. *)
+  List.iter (fun started -> with_path (fun path ->
+    with_store path (fun store ->
+      let operation = admit store in
+      suspend store operation |> ignore;
+      let resolution = {Semantic.obligation; decision=Semantic.Gate_approved} in
+      Keeper_chat_gate_wait.resolve_direct_gate store ~now:4. ~operation_id:original ~resolution |> ok |> ignore;
+      claim store |> ignore;
+      if started then
+        Keeper_chat_gate_wait.resume_direct_gate store ~now:5. ~operation_id:original ~waiting ~resolution |> ok;
+      rejected (Keeper_chat_operation_settlement.succeed_running store ~now:6. ~operation_id:original
+        ~outcome_ref:"answered");
+      Keeper_chat_operation_settlement.hand_over_running store ~now:6. ~operation_id:original
+        ~outcome_ref:"left to the next turn" |> ok |> ignore);
+    with_store path (fun store ->
+      check facts "it was handed over" (Some ("Succeeded", true)) (shown path);
+      check bool "it does not come back" true (claim store = None)))) [ false; true ]
 
 let test_wait_restart_resolution decision () = with_path (fun path ->
   with_store path (fun store ->

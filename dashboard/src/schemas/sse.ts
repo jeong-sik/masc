@@ -142,6 +142,7 @@ const KEEPER_TURN_OUTCOMES = new Set([
   'input_restart',
   'external_effect_completed',
   'external_effect_pending',
+  'handed_to_next_turn',
   'no_visible_reply',
 ])
 

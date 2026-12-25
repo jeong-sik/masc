@@ -174,7 +174,8 @@ let run_phase ~child root =
       (fun () -> Eio.Promise.await settled) with
    | Keeper_operation_runner.Operation_succeeded _ when not child -> ()
    | Keeper_operation_runner.Operation_failed {detail; _} -> fail detail
-   | Keeper_operation_runner.Operation_succeeded _ | Keeper_operation_runner.Operation_deferred ->
+   | Keeper_operation_runner.Operation_succeeded _ | Keeper_operation_runner.Operation_handed_over _
+   | Keeper_operation_runner.Operation_deferred ->
      fail "the cut operation did not complete after the restart");
   check int "the restart sends the cut turn's provider request once" 1 !provider_calls;
   check bool "Owner acknowledges the new call" true

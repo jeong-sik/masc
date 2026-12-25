@@ -23,8 +23,12 @@ let operation_execution_of_outcome_with_ref ~failure_outcome_ref ~failure_issue
      | None -> failed ?outcome_ref:failure_outcome_ref Keeper_chat_operation.Turn_invariant
          "Owner operation returned no terminal turn outcome"
      | Some (Server_keeper_chat_turn.Delivered { outcome_ref }) ->
+       (match delivery with
+        | Ok () -> Keeper_operation_runner.Operation_succeeded { outcome_ref }
+        | Error detail -> failed ~outcome_ref Keeper_chat_operation.Delivery_failed detail)
+     | Some (Server_keeper_chat_turn.Handed_over { outcome_ref }) ->
        match delivery with
-       | Ok () -> Keeper_operation_runner.Operation_succeeded { outcome_ref }
+       | Ok () -> Keeper_operation_runner.Operation_handed_over { outcome_ref }
        | Error detail -> failed ~outcome_ref Keeper_chat_operation.Delivery_failed detail)
   | Ok (Keeper_chat_operation.Succeeded _ | Keeper_chat_operation.Failed _ | Keeper_chat_operation.Cancelled _) ->
     failed Keeper_chat_operation.Turn_invariant "claimed operation was already terminal"
@@ -36,6 +40,11 @@ let operation_execution_of_outcome ~failure_issue ~operation_state ~pending_cont
     ~pending_continuation
     ~outcome
     ~delivery
+
+(* What a Keeper that asked reads when the request ends this way. *)
+let delegate_goes_on_alone =
+  "This request ended without an answer. The Keeper goes on with the decision in its next turn, \
+   so there is no need to send the request again."
 
 type operation_wire_projection_mode =
   | Adapter_projects
@@ -593,18 +602,26 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_operation_runner.o
                        | Error _, _ -> prior
                        | Ok (), result -> result) (Ok ()) member_ids)
                  in
+                 let handed_over (details : Keeper_chat_events.reply_details) =
+                   Keeper_turn_outcome.equal details.turn_outcome
+                     Keeper_turn_outcome.Handed_to_next_turn
+                 in
                  let rec loop reply =
                    match Keeper_chat_run_signal.read events with
                    | Keeper_chat_run_signal.Closed ->
                      settle_delivery (Error no_terminal_before_close)
-                   | Keeper_chat_run_signal.Reply details ->
-                     loop (Keeper_chat_run_signal.visible_text details)
+                   | Keeper_chat_run_signal.Reply details -> loop (Some details)
                    | Keeper_chat_run_signal.Finished ->
-                     (match pending_continuation () with
-                      | Ok (Some _) -> settle_delivery (Ok ())
-                      | Error detail -> settle_delivery (Error detail)
-                      | Ok None -> commit
-                          (match reply with
+                     (match reply, pending_continuation () with
+                      | Some details, _ when handed_over details ->
+                        (* The next turn answers people. The Keeper that asked
+                           gets nothing more on this request, so it is told
+                           now. *)
+                        commit (Keeper_event_queue.Delegate_failed delegate_goes_on_alone)
+                      | (Some _ | None), Ok (Some _) -> settle_delivery (Ok ())
+                      | (Some _ | None), Error detail -> settle_delivery (Error detail)
+                      | (Some _ | None), Ok None -> commit
+                          (match Option.bind reply Keeper_chat_run_signal.visible_text with
                            | Some reply -> Keeper_event_queue.Delegate_replied reply
                            | None -> Keeper_event_queue.Delegate_no_reply))
                    | Keeper_chat_run_signal.Failed { message; _ } ->
@@ -799,6 +816,22 @@ let publish_settled_operation ~base_path ~keeper_name ~turn_failure_seq
         close)
     (operation_run_close ~base_path ~keeper_name operation)
 
+(* The decision of a handed-over request becomes a turn's only when the request
+   has ended ([Keeper_heartbeat_stimulus_intake.row_owner]). The wake that came
+   with the decision is spent by then, so without this one the Keeper finds the
+   decision when something else wakes it. The decision itself is on its queue
+   row: a Keeper that cannot be woken now takes it from there later. *)
+let wake_for_handed_over_decision ~base_path ~keeper_name =
+  match
+    Keeper_registry.wakeup_running ~intent:Keeper_registry.Hitl_resolution ~base_path keeper_name
+  with
+  | Keeper_registry.Signaled -> ()
+  | Keeper_registry.Deferred_unregistered | Keeper_registry.Deferred_not_running _
+  | Keeper_registry.Deferred_lifecycle _ ->
+    Log.Keeper.info ~keeper_name
+      "the decision of a handed-over request waits until the Keeper runs again"
+;;
+
 (* The Owner supplies the committed batch. Looking it up through admission
    here would fail during shutdown and re-enter the actor while it is settling.
    Projection errors leave the immutable failure available for restart; the
@@ -812,7 +845,8 @@ let on_operation_execution_settled ~base_path ~keeper_name ~claimed_operation_id
        The same failure explains every operation in this batch. *)
     let failure_detail =
       match execution with
-      | Keeper_operation_runner.Operation_succeeded _ | Keeper_operation_runner.Operation_deferred -> None
+      | Keeper_operation_runner.Operation_succeeded _ | Keeper_operation_runner.Operation_handed_over _
+      | Keeper_operation_runner.Operation_deferred -> None
       | Keeper_operation_runner.Operation_failed { detail; _ } ->
         let masked () =
           let redaction = Keeper_secret_redaction.snapshot ~base_path ~keeper_name in
@@ -849,7 +883,14 @@ let on_operation_execution_settled ~base_path ~keeper_name ~claimed_operation_id
            | Error error -> log_pending error; None)
       in
       publish_settled_operation ~base_path ~keeper_name ~turn_failure_seq operation)
-      operations
+      operations;
+    match execution with
+    | Keeper_operation_runner.Operation_handed_over _ ->
+      wake_for_handed_over_decision ~base_path ~keeper_name
+    (* A run that failed can leave its decision too. Waking for it would start
+       the next turn on the provider that has just failed. *)
+    | Keeper_operation_runner.Operation_succeeded _ | Keeper_operation_runner.Operation_deferred
+    | Keeper_operation_runner.Operation_failed _ -> ()
 ;;
 
 (* A queue cancel runs no turn, so it journals nothing and has no failure to

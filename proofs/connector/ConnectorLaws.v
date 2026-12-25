@@ -1056,10 +1056,12 @@ Proof. split; [reflexivity|intros; reflexivity]. Qed.
 
 (** A checkpoint and an approval wait close the run that produced the files.
     The run that continues will not announce them again, so they leave with
-    this one. A restart discards the run's payload. *)
+    this one. A restart discards the run's payload. A request that goes to the
+    Keeper's next turn has nothing to send: that turn answers. *)
 Inductive turn_outcome :=
   | Visible_reply | Continuation_checkpoint | Input_restart
-  | Terminal_effect_settled | Awaiting_gate_approval | No_visible_reply.
+  | Terminal_effect_settled | Awaiting_gate_approval | Handed_to_next_turn
+  | No_visible_reply.
 Inductive media_disposition := Include_media | Omit_media.
 
 (** [text] has already passed the producer's nonblank check. A visible answer
@@ -1086,7 +1088,7 @@ Definition reply_plan {A : Type} (outcome : turn_outcome) (text : option A)
   | Awaiting_gate_approval =>
       (match text with Some value => Waiting_text value | None => Show_approval end,
        Include_media)
-  | Input_restart | Terminal_effect_settled => (No_body, Omit_media)
+  | Input_restart | Terminal_effect_settled | Handed_to_next_turn => (No_body, Omit_media)
   end.
 
 (** Restarting an attempt retires its attachments but does not revoke a
@@ -1120,7 +1122,8 @@ Proof. intros A [] []; simpl; intuition discriminate. Qed.
 
 Theorem silent_without_media_exact : forall A outcome (text : option A),
   reply_plan outcome text = (No_body, Omit_media) <->
-  outcome = Input_restart \/ outcome = Terminal_effect_settled.
+  outcome = Input_restart \/ outcome = Terminal_effect_settled \/
+  outcome = Handed_to_next_turn.
 Proof. intros A [] []; simpl; intuition discriminate. Qed.
 
 Theorem retry_keeps_decision : forall A (settled : option (A * media_disposition)),

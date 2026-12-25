@@ -295,8 +295,7 @@ let delete (t : R.t) request ~user_id =
             (Authz_principal_event.to_body
                (Authz_principal_event.Deleted
                   { user_id = target_id; identity = principal.identity }))
-          ~on_ok:(fun () ->
-            { R.status = R.No_content_204; headers = [ "cache-control", "no-store" ]; body = "" })))
+          ~on_ok:(fun () -> R.no_content)))
 ;;
 
 (* ---- what one person may do ---- *)

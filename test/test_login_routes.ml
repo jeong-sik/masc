@@ -712,9 +712,10 @@ let auth_lines_since since_seq =
     (Log.Ring.recent ~limit:50 ~module_filter:"Auth" ~since_seq ())
 ;;
 
-(* Every refusal that is a 403 reads the same to the person, so the server log
-   is where the operator reads which refusal it was. One line names the provider and
-   the refusal, and no line holds a value of the person or of the invitation. *)
+(* Every 401 and every 403 of a sign-in reads the same to the person, so the
+   server log is where the operator reads which refusal it was. One line names
+   the provider and the refusal, and no line holds a value of the person, of
+   the invitation or of the provider's answer. *)
 let a_refused_login_is_logged_by_name () =
   with_installation (fun t ->
     let logged label ~status ~provider_name ~refusal ~private_values run =
@@ -753,7 +754,27 @@ let a_refused_login_is_logged_by_name () =
       ~provider_name:"Google"
       ~refusal:"admission_refused/invitation_consumed"
       ~private_values:[ "google-sub-2"; admin_token; "invite-admin" ]
-      (fun () -> sign_in ~fields:invited t (browser ()) R.Google ~who:2))
+      (fun () -> sign_in ~fields:invited t (browser ()) R.Google ~who:2);
+    let b = browser () in
+    let code_, (_ : string) =
+      sign_in_at_google t.providers ~sub:"google-sub-3" (location (start t b R.Google))
+    in
+    logged
+      "a callback with another state"
+      ~status:401
+      ~provider_name:"Google"
+      ~refusal:(T.open_error_to_string T.State_differs)
+      ~private_values:[ "google-sub-3"; code_ ]
+      (fun () -> callback t b R.Google [ "state", "other"; "code", code_ ]);
+    let b = browser () in
+    let state = param (Uri.of_string (location (start t b R.Github))) "state" in
+    logged
+      "the person declined"
+      ~status:401
+      ~provider_name:"GitHub"
+      ~refusal:"" (* the only line, whatever it says *)
+      ~private_values:[ state ]
+      (fun () -> callback t b R.Github [ "state", state; "error", "access_denied" ]))
 ;;
 
 let a_sign_out_or_a_read_that_is_refused () =
@@ -906,20 +927,20 @@ let local_login_exchanges_key_for_httponly_cookie_only_on_loopback () =
                 ~content_type:(Some "text/plain")
                 ~session_cookie:Q.No_cookie
                 ~body:valid_body));
-        (* Wrong key refused 401. *)
-        Alcotest.(check int)
-          "wrong key refused 401"
-          401
-          (code
-             (R.local_login
-                routes
-                ~links
-                ~base_path:base
-                ~is_loopback_peer:true
-                ~origin:Q.Same_origin
-                ~content_type:json_ct
-                ~session_cookie:Q.No_cookie
-                ~body:(Printf.sprintf {|{"key":%S}|} (String.make 64 '0'))));
+        (* Wrong key refused 401, and the answer says why for the server log. *)
+        let wrong_key =
+          R.local_login
+            routes
+            ~links
+            ~base_path:base
+            ~is_loopback_peer:true
+            ~origin:Q.Same_origin
+            ~content_type:json_ct
+            ~session_cookie:Q.No_cookie
+            ~body:(Printf.sprintf {|{"key":%S}|} (String.make 64 '0'))
+        in
+        Alcotest.(check int) "wrong key refused 401" 401 (code wrong_key);
+        Alcotest.(check bool) "a wrong key is logged" true (Option.is_some wrong_key.R.refusal);
         (* Valid loopback request returns 200 with HttpOnly Set-Cookie ONLY. *)
         let ok =
           R.local_login

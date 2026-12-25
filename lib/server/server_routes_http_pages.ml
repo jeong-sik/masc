@@ -720,7 +720,7 @@ let with_graphql_caller state reqd f =
       f ~config ~caller ~sources
   | None ->
       Server_auth_context.respond reqd
-        (Server_auth_context.gate_error_answer Auth_gate.Credential_required)
+        (Auth_gate.answer Auth_gate.Credential_required)
 
 let graphql_inline_encode_max_bytes = Json_text.inline_bytes
 let graphql_compressed_cache_max_entries = 32

@@ -239,28 +239,17 @@ val auth_refusal_response :
   | `Unauthorized ]
   * string
 (** Log the refusal and any credential store diagnostic, and return the public
-    status and body. Every responder that
-    answers a refusal — the h1 responder, the h2 gateway, and the h2 route
-    dispatcher — builds its response from here, so a refusal cannot be answered
-    without a line. The status stays row-polymorphic so each protocol narrows
-    it to [Httpun.Status.t] or [H2.Status.t] at the use site. *)
+    status and body. {!respond_auth_error} builds its response from here, so it
+    cannot answer without a line; what the gate refuses leaves its line in
+    {!Server_auth_context.respond}. The status stays row-polymorphic so each
+    protocol narrows it to [Httpun.Status.t] or [H2.Status.t] at the use
+    site. *)
 
 val respond_auth_error :
   Httpun.Request.t -> Http_reqd.t -> Masc_domain.masc_error -> unit
 (** Compose [http_status_of_auth_error] + the public error body + generic Bearer
     challenge + CORS, and log the refused path and status once for both
     protocols. *)
-
-val log_auth_refusal : protocol:string -> path:string -> status:int -> unit
-(** Log a refused request's endpoint and status. The raw bearer is never
-    logged. *)
-
-val auth_refusal_details : protocol:string -> path:string -> status:int -> Yojson.Safe.t
-(** The structured details [log_auth_refusal] emits: the protocol, the refused
-    path and the status. *)
-
-val auth_refusal_message : protocol:string -> path:string -> status:int -> string
-(** The human-readable line [log_auth_refusal] emits. *)
 
 val agent_rl_key_of_request : Httpun.Request.t -> string option
 (** Extract a per-agent rate-limit key from the request.  Prefers the

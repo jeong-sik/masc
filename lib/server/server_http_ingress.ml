@@ -2,23 +2,34 @@ module Http = Http_server_eio
 module Common = Server_routes_http_common
 module Transport = Server_mcp_transport_http
 
-(* Issue #8403: derive probe exemptions from Server_health_paths SSOT so a
-   renamed probe stays exempt from rate limits without a separate manual edit
-   here. This path-only rule is for a table whose [/health] reads no
-   credential (the account server) and for the agent bucket. *)
-let is_rate_limit_exempt path =
-  String.equal path Server_health_paths.health || Server_health_paths.is_public path
+let presents_no_credential request =
+  match
+    Server_auth_context.presented
+      ~query_credential:(Server_auth.request_carries_query_credential request)
+      request
+  with
+  | { Authz_credential_presentation.authorization = []
+    ; internal_token = []
+    ; session_cookies = []
+    ; query_credential = false
+    } -> true
+  | { Authz_credential_presentation.authorization = _
+    ; internal_token = _
+    ; session_cookies = _
+    ; query_credential = _
+    } -> false
 ;;
 
-(* A probe is exempt from the per-client limit
-   while answering it reads no credential. [/health/live] and [/health/ready]
-   never read one. The single-user [/health] reads the one a request carries
-   ([Server_routes_http_runtime.health_handler]), so that request is counted
-   like every other request that makes the server check one. *)
+(* The probes come from Server_health_paths, so a renamed probe stays exempt
+   (Issue #8403). A probe is exempt from the limits while answering it reads no
+   credential. [/health/live] and [/health/ready] never read one. [/health]
+   judges the one a request carries
+   ([Server_routes_http_runtime.health_handler]), and a refusal leaves a line in
+   the server log. So that request is counted like every other request that
+   makes the server check one. *)
 let health_probe_exempt ~path request =
   Server_health_paths.is_public path
-  || (String.equal path Server_health_paths.health
-      && not (Server_auth.request_carries_auth_credential request))
+  || (String.equal path Server_health_paths.health && presents_no_credential request)
 ;;
 
 let charges_agent_bucket ~is_mcp_transport (request : Httpun.Request.t) =
@@ -312,7 +323,7 @@ let admitted_to_table ~table ~client_addr ~request_authority request reqd =
       else respond_webhook_tunnel_scope_refused reqd)
     else (
       let path = Http.Request.path request in
-      if try_client_rate_limit_block ~exempt:(is_rate_limit_exempt path) ~client_addr reqd
+      if try_client_rate_limit_block ~exempt:(health_probe_exempt ~path request) ~client_addr reqd
       then ()
       else
         answering_failures reqd (fun () ->

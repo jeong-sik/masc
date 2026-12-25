@@ -460,7 +460,7 @@ let the_language_server_routes_are_the_operators () =
 let the_preview_whoami_names_the_principal () =
   with_credentials (fun trusted c ->
     let answer presented =
-      let { Login_routes.status; body; headers = _ } =
+      let { Login_routes.status; body; headers = _; refusal = _ } =
         Auth_preview.whoami trusted ~now_ms:start_ms (request presented)
       in
       let json = Yojson.Safe.from_string body in
@@ -497,7 +497,7 @@ let the_preview_whoami_names_the_principal () =
     (* A person signs in with a provider, and the answer names it. A service
        signs in nowhere, and a refusal names nobody. *)
     let provider presented =
-      let { Login_routes.status = _; body; headers = _ } =
+      let { Login_routes.status = _; body; headers = _; refusal = _ } =
         Auth_preview.whoami trusted ~now_ms:start_ms (request presented)
       in
       match Yojson.Safe.Util.member "identity_provider" (Yojson.Safe.from_string body) with

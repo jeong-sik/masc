@@ -33,6 +33,7 @@ let html ~status ~nonce ~policy ~title body =
   { R.status
   ; headers = [ html_type; no_referrer ] @ Csp_nonce.html_headers ~policy
   ; body = Account_page.document ~nonce ~title body
+  ; refusal = None
   }
 ;;
 
@@ -264,5 +265,6 @@ let page routes ~nonce =
                ]
            ; Printf.sprintf "<script %s>%s</script>" (Csp_nonce.attribute nonce) (script routes)
            ])
+  ; refusal = None
   }
 ;;

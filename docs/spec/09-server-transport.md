@@ -457,7 +457,7 @@ credential 을 확인하므로 다른 요청처럼 센다
 `.masc/auth/authz.jsonl` 과 base path 밖의 외부 high-water 저장소가 정한다.
 요청마다 `Auth_gate` 가 credential 하나를 읽고, 경로의 `Route_access` 가 요구하는
 권한과 비교한다. 거절은 `{"error":"<이유>"}` 로 답한다
-(`Server_auth_context.gate_error_answer`).
+(`Auth_gate.answer`).
 
 ```
 .masc/auth/

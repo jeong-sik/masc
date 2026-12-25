@@ -111,6 +111,12 @@ val can_read_keeper_sandbox
   -> keeper:string
   -> bool
 
+(** [authorization]: the header field of a bearer. *)
+val authorization_header_name : string
+
+(** [x-masc-internal-token]: the header field of an internal token. *)
+val internal_token_header_name : string
+
 (** Strips single-user auth headers and spoofable actor/token query parameters
     before passing an already {!Auth_gate}-authorized request to shared
     projections. The path is not rewritten: a handler reads the same path
@@ -121,14 +127,46 @@ val strip_single_user_auth_headers : Httpun.Request.t -> Httpun.Request.t
 (** Whether the request carries [token] or [access_token] in its query string. *)
 val request_carries_any_query_token : Httpun.Request.t -> bool
 
-(** Write a {!Login_routes.answer} directly onto [reqd]. *)
+(** Every credential the request presents, as it came: what the gate reads.
+    [query_credential] is whether the query string holds one, which the caller
+    knows. *)
+val presented
+  :  query_credential:bool
+  -> Httpun.Request.t
+  -> Authz_credential_presentation.request
+
+(** Every value of the session cookie, from every [Cookie] field. *)
+val session_cookie_values : Httpun.Request.t -> string list
+
+(** Leaves one line in the server log for a request that was turned away, with
+    [details] beside the protocol, the path and the status. The end of a long
+    path is left out: whoever sends the request chooses it. *)
+val log_refusal
+  :  protocol:string
+  -> path:string
+  -> status:int
+  -> (string * Yojson.Safe.t) list
+  -> unit
+
+(** {!log_refusal} with why the request was turned away and which credential it
+    came with, named by its id
+    ({!Authz_credential_presentation.to_string}). A client that goes on with a
+    token that was ended, and a person who asks for what is not theirs, are
+    seen nowhere else. *)
+val log_refused_credential
+  :  protocol:string
+  -> path:string
+  -> status:int
+  -> reason:string
+  -> Authz_credential_presentation.request
+  -> unit
+
+(** Write a {!Login_routes.answer} directly onto [reqd]. An answer with a
+    [refusal] leaves a line ({!log_refused_credential}). *)
 val respond : Http_reqd.t -> Login_routes.answer -> unit
 
 (** Build a [no-store] JSON refusal response. *)
 val refused : Login_routes.status -> string -> Login_routes.answer
-
-(** Map an {!Auth_gate.reason} to a 401 or 403 JSON {!Login_routes.answer}. *)
-val gate_error_answer : Auth_gate.reason -> Login_routes.answer
 
 (** Re-validate a multi-account caller binding against one fresh trusted
     authorization-zone snapshot for [permission]. Checks live active state for

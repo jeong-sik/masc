@@ -16,7 +16,6 @@ type authorized =
   }
 
 let refused = Server_auth_context.refused
-let gate_error_answer = Server_auth_context.gate_error_answer
 
 let route_access_of_tier = function
   | Workspace_read | Member_read | Browser_observer_sse -> Route_access.Read_auth
@@ -26,9 +25,9 @@ let route_access_of_tier = function
 let authorize (trusted : Authz_zone.trusted) ~now_ms tier (request : Auth_gate.request) =
   let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
   match Auth_gate.decide trusted ~now_ms (route_access_of_tier tier) request with
-  | Error reason -> Error (gate_error_answer reason)
+  | Error reason -> Error (Auth_gate.answer reason)
   | Ok (Auth_gate.Anonymous | Auth_gate.Judged_by_route) ->
-    Error (gate_error_answer Auth_gate.Credential_required)
+    Error (Auth_gate.answer Auth_gate.Credential_required)
   | Ok (Auth_gate.Authenticated caller) ->
     (match tier with
      | Workspace_read | Admin_only -> Ok { caller; state }

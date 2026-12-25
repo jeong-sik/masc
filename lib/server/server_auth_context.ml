@@ -79,11 +79,14 @@ let can_read_keeper_sandbox ~state caller ~keeper =
   check_keeper_access ~state ~caller ~scope:Sandbox_or_stop ~keeper
 ;;
 
+let authorization_header_name = "authorization"
+let internal_token_header_name = "x-masc-internal-token"
+
 let strip_single_user_auth_headers (request : Httpun.Request.t) =
   let should_strip_header name =
     let lower = String.lowercase_ascii name in
-    String.equal lower "authorization"
-    || String.equal lower "x-masc-internal-token"
+    String.equal lower authorization_header_name
+    || String.equal lower internal_token_header_name
     || String.equal lower "x-masc-agent"
     || String.equal lower "x-masc-agent-name"
     || String.equal lower "x-gate-agent"
@@ -135,26 +138,82 @@ let request_carries_any_query_token (request : Httpun.Request.t) =
     String.equal lower "token" || String.equal lower "access_token")
 ;;
 
-let respond reqd { Login_routes.status; headers; body } =
+let session_cookie_values (request : Httpun.Request.t) =
+  Httpun.Headers.get_multi request.headers "cookie"
+  |> List.concat_map (fun raw ->
+    Cohttp.Header.init_with "cookie" raw |> Cohttp.Cookie.Cookie_hdr.extract)
+  |> List.filter_map (fun (name, value) ->
+    match String.equal name Authz_browser_request.session_cookie, String.trim value with
+    | false, (_ : string) | true, "" -> None
+    | true, value -> Some value)
+;;
+
+let presented ~query_credential (request : Httpun.Request.t) =
+  { Authz_credential_presentation.authorization =
+      Httpun.Headers.get_multi request.headers authorization_header_name
+  ; internal_token = Httpun.Headers.get_multi request.headers internal_token_header_name
+  ; session_cookies = session_cookie_values request
+  ; query_credential
+  }
+;;
+
+(* Whoever sends a request chooses its path, and HTTP/2 sets no bound on it.
+   The ring and the log file keep every line, so a line holds at most this much
+   of the path. *)
+let logged_path_max_bytes = 512
+
+let log_refusal ~protocol ~path ~status details =
+  let path =
+    String_util.utf8_safe ~max_bytes:logged_path_max_bytes ~suffix:"..." path
+    |> String_util.to_string
+  in
+  Log.Auth.emit
+    Log.Warn
+    ~details:
+      (`Assoc
+          ([ "protocol", `String protocol; "path", `String path; "status", `Int status ] @ details))
+    ~category:Log.Routine
+    (Printf.sprintf "HTTP auth rejected: %s %s -> %d" protocol path status)
+;;
+
+let log_refused_credential ~protocol ~path ~status ~reason credentials =
+  log_refusal
+    ~protocol
+    ~path
+    ~status
+    [ "reason", `String reason
+      (* The log masks the whole value of a field named [credential]. *)
+    ; ( "credential_id"
+      , `String
+          (Authz_credential_presentation.to_string (Authz_credential_presentation.read credentials))
+      )
+    ]
+;;
+
+let respond reqd { Login_routes.status; headers; body; refusal } =
+  let status = Login_routes.status_code status in
+  Option.iter
+    (fun reason ->
+      let request = Http_reqd.request reqd in
+      log_refused_credential
+        ~protocol:(Transport_metrics.http_protocol_to_string (Http_reqd.protocol reqd))
+        ~path:(Http_server_eio.Request.path request)
+        ~status
+        ~reason
+        (* A credential in the query string has no id to name; the reason says
+           that there was one. *)
+        (presented ~query_credential:false request))
+    refusal;
   let headers = headers @ [ "content-length", string_of_int (String.length body) ] in
   Http_reqd.respond_with_string
     reqd
     (Httpun.Response.create
        ~headers:(Httpun.Headers.of_list headers)
-       (Httpun.Status.of_code (Login_routes.status_code status)))
+       (Httpun.Status.of_code status))
     body
 ;;
 
 let refused status text = Login_routes.json status [ "error", `String text ]
-
-let gate_error_answer reason =
-  let status =
-    if Auth_gate.is_unauthenticated reason
-    then Login_routes.Unauthorized_401
-    else Login_routes.Forbidden_403
-  in
-  refused status (Auth_gate.reason_to_string reason)
-;;
 
 let multi_account_binding_active ~permission binding =
   match Runtime_account_access.current_multi_account_zone () with

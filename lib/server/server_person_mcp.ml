@@ -385,7 +385,9 @@ let tool_result ~is_error text =
 
 (* The body of the route's answer is the text of the result. Its headers are
    those of an HTTP answer to a browser, which a tool result is not. *)
-let result_of_answer { R.status; headers = (_ : (string * string) list); body } =
+let result_of_answer
+      { R.status; headers = (_ : (string * string) list); body; refusal = (_ : string option) }
+  =
   tool_result ~is_error:(not (succeeded status)) body
 ;;
 
@@ -423,7 +425,19 @@ let call installation caller { tool; arguments } =
   with
   | Error { Tool_input_contract.message; _ } -> tool_result ~is_error:true message
   | Ok (arguments, (_ : Tool_input_contract.accepted)) ->
-    result_of_answer (run installation caller tool ~arguments)
+    let answer = run installation caller tool ~arguments in
+    (* The answer leaves as a tool result, so [Server_auth_context.respond]
+       does not see that the route refused it. *)
+    Option.iter
+      (fun reason ->
+        Server_auth_context.log_refused_credential
+          ~protocol:"mcp"
+          ~path:(name_of tool)
+          ~status:(R.status_code answer.R.status)
+          ~reason
+          caller.gate.Auth_gate.credentials)
+      answer.R.refusal;
+    result_of_answer answer
 ;;
 
 (* ---- the methods ---- *)

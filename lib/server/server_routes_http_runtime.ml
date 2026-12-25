@@ -641,11 +641,11 @@ let serve_multi_account_health ~zone ~now_ms ~auth_methods_json request reqd =
        if full then
          (match Auth_gate.decide trusted ~now_ms (Route_access.Permission Masc_domain.CanAdmin) gate_req with
           | Error reason ->
-            Server_auth_context.respond reqd (Server_auth_context.gate_error_answer reason)
+            Server_auth_context.respond reqd (Auth_gate.answer reason)
           | Ok (Auth_gate.Anonymous | Auth_gate.Judged_by_route) ->
             Server_auth_context.respond
               reqd
-              (Server_auth_context.gate_error_answer Auth_gate.Credential_required)
+              (Auth_gate.answer Auth_gate.Credential_required)
           | Ok (Auth_gate.Authenticated _) ->
             (match current_server_state_opt () with
              | None -> Server_auth_gate_wrappers.respond_engine_starting reqd
@@ -653,16 +653,16 @@ let serve_multi_account_health ~zone ~now_ms ~auth_methods_json request reqd =
        else
          (match Auth_gate.decide trusted ~now_ms Route_access.Always_public gate_req with
           | Error reason ->
-            Server_auth_context.respond reqd (Server_auth_context.gate_error_answer reason)
+            Server_auth_context.respond reqd (Auth_gate.answer reason)
           | Ok (Auth_gate.Anonymous | Auth_gate.Judged_by_route) -> respond_public ()
           | Ok (Auth_gate.Authenticated _) ->
             (match Auth_gate.decide trusted ~now_ms Route_access.Read_auth gate_req with
              | Error reason ->
-               Server_auth_context.respond reqd (Server_auth_context.gate_error_answer reason)
+               Server_auth_context.respond reqd (Auth_gate.answer reason)
              | Ok (Auth_gate.Anonymous | Auth_gate.Judged_by_route) ->
                Server_auth_context.respond
                  reqd
-                 (Server_auth_context.gate_error_answer Auth_gate.Credential_required)
+                 (Auth_gate.answer Auth_gate.Credential_required)
              | Ok (Auth_gate.Authenticated _) ->
                (match current_server_state_opt () with
                 | None -> respond_public ()

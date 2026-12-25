@@ -86,12 +86,9 @@ let context_columns : Wire.context -> string option * string option = function
   | Cloud_event event -> Some (Cloud.storage event), None
   | Github_event event -> None, Some (Github_event.to_string event)
 
-(* A retry names one event in this format. Activity links and queued
-   Keeper events outlive the discarded inbox, so the new arrivals must
-   not reuse the earlier format's event IDs. *)
 let named_event_id (origin:origin) delivery =
-  "webhook:" ^ hash [string "lane-webhook-named-v1"; string origin.installation_id;
-    string origin.binding_id; string delivery]
+  Webhook_protocol.named_event_id ~installation_id:origin.installation_id
+    ~binding_id:origin.binding_id ~delivery_id:delivery
 
 (* Nothing names an unnamed arrival or a test signal again, so its event ID
    is chosen once, here, and only the stored row keeps it. *)

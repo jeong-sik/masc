@@ -39,13 +39,8 @@ let component value =
   if value="." || value=".." || value="" || not (String.for_all (function
       | 'a'..'z' | 'A'..'Z' | '0'..'9' | '-' | '_' | '.' -> true | _ -> false) value)
   then Error "webhook identifier is not a safe path component" else Ok value
-(* An escaped slash is still one segment here, but a proxy on the way may read
-   it as two. *)
-let is_one_segment name =
-  name<>"" && name<>"." && name<>".."
-  && not (String.exists (function '/' | '\\' | '\x00' -> true | _ -> false) name)
-let endpoint_path ~installation_id ~binding_id =
-  Printf.sprintf "/api/v1/lane-webhooks/%s/%s" (Uri.pct_encode installation_id) (Uri.pct_encode binding_id)
+let is_one_segment = Webhook_protocol.is_one_segment
+let endpoint_path = Webhook_protocol.endpoint_path
 let identity_of_json json =
   let* f = Json_decode_fields.object_fields ~context:"webhook identity" ~required:["kind"] ~optional:["keeper"] json in
   let* kind = string f "kind" in

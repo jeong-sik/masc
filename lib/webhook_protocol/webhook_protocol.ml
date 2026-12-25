@@ -55,3 +55,20 @@ let decode_key protocol key = match protocol with
       else if not (String.for_all (fun c -> c >= '!' && c <= '~') stripped) then
         Error (to_string protocol ^ " token must contain visible ASCII characters without whitespace or control characters")
       else Ok stripped
+
+(* An escaped slash is still one segment here, but a proxy on the way may read
+   it as two. *)
+let is_one_segment name =
+  name<>"" && name<>"." && name<>".."
+  && not (String.exists (function '/' | '\\' | '\x00' -> true | _ -> false) name)
+
+let endpoint_path ~installation_id ~binding_id =
+  Printf.sprintf "/api/v1/lane-webhooks/%s/%s" (Uri.pct_encode installation_id) (Uri.pct_encode binding_id)
+
+(* A retry names one event in this format. Activity links and queued
+   Keeper events outlive the discarded inbox, so the new arrivals must
+   not reuse the earlier format's event IDs. *)
+let named_event_id ~installation_id ~binding_id ~delivery_id =
+  let named = Yojson.Safe.to_string (`List [`String "lane-webhook-named-v1"; `String installation_id;
+    `String binding_id; `String delivery_id]) in
+  "webhook:" ^ Digestif.SHA256.(to_hex (digest_string named))

@@ -17,6 +17,8 @@
     [consume_approved_resolution] consumes the grant when the keeper, the tool
     and the input hash match the approved entry. It writes the snapshot under
     the lock and records the grant-consumed audit event after releasing it.
+    [close_approved_resolution] spends the grant the same way for a turn that
+    ended without the call, and records it as closed unused.
     [Keeper_approval_queue] includes this module. *)
 open Keeper_approval_queue_result
 
@@ -55,7 +57,8 @@ val review_wait_id : review -> (string option, grant_error) result
 val consume_review : review -> (grant_consumption, grant_error) result
 
 (** End the exact review when its recipient turn has settled, whether
-    or not the model used it. This cannot authorize a call. Retrying after
+    or not the model used it. One it did not use is recorded as closed
+    unused. This cannot authorize a call. Retrying after
     the receipt failed is idempotent. *)
 val close_review :
   base_path:string -> id:string -> keeper_name:string ->
@@ -87,6 +90,14 @@ val record_consumed_resolution_replay :
   (replay_recording, grant_error) result
 
 val consume_approved_resolution :
+  base_path:string ->
+  id:string ->
+  keeper_name:string ->
+  tool_name:string ->
+  input:Yojson.Safe.t ->
+  (grant_consumption, grant_error) result
+
+val close_approved_resolution :
   base_path:string ->
   id:string ->
   keeper_name:string ->

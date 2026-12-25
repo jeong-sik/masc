@@ -348,7 +348,8 @@ let test_an_allowed_call_leaves_the_queue_read_alone () =
       check bool
         (Keeper_approval.Audit.event_to_string event ^ " names the queue read") true
         (List.mem `Gate_queue (names event)))
-    Keeper_approval.Audit.[ Pending; Resolved; Summary_updated; Grant_consumed ]
+    Keeper_approval.Audit.
+      [ Pending; Resolved; Summary_updated; Grant_consumed; Grant_closed_unused ]
 ;;
 
 (* The runtime document lists lanes for the Keeper names, the Tools read

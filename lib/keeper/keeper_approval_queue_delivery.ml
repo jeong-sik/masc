@@ -129,7 +129,7 @@ let close_unused ~base_path ~id ~channel (request : approved_resolution_request)
   let closed =
     if Keeper_gate_types.is_scoped_review tool_name
     then close_review ~base_path ~id ~keeper_name ~channel
-    else consume_approved_resolution ~base_path ~id ~keeper_name ~tool_name ~input
+    else close_approved_resolution ~base_path ~id ~keeper_name ~tool_name ~input
   in
   match closed with
   | Error error -> Error (grant_error_to_string error)

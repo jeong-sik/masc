@@ -81,7 +81,7 @@ let observations = function
       workspace [`Gate_tool_events; `Telemetry]
   | Keeper_approval_audit { keeper = _; event =
       ( Pending | Resolved | Summary_updated | Rule_created | Rule_renewed
-      | Rule_deleted | Grant_consumed | Gate_exact_rule_expired
+      | Rule_deleted | Grant_consumed | Grant_closed_unused | Gate_exact_rule_expired
       | Gate_exact_rule_store_degraded | Gate_grant_unavailable
       | Auto_judge_operator_retry_started | Auto_judge_block_observation_superseded
       | Auto_judge_restart_worker_recovered | Auto_judge_restart_judgment_recovered ) } ->

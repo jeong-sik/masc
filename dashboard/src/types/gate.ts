@@ -14,6 +14,7 @@ export type KeeperApprovalAuditEvent =
   | 'rule_renewed'
   | 'rule_deleted'
   | 'grant_consumed'
+  | 'grant_closed_unused'
   | 'gate_allowed'
   | 'gate_exact_rule_expired'
   | 'gate_exact_rule_store_degraded'

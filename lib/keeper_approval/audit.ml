@@ -274,6 +274,7 @@ type event =
   | Rule_renewed
   | Rule_deleted
   | Grant_consumed
+  | Grant_closed_unused
   | Gate_allowed
   | Gate_exact_rule_expired
   | Gate_exact_rule_store_degraded
@@ -291,6 +292,7 @@ let event_to_string = function
   | Rule_renewed -> "rule_renewed"
   | Rule_deleted -> "rule_deleted"
   | Grant_consumed -> "grant_consumed"
+  | Grant_closed_unused -> "grant_closed_unused"
   | Gate_allowed -> "gate_allowed"
   | Gate_exact_rule_expired -> "gate_exact_rule_expired"
   | Gate_exact_rule_store_degraded -> "gate_exact_rule_store_degraded"
@@ -314,6 +316,7 @@ let event_of_string = function
   | "rule_renewed" -> Some Rule_renewed
   | "rule_deleted" -> Some Rule_deleted
   | "grant_consumed" -> Some Grant_consumed
+  | "grant_closed_unused" -> Some Grant_closed_unused
   | "gate_allowed" -> Some Gate_allowed
   | "gate_exact_rule_expired" -> Some Gate_exact_rule_expired
   | "gate_exact_rule_store_degraded" -> Some Gate_exact_rule_store_degraded

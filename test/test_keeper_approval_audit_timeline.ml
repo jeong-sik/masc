@@ -28,6 +28,7 @@ let every_event =
   ; Audit.Rule_renewed
   ; Audit.Rule_deleted
   ; Audit.Grant_consumed
+  ; Audit.Grant_closed_unused
   ; Audit.Gate_allowed
   ; Audit.Gate_exact_rule_expired
   ; Audit.Gate_exact_rule_store_degraded

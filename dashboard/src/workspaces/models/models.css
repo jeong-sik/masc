@@ -20,17 +20,18 @@
 .mdl-head {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: baseline;
   gap: var(--sp-2) var(--sp-4);
 }
 .mdl-head h1 { font-size: var(--fs-20); font-weight: 650; line-height: var(--lh-tight); }
-.mdl-headline { display: flex; flex: 1 1 320px; flex-wrap: wrap; gap: var(--sp-0) var(--sp-2); color: var(--fg-2); }
+.mdl-head-says { display: grid; flex: 1 1 320px; gap: var(--sp-1); min-inline-size: 0; }
+.mdl-headline { display: flex; flex-wrap: wrap; gap: var(--sp-0) var(--sp-2); color: var(--fg-2); }
 .mdl-headline [data-tone="bad"] { color: var(--err-fg); font-weight: 600; }
 .mdl-headline [data-tone="rest"] { color: var(--warn-fg); font-weight: 600; }
 .mdl-refusal { flex-basis: 100%; overflow-wrap: anywhere; }
-.mdl-jumps { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); }
-.mdl-jumps .mdl-link { color: var(--fg-2); text-decoration: none; }
-.mdl-jumps .mdl-link:hover { color: var(--fg-1); text-decoration: underline; }
+.mdl-leads, .mdl-jumps { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1) var(--sp-3); }
+.mdl-leads .mdl-link { color: var(--fg-2); text-decoration: none; }
+.mdl-leads .mdl-link:hover { color: var(--fg-1); text-decoration: underline; }
 .mdl-jump-accounts { display: none; }
 .mdl-head-acts { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
 
@@ -306,7 +307,7 @@ button.mdl-step[data-tone="now"]:hover { background: color-mix(in oklab, var(--i
   .mdl-jump-accounts { display: inline; }
 }
 @container models (max-width: 560px) {
-  .mdl-headline { flex-basis: 100%; }
+  .mdl-head-says { flex-basis: 100%; }
   .mdl-card { padding: var(--sp-3); }
   .mdl-section-head > .pm-wrap { margin-inline-start: calc(-1 * var(--sp-2)); }
   .mdl-chain { display: grid; grid-template-columns: minmax(0, 1fr) auto; }

@@ -151,7 +151,7 @@ export interface ConfigFieldSpec {
   readonly writable: boolean
   readonly description: string
   readonly label?: string
-  /** Why the setting does nothing as it stands, though the file holds no wrong value. */
+  /** Why the setting does nothing as it stands, though the file holds no wrong value. For the order of a Keeper, why nobody knows it. */
   readonly problem?: string
   readonly entity: ConfigEntityMeta | null
 }

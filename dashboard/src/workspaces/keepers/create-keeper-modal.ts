@@ -75,6 +75,8 @@ interface CreateFields {
   readonly instructions: ConfigFieldSpec
   readonly profile: ConfigFieldSpec
   readonly order: ConfigFieldSpec | null
+  /** The server's reason when it takes no order along with a new Keeper. */
+  readonly orderProblem: string | undefined
   readonly image: ConfigFieldSpec | null
   readonly endpoint: ConfigFieldSpec | null
   readonly backend: ConfigFieldSpec | null
@@ -95,7 +97,8 @@ function createFields(schema: ConfigSchemaData): Result<CreateFields, string> {
   }
   return ok({
     instructions, profile,
-    order: writable(KEEPER_ORDER_FIELD), image: writable(SANDBOX_IMAGE_KEY),
+    order: writable(KEEPER_ORDER_FIELD), orderProblem: fields.find((f) => f.full_key === KEEPER_ORDER_FIELD)?.problem,
+    image: writable(SANDBOX_IMAGE_KEY),
     endpoint: writable(REMOTE_ENDPOINT_KEY), backend: writable(MICROVM_BACKEND_KEY),
   })
 }
@@ -154,9 +157,11 @@ function renderSandboxEditor(
 }
 
 /** Which models answer the new Keeper. It goes by the default order, and another one is there for whoever looks for it. */
-function ModelOrderField({ canChoose, chosen, isDisabled, onChoose }: {
+function ModelOrderField({ canChoose, problem, chosen, isDisabled, onChoose }: {
   /** Whether the server takes an order along with a new Keeper. */
   readonly canChoose: boolean
+  /** The server's reason when it takes none. */
+  readonly problem: string | undefined
   readonly chosen: OrderChoice
   readonly isDisabled: boolean
   readonly onChoose: (choice: OrderChoice) => void
@@ -170,6 +175,7 @@ function ModelOrderField({ canChoose, chosen, isDisabled, onChoose }: {
         ${settings
           ? html`<${OrderChoices} settings=${settings} chosen=${chosen} isDisabled=${isDisabled} onChoose=${canChoose ? onChoose : null} />`
           : html`<p>${say('기본 모델 순서를 따릅니다.', 'It follows the default model order.')}</p>`}
+        ${problem && html`<p className="kp-roster-sub">${say('지금은 다른 순서를 고를 수 없습니다.', 'Another order cannot be chosen now.')} ${problem}</p>`}
       </div>
     </div>
   `
@@ -404,7 +410,10 @@ export function CreateKeeperModal(props: CreateKeeperModalProps) {
             ? html`<div className="kp-empty" role="status">선택지를 불러오는 중입니다…</div>`
             : fields && html`
                 <div>
-                  <${ModelOrderField} canChoose=${fields.order !== null} chosen=${order} isDisabled=${busy} onChoose=${chooseOrder} />
+                  <${ModelOrderField}
+                    canChoose=${fields.order !== null} problem=${fields.orderProblem}
+                    chosen=${order} isDisabled=${busy} onChoose=${chooseOrder}
+                  />
                   <div className="kp-field-row">
                     <label className="kp-roster-name" htmlFor=${`${id}-sandbox`}>${SANDBOX_PROFILE_LABEL}</label>
                     ${renderSandboxEditor(fields.profile, `${id}-sandbox`, profileValue, busy, updateProfile)}

@@ -174,6 +174,18 @@ describe('Keeper creation asks for a name and a role', () => {
     expect(view.getByRole('group', { name: '모델 순서' }).textContent).toContain('main')
   })
 
+  it('gives the reason of the server when no order can be chosen, and creates the Keeper without one', async () => {
+    const problem = 'the reason of the server'
+    schema([instructions, profile, image, { ...order, writable: false, problem }])
+    const { view, create, onCreated, chooseDocker, enterRole } = form()
+    expect(await view.findByText(problem, { exact: false })).toBeTruthy()
+    await chooseDocker()
+    enterRole()
+    create()
+    await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1))
+    expect(postConfigPatchApi).toHaveBeenLastCalledWith(expect.objectContaining({ changes: [withRole, ...docker] }))
+  })
+
   it('links a missing name to the prompt, keeps the dialog open and focuses the name for correction', async () => {
     schema()
     const { view, create } = form()

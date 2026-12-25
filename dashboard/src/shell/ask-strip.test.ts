@@ -529,6 +529,14 @@ describe('a question on the line under the top bar', () => {
     expect(button('배포')).toBeNull()
   })
 
+  it('sends nothing while one of the questions could not be read', async () => {
+    await show(ask({ questions: [question(), question({ questionId: 'q2', mode: 'A_LATER_KIND' })] }))
+    const panel = await openForm()
+    await press(button('배포', panel))
+    expect(button('보내기', panel)).toHaveProperty('disabled', true)
+    expect(within(panel).getByRole('alert').textContent).toContain('읽지 못한 질문')
+  })
+
   it('puts the choices in the form when they leave no room to read the question', async () => {
     vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(900)
     vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(120)

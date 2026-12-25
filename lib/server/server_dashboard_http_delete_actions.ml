@@ -316,8 +316,11 @@ let purge_agent_filesystem_artifacts ~validate_alias config agent_names =
 ;;
 
 (* A purge removes these paths with all they hold. They are built from a
-   [Keeper_id.Keeper_name.t], so a folder or a file of that name is this
-   Keeper's and holds nothing of others. *)
+   [Keeper_id.Keeper_name.t], so a folder or a file of that very name is this
+   Keeper's and holds nothing of others. A store that writes the name with
+   [Workspace_utils_backend_setup.sanitize_namespace_segment] turns each dot
+   into a hyphen and adds 16 digits of the name's digest: only a Keeper that
+   was given that whole spelling as its name would have the same file. *)
 let keeper_artifact_path config keeper artifact =
   let keeper_name = Keeper_id.Keeper_name.to_string keeper in
   let open Keeper_shutdown_types in

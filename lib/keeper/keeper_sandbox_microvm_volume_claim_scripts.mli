@@ -21,6 +21,16 @@ val volume_claim_release_script_with : marker:string -> string
 
 val volume_claims_read_script_with : marker:string -> string
 
+val volume_left_name : claimant:string -> string
+(** The file, beside the marker, that says a workspace no longer uses the
+    volume. *)
+
+val volume_leave_script_with : marker:string -> string
+
+val volume_workspaces_read_script_with : marker:string -> string
+(** Prints what {!Keeper_sandbox_microvm_volume_claims.volume_workspaces_of_output}
+    reads. *)
+
 val apple_volume_claims_read_argv :
   keeper_name:string -> volume_name:string -> image:string -> string list
 
@@ -29,3 +39,15 @@ val apple_volume_claim_add_argv :
 
 val apple_volume_claim_release_argv :
   keeper_name:string -> volume_name:string -> image:string -> claimant:string -> string list
+
+val apple_volume_leave_argv :
+  keeper_name:string ->
+  volume_name:string ->
+  image:string ->
+  claimant:string ->
+  reason:string ->
+  at:string ->
+  string list
+
+val apple_volume_workspaces_read_argv :
+  keeper_name:string -> volume_name:string -> image:string -> string list

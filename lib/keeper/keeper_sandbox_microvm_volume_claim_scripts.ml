@@ -14,6 +14,19 @@ let volume_claims_marker_name = ".masc-volume-claims.json"
 let claims_guest_root = "/masc-claims"
 let volume_claimant_env_var = "MASC_VOLUME_CLAIMANT"
 
+(* ── Workspaces that left a volume ────────────────────────────────────
+   One file per workspace beside the marker, named by the SHA-256 of its base
+   path. The marker keeps its form, because an older version refuses one it
+   does not know, and a script writes or removes one file without reading
+   another workspace's. *)
+let volume_left_dir_name = ".masc-volume-left"
+let volume_left_name_env_var = "MASC_VOLUME_LEFT_NAME"
+let volume_left_entry_env_var = "MASC_VOLUME_LEFT_ENTRY"
+
+let volume_left_name ~claimant =
+  Digestif.SHA256.(to_hex (digest_string claimant)) ^ ".json"
+;;
+
 let volume_claim_helper_name ~keeper_name =
   Keeper_sandbox_container_name.make
     (Keeper_sandbox_container_name.Micro_vm_volume_claim { keeper_name })
@@ -106,6 +119,9 @@ if [ -f "$marker" ]; then
   fi
   rm -f "$tmp"
 fi
+if [ -n "${MASC_VOLUME_LEFT_NAME:-}" ]; then
+  rm -f "$(dirname "$marker")/%s/$MASC_VOLUME_LEFT_NAME"
+fi
 printf '[\n' > "$tmp"
 first=1
 present=0
@@ -136,7 +152,40 @@ else printf ',"%%s"\n' "$MASC_VOLUME_CLAIMANT" >> "$tmp"; fi
 printf ']\n' >> "$tmp"
 mv -f "$tmp" "$marker"
 printf 'added\n'|sh}
-    (Filename.quote marker) volume_claim_validate_script
+    (Filename.quote marker) volume_claim_validate_script volume_left_dir_name
+;;
+
+let volume_leave_script_with ~marker =
+  Printf.sprintf
+    {sh|set -eu
+marker=%s
+left=$(dirname "$marker")/%s
+mkdir -p "$left"
+printf '%%s\n' "$MASC_VOLUME_LEFT_ENTRY" > "$left/$MASC_VOLUME_LEFT_NAME.tmp"
+mv -f "$left/$MASC_VOLUME_LEFT_NAME.tmp" "$left/$MASC_VOLUME_LEFT_NAME"
+printf 'left\n'|sh}
+    (Filename.quote marker) volume_left_dir_name
+;;
+
+(* One JSON object: the marker, or null when there is none, and what the
+   workspaces that left wrote. The host decodes it whole. *)
+let volume_workspaces_read_script_with ~marker =
+  Printf.sprintf
+    {sh|set -eu
+marker=%s
+left=$(dirname "$marker")/%s
+printf '{"claims":'
+if [ -f "$marker" ]; then cat "$marker"; else printf 'null'; fi
+printf ',"left":['
+separator=
+for entry in "$left"/*.json; do
+  [ -f "$entry" ] || continue
+  printf '%%s' "$separator"
+  cat "$entry"
+  separator=,
+done
+printf ']}\n'|sh}
+    (Filename.quote marker) volume_left_dir_name
 ;;
 
 let volume_claim_release_script_with ~marker =
@@ -204,6 +253,11 @@ let volume_claim_marker_guest_path =
 let volume_claim_add_script = volume_claim_add_script_with ~marker:volume_claim_marker_guest_path
 let volume_claim_release_script = volume_claim_release_script_with ~marker:volume_claim_marker_guest_path
 let volume_claims_read_script = volume_claims_read_script_with ~marker:volume_claim_marker_guest_path
+let volume_leave_script = volume_leave_script_with ~marker:volume_claim_marker_guest_path
+
+let volume_workspaces_read_script =
+  volume_workspaces_read_script_with ~marker:volume_claim_marker_guest_path
+;;
 
 (* The claims helper is one [container run --rm] of the keeper's own image:
    root, every capability dropped, no network, a read-only root. It needs no
@@ -229,10 +283,30 @@ let apple_volume_claims_read_argv ~keeper_name ~volume_name ~image =
   apple_volume_claim_run_argv ~keeper_name ~volume_name ~image volume_claims_read_script
 ;;
 
+(* A workspace that uses the volume again has not left it. *)
 let apple_volume_claim_add_argv ~keeper_name ~volume_name ~image ~claimant =
   apple_volume_claim_run_argv
-    ~env:[ volume_claimant_env_var, claimant ]
+    ~env:
+      [ volume_claimant_env_var, claimant
+      ; volume_left_name_env_var, volume_left_name ~claimant
+      ]
     ~keeper_name ~volume_name ~image volume_claim_add_script
+;;
+
+let apple_volume_leave_argv ~keeper_name ~volume_name ~image ~claimant ~reason ~at =
+  let entry =
+    `Assoc [ "workspace", `String claimant; "reason", `String reason; "at", `String at ]
+  in
+  apple_volume_claim_run_argv
+    ~env:
+      [ volume_left_name_env_var, volume_left_name ~claimant
+      ; volume_left_entry_env_var, Yojson.Safe.to_string entry
+      ]
+    ~keeper_name ~volume_name ~image volume_leave_script
+;;
+
+let apple_volume_workspaces_read_argv ~keeper_name ~volume_name ~image =
+  apple_volume_claim_run_argv ~keeper_name ~volume_name ~image volume_workspaces_read_script
 ;;
 
 let apple_volume_claim_release_argv ~keeper_name ~volume_name ~image ~claimant =

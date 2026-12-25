@@ -18,7 +18,11 @@ let uses_legacy_work record ~listed ~scoped_work ~legacy_work =
   &&
   match record with
   | Some { Record.used = Some { volume; _ }; leaving; _ } ->
-    String.equal volume legacy_work || Option.equal String.equal leaving (Some legacy_work)
+    String.equal volume legacy_work
+    ||
+    (match leaving with
+     | Some { Record.old_volume; _ } -> String.equal old_volume legacy_work
+     | None -> false)
   | Some { Record.used = None; _ } | None -> not (List.mem scoped_work listed)
 ;;
 

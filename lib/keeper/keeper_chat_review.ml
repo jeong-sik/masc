@@ -46,7 +46,7 @@ let pct_encoder =
 
 (* The reviewer decides on the text, so it is masked as a question is: what
    stands around a secret stays in view. *)
-let mask = Approval_text_mask.redact_prose ~redact_text:Secret_patterns.redact_text
+let mask = Prose_text_mask.redact
 
 (* A secret that the message still carries has a marker of its own.
    [[REDACTED]] says that the value is not in the message. *)

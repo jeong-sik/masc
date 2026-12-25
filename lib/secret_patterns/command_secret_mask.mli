@@ -82,6 +82,23 @@ val redact_command : string -> string
     {!Secret_patterns.is_sensitive_key} knows. [--no-password], [--ask-password]
     and [--show-password] take no value. *)
 
+type reading
+(** A command with its quotes read as a shell reads them. *)
+
+val read_quotes : string -> reading
+
+val starts_a_text : reading -> int -> bool
+(** Whether the word that starts there is a value the command is given, and the word behind
+    it is one too: in [echo Cookie: x] and in the quoted text of [send "Bearer x"] both
+    are. In [sudo -p Cookie: run], [> Cookie: run] and [A=Cookie: run] the second word is
+    what runs. Where the quotes are not known the answer can be [false] for a value. *)
+
+val sent_arguments : string -> (int * int) list
+(** The places of the words that a command [curl] is given, with their quote signs. It
+    sends them, so nothing in such a word runs. None when the text also names [curl] in
+    another place, for there it can say what the name runs: [curl() { eval "$2"; }]. None
+    behind a [$(], a [${] or a backtick in double quotes, and behind a [<<]. *)
+
 val names_command : string -> bool
 (** Whether the value of a JSON key is what runs: [command], [cmd], [argv], [args],
     and a name that ends in [_command] or [_cmd], as [password_command]. Any case,

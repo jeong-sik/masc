@@ -400,17 +400,23 @@ let read_quotes text =
   let starts_word i =
     i = 0 || not (is_word_char text.[i - 1] || is_escaped text (i - 1))
   in
+  let in_backticks = ref false in
   let rec outside i =
     if i >= len then len
     else (
       match text.[i] with
       | '\\' -> outside (i + 2)
+      | '`' ->
+        in_backticks := not !in_backticks;
+        outside (i + 1)
       | '"' -> opens Double (i + 1)
       | '\'' -> opens Single (i + 1)
       | '$' when starts_at text i "$$" -> outside (i + 2)
       | '$' when starts_at text i "$'" -> opens Escaping (i + 2)
-      (* [$(b)#] and [`b`#] go on, and a [#] behind [(b)] starts a comment. *)
-      | '#' when starts_at text (i - 1) ")" || starts_at text (i - 1) "`" -> i
+      (* [$(b)#] goes on, and a [#] behind [(b)] starts a comment, as one behind the
+         first backtick of [`# b`] does. *)
+      | '#' when starts_at text (i - 1) ")" -> i
+      | '#' when starts_at text (i - 1) "`" -> if !in_backticks then i else outside (i + 1)
       | '#' when starts_word i -> comment i
       | '<' when starts_at text i "<<<" -> outside (i + 3)
       | '<' when starts_at text i "<<" -> i
@@ -816,6 +822,8 @@ let names_a_text reading ~start ~before ~after =
        else follows_a_text reading start)
 ;;
 
+let starts_a_text reading start = names_a_text reading ~start ~before:"" ~after:""
+
 (* Whether the name from [start], behind a written break, is on a line of a text.
    In [printf 'user: a\npassword: b'] it is. A shell that reads
    ['A=a\npassword: run'] sees one word before what runs. *)
@@ -826,6 +834,67 @@ let names_a_line reading ~start =
   | None -> false
   | Some (reading, _, start) ->
     follows_a_text reading start || goes_on_in_a_text reading start
+;;
+
+(* {1 Arguments that nothing runs} *)
+
+(* It sends what it is given, and has no option that runs a program. *)
+let curl = "curl"
+let curl_name = Re.(compile (seq [ bow; str curl; eow ]))
+let quote_sign = Re.(compile (alt [ str "\\\n"; set "\"'\\" ]))
+
+(* The text can say what the name runs, as [curl() { eval "$2"; }] and
+   [alias c"ur"l='bash -c'] do. So it has to stand in no other place than where it is the
+   first word of a command, read with the quote signs and without them. *)
+let names_curl_only_as_a_command text ~calls =
+  List.for_all
+    (fun text -> calls = List.length (Re.all curl_name text))
+    [ text; Re.replace_string quote_sign ~by:"" text ]
+;;
+
+type next_word =
+  | Of_a_command (* the first one *)
+  | Of_curl
+  | Of_another
+
+let sent_arguments text =
+  let len = String.length text in
+  let reading = read_quotes text in
+  let goes_on i =
+    i < len && (is_quoted reading i || is_word_char text.[i] || is_escaped text i)
+  in
+  let rec word_past i = if goes_on i then word_past (i + 1) else i in
+  let rec defines_a_function i =
+    if i < len && is_space text.[i] then defines_a_function (i + 1) else starts_at text i "("
+  in
+  let behind_sign i next =
+    match text.[i], next with
+    | ('\n' | ';' | '('), _ -> Of_a_command
+    | ('|' | '&'), _ when not (starts_at text (i - 1) ">" || starts_at text (i - 1) "<") ->
+      Of_a_command
+    | (' ' | '\t'), _ -> next
+    | ('|' | '&' | '<' | '>'), Of_curl -> Of_curl
+    | _, (Of_a_command | Of_curl | Of_another) -> Of_another
+  in
+  let rec read i next ~calls arguments =
+    if i >= reading.read_to then calls, arguments
+    else if starts_at text i "\\\n" && not (is_quoted reading i)
+    then read (i + 2) next ~calls arguments
+    else if not (goes_on i) then read (i + 1) (behind_sign i next) ~calls arguments
+    else (
+      let past = word_past i in
+      let word = String.sub text i (past - i) in
+      if past > reading.read_to then calls, arguments
+      else (
+        match next with
+        | Of_curl -> read past next ~calls ((i, past) :: arguments)
+        | Of_a_command when opens_a_command word -> read past next ~calls arguments
+        | Of_a_command when String.equal word curl && not (defines_a_function past) ->
+          read past Of_curl ~calls:(calls + 1) arguments
+        | Of_a_command | Of_another -> read past Of_another ~calls arguments))
+  in
+  let calls, arguments = read 0 Of_a_command ~calls:0 [] in
+  if names_curl_only_as_a_command text ~calls then List.rev arguments else []
 ;;
 
 (* The value in the [name: value] whose [:] is at [i], when the name is one of a

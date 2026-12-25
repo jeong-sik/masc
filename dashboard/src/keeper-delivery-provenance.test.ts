@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import {
-  decodeKeeperChatDeliveryProvenance,
-} from './api/schemas/keeper-chat-delivery-provenance'
+import { decodeKeeperChatDeliveryProvenance } from './keeper-delivery-provenance'
 
 // Each key below is the object delivery_key_to_yojson writes for one
 // delivery_key constructor

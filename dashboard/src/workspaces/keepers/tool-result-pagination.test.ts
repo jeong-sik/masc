@@ -1153,7 +1153,6 @@ describe('Streaming <details> Stability & Tools: full Bounded Auto-Hydration', (
         const frames = [
           { type: 'TOOL_CALL_START', toolCallName: image ? 'example_capture' : 'github_search_issues', metadata: { masc } },
           { type: 'CUSTOM', name: 'masc.KEEPER_TOOL_RESULT_READY', value: { ...masc, executionId: 'issues', isError: false } },
-          ...(image ? [{ type: 'TOOL_CALL_RESULT', content: 'inline preview', metadata: { masc } }] : []),
           { type: 'TOOL_CALL_START', toolCallName: 'Read', metadata: { masc: { ...masc, toolCallBlockIndex: 1 } } },
           { type: 'CUSTOM', name: 'masc.KEEPER_TOOL_RESULT_READY', value: { ...masc, toolCallBlockIndex: 1, executionId: 'read' } },
           { type: 'TEXT_MESSAGE_CONTENT', delta: 'Done' },
@@ -1312,8 +1311,6 @@ describe('Streaming <details> Stability & Tools: full Bounded Auto-Hydration', (
       metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 0 } },
     })
     pushFrame({ type: 'TOOL_CALL_END', metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 0 } } })
-    pushFrame({ type: 'TOOL_CALL_RESULT', toolCallId: 'call_late_id', content: 'inline preview',
-      metadata: { masc: { toolStreamScope: 0, toolCallBlockIndex: 0 } } })
     pushFrame({
       type: 'CUSTOM',
       name: 'masc.KEEPER_TOOL_RESULT_READY',

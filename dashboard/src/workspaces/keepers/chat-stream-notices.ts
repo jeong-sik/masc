@@ -5,7 +5,6 @@
  * same facts (lib/masc_tui/store/fleet_chat_stream.ml, keeper_live_turn_rows.ml).
  */
 
-import type { KeeperProviderRetry } from '../../lib/keeper-chat-stream-contract'
 import { callWords, type CallNames } from '../runtime/call-words'
 import type {
   ChatDeliveryState,
@@ -34,16 +33,6 @@ export function acceptedReplyState(state: string): { readonly delivery: ChatDeli
       return { delivery: 'Failed', detail: '작업이 취소되었습니다.' }
     default:
       return { delivery: 'Failed', detail: `알 수 없는 상태입니다: ${state}` }
-  }
-}
-
-export function chatProviderRetry(retry: KeeperProviderRetry): ChatProviderRetry {
-  return {
-    runtimeId: retry.attempt.runtime_id,
-    attempt: retry.retry.attempt,
-    maxRetries: retry.retry.max_retries,
-    delayMs: retry.retry.retry_delay_ms,
-    errorStatus: retry.retry.error_status,
   }
 }
 

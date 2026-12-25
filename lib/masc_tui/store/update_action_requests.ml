@@ -1343,13 +1343,8 @@ let keeper_stop_armed ~now (m : Model.t) =
         | Some _ | None ->
             let is_armed_same =
               match m.keeper_stop_armed with
-              | Some (armed_name, armed_at) when String.equal armed_name name
-                ->
-                  let elapsed =
-                    Clock.Mono.seconds_since now ~since:armed_at
-                  in
-                  elapsed >= 0.0
-                  && elapsed < Armed_actions.keeper_stop_arm_window_s
+              | Some (armed_name, _) when String.equal armed_name name ->
+                  Armed_actions.keeper_stop_is_armed ~now m
               | Some _ | None -> false
             in
             if is_armed_same then

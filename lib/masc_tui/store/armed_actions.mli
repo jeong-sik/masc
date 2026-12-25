@@ -5,6 +5,9 @@ open Masc_tui_core
 val quit_arm_window_s : float
 (** Seconds during which a second [Ctrl+Q] confirms and exits the TUI. *)
 
+val quit_is_armed : now:Clock.Mono.t -> Model.t -> bool
+(** Whether a [Ctrl+Q] now would quit. *)
+
 val quit_arm_toast_message : Say.t
 (** Single-SSOT warning toast shown while [Ctrl+Q] quit-confirmation is armed. *)
 
@@ -14,6 +17,9 @@ val disarm_quit : Model.t -> Model.t
 
 val keeper_stop_arm_window_s : float
 (** Seconds during which a second [D] confirms and shuts down the armed Keeper. *)
+
+val keeper_stop_is_armed : now:Clock.Mono.t -> Model.t -> bool
+(** Whether a [D] on the armed Keeper would stop it now. *)
 
 val keeper_stop_arm_toast_message : name:string -> Say.t
 (** Single-SSOT warning toast shown while [D] stop-confirmation is armed. *)

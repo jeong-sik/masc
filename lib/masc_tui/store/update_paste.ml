@@ -31,70 +31,7 @@ let apply_paste ~now (m : Model.t) text =
         match m.inline_modal with
         | None -> (m, [])
         | Some modal ->
-            let editable =
-              (not modal.submitting)
-              &&
-              match modal.kind, m.drafts.btw with
-              | Nav.Btw_query, Drafts.Btw_idle -> true
-              | ( Nav.Btw_query
-                , ( Drafts.Btw_sending _
-                  | Drafts.Btw_streaming _
-                  | Drafts.Btw_answered _
-                  | Drafts.Btw_failed _ ) ) ->
-                  false
-              | ( ( Nav.Gate_reject _
-                  | Nav.Verification_reject _
-                  | Nav.Harness_overrule _
-                  | Nav.Task_cancel _
-                  | Nav.Goal_drop _
-                  | Nav.Schedule_form
-                  | Nav.Connector_form
-                  | Nav.Repo_add_form
-                  | Nav.Board_new_post
-                  | Nav.Board_goal_proposal
-                  | Nav.Goal_confirmation_proof
-                  | Nav.Memory_act_form
-                  | Nav.Wiki_edit_form
-                  | Nav.Ma_provider_login_form
-                  | Nav.Ma_provider_key_add_form
-                  | Nav.Ma_provider_key_replace_form _
-                  | Nav.Ma_provider_key_remove_confirm _
-                  | Nav.Ma_provider_verify_form _
-                  | Nav.Ma_keeper_create_form
-                  | Nav.Ma_keeper_assign_form _
-                  | Nav.Ma_keeper_turn_form _
-                  | Nav.Board_comment _
-                  | Nav.Github_token_form _
-                  | Nav.Code_finder_form
-                  | Nav.Code_search_form
-                  | Nav.Keeper_control_confirm _
-                  | Nav.Keeper_clear_form _
-                  | Nav.Keeper_operator_note_form _
-                  | Nav.Discord_reply_form _
-                  | Nav.Tool_execute_form _
-                  | Nav.Skill_create_form
-                  | Nav.Skill_edit_form _
-                  | Nav.Skill_delete_confirm _
-                  | Nav.Prompt_override_form _
-                  | Nav.Preset_create_form
-                  | Nav.Addon_decl_form _
-                  | Nav.Addon_act_form _
-                  | Nav.Browser_interact_form _
-                  | Nav.Task_create_form
-                  | Nav.Task_transition_form _
-                  | Nav.Task_link_goal _
-                  | Nav.Goal_upsert_form _
-                  | Nav.Board_delete_post _
-                  | Nav.Keeper_lifecycle_form _
-                  | Nav.Keeper_purge_confirm _
-                  | Nav.Addon_attach_form
-                  | Nav.Addon_detach_confirm _
-                  | Nav.Addon_invoke_action _
-                  | Nav.Setup_login_input_form _ )
-                , _ ) ->
-                  true
-            in
-            if not editable then (m, [])
+            if not (Modal_form.is_editable m modal) then (m, [])
             else
               let paste_into_field () =
                 Update_form_edit.edit_active_field m modal (Insert text)
@@ -141,8 +78,9 @@ let apply_paste ~now (m : Model.t) text =
           }
         , [] )
     | Some (Nav.Settings _ | Nav.Incidents | Nav.Help) when m.nav.filter_focused ->
-        let q = Nav_filter.current_filter_query m ^ Update_key_text.strip_newlines text in
-        Nav_filter.set_active_filter_query q m
+        Nav_filter.edit
+          (fun query -> query ^ Update_key_text.strip_newlines text)
+          m
     | Some Nav.Ask_answer -> (
         match m.ask_modal with
         | Some modal when modal.editing_free_text && not modal.submitting ->
@@ -166,35 +104,9 @@ let apply_paste ~now (m : Model.t) text =
         | Here next -> (next, [])
         | Not_here ->
         if m.nav.filter_focused then
-          let prev_q = Nav_filter.current_filter_query m in
-          let q = prev_q ^ Update_key_text.strip_newlines text in
-          let next_m, cmds = Nav_filter.set_active_filter_query q m in
-          let trimmed = String.trim next_m.knowledge.filter_query in
-          let norm_next = String.lowercase_ascii trimmed in
-          let norm_prev = String.lowercase_ascii (String.trim prev_q) in
-          let already_matched =
-            Option.is_some
-              (Knowledge_documents_store.wiki_search_matching_query next_m.knowledge)
-          in
-          if
-            Nav.equal_workspace next_m.nav.workspace Nav.Knowledge
-            && Nav.equal_knowledge_tab next_m.knowledge.active_tab
-                 Nav.Knowledge_wiki
-            && (not (String.equal trimmed ""))
-            && (not (String.equal norm_next norm_prev))
-            && not already_matched
-          then
-            ( next_m
-            , cmds
-              @ [
-                  Cmd.Http_get
-                    {
-                      epoch = next_m.epoch;
-                      req =
-                        Cmd.Get_wiki_search { query = trimmed; limit = 30 };
-                    };
-                ] )
-          else (next_m, cmds)
+          Nav_filter.edit
+            (fun query -> query ^ Update_key_text.strip_newlines text)
+            m
         else if Pane_focus.personal_memory_confirming m then
           ( { m with
               personal_memory =

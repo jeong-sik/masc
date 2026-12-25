@@ -9,36 +9,11 @@ let dispatch_system_gate_key ~now (m : Model.t) gate
       Some (Update_key_account.dispatch_token_editor_key ~now m raw_norm)
   | Nav.Auth_gate | Nav.Server_offline | Nav.Media_viewer | Nav.Micro_viewport ->
   let norm = Keymap.replay_ime_event raw_norm in
-  let is_auth_gate =
-    match gate with
-    | Nav.Auth_gate -> true
-    | Nav.Server_offline | Nav.Media_viewer | Nav.Micro_viewport -> false
-  in
-  let is_clear_key =
-    is_auth_gate && Update_key_text.is_printable_key norm
-    && Keymap.Input.equal_key norm.key (Keymap.Input.Char "c")
-  in
-  if
-    is_auth_gate && m.account.clear_token_armed
-    && Keymap.Input.equal_key norm.key Keymap.Input.Escape
-    && (not norm.mods.ctrl) && not norm.mods.alt
-  then
-    Some
-      ( Model.with_toast ~now ~level:Model.Toast_info
-          (Say.make ~ko:"토큰 해제 취소됨" ~en:"Token clear cancelled")
-          { m with account = Account_store.disarm_clear_token m.account }
-      , [] )
-  else
-  let was_armed = is_auth_gate && m.account.clear_token_armed in
-  let m =
-    if is_clear_key || not is_auth_gate then m
-    else { m with account = Account_store.disarm_clear_token m.account }
-  in
   match gate, norm.key with
   | Nav.Auth_gate, Keymap.Input.Char "t" when Update_key_text.is_printable_key norm ->
       Some ({ m with account = Account_store.open_token_editor m.account }, [])
   | Nav.Auth_gate, Keymap.Input.Char "c" when Update_key_text.is_printable_key norm ->
-      if was_armed then
+      if m.account.clear_token_armed then
         Some
           (Update_session.apply_runtime_token_swap ~now ~token:None
              { m with account = Account_store.disarm_clear_token m.account })

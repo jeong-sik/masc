@@ -65,74 +65,11 @@ let move_incidents ~delta ~viewport_rows (m : Model.t) =
       }
     , [] )
 
-let takes_keys (modal : Model.inline_modal_state) (m : Model.t) =
-  (not modal.submitting)
-  &&
-  match modal.kind, m.drafts.btw with
-  | Nav.Btw_query, Drafts.Btw_idle -> true
-  | ( Nav.Btw_query
-    , ( Drafts.Btw_sending _
-      | Drafts.Btw_streaming _
-      | Drafts.Btw_answered _
-      | Drafts.Btw_failed _ ) ) ->
-      false
-  | ( ( Nav.Gate_reject _
-      | Nav.Verification_reject _
-      | Nav.Harness_overrule _
-      | Nav.Task_cancel _
-      | Nav.Goal_drop _
-      | Nav.Schedule_form
-      | Nav.Connector_form
-      | Nav.Repo_add_form
-      | Nav.Board_new_post
-      | Nav.Board_goal_proposal
-      | Nav.Goal_confirmation_proof
-      | Nav.Memory_act_form
-      | Nav.Wiki_edit_form
-      | Nav.Ma_provider_login_form
-      | Nav.Ma_provider_key_add_form
-      | Nav.Ma_provider_key_replace_form _
-      | Nav.Ma_provider_key_remove_confirm _
-      | Nav.Ma_provider_verify_form _
-      | Nav.Ma_keeper_create_form
-      | Nav.Ma_keeper_assign_form _
-      | Nav.Ma_keeper_turn_form _
-      | Nav.Board_comment _
-      | Nav.Github_token_form _
-      | Nav.Code_finder_form
-      | Nav.Code_search_form
-      | Nav.Keeper_control_confirm _
-      | Nav.Keeper_clear_form _
-      | Nav.Keeper_operator_note_form _
-      | Nav.Discord_reply_form _
-      | Nav.Tool_execute_form _
-      | Nav.Skill_create_form
-      | Nav.Skill_edit_form _
-      | Nav.Skill_delete_confirm _
-      | Nav.Prompt_override_form _
-      | Nav.Preset_create_form
-      | Nav.Addon_decl_form _
-      | Nav.Addon_act_form _
-      | Nav.Browser_interact_form _
-      | Nav.Task_create_form
-      | Nav.Task_transition_form _
-      | Nav.Task_link_goal _
-      | Nav.Goal_upsert_form _
-      | Nav.Board_delete_post _
-      | Nav.Keeper_lifecycle_form _
-      | Nav.Keeper_purge_confirm _
-      | Nav.Addon_attach_form
-      | Nav.Addon_detach_confirm _
-      | Nav.Addon_invoke_action _
-      | Nav.Setup_login_input_form _ )
-    , _ ) ->
-      true
-
 let move_inline_action ~delta (m : Model.t) (dir : Keymap.move_dir) =
   match m.inline_modal with
   | None -> (m, [])
   | Some modal ->
-      if not (takes_keys modal m) then
+      if not (Modal_form.is_editable m modal) then
         match modal.kind with
         | Nav.Btw_query ->
             let max_scroll = Chat_submit.btw_max_scroll m in
@@ -191,36 +128,19 @@ let move_inline_action ~delta (m : Model.t) (dir : Keymap.move_dir) =
         | Nav.Setup_login_input_form _ ->
             (m, [])
       else
-        let next_modal =
-          match dir with
-          | Keymap.Up -> Modal_form.modal_cycle_field ~delta:(-1) modal
-          | Keymap.Down -> Modal_form.modal_cycle_field ~delta:1 modal
-          | Keymap.Left
-          | Keymap.Right
-          | Keymap.Home
-          | Keymap.End
-          | Keymap.Page_up
-          | Keymap.Page_down ->
-              modal
+        let to_field ~delta =
+          (Update_form_edit.show (Modal_form.modal_cycle_field ~delta modal) m, [])
         in
-        let modal_edit_cursor =
-          match dir with
-          | Keymap.Up | Keymap.Down ->
-              String.length (Modal_form.modal_active_field_value next_modal)
-          | Keymap.Left
-          | Keymap.Right
-          | Keymap.Home
-          | Keymap.End
-          | Keymap.Page_up
-          | Keymap.Page_down ->
-              m.nav.modal_edit_cursor
-        in
-        ( {
-            m with
-            inline_modal = Some next_modal;
-            nav = { m.nav with modal_edit_cursor };
-          }
-        , [] )
+        match dir with
+        | Keymap.Up -> to_field ~delta:(-1)
+        | Keymap.Down -> to_field ~delta:1
+        | Keymap.Left
+        | Keymap.Right
+        | Keymap.Home
+        | Keymap.End
+        | Keymap.Page_up
+        | Keymap.Page_down ->
+            (m, [])
 
 let move_ask_answer (m : Model.t) (dir : Keymap.move_dir) =
   match m.ask_modal with

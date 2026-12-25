@@ -1669,15 +1669,7 @@ let render_footer grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
               match model.inline_modal with
               | Some modal ->
                   List.length modal.fields > 1
-                  && (not (Nav.equal_inline_action_kind modal.kind Nav.Btw_query)
-                      ||
-                      match model.drafts.btw with
-                      | Drafts.Btw_idle -> true
-                      | Drafts.Btw_sending _
-                      | Drafts.Btw_streaming _
-                      | Drafts.Btw_answered _
-                      | Drafts.Btw_failed _ ->
-                          false)
+                  && Modal_form.is_editable model modal
               | None -> false)
           | None ->
               (body_focus_panes > 1 || Sidebar_layout.sidebar_visible model)

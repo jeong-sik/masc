@@ -21,8 +21,8 @@ val with_trajectory :
 (** Runs one turn with the record of its tool calls, in the Keeper's current
     trace and for its current Task, and seals that record with how the run
     ended. An exception seals it too, and goes on unchanged. {!Trajectory} holds
-    a record and every call in it until it is sealed, so the record lives
-    exactly as long as the run. *)
+    a record and every call in it until it is sealed. A record whose summary
+    cannot be written stays held, and the failure is reported. *)
 
 val pre_dispatch_tool_surface : Keeper_execution_receipt.tool_surface
 (** Default tool surface for pre-dispatch receipts (no tools dispatched). *)

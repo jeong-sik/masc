@@ -862,8 +862,7 @@ let run_keeper_invocation_turn_admitted_inner
                      a cancellation point, so a bare catch-all here would
                      swallow [Eio.Cancel.Cancelled] and let a cancelled turn
                      keep building its prompt. Route through the RFC-0106 SSOT
-                     combinator, which re-raises Cancelled and recovers others
-                     (matches the trajectory-finalize handlers below). *)
+                     combinator, which re-raises Cancelled and recovers others. *)
                   Cancel_safe.protect
                     ~on_exn:(fun exn ->
                       Log.Keeper.warn

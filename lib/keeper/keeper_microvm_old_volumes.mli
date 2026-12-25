@@ -1,0 +1,67 @@
+(** The Apple volumes a Keeper of this workspace no longer starts on, and
+    whether the operator may delete each. Everything is decided from what the
+    caller read: this module runs no command and writes nothing.
+
+    The rules are Q4 of
+    docs/rfc/RFC-a-volume-without-a-known-owner-is-not-guessed.md. *)
+
+type kind =
+  | Older_work  (** The work volume of the older name, which carries no workspace. *)
+  | Older_build
+      (** The build volume of the older name, listed while the work volume of
+          that name is there. It has no marker and follows the work volume. *)
+  | Superseded
+  | Partial_copy
+
+(** What a workspace named on a volume of the older name does with it. *)
+type standing =
+  | Uses_it  (** Also while its guest is off. *)
+  | Not_answered
+  | Folder_missing
+      (** Nothing is at its path. The operator may know that it is gone for good
+          and say so; until then it holds the volume. *)
+  | Left
+
+(** Why a volume cannot be chosen. *)
+type obstacle =
+  | In_use_here  (** This workspace's record names it as the Keeper's volume. *)
+  | Containers of string list
+  | Held_by of (string * standing) list
+  | Nobody_named
+      (** Neither the marker nor the list beside it names a workspace, so who
+          uses the volume is not known. *)
+  | Leaving_not_written
+      (** This workspace left the volume, which does not say so yet. *)
+  | Another_workspace_at of string
+      (** Another folder stands where this workspace was when the volume was
+          made, and may use a volume of that name. *)
+  | Origin_unknown  (** Its name carries a path that the record does not know. *)
+  | Unreadable of string
+
+type t =
+  { volume : string
+  ; kind : kind
+  ; workspaces : (string * standing) list
+      (** For the older names: every workspace named on the volume. Empty when it
+          was not read, which an obstacle then says. *)
+  ; obstacles : obstacle list  (** Empty when the operator may delete it. *)
+  }
+
+val list :
+  base_path:string ->
+  keeper_name:string ->
+  record:(Keeper_microvm_volume_record.t option, string) result ->
+  listed:string list ->
+  users:(string -> (string list, string) result) ->
+  claims:(string -> (Keeper_microvm_volume_choice.claims, string) result) ->
+  standing_of_other:(string -> standing) ->
+  (t list, string) result
+(** [listed] is every Apple volume of this machine; only volumes on it are
+    returned. [users] are the containers that may have the volume mounted, and
+    [claims] what is written on it. [claims] starts a helper on the volume, so it
+    is not called while a container may use it. [standing_of_other] is asked
+    about the other workspaces that did not say they left.
+
+    [Error] only when [keeper_name] cannot name a volume. A record that cannot be
+    read is an obstacle of the volumes of the older name; the leftovers it names
+    are not known then. *)

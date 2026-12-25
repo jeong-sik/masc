@@ -664,20 +664,43 @@ let test_terminal_externalization_failure_contract () =
   | Some _ | None ->
     fail "an over-budget completed output was not recorded as an inline budget failure"
 
-let kept_row name ~turn_outcome ~reply expected =
-  match Rows.kept_of_reply ~waits:false ~turn_outcome ~reply with
-  | Rows.Row_without_answer observed -> check string name expected observed
-  | Rows.Answer _ | Rows.Words_before_waiting _ | Rows.Tool_calls_only ->
-    fail (name ^ ": the keeper's words were dropped")
+let kept_rows : Rows.kept testable =
+  testable
+    (fun fmt (kept : Rows.kept) ->
+       match kept with
+       | Answer words -> Format.fprintf fmt "Answer %S" words
+       | Row_without_answer words -> Format.fprintf fmt "Row_without_answer %S" words
+       | Words_before_waiting words -> Format.fprintf fmt "Words_before_waiting %S" words
+       | Tool_calls_only -> Format.pp_print_string fmt "Tool_calls_only")
+    ( = )
 
-(* Pending control boundaries retain the response while execution continues.
-   Completed terminal tools own their delivery instead. *)
-let test_control_turn_keeps_spoken_words () =
+let test_the_rows_every_reply_leaves () =
   let words = "    첫 줄\n    둘째 줄  \n\n" in
-  kept_row "continuation checkpoint keeps the words"
-    ~turn_outcome:TO.Continuation_checkpoint ~reply:words words;
-  kept_row "pending external effect keeps the words"
-    ~turn_outcome:TO.Awaiting_gate_approval ~reply:words words
+  let leaves name ~waits ~reply expected =
+    List.iter
+      (fun turn_outcome ->
+         check kept_rows (name ^ ", " ^ TO.to_label turn_outcome) (expected turn_outcome)
+           (Rows.kept_of_reply ~waits ~turn_outcome ~reply))
+      all
+  in
+  leaves "last run, with words" ~waits:false ~reply:words (function
+    | TO.Visible_reply -> Rows.Answer words
+    | Continuation_checkpoint | Awaiting_gate_approval -> Row_without_answer words
+    | No_visible_reply -> Row_without_answer ""
+    | Terminal_effect_settled | Input_restart | Handed_to_next_turn -> Tool_calls_only);
+  leaves "the request waits, with words" ~waits:true ~reply:words (function
+    | TO.Awaiting_gate_approval -> Rows.Words_before_waiting words
+    | Visible_reply | Continuation_checkpoint | No_visible_reply | Terminal_effect_settled
+    | Input_restart | Handed_to_next_turn -> Tool_calls_only);
+  List.iter
+    (fun blank ->
+       leaves "last run, without words" ~waits:false ~reply:blank (function
+         | TO.Visible_reply | Continuation_checkpoint | Awaiting_gate_approval
+         | No_visible_reply -> Rows.Row_without_answer ""
+         | Terminal_effect_settled | Input_restart | Handed_to_next_turn -> Tool_calls_only);
+       leaves "the request waits, without words" ~waits:true ~reply:blank (fun _ ->
+         Rows.Tool_calls_only))
+    [ ""; " \n" ]
 
 let test_terminal_tool_owns_public_reply () =
   let diagnostic = "I should explain the operator's intent before ending the turn." in
@@ -691,36 +714,16 @@ let test_terminal_tool_owns_public_reply () =
     (settled.delivered_to = Some Masc.Keeper_surface_post.Delivered_to_dashboard);
   check string "the same words are the reply when no tool delivered one" diagnostic
     (public_reply (answer ~text:diagnostic TO.Visible_reply)).visible_reply;
-  check bool "terminal tool delivery writes no assistant row" true
-    (Rows.kept_of_reply ~waits:false ~turn_outcome:settled.turn_outcome ~reply:diagnostic
-     = Rows.Tool_calls_only);
   match Masc.Keeper_chat_blocks.connector_projection
           ~turn_outcome:settled.turn_outcome ~reply:(Some diagnostic) with
   | Masc.Keeper_chat_blocks.Connector_no_visible_reply -> ()
   | _ -> fail "connector and HTTP disagree on terminal tool reply ownership"
 
-let test_wordless_control_turn_delivery () =
-  (* A wordless checkpoint still writes its row: the typed status block is the
-     row's content. A wordless completed effect writes no row at all, because
-     its tool-call record is the whole of what the turn did. *)
-  kept_row "wordless checkpoint still writes a row"
-    ~turn_outcome:TO.Continuation_checkpoint ~reply:"" "";
-  kept_row "wordless pending effect still writes a row"
-    ~turn_outcome:TO.Awaiting_gate_approval ~reply:"" "";
-  check bool "a wordless completed effect writes no assistant row" true
-    (Rows.kept_of_reply ~waits:false ~turn_outcome:TO.Terminal_effect_settled ~reply:""
-     = Rows.Tool_calls_only)
-
-(* The next turn writes and sends the answer, so this end of the request is
-   neither a missing reply nor a row of its own. *)
+(* The next turn writes and sends the answer. *)
 let test_a_handed_over_request_is_no_missing_reply () =
   let reply = public_reply (answer TO.Handed_to_next_turn) in
   check bool "it is not a failed reply" false
-    (Rows.shows_nothing ~reply:reply.visible_reply ~turn_outcome:reply.turn_outcome None);
-  check bool "it writes no answer row" true
-    (Rows.kept_of_reply ~waits:false ~turn_outcome:reply.turn_outcome
-       ~reply:reply.visible_reply
-     = Rows.Tool_calls_only)
+    (Rows.shows_nothing ~reply:reply.visible_reply ~turn_outcome:reply.turn_outcome None)
 
 let test_media_only_queued_reply_uses_delivery_path () =
   let media =
@@ -729,8 +732,7 @@ let test_media_only_queued_reply_uses_delivery_path () =
           { src = "/media/generated.png"; cap = None; mime_type = None } ]
   in
   check bool "media alone is something to show" false
-    (Rows.shows_nothing ~reply:"" ~turn_outcome:TO.No_visible_reply media);
-  kept_row "a reply of media alone has a row" ~turn_outcome:TO.No_visible_reply ~reply:"" ""
+    (Rows.shows_nothing ~reply:"" ~turn_outcome:TO.No_visible_reply media)
 
 let test_media_continuation_uses_assistant_delivery_path () =
   (* A continuation with accumulated media still persists one assistant row:
@@ -902,12 +904,10 @@ let () =
         ] );
       ( "reader",
         [
-          test_case "control turn keeps the keeper's words" `Quick
-            test_control_turn_keeps_spoken_words;
+          test_case "the rows every reply leaves" `Quick
+            test_the_rows_every_reply_leaves;
           test_case "terminal tool owns the public reply" `Quick
             test_terminal_tool_owns_public_reply;
-          test_case "wordless control turn delivery" `Quick
-            test_wordless_control_turn_delivery;
           test_case "a handed-over request is no missing reply" `Quick
             test_a_handed_over_request_is_no_missing_reply;
           test_case "media-only queued reply uses delivery path" `Quick

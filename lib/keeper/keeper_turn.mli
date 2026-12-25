@@ -20,7 +20,7 @@ type answer =
       (** Where a tool already delivered a message. [Terminal_effect_settled]
           always has it. [Continuation_checkpoint] has it when the Keeper
           posted before it stopped, which does not finish the request. No
-          other outcome has it. *)
+          other outcome has it. {!Keeper_turn_reply.of_run} pairs the two. *)
   ; reply_capture : Keeper_reply_capture.t option
       (** The record of the provider input that wrote [text]. *)
   }

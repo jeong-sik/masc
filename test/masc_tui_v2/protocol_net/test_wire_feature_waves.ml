@@ -1591,6 +1591,27 @@ let test_wave3_live_wire_codecs () =
          (parse_json {|{ "keeper": "alpha", "providers": [{ "provider": "slack", "provider_label": "Slack", "attached": true, "app_state": { "kind": "on_file" }, "enabled": true, "tools": ["slack_post"] }] }|}))
   in
   Alcotest.(check int) "1 attached provider" 1 (List.length oa.providers);
+  let switch_of fields =
+    let row =
+      `Assoc
+        ([ ("provider", `String "slack"); ("app_state", `Assoc [ ("kind", `String "on_file") ]) ]
+         @ fields)
+    in
+    let snap =
+      expect_ok "decode_oauth_attached_tools (switch)"
+        (Wire_keeper_oauth.decode_oauth_attached_tools
+           (`Assoc [ ("keeper", `String "alpha"); ("providers", `List [ row ]) ]))
+    in
+    List.map
+      (fun (p : Wire_keeper_oauth.oauth_attached_provider) -> p.switch)
+      snap.providers
+  in
+  Alcotest.(check bool) "a switch that was not read is neither on nor off" true
+    (switch_of [ ("enabled", `Bool true) ] = [ Wire_keeper_oauth.Switch_on ]
+    && switch_of [ ("enabled", `Bool false) ] = [ Wire_keeper_oauth.Switch_off ]
+    && switch_of [ ("switch_problem", `String "not a list") ]
+       = [ Wire_keeper_oauth.Switch_unreadable "not a list" ]
+    && switch_of [] = [ Wire_keeper_oauth.Switch_unreported ]);
   let oa_accounts =
     expect_ok "decode_oauth_attached_tools (accounts)"
       (Wire_keeper_oauth.decode_oauth_attached_tools

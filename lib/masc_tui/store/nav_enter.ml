@@ -120,19 +120,22 @@ let keeper_enter_plan ~name ~tab (m : Model.t) : enter_plan =
   | Nav.Keeper_identity -> (
       match Keeper_identity_rows.selected_identity_entry m ~name with
       | Some
-          ( Keeper_identity_rows.Identity_oauth { provider; enabled; _ }
-          | Keeper_identity_rows.Identity_oauth_account { provider; enabled; _ } ) ->
-          let next_enabled = not (Option.value ~default:false enabled) in
-          Enter_keeper_action
-            [
-              Cmd.Http_post
-                {
-                  epoch = m.epoch;
-                  req =
-                    Cmd.Post_oauth_identity_switch
-                      { keeper = name; provider; enabled = next_enabled };
-                };
-            ]
+          ( Keeper_identity_rows.Identity_oauth { provider; switch; _ }
+          | Keeper_identity_rows.Identity_oauth_account { provider; switch; _ } ) -> (
+          match Keeper_identity_rows.turned_switch ~provider switch with
+          (* The row says why, and [a] says it again. *)
+          | Error _ -> Enter_noop
+          | Ok enabled ->
+              Enter_keeper_action
+                [
+                  Cmd.Http_post
+                    {
+                      epoch = m.epoch;
+                      req =
+                        Cmd.Post_oauth_identity_switch
+                          { keeper = name; provider; enabled };
+                    };
+                ])
       | Some Keeper_identity_rows.Identity_github | None -> Enter_noop)
   | Nav.Keeper_chat
   | Nav.Keeper_memory

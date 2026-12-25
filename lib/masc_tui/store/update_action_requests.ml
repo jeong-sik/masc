@@ -143,7 +143,7 @@ let refresh ~now (m : Model.t) =
               (Keeper_identity_rows.Identity_oauth
                  {
                    provider;
-                   attached = true;
+                   attachment = Keeper_identity_rows.Attached;
                    accounts = Keeper_identity_rows.Default_only | Keeper_identity_rows.Accounts_unlisted _;
                    _;
                  }) ->
@@ -172,7 +172,14 @@ let refresh ~now (m : Model.t) =
                     };
                 ],
                 None )
-          | Some (Keeper_identity_rows.Identity_oauth { attached = false; _ } | Keeper_identity_rows.Identity_github)
+          | Some
+              ( Keeper_identity_rows.Identity_oauth
+                  {
+                    attachment =
+                      Keeper_identity_rows.Unattached | Keeper_identity_rows.Attachment_unread;
+                    _;
+                  }
+              | Keeper_identity_rows.Identity_github )
           | None ->
               ([], None))
     in
@@ -606,16 +613,17 @@ let entity_approve_or_assign ~now (m : Model.t) =
     | Some keeper -> (
         match Keeper_identity_rows.selected_identity_entry m ~name:keeper with
         | Some
-            ( Keeper_identity_rows.Identity_oauth { provider; enabled; _ }
-            | Keeper_identity_rows.Identity_oauth_account { provider; enabled; _ } ) -> (
+            ( Keeper_identity_rows.Identity_oauth { provider; switch; _ }
+            | Keeper_identity_rows.Identity_oauth_account { provider; switch; _ } ) -> (
             match
               Rbac.decide m.auth_session Rbac.Admin_only
             with
             | Rbac.Denied reason -> rbac_denied_toast ~now reason m
-            | Rbac.Allowed ->
-                let next_enabled =
-                  not (Option.value ~default:false enabled)
-                in
+            | Rbac.Allowed -> (
+                match Keeper_identity_rows.turned_switch ~provider switch with
+                | Error why ->
+                    (Model.with_toast ~now ~level:Model.Toast_warning why m, [])
+                | Ok next_enabled ->
                 ( Model.with_toast ~now ~level:Model.Toast_info
                     (Say.make
                        ~ko:
@@ -634,7 +642,7 @@ let entity_approve_or_assign ~now (m : Model.t) =
                           Cmd.Post_oauth_identity_switch
                             { keeper; provider; enabled = next_enabled };
                       };
-                  ] ))
+                  ] )))
         | Some Keeper_identity_rows.Identity_github | None -> (m, []))
     | None ->
     match Model.active_inspector m with

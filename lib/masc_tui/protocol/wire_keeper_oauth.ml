@@ -62,6 +62,18 @@ type oauth_attached_accounts =
   | Accounts_listed of oauth_attached_account list
   | Accounts_unlisted of string
 
+(** Where a service's switch stands for a Keeper. Off keeps the login and
+    keeps the service's tools out of the Keeper's turns. *)
+type oauth_switch =
+  | Switch_on
+  | Switch_off
+  | Switch_unreadable of string
+      (** The server could not read its switch file, and refuses a change
+          until it can. *)
+  | Switch_unreported
+      (** The row has no switch: the Keeper holds no account of the service,
+          or the service's declaration does not read. *)
+
 type oauth_attached_provider = {
   provider : string;
   provider_label : string;
@@ -71,8 +83,7 @@ type oauth_attached_provider = {
       (** Every account holding a catalog, [default] first. A row of a
           service that keeps one login lists none. *)
   app_state_kind : string;
-  enabled : bool option;
-  switch_problem : string option;
+  switch : oauth_switch;
   also_on : string list;
   discovered_at : float option;
   tools : string list;
@@ -244,6 +255,16 @@ let decode_oauth_attached_account ~shared_logins json =
       in
       Ok (Account_held { account; tool_count; login_ended_at; shared_by })
 
+let decode_oauth_switch json =
+  let* problem = optional_nonblank_string json "switch_problem" in
+  let* enabled = optional_bool_field json "enabled" in
+  match problem, enabled with
+  | Some problem, None -> Ok (Switch_unreadable problem)
+  | None, Some true -> Ok Switch_on
+  | None, Some false -> Ok Switch_off
+  | None, None -> Ok Switch_unreported
+  | Some _, Some _ -> Error "a service says both enabled and switch_problem"
+
 let decode_oauth_attached_provider json =
   let* provider = required_nonblank_string json "provider" in
   let provider_label =
@@ -257,8 +278,7 @@ let decode_oauth_attached_provider json =
     | Ok None | Error _ -> false
   in
   let app_state_kind, app_prob = extract_app_state json in
-  let* enabled = optional_bool_field json "enabled" in
-  let* switch_problem = optional_nonblank_string json "switch_problem" in
+  let* switch = decode_oauth_switch json in
   let* also_on = optional_string_list json "also_on" in
   let* discovered_at = optional_finite_float json "discovered_at" in
   let* tools = optional_string_list json "tools" in
@@ -286,8 +306,7 @@ let decode_oauth_attached_provider json =
       attached;
       accounts;
       app_state_kind;
-      enabled;
-      switch_problem;
+      switch;
       also_on;
       discovered_at;
       tools;

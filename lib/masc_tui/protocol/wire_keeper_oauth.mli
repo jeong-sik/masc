@@ -46,6 +46,18 @@ type oauth_attached_accounts =
   | Accounts_listed of oauth_attached_account list
   | Accounts_unlisted of string
 
+(** Where a service's switch stands for a Keeper. Off keeps the login and
+    keeps the service's tools out of the Keeper's turns. *)
+type oauth_switch =
+  | Switch_on
+  | Switch_off
+  | Switch_unreadable of string
+      (** The server could not read its switch file, and refuses a change
+          until it can. *)
+  | Switch_unreported
+      (** The row has no switch: the Keeper holds no account of the service,
+          or the service's declaration does not read. *)
+
 type oauth_attached_provider = {
   provider : string;
   provider_label : string;
@@ -55,8 +67,7 @@ type oauth_attached_provider = {
       (** Every account holding a catalog, [default] first. A row of a
           service that keeps one login lists none. *)
   app_state_kind : string;
-  enabled : bool option;
-  switch_problem : string option;
+  switch : oauth_switch;
   also_on : string list;
   discovered_at : float option;
   tools : string list;

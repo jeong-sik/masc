@@ -10,6 +10,12 @@ type identity_service_accounts =
   | Accounts_unlisted of string
       (** The service's row acts on [default]; the account folders did not list. *)
 
+(** Whether the Keeper holds the [default] account of a service. *)
+type identity_attachment =
+  | Attached
+  | Unattached
+  | Attachment_unread  (** The Keeper's own services were not read. *)
+
 (** A row of a Keeper's identity tab. A service held under an account other
     than [default], or with an account whose catalog does not read, has a row
     for each of its accounts after it; refreshing and disconnecting happen on
@@ -18,16 +24,23 @@ type keeper_identity_entry =
   | Identity_oauth of {
       provider : string;
       label : string;
-      attached : bool;  (** Whether the [default] account is attached. *)
-      enabled : bool option;
+      attachment : identity_attachment;
+      switch : Masc_tui_protocol.Wire_keeper_oauth.oauth_switch;
       accounts : identity_service_accounts;
     }
   | Identity_oauth_account of {
       provider : string;
       account : Masc_tui_protocol.Wire_keeper_oauth.oauth_attached_account;
-      enabled : bool option;
+      switch : Masc_tui_protocol.Wire_keeper_oauth.oauth_switch;
     }
   | Identity_github
+
+val turned_switch :
+  provider:string ->
+  Masc_tui_protocol.Wire_keeper_oauth.oauth_switch ->
+  (bool, Masc_tui_core.Say.t) result
+(** Whether the switch key asks for on, or why it asks for nothing: a stand
+    the server did not say has no opposite. *)
 
 val identity_row_of_entry : keeper_identity_entry -> Keeper_context_store.identity_row
 

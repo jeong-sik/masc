@@ -108,14 +108,17 @@ val steps : draft -> step list
     and the section: ElevenLabs is not asked for an address, an MCP tool is not
     asked for a credential, and speech in is not asked for a voice. *)
 
-val request_json : revision:string -> Voice_setup.change list -> Yojson.Safe.t
+val request_json
+  :  revision:Runtime_config_projection.config_source_revision
+  -> Voice_setup.change list
+  -> Yojson.Safe.t
 (** The body for [POST /api/v1/voice/setup]: the revision the changes were
     decided against, and the changes. [masc voice-local-setup] sends its
     changes in this shape when the workspace's server is running. *)
 
 val save_request
   :  draft
-  -> revision:string
+  -> revision:Runtime_config_projection.config_source_revision
   -> alongside:Voice_config.endpoint_kind option list
   -> (Yojson.Safe.t, gap list) result
 (** {!request_json} of the revision this draft was written against and the

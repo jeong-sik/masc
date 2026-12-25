@@ -40,12 +40,16 @@ let corrupt_receipt () = fixture (fun root ->
     Alcotest.(check string) "receipt was not rewritten" contents (In_channel.with_open_bin path In_channel.input_all))
     [""; "{"])
 
+let source_revision =
+  `String
+    Runtime_config_projection.(config_source_revision_to_string (config_source_revision_of_text "[runtime]\n"))
+
 let wire_identity () =
   let module Sample = Masc.Runtime_token_sample in
   let source = {|{"system_prompt":"answer","prompts":["one"]}|} in
   let fields source runtimes =
     ["scenario_source", `String source; "runtime_ids", `List runtimes;
-     "source_revision", `String "rev"; "source_path", `String "runtime.toml"] in
+     "source_revision", source_revision; "source_path", `String "runtime.toml"] in
   let ids = [`String "a"; `String "b"] in
   let body = fields source ids in
   let generated, request = ok (Sample.of_json (`Assoc body)) in
@@ -70,7 +74,7 @@ let interrupted_stream () = fixture (fun root ->
   let module Pool = Masc_http_client.Pool in
   let id, request = ok (Sample.of_json (`Assoc [
     "scenario_source", `String {|{"system_prompt":"sample","prompts":["go"]}|};
-    "runtime_ids", `List [`String "a"]; "source_revision", `String "rev";
+    "runtime_ids", `List [`String "a"]; "source_revision", source_revision;
     "source_path", `String "runtime.toml"])) in
   let input = Sample.input_digest request in
   let ticket = match ok (Receipt.admit ~root id ~input) with

@@ -332,6 +332,11 @@ let request_of_json json =
     no_unknown_fields ~what:"the request" ~allowed:[ "expected_revision"; "changes" ] fields
   in
   let* revision = string_field ~what:"the request" fields "expected_revision" in
+  let* revision =
+    Runtime_config_projection.config_source_revision_of_hex revision
+    |> Result.map_error (fun error ->
+      Invalid_request ("expected_revision: " ^ Agent_core_sha256.hex_error_to_string error))
+  in
   let* changes = changes_of_json fields in
   Ok (revision, changes)
 
@@ -472,7 +477,7 @@ let observe ~base_path =
     in
     Ok
       (`Assoc
-         [ "revision", `String revision
+         [ "revision", `String (Runtime_config_projection.config_source_revision_to_string revision)
          ; "source", source
          ; "tts", tts
          ; "stt", stt
@@ -497,7 +502,12 @@ let apply ~check_command_voices ~base_path json =
   (* The revision comes out of the write itself, not from reading the file
      again afterwards: a second read can see someone else's commit and hand
      the caller a revision its own change is not in. *)
-  | Ok revision -> Ok (`Assoc [ "applied", `Bool true; "revision", `String revision ])
+  | Ok revision ->
+    Ok
+      (`Assoc
+         [ "applied", `Bool true
+         ; "revision", `String (Runtime_config_projection.config_source_revision_to_string revision)
+         ])
 
 (* The endpoint a catalogue read is taken against. It is not an endpoint anyone
    configured: it is built for one request and thrown away, so it carries only

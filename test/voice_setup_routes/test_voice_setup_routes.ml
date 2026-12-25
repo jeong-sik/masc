@@ -202,8 +202,11 @@ let test_what_the_wizard_sends_is_what_the_routes_read () =
       ; Voice_wizard.model = "large-v3-turbo"
       }
     in
+    let revision =
+      Result.get_ok (Runtime_config_projection.config_source_revision_of_hex (revision ~base_path))
+    in
     let body =
-      match Voice_wizard.save_request draft ~revision:(revision ~base_path) ~alongside:[] with
+      match Voice_wizard.save_request draft ~revision ~alongside:[] with
       | Ok body -> body
       | Error gaps ->
         Alcotest.failf "the draft should be complete: %s"

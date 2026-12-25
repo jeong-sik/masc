@@ -149,7 +149,7 @@ create_response="$(call_tool 6101 "masc_schedule_create" "$create_payload")"
 require_ok "$create_response"
 created_schedule_id="$(
   printf '%s' "$create_response" \
-    | extract_result \
+    | mcp_extract_result \
     | jq -r '.schedule_id // empty'
 )"
 if [[ -n "$created_schedule_id" ]]; then

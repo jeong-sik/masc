@@ -1,4 +1,4 @@
-.PHONY: diagnostics-disk-hygiene fix-disk-hygiene fix-disk-hygiene-hard fmt fmt-check check-memory-leak ci
+.PHONY: diagnostics-disk-hygiene fix-disk-hygiene fix-disk-hygiene-hard fmt fmt-check ci
 
 # Disk hygiene snapshot for Dune cache drift, isolated builds, worktree fan-out.
 diagnostics-disk-hygiene:
@@ -23,10 +23,6 @@ fmt-check:
 	else \
 	  echo "fmt-check: skipped (ocamlformat not installed)"; \
 	fi
-
-# Build and run a Valgrind-based startup/MCP smoke check for memory leaks
-check-memory-leak:
-	bash scripts/check-memory-leak.sh
 
 # CI target (for GitHub Actions)
 ci: fmt-check test test-contract test-transport

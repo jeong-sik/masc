@@ -32,7 +32,7 @@ response_tool_ok() {
 response_text_or_error() {
   local payload="$1"
   local text
-  text="$(printf '%s' "$payload" | extract_text)"
+  text="$(printf '%s' "$payload" | mcp_extract_text)"
   if [[ -n "$text" ]]; then
     printf '%s\n' "$text"
     return 0
@@ -158,7 +158,7 @@ expect_ok "masc_goal_list" "$r_goal_list"
 
 next_step "masc_goal_upsert"
 GOAL_SEED_PAYLOAD="$(call_tool 5009 "masc_goal_upsert" '{"title":"Public Tool Sweep Goal","measure":{"kind":"done_when","condition":"The public tool sweep passes"},"procedure":"Read the results printed by the public tool sweep.","priority":1}')"
-GOAL_ID="$(printf '%s' "$GOAL_SEED_PAYLOAD" | extract_result | jq -r '.goal.id // empty')"
+GOAL_ID="$(printf '%s' "$GOAL_SEED_PAYLOAD" | mcp_extract_result | jq -r '.goal.id // empty')"
 if [ -z "$GOAL_ID" ]; then
   mcp_fail_with_context "could not create goal for public tool live sweep" "$GOAL_SEED_PAYLOAD"
 fi

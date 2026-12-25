@@ -480,7 +480,7 @@ if $do_check; then
     echo "[opam-pin] built from a checkout on this machine, not the named commit:" >&2
     printf '[opam-pin]   %s\n' "${pin_local[@]}" >&2
     echo "[opam-pin] whatever is in that directory right now is what links." >&2
-    echo "[opam-pin] to go back to the named commit: bash scripts/opam-pin-external-deps.sh --install" >&2
+    echo "[opam-pin] to go back to the named commit: OPAM_PIN_REPLACE_LOCAL=1 bash scripts/opam-pin-external-deps.sh --install" >&2
   fi
   if [[ ${#pin_drift[@]} -eq 0 ]]; then
     if ${ocaml_version_drift}; then

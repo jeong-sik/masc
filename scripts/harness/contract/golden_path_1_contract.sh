@@ -46,7 +46,7 @@ ensure_contract_goal() {
   local goal_json
 
   goal_payload="$(call_tool 1000 "masc_goal_upsert" '{"title":"GP1 contract goal","measure":{"kind":"done_when","condition":"The contract steps pass"},"procedure":"Read the results printed by the golden path contract.","priority":1}')"
-  goal_json="$(printf '%s' "$goal_payload" | extract_result)"
+  goal_json="$(printf '%s' "$goal_payload" | mcp_extract_result)"
   GOAL_ID="$(printf '%s' "$goal_json" | jq -r '.goal.id // empty')"
   if [ -z "$GOAL_ID" ]; then
     mcp_fail_with_context "could not create goal for contract goal_id" "$goal_payload"
@@ -84,7 +84,7 @@ else
   echo "$r2"
   exit 1
 fi
-task_json="$(printf '%s' "$r2" | extract_result)"
+task_json="$(printf '%s' "$r2" | mcp_extract_result)"
 task_id="$(printf '%s' "$task_json" | jq -r '.task_id // .id // empty')"
 if [ -z "$task_id" ]; then
   step_fail "could not extract task_id from add_task response"

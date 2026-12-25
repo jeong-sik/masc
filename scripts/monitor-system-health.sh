@@ -130,10 +130,18 @@ LOG="$LOG_DIR/sysmon.log"
 ALERT_LOG="$LOG_DIR/sysmon-alerts.log"
 COOLDOWN_DIR="${TMPDIR:-/tmp}/masc-sysmon-cooldown.$$"
 mkdir -p "$COOLDOWN_DIR"
-trap 'rm -rf "$COOLDOWN_DIR" 2>/dev/null; echo "$(date +%FT%T) sysmon stopped pid=$$" >> "$LOG"; exit 0' INT TERM EXIT
+on_exit() {
+  local status=$?
+  rm -rf "$COOLDOWN_DIR" 2>/dev/null
+  echo "$(date +%FT%T) sysmon stopped pid=$$ status=$status" >> "$LOG"
+}
+trap on_exit EXIT
+# A signal is how a person stops the monitor, so it is not a failure.
+trap 'exit 0' INT TERM
 
 FD_MAX=$(sysctl -n kern.maxfiles)
 FD_PER_PROC_MAX=$(sysctl -n kern.maxfilesperproc)
+PAGE_BYTES=$(sysctl -n hw.pagesize)
 
 notify() {
   local key="$1" level="$2" title="$3" msg="$4"
@@ -148,7 +156,14 @@ notify() {
   if [ "$NOTIFY" -eq 1 ]; then
     local sound="Sosumi"
     [ "$level" = "CRIT" ] && sound="Basso"
-    osascript -e "display notification \"$msg\" with title \"[$level] $title\" sound name \"$sound\"" 2>/dev/null || true
+    # Passed as arguments, not as script text: a process name from lsof can
+    # hold \x20, which AppleScript does not accept inside a string.
+    local reason
+    if ! reason=$(osascript -e 'on run argv' \
+        -e 'display notification (item 1 of argv) with title (item 2 of argv) sound name (item 3 of argv)' \
+        -e 'end run' "$msg" "[$level] $title" "$sound" 2>&1); then
+      echo "$(date '+%FT%T') notification [$level] $title not shown: $reason" >> "$LOG"
+    fi
     for tty in /dev/ttys*; do
       [ -w "$tty" ] && printf '\a' > "$tty" 2>/dev/null || true
     done
@@ -222,8 +237,10 @@ iteration() {
   swap_used_mb=$(sysctl -n vm.swapusage | sed -nE 's/.*used = ([0-9.]+)M.*/\1/p')
   swap_gb=$(awk -v m="${swap_used_mb:-0}" 'BEGIN{printf "%d", m/1024}')
 
-  free_pages=$(vm_stat | awk '/Pages free/ {gsub("\\.",""); print $3; exit}')
-  free_gb=$(( ${free_pages:-0} * 16384 / 1024 / 1024 / 1024 ))
+  # macOS leaves almost no page free: memory that nobody uses stays in the
+  # inactive and speculative pages until it is asked for.
+  free_pages=$(vm_stat | awk '/^Pages (free|inactive|speculative):/ {n += $NF} END {print n}')
+  free_gb=$(( free_pages * PAGE_BYTES / 1024 / 1024 / 1024 ))
 
   load=$(sysctl -n vm.loadavg | awk '{print int($2)}')
 

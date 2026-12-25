@@ -173,6 +173,43 @@ let test_disk_hygiene_fix_path () =
       check bool "post-fix summary is clean" true
         (String_util.contains_substring stdout2 "summary ok=3 warn=0"))
 
+(* The script is run when the disk is full, so it must not need a file of its
+   own. [ulimit -f 0] lets no file take a byte. The list of errors is longer
+   than 64 KiB because newer bash keeps a shorter here-string in a pipe. *)
+let test_disk_hygiene_trims_without_room_for_a_file () =
+  with_temp_dir "disk-hygiene-full" (fun dir ->
+      let repo_dir = Filename.concat dir "repo" in
+      let cache_dir = Filename.concat dir "cache" in
+      mkdir_p cache_dir;
+      copy_script ~repo_root:repo_dir "scripts/disk-hygiene.sh";
+      let fake_bin = install_fake_dune ~dir in
+      let fake_du = Filename.concat fake_bin "du" in
+      write_file fake_du
+        {|#!/bin/sh
+awk 'BEGIN { for (i = 0; i < 3000; i++) print "du: object-" i ": No such file or directory" }' >&2
+printf '2048\t%s\n' "$2"
+exit 1
+|};
+      Unix.chmod fake_du 0o755;
+      let env =
+        [
+          ("HOME", dir);
+          ("PATH", fake_bin ^ ":/usr/bin:/bin");
+          ("LC_ALL", "C");
+          ("DUNE_CACHE_DIR", cache_dir);
+          ("FAKE_DUNE_LOG", "/dev/null");
+        ]
+      in
+      let script = Filename.concat repo_dir "scripts/disk-hygiene.sh" in
+      (* [cat] stands outside the limit: it writes the output file. *)
+      let limited = {|(ulimit -f 0; exec "$0" --fix) 2>&1 | cat|} in
+      let _, stdout, _ =
+        run_process ~cwd:repo_dir ~env "/bin/sh"
+          [| "sh"; "-c"; limited; script |]
+      in
+      if not (String_util.contains_substring stdout "Freed 0B") then
+        failf "the cache was not trimmed:\n%s" stdout)
+
 let () =
   run "disk_hygiene_script"
     [
@@ -180,5 +217,7 @@ let () =
         [
           test_case "disk hygiene trims cache and cleans extra builds" `Quick
             test_disk_hygiene_fix_path;
+          test_case "disk hygiene trims the cache when no file can be written"
+            `Quick test_disk_hygiene_trims_without_room_for_a_file;
         ] );
     ]

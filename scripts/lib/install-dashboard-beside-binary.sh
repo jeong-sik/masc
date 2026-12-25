@@ -15,7 +15,7 @@
 # (<commit>/clean or <commit>/modified:<digest>) via lib/build_commit/probe-commit.sh.
 # Do not treat a directory that belongs to some parent worktree as the source root.
 dashboard_checkout_source_identity() {
-  local root=$1 canonical_root top probe raw line commit="" state="" digest="" status
+  local root=$1 canonical_root top probe raw line commit="" state="" digest=""
   canonical_root=$(CDPATH='' cd -- "$root" >/dev/null 2>&1 && pwd -P) || return 1
   top=$(git -C "$canonical_root" rev-parse --show-toplevel 2>/dev/null) || return 1
   top=$(CDPATH='' cd -- "$top" >/dev/null 2>&1 && pwd -P) || return 1
@@ -51,10 +51,7 @@ dashboard_checkout_source_identity() {
     printf '%s/%s\n' "$commit" "$state"
     return 0
   fi
-  status=$(git -C "$canonical_root" status --porcelain --untracked-files=normal 2>/dev/null) || return 1
-  [ -z "$status" ] || return 1
-  commit=$(git -C "$canonical_root" rev-parse --verify HEAD 2>/dev/null) || return 1
-  printf '%s/clean\n' "$commit"
+  return 1
 }
 
 # Print the declared source identity (<commit>/clean or <commit>/modified:<digest>).

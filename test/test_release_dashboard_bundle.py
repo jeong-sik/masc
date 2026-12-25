@@ -418,13 +418,16 @@ class Distribution(unittest.TestCase):
         self.assertTrue(partial.is_symlink())
         self.assertEqual(outside.read_text(), "keep my file")
 
-    def test_installer_leaves_an_unrelated_guest_shim_partial_untouched(self):
-        mirror = self.mirror()
+    def add_guest_shim(self, mirror):
         shim_name = "masc-exec-shim-linux-" + ("arm64" if self.arch.endswith("arm64") else "amd64")
         shim = mirror / shim_name
         shutil.copy2(self.binary, shim)
         with (mirror / "SHA256SUMS").open("a") as checksums:
             checksums.write(f"{hashlib.sha256(shim.read_bytes()).hexdigest()}  {shim_name}\n")
+
+    def test_installer_leaves_an_unrelated_guest_shim_partial_untouched(self):
+        mirror = self.mirror()
+        self.add_guest_shim(mirror)
         shim_dir = self.root / "base/.masc/microvm/shim"
         shim_dir.mkdir(parents=True)
         outside = self.root / "outside-shim"
@@ -624,6 +627,21 @@ class Distribution(unittest.TestCase):
         self.assertEqual(tui.read_text(), "old tui")
         self.assertFalse((self.prefix / "masc-exec-ssh-bootstrap").exists())
         self.assertFalse((self.prefix / bundle.TRANSACTION).exists())
+
+    def test_real_installer_later_smoke_failure_keeps_the_previous_guest_shim(self):
+        self.old()
+        self.binary.write_text(self.binary.read_text().replace("--version) echo 9.9.9", "--version) exit 9"))
+        mirror = self.mirror()
+        self.add_guest_shim(mirror)
+        shim_dir = self.root / "base/.masc/microvm/shim"
+        shim_dir.mkdir(parents=True)
+        previous = {"masc-exec-shim": "old shim", "masc-exec-shim.sha256": "old sidecar"}
+        for name, text in previous.items():
+            (shim_dir / name).write_text(text)
+        (shim_dir / "masc-exec-shim").chmod(0o755)
+        result = self.run_installer(mirror, ["--force"], guest_shim=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual({path.name: path.read_text() for path in shim_dir.iterdir()}, previous)
 
     def test_no_replace_smoke_failure_rolls_back_its_own_publications(self):
         self.binary.write_text(self.binary.read_text().replace("--version) echo 9.9.9", "--version) exit 9"))

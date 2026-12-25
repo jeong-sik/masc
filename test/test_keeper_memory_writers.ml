@@ -374,6 +374,7 @@ let test_fleet_prompt_already_has_a_writer () =
             raise (Saw_prompt (List.map fst (Writers.statuses writers))))
           ~user_message:"continue" ~speaker:(Keeper_turn_principal.Spoke (Person Owner))
           ~opening:(Keeper_turn_opening.Message { person_caller = None; dashboard_sender = None })
+          ~resume:Keeper_turn_resume.Admitted_input
           ~skill_snapshot:snapshot
           ~tool_authority:(Keeper_turn_tool_authority.capture ~config ~keeper_name:name ~snapshot)
           ~runtime_id:"unconfigured-test-runtime" ()

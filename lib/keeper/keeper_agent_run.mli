@@ -1,13 +1,3 @@
-type native_continuation =
-  { binding : Keeper_direct_native_continuation.binding
-  ; resumed : Keeper_direct_native_continuation.resumed option
-  }
-
-type direct_continuation =
-  | Checkpoint_continuation of Keeper_direct_checkpoint_continuation.admission
-  | Runtime_continuation of Keeper_direct_runtime_continuation.admission
-  | Gate_continuation of Keeper_direct_gate_continuation.admission
-
 (** Orchestration of one Keeper turn.
 
     Prepares Keeper context, tools and hooks, then dispatches through
@@ -169,8 +159,9 @@ val run_turn
         [deferred_runtime_lane] below carries. Whether the turn took the lane
         up is read here, from the runtime the walk started on. Callers used to
         assert it, and the unified path asserted "a lane is pending" (#37108). *)
-  -> ?direct_resume:direct_continuation
-  -> ?native_continuation:native_continuation
+  -> resume:Keeper_turn_resume.t
+  -> ?native_binding:Keeper_direct_native_continuation.binding
+     (** The operation a direct turn's native calls are journaled under. *)
   -> ?official_task_reference:Keeper_official_task_reference.t
   -> ?on_gate_evidence_admitted:(Agent_core.Checkpoint.t -> (unit, string) result)
   -> ?model_choice:Keeper_model_choice.t

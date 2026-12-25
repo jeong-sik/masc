@@ -124,6 +124,7 @@ export function wikiPageQueryVariables(filters: WikiPageFilters) {
  *
  * The screen reads it with or without a list, so it stays the same screen when one comes or goes: the pages a person
  * has open, the cursor and an upload are kept. `usePreloadedQuery` reads the same store, but not without a query.
+ * The query is looked up once: it holds only the fragment, which follows the store. A field of its own would not.
  */
 export function useWikiPageList(queryRef: PreloadedQuery<WikiTabIndexQuery> | null) {
   const environment = useRelayEnvironment()

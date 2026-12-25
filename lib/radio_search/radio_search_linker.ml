@@ -31,9 +31,15 @@ let start t ~country ~unavailable id =
       let search, over = Eio.Promise.create () in
       Hashtbl.replace t.open_ id search;
       Eio.Fiber.fork_daemon ~sw:t.sw (fun () ->
-        let linked = link t ~country ~unavailable id in
-        Hashtbl.remove t.open_ id;
-        Eio.Promise.resolve over linked;
+        let ends_with linked = Hashtbl.remove t.open_ id; Eio.Promise.resolve over linked in
+        (match link t ~country ~unavailable id with
+         | linked -> ends_with linked
+         (* Somebody outside [sw] can still be waiting for it. *)
+         | exception (Eio.Cancel.Cancelled _ as cancelled) ->
+           ends_with (Error "the search was stopped before its end");
+           raise cancelled
+         (* One search that fails must not end everything else in [sw]. *)
+         | exception failure -> ends_with (Error (Printexc.to_string failure)));
         `Stop_daemon);
       Ok (Some search)
     end

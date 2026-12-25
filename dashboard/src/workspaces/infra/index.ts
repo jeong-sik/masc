@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import { html } from '../../lib/html'
+import { DiskTab } from './disk-tab'
 import { preloadHostStorageObservables } from './host-storage-card'
 import { LogsTab } from './logs-tab'
 import { SandboxesTab } from './sandboxes-tab'
@@ -21,7 +22,7 @@ export function InfraWorkspace(props: WorkspaceViewProps) {
   const active = normalizeInfraSubroute(props.subroute)
 
   useEffect(() => {
-    if (active === 'sandboxes') {
+    if (active === 'disk') {
       preloadHostStorageObservables()
     }
   }, [active])
@@ -29,6 +30,8 @@ export function InfraWorkspace(props: WorkspaceViewProps) {
   switch (active) {
     case 'sandboxes':
       return html`<${SandboxesTab} ...${props} />`
+    case 'disk':
+      return html`<${DiskTab} ...${props} />`
     case 'logs':
       return html`<${LogsTab} ...${props} />`
   }

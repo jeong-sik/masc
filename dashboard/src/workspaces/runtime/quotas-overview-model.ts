@@ -813,8 +813,8 @@ function buildMultiAccountSummary(accounts: readonly AccountQuotaRow[]): string 
     parts.push(`${RESET_WITHOUT_OBSERVATION} ${resetReadyCount}`)
   }
   if (parts.length > 0) return parts.join(' · ')
-  const firstUnusable = accounts.find((acc) => !acc.isUsable)
-  return firstUnusable?.summaryText ?? ''
+  // None can be used: each reason once, since they may differ.
+  return [...new Set(accounts.map((acc) => acc.statusLabel))].join(', ')
 }
 
 export function buildProviderPoolView(
@@ -881,18 +881,10 @@ export function buildProviderPoolView(
 
     const isSingle = totalCount === 1
     const sole = isSingle ? accounts[0]! : null
-    const allAuthOrConfigBlocked =
-      status === 'exhausted'
-      && accounts.every(
-        (acc) => acc.enriched.usability.kind === 'held_back' && acc.enriched.usability.standing.until === null,
-      )
-
     const statusLabel = isSingle
       ? sole!.statusLabel
       : status === 'exhausted'
-        ? allAuthOrConfigBlocked
-          ? '모두 막힘'
-          : '모두 소진'
+        ? '모두 쓸 수 없음'
         : status === 'usable'
           ? '모두 사용 가능'
           : `${totalCount}개 중 ${usableCount}개 사용 가능`

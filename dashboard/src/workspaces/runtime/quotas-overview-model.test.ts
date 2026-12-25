@@ -340,6 +340,23 @@ describe('provider pool grouping and human naming', () => {
     expect(view.pools[0]!.timingLabel).toBe('')
   })
 
+  it('names every reason once when no account of a provider can be used', () => {
+    const home = (n: number, standing: ProviderUsageScope['standing']) => scope(`cc${n}`, {
+      standing,
+      credential_source: { kind: 'official_client_home', client: 'claude-code', home: `/home/op/.claude-${n}` },
+      providers: [{ id: `claude_code_aaaa000${n}`, display_name: `claude_code_aaaa000${n}` }],
+      windows: [],
+    })
+    const [pool] = buildProviderPoolView(enrich([
+      home(1, standingOf('blocked_account', 'credential')),
+      home(2, standingOf('deferred', 'connection', NOW + 60)),
+      home(3, standingOf('deferred', 'connection', NOW + 90)),
+    ]), new Map(), NOW).pools
+    expect(pool!.status).toBe('exhausted')
+    const [refused, resting] = pool!.accounts.map((account) => account.statusLabel).filter((label, i, all) => all.indexOf(label) === i)
+    expect(pool!.primarySummary.split(', ').sort()).toEqual([refused, resting].sort())
+  })
+
   it('keeps long provider_label spent pill text concise', () => {
     const scopes = [
       scope('kimi', {

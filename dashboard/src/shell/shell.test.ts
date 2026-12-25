@@ -513,7 +513,7 @@ describe('Proposal A+ Shell components', () => {
       ['패치베이', '/lanes?view=patchbay'],
       ['Fusion', '/lanes?view=patchbay'],
       ['퓨전', '/lanes?view=patchbay'],
-      ['디스크', '/observability/sandboxes?section=storage'],
+      ['디스크', '/observability/disk'],
       ...['lane', '레인', 'failover', '페일오버', 'routing', '라우팅', 'provider', '제공자', 'runtime', '런타임']
         .map((word) => [word, '/models'] as const),
     ] as const) {

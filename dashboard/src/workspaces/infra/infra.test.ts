@@ -20,7 +20,6 @@ import { observerConnected, startObserverStream } from '../../core/observer'
 import { OBSERVER_INSTANCE_HEADER, OBSERVER_IDLE_TIMEOUT_HEADER } from '../../lib/observer-protocol'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { navigate, resetRouterForTests } from '../../routes/router'
-import { HOST_STORAGE_PATH } from '../../routes/paths'
 import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
 import { isSandboxesFleetGqlUrl, sandboxesFleetFromLegacy } from '../../test-support/sandboxes-graphql'
 import { isLogsReadGqlUrl, logsReadFromLegacy, logsReadVariables } from '../../test-support/logs-read-graphql'
@@ -143,13 +142,12 @@ describe('workspaces/infra', () => {
     try {
       await vi.waitFor(() => {
         if (initial === 'failed') expect(container.querySelector('[role="alert"]')).not.toBeNull()
-        else expect(container.textContent).toContain('샌드박스 관측 대기 중')
+        else expect(container.querySelector('[data-testid="sandboxes-first-measure"]')).not.toBeNull()
       })
-      expect(container.querySelector('.ov-kpis')).toBeNull()
       inventoryReady = true
       controller.enqueue(new TextEncoder().encode('data: {"type":"tui_v2_dataset_changed","dataset":"infra_sandboxes"}\n\n'))
       await vi.waitFor(() => {
-        expect(container.querySelector('[data-testid="sandbox-probe-state"]')?.textContent).toContain('최신 측정')
+        expect(container.querySelector('[data-testid="sandbox-measured"]')).not.toBeNull()
       })
     } finally {
       controller.close()
@@ -190,7 +188,7 @@ describe('workspaces/infra', () => {
     }
   })
 
-  it('unwraps V2Envelope on Sandboxes, renders shim_parity, unobserved_reasons, null ssh_active_sessions as "미보고", and triggers probe POST', async () => {
+  it('draws the Sandboxes and the Disk screens from one read, and has the server measure on refresh', async () => {
     const calls: { url: string; method: string }[] = []
     const gcObservedAt = Math.floor(Date.now() / 1000) - 3 * 3600
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -270,60 +268,35 @@ describe('workspaces/infra', () => {
       html`<${RoutedScreen} screen=${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       { container },
     )
-    await vi.waitFor(() => {
-      expect(container.querySelector('[data-testid="sandbox-probe-state"]')).not.toBeNull()
-    })
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="sandbox-measured"]')).not.toBeNull())
 
-    const probeState = container.querySelector('[data-testid="sandbox-probe-state"]')!
-    expect(probeState.textContent).toContain('최신 측정')
-    expect(probeState.getAttribute('title')).toBe('fresh')
-    expect(container.querySelector('[data-testid="sandbox-shim-parity"]')!.textContent).toContain('일치')
-    // A scope and a reason this build does not know show as the server wrote them.
-    const unobserved = container.querySelector('[data-testid="sandbox-unobserved-reasons"]')!.textContent
-    expect(unobserved).toContain('ssh_active_sessions')
-    expect(unobserved).toContain('multiplexer telemetry disabled')
-    // ssh_active_sessions: null MUST display "미보고", never "0"
-    expect(container.textContent).toContain('미보고 / 8')
+    // A fresh measurement and a shim that matches need no notice.
+    for (const id of ['sandbox-probe-state', 'sandbox-shim-parity']) {
+      expect(container.querySelector(`[data-testid="${id}"]`)).toBeNull()
+    }
+    // A scope this build does not know shows as the server wrote it.
+    const missing = container.querySelector('[data-testid="sandbox-unobserved-reasons"]')!.textContent
+    expect(missing).toContain('ssh_active_sessions')
+    expect(missing).toContain('multiplexer telemetry disabled')
 
-    // Shim Parity starts collapsed when matched; expands on click to show identities
-    const parityToggle = container.querySelector('[data-testid="sandbox-shim-parity-toggle"]') as HTMLButtonElement
-    expect(parityToggle.getAttribute('aria-expanded')).toBe('false')
-    expect(container.querySelector('[data-testid="sandbox-shim-parity-body"]')).toBeNull()
-    parityToggle.click()
-    await flushUi(10)
-    expect(parityToggle.getAttribute('aria-expanded')).toBe('true')
-    expect(container.querySelector('[data-testid="sandbox-shim-parity-body"]')?.textContent).toContain('sha-abc123')
+    // One button has the server measure and then reads what it holds.
+    const readsBefore = calls.filter((c) => c.method === 'GET').length
+    container.querySelector<HTMLButtonElement>('.refresh-btn')!.click()
+    await vi.waitFor(() => expect(calls.filter((c) => c.method === 'GET').length).toBeGreaterThan(readsBefore))
+    expect(calls.some((c) => c.url === '/api/v1/infra/sandboxes/probe' && c.method === 'POST')).toBe(true)
 
-    // Volume GC and Host Storage start collapsed. The GC line says what the
-    // last pass counted and how long ago, never the epoch; the raw JSON opens on click.
-    const volToggle = container.querySelector('[data-testid="sandbox-volume-gc-toggle"]') as HTMLButtonElement
-    const hostToggle = container.querySelector('[data-testid="sandbox-host-storage-toggle"]') as HTMLButtonElement
-    expect(volToggle.getAttribute('aria-expanded')).toBe('false')
-    expect(volToggle.textContent).toContain('회수 후보 2 · 유지 5')
-    expect(volToggle.textContent).toContain('3시간 전')
-    expect(volToggle.textContent).not.toContain(String(gcObservedAt))
-    expect(container.querySelector('[data-testid="sandbox-volume-gc-body"]')).toBeNull()
-    expect(hostToggle.getAttribute('aria-expanded')).toBe('false')
-    expect(hostToggle.textContent).not.toContain('masc_root')
-    expect(container.querySelector('[data-testid="sandbox-host-storage-body"]')).toBeNull()
-    volToggle.click()
-    await flushUi(10)
-    expect(container.querySelector('[data-testid="sandbox-volume-gc-body"] pre')?.textContent).toContain('"reclaim_candidates": 2')
-
-    // A cleanup to look at opens by itself and names the Keeper and the reason.
+    // The same read draws the Disk screen: what the last volume pass counted
+    // and how long ago, and a failed cleanup that opens by itself.
+    render(html`<${RoutedScreen} screen=${InfraWorkspace} subroute="disk" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="sandbox-volume-gc"]')).not.toBeNull())
+    const volumes = container.querySelector('[data-testid="sandbox-volume-gc"]')!.textContent
+    expect(volumes).toContain('2')
+    expect(volumes).toContain('5')
+    expect(volumes).toContain('3시간 전')
     expect(container.querySelector('[data-testid="sandbox-cleanup-toggle"]')?.getAttribute('aria-expanded')).toBe('true')
     const cleanup = container.querySelector('[data-testid="sandbox-cleanup-body"]')!.textContent
     expect(cleanup).toContain('slow-keeper')
     expect(cleanup).toContain('exit=1: traceback')
-
-    const probeBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('지금 프로브 실행'),
-    ) as HTMLButtonElement
-    probeBtn.click()
-    await flushUi(30)
-
-    expect(calls.some((c) => c.url === '/api/v1/infra/sandboxes/probe' && c.method === 'POST')).toBe(true)
-    expect(shellToasts.value.some((t) => t.tone === 'success' && t.message.includes('샌드박스 프로브'))).toBe(true)
   })
 
   it('renders authoritative OCaml sandboxes wire objects without [object Object] for microvm_guests, ssh_pools, and docker_keepers', async () => {
@@ -433,7 +406,6 @@ describe('workspaces/infra', () => {
     expect(text).toContain('1.4ms')
     expect(text).toContain('mac-worker-2')
     expect(text).toContain('연결 불가')
-    expect(text).toContain('미보고 / 8')
     // Docker OCaml wire fields rendered cleanly. `bridge` is no network mode
     // the server writes, so it shows as written, in the warning tone.
     expect(text).toContain('dock-bot')
@@ -442,20 +414,11 @@ describe('workspaces/infra', () => {
     for (const code of ['apple_container', 'socket_present', 'mismatch', 'remote_ssh_sessions', 'ssh_active_sessions_unreported']) {
       expect(text).not.toContain(code)
     }
-    const uncounted = container.querySelector('[data-testid="sandbox-unobserved-uncounted"]')?.textContent ?? ''
-    expect(uncounted).toContain('SSH 활성 세션')
-    expect(uncounted).toContain('서버가 아직 세지 않습니다')
-    // One unit per tile: running over declared, then pools and their Keepers apart.
-    expect(container.querySelector('[data-testid="sandbox-kpi-microvm"] .ov-kpi-v')?.textContent).toBe('1 / 1')
-    expect(container.querySelector('[data-testid="sandbox-kpi-ssh-pools"] .ov-kpi-v')?.textContent).toBe('2')
-    expect(container.querySelector('[data-testid="sandbox-kpi-ssh-keepers"] .ov-kpi-v')?.textContent).toBe('2')
-    // Shim Parity mismatch auto-expands to expose mismatching identities
-    expect(container.querySelector('[data-testid="sandbox-shim-parity-toggle"]')?.getAttribute('aria-expanded')).toBe('true')
-    expect(container.querySelector('[data-testid="sandbox-shim-parity-body"]')?.textContent).toContain('sha-shim-1')
+    // A shim that differs says which builds do.
+    expect(container.querySelector('[data-testid="sandbox-shim-parity"]')?.textContent).toContain('sha-shim-1')
   })
 
-  it('puts a disk warning first, says a shared column once above its table, and draws an empty table as one line', async () => {
-    const GIB = 1024 * 1024 * 1024
+  it('says a shared column once above its table and leaves out the kinds nothing uses', async () => {
     const guest = (keeper: string) => ({
       keeper,
       backend: 'apple_container',
@@ -477,42 +440,13 @@ describe('workspaces/infra', () => {
           ssh_unbound_keepers: [],
           docker_keepers: [],
           volume_gc_report: null,
-          host_storage: {
-            masc_root: '/srv/.masc',
-            status: 'warning',
-            health_status: 'low_space',
-            status_reasons: ['low_disk_space'],
-            mode: 'observation_only',
-            storage_space_exhaustion_observations_total: 0,
-            last_storage_space_exhaustion_ts: null,
-            filesystem: {
-              path: '/srv/.masc',
-              filesystem: '/dev/disk3s5',
-              mounted_on: '/System/Volumes/Data',
-              total_bytes: 500 * GIB,
-              used_bytes: 430 * GIB,
-              available_bytes: 70 * GIB,
-              capacity_percent: 86,
-              available_percent: 14,
-            },
-          },
+          host_storage: null,
           unobserved_reasons: [],
         })
     }) as typeof fetch
 
     render(html`<${RoutedScreen} screen=${InfraWorkspace} subroute="sandboxes" onNavigate=${navigate} onInspect=${vi.fn()} />`, { container })
-    await vi.waitFor(() => expect(container.querySelector('[data-testid="sandbox-disk-warning"]')).not.toBeNull())
-
-    // The disk warning is the first line of the tab's body, with a bar.
-    const warning = container.querySelector('[data-testid="sandbox-disk-warning"]')!
-    expect(container.querySelector('.sbx-body')?.firstElementChild).toBe(warning)
-    expect(warning.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('86')
-    expect(warning.textContent).toContain('여유 공간이 적음')
-    expect(warning.getAttribute('title')).toContain('low_disk_space')
-    const text = container.textContent ?? ''
-    for (const raw of ['low_disk_space', 'observation_only', '/System/Volumes/Data', '/dev/disk3s5']) {
-      expect(text).not.toContain(raw)
-    }
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="sandbox-microvm-same"]')).not.toBeNull())
 
     // Both guests agree on state, socket, shim and spec: those columns leave
     // the table and are said once above it.
@@ -521,45 +455,14 @@ describe('workspaces/infra', () => {
     expect(same).toContain('컨테이너 있음')
     expect(same).toContain('Shim')
     expect(same).toContain('일치')
-    expect(same).toContain('2/2')
     const headers = [...container.querySelectorAll('[data-testid="sandbox-microvm"] th')].map((th) => th.textContent ?? '')
-    expect(headers.some((header) => header.includes('게스트 / Keeper'))).toBe(true)
+    expect(headers.some((header) => header.includes('Keeper'))).toBe(true)
     for (const gone of ['상태', '소켓', 'Shim', '백엔드']) {
       expect(headers.some((header) => header.includes(gone))).toBe(false)
     }
 
-    // An empty table is one line, without a header row.
     for (const id of ['sandbox-ssh-pools', 'sandbox-docker']) {
-      const line = container.querySelector(`[data-testid="${id}"]`)!
-      expect(line.querySelector('table, th')).toBeNull()
-    }
-    expect(container.querySelector('[data-testid="sandbox-docker"]')?.textContent).toContain('Docker 샌드박스를 쓰는 Keeper 없음')
-
-    // Moving the single card keeps its disclosure, rows and query alive.
-    const card = container.querySelector('[data-testid="sandbox-host-storage"]')!
-    const heading = card.querySelector('h2')!
-    warning.querySelector('button')!.click()
-    await vi.waitFor(() => expect(document.activeElement).toBe(heading))
-    expect(container.querySelector('.sbx-body')?.firstElementChild).toBe(card)
-    expect(container.querySelector('[data-testid="sandbox-disk-warning"]')).toBeNull()
-    expect(container.querySelectorAll('[data-testid="sandbox-host-storage"]')).toHaveLength(1)
-    const next = card.querySelector('button')!
-    next.focus()
-    navigate(HOST_STORAGE_PATH)
-    await vi.waitFor(() => expect(document.activeElement).toBe(heading))
-
-    const palette = document.createElement('div')
-    palette.setAttribute('aria-modal', 'true')
-    palette.setAttribute('role', 'dialog')
-    const input = palette.appendChild(document.createElement('input'))
-    document.body.appendChild(palette)
-    try {
-      input.focus()
-      await act(async () => { navigate(HOST_STORAGE_PATH) })
-      await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
-      expect(document.activeElement).toBe(input)
-    } finally {
-      palette.remove()
+      expect(container.querySelector(`[data-testid="${id}"]`)).toBeNull()
     }
   })
 
@@ -580,8 +483,7 @@ describe('workspaces/infra', () => {
       isSandboxesFleetGqlUrl(String(input)) ? calls.shift()! : jsonResponse({ data: { runtimeObservables: { stores: [] } } }))
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
-      resetRouterForTests(HOST_STORAGE_PATH)
-      render(html`<${RoutedScreen} screen=${InfraWorkspace} subroute="sandboxes" onNavigate=${navigate} onInspect=${vi.fn()} />`, { container })
+      render(html`<${RoutedScreen} screen=${InfraWorkspace} subroute="disk" onNavigate=${navigate} onInspect=${vi.fn()} />`, { container })
       const refresh = container.querySelector<HTMLButtonElement>('.refresh-btn')!
       const card = () => container.querySelector('[data-testid="sandbox-host-storage"]')
       const advance = async () => act(async () => { await vi.advanceTimersByTimeAsync(DEFAULT_GET_TIMEOUT_MS) })
@@ -603,36 +505,25 @@ describe('workspaces/infra', () => {
     }
   })
 
-  it('says a value the server does not count yet in a quiet line, not in the warning box', async () => {
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      if (!isSandboxesFleetGqlUrl(String(input))) return jsonResponse({})
-      return sandboxesGqlResponse({
+  it('says the container list was not read only while a Keeper uses MicroVM', async () => {
+    let guests: readonly Record<string, unknown>[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => isSandboxesFleetGqlUrl(String(input))
+      ? sandboxesGqlResponse({
           probe_state: { kind: 'fresh', measured_at_unix: 1_700_000_300 },
-          summary: { ssh_keepers: 1 },
           shim_parity: { status: 'matched' },
-          microvm_guests: [],
-          ssh_pools: [{
-            pool_name: 'studio', host: 'studio.local', port: 22, unix_user: 'masc', remote_root: '/srv',
-            max_sessions: 4, active_sessions: null,
-            reachability: { status: 'reachable', rtt_ms: 18 },
-            keeper_sessions: [{ keeper: 'sangsu' }],
-          }],
-          ssh_unbound_keepers: [],
-          docker_keepers: [],
-          volume_gc_report: null,
-          host_storage: null,
-          unobserved_reasons: [{ scope: 'remote_ssh_sessions', reason: 'ssh_active_sessions_unreported' }],
+          microvm_guests: guests,
+          unobserved_reasons: [{ scope: 'apple_container', reason: 'exit 127' }],
         })
-    }) as typeof fetch
+      : jsonResponse({})) as typeof fetch
+    const missing = () => container.querySelector('[data-testid="sandbox-unobserved-reasons"]')
 
     render(html`<${RoutedScreen} screen=${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
-    await vi.waitFor(() => expect(container.querySelector('[data-testid="sandbox-unobserved-uncounted"]')).not.toBeNull())
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="sandboxes-none"]')).not.toBeNull())
+    expect(missing()).toBeNull()
 
-    expect(container.querySelector('[data-testid="sandbox-unobserved-reasons"]')).toBeNull()
-    const line = container.querySelector('[data-testid="sandbox-unobserved-uncounted"]')!
-    expect(line.textContent).toContain('SSH 활성 세션')
-    expect(line.textContent).toContain('서버가 아직 세지 않습니다')
-    expect(container.textContent).toContain('미보고 / 4')
+    guests = [{ keeper: 'alpha', backend: 'apple_container', presence: 'unavailable' }]
+    container.querySelector<HTMLButtonElement>('.refresh-btn')!.click()
+    await vi.waitFor(() => expect(missing()?.textContent).toContain('exit 127'))
   })
 
   it('keeps a pool column whose rows read alike but explain apart on hover', async () => {
@@ -667,15 +558,15 @@ describe('workspaces/infra', () => {
     // Both read 연결 불가 at studio.local, but each failed for its own reason
     // under its own root: those columns stay, so every row keeps its tooltip.
     const headers = [...container.querySelectorAll('[data-testid="sandbox-ssh-pools"] th')].map((th) => th.textContent ?? '')
-    expect(headers.some((header) => header.includes('호스트'))).toBe(true)
-    expect(headers.some((header) => header.includes('RTT / 도달성'))).toBe(true)
+    expect(headers.some((header) => header.includes('주소'))).toBe(true)
+    expect(headers.some((header) => header.includes('응답'))).toBe(true)
     const titles = [...container.querySelectorAll('[data-testid="sandbox-ssh-pools"] [title]')].map((node) => node.getAttribute('title'))
     expect(titles).toEqual(expect.arrayContaining(['Connection refused', 'TCP connect timed out after 1.5s', '/srv/a', '/srv/b']))
     // The session cell and the empty Keeper list do agree, and fold.
     expect(container.querySelector('[data-testid="sandbox-ssh-pools-same"]')?.textContent).toContain('세션')
   })
 
-  it('reads the SSH counts as unknown when the server could not read the endpoint settings', async () => {
+  it('does not call the sandboxes unused when the server could not read the endpoint settings', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       if (!isSandboxesFleetGqlUrl(String(input))) return jsonResponse({})
       return sandboxesGqlResponse({
@@ -693,14 +584,8 @@ describe('workspaces/infra', () => {
     }) as typeof fetch
 
     render(html`<${RoutedScreen} screen=${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
-    await vi.waitFor(() => expect(container.querySelector('[data-testid="sandbox-kpi-ssh-pools"]')).not.toBeNull())
-
-    expect(container.querySelector('[data-testid="sandbox-unobserved-reasons"]')?.textContent).toContain('endpoints file is not valid TOML')
-    expect(container.querySelector('[data-testid="sandbox-kpi-ssh-pools"]')?.textContent).toContain('미관측')
-    expect(container.querySelector('[data-testid="sandbox-kpi-ssh-keepers"]')?.textContent).toContain('미관측')
-    const poolLine = container.querySelector('[data-testid="sandbox-ssh-pools"]')?.textContent ?? ''
-    expect(poolLine).toContain('엔드포인트 설정을 읽지 못해 알 수 없음')
-    expect(poolLine).not.toContain('등록된 풀 없음')
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="sandbox-unobserved-reasons"]')?.textContent).toContain('endpoints file is not valid TOML'))
+    expect(container.querySelector('[data-testid="sandboxes-none"]')).toBeNull()
   })
 
   it('renders ssh_unbound_keepers and wires sandbox/keeper settings deep links', async () => {
@@ -787,7 +672,6 @@ describe('workspaces/infra', () => {
     render(html`<${RoutedScreen} screen=${InfraWorkspace} subroute="sandboxes" onNavigate=${navigateTo} onInspect=${vi.fn()} />`, { container })
     const table = () => container.querySelector('[data-testid="sandbox-ssh-unbound"]')
     await vi.waitFor(() => expect(table()?.textContent).toContain('team-dev'))
-    expect(table()?.textContent).toContain('엔드포인트 설정을 읽지 못함')
     const action = table()?.querySelector<HTMLButtonElement>('button.v2-sandbox-row-btn')
     expect(action?.textContent).toContain('runtime.toml')
     action?.click()
@@ -816,7 +700,6 @@ describe('workspaces/infra', () => {
 
     const unbound = container.querySelector('[data-testid="sandbox-ssh-unbound"]')?.textContent ?? ''
     expect(unbound).toContain('ssh-lost')
-    expect(unbound).toContain('설정에 없는 엔드포인트')
     expect(unbound).toContain('nowhere')
     expect(container.textContent).not.toContain('endpoint_unknown')
   })
@@ -892,7 +775,6 @@ describe('workspaces/infra', () => {
     const unboundSec = container.querySelector('[data-testid="sandbox-ssh-unbound"]')!
     expect(unboundSec).not.toBeNull()
     expect(unboundSec.textContent).toContain('없음')
-    expect(unboundSec.textContent).toContain('미지정')
     const cfgBtns = [...unboundSec.querySelectorAll<HTMLButtonElement>('button')].filter((b) =>
       b.textContent?.includes('키퍼 설정'),
     )
@@ -1519,10 +1401,9 @@ describe('workspaces/infra', () => {
     resourceCache.clearAll()
     render(html`<${RoutedScreen} screen=${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
-      expect(container.textContent).toContain('샌드박스 조회 실패')
       expect(container.textContent).toContain('microvmGuests')
     })
-    expect(container.textContent).not.toContain('선언된 게스트 없음')
+    expect(container.querySelector('[data-testid="sandboxes-none"]')).toBeNull()
 
     // Reject non-object elements inside sandbox arrays (e.g. microvm_guests: [null])
     globalThis.fetch = vi.fn(async () => jsonResponse({
@@ -1541,7 +1422,6 @@ describe('workspaces/infra', () => {
     resourceCache.clearAll()
     render(html`<${RoutedScreen} screen=${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
-      expect(container.textContent).toContain('샌드박스 조회 실패')
       expect(container.textContent).toContain('microvmGuests[0]')
     })
 

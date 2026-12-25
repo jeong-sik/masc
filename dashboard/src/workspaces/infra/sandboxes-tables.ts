@@ -18,9 +18,9 @@ import {
   networkWord,
   presenceWord,
   reachabilityWord,
-  sessionsText,
   shimWord,
   socketWord,
+  microVmSegments,
   wordKey,
   type Word,
 } from './sandboxes-words'
@@ -97,11 +97,11 @@ function SandboxTable<R extends object>(props: {
       </div>
       ${shared.length > 0 && html`
         <p className="sbx-same" data-testid=${`${props.testId}-same`}>
+          <span className="sbx-same-k">모두</span>
           ${shared.map(({ id, label, word }) => html`
             <span key=${id} className="sbx-same-item">
               ${label !== '' && html`<span className="sbx-same-k">${label}</span>`}
               <${WordText} word=${word} />
-              <span className="sbx-same-n tnum">${rows.length}/${rows.length}</span>
             </span>
           `)}
         </p>
@@ -162,7 +162,7 @@ function microVmColumns(onOpen: (keeper: string) => void): readonly SandboxColum
   return [
     {
       id: 'name',
-      header: '게스트 / Keeper',
+      header: 'Keeper',
       sortable: true,
       sortValue: (guest) => guest.keeper ?? guest.guestName ?? '',
       cell: (guest) => html`<${KeeperCell} keeper=${guest.keeper} title=${guest.guestName} />`,
@@ -214,12 +214,18 @@ export function MicroVmTable(props: {
 }) {
   const columns = useMemo(() => microVmColumns(props.onOpen), [props.onOpen])
   const sortedGuests = useMemo(() => sortByPriority(props.guests, microVmRowToneRank), [props.guests])
+  const states = microVmSegments(props.guests)
   return html`
     <${SandboxTable}
-      title="MicroVM 게스트"
+      title="MicroVM"
       rows=${sortedGuests}
       columns=${columns}
-      emptyText=${props.emptyText ?? '선언된 게스트 없음'}
+      emptyText=${props.emptyText ?? '없음'}
+      headExtra=${states.length > 1 && html`
+        <p className="sbx-states" data-testid="sandbox-microvm-states">
+          ${states.map(({ word, count }) => html`<span key=${wordKey(word)}><${WordText} word=${word} /> <span className="tnum">${count}</span></span>`)}
+        </p>
+      `}
       getRowId=${(guest: MicroVmGuest, index: number) => guest.guestName ?? guest.keeper ?? `vm-${index}`}
       maxHeight=${320}
       testId="sandbox-microvm"
@@ -235,8 +241,8 @@ function poolKeepersWord(pool: SshPool): Word {
   return { text: pool.keepers.join(', '), tone: 'muted', raw: null }
 }
 
-function sessionsWord(pool: SshPool): Word {
-  return { text: `활성 ${pool.activeSessions ?? '미보고'} · 최대 ${pool.maxSessions ?? '없음'}`, tone: 'muted', raw: null }
+function sessionLimitWord(pool: SshPool): Word {
+  return { text: pool.maxSessions === null ? '없음' : `${pool.maxSessions}`, tone: 'muted', raw: null }
 }
 
 function PoolKeepers(props: { readonly pool: SshPool; readonly onOpen: (keeper: string) => void }) {
@@ -274,7 +280,7 @@ function sshPoolColumns(onOpen: (keeper: string) => void): readonly SandboxColum
   return [
     {
       id: 'name',
-      header: 'SSH 풀',
+      header: '이름',
       sortable: true,
       sortValue: (pool) => pool.name ?? pool.host ?? '',
       cell: (pool) => html`
@@ -288,55 +294,53 @@ function sshPoolColumns(onOpen: (keeper: string) => void): readonly SandboxColum
     },
     {
       id: 'host',
-      header: '호스트',
+      header: '주소',
       sortable: true,
       sortValue: formatSshHost,
       cell: (pool) => html`
         <span className="mono sbx-host" title=${pool.remoteRoot ?? undefined}>${formatSshHost(pool)}</span>
       `,
-      same: { label: '호스트', word: (pool) => ({ text: formatSshHost(pool), tone: 'muted', raw: pool.remoteRoot }) },
+      same: { label: '주소', word: (pool) => ({ text: formatSshHost(pool), tone: 'muted', raw: pool.remoteRoot }) },
     },
     {
       id: 'rtt',
-      header: 'RTT / 도달성',
+      header: '응답',
       numeric: true,
       sortable: true,
       sortValue: rttSortValue,
       cell: (pool) => html`<span className="mono tnum"><${WordText} word=${reachabilityWord(pool)} /></span>`,
-      same: { label: '도달성', word: reachabilityWord },
+      same: { label: '응답', word: reachabilityWord },
     },
     {
       id: 'sessions',
-      header: '활성 / 최대 세션',
+      header: '동시에 여는 세션 한도',
       numeric: true,
-      cell: (pool) => html`<span className="mono tnum">${sessionsText(pool)}</span>`,
-      same: { label: '세션', word: sessionsWord },
+      cell: (pool) => html`<span className="mono tnum">${sessionLimitWord(pool).text}</span>`,
+      same: { label: '동시에 여는 세션 한도', word: sessionLimitWord },
     },
     {
       id: 'keepers',
-      header: '연결 Keepers',
+      header: '쓰는 Keeper',
       sortable: true,
       sortValue: (pool) => pool.keepers?.length ?? -1,
       cell: (pool) => html`<${PoolKeepers} pool=${pool} onOpen=${onOpen} />`,
-      same: { label: '연결 Keeper', word: poolKeepersWord },
+      same: { label: '쓰는 Keeper', word: poolKeepersWord },
     },
   ]
 }
 
 export function SshPoolTable(props: {
   readonly pools: readonly SshPool[]
-  /** The server could not read the endpoint settings: no pools is not none. */
-  readonly endpointsUnread: boolean
   readonly onOpen: (keeper: string) => void
   readonly emptyText?: string
 }) {
   const columns = useMemo(() => sshPoolColumns(props.onOpen), [props.onOpen])
   return html`
     <${SandboxTable}
-      title="SSH 풀"
+      title="SSH 서버"
       rows=${props.pools}
       columns=${columns}
-      emptyText=${props.emptyText ?? (props.endpointsUnread ? '엔드포인트 설정을 읽지 못해 알 수 없음' : '등록된 풀 없음')}
+      emptyText=${props.emptyText ?? '없음'}
       getRowId=${(pool: SshPool, index: number) => pool.name ?? `ssh-${index}`}
       maxHeight=${300}
       testId="sandbox-ssh-pools"
@@ -347,7 +351,7 @@ export function SshPoolTable(props: {
 // ── SSH Keepers with unresolved assignments ────────────────────────────────────────
 
 function endpointWord(keeper: UnboundKeeper): Word {
-  return { text: keeper.endpoint ?? '미지정', tone: 'muted', raw: null }
+  return { text: keeper.endpoint ?? '없음', tone: 'muted', raw: null }
 }
 
 function unboundColumns(onOpen: (keeper: string) => void, onOpenRuntime: () => void): readonly SandboxColumn<UnboundKeeper>[] {
@@ -361,15 +365,15 @@ function unboundColumns(onOpen: (keeper: string) => void, onOpenRuntime: () => v
     },
     {
       id: 'binding',
-      header: '연결 상태',
+      header: '이유',
       cell: (row) => html`<${WordText} word=${bindingWord(row)} />`,
-      same: { label: '상태', word: bindingWord },
+      same: { label: '', word: bindingWord },
     },
     {
       id: 'endpoint',
-      header: '지정 엔드포인트',
+      header: '고른 SSH 서버',
       cell: (row) => html`<${WordText} word=${endpointWord(row)} />`,
-      same: { label: '지정 엔드포인트', word: endpointWord },
+      same: { label: '고른 SSH 서버', word: endpointWord },
     },
     {
       id: 'actions',
@@ -390,7 +394,7 @@ export function UnboundTable(props: {
   if (props.keepers.length === 0) return null
   return html`
     <${SandboxTable}
-      title="SSH 연결 설정 확인"
+      title="SSH 서버를 정하지 못한 Keeper"
       rows=${props.keepers}
       columns=${columns}
       emptyText="없음"

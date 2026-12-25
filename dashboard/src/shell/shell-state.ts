@@ -610,7 +610,7 @@ export function classifyDiskPressure(obs: DiskPressureReading | null): DiskPress
     return {
       level: 'exhausted',
       label: `ENOSPC ×${obs.exhaustionTotal}`,
-      detail: `최근 호스트 스토리지 공간 부족(ENOSPC) ${obs.exhaustionTotal}건 관측`,
+      detail: `최근 디스크 공간 부족(ENOSPC) ${obs.exhaustionTotal}건 관측`,
     }
   }
   if (obs.filesystem?.error) {

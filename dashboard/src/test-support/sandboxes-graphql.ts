@@ -141,7 +141,6 @@ export function sandboxesFleetFromLegacy(
     return sandboxesFleetPendingGqlBody()
   }
   const probe = asRec(raw.probe_state) ?? {}
-  const summary = asRec(raw.summary) ?? {}
   const guests = Array.isArray(raw.microvm_guests) ? raw.microvm_guests : []
   const pools = Array.isArray(raw.ssh_pools) ? raw.ssh_pools : []
   const unbound = Array.isArray(raw.ssh_unbound_keepers) ? raw.ssh_unbound_keepers : []
@@ -155,9 +154,6 @@ export function sandboxesFleetFromLegacy(
           kind: enumUp(probe.kind, 'FRESH'),
           measuredAtUnix: typeof probe.measured_at_unix === 'number' ? probe.measured_at_unix : null,
           error: typeof probe.error === 'string' ? probe.error : null,
-        },
-        summary: {
-          sshKeepers: typeof summary.ssh_keepers === 'number' ? summary.ssh_keepers : 0,
         },
         shimParity: shimParityFromLegacy(raw.shim_parity),
         microvmGuests: guests.map((g) => {
@@ -188,7 +184,6 @@ export function sandboxesFleetFromLegacy(
             remoteRoot: typeof rec.remote_root === 'string' ? rec.remote_root : '',
             note: typeof rec.note === 'string' ? rec.note : null,
             maxSessions: typeof rec.max_sessions === 'number' ? rec.max_sessions : 0,
-            activeSessions: typeof rec.active_sessions === 'number' ? rec.active_sessions : null,
             reachability: reachabilityFromLegacy(rec.reachability),
             keeperSessions: sessions.map((s) => {
               const sr = asRec(s) ?? {}

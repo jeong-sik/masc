@@ -1,5 +1,5 @@
 /**
- * Infra > Sandboxes: what the storage cleanup last did inside each Keeper's
+ * Infra > Disk: what the storage cleanup last did inside each Keeper's
  * sandbox. A Keeper to look at opens the list: a step that failed or left
  * something behind, a declaration it could not read, an attempt that has not
  * returned.
@@ -7,7 +7,9 @@
 
 import { useState } from 'react'
 import { KeeperBadge } from '../../components/keeper-badge'
+import { resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
+import { settingsSectionTitle } from '../settings/settings-catalog'
 import { formatBinaryBytes } from './host-storage-card'
 import { Ago } from './repos-sections'
 import type { KeeperCleanup } from './sandboxes-model'
@@ -119,7 +121,7 @@ export function KeeperCleanupSection(props: { readonly cleanup: KeeperCleanup })
         onClick=${() => setOpenPref(!open)}
       >
         <span className="sbx-inline">
-          <span>Keeper 저장 공간 정리</span>
+          <span>${resolveCopy(settingsSectionTitle('sandbox', 'cleanup'))}</span>
           <span className="sbx-gc-summary">
             <${WordText} word=${cleanupWord(props.cleanup)} />
             ${pass != null && html`<${Ago} atSec=${pass.startedAt} />`}

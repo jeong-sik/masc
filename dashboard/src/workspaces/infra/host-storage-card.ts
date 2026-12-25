@@ -19,7 +19,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type Ref,
   type ReactNode,
 } from 'react'
 import {
@@ -57,9 +56,10 @@ import { formatUnixTs, type WorkspaceInspectPayload } from './types'
 import './infra.css'
 import { decodeFailed } from '../../core/transport'
 
+const TITLE = '서버 컴퓨터의 디스크'
+
 export interface HostStorageCardProps {
   readonly hostStorage: Record<string, unknown> | null
-  readonly headingRef?: Ref<HTMLHeadingElement>
   readonly onInspect?: (payload: WorkspaceInspectPayload) => void
   readonly fetchObservables?: boolean
 }
@@ -585,7 +585,7 @@ function HostStorageCardStoresBody(props: {
       `}
       ${sortedItems.length > 0
         ? html`
-            <table className="hst-store-table" role="table" aria-label="런타임 저장소별 사용량">
+            <table className="hst-store-table" role="table" aria-label="MASC가 쌓은 기록의 크기">
               <thead role="rowgroup">
                 <tr role="row">
                   <th role="columnheader" scope="col">저장소</th>
@@ -657,7 +657,6 @@ export function HostStorageCard(props: HostStorageCardProps) {
   const hasStructuredFs = decoded?.filesystem != null
   const tone = pressureTone(pressure.level, decoded !== null)
 
-  const [rawOpen, setRawOpen] = useState(false)
   const [storesOpenPref, setStoresOpenPref] = useState<boolean | null>(null)
   const [refreshState, setRefreshState] = useState<{
     readonly env: Environment
@@ -854,12 +853,34 @@ export function HostStorageCard(props: HostStorageCardProps) {
   )
 
   return html`
-    <section className="hst-card" data-testid="sandbox-host-storage" aria-label="호스트 스토리지">
+    <section className="hst-card" data-testid="sandbox-host-storage" aria-label=${TITLE}>
       <div className="hst-head">
-        <h2 ref=${props.headingRef} tabIndex=${-1}>호스트 스토리지</h2>
+        <h2>${TITLE}</h2>
         <span className="hst-badge" data-tone=${tone} data-testid="host-storage-status-badge">
           ${pressureBadgeLabel(pressure.level, decoded !== null)}
         </span>
+        ${decoded && decoded.statusReasons.length > 0 && html`
+          <span className="hst-why" data-testid="host-storage-reasons" title=${diskReasonCodes(decoded.statusReasons)}>
+            ${decoded.statusReasons.map(diskReasonText).join(' · ')}
+          </span>
+        `}
+        ${hostStorage && onInspect && html`
+          <button
+            type="button"
+            className="btn-ghost hst-btn-sm hst-raw-btn"
+            data-testid="host-storage-raw"
+            onClick=${() => onInspect({
+              title: TITLE,
+              kind: 'host_storage',
+              data: hostStorage,
+              render: () => html`
+                <${StructuredPayloadView} value=${hostStorage} defaultCollapsed=${false} emptyText="없음" testId="host-storage-inspect" />
+              `,
+            })}
+          >
+            원본 보기
+          </button>
+        `}
       </div>
 
       ${exhaustionTotal > 0 && recentEnospc && html`
@@ -880,16 +901,10 @@ export function HostStorageCard(props: HostStorageCardProps) {
         </div>
       `}
 
-      ${decoded && decoded.statusReasons.length > 0 && html`
-        <div className="hst-reasons" role="status" data-testid="host-storage-reasons" title=${diskReasonCodes(decoded.statusReasons)}>
-          ${decoded.statusReasons.map(diskReasonText).join(' · ')}
-        </div>
-      `}
-
       ${fs?.error
         ? html`
             <div className="hst-fs-error" role="status" data-testid="host-storage-fs-error">
-              파일시스템 프로브 오류: <span className="mono">${fs.error}</span>
+              디스크를 재지 못했습니다: <span className="mono">${fs.error}</span>
             </div>
           `
         : hasStructuredFs && fs
@@ -918,7 +933,7 @@ export function HostStorageCard(props: HostStorageCardProps) {
             `
           : html`
               <div className="hst-empty">
-                ${hostStorage ? '파일시스템 측정값 미보고' : '호스트 스토리지 정보 미보고'}
+                서버가 디스크를 재지 않았습니다
               </div>
             `}
 
@@ -934,7 +949,7 @@ export function HostStorageCard(props: HostStorageCardProps) {
               onClick=${() => setStoresOpenPref(!storesExpanded)}
             >
               <span className="hst-stores-summary">
-                <span>런타임 저장소</span>
+                <span>MASC가 쌓은 기록</span>
                 <span className="mono tnum hst-meta">
                   ${!storesExpanded && effectiveRefreshError !== null && effectiveHeader.kind === 'ready'
                     ? `${effectiveHeader.summary} · ${effectiveRefreshError}`
@@ -945,12 +960,12 @@ export function HostStorageCard(props: HostStorageCardProps) {
             <button
               type="button"
               className="btn-ghost hst-btn-sm"
-              aria-label="런타임 저장소 새로고침"
+              aria-label="MASC가 쌓은 기록 다시 세기"
               aria-disabled=${storesBusy}
               aria-busy=${storesBusy}
               onClick=${handleRefresh}
             >
-              ${storesBusy ? '갱신 중…' : '새로고침'}
+              ${storesBusy ? '세는 중…' : '다시 세기'}
             </button>
           </div>
 
@@ -984,51 +999,6 @@ export function HostStorageCard(props: HostStorageCardProps) {
         </div>
       `}
 
-      ${hostStorage && html`
-        <div className="ap-disclosure hst-raw-disclosure">
-          <button
-            type="button"
-            className="ap-disclosure-trigger"
-            data-testid="sandbox-host-storage-toggle"
-            aria-expanded=${rawOpen}
-            onClick=${() => setRawOpen((v) => !v)}
-          >
-            <span>디스크 원본 데이터</span>
-          </button>
-          ${rawOpen && html`
-            <div className="ap-disclosure-body" data-testid="sandbox-host-storage-body">
-              ${onInspect && html`
-                <button
-                  type="button"
-                  className="btn-ghost hst-btn-sm"
-                  onClick=${() => onInspect({
-                    title: '호스트 스토리지',
-                    kind: 'host_storage',
-                    data: hostStorage,
-                    render: () => html`
-                      <${StructuredPayloadView}
-                        value=${hostStorage}
-                        defaultCollapsed=${false}
-                        emptyText="없음"
-                        testId="host-storage-inspect"
-                      />
-                    `,
-                  })}
-                >
-                  패널에서 열기
-                </button>
-              `}
-              <${StructuredPayloadView}
-                value=${hostStorage}
-                defaultCollapsed=${false}
-                defaultMode="raw"
-                emptyText="없음"
-                testId="host-storage-raw-payload"
-              />
-            </div>
-          `}
-        </div>
-      `}
     </section>
   `
 }

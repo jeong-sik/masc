@@ -503,7 +503,7 @@ function ProvenancePill({ besideRef }: { readonly besideRef: RefObject<HTMLButto
   `
 }
 
-import { HOST_STORAGE_PATH, ROUTE, entityPath } from '../routes/paths'
+import { ROUTE, entityPath } from '../routes/paths'
 
 function DiskPressurePill({ session }: { readonly session: AuthSession }) {
   const { level, label, detail } = diskPressureSummary.value
@@ -520,9 +520,9 @@ function DiskPressurePill({ session }: { readonly session: AuthSession }) {
   }
   return html`
     <button type="button" className=${`ap-top-btn ap-top-btn--${tone}`}
-      aria-label=${`${label} · 호스트 스토리지 보기`} title=${detail}
+      aria-label=${`${label} · 디스크 화면 열기`} title=${detail}
       data-testid="topbar-disk-pressure-pill" data-disk-level=${level}
-      onClick=${() => navigate(HOST_STORAGE_PATH)}>
+      onClick=${() => navigate(ROUTE.infraDisk)}>
       ${icon}<span className="tnum">${label}</span>
     </button>
   `

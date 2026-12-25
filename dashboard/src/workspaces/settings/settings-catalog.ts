@@ -211,9 +211,13 @@ export function settingsPageTitle(id: SettingsPageId): BilingualCopy {
   return SETTINGS_PAGES.find((page) => page.id === id)!.title
 }
 
-/** The address of the page. */
-export function settingsPagePath(id: SettingsPageId): string {
-  return `${ROUTE.settings}?section=${id}`
+export function settingsSectionTitle(page: SettingsPageId, section: string): BilingualCopy {
+  return SETTINGS_PAGES.find((spec) => spec.id === page)!.sections.find((spec) => spec.id === section)!.title
+}
+
+/** The address of the page, with one of its sections open and in sight when it is named. */
+export function settingsPagePath(id: SettingsPageId, section?: string): string {
+  return `${ROUTE.settings}?section=${id}${section === undefined ? '' : `&open=${section}`}`
 }
 
 /** The page a settings address opens; undefined is the home. */

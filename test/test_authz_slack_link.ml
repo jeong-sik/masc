@@ -305,7 +305,8 @@ let an_unlink_frees_the_account () =
 ;;
 
 (* A disable keeps the link and the account acts as nobody; an enable gives
-   it back, as with sessions. A deletion ends the link. *)
+   it back. It is not cut off as a session is: it names an account of Slack and
+   holds no secret that could have been taken. A deletion ends the link. *)
 let the_owner_must_be_active () =
   with_installation (fun t ->
     let member_id = member t in

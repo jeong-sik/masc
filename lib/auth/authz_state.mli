@@ -128,7 +128,8 @@ val acts_as_admin : t -> Authz_types.User_id.t -> bool
     acts, or the local operator, who is no principal and does not leave. An
     invitation opens for whoever holds its token, and no list says who that is,
     so an Admin who is demoted, disabled or deleted must not keep a way back in
-    through one. {!Authz_login} asks this before it writes an admission. {!apply}
+    through one. It stays closed when that person is an Admin again
+    ({!Authz_invite_state.Cut_off}). {!Authz_login} asks this before it writes an admission. {!apply}
     does not, so a log whose invitations were spent before reads as it did. *)
 val issuer_acts : t -> Authz_invite_state.invitation -> bool
 
@@ -409,7 +410,10 @@ val refusal_to_string : refusal -> string
     [Revoke] on the grant, for the same reasons. The deletion of a person
     also ends the Slack guest grants of the Keepers they own, with no record
     of each, and drops the blocks of their given-up revocations, which
-    nobody could close any more. *)
+    nobody could close any more. A disable, a deletion, and the revocation of
+    an Admin assignment for a security incident also end the open sessions and
+    PATs of their person, with no record of each. An enable does not bring
+    them back: the person signs in again and issues new PATs. *)
 type applied =
   { state : t
   ; high_water : Authz_external_store.Change.t option

@@ -391,6 +391,7 @@ let session_status t value =
   match Authz_session_state.find (Z.snapshot t.zone).state.sessions (session_id_of value) with
   | None -> "none"
   | Some { Authz_session_state.status = Authz_session_state.Open; _ } -> "open"
+  | Some { Authz_session_state.status = Authz_session_state.Cut_off; _ } -> "cut off"
   | Some { Authz_session_state.status = Authz_session_state.Revoked; _ } -> "signed out"
   | Some { Authz_session_state.status = Authz_session_state.Replaced by; _ } ->
     "replaced by " ^ Session_id.to_string by

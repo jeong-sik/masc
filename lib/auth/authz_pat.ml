@@ -14,7 +14,7 @@ let write zone ~user_id event =
     (Authz_pat_event.to_body event)
 ;;
 
-let issue zone ~user_id ~draw ~scope ~expires_at_ms =
+let issue ?name zone ~user_id ~draw ~scope ~expires_at_ms =
   let* pat_id =
     Authz_write.draw_id ~draw ~of_string:Pat_id.of_string ~taken:(fun pat_id ->
       Option.is_some (Authz_pat_state.find (Authz_zone.snapshot zone).state.pats pat_id))
@@ -22,7 +22,10 @@ let issue zone ~user_id ~draw ~scope ~expires_at_ms =
   let token = Token.draw pat_id in
   let secret_digest = Token.secret_digest token in
   let* () =
-    write zone ~user_id (Authz_pat_event.Issued { pat_id; user_id; secret_digest; scope; expires_at_ms })
+    write
+      zone
+      ~user_id
+      (Authz_pat_event.Issued { pat_id; user_id; secret_digest; scope; expires_at_ms; name })
   in
   Ok token
 ;;
@@ -39,18 +42,15 @@ type refusal =
   | Expired
   | Secret_differs
   | Revocation_pending
-  | Principal_inactive of User_id.t
   | Principal_revocation_pending of User_id.t
 
 let refusal_to_string = function
   | Unknown -> "no PAT has the id of the token"
-  | Ended -> "the PAT of the token was revoked"
+  | Ended -> "the PAT of the token was revoked, or its person was stopped after it was issued"
   | Expired -> "the PAT of the token has expired"
   | Secret_differs -> "the token does not carry the secret of its PAT"
   | Revocation_pending ->
     "a revocation of the PAT of the token was given up before it reached the log"
-  | Principal_inactive user_id ->
-    Printf.sprintf "the principal %s of the PAT is disabled or deleted" (User_id.to_string user_id)
   | Principal_revocation_pending user_id ->
     Printf.sprintf
       "a revocation of the principal %s of the PAT was given up before it reached the log"
@@ -59,6 +59,8 @@ let refusal_to_string = function
 
 let ms_per_second = 1000.
 
+(* The record that stops a person cuts their open PATs off, so a PAT of someone
+   who is not active has ended. *)
 let authenticate (trusted : Authz_zone.trusted) ~now_ms token =
   let state = (trusted :> Authz_zone.snapshot).state in
   let pat_id = Token.id token in
@@ -66,15 +68,22 @@ let authenticate (trusted : Authz_zone.trusted) ~now_ms token =
   | Error Authz_pat_state.Unknown -> Error Unknown
   | Error Authz_pat_state.Ended -> Error Ended
   | Error Authz_pat_state.Expired -> Error Expired
-  | Ok { Authz_pat_state.user_id; secret_digest; scope; expires_at_ms; issued_at_ms = _; status = _ }
-    ->
+  | Ok
+      { Authz_pat_state.user_id
+      ; secret_digest
+      ; scope
+      ; expires_at_ms
+      ; name = _
+      ; issued_at_ms = _
+      ; status = _
+      } ->
     if not (Token.Digest.equal secret_digest (Token.secret_digest token))
     then Error Secret_differs
     else if Authz_state.is_held state (Subject.Pat pat_id)
     then Error Revocation_pending
     else (
       match Authz_state.standing state user_id with
-      | Authz_state.Inactive -> Error (Principal_inactive user_id)
+      | Authz_state.Inactive -> Error Ended
       | Authz_state.Held -> Error (Principal_revocation_pending user_id)
       | Authz_state.Acting ->
         let expires_at =

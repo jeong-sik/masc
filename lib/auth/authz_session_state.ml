@@ -11,6 +11,7 @@ let lifetime_ms = 7 * 24 * 60 * 60 * 1000
 
 type status =
   | Open
+  | Cut_off
   | Revoked
   | Replaced of Session_id.t
 
@@ -26,6 +27,21 @@ type t = session Session_map.t
 let empty = Session_map.empty
 let find t session_id = Session_map.find_opt session_id t
 
+let of_user t user_id =
+  List.filter
+    (fun ((_ : Session_id.t), (session : session)) -> User_id.equal session.user_id user_id)
+    (Session_map.bindings t)
+;;
+
+let cut_off t user_id =
+  Session_map.map
+    (fun (session : session) ->
+      match session.status with
+      | Open when User_id.equal session.user_id user_id -> { session with status = Cut_off }
+      | Open | Cut_off | Revoked | Replaced (_ : Session_id.t) -> session)
+    t
+;;
+
 type inactive =
   | Unknown
   | Ended
@@ -34,7 +50,7 @@ type inactive =
 let find_active t session_id ~now_ms =
   match find t session_id with
   | None -> Error Unknown
-  | Some { status = Revoked | Replaced _; _ } -> Error Ended
+  | Some { status = Cut_off | Revoked | Replaced _; _ } -> Error Ended
   | Some ({ status = Open; issued_at_ms; _ } as session) ->
     if now_ms - issued_at_ms >= lifetime_ms then Error Expired else Ok session
 ;;
@@ -77,7 +93,9 @@ let refusal_to_string = function
   | Not_a_session_author author -> Author.label author ^ " writes no browser session"
 ;;
 
-(* Ends an open session with [status]. *)
+(* Ends a session with [status]. A session that was cut off is ended too: a log
+   can hold the sign-out of one, written when it still acted after its person
+   was enabled again. *)
 let close t session_id (session : session) status =
   Session_map.add session_id { session with status } t
 ;;
@@ -89,7 +107,8 @@ let ended_by_issue t ~session_id = function
     (match find t replaced with
      | None -> Error (Not_issued replaced)
      | Some { status = Revoked | Replaced _; _ } -> Error (Already_ended replaced)
-     | Some ({ status = Open; _ } as session) -> Ok (close t replaced session (Replaced session_id)))
+     | Some ({ status = Open | Cut_off; _ } as session) ->
+       Ok (close t replaced session (Replaced session_id)))
 ;;
 
 let issue t ~author ~at_ms ~is_active ~session_id ~user_id ~secret_digest ~replaces =
@@ -106,25 +125,29 @@ let issue t ~author ~at_ms ~is_active ~session_id ~user_id ~secret_digest ~repla
       (ended_by_issue t ~session_id replaces)
 ;;
 
-let revoke t ~author ~session_id =
+(* Who may end it is checked before the status, so a Member learns nothing of
+   whether another's session has ended. *)
+let revoke t ~author ~is_admin ~session_id =
   match find t session_id with
   | None -> Error (Not_issued session_id)
-  | Some { status = Revoked | Replaced _; _ } -> Error (Already_ended session_id)
-  | Some ({ status = Open; user_id; _ } as session) ->
-    if User_id.equal user_id author
-    then Ok (close t session_id session Revoked)
-    else Error (Not_the_owner { session_id; author })
+  | Some ({ user_id; status; _ } as session) ->
+    if not (User_id.equal user_id author || is_admin author)
+    then Error (Not_the_owner { session_id; author })
+    else (
+      match status with
+      | Revoked | Replaced (_ : Session_id.t) -> Error (Already_ended session_id)
+      | Open | Cut_off -> Ok (close t session_id session Revoked))
 ;;
 
 (* The author is matched before the event, so a branch says what each author
    may write. *)
-let apply t ~(author : Author.t) ~at_ms ~is_active (event : E.t) =
+let apply t ~(author : Author.t) ~at_ms ~is_active ~is_admin (event : E.t) =
   match author, event with
   | ( Author.Authenticated (Principal.Human id)
     , E.Issued { session_id; user_id; secret_digest; replaces } ) ->
     issue t ~author:id ~at_ms ~is_active ~session_id ~user_id ~secret_digest ~replaces
   | Author.Authenticated (Principal.Human id), E.Revoked { session_id } ->
-    revoke t ~author:id ~session_id
+    revoke t ~author:id ~is_admin ~session_id
   | Author.Authenticated (Principal.Service _ as principal), (E.Issued _ | E.Revoked _) ->
     Error (Not_a_human principal)
   | ( (Author.Local_operator | Author.System_cron | Author.System_maintenance)

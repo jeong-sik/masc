@@ -158,7 +158,9 @@ let an_activation_writes_the_bootstrap_and_one_admin_invitation () =
            true
            (match found.Authz_invite_state.status with
             | Authz_invite_state.Open -> true
-            | Authz_invite_state.Revoked | Authz_invite_state.Consumed _ -> false)))
+            | Authz_invite_state.Cut_off
+            | Authz_invite_state.Revoked
+            | Authz_invite_state.Consumed _ -> false)))
 ;;
 
 (* ---- refusals ---- *)

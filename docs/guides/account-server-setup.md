@@ -385,6 +385,19 @@ signed in: its Invites, Allowlist and Members tabs
   away (`.../revoke-admin` with a cause). The new Admin acts as one on the
   next request. A grant of a disabled or held person, or of an Admin, is a
   409, and the last Admin that acts keeps the role.
+- **Stopping a person.** `POST /api/v1/auth/members/<user_id>/disable` ends
+  every browser session and every PAT the person has, and every invitation
+  they issued. After `.../enable` they sign in again and issue new tokens: a
+  cookie, a token or an invitation from before does not come back. Taking the
+  Admin role away with the cause `security_incident` ends them too, and the
+  person signs in again as a Member. With the cause `operational` they stay
+  signed in, and their invitations end.
+- **What a stop does not undo.** After the enable, the Slack accounts linked
+  to the person, the guests of their Keepers' Slack apps and the people they
+  opened their Keepers to are as they were before. When the reason was that
+  someone else had a cookie of theirs, the person goes through these first:
+  whoever had it could have linked a Slack account of their own or let a
+  guest in.
 
 ## 6. Declare what people connect
 

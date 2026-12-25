@@ -132,7 +132,6 @@ let is_unauthenticated = function
       | Bs.Expired
       | Bs.Secret_differs
       | Bs.Revocation_pending
-      | Bs.Principal_inactive (_ : Authz_types.User_id.t)
       | Bs.Principal_revocation_pending (_ : Authz_types.User_id.t) ) -> true
   | Cross_origin | Origin_missing | Csrf_missing | Csrf_differs -> false
 ;;

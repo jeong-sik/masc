@@ -8,6 +8,7 @@ From MascRadioAsks Require Import RadioAsksLaws.
 
 Extract Inductive nat => int [ "0" "Stdlib.Int.succ" ]
   "(fun z s n -> if n <= 0 then z () else s (n - 1))".
+Extract Inlined Constant PeanoNat.Nat.leb => "(<=)".
 Extract Inlined Constant PeanoNat.Nat.ltb => "(<)".
 Extract Inlined Constant PeanoNat.Nat.max => "Stdlib.Int.max".
 Extract Inlined Constant PeanoNat.Nat.min => "Stdlib.Int.min".

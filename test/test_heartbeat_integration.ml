@@ -1312,35 +1312,28 @@ let test_direct_stop_ignores_a_dead_librarian_executor () =
       | Masc.Keeper_keepalive.Keeper_joined { terminal = `Crashed reason; _ } ->
         fail ("a dead Librarian executor changed explicit stop into crash: " ^ reason))
 
-(* A schedule wake to a Keeper whose fiber is not running is accepted into its
-   durable queue and nothing on the schedule side wakes the fiber (#38523).
-   Property: a launched lane serves an already-queued Schedule_due in its
-   first cycle after warmup, without any wakeup. Without a pending immediate
-   Patchbay delivery, a cycle leaves the queue alone until the initial
-   cadence boundary, which is the warmup itself ([Initial_due warmup]).
-
-   The launch clears the wakeup flag ([Keeper_registry.prepare_fiber_launch])
-   and this test never sets it. The lane runs with a nonzero warmup, and the
-   test requires that no turn has started at [fresh_lane_warmup_check_sec]
-   (a third of the warmup) and that one has started before
-   [first_cycle_deadline_sec]. That fails for:
-   - a lane that ignores warmup and dispatches at once;
-   - a lane that serves the queue only after a wakeup;
-   - a lane that waits a full keepalive interval before the first cycle that
-     reads the queue (for example one that consumes the initial cadence
-     boundary during a warmup cycle).
-   It does not tell "cycle, then sleep" from "sleep [periodic_remaining], then
-   cycle": with [Initial_due warmup] both serve the wake at the warmup
-   boundary, so the two orders are the same at this boundary. *)
-let fresh_lane_warmup_sec = 6
-(* A third of the warmup: the early check fails as too late only after a
-   scheduler stall of the remaining two thirds (4 s). *)
-let fresh_lane_warmup_check_sec = 2.0
-(* Must stay below one keepalive interval (checked) so a lane that sleeps a
-   full cadence fails, and far above the warmup so a cycle's own work on a
-   slow runner does not fail the test. *)
+(* Must stay far below [far_tick_sec], so what a lane does before this deadline
+   is not its own self-wake, and far above what a cycle's own work takes on a
+   slow runner. *)
 let first_cycle_deadline_sec = 30.0
 let first_cycle_poll_interval_sec = 0.05
+let far_tick_sec = 120.0
+
+(* A Keeper whose next self-wake tick is minutes away. *)
+let keeper_far_from_its_tick prefix =
+  let now = Time_compat.now () in
+  let base_interval_sec =
+    Float.of_int (Masc.Keeper_heartbeat_snapshot.keepalive_interval_sec ())
+  in
+  let rec find n =
+    let keeper_name = Printf.sprintf "%s-%d" prefix n in
+    let tick =
+      Masc.Keeper_keepalive_signal.next_self_wake_tick ~now ~keeper_name ~base_interval_sec
+    in
+    if tick -. now >= far_tick_sec then keeper_name else find (n + 1)
+  in
+  find 0
+;;
 
 (* Attaches an Add-on every Keeper reads and leaves its worker starting. The
    returned function ends the start as a failed one: a worker that failed
@@ -1399,11 +1392,27 @@ export = ["starting_addon_tool"]
   fun () -> Eio.Promise.resolve end_start ()
 ;;
 
-let run_fresh_lane_wake ?(addon_starting = false) ~keeper_name ~proactive_warmup_sec
-    ~during_warmup (stimulus : Keeper_event_queue.stimulus) =
+(* A lane that was not running accepts a wake into its durable queue, and
+   nothing on the sending side wakes its fiber (#38523). A server start puts
+   every lane at rest until its tick. The launch clears the wakeup flag
+   ([Keeper_registry.prepare_fiber_launch]) and this test never sets it, so
+   only a lane that reads its queue before it rests serves the wake in time.
+
+   A turn keeps the tools it opened with. While an Add-on this Keeper reads is
+   starting, the wake waits, and it is still served before the tick. *)
+let addon_check_sec = 2.0
+
+type addons_at_the_start =
+  | No_addon
+  | One_that_fails_to_start
+  | A_service_that_never_starts
+
+let serve_a_row_queued_before_a_server_start ~(stimulus : Keeper_event_queue.stimulus) ~addons
+    ~keeper_name =
   Eio_main.run @@ fun env ->
   install_test_env env;
   R.For_testing.clear ();
+  let keeper_name = keeper_name () in
   let base_dir = temp_dir keeper_name in
   Fun.protect
     ~finally:(fun () ->
@@ -1411,9 +1420,6 @@ let run_fresh_lane_wake ?(addon_starting = false) ~keeper_name ~proactive_warmup
       R.For_testing.clear ();
       cleanup_dir base_dir)
     (fun () ->
-      check bool "the deadline is shorter than one keepalive interval" true
-        (first_cycle_deadline_sec
-         < Float.of_int (Masc.Keeper_heartbeat_snapshot.keepalive_interval_sec ()));
       ensure_default_runtime ();
       let config = Masc.Workspace.default_config base_dir in
       ignore (Masc.Workspace.init config ~agent_name:(Some "tester"));
@@ -1460,7 +1466,26 @@ let run_fresh_lane_wake ?(addon_starting = false) ~keeper_name ~proactive_warmup
       let stimulus_id =
         Masc.Keeper_reaction_ledger.stimulus_id_of_event_queue stimulus
       in
-      let scheduled_turn_started () =
+      (* The registry names the inputs of a turn when it starts and keeps them
+         when a short one ends. A schedule also leaves a reaction row. *)
+      let turn_started_in_registry () =
+        let serves = function
+          | R.Woken inputs -> inputs = [ stimulus.payload ]
+          | R.Proactive_tick | R.Chat_request -> false
+        in
+        match R.get ~base_path:config.base_path keeper_name with
+        | None -> false
+        | Some entry ->
+          Option.exists
+            (fun (turn : R.turn_observation) -> serves turn.wake)
+            entry.current_turn_observation
+          || Option.exists
+               (fun (turn : R.completed_turn_observation) -> serves turn.ct_wake)
+               entry.last_completed_turn
+      in
+      let turn_started () =
+        turn_started_in_registry ()
+        ||
         match
           Masc.Keeper_reaction_ledger.event_queue_reaction_evidence_result
             ~base_path:config.base_path
@@ -1476,33 +1501,20 @@ let run_fresh_lane_wake ?(addon_starting = false) ~keeper_name ~proactive_warmup
             (Masc.Keeper_reaction_ledger.event_queue_reaction_evidence_error_to_string
                error)
       in
-      (* Only the schedule has a replay reaction. The registry names the
-         exact inputs at turn start and keeps them when a short turn ends. *)
-      let patchbay_turn_started () =
-        let matches = function
-          | R.Woken inputs -> inputs = [ stimulus.payload ]
-          | R.Proactive_tick | R.Chat_request -> false
-        in
-        match R.get ~base_path:config.base_path keeper_name with
-        | None -> false
-        | Some entry ->
-          Option.exists (fun (obs : R.turn_observation) -> matches obs.wake) entry.current_turn_observation
-          || Option.exists (fun (obs : R.completed_turn_observation) -> matches obs.ct_wake)
-               entry.last_completed_turn
-      in
-      let turn_started = if during_warmup then patchbay_turn_started else scheduled_turn_started in
       check bool "no turn has started before the lane launches" false
         (turn_started ());
       let end_addon_start =
-        if addon_starting then Some (attach_starting_addon config) else None
+        match addons with
+        | No_addon -> None
+        | One_that_fails_to_start -> Some (attach_starting_addon config)
+        | A_service_that_never_starts ->
+          Masc.Lane_addon_configuration_pass.expect_configuration_service ~config;
+          None
       in
-      let warmup = Float.of_int proactive_warmup_sec in
-      (* Taken before the launch: the lane's own warmup starts no earlier, so
-         its warmup ends no earlier than [launched_at +. warmup]. *)
       let launched_at = Eio.Time.now ctx.clock in
       (match
          Masc.Keeper_keepalive.start_keepalive
-           ~proactive_warmup_sec
+           ~first_self_wake:Masc.Keeper_keepalive_signal.At_next_tick
            ctx
            meta
        with
@@ -1511,23 +1523,13 @@ let run_fresh_lane_wake ?(addon_starting = false) ~keeper_name ~proactive_warmup
          failf
            "fresh lane failed to start: %s"
            (Masc.Keeper_keepalive.start_keepalive_outcome_to_string outcome));
-      if not during_warmup then (
-        let mid_warmup = launched_at +. fresh_lane_warmup_check_sec in
-        Eio.Time.sleep ctx.clock
-          (Float.max 0.0 (mid_warmup -. Eio.Time.now ctx.clock));
-        let observed_at = Eio.Time.now ctx.clock in
-        let started_mid_warmup = turn_started () in
-        if observed_at -. launched_at >= warmup then
-          failf "mid-warmup observation at %.2fs missed the %ds warmup"
-            (observed_at -. launched_at) proactive_warmup_sec;
-        check bool "the schedule keeps the stagger" false started_mid_warmup);
       (* Nothing wakes the lane after this, so the turn also shows that the
          lane noticed the end of the start by itself. *)
       Option.iter
         (fun end_start ->
            Eio.Time.sleep ctx.clock
              (Float.max 0.0
-                (launched_at +. fresh_lane_warmup_check_sec -. Eio.Time.now ctx.clock));
+                (launched_at +. addon_check_sec -. Eio.Time.now ctx.clock));
            check bool "no turn opens while an Add-on this Keeper reads is starting" false
              (turn_started ());
            end_start ())
@@ -1538,17 +1540,13 @@ let run_fresh_lane_wake ?(addon_starting = false) ~keeper_name ~proactive_warmup
         else if Eio.Time.now ctx.clock -. launched_at >= first_cycle_deadline_sec
         then
           failf
-            "the queued wake started no turn within %.0fs of launch (warmup %ds)"
+            "the queued wake started no turn within %.0fs of launch"
             first_cycle_deadline_sec
-            proactive_warmup_sec
         else (
           Eio.Time.sleep ctx.clock first_cycle_poll_interval_sec;
           await_first_turn ())
       in
       await_first_turn ();
-      if during_warmup then
-        check bool "the delivery started a turn before proactive work was due"
-          true (Eio.Time.now ctx.clock -. launched_at < warmup);
       match
         Masc.Keeper_keepalive.stop_keepalive_and_await
           ~base_path:config.base_path
@@ -1560,79 +1558,80 @@ let run_fresh_lane_wake ?(addon_starting = false) ~keeper_name ~proactive_warmup
       | Masc.Keeper_keepalive.Keeper_joined { terminal = `Crashed reason; _ } ->
         fail ("fresh lane crashed instead of stopping: " ^ reason))
 
-let test_fresh_lane_serves_queued_schedule_wake_after_warmup () =
-  run_fresh_lane_wake ~keeper_name:"fresh-lane-schedule-wake"
-    ~proactive_warmup_sec:fresh_lane_warmup_sec ~during_warmup:false
-    { post_id = "schedule-due:fresh-lane-occurrence"
-    ; urgency = Keeper_event_queue.Normal
-    ; arrived_at = 1234.5
-    ; payload =
-        Keeper_event_queue.Schedule_due
-          { occurrence_id = "schedule-due:fresh-lane-occurrence"
-          ; schedule_instance_id = "fresh-lane-instance"
-          ; schedule_id = "fresh-lane-schedule"
-          ; due_at = 1200.0
-          ; payload_digest = "fresh-lane-digest"
-          ; title = None
-          ; message = "wake queued while the fiber was not running"
-          ; result_delivery = None
-          }
-    }
+(* A row that starts a cycle at once. *)
+let a_due_schedule : Keeper_event_queue.stimulus =
+  { post_id = "schedule-due:fresh-lane-occurrence"
+  ; urgency = Keeper_event_queue.Normal
+  ; arrived_at = 1234.5
+  ; payload =
+      Keeper_event_queue.Schedule_due
+        { occurrence_id = "schedule-due:fresh-lane-occurrence"
+        ; schedule_instance_id = "fresh-lane-instance"
+        ; schedule_id = "fresh-lane-schedule"
+        ; due_at = 1200.0
+        ; payload_digest = "fresh-lane-digest"
+        ; title = None
+        ; message = "wake queued while the fiber was not running"
+        ; result_delivery = None
+        }
+  }
 
-let serve_immediate_patchbay_before_warmup ?addon_starting ~keeper_name () =
+(* A row that waits for the Keeper's next tick. *)
+let a_tick_row : Keeper_event_queue.stimulus =
   let event : Keeper_event_queue.patchbay_event =
-    { pe_event_id = "webhook:" ^ String.make 64 'b'
-    ; pe_sentence = "The add-on live committed output desk."
+    { pe_event_id = "webhook:" ^ String.make 64 'a'
+    ; pe_sentence = "The Add-on live committed an output."
     ; pe_operator_summary = None
     ; pe_outcome = None
-    ; pe_receiver_admitted = false
+    ; pe_receiver_admitted = true
     ; pe_cue = None
     }
   in
-  run_fresh_lane_wake ?addon_starting ~keeper_name
-    ~proactive_warmup_sec:(Masc.Keeper_heartbeat_snapshot.keepalive_interval_sec ())
-    ~during_warmup:true
-    { post_id = Keeper_event_queue.patchbay_event_post_id event
-    ; urgency = Keeper_event_queue.Immediate
-    ; arrived_at = 1234.5
-    ; payload = Keeper_event_queue.Patchbay_event event
-    }
+  { post_id = Keeper_event_queue.patchbay_event_post_id event
+  ; urgency = Keeper_event_queue.Normal
+  ; arrived_at = 1234.5
+  ; payload = Keeper_event_queue.Patchbay_event event
+  }
 
-let test_fresh_lane_serves_immediate_patchbay_before_warmup () =
-  serve_immediate_patchbay_before_warmup ~keeper_name:"fresh-lane-patchbay-now" ()
+let test_a_server_start_serves_a_queued_wake_before_its_tick () =
+  serve_a_row_queued_before_a_server_start ~stimulus:a_due_schedule
+    ~addons:No_addon
+    ~keeper_name:(fun () -> keeper_far_from_its_tick "start-queued-wake")
 
-(* A turn keeps the tools it opened with. A delivery that arrives before the
-   Add-ons this Keeper reads have started waits for them, and is still served
-   before proactive work is due. The turn tick is off, so only the wake check
-   can end the lane's sleep in time. *)
-let test_fresh_lane_waits_for_starting_addons () =
-  Masc_test_deps.with_saved_value
-    Env_config_keeper.KeeperKeepalive.turn_tick_sec_env "off"
-    (serve_immediate_patchbay_before_warmup ~addon_starting:true
-       ~keeper_name:"fresh-lane-patchbay-addons")
+let test_a_server_start_waits_for_starting_addons () =
+  serve_a_row_queued_before_a_server_start ~stimulus:a_due_schedule
+    ~addons:One_that_fails_to_start
+    ~keeper_name:(fun () -> keeper_far_from_its_tick "start-starting-addon")
 
-(* #34673: a fiber that starts with a failure streak left by earlier turns must
-   not report a failed turn before it has run one. After a server restart the
-   streak store still holds the count, the registration restores it, and
-   [Fiber_started] starts the lane as running. The first keepalive cycle runs
-   inside the warmup and runs no turn. Before the fix that cycle read the
-   restored count and reported a failed turn within a second of launch, and
-   the roster showed the Keeper offline while it worked.
+let with_turn_tick tick =
+  Masc_test_deps.with_saved_value Env_config_keeper.KeeperKeepalive.turn_tick_sec_env
+    (Env_config_keeper.KeeperKeepalive.turn_tick_to_string tick)
 
-   Property: when the lane has finished its first cycle and entered the
-   cadence sleep ([cadence_sleeping], true only inside that sleep), and the
-   warmup has not elapsed, the Keeper is still running and the restored
-   streak is unchanged. The warmup is far longer than the wait, so no turn
-   can have run. *)
-let inherited_streak_warmup_sec = 120
-let inherited_streak = 8
+(* With the tick off such a row wakes the Keeper when it arrives. This one
+   arrived in a process that is gone. *)
+let test_a_server_start_without_a_tick_serves_a_tick_row_at_once () =
+  with_turn_tick Env_config_keeper.KeeperKeepalive.Off (fun () ->
+    serve_a_row_queued_before_a_server_start ~stimulus:a_tick_row
+      ~addons:No_addon
+      ~keeper_name:(fun () -> keeper_far_from_its_tick "start-tick-off"))
 
-let test_inherited_failure_streak_does_not_fail_the_first_cycle () =
+(* The wait for the Add-ons ends at the Keeper's second tick, whatever they
+   do. *)
+let test_a_server_start_does_not_wait_past_the_second_tick () =
+  with_turn_tick (Env_config_keeper.KeeperKeepalive.Every 1.0) (fun () ->
+    serve_a_row_queued_before_a_server_start ~stimulus:a_due_schedule
+      ~addons:A_service_that_never_starts
+      ~keeper_name:(fun () -> "start-addons-never-up"))
+
+(* Launches one lane in a fresh workspace and observes it when it enters its
+   cadence sleep ([cadence_sleeping], true only inside that sleep). *)
+let observe_a_lane_at_rest ?(after_launch = fun _ _ -> ()) ~keeper_name
+    ~activation_mode ~first_self_wake ~before_launch observe =
   Eio_main.run @@ fun env ->
   install_test_env env;
   R.For_testing.clear ();
-  let base_dir = temp_dir "inherited-failure-streak" in
-  let keeper_name = "inherited-failure-streak" in
+  let keeper_name = keeper_name () in
+  let base_dir = temp_dir keeper_name in
   Fun.protect
     ~finally:(fun () ->
       Masc.Keeper_keepalive.stop_keepalive ~base_path:base_dir keeper_name;
@@ -1642,7 +1641,7 @@ let test_inherited_failure_streak_does_not_fail_the_first_cycle () =
       ensure_default_runtime ();
       let config = Masc.Workspace.default_config base_dir in
       ignore (Masc.Workspace.init config ~agent_name:(Some "tester"));
-      let meta = make_meta keeper_name in
+      let meta = { (make_meta keeper_name) with activation_mode } in
       Eio.Switch.run @@ fun keeper_sw ->
       Masc_test_deps.with_server_root_switch ~sw:keeper_sw @@ fun () ->
       Masc.Keeper_process_switch.set keeper_sw;
@@ -1661,59 +1660,45 @@ let test_inherited_failure_streak_does_not_fail_the_first_cycle () =
         }
       in
       seed_keeper_sandbox_profile ~base_dir keeper_name;
-      (* What an earlier process left behind: the durable streak, written
-         through the store the failure path uses. *)
-      (match
-         Masc.Keeper_turn_failure_streak_store.save
-           ~base_path:config.base_path
-           ~keeper_name
-           inherited_streak
-       with
-       | Ok () -> ()
-       | Error error ->
-         fail
-           ("the inherited streak could not be stored: "
-            ^ Masc.Keeper_turn_failure_streak_store.error_to_string error));
+      before_launch config keeper_name;
       let launched_at = Eio.Time.now ctx.clock in
       (match
          Masc.Keeper_keepalive.start_keepalive
-           ~proactive_warmup_sec:inherited_streak_warmup_sec
+           ~first_self_wake
            ctx
            meta
        with
        | Masc.Keeper_keepalive.Keepalive_started _ -> ()
        | outcome ->
          failf
-           "lane with an inherited streak failed to start: %s"
+           "the lane failed to start: %s"
            (Masc.Keeper_keepalive.start_keepalive_outcome_to_string outcome));
+      after_launch ctx keeper_name;
       let entry () =
         match R.get ~base_path:config.base_path keeper_name with
         | Some entry -> entry
         | None -> fail "the launched Keeper is not registered"
       in
-      check int "the registration restored the inherited streak" inherited_streak
-        (R.get_turn_failures ~base_path:config.base_path keeper_name);
-      let rec await_first_cycle_end () =
+      let rec await_rest () =
         if Atomic.get (entry ()).R.cadence_sleeping
         then ()
         else if Eio.Time.now ctx.clock -. launched_at >= first_cycle_deadline_sec
         then
           failf
-            "the lane did not finish its first cycle within %.0fs of launch"
+            "the lane did not enter its sleep within %.0fs of launch"
             first_cycle_deadline_sec
         else (
           Eio.Time.sleep ctx.clock first_cycle_poll_interval_sec;
-          await_first_cycle_end ())
+          await_rest ())
       in
-      await_first_cycle_end ();
+      await_rest ();
       let observed = entry () in
-      let observed_at = Eio.Time.now ctx.clock in
-      check bool "the observation is inside the warmup, so no turn has run" true
-        (observed_at -. launched_at < Float.of_int inherited_streak_warmup_sec);
-      check string "a cycle that ran no turn leaves the Keeper running" "running"
+      check bool "no turn has run" true
+        (Option.is_none observed.R.current_turn_observation
+         && Option.is_none observed.R.last_completed_turn);
+      check string "the Keeper is running" "running"
         (KSM.phase_to_string observed.R.phase);
-      check int "the streak is still the inherited observation" inherited_streak
-        (R.get_turn_failures ~base_path:config.base_path keeper_name);
+      observe config keeper_name;
       match
         Masc.Keeper_keepalive.stop_keepalive_and_await
           ~base_path:config.base_path
@@ -1724,6 +1709,87 @@ let test_inherited_failure_streak_does_not_fail_the_first_cycle () =
       | Masc.Keeper_keepalive.Keeper_joined { terminal = `Stopped; _ } -> ()
       | Masc.Keeper_keepalive.Keeper_joined { terminal = `Crashed reason; _ } ->
         fail ("the lane crashed instead of stopping: " ^ reason))
+
+(* A server start brings up every Keeper together. One that finds nothing in its
+   queue opens no turn before its own place on the tick grid. *)
+let test_a_server_start_keeps_a_self_wake_for_its_tick () =
+  observe_a_lane_at_rest
+    ~keeper_name:(fun () -> keeper_far_from_its_tick "start-self-wake")
+    ~activation_mode:Masc.Keeper_activation_mode.Autonomous
+    ~first_self_wake:Masc.Keeper_keepalive_signal.At_next_tick
+    ~before_launch:(fun _ _ -> ())
+    (fun _ _ -> ())
+
+(* A wake can come while the lane waits for the Add-ons, for a resolved
+   approval for one. The lane takes the wake to look, and the cycle it asked for
+   comes when they are up, not at the first tick. The queue is empty, so that
+   cycle opens no turn, and what it leaves is why it opened none. *)
+let test_a_wake_during_the_wait_for_addons_keeps_its_cycle () =
+  let end_addon_start = ref ignore in
+  observe_a_lane_at_rest
+    ~keeper_name:(fun () -> keeper_far_from_its_tick "start-woken-in-the-wait")
+    ~activation_mode:Masc.Keeper_activation_mode.Autonomous
+    ~first_self_wake:Masc.Keeper_keepalive_signal.At_next_tick
+    ~before_launch:(fun config _ -> end_addon_start := attach_starting_addon config)
+    ~after_launch:(fun (ctx : _ Keeper_types_profile.context) keeper_name ->
+      let base_path = ctx.config.base_path in
+      let launched_at = Eio.Time.now ctx.clock in
+      let rec await what holds =
+        match R.get ~base_path keeper_name with
+        | Some entry when holds entry -> ()
+        | Some _ | None ->
+          if Eio.Time.now ctx.clock -. launched_at >= first_cycle_deadline_sec
+          then failf "%s within %.0fs of launch" what first_cycle_deadline_sec
+          else (
+            Eio.Time.sleep ctx.clock first_cycle_poll_interval_sec;
+            await what holds)
+      in
+      await "the lane did not run" (fun entry ->
+        String.equal (KSM.phase_to_string entry.R.phase) "running");
+      Masc.Keeper_keepalive_signal.wakeup_keeper ~base_path keeper_name;
+      await "the waiting lane did not take the wake" (fun entry ->
+        Masc.Keeper_wake_flag.get entry.R.cycle_before_turn);
+      !end_addon_start ())
+    (fun config keeper_name ->
+      check bool "the wake's cycle ran before the lane rested" true
+        (match R.get ~base_path:config.base_path keeper_name with
+         | Some entry -> Option.is_some entry.R.last_skip_observation
+         | None -> false))
+
+(* #34673: a fiber that starts with a failure streak left by earlier turns must
+   not report a failed turn before it has run one. After a server restart the
+   streak store still holds the count, the registration restores it, and
+   [Fiber_started] starts the lane as running. The first cycle of a Keeper on
+   demand runs at its launch and runs no turn. Before the fix that cycle read
+   the restored count and reported a failed turn within a second of launch, and
+   the roster showed the Keeper offline while it worked.
+
+   Property: when the lane has finished that cycle and sleeps, the Keeper is
+   still running and the restored streak is unchanged. *)
+let inherited_streak = 8
+
+let test_inherited_failure_streak_does_not_fail_the_first_cycle () =
+  observe_a_lane_at_rest
+    ~keeper_name:(fun () -> "inherited-failure-streak")
+    ~activation_mode:Masc.Keeper_activation_mode.On_demand
+    ~first_self_wake:Masc.Keeper_keepalive_signal.At_launch
+    ~before_launch:(fun (config : Masc.Workspace.config) keeper_name ->
+      (* What an earlier process left behind: the durable streak, written
+         through the store the failure path uses. *)
+      match
+        Masc.Keeper_turn_failure_streak_store.save
+          ~base_path:config.base_path
+          ~keeper_name
+          inherited_streak
+      with
+      | Ok () -> ()
+      | Error error ->
+        fail
+          ("the inherited streak could not be stored: "
+           ^ Masc.Keeper_turn_failure_streak_store.error_to_string error))
+    (fun config keeper_name ->
+      check int "the streak is still the inherited observation" inherited_streak
+        (R.get_turn_failures ~base_path:config.base_path keeper_name))
 
 let test_keeper_lane_join_waits_for_children_and_cleanup () =
   Eio_main.run @@ fun _env ->
@@ -3018,7 +3084,7 @@ let test_update_keeper_cancellation_finishes_lane_swap () =
   R.For_testing.clear ();
   Memory_lane.For_testing.reset ();
   let base_dir = temp_dir "update-cancelled-lane-swap" in
-  let name = "update-cancelled-lane-swap" in
+  let name = keeper_far_from_its_tick "update-cancelled-lane-swap" in
   Fun.protect
     ~finally:(fun () ->
       Masc.Keeper_keepalive.stop_keepalive ~base_path:base_dir name;
@@ -3053,10 +3119,15 @@ let test_update_keeper_cancellation_finishes_lane_swap () =
               (publication_recovery_registry env root_sw config)
         }
       in
-      (* Keep the original lane idle through the bounded cancellation scenario.
-         [proactive.enabled = false] alone still permits its initial autonomous
-         turn; an elapsed sleep does not prove that turn has released its slot. *)
-      (match Masc.Keeper_keepalive.start_keepalive ~proactive_warmup_sec:60 ctx meta with
+      (* Keep the original lane at rest through the bounded cancellation
+         scenario: a cycle takes the Owner's turn slot even when it then runs
+         no turn. *)
+      (match
+         Masc.Keeper_keepalive.start_keepalive
+           ~first_self_wake:Masc.Keeper_keepalive_signal.At_next_tick
+           ctx
+           meta
+       with
        | Masc.Keeper_keepalive.Keepalive_started _ -> ()
        | outcome ->
          failf
@@ -6277,12 +6348,18 @@ let () =
         test_direct_start_rolls_back_when_the_launch_owner_is_already_cancelled;
       test_case "stop ignores a dead Librarian executor" `Quick
         test_direct_stop_ignores_a_dead_librarian_executor;
-      test_case "fresh lane serves a queued schedule wake right after warmup" `Quick
-        test_fresh_lane_serves_queued_schedule_wake_after_warmup;
-      test_case "fresh lane serves an immediate cable during proactive warmup" `Quick
-        test_fresh_lane_serves_immediate_patchbay_before_warmup;
-      test_case "an immediate cable waits for Add-ons that are starting" `Quick
-        test_fresh_lane_waits_for_starting_addons;
+      test_case "a server start serves a queued wake before its tick" `Quick
+        test_a_server_start_serves_a_queued_wake_before_its_tick;
+      test_case "a server start waits for Add-ons that are starting" `Quick
+        test_a_server_start_waits_for_starting_addons;
+      test_case "a wake during the wait for Add-ons keeps its cycle" `Quick
+        test_a_wake_during_the_wait_for_addons_keeps_its_cycle;
+      test_case "a server start does not wait past the second tick" `Quick
+        test_a_server_start_does_not_wait_past_the_second_tick;
+      test_case "a server start without a tick serves a tick row at once" `Quick
+        test_a_server_start_without_a_tick_serves_a_tick_row_at_once;
+      test_case "a server start keeps a self-wake for its tick" `Quick
+        test_a_server_start_keeps_a_self_wake_for_its_tick;
       test_case "inherited failure streak does not fail the first cycle" `Quick
         test_inherited_failure_streak_does_not_fail_the_first_cycle;
       test_case "lane join waits for children and cleanup" `Quick

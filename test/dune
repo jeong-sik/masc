@@ -522,7 +522,7 @@
   test_inference_inflight_observation
   test_keeper_turn_outcome
   test_keeper_cycle_channel
-  test_board_collect_pause_gate
+  test_board_event_collection_health
   test_keeper_identity_id
   test_tool_agent_timeline_name_match
   test_keeper_context_layers
@@ -857,7 +857,7 @@
   test_inference_inflight_observation
   test_keeper_turn_outcome
   test_keeper_cycle_channel
-  test_board_collect_pause_gate
+  test_board_event_collection_health
   test_keeper_identity_id
   test_tool_agent_timeline_name_match
   test_keeper_context_layers
@@ -2893,8 +2893,6 @@
 
 
 
-
-(include stanzas/test_env_config_keeper_bootstrap_intervals.inc)
 
 (include stanzas/test_env_config_keeper_poll_intervals.inc)
 

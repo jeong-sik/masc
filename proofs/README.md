@@ -327,9 +327,9 @@ goes on after the join (`unknown_send_wakes_room`).
 [Grant](keeper_fork/Composition.v) follows a resolved approval that still
 waits in the queue. A [heartbeat](../lib/keeper/keeper_heartbeat_loop.ml) turn
 that took no approval's row looks only at the first ready one. It carries that
-approval when the warm-up is over, the approval does not go to a turn of its
-own, and none of the turn's rows came from a Slack or Discord conversation or
-reports a finished fork. A Slack or Discord approval goes to a turn of its own,
+approval when the approval does not go to a turn of its own, and none of the
+turn's rows came from a Slack or Discord conversation or reports a finished
+fork. A Slack or Discord approval goes to a turn of its own,
 and so does a reviewed call that was asked on another route than this turn's.
 In a person's Keeper an approval's row opens no turn, so only the Slack and
 Discord ones are held back there. An approval that a chat request stopped for

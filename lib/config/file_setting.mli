@@ -70,14 +70,6 @@ val judge_stderr_bytes : int t
 
 (** {1 Starting Keepers} *)
 
-val keeper_warmup_sec : int t
-(** Seconds a Keeper started with the server waits before its first turn of its
-    own. *)
-
-val keeper_stagger_sec : int t
-(** Seconds between the first turns of two Keepers started with the server. The
-    whole spread is at most one wake interval; [0] starts them together. *)
-
 val keeper_retry_sec : int t
 (** Seconds before a Keeper that did not start with the server is tried
     again. *)

@@ -471,6 +471,8 @@ let test_tools_are_coming_until_the_first_pass_ends () = with_fixture (fun env s
   let clock = Eio.Stdenv.clock env in
   Fs_compat.mkdir_p (Lane_addon_declaration_files.configuration_directory config);
   check bool "without configuration maintenance nothing is coming" false (still_starting config);
+  Lane_addon_configuration_pass.expect_configuration_service ~config;
+  check bool "a server that will start it has tools to come" true (still_starting config);
   Lane_addon_configuration_pass.start_configuration_service ~config ~sw ~clock;
   check bool "the first pass has not ended" true (still_starting config);
   await clock (fun () -> not (still_starting config)))

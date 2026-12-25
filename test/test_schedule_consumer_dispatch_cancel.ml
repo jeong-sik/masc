@@ -592,7 +592,7 @@ let test_withdrawal_after_dispatch_keeps_the_next_boundary () =
     check bool "a partial set of receipts cannot serve the boundary" true
       (service = Loop.No_due_schedule_served);
     let module Signal = Keeper_keepalive_signal in
-    let idle = Signal.adaptive_idle_init ~now:0. ~warmup_sec:220. in
+    let idle = Signal.adaptive_idle_init ~first_due:220. in
     let after channel =
       Loop.For_testing.adaptive_idle_after_cycle
         ~wake:Keeper_world_observation.Attention_wake

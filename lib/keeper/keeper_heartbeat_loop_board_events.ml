@@ -1,17 +1,17 @@
 (** Pending board-event collection for the keeper heartbeat loop.
     Extracted from [keeper_heartbeat_loop.ml] (godfile decomp).
 
-    Single helper that, once the cursor-advance gate admits the cycle, runs
+    Single helper that, unless the Keeper is paused, runs
     [Keeper_world_observation.collect_board_events], which queues the keeper's
     new board events. Cancellation is re-raised; any other exception is logged,
     counted via the heartbeat-failure Otel_metric_store counter
     (phase="board_count_query") and recorded in
     [keeper_board_event_collection] health.
 
-    Cursor-advance gating: [collect_board_events] advances and acks the
-    per-keeper board cursor as a side effect, so it runs only after warmup and
-    while the explicit Keeper lifecycle is active. Runtime health and provider
-    cooldown are observations, not reasons to suppress or drop board work. *)
+    [collect_board_events] advances and acks the per-keeper board cursor as a
+    side effect, so it runs only while the explicit Keeper lifecycle is active.
+    Runtime health and provider cooldown are observations, not reasons to
+    suppress or drop board work. *)
 
 open Keeper_meta_contract
 open Keeper_types_profile
@@ -119,19 +119,11 @@ let fleet_health_json ~base_path ~keeper_names =
     ]
 ;;
 
-(* Pure lifecycle gate: a keeper may consume board events — and thereby
-   advance its cursor — after warmup while it is explicitly active. Provider
-   availability is handled at the call boundary and cannot withhold intake. *)
-let should_collect_board_events ~proactive_warmup_elapsed ~paused =
-  proactive_warmup_elapsed && not paused
-;;
-
 let collect_keepalive_board_events
       ~(ctx : _ context)
       ~(meta_current : keeper_meta)
-      ~(proactive_warmup_elapsed : bool)
   =
-  if should_collect_board_events ~proactive_warmup_elapsed ~paused:meta_current.paused
+  if not meta_current.paused
   then (
     match
       Keeper_world_observation.collect_board_events

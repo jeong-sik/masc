@@ -283,13 +283,13 @@ let test_the_batch_holds_a_due_schedule () =
   check bool "an empty batch" false (L.batch_has_due_schedule [])
 ;;
 
-let test_cadence_change_and_initial_warmup () =
+let test_cadence_change_and_first_boundary () =
   let cadence = Signal.consume_periodic ~now:0. in
   check (float 0.) "new interval uses previous periodic boundary" 480.
     (Signal.periodic_remaining ~now:120. ~interval:600. cadence);
   check bool "shortening an interval can make it due" true
     (Signal.periodic_is_due ~now:120. ~interval:100. cadence);
-  check (float 0.) "warmup is only initial due time" 15.
+  check (float 0.) "a first boundary ignores the interval" 15.
     (Signal.periodic_remaining ~now:5. ~interval:600. (Signal.Initial_due 20.))
 
 let () =
@@ -308,4 +308,4 @@ let () =
     ; test_case "only a finished schedule turn serves the boundary" `Quick
         test_only_a_finished_schedule_turn_serves
     ; test_case "the batch holds a due schedule" `Quick test_the_batch_holds_a_due_schedule
-    ; test_case "cadence updates and warmup" `Quick test_cadence_change_and_initial_warmup ] ]
+    ; test_case "cadence updates and the first boundary" `Quick test_cadence_change_and_first_boundary ] ]

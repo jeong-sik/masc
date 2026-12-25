@@ -29,10 +29,15 @@ val reconcile_configuration : config:Workspace.config -> directory:string ->
 val start_configuration_service : config:Workspace.config -> sw:Eio.Switch.t ->
   clock:_ Eio.Time.clock -> unit
 
+val expect_configuration_service : config:Workspace.config -> unit
+(** Say that this server will start configuration maintenance. A server start
+    brings its Keepers up first, and {!still_starting} tells them from here on
+    that their tools are coming. *)
+
 val still_starting : config:Workspace.config -> access:Lane_addon_sources.access -> bool
 (** Whether tools that [access] reads are still coming after a server start:
-    configuration maintenance has not ended its first pass, an enabled
-    declaration waits for the cleanup of its previous worker, or a worker has
+    configuration maintenance is expected or has not ended its first pass, an
+    enabled declaration waits for the cleanup of its previous worker, or a worker has
     not finished starting. Only MCP tool packages that export a tool count. A
     worker that failed, stops or detaches does not, nor does a declaration the
     last pass left an issue for. A cleanup or a start that never ends keeps this
@@ -71,4 +76,5 @@ end
 val detach_native_for_shutdown : config:Workspace.config ->
   (Shutdown_detach.t list, string) result
 
-val configuration_services : (string, unit -> unit) Hashtbl.t
+type configuration_service = Expected | Running of { stop : unit -> unit }
+val configuration_services : (string, configuration_service) Hashtbl.t

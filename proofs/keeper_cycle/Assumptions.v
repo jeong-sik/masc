@@ -18,6 +18,7 @@ Print Assumptions carried_iff.
 Print Assumptions suppression_preserves_requested_work.
 Print Assumptions deferred_resumes_without_tick.
 Print Assumptions carried_waits_for_boundary.
+Print Assumptions before_boundary_only_input_runs.
 Print Assumptions Composition.now_to_one_duty.
 Print Assumptions Composition.simultaneous_reaction.
 Print Assumptions Composition.suppressed_reaction.
@@ -39,6 +40,7 @@ Print Assumptions Cadence.pull_in_idempotent.
 Print Assumptions Cadence.schedule_preserves_activity.
 Print Assumptions Cadence.any_reaction_remembered.
 Print Assumptions Cadence.self_wake_consumes_reaction.
+Print Assumptions Cadence.early_cycle_keeps_boundary.
 Print Assumptions Composition.mixed_turn_resets_twice.
 Print Assumptions Composition.only_a_real_reaction_resets_next.
 Print Assumptions Composition.pulled_reaction_resets_next.

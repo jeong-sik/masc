@@ -52,6 +52,15 @@ let classify_turn_intake_admission ~lifecycle =
   | Keeper_lifecycle_admission.Autonomous_admitted -> Intake_admitted
 ;;
 
+let turn_intake_admission (meta : keeper_meta) =
+  classify_turn_intake_admission
+    ~lifecycle:
+      (Keeper_lifecycle_admission.admit_autonomous
+         (Keeper_lifecycle_admission.state
+            ~paused:meta.paused
+            ~latched_reason:meta.latched_reason))
+;;
+
 (* Keepalive scheduling decision (record + decide function) extracted to
    [Keeper_heartbeat_loop_scheduling] (godfile decomp). *)
 type keepalive_scheduling_decision = Keeper_heartbeat_loop_scheduling.keepalive_scheduling_decision = {
@@ -97,9 +106,9 @@ let run_keeper_cycle = Cycle.run_keeper_cycle
 
    [Turn_cycle_turn_succeeded] / [Turn_cycle_turn_failed]: the turn ran and
    ended that way.
-   [Turn_cycle_without_turn]: the cycle ran and no turn did (warmup not
-   elapsed, nothing scheduled, phase gate skipped or cancelled the turn, or
-   the Owner is shutting down).
+   [Turn_cycle_without_turn]: the cycle ran and no turn did (nothing
+   scheduled, phase gate skipped or cancelled the turn, or the Owner is
+   shutting down).
    [Turn_cycle_lifecycle_blocked]: lifecycle admission denied intake before
    the cycle body.
    [Turn_cycle_owner_rejected]: the Owner registry refused the autonomous
@@ -253,16 +262,12 @@ type turn_rollover =
   | Turn_was_rolled_over
   | No_rollover
 
-type awaited =
-  | Slack_verification
-  | Addon_start
-
 type keepalive_turn_outcome = {
   meta : keeper_meta;
   cycle_status : keepalive_cycle_status;
-  awaiting : awaited option;
-      (** What held work back in this cycle. The sleep after it ends when that
-          settles. *)
+  awaiting_slack : bool;
+      (** The cycle held a conversation back until the app it came through is
+          verified. The sleep after it ends when that settles. *)
   stimuli_acked : bool;
       (** A nonempty batch settled, counting both committed receipts and
           confirmed withdrawals. Only the queue check uses this flag. *)
@@ -712,12 +717,27 @@ let interrupted_cycle_outcome ~(meta : keeper_meta) ~decided_channel ~wake =
     meta.name;
   { meta
   ; cycle_status = Turn_cycle_interrupted
-  ; awaiting = None
+  ; awaiting_slack = false
   ; stimuli_acked = false
   ; after_failure = None
   ; due_schedule = No_due_schedule_served
   ; decided_channel
   ; wake
+  ; rollover = No_rollover
+  }
+;;
+
+(* Where a lane that has run no turn yet rests from: no turn of this lane has
+   failed, and the queue decides whether the next cycle starts at once. *)
+let no_turn_yet ~(meta : keeper_meta) =
+  { meta
+  ; cycle_status = Turn_cycle_without_turn
+  ; awaiting_slack = false
+  ; stimuli_acked = true
+  ; after_failure = None
+  ; due_schedule = No_due_schedule_served
+  ; decided_channel = None
+  ; wake = Keeper_world_observation.Attention_wake
   ; rollover = No_rollover
   }
 ;;
@@ -741,7 +761,7 @@ let handle_cycle_exception
       exn;
     { meta
     ; cycle_status = Turn_cycle_crashed
-    ; awaiting = None
+    ; awaiting_slack = false
     ; stimuli_acked = false
     ; after_failure = None
     ; due_schedule = No_due_schedule_served
@@ -977,11 +997,10 @@ let usable_on ~base_path ~keeper_name ~route (resolution : Keeper_event_queue.hi
 
 (* The approvals that a turn carries ([Composition.Grant] of the keeper_fork
    proofs). *)
-let select_hitl_resolutions ~proactive_warmup_elapsed ~base_path ~keeper_name ~turn_input ~peek =
+let select_hitl_resolutions ~base_path ~keeper_name ~turn_input ~peek =
   let stimuli = Keeper_heartbeat_source_batch.(stimuli (sources turn_input)) in
   match List.filter_map Keeper_event_queue.hitl_resolution stimuli with
-  | [] when not proactive_warmup_elapsed
-            || List.exists (fun s -> Option.is_some (Keeper_event_queue.fork_completion s)) stimuli ->
+  | [] when List.exists (fun s -> Option.is_some (Keeper_event_queue.fork_completion s)) stimuli ->
     Ok Keeper_hitl_resolution_batch.empty
   | [] ->
     (* A pending grant from another thread must not enter this turn via
@@ -1242,7 +1261,6 @@ let periodic_cadence_after_cycle ~periodic_due ~due_schedule ~now cadence =
    consumes the boundary, including on a reactive turn. The next self-wake
    must also see that reaction. Both facts survive one extracted step. *)
 let adaptive_idle_after_cycle
-      ?(proactive_warmup_elapsed = true)
       ?(rollover = No_rollover)
       ?(stall_retry_pending = false)
       ~wake
@@ -1260,11 +1278,7 @@ let adaptive_idle_after_cycle
       (Keeper_world_observation.cycle_source wake)
       (cadence_status cycle_status) (cadence_channel decided_channel) delivered
   in
-  (* Remember an early reaction for the first self-wake. Its startup
-     deadline is fixed even when the configured interval shrinks. *)
-  if proactive_warmup_elapsed || action = Cadence.Pull_in
-  then Keeper_keepalive_signal.adaptive_idle_apply ~now action state
-  else state
+  Keeper_keepalive_signal.adaptive_idle_apply ~now action state
 ;;
 
 (* A reaction turn that took its batch and did not finish leaves that batch in
@@ -1293,13 +1307,24 @@ let run_cycle_and_settle_lane ~run ~settle ~lane_of_outcome =
     Printexc.raise_with_backtrace exn backtrace
 ;;
 
+(* Gate continuations are reconciled at the head of a cycle that lifecycle
+   admission let through, and not on the chores clock. A wake such as an
+   approval lands on this fiber, so the cycle it starts resolves the Gate at
+   once. Reconciliation also reads the session checkpoint, and here it never
+   overlaps this Keeper's own autonomous turn. A lane that starts at rest runs
+   it before that rest. *)
+let reconcile_gate_continuations ~(ctx : _ context) ~meta =
+  match Keeper_direct_gate_continuation.reconcile ~config:ctx.config ~meta with
+  | Ok () -> ()
+  | Error detail -> Log.Keeper.warn "Gate continuation reconciliation: %s" detail
+;;
+
 let run_keepalive_unified_turn
       ~(periodic_due : unit -> bool)
       ~(ctx : _ context)
       ~(registry_entry : Keeper_registry.registry_entry)
       ~(meta_after_triage : keeper_meta)
       ~(stop : bool Atomic.t)
-      ~(proactive_warmup_elapsed : bool)
       ~(shared_context : Agent_core.Context.t)
       ~(deferred_runtime_lane :
           assignment_id:string -> Keeper_walk_order.deferred_runtime_lane option)
@@ -1308,56 +1333,14 @@ let run_keepalive_unified_turn
           Keeper_walk_order.deferred_runtime_lane option -> unit)
   : keepalive_turn_outcome
   =
-  (* Gate continuations are reconciled here, at the head of a cycle that
-     lifecycle admission let through, and not on the chores clock. A wake
-     such as an approval lands on this fiber, so the cycle it starts resolves
-     the Gate at once. Reconciliation also reads the session checkpoint, and
-     here it never overlaps this Keeper's own autonomous turn. *)
-  (match Keeper_direct_gate_continuation.reconcile ~config:ctx.config ~meta:meta_after_triage with
-   | Ok () -> ()
-   | Error detail -> Log.Keeper.warn "Gate continuation reconciliation: %s" detail);
-  let early_delivery =
-    (not proactive_warmup_elapsed)
-    && Stimulus_intake.immediate_patchbay_pending ~ctx ~keeper_name:meta_after_triage.name
-  in
-  (* A turn keeps the tools it opened with. After a server start the Add-ons
-     come up some seconds after the Keepers do, so an early delivery waits for
-     the ones this Keeper reads, at most until the startup delay is over. *)
-  let addons_starting =
-    early_delivery
-    && Keeper_lane_addon_runtime.still_starting
-         ~config:ctx.config
-         ~keeper_name:meta_after_triage.name
-  in
-  if not proactive_warmup_elapsed && ((not early_delivery) || addons_starting)
-  then (
-    if addons_starting
-    then
-      Log.Keeper.info
-        ~keeper_name:meta_after_triage.name
-        "%s: a Patchbay delivery waits for this Keeper's Add-ons to start"
-        meta_after_triage.name;
-    { meta = meta_after_triage
-    ; cycle_status = Turn_cycle_without_turn
-    ; awaiting = (if addons_starting then Some Addon_start else None)
-    ; stimuli_acked = false
-    ; after_failure = None
-    ; due_schedule = No_due_schedule_served
-    ; decided_channel = None
-    ; wake = Keeper_world_observation.Attention_wake
-    ; rollover = No_rollover
-    })
-  else
+  reconcile_gate_continuations ~ctx ~meta:meta_after_triage;
     (* Why the cycle runs, from the periodic boundary and the suffix kept for
-       [meta]'s runtime assignment as they stand now. An early cable wake
-       cannot consume [Initial_due] even if the Owner waits until the first
-       boundary. The first ordinary intake still serves that boundary. *)
+       [meta]'s runtime assignment as they stand now. *)
     let wake_now (meta : keeper_meta) =
       let deferred_runtime_lane =
         deferred_runtime_lane ~assignment_id:(Keeper_meta_contract.runtime_id_of_meta meta)
       in
-      let due = proactive_warmup_elapsed && periodic_due () in
-      deferred_runtime_lane, cycle_wake ~periodic_due:due ~deferred_runtime_lane
+      deferred_runtime_lane, cycle_wake ~periodic_due:(periodic_due ()) ~deferred_runtime_lane
     in
     (* The outcome's wake. A turn that starts reads it again. *)
     let outcome_wake = ref (snd (wake_now meta_after_triage)) in
@@ -1465,11 +1448,7 @@ let run_keepalive_unified_turn
            "Board attention completed snapshot settled on owner lane keeper=%s last_candidate=%s"
            meta_after_triage.name
            candidate_id);
-      let event_intake =
-        if proactive_warmup_elapsed
-        then Stimulus_intake.intake_for_wake ~wake ~ctx ~meta_after_triage
-        else Stimulus_intake.warmup_intake ~ctx ~meta_after_triage
-      in
+      let event_intake = Stimulus_intake.intake_for_wake ~wake ~ctx ~meta_after_triage in
       source_batch := event_intake.source_batch;
       let waiting_for_slack = ref event_intake.waiting_for_slack in
       diagnostic_selection := event_intake.diagnostic_selection;
@@ -1549,16 +1528,9 @@ let run_keepalive_unified_turn
        | Keeper_world_observation.Scheduled_autonomous ->
          decided_channel := Some Keeper_world_observation.Scheduled_autonomous
        | Keeper_world_observation.Reactive -> ());
-      (* A transfer can withdraw the wake while this request waits on the
-         Owner. It cannot bring unrelated work forward in its place. *)
-      let admitted =
-        proactive_warmup_elapsed
-        || (turn_decision.channel = Keeper_world_observation.Reactive
-            && Option.is_some (Keeper_heartbeat_source_batch.first event_intake.source_batch))
-      in
       let should_run_turn =
         should_run_turn_after_event_intake
-          ~scheduled:(admitted && scheduling.should_run_turn)
+          ~scheduled:scheduling.should_run_turn
           ~event_queue_intake_error:event_intake.event_queue_intake_error
       in
       let verdict_strs =
@@ -1693,7 +1665,6 @@ let run_keepalive_unified_turn
           (* Preserve the typed resolution as input to the originating
              Keeper's external-effect Gate. It is not an AGENT_CORE approval. *)
           let hitl_resolutions = select_hitl_resolutions
-            ~proactive_warmup_elapsed
             ~base_path:ctx.config.base_path ~keeper_name:meta_after_triage.name
             ~turn_input
             ~peek:(fun () ->
@@ -1845,7 +1816,7 @@ let run_keepalive_unified_turn
         announcement;
       { meta = meta_after_cycle
       ; cycle_status
-      ; awaiting = (if !waiting_for_slack then Some Slack_verification else None)
+      ; awaiting_slack = !waiting_for_slack
       ; stimuli_acked = batch_settled batch
       ; after_failure =
           after_failure_of_cycle_outcome
@@ -1909,7 +1880,7 @@ let run_keepalive_unified_turn
          (Keeper_turn_slot.Turn_busy (Some in_flight)));
     { meta = meta_after_triage
     ; cycle_status = Turn_cycle_busy block
-    ; awaiting = None
+    ; awaiting_slack = false
     ; stimuli_acked = false
     ; after_failure = None
     ; due_schedule = No_due_schedule_served
@@ -1924,7 +1895,7 @@ let run_keepalive_unified_turn
          | Keeper_turn_slot.Shutdown_requested _ ) as block)) ->
     { meta = meta_after_triage
     ; cycle_status = Turn_cycle_busy block
-    ; awaiting = None
+    ; awaiting_slack = false
     ; stimuli_acked = false
     ; after_failure = None
     ; due_schedule = No_due_schedule_served
@@ -1946,7 +1917,7 @@ let run_keepalive_unified_turn
      | Turn_cycle_rested -> ());
     { meta = meta_after_triage
     ; cycle_status
-    ; awaiting = None
+    ; awaiting_slack = false
     ; stimuli_acked = false
     ; after_failure = None
     ; due_schedule = No_due_schedule_served
@@ -1967,7 +1938,7 @@ let refresh_work_as_heartbeat = Keeper_heartbeat_loop_refresh_work.refresh_work_
    actual outcome. See docs/guides/KEEPER-CYCLE-MODEL-CORRESPONDENCE.md. *)
 
 let run_heartbeat_loop
-      ~proactive_warmup_sec
+      ~(first_self_wake : Keeper_keepalive_signal.first_self_wake)
       ~(registry_entry : Keeper_registry.registry_entry)
       (ctx : _ context)
       (m : keeper_meta)
@@ -2017,14 +1988,132 @@ let run_heartbeat_loop
      read and written by [settle_stall_retry] once per cycle. Single-fiber
      owned, like the other loop-local refs above. *)
   let stalled_turns = ref 0 in
-  let warmup_started = cadence_now () in
-  let warmup_sec_f = float_of_int (max 0 proactive_warmup_sec) in
-  let warmup_due_at = warmup_started +. warmup_sec_f in
+  let launched = cadence_now () in
+  let launched_at = Time_compat.now () in
+  let tick_after wall =
+    Keeper_keepalive_signal.next_self_wake_tick
+      ~now:wall
+      ~keeper_name:m.name
+      ~base_interval_sec:(base_interval_sec ())
+  in
+  let on_cadence_clock wall = launched +. (wall -. launched_at) in
+  let first_tick = tick_after launched_at in
   let adaptive_idle =
     ref
       (Keeper_keepalive_signal.adaptive_idle_init
-         ~now:warmup_started
-         ~warmup_sec:warmup_sec_f)
+         ~first_due:
+           (match first_self_wake with
+            | Keeper_keepalive_signal.At_launch -> launched
+            | Keeper_keepalive_signal.At_next_tick -> on_cadence_clock first_tick))
+  in
+  let periodic_due () =
+    Keeper_keepalive_signal.adaptive_idle_is_due
+      ~base_interval_sec:(base_interval_sec ())
+      ~now:(cadence_now ())
+      !adaptive_idle
+  in
+  (* A deferred suffix belongs to the model order it was cut from. *)
+  let drop_suffix_of_a_changed_order ~dispatch_snapshot =
+    if not
+         (Runtime.same_keeper_dispatch dispatch_snapshot
+            (Runtime.keeper_dispatch_snapshot ~keeper_name:m.name))
+    then Deferred_lane_slot.invalidate deferred_runtime_lane_slot
+  in
+  (* Between two cycles: none at all while the queue holds more work for this
+     Keeper at once, and otherwise a sleep until such work, a tick or its own
+     next self-wake comes. *)
+  let rest_until_next_cycle ~dispatch_snapshot (turn_outcome : keepalive_turn_outcome) =
+    let wake_policy =
+      match turn_outcome.after_failure with
+      | Some (Wait_for_path_release _) ->
+        Keeper_keepalive_signal.Serve_wakeup_after_duration
+      | Some (Continue_on_deferred_lane _ | Turn_stalled _) | None ->
+        Keeper_keepalive_signal.Interrupt_on_wakeup
+    in
+    let interrupt_when =
+      match turn_outcome.after_failure with
+      | Some (Wait_for_path_release { basis; release_at = _; waiting_on = _ }) ->
+        let assignment_id = Keeper_meta_contract.runtime_id_of_meta turn_outcome.meta in
+        let deferred_runtime_lane =
+          Deferred_lane_slot.for_assignment deferred_runtime_lane_slot ~assignment_id
+        in
+        let invalidated =
+          provider_wait_interrupt ~keeper_name:m.name ~dispatch_snapshot
+            ~assignment_id ~deferred_runtime_lane ~basis
+        in
+        (fun () -> invalidated ~now:(Time_compat.now ()))
+      | Some (Continue_on_deferred_lane _ | Turn_stalled _) | None ->
+        (fun () ->
+          (* The verification can settle during intake, another turn or
+             sleep. Use the existing wake check without polling the queue or
+             shortening a provider's mandatory rest. *)
+          (turn_outcome.awaiting_slack
+           && not (Slack_apps.verification_pending ~keeper_name:m.name))
+          || Keeper_keepalive_signal.at_tick_due
+            ~base_path:ctx.config.base_path
+            ~keeper_name:m.name
+            ~now:(Time_compat.now ()))
+    in
+    (* The cadence handshake stays offered while a path rests. A cadence
+       change taken during a wait is honoured when the wait ends; the
+       producer is told its signal was taken, which is true, only later
+       than the outcome vocabulary can say. *)
+    let sleep_duration () =
+      match turn_outcome.after_failure with
+      | Some (Wait_for_path_release { release_at; waiting_on = _; basis = _ }) ->
+        Float.max 0.0 (release_at -. Time_compat.now ())
+      | Some (Continue_on_deferred_lane _ | Turn_stalled _) | None ->
+        let periodic_wait =
+          Keeper_keepalive_signal.adaptive_idle_remaining
+            ~base_interval_sec:(base_interval_sec ())
+            ~now:(cadence_now ())
+            !adaptive_idle
+        in
+        if (not
+              (sleeps_to_the_pulled_boundary
+                 ~cycle_status:turn_outcome.cycle_status
+                 ~decided_channel:turn_outcome.decided_channel))
+           && pending_at_tick_stimulus_remains ~ctx ~keeper_name:m.name
+             ~waiting_for_slack:turn_outcome.awaiting_slack
+        then
+          let wall_now = Time_compat.now () in
+          Keeper_keepalive_signal.wait_with_pending_at_tick ~now:wall_now
+            ~next_tick:
+              (Keeper_keepalive_signal.next_turn_tick_opt ~now:wall_now
+                 ~keeper_name:m.name)
+            ~periodic_wait
+        else periodic_wait
+    in
+    let next_cycle_now =
+      next_cycle_starts_now
+        ~after_failure:turn_outcome.after_failure
+        ~rollover:turn_outcome.rollover
+        ~stimuli_acked:turn_outcome.stimuli_acked
+        ~pending_stimulus:(fun () ->
+          pending_stimulus_remains ~ctx ~keeper_name:m.name
+             ~waiting_for_slack:turn_outcome.awaiting_slack)
+    in
+    if not next_cycle_now
+    then (
+      match
+        Keeper_keepalive_signal.interruptible_sleep
+          ~cadence_sleeping
+          ~wake_policy
+          ~interrupt_when
+          ~clock:ctx.clock
+          ~stop
+          ~wakeup
+          sleep_duration
+      with
+      (* The next cycle decides why it runs from what it finds. *)
+      | Keeper_keepalive_signal.Stopped
+      | Keeper_keepalive_signal.Woken
+      | Keeper_keepalive_signal.Timeout -> ());
+    (* The wake that ended the sleep is consumed, and the invalidation
+       below can suspend. The next cycle is before its turn from here. A
+       stop leaves through the [finally] that clears this. *)
+    Keeper_wake_flag.set registry_entry.cycle_before_turn true;
+    drop_suffix_of_a_changed_order ~dispatch_snapshot
   in
   let rec loop () =
     if Atomic.get stop
@@ -2050,28 +2139,10 @@ let run_heartbeat_loop
          waits for its turn does not hold them back. Gate reconciliation runs
          at the head of the admitted cycle (see run_keepalive_unified_turn). *)
         let t_board_start = Time_compat.now () in
-        (* Compute warmup state BEFORE board collection so cursor
-                 is not advanced while keeper cannot act on events. Use the
-                 same monotonic [cadence_clock] as [adaptive_idle_init] so
-                 wall-clock steps cannot desynchronize warmup from
-                 [Initial_due]. *)
-        let proactive_warmup_elapsed =
-          proactive_warmup_sec <= 0
-          || cadence_now () >= warmup_due_at
-        in
         (* Lifecycle state is evaluated before durable stimulus intake. Resource
            pressure remains observable but cannot pre-empt every Keeper lane;
            concrete I/O boundaries report their own failures explicitly. *)
-        let lifecycle_state =
-          Keeper_lifecycle_admission.state
-            ~paused:meta_current.paused
-            ~latched_reason:meta_current.latched_reason
-        in
-        let intake_admission =
-          classify_turn_intake_admission
-            ~lifecycle:
-              (Keeper_lifecycle_admission.admit_autonomous lifecycle_state)
-        in
+        let intake_admission = turn_intake_admission meta_current in
         let admitted_turn =
           match intake_admission with
           | Intake_admitted -> true
@@ -2107,17 +2178,9 @@ let run_heartbeat_loop
              meta_current.name
          );
         if admitted_turn
-        then collect_keepalive_board_events ~ctx ~meta_current ~proactive_warmup_elapsed;
+        then collect_keepalive_board_events ~ctx ~meta_current;
         let t_board_end = Time_compat.now () in
         let t_turn_start = t_board_end in
-        (* Read again when the turn starts: the request can wait while the
-           periodic boundary falls due. *)
-        let periodic_due () =
-          Keeper_keepalive_signal.adaptive_idle_is_due
-            ~base_interval_sec:(base_interval_sec ())
-            ~now:(cadence_now ())
-            !adaptive_idle
-        in
         let deferred_runtime_lane ~assignment_id =
           Deferred_lane_slot.for_assignment deferred_runtime_lane_slot ~assignment_id
         in
@@ -2129,7 +2192,7 @@ let run_heartbeat_loop
           then (
             { meta = meta_current
             ; cycle_status = Turn_cycle_lifecycle_blocked
-            ; awaiting = None
+            ; awaiting_slack = false
             ; stimuli_acked = false
             ; after_failure = None
             ; due_schedule = No_due_schedule_served
@@ -2156,7 +2219,6 @@ let run_heartbeat_loop
                 ~registry_entry
                 ~meta_after_triage:meta_current
                 ~stop
-                ~proactive_warmup_elapsed
                 ~shared_context
                 ~deferred_runtime_lane
                 ~on_deferred_runtime_consumed:
@@ -2236,7 +2298,6 @@ let run_heartbeat_loop
            refresh_work_as_heartbeat
              ~ctx
              ~meta_after_proactive
-             ~proactive_warmup_elapsed
              ~work_as_hb
              ~consecutive_failures
          | Record_turn_status (turn_result, work_heartbeat_action) ->
@@ -2265,7 +2326,6 @@ let run_heartbeat_loop
                refresh_work_as_heartbeat
                  ~ctx
                  ~meta_after_proactive
-                 ~proactive_warmup_elapsed
                  ~work_as_hb
                  ~consecutive_failures
               | Preserve_work_heartbeat ->
@@ -2303,7 +2363,6 @@ let run_heartbeat_loop
            consumed, so the retry would end in a cycle without a turn. *)
         adaptive_idle :=
           adaptive_idle_after_cycle
-            ~proactive_warmup_elapsed
             ~rollover:turn_outcome.rollover
             ~stall_retry_pending
             ~wake:turn_outcome.wake
@@ -2340,113 +2399,89 @@ let run_heartbeat_loop
              runtime_id
              !stalled_turns
          | None -> ());
-        let wake_policy =
-          match turn_outcome.after_failure with
-          | Some (Wait_for_path_release _) ->
-            Keeper_keepalive_signal.Serve_wakeup_after_duration
-          | Some (Continue_on_deferred_lane _ | Turn_stalled _) | None ->
-            Keeper_keepalive_signal.Interrupt_on_wakeup
-        in
-        let interrupt_when =
-          match turn_outcome.after_failure with
-          | Some (Wait_for_path_release { basis; release_at = _; waiting_on = _ }) ->
-            let assignment_id = Keeper_meta_contract.runtime_id_of_meta turn_outcome.meta in
-            let deferred_runtime_lane =
-              Deferred_lane_slot.for_assignment deferred_runtime_lane_slot ~assignment_id
-            in
-            let invalidated =
-              provider_wait_interrupt ~keeper_name:m.name ~dispatch_snapshot
-                ~assignment_id ~deferred_runtime_lane ~basis
-            in
-            (fun () -> invalidated ~now:(Time_compat.now ()))
-          | Some (Continue_on_deferred_lane _ | Turn_stalled _) | None ->
-            (fun () ->
-              (* What the cycle awaited can settle during intake, another turn
-                 or sleep. Use the existing wake check without polling the
-                 queue or shortening a provider's mandatory rest. *)
-              (match turn_outcome.awaiting with
-               | None -> false
-               | Some Slack_verification ->
-                 not (Slack_apps.verification_pending ~keeper_name:m.name)
-               | Some Addon_start ->
-                 not
-                   (Keeper_lane_addon_runtime.still_starting
-                      ~config:ctx.config
-                      ~keeper_name:m.name))
-              || Keeper_keepalive_signal.at_tick_due
-                ~base_path:ctx.config.base_path
-                ~keeper_name:m.name
-                ~now:(Time_compat.now ()))
-        in
-        let waiting_for_slack =
-          match turn_outcome.awaiting with
-          | Some Slack_verification -> true
-          | Some Addon_start | None -> false
-        in
-        (* The cadence handshake stays offered while a path rests. A cadence
-           change taken during a wait is honoured when the wait ends; the
-           producer is told its signal was taken, which is true, only later
-           than the outcome vocabulary can say. *)
-        let sleep_duration () =
-          match turn_outcome.after_failure with
-          | Some (Wait_for_path_release { release_at; waiting_on = _; basis = _ }) ->
-            Float.max 0.0 (release_at -. Time_compat.now ())
-          | Some (Continue_on_deferred_lane _ | Turn_stalled _) | None ->
-            let periodic_wait =
-              Keeper_keepalive_signal.adaptive_idle_remaining
-                ~base_interval_sec:(base_interval_sec ())
-                ~now:(cadence_now ())
-                !adaptive_idle
-            in
-            if (not
-                  (sleeps_to_the_pulled_boundary
-                     ~cycle_status:turn_outcome.cycle_status
-                     ~decided_channel:turn_outcome.decided_channel))
-               && pending_at_tick_stimulus_remains ~ctx ~keeper_name:m.name
-                 ~waiting_for_slack
-            then
-              let wall_now = Time_compat.now () in
-              Keeper_keepalive_signal.wait_with_pending_at_tick ~now:wall_now
-                ~next_tick:
-                  (Keeper_keepalive_signal.next_turn_tick_opt ~now:wall_now
-                     ~keeper_name:m.name)
-                ~periodic_wait
-            else periodic_wait
-        in
-        let next_cycle_now =
-          next_cycle_starts_now
-            ~after_failure:turn_outcome.after_failure
-            ~rollover:turn_outcome.rollover
-            ~stimuli_acked:turn_outcome.stimuli_acked
-            ~pending_stimulus:(fun () ->
-              pending_stimulus_remains ~ctx ~keeper_name:m.name
-                 ~waiting_for_slack)
-        in
-        if not next_cycle_now
-        then (
-          match
-            Keeper_keepalive_signal.interruptible_sleep
-              ~cadence_sleeping
-              ~wake_policy
-              ~interrupt_when
-              ~clock:ctx.clock
-              ~stop
-              ~wakeup
-              sleep_duration
-          with
-          (* The next cycle decides why it runs from what it finds. *)
-          | Keeper_keepalive_signal.Stopped
-          | Keeper_keepalive_signal.Woken
-          | Keeper_keepalive_signal.Timeout -> ());
-        (* The wake that ended the sleep is consumed, and the invalidation
-           below can suspend. The next cycle is before its turn from here. A
-           stop leaves through the [finally] that clears this. *)
-        Keeper_wake_flag.set registry_entry.cycle_before_turn true;
-        if not
-             (Runtime.same_keeper_dispatch dispatch_snapshot
-                (Runtime.keeper_dispatch_snapshot ~keeper_name:m.name))
-        then Deferred_lane_slot.invalidate deferred_runtime_lane_slot;
+        rest_until_next_cycle ~dispatch_snapshot turn_outcome;
       if Atomic.get stop then () else loop ())
+  in
+  (* A resolved approval belongs to the request that waits for it, and handing
+     it over needs no turn of this lane. *)
+  let hand_over_approvals () =
+    let meta = current_keepalive_meta ~ctx ~fallback:m in
+    match turn_intake_admission meta with
+    | Intake_admitted -> reconcile_gate_continuations ~ctx ~meta
+    | Intake_lifecycle_blocked _ -> ()
+  in
+  (* A turn keeps the tools it opened with. After a server start the Add-ons
+     come up some seconds after the Keepers do, so the first turn waits for the
+     ones this Keeper reads. Which those are is known once the server has gone
+     through the declarations, so until then every Keeper waits. *)
+  let addons_are_starting () =
+    Keeper_lane_addon_runtime.still_starting ~config:ctx.config ~keeper_name:m.name
+  in
+  (* True when something woke the lane before they were up. *)
+  let rec woken_before_addons_are_up ~until =
+    if Atomic.get stop || not (addons_are_starting ())
+    then false
+    else if cadence_now () >= until
+    then (
+      Log.Keeper.warn
+        ~keeper_name:m.name
+        "%s: the server has not finished starting the Add-ons; this Keeper's turns open without the tools of those still missing"
+        m.name;
+      false)
+    else (
+      match
+        Keeper_keepalive_signal.interruptible_sleep
+          ~clock:ctx.clock
+          ~stop
+          ~wakeup
+          Env_config.KeeperKeepalive.sleep_chunk_sec
+      with
+      | Keeper_keepalive_signal.Woken -> true
+      | Keeper_keepalive_signal.Stopped | Keeper_keepalive_signal.Timeout ->
+        woken_before_addons_are_up ~until)
+  in
+  (* An approval can be resolved before the start and while the lane waits. A
+     wake taken here still owes its cycle, so the answer says whether there was
+     one. *)
+  let rec await_addons ~until ~woken =
+    hand_over_approvals ();
+    if woken_before_addons_are_up ~until
+    then (
+      (* The wake is consumed, and the cycle it owes comes after the wait. *)
+      Keeper_wake_flag.set registry_entry.cycle_before_turn true;
+      await_addons ~until ~woken:true)
+    else woken
+  in
+  let start () =
+    match first_self_wake with
+    | Keeper_keepalive_signal.At_launch -> loop ()
+    | Keeper_keepalive_signal.At_next_tick ->
+      let dispatch_snapshot = Runtime.keeper_dispatch_snapshot ~keeper_name:m.name in
+      if addons_are_starting ()
+      then
+        Log.Keeper.info
+          ~keeper_name:m.name
+          "%s: the first turn waits for the Add-ons to start, at most until this Keeper's second tick"
+          m.name;
+      (* The first tick can come before the Add-ons do. The second does not
+         wait for one that never starts. *)
+      if await_addons ~until:(on_cadence_clock (tick_after first_tick)) ~woken:false
+      then drop_suffix_of_a_changed_order ~dispatch_snapshot
+      else (
+        (* As after a cycle that settled all its rows: what waits in the queue
+           starts a cycle by its own kind of wake, and nothing else does before
+           the first tick. The producer of a saved row noted its tick in a
+           process that is gone. With the tick off the row is due now. *)
+        if pending_at_tick_stimulus_remains ~ctx ~keeper_name:m.name ~waiting_for_slack:false
+        then
+          Keeper_keepalive_signal.notify_at_tick_pending
+            ~base_path:ctx.config.base_path
+            ~keeper_name:m.name
+            ~now:(Time_compat.now ())
+            ();
+        rest_until_next_cycle ~dispatch_snapshot
+          (no_turn_yet ~meta:(current_keepalive_meta ~ctx ~fallback:m)));
+      loop ()
   in
   Keeper_heartbeat_chores_clock.alongside
     ~clock:ctx.clock
@@ -2473,7 +2508,7 @@ let run_heartbeat_loop
           Keeper_keepalive_signal.clear_at_tick_pending
             ~base_path:ctx.config.base_path
             ~keeper_name:m.name)
-        loop)
+        start)
 ;;
 
 module For_testing = struct

@@ -312,8 +312,18 @@ let adaptive_idle_interval ~base_interval_sec stage =
   | Idle_2h -> base *. 4.0
 ;;
 
-let adaptive_idle_init ~now ~warmup_sec : adaptive_idle_state =
-  Cadence.reset (Initial_due (now +. Float.max 0.0 warmup_sec)) idle_policy.initial idle_policy.quiet
+type first_self_wake =
+  | At_launch
+  | At_next_tick
+
+let next_self_wake_tick ~now ~keeper_name ~base_interval_sec =
+  match next_turn_tick_opt ~now ~keeper_name with
+  | Some tick -> tick
+  | None -> next_staggered_tick ~now ~keeper_name ~tick_interval_sec:base_interval_sec
+;;
+
+let adaptive_idle_init ~first_due : adaptive_idle_state =
+  Cadence.reset (Initial_due first_due) idle_policy.initial idle_policy.quiet
 ;;
 
 let idle_stage_of_laws = function
@@ -744,7 +754,7 @@ let wakeup_relevant_keeper_for_board_signal
          signal.post_id
          (uninitialized_entries <> []);
        (* A first cursor initializes at the current Board head. Preserve posts
-          written during startup/warmup by recording only those exceptional
+          written during startup by recording only those exceptional
           lanes now; established lanes stay on the owner cursor path above. *)
        let board_ym = Eio_guard.create_yield_meter () in
        List.iter

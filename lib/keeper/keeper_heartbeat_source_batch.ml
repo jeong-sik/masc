@@ -11,7 +11,6 @@ let stimuli batch =
   List.map (fun (selection : Keeper_event_queue_state.pending_selection) -> selection.source)
     (selections batch)
 let count batch = List.length batch.admitted
-let first batch = List.nth_opt batch.admitted 0
 
 let observed_sources_to_yojson batch =
   `List

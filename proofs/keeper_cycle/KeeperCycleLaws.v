@@ -254,6 +254,19 @@ Proof.
   intros P D C G. unfold decide, fallback, authorized. split; intro W;
     rewrite P, D, W, C, G; reflexivity.
 Qed.
+
+(** A cycle with the source [Attention], as every cycle before the self-wake is
+    due unless it resumes a deferred suffix, runs for input alone: a waiting
+    reaction or a due schedule opens its turn, and an empty queue opens none. *)
+Theorem before_boundary_only_input_runs s rs :
+  source s = Attention ->
+  runs (decide s rs) = true <->
+  paused s = false /\
+  ((rs <> [] /\ reactive_enabled s = true) \/ requested s = true).
+Proof.
+  intro W. rewrite runs_iff. unfold authorized. rewrite W.
+  cbn [deferred at_boundary andb]. rewrite !orb_false_r. reflexivity.
+Qed.
 End Decision.
 
 (** One transition from the outcome recorded by the heartbeat loop to
@@ -458,6 +471,17 @@ Theorem self_wake_consumes_reaction now b i :
   since_self_wake (advance now b Self_wake i) = quiet p /\
   first_reaction_at (advance now b Self_wake i) = None.
 Proof. split; reflexivity. Qed.
+
+(** A turn that ran for input before the boundary leaves the boundary where it
+    was. Only a due schedule that the turn served moves it. *)
+Theorem early_cycle_keeps_boundary now b w result ch i :
+  at_boundary w = false ->
+  boundary (advance now b (settle false false w result ch false) i) = boundary i.
+Proof.
+  intro W. unfold settle. rewrite W. cbn [orb].
+  destruct (reaction result ch); [reflexivity|].
+  destruct w as [| |[|]]; try discriminate W; reflexivity.
+Qed.
 End Update.
 End Cadence.
 

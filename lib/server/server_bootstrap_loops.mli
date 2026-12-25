@@ -166,12 +166,6 @@ type autoboot_attempt_outcome =
 module For_testing : sig
   type keeper_loops_start_ownership
 
-  val autoboot_stagger_window_sec :
-    keeper_count:int -> stagger_step_sec:int -> max_window_sec:int -> int
-
-  val autoboot_proactive_warmup_sec :
-    base_warmup:int -> stagger_window_sec:int -> keeper_name:string -> int
-
   val board_sse_event_params : Board_dispatch.board_sse_event -> Yojson.Safe.t
 
   val publish_board_sse_event : Board_dispatch.board_sse_event -> unit

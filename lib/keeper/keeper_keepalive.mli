@@ -67,7 +67,8 @@ val fork_board_attention_worker :
 (** The heartbeat loop body, extracted for reuse by the supervisor.
     Runs synchronously in the calling fiber until [stop] becomes true. *)
 val run_heartbeat_loop :
-  proactive_warmup_sec:int -> registry_entry:Keeper_registry.registry_entry ->
+  first_self_wake:Keeper_keepalive_signal.first_self_wake ->
+  registry_entry:Keeper_registry.registry_entry ->
   'a context -> keeper_meta -> bool Atomic.t ->
   wakeup:Keeper_wake_flag.t -> cadence_sleeping:bool Atomic.t -> unit
 
@@ -89,7 +90,7 @@ val start_keepalive_outcome_to_string : start_keepalive_outcome -> string
     into [unit]; lifecycle transactions use the result to commit or roll back.
     [intake_token] keeps a create transaction live through registry handoff. *)
 val start_keepalive :
-  ?proactive_warmup_sec:int ->
+  ?first_self_wake:Keeper_keepalive_signal.first_self_wake ->
   ?lifecycle_token:Keeper_lifecycle_reservation.token ->
   ?intake_token:Keeper_shutdown_intake_fence.intake_token ->
   'a context ->

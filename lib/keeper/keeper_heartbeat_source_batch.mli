@@ -13,7 +13,6 @@ val connector_items : t -> (string * Keeper_external_attention.item) list
     source batch or reply-route receipts. *)
 val stimuli : t -> Keeper_event_queue.stimulus list
 val count : t -> int
-val first : t -> Keeper_event_queue_state.pending_selection option
 
 val observed_sources_to_yojson : t -> Yojson.Safe.t
 (** Diagnostic projection of every exact intake selection, in order:

@@ -598,8 +598,8 @@ Theorem room_order_control :
 Proof. repeat split. Qed.
 End RoomTurn.
 
-(** After the warm-up, a heartbeat turn that took no approval's row can carry
-    the first ready approval in the queue, unless that approval goes to another
+(** A heartbeat turn that took no approval's row can carry the first ready
+    approval in the queue, unless that approval goes to another
     turn, or one of the turn's rows came from a Slack or Discord conversation
     or reports a finished fork ([select_hitl_resolutions]). A turn that
     completes, stops at a checkpoint or fails after the provider answered
@@ -624,13 +624,12 @@ Record stimulus := {
 Definition own_approvals := flat_map (fun s =>
   match resolved s with Some a => a :: nil | None => nil end).
 
-(** [warm] is past the warm-up. [waiting] is the first ready approval in the
-    queue. If the batch's own approvals changed since admission, no turn runs
-    and none is carried. *)
-Definition carried (warm : bool) batch (waiting : option Approval) :=
+(** [waiting] is the first ready approval in the queue. If the batch's own
+    approvals changed since admission, no turn runs and none is carried. *)
+Definition carried batch (waiting : option Approval) :=
   match own_approvals batch with
   | nil =>
-      if negb warm || existsb fork_done batch then nil else
+      if existsb fork_done batch then nil else
       match waiting with
       | Some a =>
           if F.allow_peek (existsb in_conversation batch) (conversation a) then a :: nil
@@ -676,29 +675,29 @@ Qed.
     heartbeat and the fork law say whether the turn carries it. The cycle law
     says whether the turn's end records it. The turn does not look at an
     approval behind the first one. *)
-Theorem borrowed_iff answered x warm batch a :
+Theorem borrowed_iff answered x batch a :
   own_approvals batch = nil ->
-  In a (recorded answered x (carried warm batch (Some a))) <->
-  (warm = true /\ existsb fork_done batch = false /\
+  In a (recorded answered x (carried batch (Some a))) <->
+  (existsb fork_done batch = false /\
    existsb in_conversation batch = false /\ conversation a = false) /\
   settled a = true /\ settles answered x.
 Proof.
   intro None_own. rewrite recorded_iff. unfold carried. rewrite None_own.
   unfold F.allow_peek.
-  destruct warm, (existsb fork_done batch), (existsb in_conversation batch), (conversation a);
+  destruct (existsb fork_done batch), (existsb in_conversation batch), (conversation a);
     simpl; intuition congruence.
 Qed.
 
 (** However the turn ends, it records an approval that goes to a turn of its
     own route only when it took that approval's own row. An approval that waits
     for another thread's turn stays unrecorded. *)
-Theorem conversation_approval_needs_its_row answered x warm batch waiting a :
-  In a (recorded answered x (carried warm batch waiting)) ->
+Theorem conversation_approval_needs_its_row answered x batch waiting a :
+  In a (recorded answered x (carried batch waiting)) ->
   conversation a = true -> In a (own_approvals batch).
 Proof.
   rewrite recorded_iff. intros [Carried _] Conversation. unfold carried in Carried.
   destruct (own_approvals batch); [|exact Carried].
-  destruct (negb warm || existsb fork_done batch); [contradiction|].
+  destruct (existsb fork_done batch); [contradiction|].
   destruct waiting as [b|]; [|contradiction].
   destruct (F.allow_peek _ _) eqn:Lent; [|contradiction].
   apply F.peek_has_no_conversation in Lent. destruct Lent as [_ Other].
@@ -749,14 +748,14 @@ Definition elsewhere (route : Channel) (a : Approval) : bool :=
 (** A turn that hears of an approved call can make it. The rows that a turn
     takes run it on the route of each decision among them, and an approval of
     another route is not lent. *)
-Theorem a_turn_can_use_what_it_carries batch turn warm waiting route a :
+Theorem a_turn_can_use_what_it_carries batch turn waiting route a :
   batch = nil \/ T.joined same_talk same_route place_of (map row_of batch) turn ->
   T.runs_on same_talk place_of home (map row_of batch) route -> opens = true ->
-  In a (carried (elsewhere route) warm batch waiting) -> usable route a = true.
+  In a (carried (elsewhere route) batch waiting) -> usable route a = true.
 Proof.
   intros Batch Runs Opens Carried. unfold carried in Carried.
   destruct (own_approvals batch) as [|first rest] eqn:Own.
-  - destruct (negb warm || existsb fork_done batch); [contradiction|].
+  - destruct (existsb fork_done batch); [contradiction|].
     destruct waiting as [b|]; [|contradiction].
     destruct (F.allow_peek _ _) eqn:Lent; [|contradiction].
     destruct Carried as [->|[]]. apply F.peek_has_no_conversation in Lent.

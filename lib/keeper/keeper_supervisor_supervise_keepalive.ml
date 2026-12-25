@@ -53,12 +53,10 @@ let supervise_keepalive
       ~(launch_supervised_fiber :
          intake_token:Keeper_shutdown_intake_fence.intake_token ->
          lifecycle_token:Keeper_lifecycle_reservation.token ->
-         proactive_warmup_sec:int ->
          _ context ->
          keeper_meta ->
          Keeper_registry.registry_entry ->
          (unit, Keeper_state_machine.transition_error) result)
-      ~proactive_warmup_sec
       (ctx : _ context)
       (meta : keeper_meta)
   =
@@ -112,7 +110,6 @@ let supervise_keepalive
       launch_supervised_fiber
         ~intake_token
         ~lifecycle_token
-        ~proactive_warmup_sec
         ctx
         meta
         reg

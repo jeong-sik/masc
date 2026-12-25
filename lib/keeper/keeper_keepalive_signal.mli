@@ -225,7 +225,22 @@ val clear_at_tick_pending : base_path:string -> keeper_name:string -> unit
 val adaptive_idle_interval :
   base_interval_sec:float -> idle_backoff_stage -> float
 
-val adaptive_idle_init : now:float -> warmup_sec:float -> adaptive_idle_state
+(** When a lane that has just started runs the first cycle that no input asks
+    for. *)
+type first_self_wake =
+  | At_launch  (** One Keeper was created, resumed or started again. *)
+  | At_next_tick
+      (** A server start brings up every Keeper together, so each one waits for
+          its own place on the tick grid. A row in its queue that wakes at once
+          does not wait for that. *)
+
+val next_self_wake_tick :
+  now:float -> keeper_name:string -> base_interval_sec:float -> float
+(** The Keeper's next place on the tick grid after [now], both on the wall
+    clock. With the tick off the grid is the one of the self-wake interval. *)
+
+val adaptive_idle_init : first_due:float -> adaptive_idle_state
+(** [first_due] is on the monotonic clock that the lane keeps for its cadence. *)
 val adaptive_idle_apply :
   now:float -> Keeper_cycle_laws.Cadence.action -> adaptive_idle_state -> adaptive_idle_state
 (** Apply the cycle decision to this Keeper's monotonic boundary, first

@@ -32,7 +32,7 @@
     4. Backlog non-preemption turn-count bound ([turns_started <= 2 + 2 * addressed])
        and three premature-yield refutations.
     5. Keeper reaction-queue conservation, wake routability, and age upper
-       bounds ([Now], [At_tick], [Carry]) across unbounded batches and seven
+       bounds ([Now], [At_tick], [Carry]) across unbounded batches, and
        planted-bug refutations. *)
 
 From Stdlib Require Import Bool List Arith Lia.
@@ -2365,156 +2365,181 @@ Proof.
   apply existsb_exists; exists e; split; [exact Hin | rewrite Hk, Hr; reflexivity].
 Qed.
 
-Theorem krq_safety_invariant_unbounded :
-  forall period turn_bound iv0 s,
-    period >= 1 ->
-    turn_bound >= 1 ->
-    1 <= iv0 -> iv0 <= period ->
-    krq_reachable period turn_bound (init_krq_state iv0) s ->
-    krq_safety period turn_bound s.
+(** What every reachable state keeps. *)
+Definition krq_invariant (period turn_bound : nat) (s : krq_state) : Prop :=
+  1 <= krq_interval s /\ krq_interval s <= period /\
+  krq_last_periodic s <= krq_now s /\
+  krq_claimed_total s + length (krq_waiting s) = krq_enqueued_total s /\
+  (krq_cur_cycle s = Krq_running ->
+   krq_turn_started s <= krq_now s /\
+   krq_now s - krq_turn_started s <= turn_bound /\
+   (krq_turn_cause s = Kcause_raised \/ krq_turn_cause s = Kcause_periodic) /\
+   (forall e, In e (krq_waiting s) -> krq_turn_started s <= ke_arrived e) /\
+   (forall e, In e (krq_waiting s) -> ke_raised e = true -> krq_wake s = true)) /\
+  (forall e, In e (krq_waiting s) ->
+     ke_arrived e <= krq_now s /\
+     krq_last_periodic s <= ke_arrived e + turn_bound /\
+     krq_now s - ke_arrived e <= period + turn_bound /\
+     (ke_kind e = Krq_now -> ke_raised e = true) /\
+     (ke_raised e = true -> krq_wake s = true \/ krq_cur_cycle s = Krq_running) /\
+     (ke_kind e = Krq_now -> krq_now s - ke_arrived e <= turn_bound) /\
+     (ke_kind e = Krq_at_tick -> ke_raised e = false -> ke_arrived e = krq_now s) /\
+     (ke_kind e = Krq_at_tick -> krq_now s - ke_arrived e <= Nat.max 1 turn_bound)).
+
+Lemma krq_step_keeps_the_invariant :
+  forall period turn_bound s2 s3,
+    period >= 1 -> turn_bound >= 1 ->
+    krq_invariant period turn_bound s2 ->
+    krq_step period turn_bound s2 s3 ->
+    krq_invariant period turn_bound s3.
 Proof.
-  intros period turn_bound iv0 s Hper Htb Hiv1 Hiv2 Hreach.
-  assert (Hinv :
-    1 <= krq_interval s /\ krq_interval s <= period /\
-    krq_last_periodic s <= krq_now s /\
-    krq_claimed_total s + length (krq_waiting s) = krq_enqueued_total s /\
-    (krq_cur_cycle s = Krq_running ->
-     krq_turn_started s <= krq_now s /\
-     krq_now s - krq_turn_started s <= turn_bound /\
-     (krq_turn_cause s = Kcause_raised \/ krq_turn_cause s = Kcause_periodic) /\
-     (forall e, In e (krq_waiting s) -> krq_turn_started s <= ke_arrived e) /\
-     (forall e, In e (krq_waiting s) -> ke_raised e = true -> krq_wake s = true)) /\
-    (forall e, In e (krq_waiting s) ->
-       ke_arrived e <= krq_now s /\
-       krq_last_periodic s <= ke_arrived e + turn_bound /\
-       krq_now s - ke_arrived e <= period + turn_bound /\
-       (ke_kind e = Krq_now -> ke_raised e = true) /\
-       (ke_raised e = true -> krq_wake s = true \/ krq_cur_cycle s = Krq_running) /\
-       (ke_kind e = Krq_now -> krq_now s - ke_arrived e <= turn_bound) /\
-       (ke_kind e = Krq_at_tick -> ke_raised e = false -> ke_arrived e = krq_now s) /\
-       (ke_kind e = Krq_at_tick -> krq_now s - ke_arrived e <= Nat.max 1 turn_bound))).
-  { remember (init_krq_state iv0) as s0 eqn:Hs0.
-    induction Hreach as [s0' | s1 s2 s3 Hreach IH Hstep]; subst.
-    - unfold init_krq_state; simpl.
-      split; [exact Hiv1 | split; [exact Hiv2 | split; [lia | split; [lia | split]]]].
-      + intro Hc; discriminate.
-      + intros e [].
-    - destruct (IH eq_refl) as [Hi1 [Hi2 [Hlp [Hcons [Hrun Hwait]]]]].
-      inversion Hstep; subst; cbn - [Nat.sub Nat.max] in *.
-      + split; [exact Hi1 | split; [exact Hi2 | split; [exact Hlp | split; [lia | split]]]].
-        * intro Hr; destruct (Hrun Hr) as [Hts [Hdur [Hcause [Harr Hrw]]]].
-          split; [exact Hts | split; [exact Hdur | split; [exact Hcause | split]]].
-          -- intros e [Heq | Hin]; [subst e; simpl; exact Hts | exact (Harr e Hin)].
-          -- intros e [Heq | Hin] Hre.
-             ++ subst e; simpl in *; destruct knd; try discriminate; apply orb_true_r.
-             ++ rewrite (Hrw e Hin Hre); reflexivity.
-        * intros e [Heq | Hin].
-          -- subst e; cbn - [Nat.sub Nat.max].
-             split; [lia | split; [lia | split; [lia | split]]].
-             ++ intro Hk; subst knd; reflexivity.
-             ++ split.
-                ** intro Hr; left; destruct knd; try discriminate; apply orb_true_r.
-                ** split; [intros _; lia | split; [intros _ _; reflexivity | intros _; pose proof (Nat.le_max_l 1 turn_bound); lia]].
-          -- destruct (Hwait e Hin) as [Ha [Hle [Hca [Hnr [Hrr [Hna [Hatu Hatb]]]]]]].
-             split; [exact Ha | split; [exact Hle | split; [exact Hca | split; [exact Hnr | split]]]].
-             ++ intro Hr; destruct (Hrr Hr) as [Hw | Hc]; [left; rewrite Hw; reflexivity | right; exact Hc].
-             ++ split; [exact Hna | split; [exact Hatu | exact Hatb]].
-      + split; [exact Hi1 | split; [exact Hi2 | split; [lia | split]]].
-        * unfold krq_raise_at_tick_entries; rewrite length_map; exact Hcons.
-        * split.
-          -- intro Hr; destruct (Hrun Hr) as [Hts [Hdur [Hcause [Harr Hrw]]]].
+  intros period turn_bound s2 s3 Hper Htb [Hi1 [Hi2 [Hlp [Hcons [Hrun Hwait]]]]] Hstep.
+  unfold krq_invariant.
+  inversion Hstep; subst; cbn - [Nat.sub Nat.max] in *.
+  + split; [exact Hi1 | split; [exact Hi2 | split; [exact Hlp | split; [lia | split]]]].
+    * intro Hr; destruct (Hrun Hr) as [Hts [Hdur [Hcause [Harr Hrw]]]].
+      split; [exact Hts | split; [exact Hdur | split; [exact Hcause | split]]].
+      -- intros e [Heq | Hin]; [subst e; simpl; exact Hts | exact (Harr e Hin)].
+      -- intros e [Heq | Hin] Hre.
+         ++ subst e; simpl in *; destruct knd; try discriminate; apply orb_true_r.
+         ++ rewrite (Hrw e Hin Hre); reflexivity.
+    * intros e [Heq | Hin].
+      -- subst e; cbn - [Nat.sub Nat.max].
+         split; [lia | split; [lia | split; [lia | split]]].
+         ++ intro Hk; subst knd; reflexivity.
+         ++ split.
+            ** intro Hr; left; destruct knd; try discriminate; apply orb_true_r.
+            ** split; [intros _; lia | split; [intros _ _; reflexivity | intros _; pose proof (Nat.le_max_l 1 turn_bound); lia]].
+      -- destruct (Hwait e Hin) as [Ha [Hle [Hca [Hnr [Hrr [Hna [Hatu Hatb]]]]]]].
+         split; [exact Ha | split; [exact Hle | split; [exact Hca | split; [exact Hnr | split]]]].
+         ++ intro Hr; destruct (Hrr Hr) as [Hw | Hc]; [left; rewrite Hw; reflexivity | right; exact Hc].
+         ++ split; [exact Hna | split; [exact Hatu | exact Hatb]].
+  + split; [exact Hi1 | split; [exact Hi2 | split; [lia | split]]].
+    * unfold krq_raise_at_tick_entries; rewrite length_map; exact Hcons.
+    * split.
+      -- intro Hr; destruct (Hrun Hr) as [Hts [Hdur [Hcause [Harr Hrw]]]].
+         assert (Hlt_tb : krq_now s2 - krq_turn_started s2 < turn_bound).
+         { destruct (Nat.lt_ge_cases (krq_now s2 - krq_turn_started s2) turn_bound);
+             [assumption | exfalso; apply H0; split; assumption]. }
+         split; [lia | split; [lia | split; [exact Hcause | split]]].
+         ++ intros e Hin; unfold krq_raise_at_tick_entries in Hin; apply in_map_iff in Hin.
+            destruct Hin as [e0 [Heq Hin0]]; subst e; simpl; exact (Harr e0 Hin0).
+         ++ intros e Hin Hre; unfold krq_raise_at_tick_entries in Hin; apply in_map_iff in Hin.
+            destruct Hin as [e0 [Heq Hin0]]; subst e; simpl in *.
+            destruct (ke_raised e0) eqn:Hre0.
+            ** rewrite (Hrw e0 Hin0 Hre0); reflexivity.
+            ** simpl in Hre; destruct (ke_kind e0) eqn:Hk0; try discriminate.
+               rewrite (krq_any_unraised_at_tick_true (krq_waiting s2) e0 Hin0 Hk0 Hre0).
+               apply orb_true_r.
+      -- intros e Hin; unfold krq_raise_at_tick_entries in Hin; apply in_map_iff in Hin.
+         destruct Hin as [e0 [Heq Hin0]]; subst e; cbn - [Nat.sub Nat.max].
+         destruct (Hwait e0 Hin0) as [Ha [Hle [Hca [Hnr [Hrr [Hna [Hatu Hatb]]]]]]].
+         assert (Hcarry_next : S (krq_now s2) - ke_arrived e0 <= period + turn_bound).
+         { destruct (krq_cur_cycle s2) eqn:Hcyc.
+           - assert (Hnpd : krq_periodic_due_b s2 = false).
+             { destruct (krq_periodic_due_b s2) eqn:Hpd; [exfalso; apply H; split; [reflexivity | right; reflexivity] | reflexivity]. }
+             unfold krq_periodic_due_b in Hnpd; apply Nat.leb_gt in Hnpd; lia.
+           - destruct (Hrun eq_refl) as [Hts [Hdur [_ [Harr _]]]].
              assert (Hlt_tb : krq_now s2 - krq_turn_started s2 < turn_bound).
              { destruct (Nat.lt_ge_cases (krq_now s2 - krq_turn_started s2) turn_bound);
-                 [assumption | exfalso; apply H0; split; assumption]. }
-             split; [lia | split; [lia | split; [exact Hcause | split]]].
-             ++ intros e Hin; unfold krq_raise_at_tick_entries in Hin; apply in_map_iff in Hin.
-                destruct Hin as [e0 [Heq Hin0]]; subst e; simpl; exact (Harr e0 Hin0).
-             ++ intros e Hin Hre; unfold krq_raise_at_tick_entries in Hin; apply in_map_iff in Hin.
-                destruct Hin as [e0 [Heq Hin0]]; subst e; simpl in *.
-                destruct (ke_raised e0) eqn:Hre0.
-                ** rewrite (Hrw e0 Hin0 Hre0); reflexivity.
-                ** simpl in Hre; destruct (ke_kind e0) eqn:Hk0; try discriminate.
-                   rewrite (krq_any_unraised_at_tick_true (krq_waiting s2) e0 Hin0 Hk0 Hre0).
-                   apply orb_true_r.
-          -- intros e Hin; unfold krq_raise_at_tick_entries in Hin; apply in_map_iff in Hin.
-             destruct Hin as [e0 [Heq Hin0]]; subst e; cbn - [Nat.sub Nat.max].
-             destruct (Hwait e0 Hin0) as [Ha [Hle [Hca [Hnr [Hrr [Hna [Hatu Hatb]]]]]]].
-             assert (Hcarry_next : S (krq_now s2) - ke_arrived e0 <= period + turn_bound).
-             { destruct (krq_cur_cycle s2) eqn:Hcyc.
-               - assert (Hnpd : krq_periodic_due_b s2 = false).
-                 { destruct (krq_periodic_due_b s2) eqn:Hpd; [exfalso; apply H; split; [reflexivity | right; reflexivity] | reflexivity]. }
-                 unfold krq_periodic_due_b in Hnpd; apply Nat.leb_gt in Hnpd; lia.
-               - destruct (Hrun eq_refl) as [Hts [Hdur [_ [Harr _]]]].
-                 assert (Hlt_tb : krq_now s2 - krq_turn_started s2 < turn_bound).
-                 { destruct (Nat.lt_ge_cases (krq_now s2 - krq_turn_started s2) turn_bound);
-                     [assumption | exfalso; apply H0; split; [reflexivity | assumption]]. }
-                 pose proof (Harr e0 Hin0); pose proof (Nat.le_max_r 1 turn_bound); lia. }
-             split; [lia | split; [exact Hle | split; [exact Hcarry_next | split]]].
-             ++ intro Hk; rewrite (Hnr Hk); reflexivity.
-             ++ split.
-                ** intro Hre; destruct (ke_raised e0) eqn:Hre0.
-                   --- destruct (Hrr eq_refl) as [Hw | Hc]; [left; rewrite Hw; reflexivity | right; exact Hc].
-                   --- simpl in Hre; destruct (ke_kind e0) eqn:Hk0; try discriminate.
-                       left; rewrite (krq_any_unraised_at_tick_true (krq_waiting s2) e0 Hin0 Hk0 Hre0); apply orb_true_r.
-                ** split.
-                   --- intro Hnow.
-                       pose proof (Hrr (Hnr Hnow)) as Hown.
-                       destruct (krq_cur_cycle s2) eqn:Hcyc.
-                       +++ destruct Hown as [Hw | Hc]; [exfalso; apply H; split; [reflexivity | left; exact Hw] | discriminate].
-                       +++ destruct (Hrun eq_refl) as [Hts [_ [_ [Harr _]]]].
-                           assert (Hlt_tb : krq_now s2 - krq_turn_started s2 < turn_bound).
-                           { destruct (Nat.lt_ge_cases (krq_now s2 - krq_turn_started s2) turn_bound);
-                               [assumption | exfalso; apply H0; split; [reflexivity | assumption]]. }
-                           pose proof (Harr e0 Hin0); pose proof (Nat.le_max_r 1 turn_bound); lia.
-                   --- split.
-                       +++ intros Hk Hrf; rewrite Hk in Hrf; rewrite orb_true_r in Hrf; discriminate.
-                       +++ intro Hk.
-                           destruct (ke_raised e0) eqn:Hre0.
-                           *** destruct (krq_cur_cycle s2) eqn:Hcyc.
-                               ---- destruct (Hrr eq_refl) as [Hw | Hc];
-                                      [exfalso; apply H; split; [reflexivity | left; exact Hw] | discriminate].
-                               ---- destruct (Hrun eq_refl) as [Hts [_ [_ [Harr _]]]].
-                                    assert (Hlt_tb : krq_now s2 - krq_turn_started s2 < turn_bound).
-                                    { destruct (Nat.lt_ge_cases (krq_now s2 - krq_turn_started s2) turn_bound);
-                                        [assumption | exfalso; apply H0; split; [reflexivity | assumption]]. }
-                                    pose proof (Harr e0 Hin0); pose proof (Nat.le_max_r 1 turn_bound); lia.
-                           *** pose proof (Hatu Hk eq_refl) as Heq_now; pose proof (Nat.le_max_l 1 turn_bound); lia.
-      + split; [exact H2 | split; [exact H3 | split; [exact Hlp | split; [exact Hcons | split]]]].
-        * intro Hc; discriminate.
-        * intros e Hin.
-          destruct (Hwait e Hin) as [Ha [Hle [Hca [Hnr [Hrr [Hna [Hatu Hatb]]]]]]].
-          assert (Hnre : ke_raised e = false).
-          { destruct (ke_raised e) eqn:Hre; [| reflexivity].
-            unfold krq_compute_cause in H1.
-            assert (Har : krq_any_raised_b (krq_waiting s2) = true)
-              by (apply krq_any_raised_iff; exists e; split; [exact Hin | exact Hre]).
-            rewrite Har in H1; discriminate. }
-          split; [exact Ha | split; [exact Hle | split; [exact Hca | split; [exact Hnr | split]]]].
-          -- intro Hre; congruence.
-          -- split; [exact Hna | split; [exact Hatu | exact Hatb]].
-      + split; [exact Hi1 | split; [exact Hi2 | split; [exact Hlp | split; [lia | split]]]].
-        * intros _; split; [lia | split; [lia | split; [| split; [intros e [] | intros e []]]]].
-          unfold krq_compute_cause in H1 |- *.
-          destruct (krq_any_raised_b (krq_waiting s2)); [left; reflexivity |].
-          destruct (krq_periodic_due_b s2); [right; reflexivity | exfalso; exact (H1 eq_refl)].
-        * intros e [].
-      + split; [exact Hi1 | split; [exact Hi2 | split; [exact Hlp | split; [exact Hcons | split]]]].
-        * intro Hr; destruct (Hrun H) as [Hts [Hdur [Hcause [Harr _]]]].
-          split; [exact Hts | split; [exact Hdur | split; [exact Hcause | split; [exact Harr | intros _ _ _; reflexivity]]]].
-        * intros e Hin; destruct (Hwait e Hin) as [Ha [Hle [Hca [Hnr [_ [Hna [Hatu Hatb]]]]]]].
-          split; [exact Ha | split; [exact Hle | split; [exact Hca | split; [exact Hnr | split]]]].
-          -- intros _; left; reflexivity.
-          -- split; [exact Hna | split; [exact Hatu | exact Hatb]].
-      + destruct (Hrun H) as [Hts [Hdur [Hcause [Harr Hrw]]]].
-        split; [exact H0 | split; [exact H1 | split; [destruct (krq_turn_periodic s2); lia | split; [exact Hcons | split]]]].
-        * intro Hc; discriminate.
-        * intros e Hin; destruct (Hwait e Hin) as [Ha [Hle [Hca [Hnr [_ [Hna [Hatu Hatb]]]]]]].
-          pose proof (Harr e Hin) as Hte.
-          split; [exact Ha | split; [destruct (krq_turn_periodic s2); lia | split; [exact Hca | split; [exact Hnr | split]]]].
-          -- intro Hre; left; exact (Hrw e Hin Hre).
-          -- split; [exact Hna | split; [exact Hatu | exact Hatb]].
-      + exact (conj Hi1 (conj Hi2 (conj Hlp (conj Hcons (conj Hrun Hwait))))). }
-  destruct Hinv as [Hi1 [Hi2 [_ [Hcons [Hrun Hwait]]]]].
+                 [assumption | exfalso; apply H0; split; [reflexivity | assumption]]. }
+             pose proof (Harr e0 Hin0); pose proof (Nat.le_max_r 1 turn_bound); lia. }
+         split; [lia | split; [exact Hle | split; [exact Hcarry_next | split]]].
+         ++ intro Hk; rewrite (Hnr Hk); reflexivity.
+         ++ split.
+            ** intro Hre; destruct (ke_raised e0) eqn:Hre0.
+               --- destruct (Hrr eq_refl) as [Hw | Hc]; [left; rewrite Hw; reflexivity | right; exact Hc].
+               --- simpl in Hre; destruct (ke_kind e0) eqn:Hk0; try discriminate.
+                   left; rewrite (krq_any_unraised_at_tick_true (krq_waiting s2) e0 Hin0 Hk0 Hre0); apply orb_true_r.
+            ** split.
+               --- intro Hnow.
+                   pose proof (Hrr (Hnr Hnow)) as Hown.
+                   destruct (krq_cur_cycle s2) eqn:Hcyc.
+                   +++ destruct Hown as [Hw | Hc]; [exfalso; apply H; split; [reflexivity | left; exact Hw] | discriminate].
+                   +++ destruct (Hrun eq_refl) as [Hts [_ [_ [Harr _]]]].
+                       assert (Hlt_tb : krq_now s2 - krq_turn_started s2 < turn_bound).
+                       { destruct (Nat.lt_ge_cases (krq_now s2 - krq_turn_started s2) turn_bound);
+                           [assumption | exfalso; apply H0; split; [reflexivity | assumption]]. }
+                       pose proof (Harr e0 Hin0); pose proof (Nat.le_max_r 1 turn_bound); lia.
+               --- split.
+                   +++ intros Hk Hrf; rewrite Hk in Hrf; rewrite orb_true_r in Hrf; discriminate.
+                   +++ intro Hk.
+                       destruct (ke_raised e0) eqn:Hre0.
+                       *** destruct (krq_cur_cycle s2) eqn:Hcyc.
+                           ---- destruct (Hrr eq_refl) as [Hw | Hc];
+                                  [exfalso; apply H; split; [reflexivity | left; exact Hw] | discriminate].
+                           ---- destruct (Hrun eq_refl) as [Hts [_ [_ [Harr _]]]].
+                                assert (Hlt_tb : krq_now s2 - krq_turn_started s2 < turn_bound).
+                                { destruct (Nat.lt_ge_cases (krq_now s2 - krq_turn_started s2) turn_bound);
+                                    [assumption | exfalso; apply H0; split; [reflexivity | assumption]]. }
+                                pose proof (Harr e0 Hin0); pose proof (Nat.le_max_r 1 turn_bound); lia.
+                       *** pose proof (Hatu Hk eq_refl) as Heq_now; pose proof (Nat.le_max_l 1 turn_bound); lia.
+  + split; [exact H2 | split; [exact H3 | split; [exact Hlp | split; [exact Hcons | split]]]].
+    * intro Hc; discriminate.
+    * intros e Hin.
+      destruct (Hwait e Hin) as [Ha [Hle [Hca [Hnr [Hrr [Hna [Hatu Hatb]]]]]]].
+      assert (Hnre : ke_raised e = false).
+      { destruct (ke_raised e) eqn:Hre; [| reflexivity].
+        unfold krq_compute_cause in H1.
+        assert (Har : krq_any_raised_b (krq_waiting s2) = true)
+          by (apply krq_any_raised_iff; exists e; split; [exact Hin | exact Hre]).
+        rewrite Har in H1; discriminate. }
+      split; [exact Ha | split; [exact Hle | split; [exact Hca | split; [exact Hnr | split]]]].
+      -- intro Hre; congruence.
+      -- split; [exact Hna | split; [exact Hatu | exact Hatb]].
+  + split; [exact Hi1 | split; [exact Hi2 | split; [exact Hlp | split; [lia | split]]]].
+    * intros _; split; [lia | split; [lia | split; [| split; [intros e [] | intros e []]]]].
+      unfold krq_compute_cause in H1 |- *.
+      destruct (krq_any_raised_b (krq_waiting s2)); [left; reflexivity |].
+      destruct (krq_periodic_due_b s2); [right; reflexivity | exfalso; exact (H1 eq_refl)].
+    * intros e [].
+  + split; [exact Hi1 | split; [exact Hi2 | split; [exact Hlp | split; [exact Hcons | split]]]].
+    * intro Hr; destruct (Hrun H) as [Hts [Hdur [Hcause [Harr _]]]].
+      split; [exact Hts | split; [exact Hdur | split; [exact Hcause | split; [exact Harr | intros _ _ _; reflexivity]]]].
+    * intros e Hin; destruct (Hwait e Hin) as [Ha [Hle [Hca [Hnr [_ [Hna [Hatu Hatb]]]]]]].
+      split; [exact Ha | split; [exact Hle | split; [exact Hca | split; [exact Hnr | split]]]].
+      -- intros _; left; reflexivity.
+      -- split; [exact Hna | split; [exact Hatu | exact Hatb]].
+  + destruct (Hrun H) as [Hts [Hdur [Hcause [Harr Hrw]]]].
+    split; [exact H0 | split; [exact H1 | split; [destruct (krq_turn_periodic s2); lia | split; [exact Hcons | split]]]].
+    * intro Hc; discriminate.
+    * intros e Hin; destruct (Hwait e Hin) as [Ha [Hle [Hca [Hnr [_ [Hna [Hatu Hatb]]]]]]].
+      pose proof (Harr e Hin) as Hte.
+      split; [exact Ha | split; [destruct (krq_turn_periodic s2); lia | split; [exact Hca | split; [exact Hnr | split]]]].
+      -- intro Hre; left; exact (Hrw e Hin Hre).
+      -- split; [exact Hna | split; [exact Hatu | exact Hatb]].
+  + exact (conj Hi1 (conj Hi2 (conj Hlp (conj Hcons (conj Hrun Hwait))))).
+Qed.
+
+Lemma krq_reachable_keeps_the_invariant :
+  forall period turn_bound s1 s,
+    period >= 1 -> turn_bound >= 1 ->
+    krq_invariant period turn_bound s1 ->
+    krq_reachable period turn_bound s1 s ->
+    krq_invariant period turn_bound s.
+Proof.
+  intros period turn_bound s1 s Hper Htb Hinv Hreach.
+  induction Hreach as [|s1 s2 s3 _ IH Hstep]; [exact Hinv |].
+  exact (krq_step_keeps_the_invariant _ _ _ _ Hper Htb (IH Hinv) Hstep).
+Qed.
+
+Lemma krq_the_first_state_keeps_the_invariant :
+  forall period turn_bound iv0,
+    1 <= iv0 -> iv0 <= period ->
+    krq_invariant period turn_bound (init_krq_state iv0).
+Proof.
+  intros period turn_bound iv0 Hiv1 Hiv2.
+  unfold krq_invariant, init_krq_state; simpl.
+  split; [exact Hiv1 | split; [exact Hiv2 | split; [lia | split; [lia | split]]]].
+  - intro Hc; discriminate.
+  - intros e [].
+Qed.
+
+Lemma krq_the_invariant_is_safe :
+  forall period turn_bound s,
+    krq_invariant period turn_bound s -> krq_safety period turn_bound s.
+Proof.
+  intros period turn_bound s [Hi1 [Hi2 [_ [Hcons [Hrun Hwait]]]]].
   unfold krq_safety.
   split; [exact Hi1 | split; [exact Hi2 | split; [exact Hcons | split]]].
   - intros e Hin Hk; destruct (Hwait e Hin) as [_ [_ [_ [Hnr [Hrr _]]]]]; exact (Hrr (Hnr Hk)).
@@ -2525,6 +2550,302 @@ Proof.
       * split.
         -- intros e Hin _; exact (proj1 (proj2 (proj2 (Hwait e Hin)))).
         -- intro Hr; exact (proj1 (proj2 (proj2 (Hrun Hr)))).
+Qed.
+
+Theorem krq_safety_invariant_unbounded :
+  forall period turn_bound iv0 s,
+    period >= 1 ->
+    turn_bound >= 1 ->
+    1 <= iv0 -> iv0 <= period ->
+    krq_reachable period turn_bound (init_krq_state iv0) s ->
+    krq_safety period turn_bound s.
+Proof.
+  intros period turn_bound iv0 s Hper Htb Hiv1 Hiv2 Hreach.
+  apply krq_the_invariant_is_safe.
+  exact (krq_reachable_keeps_the_invariant _ _ _ _ Hper Htb
+    (krq_the_first_state_keeps_the_invariant _ _ _ Hiv1 Hiv2) Hreach).
+Qed.
+
+(** *** A server start
+
+    The rows that were saved before a start wait from its first moment: those
+    that wake at once have set the wake, and the periodic timer begins. The
+    same state is reached when the rows arrive at that moment one by one, so
+    every bound above holds from the start on, for any rows and for any first
+    interval up to [period]. *)
+
+Definition krq_wakes_at_once_b (knd : krq_kind) : bool :=
+  match knd with
+  | Krq_now => true
+  | Krq_at_tick | Krq_carry => false
+  end.
+
+Fixpoint krq_rows_at_start (rows : list (krq_kind * nat)) : list krq_entry :=
+  match rows with
+  | [] => []
+  | (knd, src) :: older =>
+    mk_krq_entry (S (length older)) knd src 0 (krq_wakes_at_once_b knd)
+      :: krq_rows_at_start older
+  end.
+
+Definition krq_started (rows : list (krq_kind * nat)) (first_interval : nat) : krq_state :=
+  mk_krq_state 0 (krq_rows_at_start rows) (length rows) 0
+    (existsb (fun row => krq_wakes_at_once_b (fst row)) rows)
+    Krq_sleeping 0 false Kcause_idle 0 first_interval.
+
+Lemma krq_a_start_is_reached :
+  forall period turn_bound first_interval rows,
+    krq_reachable period turn_bound (init_krq_state first_interval)
+      (krq_started rows first_interval).
+Proof.
+  intros period turn_bound first_interval rows.
+  induction rows as [|[knd src] older IH]; [apply Krq_refl |].
+  eapply Krq_trans; [exact IH |].
+  unfold krq_started; cbn [krq_rows_at_start length existsb fst].
+  rewrite orb_comm.
+  destruct knd; exact (Krq_enqueue period turn_bound (krq_started older first_interval) _ src).
+Qed.
+
+Lemma krq_reachable_after :
+  forall period turn_bound s1 s2 s3,
+    krq_reachable period turn_bound s1 s2 ->
+    krq_reachable period turn_bound s2 s3 ->
+    krq_reachable period turn_bound s1 s3.
+Proof.
+  intros period turn_bound s1 s2 s3 H12 H23.
+  induction H23 as [|s2 s3 s4 _ IH Hstep]; [exact H12 |].
+  eapply Krq_trans; [exact (IH H12) | exact Hstep].
+Qed.
+
+Theorem krq_a_start_keeps_every_bound :
+  forall period turn_bound first_interval rows s,
+    period >= 1 -> turn_bound >= 1 ->
+    1 <= first_interval -> first_interval <= period ->
+    krq_reachable period turn_bound (krq_started rows first_interval) s ->
+    krq_safety period turn_bound s.
+Proof.
+  intros period turn_bound first_interval rows s Hper Htb H1 H2 Hreach.
+  apply (krq_safety_invariant_unbounded period turn_bound first_interval s Hper Htb H1 H2).
+  exact (krq_reachable_after _ _ _ _ _ (krq_a_start_is_reached _ _ _ _) Hreach).
+Qed.
+
+(** The age that a waiting row reaches at most, by how it wakes the Keeper. *)
+Definition krq_age_bound (period turn_bound : nat) (knd : krq_kind) : nat :=
+  match knd with
+  | Krq_now => turn_bound
+  | Krq_at_tick => Nat.max 1 turn_bound
+  | Krq_carry => period + turn_bound
+  end.
+
+(** A start that opens no turn before its moment [held], whatever waits. The
+    first turn waits like that for the Add-ons that the Keeper reads, at the
+    latest until its second tick. Rows still arrive, and a tick still raises
+    those that wait for it. *)
+Inductive krq_held_step (held period turn_bound : nat) : krq_state -> krq_state -> Prop :=
+| Krq_held_over : forall s s',
+    held <= krq_now s ->
+    krq_step period turn_bound s s' ->
+    krq_held_step held period turn_bound s s'
+| Krq_held_arrival : forall s s',
+    krq_now s < held ->
+    krq_step period turn_bound s s' ->
+    krq_enqueued_total s' = S (krq_enqueued_total s) ->
+    krq_held_step held period turn_bound s s'
+| Krq_held_tick : forall s,
+    krq_now s < held ->
+    krq_cur_cycle s = Krq_sleeping ->
+    krq_held_step held period turn_bound s
+      (mk_krq_state (S (krq_now s))
+         (krq_raise_at_tick_entries (krq_waiting s))
+         (krq_enqueued_total s) (krq_claimed_total s)
+         (orb (krq_wake s) (krq_any_unraised_at_tick_b (krq_waiting s)))
+         (krq_cur_cycle s) (krq_turn_started s) (krq_turn_periodic s)
+         (krq_turn_cause s) (krq_last_periodic s) (krq_interval s)).
+
+Inductive krq_held_reachable (held period turn_bound : nat) : krq_state -> krq_state -> Prop :=
+| Krq_held_refl : forall s, krq_held_reachable held period turn_bound s s
+| Krq_held_trans : forall s1 s2 s3,
+    krq_held_reachable held period turn_bound s1 s2 ->
+    krq_held_step held period turn_bound s2 s3 ->
+    krq_held_reachable held period turn_bound s1 s3.
+
+(** The same state with each wait counted from [moment] at the earliest. No step
+    reads when a row arrived, so the steps after [moment] stay steps. *)
+Definition krq_entry_from (moment : nat) (e : krq_entry) : krq_entry :=
+  mk_krq_entry (ke_id e) (ke_kind e) (ke_source e) (Nat.max moment (ke_arrived e))
+    (ke_raised e).
+
+Definition krq_counted_from (moment : nat) (s : krq_state) : krq_state :=
+  mk_krq_state (krq_now s) (map (krq_entry_from moment) (krq_waiting s))
+    (krq_enqueued_total s) (krq_claimed_total s) (krq_wake s) (krq_cur_cycle s)
+    (krq_turn_started s) (krq_turn_periodic s) (krq_turn_cause s)
+    (krq_last_periodic s) (krq_interval s).
+
+Lemma krq_counted_from_the_start :
+  forall s, krq_counted_from 0 s = s.
+Proof.
+  intros [now waiting enqueued claimed wake cycle started periodic cause last interval].
+  unfold krq_counted_from; simpl; f_equal.
+  induction waiting as [|e es IH]; [reflexivity |].
+  simpl; rewrite IH; destruct e; reflexivity.
+Qed.
+
+Lemma krq_counting_changes_no_wake :
+  forall moment es,
+    krq_any_raised_b (map (krq_entry_from moment) es) = krq_any_raised_b es /\
+    krq_any_unraised_at_tick_b (map (krq_entry_from moment) es)
+      = krq_any_unraised_at_tick_b es /\
+    krq_raise_at_tick_entries (map (krq_entry_from moment) es)
+      = map (krq_entry_from moment) (krq_raise_at_tick_entries es).
+Proof.
+  intros moment es.
+  unfold krq_any_raised_b, krq_any_unraised_at_tick_b, krq_raise_at_tick_entries.
+  induction es as [|e es [Hraised [Hunraised Hraise]]]; [repeat split; reflexivity |].
+  cbn [map existsb]; rewrite Hraised, Hunraised, Hraise.
+  repeat split; reflexivity.
+Qed.
+
+Lemma krq_counting_changes_no_cause :
+  forall moment s, krq_compute_cause (krq_counted_from moment s) = krq_compute_cause s.
+Proof.
+  intros moment s.
+  destruct (krq_counting_changes_no_wake moment (krq_waiting s)) as [Hraised _].
+  unfold krq_compute_cause; change (krq_waiting (krq_counted_from moment s))
+    with (map (krq_entry_from moment) (krq_waiting s)).
+  rewrite Hraised; reflexivity.
+Qed.
+
+Lemma krq_counted_step :
+  forall period turn_bound moment s s',
+    moment <= krq_now s ->
+    krq_step period turn_bound s s' ->
+    krq_step period turn_bound (krq_counted_from moment s) (krq_counted_from moment s').
+Proof.
+  intros period turn_bound moment s s' Hle Hstep; revert Hle.
+  destruct Hstep as [s knd src | s Hrest Hrun | s iv Hc Hw Hnone Hiv1 Hiv2
+    | s Hc Hw Hsome | s Hc Hw | s iv Hc Hiv1 Hiv2 | s]; intro Hle;
+    pose proof (krq_counting_changes_no_cause moment s) as Hcause;
+    destruct (krq_counting_changes_no_wake moment (krq_waiting s)) as [_ [Hunraised Hraise]].
+  - refine (eq_rect _ (krq_step period turn_bound (krq_counted_from moment s))
+      (Krq_enqueue period turn_bound (krq_counted_from moment s) knd src) _ _).
+    unfold krq_counted_from, krq_entry_from; cbn - [Nat.max].
+    rewrite (Nat.max_r _ _ Hle); reflexivity.
+  - refine (eq_rect _ (krq_step period turn_bound (krq_counted_from moment s))
+      (Krq_boundary period turn_bound (krq_counted_from moment s) Hrest Hrun) _ _).
+    unfold krq_counted_from; cbn [krq_now krq_waiting krq_enqueued_total krq_claimed_total
+      krq_wake krq_cur_cycle krq_turn_started krq_turn_periodic krq_turn_cause
+      krq_last_periodic krq_interval].
+    rewrite Hunraised, Hraise; reflexivity.
+  - exact (Krq_cycle_start_noop period turn_bound (krq_counted_from moment s) iv Hc Hw
+      (eq_trans Hcause Hnone) Hiv1 Hiv2).
+  - refine (eq_rect _ (krq_step period turn_bound (krq_counted_from moment s))
+      (Krq_cycle_start_open period turn_bound (krq_counted_from moment s) Hc Hw
+        (fun none => Hsome (eq_trans (eq_sym Hcause) none))) _ _).
+    rewrite Hcause; unfold krq_counted_from; cbn - [Nat.max krq_periodic_due_b krq_compute_cause].
+    rewrite length_map; reflexivity.
+  - exact (Krq_late_wake period turn_bound (krq_counted_from moment s) Hc Hw).
+  - exact (Krq_turn_end period turn_bound (krq_counted_from moment s) iv Hc Hiv1 Hiv2).
+  - exact (Krq_horizon period turn_bound (krq_counted_from moment s)).
+Qed.
+
+Lemma krq_a_held_start_keeps_the_invariant :
+  forall held period turn_bound s1 s,
+    period >= 1 -> turn_bound >= 1 ->
+    krq_invariant period turn_bound (krq_counted_from (Nat.min held (krq_now s1)) s1) ->
+    krq_held_reachable held period turn_bound s1 s ->
+    krq_invariant period turn_bound (krq_counted_from (Nat.min held (krq_now s)) s).
+Proof.
+  intros held period turn_bound s1 s Hper Htb Hfirst Hreach.
+  induction Hreach as [|s1 s2 s3 _ IH Hstep]; [exact Hfirst |].
+  specialize (IH Hfirst); revert IH.
+  destruct Hstep as [s s' Hover Hstep | s s' Hheld Hstep Harrival | s Hheld Hcycle]; intro IH.
+  - assert (Hon : krq_now s <= krq_now s') by (destruct Hstep; simpl; lia).
+    rewrite Nat.min_l in IH by lia; rewrite Nat.min_l by lia.
+    exact (krq_step_keeps_the_invariant _ _ _ _ Hper Htb IH
+      (krq_counted_step _ _ _ _ _ Hover Hstep)).
+  - assert (Hon : krq_now s' = krq_now s)
+      by (revert Harrival; destruct Hstep; simpl; intro Harrival; lia).
+    rewrite Nat.min_r in IH by lia; rewrite Hon, Nat.min_r by lia.
+    exact (krq_step_keeps_the_invariant _ _ _ _ Hper Htb IH
+      (krq_counted_step _ _ _ _ _ (le_n _) Hstep)).
+  - cbn [krq_now].
+    rewrite Nat.min_r in IH by lia; rewrite Nat.min_r by lia.
+    destruct IH as [Hi1 [Hi2 [Hlp [Hcons [_ Hwait]]]]].
+    unfold krq_invariant; cbn - [Nat.max Nat.sub krq_raise_at_tick_entries
+      krq_any_unraised_at_tick_b] in *.
+    split; [exact Hi1 | split; [exact Hi2 | split; [lia | split; [| split]]]].
+    + unfold krq_raise_at_tick_entries; rewrite !length_map in *; exact Hcons.
+    + rewrite Hcycle; intro Hc; discriminate.
+    + intros e Hin; apply in_map_iff in Hin as [e1 [Heq Hin]]; subst e.
+      unfold krq_raise_at_tick_entries in Hin.
+      apply in_map_iff in Hin as [e0 [Heq Hin]]; subst e1.
+      destruct (Hwait _ (in_map (krq_entry_from (krq_now s)) _ _ Hin))
+        as [Ha [_ [_ [Hnr [Hrr _]]]]].
+      cbn - [Nat.max Nat.sub krq_any_unraised_at_tick_b] in *.
+      split; [lia | split; [lia | split; [lia | split; [| split]]]].
+      * intro Hk; rewrite (Hnr Hk); reflexivity.
+      * intro Hre; left; destruct (ke_raised e0) eqn:Hre0.
+        -- destruct (Hrr eq_refl) as [Hw | Hc]; [rewrite Hw; reflexivity | congruence].
+        -- destruct (ke_kind e0) eqn:Hk0; try discriminate.
+           rewrite (krq_any_unraised_at_tick_true _ e0 Hin Hk0 Hre0); apply orb_true_r.
+      * split; [lia | split; [intros; lia | lia]].
+Qed.
+
+(** Rows that a start holds until [held] wait at most that much longer than
+    every bound above. *)
+Theorem krq_a_held_start_adds_at_most_the_hold :
+  forall held period turn_bound first_interval rows s e,
+    period >= 1 -> turn_bound >= 1 ->
+    1 <= first_interval -> first_interval <= period ->
+    krq_held_reachable held period turn_bound (krq_started rows first_interval) s ->
+    In e (krq_waiting s) ->
+    krq_now s - ke_arrived e <= held + krq_age_bound period turn_bound (ke_kind e).
+Proof.
+  intros held period turn_bound first_interval rows s e Hper Htb H1 H2 Hreach Hin.
+  assert (Hstart : krq_invariant period turn_bound
+    (krq_counted_from (Nat.min held (krq_now (krq_started rows first_interval)))
+       (krq_started rows first_interval))).
+  { change (krq_now (krq_started rows first_interval)) with 0.
+    rewrite Nat.min_0_r, krq_counted_from_the_start.
+    exact (krq_reachable_keeps_the_invariant _ _ _ _ Hper Htb
+      (krq_the_first_state_keeps_the_invariant _ _ _ H1 H2)
+      (krq_a_start_is_reached _ _ _ _)). }
+  destruct (krq_a_held_start_keeps_the_invariant _ _ _ _ _ Hper Htb Hstart Hreach)
+    as [_ [_ [_ [_ [_ Hwait]]]]].
+  destruct (Hwait _ (in_map (krq_entry_from _) _ _ Hin))
+    as [Ha [_ [Hcarry [_ [_ [Hnow [_ Htick]]]]]]].
+  cbn - [Nat.max Nat.min Nat.sub] in *.
+  unfold krq_age_bound; destruct (ke_kind e) eqn:Hk.
+  - pose proof (Hnow eq_refl); lia.
+  - pose proof (Htick eq_refl); lia.
+  - lia.
+Qed.
+
+(** The hold belongs in that bound. A row that wakes at once and was saved before
+    the start grows older than one running turn when the hold is longer than one. *)
+Theorem bug_krq_a_start_delay_holds_waiting_rows :
+  forall held period turn_bound first_interval src,
+    turn_bound < held ->
+    exists s e,
+      krq_held_reachable held period turn_bound (krq_started [(Krq_now, src)] first_interval) s /\
+      In e (krq_waiting s) /\ ke_kind e = Krq_now /\
+      turn_bound < krq_now s - ke_arrived e.
+Proof.
+  intros held period turn_bound first_interval src Hlong.
+  set (at_moment := fun moment =>
+    mk_krq_state moment [mk_krq_entry 1 Krq_now src 0 true] 1 0 true
+      Krq_sleeping 0 false Kcause_idle 0 first_interval).
+  assert (Hheld : forall moment, moment <= held ->
+    krq_held_reachable held period turn_bound (at_moment 0) (at_moment moment)).
+  { induction moment as [|moment IH]; intro Hle; [apply Krq_held_refl |].
+    eapply Krq_held_trans; [apply IH; lia |].
+    refine (Krq_held_tick held period turn_bound (at_moment moment) _ eq_refl).
+    simpl; lia. }
+  exists (at_moment (S turn_bound)), (mk_krq_entry 1 Krq_now src 0 true).
+  split; [apply Hheld; lia |].
+  split; [left; reflexivity |].
+  split; [reflexivity |].
+  simpl; lia.
 Qed.
 
 Inductive krq_bug_missed_wake (p tb : nat) : krq_state -> krq_state -> Prop :=

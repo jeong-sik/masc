@@ -284,6 +284,14 @@ Claude Code 세션을 가진 Keeper 만 들어간다. 다른 runtime 의 토큰�
 - #54338 의 규칙(끝까지 돈 예약 턴이 주기 경계를 채움)은 그대로다.
 - 그러면 Keeper 마다 시계가 틱 하나로 모인다. 예약만 자기 시각을 따로 가진다.
 
+**서버가 뜰 때.**
+- 모든 Keeper 가 한꺼번에 살아난다. 그래서 스스로 깨는 첫 턴을 그 Keeper 의 다음 틱 경계로 미룬다. 틱까지 미루는 것은 이 턴 하나다.
+- 큐에 남아 있던 입력은 자기 종류대로 깨운다. `Now` 는 바로, `At_tick` 은 다음 경계에 턴을 열고, `Carry` 는 다음에 열리는 턴에 실린다.
+- 턴은 열 때 정한 도구를 끝까지 쓴다. 그래서 첫 턴은 그 Keeper 가 읽는 Add-on 이 뜰 때까지 기다린다. 끝내 뜨지 않는 Add-on 은 두 번째 틱 경계까지만 기다린다.
+- 어느 Keeper 가 어느 Add-on 을 읽는지는 서버가 선언을 한 번 다 훑어야 안다. 그때까지는 모든 Keeper 가 기다린다.
+- 기다리는 동안 온 승인은 그 승인을 기다리던 요청에 바로 넘긴다. 이 일에는 턴이 필요 없다.
+- Keeper 하나를 새로 띄우거나 다시 띄우면 첫 사이클을 바로 돈다.
+
 **쉬는 간격.**
 - 반응이 없을 때 Keeper 가 스스로 깨는 간격은 시작값에서 두 배씩 늘어 상한에서 멈춘다. 기본은 30분 → 1시간 → 2시간이다(§1.1-5).
 - 루프는 간격이 아니라 다음 도래 시각을 들고 있는다. 그 시각은 사이클이 끝날 때 정한다.
@@ -357,6 +365,8 @@ Claude Code 세션을 가진 Keeper 만 들어간다. 다른 runtime 의 토큰�
 - 나이 상한 셋은 하나씩 낮추면 정상 모델에서도 깨진다. 상한이 실제로 닿는 값이라는 뜻이다.
 - `Carry` 의 상한이 「간격의 상한과 턴 하나」인 까닭: 주기 경계는 그 경계에서 연 턴이 끝날 때 채워진다. 그 턴이 입력을 가져간 직후 온 `Carry` 는 턴이 끝난 뒤 간격 하나를 더 기다린다.
 - 간격이 `1 <= interval <= period` 범위에서 어떻게 바뀌든, 임의의 `period >= 1`, `turn_bound >= 1`과 무경계 입력 수·출처 수에 대해 `krq_safety_invariant_unbounded`가 공리 없이 증명한다.
+- 서버가 뜬 순간부터도 같다. 남아 있던 입력은 몇 개든 그 순간에 하나씩 들어온 것과 같다(`krq_a_start_keeps_every_bound`).
+- 서버가 뜬 뒤 정해진 시각까지 아무 턴도 열지 않으면, 상한은 길어야 그 시각만큼 늘어난다(`krq_a_held_start_adds_at_most_the_hold`). Add-on 을 기다리는 첫 턴(§4.4)이 이 경우이고, 그 시각은 늦어도 두 번째 틱 경계다.
 
 ### 5.3 일부러 심은 결함과 반례 정리
 
@@ -367,6 +377,7 @@ Claude Code 세션을 가진 Keeper 만 들어간다. 다른 runtime 의 토큰�
 | `bug_krq_missed_wake_and_now_waits_and_unraised_turn` | 깨우기 신호 유실 / `Now` 경계 대기 / 미상승 입력에 대한 턴 개시 | `RaisedRoutable`, `NowRoutable`, `TurnHasCause` |
 | `bug_krq_claim_one_source_and_one_turn_per_tick` | 가장 오래된 출처만 claim / 남은 입력의 깨우기까지 상실 | `AtTickAgeBound`, `RaisedRoutable` |
 | `bug_krq_periodic_skips_carry_and_interval_past_cap` | 주기 사이클이 `Carry`를 두고 경계 소비 / 턴 종료 시 간격이 `period` 초과 | `CarryAgeBound` |
+| `bug_krq_a_start_delay_holds_waiting_rows` | 서버가 뜬 뒤 턴 하나보다 오래 아무 턴도 열지 않음 | `NowAgeBound` |
 
 - `bug_krq_claim_one_source_and_one_turn_per_tick` 는 §4.3 선행 조건의 근거다.
   - 반례: `Carry` 입력(출처 1)과 `At_tick` 입력(출처 2)이 같이 기다릴 때 경계 뒤 턴이 출처 1 만 가져가면 다음 경계에서 `At_tick` 입력의 나이가 `max(1, turn_bound)`를 넘는다.
@@ -376,7 +387,7 @@ Claude Code 세션을 가진 Keeper 만 들어간다. 다른 runtime 의 토큰�
 
 ### 5.4 검증 결과
 
-`bash proofs/verify.sh`(고정 `Coq 8.20.1` 컨테이너)가 `krq_safety_invariant_unbounded`와 위 반례 정리 3건이 모두 `Closed under the global context`(공리 0개)임을 확인한다. 임의의 자연수 `period >= 1`, `turn_bound >= 1`과 무경계 시각·입력·출처에 대해 성립한다.
+`bash proofs/verify.sh`(고정된 Rocq 컨테이너)가 `krq_safety_invariant_unbounded`, `krq_a_start_keeps_every_bound`, `krq_a_held_start_adds_at_most_the_hold`와 위 반례 정리가 모두 `Closed under the global context`(공리 0개)임을 확인한다. 임의의 자연수 `period >= 1`, `turn_bound >= 1`과 무경계 시각·입력·출처에 대해 성립한다.
 
 ### 5.5 구현이 지킬 것
 

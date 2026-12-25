@@ -586,6 +586,14 @@ let provider_keys =
   ] @ acp_exclusive_option_keys
 ;;
 
+(* A key that nothing reads any more, and that MASC itself wrote into the file.
+   A file that still holds one is read with a warning, so the server starts
+   after an upgrade. *)
+let retired_provider_key = function
+  | "healthcheck" -> true
+  | _ -> false
+;;
+
 let parse_provider ~home (id : string) (tbl : Otoml.t)
   : (Runtime_schema.provider, parse_error list) result
   =
@@ -594,6 +602,13 @@ let parse_provider ~home (id : string) (tbl : Otoml.t)
   let* () =
     match tbl with
     | Otoml.TomlTable entries | Otoml.TomlInlineTable entries ->
+      let retired, entries =
+        List.partition (fun (key, _) -> retired_provider_key key) entries
+      in
+      List.iter
+        (fun (key, _) ->
+           Log.Runtime.warn "runtime_toml: %s.%s is no longer used; it can be deleted" path key)
+        retired;
       (match unknown_table_keys ~path ~expected:provider_keys entries with
        | [] -> Ok ()
        | errors -> Error errors)

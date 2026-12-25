@@ -8,8 +8,7 @@
 [0.89.0에서 0.90.0으로 올리기](upgrade-0.89-to-0.90.ko.md)의 것을 이름만 바꿔 씁니다. 그 안내의
 1단계와 3단계는 하지 않습니다.
 
-1. **0.91.0이 도는 동안** [masc 밖의 앱과 감시 도구](#masc-밖의-앱과-감시-도구)와
-   [모델 계정의 `healthcheck`](#모델-계정의-healthcheck)를 봅니다.
+1. **0.91.0이 도는 동안** [masc 밖의 앱과 감시 도구](#masc-밖의-앱과-감시-도구)를 봅니다.
 2. **멈추고 백업합니다.** [0.90 안내의 준비](upgrade-0.89-to-0.90.ko.md#준비)에서 [준비-1]과
    [준비-2]를, [2단계](upgrade-0.89-to-0.90.ko.md#2-멈추고-백업하기)를 모두 실행합니다. 두 곳을 바꿉니다.
    - [준비-2]의 `TAG=v0.90.0`은 `TAG=v0.92.0`으로.
@@ -91,20 +90,8 @@ diff -U0 -F '^[a-z]' schema-v0.91.0.graphql schema-v0.92.0.graphql | grep -E '^(
 
 ## 모델 계정의 `healthcheck`
 
-**`runtime.toml`에 `healthcheck`가 있으면 0.92.0을 켜기 전에 지웁니다** (#62928). 남아 있으면 서버가 파일
-전체를 거절하고 설정 모드로 켜져, Keeper가 턴을 시작하지 못합니다. [검사-1]은 이것을
-`unknown [providers.<계정>] key "healthcheck"`로 거절하지만, `masc restart`는 보지 않고 서버를 바꿉니다.
-직접 적은 적이 없어도 봅니다. GLM Coding Plan, Ollama, Ollama Cloud, OpenCode Go, OpenRouter, DeepSeek API,
-Tinker 계정은 연결할 때 0.91.0까지의 서버가 스스로 적었습니다.
-
-아래 명령이 고칠 줄을 찾습니다. `BASE`에는 작업 공간의 경로를 적습니다. 아무것도 나오지 않으면 이 절은
-끝입니다.
-
-```sh
-BASE=/path/to/workspace
-grep -n healthcheck "$BASE/.masc/config/runtime.toml"
-```
-
-`[providers.<계정>.healthcheck]` 줄과 그 아래의 `path`나 `url` 줄을 지웁니다. `healthcheck = { … }`처럼 한 줄로
-적었으면 그 줄을 지웁니다. 0.91.0에도 없어도 되는 값이라, 서버를 끄기 전에 지워도 됩니다. 이 주소는 서비스가
+**`runtime.toml`의 `[providers.<계정>.healthcheck]`는 이제 쓰지 않습니다. 지워도 됩니다** (#62928). 남아 있어도
+서버는 그대로 켜지고, 파일을 읽을 때 로그에 `providers.<계정>.healthcheck is no longer used; it can be deleted`를
+남깁니다. 직접 적은 적이 없어도 있을 수 있습니다. GLM Coding Plan, Ollama, Ollama Cloud, OpenCode Go,
+OpenRouter, DeepSeek API, Tinker 계정은 연결할 때 0.91.0까지의 서버가 스스로 적었습니다. 이 주소는 서비스가
 답하는지 볼 때만 쓰였고, 0.92.0은 그 요청을 보내지 않습니다.

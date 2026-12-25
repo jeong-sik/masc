@@ -23,7 +23,6 @@ let evidence
   ; turn_finished
   ; event_queue_ack_seen
   ; event_queue_cancelled_seen
-  ; stimulus_recorded_at = None
   ; turn_started_recorded_at = None
   ; turn_finished_recorded_at = None
   ; event_queue_ack_recorded_at = None

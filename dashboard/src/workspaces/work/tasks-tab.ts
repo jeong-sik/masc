@@ -1,7 +1,6 @@
 /** Work → Tasks. A link can also reach a read-only Task in the archive. */
 import { html } from '../../lib/html'
 import {
-  Fragment,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -1016,34 +1015,31 @@ export function TasksTab(props: TasksTabProps) {
           keyboardNavigation=${true}
           getItemKey=${(t: TaskItem) => t.id}
           selectedKey=${selectedTaskKey}
-          empty=${html`<${Fragment}>
-            ${tasksCurrent && html`
-              <div className="wk-detail-pad">
-                <span className="dtable-absent">${omittedHere > 0
-                  ? '표시 범위에 해당하는 Task가 없습니다.'
-                  : '조건에 맞는 Task가 없습니다.'}</span>
-                ${idQuery !== '' && html`
-                  <div className="wk-actions wk-mt-1">
-                    <button
-                      type="button"
-                      className="btn-ghost wk-btn-compact"
-                      data-testid="task-find-by-id"
-                      data-opens-detail
-                      onClick=${() => {
-                        // The route can already name this id while another row is
-                        // selected, and navigating to the same path changes nothing.
-                        setSelectedTaskId(idQuery)
-                        props.onNavigate(entityPath(ROUTE.workTasks, idQuery))
-                      }}
-                    >
-                      「${idQuery}」를 Task ID 로 보관함까지 찾기
-                    </button>
-                  </div>
-                `}
-              </div>
-            `}
-            ${readState}
-          <//>`}
+          empty=${tasksCurrent && html`
+            <div className="wk-detail-pad">
+              <span className="dtable-absent">${omittedHere > 0
+                ? '표시 범위에 해당하는 Task가 없습니다.'
+                : '조건에 맞는 Task가 없습니다.'}</span>
+              ${idQuery !== '' && html`
+                <div className="wk-actions wk-mt-1">
+                  <button
+                    type="button"
+                    className="btn-ghost wk-btn-compact"
+                    data-testid="task-find-by-id"
+                    data-opens-detail
+                    onClick=${() => {
+                      // The route can already name this id while another row is
+                      // selected, and navigating to the same path changes nothing.
+                      setSelectedTaskId(idQuery)
+                      props.onNavigate(entityPath(ROUTE.workTasks, idQuery))
+                    }}
+                  >
+                    「${idQuery}」를 Task ID 로 보관함까지 찾기
+                  </button>
+                </div>
+              `}
+            </div>
+          `}
           renderItem=${(t: TaskItem) => html`
             <button
               type="button"
@@ -1066,7 +1062,7 @@ export function TasksTab(props: TasksTabProps) {
             </button>
           `}
         />
-      ${filteredTasks.length > 0 && readState}
+      ${readState}
     </div>
   `
 

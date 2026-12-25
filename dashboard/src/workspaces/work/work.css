@@ -63,6 +63,11 @@
   flex: none;
 }
 
+/* What follows an empty list, its read state, stands right under what it says. */
+.wk-pane-col > .vlist[data-empty] {
+  flex: 0 0 content;
+}
+
 /* On a phone the list's card ends at its last row, up to the room the page
    leaves, and then the pane scrolls: a queue of one item is one row, not a row
    atop an empty panel. Only while the list is shown; the hidden list keeps its

@@ -883,6 +883,22 @@ describe('workspaces/work', () => {
       expect(container.querySelector('[role="alert"]')).toBeNull()
     })
 
+    it('keeps the focus on the button when a list without rows gets some', async () => {
+      goalsReply = () => gqlGoals([])
+      openTab()
+      await vi.waitFor(() => expect(container.textContent).toContain('표시할 목표가 없습니다.'))
+      goalsReply = () => jsonResponse({ errors: [{ message: 'Goal store offline' }] })
+      await rereadScreen()
+      await vi.waitFor(() => expect(rereadButton()).not.toBeNull())
+
+      goalsReply = () => gqlGoals([gqlGoal({ id: 'g', title: 'Read once' })])
+      const again = rereadButton()
+      again?.focus()
+      pressReread()
+      await vi.waitFor(() => expect(container.textContent).toContain('Read once'))
+      expect(document.activeElement).toBe(again)
+    })
+
     it('keeps the list a reread could not replace, and says the reread failed', async () => {
       openTab()
       await vi.waitFor(() => expect(container.textContent).toContain('Read once'))
@@ -1576,7 +1592,9 @@ describe('workspaces/work', () => {
       await flushUi()
       expect(container.textContent).toContain('Observed Goal')
       expect(container.textContent).not.toContain('+ 새 목표')
-      expect(container.textContent).not.toContain('검증 다시 읽기')
+      const verdicts = container.querySelector('[aria-label="연결 Task 검증 판정"]')
+      expect(verdicts?.textContent).toContain('이 서버는 검증 대기열을 제공하지 않습니다.')
+      expect(verdicts?.querySelector('button')).toBeNull()
       expect(container.querySelector('[aria-label="목표 단계 전환"]')).toBeNull()
       expect(container.querySelector('[aria-label="목표 최종 완료 확인"]')).toBeNull()
 

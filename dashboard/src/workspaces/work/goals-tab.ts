@@ -11,7 +11,6 @@
 
 import { html } from '../../lib/html'
 import {
-  Fragment,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -1045,7 +1044,7 @@ export function GoalsTab(props: GoalsTabProps) {
         </form>
       `}
 
-      ${goalRead === null ? readState : html`
+      ${goalRead !== null && html`
             <${VirtualList}
               scrollParent=${isPhoneOnItsSide.value}
               items=${filteredGoals}
@@ -1055,14 +1054,11 @@ export function GoalsTab(props: GoalsTabProps) {
               keyboardNavigation=${true}
               getItemKey=${(g: GoalItem) => g.id}
               selectedKey=${selectedGoal?.id ?? null}
-              empty=${html`<${Fragment}>
-                ${goalsCurrent && html`<div className="wk-detail-pad"><span className="dtable-absent">${goals.length > 0
-                  // Goals were read and the filter or search left none: say so,
-                  // so an empty list is not read as no Goals at all.
-                  ? `읽은 목표 ${goals.length}건 중 조건에 맞는 것이 없습니다.`
-                  : goalRead.rejectedCount > 0 ? '읽은 범위에 표시할 목표가 없습니다.' : '표시할 목표가 없습니다.'}</span></div>`}
-                ${readState}
-              <//>`}
+              empty=${goalsCurrent && html`<div className="wk-detail-pad"><span className="dtable-absent">${goals.length > 0
+                // Goals were read and the filter or search left none: say so,
+                // so an empty list is not read as no Goals at all.
+                ? `읽은 목표 ${goals.length}건 중 조건에 맞는 것이 없습니다.`
+                : goalRead.rejectedCount > 0 ? '읽은 범위에 표시할 목표가 없습니다.' : '표시할 목표가 없습니다.'}</span></div>`}
               renderItem=${(g: GoalItem) => html`
                 <button
                   type="button"
@@ -1096,7 +1092,7 @@ export function GoalsTab(props: GoalsTabProps) {
               `}
             />
           `}
-      ${filteredGoals.length > 0 && readState}
+      ${readState}
     </div>
   `
 

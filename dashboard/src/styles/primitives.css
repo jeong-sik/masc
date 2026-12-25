@@ -130,6 +130,11 @@
   contain: content;
 }
 
+/* Without rows a list may be as tall as what it says in their place. */
+.vlist[data-empty] {
+  contain: content;
+}
+
 .vlist :focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: -2px;

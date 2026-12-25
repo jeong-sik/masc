@@ -18,7 +18,6 @@ import { isDismissEscape, isEditableTarget, isImeComposing, preventRepeatedEnter
 import { useSettled } from '../../lib/settled-press'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
 import {
-  Fragment,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -1640,12 +1639,9 @@ export function InboxTab(props: WorkspaceViewProps) {
         keyboardNavigation=${true}
         getItemKey=${(e: InboxEntry) => e.key}
         selectedKey=${selectedKey}
-        empty=${html`<${Fragment}>
-          ${filterShown && html`<div className="wk-detail-pad"><span className="dtable-absent">${normalizedSearch !== '' && baseEntries.length > 0
-            ? '검색 조건에 맞는 항목이 없습니다.'
-            : '처리가 필요한 항목이 없습니다.'}</span></div>`}
-          ${readState}
-        <//>`}
+        empty=${filterShown && html`<div className="wk-detail-pad"><span className="dtable-absent">${normalizedSearch !== '' && baseEntries.length > 0
+          ? '검색 조건에 맞는 항목이 없습니다.'
+          : '처리가 필요한 항목이 없습니다.'}</span></div>`}
         renderItem=${(entry: InboxEntry) => {
           const badgeLabel = entry.kind === 'tool_approval'
             ? 'Tool Approval'
@@ -1700,7 +1696,7 @@ export function InboxTab(props: WorkspaceViewProps) {
           `
         }}
       />
-      ${filteredEntries.length > 0 && readState}
+      ${readState}
     </div>
   `
 

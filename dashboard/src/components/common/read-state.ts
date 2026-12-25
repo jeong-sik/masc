@@ -1,8 +1,9 @@
 /**
  * What the reads behind a list came to, once that is not "answered in time", and the button that reads again.
  *
- * A list follows the server by itself, so the button stands here and in no toolbar. Put after the last row, the
- * strip moves none of them; while there is no row, it goes where the list would be.
+ * A list follows the server by itself, so the button stands here and in no toolbar. Put after the list, the strip
+ * moves no row. A screen draws it in one place, whether there are rows or not: one that is drawn anew somewhere else
+ * loses the focus of the person who pressed its button.
  */
 import { useRef, useState, type ReactElement } from 'react'
 import { READ_LATE_AFTER_MS, useStayedTrue } from '../../core/late-read'

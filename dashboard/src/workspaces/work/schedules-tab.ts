@@ -369,7 +369,7 @@ function ScheduleLedger({ scope, link, onNavigate }: {
         </div>
       </div>
 
-      ${schedules?.state !== 'available' ? readState : html`<${Fragment}>
+      ${schedules?.state === 'available' && html`<${Fragment}>
         <${ScheduleScopeSummary} page=${schedules} />
         ${schedules.truncated && html`
           <div className="wk-notice wk-notice--warn wk-inset" role="note">
@@ -386,16 +386,13 @@ function ScheduleLedger({ scope, link, onNavigate }: {
           keyboardNavigation=${true}
           getItemKey=${scheduleKey}
           selectedKey=${selectedSchedule ? scheduleKey(selectedSchedule) : null}
-          empty=${html`<${Fragment}>
-            ${schedulesCurrent && html`
-              <div className="wk-detail-pad"><span className="dtable-absent">${normalizedSearch !== '' && rows.length > 0 && filteredRows.length === 0
-                ? '검색 조건에 맞는 예약이 없습니다.'
-                : schedules.totalCount > 0
-                  ? '이 페이지에 표시할 예약이 없습니다. 이전 페이지를 확인해 주세요.'
-                  : schedulesActiveOnly ? '활성 예약이 없습니다.' : '기록된 예약 이력이 없습니다.'}</span></div>
-            `}
-            ${readState}
-          <//>`}
+          empty=${schedulesCurrent && html`
+            <div className="wk-detail-pad"><span className="dtable-absent">${normalizedSearch !== '' && rows.length > 0 && filteredRows.length === 0
+              ? '검색 조건에 맞는 예약이 없습니다.'
+              : schedules.totalCount > 0
+                ? '이 페이지에 표시할 예약이 없습니다. 이전 페이지를 확인해 주세요.'
+                : schedulesActiveOnly ? '활성 예약이 없습니다.' : '기록된 예약 이력이 없습니다.'}</span></div>
+          `}
           renderItem=${(s: ScheduleRow, index: number) => {
             const at = s.nextDueAt ?? s.dueAt
             const day = scheduleDate(at)
@@ -425,8 +422,8 @@ function ScheduleLedger({ scope, link, onNavigate }: {
             </div>
           `}}
         />
-        ${filteredRows.length > 0 && readState}
       <//>`}
+      ${readState}
       ${/* The finished schedules it clears are in this view, and clearing them stays with a wide screen. */
         !mobile && !schedulesActiveOnly && canPruneSchedules && html`
         <div className="wk-actions wk-inset">

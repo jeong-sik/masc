@@ -180,12 +180,14 @@ in a larger settings file.
 | --- | --- | --- | --- |
 | Connect a second Claude Code subscription | 12 presses, 2 fields | 4 presses | 3 presses, 1 field |
 | Add a GLM key and use its model | 11 presses, 2 fields | 4 presses, 1 field | 4 presses, 2 fields |
-| Add a model with its context and effort | 11 presses, 2 fields | 7 presses, 1 field | 15 presses, 2 fields |
+| Add a model with its context and effort | 11 presses, 2 fields | 7 presses, 1 field | 7 presses, 1 field |
 | Have every Keeper try A, then B, then C | 11 presses, 5 fields | 7 presses | 12 presses, 3 fields |
 | Move one Keeper to another order | 6 presses | 3 presses | 5 presses, 1 field |
 | See why a Keeper answers with this model | 9 presses, 2 fields | 2 presses | 2 presses, 1 field |
 | See which accounts rest and until when | 7 presses | 1 press | 2 presses |
 | Replace a model everywhere | 68 lines by hand | 5 presses | 5 presses, 1 field |
+
+In the terminal the model, its effort and its context are one line: `sol high 200k`.
 
 MASC does not choose a model by price, difficulty or benchmark. It follows your
 order. A new workspace caps contexts at 400,000 tokens, which you can change on

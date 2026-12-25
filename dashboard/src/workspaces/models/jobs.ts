@@ -75,20 +75,20 @@ function JobMenu({ job, onLength }: { readonly job: ModelJob; readonly onLength:
   `
 }
 
-function JobRow({ job, stuck, isFolded, isLinked, title }: {
+/** Brings the title of a row into sight with the focus on it, once a person asked for the row. */
+function goToRow(title: HTMLHeadingElement | undefined) {
+  title?.focus({ preventScroll: true })
+  title?.scrollIntoView({ block: 'center' })
+}
+
+function JobRow({ job, stuck, isFolded, title }: {
   readonly job: ModelJob
   /** Why nobody does it now. */
   readonly stuck: string | null
   readonly isFolded: boolean
-  /** Whether a link on another screen led to it. */
-  readonly isLinked: boolean
   readonly title: Ref<HTMLHeadingElement>
 }) {
   const { mayChange, canChange, change } = useModels()
-  const row = useRef<HTMLLIElement | null>(null)
-  useEffect(() => {
-    if (isLinked) row.current?.scrollIntoView({ block: 'center' })
-  }, [isLinked])
   const [writes, setWrites] = useState(false)
   // Whether the steps of the default order are laid out here, for the first of them to be changed.
   const [chooses, setChooses] = useState(false)
@@ -96,7 +96,7 @@ function JobRow({ job, stuck, isFolded, isLinked, title }: {
   const words = jobWords(job.name)
   const about = [job.description, words.about && resolveCopy(words.about)].filter(Boolean).join(' ')
   return html`
-    <li ref=${row} className="mdl-job" data-testid="models-job" data-undone=${isUndone(job) || undefined} hidden=${isFolded} data-off=${job.enabled ? undefined : 'true'}>
+    <li className="mdl-job" data-testid="models-job" data-undone=${isUndone(job) || undefined} hidden=${isFolded} data-off=${job.enabled ? undefined : 'true'}>
       <div>
         <h3 ref=${title} tabIndex=${-1}>${resolveCopy(words.name)}</h3>
         ${about && html`<p className="mdl-hint">${about}</p>`}
@@ -231,6 +231,9 @@ export function Jobs({ linked }: {
   /** The rows that asked for a person, or a person asked for, since the screen was opened. None goes away under their hands. */
   const [asked, setAsked] = useState<ReadonlySet<Spot>>(new Set())
   const titles = useRef(new Map<Spot, HTMLHeadingElement>())
+  useEffect(() => {
+    if (linked !== undefined) goToRow(titles.current.get(`job ${linked}`))
+  }, [linked])
   if (shown.jobs.length === 0 && shown.media.length === 0) return null
   const idle = stored.jobs.filter((job) => waitsForAnOrder(stored, job))
   const jobs = shown.jobs.filter((job) => !idle.some(({ name }) => name === job.name))
@@ -244,7 +247,7 @@ export function Jobs({ linked }: {
         name: resolveCopy(jobWords(job.name).name),
         about: job.description ?? null,
         asks: isLinked || noteSpot === spot || wantsModel(job) || stored.jobs.some((entry) => entry.name === job.name && isUndone(entry)),
-        draw: (isFolded, title) => html`<${JobRow} key=${spot} job=${job} stuck=${stuck} isFolded=${isFolded} isLinked=${isLinked} title=${title} />`,
+        draw: (isFolded, title) => html`<${JobRow} key=${spot} job=${job} stuck=${stuck} isFolded=${isFolded} title=${title} />`,
       }
     }),
     ...shown.media.map((media): Row => {
@@ -271,9 +274,7 @@ export function Jobs({ linked }: {
   /** Shows the row a person asked for by its name. The button that was pressed is gone then, so the focus goes to the title of the row. */
   const call = (spot: Spot) => {
     flushSync(() => setAsked(new Set([...asked, spot])))
-    const title = titles.current.get(spot)
-    title?.focus({ preventScroll: true })
-    title?.scrollIntoView({ block: 'center' })
+    goToRow(titles.current.get(spot))
   }
   return html`
     <section className="mdl-jobs" aria-labelledby="mdl-jobs-title">

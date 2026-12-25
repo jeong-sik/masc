@@ -315,7 +315,9 @@ it('shows the job that a link leads to, also one that is off', () => {
   render(html`<${Scene} linkedJob="atlas/check" />`)
   const rows = screen.getAllByTestId('models-job')
   expect(rows.map((row) => !row.hidden)).toEqual([false, true])
-  expect(scrolled.mock.contexts).toEqual([rows[1]])
+  const title = screen.getByRole('heading', { name: 'atlas/check' })
+  expect(scrolled.mock.contexts).toEqual([title])
+  expect(document.activeElement).toBe(title)
   scrolled.mockRestore()
 })
 

@@ -20,6 +20,7 @@ let bindings : (string * Masc_domain.tool_schema) list =
   ; "masc_gc", gc
   ; "masc_sandbox_volume_gc", sandbox_volume_gc
   ; "masc_sandbox_volume_choose_again", sandbox_volume_choose_again
+  ; "masc_sandbox_old_volumes", sandbox_old_volumes
   ; "masc_keeper_waiting_inventory", keeper_waiting_inventory
   ; "masc_messages", messages
   ; "masc_pause_status", pause_status

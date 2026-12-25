@@ -528,7 +528,6 @@ enum CandleUnattributedReason {
 
 type CheckHarnessUpload {
   sha256: String!
-  bytes: Int!
 }
 
 enum CheckRunCancel {
@@ -5353,7 +5352,6 @@ type PatchbayAddonPort {
   installationId: String!
   enabled: Boolean!
   title: String!
-  description: String
   outputs: [String!]!
   actions: [String!]!
   inPorts: [String!]!
@@ -5372,8 +5370,6 @@ type PatchbayCable {
   fromJack: String!
   fromJackProduced: Boolean!
   toJack: String!
-  from: PatchbayOutJackParts!
-  to: PatchbayInJackParts!
   wake: PatchbayWakeMode!
   whenFilter: String!
   excludeActor: Boolean!
@@ -5391,8 +5387,6 @@ enum PatchbayCableGeometry {
 }
 
 type PatchbayCablePassage {
-  deliveredCount: Int!
-  alreadyHeldCount: Int!
   undelivered: [PatchbayUndelivered!]!
   waiting: PatchbayCableWaiting
 }
@@ -5631,28 +5625,7 @@ type PatchbayDraftView {
   patch: PatchbayPatch!
 }
 
-type PatchbayGoalProducerFileUnreadable {
-  detail: String!
-}
-
-union PatchbayGoalProducerHold = PatchbayGoalProducerFileUnreadable | PatchbayGoalProducerLedgerUnreadable | PatchbayGoalProducerPassRaised
-
-type PatchbayGoalProducerLedgerUnreadable {
-  detail: String!
-  since: Float!
-}
-
-type PatchbayGoalProducerPassRaised {
-  detail: String!
-  since: Float!
-}
-
 type PatchbayGoalThroughput {
-  activeGoalCount: Int!
-  patchedGroupCount: Int!
-  idleVoiceCount: Int!
-  busyVoiceCount: Int!
-  activeCableCount: Int!
   linkedGoalIds: [String!]!
 }
 
@@ -5692,28 +5665,6 @@ type PatchbayGroupMember {
   status: PatchbayMemberStatus!
 }
 
-type PatchbayInJackParts {
-  module: PatchbayModuleAddr!
-  port: PatchbayInPort!
-  argument: String
-  quorum: Int
-}
-
-enum PatchbayInPort {
-  KEEPER_INBOX
-  GROUP_DISPATCH_ONE
-  GROUP_ROUTE_OWNER
-  GROUP_BROADCAST
-  GROUP_QUORUM
-  FUSION_DELIBERATE
-  ADDON_REFRESH
-  ADDON_ACT
-  UTILITY_TRIGGER
-  WALK_RUN
-  CONNECTOR_TURN
-  CONNECTOR_REPLY
-}
-
 enum PatchbayLaneArchetype {
   GOAL
   PIPELINE
@@ -5731,14 +5682,6 @@ enum PatchbayMemberStatus {
   IDLE
   BUSY
   STOPPED
-}
-
-type PatchbayModuleAddr {
-  kind: PatchbayModuleKind!
-  address: String!
-  name: String
-  runId: String
-  installationId: String
 }
 
 enum PatchbayModuleKind {
@@ -5776,63 +5719,6 @@ type PatchbayOperatorPatch implements PatchbayPatchAuthority {
 type PatchbayOutJack {
   jack: String!
   produced: Boolean!
-  parts: PatchbayOutJackParts!
-}
-
-type PatchbayOutJackParts {
-  module: PatchbayModuleAddr!
-  port: PatchbayOutPort!
-  argument: String
-}
-
-enum PatchbayOutPort {
-  ALL
-  TURN_CLOSED
-  APPROVAL_REQUESTED
-  APPROVAL_APPROVED
-  APPROVAL_REJECTED
-  TASK_SUBMITTED
-  TASK_CREATED
-  TASK_CLAIMED
-  TASK_STARTED
-  TASK_DONE
-  TASK_CANCELLED
-  VERDICT_APPROVED
-  VERDICT_REJECTED
-  VERDICT_STOPPED
-  GROUP_ALL_IDLE
-  GOAL_PHASE_CHANGED
-  GOAL_EXECUTING
-  GOAL_VERIFYING
-  GOAL_AWAITING_CONFIRMATION
-  GOAL_COMPLETED
-  GOAL_BLOCKED
-  GOAL_PAUSED
-  GOAL_DROPPED
-  GOAL_CRITERION_REVIEWED
-  FUSION_SETTLED
-  FUSION_DEGRADED
-  BOARD_POST_PUBLISHED
-  BOARD_COMMENT_PUBLISHED
-  BOARD_UPVOTED
-  SCHEDULE_TICK
-  ADDON_OUTPUT
-  ADDON_ACTION_COMPLETED
-  TOOL_CALLED
-  TOOL_SUCCEEDED
-  TOOL_FAILED
-  UTILITY_FIRE
-  SWITCH_BRANCH
-  WALK_ANSWERED
-  WALK_BLOCKED
-  WALK_FAILED
-  CHECK_PASSED
-  CHECK_FAILED
-  CHECK_STOPPED
-  CHECK_INVALID
-  CONNECTOR_MESSAGE
-  OWNER_MENTION
-  CONNECTOR_ANSWER
 }
 
 type PatchbayOutsideTextRule {
@@ -5843,8 +5729,6 @@ type PatchbayOutsideTextRule {
 
 type PatchbayOwnedPatch implements PatchbayPatchAuthority {
   editable: Boolean!
-  owner: String!
-  mine: Boolean!
 }
 
 enum PatchbayPassageOutcome {
@@ -5938,10 +5822,8 @@ type PatchbaySnapshot {
   refusedTemplates: [PatchbayRefusedFile!]!
   availableTools: [PatchbayToolPort!]!
   availableAddons: [PatchbayAddonPort!]!
-  refusedAddons: [PatchbayRefusedFile!]!
   outJacks: [PatchbayOutJack!]!
   goalThroughput: PatchbayGoalThroughput!
-  goalProducerHold: PatchbayGoalProducerHold
   configuredKeeperNames: [String!]!
   outsideTextWriters: [String!]!
   outsideTextEffects: [String!]!
@@ -6030,7 +5912,6 @@ type PatchbayToolPort {
   toolName: String!
   category: PatchbayToolCategory!
   outPorts: [String!]!
-  outJacks: [PatchbayOutJack!]!
 }
 
 type PatchbayUndelivered {
@@ -6079,7 +5960,6 @@ type PatchbayUtility {
   fusionMember: String
   gate: String
   branches: [PatchbaySwitchBranch!]!
-  outJacks: [PatchbayOutJack!]!
 }
 
 enum PatchbayUtilityKind {

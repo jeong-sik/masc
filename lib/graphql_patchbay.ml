@@ -93,9 +93,6 @@ let make_fields (type ctx)
        ctx -> (Workspace_utils.config * Lane_addon_sources.access, Gql_field_error.t) result)
     :
     (ctx, unit) Schema.field list * (ctx, unit) Schema.field list =
-  let jack_parts : ctx Graphql_patchbay_jack_parts.types =
-    Graphql_patchbay_jack_parts.make_types ()
-  in
   let member_status_typ =
     Schema.enum "PatchbayMemberStatus"
       ~values:
@@ -163,10 +160,6 @@ let make_fields (type ctx)
             ~typ:(Schema.non_null Schema.bool)
             ~args:Arg.[]
             ~resolve:(fun _ (j : Offered_jacks.out_jack_view) -> j.produced)
-        ; Schema.field "parts"
-            ~typ:(Schema.non_null jack_parts.out_jack_parts_typ)
-            ~args:Arg.[]
-            ~resolve:(fun _ (j : Offered_jacks.out_jack_view) -> j.jack)
         ]
   in
   let out_jack_list_typ =
@@ -627,10 +620,6 @@ let make_fields (type ctx)
                  (Schema.list (Schema.non_null switch_branch_typ)))
             ~args:Arg.[]
             ~resolve:(fun _ (u : Graphql_patch_view.utility_view) -> u.Graphql_patch_view.branches)
-        ; Schema.field "outJacks"
-            ~typ:out_jack_list_typ
-            ~args:Arg.[]
-            ~resolve:(fun _ (u : Graphql_patch_view.utility_view) -> u.Graphql_patch_view.utility_out_jacks)
         ]
   in
   let cable_turn_typ =
@@ -667,15 +656,7 @@ let make_fields (type ctx)
   let cable_passage_typ =
     Schema.obj "PatchbayCablePassage"
       ~fields:
-        [ Schema.field "deliveredCount"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (p : Graphql_cable_passages.cable_passage_view) -> p.Graphql_cable_passages.delivered_count)
-        ; Schema.field "alreadyHeldCount"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (p : Graphql_cable_passages.cable_passage_view) -> p.Graphql_cable_passages.already_held_count)
-        ; Schema.field "undelivered"
+        [ Schema.field "undelivered"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null undelivered_typ)))
             ~args:Arg.[]
             ~resolve:(fun _ (p : Graphql_cable_passages.cable_passage_view) -> p.Graphql_cable_passages.undelivered)
@@ -706,14 +687,6 @@ let make_fields (type ctx)
             ~args:Arg.[]
             ~resolve:(fun _ (c : Graphql_patch_view.cable_view) ->
               Patchbay_first_class.in_jack_to_string c.Graphql_patch_view.to_jack)
-        ; Schema.field "from"
-            ~typ:(Schema.non_null jack_parts.out_jack_parts_typ)
-            ~args:Arg.[]
-            ~resolve:(fun _ (c : Graphql_patch_view.cable_view) -> c.Graphql_patch_view.from_jack)
-        ; Schema.field "to"
-            ~typ:(Schema.non_null jack_parts.in_jack_parts_typ)
-            ~args:Arg.[]
-            ~resolve:(fun _ (c : Graphql_patch_view.cable_view) -> c.Graphql_patch_view.to_jack)
         ; Schema.field "wake"
             ~typ:(Schema.non_null wake_mode_typ)
             ~args:Arg.[]
@@ -772,7 +745,13 @@ let make_fields (type ctx)
             ~resolve:(fun _ (b : Graphql_patch_view.bay_pin_view) -> b.Graphql_patch_view.pin_modules)
         ]
   in
-  let module_kind_typ = jack_parts.module_kind_typ in
+  let module_kind_typ =
+    Schema.enum "PatchbayModuleKind"
+      ~values:
+        (List.map
+           (fun v -> Schema.enum_value (Graphql_patch_view.module_kind_name v) ~value:v)
+           Graphql_patch_view.all_of_module_kind)
+  in
   let cable_geometry_typ =
     Schema.enum "PatchbayCableGeometry"
       ~values:
@@ -964,15 +943,14 @@ let make_fields (type ctx)
         Some caller
     | Error (_ : Gql_field_error.t) -> None
   in
-  let editable_field (doc_of : _ -> Patchbay_toml.patch_doc) =
+  let editable_field =
     Schema.field "editable"
       ~typ:(Schema.non_null Schema.bool)
       ~args:Arg.[]
-      ~resolve:(fun info source ->
+      ~resolve:(fun info (doc : Patchbay_toml.patch_doc) ->
         match reader info.ctx with
         | None -> false
         | Some caller ->
-            let doc = doc_of source in
             Result.is_ok
               (Patchbay_toml.authorize_write
                  ~receiver:Patchbay_keeper_delivery.keeper_receiver ~caller
@@ -987,33 +965,15 @@ let make_fields (type ctx)
   in
   let as_operator_patch =
     Schema.add_type authority_typ
-      (Schema.obj "PatchbayOperatorPatch" ~fields:[ editable_field Fun.id ])
+      (Schema.obj "PatchbayOperatorPatch" ~fields:[ editable_field ])
   in
   let as_shared_patch =
     Schema.add_type authority_typ
-      (Schema.obj "PatchbaySharedPatch" ~fields:[ editable_field Fun.id ])
+      (Schema.obj "PatchbaySharedPatch" ~fields:[ editable_field ])
   in
   let as_owned_patch =
     Schema.add_type authority_typ
-      (Schema.obj "PatchbayOwnedPatch"
-         ~fields:
-           [ editable_field snd
-           ; Schema.field "owner"
-               ~doc:"The account id of the person the patch belongs to."
-               ~typ:(Schema.non_null Schema.string)
-               ~args:Arg.[]
-               ~resolve:(fun _ ((owner : Patchbay_toml.Owner.t), (_ : Patchbay_toml.patch_doc)) ->
-                 Patchbay_toml.Owner.to_string owner)
-           ; Schema.field "mine"
-               ~doc:"The reader owns the patch. False for a reader who cannot save patches."
-               ~typ:(Schema.non_null Schema.bool)
-               ~args:Arg.[]
-               ~resolve:(fun info ((owner : Patchbay_toml.Owner.t), (_ : Patchbay_toml.patch_doc)) ->
-                 match reader info.ctx with
-                 | Some (Patchbay_toml.Operator me | Patchbay_toml.Person me) ->
-                     Patchbay_toml.Owner.equal me owner
-                 | Some Patchbay_toml.Service | None -> false)
-           ])
+      (Schema.obj "PatchbayOwnedPatch" ~fields:[ editable_field ])
   in
   let patch_typ =
     Schema.obj "PatchbayPatch"
@@ -1044,7 +1004,8 @@ let make_fields (type ctx)
             ~resolve:(fun _ (p : Graphql_patch_view.patch_view) ->
               match p.Graphql_patch_view.patch_doc.authority with
               | Patchbay_toml.Operator_authority -> as_operator_patch p.Graphql_patch_view.patch_doc
-              | Patchbay_toml.Owned owner -> as_owned_patch (owner, p.Graphql_patch_view.patch_doc)
+              | Patchbay_toml.Owned (_ : Patchbay_toml.Owner.t) ->
+                  as_owned_patch p.Graphql_patch_view.patch_doc
               | Patchbay_toml.Shared -> as_shared_patch p.Graphql_patch_view.patch_doc)
         ; Schema.field "toml"
             ~typ:(Schema.non_null Schema.string)
@@ -1216,10 +1177,6 @@ let make_fields (type ctx)
             ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
             ~args:Arg.[]
             ~resolve:(fun _ (t : Offered_jacks.tool_port_view) -> t.tool_out_ports)
-        ; Schema.field "outJacks"
-            ~typ:out_jack_list_typ
-            ~args:Arg.[]
-            ~resolve:(fun _ (t : Offered_jacks.tool_port_view) -> t.tool_out_jacks)
         ]
   in
   let addon_port_typ =
@@ -1241,10 +1198,6 @@ let make_fields (type ctx)
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
             ~resolve:(fun _ (a : Offered_jacks.addon_port_view) -> a.addon_title)
-        ; Schema.field "description"
-            ~typ:Schema.string
-            ~args:Arg.[]
-            ~resolve:(fun _ (a : Offered_jacks.addon_port_view) -> a.addon_description)
         ; Schema.field "outputs"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
             ~args:Arg.[]
@@ -1270,79 +1223,11 @@ let make_fields (type ctx)
   let goal_throughput_typ =
     Schema.obj "PatchbayGoalThroughput"
       ~fields:
-        [ Schema.field "activeGoalCount"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (t : Graphql_patchbay_snapshot.goal_throughput_view) -> t.Graphql_patchbay_snapshot.active_goal_count)
-        ; Schema.field "patchedGroupCount"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (t : Graphql_patchbay_snapshot.goal_throughput_view) -> t.Graphql_patchbay_snapshot.patched_group_count)
-        ; Schema.field "idleVoiceCount"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (t : Graphql_patchbay_snapshot.goal_throughput_view) -> t.Graphql_patchbay_snapshot.idle_voice_count)
-        ; Schema.field "busyVoiceCount"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (t : Graphql_patchbay_snapshot.goal_throughput_view) -> t.Graphql_patchbay_snapshot.busy_voice_count)
-        ; Schema.field "activeCableCount"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (t : Graphql_patchbay_snapshot.goal_throughput_view) -> t.Graphql_patchbay_snapshot.active_cable_count)
-        ; Schema.field "linkedGoalIds"
+        [ Schema.field "linkedGoalIds"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
             ~args:Arg.[]
             ~resolve:(fun _ (t : Graphql_patchbay_snapshot.goal_throughput_view) -> t.Graphql_patchbay_snapshot.linked_goal_ids)
         ]
-  in
-  let goal_producer_hold_typ :
-      (ctx, [ `PatchbayGoalProducerHold ]) Schema.abstract_typ =
-    Schema.union "PatchbayGoalProducerHold"
-  in
-  (* A stop that carries only why and since when. *)
-  let goal_producer_failure_typ name =
-    Schema.obj name
-      ~fields:
-        [ Schema.field "detail"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ ((detail : string), (_ : float)) -> detail)
-        ; Schema.field "since"
-            ~typ:(Schema.non_null Schema.float)
-            ~args:Arg.[]
-            ~resolve:(fun _ ((_ : string), (since : float)) -> since)
-        ]
-  in
-  let goal_producer_as_ledger_unreadable =
-    Schema.add_type goal_producer_hold_typ
-      (goal_producer_failure_typ "PatchbayGoalProducerLedgerUnreadable")
-  in
-  let goal_producer_as_pass_raised =
-    Schema.add_type goal_producer_hold_typ
-      (goal_producer_failure_typ "PatchbayGoalProducerPassRaised")
-  in
-  let goal_producer_unreadable_typ =
-    Schema.obj "PatchbayGoalProducerFileUnreadable"
-      ~fields:
-        [ Schema.field "detail"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (detail : string) -> detail)
-        ]
-  in
-  let goal_producer_as_unreadable =
-    Schema.add_type goal_producer_hold_typ goal_producer_unreadable_typ
-  in
-  let goal_producer_hold = function
-    | Patchbay_goal_producer.Held { reason; since } -> (
-        match reason with
-        | Patchbay_goal_producer.Ledger_unreadable detail ->
-            goal_producer_as_ledger_unreadable (detail, since)
-        | Patchbay_goal_producer.Pass_raised detail ->
-            goal_producer_as_pass_raised (detail, since))
-    | Patchbay_goal_producer.Unreadable detail ->
-        goal_producer_as_unreadable detail
   in
   let passage_record_typ =
     Schema.obj "PatchbayPassageRecord"
@@ -1419,11 +1304,6 @@ let make_fields (type ctx)
               (Schema.non_null (Schema.list (Schema.non_null addon_port_typ)))
             ~args:Arg.[]
             ~resolve:(fun _ (s : Graphql_patchbay_snapshot.snapshot_view) -> s.Graphql_patchbay_snapshot.available_addons)
-        ; Schema.field "refusedAddons"
-            ~typ:
-              (Schema.non_null (Schema.list (Schema.non_null refused_file_typ)))
-            ~args:Arg.[]
-            ~resolve:(fun _ (s : Graphql_patchbay_snapshot.snapshot_view) -> s.Graphql_patchbay_snapshot.refused_addons)
         ; Schema.field "outJacks"
             ~typ:out_jack_list_typ
             ~args:Arg.[]
@@ -1432,11 +1312,6 @@ let make_fields (type ctx)
             ~typ:(Schema.non_null goal_throughput_typ)
             ~args:Arg.[]
             ~resolve:(fun _ (s : Graphql_patchbay_snapshot.snapshot_view) -> s.Graphql_patchbay_snapshot.goal_throughput)
-        ; Schema.field "goalProducerHold"
-            ~typ:goal_producer_hold_typ
-            ~args:Arg.[]
-            ~resolve:(fun _ (s : Graphql_patchbay_snapshot.snapshot_view) ->
-              Option.map goal_producer_hold s.Graphql_patchbay_snapshot.goal_producer)
         ; Schema.field "configuredKeeperNames"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
             ~args:Arg.[]
@@ -1726,11 +1601,7 @@ let make_fields (type ctx)
             ~doc:"The digest a check's harnessSha256 names the bundle by."
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
-            ~resolve:(fun _ ((sha256 : string), (_ : int)) -> sha256)
-        ; Schema.field "bytes"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ ((_ : string), (bytes : int)) -> bytes)
+            ~resolve:(fun _ (sha256 : string) -> sha256)
         ]
   in
   let check_run_cancel_typ =
@@ -2251,15 +2122,10 @@ let make_fields (type ctx)
               | Error (`Msg detail) ->
                   Error (Gql_field_error.failed ("contentBase64 is not base64: " ^ detail))
               | Ok bytes ->
-                  (match
-                     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-                       Keeper_check_harness_store.put ~config_root:(Patch_store.config_root_of config) bytes)
-                   with
-                  | Ok sha256 -> Ok (sha256, String.length bytes)
-                  | Error error ->
-                      Error
-                        (Gql_field_error.failed
-                           (Keeper_check_harness_store.put_error_to_string error)))))
+                  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+                    Keeper_check_harness_store.put ~config_root:(Patch_store.config_root_of config) bytes)
+                  |> Result.map_error (fun error ->
+                    Gql_field_error.failed (Keeper_check_harness_store.put_error_to_string error))))
     ; Schema.io_field "cancelCheckRun"
         ~doc:"Stop a group check run as the operator, whichever Keeper started it."
         ~typ:(Schema.non_null check_run_cancel_typ)

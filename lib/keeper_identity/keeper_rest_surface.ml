@@ -121,10 +121,9 @@ let first_duplicate names =
 
 (* Letters, digits and [- _ . / :]: no place for a user info's [@], a query's
    [?] or a fragment's [#]. The host is read from the text, since [Uri.host]
-   answers [Some ""] for [https:///v2] and the HTTP client sends an empty host
-   to localhost, where the Keeper's key would go. The authority ends at the
-   first [/] and the host at the first [:], so the host is empty exactly when
-   the first character after [https://] is [/] or [:], or is nothing at all. *)
+   answers [Some ""] for [https:///v2]. The authority ends at the first [/]
+   and the host at the first [:], so the host is empty exactly when the first
+   character after [https://] is [/] or [:], or is nothing at all. *)
 let is_address value =
   let start = String.length "https://" in
   String.starts_with ~prefix:"https://" value

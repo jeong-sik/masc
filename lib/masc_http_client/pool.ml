@@ -64,20 +64,14 @@ module Host_key = struct
 
   let default_port = function "https" -> 443 | _ -> 80
 
+  (* [Uri.host] is [Some ""] for "http:///path". Resolving the empty name
+     answers the loopback address, a server the caller did not name. *)
   let of_uri uri =
-    let scheme =
-      Uri.scheme uri |> Option.value ~default:"http" |> String.lowercase_ascii
-    in
-    (* [Uri.host] returns [Some ""] for URLs like "http:///path" instead
-       of [None] (empty authority section). Treat empty as missing so
-       downstream connect doesn't try to resolve "". *)
-    let host =
-      match Uri.host uri with
-      | Some "" | None -> "localhost"
-      | Some h -> String.lowercase_ascii h
-    in
-    let port = Uri.port uri |> Option.value ~default:(default_port scheme) in
-    { scheme; host; port }
+    match Option.map String.lowercase_ascii (Uri.scheme uri), Uri.host uri with
+    | Some (("http" | "https") as scheme), Some host when not (String.equal host "") ->
+      let port = Uri.port uri |> Option.value ~default:(default_port scheme) in
+      Some { scheme; host = String.lowercase_ascii host; port }
+    | (Some _ | None), (Some _ | None) -> None
 end
 
 module Host_map = Map.Make (Host_key)
@@ -136,12 +130,11 @@ module Selected_address_net = struct
     Eio.Net.datagram_socket t.net ~reuse_addr ~reuse_port ~sw address
 end
 
-let with_selected_address ?(pinned=false) (env : Eio_unix.Stdenv.base) uri address f =
-  let key = Host_key.of_uri (Uri.canonicalize uri) in
+let with_selected_address ?(pinned=false) (env : Eio_unix.Stdenv.base) (key : origin) address f =
   let selecting = ref true in
   let net = Eio.Resource.T
     ({ Selected_address_net.net = env#net;
-       host = String.lowercase_ascii key.host;
+       host = key.host;
        service = string_of_int key.port;
        address; selecting; pinned },
      Eio.Net.Pi.network (module Selected_address_net)) in
@@ -360,6 +353,7 @@ type retry =
 type invalid_request =
   | Negative_body_limit of int
   | No_resolved_addresses
+  | Not_an_http_address
 
 type request_error =
   | Connect_failed of { origin : origin; failure : connect_failure; retry : retry }
@@ -603,10 +597,20 @@ let record_connect_failure t key failure ~now =
       Retry_in t.config.connect_failure_cooldown_seconds
     end else Retry_unblocked)
 
+(* The address of a request and the server it names, or the refusal: one
+   without a server is not probed and holds no origin back. *)
+let target_of_url url =
+  match Option.bind (Url_text.read url) (fun uri ->
+    Option.map (fun key -> key, uri) (Host_key.of_uri uri)) with
+  | Some target -> Ok target
+  | None -> Error (Invalid_request Not_an_http_address)
+
 let forget_connect_failure t ~url =
-  let key = Host_key.of_uri (Uri.of_string url) in
-  with_mu t (fun () ->
-    t.connect_failures <- Host_map.remove key t.connect_failures)
+  match target_of_url url with
+  | Error _ -> ()
+  | Ok (key, _) ->
+    with_mu t (fun () ->
+      t.connect_failures <- Host_map.remove key t.connect_failures)
 
 let connect_failure_to_string = function
   | No_addresses -> "DNS resolution failed: no stream addresses"
@@ -636,6 +640,8 @@ let request_error_to_string = function
     "max_body_bytes must be non-negative"
   | Invalid_request No_resolved_addresses ->
     "resolved_addresses must not be empty"
+  | Invalid_request Not_an_http_address ->
+    "the address must start with http:// or https:// and name a host"
 
 (* One timer covers every yielding establishment stage. Catch only network
    exceptions; cancellation and unexpected exceptions must still unwind. A
@@ -707,7 +713,7 @@ let create_probed_client t ?resolved_addresses key uri =
           Eio.Flow.close flow))
       ~create:(fun address ->
         match with_selected_address ~pinned:(Option.is_some resolved_addresses)
-          t.env uri address (fun env ->
+          t.env key address (fun env ->
           create_scoped_client ~sw:t.sw env uri) with
         | Ok client -> pending := Some client; Ok client
         | Error err -> Error (piaf_error_message (err :> Piaf.Error.t)))
@@ -1052,8 +1058,7 @@ let outgoing_body (method_ : http_method) body =
    Errors return [Error request_error]; the connection is dropped (close)
    on error, parked on success. *)
 let do_request t ?headers ?body ?max_body_bytes ?resolved_addresses ?path_encoding
-    ~method_ uri : (response, request_error) result =
-  let key = Host_key.of_uri uri in
+    ~method_ ~key uri : (response, request_error) result =
   let host_origin = Uri.with_uri ~path:(Some "") ~query:None uri in
   let acquired =
     match resolved_addresses with
@@ -1137,10 +1142,12 @@ let request t ?(clock : [> float Eio.Time.clock_ty ] Eio.Resource.t option)
     match resolved_addresses with
     | Some [] -> Error (Invalid_request No_resolved_addresses)
     | None | Some (_ :: _) ->
+    match target_of_url url with
+    | Error refused -> Error refused
+    | Ok (key, uri) ->
     with_optional_timeout ?clock ?timeout_seconds
       ~timed_out:(fun after_seconds -> Timed_out { after_seconds }) @@ fun () ->
-    let uri = Uri.of_string url in
-    do_request t ?headers ?body ?max_body_bytes ?resolved_addresses ?path_encoding ~method_ uri
+    do_request t ?headers ?body ?max_body_bytes ?resolved_addresses ?path_encoding ~method_ ~key uri
 
 (* ── idle-timeout request with streaming progress ────── *)
 
@@ -1288,9 +1295,9 @@ let do_request_streaming
     ?on_response
     ~method_
     ~(on_chunk : string -> unit)
+    ~key
     uri
   : (body stream_outcome, request_error) result =
-  let key = Host_key.of_uri uri in
   let host_origin = Uri.with_uri ~path:(Some "") ~query:None uri in
   let acquired =
     match try_acquire_idle t key ~now:(Eio.Time.now (Eio.Stdenv.clock t.env)) with
@@ -1387,9 +1394,11 @@ let request_streaming
     ?on_response
     ~on_chunk
     () =
-  let uri = Uri.of_string url in
-  do_request_streaming t ~retention ~clock ~idle_timeout_sec
-    ?header_timeout_seconds ?headers ?body ~method_ ?on_response ~on_chunk uri
+  match target_of_url url with
+  | Error refused -> Error refused
+  | Ok (key, uri) ->
+    do_request_streaming t ~retention ~clock ~idle_timeout_sec
+      ?header_timeout_seconds ?headers ?body ~method_ ?on_response ~on_chunk ~key uri
 
 (* ── Stats ─────────────────────────────────────────────────────── *)
 

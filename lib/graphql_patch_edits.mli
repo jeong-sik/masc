@@ -50,14 +50,14 @@ type delete_patch_outcome =
   | Delete_patch_validation_failure of string
   | Delete_patch_storage_failure of Patchbay_patch_store.storage_failure
 
-val save_patch : config:Workspace_utils.config -> caller:Patchbay_toml.caller -> access:Lane_addon_sources.access -> replaces:Patchbay_patch_store.replaces -> id:string -> toml:string -> save_patch_outcome
+val save_patch : config:Workspace_utils.config -> caller:Patchbay_toml.caller -> reader:Lane_addon_visibility.reader -> replaces:Patchbay_patch_store.replaces -> id:string -> toml:string -> save_patch_outcome
 
-val view_draft : config:Workspace_utils.config -> access:Lane_addon_sources.access -> caller:Patchbay_toml.caller option -> Graphql_patchbay_dock.draft -> (Graphql_patch_view.patch_view, string) result
+val view_draft : config:Workspace_utils.config -> reader:Lane_addon_visibility.reader -> caller:Patchbay_toml.caller option -> Graphql_patchbay_dock.draft -> (Graphql_patch_view.patch_view, string) result
 
-val reseat_draft : config:Workspace_utils.config -> access:Lane_addon_sources.access -> caller:Patchbay_toml.caller option -> seat:string -> occupant:string -> Graphql_patchbay_dock.draft -> (Graphql_patch_view.patch_view, string) result
+val reseat_draft : config:Workspace_utils.config -> reader:Lane_addon_visibility.reader -> caller:Patchbay_toml.caller option -> seat:string -> occupant:string -> Graphql_patchbay_dock.draft -> (Graphql_patch_view.patch_view, string) result
 
-val dock_patch : config:Workspace_utils.config -> access:Lane_addon_sources.access -> caller:Patchbay_toml.caller -> reader:Keeper_access.caller -> Graphql_patchbay_dock.drop -> (Graphql_patch_view.patch_view Graphql_patchbay_dock.drop_outcome, Gql_field_error.t) result
+val dock_patch : config:Workspace_utils.config -> reader:Lane_addon_visibility.reader -> caller:Patchbay_toml.caller -> Graphql_patchbay_dock.drop -> (Graphql_patch_view.patch_view Graphql_patchbay_dock.drop_outcome, Gql_field_error.t) result
 
-val dock_targets : config:Workspace_utils.config -> access:Lane_addon_sources.access -> caller:Patchbay_toml.caller -> Graphql_patchbay_dock.drag -> Graphql_patchbay_dock.drag_outcome
+val dock_targets : config:Workspace_utils.config -> reader:Lane_addon_visibility.reader -> caller:Patchbay_toml.caller -> Graphql_patchbay_dock.drag -> Graphql_patchbay_dock.drag_outcome
 
 val delete_patch : config:Workspace_utils.config -> caller:Patchbay_toml.caller -> id:string -> expected_revision:string option -> delete_patch_outcome

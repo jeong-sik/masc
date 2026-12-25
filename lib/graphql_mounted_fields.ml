@@ -48,8 +48,8 @@ let read_board_hearths (live : Graphql_request_context.live_ctx) =
 
 let tool_series_types = Graphql_tool_series.make ()
 
-let patchbay_read_access_of_live (live : Graphql_request_context.live_ctx) : Lane_addon_sources.access =
-  Patchbay_caller.read_access live.Graphql_request_context.caller
+let lane_reader_of_live (live : Graphql_request_context.live_ctx) =
+  Lane_addon_visibility.reader_of_request live.Graphql_request_context.caller
 
 let patchbay_caller_of_live (live : Graphql_request_context.live_ctx) : Patchbay_toml.caller =
   Patchbay_caller.writer live.Graphql_request_context.caller
@@ -83,8 +83,7 @@ let patchbay_query_fields, patchbay_mutation_fields =
       Result.map
         (fun live ->
           ( live.Graphql_request_context.workspace_config,
-            patchbay_read_access_of_live live,
-            Keeper_access.Caller live.Graphql_request_context.caller,
+            lane_reader_of_live live,
             guest_keepers_of_live live ))
         (Graphql_field_permissions.authorize_entry ctx ~parent:"Query" ~field:"patchbay"))
     ~authorize_patch_write:(fun ctx ->
@@ -92,7 +91,7 @@ let patchbay_query_fields, patchbay_mutation_fields =
         (fun live ->
           ( live.Graphql_request_context.workspace_config,
             patchbay_caller_of_live live,
-            patchbay_read_access_of_live live ))
+            lane_reader_of_live live ))
         (Graphql_field_permissions.authorize_entry ctx ~parent:"Mutation" ~field:"savePatch"))
     ~authorize_patch_delete:(fun ctx ->
       Result.map
@@ -126,28 +125,29 @@ let patchbay_query_fields, patchbay_mutation_fields =
       Result.map
         (fun live ->
           ( live.Graphql_request_context.workspace_config,
-            patchbay_read_access_of_live live,
-            patchbay_caller_of_live live,
-            Keeper_access.Caller live.Graphql_request_context.caller ))
+            lane_reader_of_live live,
+            patchbay_caller_of_live live ))
         (Graphql_field_permissions.authorize_entry ctx ~parent:"Query" ~field:"patchbayDock"))
     ~authorize_dock_targets:(fun ctx ->
       Result.map
         (fun live ->
           ( live.Graphql_request_context.workspace_config,
-            patchbay_read_access_of_live live,
+            lane_reader_of_live live,
             patchbay_caller_of_live live ))
         (Graphql_field_permissions.authorize_entry ctx ~parent:"Query" ~field:"patchbayDockTargets"))
     ~authorize_draft:(fun ctx ->
       Result.map
-        (fun live -> (live.Graphql_request_context.workspace_config, patchbay_read_access_of_live live))
+        (fun live -> (live.Graphql_request_context.workspace_config, lane_reader_of_live live))
         (Graphql_field_permissions.authorize_entry ctx ~parent:"Query" ~field:"patchbayDraft"))
     ~authorize_reseat:(fun ctx ->
       Result.map
-        (fun live -> (live.Graphql_request_context.workspace_config, patchbay_read_access_of_live live))
+        (fun live -> (live.Graphql_request_context.workspace_config, lane_reader_of_live live))
         (Graphql_field_permissions.authorize_entry ctx ~parent:"Query" ~field:"patchbayReseat"))
     ~authorize_cable_passages:(fun ctx ->
       Result.map
-        (fun live -> (live.Graphql_request_context.workspace_config, patchbay_read_access_of_live live))
+        (fun live ->
+          ( live.Graphql_request_context.workspace_config,
+            (lane_reader_of_live live).Lane_addon_visibility.access ))
         (Graphql_field_permissions.authorize_entry ctx ~parent:"Query" ~field:"patchbayCablePassages"))
 
 (* Each asked name is judged by the caller's per-Keeper read right, as
@@ -475,7 +475,7 @@ let authorize_lane_addons ctx ~parent ~field =
       Ok
         { Graphql_lane_addons.request = live.Graphql_request_context.lane_addons_request
         ; caller = live.Graphql_request_context.caller
-        ; access = patchbay_read_access_of_live live
+        ; access = (lane_reader_of_live live).Lane_addon_visibility.access
         }
 
 let lane_addons_bundle =

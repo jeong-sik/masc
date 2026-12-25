@@ -52,15 +52,12 @@ let announce_stored () =
 let make_fields (type ctx)
     ~(authorize_read :
        ctx ->
-       ( Workspace_utils.config
-         * Lane_addon_sources.access
-         * Keeper_access.caller
-         * string list,
+       ( Workspace_utils.config * Lane_addon_visibility.reader * string list,
          Gql_field_error.t )
        result)
     ~(authorize_patch_write :
        ctx ->
-       ( Workspace_utils.config * Patchbay_toml.caller * Lane_addon_sources.access,
+       ( Workspace_utils.config * Patchbay_toml.caller * Lane_addon_visibility.reader,
          Gql_field_error.t )
        result)
     ~(authorize_patch_delete :
@@ -76,19 +73,18 @@ let make_fields (type ctx)
        ctx -> (Workspace_utils.config, Gql_field_error.t) result)
     ~(authorize_dock :
        ctx ->
-       ( Workspace_utils.config * Lane_addon_sources.access * Patchbay_toml.caller
-         * Keeper_access.caller,
+       ( Workspace_utils.config * Lane_addon_visibility.reader * Patchbay_toml.caller,
          Gql_field_error.t )
        result)
     ~(authorize_dock_targets :
        ctx ->
-       ( Workspace_utils.config * Lane_addon_sources.access * Patchbay_toml.caller,
+       ( Workspace_utils.config * Lane_addon_visibility.reader * Patchbay_toml.caller,
          Gql_field_error.t )
        result)
     ~(authorize_draft :
-       ctx -> (Workspace_utils.config * Lane_addon_sources.access, Gql_field_error.t) result)
+       ctx -> (Workspace_utils.config * Lane_addon_visibility.reader, Gql_field_error.t) result)
     ~(authorize_reseat :
-       ctx -> (Workspace_utils.config * Lane_addon_sources.access, Gql_field_error.t) result)
+       ctx -> (Workspace_utils.config * Lane_addon_visibility.reader, Gql_field_error.t) result)
     ~(authorize_cable_passages :
        ctx -> (Workspace_utils.config * Lane_addon_sources.access, Gql_field_error.t) result)
     :
@@ -1008,7 +1004,7 @@ let make_fields (type ctx)
      unchanged from that reader. *)
   let reader ctx =
     match authorize_patch_write ctx with
-    | Ok ((_ : Workspace_utils.config), caller, (_ : Lane_addon_sources.access)) ->
+    | Ok ((_ : Workspace_utils.config), caller, (_ : Lane_addon_visibility.reader)) ->
         Some caller
     | Error (_ : Gql_field_error.t) -> None
   in
@@ -1905,10 +1901,10 @@ let make_fields (type ctx)
       ~resolve:(fun info () ->
         match authorize_read info.ctx with
         | Error msg -> Error msg
-        | Ok (config, access, reader, guest_keepers) ->
+        | Ok (config, reader, guest_keepers) ->
             Ok
               (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-                   Graphql_patchbay_snapshot.load_snapshot ~config ~access ~reader ~guest_keepers)))
+                   Graphql_patchbay_snapshot.load_snapshot ~config ~reader ~guest_keepers)))
   in
   let dock_fields =
     Graphql_patchbay_dock.make_fields ~patch_typ
@@ -1916,16 +1912,16 @@ let make_fields (type ctx)
       ~dock:(fun ctx drop ->
         match authorize_dock ctx with
         | Error msg -> Error msg
-        | Ok (config, access, caller, reader) ->
+        | Ok (config, reader, caller) ->
             Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-                Graphql_patch_edits.dock_patch ~config ~access ~caller ~reader drop))
+                Graphql_patch_edits.dock_patch ~config ~reader ~caller drop))
       ~check_targets:(fun ctx drag ->
         match authorize_dock_targets ctx with
         | Error msg -> Error msg
-        | Ok (config, access, caller) ->
+        | Ok (config, reader, caller) ->
             Ok
               (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-                   Graphql_patch_edits.dock_targets ~config ~access ~caller drag)))
+                   Graphql_patch_edits.dock_targets ~config ~reader ~caller drag)))
   in
   let draft_result_typ : (ctx, [ `PatchbayDraftResult ]) Schema.abstract_typ =
     Schema.union "PatchbayDraftResult"
@@ -2128,11 +2124,12 @@ let make_fields (type ctx)
       ~resolve:(fun info () patch_id toml ->
         match authorize_draft info.ctx with
         | Error msg -> Error msg
-        | Ok (config, access) ->
+        | Ok (config, lane_reader) ->
             Ok
               (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
                    match
-                     Graphql_patch_edits.view_draft ~config ~access ~caller:(reader info.ctx)
+                     Graphql_patch_edits.view_draft ~config ~reader:lane_reader
+                       ~caller:(reader info.ctx)
                        { Graphql_patchbay_dock.patch_id; toml }
                    with
                    | Ok patch -> draft_as_view patch
@@ -2156,11 +2153,12 @@ let make_fields (type ctx)
       ~resolve:(fun info () patch_id toml seat occupant ->
         match authorize_reseat info.ctx with
         | Error msg -> Error msg
-        | Ok (config, access) ->
+        | Ok (config, lane_reader) ->
             Ok
               (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
                    match
-                     Graphql_patch_edits.reseat_draft ~config ~access ~caller:(reader info.ctx)
+                     Graphql_patch_edits.reseat_draft ~config ~reader:lane_reader
+                       ~caller:(reader info.ctx)
                        ~seat ~occupant { Graphql_patchbay_dock.patch_id; toml }
                    with
                    | Ok patch -> draft_as_view patch
@@ -2186,7 +2184,7 @@ let make_fields (type ctx)
         ~resolve:(fun info () id toml create_only expected_revision ->
           match authorize_patch_write info.ctx with
           | Error msg -> Error msg
-          | Ok (config, caller, access) ->
+          | Ok (config, caller, reader) ->
               let create_only = Option.value create_only ~default:false in
               let outcome =
                 match Patch_store.replacement ~create_only ~expected_revision with
@@ -2195,7 +2193,7 @@ let make_fields (type ctx)
                       "Use either createOnly or expectedRevision for a save."
                 | Some replaces ->
                     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
-                      (fun () -> Graphql_patch_edits.save_patch ~config ~caller ~access ~replaces ~id ~toml)
+                      (fun () -> Graphql_patch_edits.save_patch ~config ~caller ~reader ~replaces ~id ~toml)
               in
               Ok
                 (match outcome with

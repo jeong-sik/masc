@@ -326,6 +326,18 @@ sources = []
   Alcotest.(check (list string))
     "foreign keeper mallory sees only Shared declaration"
     [ "shared-addon" ]
+    (query_for mallory);
+  (* With accounts on, no person bears a Keeper's name. *)
+  Masc_test_rbac_fixture.with_fixture ~base_path @@ fun fx ->
+  Masc_test_rbac_fixture.create_person_keeper fx ~owner:fx.worker_user_id
+    ~keeper_id:"alice" ~engine_name:"alice";
+  Alcotest.(check (list string))
+    "the owner of alice sees Shared and the declaration of their Keeper"
+    [ "alice-addon"; "shared-addon" ]
+    (query_for (make_named_worker (Authz_types.User_id.to_string fx.worker_user_id)));
+  Alcotest.(check (list string))
+    "another person sees only Shared declaration"
+    [ "shared-addon" ]
     (query_for mallory)
 
 (* A declaration directory the server cannot read is not "no add-on
@@ -1203,8 +1215,7 @@ let test_patchbay_out_jacks_produced () =
   let offer =
     let caller = Masc_test_deps.operator_caller () in
     Offered.load ~config
-      ~access:(Masc.Patchbay_caller.read_access caller)
-      ~reader:(Masc.Keeper_access.Caller caller)
+      ~reader:(Masc.Lane_addon_visibility.reader_of_request caller)
   in
   Alcotest.(check (list (pair string bool)))
     "the snapshot's out jacks are the offer's, in order"

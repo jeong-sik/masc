@@ -52,7 +52,7 @@ val delete :
   Login_routes.answer
 
 (** The jacks a cable may name outside a patch, as GraphQL [patchbay] offers
-    them to the same caller ({!Patchbay_caller.read_access},
+    them to the same caller ({!Lane_addon_visibility.reader_of_request},
     {!Patchbay_offered_jacks}, {!Patchbay_offered_in_jacks}): each out jack
     with whether something sends on it, each jack with whether only a patch
     with operator authority may name it and whether a person's patch may name

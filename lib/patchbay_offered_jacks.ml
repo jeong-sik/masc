@@ -1,6 +1,6 @@
 (* The jacks a reader may wire outside any patch, and what was read to name
    them. GraphQL [patchbay] and the person's MCP tool [masc_my_patch_jacks]
-   call [load], so both name the same jacks for the same access. *)
+   call [load], so both name the same jacks for the same reader. *)
 
 module StringSet = Set.Make (String)
 module Patch_store = Patchbay_patch_store
@@ -333,14 +333,14 @@ let declared_actions (decl : Lane_addon_config.declaration) =
   else
     jack_names (Option.to_list decl.package.action_tool @ decl.package.exported_tools @ webhook_actions)
 
-(* The declarations the reader's access lets it read, narrowed once for a
+(* The declarations the reader may read, narrowed once for a
    request. The add-ons the reader is told about and the ones that ring for
    it come from the same value. *)
 type visible_declarations =
   | Visible of Lane_addon_config.declaration list
 
-let visible_declarations ~(access : Lane_addon_sources.access) declarations =
-  Visible (Lane_addon_binding_visibility.filter_visible_declarations ~access declarations)
+let visible_declarations ~reader declarations =
+  Visible (Lane_addon_binding_visibility.filter_visible_declarations ~reader declarations)
 
 let visible_addon_tools (Visible declarations) =
   List.concat_map
@@ -540,11 +540,11 @@ type t = {
   out_jacks : out_jack_view list;
 }
 
-let load ~(config : Workspace_utils.config) ~(access : Lane_addon_sources.access) ~reader : t =
+let load ~(config : Workspace_utils.config) ~(reader : Lane_addon_visibility.reader) : t =
   let base_path = config.base_path in
   let config_root = Patch_store.config_root_of config in
   let addon_config = load_addon_config ~base_path ~config_root in
-  let visible = visible_declarations ~access addon_config.declarations in
+  let visible = visible_declarations ~reader addon_config.declarations in
   let installed = installed_addons visible in
   let rings = rings_outside_patch ~installed in
   let keeper_profiles = Keeper_types_profile.read_keeper_profile_snapshot ~base_path in
@@ -560,9 +560,9 @@ let load ~(config : Workspace_utils.config) ~(access : Lane_addon_sources.access
   let goals, unread_goals = read_or_name Goals (Goal_store.list_goals_result config ()) in
   let sub_boards, unread_sub_boards = read_or_name Sub_boards (sub_board_slugs ~base_path) in
   let schedules, unread_schedules =
-    read_or_name Schedules (patchbay_schedules config ~reader)
+    read_or_name Schedules (patchbay_schedules config ~reader:reader.keeper_caller)
   in
-  let fusion_policy = operator_fusion_policy ~base_path access in
+  let fusion_policy = operator_fusion_policy ~base_path reader.access in
   let port_view ~finished module_addr =
     {
       module_addr;

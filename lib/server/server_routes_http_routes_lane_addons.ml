@@ -57,15 +57,17 @@ let dispatch ?caller ?access ~keeper_caller state operation args =
     ~config:(Mcp_server.workspace_config state) ~operation args
 
 (* Route errors share [Server_auth.request_error] with the schedule routes. *)
-let source_access caller =
-  match request_credential_standing () with
-  | Operator_credential -> Lane_addon_sources.Operator_configuration
-  | Agent_credential -> Lane_addon_sources.Keeper caller
-  | Player_credential | No_credential -> Lane_addon_sources.Unauthenticated
+(* The Lane authority of the caller the gate admitted. A request without a
+   credential holds none. *)
+let source_access () =
+  match Server_auth_context.current () with
+  | Some { Server_auth_context.caller; _ } ->
+    (Lane_addon_visibility.reader_of_request caller).Lane_addon_visibility.access
+  | None -> Lane_addon_sources.Unauthenticated
 
 let read_context request =
   match dashboard_actor_resolution_for_request request with
-  | Authenticated_actor caller -> (Some caller, source_access caller)
+  | Authenticated_actor caller -> (Some caller, source_access ())
   | Anonymous_actor_hint _ -> (None, Lane_addon_sources.Unauthenticated)
 
 let query_fields request =
@@ -703,7 +705,7 @@ let get_live_sound = (fun state request reqd ->
          | Error detail -> unavailable detail))
 
 let post ~operation state caller request reqd =
-    let access = source_access caller in
+    let access = source_access () in
     let keeper_caller = Server_auth_context.keeper_caller () in
     Http.Request.read_body_async reqd (fun body ->
         let result =
@@ -723,14 +725,14 @@ let respond_declaration request reqd = function
         | Not_found -> `Not_found | Revision_conflict -> `Conflict | Io_error -> `Internal_server_error in
       respond_json_value_with_cors ~status request reqd (Lane_addon_declaration.error_to_json error)
 
-let read_declaration state caller request reqd =
+let read_declaration state _caller request reqd =
     let args = `Assoc (List.map (fun (key,value) -> key,`String value) (query_fields request)) in
-    let access = source_access caller in
+    let access = source_access () in
     respond_declaration request reqd (Lane_addon_declaration_files.read_declaration ~access ~config:(Mcp_server.workspace_config state) args)
 
-let save_declaration state caller request reqd =
+let save_declaration state _caller request reqd =
     Http.Request.read_body_async reqd (fun body ->
-      let access = source_access caller in
+      let access = source_access () in
         let result = match decode_body body with
           | Error message -> Error {Lane_addon_declaration.code=Invalid_request;message;current=None}
           | Ok args -> Lane_addon_declaration_files.save_declaration ~access ~config:(Mcp_server.workspace_config state) args in
@@ -1059,7 +1061,7 @@ let add_routes ~sw ~clock router =
   |> Server_route.get Server_route.Read_auth "/api/v1/lane-addons/package-preview" get_package_preview
   |> Server_route.post (Server_route.Tool_actor { tool_name = "masc_lane_updates" }) "/api/v1/lane-addons/subscriptions"
        (fun state caller request reqd ->
-         let access = source_access caller in
+         let access = source_access () in
          let keeper_caller = Server_auth_context.keeper_caller () in
          Http.Request.read_body_async reqd (fun body ->
              let result =

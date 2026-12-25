@@ -83,14 +83,14 @@ let declaration_visibilities declarations =
     | Ok visibility -> Some (d.id, visibility)
     | Error _ -> None) declarations
 
-let filter_visible_declarations ~access declarations =
-  match access with
+let filter_visible_declarations ~(reader : Lane_addon_visibility.reader) declarations =
+  match reader.access with
   | Lane_addon_sources.Operator_configuration -> declarations
   | Lane_addon_sources.Keeper _ | Lane_addon_sources.Unauthenticated ->
       let visibilities = declaration_visibilities declarations in
       List.filter (fun (d : Lane_addon_config.declaration) ->
         List.exists (fun (known, visibility) ->
-          String.equal known d.id && Lane_addon_visibility.can_read access visibility) visibilities)
+          String.equal known d.id && Lane_addon_visibility.reads reader visibility) visibilities)
         declarations
 let preserve_state_owner ~configuration ~visibility ~(package : package) bindings =
   match configuration, package.state_storage with

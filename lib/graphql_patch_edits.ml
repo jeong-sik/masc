@@ -135,9 +135,9 @@ type delete_patch_outcome =
 
 (* Each call reads the declaration directory again: a mutation answers from
    the declarations as they are when it runs. *)
-let installed_addons_of_config ~access (config : Workspace_utils.config) =
+let installed_addons_of_config ~reader (config : Workspace_utils.config) =
   Offered_jacks.installed_addons
-    (Offered_jacks.visible_declarations ~access
+    (Offered_jacks.visible_declarations ~reader
        (Offered_jacks.load_addon_config ~base_path:config.base_path
           ~config_root:(Patch_store.config_root_of config))
          .declarations)
@@ -147,7 +147,7 @@ let installed_addons_of_config ~access (config : Workspace_utils.config) =
 (* ------------------------------------------------------------------------- *)
 
 let save_patch ~(config : Workspace_utils.config)
-    ~(caller : Patchbay_toml.caller) ~(access : Lane_addon_sources.access)
+    ~(caller : Patchbay_toml.caller) ~(reader : Lane_addon_visibility.reader)
     ~replaces ~id ~toml : save_patch_outcome =
   match Patch_store.save ~config ~caller ~replaces ~id ~toml with
   | Patch_store.Save_validation_failure reason
@@ -182,7 +182,7 @@ let save_patch ~(config : Workspace_utils.config)
       in
       let view =
         Graphql_patch_view.project_patch
-          ~installed:(installed_addons_of_config ~access config)
+          ~installed:(installed_addons_of_config ~reader config)
           ~all_patches
           ~passages:(Graphql_cable_passages.load_passages ~config)
           ~loop_of:(Graphql_patch_view.loops_among ~config all_patches)
@@ -297,12 +297,12 @@ let draft_among_stored ~config_root ~caller (draft : Graphql_patchbay_dock.draft
 (* What a drop or a drag stands on: the draft as a patch, the stored patches
    other than it, and what the caller may bind. *)
 let dock_ground ~(config : Workspace_utils.config)
-    ~(access : Lane_addon_sources.access) ~(caller : Patchbay_toml.caller)
+    ~(reader : Lane_addon_visibility.reader) ~(caller : Patchbay_toml.caller)
     (draft : Graphql_patchbay_dock.draft) : (dock_ground, string) result =
   Result.map
     (fun (dock_draft, dock_others) ->
       let visible =
-        Offered_jacks.visible_declarations ~access
+        Offered_jacks.visible_declarations ~reader
           (Offered_jacks.load_addon_config ~base_path:config.base_path
              ~config_root:(Patch_store.config_root_of config))
             .declarations
@@ -316,7 +316,7 @@ let dock_ground ~(config : Workspace_utils.config)
            | Patchbay_toml.Operator _ -> true
            | Patchbay_toml.Person _ | Patchbay_toml.Service -> false);
         dock_catalog =
-          dock_catalog ~config ~access ~visible ~installed:dock_installed;
+          dock_catalog ~config ~access:reader.access ~visible ~installed:dock_installed;
         dock_installed;
       })
     (draft_among_stored ~config_root:(Patch_store.config_root_of config) ~caller:(Some caller)
@@ -325,13 +325,13 @@ let dock_ground ~(config : Workspace_utils.config)
 (* The draft as the screen draws a patch: its cards on their stages and its
    cables routed between them. Nothing is stored. *)
 let view_draft ~(config : Workspace_utils.config)
-    ~(access : Lane_addon_sources.access) ~caller
+    ~(reader : Lane_addon_visibility.reader) ~caller
     (draft : Graphql_patchbay_dock.draft) : (Graphql_patch_view.patch_view, string) result =
   let config_root = Patch_store.config_root_of config in
   Result.map
     (fun (doc, others) ->
       Graphql_patch_view.project_patch
-        ~installed:(installed_addons_of_config ~access config)
+        ~installed:(installed_addons_of_config ~reader config)
         ~all_patches:(doc :: others)
         ~passages:(Graphql_cable_passages.load_passages ~config)
         ~loop_of:(Graphql_patch_view.loops_among ~config (doc :: others))
@@ -342,7 +342,7 @@ let view_draft ~(config : Workspace_utils.config)
    {!view_draft} draws a draft. Both are module addresses. Nothing is
    stored. *)
 let reseat_draft ~(config : Workspace_utils.config)
-    ~(access : Lane_addon_sources.access) ~caller ~seat ~occupant
+    ~(reader : Lane_addon_visibility.reader) ~caller ~seat ~occupant
     (draft : Graphql_patchbay_dock.draft) : (Graphql_patch_view.patch_view, string) result =
   let open Result.Syntax in
   let config_root = Patch_store.config_root_of config in
@@ -355,7 +355,7 @@ let reseat_draft ~(config : Workspace_utils.config)
   in
   Ok
     (Graphql_patch_view.project_patch
-       ~installed:(installed_addons_of_config ~access config)
+       ~installed:(installed_addons_of_config ~reader config)
        ~all_patches:(reseated :: others)
        ~passages:(Graphql_cable_passages.load_passages ~config)
        ~loop_of:(Graphql_patch_view.loops_among ~config (reseated :: others))
@@ -365,11 +365,11 @@ let enabled_patches (patches : Patchbay_toml.patch_doc list) =
   List.filter (fun (patch : Patchbay_toml.patch_doc) -> patch.enabled) patches
 
 let dock_patch ~(config : Workspace_utils.config)
-    ~(access : Lane_addon_sources.access) ~(caller : Patchbay_toml.caller) ~reader
+    ~(reader : Lane_addon_visibility.reader) ~(caller : Patchbay_toml.caller)
     (drop : Graphql_patchbay_dock.drop) :
     (Graphql_patch_view.patch_view Graphql_patchbay_dock.drop_outcome, Gql_field_error.t)
     result =
-  match dock_ground ~config ~access ~caller drop.draft with
+  match dock_ground ~config ~reader ~caller drop.draft with
   | Error reason -> Ok (Graphql_patchbay_dock.Invalid_draft reason)
   | Ok ground -> (
       let open Result.Syntax in
@@ -377,7 +377,7 @@ let dock_patch ~(config : Workspace_utils.config)
         let open Patchbay_drop_board in
         match drop.subject with
         | Drag_module_template Tpl_schedule -> (
-            match Offered_jacks.patchbay_schedules config ~reader with
+            match Offered_jacks.patchbay_schedules config ~reader:reader.keeper_caller with
             | Ok schedules -> Ok { ground.dock_catalog with schedules }
             | Error error ->
                 Log.Misc.warn "graphql patchbayDock: %s"
@@ -414,9 +414,9 @@ let dock_patch ~(config : Workspace_utils.config)
             })
 
 let dock_targets ~(config : Workspace_utils.config)
-    ~(access : Lane_addon_sources.access) ~(caller : Patchbay_toml.caller)
+    ~(reader : Lane_addon_visibility.reader) ~(caller : Patchbay_toml.caller)
     (drag : Graphql_patchbay_dock.drag) : Graphql_patchbay_dock.drag_outcome =
-  match dock_ground ~config ~access ~caller drag.dragged_over with
+  match dock_ground ~config ~reader ~caller drag.dragged_over with
   | Error reason -> Graphql_patchbay_dock.Targets_invalid_draft reason
   | Ok ground ->
       Graphql_patchbay_dock.Targets_checked

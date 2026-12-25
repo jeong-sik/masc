@@ -21,6 +21,12 @@ val require_visibility_for_caller :
     asks. *)
 type reader = { access : Lane_addon_sources.access; keeper_caller : Keeper_access.caller }
 
+val reader_of_request : Auth_gate.authenticated -> reader
+(** The reader a request to the dashboard is, over HTTP or GraphQL: an Admin
+    who signed in without a PAT configures; an Admin's PAT, a member and a
+    service credential hold the Lane authority of their own name; a Player
+    holds none. *)
+
 val reads : reader -> visibility -> bool
 (** Whether a listing shows [reader] an installation.
     - The operator's configuration: every one.

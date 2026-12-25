@@ -21,9 +21,10 @@ let read_error_to_string = function
 let call_id t = t.call_id
 
 let reopen_typed ~base_path ~keeper_name ~call_id =
-  let* keeper =
-    Keeper_id.Keeper_name.of_string keeper_name
-    |> Result.map_error (fun detail -> Locator_corrupt detail)
+  let* () =
+    if Safe_identifier.is_portable_name keeper_name
+    then Ok ()
+    else Error (Locator_corrupt (Safe_identifier.portable_name_error ~field:"keeper_name"))
   in
   let* call =
     Keeper_id.Trace_id.of_string call_id
@@ -38,7 +39,7 @@ let reopen_typed ~base_path ~keeper_name ~call_id =
   let directory = Filename.concat
       (Filename.concat
         (Filename.concat (Common.keepers_runtime_dir_of_base ~base_path)
-          (Keeper_id.Keeper_name.to_string keeper)) "request-executions")
+          keeper_name) "request-executions")
       (Keeper_id.Trace_id.to_string call) in
   Ok { runtime; fs; directory; call_id }
 

@@ -135,11 +135,11 @@ export async function bindMusicStudio(signal?: AbortSignal) {
   const capability = activeMusicCapability()
   const epoch = currentSessionEpoch()
   if (!isLocalMusicOrigin()) throw new Error('선택한 작업공간의 Dashboard에서 Music을 여세요.')
-  const { readWorkspacePrecondition, toExpectedWorkspaceBody } = await import('../workspaces/work/types')
+  const { readWorkspacePrecondition } = await import('../workspaces/work/types')
   if (epoch !== currentSessionEpoch()) throw new Error('작업공간이 바뀌었습니다.')
   const observed = await readWorkspacePrecondition(signal)
   if (!observed.ok) throw new Error(observed.error.message)
-  const expected_workspace = toExpectedWorkspaceBody(observed.value)
+  const expected_workspace = observed.value
   const lifetime = (requestSignal?: AbortSignal) => {
     if (signal?.aborted || epoch !== currentSessionEpoch()) throw new Error('작업공간이 바뀌었습니다.')
     return signal && requestSignal ? AbortSignal.any([signal, requestSignal]) : signal ?? requestSignal

@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { WORK_READ_COALESCE_MS } from '../../config/constants'
@@ -18,6 +18,7 @@ import {
   isKeeperAsksOpenRead,
 } from '../../test-support/gate-graphql'
 import { isKeeperToolApprovalsRead, keeperToolApprovalsData } from '../../test-support/keeper-tool-approvals'
+import { renderInShell as render } from '../../test-support/relay-shell'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import { stillClock } from '../../test-support/still-clock'
 import { InboxTab } from './inbox-tab'

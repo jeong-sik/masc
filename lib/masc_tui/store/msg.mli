@@ -787,7 +787,7 @@ type http_reply =
     }
   | Reply_goal_confirmation of {
       goal_id : string;
-      result : (Wire_goals.goal_confirmation_proof, http_error) result;
+      result : (Wire_goal_confirmation.standing, http_error) result;
     }
   | Reply_lane_addon_declaration of {
       source_path : string;

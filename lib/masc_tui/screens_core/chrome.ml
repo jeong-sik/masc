@@ -1691,11 +1691,12 @@ let render_footer grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
                        (Ask_modal_draft.ask_live_status model md.ask.ask_id)
                        Model.Ask_live_open
               | None -> false)
+          | Some (Nav.Inline_action _) ->
+              Option.for_all Modal_form.takes_enter model.inline_modal
           | Some
               ( Nav.Palette
               | Nav.Settings _
-              | Nav.Incidents
-              | Nav.Inline_action _ )
+              | Nav.Incidents )
           | None ->
               true
         in

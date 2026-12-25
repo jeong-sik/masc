@@ -77,7 +77,7 @@ let post t ~epoch (req : Cmd.post_request) =
     | Ok (Refused reason) -> say (Reply_mcp_action_refused { modal; reason })
     | Error err -> acknowledged (Error err)
   in
-  let decided ?attention_id ?keeper ~target_id decision_kind label =
+  let decided ?attention_id ?keeper ?(send = ack) ~target_id decision_kind label =
     say
       (Reply_work_mutation
          {
@@ -86,7 +86,7 @@ let post t ~epoch (req : Cmd.post_request) =
            decision_kind = Some decision_kind;
            target_id = Some target_id;
            keeper;
-           result = ack ();
+           result = send ();
          })
   in
   let gate_decided ~id ~approved ~rule_saved =
@@ -137,6 +137,7 @@ let post t ~epoch (req : Cmd.post_request) =
       | Request_complete | Pause | Resume | Block | Unblock | Reopen -> from_screen label)
   | Post_goal_confirmation { goal_id; _ } ->
       decided Decision_goal_confirmed ~attention_id:("goal:" ^ goal_id) ~target_id:goal_id
+        ~send:(fun () -> read Wire_goal_confirmation.decode_confirmed)
         (Say.make ~ko:"목표 완료 확정됨" ~en:"Goal confirmed")
   | Post_verification_verdict { verification_id; verdict; _ } -> (
       let decided = decided ~target_id:verification_id in

@@ -221,7 +221,7 @@ type get_request =
   | Get_preset_show of { name : string }
   (* Wave 4 Layer 4: Exact Run Detail & Lane Add-ons *)
   | Get_exact_lane_run_detail of { run_id : string }
-  | Get_goal_confirmation of { goal_id : string }
+  | Get_goal_confirmation of { goal_id : string; node_id : string }
   | Get_lane_addon_declaration of { source_path : string }
   | Get_lane_addon_action_status of {
       instance_id : string;
@@ -261,7 +261,10 @@ type post_request =
       note : string option;
       expected_workspace : Wire_common.expected_workspace;
     }
-  | Post_goal_confirmation of Wire_goals.goal_confirmation_request
+  | Post_goal_confirmation of {
+      goal_id : string;
+      proof : Wire_goal_confirmation.proof;
+    }
   | Post_verification_verdict of {
       task_id : string;
       verification_id : string;

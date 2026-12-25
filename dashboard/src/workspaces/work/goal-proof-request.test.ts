@@ -9,6 +9,7 @@ import { makeSignedInSession } from '../../test-support/auth-session'
 import { graphqlOperation } from '../../test-support/graphql-request'
 import { GoalsTab } from '../../test-support/ready-goals-tab'
 import { routed } from '../../test-support/routed-screen'
+import { isWorkspacePathsRead, workspacePathsReply } from '../../test-support/workspace-paths-graphql'
 import { expectedVerification, proofFailure, proofReceipt, type ProofRequest } from './goal-proof-request'
 
 const id = 'goal-one'
@@ -16,7 +17,6 @@ const when = '2026-12-07T00:00:00Z'
 const revision = 'criterion-current'
 const expected = { phase: 'executing', criterion_revision: revision } as const
 const workspace = { base_path: '/test', masc_root: '/test/.masc' }
-const paths = { effective_base_path: workspace.base_path, effective_masc_root: workspace.masc_root }
 const measure = { __typename: 'GoalDoneWhenMeasure', condition: 'Ready' }
 const criterion = { revision, title: 'Review the sale', measure, procedure: 'Read the Board entry' }
 const previous = {
@@ -58,7 +58,7 @@ function receipt(refs: readonly string[], goalId = id) {
 
 const calls: Record<string, unknown>[] = []
 let answer: () => Response | Promise<Response>
-let health: () => Response | Promise<Response>
+let paths: () => Response | Promise<Response>
 let observedRevision: string
 beforeEach(() => {
   resetAuthStateForTests()
@@ -67,7 +67,7 @@ beforeEach(() => {
   authSession.value = makeSignedInSession()
   calls.length = 0
   observedRevision = revision
-  health = () => Response.json({ paths })
+  paths = () => workspacePathsReply(workspace.base_path)
   answer = () => Response.json(receipt([]))
 })
 afterEach(() => {
@@ -95,7 +95,7 @@ async function open(completion: typeof previous | typeof idle = idle, lookup?: (
         awaitingUnresolvedTotal: 0, unreadableTotal: 0, requests: [],
       } } })
     }
-    if (String(input).endsWith('/health')) return health()
+    if (isWorkspacePathsRead(input, init)) return paths()
     if (String(input).endsWith('/mcp') && lookup) {
       const rpc: { id: string; params: unknown } = JSON.parse(String(init?.body))
       return Response.json({ jsonrpc: '2.0', id: rpc.id, result: {
@@ -256,24 +256,24 @@ it('never transfers a rejected selection to a new criterion on the same Goal', a
 
 it('does not submit after a session change while reading workspace identity', async () => {
   let finish!: (response: Response) => void
-  health = () => new Promise(resolve => { finish = resolve })
+  paths = () => new Promise(resolve => { finish = resolve })
   const { submit } = await open()
   fireEvent.click(submit)
   await waitFor(() => expect(finish).toBeTypeOf('function'))
-  await act(async () => { bumpSessionEpoch(); finish(Response.json({ paths })) })
+  await act(async () => { bumpSessionEpoch(); finish(workspacePathsReply(workspace.base_path)) })
   expect(calls).toEqual([])
   expect(shellToasts.peek().some(toast => toast.message.includes(criterion.title))).toBe(false)
 })
 
 it('names the unsent request when the selection changes during the workspace read', async () => {
   let finish!: (response: Response) => void
-  health = () => new Promise(resolve => { finish = resolve })
+  paths = () => new Promise(resolve => { finish = resolve })
   const { submit, view } = await open()
   fireEvent.click(submit)
   await waitFor(() => expect(finish).toBeTypeOf('function'))
   fireEvent.keyDown(window, { key: 'End' })
   await view.findByRole('heading', { name: 'Another goal' })
-  await act(async () => finish(Response.json({ paths })))
+  await act(async () => finish(workspacePathsReply(workspace.base_path)))
   await waitFor(() => expect(shellToasts.peek()).toContainEqual(expect.objectContaining({
     tone: 'error', message: 'Review the sale · 선택한 목표가 바뀌어 요청을 보내지 않았습니다.',
   })))

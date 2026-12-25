@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { orderByWait, queueWaitText, waitingSinceAskedAt, waitingSinceGateRead, waitingSinceProven } from './inbox-queue'
-import type { GatePendingItem, GoalItem, InboxEntry, KeeperAskItem, ToolApprovalWait } from './types'
+import type { AwaitingGoal } from './inbox-goals'
+import type { GatePendingItem, InboxEntry, KeeperAskItem, ToolApprovalWait } from './types'
 
 const NOW_MS = 1_800_000_000_000
 const MINUTE_MS = 60_000
@@ -34,7 +35,7 @@ const gateEntry = (key: string, sinceMs: number | null): InboxEntry => ({
 })
 
 const goalEntry = (key: string): InboxEntry => ({
-  kind: 'goal_confirmation', key, waitingSinceMs: null, goal: { id: key } as GoalItem,
+  kind: 'goal_confirmation', key, waitingSinceMs: null, goal: { id: key } as AwaitingGoal,
 })
 
 describe('workspaces/work inbox queue', () => {
@@ -60,24 +61,14 @@ describe('workspaces/work inbox queue', () => {
   })
 
   it('counts a Goal from when it was proven', () => {
-    const goal = {
-      id: 'goal-two-hours',
-      verification: {
-        state: 'current',
-        completion: { state: 'idle' },
-        timing: {
-          stage: 'awaiting_operator', creationToProofSeconds: 60,
-          provenAt: new Date(NOW_MS - 120 * MINUTE_MS).toISOString(),
-        },
-      },
-    } as GoalItem
+    const goal = { id: 'goal-two-hours', provenAt: new Date(NOW_MS - 120 * MINUTE_MS).toISOString() } as AwaitingGoal
     const ordered = orderByWait([
       askEntry('ask-one-hour', NOW_MS - 60 * MINUTE_MS),
       { kind: 'goal_confirmation', key: goal.id, waitingSinceMs: waitingSinceProven(goal), goal },
     ])
 
     expect(ordered.map((entry) => entry.key)).toEqual(['goal-two-hours', 'ask-one-hour'])
-    expect(waitingSinceProven({ verification: null })).toBeNull()
+    expect(waitingSinceProven({ provenAt: null })).toBeNull()
   })
 
   it('keeps an entry with no time after the timed ones, in the place it had', () => {

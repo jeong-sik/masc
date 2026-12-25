@@ -84,3 +84,6 @@ export const KEEPER_ANSWER_LOCKED = '이 Keeper에 답할 권한이 없습니다
 
 /** The same for a Gate request, a Goal confirmation and a failed schedule. */
 export const ADMIN_DECISION_LOCKED = '이 결정은 관리자만 할 수 있습니다.'
+
+/** The same for anyone, on a server that shows a workspace without changing it. */
+export const READ_ONLY_DECISION_LOCKED = '이 서버에서는 결정할 수 없습니다.'

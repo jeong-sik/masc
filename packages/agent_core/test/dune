@@ -243,6 +243,13 @@
   test_otel_export
   test_otel_tracer
   test_pipeline
+  test_pipeline_cancellation
+  test_pipeline_disposition
+  test_pipeline_fixture
+  test_pipeline_observers
+  test_pipeline_resume
+  test_pipeline_terminal
+  test_pipeline_turn
   test_pipeline_common_coverage
   test_pipeline_deep
   test_pipeline_illegal_hook
@@ -451,7 +458,16 @@
 
 (test
  (name test_exact_output_flow)
- (modules test_exact_output_flow)
+ (modules
+   test_exact_output_flow
+   test_exact_output_flow_candidates
+   test_exact_output_flow_fixture
+   test_exact_output_flow_formats
+   test_exact_output_flow_guarded
+   test_exact_output_flow_measurement
+   test_exact_output_flow_permits
+   test_exact_output_flow_refusals
+   test_exact_output_flow_settlement)
  (libraries agent_core_test_deps agent_core llm_provider alcotest eio_main eio.mock))
 
 (test
@@ -466,7 +482,18 @@
 
 (test
  (name test_complete_http)
- (modules test_complete_http)
+ (modules
+   test_complete_http
+   test_complete_http_cache
+   test_complete_http_deadlines
+   test_complete_http_evidence
+   test_complete_http_fixture
+   test_complete_http_gemini
+   test_complete_http_metrics
+   test_complete_http_refusals
+   test_complete_http_requests
+   test_complete_http_streams
+   test_complete_http_usage)
  (libraries agent_core_test_deps agent_core llm_provider alcotest eio_main eio.mock))
 
 (test

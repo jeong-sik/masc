@@ -28,7 +28,7 @@ MASC의 Tool Calling은 이미 typed descriptor, pre-execution approval, resourc
 
 이것은 정적 경로에서 확인한 결함이다. 구현 전에는 아직 end-to-end 실패 재현을 완료한 것으로 기록하지 않는다. 첫 테스트가 그 재현을 담당한다.
 
-다만 `test_pipeline.ml:test_terminal_stop_reason_owns_tool_content`는 현재 terminal ToolUse 보존을 명시적으로 기대한다. 따라서 이번 작업은 기존에 우연히 깨진 동작을 복원하는 것이 아니라, 결과 없는 `tool_calls`를 replay하지 않는 새 canonical transcript 계약으로의 의도적 migration이다. 해당 테스트의 기대값·이름·주석과 provider response/checkpoint/replay fixture를 같은 변경에서 갱신하며, 기존 검사가 요구하는 raw response identity와 no-effect/recovery 보장은 유지한다.
+다만 `test_pipeline_terminal.ml:test_terminal_stop_reason_owns_tool_content`는 현재 terminal ToolUse 보존을 명시적으로 기대한다. 따라서 이번 작업은 기존에 우연히 깨진 동작을 복원하는 것이 아니라, 결과 없는 `tool_calls`를 replay하지 않는 새 canonical transcript 계약으로의 의도적 migration이다. 해당 테스트의 기대값·이름·주석과 provider response/checkpoint/replay fixture를 같은 변경에서 갱신하며, 기존 검사가 요구하는 raw response identity와 no-effect/recovery 보장은 유지한다.
 
 ### 2.2 증명되지 않은 결정
 

@@ -60,6 +60,7 @@ jobs:
             test/test_onboarding_journey.py \
             test/test_setup_models.py \
             scripts/tests/test_coding_eval_swebench.py \
+            scripts/tests/test_contract_harness_cleanup.py \
             scripts/tests/test_install_radio_gc.py \
             scripts/tests/test_measure_patchbay_head_stalls.py \
             scripts/tests/test_package_exec_shim_notices.py \

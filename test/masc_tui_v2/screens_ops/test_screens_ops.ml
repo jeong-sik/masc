@@ -4040,6 +4040,83 @@ let test_a_board_search_does_not_hide_a_keepers_posts () =
   Alcotest.(check bool) "the Keeper's post is listed" true
     (contains_sub ~needle:"Recent Board Posts (1)" (text searched))
 
+(* A work tab taller than its pane scrolls to its last row and no further,
+   whatever the blocks above the posts say. *)
+let test_the_work_tab_scrolls_to_its_last_row () =
+  let name = "e-masc-the-leader" in
+  let read = make_populated_model ~cols:140 ~rows:40 ~lang:Say.Lang_en in
+  let feed : Wire_board.board_feed =
+    match Observed.to_option read.knowledge.board with
+    | Some ({ Wire_board.posts = [ post ]; _ } as feed) ->
+        { feed with
+          posts =
+            List.init 40 (fun n -> { post with title = Printf.sprintf "Post %02d" n }) }
+    | Some _ | None -> Alcotest.fail "the sample Board holds one post"
+  in
+  let model =
+    { read with
+      knowledge =
+        { read.knowledge with board = Observed.known ~observed_at:now_mono feed } }
+  in
+  let judging slot (model : Model.t) =
+    { model with
+      runtime =
+        Runtime_tools_store.update_keeper_board_attention_status ~keeper:name
+          (fun _ -> slot) model.runtime }
+  in
+  let quiet : Wire_board_attention.board_attention_status =
+    { keepers = [ { keeper_name = name; waiting = None; failed = None; held = [] } ];
+      errors = [] }
+  in
+  let held reason : Wire_board_attention.board_attention_held =
+    { reason; count = 1; latest_blocked_at = now_unix }
+  in
+  let every_row : Wire_board_attention.board_attention_status =
+    { keepers =
+        [ { keeper_name = name;
+            waiting = Some { count = 2; oldest_created_at = now_unix };
+            failed = Some { count = 1; latest_failed_at = now_unix };
+            held =
+              [ held Wire_board_attention.Board_attention_exact_flow_replayed;
+                held Wire_board_attention.Board_attention_exact_completion_failed ] } ];
+      errors =
+        [ { keeper_name = name;
+            ledger = Wire_board_attention.Board_attention_candidate_ledger;
+            problem = Wire_board_attention.Board_attention_ledger_unavailable } ] }
+  in
+  List.iter
+    (fun (label, (model : Model.t)) ->
+      let w, h = Chat_transcript.keeper_content_rect_size ~embedded:false ~model in
+      let limit =
+        Update_nav_scroll_limits.keeper_tab_max_scroll ~embedded:false model ~name
+          ~tab:Nav.Keeper_work_sandbox
+      in
+      let shows_the_last_post offset =
+        let model =
+          { model with nav = { model.nav with keeper_detail_scroll_offset = offset } }
+        in
+        let grid = Cell_grid.create ~cols:w ~rows:h in
+        Keeper_work_sandbox_view.render_work_sandbox_tab grid
+          ~rect:(Rect.make ~x:0 ~y:0 ~w ~h)
+          ~theme:(Ops_common.theme_of_model model) ~model ~name;
+        contains_sub ~needle:"Post 39" (grid_all_text grid)
+      in
+      Alcotest.(check (pair bool bool))
+        (label ^ ": the last post is on the last step, not before") (true, false)
+        (shows_the_last_post limit, shows_the_last_post (limit - 1)))
+    [ ("judging not read", model);
+      ( "nothing waits",
+        judging (Observed.known ~observed_at:now_mono quiet) model );
+      ( "every kind of judging row",
+        judging (Observed.known ~observed_at:now_mono every_row) model );
+      ( "judging failed to read",
+        judging (Observed.failed ~reason:"http 503" ~retryable:true ~at:now_mono) model );
+      ( "later schedule pages not read",
+        { model with
+          work =
+            Work_store.apply_schedules ~observed_at:now_mono
+              (sample_schedules, Some "page-2") model.work } ) ]
+
 let () =
   Alcotest.run "masc_tui_screens_ops"
     [
@@ -4111,6 +4188,8 @@ let () =
             test_a_list_that_was_not_read_is_not_counted;
           Alcotest.test_case "a Board search does not hide a Keeper's posts" `Quick
             test_a_board_search_does_not_hide_a_keepers_posts;
+          Alcotest.test_case "the work tab scrolls to its last row" `Quick
+            test_the_work_tab_scrolls_to_its_last_row;
           Alcotest.test_case "empty & populated tiny rect resilience across all tabs/dives"
             `Quick test_degenerate_empty_and_tiny_rects;
         ] );

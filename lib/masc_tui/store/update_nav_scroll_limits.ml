@@ -275,12 +275,27 @@ let keeper_tab_max_scroll ~embedded (m : Model.t) ~name ~tab =
         let n_posts =
           List.length (Knowledge_board_store.posts_by ~author:name m.knowledge)
         in
-        (* Fixed rows besides the cadence block: three section hairlines
-           (tasks, schedules, posts) and three blank spacers separating them. *)
+        let judging_rows =
+          List.length
+            (Keeper_board_judging.rows
+               (Runtime_tools_store.keeper_board_attention_status_for ~keeper:name
+                  m.runtime))
+        in
+        (* Under the schedules, a line says that later pages were not read. *)
+        let unread_pages_rows =
+          match Observed.to_option m.work.schedules with
+          | Some ((_ : Wire_schedules.schedule_row list), Some (_ : string))
+            when n_scheds > 0 -> 1
+          | Some (_, (Some _ | None)) | None -> 0
+        in
+        (* Fixed rows besides the cadence block: four section hairlines
+           (judging, tasks, schedules, posts) and three blank spacers before
+           the last three. *)
         let total_rows =
           Keeper_cadence.block_rows (Fleet_turns.turn_pulse m.fleet name)
-          + 6
-          + max 1 n_tasks + max 1 n_scheds + max 1 n_posts
+          + 7
+          + judging_rows + max 1 n_tasks + max 1 n_scheds + unread_pages_rows
+          + max 1 n_posts
         in
         max 0 (total_rows - max 1 left_h)
     | Nav.Keeper_chat

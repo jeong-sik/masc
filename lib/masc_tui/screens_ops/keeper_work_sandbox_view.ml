@@ -191,85 +191,72 @@ let render_work_sandbox_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
        keeps its own slot, so another Keeper's value or failure never appears
        here. *)
     push_hairline (say ~ko:"Board 판단" ~en:"Board judging");
-    (match
-       Runtime_tools_store.keeper_board_attention_status_for ~keeper:name
-         model.runtime
-     with
-     | Observed.Value { data = status; _ } ->
-         let attention = Theme.status_color theme Theme.Status_attention in
-         let age at = Ops_common.format_age ~now_unix at ~lang:model.lang in
-         List.iter
-           (fun (keeper : Wire_board_attention.board_attention_keeper) ->
-             (match keeper.waiting, keeper.failed, keeper.held, status.errors with
-              | None, None, [], [] ->
-                  push_line ~fg:theme.text_muted ~attrs:Attr.italic
-                    (say ~ko:"기다림·판단 실패·기록 고장 없음"
-                       ~en:"Nothing waiting, failed or held")
-              | (Some _ | None), (Some _ | None), ([] | _ :: _), ([] | _ :: _) -> ());
-             Option.iter
-               (fun (waiting : Wire_board_attention.board_attention_waiting) ->
-                 push_line ~fg:theme.text_primary ~attrs:Attr.none
-                   (Printf.sprintf "%s %d · %s %s"
-                      (say ~ko:"lane 기다림" ~en:"Waiting for the lane")
-                      waiting.count
-                      (say ~ko:"가장 오래된 것" ~en:"oldest")
-                      (age waiting.oldest_created_at)))
-               keeper.waiting;
-             Option.iter
-               (fun (failed : Wire_board_attention.board_attention_failed) ->
-                 push_line ~fg:attention ~attrs:Attr.none
-                   (Printf.sprintf "%s %d · %s %s"
-                      (say ~ko:"판단 실패" ~en:"Judgment failed")
-                      failed.count
-                      (say ~ko:"최근" ~en:"latest")
-                      (age failed.latest_failed_at)))
-               keeper.failed;
-             List.iter
-               (fun (held : Wire_board_attention.board_attention_held) ->
-                 push_line ~fg:attention ~attrs:Attr.none
-                   (Printf.sprintf "%s %d · %s · %s %s"
-                      (say ~ko:"기록 고장" ~en:"Held on a record failure")
-                      held.count
-                      (Wire_board_attention.board_attention_held_reason_to_string
-                         held.reason)
-                      (say ~ko:"최근" ~en:"latest")
-                      (age held.latest_blocked_at)))
-               keeper.held)
-           status.keepers;
-         List.iter
-           (fun (error : Wire_board_attention.board_attention_read_error) ->
-             let ledger =
-               match error.ledger with
-               | Wire_board_attention.Board_attention_candidate_ledger ->
-                   say ~ko:"후보 원장" ~en:"candidate ledger"
-               | Wire_board_attention.Board_attention_partition_ledger ->
-                   say ~ko:"파티션 원장" ~en:"partition ledger"
-             in
-             let problem =
-               match error.problem with
-               | Wire_board_attention.Board_attention_ledger_unavailable ->
-                   say ~ko:"읽지 못함" ~en:"unreadable"
-               | Wire_board_attention.Board_attention_rows_unreadable rows ->
-                   Printf.sprintf "%s %d" (say ~ko:"풀지 못한 줄" ~en:"rows not decoded") rows
-             in
-             push_line
-               ~fg:(Theme.status_color theme Theme.Status_critical)
-               ~attrs:Attr.none
-               (ledger ^ " · " ^ problem))
-           status.errors
-     | Observed.Failed failure ->
-         let tone, label =
-           match Observed.refusal_notice failure with
-           | Some notice -> Theme.Status_attention, Say.resolve model.lang notice
-           | None ->
-               ( Theme.Status_critical,
-                 say ~ko:("Board 판단 조회 실패: " ^ failure.reason)
-                   ~en:("Board judging read failed: " ^ failure.reason) )
-         in
-         push_line ~fg:(Theme.status_color theme tone) ~attrs:Attr.none label
-     | Observed.Loading _ | Observed.Absent | Observed.Unreported ->
-         push_line ~fg:theme.text_muted ~attrs:Attr.italic
-           (say ~ko:"읽는 중" ~en:"Reading"));
+    let attention = Theme.status_color theme Theme.Status_attention in
+    let age at = Ops_common.format_age ~now_unix at ~lang:model.lang in
+    List.iter
+      (function
+        | Keeper_board_judging.Nothing_waiting ->
+            push_line ~fg:theme.text_muted ~attrs:Attr.italic
+              (say ~ko:"기다림·판단 실패·기록 고장 없음"
+                 ~en:"Nothing waiting, failed or held")
+        | Keeper_board_judging.Waiting waiting ->
+            push_line ~fg:theme.text_primary ~attrs:Attr.none
+              (Printf.sprintf "%s %d · %s %s"
+                 (say ~ko:"lane 기다림" ~en:"Waiting for the lane")
+                 waiting.count
+                 (say ~ko:"가장 오래된 것" ~en:"oldest")
+                 (age waiting.oldest_created_at))
+        | Keeper_board_judging.Judgment_failed failed ->
+            push_line ~fg:attention ~attrs:Attr.none
+              (Printf.sprintf "%s %d · %s %s"
+                 (say ~ko:"판단 실패" ~en:"Judgment failed")
+                 failed.count
+                 (say ~ko:"최근" ~en:"latest")
+                 (age failed.latest_failed_at))
+        | Keeper_board_judging.Held held ->
+            push_line ~fg:attention ~attrs:Attr.none
+              (Printf.sprintf "%s %d · %s · %s %s"
+                 (say ~ko:"기록 고장" ~en:"Held on a record failure")
+                 held.count
+                 (Wire_board_attention.board_attention_held_reason_to_string
+                    held.reason)
+                 (say ~ko:"최근" ~en:"latest")
+                 (age held.latest_blocked_at))
+        | Keeper_board_judging.Ledger_unread error ->
+            let ledger =
+              match error.ledger with
+              | Wire_board_attention.Board_attention_candidate_ledger ->
+                  say ~ko:"후보 원장" ~en:"candidate ledger"
+              | Wire_board_attention.Board_attention_partition_ledger ->
+                  say ~ko:"파티션 원장" ~en:"partition ledger"
+            in
+            let problem =
+              match error.problem with
+              | Wire_board_attention.Board_attention_ledger_unavailable ->
+                  say ~ko:"읽지 못함" ~en:"unreadable"
+              | Wire_board_attention.Board_attention_rows_unreadable rows ->
+                  Printf.sprintf "%s %d" (say ~ko:"풀지 못한 줄" ~en:"rows not decoded") rows
+            in
+            push_line
+              ~fg:(Theme.status_color theme Theme.Status_critical)
+              ~attrs:Attr.none
+              (ledger ^ " · " ^ problem)
+        | Keeper_board_judging.Read_failed failure ->
+            let tone, label =
+              match Observed.refusal_notice failure with
+              | Some notice -> Theme.Status_attention, Say.resolve model.lang notice
+              | None ->
+                  ( Theme.Status_critical,
+                    say ~ko:("Board 판단 조회 실패: " ^ failure.reason)
+                      ~en:("Board judging read failed: " ^ failure.reason) )
+            in
+            push_line ~fg:(Theme.status_color theme tone) ~attrs:Attr.none label
+        | Keeper_board_judging.Reading ->
+            push_line ~fg:theme.text_muted ~attrs:Attr.italic
+              (say ~ko:"읽는 중" ~en:"Reading"))
+      (Keeper_board_judging.rows
+         (Runtime_tools_store.keeper_board_attention_status_for ~keeper:name
+            model.runtime));
     push_hairline (say ~ko:"주기" ~en:"Cadence");
     (match Fleet_turns.turn_pulse model.fleet name with
      | None ->

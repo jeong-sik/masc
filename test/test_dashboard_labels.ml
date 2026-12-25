@@ -1,5 +1,3 @@
-module Types = Masc_domain
-
 (** Dashboard Labels unit tests *)
 
 module Lib = Masc
@@ -14,6 +12,17 @@ let make_timestamp_pair seconds_ago =
 let with_stuck_threshold seconds =
   Masc_test_deps.with_saved_value Env_config_runtime.Dashboard.agent_stuck_threshold_env
     (Printf.sprintf "%g" seconds)
+
+(* The roster group one recorded agent lands in. *)
+let group_of ~now agent =
+  let roster = Dashboard_labels.roster ~now [ agent, Lib.Workspace.Agent_record ] in
+  List.filter_map
+    (fun (label, rows) -> if List.is_empty rows then None else Some label)
+    [ "working", roster.working
+    ; "stuck", roster.stuck
+    ; "idle", roster.idle
+    ; "offline", roster.offline
+    ]
 
 let test_parse_iso_timestamp_matches_canonical_utc () =
   let ts = "2026-04-08T12:38:15Z" in
@@ -99,9 +108,8 @@ let test_classify_inactive_is_offline () =
       meta = None;
     }
   in
-  let group = Dashboard_labels.classify_agent ~now agent in
-  Alcotest.(check bool) "inactive = Offline, not Idle" true
-    (Dashboard_labels.equal_agent_group group Dashboard_labels.Offline)
+  Alcotest.(check (list string)) "inactive = Offline, not Idle"
+    [ "offline" ] (group_of ~now agent)
 
 let test_classify_listening_is_idle () =
   let now = Unix.gettimeofday () in
@@ -118,9 +126,8 @@ let test_classify_listening_is_idle () =
       meta = None;
     }
   in
-  let group = Dashboard_labels.classify_agent ~now agent in
-  Alcotest.(check bool) "listening = Idle" true
-    (Dashboard_labels.equal_agent_group group Dashboard_labels.Idle)
+  Alcotest.(check (list string)) "listening = Idle"
+    [ "idle" ] (group_of ~now agent)
 
 let test_classify_uses_stuck_threshold_override () =
   with_stuck_threshold 60.0 @@ fun () ->
@@ -138,9 +145,8 @@ let test_classify_uses_stuck_threshold_override () =
       meta = None;
     }
   in
-  let group = Dashboard_labels.classify_agent ~now agent in
-  Alcotest.(check bool) "active can classify as Stuck via override" true
-    (Dashboard_labels.equal_agent_group group Dashboard_labels.Stuck)
+  Alcotest.(check (list string)) "active can classify as Stuck via override"
+    [ "stuck" ] (group_of ~now agent)
 
 (* An agent that claims to be Active or Busy while carrying a last_seen the
    codec cannot parse has produced no liveness evidence. #9751 settled the
@@ -165,9 +171,8 @@ let test_classify_unparseable_last_seen_is_stuck () =
       meta = None;
     }
   in
-  let group = Dashboard_labels.classify_agent ~now agent in
-  Alcotest.(check bool) "active with unparseable last_seen = Stuck" true
-    (Dashboard_labels.equal_agent_group group Dashboard_labels.Stuck)
+  Alcotest.(check (list string)) "active with unparseable last_seen = Stuck"
+    [ "stuck" ] (group_of ~now agent)
 
 let test_classify_unparseable_last_seen_busy_is_stuck () =
   let now = Unix.gettimeofday () in
@@ -184,9 +189,8 @@ let test_classify_unparseable_last_seen_busy_is_stuck () =
       meta = None;
     }
   in
-  let group = Dashboard_labels.classify_agent ~now agent in
-  Alcotest.(check bool) "busy with unparseable last_seen = Stuck" true
-    (Dashboard_labels.equal_agent_group group Dashboard_labels.Stuck)
+  Alcotest.(check (list string)) "busy with unparseable last_seen = Stuck"
+    [ "stuck" ] (group_of ~now agent)
 
 (* Offline and Idle do not claim liveness, so an unparseable timestamp must
    not promote them out of their status-derived group. *)
@@ -205,9 +209,8 @@ let test_classify_unparseable_last_seen_keeps_offline () =
       meta = None;
     }
   in
-  let group = Dashboard_labels.classify_agent ~now agent in
-  Alcotest.(check bool) "inactive stays Offline" true
-    (Dashboard_labels.equal_agent_group group Dashboard_labels.Offline)
+  Alcotest.(check (list string)) "inactive stays Offline"
+    [ "offline" ] (group_of ~now agent)
 
 (* ===== Attention Items ===== *)
 
@@ -247,14 +250,14 @@ let test_liveness_boundary () =
     ; capabilities = []; current_task = None; session_bound_at = last_seen; last_seen; meta = None }
   in
   let roster = Dashboard_labels.roster ~now [agent, Lib.Workspace.Agent_record] in
-  Alcotest.(check int) "the threshold itself is not overdue" 1 (List.length roster.working);
-  Alcotest.(check bool) "same classification for the individual record" true
-    (Dashboard_labels.classify_agent ~now agent = Dashboard_labels.Working)
+  Alcotest.(check int) "the threshold itself is not overdue" 1 (List.length roster.working)
 
 let test_attention_empty () =
-  let now = Unix.gettimeofday () in
   let items =
-    Dashboard_attention.collect ~now ~operator_tasks:[] []
+    Dashboard_attention.collect_work
+      ~roster:(Dashboard_labels.roster ~now:0. [])
+      ~incomplete_roster:false
+      ~tasks:(Dashboard_attention.Current { pending_count = 0; operator_tasks = [] })
   in
   Alcotest.(check int) "no items" 0 (List.length items)
 

@@ -1,7 +1,7 @@
 (** Dashboard Attention — items an operator may want to look at.
 
-    Pure functions. Scans {!Dashboard_labels.workspace_snapshot} values
-    and the operator task list to produce a sorted list of attention items.
+    Pure functions. Scans the agent roster, the pending task count and the
+    operator task list to produce a sorted list of attention items.
     Each item carries a suggested next step, often an MCP tool name.
 
     Keeper route observations arrive already projected in [operator_tasks].
@@ -20,15 +20,6 @@ type attention_item = {
 }
 
 (** {1 Collection} *)
-
-(** [collect ~now ~operator_tasks snapshots] scans for stuck agents and
-    idle-with-pending-work situations, folds in the operator task list, and
-    returns the items sorted by severity (Critical first). *)
-val collect :
-  now:float ->
-  operator_tasks:Operator_task_attention.item list ->
-  Dashboard_labels.workspace_snapshot list ->
-  attention_item list
 
 type task_evidence =
   | Current of { pending_count : int; operator_tasks : Operator_task_attention.item list }

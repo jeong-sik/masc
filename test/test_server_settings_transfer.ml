@@ -779,31 +779,47 @@ writers = ["web"]
 ask = ["hands_off"]
 |}
   in
+  let judged =
+    {|[patch]
+name = "Judged"
+description = ""
+enabled = false
+operator_authority = true
+[[judges]]
+id = "post-check"
+instructions = "Refuse a post that names a person."
+|}
+  in
+  let without_judges =
+    "[patch]\nname = \"Judged\"\ndescription = \"\"\nenabled = false\noperator_authority = true\n"
+  in
   let without_rules =
     "[patch]\nname = \"Line\"\ndescription = \"\"\nenabled = false\noperator_authority = true\n"
   in
   let bundle =
     with_place (fun first ->
+      put first.config_root "patches/judged.toml" without_judges;
       put first.config_root "patches/line.toml" without_rules;
       put first.config_root Config_dir_resolver.candle_toml_filename candle;
       (captured first [ Item.Patches; Item.Candle_policy ]).bundle)
   in
   with_place (fun second ->
     let config = Masc.Workspace.default_config second.base in
+    put second.config_root "patches/judged.toml" judged;
     put second.config_root "patches/line.toml" ruled;
     let plan () = Plan.plan ~config ~bundled_skills:[] bundle in
     let rows = plan () in
     Alcotest.check
       named
-      "a patch may lose its approval rules, and that shows as a change"
-      [ "line.toml", "change"; "candle.toml", "add" ]
+      "a patch may lose its approval rules or its judges, and that shows as a change"
+      [ "judged.toml", "change"; "line.toml", "change"; "candle.toml", "add" ]
       (List.map
          (fun (row : Plan.row) -> Bundle.Document_name.to_string row.name, standing_word row)
          rows);
     Alcotest.check
       named
-      "both are written"
-      [ "line.toml", "written"; "candle.toml", "written" ]
+      "all are written"
+      [ "judged.toml", "written"; "line.toml", "written"; "candle.toml", "written" ]
       (Apply.apply
          ~config
          ~agent:"operator"
@@ -818,9 +834,13 @@ ask = ["hands_off"]
               })
             rows)
        |> List.map (fun (applied : Apply.applied) -> applied.chosen.name, outcome_word applied));
-    match Patchbay_toml.parse_stored ~id:"line" (read second.config_root "patches/line.toml") with
-    | Ok patch -> Alcotest.(check int) "the rules are gone" 0 (List.length patch.outside_text)
-    | Error error -> Alcotest.fail (Patchbay_toml.parse_error_to_string error));
+    let stored id =
+      match Patchbay_toml.parse_stored ~id (read second.config_root ("patches/" ^ id ^ ".toml")) with
+      | Ok patch -> patch
+      | Error error -> Alcotest.fail (Patchbay_toml.parse_error_to_string error)
+    in
+    Alcotest.(check int) "the rules are gone" 0 (List.length (stored "line").outside_text);
+    Alcotest.(check int) "the judges are gone" 0 (List.length (stored "judged").judges));
   let below_zero =
     Masc.Settings_repository.to_text
       ~base_path:"/fixture"

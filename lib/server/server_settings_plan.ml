@@ -248,14 +248,16 @@ let parse_patch ~id text =
   Patchbay_toml.parse_stored ~id text |> Result.map_error Patchbay_toml.parse_error_to_string
 ;;
 
-(* The store takes a patch that says nothing of approval rules for one whose
-   rules were forgotten, so one that has none says that. *)
+(* The store takes a patch that says nothing of approval rules or judges for
+   one whose rules or judges were forgotten, so one that has none says that. *)
 let patch_submission ~id text =
   parse_patch ~id text
   |> Result.map (fun (patch : Patchbay_toml.patch_doc) ->
-    match patch.outside_text with
-    | [] -> "outside_text = []\n" ^ text
-    | _ :: _ -> text)
+    let none_of key = function
+      | [] -> key ^ " = []\n"
+      | _ :: _ -> ""
+    in
+    none_of "outside_text" patch.outside_text ^ none_of "judges" patch.judges ^ text)
 ;;
 
 (* The patch by itself, as if it were off. When it is on, its own save also

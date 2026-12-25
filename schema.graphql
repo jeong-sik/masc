@@ -8952,20 +8952,14 @@ type ToolSeries {
   buckets: [ToolSeriesBucket!]!
   windowSince: Float!
   total: ToolSeriesStat!
-  topByTime: [ToolSeriesToolUsage!]!
 }
 
 type ToolSeriesBucket {
   start: Float!
   callCount: Int!
   failureCount: Int!
-  failureClasses: ToolSeriesFailureClasses!
-  failureUnclassifiedCount: Int!
   deferredCount: Int!
-  totalMs: Float!
-  p50Ms: Float
   p95Ms: Float
-  maxMs: Float
 }
 
 type ToolSeriesFailureClasses {
@@ -8986,11 +8980,6 @@ type ToolSeriesStat {
   p50Ms: Float
   p95Ms: Float
   maxMs: Float
-}
-
-type ToolSeriesToolUsage {
-  name: String!
-  usage: ToolSeriesStat!
 }
 
 enum ToolSeriesWidth {

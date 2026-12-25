@@ -1,0 +1,152 @@
+// What is wrong with a drawing whatever its style: text that cannot be read,
+// does not fit or falls on other text. Taste is not judged here.
+import { fromHex, type Rgb, toRgb } from '../colour.ts'
+import type { Frame } from './look.ts'
+import type { Facts, Line } from './page.ts'
+
+export type Fault =
+  | { readonly kind: 'spill'; readonly side: 'right' | 'bottom'; readonly by: number; readonly at: readonly string[] }
+  | { readonly kind: 'clipped'; readonly at: string; readonly text: string }
+  | { readonly kind: 'overlap'; readonly at: string; readonly text: string; readonly other: string }
+  | { readonly kind: 'contrast'; readonly at: string; readonly text: string; readonly ratio: number; readonly least: number; readonly ink: string; readonly under: string }
+  | { readonly kind: 'cut'; readonly at: string; readonly text: string; readonly places: number }
+  | { readonly kind: 'tiny'; readonly at: string; readonly text: string; readonly size: number; readonly chars: number }
+  | { readonly kind: 'edge'; readonly at: string; readonly text: string; readonly gap: number }
+  | { readonly kind: 'touch'; readonly at: string; readonly text: string; readonly box: string; readonly places: number }
+  | { readonly kind: 'sideways'; readonly at: string; readonly by: number }
+  | { readonly kind: 'loose'; readonly at: string; readonly space: number; readonly places: number }
+  | { readonly kind: 'control'; readonly at: string; readonly w: number; readonly h: number }
+  | { readonly kind: 'picture'; readonly at: string; readonly broken: boolean }
+  | { readonly kind: 'lone'; readonly at: string; readonly text: string }
+
+const luminance = ([r, g, b]: Rgb) => {
+  const one = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
+  return 0.2126 * one(r) + 0.7152 * one(g) + 0.0722 * one(b)
+}
+const known = new Map<string, number>()
+const lightOf = (hex: string) => {
+  let l = known.get(hex)
+  if (l === undefined) { l = luminance(toRgb(fromHex(hex)!)); known.set(hex, l) }
+  return l
+}
+export const ratio = (one: string, other: string): number => {
+  const a = lightOf(one), b = lightOf(other)
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
+}
+
+// WCAG 2.2: 1.4.3 for text, with large text at 24px, or 18.66px when bold.
+const LARGE = 24, LARGE_BOLD = 18.66, BOLD = 700, TEXT_LEAST = 4.5, LARGE_LEAST = 3
+export const contrastNeeded = ({ size, weight }: Pick<Line, 'size' | 'weight'>): number =>
+  size >= LARGE || (size >= LARGE_BOLD && weight >= BOLD) ? LARGE_LEAST : TEXT_LEAST
+// WCAG 2.2: 2.5.8, the smallest thing to press, unless nothing else is near.
+const PRESS = 24
+// A space between words is a quarter to a third of an em. Twice that is a hole.
+const LOOSE = 0.65
+const TOUCHES_BOX = 2.5
+const SMALLEST_LATIN = 11, SMALLEST_HANGUL = 12
+const TOUCHES_EDGE = 6
+
+const HANGUL = /[\u3130-\u318f\uac00-\ud7a3]/
+
+type Boxed = Facts['boxes'][number]
+const beside = (a: { y: number; h: number }, b: { y: number; h: number }) => Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) > Math.min(a.h, b.h) * 0.6
+
+/** The box whose side the text touches, where that side can be seen. */
+function touched(l: Line, boxes: readonly Boxed[]): Boxed | undefined {
+  const sides = [l.x, l.x + l.w]
+  return boxes.find(b => {
+    if (b.inline || b.w < l.h || !beside(l, b)) return false
+    const [, right, , left] = b.border
+    return ([[b.x, left], [b.x + b.w, right]] as const).some(([x, line]) => {
+      if (!sides.some(s => Math.abs(s - x) <= TOUCHES_BOX)) return false
+      if (line > 0) return true
+      if (b.fill === null || b.fill === b.on) return false
+      // Cells of one colour, side by side, show no side between them.
+      return !boxes.some(o => o !== b && o.fill === b.fill && beside(o, b) && (Math.abs(o.x - x) < 1.5 || Math.abs(o.x + o.w - x) < 1.5) && (o.x < x - 2 !== b.x < x - 2))
+    })
+  })
+}
+
+/** Faults, each kind once per place, the worst first within a kind. */
+export function faultsOf(facts: Facts, frame: Pick<Frame, 'height' | 'fixed'>): Fault[] {
+  const { lines, blocks } = facts
+  const at = (l: Line) => blocks[l.block]!.at
+  const found: Fault[] = []
+  if (facts.spill > 1) found.push({ kind: 'spill', side: 'right', by: facts.spill, at: facts.spilling })
+  if (frame.fixed && facts.height > frame.height + 1) found.push({ kind: 'spill', side: 'bottom', by: facts.height - frame.height, at: [] })
+
+  const once = new Set<string>()
+  const first = (kind: string, place: string) => { const key = `${kind} ${place}`; if (once.has(key)) return false; once.add(key); return true }
+  for (const l of lines) if (l.clipped && first('clipped', at(l))) found.push({ kind: 'clipped', at: at(l), text: l.text })
+
+  // Lines are compared with the ones that begin before they end.
+  const tall = lines.filter(l => l.chars > 1 && l.w > 4).toSorted((a, b) => a.y - b.y)
+  const OVER = 0.3
+  tall.forEach((a, i) => {
+    for (let k = i + 1; k < tall.length; k++) {
+      const b = tall[k]!
+      if (b.y >= a.y + a.h) break
+      if (a.block === b.block) continue
+      // The box of a line is taller than its letters; only the middle counts.
+      const inset = (l: Line) => ({ top: l.y + l.h * 0.22, bottom: l.y + l.h * 0.82 })
+      const p = inset(a), q = inset(b)
+      const wide = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x), high = Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top)
+      if (wide <= 0 || high <= 0) continue
+      const small = Math.min(a.w * (p.bottom - p.top), b.w * (q.bottom - q.top))
+      if ((wide * high) / small > OVER && first('overlap', at(b))) found.push({ kind: 'overlap', at: at(b), text: b.text, other: a.text })
+    }
+  })
+
+  const weak = new Map<string, Fault & { kind: 'contrast' }>()
+  for (const l of lines) {
+    if (!l.under || l.drawn) continue
+    const have = ratio(l.colour, l.under), least = contrastNeeded(l)
+    const key = `${l.colour} ${l.under} ${least}`
+    if (have < least - 0.005 && !weak.has(key)) weak.set(key, { kind: 'contrast', at: at(l), text: l.text, ratio: Math.round(have * 100) / 100, least, ink: l.colour, under: l.under })
+  }
+  found.push(...[...weak.values()].sort((a, b) => a.ratio - b.ratio))
+
+  const cuts = lines.filter(l => l.cut && !l.drawn)
+  if (cuts[0]) found.push({ kind: 'cut', at: at(cuts[0]), text: cuts[0].text, places: cuts.length })
+
+  const small = lines.filter(l => l.chars > 1 && !l.drawn && l.size < (HANGUL.test(l.text) ? SMALLEST_HANGUL : SMALLEST_LATIN))
+  const tiniest = small.toSorted((a, b) => a.size - b.size)[0]
+  if (tiniest) found.push({ kind: 'tiny', at: at(tiniest), text: tiniest.text, size: tiniest.size, chars: small.reduce((n, l) => n + l.chars, 0) })
+
+  for (const l of lines) {
+    const gap = Math.min(l.x, facts.width - l.x - l.w)
+    // A headline may be set to the edge, or past it, on purpose.
+    if (gap >= 0 && gap < TOUCHES_EDGE && l.size < LARGE && l.chars > 3 && first('edge', 'page')) found.push({ kind: 'edge', at: at(l), text: l.text, gap })
+  }
+  const touching = lines.filter(l => l.chars > 1 && !l.drawn).flatMap(l => { const box = touched(l, facts.boxes); return box ? [{ l, box }] : [] })
+  for (const box of new Set(touching.map(t => t.box))) {
+    const here = touching.filter(t => t.box === box)
+    found.push({ kind: 'touch', at: at(here[0]!.l), text: here[0]!.l.text, box: box.at, places: here.length })
+  }
+  for (const s of facts.sideways) found.push({ kind: 'sideways', at: s.at, by: s.by })
+  const loose = blocks.filter(b => b.loose !== null && b.loose > LOOSE).toSorted((a, b) => b.loose! - a.loose!)
+  if (loose[0]) found.push({ kind: 'loose', at: loose[0].at, space: loose[0].loose!, places: loose.length })
+  // A circle as wide as the least size, around a small control, has to be free of the others.
+  const middle = (c: Facts['controls'][number]) => ({ x: c.x + c.w / 2, y: c.y + c.h / 2 })
+  const small24 = (c: Facts['controls'][number]) => c.w < PRESS || c.h < PRESS
+  for (const c of facts.controls) {
+    if (!small24(c)) continue
+    const m = middle(c)
+    const crowded = facts.controls.some(o => {
+      if (o === c) return false
+      const n = middle(o)
+      const away = Math.hypot(Math.max(o.x - m.x, 0, m.x - o.x - o.w), Math.max(o.y - m.y, 0, m.y - o.y - o.h))
+      return away < PRESS / 2 || (small24(o) && Math.hypot(m.x - n.x, m.y - n.y) < PRESS)
+    })
+    if (crowded && first('control', c.at)) found.push({ kind: 'control', at: c.at, w: c.w, h: c.h })
+  }
+  for (const p of facts.pictures) if (p.broken || !p.named) found.push({ kind: 'picture', at: p.at, broken: p.broken })
+  for (const b of blocks) {
+    const last = b.rows.at(-1)
+    if (b.rows.length > 1 && last && b.size >= LARGE && !b.vertical && last.chars <= (b.hangul ? 2 : 3)) {
+      const l = lines.findLast(l => blocks[l.block] === b)
+      if (l) found.push({ kind: 'lone', at: b.at, text: l.text })
+    }
+  }
+  return found
+}

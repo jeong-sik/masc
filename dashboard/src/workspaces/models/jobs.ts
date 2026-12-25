@@ -4,7 +4,7 @@
  * away.
  */
 
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { PopoverMenu, type PopoverMenuItem } from '../../components/primitives/popover-menu'
 import { html } from '../../lib/html'
 import { resolveCopy } from '../../lib/copy'
@@ -12,7 +12,7 @@ import { ShellIcon } from '../../shell/icons'
 import { Chain, StepRefusal } from './chain'
 import type { Edit } from './edit'
 import { InlineField } from './inline-field'
-import { JobGap, stuckWords } from './job-gap'
+import { isUndone, JobGap, stuckWords } from './job-gap'
 import { setJob, setSeat, type JobSetting } from './job-edits'
 import { ownSteps, seatName, type ModelJob, type ModelMediaSeat } from './model-types'
 import { useModels } from './models-view'
@@ -73,20 +73,26 @@ function JobMenu({ job, onLength }: { readonly job: ModelJob; readonly onLength:
   `
 }
 
-function JobRow({ job, stuck, isFolded }: {
+function JobRow({ job, stuck, isFolded, isLinked }: {
   readonly job: ModelJob
   /** Why nobody does it now. */
   readonly stuck: string | null
   readonly isFolded: boolean
+  /** Whether a link on another screen led to it. */
+  readonly isLinked: boolean
 }) {
   const { mayChange, canChange, change } = useModels()
+  const row = useRef<HTMLLIElement | null>(null)
+  useEffect(() => {
+    if (isLinked) row.current?.scrollIntoView({ block: 'center' })
+  }, [isLinked])
   const [writes, setWrites] = useState(false)
   // Whether the steps of the default order are laid out here, for the first of them to be changed.
   const [chooses, setChooses] = useState(false)
   const register = useFocusBack(chooses)
   const words = jobWords(job.name)
   return html`
-    <li className="mdl-job" data-testid="models-job" hidden=${isFolded} data-off=${job.enabled ? undefined : 'true'}>
+    <li ref=${row} className="mdl-job" data-testid="models-job" hidden=${isFolded} data-off=${job.enabled ? undefined : 'true'}>
       <div>
         <h3>${resolveCopy(words.name)}</h3>
         ${words.about && html`<p className="mdl-hint">${resolveCopy(words.about)}</p>`}
@@ -183,7 +189,10 @@ interface Row {
   readonly draw: (isFolded: boolean) => ReactNode
 }
 
-export function Jobs() {
+export function Jobs({ linked }: {
+  /** The job a link on another screen led to. */
+  readonly linked?: string | undefined
+}) {
   const { stored, shown, now } = useModels()
   const noteSpot = useNoteSpot()
   const [all, setAll] = useState(false)
@@ -197,10 +206,11 @@ export function Jobs() {
     ...jobs.map((job): Row => {
       const spot: Spot = `job ${job.name}`
       const stuck = stuckWords(stored, job.name, now)
+      const isLinked = job.name === linked
       return {
         spot,
-        asks: stuck !== null || noteSpot === spot || wantsModel(job),
-        draw: (isFolded) => html`<${JobRow} key=${spot} job=${job} stuck=${stuck} isFolded=${isFolded} />`,
+        asks: isLinked || noteSpot === spot || wantsModel(job) || stored.jobs.some((entry) => entry.name === job.name && isUndone(entry)),
+        draw: (isFolded) => html`<${JobRow} key=${spot} job=${job} stuck=${stuck} isFolded=${isFolded} isLinked=${isLinked} />`,
       }
     }),
     ...shown.media.map((media): Row => {

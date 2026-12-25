@@ -582,6 +582,7 @@ it('makes no team with a reviewer that is off, and says where to turn it on', as
   const { studio } = mount(new Studio().give('outline_peer', [sonnet], { enabled: false }))
   await pick('설계 검수', '2명 모두 통과')
   await says(/^2번 검수자는 꺼 두었습니다/)
+  expect(screen.getByRole('link', { name: /켜세요/ }).getAttribute('href')).toBe(`#/models?job=${encodeURIComponent('atlas/outline_peer')}`)
   await says('2번 검수자가 지금 부를 모델이 없습니다.')
   await assign()
   expect(studio.wrote).toEqual([])

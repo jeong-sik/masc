@@ -23,7 +23,10 @@ export function Head({ focusKept, children }: { readonly focusKept?: ReturnType<
   return html`<header className="mdl-head" ...${focusKept}><h1 id="mdl-title">${resolveCopy(NAV_TRUNK_COPY.models)}</h1>${children}</header>`
 }
 
-export function Body() {
+export function Body({ linkedJob }: {
+  /** The internal job a link on another screen led to. */
+  readonly linkedJob?: string | undefined
+}) {
   const focusKept = useFocusKept()
   // A link of the headline goes once what it asks for is done.
   const headKept = useFocusKept()
@@ -43,7 +46,7 @@ export function Body() {
     <//>
     <${Blocked} />
     ${!mayChange && html`<p className="mdl-hint">${say('보기만 할 수 있습니다. 바꾸려면 관리자에게 부탁하세요.', 'You can look but not change anything. Ask an administrator to change it.')}</p>`}
-    <div className="mdl-columns" ...${focusKept}><${Orders} /><${Accounts} /><${Jobs} /></div>
+    <div className="mdl-columns" ...${focusKept}><${Orders} /><${Accounts} /><${Jobs} linked=${linkedJob} /></div>
     ${replaces && html`<${ReplaceModel} onClose=${() => setReplaces(false)} />`}
     <${ConnectWindow} />
     <${Foot} />

@@ -46,6 +46,9 @@ function lackOf({ followsDefault, lacks }: ModelJob): Gap | null {
   }
 }
 
+/** Whether nobody does a job now that is on. Where its row does not say why, the card of the default order or the headline does. */
+export const isUndone = ({ enabled, lacks, answersNow }: ModelJob): boolean => enabled && (Boolean(lacks) || !answersNow)
+
 /**
  * Why nobody does a job now that is on: it lacks something, or an account comes
  * back. When nothing in the default order answers, the card of that order says

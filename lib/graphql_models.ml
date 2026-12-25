@@ -214,7 +214,7 @@ let asked_fields ~request_value asks =
   ]
 ;;
 
-let types ~standing ~failed_attempt ~request_value ~job_lack =
+let types ~standing ~request_value ~job_lack =
   let string = Schema.string
   and int = Schema.int
   and float = Schema.float
@@ -234,8 +234,6 @@ let types ~standing ~failed_attempt ~request_value ~job_lack =
         ; field "runtimeId" (req string) (fun (call : View.call) -> call.runtime_id)
         ; field "enabled" (req bool) (fun (call : View.call) -> call.enabled)
         ; field "standing" standing (fun (call : View.call) -> call.standing)
-        ; field "lastAnsweredAt" float (fun (call : View.call) -> call.last_answered_at)
-        ; field "failedAttempt" failed_attempt (fun (call : View.call) -> call.failed_attempt)
         ]
   in
   let step_type =
@@ -407,12 +405,9 @@ let types ~standing ~failed_attempt ~request_value ~job_lack =
     Schema.obj "ModelLastAnswer"
       ~fields:
         [ field "runtimeId" (req string) (fun (answer : View.answer) -> answer.runtime_id)
-        ; field "service" string (by (fun (by : View.answerer) ->
-            Some (Runtime_service.name by.service)))
         ; field "model" string (by (fun (by : View.answerer) -> Some by.model))
         ; field "effort" string (by (fun (by : View.answerer) ->
             Option.map Effort.to_string by.effort))
-        ; field "account" string (by (fun (by : View.answerer) -> Some by.account))
         ; field "at" (req float) (fun (answer : View.answer) -> answer.at)
         ]
   in
@@ -522,9 +517,7 @@ let types ~standing ~failed_attempt ~request_value ~job_lack =
         ; field "connected" (req int) (fun (row : Connect.connectable) -> row.connected)
         ; field "takesAnother" (req bool) (fun (row : Connect.connectable) -> row.takes_another)
         ; field "suggested" suggestion_type (fun (row : Connect.connectable) -> row.suggested)
-        ; field "offers" (all offer_type) (fun (row : Connect.connectable) -> row.offers.models)
-        ; field "unknownModelEfforts" efforts_type (fun (row : Connect.connectable) ->
-            efforts row.offers.unknown_model_efforts)
+        ; field "offers" (all offer_type) (fun (row : Connect.connectable) -> row.offers)
         ]
   in
   let connections =

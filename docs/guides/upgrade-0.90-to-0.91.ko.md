@@ -47,6 +47,7 @@ grep -rnE \
   -e 'Runtime(MediaOverrides|Transport|AssignmentSource)([^a-zA-Z]|$)' \
   -e 'masc_keeper_telemetry_events_consumed_total' \
   -e '(keepers/oauth/disconnect|scheduledAutomation|ScheduleHold)' \
+  -e '(runtimeParams|RuntimeParam([^a-zA-Z]|Meta|Value|(Bool|Float|Int|Structured|Text)Value)|runtime/params([^a-zA-Z]|$))' \
   "$WATCHERS"
 ```
 
@@ -77,6 +78,11 @@ grep -rnE \
 성공이었습니다. 시작할 때까지는 예정 상태로 남고, GraphQL에는 까닭이 새 타입
 `ScheduleHoldTargetNotStarted`로 나옵니다. 까닭의 종류를 모두 나열한 앱은 이것을 더합니다. 한 일정에서는 한
 번에 하나만 기다리고, 스케줄 실행기가 두 번 도는 시간보다 짧은 간격은 새로 만들거나 고칠 때 거절됩니다.
+
+**GraphQL `runtimeParams`와 `POST /api/v1/runtime/params/set`, `/clear`가 없어집니다** (#62732). 이것을 묻는
+쿼리는 거절됩니다. 값은 `masc config set`으로 바꾸고, 새 키는 [「다시 시작하지 않고 바꾸는 값」에 저장한
+설정](#다시-시작하지-않고-바꾸는-값에-저장한-설정)의 표에서 찾습니다. `slack.trigger_policy`와
+`discord.trigger_policy`는 `masc config set`이 받지 않습니다. 커넥터 설정 화면이나 `runtime.toml`에서 바꿉니다.
 
 ## 메모리와 주소 공간
 
@@ -185,7 +191,8 @@ fi
 ## 켠 뒤
 
 - **TUI를 서버와 함께 0.91.0으로 설치하고, 열려 있던 TUI는 다시 켭니다.** 옛 TUI는 새 한도의 종류를 읽지
-  못해 모델 화면이 열리지 않습니다 (#62711). TUI를 다른 컴퓨터에서 쓴다면 그곳에도 설치합니다.
+  못해 모델 화면이 열리지 않습니다 (#62711). TUI를 다른 컴퓨터에서 쓴다면 그곳에도 설치합니다. 서버보다 먼저
+  설치하지는 않습니다. 새 TUI는 0.90.0 서버에 없는 칸을 물어 계정의 사용량을 읽지 못합니다 (#62774).
 - **열려 있던 대시보드 탭은 모두 새로 고칩니다.** 옛 탭은 결제가 막힌 계정의 알림이 있으면 알림 목록을
   읽지 못합니다 (#62720).
 - Keeper를 Google Drive, Dropbox, Box에 로그인시키는 일은 **공유 폴더** 화면이 아니라 그 Keeper의 설정에서
@@ -441,3 +448,4 @@ jq . "$BASE/.masc/runtime_params.json"
 
 이 값을 바꾸던 `POST /api/v1/runtime/params/set`과 `/clear`, GraphQL의 `runtimeParams`, TUI의
 `/prompt param-set`과 `/prompt param-clear`는 없어졌습니다. 설정 화면이나 `masc config set`으로 바꿉니다.
+`slack.trigger_policy`와 `discord.trigger_policy`는 커넥터 설정 화면이나 `runtime.toml`에서만 바꿉니다.

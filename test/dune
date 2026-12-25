@@ -5519,6 +5519,7 @@
 (include stanzas/test_runtime_acp_client.inc)
 (include stanzas/test_keeper_acp_host_folders.inc)
 (include stanzas/test_runtime_kimi_session_log.inc)
+(include stanzas/test_runtime_vibe_allowance.inc)
 (include stanzas/test_runtime_muse_session_log.inc)
 (include stanzas/test_runtime_api_key_file.inc)
 (include stanzas/test_runtime_key_account_files.inc)

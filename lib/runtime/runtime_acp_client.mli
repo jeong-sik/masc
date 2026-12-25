@@ -210,9 +210,16 @@ val prompt
     ([Process_exited] carrying the {!Runtime_acp_error.activity_trace} at that moment), or when
     the calling fiber is cancelled, which sends [session/cancel]. No other
     request ([initialize], [session/new], [session/load], [session/resume],
-    [session/set_*]) has a silence deadline either. [prior_context_used] is
+    [session/set_*]) has a silence deadline either; the read of a Vibe plan
+    below has one. [prior_context_used] is
     the session's last counted occupancy before this prompt. When using ACP
-    usage updates to detect compaction, the first update is compared with it. *)
+    usage updates to detect compaction, the first update is compared with it.
+
+    When Mistral Vibe fails a prompt because its plan covers no more calls, the
+    [Rpc_error] carries that as its [refusal], with the time the plan resets.
+    The plan's allowance is read on the same session, for at most
+    {!Runtime_vibe_allowance.read_timeout_s}, when the error names no cause or
+    leaves the reset out ({!Runtime_vibe_allowance.named_cause}). *)
 
 (** {1 Pure helpers exposed for testing} *)
 

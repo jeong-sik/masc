@@ -57,17 +57,22 @@ let origin (config : Workspace.config) producer =
       | Error reason -> E.Unresolved reason
       | Ok effective -> E.Current effective
 
+(* The files of a producer are looked for under its name, so the name is
+   parsed before any of them is opened. *)
 let resolve ~(config : Workspace.config) ~producer =
-  if not (String.equal producer (Playground_paths.sanitize_keeper_name producer)) then
-    Error "producer name is not an exact playground key"
-  else
+  match Keeper_id.Keeper_name.of_string producer with
+  | Error reason -> Error ("the producer has no folder of its own: " ^ reason)
+  | Ok producer_name ->
     let endpoint profile =
       match Keeper_types_profile_sandbox.tree_location_of_profile profile with
       | Shared_mount -> false
       | Endpoint_owned -> true in
     let host meta tree =
-      Store.bind_producer_host ~base_path:config.base_path ~producer tree
-      |> Result.map (fun root -> Host (root, meta)) in
+      Ok
+        (Host
+           ( Store.bind_producer_host ~base_path:config.base_path
+               ~producer:producer_name tree
+           , meta )) in
     let source =
       try origin config producer with
       | (Sys_error _ | Unix.Unix_error _ | Eio.Io _) as exn ->

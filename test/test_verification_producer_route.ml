@@ -242,8 +242,10 @@ let pinned = with_task (fun config ->
   declare config owner;
   write_host config;
   let base_path = config.W.base_path in
-  let read = match Store.bind_producer_host ~base_path ~producer:owner Store.Docker_mount with
-    | Ok host -> Store.producer_host_reader host
+  let read = match Keeper_id.Keeper_name.of_string owner with
+    | Ok producer ->
+      Store.producer_host_reader
+        (Store.bind_producer_host ~base_path ~producer Store.Docker_mount)
     | Error e -> fail e in
   declared_endpoint config;
   let decoy = Store.producer_host_root ~base_path ~producer:owner in
@@ -485,6 +487,7 @@ let () = run "verification_producer_route" [
       test_case "distinct names cannot share a bundle" `Quick (alias "team:a");
       test_case "shared tree parent is reserved" `Quick (alias "docker");
       test_case "shared tree parent case folded" `Quick (alias "Docker");
+      test_case "a name in capitals can share a folder" `Quick (alias "Omega");
       test_case "canonical underscore name" `Quick canonical_worker;
       test_case "another file claims a missing Keeper" `Quick (keeper_conflict false);
       test_case "another file claims a current Keeper" `Quick (keeper_conflict true);

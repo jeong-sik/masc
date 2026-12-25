@@ -83,7 +83,7 @@ let await_signal clock ~what promise =
    daemon fibers: when the case body returns, the switch cancels the ones still
    running and waits for them, and their durable writes run on a systhread that
    can still be creating files in the directory at that moment. A [~finally]
-   inside the switch let [rm_rf] race those writes, raise ENOTEMPTY, and turn a
+   inside the switch let the removal race those writes, raise ENOTEMPTY, and turn a
    passing case into [Fun.Finally_raised]. *)
 let temp_dir prefix =
   let path = Filename.temp_file prefix "" in

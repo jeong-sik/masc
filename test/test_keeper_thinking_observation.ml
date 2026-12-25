@@ -14,7 +14,7 @@ module T = Agent_core.Types
 
 (* Every case gets its own root AND its own trace id: Trajectory keeps
    per-(keeper, trace) writer state cached in-process, so reusing a path
-   after rm_rf would leave a cached writer pointed at the unlinked file
+   after its removal would leave a cached writer pointed at the unlinked file
    and the re-created directory would stay empty on read-back. *)
 let case_counter = ref 0
 

@@ -287,7 +287,7 @@ let test_projection_waits_for_intake_off_the_pool ~source =
   let module Recovery = Masc.Keeper_event_queue_recovery in
   let module Fence = Masc.Keeper_shutdown_intake_fence in
   let base_path = temp_dir "transition-wait-off-pool" in
-  Fun.protect ~finally:(fun () -> rm_rf base_path) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
     let from_keeper = "waiting-source" in
     stage_transfer ~base_path ~from_keeper ~to_keeper:"waiting-target" ~source
       ~operation_id:"waiting-transfer";

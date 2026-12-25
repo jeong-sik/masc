@@ -6306,7 +6306,7 @@ let written = function
   | Error detail -> Alcotest.fail detail
 ;;
 
-let test_an_unfinished_volume_removal_is_finished_before_a_boot () =
+let test_a_boot_does_not_delete_or_use_a_volume_whose_removal_is_unfinished () =
   let module Runtime = Masc.Keeper_turn_sandbox_runtime in
   let base_path = temp_dir "ws-unfinished-" in
   let keeper_name = "alice" in
@@ -6340,15 +6340,22 @@ let test_an_unfinished_volume_removal_is_finished_before_a_boot () =
   Alcotest.(check bool) "the record still asks for the removal" true
     (Volume_record.previous_keeper ~base_path ~created_at:second
        (volume_record ~base_path ~keeper_name)
-     = Volume_record.Removal_unfinished (Some work));
+     = Volume_record.Removal_unfinished);
+  (* It could be deleted now, but a Keeper created under a version that does
+     not read the record may have worked on it since. *)
+  deletable := true;
   (match finish () with
    | Ok () -> Alcotest.fail "a new Keeper may start on the removed Keeper's files"
    | Error detail ->
-     Alcotest.(check bool) "the refusal names the volume" true
-       (Astring.String.is_infix ~affix:work detail));
-  deletable := true;
+     List.iter
+       (fun affix ->
+          Alcotest.(check bool) ("the refusal names " ^ affix) true
+            (Astring.String.is_infix ~affix detail))
+       [ work; Volume_record.path ~base_path ~keeper_name ]);
+  Alcotest.(check (list string)) "the boot does not delete the volume" [ work ] !listed;
+  (* The operator deletes it by hand. *)
+  listed := [];
   written (finish ());
-  Alcotest.(check (list string)) "the volume is gone" [] !listed;
   Alcotest.(check bool) "nothing is left to record" true
     (volume_record ~base_path ~keeper_name = None)
 ;;
@@ -7143,8 +7150,8 @@ let () =
             test_build_target_mkdir_argv_runs_as_root_for_every_target
         ; Alcotest.test_case "workspace-scoped volume removal deletes owned and protects active" `Quick
             test_workspace_scoped_volume_removal_and_protection
-        ; Alcotest.test_case "an unfinished volume removal is finished before a boot" `Quick
-            test_an_unfinished_volume_removal_is_finished_before_a_boot
+        ; Alcotest.test_case "a boot neither deletes nor uses a volume left by a removal" `Quick
+            test_a_boot_does_not_delete_or_use_a_volume_whose_removal_is_unfinished
         ; Alcotest.test_case "a removal not recorded in full hands over no files" `Quick
             test_a_removal_that_could_not_be_recorded_in_full_hands_over_no_files
         ; Alcotest.test_case "a moved folder keeps its volume record, a copy does not" `Quick

@@ -151,8 +151,16 @@ let load ~base_path ~keeper_name =
 
 let store ~base_path ~keeper_name record =
   let path = path ~base_path ~keeper_name in
-  (match record with
-   | None | Some { used = None; removal = Settled; leftovers = []; _ } ->
+  let to_keep =
+    match record with
+    | None -> None
+    | Some { used; removal; leftovers; _ } ->
+      (match removal, used, leftovers with
+       | Settled, None, [] -> None
+       | Settled, Some _, _ | Settled, None, _ :: _ | Unfinished, _, _ -> record)
+  in
+  (match to_keep with
+   | None ->
      Keeper_fs.remove_file_durable path
      |> Result.map_error Keeper_fs.durable_remove_error_to_string
    | Some record ->
@@ -208,7 +216,7 @@ let withheld record ~volume =
 
 type previous_keeper =
   | Nothing_left
-  | Removal_unfinished of string option
+  | Removal_unfinished
   | Record_not_marked of string
 
 let previous_keeper ~base_path ~created_at record =
@@ -218,7 +226,7 @@ let previous_keeper ~base_path ~created_at record =
     (match removal, used with
      | Unfinished, _ ->
        if String.equal workspace (workspace_of ~base_path)
-       then Removal_unfinished (Option.map (fun { volume; _ } -> volume) used)
+       then Removal_unfinished
        else Nothing_left
      | Settled, Some { volume; keeper_created_at }
        when not (String.equal keeper_created_at created_at) -> Record_not_marked volume

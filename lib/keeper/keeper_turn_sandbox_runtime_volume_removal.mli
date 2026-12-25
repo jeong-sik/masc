@@ -1,5 +1,5 @@
-(** Removing the Apple volumes of a Keeper that is gone, and finishing a
-    removal that stopped halfway before a new Keeper of its name boots.
+(** Removing the Apple volumes of a Keeper that is gone, and what a new Keeper
+    of its name does when that removal stopped halfway.
 
     [Keeper_turn_sandbox_runtime] includes this module. *)
 
@@ -28,8 +28,8 @@ val finish_apple_volume_removal_with :
     at [created_at] boots, and does nothing when it left nothing. The caller
     has already removed the earlier Keeper's guests.
 
-    A removal marked unfinished runs again. [Error] when the
-    workspace-scoped volume is still there: it could not be deleted, or no
-    record says it was the removed Keeper's, and then it is not deleted. A
-    claim on a legacy volume that could not be released is a warning, because
-    a new Keeper does not start on that volume. *)
+    [Error] while the workspace-scoped work volume is still there. It is never
+    deleted here: a version that does not read the record may have started a
+    later Keeper on it, and that Keeper's files look the same. Without that
+    volume the rest of an unfinished removal runs again, and what fails is a
+    warning, because a new Keeper does not start on a legacy volume. *)

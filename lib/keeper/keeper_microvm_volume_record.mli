@@ -58,8 +58,10 @@ val withheld : t option -> volume:string -> bool
 
 type previous_keeper =
   | Nothing_left
-  | Removal_unfinished of string option
-      (** The volume the removed Keeper last used, when a boot recorded it. *)
+  | Removal_unfinished
+      (** A volume of this workspace may hold the removed Keeper's files. It may
+          also hold a later Keeper's: a version that does not read the record
+          starts a new Keeper on it. *)
   | Record_not_marked of string
       (** The volume a Keeper created at another time last used. It was removed
           without marking the record: the write failed, or an older version

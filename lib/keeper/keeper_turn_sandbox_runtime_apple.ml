@@ -262,7 +262,7 @@ let holds_removed_keeper_files (t : t) ~work_volume_name =
          ~base_path ~created_at:t.meta.created_at record
      with
      | Nothing_left -> false
-     | Removal_unfinished _ | Record_not_marked _ -> true)
+     | Removal_unfinished | Record_not_marked _ -> true)
   | Error detail ->
     Log.Keeper.warn ~keeper_name "running guest kept without its volume record: %s" detail;
     false
@@ -476,9 +476,11 @@ let start_apple_microvm_container ~fs ~scope ~timeout_sec (t : t) =
           ~environment:identity_environment ~config_mount ~stable_labels
       in
       let* () = Plan.validate plan |> Result.map_error (fun errors -> Invalid_boot_plan errors) in
-      let* _provisions = microvm_guest_provisions ~apple_volumes t ~backend ~shim ~timeout_sec
-        |> Result.map_error (fun detail -> Guest_provisions_unavailable detail) in
+      (* Before the volume is made: when the rest of the provisions fail, the
+         next boot knows this Keeper's own empty volume. *)
       let* () = note_volume_in_use t ~volume:work_volume_name
+        |> Result.map_error (fun detail -> Guest_provisions_unavailable detail) in
+      let* _provisions = microvm_guest_provisions ~apple_volumes t ~backend ~shim ~timeout_sec
         |> Result.map_error (fun detail -> Guest_provisions_unavailable detail) in
       Eio.Switch.run @@ fun boot_sw ->
       let rollback_policy_network = ref None in

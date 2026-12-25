@@ -415,6 +415,10 @@ let rec provider_command root args =
       Fs_compat.remove_tree (fixture_build_root root)
   | "volume" :: "create" :: rest ->
     let name = List.hd (List.rev rest) in
+    if Sys.file_exists (file "build-create-failure")
+       && name = value (Microvm.scoped_build_volume_name ~base_path:root ~keeper_name:keeper)
+    then (
+      prerr_endline "fixture build volume cannot be created"; exit 17);
     create_fake_volume_image ~root ~discard_absent:(Sys.file_exists (file "discard-absent")) name;
     (let build_names =
        [ value (Microvm.build_volume_name ~keeper_name:keeper)

@@ -52,8 +52,6 @@ let error_json ?field ?(extra = []) ~code message =
   `Assoc (("error", error_obj) :: extra)
 ;;
 
-let sha256_hex text = Auth.sha256_hash text
-
 let announce_v2_dataset ~dataset ?(extra = []) () =
   match
     Sse.broadcast_to ~about:Sse_about.Workspace Sse.Observers

@@ -1077,11 +1077,11 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
       let* expected_sha256 =
         match List.assoc_opt "expected_sha256" fields with
         | None | Some `Null -> Ok None
-        | Some (`String s) ->
-          let trimmed = String.lowercase_ascii (String.trim s) in
-          if String_util.is_lowercase_sha256_hex trimmed
-          then Ok (Some trimmed)
-          else Error ("expected_sha256", "expected_sha256 must be 64 lowercase hex characters")
+        | Some (`String text) ->
+          (match Agent_core_sha256.of_hex text with
+           | Ok digest -> Ok (Some digest)
+           | Error (_ : Agent_core_sha256.hex_error) ->
+             Error ("expected_sha256", "expected_sha256 must be 64 lowercase hex characters"))
         | Some _ -> Error ("expected_sha256", "expected_sha256 must be a string")
       in
       let* dry_run =
@@ -1227,11 +1227,12 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
            match preimage_res with
            | Error _ as err -> err
            | Ok (disk_preimage, edit_base_text) ->
-             let before_sha256 = Env.sha256_hex disk_preimage in
+             let before = Agent_core_sha256.digest_string disk_preimage in
+             let before_sha256 = Agent_core_sha256.to_hex before in
              let cas_check =
                match expected_sha256 with
-               | Some exp ->
-                 if String.equal exp before_sha256
+               | Some expected ->
+                 if Agent_core_sha256.equal expected before
                  then Ok ()
                  else
                    error_result
@@ -1322,7 +1323,7 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
                        | exception Sys_error msg ->
                          Error ("runtime.toml read failed: " ^ msg)
                        | rt_before ->
-                         let rt_before_sha = Env.sha256_hex rt_before in
+                         let rt_before_sha = Agent_core_sha256.digest_string rt_before in
                          let* rt_after =
                            Runtime_config_text.put_on_order_text
                              rt_before
@@ -1377,7 +1378,7 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
                (match prepared_res with
                 | Error msg -> error_result Env.Validation_failed msg
                 | Ok (after_text, warnings, runtime_assign_preview) ->
-                  (let after_sha256 = Env.sha256_hex after_text in
+                  (let after_sha256 = Agent_core_sha256.(to_hex (digest_string after_text)) in
                    let file_changed =
                      target = Target_keeper_create
                      || not (String.equal disk_preimage after_text)
@@ -1527,12 +1528,14 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
                                                  Env.Store_unavailable
                                                  ("runtime.toml read failed: " ^ msg)
                                              | cur_rt ->
-                                               let cur_rt_sha = Env.sha256_hex cur_rt in
-                                               if not (String.equal cur_rt_sha rt_before_sha)
+                                               let cur_rt_sha = Agent_core_sha256.digest_string cur_rt in
+                                               if not (Agent_core_sha256.equal cur_rt_sha rt_before_sha)
                                                then
                                                  error_result
                                                    ~extra:
-                                                     [ "current_runtime_sha256", `String cur_rt_sha ]
+                                                     [ ( "current_runtime_sha256"
+                                                       , `String (Agent_core_sha256.to_hex cur_rt_sha) )
+                                                     ]
                                                    Env.Conflict_cas
                                                    "runtime.toml changed concurrently during keeper assignment patch; reload and retry"
                                                else (

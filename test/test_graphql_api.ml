@@ -10249,8 +10249,7 @@ let test_patchbay_group_membership_waits_for_locks () =
                ("dry_run", `Bool false);
                ( "expected_sha256",
                  `String
-                   (Server_dashboard_http_v2_envelope.sha256_hex
-                      (keeper_text "Changed meanwhile")) );
+                   Agent_core_sha256.(to_hex (digest_string (keeper_text "Changed meanwhile"))) );
                ( "changes",
                  `List
                    [ `Assoc

@@ -29,9 +29,6 @@ val error_json :
 (** Structured error response with closed [code], human [message], optional
     [field], and optional extra diagnostic members (e.g. [current_sha256]). *)
 
-val sha256_hex : string -> string
-(** Lowercase 64-character SHA-256 hex digest of raw bytes. *)
-
 val announce_v2_dataset :
   dataset:string ->
   ?extra:(string * Yojson.Safe.t) list ->

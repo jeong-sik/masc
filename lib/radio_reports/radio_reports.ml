@@ -1,4 +1,5 @@
 module Points = Radio_reports_points
+module Spoken = Radio_reports_spoken
 module Weather = Radio_reports_weather
 module Traffic = Radio_reports_traffic
 module Feeds = Radio_reports_feeds

@@ -17,6 +17,7 @@ type t
 (** Remembers which voices rest. *)
 
 val create : Eio_unix.Stdenv.base -> voices -> t
+val voices : t -> voices
 
 val numbers : string -> ((string * string) list, string) result
 (** From the station's [voices.json]. A file that is not there names nobody. *)

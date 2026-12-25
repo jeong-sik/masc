@@ -1,0 +1,9 @@
+(include_subdirs no)
+
+;; Pure Rocq-extracted decision laws for the reports that a radio station records
+;; and reads by itself (proofs/radio_bulletins).
+
+(library
+ (name masc_radio_bulletins_laws)
+ (public_name masc.radio_bulletins_laws)
+ (wrapped false))

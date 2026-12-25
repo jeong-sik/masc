@@ -34,6 +34,7 @@ type resting = string * Laws.reader * string option
 type t = { env : Eio_unix.Stdenv.base; voices : voices; rests : (resting, float) Hashtbl.t }
 
 let create env voices = { env; voices; rests = Hashtbl.create 16 }
+let voices t = t.voices
 
 let limits (station : Config.t) = {
   service = {

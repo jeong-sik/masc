@@ -29,6 +29,12 @@ type spec =
       (** The one-shot helper that reads and writes the work volume's claims
           marker. Stable across workspaces: the shared name is what
           serializes two workspaces' claim writes against each other. *)
+  | Micro_vm_volume_copy of
+      { keeper_name : string
+      ; base_path : string
+      }
+      (** The helper that copies a work volume. Its name has the workspace in
+          it, so one in another workspace does not stop this one. *)
   | Docker_persistent of
       { keeper_name : string
       ; network_mode : Keeper_types_profile_sandbox.network_mode

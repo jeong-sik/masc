@@ -131,7 +131,7 @@ masc 는 이 400 을 `Unknown_invalid_request` 로 읽는다. 문장을 읽어 �
 - 읽는 쪽도 공식 클라이언트 host 하나다(`Keeper_official_client_host` 의 `carried_start_range_on_source`). Agent Core 조립은 씨앗 읽기 결과에서 `seed` 만 읽는다.
 - 읽는 쪽의 scan(`Keeper_carried_front.scan_refusal`)은 그 런타임의 기록만 새것부터 읽는다. 다른 런타임의 응답은 이 런타임의 거절에 답하지 않는다(#54733). 그 런타임의 응답이 있는 기록을 만나면 그 기록의 거절도 답한 것으로 본다. 공식 클라이언트 갈래는 새 세션 씨앗의 거절만 적는다. 그래서 그 기록에서는 같은 기록의 응답이 늘 거절 뒤다. Agent Core 는 응답마다 응답 칸을 덮어쓴다(`keeper_agent_run.ml` 의 `response_observed_model_input_ref`).
 - 실패한 턴의 `model_input_window` 는 시도한 마지막 범위다(`Turn_record.model_input_window`). 응답 관측이 없으면 끊긴 연결과 모양이 같다. Agent Core 턴에는 거절이라는 표시가 없다.
-- 거절이 옮긴 앞머리는 `Keeper_turn_driver.run_named` 한 번에만 산다(`refused_carried_front`). 그 칸은 턴의 것이다. 같은 턴의 모든 Agent Core 후보가 읽고(`carried_front_after_refusal`), 공식 클라이언트 씨앗도 읽는다(`official_client_carried_front_seed`). ledger 는 프로세스 메모리이고 응답에서만 움직인다.
+- 거절이 옮긴 앞머리는 `Keeper_turn_driver.run_named` 한 번에만 산다(`Keeper_turn_front`). 그 칸은 턴의 것이다. 같은 턴의 모든 Agent Core 후보가 읽고(`Keeper_turn_front.moved`), 공식 클라이언트 씨앗도 읽는다(`Keeper_turn_front.read`). ledger 는 프로세스 메모리이고 응답에서만 움직인다.
 - 턴 기록은 턴 끝에서 한 번 쓴다(`Keeper_turn_record_writer.write`, `keeper_agent_run.ml`). 프로세스가 턴 중간에 끝나면 그 턴의 응답도 거절도 파일에 남지 않는다.
 
 그래서 씨앗이 시작점을 정하는 다음 턴(origin `Carried`, `Past_librarian_point`)은 같은 시작점에서 조립한다. 실패한 턴의 결과는 경계 앞이 되어, `artifact_read` 가 있는 Keeper 에서는 마커로 나간다. 경계에서 여는 턴(origin `Turn_start`)은 실패한 턴 뒤의 경계에서 연다.
@@ -308,7 +308,7 @@ Agent Core 후보는 시도마다 한 번 `Keeper_carried_front.read_seed` 의 `
 
 나머지 규칙은 이렇다.
 
-- 고른 시작점은 그 후보의 조립 안에서만 쓴다. 턴 칸(`refused_carried_front`)에는 넣지 않는다. 그 칸은 턴의 것이라 같은 턴의 다른 후보와 공식 클라이언트 씨앗도 읽는다(§1.6). 한 모델의 창이 거절했다는 사실은 다른 후보의 창을 말해 주지 않는다(거절 표시 규칙).
+- 고른 시작점은 그 후보의 조립 안에서만 쓴다. 턴 칸(`Keeper_turn_front`)에는 넣지 않는다. 그 칸은 턴의 것이라 같은 턴의 다른 후보와 공식 클라이언트 씨앗도 읽는다(§1.6). 한 모델의 창이 거절했다는 사실은 다른 후보의 창을 말해 주지 않는다(거절 표시 규칙).
 - Librarian 지점이 없는 후보에서는 고른 시작점이 `carried_front` 의 앞머리 자리에 선다. 그래서 ledger 보다 뒤면 ledger 를 이긴다(`carried_front`). Librarian 지점이 있는 후보에서는 `accepted` 자리에 선다(`choose_range_start` 의 `accepted`).
 - 출처 이름을 하나 더한다: `Keeper_carried_front.Past_recorded_refusal of { turn : int }`. 로그 origin 은 `past_recorded_refusal` 이다.
 - 규칙 7(`within_turn_boundary`)은 이 출처를 `This_turn_start_*` 와 같은 갈래로 둔다. 상한은 경계와 이번 턴의 시작 가운데 뒤의 것이다. D3 의 시작점은 이번 턴의 시작을 넘지 않으므로 이 상한에 걸리지 않는다. 경계 갈래에 두면 거절된 범위를 다시 보낸다. 규칙 7 의 하위 항목도 넓힌 상한을 「이번 턴이 잡은 앞머리」에만 건다고 적는다. D3 의 시작점이 그런 앞머리다.

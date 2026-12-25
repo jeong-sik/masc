@@ -3,7 +3,7 @@
 val dedupe_runtimes_preserve_order : Runtime_instance.t list -> Runtime_instance.t list
 
 val modality_reroute_candidates :
-  now:float -> walk:Runtime_candidate_standing.walk_start -> deferred_runtime_lane:'a option ->
+  now:float -> walk:Runtime_candidate_standing.walk_start ->
   first_candidate:Runtime_instance.t -> remaining_runtimes:Runtime_instance.t list ->
   Runtime_instance.t list
 

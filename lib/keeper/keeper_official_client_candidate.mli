@@ -38,14 +38,8 @@ type turn =
             client does not take: each candidate is refused. *)
   ; accept : Agent_core.Types.api_response -> bool
   ; terminal_effect_state : unit -> Keeper_tools_agent_core.terminal_effect_state
-  ; carried_front_seed : Keeper_carried_front.seed_reader
-  ; librarian_front : unit -> Keeper_turn_continuity.continuity
-  ; turn_start : unit -> Keeper_carried_front.turn_start
-  ; record_start :
-      Keeper_official_client_host.carried_start_front ->
-      transmitted_bytes:int ->
-      sends_from:Keeper_request_start.start ->
-      unit
+  ; front : Keeper_turn_front.t
+  ; reads : Keeper_turn_reads.t
   ; emit_runtime_manifest :
       ?status:string -> ?decision:Yojson.Safe.t -> Keeper_runtime_manifest.event_kind -> unit
   ; consume_deferred_lane : unit -> unit

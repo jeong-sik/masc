@@ -252,7 +252,11 @@ let bounded_model_input_projection
     match !cold_seed with
     | Some read -> read
     | None ->
-      let read = ctx.Keeper_attempt_context.carried_front_seed ~runtime_id:ctx.Keeper_attempt_context.runtime_id ~openings in
+      let read =
+        Keeper_turn_front.stored ctx.Keeper_attempt_context.front
+          ~runtime_id:ctx.Keeper_attempt_context.runtime_id
+          ~openings
+      in
       cold_seed := Some read;
       read
   in
@@ -323,7 +327,7 @@ let bounded_model_input_projection
         ~runtime_id:ctx.Keeper_attempt_context.runtime_id
         ~session_id:(Keeper_attempt_context.ledger_session ctx)
         ~openings:history_openings
-        ~after_refusal:(ctx.Keeper_attempt_context.carried_front_after_refusal ())
+        ~after_refusal:(Keeper_turn_front.moved ctx.Keeper_attempt_context.front)
         ~cold:(fun () -> (read_cold_seed ~openings:history_openings).Keeper_carried_front.seed)
     in
     Option.iter
@@ -358,7 +362,7 @@ let bounded_model_input_projection
     let accepted =
       match Keeper_turn_continuity.input_continuity ctx.Keeper_attempt_context.request_input with
       | Some (Keeper_turn_continuity.Covered _) ->
-        (match ctx.Keeper_attempt_context.carried_front_after_refusal () with
+        (match Keeper_turn_front.moved ctx.Keeper_attempt_context.front with
          | Some _ as held -> held
          | None -> (read_cold_seed ~openings:history_openings).Keeper_carried_front.seed)
       | None | Some Keeper_turn_continuity.No_read_end -> None
@@ -481,7 +485,7 @@ let bounded_model_input_projection
     let* view =
       match past_max_context, view.Keeper_request_view.composed.Keeper_carried_range.moved_at_max_context with
       | Some signal, Some moved ->
-        ctx.Keeper_attempt_context.hold_carried_front moved;
+        Keeper_turn_front.move_to ctx.Keeper_attempt_context.front moved;
         let anchor_updated =
           Keeper_refusal_compaction.commit_compaction_for_evicted
             ~base_path:ctx.Keeper_attempt_context.base_path

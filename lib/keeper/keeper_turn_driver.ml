@@ -179,23 +179,6 @@ let probe_dispatch error =
   | None -> Keeper_attempt_dispatch.Dispatched
 ;;
 
-(* Where an official client's carried range begins when no seed or
-   Librarian position is later (RFC keeper-context-window-in-tokens §13.4).
-   Only a session trace names the last completed turn on this history, so a
-   turn without one does not know where it began, and the carried-front
-   model sends the newest atom alone for that
-   ([Keeper_carried_front.Turn_boundary_unknown]) rather than everything: a
-   short range costs one turn of context, the whole history costs the turn.
-   [Turn_boundary { end_atom = 0 }] means a history with no completed turn,
-   which is not what these turns know. *)
-let official_client_turn_start ~session_id ~read_boundary =
-  match session_id with
-  | Some _ -> read_boundary ()
-  | None ->
-    Keeper_carried_front.Turn_boundary_unknown
-      { reason = "no session trace names the last completed turn" }
-;;
-
 (* Native recovery evidence can close the retry boundary, but cannot erase an
    effect already observed by the selected runtime adapter. *)
 let observe_native_attempt ?on_request_observation binding run ~on_model_retry ~idx ~runtime_id candidate =
@@ -266,6 +249,38 @@ let read_provider_progress ~base_path ~keeper_name () =
       keeper_name
       (Printexc.to_string exn);
     None
+;;
+
+(* The runtime that ran the native execution this turn goes on with. *)
+let native_runtime
+      ~(of_ended :
+         Agent_core.Agent.execution_terminal_disposition ->
+         (string option, Agent_core.Error.t) result)
+  = function
+  | None -> Ok None
+  | Some binding ->
+    let* admission =
+      Keeper_direct_native_continuation.load ~binding
+      |> Result.map_error (fun detail -> Agent_core.Error.Internal detail)
+    in
+    (match admission with
+     | Keeper_direct_native_continuation.No_pending -> Ok None
+     | Keeper_direct_native_continuation.Resume resumed ->
+       Ok (Some (Keeper_direct_native_continuation.runtime_id resumed))
+     | Keeper_direct_native_continuation.Terminal_pending (_, ended) -> of_ended ended)
+;;
+
+let native_runtime_of_walk =
+  native_runtime ~of_ended:(fun (_ : Agent_core.Agent.execution_terminal_disposition) ->
+    Error (Agent_core.Error.Internal "native terminal disposition awaits Owner settlement"))
+;;
+
+(* A candidate before this one can have ended it. *)
+let native_runtime_of_attempt =
+  native_runtime ~of_ended:(function
+    | { Agent_core.Agent.recovery = Retire; _ } -> Ok None
+    | { Agent_core.Agent.recovery = Operator_repair_required Effect_outcome_unknown; _ } ->
+      Error (Agent_core.Error.Internal "native effect outcome requires reconciliation"))
 ;;
 
 let run_named
@@ -377,8 +392,6 @@ let run_named
   | Error e -> Error e
   | Ok () ->
   Runtime_response_identity_scope.without_identity (fun () ->
-  (* [initial_messages] starts at this message of the stored history. *)
-  let first_message = Keeper_turn_history.front_first_message history_front in
   let live_stream_consumer =
     match live_stream_consumer with
     | Some flag -> flag
@@ -398,7 +411,6 @@ let run_named
     then loading_plan
     else Keeper_official_client_host.All_on_demand
   in
-  let session_id = Keeper_request_source.trace_id input_source in
   (* A run that serves no chat execution has no owner among the receipts. *)
   let outbox_viewer = match direct_scope with
     | None -> Keeper_client_tool_outbox.Unowned_only
@@ -425,142 +437,25 @@ let run_named
   match require_eio ?sw ?net () with
   | Error e -> Error (eio_context_error_to_core_error e)
   | Ok (sw, net) ->
-	  (* Lane-aware dispatch: resolve a runtime id or ordered failover lane, then
-	     attempt candidates sequentially with manifest evidence per attempt. *)
-	  let runtime_id = String.trim runtime_id in
-	  (* A front moved after a refusal is a position in this history, so it
-	     holds for every Agent Core candidate of this turn. Kept here, at the
-	     turn, because the lane walks candidates one by one: held inside a
-	     candidate's own run it was lost at the walk's next step, and the
-	     next candidate composed the whole history again (2026-09-18:
-	     one Keeper shrank 16 MB to 3.7 MB on one candidate and sent 16 MB
-	     to the next). *)
-      (* Freeze the pair for the whole dispatch, including provider failover.
-         The checkpoint remains the source of every atom index. *)
-      (* The turn log and the Memory read end both count messages of the
-         history the turn was seeded with; one set of openings turns either
-         count into an atom. *)
-      let initial_openings = Eio.Lazy.from_fun ~cancel:`Restart (fun () ->
-        Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-          Runtime_model_input_tail_window.openings_from ~first_message initial_messages)) in
-      (* The end of the last completed turn on this history: where a request
-         with no absorbed point starts (RFC keeper-context-window-in-tokens
-         §13.4) and the boundary before which completed arguments bind. With
-         it, where this turn began, which rules 7 and 8 read (RFC
-         librarian-lifecycle §4.10). Both come from one read of the turn log,
-         once per turn for every lane. *)
-      let turn_starts = Eio.Lazy.from_fun ~cancel:`Restart (fun () ->
-        match session_id with
-        | Some trace_id ->
-          let openings = Eio.Lazy.force initial_openings in
-          Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-            Keeper_turn_continuity.turn_starts
-              ~config:(Workspace.default_config base_path) ~keeper_name ~trace_id
-              ~openings)
-        | None ->
-          { Keeper_turn_continuity.boundary = Keeper_carried_front.Turn_boundary { end_atom = 0 }
-          ; boundary_before_history = None
-          ; this_turn = None
-          ; continues = Keeper_turn_log_store.No_rolled_over_turn
-          }) in
-      let turn_boundary = Eio.Lazy.from_fun ~cancel:`Restart (fun () ->
-        (Eio.Lazy.force turn_starts).Keeper_turn_continuity.boundary) in
-      let official_client_turn_boundary = Eio.Lazy.from_fun ~cancel:`Restart (fun () ->
-        official_client_turn_start ~session_id
-          ~read_boundary:(fun () -> Eio.Lazy.force turn_boundary)) in
-      let continuity = Eio.Lazy.from_fun ~cancel:`Restart (fun () ->
-        match input_source with
-        | Keeper_request_source.Sessionless sessionless -> Keeper_turn_continuity.Sessionless sessionless
-        | Keeper_request_source.Keeper_history { trace_id } ->
-          (match walk_owner with
-           | Keeper_walk_owner.Person_keeper_turn _ | Keeper_walk_owner.Person_keeper_guest_turn _ | Keeper_walk_owner.Fork_walk _ | Keeper_walk_owner.Patch_walk _ ->
-             Keeper_turn_continuity.Keeper_history
-               { trace_id; continuity = No_read_end }
-           | Keeper_walk_owner.Fleet_keeper_turn _ | Keeper_walk_owner.One_shot_walk ->
-             let openings = Eio.Lazy.force initial_openings in
-             Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-               let continuity, note =
-                 Keeper_turn_continuity.read_keeper_continuity
-                   ~config:(Workspace.default_config base_path)
-                   ~keeper_name ~trace_id ~openings
-               in
-               Option.iter
-                 (Keeper_turn_continuity.log_continuity_note ~keeper_name)
-                 note;
-               Keeper_turn_continuity.Keeper_history { trace_id; continuity })))
-      in
-	  let refused_carried_front = ref None in
-	  (* The same front the Agent Core branch reads, for the official-client
-	     branches: they cut their start seed from this very history
-	     ([Keeper_carried_front.Hands_over_its_own_list]), so a range the last
-	     completed turn measured names the same atoms there. A front a refusal
-	     moved is the turn's, not one candidate's, so it stands for these
-	     candidates too. The ACP lane moves this seed further by its own
-	     ledger's size signal; the other official lanes hold no ledger, so
-	     this is their whole answer. *)
-	  let official_client_carried_front_seed ~runtime_id ~openings : Keeper_carried_front.seed_read =
-	    match !refused_carried_front with
-	    | Some seed ->
-	      (* The front this turn moved replaces the stored seed. A runtime's
-	         own stored refusal still stands beside it: the moved front can
-	         sit exactly where that runtime was refused. *)
-	      let refused_start, dropped =
-	        match carried_front_seed with
-	        | Some read ->
-	          let stored = read ~runtime_id ~openings in
-	          ( stored.Keeper_carried_front.refused_start
-	          , List.filter
-	              (function
-	                | Keeper_carried_front.Dropped_refused_start _ -> true
-	                | Keeper_carried_front.Dropped_seed _ -> false)
-	              stored.dropped )
-	        | None -> None, []
-	      in
-	      { Keeper_carried_front.no_seed_read with seed = Some seed; refused_start; dropped }
-	    | None ->
-	      (match carried_front_seed with
-	       | Some read -> read ~runtime_id ~openings
-	       | None -> Keeper_carried_front.no_seed_read)
-	  in
-	  (* The official-client branches take the continuity the Agent Core branch
-	     takes ([continuity] above): one read per turn for every lane, so the
-	     writer's read end is the same point on both. What each lane weighs it
-	     against differs: the Agent Core branch composes from the read end, or
-	     from a later start the provider accepted past it ([choose_range_start]),
-	     while these lanes cut their start seed themselves and keep a seed or a
-	     lane cut that sits past it
-	     ([Keeper_official_client_host.carried_start_range]). *)
-	  let official_client_continuity () =
-	    match Eio.Lazy.force continuity with
-	    | Keeper_turn_continuity.Sessionless _ ->
-	      Keeper_turn_continuity.No_read_end
-	    | Keeper_turn_continuity.Keeper_history { continuity; trace_id = _ } ->
-	      continuity
-	  in
-	  (* The same records the Agent Core branch writes before each request
-	     ([pre_dispatch_serialization_observer] in
-	     [Keeper_turn_driver_try_provider]), so the Memory screen shows what an
-	     official-client request started from too, and where it starts in the
-	     history (RFC librarian-call-only-proposes §11.3). The bytes are the
-	     carried range in the canonical encoding, which is what these lanes
-	     measure; the Agent Core record holds its serialized body. *)
-	  let record_official_client_start front ~transmitted_bytes:_ ~sends_from =
-	    (* Reached only for a range the lane sent: a Claude Code resume reports
-	       no front, and composing a range logs nothing. *)
-	    Keeper_official_client_host.warn_if_sent_on_unknown_start ~keeper_name front;
-	    match session_id with
-	    | None -> ()
-	    | Some trace_id ->
-	      let config = Workspace.default_config base_path in
-	      Keeper_request_start.record ~config ~keeper_name
-	        (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-	           Keeper_request_start.of_request ~config ~keeper_name ~trace_id ~sends_from))
-	  in
-	  (* Audit F8: removed dead routing knobs from the signature so callers cannot
-	     pass values that would be silently ignored. *)
-  let routing_run_id = Random_id.hex ~bytes:16 in
-  let turn_start = Mtime_clock.now () in
-  let seq_ref = ref 0 in
+  let runtime_id = String.trim runtime_id in
+  let front = Keeper_turn_front.create carried_front_seed in
+  let reads =
+    Keeper_turn_reads.create
+      ~keeper_name
+      ~base_path
+      ~walk_owner
+      ~input_source
+      ~first_message:(Keeper_turn_history.front_first_message history_front)
+      initial_messages
+  in
+  let manifest =
+    Keeper_dispatch_manifest.start
+      ?context:runtime_manifest_context
+      ?append:runtime_manifest_append
+      ()
+  in
+  let routing_run_id = Keeper_dispatch_manifest.routing_run_id manifest in
+  let emit_runtime_manifest = Keeper_dispatch_manifest.emit manifest ~runtime_id in
   (* What this dispatch's checkpoints recorded. The caller passes the value it
      marks from its own sink: only that sink knows whether a write reached the
      canonical checkpoint or was skipped as stale, and its [Ok ()] does not say
@@ -572,280 +467,60 @@ let run_named
     | Some progress -> progress
     | None -> Keeper_checkpoint_progress.create ()
   in
-  let emit_runtime_manifest ?status ?decision event =
-    match runtime_manifest_context, runtime_manifest_append with
-    | Some manifest_ctx, Some append ->
-      let decision =
-        match decision with
-        | None -> Some (`Assoc [ "routing_run_id", `String routing_run_id ])
-        | Some (`Assoc fields) ->
-          Some (`Assoc (("routing_run_id", `String routing_run_id) :: fields))
-        | Some other ->
-          Some (`Assoc [ ("routing_run_id", `String routing_run_id); ("decision", other) ])
-      in
-      seq_ref := !seq_ref + 1;
-      let elapsed_ms =
-        let ns =
-          Mtime.Span.to_uint64_ns
-            (Mtime.span turn_start (Mtime_clock.now ()))
-        in
-        Some (Int64.to_int (Int64.div ns 1_000_000L))
-      in
-      let decision =
-        let decision =
-          match decision with
-          | Some value -> value
-          | None -> `Assoc []
-        in
-        Some
-          (Keeper_runtime_manifest.with_clock_refs
-             ~clock_refs:
-               (Keeper_runtime_manifest.clock_refs_for_context manifest_ctx
-                  ~event ?elapsed_ms ~logical_seq:!seq_ref ())
-             decision)
-      in
-      Keeper_runtime_manifest.make_for_context manifest_ctx ~event
-        ~runtime_id ?logical_seq:(Some !seq_ref) ?status ?decision ()
-      |> append
-    | _ -> ()
-  in
-  (* Lanes shadow runtimes: a lane id takes precedence over a runtime id so
-     operators can route through explicit failover groups. The order is the
-     declaration's; a resting or exhausted candidate is demoted behind its
-     siblings, never remembered as a preference. *)
-  (* Quota/backpressure demotion is ordering only — a candidate demoted by a
-     rest MASC chose is still attempted when the lane has nothing else
-     (RFC-0370 §3.3). Apply it while selecting a fresh lane walk. A resumed
-     walk was already ordered before pre-dispatch shaping
-     ([resumed_runtime_lane]), so re-ordering it here by wall-clock quota
-     state could make the actual provider differ from the runtime used to
-     shape the request. The walk itself still leaves a candidate uncalled
-     before the time its provider stated ([attempt_runtime_candidates], K1):
-     a time stated after the order was fixed moves the first call to the next
-     candidate, as that candidate's refusal would have. *)
   let pre_tool_rejects =
     match pre_tool_rejects with
     | Some rejects -> rejects
     | None -> ref []
   in
-  let fresh_walk = Keeper_walk_owner.fresh_walk_of walk_owner in
-  let demote_quota_exhausted candidates =
-    Keeper_walk_order.quota_ordered_runtime_ids
-      (* NDT-OK: scheduling intentionally compares the stored expiry with
-         wall clock; the ordering read receives one explicit [now]. *)
-      ~now:(Unix.gettimeofday ())
-      ~walk:fresh_walk
-      candidates
+  let consume_deferred_lane () =
+    Option.iter (fun consume -> consume ()) on_deferred_runtime_consumed
   in
-  let* native_runtime = match native_binding with
-    | None -> Ok None
-    | Some binding ->
-      let* admission = Keeper_direct_native_continuation.load ~binding
-        |> Result.map_error (fun detail -> Agent_core.Error.Internal detail) in
-      (match admission with
-       | Keeper_direct_native_continuation.No_pending -> Ok None
-       | Resume resumed -> Ok (Some (Keeper_direct_native_continuation.runtime_id resumed))
-       | Terminal_pending _ -> Error (Agent_core.Error.Internal
-           "native terminal disposition awaits Owner settlement")) in
-  let walk_keeper_name = Keeper_walk_owner.keeper_name_of_walk_owner walk_owner in
-  let lane_walk lane =
-    Runtime.lane_walk ?keeper_name:walk_keeper_name ~spill:(Keeper_walk_owner.spill_of_walk_owner walk_owner) lane
+  let current_goal_blocks = Option.value goal_blocks ~default:[] in
+  let checkpoint_messages =
+    Option.fold agent_core_checkpoint ~none:[] ~some:(fun checkpoint ->
+      checkpoint.Agent_core.Checkpoint.messages)
   in
-  let assignment_walk assignment_id =
-    match Runtime.resolve_assignment assignment_id with
-    | `Lane lane -> Some (lane_walk lane)
-    | `Missing -> None
-  in
-  (* [walk_parts] tells own candidates from spare ones; an exact walk calls
-     its one runtime and has neither. *)
-  let* walk_parts, lane_candidate_ids =
-    match native_runtime with
-    | Some saved_runtime ->
-      let walk_parts = assignment_walk runtime_id in
-      let fallback = match walk_parts with
-        | Some walk -> Runtime_lane.walk_ids walk |> demote_quota_exhausted
-        | None -> [] in
-      Ok
-        ( walk_parts
-        , saved_runtime :: List.filter (fun id -> not (String.equal id saved_runtime)) fallback )
-    | None -> (match output_contract, deferred_runtime_lane with
-    | Tool_verdict, _ -> Ok (None, [runtime_id])
-    | Provider_default, Some hint -> Ok (assignment_walk hint.Keeper_walk_order.assignment_id, Keeper_walk_order.resumed_walk_ids hint)
-    | Provider_default, None ->
-      (match Runtime.resolve_assignment runtime_id with
-       | `Missing -> Ok (None, [])
-       | `Lane lane ->
-         let* lane = Keeper_model_choice.for_request ~keeper_name:walk_keeper_name model_choice lane in
-         let walk = lane_walk lane in
-         Ok (Some walk, Runtime_lane.walk_ids walk |> demote_quota_exhausted)))
-  in
-  (* A Gate or checkpoint can resume only its retained client. Intersect
-     with the admitted lane before media routing, provider waits, and suffix
-     deferral. A spare cannot take that session, and its own refusal would
-     overwrite the failure of the one client that can. *)
+  (* A Gate or checkpoint can resume only its retained client. *)
   let continuation_runtime_id =
     Option.map
       (fun (checkpoint : Keeper_semantic_execution.official_client_checkpoint) ->
          checkpoint.runtime_id)
       official_client_continuation
   in
-  let* lane_candidate_ids =
-    match continuation_runtime_id with
-    | None -> Ok lane_candidate_ids
-    | Some id ->
-      (match List.find_opt (String.equal id) lane_candidate_ids with
-       | Some admitted -> Ok [admitted]
-       | None ->
-         Option.iter (fun consume -> consume ()) on_deferred_runtime_consumed;
-         Error (Keeper_official_client_session_refusal.core_error
-                  Keeper_official_client_session_refusal.Continuation_on_other_runtime))
-  in
-  if lane_candidate_ids = []
-  then
-    Error
-      (Agent_core.Error.Internal
-         (Printf.sprintf
-            "requested runtime or lane %S not found among configured runtimes"
-            runtime_id))
-  else
-  (* RFC-0265: reroute when active input modality exceeds the first candidate's
-     capabilities; later lane candidates remain in declared order. *)
-  let current_goal_blocks =
-    match goal_blocks with
-    | Some blocks -> blocks
-    | None ->
-      []
-  in
-  let checkpoint_messages =
-    match agent_core_checkpoint with
-    | None -> []
-    | Some (checkpoint : Agent_core.Checkpoint.t) -> checkpoint.messages
-  in
-  let first_candidate_id =
-    match lane_candidate_ids with
-    | first :: _ -> first
-    | [] -> runtime_id
-  in
-  (* A reload between cycles can remove an id the resumed walk (or the
-     fresh order) still names. Missing ids drop out of the walk instead of
-     failing it: the walk rotates past them. Only when nothing resolves
-     does the turn fail, with the head's own error. *)
-  let resolve_opt id =
-    match Keeper_lane_walk.resolve_runtime_candidate id with Ok r -> Some r | Error _ -> None
-  in
-  let resolved_lane = List.filter_map resolve_opt lane_candidate_ids in
-  let* first_candidate =
-    match resolved_lane with
-    | first :: _ ->
-      (match deferred_runtime_lane, lane_candidate_ids with
-       | Some _, head_id :: _
-         when not (String.equal first.Runtime_instance.id head_id) ->
-         (* The head rotated past ids a reload removed; the hint is spent
-            the way a missing head spent it. Consume is idempotent. *)
-         Option.iter (fun consume -> consume ()) on_deferred_runtime_consumed
-       | _ -> ());
-      Ok first
-    | [] -> (
-      match Keeper_lane_walk.resolve_runtime_candidate first_candidate_id with
-      | Ok r -> Ok r
-      | Error e ->
-        (match deferred_runtime_lane with
-         | Some _ ->
-           Option.iter (fun consume -> consume ()) on_deferred_runtime_consumed
-         | None -> ());
-        Error e)
-  in
-  let remaining_runtimes =
-    match deferred_runtime_lane, resolved_lane with
-    | Some _, _ -> []
-    | None, _ :: rest -> rest
-    | None, [] -> []
-  in
-  (* This decision is reported, not applied: the image walk already leads with
-     the capable candidate a [Reroute] names. On a deferred lane the walk order
-     was frozen before pre-dispatch shaping, so [modality_reroute_candidates]
-     is [[]] and the decision can only be [No_reroute_needed] or
-     [No_capable_runtime], and the image walk is empty. The media degrade
-     itself is not decided here for any lane: every attempt projects the input
-     against the runtime it dispatches to ([Keeper_turn_media.admit] inside
-     [run_attempt] below), because the walk crosses runtimes with different
-     input capabilities and one strip bound here was right for the head only
-     (#33034 fixed the deferred head; the tail still received the head's view). *)
-  let reroute_candidates =
-    if Option.is_some native_runtime then [] else
-    match output_contract with
-    | Tool_verdict -> []
-    | Provider_default -> Keeper_modality_reroute.modality_reroute_candidates
-      (* NDT-OK: quota windows compare a stored expiry with wall clock; the
-         ordering read receives one explicit [now], as the lane's does above. *)
-      ~now:(Unix.gettimeofday ())
-      ~walk:fresh_walk
-      ~deferred_runtime_lane
-      ~first_candidate
-      ~remaining_runtimes
-      (* While an own candidate stands ahead of the spare ones, an image turn
-         does not go to a spare candidate first. *)
-      |> List.filter (fun (runtime : Runtime_instance.t) ->
-        match walk_parts with
-        | Some walk ->
-          Runtime_lane.may_lead_media_walk walk ~ordered:lane_candidate_ids runtime.id
-        | None -> true)
-  in
-  let reroute_decision =
-    Keeper_modality_reroute.lane_modality_reroute_decision
+  let* native_runtime = native_runtime_of_walk native_binding in
+  let* (candidates : Keeper_walk_candidates.t) =
+    Keeper_walk_candidates.choose
+      ~keeper_name
+      ~walk_owner
+      ~output_contract
+      ~native_runtime
+      ~continuation_runtime_id
+      ~resumed:deferred_runtime_lane
+      ~consume_resumed:consume_deferred_lane
+      ~model_choice
       ~checkpoint_messages
       ~initial_messages
       ~goal_blocks:current_goal_blocks
-      ~first_candidate
-      ~candidates:reroute_candidates
+      runtime_id
   in
-  Keeper_modality_reroute.log_modality_reroute ~keeper_name ~assignment_id:runtime_id ~first_candidate_id
-    reroute_decision;
-  let attempt_runtimes =
-    Keeper_modality_reroute.attempt_runtimes_for_turn
-      ~media_walk:
-        (Runtime_agent.media_walk
-           ~candidates:reroute_candidates
-           ~checkpoint_messages
-           ~initial_messages
-           current_goal_blocks)
-      ~lane:(first_candidate :: remaining_runtimes)
-  in
-  let attempt_candidates =
+  Option.iter
+    (fun reason ->
+       emit_runtime_manifest
+         ~status:"rerouted"
+         ~decision:
+           (Keeper_runtime_manifest.with_payload_role
+              ~payload_role:Keeper_runtime_manifest.Operator_evidence
+              (`Assoc
+                  [ "routing_action", `String "modality_rerouted"
+                  ; "routing_reason", `String reason
+                  ]))
+         Keeper_runtime_manifest.Runtime_routed)
+    candidates.image_reroute;
+  let assignment_id =
     match deferred_runtime_lane with
-    | None -> List.map (fun runtime -> Keeper_lane_walk.Resolved_runtime runtime) attempt_runtimes
-    | Some hint ->
-      List.map
-        (fun runtime_id ->
-           match Runtime.get_runtime_by_id runtime_id with
-           | Some runtime -> Keeper_lane_walk.Resolved_runtime runtime
-           | None -> Keeper_lane_walk.Missing_runtime runtime_id)
-        lane_candidate_ids
+    | Some hint -> hint.Keeper_walk_order.assignment_id
+    | None -> runtime_id
   in
-  (* What each candidate of the walk that resumes a hint is to the chain of
-     turns the hint belongs to. Every candidate of any other walk is
-     untried. *)
-  let walk_member =
-    match native_runtime, output_contract, deferred_runtime_lane with
-    | None, Provider_default, Some hint -> Keeper_walk_order.resumed_member hint
-    | Some _, (Provider_default | Tool_verdict), (Some _ | None)
-    | None, Tool_verdict, (Some _ | None)
-    | None, Provider_default, None -> fun (_ : string) -> Keeper_walk_order.Untried
-  in
-  (match reroute_decision with
-   | Runtime_agent.Reroute { reason; _ } ->
-     emit_runtime_manifest
-       ~status:"rerouted"
-       ~decision:
-         (Keeper_runtime_manifest.with_payload_role
-            ~payload_role:Keeper_runtime_manifest.Operator_evidence
-            (`Assoc
-              [
-                ("routing_action", `String "modality_rerouted");
-                ("routing_reason", `String reason);
-              ]))
-       Keeper_runtime_manifest.Runtime_routed
-   | Runtime_agent.No_reroute_needed | Runtime_agent.No_capable_runtime _ -> ());
   (* The vision delegation must not spend candidates this walk has already
      tried (or the non-vision candidate currently executing). Excluding every
      declared lane candidate up front wrongly suppressed unattempted vision
@@ -893,9 +568,6 @@ let run_named
       ?source_reader:(Option.map
         (fun (readers : Keeper_media_reading.source_readers) -> readers.read) media_readers)
       ~input_source media_projector in
-  let consume_deferred_lane () =
-    Option.iter (fun consume -> consume ()) on_deferred_runtime_consumed
-  in
   let admission_turn =
     { Keeper_attempt_admission.keeper_name
     ; base_path
@@ -920,9 +592,7 @@ let run_named
     ; walk_owner
     ; input_source
     ; keeper_turn_ref
-    ; keeper_turn_id =
-        Option.bind runtime_manifest_context (fun context ->
-          context.Keeper_runtime_manifest.manifest_keeper_turn_id)
+    ; keeper_turn_id = Keeper_dispatch_manifest.keeper_turn_id manifest
     ; goal
     ; goal_metadata
     ; system_prompt
@@ -945,10 +615,8 @@ let run_named
     ; transforms_provider_config = Option.is_some provider_config_transform
     ; accept
     ; terminal_effect_state
-    ; carried_front_seed = official_client_carried_front_seed
-    ; librarian_front = official_client_continuity
-    ; turn_start = (fun () -> Eio.Lazy.force official_client_turn_boundary)
-    ; record_start = record_official_client_start
+    ; front
+    ; reads
     ; emit_runtime_manifest
     ; consume_deferred_lane
     ; on_checkpoint_prepared
@@ -1011,10 +679,7 @@ let run_named
           attempt
           Agent_core.Error.(category error |> category_label);
       allowed)
-    ~runtime_id:
-      (match deferred_runtime_lane with
-       | Some hint -> hint.Keeper_walk_order.assignment_id
-       | None -> runtime_id)
+    ~runtime_id:assignment_id
     ~runtime_id_of:(function
       | Keeper_lane_walk.Resolved_runtime runtime -> runtime.Runtime_instance.id
       | Keeper_lane_walk.Missing_runtime runtime_id -> runtime_id)
@@ -1034,28 +699,21 @@ let run_named
       | Keeper_lane_walk.Resolved_runtime _ -> true
       | Keeper_lane_walk.Missing_runtime _ -> false)
     ~member_of:(function
-      | Keeper_lane_walk.Resolved_runtime runtime -> walk_member runtime.Runtime_instance.id
-      | Keeper_lane_walk.Missing_runtime runtime_id -> walk_member runtime_id)
+      | Keeper_lane_walk.Resolved_runtime runtime -> candidates.member_of runtime.Runtime_instance.id
+      | Keeper_lane_walk.Missing_runtime runtime_id -> candidates.member_of runtime_id)
     ~provider_answered:(fun (named : named_run_result) -> run_result_answered named.run_result)
     ~emit_runtime_manifest
     ~run_attempt:(observe_native_attempt ?on_request_observation native_binding
       (fun ?on_request_evidence ~provider_returned_at ~quota_reset_at ~on_retry_runtime ~active_id ~idx
            ~runtime_id:attempt_runtime_id candidate ->
-      (match walk_parts with
-       | Some walk when List.exists (String.equal attempt_runtime_id) walk.Runtime_lane.spare ->
-         let entry =
-           if List.exists (Runtime_lane.is_own walk) !attempted_runtime_ids
-           then Keeper_lane_walk.Own_candidates_did_not_answer
-           else Keeper_lane_walk.Own_candidates_behind
-         in
-         Log.Keeper.info ~keeper_name
-           "%s: the walk calls spare candidate %s for assignment %s: %s"
-           keeper_name attempt_runtime_id
-           (match deferred_runtime_lane with
-            | Some hint -> hint.Keeper_walk_order.assignment_id
-            | None -> runtime_id)
-           (Keeper_lane_walk.spare_entry_to_string entry)
-       | Some _ | None -> ());
+      Option.iter
+        (fun entry ->
+           Log.Keeper.info ~keeper_name
+             "%s: the walk calls spare candidate %s for assignment %s: %s"
+             keeper_name attempt_runtime_id assignment_id
+             (Keeper_lane_walk.spare_entry_to_string entry))
+        (Keeper_walk_candidates.spare_entry candidates ~attempted:!attempted_runtime_ids
+           attempt_runtime_id);
       if not (List.exists (String.equal attempt_runtime_id) !attempted_runtime_ids)
       then attempted_runtime_ids := attempt_runtime_id :: !attempted_runtime_ids;
       let project_images =
@@ -1072,18 +730,7 @@ let run_named
           Option.map (Keeper_official_client_attempt.Effect_cell.watch_text effect_cell) on_event
         else on_event
       in
-      let native_admission = match native_binding with
-        | None -> Ok None
-        | Some binding ->
-          let* admission = Keeper_direct_native_continuation.load ~binding
-            |> Result.map_error (fun detail -> Agent_core.Error.Internal detail) in
-          (match admission with
-           | Keeper_direct_native_continuation.No_pending -> Ok None
-           | Resume resumed -> Ok (Some (Keeper_direct_native_continuation.runtime_id resumed))
-           | Terminal_pending (_, {Agent_core.Agent.recovery=Retire; _}) -> Ok None
-           | Terminal_pending (_, {Agent_core.Agent.recovery=Operator_repair_required Effect_outcome_unknown; _}) ->
-             Error (Agent_core.Error.Internal "native effect outcome requires reconciliation")) in
-      match native_admission with
+      match native_runtime_of_attempt native_binding with
       | Error error ->
         ( Error error
         , None
@@ -1197,7 +844,7 @@ let run_named
           Keeper_official_client_host.create_argument_source
             ~base_path ~keeper_name ~seed:argument_demotion_seed
             ~replay_prefix:input.attempt_replay_prefix_projection
-            ~turn_start:(Eio.Lazy.force official_client_turn_boundary)
+            ~turn_start:(Keeper_turn_reads.official_client_boundary reads)
         in
         Log.Keeper.info ~keeper_name
           "model input references runtime=%s context_owner=official_client argument_source_available=%b"
@@ -1268,7 +915,7 @@ let run_named
           in
           let model_retry =
             Keeper_model_retry.create ~walk_owner ~tool_requirement
-              ~candidates:attempt_candidates ~attempted:attempted_runtime_ids
+              ~candidates:candidates.in_order ~attempted:attempted_runtime_ids
               ~temperature_of ~on_start:on_retry_runtime runtime
           in
           let model_retry_failover =
@@ -1324,17 +971,16 @@ let run_named
               ; attempt_agent_core_checkpoint = agent_core_checkpoint
               ; attempt_replay_prefix_projection = replay_prefix_projection
               } = admit_input () in
-          let request_input = Eio.Lazy.force continuity in
           let try_provider_ctx : Keeper_attempt_context.try_provider_ctx =
             { runtime_id = attempt_runtime_id
             ; request_runtime_id = active_id
             ; input_runtime = Some runtime
             ; error_runtime_id = attempt_runtime_id
-            ; turn_boundary = Eio.Lazy.force turn_boundary
+            ; turn_boundary = Keeper_turn_reads.boundary reads
             ; this_turn_start =
                 (match this_turn_opening with
                  | Keeper_turn_continuity.Opened_before_its_input ->
-                   (Eio.Lazy.force turn_starts).Keeper_turn_continuity.this_turn
+                   Keeper_turn_reads.this_turn reads
                  | Keeper_turn_continuity.Opened_after_its_input -> None)
             ; history_front
             ; argument_demotion_seed
@@ -1364,25 +1010,8 @@ let run_named
                       media_readers)
                     media_projector)
                   ~project_images runtime
-            ; request_input
-            ; (* The range the newest response-observed turn record on this
-                 history measured, whichever runtime ran it. Without a
-                 Librarian point it is read only when the process holds no
-                 ledger for this pair, so a restart or a lane's next
-                 candidate resumes the range the last turn carried rather
-                 than this turn's own boundary. With one it is the accepted
-                 start the point yields to when it lies past the point (RFC
-                 librarian-lifecycle §4.10). A caller that reads no records
-                 leaves the first request to that boundary, or to the
-                 point. *)
-              carried_front_seed =
-                (fun ~runtime_id ~openings ->
-                   match carried_front_seed with
-                   | Some read -> read ~runtime_id ~openings
-                   | None -> Keeper_carried_front.no_seed_read)
-            ; carried_front_after_refusal = (fun () -> !refused_carried_front)
-            ; hold_carried_front = (fun seed -> refused_carried_front := Some seed)
-            ; restore_carried_front = (fun prior -> refused_carried_front := prior)
+            ; request_input = Keeper_turn_reads.request_input reads
+            ; front
             ; base_path
             ; outbox_viewer
             ; read_retained_media
@@ -1458,7 +1087,7 @@ let run_named
             ; preserve_thinking = inference_policy.attempt_preserve_thinking
             ; cooperative_yield_probe
             ; past_input_limit = Keeper_lane_walk.past_input_limit_of_deferral runtime_retry_deferral
-            ; continues = (Eio.Lazy.force turn_starts).Keeper_turn_continuity.continues
+            ; continues = Keeper_turn_reads.continues reads
             ; agent_core_checkpoint
             ; provider_returned_at
             ; on_request_evidence
@@ -1487,10 +1116,7 @@ let run_named
                 (fun ~transmitted_bytes ->
                    Hashtbl.replace composition_by_attempt idx (Keeper_lane_walk.Composed { transmitted_bytes }))
             ; event_bus
-            ; runtime_manifest_context
-            ; runtime_manifest_append
-            ; turn_start
-            ; seq_ref
+            ; manifest
             }
           in
           (match on_guidance_prepared () with
@@ -1525,7 +1151,7 @@ let run_named
           , Keeper_official_client_attempt.Effect_cell.read effect_cell
           , provider_attempt_dispatch ~request_serialized:!request_serialized
               turn_result ))))))
-    attempt_candidates)
+    candidates.in_order)
 ;;
 
 let run_fork ~workspace ~recheck ~owner ~runtime_id ~system_prompt ~goal =
@@ -1591,8 +1217,6 @@ module For_testing = struct
   let model_retry_same_endpoint = Keeper_lane_walk.model_retry_same_endpoint
   let model_retry_candidate_admitted = Keeper_lane_walk.model_retry_candidate_admitted
 
-  let official_client_turn_start = official_client_turn_start
-
   let run_result_answered = run_result_answered
 
   let read_provider_progress = read_provider_progress
@@ -1607,8 +1231,6 @@ module For_testing = struct
 
   let checkpoint_after_attempt = checkpoint_after_attempt
   let apply_accept = Keeper_turn_driver_try_provider.For_testing.apply_accept
-  let log_modality_reroute = Keeper_modality_reroute.log_modality_reroute
-
   let modality_reroute_candidates = Keeper_modality_reroute.modality_reroute_candidates
   let attempt_runtimes_for_turn = Keeper_modality_reroute.attempt_runtimes_for_turn
   let lane_modality_reroute_decision = Keeper_modality_reroute.lane_modality_reroute_decision

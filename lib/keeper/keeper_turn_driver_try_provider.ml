@@ -668,7 +668,8 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : Keeper_attempt_s
                 (held_in_run
                    (Keeper_size_refusal_ladder.turn_boundary_step ~authorized:in_run_authorized
                       ~refused_range:rungs.Keeper_size_refusal_ladder.refused_range ~turn_start_front:rungs.Keeper_size_refusal_ladder.turn_start_front
-                      ~held_front:ctx.Keeper_attempt_context.carried_front_after_refusal ~hold_front:ctx.Keeper_attempt_context.hold_carried_front
+                      ~held_front:(fun () -> Keeper_turn_front.moved ctx.Keeper_attempt_context.front)
+                      ~hold_front:(Keeper_turn_front.move_to ctx.Keeper_attempt_context.front)
                       ~on_turn_start:rungs.Keeper_size_refusal_ladder.on_turn_start))
               ~demotion:
                 (Keeper_size_refusal_ladder.current_turn_demotion_step ~authorized:in_run_authorized
@@ -678,7 +679,8 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : Keeper_attempt_s
                    (Keeper_size_refusal_ladder.this_turn_start_step ~authorized:in_run_authorized
                       ~refused_first_atom:rungs.Keeper_size_refusal_ladder.refused_first_atom
                       ~this_turn_front:rungs.Keeper_size_refusal_ladder.this_turn_front
-                      ~held_front:ctx.Keeper_attempt_context.carried_front_after_refusal ~hold_front:ctx.Keeper_attempt_context.hold_carried_front
+                      ~held_front:(fun () -> Keeper_turn_front.moved ctx.Keeper_attempt_context.front)
+                      ~hold_front:(Keeper_turn_front.move_to ctx.Keeper_attempt_context.front)
                       ~on_this_turn_start:rungs.Keeper_size_refusal_ladder.on_this_turn_start))
               ~current_turn_tools_blob:(fun refusal ->
                 let current_atom_count =
@@ -805,8 +807,7 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : Keeper_attempt_s
         ~on_yield:ctx.Keeper_attempt_context.on_yield ~on_resume:ctx.Keeper_attempt_context.on_resume
     in
     let manifest_turn_id =
-      Option.bind ctx.Keeper_attempt_context.runtime_manifest_context (fun context ->
-        context.Keeper_runtime_manifest.manifest_keeper_turn_id)
+      Keeper_dispatch_manifest.keeper_turn_id ctx.Keeper_attempt_context.manifest
     in
     (* Owned here, not inside the run: the stall watchdog below cancels the
        run, and the attempts it made must still reach the observation. *)
@@ -1108,9 +1109,7 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : Keeper_attempt_s
              ~base_path:ctx.Keeper_attempt_context.base_path
              ~keeper_name:ctx.Keeper_attempt_context.keeper_name
              ?turn_id:
-               (Option.bind ctx.Keeper_attempt_context.runtime_manifest_context
-                  (fun (context : Keeper_runtime_manifest.turn_context) ->
-                     context.manifest_keeper_turn_id))
+               (Keeper_dispatch_manifest.keeper_turn_id ctx.Keeper_attempt_context.manifest)
              ?trace_id:(Keeper_turn_continuity.input_trace_id ctx.Keeper_attempt_context.request_input)
              ~runtime_id:ctx.Keeper_attempt_context.runtime_id
              run_result.response;
@@ -1232,10 +1231,10 @@ let run_try_provider_with_history_recovery
       ~same_run_retry_authorized
       ~refused_range:rungs.Keeper_size_refusal_ladder.refused_range
       ~turn_start_front:rungs.Keeper_size_refusal_ladder.turn_start_front
-      ~held_front:ctx.Keeper_attempt_context.carried_front_after_refusal
-      ~restore_front:ctx.Keeper_attempt_context.restore_carried_front
+      ~held_front:(fun () -> Keeper_turn_front.moved ctx.Keeper_attempt_context.front)
+      ~restore_front:(Keeper_turn_front.restore ctx.Keeper_attempt_context.front)
       ~settle_anchor
-      ~hold_front:ctx.Keeper_attempt_context.hold_carried_front
+      ~hold_front:(Keeper_turn_front.move_to ctx.Keeper_attempt_context.front)
       ~on_turn_start:rungs.Keeper_size_refusal_ladder.on_turn_start
       ~attempt
       ()
@@ -1254,10 +1253,10 @@ let run_try_provider_with_history_recovery
       ~same_run_retry_authorized
       ~refused_first_atom:rungs.Keeper_size_refusal_ladder.refused_first_atom
       ~this_turn_front:rungs.Keeper_size_refusal_ladder.this_turn_front
-      ~held_front:ctx.Keeper_attempt_context.carried_front_after_refusal
-      ~restore_front:ctx.Keeper_attempt_context.restore_carried_front
+      ~held_front:(fun () -> Keeper_turn_front.moved ctx.Keeper_attempt_context.front)
+      ~restore_front:(Keeper_turn_front.restore ctx.Keeper_attempt_context.front)
       ~settle_anchor
-      ~hold_front:ctx.Keeper_attempt_context.hold_carried_front
+      ~hold_front:(Keeper_turn_front.move_to ctx.Keeper_attempt_context.front)
       ~on_this_turn_start:rungs.Keeper_size_refusal_ladder.on_this_turn_start
       ~first:demotion_ladder
       ~attempt

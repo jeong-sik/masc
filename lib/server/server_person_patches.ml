@@ -66,7 +66,7 @@ let patch_json ~base_path ~trusted ~writer (doc : T.patch_doc) =
      @ authority
      @ [ "editable", `Bool editable
        ; "undelivered_cables", `List (List.map undelivered_json undelivered)
-       ; "revision", `String (Store.revision_of_canonical_toml toml)
+       ; "revision", `String (Agent_core_sha256.to_hex (Store.revision_of_canonical_toml toml))
        ; "toml", `String toml
        ])
 ;;

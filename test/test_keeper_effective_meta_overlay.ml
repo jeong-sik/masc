@@ -442,7 +442,7 @@ let test_volume_sweep_names_volumes_from_effective_meta () =
     else Microvm.Volume_absent
   in
   let check label volumes answer =
-    Alcotest.(check bool) label true (answer = Watch.Established { Watch.selected_at = 1.; volumes })
+    Alcotest.(check bool) label true (answer = Watch.Established volumes)
   in
   let check_failed label known answer =
     match answer with

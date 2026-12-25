@@ -1100,11 +1100,11 @@ let volume_filesystem_json ~base_path (meta : keeper_meta) =
   then `List []
   else
     match Watch.latest_selection ~base_path ~keeper_name:meta.name with
-    | None -> `List [ unread ~volume:None ~observed_at:`Null ~failure:None ]
-    | Some (Watch.Established { Watch.selected_at; volumes = [] }) ->
-      (* The backend changed to an image-backed one since that read. *)
-      `List [ unread ~volume:None ~observed_at:(`Float selected_at) ~failure:None ]
-    | Some (Watch.Established { Watch.volumes; _ }) -> `List (List.map of_volume volumes)
+    | None | Some (Watch.Established []) ->
+      (* No read since the server started, or none since the backend changed to
+         an image-backed one. *)
+      `List [ unread ~volume:None ~observed_at:`Null ~failure:None ]
+    | Some (Watch.Established volumes) -> `List (List.map of_volume volumes)
     | Some (Watch.Not_established { tried_at; detail; _ } as selection) ->
       `List
         (List.map of_volume (Watch.known_volumes selection)

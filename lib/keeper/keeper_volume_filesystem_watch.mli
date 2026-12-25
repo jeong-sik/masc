@@ -41,18 +41,13 @@ val image_backed : Keeper_meta_contract.keeper_meta -> bool
     their tree in host directories. [meta] must be effective: durable meta
     carries a placeholder [sandbox_profile]. *)
 
-type established =
-  { selected_at : float
-  ; volumes : volume list
-  }
-
 type selection =
-  | Established of established
+  | Established of volume list
   | Not_established of
       { tried_at : float
       ; detail : string
-      ; last : established option
-          (** The last answer that was established, if there was one since the
+      ; known : volume list
+          (** The volumes last established, empty when there were none since the
               server started. *)
       }
       (** It could not be established which volumes the Keeper mounts, or its

@@ -31,17 +31,12 @@ type observation =
 
 let latest_by_volume : observation Volume_map.t Atomic.t = Atomic.make Volume_map.empty
 
-type established =
-  { selected_at : float
-  ; volumes : volume list
-  }
-
 type selection =
-  | Established of established
+  | Established of volume list
   | Not_established of
       { tried_at : float
       ; detail : string
-      ; last : established option
+      ; known : volume list
       }
 
 let latest_by_keeper : selection Volume_map.t Atomic.t = Atomic.make Volume_map.empty
@@ -79,15 +74,9 @@ let latest_selection ~base_path ~keeper_name =
   Volume_map.find_opt (keeper_key ~base_path ~keeper_name) (Atomic.get latest_by_keeper)
 ;;
 
-let last_established = function
-  | Established established -> Some established
-  | Not_established { last; _ } -> last
-;;
-
-let known_volumes selection =
-  match last_established selection with
-  | Some { volumes; _ } -> volumes
-  | None -> []
+let known_volumes = function
+  | Established volumes -> volumes
+  | Not_established { known; _ } -> known
 ;;
 
 (* Only the map changes inside the CAS: a retry re-runs this, so the listing
@@ -97,10 +86,10 @@ let rec record_selection ~key ~now answer =
   let previous = Volume_map.find_opt key current in
   let selection =
     match answer with
-    | Ok volumes -> Established { selected_at = now; volumes }
+    | Ok volumes -> Established volumes
     | Error detail ->
-      Not_established
-        { tried_at = now; detail; last = Option.bind previous last_established }
+      let known = Option.fold ~none:[] ~some:known_volumes previous in
+      Not_established { tried_at = now; detail; known }
   in
   if Atomic.compare_and_set latest_by_keeper current (Volume_map.add key selection current)
   then previous, selection

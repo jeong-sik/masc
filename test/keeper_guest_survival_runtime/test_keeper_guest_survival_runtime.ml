@@ -82,6 +82,16 @@ let meta () =
   {meta with sandbox_profile=Profile.Micro_vm; microvm_backend=Some backend; network_mode;
              sandbox_image=Some "base"}
 
+(* The operator was asked about the legacy volume of [with_] and answered that
+   the Keeper of [base_path] uses it too. *)
+let agree_to_share ~base_path ~with_ (meta : Keeper_meta_contract.keeper_meta) =
+  let module Record = Keeper_microvm_volume_record in
+  let legacy_work = value (Microvm.work_volume_name ~keeper_name:keeper) in
+  value (Record.update ~base_path ~keeper_name:keeper (fun record ->
+    Some (Record.staying ~base_path ~created_at:meta.created_at ~volume:legacy_work
+      ~shared_with:[Record.workspace_of ~base_path:with_] ~legacy_work
+      ~at:"2026-12-01T00:00:00Z" record)))
+
 (* Generate an actual shortened-name collision under this test-owned root. *)
 let colliding_fixture_bases root =
   let seen = Hashtbl.create 131_071 in
@@ -512,6 +522,8 @@ let process_step root operation =
             ~config:next_config ~keeper_name:keeper ~network_mode:next_network in
         check bool "the new guest uses a different state key" true (old_name <> next_name);
         let next_meta = {(meta ()) with network_mode=next_network} in
+        if next_config.base_path <> config.base_path then
+          agree_to_share ~base_path:next_config.base_path ~with_:config.base_path next_meta;
         let next = Turn.create ~config:next_config ~meta:next_meta ~image:(Ok "fixture:image")
             ~network_mode:next_network () in
         Fun.protect ~finally:(fun () -> Turn.cleanup next) (fun () ->
@@ -895,6 +907,7 @@ let process_step root operation =
         value (Turn.teardown_keeper_sandbox_by_name ~timeout_sec:10. ~config ~keeper_name:keeper
             ~backend:Keeper_sandbox.Micro_vm ~microvm_backend:backend ());
         check bool "normal A teardown removed its snapshot" false (Sys.file_exists snapshot);
+        agree_to_share ~base_path:other ~with_:base apple_meta;
         let runtime_b = Turn.create ~config:config_b ~meta:apple_meta ~image:(Ok "fixture:image") ~network_mode () in
         let result_b = Turn.microvm_remote_endpoint ~timeout_sec:10. runtime_b in
         Result.bind result_b (fun _ ->

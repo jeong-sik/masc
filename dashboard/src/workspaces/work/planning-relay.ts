@@ -180,30 +180,24 @@ export type RelayMeasureShape =
       readonly target: number
     }
   | { readonly __typename: 'GoalDoneWhenMeasure'; readonly condition: string }
-  | { readonly __typename: string }
+  | { readonly __typename: '%other' }
 
 function mapRelayMeasure(raw: RelayMeasureShape): GoalMeasure {
   switch (raw.__typename) {
-    case 'GoalCountMeasure': {
-      const m = raw as { readonly noun: string; readonly total: number }
-      return { kind: 'count', noun: m.noun, total: m.total }
-    }
-    case 'GoalQuantityMeasure': {
-      const m = raw as { readonly unit: string; readonly direction: string; readonly target: number }
-      if (m.direction !== 'AT_LEAST' && m.direction !== 'AT_MOST') {
-        throw new Error(`알 수 없는 GoalMeasureDirection 값: ${m.direction}`)
+    case 'GoalCountMeasure':
+      return { kind: 'count', noun: raw.noun, total: raw.total }
+    case 'GoalQuantityMeasure':
+      if (raw.direction !== 'AT_LEAST' && raw.direction !== 'AT_MOST') {
+        throw new Error(`알 수 없는 GoalMeasureDirection 값: ${raw.direction}`)
       }
       return {
         kind: 'quantity',
-        unit: m.unit,
-        direction: m.direction === 'AT_LEAST' ? 'at_least' : 'at_most',
-        target: m.target,
+        unit: raw.unit,
+        direction: raw.direction === 'AT_LEAST' ? 'at_least' : 'at_most',
+        target: raw.target,
       }
-    }
-    case 'GoalDoneWhenMeasure': {
-      const m = raw as { readonly condition: string }
-      return { kind: 'done_when', condition: m.condition }
-    }
+    case 'GoalDoneWhenMeasure':
+      return { kind: 'done_when', condition: raw.condition }
     default:
       throw new Error(`알 수 없는 GoalMeasure union 값: ${raw.__typename}`)
   }
@@ -236,7 +230,7 @@ export type RelayTimingShape =
       readonly creationToProofSeconds: number | null | undefined
       readonly proofToConfirmationSeconds: number | null | undefined
     }
-  | { readonly __typename: string }
+  | { readonly __typename: '%other' }
 
 function checkedDuration(value: number | null | undefined, field: string): number | null {
   if (value == null) return null
@@ -252,28 +246,24 @@ function mapRelayTiming(
 ): GoalConfirmationTiming | undefined {
   if (!raw) return undefined
   switch (raw.__typename) {
-    case 'GoalConfirmationAwaitingTiming': {
-      const awaiting = raw as Extract<RelayTimingShape, { readonly __typename: 'GoalConfirmationAwaitingTiming' }>
+    case 'GoalConfirmationAwaitingTiming':
       if (expectedStage !== 'AWAITING_OPERATOR') {
         throw new Error(`timing 타입 ${raw.__typename}이(가) 완료 상태(${expectedStage})와 일치하지 않습니다.`)
       }
       return {
         stage: 'awaiting_operator',
-        creationToProofSeconds: checkedDuration(awaiting.creationToProofSeconds, 'creationToProofSeconds'),
-        provenAt: awaiting.provenAt ?? null,
+        creationToProofSeconds: checkedDuration(raw.creationToProofSeconds, 'creationToProofSeconds'),
+        provenAt: raw.provenAt ?? null,
       }
-    }
-    case 'GoalConfirmationCompletedTiming': {
-      const completed = raw as Extract<RelayTimingShape, { readonly __typename: 'GoalConfirmationCompletedTiming' }>
+    case 'GoalConfirmationCompletedTiming':
       if (expectedStage !== 'CONFIRMED') {
         throw new Error(`timing 타입 ${raw.__typename}이(가) 완료 상태(${expectedStage})와 일치하지 않습니다.`)
       }
       return {
         stage: 'confirmed',
-        creationToProofSeconds: checkedDuration(completed.creationToProofSeconds, 'creationToProofSeconds'),
-        proofToConfirmationSeconds: checkedDuration(completed.proofToConfirmationSeconds, 'proofToConfirmationSeconds'),
+        creationToProofSeconds: checkedDuration(raw.creationToProofSeconds, 'creationToProofSeconds'),
+        proofToConfirmationSeconds: checkedDuration(raw.proofToConfirmationSeconds, 'proofToConfirmationSeconds'),
       }
-    }
     default:
       throw new Error(`알 수 없는 timing 타입: ${raw.__typename}`)
   }
@@ -310,7 +300,7 @@ export type RelayHistoricalCompletionShape =
       readonly operatorId: string
       readonly confirmedAt: string
     }
-  | { readonly __typename: string }
+  | { readonly __typename: '%other' }
 
 export type RelayCompletionShape =
   | { readonly __typename: 'GoalCompletionIdle'; readonly idle: boolean }
@@ -341,68 +331,56 @@ export type RelayCompletionShape =
       readonly confirmedAt: string
       readonly timing?: RelayTimingShape | null
     }
-  | { readonly __typename: string }
+  | { readonly __typename: '%other' }
 
 function mapHistoricalCompletion(
   raw: RelayHistoricalCompletionShape | RelayCompletionShape,
 ): Exclude<GoalProofCompletion, { state: 'idle' }> | null {
-  const normalized =
-    raw.__typename === 'GoalHistoricalProofProven'
-      ? { ...raw, __typename: 'GoalProofProven' as const }
-      : raw.__typename === 'GoalHistoricalHumanConfirmed'
-        ? { ...raw, __typename: 'GoalHumanConfirmed' as const }
-        : raw
-  switch (normalized.__typename) {
-    case 'GoalProofPending': {
-      const pending = normalized as Extract<RelayHistoricalCompletionShape, { readonly __typename: 'GoalProofPending' }>
+  switch (raw.__typename) {
+    case 'GoalProofPending':
       return {
         state: 'pending',
-        criterion: mapRelayCriterion(pending.criterion),
-        requestId: pending.requestId,
-        requestedAt: pending.requestedAt,
+        criterion: mapRelayCriterion(raw.criterion),
+        requestId: raw.requestId,
+        requestedAt: raw.requestedAt,
       }
-    }
-    case 'GoalProofProven': {
-      const proven = normalized as Extract<RelayCompletionShape, { readonly __typename: 'GoalProofProven' }>
+    case 'GoalProofProven':
+    case 'GoalHistoricalProofProven':
       return {
         state: 'proven',
-        criterion: mapRelayCriterion(proven.verdict.criterion),
-        requestId: proven.verdict.requestId,
-        runId: proven.verdict.verificationRunId,
-        actor: proven.verdict.actor,
-        evidence: proven.verdict.evidence.reference,
-        recordedAt: proven.verdict.recordedAt,
+        criterion: mapRelayCriterion(raw.verdict.criterion),
+        requestId: raw.verdict.requestId,
+        runId: raw.verdict.verificationRunId,
+        actor: raw.verdict.actor,
+        evidence: raw.verdict.evidence.reference,
+        recordedAt: raw.verdict.recordedAt,
       }
-    }
-    case 'GoalHumanConfirmed': {
-      const confirmed = normalized as Extract<RelayCompletionShape, { readonly __typename: 'GoalHumanConfirmed' }>
+    case 'GoalHumanConfirmed':
+    case 'GoalHistoricalHumanConfirmed':
       return {
         state: 'proven',
-        criterion: mapRelayCriterion(confirmed.verdict.criterion),
-        requestId: confirmed.verdict.requestId,
-        runId: confirmed.verdict.verificationRunId,
-        actor: confirmed.verdict.actor,
-        evidence: confirmed.verdict.evidence.reference,
-        recordedAt: confirmed.verdict.recordedAt,
+        criterion: mapRelayCriterion(raw.verdict.criterion),
+        requestId: raw.verdict.requestId,
+        runId: raw.verdict.verificationRunId,
+        actor: raw.verdict.actor,
+        evidence: raw.verdict.evidence.reference,
+        recordedAt: raw.verdict.recordedAt,
         confirmation: {
-          operatorId: confirmed.operatorId,
-          confirmedAt: confirmed.confirmedAt,
+          operatorId: raw.operatorId,
+          confirmedAt: raw.confirmedAt,
         },
       }
-    }
-    case 'GoalProofRefuted': {
-      const refuted = normalized as Extract<RelayHistoricalCompletionShape, { readonly __typename: 'GoalProofRefuted' }>
+    case 'GoalProofRefuted':
       return {
         state: 'refuted',
-        criterion: mapRelayCriterion(refuted.verdict.criterion),
-        requestId: refuted.verdict.requestId,
-        runId: refuted.verdict.verificationRunId,
-        actor: refuted.verdict.actor,
-        evidence: refuted.verdict.evidence.reference,
-        recordedAt: refuted.verdict.recordedAt,
-        reason: refuted.reason ?? null,
+        criterion: mapRelayCriterion(raw.verdict.criterion),
+        requestId: raw.verdict.requestId,
+        runId: raw.verdict.verificationRunId,
+        actor: raw.verdict.actor,
+        evidence: raw.verdict.evidence.reference,
+        recordedAt: raw.verdict.recordedAt,
+        reason: raw.reason ?? null,
       }
-    }
     default:
       return null
   }
@@ -414,31 +392,26 @@ export type RelayVerificationShape =
       readonly __typename: 'GoalVerificationRecord'
       readonly completion: RelayCompletionShape
     }
-  | { readonly __typename: string }
+  | { readonly __typename: '%other' }
 
 function mapRelayVerification(raw: RelayVerificationShape): GoalProof {
   if (raw.__typename === 'GoalVerificationLedgerError') {
-    const errRec = raw as { readonly detail: string }
-    return { state: 'unreadable', detail: errRec.detail }
+    return { state: 'unreadable', detail: raw.detail }
   }
   if (raw.__typename !== 'GoalVerificationRecord') {
     return { state: 'unreadable', detail: `알 수 없는 검증 결과 타입: ${raw.__typename}` }
   }
-  const rec = raw as { readonly completion: RelayCompletionShape }
-  const completion = rec.completion
+  const completion = raw.completion
   if (completion.__typename === 'GoalCompletionIdle') {
     return { state: 'current', completion: { state: 'idle' } }
   }
   if (completion.__typename === 'GoalStaleCriterion') {
-    const stale = completion as {
-      readonly historicalCompletion: RelayHistoricalCompletionShape | null | undefined
-    }
-    if (!stale.historicalCompletion) {
+    if (!completion.historicalCompletion) {
       return { state: 'unreadable', detail: '오래된 기준 기록에 이전 검증 판정이 없습니다.' }
     }
-    const historical = mapHistoricalCompletion(stale.historicalCompletion)
+    const historical = mapHistoricalCompletion(completion.historicalCompletion)
     if (!historical) {
-      return { state: 'unreadable', detail: `알 수 없는 이전 검증 상태: ${stale.historicalCompletion.__typename}` }
+      return { state: 'unreadable', detail: `알 수 없는 이전 검증 상태: ${completion.historicalCompletion.__typename}` }
     }
     return { state: 'stale', historical }
   }
@@ -448,9 +421,9 @@ function mapRelayVerification(raw: RelayVerificationShape): GoalProof {
   }
   const timing =
     completion.__typename === 'GoalProofProven'
-      ? mapRelayTiming((completion as { readonly timing?: RelayTimingShape | null }).timing, 'AWAITING_OPERATOR')
+      ? mapRelayTiming(completion.timing, 'AWAITING_OPERATOR')
       : completion.__typename === 'GoalHumanConfirmed'
-        ? mapRelayTiming((completion as { readonly timing?: RelayTimingShape | null }).timing, 'CONFIRMED')
+        ? mapRelayTiming(completion.timing, 'CONFIRMED')
         : undefined
   return timing ? { state: 'current', completion: mapped, timing } : { state: 'current', completion: mapped }
 }
@@ -484,7 +457,7 @@ export type RelayCriterionReviewShape =
   | { readonly __typename: 'GoalCriterionReviewDispatching'; readonly dispatching?: boolean | null | undefined }
   | { readonly __typename: 'GoalCriterionReviewJudgmentPending'; readonly judgmentPending?: boolean | null | undefined }
   | { readonly __typename: 'GoalCriterionReviewSuperseded'; readonly superseded?: boolean | null | undefined }
-  | { readonly __typename: string }
+  | { readonly __typename: '%other' }
 
 export function mapRelayCriterionVerdict(raw: RelayCriterionReviewShape): GoalCriterionVerdict {
   const trimmed = (value: string | null | undefined): string | null => {
@@ -492,30 +465,17 @@ export function mapRelayCriterionVerdict(raw: RelayCriterionReviewShape): GoalCr
     return text ? text : null
   }
   switch (raw.__typename) {
-    case 'GoalCriterionReviewViable': {
-      const viable = raw as Extract<RelayCriterionReviewShape, { readonly __typename: 'GoalCriterionReviewViable' }>
-      return { kind: 'viable', reason: trimmed(viable.reason) ?? '실재성·도달 가능성 확인됨' }
-    }
-    case 'GoalCriterionReviewNeedsRevision': {
-      const needsRevision = raw as Extract<RelayCriterionReviewShape, { readonly __typename: 'GoalCriterionReviewNeedsRevision' }>
-      return { kind: 'needs_revision', reason: trimmed(needsRevision.reason) ?? '성공 조건 보완 필요' }
-    }
-    case 'GoalCriterionReviewUnavailable': {
-      const unavailable = raw as Extract<RelayCriterionReviewShape, { readonly __typename: 'GoalCriterionReviewUnavailable' }>
-      return { kind: 'unavailable', detail: trimmed(unavailable.detail) ?? '심사 상태 관측 불가' }
-    }
-    case 'GoalCriterionReviewExecutionUnknown': {
-      const unknown = raw as Extract<RelayCriterionReviewShape, { readonly __typename: 'GoalCriterionReviewExecutionUnknown' }>
-      return { kind: 'unavailable', detail: trimmed(unknown.detail) ?? '심사 상태 관측 불가' }
-    }
-    case 'GoalCriterionReviewPending': {
-      const pending = raw as Extract<RelayCriterionReviewShape, { readonly __typename: 'GoalCriterionReviewPending' }>
-      return { kind: 'pending', state: 'pending', detail: trimmed(pending.detail) }
-    }
-    case 'GoalCriterionReviewDeferred': {
-      const deferred = raw as Extract<RelayCriterionReviewShape, { readonly __typename: 'GoalCriterionReviewDeferred' }>
-      return { kind: 'pending', state: 'deferred', detail: trimmed(deferred.detail) }
-    }
+    case 'GoalCriterionReviewViable':
+      return { kind: 'viable', reason: trimmed(raw.reason) ?? '실재성·도달 가능성 확인됨' }
+    case 'GoalCriterionReviewNeedsRevision':
+      return { kind: 'needs_revision', reason: trimmed(raw.reason) ?? '성공 조건 보완 필요' }
+    case 'GoalCriterionReviewUnavailable':
+    case 'GoalCriterionReviewExecutionUnknown':
+      return { kind: 'unavailable', detail: trimmed(raw.detail) ?? '심사 상태 관측 불가' }
+    case 'GoalCriterionReviewPending':
+      return { kind: 'pending', state: 'pending', detail: trimmed(raw.detail) }
+    case 'GoalCriterionReviewDeferred':
+      return { kind: 'pending', state: 'deferred', detail: trimmed(raw.detail) }
     case 'GoalCriterionReviewDispatching':
       return { kind: 'pending', state: 'execution_pending', detail: null }
     case 'GoalCriterionReviewJudgmentPending':
@@ -630,33 +590,27 @@ export type RelayGoalActivityShape =
       readonly unavailable: boolean
       readonly detail?: string | null | undefined
     }
-  | { readonly __typename: string }
+  | { readonly __typename: '%other' }
 
 export function mapRelayGoalActivity(raw: RelayGoalActivityShape): GoalActivity {
   if (raw.__typename === 'GoalActivityUnavailable') {
-    const detail = (raw as { readonly detail?: string | null | undefined }).detail
-    return { kind: 'unavailable', detail: detail ?? null }
+    return { kind: 'unavailable', detail: raw.detail ?? null }
   }
   if (raw.__typename === 'GoalActivityObserved') {
-    const obs = raw as {
-      readonly source: string
-      readonly lastActivityAt: string
-      readonly stagnationSeconds: number
-    }
-    const source = mapRelayGoalActivitySource(obs.source)
+    const source = mapRelayGoalActivitySource(raw.source)
     if (
       source === null
-      || !Number.isSafeInteger(obs.stagnationSeconds)
-      || obs.stagnationSeconds < 0
+      || !Number.isSafeInteger(raw.stagnationSeconds)
+      || raw.stagnationSeconds < 0
     ) {
       return { kind: 'unknown' }
     }
-    const trimmedAt = obs.lastActivityAt.trim()
+    const trimmedAt = raw.lastActivityAt.trim()
     return {
       kind: 'observed',
       source,
       lastActivityAt: trimmedAt.length > 0 ? trimmedAt : null,
-      stagnationSeconds: obs.stagnationSeconds,
+      stagnationSeconds: raw.stagnationSeconds,
     }
   }
   return { kind: 'unknown' }

@@ -35,7 +35,7 @@ describe('mapRelayPulseGoals', () => {
   })
 
   it('rejects an unknown GoalsResult union member', () => {
-    expect(() => mapRelayPulseGoals({ __typename: '%future added value' })).toThrow()
+    expect(() => mapRelayPulseGoals({ __typename: '%other' })).toThrow()
   })
 
   it('throws the goal source failure instead of reading it as an empty list', () => {

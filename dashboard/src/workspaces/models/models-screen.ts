@@ -260,7 +260,7 @@ function Opened({ linkedJob, linkedAccount, onNavigate }: ScreenProps) {
       return html`
         <${RelayEnvironmentProvider} environment=${opening.environment}>
           <${StoreReadBoundary}
-            read=${modelsRead} unnamed=${say('알 수 없는 응답입니다.', 'Unknown response.')}
+            read=${modelsRead} unnamed=${say('알 수 없는 응답입니다. 페이지를 새로고침하세요.', 'Unknown response. Reload the page.')}
             fallback=${(reason: string) => html`<${Unread} reason=${reason} />`}
           >
             <${Suspense} fallback=${html`<${Waiting} />`}>

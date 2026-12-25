@@ -165,7 +165,7 @@ function useAskedTask(queryRef: PreloadedQuery<TaskHistorySectionQuery>): AskedT
     default: {
       // A member this screen does not read arrives under its own name.
       const unnamed: '%other' = taskInspection.__typename
-      return { kind: 'not_found', reason: `알 수 없는 응답입니다 (${unnamed}).` }
+      return { kind: 'not_found', reason: `알 수 없는 응답입니다 (${unnamed}). 페이지를 새로고침하세요.` }
     }
   }
 }
@@ -200,7 +200,7 @@ function problemText(problem: NonNullable<TaskHistorySectionList_task$data['hist
       return '이력 저장소를 읽지 못했습니다.'
     default: {
       const unnamed: '%other' = problem.__typename
-      return `알 수 없는 이유로 이력을 더 보여 줄 수 없습니다 (${unnamed}).`
+      return `알 수 없는 이유로 이력을 더 보여 줄 수 없습니다 (${unnamed}). 페이지를 새로고침하세요.`
     }
   }
 }

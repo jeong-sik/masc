@@ -95,7 +95,7 @@ function GoalEvidenceReference(props: {
     default: {
       // A kind this build does not know arrives under its own name.
       const unnamed: '%other' = evidence.__typename
-      return html`<span>알 수 없는 증거 종류입니다 (${unnamed})</span>`
+      return html`<span>알 수 없는 증거 종류입니다 (${unnamed}). 페이지를 새로고침하세요.</span>`
     }
   }
 }
@@ -141,7 +141,7 @@ export function GoalLatestMeasurement(props: {
       const unnamed: '%other' = measurement.__typename
       return html`
         <div className="wk-notice wk-notice--warn" data-testid="goal-latest-measurement">
-          알 수 없는 측정 결과입니다 (${unnamed})
+          알 수 없는 측정 결과입니다 (${unnamed}). 페이지를 새로고침하세요.
         </div>
       `
     }

@@ -52,7 +52,7 @@ export function turnText(turn: Turn | null | undefined): string {
     case 'STARTED': return `답을 받은 턴이 시작되었고, 끝난 기록은 아직 없습니다${when(turn.at)}`
     case 'FINISHED': return `${finished(turn.disposition)}${when(turn.at)}`
     case 'CANCELLED': return `답이 대기열에서 취소되었습니다${when(turn.at)}`
-    default: return '알 수 없는 턴 상태입니다'
+    default: return '알 수 없는 턴 상태입니다. 페이지를 새로고침하세요.'
   }
 }
 

@@ -217,12 +217,24 @@ let joining view ({ label; _ } : Models_save.joining) says =
 (* {1 Taking one out} *)
 
 let disconnect view ~account (cost : Models_panel.cost) =
-  let step says = T.line [ T.gap (margin + 2); T.text Plain (resolve view says) ] in
+  let step lone =
+    let model =
+      Models_disconnected.spec_of view.settings lone
+      |> Option.fold ~none:"" ~some:(fun spec -> resolve view (Models_words.model spec))
+    in
+    T.line
+      [
+        T.gap (margin + 2);
+        T.text Plain (resolve view (Models_words.lone_step lone));
+        T.gap 2;
+        T.text Faint model;
+      ]
+  in
   let items, cursor, foot =
     match cost with
-    | Not_asked | Whole_orders _ -> ([], None, [])
-    | Steps { steps; cursor } ->
-        ( List.map (fun lone -> step (Models_words.lone_step lone)) steps
+    | Steps { steps = []; _ } | Whole_orders _ -> ([], None, [])
+    | Steps { steps; cursor; _ } ->
+        ( List.map step steps
         , Some cursor
         , sentences view ~most:most_said (Words.left_empty steps) )
   in

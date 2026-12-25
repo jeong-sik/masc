@@ -236,7 +236,7 @@ let test_a_paste_beside_the_field_of_a_key () =
       ("beside a command", get_in (Models_entry.command "muse login" (Again "muse-team-a")));
       ("while an account is being connected", Joining joining);
       ("while the account is asked", Check asked);
-      ("before one is taken out", Disconnect { account = "glm-home"; cost = Not_asked });
+      ("before one is taken out", Models_panel.disconnect Fixture.settings "glm-home");
       ("before a login is removed", Remove_login { kept; behind = list; attempt = None });
     ]
   in

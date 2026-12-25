@@ -128,7 +128,7 @@ let account settings name =
       let tries = if account.enabled then [ try_out (Account name) ] else [] in
       let take_out =
         on "d" ~ko:"연결 끊기" ~en:"Disconnect"
-          (show (Disconnect { account = name; cost = Not_asked }))
+          (show (Models_panel.disconnect settings name))
       in
       if has_to_get_in then again @ moves @ tries @ [ take_out ]
       else moves @ tries @ again @ [ take_out ]

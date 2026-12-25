@@ -5,13 +5,55 @@ open Wire_models
 (* Of more, only their number is said: the person has just read the list. *)
 let steps_named = 3
 
+let at : Wire_models_write.lone_step -> Wire_models_write.owner * int = function
+  | In_an_order { order; step } -> (In_order order, step)
+  | In_a_job { job; step } -> (In_job job, step)
+  | In_a_seat seat -> (In_seat seat, 0)
+
+let lone_step (owner : Wire_models_write.owner) step : Wire_models_write.lone_step =
+  match owner with
+  | In_order order -> In_an_order { order; step }
+  | In_job job -> In_a_job { job; step }
+  | In_seat seat -> In_a_seat seat
+
+(* The calls of an image seat name just the one it calls now, so this is read off the
+   accounts of the service. *)
+let is_answered_alone (settings : Wire_models.t) name (step : step) =
+  let is_named name (a : account) = String.equal a.name name in
+  let called =
+    match
+      ( List.find_opt
+          (fun (s : service) -> String.equal s.name step.spec.service)
+          settings.services
+      , step.spec.accounts )
+    with
+    | None, _ -> []
+    | Some service, None ->
+        List.filter (fun (a : account) -> Option.is_some a.place) service.accounts
+    | Some service, Some own ->
+        List.filter_map (fun name -> List.find_opt (is_named name) service.accounts) own
+  in
+  match List.partition (is_named name) called, step.spec.accounts with
+  | ([], _), _ -> false
+  | (_ :: _, _), Some [ _ ] -> true
+  | (mine :: _, others), (Some _ | None) ->
+      mine.enabled && not (List.exists (fun (a : account) -> a.enabled) others)
+
+let only_of settings account =
+  List.filter_map
+    (fun (owner, index, step) ->
+      if is_answered_alone settings account step then Some (lone_step owner index) else None)
+    (Models_edit.every_step settings)
+
+let spec_of settings lone =
+  let owner, index = at lone in
+  List.find_map
+    (fun (other, nth, (step : step)) ->
+      if other = owner && Int.equal nth index then Some step.spec else None)
+    (Models_edit.every_step settings)
+
 (* The lists the steps were in, each with their models. *)
 let by_list settings steps =
-  let at : Wire_models_write.lone_step -> Wire_models_write.owner * int = function
-    | In_an_order { order; step } -> (In_order order, step)
-    | In_a_job { job; step } -> (In_job job, step)
-    | In_a_seat seat -> (In_seat seat, 0)
-  in
   let gone = List.map at steps in
   let add lists (owner, index, (step : step)) =
     if not (List.mem (owner, index) gone) then lists
@@ -25,6 +67,15 @@ let by_list settings steps =
           lists
   in
   List.fold_left add [] (Models_edit.every_step settings)
+
+let emptied (settings : Wire_models.t) steps =
+  let lost = by_list settings steps in
+  let is_emptied (o : order) =
+    match List.assoc_opt (Wire_models_write.In_order o.name) lost with
+    | Some models -> List.length models = List.length o.steps
+    | None -> false
+  in
+  List.map (fun (o : order) -> o.name) (List.filter is_emptied settings.orders)
 
 let taken_out settings steps =
   let count = List.length steps in

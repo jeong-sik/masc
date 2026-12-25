@@ -187,6 +187,16 @@ let test_what_goes_with_an_account () =
         (In_order "main", [ "glm-5.4" ]);
         (In_order "긴 글", [ "muse-ember-1.1"; "claude-opus-5-5" ]);
       ]);
+  let goes_with account =
+    let steps = Models_disconnected.only_of Fixture.settings account in
+    (steps, Models_disconnected.emptied Fixture.settings steps)
+  in
+  Alcotest.(check bool) "a step that names one account goes with it" true
+    (goes_with "claude-talk" = ([ at "quick-answers" 0 ], []));
+  Alcotest.(check bool) "none goes while another account can be called" true
+    (goes_with "claude-home" = ([], []));
+  Alcotest.(check (list string)) "an order whose only step goes is named" [ "spare" ]
+    (snd (goes_with "workshop"));
   let without_a_name =
     let nobody_known (account : account) = { account with login = None } in
     {

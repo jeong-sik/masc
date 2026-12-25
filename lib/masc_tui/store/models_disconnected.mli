@@ -1,7 +1,16 @@
-(** What went with an account that was disconnected, and what is still there. *)
+(** What goes with an account that is disconnected, and what is still there. *)
 
 open Masc_tui_core
 open Masc_tui_protocol
+
+val only_of : Wire_models.t -> string -> Wire_models_write.lone_step list
+(** The steps that no other account answers, as far as the settings say. The server
+    alone decides, and names the ones that go. *)
+
+val emptied : Wire_models.t -> Wire_models_write.lone_step list -> string list
+(** The orders that have no other step. *)
+
+val spec_of : Wire_models.t -> Wire_models_write.lone_step -> Wire_models.spec option
 
 val by_list :
   Wire_models.t ->

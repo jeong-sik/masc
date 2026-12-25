@@ -328,10 +328,10 @@ let move settings by : Models_panel.t -> Models_panel.t = function
       Menu { row; chosen = Models_pick.move Models_panel.item_does by chosen items }
   | Connect connect -> Connect (Models_connect.move settings by connect)
   | Check check -> Check (Models_check.move by check)
-  | Disconnect { account; cost = Steps { steps; cursor } } ->
+  | Disconnect { account; cost = Steps { steps; cursor; is_changed } } ->
       let cursor = Int.max 0 (Int.min (List.length steps - 1) (cursor + by)) in
-      Disconnect { account; cost = Steps { steps; cursor } }
+      Disconnect { account; cost = Steps { steps; cursor; is_changed } }
   | ( Value _ | Get_in _ | Joining _
-    | Disconnect { cost = Not_asked | Whole_orders _; _ }
+    | Disconnect { cost = Whole_orders _; _ }
     | Remove_login _ ) as panel ->
       panel

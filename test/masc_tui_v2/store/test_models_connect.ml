@@ -874,6 +874,17 @@ let takes_out ?(on = "r1") account ~with_steps : Models_request.t list =
          });
   ]
 
+(* What nobody else answers in the settings of the tests. *)
+let only_glm =
+  [
+    In_an_order { order = "main"; step = 2 };
+    In_an_order { order = "reviewers"; step = 2 };
+    In_an_order { order = "old-main"; step = 1 };
+    In_a_job { job = "librarian_exact"; step = 1 };
+    In_a_job { job = "librarian_memory"; step = 0 };
+    In_a_job { job = "board_attention_exact"; step = 0 };
+  ]
+
 let nobody_answers owner step : Wire_models_answer.refusal =
   Nobody_answers { place = { owner = Some owner; step } }
 
@@ -881,7 +892,8 @@ let test_an_account_is_taken_out () =
   let store, sent = press (letters "d") (on (account ~service:"glm-coding" "glm-home")) in
   Alcotest.check requests "it asks first" [] sent;
   let store, sent = press [ enter ] store in
-  Alcotest.check requests "then it is taken out" (takes_out "glm-home" ~with_steps:[])
+  Alcotest.check requests "then it is taken out, with the steps that were listed"
+    (takes_out "glm-home" ~with_steps:only_glm)
     sent;
   let store =
     refused
@@ -895,7 +907,7 @@ let test_an_account_is_taken_out () =
   let store, sent = press ((enter :: letters "s") @ [ enter ]) store in
   Alcotest.check requests "a key that is held down since before agrees to nothing" [] sent;
   let store, sent = press (letters "y") store in
-  Alcotest.check requests "the steps nobody else answers go too, once somebody says so"
+  Alcotest.check requests "when the server names others, those go once somebody says so"
     (takes_out "glm-home"
        ~with_steps:
          [
@@ -911,8 +923,17 @@ let test_an_account_is_taken_out () =
       ]
       store
   in
-  let _, sent = press (enter :: letters "y") store in
-  Alcotest.check requests "but not the last step of an order" [] sent
+  let agrees = enter :: letters "y" in
+  let _, sent = press agrees store in
+  Alcotest.check requests "but not the last step of an order" [] sent;
+  let _, sent = press (letters "d" @ agrees) (on (account ~service:"workshop" "workshop")) in
+  Alcotest.check requests "nor when the settings already tell that it is the last" [] sent;
+  let _, sent =
+    press (letters "d" @ [ enter ]) (on (account ~service:"claude-code" "claude-home"))
+  in
+  Alcotest.check requests "one that others stand in for takes nothing with it"
+    (takes_out "claude-home" ~with_steps:[])
+    sent
 
 (* Another step can call the account by the time somebody agrees. *)
 let test_only_what_was_read_goes_along () =
@@ -923,13 +944,16 @@ let test_only_what_was_read_goes_along () =
   let store = refused [ main ] asked in
   let changed, sent = read newer store in
   Alcotest.check requests "nothing goes out by itself" [] sent;
-  let asks_anew = takes_out ~on:"r9" "glm-home" ~with_steps:[] in
-  Alcotest.check requests "on newer settings the server is asked again what would go"
-    asks_anew
+  let asks_anew = takes_out ~on:"r9" "glm-home" ~with_steps:only_glm in
+  Alcotest.check requests "nor for a key that is held down, as the list is another now" []
     (snd (press [ enter ] changed));
+  Alcotest.check requests "on newer settings what they tell of is agreed to" asks_anew
+    (snd (press (letters "y") changed));
   let late = refused [ main ] (fst (read newer asked)) in
   Alcotest.(check bool) "steps of the settings of before are not asked about" true
-    (match open_now late with Disconnect { cost = Not_asked; _ } -> true | _ -> false);
+    (match open_now late with
+     | Disconnect { cost = Steps { steps; _ }; _ } -> steps = only_glm
+     | _ -> false);
   Alcotest.check requests "nor when they are named after newer ones were read" asks_anew
     (snd (press [ enter ] late));
   let store, sent = press (letters "y") store in

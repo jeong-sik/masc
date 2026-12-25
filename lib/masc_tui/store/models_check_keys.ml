@@ -91,23 +91,17 @@ let check store settings (check : Models_check.t) =
 (* {1 Disconnecting an account} *)
 
 let disconnect ~account (cost : Models_panel.cost) =
-  let take_out ~with_steps =
+  let take_out with_steps =
     Models_store.ask_from
       (Some (Disconnect { account; cost }))
       (Change (Set (Disconnect_account { account; with_steps })))
   in
   let keep = close ~ko:"그대로 두기" ~en:"Keep it" in
   match cost with
-  | Not_asked ->
-      [
-        on ~key:Enter "Enter" ~ko:"연결 끊기" ~en:"Disconnect" (take_out ~with_steps:[]);
-        keep;
-      ]
-  (* It opens by itself, so its key is one that nothing before it is answered with. *)
-  | Steps { steps; cursor = _ } ->
-      [
-        on "y" ~ko:"단계도 제거하고 연결 끊기" ~en:"Disconnect and remove steps"
-          (take_out ~with_steps:steps);
-        keep;
-      ]
+  (* The list changed by itself, so its key is one that nothing before it is answered
+     with. *)
+  | Steps { steps = _ :: _ as steps; is_changed = true; _ } ->
+      [ on "y" ~ko:"연결 끊기" ~en:"Disconnect" (take_out steps); keep ]
+  | Steps { steps; _ } ->
+      [ on ~key:Enter "Enter" ~ko:"연결 끊기" ~en:"Disconnect" (take_out steps); keep ]
   | Whole_orders _ -> [ close ~ko:"닫기" ~en:"Close" ]

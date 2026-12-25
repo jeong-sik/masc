@@ -28,9 +28,14 @@ type does =
   | Remove of string  (** An order. *)
 
 type cost =
-  | Not_asked  (** The server has not been asked yet. *)
-  | Steps of { steps : Wire_models_write.lone_step list; cursor : int }
-      (** Nobody else answers these, so they go too. *)
+  | Steps of {
+      steps : Wire_models_write.lone_step list;
+          (** Nobody else answers these, so they go too. *)
+      cursor : int;
+      is_changed : bool;
+          (** They are not the ones that stood here before: the server named others, or
+              the settings were read again. *)
+    }
   | Whole_orders of string list
       (** These would have no step left. They need another model first. *)
 (** What taking an account out does to the steps that call it. *)
@@ -72,6 +77,9 @@ val find_order : Wire_models.t -> from:string option -> orders_for -> t
 
 val open_menu : Wire_models.t -> Models_rows.t -> t
 (** Starts on its first item. *)
+
+val disconnect : Wire_models.t -> string -> t
+(** Says what goes with the account, as far as the settings tell. *)
 
 val write : Wire_models.t -> Models_value.t -> t
 (** Starts with what it is now. *)

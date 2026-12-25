@@ -16,3 +16,14 @@ Print Assumptions what_was_found_rests_longest.
 Print Assumptions something_is_looked_for.
 Print Assumptions before_orders_the_ranks.
 Print Assumptions more_words_rank_no_lower.
+Print Assumptions only_typed_names_are_near.
+Print Assumptions the_nearest_song_is_the_first.
+Print Assumptions every_service_is_in_the_first_round.
+Print Assumptions ranking_keeps_every_song.
+Print Assumptions ranking_is_in_order.
+Print Assumptions a_page_has_the_saved_songs_and_the_first_others.
+Print Assumptions a_page_is_full.
+Print Assumptions every_song_is_examined.
+Print Assumptions a_shortlisted_song_can_be_heard.
+Print Assumptions a_shortlist_is_short.
+Print Assumptions typed_songs_are_shortlisted.

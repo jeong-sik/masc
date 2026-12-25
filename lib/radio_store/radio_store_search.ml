@@ -12,11 +12,8 @@ let ( let* ) = Result.bind
 
 let normal text =
   let kept = Buffer.create (String.length text) in
-  let keep scalar = if Text.letter_or_number scalar then Buffer.add_utf_8_uchar kept scalar in
-  List.iter (fun scalar ->
-    match Uucp.Case.Fold.fold scalar with
-    | `Self -> keep scalar
-    | `Uchars folded -> List.iter keep folded) (Text.scalars text);
+  List.iter (fun scalar -> if Text.letter_or_number scalar then Buffer.add_utf_8_uchar kept scalar)
+    (Text.scalars (Text.folded text));
   Buffer.contents kept
 
 let words text =

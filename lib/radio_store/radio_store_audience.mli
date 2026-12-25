@@ -50,7 +50,8 @@ val sample :
 (** To be called once in each period. Adds how many listen now to the numbers of
     this hour, for the station, for each of [channels] and for any other channel
     that is listened to. It adds nothing until every receiver had time for a
-    report since the station began to count. Without [limits] it does not count. *)
+    report since the station began to count. Without [limits] it does not count, and
+    forgets the receivers. *)
 
 (** {1 Hours} *)
 

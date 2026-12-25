@@ -228,6 +228,31 @@ Proof.
   - injection H as H. subst kept. exact W.
 Qed.
 
+Theorem a_receiver_is_as_it_said :
+  forall (state : Type) limit key now s (tabs kept : list (tab state)) t,
+    takes limit key now (Some s) tabs = Some kept ->
+    tb_key t = key ->
+    (In t kept <-> t = heard key now s).
+Proof.
+  intros state limit key now s tabs kept t H K.
+  unfold takes in H. destruct (full limit key tabs); [discriminate H |].
+  injection H as H. subst kept. cbn [In]. split.
+  - intros [E | I]; [symmetry; exact E |].
+    apply without_iff in I. destruct I as [_ D]. destruct (D K).
+  - intros E. left. symmetry. exact E.
+Qed.
+
+Theorem a_receiver_that_stopped_is_gone :
+  forall (state : Type) limit key now (tabs kept : list (tab state)),
+    takes limit key now None tabs = Some kept ->
+    ~ In key (map tb_key kept).
+Proof.
+  intros state limit key now tabs kept H I.
+  unfold takes in H. injection H as H. subst kept.
+  apply in_map_iff in I. destruct I as [t [E I]].
+  apply without_iff in I. destruct I as [_ D]. exact (D E).
+Qed.
+
 Theorem a_silent_receiver_has_left :
   forall (state : Type) gone now (tabs : list (tab state)) t,
     In t (still_here gone now tabs)
@@ -321,6 +346,31 @@ Proof.
   rewrite G. lia.
 Qed.
 
+Lemma parts_in_a_stretch : forall first last n start,
+  length (filter (fun part => (first <=? part) && (part <? last)) (seq start n))
+  = Nat.min (start + n) last - Nat.max start first.
+Proof.
+  intros first last n start. induction n as [| n IH].
+  - cbn [seq filter length]. lia.
+  - rewrite seq_S, filter_app, length_app, IH. cbn [filter].
+    destruct (Nat.leb_spec0 first (start + n)) as [A | A];
+      destruct (Nat.ltb_spec0 (start + n) last) as [B | B];
+      cbn [andb length]; lia.
+Qed.
+
+(** As many parts of a second as are in the listening and in the hour. *)
+Theorem an_hour_gets_the_time_in_it :
+  forall hour start stop h,
+    within hour start stop h
+    = length
+        (filter (fun part => (h * hour <=? part) && (part <? h * hour + hour))
+           (seq start (stop - start))).
+Proof.
+  intros hour start stop h.
+  rewrite (parts_in_a_stretch (h * hour) (h * hour + hour)).
+  unfold within, begins, ends. lia.
+Qed.
+
 Theorem another_hour_gets_nothing :
   forall hour start stop h,
     stop <= h * hour \/ h * hour + hour <= start ->
@@ -347,12 +397,10 @@ Qed.
 
 (** ---- A theorem about when to count ---- *)
 
-Theorem the_count_waits_for_every_receiver :
+Theorem the_count_waits_only_for_every_receiver :
   forall gone began now later,
     due (counts_from gone later (Some (counts_from gone began None))) now
-    = true ->
-    began + gone <= now.
+    = true <-> began + gone <= now.
 Proof.
-  intros gone began now later H. unfold due in H. apply Nat.leb_le in H.
-  exact H.
+  intros gone began now later. exact (Nat.leb_le (began + gone) now).
 Qed.

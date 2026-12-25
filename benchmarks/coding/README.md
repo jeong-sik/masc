@@ -49,6 +49,8 @@ The ratio is reported when the denominator and the corresponding usage are known
 
 ## Running
 
+**Isolated server ports:** Never bind production ports `8935` (HTTP) or `8938` (HTTPS) when launching an isolated benchmark or campaign server. Pick an isolated port `>= 9400`.
+
 The driver builds the server and report executable once before capturing their SHA-256 digests. Set `CODING_EVAL_SKIP_BUILD=1` to use existing executables at `_build/default/bin/main_eio.exe` and `_build/default/test/coding_eval_report_cli.exe`. A relative `DUNE_BUILD_DIR` resolves from the project root and an absolute one is used directly. Each invocation privately copies both executables before capturing their digests and uses those copies through scoring. The live runtime configuration must reproduce its original bytes after removing the exact per-episode assignments written by Keeper creation.
 
 ```bash

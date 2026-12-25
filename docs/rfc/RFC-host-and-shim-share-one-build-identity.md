@@ -7,7 +7,7 @@ updated: 2026-11-18
 author: vincent + claude
 supersedes: []
 superseded_by: null
-related: ["server-carries-its-exact-worker-packages", "microvm-guest-agent-over-socket"]
+related: []
 ---
 
 # 서버와 exec shim 은 같은 소스 신원을 갖고, 서버는 같은 신원의 shim 만 쓴다

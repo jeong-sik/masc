@@ -1,11 +1,11 @@
 # MicroVM Remote Lane Runbook
 
 MASC가 직접 띄우는 microVM의 운영 절차입니다. Docker와 SSH까지 비교하려면
-[샌드박스 프로필 선택](KEEPER-USER-MANUAL.ko.md#샌드박스-프로필-선택)을 보세요.
+[샌드박스 프로필 선택](KEEPER-USER-MANUAL.md#choose-a-keeper-sandbox)을 보세요.
 운영자가 띄운 Linux VM은 SSH 엔드포인트로 연결할 수 있습니다.
 설정 절차는 [SSH 엔드포인트 런북](operations/ssh-endpoints-runbook.md)을 보세요.
 
-## 어느 런타임이 게스트를 주는가 (RFC-0405)
+## 어느 런타임이 게스트를 주는가
 
 `sandbox_profile = "microvm"` 은 트리가 하이퍼바이저 뒤 게스트에 있다는 뜻이고,
 그 게스트를 **누가 주는지는 keeper TOML 이 정한다.**
@@ -25,8 +25,8 @@ microvm_backend = "apple_container"   # | "microsandbox" | "nerdctl_kata"
 (`microvm_backend_unresolved`). 선언한 것과 다른 격리를 조용히 주지 않는다.
 
 Linux에서 Keeper를 만드는 방법은
-[설치 가이드](INSTALL.ko.md#이미지와-linuxmicrovm의-경계)와
-[Kata용 Keeper TOML 예시](KEEPER-USER-MANUAL.ko.md#linux에서-kata-microvm으로-keeper-실행)에 있습니다.
+[설치 가이드](INSTALL.md#images-and-the-linuxmicrovm-boundary)와
+[Kata용 Keeper TOML 예시](KEEPER-USER-MANUAL.md#one-linux-kata-microvm-keeper)에 있습니다.
 
 ### 백엔드별 부팅과 작업 볼륨 계약
 
@@ -116,7 +116,7 @@ shim(v2 shim 과 v0.83.17 이하의 shim)에는 Effect 명령을 보내지 않�
 교체한다. 두 major 밖의 shim 만 `remote_shim_version_skew` 로 거부된다.
 microVM 게스트 agent 인 shim 에는 이 참음이 없다. shim 이 서버와 같은 소스에서
 빌드되지 않았으면 한 commit 차이여도 `microvm_shim_other_source` 로 거절된다(아래
-shim 설치 절, RFC host-and-shim-share-one-build-identity).
+shim 설치 절).
 
 shim 이 서버와 다른 릴리즈에서 나온 것이면 서버는 `remote_shim_outdated` WARN 을
 남기고 계속 돈다. 그 줄에는 이 호스트에서 바꿀 파일 경로가 적혀 있다
@@ -128,8 +128,7 @@ Apple 게스트에서는 게스트 agent 가 요청마다 그 경로의 shim 을
 `nerdctl_kata`·`microsandbox` 게스트에서는 서버가 요청마다 exec 로 띄운다
 (`Keeper_sandbox_remote.Exec_per_request`, `Local_process`). 그래서 켜져 있는 게스트도
 다음 요청부터 새 shim 을 쓴다. Apple 게스트의 agent 자신은 부팅 때의 바이너리로 남는다.
-2026-10-13 에 0.49.0 을 0.52.0 으로 바꿨을 때 재시작 없이 게스트 18개가 새
-릴리즈로 답했다(#42726). 다만 서버는 probe 답을 프로세스가 사는 동안 들고 있고
+다만 서버는 probe 답을 프로세스가 사는 동안 들고 있고
 게스트는 다시 probe 하지 않는다. 그래서 `keeper_lane_status` 의 `shim_release` 와 이
 WARN 은 서버를 다시 띄운 뒤에야 새 shim 을 반영한다. 답에 `effect_box` 가 없던
 shim 만 Effect 명령마다 다시 probe 하므로, 바꾸면 재시작 없이 풀린다.

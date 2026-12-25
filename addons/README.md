@@ -8,9 +8,10 @@ Lane Add-ons view. A package can use an existing resource or run its own environ
 
 | Package | Contribution | Resource and state ownership |
 | --- | --- | --- |
-| [browser](browser/README.md) | Observes connections in a native browser worker. | Private concurrent host transport foundation; public browser routing and owned browsers remain pending. |
+| [browser](browser/README.md) | Observes connections and routes browser actions through a native `browser-ego` worker, including public browser aliases and per-installation Space bindings. | Host process worker with Space-scoped browser session binding (`binding.space`) and retained observations. |
 | [music-studio](music-studio/README.md) | Lists and inspects Studio projects, creates songs and adds MIDI notes at a save revision. | A host process and the editors share the selected workspace music library. |
-| [radio](radio/README.md) · [듣는 법](radio/README.ko.md) | Runs a station-agnostic, multi-channel live broadcast engine with dynamic track search, multi-turn Keeper panel conversations, voice synthesis, and an optional embedded web receiver. | Persistent SQLite broadcast clock, shared verified track catalog, Patchbay wake outputs, and external station configuration. |
+| [radio](radio/README.md) | Runs a station-agnostic, multi-channel live broadcast engine with dynamic track search, multi-turn Keeper panel conversations, voice synthesis, and an optional embedded web receiver. | Persistent SQLite broadcast clock, shared verified track catalog, Patchbay wake outputs, and external station configuration. |
+| [signal-triggers](signal-triggers/README.md) | Turns host signals (such as hardware or local events) into signed inbound triggers for Patchbay cables. | Host process worker (`masc-addon-worker signal-triggers`) bridging configured signal sources into Patchbay. |
 | [trpg-table](trpg-table/README.md) | Runs a tabletop role-playing table: holds the state, rolls the dice, asks a model for each scene and the operator's seat for its declaration. | One strict log in its persistent state directory as a host process; Patchbay `scene` output for the party's wake. |
 | [vst-phrase](vst-phrase/README.md) | Retains the native score companion's latest instrument, render and player state. | Shows an explicit local snapshot that the host reads; native VSTs, licenses and audio playback stay with the companion. |
 | [msx-machine](msx-machine/README.md) | Owns MSX tools, screen context and play instructions. | Worker-owned emulator and persistent state volume. |

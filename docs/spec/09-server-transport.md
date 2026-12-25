@@ -520,7 +520,7 @@ Admin 전용 HTTP 경로는 `Route_access.Permission CanAdmin`,
 `Token_permission CanAdmin`, `Private_token_permission CanAdmin` 이다. Admin 인 사람의 세션만 통과한다. 로컬 운영자는
 `local-operator.key` 로 받은 세션을 쓴다. `masc dashboard`, `masc login`, TUI 가
 그 세션을 받는다. 운영자 로그인과 클라이언트 연결은
-[로그인하기](../guides/sign-in.ko.md)를 따른다.
+[Signing in](../guides/sign-in.md)을 따른다.
 
 ### 7.6 CORS
 

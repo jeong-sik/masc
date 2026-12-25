@@ -7,7 +7,7 @@ updated: 2026-12-24
 author: claude
 supersedes: []
 superseded_by: null
-related: ["exact-lane-walks-one-slot-list", "operator-quiz-lane", "host-cycle-runs-exact-requests-side-by-side"]
+related: ["exact-lane-walks-one-slot-list", "operator-quiz-lane"]
 ---
 
 # exact 요청은 기다리는 slot 이 있는 동안 자기 입력을 거절한 slot 을 다시 부르지 않고, 실행 증거는 요청 본문을 다시 담지 않는다

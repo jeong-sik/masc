@@ -5,7 +5,7 @@ status: Draft
 created: 2026-12-23
 updated: 2026-12-24
 author: vincent + claude
-related: ["models-are-accounts-and-orders", "a-secret-goes-only-where-its-reader-is", "keeper-group-is-a-config-file-that-names-its-goals"]
+related: ["a-secret-goes-only-where-its-reader-is"]
 ---
 
 # 서버 설정은 파일 하나로 옮기고, 있던 그대로 들어간다

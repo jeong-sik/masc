@@ -5,7 +5,7 @@ status: Draft
 created: 2026-09-29
 updated: 2026-12-23
 author: claude
-related: ["every-lane-is-one-row-in-one-registry", "exact-lane-walks-one-slot-list", "0267", "0387", "0435"]
+related: ["exact-lane-walks-one-slot-list"]
 ---
 
 # RFC: Goal 을 끝내면 Candle 을 받고, 초상화 장신구를 산다

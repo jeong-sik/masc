@@ -97,7 +97,6 @@ Fusion 잭(`fusion:<프리셋>`)은 케이블이 `in.deliberate` 로 부른 심�
 - 키퍼나 운영자가 끊은 실행, 검사 상자가 실패한 실행, 서버가 멈춰 끝을 모르는 실행은 어느 잭도 울리지 않습니다.
 - 신호는 검사 실행, Task, 그 Task 의 목표를 가리킵니다. `has_ref:check` 는 검사의 끝만 통과시킵니다.
 - 받은 키퍼는 어느 검사가 어느 Task 에서 어떻게 끝났는지를 문장으로 읽습니다. 예: `Check page on Task task-1, started by ana, passed. Check whether there is work for you.`
-- 검사를 거쳐 넘기는 패치의 예는 [사무 시나리오 3.4](patchbay-office-scenarios.md#34-안내-페이지-04-notice-page-checktoml) 에 있습니다.
 
 ### 저장 권한
 
@@ -460,7 +459,7 @@ Fusion이 없으면 운영자 권한과 현재 워크스페이스에서 Fusion�
    - 결과를 받은 키퍼의 턴 끝이나 Fusion 종료만으로 다시 심의를 부르는 고리는 저장되지 않습니다(「저절로 도는 고리는 저장되지 않습니다」).
    - 새 Task 제출처럼 키퍼가 고른 사건은 심의를 다시 부를 수 있습니다.
 
-## 5. 관련 설계 문서
+## 5. 관련 문서
 
-- [`RFC-a-patch-cable-connects-named-jacks-across-modules.md`](../rfc/RFC-a-patch-cable-connects-named-jacks-across-modules.md)
-- [`RFC-patchbay-stages-first-class-modules-across-bays.md`](../rfc/RFC-patchbay-stages-first-class-modules-across-bays.md)
+- [대시보드 명세 (`10-dashboard.md`)](../spec/10-dashboard.md)
+- [설정 명세 (`14-configuration.md`)](../spec/14-configuration.md)

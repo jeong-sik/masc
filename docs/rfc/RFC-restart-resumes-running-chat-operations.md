@@ -5,7 +5,7 @@ status: Draft
 created: 2026-11-16
 updated: 2026-11-17
 author: claude
-related: ["uncollected-provider-turn-is-not-resumed", "last-path-resumes-after-progress"]
+related: []
 ---
 
 # RFC: 서버를 다시 띄워도 돌던 채팅 작업은 마지막 기록부터 이어 한다

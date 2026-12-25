@@ -5,7 +5,7 @@ status: Draft
 created: 2026-12-19
 updated: 2026-12-20
 author: claude
-related: ["a-keeper-takes-every-waiting-message-in-one-turn", "backlog-never-preempts-a-running-turn", "a-turn-closes-at-a-typed-end", "a-turn-that-read-others-text-asks-before-acting-outward", "connector-requests-and-human-approval"]
+related: ["a-keeper-takes-every-waiting-message-in-one-turn", "backlog-never-preempts-a-running-turn", "a-turn-closes-at-a-typed-end", "a-turn-that-read-others-text-asks-before-acting-outward"]
 ---
 
 # RFC: Keeper 에게 오는 입력은 입력함 하나에 쌓이고, 턴은 거기서만 가져간다

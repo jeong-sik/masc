@@ -7,7 +7,7 @@ updated: 2026-11-15
 author: claude
 supersedes: []
 superseded_by: null
-related: ["0106", "0126", "0518", "typed-route-auth"]
+related: ["0106"]
 ---
 
 # RFC: 응답의 실패 글은 route 의 닫힌 합타입에서만 나온다 (response-failure-text-comes-from-a-closed-type)

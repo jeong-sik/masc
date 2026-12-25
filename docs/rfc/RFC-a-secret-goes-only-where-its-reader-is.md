@@ -8,8 +8,6 @@ author: vincent
 related:
   - "a-keeper-built-in-tool-reads-only-its-own-folder"
   - "a-keeper-uses-any-mcp-server-through-masc"
-  - "a-persons-api-key-is-their-own-provider-account"
-  - "a-keeper-connects-several-accounts-of-one-service"
 ---
 
 # RFC a-secret-goes-only-where-its-reader-is: 비밀값은 그 값을 읽는 쪽에만 간다

@@ -95,7 +95,7 @@ MCP 의 `masc_my_keeper_create` 는 권한 기록만 남기고 Keeper 정의(TOM
 (`lib/server/server_bootstrap_loops.ml:2146` 「has no TOML definition yet; skipping boot」).
 그래서 이 RFC 만으로는 MCP 로 만든 Keeper 가 패치 신호를 받지 못한다.
 운영자가 정의를 써 준 개인 Keeper 만 받는다.
-MCP 로 만든 Keeper 를 엔진에 올리는 일은 [사람의 Keeper 가 엔진에서 돈다](RFC-a-persons-keeper-runs-on-the-engine.md) 의 S2·S3 가 한다.
+MCP 로 만든 개인 Keeper 를 엔진에 올리는 일은 기존 Person Keeper 엔진 경로가 맡는다.
 그 작업 뒤로 `masc_my_keeper_create` 는 정의를 같이 쓴다. 그 전에 만든 Keeper 는 같은 이름으로 다시 만들면 정의가 생긴다.
 
 ## 2. 설계
@@ -344,7 +344,7 @@ Definition admission {U} (same : U -> U -> bool) (standing_of : U -> standing)
 다른 사람의 `Owned` 패치도 지금처럼 읽는다. 패치베이 화면은 모든 패치를 보여 준다.
 `Owned` 패치는 주인의 Keeper 엔진 이름을 든다.
 엔진 이름은 비밀이 아니다(`lib/auth_preview_keeper.ml` 의 `draw_engine_name` 주석). 누가 그 Keeper 를 읽고 돌리는지는 권한 기록이 정한다.
-[첫 초대 전에, 바깥 사람은 운영자가 고른 것만 읽게 한다](RFC-before-the-first-invite-an-outsider-reads-only-what-was-chosen.md)(Draft)가 구성원의 읽기를 좁히면 패치 읽기도 그 범위를 따른다. 그 RFC 는 지금 패치베이를 다루지 않는다.
+외부 구성원의 읽기 범위가 좁혀지면 패치 읽기도 그 범위를 따른다.
 
 ## 3. 다른 길과 견준 것
 
@@ -358,7 +358,7 @@ Definition admission {U} (same : U -> U -> bool) (standing_of : U -> standing)
 
 ## 4. 하지 않는 것
 
-- MCP 로 만든 Keeper 를 엔진에 올리기. [사람의 Keeper 가 엔진에서 돈다](RFC-a-persons-keeper-runs-on-the-engine.md) S2·S3 가 한다.
+- MCP 로 만든 개인 Keeper 를 엔진에 올리기(기존 Person Keeper 엔진 경로 담당).
 - 사람에게 운영자 부품(Add-on 동작, Fusion, walk) 허락하기.
 - 패치 주인 바꾸기, 여러 사람이 함께 가진 패치.
 - 그룹의 주인. 그룹은 지금처럼 운영자가 만든다. 그룹에 든 개인 Keeper 는 2.3 판정으로 걸러진다.

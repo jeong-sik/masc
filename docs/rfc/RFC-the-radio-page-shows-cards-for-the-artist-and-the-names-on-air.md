@@ -5,7 +5,7 @@ status: Draft
 created: 2026-12-15
 updated: 2026-12-16
 author: claude
-related: ["the-radio-station-reads-a-book-for-fifteen-minutes-then-plays-one-song"]
+related: []
 ---
 
 # RFC: 라디오 페이지가 지금 나오는 가수와 방송에서 나온 이름의 카드를 띄운다

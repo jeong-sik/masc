@@ -5,7 +5,7 @@ status: Draft
 created: 2026-12-17
 updated: 2026-12-19
 author: claude
-related: ["a-slack-app-is-one-keepers-agent", "a-keeper-answers-slack-with-rich-blocks-and-files", "a-keeper-reads-a-slack-thread-from-slack", "keeper-reaction-and-queue"]
+related: ["a-keeper-answers-slack-with-rich-blocks-and-files", "keeper-reaction-and-queue"]
 ---
 
 # RFC: Keeper 가 Slack 을 끝까지 쓴다 — 첨부·검색·리치 입출력·이모지

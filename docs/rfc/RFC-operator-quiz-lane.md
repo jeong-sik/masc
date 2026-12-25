@@ -5,7 +5,7 @@ status: Draft
 created: 2026-10-20
 updated: 2026-12-24
 author: claude
-related: ["0471", "0465", "cli-runtimes-as-lane-slots", "every-lane-is-one-row-in-one-registry", "schedule-history-and-outcome"]
+related: []
 ---
 
 # RFC: Operator quiz

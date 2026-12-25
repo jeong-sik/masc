@@ -7,7 +7,7 @@ updated: 2026-11-17
 author: vincent + claude
 supersedes: []
 superseded_by: null
-related: ["0480", "msx-surface-focus-mode"]
+related: []
 ---
 
 # RFC-0486 — 미러링과 관전은 서버가 프레임을 보낸다

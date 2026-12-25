@@ -38,6 +38,7 @@ Current `[keeper]` fields:
 
 - `name`
 - `group`
+- `owned_by_person`
 - `instructions`
 - `activation_mode`
 - `mention_targets`
@@ -65,6 +66,9 @@ Current `[keeper]` fields:
 
 Any other TOML key fails closed as `unknown keeper TOML keys`.
 
+`owned_by_person` marks a Person Keeper owned by a specific account (managed
+by account/Person Keeper lifecycle paths rather than shared operator Keepers).
+
 `[keeper.tools.mcp_servers]` names remote MCP servers as `name = "URL"`. The
 Keeper's Claude Code turns connect to them next to masc's own server, with every
 tool of each allowed. Their calls do not pass through masc tool handlers or the
@@ -73,8 +77,7 @@ judge decide the Keeper's calls. masc holds no token: sign each Claude account
 home in once with
 `claude mcp add -s user --transport http <name> <URL>` and
 `claude mcp login <name>`, with `CLAUDE_CONFIG_DIR` set to that home. Other
-clients do not receive these servers yet. See
-[RFC-keeper-declares-remote-mcp-servers](rfc/RFC-keeper-declares-remote-mcp-servers.md).
+clients do not receive these servers yet.
 
 `sandbox_image` is required for `docker` and `microvm`. `microvm_backend`
 belongs to the `microvm` profile and must be explicit on Linux.
@@ -86,8 +89,7 @@ belongs to the `microvm` profile and must be explicit on Linux.
 every Agent Core request: which request of the turn it is, the previous
 request's input size, this turn's tokens and cost, and the time since the
 turn began. Absent or `false` carries none, and an official client attempt
-never carries it. A value that is not a boolean fails the load. See
-[RFC-keeper-sees-a-meter-each-step](rfc/RFC-keeper-sees-a-meter-each-step.md).
+never carries it. A value that is not a boolean fails the load.
 
 `mention_targets` are exact direct-address tokens. `board_interests` are
 semantic topics for targetless Board discovery; `[]` (and omission for a new

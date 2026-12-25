@@ -5,7 +5,6 @@
 2026-12-17 에 이 순서로 만든 상자에서 페이지 한 장을 렌더했다.
 한 실행이 남긴 파일, 프로세스, IPC 객체는 상자를 되돌린 뒤 다음 실행에 보이지 않았다.
 잰 값은 [7절](#7-잰-것)에 있다.
-설계는 [RFC](../rfc/RFC-a-production-template-brings-qualified-desks-and-typed-checks.md) §4 D3·D4 다.
 
 ## 1. 검사 한 번이 상자에서 하는 일
 

@@ -5,7 +5,7 @@ status: Draft
 created: 2026-12-18
 updated: 2026-12-18
 author: vincent
-related: [a-keeper-branch-uses-tools-and-joins-back]
+related: ["a-keeper-branch-uses-tools-and-joins-back"]
 ---
 
 # Fork 는 허용 목록 없이 본선이 바쁠 때 갈라진다

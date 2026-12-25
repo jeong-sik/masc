@@ -7,7 +7,7 @@ updated: 2026-12-24
 author: vincent + claude
 supersedes: []
 superseded_by: null
-related: ["an-add-on-act-runs-at-most-once-and-its-ledger-records-what-the-worker-did", "server-carries-its-machine-addon-packages", "the-radio-station-core-runs-in-ocaml-on-a-rocq-proved-channel-state", "a-trpg-campaign-picks-a-ruleset-and-the-game-master-draws-each-scene"]
+related: ["the-radio-station-core-runs-in-ocaml-on-a-rocq-proved-channel-state", "a-trpg-campaign-picks-a-ruleset-and-the-game-master-draws-each-scene"]
 ---
 
 # RFC: Add-on 워커는 모두 OCaml 로 돌고, Rocq 가 뽑은 함수를 직접 부른다

@@ -64,6 +64,59 @@ store order, after the reports of the stores before it, whatever N is.
 `first refusal` is one example, not an inventory of every affected file.
 `on refusal` describes what the running server does with such a row.
 
+## Undecodable stores at boot
+
+The executable enforces its own durable-store policy during owner initialization,
+even when started directly without running the deployment preflight first.
+`Keeper_durable_store.reader` owns the policy; `Keeper_store_boot_reconcile.examine`
+and `admit` run before Keeper loops start and before `/health/ready` turns ready
+(`/health` liveness alone does not certify completed startup).
+
+| Store | Executable startup behavior | Recovery boundary |
+| --- | --- | --- |
+| Keeper metadata | `Refuse_boot` | Preserve identity and task bindings. |
+| Current Memory OS snapshot | `Refuse_boot` | Preserve the Keeper's current memory. |
+| Official-client session binding | `Refuse_boot` | Preserve the original vendor session binding. |
+| Event queue snapshot and transition WAL | `Refuse_boot` | Read the pair with the queue's production decoder; retain both on refusal. |
+| Goal store | `Degrade_typed` | Report unreadable state once at boot; goal readers and writers retain typed unavailability. |
+| Gate pending snapshot and log | `Preflight_only` | Deployment validates snapshot and log replay; runtime Gate installation reports an unavailable queue rather than an empty queue. |
+| Board attention partitions | `Preflight_only` | Deployment validates the production partition ledger; process-start recovery refuses unreadable evidence and preserves it. |
+
+The `Preflight_only` rows above are representative examples; `Keeper_durable_store.reader` defines the full `Preflight_only` store inventory validated by `validate-stores`.
+
+When any `Refuse_boot` file fails to decode with the current build, startup
+exits `1` without touching the file and logs one line per refused file. Two
+recovery paths exist:
+
+1. **Repair or restore the files**, confirm with
+   `masc-deployment-preflight-helper validate-stores --base-path=<base>`, and
+   start again to preserve existing state.
+2. **Quarantine refused boot stores once** with `--accept-store-quarantine` (or
+   `masc restart --accept-store-quarantine` while a server is running). Each
+   refused `Refuse_boot` file moves to `<path>.rejected-<timestamp>` (kept as
+   bytes) and that Keeper starts with an empty store (Memory OS snapshots also
+   append a `quarantined` journal line). This flag is strictly one-shot — do not
+   put it in a launcher. It never moves `Preflight_only` stores or Lane Add-on
+   records (run `validate-stores` first to find those), and it is refused if a
+   store is left in an unrecoverable publication state.
+
+For an event queue, snapshot and transition WAL move together: quarantine first
+writes `event-queue-quarantine-v1.json` in the Keeper's runtime directory with
+both original identities and rejected destinations. If interrupted mid-move,
+boot, preflight, and queue access continue refusing at that record; keep the
+record and both files, resolve the filesystem obstacle, and rerun with
+`--accept-store-quarantine` to finish the recorded moves.
+
+Deploy preflight reads `Refuse_boot` and `Preflight_only` stores (plus Lane
+Add-on records under `.masc/lane-addons`); executable boot checks `Refuse_boot`
+and `Degrade_typed`. For Gate, a successful process start does not guarantee
+approval authority is usable: if `install_persistence` fails, `/health?full=1`
+reports `keeper_hitl_gate` unavailable — preserve snapshot and log together and
+never clear the approval queue merely to get a healthy status. Checkpoint
+loading stays outside the startup inventory: a parse error, newer version, or
+read error fails only that Keeper's context preparation with a typed error
+instead of replacing unreadable state with an empty checkpoint.
+
 ## Fresh state
 
 A build reads only the stored format it writes. State in an earlier format is

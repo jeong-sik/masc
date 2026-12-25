@@ -6,14 +6,14 @@
 | Author | vincent (with Claude analysis) |
 | Created | 2026-05-17 |
 | Target | `agent_sdk` (agent_core) |
-| Extends | [[RFC-AC-019]] (stream-lifecycle-aggregation) — adds two fields to its `Streaming_summary` |
+| Extends | `RFC-AC-019` (stream-lifecycle-aggregation, implemented; archived at `ee008aca0f3`) — adds two fields to its `Streaming_summary` |
 | Related | [[RFC-AC-018]] (provider-model-catalog-externalization) |
 
 ## 0. Summary
 
 `agent_sdk` has no surface for **Time-to-First-Token (TTFT)** measurement today. The SSE parser (`lib/llm_provider/streaming.ml(i)`) returns `openai_chunk` / `sse_event` values without timing markers, and the completion consumer (`lib/llm_provider/complete.ml`) publishes per-chunk `Streaming_chunk_n` with `inter_chunk_ms` but never records the **first-token-at** wall-clock offset from the request submission.
 
-This RFC adds two timing fields to the `Streaming_summary` variant introduced by [[RFC-AC-019]]:
+This RFC adds two timing fields to the `Streaming_summary` variant introduced by `RFC-AC-019`:
 
 - **`ttft_ms : float`** — milliseconds from the provider HTTP request submission to the first parsed chunk that contains a non-empty token delta (excluding role-prelude, finish-only, and empty chunks).
 - **`prefill_ms : float option`** — milliseconds from request submission to the provider's first SSE event of any kind. `None` for providers that do not expose a distinct prefill marker; `Some` when separable (e.g., Anthropic's `message_start` event arrives before the first `content_block_delta`).
@@ -46,7 +46,7 @@ Neither captures TTFT. A 60-second completion with a 50ms TTFT and a 50-second t
 
 ### 1.3 Composition with RFC-AC-019
 
-[[RFC-AC-019]] §4 introduces `Streaming_summary` with fields including `inter_chunk_ms_p50 / p95 / max` and `kind_breakdown`. It explicitly does **not** include first-token timing — the focus is *firehose reduction*, not new measurement.
+`RFC-AC-019` §4 introduces `Streaming_summary` with fields including `inter_chunk_ms_p50 / p95 / max` and `kind_breakdown`. It explicitly does **not** include first-token timing — the focus is *firehose reduction*, not new measurement.
 
 The two RFCs are naturally composable. The decision: extend `Streaming_summary` rather than introduce a parallel `Streaming_ttft` event (which would re-create the per-event proliferation AC-019 just eliminated).
 
@@ -63,7 +63,7 @@ The two RFCs are naturally composable. The decision: extend `Streaming_summary` 
 
 ### 3.1 `Streaming_summary` field extensions
 
-Building on [[RFC-AC-019]] §3 (assumed merged or in-flight), extend the variant payload:
+Building on `RFC-AC-019` §3 (landed), extend the variant payload:
 
 ```ocaml
 | Streaming_summary of {
@@ -142,7 +142,7 @@ val sse_event_is_first_token_signal : sse_event -> bool
 
 ### 3.3 SLO additions
 
-`docs/PERFORMANCE-SLO.md` (or its successor under [[RFC-AC-019]]) gains:
+`docs/PERFORMANCE-SLO.md` (or its successor under `RFC-AC-019`) gains:
 
 | Metric | Target | Rationale |
 |---|---|---|
@@ -172,7 +172,7 @@ Output: `ttft_ms` distribution (P50 / P95 / max / std) per provider. The SLO tar
 
 `Streaming_summary` is a closed-sum record. Adding two fields is a **breaking** change for any consumer pattern-matching on the record shape (record-disassembly with `{ chunk_count ; _ }` is forward-compatible; `{ chunk_count ; inter_chunk_ms_p50 ; inter_chunk_ms_p95 ; inter_chunk_ms_max ; kind_breakdown ; terminal }` exhaustive disassembly breaks).
 
-Mitigation: this RFC merges **after** [[RFC-AC-019]] PR-1 lands. PR-1 is therefore a strict superset of AC-019's variant, never a pre-merge race.
+Mitigation: this RFC merges **after** `RFC-AC-019` PR-1 lands. PR-1 is therefore a strict superset of AC-019's variant, never a pre-merge race.
 
 ### 4.2 Phase plan
 
@@ -244,4 +244,4 @@ PR-1 updates §3.3 table to within 2× of these measured values. If measured P95
 - [LLM inference metrics — BentoML (2025)](https://bentoml.com/llm/inference-optimization/llm-inference-metrics)
 - [Anthropic API Streaming (Messages API)](https://docs.anthropic.com/en/api/messages-streaming)
 - [OpenAI Chat Completions streaming](https://platform.openai.com/docs/api-reference/chat/streaming)
-- [[RFC-AC-019]] — Streaming Lifecycle Aggregation (companion RFC; this RFC extends its `Streaming_summary`).
+- `RFC-AC-019` — Streaming Lifecycle Aggregation (implemented; archived at `ee008aca0f3`; this RFC extends its `Streaming_summary`).

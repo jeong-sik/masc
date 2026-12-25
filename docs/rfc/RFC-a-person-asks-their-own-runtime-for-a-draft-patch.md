@@ -5,14 +5,14 @@ status: Draft
 created: 2026-12-08
 updated: 2026-12-09
 author: jeong-sik
-related: ["a-patch-cable-connects-named-jacks-across-modules", "patchbay-stages-first-class-modules-across-bays"]
+related: ["a-patch-cable-connects-named-jacks-across-modules"]
 ---
 
 # RFC a-person-asks-their-own-runtime-for-a-draft-patch: 사람이 고른 자기 런타임에게 말로 물어 패치 초안을 받는다
 
 - 상태: **초안.** 운영자 요청(2026-12-08): 「자동 패치베이 만드는 기능은 여튼 있으면 좋겠음, 런타임 선택해서 질문하게」.
 - 코드 좌표는 `origin/main` `b75b585eff3` 에서 읽었다.
-- 이 RFC 는 패치베이 개정(#57969)에 기댄다. 잭마다 실제로 울리는지 알려 주는 `produced`([stages RFC](RFC-patchbay-stages-first-class-modules-across-bays.md) §7.2)가 먼저 있어야 한다.
+- 이 RFC 는 패치베이 개정(#57969)에 기댄다. 잭마다 실제로 울리는지 알려 주는 `produced` 신호가 먼저 있어야 한다.
 
 ## 1. 무엇이 보였나
 

@@ -5,7 +5,7 @@ status: Draft
 created: 2026-11-26
 updated: 2026-12-24
 author: claude-main
-related: ["tool-results-age-out-of-context", "uncollected-provider-turn-is-not-resumed"]
+related: ["tool-results-age-out-of-context"]
 ---
 
 # RFC: 턴 시작은 남은 도구 결과를 한 번만 읽고, 이어 쓰는 세션에는 이미 받은 결과를 다시 싣지 않는다

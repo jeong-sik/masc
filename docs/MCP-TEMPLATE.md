@@ -103,4 +103,4 @@ masc_start(path="/path/to/project", task_title="첫 작업 설명")
 masc_status()
 ```
 
-대시보드·TUI 로그인과 Admin 요청은 [로그인하기](guides/sign-in.ko.md)를 참고하세요.
+대시보드·TUI 로그인과 Admin 요청은 [로그인 가이드(영문)](guides/sign-in.md)를 참고하세요.

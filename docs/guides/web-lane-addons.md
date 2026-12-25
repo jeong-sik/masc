@@ -217,8 +217,7 @@ TUI에서는 **Runtime → Addons & Browser**에서 인스턴스를 고르고
 
 1. 대상 revision의 manifest와 실행 환경을 준비한다. Exact worker는 서버가 지원하는
    `world.exact_protocol`과 패키지의 선언을 확인한다. 패키지 revision과 저장 레코드 버전은
-   별도 항목이다. 저장 형식이 바뀌면 해당 패키지의 업그레이드 절차를 먼저 확인한다.
-   [Exact worker 상태 변경 절차](EXACT-WORKER-STATE-HARD-CUT.md)
+   별도 항목이다. 저장 형식이 바뀌면 [저장 상태 배포 검사](DURABLE-STORE-HARD-CUT.md) 절차를 먼저 확인한다.
 2. 지속 상태를 이어 쓸 설치는 Workspace, 설치 ID, 패키지 ID와 실행기를 유지한다.
    DOS·MSX에서 이어서 플레이하려면 worker 교체 전에 체크포인트를 저장하고 교체 후 복원한다.
    실행기를 바꿀 때는 새 설치를 사용한다. [머신 저장 상태와 이전 절차](machine-addon-state.md)

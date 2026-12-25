@@ -2,8 +2,7 @@
 
 The release gate answers whether the frozen product can be installed and its
 core user flows work. This is an artifact-publication verdict; production-ready
-requires every gate in [Production readiness](../PRODUCTION-READINESS-GATES.md),
-including quantitative Keeper fleet, performance SLO and Agent Core boundary
+additionally requires quantitative Keeper fleet, performance SLO, and Agent Core boundary
 evidence. Missing production data remains blocked or not evaluated. The artifact
 gate is not automatically every test in the repository.
 This document defines the split integrated into `release-candidate.yml` and

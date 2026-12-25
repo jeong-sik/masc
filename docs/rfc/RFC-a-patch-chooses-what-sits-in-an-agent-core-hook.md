@@ -5,7 +5,7 @@ status: Draft
 created: 2026-12-23
 updated: 2026-12-25
 author: jeong-sik
-related: ["a-patch-cable-connects-named-jacks-across-modules", "a-patch-cable-runs-a-named-keeper-walk", "a-turn-that-read-others-text-asks-before-acting-outward", "connector-requests-and-human-approval"]
+related: ["a-patch-cable-connects-named-jacks-across-modules", "a-turn-that-read-others-text-asks-before-acting-outward"]
 ---
 
 # RFC: Agent Core 훅 자리에 무엇이 꽂혀 있는지 패치베이에서 보고 고른다
@@ -63,7 +63,7 @@ Agent Core 가 훅마다 낼 수 있는 결정을 닫힌 표로 정한다(`packa
 
 채널 답장의 검토는 `out.connector_answer` → `in.connector_reply` 케이블의 `review` 칸이다. 답이 턴 밖으로 나가는 길이라 Agent Core 훅이 아니다. 검토가 끝날 때까지 답이 기다리므로 결정 잭이다.
 
-[케이블 RFC](RFC-a-patch-cable-connects-named-jacks-across-modules.md) §0 과 §4 는 지금도 가로채는 배선이 없다고 적는다. 이 답장 케이블보다 먼저 쓴 글이다.
+초기 Patchbay 케이블 설계는 가로채는 배선이 없는 단방향 전달을 전제했다. 이 답장 케이블보다 먼저 만든 구조다.
 
 ### 1.4 울리지 않는 자리
 

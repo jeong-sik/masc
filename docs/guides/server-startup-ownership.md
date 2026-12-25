@@ -144,4 +144,4 @@ A file named `masc-<port>.pid` does not establish listener ownership. Startup
 also does not infer who sent a shutdown signal from a breadcrumb file; the
 ordinary shutdown path still records the signal it received.
 
-The design is in [masc restart](../rfc/RFC-masc-restart-replaces-the-workspace-server.md).
+`masc restart` coordinates the stop and replacement handoff under the same workspace lease.

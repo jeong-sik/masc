@@ -8,8 +8,6 @@ masc 의 스킬은 파일 하나로 선언되는 능력이다. `runtime.toml`의
 관련 이슈: `#30156` skills-declared-not-discovered (task 라우팅). 파서는
 `packages/agent_core/lib/skill_document.ml` (frontmatter 계약) + `lib/keeper/keeper_skill_catalog.ml` (카탈로그)다.
 
-런타임에서 **어떻게 도는가**(순서도 + 코드 경로)는 `docs/SKILLS-FLOW.md`.
-
 ### Memory에서 Skill을 만드는 경로의 현재 상태
 
 Librarian이 남기는 `validated_approach`·`lesson`과 `absorbs`는 Memory OS의 Fact를
@@ -58,8 +56,7 @@ package, `evidence`를 담은 `skill_write` 행을 시도한다.
 유일한 기록일 수 있다. 파일이 게시된 카탈로그 밖에서 바뀌었거나 앞선 쓰기가 게시되지
 않았으면 `stale_content_revision` 거절에 현재 원문이 없고, `keeper_skill`로 다시 읽어도
 파일과 맞는 revision이 나오지 않는다. 이때는 같은 요청을 되풀이하지 말고 운영자에게
-다시 게시해 달라고 알린다. 한 번에 읽은 본문과 revision만 짝지어 보낸다. 권한의 근거는
-[RFC](rfc/RFC-a-keeper-corrects-the-skill-it-can-publish.md)에 있다.
+다시 게시해 달라고 알린다. 한 번에 읽은 본문과 revision만 짝지어 보낸다.
 
 실행 기록에서 후보를 찾고 검증해 발행하는
 [Tool Librarian 제안](https://github.com/jeong-sik/masc/pull/36925)은 구현된 자동
@@ -180,3 +177,29 @@ rejection으로 격리한다. 격리된 Skill은 턴 목록에서 빠지고, 올
 - `rejections`는 빠진 Skill마다 종류(`kind`)를 준다. 문서가 규칙에 맞지 않으면 무엇이
   틀렸는지 문장(`diagnostics`)도 준다. 대시보드의 스킬 화면과 TUI의 Skills 화면은
   유효한 Skill이 하나도 없어도 이것을 보여 준다.
+
+## 6. 런타임 흐름과 편집 경로
+
+1. **스냅샷 발행 (`Skill_catalog_snapshot`)**: `runtime.toml`의 `[[skills.sources]]`를
+   우선순위대로 읽어 불변 스냅샷을 발행한다. `Agent_core.Skill_document.decode`가
+   frontmatter 계약과 디렉터리 이름 일치를 검증하고, 위반 문서는 그 항목만 rejection으로
+   격리한다. `SKILL.md`가 없는 디렉터리는 건너뛴다.
+2. **카탈로그 투영 (`Keeper_skill_catalog`)**: `Keeper_skill_catalog.prepare_snapshot`이
+   발행 스냅샷을 런타임 표면으로 한 번 투영한다. `Skill_catalog_snapshot_service`의 단일
+   스냅샷을 세 소비자가 공유한다.
+   - **턴 도구 표면 (`keeper_run_tools_setup`)**: 턴 시작 시 `Keeper_turn_tool_authority.capture`로
+     도구 descriptor와 카탈로그를 고정하고, `Keeper_capability_surface`가 `[keeper.skills].names`를
+     적용해 `keeper_skill` 도구(`lib/keeper/keeper_instruction_skill.ml`)를 노출한다.
+   - **프롬프트 (`keeper_unified_prompt`)**: 지명된 스킬 안내를 조합한다.
+   - **대시보드 (`lib/skill_catalog_view.ml`, GraphQL `Query.skills`)**: shadow 항목과
+     typed rejection 진단, 활성화 도구·바이트 비용을 투영한다.
+3. **실행 및 기록**: 모델이 `keeper_skill`을 호출하면 고정 스냅샷의 본문(또는 선택
+   `file` 리소스)을 돌려주고, `masc_keeper_skill_reads_total` 지표와 `tool_calls`
+   스토어(`lib/keeper_tool_call_log.ml`)에 기록한다.
+4. **Skill Studio 편집 (CAS)**: 대시보드 편집기는 exact reference로
+   `/api/v1/skills/editor/read` → `/preview` → `/save` (신규 생성은 `/create`)를
+   호출한다. 서버는 `CanAdmin` 권한과 `read-write` source 확인, 발행 revision과 디스크
+   bytes의 CAS 일치, 문서 검증, 원자적 쓰기, 스냅샷 재발행을 순서대로 강제한다. 외부
+   편집 충돌 시 `revision_conflict`로 거부하고, 쓰기 후 재발행만 실패하면
+   `saved_but_unpublished`로 분리한다. `DELETE /api/v1/skills/editor`로 삭제한 패키지는
+   소스 루트 아래 `.masc-skill-delete-recovery/`에 격리 보관한다.

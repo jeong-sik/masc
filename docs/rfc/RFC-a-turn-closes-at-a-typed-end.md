@@ -5,7 +5,7 @@ status: Draft
 created: 2026-11-16
 updated: 2026-12-08
 author: claude
-related: ["a-keeper-takes-every-waiting-message-in-one-turn", "arrived-stimuli-reach-the-running-turn", "backlog-never-preempts-a-running-turn"]
+related: ["a-keeper-takes-every-waiting-message-in-one-turn", "backlog-never-preempts-a-running-turn"]
 ---
 
 # RFC: 턴은 모델이 typed 로 알린 끝에서 닫힌다

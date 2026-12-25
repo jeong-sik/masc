@@ -7,7 +7,7 @@ updated: 2026-11-26
 author: claude
 supersedes: []
 superseded_by: null
-related: ["keeper-row-facts-are-kept-in-memory-by-their-writers", "a-persons-keeper-runs-on-the-engine", "every-durable-store-has-one-boot-policy", "0405"]
+related: ["a-persons-keeper-runs-on-the-engine", "every-durable-store-has-one-boot-policy", "0405"]
 ---
 
 # RFC keeper-config-and-state-are-two-types: Keeper 설정과 실행 상태를 두 타입으로 나눈다

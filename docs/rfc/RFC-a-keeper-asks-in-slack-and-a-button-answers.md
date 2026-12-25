@@ -7,7 +7,7 @@ updated: 2026-12-17
 author: claude
 supersedes: []
 superseded_by: null
-related: ["a-keeper-uses-slack-to-the-full", "a-keeper-answers-slack-with-rich-blocks-and-files", "ask-answer-is-queued-before-it-is-recorded"]
+related: ["a-keeper-uses-slack-to-the-full", "a-keeper-answers-slack-with-rich-blocks-and-files"]
 ---
 
 # Slack 에서 시작한 질문은 Slack 에 보이고, 버튼으로 답한다

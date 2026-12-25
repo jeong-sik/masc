@@ -7,7 +7,7 @@ updated: 2026-12-20
 author: vincent + claude
 supersedes: []
 superseded_by: null
-related: ["librarian-call-only-proposes-and-one-writer-per-keeper-commits-in-one-line", "a-keeper-uses-slack-to-the-full"]
+related: ["a-keeper-uses-slack-to-the-full"]
 ---
 
 # RFC a-keeper-branch-uses-tools-and-joins-back: Keeper 의 갈래가 도구를 쓰고 돌아와 합쳐져요

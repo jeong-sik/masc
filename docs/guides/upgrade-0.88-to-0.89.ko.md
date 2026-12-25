@@ -1048,7 +1048,7 @@ Candle 감정 애드온을 쓴다면 서버를 시작하기 전에 `masc-lane-ca
   `0.1.9`로 바꾸려면 `manifest_path` 줄을 `package = "candle-appraiser"`로 바꾸고 바로 위의
   `carried-addon-setup`을 실행합니다. 설치 `id`는 바꾸지 않습니다. 바꾸면 빈 상태로
   시작합니다. `0.1.8`보다 옛 버전이면 바꾸기 전에
-  [옛 기록을 다루는 방법](EXACT-WORKER-STATE-HARD-CUT.md)을 먼저 봅니다.
+  [저장 상태 거절 해결](DURABLE-STORE-HARD-CUT.md)을 먼저 봅니다.
 
   ```sh
   # [설치-2]

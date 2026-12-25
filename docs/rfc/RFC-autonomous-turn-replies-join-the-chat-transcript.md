@@ -5,7 +5,7 @@ status: Draft
 created: 2026-12-01
 updated: 2026-12-05
 author: claude
-related: ["native-keeper-chat-clients", "discord-server-binding-and-passive-reading"]
+related: ["native-keeper-chat-clients"]
 ---
 
 # 자율 턴의 답도 대화 기록에 한 줄로 이어 쓴다

@@ -5,7 +5,7 @@ status: Active
 created: 2026-11-16
 updated: 2026-11-28
 author: claude
-related: ["0377", "backlog-never-preempts-a-running-turn", "arrived-stimuli-reach-the-running-turn", "event-queue-admit-all-ready"]
+related: ["backlog-never-preempts-a-running-turn"]
 ---
 
 # RFC: 기다리던 메시지는 한 턴에 같이 들어간다 — 큐는 업무 종류를 모른다

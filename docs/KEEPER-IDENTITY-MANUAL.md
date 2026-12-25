@@ -4,8 +4,6 @@ status: runbook
 
 # Attaching a work service to a Keeper
 
-[한국어](KEEPER-IDENTITY-MANUAL.ko.md)
-
 Attach a service -- Jira, Notion, Google Sheets -- to one Keeper and that
 service's tools appear on that Keeper's surface. Attaching is one approval in
 a browser; what comes back is stored as that Keeper's own secret. No other
@@ -34,7 +32,8 @@ Keeper's GitHub requests from there, so the endpoint needs `gh` and `curl`.
 
 ## The ones that just work
 
-On the dashboard, open `업무 서비스 연결` on the Keeper page and press `Keeper 연결`.
+On the dashboard, open **Settings → Connections & Secrets** on the Keeper page
+and press **Connect**.
 A new browser tab opens on the service's consent page. If it does not, the
 panel shows the link.
 
@@ -269,14 +268,14 @@ reaches this server.
 3. In **OAuth & Permissions**, add the required **User Token Scopes** and
    paste the exact MASC callback in **Redirect URLs**.
 4. Copy the Client ID and Client Secret from **Basic Information** to the
-   Keeper's **앱 설정** form. If entering scopes, use a space-separated list
+   Keeper's **App settings** form. If entering scopes, use a space-separated list
    of user scopes allowed for this app.
-5. Press **Keeper 연결** and review the permissions. If tools do not appear,
+5. Press **Connect** and review the permissions. If tools do not appear,
    check the Agents toggle and the workspace's app installation policy.
 
 **2. Google Workspace personal setup**
 
-1. Open the Keeper's **설정 → 외부 연결 · 시크릿** and select **앱 설정** on any
+1. Open the Keeper's **Settings → Connections & Secrets** and select **App settings** on any
    Google service. Choose the account alias first. Changing accounts clears the
    app fields.
 2. Open [Google personal setup](https://developers.google.com/workspace/guides/configure-mcp-servers)
@@ -431,9 +430,12 @@ outside this view.
   the fact that text was entered is shown.
 - Review the request arguments before approving a tool. For a verified
   connector request, check the destination and individual fields. Expand
-  **요청 원문** to inspect the full masked input, including the tool schema.
-  Only authorized admins with the full input can act on a Gate request. Rejection
-  requires a reason. **전송 전 미리보기** for a Slack post shows the channel, message and
+  **Raw request** (`요청 원문`) to inspect the full masked input, including the tool schema.
+  The server masks sensitive fields in Gate requests and shows a masking notice.
+  Authorized deciders can click **Show sensitive values** (`민감값 표시`) to
+  inspect the original input; other readers never receive the original.
+  Authorized admins act on a Gate request. Rejection requires a reason.
+  **Send preview** (`전송 전 미리보기`) for a Slack post shows the channel, message and
   explicit connection account if present. Named mentions keep their destination
   IDs. For blocks or attachments, review all the arguments.
   Check the tool call separately to verify execution.
@@ -482,7 +484,7 @@ a request.
 
 #### Check a connection without sending a message or running a tool
 
-Open **Settings → 메신저 · 웹훅** (`#/settings/connectors`) and select a messenger.
+Open **Settings → Messengers & webhooks** (`#/settings/connectors`) and select a messenger.
 The tiles show current status. Once the messenger has carried something,
 **최근 수신** and **최근 발신 확인** show the recorded inbound messages and
 confirmed outbound deliveries. Passive observations,
@@ -642,9 +644,9 @@ Use **도구 호출** to return to just the tool result cards.
   - **전하지 않음** counts, for each fault, the events the cable could not
     deliver, at the time it last happened.
   - These entries do not establish receipt or completion.
-- In messenger settings, **타임라인** beside the recent messages opens the
-  history of the chosen service. **활동 보기** on a messenger in Keeper settings
-  shows only that Keeper's records. Choose **도구 호출 기록** there to follow one
+- In **Settings → Messengers & webhooks**, **Timeline** (`타임라인`) in the service's messages card
+  (`…에서 주고받은 글`) opens the history of the chosen service. **활동 보기** on a messenger
+  in Keeper settings shows only that Keeper's records. Choose **도구 호출 기록** there to follow one
   Keeper's tool calls across services.
 - From a Webhook binding, **활동 보기** shows records matching both its
   installation and binding ID. Use **이전 수발신 더 보기** to load older pages

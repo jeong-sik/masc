@@ -7,7 +7,7 @@ updated: 2026-11-15
 author: claude
 supersedes: []
 superseded_by: null
-related: ["0437", "0474", "0233"]
+related: []
 ---
 
 # RFC tool-call-row-identity: 도구 호출 장부의 행마다 쓸 때 정한 신원을 남긴다

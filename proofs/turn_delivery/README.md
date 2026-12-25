@@ -1,7 +1,6 @@
 # Keeper turn log and Memory delivery
 
-[RFC §21.4](../../docs/rfc/RFC-librarian-call-only-proposes-and-one-writer-per-keeper-commits-in-one-line.md#214-librarianturnlog)
-defines the turn log contract. The tables below connect its safety properties,
+The turn log contract (`Librarian_turn_log`) defines how turns are recorded and delivered. The tables below connect its safety properties,
 counterexamples and reachable states to Rocq theorems and product code.
 
 ## How to verify

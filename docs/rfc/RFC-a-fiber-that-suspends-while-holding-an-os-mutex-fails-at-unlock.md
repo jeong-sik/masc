@@ -7,7 +7,7 @@ updated: 2026-11-16
 author: claude
 supersedes: []
 superseded_by: null
-related: ["main-domain-scheduler-latency", "http-transport-runs-on-its-own-domain-and-each-route-names-where-it-runs"]
+related: ["main-domain-scheduler-latency"]
 ---
 
 # RFC: OS mutex 를 쥔 채 멈춘 fiber 는 잠금을 놓을 때 실패한다

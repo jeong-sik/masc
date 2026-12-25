@@ -7,7 +7,7 @@ updated: 2026-12-08
 author: claude
 supersedes: []
 superseded_by: null
-related: ["a-patch-cable-connects-named-jacks-across-modules", "patchbay-stages-first-class-modules-across-bays", "curator-narrows-a-refused-batch-and-sets-a-refused-fact-aside", "librarian-call-only-proposes-and-one-writer-per-keeper-commits-in-one-line", "runtime-and-infra-screens-lead-with-counts-and-spend", "exact-lane-walks-one-slot-list", "exact-request-skips-a-slot-that-refused-its-input", "0517"]
+related: ["a-patch-cable-connects-named-jacks-across-modules", "curator-narrows-a-refused-batch-and-sets-a-refused-fact-aside", "runtime-and-infra-screens-lead-with-counts-and-spend", "exact-lane-walks-one-slot-list", "exact-request-skips-a-slot-that-refused-its-input"]
 ---
 
 # lane 호출은 값 계단을 보고 크기를 정하고, 쓴 돈을 남긴다

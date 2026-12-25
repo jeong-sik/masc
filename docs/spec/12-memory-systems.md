@@ -196,8 +196,7 @@ or scheduler state.
 ## Librarian disposition
 
 Each Keeper has a single Memory writer (`Librarian_writer` / `Librarian_store`)
-owning `<keeper_name>.memory-log.jsonl` and `<keeper_name>.memory-current.json`
-(RFC `librarian-call-only-proposes-and-one-writer-per-keeper-commits-in-one-line`).
+owning `<keeper_name>.memory-log.jsonl` and `<keeper_name>.memory-current.json`.
 Model calls propose structured operations (`Librarian_answer`); the writer
 validates and applies them deterministically, appends one commit line to
 `<keeper_name>.memory-log.jsonl`, and atomically rewrites the current snapshot.
@@ -269,5 +268,5 @@ state is an error; a missing file reads as empty.
 
 ## See also
 
-- [Keeper State Ownership](../KEEPER-STATE-OWNERSHIP.md)
-- [agent core/MASC Boundary](../AGENT-CORE-BOUNDARY.md)
+- [05-keeper-agent.md](./05-keeper-agent.md)
+- [13-agent-core.md](./13-agent-core.md)

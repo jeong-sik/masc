@@ -1,7 +1,5 @@
 # Radio Lane Add-on
 
-[한국어 설명서 · 방송 듣기와 원고 검수](README.ko.md)
-
 A single, station-agnostic, multi-channel live multimedia broadcast station for MASC.
 
 MASC ships the transmission engine and Patchbay preset—never a specific station. Station identity,
@@ -829,7 +827,7 @@ playback rules.
 ## Programme openings and instrumental signals
 
 Stations with a working announcement reel can use a different instrumental opening per
-channel, scheduled start hour and exact programme title. Follow the [TOML example](README.ko.md#프로그램별-오프닝과-말-없는-시그널).
+channel, scheduled start hour and exact programme title.
 Prepare the operator-owned MP3s in `programme-music/<lowercase SHA-256>.mp3` and audition
 `programme-music.next.toml` off air. Verify the creators’ scope, timing and handoffs with the desk.
 Record the station decision for this version and obtain operator approval before atomically renaming
@@ -869,7 +867,6 @@ from a panel exchange. A dedicated cue can still hand off on the next beat.
 
 For a separately approved, station-owned song, add a `[[gap]]` entry to
 `programme-music.next.toml` and rehearse the candidate before publishing.
-See the [example](README.ko.md#프로그램별-오프닝과-말-없는-시그널).
 The `sha256` file in `programme-music/` contains the spoken credit followed by
 the full recording. Set `original_sha256` to the underlying recording's digest.
 Keep both digests from the listening catalogue when reusing an announced master.
@@ -2422,7 +2419,6 @@ authority and any applicable script or bulletin. A request already sent
 to a paid service can incur charges even when its audio is discarded.
 Only the speaker sees the wording guidance via `my_speech`. The renderer
 receives the actual line. Audition each voice for the intended accent.
-See the [Korean station example](README.ko.md#화자마다-말투와-음성-모델-고르기).
 
 A local model and its named presets belong to the station's private
 `station.toml`. The following replaces the DJ's speech table. Use
@@ -2511,7 +2507,14 @@ that exchange, including songs attached to those follow-ups.
 The host sees up to 20 advance decisions for
 unplayed questions in `radio_status.channel.prepared_panel_decisions`. Each
 entry has an invitation ID and `accept` or `decline`, even after the cue was
-delivered. For actual appearances use the playout log.
+delivered. For actual appearances use the playout log. When a reply arrives
+while music is playing, compare `prepared_panel_decisions` with the latest
+exchange in `queued` before submitting a follow-up question for review; never
+copy an un-aired reply into the next draft or review comment.
+
+Listeners can search song requests with as little as a single character (or
+paste a Spotify, Apple Music, YouTube, or SoundCloud track link) and confirm the
+exact recording version before submitting.
 
 To let a guest handle a private invitation while its current turn continues,
 see [Keeper forks](../../docs/guides/KEEPER-FORKS.md). An invitation branches

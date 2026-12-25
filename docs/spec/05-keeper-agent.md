@@ -63,8 +63,8 @@ graph LR
 
 | 범주 | 대표 파일 |
 |------|----------|
-| Types | `keeper_types.ml`, `keeper_types_profile.ml`, `keeper_types_support.ml` |
-| Config | `keeper_config.ml`, `keeper_toml_loader.ml` |
+| Types | `lib/keeper_types/keeper_types.ml`, `keeper_types_profile.ml`, `keeper_types_support.ml` |
+| Config | `keeper_config.ml`, `lib/keeper_toml/keeper_toml_loader.ml` |
 | Context | `keeper_context_core.ml`, `keeper_context_runtime.ml`, `keeper_checkpoint_store.ml` |
 | Memory | `keeper_memory*.ml` (Memory OS current, librarian, recall) |
 | Prompt | `keeper_prompt.ml`, `keeper_unified_prompt.ml`, `keeper_run_context.ml` |
@@ -328,7 +328,7 @@ schema가 없는 descriptor에만 허용된다. transport alias는 자신을 대
 Gate가 Always Allowed, LLM Auto Judge, 비차단 HITL 중 하나로 결정한다. 외부
 dependency가 unavailable이면 해당 handler가 명시적 typed failure를 반환한다.
 
-#### 8.x HITL 판정 맥락에서 thinking 을 뺀다
+#### 8.3 HITL 판정 맥락에서 thinking 을 뺀다
 
 Auto Judge 와 HITL 이 읽는 맥락 묶음(`Hitl_summary_request.capture_context_bundle`)
 에서 Keeper 의 `thinking` 블록을 제거한다. `text`·`tool_use`·`tool_result` 는
@@ -359,7 +359,7 @@ durable 항목은 턴이 실어온 것을 그대로 보존하고 프롬프트만
 대부분은 이미 지나간 사고다. 두 설정을 같은 durable 큐에 대고 비교할 수 있으므로,
 어느 값이 맞는지는 측정으로 정한다.
 
-#### 8.x Auto Judge 는 Keeper 별로 bounded parallel 이다
+#### 8.4 Auto Judge 는 Keeper 별로 bounded parallel 이다
 
 durable approval queue의 owner는 `(base_path, keeper_name)`이다. Auto Judge는
 owner 하나당 기본 4개의 worker를 durable sequence 순서로 동시에 시작한다. 한
@@ -431,7 +431,7 @@ Keeper는 idle 상태에서 주기적으로 자발적 행동을 생성한다.
 
 ---
 
-## 14. Invariants
+## 11. Invariants
 
 ### INV-KEEPER-001: keeper_meta.name 유효성
 
@@ -484,15 +484,15 @@ Filesystem capability는 같은 부모에 동등한 쓰기 권한을 이미 가�
 
 ---
 
-## 15. Known Issues / Technical Debt
+## 12. Known Issues / Technical Debt
 
-### 15.1 Memory Boundary
+### 12.1 Memory Boundary
 
 경계 이슈는 keeper context/checkpoint nativeization과 raw marker leakage이며, memory storage 자체는 Memory OS fact store가 소유한다.
 
 ---
 
-## 16. References
+## 13. References
 
 | 문서 | 경로 |
 |------|------|

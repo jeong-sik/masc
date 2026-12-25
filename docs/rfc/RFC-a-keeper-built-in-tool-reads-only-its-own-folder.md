@@ -5,7 +5,7 @@ status: Draft
 created: 2026-12-19
 updated: 2026-12-20
 author: claude
-related: ["a-keeper-reads-the-operator-situation-from-dashboard-devices", "vibe-holds-the-native-posture-with-its-own-tool-allowlist", "a-walk-runs-on-a-runtime-that-asks-first"]
+related: ["a-keeper-reads-the-operator-situation-from-dashboard-devices", "a-walk-runs-on-a-runtime-that-asks-first"]
 ---
 
 # RFC: Keeper 의 내장 도구는 자기 작업 폴더만 읽는다

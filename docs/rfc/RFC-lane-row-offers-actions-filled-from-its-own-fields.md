@@ -7,7 +7,7 @@ updated: 2026-12-23
 author: claude
 supersedes: []
 superseded_by: null
-related: ["operator-quiz-lane", "tui-one-screen-grammar"]
+related: ["operator-quiz-lane"]
 ---
 
 # lane 결과 행은 자기 값으로 채운 동작을 내고, 사람은 남은 칸만 채운다

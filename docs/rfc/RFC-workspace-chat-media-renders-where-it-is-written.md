@@ -5,7 +5,7 @@ status: Draft
 created: 2026-11-28
 updated: 2026-12-05
 author: vincent
-related: ["workspace-media-and-rich-embed", "workspace-documents-arrive-as-pages-and-text", "workspace-documents-are-written-together"]
+related: []
 ---
 
 # RFC workspace-chat-media-renders-where-it-is-written: 채팅의 미디어는 쓴 자리에서 그려진다
@@ -142,7 +142,7 @@ type embed_shown =
 
 동영상은 포스터와 `[VIDEO]`, 오디오는 `[AUDIO]`, MIDI 는 `[MIDI]` 다. `/play` 는 첨부와 같이 동작한다.
 YouTube 는 `[YouTube]` 칩과 OSC 8 링크이고, `/play` 는 기본 브라우저로 연다.
-문서 embed 는 [workspace-documents-arrive-as-pages-and-text](RFC-workspace-documents-arrive-as-pages-and-text.md) §3.6 이 더한다.
+문서 embed 는 `RFC-workspace-documents-arrive-as-pages-and-text.md` §3.6 이 더한다.
 
 ### 3.5 Keeper 가 만든 동영상
 
@@ -161,7 +161,7 @@ YouTube 는 `[YouTube]` 칩과 OSC 8 링크이고, `/play` 는 기본 브라우�
 ## 5. Stack 계획
 
 `main` 위 Native Stack 이다. 한 파일은 한 층만 고친다.
-[workspace-documents-arrive-as-pages-and-text](RFC-workspace-documents-arrive-as-pages-and-text.md) L6 은 이 RFC 의 L4 가 병합된 뒤 쌓는다.
+`RFC-workspace-documents-arrive-as-pages-and-text.md` L6 은 이 RFC 의 L4 가 병합된 뒤 쌓는다.
 두 층이 `attachment-gallery.ts`·`workspace-media-cache.ts` 를 같이 고치기 때문이다.
 
 | 층 | 범위 | 확인 |
@@ -184,4 +184,4 @@ YouTube 는 `[YouTube]` 칩과 OSC 8 링크이고, `/play` 는 기본 브라우�
 ## 7. 범위 밖
 
 - 링크 미리보기. 채팅 본문은 이미 `POST /api/v1/dashboard/link-previews` 로 미리보기를 붙인다(`api/link-previews.ts:18`, `markdown-renderer.ts:791`, `keeper-chat-tab.ts:3956`). 이 RFC 는 바꾸지 않는다.
-- 받아들이는 형식 넓히기. 문서는 [workspace-documents-arrive-as-pages-and-text](RFC-workspace-documents-arrive-as-pages-and-text.md) 가 맡는다.
+- 받아들이는 형식 넓히기. 문서는 `RFC-workspace-documents-arrive-as-pages-and-text.md` 가 맡는다.

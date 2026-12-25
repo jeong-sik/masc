@@ -65,4 +65,3 @@ worker is `masc.operator_quiz_worker` (`lib/operator_quiz_worker/`).
 
 Turning it on, binding the `author` slot, setting the times and reading the
 results: [operator quiz guide](../../docs/guides/operator-quiz.md).
-Design: [RFC](../../docs/rfc/RFC-operator-quiz-lane.md).

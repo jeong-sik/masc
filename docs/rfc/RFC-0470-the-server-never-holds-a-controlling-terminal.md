@@ -7,7 +7,7 @@ updated: 2026-11-27
 author: vincent + claude
 supersedes: []
 superseded_by: null
-related: ["#38700", "#38633"]
+related: []
 implementation_prs: ["#38633", "#55120"]
 ---
 

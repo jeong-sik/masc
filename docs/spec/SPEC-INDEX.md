@@ -33,7 +33,7 @@ graph TB
 
 | File | Title | Description | Status |
 |------|-------|-------------|--------|
-| `00-glossary.md` | Glossary | 용어 정의, 약어 목록 | Draft |
+| `00-glossary.md` | Glossary | 핵심 도메인 용어 정의 및 구분 기준 | Reference |
 | `01-system-overview.md` | System Overview | 문제 정의, 배포 모델, 기술 스택, sub-library 의존성 | Draft |
 | `03-workspace-state.md` | Workspace State | Workspace 경계, 상태 소유권, 원자적 변경 계약, Goal/Task 생명주기, 관측과 운영자 pause 기록 | Draft |
 | `04-turn-lifecycle.md` | Turn Lifecycle | Keeper turn 시작/종료, heartbeat/polling/waiting, direct msg, FSM, receipt | Draft |
@@ -45,25 +45,21 @@ graph TB
 | `13-agent-core.md` | agent core Integration | agent core Agent SDK bridge, runtime config, completion authority/evaluator, event bus, boundary rules | Active |
 | `14-configuration.md` | Configuration | env, profile, prompt, runtime 설정 | Draft |
 | `15-testing.md` | Testing | 검증 계층, contract suites, fixture/manual 분리 | Draft |
-| `16-root-cause-rubric.md` | Root-Cause Rubric | Markers behind the `root/*` values declared in a `masc-triage` block | Reference |
 | `17-tool-execution.md` | Tool Execution | Canonical admission, declared concurrency and proof/runtime boundaries | Reference |
-| `18-log-severity-taxonomy.md` | Log Severity Taxonomy | 4-level contract for `Log.{debug,info,warn,error}` callsites | Reference |
-| `lane-application-observation.md` | Lane Application Observation | Lane Add-on 선언 저장과 worker 실행 적용 관찰의 분리 | Reference |
 | [candle-requirements.md](candle-requirements.md) | Candle requirements | 보상·원장·감쇠·구매·선물·초상화의 전체 요구사항, 현재 구현/미구현/미검증 및 수용 조건 | Reference |
 
-## Active Design Documents
-
-이 spec suite 외에 `docs/design/`와 `docs/rfc/`에 위치한 활성 설계 문서들:
+## Related Reference Documents
 
 | Document | Description | Related Spec |
 |----------|-------------|--------------|
-| `docs/KEEPER-STATE-OWNERSHIP.md` | Keeper lane, checkpoint, domain state, and receipt ownership | `05-keeper-agent.md`, `13-agent-core.md` |
+| `docs/LOGGING.md` | Canonical logging surface and 5-level severity contract | `09-server-transport.md`, `17-tool-execution.md` |
+| `docs/guides/DURABLE-STORE-HARD-CUT.md` | Durable store boot policy, quarantine, and fresh-state recovery | `03-workspace-state.md`, `05-keeper-agent.md` |
 
 ## Conventions
 
 ### Document Structure
 
-기본 서브시스템 spec 파일은 아래 섹션을 따른다 (`03-workspace-state.md`, `16-root-cause-rubric.md`, `18-log-severity-taxonomy.md`, `lane-application-observation.md` 등 경계·레퍼런스 문서는 도메인 계약에 맞춘 절 구성을 사용한다):
+기본 서브시스템 spec 파일은 아래 섹션을 따른다 (`03-workspace-state.md`, `17-tool-execution.md` 등 경계·레퍼런스 문서는 도메인 계약에 맞춘 절 구성을 사용한다):
 1. Problem Statement
 2. Non-Goals
 3. Module Inventory (table)

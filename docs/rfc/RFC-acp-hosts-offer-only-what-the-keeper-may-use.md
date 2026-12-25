@@ -7,7 +7,7 @@ updated: 2026-12-07
 author: claude
 supersedes: []
 superseded_by: null
-related: ["vibe-holds-the-native-posture-with-its-own-tool-allowlist"]
+related: []
 ---
 
 # MASC 가 띄운 ACP 호스트는 Keeper 가 쓸 수 있는 것만 싣는다

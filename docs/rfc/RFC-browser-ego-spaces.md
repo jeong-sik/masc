@@ -13,7 +13,7 @@ related: ["browser-live-ego"]
 
 Keeper 는 ego lite 의 Space 하나를 다 같이 쓴다. 그 Space 가 운영자에게 넘어가면 모든 Keeper 가 멈춘다.
 
-2026-12-01 부터 12-07 까지의 tool call 기록을 셌다([실측 기록](browser-ego-spaces-measurements.md) U1).
+2026-12-01 부터 12-07 까지의 tool call 기록을 셌다(실측 기록(`browser-ego-spaces-measurements.md`, 커밋 `ee008aca0f3`) U1).
 
 - 브라우저 호출은 2,930번이고, 일을 못 하고 끝난 답은 256번이다.
 - 그중 55번이 "the operator holds this ego task space, so nothing was done" 이다. 문구 하나로는 가장 많다.
@@ -30,7 +30,7 @@ Keeper 는 ego lite 의 Space 하나를 다 같이 쓴다. 그 Space 가 운영�
 
 ## 2. 측정한 사실
 
-[실측 기록](browser-ego-spaces-measurements.md)에 있다. 이 RFC 에 필요한 것만 옮긴다.
+실측 기록(`browser-ego-spaces-measurements.md`, 커밋 `ee008aca0f3`)에 있다. 이 RFC 에 필요한 것만 옮긴다.
 
 - 로그인은 Space 가 아니라 브라우저 Profile 을 따라간다. `listTaskSpaces()` 행에 `profileId` 가 있다.
 - 쿠키는 Profile 단위로 공유된다(E5). 같은 Profile 에 새로 만든 agent Space 는 운영자 Space 의 로그인을 읽는다.
@@ -241,7 +241,7 @@ type live_ego = { command : string; space : admission option }
 - Space 가 사용자에게 넘어가 있을 때의 거절 문구는 Keeper 가 혼자 할 수 있는 길을 말한다. 자기 Space 를 열어 계속한다.
   실행 중에 넘어간 Space(`agentDelegatedToUser`)는 그 연결의 clientId 로 `take_over` 해서 되찾는다.
   누가 넘겼는지는 거절 답에 없다. 자기 `hand_off` 나 자기 단계의 권한 창으로 넘어간 것일 때 되찾고, 아니면 자기 Space 에서 계속한다.
-  문구는 사람이 그 Space 를 쓰고 있다고 말하지 않는다. ego 는 사람 없이도 Space 를 넘긴다([실측 기록](browser-ego-spaces-measurements.md) U3).
+  문구는 사람이 그 Space 를 쓰고 있다고 말하지 않는다. ego 는 사람 없이도 Space 를 넘긴다(실측 기록(`browser-ego-spaces-measurements.md`, 커밋 `ee008aca0f3`) U3).
 - `skills/browser-lanes` 와 `addons/browser/ego/skills/browser-ego` 에 같은 내용을 적는다.
 - 코드는 문자열을 비교해 Space 를 고르지 않는다. 고르는 것은 Keeper 다.
 

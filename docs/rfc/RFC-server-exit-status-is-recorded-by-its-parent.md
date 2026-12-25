@@ -7,7 +7,7 @@ updated: 2026-12-15
 author: claude
 supersedes: []
 superseded_by: null
-related: ["masc-restart-replaces-the-workspace-server"]
+related: []
 ---
 
 # 서버가 어떻게 끝났는지는 서버를 띄운 부모가 받아 적는다

@@ -1,7 +1,7 @@
 # agent_core Performance SLO
 
-Service Level Objectives for the agent_core streaming-completion path.  RFC
-sources are cited at each row; calibration history is at the bottom.
+Service Level Objectives for the agent_core streaming-completion path.
+Calibration history is at the bottom.
 
 ## TTFT — Time To First Token
 
@@ -9,7 +9,7 @@ sources are cited at each row; calibration history is at the bottom.
 to the first parsed chunk that carries a non-empty user-visible
 delta (text / reasoning / tool-call argument).  Captured in-process
 in `Complete_stream_progress` and emitted as
-`Streaming_summary.ttft_ms : float option` (RFC-AC-020 §3.2).
+`Streaming_summary.ttft_ms : float option`.
 
 Distinct from `Streaming_first_chunk.ttfrc_ms` which fires on the
 first chunk regardless of payload — TTFT skips role-only preludes
@@ -17,14 +17,13 @@ and finish-only finalizer chunks.
 
 | Provider | P50 target | P95 target | Source |
 |---|---|---|---|
-| Anthropic (cloud) | ≤ 400 ms | ≤ 1500 ms | RFC-AC-020 §3.3 baseline (calibration pending — see below) |
-| Local llama-server (LAN) | ≤ 150 ms | ≤ 500 ms | RFC-AC-020 §3.3 baseline (calibration pending) |
-| ZAI GLM (cloud) | ≤ 500 ms | ≤ 1500 ms | RFC-AC-020 §3.3 baseline (calibration pending) |
+| Anthropic (cloud) | ≤ 400 ms | ≤ 1500 ms | Initial baseline (calibration pending — see below) |
+| Local llama-server (LAN) | ≤ 150 ms | ≤ 500 ms | Initial baseline (calibration pending) |
+| ZAI GLM (cloud) | ≤ 500 ms | ≤ 1500 ms | Initial baseline (calibration pending) |
 
-Targets are **uncalibrated baseline values** at PR-1b.  The
-calibration run described in RFC-AC-020 §3.5 has not been executed
-because real provider keys / a live local llama-server are not
-available in hermetic CI.  When an operator runs live TTFT
+Targets are **uncalibrated baseline values**. Live TTFT calibration
+has not been executed in hermetic CI because real provider keys and a
+live local llama-server are unavailable there.  When an operator runs live TTFT
 calibration against `Streaming_summary.ttft_ms`, this table
 SHOULD be updated to the measured P50/P95 + a +30 % headroom on
 P95 (so transient spikes don't page).
@@ -62,8 +61,7 @@ table above if the new baseline is materially different.
 
 ## References
 
-- RFC-AC-020 — TTFT instrumentation in `Streaming_summary`
-- RFC-AC-019 — Stream-lifetime telemetry aggregation
 - `lib/llm_provider/complete_stream_progress.ml` — capture site
+  (`Streaming_summary.ttft_ms`)
 - `lib/llm_provider/streaming.ml` — typed predicate
   (`sse_event_is_first_token_signal`)

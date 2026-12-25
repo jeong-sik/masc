@@ -14,7 +14,7 @@ status: runbook
 
 - exact source SHA: 후보 원장, 독립 소스 리뷰, 모든 후보 검증 단계와 산출물 identity 연결
 - full type/compile: development/release OCaml과 Agent Core, dashboard 타입·payload 소비자 검사
-- supported-platform installation: macOS ARM64/x64와 Linux ARM64/x64의 같은 후보 산출물 설치 검증
+- supported-platform installation: macOS ARM64 (macOS 26+)와 Linux x86_64/ARM64의 같은 후보 산출물 설치 검증
 - declared essential behavior: 고정된 core flow와 변경 표면의 실제 동작 검사; 고정된 profile 버전·suite 목록·hash를 receipt에 기록
 - artifact install smoke: 설치 경로에서 binary를 실행하고 version·isolated boot·`/health` 확인
 - public API smoke: MCP `initialize`·`tools/list`, `masc_status`, GraphQL `dashboardShell` raw captures
@@ -29,11 +29,10 @@ repository 전체 `@runtest` 회귀는 별도 manual lane이며 필수 profile �
 
 ## Production-ready bundle
 
-위 artifact 증거에 [Production Readiness Gates](PRODUCTION-READINESS-GATES.md)의
-Keeper fleet turn/evidence chain, performance SLO, generic Agent Core package/source
-boundary 검증을 모두 추가해야 합니다. 네 gate 모두 REQUIRED이며 누락·blocked·not
-evaluated를 성공으로 간주하지 않습니다. artifact-publication-ready와 production-ready는
-각각의 증거 범위로만 말합니다. 단순 게시 성공은 운영 준비 판정이 아닙니다.
+위 artifact 증거에 Keeper fleet turn/evidence chain, performance SLO, generic Agent Core
+package/source boundary 검증을 모두 추가해야 합니다. 네 gate 모두 REQUIRED이며
+누락·blocked·not evaluated를 성공으로 간주하지 않습니다. artifact-publication-ready와
+production-ready는 각각의 증거 범위로만 말합니다. 단순 게시 성공은 운영 준비 판정이 아닙니다.
 
 공개 tag·asset·checksum이 검증된 후보와 일치하는지는 검증 후 게시 단계에서 확인합니다.
 미게시 후보의 사전 검증에 이미 게시된 자산을 요구하지 않습니다.
@@ -95,7 +94,7 @@ gh workflow run release-candidate.yml --ref release/vX.Y.Z
 
 ## Workflow Contract
 
-- [`Release build and installation`](../.github/workflows/release-build.yml)는 macOS ARM64/x64와 Linux ARM64/x64를 모두 빌드한다. 각 job은 `release-evidence-<arch>.md`와 raw captures를 `masc-<arch>` Actions artifact에 업로드한다.
+- [`Release build and installation`](../.github/workflows/release-build.yml)는 macOS ARM64 (macOS 26+)와 Linux x86_64/ARM64를 모두 빌드한다. 각 job은 `release-evidence-<arch>.md`와 raw captures를 `masc-<arch>` Actions artifact에 업로드한다.
 - 같은 job은 `scripts/install-smoke.sh dist <arch>`로 checksum 기반 설치, 설정 seed, 설치된 서버의 health와 대시보드를 검증한다. Linux는 새 Ubuntu 24.04 container에서도 반복한다.
 - [`Release`](../.github/workflows/release.yml)는 기존 `v*` 태그에서 `rc_run_id`와 `publish=true`를 받아 검증된 RC 자산과 `SHA256SUMS`를 게시한다. `publish=false`는 같은 검증과 다운로드만 수행한다. 태그 push 자체는 자동 게시를 시작하지 않는다.
 - 실패한 RC, 다른 커밋, 더 최신 RC가 있는 경우, 만료 또는 누락된 artifact, 체크섬 불일치는 게시를 거부한다. 배포 묶음이 만료됐다면 같은 커밋의 RC를 다시 검증해야 한다.
@@ -109,7 +108,7 @@ gh workflow run release-candidate.yml --ref release/vX.Y.Z
 - 실제 binary가 부팅되고 `/health`를 제공하는지
 - MCP public surface가 최소 handshake를 만족하는지
 - dashboard read model이 최소 조회 경로에서 깨지지 않는지
-- `docs/PRODUCTION-READINESS-GATES.md` 결과가 첨부된 경우, keeper turn evidence chain과 agent core pin/boundary가 정량 기준을 만족하는지
+- 운영 준비 검증 결과가 첨부된 경우, keeper turn evidence chain과 agent core pin/boundary가 정량 기준을 만족하는지
 
 ## What This Does Not Prove
 

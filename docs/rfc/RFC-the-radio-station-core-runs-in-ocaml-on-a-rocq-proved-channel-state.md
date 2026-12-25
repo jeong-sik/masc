@@ -5,7 +5,7 @@ status: Draft
 created: 2026-12-17
 updated: 2026-12-23
 author: claude
-related: ["the-reading-programme-reads-in-chapters-with-an-ad-a-signal-and-a-related-song-between", "the-radio-station-reads-a-book-for-fifteen-minutes-then-plays-one-song"]
+related: ["the-reading-programme-reads-in-chapters-with-an-ad-a-signal-and-a-related-song-between"]
 ---
 
 # RFC: 라디오 방송국 핵심을 OCaml 로 옮기고, 채널 상태를 Rocq 로 증명한 판단 하나로 송출한다

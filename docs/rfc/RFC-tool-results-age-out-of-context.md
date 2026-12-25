@@ -7,9 +7,7 @@ updated: 2026-12-08
 author: claude
 supersedes: []
 superseded_by: null
-related:
-  - RFC-0363
-  - RFC-0510
+related: []
 implementation_prs: ["#49185", "#51657", "#57897", "#57901", "#57902"]
 ---
 

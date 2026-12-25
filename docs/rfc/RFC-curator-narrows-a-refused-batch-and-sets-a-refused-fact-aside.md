@@ -7,7 +7,7 @@ updated: 2026-11-21
 author: claude
 supersedes: []
 superseded_by: null
-related: ["exact-lane-walks-one-slot-list", "librarian-call-only-proposes-and-one-writer-per-keeper-commits-in-one-line"]
+related: ["exact-lane-walks-one-slot-list"]
 ---
 
 # 큐레이터는 거절된 묶음을 좁혀 다시 묻고, 한 건까지 좁혀도 모든 slot 이 거절한 fact 는 옆에 세워 두고 나머지를 계속 분류한다

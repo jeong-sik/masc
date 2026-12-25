@@ -7,7 +7,7 @@ updated: 2026-11-13
 author: claude
 supersedes: []
 superseded_by: null
-related: ["keeper-recall-reaches-the-turn", "a-memory-remembers-who-said-it", "0519", "0418"]
+related: []
 ---
 
 # 기억 한 건은 쓰인 때부터 사라질 때까지 한 줄로 읽힌다

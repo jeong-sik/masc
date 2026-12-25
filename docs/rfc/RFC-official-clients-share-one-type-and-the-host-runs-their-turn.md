@@ -7,7 +7,7 @@ updated: 2026-12-25
 author: claude
 supersedes: []
 superseded_by: null
-related: ["a-persons-keeper-runs-on-the-engine", "retained-results-carrier-shrinks-to-an-address", "keeper-turn-ends-while-waiting-for-a-receipt-state-machine"]
+related: ["a-persons-keeper-runs-on-the-engine"]
 ---
 
 # 공식 클라이언트는 type 하나로 부르고, 턴의 순서는 host 가 밟는다

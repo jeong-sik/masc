@@ -1,6 +1,6 @@
 # Prompt Map
 
-`config/prompts` 의 파일이 각각 누구에게 읽히고 wire 의 어느 자리에 붙는지. 2026-09-04 기준, main 에서 코드를 따라가 확인했다.
+`config/prompts` 의 전체 52개 파일이 각각 누구에게 읽히고 wire 의 어느 자리에 붙는지 정리한다.
 
 ## 원칙
 
@@ -99,6 +99,20 @@ Claude Code·Codex 처럼 세션을 이어 쓰는 공식 클라이언트는 보�
 | `patchbay.lane_cover.md` | `graphql_lane_covers.ml` — 레인 표지 그림 만들기 | 이미지 모델의 prompt. `motif.*` 가 `image` 안에 끼워짐 |
 | `lane_cli_probe.md` | `bin/masc_lane_cli_probe.ml` | system+user 픽스처 쌍 |
 | `eval.calibration.few_shot.md` | `eval_calibration.ml` | 다른 프롬프트 안에 끼워짐 |
+| `goal_criterion_review.md` | `goal_criterion_agent.ml` — Goal 성공 조건의 실재성·도달 가능성 심사 | system (`primary`) |
+| `judge.board_policy.md`, `judge.board_system_one.md` | `typesafeai/typesafeai_board_attention.ml` — 전체·System One Board 관련성 정책 및 질의 | 조립용 슬롯 (`fragment`) |
+| `keeper.antigravity.native_none.md` | `keeper/keeper_acp_runtime.ml` — Antigravity ACP 내장 도구 차단과 MASC MCP 경로 안내 | system (`primary`) |
+| `keeper.codex.native_read.md` | `keeper/keeper_codex_runtime.ml` — Codex 내장 읽기 모드와 MASC 파일 변경 경로 안내 | system (`primary`) |
+| `keeper.fork.md`, `keeper.fork.channel.md`, `keeper.fork.panel.md` | `keeper_fork/keeper_fork_runner.ml`, `keeper/keeper_fork_walk.ml` — 독립 분기 작업, 채널 응답 분기, 라디오 패널 분기 | system (`primary`) |
+| `keeper.memory.selection.md`, `keeper.memory.selection.candidate.md` | `keeper/keeper_memory_select.ml`, `keeper/keeper_workspace_memory_selection.ml` — 목적별 Memory 항목 선택 지침 및 후보 배치 | system / user (`primary`) |
+| `keeper.memory.selection.criteria.md`, `keeper.memory.selection.request_context.md` | `keeper/keeper_memory_select.ml` — Memory 선택 기준 및 요청 맥락 조각 | 조립용 슬롯 (`fragment`) |
+| `keeper.official_client.resume.md` | `keeper/keeper_direct_checkpoint_continuation.ml` — 공식 클라이언트 중단 작업 이어가기 | user (`primary`) |
+| `keeper.paste_delivery.correction_inlined.md`, `keeper.paste_delivery.correction_unreadable.md` | `keeper/keeper_paste_delivery.ml` — 붙여넣은 파일을 작업 폴더에 두지 못했을 때 본문 인라인/읽기 불가 정정 문구 | user (`primary`) |
+| `keeper.postcard.memory.md`, `keeper.postcard.subject.md`, `keeper.postcard.visit.md` | `keeper/keeper_postcard_art.ml` — 기억·방문 엽서 그림 및 Keeper 피사체 묘사 | 이미지 모델 prompt (`primary`) |
+| `keeper.vision.extraction_query.md`, `keeper.vision.output.md`, `keeper.vision.request_header.md` | `keeper/keeper_vision_ingest.ml`, `keeper/keeper_vision_tool.ml` — 첨부 이미지 텍스트 추출 질의, 요청 안내, 출력 지침 | system / user (`primary`) |
+| `librarian.context_review.md` | `keeper/keeper_librarian_context_review.ml` — 작업 문맥 변경안의 의미 보존 검토 | 조립용 슬롯 (`fragment`) |
+| `runtime_verification.challenge.md` | `runtime/runtime_verification.ml` — 런타임 연결 점검 시 도구 호출·반환 확인 질의 | user (`primary`) |
+| `skill.applicability.md`, `skill.applicability_advice.md`, `skill.applicability_projection.md`, `skill.applicability_unavailable.md` | `typesafeai/typesafeai_skill_applicability.ml`, `keeper/keeper_instruction_skill.ml` — 고정 Skill 적용 적합성 판정 및 안내 투영 | 조립용 슬롯 (`fragment`) |
 
 ## 파일 경계의 규칙
 
@@ -140,7 +154,15 @@ Claude Code·Codex 처럼 세션을 이어 쓰는 공식 클라이언트는 보�
 | `mcp.md` | `mcp.full`, `.managed_agent`, `.operator_remote`, `.seat` |
 | `play.agent_guide.md` | `play.agent_guide` |
 | `patchbay.lane_cover.md` | `patchbay.lane_cover.image` |
-| `tool_failure.md` `lane_cli_probe.md` `eval.calibration.few_shot.md` 외 보조 파일 | 없음 |
+| `goal_criterion_review.md` | `goal_criterion_review` |
+| `keeper.antigravity.native_none.md`, `keeper.codex.native_read.md`, `keeper.official_client.resume.md` | 파일명과 동일한 키 (`primary`) |
+| `keeper.fork.md`, `keeper.fork.channel.md`, `keeper.fork.panel.md` | 파일명과 동일한 키 (`primary`) |
+| `keeper.memory.selection.md`, `keeper.memory.selection.candidate.md` | 파일명과 동일한 키 (`primary`) |
+| `keeper.paste_delivery.correction_inlined.md`, `keeper.paste_delivery.correction_unreadable.md` | 파일명과 동일한 키 (`primary`) |
+| `keeper.postcard.memory.md`, `keeper.postcard.subject.md`, `keeper.postcard.visit.md` | 파일명과 동일한 키 (`primary`) |
+| `keeper.vision.extraction_query.md`, `keeper.vision.output.md`, `keeper.vision.request_header.md` | 파일명과 동일한 키 (`primary`) |
+| `runtime_verification.challenge.md` | `runtime_verification.challenge` |
+| `tool_failure.md`, `lane_cli_probe.md`, `eval.calibration.few_shot.md`, `judge.board_*.md`, `keeper.memory.selection.{criteria,request_context}.md`, `librarian.context_review.md`, `skill.applicability*.md` 외 보조 파일 | 없음 (`fragment`) |
 
 슬롯은 기본이 조각이고, 운영자가 따로 손대는 것만 마커 끝에 `[primary: 설명]` 을 단다. 설명을 적지 않으면 그룹 파일의 설명을 쓰는데, 그러면 목록의 모든 행이 같은 문장을 말한다. 파일을 읽는 사람 기준으로 접었더니 한 파일 안에 운영자용 프롬프트와 조립용 조각이 같이 살게 됐고, 등급이 파일 단위면 그 둘을 구분할 수 없다.
 

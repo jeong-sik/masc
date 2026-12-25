@@ -60,8 +60,7 @@ so far.
 
 A larger value reads a backlog in fewer calls. In the readings counted on
 2026-12-23, those of more than 20 turns wrote fewer facts from each turn. The
-counts are in
-[the Librarian RFC, §7.6](../rfc/RFC-librarian-call-only-proposes-and-one-writer-per-keeper-commits-in-one-line.md).
+counts are maintained by the single-writer Librarian store (`Librarian_writer` / `Librarian_store`).
 
 ## Facts a turn is given
 

@@ -8,9 +8,7 @@
 오디오·그림 결과는 이 파일만 blob을 가리킬 수 있었다. 일반 도구 로그와 raw trace는
 결과의 텍스트와 별도로 등록한 참조를 기록하며, 모든 Base64 미디어에서 참조를 만들지는
 않는다. MCP bridge처럼 따로 참조를 등록하는 생산자와 구분해야 한다.
-ACK 뒤의 blob 정리 가능성은 기존
-[묶음 축소 RFC](../rfc/RFC-retained-results-carrier-shrinks-to-an-address.md#9-남는-대가)에도
-기록돼 있었다. 이번 변경은 그 원본 보관 기간을 늘리는 계약이다.
+이번 변경은 ACK 뒤 blob 원본 보관 기간을 늘리는 계약이다.
 
 ## 저장 위치와 전이
 

@@ -5,7 +5,7 @@ status: Draft
 created: 2026-12-14
 updated: 2026-12-18
 author: claude
-related: ["a-slack-app-is-one-keepers-agent", "a-keeper-has-its-own-slack-app", "workspace-documents-arrive-as-pages-and-text"]
+related: ["a-keeper-has-its-own-slack-app"]
 ---
 
 # RFC: Keeper 가 Slack 에 표·차트·카드와 파일로 답하고, 받은 파일을 읽는다
@@ -296,7 +296,7 @@ seed 는 그 seed 가 쓰는 값 종류가 생기는 층에서 넣는다. 값 �
   - 내려받기 전에 그 채널이 아직 그 Keeper 에 연결돼 있는지는 Discord 처럼 확인한다(`server_discord_inbound_media.ml:126`).
 - 이미지 상한은 지금의 `max_image_bytes` 그대로다. 다른 파일의 저장 상한은 첨부 저장소 상한(동영상 아닌 파일 20 MiB, 동영상 50 MiB)이다. 새 저장 상한을 만들지 않는다.
 - 이미지는 지금처럼 이미지 입력이 된다.
-- 문서(PDF, DOCX, XLSX, PPTX, HWP 등)는 대시보드 업로드 문서와 같은 길로 간다. 글로 읽는 일은 `Keeper_media_reading` 이 맡는다. 형식별 reader 는 [workspace-documents-arrive-as-pages-and-text](RFC-workspace-documents-arrive-as-pages-and-text.md) 가 정한다.
+- 문서(PDF, DOCX, XLSX, PPTX, HWP 등)는 대시보드 업로드 문서와 같은 길로 간다. 글로 읽는 일은 `Keeper_media_reading` 이 맡으며, 형식별 reader 는 기존 9종 문서 렌더링 파이프라인을 따른다.
 - **저장소 `Text` 수락 계약(층 5a)**: 글 파일(txt, csv, tsv, json, md, 소스 코드)을 위해 첨부 저장소에 `Text` 형식을 더한다. 대시보드 업로드도 같이 받는다. 수락은 닫힌 규칙으로 고정한다(`attachment_store.ml:1461-1485`).
   - 바이너리·컨테이너 매직 바이트 판별(`sniff_mime`)이 `Unrecognized` 인 경우에만 `Text` 후보로 본다. 바이트가 유효한 UTF-8(선행 UTF-8 BOM 허용)이어야 하고, NUL(`\x00`)이나 허용된 공백 제어문자(`\t`·`\n`·`\r`·`\x0c`) 외의 바이너리 제어 바이트가 있으면 거절한다.
   - 선언 MIME 은 닫힌 목록으로 다룬다. 금지 MIME(`text/html`·`application/xhtml+xml`·`image/svg+xml`·`text/javascript`·`application/javascript`·`application/x-javascript`, `attachment_store.ml:192-200`)은 무조건 `Forbidden_mime` 으로 거절한다. `Text` 로 받는 선언 MIME 은 `text/plain`·`text/csv`·`text/tab-separated-values`·`text/markdown`·`application/json`·`text/yaml`·`application/toml` 과 명시적 소스 텍스트 MIME 의 닫힌 집합으로 한정하며(`text/*` 와일드카드 금지), 선언이 없거나 `application/octet-stream` 이면 위 UTF-8·비바이너리 검사를 통과한 경우에만 `Text` 로 받는다. 그 밖의 알 수 없는 선언 MIME 은 거절한다.

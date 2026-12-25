@@ -5,7 +5,7 @@ status: Draft
 created: 2026-12-18
 updated: 2026-12-23
 author: claude
-related: ["a-patch-cable-runs-a-named-keeper-walk", "connector-requests-and-human-approval", "vibe-holds-the-native-posture-with-its-own-tool-allowlist"]
+related: []
 ---
 
 # RFC: Codex, Kimi, Vibe 도 walk 와 답장 검토를 맡는다

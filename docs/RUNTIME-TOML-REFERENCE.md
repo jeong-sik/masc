@@ -763,8 +763,8 @@ its catalog row or its table says no, or an ACP client itself says so. Codex mak
 unless `supports-image-output` is `false`, Claude Code makes none, and an ACP client makes
 them when its catalog row or `supports-image-output = true` says so.
 
-When a step cannot carry a document or mixed request, Keeper uses its
-[media reading projection](KEEPER-MEDIA-FALLBACK-H5.md), retaining the canonical
+When a step cannot carry a document or mixed request, Keeper falls back to its
+media reading projection while retaining the canonical
 attachment. Declaring support does not prove that an endpoint accepts the file;
 verify the configured model and wire before enabling it.
 

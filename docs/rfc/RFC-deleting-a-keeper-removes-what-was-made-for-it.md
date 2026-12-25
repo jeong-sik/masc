@@ -5,7 +5,7 @@ status: Draft
 created: 2026-12-09
 updated: 2026-12-25
 author: claude
-related: ["a-keeper-keeps-its-sandbox-and-names-another-endpoint-per-call", "storage-cleanup-steps-come-from-one-list-and-leave-a-result", "librarian-call-only-proposes-and-one-writer-per-keeper-commits-in-one-line"]
+related: ["a-keeper-keeps-its-sandbox-and-names-another-endpoint-per-call", "storage-cleanup-steps-come-from-one-list-and-leave-a-result"]
 ---
 
 # Keeper 를 지우면 그 Keeper 를 위해 만든 것이 같이 지워진다

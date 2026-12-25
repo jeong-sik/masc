@@ -5,7 +5,7 @@ status: Draft
 created: 2026-12-16
 updated: 2026-12-17
 author: claude
-related: ["the-radio-station-reads-a-book-for-fifteen-minutes-then-plays-one-song"]
+related: []
 ---
 
 # RFC: 낭독 프로는 장 단위로 읽고, 장 사이에 광고·시그널·그 장에 어울리는 곡을 넣는다

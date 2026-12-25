@@ -1,6 +1,6 @@
 # Let one Keeper handle independent events
 
-[한국어 운영 안내서](KEEPER-FORKS.ko.md) · [Radio invitations](../../addons/radio/README.md#short-exchanges-between-hosts-and-guests)
+[Radio invitations](../../addons/radio/README.md#short-exchanges-between-hosts-and-guests)
 
 A Keeper can draft a reply to an invitation while its current turn is still
 working on a Task. The Keeper keeps one Owner, one conversation history

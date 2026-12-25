@@ -955,6 +955,28 @@ let make_fields (type ctx)
             ~resolve:(fun _ (w : Patchbay_walks.walk) -> w.instructions)
         ]
   in
+  let judge_typ =
+    Schema.obj "PatchbayJudge"
+      ~fields:
+        [ Schema.field "id"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (j : Patchbay_judges.judge) ->
+              Patchbay_first_class.slug_to_string j.id)
+        ; Schema.field "order"
+            ~doc:
+              "The model order whose models are asked; null when the judge asks \
+               the default order. A client that writes the patch back writes it \
+               as read."
+            ~typ:Schema.string
+            ~args:Arg.[]
+            ~resolve:(fun _ (j : Patchbay_judges.judge) -> j.order)
+        ; Schema.field "instructions"
+            ~typ:(Schema.non_null Schema.string)
+            ~args:Arg.[]
+            ~resolve:(fun _ (j : Patchbay_judges.judge) -> j.instructions)
+        ]
+  in
   (* The reader as savePatch sees them: [None] for a reader who cannot save a
      patch. A patch is editable when savePatch would accept it back
      unchanged from that reader. *)
@@ -1058,6 +1080,11 @@ let make_fields (type ctx)
             ~typ:(Schema.non_null (Schema.list (Schema.non_null walk_typ)))
             ~args:Arg.[]
             ~resolve:(fun _ (p : Graphql_patch_view.patch_view) -> p.Graphql_patch_view.walks)
+        ; Schema.field "judges"
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null judge_typ)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (p : Graphql_patch_view.patch_view) ->
+              p.Graphql_patch_view.patch_doc.judges)
         ; Schema.field "outsideText"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null policy_typ)))
             ~args:Arg.[]

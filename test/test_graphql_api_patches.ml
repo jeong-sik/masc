@@ -378,6 +378,62 @@ let test_patchbay_save_names_the_walk_laws_it_refuses () =
     "the same patch switched off is saved" "SavePatchSuccess"
     (gql_string (gql_member "__typename" (save ~enabled:false)))
 
+(* A judge asks the models of an order, so an enabled patch names only one that
+   is loaded. A Keeper that sends a judge is told about its authority, even when
+   the rest of the patch is malformed. *)
+let test_patchbay_judge_asks_a_loaded_order () =
+  with_workspace @@ fun ~base_path ~config ->
+  let saved = Runtime_config_commit.For_testing.snapshot () in
+  Fun.protect
+    ~finally:(fun () -> Runtime_config_commit.For_testing.restore saved)
+  @@ fun () ->
+  let config_path = Filename.concat base_path "runtime.toml" in
+  write_raw config_path runtime_accounts_toml;
+  ok_or_fail "load the orders" (Runtime.init_default ~config_path);
+  let admin = make_admin_caller ~narrowing:Auth.Unnarrowed () in
+  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+  let judged ?(enabled = true) order =
+    Printf.sprintf
+      "[patch]\nname = \"Judged\"\nenabled = %b\noperator_authority = true\n\n\
+       [[judges]]\nid = \"check\"\n%sinstructions = \"Read it.\"\n"
+      enabled order
+  in
+  let save ~caller toml =
+    exec_ok ~config ~caller
+      ~variables_json:(`Assoc [ ("toml", `String toml) ])
+      {|mutation($toml: String!) {
+          savePatch(id: "judged", toml: $toml) {
+            __typename
+            ... on SavePatchSuccess { patch { judges { id order instructions } } }
+          }
+        }|}
+    |> gql_member "data" |> gql_member "savePatch"
+  in
+  let answers label expected answer =
+    Alcotest.(check string) label expected (gql_string (gql_member "__typename" answer))
+  in
+  let judge_of answer = gql_member "patch" answer |> gql_member "judges" |> gql_list in
+  let named = save ~caller:admin (judged "order = \"codex\"\n") in
+  answers "an order that is loaded" "SavePatchSuccess" named;
+  Alcotest.(check bool) "the editor reads the judge back as it was written" true
+    (judge_of named
+     = [ `Assoc
+           [ ("id", `String "check")
+           ; ("order", `String "codex")
+           ; ("instructions", `String "Read it.")
+           ]
+       ]);
+  let default = save ~caller:admin (judged "") in
+  answers "no order is the default one" "SavePatchSuccess" default;
+  Alcotest.(check bool) "it stays unnamed" true
+    (List.map (gql_member "order") (judge_of default) = [ `Null ]);
+  answers "an order that is not loaded" "PatchValidationFailure"
+    (save ~caller:admin (judged "order = \"gone\"\n"));
+  answers "the same patch switched off" "SavePatchSuccess"
+    (save ~caller:admin (judged ~enabled:false "order = \"gone\"\n"));
+  answers "a Keeper's malformed patch with a judge" "PatchAuthorityDenied"
+    (save ~caller:worker "[patch]\n[[judges]]\nid = \"check\"\n")
+
 let test_patchbay_save_and_delete_patch_authority () =
   with_workspace @@ fun ~base_path:_ ~config ->
   let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
@@ -1262,6 +1318,8 @@ let suites =
             `Quick test_patchbay_save_and_delete_patch_authority
       ; test_case "savePatch names the walk laws an enabled patch breaks"
             `Quick test_patchbay_save_names_the_walk_laws_it_refuses
+      ; test_case "a judge asks an order that is loaded" `Quick
+            test_patchbay_judge_asks_a_loaded_order
       ; Alcotest.test_case "Fusion preset template survives a directed edit and GraphQL save"
             `Quick test_patchbay_fusion_template_edit_and_save
       ; test_case "a patchbay mutation announces only what it stores"

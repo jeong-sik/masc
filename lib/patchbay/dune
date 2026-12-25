@@ -16,6 +16,7 @@
   patchbay_producer
   patchbay_jack_rings
   patchbay_walks
+  patchbay_judges
   patchbay_toml
   patchbay_connector_path
   patchbay_dock

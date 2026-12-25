@@ -166,7 +166,7 @@ let unparsable_stored_patch_reason ~id ~action =
 
 (* A Keeper's draft that [Patchbay_toml.parse_toml] refuses for what only an
    Operator declares answers as an authority refusal: read from the raw TOML,
-   any [[walks]] or [[outside_text]] table or any cable into an operator port
+   any [[walks]], [[judges]] or [[outside_text]] table or any cable into an operator port
    ([Patchbay_toml.needs_operator_authority] on the parsed patch). *)
 let pairs_declare_tables key pairs =
   match List.assoc_opt key pairs with
@@ -209,7 +209,9 @@ let toml_declares_operator_parts toml =
   match root_pairs toml with
   | None -> false
   | Some pairs -> (
-      pairs_declare_tables "walks" pairs || pairs_declare_tables "outside_text" pairs
+      List.exists
+        (fun table -> pairs_declare_tables table pairs)
+        [ "walks"; "judges"; "outside_text" ]
       ||
       match List.assoc_opt "cables" pairs with
       | Some (Otoml.TomlArray items | Otoml.TomlTableArray items) ->
@@ -322,6 +324,24 @@ let check_outside_text ~base_path (doc : Patchbay_toml.patch_doc) =
     | [], _ -> Ok ()
     | first :: _, _ -> Error first
 
+(* Turning a patch off must still work after an order is renamed or gone. *)
+let check_judge_orders (doc : Patchbay_toml.patch_doc) =
+  let orders = List.map Runtime_lane.id (Runtime.lanes ()) in
+  let unknown (judge : Patchbay_judges.judge) =
+    match judge.order with
+    | Some name when not (List.exists (String.equal name) orders) -> Some (judge.id, name)
+    | Some (_ : string) | None -> None
+  in
+  if not doc.enabled then Ok ()
+  else
+    match List.find_map unknown doc.judges with
+    | None -> Ok ()
+    | Some (id, name) ->
+        Error
+          (Printf.sprintf
+             "judge '%s' asks the model order '%s', and no loaded order has that name"
+             (Patchbay_first_class.slug_to_string id) name)
+
 let revision_of_canonical_toml = Agent_core_sha256.hex
 
 let revision doc = revision_of_canonical_toml (Patchbay_toml.to_toml_string doc)
@@ -356,6 +376,20 @@ let refused_document (err : Patchbay_toml.parse_error) =
   | Patchbay_toml.Invalid_graph _ ->
       Save_validation_failure reason
 
+(* What the stored patch has and the edit does not name. *)
+let left_out ~(stored : Patchbay_toml.sections) ~(edit : Patchbay_toml.sections) =
+  if stored.has_rules && not edit.has_rules then
+    Some
+      "The stored approval rules are missing from this edit or could not be read. \
+       Copy your edits, discard the draft and reload Rack to review the stored patch. \
+       To remove all rules in TOML, put outside_text = [] before [patch]."
+  else if stored.has_judges && not edit.has_judges then
+    Some
+      "The stored judges are missing from this edit. \
+       Copy your edits, discard the draft and reload Rack to review the stored patch. \
+       To remove all judges in TOML, put judges = [] before [patch]."
+  else None
+
 (* [replaces] is checked against the file read inside the lock that the write
    takes. The id may have been taken, or the patch saved by someone else,
    since the caller last listed the patches. A file that does not parse is
@@ -376,13 +410,17 @@ let submit ~publish ~(config : Workspace_utils.config)
           let write_res =
             with_patches_lock ~config_root (fun () ->
                 let replacing (doc : Patchbay_toml.patch_doc) =
-                  Ok (Some doc, not (List.is_empty doc.outside_text))
+                  Ok
+                    ( Some doc,
+                      { Patchbay_toml.has_rules = not (List.is_empty doc.outside_text);
+                        has_judges = not (List.is_empty doc.judges) } )
                 in
                 let existing_res =
                   match load_patch_one ~config_root ~id:valid_id, replaces with
                   | Error (Patch_io_error detail), (Whatever_is_stored | Nothing | Revision _) ->
                       Error (`Storage (storage Read_patch_file detail))
-                  | Ok None, (Whatever_is_stored | Nothing) -> Ok (None, false)
+                  | Ok None, (Whatever_is_stored | Nothing) ->
+                      Ok (None, { Patchbay_toml.has_rules = false; has_judges = false })
                   | Ok None, Revision _ -> Error `Revision_conflict
                   | (Ok (Some _) | Error (Patch_parse_error _)), Nothing ->
                       Error `Already_exists
@@ -396,7 +434,11 @@ let submit ~publish ~(config : Workspace_utils.config)
                   | Error (Patch_parse_error contents), Whatever_is_stored -> (
                       match caller with
                       | Patchbay_toml.Operator _ ->
-                          Ok (None, Patchbay_toml.refused_patch_may_have_rules contents)
+                          Ok
+                            ( None,
+                              { Patchbay_toml.has_rules =
+                                  Patchbay_toml.refused_patch_may_have_rules contents;
+                                has_judges = Patchbay_toml.refused_patch_has_judges contents } )
                       | Patchbay_toml.Person _ | Patchbay_toml.Service ->
                           Error
                             (`Authority
@@ -412,7 +454,7 @@ let submit ~publish ~(config : Workspace_utils.config)
                     Error (Save_storage_failure failure)
                 | Error (`Authority reason) ->
                     Error (Save_authority_denied reason)
-                | Ok (existing, had_rules) -> (
+                | Ok (existing, stored) -> (
                     match Patchbay_toml.parse_submission ~id:valid_id toml with
                     | Error
                         (( Patchbay_toml.Invalid_schema _
@@ -431,26 +473,25 @@ let submit ~publish ~(config : Workspace_utils.config)
                         (( Patchbay_toml.Invalid_toml _
                          | Patchbay_toml.Invalid_graph _ ) as err) ->
                         Error (refused_document err)
-                    | Ok (candidate, rule_input) -> (
+                    | Ok (candidate, edit) -> (
                         match
                           Patchbay_toml.authorize_write
                             ~receiver:Patchbay_keeper_delivery.keeper_receiver ~caller
-                            ~existing ~candidate
+                            ~existing ~candidate,
+                          left_out ~stored ~edit
                         with
-                        | Error auth_err ->
+                        | Error auth_err, (_ : string option) ->
                             Error
                               (Save_authority_denied
                                  (Patchbay_toml.auth_error_to_string auth_err))
-                        | Ok _ when had_rules && rule_input = Patchbay_toml.Rules_omitted ->
-                            Error
-                              (Save_validation_failure
-                                 "The stored approval rules are missing from this edit or could not be read. \
-                                  Copy your edits, discard the draft and reload Rack to review the stored patch. \
-                                  To remove all rules in TOML, put outside_text = [] before [patch].")
-                        | Ok candidate -> (
+                        | Ok _, Some reason -> Error (Save_validation_failure reason)
+                        | Ok candidate, None -> (
                             let checked =
-                              Result.bind (check_outside_text ~base_path:config.base_path candidate)
-                                (fun () -> check_enabled_fusion_wiring ~base_path:config.base_path candidate)
+                              let open Result.Syntax in
+                              (let* () = check_outside_text ~base_path:config.base_path candidate in
+                               let* () =
+                                 check_enabled_fusion_wiring ~base_path:config.base_path candidate in
+                               check_judge_orders candidate)
                               |> Result.map_error (fun detail -> Patchbay_toml.Save_rejected detail) in
                             match Result.bind checked (fun () ->
                               publish ~config_root ~caller

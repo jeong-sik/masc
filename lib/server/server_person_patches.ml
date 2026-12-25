@@ -14,7 +14,7 @@ let announce_stored () = Workspace_dataset_event.announce Workspace_dataset_even
 let config_root base_path = Store.config_root_of (Workspace.default_config base_path)
 
 (* The caller as a save sees them, or [None] for one who may not save.
-   GraphQL reads [editable] and [mine] for the same writer. *)
+   GraphQL reads [editable] for the same writer. *)
 let writer_of (who : Auth_gate.authenticated) =
   if Result.is_ok (Auth_gate.holds who Masc_domain.CanBroadcast)
   then Some (Patchbay_caller.writer who)

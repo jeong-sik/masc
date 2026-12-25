@@ -286,19 +286,21 @@ let preset_default_prompt_change_typ =
       [ Schema.field "key"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
-          ~resolve:(fun _ ((key, _, _) : string * string option * string option) ->
+          ~resolve:(fun _
+              ((key, _, _) : string * Agent_core_sha256.t option * Agent_core_sha256.t option) ->
             key)
       ; Schema.field "savedSha256"
           ~typ:Schema.string
           ~args:Arg.[]
-          ~resolve:(fun _ ((_, saved, _) : string * string option * string option) ->
-            saved)
+          ~resolve:(fun _
+              ((_, saved, _) : string * Agent_core_sha256.t option * Agent_core_sha256.t option) ->
+            Option.map Agent_core_sha256.to_hex saved)
       ; Schema.field "currentSha256"
           ~typ:Schema.string
           ~args:Arg.[]
           ~resolve:(fun _
-              ((_, _, current) : string * string option * string option) ->
-            current)
+              ((_, _, current) : string * Agent_core_sha256.t option * Agent_core_sha256.t option) ->
+            Option.map Agent_core_sha256.to_hex current)
       ]
 
 let preset_default_prompts_typ =

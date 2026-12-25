@@ -1003,11 +1003,11 @@ let default_revisions () =
          | Sys_error _ | Unix.Unix_error _ -> None
        in
        Option.map
-         (fun body -> key, Prompt_override_persistence.default_revision ~body)
+         (fun body -> key, Agent_core_sha256.digest_string body)
          body)
   |> List.sort (fun (k1, r1) (k2, r2) ->
        let c = String.compare k1 k2 in
-       if c <> 0 then c else String.compare r1 r2)
+       if c <> 0 then c else Agent_core_sha256.compare r1 r2)
 
 let overrides_path base_path =
   Filename.concat

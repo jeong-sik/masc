@@ -338,7 +338,7 @@ val list_prompt_items : unit -> listed_prompt list
     mutex, releases it, then reads the markdown files, so concurrent callers
     do not serialize on disk I/O. *)
 
-val default_revisions : unit -> (string * string) list
+val default_revisions : unit -> (string * Agent_core_sha256.t) list
 (** SHA-256 revisions of registered default prompt bodies, excluding overrides.
     Prompts without a readable default body contribute no entry. *)
 

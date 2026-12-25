@@ -19,7 +19,7 @@ type snapshot =
   ; lanes : Runtime_models_edit.job list
       (** The internal jobs the file says something of, none of them by
           runtime id. *)
-  ; default_revisions : (string * string) list option
+  ; default_revisions : (string * Agent_core_sha256.t) list option
       (** Default body SHA-256 by prompt key. [None] means no recorded baseline. *)
   }
 
@@ -62,7 +62,7 @@ type runtime_result =
 type default_comparison =
   | Defaults_unknown
   | Defaults_match
-  | Defaults_differ of (string * string option * string option) list
+  | Defaults_differ of (string * Agent_core_sha256.t option * Agent_core_sha256.t option) list
       (** Prompt key, saved revision, current revision; absent means no default body. *)
 
 val compare_defaults : snapshot -> default_comparison

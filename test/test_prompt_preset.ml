@@ -1125,9 +1125,9 @@ let test_default_baseline_survives_drift_and_restore () =
       (match saved.default_revisions with
        | None -> false
        | Some rows -> List.assoc_opt "test.unoverridden" rows =
-           Some (Override.default_revision ~body:untouched_body));
+           Some (Agent_core_sha256.digest_string untouched_body));
     Alcotest.(check string) "hash is the default, not the override"
-      (Override.default_revision ~body) saved_hash;
+      (Override.default_revision ~body) (Agent_core_sha256.to_hex saved_hash);
     or_fail (Preset.save ~base_path saved);
     let loaded = or_fail (Preset.load ~base_path "baseline") in
     Alcotest.(check bool) "baseline loads unchanged" true
@@ -1138,7 +1138,7 @@ let test_default_baseline_survives_drift_and_restore () =
     write_file path "---\ndescription: changed\ncategory: test\n---\nNew default body.\n";
     let current = Option.get (Prompt_registry.resolve_prompt prompt_key).file_value in
     let expected = Preset.Defaults_differ
-      [prompt_key, Some saved_hash, Some (Override.default_revision ~body:current)] in
+      [prompt_key, Some saved_hash, Some (Agent_core_sha256.digest_string current)] in
     Alcotest.(check bool) "detail sees changed default" true
       (Preset.compare_defaults loaded = expected);
     set_override ~base_path "Current override.";

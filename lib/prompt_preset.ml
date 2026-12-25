@@ -39,7 +39,7 @@ type snapshot =
   ; instructions : (string * string) list
   ; assignments : (string * string) list
   ; lanes : Models.job list
-  ; default_revisions : (string * string) list option
+  ; default_revisions : (string * Agent_core_sha256.t) list option
   }
 
 type manifest =
@@ -75,7 +75,7 @@ type runtime_result =
 type default_comparison =
   | Defaults_unknown
   | Defaults_match
-  | Defaults_differ of (string * string option * string option) list
+  | Defaults_differ of (string * Agent_core_sha256.t option * Agent_core_sha256.t option) list
 
 type restore_report =
   { restored : string
@@ -191,7 +191,7 @@ let compare_defaults (s : snapshot) =
       let changes = List.filter_map (fun key ->
         let before = List.assoc_opt key saved in
         let after = List.assoc_opt key current in
-        if before = after then None else Some (key, before, after)) keys in
+        if Option.equal Agent_core_sha256.equal before after then None else Some (key, before, after)) keys in
       match changes with [] -> Defaults_match | _ -> Defaults_differ changes
 ;;
 
@@ -200,7 +200,7 @@ let default_comparison_to_json comparison : Yojson.Safe.t =
     | Defaults_unknown -> "unknown", []
     | Defaults_match -> "matches", []
     | Defaults_differ changes -> "differs", changes in
-  let revision = function None -> `Null | Some value -> `String value in
+  let revision = function None -> `Null | Some value -> `String (Agent_core_sha256.to_hex value) in
   `Assoc ["status", `String status;
     "changes", `List (List.map (fun (key, saved, current) ->
       `Assoc ["key", `String key; "saved_sha256", revision saved;
@@ -209,7 +209,7 @@ let default_comparison_to_json comparison : Yojson.Safe.t =
 
 let default_revisions_json = function
   | None -> `Null
-  | Some rows -> `Assoc (List.map (fun (key, hash) -> key, `String hash) rows)
+  | Some rows -> `Assoc (List.map (fun (key, revision) -> key, `String (Agent_core_sha256.to_hex revision)) rows)
 ;;
 
 let manifest_to_json (m : manifest) : Yojson.Safe.t =
@@ -238,7 +238,7 @@ type stored_manifest =
   ; stored_description : string
   ; stored_created_at : string
   ; stored_keepers : string list
-  ; stored_default_revisions : (string * string) list option
+  ; stored_default_revisions : (string * Agent_core_sha256.t) list option
   }
 
 let read_default_revisions fields =
@@ -247,12 +247,13 @@ let read_default_revisions fields =
   | Some (`Assoc rows) ->
       let* reversed = List.fold_left (fun acc (key, value) ->
         let* acc = acc in
-        match value with
-        | `String hash when String.length hash = 64
-            && String.for_all (function '0'..'9' | 'a'..'f' -> true | _ -> false) hash ->
-            if List.mem_assoc key acc then Error ("duplicate default prompt key: " ^ key)
-            else Ok ((key, hash) :: acc)
-        | _ -> Error ("invalid default prompt SHA-256: " ^ key)) (Ok []) rows in
+        let revision = match value with
+          | `String hex -> Result.to_option (Agent_core_sha256.of_hex hex)
+          | _ -> None in
+        match revision with
+        | None -> Error ("invalid default prompt SHA-256: " ^ key)
+        | Some _ when List.mem_assoc key acc -> Error ("duplicate default prompt key: " ^ key)
+        | Some revision -> Ok ((key, revision) :: acc)) (Ok []) rows in
       Ok (Some (List.rev reversed))
   | Some _ -> Error "default_revisions must be an object or null"
 ;;

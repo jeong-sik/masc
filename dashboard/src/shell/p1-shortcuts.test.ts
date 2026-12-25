@@ -44,7 +44,7 @@ describe('P1 Dashboard shortcut & modal layering regressions', () => {
       role: 'admin',
       workspaceId: activeWorkspaceId.peek(),
     })
-    submitMock.mockClear()
+    submitMock.mockReset().mockResolvedValue(true)
     pendingApprovals.value = []
     pendingAsks.value = []
     visibleInboxAsk.value = null
@@ -124,6 +124,76 @@ describe('P1 Dashboard shortcut & modal layering regressions', () => {
       await Promise.resolve()
     })
     expect(submitMock).toHaveBeenCalledTimes(3)
+  })
+
+  /** Three approvals wait. An answered one leaves the list, and the next one moves to the head. */
+  const threeWait = () => {
+    const wait = {
+      keeper: 'alpha',
+      toolCallId: 'tc',
+      tool: 'bash',
+      args: '{}',
+      question: 'run command?',
+      because: 'verify',
+      askedAt: 1_700_000_000,
+      timeoutSec: 600,
+      workspaceId: activeWorkspaceId.peek(), pushedToOperator: null, viewerCanAnswer: true,
+      revision: 'r1',
+    }
+    pendingApprovals.value = ['appr-1', 'appr-2', 'appr-3'].map((approvalId) => ({ ...wait, approvalId }))
+    const answered: string[] = []
+    submitMock.mockImplementation(async (row: { approvalId: string }, given: string) => {
+      answered.push(`${row.approvalId} ${given}`)
+      pendingApprovals.value = pendingApprovals.peek().filter((other) => other.approvalId !== row.approvalId)
+      return { ok: true }
+    })
+    return answered
+  }
+
+  it.each([
+    ['Y', 'approve', { shiftKey: true }],
+    ['N', 'deny', { altKey: true }],
+  ])('answers one approval for one press of %s, however long the key is held', async (key, decision, modifier) => {
+    const answered = threeWait()
+    render(html`<${FastApprovalStrip} />`)
+    const press = async (repeat: boolean) => {
+      let left = true
+      await act(async () => {
+        left = window.dispatchEvent(new KeyboardEvent('keydown', { key, code: `Key${key}`, repeat, bubbles: true, cancelable: true, ...modifier }))
+        await Promise.resolve()
+      })
+      return left
+    }
+    await press(false)
+    const left: boolean[] = []
+    for (let i = 0; i < 3; i++) left.push(await press(true))
+    expect(answered).toEqual([`appr-1 ${decision}`])
+    // The repeats are taken all the same, so that they type nothing into a field.
+    expect(left).toEqual([false, false, false])
+    await press(false)
+    expect(answered).toEqual([`appr-1 ${decision}`, `appr-2 ${decision}`])
+  })
+
+  it.each([
+    ['승인 Y', 'approve'],
+    ['거절 N', 'deny'],
+  ])('answers one approval for one press of the button %s', async (name, decision) => {
+    const answered = threeWait()
+    const view = render(html`<${FastApprovalStrip} />`)
+    const button = () => view.getByRole('button', { name })
+    const click = (detail: number) => act(async () => {
+      fireEvent.click(button(), { detail })
+      await Promise.resolve()
+    })
+    await click(1)
+    // The next approval has the button by the second click of a double one.
+    await click(2)
+    expect(answered).toEqual([`appr-1 ${decision}`])
+    await click(1)
+    expect(answered).toEqual([`appr-1 ${decision}`, `appr-2 ${decision}`])
+    // Enter clicks the button. The repeats of a held one would click it for the approvals behind.
+    expect(fireEvent.keyDown(button(), { key: 'Enter' })).toBe(true)
+    expect(fireEvent.keyDown(button(), { key: 'Enter', repeat: true })).toBe(false)
   })
 
   it('QuickPeekDrawer yields Escape to foreground aria-modal dialogs and CommandPalette closes via window Escape', async () => {

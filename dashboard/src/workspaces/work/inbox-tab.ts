@@ -1262,7 +1262,7 @@ export function InboxTab(props: WorkspaceViewProps) {
     const receipt = isRecord(res.value) ? res.value : null
     const label = `${item.keeper} / ${item.tool}`
     if (receipt?.settled === true) {
-      setFeedback({ kind: 'ok', message: `${label} → ${decision === 'approve' ? '승인됨' : '거부됨'}` })
+      setFeedback({ kind: 'ok', message: `${label} → ${decision === 'approve' ? '승인됨' : '거절됨'}` })
     } else if (receipt?.remembered === true) {
       setFeedback({ kind: 'ok', message: `${label} · 같은 호출이 재시도될 때 적용할 결정으로 저장했습니다.` })
     } else {

@@ -180,8 +180,13 @@ export function standingDetail(
     case 'deferred': {
       const parts = [cause ?? '원인 모름']
       if (standing.until !== null) {
+        const until = formatQuotaInstant(standing.until, nowUnix)
         const by = standing.until_by === null ? '' : ` (${untilByLabel(standing.until_by)})`
-        parts.push(`${formatQuotaInstant(standing.until, nowUnix)}에 다시 사용 가능합니다${by}`)
+        parts.push(
+          standing.until_by === 'provider'
+            ? `${until}에 다시 사용 가능합니다${by}`
+            : `${until}까지 후순위로 호출합니다${by}`,
+        )
       }
       return parts.join(' · ')
     }

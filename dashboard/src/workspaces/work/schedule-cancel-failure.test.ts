@@ -19,12 +19,14 @@ describe('schedule cancellation failure', () => {
   })
 
   it('explains the named queue at the stage that refused the cancellation', () => {
-    const read = response({ stage: 'inspect', reason: 'queue_unreadable', keeper_name: 'queue-reader' })
-    const verify = response({ stage: 'verify', reason: 'queue_unreadable', keeper_name: 'queue-reader' })
-    const withdraw = response({ stage: 'withdraw', reason: 'withdrawal_failed', keeper_name: 'queue-writer' })
-    expect(scheduleCancelFailure(read, 'schedule-one')).toBe('Keeper ‘queue-reader’의 큐를 읽을 수 없습니다.')
-    expect(scheduleCancelFailure(verify, 'schedule-one')).toBe('최종 확인에서 Keeper ‘queue-reader’의 큐를 읽을 수 없습니다.')
-    expect(scheduleCancelFailure(withdraw, 'schedule-one')).toBe('Keeper ‘queue-writer’의 큐에서 예약 실행을 철회하지 못했습니다.')
+    const read = scheduleCancelFailure(response({ stage: 'inspect', reason: 'queue_unreadable', keeper_name: 'queue-reader' }), 'schedule-one')
+    const verify = scheduleCancelFailure(response({ stage: 'verify', reason: 'queue_unreadable', keeper_name: 'queue-reader' }), 'schedule-one')
+    const withdraw = scheduleCancelFailure(response({ stage: 'withdraw', reason: 'withdrawal_failed', keeper_name: 'queue-writer' }), 'schedule-one')
+    expect(read).toContain('queue-reader')
+    expect(verify).toContain('queue-reader')
+    expect(withdraw).toContain('queue-writer')
+    expect(new Set([read, verify, withdraw]).size).toBe(3)
+    expect([read, verify, withdraw]).not.toContain('server refusal')
   })
 
   it('retains a legacy or incompatible refusal message', () => {

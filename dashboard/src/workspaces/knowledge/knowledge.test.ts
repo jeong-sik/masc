@@ -1222,7 +1222,7 @@ describe('workspaces/knowledge', () => {
       expect(container.querySelector('[role="alert"]')).toBeNull()
     })
     expect(container.textContent).not.toContain('Lint 보고서 조회 실패')
-    expect(container.textContent).not.toContain('위키 검색 실패')
+    expect(container.textContent).not.toContain('Wiki 검색 실패')
   })
 
   it('keeps an index absence visible when an earlier Pages search succeeds late', async () => {
@@ -1444,7 +1444,7 @@ describe('workspaces/knowledge', () => {
 
     // Enter CAS Editor
     const editBtn = [...container.querySelectorAll('button')].find((b) =>
-      b.textContent?.includes('CAS 편집'),
+      b.textContent?.trim() === '편집',
     ) as HTMLButtonElement
     editBtn.click()
     await flushUi(2)
@@ -2585,7 +2585,7 @@ describe('workspaces/knowledge', () => {
     container.querySelector<HTMLButtonElement>('.md-master [role="listitem"] button')!.click()
     await flushUi(2)
     expect(shownPane()).toBe('detail')
-    buttonNamed('.md-detail', 'CAS 편집').click()
+    buttonNamed('.md-detail', '편집').click()
     await flushUi(2)
     buttonNamed('.md-detail', '취소').click()
     await flushUi(2)
@@ -2989,7 +2989,7 @@ describe('workspaces/knowledge', () => {
 
     expect(container.textContent).toContain('Ops Runbook')
     const writeButtons = [...container.querySelectorAll('button')].filter((b) =>
-      b.textContent?.includes('+ 새 페이지') || b.textContent?.includes('CAS 편집'),
+      b.textContent?.includes('+ 새 페이지') || b.textContent?.trim() === '편집',
     )
     expect(writeButtons).toHaveLength(0)
 
@@ -3116,7 +3116,7 @@ describe('workspaces/knowledge', () => {
     const searchForm = searchInput.closest('form')!
     searchForm.querySelector<HTMLButtonElement>('button[type="submit"]')!.click()
     await vi.waitFor(() => {
-      expect(container.textContent).toContain('위키 검색 실패')
+      expect(container.textContent).toContain('Wiki 검색 실패')
     })
   })
 

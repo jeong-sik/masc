@@ -65,7 +65,7 @@ it('keeps the valid side available to enlarge when the other frame is unusable',
   const read: ReadFrame = item => verifiedPng(item.side === 'previous' ? png.slice(0, -4) : png, item)
   render(html`<${DraftFrames} viewport="1x1" report=${report} read=${read} />`)
   fireEvent.click(screen.getByRole('button', { name: '검사 화면 비교' }))
-  expect(await screen.findByText(/이전 · 1 × 1 화면을 확인하지 못했어요/)).toBeTruthy()
+  expect(await screen.findByText(/이전 · 1 × 1 화면을 확인하지 못했습니다/)).toBeTruthy()
   expect(screen.getByRole('button', { name: '최근 · 1 × 1 확대' })).toBeTruthy()
   expect(screen.getAllByRole('img')).toHaveLength(1)
 })

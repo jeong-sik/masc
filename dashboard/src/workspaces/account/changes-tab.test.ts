@@ -27,7 +27,7 @@ function urlOf(input: RequestInfo | URL): string {
 }
 
 const EMPTY_TEXT = '접근을 바꾼 기록이 아직 없습니다.'
-const OLDER_TEXT = '이보다 오래된 기록은 서버의 authz.jsonl 에 있습니다'
+const OLDER_TEXT = '이보다 오래된 기록은 서버의 authz.jsonl에 있습니다'
 
 describe('Account → 접근 변경 tab', () => {
   let container: HTMLDivElement

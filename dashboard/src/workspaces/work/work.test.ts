@@ -2930,7 +2930,7 @@ describe('workspaces/work', () => {
 
     approvalReceipt = { settled: false, remembered: false }
     const retryApproval = [...container.querySelectorAll('button')].find((button) =>
-      button.textContent?.includes('승인 (Approve)'),
+      button.textContent?.trim() === '승인',
     )!
     retryApproval.click()
     await flushUi()
@@ -6479,6 +6479,6 @@ describe('workspaces/work', () => {
       url: '/api/v1/dashboard/gate/mode',
       body: { mode: 'always_allow' },
     })
-    expect(container.textContent).toContain('워크스페이스 Gate 모드: 모두 자동으로 허용합니다')
+    expect(container.textContent).toContain('작업 공간 Gate 모드: 모두 자동으로 허용합니다')
   })
 })

@@ -78,7 +78,7 @@ describe('Connector timeline links', () => {
     fireEvent.click(more)
     expect(view.getByRole('link', { name: label }).getAttribute('aria-current')).toBe('page')
     fireEvent.click(view.getByRole('button', { name: '닫기' }))
-    fireEvent.click(view.getByRole('link', { name: '키퍼' }))
+    fireEvent.click(view.getByRole('link', { name: 'Keepers' }))
     expect(routeAddress(currentRoute.peek())).toBe('/keepers')
   })
 

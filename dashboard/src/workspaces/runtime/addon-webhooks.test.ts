@@ -1098,7 +1098,7 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
     expect(bundle).toContain('masc-addon-worker signal-hub --config -')
     expect(bundle).toContain('"secret_env": "MASC_SECRET_GIT_WATCH"')
     expect(bundle).toContain('"inbound_token_env": "MASC_TOKEN_WS_IN"')
-    expect(bundle).toContain('stdin_pipe 는 파이프 입력 전용')
+    expect(bundle).toContain('stdin_pipe는 파이프 입력 전용')
     expect(bundle).not.toContain('"kind": "stdin_pipe"')
     expect(buildSignalBridgeCommand('port_knock', 'http://127.0.0.1:8935/api/v1/lane-webhooks/s/b', 'masc_v1', '[::1]:7001,7002')).toContain("nc -z -- '::1' '7001' && nc -z -- '::1' '7002'")
     const quotedCmd = buildSignalBridgeCommand('bluetooth', 'http://127.0.0.1:8935/api/v1/lane-webhooks/s/b', 'masc_v1', "AirPods's $(rm)\nrm -rf /")

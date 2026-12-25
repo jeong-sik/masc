@@ -1289,7 +1289,7 @@ describe('Proposal A+ Shell components', () => {
       kind: 'partial',
       message: expect.stringContaining('대기 기록 누락 1건'),
     })
-    expect(container.textContent).toContain('Awaiting Verifications (1 · 일부만 확인)')
+    expect(container.textContent).toContain('검증 대기 (1 · 일부만 확인)')
     expect(container.textContent).toContain('Review patch')
     expect(container.textContent).toContain('대기 기록 누락 1건')
 
@@ -1322,7 +1322,7 @@ describe('Proposal A+ Shell components', () => {
       await refreshPendingHitl(verifFetch as unknown as typeof fetch)
     })
     expect(effectiveHitlSourceStatus.value.verification).toMatchObject({ kind: 'recovered' })
-    expect(container.textContent).toContain('Awaiting Verifications (복구본 · 읽기 전용)')
+    expect(container.textContent).toContain('검증 대기 (복구본 · 읽기 전용)')
     expect(container.textContent).toContain('last durable snapshot')
     expect(container.textContent).not.toContain('Review patch')
 
@@ -1360,7 +1360,7 @@ describe('Proposal A+ Shell components', () => {
       await refreshPendingHitl(verifFetch as unknown as typeof fetch)
     })
     expect(effectiveHitlSourceStatus.value.verification).toEqual({ kind: 'ok' })
-    expect(container.textContent).not.toContain('Awaiting Verifications')
+    expect(container.textContent).not.toContain('검증 대기')
     vi.unstubAllGlobals()
   })
 

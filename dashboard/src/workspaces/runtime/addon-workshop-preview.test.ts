@@ -137,15 +137,15 @@ it('keeps a conflicting submission record visible without claiming nothing left 
   const disabled = activeRow.fields.workshop.delivery
   const conflict = { ...activeRow, fields: { ...activeRow.fields, publication: 'uploaded' } }
   const view = render(mount([conflict]))
-  expect(screen.queryByText(/전송하지 않아요/)).toBeNull()
-  expect(screen.getByText(/제출 설정과 전송 기록이 달라요/)).toBeTruthy()
+  expect(screen.queryByText(/전송하지 않습니다/)).toBeNull()
+  expect(screen.getByText(/제출 설정과 전송 기록이 다릅니다/)).toBeTruthy()
   expect(screen.getByText('서버 기록과 대조할 작업 번호').closest('details')?.textContent).toContain(activeRow.subject_id)
   expect(screen.getByText('조사·설계 검토 중')).toBeTruthy()
   const closed = { ...row, fields: { ...row.fields,
     workshop: { ...progress, delivery: { ...disabled, page: true } } } }
   view.rerender(mount([closed]))
   expect(screen.getByText('완성본 검수를 통과하지 못했습니다')).toBeTruthy()
-  expect(screen.getByText(/제출 설정과 전송 기록이 달라요/)).toBeTruthy()
+  expect(screen.getByText(/제출 설정과 전송 기록이 다릅니다/)).toBeTruthy()
   expect(screen.getByRole('button', { name: '전체 페이지 미리보기' })).toBeTruthy()
   expect(screen.queryByRole('link')).toBeNull()
   expect(screen.queryByLabelText('페이지와 서버 기록')).toBeNull()
@@ -160,7 +160,7 @@ it('keeps a conflicting submission record visible without claiming nothing left 
 it('keeps the original submission choice separate from the choice for new requests', () => {
   const view = render(mount([activeRow, row]))
   expect(screen.getByText('새 의뢰 · 서버 제출 켜짐')).toBeTruthy()
-  expect(screen.getByText(/진행 기록과 결과를 서버에 전송하지 않아요/)).toBeTruthy()
+  expect(screen.getByText(/진행 기록과 결과를 서버에 전송하지 않습니다/)).toBeTruthy()
   expect(screen.getByText(/종료한 작업 1건 · 제작본 1건/)).toBeTruthy()
   view.rerender(mount([row], instance, 'external_review_only'))
   expect(screen.getByRole('link', { name: /서버 작업 기록/ })).toBeTruthy()

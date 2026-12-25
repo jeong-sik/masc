@@ -261,7 +261,7 @@ describe('WikiTab authoring productivity UX', () => {
     )
     const editBtn = await vi.waitFor(() => {
       const btn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
-        b.textContent?.includes('CAS 편집'),
+        b.textContent?.trim() === '편집',
       )
       expect(btn).toBeDefined()
       return btn!
@@ -509,7 +509,7 @@ describe('WikiTab authoring productivity UX', () => {
 
     const editBtn = await vi.waitFor(() => {
       const btn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
-        b.textContent?.includes('CAS 편집'),
+        b.textContent?.trim() === '편집',
       )
       expect(btn).toBeDefined()
       return btn!
@@ -564,7 +564,7 @@ describe('WikiTab authoring productivity UX', () => {
     await chooseTag('core')
     const editBtn = await vi.waitFor(() => {
       const btn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
-        b.textContent?.includes('CAS 편집'),
+        b.textContent?.trim() === '편집',
       )
       expect(btn).toBeDefined()
       return btn!
@@ -613,7 +613,7 @@ describe('WikiTab authoring productivity UX', () => {
     await chooseTag('core')
     const editBtn = await vi.waitFor(() => {
       const btn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
-        b.textContent?.includes('CAS 편집'),
+        b.textContent?.trim() === '편집',
       )
       expect(btn).toBeDefined()
       return btn!
@@ -628,7 +628,7 @@ describe('WikiTab authoring productivity UX', () => {
     let pickerTrigger = container.querySelector<HTMLButtonElement>('[data-testid="wiki-embed-picker-trigger"]')
     if (!pickerTrigger) {
       const reopen = [...container.querySelectorAll<HTMLButtonElement>('button')]
-        .find((button) => button.textContent?.includes('CAS 편집') || button.textContent?.includes('새 페이지'))!
+        .find((button) => button.textContent?.trim() === '편집' || button.textContent?.includes('새 페이지'))!
       await act(async () => reopen.click())
       pickerTrigger = await vi.waitFor(() => {
         const trigger = container.querySelector<HTMLButtonElement>('[data-testid="wiki-embed-picker-trigger"]')

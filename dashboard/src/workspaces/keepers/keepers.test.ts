@@ -4648,7 +4648,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     })
     const view = render(html`<${KeeperWorkSandboxTab} keeperName="hermes" ownership=${{ kind: 'operator' }} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     await view.findByRole('heading', { name: '도구 호출 내역 (1)' })
-    expect(view.getByRole('heading', { name: 'Tool Stats (24h · 1 calls)' })).toBeTruthy()
+    expect(view.getByRole('heading', { name: '도구 호출 통계 (24시간 · 1회)' })).toBeTruthy()
     expect(view.container.textContent).not.toContain('recovered append error')
   })
 
@@ -7575,7 +7575,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     await waitFor(() => {
       expect(exactTurnReads).toEqual(['trace#1'])
       expect((chat.getByTestId('companion-turn-select') as HTMLSelectElement).value).toBe('trace#1')
-      expect(chat.container.textContent).toContain('Prompt Cache (4-Segment) · #1')
+      expect(chat.container.textContent).toContain('프롬프트 캐시 (4구간) · #1')
     })
     chat.unmount()
 
@@ -7751,7 +7751,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const contextTab = await chat.findByRole('tab', { name: '컨텍스트' })
     await waitFor(() => {
       expect(contextTab.getAttribute('aria-selected')).toBe('true')
-      expect(chat.container.textContent).toContain('Prompt Cache (4-Segment) · #1')
+      expect(chat.container.textContent).toContain('프롬프트 캐시 (4구간) · #1')
     })
     expect(requestedEndpoints).toContain(`/api/v1/keepers/${encodeURIComponent(keeper.name)}/turn-records?turn_ref=trace-c%231`)
     expect(requestedEndpoints.some((u) => u.includes('/tool-calls') || u.includes('/raw-traces'))).toBe(false)
@@ -7773,13 +7773,13 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     fireEvent.click(workerChat.container.querySelectorAll('[data-testid="chat-turn-cache-hit"]')[0]!)
     await waitFor(() => {
       expect(workerChat.getByRole('tab', { name: '컨텍스트' }).getAttribute('aria-selected')).toBe('true')
-      expect(workerChat.container.textContent).toContain('Prompt Cache (4-Segment) · #1')
+      expect(workerChat.container.textContent).toContain('프롬프트 캐시 (4구간) · #1')
     })
     oldestRetained = false
     fireEvent.click(workerChat.container.querySelectorAll('[data-testid="chat-turn-cache-hit"]')[0]!)
     await waitFor(() => {
       expect(workerChat.container.textContent).toContain('선택한 턴 기록이 없습니다')
-      expect(workerChat.container.textContent).not.toContain('Prompt Cache (4-Segment) · #')
+      expect(workerChat.container.textContent).not.toContain('프롬프트 캐시 (4구간) · #')
     })
     workerChat.unmount()
   })

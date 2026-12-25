@@ -84,8 +84,8 @@ describe('decoders', () => {
 
 describe('failure texts', () => {
   it('says a sandbox that is not running is about the Keeper, not an empty tree', () => {
-    expect(treeFailureText(error({ status: 503 }))).toContain('sandbox 가 떠 있지 않거나')
-    expect(fileFailureText(error({ status: 503 }))).toContain('sandbox 가 떠 있지 않거나')
+    expect(treeFailureText(error({ status: 503 }))).toContain('샌드박스가 떠 있지 않거나')
+    expect(fileFailureText(error({ status: 503 }))).toContain('샌드박스가 떠 있지 않거나')
   })
 
   it('tells the server starting up from a sandbox that is not running', () => {
@@ -277,7 +277,7 @@ describe('KeeperFilesTab', () => {
   it('shows a sandbox that is not running as a fact with a retry, not an empty tree', async () => {
     serve(() => ({ status: 503, body: { ok: false, error: "The Keeper's sandbox could not be read" } }))
     const view = render(html`<${KeeperFilesTab} keeperName="ocaml-dev" />`)
-    await waitFor(() => expect(view.getByTestId('files-tree-failed').textContent).toContain('sandbox 가 떠 있지 않거나'))
+    await waitFor(() => expect(view.getByTestId('files-tree-failed').textContent).toContain('샌드박스가 떠 있지 않거나'))
     expect(view.queryByTestId('files-tree-empty')).toBeNull()
   })
 

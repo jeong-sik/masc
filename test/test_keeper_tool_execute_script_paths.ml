@@ -7,14 +7,13 @@
    cwd and redirects ([Exec_policy.validate_shell_ir_paths]'s own
    [validate_path_value]). *)
 
-(* What the judge is asked for [text], in order: each path and whether it must
-   already be a directory. *)
+(* What the judge is asked for [text], in order. *)
 let asked_by text =
   match Masc_exec_bash_parser.Bash.parse_string text with
   | Masc_exec.Parsed.Parsed ir ->
     let asked = ref [] in
-    let judge ~requires_existing_dir path =
-      asked := (path, requires_existing_dir) :: !asked;
+    let judge path =
+      asked := path :: !asked;
       Ok ()
     in
     (match Execute_script_paths.judge_operands ~judge ir with
@@ -26,21 +25,14 @@ let asked_by text =
 
 let dest_test name expected text =
   Alcotest.test_case name `Quick (fun () ->
-      Alcotest.(check (list string)) name expected (List.map fst (asked_by text)))
+      Alcotest.(check (list string)) name expected (asked_by text))
 ;;
 
 let empty_test name text = dest_test name [] text
 
-let is_cd_test name expected text =
-  Alcotest.test_case name `Quick (fun () ->
-      Alcotest.(check (list bool)) name [ expected ] (List.map snd (asked_by text)))
-;;
-
 let suite =
   [ dest_test "cd literal target" [ "/tmp/t634/wt" ] "cd /tmp/t634/wt && dune build @runtest"
   ; dest_test "cd relative target" [ "/tmp/rel" ] "cd /tmp/rel && ls"
-  ; is_cd_test "cd target is flagged is_cd" true "cd /tmp/t634/wt && ls"
-  ; is_cd_test "mkdir target is not flagged is_cd" false "mkdir -p /tmp/t634/wt"
   ; dest_test "git -C target" [ "/tmp/wt" ] "git -C /tmp/wt status --short"
   ; dest_test "git worktree add target" [ "/tmp/wt" ] "git worktree add /tmp/wt"
   ; dest_test "git worktree add target ignores the trailing commit-ish" [ "/tmp/wt" ]
@@ -58,11 +50,10 @@ let suite =
 ;;
 
 (* judge_operands: the naming pass wired to a fake judge, so the pass
-   itself (walking argv/sh-costumed/pipeline/sequence IR, calling the
-   judge on every named destination and requiring [is_cd] to flip
-   [requires_existing_dir]) is exercised without touching the real
+   itself (walking argv/sh-costumed/pipeline/sequence IR and calling the
+   judge on every named destination) is exercised without touching the real
    filesystem whitelist. *)
-let fake_judge ~allowed_prefix ~requires_existing_dir:_ path =
+let fake_judge ~allowed_prefix path =
   if String.length path >= String.length allowed_prefix
      && String.sub path 0 (String.length allowed_prefix) = allowed_prefix
   then Ok ()
@@ -201,8 +192,7 @@ let argv_ir bin args =
     }
 ;;
 
-(* A real /tmp directory this suite creates, so the is_cd existence half
-   of the judge is exercised against ground truth rather than assumed. *)
+(* A real /tmp directory this suite creates. *)
 let with_tmp_scratch f =
   let root = Filename.temp_dir "masc_t1565" "" in
   Fun.protect ~finally:(fun () ->
@@ -236,10 +226,7 @@ let coupling_suite =
   ; coupling_test "plain argv cd outside allowlist is judged (workdir=None)"
       ~expect_ok:false
       (argv_ir "cd" [ "/etc" ])
-  ; coupling_test "plain argv cd to a missing /tmp directory is cwd_not_directory"
-      ~expect_ok:false
-      (argv_ir "cd" [ "/tmp/masc-t1565-must-not-exist" ])
-  ; coupling_test "plain argv cd to an existing /tmp directory passes (workdir=None)"
+  ; coupling_test "plain argv cd to a /tmp directory passes (workdir=None)"
       ~expect_ok:true
       (argv_ir "cd" [ "/tmp" ])
   ; (* The script lane answers the same judge through the re-opened
@@ -449,7 +436,7 @@ let test_a_shell_without_a_command_string_is_read_as_ksh_reads_it () =
 
 (* A substitution is expanded by the shell that wrote it, before the shell it
    is handed to starts: it is judged there, from that directory, once. *)
-let judged_by text = List.sort String.compare (List.map fst (asked_by text))
+let judged_by text = List.sort String.compare (asked_by text)
 
 let test_a_substitution_is_judged_once_where_it_is_written () =
   let levels = 12 in
@@ -468,9 +455,18 @@ let test_a_substitution_is_judged_once_where_it_is_written () =
     (judged_by "cd /tmp/a && ksh 'cd /tmp/b; echo' $(mkdir sub)")
 ;;
 
+(* [cd -] names no folder, so what a later step names is not under one
+   called [-]. *)
+let test_cd_back_names_no_folder () =
+  Alcotest.(check (list string))
+    "cd -"
+    [ "/tmp/a"; "b" ]
+    (judged_by "cd /tmp/a && cd - && mkdir b")
+;;
+
 let judged_argv bin args =
   let seen = ref [] in
-  let judge ~requires_existing_dir:_ path =
+  let judge path =
     seen := path :: !seen;
     Ok ()
   in
@@ -715,6 +711,7 @@ let shells_suite =
       test_a_shell_without_a_command_string_is_read_as_ksh_reads_it
   ; Alcotest.test_case "a substitution is judged once, where it is written" `Quick
       test_a_substitution_is_judged_once_where_it_is_written
+  ; Alcotest.test_case "cd back names no folder" `Quick test_cd_back_names_no_folder
   ; Alcotest.test_case "an option outside the table is read both ways" `Quick
       test_an_option_outside_the_table_is_read_both_ways
   ; Alcotest.test_case "both readings along handed words" `Quick
@@ -741,14 +738,6 @@ let two_stage_suite =
 
 let scratch_suite =
   [ Alcotest.test_case
-      "cd to a suite-created /tmp directory passes the existence half"
-      `Quick
-      (fun () ->
-        with_tmp_scratch (fun root ->
-            match Exec_policy.validate_shell_ir_paths ~extra_roots:[] (argv_ir "cd" [ root ]) with
-            | Ok () -> ()
-            | Error msg -> Alcotest.failf "cd %s must pass, got: %s" root msg))
-  ; Alcotest.test_case
       "mkdir destination under a suite-created /tmp directory is named and allowed"
       `Quick
       (fun () ->

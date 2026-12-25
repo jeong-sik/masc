@@ -5,10 +5,6 @@ type t =
       { path : string
       ; for_keeper_command : bool
       }
-  | Cwd_not_directory of
-      { path : string
-      ; hint : string option
-      }
 
 (* The rejected path is whatever the caller asked for, and a tool argument can
    carry a newline. The logs are line-delimited JSON, so one such rejection
@@ -25,11 +21,6 @@ let one_line path =
     path
 ;;
 
-let append_hint base = function
-  | None | Some "" -> base
-  | Some hint -> base ^ " " ^ hint
-;;
-
 let to_message = function
   | Path_outside_whitelist { path; for_keeper_command = true } ->
     Printf.sprintf
@@ -37,18 +28,9 @@ let to_message = function
       (one_line path)
   | Path_outside_whitelist { path; for_keeper_command = false } ->
     Printf.sprintf "Path blocked: %s (outside allowed directories)" (one_line path)
-  | Cwd_not_directory { path; hint } ->
-    let base =
-      Printf.sprintf
-        "cwd_not_directory: %s (directory does not exist under cwd; create or \
-         repair the sandbox repo/worktree first)"
-        (one_line path)
-    in
-    append_hint base hint
 ;;
 
 let message_prefix = function
   | Path_outside_whitelist _ -> "path blocked:"
-  | Cwd_not_directory _ -> "cwd_not_directory:"
 ;;
 

@@ -90,7 +90,7 @@ Claude Code·Codex 처럼 세션을 이어 쓰는 공식 클라이언트는 보�
 | `goal_verification.md` | `goal_verification_agent.ml` — metric 이 target 에 닿았나 | system. `lookup` 이 `proof` 안에 끼워짐 |
 | `fusion.judge.md` | `fusion/fusion_judge.ml` — 패널 답을 읽는 심판과, 앞 심판의 종합도 읽는 메타 심판 | system. 둘이 같은 `output` 슬롯을 공유 |
 | `candle_appraiser_grade.md`, `candle_appraiser_relation.md`, `candle_appraiser_weights.md` | Candle 보상의 기여 평가 | system / user |
-| `exec_policy.md`, `subset_rewrite.md` | Shell IR 정책 판정 및 재작성 | system |
+| `subset_rewrite.md` | Shell IR 재작성 | system |
 | `agent_core.md` | agent core 기본 프롬프트 슬롯 | system |
 | `tool_guidance.md`, `tool_help.md`, `mcp.tool_help.md` | 도구 사용 안내 및 도움말 텍스트 | 도구 설명 / 결과 보조 |
 | `keeper.autonomous.wake.txt` | 자율 깨우기 기본 입력 문구 | user |

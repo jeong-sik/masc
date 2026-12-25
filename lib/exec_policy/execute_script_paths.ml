@@ -31,13 +31,11 @@
    there is exactly one judge and one set of error messages, never a
    second containment rule invented here. *)
 
-type destination = { raw : string; is_cd : bool }
-(* [is_cd]: a cd target must already exist as a directory (the same
-   Cwd_not_directory parity a plain argv [cd] gets); write operands may
-   name not-yet-existing destinations (mkdir). *)
-
+(* A destination is a path as the command names it. Whether it exists is not
+   asked: an earlier step of the same line may make it, and the shell says so
+   when a folder is not there. *)
 type named =
-  | Destinations of destination list
+  | Destinations of string list
   | Outside_vocabulary  (* the box keeps judging this text *)
 
 let bin_name (bin : Masc_exec.Exec_program.t) : string =
@@ -89,6 +87,15 @@ let rec cd_operands = function
      | `Lit _ | `Glob_or_dynamic -> Ok (arg :: rest))
 ;;
 
+(* [cd -] goes back to the folder the shell was in before. Which one that is
+   does not stand in the word. *)
+let cd_target arg =
+  match classify_arg arg with
+  | `Lit "-" -> None
+  | `Lit target when not (looks_like_option target) -> Some target
+  | `Lit _ | `Glob_or_dynamic -> None
+;;
+
 let value_after_eq ~prefix (s : string) : string option =
   if String.starts_with ~prefix s
   then (
@@ -127,7 +134,7 @@ let git_attached_globals_non_path =
 ;;
 
 let git_worktree_subcommand_destinations ~is_add (args : Masc_exec.Shell_ir.arg list)
-    (acc : destination list)
+    (acc : string list)
   : named
   =
   let rec scan ~after_double_dash = function
@@ -150,7 +157,7 @@ let git_worktree_subcommand_destinations ~is_add (args : Masc_exec.Shell_ir.arg 
          (* [git worktree add <path> <commit-ish>] and [git worktree remove <path>]
             each name one filesystem path; any trailing positional argument on
             [add] is a commit-ish ref, not a destination. *)
-         Destinations (List.rev ({ raw = target; is_cd = false } :: acc)))
+         Destinations (List.rev (target :: acc)))
   in
   scan ~after_double_dash:false args
 ;;
@@ -173,10 +180,10 @@ let git_stage_destinations (args : Masc_exec.Shell_ir.arg list) : named =
              | `Lit target ->
                if looks_like_option target
                then Outside_vocabulary
-               else scan_globals ({ raw = target; is_cd = false } :: acc) rest))
+               else scan_globals (target :: acc) rest))
        | `Lit flag when String.starts_with ~prefix:"-C" flag && String.length flag > 2 ->
          let target = String.sub flag 2 (String.length flag - 2) in
-         scan_globals ({ raw = target; is_cd = false } :: acc) tl
+         scan_globals (target :: acc) tl
        | `Lit flag ->
          (match
             match value_after_eq ~prefix:"--git-dir=" flag with
@@ -186,7 +193,7 @@ let git_stage_destinations (args : Masc_exec.Shell_ir.arg list) : named =
           | Some target ->
             if String.equal target ""
             then Outside_vocabulary
-            else scan_globals ({ raw = target; is_cd = false } :: acc) tl
+            else scan_globals (target :: acc) tl
           | None ->
             if List.mem flag git_value_globals_non_path
             then (
@@ -236,7 +243,7 @@ let file_cmd_destinations ~is_mkdir ~allow_short_t
           | Some target ->
             if String.equal target ""
             then Outside_vocabulary
-            else collect ~after_double_dash ({ raw = target; is_cd = false } :: acc) tail
+            else collect ~after_double_dash (target :: acc) tail
           | None ->
             if String.equal s "--target-directory"
                || String.equal s "--output"
@@ -248,11 +255,11 @@ let file_cmd_destinations ~is_mkdir ~allow_short_t
                 (match classify_arg next with
                  | `Glob_or_dynamic -> Outside_vocabulary
                  | `Lit target ->
-                   collect ~after_double_dash ({ raw = target; is_cd = false } :: acc) rest))
+                   collect ~after_double_dash (target :: acc) rest))
             else if allow_short_t && String.starts_with ~prefix:"-t" s && String.length s > 2
             then (
               let target = String.sub s 2 (String.length s - 2) in
-              collect ~after_double_dash ({ raw = target; is_cd = false } :: acc) tail)
+              collect ~after_double_dash (target :: acc) tail)
             else if is_mkdir && (String.equal s "-m" || String.equal s "--mode")
             then (
               match tail with
@@ -262,16 +269,16 @@ let file_cmd_destinations ~is_mkdir ~allow_short_t
                  | `Glob_or_dynamic -> Outside_vocabulary
                  | `Lit _mode -> collect ~after_double_dash acc rest))
             else collect ~after_double_dash acc tail)
-       | `Lit s -> collect ~after_double_dash ({ raw = s; is_cd = false } :: acc) tail)
+       | `Lit s -> collect ~after_double_dash (s :: acc) tail)
   in
   collect ~after_double_dash:false [] args
 ;;
 
-let stage_extra_destinations (stage : Masc_exec.Shell_ir.simple) : destination list =
+let stage_extra_destinations (stage : Masc_exec.Shell_ir.simple) : string list =
   let cwd_dest =
     match stage.cwd with
     | None -> []
-    | Some scope -> [ { raw = Masc_exec.Path_scope.raw scope; is_cd = true } ]
+    | Some scope -> [ Masc_exec.Path_scope.raw scope ]
   in
   let redirect_dests =
     List.filter_map
@@ -281,7 +288,7 @@ let stage_extra_destinations (stage : Masc_exec.Shell_ir.simple) : destination l
           let raw = Masc_exec.Path_scope.raw scope in
           if Masc_exec.Path_scope.is_discard_sink scope || String.equal raw "/dev/null"
           then None
-          else Some { raw; is_cd = false }
+          else Some raw
         | Masc_exec.Redirect_scope.Fd_to_fd _ | Masc_exec.Redirect_scope.Literal _ -> None)
       stage.redirects
   in
@@ -295,11 +302,9 @@ let argv_stage_destinations (stage : Masc_exec.Shell_ir.simple) : named =
   if is_cd_stage stage then
     match cd_operands stage.args with
     | Ok [ arg ] ->
-      (match classify_arg arg with
-       | `Lit dest ->
-         if looks_like_option dest then Outside_vocabulary
-         else Destinations [ { raw = dest; is_cd = true } ]
-       | `Glob_or_dynamic -> Outside_vocabulary)
+      (match cd_target arg with
+       | Some target -> Destinations [ target ]
+       | None -> Outside_vocabulary)
     | Ok ([] | _ :: _ :: _) | Error () -> Outside_vocabulary
   else (
     match bin_base stage.bin with
@@ -312,7 +317,7 @@ let argv_stage_destinations (stage : Masc_exec.Shell_ir.simple) : named =
 
 let literal_file_cmd_destinations ~is_mkdir ~allow_short_t
     (args : Masc_exec.Shell_ir.arg list)
-  : destination list
+  : string list
   =
   let rec collect ~after_double_dash acc = function
     | [] -> List.rev acc
@@ -327,7 +332,7 @@ let literal_file_cmd_destinations ~is_mkdir ~allow_short_t
             | None -> value_after_eq ~prefix:"--output=" s
           with
           | Some target when not (String.equal target "") ->
-            collect ~after_double_dash ({ raw = target; is_cd = false } :: acc) tail
+            collect ~after_double_dash (target :: acc) tail
           | Some _ -> collect ~after_double_dash acc tail
           | None ->
             if String.equal s "--target-directory"
@@ -339,26 +344,23 @@ let literal_file_cmd_destinations ~is_mkdir ~allow_short_t
               | next :: rest ->
                 (match classify_arg next with
                  | `Lit target when not (looks_like_option target) ->
-                   collect ~after_double_dash ({ raw = target; is_cd = false } :: acc) rest
+                   collect ~after_double_dash (target :: acc) rest
                  | `Lit _ | `Glob_or_dynamic -> collect ~after_double_dash acc rest))
             else if allow_short_t && String.starts_with ~prefix:"-t" s && String.length s > 2
             then
-              collect
-                ~after_double_dash
-                ({ raw = String.sub s 2 (String.length s - 2); is_cd = false } :: acc)
-                tail
+              collect ~after_double_dash (String.sub s 2 (String.length s - 2) :: acc) tail
             else if is_mkdir && (String.equal s "-m" || String.equal s "--mode")
             then (
               match tail with
               | [] -> List.rev acc
               | _ :: rest -> collect ~after_double_dash acc rest)
             else collect ~after_double_dash acc tail)
-       | `Lit s -> collect ~after_double_dash ({ raw = s; is_cd = false } :: acc) tail)
+       | `Lit s -> collect ~after_double_dash (s :: acc) tail)
   in
   collect ~after_double_dash:false [] args
 ;;
 
-let literal_git_destinations (args : Masc_exec.Shell_ir.arg list) : destination list =
+let literal_git_destinations (args : Masc_exec.Shell_ir.arg list) : string list =
   let rec scan acc = function
     | [] -> List.rev acc
     | hd :: tl ->
@@ -373,10 +375,10 @@ let literal_git_destinations (args : Masc_exec.Shell_ir.arg list) : destination 
           | next :: rest ->
             (match classify_arg next with
              | `Lit target when not (looks_like_option target) ->
-               scan ({ raw = target; is_cd = false } :: acc) rest
+               scan (target :: acc) rest
              | `Lit _ | `Glob_or_dynamic -> scan acc rest))
        | `Lit flag when String.starts_with ~prefix:"-C" flag && String.length flag > 2 ->
-         scan ({ raw = String.sub flag 2 (String.length flag - 2); is_cd = false } :: acc) tl
+         scan (String.sub flag 2 (String.length flag - 2) :: acc) tl
        | `Lit flag ->
          (match
             match value_after_eq ~prefix:"--git-dir=" flag with
@@ -384,7 +386,7 @@ let literal_git_destinations (args : Masc_exec.Shell_ir.arg list) : destination 
             | None -> value_after_eq ~prefix:"--work-tree=" flag
           with
           | Some target when not (String.equal target "") ->
-            scan ({ raw = target; is_cd = false } :: acc) tl
+            scan (target :: acc) tl
           | Some _ | None ->
             if List.mem flag git_value_globals_non_path
             then (
@@ -396,18 +398,11 @@ let literal_git_destinations (args : Masc_exec.Shell_ir.arg list) : destination 
   scan [] args
 ;;
 
-let literal_stage_destinations (stage : Masc_exec.Shell_ir.simple) : destination list =
+let literal_stage_destinations (stage : Masc_exec.Shell_ir.simple) : string list =
   if is_cd_stage stage
   then (
     match cd_operands stage.args with
-    | Ok args ->
-      List.filter_map
-        (fun arg ->
-           match classify_arg arg with
-           | `Lit dest when not (looks_like_option dest) ->
-             Some { raw = dest; is_cd = true }
-           | `Lit _ | `Glob_or_dynamic -> None)
-        args
+    | Ok args -> List.filter_map cd_target args
     | Error () -> [])
   else (
     match bin_base stage.bin with
@@ -455,25 +450,18 @@ let shell_reading ~handed (written : Masc_exec.Shell_ir.simple)
 (* ------------------------------------------------------------------ *)
 (* The operand pass: one walk over the IR the gate already holds.      *)
 (* The caller supplies the judge, so this module never invents a       *)
-(* second whitelist, existence check or error message — it only names  *)
-(* destinations for [Exec_policy.validate_shell_ir_paths]'s own        *)
-(* [validate_path_value] to judge, the same function that already      *)
-(* judges cwd and redirect targets.                                    *)
+(* second whitelist or error message — it only names destinations for  *)
+(* [Exec_policy.validate_shell_ir_paths]'s own [validate_path_value]   *)
+(* to judge, the same function that already judges cwd and redirect    *)
+(* targets.                                                            *)
 (* ------------------------------------------------------------------ *)
 
-let judge_destinations
-    ~(judge : requires_existing_dir:bool -> string -> (unit, string) result)
-    (destinations : destination list)
-  : (unit, string) result
-  =
-  let rec go = function
-    | [] -> Ok ()
-    | d :: rest -> (
-      match judge ~requires_existing_dir:d.is_cd d.raw with
-      | Ok () -> go rest
-      | Error _ as err -> err)
-  in
-  go destinations
+let rec judge_destinations ~(judge : string -> (unit, string) result) = function
+  | [] -> Ok ()
+  | destination :: rest ->
+    (match judge destination with
+     | Ok () -> judge_destinations ~judge rest
+     | Error _ as err -> err)
 ;;
 
 (* Unnameable operands (a variable, a glob, a substitution, an
@@ -482,7 +470,7 @@ let judge_destinations
    narrows that gap for what it CAN name — it does not newly reject a
    class of commands the gate has always allowed through. *)
 let judge_named
-    ~(judge : requires_existing_dir:bool -> string -> (unit, string) result)
+    ~(judge : string -> (unit, string) result)
     (named : named)
   : (unit, string) result
   =
@@ -509,7 +497,7 @@ type handed =
   | Handed of Masc_exec.Shell_ir.arg Masc_exec.Shell_invocation.words
 
 let judge_operands
-    ~(judge : requires_existing_dir:bool -> string -> (unit, string) result)
+    ~(judge : string -> (unit, string) result)
     (ir : Masc_exec.Shell_ir.t)
   : (unit, string) result
   =
@@ -518,13 +506,8 @@ let judge_operands
     | Some prev when Filename.is_relative raw -> Filename.concat prev raw
     | Some _ | None -> raw
   in
-  let map_destinations ~effective_cwd ~mkdir_seen ds =
-    List.map
-      (fun d ->
-        { raw = resolve_against_cwd !effective_cwd d.raw
-        ; is_cd = d.is_cd && not !mkdir_seen
-        })
-      ds
+  let map_destinations ~effective_cwd ds =
+    List.map (resolve_against_cwd !effective_cwd) ds
   in
   (* [handed] is what an enclosing ksh hands to the last command of [node]:
      the arguments behind an operand it runs as a command line. They are
@@ -533,7 +516,6 @@ let judge_operands
   let rec walk
       ~(names : (Masc_exec.Shell_invocation.shell * taken_for) list)
       ~(effective_cwd : string option ref)
-      ~(mkdir_seen : bool ref)
       ~(handed : handed)
       (node : Masc_exec.Shell_ir.t)
     : (unit, string) result
@@ -551,10 +533,7 @@ let judge_operands
           ref (Some (resolve_against_cwd !effective_cwd (Masc_exec.Path_scope.raw scope)))
         | None -> effective_cwd
       in
-      let extras =
-        stage_extra_destinations written
-        |> map_destinations ~effective_cwd ~mkdir_seen
-      in
+      let extras = stage_extra_destinations written |> map_destinations ~effective_cwd in
       (match judge_destinations ~judge extras with
        | Error _ as err -> err
        | Ok () ->
@@ -563,23 +542,20 @@ let judge_operands
              Masc_exec.Shell_ir.subst_children_of_arg
              (written.Masc_exec.Shell_ir.args @ List.map snd written.Masc_exec.Shell_ir.env)
          in
-         (match
-            walk_subshells ~names ~parent_cwd:!stage_cwd ~parent_mkdir:!mkdir_seen subst_children
-          with
+         (match walk_subshells ~names ~parent_cwd:!stage_cwd subst_children with
           | Error _ as err -> err
           | Ok () ->
             let parent_cwd = !stage_cwd in
-            let parent_mkdir = !mkdir_seen in
             (match shell_reading ~handed:handed_words written with
              | Masc_exec.Shell_invocation.Script { script; shell = _; startup_file = _ }
              | Masc_exec.Shell_invocation.Shell
                  (Masc_exec.Shell_invocation.Command_string script) ->
-               walk_text ~names ~parent_cwd ~parent_mkdir script
+               walk_text ~names ~parent_cwd script
              | Masc_exec.Shell_invocation.Shell
                  (Masc_exec.Shell_invocation.Command_line { operand; behind }) ->
-               walk_line ~names ~parent_cwd ~parent_mkdir operand behind
+               walk_line ~names ~parent_cwd operand behind
              | Masc_exec.Shell_invocation.Shell (Masc_exec.Shell_invocation.Command_string_among args) ->
-               walk_arguments ~names ~parent_cwd ~parent_mkdir (Masc_exec.Shell_invocation.arguments args)
+               walk_arguments ~names ~parent_cwd (Masc_exec.Shell_invocation.arguments args)
              (* Two readings, neither inside the other. Which one the file
                 runs depends on the shell it is, and the walk takes that to be
                 the same wherever its name is called again down the line it
@@ -597,13 +573,9 @@ let judge_operands
                  (Masc_exec.Shell_invocation.Command_string_among_or_line
                    { shell; args; operand; behind }) ->
                let as_command_strings names =
-                 walk_arguments
-                   ~names
-                   ~parent_cwd
-                   ~parent_mkdir
-                   (Masc_exec.Shell_invocation.arguments args)
+                 walk_arguments ~names ~parent_cwd (Masc_exec.Shell_invocation.arguments args)
                in
-               let as_a_line names = walk_line ~names ~parent_cwd ~parent_mkdir operand behind in
+               let as_a_line names = walk_line ~names ~parent_cwd operand behind in
                (match List.assoc_opt shell names with
                 | Some A_shell_that_runs_a_line -> as_a_line names
                 | Some A_shell_that_runs_an_argument -> as_command_strings names
@@ -624,58 +596,46 @@ let judge_operands
                  | Outside_vocabulary ->
                    ( Outside_vocabulary
                    , Destinations
-                       (map_destinations
-                          ~effective_cwd:stage_cwd
-                          ~mkdir_seen
-                          (literal_stage_destinations stage)) )
+                       (map_destinations ~effective_cwd:stage_cwd (literal_stage_destinations stage))
+                   )
                  | Destinations ds ->
-                   let mapped =
-                     Destinations
-                       (map_destinations ~effective_cwd:stage_cwd ~mkdir_seen ds)
-                   in
+                   let mapped = Destinations (map_destinations ~effective_cwd:stage_cwd ds) in
                    mapped, mapped
                in
                (match judge_named ~judge check_named with
                 | Error _ as err -> err
                 | Ok () ->
-                  if String.equal (bin_base stage.bin) "mkdir"
-                  then mkdir_seen := true;
                   (if is_cd_stage stage then
                      match named with
-                     | Destinations [ d ] -> effective_cwd := Some d.raw
+                     | Destinations [ destination ] -> effective_cwd := Some destination
                      | Destinations _ | Outside_vocabulary -> effective_cwd := None);
                   Ok ()))))
     | Masc_exec.Shell_ir.Pipeline stages ->
-      walk_subshells_last ~names
-        ~parent_cwd:!effective_cwd
-        ~parent_mkdir:!mkdir_seen
-        ~handed
-        stages
+      walk_subshells_last ~names ~parent_cwd:!effective_cwd ~handed stages
     | Masc_exec.Shell_ir.Sequence { head; tail } ->
       (match tail with
-       | [] -> walk ~names ~effective_cwd ~mkdir_seen ~handed head
+       | [] -> walk ~names ~effective_cwd ~handed head
        | _ :: _ ->
-         (match walk ~names ~effective_cwd ~mkdir_seen ~handed:Nothing_handed head with
+         (match walk ~names ~effective_cwd ~handed:Nothing_handed head with
           | Error _ as err -> err
-          | Ok () -> walk_sequence ~names ~effective_cwd ~mkdir_seen ~handed (List.map snd tail)))
-  and walk_sequence ~names ~effective_cwd ~mkdir_seen ~handed = function
+          | Ok () -> walk_sequence ~names ~effective_cwd ~handed (List.map snd tail)))
+  and walk_sequence ~names ~effective_cwd ~handed = function
     | [] -> Ok ()
-    | [ last ] -> walk ~names ~effective_cwd ~mkdir_seen ~handed last
+    | [ last ] -> walk ~names ~effective_cwd ~handed last
     | part :: (_ :: _ as rest) ->
-      (match walk ~names ~effective_cwd ~mkdir_seen ~handed:Nothing_handed part with
-       | Ok () -> walk_sequence ~names ~effective_cwd ~mkdir_seen ~handed rest
+      (match walk ~names ~effective_cwd ~handed:Nothing_handed part with
+       | Ok () -> walk_sequence ~names ~effective_cwd ~handed rest
        | Error _ as err -> err)
   (* A text is judged from the cwd of the stage that runs it. *)
-  and walk_parsed ~names ~parent_cwd ~parent_mkdir ~handed = function
+  and walk_parsed ~names ~parent_cwd ~handed = function
     | Masc_exec.Parsed.Parsed sub_ir ->
-      walk ~names ~effective_cwd:(ref parent_cwd) ~mkdir_seen:(ref parent_mkdir) ~handed sub_ir
+      walk ~names ~effective_cwd:(ref parent_cwd) ~handed sub_ir
     | Masc_exec.Parsed.Too_complex _
     | Masc_exec.Parsed.Parse_error _
     | Masc_exec.Parsed.Parse_aborted _ -> Ok ()
-  and walk_text ~names ~parent_cwd ~parent_mkdir script =
+  and walk_text ~names ~parent_cwd script =
     walk_parsed ~names
       ~parent_cwd
-      ~parent_mkdir
       ~handed:Nothing_handed
       (Masc_exec_bash_parser.Bash.parse_string script)
   (* [operand "$@"]. The first word behind goes through the parser, which
@@ -690,7 +650,7 @@ let judge_operands
      what ksh makes of the words is not known, so [operand] and each word
      behind are judged as texts of their own, as for
      [Command_string_among]. *)
-  and walk_line ~names ~parent_cwd ~parent_mkdir operand behind =
+  and walk_line ~names ~parent_cwd operand behind =
     let line, handed =
       match Masc_exec.Shell_invocation.first behind with
       | None -> Masc_exec_bash_parser.Bash.parse_string operand, Nothing_handed
@@ -705,27 +665,27 @@ let judge_operands
         , Handed rest )
     in
     match line with
-    | Masc_exec.Parsed.Parsed _ -> walk_parsed ~names ~parent_cwd ~parent_mkdir ~handed line
+    | Masc_exec.Parsed.Parsed _ -> walk_parsed ~names ~parent_cwd ~handed line
     | Masc_exec.Parsed.Too_complex _
     | Masc_exec.Parsed.Parse_error _
     | Masc_exec.Parsed.Parse_aborted _ ->
-      (match walk_text ~names ~parent_cwd ~parent_mkdir operand with
+      (match walk_text ~names ~parent_cwd operand with
        | Ok () ->
-         walk_arguments ~names ~parent_cwd ~parent_mkdir (Masc_exec.Shell_invocation.arguments behind)
+         walk_arguments ~names ~parent_cwd (Masc_exec.Shell_invocation.arguments behind)
        | Error _ as err -> err)
-  and walk_arguments ~names ~parent_cwd ~parent_mkdir = function
+  and walk_arguments ~names ~parent_cwd = function
     | [] -> Ok ()
     | arg :: rest ->
       (match
          match Masc_exec.Shell_ir.literal_text arg with
-         | Some text -> walk_text ~names ~parent_cwd ~parent_mkdir text
+         | Some text -> walk_text ~names ~parent_cwd text
          | None -> Ok ()
        with
-       | Ok () -> walk_arguments ~names ~parent_cwd ~parent_mkdir rest
+       | Ok () -> walk_arguments ~names ~parent_cwd rest
        | Error _ as err -> err)
-  and walk_subshells ~names ~parent_cwd ~parent_mkdir stages =
-    walk_subshells_last ~names ~parent_cwd ~parent_mkdir ~handed:Nothing_handed stages
-  and walk_subshells_last ~names ~parent_cwd ~parent_mkdir ~handed = function
+  and walk_subshells ~names ~parent_cwd stages =
+    walk_subshells_last ~names ~parent_cwd ~handed:Nothing_handed stages
+  and walk_subshells_last ~names ~parent_cwd ~handed = function
     | [] -> Ok ()
     | stage :: rest ->
       let handed_here =
@@ -733,16 +693,9 @@ let judge_operands
         | [] -> handed
         | _ :: _ -> Nothing_handed
       in
-      (match
-         walk
-           ~names
-           ~effective_cwd:(ref parent_cwd)
-           ~mkdir_seen:(ref parent_mkdir)
-           ~handed:handed_here
-           stage
-       with
-       | Ok () -> walk_subshells_last ~names ~parent_cwd ~parent_mkdir ~handed rest
+      (match walk ~names ~effective_cwd:(ref parent_cwd) ~handed:handed_here stage with
+       | Ok () -> walk_subshells_last ~names ~parent_cwd ~handed rest
        | Error _ as err -> err)
   in
-  walk ~names:[] ~effective_cwd:(ref None) ~mkdir_seen:(ref false) ~handed:Nothing_handed ir
+  walk ~names:[] ~effective_cwd:(ref None) ~handed:Nothing_handed ir
 ;;

@@ -55,18 +55,6 @@ let test_binding_again_keeps_the_agent () =
       (after = { before with capabilities = [ "updated" ]; last_seen = after.last_seen }))
 ;;
 
-(* --- State Consistency Tests --- *)
-
-(* --- Concurrency Simulation Tests --- *)
-
-(* --- Recovery & Edge Condition Tests --- *)
-
-(* --- Event Log Verification --- *)
-
-(* ============================================================ *)
-(* Heartbeat & Zombie Detection Tests                           *)
-(* ============================================================ *)
-
 let test_workspace_bootstrap_preserves_backend_state () =
   with_memory_test_env (fun config ->
     ignore (Workspace.init config ~agent_name:None);
@@ -92,10 +80,6 @@ let test_workspace_bootstrap_preserves_backend_state () =
     Alcotest.(check int) "state preserved" 41 state.message_seq;
     Alcotest.(check int) "backlog preserved" 7 saved_backlog.version
   )
-
-(* ============================================================ *)
-(* Reset & Cleanup Tests                                        *)
-(* ============================================================ *)
 
 let test_reset_preserves_link_targets_and_recreates_nested_writers () =
   Eio_main.run @@ fun env ->

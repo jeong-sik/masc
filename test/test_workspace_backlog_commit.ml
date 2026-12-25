@@ -1,14 +1,6 @@
 open Masc
 open Test_workspace_fixture
 
-(* ============================================================ *)
-(* Input Validation Tests                                       *)
-(* ============================================================ *)
-
-(* ============================================================ *)
-(* Unicode & Internationalization Tests                         *)
-(* ============================================================ *)
-
 let check_backlog_copies_use_compact_utf8 config =
   ignore (Masc_test_deps.add_task config ~title:"공유 JSON" ~priority:1
     ~description:"initial");

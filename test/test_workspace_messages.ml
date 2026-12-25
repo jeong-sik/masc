@@ -297,13 +297,6 @@ let test_broadcast_replaces_terminal_task_cache_desync () =
   let _ = Workspace.reset config in
   Unix.rmdir tmp_dir
 
-(* ============================================================ *)
-(* Edge Case & Error Case Tests                                  *)
-(* ============================================================ *)
-
-(* Helper to create fresh test environment.
-   Eio context + Fs_compat.set_fs are set up in the top-level runner,
-   so Workspace.default_config gets FileSystem backend. *)
 let test_lifecycle_messages_are_typed () =
   with_test_env (fun config ->
     let join_result = Workspace.bind_session config ~agent_name:"gemini" ~capabilities:[] () in

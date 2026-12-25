@@ -17,8 +17,6 @@ let test_add_task_uses_archive_max_id () =
     let created = Masc_test_deps.add_task config ~title:"Archive Test" ~priority:1 ~description:"" in
     Alcotest.(check string) "uses archive max id" "task-006" created.task_id)
 
-(* --- Task Edge Cases --- *)
-
 let test_complete_by_wrong_agent () =
   with_test_env (fun config ->
     let _ = Masc_test_deps.add_task config ~title:"Test" ~priority:1 ~description:"" in
@@ -92,17 +90,6 @@ let test_one_task_moves_without_the_others () =
          task.id, Masc_domain.task_status_to_string task.task_status)
        |> List.sort compare))
 
-(* --- Portal Edge Cases --- *)
-
-
-
-
-(* ============================================================ *)
-(* Robustness Tests - Boundary Values & State Consistency       *)
-(* ============================================================ *)
-
-(* --- Boundary Value Tests --- *)
-
 let test_a_task_is_stored_as_given () =
   with_test_env (fun config ->
     let given =
@@ -119,8 +106,6 @@ let test_a_task_is_stored_as_given () =
        |> List.map (fun (task : Masc_domain.task) ->
          task.title, task.priority, task.description))
   )
-
-(* === verification-required done guard === *)
 
 let test_default_task_done_requires_verification_submission () =
   with_test_env (fun config ->

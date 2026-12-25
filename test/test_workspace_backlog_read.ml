@@ -183,6 +183,8 @@ let test_fd_pressure_exn_classification () =
    ([Workspace_utils.read_json_doc] answers absence with [Ok None]). *)
 let decode_complaint = "backlog decode failed for"
 
+(* An absent backlog and a malformed one demand different operator actions, so
+   the read must not report the first as the second (#29562). *)
 let test_absent_backlog_is_not_reported_as_malformed () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);

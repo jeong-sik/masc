@@ -100,26 +100,6 @@ let with_memory_test_env f =
     Unix.rmdir tmp_dir;
     raise e
 
-(* ============================================================ *)
-(* Message Edge Cases                                           *)
-(* ============================================================ *)
-
-(* ============================================================ *)
-(* Stress Tests (Simulated)                                     *)
-(* ============================================================ *)
-
-(* ============================================================ *)
-(* Portal Advanced Tests                                        *)
-(* ============================================================ *)
-
-
-
-(* ============================================================ *)
-(* Security Tests (v2.1) - XSS Prevention                       *)
-(* ============================================================ *)
-
-(* === Board Admin Tests === *)
-
 let test_agent_a = "agent-test-alpha"
 
 let find_task config task_id =
@@ -149,16 +129,6 @@ let keeper_meta_for_self_filter agent_name =
   match Masc_test_deps.meta_of_json_fixture json with
   | Ok meta -> meta
   | Error err -> Alcotest.fail ("keeper_meta_for_self_filter failed: " ^ err)
-
-(* === Idle loop stop signal tests === *)
-
-(* #26123 stopped the runtime choosing the agent's next tool, and the prose
-   "STOP calling keeper_tasks_list" went with it. The listing states what is
-   there and leaves the next call to the caller; the sibling test below already
-   reads the typed variant for an empty claim pool. Assert the fact and assert
-   the prescription stays out, so re-adding it fails here. *)
-(* An absent backlog and a malformed one demand different operator actions, so
-   the read must not report the first as the second (#29562). *)
 
 let temp_workspace_dir () =
   let dir =

@@ -1,8 +1,6 @@
 open Masc
 open Test_workspace_fixture
 
-(* === Completion side effects are state-keyed === *)
-
 (* Records done-hook dispatch targets while [f] runs, restoring the previous
    hook.  Observes [hebbian_on_task_done_fn] because it receives the assignee
    the completion side effects are keyed on. *)
@@ -392,10 +390,6 @@ let test_verdict_rejects_blank_rejection_reason () =
     | Some { task_status = Masc_domain.AwaitingVerification { assignee; _ }; _ }
       when String.equal assignee test_agent_a -> ()
     | _ -> Alcotest.fail "refused verdict mutated the verification state")
-
-(* ============================================================ *)
-(* Lifecycle Bug Fix Tests (#1655)                               *)
-(* ============================================================ *)
 
 (** Read today's event log and return all lines *)
 let read_event_log config =

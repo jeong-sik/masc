@@ -2443,6 +2443,9 @@ let test_a_dead_servers_containers_are_swept_once_the_engine_answers () =
     Fake.set_up state.home false;
     let result = reconcile config directory in
     let refused_attempt = declared_instance config "observer" |> text "instance_id" in
+    (* A pass keeps a worker whose run has not ended, so the next one retires
+       this attempt only after its run has. *)
+    await_failed_start clock config refused_attempt;
     check int "the sweep was asked once, while the engine was down" 1 !(state.sweeps);
     check bool "the unreachable engine is reported as an issue of this beat" true
       (values "issues" result <> []);

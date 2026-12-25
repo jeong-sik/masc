@@ -246,7 +246,6 @@ let parse ~(then_word : word_behind option) (source : string)
           | Bash_subset.MIXED_WORD _
           | Bash_subset.UNKNOWN_WORD
           | Bash_subset.HEREDOC_LITERAL _
-          | Bash_subset.DEV_NULL
           | Bash_subset.FD_REDIRECT _
           | Bash_subset.FILE_REDIRECT_OP _
           | Bash_subset.PIPE

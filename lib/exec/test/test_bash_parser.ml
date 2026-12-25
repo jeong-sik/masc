@@ -948,7 +948,32 @@ let test_literal_text () =
   assert (Shell_ir.literal_text (first_argument "/tmp/*") = None);
   assert (Shell_ir.literal_text (first_argument "'/tmp/'*") = None);
   assert (Shell_ir.literal_text (first_argument "$(echo a)") = None);
-  assert (Shell_ir.literal_text (first_argument "'a'$(echo b)") = None)
+  assert (Shell_ir.literal_text (first_argument "'a'$(echo b)") = None);
+  assert (Shell_ir.literal_text (first_argument "app/[id]/page.tsx") = Some "app/[id]/page.tsx");
+  assert (Shell_ir.literal_text (first_argument "a\\b") = Some "a\\b")
+
+let test_text_the_shell_reads () =
+  List.iter
+    (fun word -> assert (Shell_ir.has_text_the_shell_reads (first_argument word)))
+    [ "[a]"; "[a]\"b\""; "[a]'b'"; "'a'[b]"; "a\\b"; "#a"; "#'a'" ];
+  List.iter
+    (fun word -> assert (not (Shell_ir.has_text_the_shell_reads (first_argument word))))
+    [ "a"; "'[a]'"; "\"[a]\""; "'a\\b'"; "'#a'"; "a#b"; "a'[b]'"; "/dev/null" ]
+
+let test_a_joined_descriptor_ends_its_word () =
+  List.iter
+    (fun line -> assert (Bash.parse_string line = Parsed.Too_complex `Redirect))
+    [ "ls >&1a"; "ls 2>&1a"; "ls <&0a"; "ls >&1'a'"; "ls 02>&1"; "ls 02>a" ];
+  List.iter
+    (fun line ->
+       match Bash.parse_string line with
+       | Parsed.Parsed _ -> ()
+       | _ -> assert false)
+    [ "ls >&1"; "ls 2>&1"; "ls 2>&1 a"; "ls 2>&1|cat"; "ls 2>&1;ls"; "ls >&12" ]
+
+let test_dev_null_is_a_word_like_any_other () =
+  let argument = first_argument "'/dev/null'a" in
+  assert (Shell_ir.literal_text argument = Some "/dev/nulla")
 
 let () =
   test_ls_single_command ();
@@ -1054,4 +1079,7 @@ let () =
   test_then_unknown_word_is_no_program_name ();
   test_then_unknown_word_is_no_redirect_target ();
   test_literal_text ();
+  test_text_the_shell_reads ();
+  test_a_joined_descriptor_ends_its_word ();
+  test_dev_null_is_a_word_like_any_other ();
   print_endline "[test_bash_parser] all tests passed"

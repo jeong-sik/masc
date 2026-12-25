@@ -293,6 +293,30 @@ let of_json = function
   | _ -> invalid "cost row" "must be a JSON object"
 ;;
 
+type cost_reporting =
+  | Cost_complete
+  | Cost_incomplete
+
+let cost_reporting_of_json json =
+  let field name =
+    match json with
+    | `Assoc fields -> List.assoc_opt name fields
+    | _ -> None
+  in
+  match field "cost_usd_source" with
+  | Some (`String "computed") -> Cost_complete
+  | Some _ | None ->
+    (match field "cost_status_reason" with
+     | Some (`String ( "agent_core_reported_cost" | "no_billable_tokens" )) ->
+       Cost_complete
+     | Some _ -> Cost_incomplete
+     | None ->
+       (match field "cost_usd" with
+        | Some (`Float amount) when amount <> 0.0 -> Cost_complete
+        | Some (`Int amount) when amount <> 0 -> Cost_complete
+        | Some _ | None -> Cost_incomplete))
+;;
+
 let reserved_fields =
   [ "agent"
   ; "task_id"

@@ -103,5 +103,14 @@ val to_json :
 val of_json : Yojson.Safe.t -> (t, decode_error) result
 (** Decode only the current row contract. *)
 
+(** Whether the runtime said what the row's reading cost. A reading that came
+    without a cost is written as [cost_usd = 0.0], an amount that adds
+    nothing, and the same row says that the cost was not reported. *)
+type cost_reporting =
+  | Cost_complete
+  | Cost_incomplete
+
+val cost_reporting_of_json : Yojson.Safe.t -> cost_reporting
+
 val store_of_masc_root : string -> Dated_jsonl.t
 val store_of_base_path : base_path:string -> Dated_jsonl.t

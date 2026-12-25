@@ -1,7 +1,9 @@
 (** Ordered HITL intake compatibility, not authorization. The durable Gate
     journal still owns every exact one-shot grant. A singleton preserves the
-    existing rejection, recovery and model-issued paths. Multiple members
-    must be fresh approved nonterminal host replays with one reply partition.
+    existing rejection and recovery paths. Multiple members must be fresh
+    approvals of one kind with one reply partition: nonterminal host replays,
+    or reviewed calls that the Keeper makes itself
+    ([Scoped_review_laws.may_share]).
     An unrouted partition has no reply destination; it invents none. *)
 
 type t
@@ -17,6 +19,7 @@ type singleton_reason =
 type join_error =
   | Duplicate_resolution of string
   | Different_reply_partitions
+  | Different_kinds
   | Different_scope
   | Invalid_workspace of Config_dir_resolver.canonical_base_path_error
   | Single_only of { approval_id : string; reason : singleton_reason }
@@ -29,6 +32,10 @@ val resolutions : t -> Keeper_event_queue.hitl_resolution list
 val singleton_resolution : t -> Keeper_event_queue.hitl_resolution option
 (** Returns no representative for a multiple-resolution batch. In particular,
     it must never supply the first approval's grant to the provider. *)
+
+val reviewed_calls : t -> bool
+(** Several approvals of calls that the Keeper makes itself. The host starts
+    none of them. *)
 
 val validate_scope :
   base_path:string -> keeper_name:string -> t -> (unit, join_error) result

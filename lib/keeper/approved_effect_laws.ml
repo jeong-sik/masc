@@ -1,4 +1,12 @@
 
+(** val negb : bool -> bool **)
+
+let negb = function
+| true -> false
+| false -> true
+
+
+
 type 'result progress =
 | Unspent
 | Spent of 'result option
@@ -69,6 +77,11 @@ type fate =
 | Done
 | Close
 | Wait
+
+(** val keeps_unused : bool -> bool -> bool -> bool **)
+
+let keeps_unused goes_on used_one first =
+  (||) ((||) goes_on used_one) (negb first)
 
 (** val after_the_turn : 'a1 progress -> 'a2 maker -> bool -> fate **)
 

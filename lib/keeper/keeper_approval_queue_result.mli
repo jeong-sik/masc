@@ -162,16 +162,19 @@ type exact_request_lookup =
 
 type continuation_readiness =
   | Continuation_waiting_for_replay
+  | Continuation_left_for_next_turn
   | Continuation_ready of string option
 (** [Continuation_ready None] is a rejection, which needs no replay or tool
     name. An approval is ready with its tool name once nothing more comes of it
     ([Approved_effect_laws.after_the_turn]): the result of the host's call is
     durable, or the approval was for a call the Keeper makes itself and the
-    turn that was told is over. *)
+    turn that was told is over. [Continuation_left_for_next_turn] is an unused
+    approval of such a call that a later turn can still use. *)
 
 type continuation_projection_result =
   | Continuation_projection_recorded
   | Continuation_projection_not_ready
+  | Continuation_projection_left_for_next_turn
 
 type grant_consumption =
   | Consumption_committed of Keeper_approval.Audit.receipt

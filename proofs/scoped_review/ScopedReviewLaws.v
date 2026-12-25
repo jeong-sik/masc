@@ -8,7 +8,7 @@
     Whether the judge model answers well is not decided here. What is decided is
     when its answer counts. *)
 
-From Stdlib Require Import List Bool Arith.
+From Stdlib Require Import List Bool Arith Permutation.
 Import ListNotations.
 
 (** ---- What is decided ---- *)
@@ -160,6 +160,33 @@ Definition attempt {receipt problem : Type} (look : unit -> standing)
       | None => Runs r
       end
     end
+  end.
+
+(** What a decided approval lets happen, and who does it. The host makes a
+    [Host_call] when the turn starts. A [Host_post] is the last word of its
+    turn. The Keeper makes a [Reviewed_call] itself, in the turn that is told of
+    the approval. [Unnamed_call]: any other call that the Keeper makes. *)
+Inductive errand := Host_call | Host_post | Reviewed_call | Unnamed_call.
+
+(** Whether one turn may take both approvals. *)
+Definition may_share (first next : errand) : bool :=
+  match first, next with
+  | Host_call, Host_call | Reviewed_call, Reviewed_call => true
+  | Host_call, (Host_post | Reviewed_call | Unnamed_call)
+  | Reviewed_call, (Host_call | Host_post | Unnamed_call)
+  | (Host_post | Unnamed_call), _ => false
+  end.
+
+(** A turn can hold several approvals, and a call is tried on each until one
+    of them answers. [passes_by]: this approval does not answer the call. When
+    all pass by, the call goes the way of one without an approval. *)
+Fixpoint first_answer {result : Type} (passes_by : result -> bool)
+    (tries : list (unit -> result)) (without : unit -> result) : result :=
+  match tries with
+  | [] => without tt
+  | this :: rest =>
+    let answer := this tt in
+    if passes_by answer then first_answer passes_by rest without else answer
   end.
 
 (** ---- Who answers ---- *)
@@ -575,6 +602,254 @@ Proof.
   exists who. exact In_.
 Qed.
 
+(** ---- Several approvals in one turn ---- *)
+
+(** Approvals that share a turn are all of one kind, and the two kinds that can
+    be taken together do share one. *)
+Theorem a_shared_turn_has_one_kind : forall first next,
+  may_share first next = true <->
+  first = next /\ (first = Host_call \/ first = Reviewed_call).
+Proof. intros [] []; simpl; intuition discriminate. Qed.
+
+(** The answer comes from the first approval that does not pass by. *)
+Theorem the_first_answer_counts :
+  forall (result : Type) (passes_by : result -> bool) tries without answer,
+  first_answer passes_by tries without = answer ->
+  (exists before this after, tries = before ++ this :: after /\
+     this tt = answer /\ passes_by answer = false /\
+     Forall (fun one => passes_by (one tt) = true) before) \/
+  (Forall (fun one => passes_by (one tt) = true) tries /\ without tt = answer).
+Proof.
+  intros result passes_by tries without answer.
+  induction tries as [|this rest IH]; simpl; intro H.
+  - right. auto.
+  - destruct (passes_by (this tt)) eqn:P.
+    + destruct (IH H) as [(before & one & after & -> & Is & Stops & Passed)|[Passed Is]].
+      * left. exists (this :: before), one, after. repeat split; auto.
+      * right. split; auto.
+    + left. exists [], this, rest. subst answer. repeat split; auto.
+Qed.
+
+Section Several_calls.
+  Variables approval call : Type.
+  Variable same_approval : approval -> approval -> bool.
+  Variable same_call : call -> call -> bool.
+  Hypothesis same_approval_is : forall a b, same_approval a b = true <-> a = b.
+  Hypothesis same_call_is : forall a b, same_call a b = true <-> a = b.
+  (** The call that an approval was given for. *)
+  Variable given_for : approval -> call.
+
+  Definition used_up (used : list approval) (a : approval) : bool :=
+    existsb (same_approval a) used.
+
+  (** One approval of the turn is tried on a call: [attempt], where a look
+      compares the call with the one that was approved. *)
+  Definition on_approval (used : list approval) (c : call) (a : approval) :
+      unit -> verdict approval Empty_set :=
+    fun _ =>
+      let look := fun _ : unit =>
+        if same_call (given_for a) c then Eligible else Ineligible in
+      attempt look (fun _ => if used_up used a then Spent_before else Spent_now a) look.
+
+  Definition not_for_this_call (v : verdict approval Empty_set) : bool :=
+    match v with
+    | Refused (Not_applicable | Changed) => true
+    | Refused Not_verified | Runs _ | Unavailable _ => false
+    end.
+
+  (** The turn holds [held] and makes the call [c]. *)
+  Definition makes (held used : list approval) (c : call) : verdict approval Empty_set :=
+    first_answer not_for_this_call (map (on_approval used c) held)
+      (fun _ => Refused Not_applicable).
+
+  (** The calls of a turn, in the order in which the model makes them. The
+      result lists the approval that each one ran on. *)
+  Fixpoint makes_all (held used : list approval) (calls : list call) :
+      list (option approval) :=
+    match calls with
+    | [] => []
+    | c :: rest =>
+      match makes held used c with
+      | Runs a => Some a :: makes_all held (a :: used) rest
+      | Refused _ | Unavailable _ => None :: makes_all held used rest
+      end
+    end.
+
+  Definition good (used : list approval) (c : call) (a : approval) : bool :=
+    same_call (given_for a) c && negb (used_up used a).
+
+  Lemma on_approval_is used c a :
+    on_approval used c a tt =
+    if good used c a then Runs a
+    else if same_call (given_for a) c then Refused Not_applicable else Refused Changed.
+  Proof.
+    unfold on_approval, attempt, good.
+    destruct (same_call (given_for a) c); simpl; [|reflexivity].
+    destruct (used_up used a); reflexivity.
+  Qed.
+
+  Lemma makes_finds held used c :
+    makes held used c =
+    match find (good used c) held with
+    | Some a => Runs a
+    | None => Refused Not_applicable
+    end.
+  Proof.
+    unfold makes. induction held as [|a held IH]; [reflexivity|].
+    cbn [map first_answer find]. rewrite on_approval_is.
+    destruct (good used c a); [reflexivity|].
+    destruct (same_call (given_for a) c); exact IH.
+  Qed.
+
+  Lemma used_up_is used a : used_up used a = true <-> In a used.
+  Proof.
+    unfold used_up. rewrite existsb_exists. split.
+    - intros (b & Used & Same). apply same_approval_is in Same. now subst.
+    - intro Used. exists a. split; [exact Used|]. now apply same_approval_is.
+  Qed.
+
+  (** A call runs only on an approval that this turn holds, that was given for
+      this very call, and that no call used before. *)
+  Theorem a_call_runs_on_its_own_approval : forall held used c a,
+    makes held used c = Runs a ->
+    In a held /\ given_for a = c /\ ~ In a used.
+  Proof.
+    intros held used c a. rewrite makes_finds.
+    destruct (find (good used c) held) as [b|] eqn:Found; [|discriminate].
+    injection 1 as ->. apply find_some in Found. destruct Found as [Held Good].
+    unfold good in Good. apply andb_true_iff in Good. destruct Good as [Its New].
+    split; [exact Held|]. split; [now apply same_call_is|].
+    intro Used. apply used_up_is in Used. rewrite Used in New. discriminate.
+  Qed.
+
+  (** Once the approvals of a call are used up, the same call is asked about
+      again, whatever else the turn holds. *)
+  Theorem the_same_call_again_is_asked_anew : forall held used c,
+    (forall a, In a held -> given_for a = c -> In a used) ->
+    makes held used c = Refused Not_applicable.
+  Proof.
+    intros held used c Gone. rewrite makes_finds.
+    destruct (find (good used c) held) as [a|] eqn:Found; [|reflexivity].
+    apply find_some in Found. destruct Found as [Held Good].
+    unfold good in Good. apply andb_true_iff in Good. destruct Good as [Its New].
+    apply same_call_is in Its. apply Gone, used_up_is in Its; [|exact Held].
+    rewrite Its in New. discriminate.
+  Qed.
+
+  Definition ran (results : list (option approval)) : list approval :=
+    flat_map (fun one => match one with Some a => [a] | None => [] end) results.
+
+  (** However many calls the turn makes, each of its approvals runs at most
+      one of them. *)
+  Theorem each_approval_runs_at_most_one_call : forall held calls used,
+    NoDup (ran (makes_all held used calls)) /\
+    (forall a, In a (ran (makes_all held used calls)) -> In a held /\ ~ In a used).
+  Proof.
+    intros held calls. induction calls as [|c rest IH]; intro used; cbn [makes_all].
+    - split; [constructor|intros a []].
+    - destruct (makes held used c) as [a|why|p] eqn:Made; cbn [ran flat_map app].
+      + destruct (IH (a :: used)) as [Once Mine].
+        destruct (a_call_runs_on_its_own_approval _ _ _ _ Made) as (Held & _ & New).
+        split.
+        * constructor; [|exact Once]. intro Again.
+          destruct (Mine _ Again) as [_ Unused]. apply Unused. now left.
+        * intros b [<-|Later]; [auto|]. destruct (Mine _ Later) as [H Unused].
+          split; [exact H|]. intro Used. apply Unused. now right.
+      + exact (IH used).
+      + destruct p.
+  Qed.
+
+  Definition waiting (held used : list approval) (c : call) : nat :=
+    length (filter (good used c) held).
+
+  Definition times (c : call) (calls : list call) : nat :=
+    length (filter (fun one => same_call one c) calls).
+
+  Lemma good_after used c a b :
+    good (a :: used) c b = good used c b && negb (same_approval b a).
+  Proof.
+    unfold good, used_up. cbn [existsb]. rewrite negb_orb.
+    destruct (same_call _ _), (same_approval b a), (existsb _ _); reflexivity.
+  Qed.
+
+  Lemma waiting_after held used c a :
+    NoDup held -> waiting held used c <= S (waiting held (a :: used) c) /\
+    (given_for a <> c -> waiting held (a :: used) c = waiting held used c).
+  Proof.
+    intro Once. unfold waiting. induction Once as [|b held New Once [Fewer Same]]; [simpl; auto|].
+    cbn [filter]. rewrite good_after.
+    destruct (same_approval b a) eqn:Is.
+    - apply same_approval_is in Is. subst b. rewrite andb_false_r.
+      assert (length (filter (good (a :: used) c) held) = length (filter (good used c) held)) as Rest.
+      { f_equal. apply filter_ext_in. intros b Held. rewrite good_after.
+        destruct (same_approval b a) eqn:Is; [|now rewrite andb_true_r].
+        apply same_approval_is in Is. subst. contradiction. }
+      split.
+      + destruct (good used c a); cbn [length]; rewrite Rest; auto.
+      + intro Other. rewrite Rest. unfold good at 2.
+        destruct (same_call (given_for a) c) eqn:Its; [|reflexivity].
+        apply same_call_is in Its. contradiction.
+    - rewrite andb_true_r. destruct (good used c b); cbn [length].
+      + split; [now apply le_n_S|intro Other; f_equal; auto].
+      + split; assumption.
+  Qed.
+
+  Lemma something_waits_runs held used c :
+    0 < waiting held used c -> exists a, makes held used c = Runs a.
+  Proof.
+    unfold waiting. intro Some_wait. rewrite makes_finds.
+    destruct (find (good used c) held) as [a|] eqn:Found; [now exists a|].
+    exfalso. assert (filter (good used c) held = []) as None_wait.
+    { destruct (filter (good used c) held) as [|a others] eqn:Those; [reflexivity|].
+      assert (In a (filter (good used c) held)) as One by (rewrite Those; now left).
+      apply filter_In in One. destruct One as [Held Good].
+      rewrite (find_none _ _ Found _ Held) in Good. discriminate. }
+    rewrite None_wait in Some_wait. inversion Some_wait.
+  Qed.
+
+  Lemma enough_wait_all_run held : NoDup held -> forall calls used,
+    (forall c, times c calls <= waiting held used c) ->
+    Forall (fun one => one <> None) (makes_all held used calls).
+  Proof.
+    intros Once calls. induction calls as [|c rest IH]; intros used Enough; [constructor|].
+    cbn [makes_all].
+    assert (same_call c c = true) as Self by now apply same_call_is.
+    assert (0 < waiting held used c) as Waits.
+    { specialize (Enough c). unfold times in Enough. cbn [filter] in Enough.
+      rewrite Self in Enough. cbn [length] in Enough.
+      eapply Nat.lt_le_trans; [apply Nat.lt_0_succ|exact Enough]. }
+    destruct (something_waits_runs _ _ _ Waits) as [a Made]. rewrite Made.
+    constructor; [discriminate|]. apply IH. intro d.
+    destruct (a_call_runs_on_its_own_approval _ _ _ _ Made) as (_ & Its & _).
+    destruct (waiting_after held used d a Once) as [Fewer Same].
+    specialize (Enough d). unfold times in *. cbn [filter] in Enough.
+    destruct (same_call c d) eqn:Is.
+    - cbn [length] in Enough. apply le_S_n. eapply Nat.le_trans; [exact Enough|exact Fewer].
+    - rewrite Same; [exact Enough|]. intro Same_call. subst d.
+      rewrite Its, Self in Is. discriminate.
+  Qed.
+
+  (** A turn that holds several approvals can make every call that they were
+      given for, in any order. *)
+  Theorem every_approved_call_runs : forall held calls,
+    NoDup held -> Permutation calls (map given_for held) ->
+    Forall (fun one => one <> None) (makes_all held [] calls).
+  Proof.
+    intros held calls Once Same. apply enough_wait_all_run; [exact Once|].
+    intro c. unfold times, waiting.
+    assert (length (filter (fun one => same_call one c) calls) =
+            length (filter (fun one => same_call one c) (map given_for held))) as ->.
+    { apply Permutation_length. induction Same; cbn [filter].
+      - constructor.
+      - destruct (same_call x c); [now constructor|assumption].
+      - destruct (same_call y c), (same_call x c); try reflexivity. constructor.
+      - now transitivity (filter (fun one => same_call one c) l'). }
+    clear Same Once. induction held as [|a held IH]; [constructor|].
+    cbn [map filter]. unfold good at 1. cbn [used_up existsb negb]. rewrite andb_true_r.
+    destruct (same_call (given_for a) c); cbn [length]; [now apply le_n_S|exact IH].
+  Qed.
+End Several_calls.
+
 (** ---- Mistakes that the laws refute ---- *)
 
 (** An operator allows every ordinary call and wrote one rule that asks. If the
@@ -619,4 +894,18 @@ Theorem bug_one_look_misses_what_came_meanwhile :
   let spend := fun _ : unit => @Spent_now nat nat 7 in
   attempt_with_one_look look spend = Runs 7 /\
   attempt look spend look_again = Refused Changed.
+Proof. split; reflexivity. Qed.
+
+(** A turn with several approvals once held none of them, so that no call took
+    the approval of another. Each approval then needed a turn of its own. *)
+Definition held_alone {approval : Type} (told : list approval) : list approval :=
+  match told with
+  | [a] => [a]
+  | [] | _ :: _ :: _ => []
+  end.
+
+Theorem bug_approvals_told_together_ran_nothing :
+  let makes_told told := makes_all nat nat Nat.eqb Nat.eqb (fun a => a) told [] in
+  makes_told (held_alone [1; 2]) [1; 2] = [None; None] /\
+  makes_told [1; 2] [2; 1] = [Some 2; Some 1].
 Proof. split; reflexivity. Qed.

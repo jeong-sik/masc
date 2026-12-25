@@ -461,6 +461,7 @@ let continuation_settled_chat_projection_present
 type continuation_projection_append =
   | Continuation_appended of Keeper_chat_store.append_once_result
   | Continuation_not_ready
+  | Continuation_left
 
 let project_settled_continuation
       ~base_path
@@ -471,6 +472,7 @@ let project_settled_continuation
   =
   match readiness with
   | Continuation_waiting_for_replay -> Ok Continuation_not_ready
+  | Continuation_left_for_next_turn -> Ok Continuation_left
   | Continuation_ready tool_name ->
     Result.map
       (fun result -> Continuation_appended result)
@@ -490,6 +492,7 @@ let project_settled_continuation
 let publish_settled_continuation = function
   | Error _ as error -> error
   | Ok Continuation_not_ready -> Ok Continuation_projection_not_ready
+  | Ok Continuation_left -> Ok Continuation_projection_left_for_next_turn
   | Ok (Continuation_appended (_ : Keeper_chat_store.append_once_result)) ->
     Ok Continuation_projection_recorded
 ;;
@@ -531,7 +534,7 @@ let record_failed_continuation
        (Keeper_runtime_failure_route.route_kind_label route)
        (Keeper_runtime_failure_route.route_class_label route)
    | Ok (Continuation_appended (Keeper_chat_store.Already_present _))
-   | Ok Continuation_not_ready
+   | Ok (Continuation_not_ready | Continuation_left)
    | Error _ -> ());
   publish_settled_continuation projected
 ;;

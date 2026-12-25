@@ -83,7 +83,7 @@ let test_a_turn_closes_the_approval_it_did_not_use told () =
     |> List.length
   in
   Alcotest.(check bool) "work that goes on keeps the approval" true
-    (settle ~keep_unused:true = AQ.Continuation_projection_not_ready);
+    (settle ~keep_unused:true = AQ.Continuation_projection_left_for_next_turn);
   Alcotest.(check bool) "nobody used it yet" true (progress () = Unspent);
   Alcotest.(check int) "nothing says that the turn is past it" 0 (settlements ());
   Alcotest.(check string) "the same call does not ask again" approval_id (submit ()).approval_id;

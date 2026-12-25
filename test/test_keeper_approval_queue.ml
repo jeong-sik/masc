@@ -3871,7 +3871,7 @@ let test_pre_effect_replay_failure_retires_grant_and_unblocks_continuation () =
             ~resolution
         with
         | Ok AQ.Continuation_projection_recorded -> ()
-        | Ok AQ.Continuation_projection_not_ready ->
+        | Ok (AQ.Continuation_projection_not_ready | AQ.Continuation_projection_left_for_next_turn) ->
           Alcotest.fail "terminal failure did not unblock continuation"
         | Error detail -> Alcotest.fail detail);
        AQ.For_testing.reset_runtime_state ();
@@ -3941,6 +3941,7 @@ let test_failed_continuation_receipt_settles_once_after_the_grant_is_spent () =
          AQ.ensure_failed_continuation_chat_projection
            ~base_path
            ~keeper_name
+           ~keep_unused:false
            ~resolution
            ~route
        in
@@ -3948,6 +3949,7 @@ let test_failed_continuation_receipt_settles_once_after_the_grant_is_spent () =
           showed the model its outcome, so nothing may settle it. *)
        (match ensure_failed () with
         | Ok AQ.Continuation_projection_not_ready -> ()
+        | Ok AQ.Continuation_projection_left_for_next_turn -> Alcotest.fail "the host makes this call"
         | Ok AQ.Continuation_projection_recorded ->
           Alcotest.fail "an unspent grant was settled by a failed turn"
         | Error detail -> Alcotest.fail detail);
@@ -3968,7 +3970,7 @@ let test_failed_continuation_receipt_settles_once_after_the_grant_is_spent () =
         | Error detail -> Alcotest.fail detail);
        (match ensure_failed () with
         | Ok AQ.Continuation_projection_recorded -> ()
-        | Ok AQ.Continuation_projection_not_ready ->
+        | Ok (AQ.Continuation_projection_not_ready | AQ.Continuation_projection_left_for_next_turn) ->
           Alcotest.fail "a spent grant with a durable outcome was not settled"
         | Error detail -> Alcotest.fail detail);
        Alcotest.(check bool)
@@ -3997,7 +3999,7 @@ let test_failed_continuation_receipt_settles_once_after_the_grant_is_spent () =
        (* Written once: a second settlement of the same phase is the same row. *)
        (match ensure_failed () with
         | Ok AQ.Continuation_projection_recorded -> ()
-        | Ok AQ.Continuation_projection_not_ready ->
+        | Ok (AQ.Continuation_projection_not_ready | AQ.Continuation_projection_left_for_next_turn) ->
           Alcotest.fail "the settled grant read as not ready"
         | Error detail -> Alcotest.fail detail);
        let continuation_rows =
@@ -4024,7 +4026,7 @@ let test_failed_continuation_receipt_settles_once_after_the_grant_is_spent () =
         | Error _ -> ()
         | Ok AQ.Continuation_projection_recorded ->
           Alcotest.fail "a recorded receipt overwrote the failed settlement"
-        | Ok AQ.Continuation_projection_not_ready ->
+        | Ok (AQ.Continuation_projection_not_ready | AQ.Continuation_projection_left_for_next_turn) ->
           Alcotest.fail "the settled grant read as not ready");
        drop_resolution ~base_path ~keeper_name resolution)
 ;;

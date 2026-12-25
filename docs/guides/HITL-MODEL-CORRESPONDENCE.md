@@ -92,7 +92,7 @@ approval of a chat request to the end of its run.
 | `Spend_written` | `consume_approved_resolution` returned. For a call of the host the Gate does this before the call goes: [`take_matching_cycle_grant`](../../lib/keeper/keeper_gate_authorization.ml), also when the input is no longer the approved one, and `start_exempt` for a call that needs no decision here. The replay does it before it writes a result for an unspent approval. When that write is the one that spends it, no call began, so an end that the producer could not name is written as not started (`known`). |
 | `Began`, `Returned` | The producer that `Keeper_gate_replay.start` hands the call to. The effect disposition of its result says whether the call began. A command that runs on in the background began when the server accepted it. Its end arrives later as a receipt. |
 | `Result_written` | `record_consumed_resolution_replay` returned. |
-| `keep_unused` | A later turn can still make the Keeper's call with the approval. [`settle_hitl_continuations`](../../lib/keeper/keeper_heartbeat_loop.ml) says so for a turn that stopped at a checkpoint. `Keeper_direct_gate_continuation.finish_run` says so for a chat request that goes on and waits for no other approval, and for a run that no model answered. |
+| `keep_unused` | A later turn can still make the Keeper's call with the approval. [`settle_hitl_continuations`](../../lib/keeper/keeper_heartbeat_loop.ml) asks `keeps_unused`: a turn that stopped at a checkpoint keeps them all, a turn that ended after it used one keeps the others, and a turn that used none lets only the first go. `Keeper_direct_gate_continuation.finish_run` says so for a chat request that goes on and waits for no other approval, and for a run that no model answered. |
 | `Closed` | `settled_continuation_readiness` spent the approval of a call that the Keeper did not make before its work ended. The same call asks again. |
 | `Died` | The process ended, or a person stopped the turn in the middle of the call, and `unwritten` is gone. The next visit finds a spend without a result. A media reading looks for the reply that it kept. Every other call is told as unknown. |
 
@@ -119,7 +119,9 @@ and `approved_effect` Rocq suites inside the pinned `Coq 8.20.1` +
 | `a_call_begins_at_most_once` (`approved_effect`) | One approval starts its call at most once, however visits, failed writes and restarts follow one another. |
 | `a_written_result_is_true` (`approved_effect`) | A result that says that nothing started is written only for a call that did not begin. |
 | `a_call_that_stopped_before_its_spend_is_known` (`approved_effect`) | A call that stopped before its approval was spent is never written as unknown. |
-| `one_turn_is_enough` (`approved_effect`) | While the store answers and the process lives, a turn that ends its work leaves nothing of its approvals for a later turn. |
+| `one_turn_is_enough` (`approved_effect`) | While the store answers and the process lives, a turn that ends its work leaves nothing of an approval that it does not keep. |
+| `Composition.a_turn_that_ends_leaves_fewer_rows` (`approved_effect`) | A turn that ends takes the rows of the approvals that it used, and when it used none, the first row. The approvals of a list of calls cannot come back for ever. |
+| `Composition.a_turn_lets_only_the_first_go` (`approved_effect`) | An approval ends unused only with a turn that used none, and only the first of that turn does. |
 | `only_an_unused_approval_is_kept` (`approved_effect`) | A turn whose work goes on keeps only the approval of a call that the Keeper has not made yet, and a later turn makes that call with it once. |
 | `Composition.an_approval_goes_with_its_work` (`approved_effect`) | A chat request that goes on takes an unused approval along, and no autonomous turn takes it meanwhile. One that ends before a model read the decision leaves it to the next turn of the Keeper. |
 

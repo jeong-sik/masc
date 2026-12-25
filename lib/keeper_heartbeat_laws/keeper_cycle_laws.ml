@@ -1,4 +1,12 @@
 
+(** val existsb : ('a1 -> bool) -> 'a1 list -> bool **)
+
+let existsb f =
+  let rec existsb0 = function
+  | [] -> false
+  | a :: l0 -> (||) (f a) (existsb0 l0)
+  in existsb0
+
 (** val forallb : ('a1 -> bool) -> 'a1 list -> bool **)
 
 let forallb f =
@@ -334,6 +342,7 @@ module Receipt =
  struct
   type terminal =
   | Retained
+  | Left_for_next
   | Withdrawn
   | Followup_failed
   | Confirmed
@@ -342,6 +351,16 @@ module Receipt =
 
   let resolved = function
   | Retained -> false
+  | Left_for_next -> true
+  | Withdrawn -> true
+  | Followup_failed -> true
+  | Confirmed -> true
+
+  (** val ended : terminal -> bool **)
+
+  let ended = function
+  | Retained -> false
+  | Left_for_next -> false
   | Withdrawn -> true
   | Followup_failed -> true
   | Confirmed -> true
@@ -350,6 +369,7 @@ module Receipt =
 
   let confirmed = function
   | Retained -> false
+  | Left_for_next -> false
   | Withdrawn -> false
   | Followup_failed -> false
   | Confirmed -> true
@@ -366,7 +386,9 @@ module Receipt =
   | _ :: _ ->
     if forallb confirmed ts
     then Delivered
-    else if forallb resolved ts then Released else Incomplete
+    else if (&&) (forallb resolved ts) (existsb ended ts)
+         then Released
+         else Incomplete
 
   (** val settled : batch -> bool **)
 

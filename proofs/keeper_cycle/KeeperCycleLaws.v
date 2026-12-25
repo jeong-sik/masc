@@ -472,17 +472,26 @@ End Cadence.
     without evidence that this turn completed that work. A failed follow-up
     leaves the durable receipt in place and records a queue failure. *)
 Module Receipt.
-Inductive terminal := Retained | Withdrawn | Followup_failed | Confirmed.
+(** [Left_for_next]: the turn settled what it took and gives this row to the
+    next turn on purpose, as the approval of a call that the Keeper has not made
+    yet. [Retained]: the row should have ended here and did not. *)
+Inductive terminal := Retained | Left_for_next | Withdrawn | Followup_failed | Confirmed.
 
 Definition resolved t :=
   match t with
   | Retained => false
+  | Left_for_next | Withdrawn | Followup_failed | Confirmed => true
+  end.
+
+Definition ended t :=
+  match t with
+  | Retained | Left_for_next => false
   | Withdrawn | Followup_failed | Confirmed => true
   end.
 
 Definition confirmed t :=
   match t with
-  | Retained | Withdrawn | Followup_failed => false
+  | Retained | Left_for_next | Withdrawn | Followup_failed => false
   | Confirmed => true
   end.
 
@@ -493,7 +502,7 @@ Definition summarize ts :=
   | [] => Incomplete
   | _ :: _ =>
       if forallb confirmed ts then Delivered
-      else if forallb resolved ts then Released
+      else if forallb resolved ts && existsb ended ts then Released
       else Incomplete
   end.
 
@@ -515,21 +524,50 @@ Proof.
   apply all in mem. apply confirmed_row in mem. subst. reflexivity.
 Qed.
 
+(** The next cycle may look at the queue at once when no row failed to end and
+    one did end. A turn that only left rows behind would find them again. *)
 Theorem settled_iff ts :
-  settled (summarize ts) = true <-> ts <> [] /\ ~ In Retained ts.
+  settled (summarize ts) = true <->
+  ~ In Retained ts /\ exists t, In t ts /\ ended t = true.
 Proof.
   assert (E : settled (summarize ts) = true <->
-              ts <> [] /\ forallb resolved ts = true).
+              forallb resolved ts = true /\ existsb ended ts = true).
   { destruct ts as [|h t]; [cbn; intuition congruence|].
     unfold summarize. destruct (forallb confirmed (h :: t)) eqn:D.
-    - rewrite (confirmed_resolved _ D). cbn. intuition congruence.
-    - destruct (forallb resolved (h :: t)); cbn; intuition congruence. }
-  rewrite E, forallb_forall. split.
-  - intros [N all]. split; [assumption|].
+    - rewrite (confirmed_resolved _ D). cbn [forallb] in D.
+      apply andb_true_iff in D as [H _]. apply confirmed_row in H. subst h.
+      cbn. intuition congruence.
+    - destruct (forallb resolved (h :: t)), (existsb ended (h :: t));
+        cbn; intuition congruence. }
+  rewrite E, forallb_forall, existsb_exists. split.
+  - intros [all one]. split; [|exact one].
     intro M. specialize (all Retained M). discriminate.
-  - intros [N M]. split; [assumption|].
+  - intros [M one]. split; [|exact one].
     intros t member. apply resolved_row. intro E'. subst. contradiction.
 Qed.
+
+Theorem a_row_left_for_the_next_turn ts result has_schedule :
+  In Left_for_next ts -> ~ In Retained ts ->
+  (Cadence.next_cycle Cadence.Ordinary false (settled (summarize ts)) =
+     Cadence.Inspect_pending <-> exists t, In t ts /\ ended t = true) /\
+  Cadence.served result (complete (summarize ts)) has_schedule = false.
+Proof.
+  intros L N. split.
+  - rewrite Cadence.consult_queue_iff, settled_iff. intuition.
+  - apply not_true_is_false. intro S. apply Cadence.served_iff in S as [_ [S _]].
+    revert S. unfold complete, summarize. destruct ts as [|h t]; [discriminate|].
+    destruct (forallb confirmed (h :: t)) eqn:All;
+      [|destruct (_ && _); discriminate].
+    rewrite forallb_forall in All. specialize (All _ L). discriminate.
+Qed.
+
+(** The rule before had no word for such a row. It read as one that failed to
+    end, and the next turn waited for the periodic tick. *)
+Theorem bug_a_left_row_waited_for_the_tick :
+  let next ts := Cadence.next_cycle Cadence.Ordinary false (settled (summarize ts)) in
+  next [Confirmed; Retained] = Cadence.Sleep /\
+  next [Confirmed; Left_for_next] = Cadence.Inspect_pending.
+Proof. split; reflexivity. Qed.
 
 Theorem delivered_iff ts :
   complete (summarize ts) = true <->
@@ -539,7 +577,7 @@ Proof.
               ts <> [] /\ forallb confirmed ts = true).
   { destruct ts as [|h t]; [cbn; intuition congruence|].
     unfold summarize. destruct (forallb confirmed (h :: t)),
-      (forallb resolved (h :: t)); cbn; intuition congruence. }
+      (forallb resolved (h :: t) && existsb ended (h :: t)); cbn; intuition congruence. }
   rewrite E, forallb_forall. setoid_rewrite confirmed_row. reflexivity.
 Qed.
 
@@ -564,7 +602,7 @@ Theorem withdrawal_releases_no_service result ts due :
   Cadence.served result (complete (summarize ts)) due = false.
 Proof.
   intros W P. split.
-  - apply settled_iff. split; [intro E; rewrite E in W; contradiction|assumption].
+  - apply settled_iff. split; [assumption|]. exists Withdrawn. split; [assumption|reflexivity].
   - apply not_true_is_false. intro E.
     apply service_iff in E as [_ [_ [all _]]]. specialize (all Withdrawn W). discriminate.
 Qed.
@@ -623,9 +661,11 @@ Theorem checkpoint_queue_check_iff left right gone attention :
   gone = true /\ ~ In R.Retained left /\ ~ In R.Retained right.
 Proof.
   cbv zeta. rewrite Cadence.consult_queue_iff, R.settled_iff, in_app_iff.
-  assert (N : left ++ terminal Preserve_and_rotate gone attention :: right <> []).
-  { intro E. apply app_eq_nil in E. destruct E as [_ E]. discriminate. }
-  destruct gone; cbn in *; intuition congruence.
+  destruct gone; cbn [terminal decide may_ack In].
+  - assert (E : exists t, In t (left ++ R.Withdrawn :: right) /\ R.ended t = true).
+    { exists R.Withdrawn. split; [apply in_or_app; right; now left|reflexivity]. }
+    intuition congruence.
+  - intuition congruence.
 Qed.
 
 Theorem dropped_observation_mutant :

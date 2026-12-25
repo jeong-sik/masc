@@ -1,4 +1,8 @@
 
+val negb : bool -> bool
+
+
+
 type 'result progress =
 | Unspent
 | Spent of 'result option
@@ -38,5 +42,7 @@ type fate =
 | Done
 | Close
 | Wait
+
+val keeps_unused : bool -> bool -> bool -> bool
 
 val after_the_turn : 'a1 progress -> 'a2 maker -> bool -> fate

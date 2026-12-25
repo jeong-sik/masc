@@ -21,9 +21,16 @@ Print Assumptions a_bad_first_look_spends_nothing.
 Print Assumptions one_approval_runs_one_call.
 Print Assumptions a_stopped_call_runs_only_on_an_answer.
 Print Assumptions a_persons_question_runs_only_on_a_persons_answer.
+Print Assumptions a_shared_turn_has_one_kind.
+Print Assumptions the_first_answer_counts.
+Print Assumptions a_call_runs_on_its_own_approval.
+Print Assumptions the_same_call_again_is_asked_anew.
+Print Assumptions each_approval_runs_at_most_one_call.
+Print Assumptions every_approved_call_runs.
 Print Assumptions bug_always_allow_answers_the_rule.
 Print Assumptions bug_the_judge_answers_a_persons_question.
 Print Assumptions bug_one_look_misses_what_came_meanwhile.
+Print Assumptions bug_approvals_told_together_ran_nothing.
 Print Assumptions Composition.a_closed_turn_asks_a_person.
 Print Assumptions Composition.a_covered_call_runs_only_on_an_answer.
 Print Assumptions Composition.a_closed_turn_runs_only_on_a_persons_answer.

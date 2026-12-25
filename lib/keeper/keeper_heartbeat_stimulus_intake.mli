@@ -278,9 +278,10 @@ val reconcile_spent_selection
     [Connector_attention] conversation are eligible, and only the selected
     batch is projected. Other connector conversations remain queued. Ready
     [Hitl_resolved] inputs share a turn only as an ordered cohort of fresh
-    approved nonterminal host replays with the same exact reply route, or an
-    explicit no-reply partition. Rejections, recovery and model-issued or
-    terminal operations continue individually. The first incompatible ready
+    approvals with the same exact reply route, or an explicit no-reply
+    partition: either nonterminal host replays, or reviewed calls that the
+    Keeper makes itself. Rejections, recovery, terminal operations and other
+    model-issued ones continue individually. The first incompatible ready
     HITL input fences later HITL inputs for this turn; unready inputs do not.
     Each member keeps its own exact grant and continuation receipt.
     A readable fork completion gets one turn on its exact original route.

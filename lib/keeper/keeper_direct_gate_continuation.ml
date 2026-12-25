@@ -456,7 +456,8 @@ let receive ~config ~keeper_name ~operation_id ~keep_unused admission =
     Keeper_approval_queue.ensure_settled_continuation_chat_projection
       ~base_path ~keeper_name ~keep_unused ~resolution in
   match slot with
-  | Keeper_approval_queue.Continuation_projection_not_ready -> Ok false
+  | Keeper_approval_queue.Continuation_projection_not_ready
+  | Keeper_approval_queue.Continuation_projection_left_for_next_turn -> Ok false
   | Keeper_approval_queue.Continuation_projection_recorded ->
     let* () = Owner.discharge_direct_gate ~base_path ~keeper_name ~operation_id
       ~obligation:admission.obligation |> owner in

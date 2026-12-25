@@ -289,7 +289,8 @@ val settle_turn_batch :
     does not prevent a later source from committing its own receipt. *)
 
 val batch_settled : batch_settlement -> bool
-(** A nonempty batch with no remaining selections may check the next row. *)
+(** The loop may check the next row at once: no selection failed to end, and
+    one ended. The others can be left for the next turn on purpose. *)
 
 val due_schedule_service_of_batch :
   cycle_status:keepalive_cycle_status -> batch_settlement -> due_schedule_service
@@ -440,15 +441,20 @@ module For_testing : sig
     (Keeper_event_queue.hitl_resolution *
      (Keeper_approval_queue.continuation_projection_result, string) result) list
   (** Project each input's own settlement. A non-cancellation failure is
-      returned beside that input and does not skip independent siblings. A turn
-      that stopped at a checkpoint keeps an approval that it did not use:
-      [Continuation_projection_not_ready] leaves the row to the next turn. *)
+      returned beside that input and does not skip independent siblings. An
+      approval that the turn did not use can stay for a later one
+      ([Approved_effect_laws.keeps_unused]):
+      [Continuation_projection_left_for_next_turn] leaves its row in the
+      queue. *)
 
-  val hitl_selection_has_recorded_continuation :
+  val settle_hitl_selection :
     projections:(Keeper_event_queue.hitl_resolution *
       (Keeper_approval_queue.continuation_projection_result, string) result) list ->
-    Keeper_event_queue_state.pending_selection -> bool
-  (** HITL requires its own successful projection. Other source families keep
+    acknowledge:(selection:Keeper_event_queue_state.pending_selection ->
+      turn_terminal_settlement option) ->
+    Keeper_event_queue_state.pending_selection -> turn_terminal_settlement option
+  (** HITL requires its own successful projection before [acknowledge] ends its
+      row, and a row left for the next turn says so. Other source families keep
       their existing disposition policy; queue terminalization still checks
       the original pending selection and incarnation. *)
 

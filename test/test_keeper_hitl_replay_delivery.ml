@@ -358,13 +358,14 @@ let settle_continuation_as_failed ~base_path ~keeper_name ~approval_id =
     Keeper_approval_queue.ensure_failed_continuation_chat_projection
       ~base_path
       ~keeper_name
+      ~keep_unused:false
       ~resolution
       ~route:
         (Keeper_runtime_failure_route.Rotate_now
            { rotate = Keeper_runtime_failure_route.No_progress_truncated })
   with
   | Ok Keeper_approval_queue.Continuation_projection_recorded -> ()
-  | Ok Keeper_approval_queue.Continuation_projection_not_ready ->
+  | Ok (Keeper_approval_queue.Continuation_projection_not_ready | Keeper_approval_queue.Continuation_projection_left_for_next_turn) ->
     fail "the spent grant was not settled as failed"
   | Error detail -> fail detail
 ;;

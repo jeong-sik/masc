@@ -469,7 +469,8 @@ let test_human_wake_settlement () =
       let write () =
         match AQ.ensure_settled_continuation_chat_projection ~base_path ~keeper_name ~keep_unused:false ~resolution with
         | Ok AQ.Continuation_projection_recorded -> ()
-        | Ok Continuation_projection_not_ready -> Alcotest.fail "no host replay is due"
+        | Ok (Continuation_projection_not_ready | Continuation_projection_left_for_next_turn) ->
+          Alcotest.fail "no later turn is due"
         | Error reason -> Alcotest.fail reason
       in
       write ();
@@ -495,7 +496,7 @@ let test_human_wake_settlement () =
     (match AQ.ensure_settled_continuation_chat_projection ~base_path ~keeper_name
              ~keep_unused:false
              ~resolution:{ wake with channel = other } with
-     | Error _ | Ok Continuation_projection_not_ready -> ()
+     | Error _ | Ok (Continuation_projection_not_ready | Continuation_projection_left_for_next_turn) -> ()
      | Ok Continuation_projection_recorded -> Alcotest.fail "a different route cannot close a review");
     let changed = { call with input =
       `Assoc [ "call", `String "publish"; "writers", `List [`String "first"; `String "new"] ] } in
@@ -755,7 +756,8 @@ let test_history_names_the_held_tool () =
 
 (* The arguments of a held call are a text the server printed. A field of that
    name in another request is the caller's, and so is a command: what a shell runs
-   in it stays in sight. *)
+   in it stays in sight. What else a command shows is the mask's own affair
+   ([test_approval_text_mask]). *)
 let test_only_a_review_reads_its_arguments_as_json () =
   with_workspace (fun config keeper_name ->
     let commands =
@@ -777,22 +779,26 @@ let test_only_a_review_reads_its_arguments_as_json () =
            (Masc.Keeper_approval_queue_projection.shown_input { entry with tool_name }).input
            |> Json_util.assoc_string_opt "arguments"
          in
+         let shows what expected shown =
+           Alcotest.(check bool) (what ^ ": " ^ command) expected
+             (match shown with
+              | Some shown -> String_util.contains_substring shown what
+              | None -> Alcotest.fail "the arguments of the held call are gone")
+         in
          List.iter
            (fun review ->
-              Alcotest.(check (option string)) "the held call's password is masked, its command is not"
-                (Some (text command (`String "[REDACTED]")))
-                (shown (Gate.scoped_review_operation review)))
+              let shown = shown (Gate.scoped_review_operation review) in
+              shows "fake one" false shown;
+              shows "run1" true shown)
            [ Gate.Person_only; Gate.Judge_first ];
-         Alcotest.(check (option string)) "another request's text stays" (Some arguments)
-           (shown "identity_call");
+         shows "fake one" true (shown "identity_call");
+         shows "run1" true (shown "identity_call");
          let direct = `Assoc [ "command", `String command ] in
          let shown =
            Masc.Keeper_approval_queue_projection.shown_input
              { entry with tool_name = "tool_execute"; input = direct }
          in
-         Alcotest.(check string) "a command stays" (Yojson.Safe.to_string direct)
-           (Yojson.Safe.to_string shown.input);
-         Alcotest.(check bool) "and is not said to be masked" false shown.masked)
+         shows "run1" true (Some (Yojson.Safe.to_string shown.input)))
       commands)
 ;;
 

@@ -16,16 +16,21 @@
     - A turn that stopped at a visit reaches no provider, so nothing is
       recorded for it.
     - A turn of the Keeper's own keeps an unused approval when it stopped at a
-      checkpoint ([Keeper_heartbeat_loop.settle_hitl_continuations]). A chat
+      checkpoint. When the turn ended, it keeps the unused ones if it used
+      another, and all but the first if it used none
+      ([Keeper_heartbeat_loop.settle_hitl_continuations] asks [keeps_unused]). A chat
       request keeps it as [end_of_run] says
       ([Keeper_direct_gate_continuation.finish_run]). *)
 
 From Stdlib Require Import List Bool.
 From MascKeeperScheduling Require KeeperSchedulingLaws.
+From MascKeeperCycle Require KeeperCycleLaws.
 From MascKeeperFork Require Composition.
 From MascApprovedEffect Require Import ApprovedEffectLaws.
 Import ListNotations.
 Module Row := MascKeeperFork.Composition.Grant.
+Module Rows := MascKeeperCycle.KeeperCycleLaws.Receipt.
+Module Cadence := MascKeeperCycle.KeeperCycleLaws.Cadence.
 Module Line := MascKeeperScheduling.KeeperSchedulingLaws.Decision_line.
 
 Section Turn.
@@ -48,11 +53,32 @@ Definition goes_on (x : Row.E.outcome Meta Route) : bool :=
   | _ => false
   end.
 
-Definition left_by_the_turn x (a : Approval) : state :=
-  after_a_turn (who a) no_result (before a) (found a) (goes a) (goes_on x).
+(** Whether two approvals are the same one. *)
+Variable same : Approval -> Approval -> bool.
+Hypothesis same_is : forall a b, same a b = true <-> a = b.
 
-Definition nothing_left x (a : Approval) : bool :=
-  match after_the_turn (saved (left_by_the_turn x a)) (who a) (goes_on x) with
+(** The approval as it is after its visit and the calls of the turn, before
+    the end of the turn closes any. *)
+Definition used (a : Approval) : bool :=
+  match saved (after_a_turn (who a) no_result (before a) (found a) (goes a) true) with
+  | Spent _ => true
+  | Unspent => false
+  end.
+
+Definition told_first (carried : list Approval) (a : Approval) : bool :=
+  match carried with
+  | first :: _ => same a first
+  | [] => false
+  end.
+
+Definition keeps x carried (a : Approval) : bool :=
+  keeps_unused (goes_on x) (existsb used carried) (told_first carried a).
+
+Definition left_by_the_turn x carried (a : Approval) : state :=
+  after_a_turn (who a) no_result (before a) (found a) (goes a) (keeps x carried a).
+
+Definition nothing_left x carried (a : Approval) : bool :=
+  match after_the_turn (saved (left_by_the_turn x carried a)) (who a) (keeps x carried a) with
   | Done => true
   | Close | Wait => false
   end.
@@ -72,45 +98,127 @@ Proof.
   intros H. apply andb_true_iff in H. destruct H as [-> Rest]. rewrite IH by exact Rest. reflexivity.
 Qed.
 
-(** A turn that ended with its work takes the row of every approval that it
-    carried. None is left out, so none comes back to a later turn. *)
-Theorem a_turn_takes_every_row_it_carried
-    (answered : Route -> bool) (x : Row.E.outcome Meta Route) carried :
-  Row.settles answered x -> goes_on x = false ->
-  Row.recorded (nothing_left x) answered x carried = carried.
+Lemma recorded_when_it_ends (answered : Route -> bool) (x : Row.E.outcome Meta Route)
+    settled (carried : list Approval) :
+  Row.settles answered x -> Row.recorded settled answered x carried = filter settled carried.
 Proof.
-  intros Ends Over. unfold Row.recorded.
-  assert (All : forall l, filter (nothing_left x) l = l).
-  { induction l as [| a rest IH]; simpl; [reflexivity |].
-    unfold nothing_left at 1, left_by_the_turn, before. rewrite Over.
-    rewrite (one_turn_is_enough no_result (who a) (history a) (found a) (goes a) (at_rest a)).
-    rewrite IH. reflexivity. }
-  destruct Ends as [[m ->] | [-> | [r [-> Heard]]]]; simpl; try rewrite Heard; apply All.
+  intros Ends. unfold Row.recorded.
+  destruct Ends as [[m ->] | [-> | [r [-> Heard]]]]; simpl; try rewrite Heard; reflexivity.
+Qed.
+
+Lemma a_row_that_is_not_kept_is_taken x carried a :
+  keeps x carried a = false -> nothing_left x carried a = true.
+Proof.
+  intros Not_kept. unfold nothing_left, left_by_the_turn, before. rewrite Not_kept.
+  rewrite (one_turn_is_enough no_result (who a) (history a) (found a) (goes a) (at_rest a)).
+  reflexivity.
+Qed.
+
+Lemma a_used_row_is_taken x carried a : used a = true -> nothing_left x carried a = true.
+Proof.
+  intros Used. destruct (keeps x carried a) eqn:Keep;
+    [| exact (a_row_that_is_not_kept_is_taken _ _ _ Keep)].
+  unfold nothing_left, left_by_the_turn. rewrite Keep. unfold used, before in *.
+  pose proof (only_an_unused_approval_is_kept no_result
+    (who a) (history a) (found a) (goes a) (at_rest a)) as Keeps. simpl in Keeps.
+  destruct (saved (after_a_turn _ _ _ _ _ true)) as [| written] eqn:Saved; [discriminate |].
+  destruct (after_the_turn (Spent written) (who a) true) eqn:Fate; [reflexivity | contradiction Keeps |].
+  destruct Keeps as [Own _]. rewrite Own in Fate. discriminate Fate.
+Qed.
+
+(** A turn that ended with its work takes the row of an approval that it used,
+    and when it used none, the row of the first. So every such turn leaves fewer
+    rows than it carried, and the approvals of a list of calls cannot come back
+    for ever. *)
+Theorem a_turn_that_ends_leaves_fewer_rows
+    (answered : Route -> bool) (x : Row.E.outcome Meta Route) carried :
+  Row.settles answered x -> goes_on x = false -> carried <> [] ->
+  exists a, In a carried /\ In a (Row.recorded (nothing_left x carried) answered x carried).
+Proof.
+  intros Ends Over Some_row. rewrite (recorded_when_it_ends _ _ _ _ Ends).
+  destruct (existsb used carried) eqn:Any.
+  - apply existsb_exists in Any. destruct Any as [a [Carried Used]].
+    exists a. split; [exact Carried |]. apply filter_In.
+    split; [exact Carried | exact (a_used_row_is_taken _ _ _ Used)].
+  - destruct carried as [| first rest]; [contradiction |].
+    exists first. split; [now left |]. apply filter_In. split; [now left |].
+    apply a_row_that_is_not_kept_is_taken. unfold keeps. rewrite Over, Any.
+    simpl. rewrite (proj2 (same_is first first) eq_refl). reflexivity.
+Qed.
+
+(** What the queue is told of a row that the turn carried
+    ([Keeper_heartbeat_loop.settle_turn_batch]). *)
+Definition end_of_row x carried (a : Approval) : Rows.terminal :=
+  if nothing_left x carried a then Rows.Confirmed else Rows.Left_for_next.
+
+(** The turn that ends with its work looks at the queue at once, so an approval
+    that it left does not wait for the periodic tick. Every row was written. *)
+Theorem the_next_turn_does_not_wait
+    (answered : Route -> bool) (x : Row.E.outcome Meta Route) carried :
+  Row.settles answered x -> goes_on x = false -> carried <> [] ->
+  Cadence.next_cycle Cadence.Ordinary false
+    (Rows.settled (Rows.summarize (map (end_of_row x carried) carried))) =
+  Cadence.Inspect_pending.
+Proof.
+  intros Ends Over Some_row. apply Cadence.consult_queue_iff. split; [| right; split; reflexivity].
+  apply Rows.settled_iff. split.
+  - rewrite in_map_iff. intros [a [Kept _]]. unfold end_of_row in Kept.
+    destruct (nothing_left x carried a); discriminate.
+  - destruct (a_turn_that_ends_leaves_fewer_rows answered x carried Ends Over Some_row)
+      as [a [Carried Taken]].
+    rewrite (recorded_when_it_ends _ _ _ _ Ends) in Taken. apply filter_In in Taken.
+    destruct Taken as [_ Taken]. exists Rows.Confirmed. split; [| reflexivity].
+    apply in_map_iff. exists a. unfold end_of_row. rewrite Taken. split; [reflexivity | exact Carried].
+Qed.
+
+(** A turn that carried one approval and ended with its work takes its row. *)
+Theorem a_turn_takes_the_only_row_it_carried
+    (answered : Route -> bool) (x : Row.E.outcome Meta Route) a :
+  Row.settles answered x -> goes_on x = false ->
+  Row.recorded (nothing_left x [a]) answered x [a] = [a].
+Proof.
+  intros Ends Over.
+  destruct (a_turn_that_ends_leaves_fewer_rows answered x [a] Ends Over) as [b [[<- | []] Taken]];
+    [discriminate |].
+  rewrite (recorded_when_it_ends _ _ _ _ Ends) in *. apply filter_In in Taken.
+  destruct Taken as [_ Taken]. simpl. rewrite Taken. reflexivity.
+Qed.
+
+(** An approval ends with a turn that did not use it only when the turn used
+    none at all, and then only the first one does. *)
+Theorem a_turn_lets_only_the_first_go x carried a :
+  used a = false -> who a = Keeper_makes -> nothing_left x carried a = true ->
+  goes_on x = false /\ existsb used carried = false /\ told_first carried a = true.
+Proof.
+  intros Unused Own Taken. apply only_the_first_of_none_used_is_let_go.
+  fold (keeps x carried a). destruct (keeps x carried a) eqn:Keep; [| reflexivity].
+  unfold nothing_left, left_by_the_turn in Taken. rewrite Keep, Own in Taken.
+  unfold used in Unused. rewrite Own in Unused.
+  destruct (saved (after_a_turn _ _ _ _ _ true)); discriminate.
 Qed.
 
 (** A row that a turn leaves although it heard of the approval is still good
-    for the call: the work stopped at a checkpoint before the Keeper made it,
-    and a later turn makes it with the same approval. *)
+    for the call: the Keeper did not make it, and a later turn makes it with the
+    same approval. *)
 Theorem a_row_that_stays_is_good_for_its_call
     (answered : Route -> bool) (x : Row.E.outcome Meta Route) carried a :
   Row.settles answered x -> In a carried ->
-  In a (Row.recorded (nothing_left x) answered x carried) \/
-  x = Row.E.Checkpointed /\ who a = Keeper_makes /\
+  In a (Row.recorded (nothing_left x carried) answered x carried) \/
+  keeps x carried a = true /\ who a = Keeper_makes /\
   forall later how,
-    starts (run (who a) no_result (left_by_the_turn x a)
-      (whole_visit (who a) no_result (left_by_the_turn x a) later (Went how))) = 1.
+    starts (run (who a) no_result (left_by_the_turn x carried a)
+      (whole_visit (who a) no_result (left_by_the_turn x carried a) later (Went how))) = 1.
 Proof.
-  intros Ends Carried. destruct (goes_on x) eqn:On.
-  - assert (x = Row.E.Checkpointed) as -> by (destruct x; simpl in On; congruence).
-    pose proof (only_an_unused_approval_is_kept no_result
+  intros Ends Carried. rewrite (recorded_when_it_ends _ _ _ _ Ends), filter_In.
+  destruct (keeps x carried a) eqn:Keep.
+  - pose proof (only_an_unused_approval_is_kept no_result
       (who a) (history a) (found a) (goes a) (at_rest a)) as Keeps.
-    simpl in Keeps. unfold Row.recorded. simpl. rewrite filter_In.
-    unfold nothing_left, left_by_the_turn, goes_on, before.
+    simpl in Keeps. unfold nothing_left, left_by_the_turn, before. rewrite Keep.
     destruct (after_the_turn _ (who a) true).
     + left. split; [exact Carried | reflexivity].
     + contradiction Keeps.
     + right. split; [reflexivity | exact Keeps].
-  - left. rewrite (a_turn_takes_every_row_it_carried answered x carried Ends On). exact Carried.
+  - left. split; [exact Carried | exact (a_row_that_is_not_kept_is_taken _ _ _ Keep)].
 Qed.
 
 (** The rule before this one ended the visit of a call that could not be read

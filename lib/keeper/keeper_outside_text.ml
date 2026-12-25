@@ -403,7 +403,7 @@ let as_asked review origin =
       }
 ;;
 
-let gate review ?cycle_grant ~causal_context ~on_deferred () =
+let gate review ?(cycle_grants = []) ~causal_context ~on_deferred () =
   let turn = review.turn in
   let base_path = turn.config.base_path and keeper_name = turn.meta.name in
   let redaction = Keeper_secret_redaction.snapshot ~base_path ~keeper_name in
@@ -458,19 +458,22 @@ let gate review ?cycle_grant ~causal_context ~on_deferred () =
     | Unauthorized | Obsolete -> Gate.Ineligible
     | Verification_pending _ -> Gate.Unverified
   in
-  let decide ?cycle_grant () =
-    match sender_status turn (lazy (facts turn)) with
+  let decide ?cycle_grant facts =
+    match sender_status turn facts with
     | Current _ -> Gate.decide_review ?cycle_grant ~authorize request
     | Changed -> Error Gate.Authority_changed
     | Pending _ -> Error Gate.Authority_unverified
   in
+  let not_for_this_call = function
+    | Error (Gate.Approval_not_applicable | Authority_changed) -> true
+    | Error (Wrong_operation | Authority_unverified) | Ok (_ : Gate.decision) -> false
+  in
   let answer =
-    match cycle_grant with
-    | None -> decide ()
-    | Some cycle_grant ->
-      match decide ~cycle_grant () with
-      | Error (Gate.Approval_not_applicable | Authority_changed) -> decide ()
-      | Error (Wrong_operation | Authority_unverified) | Ok _ as result -> result
+    (* The approvals of the turn are tried on one reading of the records. *)
+    let read_once = lazy (facts turn) in
+    Scoped_review_laws.first_answer not_for_this_call
+      (List.map (fun cycle_grant () -> decide ~cycle_grant read_once) cycle_grants)
+      (fun () -> decide (lazy (facts turn)))
   in
   match answer with
   | Ok (Gate.Allow _) -> Agent_core.Hooks.Continue

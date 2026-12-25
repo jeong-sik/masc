@@ -118,6 +118,7 @@ type continuation_projection_result =
   Keeper_approval_queue_result.continuation_projection_result =
   | Continuation_projection_recorded
   | Continuation_projection_not_ready
+  | Continuation_projection_left_for_next_turn
 
 (* Close an unused approval before its receipt is written. A retry can finish
    the receipt after a crash without giving the next turn an executable
@@ -158,6 +159,17 @@ let settle_called_off
   |> Result.map (fun (_ : continuation_projection_result) -> ())
 ;;
 
+let approval_is_spent ~base_path (resolution : Keeper_event_queue.hitl_resolution) =
+  match resolution.decision with
+  | Keeper_event_queue.Hitl_rejected _ -> Ok false
+  | Keeper_event_queue.Hitl_approved ->
+    approved_resolution_delivery ~base_path ~id:resolution.approval_id
+    |> Result.map (fun (delivery : approved_resolution_delivery) ->
+      match delivery.progress with
+      | Spent _ -> true
+      | Unspent -> false)
+;;
+
 let settled_continuation_readiness
       ~base_path ~keep_unused ~(resolution : Keeper_event_queue.hitl_resolution) =
   match resolution.decision with
@@ -168,14 +180,13 @@ let settled_continuation_readiness
      | Error error -> Error (grant_error_to_string error)
      | Ok { request; progress } ->
        let ready = Continuation_ready (Some request.tool_name) in
-       (match
-          Approved_effect_laws.after_the_turn
-            progress
-            (Keeper_gate_types.maker_of_operation request.tool_name)
-            keep_unused
-        with
+       let maker = Keeper_gate_types.maker_of_operation request.tool_name in
+       (match Approved_effect_laws.after_the_turn progress maker keep_unused with
         | Done -> Ok ready
-        | Wait -> Ok Continuation_waiting_for_replay
+        | Wait ->
+          (match maker with
+           | Keeper_makes -> Ok Continuation_left_for_next_turn
+           | Host_makes _ -> Ok Continuation_waiting_for_replay)
         | Close ->
           close_unused ~base_path ~id ~channel:resolution.channel request
           |> Result.map (fun () -> ready)))
@@ -191,9 +202,10 @@ let ensure_settled_continuation_chat_projection
 ;;
 
 let ensure_failed_continuation_chat_projection
-      ~base_path ~keeper_name ~(resolution : Keeper_event_queue.hitl_resolution)
+      ~base_path ~keeper_name ~keep_unused
+      ~(resolution : Keeper_event_queue.hitl_resolution)
       ~(route : Keeper_runtime_failure_route.route) =
-  Result.bind (settled_continuation_readiness ~base_path ~keep_unused:false ~resolution)
+  Result.bind (settled_continuation_readiness ~base_path ~keep_unused ~resolution)
     (fun readiness ->
       Keeper_approval_queue_projection.record_failed_continuation
         ~base_path ~keeper_name ~approval_id:resolution.approval_id ~readiness ~route)

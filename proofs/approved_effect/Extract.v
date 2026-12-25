@@ -12,4 +12,5 @@ From MascApprovedEffect Require Import ApprovedEffectLaws.
 Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.
-Extraction "approved_effect_laws.ml" visit known after_the_turn.
+Extraction "approved_effect_laws.ml" visit known after_the_turn
+  keeps_unused.

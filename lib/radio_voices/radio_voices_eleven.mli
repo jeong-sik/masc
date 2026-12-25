@@ -1,0 +1,26 @@
+(** ElevenLabs, the voice service. *)
+
+type t = {
+  address : string;  (** Where it listens, for example {!address}. *)
+  key_file : string option;  (** Without one, the key is in [ELEVENLABS_API_KEY]. *)
+  model : string;  (** For recordings, for which nobody waits. *)
+  connect : Radio_voices_dialogue.connect;
+  dialogue_address : string;
+}
+
+val address : string
+
+type patience = {
+  whole : float;  (** Seconds for a whole recording. *)
+  first : float;  (** Seconds until its first sound, or without anything new, while a listener waits. *)
+}
+
+type refusal = Radio_voices_laws.trouble * string
+
+val recorded :
+  t -> _ Eio.Time.clock -> patience -> voice:string -> language:string -> string -> (string, refusal) result
+(** The MP3 file with these words. *)
+
+val flash : t -> _ Eio.Time.clock -> patience -> voice:string -> language:string -> string -> (string, refusal) result
+val turbo : t -> _ Eio.Time.clock -> patience -> voice:string -> string -> (string, refusal) result
+(** The same from its quick models. The file is whole, as {!Radio_sounds.Mp3} counts it. *)

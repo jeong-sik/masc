@@ -1,0 +1,60 @@
+(** A line of a presenter, read aloud by the first voice that can.
+    {!Radio_voices_laws.next} says whose turn it is, and is asked again before
+    each of them. *)
+
+type voices = {
+  folder : string;  (** For the recordings. *)
+  names : string option;  (** The file that gives the voice service's number of each voice, [voices.json]. *)
+  eleven : Radio_voices_eleven.t;
+  masc : Radio_voices_machine.masc option;
+  preset : Radio_voices_machine.preset option;
+  say : string option;
+  ffmpeg : string option;
+}
+
+type t
+(** Remembers which voices rest. *)
+
+val create : Eio_unix.Stdenv.base -> voices -> t
+
+(** Who may read. *)
+type plan =
+  | Recorded  (** Whatever nobody waits for, such as the weather. *)
+  | Live of Radio_voices_laws.choice  (** What the station chose for its presenters. *)
+  | Own of Radio_station.Config.route list  (** Only these, in this order. *)
+
+val plan :
+  Radio_station.Config.speech option -> live:Radio_voices_laws.choice option -> Radio_voices_master.timing -> plan
+(** For a presenter with these settings. A short sound under somebody else's words
+    can have voices of its own. *)
+
+type line = {
+  speaker : string;
+  words : string;
+  about : string;  (** What the words are for. It is a part of the recording's name. *)
+  language : string;
+  timing : Radio_voices_master.timing;  (** [Recorded] lines are always [Normal]. *)
+}
+
+type limits = {
+  service : Radio_voices_eleven.patience;
+  preset : float;  (** Seconds for a preset voice. *)
+  ffmpeg : float;
+}
+
+val limits : Radio_station.Config.t -> limits
+
+type outcome =
+  | Read of { file : Radio_sounds.Voice.t; seconds : float }
+  | Withdrawn
+  | Unvoiced  (** Nobody could, although the line was still wanted. *)
+
+type failure = {
+  by : Radio_voices_laws.reader option;  (** [None] when no voice could read such words. *)
+  why : string;
+  rest : int option;  (** Seconds for which nobody asks this voice again for this speaker. *)
+}
+
+val read : t -> limits -> plan -> line -> wanted:(unit -> bool) -> outcome * failure list
+(** Also says who had no voice for it. The same line is only read once: its
+    recording is used again as long as it is in the folder. *)

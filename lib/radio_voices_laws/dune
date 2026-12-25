@@ -1,0 +1,9 @@
+(include_subdirs no)
+
+;; Pure Rocq-extracted decision laws for the voices of a radio station
+;; (proofs/radio_voices).
+
+(library
+ (name masc_radio_voices_laws)
+ (public_name masc.radio_voices_laws)
+ (wrapped false))

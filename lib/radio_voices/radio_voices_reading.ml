@@ -1,0 +1,294 @@
+module Config = Radio_station.Config
+module Eleven = Radio_voices_eleven
+module Json = Addon_records.Json
+module Laws = Radio_voices_laws
+module Machine = Radio_voices_machine
+module Master = Radio_voices_master
+module Voice = Radio_sounds.Voice
+
+open Result.Syntax
+
+type voices = {
+  folder : string;
+  names : string option;
+  eleven : Eleven.t;
+  masc : Machine.masc option;
+  preset : Machine.preset option;
+  say : string option;
+  ffmpeg : string option;
+}
+
+type plan = Recorded | Live of Laws.choice | Own of Config.route list
+
+type line = { speaker : string; words : string; about : string; language : string; timing : Master.timing }
+type limits = { service : Eleven.patience; preset : float; ffmpeg : float }
+
+type outcome = Read of { file : Voice.t; seconds : float } | Withdrawn | Unvoiced
+type failure = { by : Laws.reader option; why : string; rest : int option }
+
+(* The speaker, the service and the voice's name in the station's settings. One
+   speaker can have several voices of a service, and one of them can be in trouble
+   by itself. *)
+type resting = string * Laws.reader * string option
+
+type t = { env : Eio_unix.Stdenv.base; voices : voices; rests : (resting, float) Hashtbl.t }
+
+let create env voices = { env; voices; rests = Hashtbl.create 16 }
+
+let limits (station : Config.t) = {
+  service = {
+    whole = Float.of_int station.tts_http_timeout_seconds;
+    first = Float.of_int station.dialogue_first_audio_timeout_seconds };
+  preset = Float.of_int station.local_tts_timeout_seconds;
+  ffmpeg = Float.of_int station.ffmpeg_encode_timeout_seconds }
+
+let plan (speech : Config.speech option) ~live timing =
+  let own, short = match speech with
+    | Some { models; backchannel_models; _ } -> models, backchannel_models
+    | None -> [], [] in
+  match own, live with
+  | _ :: _, _ when timing = Master.Backchannel && short <> [] -> Own short
+  | _ :: _, _ -> Own own
+  | [], Some live -> Live live
+  | [], None -> Own []
+
+(* -- The voice service's numbers. -- *)
+
+let largest_names = 256 * 1024
+let shortest_number = 10
+let longest_number = 48
+
+let is_number text =
+  shortest_number <= String.length text && String.length text <= longest_number
+  && String.for_all (function 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' -> true | _ -> false) text
+
+let numbers path =
+  let* text = Radio_station.File.read path ~most:largest_names in
+  match Option.map Json.of_string text with
+  | None -> Ok []
+  | Some (Ok (`Assoc named)) ->
+    let number = function
+      | name, `String text when is_number (String.trim text) -> Some (String.trim name, String.trim text)
+      | _, (`Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _) -> None in
+    Ok (List.filter_map number named)
+  | Some (Ok (`Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _)) -> Error (path ^ " has no names")
+  | Some (Error reason) -> Error reason
+
+(* -- One voice for one line. -- *)
+
+type candidate = {
+  reader : Laws.reader;
+  voice : string option;  (** Its name in the station's settings. *)
+  number : (string, string) result;  (** Its number at the voice service. *)
+  threads : int option;
+  care : Master.care;
+  timing : Master.timing;
+  file : Voice.t;
+}
+
+let or_null = function Some text -> `String text | None -> `Null
+
+let file digest =
+  let* digest = digest in
+  Option.to_result ~none:"a recording has no such name" (Voice.of_string (digest ^ ".mp3"))
+
+let recorded_file (line : line) =
+  file (Radio_store.Signal.digest
+    [ `String "radio-voice-v3"; `String line.speaker; `String line.about; `String line.language; `String line.words ])
+
+let live_file route (line : line) ~about =
+  file (Radio_store.Signal.digest
+    [ `String "radio-dialogue-v1"; `String (Config.route_name route); `String (Master.filter line.timing);
+      `String line.speaker; `String about; `String line.words; `String line.language ])
+
+(* Two voices of one speaker must not share a recording. *)
+let own_about ~preset ~voice ~version (line : line) =
+  Radio_store.Signal.digest
+    [ `String "radio-speaker-plan"; or_null preset; voice; or_null version; `String line.about ]
+
+(* The number that the first of these names has. *)
+let number numbers names =
+  let* numbers = numbers in
+  Option.to_result ~none:"there is no number for this voice"
+    (List.find_map (fun name -> List.assoc_opt name numbers) names)
+
+(* A model on this machine competes with the station itself for its processors. *)
+let few_threads = 2
+
+let shared numbers (line : line) ~care ~timing ~threads file reader =
+  let number = number numbers [ line.speaker; "default"; "station" ] in
+  { reader; voice = None; number; threads; care; timing; file }
+
+let route_of : Laws.choice -> Config.route = function
+  | C_flash -> Eleven_flash None
+  | C_turbo -> Eleven_turbo None
+  | C_masc -> Runtime
+  | C_preset -> Supertonic None
+
+let own numbers (line : line) route =
+  let candidate reader ?voice ?(number = Error "this is no voice of the service") ?threads about =
+    let* about = about in
+    let+ file = live_file route line ~about in
+    { reader; voice; number; threads; care = Master.Refuse; timing = line.timing; file } in
+  let paid reader voice =
+    let number = number numbers [ Option.value voice ~default:line.speaker ] in
+    let voices = `List [ or_null voice; or_null (Result.to_option number) ] in
+    candidate reader ?voice ~number (own_about line ~preset:None ~voice:voices ~version:None) in
+  match (route : Config.route) with
+  | Eleven_flash voice -> paid Laws.R_flash voice
+  | Eleven_turbo voice -> paid Laws.R_turbo voice
+  | Runtime -> candidate R_masc (own_about line ~preset:None ~voice:`Null ~version:None)
+  | Supertonic voice ->
+    candidate R_preset ?voice ~threads:few_threads
+      (own_about line ~preset:voice ~voice:(or_null voice) ~version:None)
+  | Local { voice; version; _ } ->
+    candidate R_engine ~voice (own_about line ~preset:None ~voice:(`String voice) ~version:(Some version))
+
+let candidates numbers plan (line : line) =
+  match plan with
+  | Recorded ->
+    let+ file = recorded_file line in
+    List.map (shared numbers line ~care:Master.Play_as_it_is ~timing:Master.Normal ~threads:None file)
+      (Laws.by_default None)
+  | Own routes -> Masc_result_list.map (own numbers line) routes
+  | Live C_preset -> Result.map (fun one -> [ one ]) (own numbers line (Supertonic None))
+  | Live (C_flash | C_turbo | C_masc as choice) ->
+    let+ file = live_file (route_of choice) line ~about:line.about in
+    List.map (shared numbers line ~care:Master.Refuse ~timing:line.timing ~threads:None file)
+      (Laws.by_default (Some choice))
+
+(* -- Asking it. -- *)
+
+let missing what = Error (Laws.N_line, what)
+
+let with_number candidate act = match candidate.number with
+  | Ok number -> act number
+  | Error why -> missing why
+
+(* Without ffmpeg a sound of another kind is of no use. *)
+let with_ffmpeg t act = match t.voices.ffmpeg with
+  | Some (_ : string) -> act ()
+  | None -> missing "there is no ffmpeg"
+
+let here result = Result.map_error (fun reason -> Laws.N_here, reason) result
+
+(* What MASC gives to a listener who waits is checked like what a service gives. *)
+let whole care sound = match (care : Master.care) with
+  | Play_as_it_is | Convert -> Ok sound
+  | Refuse -> Result.map (fun (_ : float) -> sound) (Radio_sounds.Mp3.seconds ~live:false sound)
+
+let ask t limits (line : line) candidate =
+  let clock = Eio.Stdenv.clock t.env and eleven = t.voices.eleven in
+  let master care sound =
+    here (Master.make t.env ~ffmpeg:t.voices.ffmpeg ~seconds:limits.ffmpeg candidate.timing care sound) in
+  let heard sound = let* sound = sound in master candidate.care (Mp3 sound) in
+  let { speaker; words; language; _ } : line = line in
+  match candidate.reader with
+  | R_paid ->
+    heard (with_number candidate (fun voice -> Eleven.recorded eleven clock limits.service ~voice ~language words))
+  | R_flash ->
+    heard (with_number candidate (fun voice -> Eleven.flash eleven clock limits.service ~voice ~language words))
+  | R_turbo -> heard (with_number candidate (fun voice -> Eleven.turbo eleven clock limits.service ~voice words))
+  | R_masc ->
+    (match t.voices.masc with
+     | None -> missing "there is no masc"
+     | Some masc ->
+       let sound = Result.bind (Machine.masc t.env masc ~speaker words) (whole candidate.care) in
+       heard (Result.map_error (fun reason -> Laws.N_program, reason) sound))
+  | R_preset ->
+    (match t.voices.preset with
+     | None -> missing "there is no preset voice"
+     | Some preset ->
+       with_ffmpeg t (fun () ->
+         let* style = match candidate.voice with
+           | Some style -> Ok style
+           | None -> here (Machine.style speaker) in
+         let seconds = limits.preset and threads = candidate.threads in
+         let* sound = here (Machine.preset t.env preset ~seconds ~threads ~style ~language words) in
+         master Convert (Wav sound)))
+  | R_engine -> missing "this station has no speech model of its own"
+  | R_system ->
+    (match t.voices.say with
+     | None -> missing "this is no Mac"
+     | Some say ->
+       with_ffmpeg t (fun () ->
+         let* sound = here (Machine.system t.env ~say ~language words) in
+         master Convert (Aiff sound)))
+
+(* -- The recording. -- *)
+
+let bytes_per_second = 12_000.
+let shortest_guess = 2.
+let longest_guess = 180.
+
+(* An MP3 file that the station cannot read still has about 96 kbit/s. *)
+let seconds sound = match Radio_sounds.Mp3.seconds ~live:false sound with
+  | Ok seconds -> seconds
+  | Error (_ : string) ->
+    Float.max shortest_guess (Float.min longest_guess (Float.of_int (String.length sound) /. bytes_per_second))
+
+let path t file = Filename.concat t.voices.folder (file : Voice.t :> string)
+
+let kept t file = match Voice.look ~folder:t.voices.folder file with
+  | Ok (Some _) -> true
+  | Ok None | Error _ -> false
+
+(* Old recordings are deleted by their time, and this one is in use again. *)
+let use_again t file =
+  (try Unix.utimes (path t file) 0. 0. with Unix.Unix_error _ -> ());
+  match Voice.read ~folder:t.voices.folder file ~most:Voice.most_bytes with
+  | Ok (Some { content; _ }) -> Ok content
+  | Ok None -> Error (Laws.N_here, "the recording is gone")
+  | Error reason -> Error (Laws.N_here, reason)
+
+let save t file sound =
+  match Fs_compat.mkdir_p t.voices.folder with
+  | () -> Fs_compat.save_file_atomic_rename_only (path t file) sound
+  | exception (Sys_error reason | Unix.Unix_error (_, reason, _)) -> Error reason
+
+let record t limits line candidate =
+  if kept t candidate.file then use_again t candidate.file
+  else
+    let* sound = ask t limits line candidate in
+    let+ () = here (save t candidate.file sound) in
+    sound
+
+(* -- Whose turn it is. -- *)
+
+let shortest_rest = 10
+let longest_rest = 600
+let usual_rest = 120
+let rest_of_a_program = 60
+
+let resting (line : line) { reader; voice; _ } : resting = line.speaker, reader, voice
+
+let rests t line candidate =
+  (* A recording that is there needs nobody. *)
+  (not (kept t candidate.file))
+  && match Hashtbl.find_opt t.rests (resting line candidate) with
+    | Some until -> Eio.Time.now (Eio.Stdenv.clock t.env) < until
+    | None -> false
+
+let give_rest t line candidate trouble =
+  let rest = Laws.rest shortest_rest longest_rest usual_rest rest_of_a_program trouble in
+  Option.iter (fun seconds ->
+    Hashtbl.replace t.rests (resting line candidate)
+      (Eio.Time.now (Eio.Stdenv.clock t.env) +. Float.of_int seconds)) rest;
+  rest
+
+let read t limits plan line ~wanted =
+  let rec go failures left = match Laws.next (wanted ()) (rests t line) left with
+    | T_withdrawn -> Withdrawn, List.rev failures
+    | T_nobody -> Unvoiced, List.rev failures
+    | T_reads (candidate, later) ->
+      (match record t limits line candidate with
+       | Ok sound -> Read { file = candidate.file; seconds = seconds sound }, List.rev failures
+       | Error (trouble, why) ->
+         let rest = give_rest t line candidate trouble in
+         go ({ by = Some candidate.reader; why; rest } :: failures) later) in
+  let numbers = match t.voices.names with
+    | None -> Ok []
+    | Some path -> numbers path in
+  match candidates numbers plan line with
+  | Ok all -> go [] all
+  | Error why -> Unvoiced, [ { by = None; why; rest = None } ]

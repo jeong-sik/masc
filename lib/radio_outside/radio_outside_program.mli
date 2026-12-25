@@ -5,3 +5,8 @@ val run : Eio_unix.Stdenv.base -> string -> Radio_search.Yt_dlp.run
     the time is over, when it has written 16 MiB, and when the one that waits for it is
     cancelled. [Error] in the first two cases, and when it could not start or
     said that it failed. *)
+
+val feed :
+  Eio_unix.Stdenv.base -> words:string -> string -> string list -> seconds:float -> (string, string) result
+(** {!run} for a program that reads these words. When it says that it failed, the
+    [Error] ends with the last 500 bytes of what it wrote about that. *)

@@ -156,7 +156,17 @@
 
 (test
  (name test_keymap_matrix)
- (modules test_keymap_matrix)
+ (modules
+   test_keymap_matrix
+   test_keymap_ask_modal
+   test_keymap_axes
+   test_keymap_config_and_ime
+   test_keymap_consistency
+   test_keymap_journeys
+   test_keymap_matrix_fixture
+   test_keymap_reachability
+   test_keymap_scroll_bounds
+   test_keymap_surface_guards)
  (libraries
   tui_sandbox_fixture
   tui_tools_fixture

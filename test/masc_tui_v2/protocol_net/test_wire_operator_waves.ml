@@ -1,0 +1,1031 @@
+open Masc_tui_protocol
+open Test_protocol_net_fixture
+
+let test_wave4_layer1_wire_codecs () =
+  (* 1. AG-UI retry, checkpoint, native tool progress, stream protocol error *)
+  let retry =
+    expect_ok "decode KEEPER_PROVIDER_RETRY"
+      (Wire_chat_stream.decode_chat_stream_chunk
+         (parse_json
+            {|{
+              "type": "CUSTOM",
+              "name": "masc.KEEPER_PROVIDER_RETRY",
+              "value": {
+                "attempt": {
+                  "routing_run_id": "r1",
+                  "runtime_id": "claude-main",
+                  "lane_attempt_index": 1
+                },
+                "retry": {
+                  "observation_id": "o1",
+                  "attempt": 2,
+                  "max_retries": 4,
+                  "retry_delay_ms": 1500,
+                  "error_status": 429
+                }
+              },
+              "metadata": {
+                "masc": {
+                  "runId": "keeper-operation-run-op-1"
+                }
+              }
+            }|}))
+  in
+  (match retry with
+  | Wire_chat_stream.Chunk_provider_retry
+      {
+        operation_id = Some "op-1";
+        runtime_id = Some "claude-main";
+        attempt = 2;
+        max_retries = 4;
+        retry_delay_ms = 1500;
+        error_status = Some 429;
+      } ->
+      ()
+  | _ -> Alcotest.fail "expected Chunk_provider_retry");
+  let ckpt =
+    expect_ok "decode KEEPER_CONTINUATION_CHECKPOINT"
+      (Wire_chat_stream.decode_chat_stream_chunk
+         (parse_json
+            {|{
+              "type": "CUSTOM",
+              "name": "masc.KEEPER_CONTINUATION_CHECKPOINT",
+              "value": {
+                "message": "saved after tool batch",
+                "request_id": "req-7"
+              },
+              "metadata": {
+                "masc": {
+                  "runId": "keeper-operation-run-op-1"
+                }
+              }
+            }|}))
+  in
+  (match ckpt with
+  | Wire_chat_stream.Chunk_continuation_checkpoint
+      {
+        operation_id = Some "op-1";
+        message = "saved after tool batch";
+        request_id = Some "req-7";
+      } ->
+      ()
+  | _ -> Alcotest.fail "expected Chunk_continuation_checkpoint");
+  let prog =
+    expect_ok "decode KEEPER_NATIVE_TOOL_PROGRESS"
+      (Wire_chat_stream.decode_chat_stream_chunk
+         (parse_json
+            {|{
+              "type": "CUSTOM",
+              "name": "masc.KEEPER_NATIVE_TOOL_PROGRESS",
+              "value": {
+                "toolStreamScope": 1,
+                "toolCallBlockIndex": 0,
+                "toolCallId": "tc-9",
+                "toolCallName": "Bash",
+                "progress": {
+                  "kind": "output_observed",
+                  "byte_count": 512
+                }
+              },
+              "metadata": {
+                "masc": {
+                  "runId": "keeper-operation-run-op-1"
+                }
+              }
+            }|}))
+  in
+  (match prog with
+  | Wire_chat_stream.Chunk_native_tool_progress
+      {
+        operation_id = Some "op-1";
+        tool_use_id = "native:scope-1-block-0";
+        tool_name = Some "Bash";
+        progress_label = "512B out";
+      } ->
+      ()
+  | _ -> Alcotest.fail "expected Chunk_native_tool_progress");
+  (* 2. Turn Flow decoder validates exact turn identity and decodes intake + outcomes *)
+  let flow =
+    expect_ok "decode_turn_flow observed"
+      (Wire_turn_records.decode_turn_flow ~keeper:"alpha" ~trace_id:"tr-1"
+         ~turn_id:4
+         (parse_json
+            {|{
+              "keeper": "alpha",
+              "trace_id": "tr-1",
+              "turn_id": 4,
+              "older_cursor": "previous/window",
+              "manifest_total_rows_exact": true,
+              "manifest_scan_diagnostics": {
+                "schema": "keeper.runtime_manifest_scan_diagnostics.v1",
+                "unsupported_event_count": 0,
+                "unsupported_event_counts": [],
+                "invalid_manifest_row_count": 0,
+                "invalid_json_row_count": 0,
+                "unsupported_event_unattributed_count": 0,
+                "samples": []
+              },
+              "runtime_lens": { "axes": { "lifecycle": { "turn_started_count": 1 } } },
+              "manifest_rows": [
+                {
+                  "keeper_name": "alpha",
+                  "trace_id": "tr-1",
+                  "keeper_turn_id": 4,
+                  "event": "turn_started",
+                  "status": "ok",
+                  "runtime_id": "claude-main",
+                  "decision": {
+                    "channel": "direct",
+                    "routing_action": "dispatch",
+                    "routing_reason": "primary",
+                    "intake_sources": [
+                      {
+                        "stimulus_id": "stim-1",
+                        "source_kind": "chat",
+                        "source_snapshot_ref": "snap-1",
+                        "admitted_revision": "rev-1",
+                        "first_admitted_at": 1795252000.0
+                      }
+                    ]
+                  }
+                }
+              ],
+              "source_outcomes": {
+                "schema": "masc.keeper.turn-source-outcomes/v1",
+                "state": "observed",
+                "observed_at": 1795252005.0,
+                "coverage": {
+                  "state": "read",
+                  "rows_inspected": 1,
+                  "invalid_json_rows": 0,
+                  "invalid_ledger_rows": 0,
+                  "storage_error": false
+                },
+                "sources": [
+                  {
+                    "stimulus_id": "stim-1",
+                    "source_snapshot_ref": "snap-1",
+                    "admitted_revision": "rev-1",
+                    "receipts": [
+                      {
+                        "transition_id": "tx-1",
+                        "event_id": "ev-1",
+                        "applied_at": 1795252004.0,
+                        "kind": "ack_turn_completed"
+                      }
+                    ]
+                  }
+                ]
+              }
+            }|}))
+  in
+  Alcotest.(check (option string)) "earlier page boundary" (Some "previous/window") flow.older_cursor;
+  Alcotest.(check string) "cursor survives request encoding"
+    "/api/v1/keepers/alpha/runtime-trace?trace_id=tr-1&turn_id=4&limit=500&cursor=previous%2Fwindow"
+    (Wire_turn_records.keeper_turn_flow_path ~keeper:"alpha" ~trace_id:"tr-1" ~turn_id:4
+       ?cursor:flow.older_cursor ());
+  (match flow.intake with
+  | Wire_turn_records.Intake_observed { channel = Some "direct"; sources = [ s ] } ->
+      Alcotest.(check string) "stimulus_id" "stim-1" s.stimulus_id
+  | _ -> Alcotest.fail "expected Intake_observed");
+  ignore
+    (expect_err "decode_turn_flow rejects wrong turn_id"
+       (Wire_turn_records.decode_turn_flow ~keeper:"alpha" ~trace_id:"tr-1"
+          ~turn_id:99
+          (parse_json {|{"keeper":"alpha","trace_id":"tr-1","turn_id":4}|}))
+      : string);
+  (* 3. Checkpoints inventory + purge + operator note + directive/clear encoders *)
+  let inv =
+    expect_ok "decode_keeper_checkpoints_inventory"
+      (Wire_keeper_checkpoints.decode_keeper_checkpoints_inventory
+         (parse_json
+            {|{
+              "keeper": "alpha",
+              "trace_id": "tr-1",
+              "current_status": "available",
+              "current": {
+                "snapshot_id": "tr-1.json",
+                "source_kind": "agent_core_current",
+                "is_current": true,
+                "status": "available",
+                "message_count": 42,
+                "file_stat": { "size_bytes": 8192, "mtime": 1795252000.0 }
+              },
+              "current_error": null,
+              "history": [],
+              "history_errors": []
+            }|}))
+  in
+  Alcotest.(check string) "ckpt status" "available" inv.current_status;
+  let del_res =
+    expect_ok "decode_checkpoint_delete_result server keys"
+      (Wire_keeper_checkpoints.decode_checkpoint_delete_result
+         (parse_json
+            {|{
+              "deleted_snapshot_ids": ["snap-1", "snap-2"],
+              "missing_snapshot_ids": ["snap-missing"],
+              "refused_snapshot_ids": ["snap-cur"],
+              "failed_snapshot_ids": []
+            }|}))
+  in
+  Alcotest.(check (list string)) "deleted_snapshot_ids" [ "snap-1"; "snap-2" ]
+    del_res.deleted;
+  Alcotest.(check (list string)) "missing_snapshot_ids" [ "snap-missing" ]
+    del_res.missing;
+  Alcotest.(check (list string)) "refused_snapshot_ids" [ "snap-cur" ]
+    del_res.refused;
+  let note =
+    expect_ok "decode_keeper_operator_note"
+      (Wire_keeper_control.decode_keeper_operator_note ~keeper:"alpha"
+         (parse_json
+            {|{
+              "keeper": "alpha",
+              "pending": true,
+              "note": {
+                "text": "focus on P0",
+                "created_at": 1795252000.0,
+                "created_by": "admin",
+                "consumed_at": null,
+                "consumed_turn": null
+              }
+            }|}))
+  in
+  Alcotest.(check bool) "note pending" true note.pending;
+  let ws : Wire_common.expected_workspace =
+    { base_path = "/tmp/ws"; masc_root = "/tmp/ws/.masc" }
+  in
+  let dir_json =
+    Wire_keeper_control.encode_keeper_directive_body ~expected_workspace:ws
+      (Wire_keeper_control.Directive_resume { operator_operation_id = "op-uuid-1" })
+    |> Yojson.Safe.to_string
+  in
+  Alcotest.(check bool) "resume body carries operator_operation_id" true
+    (String.length dir_json > 0
+     && Wire_common.has_field (parse_json dir_json) "operator_operation_id"
+     && Wire_common.has_field (parse_json dir_json) "expected_workspace")
+
+let test_wave4_layer2_wire_codecs () =
+  (* 1. Full GraphQL Query.dashboardGate snapshot: pending + retry_meta + rules + recent_resolved + hitl *)
+  let snap =
+    expect_ok "decode_gate_snapshot full"
+      (Wire_gate.decode_gate_snapshot
+         (parse_json
+            {|{
+              "data": {
+                "dashboardGate": {
+                  "generatedAt": "2026-11-24T09:00:00Z",
+                  "approvalQueue": {
+                    "__typename": "DashboardGateApprovalQueueReady",
+                    "items": [
+                      {
+                        "approvalId": "appr-1",
+                        "keeperName": "alpha",
+                        "toolName": "Bash",
+                        "inputHash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                        "sequence": 3,
+                        "waitingSec": 12.5,
+                        "inputJson": "{\"cmd\":\"git push\"}",
+                        "phase": "BLOCKED",
+                        "exactAttempt": {
+                          "__typename": "DashboardGateExactAttemptUnbound",
+                          "unbound": true
+                        },
+                        "summaryAttemptDisposition": {
+                          "__typename": "DashboardGateDispositionIdentityUnbound",
+                          "operatorDetail": "No prior attempt"
+                        },
+                        "summaryStatus": {
+                          "__typename": "DashboardGateSummaryAvailable",
+                          "summary": {
+                            "contextSummary": "Pushes feature branch",
+                            "judgment": "REQUIRE_HUMAN"
+                          }
+                        }
+                      }
+                    ]
+                  },
+                  "approvalRules": {
+                    "__typename": "DashboardGateApprovalRulesReady",
+                    "rules": [
+                      {
+                        "ruleId": "rule-1",
+                        "keeperName": "alpha",
+                        "toolName": "Bash",
+                        "requestFingerprint": "fp-abc",
+                        "createdAt": 1795240000.0,
+                        "createdBy": "admin",
+                        "sourceApprovalId": "appr-0",
+                        "expiresAt": null
+                      }
+                    ]
+                  },
+                  "recentResolved": {
+                    "__typename": "DashboardGateRecentResolvedReady",
+                    "items": [
+                      {
+                        "approvalId": "appr-0",
+                        "event": "resolved",
+                        "keeperName": "alpha",
+                        "toolName": "Bash",
+                        "decision": "approve",
+                        "decisionKind": "APPROVE",
+                        "decisionReason": null,
+                        "resolvedAt": 1795249000.0,
+                        "actor": "admin",
+                        "decisionSource": "HUMAN_OPERATOR"
+                      }
+                    ],
+                    "page": { "truncated": false, "scanExhausted": false }
+                  },
+                  "hitl": {
+                    "gateMode": { "__typename": "DashboardGateModeReady", "mode": "AUTO_JUDGE", "configured": true },
+                    "externalGateMode": { "__typename": "DashboardGateModeReady", "mode": "MANUAL", "configured": false },
+                    "judgeLane": { "__typename": "DashboardGateJudgeLaneAvailable", "laneId": "exact/hitl_summary", "slots": ["slot-a"] }
+                  }
+                }
+              }
+            }|}))
+  in
+  Alcotest.(check int) "gate pending count" 1 (List.length snap.pending);
+  Alcotest.(check int) "gate retry_meta count" 1 (List.length snap.retry_meta);
+  Alcotest.(check int) "gate rules count" 1 (List.length snap.rules);
+  Alcotest.(check int) "gate recent_resolved count" 1 (List.length snap.recent_resolved);
+  let partial =
+    expect_ok "gate snapshot retains audit when the queue is unavailable"
+      (Wire_gate.decode_gate_snapshot
+         (parse_json
+            {|{
+              "data": {
+                "dashboardGate": {
+                  "generatedAt": "2026-11-24T09:00:00Z",
+                  "approvalQueue": {
+                    "__typename": "DashboardGateApprovalQueueUnavailable",
+                    "title": "Queue unavailable",
+                    "operatorDetail": "read failed"
+                  },
+                  "approvalRules": {
+                    "__typename": "DashboardGateApprovalRulesReady",
+                    "rules": []
+                  },
+                  "recentResolved": {
+                    "__typename": "DashboardGateRecentResolvedReady",
+                    "items": [
+                      {
+                        "approvalId": "appr-0",
+                        "event": "resolved",
+                        "keeperName": "alpha",
+                        "toolName": "Bash",
+                        "decision": "approve",
+                        "decisionKind": "APPROVE",
+                        "decisionReason": null,
+                        "resolvedAt": 1795249000.0,
+                        "actor": null,
+                        "decisionSource": "HUMAN_OPERATOR"
+                      }
+                    ],
+                    "page": { "truncated": false, "scanExhausted": true }
+                  },
+                  "hitl": {
+                    "gateMode": { "__typename": "DashboardGateModeReady", "mode": "MANUAL", "configured": false },
+                    "externalGateMode": { "__typename": "DashboardGateModeReady", "mode": "MANUAL", "configured": false },
+                    "judgeLane": { "__typename": "DashboardGateJudgeLaneUnavailable", "laneId": "exact/hitl_summary", "reason": "off" }
+                  }
+                }
+              }
+            }|}))
+  in
+  Alcotest.(check (option string)) "queue error retained"
+    (Some "Queue unavailable: read failed") partial.pending_error;
+  Alcotest.(check int) "audit still received" 1 (List.length partial.recent_resolved);
+  Alcotest.(check bool) "audit scan did not cover the window" true
+    partial.recent_resolved_partial;
+  let rm = List.hd snap.retry_meta in
+  Alcotest.(check (option string)) "summary_judgment" (Some "require_human") rm.summary_judgment;
+  let ws : Wire_common.expected_workspace =
+    { base_path = "/tmp/ws"; masc_root = "/tmp/ws/.masc" }
+  in
+  let res_body =
+    Wire_gate.encode_gate_resolution_with_policy ~id:"appr-1" ~approved:true
+      ~reason:None ~remember_rule:true ~rule_expires_at:1800000000.0
+      ~expected_workspace:ws ()
+  in
+  Alcotest.(check bool) "remember_rule encoded" true
+    (Wire_common.has_field res_body "remember_rule"
+     && Wire_common.has_field res_body "rule_expires_at"
+     && Wire_common.has_field res_body "expected_workspace");
+  let retry_body = Wire_gate.encode_gate_retry ~expected_workspace:ws rm in
+  Alcotest.(check bool) "retry closed fields" true
+    (Wire_common.has_field retry_body "input_hash"
+     && Wire_common.has_field retry_body "sequence"
+     && Wire_common.has_field retry_body "exact_attempt"
+     && Wire_common.has_field retry_body "summary_attempt_disposition");
+  (* 2. Tool approval modes + late approval attempts + ack_uncertain + gate tool events *)
+  let modes =
+    expect_ok "decode_tool_approval_modes"
+      (Wire_gate.decode_tool_approval_modes
+         (parse_json
+            {|{"data":{"keeperToolApprovalModes":{"overrides":[{"keeper":"alpha","mode":"YOLO"}],"defaultMode":"AUTO","restoreError":null}}}|}))
+  in
+  Alcotest.(check int) "1 override" 1 (List.length modes.overrides);
+  let attempts =
+    expect_ok "decode_late_approval_attempts"
+      (Wire_gate.decode_late_approval_attempts
+         (parse_json
+            {|{"data":{"keeperLateApprovalAttempts":{"__typename":"KeeperLateApprovalAttempts","attempts":[{"consumeId":"c-1","keeperName":"alpha","toolName":"Bash","argsFingerprint":"fp-1","consumedAt":1795250000.0}]}}}|}))
+  in
+  (match attempts with
+   | Wire_gate.Late_approval_attempts rows ->
+       Alcotest.(check int) "1 late attempt" 1 (List.length rows)
+   | Wire_gate.Late_approval_journal_fault _ ->
+       Alcotest.fail "expected the attempts member");
+  (match
+     expect_ok "decode_late_approval_attempts fenced journal"
+       (Wire_gate.decode_late_approval_attempts
+          (parse_json
+             {|{"data":{"keeperLateApprovalAttempts":{"__typename":"KeeperLateApprovalUnavailable","reason":"CORRUPT_JOURNAL"}}}|}))
+   with
+   | Wire_gate.Late_approval_journal_fault Wire_gate.Late_journal_corrupt -> ()
+   | Wire_gate.Late_approval_attempts _
+   | Wire_gate.Late_approval_journal_fault Wire_gate.Late_journal_unavailable ->
+       Alcotest.fail "expected the corrupt-journal fault");
+  let ack_body =
+    Wire_gate.encode_hitl_ack_uncertain ~keeper_name:"alpha" ~consume_id:"c-1"
+  in
+  (match ack_body with
+   | `Assoc fields -> Alcotest.(check int) "ack_uncertain exact 3 fields" 3 (List.length fields)
+   | _ -> Alcotest.fail "expected object");
+  let gte =
+    expect_ok "decode_gate_tool_events"
+      (Wire_gate.decode_gate_tool_events
+         (parse_json
+            {|{"data":{"gateToolEvents":{"generatedAt":1795597200.0,"windowMinutes":60,"toolRejections":[{"tool":"Bash","reason":"policy","count":4}],"approvalQueue":{"__typename":"GateApprovalQueue","depth":2,"p50WaitSec":3.5,"p95WaitSec":10.0,"oldestPendingSec":12.0}}}}|}))
+  in
+  Alcotest.(check int) "gate tool_rejections" 1 (List.length gte.tool_rejections);
+  (match gte.queue with
+   | Wire_gate.Gate_queue_ready q ->
+       Alcotest.(check int) "gate queue depth" 2 q.depth
+   | Wire_gate.Gate_queue_unavailable _ -> Alcotest.fail "expected a readable queue");
+  let unavailable =
+    expect_ok "decode_gate_tool_events unavailable"
+      (Wire_gate.decode_gate_tool_events
+         (parse_json
+            {|{"data":{"gateToolEvents":{"generatedAt":1795597200.0,"windowMinutes":60,"toolRejections":[],"approvalQueue":{"__typename":"GateApprovalQueueUnavailable","title":"Gate durable queue unavailable","operatorDetail":"/q: reset required"}}}}|}))
+  in
+  (match unavailable.queue with
+   | Wire_gate.Gate_queue_unavailable msg ->
+       Alcotest.(check string) "unavailable queue carries its reason"
+         "Gate durable queue unavailable: /q: reset required" msg
+   | Wire_gate.Gate_queue_ready _ ->
+       Alcotest.fail "an unreadable queue must not decode as an empty one");
+  Alcotest.(check bool) "gate path carries the window variable" true
+    (String.ends_with
+       ~suffix:"&variables=%7B%22windowMinutes%22%3A180%7D"
+       (Wire_gate.gate_tool_events_path ~window_minutes:180 ()));
+  (* 3. Tool Quality + Keeper Waiting Inventory + Stateless MCP 2026-07-28 *)
+  let tq_json sampling =
+    Printf.sprintf
+      {|{"data":{"toolQuality":{"generatedAt":"2026-11-24T09:00:00Z","sampling":%S,"total":100,"success":92,"failure":8,"deferred":1,"unsettled":0,"malformed":0,"successRate":92.0,"byTool":[{"name":"masc_status","calls":40,"successPct":100.0,"avgMs":12.5,"outputTruncatedCount":0,"avgOutputChars":250.0}],"byKeeper":[{"name":"alpha","calls":60,"successPct":95.0}],"byRuntime":[{"name":"claude-main","calls":100,"successPct":92.0}],"failureCategories":[{"category":"timeout","count":5}]}}}|}
+      sampling
+  in
+  let tq =
+    expect_ok "decode_tool_quality"
+      (Wire_tool_quality.decode_tool_quality (parse_json (tq_json "WINDOW_HOURS")))
+  in
+  Alcotest.(check int) "tool quality total" 100 tq.total;
+  Alcotest.(check string) "window sampling reads as window_hours"
+    "window_hours" tq.sampling_mode;
+  Alcotest.(check int) "tool quality failure categories" 1
+    (List.length tq.failure_categories);
+  (match Wire_tool_quality.decode_tool_quality (parse_json (tq_json "RECENT_N")) with
+   | Ok recent ->
+       Alcotest.(check string) "recent sampling reads as recent_n" "recent_n"
+         recent.sampling_mode
+   | Error msg -> Alcotest.fail msg);
+  (match Wire_tool_quality.decode_tool_quality (parse_json (tq_json "BOGUS")) with
+   | Error _ -> ()
+   | Ok _ -> Alcotest.fail "an unknown sampling must fail to decode");
+  Alcotest.(check bool) "tool quality path carries the window variable" true
+    (String.ends_with ~suffix:"&variables=%7B%22windowHours%22%3A24.0%7D"
+       (Wire_tool_quality.tool_quality_path ~window_hours:24));
+  let hdrs = Wire_mcp_tools.mcp_headers ~method_:"tools/call" ~tool_name:"masc_status" () in
+  Alcotest.(check (option string)) "MCP-Protocol-Version" (Some "2026-07-28")
+    (List.assoc_opt "MCP-Protocol-Version" hdrs);
+  Alcotest.(check (option string)) "Mcp-Method" (Some "tools/call")
+    (List.assoc_opt "Mcp-Method" hdrs);
+  Alcotest.(check (option string)) "Mcp-Name" (Some "masc_status")
+    (List.assoc_opt "Mcp-Name" hdrs);
+  let mcp_tools =
+    expect_ok "decode_mcp_tools_list"
+      (Wire_mcp_tools.decode_mcp_tools_list
+         (parse_json
+            {|{
+              "jsonrpc": "2.0",
+              "id": 1,
+              "result": {
+                "tools": [
+                  {
+                    "name": "masc_board_list",
+                    "description": "List board posts",
+                    "inputSchema": {
+                      "type": "object",
+                      "properties": { "limit": { "type": "integer" }, "hearth": { "type": "string" } },
+                      "required": ["limit"]
+                    }
+                  }
+                ]
+              }
+            }|}))
+  in
+  Alcotest.(check int) "1 mcp tool" 1 (List.length mcp_tools);
+  Alcotest.(check (list string)) "required params" [ "limit" ]
+    (List.hd mcp_tools).required_params;
+  let mcp_res =
+    expect_ok "decode_mcp_tools_call_result ok"
+      (Wire_mcp_tools.decode_mcp_tools_call_result ~tool_name:"masc_status"
+         (parse_json
+            {|{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"healthy"}],"isError":false}}|}))
+  in
+  Alcotest.(check bool) "mcp call ok" false mcp_res.is_error;
+  Alcotest.(check (list string)) "mcp call text" [ "healthy" ] mcp_res.content_texts;
+  let mcp_err =
+    expect_ok "decode_mcp_tools_call_result jsonrpc error"
+      (Wire_mcp_tools.decode_mcp_tools_call_result ~tool_name:"masc_status"
+         (parse_json
+            {|{"jsonrpc":"2.0","id":2,"error":{"code":-32602,"message":"bad params"}}|}))
+  in
+  Alcotest.(check bool) "mcp call error flagged" true mcp_err.is_error
+
+let test_wave4_layer3_wire_codecs () =
+  (* 1. Skills snapshot hands the editor the reference in the published shape *)
+  let sk_snap =
+    expect_ok "decode_skills_snapshot rebuilds reference_json"
+      (Wire_skills.decode_skills_snapshot
+         (parse_json
+            {|{"data":{"skills":{
+              "__typename": "SkillCatalogReady",
+              "snapshotRevision": "snap-rev-1",
+              "surfaces": [
+                {
+                  "__typename": "SkillInstructionSurface",
+                  "reference": {
+                    "identity": { "sourceId": "workspace", "packageId": "ocaml-coding", "name": "ocaml-coding" },
+                    "contentRevision": "sha256:abc"
+                  },
+                  "activationTool": "masc_skill",
+                  "execution": "on_demand",
+                  "bodyBytes": 12
+                }
+              ],
+              "shadows": [],
+              "rejections": [
+                { "sourceId": "workspace", "packageId": "notes", "kind": "DOCUMENT_REJECTED",
+                  "diagnostics": ["SKILL.md name \"note\" does not match directory \"notes\""] },
+                { "sourceId": "workspace", "packageId": "locked", "kind": "DOCUMENT_UNREADABLE",
+                  "diagnostics": [] }
+              ]
+            }}}|}))
+  in
+  Alcotest.(check (list string)) "a rejected Skill says why"
+    [ {|notes: SKILL.md name "note" does not match directory "notes"|}
+    ; "locked: document_unreadable" ]
+    sk_snap.rejections;
+  Alcotest.(check int) "skills surface count" 1 (List.length sk_snap.surfaces);
+  Alcotest.(check bool) "reference_json has the published shape" true
+    ((List.hd sk_snap.surfaces).reference_json
+     = Some
+         (`Assoc
+            [ ( "identity",
+                `Assoc
+                  [ ("source_id", `String "workspace");
+                    ("package_id", `String "ocaml-coding");
+                    ("name", `String "ocaml-coding") ] );
+              ("content_revision", `String "sha256:abc") ]));
+  (* 2. Skill editor sources, tools, loaded, preview, outcome, refresh *)
+  let sources =
+    expect_ok "decode_skill_editor_sources"
+      (Wire_skills.decode_skill_editor_sources
+         (parse_json {|{"status":"ready","sources":[{"source_id":"workspace"},{"source_id":"local"}]}|}))
+  in
+  Alcotest.(check (list string)) "writable sources" [ "workspace"; "local" ] sources;
+  let tools =
+    expect_ok "decode_skill_editor_tools"
+      (Wire_skills.decode_skill_editor_tools
+         (parse_json
+            {|{"schema":"masc.skill-authoring-tools/v1","tools":[{"name":"masc_status","description":"Status","execution":"concurrent"}]}|}))
+  in
+  Alcotest.(check int) "authoring tools count" 1 (List.length tools);
+  let loaded =
+    expect_ok "decode_skill_editor_loaded"
+      (Wire_skills.decode_skill_editor_loaded
+         (parse_json
+            {|{
+              "status": "ready",
+              "reference": { "identity": { "source_id": "workspace", "package_id": "demo", "name": "demo" }, "content_revision": "rev-1" },
+              "snapshot_revision": "snap-1",
+              "source_text": "---\nname: demo\n---\nHello",
+              "access": "read_write"
+            }|}))
+  in
+  Alcotest.(check string) "loaded access" "read_write"
+    (Wire_skills.skill_access_to_string loaded.access);
+  let prev =
+    expect_ok "decode_skill_editor_preview"
+      (Wire_skills.decode_skill_editor_preview
+         (parse_json
+            {|{"ok":true,"status":"valid","preview":{"profile":{"kind":"instruction","activation_tool":"skill_demo","execution":"inline","context":{"body_bytes":42}},"diagnostics":["warn1"]}}|}))
+  in
+  Alcotest.(check (list string)) "preview diagnostics" [ "warn1" ] prev.diagnostics;
+  let outcome =
+    expect_ok "decode_skill_editor_outcome"
+      (Wire_skills.decode_skill_editor_outcome
+         (parse_json
+            {|{"status":"deleted_and_published","snapshot_revision":"snap-2","recovery_id":"rec-1","audit_status":"audit_call_returned"}|}))
+  in
+  Alcotest.(check string) "outcome status" "deleted_and_published" outcome.status;
+  let refresh =
+    expect_ok "decode_skill_refresh_receipt"
+      (Wire_skills.decode_skill_refresh_receipt
+         (parse_json {|{"ok":true,"snapshot_revision":"snap-3","publication":"published"}|}))
+  in
+  Alcotest.(check string) "refresh publication" "published" refresh.publication;
+  let del_body =
+    Wire_skills.encode_skill_delete_body ~reference_json:loaded.reference_json
+      ~confirmed:true
+  in
+  Alcotest.(check bool) "delete body carries confirmed=true" true
+    (match del_body with
+    | `Assoc fs -> List.assoc_opt "confirmed" fs = Some (`Bool true)
+    | _ -> false);
+  (* 3. Async requests *)
+  let async_snap =
+    expect_ok "decode_async_requests"
+      (Wire_async_requests.decode_async_requests
+         (parse_json
+            {|{
+              "data": {
+                "asyncRequests": {
+                  "__typename": "AsyncRequestsReady",
+                  "requests": [
+                    {
+                      "requestId": "req-1",
+                      "keeperName": "alpha",
+                      "submittedBy": "operator",
+                      "status": "RUNNING",
+                      "workerOwnership": "RUNTIME_OWNED",
+                      "submittedAt": 1795250000.0,
+                      "elapsedSec": 3.5
+                    }
+                  ],
+                  "recordErrors": 0
+                }
+              }
+            }|}))
+  in
+  (match async_snap.state with
+  | Wire_async_requests.Async_ready c ->
+      Alcotest.(check int) "async active" 1 c.active
+  | Wire_async_requests.Async_unavailable _ ->
+      Alcotest.fail "expected Async_ready for status=ready");
+  Alcotest.(check int) "async rows" 1 (List.length async_snap.requests);
+  let async_unavail =
+    expect_ok "decode_async_requests unavailable"
+      (Wire_async_requests.decode_async_requests
+         (parse_json
+            {|{
+              "data": {
+                "asyncRequests": {
+                  "__typename": "AsyncRequestsUnavailable",
+                  "kind": "DIRECTORY_READ_FAILED",
+                  "reason": "disk full"
+                }
+              }
+            }|}))
+  in
+  (match async_unavail.state with
+  | Wire_async_requests.Async_unavailable { status; error_detail } ->
+      Alcotest.(check string) "unavailable status" "unavailable" status;
+      Alcotest.(check (option string)) "unavailable detail"
+        (Some "directory_read_failed: disk full") error_detail
+  | Wire_async_requests.Async_ready _ ->
+      Alcotest.fail "unavailable broker must not fabricate Async_ready zeros");
+  (* 4. Prompts *)
+  let prompts =
+    expect_ok "decode_prompts_catalog"
+      (Wire_prompts.decode_prompts_catalog
+         (parse_json
+            {|{
+              "data": {
+                "prompts": {
+                  "prompts": [
+                    {
+                      "key": "keeper.system",
+                      "category": "keeper",
+                      "operatorSurface": "PRIMARY",
+                      "description": "Base prompt",
+                      "effective": "Hello {{name}}",
+                      "fileValue": "Default",
+                      "overrideValue": "Hello {{name}}",
+                      "filePath": null,
+                      "source": "OVERRIDE",
+                      "hasOverride": true,
+                      "overrideDefaultMoved": false,
+                      "charCount": 14,
+                      "templateVariables": ["name"]
+                    }
+                  ],
+                  "heldBack": [
+                    { "key": "keeper.old", "bytes": 12, "reason": "unknown prompt" }
+                  ]
+                }
+              }
+            }|}))
+  in
+  Alcotest.(check int) "prompts count" 1 (List.length prompts.prompts);
+  Alcotest.(check bool) "prompt has_override" true (List.hd prompts.prompts).has_override;
+  Alcotest.(check (pair string string)) "enum values read as the words the TUI shows"
+    ("primary", "override")
+    ( (List.hd prompts.prompts).operator_surface
+    , (List.hd prompts.prompts).source );
+  Alcotest.(check (list (pair string int))) "held back overrides"
+    [ ("keeper.old", 12) ]
+    (List.map
+       (fun (h : Wire_prompts.prompt_held_back) -> (h.key, h.bytes))
+       prompts.held_back);
+  let prompt_set_body =
+    Wire_prompts.encode_prompt_set ~key:"keeper.system" ~value:"New text"
+  in
+  Alcotest.(check bool) "prompt set action" true
+    (match prompt_set_body with
+    | `Assoc fs -> List.assoc_opt "action" fs = Some (`String "set")
+    | _ -> false);
+  (* 5. Presets *)
+  let presets =
+    expect_ok "decode_presets_listing"
+      (Wire_presets.decode_presets_listing
+         (parse_json
+            {|{
+              "data": {
+                "presets": {
+                  "presets": [
+                    {
+                      "name": "baseline",
+                      "description": "Stable",
+                      "createdAt": "2026-11-24T00:00:00Z",
+                      "overrideCount": 2,
+                      "overrideKeys": ["a", "b"],
+                      "keepers": ["alpha"],
+                      "assignmentCount": 1,
+                      "laneCount": 2
+                    }
+                  ],
+                  "unreadable": [{ "name": "broken", "reason": "bad toml" }]
+                }
+              }
+            }|}))
+  in
+  Alcotest.(check int) "presets count" 1 (List.length presets.presets);
+  Alcotest.(check (list (pair string int))) "preset counts by name"
+    [ ("baseline", 2) ]
+    (List.map
+       (fun (p : Wire_presets.preset_manifest) -> (p.name, p.override_count))
+       presets.presets);
+  Alcotest.(check (list (pair string string))) "unreadable presets"
+    [ ("broken", "bad toml") ]
+    (List.map
+       (fun (u : Wire_presets.preset_unreadable) -> (u.name, u.reason))
+       presets.unreadable);
+  let pdet =
+    expect_ok "decode_preset_detail"
+      (Wire_presets.decode_preset_detail
+         (parse_json
+            {|{
+              "data": {
+                "preset": {
+                  "__typename": "PresetDetailFound",
+                  "preset": {
+                    "name": "baseline",
+                    "description": "Stable",
+                    "createdAt": "2026-11-24T00:00:00Z",
+                    "promptOverrides": [{ "key": "a" }],
+                    "instructions": [{ "keeperFile": "alpha" }],
+                    "assignments": [{ "keeper": "alpha", "runtime": "claude" }],
+                    "lanes": [{ "laneId": "verifier_exact" }]
+                  },
+                  "directory": "/tmp/.masc/presets/baseline",
+                  "savedSettings": { "status": "DIFFERS", "reason": null },
+                  "jobsBackToDefault": [
+                    { "job": "librarian_exact", "onNow": false, "lacks": null },
+                    { "job": "verifier_exact", "onNow": true, "lacks": "ABLE_ACCOUNT" }
+                  ],
+                  "defaultPrompts": { "status": "MATCHES", "changes": [] }
+                }
+              }
+            }|}))
+  in
+  Alcotest.(check string) "preset detail saved_settings" "differs"
+    pdet.saved_settings_status;
+  Alcotest.(check (list string)) "preset detail lane_ids" [ "verifier_exact" ]
+    pdet.lane_ids;
+  Alcotest.(check bool) "a job a restore turns on again and one it stops" true
+    (pdet.jobs_back_to_default
+    = Some
+        [ { Wire_presets.job = "librarian_exact"; on_now = false; lacks = None }
+        ; { job = "verifier_exact"; on_now = true; lacks = Some Lacks_able_account }
+        ]);
+  let prep =
+    expect_ok "decode_preset_restore_report"
+      (Wire_presets.decode_preset_restore_report
+         (parse_json
+            {|{
+              "ok": true,
+              "report": {
+                "restored": "baseline",
+                "autosave": "_autosave",
+                "prompt_overrides": { "applied": ["a"], "skipped": [] },
+                "instructions": {
+                  "applied": ["alpha"],
+                  "skipped": [{ "key": "beta", "reason": "no keeper TOML" }]
+                },
+                "runtime": {
+                  "status": "committed",
+                  "commit": {
+                    "durability": "unconfirmed",
+                    "durability_detail": "fsync: EIO",
+                    "warnings": [{ "code": "lock", "detail": "not released" }]
+                  },
+                  "exact_output_registry": { "status": "kept", "reason": "busy" },
+                  "comments_lost": true
+                }
+              }
+            }|}))
+  in
+  Alcotest.(check bool) "preset restore says what is not as it should be" true
+    (prep.runtime_outcome
+    = Wire_presets.Preset_runtime_committed
+        {
+          comments_lost = true;
+          warnings =
+            [
+              Preset_disk_unconfirmed "fsync: EIO";
+              Preset_commit_warning { code = "lock"; detail = "not released" };
+              Preset_jobs_kept "busy";
+            ];
+        });
+  Alcotest.(check (list (pair string string))) "and what it skipped"
+    [ ("beta", "no keeper TOML") ]
+    prep.skipped
+
+let test_wave4_layer4_wire_codecs () =
+  let valid_sha = String.make 64 'a' in
+  let open Yojson.Safe.Util in
+  let rd =
+    expect_ok "decode_exact_lane_run_detail"
+      (Wire_lane_runs.decode_exact_lane_run_detail
+         (parse_json
+            {|{
+              "data": {
+                "laneRun": {
+                  "__typename": "LaneRunDetailFound",
+                  "generatedAt": "2026-11-24T00:00:00Z",
+                  "run": {
+                    "runId": "run-99",
+                    "runKind": "EXACT_OUTPUT",
+                    "lane": "verifier",
+                    "subjectId": "task-1",
+                    "status": "SUCCEEDED",
+                    "startedAt": 1700000000.0,
+                    "actor": "alpha",
+                    "elapsedSeconds": 1.25,
+                    "selectedSlot": "s1"
+                  },
+                  "inputJson": "{\"q\":\"hi\"}",
+                  "outputJson": "{\"ok\":true}",
+                  "inputAvailability": { "state": "AVAILABLE", "error": null },
+                  "outputAvailability": { "state": "AVAILABLE", "error": null },
+                  "skillEvidenceState": "NO_KEEPER_SKILLS"
+                }
+              }
+            }|}))
+  in
+  Alcotest.(check string) "exact run detail run_id" "run-99" rd.run_id;
+  Alcotest.(check (option string)) "exact run skill evidence"
+    (Some "no_keeper_skills") rd.skill_evidence_state;
+  let with_error field code =
+    let unavailable =
+      `Assoc [ "state", `String "UNAVAILABLE"; "error", `Assoc ["code", `String code] ]
+    in
+    let fields = Yojson.Safe.Util.to_assoc rd.raw_json in
+    let run = `Assoc ((field, unavailable) :: List.remove_assoc field fields) in
+    expect_ok "lane payload availability"
+      (Wire_lane_runs.decode_exact_lane_run_detail_read
+         (`Assoc ["data", `Assoc ["laneRun", run]]))
+  in
+  List.iter (fun field ->
+    Alcotest.(check bool) "changed row requires a fresh read" true
+      (with_error field "SNAPSHOT_CHANGED"
+       = Wire_lane_runs.Lane_run_detail_changed { run_id = rd.run_id }))
+    ["inputAvailability"; "outputAvailability"];
+  Alcotest.(check bool) "one missing payload keeps the usable side" true
+    (with_error "outputAvailability" "MISSING_COMPLETION"
+     |> function
+     | Wire_lane_runs.Lane_run_detail_found d -> d.input_json = rd.input_json && d.output_json = None
+     | Wire_lane_runs.Lane_run_detail_changed _ | Wire_lane_runs.Lane_run_detail_ambiguous _
+     | Wire_lane_runs.Lane_run_detail_not_found _ -> false);
+  (* 3. Lane Add-ons operator codecs *)
+  let decl_create =
+    Wire_lane_addons.encode_addon_declaration_save ~mode:`Create ~file_name:"demo.toml"
+      ~source_text:"id = \"demo\"" ~expected_source_revision:(Some valid_sha)
+  in
+  Alcotest.(check bool) "addon decl create omits expected_source_revision" true
+    (decl_create |> member "expected_source_revision" = `Null);
+  let decl_save =
+    Wire_lane_addons.encode_addon_declaration_save ~mode:`Save ~file_name:"demo.toml"
+      ~source_text:"id = \"demo\"" ~expected_source_revision:(Some valid_sha)
+  in
+  Alcotest.(check string) "addon decl save includes valid sha" valid_sha
+    (decl_save |> member "expected_source_revision" |> to_string);
+  let act_body =
+    Wire_lane_addons.encode_lane_addon_action ~instance_id:"inst-1"
+      ~expected_incarnation:"inst-1" ~request_id:"tui-addon-1"
+      ~action:(`Assoc [ ("op", `String "ping") ])
+  in
+  Alcotest.(check string) "addon act expected_incarnation" "inst-1"
+    (act_body |> member "expected_incarnation" |> to_string);
+  let asks =
+    expect_ok "decode_lane_addon_asks"
+      (Wire_lane_addons.decode_lane_addon_asks
+         (parse_json
+            {|{"asks":[{"declaration_id":"decl-1","title":"Demo","ask_id":"ask-1","asked_at":1700000002.0,
+               "questions":[{"question_id":"q-1","header":"Approval","prompt":"Confirm?","mode":"single"}],"resolution":{"state":"open"}}]}|}))
+  in
+  Alcotest.(check int) "addon asks count" 1 (List.length asks);
+  Alcotest.(check bool) "addon ask resolution state" true
+    (match (List.hd asks).resolution with Wire_approvals.Ask_open -> true | _ -> false);
+  let answers = parse_json
+      {|[{"question_id":"q-1","response":{"kind":"chose","choice_ids":["yes"]}},
+          {"question_id":"q-2","response":{"kind":"wrote","text":"note"}},
+          {"question_id":"q-3","response":{"kind":"skipped"}}]|} in
+  let decoded = expect_ok "decode structured slash answers" (Wire_approvals.decode_ask_answers answers) in
+  let answer_request = Wire_lane_addons.encode_lane_addon_ask_answer
+      ~declaration_id:"decl-1" ~ask_id:"ask-1" ~answers:decoded () in
+  Alcotest.(check string) "slash and modal use the same answer shape"
+    (Yojson.Safe.to_string answers) (Yojson.Safe.to_string (member "answers" answer_request));
+  Alcotest.(check bool) "answers reject unknown response kinds" true
+    (Result.is_error (Wire_approvals.decode_ask_answers
+        (parse_json {|[{"question_id":"q-1","response":{"kind":"choose"}}]|})));
+  (* 4. Browser operator codecs *)
+  let sc_req =
+    Wire_browser_lane.encode_browser_scene_request ~client_id:"cl-1" ~tab_id:7
+      ~view:`Regions
+  in
+  Alcotest.(check string) "browser scene lane" "live"
+    (sc_req |> member "lane" |> to_string);
+  Alcotest.(check int) "browser scene tabId" 7
+    (sc_req |> member "tabId" |> to_int);
+  let sc =
+    expect_ok "decode_browser_scene_response"
+      (Wire_browser_lane.decode_browser_scene_response
+         (parse_json
+            {|{"documentId":"doc-1","tabId":7,"url":"https://example.com","title":"Ex",
+               "viewport":{"width":1280,"height":720,"scrollX":0,"scrollY":0},
+               "view":"regions","truncated":false,
+               "nodes":[{"nodeId":"n1","kind":"button","tag":"button","text":"Go","clickable":true,"editable":false}]}|}))
+  in
+  Alcotest.(check int) "browser scene nodes" 1 (List.length sc.nodes);
+  Alcotest.(check (float 0.01)) "browser scene viewport width" 1280.0 sc.width;
+  let sh =
+    expect_ok "decode_browser_screenshot_response"
+      (Wire_browser_lane.decode_browser_screenshot_response
+         (parse_json
+            {|{"ok":true,"data":{"tabId":7,"url":"https://example.com","title":"Ex","mimeType":"image/png","data":"AAAA"}}|}))
+  in
+  Alcotest.(check int) "browser screenshot base64 len" 4 sh.base64_bytes;
+  let op =
+    expect_ok "decode_browser_op_receipt"
+      (Wire_browser_lane.decode_browser_op_receipt
+         (parse_json {|{"ok":true,"action":"click","status":"done"}|}))
+  in
+  Alcotest.(check bool) "browser op receipt ok" true op.ok;
+  let op_inner_err =
+    expect_ok "decode_browser_op_receipt inner isError"
+      (Wire_browser_lane.decode_browser_op_receipt
+         (parse_json
+            {|{"ok":true,"data":{"isError":true,"content":[{"type":"text","text":"tab closed"}]}}|}))
+  in
+  Alcotest.(check bool) "browser op inner isError marks ok=false" false
+    op_inner_err.ok;
+  Alcotest.(check (option string)) "browser op inner error text" (Some "tab closed")
+    op_inner_err.error
+
+let suites =
+  [ ( "operator_waves"
+    , [ Alcotest.test_case "Feature Wave 4 Layer 1: Turn Flow, Memory OS snapshot, Checkpoints, Operator Note & AG-UI Retry/Progress" `Quick
+            test_wave4_layer1_wire_codecs
+      ; Alcotest.test_case "Feature Wave 4 Layer 2: HITL Gate Policy/Rules/Modes/Retry/Recovery, Tool Quality, Waiting Inventory & Stateless MCP 2026-07-28" `Quick
+            test_wave4_layer2_wire_codecs
+      ; Alcotest.test_case "Feature Wave 4 Layer 3: Skills Editor/CRUD, Async Requests, Prompts, Presets & Runtime Params" `Quick
+            test_wave4_layer3_wire_codecs
+      ; Alcotest.test_case "Feature Wave 4 Layer 4: Runtime Lanes CRUD, Exact Run Detail, Verifiers, Add-ons & Browser Operator" `Quick
+            test_wave4_layer4_wire_codecs
+      ] )
+  ]

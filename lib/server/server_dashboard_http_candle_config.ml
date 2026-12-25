@@ -1279,11 +1279,10 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
                         | Ok _ ->
                           (match op with
                            | Op_remove _ -> Ok (Some None)
-                           | Op_set { value = Val_string s; _ } ->
-                             let trimmed = String.trim s in
-                             if String.equal trimmed ""
+                           | Op_set { value = Val_string order; _ } ->
+                             if String.equal (String.trim order) ""
                              then Ok (Some None)
-                             else Ok (Some (Some trimmed))
+                             else Ok (Some (Some order))
                            | Op_set
                                { value =
                                    Val_int _

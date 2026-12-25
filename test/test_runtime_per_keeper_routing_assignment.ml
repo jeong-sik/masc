@@ -122,6 +122,28 @@ let test_runtime_assignment_writer_updates_runtime_toml () =
       (KMC.runtime_id_of_meta (make_meta "routingtest")))
 ;;
 
+(* masc_keeper_up hands back the order that the file has for the Keeper, and a
+   space at the end of its name is part of the name. *)
+let test_a_keeper_goes_by_the_name_that_the_file_gives_an_order () =
+  let night = "night " in
+  let order = Printf.sprintf "\n[runtime.orders.%S]\n" night in
+  let step = {|steps = [{ service = "openai", model = "gpt" }]|} in
+  with_runtime_text (runtime_config ^ order ^ step ^ "\n")
+  @@ fun path ->
+  let put () =
+    match assign path ~keeper_name:"routingtest" ~runtime_id:(Some night) with
+    | Ok (Runtime_config_projection.Assignment_committed _) -> "written"
+    | Ok (Runtime_config_projection.Assignment_unchanged _) -> "unchanged"
+    | Error detail -> Alcotest.failf "the order of the file was refused: %s" detail
+  in
+  Alcotest.(check string) "the Keeper is put on it" "written" (put ());
+  Alcotest.(check string) "and stays there" "unchanged" (put ());
+  Alcotest.(check string)
+    "a turn goes by it"
+    night
+    (KMC.runtime_id_of_meta (make_meta "routingtest"))
+;;
+
 (* The inventory reports two kind fields per provider: [runtime_kind] is the
    transport as classified, [kind] is the operator-facing bucket. A
    non-loopback HTTP endpoint is "http" / "cloud". The mapping used to reach
@@ -1029,6 +1051,10 @@ let suites =
             "dashboard runtime assignment writes runtime.toml and refreshes cache"
             `Quick
             test_runtime_assignment_writer_updates_runtime_toml
+      ; Alcotest.test_case
+            "a Keeper goes by the name that the file gives an order"
+            `Quick
+            test_a_keeper_goes_by_the_name_that_the_file_gives_an_order
       ; Alcotest.test_case
             "dashboard runtime inventory exposes assignment status"
             `Quick

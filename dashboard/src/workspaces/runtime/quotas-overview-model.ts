@@ -201,7 +201,7 @@ function resolveCanonicalScopeNamings(
 
     const poolTitle = identity.title
     let unnamedOrdinal = 0
-    const drafts = allItems.map((item) => {
+    const members = allItems.map((item) => {
       const scope = item.scope
       const kind = credentialKindLabel(scope.credential_source)
       const login = loginOf(scope, accountEmails)
@@ -218,6 +218,10 @@ function resolveCanonicalScopeNamings(
         kind,
       }
     })
+    // A number tells several accounts without a name apart. One alone goes by the name of its service.
+    const drafts = unnamedOrdinal === 1
+      ? members.map((member) => (member.needsKind ? { ...member, rawMember: poolTitle } : member))
+      : members
 
     // Disambiguate colliding emails or explicit names once across the whole pool.
     const totals = new Map<string, number>()
@@ -238,8 +242,8 @@ function resolveCanonicalScopeNamings(
         poolTitle,
         memberLabel,
         accountLabel,
-        silentLabel: `${poolTitle} · ${accountLabel}`,
-        providerTitle: `${poolTitle} (${memberLabel})`,
+        silentLabel: memberLabel === poolTitle ? accountLabel : `${poolTitle} · ${accountLabel}`,
+        providerTitle: memberLabel === poolTitle ? poolTitle : `${poolTitle} (${memberLabel})`,
       })
     }
   }

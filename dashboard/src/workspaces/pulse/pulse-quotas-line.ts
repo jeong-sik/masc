@@ -61,6 +61,8 @@ export interface PulseLateReads {
 }
 
 interface AccountCounts {
+  /** Called in its turn, whether it has answered since the server started or
+   *  not: after a restart nobody has, and the accounts are as good as before. */
   readonly usable: number
   readonly blocked: number
 }
@@ -82,8 +84,8 @@ function markOf(refreshFailed: boolean, late: boolean): PulseQuotasMark | null {
   return late ? '지연됨' : null
 }
 
-/** 「지금 실행」's 확인됨 and 막힘 groups, over the lanes of the runtime
- *  document; the first read that holds no value says why there is none. */
+/** The accounts of 「지금 실행」 that are called and those that are 막힘, over
+ *  the lanes of the runtime document; the first read that holds no value says why there is none. */
 function accountCounts(
   accounts: Observed<RuntimeAccountsPayload>,
   resolved: Observed<RuntimeResolvedPayload>,
@@ -96,7 +98,7 @@ function accountCounts(
   )
   return {
     kind: 'value',
-    data: { usable: groups.verified.length, blocked: groups.blocked.length },
+    data: { usable: groups.verified.length + groups.unverified.length, blocked: groups.blocked.length },
     stale: accounts.stale || resolved.stale,
     updatedAt: Math.min(accounts.updatedAt, resolved.updatedAt),
   }

@@ -113,7 +113,6 @@ describe('the OpenCode Go table on the limits tab', () => {
           keeperCosts=${null}
           gatewaySpend=${{ days: DAYS, payload: read.spend, error: read.error }}
           nowUnix=${NOW}
-          onInspect=${() => {}}
           onOpenAccount=${() => {}}
         />
       `, { container: host })

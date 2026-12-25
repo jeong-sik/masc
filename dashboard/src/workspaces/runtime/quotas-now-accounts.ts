@@ -1,11 +1,9 @@
 /**
  * 「지금 실행」, the parts drawn from the server's standing (RFC
  * quotas-says-who-works-what-is-usable-and-when-limits-free):
- * - The Keeper line's 「확인된 계정 없음」 (D2): Keepers whose assigned lane
- *   holds no verified account. It reads accounts, which only an Admin may
- *   read, so only an Admin sees it.
- * - The Exact lane line under it (D12): the same count for the lanes the
- *   Librarian and the Verifier call through.
+ * - The Keepers that cannot answer and the internal jobs that do not run (D2,
+ *   D12). The Models screen decides who they are, and only an Admin may read
+ *   it, so only an Admin sees them.
  * - The accounts by standing (D8): verified and blocked accounts open,
  *   deferred accounts folded with the earliest end, and unverified accounts
  *   with the accounts no lane uses folded on the last line. A Keeper lane and
@@ -25,25 +23,21 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from 'react'
 import { isDismissEscape, isEditableTarget, isNonEditableKeyCode, isUnmodifiedKeyDown } from '../../lib/keyboard'
-import { resolveCopy } from '../../lib/copy'
 import { useShortcutSearchTarget } from '../../lib/shortcut-search'
 import { ROUTE } from '../../routes/paths'
-import { jobWords } from '../models/words'
-import type { WorkspaceInspectPayload } from '../types'
+import { troublesOf } from '../models/troubles'
+import type { ModelsHeld } from './model-names'
 import type { EnrichedQuotaScope } from './quota-scope-view'
 import { formatQuotaInstant } from './quotas-freshness'
 import { accountTitlesByScopeId } from './quotas-overview-model'
 import { readNotice, type OverviewRead } from './quotas-overview-parts'
 import {
   accountStandingRead,
-  exactLanesWithoutVerifiedAccount,
   groupAccountsByStanding,
-  keepersWithoutVerifiedAccount,
   laneRuntimeIds,
   latestFailureAt,
   latestSuccessAt,
   NO_RUNTIME_LABEL,
-  readExactLanes,
   standingDetail,
   standingSentence,
   standingStateLabel,
@@ -67,76 +61,28 @@ export interface NowStandingsProps {
   /** This session edits the host's provider config: a block on a missing or
    *  refused key links to that account's key (D1). */
   readonly canManageHost: boolean
-  readonly onInspect: (payload: WorkspaceInspectPayload) => void
   readonly onNavigate: (path: string) => void
 }
 
-/** How many Keepers (D2) and Exact lanes (D12) have no verified account, each
- *  only when there is one. An Exact lane
- *  registry the server could not read is said on its line. */
-export function NowLaneLines(props: NowStandingsProps) {
-  const { resolved, accounts } = props
-  const uncovered = useMemo(() => {
-    if (resolved.kind !== 'ready' || accounts.kind !== 'ready') return null
-    const scopes = accounts.data.map((item) => item.scope)
-    return {
-      keepers: keepersWithoutVerifiedAccount(resolved.data.assignments, resolved.data.lanes, scopes),
-      exactLanes: exactLanesWithoutVerifiedAccount(readExactLanes(resolved.data.exact_lanes), scopes),
-      exactUnread: resolved.data.exact_lanes.state === 'unavailable' ? resolved.data.exact_lanes.reason : null,
-    }
-  }, [resolved, accounts])
-  if (uncovered === null) return null
-  const { keepers, exactLanes, exactUnread } = uncovered
-  if (keepers.length === 0 && exactLanes.length === 0 && exactUnread === null) return null
-  const openKeepers = () =>
-    props.onInspect({
-      title: `확인된 계정 없는 Keeper · ${keepers.length}`,
-      subtitle: 'Keeper가 쓰는 순서에 확인된 계정이 없습니다. 뒤로 밀리거나 막힌 계정도 순서에 다른 계정이 없으면 부릅니다.',
-      kind: 'keepers_without_verified_account',
-      data: { keepers },
-      render: () => html`
-        <ul className="qo-drawer-list" data-testid="qo-keepers-without-verified-list">
-          ${keepers.map((keeper) => html`<li key=${keeper}><span className="mono">${keeper}</span></li>`)}
-        </ul>
-      `,
-    })
-  const openExactLanes = () =>
-    props.onInspect({
-      title: `확인된 계정 없는 내부 작업 · ${exactLanes.length}`,
-      subtitle: '「일 검증」 같은 내부 작업에 확인된 계정이 없습니다. 뒤로 밀리거나 막힌 계정도 다른 계정이 없으면 부릅니다.',
-      kind: 'exact_lanes_without_verified_account',
-      data: { lanes: exactLanes },
-      render: () => html`
-        <ul className="qo-drawer-list" data-testid="qo-exact-lanes-without-verified-list">
-          ${exactLanes.map((lane) => html`<li key=${lane}><span>${resolveCopy(jobWords(lane).name)}</span></li>`)}
-        </ul>
-      `,
-    })
+/** The Keepers that cannot answer and the internal jobs that do not run, as the Models screen counts them (D2, D12), and
+ *  the way there. Nothing when all is well. */
+export function NowTroubles(props: { readonly models: ModelsHeld }) {
+  const { settings, failure } = props.models
+  const troubles = settings === null ? [] : troublesOf(settings)
+  if (troubles.length === 0 && failure === null) return null
   return html`
-    <div className="qo-section">
-      ${keepers.length > 0 && html`
-        <p className="qo-keeper-line" data-testid="qo-keeper-line">
-          <button type="button" className="qo-keeper-line-note" data-testid="qo-keepers-without-verified" onClick=${openKeepers}>
-            확인된 계정 없는 Keeper <span className="mono tnum">${keepers.length}</span>
-          </button>
-        </p>
-      `}
-      ${(exactLanes.length > 0 || exactUnread !== null) && html`
-        <p className="qo-keeper-line" data-testid="qo-exact-lane-line">
-          ${exactUnread !== null
-            ? html`<span className="qo-now-note" data-testid="qo-exact-lanes-unread">내부 작업의 순서를 읽지 못했습니다 · ${exactUnread}</span>`
-            : html`
-                <button
-                  type="button"
-                  className="qo-keeper-line-note"
-                  data-testid="qo-exact-lanes-without-verified"
-                  onClick=${openExactLanes}
-                >
-                  확인된 계정 없는 내부 작업 <span className="mono tnum">${exactLanes.length}</span>
-                </button>
-              `}
-        </p>
-      `}
+    <div className="qo-section qo-troubles" data-testid="qo-troubles">
+      <div>
+        ${troubles.map(({ tone, says }) => html`<p key=${says} data-tone=${tone}>${says}</p>`)}
+        ${failure !== null && html`
+          <p className="qo-note-failed" role="alert" data-testid="qo-models-unread">
+            ${settings === null
+              ? '모델 설정을 읽지 못해 누가 답할 수 없는지 모릅니다'
+              : '모델 설정을 다시 읽지 못했습니다. 마지막으로 읽은 설정으로 보여 줍니다'} · ${failure}
+          </p>
+        `}
+      </div>
+      <a className="btn-ghost btn-sm" href=${`#${ROUTE.models}`}>모델 화면에서 보기</a>
     </div>
   `
 }

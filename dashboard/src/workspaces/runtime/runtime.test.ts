@@ -898,12 +898,6 @@ describe('workspaces/runtime', () => {
       expect(container.querySelector('[data-testid="qo-now-account-scope-claude"]')).not.toBeNull()
     })
 
-    // The Keeper's lane holds a deferred account and an unverified one: no verified account.
-    ;(container.querySelector('[data-testid="qo-keepers-without-verified"]') as HTMLButtonElement).click()
-    const keepersDrawer = document.createElement('div')
-    render(onInspect.mock.calls.at(-1)![0].render(), { container: keepersDrawer })
-    expect([...keepersDrawer.querySelectorAll('[data-testid="qo-keepers-without-verified-list"] li')].map((li) => li.textContent))
-      .toEqual(['wkbl-data'])
     // Accounts sit in their server standing's group; nothing is verified, so that group is absent.
     expect(container.querySelector('[data-testid="qo-now-verified"]')).toBeNull()
     expect(container.querySelector('[data-testid="qo-now-deferred"] [data-testid="qo-now-account-scope-claude"]')).not.toBeNull()

@@ -1,0 +1,82 @@
+/**
+ * What keeps a Keeper from answering or an internal job from running now. The Models screen and 「지금 실행」 both say it
+ * from here, so they count the same Keepers and jobs.
+ */
+
+import { countUndone } from './job-gap'
+import { haltOf, isStuck, walksAnOrder, type Halt, type ModelSettings } from './model-types'
+import { outlookOfTurn } from './walk'
+import { counted, say } from './words'
+
+export interface Trouble {
+  /** `keepers` is about some of them, `halt` about all of them and every job, `jobs` about the internal jobs. */
+  readonly about: 'halt' | 'keepers' | 'jobs'
+  /** `rest` may pass without anybody's help, `bad` waits for a person. */
+  readonly tone: 'rest' | 'bad'
+  readonly says: string
+}
+
+function haltWords(halt: Halt): string {
+  switch (halt.kind) {
+    case 'refused':
+      return say('서버가 이 설정을 받지 않아서 Keeper가 답하지 않습니다.', 'The server refuses these settings, so no Keeper answers.')
+    case 'unread':
+      return say(
+        '설정 파일은 괜찮은데 서버가 아직 읽지 않아서 Keeper가 답하지 않습니다.',
+        'The settings file is fine, but the server has not read it yet, so no Keeper answers.',
+      )
+  }
+}
+
+export function troublesOf(settings: ModelSettings): readonly Trouble[] {
+  const halt = haltOf(settings)
+  const keepers = settings.keepers.filter(walksAnOrder)
+  const all = keepers.length
+  // While the server runs no settings nobody answers, whatever the accounts could do.
+  const walking = halt === null ? keepers : []
+  const outlooks = walking.map((keeper) => outlookOfTurn(settings, keeper))
+  const stuck = walking.filter(isStuck).length
+  const unsure = outlooks.filter((outlook) => outlook === 'retried').length
+  const unknown = outlooks.filter((outlook) => outlook === 'unknown').length
+  // Before the first order nobody has one, and the Models screen says that there is none.
+  const without = settings.orders.length > 0 ? settings.keepers.length - all : 0
+  const undone = halt === null ? countUndone(settings) : 0
+  const troubles: Trouble[] = []
+  if (halt !== null) troubles.push({ about: 'halt', tone: 'bad', says: haltWords(halt) })
+  if (stuck > 0) {
+    troubles.push({ about: 'keepers', tone: 'bad', says: say(
+      `Keeper ${all}명 가운데 ${stuck}명은 지금 답할 수 없습니다.`,
+      `${stuck} of ${counted(all, 'Keeper')} cannot answer right now.`,
+    ) })
+  }
+  if (without > 0) {
+    troubles.push({ about: 'keepers', tone: 'bad', says: say(
+      `Keeper ${without}명은 아직 모델이 없습니다.`,
+      `${counted(without, 'Keeper')} ${without === 1 ? 'has' : 'have'} no model yet.`,
+    ) })
+  }
+  if (unsure > 0) {
+    troubles.push({ about: 'keepers', tone: 'rest', says: say(
+      `Keeper ${all}명 가운데 ${unsure}명은 지난번에 답하지 못한 계정만 남아 답이 안 올 수 있습니다.`,
+      `Only accounts that did not answer last time are left for ${unsure} of ${counted(all, 'Keeper')}, so there may be no answer.`,
+    ) })
+  }
+  if (unknown > 0) {
+    troubles.push({ about: 'keepers', tone: 'rest', says: say(
+      `Keeper ${all}명 가운데 ${unknown}명은 부를 계정의 상태를 이 화면이 모릅니다. 화면을 새로 고치세요.`,
+      `This page does not know the state of the accounts it takes to answer ${unknown} of ${counted(all, 'Keeper')}. Reload the page.`,
+    ) })
+  }
+  if (undone > 0) {
+    troubles.push({ about: 'jobs', tone: 'rest', says: say(
+      `내부 작업 ${undone}개는 지금 돌지 않습니다.`,
+      `${counted(undone, 'internal job')} cannot run right now.`,
+    ) })
+  }
+  return troubles
+}
+
+/** Whether every Keeper that has a model can answer. `false` too when none has one. */
+export const allCanAnswer = (settings: ModelSettings): boolean =>
+  haltOf(settings) === null && settings.keepers.some(walksAnOrder)
+  && settings.keepers.filter(walksAnOrder).every((keeper) => !isStuck(keeper) && outlookOfTurn(settings, keeper) === 'answers')

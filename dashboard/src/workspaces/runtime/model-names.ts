@@ -33,6 +33,29 @@ export const modelSettings = computed((): ModelSettings | null => {
   return held && !held.isMissingData ? (held.data as modelsScreenQuery$data).modelSettings : null
 })
 
+/** The settings as they were last read, and why the last read of them did not answer. */
+export interface ModelsHeld {
+  readonly settings: ModelSettings | null
+  readonly failure: string | null
+}
+
+const UNNAMED_FAILURE = '모델 설정 조회 실패'
+
+export const modelsHeld = computed((): ModelsHeld => {
+  const settings = modelSettings.value
+  if (!canAccessAdmin(authSession.value)) return { settings, failure: null }
+  const opening = storeReadOpening(modelsRead)
+  switch (opening.kind) {
+    case 'readable':
+      return { settings, failure: opening.refreshError }
+    case 'unreadable':
+      return { settings, failure: opening.read.kind === 'failed' ? opening.read.error.message : opening.read.reason ?? UNNAMED_FAILURE }
+    case 'reading':
+    case 'not_permitted':
+      return { settings, failure: null }
+  }
+})
+
 /** Reads them, for a session that may see them. */
 export async function loadModelSettings(reason: FetchReason): Promise<void> {
   if (canAccessAdmin(authSession.peek())) await modelsRead.refresh(reason)

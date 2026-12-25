@@ -151,7 +151,6 @@ describe('Quotas overview tabs', () => {
             metrics=${{ kind: 'ready', data: metrics }}
             keeperCosts=${keeperCosts}
             nowUnix=${NOW}
-            onInspect=${() => {}}
             onOpenAccount=${onOpenAccount}
           />
           <${QuotasUsageOverview}
@@ -161,7 +160,6 @@ describe('Quotas overview tabs', () => {
             metrics=${{ kind: 'ready', data: metrics }}
             keeperCosts=${keeperCosts}
             nowUnix=${NOW}
-            onInspect=${() => {}}
           />
         </div>
       `, { container: host })
@@ -226,7 +224,7 @@ describe('Quotas overview tabs', () => {
         render(html`<${QuotasLimitsOverview}
           resolved=${resolved(runtimes)} accounts=${{ kind: 'ready', data }}
           metrics=${{ kind: 'loading' }} nowUnix=${NOW}
-          onInspect=${vi.fn()} onOpenAccount=${vi.fn()} />`, { container: host })
+          onOpenAccount=${vi.fn()} />`, { container: host })
       })
     }
     show([open])
@@ -307,7 +305,6 @@ describe('Quotas overview tabs', () => {
           keeperCosts=${null}
           keeperCostsError="HTTP 503"
           nowUnix=${NOW}
-          onInspect=${() => {}}
         />
       `, { container: host })
     })
@@ -383,7 +380,6 @@ describe('Quotas limit row for windows whose blocking is unknown', () => {
           metrics=${{ kind: 'loading' }}
           keeperCosts=${null}
           nowUnix=${NOW}
-          onInspect=${() => {}}
           onOpenAccount=${() => {}}
         />
       `, { container: host })
@@ -512,7 +508,6 @@ describe('Quotas limit row for windows whose blocking is unknown', () => {
           metrics=${{ kind: 'loading' }}
           keeperCosts=${null}
           nowUnix=${NOW}
-          onInspect=${() => {}}
           onOpenAccount=${() => {}}
         />
       `, { container: host })
@@ -563,7 +558,6 @@ describe('Quotas limit row for windows whose blocking is unknown', () => {
           metrics=${{ kind: 'loading' }}
           keeperCosts=${null}
           nowUnix=${NOW}
-          onInspect=${() => {}}
           onOpenAccount=${() => {}}
         />
       `, { container: host })
@@ -672,7 +666,6 @@ describe('Quotas limit row for windows whose blocking is unknown', () => {
           metrics=${{ kind: 'loading' }}
           keeperCosts=${null}
           nowUnix=${NOW}
-          onInspect=${() => {}}
           onOpenAccount=${() => {}}
         />
       `, { container: host })
@@ -782,7 +775,6 @@ describe('Quotas limit row for windows whose blocking is unknown', () => {
           metrics=${{ kind: 'loading' }}
           keeperCosts=${null}
           nowUnix=${NOW}
-          onInspect=${() => {}}
           onOpenAccount=${() => {}}
         />
       `, { container: host })

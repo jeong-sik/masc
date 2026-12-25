@@ -1,25 +1,13 @@
 /* 지금 실행: what has no verified account, and the accounts by the
    server's standing (quotas-now-accounts.ts). */
 
-.qo-keeper-line {
-  margin: 0;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--sp-1) var(--sp-3);
-  font-size: var(--fs-12);
-  color: var(--fg-2);
-}
-.qo-keeper-line-note {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--warn-fg);
-  font: inherit;
-  cursor: pointer;
-}
-.qo-keeper-line-note:hover,
-.qo-keeper-line-note:focus-visible { text-decoration: underline; }
+/* Over the column of `.qo-section`, whichever sheet loads last. */
+.qo-section.qo-troubles { flex-flow: row wrap; align-items: center; justify-content: space-between; font-size: var(--fs-12); }
+.qo-troubles > div { flex: 1 1 14rem; min-width: 0; }
+.qo-troubles p { margin: 0; overflow-wrap: anywhere; }
+.qo-troubles p + p { margin-top: var(--sp-1); }
+.qo-troubles [data-tone="bad"] { color: var(--err-fg); }
+.qo-troubles [data-tone="rest"] { color: var(--warn-fg); }
 
 .qo-now-toolbar {
   display: flex;

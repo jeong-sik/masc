@@ -478,7 +478,6 @@ export function QuotasTab(props: WorkspaceViewProps & { readonly screen: QuotasS
       error: gatewaySpendObs.kind === 'failed' ? gatewaySpendObs.error.message : null,
     },
     nowUnix,
-    onInspect: props.onInspect,
   }
   const credentialsHref = credentialsPath(session)
   // The reads each screen draws from. A member's accounts and run reads are

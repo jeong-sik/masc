@@ -1,34 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { standingOf, UNVERIFIED } from './runtime-standing.test-fixture'
 import {
-  exactLanesWithoutVerifiedAccount,
   groupAccountsByStanding,
-  keepersWithoutVerifiedAccount,
   latestFailureAt,
 } from './standing-view'
-import type { ProviderUsageScope, RuntimeAssignment, RuntimeLaneSnapshot, RuntimeStanding, StandingCause } from './types'
-
-function account(scopeId: string, runtimeIds: readonly string[], standing: RuntimeStanding | null): ProviderUsageScope {
-  return {
-    scope: scopeId,
-    scope_id: scopeId,
-    credential_source: { kind: 'provider_row', provider: scopeId },
-    runtime_ids: runtimeIds,
-    credential_state: 'configured',
-    providers: [{ id: scopeId, display_name: scopeId }],
-    state: 'not_reported_since_start',
-    windows: [],
-    standing,
-    account_fact_noted_at: null,
-  }
-}
-
-function assigned(keeper: string, laneId: string | null): RuntimeAssignment {
-  return {
-    keeper,
-    resolved: laneId === null ? { kind: 'missing' } : { kind: 'lane', id: laneId },
-  }
-}
+import type { RuntimeStanding, StandingCause } from './types'
 
 describe('groupAccountsByStanding', () => {
   const row = (name: string, standing: RuntimeStanding | null, inLane = true) => ({ name, standing, inLane })
@@ -78,54 +54,5 @@ describe('latestFailureAt', () => {
       ...runtimes,
       { standing: standingOf('deferred', 'rate', 1_000), failed_attempt: { noted_at: 400 } },
     ])).toBe(200)
-  })
-})
-
-describe('keepersWithoutVerifiedAccount', () => {
-  const lanes: readonly RuntimeLaneSnapshot[] = [
-    { id: 'lane-a', runtime_ids: ['a.one', 'b.one'], order: 'fixed' },
-    { id: 'lane-c', runtime_ids: ['c.one'], order: 'fixed' },
-  ]
-
-  it('counts a Keeper whose lane has a verified account as covered, through any runtime of that account', () => {
-    const accounts = [
-      // The verified runtime of account a is not in the lane; the account is.
-      account('a', ['a.one', 'a.two'], standingOf('verified')),
-      account('b', ['b.one'], standingOf('deferred', 'rate', 1_000)),
-      account('c', ['c.one'], standingOf('blocked_account', 'credential')),
-    ]
-    expect(keepersWithoutVerifiedAccount(
-      [assigned('zeta', 'lane-c'), assigned('alpha', 'lane-a'), assigned('beta', 'lane-c')],
-      lanes,
-      accounts,
-    )).toEqual(['beta', 'zeta'])
-  })
-
-  it('counts a Keeper whose assignment names no lane', () => {
-    expect(keepersWithoutVerifiedAccount([assigned('lost', null)], lanes, [account('a', ['a.one'], standingOf('verified'))]))
-      .toEqual(['lost'])
-  })
-
-  it('counts a Keeper whose lane only has unverified accounts', () => {
-    expect(keepersWithoutVerifiedAccount([assigned('new', 'lane-c')], lanes, [account('c', ['c.one'], UNVERIFIED)]))
-      .toEqual(['new'])
-  })
-})
-
-describe('exactLanesWithoutVerifiedAccount', () => {
-  it('holds an Exact lane to the Keeper line rule: any runtime of a verified account covers it, none does not', () => {
-    const accounts = [
-      // The lane walks b.one; account b is verified through its other runtime.
-      account('b', ['b.one', 'b.two'], standingOf('verified')),
-      account('c', ['c.one'], standingOf('deferred', 'rate', 1_000)),
-    ]
-    expect(exactLanesWithoutVerifiedAccount(
-      [
-        { id: 'verifier_exact', runtime_ids: ['b.one'] },
-        { id: 'librarian_exact', runtime_ids: ['c.one'] },
-        { id: 'board_attention_exact', runtime_ids: [] },
-      ],
-      accounts,
-    )).toEqual(['board_attention_exact', 'librarian_exact'])
   })
 })

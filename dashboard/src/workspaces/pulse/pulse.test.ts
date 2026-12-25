@@ -879,11 +879,11 @@ describe('PulseWorkspace DOM Integration', () => {
     expect(container.querySelectorAll('*').length).toBeLessThan(1200)
 
     // The Quotas line counts as 「지금 실행」 does: one lane holds the three
-    // accounts, two not yet seen to work and xAI without its key; the cost is
-    // the metrics' sum.
+    // accounts, two not yet called and xAI without its key; the cost is the
+    // metrics' sum.
     await waitFor(() => {
       const line = container.querySelector('[data-testid="pulse-quotas-line"]')!
-      expect(line.querySelector('[data-part="usable_accounts"]')?.textContent).toContain('쓸 수 있는 계정 0')
+      expect(line.querySelector('[data-part="usable_accounts"]')?.textContent).toContain('쓸 수 있는 계정 2')
       expect(line.querySelector('[data-part="blocked_accounts"]')?.textContent).toContain('막힘 1')
       expect(line.querySelector('[data-part="blocked_accounts"]')?.getAttribute('data-tone')).toBe('warn')
       expect(line.querySelector('[data-part="cost_24h"]')?.textContent).toContain('$1.45')

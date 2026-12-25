@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { OWN_LIMIT_WORDS } from './own-limit-words'
 import { enrichQuotaScopes } from './quota-scope-view'
 import {
+  accountTitlesByScopeId,
   buildProviderPoolView,
   formatRemainingPct,
   humanRuntimeLabel,
@@ -276,6 +277,23 @@ describe('provider pool grouping and human naming', () => {
       expect(rendered).toBe(expectedLabel)
       expect(rendered).toBe(`${rowByScope.get(scopeId)!.providerTitle} · claude-opus`)
     }
+  })
+
+  it('numbers accounts without a name of their own only when there are several', () => {
+    const login = (id: string, display: string) => scope(id, {
+      credential_source: { kind: 'official_client_home', client: 'claude-code', home: `/home/op/.${id}` },
+      runtime_ids: [`${id}.claude-opus`],
+      providers: [{ id, display_name: display }],
+      state: 'not_reported_since_start',
+      windows: [],
+    })
+    const titles = (...scopes: readonly ProviderUsageScope[]) => {
+      const byScope = accountTitlesByScopeId(enrich(scopes), new Map())
+      return scopes.map(({ scope_id }) => byScope.get(scope_id))
+    }
+    const [first, second, named] = [login('first', 'Claude Code'), login('second', 'Claude Code'), login('named', 'Team')]
+    expect(titles(first, named)).toEqual([titles(first)[0], 'Claude Code (Team)'])
+    expect(new Set(titles(first, second, named)).size).toBe(3)
   })
 
   it('marks an account with 7d = 0% and 5h = 100% as exhausted (0% effective) and keeps both windows together', () => {

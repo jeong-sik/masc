@@ -99,55 +99,15 @@ let skill_feedback ~action ~reference (outcome : Wire_skills.skill_editor_outcom
 
 let refresh_skills ~close_inspector (m_base : Model.t) =
   if close_inspector then
-    let ensure_get_skills close_cmds =
-      let skills_path = Cmd.get_request_path Cmd.Get_skills in
-      let has_get_skills =
-        List.exists
-          (function
-            | Cmd.Http_get { req; _ } ->
-                String.equal (Cmd.get_request_path req) skills_path
-            | Cmd.Batch _
-            | Cmd.Http_post _
-            | Cmd.Http_put _
-            | Cmd.Http_delete _
-            | Cmd.Http_post_stream _
-            | Cmd.Sync_streams _
-            | Cmd.Update_workspace_guard _
-            | Cmd.Voice_cmd _
-            | Cmd.Copy_clipboard _
-            | Cmd.Render_memory_diagram _
-            | Cmd.Cancel_memory_diagram
-            | Cmd.Hang_up_models
-            | Cmd.Fetch_artifact_and_copy _
-            | Cmd.Export_artifact _
-            | Cmd.Upload_attachment_file _
-            | Cmd.Paste_clipboard_image _
-            | Cmd.Fetch_inspector_image _
-            | Cmd.Export_attachment _
-            | Cmd.Play_media _
-            | Cmd.Stop_media_playback
-            | Cmd.Open_memory_postcard _
-            | Cmd.Open_external_url _
-            | Cmd.Open_editor_escape_hatch _
-            | Cmd.Open_terminal_program _
-            | Cmd.Start_local_server
-            | Cmd.Open_keeper_gift_windows _
-            | Cmd.Set_bearer_token _
-            | Cmd.Reset_bearer_token_to_default
-            | Cmd.Restart_tui
-            | Cmd.Quit _ ->
-                false)
-          (Cmd.flatten close_cmds)
-      in
-      if has_get_skills then close_cmds
-      else
-        Cmd.Http_get { epoch = m_base.epoch; req = Cmd.Get_skills } :: close_cmds
-    in
     let m_closed, close_cmds =
       Nav_open.close_inspector
         ~preserve_overlay:(Option.is_some m_base.nav.overlay) m_base
     in
-    (m_closed, ensure_get_skills close_cmds)
+    let cmds =
+      if Cmd.reads Get_skills close_cmds then close_cmds
+      else Cmd.Http_get { epoch = m_base.epoch; req = Get_skills } :: close_cmds
+    in
+    (m_closed, cmds)
   else (m_base, [ Cmd.Http_get { epoch = m_base.epoch; req = Cmd.Get_skills } ])
 
 (* A read may start with a short name and resolve to a different

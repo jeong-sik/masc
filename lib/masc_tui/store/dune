@@ -37,6 +37,13 @@
   update_action_views
   update_action_exports
   update_action_requests
+  update_action_create
+  update_action_stop
+  update_action_edit
+  update_action_confirm
+  update_palette_confirm
+  update_composer_send
+  update_slash
   update_slash_lanes
   update_slash_keeper
   update_slash_chat

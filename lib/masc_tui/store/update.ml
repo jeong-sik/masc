@@ -3,7 +3,7 @@ open Masc_tui_keymap
 open Masc_tui_protocol
 
 let execute_action = Update_actions.execute_action
-let execute_slash = Update_actions.execute_slash
+let execute_slash = Update_slash.execute
 let fetches_for_current_view = View_fetches.fetches_for_current_view
 
 let has_explicit_sync_streams cmds =

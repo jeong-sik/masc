@@ -1328,7 +1328,32 @@ let test_slash_and_mention_preserve_attachments () =
     [ att_beta.attachment_id ]
     (List.map (fun (a : Wire_attachment.t) -> a.attachment_id) beta_after.attachments);
 
-  (* (g) /clear clears both text and attachments *)
+  (* (g) @beta /attach leaves its upload in flight for beta, whatever beta's
+     slot and alpha's draft held *)
+  let uploading keeper (m : Model.t) = (Drafts.draft_for ~keeper m.drafts).uploading_count in
+  let m_beta_up, _ = type_and_enter m0 "@beta /attach /tmp/x.png" in
+  check int "@beta /attach counts the upload for beta" 1 (uploading "beta" m_beta_up);
+  let m_blocked, blocked_cmds = type_and_enter m_beta_up "see file" in
+  check int "a message to beta waits for the upload" 0
+    (List.length (Cmd.flatten blocked_cmds));
+  check string "the waiting message stays in beta's draft" "see file"
+    (Drafts.draft_for ~keeper:"beta" m_blocked.drafts).text;
+  let with_beta_wip ~uploading_count (m : Model.t) =
+    { m with
+      drafts =
+        Drafts.set_keeper_draft_slot ~keeper:"beta" ~text:"beta wip" ~cursor:8
+          ~attachments:[] ~uploading_count m.drafts }
+  in
+  let m_wip_up, _ =
+    type_and_enter (with_beta_wip ~uploading_count:1 m0) "@beta /attach /tmp/x.png"
+  in
+  check int "an upload already in flight for beta still counts" 2 (uploading "beta" m_wip_up);
+  check string "beta's unsent text is put back" "beta wip"
+    (Drafts.draft_for ~keeper:"beta" m_wip_up.drafts).text;
+  let m_alpha_up, _ = type_and_enter m_det2 "@alpha /attach /tmp/x.png" in
+  check int "@alpha /attach in alpha's own draft counts" 1 (uploading "alpha" m_alpha_up);
+
+  (* (h) /clear clears both text and attachments *)
   let m_cleared, _ = type_and_enter m_det2 "/clear" in
   check int "/clear removes draft attachments" 0
     (List.length (Drafts.current_draft m_cleared.drafts).attachments)

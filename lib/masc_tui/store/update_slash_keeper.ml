@@ -714,52 +714,10 @@ let preset ~now (m : Model.t) (act : Slash.preset_action) =
         |> Runtime_prompts_store.select_preset_by_name name
       in
       let next = { m with nav; runtime; ask_modal = None } in
-      let vf = View_fetches.fetches_for_current_view next in
-      let target_path = Wire_presets.preset_show_path ~name in
-      let already_fetching =
-        List.exists
-          (function
-            | Cmd.Http_get { req; _ } ->
-                String.equal (Cmd.get_request_path req) target_path
-            | Cmd.Http_post _
-            | Cmd.Http_put _
-            | Cmd.Http_delete _
-            | Cmd.Http_post_stream _
-            | Cmd.Batch _
-            | Cmd.Sync_streams _
-            | Cmd.Update_workspace_guard _
-            | Cmd.Voice_cmd _
-            | Cmd.Copy_clipboard _
-            | Cmd.Render_memory_diagram _
-            | Cmd.Cancel_memory_diagram
-            | Cmd.Hang_up_models
-            | Cmd.Fetch_artifact_and_copy _
-            | Cmd.Export_artifact _
-            | Cmd.Upload_attachment_file _
-            | Cmd.Paste_clipboard_image _
-            | Cmd.Fetch_inspector_image _
-            | Cmd.Export_attachment _
-            | Cmd.Play_media _
-            | Cmd.Stop_media_playback
-            | Cmd.Open_memory_postcard _
-            | Cmd.Open_external_url _
-            | Cmd.Open_editor_escape_hatch _
-            | Cmd.Open_terminal_program _
-            | Cmd.Start_local_server
-            | Cmd.Open_keeper_gift_windows _
-            | Cmd.Set_bearer_token _
-            | Cmd.Reset_bearer_token_to_default
-            | Cmd.Restart_tui
-            | Cmd.Quit _ ->
-                false)
-          vf
-      in
-      let extra =
-        if already_fetching then []
-        else
-          [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_preset_show { name } } ]
-      in
-      (next, vf @ extra)
+      let show = Cmd.Get_preset_show { name } in
+      let cmds = View_fetches.fetches_for_current_view next in
+      if Cmd.reads show cmds then (next, cmds)
+      else (next, cmds @ [ Cmd.Http_get { epoch = m.epoch; req = show } ])
   | Slash.Preset_save { name; description } ->
       ( Model.with_toast ~now ~level:Model.Toast_info
           (Say.make ~ko:("프리셋 저장 중: " ^ name)

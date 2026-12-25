@@ -19,11 +19,26 @@ type send = request -> (reply, string) result
 
 type t
 
+(** A link that leads to no song for the catalog. *)
+type unknown = {
+  page : Radio_search_answers.page option;
+      (** What its page says. Nobody could read how long the song is, or it is too
+          short or too long. *)
+  trouble : string option;  (** Why a service that was asked did not answer. *)
+}
+
 val create :
   send:send -> yt_dlp:Radio_search_yt_dlp.run option -> now:(unit -> float) ->
   apple:(unit -> Radio_search_logins.apple option) -> spotify:(unit -> Radio_search_logins.spotify option) -> t
 (** The logins are read again for each search, so another file is used at once.
     [now] counts seconds and is not set back. *)
+
+val searched : t -> Radio_station.Track.source list
+(** Where a person's search can look: on Spotify with a login, on Apple Music or
+    iTunes, and on YouTube with yt-dlp. *)
+
+val can_ask : t -> bool
+(** Whether {!for_catalog} has anybody at all. *)
 
 val for_catalog : t -> country:string -> Radio_search_links.services
 (** Those that the station has a login or a program for. *)
@@ -47,5 +62,16 @@ val named_on_apple : t -> country:string -> most:int -> string -> Radio_search_l
 val named_on_spotify : t -> country:string -> most:int -> string -> Radio_search_links.answer
 val named_on_youtube : t -> most:int -> string -> Radio_search_links.answer
 
-val linked : t -> country:string -> Radio_station.Track.place -> (Radio_search_answers.t option, string) result
+val linked : t -> country:string -> Radio_station.Track.place -> (Radio_search_answers.t, unknown) result
 (** The song of a link. A file of the station is on no service. *)
+
+(** {1 For a listener}
+
+    A listener starts no program. *)
+
+val named_on_itunes : t -> country:string -> most:int -> string -> Radio_search_links.answer
+(** Songs that everybody can find, remembered as the others are. *)
+
+val described : t -> country:string -> Radio_station.Track.place -> (Radio_search_answers.t, unknown) result
+(** {!linked}, but nobody measures a video or a song of SoundCloud. Remembered for
+    five minutes, unless a service did not answer. *)

@@ -87,6 +87,7 @@ proofs/radio_calls	MascRadioCalls	RadioCallsLaws.v	radio_calls_laws	lib/radio_ca
 proofs/radio_voices	MascRadioVoices	RadioVoicesLaws.v	radio_voices_laws	lib/radio_voices_laws	7
 proofs/radio_bulletins	MascRadioBulletins	RadioBulletinsLaws.v	radio_bulletins_laws	lib/radio_bulletins_laws	12
 proofs/radio_themes	MascRadioThemes	RadioThemesLaws.v	radio_themes_laws	lib/radio_themes_laws	10
+proofs/radio_searches	MascRadioSearches	RadioSearchesLaws.v	radio_searches_laws	lib/radio_searches_laws	14
 proofs/slack_turn_admission	MascSlackTurnAdmission	SlackTurnAdmissionLaws.v	slack_turn_admission_laws	lib/keeper	20
 proofs/tail_window	MascTailWindow	TailWindowLaws.v	tail_window_laws	lib/runtime	7
 proofs/runtime_context	MascRuntimeContext	RuntimeContextLaws.v	runtime_context_laws	lib/runtime	23

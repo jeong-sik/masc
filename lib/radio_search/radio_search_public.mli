@@ -1,0 +1,19 @@
+(** Finding a song for a listener who wants to ask for one. Nothing is written into
+    the catalog. *)
+
+type offer =
+  | Known of Radio_store.Tracks.kept
+  | Sold of Radio_search_answers.t  (** On iTunes, or what a link leads to. *)
+  | Described of Radio_search_answers.page  (** The page of a link, without a length that a song has. *)
+
+type offers = {
+  offers : offer list;
+  unanswered : (Radio_station.Track.source * string) list;  (** Services that did not answer, and why. *)
+}
+
+val offers :
+  Radio_store.Database.t -> Radio_search_services.t -> country:string -> most:int -> string ->
+  (offers, string) result
+(** A link or an id finds its song. For other words the best [most] songs of the
+    catalog come first, and iTunes fills the rest. Two songs with the same artist
+    and title are one. *)

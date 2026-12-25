@@ -1,0 +1,16 @@
+From MascRadioSearches Require Import RadioSearchesLaws.
+
+Print Assumptions a_service_without_a_song_to_play_is_asked.
+Print Assumptions other_services_keep_nobody_from_being_asked.
+Print Assumptions the_named_song_is_enough.
+Print Assumptions one_service_is_asked_alone_and_for_a_page.
+Print Assumptions nothing_is_there_twice.
+Print Assumptions everything_or_the_same_is_there.
+Print Assumptions what_stays_keeps_its_order.
+Print Assumptions what_the_catalog_has_comes_first.
+Print Assumptions a_list_is_no_longer_than_wanted.
+Print Assumptions every_song_is_in_one_choice.
+Print Assumptions a_choice_is_one_recording.
+Print Assumptions a_recording_is_one_choice.
+Print Assumptions choices_keep_the_order.
+Print Assumptions what_one_song_says_is_known.

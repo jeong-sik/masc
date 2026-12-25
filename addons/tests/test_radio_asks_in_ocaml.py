@@ -122,7 +122,7 @@ class Services:
         if kind < 0.05:
             return None
         if kind < 0.17:
-            return self.rng.choice(((204, ""), (302, ""), (401, "{}"), (401, "{}"), (429, "{}"), (500, "sorry"),
+            return self.rng.choice(((204, ""), (302, ""), (401, "{}"), (401, "{}"), (404, "{}"), (429, "{}"), (500, "sorry"),
                                     (206, self.whole(url))))
         if kind < 0.20:
             # Only the OCaml station asks yt-dlp of a video that YouTube describes without a title.
@@ -256,17 +256,14 @@ async def said_by_python(station: Station, songs: dict[str, dict], step: Step) -
         case ["named", str() as service, str() as country, int() as most, str() as name]:
             gaps = search.Gaps()
             found = await station.search(name, source=service, limit=most, country=country, gaps=gaps)
-            answered = not gaps.unanswered
-            if not answered and service == "apple_music" and station.has_apple_credentials():
-                # The OCaml station believes an iTunes that finds nothing, also when Apple Music did not answer.
-                answered = None
-            return Found([song["id"] for song in found], answered)
+            return Found([song["id"] for song in found], not gaps.unanswered)
         case ["for the catalog", *question]:
             found = await for_catalog(station, *map(str, question))
             return Found([song["id"] for song in found or []], found is not None)
         case ["linked", str() as country, str() as link]:
-            # The Python station alone tells a page that does not exist from one that a service did not show.
-            return Found([song["id"] for song in await station.search(link, country=country)])
+            gaps = search.Gaps()
+            found = await station.search(link, country=country, gaps=gaps)
+            return Found([song["id"] for song in found], not gaps.unanswered)
         case ["on apple", str() as country, list() as without, str() as song]:
             left_out = str(without[0]).removeprefix("apple:") if without else None
             found = await station.resolve_apple_song_for_storefront_async(

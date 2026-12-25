@@ -188,3 +188,7 @@ let of_link value =
           one is_spotify (fun id -> Spotify_song id) (spotify link);
           one is_apple (fun id -> Apple_song id) (apple link);
           Option.bind (soundcloud link) soundcloud_place ])
+
+let is_a_bare_video id text = match id with
+  | Video video -> String.equal video text
+  | Spotify_song _ | Apple_song _ | Soundcloud_song _ | Vault_file _ | Local_file _ -> false

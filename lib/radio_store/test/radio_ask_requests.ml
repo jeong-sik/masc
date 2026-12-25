@@ -78,7 +78,10 @@ let answer db services = function
     Result.map shown (for_catalog services ~service ~kind ~country what)
   | `List [ `String "linked"; `String country; `String link ] ->
     let* place = Option.to_result ~none:"not a link" (Track.of_link link) in
-    Result.map one (Services.linked services ~country place)
+    (match Services.linked services ~country place with
+     | Ok song -> Ok (shown [ song ])
+     | Error { trouble = Some reason; _ } -> Error reason
+     | Error { trouble = None; _ } -> Ok (shown []))
   | `List [ `String "on apple"; `String country; `List without; `String id ] ->
     let* id = Track.of_string id in
     let* without =

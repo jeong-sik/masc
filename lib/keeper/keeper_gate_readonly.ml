@@ -11,7 +11,7 @@
 
 type git_command =
   | Status | Diff | Log | Show | Grep | Reflog | Whatchanged | Blame | Annotate
-  | Describe | Merge_base | Cherry | Ls_files | Ls_tree | Name_rev
+  | Describe | Merge_base | Cherry | Ls_files | Ls_tree | Name_rev | Branch | Tag
 [@@deriving enumerate]
 
 type prior_judgment_command =
@@ -48,6 +48,8 @@ let git_command_name = function
   | Ls_files -> "ls-files"
   | Ls_tree -> "ls-tree"
   | Name_rev -> "name-rev"
+  | Branch -> "branch"
+  | Tag -> "tag"
 ;;
 
 let prior_judgment_command_name = function
@@ -249,14 +251,6 @@ let git_global_standalone =
   [ "--no-pager"; "--no-optional-locks"; "--literal-pathspecs"; "--no-replace-objects" ]
 ;;
 
-(* git branch is observation-only in its listing shapes; any operand names a
-   branch to create or mutate, so only known listing flags pass. *)
-let git_branch_listing_flags =
-  [ "-a"; "--all"; "-r"; "--remotes"; "-v"; "-vv"; "--verbose"; "--list"
-  ; "--show-current"; "-q"; "--no-color"
-  ]
-;;
-
 (* ── Guard predicates ────────────────────────────────────────────────── *)
 
 let find_flag_writes_or_execs flag =
@@ -325,20 +319,46 @@ let rec git_prior_judgment_command = function
   | [] | _ :: _ -> None
 ;;
 
-(* The everyday [git rev-parse] forms keep their fast path: a name without
-   [:], and the options listed here in full. Any other form is answered like
-   the other git reads. *)
-let git_rev_parse_everyday_word word =
-  (not (String.contains word ':'))
-  && ((not (String.starts_with ~prefix:"-" word))
-      ||
-      match option_name word with
-      | "--short" | "--abbrev-ref" | "--symbolic-full-name"
-      | "--verify" | "--quiet" | "-q"
-      | "--show-toplevel" | "--show-prefix" | "--show-cdup"
-      | "--git-dir" | "--absolute-git-dir" | "--git-common-dir" | "--path-format"
-      | "--is-inside-work-tree" | "--is-inside-git-dir" | "--is-bare-repository" -> true
+(* A plain branch, tag or remote-branch name: not a revision expression, not a
+   commit id. *)
+let names_a_ref word =
+  let may_begin_an_id =
+    String.for_all (function
+      | '0' .. '9' | 'a' .. 'f' | 'A' .. 'F' -> true
       | _ -> false)
+  in
+  let last = List.fold_left (fun _ part -> part) "" (String.split_on_char '-' word) in
+  String.length word > 0
+  && word.[0] <> '-'
+  && String.for_all
+       (function
+         | 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '_' | '-' | '.' | '/' -> true
+         | _ -> false)
+       word
+  && not (String_util.contains_substring word "..")
+  && not (may_begin_an_id word)
+  && not
+       (String.starts_with ~prefix:"g" last
+        && may_begin_an_id (String.sub last 1 (String.length last - 1)))
+;;
+
+(* The git reads answered at once: what the refs and the configuration say.
+   Every other form is answered like [git status]. *)
+let git_reads_refs_only subcommand arguments =
+  match subcommand, arguments with
+  | "branch", [ "--show-current" ] | "remote", ([] | [ "-v" ] | [ "--verbose" ]) -> true
+  | "rev-parse", arguments ->
+    List.for_all
+      (fun word ->
+        match option_name word with
+        | "--short" | "--abbrev-ref" | "--symbolic-full-name"
+        | "--verify" | "--quiet" | "-q"
+        | "--show-toplevel" | "--show-prefix" | "--show-cdup"
+        | "--git-dir" | "--absolute-git-dir" | "--git-common-dir" | "--path-format"
+        | "--is-inside-work-tree" | "--is-inside-git-dir" | "--is-bare-repository" -> true
+        | _ -> names_a_ref word)
+      arguments
+  | _ -> false
 ;;
 
 let classify_git_argv argv =
@@ -351,18 +371,11 @@ let classify_git_argv argv =
        | [] -> Needs_observation Unproven_request
        | _value :: tail -> globals tail)
     | flag :: rest when List.mem flag git_global_standalone -> globals rest
-    | sub :: rest ->
+    | sub :: rest when git_reads_refs_only sub rest -> Static_observation
+    | sub :: _ ->
       (match git_command_requiring_execution sub with
        | Some command -> Needs_observation (Git_command_requires_execution command)
-       | None ->
-         static_if
-           (match sub with
-            | "branch" -> List.for_all (fun flag -> List.mem flag git_branch_listing_flags) rest
-            | "tag" ->
-              List.for_all (fun flag -> String.equal flag "-l" || String.equal flag "--list" || String.starts_with ~prefix:"-n" flag) rest
-            | "remote" -> rest = [] || rest = [ "-v" ] || rest = [ "--verbose" ]
-            | "rev-parse" -> List.for_all git_rev_parse_everyday_word rest
-            | _ -> false))
+       | None -> Needs_observation Unproven_request)
     | [] -> Needs_observation Unproven_request
   in
   globals argv

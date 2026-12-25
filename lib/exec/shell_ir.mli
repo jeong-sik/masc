@@ -21,7 +21,7 @@
     [while] and [if] lex as words, and a function definition is refused only
     because it reaches a [(].  So a loop is reported by whatever excluded
     lexeme it happens to contain, which is a tag that names a construct and
-    not the loop.
+    not the loop. A [case] inside a substitution is the one exception.
 
     test/test_shell_costume.ml holds this as a measured table. *)
 

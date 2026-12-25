@@ -237,7 +237,8 @@ rule token place token_count parse_subst = parse
      a file ([>&out]). Digits that go on are the start of such a name and no
      descriptor: [>&1x] opens the file [1x] in bash and zsh, and is an error
      to dash and ksh. In front of a redirect, shells take more than one digit
-     apart, and all of them join a digit to the redirect on the next line. *)
+     apart, and all of them but zsh join a digit to the redirect on the next
+     line. *)
   | "&>>"           { excluded `Redirect }
   | "&>"            { excluded `Redirect }
   | ">|"            { excluded `Redirect }

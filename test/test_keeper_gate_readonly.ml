@@ -129,7 +129,8 @@ let test_observation_table_is_fully_read () =
     (fun name ->
       requires_observation ("git rev-parse may open an object: " ^ name)
         [ "git"; "rev-parse"; name ])
-    [ "HEAD~1"; "origin/main^{tree}"; "origin/main:notes"; "main..origin/main"; "@{u}"; "abcdef1"; "" ];
+    [ "HEAD~1"; "origin/main^{tree}"; "origin/main:notes"; "main..origin/main"; "@{u}"; "abcdef1"
+    ; "v1-1-gabcd"; "" ];
   requires_observation "rg plain" [ "rg"; "-n"; "pattern"; "." ];
   requires_observation "rg --pretty executes under observation" [ "rg"; "--pretty"; "x" ];
   passes "grep" [ "grep"; "-r"; "x"; "." ];
@@ -182,6 +183,7 @@ let test_gh_read_verbs_pass () =
   passes "a jq program with an alternative"
     [ "gh"; "pr"; "view"; "1"; "--json"; "title"; "--jq"; {|.title // "none"|} ];
   passes "api get" [ "gh"; "api"; "repos/jeong-sik/masc" ];
+  passes "api of the repository in use" [ "gh"; "api"; "repos/{owner}/{repo}/pulls" ];
   passes "api with an explicit jq" [ "gh"; "api"; "user"; "--jq"; ".login" ]
 
 (* Each of these makes gh send its request to that host. *)
@@ -191,6 +193,8 @@ let test_gh_reads_of_another_host_require_observation () =
       requires_observation (String.concat " " ("gh" :: arguments)) ("gh" :: arguments))
     [ [ "api"; "http://ghe.example/x" ]
     ; [ "api"; "--"; "https://ghe.example/x" ]
+    ; [ "api"; ":owner/:repo/ghe.example/x" ]
+    ; [ "api"; "{owner}//ghe.example/x" ]
     ; [ "api"; "--hostname"; "ghe.example"; "user" ]
     ; [ "api"; "--hostname=ghe.example"; "user" ]
     ; [ "pr"; "list"; "-R"; "ghe.example/o/r" ]
@@ -668,9 +672,9 @@ let test_script_classification_unit () =
   script_requires_observation "an option behind a backslash" {|find . \-delete|};
   script_requires_observation "an option that a bracket may name" "find . [-]delete";
   script_requires_observation "a file name behind >&" "cat a >&2026-12-25.md";
-  (* dash takes the number for a word in the first line, and every shell takes
-     it for the redirect's in the second. [-XDELETE] is an option in both, and
-     no option's value. *)
+  (* dash takes the number for a word in the first line, and every shell but
+     zsh takes it for the redirect's in the second. [-XDELETE] is an option in
+     both, and no option's value. *)
   script_requires_observation "two digits in front of a redirect"
     "gh api -q 12>/dev/null -XDELETE repos/o/r";
   script_requires_observation "a digit and a redirect on the next line"

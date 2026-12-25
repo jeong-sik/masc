@@ -318,9 +318,9 @@ let test_measured_dispositions () =
   case "cat <<EOF\nbody\nEOF" "heredoc";
   (* A loop has no rule of its own -- [for], [while] and [if] lex as words --
      so it is reported by the excluded lexeme it does reach, here the [$f].
-     [`Control_flow] still has no producer, and a count grouped by tag still
-     does not see control flow; what changed is that the tag now names a
-     construct the text contains. *)
+     Only a [case] inside a substitution is told as [`Control_flow], so a
+     count grouped by tag does not see the loops; what changed is that the tag
+     now names a construct the text contains. *)
   case "for f in a b; do echo $f; done" "param_expansion"
 ;;
 

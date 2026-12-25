@@ -206,8 +206,14 @@ let gh_api_short_option = function
   | _ -> Api_unclassified
 ;;
 
-(* A path is asked of GitHub. A whole address is asked as it stands. *)
-let gh_api_endpoint_is_a_path word = not (String_util.contains_substring word "://")
+(* A path is asked of GitHub, and a whole address as it stands. gh decides that
+   after it has filled in [{owner}] and [:repo] from the remote of the checkout,
+   so what stands in front of the first slash must be plain text. *)
+let gh_api_endpoint_is_a_path word =
+  match String.split_on_char '/' word with
+  | [] -> false
+  | in_front :: _ -> not (String.exists (function ':' | '{' -> true | _ -> false) in_front)
+;;
 
 let gh_api_argv_is_read argv =
   let rec parse ~endpoint = function

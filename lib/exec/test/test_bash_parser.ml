@@ -1109,7 +1109,7 @@ let refused reason source =
   | Parsed.Parsed _ | Parsed.Parse_error _ | Parsed.Parse_aborted _ -> assert false
 
 (* dash and ksh take the digits for a word when there are two, and every shell
-   joins a digit to a redirect behind the line break. *)
+   but zsh joins a digit to a redirect behind the line break. *)
 let test_only_one_digit_stands_in_front_of_a_redirect () =
   List.iter (refused `Redirect)
     [ "echo a 12>/dev/null"; "echo a 12>&1"; "echo a 10<f"

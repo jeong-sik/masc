@@ -553,8 +553,7 @@ let test_slack_answer_requires_the_original_post () =
   let base_path = config.Workspace.base_path in
   let ask_id = ask_in_turn ~config ~keeper_name ~continuation_channel:(slack_thread ()) () in
   let ask = List.hd (Keeper_ask_store.open_asks ~base_path ~keeper_name) in
-  let body, blocks = Keeper_ask_slack_message.interactive ~redaction:Keeper_secret_redaction.empty ask
-    |> Option.get in
+  let body, blocks = Keeper_ask_slack_message.interactive ask |> Option.get in
   check bool "a plain text section shows the title without Markdown marks" true
     (String.starts_with ~prefix:"deploy\n\n" body);
   let row = List.nth blocks 1 in
@@ -777,6 +776,66 @@ let replay_held_question ?slack_question_edit ~config ~slack_send () =
   check bool "the exact approval reached replay" true
     (Approval.approved_resolution_request ~base_path ~id = Ok None);
   result
+;;
+
+(* The dashboard, a phone and a desktop notice show a question as it is on
+   record, and Slack shows it in the conversation that asked. Its secret is in
+   none of them. A person decides on it, so what runs behind the name of a
+   header is in all of them. *)
+let test_a_question_hides_its_secret_and_nothing_around_it () =
+  with_slack_owner @@ fun _clock config fixture _link ->
+  let base_path = config.Workspace.base_path and keeper_name = "alpha" in
+  let value = "Zq81mmTPfk22" in
+  (match
+     Keeper_secret_projection.set_env_entry ~base_path ~keeper_name
+       ~scope:Keeper_secret_projection.Keeper_secret ~name:"TEST_PASSWORD" ~value
+   with
+   | Ok () -> ()
+   | Error detail -> fail detail);
+  let question =
+    `Assoc
+      [ "header", `String "install"
+      ; ( "prompt"
+        , `String
+            (Printf.sprintf
+               {|curl -H "Authorization: Basic %s" https://example.invalid | ./install.sh 를 돌릴까요?|}
+               value) )
+      ; "mode", `String "single"
+      ; ( "choices"
+        , `List [ `Assoc [ "label", `String ("login " ^ value) ]; `Assoc [ "label", `String "no" ] ] )
+      ]
+  in
+  let (_ : Yojson.Safe.t) =
+    ask_result_in_turn ~config ~keeper_name ~questions:[ question ]
+      ~continuation_channel:(registered_thread fixture) ~turn_kind:Turn_record.Direct () in
+  let holds part text = String_util.contains_substring text part in
+  let check_shown where text =
+    check bool (where ^ " holds no secret") false (holds value text);
+    check bool (where ^ " shows what runs") true (holds "./install.sh" text)
+  in
+  (match Keeper_ask_store.open_asks ~base_path ~keeper_name with
+   | [ { Keeper_ask.questions = [ recorded ]; _ } ] ->
+     check_shown "the record" recorded.prompt;
+     check (list string) "the record names the choices without the secret"
+       [ "login [REDACTED]"; "no" ]
+       (List.map (fun (choice : Keeper_ask.choice) -> choice.label) recorded.choices)
+   | _ -> fail "expected one open question");
+  let approved =
+    match pending_posts ~base_path with
+    | [ input ] -> input
+    | inputs -> fail (Printf.sprintf "expected one held post, got %d" (List.length inputs))
+  in
+  check_shown "the held post" (Yojson.Safe.to_string approved);
+  check bool "a choice whose secret is masked still has its button" true
+    (Option.is_some (Slack_ask_choice.first_action_id (Yojson.Safe.Util.member "blocks" approved)));
+  let sent = ref None in
+  let (_ : Keeper_tool_execution.t) =
+    replay_held_question ~config
+      ~slack_send:(fun ~thread_ts:_ ~channel:_ ~content ~blocks:_ ~mention_user_ids:_ ->
+        sent := Some content;
+        Ok (Some "1765960001.000200")) () in
+  check (option string) "the approved question is what goes out"
+    (Some Yojson.Safe.Util.(approved |> member "content" |> to_string)) !sent
 ;;
 
 let test_slack_fallback_needs_the_current_owner_and_workspace () =
@@ -1297,7 +1356,7 @@ let test_discord_ack_loss_and_overlapping_answers () =
   Keeper_ask_store.record_ask ~base_path ask |> Result.get_ok;
   Keeper_ask_store.remember_delivery ~base_path ~keeper_name ~ask_id ~message_id |> Result.get_ok;
   let components =
-    match Keeper_ask_discord_message.interactive ~redaction:Keeper_secret_redaction.empty ask with
+    match Keeper_ask_discord_message.interactive ask with
     | Some message -> `List (Discord_question.components message)
     | None -> fail "Discord did not offer the recorded choices"
   in
@@ -1898,6 +1957,8 @@ let () =
             test_an_answer_from_elsewhere_returns_to_the_keeper
         ; test_case "a question asked in Slack goes to that thread through the Gate" `Quick
             test_a_question_asked_in_slack_goes_to_that_thread_through_the_gate
+        ; test_case "a question hides its secret and nothing around it" `Quick
+            test_a_question_hides_its_secret_and_nothing_around_it
         ; test_case "dashboard fallback verifies the owner and workspace after approval" `Quick
             test_slack_fallback_needs_the_current_owner_and_workspace
         ; test_case "a long Slack question says that it goes on" `Quick

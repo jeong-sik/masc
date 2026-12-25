@@ -181,12 +181,21 @@ let handle_ask ?source_turn_ref ?continuation_channel ?discord_origin ?post_to_s
          detail)
   in
   let base_path = ctx.config.base_path in
-  match prepare_ask ~base_path ~keeper_name ~continuation_channel ctx.arguments with
+  (* Every surface shows the question as it is on record, so its secrets are
+     masked before that. A person decides on it, so it is masked as an approval
+     is: what stands around a secret stays in view. *)
+  let arguments =
+    let redaction = Keeper_secret_redaction.snapshot ~base_path ~keeper_name in
+    Approval_text_mask.redact_strings
+      ~on_string:(Keeper_secret_redaction.redact_approval_text redaction)
+      ctx.arguments
+  in
+  match prepare_ask ~base_path ~keeper_name ~continuation_channel arguments with
   | Error detail -> reject detail
   | Ok (questions, continuation) ->
-    let context = string_option_field "context" ctx.arguments in
-    let task_id = string_option_field "task_id" ctx.arguments in
-    let goal_id = string_option_field "goal_id" ctx.arguments in
+    let context = string_option_field "context" arguments in
+    let task_id = string_option_field "task_id" arguments in
+    let goal_id = string_option_field "goal_id" arguments in
     let ask_id = Random_id.prefixed ~prefix:"ask" ~bytes:8 in
     let asked_at = Time_compat.now () in
     match

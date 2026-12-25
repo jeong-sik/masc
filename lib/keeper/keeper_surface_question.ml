@@ -33,17 +33,16 @@ let discord_question_valid ~base_path ~keeper_name ~ask_id ~channel_id ~reply_to
     | Discord _ | Dashboard _ | Slack _ | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _ ->
       Error (Discord_rest_client.Withdrawn, "the approved question belongs to a different Discord conversation")
   in
-  let redaction = Keeper_secret_redaction.snapshot ~base_path ~keeper_name in
   (* Preserve an existing dashboard-only approval. Never add a component
      that was absent from the reviewed request. *)
   let question =
     if Option.is_some (Connector_choice.Wire.items "components" input)
-    then Keeper_ask_discord_message.interactive ~redaction ask
+    then Keeper_ask_discord_message.interactive ask
     else None
   in
   let content = match question with
     | Some q -> Discord_question.body q
-    | None -> Keeper_secret_redaction.redact_text redaction (Keeper_ask_prompt.fallback ask)
+    | None -> Keeper_ask_prompt.fallback ask
   in
   let expected = Keeper_connector_post_replay.discord_ask_post_gate_input
     ~ask_id ~channel_id ~content ?reply_to_message_id ?question () in
@@ -53,7 +52,7 @@ let discord_question_valid ~base_path ~keeper_name ~ask_id ~channel_id ~reply_to
 (* Dashboard text still reveals the question. Only a current owner can
    receive it, even when native controls cannot represent the question or
    the Person Keeper cannot wake on a Slack answer. *)
-let slack_question ~redaction ~app_team_id ~channel_id ~thread_ts (ask : Keeper_ask.ask) =
+let slack_question ~app_team_id ~channel_id ~thread_ts (ask : Keeper_ask.ask) =
   match ask.continuation with
   | Slack { sender_team_id; user_id; registration; _ }
     when Keeper_ask_slack_message.same_conversation ~app_team_id ~channel_id ~thread_ts
@@ -66,10 +65,10 @@ let slack_question ~redaction ~app_team_id ~channel_id ~thread_ts (ask : Keeper_
     if not (Connector_laws.may_answer (SlackActor (Slack_sender_access.role decision))) then
       Error ("Slack question owner check failed: " ^ Slack_sender_access.decision_code decision)
     else
-      (match if operator_keeper then Keeper_ask_slack_message.interactive ~redaction ask else None with
+      (match if operator_keeper then Keeper_ask_slack_message.interactive ask else None with
        | Some message -> Ok message
        | None ->
-         let text = Keeper_secret_redaction.redact_text redaction (Keeper_ask_slack_message.text ask) in
+         let text = Keeper_ask_slack_message.text ask in
          Ok (text, Keeper_surface_slack_post.slack_text_blocks ~mention_user_ids:[] text))
   | Slack _ | Dashboard _ | Discord _ | Telegram _ | Imessage _ | Gate _ | Keeper _ | Unrouted _ ->
     Error "the Slack question no longer matches the app's workspace or conversation"
@@ -84,12 +83,11 @@ let slack_question_target ~base_path ~keeper_name ~ask_id ~channel_id ~thread_ts
   | Some ask_id ->
     let open Result.Syntax in
     let* ask = open_question ~base_path ~keeper_name ~ask_id |> Result.map_error snd in
-    let redaction = Keeper_secret_redaction.snapshot ~base_path ~keeper_name in
     (match Slack_apps.open_keeper_bot ~keeper_name with
      | None -> Error "the Keeper's Slack app is unavailable for this question"
      | Some (bot, token) ->
        let* expected_text, expected_blocks =
-         slack_question ~redaction ~app_team_id:bot.team_id ~channel_id ~thread_ts ask
+         slack_question ~app_team_id:bot.team_id ~channel_id ~thread_ts ask
        in
        let has_controls blocks = Option.is_some (Slack_ask_choice.first_action_id (`List blocks)) in
        let same_controls =

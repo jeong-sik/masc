@@ -10,7 +10,7 @@ type evidence_reference_form =
   | Evidence_note of evidence_reference_target
   | Evidence_board_post of evidence_reference_target
   | Evidence_task of evidence_reference_target
-  | Evidence_unresolvable of evidence_reference_target
+  | Evidence_unresolvable of string
 
 val classify_evidence_reference : string -> (evidence_reference_form, string) result
 

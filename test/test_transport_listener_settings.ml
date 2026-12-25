@@ -241,6 +241,11 @@ let test_the_bound_workspace_host_is_the_files () =
   load_workspace base_path;
   bind "127.0.0.1";
   check string "the workspace's host, bound" "runtime file" (host_source ());
+  check
+    string
+    "the port the listener took"
+    "default"
+    (source_label (Config_boot_overrides.source Env_config_core.http_port_env_key));
   bind "127.0.0.2";
   check string "an address the file did not name, bound" "default" (host_source ())
 ;;

@@ -584,7 +584,7 @@ IDE LSP 프록시는 RFC 6455 업그레이드로 양방향 연결을 연다.
 
 - `ws_upgrade_accept`: 업그레이드 요청의 `Sec-WebSocket-Key`(16바이트)와 `Sec-WebSocket-Version: 13` 을 검사하고 accept 토큰을 만든다.
 - `respond_and_drive_upgrade`: 101 을 보낸 뒤 소켓을 ws-direct 런타임에 넘긴다.
-- 인바운드 상한: `MASC_WS_MAX_INBOUND_FRAME_BYTES`(기본 1 MiB), `MASC_WS_MAX_INBOUND_MESSAGE_BYTES`(기본 2 MiB). 넘으면 close code 1009 로 닫는다.
+- 인바운드 상한: `[transport] ws_max_inbound_frame_bytes`(기본 1 MiB), `ws_max_inbound_message_bytes`(기본 2 MiB). 넘으면 close code 1009 로 닫는다.
 
 이 도구를 부르는 경로는 IDE LSP 프록시(`/api/v1/ide/lsp`, `server_ide_lsp_proxy.ml`) 하나다.
 

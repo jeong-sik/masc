@@ -515,12 +515,12 @@ let tree_sections t =
         match split_table_segments f.table with
         | "fusion" :: _ ->
             ("fusion", Wire_config.Cat_keepers_companies, "Panel Deliberation", "fusion")
-        | "exec" :: "ssh" :: ("pools" | "endpoints") :: pool :: _
-          when not (String.equal pool "") ->
-            ( "ssh_pool:" ^ pool
+        | "exec" :: "ssh" :: "endpoints" :: endpoint :: _
+          when not (String.equal endpoint "") ->
+            ( "ssh_pool:" ^ endpoint
             , Wire_config.Cat_sandbox_ssh
-            , "SSH · " ^ pool
-            , "exec.ssh.pools." ^ pool )
+            , "SSH · " ^ endpoint
+            , "exec.ssh.endpoints." ^ endpoint )
         | "exec" :: "ssh" :: _ ->
             ("ssh:global", Wire_config.Cat_sandbox_ssh, "SSH Global", "exec.ssh")
         | "sandbox" :: _ ->

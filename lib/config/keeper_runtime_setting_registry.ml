@@ -119,6 +119,7 @@ let display_file_float value =
 ;;
 
 let unset_display = "(none)"
+let set_display = "(set)"
 let derived_display = "(derived)"
 
 let display_string_option = function
@@ -143,7 +144,7 @@ let is_unset_display (raw : string) : bool =
 (* The web-search chain admits a provider on the same test, a non-blank
    value. *)
 let display_credential_presence = function
-  | Some value when String.trim value <> "" -> "(set)"
+  | Some value when String.trim value <> "" -> set_display
   | Some _ | None -> unset_display
 ;;
 
@@ -2439,6 +2440,24 @@ let effective_value setting =
   | Reader read -> read ()
   | Credential_presence ->
     display_credential_presence (Env_config_core.raw_value_opt setting.env_name)
+;;
+
+(* A [Toml_only] row ignores the process environment, so the layer in effect is
+   the file's value or the default whatever the shell exported. *)
+let effective_source setting =
+  if reads_process_env setting
+  then Config_boot_overrides.source setting.env_name
+  else (
+    match Config_boot_overrides.get_opt setting.env_name with
+    | Some _ -> Config_boot_overrides.Boot_override
+    | None -> Config_boot_overrides.Default)
+;;
+
+(* A boot override is the runtime file's value, so it reads "toml". *)
+let source_label = function
+  | Config_boot_overrides.Boot_override -> "toml"
+  | Config_boot_overrides.Env -> "env"
+  | Config_boot_overrides.Default -> "default"
 ;;
 
 let value_kind_label = function

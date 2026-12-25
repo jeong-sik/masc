@@ -137,6 +137,9 @@ val default_display : setting -> string
 val unset_display : string
 (** Canonical rendering of an optional setting left unset (["(none)"]). *)
 
+val set_display : string
+(** Rendering of a set value that must not be shown (["(set)"]). *)
+
 val derived_display : string
 (** Rendering of a setting that, left unset, the server works out from other
     settings (["(derived)"]). *)
@@ -159,6 +162,14 @@ val effective_value : setting -> string
     echoes raw process input: a malformed or clamped value shows as its owner
     resolves it, and a credential only as ["(set)"] or ["(none)"].
     @raise Env_config_core.Config_error when the owner rejects the input. *)
+
+val effective_source : setting -> Config_boot_overrides.source
+(** The layer that supplies {!effective_value}. For a row the process
+    environment does not feed ({!reads_process_env}) it is the runtime file or
+    the default, whatever the shell exported. *)
+
+val source_label : Config_boot_overrides.source -> string
+(** ["toml"], ["env"] or ["default"], as every operator surface spells it. *)
 
 val value_kind_label : value_kind -> string
 val value_range_label : value_range -> string

@@ -541,25 +541,6 @@ let same_setting_value (row : Keeper_runtime_setting_registry.setting) applied c
     Option.equal String.equal (value_to_string applied) (value_to_string configured)
 ;;
 
-(* A [Toml_only] row ignores the process environment, so the layer in effect is
-   the file's value or the default whatever the shell exported. *)
-let effective_source (row : Keeper_runtime_setting_registry.setting) =
-  if Keeper_runtime_setting_registry.reads_process_env row
-  then Config_boot_overrides.source row.env_name
-  else (
-    match Config_boot_overrides.get_opt row.env_name with
-    | Some _ -> Config_boot_overrides.Boot_override
-    | None -> Config_boot_overrides.Default)
-;;
-
-(* The panel's label for the layer in effect; a boot override is the
-   runtime file's value, so it reads "toml". *)
-let effective_source_label = function
-  | Config_boot_overrides.Boot_override -> "toml"
-  | Config_boot_overrides.Env -> "env"
-  | Config_boot_overrides.Default -> "default"
-;;
-
 type application_status =
   | Applied
   | Pending_restart
@@ -589,7 +570,7 @@ let overlay_status_to_string = function
   | Overlay_mixed -> "mixed"
 
 let application_status doc (row : Keeper_runtime_setting_registry.setting) =
-  match configured_value doc row, effective_source row with
+  match configured_value doc row, Keeper_runtime_setting_registry.effective_source row with
   | Some _, Config_boot_overrides.Env -> Preempted_by_env
   | Some _, Config_boot_overrides.Boot_override ->
     (match String_map.find_opt row.env_name (Atomic.get toml_shadow), configured_toml_value doc row with
@@ -630,7 +611,8 @@ let settings_projection_to_yojson doc =
   in
   let project (row : Keeper_runtime_setting_registry.setting) =
     let configured_value = configured_value doc row in
-    let source = effective_source_label (effective_source row) in
+    let source =
+      Keeper_runtime_setting_registry.(source_label (effective_source row)) in
     let effective_value = effective_setting_value row in
     let application_status = application_status doc row in
     `Assoc
@@ -669,7 +651,8 @@ let overlay_application_to_yojson doc =
     Keeper_runtime_setting_registry.toml_settings
     |> List.filter (fun row ->
       Option.is_some (configured_value doc row)
-      || effective_source row = Config_boot_overrides.Boot_override)
+      || Keeper_runtime_setting_registry.effective_source row
+         = Config_boot_overrides.Boot_override)
   in
   let classified =
     List.map

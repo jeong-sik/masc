@@ -797,9 +797,9 @@ let classify_entity_metadata ~provider_display_names ~table ~key =
       Section "runtime:assignments", "Keeper Assignments", None
     | "runtime" :: _ -> Section "runtime:default", "Default Routing", None
     | "fusion" :: _ -> Section "fusion", "Panel Deliberation", None
-    | "exec" :: "ssh" :: ("pools" | "endpoints") :: pool :: _
-      when not (String.equal pool "") ->
-      Ssh_pool pool, "SSH: " ^ pool, None
+    | "exec" :: "ssh" :: "endpoints" :: endpoint :: _
+      when not (String.equal endpoint "") ->
+      Ssh_pool endpoint, "SSH: " ^ endpoint, None
     | "exec" :: "ssh" :: _ -> Section "ssh:global", "SSH Global", None
     | "sandbox" :: _ -> Section "sandbox", "Sandbox", None
     | "voice" :: _ -> Section "voice", "Voice TTS/STT", None

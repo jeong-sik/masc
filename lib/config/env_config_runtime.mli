@@ -146,7 +146,13 @@ module Transport : sig
   val h2_mode_to_string : h2_mode -> string
   val configure_h2_from_env : unit -> h2_mode
   val effective_h2_mode : unit -> h2_mode
-  val h2_snapshot_entry : Env_config_snapshot_collector.t
+
+  val h2_env_name : string
+  val h2_description : string
+  val h2_default : h2_mode
+
+  val h2_setting : unit -> h2_mode * Config_boot_overrides.source
+  (** {!effective_h2_mode} and the layer it came from. *)
 
   val tcp_listen_backlog_min : int
   val tcp_listen_backlog : unit -> int

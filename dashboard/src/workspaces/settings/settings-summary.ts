@@ -82,7 +82,7 @@ export function ValueOnOneLine({ side, text, className }: {
 }
 
 /** Short human entity/section name for dotted tables
- *  (e.g. `exec.ssh.pools.build` → `ssh · pools · build`)
+ *  (e.g. `exec.ssh.endpoints.build` → `ssh · endpoints · build`)
  *  so summary cards remain distinguishable without exposing full TOML dot-paths. */
 function summaryEntityLabel(field: ConfigField): string | null {
   const table = (field.table ?? '').trim()

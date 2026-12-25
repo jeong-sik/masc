@@ -391,14 +391,12 @@ switch로 올라가지 않는다. 취소나 메모리 부족처럼 예약된 예
 
 ### 9.1 핵심 파라미터
 
-모든 환경변수는 `MASC_KEEPER_` 접두사를 사용한다. 전체 목록은 `lib/config/keeper_runtime_setting_registry.ml` 참조.
+설정은 `runtime.toml` 의 키다. 전체 목록과, 환경변수도 함께 읽는 줄은 `lib/config/keeper_runtime_setting_registry.ml` 에 있다. 지금 값과 그 출처는 `masc_config` 도구가 답한다.
 
 
 **Unified Turn**: runtime/provider capabilities determine temperature and output
 token intent. MASC observes turn/token/cost usage but does not impose a
 Keeper work budget.
-
-**Other**: `MASC_KEEPER_DEBUG`
 
 **Context capacity**: handoff decisions are typed capacity signals. They do not classify model text or infer goals; semantic decisions remain at the model boundary.
 

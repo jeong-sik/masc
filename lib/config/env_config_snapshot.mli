@@ -1,40 +1,18 @@
-(** Env_config_snapshot — runtime config snapshot for the
-    [masc_config] dashboard tool: per-category entry list
-    + per-entry source provenance.
+(** The rows the [masc_config] tool answers with: every setting of
+    {!Keeper_runtime_setting_registry}, the settings of {!Env_config_imessage},
+    and a few names only the process environment sets.
 
-    External surface (3 entries) — every dotted caller
-    reaches one of these and nothing else:
-    - {!valid_config_category_strings} consumed by
-      [tool_schemas_misc] when generating the
-      [masc_config] tool enum + by
-      [test/test_operator_surface_toml_parity.ml].
-    - {!all_categories} consumed by
-      [env_config_introspect].
-    - {!to_json} consumed by [env_config] (the
-      facade) + [env_config_introspect].
-
-    Internal helpers stay private at this boundary
-    (~71 internal lets — [entry] /
-    [source_provenance] record types, [entry] /
-    [default_provenance] / [is_sensitive_name]
-    constructors, [category] tuple builder,
-    [server_entries] / [path_entries] / every other
-    per-domain entry list, [read_entry] /
-    [read_with_provenance] / [redact_value] / every
-    JSON sub-renderer). *)
+    A row holds [key] (the runtime.toml key, or null), [env] (the process
+    variable the server also reads, or null), [description], [value] (null for
+    a variable that is not set, or when the value cannot be read), [default],
+    [source] ({!Keeper_runtime_setting_registry.source_label}) and, only when
+    the value cannot be read, [error]. *)
 
 val valid_config_category_strings : string list
-(** Wire forms accepted by the [masc_config] tool's
-    [category] enum.  Mirrored into the OCaml category
-    table inside the .ml so adding a category
-    automatically updates both the parser and the
-    schema's user-visible catalogue (#8493). *)
+(** Wire forms accepted by the [masc_config] tool's [category] enum. *)
 
 val all_categories : unit -> (string * Yojson.Safe.t) list
-(** Returns the per-category entry list as
-    [\[(category_name, `List entries)\]] tuples.
-    Computed on demand from the per-domain entry
-    declarations inside the .ml. *)
+(** Each category with the list of its rows, read when it is called. *)
 
 val to_json :
   ?server_meta:Yojson.Safe.t ->
@@ -42,10 +20,6 @@ val to_json :
   ?cat:string ->
   unit ->
   Yojson.Safe.t
-(** Renders the full config snapshot envelope.  When
-    [?cat] is provided and matches a known category, the
-    response is narrowed to that single section; an
-    unknown name collapses to an empty
-    [`Assoc \[\]] for the categories field rather than
-    raising.  [?server_meta] / [?generated_at] are
-    threaded into the envelope when present. *)
+(** The rows under [categories], with [server_meta] and [generated_at] beside
+    them when given. [cat] reads that one category; a name that is none of them
+    gives an empty [categories]. *)

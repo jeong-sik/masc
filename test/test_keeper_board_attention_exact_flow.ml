@@ -2505,6 +2505,7 @@ let test_jev_event_fanout_settles_and_defers () =
         | Candidate.Recorded _ -> ()
         | Candidate.Duplicate _ | Candidate.Record_error _ -> Alcotest.fail "record failed")
         [first; second; third; relevant; excluded; missing];
+      let since_seq = last_log_seq () in
       Eio.Switch.run (fun batch_sw ->
         Keeper_board_attention_fanout.dispatch ~sw:batch_sw ~clock ~base_path [first; second; third; relevant; excluded; missing]);
       let load c = match Candidate.load_candidates ~base_path ~keeper_name:c.Candidate.keeper_name with
@@ -2526,6 +2527,30 @@ let test_jev_event_fanout_settles_and_defers () =
       (match Partition.load ~base_path ~keeper_name:relevant.keeper_name with
        | Ok [{ state = Partition.Completed _; _ }] -> ()
        | _ -> Alcotest.fail "relevant completion not durable");
+      (match
+         Log.Ring.recent ~limit:1000 ~module_filter:"Keeper" ~since_seq ~order:`Oldest_first ()
+         |> List.filter_map (fun (entry : Log.Ring.entry) -> json_field "answers" entry.details)
+       with
+       | [ `List answers ] ->
+         let said (c : Candidate.candidate) =
+           List.find_opt
+             (fun answer -> json_field "candidate_id" answer = Some (`String c.candidate_id))
+             answers
+           |> Option.map (fun answer ->
+             json_field "answer" answer, json_field "confidence" answer)
+         in
+         List.iter
+           (fun (name, c, expected) ->
+              Alcotest.(check bool) ("the event's row keeps the answer: " ^ name) true
+                (said c = expected))
+           [ "not relevant", first, Some (Some (`String "not_relevant"), Some (`Float 1.0))
+           ; "uncertain", second, Some (Some (`String "uncertain"), Some (`Float 1.0))
+           ; "under the floor", third, Some (Some (`String "not_relevant"), Some (`Float 0.0))
+           ; "relevant", relevant, Some (Some (`String "relevant"), Some (`Float 1.0))
+           ; "no answer", missing, Some (Some (`String "failed"), None)
+           ; "never asked", excluded, None
+           ]
+       | _ -> Alcotest.fail "the event did not leave one row of answers");
       match Fixture.request_bodies jev with
       | [body] ->
         let json = Yojson.Safe.from_string body in

@@ -682,20 +682,88 @@ let test_an_unplaced_row_leaves_with_its_day () =
     check int "the instant before, it counts" 1 (read (leaves -. 1.0));
     check int "from that instant, it does not" 0 (read leaves))
 
-(* An explicit $0 is a reported cost; a null is not. *)
-let test_an_explicit_zero_cost_is_reported () =
-  let ts = Unix.gettimeofday () -. 1.0 in
-  let aggregate =
-    run_keeper_aggregate ~prefix:"keeper_cost_zero" ~keeper_name:"free-keeper"
-      [
-        turn_row ~ts ~cost:(`Float 0.0) ~latency_ms:80 ~total_tokens:425;
-        turn_row ~ts ~cost:`Null ~latency_ms:90 ~total_tokens:850;
-      ]
-  in
-  check samples "one turn reported its cost and one left it out"
-    { reported = 1; unreported = 1; unread = 0 } aggregate.cost_samples;
-  check (option (float 0.0001)) "the reported cost is $0" (Some 0.0)
-    aggregate.total_cost_usd
+let test_cache_telemetry () =
+  with_workspace "keeper_cost_cache_reconcile" (fun config ->
+    let now = Unix.gettimeofday () in
+    let ts = now -. 60.0 in
+    (* Keeper A: reports cache tokens on turn 1 (50% hit), omits them on turn 2,
+       and has 1 subscription null-cost turn. *)
+    append_metric config "cache-alpha"
+      (Keeper_metrics_record.fields Keeper_metrics_record.Turn
+       @ [ "ts_unix", `Float ts
+         ; "channel", `String "turn"
+         ; "cost_usd", `Float 1.25
+         ; "latency_ms", `Int 120
+         ; ( "usage"
+           , `Assoc
+               [ "input_tokens", `Int 1000
+               ; "output_tokens", `Int 200
+               ; "cache_read_tokens", `Int 600
+               ; "cache_creation_tokens", `Int 150
+               ; "total_tokens", `Int 1200
+               ] )
+         ]);
+    append_metric config "cache-alpha"
+      (Keeper_metrics_record.fields Keeper_metrics_record.Turn
+       @ [ "ts_unix", `Float ts
+         ; "channel", `String "turn"
+         ; "cost_usd", `Null
+         ; "latency_ms", `Int 180
+         ; ( "usage"
+           , `Assoc
+               [ "input_tokens", `Int 500
+               ; "output_tokens", `Int 100
+               ; "cache_read_tokens", `Null
+               ; "cache_creation_tokens", `Null
+               ; "total_tokens", `Int 600
+               ] )
+         ]);
+    (* Keeper B: never reports cache tokens; 1 explicit $0.0 turn + 1 null subscription turn. *)
+    append_metric config "sub-beta"
+      (Keeper_metrics_record.fields Keeper_metrics_record.Turn
+       @ [ "ts_unix", `Float ts
+         ; "channel", `String "turn"
+         ; "cost_usd", `Float 0.0
+         ; "latency_ms", `Int 80
+         ; ( "usage"
+           , `Assoc
+               [ "input_tokens", `Int 400
+               ; "output_tokens", `Int 25
+               ; "total_tokens", `Int 425
+               ] )
+         ]);
+    append_metric config "sub-beta"
+      (Keeper_metrics_record.fields Keeper_metrics_record.Turn
+       @ [ "ts_unix", `Float ts
+         ; "channel", `String "turn"
+         ; "cost_usd", `Null
+         ; "latency_ms", `Int 90
+         ; ( "usage"
+           , `Assoc
+               [ "input_tokens", `Int 800
+               ; "output_tokens", `Int 50
+               ; "total_tokens", `Int 850
+               ] )
+         ]);
+    let full =
+      aggregates
+        ~config
+        ~keepers:[ make_meta "cache-alpha"; make_meta "sub-beta" ]
+        ~window_minutes:60
+        ~now_ts:now
+    in
+    let alpha = row_of full "cache-alpha" in
+    (* Paired-only cache_hit_pct: 600 / 1000 = 60.0%, NOT diluted by turn 2's 500 input tokens *)
+    check (option (float 0.0001)) "alpha cache_hit_pct" (Some 60.0) alpha.cache_hit_pct;
+    let beta = row_of full "sub-beta" in
+    (* Never fabricate 0.0 when cache telemetry is unreported *)
+    check (option (float 0.0001)) "cache hit pct is unknown" None beta.cache_hit_pct;
+    check samples "alpha reported one cost and left one out"
+      { reported = 1; unreported = 1; unread = 0 } alpha.cost_samples;
+    (* An explicit $0 is a reported cost; a null is not. *)
+    check samples "beta reported one cost and left one out"
+      { reported = 1; unreported = 1; unread = 0 } beta.cost_samples;
+    check (option (float 0.0001)) "beta reported $0" (Some 0.0) beta.total_cost_usd)
 
 let test_metrics_snapshot_unreported_cache_roundtrip () =
   Eio_main.run @@ fun env ->
@@ -837,7 +905,10 @@ let test_metrics_snapshot_unreported_cache_roundtrip () =
   in
   let unrep = row_of full "snap-unreported" in
   check (option int) "unreported keeper input_tokens summed" (Some 2400) unrep.total_input_tokens;
+  check (option (float 0.0001)) "cache hit pct is unknown" None unrep.cache_hit_pct;
   let rep = row_of full "snap-reported" in
+  check (option (float 0.0001)) "reported keeper cache_hit_pct = 75.0" (Some 75.0)
+    rep.cache_hit_pct;
   (* The cache reads and writes each stored row says. *)
   let stored_cache_counts keeper_name =
     Dated_jsonl.read_recent
@@ -1043,8 +1114,8 @@ let () =
             test_unread_turn_rows_are_counted;
           test_case "rows of an unreadable kind are counted" `Quick
             test_rows_of_an_unreadable_kind_are_counted;
-          test_case "an explicit $0 cost is reported" `Quick
-            test_an_explicit_zero_cost_is_reported;
+          test_case "cache telemetry" `Quick
+            test_cache_telemetry;
           test_case "metrics snapshot unreported cache roundtrip" `Quick
             test_metrics_snapshot_unreported_cache_roundtrip;
           test_case "concurrent windows coalesce and reflect appends" `Quick

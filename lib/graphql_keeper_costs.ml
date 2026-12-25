@@ -160,7 +160,7 @@ let keeper_efficiency_month_typ =
           ~resolve:(fun _ (v : Keeper_efficiency.month_view) -> v.keepers)
       ]
 
-(* The cost window: one row per Keeper with the token, latency and cost
+(* The cost window: one row per Keeper with the token, cache, latency and cost
    summaries and how many samples reported, gave null, or could not be read. A
    sum or percentile is null when no sample in the window reported it. *)
 let keeper_cost_sample_counts_typ =
@@ -240,6 +240,8 @@ let keeper_cost_row_typ =
       ; Schema.field "p95LatencyMs" ~typ:Schema.float ~args:Arg.[]
           ~resolve:(fun _ (r : Keeper_cost_view.keeper_row) ->
             r.p95_latency_ms)
+      ; Schema.field "cacheHitPct" ~typ:Schema.float ~args:Arg.[]
+          ~resolve:(fun _ (r : Keeper_cost_view.keeper_row) -> r.cache_hit_pct)
       ]
 
 let keeper_cost_window_typ =

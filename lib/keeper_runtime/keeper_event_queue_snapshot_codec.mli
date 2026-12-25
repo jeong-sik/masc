@@ -34,3 +34,11 @@ val decode : (string -> 'a) -> string -> 'a
     caller, and once the owner switch is stopping, it runs in the caller's
     context, so a queue stays readable during shutdown. Its exceptions
     propagate. *)
+
+val encode_row : (unit -> string) -> string
+(** [encode_row to_line] is [to_line ()], run on the encoding worker. A
+    transition log row holds the whole queue it was written against, so it
+    costs what a snapshot does. [to_line] must be a pure encoding, under the
+    conditions {!decode} sets for its parse, and it runs in the caller's
+    context in the same cases: a transition is still written during
+    shutdown. *)

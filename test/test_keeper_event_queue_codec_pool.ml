@@ -318,6 +318,62 @@ let test_a_load_replays_the_log_on_the_codec_worker () =
         | Error (_ : string) -> ()
         | Ok (_ : State.t) -> Alcotest.fail "a row that is not a transition was replayed")))
 
+(* The load answers from memory: the snapshot is decoded already and no log is
+   there. So the transition waits for the worker only to encode its own row. *)
+let test_a_transition_encodes_its_row_on_the_codec_worker () =
+  with_temp_dir (fun base_path ->
+    in_child "transition row on the codec worker" (fun () ->
+      Eio_main.run (fun env ->
+        let keeper_name = "transition-owner" in
+        Persistence.update_result ~base_path ~keeper_name (fun pending ->
+          Queue.enqueue (Queue.enqueue pending (stimulus "finished")) (stimulus "waiting"))
+        |> require_ok "seed the durable state";
+        let state =
+          Persistence.load_state_result ~base_path ~keeper_name
+          |> require_ok "decode the snapshot once"
+        in
+        let selection =
+          match State.pending_selections state with
+          | first :: _ -> first
+          | [] -> Alcotest.fail "the seeded queue is empty"
+        in
+        let released_at_answer, committed =
+          Eio.Switch.run (fun sw ->
+            Codec.install ~sw (Eio.Stdenv.domain_mgr env);
+            let released = Atomic.make false in
+            let occupied, resolve_occupied = Eio.Promise.create () in
+            Eio.Fiber.fork ~sw (fun () ->
+              Codec.decode
+                (fun (_ : string) ->
+                  Eio.Promise.resolve resolve_occupied ();
+                  while not (Atomic.get released) do Domain.cpu_relax () done)
+                "");
+            Eio.Promise.await occupied;
+            Eio.Fiber.fork ~sw (fun () ->
+              Eio.Time.sleep (Eio.Stdenv.clock env) busy_worker_s;
+              Atomic.set released true);
+            let committed =
+              Persistence.terminalize_pending_turn_completed_result ~base_path ~keeper_name
+                ~applied_at:2. ~selection ()
+            in
+            Atomic.get released, committed)
+        in
+        (match require_ok "complete the turn" committed with
+         | Persistence.Turn_terminal_committed (Persistence.Transition_applied _) -> ()
+         | Persistence.Turn_terminal_committed
+             ( Persistence.Transition_already_applied _
+             | Persistence.Transition_committed_followup_failed _ )
+         | Persistence.Turn_selection_withdrawn ->
+           Alcotest.fail "the completion was not committed as a new transition");
+        Alcotest.(check bool) "the row was encoded once the worker was free" true
+          released_at_answer;
+        let replayed =
+          Persistence.load_state_result ~base_path ~keeper_name
+          |> require_ok "replay the row"
+        in
+        Alcotest.(check (list string)) "the row carries the queue it left" ["waiting"]
+          (pending_ids replayed))))
+
 exception Unreadable
 
 let test_decode_propagates_and_outlives_the_worker () =
@@ -357,6 +413,8 @@ let () =
           test_a_load_decodes_on_the_codec_worker
       ; Alcotest.test_case "a load replays the log on the codec worker" `Quick
           test_a_load_replays_the_log_on_the_codec_worker
+      ; Alcotest.test_case "a transition encodes its row on the codec worker" `Quick
+          test_a_transition_encodes_its_row_on_the_codec_worker
       ; Alcotest.test_case "decoding outlives the codec worker" `Quick
           test_decode_propagates_and_outlives_the_worker
       ]

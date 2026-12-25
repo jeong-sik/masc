@@ -2341,7 +2341,10 @@ let commit_transition_unlocked_with
        (match bump_revision state with
      | Error _ as error -> error
      | Ok checkpoint ->
-       let suffix = transition_wal_entry_to_line owner ~pre_state:current entry in
+       let suffix =
+         Keeper_event_queue_snapshot_codec.encode_row (fun () ->
+           transition_wal_entry_to_line owner ~pre_state:current entry)
+       in
        let path = transition_wal_path_of_owner owner in
        let continue_after_commit () =
          let pending = State.pending checkpoint in

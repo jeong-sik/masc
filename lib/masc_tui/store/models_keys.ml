@@ -18,8 +18,10 @@ let order_of (row : Models_rows.t option) =
 
 (* While a person is asked whether the last save still goes back, only the answer
    does it. Once it went back, another press does nothing until the settings are
-   read. *)
+   read. A press waits for a change that is on its way, and takes that one back. *)
 let undo (store : Models_store.t) =
+  let back = Models_store.ask Take_back in
+  let undoes = [ on "u" ~ko:"되돌리기" ~en:"Undo" back ] in
   match store.save.undo, store.save.progress with
   | None, _
   | ( Some _
@@ -27,16 +29,18 @@ let undo (store : Models_store.t) =
       | Stopped { action = Take_back; _ }
       | Unanswered { sent = { action = Take_back; _ }; _ } ) ) ->
       []
+  | ( Some _
+    , ( Sending { action = Change _ | Connect _; _ }
+      | Rereading { action = Change _ | Connect _; _ } ) ) ->
+      undoes
   | ( Some { again; _ }
-    , ( Quiet | Sending _ | Rereading _
+    , ( Quiet
+      | Sending { action = Take_back | Read_file; _ }
+      | Rereading { action = Take_back | Read_file; _ }
       | Settling { action = Change _ | Connect _ | Read_file; _ }
       | Stopped { action = Change _ | Connect _ | Read_file; _ }
       | Unanswered { sent = { action = Change _ | Connect _ | Read_file; _ }; _ } ) ) ->
-      let back = Models_store.ask Take_back in
-      [
-        (if again then on "u" ~ko:"다시 적용" ~en:"Redo" back
-         else on "u" ~ko:"되돌리기" ~en:"Undo" back);
-      ]
+      if again then [ on "u" ~ko:"다시 적용" ~en:"Redo" back ] else undoes
 
 let read_in = on "r" ~ko:"다시 불러오기" ~en:"Reload" Models_store.read_in
 
@@ -58,7 +62,7 @@ let stopped (store : Models_store.t) (settings : Wire_models.t) =
     | Connect _ -> [ close ]
   in
   match store.save.progress with
-  | Unanswered { sent = { action; _ }; since; reason = _ } -> (
+  | Unanswered { sent = { action; _ }; since } -> (
       match action, since with
       (* The settings are on their way, and say what became of it. *)
       | (Change _ | Take_back | Read_file), Not_read ->

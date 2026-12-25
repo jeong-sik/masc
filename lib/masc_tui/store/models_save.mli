@@ -97,7 +97,6 @@ type progress =
   | Stopped of { action : action; why : why }
   | Unanswered of {
       sent : sent;
-      reason : Say.t;
       since : since;
     }  (** No answer came. What was sent may have been saved. *)
 

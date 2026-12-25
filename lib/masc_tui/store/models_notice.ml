@@ -127,14 +127,17 @@ let stopped settings action = function
         };
       ]
 
-let unanswered (store : Models_store.t) (sent : sent) ~(reason : Say.t) since =
+let unanswered (store : Models_store.t) (sent : sent) since =
   let could_not_read = Models_store.could_not_read store in
   let now = no_answer ~could_not_read sent.action since in
-  [
-    urgent
-      ~ko:(Printf.sprintf "응답을 받지 못했습니다(%s). %s" reason.ko now.ko)
-      ~en:(Printf.sprintf "No response received (%s). %s" reason.en now.en);
-  ]
+  let says =
+    Say.make ~ko:("응답을 받지 못했습니다. " ^ now.ko) ~en:("No response received. " ^ now.en)
+  in
+  (* While it is looked up there is nothing for a person to do. *)
+  let urgent =
+    match since with Not_read -> could_not_read | As_before | Moved_on -> true
+  in
+  [ { urgent; says } ]
 
 let saved { what; warnings } =
   let done_ : Models_sentence.t = { urgent = false; says = what } in
@@ -224,8 +227,8 @@ let of_store ~clock (store : Models_store.t) : Models_sentence.t list =
       | None, Stopped { action; why } ->
           stopped settings action (left_to_say settings store action why)
           @ and_the_save_before action
-      | None, Unanswered { sent; reason; since } ->
-          unanswered store sent ~reason since @ and_the_save_before sent.action
+      | None, Unanswered { sent; since } ->
+          unanswered store sent since @ and_the_save_before sent.action
       | None, (Sending { action; _ } | Rereading { action; _ } | Settling { action; _ }) ->
           [ on_its_way action ]
       | None, Quiet -> (
@@ -266,23 +269,17 @@ let is_about settings (panel : Models_panel.t)
 
 (* The same login, key or address makes no second account, so asking for it once more
    does no harm. The server says which account has it. *)
-let no_answer_about_an_account ~is_earlier (why : Say.t) =
+let no_answer_about_an_account ~is_earlier =
   if is_earlier then
     urgent
-      ~ko:(Printf.sprintf "앞서 선택한 계정이 연결되었는지 응답을 받지 못했습니다(%s)." why.ko)
-      ~en:
-        (Printf.sprintf "No response received for the previously selected account (%s)." why.en)
+      ~ko:"앞서 선택한 계정이 연결되었는지 응답을 받지 못했습니다."
+      ~en:"No response received for the previously selected account."
   else
     urgent
-      ~ko:
-        (Printf.sprintf
-           "응답을 받지 못했습니다(%s). 다시 연결해 보세요. 이미 연결되어 있으면 해당 계정을 알려 줍니다."
-           why.ko)
+      ~ko:"응답을 받지 못했습니다. 다시 연결해 보세요. 이미 연결되어 있으면 해당 계정을 알려 줍니다."
       ~en:
-        (Printf.sprintf
-           "No response received (%s). Try connecting again; if it is already connected, the \
-            existing account will be shown."
-           why.en)
+        "No response received. Try connecting again; if it is already connected, the \
+         existing account will be shown."
 
 let setback settings (store : Models_store.t) ({ what; is_earlier } : Models_store.setback) =
   let is_plain place =
@@ -308,7 +305,7 @@ let setback settings (store : Models_store.t) ({ what; is_earlier } : Models_sto
   | Account (Not_saved why) ->
       let says = Say.concat ~sep:" " (not_the_account :: Option.to_list why) in
       [ { urgent = true; says } ]
-  | Account (No_answer why) -> [ no_answer_about_an_account ~is_earlier why ]
+  | Account No_answer -> [ no_answer_about_an_account ~is_earlier ]
 
 let of_change settings (store : Models_store.t) =
   match store.told, store.setback, store.save.progress with
@@ -321,7 +318,7 @@ let of_change settings (store : Models_store.t) =
     , Stopped
         { action; why = (Overtaken | File_changed | Obstacle _ | Not_saved _) as why } ) ->
       stopped settings action why
-  | None, None, Unanswered { sent; reason; since } -> unanswered store sent ~reason since
+  | None, None, Unanswered { sent; since } -> unanswered store sent since
   (* It was said on the list before the panel was opened. *)
   | None, None, Stopped { why = Refused _; _ }
   | None, None, (Quiet | Sending _ | Rereading _ | Settling _) ->

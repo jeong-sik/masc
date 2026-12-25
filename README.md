@@ -142,7 +142,7 @@ Model settings are three words.
 | **Order** | The models a Keeper tries, first to last. A new Keeper uses the default order. |
 
 <p align="center">
-  <img src="docs/assets/models-screen.png" width="960" alt="The Models screen of the dashboard in a made-up workspace. On the left are four orders: main, review, quick and last-resort. In main, claude-opus-5-5 and glm-5.4 are resting and say when they are back, and gpt-6.2-sol is marked as answering now. On the right are the accounts of Claude Code, Codex, GLM Coding Plan, OpenRouter and Studio box. One Codex account needs a login, and the OpenRouter account needs another key.">
+  <img src="docs/assets/models-screen.png" width="960" alt="The Models screen of the dashboard in a made-up workspace. On the left are four orders: main, review, quick and last-resort. In main, claude-opus-5-5 and glm-5.4 are resting and say when they are back, and gpt-6.2-sol is marked as called now. On the right are the accounts of Claude Code, Codex, GLM Coding Plan, OpenRouter and Studio box. One Codex account needs a login, and the OpenRouter account needs another key.">
 </p>
 
 An order of Claude Opus, then GPT, then GLM calls every Claude account you
@@ -168,7 +168,7 @@ You write each model once, however many accounts can answer it.
 - **Same words everywhere.** The dashboard, the terminal UI (`Ctrl+L`) and
   `masc models` read and write the same file, `runtime.toml`.
 
-Measured on 24 December 2026 by a script that works both screens of a running
+Measured on 26 December 2026 by a script that works both screens of a running
 server. The workspace is a made-up one with eight Keepers, four orders and six
 accounts, and stand-ins took the place of the model services. A press is a click
 or a key, and a field is a value you type. Scrolling is not counted. The 0.88.0
@@ -181,7 +181,7 @@ in a larger settings file.
 | Connect a second Claude Code subscription | 12 presses, 2 fields | 4 presses | 3 presses, 1 field |
 | Add a GLM key and use its model | 11 presses, 2 fields | 4 presses, 1 field | 4 presses, 2 fields |
 | Add a model with its context and effort | 11 presses, 2 fields | 7 presses, 1 field | 15 presses, 2 fields |
-| Have every Keeper try A, then B, then C | 11 presses, 5 fields | 7 presses | 11 presses, 3 fields |
+| Have every Keeper try A, then B, then C | 11 presses, 5 fields | 7 presses | 12 presses, 3 fields |
 | Move one Keeper to another order | 6 presses | 3 presses | 5 presses, 1 field |
 | See why a Keeper answers with this model | 9 presses, 2 fields | 2 presses | 2 presses, 1 field |
 | See which accounts rest and until when | 7 presses | 1 press | 2 presses |

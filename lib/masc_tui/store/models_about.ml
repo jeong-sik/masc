@@ -91,12 +91,14 @@ let order settings name =
 
 (* {1 A step} *)
 
-(* The accounts of the step that do not answer, and when each is back. *)
+(* The accounts of the step that do not answer, when each is back, and which one is
+   called instead of them. *)
 let away ~clock settings (step : step) =
+  let tone (c : call) = Models_standing.tone ~enabled:c.enabled c.standing in
   let away =
     List.filter_map
       (fun (c : call) ->
-        match Models_standing.tone ~enabled:c.enabled c.standing, c.standing with
+        match tone c, c.standing with
         | (Resting | Needs_person), Some standing -> Some (c.account, standing)
         | (Resting | Needs_person), None | (Ready | Off), _ -> None)
       step.calls
@@ -105,7 +107,19 @@ let away ~clock settings (step : step) =
   | [] -> []
   | _ :: _ ->
       let words = Say.concat ~sep:", " (List.map (Models_standing.named ~clock settings) away) in
-      [ Say.make ~ko:(words.ko ^ ".") ~en:(words.en ^ ".") ]
+      let called =
+        match List.find_opt (fun c -> tone c = Models_standing.Ready) step.calls with
+        | None -> []
+        | Some { account; _ } ->
+            let name = Models_words.quoted (Say.literal (Models_words.account settings account)) in
+            [ Say.make ~ko:(name.ko ^ " 계정을 호출합니다.") ~en:("Calls " ^ name.en ^ ".") ]
+      in
+      called
+      @ [
+          Say.make
+            ~ko:("지금 응답하지 못하는 계정: " ^ words.ko ^ ".")
+            ~en:("Cannot respond now: " ^ words.en ^ ".");
+        ]
 
 (* In the server's own words. They name the value its catalog does not take. *)
 let misfit why =

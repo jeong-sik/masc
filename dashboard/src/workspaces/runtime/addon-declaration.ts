@@ -16,6 +16,8 @@ import {
 } from '../../lib/wire-decode'
 import { isRecord } from '../../lib/type-guards'
 
+export const DECLARATION_PATH = '/api/v1/lane-addons/declaration'
+
 export interface WebhookPort {
   readonly id: string
   readonly direction: 'inbound' | 'outbound'
@@ -71,7 +73,7 @@ function nullable<T>(record: Record<string, unknown>, field: string, context: st
 const isBoolean = (value: unknown): value is boolean => typeof value === 'boolean'
 const isString = (value: unknown): value is string => typeof value === 'string'
 
-const WRITE_STATES = ['created', 'saved', 'unchanged'] as const
+const WRITE_STATES = ['created', 'saved', 'unchanged', 'removed'] as const
 
 export interface DeclarationReceipt {
   readonly document: DeclarationDocument
@@ -101,7 +103,7 @@ export function decodeDeclarationDocument(raw: unknown, context: string): Declar
 }
 
 export function decodeDeclarationReceipt(raw: unknown): DeclarationReceipt {
-  const context = 'POST /api/v1/lane-addons/declaration'
+  const context = `POST ${DECLARATION_PATH}`
   const record = expectWireRecord(raw, context)
   const write = expectRequiredRecordField(record, 'write', context)
   const state = WRITE_STATES.find((known) => known === write.state)

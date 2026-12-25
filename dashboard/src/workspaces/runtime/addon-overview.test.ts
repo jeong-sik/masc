@@ -55,7 +55,8 @@ it('switches the same two modules to a diagram, dropping live joins for a stoppe
     const receiver = { ...module, id: 'target', instance: { ...instance, instance_id: 'receiver', stopping } }
     const linked: Rack = { ...rack, solo: [module, receiver], shared: [], unplaced: [], cables: [wire] }
     return html`<${AddonRackView} rack=${linked} configuration=${null} subscriptions=${null} subscriptionsReadAt=${null}
-      subscriptionEditing=${null} selectedModuleId=${module.id} onSelect=${() => {}} diagram=${diagram} stale=${stale} />`
+      subscriptionEditing=${null} onDeclarationRemoved=${null} selectedModuleId=${module.id} onSelect=${() => {}}
+      diagram=${diagram} stale=${stale} />`
   }
   const view = render(renderRack(false))
   expect(view.container.querySelectorAll('[data-module-id]')).toHaveLength(2)

@@ -74,6 +74,10 @@ describe('Add-ons browser connections', () => {
       }
       if (path === rackPath + '/asks') return Response.json({ asks: [] })
       if (path === rackPath + '/subscriptions') return Response.json({ source_revision: null, reader_states: [], subscriptions: [] })
+      if (path.startsWith(rackPath + '/declaration?')) return Response.json({
+        file_name: 'browser.toml', source_path: '/config/browser.toml', source_text: 'id = "browser"\n', source_revision: 'source',
+        installation_id: 'browser', enabled: true, run_id: 'browsers', binding: { sources: [] }, validation: { messages: [] },
+      })
       return Response.json({})
     }))
   })
@@ -262,11 +266,11 @@ describe('Add-ons browser connections', () => {
     fireEvent.click(button())
     const result = await screen.findByText(tab.title)
     fireEvent.click(screen.getByRole('button', { name: '등록 해제' }))
-    expect(screen.getByTestId('addon-detach-confirm')).toBeTruthy()
+    await screen.findByRole('alertdialog')
     rackUnavailable = true
     await act(async () => { await readLaneAddons('manual') })
     expect(screen.getByText(/rack unavailable/)).toBeTruthy()
-    expect(screen.queryByTestId('addon-detach-confirm')).toBeNull()
+    expect(screen.queryByRole('alertdialog')).toBeNull()
     expect(button().hasAttribute('disabled')).toBe(true)
     expect(result.isConnected).toBe(true)
     rackUnavailable = false

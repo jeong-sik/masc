@@ -1,22 +1,16 @@
 (** What the Goal and Task ledgers say about each Goal: criterion reviews, verification, linked Tasks and Keepers, activity, and proof timing. *)
 
-type criterion_review_payload = {
-  request_id : string;
-  criterion_revision : string;
-  text : string option;
-}
-
 type criterion_review_view =
   | Criterion_review_unavailable of string
   | Criterion_review_unchecked
-  | Criterion_review_pending of criterion_review_payload
-  | Criterion_review_dispatching of criterion_review_payload
-  | Criterion_review_execution_unknown of criterion_review_payload
-  | Criterion_review_judgment_pending of criterion_review_payload
-  | Criterion_review_deferred of criterion_review_payload
-  | Criterion_review_superseded of criterion_review_payload
-  | Criterion_review_viable of criterion_review_payload
-  | Criterion_review_needs_revision of criterion_review_payload
+  | Criterion_review_pending of string option
+  | Criterion_review_dispatching
+  | Criterion_review_execution_unknown of string
+  | Criterion_review_judgment_pending
+  | Criterion_review_deferred of string option
+  | Criterion_review_superseded
+  | Criterion_review_viable of string
+  | Criterion_review_needs_revision of string
 
 type awaiting_timing_view = {
   creation_to_proof_seconds : float option;
@@ -63,11 +57,7 @@ type verification_record_view = {
 type goal_linked_task_summary_view = {
   total : int;
   done_count : int;
-  open_count : int;
-  terminal : int;
   awaiting_verification : int;
-  cancelled : int;
-  unassigned : int;
 }
 
 type goal_links_entry = {

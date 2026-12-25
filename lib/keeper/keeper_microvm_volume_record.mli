@@ -249,6 +249,10 @@ val deleted : volume:string -> t option -> t option
 val origin_gone : volume:string -> t option -> t option
 (** {!leftover.origin_gone} for [volume], a leftover. *)
 
+val origin_seen : base_path:string -> t option -> t option
+(** {!leftover.origin_gone} is taken back where another folder is at the path: it
+    was not gone, and may be out of sight again later. *)
+
 val left : volume:string -> t option -> t option
 (** [volume] now says itself that this workspace no longer uses it. *)
 

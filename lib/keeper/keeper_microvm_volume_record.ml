@@ -798,6 +798,30 @@ let origin_gone ~volume =
     })
 ;;
 
+let origin_seen ~base_path record =
+  match of_this_folder ~base_path record with
+  | None -> record
+  | Some ({ leftovers; _ } as here) ->
+    let folder_there volume =
+      match path_of_volume ~base_path record ~volume with
+      | None -> false
+      | Some path ->
+        (match at_path ~base_path path with
+         | Another_folder -> true
+         | No_folder | This_folder | Not_known _ -> false)
+    in
+    Some
+      { here with
+        leftovers =
+          List.map
+            (fun row ->
+               if row.origin_gone && folder_there row.left_volume
+               then { row with origin_gone = false }
+               else row)
+            leftovers
+      }
+;;
+
 let left ~volume =
   Option.map (fun record ->
     match record.leaving with

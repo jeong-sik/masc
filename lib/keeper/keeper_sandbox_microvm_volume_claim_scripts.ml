@@ -99,6 +99,9 @@ validate_marker() {
 }|sh}
 ;;
 
+(* The claim is written before the entry that says this workspace left goes. One
+   that stops in between is still named on the volume, so what its record says is
+   still looked at. *)
 let volume_claim_add_script_with ~marker =
   Printf.sprintf
     {sh|set -eu
@@ -119,9 +122,11 @@ if [ -f "$marker" ]; then
   fi
   rm -f "$tmp"
 fi
-if [ -n "${MASC_VOLUME_LEFT_NAME:-}" ]; then
-  rm -f "$(dirname "$marker")/%s/$MASC_VOLUME_LEFT_NAME"
-fi
+forget_that_it_left() {
+  if [ -n "${MASC_VOLUME_LEFT_NAME:-}" ]; then
+    rm -f "$(dirname "$marker")/%s/$MASC_VOLUME_LEFT_NAME"
+  fi
+}
 printf '[\n' > "$tmp"
 first=1
 present=0
@@ -144,6 +149,7 @@ if [ -f "$marker" ]; then
 fi
 if [ "$present" -eq 1 ]; then
   rm -f "$tmp"
+  forget_that_it_left
   printf 'present\n'
   exit 0
 fi
@@ -151,6 +157,7 @@ if [ "$first" -eq 1 ]; then printf '"%%s"\n' "$MASC_VOLUME_CLAIMANT" >> "$tmp"
 else printf ',"%%s"\n' "$MASC_VOLUME_CLAIMANT" >> "$tmp"; fi
 printf ']\n' >> "$tmp"
 mv -f "$tmp" "$marker"
+forget_that_it_left
 printf 'added\n'|sh}
     (Filename.quote marker) volume_claim_validate_script volume_left_dir_name
 ;;

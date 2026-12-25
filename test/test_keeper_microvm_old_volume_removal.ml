@@ -242,6 +242,11 @@ let test_a_leftover_made_elsewhere () =
        in
        Alcotest.(check bool) "another path does not free it" true (Result.is_error (say gone));
        ok (say other);
+       Unix.mkdir other 0o700;
+       Alcotest.check outcomes "a folder is there after all" [ first, "held" ] (delete ());
+       Unix.rmdir other;
+       Alcotest.check outcomes "and when it is out of sight again" [ first, "held" ] (delete ());
+       ok (say other);
        Alcotest.check outcomes "the operator says that path is gone" [ first, "deleted" ]
          (delete ());
        Alcotest.check names "the one in use stays" [ own ~base_path "alice" ] machine.volumes)

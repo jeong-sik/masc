@@ -56,10 +56,22 @@ let looks_like_option (s : string) : bool =
   String.length s >= 2 && String.unsafe_get s 0 = '-'
 ;;
 
+(* The shell puts a home folder in place of an unquoted [~] in front of a
+   word. Which one is not on the line, as with a variable. *)
+let rec starts_with_a_home = function
+  | Masc_exec.Shell_ir.Lit (text, { Masc_exec.Shell_ir.quoted = false }) ->
+    String.starts_with ~prefix:"~" text
+  | Masc_exec.Shell_ir.Concat (first :: _) -> starts_with_a_home first
+  | Masc_exec.Shell_ir.Concat []
+  | Masc_exec.Shell_ir.Lit (_, { Masc_exec.Shell_ir.quoted = true })
+  | Masc_exec.Shell_ir.Var _
+  | Masc_exec.Shell_ir.Subst _ -> false
+;;
+
 let classify_arg arg =
   match Masc_exec.Shell_ir.literal_text arg with
-  | Some text -> `Lit text
-  | None -> `Glob_or_dynamic
+  | Some text when not (starts_with_a_home arg) -> `Lit text
+  | Some _ | None -> `Glob_or_dynamic
 ;;
 
 let rec cd_operands = function

@@ -108,6 +108,7 @@ let judge_suite =
       {|mkdir /tmp/a\ /etc/b|}
   ; judge_test "the words of a comment name nothing" ~expect_ok:true
       "mkdir -p /tmp/build # see /etc/hosts"
+  ; judge_test "which folder is a home is not on the line" ~expect_ok:true "cd ~ && ls"
   ; judge_test "a cd target written as adjacent quoted pieces is judged" ~expect_ok:false
       "cd '/e'tc && ls"
   ; judge_test "a command string written as adjacent quoted pieces is the script" ~expect_ok:false

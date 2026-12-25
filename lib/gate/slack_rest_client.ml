@@ -1224,7 +1224,9 @@ let validate_slack_file_url raw =
   if not (has_only_url_chars raw) then
     Error "Slack file URL contains invalid characters or is empty"
   else
-    let uri = Uri.of_string raw in
+    match Url_text.read raw with
+    | None -> Error "Slack file URL cannot be read"
+    | Some uri ->
     let scheme_ok =
       match Uri.scheme uri with
       | Some s -> String.equal (String.lowercase_ascii s) "https"

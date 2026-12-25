@@ -79,8 +79,7 @@ let web_scheme uri =
   | Some _ | None -> false
 
 let valid_url url =
-  let trimmed = String.trim url in
-  not (String.equal trimmed "") && web_scheme (Uri.of_string trimmed)
+  Option.fold ~none:false ~some:web_scheme (Url_text.read (String.trim url))
 
 (* Boundary: web content decides what gets fetched next, so a request
    must not reach the loopback surface (MASC's own API included), the

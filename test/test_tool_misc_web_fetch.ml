@@ -233,6 +233,13 @@ Meaning|}
      return 1 Name Size int 8 bytes a cell of two lines beside it Term Meaning"
     (read "text")
 
+(* The uri library raises on a host that starts with more digits than an int
+   holds. One such link failed the whole page. *)
+let test_a_link_that_cannot_be_read_is_words () =
+  check string "the page keeps its words" "See the mirror."
+    (fetched_text ~content_type:"text/html" "https://example.com/unreadable-link"
+       {|<p>See <a href="https://99999999999999999999.example.com/">the mirror</a>.</p>|})
+
 let test_code_is_read_as_its_page_shows_it () =
   (* A page of its own for each case: the tool answers a URL it has just read
      from its cache. *)
@@ -997,6 +1004,8 @@ let () =
             test_plain_text_preserves_angle_brackets;
           test_case "a page reads as it is shown" `Quick
             test_a_page_reads_as_it_is_shown;
+          test_case "a link that cannot be read is words" `Quick
+            test_a_link_that_cannot_be_read_is_words;
           test_case "code is read as its page shows it" `Quick
             test_code_is_read_as_its_page_shows_it;
           test_case "a source file keeps its lines" `Quick

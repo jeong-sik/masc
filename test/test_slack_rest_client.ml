@@ -767,6 +767,8 @@ let test_validate_slack_file_url_ssrf_guard () =
     ; "https://.slack.com/a.png"
     ; "https://files..slack.com/a.png"
     ; "https://files.slack.com./a.png"
+      (* The uri library raises on this host. *)
+    ; "https://99999999999999999999.slack.com/files/a.png"
     ; "https://files.slack.com/a b.png"
     ]
   in

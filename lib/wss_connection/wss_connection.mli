@@ -1,4 +1,4 @@
-(** TLS+WSS connection for the Discord Gateway, driven by ws-direct.
+(** TLS+WSS connection to a server of somebody else, driven by ws-direct.
 
     masc composes Eio TCP connect + [Tls_eio.client_of_flow] and hands the
     resulting flow to [Ws_direct_eio.Client], which performs the RFC 6455 §4
@@ -12,8 +12,8 @@
     internal queue; [read] blocks for the next one.
 
     System trust store is used for TLS via [Ca_certs.authenticator]. No
-    authenticator override is exposed by design — we connect to one well-known
-    host (Discord). *)
+    authenticator override is exposed by design — we connect to a few well-known
+    hosts (Discord, Slack and the radio's voice service). *)
 
 type conn
 
@@ -53,7 +53,7 @@ val read : conn -> inbound
     matching the gateway reader's existing [Wss_closed] mapping (1006 / 1011). *)
 
 val send_text : conn -> string -> unit
-(** Send a Text frame. Discord gateway payloads are JSON text. Returns once the
+(** Send a Text frame. All these services speak JSON text. Returns once the
     frame is handed to the writer. *)
 
 val close : conn -> unit

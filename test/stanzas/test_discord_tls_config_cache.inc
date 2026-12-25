@@ -3,4 +3,4 @@
 (test
  (name test_discord_tls_config_cache)
  (modules test_discord_tls_config_cache)
- (libraries alcotest masc.gate masc.tls_ciphers tls))
+ (libraries alcotest masc.wss_connection masc.tls_ciphers tls))

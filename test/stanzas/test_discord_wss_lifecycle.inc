@@ -3,6 +3,6 @@
  (modules test_discord_wss_lifecycle)
  (libraries
   alcotest
-  masc.gate
+  masc.wss_connection
   eio
   eio_main))

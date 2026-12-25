@@ -358,7 +358,7 @@ let test_step_rereads_the_policy_each_time () =
 ;;
 
 type socket =
-  { incoming : Discord_wss_connection.inbound Eio.Stream.t
+  { incoming : Wss_connection.inbound Eio.Stream.t
   ; outgoing : State.frame Eio.Stream.t
   ; closed : unit Eio.Promise.t
   ; close : unit -> unit
@@ -397,7 +397,7 @@ let fake_gateway () =
 
 let send socket frame =
   let json = State.encode_frame frame |> Yojson.Safe.to_string in
-  Eio.Stream.add socket.incoming (Discord_wss_connection.Message json)
+  Eio.Stream.add socket.incoming (Wss_connection.Message json)
 ;;
 
 let dispatch socket seq name payload =
@@ -509,7 +509,7 @@ let test_heartbeat_and_resume_while_dispatch_is_blocked () =
             Eio.Promise.resolve unblock_first ();
             let failed_replacement = connect () in
             Eio.Stream.add failed_replacement.incoming
-              (Discord_wss_connection.Closed { code = 4000; reason = "before HELLO" });
+              (Wss_connection.Closed { code = 4000; reason = "before HELLO" });
             let replay = connect () in
             expect_resume replay 3;
             send_message replay ~triggered:false 4;
@@ -603,7 +603,7 @@ let test_terminal_failed_exits_cleanly () =
             send_ready socket;
             Eio.Promise.await ready;
             Eio.Stream.add socket.incoming
-              (Discord_wss_connection.Closed
+              (Wss_connection.Closed
                  { code = 4014; reason = "disallowed intents" });
             Eio.Promise.await socket.closed));
       Eio.Switch.check sw;

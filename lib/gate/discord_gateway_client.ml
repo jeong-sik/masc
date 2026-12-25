@@ -90,9 +90,9 @@ let now_mono env =
 (* ws-direct delivers complete, reassembled, UTF-8-validated text
    messages and the peer Close as typed [inbound] events (Ping/Pong are
    handled inside the endpoint), so this collapses to a two-case match. *)
-let frame_to_input (inbound : Discord_wss_connection.inbound) =
+let frame_to_input (inbound : Wss_connection.inbound) =
   match inbound with
-  | Discord_wss_connection.Message content ->
+  | Wss_connection.Message content ->
     (match Yojson.Safe.from_string content with
      | exception Yojson.Json_error msg ->
        Some (Discord_gateway_state.Frame_parse_error ("json: " ^ msg))
@@ -100,7 +100,7 @@ let frame_to_input (inbound : Discord_wss_connection.inbound) =
        (match Discord_gateway_state.parse_frame json with
         | Ok f -> Some (Discord_gateway_state.Frame_received f)
         | Error msg -> Some (Discord_gateway_state.Frame_parse_error msg)))
-  | Discord_wss_connection.Closed { code; reason } ->
+  | Wss_connection.Closed { code; reason } ->
     Some (Discord_gateway_state.Wss_closed { code; reason })
 
 let log_effect level message =
@@ -167,7 +167,7 @@ let step_with_current_policy state ~trigger_policy ~now_mono input =
 
 type 'conn transport =
   { connect : sw:Eio.Switch.t -> url:string -> 'conn
-  ; read : 'conn -> Discord_wss_connection.inbound
+  ; read : 'conn -> Wss_connection.inbound
   ; send_text : 'conn -> string -> unit
   ; close : 'conn -> unit
   ; spawn : 'conn -> (unit -> unit) -> unit
@@ -274,7 +274,7 @@ let run_with_transport
       if not (connection_is_current conn) then
         Log.Discord.debug "stopping inactive Discord gateway reader"
       (* Cancellation is how this reader is stopped, not a failure to report.
-         [Discord_wss_connection.close] cancels the per-connection
+         [Wss_connection.close] cancels the per-connection
          [session_sw] this fiber runs on, which is what makes the blocking
          [read] raise here. By then the closer has already cleared [conn_ref],
          so [enqueue_if_current] would drop anything added from here anyway.
@@ -556,12 +556,12 @@ let run ~sw ~env ~token ~intents ~trigger_policy ~on_event ~on_interaction ~on_a
   let transport =
     { connect =
         (fun ~sw ~url ->
-          Discord_wss_connection.connect ~liveness:Discord_wss_connection.Protocol_heartbeat
+          Wss_connection.connect ~liveness:Wss_connection.Protocol_heartbeat
             ~sw ~env ~url)
-    ; read = Discord_wss_connection.read
-    ; send_text = Discord_wss_connection.send_text
-    ; close = Discord_wss_connection.close
-    ; spawn = Discord_wss_connection.spawn
+    ; read = Wss_connection.read
+    ; send_text = Wss_connection.send_text
+    ; close = Wss_connection.close
+    ; spawn = Wss_connection.spawn
     }
   in
   run_with_transport ~transport ~dispatch_capacity:mailbox_capacity ~sw ~env ~token
@@ -570,7 +570,7 @@ let run ~sw ~env ~token ~intents ~trigger_policy ~on_event ~on_interaction ~on_a
 module For_testing = struct
   type nonrec 'conn transport = 'conn transport =
     { connect : sw:Eio.Switch.t -> url:string -> 'conn
-    ; read : 'conn -> Discord_wss_connection.inbound
+    ; read : 'conn -> Wss_connection.inbound
     ; send_text : 'conn -> string -> unit
     ; close : 'conn -> unit
     ; spawn : 'conn -> (unit -> unit) -> unit

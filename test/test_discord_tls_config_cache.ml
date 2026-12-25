@@ -12,7 +12,7 @@
     skip note and passes vacuously (failures are deliberately not
     cached — the next reconnect retries the load). *)
 
-module Conn = Discord_wss_connection
+module Conn = Wss_connection
 
 let test_physical_identity () =
   match Conn.For_testing.client_tls_config () with

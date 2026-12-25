@@ -1,7 +1,7 @@
 (** Slack_socket_client — I/O layer that drives {!Slack_gateway_state}.
 
     Thin wrapper, mirroring {!Discord_gateway_client}: fetch a WSS URL via
-    [apps.connections.open], open it with {!Discord_wss_connection} (the same
+    [apps.connections.open], open it with {!Wss_connection} (the same
     ws-direct+TLS transport Discord uses — Slack WSS URLs are the same shape),
     parse envelopes, feed them to {!Slack_gateway_state.step}, and run the
     returned effects (ack each envelope, emit events, reconnect on backoff). *)
@@ -55,7 +55,7 @@ val run :
     - [ping_every_s] (more than zero) is how often each connection sends a
       WebSocket Ping. When that long passes after a Ping with no frame from
       Slack, the connection counts as closed and the app reconnects
-      ({!Discord_wss_connection.Ping_every}).
+      ({!Wss_connection.Ping_every}).
     - [reconnect_waits] is how long the app waits before it opens the
       connection again ({!Slack_gateway_state.next_wait_sec}); each wait is
       then drawn at random between 75% and 125% of itself.
@@ -93,7 +93,7 @@ val run :
     2. [Apps_connections_open] consumes the single-use URL supplied by a
        live save for the first connection. Startup from disk and every
        subsequent attempt call {!Slack_rest_client.send} with the app token
-       for a fresh WSS URL before {!Discord_wss_connection.connect}. A
+       for a fresh WSS URL before {!Wss_connection.connect}. A
        non-retryable failure ({!Slack_app.retryable}) closes the app.
     3. Reader fiber on the connection's session switch: [read] →
        [Slack_gateway_state.parse_envelope] → [Envelope_received] → [step] →
@@ -116,7 +116,7 @@ val fetch_wss_url :
 module For_testing : sig
   type 'conn transport =
     { connect : sw:Eio.Switch.t -> url:string -> 'conn
-    ; read : 'conn -> Discord_wss_connection.inbound
+    ; read : 'conn -> Wss_connection.inbound
     ; send_text : 'conn -> string -> unit
     ; close : 'conn -> unit
     ; spawn : 'conn -> (unit -> unit) -> unit

@@ -2,4 +2,4 @@
 (test
  (name test_discord_gateway_client)
  (modules test_discord_gateway_client)
- (libraries alcotest eio eio_main masc.gate yojson))
+ (libraries alcotest eio eio_main masc.gate masc.wss_connection yojson))

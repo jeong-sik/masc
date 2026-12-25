@@ -1,6 +1,6 @@
 (* Discord WSS bridge contract.
 
-   [Discord_wss_connection] adapts ws-direct's callback-style endpoint
+   [Wss_connection] adapts ws-direct's callback-style endpoint
    (on_message / on_close / on_eof / on_error) to the gateway reader's
    blocking [read : conn -> inbound]. The adaptation is two pure steps:
 
@@ -16,7 +16,7 @@
    These tests pin that contract without a live socket. *)
 
 open Alcotest
-module B = Discord_wss_connection.For_testing
+module B = Wss_connection.For_testing
 module Msg = Ws_direct_core.Connection.Message
 
 let msg kind s = { Msg.kind; payload = Bigstringaf.of_string ~off:0 ~len:(String.length s) s }

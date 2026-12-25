@@ -1,5 +1,5 @@
-(* Phase 1.2b.2 + 1.4b — TLS+WSS connection for the
-   Discord Gateway, driven by the masc-owned ws-direct stack.
+(* Phase 1.2b.2 + 1.4b — TLS+WSS connection to a
+   server of somebody else, driven by the masc-owned ws-direct stack.
 
    masc still owns the TLS setup (DNS, TCP connect, [Tls_eio.client_of_flow])
    and hands the resulting flow to [Ws_direct_eio.Client], which performs the
@@ -108,10 +108,10 @@ let client_tls_config () =
   | Some cfg -> cfg
   | None ->
     (match Ca_certs.authenticator () with
-     | Error (`Msg m) -> failwith ("discord_wss_connection: ca-certs: " ^ m)
+     | Error (`Msg m) -> failwith ("wss_connection: ca-certs: " ^ m)
      | Ok authenticator ->
        (match Tls.Config.client ~authenticator ~ciphers:Tls_ciphers.preferred () with
-        | Error (`Msg m) -> failwith ("discord_wss_connection: Tls.Config.client: " ^ m)
+        | Error (`Msg m) -> failwith ("wss_connection: Tls.Config.client: " ^ m)
         | Ok cfg ->
           Atomic.set cached_client_tls_config (Some cfg);
           cfg))
@@ -189,7 +189,7 @@ let connect_first_address ~clock ~sw ~net ~host addresses =
       (match last_err with
        | Some exn -> raise exn
        | None ->
-         failwith ("discord_wss_connection: getaddrinfo returned no result for " ^ host))
+         failwith ("wss_connection: getaddrinfo returned no result for " ^ host))
     | addr :: rest ->
       let connect () = Eio.Net.connect ~sw net addr in
       let attempt () =
@@ -211,12 +211,12 @@ let build_session ~heard ~sw ~env ~url =
   (match Uri.scheme uri with
    | Some "wss" -> ()
    | Some other ->
-     failwith ("discord_wss_connection: only wss supported, got: " ^ other)
-   | None -> failwith "discord_wss_connection: url has no scheme");
+     failwith ("wss_connection: only wss supported, got: " ^ other)
+   | None -> failwith "wss_connection: url has no scheme");
   let host =
     match Uri.host uri with
     | Some h -> h
-    | None -> failwith "discord_wss_connection: url has no host"
+    | None -> failwith "wss_connection: url has no host"
   in
   let port = Option.value (Uri.port uri) ~default:443 in
   let resource = resource_of_uri uri in

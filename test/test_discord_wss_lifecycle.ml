@@ -1,7 +1,7 @@
 (* The gateway reader's lifetime must be the connection's, not
    the gateway's.
 
-   [Discord_wss_connection.spawn] forks a fiber on the connection's session
+   [Wss_connection.spawn] forks a fiber on the connection's session
    switch, so [close] cancels it (its blocking [read] raises [Cancelled]).
    Before the fix the gateway forked the reader on the gateway-wide switch,
    where a per-connection close left it blocked in [Stream.take] forever — one
@@ -13,7 +13,7 @@
    fast failure instead of a hang. *)
 
 open Alcotest
-module D = Discord_wss_connection
+module D = Wss_connection
 
 let test_close_cancels_spawned_reader () =
   Eio_main.run @@ fun env ->

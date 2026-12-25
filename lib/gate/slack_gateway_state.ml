@@ -1,6 +1,6 @@
 (* Slack Socket Mode — pure state machine. See slack_gateway_state.mli.
    Zero I/O. The I/O layer (Slack_socket_client, follow-up) reads envelopes off
-   the WSS connection built on Discord_wss_connection, feeds them as [input],
+   the WSS connection built on Wss_connection, feeds them as [input],
    and runs the returned [gateway_effect] list. *)
 
 type reconnect_waits =

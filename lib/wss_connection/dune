@@ -1,0 +1,16 @@
+;; One WebSocket to a server of somebody else: the Discord gateway, Slack's Socket
+;; Mode and the radio's voice service. masc makes the TLS flow itself and gives it
+;; to ws-direct, which speaks plain Eio.Flow.two_way and needs no file descriptor.
+
+(include_subdirs no)
+
+(library
+ (name masc_wss_connection)
+ (public_name masc.wss_connection)
+ (wrapped false)
+ (modules wss_connection)
+ ; Warning 4 (fragile pattern match), 33 (unused open) and 37 (unused constructor) on.
+ (flags
+  (:standard -w +4 -w +33 -w +37))
+ (libraries bigstringaf ca-certs domain-name eio eio.unix masc.crypto_rng masc.tls_ciphers tls tls-eio uri
+  ws-direct-core ws-direct-eio))

@@ -2105,7 +2105,7 @@ let test_block_content_never_dispatches_an_action () =
 (* ---------------------------------------------------------------- *)
 
 type slack_socket =
-  { incoming : Discord_wss_connection.inbound Eio.Stream.t
+  { incoming : Wss_connection.inbound Eio.Stream.t
   ; closed : unit Eio.Promise.t
   ; close : unit -> unit
   ; spawn : (unit -> unit) -> unit
@@ -2172,15 +2172,15 @@ let test_slack_client_hello_timeout_closes_and_reconnects () =
             (* Malformed and non-hello frames in Awaiting_hello must not clear
                the hello deadline. *)
             Eio.Stream.add silent.incoming
-              (Discord_wss_connection.Message "{not json");
+              (Wss_connection.Message "{not json");
             Eio.Stream.add silent.incoming
-              (Discord_wss_connection.Message
+              (Wss_connection.Message
                  {|{"type":"events_api","envelope_id":"E1","payload":{"type":"event_callback","event":{"type":"app_mention","channel":"C1","user":"U1","text":"hi","ts":"1.0"}}}|});
             Eio.Promise.await silent.closed;
             let replacement = connect () in
             check int "fetched fresh WSS URL on hello timeout reconnect" 2 !fetch_count;
             Eio.Stream.add replacement.incoming
-              (Discord_wss_connection.Message
+              (Wss_connection.Message
                  {|{"type":"hello","connection_info":{"app_id":"A1"}}|});
             Eio.Promise.await connected_p))))
 
@@ -2231,7 +2231,7 @@ let test_slack_client_terminal_failed_exits_cleanly () =
           (fun () ->
             let socket = connect2 () in
             Eio.Stream.add socket.incoming
-              (Discord_wss_connection.Message
+              (Wss_connection.Message
                  {|{"type":"hello","connection_info":{"app_id":"A_WRONG"}}|});
             Eio.Promise.await socket.closed));
       check string "identity rejection exits in Failed" "failed"

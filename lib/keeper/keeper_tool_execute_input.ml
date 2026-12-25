@@ -1,9 +1,8 @@
 (* Typed Execute input projections.
 
    Static helpers around [Keeper_tool_execute_typed_input] - quote a token for
-   policy strings, render its [Argv] or [Command] back to a shell-command
-   string (for policy validation + auditing), and pretty-print a validation
-   error.
+   policy strings, and render its [Argv] or [Command] back to a shell-command
+   string (for policy validation + auditing).
 
    Extracted from [Keeper_tool_execute_runtime] (godfile decomp). Pure mapping
    over typed input + Stdlib. *)
@@ -38,7 +37,8 @@ let typed_input_command_text
   (* The command is already the line this wants to render. The shell that
      runs it is not part of the line the caller wrote. *)
   | Keeper_tool_execute_typed_input.Command { text; shell = _ } -> text
-  | Keeper_tool_execute_typed_input.Argv argv -> typed_stage_command_text argv
+  | Keeper_tool_execute_typed_input.Argv process ->
+    typed_stage_command_text (Keeper_tool_execute_typed_input.argv_of_process process)
 ;;
 
 (* What an Execute approval is about, in one line: the first line of the
@@ -91,8 +91,4 @@ let typed_input_timeout_budget
 
 let typed_input_timeout_sec input =
   timeout_budget_seconds (typed_input_timeout_budget input)
-;;
-
-let typed_validation_error_text error =
-  Format.asprintf "%a" Keeper_tool_execute_typed_input.pp_validation_error error
 ;;

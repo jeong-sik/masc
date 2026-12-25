@@ -1000,30 +1000,12 @@ let test_validate_args_non_execute_rejects_args_object_envelope () =
       "refused for another reason: %s"
       rejection.Tool_input_validation.message
 
-let readonly_exec_input program arguments =
-  match
-    Keeper_tool_execute_typed_input.of_json
-      (`Assoc
-        [ "argv", `List (List.map (fun arg -> `String arg) (program :: arguments))
-        ; "cwd", `String "/tmp"
-        ])
-  with
-  | Ok input -> input
+let tool_execute_exec_argv args =
+  match Keeper_tool_execute_typed_input.of_json args with
+  | Ok { source = Argv process; _ } -> process.arguments
+  | Ok { source = Command _; _ } -> Alcotest.fail "expected the argv form"
   | Error msg ->
-    Alcotest.failf "expected typed Execute parse to pass, got %s" msg
-
-let test_tool_execute_write_validation_stays_structural () =
-  match
-    Keeper_tool_execute_typed_input.validate
-      (readonly_exec_input "python3" [ "-c"; "print(1)" ])
-  with
-  | Ok () -> ()
-  | Error e ->
-    Alcotest.failf
-      "write-capable structural validation should not reject program: %s"
-      (Keeper_tool_execute_input.typed_validation_error_text e)
-
-let tool_execute_exec_argv args = snd (tool_execute_argv_form args)
+    Alcotest.failf "expected typed tool_execute parse to pass, got %s" msg
 
 let test_tool_execute_find_expression_not_rewritten () =
   let argv =
@@ -1308,8 +1290,6 @@ let suites =
         test_validate_args_execute_rejects_mixed_args_envelope
       ; Alcotest.test_case "non-Execute rejects args object envelope" `Quick
         test_validate_args_non_execute_rejects_args_object_envelope
-      ; Alcotest.test_case "tool_execute write validation stays structural" `Quick
-        test_tool_execute_write_validation_stays_structural
       ; Alcotest.test_case "tool_execute find expression not rewritten" `Quick
         test_tool_execute_find_expression_not_rewritten
       ; Alcotest.test_case "tool_execute find global option not rewritten" `Quick

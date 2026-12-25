@@ -24,6 +24,8 @@ let classification =
     ( = )
 ;;
 
+let gate_cwd = "/home/keeper/playground"
+
 (* The wire envelope still carries sandbox labels — producers emit them for
    display/audit. The classification must never read them: the typed
    [sandbox_profile] on the request is the only sandbox input. The
@@ -37,7 +39,7 @@ let execute_input
   Keeper_tool_execute_runtime.execute_gate_input
     ~stdin:None
     ~input:arguments
-    ~cwd:"/home/keeper/playground"
+    ~cwd:gate_cwd
     ~sandbox_profile:profile
     ~sandbox_target:target
     ~ssh_endpoint:None
@@ -61,11 +63,10 @@ let parsed_command input =
     (match Keeper_tool_execute_typed_input.of_json arguments with
      | Error detail -> failf "Execute refused the arguments: %s" detail
      | Ok typed ->
-       (match Keeper_tool_execute_typed_input.to_shell_ir typed with
-        | Ok shell_ir -> shell_ir
-        | Error error ->
-          failf "Execute refused the command: %a"
-            Keeper_tool_execute_typed_input.pp_validation_error error))
+       Keeper_tool_execute_typed_input.to_shell_ir
+         ~sandbox:(Masc_exec.Sandbox_target.host ())
+         ~cwd:gate_cwd
+         typed)
 ;;
 
 let classify_execute ?(operation = "tool_execute") ~sandbox_profile input =

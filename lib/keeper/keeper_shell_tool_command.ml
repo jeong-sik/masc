@@ -26,8 +26,8 @@ let is_reserved_program name = String.equal name reserved_command
 (* A [Command] is one argument of a real shell, so a [masc] inside it is that
    shell's word and never reaches {!rewrite}. *)
 let names_the_reserved_command : Keeper_tool_execute_typed_input.source -> bool = function
-  | Argv (program :: _) -> is_reserved_program program
-  | Argv [] | Command _ -> false
+  | Argv { program; arguments = _ } -> is_reserved_program (Exec_program.to_string program)
+  | Command _ -> false
 ;;
 
 let requests_named_endpoint_delegation

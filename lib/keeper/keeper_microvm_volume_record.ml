@@ -18,6 +18,11 @@ type chosen =
   ; at : string
   }
 
+type leaving =
+  { old_volume : string
+  ; because : chosen
+  }
+
 type removal =
   | Settled
   | Unfinished
@@ -38,7 +43,7 @@ type t =
   ; copying_to : string option
   ; chosen : chosen option
   ; shared_with : string list
-  ; leaving : string option
+  ; leaving : leaving option
   ; removal : removal
   ; leftovers : leftover list
   }
@@ -124,23 +129,32 @@ let to_json record =
   let leftover { left_volume; kind } =
     `Assoc (("volume", `String left_volume) :: leftover_kind_to_fields kind)
   in
-  let volume_or_null = function
+  let copying_to =
+    match record.copying_to with
     | None -> `Null
     | Some volume -> `String volume
+  in
+  let chosen_fields { answer; at } =
+    [ "answer", `String (answer_to_string answer); "at", `String at ]
   in
   let chosen =
     match record.chosen with
     | None -> `Null
-    | Some { answer; at } ->
-      `Assoc [ "answer", `String (answer_to_string answer); "at", `String at ]
+    | Some chosen -> `Assoc (chosen_fields chosen)
+  in
+  let leaving =
+    match record.leaving with
+    | None -> `Null
+    | Some { old_volume; because } ->
+      `Assoc (("volume", `String old_volume) :: chosen_fields because)
   in
   `Assoc
     [ "workspace", `String record.workspace
     ; "used", used
-    ; "copying_to", volume_or_null record.copying_to
+    ; "copying_to", copying_to
     ; "chosen", chosen
     ; "shared_with", `List (List.map (fun path -> `String path) record.shared_with)
-    ; "leaving", volume_or_null record.leaving
+    ; "leaving", leaving
     ; "removal", `String (removal_to_string record.removal)
     ; "leftovers", `List (List.map leftover record.leftovers)
     ]
@@ -178,21 +192,34 @@ let used_of_json =
   | _ -> Error "used is not an object or null"
 ;;
 
-let volume_or_null_of_json = function
+let copying_to_of_json = function
   | `Null -> Ok None
   | `String volume -> Ok (Some volume)
-  | _ -> Error "a volume is not a string or null"
+  | _ -> Error "copying_to is not a string or null"
 ;;
 
-let chosen_of_json =
+let chosen_of_fields fields =
+  let open Result.Syntax in
+  let* answer = Result.bind (string_field "answer" fields) answer_of_string in
+  let* at = string_field "at" fields in
+  Ok { answer; at }
+;;
+
+let chosen_of_json = function
+  | `Null -> Ok None
+  | `Assoc fields -> Result.map Option.some (chosen_of_fields fields)
+  | _ -> Error "chosen is not an object or null"
+;;
+
+let leaving_of_json =
   let open Result.Syntax in
   function
   | `Null -> Ok None
   | `Assoc fields ->
-    let* answer = Result.bind (string_field "answer" fields) answer_of_string in
-    let* at = string_field "at" fields in
-    Ok (Some { answer; at })
-  | _ -> Error "chosen is not an object or null"
+    let* old_volume = string_field "volume" fields in
+    let* because = chosen_of_fields fields in
+    Ok (Some { old_volume; because })
+  | _ -> Error "leaving is not an object or null"
 ;;
 
 let shared_with_of_json = function
@@ -229,9 +256,9 @@ let of_json =
       | None -> Error "used is missing or repeated"
     in
     let* copying_to =
-      later_field "copying_to" ~absent:None ~of_json:volume_or_null_of_json fields
+      later_field "copying_to" ~absent:None ~of_json:copying_to_of_json fields
     in
-    let* leaving = later_field "leaving" ~absent:None ~of_json:volume_or_null_of_json fields in
+    let* leaving = later_field "leaving" ~absent:None ~of_json:leaving_of_json fields in
     let* chosen = later_field "chosen" ~absent:None ~of_json:chosen_of_json fields in
     let* shared_with =
       later_field "shared_with" ~absent:[] ~of_json:shared_with_of_json fields
@@ -520,9 +547,9 @@ let in_use ~base_path ~created_at ~volume ~legacy_work record =
   in
   let leaving =
     match record with
-    | None -> None
-    | Some { leaving; _ } ->
-      if Option.equal String.equal leaving (Some volume) then None else leaving
+    | Some { leaving = Some { old_volume; _ } as leaving; _ }
+      when not (String.equal old_volume volume) -> leaving
+    | Some { leaving = Some _ | None; _ } | None -> None
   in
   let leftovers =
     match record with
@@ -586,11 +613,23 @@ let copied ~base_path ~created_at ~copy ~legacy_work ~at record =
     | Some { used = None; _ } | None -> false
   in
   let next = in_use ~base_path ~created_at ~volume:copy ~legacy_work record in
-  let next = { next with chosen = Some { answer = Copy; at } } in
+  let chosen = { answer = Copy; at } in
+  let next = { next with chosen = Some chosen } in
   (* Who uses a volume of the older name is kept on the volume. *)
   if from_legacy
-  then { next with leaving = Some legacy_work; leftovers = without legacy_work next.leftovers }
+  then
+    { next with
+      leaving = Some { old_volume = legacy_work; because = chosen }
+    ; leftovers = without legacy_work next.leftovers
+    }
   else next
+;;
+
+let left ~volume =
+  Option.map (fun record ->
+    match record.leaving with
+    | Some { old_volume; _ } when String.equal old_volume volume -> { record with leaving = None }
+    | Some _ | None -> record)
 ;;
 
 let removing ~base_path record =

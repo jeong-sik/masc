@@ -59,6 +59,25 @@ val items : Wire_models.t -> t -> item list
 val unfit : Wire_models.t -> t -> unfit list
 (** The model of the typed name, where it cannot do the work. *)
 
+val passed_over : Wire_models.t -> t -> line option
+(** A model the words name, which does not take the effort or the size typed after
+    them. It is not among the {!items}. One that was named in full goes first, and
+    then no model with a longer name is among them either. *)
+
+val typed : t -> line -> Models_typed.t
+(** How the text reads for the line. *)
+
+val takes_effort : t -> line -> effort -> bool
+
+val known_size : t -> line -> int option
+(** The context of the model, as the settings or its server say it. *)
+
+val typed_size : t -> line -> int option
+(** The context of a model nobody describes, as it was typed after the name. *)
+
+val typed_limit : t -> line -> int option
+(** The limit of the new order, typed after the name of a model whose size is known. *)
+
 val finds_nothing : Wire_models.t -> t -> bool
 (** Something was typed that names no model, not even one that cannot do the work. *)
 
@@ -86,7 +105,8 @@ val names_manner : manner list -> Say.t
 
 val manner : t -> line -> manner option
 (** The one that is saved with the line: what was asked for when the model
-    takes it, and the first choice when it does not. *)
+    takes it, and the first choice when it does not. An effort typed after the name
+    goes first. *)
 
 val keeps_manner : t -> line -> spec -> bool
 (** Whether it is what the step asks for now. *)

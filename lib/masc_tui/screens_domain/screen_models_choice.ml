@@ -69,6 +69,11 @@ let item view choice (item : Models_items.item) =
     in
     [ T.text Faint words; T.gap 1 ]
   in
+  let size line =
+    match Models_choice.known_size choice line with
+    | Some _ as known -> known
+    | None -> Models_choice.typed_size choice line
+  in
   match item with
   | More { account; listing = now; _ } ->
       let name = Models_words.account_of view.settings account.name in
@@ -79,14 +84,14 @@ let item view choice (item : Models_items.item) =
           T.text Soft
             (say view ~ko:(name.ko ^ " 계정에서 더 찾기") ~en:("Find more on " ^ name.en));
         ]
-  | Line (Listed { service; model }) ->
-      roomiest view ~right:(context model.window)
+  | Line (Listed { service; model } as line) ->
+      roomiest view ~right:(context (size line))
         (before model.model (T.text Soft service.label))
         (away view service)
-  | Line (Offered { service; offer }) ->
+  | Line (Offered { service; offer } as line) ->
       let off words = [ T.then_; T.text Resting words ] in
       let is_off = Models_rows.is_off service in
-      roomiest view ~right:(context offer.window)
+      roomiest view ~right:(context (size line))
         (before offer.model (T.text (if is_off then Faint else Soft) service.label))
         (if is_off then
            [
@@ -102,7 +107,10 @@ let item view choice (item : Models_items.item) =
           ( say view ~ko:(service.label ^ " 제공자") ~en:("Via " ^ service.label),
             say view ~ko:"목록에 없는 모델" ~en:"not listed" )
       in
-      roomiest view
+      let right =
+        match size line with None -> [] | Some _ as typed -> context typed
+      in
+      roomiest view ~right
         (before model (T.text Soft through))
         [ [ T.then_; T.text Faint note ] ]
 
@@ -334,7 +342,14 @@ let window view (choice : Models_choice.t) : Window.t =
   | (Some _ | None), _ ->
       let search =
         Window.written view
-          ~hint:(say view ~ko:"모델 또는 제공자 이름" ~en:"Model or provider name")
+          ~hint:
+            (match choice.purpose with
+            | First_of _ ->
+                say view ~ko:"모델 또는 제공자 이름. 예: sol high 200k"
+                  ~en:"Model or provider name, as in: sol high 200k"
+            | Change _ | Add _ | Everywhere _ | Describe _ ->
+                say view ~ko:"모델 또는 제공자 이름. 예: sol high"
+                  ~en:"Model or provider name, as in: sol high")
           choice.query
       in
       let unfit =
@@ -366,7 +381,7 @@ let window view (choice : Models_choice.t) : Window.t =
         | None -> [ nothing (Models_decision.why_nothing view.settings choice) ]
         | Some (More { service; listing; _ }) ->
             (if Models_choice.finds_nothing view.settings choice then
-               [ nothing Models_decision.no_match ]
+               [ nothing (Models_decision.not_found view.settings choice) ]
              else [])
             @ Window.sentences view ~most:reach_lines [ further service listing ]
         | Some (Line line) ->

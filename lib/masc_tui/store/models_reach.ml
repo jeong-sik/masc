@@ -376,11 +376,21 @@ let choice settings (choice : Models_choice.t) line =
             Say.make ~ko:"모든 Keeper가 이 순서를 사용합니다." ~en:"Every Keeper uses this order."
           else Say.make ~ko:"다음 모델은 +로 추가합니다." ~en:"Add more with +."
         in
-        [
-          Say.make
-            ~ko:(Printf.sprintf "「%s」 순서의 1번이 됩니다. %s" name next.ko)
-            ~en:(Printf.sprintf "Becomes number 1 of “%s”. %s" name next.en);
-        ]
+        let limit =
+          Option.map
+            (fun count ->
+              let count = Models_words.tokens count in
+              Say.make
+                ~ko:(Printf.sprintf "이 순서는 컨텍스트를 %s까지만 사용합니다." count)
+                ~en:(Printf.sprintf "This order uses at most %s of context." count))
+            (Models_choice.typed_limit choice line)
+        in
+        Option.to_list limit
+        @ [
+            Say.make
+              ~ko:(Printf.sprintf "「%s」 순서의 1번이 됩니다. %s" name next.ko)
+              ~en:(Printf.sprintf "Becomes number 1 of “%s”. %s" name next.en);
+          ]
     | Everywhere { service; model } -> replaced settings choice ~service ~model line
     | Describe _ -> []
   in

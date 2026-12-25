@@ -578,7 +578,12 @@ Six 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
    | `t` | Ask the models of the order, or the account, for one short answer |
    | `u` | Undo the last change |
 
-   Models, Keepers and orders are picked from a list, and typing narrows it.
+   Models, Keepers and orders are picked from a list, and typing narrows it. For a
+   model, the effort can follow the name: `sol high`. For the first model of a new
+   order its context limit can too, as in `sol high 200k`, and for a model nobody
+   describes so can the size of its context. `←` and `→` still change the effort.
+   To call a model the list does not have, write the service first:
+   `codex gpt-nova-7 high 300k`.
    A change is saved at once. When one is refused, the list it was chosen in
    opens again with the reason. If somebody else saved first, the screen reads
    the new settings and offers the same change again. While a list or a field is

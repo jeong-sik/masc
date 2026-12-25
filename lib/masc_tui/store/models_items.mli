@@ -16,6 +16,9 @@ type line =
 val service_of : line -> service
 val model_of : line -> string
 
+val without_maker : string -> string
+(** What follows the maker: [kimi-k3] of [moonshotai/kimi-k3]. *)
+
 type listing =
   | Asked
   | Answered of Wire_model_listing.model list
@@ -45,6 +48,9 @@ type wanted =
               whatever the model can do. *)
       leads : string option;  (** The service whose models go first. *)
     }
+
+val is_named_by : query:string -> service -> string -> bool
+(** Whether the words find this model of the service. *)
 
 val items : Wire_models.t -> wanted -> listings -> query:string -> item list
 (** In this order: what the catalog knows, what servers listed, the accounts

@@ -22,7 +22,9 @@ val new_name : Wire_models.t -> string option -> Models_items.line -> string
 val why_nothing : Wire_models.t -> Models_choice.t -> Say.t
 (** Why {!Models_choice.current} is [None]. *)
 
-val no_match : Say.t
+val not_found : Wire_models.t -> Models_choice.t -> Say.t
+(** Why no line has the name that was typed: there is no such model, or it does not
+    take what was typed after it. *)
 
 type facts = {
   size : int option;  (** [None] while a person has still to say it. *)

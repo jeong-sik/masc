@@ -17,6 +17,11 @@ let model_of = function
   | Listed { model; _ } -> model.model
   | Written { model; _ } -> model
 
+let without_maker model =
+  match String.rindex_opt model '/' with
+  | None -> model
+  | Some slash -> String.sub model (slash + 1) (String.length model - slash - 1)
+
 type listing =
   | Asked
   | Answered of Wire_model_listing.model list
@@ -130,10 +135,11 @@ let unknown ~known models =
 
 (* {1 The list} *)
 
+let is_named_by ~query (service : service) model =
+  Models_words.matches ~query [ service.label; service.name; model ]
+
 let any (settings : Wire_models.t) ~needs ~now ~leads listings ~query =
-  let matches (service : service) model =
-    Models_words.matches ~query [ service.label; service.name; model ]
-  in
+  let matches = is_named_by ~query in
   let is_now (service : service) model = now = Some (service.name, model) in
   let known (service : service) =
     List.map (fun (offer : offer) -> offer.model) service.offers
@@ -185,19 +191,33 @@ let any (settings : Wire_models.t) ~needs ~now ~leads listings ~query =
     if has service model || is_now service model then None
     else Some (Line (Written { service; model }))
   in
+  let words = List.rev (Models_words.each_word query) in
   let typed service =
-    match String.trim query with
-    | "" -> []
-    | model when String.contains model ' ' -> []
-    | model -> Option.to_list (written model service)
+    match words with
+    | [ model ] -> Option.to_list (written model service)
+    | [] | _ :: _ :: _ -> []
+  in
+  (* Without a model like that, [codex gpt-7] says through which service it goes. In
+     [codex 8192] nobody named a model. *)
+  let typed_with_its_service (service : service) =
+    match words with
+    | model :: (_ :: _ as whose)
+      when Option.is_none (Models_words.read_tokens model)
+           && Models_words.matches ~query:(String.concat " " whose)
+                [ service.label; service.name ] ->
+        Option.to_list (written model service)
+    | [] | _ :: _ -> []
   in
   let leading, others =
     List.partition (fun (service : service) -> leads = Some service.name) settings.services
   in
   let whole service = offered service @ listed service @ typed service @ more service in
   let every part = List.concat_map part others in
+  let known = every offered @ every listed in
   List.concat_map whole leading
-  @ every offered @ every listed @ every more @ every typed
+  @ known
+  @ (if known = [] then List.concat_map typed_with_its_service settings.services else [])
+  @ every more @ every typed
 
 let only (settings : Wire_models.t) ~service ~model =
   List.concat_map

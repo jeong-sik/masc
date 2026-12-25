@@ -84,8 +84,12 @@ val matches : query:string -> string list -> bool
 (** Whether every typed word is somewhere in one of the texts, whatever the
     case. *)
 
+val each_word : string -> string list
+
 val without_last : string -> string
 (** The text without its last letter. *)
+
+val thousand : int
 
 val tokens : int -> string
 (** [272k], [1M], [1.05M]. *)

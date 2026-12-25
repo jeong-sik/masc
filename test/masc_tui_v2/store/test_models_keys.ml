@@ -89,6 +89,149 @@ let test_one_model_after_another () =
   Alcotest.(check bool) "and the list is open for the next one" true
     (open_now store = Model (Models_choice.start settings (Add (In_order "main"))))
 
+(* The screen reads the name of a model, how hard it reasons and its context from one
+   line. *)
+let test_a_model_with_its_effort_and_context () =
+  let settings = Fixture.settings in
+  let new_order text = snd (press (letters "n" @ [ enter ] @ letters text @ [ enter ]) (opened settings)) in
+  let order name spec max_context = writes [ Set_order { order = name; steps = [ spec ]; max_context } ] in
+  let sol = plain_spec ~effort:Effort_xhigh "codex" "gpt-6.2-sol" in
+  Alcotest.check sent "both are saved with the model"
+    (order "gpt-6.2-sol" sol (Some 180_000))
+    (new_order "sol xhigh 180k");
+  Alcotest.check sent "in either order" (new_order "sol xhigh 180k") (new_order "sol 180K XHIGH");
+  Alcotest.check sent "an arrow chooses another effort"
+    (order "gpt-6.2-sol" { sol with effort = Some Effort_max } (Some 180_000))
+    (snd
+       (press
+          (letters "n" @ [ enter ] @ letters "sol xhigh 180k" @ [ plain Right; enter ])
+          (opened settings)));
+  let added = letters "+grok-4.7 high" @ [ enter ] in
+  let steps =
+    specs settings "main" @ [ plain_spec ~effort:Effort_high "openrouter" "x-ai/grok-4.7" ]
+  in
+  Alcotest.check sent "an order that stands keeps its limit"
+    (writes [ Set_order { order = "main"; steps; max_context = None } ])
+    (snd (press added (on_order "main" settings)))
+
+let test_a_model_nobody_lists_and_its_service () =
+  let settings = Fixture.settings in
+  let model = "gpt-nova-7" in
+  let _, requests =
+    press (letters "+codex gpt-nova-7 high 300k" @ [ enter ]) (on_order "main" settings)
+  in
+  let steps = specs settings "main" @ [ plain_spec ~effort:Effort_high "codex" model ] in
+  Alcotest.check sent "it is described and put in at once"
+    (writes
+       [
+         Setting
+           (Describe_model
+              {
+                service = "codex"; model; max_context = 300_000; tools_support = None;
+                efforts = None; images_support = None;
+              });
+         Set_order { order = "main"; steps; max_context = None };
+       ])
+    requests
+
+let test_a_name_can_end_like_an_effort () =
+  let max : offer =
+    match Fixture.settings.services with
+    | { offers = opus :: _; _ } :: _ -> { opus with model = "claude-max" }
+    | _ -> Alcotest.fail "the fixture's first service has models"
+  in
+  let with_max (s : service) =
+    if String.equal s.name "claude-code" then { s with offers = s.offers @ [ max ] } else s
+  in
+  let settings =
+    { Fixture.settings with services = List.map with_max Fixture.settings.services }
+  in
+  let _, requests = press (letters "+claude max" @ [ enter ]) (on_order "main" settings) in
+  Alcotest.check sent "then it is the name"
+    (writes
+       [
+         Set_order
+           {
+             order = "main";
+             steps = specs settings "main" @ [ plain_spec "claude-code" "claude-max" ];
+             max_context = None;
+           };
+       ])
+    requests
+
+(* Two services whose own names hold the letters of an effort. *)
+let with_efforts_in_their_names =
+  let glm =
+    List.find (fun (s : service) -> String.equal s.name "glm-coding") Fixture.settings.services
+  in
+  let service name label model efforts : service =
+    let account (a : account) = { a with name = name ^ "-home" } in
+    let offer (o : offer) =
+      { o with model; efforts = Some efforts; thinking_switch = false }
+    in
+    {
+      glm with
+      name;
+      label;
+      accounts = List.map account glm.accounts;
+      offers = List.map offer (List.take 1 glm.offers);
+    }
+  in
+  let services =
+    Fixture.settings.services
+    @ [
+        service "minimax" "MiniMax" "minimax-m3.1-flash" [ Effort_high; Effort_max ];
+        service "siliconflow" "SiliconFlow" "zai-org/glm-5.4" [ Effort_low; Effort_high ];
+      ]
+  in
+  { Fixture.settings with services }
+
+let test_the_name_of_a_service_is_no_effort () =
+  let settings = with_efforts_in_their_names in
+  let added text = snd (press (letters ("+" ^ text) @ [ enter ]) (on_order "main" settings)) in
+  let put_in spec =
+    Set_order { order = "main"; steps = specs settings "main" @ [ spec ]; max_context = None }
+  in
+  Alcotest.check sent "the max of MiniMax"
+    (writes [ put_in (plain_spec ~effort:Effort_max "minimax" "minimax-m3.1-flash") ])
+    (added "minimax-m3.1-flash max");
+  Alcotest.check sent "the low of SiliconFlow"
+    (writes [ put_in (plain_spec ~effort:Effort_low "siliconflow" "zai-org/glm-5.4") ])
+    (added "glm-5.4 low");
+  Alcotest.check sent "a model nobody lists"
+    (writes
+       [
+         Setting
+           (Describe_model
+              {
+                service = "minimax"; model = "minimax-m9"; max_context = 300_000;
+                tools_support = Some true; efforts = Some all_efforts; images_support = None;
+              });
+         put_in (plain_spec ~effort:Effort_max "minimax" "minimax-m9");
+       ])
+    (added "minimax minimax-m9 max 300k")
+
+let test_a_version_is_no_size () =
+  let _, requests =
+    press (letters "n" @ [ enter ] @ letters "sol 2507" @ [ enter ]) (opened Fixture.settings)
+  in
+  let saves : Models_request.t -> bool = function Settings (Write _) -> true | _ -> false in
+  Alcotest.(check bool) "nothing is saved with a limit of 2507" false
+    (List.exists saves requests)
+
+let test_what_a_model_does_not_take_is_not_left_out () =
+  let refused text =
+    let store, requests =
+      press (letters ("+" ^ text) @ [ enter ]) (on_order "main" Fixture.settings)
+    in
+    Alcotest.check sent (text ^ " is not saved without it") [] requests;
+    Alcotest.(check bool) "and the list stays open" true (Option.is_some store.panel)
+  in
+  refused "astra xhigh";
+  refused "astra 100k";
+  (* glm-5.4-preview would take it. *)
+  refused "glm-5.4 high"
+
 let test_a_job_leaves_the_default_order () =
   let settings = Fixture.settings and job = "workspace_memory_curator" in
   let follows = on (Line (Follows_default job)) settings in
@@ -492,6 +635,12 @@ let () =
         [
           case "a new order" test_a_new_order_takes_the_name_of_its_model;
           case "one model after another" test_one_model_after_another;
+          case "a model with its effort and context" test_a_model_with_its_effort_and_context;
+          case "a model nobody lists" test_a_model_nobody_lists_and_its_service;
+          case "a name that ends like an effort" test_a_name_can_end_like_an_effort;
+          case "a service named like an effort" test_the_name_of_a_service_is_no_effort;
+          case "a version after the name" test_a_version_is_no_size;
+          case "what a model does not take" test_what_a_model_does_not_take_is_not_left_out;
           case "a job" test_a_job_leaves_the_default_order;
           case "a job without a limit" test_a_job_is_first_told_how_long_its_answers_may_be;
           case "the values of a step" test_the_values_of_a_step_go_with_one_key;

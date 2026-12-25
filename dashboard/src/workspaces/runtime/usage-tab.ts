@@ -1,7 +1,8 @@
 /**
- * Usage: what the models cost, how many turns they answered, how much of each
- * prompt came from the cache, and which model and Keeper used the tokens. Tool failures are on Tools >
- * 호출 and account limits on 한도.
+ * Usage: what the models cost, how many requests they answered, how much of
+ * each prompt came from the cache, and which model and Keeper used the tokens.
+ * One turn can send several requests. Tool failures are on Tools > 호출 and
+ * account limits on 한도.
  *
  * On 24h the charts follow /api/v1/models/metrics/stream; on 7d and 30d they
  * are the last read, and 30d draws the 7 days the server answers. The tokens by
@@ -192,8 +193,8 @@ const SPEND_SERIES: readonly UPlotSeriesSpec[] = [
   { label: '비용', colorToken: '--brass-1', width: 2, fillAlpha: 0.12 },
 ]
 
-const TURN_SERIES: readonly UPlotSeriesSpec[] = [
-  { label: '턴', colorToken: '--info-fg', width: 2, fillAlpha: 0.12 },
+const REQUEST_SERIES: readonly UPlotSeriesSpec[] = [
+  { label: '모델 요청', colorToken: '--info-fg', width: 2, fillAlpha: 0.12 },
 ]
 
 const usdText = (_series: number, raw: number | null): string => raw === null ? '미보고' : formatUsd(raw)
@@ -330,7 +331,7 @@ export function UsageTab(props: WorkspaceViewProps) {
       values.some((value) => value !== null) ? [at, [...values]] : [[], []]
     return {
       cost: drawn(buckets.map((b) => b.costUsd)),
-      turns: drawn(buckets.map((b) => b.entries)),
+      requests: drawn(buckets.map((b) => b.entries)),
       cache: drawn(buckets.map((b) => b.cacheHitPct)),
     }
   }, [buckets])
@@ -365,7 +366,7 @@ export function UsageTab(props: WorkspaceViewProps) {
       `}
 
       ${nothing ? html`<div className="wka-card dtable-absent">${period} 동안 모델을 부르지 않았습니다.</div>` : html`
-        <section className="us-charts" aria-label="시간별 비용, 턴과 캐시">
+        <section className="us-charts" aria-label="시간별 비용, 모델 요청과 캐시">
           <${UPlotChart}
             heading="h2"
             id="usage-spend-chart"
@@ -385,11 +386,11 @@ export function UsageTab(props: WorkspaceViewProps) {
 
           <${UPlotChart}
             heading="h2"
-            id="usage-turns-chart"
-            title="턴"
+            id="usage-requests-chart"
+            title="모델 요청"
             subtitle=${html`<${ChartTotal} value=${effectiveModels ? formatCompactNumber(effectiveModels.total_entries) : null} period=${period} />`}
-            data=${charts.turns}
-            series=${TURN_SERIES}
+            data=${charts.requests}
+            series=${REQUEST_SERIES}
             height=${190}
             syncCrosshair=${true}
             emptyLabel=${emptyChart('기록이 없습니다.')}

@@ -777,14 +777,17 @@ operator_authority = true
 keeper = "alpha"
 writers = ["web"]
 ask = ["hands_off"]
+[[judges]]
+id = "check"
+instructions = "Read the call."
 |}
   in
-  let without_rules =
+  let bare =
     "[patch]\nname = \"Line\"\ndescription = \"\"\nenabled = false\noperator_authority = true\n"
   in
   let bundle =
     with_place (fun first ->
-      put first.config_root "patches/line.toml" without_rules;
+      put first.config_root "patches/line.toml" bare;
       put first.config_root Config_dir_resolver.candle_toml_filename candle;
       (captured first [ Item.Patches; Item.Candle_policy ]).bundle)
   in
@@ -795,7 +798,7 @@ ask = ["hands_off"]
     let rows = plan () in
     Alcotest.check
       named
-      "a patch may lose its approval rules, and that shows as a change"
+      "a patch may lose its approval rules and its judges, and that shows as a change"
       [ "line.toml", "change"; "candle.toml", "add" ]
       (List.map
          (fun (row : Plan.row) -> Bundle.Document_name.to_string row.name, standing_word row)
@@ -819,7 +822,9 @@ ask = ["hands_off"]
             rows)
        |> List.map (fun (applied : Apply.applied) -> applied.chosen.name, outcome_word applied));
     match Patchbay_toml.parse_stored ~id:"line" (read second.config_root "patches/line.toml") with
-    | Ok patch -> Alcotest.(check int) "the rules are gone" 0 (List.length patch.outside_text)
+    | Ok patch ->
+      Alcotest.(check int) "the rules are gone" 0 (List.length patch.outside_text);
+      Alcotest.(check int) "so are the judges" 0 (List.length patch.judges)
     | Error error -> Alcotest.fail (Patchbay_toml.parse_error_to_string error));
   let below_zero =
     Masc.Settings_repository.to_text

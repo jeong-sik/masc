@@ -101,6 +101,87 @@ let test_walks_are_written_as_the_shared_file () =
   Alcotest.(check string) "the walks are written as the file, key for key"
     expected tail
 
+let test_judges_round_trip () =
+  let toml =
+    walk_head
+    ^ "[[judges]]\nid = \"post-check\"\norder = \"judges\"\n\
+       instructions = \"Read the \\\"text\\\".\\nStop it when it names a customer.\"\n\
+       [[judges]]\nid = \"plain\"\ninstructions = \"Run what the turn was asked for.\"\n"
+  in
+  let expected : Patchbay_judges.judge list =
+    [
+      {
+        id = walk_slug "post-check";
+        order = Some "judges";
+        instructions = "Read the \"text\".\nStop it when it names a customer.";
+      };
+      {
+        id = walk_slug "plain";
+        order = None;
+        instructions = "Run what the turn was asked for.";
+      };
+    ]
+  in
+  let same = List.equal Patchbay_judges.equal_judge in
+  let doc = must_parse_patch ~id:"p1" toml in
+  Alcotest.(check bool) "the judges as declared" true (same doc.judges expected);
+  let rendered = Patchbay_toml.to_toml_string doc in
+  let again = must_parse_patch ~id:"p1" rendered in
+  Alcotest.(check bool) "the rendered judges read back the same" true
+    (same again.judges expected);
+  Alcotest.(check string) "the rendering is canonical" rendered
+    (Patchbay_toml.to_toml_string again)
+
+let test_a_judges_section_refuses_what_it_does_not_take () =
+  let s v = Otoml.TomlString v in
+  let sound = [ ("id", s "post-check"); ("instructions", s "Read it.") ] in
+  let expect label tables expected =
+    match Patchbay_judges.parse tables with
+    | Error refused ->
+        Alcotest.(check bool)
+          (Printf.sprintf "%s (%s)" label
+             (Patchbay_judges.parse_error_to_string (snd refused)))
+          true (refused = expected)
+    | Ok _ -> Alcotest.failf "%s: the judges were accepted" label
+  in
+  let without key = List.remove_assoc key sound in
+  Alcotest.(check bool) "the table the others differ from is accepted" true
+    (Result.is_ok (Patchbay_judges.parse [ sound ]));
+  (* A judge is no Keeper and borrows none. *)
+  expect "a Keeper" [ sound @ [ ("keeper", s "imp") ] ]
+    (0, Patchbay_judges.Unknown_key "keeper");
+  expect "no id" [ without "id" ] (0, Patchbay_judges.Missing_key "id");
+  expect "no instructions" [ without "instructions" ]
+    (0, Patchbay_judges.Missing_key "instructions");
+  expect "instructions without a word"
+    [ ("instructions", s " \n") :: without "instructions" ]
+    (0, Patchbay_judges.Blank "instructions");
+  expect "an order without a name" [ sound @ [ ("order", s "") ] ]
+    (0, Patchbay_judges.Blank "order");
+  expect "an order that is no text" [ sound @ [ ("order", Otoml.TomlInteger 1) ] ]
+    (0, Patchbay_judges.Not_a_string { key = "order"; got = "integer" });
+  expect "a key given twice" [ sound @ sound ] (0, Patchbay_judges.Repeated_key "id");
+  expect "two judges of one id" [ sound; sound ]
+    (1, Patchbay_judges.Declared_twice (walk_slug "post-check"));
+  match Patchbay_judges.parse [ ("id", s "Post Check") :: without "id" ] with
+  | Error (0, Patchbay_judges.Invalid_id (_ : string)) -> ()
+  | Error ((_ : int), other) ->
+      Alcotest.failf "an id no address could hold: %s"
+        (Patchbay_judges.parse_error_to_string other)
+  | Ok _ -> Alcotest.fail "an id no address could hold was accepted"
+
+(* A judge spends the operator's models, so declaring one alone asks for the
+   operator, with no cable that names it. *)
+let test_a_judge_alone_is_an_operators () =
+  let judge = "[[judges]]\nid = \"check\"\ninstructions = \"Read it.\"\n" in
+  Alcotest.(check bool) "an operator's patch declares one" true
+    (Patchbay_toml.needs_operator_authority (must_parse_patch ~id:"p1" (walk_head ^ judge)));
+  match Patchbay_toml.parse_toml ~id:"p1" ("[patch]\nname = \"x\"\n" ^ judge) with
+  | Error (Patchbay_toml.Invalid_schema (_ : string)) -> ()
+  | Error other ->
+      Alcotest.failf "refused as %s" (Patchbay_toml.parse_error_to_string other)
+  | Ok _ -> Alcotest.fail "a patch that is no operator's declared a judge"
+
 let test_a_walk_table_refuses_what_it_does_not_take () =
   let s v = Otoml.TomlString v in
   let base = [ ("id", s "imp-guest"); ("keeper", s "imp") ] in
@@ -1296,7 +1377,14 @@ let test_a_walks_end_leaves_only_by_its_own_patch () =
        (envelope_with Patchbay_signal.Turn_closed))
 
 let suites =
-  [ ( "patchbay_walks"
+  [ ( "patchbay_judges"
+    , [ Alcotest.test_case "[[judges]] round trip" `Quick test_judges_round_trip
+      ; Alcotest.test_case "a judges section refuses what it does not take" `Quick
+            test_a_judges_section_refuses_what_it_does_not_take
+      ; Alcotest.test_case "a judge alone is an operator's" `Quick
+            test_a_judge_alone_is_an_operators
+      ] )
+  ; ( "patchbay_walks"
     , [ Alcotest.test_case "[[walks]] round trip" `Quick test_walks_round_trip
       ; Alcotest.test_case "walks are written as the shared file" `Quick
             test_walks_are_written_as_the_shared_file

@@ -105,8 +105,8 @@ val save :
 (** Validates [id], creates the config root and takes the patches lock.
     Inside the lock it reads the stored file, checks [replaces] against it,
     parses [toml], checks [caller] with {!Patchbay_toml.authorize_write},
-    checks approval rules and Fusion wiring of an enabled patch and writes with
-    {!Patchbay_toml.save_atomic}.
+    checks approval rules, Fusion wiring and the model orders that the judges
+    of an enabled patch name, and writes with {!Patchbay_toml.save_atomic}.
 
     If the existing patch has approval rules, a replacement must mention
     [outside_text]. An explicit empty array clears all rules. The same
@@ -116,7 +116,7 @@ val save :
     With [Nothing], any stored file under the id refuses the save, a file
     that does not parse included. With [Whatever_is_stored], only an
     [Operator] overwrites a stored file that does not parse. When [toml]
-    fails the schema and declares walks or a cable into an operator port, a
+    fails the schema and declares walks, judges or a cable into an operator port, a
     [Person] or [Service] is refused for authority, not for the schema. *)
 
 val check :

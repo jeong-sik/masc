@@ -6050,6 +6050,12 @@ enum PatchbayInPort {
   CONNECTOR_REPLY
 }
 
+type PatchbayJudge {
+  id: String!
+  order: String
+  instructions: String!
+}
+
 enum PatchbayLaneArchetype {
   GOAL
   PIPELINE
@@ -6206,6 +6212,7 @@ type PatchbayPatch {
   toml: String!
   utilities: [PatchbayUtility!]!
   walks: [PatchbayWalk!]!
+  judges: [PatchbayJudge!]!
   outsideText: [PatchbayOutsideTextRule!]!
   cables: [PatchbayCable!]!
   archetype: PatchbayLaneArchetype

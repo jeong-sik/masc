@@ -13,7 +13,6 @@ type t =
   | Task_done
   | Task_cancel
   | Task_release
-  | Tasks_audit
   | Tasks_list
 
 val to_string : t -> string

@@ -1180,7 +1180,7 @@ let test_keeper_stream_bridge_isolates_tool_blocks_across_messages () =
           { index = 2;
             content_type = "tool_use";
             tool_id = Some "call_first";
-            tool_name = Some "keeper_tasks_audit" }
+            tool_name = Some "keeper_tasks_list" }
            ; 0, ContentBlockDelta
                { index = 2; delta = InputJsonDelta "{\"a\":1}" }
            ; 0, MessageDelta { stop_reason = Some StopToolUse; usage = None }
@@ -1189,7 +1189,7 @@ let test_keeper_stream_bridge_isolates_tool_blocks_across_messages () =
           { index = 2;
             content_type = "tool_use";
             tool_id = Some "call_second";
-            tool_name = Some "keeper_tasks_audit" }
+            tool_name = Some "keeper_tasks_list" }
            ; 1, ContentBlockDelta
                { index = 2; delta = InputJsonDelta "{\"b\":2}" }
            ]

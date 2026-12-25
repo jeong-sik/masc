@@ -1,8 +1,7 @@
 (** Workspace_query -- Task/agent/message query and listing functions.
 
-    Workspace operations include priority changes, raw list retrieval, orphan
-    auditing, message collection, agent-session-bound checks, and formatted
-    listing.
+    Workspace operations include priority changes, raw list retrieval, message
+    collection, agent-session-bound checks, and formatted listing.
 
     Inherits types and helpers from {!Workspace_utils} and {!Workspace_state}. *)
 
@@ -141,40 +140,6 @@ val get_active_agents_observed :
     instead of raising.  Includes inactive agents.
     Useful for keeper backlog-triage enrollment. *)
 val get_all_agents : config -> Masc_domain.agent list
-
-(** Find owned tasks ([Claimed], [InProgress], [AwaitingVerification]) whose
-    exact assignee identity is absent from explicit active workspace/session
-    membership. [last_seen] is observational only. Returns [(task, assignee)]
-    pairs for orphaned tasks. *)
-val audit_orphan_tasks : config -> (Masc_domain.task * string) list
-
-val audit_orphan_tasks_in_tasks
-  :  config
-  -> Masc_domain.task list
-  -> (Masc_domain.task * string) list
-(** Apply the orphan audit to an already-read backlog task snapshot. This keeps
-    callers that project several backlog fields on one authoritative revision
-    from triggering a second backlog read. *)
-
-(** Typed source of truth for orphan-status classification.
-    [Some label] for an orphan-eligible status (Claimed / InProgress /
-    AwaitingVerification), [None] otherwise. Exhaustive over [task_status] so a
-    new constructor is a compile error here rather than a silent gauge drop. *)
-val orphan_status_class_of_status :
-  Masc_domain.task_status -> Masc_domain.Task_status_tag.t option
-
-(** The fixed set of orphan status classes (claimed /
-    in_progress / awaiting_verification) — exactly the [Some]-range of
-    {!orphan_status_class_of_status}. The orphan gauge reports every class
-    so a cleared class resets to 0 instead of going stale. *)
-val orphan_status_classes : Masc_domain.Task_status_tag.t list
-
-(** Count orphan-audit results per status class over
-    {!orphan_status_classes}. Pure (no I/O); the metric emitter is the
-    single-owner orchestrator pulse. Always returns one entry per class. *)
-val orphan_counts_by_status_class
-  :  (Masc_domain.task * string) list
-  -> (Masc_domain.Task_status_tag.t * int) list
 
 (** {1 Agent Membership} *)
 

@@ -2279,7 +2279,7 @@ let internal_descriptors : t list =
   ; voice_descriptor ~ordinary_execution_mode:Concurrent
       "keeper_voice_agent"
       ~readonly:true
-    (* ── task / broadcast cluster (6 tools) ───────────────────── *)
+    (* ── task / broadcast cluster (7 tools) ───────────────────── *)
   ; (task_descriptor
        (* Concurrent: backlog reads go through the mtime/size-keyed cache in
           Workspace_backlog, whose lookups and refreshes run under a
@@ -2289,12 +2289,6 @@ let internal_descriptors : t list =
        "list"
        Keeper_tooling.Name.(to_string Tasks_list)
        ~readonly:true)
-  ; task_descriptor
-      ~ordinary_execution_mode:Concurrent
-      ~capability_identity:Internal_name_identity
-      "audit"
-      Keeper_tooling.Name.(to_string Tasks_audit)
-      ~readonly:true
   ; task_descriptor
       ~capability_identity:(Named_capability "masc_broadcast")
       "broadcast"

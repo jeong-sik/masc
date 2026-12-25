@@ -1,7 +1,7 @@
 (** Workspace_query -- Task/agent/message query and listing functions.
 
-    Workspace operations include priority changes, raw list retrieval, orphan auditing,
-    message collection, agent-session-bound checks, and formatted listing. *)
+    Workspace operations include priority changes, raw list retrieval, message
+    collection, agent-session-bound checks, and formatted listing. *)
 
 open Masc_domain
 open! Workspace_utils
@@ -540,74 +540,6 @@ let get_active_agents config = fst (get_active_agents_observed config)
 let get_all_agents config =
   if not (is_initialized config) then []
   else all_agent_records config
-
-(* Which statuses a Task can be orphaned in, and the class the gauge counts it
-   under. Every status is listed, so a new one has to be classified here. The
-   classes are rendered with [Task_status_tag.to_string] only where the metric
-   is written. *)
-let orphan_status_class_of_status :
-    Masc_domain.task_status -> Masc_domain.Task_status_tag.t option = function
-  | Masc_domain.Claimed _ -> Some Masc_domain.Task_status_tag.Claimed
-  | Masc_domain.InProgress _ -> Some Masc_domain.Task_status_tag.In_progress
-  | Masc_domain.AwaitingVerification _ ->
-    Some Masc_domain.Task_status_tag.Awaiting_verification
-  | Masc_domain.Todo | Masc_domain.Done _ | Masc_domain.Cancelled _ -> None
-
-(** Audit owned tasks ([Claimed], [InProgress], [AwaitingVerification]) whose
-    exact assignee identity is absent from explicit active workspace/session
-    membership. [last_seen] is retained as observation and never changes task
-    ownership. *)
-let audit_orphan_tasks_in_tasks config tasks : (Masc_domain.task * string) list =
-  if not (is_initialized config) then []
-  else
-    let active_names =
-      get_active_agents config
-      |> List.map (fun (agent : Masc_domain.agent) -> agent.name)
-    in
-    let is_active_agent assignee = List.mem assignee active_names in
-    List.filter_map (fun (task : Masc_domain.task) ->
-      match
-        ( orphan_status_class_of_status task.task_status
-        , Masc_domain.task_assignee_of_status task.task_status )
-      with
-      | Some _, Some assignee when not (is_active_agent assignee) -> Some (task, assignee)
-      | Some _, (Some _ | None) | None, (Some _ | None) -> None
-    ) tasks
-
-let audit_orphan_tasks config : (Masc_domain.task * string) list =
-  if not (is_initialized config) then []
-  else audit_orphan_tasks_in_tasks config (read_backlog config).tasks
-
-(* The fixed class set the gauge reports (0 when a class is empty, so a cleared
-   class resets rather than going stale). Exactly the Some-range of
-   [orphan_status_class_of_status]; the drift-guard test pins that equality. *)
-let orphan_status_classes =
-  [ Masc_domain.Task_status_tag.Claimed
-  ; Masc_domain.Task_status_tag.In_progress
-  ; Masc_domain.Task_status_tag.Awaiting_verification
-  ]
-
-(* Pure: count orphan-audit results per status class over the fixed class set.
-   Membership is decided by the typed [orphan_status_class_of_status], not a
-   string round-trip, so the grouping shares one exhaustive classifier with the
-   gauge vocabulary. Separated from the metric I/O (the gauge emitter lives in
-   the orchestrator pulse, which owns the Otel dependency) so the grouping is
-   unit-testable without workspace or metric-store side effects. *)
-let orphan_counts_by_status_class (orphans : (Masc_domain.task * string) list)
-  : (Masc_domain.Task_status_tag.t * int) list =
-  List.map
-    (fun status_class ->
-       let count =
-         List.length
-           (List.filter
-              (fun ((task : Masc_domain.task), _assignee) ->
-                 match orphan_status_class_of_status task.task_status with
-                 | Some c -> Masc_domain.Task_status_tag.equal c status_class
-                 | None -> false)
-              orphans)
-       in
-       status_class, count)
-    orphan_status_classes
 
 let is_agent_active_at_path config path =
   match read_json_opt config path with

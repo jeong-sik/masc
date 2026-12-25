@@ -125,10 +125,6 @@ let () =
             `Quick
             (case Tool_shard_types.taskboard_tools "keeper_tasks_list")
         ; test_case
-            "keeper_tasks_audit"
-            `Quick
-            (case Tool_shard_types.taskboard_tools "keeper_tasks_audit")
-        ; test_case
             "keeper_memory_search"
             `Quick
             (case Tool_shard_types.base_tools "keeper_memory_search")

@@ -1575,7 +1575,6 @@ let test_concurrent_execution_opt_ins_are_exact () =
     (* Artifact fetch plus static validation; catalog cache is Atomic. *)
     ; "keeper_skill_validate"
     ; "keeper_surface_read"
-    ; "keeper_tasks_audit"
     ; "keeper_tasks_list"
     ; "keeper_tools_list"
     (* Reads the voice config and the agent's voice assignment. *)

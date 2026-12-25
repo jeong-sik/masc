@@ -110,7 +110,6 @@ let taskboard_tools : Masc_domain.tool_schema list =
   List.map
     schema_of_name
     [ "keeper_tasks_list"
-    ; "keeper_tasks_audit"
     ; "keeper_broadcast"
     ; "keeper_task_claim"
     ; "keeper_task_done"

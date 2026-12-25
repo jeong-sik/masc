@@ -1467,8 +1467,7 @@ let all =
       ~toml_key:Env_config_runtime_services.Timeouts.maintenance_pulse_interval_toml_key
       ~value_kind:(Float Number_unit.Seconds_between)
       ~consumers:
-        [ "Workspace_orphan_observation.start"
-        ; "Completion_authority_agent"
+        [ "Completion_authority_agent"
         ; "Goal_criterion_agent"
         ; "Goal_verification_agent"
         ; "Keeper_board_attention_worker"

@@ -53,7 +53,7 @@ let keeper =
 
 let task =
   of_name Kteam.of_string (function
-    | Kteam.Tasks_list | Kteam.Tasks_audit -> known L.Within unknown
+    | Kteam.Tasks_list -> known L.Within unknown
     | Kteam.Broadcast | Kteam.Task_create -> known L.Hands_off nothing
     (* The result is the Task's row, whoever wrote it: a claim of the next
        Task takes one someone else made. *)

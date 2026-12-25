@@ -42,9 +42,11 @@ module Timeouts : sig
   val maintenance_pulse_interval_toml_key : string
 
   val maintenance_pulse_interval_sec : unit -> float
-  (** [maintenance.pulse_interval_sec], at least [1.0]. Controls the
-      orphan-observation and channel-dedup consumers, and bounds
-      completion-authority retry delay. *)
+  (** [maintenance.pulse_interval_sec], at least [1.0]. Some background passes
+      wait one pulse between runs. Others have their own interval and wait one
+      pulse only before their first run. A goal or completion obligation that
+      cannot settle yet waits one pulse before the next try, or longer while
+      every model that could judge it rests. *)
 
   val repo_sync_interval_env : string
   val repo_sync_interval_toml_key : string

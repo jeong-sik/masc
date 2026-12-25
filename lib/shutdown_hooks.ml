@@ -6,11 +6,11 @@
     @since 0.5.0
 *)
 
-(** Registered Keeper-owner and workspace-observation shutdown — WORM Atomic. *)
+(** Registered Keeper-owner shutdown — WORM Atomic. *)
 let keeper_shutdown_ref : (unit -> unit) option Atomic.t = Atomic.make None
 let sse_cleanup_ref : (unit -> int * int) option Atomic.t = Atomic.make None
 
-(** Register Keeper-owner and workspace-observation shutdown. *)
+(** Register Keeper-owner shutdown. *)
 let register_keeper_shutdown (f : unit -> unit) =
   Atomic.set keeper_shutdown_ref (Some f)
 ;;
@@ -52,10 +52,10 @@ let run_all () =
     match Atomic.get keeper_shutdown_ref with
     | Some cancel ->
       let t_start = Unix.gettimeofday () in
-      Log.Server.info "Stopping Keeper owners and workspace observation...";
+      Log.Server.info "Stopping Keeper owners...";
       cancel ();
       Log.Server.info
-        "[Shutdown] Keeper owners and workspace observation stopped (%.2fs)"
+        "[Shutdown] Keeper owners stopped (%.2fs)"
         (Unix.gettimeofday () -. t_start)
     | None -> Log.Server.info "[Shutdown] no Keeper shutdown registered, skipping");
   (* Close all SSE clients *)

@@ -19,7 +19,7 @@ type read = {
 }
 
 type t = {
-  base_url : string;
+  base_url : Https_address.t;
   token_env : string;
   token_header : string;
   token_prefix : string;

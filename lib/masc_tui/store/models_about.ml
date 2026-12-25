@@ -298,24 +298,32 @@ let without_order (settings : Wire_models.t) =
         ~en:"Assign them to a model order so they can respond."
       :: names
 
-let picked settings (media : media) =
-  match media with
-  | { seat = Reads_images; step = None; picked = Some { model; effort; account }; _ } ->
-      let model =
-        Say.concat ~sep:" "
-          (Say.literal model :: Option.to_list (Models_words.manner ~effort ~thinking:None))
-      in
-      let account = Models_words.account_of settings account in
-      Some
-        (Say.make
-           ~ko:(Printf.sprintf "현재 모델: %s, %s." model.ko account.ko)
-           ~en:(Printf.sprintf "Current model: %s, %s." model.en account.en))
-  | { seat = Reads_images; step = None; picked = None; _ }
-    when Option.is_none (Models_rows.halt settings) ->
+let picked settings ({ seat; step; picked; answers_now = _ } as media : media) =
+  let named ~ko ~en ({ model; effort; account } : pick) =
+    let model =
+      Say.concat ~sep:" "
+        (Say.literal model :: Option.to_list (Models_words.manner ~effort ~thinking:None))
+    in
+    let account = Models_words.account_of settings account in
+    Say.make
+      ~ko:(Printf.sprintf "%s: %s, %s." ko model.ko account.ko)
+      ~en:(Printf.sprintf "%s: %s, %s." en model.en account.en)
+  in
+  let runs = Option.is_none (Models_rows.halt settings) in
+  match seat, step, picked with
+  | (Reads_images | Makes_images), None, Some pick ->
+      Some (named ~ko:"현재 모델" ~en:"Current model" pick)
+  | (Reads_images | Makes_images), None, None when runs ->
       Some
         (Say.make ~ko:"현재 호출할 수 있는 모델이 없습니다."
            ~en:"No model can be called right now.")
-  | { seat = Reads_images | Makes_images; _ } -> None
+  | Makes_images, Some _, Some pick when Models_rows.is_away media ->
+      Some (named ~ko:"대신 호출하는 모델" ~en:"Called instead" pick)
+  | Makes_images, Some _, None when runs && Models_rows.is_away media ->
+      Some
+        (Say.make ~ko:"대신 호출할 수 있는 모델이 없습니다."
+           ~en:"No other model can be called instead.")
+  | (Reads_images | Makes_images), (None | Some _), (None | Some _) -> None
 
 let empty_seat settings seat =
   let picked =

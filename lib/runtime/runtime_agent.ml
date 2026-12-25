@@ -1281,6 +1281,16 @@ let image_generator_candidates ?active_runtime ?requested_runtime_id () =
   image_generator_candidates_of ~runtimes ~media ?active_runtime ?requested_runtime_id ()
 ;;
 
+(* The walk calls the chosen one first though it is away. That one refuses it, and
+   it goes on to the first healthy one. *)
+let image_generator_at ~now ?away () =
+  List.find_opt
+    (fun target ->
+       (not (Option.equal String.equal away (Some (image_generator_target_label target))))
+       && runtime_is_healthy_for_media ~now (runtime_of_image_target target))
+    (image_generator_candidates ())
+;;
+
 let image_generators_not_callable ?active_runtime ?requested_runtime_id () =
   let runtimes, media = Runtime.declared_runtimes_and_media () in
   List.filter_map

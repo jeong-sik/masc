@@ -4,7 +4,7 @@ import { resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { readAgain } from './blocked'
 import { openConnect } from './connect/opening'
-import { isUndone, isVacant, waitsForAnOrder } from './job-gap'
+import { countUndone } from './job-gap'
 import { callAt, haltOf, isAwaited, isInUse, isStuck, ownSteps, walksAnOrder, type ModelAccount, type ModelService, type ModelSettings } from './model-types'
 import { useModels } from './models-view'
 import { askedOf, hasNoProgram, notHereWords, outlookOf, renewalOf, type Renewal } from './standing-words'
@@ -90,9 +90,7 @@ export function Headline() {
     const call = callAt(steps, answersNow)
     return answersNow && answersNow.step > 0 && call && outlookOf(call) === 'answers' && isAwaited(stored, name)
   }).length
-  const undone = halt === null
-    ? stored.jobs.filter((job) => isUndone(job) && !waitsForAnOrder(stored, job)).length + stored.media.filter(isVacant).length
-    : 0
+  const undone = halt === null ? countUndone(stored) : 0
   const waiting = waitingAccounts(stored)
   const misfits = countMisfits(stored)
   const absent = stored.services.flatMap(({ name: service, label, accounts }) => {

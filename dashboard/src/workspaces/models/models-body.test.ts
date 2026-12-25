@@ -225,7 +225,7 @@ it('keeps in sight a seat for images whose one model rests, and folds it once th
   expect(inSight()).toEqual([false, false])
 })
 
-it('names what reads images while nobody chose a model for it, and nothing for what makes them', () => {
+it('names the model MASC finds for images while nobody chose one', () => {
   const picked = { model: 'terra', effort: 'high', account: 'a' }
   const media = (over: object) => (['READS_IMAGES', 'MAKES_IMAGES'] as const).map((seat) => ({ seat, step: null, answersNow: null, picked: null, ...(seat === 'READS_IMAGES' ? over : {}) }))
   const named = () => screen.getAllByTestId('models-seat').map((row) => row.textContent.includes('terra high'))
@@ -236,13 +236,29 @@ it('names what reads images while nobody chose a model for it, and nothing for w
   cleanup()
   server.begin(at('r1', { media: media({}) }))
   open()
-  expect(nobody()).toEqual([true, false])
+  expect(nobody()).toEqual([true, true])
   expect(screen.getAllByTestId('models-seat').map((row) => !row.hidden)).toEqual([true, false])
   cleanup()
   // A server that runs no settings has not looked for one.
   server.begin(at('r1', { running: false, refusal: 'no such effort', media: media({}) }))
   open()
   expect(nobody()).toEqual([false, false])
+})
+
+it('names what makes images while the chosen model is away, and says whether a job is stopped', () => {
+  const seen = (picked: { model: string; effort: null; account: string } | null, answersNow: { step: number; account: string } | null = null) => {
+    server.begin(at('r1', {
+      jobs: [makeJob('well', [terra], { answersNow: { step: 0, account: 'a' } })],
+      media: [{ seat: 'MAKES_IMAGES', step: terra, answersNow, picked }],
+    }))
+    open()
+    const said = document.querySelector('.mdl-jobs')?.textContent ?? ''
+    cleanup()
+    return [said.includes('luna'), said.includes('대신 부를 수 있는 모델도 없습니다'), said.includes('멈춘 작업은 없습니다')]
+  }
+  expect(seen({ model: 'luna', effort: null, account: 'a' })).toEqual([true, false, true])
+  expect(seen(null)).toEqual([false, true, false])
+  expect(seen(null, { step: 0, account: 'a' })).toEqual([false, false, true])
 })
 
 it('leads past the orders to the internal jobs', async () => {

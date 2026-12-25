@@ -62,16 +62,6 @@ let job view columns (job : job) =
     (Models_words.about_job job)
   @ models
 
-(* While the model that makes images is away. *)
-let another_makes_them view (media : media) =
-  match media.seat with
-  | Makes_images
-    when Models_rows.is_away media && Option.is_none (Models_rows.halt view.settings) ->
-      note view
-        (Say.make ~ko:"지금은 MASC가 이미지를 만들 수 있는 다른 모델을 찾습니다."
-           ~en:"For now MASC looks for another model that makes images.")
-  | Makes_images | Reads_images -> []
-
 let seat view columns ({ seat; step; answers_now } as media : media) =
   let { Models_words.name; about } = Models_words.seat seat in
   named view name (Option.to_list about)
@@ -80,7 +70,7 @@ let seat view columns ({ seat; step; answers_now } as media : media) =
   | Some step ->
       let row = Models_rows.Step { owner = In_seat seat; step = 0; was = step.spec } in
       Screen_models_steps.alone view columns row ~answers_now step
-      @ another_makes_them view media
+      @ List.concat_map (note view) (Option.to_list (Models_about.picked view.settings media))
   | None ->
       Models_about.picked view.settings media
       |> Option.map (fun picked -> [ T.gap 2; T.text Faint (Say.resolve view.lang picked) ])
@@ -102,10 +92,14 @@ let lines view =
   let head =
     title view ~ko:"내부 작업" ~en:"Internal jobs"
       ~about:
-        [
-          ("MASC가 뒤에서 부르는 모델입니다.", "What MASC calls behind the scenes.");
-          ("Keeper의 답과는 따로입니다.", "It is apart from the answers of your Keepers.");
-        ]
+        ([
+           ("MASC가 뒤에서 부르는 모델입니다.", "What MASC calls behind the scenes.");
+           ("Keeper의 답과는 따로입니다.", "It is apart from the answers of your Keepers.");
+         ]
+        @
+        if Models_rows.all_run view.settings then
+          [ ("지금 멈춘 작업은 없습니다.", "No job is stopped right now.") ]
+        else [])
   in
   let { Models_rows.waiting; asking; quiet } = Models_rows.jobs view.settings in
   let waiting =

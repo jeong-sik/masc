@@ -1886,40 +1886,44 @@ supports-image-output = true
       ~args
       ()
   in
-  (* 1. Pre-dispatch 429 fails over from t1 to t2 and succeeds + reports ignored_options *)
-  let calls = ref 0 in
-  let exec_429 =
-    run
-      ~generate_endpoint:(fun ~sw:_ ~net:_ ~clock:_ ~config:_ ~dialect:_ _req ->
-        incr calls;
-        if !calls = 1
-        then
-          Error
-            (Llm_provider.Http_error.HttpError
-               { code = 429
-               ; body = Llm_provider.Http_error.Received "rate limited"
-               ; retry_after_header = None
-               })
-        else
-          Ok
-            { Llm_provider.Image_gen.images =
-                [ { Llm_provider.Image_gen.mime_type = None
-                  ; data_bytes = Some sample_png
-                  ; remote_url = None
-                  ; revised_prompt = None
-                  }
-                ]
-            ; ignored_options = [ "aspect_ratio" ]
-            })
-      ~args:(`Assoc [ "prompt", `String "sun"; "aspect_ratio", `String "16:9" ])
-      ()
+  (* 1. A refusal before any work fails over from t1 to t2, and the result reports ignored_options *)
+  let goes_on_after code =
+    let said what = Printf.sprintf "HTTP %d: %s" code what in
+    let calls = ref 0 in
+    let exec =
+      run
+        ~generate_endpoint:(fun ~sw:_ ~net:_ ~clock:_ ~config:_ ~dialect:_ _req ->
+          incr calls;
+          if !calls = 1
+          then
+            Error
+              (Llm_provider.Http_error.HttpError
+                 { code
+                 ; body = Llm_provider.Http_error.Received "refused"
+                 ; retry_after_header = None
+                 })
+          else
+            Ok
+              { Llm_provider.Image_gen.images =
+                  [ { Llm_provider.Image_gen.mime_type = None
+                    ; data_bytes = Some sample_png
+                    ; remote_url = None
+                    ; revised_prompt = None
+                    }
+                  ]
+              ; ignored_options = [ "aspect_ratio" ]
+              })
+        ~args:(`Assoc [ "prompt", `String "sun"; "aspect_ratio", `String "16:9" ])
+        ()
+    in
+    check int (said "goes on to the second candidate") 2 !calls;
+    check bool (said "and that one makes it") true
+      (match exec.disposition with Tool_result.Completed _ -> true | _ -> false);
+    let body = Yojson.Safe.from_string exec.raw_output in
+    check bool (said "ignored_options surfaced in result JSON") true
+      (json_member "ignored_options" body = `List [ `String "aspect_ratio" ])
   in
-  check int "429 failed over to second candidate" 2 !calls;
-  check bool "429 failover succeeded" true
-    (match exec_429.disposition with Tool_result.Completed _ -> true | _ -> false);
-  let body_429 = Yojson.Safe.from_string exec_429.raw_output in
-  check bool "ignored_options surfaced in result JSON" true
-    (json_member "ignored_options" body_429 = `List [ `String "aspect_ratio" ]);
+  List.iter goes_on_after [ 402; 429 ];
 
   (* 2. Terminal 400 does NOT fail over and preserves bounded refusal body *)
   let calls_400 = ref 0 in

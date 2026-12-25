@@ -97,7 +97,11 @@ val is_away : media -> bool
 
 val is_undone : work -> bool
 (** On, and nobody does it now. Only the chosen model reads images. While the one that
-    makes them is away, MASC looks for another, so that seat is never said to be. *)
+    makes them is away, it is not done only when MASC finds no other. *)
+
+val all_run : Wire_models.t -> bool
+(** Some job is on, and somebody does each one that is. [false] too while MASC finds
+    nobody to read images, and while the server runs no settings. *)
 
 val jobs : Wire_models.t -> jobs
 

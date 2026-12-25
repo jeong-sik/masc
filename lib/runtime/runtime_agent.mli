@@ -397,6 +397,12 @@ val image_generator_candidates :
   image_generator_target list
 (** {!image_generator_candidates_of} over the loaded runtime state. *)
 
+val image_generator_at : now:float -> ?away:string -> unit -> image_generator_target option
+(** Of {!image_generator_candidates}, the first whose account is not known at [now] to
+    be spent, refused or limited: what makes an image for a Keeper whose own account
+    makes none. [away] is the label of the chosen one, when that one does not answer.
+    [None] means that nobody makes images now. *)
+
 val image_generators_not_callable :
   ?active_runtime:Runtime_instance.t ->
   ?requested_runtime_id:string ->

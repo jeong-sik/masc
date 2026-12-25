@@ -325,7 +325,7 @@ let classify_http_error (err : Llm_provider.Http_error.http_error) : target_fail
     Terminal_no_failover Tool_result.Dependency_unavailable
   | Llm_provider.Http_error.HttpError { code; _ } ->
     (match code with
-     | 401 | 403 | 429 | 503 -> Pre_dispatch_failover
+     | 401 | 402 | 403 | 429 | 503 -> Pre_dispatch_failover
      | 400 | 404 | 422 -> Terminal_no_failover Tool_result.Policy_rejection
      | _ -> Terminal_no_failover Tool_result.Dependency_unavailable)
   | Llm_provider.Http_error.TimeoutError _ ->

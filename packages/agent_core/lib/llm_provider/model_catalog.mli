@@ -128,7 +128,6 @@ type provider_entry = Model_provider_catalog.entry =
   ; request_path : string
   ; requires_api_key : bool
   ; default_model : string option
-  ; discovery_timeout_s : float option
   ; capability_policy : Model_provider_catalog.capability_policy
   ; supports_parallel_tool_suppression : bool
   ; supports_extended_cache_ttl : bool
@@ -156,15 +155,6 @@ val with_provider_entry : t -> provider_entry -> t
 (** Retain all exact model rows with only the supplied provider declaration as
     lookup authority. Its aliases and bare-row permissions replace the seeds.
     This pure view neither admits nor publishes a process configuration. *)
-
-val with_model_overrides : t -> Capability_manifest.t -> t
-(** Compose a parsed JSON capability declaration into a new immutable catalog.
-    Each exact bare model identity replaces its capability fields. Missing
-    capability fields inherit the declaration's own preset/default, never the
-    replaced row. Its pricing, cache multipliers, task, recommended temperature,
-    client suggestions and serving evidence remain those of the exact previous
-    bare row; new identities have no such metadata. Scoped rows, provider declarations and bare-model
-    permissions remain unchanged. No process-global source is read or changed. *)
 
 type provider_reference =
   | Declared_provider of string
@@ -239,8 +229,7 @@ val lookup_for_provider_reference
 val serves_bare_row : t -> provider_reference -> model_entry -> bool
 (** Whether this original bare catalog row describes the provider. A declared
     provider must list the row's exact [model_id]. Anonymous native wires permit bare rows;
-    anonymous OpenAI-compatible endpoints do not. Scoped rows return [false].
-    This grants no authority to read a replacement capability manifest. *)
+    anonymous OpenAI-compatible endpoints do not. Scoped rows return [false]. *)
 
 val lookup_model_for_provider
   :  t

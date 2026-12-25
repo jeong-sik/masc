@@ -843,9 +843,9 @@ steps = [{ service = "selection-provider", model = "selection-model" }]
   let previous = Llm_provider.Catalog_snapshot.current () in
   Fun.protect ~finally:(fun () -> Llm_provider.Catalog_snapshot.publish previous)
     (fun () ->
-      (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some ((catalog ~known:initially_known ~scale:1.0))) ~providers:(None)));
+      (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some ((catalog ~known:initially_known ~scale:1.0)))));
       let selected = select () in
-      (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some ((catalog ~known:true ~scale:10.0))) ~providers:(None)));
+      (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some ((catalog ~known:true ~scale:10.0)))));
       let fresh = select () in
       match fact with
       | Context_window ->

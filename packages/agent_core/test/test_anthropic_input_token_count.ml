@@ -876,7 +876,7 @@ let test_policy_is_frozen_before_measurement ~stream () =
   let catalog_b = request_policy_catalog ~model_id:"frozen-catalog-model" ~base:"anthropic"
       ~max_output_tokens:16 ~replay:"no_replay"
       ~thinking:{|anthropic_thinking_control = "always_adaptive"|} in
-  (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (catalog_a)) ~providers:(None)));
+  (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (catalog_a))));
   let counted = ref None in
   let (result, expected_source), dispatched =
     with_admitted_http_mock ~stream ~on_count:(fun body -> counted := Some body)
@@ -886,7 +886,7 @@ let test_policy_is_frozen_before_measurement ~stream () =
     let expected_source = Reasoning_dialect.reasoning_source_for_provider_config cfg |> Result.get_ok in
     let prepared = Complete.prepare_request ~config:cfg ~messages () in
     let serialized = Complete.admit_request_body ~stream prepared |> Result.get_ok in
-    (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (catalog_b)) ~providers:(None)));
+    (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (catalog_b))));
     let fresh_source = Reasoning_dialect.reasoning_source_for_provider_config cfg |> Result.get_ok in
     check bool "catalog change really changes the unfrozen replay contract" false
       (Types.Reasoning_source.equal expected_source fresh_source);
@@ -921,12 +921,12 @@ let test_catalog_reload_cannot_underreserve_output () =
   with_preserved_catalog @@ fun () ->
   let catalog ceiling = request_policy_catalog ~model_id:"frozen-catalog-model" ~base:"anthropic"
       ~max_output_tokens:ceiling ~replay:"preserve_always" ~thinking:"" in
-  (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some ((catalog 64))) ~providers:(None)));
+  (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some ((catalog 64)))));
   let (), dispatched = with_admitted_http_mock ~stream:false ~input_tokens:480
     @@ fun ~sw ~net ~base_url ->
     let cfg = { (config ~max_context:512 base_url) with model_id = "frozen-catalog-model"; response_format = Off } in
     let serialized = Complete.prepare_request ~config:cfg ~messages () |> serialize_sync in
-    (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some ((catalog 16))) ~providers:(None)));
+    (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some ((catalog 16)))));
     let measured = Complete.measure_request ~sw ~net ~next_stage:unbounded_completion serialized |> Result.get_ok in
     match Complete.admit_request ~now_unix_s:0 ~max_context_tokens:512 measured with
     | Error (Complete.Context_window_exceeded fit) ->
@@ -967,7 +967,7 @@ reasoning_replay = "%s"
           | Ok catalog -> catalog | Error detail -> fail detail in
         let original = catalog ~known ~replay:"preserve_always" ~context:512 in
         let replacement = catalog ~known:(not known) ~replay:"no_replay" ~context:1024 in
-        (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (original)) ~providers:(None)));
+        (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (original))));
         let declared = { (Capabilities.capabilities_of_kind kind) with
           max_context_tokens = Some 256; max_output_tokens = Some 48 } in
         let cfg = Provider_config.make ~kind ~provider_id:"policy-response-provider"
@@ -979,7 +979,7 @@ reasoning_replay = "%s"
         let expected_context = Option.bind expected_capabilities (fun caps -> caps.Capabilities.max_context_tokens) in
         let expected_source = Reasoning_dialect.reasoning_source_for_provider_config cfg |> Result.get_ok in
         let invoke (request : Llm_transport.completion_request) =
-          (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (replacement)) ~providers:(None)));
+          (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (replacement))));
           check bool "prepared lookup preserves presence and absence" true
             (Provider_config.capabilities_for_config_model request.config = expected_capabilities);
           check bool "prepared thinking policy preserves presence and absence" true
@@ -1024,7 +1024,7 @@ let test_admitted_body_is_frozen_across_catalog_mutation () =
     ~finally:(fun () ->
       Llm_provider.Catalog_snapshot.publish previous_catalog)
     (fun () ->
-       (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some ((thinking_catalog "adaptive_default"))) ~providers:(None)));
+       (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some ((thinking_catalog "adaptive_default")))));
        let observations = ref [] in
        let (result, admitted_evidence, fresh_serialization), completion_body =
          with_admitted_http_mock ~stream:false
@@ -1057,7 +1057,7 @@ let test_admitted_body_is_frozen_across_catalog_mutation () =
            Complete.admit_request ~now_unix_s:0 ~max_context_tokens:512 measured
            |> Result.get_ok
          in
-         (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some ((thinking_catalog "always_adaptive"))) ~providers:(None)));
+         (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some ((thinking_catalog "always_adaptive")))));
          let fresh_serialization =
            Complete.inspect_serialized_request ~stream:false ~config:cfg ~messages ()
          in

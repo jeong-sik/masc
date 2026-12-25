@@ -128,13 +128,13 @@ let require_cached_response = function
 
 let test_response_cache_tracks_catalog_defaults () =
   with_response_cache_catalog @@ fun () ->
-  (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some ((response_cache_catalog ~ceiling:64 ~replay:"preserve_always"))) ~providers:(None)));
+  (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some ((response_cache_catalog ~ceiling:64 ~replay:"preserve_always")))));
   with_response_cache_server @@ fun ~sw ~net ~url ~cache ~bodies ->
   let config = Provider_config.make ~kind:Anthropic ~model_id:"response-cache-model"
       ~base_url:url ~request_path:"/v1/messages" () in
   let run () = (Complete.complete ~sw ~net ~config ~messages ~cache ()).Llm_provider.Completion_outcome.result |> require_cached_response in
   ignore (run ());
-  (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some ((response_cache_catalog ~ceiling:16 ~replay:"preserve_always"))) ~providers:(None)));
+  (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some ((response_cache_catalog ~ceiling:16 ~replay:"preserve_always")))));
   ignore (run ());
   ignore (run ());
   check int "changed resolved body misses; identical body hits" 2 (List.length !bodies);
@@ -145,7 +145,7 @@ let test_response_cache_tracks_catalog_defaults () =
 
 let test_response_cache_tracks_reasoning_source_projection () =
   with_response_cache_catalog @@ fun () ->
-  (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some ((response_cache_catalog ~ceiling:64 ~replay:"preserve_always"))) ~providers:(None)));
+  (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some ((response_cache_catalog ~ceiling:64 ~replay:"preserve_always")))));
   with_response_cache_server @@ fun ~sw ~net ~url ~cache ~bodies ->
   let config = Provider_config.make ~kind:Anthropic ~model_id:"response-cache-model"
       ~base_url:url ~request_path:"/v1/messages" ~max_tokens:64 () in
@@ -190,14 +190,14 @@ let test_response_cache_tracks_reasoning_source_projection () =
 
 let test_response_cache_does_not_restamp_cached_reasoning () =
   with_response_cache_catalog @@ fun () ->
-  (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some ((response_cache_catalog ~ceiling:64 ~replay:"preserve_always"))) ~providers:(None)));
+  (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some ((response_cache_catalog ~ceiling:64 ~replay:"preserve_always")))));
   let response_body = {|{"id":"cached-reasoning","type":"message","role":"assistant","model":"response-cache-model","content":[{"type":"thinking","thinking":"original reasoning","signature":"original-signature"},{"type":"text","text":"answer"}],"stop_reason":"end_turn","usage":{"input_tokens":10,"output_tokens":5}}|} in
   with_response_cache_server ~response_body @@ fun ~sw ~net ~url ~cache ~bodies ->
   let config = Provider_config.make ~kind:Anthropic ~model_id:"response-cache-model"
       ~base_url:url ~request_path:"/v1/messages" ~max_tokens:64 () in
   let run () = (Complete.complete ~sw ~net ~config ~messages ~cache ()).Llm_provider.Completion_outcome.result |> require_cached_response in
   let original = run () in
-  (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some ((response_cache_catalog ~ceiling:64 ~replay:"no_replay"))) ~providers:(None)));
+  (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some ((response_cache_catalog ~ceiling:64 ~replay:"no_replay")))));
   let current_source = Reasoning_dialect.reasoning_source_for_provider_config config |> Result.get_ok in
   let cached = run () in
   check int "unchanged effective body reuses the stored response" 1 (List.length !bodies);
@@ -232,13 +232,13 @@ let test_response_cache_does_not_restamp_cached_reasoning () =
 
 let test_response_cache_reuses_admitted_body_without_dispatch_on_hit () =
   with_response_cache_catalog @@ fun () ->
-  (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some ((response_cache_catalog ~ceiling:64 ~replay:"preserve_always"))) ~providers:(None)));
+  (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some ((response_cache_catalog ~ceiling:64 ~replay:"preserve_always")))));
   with_response_cache_server @@ fun ~sw ~net ~url ~cache ~bodies ->
   let config = Provider_config.make ~kind:Anthropic ~model_id:"response-cache-model"
       ~base_url:url ~request_path:"/v1/messages" () in
   let serialized = Complete.prepare_request ~config ~messages ()
       |> Complete.admit_request_body ~stream:false |> Result.get_ok in
-  (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some ((response_cache_catalog ~ceiling:16 ~replay:"no_replay"))) ~providers:(None)));
+  (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some ((response_cache_catalog ~ceiling:16 ~replay:"no_replay")))));
   let observations = ref [] in
   let observer observation = observations := observation :: !observations; Ok () in
   let run () = (Complete.complete_serialized ~sw ~net serialized ~cache

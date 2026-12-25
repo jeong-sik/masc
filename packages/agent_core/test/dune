@@ -105,8 +105,6 @@
   test_context
   test_context_concurrency
   test_context_flow_proof
-  test_discovery
-  test_discovery_http
   test_e2e_v024
   test_eio_cancellability
   test_elicitation
@@ -136,7 +134,6 @@
   test_model_identifiers
   test_multimodal
   test_multivendor_events
-  test_multivendor_live
   test_otel_export
   test_otel_tracer
   test_pipeline
@@ -148,10 +145,8 @@
   test_provider
   test_provider_admission
   test_provider_failure_attribution
-  test_provider_catalog_coverage
   test_provider_config
   test_provider_runtime_binding
-  test_provider_registry
   test_raw_trace
   test_raw_trace_deep
   test_retry
@@ -208,8 +203,6 @@
   test_context
   test_context_concurrency
   test_context_flow_proof
-  test_discovery
-  test_discovery_http
   test_e2e_v024
   test_eio_cancellability
   test_elicitation
@@ -239,7 +232,6 @@
   test_model_identifiers
   test_multimodal
   test_multivendor_events
-  test_multivendor_live
   test_otel_export
   test_otel_tracer
   test_pipeline
@@ -258,10 +250,8 @@
   test_provider
   test_provider_admission
   test_provider_failure_attribution
-  test_provider_catalog_coverage
   test_provider_config
   test_provider_runtime_binding
-  test_provider_registry
   test_raw_trace
   test_raw_trace_deep
   test_retry
@@ -286,7 +276,7 @@
   test_types
   test_util)
  (libraries agent_core_test_deps agent_core llm_provider alcotest eio_main)
- (deps ../docs/example-capability-manifest.json ../models.toml)
+ (deps ../models.toml)
  (action
   (run %{test})))
 

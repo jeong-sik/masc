@@ -86,7 +86,7 @@ let with_catalog_state run =
   let previous = Llm_provider.Catalog_snapshot.current () in
   Fun.protect ~finally:(fun () ->
     Llm_provider.Catalog_snapshot.publish previous)
-    (fun () -> (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Llm_provider.Catalog_snapshot.models (Llm_provider.Catalog_snapshot.current ())) ~providers:(None))); run ())
+    (fun () -> (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Llm_provider.Catalog_snapshot.models (Llm_provider.Catalog_snapshot.current ())))); run ())
 
 let with_reload ~before ~after inspect = with_catalog_state (fun () ->
   let previous_fs = Fs_compat.get_fs_opt () in
@@ -97,7 +97,7 @@ let with_reload ~before ~after inspect = with_catalog_state (fun () ->
     | None -> Fs_compat.clear_fs ()) (fun () ->
     Unix.chmod path 0o600;
     Out_channel.with_open_bin path (fun out -> output_string out "batch-fixture-key\n");
-    (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some ((catalog before))) ~providers:(None)));
+    (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some ((catalog before)))));
     let cfg = http_configuration path in
     let bindings = ordered_bindings cfg in
     ignore (Declarations.current ());
@@ -116,7 +116,7 @@ let with_reload ~before ~after inspect = with_catalog_state (fun () ->
         check bool "batch started before catalog replacement" true !started;
         check bool "batch suspended before returning" true
           (Option.is_none (Eio.Promise.peek selected));
-        (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some ((catalog after))) ~providers:(None)));
+        (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some ((catalog after)))));
         let first, second = Eio.Promise.await_exn selected in
         List.iter (fun config ->
           check string "both bindings materialized the real File credential"

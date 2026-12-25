@@ -30,10 +30,10 @@ serves_bare_models = ["request-model", "returned-model"]
 let with_catalog catalog run =
   let previous = Llm_provider.Catalog_snapshot.current () in
   Fun.protect ~finally:(fun () -> Llm_provider.Catalog_snapshot.publish previous)
-    (fun () -> (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (catalog)) ~providers:(None))); run ())
+    (fun () -> (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (catalog)))); run ())
 
-let binding ?providers catalog =
-  let declarations = Catalog_snapshot.of_catalogs ~models:(Some catalog) ~providers
+let binding catalog =
+  let declarations = Catalog_snapshot.of_model_catalog (Some catalog)
     |> Result.map_error Catalog_snapshot.error_to_string |> get in
   match Provider_runtime_binding.find_in_declarations declarations "pricing-provider" with
   | Some binding -> binding
@@ -76,7 +76,7 @@ let test_selected_before_config () =
   let original = catalog 1.0 and replacement = catalog 10.0 in
   with_catalog original (fun () ->
     let selected = binding original in
-    (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (replacement)) ~providers:(None)));
+    (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (replacement))));
     let selected = config selected in
     check_cost (Some 3.0) (complete ~stream:false ~config:selected
       ~before_response:(fun () -> ()) (response ())))
@@ -84,26 +84,26 @@ let test_selected_before_config () =
 let test_frozen_before_call () =
   with_catalog (catalog 1.0) (fun () ->
     let frozen = Provider_config.freeze_for_request (raw_config ()) in
-    (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some ((catalog 10.0))) ~providers:(None)));
+    (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some ((catalog 10.0)))));
     check_cost (Some 3.0) (complete ~stream:false ~config:frozen
       ~before_response:(fun () -> ()) (response ())))
 
 let test_during_call stream () =
   with_catalog (catalog 1.0) (fun () ->
     check_cost (Some 3.0) (complete ~stream ~config:(raw_config ())
-      ~before_response:(fun () -> (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some ((catalog 10.0))) ~providers:(None)))) (response ())))
+      ~before_response:(fun () -> (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some ((catalog 10.0)))))) (response ())))
 
 let test_returned_model () =
   with_catalog (catalog 1.0) (fun () ->
     check_cost (Some 12.0) (complete ~stream:false ~config:(raw_config ())
-      ~before_response:(fun () -> (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some ((catalog 10.0))) ~providers:(None))))
+      ~before_response:(fun () -> (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some ((catalog 10.0))))))
       (response ~model:"returned-model" ())))
 
 let test_absence_and_agent_usage () =
   let original = catalog ~priced:false 1.0 in
   with_catalog original (fun () ->
     let selected = config (binding original) in
-    (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some ((catalog 10.0))) ~providers:(None)));
+    (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some ((catalog 10.0)))));
     let result = complete ~stream:false ~config:selected ~before_response:(fun () -> ()) (response ()) in
     check_cost None result;
     let usage = Agent_turn.accumulate_usage ~current_usage:Agent_core.Types.empty_usage
@@ -125,25 +125,14 @@ let test_provider_reported_cost () =
   with_catalog (catalog 1.0) (fun () ->
     List.iter (fun cost ->
       check_cost (Some cost) (complete ~stream:false ~config:(raw_config ())
-        ~before_response:(fun () -> (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some ((catalog 10.0))) ~providers:(None)))) (response ~cost ())))
+        ~before_response:(fun () -> (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some ((catalog 10.0)))))) (response ~cost ())))
       [0.0; 0.25])
-
-let test_overlay_permission () =
-  let original = catalog ~bare:true 1.0 in
-  let providers = Provider_catalog.of_json (Yojson.Safe.from_string {|
-{"schema_version":1,"providers":[{"id":"pricing-provider","kind":"openai_compat",
-"base_url":"https://pricing.invalid","request_path":"/v1/chat/completions",
-"auth":{"type":"none"},"capabilities_base":"openai_chat","default_model":"request-model"}]}
-|}) |> get in
-  with_catalog original (fun () ->
-    let selected = config (binding ~providers original) in
-    check_cost None (complete ~stream:false ~config:selected ~before_response:(fun () -> ()) (response ())))
 
 let test_fresh_selection () =
   let original = catalog 1.0 and replacement = catalog 10.0 in
   with_catalog original (fun () ->
     let selected = config (binding original) in
-    (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (replacement)) ~providers:(None)));
+    (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (replacement))));
     check_cost (Some 30.0) (complete ~stream:false ~config:(config (binding replacement))
       ~before_response:(fun () -> ()) (response ()));
     check_cost (Some 3.0) (complete ~stream:false
@@ -157,7 +146,7 @@ let test_missing_cache_price () =
       | Some usage -> {usage with cache_read_input_tokens = 10}
       | None -> Alcotest.fail "fixture usage missing" in
     check_cost None (complete ~stream:false ~config:(raw_config ())
-      ~before_response:(fun () -> (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some ((catalog ~cache:(1.25, 0.1) 10.0))) ~providers:(None))))
+      ~before_response:(fun () -> (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some ((catalog ~cache:(1.25, 0.1) 10.0))))))
       {response with usage = Some usage}))
 
 let test_agent_run_price ?cost ~priced ~model expected () =
@@ -165,7 +154,7 @@ let test_agent_run_price ?cost ~priced ~model expected () =
   with_catalog original (fun () ->
     let provider_config = config (binding original) in
     Eio_main.run (fun env -> Eio.Switch.run (fun sw ->
-      let transport = transport ~before_response:(fun () -> (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some ((catalog 10.0))) ~providers:(None))))
+      let transport = transport ~before_response:(fun () -> (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some ((catalog 10.0))))))
           (response ?cost ~model ()) in
       let options = {Agent.default_options with provider_config = Some provider_config;
         transport = Some transport} in
@@ -235,7 +224,6 @@ let () = Alcotest.run "request pricing snapshot"
      "absent rates remain absent in response and Agent", test_absence_and_agent_usage;
      "Agent retains unknown cost despite available rates", test_agent_retains_unknown_cost;
      "provider charge and zero retain precedence", test_provider_reported_cost;
-     "provider overlay cannot regain seed bare permission", test_overlay_permission;
      "fresh selection and endpoint rotation", test_fresh_selection;
      "cache rate absence remains unknown", test_missing_cache_price;
      "actual Agent preserves missing selected pricing",

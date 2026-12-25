@@ -1,9 +1,9 @@
 (** Shared vocabulary for declarative capability fields.
 
-    This module intentionally has no dependency on {!Capabilities},
-    {!Capability_manifest}, or {!Model_catalog}.  Those modules all parse the
-    same operator-facing strings, so the canonical wire vocabulary must live in
-    a leaf module to avoid duplicate enum tables and dependency cycles. *)
+    This module intentionally has no dependency on {!Capabilities} or
+    {!Model_catalog}. Both read these operator-facing strings, so the canonical
+    wire vocabulary must live in a leaf module to avoid duplicate enum tables
+    and dependency cycles. *)
 
 type thinking_control_format =
   | No_thinking_control
@@ -13,7 +13,7 @@ type thinking_control_format =
   | Chat_template_kwargs
   | Chat_template_token of string
   (** Thinking is toggled by emitting a chat-template token (e.g. [<|think|>])
-          in the system turn. The token is catalog/manifest data carried inside
+          in the system turn. The token is catalog data carried inside
           the constructor: a [chat_template_token] wire format cannot exist
           without its token, so a tokenless declaration fails closed at load
           instead of raising per request. *)
@@ -122,7 +122,7 @@ type content_inline_reasoning =
     This is the typed view the request-admission decision
     ({!Provider_config.validate_output_schema_request}) reads instead of
     branching on provider identity. It has no wire vocabulary of its own and is
-    never parsed from a catalog/manifest string: it is projected from the two
+    never parsed from a catalog string: it is projected from the two
     independent, already-threaded capability booleans
     [supports_structured_output] and [supports_response_format_json]
     ({!Capabilities.structured_output_support}). Keeping the tier as a closed sum
@@ -352,7 +352,7 @@ let decode_thinking_control_format ({ label; token } : thinking_control_format_f
       | Some format -> Ok format))
 ;;
 
-(** Optional catalog/manifest declaration wrapper. Absence is preserved as
+(** Optional catalog declaration wrapper. Absence is preserved as
     absence; it never selects [No_thinking_control]. An orphan token is rejected
     by the same typed error as a token attached to a tokenless format. *)
 let decode_optional_thinking_control_format ~label ~token

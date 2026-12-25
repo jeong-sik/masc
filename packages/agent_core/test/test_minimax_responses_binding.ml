@@ -16,14 +16,14 @@ let tools = [`Assoc ["name",`String "lookup";"description",`String "Lookup a rec
 let response_json model = `Assoc ["id",`String "response";"model",`String model;
   "status",`String "completed";"output",`List [thought;call]]
 let config model =
-  let entry = match Provider_registry.find (Provider_registry.default ()) "minimax_responses" with
+  let entry = match Catalog_snapshot.find (Catalog_snapshot.current ()) "minimax_responses" with
     | Some entry -> entry
     | None -> Alcotest.fail "shipped MiniMax Responses provider is absent" in
-  Alcotest.(check bool) "native provider requires explicit credentials" true entry.defaults.requires_api_key;
-  Alcotest.(check string) "declared native endpoint" "https://api.minimax.io" entry.defaults.base_url;
-  Alcotest.(check string) "declared Responses route" "/v1/responses" entry.defaults.request_path;
-  Provider_config.make ~kind:entry.defaults.kind ~provider_id:entry.name ~model_id:model
-    ~base_url:entry.defaults.base_url ~request_path:entry.defaults.request_path ~max_tokens:128 ()
+  Alcotest.(check bool) "native provider requires explicit credentials" true (Catalog_snapshot.requires_api_key entry.authentication);
+  Alcotest.(check string) "declared native endpoint" "https://api.minimax.io" entry.base_url;
+  Alcotest.(check string) "declared Responses route" "/v1/responses" entry.request_path;
+  Provider_config.make ~kind:entry.kind ~provider_id:entry.id ~model_id:model
+    ~base_url:entry.base_url ~request_path:entry.request_path ~max_tokens:128 ()
 let restored config response =
   let response = Complete_common.patch_telemetry response ~config None in
   let response = match Cache.response_of_json (Cache.response_to_json response) with

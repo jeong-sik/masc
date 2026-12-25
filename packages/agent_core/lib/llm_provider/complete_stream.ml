@@ -712,7 +712,7 @@ let complete_stream_http
     (match ready with
      | Error error -> Completion_outcome.after_serialization ~request (Error error)
      | Ok (credential, first_event, body) ->
-       let provider = Provider_registry.provider_name_of_config config in
+       let provider = Provider_config.string_of_provider_kind config.kind in
        let model_id = config.model_id in
        let call =
          { net

@@ -36,11 +36,10 @@ steps = [{ service = "kimi_coding", model = %S%s }]
 
 let with_catalog f =
   let previous = Provider.Catalog_snapshot.current () in
-  let _,providers = Provider.Catalog_snapshot.sources previous in
   let catalog = Provider.Model_catalog.load_file (Sys.getenv "MASC_TEST_MODEL_CATALOG")
       |> expect_ok in
   Fun.protect ~finally:(fun () -> Provider.Catalog_snapshot.publish previous) (fun () ->
-    Provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some catalog) ~providers);
+    Provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some catalog));
     f ())
 
 let provider_config ?effort model =

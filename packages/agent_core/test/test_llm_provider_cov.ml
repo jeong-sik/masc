@@ -773,19 +773,6 @@ let test_build_request_with_thinking () =
   Alcotest.(check bool) "includeThoughts" true (tc |> member "includeThoughts" |> to_bool)
 ;;
 
-let test_constants_cache_truncation_and_endpoints () =
-  Alcotest.(check int) "cache ttl" 300 Constants.Cache.default_ttl_sec;
-  Alcotest.(check int) "llama port" 8085 Constants.Endpoints.default_llama_port;
-  Alcotest.(check string)
-    "default url"
-    "http://127.0.0.1:8085"
-    Constants.Endpoints.default_url;
-  Alcotest.(check string)
-    "localhost url"
-    "http://localhost:8085"
-    Constants.Endpoints.default_url_localhost
-;;
-
 let test_build_request_json_mode () =
   let config =
     make_config
@@ -1199,7 +1186,7 @@ let test_parse_response_usage_with_cache () =
 ;;
 
 (* ═══════════════════════════════════════════════════
-   5. Capabilities — presets, for_model_id, with_context_size
+   5. Capabilities — presets, for_model_id
    ═══════════════════════════════════════════════════ *)
 
 let test_default_capabilities () =
@@ -1442,20 +1429,6 @@ let test_for_model_id_case_insensitive () =
   match Capabilities.for_model_id "Claude-Opus-5-5" with
   | Some _ -> ()
   | None -> Alcotest.fail "expected case-insensitive match"
-;;
-
-let test_with_context_size () =
-  let c =
-    Capabilities.with_context_size Capabilities.default_capabilities ~ctx_size:262144
-  in
-  Alcotest.(check (option int)) "set ctx" (Some 262144) c.max_context_tokens
-;;
-
-let test_with_context_size_overrides () =
-  let c =
-    Capabilities.with_context_size Capabilities.anthropic_capabilities ~ctx_size:1_000_000
-  in
-  Alcotest.(check (option int)) "overrides" (Some 1_000_000) c.max_context_tokens
 ;;
 
 (* ── Complete_common.thinking_control_request_rejection ──
@@ -1837,12 +1810,6 @@ let () =
             test_build_request_tool_choice_specific
         ; Alcotest.test_case "top_p top_k" `Quick test_build_request_top_p_top_k
         ] )
-    ; ( "constants"
-      , [ Alcotest.test_case
-            "cache truncation endpoints"
-            `Quick
-            test_constants_cache_truncation_and_endpoints
-        ] )
     ; ( "backend_gemini.parse_response"
       , [ Alcotest.test_case "basic" `Quick test_parse_response_basic
         ; Alcotest.test_case "with thinking" `Quick test_parse_response_with_thinking
@@ -1926,10 +1893,6 @@ let () =
             test_for_provider_model_tinker_inkling_2_small
         ; Alcotest.test_case "cohere/command" `Quick test_for_provider_model_command
         ; Alcotest.test_case "xai/grok" `Quick test_for_provider_model_grok
-        ] )
-    ; ( "capabilities.with_context_size"
-      , [ Alcotest.test_case "set" `Quick test_with_context_size
-        ; Alcotest.test_case "overrides" `Quick test_with_context_size_overrides
         ] )
     ; ( "complete_common.thinking_control"
       , [ Alcotest.test_case

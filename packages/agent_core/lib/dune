@@ -62,6 +62,7 @@
    masc.agent_core.digest
   large_array
   masc.json_field
+  masc.string_util
   dune-build-info
   cstruct
   optint

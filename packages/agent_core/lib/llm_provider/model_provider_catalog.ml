@@ -23,7 +23,6 @@ type entry =
   ; request_path : string
   ; requires_api_key : bool
   ; default_model : string option
-  ; discovery_timeout_s : float option
   ; capability_policy : capability_policy
   ; supports_parallel_tool_suppression : bool
   ; supports_extended_cache_ttl : bool
@@ -109,7 +108,6 @@ let known_keys =
   ; "request_path"
   ; "auth"
   ; "default_model"
-  ; "discovery_timeout_s"
   ; "capabilities_base"
   ; "capabilities_base_by_identity_kind"
   ; "supports_parallel_tool_suppression"
@@ -378,9 +376,6 @@ let parse_entry provider_toml =
   let* default_model =
     exact_non_empty_string_field ~entry_id:id "default_model" provider_toml
   in
-  let* discovery_timeout_s =
-    positive_finite_float_field ~entry_id:id "discovery_timeout_s" provider_toml
-  in
   let* raw_capabilities_base = required_string ~entry_id:id "capabilities_base" provider_toml in
   let* by_identity_kind =
     capabilities_base_by_identity_kind_field ~entry_id:id ~identity_kinds provider_toml
@@ -480,7 +475,6 @@ let parse_entry provider_toml =
     ; request_path
     ; requires_api_key
     ; default_model
-    ; discovery_timeout_s
     ; capability_policy
     ; supports_parallel_tool_suppression
     ; supports_extended_cache_ttl

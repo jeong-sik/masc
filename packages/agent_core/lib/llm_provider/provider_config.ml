@@ -115,7 +115,7 @@ let%test "make_refreshable_credential prunes GC-reclaimed invalidators" =
   live_count = 0
 ;;
 
-type provider_authentication = No_auth | Api_key | Setup_token
+type provider_authentication = No_auth | Api_key
 
 type provider_identity =
   { authentication : provider_authentication

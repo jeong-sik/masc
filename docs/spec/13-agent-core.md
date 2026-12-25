@@ -39,8 +39,8 @@ Fusion      -> Runtime_agent.build -> Agent_core.Async_agent
   wire observation boundary (`#43388`).
 - `packages/agent_core/lib/llm_provider/exact_output.mli` owns provider-aware structured output
   schema validation, wire-format normalization, and exact-output decoding.
-- `Agent_core.Capability_manifest` owns runtime capability manifests and
-  provider/model capability derivation (including explicit OpenAI Chat model
+- `packages/agent_core/models.toml`, read by `Llm_provider.Model_catalog`, owns
+  provider/model capability declarations (including explicit OpenAI Chat model
   capability rows `#43406` and GLM thinking capability bindings `#43466`).
 - `Agent_core.Raw_trace` captures turn-level raw provider request/response
   traces for replay, debugging, and audit evidence.

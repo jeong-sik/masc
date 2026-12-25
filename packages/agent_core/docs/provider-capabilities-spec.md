@@ -23,7 +23,6 @@ support and current agent_core wiring.
 | `max_context_tokens` | `int option` | Provider-declared context capacity for discovery and exact capability reporting. None = unknown. |
 | `max_output_tokens` | `int option` | agent_config.max_tokens must not exceed this. Range: 8K-128K. Silent truncation if exceeded. |
 
-Discovery fills these for local models (`ctx_size` from `/props`).
 Cloud provider limits and per-model feature overrides (including explicit OpenAI Chat model capability rows) come from the validated provider/model catalog; runtime code does not
 infer them from model names.
 

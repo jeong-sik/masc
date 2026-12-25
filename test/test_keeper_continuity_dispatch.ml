@@ -45,7 +45,7 @@ let with_dispatch_fixture ?(refused_behavior = Fixture.Reply overflow_reply) bod
     "[[models]]\nmodel_id = \"continuity-model\"\nprovider_name = %S\nbase = \"openai_chat\"\nmax_context_tokens = 1048576\nmax_output_tokens = 128\nsupports_tools = true\nsupports_native_streaming = false\n" provider in
   write catalog_path (row "refused" ^ row "accepted");
   (match Llm_provider.Model_catalog.load_file catalog_path with
-   | Ok catalog -> (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some (catalog)) ~providers:(None))) | Error detail -> fail detail);
+   | Ok catalog -> (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some (catalog)))) | Error detail -> fail detail);
   let config_path = Filename.concat base_path "runtime.toml" in
   write config_path (Printf.sprintf {|[runtime]
 default = "main"

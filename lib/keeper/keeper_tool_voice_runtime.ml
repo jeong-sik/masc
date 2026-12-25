@@ -441,6 +441,16 @@ let handle_with_outcome
       ~(args : Yojson.Safe.t)
       ()
   =
+  (* The sentence goes to a speech service outside, and no mask reaches a secret
+     that a clip says aloud. So it is redacted before the Gate input is built, as
+     for post content: what is reviewed is what is spoken. *)
+  let args =
+    Keeper_secret_redaction.redact_json
+      (Keeper_secret_redaction.snapshot
+         ~base_path:config.Workspace.base_path
+         ~keeper_name:meta.name)
+      args
+  in
   match command with
   | Speak ->
     handle_speak_with_outcome ~config ~meta ~authorize_external_effect ~start_exempt ~args

@@ -60,8 +60,8 @@ let microvm_guest_local_unavailable_reason =
    Each arm below is one return branch of [runner]: the class is decided
    where the branch is, never read back out of the message text. The record
    is a projection kept with the endpoint's shared state for the life of
-   this process. Dispatches are indexed by Keeper, while the endpoint view
-   can read the most recent dispatch across Keepers. A restart empties it. *)
+   this process, under the name of the Keeper whose lane sent it. A restart
+   empties it. *)
 type dispatch_failure =
   | Local_timeout
   | Remote_timeout

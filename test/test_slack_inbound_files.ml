@@ -11,15 +11,8 @@ let with_store f =
   let dir = Filename.temp_file "masc_slack_inbound_files_" "" in
   Sys.remove dir;
   Unix.mkdir dir 0o755;
-  let rec remove path =
-    if Sys.file_exists path then
-      if Sys.is_directory path then (
-        Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-        Unix.rmdir path)
-      else Unix.unlink path
-  in
   Fun.protect
-    ~finally:(fun () -> try remove dir with Sys_error _ | Unix.Unix_error _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree dir with Sys_error _ | Unix.Unix_error _ -> ())
     (fun () -> f (Attachment_store.create ~base_path:dir))
 
 let tiny_png =

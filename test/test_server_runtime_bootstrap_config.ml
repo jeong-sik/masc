@@ -629,43 +629,8 @@ let test_periodic_task_gc_archives_only_stale_terminal_tasks () =
       true (Sys.file_exists sentinel))
 ;;
 
-(* The credential fixture builds loop links ([path] at itself) that only the
-   cleanup has to finish once the fixture's own unlink step is gone. Both shapes
-   are exercised here: a link at a path and a link at a directory, plus a second
-   process-wide loop, and the outside target is checked to survive (#26648). *)
-let test_rm_rf_unlinks_symlinks () =
-  let fresh_dir prefix =
-    let path = Filename.temp_file prefix "" in
-    Sys.remove path;
-    Unix.mkdir path 0o755;
-    path
-  in
-  let dir = fresh_dir "bootstrap-rm-rf" in
-  let kept_dir = fresh_dir "bootstrap-rm-rf-kept" in
-  Fun.protect
-    ~finally:(fun () ->
-      rm_rf dir;
-      rm_rf kept_dir)
-  @@ fun () ->
-  let kept = Filename.concat kept_dir "kept" in
-  write_file kept "kept";
-  let loop = Filename.concat dir "loop" in
-  Unix.symlink loop loop;
-  let root = Filename.concat dir "root" in
-  Unix.mkdir root 0o755;
-  Unix.symlink kept_dir (Filename.concat root "live_link");
-  Unix.symlink (Filename.concat dir "gone") (Filename.concat root "dangling");
-  rm_rf dir;
-  Alcotest.(check bool) "the tree is gone" false (Sys.file_exists dir);
-  Alcotest.(check bool) "the link target survived" true (Sys.file_exists kept);
-  Alcotest.(check string) "the link target kept its contents" "kept" (read_file kept)
-
 let suites =
-  [ ( "temp directory cleanup"
-    , [ Alcotest.test_case "rm_rf unlinks loop, live and dangling links" `Quick
-            test_rm_rf_unlinks_symlinks
-      ] )
-  ; ( "periodic task gc"
+  [ ( "periodic task gc"
     , [ Alcotest.test_case "archives only stale terminal tasks" `Quick
             test_periodic_task_gc_archives_only_stale_terminal_tasks
       ] )

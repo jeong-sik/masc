@@ -14,19 +14,9 @@
 open Alcotest
 module Sync = Masc.Managed_asset_sync
 
-let rec remove_tree path =
-  match (Unix.lstat path).Unix.st_kind with
-  | Unix.S_DIR ->
-    Sys.readdir path
-    |> Array.iter (fun name -> remove_tree (Filename.concat path name));
-    Unix.rmdir path
-  | Unix.S_REG | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK ->
-    Unix.unlink path
-;;
-
 let with_temp_dir f =
   let dir = Filename.temp_dir "managed-assets-from-binary" "" in
-  Fun.protect ~finally:(fun () -> remove_tree dir) (fun () -> f dir)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () -> f dir)
 ;;
 
 let syncs_without_failure ~label ~domain () =

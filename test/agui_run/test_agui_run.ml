@@ -25,15 +25,6 @@ let require_ok to_string = function
   | Error error -> fail (to_string error)
 ;;
 
-let rec remove_tree path =
-  match Unix.lstat path with
-  | { Unix.st_kind = Unix.S_DIR; _ } ->
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | _ -> Unix.unlink path
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-;;
-
 let member = Yojson.Safe.Util.member
 let to_string = Yojson.Safe.Util.to_string
 let frame_type json = member "type" json |> to_string
@@ -127,7 +118,7 @@ let test_an_attached_response_sends_rows_then_the_end () =
 
 let with_base_dir f =
   let base_dir = Filename.temp_dir "agui-run-snapshot" "" in
-  Fun.protect ~finally:(fun () -> remove_tree base_dir) (fun () -> f base_dir)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_dir) (fun () -> f base_dir)
 ;;
 
 let snapshot_messages frame =
@@ -241,7 +232,7 @@ let with_server ?execute f =
     ~finally:(fun () ->
       Server_auth.For_testing.restore_server_state previous_state;
       Fs_compat.clear_fs ();
-      remove_tree base_path)
+      Fs_compat.remove_tree base_path)
     (fun () ->
       Eio_main.run
       @@ fun env ->

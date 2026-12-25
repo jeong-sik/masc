@@ -20,15 +20,9 @@ let text = function `String text -> text | _ -> Alcotest.fail "not a text"
 let items = function `List items -> items | _ -> Alcotest.fail "not a list"
 let number = function `Int number -> number | _ -> Alcotest.fail "not a number"
 
-let rec remove path =
-  if Sys.is_directory path then begin
-    Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-    Sys.rmdir path
-  end else Sys.remove path
-
 let with_folder run () =
   let folder = Filename.temp_dir "music-worker" "" in
-  Fun.protect ~finally:(fun () -> remove folder) (fun () -> run (Filename.concat folder "projects"))
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree folder) (fun () -> run (Filename.concat folder "projects"))
 
 (* -- The music programs, played. -- *)
 

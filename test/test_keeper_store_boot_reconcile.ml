@@ -11,16 +11,6 @@ module D = Keeper_durable_store
 module B = Server_bootstrap_loops
 module Session = Keeper_official_client_session_store
 
-let rec remove_tree path =
-  match (Unix.lstat path).Unix.st_kind with
-  | Unix.S_DIR ->
-    Sys.readdir path
-    |> Array.iter (fun name -> remove_tree (Filename.concat path name));
-    Unix.rmdir path
-  | Unix.S_REG | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK ->
-    Unix.unlink path
-;;
-
 let with_workspace operation =
   Eio_main.run
   @@ fun env ->
@@ -31,7 +21,7 @@ let with_workspace operation =
   let config = Workspace.default_config root in
   let config_root = Filename.concat (Filename.concat root ".masc") "config" in
   Fs_compat.mkdir_p config_root;
-  Fun.protect ~finally:(fun () -> remove_tree root) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) (fun () ->
     Masc_test_deps.with_workspace root (fun () ->
       ignore (Workspace.init config ~agent_name:(Some "test"));
       operation config))
@@ -2116,7 +2106,7 @@ let test_queue_inventory_inspection_failure_preserves_partial_discovery () =
 let test_unreadable_session_inventory_refuses_even_with_quarantine () =
   with_workspace (fun config ->
     let path = Common.keepers_runtime_dir_of_base ~base_path:config.Workspace.base_path in
-    if Sys.file_exists path then remove_tree path;
+    if Sys.file_exists path then Fs_compat.remove_tree path;
     write_bytes path "not a directory";
     let examination = R.examine config in
     List.iter (fun accept_quarantine ->
@@ -2193,7 +2183,7 @@ let test_blocked_session_directory_refuses_even_with_quarantine () =
 let test_examination_does_not_create_an_absent_runtime_root () =
   with_workspace (fun config ->
     let path = Workspace.keepers_runtime_dir config in
-    if Sys.file_exists path then remove_tree path;
+    if Sys.file_exists path then Fs_compat.remove_tree path;
     let examination = R.examine config in
     check int "no persisted stores" 0 examination.R.readable;
     check int "no directory failures" 0 (List.length examination.R.discovery_failures);

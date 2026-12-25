@@ -19,16 +19,6 @@ module Lifecycle = Masc.Librarian_lifecycle
 
 let cli_binding = Agent_core.Checkpoint_objects.digest_of_bytes "fixture client"
 
-let rec rm_rf path =
-  if Sys.file_exists path
-  then
-    if Sys.is_directory path
-    then (
-      Array.iter (fun entry -> rm_rf (Filename.concat path entry)) (Sys.readdir path);
-      Unix.rmdir path)
-    else Unix.unlink path
-;;
-
 let with_temp_dir f =
   let base =
     Filename.concat
@@ -36,7 +26,7 @@ let with_temp_dir f =
       (Printf.sprintf "masc-stack-e-e2e-%d-%d" (Unix.getpid ()) (Random.int 1_000_000))
   in
   Unix.mkdir base 0o700;
-  Fun.protect ~finally:(fun () -> rm_rf base) (fun () -> f base)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () -> f base)
 ;;
 
 external unsetenv : string -> unit = "masc_test_unsetenv"

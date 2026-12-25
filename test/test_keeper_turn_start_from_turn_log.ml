@@ -21,21 +21,11 @@ let history = completed @ [ text T.User "Inspect the patch." ]
 let failed = [ text T.User "Ship the patch."; text T.Assistant "The upload stopped." ]
 let resumed = completed @ failed @ [ text T.User "Ship it again." ]
 
-let rec rm_rf path =
-  if Sys.file_exists path
-  then
-    if Sys.is_directory path
-    then (
-      Sys.readdir path |> Array.iter (fun name -> rm_rf (Filename.concat path name));
-      Unix.rmdir path)
-    else Sys.remove path
-;;
-
 let with_workspace f () =
   let base = Filename.temp_file "turn-start-from-log" "" in
   Sys.remove base;
   Unix.mkdir base 0o700;
-  Fun.protect ~finally:(fun () -> rm_rf base)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base)
   @@ fun () ->
   Eio_main.run
   @@ fun env ->

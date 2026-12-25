@@ -4,4 +4,4 @@
 (test
  (name test_wiki_lint)
  (modules test_wiki_lint)
- (libraries masc alcotest unix yojson))
+ (libraries masc alcotest unix yojson masc.fs_compat))

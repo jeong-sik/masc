@@ -390,18 +390,6 @@ let index_of ~needle haystack =
   scan 0
 ;;
 
-(* [lstat], not [Sys.is_directory]: a symlink the client leaves behind is
-   removed as a link, never followed out of the temporary directory. *)
-let rec remove_tree path =
-  match (Unix.lstat path).Unix.st_kind with
-  | Unix.S_DIR ->
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Sys.rmdir path
-  | Unix.S_REG | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK ->
-    Sys.remove path
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-;;
-
 let frame_label = function
   | Ok label -> String.trim label
   | Error detail -> failf "the Antigravity frame label must load: %s" detail
@@ -413,7 +401,7 @@ let test_antigravity_judge_receives_its_system_prompt () =
   Fun.protect
     ~finally:(fun () ->
       Runtime_config_commit.For_testing.restore snapshot;
-      remove_tree base_dir)
+      Fs_compat.remove_tree base_dir)
   @@ fun () ->
   let input_path = Filename.concat base_dir "agy-input" in
   let agy_cli = Filename.concat base_dir "agy" in
@@ -543,7 +531,7 @@ let test_claude_review_session () =
   Fun.protect ~finally:(fun () ->
     Runtime_config_commit.For_testing.restore snapshot;
     Eio_context.restore_state eio_state;
-    remove_tree base_dir) @@ fun () ->
+    Fs_compat.remove_tree base_dir) @@ fun () ->
   let claude_cli = Filename.concat base_dir "review" in
   write_file ~path:claude_cli ~perm:0o700 claude_effort_panel_fixture;
   with_initialized_runtime ~claude_cli (fun () ->
@@ -771,7 +759,7 @@ let test_all_official_client_failed_usage () =
     let runtime_id = String.concat "-" ("paid.paid-fixture" :: Option.to_list effort) in
     let root = Filename.temp_dir "fusion-paid-failure" "" in
     let snapshot = Runtime_config_commit.For_testing.snapshot () in
-    Fun.protect ~finally:(fun () -> Runtime_config_commit.For_testing.restore snapshot; remove_tree root) (fun () ->
+    Fun.protect ~finally:(fun () -> Runtime_config_commit.For_testing.restore snapshot; Fs_compat.remove_tree root) (fun () ->
       let host = Filename.concat root "host.py" in
       let cli = Filename.concat root mode in
       write_file ~path:cli ~perm:0o700
@@ -871,7 +859,7 @@ let test_codex_guard_before_input () =
   Fun.protect ~finally:(fun () ->
     Runtime_config_commit.For_testing.restore snapshot;
     Eio_context.restore_state eio_state;
-    remove_tree base_dir) @@ fun () ->
+    Fs_compat.remove_tree base_dir) @@ fun () ->
   let cli = Filename.concat base_dir "codex" in
   let turns = Filename.concat base_dir "turns" in
   let config_path = Filename.concat base_dir "runtime.toml" in
@@ -1328,7 +1316,7 @@ let test_a_signed_out_client_is_noted_on_its_account () =
   Fun.protect ~finally:(fun () ->
     Runtime_config_commit.For_testing.restore snapshot;
     Eio_context.restore_state eio_state;
-    remove_tree base_dir) @@ fun () ->
+    Fs_compat.remove_tree base_dir) @@ fun () ->
   let in_base name = Filename.concat base_dir name in
   let check_noted ~runtime_id ~signed_out =
     let runtime = match Runtime.get_runtime_by_id runtime_id with
@@ -1532,7 +1520,7 @@ let with_selection_host ?(scenario = "silent") ?(model = "gemini-fixture") ?veri
   Fun.protect
     ~finally:(fun () ->
       Runtime_config_commit.For_testing.restore snapshot;
-      remove_tree base_dir)
+      Fs_compat.remove_tree base_dir)
   @@ fun () ->
   let agy_cli = Filename.concat base_dir "agy" in
   let oauth_source = Filename.concat base_dir "oauth.json" in

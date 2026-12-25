@@ -1,20 +1,12 @@
 (** IDE write/read joins measured from real Git checkouts, independent of layout. *)
 open Alcotest
 
-let rec rm_rf path =
-  if Sys.file_exists path then
-    if Sys.is_directory path then (
-      Array.iter (fun name -> rm_rf (Filename.concat path name)) (Sys.readdir path);
-      Unix.rmdir path)
-    else Sys.remove path
-;;
-
 let with_base f =
   let path = Filename.temp_file "ide-attribution-" "" in
   Sys.remove path;
   Unix.mkdir path 0o755;
   let path = Unix.realpath path in
-  Fun.protect ~finally:(fun () -> rm_rf path) (fun () -> f path)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree path) (fun () -> f path)
 ;;
 
 let rec mkdir_p path =

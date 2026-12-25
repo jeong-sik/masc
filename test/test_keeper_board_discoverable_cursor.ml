@@ -19,17 +19,6 @@ let every_name_declared =
          (Board.Agent_id.parse (Recipient_lookup.Candidate.to_string candidate))))
 ;;
 
-let rec remove_tree path =
-  if Sys.file_exists path
-  then
-    if Sys.is_directory path
-    then (
-      Sys.readdir path
-      |> Array.iter (fun name -> remove_tree (Filename.concat path name));
-      Unix.rmdir path)
-    else Sys.remove path
-;;
-
 let with_temp_workspace ?(recipient_lookup = every_name_declared) f =
   let base_path = Filename.temp_dir "keeper-board-cursor" "" in
   let config = Workspace.default_config base_path in
@@ -38,7 +27,7 @@ let with_temp_workspace ?(recipient_lookup = every_name_declared) f =
       Keeper_registry.For_testing.clear ();
       Board_dispatch.reset_for_test ();
       Board.reset_global_for_test ();
-      remove_tree base_path)
+      Fs_compat.remove_tree base_path)
     (fun () ->
        ignore (Workspace.init config ~agent_name:None : string);
        Board_dispatch.reset_for_test ();
@@ -605,7 +594,7 @@ let test_a_read_that_fails_after_a_delivery_does_not_queue_it_again () =
   (match Keeper_world_observation.collect_board_events ~base_path ~meta:owner with
    | exception KBAC.Candidate_unavailable _ -> ()
    | _ -> fail "the read did not fail on the later post");
-  remove_tree ledger;
+  Fs_compat.remove_tree ledger;
   check bool "the failed read left the cursor before the reply" true
     (cursor_before = Keeper_registry.get_board_cursor ~base_path owner.name);
   check int "the failed read delivered the reply" 1 (queue_length config owner.name);

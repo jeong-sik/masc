@@ -6,13 +6,6 @@ let write path content =
   Fun.protect ~finally:(fun () -> close_out channel)
     (fun () -> output_string channel content)
 
-let rec remove path =
-  match Unix.lstat path with
-  | { Unix.st_kind = Unix.S_DIR; _ } ->
-    Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | _ -> Unix.unlink path
-
 let start_context_refusal_server ~sw ~net =
   let requests = Atomic.make 0 in
   let bodies = ref [] in
@@ -44,7 +37,7 @@ let test_a_large_request_reaches_the_peer_and_a_refusal_moves_the_lane () =
   Eio.Switch.on_release sw (fun () ->
     Runtime_config_commit.For_testing.restore runtime_snapshot;
     (Llm_provider.Catalog_snapshot.publish catalog_snapshot);
-    remove base_path);
+    Fs_compat.remove_tree base_path);
   let response_without_usage =
     match
       Exact_output_fixture.openai_response

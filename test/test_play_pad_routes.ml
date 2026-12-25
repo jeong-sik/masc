@@ -5,19 +5,9 @@
 open Alcotest
 module Routes = Server_routes_http_routes_play_pad
 
-let remove_tree path =
-  let rec go path =
-    if (Unix.lstat path).Unix.st_kind = Unix.S_DIR then begin
-      Array.iter (fun name -> go (Filename.concat path name)) (Sys.readdir path);
-      Unix.rmdir path
-    end
-    else Unix.unlink path
-  in
-  go path
-
 let with_dir prefix f =
   let dir = Filename.temp_dir prefix "" in
-  Fun.protect ~finally:(fun () -> remove_tree dir) (fun () -> f dir)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () -> f dir)
 
 let rec mkdir_p path =
   if not (Sys.file_exists path) then begin
@@ -139,7 +129,7 @@ let with_machine ~who ~saves_name f =
   Fun.protect
     ~finally:(fun () ->
       Dos_lane.install_activity_observer None;
-      eject_quietly ~operator_actor:who (); remove_tree dir)
+      eject_quietly ~operator_actor:who (); Fs_compat.remove_tree dir)
     (fun () ->
       Dos_lane.install_activity_observer (Some (fun () -> Machine_configuration.Enabled));
       dos_ok "load"

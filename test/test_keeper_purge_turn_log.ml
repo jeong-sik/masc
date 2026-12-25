@@ -15,23 +15,13 @@ module Types = Agent_core.Types
 
 let keeper_name = "purge-turn-log"
 
-let rec rm_rf path =
-  if Sys.file_exists path
-  then
-    if Sys.is_directory path
-    then (
-      Sys.readdir path |> Array.iter (fun name -> rm_rf (Filename.concat path name));
-      Unix.rmdir path)
-    else Sys.remove path
-;;
-
 let with_keeper f () =
   Adopted_workspace.with_adopted None
   @@ fun () ->
   let dir = Filename.temp_file "purge-turn-log" "" in
   Sys.remove dir;
   Unix.mkdir dir 0o700;
-  Fun.protect ~finally:(fun () -> rm_rf dir)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir)
   @@ fun () ->
   let state = Mcp_server.For_testing.create_state ~base_path:dir in
   let config = Mcp_server.workspace_config state in

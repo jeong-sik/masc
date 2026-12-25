@@ -2,25 +2,11 @@ open Alcotest
 open Masc
 open Keeper_shutdown_types
 
-let cleanup_dir path =
-  let rec remove path =
-    match Unix.lstat path with
-    | { Unix.st_kind = Unix.S_DIR; _ } ->
-      Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-      Unix.rmdir path
-    | { Unix.st_kind =
-          (Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK)
-      ; _ } -> Unix.unlink path
-    | exception Unix.Unix_error _ -> ()
-  in
-  remove path
-;;
-
 let with_workspace f =
   let base = Filename.temp_file "shutdown-task-cas-" "" in
   Unix.unlink base;
   Unix.mkdir base 0o755;
-  Fun.protect ~finally:(fun () -> cleanup_dir base) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
     Eio_main.run @@ fun env ->
     Fs_compat.set_fs (Eio.Stdenv.fs env);
     (* Stop after real Task settlement, before any sandbox or identity cleanup.

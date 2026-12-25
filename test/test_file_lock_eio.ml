@@ -233,16 +233,8 @@ let test_with_lock_symlink_convergence_and_cancelled_release () =
   let alias_dir = Filename.concat root "alias" in
   Unix.mkdir real_dir 0o755;
   Unix.symlink real_dir alias_dir;
-  let rec rm_tree p =
-    match Unix.lstat p with
-    | exception Unix.Unix_error _ -> ()
-    | { Unix.st_kind = Unix.S_DIR; _ } ->
-      Array.iter (fun e -> rm_tree (Filename.concat p e)) (Sys.readdir p);
-      Unix.rmdir p
-    | _ -> Unix.unlink p
-  in
   Fun.protect
-    ~finally:(fun () -> rm_tree root)
+    ~finally:(fun () -> Fs_compat.remove_tree root)
     (fun () ->
        let real_path = Filename.concat real_dir "target.json" in
        let alias_path = Filename.concat alias_dir "target.json" in

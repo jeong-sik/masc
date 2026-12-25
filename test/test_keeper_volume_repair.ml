@@ -315,15 +315,7 @@ let test_receipts_are_kept_per_keeper () =
 
 let with_temp_dir f =
   let dir = Filename.temp_dir "keeper-volume-repair" "" in
-  let rec remove path =
-    match Unix.lstat path with
-    | { Unix.st_kind = Unix.S_DIR; _ } ->
-      Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-      Sys.rmdir path
-    | { Unix.st_kind = Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK; _ } ->
-      Sys.remove path
-  in
-  Fun.protect ~finally:(fun () -> remove dir) (fun () -> f dir)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () -> f dir)
 ;;
 
 let test_a_written_receipt_reads_back () =

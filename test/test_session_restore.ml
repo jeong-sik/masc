@@ -8,15 +8,7 @@ let with_temp_base f =
   Sys.remove path;
   Unix.mkdir path 0o700;
   let base = Unix.realpath path in
-  let rec remove path =
-    match Unix.lstat path with
-    | {Unix.st_kind=Unix.S_DIR;_} ->
-        Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-        Unix.rmdir path
-    | {Unix.st_kind=(Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK);_} ->
-        Unix.unlink path
-    | exception Unix.Unix_error (Unix.ENOENT,_,_) -> () in
-  Fun.protect ~finally:(fun () -> remove base) (fun () -> f base)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () -> f base)
 
 let write path bytes =
   Out_channel.with_open_bin path (fun output -> output_string output bytes)

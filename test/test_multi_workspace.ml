@@ -13,15 +13,7 @@ let with_config f =
   Unix.mkdir dir 0o755;
   Fun.protect
     ~finally:(fun () ->
-      let rec rm path =
-        if Sys.file_exists path then
-          if Sys.is_directory path then begin
-            Sys.readdir path
-            |> Array.iter (fun name -> rm (Filename.concat path name));
-            Unix.rmdir path
-          end else Unix.unlink path
-      in
-      rm dir)
+      Fs_compat.remove_tree dir)
     (fun () ->
       let config = Workspace.default_config dir in
       ignore (Workspace.init config ~agent_name:None);

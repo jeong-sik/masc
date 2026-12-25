@@ -45,14 +45,7 @@ let with_workspace f =
   Unix.mkdir config_dir 0o700;
   let path = Filename.concat config_dir "runtime.toml" in
   Out_channel.with_open_bin path (fun out -> output_string out runtime_toml);
-  let rec cleanup target =
-    match Unix.lstat target with
-    | { Unix.st_kind = Unix.S_DIR; _ } ->
-      Array.iter (fun name -> cleanup (Filename.concat target name)) (Sys.readdir target);
-      Unix.rmdir target
-    | _ -> Unix.unlink target
-  in
-  Fun.protect ~finally:(fun () -> cleanup base) (fun () -> f ~base_path:base ~path)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () -> f ~base_path:base ~path)
 
 let read path = In_channel.with_open_bin path In_channel.input_all
 

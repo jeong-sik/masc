@@ -10,15 +10,6 @@ let temp_base_path prefix =
     (Filename.get_temp_dir_name ())
     (Printf.sprintf "%s-%d-%d" prefix (Unix.getpid ()) (Random.bits ()))
 
-let rec remove_tree path =
-  if Sys.file_exists path then
-    if Sys.is_directory path then begin
-      Sys.readdir path
-      |> Array.iter (fun name -> remove_tree (Filename.concat path name));
-      Unix.rmdir path
-    end
-    else Sys.remove path
-
 let keeper_name = "chat-store-append-keeper"
 
 let persisted_path base_dir =
@@ -31,7 +22,7 @@ let persisted_path base_dir =
 let test_ok_on_writable_dir () =
   let base_dir = temp_base_path "keeper-chat-store-ok" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let result =
         S.append_assistant_message_result ~base_dir ~keeper_name
@@ -61,7 +52,7 @@ let test_error_when_path_under_a_file () =
 let test_append_is_owner_only_and_durable () =
   let base_dir = temp_base_path "keeper-chat-store-private" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let result =
         S.append_assistant_message_result ~base_dir ~keeper_name
@@ -87,7 +78,7 @@ let test_append_is_owner_only_and_durable () =
 let test_incomplete_tail_is_cut_before_the_next_append () =
   let base_dir = temp_base_path "keeper-chat-store-incomplete" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let initial =
         S.append_assistant_message_result ~base_dir ~keeper_name

@@ -450,20 +450,9 @@ let test_through_addons_and_fusions () =
         Saved );
     ]
 
-let rec rm_rf path =
-  match Unix.lstat path with
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-  | st ->
-      if st.Unix.st_kind = Unix.S_DIR then (
-        Array.iter
-          (fun entry -> rm_rf (Filename.concat path entry))
-          (Sys.readdir path);
-        Unix.rmdir path)
-      else Unix.unlink path
-
 let with_temp_dir fn =
   let dir = Filename.temp_dir "masc_patchbay_loop_test_" "" in
-  Fun.protect ~finally:(fun () -> rm_rf dir) (fun () -> fn dir)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () -> fn dir)
 
 let contains ~needle haystack =
   let n = String.length needle and h = String.length haystack in

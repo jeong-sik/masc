@@ -21,15 +21,7 @@ let with_temp_config f =
   let config = Masc.Workspace.default_config dir in
   Fun.protect
     ~finally:(fun () ->
-      let rec rm path =
-        if Sys.file_exists path then
-          if Sys.is_directory path then (
-            Sys.readdir path
-            |> Array.iter (fun name -> rm (Filename.concat path name));
-            Unix.rmdir path)
-          else Unix.unlink path
-      in
-      rm dir)
+      Fs_compat.remove_tree dir)
     (fun () -> f config)
 
 let make_task ~id ~status =

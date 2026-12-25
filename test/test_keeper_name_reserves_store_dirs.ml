@@ -46,15 +46,6 @@ let test_case_is_ignored () =
          (Keeper_config.validate_name upper))
     Common.keepers_root_store_dirnames
 
-let rec remove_tree path =
-  match Unix.lstat path with
-  | { Unix.st_kind = Unix.S_DIR; _ } ->
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | { Unix.st_kind = (Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK); _ } ->
-    Sys.remove path
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-
 let rec mkdir_p path =
   if not (Sys.file_exists path) then (mkdir_p (Filename.dirname path); Unix.mkdir path 0o755)
 
@@ -63,7 +54,7 @@ let rec mkdir_p path =
    directory whose name is not a keeper name. *)
 let test_retained_listing_passes_over_store_directories () =
   let base_path = Filename.temp_dir "keeper-name-reserves" "" in
-  Fun.protect ~finally:(fun () -> remove_tree base_path) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
     let config = Workspace.default_config base_path in
     let keepers_dir = Workspace.keepers_runtime_dir config in
     mkdir_p (Filename.concat keepers_dir "alpha");

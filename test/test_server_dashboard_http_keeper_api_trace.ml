@@ -63,21 +63,11 @@ let test_dedupe_distinguishes_turn_identity () =
   check int "length" 2 (List.length result)
 ;;
 
-let rec rm_rf path =
-  if Sys.file_exists path
-  then
-    if Sys.is_directory path
-    then (
-      Sys.readdir path |> Array.iter (fun name -> rm_rf (Filename.concat path name));
-      Unix.rmdir path)
-    else Sys.remove path
-;;
-
 let with_temp_dir f =
   let path = Filename.temp_file "trace-test" "" in
   Sys.remove path;
   Unix.mkdir path 0o700;
-  Fun.protect ~finally:(fun () -> rm_rf path) (fun () -> f path)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree path) (fun () -> f path)
 ;;
 
 let test_chat_trace_block_by_turn_ref_reads_allowed_trace_ids () =

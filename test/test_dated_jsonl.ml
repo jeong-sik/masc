@@ -386,17 +386,7 @@ let test_append_after_the_directory_was_removed () =
   let location = temp_store "dated_jsonl_removed_dir" in
   let store = Dated_jsonl.open_store location in
   Dated_jsonl.append store (make_json 1);
-  let rec remove_with_plain_calls path =
-    match (Unix.lstat path).Unix.st_kind with
-    | Unix.S_DIR ->
-      Array.iter
-        (fun name -> remove_with_plain_calls (Filename.concat path name))
-        (Sys.readdir path);
-      Unix.rmdir path
-    | Unix.S_REG | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK ->
-      Unix.unlink path
-  in
-  remove_with_plain_calls (Dated_jsonl.Store.dir location);
+  Fs_compat.remove_tree (Dated_jsonl.Store.dir location);
   Dated_jsonl.directories_removed ();
   Dated_jsonl.append store (make_json 2);
   check (list int) "the row written after the removal" [ 2 ]

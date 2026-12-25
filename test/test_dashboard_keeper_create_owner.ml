@@ -77,21 +77,11 @@ let status_of = function
   | Error (status, (_ : Yojson.Safe.t)) -> Httpun.Status.to_code status
 ;;
 
-let rec remove_tree path =
-  match Unix.lstat path with
-  | { Unix.st_kind = Unix.S_DIR; _ } ->
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | { Unix.st_kind = Unix.S_REG | S_LNK | S_CHR | S_BLK | S_FIFO | S_SOCK; _ } ->
-    Unix.unlink path
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-;;
-
 let with_fixture f =
   let dir = Filename.temp_file "dashboard-keeper-create" ".dir" in
   Sys.remove dir;
   Unix.mkdir dir 0o700;
-  Fun.protect ~finally:(fun () -> remove_tree dir)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir)
   @@ fun () ->
   Eio_main.run
   @@ fun env ->
@@ -380,7 +370,7 @@ let test_prune_config_snapshots () =
   let root = Filename.temp_file "dashboard-snap-prune" ".dir" in
   Sys.remove root;
   Unix.mkdir root 0o700;
-  Fun.protect ~finally:(fun () -> remove_tree root)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root)
   @@ fun () ->
   let missing_dir = Filename.concat root "missing" in
   Alcotest.(check int)

@@ -558,7 +558,7 @@ let test_acp_80_pct_rollover_marker_and_overflow_classification () =
   (* Durable rollover marker roundtrip under <masc_root>/runtime/acp-rollover/
      (classified by Server_tool_blob_scope so Tool_blob_sweep.reclaim is never blocked). *)
   let base_path = Filename.temp_dir "acp-rollover-" "" in
-  Fun.protect ~finally:(fun () -> rm_rf base_path) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
     Keeper_acp_runtime.For_testing.record_rollover_marker
       ~base_path ~keeper_id:"k1" ~runtime_id:"vibe_acp.m1" ~session_id:"sess-1";
     check bool "exact rollover marker matches" true
@@ -871,7 +871,7 @@ error = {"code": 429, "message": "busy", "data": {"retryAfter": 10}}
 print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "error": error}), flush=True)
 sys.stdin.read()
 |} in
-  Fun.protect ~finally:(fun () -> rm_rf tmp) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree tmp) (fun () ->
     Eio_main.run (fun env ->
       let clock = Eio.Stdenv.clock env in
       let proc_mgr = Runtime_acp_client.foreground_process_mgr ~clock () in
@@ -921,7 +921,7 @@ with open(sys.argv[2], "w") as pid_file:
 print('{"jsonrpc":"2.0","id":' + json.dumps(request["id"]) + ',"result":' + sys.argv[1] + '}', flush=True)
 sys.stdin.read()
 |} in
-  Fun.protect ~finally:(fun () -> rm_rf tmp) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree tmp) (fun () ->
     Eio_main.run (fun env ->
       let clock = Eio.Stdenv.clock env in
       let proc_mgr = Runtime_acp_client.foreground_process_mgr ~clock () in
@@ -1045,7 +1045,7 @@ for line in sys.stdin:
       perm_log_file
   in
   Out_channel.with_open_text mock_script (fun oc -> output_string oc script_body);
-  Fun.protect ~finally:(fun () -> rm_rf tmp) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree tmp) (fun () ->
     Eio_main.run (fun env ->
       let clock = Eio.Stdenv.clock env in
       let proc_mgr =
@@ -1183,7 +1183,7 @@ let test_an_unreaped_host_is_reported_under_its_keeper_name () =
   let script = Filename.concat tmp "mock_acp.py" in
   write_initialize_only_agent ~ignore_term:true script;
   let keeper_name = "acp-unreaped-host" in
-  Fun.protect ~finally:(fun () -> rm_rf tmp) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree tmp) (fun () ->
     Eio_main.run (fun env ->
       let clock = Eio.Stdenv.clock env in
       let proc_mgr =
@@ -1279,7 +1279,7 @@ let test_a_host_folder_left_is_reported_under_its_keeper_name () =
   Fun.protect
     ~finally:(fun () ->
       Unix.chmod locked 0o700;
-      rm_rf tmp)
+      Fs_compat.remove_tree tmp)
     (fun () ->
        Eio_main.run (fun env ->
          let clock = Eio.Stdenv.clock env in
@@ -1369,7 +1369,7 @@ let test_a_removal_that_raises_still_ends_the_host () =
     | Runtime_acp_host_folders.Closed
     | Runtime_acp_host_folders.Child_not_reaped -> false
   in
-  Fun.protect ~finally:(fun () -> rm_rf tmp) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree tmp) (fun () ->
     Eio_main.run (fun env ->
       let clock = Eio.Stdenv.clock env in
       let proc_mgr = Runtime_acp_client.foreground_process_mgr ~clock ~grace_seconds:1.0 () in
@@ -1439,7 +1439,7 @@ for line in sys.stdin:
 |}
   in
   Out_channel.with_open_text mock_script (fun oc -> output_string oc script_body);
-  Fun.protect ~finally:(fun () -> rm_rf tmp) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree tmp) (fun () ->
     Eio_main.run (fun env ->
       let clock = Eio.Stdenv.clock env in
       let proc_mgr =
@@ -1484,7 +1484,7 @@ for line in sys.stdin:
 |}
   in
   Out_channel.with_open_text mock_script (fun oc -> output_string oc script_body);
-  Fun.protect ~finally:(fun () -> rm_rf tmp) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree tmp) (fun () ->
     Eio_main.run (fun env ->
       let clock = Eio.Stdenv.clock env in
       let proc_mgr =
@@ -1541,7 +1541,7 @@ let test_acp_overflow_shrink_handoff_and_vibe_operator_login () =
     (Keeper_acp_runtime.For_testing.prefer_handoff_for_start
        ~planned_fresh_rollover:false ~force_fresh_retry:false);
   let base_path = Filename.temp_dir "acp-shrink-handoff-" "" in
-  Fun.protect ~finally:(fun () -> rm_rf base_path) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
     let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
     let mk_msg role text : Agent_core.Types.message =
       { origin = Agent_core.Llm_provider.Types.Conversation

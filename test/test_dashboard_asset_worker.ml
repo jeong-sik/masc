@@ -9,12 +9,6 @@ let asset_body_of case =
 let tiny_body = "export {};"
 let slow_path = "/dashboard/assets/slow.js"
 
-let rec remove_tree path =
-  if Sys.is_directory path then (
-    Sys.readdir path |> Array.iter (fun name -> remove_tree (Filename.concat path name));
-    Unix.rmdir path)
-  else Sys.remove path
-
 let with_assets ~asset_body f =
   let root = Filename.temp_file "masc-asset-worker" "" in
   Sys.remove root;
@@ -22,7 +16,7 @@ let with_assets ~asset_body f =
   let previous_fs = Fs_compat.get_fs_opt () in
   Fun.protect ~finally:(fun () ->
     (match previous_fs with None -> Fs_compat.clear_fs () | Some fs -> Fs_compat.set_fs fs);
-    remove_tree root) (fun () ->
+    Fs_compat.remove_tree root) (fun () ->
     let dashboard = Filename.concat root "dashboard" in
     let assets = Filename.concat dashboard "assets" in
     Unix.mkdir dashboard 0o700;

@@ -23,15 +23,6 @@ let rec mkdir_p path =
     Unix.mkdir path 0o755)
 ;;
 
-let rec remove_tree path =
-  match Unix.lstat path with
-  | { Unix.st_kind = Unix.S_DIR; _ } ->
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | _ -> Unix.unlink path
-  | exception Unix.Unix_error _ -> ()
-;;
-
 let write_file path content =
   let channel = open_out path in
   Fun.protect
@@ -87,7 +78,7 @@ let with_workspace f =
     ~finally:(fun () ->
       Fence.For_testing.reset ();
       Masc.Keeper_registry.For_testing.clear ();
-      remove_tree base_path)
+      Fs_compat.remove_tree base_path)
     (fun () ->
        mkdir_p config_dir;
        write_file runtime_path runtime_toml;

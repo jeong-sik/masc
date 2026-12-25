@@ -34,14 +34,6 @@ let write path content =
   close_out oc
 ;;
 
-let rec remove_tree path =
-  if Sys.is_directory path
-  then (
-    Array.iter (fun entry -> remove_tree (Filename.concat path entry)) (Sys.readdir path);
-    Unix.rmdir path)
-  else Sys.remove path
-;;
-
 let allowlist_toml = {|
 [egress.keepers.pinned]
 allow = ["github.com"]
@@ -49,7 +41,7 @@ allow = ["github.com"]
 
 let test_the_lane_reads_the_file_it_was_given () =
   let base = temp_base () in
-  Fun.protect ~finally:(fun () -> remove_tree base) @@ fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) @@ fun () ->
   let workspace = Resolver.runtime_toml_path_for_base_path ~base_path:base in
   write workspace allowlist_toml;
   match Lane.resolve_config_path ~base_path:base ~keeper_name:"pinned" with
@@ -68,7 +60,7 @@ let test_the_lane_reads_the_file_it_was_given () =
    the caller holds the rules it had. Nothing here reaches another file. *)
 let test_a_vanished_file_fails_rather_than_finding_another () =
   let base = temp_base () in
-  Fun.protect ~finally:(fun () -> remove_tree base) @@ fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) @@ fun () ->
   let workspace = Resolver.runtime_toml_path_for_base_path ~base_path:base in
   write workspace allowlist_toml;
   let config_path =

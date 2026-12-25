@@ -81,16 +81,7 @@ let with_journal (f :
         (* The log path nests under <dir>/.masc/gate/, so the cleanup
            removes whatever accumulated there recursively, not only the
            top level. *)
-        let rec clear path =
-          if Sys.is_directory path then begin
-            Array.iter
-              (fun name -> clear (Filename.concat path name))
-              (Sys.readdir path);
-            Unix.rmdir path
-          end
-          else if Sys.file_exists path then Sys.remove path
-        in
-        if Sys.file_exists dir then clear dir
+        if Sys.file_exists dir then Fs_compat.remove_tree dir
       in
       Fun.protect
         (fun () ->

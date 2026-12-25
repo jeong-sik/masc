@@ -19,11 +19,6 @@ pids = 16
 max_reply_bytes = 4096
 |}
 let write path text = Out_channel.with_open_bin path (fun c -> output_string c text)
-let rec rm_rf path =
-  if Sys.file_exists path then
-    if (Unix.lstat path).Unix.st_kind = Unix.S_DIR then begin
-      Array.iter (fun name -> rm_rf (Filename.concat path name)) (Sys.readdir path); Unix.rmdir path
-    end else Sys.remove path
 let names catalog = List.map (function
   | Catalog.Package {metadata; _} -> "package " ^ metadata.Catalog.id
   | Catalog.Issue {path; _} -> "issue " ^ Filename.basename (Filename.dirname path)) catalog.Catalog.entries
@@ -34,7 +29,7 @@ let yojson = testable (fun ppf value -> Format.pp_print_string ppf (Yojson.Safe.
 let images () =
   let base = Filename.temp_file "masc-catalog-images-" "" in
   Sys.remove base; Unix.mkdir base 0o700;
-  Fun.protect ~finally:(fun () -> rm_rf base) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
     let root = Filename.concat base "packages" in
     Unix.mkdir root 0o700;
     List.iter (fun name ->
@@ -74,7 +69,7 @@ let real_manifests () =
   Sys.remove base; Unix.mkdir base 0o700;
   let outside = Filename.temp_file "masc-manifest-outside-" "" in
   Sys.remove outside; Unix.mkdir outside 0o700;
-  Fun.protect ~finally:(fun () -> rm_rf base; rm_rf outside) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base; Fs_compat.remove_tree outside) (fun () ->
     let root = Filename.concat base "packages" in
     Unix.mkdir root 0o700;
     (* The workspace root carries its own folder and manifest; neither may appear. *)
@@ -140,7 +135,7 @@ let real_manifests () =
 let hidden_host_manifest_and_duplicates () =
   let base = Filename.temp_file "masc-catalog-host-" "" in
   Sys.remove base; Unix.mkdir base 0o700;
-  Fun.protect ~finally:(fun () -> rm_rf base) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
     let root = Filename.concat base "packages" in
     Unix.mkdir root 0o700;
     (* Hidden staging/OS entries are skipped whether files or dirs with manifests. *)

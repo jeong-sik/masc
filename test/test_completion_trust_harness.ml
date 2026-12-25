@@ -51,16 +51,7 @@ let temp_dir prefix =
   dir
 
 let cleanup_dir path =
-  let rec rm target =
-    if Sys.file_exists target then
-      if Sys.is_directory target then begin
-        Sys.readdir target
-        |> Array.iter (fun name -> rm (Filename.concat target name));
-        Unix.rmdir target
-      end
-      else Unix.unlink target
-  in
-  try rm path with _ -> ()
+  try Fs_compat.remove_tree path with _ -> ()
 
 let make_meta ?(name = "keeper-completion-trust") () =
   match

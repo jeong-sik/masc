@@ -22,19 +22,9 @@ let published_dos_answer ~since =
       (fun {Dos_lane.count;incarnation} -> {Routes.count;incarnation})
       (Dos_lane.current_publication ()))
 
-let remove_tree path =
-  let rec go path =
-    if (Unix.lstat path).Unix.st_kind = Unix.S_DIR then begin
-      Array.iter (fun name -> go (Filename.concat path name)) (Sys.readdir path);
-      Unix.rmdir path
-    end
-    else Unix.unlink path
-  in
-  go path
-
 let with_dir prefix f =
   let dir = Filename.temp_dir prefix "" in
-  Fun.protect ~finally:(fun () -> remove_tree dir) (fun () -> f dir)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () -> f dir)
 
 let eject_if_loaded () =
   match Lane.eject () with

@@ -33,13 +33,6 @@ let checkpoint () =
     cache_system_prompt = false; context = Agent_core.Context.create_sync ();
     pending_input = None; working_context = None }
 
-let rec remove path =
-  match Unix.lstat path with
-  | {Unix.st_kind = Unix.S_DIR; _} ->
-    Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | _ -> Unix.unlink path
-
 let run_program root executable args =
   let stdout_path = Filename.concat root "inspect.stdout" in
   let stderr_path = Filename.concat root "inspect.stderr" in
@@ -88,7 +81,7 @@ let test_canonical_objects () =
     Unix.unlink root;
     Unix.mkdir root 0o700;
     let root = Unix.realpath root in
-    Fun.protect ~finally:(fun () -> remove root) (fun () ->
+    Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) (fun () ->
       let workspace = Workspace.default_config root in
       ignore (Workspace.init workspace ~agent_name:(Some "checkpoint-inspection-test"));
       let meta = Masc_test_deps.meta_of_json_fixture

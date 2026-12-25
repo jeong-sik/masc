@@ -21,16 +21,6 @@ let with_env key value f =
       f ())
 ;;
 
-let rec rm_rf path =
-  if Sys.file_exists path then
-    if Sys.is_directory path then begin
-      Sys.readdir path
-      |> Array.iter (fun name -> rm_rf (Filename.concat path name));
-      Unix.rmdir path
-    end
-    else Sys.remove path
-;;
-
 let with_temp_dir f =
   let dir =
     Filename.concat
@@ -39,7 +29,7 @@ let with_temp_dir f =
          (Random.bits ()))
   in
   Unix.mkdir dir 0o700;
-  Fun.protect ~finally:(fun () -> rm_rf dir) (fun () -> f dir)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () -> f dir)
 ;;
 
 let ps p = Discord_gateway_state.trigger_policy_to_string p

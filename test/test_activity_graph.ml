@@ -8,21 +8,10 @@ let test_dir () =
   Unix.mkdir tmp 0o755;
   tmp
 
-let cleanup_dir dir =
-  let rec rm path =
-    if Sys.file_exists path then
-      if Sys.is_directory path then begin
-        Sys.readdir path |> Array.iter (fun name -> rm (Filename.concat path name));
-        Unix.rmdir path
-      end else
-        Sys.remove path
-  in
-  rm dir
-
 let with_config f =
   let dir = test_dir () in
   Fun.protect
-    ~finally:(fun () -> cleanup_dir dir)
+    ~finally:(fun () -> Fs_compat.remove_tree dir)
     (fun () ->
       let config = Lib.Workspace.default_config dir in
       f config)

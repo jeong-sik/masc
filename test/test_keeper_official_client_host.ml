@@ -733,16 +733,7 @@ let test_image_result_stores_an_artifact_handle_for_a_text_only_model () =
     let base_path = Filename.temp_dir "official-image-store-" "" in
     Fun.protect
       ~finally:(fun () ->
-        let rec rm path =
-          match Unix.lstat path with
-          | { Unix.st_kind = Unix.S_DIR; _ } ->
-            Sys.readdir path
-            |> Array.iter (fun name -> rm (Filename.concat path name));
-            Unix.rmdir path
-          | _ -> Sys.remove path
-          | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-        in
-        rm base_path)
+        Fs_compat.remove_tree base_path)
       (fun () ->
         let tool, _terminal_error = one_dynamic_tool
           ~accepts_image_input:false

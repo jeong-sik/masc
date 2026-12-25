@@ -294,7 +294,7 @@ let test_agent_core_interleaving_matches_masc_receipt_and_progress_facts () =
            receipt_details);
       let base_dir = temp_base_path "gate-keeper-agent_core-masc-interleaving" in
       Fun.protect
-        ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+        ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
         (fun () ->
            let keeper_name = "interleave-keeper" in
            let trace_id = "trace-agent_core-masc-interleaving" in
@@ -439,7 +439,7 @@ let test_keeper_stream_bridge_terminalizes_superseded_attempt_tool () =
   let open Agent_core.Types in
   let base_dir = temp_base_path "gate-keeper-stream-attempt-boundary" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
        let redact_text text = text in
        let first =
@@ -493,7 +493,7 @@ let test_keeper_stream_bridge_preserves_authoritative_attempt_tool () =
   let open Agent_core.Types in
   let base_dir = temp_base_path "gate-keeper-stream-sealed-attempt-boundary" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
        let redact_text text = text in
        let translate state event =
@@ -525,7 +525,7 @@ let test_keeper_stream_bridge_does_not_requarantine_failed_attempt_tool () =
   let open Agent_core.Types in
   let base_dir = temp_base_path "gate-keeper-stream-failed-attempt-boundary" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
        let redact_text text = text in
        let translate state event =
@@ -580,7 +580,7 @@ let test_keeper_stream_bridge_freezes_late_events_after_incomplete () =
   let open Agent_core.Types in
   let base_dir = temp_base_path "gate-keeper-stream-incomplete-late-events" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
        let redact_text text = text in
        let translate ~stream_scope state event =
@@ -672,7 +672,7 @@ let test_keeper_stream_bridge_terminal_quarantine_is_write_once () =
   let open Agent_core.Types in
   let base_dir = temp_base_path "gate-keeper-stream-terminal-quarantine" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
        let redact_text text = text in
        let translate state event =
@@ -720,7 +720,7 @@ let test_keeper_stream_bridge_quarantines_transport_failed_scope () =
   let open Agent_core.Types in
   let base_dir = temp_base_path "gate-keeper-stream-transport-failure" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
        let redact_text text = text in
        let run events =
@@ -788,7 +788,7 @@ let test_keeper_stream_bridge_reports_an_incomplete_stream_only_when_one_was_ope
   let open Agent_core.Types in
   let base_dir = temp_base_path "gate-keeper-stream-none-open" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
        let redact_text text = text in
        let run events =
@@ -865,7 +865,7 @@ let test_keeper_stream_bridge_reports_a_stream_left_open_at_an_attempt_boundary 
   let open Agent_core.Types in
   let base_dir = temp_base_path "gate-keeper-stream-left-open" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
        let redact_text text = text in
        let run events =
@@ -1172,7 +1172,7 @@ let test_keeper_stream_bridge_isolates_tool_blocks_across_messages () =
      alone does not mint it. *)
   let events =
     let base_dir = temp_base_path "gate-keeper-stream-scope" in
-    Fun.protect ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    Fun.protect ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
       (fun () ->
          let redact_text text = text in
          let scoped_events =
@@ -1277,7 +1277,7 @@ let report_its_result stream =
 let test_turn_stream_publishes_nothing_after_it_closed () =
   let open Agent_core.Types in
   let base_dir = temp_base_path "gate-keeper-closed-stream" in
-  Fun.protect ~finally:(fun () -> try remove_tree base_dir with _ -> ()) (fun () ->
+  Fun.protect ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ()) (fun () ->
     Eio_main.run @@ fun _env ->
     let keeper_name = "closed-stream-keeper" in
     let published = ref [] in
@@ -1301,7 +1301,7 @@ let test_turn_stream_publishes_nothing_after_it_closed () =
 
 let test_turn_stream_shows_what_a_call_made_behind_its_result () =
   let base_dir = temp_base_path "gate-keeper-made-attachments" in
-  Fun.protect ~finally:(fun () -> try remove_tree base_dir with _ -> ()) (fun () ->
+  Fun.protect ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ()) (fun () ->
     Eio_main.run @@ fun _env ->
     let keeper_name = "made-attachments-keeper" in
     let published = ref [] in
@@ -1332,7 +1332,7 @@ exception Turn_stopped
    call that ran waits behind it. The rows of the stopped turn name that run. *)
 let test_turn_stream_keeps_a_result_that_waited_while_the_turn_stopped () =
   let base_dir = temp_base_path "gate-keeper-stopped-turn" in
-  Fun.protect ~finally:(fun () -> try remove_tree base_dir with _ -> ()) (fun () ->
+  Fun.protect ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ()) (fun () ->
     Eio_main.run @@ fun _env ->
     let keeper_name = "stopped-turn-keeper" in
     let written, finish_writing = Eio.Promise.create () in
@@ -1366,7 +1366,7 @@ let test_turn_stream_keeps_a_result_that_waited_while_the_turn_stopped () =
 
 let test_turn_stream_names_a_result_of_a_call_it_never_saw () =
   let base_dir = temp_base_path "gate-keeper-unknown-result" in
-  Fun.protect ~finally:(fun () -> try remove_tree base_dir with _ -> ()) (fun () ->
+  Fun.protect ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ()) (fun () ->
     Eio_main.run @@ fun _env ->
     let keeper_name = "unknown-result-keeper" in
     let published = ref [] in

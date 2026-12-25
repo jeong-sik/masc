@@ -17,15 +17,6 @@ module Unread = Masc.Keeper_unread_turn_bundles
 let string_ok = function Ok value -> value | Error detail -> fail detail
 let store_ok = function Ok value -> value | Error error -> fail (Keeper_chat_operation_store.error_to_string error)
 
-let rec remove_tree path =
-  match Unix.lstat path with
-  | { Unix.st_kind = Unix.S_DIR; _ } ->
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | { Unix.st_kind = (Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK); _ } ->
-    Sys.remove path
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-
 let rec mkdir_p path =
   if not (Sys.file_exists path) then (mkdir_p (Filename.dirname path); Unix.mkdir path 0o755)
 
@@ -35,7 +26,7 @@ let write path contents =
 
 let with_root f =
   let root = Filename.temp_dir "checkpoint-object-sweep-" "" in
-  Fun.protect ~finally:(fun () -> remove_tree root) (fun () -> f root)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) (fun () -> f root)
 
 let session_dir root session_id =
   Filename.concat (Masc.Keeper_fs.session_store_path_for_runtime_root root) session_id

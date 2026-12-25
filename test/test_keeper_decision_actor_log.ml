@@ -39,15 +39,7 @@ let with_temp_dir f =
   Unix.mkdir base 0o755;
   Fun.protect
     ~finally:(fun () ->
-      let rec rm_rf path =
-        if Sys.file_exists path then
-          if Sys.is_directory path then (
-            Sys.readdir path
-            |> Array.iter (fun name -> rm_rf (Filename.concat path name));
-            Unix.rmdir path
-          ) else Sys.remove path
-      in
-      rm_rf base)
+      Fs_compat.remove_tree base)
     (fun () -> f base)
 
 let loopback_request_authority () =

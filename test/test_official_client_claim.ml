@@ -23,16 +23,9 @@ let frontier : Store.context_frontier =
 ;;
 
 let in_workspace test () =
-  let rec remove path =
-    if Sys.is_directory path
-    then (
-      Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-      Sys.rmdir path)
-    else Sys.remove path
-  in
   let base_path = Filename.temp_dir "masc-claim-" "" in
   Fun.protect
-    ~finally:(fun () -> remove base_path)
+    ~finally:(fun () -> Fs_compat.remove_tree base_path)
     (fun () -> Eio_main.run (fun _env -> test base_path))
 ;;
 

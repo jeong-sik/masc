@@ -3,21 +3,9 @@ let must_id raw =
   | Ok id -> id
   | Error msg -> Alcotest.failf "expected valid group id '%s': %s" raw msg
 
-let rec rm_rf path =
-  match Unix.lstat path with
-  | exception Unix.Unix_error (code, _, _) when code = Unix.ENOENT -> ()
-  | st ->
-      if st.Unix.st_kind = Unix.S_DIR then (
-        Array.iter
-          (fun entry -> rm_rf (Filename.concat path entry))
-          (Sys.readdir path);
-        Unix.rmdir path)
-      else
-        Unix.unlink path
-
 let with_temp_dir fn =
   let dir = Filename.temp_dir "masc_patchbay_test_" "" in
-  Fun.protect ~finally:(fun () -> rm_rf dir) (fun () -> fn dir)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () -> fn dir)
 
 (* The guest paths below are in operator patches, and nobody is asked whose
    Keeper one of those opens. *)

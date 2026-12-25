@@ -8,15 +8,7 @@ let with_temp_base f =
   Sys.remove path;
   Unix.mkdir path 0o700;
   let base_path = Unix.realpath path in
-  let rec remove path =
-    match Unix.lstat path with
-    | {Unix.st_kind=Unix.S_DIR;_} ->
-        Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-        Unix.rmdir path
-    | {Unix.st_kind=(Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK);_} ->
-        Unix.unlink path
-    | exception Unix.Unix_error (Unix.ENOENT,_,_) -> () in
-  Fun.protect ~finally:(fun () -> remove base_path) (fun () -> f base_path)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () -> f base_path)
 
 let with_sessions ids f =
   Fun.protect ~finally:(fun () -> List.iter Session.forget_mcp_session ids) f

@@ -41,15 +41,6 @@ let account_or_fail name =
   | Error problem -> Alcotest.failf "%S is not an account name: %s" name problem
 ;;
 
-let rec remove_tree path =
-  match Unix.lstat path with
-  | { Unix.st_kind = Unix.S_DIR; _ } ->
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | _ -> Unix.unlink path
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-;;
-
 let with_base_path f =
   let base_path =
     Filename.concat (Filename.get_temp_dir_name ())
@@ -57,7 +48,7 @@ let with_base_path f =
   in
   Unix.mkdir base_path 0o700;
   Fun.protect
-    ~finally:(fun () -> remove_tree base_path)
+    ~finally:(fun () -> Fs_compat.remove_tree base_path)
     (fun () ->
       Eio_main.run
       @@ fun env ->

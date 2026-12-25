@@ -29,24 +29,11 @@ let make_retract_args ~memory_id ~reason =
 
 let memory_id digit = "sha256:" ^ String.make 64 digit
 
-(* [lstat], not [Sys.is_directory]: a symlink to a directory outside the
-   temporary tree is removed as a link, never followed into. *)
-let rec remove_tree path =
-  match Unix.lstat path with
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-  | { Unix.st_kind = Unix.S_DIR; _ } ->
-    Sys.readdir path
-    |> Array.iter (fun name -> remove_tree (Filename.concat path name));
-    Unix.rmdir path
-  | { Unix.st_kind = Unix.S_REG | S_LNK | S_CHR | S_BLK | S_FIFO | S_SOCK; _ } ->
-    Unix.unlink path
-;;
-
 let with_temp_dir f =
   let dir = Filename.temp_file "keeper-memory-write-" ".tmp" in
   Sys.remove dir;
   Unix.mkdir dir 0o700;
-  Fun.protect ~finally:(fun () -> remove_tree dir) (fun () -> f dir)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () -> f dir)
 ;;
 
 let with_env name value f =

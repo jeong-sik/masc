@@ -30,17 +30,9 @@ let the_agent () =
   | Some agent -> agent
   | None -> fail "the agent was not started"
 
-let rec remove_tree path =
-  match (Unix.lstat path).Unix.st_kind with
-  | Unix.S_DIR ->
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | _ -> Unix.unlink path
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-
 let with_temp_dir f =
   let dir = Filename.temp_dir "masc-guest-socket-" "" in
-  Fun.protect ~finally:(fun () -> remove_tree dir) (fun () -> f dir)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () -> f dir)
 
 let start_agent dir =
   let root = Filename.concat dir "root" in
@@ -796,7 +788,7 @@ let () =
   at_exit (fun () ->
     (try Unix.kill pid Sys.sigkill with Unix.Unix_error _ -> ());
     (try ignore (Unix.waitpid [] pid) with Unix.Unix_error _ -> ());
-    remove_tree dir);
+    Fs_compat.remove_tree dir);
   run ~argv:[| Sys.argv.(0) |] "keeper guest socket"
     [ ( "hello"
       , [ test_case "the refusal checks every fact" `Quick test_refusal_checks_every_fact ] )

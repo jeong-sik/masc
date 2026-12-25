@@ -281,17 +281,6 @@ let temp_base_path prefix =
     (Filename.get_temp_dir_name ())
     (Printf.sprintf "%s-%d-%d" prefix (Unix.getpid ()) (Random.bits ()))
 
-let rec remove_tree path =
-  if Sys.file_exists path
-  then
-    if Sys.is_directory path
-    then begin
-      Sys.readdir path
-      |> Array.iter (fun name -> remove_tree (Filename.concat path name));
-      Unix.rmdir path
-    end
-    else Sys.remove path
-
 let write_journal ~base_dir ~keeper_name ~operation_id events =
   let journal = L.open_journal ~base_dir ~keeper_name ~operation_id () in
   List.mapi
@@ -333,7 +322,7 @@ let write_store_rows ~base_dir ~keeper_name ~delivery_key =
 let test_audit_operation_match () =
   let base_dir = temp_base_path "keeper-chat-journal-audit" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
        let keeper_name = "audit-keeper" in
        let operation_id = "op-1" in
@@ -349,7 +338,7 @@ let test_audit_operation_match () =
 
 let test_audit_reply_followed_by_settled_failure () =
   let base_dir = temp_base_path "keeper-chat-audit-settled-failure" in
-  Fun.protect ~finally:(fun () -> remove_tree base_dir) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_dir) (fun () ->
     let keeper_name = "audit-failed-keeper" and operation_id = "op-host-rejected" in
     let delivery_key = delivery_key_of operation_id in
     write_store_rows ~base_dir ~keeper_name ~delivery_key;
@@ -371,7 +360,7 @@ let operation_id_of s =
 
 let test_audit_batched_follower_interrupted_after_tools () =
   let base_dir = temp_base_path "keeper-chat-audit-batch-follower" in
-  Fun.protect ~finally:(fun () -> remove_tree base_dir) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_dir) (fun () ->
     let keeper_name = "batch-follower-keeper" in
     let follower_op = "kmsg-follower-1" in
     let leader_op = "kmsg-leader-1" in
@@ -436,7 +425,7 @@ let test_audit_batched_follower_interrupted_after_tools () =
 
 let test_audit_resumed_operation_native_tool_rows () =
   let base_dir = temp_base_path "keeper-chat-audit-resumed-native" in
-  Fun.protect ~finally:(fun () -> remove_tree base_dir) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_dir) (fun () ->
     let keeper_name = "resumed-keeper" in
     let op_str = "kmsg-resumed-1" in
     let op_req =
@@ -492,7 +481,7 @@ let test_audit_resumed_operation_native_tool_rows () =
 let test_audit_operation_missing_journal () =
   let base_dir = temp_base_path "keeper-chat-journal-audit-missing" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
        Alcotest.(check verdict)
          "fail-open append may never have created the file"
@@ -502,7 +491,7 @@ let test_audit_operation_missing_journal () =
 let test_audit_operation_corrupt_journal () =
   let base_dir = temp_base_path "keeper-chat-journal-audit-corrupt" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
        let path = L.journal_path ~base_dir ~keeper_name:"k" ~operation_id:"op-bad" in
        Fs_compat.mkdir_p (Filename.dirname path);
@@ -516,7 +505,7 @@ let test_audit_operation_corrupt_journal () =
 
 let test_audit_operation_unsupported_epoch () =
   let base_dir = temp_base_path "keeper-chat-journal-audit-epoch" in
-  Fun.protect ~finally:(fun () -> remove_tree base_dir) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_dir) (fun () ->
     let path = L.journal_path ~base_dir ~keeper_name:"k" ~operation_id:"old" in
     Fs_compat.mkdir_p (Filename.dirname path);
     let channel = open_out_bin path in
@@ -532,7 +521,7 @@ let test_audit_operation_unsupported_epoch () =
 let test_audit_operation_store_unreadable () =
   let base_dir = temp_base_path "keeper-chat-journal-audit-store" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
        let keeper_name = "store-keeper" in
        let operation_id = "op-store" in
@@ -591,7 +580,7 @@ let sweep ?(audited = Audit.Audited.empty) ~liveness base_dir =
 let test_sweep_reads_by_registry_liveness_not_file_age () =
   let base_dir = temp_base_path "keeper-chat-journal-audit-liveness" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
        let keeper_name = "sweep-keeper" in
        let operation_id = "op-live" in
@@ -640,7 +629,7 @@ let pool_jobs_named suffix =
 let test_sweep_walks_on_the_pool_and_asks_liveness_here () =
   let base_dir = temp_base_path "keeper-chat-journal-audit-pool" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
        let keeper_name = "pool-keeper" in
        let operation_id = "op-pool" in
@@ -675,7 +664,7 @@ let test_sweep_walks_on_the_pool_and_asks_liveness_here () =
 let test_sweep_audits_each_operation_once () =
   let base_dir = temp_base_path "keeper-chat-journal-audit-once" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
        let keeper_name = "once-keeper" in
        let operation_id = "op-once" in
@@ -696,7 +685,7 @@ let test_sweep_audits_each_operation_once () =
 let test_sweep_reports_unanswered_registry_and_retries () =
   let base_dir = temp_base_path "keeper-chat-journal-audit-unanswered" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
        let keeper_name = "fenced-keeper" in
        let operation_id = "op-fenced" in
@@ -729,7 +718,7 @@ let test_sweep_reports_unanswered_registry_and_retries () =
 let test_sweep_reports_unreadable_journal () =
   let base_dir = temp_base_path "keeper-chat-journal-audit-unreadable" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
        let keeper_name = "eacces-keeper" in
        let operation_id = "op-eacces" in
@@ -760,7 +749,7 @@ let test_sweep_reports_unreadable_journal () =
 let test_sweep_skips_non_canonical_stem () =
   let base_dir = temp_base_path "keeper-chat-journal-audit-noncanonical" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
        let keeper_name = "nc-keeper" in
        let dir =

@@ -54,13 +54,7 @@ let with_session f =
     Unix.mkdir root 0o700;
     let session_dir = Filename.concat root "session" in
     Unix.mkdir session_dir 0o700;
-    let rec remove path = match Unix.lstat path with
-      | { Unix.st_kind = Unix.S_DIR; _ } ->
-          Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-          Unix.rmdir path
-      | _ -> Unix.unlink path
-    in
-    Fun.protect ~finally:(fun () -> remove root) (fun () -> f session_dir))
+    Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) (fun () -> f session_dir))
 
 let accepted marker =
   let checkpoint = make_checkpoint ~session_id:"session" ~turn_count:1 ~marker in

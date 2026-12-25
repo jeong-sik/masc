@@ -92,15 +92,6 @@ let temp_dir prefix =
   Unix.realpath path
 ;;
 
-let rec rm_rf path =
-  match Unix.lstat path with
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-  | stat when stat.Unix.st_kind = Unix.S_DIR ->
-    Sys.readdir path |> Array.iter (fun entry -> rm_rf (Filename.concat path entry));
-    Unix.rmdir path
-  | _ -> Unix.unlink path
-;;
-
 let with_eio_env f =
   Eio_main.run
   @@ fun env ->
@@ -316,7 +307,7 @@ let test_keeper_msg_async_request_id_collision_uses_reservation_index () =
   Fun.protect
     ~finally:(fun () ->
       Keeper_msg_async.For_testing.clear ();
-      rm_rf base_path)
+      Fs_compat.remove_tree base_path)
     (fun () ->
        Eio.Switch.run
        @@ fun sw ->
@@ -449,7 +440,7 @@ let test_keeper_msg_async_initial_post_publish_failure_rolls_back () =
   @@ fun _env ->
   let base_path = temp_dir "keeper-msg-initial-rollback-" in
   Fun.protect
-    ~finally:(fun () -> rm_rf base_path)
+    ~finally:(fun () -> Fs_compat.remove_tree base_path)
     (fun () ->
        refused_submission
          ~request_ops:
@@ -468,7 +459,7 @@ let test_keeper_msg_async_refused_run_whose_record_stays_never_started () =
   @@ fun _env ->
   let base_path = temp_dir "keeper-msg-initial-uncertain-" in
   Fun.protect
-    ~finally:(fun () -> rm_rf base_path)
+    ~finally:(fun () -> Fs_compat.remove_tree base_path)
     (fun () ->
        refused_submission
          ~request_ops:
@@ -498,7 +489,7 @@ let test_keeper_msg_async_running_write_failure_starts_no_command () =
   let clock = Eio.Stdenv.clock env in
   let base_path = temp_dir "keeper-msg-running-write-failure-" in
   Fun.protect
-    ~finally:(fun () -> rm_rf base_path)
+    ~finally:(fun () -> Fs_compat.remove_tree base_path)
     (fun () ->
        let payload_writes = Atomic.make 0 in
        let worker_ran = Atomic.make false in
@@ -671,7 +662,7 @@ let test_keeper_msg_async_closed_run_leaves_only_its_end_record () =
 let test_keeper_msg_async_rejects_oversized_request_id () =
   let base_path = temp_dir "keeper-msg-id-limit-" in
   Fun.protect
-    ~finally:(fun () -> rm_rf base_path)
+    ~finally:(fun () -> Fs_compat.remove_tree base_path)
     (fun () ->
        let max_id = String.make 128 'a' in
        let too_long = String.make 129 'a' in
@@ -759,8 +750,8 @@ let test_keeper_msg_async_exact_load_rejects_outside_symlink_records () =
   let outside = temp_dir "keeper-msg-record-symlink-outside-" in
   Fun.protect
     ~finally:(fun () ->
-      rm_rf base_path;
-      rm_rf outside)
+      Fs_compat.remove_tree base_path;
+      Fs_compat.remove_tree outside)
     (fun () ->
        [ Active_record; Terminal_record ]
        |> List.iteri (fun index location ->
@@ -816,7 +807,7 @@ let test_keeper_msg_async_recover_ends_by_what_the_open_record_says () =
   @@ fun _env ->
   let base_path = temp_dir "keeper-msg-active-running-" in
   Fun.protect
-    ~finally:(fun () -> rm_rf base_path)
+    ~finally:(fun () -> Fs_compat.remove_tree base_path)
     (fun () ->
        let queued = "kmsg_open_queued_0_0" in
        let running = "kmsg_open_running_0_0" in
@@ -851,7 +842,7 @@ let test_keeper_msg_async_saved_end_is_what_a_pass_tells () =
   @@ fun _env ->
   let base_path = temp_dir "keeper-msg-stale-active-" in
   Fun.protect
-    ~finally:(fun () -> rm_rf base_path)
+    ~finally:(fun () -> Fs_compat.remove_tree base_path)
     (fun () ->
        let request_id = "kmsg_stale_active_0_0" in
        write_request_record
@@ -891,7 +882,7 @@ let test_keeper_msg_async_preserves_mismatched_nonterminal_source_identity () =
   @@ fun _env ->
   let base_path = temp_dir "keeper-msg-source-identity-conflict-" in
   Fun.protect
-    ~finally:(fun () -> rm_rf base_path)
+    ~finally:(fun () -> Fs_compat.remove_tree base_path)
     (fun () ->
        let request_id = "kmsg_source_identity_conflict_0_0" in
        write_request_record
@@ -932,7 +923,7 @@ let test_keeper_msg_async_reports_json_directory_as_record_error () =
   @@ fun _env ->
   let base_path = temp_dir "keeper-msg-record-directory-" in
   Fun.protect
-    ~finally:(fun () -> rm_rf base_path)
+    ~finally:(fun () -> Fs_compat.remove_tree base_path)
     (fun () ->
        let request_id = "kmsg_record_directory_0_0" in
        let path =
@@ -952,7 +943,7 @@ let test_keeper_msg_async_recovery_excludes_terminal_history () =
   @@ fun _env ->
   let base_path = temp_dir "keeper-msg-terminal-excluded-" in
   Fun.protect
-    ~finally:(fun () -> rm_rf base_path)
+    ~finally:(fun () -> Fs_compat.remove_tree base_path)
     (fun () ->
        let request_id = "kmsg_terminal_history_0_0" in
        write_request_record
@@ -988,7 +979,7 @@ let test_keeper_msg_async_recovers_current_staging_files () =
   @@ fun _env ->
   let base_path = temp_dir "keeper-msg-current-staging-" in
   Fun.protect
-    ~finally:(fun () -> rm_rf base_path)
+    ~finally:(fun () -> Fs_compat.remove_tree base_path)
     (fun () ->
        let staging =
          Keeper_msg_async.For_testing.atomic_staging_dir ~base_path
@@ -1021,8 +1012,8 @@ let test_keeper_msg_async_recovery_rejects_linked_request_root () =
        | { Unix.st_kind = Unix.S_LNK; _ } -> Unix.unlink linked_masc
        | _ -> ()
        | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ());
-      rm_rf base_path;
-      rm_rf outside)
+      Fs_compat.remove_tree base_path;
+      Fs_compat.remove_tree outside)
     (fun () ->
        Fs_compat.mkdir_p (Filename.concat outside ".masc");
        Unix.symlink (Filename.concat outside ".masc") linked_masc;
@@ -1075,8 +1066,8 @@ let test_keeper_persistence_ready_rejects_second_preparation () =
   Fun.protect
     ~finally:(fun () ->
       Server_bootstrap_loops.For_testing.reset_keeper_persistence_lifecycle ();
-      rm_rf base_a;
-      rm_rf base_b)
+      Fs_compat.remove_tree base_a;
+      Fs_compat.remove_tree base_b)
     (fun () ->
        Server_bootstrap_loops.For_testing.reset_keeper_persistence_lifecycle ();
        let config_a = Workspace.default_config base_a in
@@ -1125,7 +1116,7 @@ let test_keeper_persistence_canonical_start_token_is_affine () =
   Fun.protect
     ~finally:(fun () ->
       Server_bootstrap_loops.For_testing.reset_keeper_persistence_lifecycle ();
-      rm_rf parent)
+      Fs_compat.remove_tree parent)
     (fun () ->
        Server_bootstrap_loops.For_testing.reset_keeper_persistence_lifecycle ();
        let canonical_config = Workspace.default_config (Unix.realpath real_a) in
@@ -1254,8 +1245,8 @@ let test_keeper_persistence_claim_is_one_shot_for_process () =
   Fun.protect
     ~finally:(fun () ->
       Server_bootstrap_loops.For_testing.reset_keeper_persistence_lifecycle ();
-      rm_rf base_a;
-      rm_rf base_b)
+      Fs_compat.remove_tree base_a;
+      Fs_compat.remove_tree base_b)
     (fun () ->
        Server_bootstrap_loops.For_testing.reset_keeper_persistence_lifecycle ();
        let config_a = Workspace.default_config base_a in
@@ -1306,7 +1297,7 @@ let test_keeper_msg_async_rejects_v2_record_without_compatibility () =
   @@ fun _env ->
   let base_path = temp_dir "keeper-msg-reject-v2-" in
   Fun.protect
-    ~finally:(fun () -> rm_rf base_path)
+    ~finally:(fun () -> Fs_compat.remove_tree base_path)
     (fun () ->
        let request_id = "kmsg_unsupported_v2_0_0" in
        write_disk_record
@@ -1349,7 +1340,7 @@ let test_keeper_msg_async_load_record_absent_id () =
   @@ fun _env ->
   let base_path = temp_dir "keeper-msg-load-absent-" in
   Fun.protect
-    ~finally:(fun () -> rm_rf base_path)
+    ~finally:(fun () -> Fs_compat.remove_tree base_path)
     (fun () ->
        match
          Keeper_msg_async.For_testing.load_record
@@ -1368,7 +1359,7 @@ let test_keeper_msg_async_load_record_corrupt_json_is_unreadable () =
   @@ fun _env ->
   let base_path = temp_dir "keeper-msg-load-corrupt-" in
   Fun.protect
-    ~finally:(fun () -> rm_rf base_path)
+    ~finally:(fun () -> Fs_compat.remove_tree base_path)
     (fun () ->
        let request_id = "kmsg_corrupt_0_0" in
        write_disk_record ~base_path ~request_id "{ this is not json";
@@ -1394,7 +1385,7 @@ let test_keeper_msg_async_load_record_missing_status_is_unreadable () =
   @@ fun _env ->
   let base_path = temp_dir "keeper-msg-load-missing-status-" in
   Fun.protect
-    ~finally:(fun () -> rm_rf base_path)
+    ~finally:(fun () -> Fs_compat.remove_tree base_path)
     (fun () ->
        let request_id = "kmsg_missing_status_0_0" in
        write_disk_record
@@ -1426,7 +1417,7 @@ let test_keeper_msg_async_load_record_unknown_status_is_unreadable () =
   @@ fun _env ->
   let base_path = temp_dir "keeper-msg-load-unknown-status-" in
   Fun.protect
-    ~finally:(fun () -> rm_rf base_path)
+    ~finally:(fun () -> Fs_compat.remove_tree base_path)
     (fun () ->
        let request_id = "kmsg_unknown_status_0_0" in
        write_disk_record
@@ -1459,7 +1450,7 @@ let test_keeper_msg_async_rejects_filename_request_id_mismatch () =
   @@ fun _env ->
   let base_path = temp_dir "keeper-msg-load-id-mismatch-" in
   Fun.protect
-    ~finally:(fun () -> rm_rf base_path)
+    ~finally:(fun () -> Fs_compat.remove_tree base_path)
     (fun () ->
        let request_id = "kmsg_filename_id_0_0" in
        write_disk_record

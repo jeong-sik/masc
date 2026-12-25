@@ -8,15 +8,6 @@ let served = { Precondition.base_path = "/srv/work"; masc_root = "/srv/work/.mas
 let other_base_path = "/srv/other"
 let routed_path = "/workspace-precondition-probe"
 
-let rec remove_tree path =
-  match Unix.lstat path with
-  | { Unix.st_kind = Unix.S_DIR; _ } ->
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | _ -> Unix.unlink path
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-;;
-
 (* A decision as a client tells it apart: the refusal code, or whether the
    request goes on. *)
 let label = function
@@ -211,7 +202,7 @@ let test_health_and_the_check_name_the_same_workspace_after_a_retarget () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let root = Filename.temp_dir "workspace-retarget" "" in
-  Fun.protect ~finally:(fun () -> Fs_compat.clear_fs (); remove_tree root) @@ fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.clear_fs (); Fs_compat.remove_tree root) @@ fun () ->
   let first = Filename.concat root "first" and second = Filename.concat root "second" in
   List.iter
     (fun dir ->
@@ -438,7 +429,7 @@ let check_entry exchange () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base_path = Filename.temp_dir "workspace-precondition" "" in
-  Fun.protect ~finally:(fun () -> Fs_compat.clear_fs (); remove_tree base_path) @@ fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.clear_fs (); Fs_compat.remove_tree base_path) @@ fun () ->
   with_server_state ~base_path @@ fun () ->
   let reported = health_workspace () in
   List.iter

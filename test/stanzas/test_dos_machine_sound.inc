@@ -6,4 +6,4 @@
  (name test_dos_machine_sound)
  (modules test_dos_machine_sound)
  (libraries alcotest unix masc.dos_lane masc.machine_configuration masc.machine_checkpoint
-  masc.agent_core.digest ocaml-dos.dosmachine ocaml-dos.cpu86core))
+  masc.agent_core.digest ocaml-dos.dosmachine ocaml-dos.cpu86core masc.fs_compat))

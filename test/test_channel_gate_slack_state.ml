@@ -385,19 +385,10 @@ let with_app_directory f =
       (Printf.sprintf "masc-slack-app-crud-%d-%d" (Unix.getpid ()) (Random.bits ()))
   in
   Unix.mkdir base_path 0o755;
-  let rec rm_rf path =
-    match Unix.lstat path with
-    | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-    | st ->
-      if st.Unix.st_kind = Unix.S_DIR then (
-        Sys.readdir path |> Array.iter (fun name -> rm_rf (Filename.concat path name));
-        Unix.rmdir path)
-      else Unix.unlink path
-  in
   Fun.protect
     ~finally:(fun () ->
       Slack_apps.set_keeper_apps ~folder_problems:[] [];
-      rm_rf base_path)
+      Fs_compat.remove_tree base_path)
     (fun () -> f base_path)
 
 let app_config base_path : Workspace_utils.config =
@@ -585,13 +576,6 @@ let test_connector_credentials_store_0600_redaction_and_no_echo () =
     Unix.mkdir p 0o700;
     p
   in
-  let rec rm_rf path =
-    if Sys.file_exists path then
-      if Sys.is_directory path then (
-        Array.iter (fun n -> rm_rf (Filename.concat path n)) (Sys.readdir path);
-        Unix.rmdir path)
-      else Sys.remove path
-  in
   let prev_slack_state = Env_config_slack.connector_state () in
   let prev_discord_state = Env_config_discord.connector_state () in
   let prev_telegram_state = Env_config_telegram.connector_state () in
@@ -607,7 +591,7 @@ let test_connector_credentials_store_0600_redaction_and_no_echo () =
       Env_config_imessage.configure_connector prev_imessage_state;
       Env_config_imessage.configure_runtime_config prev_imessage_cfg;
       Slack_apps.set_keeper_apps ~folder_problems:[] [];
-      rm_rf base_path)
+      Fs_compat.remove_tree base_path)
     (fun () ->
        Env_config_slack.configure_connector Env_config_slack.Enabled;
        Env_config_discord.configure_connector Env_config_discord.Enabled;

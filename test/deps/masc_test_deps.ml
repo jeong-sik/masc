@@ -695,16 +695,7 @@ let cleanup_test_workspace dir =
      link to a directory would make [Sys.readdir] enumerate the *target* and
      this loop delete entries outside the workspace. [S_LNK] falls through to
      [Sys.remove], which unlinks the link itself. *)
-  let rec rm_rf path =
-    match Unix.lstat path with
-    | exception Unix.Unix_error ((Unix.ENOENT | Unix.ENOTDIR), _, _) -> ()
-    | { Unix.st_kind = Unix.S_DIR; _ } ->
-      Array.iter (fun f -> rm_rf (Filename.concat path f)) (Sys.readdir path);
-      Unix.rmdir path
-    | { Unix.st_kind = (Unix.S_REG | S_CHR | S_BLK | S_LNK | S_FIFO | S_SOCK); _ } ->
-      Sys.remove path
-  in
-  try rm_rf dir with _ -> ()
+  try Fs_compat.remove_tree dir with _ -> ()
 
 (** Run a test callback with a fresh, inventoried publication-recovery registry.
     Existing startup state is rejected instead of duplicating the production

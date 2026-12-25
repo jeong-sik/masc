@@ -119,14 +119,7 @@ let with_session_root f =
   let root = Filename.temp_file "bench-keeper-checkpoint" "" in
   Unix.unlink root;
   Unix.mkdir root 0o700;
-  let rec remove path =
-    match Unix.lstat path with
-    | { Unix.st_kind = Unix.S_DIR; _ } ->
-      Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-      Unix.rmdir path
-    | _ -> Unix.unlink path
-  in
-  Fun.protect ~finally:(fun () -> remove root) (fun () -> f root)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) (fun () -> f root)
 
 let parse_case spec =
   match String.split_on_char ':' spec with

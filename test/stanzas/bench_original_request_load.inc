@@ -6,4 +6,4 @@
 (executable
  (name bench_original_request_load)
  (modules bench_original_request_load)
- (libraries masc masc.masc_core eio eio_main yojson unix))
+ (libraries masc masc.masc_core eio eio_main yojson unix masc.fs_compat))

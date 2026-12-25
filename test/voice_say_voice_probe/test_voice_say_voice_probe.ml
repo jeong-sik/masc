@@ -13,17 +13,6 @@
 
 module Voice_bridge = Masc.Voice_bridge
 
-let rm_rf path =
-  let rec go path =
-    match Sys.is_directory path with
-    | true ->
-      Array.iter (fun entry -> go (Filename.concat path entry)) (Sys.readdir path);
-      Unix.rmdir path
-    | false -> Sys.remove path
-    | exception Sys_error _ -> ()
-  in
-  go path
-
 let base =
   let path = Filename.temp_file "masc-voice-say-voice-probe-" "" in
   Sys.remove path;
@@ -113,7 +102,7 @@ let () =
   write runtime_toml voice_section;
   Adopted_workspace.adopt base;
   Unix.putenv "PATH" (bin ^ ":/bin");
-  at_exit (fun () -> rm_rf base)
+  at_exit (fun () -> Fs_compat.remove_tree base)
 
 let probe ?agent_id ~lists () =
   write ~perm:0o755 (Filename.concat bin "say") (say_script ~lists);

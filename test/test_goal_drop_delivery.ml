@@ -3,12 +3,6 @@ open Alcotest
 module Goals = Masc.Workspace_goals
 module Hooks = Workspace_hooks
 
-let rec remove_tree path =
-  if Sys.is_directory path then (
-    Sys.readdir path |> Array.iter (fun name -> remove_tree (Filename.concat path name));
-    Unix.rmdir path)
-  else Sys.remove path
-
 let config_at path =
   let config = Workspace_utils.default_config_uncached path in
   Fs_compat.mkdir_p (Workspace_utils.masc_dir config);
@@ -26,7 +20,7 @@ let with_workspace run =
     (fun _ ~goal_id:_ -> incr abandoned) in
   Fun.protect ~finally:(fun () ->
     Atomic.set Hooks.goal_verification_abandoned_fn old;
-    remove_tree path)
+    Fs_compat.remove_tree path)
     (fun () -> run config abandoned (Eio.Stdenv.process_mgr env))
 
 (* The fixture is written as stored state, so the audit ledger holds only

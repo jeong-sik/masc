@@ -1727,16 +1727,6 @@ let seal_admitted t ~turn ~tool_source_map =
   | Error detail -> fail detail
 ;;
 
-let rec remove_chat_fixture path =
-  match (Unix.lstat path).Unix.st_kind with
-  | Unix.S_DIR ->
-    Array.iter (fun name -> remove_chat_fixture (Filename.concat path name))
-      (Sys.readdir path);
-    Unix.rmdir path
-  | Unix.S_REG | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK ->
-    Unix.unlink path
-;;
-
 (* The 11-05 shape: three calls stream, the middle one with arguments that are
    not one JSON object. Agent Core keeps it out of the response content but
    counts it at its place, so the keeper's stream inventory and the admission
@@ -1825,7 +1815,7 @@ let test_recovered_name_seals_exact_event_and_durable_row () =
   let base_dir = Filename.temp_file "keeper-recovered-admission" "" in
   Sys.remove base_dir;
   Unix.mkdir base_dir 0o700;
-  Fun.protect ~finally:(fun () -> remove_chat_fixture base_dir) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_dir) (fun () ->
     let module Store = Masc.Keeper_chat_store in
     (match Store.append_tool_calls_result ~base_dir ~keeper_name:"recovered"
         ~tool_calls:calls () with

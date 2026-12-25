@@ -15,23 +15,13 @@ module E = Masc.Keeper_chat_events
 module D = Keeper_chat_delivery_identity
 module R = Masc.Keeper_gate_replay
 
-let rec remove_tree path =
-  if Sys.file_exists path
-  then
-    if Sys.is_directory path
-    then (
-      Sys.readdir path |> Array.iter (fun name -> remove_tree (Filename.concat path name));
-      Unix.rmdir path)
-    else Sys.remove path
-;;
-
 (* The directory exists before [f] runs: the blob store that holds the replay
    artifacts of the fixture never creates its ownership root. *)
 let with_base_dir prefix f =
   let base_dir = Filename.temp_dir (prefix ^ "-") "" in
   Fun.protect
     ~finally:(fun () ->
-      try remove_tree base_dir with
+      try Fs_compat.remove_tree base_dir with
       | Sys_error _ | Unix.Unix_error _ -> ())
     (fun () -> f base_dir)
 ;;

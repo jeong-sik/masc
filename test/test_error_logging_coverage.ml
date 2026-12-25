@@ -15,15 +15,6 @@ let make_test_dir () =
     (int_of_float (Unix.gettimeofday () *. 1_000_000.)) in
   Filename.concat (Filename.get_temp_dir_name ()) unique_id
 
-let rec rm_rf path =
-  if Sys.file_exists path then begin
-    if Sys.is_directory path then begin
-      Array.iter (fun name -> rm_rf (Filename.concat path name)) (Sys.readdir path);
-      Unix.rmdir path
-    end else
-      Unix.unlink path
-  end
-
 let with_test_workspace f =
   let dir = make_test_dir () in
   Unix.mkdir dir 0o755;
@@ -32,7 +23,7 @@ let with_test_workspace f =
   let config = Workspace.default_config dir in
   let _ = Workspace.init config ~agent_name:(Some "test-agent") in
   Fun.protect
-    ~finally:(fun () -> (try let _ = Workspace.reset config in () with _ -> ()); rm_rf dir)
+    ~finally:(fun () -> (try let _ = Workspace.reset config in () with _ -> ()); Fs_compat.remove_tree dir)
     (fun () -> f config)
 
 (* A Todo task carries no start time, so cancelling it has no duration to

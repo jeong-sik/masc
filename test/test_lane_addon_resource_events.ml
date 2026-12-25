@@ -24,12 +24,6 @@ let int key json = member key json |> Yojson.Safe.Util.to_int
 let write path bytes =
   let channel = open_out_bin path in
   Fun.protect ~finally:(fun () -> close_out channel) (fun () -> output_string channel bytes)
-let rec remove_tree path =
-  if Sys.is_directory path then begin
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  end else Sys.remove path
-
 type fake = {
   calls : (string, int) Hashtbl.t;
   stops : (string, int) Hashtbl.t;
@@ -156,7 +150,7 @@ let event_names events = String.concat "," (names events)
 let with_fixture f =
   let dir = Filename.temp_file "lane-resource-" ".fixture" in
   Sys.remove dir; Unix.mkdir dir 0o700;
-  Fun.protect ~finally:(fun () -> remove_tree dir) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () ->
     Eio_main.run (fun env ->
       Fs_compat.set_fs (Eio.Stdenv.fs env);
       Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 15. (fun () ->

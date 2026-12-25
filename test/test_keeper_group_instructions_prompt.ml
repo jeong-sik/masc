@@ -102,19 +102,11 @@ let temp_dir () =
   Unix.mkdir dir 0o755;
   dir
 
-let rec rm_rf path =
-  if Sys.file_exists path then
-    if Sys.is_directory path then begin
-      Array.iter (fun name -> rm_rf (Filename.concat path name)) (Sys.readdir path);
-      Unix.rmdir path
-    end
-    else Unix.unlink path
-
 let with_group_file f =
   let base_path = temp_dir () in
   let config_root = Config_dir_resolver.base_path_config_root ~cwd:base_path base_path in
   Fun.protect
-    ~finally:(fun () -> try rm_rf base_path with Sys_error _ | Unix.Unix_error _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_path with Sys_error _ | Unix.Unix_error _ -> ())
     (fun () ->
       Unix.mkdir (Filename.dirname config_root) 0o755;
       Unix.mkdir config_root 0o755;

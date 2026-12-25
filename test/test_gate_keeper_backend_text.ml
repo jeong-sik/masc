@@ -218,7 +218,7 @@ let rec make_dirs path =
 let test_keeper_stream_journal_and_bus_redact_a_secret_split_across_deltas () =
   let open Agent_core.Types in
   let base_dir = temp_base_path "gate-keeper-split-secret" in
-  Fun.protect ~finally:(fun () -> try remove_tree base_dir with _ -> ()) (fun () ->
+  Fun.protect ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ()) (fun () ->
     Eio_main.run @@ fun _env ->
     Eio.Switch.run @@ fun sw ->
     let keeper_name = "split-secret-keeper" in
@@ -338,7 +338,7 @@ let test_keeper_stream_bridge_terminal_text_state_is_message_scoped () =
   let terminal = MessageDelta { stop_reason = Some EndTurn; usage = None } in
   let translate_scoped scoped_events =
     let base_dir = temp_base_path "gate-keeper-terminal-text-scope" in
-    Fun.protect ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    Fun.protect ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
       (fun () ->
          List.fold_left
            (fun state (stream_scope, event) ->

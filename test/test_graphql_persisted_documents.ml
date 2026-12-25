@@ -95,13 +95,6 @@ let temp_dir () =
   Unix.mkdir dir 0o755;
   dir
 
-let rec remove path =
-  if Sys.file_exists path then
-    if Sys.is_directory path then (
-      Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-      Unix.rmdir path)
-    else Unix.unlink path
-
 (* A new file, renamed into place, so the tree's snapshot of it changes. *)
 let install_file ~assets bytes =
   let target =
@@ -121,7 +114,7 @@ let with_assets f =
   Fun.protect
     ~finally:(fun () ->
       Unix.putenv "MASC_ASSETS_DIR" (Option.value previous ~default:"");
-      remove dir)
+      Fs_compat.remove_tree dir)
     (fun () -> f ~dir ~assets)
 
 let lookup_code = function

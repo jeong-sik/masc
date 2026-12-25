@@ -29,15 +29,7 @@ let with_temp_dir prefix f =
   let dir = Filename.temp_file prefix "" in
   Sys.remove dir;
   Unix.mkdir dir 0o700;
-  let rec rm path =
-    match Unix.lstat path with
-    | { Unix.st_kind = Unix.S_DIR; _ } ->
-      Array.iter (fun entry -> rm (Filename.concat path entry)) (Sys.readdir path);
-      Unix.rmdir path
-    | _ -> Unix.unlink path
-    | exception Unix.Unix_error _ -> ()
-  in
-  Fun.protect ~finally:(fun () -> rm dir) (fun () -> f dir)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () -> f dir)
 
 let parse_and_materialize_all toml =
   match Runtime_toml.parse_string toml with

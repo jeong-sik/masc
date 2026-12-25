@@ -70,18 +70,11 @@ let test_the_bounds_are_accepted () =
 let with_lane run =
   let directory = Filename.temp_dir "masc-dos-image-" "" in
   Dos_lane.install_activity_observer (Some (fun () -> Machine_configuration.Enabled));
-  let rec remove path =
-    if Sys.is_directory path
-    then (
-      Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-      Unix.rmdir path)
-    else Sys.remove path
-  in
   Fun.protect
     ~finally:(fun () ->
       ignore (Dos_lane.eject ~who ~announce:ignore () : (unit, Dos_lane.error) result);
       Dos_lane.install_activity_observer None;
-      remove directory)
+      Fs_compat.remove_tree directory)
     (fun () -> run directory)
 ;;
 

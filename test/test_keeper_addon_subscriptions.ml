@@ -9,13 +9,6 @@
 let first_keeper = "acme-daycare"
 let second_keeper = "acme-nursery"
 
-let rec remove_tree path =
-  if Sys.is_directory path
-  then (
-    Array.iter (fun entry -> remove_tree (Filename.concat path entry)) (Sys.readdir path);
-    Sys.rmdir path)
-  else Sys.remove path
-
 let rec ensure_dir path =
   if not (Sys.file_exists path) then (
     ensure_dir (Filename.dirname path);
@@ -69,7 +62,7 @@ let with_field f =
   let config_dir = Filename.concat base_path ".masc/config" in
   Fun.protect
     ~finally:(fun () ->
-      try remove_tree base_path with Sys_error _ -> ())
+      try Fs_compat.remove_tree base_path with Sys_error _ -> ())
     (fun () ->
       Eio_main.run @@ fun env ->
       Fs_compat.set_fs (Eio.Stdenv.fs env);

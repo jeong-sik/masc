@@ -716,15 +716,7 @@ let temp_workspace prefix =
 ;;
 
 let cleanup_tree root =
-  let rec remove path =
-    if Sys.file_exists path
-    then if Sys.is_directory path
-      then (
-        Sys.readdir path |> Array.iter (fun name -> remove (Filename.concat path name));
-        Unix.rmdir path)
-      else Unix.unlink path
-  in
-  try remove root with
+  try Fs_compat.remove_tree root with
   | _ -> ()
 ;;
 

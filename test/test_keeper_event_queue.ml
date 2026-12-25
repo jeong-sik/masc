@@ -17,15 +17,6 @@ let registry_snapshot ~base_path keeper_name =
 let temp_dir prefix =
   Filename.temp_dir prefix ""
 
-let rec rm_rf path =
-  if Sys.file_exists path
-  then
-    if Sys.is_directory path
-    then (
-      Sys.readdir path |> Array.iter (fun name -> rm_rf (Filename.concat path name));
-      Unix.rmdir path)
-    else Unix.unlink path
-
 let snapshot_path ~base_path ~keeper_name =
   Filename.concat
     (Filename.concat (Common.keepers_runtime_dir_of_base ~base_path) keeper_name)
@@ -222,7 +213,7 @@ let test_transition_outbox_resume ~(source : Keeper_event_queue.stimulus) =
   let module Recovery = Masc.Keeper_event_queue_recovery in
   let module Fence = Masc.Keeper_shutdown_intake_fence in
   let base_path = temp_dir "transition-outbox-resume" in
-  Fun.protect ~finally:(fun () -> rm_rf base_path) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
     let from_keeper = "resume-source" in
     let blocked_target = "resume-blocked" in
     let healthy_target = "resume-healthy" in
@@ -348,7 +339,7 @@ let test_async_transition_page ~source =
   let module Fence = Masc.Keeper_shutdown_intake_fence in
   let exception Observer_failed_after_page in
   let base_path = temp_dir "transition-page-async" in
-  Fun.protect ~finally:(fun () -> rm_rf base_path) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
     let sources = ["a-source";"b-source";"c-source"] in
     let original keeper = {source with Keeper_event_queue.post_id=keeper ^ "-original"} in
     List.iter (fun from_keeper ->
@@ -1308,7 +1299,7 @@ let () =
      HoL-starve independent trailing outbox transfers, while still surfacing the
      head error and converging cleanly once the target fence rolls back. *)
   (let base_path = temp_dir "transition-outbox-hol-nonblocking" in
-   Fun.protect ~finally:(fun () -> rm_rf base_path) (fun () ->
+   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
      let stim_blocked = { board_stim with post_id = "hol-blocked-post" } in
      let stim_healthy = { board_stim with post_id = "hol-healthy-post" } in
      stage_transfer ~base_path ~from_keeper:"hol-source" ~to_keeper:"hol-blocked-target"
@@ -1504,7 +1495,7 @@ let () =
   (* --- durable snapshot store: persist/load and empty dequeue state --- *)
   let base_path = temp_dir "keeper-event-queue-persistence" in
   Fun.protect
-    ~finally:(fun () -> rm_rf base_path)
+    ~finally:(fun () -> Fs_compat.remove_tree base_path)
     (fun () ->
       let keeper_name = "keeper-event-queue-test" in
       let q = enqueue empty board_stim |> fun q -> enqueue q bootstrap_stim in
@@ -1535,7 +1526,7 @@ let () =
   Fun.protect
     ~finally:(fun () ->
       Masc.Keeper_registry.For_testing.clear ();
-      rm_rf base_path)
+      Fs_compat.remove_tree base_path)
     (fun () ->
       let from_keeper = "keeper-transfer-recovery-source" in
       let to_keeper = "keeper-transfer-recovery-target" in
@@ -1584,7 +1575,7 @@ let () =
      transfer producer, so no caller can recreate the purged target queue. *)
   let base_path = temp_dir "keeper-event-queue-transfer-shutdown-fence" in
   Fun.protect
-    ~finally:(fun () -> rm_rf base_path)
+    ~finally:(fun () -> Fs_compat.remove_tree base_path)
     (fun () ->
       let from_keeper = "keeper-transfer-shutdown-source" in
       let to_keeper = "keeper-transfer-shutdown-target" in
@@ -1657,7 +1648,7 @@ let () =
      exact target generation/trace, so absent metadata fails before enqueue. *)
   let base_path = temp_dir "keeper-event-queue-post-purge-transfer-recovery" in
   Fun.protect
-    ~finally:(fun () -> rm_rf base_path)
+    ~finally:(fun () -> Fs_compat.remove_tree base_path)
     (fun () ->
       let from_keeper = "keeper-post-purge-transfer-source" in
       let to_keeper = "keeper-post-purge-transfer-target" in
@@ -1724,7 +1715,7 @@ let () =
      transfer cannot bypass that authority. *)
   let base_path = temp_dir "keeper-event-queue-source-transfer-shutdown-fence" in
   Fun.protect
-    ~finally:(fun () -> rm_rf base_path)
+    ~finally:(fun () -> Fs_compat.remove_tree base_path)
     (fun () ->
       let from_keeper = "keeper-source-transfer-shutdown-source" in
       let to_keeper = "keeper-source-transfer-shutdown-target" in
@@ -1806,7 +1797,7 @@ let () =
      after the shutdown join has allowed purge to continue. *)
   let base_path = temp_dir "keeper-event-queue-source-shutdown-fence" in
   Fun.protect
-    ~finally:(fun () -> rm_rf base_path)
+    ~finally:(fun () -> Fs_compat.remove_tree base_path)
     (fun () ->
       let from_keeper = "keeper-source-shutdown-source" in
       let to_keeper = "keeper-source-shutdown-target" in
@@ -1908,7 +1899,7 @@ let () =
      source outbox can be retired. *)
   let base_path = temp_dir "keeper-event-queue-recovery-target-shutdown-fence" in
   Fun.protect
-    ~finally:(fun () -> rm_rf base_path)
+    ~finally:(fun () -> Fs_compat.remove_tree base_path)
     (fun () ->
       let from_keeper = "keeper-recovery-target-shutdown-source" in
       let to_keeper = "keeper-recovery-target-shutdown-target" in
@@ -1976,7 +1967,7 @@ let () =
          the source outbox authoritative for a later retry. --- *)
   let base_path = temp_dir "keeper-event-queue-transfer-recovery-failure" in
   Fun.protect
-    ~finally:(fun () -> rm_rf base_path)
+    ~finally:(fun () -> Fs_compat.remove_tree base_path)
     (fun () ->
       let from_keeper = "keeper-transfer-recovery-failure-source" in
       let to_keeper = "keeper-transfer-recovery-failure-target" in
@@ -2025,7 +2016,7 @@ let () =
          projected the target for an earlier transition. --- *)
   let base_path = temp_dir "keeper-event-queue-transfer-recovery-stale-worker" in
   Fun.protect
-    ~finally:(fun () -> rm_rf base_path)
+    ~finally:(fun () -> Fs_compat.remove_tree base_path)
     (fun () ->
       let from_keeper = "keeper-transfer-recovery-stale-source" in
       let to_keeper = "keeper-transfer-recovery-stale-target" in
@@ -2168,7 +2159,7 @@ let () =
   let assert_strict_persisted_rejected ~label ~rewrite ~expected_detail =
     let base_path = temp_dir ("keeper-event-queue-" ^ label) in
     Fun.protect
-      ~finally:(fun () -> rm_rf base_path)
+      ~finally:(fun () -> Fs_compat.remove_tree base_path)
       (fun () ->
         let keeper_name = "strict-persisted-" ^ label in
         Keeper_event_queue_persistence.persist
@@ -2301,7 +2292,7 @@ let () =
   (* --- Durable snapshot load preserves one row per exact stimulus identity. --- *)
   let base_path = temp_dir "keeper-event-queue-load-dedup" in
   Fun.protect
-    ~finally:(fun () -> rm_rf base_path)
+    ~finally:(fun () -> Fs_compat.remove_tree base_path)
     (fun () ->
       let keeper_name = "keeper-event-queue-load-dedup-test" in
       let duplicated =
@@ -2319,7 +2310,7 @@ let () =
   (* --- durable fleet summary: health can see pending work and oldest age. --- *)
   let base_path = temp_dir "keeper-event-queue-fleet-summary" in
   Fun.protect
-    ~finally:(fun () -> rm_rf base_path)
+    ~finally:(fun () -> Fs_compat.remove_tree base_path)
     (fun () ->
       let pending_keeper = "keeper-event-queue-pending-summary-test" in
       let runnable_keeper = "keeper-event-queue-runnable-summary-test" in
@@ -2469,7 +2460,7 @@ let () =
   (* --- durable fleet summary: corrupt queue snapshots must not look green. --- *)
   let base_path = temp_dir "keeper-event-queue-fleet-summary-corrupt" in
   Fun.protect
-    ~finally:(fun () -> rm_rf base_path)
+    ~finally:(fun () -> Fs_compat.remove_tree base_path)
     (fun () ->
       let keeper_name = "keeper-event-queue-corrupt-summary-test" in
       Keeper_event_queue_persistence.persist
@@ -2501,7 +2492,7 @@ let () =
   (* --- durable fleet summary: missing lifecycle truth is not runnable. --- *)
   let base_path = temp_dir "keeper-event-queue-fleet-summary-lifecycle-missing" in
   Fun.protect
-    ~finally:(fun () -> rm_rf base_path)
+    ~finally:(fun () -> Fs_compat.remove_tree base_path)
     (fun () ->
       let keeper_name = "keeper-event-queue-lifecycle-missing-summary-test" in
       Keeper_event_queue_persistence.persist
@@ -2567,7 +2558,7 @@ let () =
      work to classify, so missing owner metadata is not a storage failure. --- *)
   let base_path = temp_dir "keeper-event-queue-fleet-summary-empty-orphan" in
   Fun.protect
-    ~finally:(fun () -> rm_rf base_path)
+    ~finally:(fun () -> Fs_compat.remove_tree base_path)
     (fun () ->
       let keeper_name = "keeper-event-queue-empty-orphan-summary-test" in
       Keeper_event_queue_persistence.persist
@@ -2608,7 +2599,7 @@ let () =
      and unavailable counts must not be presented as a known empty queue. --- *)
   let base_path = temp_dir "keeper-event-queue-fleet-summary-corrupt-orphan" in
   Fun.protect
-    ~finally:(fun () -> rm_rf base_path)
+    ~finally:(fun () -> Fs_compat.remove_tree base_path)
     (fun () ->
       let keeper_name = "keeper-event-queue-corrupt-orphan-summary-test" in
       Keeper_event_queue_persistence.persist
@@ -2668,7 +2659,7 @@ let () =
      healthy sibling owner from registering and durably accepting work. *)
   let base_path = temp_dir "keeper-event-queue-owner-isolation" in
   Fun.protect
-    ~finally:(fun () -> Masc.Keeper_registry.For_testing.clear (); rm_rf base_path)
+    ~finally:(fun () -> Masc.Keeper_registry.For_testing.clear (); Fs_compat.remove_tree base_path)
     (fun () ->
       Masc.Keeper_registry.For_testing.clear ();
       let bad = "undecodable-owner" and healthy = "healthy-owner" in
@@ -2701,7 +2692,7 @@ let () =
   Fun.protect
     ~finally:(fun () ->
       Masc.Keeper_registry.For_testing.clear ();
-      rm_rf base_path)
+      Fs_compat.remove_tree base_path)
     (fun () ->
       let keeper_name = "keeper-event-queue-registry-base-alias-test" in
       let base_path_masc = Filename.concat base_path Common.masc_dirname in
@@ -2781,7 +2772,7 @@ let () =
      decisions across an acknowledgement retry. --- *)
   let base_path = temp_dir "keeper-event-queue-durable-decision-conflict" in
   Fun.protect
-    ~finally:(fun () -> rm_rf base_path)
+    ~finally:(fun () -> Fs_compat.remove_tree base_path)
     (fun () ->
       let keeper_name = "keeper-event-queue-durable-decision-conflict-test" in
       let approved = hitl_stimulus Hitl_approved in
@@ -2814,7 +2805,7 @@ let () =
      different typed signal is an explicit conflict. --- *)
   let base_path = temp_dir "keeper-event-queue-board-attention-identity" in
   Fun.protect
-    ~finally:(fun () -> rm_rf base_path)
+    ~finally:(fun () -> Fs_compat.remove_tree base_path)
     (fun () ->
       let keeper_name = "keeper-event-queue-board-attention-identity-test" in
       let first : Keeper_event_queue.stimulus =
@@ -2911,7 +2902,7 @@ let () =
   Fun.protect
     ~finally:(fun () ->
       Masc.Keeper_registry.For_testing.clear ();
-      rm_rf base_path)
+      Fs_compat.remove_tree base_path)
     (fun () ->
       let keeper_name = "keeper-event-queue-durable-offline-test" in
       let meta = meta_for_keeper keeper_name "trace-durable-offline-test" in
@@ -2933,7 +2924,7 @@ let () =
      acknowledged in-memory-only stimulus. --- *)
   let base_path = temp_dir "keeper-event-queue-durable-write-error" in
   Fun.protect
-    ~finally:(fun () -> rm_rf base_path)
+    ~finally:(fun () -> Fs_compat.remove_tree base_path)
     (fun () ->
       write_file (Filename.concat base_path ".masc") "directory blocker";
       match
@@ -2949,7 +2940,7 @@ let () =
      operator repair instead of being silently replaced with a fresh queue. --- *)
   let base_path = temp_dir "keeper-event-queue-durable-corrupt-snapshot" in
   Fun.protect
-    ~finally:(fun () -> rm_rf base_path)
+    ~finally:(fun () -> Fs_compat.remove_tree base_path)
     (fun () ->
       let keeper_name = "keeper-event-queue-durable-corrupt-snapshot-test" in
       let path = snapshot_path ~base_path ~keeper_name in

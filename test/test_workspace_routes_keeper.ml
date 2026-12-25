@@ -273,24 +273,15 @@ let test_rel_under_equal () =
 
 (* ─── host_level (one level of a host directory) ─────────────────── *)
 
-let rec remove_tree path =
-  if Sys.file_exists path then
-    if Sys.is_directory path then begin
-      Sys.readdir path
-      |> Array.iter (fun name -> remove_tree (Filename.concat path name));
-      Unix.rmdir path
-    end else
-      Unix.unlink path
-
 let with_temp_dir name f =
   let dir =
     Filename.concat
       (Filename.get_temp_dir_name ())
       (Printf.sprintf "masc-workspace-routes-%d-%s" (Unix.getpid ()) name)
   in
-  remove_tree dir;
+  Fs_compat.remove_tree dir;
   Unix.mkdir dir 0o700;
-  Fun.protect ~finally:(fun () -> remove_tree dir) (fun () -> f dir)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () -> f dir)
 
 let touch path =
   let oc = open_out path in

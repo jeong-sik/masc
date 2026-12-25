@@ -9,4 +9,4 @@
 (test
  (name test_authz_slack_link)
  (modules test_authz_slack_link)
- (libraries alcotest eio_main unix masc.auth slack_id_token_fixture ptime yojson))
+ (libraries alcotest eio_main unix masc.auth slack_id_token_fixture ptime yojson masc.fs_compat))

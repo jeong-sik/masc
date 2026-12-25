@@ -15,14 +15,6 @@ let original result = get (Result.map_error Original.error_to_string result)
 let media_owned result = get (Result.map_error Media_owner.error_to_string result)
 let owned result = get (Result.map_error Owner.error_to_string result)
 
-let rec remove_tree path =
-  match (Unix.lstat path).Unix.st_kind with
-  | Unix.S_DIR ->
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | Unix.S_REG | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK ->
-    Unix.unlink path
-
 type fixture =
   { parent : string
   ; base_path : string
@@ -32,7 +24,7 @@ type fixture =
 
 let with_fixture use =
   let parent = Unix.realpath (Filename.temp_dir "media-original-preflight-" "") in
-  Fun.protect ~finally:(fun () -> remove_tree parent) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree parent) (fun () ->
     let base_path = Filename.concat parent "workspace" in
     Unix.mkdir base_path 0o700;
     let masc_dir = Config_dir_resolver.masc_root ~base_path in

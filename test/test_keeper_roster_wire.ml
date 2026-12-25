@@ -65,14 +65,6 @@ let ensure_runtime () =
       Out_channel.with_open_bin path (fun oc -> output_string oc runtime_toml);
       require_ok Fun.id (Runtime.init_default ~config_path:path))
 
-let rec remove_tree path =
-  match Sys.is_directory path with
-  | true ->
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Sys.rmdir path
-  | false -> Sys.remove path
-  | exception Sys_error _ -> ()
-
 let write_file path content =
   Fs_compat.mkdir_p (Filename.dirname path);
   Out_channel.with_open_bin path (fun oc -> output_string oc content)
@@ -218,7 +210,7 @@ let with_workspace ?(seed = fun ~base_path:_ ~config:_ -> ()) f =
       Time_compat.clear_clock ();
       Config_dir_resolver.reset ();
       Fs_compat.clear_fs ();
-      remove_tree base_path)
+      Fs_compat.remove_tree base_path)
     (fun () -> Eio_main.run @@ fun env ->
       Fs_compat.set_fs (Eio.Stdenv.fs env);
       let clock = Eio_mock.Clock.make () in

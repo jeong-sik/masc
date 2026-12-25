@@ -691,16 +691,6 @@ let replace_text path content =
   Unix.rename tmp path
 ;;
 
-let rec rm_rf path =
-  match Unix.lstat path with
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-  | { Unix.st_kind = Unix.S_DIR; _ } ->
-    Array.iter (fun name -> rm_rf (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | { Unix.st_kind = Unix.(S_REG | S_CHR | S_BLK | S_LNK | S_FIFO | S_SOCK); _ } ->
-    Unix.unlink path
-;;
-
 let make_wiki_page ~title ~revision ~body =
   Printf.sprintf
     "---\ntitle: %s\nsummary: Summary for %s\nsource: research\nauthor: codex\n\
@@ -716,7 +706,7 @@ let test_wiki_page_log_lint_and_index_caches_stay_fresh () =
   let masc_dir = Filename.concat base_path ".masc" in
   let wiki_dir = Masc.Tool_wiki.wiki_root ~base_path in
   Fun.protect
-    ~finally:(fun () -> rm_rf base_path)
+    ~finally:(fun () -> Fs_compat.remove_tree base_path)
     (fun () ->
       Unix.mkdir masc_dir 0o755;
       Unix.mkdir wiki_dir 0o755;

@@ -25,15 +25,7 @@ module Naming = Keeper_paste_naming
 
 let with_staging_dir f =
   let dir = Filename.temp_dir "keeper-paste-delivery" "" in
-  let rec rm path =
-    match Unix.lstat path with
-    | { Unix.st_kind = Unix.S_DIR; _ } ->
-      Array.iter (fun name -> rm (Filename.concat path name)) (Sys.readdir path);
-      Unix.rmdir path
-    | _ -> Unix.unlink path
-    | exception Unix.Unix_error _ -> ()
-  in
-  Fun.protect ~finally:(fun () -> (try rm dir with _ -> ())) (fun () -> f dir)
+  Fun.protect ~finally:(fun () -> (try Fs_compat.remove_tree dir with _ -> ())) (fun () -> f dir)
 ;;
 
 let write_staged dir name content =

@@ -12,15 +12,7 @@ let with_temp_dir f =
   Unix.mkdir dir 0o755;
   Fun.protect
     ~finally:(fun () ->
-      let rec rm_rf path =
-        if Sys.file_exists path then
-          if Sys.is_directory path then begin
-            Sys.readdir path |> Array.iter (fun name -> rm_rf (Filename.concat path name));
-            Unix.rmdir path
-          end else
-            Sys.remove path
-      in
-      rm_rf dir)
+      Fs_compat.remove_tree dir)
     (fun () -> f dir)
 
 let with_temp_base_path f =
@@ -33,15 +25,7 @@ let with_temp_base_path f =
   Unix.mkdir config_subdir 0o755;
   Fun.protect
     ~finally:(fun () ->
-      let rec rm_rf path =
-        if Sys.file_exists path then
-          if Sys.is_directory path then begin
-            Sys.readdir path |> Array.iter (fun name -> rm_rf (Filename.concat path name));
-            Unix.rmdir path
-          end else
-            Sys.remove path
-      in
-      rm_rf dir)
+      Fs_compat.remove_tree dir)
     (fun () -> f dir)
 
 let run_cmd ~cwd argv =

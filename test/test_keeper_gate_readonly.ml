@@ -505,17 +505,6 @@ let temp_dir prefix =
   path
 ;;
 
-let rec remove_tree path =
-  if Sys.file_exists path
-  then
-    if Sys.is_directory path
-    then (
-      Sys.readdir path
-      |> Array.iter (fun name -> remove_tree (Filename.concat path name));
-      Unix.rmdir path)
-    else Unix.unlink path
-;;
-
 let gate_request ?profile ?target ~sandbox_profile base_path argv =
   { Keeper_gate.keeper_name = "alpha"
   ; operation = "tool_execute"
@@ -560,7 +549,7 @@ let with_auto_judge f =
   Fun.protect
     ~finally:(fun () ->
       Keeper_approval_queue.For_testing.reset_runtime_state ();
-      remove_tree base_path)
+      Fs_compat.remove_tree base_path)
     @@ fun () ->
   (match Keeper_approval_queue.install_persistence ~base_path with
    | Ok _ -> ()

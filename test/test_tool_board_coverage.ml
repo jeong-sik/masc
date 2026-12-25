@@ -19,15 +19,6 @@ let with_eio f =
   | Some env -> f env
   | None -> Eio_main.run f
 
-let rec remove_path path =
-  if Sys.file_exists path then
-    if Sys.is_directory path then begin
-      Sys.readdir path
-      |> Array.iter (fun entry -> remove_path (Filename.concat path entry));
-      Unix.rmdir path
-    end else
-      Sys.remove path
-
 let cleanup () =
   if not !rng_initialized then begin
     Mirage_crypto_rng_unix.use_default ();
@@ -36,7 +27,7 @@ let cleanup () =
   Board.reset_global_for_test ();
   Board_dispatch.reset_for_test ();
   Fs_compat.reset_fd_cache_for_testing ();
-  remove_path (Filename.concat _test_base_path Common.masc_dirname);
+  Fs_compat.remove_tree (Filename.concat _test_base_path Common.masc_dirname);
   Fs_compat.mkdir_p _test_base_path;
   Result.get_ok (Board_dispatch.init_jsonl
     ~base_path:(Env_config_core.base_path ())

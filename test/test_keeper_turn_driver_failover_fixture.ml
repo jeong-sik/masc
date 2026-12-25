@@ -696,19 +696,9 @@ let same_path_walk ~continuation candidates attempt =
   result, List.rev !deferred, same_path_manifest_rows events
 ;;
 
-let rec remove_tree path =
-  match Unix.lstat path with
-  | { st_kind = Unix.S_DIR; _ } ->
-    Sys.readdir path
-    |> Array.iter (fun name -> remove_tree (Filename.concat path name));
-    Unix.rmdir path
-  | _ -> Unix.unlink path
-  | exception Unix.Unix_error _ -> ()
-;;
-
 let with_deferred_store f =
   let base_path = Filename.temp_dir "masc-deferred-runtime-" "" in
-  Fun.protect ~finally:(fun () -> remove_tree base_path) (fun () -> f base_path)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () -> f base_path)
 ;;
 
 (* A workspace keeps its keeper runtime state under [<base>/.masc/keepers]

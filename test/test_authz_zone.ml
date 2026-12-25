@@ -97,16 +97,6 @@ let intent_of ~head draft event : S.intent =
 
 (* ---- directories and files ---- *)
 
-let rec remove_tree path =
-  match Unix.lstat path with
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-  | { Unix.st_kind = Unix.S_DIR; _ } ->
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | { Unix.st_kind = Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK; _ }
-    -> Sys.remove path
-;;
-
 type dirs =
   { base : string
   ; config : string
@@ -120,7 +110,7 @@ let with_dirs f =
   Eio_main.run (fun _env ->
     let root = Filename.temp_dir "authz-zone-" "" in
     Fun.protect
-      ~finally:(fun () -> remove_tree root)
+      ~finally:(fun () -> Fs_compat.remove_tree root)
       (fun () ->
         let base = Filename.concat root "base" in
         Unix.mkdir base 0o700;
@@ -689,7 +679,7 @@ let a_store_that_is_not_there_is_not_opened () =
           (where_the_store_was ());
         Alcotest.(check string) (label ^ ": the log") log_before (read_file (log_file dirs))))
     [ "the file is gone", Sys.remove
-    ; "the directory is gone", (fun path -> remove_tree (Filename.dirname path))
+    ; "the directory is gone", (fun path -> Fs_compat.remove_tree (Filename.dirname path))
     ]
 ;;
 

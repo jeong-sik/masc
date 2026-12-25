@@ -13,16 +13,7 @@ let with_workspace f =
     Filename.concat (Filename.get_temp_dir_name ())
       (Printf.sprintf "heartbeat-outcome-%d" (Unix.getpid ()))
   in
-  let rec rm path =
-    if Sys.file_exists path
-    then
-      if Sys.is_directory path
-      then (
-        Array.iter (fun e -> rm (Filename.concat path e)) (Sys.readdir path);
-        Sys.rmdir path)
-      else Sys.remove path
-  in
-  rm dir;
+  Fs_compat.remove_tree dir;
   Unix.mkdir dir 0o755;
   Masc_test_deps.adopt_workspace dir;
   let config = Q.default_config dir in
@@ -30,7 +21,7 @@ let with_workspace f =
   Fun.protect
     ~finally:(fun () ->
       let (_ : string) = Q.reset config in
-      rm dir)
+      Fs_compat.remove_tree dir)
     (fun () -> f config)
 ;;
 

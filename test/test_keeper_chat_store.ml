@@ -12,15 +12,6 @@ let () =
   Masc.Prompt_defaults.init ()
 ;;
 
-let rec remove_tree path =
-  if Sys.file_exists path then
-    if Sys.is_directory path then begin
-      Sys.readdir path
-      |> Array.iter (fun name -> remove_tree (Filename.concat path name));
-      Unix.rmdir path
-    end else
-      Sys.remove path
-
 let rec mkdir_p dir =
   if dir = "" || dir = "." || dir = "/" then ()
   else if Sys.file_exists dir then ()
@@ -141,7 +132,7 @@ let test_strict_row_from_parsed_json_contract () =
 let test_load_records_malformed_row_drops () =
   let base_dir = temp_base_path "keeper-chat-store-drops" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-drop" in
       let path = chat_path ~base_dir ~keeper_name in
@@ -185,7 +176,7 @@ let test_load_records_malformed_row_drops () =
 let test_load_all_result_rejects_malformed_row () =
   let base_dir = temp_base_path "keeper-chat-store-strict-load" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-strict-load" in
       let path = chat_path ~base_dir ~keeper_name in
@@ -210,7 +201,7 @@ let test_load_all_result_rejects_malformed_row () =
 let test_load_all_result_speaker_authority_contract () =
   let base_dir = temp_base_path "keeper-chat-store-strict-authority" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-strict-authority" in
       let path = chat_path ~base_dir ~keeper_name in
@@ -288,7 +279,7 @@ let test_load_all_result_speaker_authority_contract () =
 let test_load_all_result_rejects_invalid_surface () =
   let base_dir = temp_base_path "keeper-chat-store-strict-surface" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-strict-surface" in
       let path = chat_path ~base_dir ~keeper_name in
@@ -365,7 +356,7 @@ let read_back transcript ~until =
 
 let test_transcript_reads_from_the_end_back () =
   let base_dir = temp_base_path "keeper-chat-back" in
-  Fun.protect ~finally:(fun () -> remove_tree base_dir) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_dir) (fun () ->
     with_eio_fs @@ fun () ->
     let keeper_name = "read-back" in
     let find id =
@@ -397,7 +388,7 @@ let test_transcript_reads_from_the_end_back () =
    rows and the redaction policy it was read under stand. *)
 let test_transcript_continues_until_its_rows_or_policy_change () =
   let base_dir = temp_base_path "keeper-chat-continues" in
-  Fun.protect ~finally:(fun () -> remove_tree base_dir) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_dir) (fun () ->
     with_eio_fs @@ fun () ->
     let keeper_name = "continues" in
     let path = chat_path ~base_dir ~keeper_name in
@@ -436,7 +427,7 @@ let test_transcript_continues_until_its_rows_or_policy_change () =
 let test_append_turn_roundtrip () =
   let base_dir = temp_base_path "keeper-chat-store-turn" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-turn" in
       K.append_turn ~base_dir ~keeper_name
@@ -483,7 +474,7 @@ let test_append_turn_roundtrip () =
    under a validated durable blob reference. *)
 let test_attachment_blob_failure_does_not_commit_chat () =
   let base_dir = temp_base_path "keeper-chat-blob-failure" in
-  Fun.protect ~finally:(fun () -> remove_tree base_dir) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_dir) (fun () ->
     Unix.mkdir base_dir 0o700;
     let masc_root = Common.masc_dir_from_base_path ~base_path:base_dir in
     Unix.mkdir masc_root 0o700;
@@ -507,7 +498,7 @@ let test_attachment_blob_failure_does_not_commit_chat () =
 let test_attachment_dimensions_survive_the_reference_swap () =
   let base_dir = temp_base_path "keeper-chat-store-att" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-att" in
       (* A 2x1 PNG header: signature, IHDR length, type, width, height, then
@@ -584,7 +575,7 @@ let test_attachment_dimensions_survive_the_reference_swap () =
 let test_text_attachments_are_redacted_wherever_they_are_stored () =
   let base_dir = temp_base_path "keeper-chat-store-text-att" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-text-att" in
       let secret = "sk-ant-api03-TESTSECRETVALUE12345678901234567890" in
@@ -673,7 +664,7 @@ let test_text_attachments_are_redacted_wherever_they_are_stored () =
 let test_tool_only_continuations_do_not_fabricate_assistant_rows () =
   let base_dir = temp_base_path "keeper-chat-tool-only" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-tool-only" in
       let tool_calls =
@@ -698,7 +689,7 @@ let test_tool_only_continuations_do_not_fabricate_assistant_rows () =
 let test_structured_only_assistant_row_survives_reload () =
   let base_dir = temp_base_path "keeper-chat-structured-only" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-structured-only" in
       K.append_assistant_message ~base_dir ~keeper_name ~content:""
@@ -716,7 +707,7 @@ let test_structured_only_assistant_row_survives_reload () =
 let test_missing_id_rows_are_rejected () =
   let base_dir = temp_base_path "keeper-chat-store-missing-id" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-missing-id" in
       let path = chat_path ~base_dir ~keeper_name in
@@ -732,7 +723,7 @@ let test_missing_id_rows_are_rejected () =
 let test_rows_without_float_ts_are_dropped_and_counted () =
   let base_dir = temp_base_path "keeper-chat-store-missing-ts" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-missing-ts" in
       let path = chat_path ~base_dir ~keeper_name in
@@ -757,7 +748,7 @@ let test_rows_without_float_ts_are_dropped_and_counted () =
 let test_message_id_minted_unique_and_stable () =
   let base_dir = temp_base_path "keeper-chat-store-id" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-id" in
       K.append_turn ~base_dir ~keeper_name ~user_content:"run the checks"
@@ -779,7 +770,7 @@ let test_message_id_minted_unique_and_stable () =
 let test_to_json_array_exposes_id () =
   let base_dir = temp_base_path "keeper-chat-store-id-json" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-id-json" in
       K.append_user_message ~base_dir ~keeper_name ~content:"hi" ();
@@ -796,7 +787,7 @@ let test_to_json_array_exposes_id () =
 let test_chat_path_size_grows_on_append () =
   let base_dir = temp_base_path "keeper-chat-store-path-freshness" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-path-freshness" in
       let path = K.chat_path ~base_dir ~keeper_name in
@@ -814,7 +805,7 @@ let test_chat_path_size_grows_on_append () =
 let test_recent_direct_context_renders_prior_reply_and_tool_evidence () =
   let base_dir = temp_base_path "keeper-chat-recent-context" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-recent-context" in
       K.append_turn ~base_dir ~keeper_name
@@ -852,7 +843,7 @@ let test_recent_direct_context_renders_prior_reply_and_tool_evidence () =
 let test_recent_direct_context_omits_transport_failure_as_self_reply () =
   let base_dir = temp_base_path "keeper-chat-recent-failure" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-recent-failure" in
       append_failed_request ~base_dir ~keeper_name
@@ -874,7 +865,7 @@ let test_recent_direct_context_omits_transport_failure_as_self_reply () =
 let test_recent_direct_context_omits_voice_audio_self_echo () =
   let base_dir = temp_base_path "keeper-chat-recent-voice" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-recent-voice" in
       K.append_assistant_message ~base_dir ~keeper_name
@@ -904,7 +895,7 @@ let test_direct_owner_context_excludes_connector_turns () =
   with_eio_fs (fun () ->
     let base_dir = temp_base_path "keeper-chat-direct-owner-gate" in
     Fun.protect
-      ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+      ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
       (fun () ->
         let meta = make_meta "keeper-chat-direct-owner-gate" in
         let keeper_name = meta.name in
@@ -984,7 +975,7 @@ let test_passive_rows_never_evict_the_direct_preview () =
   with_eio_fs (fun () ->
     let base_dir = temp_base_path "keeper-chat-direct-preview-passive" in
     Fun.protect
-      ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+      ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
       (fun () ->
         let meta = make_meta "keeper-chat-direct-preview-passive" in
         let keeper_name = meta.name in
@@ -1033,7 +1024,7 @@ let test_passive_rows_never_evict_the_direct_preview () =
 let test_append_turn_redacts_projected_secrets () =
   let base_dir = temp_base_path "keeper-chat-store-redact" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-redact" in
       let root = secret_root_default ~base_dir ~keeper_name in
@@ -1079,7 +1070,7 @@ let test_append_turn_redacts_projected_secrets () =
 let test_append_turn_masks_the_secrets_of_a_command () =
   let base_dir = temp_base_path "keeper-chat-store-command-secret" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-command-secret" in
       let value = "abc123fakefake" in
@@ -1130,7 +1121,7 @@ let test_append_turn_masks_the_secrets_of_a_command () =
 let test_append_turn_redacts_github_hosts_token () =
   let base_dir = temp_base_path "keeper-chat-store-gh-hosts" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-gh-hosts" in
       let gh_token = "hosts.yml-only.credential.42" in
@@ -1185,7 +1176,7 @@ let test_github_hosts_secret_file_is_the_keeper_runtime_one () =
 let test_load_redacts_raw_persisted_secret_rows () =
   let base_dir = temp_base_path "keeper-chat-store-read-redact" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-read-redact" in
       let root = secret_root_default ~base_dir ~keeper_name in
@@ -1219,7 +1210,7 @@ let speaker_label (msg : K.chat_message) =
 let test_speaker_external_roundtrip () =
   let base_dir = temp_base_path "keeper-chat-store-speaker-ext" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-speaker-ext" in
       K.append_turn ~base_dir ~keeper_name
@@ -1254,7 +1245,7 @@ let test_speaker_external_roundtrip () =
 let test_append_user_message_roundtrip () =
   let base_dir = temp_base_path "keeper-chat-store-ambient" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-ambient" in
       K.append_user_message ~base_dir ~keeper_name
@@ -1340,7 +1331,7 @@ let test_append_user_message_roundtrip () =
 let test_speaker_owner_roundtrip () =
   let base_dir = temp_base_path "keeper-chat-store-speaker-own" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-speaker-own" in
       K.append_turn ~base_dir ~keeper_name
@@ -1370,7 +1361,7 @@ let test_speaker_owner_roundtrip () =
 let test_speaker_agent_session_roundtrip () =
   let base_dir = temp_base_path "keeper-chat-store-speaker-agent" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-speaker-agent" in
       K.append_turn ~base_dir ~keeper_name
@@ -1395,7 +1386,7 @@ let test_speaker_agent_session_roundtrip () =
 let test_unknown_speaker_authority_reported_not_guessed () =
   let base_dir = temp_base_path "keeper-chat-store-speaker-bad" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-speaker-bad" in
       let path = chat_path ~base_dir ~keeper_name in
@@ -1420,7 +1411,7 @@ let test_unknown_role_row_dropped () =
      in lane semantics; the row is dropped and reported, never defaulted. *)
   let base_dir = temp_base_path "keeper-chat-store-role-bad" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-role-bad" in
       let path = chat_path ~base_dir ~keeper_name in
@@ -1440,7 +1431,7 @@ let test_unknown_role_row_dropped () =
 let test_tool_row_missing_name_dropped () =
   let base_dir = temp_base_path "keeper-chat-store-toolname" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-toolname" in
       let path = chat_path ~base_dir ~keeper_name in
@@ -1469,7 +1460,7 @@ let test_retired_kind_row_dropped () =
      refusing it would delete the row. *)
   let base_dir = temp_base_path "keeper-chat-store-kind" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-kind" in
       let path = chat_path ~base_dir ~keeper_name in
@@ -1495,7 +1486,7 @@ let test_retired_kind_row_dropped () =
 let test_window_keeps_tool_lines_of_retained_turns () =
   let base_dir = temp_base_path "keeper-chat-store-window" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-window" in
       (* 51 turns of (user, tool, assistant) = 102 primaries; the window
@@ -1549,7 +1540,7 @@ let test_window_drops_old_tool_lines_before_the_conversation () =
      tool row goes first, and every user and assistant row stays. *)
   let base_dir = temp_base_path "keeper-chat-store-tool-cap" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-tool-cap" in
       let tools_per_turn = 200 in
@@ -1604,7 +1595,7 @@ let test_window_drops_old_tool_lines_before_the_conversation () =
 let test_window_keeps_whole_newest_turns_when_both_bounds_overflow () =
   let base_dir = temp_base_path "keeper-chat-store-both-bounds" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-both-bounds" in
       let light_turns = 100 in
@@ -1650,7 +1641,7 @@ let test_window_keeps_whole_newest_turns_when_both_bounds_overflow () =
 let test_orphan_leading_tool_lines_trimmed () =
   let base_dir = temp_base_path "keeper-chat-store-orphan" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-orphan" in
       let path = chat_path ~base_dir ~keeper_name in
@@ -1666,7 +1657,7 @@ let test_orphan_leading_tool_lines_trimmed () =
 let test_leading_failure_tool_batch_is_retained () =
   let base_dir = temp_base_path "keeper-chat-store-leading-failure-tools" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-leading-failure-tools" in
       (match
@@ -1698,7 +1689,7 @@ let test_leading_failure_tool_batch_is_retained () =
 let test_identified_tool_only_history_is_not_trimmed () =
   let base_dir = temp_base_path "keeper-chat-store-identified-tool-only" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-identified-tool-only" in
       let request_id =
@@ -1741,7 +1732,7 @@ let test_identified_tool_only_history_is_not_trimmed () =
 let test_tail_bounded_load_matches_full_scan_window () =
   let base_dir = temp_base_path "keeper-chat-store-tail" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-tail" in
       let path = chat_path ~base_dir ~keeper_name in
@@ -1807,7 +1798,7 @@ let content_no (m : K.chat_message) =
 let test_load_page_small_window_keeps_the_tool_rows_of_a_turn () =
   let base_dir = temp_base_path "keeper-chat-store-page-tools" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-page-tools" in
       let tools = 100 in
@@ -1863,7 +1854,7 @@ let window_pool_jobs () =
 let test_load_page_reads_as_one_pool_job () =
   let base_dir = temp_base_path "keeper-chat-store-page-pool" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-page-pool" in
       write_numbered_lane
@@ -1888,7 +1879,7 @@ let test_load_page_reads_as_one_pool_job () =
 let test_load_page_walks_backward_small_file () =
   let base_dir = temp_base_path "keeper-chat-store-page-small" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-page-small" in
       write_numbered_lane
@@ -1919,7 +1910,7 @@ let test_load_page_walks_backward_small_file () =
 let test_load_page_max_total_scales_the_window_and_walks_the_same_history () =
   let base_dir = temp_base_path "keeper-chat-store-page-limit" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-page-limit" in
       write_numbered_lane
@@ -1962,7 +1953,7 @@ let test_load_page_max_total_scales_the_window_and_walks_the_same_history () =
 let test_load_page_binary_search_large_file () =
   let base_dir = temp_base_path "keeper-chat-store-page-large" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-page-large" in
       (* ~5.3 MiB: larger than both the 4 MiB window slice and the
@@ -1987,7 +1978,7 @@ let test_load_page_binary_search_large_file () =
 let test_request_failure_roundtrip () =
   let base_dir = temp_base_path "keeper-chat-store-kind" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-kind" in
       append_failed_request ~base_dir ~keeper_name
@@ -2018,7 +2009,7 @@ let test_request_failure_roundtrip () =
 let test_passive_row_disposition_roundtrip () =
   let base_dir = temp_base_path "keeper-chat-store-passive-disposition" in
   Fun.protect
-    ~finally:(fun () -> remove_tree base_dir)
+    ~finally:(fun () -> Fs_compat.remove_tree base_dir)
     (fun () ->
       let keeper_name = "keeper-passive" in
       let connector_key value =
@@ -2105,7 +2096,7 @@ let appended_row_id = function
 let with_passive_transcript name run =
   let base_dir = temp_base_path name in
   Fun.protect
-    ~finally:(fun () -> remove_tree base_dir)
+    ~finally:(fun () -> Fs_compat.remove_tree base_dir)
     (fun () ->
       let keeper_name = "keeper-passive-quote" in
       let speaker =
@@ -2432,7 +2423,7 @@ let test_passive_quote_row_contract () =
 let test_reaction_row_contract () =
   let base_dir = temp_base_path "keeper-chat-store-reaction-row" in
   Fun.protect
-    ~finally:(fun () -> remove_tree base_dir)
+    ~finally:(fun () -> Fs_compat.remove_tree base_dir)
     (fun () ->
       let keeper_name = "keeper-reaction" in
       let reaction : K.reaction = { emoji = "👍"; reacted_message_id = "101" } in
@@ -2516,7 +2507,7 @@ let test_reaction_row_contract () =
 let test_a_reaction_takes_no_conversation_room () =
   let base_dir = temp_base_path "keeper-chat-store-reaction-window" in
   Fun.protect
-    ~finally:(fun () -> remove_tree base_dir)
+    ~finally:(fun () -> Fs_compat.remove_tree base_dir)
     (fun () ->
       let keeper_name = "keeper-reaction-window" in
       let append ?disposition key content =
@@ -2547,7 +2538,7 @@ let test_a_reaction_takes_no_conversation_room () =
 let test_failure_completed_output_roundtrip () =
   let base_dir = temp_base_path "keeper-chat-store-failure-output" in
   Fun.protect
-    ~finally:(fun () -> remove_tree base_dir)
+    ~finally:(fun () -> Fs_compat.remove_tree base_dir)
     (fun () ->
       let keeper_name = "keeper-failure-output" in
       let operation_id = match Keeper_chat_delivery_identity.Request_id.of_string
@@ -2605,7 +2596,7 @@ let test_failure_completed_output_roundtrip () =
 
 let test_failure_after_reply_preserves_terminal_authority () =
   let base_dir = temp_base_path "keeper-chat-terminal-authority" in
-  Fun.protect ~finally:(fun () -> remove_tree base_dir) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_dir) (fun () ->
     let keeper_name = "keeper-terminal-authority" in
     let delivery_key = failure_key "terminal-authority-operation" in
     let append = K.append_assistant_message_once ~base_dir ~keeper_name ~delivery_key
@@ -2624,7 +2615,7 @@ let test_failure_after_reply_preserves_terminal_authority () =
    that writes the row; a call that finds the row present leaves it unread. *)
 let test_failure_route_is_read_only_when_the_row_is_written () =
   let base_dir = temp_base_path "keeper-chat-failure-route" in
-  Fun.protect ~finally:(fun () -> remove_tree base_dir) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_dir) (fun () ->
     let keeper_name = "keeper-failure-route" in
     let delivery_key = failure_key "failure-route-operation" in
     let route conversation_id =
@@ -2659,7 +2650,7 @@ let test_unknown_row_contract_cannot_acknowledge_input () =
     (fun unknown ->
        let base_dir = temp_base_path "keeper-chat-store-kind-invalid" in
        Fun.protect
-         ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+         ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
          (fun () ->
             let keeper_name = "keeper-chat-kind-invalid" in
             let path = chat_path ~base_dir ~keeper_name in
@@ -2718,7 +2709,7 @@ let json_audio_expired = function
 let test_audio_clip_marked_expired_when_file_missing () =
   let base_dir = temp_base_path "keeper-chat-store-audio-expired" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-audio-expired" in
       let token = "voice-token-missing" in
@@ -2751,7 +2742,7 @@ let test_audio_clip_marked_expired_when_file_missing () =
 let test_audio_clip_expired_persists_roundtrip () =
   let base_dir = temp_base_path "keeper-chat-store-audio-expired-rt" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-audio-expired-rt" in
       let path = chat_path ~base_dir ~keeper_name in
@@ -2771,7 +2762,7 @@ let test_audio_clip_expired_persists_roundtrip () =
 let test_audio_url_and_device_id_persist () =
   let base_dir = temp_base_path "keeper-chat-store-audio-url" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-audio-url" in
       K.append_assistant_message ~base_dir ~keeper_name
@@ -2812,7 +2803,7 @@ let test_audio_url_and_device_id_persist () =
 let test_invalid_audio_token_treated_as_expired () =
   let base_dir = temp_base_path "keeper-chat-store-audio-token" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-audio-token" in
       K.append_assistant_message ~base_dir ~keeper_name
@@ -2845,7 +2836,7 @@ let json_blocks = function
 let test_assistant_row_gets_backend_blocks () =
   let base_dir = temp_base_path "keeper-chat-store-blocks" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-blocks" in
       K.append_turn ~base_dir ~keeper_name
@@ -2872,7 +2863,7 @@ let test_assistant_row_gets_backend_blocks () =
 let test_user_and_tool_rows_have_no_blocks () =
   let base_dir = temp_base_path "keeper-chat-store-blocks-no-user" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-blocks-no-user" in
       K.append_turn ~base_dir ~keeper_name
@@ -2890,7 +2881,7 @@ let test_user_and_tool_rows_have_no_blocks () =
 let test_blocks_roundtrip_and_drop_malformed () =
   let base_dir = temp_base_path "keeper-chat-store-blocks-rt" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-blocks-rt" in
       let path = chat_path ~base_dir ~keeper_name in
@@ -2911,7 +2902,7 @@ let test_blocks_roundtrip_and_drop_malformed () =
 let test_append_turn_redacts_supplied_thinking_blocks () =
   let base_dir = temp_base_path "keeper-chat-store-thinking-redact" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-thinking-redact" in
       let root = secret_root_default ~base_dir ~keeper_name in
@@ -2951,7 +2942,7 @@ let test_append_turn_redacts_supplied_thinking_blocks () =
 let test_append_turn_redacts_all_supplied_block_strings () =
   let base_dir = temp_base_path "keeper-chat-store-rich-block-redact" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-rich-block-redact" in
       let root = secret_root_default ~base_dir ~keeper_name in
@@ -3049,7 +3040,7 @@ let test_append_turn_redacts_all_supplied_block_strings () =
 let test_load_redacts_raw_persisted_blocks_and_audio () =
   let base_dir = temp_base_path "keeper-chat-store-raw-blocks-audio-redact" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-raw-blocks-audio-redact" in
       let root = secret_root_default ~base_dir ~keeper_name in
@@ -3118,7 +3109,7 @@ let test_load_redacts_raw_persisted_blocks_and_audio () =
 let test_append_assistant_message_redacts_audio () =
   let base_dir = temp_base_path "keeper-chat-store-assistant-audio-redact" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-assistant-audio-redact" in
       let root = secret_root_default ~base_dir ~keeper_name in
@@ -3171,7 +3162,7 @@ let test_append_assistant_message_redacts_audio () =
 let test_turn_ref_persisted_on_turn_rows () =
   let base_dir = temp_base_path "keeper-chat-store-turnref" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-turnref" in
       let tref = Ids.Turn_ref.make ~trace_id:"trace-abc" ~absolute_turn:7 in
@@ -3197,7 +3188,7 @@ let test_turn_ref_persisted_on_turn_rows () =
 let test_tool_identities_persist_and_project_separately () =
   let base_dir = temp_base_path "keeper-chat-store-execution-id" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-execution-id" in
       let execution_id = Ids.Execution_id.of_string "exec-canonical-7" in
@@ -3236,7 +3227,7 @@ let test_tool_identities_persist_and_project_separately () =
 let test_to_json_array_appends_trace_block_to_assistant_turn () =
   let base_dir = temp_base_path "keeper-chat-store-turn-trace" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-turn-trace" in
       let tref = Ids.Turn_ref.make ~trace_id:"trace-ui" ~absolute_turn:12 in
@@ -3319,7 +3310,7 @@ let stream_contract_of row =
 let test_to_json_array_stream_contract_without_turn_ref () =
   let base_dir = temp_base_path "keeper-chat-store-stream-contract-unjoined" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-stream-contract-unjoined" in
       K.append_user_message ~base_dir ~keeper_name ~content:"unjoined hi" ();
@@ -3347,7 +3338,7 @@ let test_to_json_array_stream_contract_without_turn_ref () =
 let test_to_json_array_stream_contract_trace_join () =
   let base_dir = temp_base_path "keeper-chat-store-stream-contract-trace" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-stream-contract-trace" in
       let tref = Ids.Turn_ref.make ~trace_id:"trace-stream" ~absolute_turn:5 in
@@ -3393,7 +3384,7 @@ let test_to_json_array_stream_contract_trace_unavailable () =
     temp_base_path "keeper-chat-store-stream-contract-no-trace"
   in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-stream-contract-no-trace" in
       let tref =
@@ -3431,7 +3422,7 @@ let test_to_json_array_stream_contract_lifecycle_replay () =
     temp_base_path "keeper-chat-store-stream-contract-lifecycle"
   in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-stream-contract-lifecycle" in
       let tref =
@@ -3513,7 +3504,7 @@ let test_to_json_array_stream_contract_lifecycle_replay () =
 let test_malformed_stream_lifecycle_reads_none () =
   let base_dir = temp_base_path "keeper-chat-store-lifecycle-bad" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-store-lifecycle-bad" in
       let path = chat_path ~base_dir ~keeper_name in
@@ -3539,7 +3530,7 @@ let test_malformed_stream_lifecycle_reads_none () =
 let test_turn_ref_malformed_reads_none () =
   let base_dir = temp_base_path "keeper-chat-store-turnref-bad" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-turnref-bad" in
       let path = chat_path ~base_dir ~keeper_name in
@@ -3560,7 +3551,7 @@ let test_turn_ref_malformed_reads_none () =
 let test_half_provenance_reads_none () =
   let base_dir = temp_base_path "keeper-chat-store-half-provenance" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-half-provenance" in
       let path = chat_path ~base_dir ~keeper_name in
@@ -3588,7 +3579,7 @@ let test_half_provenance_reads_none () =
 let test_half_provenance_blocks_append_once () =
   let base_dir = temp_base_path "keeper-chat-store-half-provenance-append" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-half-provenance-append" in
       let path = chat_path ~base_dir ~keeper_name in
@@ -3618,7 +3609,7 @@ let test_half_provenance_blocks_append_once () =
 let test_delivery_key_round_trip_to_json_array () =
   let base_dir = temp_base_path "keeper-chat-store-delivery-key" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-delivery-key" in
       let request_id =
@@ -3691,7 +3682,7 @@ let test_delivery_key_round_trip_to_json_array () =
 let test_delivery_key_absent_on_plain_append () =
   let base_dir = temp_base_path "keeper-chat-store-delivery-key-absent" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-delivery-key-absent" in
       K.append_turn ~base_dir ~keeper_name ~user_content:"hi"
@@ -3719,7 +3710,7 @@ let test_delivery_key_absent_on_plain_append () =
 let test_delivery_key_malformed_reads_none () =
   let base_dir = temp_base_path "keeper-chat-store-delivery-key-bad" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-delivery-key-bad" in
       let path = chat_path ~base_dir ~keeper_name in
@@ -3774,7 +3765,7 @@ let persisted_canonical_tool_row ~id ~delivery_key ~execution_id ~ordinal =
 let test_duplicate_provenance_poisons_whole_delivery_key () =
   let base_dir = temp_base_path "keeper-chat-store-duplicate-provenance" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-duplicate-provenance" in
       let path = chat_path ~base_dir ~keeper_name in
@@ -3832,7 +3823,7 @@ let settled_failure_rows path =
 let test_settlement_reuses_an_existing_terminal_failure () =
   let base_dir = temp_base_path "keeper-chat-store-terminal-failure" in
   Fun.protect
-    ~finally:(fun () -> remove_tree base_dir)
+    ~finally:(fun () -> Fs_compat.remove_tree base_dir)
     (fun () ->
       let keeper_name = "keeper-chat-terminal-failure" in
       let path = chat_path ~base_dir ~keeper_name in
@@ -3888,7 +3879,7 @@ let test_settlement_reuses_an_existing_terminal_failure () =
 let test_settled_failure_batch_answers_each_failure_once () =
   let base_dir = temp_base_path "keeper-chat-store-settled-failure-batch" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-settled-failure-batch" in
       let path = chat_path ~base_dir ~keeper_name in
@@ -3956,7 +3947,7 @@ let test_settled_failure_batch_answers_each_failure_once () =
 let test_settled_failure_batch_writes_the_single_append_row () =
   let base_dir = temp_base_path "keeper-chat-store-settled-failure-parity" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let route =
         { K.Row_route.surface = Some (Masc.Surface_ref.Dashboard { session_id = Some "session" })
@@ -4005,7 +3996,7 @@ let test_settled_failure_batch_writes_the_single_append_row () =
 let test_settled_failure_batch_refuses_only_a_quarantined_key () =
   let base_dir = temp_base_path "keeper-chat-store-settled-failure-quarantine" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-settled-failure-quarantine" in
       let path = chat_path ~base_dir ~keeper_name in
@@ -4045,7 +4036,7 @@ let test_settled_failure_batch_refuses_only_a_quarantined_key () =
 let test_duplicate_tool_ordinal_poisons_whole_delivery_key () =
   let base_dir = temp_base_path "keeper-chat-store-duplicate-tool-ordinal" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-duplicate-tool-ordinal" in
       let path = chat_path ~base_dir ~keeper_name in
@@ -4081,7 +4072,7 @@ let canonical_tool_call ~call_id ~execution_id ~call_name =
 let test_execution_id_cannot_cross_delivery_keys () =
   let base_dir = temp_base_path "keeper-chat-store-cross-delivery-execution" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-cross-delivery-execution" in
       let execution_id = "exec-one-delivery-only" in
@@ -4110,7 +4101,7 @@ let test_execution_id_cannot_cross_delivery_keys () =
 let test_existing_execution_reuse_poisons_both_delivery_keys () =
   let base_dir = temp_base_path "keeper-chat-store-existing-execution-reuse" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-existing-execution-reuse" in
       let path = chat_path ~base_dir ~keeper_name in
@@ -4151,7 +4142,7 @@ let test_existing_execution_reuse_poisons_both_delivery_keys () =
 let test_execution_id_cannot_cross_tool_ordinals () =
   let base_dir = temp_base_path "keeper-chat-store-cross-ordinal-execution" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-cross-ordinal-execution" in
       let delivery_key = operation_delivery_key "kmsg-execution-ordinal-owner" in
@@ -4179,7 +4170,7 @@ let test_execution_id_cannot_cross_tool_ordinals () =
 let test_blank_execution_id_is_rejected_before_append () =
   let base_dir = temp_base_path "keeper-chat-store-blank-execution" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-blank-execution" in
       let delivery_key = operation_delivery_key "kmsg-blank-execution" in
@@ -4198,7 +4189,7 @@ let test_blank_execution_id_is_rejected_before_append () =
 let test_append_once_tool_slots_keep_identity_kinds_separate () =
   let base_dir = temp_base_path "keeper-chat-store-tool-slot-kinds" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-tool-slot-kinds" in
       let delivery_key = operation_delivery_key "kmsg-tool-slot-kinds" in
@@ -4294,7 +4285,7 @@ let test_append_once_tool_slots_keep_identity_kinds_separate () =
 let test_persisted_tool_execution_identity_is_one_ssot () =
   let base_dir = temp_base_path "keeper-chat-store-tool-execution-ssot" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-tool-execution-ssot" in
       let path = chat_path ~base_dir ~keeper_name in
@@ -4423,7 +4414,7 @@ let test_persisted_tool_execution_identity_is_one_ssot () =
 let test_transcript_joins_accepted_user_by_delivery_key () =
   let base_dir = temp_base_path "keeper-chat-store-transcript-delivery" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-transcript-delivery" in
       let matching_key = operation_delivery_key "kmsg-transcript-match" in
@@ -4488,7 +4479,7 @@ let test_transcript_joins_accepted_user_by_delivery_key () =
 let test_transcript_of_messages_joins_turn_ref () =
   let base_dir = temp_base_path "keeper-chat-store-transcript" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-transcript" in
       let tref_a = Ids.Turn_ref.make ~trace_id:"trace-xyz" ~absolute_turn:3 in
@@ -4532,7 +4523,7 @@ let test_transcript_of_messages_joins_turn_ref () =
 let test_transcript_absent_returns_empty () =
   let base_dir = temp_base_path "keeper-chat-store-transcript-absent" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-transcript-absent" in
       let tref = Ids.Turn_ref.make ~trace_id:"trace-present" ~absolute_turn:1 in
@@ -4554,7 +4545,7 @@ let test_transcript_absent_returns_empty () =
 let test_approval_lifecycle_rows_are_typed_idempotent_system_receipts () =
   let base_dir = temp_base_path "keeper-chat-approval-lifecycle" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-approval-lifecycle" in
       let approval_id = "appr_01test" in
@@ -4649,7 +4640,7 @@ let test_approval_lifecycle_rows_are_typed_idempotent_system_receipts () =
 let test_approval_lifecycle_redacts_and_compares_artifact_preview () =
   let base_dir = temp_base_path "keeper-chat-approval-lifecycle-redact" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-approval-lifecycle-redact" in
       let secret = "approval.preview.secret!" in
@@ -4698,7 +4689,7 @@ let test_approval_lifecycle_redacts_and_compares_artifact_preview () =
 let test_the_approval_row_masks_the_secrets_of_its_command () =
   let base_dir = temp_base_path "keeper-chat-approval-command-secret" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-approval-command-secret" in
       let value = "not-a-real-value" in
@@ -4743,7 +4734,7 @@ let test_the_approval_row_masks_the_secrets_of_its_command () =
 let test_approval_replay_reconciliation_appends_one_typed_correction () =
   let base_dir = temp_base_path "keeper-chat-approval-replay-correction" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-approval-replay-correction" in
       let artifact_ref character bytes =
@@ -4864,7 +4855,7 @@ let test_approval_replay_reconciliation_appends_one_typed_correction () =
 let test_all_replay_terminal_phases_roundtrip () =
   let base_dir = temp_base_path "keeper-chat-approval-terminal-phases" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "keeper-chat-approval-terminal-phases" in
       let artifact_ref =
@@ -4927,7 +4918,7 @@ let test_purge_plan_removes_chat_store () =
 let test_request_failure_kind_turn_ref_and_redaction () =
   with_eio_fs @@ fun () ->
   let base_dir = temp_base_path "keeper-chat-failure-kind" in
-  Fun.protect ~finally:(fun () -> remove_tree base_dir) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_dir) (fun () ->
     let keeper_name = "keeper-failure-kind" in
     let key1 = failure_key "kmsg-failure-kind-1" in
     let key2 = failure_key "kmsg-failure-kind-2" in
@@ -5035,7 +5026,7 @@ let test_request_failure_kind_turn_ref_and_redaction () =
 
 let test_failure_kind_tolerant_decode_and_read_drops () =
   let base_dir = temp_base_path "keeper-chat-failure-kind-drops" in
-  Fun.protect ~finally:(fun () -> remove_tree base_dir) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_dir) (fun () ->
     let keeper_name = "keeper-failure-kind-drops" in
     let path = chat_path ~base_dir ~keeper_name in
     let drops_before = drop_value "invalid_payload" in

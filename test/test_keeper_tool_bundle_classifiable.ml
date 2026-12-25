@@ -29,16 +29,6 @@ open Masc
 
 module Policy = Keeper_tool_approval_policy
 
-let rec remove_tree path =
-  match (Unix.lstat path).Unix.st_kind with
-  | Unix.S_DIR ->
-    Sys.readdir path
-    |> Array.iter (fun name -> remove_tree (Filename.concat path name));
-    Unix.rmdir path
-  | Unix.S_REG | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO
-  | Unix.S_SOCK -> Unix.unlink path
-;;
-
 let with_publication_recovery_registry ?(install_eio_context = false) ~registry_root f =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
@@ -317,7 +307,7 @@ let with_bundle_tools
   in
   (try Unix.mkdir dir 0o755 with Unix.Unix_error (Unix.EEXIST, _, _) -> ());
   Fun.protect
-    ~finally:(fun () -> if Sys.file_exists dir then remove_tree dir)
+    ~finally:(fun () -> if Sys.file_exists dir then Fs_compat.remove_tree dir)
     (fun () ->
        let config = Workspace.default_config dir in
        let meta = make_meta ~name:"bundle-classifiable" () in

@@ -412,16 +412,6 @@ let test_settling_a_payload_that_is_not_a_keeper_wake_is_an_error () =
 
 (* --- One pass --- *)
 
-let rec rm_rf path =
-  if Sys.file_exists path
-  then
-    if Sys.is_directory path
-    then (
-      Sys.readdir path |> Array.iter (fun entry -> rm_rf (Filename.concat path entry));
-      Unix.rmdir path)
-    else Sys.remove path
-;;
-
 let with_config f =
   Eio_main.run
   @@ fun env ->
@@ -429,7 +419,7 @@ let with_config f =
   let path = Filename.temp_dir "schedule_checks_watch_test" "" in
   Eio.Switch.run
   @@ fun sw ->
-  Eio.Switch.on_release sw (fun () -> rm_rf path);
+  Eio.Switch.on_release sw (fun () -> Fs_compat.remove_tree path);
   let config = Workspace.default_config path in
   ignore (Workspace.init config ~agent_name:(Some "checks-watch-test"));
   f config

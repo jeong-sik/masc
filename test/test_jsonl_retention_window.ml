@@ -55,13 +55,6 @@ let rec mkdir_p dir =
     Unix.mkdir dir 0o755
   end
 
-let rec remove_tree path =
-  if Sys.is_directory path then begin
-    Array.iter (fun entry -> remove_tree (Filename.concat path entry)) (Sys.readdir path);
-    Unix.rmdir path
-  end
-  else Sys.remove path
-
 (* A base path whose runtime.toml holds [toml]. [toml] = None leaves the
    file out. *)
 let with_base_path ~toml f =
@@ -71,7 +64,7 @@ let with_base_path ~toml f =
       (Printf.sprintf "masc_retention_pass_%d_%.0f" (Unix.getpid ()) (Unix.gettimeofday ()))
   in
   mkdir_p base_path;
-  Fun.protect ~finally:(fun () -> remove_tree base_path) @@ fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
   (match toml with
    | None -> ()
    | Some content ->

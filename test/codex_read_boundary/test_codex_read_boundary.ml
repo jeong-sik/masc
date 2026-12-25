@@ -92,16 +92,8 @@ let with_layout f =
   write_file (Filename.concat layout.outside "secret.txt") outside_mark;
   write_file (Filename.concat layout.user_home "home.txt") home_mark;
   write_file (Filename.concat layout.codex_home "account.txt") account_mark;
-  let rec remove path =
-    match Unix.lstat path with
-    | { Unix.st_kind = Unix.S_DIR; _ } ->
-      Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-      Sys.rmdir path
-    | _ -> Sys.remove path
-  in
-  (* A cleanup that fails must not replace what the case found. *)
   let finally () =
-    match remove directory with
+    match Fs_compat.remove_tree directory with
     | () -> ()
     | exception Sys_error detail -> prerr_endline ("could not remove " ^ directory ^ ": " ^ detail)
     | exception Unix.Unix_error (error, _, name) ->

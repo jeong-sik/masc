@@ -6,16 +6,6 @@ open Masc
    of them. *)
 let runner_tick_sec = 1.0
 
-let rec rm_rf path =
-  if Sys.file_exists path then
-    if Sys.is_directory path then begin
-      Sys.readdir path
-      |> Array.iter (fun entry -> rm_rf (Filename.concat path entry));
-      Unix.rmdir path
-    end else
-      Sys.remove path
-;;
-
 (* A snapshot alone does not make a keeper readable. [read_effective_meta]
    merges the snapshot with the keeper's declared profile, and since #32078 a
    keeper with no declared sandbox_profile has no effective meta at all --
@@ -54,7 +44,7 @@ let with_config ?(strict_executor = false) f =
   let path = Filename.temp_dir "schedule_tool_wiring_test" "" in
   Eio.Switch.run
   @@ fun sw ->
-  Eio.Switch.on_release sw (fun () -> rm_rf path);
+  Eio.Switch.on_release sw (fun () -> Fs_compat.remove_tree path);
   let config = Workspace.default_config path in
   ignore (Workspace.init config ~agent_name:(Some "schedule-test"));
   Workspace_metric_hooks.install ();
@@ -3262,7 +3252,7 @@ let test_cancel_discovery_error_is_not_empty_success () =
   let schedule_id = "f1-discovery" in
   ignore (f1_create config schedule_id : Schedule_domain.schedule_request);
   let root = Common.keepers_runtime_dir_of_base ~base_path:config.Workspace.base_path in
-  rm_rf root;
+  Fs_compat.remove_tree root;
   Out_channel.with_open_bin root (fun channel -> output_string channel "not a directory");
   check_f1_refusal config schedule_id ~stage:"discover" ~reason:"discovery_unavailable" ();
   check bool "discovery refusal preserves definition" true

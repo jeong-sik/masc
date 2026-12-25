@@ -77,15 +77,7 @@ let temp_dir () =
 ;;
 
 let cleanup_dir dir =
-  let rec remove path =
-    match Unix.lstat path with
-    | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-    | { Unix.st_kind = Unix.S_DIR; _ } ->
-        Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-        Unix.rmdir path
-    | _ -> Unix.unlink path
-  in
-  try remove dir with
+  try Fs_compat.remove_tree dir with
   | Sys_error _ | Unix.Unix_error _ -> ()
 ;;
 

@@ -111,13 +111,6 @@ let with_env key value f =
   Unix.putenv key value;
   Fun.protect ~finally:(fun () -> Unix.putenv key (Option.value previous ~default:"")) f
 
-let rec remove path =
-  match Unix.lstat path with
-  | { Unix.st_kind = Unix.S_DIR; _ } ->
-      Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-      Unix.rmdir path
-  | _ -> Unix.unlink path
-
 let with_workspace ?(private_home = false) ~response_kind f =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
@@ -131,7 +124,7 @@ let with_workspace ?(private_home = false) ~response_kind f =
   Eio.Switch.on_release sw (fun () ->
     Process_eio.reset_for_testing ();
     Keeper_approval_queue.For_testing.reset_runtime_state ();
-    remove base_path);
+    Fs_compat.remove_tree base_path);
   let config = Workspace.default_config base_path in
   let name = "receipt-owner" in
   let meta = match Masc_test_deps.meta_of_json_fixture

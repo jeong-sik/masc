@@ -16,19 +16,6 @@ let temp_dir prefix =
   Unix.mkdir dir 0o755;
   dir
 
-let cleanup_dir path =
-  let rec rm p =
-    match Unix.lstat p with
-    | { Unix.st_kind = Unix.S_DIR; _ } ->
-      Array.iter
-        (fun name -> rm (Filename.concat p name))
-        (Sys.readdir p);
-      Unix.rmdir p
-    | _ -> Unix.unlink p
-    | exception Unix.Unix_error _ -> ()
-  in
-  rm path
-
 let make_docker_meta ~name : Keeper_meta_contract.keeper_meta =
   let json =
     `Assoc
@@ -47,7 +34,7 @@ let make_docker_meta ~name : Keeper_meta_contract.keeper_meta =
 let test_unresolved_ssh_location_is_unavailable () =
   let base = temp_dir "shell_docker_cwd_resp_" in
   Fun.protect
-    ~finally:(fun () -> cleanup_dir base)
+    ~finally:(fun () -> Fs_compat.remove_tree base)
     (fun () ->
       let config = Workspace.default_config base in
       let explicit_cwd =
@@ -88,7 +75,7 @@ let test_typed_execute_response_cwd_uses_container_path () =
   Fun.protect
     ~finally:(fun () ->
       Keeper_sandbox_factory.cleanup factory;
-      cleanup_dir base)
+      Fs_compat.remove_tree base)
     (fun () ->
        let host_root = Keeper_sandbox.host_root_abs_of_meta ~config meta in
       let host_cwd =
@@ -246,8 +233,8 @@ let test_prompt_keeps_caller_owned_workspace_generation () =
   Fun.protect
     ~finally:(fun () ->
       Workspace.reset_default_config_cache ();
-      cleanup_dir admitted_base;
-      cleanup_dir divergent_base)
+      Fs_compat.remove_tree admitted_base;
+      Fs_compat.remove_tree divergent_base)
     (fun () ->
       Adopted_workspace.with_adopted None @@ fun () ->
       Workspace.reset_default_config_cache ();

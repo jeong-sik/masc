@@ -16,16 +16,11 @@ let require = function Ok value -> value | Error error -> fail error
 let member = Yojson.Safe.Util.member
 let text json = Yojson.Safe.Util.to_string json
 let list json = Yojson.Safe.Util.to_list json
-let rec remove_tree path =
-  if Sys.is_directory path then (
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path)
-  else Sys.remove path
 let with_store f =
   let dir = Filename.temp_file "lane-sources-" ".fixture" in
   Sys.remove dir;
   Unix.mkdir dir 0o700;
-  Fun.protect ~finally:(fun () -> remove_tree dir) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () ->
     Eio_main.run (fun env ->
       Time_compat.set_clock (Eio.Stdenv.clock env);
       f dir (Store.create ~root:(Filename.concat dir "retained"))))

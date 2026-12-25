@@ -12,16 +12,9 @@ let source = `Assoc ["channel", `String "dashboard"; "thread_id", `String "keepe
 let input = `Assoc ["message", `String "Summarize the attached report"]
 let input = match Operation.canonical_json input with
   | Ok input -> input | Error _ -> fail "invalid canonical input fixture"
-let rec remove path =
-  match Unix.lstat path with
-  | {Unix.st_kind = Unix.S_DIR; _} ->
-    Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | _ -> Sys.remove path
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
 let with_path f =
   let root = Filename.temp_dir "direct-input-restart-" "" in
-  Fun.protect ~finally:(fun () -> Keeper_chat_operation_store.For_testing.clear_commit_fault (); remove root)
+  Fun.protect ~finally:(fun () -> Keeper_chat_operation_store.For_testing.clear_commit_fault (); Fs_compat.remove_tree root)
     (fun () -> f (Filename.concat root Keeper_chat_operation_store.database_file))
 let with_open path f =
   let store = Keeper_chat_operation_store.open_or_create ~path |> ok in

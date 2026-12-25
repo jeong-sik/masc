@@ -1,17 +1,11 @@
 open Alcotest
 
-let rec remove_tree path =
-  if Sys.is_directory path then (
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path)
-  else Sys.remove path
-
 let with_gateway run =
   let base_path = Filename.temp_dir "h2-play-room-" "" in
   let previous_state = Server_auth.For_testing.snapshot_server_state () in
   Fun.protect ~finally:(fun () ->
     Server_auth.For_testing.restore_server_state previous_state;
-    remove_tree base_path) (fun () ->
+    Fs_compat.remove_tree base_path) (fun () ->
     Eio_main.run @@ fun env ->
     Fs_compat.set_fs (Eio.Stdenv.fs env);
     Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 10.0 @@ fun () ->

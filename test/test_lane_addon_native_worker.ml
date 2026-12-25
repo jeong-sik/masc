@@ -59,16 +59,12 @@ let contract () = require (Protocol.contract ~host_requests:false ~action_tool:N
   ~tool_hooks:[Lane_addon_types.Validate_input;Validate_output] ~max_reply_bytes:4096)
 let command root mode : Native.command =
   {executable="python3";arguments=["-c";server;root;mode]}
-let rec remove path =
-  match (Unix.lstat path).Unix.st_kind with
-  | Unix.S_DIR -> Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);Unix.rmdir path
-  | Unix.S_REG | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK -> Unix.unlink path
 let with_fixture run =
   let root = Filename.temp_file "addon-native-" ".dir" in
   Sys.remove root;
   Unix.mkdir root 0o700;
   Fun.protect ~finally:(fun () ->
-    remove root) (fun () -> Eio_main.run (fun env ->
+    Fs_compat.remove_tree root) (fun () -> Eio_main.run (fun env ->
       Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 15. (fun () ->
         Eio.Switch.run (fun sw -> run env sw root))))
 let read root name = In_channel.with_open_bin (Filename.concat root name) In_channel.input_all

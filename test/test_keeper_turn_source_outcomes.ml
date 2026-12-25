@@ -26,13 +26,8 @@ let keeper_name = "source-outcome-reviewer"
 let trace_id = "source-outcome-trace"
 
 let with_source run =
-  let rec remove path =
-    if Sys.is_directory path then (
-      Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-      Sys.rmdir path)
-    else Sys.remove path in
   let base_path = Filename.temp_dir "keeper-source-outcomes-" "" in
-  Fun.protect ~finally:(fun () -> remove base_path) (fun () -> Eio_main.run (fun env ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () -> Eio_main.run (fun env ->
     Fs_compat.set_fs (Eio.Stdenv.fs env);
     run (Workspace.default_config base_path)))
 

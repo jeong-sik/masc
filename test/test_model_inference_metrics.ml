@@ -21,17 +21,6 @@ let test_dir () =
   Unix.mkdir tmp 0o755;
   tmp
 
-let cleanup_dir dir =
-  let rec rm path =
-    if Sys.file_exists path then
-      if Sys.is_directory path then begin
-        Sys.readdir path |> Array.iter (fun f -> rm (Filename.concat path f));
-        Unix.rmdir path
-      end else
-        Sys.remove path
-  in
-  rm dir
-
 let make_keeper_dir base name =
   let keepers = Filename.concat base ".masc/keepers" in
   let rec mkdir_p dir =
@@ -407,7 +396,7 @@ let test_cost_parser_requires_usage_missing () =
 
 let test_empty_dir () =
   let base = test_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
     let agg = compute ~base_path:base ~window_minutes:60 in
     check int "total_entries" 0 agg.total_entries;
     check int "total_error_entries" 0 agg.total_error_entries;
@@ -415,7 +404,7 @@ let test_empty_dir () =
 
 let test_single_model_success () =
   let base = test_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
     let path = make_keeper_dir base "luna" in
     let ts = now_unix () in
     write_decisions path [
@@ -452,7 +441,7 @@ let test_single_model_success () =
 
 let test_provider_kind_is_not_reconstructed () =
   let base = test_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
     let path = make_keeper_dir base "kinded" in
     let ts = now_unix () in
     let provider_kind = "kimi_cli" in
@@ -468,7 +457,7 @@ let test_provider_kind_is_not_reconstructed () =
 
 let test_usage_labels_never_suppress_raw_aggregates () =
   let base = test_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
     let path = make_keeper_dir base "meter" in
     let ts = now_unix () in
     write_decisions path [
@@ -521,7 +510,7 @@ let test_usage_labels_never_suppress_raw_aggregates () =
 
 let test_error_turns_counted () =
   let base = test_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
     let path = make_keeper_dir base "alice" in
     let ts = now_unix () in
     write_decisions path [
@@ -549,7 +538,7 @@ let test_error_turns_counted () =
 
 let test_multi_model () =
   let base = test_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
     let path = make_keeper_dir base "multi" in
     let ts = now_unix () in
     write_decisions path [
@@ -570,7 +559,7 @@ let test_multi_model () =
 
 let test_top_tools_per_model () =
   let base = test_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
     let path = make_keeper_dir base "tooler" in
     let ts = now_unix () in
     write_decisions path [
@@ -589,7 +578,7 @@ let test_top_tools_per_model () =
 
 let test_recent_entries () =
   let base = test_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
     let path = make_keeper_dir base "recent" in
     let ts = now_unix () in
     write_decisions path (
@@ -613,7 +602,7 @@ let test_recent_entries () =
 
 let test_window_filter () =
   let base = test_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
     let path = make_keeper_dir base "window" in
     let ts = now_unix () in
     write_decisions path [
@@ -625,7 +614,7 @@ let test_window_filter () =
 
 let test_json_roundtrip () =
   let base = test_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
     let path = make_keeper_dir base "json" in
     let ts = now_unix () in
     write_decisions path [
@@ -661,7 +650,7 @@ let test_json_roundtrip () =
 
 let test_prompt_tps_and_peak_memory_aggregates () =
   let base = test_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
     let path = make_keeper_dir base "mlx_vlm" in
     let ts = now_unix () in
     write_decisions path [
@@ -701,7 +690,7 @@ let test_prompt_tps_and_peak_memory_aggregates () =
 
 let test_missing_usage_serializes_unknowns () =
   let base = test_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
     let path = make_keeper_dir base "missing_usage" in
     let ts = now_unix () in
     write_decisions path [
@@ -741,7 +730,7 @@ let test_missing_usage_serializes_unknowns () =
 
 let test_coverage_diagnostics_survive_aggregation () =
   let base = test_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
     let path = make_keeper_dir base "coverage_diag" in
     let ts = now_unix () in
     write_decisions path [
@@ -809,7 +798,7 @@ let test_coverage_diagnostics_survive_aggregation () =
 
 let test_success_without_model_names_the_answering_runtime () =
   let base = test_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
     let path = make_keeper_dir base "null_model" in
     let ts = now_unix () in
     write_decisions path [
@@ -832,7 +821,7 @@ let test_success_without_model_names_the_answering_runtime () =
 
 let test_provider_context_attribution_survives_sparse_telemetry () =
   let base = test_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
     let path = make_keeper_dir base "provider_context_sparse" in
     let ts = now_unix () in
     write_decisions path [
@@ -860,7 +849,7 @@ let test_provider_context_attribution_survives_sparse_telemetry () =
    normally, and made the fleet's second-worst runtime out of a healthy one. *)
 let test_error_attribution_names_the_candidate_not_the_lane () =
   let base = test_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
     let path = make_keeper_dir base "executed_runtime" in
     let ts = now_unix () in
     write_decisions path [
@@ -890,7 +879,7 @@ let test_error_attribution_names_the_candidate_not_the_lane () =
    that does not record the answerer at all is refused, typed. *)
 let test_unobserved_answerer_is_not_the_lane () =
   let base = test_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
     let path = make_keeper_dir base "unobserved_runtime" in
     let ts = now_unix () in
     write_decisions path [
@@ -932,7 +921,7 @@ let test_unobserved_answerer_is_not_the_lane () =
 
 let test_cost_ledger_backfills_wall_tok_per_sec () =
   let base = test_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
     let ts = now_unix () in
     write_costs base [
       cost_entry ~model:"qwen3.6:27b-coding-nvfp4" ~ts
@@ -949,7 +938,7 @@ let test_cost_ledger_backfills_wall_tok_per_sec () =
 
 let test_cost_model_field_is_not_rewritten_from_provider () =
   let base = test_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
     let ts = now_unix () in
     write_costs base [
       cost_entry ~model:"shared-model" ~provider_kind:"ollama" ~ts
@@ -967,7 +956,7 @@ let test_cost_model_field_is_not_rewritten_from_provider () =
 
 let test_cost_ledger_zero_latency_is_missing () =
   let base = test_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
     let ts = now_unix () in
     write_costs base [
       cost_entry ~model:"qwen3.6:27b-coding-nvfp4" ~ts
@@ -996,7 +985,7 @@ let test_cost_ledger_zero_latency_is_missing () =
 
 let test_exact_identity_merges_decision_and_cost () =
   let base = test_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
     let path = make_keeper_dir base "dedupe" in
     let ts = now_unix () in
     write_decisions path [
@@ -1017,7 +1006,7 @@ let test_exact_identity_merges_decision_and_cost () =
 
 let test_nearby_equal_usage_without_identity_match_stays_distinct () =
   let base = test_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
     let path = make_keeper_dir base "nearby-distinct" in
     let ts = now_unix () in
     write_decisions
@@ -1043,7 +1032,7 @@ let test_nearby_equal_usage_without_identity_match_stays_distinct () =
 
 let test_duplicate_exact_identity_is_excluded_and_diagnosed () =
   let base = test_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
     let path = make_keeper_dir base "identity-conflict" in
     let ts = now_unix () in
     write_decisions
@@ -1084,7 +1073,7 @@ let test_duplicate_exact_identity_is_excluded_and_diagnosed () =
    conflict. *)
 let test_an_attempt_reading_beside_the_turn_is_not_a_conflict () =
   let base = test_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
     let path = make_keeper_dir base "attempt-reading" in
     let ts = now_unix () in
     write_decisions
@@ -1115,7 +1104,7 @@ let test_an_attempt_reading_beside_the_turn_is_not_a_conflict () =
 
 let test_cost_read_diagnostics_reach_api () =
   let base = test_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
     let ts = now_unix () in
     write_costs
       base
@@ -1137,7 +1126,7 @@ let test_cost_read_diagnostics_reach_api () =
 
 let test_cost_read_failure_is_not_empty_success () =
   let base = test_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
     let keeper_path = make_keeper_dir base "decision-survives-cost-error" in
     write_decisions
       keeper_path
@@ -1164,7 +1153,7 @@ let test_cost_read_failure_is_not_empty_success () =
 
 let test_cost_latency_json_composes_axes_and_percentiles () =
   let base = test_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
     let path = make_keeper_dir base "cost_latency" in
     let ts = now_unix () in
     write_decisions path [
@@ -1227,7 +1216,7 @@ let test_cost_latency_json_composes_axes_and_percentiles () =
 
 let test_public_runtime_lane_label_is_stable_across_windows () =
   let base = test_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
     let path = make_keeper_dir base "stable_lane" in
     let ts = now_unix () in
     write_decisions path [
@@ -1263,7 +1252,7 @@ let test_public_runtime_lane_label_is_stable_across_windows () =
 
 let test_cost_latency_json_preserves_unreported_usage_and_cost () =
   let base = test_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
     let decisions_file = make_keeper_dir base "cost_latency_absence" in
     let ts = now_unix () in
     let omit fields = function
@@ -1313,7 +1302,7 @@ let test_cost_latency_json_preserves_unreported_usage_and_cost () =
 
 let test_cost_latency_json_preserves_missing_latency_as_null () =
   let base = test_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
     let path = make_keeper_dir base "cost_latency_missing" in
     let ts = now_unix () in
     let row_ts = ts -. 10.0 in
@@ -1390,7 +1379,7 @@ let success_entry_with_thinking ~model ~ts ~thinking_enabled () =
 
 let test_thinking_fraction_mixed () =
   let base = test_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
     let path = make_keeper_dir base "thinking_mixed" in
     let ts = now_unix () in
     (* 3 true + 5 false reported, 2 missing. fraction = 3 / (3+5) = 0.375 *)
@@ -1419,7 +1408,7 @@ let test_thinking_fraction_mixed () =
 
 let test_thinking_fraction_all_missing () =
   let base = test_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
     let path = make_keeper_dir base "thinking_missing" in
     let ts = now_unix () in
     write_decisions path [
@@ -1435,7 +1424,7 @@ let test_thinking_fraction_all_missing () =
 
 let test_thinking_fraction_json_serialization () =
   let base = test_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
     let path = make_keeper_dir base "thinking_json" in
     let ts = now_unix () in
     write_decisions path [
@@ -1488,7 +1477,7 @@ let bucket_models = function
 
 let test_buckets_empty_dir () =
   let dir = test_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir dir) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () ->
     let result =
       M.aggregate_buckets ~base_path:dir ~window_min:60 ~bucket_min:5
       |> bucket_models
@@ -1503,7 +1492,7 @@ let test_buckets_single_bucket () =
     success_entry ~model:"claude" ~ts:now ();
     success_entry ~model:"claude" ~ts:(now -. 30.0) ();
   ];
-  Fun.protect ~finally:(fun () -> cleanup_dir dir) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () ->
     let result =
       M.aggregate_buckets ~base_path:dir ~window_min:60 ~bucket_min:60
       |> bucket_models
@@ -1515,7 +1504,7 @@ let test_buckets_single_bucket () =
 
 let test_cost_totals_require_complete_coverage () =
   let dir = test_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir dir) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () ->
     let path = make_keeper_dir dir "cost_coverage" in
     let now = recent_hour_bucket_timestamp () in
     let without_cost = function
@@ -1605,7 +1594,7 @@ let test_buckets_sparse () =
     success_entry ~model:"model-b" ~ts:now ();
     success_entry ~model:"model-b" ~ts:(now -. 600.0) ();
   ];
-  Fun.protect ~finally:(fun () -> cleanup_dir dir) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () ->
     let result =
       M.aggregate_buckets ~base_path:dir ~window_min:60 ~bucket_min:5
       |> bucket_models
@@ -1623,7 +1612,7 @@ let test_buckets_cache_hit_ratio_uses_inclusive_input () =
       success_entry_with_cache ~model:"kimi-k2.6" ~ts:(now_unix ())
         ~input_tokens ~cache_read ();
     ];
-    Fun.protect ~finally:(fun () -> cleanup_dir dir) (fun () ->
+    Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () ->
       let result =
         M.aggregate_buckets ~base_path:dir ~window_min:60 ~bucket_min:60
         |> bucket_models
@@ -1642,7 +1631,7 @@ let test_buckets_cache_hit_ratio_uses_inclusive_input () =
 
 let test_paired_cache_aggregate_excludes_missing_reports () =
   let dir = test_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir dir) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () ->
     let path = make_keeper_dir dir "paired_cache" in
     let now = now_unix () in
     let without_field field = function
@@ -1692,7 +1681,7 @@ let test_buckets_with_compute () =
   write_decisions path [
     success_entry ~model:"model-x" ~ts:now ();
   ];
-  Fun.protect ~finally:(fun () -> cleanup_dir dir) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () ->
     let agg = compute_with_buckets ~base_path:dir ~window_minutes:60 ~bucket_minutes:5 in
     check int "bucket_minutes populated" 5 agg.bucket_minutes;
     let m = List.hd agg.models in
@@ -1915,7 +1904,7 @@ let sum_known counts =
 
 let test_runtime_history_keeps_account_attribution () =
   let base = test_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
     let path = make_keeper_dir base "runtime-history" in
     let now = now_unix () in
     let observed runtime json = match json with
@@ -1953,7 +1942,7 @@ let test_runtime_history_keeps_account_attribution () =
 
 let test_runtime_history_unreadable_decision_file () =
   let base = test_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
     let good = make_keeper_dir base "readable-history" in
     let broken = make_keeper_dir base "unreadable-history" in
     let row = success_entry ~model:"model" ~ts:(now_unix ()) () in
@@ -1977,7 +1966,7 @@ let test_runtime_history_dangling_decision_file () =
   let broken = make_keeper_dir base "dangling-history" in
   Fun.protect ~finally:(fun () ->
     (try Unix.unlink broken with Unix.Unix_error (Unix.ENOENT, _, _) -> ());
-    cleanup_dir base) (fun () ->
+    Fs_compat.remove_tree base) (fun () ->
     Unix.symlink (Filename.concat base "missing-target") broken;
     let check_failed () =
       check bool "an enumerated broken link is not an empty readable file" true
@@ -1992,7 +1981,7 @@ let test_runtime_history_dangling_decision_file () =
 
 let test_runtime_history_invalid_decision_rows () =
   let base = test_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
     let path = make_keeper_dir base "invalid-history" in
     let now = now_unix () in
     let valid = success_entry ~model:"model" ~ts:now () in
@@ -2016,7 +2005,7 @@ let test_runtime_history_invalid_decision_rows () =
 
 let test_runtime_history_directory_read_failure () =
   let base = test_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
     check int "missing store is genuinely empty" 0
       (List.length (complete (read_history base)).rh_runtimes);
     let directory = Filename.dirname (make_keeper_dir base "unused") in
@@ -2043,7 +2032,7 @@ let check_projection_failures base expected =
 
 let test_existing_projections_refuse_partial_decisions () =
   let base = test_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
     let path = make_keeper_dir base "history" in
     let now = now_unix () in
     write_decisions path [success_entry ~model:"decision" ~ts:(now -. 10.) ()];
@@ -2063,7 +2052,7 @@ let test_existing_projections_refuse_partial_decisions () =
 
 let test_runtime_history_keeps_non_error_outcomes () =
   let base = test_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
     let path = make_keeper_dir base "outcomes" in
     let now = now_unix () in
     let outcomes = ["success"; "checkpoint"; "input_required"] in
@@ -2116,7 +2105,7 @@ let attempt_reading ~run ~lane ~runtime ~reading =
    count the third turn's request once. *)
 let test_runtime_history_counts_every_reading () =
   let base = test_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
     let path = make_keeper_dir base "readings" in
     let now = now_unix () in
     let lane = "agent-core.lane" and fallback = "fallback.lane" in
@@ -2196,7 +2185,7 @@ let test_runtime_history_counts_every_reading () =
    bucket holds what settled in it, and the buckets add up to the row. *)
 let test_runtime_buckets_hold_what_settled_in_each_hour () =
   let base = test_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
     let path = make_keeper_dir base "hourly" in
     let now = now_unix () in
     let hour = Float.of_int 3600 in
@@ -2284,7 +2273,7 @@ let test_decision_outcome_validation () =
   check string "non-string outcome is invalid_outcome" "invalid_outcome"
     (refusal (with_telemetry_outcome (Some (`Int 1))));
   let base = test_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
     let path = make_keeper_dir base "invalid-outcome" in
     write_decisions path [with_telemetry_outcome (Some (`String "bogus"))];
     check_projection_failures base
@@ -2292,7 +2281,7 @@ let test_decision_outcome_validation () =
 
 let test_unrenderable_decision_timestamp () =
   let base = test_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
     let path = make_keeper_dir base "invalid-time" in
     (* Start from a valid row: its identity is real, only the observed epoch is corrupt. *)
     let row = match success_entry ~model:"model" ~ts:(now_unix ()) () with
@@ -2325,7 +2314,7 @@ let test_runtime_history_kept_reads_match_one_pass () =
   Fun.protect ~finally:(fun () ->
     List.iter (fun (name, value) -> match value with
       | Some value -> Unix.putenv name value | None -> Unix.unsetenv name) before;
-    cleanup_dir base) (fun () ->
+    Fs_compat.remove_tree base) (fun () ->
     Unix.putenv "MASC_KEEPER_METRICS_MAX_BYTES" "1";
     Unix.putenv "MASC_KEEPER_METRICS_MAX_ROTATED" "2";
     let path = make_keeper_dir base "kept.history" in
@@ -2352,7 +2341,7 @@ let test_runtime_history_kept_reads_match_one_pass () =
    earliest such instant is the next change. *)
 let test_runtime_history_rows_leave_the_window () =
   let base = test_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
     let path = make_keeper_dir base "leaving.history" in
     let now = now_unix () in
     let window_s = 1440. *. 60. in
@@ -2393,7 +2382,7 @@ let append_text path text =
    rows count until the window passes its new write time. *)
 let test_decision_logs_written_before_the_window_are_not_opened () =
   let base = test_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
     let now = now_unix () in
     let window_minutes = 60 in
     let window_s = Float.of_int window_minutes *. 60. in
@@ -2452,7 +2441,7 @@ let test_decision_logs_written_before_the_window_are_not_opened () =
    window passes its write time; that instant is a next change. *)
 let test_an_unread_log_leaves_with_its_write_time () =
   let base = test_dir () in
-  Fun.protect ~finally:(fun () -> cleanup_dir base) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
     let now = now_unix () in
     let window_minutes = 60 in
     let window_s = Float.of_int window_minutes *. 60. in
@@ -2478,7 +2467,7 @@ let test_runtime_history_reads_rotated_decisions () =
   Fun.protect ~finally:(fun () ->
     List.iter (fun (name, value) -> match value with
       | Some value -> Unix.putenv name value | None -> Unix.unsetenv name) before;
-    cleanup_dir base) (fun () ->
+    Fs_compat.remove_tree base) (fun () ->
     Unix.putenv "MASC_KEEPER_METRICS_MAX_BYTES" "1";
     Unix.putenv "MASC_KEEPER_METRICS_MAX_ROTATED" "2";
     let path = make_keeper_dir base "rotated.history" in

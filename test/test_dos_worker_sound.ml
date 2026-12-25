@@ -35,13 +35,6 @@ let max_reply_bytes = 65_536
 let long_move = 2_000_000
 let kept_before_fit = Machine_worker_observation.most_samples ~max_reply_bytes
 
-let rec remove_tree path =
-  match (Unix.lstat path).Unix.st_kind with
-  | Unix.S_DIR ->
-      Array.iter (fun child -> remove_tree (Filename.concat path child)) (Sys.readdir path);
-      Unix.rmdir path
-  | Unix.S_REG | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK -> Unix.unlink path
-
 let with_worker run =
   let base_path = Filename.temp_dir "dos-worker-sound-" "" in
   let programs = Filename.concat (Filename.concat (Common.masc_dir_from_base_path ~base_path) "dos") "programs" in
@@ -58,7 +51,7 @@ let with_worker run =
      | Ok { Dos_lane.controller = None; _ } -> ignore (Dos_lane.eject ~who:"fixture" ~announce:ignore ())
      | Error _ -> ());
     Dos_lane.install_activity_observer None;
-    remove_tree base_path) (fun () ->
+    Fs_compat.remove_tree base_path) (fun () ->
     Eio_main.run (fun env ->
       Time_compat.set_clock (Eio.Stdenv.clock env);
       Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 60. (fun () ->

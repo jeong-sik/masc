@@ -14,16 +14,6 @@ let temp_dir () =
   dir
 ;;
 
-let rec remove path =
-  if Sys.file_exists path
-  then
-    if Sys.is_directory path
-    then (
-      Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-      Unix.rmdir path)
-    else Unix.unlink path
-;;
-
 let percent_encode text =
   let buffer = Buffer.create (String.length text * 3) in
   String.iter
@@ -117,7 +107,7 @@ let client_headers = [ "x-graphql-client-name", "masc-tui"; "x-graphql-client-ve
 let test_both_routes_pass_the_client () =
   let dir = temp_dir () in
   Fun.protect
-    ~finally:(fun () -> remove dir)
+    ~finally:(fun () -> Fs_compat.remove_tree dir)
     (fun () ->
        Eio_main.run
        @@ fun env ->

@@ -10,12 +10,7 @@ let target kind path =
 let fixture f =
   Eio_main.run (fun env ->
     let root = Filename.temp_dir "native-file-change-" "" in
-    let rec cleanup path =
-      match (Unix.lstat path).st_kind with
-      | Unix.S_DIR -> Sys.readdir path |> Array.iter (fun name -> cleanup (Filename.concat path name)); Unix.rmdir path
-      | Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK -> Unix.unlink path
-    in
-    Fun.protect ~finally:(fun () -> cleanup root) (fun () ->
+    Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) (fun () ->
       Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 5.0 (fun () -> f env root)))
 
 let changed watcher path =

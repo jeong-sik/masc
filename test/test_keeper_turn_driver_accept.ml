@@ -278,13 +278,7 @@ let run_tool_then_empty_with_checkpoint_store store_case () =
   let root = Filename.temp_file "tool-empty-checkpoint-" "" in
   Sys.remove root;
   Unix.mkdir root 0o700;
-  let rec remove_owned_tree path =
-    if Sys.is_directory path then begin
-      Array.iter (fun name -> remove_owned_tree (Filename.concat path name)) (Sys.readdir path);
-      Unix.rmdir path
-    end else Sys.remove path
-  in
-  Fun.protect ~finally:(fun () -> remove_owned_tree root) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) (fun () ->
   let session_dir = Filename.concat root "sessions" in
   let session_id = "quiet-terminal-session" in
   let progress = Progress.create () in

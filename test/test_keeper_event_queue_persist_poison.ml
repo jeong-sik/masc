@@ -23,15 +23,6 @@ module Keeper_event_queue_persistence = struct
   ;;
 end
 
-let rec rm_rf path =
-  if Sys.file_exists path
-  then
-    if Sys.is_directory path
-    then (
-      Sys.readdir path |> Array.iter (fun name -> rm_rf (Filename.concat path name));
-      Unix.rmdir path)
-    else Unix.unlink path
-
 let snapshot_path ~base_path ~keeper_name =
   Filename.concat
     (Filename.concat (Common.keepers_runtime_dir_of_base ~base_path) keeper_name)
@@ -56,7 +47,7 @@ let () =
         a warning and returns; pre-fix it ALSO poisoned the shared mutex. *)
   let blocker_path = Filename.temp_file "kqp_poison_blocker" "" in
   Fun.protect
-    ~finally:(fun () -> if Sys.file_exists blocker_path then rm_rf blocker_path)
+    ~finally:(fun () -> if Sys.file_exists blocker_path then Fs_compat.remove_tree blocker_path)
     (fun () ->
       let base_path = Filename.concat blocker_path "base" in
       Keeper_event_queue_persistence.persist ~base_path ~keeper_name queue;

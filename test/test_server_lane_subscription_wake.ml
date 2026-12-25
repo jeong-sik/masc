@@ -20,13 +20,6 @@ let ok_service = function
   | Ok value -> value
   | Error err -> fail (Schedule_service.service_error_to_string err)
 
-let rec remove path =
-  if Sys.file_exists path then
-    if Sys.is_directory path then (
-      Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-      Unix.rmdir path)
-    else Sys.remove path
-
 let with_workspace f =
   let base = Filename.temp_dir "lane-sub-wake-" "" in
   let old_reg = Atomic.get Workspace_hooks.schedule_wake_target_registered_fn in
@@ -35,7 +28,7 @@ let with_workspace f =
   Fun.protect
     ~finally:(fun () ->
       Atomic.set Workspace_hooks.schedule_wake_target_registered_fn old_reg;
-      remove base)
+      Fs_compat.remove_tree base)
     (fun () ->
       Eio_main.run (fun env ->
         Fs_compat.set_fs (Eio.Stdenv.fs env);

@@ -5,12 +5,6 @@ let rec mkdir_p path =
     mkdir_p (Filename.dirname path);
     Unix.mkdir path 0o755)
 
-let rec remove_tree path =
-  if Sys.is_directory path then (
-    Array.iter (fun entry -> remove_tree (Filename.concat path entry)) (Sys.readdir path);
-    Unix.rmdir path)
-  else Sys.remove path
-
 let with_fixture f =
   let base = Filename.temp_file "keeper-build-maintenance-" "" in
   Sys.remove base;
@@ -18,7 +12,7 @@ let with_fixture f =
   let config_dir = Filename.concat base ".masc/config" in
   let keepers = Filename.concat config_dir "keepers" in
   mkdir_p keepers;
-  Fun.protect ~finally:(fun () -> remove_tree base)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base)
     (fun () ->
       let config = Workspace.default_config base in
       let profile name contents =

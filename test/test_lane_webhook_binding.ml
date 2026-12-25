@@ -4,9 +4,6 @@ module B = Lane_webhook_binding
 module C = Lane_webhook_config
 let ok = function Ok value -> value | Error message -> fail message
 let bound = function Ok value -> value | Error error -> fail (B.error_to_string error)
-let rec remove path = match (Unix.lstat path).Unix.st_kind with
-  | Unix.S_DIR -> Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path); Unix.rmdir path
-  | Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK | Unix.S_LNK -> Unix.unlink path
 let write path text = Out_channel.with_open_bin path (fun out -> output_string out text)
 let manifest = {|id="webhook-fixture"
 revision="1"
@@ -49,7 +46,7 @@ sources=[]
 |} identity identity destination
 let with_declaration fn =
   let base_path = Filename.temp_dir "webhook-binding-" "" in
-  Fun.protect ~finally:(fun () -> remove base_path) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
     Masc_test_deps.with_private_home ~root:base_path @@ fun () ->
     let packages = Filename.concat base_path "packages" in
     let directory = Filename.concat base_path "declarations" in

@@ -13,16 +13,6 @@ let temp_dir () =
   dir
 ;;
 
-let rec remove path =
-  if Sys.file_exists path
-  then
-    if Sys.is_directory path
-    then (
-      Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-      Unix.rmdir path)
-    else Unix.unlink path
-;;
-
 let member key = function
   | `Assoc fields -> List.assoc key fields
   | _ -> Alcotest.failf "no %s" key
@@ -64,7 +54,7 @@ let test_which_requests_count () =
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base_path = temp_dir () in
   Fun.protect
-    ~finally:(fun () -> remove base_path)
+    ~finally:(fun () -> Fs_compat.remove_tree base_path)
     (fun () ->
        let config = Workspace_utils.default_config base_path in
        ignore (Workspace.init config ~agent_name:None);

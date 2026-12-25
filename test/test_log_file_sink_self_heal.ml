@@ -37,20 +37,9 @@ let date_string_utc () =
 
 let log_path dir = Filename.concat dir (Printf.sprintf "system_log_%s.jsonl" (date_string_utc ()))
 
-(* Removes [path] itself, not just its contents — [fresh_dir] follows with
-   [Sys.mkdir], which raises [File exists] on leftovers from a prior run of
-   this binary (the tmp root is shared across runs and worktrees). *)
-let rec rm_rf path =
-  if Sys.file_exists path then
-    if Sys.is_directory path then begin
-      Array.iter (fun n -> rm_rf (Filename.concat path n)) (Sys.readdir path);
-      Sys.rmdir path
-    end
-    else Sys.remove path
-
 let fresh_dir name =
   let dir = Filename.concat tmp_root name in
-  rm_rf dir;
+  Fs_compat.remove_tree dir;
   if not (Sys.file_exists tmp_root) then Sys.mkdir tmp_root 0o755;
   Sys.mkdir dir 0o755;
   dir

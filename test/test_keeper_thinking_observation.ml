@@ -27,14 +27,7 @@ let with_temp_masc_root f =
       (Printf.sprintf "thinking-obs-%d-%d" (Unix.getpid ()) case)
   in
   Unix.mkdir root 0o755;
-  let rec rm_rf path =
-    if Sys.is_directory path
-    then (
-      Sys.readdir path |> Array.iter (fun n -> rm_rf (Filename.concat path n));
-      Unix.rmdir path)
-    else Sys.remove path
-  in
-  Fun.protect ~finally:(fun () -> rm_rf root) (fun () -> f root)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) (fun () -> f root)
 ;;
 
 let keeper_name = "thinker"

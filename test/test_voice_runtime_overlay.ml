@@ -17,15 +17,6 @@ let with_env name value f =
     f
 ;;
 
-let rec rm_rf path =
-  if Sys.file_exists path
-  then if Sys.is_directory path
-  then (
-    Sys.readdir path |> Array.iter (fun entry -> rm_rf (Filename.concat path entry));
-    Unix.rmdir path)
-  else Sys.remove path
-;;
-
 let voice_test_base =
   let path = Filename.temp_file "voice-runtime-overlay-" "" in
   Sys.remove path;
@@ -35,7 +26,7 @@ let voice_test_base =
 
 let () =
   Masc_test_deps.adopt_workspace voice_test_base;
-  at_exit (fun () -> rm_rf voice_test_base)
+  at_exit (fun () -> Fs_compat.remove_tree voice_test_base)
 ;;
 
 let test_config () = Masc.Workspace.default_config voice_test_base
@@ -674,7 +665,7 @@ let stt_chain_fixture ~first ~second f =
          {"id":"second","kind":"whisper_cli","command":"%s","model":"fake.bin","enabled":true}]}}|}
       first_cmd second_cmd
   in
-  Fun.protect ~finally:(fun () -> rm_rf dir) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () ->
     with_voice_config_file config (fun () ->
       f ~audio ~first_marker ~second_marker ~first_cmd ~second_cmd))
 ;;

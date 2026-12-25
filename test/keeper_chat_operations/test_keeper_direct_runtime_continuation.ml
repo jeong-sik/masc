@@ -22,16 +22,9 @@ let continuation ?(bytes = "original input and three completed tool results") ()
   Semantic.runtime_retry ~not_before:None ~checkpoint:(checkpoint bytes) ~assignment_id:"direct-assignment"
     ~failed_runtime_id:"rate-limited-runtime" ~next_runtime_id:"alternate-runtime"
     ~later_runtime_ids:["final-runtime"] |> string_ok
-let rec remove path =
-  match Unix.lstat path with
-  | {Unix.st_kind = Unix.S_DIR; _} ->
-    Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | _ -> Sys.remove path
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
 let with_path f =
   let root = Filename.temp_dir "direct-continuation-" "" in
-  Fun.protect ~finally:(fun () -> Keeper_chat_operation_store.For_testing.clear_commit_fault (); remove root)
+  Fun.protect ~finally:(fun () -> Keeper_chat_operation_store.For_testing.clear_commit_fault (); Fs_compat.remove_tree root)
     (fun () -> f (Filename.concat root Keeper_chat_operation_store.database_file))
 let with_open path f =
   let store = Keeper_chat_operation_store.open_or_create ~path |> ok in

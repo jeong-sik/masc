@@ -8,17 +8,6 @@ open Masc
    temporary base path and asks through the same [Recipient_lookup.resolve] the
    write path uses. *)
 
-let rec remove_tree path =
-  if Sys.file_exists path
-  then
-    if Sys.is_directory path
-    then (
-      Sys.readdir path
-      |> Array.iter (fun name -> remove_tree (Filename.concat path name));
-      Unix.rmdir path)
-    else Sys.remove path
-;;
-
 let with_workspace f () =
   Eio_main.run
   @@ fun env ->
@@ -28,7 +17,7 @@ let with_workspace f () =
   let config = Workspace.default_config base_path in
   Fun.protect
     ~finally:(fun () ->
-      try remove_tree base_path with Sys_error _ | Unix.Unix_error _ -> ())
+      try Fs_compat.remove_tree base_path with Sys_error _ | Unix.Unix_error _ -> ())
     (fun () ->
        ignore (Workspace.init config ~agent_name:None : string);
        Board_dispatch.reset_for_test ();
@@ -562,7 +551,7 @@ let test_lookup_retains_workspace_and_refreshes_settings config_a =
   in
   let base_b = Filename.temp_dir "keeper-recipient-workspace-b" "" in
   Fun.protect
-    ~finally:(fun () -> remove_tree base_b)
+    ~finally:(fun () -> Fs_compat.remove_tree base_b)
     (fun () ->
       Masc_test_deps.with_workspace base_b @@ fun () ->
       let config_b = Workspace.default_config base_b in

@@ -85,18 +85,9 @@ let has_wire_content predicate messages =
     messages
 ;;
 
-let rec remove_tree path =
-  if Sys.is_directory path
-  then (
-    Sys.readdir path
-    |> Array.iter (fun name -> remove_tree (Filename.concat path name));
-    Unix.rmdir path)
-  else Unix.unlink path
-;;
-
 let with_temp_dir f =
   let dir = Filename.temp_dir "keeper-replay-projection-" "" in
-  Fun.protect ~finally:(fun () -> remove_tree dir) (fun () -> f dir)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () -> f dir)
 ;;
 
 let test_patch_last_assistant_preserves_typed_reasoning () =

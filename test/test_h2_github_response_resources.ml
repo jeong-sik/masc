@@ -19,15 +19,6 @@ type response =
 
 let require = function Ok value -> value | Error detail -> fail detail
 
-let rec remove_tree path =
-  match (Unix.lstat path).Unix.st_kind with
-  | Unix.S_DIR ->
-    Array.iter (fun name -> remove_tree (Filename.concat path name))
-      (Sys.readdir path);
-    Unix.rmdir path
-  | Unix.S_REG | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK ->
-    Unix.unlink path
-
 let request ~meth ~auth_headers client path =
   let headers, publish_headers = Eio.Promise.create () in
   let finished, finish = Eio.Promise.create () in
@@ -72,7 +63,7 @@ let with_gateway capacity run =
       (match previous_fs with
        | Some fs -> Fs_compat.set_fs fs
        | None -> Fs_compat.clear_fs ());
-      remove_tree base_path)
+      Fs_compat.remove_tree base_path)
     (fun () -> Eio_main.run (fun env ->
       Fs_compat.set_fs (Eio.Stdenv.fs env);
       (* A test deadlock must fail instead of keeping its socket reader alive.

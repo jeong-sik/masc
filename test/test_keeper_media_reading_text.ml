@@ -70,17 +70,9 @@ let contains ~needle haystack = Option.is_some (String_util.find_substring hayst
 
 (* An uploaded CSV over the bound: the turn names the file, its size, its
    attachment id and the refusal, and the attachment store still holds it. *)
-let rec remove_tree path =
-  if Sys.is_directory path
-  then (
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path)
-  else Sys.remove path
-;;
-
 let test_turn_names_a_refused_file () =
   let base_path = Unix.realpath (Filename.temp_dir "text-reader-" "") in
-  Fun.protect ~finally:(fun () -> remove_tree base_path) @@ fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
   let raw = csv_of_size (rfc_bound + 1) in
   let attachments = Attachment_store.create ~base_path in
   let meta =

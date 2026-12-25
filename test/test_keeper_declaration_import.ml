@@ -3,20 +3,12 @@ module P = Masc.Keeper_turn_up_config_persistence
 let write path content =
   Out_channel.with_open_bin path (fun channel -> output_string channel content)
 
-let rec remove path =
-  match (Unix.lstat path).Unix.st_kind with
-  | Unix.S_DIR ->
-    Array.iter (fun entry -> remove (Filename.concat path entry)) (Sys.readdir path);
-    Unix.rmdir path
-  | Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK ->
-    Unix.unlink path
-
 let with_receiver f =
   let base = Filename.temp_file "masc-declaration-import-" "" in
   Unix.unlink base;
   Unix.mkdir base 0o700;
   Fun.protect
-    ~finally:(fun () -> remove base)
+    ~finally:(fun () -> Fs_compat.remove_tree base)
     (fun () ->
       Eio_main.run (fun env ->
         if not (Fs_compat.has_fs ()) then Fs_compat.set_fs (Eio.Stdenv.fs env);

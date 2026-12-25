@@ -15,9 +15,6 @@ let require_durable_deletion label = function
   | Ok (Board.Deletion_decision_pending detail) -> Alcotest.fail detail
   | Ok (Board.Deletion_persistence_pending detail) -> failf "%s: %s" label detail
   | Error error -> failf "%s: %s" label (Board.show_board_error error)
-let rec remove path =
-  if Sys.is_directory path then (Array.iter (fun n -> remove (Filename.concat path n)) (Sys.readdir path); Unix.rmdir path)
-  else Unix.unlink path
 let with_fixture f = Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   Masc_test_deps.init_unified_tool_registry ();
@@ -25,7 +22,7 @@ let with_fixture f = Eio_main.run @@ fun env ->
   Masc_test_deps.with_workspace base @@ fun () ->
   Board.reset_global_for_test (); Board_dispatch.reset_for_test ();
   Fun.protect ~finally:(fun () ->
-    Board.reset_global_for_test (); Board_dispatch.reset_for_test (); remove base)
+    Board.reset_global_for_test (); Board_dispatch.reset_for_test (); Fs_compat.remove_tree base)
     (fun () ->
       let config = Workspace.default_config base in
       ignore (Workspace.init config ~agent_name:(Some "producer"));

@@ -24,15 +24,7 @@ let temp_dir () =
   try Unix.realpath dir with Unix.Unix_error _ -> dir
 
 let cleanup_dir dir =
-  let rec rm path =
-    if Sys.file_exists path then
-      if Sys.is_directory path then begin
-        Array.iter (fun name -> rm (Filename.concat path name)) (Sys.readdir path);
-        Unix.rmdir path
-      end
-      else Unix.unlink path
-  in
-  try rm dir with Unix.Unix_error _ | Sys_error _ -> ()
+  try Fs_compat.remove_tree dir with Unix.Unix_error _ | Sys_error _ -> ()
 
 let id_or_fail label = function
   | Ok v -> v

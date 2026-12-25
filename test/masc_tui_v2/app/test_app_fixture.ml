@@ -28,11 +28,3 @@ let make_temp_dir () =
   Unix.mkdir base 0o700;
   base
 
-let rec rm_rf path =
-  match (Unix.lstat path).Unix.st_kind with
-  | Unix.S_DIR ->
-      Array.iter (fun name -> rm_rf (Filename.concat path name)) (Sys.readdir path);
-      Unix.rmdir path
-  | Unix.S_REG | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK ->
-      Unix.unlink path
-  | exception Unix.Unix_error _ -> ()

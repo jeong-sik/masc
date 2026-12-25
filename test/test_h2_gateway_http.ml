@@ -8,12 +8,6 @@ open Alcotest
 (* Public reads answer 503 until the server state is marked ready. *)
 let () = Masc.Server_startup_state.mark_state_ready () |> Result.get_ok
 
-let rec remove_tree path =
-  if Sys.is_directory path then (
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path)
-  else Sys.remove path
-
 (* The fixture serves loopback, so a case clears the bind host and the base
    URL a shell may export for another host (#51058). *)
 let with_loopback_identity run =
@@ -28,7 +22,7 @@ let with_gateway ?https_port ?(on_routes = fun _ -> ()) ~make_routes run =
     Masc.Board_dispatch.reset_for_test ();
     Masc.Board.reset_global_for_test ();
     Server_auth.For_testing.restore_server_state previous_state;
-    remove_tree base_path) (fun () ->
+    Fs_compat.remove_tree base_path) (fun () ->
     Eio_main.run @@ fun env ->
     Fs_compat.set_fs (Eio.Stdenv.fs env);
     Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 10.0 @@ fun () ->

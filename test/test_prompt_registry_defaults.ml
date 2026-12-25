@@ -8,17 +8,6 @@ let test_dir () =
   Unix.mkdir tmp 0o755;
   tmp
 
-let cleanup_dir dir =
-  let rec rm path =
-    if Sys.file_exists path then
-      if Sys.is_directory path then begin
-        Sys.readdir path |> Array.iter (fun f -> rm (Filename.concat path f));
-        Unix.rmdir path
-      end else
-        Sys.remove path
-  in
-  rm dir
-
 let write_file path content =
   let oc = open_out path in
   Fun.protect
@@ -91,7 +80,7 @@ let with_registry f =
   Fun.protect
     ~finally:(fun () ->
       Prompt_registry.clear ();
-      cleanup_dir dir)
+      Fs_compat.remove_tree dir)
     (fun () ->
       Prompt_registry.clear ();
       Prompt_registry.set_markdown_dir prompts_dir;
@@ -178,7 +167,7 @@ let with_prompts_dir_at files f =
   Fun.protect
     ~finally:(fun () ->
       Prompt_registry.clear ();
-      cleanup_dir dir)
+      Fs_compat.remove_tree dir)
     (fun () ->
       Prompt_registry.clear ();
       Prompt_registry.set_markdown_dir prompts_dir;

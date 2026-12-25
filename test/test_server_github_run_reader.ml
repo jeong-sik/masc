@@ -165,16 +165,6 @@ let write_file path text =
   Out_channel.with_open_bin path (fun oc -> output_string oc text)
 ;;
 
-let rec rm_rf path =
-  if Sys.file_exists path
-  then
-    if Sys.is_directory path
-    then (
-      Sys.readdir path |> Array.iter (fun entry -> rm_rf (Filename.concat path entry));
-      Unix.rmdir path)
-    else Sys.remove path
-;;
-
 (* runtime.toml names the server's token file in the workspace, and the file
    holds [token] with no permission for group or others. *)
 let token_file_of config = Filename.concat config.Workspace.base_path "github-reader-token"
@@ -195,7 +185,7 @@ let with_workspace f =
   let path = Filename.temp_dir "server_github_run_reader_test" "" in
   Eio.Switch.run
   @@ fun sw ->
-  Eio.Switch.on_release sw (fun () -> rm_rf path);
+  Eio.Switch.on_release sw (fun () -> Fs_compat.remove_tree path);
   let config = Workspace.default_config path in
   ignore (Workspace.init config ~agent_name:(Some "run-reader-test"));
   f config

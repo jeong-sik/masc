@@ -37,15 +37,10 @@ let with_loaded program run =
   let directory = Filename.temp_dir "masc-dos-sound-" "" in
   let checkpoints = Filename.concat directory "checkpoints" in
   Dos_lane.install_activity_observer (Some (fun () -> Machine_configuration.Enabled));
-  let rec remove path =
-    if Sys.is_directory path then (
-      Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-      Unix.rmdir path)
-    else Sys.remove path in
   Fun.protect ~finally:(fun () ->
     ignore (Dos_lane.eject ~who ~announce:ignore ());
     Dos_lane.install_activity_observer None;
-    remove directory) (fun () ->
+    Fs_compat.remove_tree directory) (fun () ->
     let _, boot = require (Dos_lane.load ~who ~ledger_dir:directory
       ~saves_dir:(Filename.concat directory "saves") ~checkpoint_dir:checkpoints
       ~previous_autosave:Dos_lane.Keep_previous_autosave ~program_name:"tone.com"

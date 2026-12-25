@@ -8,16 +8,6 @@ module Access = Runtime_account_access
 module Account = Runtime_official_account
 module Layout = Runtime_account_home_layout
 
-let rec remove_tree path =
-  match Unix.lstat path with
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-  | { Unix.st_kind = Unix.S_DIR; _ } ->
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | { Unix.st_kind = Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK; _ }
-    -> Sys.remove path
-;;
-
 let requests =
   [ ( "Keeper turn"
     , Access.Operator_keeper_turn { keeper_name = "keeper-1"; runtime_id = Some "runtime-1" } )
@@ -115,7 +105,7 @@ let test_published_once () =
   Eio_main.run (fun _env ->
     let root = Filename.temp_dir "runtime-account-access-" "" in
     Fun.protect
-      ~finally:(fun () -> remove_tree root)
+      ~finally:(fun () -> Fs_compat.remove_tree root)
       (fun () ->
         let base_path = Filename.concat root "base" in
         let home = Filename.concat root "claude-home" in

@@ -38,15 +38,7 @@ let publication_recovery_registry env sw config =
       (Fs_compat.Publication_recovery.registry_error_to_string error)
 
 let cleanup_dir dir =
-  let rec rm path =
-    if Sys.file_exists path then
-      if Sys.is_directory path then (
-        Array.iter (fun name -> rm (Filename.concat path name)) (Sys.readdir path);
-        Unix.rmdir path)
-      else
-        Unix.unlink path
-  in
-  try rm dir with _ -> ()
+  try Fs_compat.remove_tree dir with _ -> ()
 
 let parse_json_exn body =
   try Yojson.Safe.from_string body

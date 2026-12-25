@@ -17,19 +17,9 @@ module Persistence = struct
 end
 module Queue = Keeper_event_queue
 
-let rec rm_rf path =
-  if Sys.file_exists path
-  then
-    if Sys.is_directory path
-    then (
-      Sys.readdir path |> Array.iter (fun name -> rm_rf (Filename.concat path name));
-      Unix.rmdir path)
-    else Unix.unlink path
-;;
-
 let with_temp_dir prefix f =
   let base_path = Filename.temp_dir prefix "" in
-  Fun.protect ~finally:(fun () -> rm_rf base_path) (fun () -> f base_path)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () -> f base_path)
 ;;
 
 let require_ok label = function

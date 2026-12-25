@@ -11,13 +11,7 @@ let with_workspace run =
   let base_path = Filename.temp_file "queue_fleet_projection" "" in
   Sys.remove base_path;
   Unix.mkdir base_path 0o755;
-  let rec remove path =
-    if Sys.is_directory path then (
-      Array.iter (fun entry -> remove (Filename.concat path entry)) (Sys.readdir path);
-      Unix.rmdir path)
-    else Sys.remove path
-  in
-  Fun.protect ~finally:(fun () -> remove base_path) (fun () -> run base_path)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () -> run base_path)
 ;;
 
 let field name = function

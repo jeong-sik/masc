@@ -386,6 +386,24 @@ let test_remove_tree_unlinks_symlink_without_following () =
   check string "target content preserved" "kept" (Fs_compat.load_file (Filename.concat target "kept.txt"))
 ;;
 
+let test_remove_tree_unlinks_every_link_in_a_tree () =
+  with_tmp_dir
+  @@ fun base ->
+  let tree = Filename.concat base "tree" in
+  let outside = Filename.concat base "outside" in
+  let kept = Filename.concat outside "kept.txt" in
+  Unix.mkdir tree 0o755;
+  Unix.mkdir outside 0o755;
+  Fs_compat.save_file kept "kept";
+  let loop = Filename.concat tree "loop" in
+  Unix.symlink loop loop;
+  Unix.symlink outside (Filename.concat tree "live");
+  Unix.symlink (Filename.concat base "gone") (Filename.concat tree "dangling");
+  Fs_compat.remove_tree tree;
+  check bool "the tree is gone" false (Sys.file_exists tree);
+  check string "the link target kept its contents" "kept" (Fs_compat.load_file kept)
+;;
+
 (* A directory, a link to one, a file, a broken link: only the first two are
    directories. A missing folder and a file have no entries. *)
 let test_subdirectory_names_keeps_only_directories () =
@@ -1714,6 +1732,10 @@ let () =
             "unlinks symlink without following"
             `Quick
             test_remove_tree_unlinks_symlink_without_following
+        ; test_case
+            "unlinks loop, live and dangling links in a tree"
+            `Quick
+            test_remove_tree_unlinks_every_link_in_a_tree
         ] )
     ; ( "save_file_atomic"
       , [ test_case

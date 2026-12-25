@@ -65,15 +65,7 @@ let rec ensure_dir path =
 ;;
 
 let cleanup_dir dir =
-  let rec rm path =
-    match Unix.lstat path with
-    | { Unix.st_kind = Unix.S_DIR; _ } ->
-      Array.iter (fun name -> rm (Filename.concat path name)) (Sys.readdir path);
-      Unix.rmdir path
-    | _ -> Unix.unlink path
-    | exception Unix.Unix_error _ -> ()
-  in
-  try rm dir with
+  try Fs_compat.remove_tree dir with
   | _ -> ()
 ;;
 

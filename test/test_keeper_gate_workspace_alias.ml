@@ -9,19 +9,13 @@ let with_workspace f =
   let base_path = Filename.temp_file "keeper-gate-alias-" "" in
   Unix.unlink base_path;
   Unix.mkdir base_path 0o700;
-  let rec remove path =
-    if Sys.is_directory path then (
-      Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-      Unix.rmdir path)
-    else Unix.unlink path
-  in
   AQ.For_testing.reset_runtime_state ();
   Keeper_approval.Audit.For_testing.reset_store ();
   Fun.protect
     ~finally:(fun () ->
       AQ.For_testing.reset_runtime_state ();
       Keeper_approval.Audit.For_testing.reset_store ();
-      remove base_path)
+      Fs_compat.remove_tree base_path)
     (fun () ->
       let config = Masc.Workspace.default_config base_path in
       let keeper_name = "gate-alias-owner" in

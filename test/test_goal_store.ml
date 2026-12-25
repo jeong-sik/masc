@@ -21,16 +21,7 @@ let temp_dir () =
    [Sys.file_exists] and is skipped, leaving the parent non-empty (#26648).
    [Unix.lstat] decides: only a real directory is descended. *)
 let rm_rf dir =
-  let rec rm path =
-    match Unix.lstat path with
-    | exception Unix.Unix_error ((Unix.ENOENT | Unix.ENOTDIR), _, _) -> ()
-    | { Unix.st_kind = Unix.S_DIR; _ } ->
-      Sys.readdir path
-      |> Array.iter (fun entry -> rm (Filename.concat path entry));
-      Unix.rmdir path
-    | _ -> Sys.remove path
-  in
-  try rm dir with _ -> ()
+  try Fs_compat.remove_tree dir with _ -> ()
 
 let utc_time date time =
   match Ptime.of_date_time (date, (time, 0)) with
@@ -1563,21 +1554,9 @@ let fifo_mirror_direct_case dir =
 (* Run each FIFO case in a child so a blocking open or read fails the test
    without hanging the suite. The parent owns and removes the fixture even
    when the child needs to be killed. *)
-let rec remove_fifo_fixture path =
-  match Unix.lstat path with
-  | stat ->
-      (match stat.Unix.st_kind with
-       | Unix.S_DIR ->
-           Sys.readdir path
-           |> Array.iter (fun entry -> remove_fifo_fixture (Filename.concat path entry));
-           Unix.rmdir path
-       | Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK ->
-           Unix.unlink path)
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-
 let run_fifo_case name =
   let dir = temp_dir () in
-  Fun.protect ~finally:(fun () -> remove_fifo_fixture dir) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () ->
     let exe = Sys.executable_name in
     let pid = Unix.create_process exe [|exe; "--goal-fifo-case"; name; dir|]
         Unix.stdin Unix.stdout Unix.stderr in
@@ -2405,32 +2384,13 @@ let test_audit_intents_survive_other_goal_mutations () =
    | Ok _ -> () | Error error -> fail (Goal_store.delete_goal_error_to_string error));
   check_pending "deletion preserves audit attribution"
 
-(* [with_goal_file_link] builds the link this fixture later cleans; the cleanup
-   alone must finish it, both for a live link into a directory and for a dangling
-   one, and must not reach the target (#26648). *)
-let test_rm_rf_unlinks_symlinks () =
-  let root = temp_dir () in
-  let kept_dir = temp_dir () in
-  let kept = Filename.concat kept_dir "kept" in
-  Out_channel.with_open_bin kept (fun oc -> output_string oc "kept");
-  Unix.mkdir (Filename.concat root "owner") 0o755;
-  Unix.symlink kept_dir (Filename.concat root "live_link");
-  Unix.symlink (Filename.concat root "gone") (Filename.concat root "dangling");
-  rm_rf root;
-  check bool "the tree is gone" false (Sys.file_exists root);
-  check bool "the link target survived" true (Sys.file_exists kept);
-  rm_rf kept_dir
-
 let () =
   match Array.to_list Sys.argv with
   | [_; "--goal-fifo-case"; "primary"; dir] -> fifo_primary_case dir
   | [_; "--goal-fifo-case"; "mirror-link"; dir] -> fifo_mirror_link_case dir
   | [_; "--goal-fifo-case"; "mirror-direct"; dir] -> fifo_mirror_direct_case dir
   | _ -> run "Goal_store"
-    [ ( "temp directory cleanup",
-        [ test_case "rm_rf unlinks live and dangling links" `Quick
-            test_rm_rf_unlinks_symlinks ] );
-      ( "audit outbox",
+    [ ( "audit outbox",
         [ test_case "refused audited upserts preserve store and outbox" `Quick
             test_refused_audited_upserts_preserve_store_and_outbox;
           test_case "identical audited update still commits" `Quick

@@ -69,15 +69,4 @@ type fake_pool_entry =
   ; mutable closed : bool
   }
 
-let rec rm_rf path =
-  match Unix.lstat path with
-  | stat ->
-    if stat.Unix.st_kind = Unix.S_DIR
-    then (
-      Array.iter (fun name -> rm_rf (Filename.concat path name)) (Sys.readdir path);
-      Unix.rmdir path)
-    else Unix.unlink path
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-;;
-
 let with_xdg_data_home dir f = with_variable "XDG_DATA_HOME" dir f

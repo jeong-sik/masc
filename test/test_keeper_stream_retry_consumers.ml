@@ -109,18 +109,11 @@ let test_discord failure () =
   check int "the next candidate owns one reply message" 1 !posts;
   check (option string) "the reply holds the complete next answer" (Some answer) !delivered
 
-let rec remove_tree path =
-  if Sys.file_exists path then
-    if Sys.is_directory path then begin
-      Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-      Unix.rmdir path
-    end else Sys.remove path
-
 let with_base f =
   let base = Filename.temp_file "keeper-retry-consumers" "" in
   Sys.remove base;
   Unix.mkdir base 0o700;
-  Fun.protect ~finally:(fun () -> remove_tree base) (fun () -> f base)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () -> f base)
 
 let test_tui_and_journal failure () =
   with_base @@ fun base_dir ->

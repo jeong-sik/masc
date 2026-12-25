@@ -941,7 +941,7 @@ for line in sys.stdin:
       perm_log_file
   in
   Out_channel.with_open_text mock_script (fun oc -> output_string oc script_body);
-  Fun.protect ~finally:(fun () -> rm_rf tmp) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree tmp) (fun () ->
     Eio_main.run (fun env ->
       let clock = Eio.Stdenv.clock env in
       let proc_mgr =
@@ -1097,7 +1097,7 @@ let test_grok_unread_use_tool_stays_unknown () =
    [target_file] in [rawInput] and the same path in [locations]. *)
 let test_read_policy_reads_only_inside_its_folders () =
   let tmp = Filename.temp_dir "acp-read-roots-" "" |> Unix.realpath in
-  Fun.protect ~finally:(fun () -> rm_rf tmp) @@ fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree tmp) @@ fun () ->
   let dir name =
     let path = Filename.concat tmp name in
     Unix.mkdir path 0o700;
@@ -1338,7 +1338,7 @@ for line in sys.stdin:
     | None, None, Some home -> Filename.concat (Filename.concat home ".grok") "auth.json"
     | None, None, None -> fail "the test needs GROK_AUTH_PATH, GROK_HOME or HOME"
   in
-  Fun.protect ~finally:(fun () -> rm_rf tmp) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree tmp) (fun () ->
     Eio_main.run (fun env ->
       let clock = Eio.Stdenv.clock env in
       let proc_mgr =
@@ -1578,7 +1578,7 @@ for line in sys.stdin:
       outcomes_file
   in
   Out_channel.with_open_text mock_script (fun oc -> output_string oc script_body);
-  Fun.protect ~finally:(fun () -> rm_rf tmp) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree tmp) (fun () ->
     with_xdg_data_home data_home (fun () ->
       with_variable "XDG_CONFIG_HOME" tmp @@ fun () ->
       Eio_main.run (fun env ->

@@ -20,19 +20,6 @@ let temp_dir () =
   dir
 ;;
 
-let cleanup_dir dir =
-  let rec rm path =
-    if Sys.file_exists path
-    then
-      if Sys.is_directory path
-      then (
-        Array.iter (fun name -> rm (Filename.concat path name)) (Sys.readdir path);
-        Unix.rmdir path)
-      else Unix.unlink path
-  in
-  rm dir
-;;
-
 let request ~id ~method_ ?params () =
   let params_field =
     match params with
@@ -75,7 +62,7 @@ let tools_list_request id = request ~id ~method_:"tools/list" ~params:(`Assoc []
 let test_initialize_is_public () =
   let base_path, state = setup_workspace () in
   Fun.protect
-    ~finally:(fun () -> cleanup_dir base_path)
+    ~finally:(fun () -> Fs_compat.remove_tree base_path)
     (fun () ->
        let req =
          request
@@ -97,7 +84,7 @@ let test_initialize_is_public () =
 let test_server_discover_is_public () =
   let base_path, state = setup_workspace () in
   Fun.protect
-    ~finally:(fun () -> cleanup_dir base_path)
+    ~finally:(fun () -> Fs_compat.remove_tree base_path)
     (fun () ->
        let req =
          request
@@ -117,7 +104,7 @@ let test_server_discover_is_public () =
 let test_tools_list_answers_an_admitted_caller () =
   let base_path, state = setup_workspace () in
   Fun.protect
-    ~finally:(fun () -> cleanup_dir base_path)
+    ~finally:(fun () -> Fs_compat.remove_tree base_path)
     (fun () ->
        let response = run_request state (tools_list_request (`Int 4)) in
        check bool "tools/list answers" true (has_result response))

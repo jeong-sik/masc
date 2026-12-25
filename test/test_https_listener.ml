@@ -6,14 +6,6 @@ open Alcotest
 module Material = Server_tls_material
 module Metrics = Masc.Https_listener_metrics
 
-let rec remove_tree path =
-  if Sys.is_directory path
-  then (
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Sys.rmdir path)
-  else Sys.remove path
-;;
-
 let with_tmp_dir f =
   let dir =
     Filename.concat
@@ -21,7 +13,7 @@ let with_tmp_dir f =
       (Printf.sprintf "masc-https-%d-%d" (Unix.getpid ()) (Random.bits ()))
   in
   Sys.mkdir dir 0o700;
-  Fun.protect ~finally:(fun () -> remove_tree dir) (fun () -> f dir)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () -> f dir)
 ;;
 
 let now () =

@@ -320,7 +320,7 @@ let write_file path content =
    after links are resolved, and only when its bytes read as an image. *)
 let test_read_host_saved_image () =
   let tmp = Filename.temp_dir "acp-grok-image-" "" in
-  Fun.protect ~finally:(fun () -> rm_rf tmp) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree tmp) (fun () ->
     let root = Filename.concat tmp "sessions" in
     let images = Filename.concat (Filename.concat (Filename.concat root "%2Fwork") "sess-1") "images" in
     List.iter
@@ -485,7 +485,7 @@ for line in sys.stdin:
   in
   Out_channel.with_open_text mock_script (fun oc -> output_string oc script_body);
   Unix.chmod mock_script 0o755;
-  Fun.protect ~finally:(fun () -> rm_rf tmp) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree tmp) (fun () ->
     let host_grok_home =
       Eio_main.run (fun env ->
         let clock = Eio.Stdenv.clock env in
@@ -610,7 +610,7 @@ let test_final_message_is_the_last_message_of_the_turn () =
   let tmp = Filename.temp_dir ~perms:0o700 "acp-final-message-" "" in
   let mock_script = Filename.concat tmp "mock_narrate.py" in
   Out_channel.with_open_text mock_script (fun oc -> output_string oc narrating_host_script);
-  Fun.protect ~finally:(fun () -> rm_rf tmp) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree tmp) (fun () ->
     Eio_main.run (fun env ->
       let clock = Eio.Stdenv.clock env in
       let proc_mgr =
@@ -737,7 +737,7 @@ let with_muse_session ?(pooled = false) ~writes_journal ~sends_occupancy f =
   let sessions_directory =
     List.fold_left Filename.concat muse_home [ ".local"; "share"; "muse"; "sessions" ]
   in
-  Fun.protect ~finally:(fun () -> rm_rf tmp) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree tmp) (fun () ->
     with_xdg_data_home data_home (fun () ->
       Eio_main.run (fun env ->
         let clock = Eio.Stdenv.clock env in
@@ -910,7 +910,7 @@ let test_partial_session_usage_preserves_last_complete_sample () =
   let tmp = Filename.temp_dir ~perms:0o700 "acp-streamed-cache-" "" in
   let mock_script = Filename.concat tmp "mock_streamed_cache.py" in
   Out_channel.with_open_text mock_script (fun oc -> output_string oc streamed_cache_mock_script);
-  Fun.protect ~finally:(fun () -> rm_rf tmp) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree tmp) (fun () ->
     Eio_main.run (fun env ->
       let clock = Eio.Stdenv.clock env in
       let proc_mgr = Runtime_acp_client.foreground_process_mgr ~clock ~grace_seconds:1.0 () in
@@ -968,7 +968,7 @@ let test_a_usage_update_after_the_prompt_response_stays_with_the_session () =
   let tmp = Filename.temp_dir ~perms:0o700 "acp-late-usage-" "" in
   let mock_script = Filename.concat tmp "mock_late_usage.py" in
   Out_channel.with_open_text mock_script (fun oc -> output_string oc late_usage_mock_script);
-  Fun.protect ~finally:(fun () -> rm_rf tmp) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree tmp) (fun () ->
     Eio_main.run (fun env ->
       let clock = Eio.Stdenv.clock env in
       let proc_mgr = Runtime_acp_client.foreground_process_mgr ~clock ~grace_seconds:1.0 () in

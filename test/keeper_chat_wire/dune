@@ -31,7 +31,8 @@
   masc.keeper_operation_identity
   masc.masc_types
   masc.runtime
-  masc.server))
+  masc.server
+  masc.fs_compat))
 
 (executable
  (name emit_agui_fixtures)
@@ -60,6 +61,7 @@
   keeper_chat_wire
   masc
   masc.ag_ui
+  masc.fs_compat
   masc.keeper_chat_operations
   masc.keeper_operation_identity
   masc.masc_types

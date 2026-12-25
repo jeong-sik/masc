@@ -885,16 +885,8 @@ let test_probe_post_grace_expiry_and_input_reader_recovery () =
 
 let test_pele_executable_resolution () =
   let root = Filename.temp_dir "tui-pele-resolve-" "" in
-  let rec rm_rf path =
-    match Unix.lstat path with
-    | { Unix.st_kind = Unix.S_DIR; _ } ->
-        Array.iter (fun name -> rm_rf (Filename.concat path name)) (Sys.readdir path);
-        Unix.rmdir path
-    | _ -> Sys.remove path
-    | exception Unix.Unix_error _ -> ()
-  in
   Fun.protect
-    ~finally:(fun () -> rm_rf root)
+    ~finally:(fun () -> Fs_compat.remove_tree root)
     (fun () ->
       let path_dir = Filename.concat root "path_bin" in
       let bad_path_dir = Filename.concat root "bad_bin" in

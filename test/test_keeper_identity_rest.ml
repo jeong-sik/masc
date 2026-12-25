@@ -40,15 +40,6 @@ let contains ~needle haystack =
 
 let absent ~needle haystack = not (contains ~needle haystack)
 
-let rec remove_tree path =
-  match Unix.lstat path with
-  | { Unix.st_kind = Unix.S_DIR; _ } ->
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | _ -> Unix.unlink path
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-;;
-
 let rec mkdir_p dir =
   if not (Sys.file_exists dir) then (mkdir_p (Filename.dirname dir); Unix.mkdir dir 0o700)
 ;;
@@ -117,7 +108,7 @@ let with_declarations ?(acme = true) ?rest ?token_env ?whoami f =
   in
   Unix.mkdir base_path 0o700;
   Fun.protect
-    ~finally:(fun () -> remove_tree base_path)
+    ~finally:(fun () -> Fs_compat.remove_tree base_path)
     (fun () ->
        Eio_main.run
        @@ fun env ->

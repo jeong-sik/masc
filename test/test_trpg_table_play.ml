@@ -27,15 +27,9 @@ let host =
   { T.Write.narrate = prompt "narrate.md" T.Narrate.tokens; draw = T.Draw.filled (prompt "draw.md" T.Draw.tokens);
     fits = (fun _ -> true) }
 
-let rec remove path =
-  if Sys.is_directory path then begin
-    Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-    Sys.rmdir path
-  end else Sys.remove path
-
 let with_folder run =
   let folder = Filename.temp_dir "trpg-play" "" in
-  Fun.protect ~finally:(fun () -> remove folder) (fun () -> run folder)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree folder) (fun () -> run folder)
 
 let everything_fits _ ~receipt:_ ~seconds:_ = None
 let table ?(too_long = everything_fits) folder = T.Flow.create folder host too_long

@@ -18,20 +18,6 @@ let test_dir () =
   tmp
 ;;
 
-let cleanup_dir dir =
-  let rec rm path =
-    if Sys.file_exists path
-    then
-      if Sys.is_directory path
-      then begin
-        Sys.readdir path |> Array.iter (fun f -> rm (Filename.concat path f));
-        Unix.rmdir path
-      end
-      else Sys.remove path
-  in
-  rm dir
-;;
-
 let write_file path content =
   Out_channel.with_open_text path (fun oc -> output_string oc content)
 ;;
@@ -182,7 +168,7 @@ let with_base f =
     ~finally:(fun () ->
       Runtime_config_commit.For_testing.restore runtimes;
       Prompt_registry.clear ();
-      cleanup_dir base_path)
+      Fs_compat.remove_tree base_path)
     (fun () ->
       Prompt_registry.clear ();
       Prompt_registry.set_markdown_dir prompts_dir;
@@ -1075,7 +1061,7 @@ let test_override_load_reads_under_an_installed_eio_fs () =
   Fun.protect
     ~finally:(fun () ->
       Fs_compat.clear_fs ();
-      cleanup_dir dir)
+      Fs_compat.remove_tree dir)
     (fun () ->
       let path = Filename.concat dir "prompt_overrides.json" in
       let entry =

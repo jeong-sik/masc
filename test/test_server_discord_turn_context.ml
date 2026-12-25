@@ -430,20 +430,10 @@ let keeper_name = "haneul"
 let conversation_id =
   Masc.Keeper_discord_conversation.id ~guild_id:(Some "100") ~channel_id
 
-let rec remove_tree path =
-  if Sys.file_exists path
-  then
-    if Sys.is_directory path
-    then (
-      Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-      Sys.rmdir path)
-    else Sys.remove path
-;;
-
 let with_transcript name run_with =
   let base_path = Filename.temp_dir name "" in
   Fun.protect
-    ~finally:(fun () -> remove_tree base_path)
+    ~finally:(fun () -> Fs_compat.remove_tree base_path)
     (fun () -> run_with base_path)
 ;;
 

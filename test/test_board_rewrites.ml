@@ -425,18 +425,12 @@ let test_a_restart_reads_back_the_running_board seed base_path =
   check_files store;
   check_restart base_path store
 
-let rec remove_tree path =
-  if Sys.is_directory path then (
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path)
-  else Sys.remove path
-
 let in_workspace_with_env test () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base_path = Filename.temp_dir "masc-board-rewrites-" "" in
   Fun.protect
-    ~finally:(fun () -> Fs_compat.clear_fs (); remove_tree base_path)
+    ~finally:(fun () -> Fs_compat.clear_fs (); Fs_compat.remove_tree base_path)
     (fun () -> Masc_test_deps.with_workspace base_path (fun () -> test env base_path))
 
 let () =

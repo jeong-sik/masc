@@ -494,23 +494,13 @@ let test_the_working_state_comes_with_every_place () =
     (working_state_of (view (List.length read_turn)))
 ;;
 
-let rec rm_rf path =
-  if Sys.file_exists path
-  then
-    if Sys.is_directory path
-    then (
-      Sys.readdir path |> Array.iter (fun name -> rm_rf (Filename.concat path name));
-      Unix.rmdir path)
-    else Sys.remove path
-;;
-
 (* This process started no Memory writers, so the workspace has no table.
    That is not a writer that has read nothing. *)
 let test_a_workspace_without_writers_has_no_view () =
   let base = Filename.temp_file "covered-point" "" in
   Sys.remove base;
   Unix.mkdir base 0o700;
-  Fun.protect ~finally:(fun () -> rm_rf base)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base)
   @@ fun () ->
   Eio_main.run
   @@ fun env ->

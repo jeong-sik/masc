@@ -24,16 +24,9 @@ let refused what = function
 
 let contains text sub = Json.contains text ~sub
 
-let rec remove_tree path =
-  if Sys.is_directory path then begin
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Sys.rmdir path
-  end
-  else Sys.remove path
-
 let with_dir test () =
   let dir = Filename.temp_dir "addon-records" "" in
-  Fun.protect ~finally:(fun () -> remove_tree dir) (fun () -> test dir)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () -> test dir)
 
 let read_file path = In_channel.with_open_bin path In_channel.input_all
 let write_file path text = Out_channel.with_open_bin path (fun channel -> Out_channel.output_string channel text)

@@ -63,14 +63,8 @@ let test_typed_payload_surface () =
 
 let test_durable_comment_identity () =
   let module Persistence = Keeper_event_queue_persistence in
-  let rec remove_tree path =
-    if Sys.is_directory path then (
-      Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-      Unix.rmdir path)
-    else Sys.remove path
-  in
   let base_path = Filename.temp_dir "queued-comment-identity" "" in
-  Fun.protect ~finally:(fun () -> remove_tree base_path) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
     let board comment_id parent_id =
       { kind = Comment_added { comment_id; parent_id }; author = "alice";
         title = "thread"; content = "identical body"; hearth = None; updated_at = Some 1.0;
@@ -110,13 +104,8 @@ let test_durable_comment_identity () =
 
 let test_durable_post_edit_identity () =
   let module Persistence = Keeper_event_queue_persistence in
-  let rec remove_tree path =
-    if Sys.is_directory path then (
-      Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-      Unix.rmdir path)
-    else Sys.remove path in
   let base_path = Filename.temp_dir "queued-post-edit" "" in
-  Fun.protect ~finally:(fun () -> remove_tree base_path) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
     let board content_updated_at =
       {kind=Post_updated {content_updated_at}; author="alice"; title="post";
        content="edited body"; hearth=None; updated_at=Some 99.;

@@ -56,15 +56,6 @@ let stream_payload_exn
   ; since_seq = Server_keeper_chat_replay.Whole_turn
   }
 
-let rec remove_tree path =
-  if Sys.file_exists path then
-    if Sys.is_directory path then begin
-      Sys.readdir path
-      |> Array.iter (fun name -> remove_tree (Filename.concat path name));
-      Unix.rmdir path
-    end else
-      Sys.remove path
-
 let temp_base_path prefix =
   Filename.concat (Filename.get_temp_dir_name ())
     (Printf.sprintf "%s-%d-%d" prefix (Unix.getpid ()) (Random.bits ()))
@@ -94,7 +85,7 @@ let translate_agent_core_stream ?base_dir events =
     | Some base_dir -> (Fun.id, base_dir)
     | None ->
         let base_dir = temp_base_path "gate-keeper-stream-bridge" in
-        ((fun () -> try remove_tree base_dir with _ -> ()), base_dir)
+        ((fun () -> try Fs_compat.remove_tree base_dir with _ -> ()), base_dir)
   in
   Fun.protect ~finally:cleanup (fun () ->
     let occurrence_tracker = Keeper_stream_tool_accum.create () in

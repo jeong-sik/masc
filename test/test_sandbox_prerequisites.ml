@@ -589,13 +589,6 @@ let test_a_builder_without_a_default_kernel_offers_to_install_it () =
    | P.Open_official_installer _ | P.Install_official_cli _ | P.Build_without_rosetta _ | P.Run_searxng _ | P.Start_existing_searxng _ ->
      fail "the kernel action is not a command")
 
-let rec remove_tree path =
-  match (Unix.lstat path).Unix.st_kind with
-  | Unix.S_DIR ->
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | _ -> Sys.remove path
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
 let read path = In_channel.with_open_text path In_channel.input_all
 let write path contents = Out_channel.with_open_text path (fun out -> output_string out contents)
 let restart = [["container";"system";"stop"];["container";"system";"start"]]
@@ -612,7 +605,7 @@ let rosetta_setting path =
    service that reads it. *)
 let test_building_without_rosetta_writes_one_line_then_restarts () =
   let dir = Filename.temp_dir "masc-container-config-" "" in
-  Fun.protect ~finally:(fun () -> remove_tree dir) @@ fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) @@ fun () ->
   let calls = ref [] in
   let recording argv = calls := argv :: !calls; Ok () in
   let fresh = Filename.concat (Filename.concat (Filename.concat dir "fresh") "container") "config.toml" in
@@ -806,7 +799,7 @@ let test_searxng_settings_turn_json_on_and_hold_the_key () =
 
 let test_searxng_writes_the_settings_once_and_keeps_an_edit () =
   let dir = Filename.temp_dir "masc-searxng-" "" in
-  Fun.protect ~finally:(fun () -> remove_tree dir) @@ fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) @@ fun () ->
   let config_dir = Filename.concat (Filename.concat dir ".masc") "searxng" in
   let action = List.hd (searxng_actions mac config_dir) in
   let calls = ref [] in
@@ -836,7 +829,7 @@ let test_searxng_writes_the_settings_once_and_keeps_an_edit () =
 
 let test_searxng_stops_at_the_first_failing_step () =
   let dir = Filename.temp_dir "masc-searxng-" "" in
-  Fun.protect ~finally:(fun () -> remove_tree dir) @@ fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) @@ fun () ->
   let action = List.hd (searxng_actions (S.Linux S.X64) (Filename.concat dir "s")) in
   let calls = ref [] in
   let failing argv = calls := argv :: !calls; Error P.Did_not_finish in
@@ -968,7 +961,7 @@ let test_searxng_plans_from_the_inspected_binding () =
 
 let test_searxng_starts_a_stopped_container_and_writes_nothing () =
   let dir = Filename.temp_dir "masc-searxng-" "" in
-  Fun.protect ~finally:(fun () -> remove_tree dir) @@ fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) @@ fun () ->
   let config_dir = Filename.concat dir "searxng" in
   let action = List.hd (searxng_actions ~container:stopped_searxng mac config_dir) in
   let calls = ref [] in
@@ -982,7 +975,7 @@ let test_searxng_starts_a_stopped_container_and_writes_nothing () =
 
 let test_searxng_refuses_a_settings_path_that_is_not_a_file () =
   let dir = Filename.temp_dir "masc-searxng-" "" in
-  Fun.protect ~finally:(fun () -> remove_tree dir) @@ fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) @@ fun () ->
   let calls = ref [] in
   let run argv = calls := argv :: !calls; Ok () in
   let refused config_dir =
@@ -1021,7 +1014,7 @@ let test_searxng_docker_probes_are_bounded () =
      carries the same read-bucket bound Sandbox_readiness puts on its own
      docker info. The stand-in sleeps far longer than the bound. *)
   let dir = Filename.temp_dir "masc-searxng-" "" in
-  Fun.protect ~finally:(fun () -> remove_tree dir) @@ fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) @@ fun () ->
   let docker = Filename.concat dir "docker" in
   write docker "#!/bin/sh\nexec sleep 60\n";
   Unix.chmod docker 0o755;

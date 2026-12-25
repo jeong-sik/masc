@@ -471,13 +471,6 @@ let test_failed_request_reloads_completed_media_across_attempts () =
     | Ok value -> value
     | Error error -> failf "%s: %s" label error
   in
-  let rec remove path =
-    match Unix.lstat path with
-    | { Unix.st_kind = Unix.S_DIR; _ } ->
-        Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-        Unix.rmdir path
-    | _ -> Unix.unlink path
-  in
   let previous_fs = Fs_compat.get_fs_opt () in
   let base_dir = Filename.temp_dir "media_accum_failure_reload_" "" in
   Fun.protect
@@ -485,7 +478,7 @@ let test_failed_request_reloads_completed_media_across_attempts () =
       (match previous_fs with
        | Some fs -> Fs_compat.set_fs fs
        | None -> Fs_compat.clear_fs ());
-      remove base_dir)
+      Fs_compat.remove_tree base_dir)
     (fun () ->
       Eio_main.run @@ fun env ->
       Fs_compat.set_fs (Eio.Stdenv.fs env);

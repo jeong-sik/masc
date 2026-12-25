@@ -30,9 +30,6 @@ let member = Yojson.Safe.Util.member
 let text key json = member key json |> Yojson.Safe.Util.to_string
 let list key json = member key json |> Yojson.Safe.Util.to_list
 let write path bytes = Out_channel.with_open_bin path (fun out -> output_string out bytes)
-let rec remove path = match (Unix.lstat path).Unix.st_kind with
-  | Unix.S_DIR -> Sys.readdir path |> Array.iter (fun name -> remove (Filename.concat path name)); Unix.rmdir path
-  | _ -> Unix.unlink path
 let output : Types.output = {
   rows=[{id="row";lane_id="arbitrary-domain";kind=Types.Value;title="Actual supplied value";
     observed_at=10.;subject_id="subject";clock=Some {domain="frame/history-a";value="7"};
@@ -48,7 +45,7 @@ let await clock f = let rec loop () = if f () then () else (Eio.Time.sleep clock
 let with_fixture ?(acquire=Lane_addon_sources.acquire) ?produce_package ?(produce=(fun ~binding:_ ~sources:_ -> output)) ?(allow_stop=ref true)
     ?(stop_attempts=ref []) f =
   let root = Filename.temp_dir "lane-composition-" "" |> Unix.realpath in
-  Fun.protect ~finally:(fun () -> remove root) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) (fun () ->
     let masc = Filename.concat root ".masc" in
     let config_root = Filename.concat masc "config" in
     let directory = Filename.concat config_root "lane-addons" in
@@ -665,7 +662,7 @@ let test_native_msx_history_crosses_worker_freeze_and_detach () =
         | _ -> fail "invalid artifact manifest" in
       (* Remove the Lane store: publication must have carried every node, not
          just the captured root whose predecessor still lived in that store. *)
-      remove (Store.root store);
+      Fs_compat.remove_tree (Store.root store);
       let rec reconstruct count reference records =
         let artifact = List.find (fun item -> text "lane_uri" item = reference.Types.uri) artifacts
           |> member "artifact" in

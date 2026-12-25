@@ -11,15 +11,6 @@ let rec mkdir path =
   if not (Sys.file_exists path) then (mkdir (Filename.dirname path); Unix.mkdir path 0o700)
 ;;
 
-let rec remove path =
-  match (Unix.lstat path).Unix.st_kind with
-  | Unix.S_DIR ->
-    Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK ->
-    Unix.unlink path
-;;
-
 type place =
   { base : string
   ; config_root : string
@@ -36,7 +27,7 @@ let with_place f =
   Eio_main.run (fun _env ->
     let base = Unix.realpath (Filename.temp_dir "masc-settings-capture-" "") in
     Fun.protect
-      ~finally:(fun () -> remove base)
+      ~finally:(fun () -> Fs_compat.remove_tree base)
       (fun () ->
         let config_root = Config_dir_resolver.base_path_config_root ~cwd:base base in
         (* A folder with none of the known names in it is not a configuration. *)

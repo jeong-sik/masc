@@ -3,18 +3,9 @@ module Fs = Fs_compat
 module Fold = Fs.Private_jsonl_fold
 module Unique = Fs.Private_jsonl_unique_fold
 
-let rec remove_tree path =
-  match Unix.lstat path with
-  | { Unix.st_kind = Unix.S_DIR; _ } ->
-    Sys.readdir path |> Array.iter (fun name -> remove_tree (Filename.concat path name));
-    Unix.rmdir path
-  | { Unix.st_kind = (Unix.S_REG | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK
-                     | Unix.S_FIFO | Unix.S_SOCK); _ } -> Unix.unlink path
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-
 let with_root f =
   let root = Filename.temp_dir "fs-unique-fold-" "" in
-  Fun.protect ~finally:(fun () -> remove_tree root) (fun () -> f root)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) (fun () -> f root)
 
 let write path bytes =
   let channel = open_out_bin path in

@@ -25,12 +25,6 @@ let int key json = member key json |> Yojson.Safe.Util.to_int
 let write path bytes =
   let channel = open_out_bin path in
   Fun.protect ~finally:(fun () -> close_out channel) (fun () -> output_string channel bytes)
-let rec remove_tree path =
-  if Sys.is_directory path then begin
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  end else Sys.remove path
-
 type fake = {
   bindings : (string, Yojson.Safe.t) Hashtbl.t;
   calls : (string, int) Hashtbl.t;
@@ -279,7 +273,7 @@ enabled = %b
 let with_fixture ?acquire ?observe_step ?(msx_worker=false) f =
   let dir = Filename.temp_file "lane-runtime-" ".fixture" in
   Sys.remove dir; Unix.mkdir dir 0o700;
-  Fun.protect ~finally:(fun () -> remove_tree dir) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () ->
     Eio_main.run (fun env ->
       Fs_compat.set_fs (Eio.Stdenv.fs env);
       Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 15. (fun () ->
@@ -1669,7 +1663,7 @@ let test_private_broadcast_retry_uses_saved_visibility () = with_fixture (fun en
     (`Assoc ["instance_id",`String id]) |> unwrap);
   await_phase clock config id "detached";
   unwrap (Store.remove_binding store ~instance_id:id);
-  remove_tree (Filename.concat store_root (Filename.concat "observations" (Agent_core_sha256.hex id)));
+  Fs_compat.remove_tree (Filename.concat store_root (Filename.concat "observations" (Agent_core_sha256.hex id)));
   Runtime.For_testing.reset ();
   Lane_addon_fleet_broadcast.register_fleet_backend {
     snapshot=(fun ~config:_ ~caller:_ ~access:_ -> fail "cached private retry must retain its accepted audience");
@@ -1825,7 +1819,7 @@ let test_broadcast_retry_reconciles_receipt_during_slow_fanout () =
       detach config id; await_phase clock config id "detached";
       let store_root=Filename.concat (Workspace.masc_dir config) "lane-addons" in
       unwrap (Store.remove_binding (Store.create ~root:store_root) ~instance_id:id);
-      remove_tree (Filename.concat store_root (Filename.concat "observations" (Agent_core_sha256.hex id)));
+      Fs_compat.remove_tree (Filename.concat store_root (Filename.concat "observations" (Agent_core_sha256.hex id)));
       Runtime.For_testing.reset (); sender_authority:=Masc.Lane_addon_broadcast_delivery.External_sender; roster:=["keeper-a";"keeper-b";"new-keeper"]; failed:=false; install ();
       let recovered=send () in
       check bool "restart reconciles receipt after original source disappears" true

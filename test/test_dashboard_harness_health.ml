@@ -32,19 +32,10 @@ let with_temp_dir prefix f =
          !temp_dir_counter)
   in
   Unix.mkdir dir 0o755;
-  let rec rm_rf path =
-    if Sys.file_exists path then
-      if Sys.is_directory path
-      then (
-        Sys.readdir path
-        |> Array.iter (fun name -> rm_rf (Filename.concat path name));
-        Unix.rmdir path)
-      else Sys.remove path
-  in
   Fun.protect
     ~finally:(fun () ->
       Masc.Graphql_harness_health.invalidate_harness_health_cache ~base_path:dir ();
-      rm_rf dir)
+      Fs_compat.remove_tree dir)
     (fun () -> f dir)
 
 let sample_hash = String.concat "" (List.init 8 (fun _ -> "0123abcd"))

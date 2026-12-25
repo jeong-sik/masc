@@ -22,15 +22,6 @@ let () = Mirage_crypto_rng_unix.use_default ()
 let keeper_name = "keepalive-http"
 let request_id = "req-keepalive-http"
 
-let rec remove_tree path =
-  match Unix.lstat path with
-  | { Unix.st_kind = Unix.S_DIR; _ } ->
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | _ -> Unix.unlink path
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-;;
-
 let require_ok to_string = function Ok value -> value | Error error -> fail (to_string error)
 
 (* How long a wait for the stream may take in wall time. It only ends a test
@@ -176,7 +167,7 @@ let with_server ?(queue_runner = No_runner) f =
     ~finally:(fun () ->
       Server_auth.For_testing.restore_server_state previous_state;
       Fs_compat.clear_fs ();
-      remove_tree base_path)
+      Fs_compat.remove_tree base_path)
     (fun () -> Eio_main.run @@ fun env ->
       Fs_compat.set_fs (Eio.Stdenv.fs env);
       Masc_test_rbac_fixture.with_fixture ~base_path ~operator_keepers:[ keeper_name ] @@ fun fx ->

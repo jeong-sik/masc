@@ -17,14 +17,6 @@ let write path content =
     (fun () -> output_string channel content)
 ;;
 
-let rec remove path =
-  match Unix.lstat path with
-  | { Unix.st_kind = Unix.S_DIR; _ } ->
-    Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | _ -> Unix.unlink path
-;;
-
 (* The shortest override the setting admits; paid once. *)
 let declared_body_timeout_s = Env_config_keeper.KeeperKeepalive.body_timeout_min_sec
 
@@ -66,7 +58,7 @@ let test_the_declared_body_timeout_reaches_a_turn_that_named_none () =
   Eio.Switch.on_release sw (fun () ->
     Runtime_config_commit.For_testing.restore runtime_snapshot;
     Keeper_runtime_resolved.reset_for_tests ();
-    remove base_path);
+    Fs_compat.remove_tree base_path);
   let port, accepted = start_silent_listener ~sw ~net:env#net in
   let config_path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
   Fs_compat.mkdir_p (Filename.dirname config_path);

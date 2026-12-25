@@ -4,7 +4,7 @@ open Test_runtime_acp_client_fixture
 
 let test_typed_tool_call_classification_and_schema_boundary () =
   let tmp = Filename.temp_dir "acp-schema-boundary-" "" in
-  Fun.protect ~finally:(fun () -> rm_rf tmp) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree tmp) (fun () ->
     let canonical_tmp = Unix.realpath tmp in
     let schema_dir = Filename.concat canonical_tmp "antigravity-cli/mcp/masc" in
     let schema_subdir = Filename.concat schema_dir "nested" in
@@ -518,7 +518,7 @@ for line in sys.stdin:
       log_file
   in
   Out_channel.with_open_text mock_script (fun oc -> output_string oc script_body);
-  Fun.protect ~finally:(fun () -> rm_rf tmp) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree tmp) (fun () ->
     Eio_main.run (fun env ->
       let clock = Eio.Stdenv.clock env in
       let proc_mgr =
@@ -840,7 +840,7 @@ let test_keeper_typed_tool_call_effect_fencing () =
 
 let test_layer3_policy_mode_redaction_and_oauth_security () =
   let tmp = Filename.temp_dir ~perms:0o700 "masc-acp-l3-" "" in
-  Fun.protect ~finally:(fun () -> rm_rf tmp) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree tmp) (fun () ->
     let canonical_tmp = Unix.realpath tmp in
     let iso_cwd = Filename.concat canonical_tmp "iso-cwd" in
     let gemini_dir = Filename.concat canonical_tmp "gemini-dir" in
@@ -1106,7 +1106,7 @@ let test_process_exit_ends_the_prompt_with_the_last_activity () =
   let tmp = Filename.temp_dir ~perms:0o700 "acp-dying-host-" "" in
   let mock_script = Filename.concat tmp "mock_dying.py" in
   Out_channel.with_open_text mock_script (fun oc -> output_string oc dying_host_script);
-  Fun.protect ~finally:(fun () -> rm_rf tmp) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree tmp) (fun () ->
     Eio_main.run (fun env ->
       let clock = Eio.Stdenv.clock env in
       let proc_mgr =

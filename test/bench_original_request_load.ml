@@ -36,14 +36,6 @@ let request ~index kilobytes =
 
 let request_id index = Printf.sprintf "request-%02d" index
 
-let rec remove path =
-  match (Unix.lstat path).Unix.st_kind with
-  | Unix.S_DIR ->
-    Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | Unix.S_REG | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK -> Sys.remove path
-;;
-
 let fail_on_error = function
   | Ok value -> value
   | Error error -> failwith (Owner.error_to_string error)
@@ -54,7 +46,7 @@ let () =
   let seconds = float_of_string Sys.argv.(2) in
   let kilobytes = int_of_string Sys.argv.(3) in
   let parent = Filename.temp_dir "bench-original-request" "" in
-  Fun.protect ~finally:(fun () -> remove parent) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree parent) (fun () ->
     let store = Lane_addon_store.create ~root:(Filename.concat parent "store") in
     for index = 0 to retained_requests - 1 do
       fail_on_error

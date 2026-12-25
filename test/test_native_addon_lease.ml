@@ -16,10 +16,6 @@ let not_private label fragments = function
 let write path text =
   let channel = open_out path in
   Fun.protect ~finally:(fun () -> close_out channel) (fun () -> output_string channel text)
-let rec remove path =
-  match (Unix.lstat path).Unix.st_kind with
-  | Unix.S_DIR -> Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);Unix.rmdir path
-  | Unix.S_REG | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK -> Unix.unlink path
 let wait_for label predicate =
   let deadline = Unix.gettimeofday () +. 10. in
   let rec loop () =
@@ -36,7 +32,7 @@ let with_fixture work =
     List.iter (fun pid ->
       (try Unix.kill (-pid) Sys.sigkill with Unix.Unix_error (Unix.ESRCH,_,_) -> ());
       ignore (Unix.waitpid [] pid)) !(fixture.children);
-    remove root) (fun () -> work fixture)
+    Fs_compat.remove_tree root) (fun () -> work fixture)
 let path fixture name = Filename.concat fixture.root name
 let prepare directories instance_id = ok (Lease.prepare ~cleanup_context:None ~directories ~instance_id)
 let spawn fixture claim arguments =

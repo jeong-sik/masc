@@ -32,16 +32,6 @@ let temp_dir () =
   Unix.mkdir dir 0o755;
   dir
 
-let rec cleanup_dir path =
-  match Unix.lstat path with
-  | { Unix.st_kind = Unix.S_DIR; _ } ->
-    Array.iter
-      (fun name -> cleanup_dir (Filename.concat path name))
-      (Sys.readdir path);
-    Unix.rmdir path
-  | _ -> Unix.unlink path
-  | exception Unix.Unix_error _ -> ()
-
 let rec ensure_dir path =
   if path = "" || path = "." || path = "/" then ()
   else if Sys.file_exists path then ()
@@ -80,7 +70,7 @@ esac
   Fun.protect
     ~finally:(fun () ->
       Unix.putenv "MASC_TEST_FAKE_DOCKER_PATH" (Option.value previous ~default:"");
-      cleanup_dir dir)
+      Fs_compat.remove_tree dir)
     (fun () ->
       Unix.putenv "MASC_TEST_FAKE_DOCKER_PATH" docker;
       f ())
@@ -129,7 +119,7 @@ let setup f =
   Fun.protect
     ~finally:(fun () ->
       Keeper_sandbox_factory.cleanup factory;
-      cleanup_dir base)
+      Fs_compat.remove_tree base)
   @@ fun () ->
   Keeper_registry.For_testing.clear ();
   let playground = Keeper_sandbox.host_root_abs_of_meta ~config meta in

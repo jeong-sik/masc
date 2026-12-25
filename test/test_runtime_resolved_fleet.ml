@@ -50,14 +50,6 @@ let runtime_toml =
    tools-support = false\n"
 ;;
 
-let rec remove_tree path =
-  if Sys.is_directory path
-  then (
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Sys.rmdir path)
-  else Sys.remove path
-;;
-
 (* Loads [runtime_toml] and writes a metadata file for each of
    [directory_keepers] into a fresh workspace's keeper directory. *)
 let with_fleet ~directory_keepers f =
@@ -66,7 +58,7 @@ let with_fleet ~directory_keepers f =
   Fun.protect
     ~finally:(fun () ->
       Runtime_config_commit.For_testing.restore snapshot;
-      remove_tree base)
+      Fs_compat.remove_tree base)
     (fun () ->
        let config_path = Filename.concat base "runtime.toml" in
        Out_channel.with_open_bin config_path (fun oc -> output_string oc runtime_toml);

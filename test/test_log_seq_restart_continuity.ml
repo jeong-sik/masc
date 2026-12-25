@@ -34,18 +34,6 @@ let row ~seq ~message =
     seq
     (Yojson.Safe.to_string (`String message))
 
-let rec rm_rf path =
-  if Sys.file_exists path
-  then
-    if Sys.is_directory path
-    then begin
-      Array.iter
-        (fun name -> rm_rf (Filename.concat path name))
-        (Sys.readdir path);
-      Sys.rmdir path
-    end
-    else Sys.remove path
-
 let write_day dir ~days_ago lines =
   let path =
     Filename.concat dir (Printf.sprintf "system_log_%s.jsonl" (utc_day ~days_ago))
@@ -55,7 +43,7 @@ let write_day dir ~days_ago lines =
   path
 
 let write_restart_shaped_log dir =
-  rm_rf dir;
+  Fs_compat.remove_tree dir;
   Sys.mkdir dir 0o755;
   write_day dir ~days_ago:0
     [ row ~seq:0 ~message:"run-a first"
@@ -105,7 +93,7 @@ let test_next_sequence_clears_every_sequence_on_disk () =
     (restored_rows + 1)
     (List.length (Log.Ring.recent ~limit:Log.Ring.capacity ()));
   Alcotest.(check bool) "the daily file is still the sink" true (Sys.file_exists path);
-  rm_rf dir
+  Fs_compat.remove_tree dir
 
 let restored_messages () =
   Log.Ring.recent ~limit:Log.Ring.capacity ()
@@ -132,7 +120,7 @@ let test_only_the_newest_rows_are_read () =
     "the sequence resumes above the last row"
     (last + 1)
     (Log.Ring.bounds ()).Log.Ring.start_seq;
-  rm_rf dir
+  Fs_compat.remove_tree dir
 
 let test_yesterday_fills_what_today_lacks () =
   let dir = Filename.temp_dir "masc-test-log-restore-two-days" "" in
@@ -146,7 +134,7 @@ let test_yesterday_fills_what_today_lacks () =
     "today's rows follow yesterday's"
     [ "today"; "yesterday last"; "yesterday first" ]
     (restored_messages ());
-  rm_rf dir
+  Fs_compat.remove_tree dir
 
 (* A row longer than a read block, in letters of three bytes each, lies across
    several blocks and is cut inside letters. A stop in the middle of a write
@@ -167,7 +155,7 @@ let test_rows_cut_by_a_block_or_a_stop_are_whole () =
     "each row once, whole and in order"
     true
     (List.equal String.equal [ "no line break"; long; "before" ] (restored_messages ()));
-  rm_rf dir
+  Fs_compat.remove_tree dir
 
 let () =
   Alcotest.run

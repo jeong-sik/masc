@@ -345,12 +345,6 @@ elif argv[:1] == ['start']:
 else: raise SystemExit(2)
 |}
 
-let rec remove_tree path =
-  if Sys.is_directory path then begin
-    Array.iter (fun entry -> remove_tree (Filename.concat path entry)) (Sys.readdir path);
-    Unix.rmdir path
-  end else Sys.remove path
-
 let with_fixture f =
   let dir = Filename.temp_file "lane-worker-" ".fixture" in
   Sys.remove dir;
@@ -358,7 +352,7 @@ let with_fixture f =
   let docker = Filename.concat dir "docker-fixture" in
   write docker docker_fixture;
   Unix.chmod docker 0o700;
-  Fun.protect ~finally:(fun () -> remove_tree dir) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () ->
     Eio_main.run (fun env ->
       Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 15. (fun () ->
         Eio.Switch.run (fun sw -> f env sw dir docker))))
@@ -2666,7 +2660,7 @@ let test_relative_store_root ~sequence () =
   let directory = Filename.temp_file "lane-relative-" ".fixture" in
   Sys.remove directory;
   Unix.mkdir directory 0o700;
-  Fun.protect ~finally:(fun () -> Sys.chdir previous; remove_tree directory) (fun () ->
+  Fun.protect ~finally:(fun () -> Sys.chdir previous; Fs_compat.remove_tree directory) (fun () ->
     Sys.chdir directory;
     let root = "retained" in
     let require = function Ok value -> value | Error detail -> fail detail in
@@ -2774,7 +2768,7 @@ let test_persistent_state_requires_exact_owner () =
 let test_native_state_directory_has_one_owner () =
   let module State = Masc.Lane_addon_worker_state in
   let root = Filename.temp_dir "native-state-" "" in
-  Fun.protect ~finally:(fun () -> remove_tree root) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) (fun () ->
     let owner installation_id package_id =
       match State.create_owner ~workspace_root:root ~installation_id ~package_id with
       | Ok owner -> owner | Error message -> fail message in

@@ -6,17 +6,9 @@ let unwrap = function Ok value -> value | Error message -> fail message
 let append_observation store ~instance_id ~seq ~sources output =
   Store.append_observation store ~instance_id ~seq ~sources output
   |> Result.map_error Store.observation_write_error_to_string
-let rec remove path =
-  match (Unix.lstat path).Unix.st_kind with
-  | Unix.S_DIR ->
-    Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK ->
-    Unix.unlink path
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
 let with_store f =
   let root = Filename.temp_dir "lane-query-" "" in
-  Fun.protect ~finally:(fun () -> remove root) (fun () -> f root (Store.create ~root))
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) (fun () -> f root (Store.create ~root))
 let instance_id = "test-instance"
 let row seq payload : Types.row = {
   id = Printf.sprintf "%s/%d/row" instance_id seq;
@@ -291,7 +283,7 @@ let a_preserved_selection_outlives_its_instance () = with_store (fun root store 
   let bundle = read bundle_path in
   let records = Yojson.Safe.from_string bundle |> member "observations" |> to_list
     |> List.map (fun json -> let path = retained_path json in path, read path) in
-  remove (Filename.dirname (record root 1));
+  Fs_compat.remove_tree (Filename.dirname (record root 1));
   sweep root;
   check string "the bundle the caller was given is still there" bundle (read bundle_path);
   List.iter (fun (path, bytes) -> check string "and so is each record it names" bytes (read path)) records;
@@ -340,8 +332,8 @@ let published_evidence_is_readable_by_keeper () = with_store (fun root store ->
    | Tool_output.Decoded reference -> check string "retention recognizes root" root_reference.sha256 reference.sha256
    | _ -> fail "delivered prompt is not a retention root");
   check string "typed manifest enables child retention" Tool_output.artifact_manifest_mime root_reference.mime;
-  remove (Filename.concat root "evidence");
-  remove (Filename.concat root "observations");
+  Fs_compat.remove_tree (Filename.concat root "evidence");
+  Fs_compat.remove_tree (Filename.concat root "observations");
   let manifest = read_as_keeper ~base_path:root root_reference |> Yojson.Safe.from_string in
   (match Tool_output.artifact_manifest_of_json manifest with
    | Tool_output.Decoded_artifact_manifest { structured_content; artifact_refs; _ } ->

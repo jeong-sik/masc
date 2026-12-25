@@ -57,16 +57,7 @@ let cleanup_dir path =
      [Unix.unlink], which removes the link itself. A dangling link is unlinked
      too instead of being skipped: [Sys.file_exists] reads false for it, which
      would leave it in place for the parent rmdir to trip over. *)
-  let rec rm target =
-    match Unix.lstat target with
-    | exception Unix.Unix_error ((Unix.ENOENT | Unix.ENOTDIR), _, _) -> ()
-    | { Unix.st_kind = Unix.S_DIR; _ } ->
-      Sys.readdir target
-      |> Array.iter (fun name -> rm (Filename.concat target name));
-      Unix.rmdir target
-    | _ -> Unix.unlink target
-  in
-  try rm path with _ -> ()
+  try Fs_compat.remove_tree path with _ -> ()
 
 let mkdir_p path =
   let rec loop dir =

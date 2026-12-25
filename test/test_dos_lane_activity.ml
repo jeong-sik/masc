@@ -18,13 +18,10 @@ let with_machine run =
   let saves = Filename.concat directory "game" and checkpoints = Filename.concat directory "checkpoints" in
   current := Machine_configuration.Enabled;
   Dos_lane.install_activity_observer (Some observe);
-  let rec remove path =
-    if Sys.is_directory path then (Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path); Unix.rmdir path)
-    else Sys.remove path in
   Fun.protect ~finally:(fun () ->
     let holder = match Dos_lane.screen () with Ok { controller=Some holder; _ } -> holder | _ -> who in
     ignore (Dos_lane.eject ~who:holder ~announce:ignore ());
-    Dos_lane.install_activity_observer None; remove directory) (fun () ->
+    Dos_lane.install_activity_observer None; Fs_compat.remove_tree directory) (fun () ->
     let load () = Dos_lane.load ~who ~ledger_dir:directory ~saves_dir:saves ~checkpoint_dir:checkpoints
       ~previous_autosave:Dos_lane.Keep_previous_autosave ~program_name:"hello.com" ~program_bytes:hello ~files:[] ~announce:ignore in
     ignore (require (load ()));

@@ -10,17 +10,6 @@ let temp_dir prefix =
   path
 ;;
 
-let rec remove_tree path =
-  if Sys.file_exists path
-  then
-    if Sys.is_directory path
-    then (
-      Sys.readdir path
-      |> Array.iter (fun name -> remove_tree (Filename.concat path name));
-      Unix.rmdir path)
-    else Unix.unlink path
-;;
-
 let make_meta ?(always_allow = false) name =
   match
     Masc_test_deps.meta_of_json_fixture
@@ -198,7 +187,7 @@ let select_workspace config mode =
 let test_keeper_effects_defer_without_dispatch () =
   with_clean_gate_runtime @@ fun () ->
   let base_path = temp_dir "keeper-gate-deferred" in
-  Fun.protect ~finally:(fun () -> remove_tree base_path) @@ fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
   let config = Workspace.default_config base_path in
   (match Keeper_gate_mode.set config ~actor:"test" Keeper_gate_mode.Manual with
    | Ok _ -> ()
@@ -235,7 +224,7 @@ let test_keeper_effects_defer_without_dispatch () =
 let test_yolo_does_not_carry_a_call_past_the_gate () =
   with_clean_gate_runtime @@ fun () ->
   let base_path = temp_dir "keeper-gate-yolo" in
-  Fun.protect ~finally:(fun () -> remove_tree base_path) @@ fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
   let config = Workspace.default_config base_path in
   (match Keeper_gate_mode.set config ~actor:"test" Keeper_gate_mode.Manual with
    | Ok _ -> ()
@@ -283,7 +272,7 @@ let test_keeper_effects_unavailable_without_dispatch () =
   let config = Workspace.default_config "/dev/null" in
   let meta = make_meta "gate-unavailable-keeper" in
   let registry_root = temp_dir "keeper-gate-unavailable-registry" in
-  Fun.protect ~finally:(fun () -> remove_tree registry_root) @@ fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree registry_root) @@ fun () ->
   with_publication_recovery
     ~registry_root
     ~meta
@@ -314,7 +303,7 @@ let test_keeper_effects_unavailable_without_dispatch () =
 let test_keeper_effects_allow_exact_dispatch () =
   with_clean_gate_runtime @@ fun () ->
   let base_path = temp_dir "keeper-gate-allow" in
-  Fun.protect ~finally:(fun () -> remove_tree base_path) @@ fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
   let config = Workspace.default_config base_path in
   let meta = make_meta ~always_allow:true "gate-allow-keeper" in
   with_publication_recovery
@@ -409,7 +398,7 @@ let test_voice_effect_defers_without_gating_local_reads () =
   Eio_context.set_net (Eio.Stdenv.net env);
   with_clean_gate_runtime @@ fun () ->
   let base_path = temp_dir "voice-gate-effect" in
-  Fun.protect ~finally:(fun () -> remove_tree base_path) @@ fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
   (* Voice refuses an unconfigured provider before asking for approval. Give
      this effect-boundary test a real configuration; Manual Gate must prevent
      its loopback endpoint from being dispatched. The config root lives in
@@ -500,7 +489,7 @@ base_url = "http://127.0.0.1:1/v1"
 let test_auto_judge_allows_speak_as_local_output_without_a_judge () =
   with_clean_gate_runtime @@ fun () ->
   let base_path = temp_dir "voice-gate-local-output" in
-  Fun.protect ~finally:(fun () -> remove_tree base_path) @@ fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
   let config = Workspace.default_config base_path in
   select_workspace config Keeper_gate_mode.Auto_judge;
   ignore (install_exn ~base_path);
@@ -607,7 +596,7 @@ let network_probe_request base_path =
 
 let with_network_probe_workspace f =
   let base_path = temp_dir "network-isolated-gate" in
-  Fun.protect ~finally:(fun () -> remove_tree base_path) @@ fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
   let config = Workspace.default_config base_path in
   select_workspace config Keeper_gate_mode.Auto_judge;
   ignore (install_exn ~base_path);

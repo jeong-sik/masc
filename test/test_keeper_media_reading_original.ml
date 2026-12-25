@@ -24,14 +24,6 @@ let rejects label = function Ok _ -> fail (label ^ " unexpectedly succeeded") | 
 let json_equal label expected actual = check bool label true (Yojson.Safe.equal expected actual)
 let canonical json = strings (Lane_addon_action.canonical json)
 
-let rec remove_tree path =
-  match Unix.lstat path with
-  | { Unix.st_kind = Unix.S_DIR; _ } ->
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | { Unix.st_kind = Unix.(S_REG | S_CHR | S_BLK | S_LNK | S_FIFO | S_SOCK); _ } -> Unix.unlink path
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-
 let save path bytes = Out_channel.with_open_bin path (fun channel -> output_string channel bytes)
 let load path = In_channel.with_open_bin path In_channel.input_all
 let mime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -58,7 +50,7 @@ let make_store base =
 
 let with_fixture f =
   let outer = Unix.realpath (Filename.temp_dir "media-original-" "") in
-  Fun.protect ~finally:(fun () -> remove_tree outer) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree outer) (fun () ->
     let base = Filename.concat outer "workspace" in
     Unix.mkdir base 0o700;
     let store = make_store base in

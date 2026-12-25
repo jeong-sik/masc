@@ -2,7 +2,7 @@
  (name test_apple_keychain)
  (modules test_apple_keychain)
  (enabled_if (= %{system} macosx))
- (libraries masc.apple_keychain unix)
+ (libraries masc.apple_keychain masc.fs_compat unix)
  (foreign_stubs
   (language c)
   (names keychain_fixture_stubs keychain_observed_stubs)

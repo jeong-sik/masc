@@ -28,14 +28,6 @@ type exchange = {
   received : (response, unit) result Eio.Promise.t;
 }
 
-let rec remove_tree path =
-  match Unix.lstat path with
-  | {Unix.st_kind=Unix.S_DIR;_} ->
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | {Unix.st_kind=(Unix.S_REG | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK
-      | Unix.S_FIFO | Unix.S_SOCK);_} -> Unix.unlink path
-
 let with_listener mode ~capacity make_handler run =
   Masc_test_deps.with_process_env "MASC_H2_MAX_PENDING_RESPONSE_BYTES"
     (Some (string_of_int capacity)) @@ fun () ->
@@ -48,7 +40,7 @@ let with_listener mode ~capacity make_handler run =
     Server_auth.For_testing.restore_server_state previous;
     Masc.Server_startup_state.For_testing.restore previous_startup;
     (match previous_fs with Some fs -> Fs_compat.set_fs fs | None -> Fs_compat.clear_fs ());
-    remove_tree base_path) (fun () ->
+    Fs_compat.remove_tree base_path) (fun () ->
     Eio_main.run @@ fun env ->
     Fs_compat.set_fs (Eio.Stdenv.fs env);
     (* Only a fixture deadlock bound; no production request deadline. *)

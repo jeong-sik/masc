@@ -1,19 +1,10 @@
 open Alcotest
 module Fs = Fs_compat
 
-let rec remove_tree path =
-  match Unix.lstat path with
-  | { Unix.st_kind = Unix.S_DIR; _ } ->
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | { Unix.st_kind = (Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK); _ } ->
-    Unix.unlink path
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-
 let with_root f () =
   let root = Unix.realpath (Filename.temp_dir "owned-transactions-" "") in
   Unix.chmod root 0o700;
-  Fun.protect ~finally:(fun () -> Unix.chmod root 0o700; remove_tree root)
+  Fun.protect ~finally:(fun () -> Unix.chmod root 0o700; Fs_compat.remove_tree root)
     (fun () -> f root (Filename.concat root "data"))
 
 let write path bytes =

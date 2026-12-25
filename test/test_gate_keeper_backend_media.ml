@@ -342,7 +342,7 @@ let test_keeper_stream_bridge_masks_media_write_failure_reason () =
   let oc = open_out_bin base_file in
   close_out_noerr oc;
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_file with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_file with _ -> ())
     (fun () ->
       let events =
         translate_agent_core_stream_events ~base_dir:base_file

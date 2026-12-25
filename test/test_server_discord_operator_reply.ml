@@ -8,13 +8,7 @@ let with_root f =
   Sys.remove path;
   Unix.mkdir path 0o700;
   let root = Unix.realpath path in
-  let rec remove path =
-    if Sys.is_directory path then (
-      Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-      Unix.rmdir path)
-    else Sys.remove path
-  in
-  Fun.protect ~finally:(fun () -> remove root) (fun () -> Eio_main.run (fun _ -> f root))
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) (fun () -> Eio_main.run (fun _ -> f root))
 
 let keeper = "reviewer"
 let operation_id = "discord-reply-fixture"

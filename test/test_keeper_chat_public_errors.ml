@@ -127,20 +127,11 @@ let test_legacy_terminal_has_no_inferred_cause () =
           (`Assoc ["type", `String "event_error"; "message", `String ""; "issue", `String "other"])))
 ;;
 
-let rec remove_tree path =
-  match Unix.lstat path with
-  | {Unix.st_kind=Unix.S_DIR;_} ->
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | _ -> Unix.unlink path
-  | exception Unix.Unix_error (Unix.ENOENT,_,_) -> ()
-;;
-
 let with_base f =
   let base = Filename.temp_file "keeper-public-errors-" "" in
   Unix.unlink base;
   Unix.mkdir base 0o700;
-  Fun.protect ~finally:(fun () -> remove_tree base) (fun () -> f base)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () -> f base)
 ;;
 
 let read_journal path =

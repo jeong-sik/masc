@@ -42,17 +42,9 @@ let text_of records = String.concat "" (List.map (fun record -> record ^ "\n") r
 
 (* ── A sessions directory in a temporary home ────────────────────────────── *)
 
-let rec remove_tree path =
-  if Sys.is_directory path
-  then (
-    Array.iter (fun entry -> remove_tree (Filename.concat path entry)) (Sys.readdir path);
-    Unix.rmdir path)
-  else Sys.remove path
-;;
-
 let with_home f =
   let home = Filename.temp_dir "kimi-session-log-" "" in
-  Fun.protect ~finally:(fun () -> remove_tree home) (fun () -> f home)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree home) (fun () -> f home)
 ;;
 
 let rec make_directories path =
@@ -1111,7 +1103,7 @@ let test_a_kimi_prompt_reads_its_compactions_from_the_session_record () =
             ignore (prompt ~prior:35000 repeated);
             check string "the same text does not identify a lone pair"
               "compacted" (compaction_name (prompt ~prior:35000 repeated));
-            remove_tree (Filename.concat home "sessions");
+            Fs_compat.remove_tree (Filename.concat home "sessions");
             (match prompt ~prior:32000 "carry on used=40000" with
              | Runtime_acp_client.Compaction_unknown
                  (Runtime_acp_client.Kimi_session_record_unreadable (Log.Read_failed _)) -> ()

@@ -328,20 +328,12 @@ let with_vision_runtime f =
   Sys.remove base;
   Unix.mkdir base 0o700;
   let path = Filename.concat base "runtime.toml" in
-  let rec remove path =
-    match Unix.lstat path with
-    | { Unix.st_kind = Unix.S_DIR; _ } ->
-      Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-      Unix.rmdir path
-    | { Unix.st_kind = (Unix.S_REG | S_CHR | S_BLK | S_LNK | S_FIFO | S_SOCK); _ } ->
-      Unix.unlink path
-  in
   let channel = open_out_bin path in
   Fun.protect ~finally:(fun () -> close_out channel)
     (fun () -> output_string channel vision_config);
   Fun.protect ~finally:(fun () ->
     Keeper_tool_call_log.reset_for_testing ();
-    remove base) (fun () ->
+    Fs_compat.remove_tree base) (fun () ->
     Masc_test_deps.with_workspace base @@ fun () ->
     Keeper_tool_call_log.init ~base_path:base ();
     match Runtime.init_default ~config_path:path with

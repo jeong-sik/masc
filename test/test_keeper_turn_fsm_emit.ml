@@ -151,13 +151,7 @@ type cut = Preparing | In_driver | After_receipt | After_finish
 let test_manifest_cut ?(cause = Keeper_registry_types.Operator_interrupt)
     ?(expected_code = `String "external_cancel") point () =
   let root = Filename.temp_dir "keeper-cut-turn" "" in
-  let rec remove path =
-    if (Unix.lstat path).st_kind = Unix.S_DIR then (
-      Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-      Unix.rmdir path)
-    else Sys.remove path
-  in
-  Fun.protect ~finally:(fun () -> remove root) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) (fun () ->
     let config = Workspace.default_config root in
     let keeper_name = "cut" and trace_id = "interrupted" and keeper_turn_id = 17 in
     let path = M.path_for_trace config ~keeper_name ~trace_id in

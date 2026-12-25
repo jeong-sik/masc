@@ -18,16 +18,7 @@ let with_temp_dir prefix f =
   let dir = Filename.temp_file prefix "" in
   Sys.remove dir;
   Unix.mkdir dir 0o755;
-  let rec rm_rf path =
-    if Sys.file_exists path then
-      if Sys.is_directory path then begin
-        Sys.readdir path
-        |> Array.iter (fun name -> rm_rf (Filename.concat path name));
-        Unix.rmdir path
-      end else
-        Sys.remove path
-  in
-  Fun.protect ~finally:(fun () -> rm_rf dir) (fun () -> f dir)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () -> f dir)
 
 let minimal_config_json ~session_endpoints =
   Printf.sprintf {|{

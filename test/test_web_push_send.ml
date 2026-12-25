@@ -53,21 +53,13 @@ let decrypt body =
     String.sub padded 0 (length - 1)
 ;;
 
-let rec remove_tree path =
-  if Sys.is_directory path
-  then (
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Sys.rmdir path)
-  else Sys.remove path
-;;
-
 (* Each case runs in a fresh folder under its own event loop: the teller sends
    from fibers. *)
 let in_dir run =
   let dir = Filename.temp_dir "masc-web-push-send" "" in
   Fun.protect
     ~finally:(fun () ->
-      try remove_tree dir with
+      try Fs_compat.remove_tree dir with
       | Sys_error detail -> prerr_endline ("test_web_push_send: temp dir left behind: " ^ detail))
     (fun () -> Eio_main.run @@ fun env -> run ~env dir)
 ;;

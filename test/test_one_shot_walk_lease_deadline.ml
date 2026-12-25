@@ -22,14 +22,6 @@ let write path content =
     (fun () -> output_string channel content)
 ;;
 
-let rec remove path =
-  match Unix.lstat path with
-  | { Unix.st_kind = Unix.S_DIR; _ } ->
-    Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | _ -> Unix.unlink path
-;;
-
 let deadline_s = Env_config_keeper.KeeperKeepalive.provider_call_deadline_min_sec
 
 (* Each model turn stays inside the deadline; two of them pass the
@@ -137,7 +129,7 @@ let test_a_reviewing_walk_outlives_the_deadline_turn_by_turn () =
     (match inherited_deadline with
      | Some value -> Unix.putenv deadline_key value
      | None -> Unix.unsetenv deadline_key);
-    remove base_path);
+    Fs_compat.remove_tree base_path);
   let port, completions, unexpected =
     start_model_endpoint ~sw ~net:env#net ~clock:env#clock
   in

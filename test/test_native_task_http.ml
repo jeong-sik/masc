@@ -5,15 +5,6 @@ module Api = Server_dashboard_http_keeper_native_tasks
 module Read = Keeper_native_task_read
 let () = Mirage_crypto_rng_unix.use_default ()
 
-let rec remove_tree path =
-  match Unix.lstat path with
-  | { Unix.st_kind = Unix.S_DIR; _ } ->
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | _ -> Unix.unlink path
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-;;
-
 let require_ok error = function Ok value -> value | Error value -> fail (error value)
 
 let http ~router ?(headers = []) ~meth ~path ?(body = "") () =
@@ -110,7 +101,7 @@ let with_fixture f =
   let previous = Server_auth.For_testing.snapshot_server_state () in
   Fun.protect ~finally:(fun () ->
     Server_auth.For_testing.restore_server_state previous;
-    Fs_compat.clear_fs (); remove_tree base_path) (fun () ->
+    Fs_compat.clear_fs (); Fs_compat.remove_tree base_path) (fun () ->
     Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
     Fs_compat.set_fs (Eio.Stdenv.fs env);
     let longest = String.make Keeper_id.Keeper_name.max_length 'a' in

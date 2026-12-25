@@ -27,23 +27,12 @@ let embedded =
 let read_embedded rel = List.assoc_opt rel embedded
 let embedded_files = List.map fst embedded
 
-let rec remove_tree path =
-  match Unix.lstat path with
-  | { Unix.st_kind = Unix.S_DIR; _ } ->
-    Array.iter
-      (fun entry -> remove_tree (Filename.concat path entry))
-      (Sys.readdir path);
-    Unix.rmdir path
-  | _ -> Sys.remove path
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-;;
-
 let with_temp_prompts_dir f =
   let dir = Filename.temp_dir "prompt-asset-sync" "test" in
   Fun.protect
     ~finally:(fun () ->
       (* best-effort cleanup; leftover temp dirs are harmless *)
-      try remove_tree dir with
+      try Fs_compat.remove_tree dir with
       | Sys_error _ | Unix.Unix_error _ -> ())
     (fun () -> f dir)
 
@@ -343,7 +332,7 @@ let test_symlink_ancestor_cannot_escape_prompt_root () =
       let outside = Filename.temp_dir "prompt-asset-sync-outside" "test" in
       Fun.protect
         ~finally:(fun () ->
-          try remove_tree outside with
+          try Fs_compat.remove_tree outside with
           | Sys_error _ | Unix.Unix_error _ -> ())
         (fun () ->
           let outside_old = Filename.concat outside "old.md" in

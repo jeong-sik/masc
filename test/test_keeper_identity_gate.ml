@@ -1026,13 +1026,6 @@ let save_fixture_history ~base_path messages =
   Fs_compat.save_file path (Yojson.Safe.to_string
     (`List (List.map Agent_core.History.message_to_json messages)))
 
-let rec remove_fixture_tree path =
-  if Sys.file_exists path then
-    if Sys.is_directory path then (
-      Array.iter (fun name -> remove_fixture_tree (Filename.concat path name)) (Sys.readdir path);
-      Unix.rmdir path)
-    else Unix.unlink path
-
 let check_history_owns_public_media ~base_path ~raw ~public_ref =
   let manifest = fetch_reference ~base_path public_ref |> Yojson.Safe.from_string in
   let children = match Tool_output.artifact_manifest_of_json manifest with
@@ -1048,9 +1041,9 @@ let check_history_owns_public_media ~base_path ~raw ~public_ref =
   let config = Masc.Workspace.default_config base_path in
   let call_dir = Dated_jsonl.Store.dir
     (Dated_jsonl.Store.at (Masc.Workspace.dated_store_root config) Dated_jsonl.Store.Root.Tool_calls) in
-  remove_fixture_tree call_dir;
-  remove_fixture_tree (Masc.Keeper_gate_path.dir ~base_path);
-  remove_fixture_tree (Filename.concat (Common.masc_dir_from_base_path ~base_path)
+  Fs_compat.remove_tree call_dir;
+  Fs_compat.remove_tree (Masc.Keeper_gate_path.dir ~base_path);
+  Fs_compat.remove_tree (Filename.concat (Common.masc_dir_from_base_path ~base_path)
     Masc.Keeper_chat_store.chat_dirname);
   for _pass = 1 to 2 do
     match Tool_blob_maintenance.run ~base_path ~scope:Server_tool_blob_scope.scope

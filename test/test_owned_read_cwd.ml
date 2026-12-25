@@ -6,20 +6,12 @@
    {"error":"path <root>/. is outside ownership root <root>"} (issue
    #28721). *)
 
-let rec rm_rf path =
-  match Unix.lstat path with
-  | { Unix.st_kind = Unix.S_DIR; _ } ->
-    Sys.readdir path |> Array.iter (fun name -> rm_rf (Filename.concat path name));
-    Unix.rmdir path
-  | _ -> Sys.remove path
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-
 let with_ownership_root f =
   let root = Filename.temp_file "owned_read_cwd" "" in
   Sys.remove root;
   Unix.mkdir root 0o755;
   Fun.protect
-    ~finally:(fun () -> try rm_rf root with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree root with _ -> ())
     (fun () -> f root)
 
 let write_file path content =

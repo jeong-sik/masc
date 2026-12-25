@@ -16,15 +16,7 @@ let temp_dir () =
   dir
 
 let cleanup_dir dir =
-  let rec rm path =
-    match Unix.lstat path with
-    | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-    | stat when stat.Unix.st_kind = Unix.S_DIR ->
-      Array.iter (fun name -> rm (Filename.concat path name)) (Sys.readdir path);
-      Unix.rmdir path
-    | _ -> Unix.unlink path
-  in
-  try rm dir with _ -> ()
+  try Fs_compat.remove_tree dir with _ -> ()
 
 let has_tmp_files dir =
   Sys.readdir dir

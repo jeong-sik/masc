@@ -57,13 +57,6 @@ let samples_after program ~frames =
   | Some bytes -> Bytes.length bytes / 2
   | None -> fail "the core started its sound"
 
-let rec remove_tree path =
-  match (Unix.lstat path).Unix.st_kind with
-  | Unix.S_DIR ->
-      Array.iter (fun child -> remove_tree (Filename.concat path child)) (Sys.readdir path);
-      Unix.rmdir path
-  | Unix.S_REG | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK -> Unix.unlink path
-
 let with_worker program run =
   let base_path = Filename.temp_dir "msx-worker-sound-" "" in
   let write name bytes =
@@ -76,7 +69,7 @@ let with_worker program run =
   Fun.protect ~finally:(fun () ->
     ignore (Msx_lane.eject ());
     Msx_lane.install_activity_observer None;
-    remove_tree base_path) (fun () ->
+    Fs_compat.remove_tree base_path) (fun () ->
     Eio_main.run (fun env ->
       Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 60. (fun () ->
         Eio.Switch.run (fun sw ->

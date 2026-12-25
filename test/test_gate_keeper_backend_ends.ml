@@ -322,7 +322,7 @@ let check_attachment_payload_reference ~base_dir ~raw_bytes (att : K.attachment)
 let test_keeper_chat_history_persists_attachment_refs_not_raw_media () =
   let base_dir = temp_base_path "gate-keeper-media-history" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "multimodal-history-keeper" in
       let raw_bytes = "\x89PNG\r\n\x1a\nSECRET_RAW_MEDIA" in
@@ -365,7 +365,7 @@ let test_keeper_chat_history_persists_attachment_refs_not_raw_media () =
 let test_keeper_chat_user_only_persists_attachment_refs_not_raw_media () =
   let base_dir = temp_base_path "gate-keeper-media-user-only-history" in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_dir with _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_dir with _ -> ())
     (fun () ->
       let keeper_name = "multimodal-user-only-history-keeper" in
       let raw_bytes = "\x89PNG\r\n\x1a\nSECRET_RAW_MEDIA" in

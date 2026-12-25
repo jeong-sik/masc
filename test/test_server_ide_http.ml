@@ -29,23 +29,13 @@ let test_read_routes_stay_public () =
 
 (* ── End-to-end request/response harness ─────────────────────────────── *)
 
-let rec rm_rf path =
-  if Sys.file_exists path
-  then
-    if Sys.is_directory path
-    then (
-      Sys.readdir path |> Array.iter (fun name -> rm_rf (Filename.concat path name));
-      Unix.rmdir path)
-    else Sys.remove path
-;;
-
 let with_temp_workspace f =
   let path = Filename.temp_file "masc-server-ide-http" "" in
   Sys.remove path;
   Unix.mkdir path 0o700;
   let masc_dir = Filename.concat path Common.masc_dirname in
   Unix.mkdir masc_dir 0o700;
-  Fun.protect ~finally:(fun () -> rm_rf path) (fun () -> f path)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree path) (fun () -> f path)
 ;;
 
 let repository_fixture ~id ~url ~local_path : Repo_manager_types.repository =

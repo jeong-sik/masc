@@ -12,24 +12,13 @@ let temp_dir () =
   path
 ;;
 
-let rec remove_tree path =
-  if Sys.file_exists path
-  then
-    if Sys.is_directory path
-    then (
-      Sys.readdir path
-      |> Array.iter (fun entry -> remove_tree (Filename.concat path entry));
-      Unix.rmdir path)
-    else Sys.remove path
-;;
-
 let with_workspace f =
   Eio_main.run
   @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base_path = temp_dir () in
   Fun.protect
-    ~finally:(fun () -> try remove_tree base_path with Sys_error _ -> ())
+    ~finally:(fun () -> try Fs_compat.remove_tree base_path with Sys_error _ -> ())
     (fun () ->
        let config = Workspace_core.default_config base_path in
        ignore (Workspace_core.init config ~agent_name:(Some "test"));

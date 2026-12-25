@@ -91,10 +91,4 @@ let before_run_started ~base_path : (string * Ag_ui.event, string) result =
 (* A fresh directory for the attachment store, removed after [f]. *)
 let with_base_path f =
   let base_path = Filename.temp_dir "agui-frames-" "" in
-  let rec remove path =
-    if Sys.is_directory path then (
-      Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-      Sys.rmdir path)
-    else Sys.remove path
-  in
-  Fun.protect ~finally:(fun () -> remove base_path) (fun () -> f base_path)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () -> f base_path)

@@ -12,16 +12,6 @@ module Z = Authz_zone
 let at_ms = 1_700_000_000_000
 let now_ms () = at_ms
 
-let rec remove_tree path =
-  match Unix.lstat path with
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-  | { Unix.st_kind = Unix.S_DIR; _ } ->
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | { Unix.st_kind = Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK; _ }
-    -> Sys.remove path
-;;
-
 type dirs =
   { base : string  (** The base path. It exists. *)
   ; config : string  (** The [masc] config directory. It does not exist. *)
@@ -34,7 +24,7 @@ let with_dirs f =
   Eio_main.run (fun _env ->
     let root = Filename.temp_dir "authz-activation-" "" in
     Fun.protect
-      ~finally:(fun () -> remove_tree root)
+      ~finally:(fun () -> Fs_compat.remove_tree root)
       (fun () ->
         let base = Filename.concat root "base" in
         Unix.mkdir base 0o700;

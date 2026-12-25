@@ -12,15 +12,6 @@ let require label = function
 (* Captured before any test installs a stub, so it is the boot default. *)
 let default_hook = Atomic.get Workspace_hooks.keeper_skill_publish_fn
 
-let rec remove_tree path =
-  match (Unix.lstat path).Unix.st_kind with
-  | Unix.S_DIR ->
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | Unix.S_REG | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK ->
-    Unix.unlink path
-;;
-
 let read_file path = In_channel.with_open_bin path In_channel.input_all
 
 let instruction ?(description = "Inspect the lane status.") name =
@@ -91,7 +82,7 @@ let with_workspace
     ~finally:(fun () ->
       Atomic.set Workspace_hooks.keeper_skill_publish_fn default_hook;
       Service.retire ~workspace;
-      remove_tree base_path)
+      Fs_compat.remove_tree base_path)
     (fun () ->
       (match source_root with
        | Root_absent -> ()

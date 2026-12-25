@@ -4,4 +4,4 @@
 (test
  (name test_patchbay_patch_owner)
  (modules test_patchbay_patch_owner)
- (libraries alcotest masc.patchbay masc.patchbay_stage masc.patchbay_loop_laws))
+ (libraries alcotest masc.patchbay masc.patchbay_stage masc.patchbay_loop_laws masc.fs_compat))

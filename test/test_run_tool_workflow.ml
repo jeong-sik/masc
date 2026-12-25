@@ -1,16 +1,10 @@
 open Alcotest
 
-let rec remove_tree path =
-  if Sys.is_directory path then begin
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  end else Unix.unlink path
-
 let with_workspace_env ?(memory = false) f =
   let path = Filename.temp_file "masc-run-tool-" "" in
   Unix.unlink path;
   Unix.mkdir path 0o700;
-  Fun.protect ~finally:(fun () -> remove_tree path) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree path) (fun () ->
     Eio_main.run @@ fun env ->
     Fs_compat.set_fs (Eio.Stdenv.fs env);
     let config = Masc.Workspace.default_config path in

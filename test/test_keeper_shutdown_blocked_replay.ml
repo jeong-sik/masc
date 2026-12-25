@@ -20,22 +20,10 @@ let temp_dir prefix =
   dir
 ;;
 
-let cleanup_dir path =
-  let rec rm p =
-    match Unix.lstat p with
-    | { Unix.st_kind = Unix.S_DIR; _ } ->
-      Array.iter (fun name -> rm (Filename.concat p name)) (Sys.readdir p);
-      Unix.rmdir p
-    | _ -> Unix.unlink p
-    | exception Unix.Unix_error _ -> ()
-  in
-  rm path
-;;
-
 let with_workspace f =
   let base = temp_dir "keeper_shutdown_blocked_replay_" in
   Fun.protect
-    ~finally:(fun () -> cleanup_dir base)
+    ~finally:(fun () -> Fs_compat.remove_tree base)
     (fun () ->
        Eio_main.run @@ fun env ->
        Fs_compat.set_fs (Eio.Stdenv.fs env);

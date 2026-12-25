@@ -144,14 +144,9 @@ let await_state clock fixture id request_id expected =
 let detach clock fixture id =
   ignore (dispatch fixture Lane_addon_operation.Detach ["instance_id",str id] |> unwrap);
   await clock (fun () -> inspect fixture id |> member "phase" |> text "kind" = "detached")
-let rec remove_tree path = match Unix.lstat path with
-  | {Unix.st_kind=Unix.S_DIR;_} ->
-      Sys.readdir path |> Array.iter (fun name -> remove_tree (Filename.concat path name));Unix.rmdir path
-  | _ -> Unix.unlink path
-  | exception Unix.Unix_error (Unix.ENOENT,_,_) -> ()
 let with_fixture f =
   let root = Filename.temp_dir "lane-action-workflow-" "" in
-  Fun.protect ~finally:(fun () -> remove_tree root) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) (fun () ->
     Eio_main.run (fun env ->
       Fs_compat.set_fs (Eio.Stdenv.fs env);
       let clock = Eio.Stdenv.clock env in

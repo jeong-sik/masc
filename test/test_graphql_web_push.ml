@@ -13,14 +13,6 @@ let ok_or_fail label to_string = function
   | Error error -> Alcotest.failf "%s: %s" label (to_string error)
 ;;
 
-let rec remove_tree path =
-  if Sys.is_directory path
-  then (
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Sys.rmdir path)
-  else Sys.remove path
-;;
-
 let with_workspace run =
   Eio_main.run
   @@ fun env ->
@@ -28,7 +20,7 @@ let with_workspace run =
   let base_path = Filename.temp_dir "test_graphql_web_push_" "" in
   Fun.protect
     ~finally:(fun () ->
-      try remove_tree base_path with
+      try Fs_compat.remove_tree base_path with
       | Sys_error detail -> prerr_endline ("test_graphql_web_push: temp dir left behind: " ^ detail))
     (fun () ->
       let config = Workspace_utils.default_config base_path in

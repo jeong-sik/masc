@@ -17,16 +17,6 @@ let receipt_disposition =
             ( = ))))
 ;;
 
-let rec remove_tree path =
-  if Sys.file_exists path
-  then
-    if Sys.is_directory path
-    then (
-      Sys.readdir path |> Array.iter (fun name -> remove_tree (Filename.concat path name));
-      Unix.rmdir path)
-    else Sys.remove path
-;;
-
 let rec mkdir_p dir =
   if dir = "" || dir = "." || dir = "/"
   then ()
@@ -217,7 +207,7 @@ let with_turn_sources name test =
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   init_runtime_default_for_tests ();
   let root = temp_dir () in
-  Fun.protect ~finally:(fun () -> remove_tree root) @@ fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) @@ fun () ->
   Masc_test_deps.with_workspace root @@ fun () ->
   let config = Masc.Workspace.default_config root in
   let meta = make_meta name in
@@ -2552,7 +2542,7 @@ let test_active_blocker_overrides_success_until_cleared () =
   Fun.protect
     ~finally:(fun () ->
       ignore (Masc.Keeper_registry.unregister_exact entry);
-      remove_tree base_dir)
+      Fs_compat.remove_tree base_dir)
     (fun () ->
       Masc.Keeper_registry.set_failure_reason ~base_path:base_dir meta.name
         (Some (Masc.Keeper_registry.Exception "scope fixture failure"));
@@ -2609,7 +2599,7 @@ let test_historical_runtime_observation_projections () =
   Fun.protect
     ~finally:(fun () ->
       ignore (Masc.Keeper_registry.unregister_exact entry);
-      remove_tree base_dir)
+      Fs_compat.remove_tree base_dir)
     (fun () -> Masc_test_deps.with_workspace base_dir @@ fun () ->
       Masc.Keeper_registry.set_failure_reason ~base_path:base_dir meta.name
         (Some (Masc.Keeper_registry.Exception "current failure"));
@@ -2696,7 +2686,7 @@ let test_snapshot_counts_malformed_decision_rows () =
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base_dir = temp_dir () in
   Fun.protect
-    ~finally:(fun () -> remove_tree base_dir)
+    ~finally:(fun () -> Fs_compat.remove_tree base_dir)
     (fun () ->
        Masc_test_deps.with_workspace base_dir
        @@ fun () ->
@@ -2754,7 +2744,7 @@ let test_snapshot_counts_unterminated_tail_separately () =
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base_dir = temp_dir () in
   Fun.protect
-    ~finally:(fun () -> remove_tree base_dir)
+    ~finally:(fun () -> Fs_compat.remove_tree base_dir)
     (fun () ->
        Masc_test_deps.with_workspace base_dir
        @@ fun () ->
@@ -2804,7 +2794,7 @@ let test_a_process_that_does_not_write_the_record_reads_it_every_time () =
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base_dir = temp_dir () in
   Fun.protect
-    ~finally:(fun () -> remove_tree base_dir)
+    ~finally:(fun () -> Fs_compat.remove_tree base_dir)
     (fun () ->
        Masc_test_deps.with_workspace base_dir
        @@ fun () ->
@@ -2831,7 +2821,7 @@ let test_snapshot_uses_receipt_runtime_model_when_decision_absent () =
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base_dir = temp_dir () in
   Fun.protect
-    ~finally:(fun () -> remove_tree base_dir)
+    ~finally:(fun () -> Fs_compat.remove_tree base_dir)
     (fun () ->
        Masc_test_deps.with_workspace base_dir
        @@ fun () ->
@@ -2873,7 +2863,7 @@ let test_observation_not_dispatched_receipt_remains_non_blocking () =
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base_dir = temp_dir () in
   Fun.protect
-    ~finally:(fun () -> remove_tree base_dir)
+    ~finally:(fun () -> Fs_compat.remove_tree base_dir)
     (fun () ->
        Masc_test_deps.with_workspace base_dir
        @@ fun () ->
@@ -2925,7 +2915,7 @@ let test_summary_and_snapshot_share_trust_projection () =
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base_dir = temp_dir () in
   Fun.protect
-    ~finally:(fun () -> remove_tree base_dir)
+    ~finally:(fun () -> Fs_compat.remove_tree base_dir)
     (fun () ->
        Masc_test_deps.with_workspace base_dir
        @@ fun () ->
@@ -2968,7 +2958,7 @@ let test_unknown_completion_contract_result_stays_visible () =
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base_dir = temp_dir () in
   Fun.protect
-    ~finally:(fun () -> remove_tree base_dir)
+    ~finally:(fun () -> Fs_compat.remove_tree base_dir)
     (fun () ->
        Masc_test_deps.with_workspace base_dir
        @@ fun () ->
@@ -3004,7 +2994,7 @@ let test_completion_observation_rejects_drifted_label_before_parser () =
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base_dir = temp_dir () in
   Fun.protect
-    ~finally:(fun () -> remove_tree base_dir)
+    ~finally:(fun () -> Fs_compat.remove_tree base_dir)
     (fun () ->
        Masc_test_deps.with_workspace base_dir
        @@ fun () ->
@@ -3045,7 +3035,7 @@ let test_unknown_completion_observation_label_is_explicit () =
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base_dir = temp_dir () in
   Fun.protect
-    ~finally:(fun () -> remove_tree base_dir)
+    ~finally:(fun () -> Fs_compat.remove_tree base_dir)
     (fun () ->
        Masc_test_deps.with_workspace base_dir
        @@ fun () ->
@@ -3081,7 +3071,7 @@ let test_no_visible_output_no_work_receipt_does_not_mark_attention () =
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base_dir = temp_dir () in
   Fun.protect
-    ~finally:(fun () -> remove_tree base_dir)
+    ~finally:(fun () -> Fs_compat.remove_tree base_dir)
     (fun () ->
        Masc_test_deps.with_workspace base_dir
        @@ fun () ->
@@ -3131,7 +3121,7 @@ let test_no_visible_output_active_receipt_does_not_mark_attention () =
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base_dir = temp_dir () in
   Fun.protect
-    ~finally:(fun () -> remove_tree base_dir)
+    ~finally:(fun () -> Fs_compat.remove_tree base_dir)
     (fun () ->
        Masc_test_deps.with_workspace base_dir
        @@ fun () ->
@@ -3181,7 +3171,7 @@ let test_unknown_completion_observation_is_explicit () =
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base_dir = temp_dir () in
   Fun.protect
-    ~finally:(fun () -> remove_tree base_dir)
+    ~finally:(fun () -> Fs_compat.remove_tree base_dir)
     (fun () ->
        Masc_test_deps.with_workspace base_dir
        @@ fun () ->
@@ -3225,7 +3215,7 @@ let test_a_damaged_receipt_disposition_relays_nothing () =
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base_dir = temp_dir () in
   Fun.protect
-    ~finally:(fun () -> remove_tree base_dir)
+    ~finally:(fun () -> Fs_compat.remove_tree base_dir)
     (fun () ->
        Masc_test_deps.with_workspace base_dir
        @@ fun () ->
@@ -3400,7 +3390,7 @@ let test_model_observability_follows_recorded_turn () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base_dir = temp_dir () in
-  Fun.protect ~finally:(fun () -> remove_tree base_dir) @@ fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_dir) @@ fun () ->
   let root = Dated_jsonl.Store.root_of_base_path ~base_path:base_dir in
   let store = Dated_jsonl.open_store (Dated_jsonl.Store.keeper root ~keeper:"status-observation" Metrics) in
   let runtime_trust = `Assoc [ "selected_model", `String "receipt-model" ] in
@@ -3461,7 +3451,7 @@ let test_pending_approval_overrides_previous_success_until_resolved () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base_dir = temp_dir () in
-  Fun.protect ~finally:(fun () -> remove_tree base_dir) (fun () ->
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_dir) (fun () ->
     let config = Masc.Workspace.default_config base_dir in
     let meta = make_meta "runtime-trust-pending-approval" in
     let store =
@@ -3537,7 +3527,7 @@ let test_fleet_pending_uses_one_workspace_observation () =
   Fun.protect ~finally:(fun () ->
     Eio_context.restore_state previous_context;
     Queue.For_testing.reset_runtime_state ();
-    remove_tree dir) (fun () ->
+    Fs_compat.remove_tree dir) (fun () ->
     let other = Filename.concat dir "other" in
     let config = { (Masc.Workspace.default_config dir) with base_path = dir } in
     let profiles = Masc.Keeper_types_profile.read_keeper_profile_snapshot ~base_path:dir in
@@ -3589,7 +3579,7 @@ let test_approval_queue_failure_remains_typed_unavailable () =
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base_dir = temp_dir () in
   Fun.protect
-    ~finally:(fun () -> remove_tree base_dir)
+    ~finally:(fun () -> Fs_compat.remove_tree base_dir)
     (fun () ->
        let config = Masc.Workspace.default_config base_dir in
        let meta = make_meta "runtime-trust-approval-unavailable" in
@@ -3684,7 +3674,7 @@ let test_trust_snapshot_overlays_toml_sandbox_and_network_without_receipt () =
   init_runtime_default_for_tests ();
   let base_dir = temp_dir () in
   Fun.protect
-    ~finally:(fun () -> remove_tree base_dir)
+    ~finally:(fun () -> Fs_compat.remove_tree base_dir)
     (fun () ->
        Masc_test_deps.with_workspace base_dir
        @@ fun () ->

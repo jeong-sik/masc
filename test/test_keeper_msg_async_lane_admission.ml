@@ -35,15 +35,6 @@ let set_budget sec = Unix.putenv budget_env_key (Printf.sprintf "%.3f" sec)
 
 exception Synthetic_background_switch_closed
 
-let rec rm_rf path =
-  if Sys.file_exists path then
-    if Sys.is_directory path
-    then (
-      Sys.readdir path |> Array.iter (fun e -> rm_rf (Filename.concat path e));
-      Unix.rmdir path)
-    else Sys.remove path
-;;
-
 let with_temp_base f =
   let base =
     Filename.concat
@@ -55,7 +46,7 @@ let with_temp_base f =
   in
   Unix.mkdir base 0o755;
   let base = try Unix.realpath base with Unix.Unix_error _ -> base in
-  Fun.protect ~finally:(fun () -> rm_rf base) (fun () -> f base)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () -> f base)
 ;;
 
 (** A [before_durable_write] hook that, while [armed] is set, signals

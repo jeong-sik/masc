@@ -10,15 +10,6 @@ open Masc
 
 let keeper_name = "round-keeper"
 
-let rec rm_rf path =
-  if Sys.file_exists path then
-    if Sys.is_directory path then begin
-      Sys.readdir path
-      |> Array.iter (fun name -> rm_rf (Filename.concat path name));
-      Unix.rmdir path
-    end else
-      Sys.remove path
-
 (* A trajectory row carrying the fields [next_round] reads; it mirrors a real
    tool-call entry. *)
 let row ~turn ~round : Yojson.Safe.t =
@@ -57,7 +48,7 @@ let with_cold_counters ~plant_rows f =
   Fun.protect
     ~finally:(fun () ->
       Trajectory.reset_round_counters_for_testing ();
-      rm_rf masc_root)
+      Fs_compat.remove_tree masc_root)
     (fun () ->
       Trajectory.reset_round_counters_for_testing ();
       plant_rows ~masc_root;

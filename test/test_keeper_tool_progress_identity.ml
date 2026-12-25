@@ -362,14 +362,7 @@ let test_large_selection_projection_keeps_answer_identity () =
   Sys.remove path;
   Unix.mkdir path 0o755;
   let cleanup () =
-    let rec remove path =
-      if Sys.file_exists path then
-        if Sys.is_directory path then begin
-          Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-          Unix.rmdir path
-        end else Unix.unlink path
-    in
-    remove path
+    Fs_compat.remove_tree path
   in
   Fun.protect ~finally:cleanup @@ fun () ->
   let claim = String.concat "\n" (List.init
@@ -433,14 +426,7 @@ let test_a_manifest_wrapped_execute_keeps_identity () =
   Sys.remove path;
   Unix.mkdir path 0o755;
   let cleanup () =
-    let rec remove path =
-      if Sys.file_exists path then
-        if Sys.is_directory path then begin
-          Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
-          Unix.rmdir path
-        end else Unix.unlink path
-    in
-    remove path
+    Fs_compat.remove_tree path
   in
   Fun.protect ~finally:cleanup @@ fun () ->
   let store = Tool_blob_store.create ~base_path:path in

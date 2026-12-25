@@ -30,19 +30,6 @@ let get_text = function
   | Error detail -> Alcotest.failf "fixture step failed: %s" detail
 ;;
 
-let rec remove_tree path =
-  match Unix.lstat path with
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-  | { Unix.st_kind = Unix.S_DIR; _ } ->
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | { Unix.st_kind =
-        ( Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO
-        | Unix.S_SOCK )
-    ; _
-    } -> Sys.remove path
-;;
-
 let start_ms = 1_700_000_000_000
 let workspace = get (Workspace_id.of_string "workspace-1")
 
@@ -272,7 +259,7 @@ let test_a2_2_person_turn_seams () =
         (fun () ->
       let root = Filename.temp_dir "keeper-person-turn-seams-" "" in
       Fun.protect
-        ~finally:(fun () -> remove_tree root)
+        ~finally:(fun () -> Fs_compat.remove_tree root)
         (fun () ->
           let base_path = Filename.concat root "base" in
           Unix.mkdir base_path 0o700;

@@ -220,14 +220,7 @@ let with_dir f =
   let dir = Filename.temp_file "masc-image-catalog-" ".d" in
   Sys.remove dir;
   Sys.mkdir dir 0o700;
-  let rec remove path =
-    if Sys.is_directory path
-    then (
-      Array.iter (fun e -> remove (Filename.concat path e)) (Sys.readdir path);
-      Sys.rmdir path)
-    else Sys.remove path
-  in
-  Fun.protect ~finally:(fun () -> remove dir) (fun () -> f dir)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () -> f dir)
 
 let write_catalog config_root text =
   Out_channel.with_open_bin (Filename.concat config_root file_name) (fun oc -> output_string oc text)

@@ -29,16 +29,7 @@ let temp_dir () =
   dir
 
 let cleanup_dir dir =
-  let rec rm path =
-    if Sys.file_exists path then
-      if Sys.is_directory path then (
-        Sys.readdir path
-        |> Array.iter (fun name -> rm (Filename.concat path name));
-        Unix.rmdir path)
-      else
-        Sys.remove path
-  in
-  try rm dir with _ -> ()
+  try Fs_compat.remove_tree dir with _ -> ()
 
 let make_test_meta () : Keeper_meta_contract.keeper_meta =
   match

@@ -36,16 +36,9 @@ let with_backend base_path f =
       in
       f config)
 
-let rec remove_tree path =
-  match (Unix.lstat path).Unix.st_kind with
-  | Unix.S_DIR ->
-    Sys.readdir path |> Array.iter (fun name -> remove_tree (Filename.concat path name));
-    Unix.rmdir path
-  | _ -> Unix.unlink path
-
 let with_workspace f =
   let dir = Filename.temp_dir "schedule_authority_" "" in
-  Fun.protect ~finally:(fun () -> remove_tree dir) (fun () -> with_backend dir f)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () -> with_backend dir f)
 
 let create config id =
   Service.create config ~now:100.0 ~runner_tick_sec:1.0 ~schedule_id:id

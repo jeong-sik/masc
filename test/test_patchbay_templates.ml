@@ -65,18 +65,9 @@ let card_fields : Patchbay_template_card.t option -> string list = function
         | Some Chosen_installation -> "chosen_installation");
       ]
 
-let rec rm_rf path =
-  match Unix.lstat path with
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-  | st ->
-      if st.Unix.st_kind = Unix.S_DIR then (
-        Array.iter (fun entry -> rm_rf (Filename.concat path entry)) (Sys.readdir path);
-        Unix.rmdir path)
-      else Unix.unlink path
-
 let with_temp_dir fn =
   let dir = Filename.temp_dir "masc_patchbay_templates_test_" "" in
-  Fun.protect ~finally:(fun () -> rm_rf dir) (fun () -> fn dir)
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () -> fn dir)
 
 let test_fusion_template_refusals () =
   let snapshot enabled = Fusion_config.of_toml (Otoml.Parser.from_string

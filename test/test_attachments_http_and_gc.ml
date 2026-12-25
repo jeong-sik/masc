@@ -19,16 +19,7 @@ let with_temp_base_path f =
   Sys.remove dir;
   Unix.mkdir dir 0o755;
   let cleanup () =
-    let rec rm path =
-      if Sys.file_exists path
-      then
-        if Sys.is_directory path
-        then (
-          Array.iter (fun n -> rm (Filename.concat path n)) (Sys.readdir path);
-          Unix.rmdir path)
-        else Unix.unlink path
-    in
-    try rm dir with
+    try Fs_compat.remove_tree dir with
     | Sys_error _ | Unix.Unix_error _ -> ()
   in
   let r =

@@ -37,18 +37,6 @@ let read_file path =
     (fun () -> In_channel.input_all channel)
 ;;
 
-let rec remove_tree path =
-  match Unix.lstat path with
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-  | stats ->
-    (match stats.Unix.st_kind with
-     | Unix.S_DIR ->
-       Sys.readdir path
-       |> Array.iter (fun name -> remove_tree (Filename.concat path name));
-       Unix.rmdir path
-     | _ -> Unix.unlink path)
-;;
-
 let with_temp_base run =
   let base_path =
     Filename.concat
@@ -59,7 +47,7 @@ let with_temp_base run =
   mkdir_p (Common.keepers_runtime_dir_of_base ~base_path);
   let config = Workspace.default_config base_path in
   Fun.protect
-    ~finally:(fun () -> remove_tree base_path)
+    ~finally:(fun () -> Fs_compat.remove_tree base_path)
     (fun () -> run base_path config)
 ;;
 

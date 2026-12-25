@@ -42,16 +42,10 @@ let test_activity_events_revalidate_public_parents () =
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base_path = Filename.temp_dir "board-activity-access" "" in
   let config = Workspace.default_config base_path in
-  let rec remove path =
-    if Sys.is_directory path then (
-      Sys.readdir path |> Array.iter (fun child -> remove (Filename.concat path child));
-      Unix.rmdir path)
-    else Sys.remove path
-  in
   Fun.protect ~finally:(fun () ->
     Board_dispatch.reset_for_test ();
     Board.reset_global_for_test ();
-    remove base_path) @@ fun () ->
+    Fs_compat.remove_tree base_path) @@ fun () ->
   ignore (Workspace.init config ~agent_name:None : string);
   Board_dispatch.reset_for_test ();
   Board.reset_global_for_test ();

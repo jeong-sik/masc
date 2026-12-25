@@ -82,13 +82,6 @@ let screen_png result =
     (Int32.to_int (String.get_int32_be png 16), Int32.to_int (String.get_int32_be png 20))
     (screen |> member "width" |> to_int, screen |> member "height" |> to_int)
 
-let rec remove_owned_tree path =
-  match (Unix.lstat path).Unix.st_kind with
-  | Unix.S_DIR ->
-      Array.iter (fun child -> remove_owned_tree (Filename.concat path child)) (Sys.readdir path);
-      Unix.rmdir path
-  | _ -> Unix.unlink path
-
 let test_stdio_controller () =
   let base_path = Filename.temp_dir "dos-addon-worker-" "" in
   let masc = Common.masc_dir_from_base_path ~base_path in
@@ -106,7 +99,7 @@ let test_stdio_controller () =
   Dos_lane.install_activity_observer (Some (fun () -> Machine_configuration.Enabled));
   Fun.protect ~finally:(fun () ->
     Dos_lane.install_activity_observer None;
-    remove_owned_tree base_path) (fun () ->
+    Fs_compat.remove_tree base_path) (fun () ->
     Eio_main.run (fun env ->
       Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 30. (fun () ->
         Eio.Switch.run (fun sw ->
@@ -338,7 +331,7 @@ let with_lane run =
     ~finally:(fun () ->
       eject_whoever_holds ~default:owner;
       Dos_lane.install_activity_observer None;
-      remove_owned_tree directory)
+      Fs_compat.remove_tree directory)
     (fun () -> run directory)
 ;;
 
@@ -385,7 +378,7 @@ let with_worker_after ?(capture_sound = true) ~base_path setup run_client =
     eject_whoever_holds ~default:"fixture";
     Dos_lane.install_sound_keep None;
     Dos_lane.install_activity_observer None;
-    remove_owned_tree base_path) (fun () ->
+    Fs_compat.remove_tree base_path) (fun () ->
     let prepared = setup () in
     Eio_main.run (fun env ->
       Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 30. (fun () ->

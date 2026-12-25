@@ -309,14 +309,6 @@ crown = 0
 
 (* ---- the real router, over an in-memory HTTP/1.1 connection ---- *)
 
-let rec remove_tree path =
-  match Unix.lstat path with
-  | { Unix.st_kind = Unix.S_DIR; _ } ->
-    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
-    Unix.rmdir path
-  | _ -> Unix.unlink path
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-
 let with_router ?(install_owners = false)
     ?(add_gate_routes = Server_routes_http_routes_channel_gate.add_routes) f =
   let base_path = Filename.temp_dir "keeper-portrait-http" "" in
@@ -325,7 +317,7 @@ let with_router ?(install_owners = false)
     ~finally:(fun () ->
       Server_auth.For_testing.restore_server_state previous_state;
       Fs_compat.clear_fs ();
-      remove_tree base_path)
+      Fs_compat.remove_tree base_path)
     (fun () -> Eio_main.run @@ fun env ->
       Fs_compat.set_fs (Eio.Stdenv.fs env);
       Masc_test_rbac_fixture.with_fixture ~base_path ~operator_keepers:[ keeper ] @@ fun fx ->
@@ -1125,7 +1117,7 @@ let test_directives_bind_full_workspace_before_effects () =
     let foreign = Keeper_registry.For_testing.register ~base_path:foreign_base keeper foreign_meta in
     Fun.protect ~finally:(fun () ->
       Keeper_registry.For_testing.unregister ~base_path:foreign_base keeper;
-      remove_tree foreign_base) (fun () ->
+      Fs_compat.remove_tree foreign_base) (fun () ->
     let base = Unix.realpath config.base_path
     and root = Unix.realpath (Workspace.masc_dir config) in
     let expected base root = `Assoc ["base_path", `String base; "masc_root", `String root] in

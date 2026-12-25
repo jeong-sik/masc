@@ -65,15 +65,6 @@ let id_token_claims = function
      | _ -> Error Source_unrecognized)
   | _ -> Error Source_unrecognized
 
-(* A plan label is the client's own word for the account's plan (for example
-   Codex [promax] or Claude [claude_max]), shown as reported. It is display
-   text only, so it passes the same displayable-text check as an email. *)
-let plan_at paths json =
-  List.filter_map (fun path ->
-    match at path json with
-    | Ok (Some (`String text)) -> Option.map to_string (of_string text)
-    | Ok (None | Some _) | Error _ -> None) paths
-
 type login =
   | Codex_login of
       { workspace : string
@@ -94,7 +85,7 @@ let same_login left right =
   | Google_login left, Google_login right -> String.equal left right
   | (Codex_login _ | Claude_login _ | Google_login _), _ -> false
 
-type account = { email : t; plan : string list; login : login option }
+type account = { email : t; login : login option }
 
 (* Both ids or nothing: one of them alone is shared by logins with limits of
    their own, as two people of one workspace have. *)
@@ -109,11 +100,6 @@ let ids_at first second json ~login =
   | Some _, None | None, (Some _ | None) -> None
 
 let codex_claim key = [ "https://api.openai.com/auth"; key ]
-let codex_plan_paths = [ codex_claim "chatgpt_plan_type" ]
-
-let claude_plan_paths =
-  List.map (fun key -> [ "oauthAccount"; key ])
-    [ "organizationType"; "organizationRateLimitTier"; "userRateLimitTier" ]
 
 let codex_account bytes =
   let* json = parse bytes in
@@ -125,7 +111,6 @@ let codex_account bytes =
     let* email = email_at [ "email" ] claims in
     Ok
       { email
-      ; plan = plan_at codex_plan_paths claims
       ; login =
           ids_at
             (codex_claim "chatgpt_account_id")
@@ -139,7 +124,6 @@ let claude_account bytes =
   let* email = email_at [ "oauthAccount"; "emailAddress" ] json in
   Ok
     { email
-    ; plan = plan_at claude_plan_paths json
     ; login =
         ids_at
           [ "oauthAccount"; "organizationUuid" ]
@@ -333,7 +317,7 @@ let read_account = function
       path
       (fun bytes ->
          Result.map
-           (fun email -> { email; plan = []; login = Some (Google_login (to_string email)) })
+           (fun email -> { email; login = Some (Google_login (to_string email)) })
            (of_google_oauth bytes))
 
 let read_home client ~account_home = Result.bind (home_source client ~account_home) read_account

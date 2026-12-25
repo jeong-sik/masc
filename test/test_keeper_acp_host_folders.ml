@@ -1209,19 +1209,19 @@ let test_a_sessionless_run_continues_no_session host_switch () =
         (List.mem "session/resume" (calls expect_answer))))
 ;;
 
-(* A chat request that waited goes on in the session that holds its
-   conversation. The turn's own prompt is a host cue, so the agent gets what
-   the person asked in front of it. *)
-let test_a_continuation_carries_its_request host_switch () =
-  let keeper_name = "continue-" ^ host_switch_name host_switch in
+let asked = "Compare the two reports."
+
+(* A chat request whose first turn settled a session, then waited. [expect] is
+   given [continue], which runs the turn that goes on with it; the events from
+   then on are that turn's alone. *)
+let with_a_waiting_request ~keeper_name ~scenario host_switch expect =
   let require = function Ok value -> value | Error detail -> fail detail in
-  let asked = "Compare the two reports." in
   with_keeper keeper_name (fun ~config_dir:_ ~base_path ~script ~cwd_marker ->
     Eio_main.run (fun env ->
       let run ?official_client_continuation ?official_task_reference check_attempt =
         let closed =
           run_turn ~env ~base_path ~keeper_name ~script ~cwd_marker ~lock:false
-            ~posture:Runtime_native_tools.Native_none ~scenario:"resume"
+            ~posture:Runtime_native_tools.Native_none ~scenario
             ?official_client_continuation ?official_task_reference ~check_attempt host_switch
         in
         check string "evicted between turns" "closed" (outcome_label closed)
@@ -1253,21 +1253,52 @@ let test_a_continuation_carries_its_request host_switch () =
         | Some _ | None -> fail "the first turn settled no session"
       in
       Unix.unlink (cwd_marker ^ ".events");
-      run ~official_client_continuation:original_turn
-        ~official_task_reference:
-          (Keeper_official_task_reference.create ~operation_id ~message:asked ~original_turn)
-        (fun outcome ->
-           expect_answer outcome;
-           check (option bool) "the request went on in its session" (Some true)
-             (Result.get_ok outcome.result).session_resumed);
-      check (list string) "no new session was opened"
-        [ "initialize"; "session/resume"; "session/prompt" ]
-        (List.map fst (events cwd_marker));
-      match In_channel.with_open_bin (cwd_marker ^ ".prompts") In_channel.input_lines with
-      | [ (_ : string); continued ] ->
-        check bool "the agent was given what the person asked" true
-          (String_util.contains_substring continued asked)
-      | prompts -> failf "expected two prompts, got %d" (List.length prompts)))
+      expect ~cwd_marker
+        ~continue:
+          (run ~official_client_continuation:original_turn
+             ~official_task_reference:
+               (Keeper_official_task_reference.create ~operation_id ~message:asked
+                  ~original_turn))))
+;;
+
+(* It goes on in the session that holds its conversation. The turn's own
+   prompt is a host cue, so the agent gets what the person asked in front of
+   it. *)
+let test_a_continuation_carries_its_request host_switch () =
+  let keeper_name = "continue-" ^ host_switch_name host_switch in
+  with_a_waiting_request ~keeper_name ~scenario:"resume" host_switch
+    (fun ~cwd_marker ~continue ->
+       continue (fun outcome ->
+         expect_answer outcome;
+         check (option bool) "the request went on in its session" (Some true)
+           (Result.get_ok outcome.result).session_resumed);
+       check (list string) "no new session was opened"
+         [ "initialize"; "session/resume"; "session/prompt" ]
+         (List.map fst (events cwd_marker));
+       match In_channel.with_open_bin (cwd_marker ^ ".prompts") In_channel.input_lines with
+       | [ (_ : string); continued ] ->
+         check bool "the agent was given what the person asked" true
+           (String_util.contains_substring continued asked)
+       | prompts -> failf "expected two prompts, got %d" (List.length prompts))
+;;
+
+(* A new session would not hold the conversation the request belongs to, so
+   the turn ends without one. *)
+let test_a_continuation_starts_no_other_session host_switch () =
+  let keeper_name = "no-other-" ^ host_switch_name host_switch in
+  with_a_waiting_request ~keeper_name ~scenario:"recover" host_switch
+    (fun ~cwd_marker ~continue ->
+       continue (fun outcome ->
+         match outcome.result with
+         | Error error
+           when Keeper_official_client_session_refusal.(
+                  of_core_error error = Some Gate_continuation_unresumable) -> ()
+         | Error error ->
+           failf "another refusal: %s" (Agent_core.Error.to_string error)
+         | Ok (_ : Runtime_agent.run_result) -> fail "the request went on without its session");
+       check (list string) "nothing was asked of another session"
+         [ "initialize"; "session/resume"; "session/load" ]
+         (List.map fst (events cwd_marker)))
 ;;
 
 (* A deferred tool stops the host. The agent settles its prompt with a
@@ -1525,6 +1556,8 @@ let () =
                 (test_recovered_session host_switch)
             ; test_case "a continuation carries what the person asked" `Quick
                 (test_a_continuation_carries_its_request host_switch)
+            ; test_case "a continuation starts no other session" `Quick
+                (test_a_continuation_starts_no_other_session host_switch)
             ] ))
        [ Root_switch; Turn_switch ]
      @ [ "declared folders"

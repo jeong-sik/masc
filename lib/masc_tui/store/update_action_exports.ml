@@ -231,12 +231,9 @@ let copy_selected ~now (m : Model.t) =
               | Knowledge_state.Keeper_updated u ->
                   Some ("- " ^ u.before.text ^ "\n+ " ^ u.after.text)
               | Knowledge_state.Keeper_retracted r -> Some r.text
-              | Knowledge_state.Keeper_invalidated inv -> Some inv.text
+              | Knowledge_state.Keeper_invalidated { fact; _ } -> Some fact.text
               | Knowledge_state.World_current c -> Some c.claim
-              | Knowledge_state.World_added e
-              | Knowledge_state.World_retracted e ->
-                  Some (Option.value ~default:e.summary e.claim_text)
-              | Knowledge_state.World_updated u -> Some u.summary))
+              | Knowledge_state.World_changed e -> Some e.text))
         in
         match reading_copy_opt with
         | Some txt -> Some txt

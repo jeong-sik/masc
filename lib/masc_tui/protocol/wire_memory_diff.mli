@@ -1,239 +1,219 @@
-(** Memory diff wire codecs: what changed in Keeper and world memory over a range. *)
+(** What changed in one Keeper's memory, or in World Memory, over a time window
+    or a range of revisions. The parts are the generated types of
+    [world_memory_graphql.atd]. *)
+
+(** {1 The question} *)
 
 val memory_diff_path :
   keeper:string option ->
-  ?window:string ->
-  ?from_rev:int ->
-  ?to_rev:int ->
-  unit ->
+  window:World_memory_graphql_t.memory_diff_window option ->
+  from_rev:int option ->
+  to_rev:int option ->
   string
+(** Asks for one Keeper's memory, or for World Memory when [keeper] is
+    [None]. *)
 
-type memory_scope =
-  | Scope_world
-  | Scope_keeper of string
+(** {1 The range} *)
 
-type memory_diff_range = {
-  window : string option;
+type memory_diff_range = World_memory_graphql_t.memory_diff_range = {
   end_total : int option;
-  (** A verified count at this range's end. Absent on older servers
-      or when the source cannot establish the entire series. *)
+  (** How many there were at the end of the range. [None] when a change of the
+      range, or one after it, cannot be counted. *)
   from_rev : int option;
   to_rev : int option;
   from_unix : float option;
   to_unix : float option;
 }
 
-type retrieval_heat_summary = {
+type retrieval_heat_summary = World_memory_graphql_t.retrieval_heat_summary = {
   hot : int;
   warm : int;
   cold : int;
   never_retrieved : int;
   total_events : int;
-  unreadable_event_lines : int;
 }
 
-type memory_heat =
+(** {1 One Keeper's memory} *)
+
+type memory_heat = World_memory_graphql_t.memory_heat =
   | Heat_hot
   | Heat_warm
   | Heat_cold
   | Heat_never_retrieved
 
-type fact_retrieval = {
+type fact_retrieval = World_memory_graphql_t.fact_retrieval = {
   retrieval_count : int;
-  last_retrieved_at_unix : float option;
   heat : memory_heat;
 }
 
-type modification_relation =
-  | Revision
-  | Program_revision
-  | Program_absorption
+type fact_origin = World_memory_graphql_t.fact_origin =
+  | Origin_authored
+  | Origin_injected
 
-type memory_revision_tick = {
-  rev : int;
-  at_unix : float;
-  source : string;
-  added : int;
-  removed : int;
-  invalidated : int;
-}
+val fact_origin_to_string : fact_origin -> string
 
-type memory_fact_entry = {
-  event_order : int option;
-  added_at_rev : int option;
+type memory_fact_entry = World_memory_graphql_t.memory_fact_entry = {
   memory_id : string;
   category : string;
-  origin : string;
+  origin : fact_origin;
   text : string;
   first_seen_unix : float;
-  last_seen_unix : float option;
   retrieval : fact_retrieval option;
   (** [None] means the retrieval source could not be fully observed. *)
 }
 
-type successor_body_source = Same_commit | Held_before | Current_snapshot | Archived_fact
-
-type memory_updated_fact = {
-  event_order : int option;
-  relation : modification_relation;
-  at_rev : int option;
-  at_unix : float option;
-  before : memory_fact_entry;
-  after : memory_fact_entry;
-  after_source : successor_body_source option;
+type memory_added_fact = World_memory_graphql_t.memory_added_fact = {
+  fact : memory_fact_entry;
 }
 
-type memory_retracted_fact = {
-  event_order : int option;
+type modification_relation = World_memory_graphql_t.modification_relation =
+  | Revision
+  | Program_revision
+  | Program_absorption
+
+type successor_body_source = World_memory_graphql_t.successor_body_source =
+  | Same_commit
+  | Held_before
+  | Current_snapshot
+  | Archived_fact
+
+type memory_updated_fact = World_memory_graphql_t.memory_updated_fact = {
+  relation : modification_relation;
+  at_rev : int option;
+  at_unix : float;
+  before : memory_fact_entry;
+  after : memory_fact_entry;
+  after_source : successor_body_source;
+}
+
+type removal_source = World_memory_graphql_t.removal_source =
+  | Removed_by_librarian
+  | Removed_by_explicit_write
+  | Removed_by_explicit_retract
+
+val removal_source_to_string : removal_source -> string
+
+type memory_retracted_fact = World_memory_graphql_t.memory_retracted_fact = {
   memory_id : string;
   category : string;
   text : string;
-  removed_at_rev : int option;
-  at_unix : float option;
-  removed_by : string option;
-  drop_reason : string option;
-}
-
-type memory_invalidated_fact = {
-  event_order : int option;
-  memory_id : string;
-  text : string;
   at_rev : int option;
-  at_unix : float option;
-  missing_premise_ids : string list;
+  at_unix : float;
+  removed_by : removal_source option;
+  drop_reason : string option;
+  missing_premise_ids : string list option;
+  (** The facts it rested on that are gone, when that is why it left. *)
 }
 
-type history_limit = Live_rows | Live_bytes | Archive_rows | Archive_bytes | Result_rows | Result_bytes
+type keeper_change = World_memory_graphql_t.keeper_change =
+  | Fact_added of memory_added_fact
+  | Fact_updated of memory_updated_fact
+  | Fact_retracted of memory_retracted_fact
 
-type folded_history =
-  { through_seq : int; min_revision : int; max_revision : int; min_at : float; max_at : float }
-
-type keeper_history_coverage =
-  | Complete_history
-  | Complete_with_retention of folded_history
-  | Partial_history of
-      { missing_sequences : (int * int) list
-      ; unsequenced_in_window : int
-      ; unplaced_in_revision_range : int
-      ; folded_detail : folded_history option
-      ; retention_applies : bool
-      ; input_limited : bool
-      ; output_limited : bool
-      ; limit_causes : history_limit list
-      ; conflicting_sequences : int
-      ; unreadable_lines : int
-      ; unresolved_successors : int
-      ; snapshot_ahead : bool
-      ; snapshot_behind : bool
-      }
-
-type keeper_diff_counts = {
-  total_facts_now : int;
+type memory_revision_tick = World_memory_graphql_t.memory_revision_tick = {
+  rev : int;
+  at_unix : float;
   added : int;
-  updated : int;
-  retracted : int;
-  invalidated : int;
-  journal_failures_in_window : int;
-  journal_quarantines_in_window : int;
-  undecodable_journal_lines : int;
-  (** Historical count across the live commit log and the cold archive, including
-      unresolved conflicting sequences. *)
-  history_coverage : keeper_history_coverage option;
+  removed : int;
+}
+
+type history_limit = World_memory_graphql_t.history_limit =
+  | Live_rows
+  | Live_bytes
+  | Archive_rows
+  | Archive_bytes
+  | Result_rows
+  | Result_bytes
+
+type sequence_gap = World_memory_graphql_t.sequence_gap = {
+  first : int;
+  last : int;
+}
+
+type partial_history = World_memory_graphql_t.partial_history = {
+  folded_through_seq : int option;
+  limit_causes : history_limit list;
+  archive_inconsistent : bool;
+  conflicting_sequences : int;
+  missing_sequences : sequence_gap list;
+  unreadable_lines : int;
+  unplaced_changes : int;
+  unresolved_successors : int;
+  snapshot_ahead : bool;
+  snapshot_behind : bool;
 }
 
 type keeper_writer_status =
   | Keeper_writer_none_in_process
   | Keeper_writer_none
-  | Keeper_writer_active of {
-      state : Wire_world_memory.writer_state;
-      available_act_tokens : string list;
-      snapshot_file : Wire_world_memory.snapshot_file_status option;
-    }
+  | Keeper_writer_active of Wire_world_memory.librarian_writer_row
 
-type world_diff_counts = {
-  total_claims_now : int;
-  added : int;
-  updated : int;
-  retracted : int;
-  incomplete_batches : int;
-  aborted_batches : int;
-}
+(** {1 World Memory} *)
 
-type world_change_history = {
-  edge_changes : int;
-  index_updates : int;
-  digest_commits : int;
-  missing_evidence : int;
-  retained_from_seq : int option;
-}
+type claim_change_kind = World_memory_graphql_t.claim_change_kind =
+  | Claim_added
+  | Claim_updated
+  | Claim_retracted
 
-type world_revision_op =
-  | World_op_added
-  | World_op_updated
-  | World_op_retracted
-  | World_op_edge_added
-  | World_op_index_upserted
-  | World_op_digest_committed
-  | World_op_other of string  (** A word this terminal does not know. *)
-
-type world_revision_tick = {
-  rev : int;
-  batch_id : string;
-  fact_id : string;
-  recorded_at : string;
-  op : world_revision_op;
-}
-
-type world_change_entry = {
-  claim_id : string option;
-  author_keeper : string option;
+type world_claim_change = World_memory_graphql_t.world_claim_change = {
   seq : int;
-  batch_id : string;
-  fact_id : string;
+  at_unix : float option;
+  (** [None] when the time that was recorded is not a date. *)
+  kind : claim_change_kind;
+  claim_id : string;
+  actor : string;
   summary : string;
-  recorded_at : string;
-  claim_text : string option;
-  payload : Yojson.Safe.t;
-}
-
-type world_updated_entry = {
-  claim_id : string option;
-  author_keeper : string option;
-  seq : int;
-  fact_id : string;
-  summary : string;
-  recorded_at : string;
+  text : string;
   before_text : string option;
-  claim_text : string option;
-  before : Yojson.Safe.t;
-  after : Yojson.Safe.t;
 }
+
+type world_other_change = World_memory_graphql_t.world_other_change = {
+  seq : int;
+  at_unix : float option;
+}
+
+type world_change = World_memory_graphql_t.world_change =
+  | Claim_changed of world_claim_change
+  | Edge_added of world_other_change
+  | Index_updated of world_other_change
+
+val world_claim_changes : world_change list -> world_claim_change list
+
+(** {1 The answer} *)
 
 type memory_diff_body =
   | Keeper_diff of {
-      counts : keeper_diff_counts;
+      total_facts_now : int;
+      partial_history : partial_history option;
+      (** [None] when the history covers the whole range. *)
       revisions : memory_revision_tick list;
-      added : memory_fact_entry list;
-      updated : memory_updated_fact list;
-      retracted : memory_retracted_fact list;
-      invalidated : memory_invalidated_fact list;
-      writer_status : keeper_writer_status option;
+      changes : keeper_change list;
+      writer_status : keeper_writer_status;
     }
   | World_diff of {
-      counts : world_diff_counts;
-      history : world_change_history option;
-      unparseable_timestamps : int;
-      revisions : world_revision_tick list;
-      added : world_change_entry list;
-      updated : world_updated_entry list;
-      retracted : world_change_entry list;
+      total_claims_now : int;
+      missing_evidence : int;
+      retained_from_seq : int option;
+      changes : world_change list;
     }
 
 type memory_diff = {
-  scope : memory_scope;
   range : memory_diff_range;
   retrieval_heat : retrieval_heat_summary option;
   (** [None] means the aggregate inputs were incomplete. *)
   body : memory_diff_body;
 }
-val decode_memory_diff : Yojson.Safe.t -> (memory_diff, string) result
+
+type memory_diff_read =
+  | Memory_diff_ready of memory_diff
+  | Memory_diff_unavailable of { detail : string }
+      (** The server cannot read this memory at the moment. [detail] is its
+          reason. *)
+
+val decode_keeper_memory_diff :
+  Yojson.Safe.t -> (memory_diff_read, string) result
+(** Reads the answer to [Query.keeperMemoryDiff]. *)
+
+val decode_world_memory_diff :
+  Yojson.Safe.t -> (memory_diff_read, string) result
+(** Reads the answer to [Query.worldMemoryDiff]. *)

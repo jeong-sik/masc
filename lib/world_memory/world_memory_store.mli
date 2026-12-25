@@ -153,7 +153,6 @@ val history_reader
 type public_replacement =
   { predecessor_fact_id : string
   ; predecessor_claim : string
-  ; successor_fact_id : string
   ; successor_claim : string
   }
 (** A recorded replacement with public endpoints. The predecessor had
@@ -166,7 +165,6 @@ type shared_change =
   | Claim_retracted of { previous : fact_version option; current : fact_version }
   | Shared_edge of public_replacement option
   | Shared_index
-  | Shared_digest
   | Private_change
   | Missing_change_evidence
 

@@ -180,7 +180,7 @@ let render_memory_tab grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t
           match ws_opt with
           | Some
               (Wire_memory_diff.Keeper_writer_active
-                 { state; available_act_tokens; snapshot_file }) ->
+                 { state; available_act_tokens; snapshot_file; _ }) ->
               let g, t, lbl = writer_state_badge state in
               let snap = format_snap snapshot_file in
               let acts =
@@ -268,22 +268,9 @@ let render_memory_tab grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t
           (Knowledge_memory_store.memory_diff_for ~keeper:(Some name)
              ~window:model.knowledge.memory_diff_window model.knowledge)
       with
-      | Some
-          {
-            scope = Wire_memory_diff.Scope_keeper kp;
-            body = Wire_memory_diff.Keeper_diff { writer_status; _ };
-            _;
-          }
-        when String.equal kp name ->
-          writer_status
-      | Some
-          {
-            scope = Wire_memory_diff.Scope_world | Wire_memory_diff.Scope_keeper _;
-            body = Wire_memory_diff.Keeper_diff _ | Wire_memory_diff.World_diff _;
-            _;
-          }
-      | None ->
-          None
+      | Some { body = Wire_memory_diff.Keeper_diff { writer_status; _ }; _ } ->
+          Some writer_status
+      | Some { body = Wire_memory_diff.World_diff _; _ } | None -> None
     in
     Masc_tui_screens_core.Memory_explorer.render_keeper_memory ~grid
       ~rect:content ~theme ~model ~keeper:name

@@ -29,9 +29,10 @@
    [검사-1], [검사-2], [설치-1]만 차례로 실행합니다. 검사가 거절하면 고친 뒤에 설치합니다. 설치기는 받은 파일을
    설치하는 폴더(`--prefix`, 정하지 않으면 `~/.local/bin`)에 잠시 두니, 거기에 빈 자리가 있어야 합니다.
    멤버에게 권한 묶음을 붙인 적이 있으면 켜기 전에 [권한 묶음을 쓴 작업 공간](#권한-묶음을-쓴-작업-공간)을 봅니다.
-5. **TUI도 서버와 함께 0.93.0으로 설치합니다.** 0.92.0의 TUI는 0.93.0 서버의 Board (#62930)와
-   Keeper의 기억 상태 (#62932)를 읽지 못하고, Goal의 완료를 확정하지 못합니다 (#62931). TUI를
-   다른 컴퓨터에서 쓴다면 그곳에도 설치합니다. 열려 있던 대시보드 탭은 새로 고칩니다.
+5. **TUI도 서버와 함께 0.93.0으로 설치합니다.** 0.92.0의 TUI는 0.93.0 서버의 Board (#62930),
+   Keeper의 기억 상태 (#62932), 기억에서 바뀐 것 (#64013)을 읽지 못하고, Goal의 완료를
+   확정하지 못합니다 (#62931). TUI를 다른 컴퓨터에서 쓴다면 그곳에도 설치합니다. 열려 있던 대시보드
+   탭은 새로 고칩니다.
 6. **SSH나 microVM 샌드박스를 쓰면** [SSH와 microVM 샌드박스](#ssh와-microvm-샌드박스)를 봅니다.
 7. [켠 뒤](#켠-뒤)를 봅니다.
 
@@ -89,6 +90,7 @@ grep -rnE \
   -e '(inputJson|outputExcerpt|PatchbayCheckRun|VerificationToolObservation)' \
   -e '(attached-tools|masc_operator_snapshot|masc_operator_digest|withheld_change_count)' \
   -e 'transition[_-]audit|decision_audit|schedule_runner' \
+  -e '(memory/diff|memoryDiff([^a-zA-Z]|$))' \
   -e '/graphql([^a-zA-Z]|$)' \
   "$WATCHERS"
 ```
@@ -150,6 +152,26 @@ grep -rnE \
 바뀌어 전에 쓰던 쿼리는 거절됩니다. 합계는 나온 Keeper를 더해서 구하고, Librarian의 상태는 `worldMemory`의
 `writers`에서 봅니다. **이제 읽을 권한이 있는 Keeper만 나옵니다.** 개인 액세스 토큰으로 운영자 Keeper를
 읽으려면 범위에 `manage_operator_keeper`가 있는 관리자의 토큰을 씁니다.
+
+**`GET /api/v1/memory/diff`와 GraphQL `memoryDiff`가 없어집니다** (#64013). 공유 기억에서 바뀐
+것은 `worldMemoryDiff`로, 한 Keeper의 기억에서 바뀐 것은 `keeperMemoryDiff(keeper:)`로 읽습니다. 기간은
+`window: WINDOW_24H`처럼 보내고, 번호로 고를 때는 `fromRev`와 `toRev`를 보냅니다. 추가, 수정, 철회가
+`changes` 하나에 일어난 차례대로 나옵니다. 몇 건인지는 따로 나오지 않으니 셉니다. 서버가 기록을 읽지 못하면
+`MemoryDiffUnavailable`이 까닭을 말합니다. 많이 쓰는 이름은 이렇게 바뀝니다. 나머지는 아래처럼 두 버전의
+스키마를 비교하면 나옵니다.
+
+| 0.92 | 0.93 |
+|---|---|
+| 공유 기억의 `claimText`, `beforeText`, `authorKeeper` | `claim`, `previousClaim`, `actor` |
+| 공유 기억의 `payloadJson`, `afterJson`, `currentLifecycle` | 없습니다 |
+| 공유 기억의 `recordedAt`(날짜를 적은 글자) | `recordedAt`(1970년부터 센 초) |
+| Keeper 기억의 `text`, `firstSeenUnix` | `claim`, `firstSeen` |
+| 고치거나 철회한 Keeper 기억의 `atUnix`, `removedAtRev`, `dropReason` | `recordedAt`, `atRev`, `reason` |
+| Keeper 기억의 `retrievalCount`, `heat` | `retrieval`의 `count`, `heat` |
+| Keeper 기억의 `lastSeenUnix`, `lastRetrievedAtUnix` | 없습니다 |
+| 추가된 기억의 `addedAtRev`, `atUnix` | 없습니다. 처음 적힌 때는 `firstSeen`입니다 |
+| 근거가 없어져 빠진 기억의 목록 `invalidated` | 철회된 기억 가운데 `missingPremiseIds`가 있는 것 |
+| `coverage` | `partialHistory`. 기록을 빠짐없이 읽었으면 `null`입니다 |
 
 **GraphQL에서 타입 62개가 사라집니다** (#62929). 남는 타입에서도 필드 334개가 사라집니다.
 구버전 앱이나 직접 만든 쿼리가 사라진 필드를 하나라도 요청하면 쿼리 전체가 거절됩니다.

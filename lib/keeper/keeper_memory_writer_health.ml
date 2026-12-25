@@ -592,10 +592,7 @@ let section ~visible ~config =
 type keeper_writer =
   | Keeper_writer_none_in_process
   | Keeper_writer_none
-  | Keeper_writer_active of
-      { row : row
-      ; row_json : Yojson.Safe.t
-      }
+  | Keeper_writer_active of row
 
 let keeper_writer ~config { Keeper_memory_writers.keepers_dir; table; _ } =
   match table with
@@ -605,27 +602,20 @@ let keeper_writer ~config { Keeper_memory_writers.keepers_dir; table; _ } =
     fun keeper ->
       (match List.assoc_opt keeper held with
        | Some held ->
-         let (_ : Level.level), row_json, row =
+         let (_ : Level.level), (_ : Yojson.Safe.t), row =
            row_with_level ~check:Fun.id ~config ~keepers_dir ~keeper held
          in
-         Keeper_writer_active { row; row_json }
+         Keeper_writer_active row
        | None -> Keeper_writer_none)
 ;;
 
 let keeper_writer_kind = function
   | Keeper_writer_none_in_process -> "none_in_process"
   | Keeper_writer_none -> "no_writer"
-  | Keeper_writer_active { row = (_ : row); row_json = (_ : Yojson.Safe.t) } -> "writer"
+  | Keeper_writer_active (_ : row) -> "writer"
 ;;
 
 let keeper_writer_row = function
   | Keeper_writer_none_in_process | Keeper_writer_none -> None
-  | Keeper_writer_active { row; row_json = (_ : Yojson.Safe.t) } -> Some row
-;;
-
-let keeper_writer_to_json writer =
-  let kind = "kind", `String (keeper_writer_kind writer) in
-  match writer with
-  | Keeper_writer_none_in_process | Keeper_writer_none -> `Assoc [ kind ]
-  | Keeper_writer_active { row = (_ : row); row_json } -> `Assoc [ kind; "row", row_json ]
+  | Keeper_writer_active row -> Some row
 ;;

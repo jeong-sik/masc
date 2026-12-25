@@ -72,9 +72,6 @@ let in_range (inp : input) (row : revision_tick) =
   | Window_24h | Window_7d | Window_30d ->
       match inp.from_unix, inp.to_unix with
       | Some lo, Some hi when Float.is_finite lo && Float.is_finite hi && lo < hi ->
-          (* World transmits whole seconds. Its first event can be in
-             the same second as a fractional lower bound. *)
-          let lo = if inp.is_world then Float.floor lo else lo in
           lo <= row.at_unix && row.at_unix <= hi
       | None, _ | _, None -> true
       | Some _, Some _ -> false

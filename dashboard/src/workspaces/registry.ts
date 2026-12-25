@@ -1,6 +1,7 @@
 /** The shell resolves a route to its lazy screen and the reads that screen can preload. */
 
 import { authSession, canAccessMemberWorkspace, currentSessionEpoch, isEpochCurrent } from '../core/auth'
+import { timeWindow } from '../core/time-window'
 import { createPreloadableLazy, type PreloadableLazy } from '../lib/lazy-component'
 import { KEEPER_TIMELINE, currentRoute, type ResolvedRoute } from '../routes/router'
 import { preloadRegisteredSubroute } from './subroute-preloaders'
@@ -81,6 +82,14 @@ export const WORKSPACE_LOADERS: Readonly<Record<WorkspaceId, WorkspaceLoaderEntr
   knowledge: {
     id: 'knowledge',
     title: '4 Knowledge',
+    preloadSubroute: async (subroute: string, cause: SubroutePreloadCause) => {
+      const readEpoch = subroute === 'memory' ? readEpochAtEvent(cause) : null
+      if (readEpoch === null) return
+      const { worldMemoryDiffReads } = await import('./knowledge/world-memory-diff-reads')
+      const { workspace, subroute: opened } = currentRoute.peek()
+      if (workspace !== 'knowledge' || opened !== 'memory' || !isEpochCurrent(readEpoch)) return
+      void worldMemoryDiffReads[timeWindow.peek()].refresh('mount')
+    },
     load: async () => {
       const mod = await import('./knowledge/index')
       return { default: mod.KnowledgeWorkspace }

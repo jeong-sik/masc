@@ -71,6 +71,7 @@
  (name test_memory_diagram_wiring)
  (modules test_memory_diagram_wiring)
  (libraries
+  tui_memory_diff_fixture
   masc_tui_core
   masc_tui_term
   masc_tui_keymap

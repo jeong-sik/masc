@@ -483,14 +483,10 @@ let draw_world_and_librarian ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
           | Some { body = Wire_memory_diff.World_diff _; _ } -> []
           | Some { body = Wire_memory_diff.Keeper_diff { writer_status; _ }; _ } -> (
               match writer_status with
-              | Some
-                  (Wire_memory_diff.Keeper_writer_active
-                     { state = _; available_act_tokens; snapshot_file = _ }) ->
+              | Wire_memory_diff.Keeper_writer_active { available_act_tokens; _ } ->
                   available_act_tokens
-              | Some
-                  ( Wire_memory_diff.Keeper_writer_none_in_process
-                  | Wire_memory_diff.Keeper_writer_none )
-              | None ->
+              | Wire_memory_diff.Keeper_writer_none_in_process
+              | Wire_memory_diff.Keeper_writer_none ->
                   [])
         in
         let available_tokens =

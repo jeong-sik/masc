@@ -24,6 +24,16 @@ type authorized =
   ; authz_state : Authz_state.t
   }
 
+val fact_origin_typ :
+  unit ->
+  ('ctx, Keeper_memory_os_types.origin_kind option) Gql_field_error.Schema.typ
+(** Whether a Keeper wrote a Memory fact itself. *)
+
+val source_kind_typ :
+  unit ->
+  ('ctx, Keeper_memory_os_current.source_kind option) Gql_field_error.Schema.typ
+(** What changed a Keeper's Memory. *)
+
 type 'ctx bundle =
   { query_fields : ('ctx, unit) Gql_field_error.Schema.field list
         (** The six fields, in the order above. *)

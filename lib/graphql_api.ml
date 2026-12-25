@@ -1027,6 +1027,7 @@ let execution =
       @ Graphql_mounted_fields.published_artifacts_bundle.query_fields
       @ Graphql_mounted_fields.candle_query_fields
       @ Graphql_mounted_fields.logs_and_keeper_memory_bundle.pool_fields
+      @ Graphql_mounted_fields.memory_diff_query_fields
       @ Graphql_mounted_fields.ops_core_query_fields
       @ [ Graphql_mounted_fields.world_memory_and_skills_fields.world_memory_field
         ; Graphql_mounted_fields.keeper_cleanup_field
@@ -1718,6 +1719,7 @@ let execution =
     @ Graphql_mounted_fields.runtime_tools_usage_query_fields
     @ Graphql_mounted_fields.logs_and_keeper_memory_bundle.query_fields
     @ [ Graphql_keeper_memory_health.health_field; Graphql_keeper_memory_health.fleet_field ]
+    @ Graphql_mounted_fields.memory_diff_query_fields
     @ Graphql_mounted_fields.ops_core_query_fields
     @ Graphql_mounted_fields.lane_addons_bundle.query_fields
     @ Graphql_mounted_fields.merged_activity_query_fields

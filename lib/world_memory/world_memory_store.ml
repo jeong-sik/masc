@@ -1608,7 +1608,6 @@ let history_reader () =
 type public_replacement =
   { predecessor_fact_id : string
   ; predecessor_claim : string
-  ; successor_fact_id : string
   ; successor_claim : string
   }
 
@@ -1618,7 +1617,6 @@ type shared_change =
   | Claim_retracted of { previous : fact_version option; current : fact_version }
   | Shared_edge of public_replacement option
   | Shared_index
-  | Shared_digest
   | Private_change
   | Missing_change_evidence
 
@@ -1657,7 +1655,6 @@ let shared_change_of_snapshot ~reads_fact (snapshot : consistent_snapshot) =
       Some
         { predecessor_fact_id = predecessor.fact_id
         ; predecessor_claim = predecessor.claim
-        ; successor_fact_id = successor.fact_id
         ; successor_claim = successor.claim
         }
     | Some _ | None -> None
@@ -1676,7 +1673,9 @@ let shared_change_of_snapshot ~reads_fact (snapshot : consistent_snapshot) =
   fun (event : change_event) ->
     match event.kind, event.evidence with
     | Index_upserted, None -> Shared_index
-    | Digest_committed, None -> Shared_digest
+    | Digest_committed, _ ->
+      (* A digest counts the whole store, so no reader gets its commit. *)
+      Private_change
     | (Fact_upserted | Fact_lifecycle_changed | Edge_added), _
       when currently_hidden event.target_id -> Private_change
     | (Fact_upserted | Fact_lifecycle_changed), Some (Fact_written { previous; current })
@@ -1715,7 +1714,7 @@ let shared_change_of_snapshot ~reads_fact (snapshot : consistent_snapshot) =
        | _ -> Missing_change_evidence)
     | (Fact_upserted | Fact_lifecycle_changed), Some (Edge_written _)
     | Edge_added, Some (Fact_written _ | Edge_written _)
-    | (Index_upserted | Digest_committed), Some _ -> Missing_change_evidence
+    | Index_upserted, Some _ -> Missing_change_evidence
 ;;
 
 let change_for_reader ~reads_keeper ~reads_fact (snapshot : consistent_snapshot) =
@@ -1763,8 +1762,8 @@ let read_balance_snapshot ~reads_keeper ~reads_fact ~base_path =
           let change = match classify event with
             | (Claim_added _ | Claim_updated _ | Claim_retracted _) as claim ->
               if Evidence.disputed report event then Missing_change_evidence else claim
-            | (Private_change | Missing_change_evidence | Shared_edge _ | Shared_index
-              | Shared_digest) as other -> other
+            | (Private_change | Missing_change_evidence | Shared_edge _ | Shared_index) as other ->
+              other
           in
           event, change) events
         in
@@ -1773,7 +1772,7 @@ let read_balance_snapshot ~reads_keeper ~reads_fact ~base_path =
             match change with
             | Private_change -> None
             | Claim_added _ | Claim_updated _ | Claim_retracted _ | Shared_edge _
-            | Shared_index | Shared_digest | Missing_change_evidence -> Some event.seq)
+            | Shared_index | Missing_change_evidence -> Some event.seq)
             changes
         in
         Ok

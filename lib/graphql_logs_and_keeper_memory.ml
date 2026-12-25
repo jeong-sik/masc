@@ -257,6 +257,24 @@ let read_keeper_sandbox_logs ~(auth : authorized) ~keeper ~tail :
 (* GraphQL schema builders (polymorphic in ['ctx]; all enums inside!)        *)
 (* ========================================================================= *)
 
+let fact_origin_typ () =
+  Schema.enum "KeeperMemoryFactOrigin"
+    ~values:
+      [ Schema.enum_value "AUTHORED" ~value:Keeper_memory_os_types.Authored
+      ; Schema.enum_value "INJECTED" ~value:Keeper_memory_os_types.Injected
+      ]
+
+let source_kind_typ () =
+  Schema.enum "KeeperMemorySourceKind"
+    ~values:
+      [ Schema.enum_value "LIBRARIAN"
+          ~value:Keeper_memory_os_current.Librarian
+      ; Schema.enum_value "EXPLICIT_WRITE"
+          ~value:Keeper_memory_os_current.Explicit_write
+      ; Schema.enum_value "EXPLICIT_RETRACT"
+          ~value:Keeper_memory_os_current.Explicit_retract
+      ]
+
 type 'ctx bundle =
   { query_fields : ('ctx, unit) Schema.field list
   ; pool_fields : ('ctx, unit) Schema.field list
@@ -494,30 +512,12 @@ let make_bundle (type ctx)
   let slr_as_backend_failed =
     Schema.add_type sandbox_logs_result_typ sandbox_logs_backend_failed_typ
   in
-  (* --- Shared Keeper Memory OS basis / origin / source types --- *)
-  let memory_fact_origin_enum =
-    Schema.enum "KeeperMemoryFactOrigin"
-      ~values:
-        [ Schema.enum_value "AUTHORED" ~value:Keeper_memory_os_types.Authored
-        ; Schema.enum_value "INJECTED" ~value:Keeper_memory_os_types.Injected
-        ]
-  in
-  let memory_source_kind_enum =
-    Schema.enum "KeeperMemorySourceKind"
-      ~values:
-        [ Schema.enum_value "LIBRARIAN"
-            ~value:Keeper_memory_os_current.Librarian
-        ; Schema.enum_value "EXPLICIT_WRITE"
-            ~value:Keeper_memory_os_current.Explicit_write
-        ; Schema.enum_value "EXPLICIT_RETRACT"
-            ~value:Keeper_memory_os_current.Explicit_retract
-        ]
-  in
+  (* --- Shared Keeper Memory OS basis / source types --- *)
   let memory_update_source_typ =
     Schema.obj "KeeperMemoryUpdateSource"
       ~fields:
         [ Schema.field "kind"
-            ~typ:(Schema.non_null memory_source_kind_enum)
+            ~typ:(Schema.non_null (source_kind_typ ()))
             ~args:Arg.[]
             ~resolve:(fun _ (s : Keeper_memory_os_current.source) -> s.kind)
         ]
@@ -710,7 +710,7 @@ let make_bundle (type ctx)
             ~resolve:(fun _ (f : Keeper_memory_facts.ordinary_fact) ->
               Keeper_memory_os_types.category_to_string f.fact.category)
         ; Schema.field "origin"
-            ~typ:(Schema.non_null memory_fact_origin_enum)
+            ~typ:(Schema.non_null (fact_origin_typ ()))
             ~args:Arg.[]
             ~resolve:(fun _ (f : Keeper_memory_facts.ordinary_fact) ->
               f.fact.origin.kind)

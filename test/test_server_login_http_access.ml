@@ -306,10 +306,9 @@ let dashboard_bridge_rbac_and_sse_matrix () =
        with
        | Ok (_ : Z.committed) -> ()
        | Error err -> Alcotest.failf "keeper commit failed: %s" (Z.error_detail err));
-      (* Keeper-scoped memory diff is strictly owner-only (even non-owner Admin -> 403),
-         and sandbox telemetry admits owner OR Admin (non-owner Worker -> 403).
-         Publish a live engine state for these checks so Permission CanReadState
-         routes reach their handler's with_keeper_access guard rather than 503 engine_starting. *)
+      (* A Keeper's memory diff opens only to its owner: an Admin who does not own
+         it is refused too. Publish a live engine state for these checks, so that a
+         request reaches the Keeper judge rather than 503 engine_starting. *)
       let previous_fs = Fs_compat.get_fs_opt () in
       let previous_state = Server_auth.For_testing.snapshot_server_state () in
       let previous_startup = Masc.Server_startup_state.snapshot () in
@@ -339,24 +338,37 @@ let dashboard_bridge_rbac_and_sse_matrix () =
                 state_ready = true
               ; phase = Masc.Server_startup_state.Ready
               };
-            Alcotest.(check int)
-              "Worker reading unowned Keeper memory diff is 403"
-              403
-              (send a_member router ~meth:"GET" ~path:"/api/v1/memory/diff?scope=keeper&keeper=other-keeper&window=24h")
-                .status;
-            Alcotest.(check int)
-              "non-owner Admin reading Worker Keeper memory diff is 403"
-              403
-              (send admin router ~meth:"GET" ~path:"/api/v1/memory/diff?scope=keeper&keeper=member-owned-keeper&window=24h")
-                .status;
-            Alcotest.(check bool)
-              "owner Worker reading own Keeper memory diff passes ownership check (not 401/403/503)"
-              true
-              (let status =
-                 (send a_member router ~meth:"GET" ~path:"/api/v1/memory/diff?scope=keeper&keeper=member-owned-keeper&window=24h")
-                   .status
-               in
-               status <> 401 && status <> 403 && status <> 503);
+            let memory_diff browser keeper =
+              let query =
+                Printf.sprintf {|{ keeperMemoryDiff(keeper: %S) { __typename } }|} keeper
+              in
+              let reply =
+                send browser router ~meth:"GET"
+                  ~path:("/graphql?query=" ^ Uri.pct_encode ~component:`Query_value query)
+              in
+              Alcotest.(check int) ("the graph answers: " ^ reply.body) 200 reply.status;
+              let open Yojson.Safe.Util in
+              let answer = Yojson.Safe.from_string reply.body in
+              match answer |> member "errors" with
+              | `Null ->
+                answer
+                |> member "data"
+                |> member "keeperMemoryDiff"
+                |> member "__typename"
+                |> to_string
+              | errors ->
+                errors |> index 0 |> member "extensions" |> member "code" |> to_string
+            in
+            List.iter
+              (fun (label, browser, keeper, expected) ->
+                 Alcotest.(check string) label expected (memory_diff browser keeper))
+              [ "Worker reading an unowned Keeper", a_member, "other-keeper", "FORBIDDEN"
+              ; "Admin reading a Worker's Keeper", admin, "member-owned-keeper", "FORBIDDEN"
+              ; ( "Worker reading their own Keeper"
+                , a_member
+                , "member-owned-keeper"
+                , "KeeperMemoryDiff" )
+              ];
             (* The Keeper a chat-operations path names is the Keeper judged,
                whatever the shape of the path. A blank or escaped-blank first
                segment once left the judge with no Keeper, so the caller's role

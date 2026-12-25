@@ -98,6 +98,9 @@ val wiki_bundle : Graphql_request_context.ctx Graphql_wiki.bundle
 val world_memory_and_skills_fields :
   Graphql_request_context.ctx Graphql_world_memory_and_skills.fields
 
+val memory_diff_query_fields :
+  (Graphql_request_context.ctx, unit) Gql_field_error.Schema.field list
+
 val refetch_node :
   Graphql_request_context.ctx -> Graphql_node_ref.node_ref ->
   ((Graphql_request_context.ctx, [ `Node ]) Gql_field_error.Schema.abstract_value option, Gql_field_error.t) result

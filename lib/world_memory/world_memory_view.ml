@@ -102,7 +102,7 @@ let last_seq_for_reader ~reads_keeper ~reads_fact snapshot events =
        match change_of event with
        | World_memory_store.Private_change | Missing_change_evidence -> last
        | Claim_added _ | Claim_updated _ | Claim_retracted _
-       | Shared_edge _ | Shared_index | Shared_digest -> max last event.seq)
+       | Shared_edge _ | Shared_index -> max last event.seq)
     0 events
 ;;
 

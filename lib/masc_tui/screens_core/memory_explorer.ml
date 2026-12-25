@@ -169,19 +169,6 @@ let retrieval_badge ~lang = function
       let label, tone = heat_badge heat in
       Printf.sprintf "%s %dx" label retrieval_count, tone
 
-let json_kv_summary = function
-  | `Assoc fields ->
-      List.filter_map
-        (fun (k, v) ->
-          match v with
-          | `String s -> Some (k, sanitize_single_line s)
-          | `Int n -> Some (k, string_of_int n)
-          | `Float f -> Some (k, Printf.sprintf "%.2f" f)
-          | `Bool b -> Some (k, string_of_bool b)
-          | `Null | `List _ | `Assoc _ | `Intlit _ -> None)
-        fields
-  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> []
-
 (* --- Full Reading Renderer (scrollable word-wrapped detail) --- *)
 
 let style_of_reading_tone ~theme ~bg = function
@@ -1001,6 +988,13 @@ type diff_visual_row =
       selected : bool;
     }
 
+(* The clock part of the instant [Wire_common.format_unix_rfc3339] writes, which
+   is always ten characters of date, [T], then [HH:MM:SS]. *)
+let clock_of_change at =
+  match Option.bind at Memory_instant.utc_seconds with
+  | Some whole -> String.sub (Wire_common.format_unix_rfc3339 whole) 11 8
+  | None -> Glyph.to_utf8 Glyph.Missing_absent
+
 let build_diff_visual_rows ~theme ~bg ~lang ~now_unix ~wrap_w ~selected_idx
     (items : Knowledge_state.memory_diff_item list) : diff_visual_row list =
   let acc = ref [] in
@@ -1022,7 +1016,10 @@ let build_diff_visual_rows ~theme ~bg ~lang ~now_unix ~wrap_w ~selected_idx
       | Knowledge_state.Keeper_added f ->
           let heat_lbl, heat_tone = retrieval_badge ~lang f.retrieval in
           let age = format_age ~now_unix f.first_seen_unix in
-          let left_txt = Printf.sprintf "+ [%s] %s" f.category f.origin in
+          let left_txt =
+            Printf.sprintf "+ [%s] %s" f.category
+              (Wire_memory_diff.fact_origin_to_string f.origin)
+          in
           push
             (Diff_header_heat_age
                {
@@ -1067,7 +1064,8 @@ let build_diff_visual_rows ~theme ~bg ~lang ~now_unix ~wrap_w ~selected_idx
           let hdr =
             Printf.sprintf "- [%s] %s %s · %s%s" r.category
               (say lang ~ko:"대체/철회" ~en:"retracted")
-              (Knowledge_memory_reading.memory_change_time ~rev:r.removed_at_rev ~at:r.at_unix) (Option.value ~default:"" r.removed_by) why
+              (Knowledge_memory_reading.memory_change_time ~rev:r.at_rev ~at:r.at_unix)
+              (Knowledge_memory_reading.memory_remover r) why
           in
           push
             (Diff_plain
@@ -1079,10 +1077,13 @@ let build_diff_visual_rows ~theme ~bg ~lang ~now_unix ~wrap_w ~selected_idx
                });
           push_wrapped ~rail:Theme.Status_critical
             ~style:(Typography.whisper ~bg theme) ~selected ~prefix:"- " r.text
-      | Knowledge_state.Keeper_invalidated inv ->
-          let prems = String.concat ", " inv.missing_premise_ids in
+      | Knowledge_state.Keeper_invalidated { fact; missing_premise_ids } ->
+          let prems = String.concat ", " missing_premise_ids in
           let hdr =
-            Printf.sprintf "! [invalidated] %s missing: %s" (Knowledge_memory_reading.memory_change_time ~rev:inv.at_rev ~at:inv.at_unix) prems
+            Printf.sprintf "! [invalidated] %s missing: %s"
+              (Knowledge_memory_reading.memory_change_time ~rev:fact.at_rev
+                 ~at:fact.at_unix)
+              prems
           in
           push
             (Diff_plain
@@ -1093,107 +1094,44 @@ let build_diff_visual_rows ~theme ~bg ~lang ~now_unix ~wrap_w ~selected_idx
                  selected;
                });
           push_wrapped ~rail:Theme.Status_attention
-            ~style:(Typography.whisper ~bg theme) ~selected ~prefix:"- " inv.text
+            ~style:(Typography.whisper ~bg theme) ~selected ~prefix:"- " fact.text
       | Knowledge_state.World_current c ->
           push_wrapped ~rail:Theme.Status_active ~style:(Typography.primary ~bg theme)
             ~selected ~prefix:"" c.claim
-      | Knowledge_state.World_added e ->
-          let ts =
-            match String.index_opt e.recorded_at 'T' with
-            | Some i when i + 9 <= String.length e.recorded_at ->
-                let tail =
-                  String.sub e.recorded_at (i + 1) (String.length e.recorded_at - i - 1)
-                in
-                String.sub tail 0 (Text_util.clamp_utf8_cursor tail 8)
-            | Some _ | None -> e.recorded_at
-          in
-          let line =
-            Printf.sprintf "+ #%d [%s] %s" e.seq (short_hash ~len:8 e.fact_id)
-              e.summary
+      | Knowledge_state.World_changed e ->
+          let mark, tone, bold =
+            match e.kind with
+            | Claim_added -> ("+", Theme.Status_ok, false)
+            | Claim_updated -> ("~", Theme.Status_active, true)
+            | Claim_retracted -> ("-", Theme.Status_critical, false)
           in
           push
             (Diff_header_right
                {
-                 rail = Theme.Status_ok;
-                 style = Typography.status ~bg theme Theme.Status_ok;
-                 left_txt = line;
-                 right_txt = ts;
+                 rail = tone;
+                 style = Typography.status ~bg ~bold theme tone;
+                 left_txt =
+                   Printf.sprintf "%s #%d [%s] %s" mark e.seq
+                     (short_hash ~len:8 e.claim_id) e.summary;
+                 right_txt = clock_of_change e.at_unix;
                  right_style = Typography.whisper ~bg theme;
                  selected;
                });
-          Option.iter
-            (push_wrapped ~rail:Theme.Status_ok
-               ~style:(Typography.primary ~bg theme) ~selected ~prefix:"+ ")
-            e.claim_text
-      | Knowledge_state.World_updated u ->
-          let ts =
-            match String.index_opt u.recorded_at 'T' with
-            | Some i when i + 9 <= String.length u.recorded_at ->
-                let tail =
-                  String.sub u.recorded_at (i + 1) (String.length u.recorded_at - i - 1)
-                in
-                String.sub tail 0 (Text_util.clamp_utf8_cursor tail 8)
-            | Some _ | None -> u.recorded_at
+          let text ~style ~prefix body =
+            push_wrapped ~rail:tone ~style ~selected ~prefix body
           in
-          let hdr =
-            Printf.sprintf "~ #%d [%s] %s" u.seq (short_hash ~len:8 u.fact_id)
-              u.summary
-          in
-          push
-            (Diff_header_right
-               {
-                 rail = Theme.Status_active;
-                 style =
-                   Typography.status ~bg ~bold:true theme Theme.Status_active;
-                 left_txt = hdr;
-                 right_txt = ts;
-                 right_style = Typography.whisper ~bg theme;
-                 selected;
-               });
-          let fmt_kvs j =
-            json_kv_summary j
-            |> List.take 3
-            |> List.map (fun (k, v) -> k ^ "=" ^ v)
-            |> String.concat " · "
-          in
-          let b_s = Option.value ~default:(fmt_kvs u.before) u.before_text in
-          if not (String.equal b_s "") then
-            push_wrapped ~rail:Theme.Status_active
-              ~style:(Typography.status ~bg theme Theme.Status_critical)
-              ~selected ~prefix:"- " b_s;
-          let a_s = Option.value ~default:(fmt_kvs u.after) u.claim_text in
-          if not (String.equal a_s "") then
-            push_wrapped ~rail:Theme.Status_active
-              ~style:(Typography.status ~bg theme Theme.Status_ok) ~selected
-              ~prefix:"+ " a_s
-      | Knowledge_state.World_retracted r ->
-          let ts =
-            match String.index_opt r.recorded_at 'T' with
-            | Some i when i + 9 <= String.length r.recorded_at ->
-                let tail =
-                  String.sub r.recorded_at (i + 1) (String.length r.recorded_at - i - 1)
-                in
-                String.sub tail 0 (Text_util.clamp_utf8_cursor tail 8)
-            | Some _ | None -> r.recorded_at
-          in
-          let line =
-            Printf.sprintf "- #%d [%s] %s" r.seq (short_hash ~len:8 r.fact_id)
-              r.summary
-          in
-          push
-            (Diff_header_right
-               {
-                 rail = Theme.Status_critical;
-                 style = Typography.status ~bg theme Theme.Status_critical;
-                 left_txt = line;
-                 right_txt = ts;
-                 right_style = Typography.whisper ~bg theme;
-                 selected;
-               });
-          Option.iter
-            (push_wrapped ~rail:Theme.Status_critical
-               ~style:(Typography.whisper ~bg theme) ~selected ~prefix:"- ")
-            r.claim_text)
+          (match e.kind with
+          | Claim_added -> text ~style:(Typography.primary ~bg theme) ~prefix:"+ " e.text
+          | Claim_updated ->
+              Option.iter
+                (text
+                   ~style:(Typography.status ~bg theme Theme.Status_critical)
+                   ~prefix:"- ")
+                e.before_text;
+              text ~style:(Typography.status ~bg theme Theme.Status_ok) ~prefix:"+ "
+                e.text
+          | Claim_retracted ->
+              text ~style:(Typography.whisper ~bg theme) ~prefix:"- " e.text))
     items;
   List.rev !acc
 
@@ -1308,9 +1246,10 @@ let render_keeper_diff_view ~grid ~(rect : Rect.t) ~(theme : Theme.t)
         ~window:k.memory_diff_window k
     with
     | Observed.Value { data = diff; _ } -> (
-        match diff.scope, diff.body with
-        | Wire_memory_diff.Scope_keeper kp, Wire_memory_diff.Keeper_diff { counts; _ }
-          when String.equal kp keeper ->
+        match diff.body with
+        (* A Keeper's slot never holds one: the question picks the reader. *)
+        | Wire_memory_diff.World_diff _ -> ()
+        | Wire_memory_diff.Keeper_diff { total_facts_now; partial_history; changes; _ } ->
             let y = ref rect.y in
             let bottom = Rect.bottom rect in
             let win_str =
@@ -1329,11 +1268,23 @@ let render_keeper_diff_view ~grid ~(rect : Rect.t) ~(theme : Theme.t)
               | None, None -> win_str
             in
             if !y < bottom then begin
+              let added, updated, retracted, invalidated =
+                List.fold_left
+                  (fun (added, updated, retracted, invalidated) change ->
+                    match (change : Wire_memory_diff.keeper_change) with
+                    | Fact_added _ -> (added + 1, updated, retracted, invalidated)
+                    | Fact_updated _ -> (added, updated + 1, retracted, invalidated)
+                    | Fact_retracted { missing_premise_ids = None; _ } ->
+                        (added, updated, retracted + 1, invalidated)
+                    | Fact_retracted { missing_premise_ids = Some _; _ } ->
+                        (added, updated, retracted + 1, invalidated + 1))
+                  (0, 0, 0, 0) changes
+              in
               let summary =
                 Printf.sprintf "%s · %s %d %s · +%d ~%d -%d !%d"
-                  rev_range (say lang ~ko:"현재" ~en:"Current") counts.total_facts_now
+                  rev_range (say lang ~ko:"현재" ~en:"Current") total_facts_now
                   (say lang ~ko:"사실" ~en:"facts")
-                  counts.added counts.updated counts.retracted counts.invalidated
+                  added updated retracted invalidated
               in
               let summary =
                 match diff.retrieval_heat with
@@ -1355,10 +1306,12 @@ let render_keeper_diff_view ~grid ~(rect : Rect.t) ~(theme : Theme.t)
                    (retrieval_unavailable lang));
               incr y
             end;
-            (match counts.history_coverage with
-             | Some (Partial_history coverage) when !y < bottom ->
+            (match partial_history with
+             | Some coverage when !y < bottom ->
                let ranges = coverage.missing_sequences
-                 |> List.map (fun (first, last) -> Printf.sprintf "%d–%d" first last) |> String.concat ", " in
+                 |> List.map (fun (gap : Wire_memory_diff.sequence_gap) ->
+                      Printf.sprintf "%d–%d" gap.first gap.last)
+                 |> String.concat ", " in
                let limit_name = function
                  | Wire_memory_diff.Live_rows -> say lang ~ko:"live 행" ~en:"live rows"
                  | Live_bytes -> say lang ~ko:"live 바이트" ~en:"live bytes"
@@ -1367,20 +1320,19 @@ let render_keeper_diff_view ~grid ~(rect : Rect.t) ~(theme : Theme.t)
                  | Result_rows -> say lang ~ko:"응답 행" ~en:"result rows"
                  | Result_bytes -> say lang ~ko:"응답 바이트" ~en:"result bytes" in
                let details = List.filter_map Fun.id
-                 [ (match coverage.folded_detail with
-                    | Some f when coverage.retention_applies ->
-                      Some (Printf.sprintf "%s %d" (say lang ~ko:"상세 이력 요약 경계 seq" ~en:"detail folded through seq") f.through_seq)
-                    | Some _ | None -> None)
+                 [ Option.map
+                     (Printf.sprintf "%s %d" (say lang ~ko:"상세 이력 요약 경계 seq" ~en:"detail folded through seq"))
+                     coverage.folded_through_seq
                  ; (match coverage.limit_causes with [] -> None | causes ->
                       Some (String.concat ", " (List.map limit_name causes) ^ " " ^ say lang ~ko:"한도 도달" ~en:"limit reached"))
-                 ; (if coverage.limit_causes = [] && coverage.input_limited then Some (say lang ~ko:"조회 한도 도달" ~en:"read limit reached") else None)
-                 ; (if coverage.limit_causes = [] && coverage.output_limited then Some (say lang ~ko:"표시 한도 도달" ~en:"result limit reached") else None)
+                 ; (if coverage.archive_inconsistent then
+                      Some (say lang ~ko:"보관 이력이 요약과 맞지 않음" ~en:"archive does not match its summary") else None)
                  ; (if coverage.conflicting_sequences > 0 then Some (Printf.sprintf "%s %d" (say lang ~ko:"충돌" ~en:"conflicting sequences") coverage.conflicting_sequences) else None)
                  ; (if ranges <> "" then Some ("seq " ^ ranges) else None)
                  ; (if coverage.unreadable_lines > 0 then Some (Printf.sprintf "%s %d" (say lang ~ko:"판독 불가" ~en:"unreadable") coverage.unreadable_lines) else None)
-                 ; (if coverage.unsequenced_in_window + coverage.unplaced_in_revision_range > 0 then
+                 ; (if coverage.unplaced_changes > 0 then
                       Some (Printf.sprintf "%s %d" (say lang ~ko:"revision 미상" ~en:"revision unknown")
-                        (coverage.unsequenced_in_window + coverage.unplaced_in_revision_range)) else None)
+                        coverage.unplaced_changes) else None)
                  ; (if coverage.unresolved_successors > 0 then
                       Some (Printf.sprintf "%s %d" (say lang ~ko:"후속 본문 미확인" ~en:"missing successor bodies") coverage.unresolved_successors) else None)
                  ; (if coverage.snapshot_ahead then Some (say lang ~ko:"스냅샷이 더 최신" ~en:"snapshot ahead") else None)
@@ -1389,7 +1341,7 @@ let render_keeper_diff_view ~grid ~(rect : Rect.t) ~(theme : Theme.t)
                          ~style:(Typography.status ~bg theme Theme.Status_attention)
                          (String.concat " · " (say lang ~ko:"부분 이력" ~en:"Partial history" :: details)));
                incr y
-             | Some (Partial_history _ | Complete_history | Complete_with_retention _) | None -> ());
+             | Some _ | None -> ());
             (match diff.retrieval_heat with
             | None -> ()
             | Some h when h.hot + h.warm + h.cold + h.never_retrieved > 0
@@ -1462,23 +1414,7 @@ let render_keeper_diff_view ~grid ~(rect : Rect.t) ~(theme : Theme.t)
                   ~wrap_w:(Int.max 10 (rect.w - 2)) ~selected_idx:sel_idx items
               in
               draw_diff_rows ~grid ~content:rect ~y ~bottom ~theme ~bg
-                ~scroll:diff_scroll ~focused rows
-        | ( (Wire_memory_diff.Scope_keeper _ | Wire_memory_diff.Scope_world)
-          , (Wire_memory_diff.Keeper_diff _ | Wire_memory_diff.World_diff _) ) ->
-            let msg =
-              say lang
-                ~ko:
-                  (Printf.sprintf
-                     "%s 기억 Diff 불러오기 대기 중 · [r] 키로 새로고침" keeper)
-                ~en:
-                  (Printf.sprintf
-                     "Awaiting scoped memory diff for %s · press [r] to refresh"
-                     keeper)
-            in
-            ignore
-              (put_clipped ~grid ~clip:rect ~x:rect.x ~y:rect.y ~max_w:rect.w
-                 ~style:(Typography.whisper ~bg theme)
-                 (Glyph.to_utf8 Glyph.Transport_reconnecting ^ " " ^ msg)))
+                ~scroll:diff_scroll ~focused rows)
     | ( Observed.Loading _
       | Observed.Absent
       | Observed.Unreported
@@ -1555,16 +1491,15 @@ let draw_world_stories ~grid ~(rect : Rect.t) ~theme ~lang ~bg ~(k : Knowledge_s
   let diff = Knowledge_memory_store.memory_diff_for ~keeper:None ~window:k.memory_diff_window k in
   coverage diff;
   (match Option.map (fun (d : Wire_memory_diff.memory_diff) -> d.body) (Observed.to_option diff) with
-   | Some (Wire_memory_diff.World_diff {history = Some h; _})
-     when h.missing_evidence > 0 || Option.fold ~none:false ~some:(fun rev -> rev > 1) h.retained_from_seq ->
+   | Some (Wire_memory_diff.World_diff {missing_evidence; retained_from_seq; _})
+     when missing_evidence > 0 || Option.fold ~none:false ~some:(fun rev -> rev > 1) retained_from_seq ->
        notice (say lang ~ko:"보존된 변경 기록 기준" ~en:"Retained change records")
-   | Some (Wire_memory_diff.World_diff {history = Some _ | None; _} | Wire_memory_diff.Keeper_diff _)
-   | None -> ());
+   | Some (Wire_memory_diff.World_diff _ | Wire_memory_diff.Keeper_diff _) | None -> ());
   let stories = Knowledge_memory_store.world_stories k in
   if stories = [] then
     notice (match k.world_order with
       | Knowledge_state.World_changes ->
-          say lang ~ko:"조회한 기록에 수정·지지 변화·철회가 없습니다." ~en:"No revisions, support changes or retractions in the records read."
+          say lang ~ko:"조회한 기록에 수정·철회가 없습니다." ~en:"No revisions or retractions in the records read."
       | World_recent | World_contributors ->
           say lang ~ko:"표시할 공유 기억이 없습니다." ~en:"No shared memories to display.")
   else
@@ -1597,7 +1532,7 @@ let draw_world_stories ~grid ~(rect : Rect.t) ~theme ~lang ~bg ~(k : Knowledge_s
           [Printf.sprintf (match lang with Say.Lang_ko -> "기간 내 변화 %d건" | Say.Lang_en -> "%d changes in period") story.changes] in
         let authors = if Knowledge_state.String_set.is_empty story.authors then [] else
           [say lang ~ko:"기록 작성 " ~en:"Recorded by " ^ String.concat ", " (Knowledge_state.String_set.elements story.authors)] in
-        let meta = String.concat " · " (participants @ changes @ authors @ Option.to_list story.recorded_at) in
+        let meta = String.concat " · " (participants @ changes @ authors @ Option.to_list (Option.map Knowledge_memory_reading.memory_date story.at_unix)) in
         ignore (put_clipped ~grid ~clip:rect ~x:(rect.x + 2) ~y:!y ~max_w:(rect.w - 2)
           ~style:(Typography.structure ~bg:br theme) (sanitize_single_line meta));
         incr y
@@ -1629,9 +1564,11 @@ let render_world_diff_body ~grid ~(rect : Rect.t) ~(theme : Theme.t)
             ~window:k.memory_diff_window k
         with
         | Observed.Value { data = diff; _ } -> (
-            match diff.scope, diff.body with
-            | ( Wire_memory_diff.Scope_world
-              , Wire_memory_diff.World_diff { counts; history; _ } ) ->
+            match diff.body with
+            (* World Memory's slot never holds one: the question picks the reader. *)
+            | Wire_memory_diff.Keeper_diff _ -> ()
+            | Wire_memory_diff.World_diff
+                { total_claims_now; missing_evidence; retained_from_seq; changes } ->
                 let y = ref rect.y in
                 let bottom = Rect.bottom rect in
                 let win_str =
@@ -1650,11 +1587,20 @@ let render_world_diff_body ~grid ~(rect : Rect.t) ~(theme : Theme.t)
                     | None, Some b -> Printf.sprintf "..rev %d" b
                     | None, None -> win_str
                   in
+                  let claims = Wire_memory_diff.world_claim_changes changes in
+                  let count kind =
+                    List.length
+                      (List.filter
+                         (fun (c : Wire_memory_diff.world_claim_change) -> c.kind = kind)
+                         claims)
+                  in
                   let line =
                     Printf.sprintf "%s · %s %d %s · +%d ~%d -%d" rev_range
-                      (say lang ~ko:"현재" ~en:"Current") counts.total_claims_now
+                      (say lang ~ko:"현재" ~en:"Current") total_claims_now
                       (say lang ~ko:"주장" ~en:"claims")
-                      counts.added counts.updated counts.retracted
+                      (count Wire_memory_diff.Claim_added)
+                      (count Wire_memory_diff.Claim_updated)
+                      (count Wire_memory_diff.Claim_retracted)
                   in
                   ignore
                     (put_clipped ~grid ~clip:rect ~x:rect.x ~y:!y ~max_w:rect.w
@@ -1662,33 +1608,40 @@ let render_world_diff_body ~grid ~(rect : Rect.t) ~(theme : Theme.t)
                        line);
                   incr y
                 end;
-                (match history with
-                | Some h when !y < bottom ->
-                    let items =
-                      [ h.edge_changes, say lang ~ko:"관계" ~en:"edge changes"
-                      ; h.index_updates, say lang ~ko:"색인" ~en:"index updates"
-                      ; h.digest_commits, say lang ~ko:"요약" ~en:"digest commits"
-                      ; h.missing_evidence, say lang ~ko:"근거 없는 과거 기록" ~en:"older records without evidence"
-                      ]
-                      |> List.filter_map (fun (count, label) ->
-                        if count = 0 then None else Some (Printf.sprintf "%d %s" count label))
-                    in
-                    let items =
-                      match h.retained_from_seq with
-                      | Some rev when rev > 1 ->
-                          items
-                          @ [ Printf.sprintf "%s %d"
-                                (say lang ~ko:"첫 보존 리비전" ~en:"first retained revision")
-                                rev ]
-                      | Some _ | None -> items
-                    in
-                    if items <> [] then begin
-                      ignore
-                        (put_clipped ~grid ~clip:rect ~x:rect.x ~y:!y ~max_w:rect.w
-                           ~style:(Typography.anchor ~bg theme) (String.concat " · " items));
-                      incr y
-                    end
-                | Some _ | None -> ());
+                if !y < bottom then begin
+                  let edges, indexes =
+                    List.fold_left
+                      (fun (edges, indexes) change ->
+                        match (change : Wire_memory_diff.world_change) with
+                        | Claim_changed _ -> (edges, indexes)
+                        | Edge_added _ -> (edges + 1, indexes)
+                        | Index_updated _ -> (edges, indexes + 1))
+                      (0, 0) changes
+                  in
+                  let items =
+                    [ edges, say lang ~ko:"관계" ~en:"edge changes"
+                    ; indexes, say lang ~ko:"색인" ~en:"index updates"
+                    ; missing_evidence, say lang ~ko:"근거 없는 과거 기록" ~en:"older records without evidence"
+                    ]
+                    |> List.filter_map (fun (count, label) ->
+                      if count = 0 then None else Some (Printf.sprintf "%d %s" count label))
+                  in
+                  let items =
+                    match retained_from_seq with
+                    | Some rev when rev > 1 ->
+                        items
+                        @ [ Printf.sprintf "%s %d"
+                              (say lang ~ko:"첫 보존 리비전" ~en:"first retained revision")
+                              rev ]
+                    | Some _ | None -> items
+                  in
+                  if items <> [] then begin
+                    ignore
+                      (put_clipped ~grid ~clip:rect ~x:rect.x ~y:!y ~max_w:rect.w
+                         ~style:(Typography.anchor ~bg theme) (String.concat " · " items));
+                    incr y
+                  end
+                end;
                 (match diff.retrieval_heat with
                 | Some h when !y + 1 < bottom ->
                   let bar_rect = Rect.make ~x:rect.x ~y:!y ~w:rect.w ~h:2 in
@@ -1794,19 +1747,7 @@ let render_world_diff_body ~grid ~(rect : Rect.t) ~(theme : Theme.t)
                       items
                   in
                   draw_diff_rows ~grid ~content:rect ~y ~bottom ~theme ~bg
-                    ~scroll:diff_scroll ~focused rows
-            | ( (Wire_memory_diff.Scope_world | Wire_memory_diff.Scope_keeper _)
-              , (Wire_memory_diff.World_diff _ | Wire_memory_diff.Keeper_diff _) )
-              ->
-                let msg =
-                  say lang
-                    ~ko:"월드 메모리 Diff 불러오기 대기 중 · [r] 키로 새로고침"
-                    ~en:"Awaiting world memory diff · press [r] to refresh"
-                in
-                ignore
-                  (put_clipped ~grid ~clip:rect ~x:rect.x ~y:rect.y
-                     ~max_w:rect.w ~style:(Typography.whisper ~bg theme)
-                     (Glyph.to_utf8 Glyph.Transport_reconnecting ^ " " ^ msg)))
+                    ~scroll:diff_scroll ~focused rows)
         | ( Observed.Loading _
           | Observed.Absent
           | Observed.Unreported

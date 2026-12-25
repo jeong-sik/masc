@@ -71,7 +71,7 @@ describe('core/transport on a server that is starting', () => {
     const fetchMock = vi.fn(async () =>
       jsonResponse({ error: 'the server is still starting', code: 'server_booting', step: 'starting_executors' }, 503),
     )
-    const res = await apiGet('/api/v1/memory/diff', { fetchImpl: fetchMock as unknown as typeof fetch })
+    const res = await apiGet('/api/v1/music/capabilities', { fetchImpl: fetchMock as unknown as typeof fetch })
     expect(res).toMatchObject({
       ok: false,
       error: { kind: 'server', status: 503, code: 'server_booting', retryable: true },
@@ -83,7 +83,7 @@ describe('core/transport on a server that is starting', () => {
     const fetchMock = vi.fn(async () =>
       jsonResponse({ error: 'the store could not be read', code: 'store_unavailable' }, 503),
     )
-    const res = await apiGet('/api/v1/memory/diff', { fetchImpl: fetchMock as unknown as typeof fetch })
+    const res = await apiGet('/api/v1/music/capabilities', { fetchImpl: fetchMock as unknown as typeof fetch })
     expect(res).toMatchObject({ ok: false, error: { status: 503, code: 'store_unavailable' } })
     expect(serverBoot.value).toEqual({ kind: 'serving' })
   })

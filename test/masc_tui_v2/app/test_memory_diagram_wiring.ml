@@ -1303,58 +1303,14 @@ let test_visibility_enter_refresh_and_resize () =
     (Option.is_none (Memory_diagram.active_diagram m_micro));
 
   (* 7b. Enter in 3 -> Memory with open diagram is a no-op (never pins or pushes a dive) *)
-  let diff_snap : Wire_memory_diff.memory_diff =
-    {
-      scope = Wire_memory_diff.Scope_keeper "alpha";
-      range =
-        {
-          from_rev = Some 1;
-          to_rev = Some 3;
-          end_total = None;
-          from_unix = Some 1_700_000_100.0;
-          to_unix = Some 1_700_000_300.0;
-          window = Some "24h";
-        };
-      retrieval_heat =
-        Some {
-          hot = 0;
-          warm = 0;
-          cold = 0;
-          never_retrieved = 0;
-          total_events = 0;
-          unreadable_event_lines = 0;
-        };
-      body =
-        Wire_memory_diff.Keeper_diff
-          {
-            counts =
-              {
-                total_facts_now = 2;
-                added = 0;
-                updated = 0;
-                retracted = 0;
-                invalidated = 0;
-                journal_failures_in_window = 0;
-                journal_quarantines_in_window = 0;
-                undecodable_journal_lines = 0;
-                history_coverage = None;
-              };
-            revisions = [];
-            added = [];
-            updated = [];
-            retracted = [];
-            invalidated = [];
-            writer_status = None;
-          };
-    }
-  in
+  let diff_of = Tui_memory_diff_fixture.keeper_diff ~total_facts_now:2 in
   let k_mem =
     knowledge
     |> Knowledge_store.set_tab Nav.Knowledge_memory
     |> Knowledge_memory_store.set_memory_diff_keeper (Some "alpha")
     |> Knowledge_memory_store.set_memory_diff ~keeper:(Some "alpha")
          ~window:Knowledge_state.Window_24h
-         (Observed.known ~observed_at:now0 diff_snap)
+         (Observed.known ~observed_at:now0 (diff_of []))
   in
   let m_k3, _ =
     Nav_jump.switch_workspace { m0 with fleet; knowledge = k_mem } Nav.Knowledge
@@ -1372,25 +1328,9 @@ let test_visibility_enter_refresh_and_resize () =
 
   let missing_id = "m-retracted-outside-activity-window" in
   let selected_diff =
-    match diff_snap.body with
-    | Wire_memory_diff.Keeper_diff body ->
-        let retracted : Wire_memory_diff.memory_retracted_fact =
-          {
-            event_order = None;
-            memory_id = missing_id;
-            category = "fact";
-            text = "Retracted memory";
-            removed_at_rev = Some 3;
-            at_unix = Some 1_700_000_300.0;
-            removed_by = None;
-            drop_reason = None;
-          }
-        in
-        { diff_snap with
-          body = Wire_memory_diff.Keeper_diff
-            { body with counts = { body.counts with retracted = 1 };
-              retracted = [ retracted ] } }
-    | Wire_memory_diff.World_diff _ -> fail "expected a keeper diff fixture"
+    diff_of
+      [ Fact_retracted
+          (Tui_memory_diff_fixture.retraction ~id:missing_id ~at_rev:3 "Retracted memory") ]
   in
   let selection =
     m_k3.knowledge

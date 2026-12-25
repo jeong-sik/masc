@@ -53,8 +53,7 @@ let readiness_json ~ready ~phase ~step =
 ;;
 
 let capabilities =
-  [ "memory_v2"
-  ; "infra_sandboxes"
+  [ "infra_sandboxes"
   ; "candle_ledger"
   ; "config_schema"
   ; "task_goal_link"

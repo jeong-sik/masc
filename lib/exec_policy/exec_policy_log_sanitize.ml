@@ -19,6 +19,8 @@ let sanitize_parts parts =
     | [] -> String.concat " " (List.rev acc)
     | word :: rest ->
       (match opener with
+       | Some _ when String.equal word "" ->
+         redact ~prev_sensitive:false ~opener (word :: acc) rest
        | Some opener when hides_the_rest opener ->
          String.concat " " (List.rev ("[REDACTED]" :: acc))
        | Some opener when is_hidden_after opener word ->
@@ -28,8 +30,9 @@ let sanitize_parts parts =
            ("[REDACTED]" :: acc)
            rest
        | Some _ | None ->
+         let is_a_value = prev_sensitive && word <> "" in
          let part =
-           if prev_sensitive && word <> ""
+           if is_a_value
            then "[REDACTED]"
            else
              word
@@ -40,9 +43,11 @@ let sanitize_parts parts =
              |> Command_secret_mask.redact_command
          in
          let opener =
-           (* A word that holds its secret, as [Cookie: x] does, opens nothing. *)
+           (* A word that holds its secret, as [Cookie: x] does, opens nothing. Where the
+              name of the header stays in view, the log hides what is behind it. *)
            if (not (String.equal part word))
-              && String.equal (Secret_patterns.redact_text word) word
+              && (String.equal (Secret_patterns.redact_text word) word
+                  || (is_a_value && Secret_patterns.ends_in_a_scheme word))
            then Some word
            else None
          in

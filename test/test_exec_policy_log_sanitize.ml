@@ -64,6 +64,25 @@ let a_hidden_word_still_hides_what_it_opens () =
   check "a header that holds its value opens nothing"
     "tool --with-token [REDACTED] run1"
     [ "tool"; "--with-token"; "Cookie: a=abc123"; "run1" ];
+  List.iter
+    (fun (flag, header) ->
+       check
+         (header ^ " after " ^ flag)
+         ("tool " ^ flag ^ " [REDACTED] [REDACTED]")
+         [ "tool"; flag; header; "abc123def456"; "run1" ])
+    [ "--with-token", "Authorization: Bearer"
+    ; "--db-password", "Authorization: Basic"
+    ; "--with-token", "proxy-authorization:Bearer "
+    ];
+  check "a header that holds its credentials opens nothing"
+    "tool --with-token [REDACTED] run1"
+    [ "tool"; "--with-token"; "Authorization: Bearer abc123def456"; "run1" ];
+  check "a header that is no value of a flag leaves the next word"
+    "tool -H Authorization: [REDACTED] run1"
+    [ "tool"; "-H"; "Authorization: abc123def456"; "run1" ];
+  check "an empty word does not end what [Bearer] opens"
+    "tool --with-token [REDACTED]  [REDACTED] run1"
+    [ "tool"; "--with-token"; "Bearer"; ""; "abc123def456"; "run1" ];
   check "a header in the next word hides its own value only"
     "tool --token [REDACTED] Cookie: [REDACTED] run1"
     [ "tool"; "--token"; "v1"; "Cookie: abc"; "run1" ];

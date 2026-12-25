@@ -647,6 +647,23 @@ let find_header_name text =
 
 let sensitive_header_re = Re.compile sensitive_header
 
+(* [Authorization: Bearer]. The first word behind the colon names the scheme and the
+   credentials follow it (RFC 9110, section 11.4). *)
+let scheme_at_end_re =
+  Re.compile
+    (Re.seq
+       [ Re.bow
+       ; Re.no_case (Re.str "authorization")
+       ; horizontal_space
+       ; Re.char ':'
+       ; horizontal_space
+       ; Re.rep1 (Re.compl [ Re.space ])
+       ; horizontal_space
+       ; Re.eos
+       ])
+
+let ends_in_a_scheme text = Re.execp scheme_at_end_re (with_ascii_words text)
+
 (* What any pass of [redact_pieces] masks: an unterminated PEM block is masked
    too, so its header alone decides. A text this scan does not match leaves
    every pass with its input, and most text is that: one scan for it instead

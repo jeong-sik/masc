@@ -1339,7 +1339,7 @@ export function TasksTab(props: TasksTabProps) {
                 <section className="wk-section" aria-label="Task 검증 판정">
                   <div className="wk-section-head">
                     <h3 className="wk-section-title">
-                      Verification Verdicts <span className="wk-chip-count">(${visibleVerificationRead?.kind === 'ready' && verificationCoverageNotices.length === 0 ? taskVerifications.length : '—'})</span>
+                      Task 검증 판정 <span className="wk-chip-count">(${visibleVerificationRead?.kind === 'ready' && verificationCoverageNotices.length === 0 ? taskVerifications.length : '—'})</span>
                     </h3>
                     <div className="wk-pane-status-slot">
                       ${(!visibleVerificationRead || visibleVerificationRead.kind === 'loading') && html`

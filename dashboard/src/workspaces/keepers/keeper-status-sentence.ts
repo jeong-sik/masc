@@ -15,7 +15,7 @@ import type { KeeperDeclaration, KeeperRosterItem } from './types'
 import { resolveCopy } from '../../lib/copy'
 import { isPersonKeeper } from './keeper-access'
 import { KEEPER_ACTION } from './keeper-action-words'
-import { parseKeeperHealth, type KeeperHealth } from './keeper-health'
+import { KEEPER_PHASES, parseKeeperHealth, type KeeperHealth } from './keeper-health'
 
 export const DEBUG_FOLD_LABEL = '디버깅용 세부 정보'
 
@@ -54,9 +54,6 @@ export interface KeeperStatusReading {
   readonly turnStatus: Observed<unknown>['kind'] | undefined
   readonly restartButton: KeeperRestartButton
 }
-
-const PHASES = ['offline', 'running', 'draining', 'paused', 'stopped', 'crashed', 'restarting'] as const
-type Phase = (typeof PHASES)[number]
 
 const DISPOSITIONS = [
   'pass',
@@ -224,7 +221,7 @@ export function keeperStatusSentence(reading: KeeperStatusReading): KeeperStatus
     return sentence('bad', 'Keeper 설정 파일을 읽지 못해서 일을 할 수 없습니다.', 'Keeper 설정 파일을 고쳐 주세요.')
   }
   if (keeper.declaration) return notStarted(keeper.declaration, reading.restartButton)
-  const phase: Phase | null = oneOf(PHASES, keeper.phase)
+  const phase = oneOf(KEEPER_PHASES, keeper.phase)
   if (phase === null) return sentence('unknown', STATE_UNREAD_SAYS)
   switch (phase) {
     case 'offline':

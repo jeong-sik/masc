@@ -533,7 +533,7 @@ function KeeperLocalToolCalls(props: Pick<KeeperWorkSandboxTabProps, 'keeperName
         maxHeight=${320}
         virtualizeThreshold=${30}
         emptyLabel="도구 호출 기록 없음"
-        caption="Keeper Tool Calls"
+        caption="도구 호출 내역"
       />`}
     </section>
   `

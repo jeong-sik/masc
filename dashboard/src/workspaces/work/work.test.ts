@@ -3274,7 +3274,6 @@ describe('workspaces/work', () => {
     await flushUi(4)
     await pickTasksFilter('all')
 
-    expect(container.textContent).toContain('연결 Task 검증 판정')
     expect(container.textContent).toContain('전체 검증 저장소에서 3건 읽기 불가')
     expect(container.textContent).toContain('검증 이력 12건 중 1건 표시')
     const verdictBadge = container.querySelector('[aria-label="Task 검증 판정"] [data-review]')

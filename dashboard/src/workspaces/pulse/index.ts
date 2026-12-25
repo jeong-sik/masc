@@ -2,7 +2,7 @@ import { keeperGroupLabel } from '../../lib/keeper-group'
 /**
  * Workspace 1: `1 Pulse` (`/pulse`)
  *
- * - Hero Strip (`Active Keepers`, `Tasks Done/24h & Verify`, `Turns/24h`),
+ * - Hero Strip (Keepers at work, Tasks done and turns in 24 hours),
  *   zero empty `0.000 Candle` box.
  * - Quotas line (open turns, usable and blocked accounts, 24h cost) under the
  *   strip, counted as 「지금 실행」 counts them (RFC quotas D10).
@@ -66,6 +66,7 @@ import {
   unansweredRejectionCount,
 } from './pulse-unanswered-rejections'
 import { KeeperForksFleetStrip } from '../keepers/keeper-forks-fleet-strip'
+import { keeperHealthLabel, keeperPhaseLabel } from '../keepers/keeper-health'
 import { PulseTaskLoopCard } from './pulse-task-loop'
 import { PulseFailedTurnsPanel } from './pulse-failed-turns'
 import { readTaskLoopAfterChange, refreshTaskLoop } from './pulse-task-loop-reads'
@@ -135,7 +136,7 @@ function PulseReadWarning({ observation, late }: { observation: Observed<unknown
 
 const SPARKLINE_SERIES: readonly UPlotSeriesSpec[] = [
   {
-    label: 'Turns',
+    label: '턴',
     colorToken: '--brass-1',
     width: 1.75,
     fillAlpha: 0.16,
@@ -187,15 +188,15 @@ function renderPulseKeeperErrorDetail(row: PulseKeeperRow) {
           <span className="pulse-kv-v">${row.name}</span>
         </div>
         <div className="pulse-kv">
-          <span className="pulse-kv-k">health / phase</span>
-          <span className="pulse-kv-v">${row.health} / ${row.phase}</span>
+          <span className="pulse-kv-k">상태 · 단계</span>
+          <span className="pulse-kv-v">${keeperHealthLabel(row.health)} · ${keeperPhaseLabel(row.phase)}</span>
         </div>
         <div className="pulse-kv">
-          <span className="pulse-kv-k">status</span>
+          <span className="pulse-kv-k">서버가 적은 상태</span>
           <span className="pulse-kv-v">${row.status}</span>
         </div>
         <div className="pulse-kv">
-          <span className="pulse-kv-k">order / model</span>
+          <span className="pulse-kv-k">모델 순서</span>
           <span className="pulse-kv-v">${row.runtime_id ?? '미확인'}</span>
         </div>
       </div>
@@ -902,9 +903,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                                     ? `⚠ ${k.attention.summary}`
                                     : resting
                                       ? `⏸ 휴식${k.runtime_path_rest?.runtime_id ? ` · ${k.runtime_path_rest.runtime_id}` : ''}`
-                                      : k.paused
-                                        ? 'paused'
-                                        : k.phase
+                                      : keeperPhaseLabel(k.paused ? 'paused' : k.phase)
                                   return html`
                                     <button
                                       key=${k.name}

@@ -100,6 +100,40 @@ let complete ~base_path ~worker_epoch candidate partition (judged : Jev.judged) 
   | Keeper_board_attention_judgment.Relevant, Error detail ->
     Error ("Board comment parent unavailable: " ^ detail)
 
+(* What Jev answered for each candidate of one Board event. The settle floor
+   ([board_attention_confidence_floor]) is tuned from these confidences, and a
+   settled candidate leaves the ledgers within hours. [answer] is Jev's own
+   decision also when [confidence] is under the floor, where the row of a
+   single candidate says [low_confidence]. *)
+let answers_to_yojson ~post_id
+      (answers : ((Candidate.candidate * (Jev.judged, string) result) list, string) result)
+  : Yojson.Safe.t =
+  let answer ((candidate : Candidate.candidate), judged) =
+    let said =
+      match judged with
+      | Error reason -> [ "answer", `String "failed"; "reason", `String reason ]
+      | Ok { Jev.assessment; confidence; provenance = _ } ->
+        let label =
+          match assessment with
+          | Jev.Needs_review (_ : string) -> "uncertain"
+          | Jev.Decided verdict ->
+            Keeper_board_attention_judgment.decision_to_string
+              verdict.Keeper_board_attention_judgment.decision
+        in
+        [ "answer", `String label; "confidence", `Float confidence ]
+    in
+    `Assoc
+      ([ "keeper_name", `String candidate.keeper_name
+       ; "candidate_id", `String candidate.candidate_id
+       ]
+       @ said)
+  in
+  match answers with
+  | Error reason -> `Assoc [ "post_id", `String post_id; "reason", `String reason ]
+  | Ok answers ->
+    `Assoc [ "post_id", `String post_id; "answers", `List (List.map answer answers) ]
+;;
+
 let run ~clock ~base_path ~wake ~admit candidates =
   let worker_epoch = Partition.Worker_epoch.generate () in
   let claimed = ref [] in
@@ -129,12 +163,14 @@ let run ~clock ~base_path ~wake ~admit candidates =
     let eligible = List.filter (fun (candidate, _) -> admit candidate) eligible in
     match eligible with
     | [] -> ()
-    | (_, destinations) :: _ ->
+    | (first, destinations) :: _ ->
       let started = Time_compat.now () in
       let answers = Jev.judge_candidates ~clock ~destinations ~candidates:(List.map fst eligible) () in
-      Log.Keeper.info "board_attention_event_fanout candidates=%d duration_ms=%.0f outcome=%s"
-        (List.length eligible) ((Time_compat.now () -. started) *. 1000.)
-        (match answers with Ok _ -> "answered" | Error _ -> "failed");
+      Log.Keeper.emit Log.Info
+        ~details:(answers_to_yojson ~post_id:first.Candidate.signal.Board_dispatch.post_id answers)
+        (Printf.sprintf "board_attention_event_fanout candidates=%d duration_ms=%.0f outcome=%s"
+           (List.length eligible) ((Time_compat.now () -. started) *. 1000.)
+           (match answers with Ok _ -> "answered" | Error _ -> "failed"));
       (match answers with
        | Error detail -> List.iter (fun (candidate, _) -> report candidate detail) !claimed
        | Ok answers ->

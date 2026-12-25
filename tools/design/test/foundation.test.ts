@@ -7,15 +7,17 @@ import { orderOf } from '../src/order.ts'
 
 const clay = `
 foundation october-clay "이천의 두 사람이 백자와 분청을 만드는 공방"
-screen     = 390px..1440px
-paper      = oklch(0.96 0.004 174) | dark: oklch(0.2 0.01 50)  because 백자의 흰색. 누런 종이색이 아니다
-ink        = oklch(0.23 0.01 50)   | dark: oklch(0.93 0.005 174)
-ink.soft   = mix(ink, paper, 35%)
-glaze      = oklch(0.46 0.13 262)                              because 색은 청화 하나만 쓴다
-text.face  = "IBM Plex Sans KR", sans-serif
-text.size  = 16px..18px
-title.size = text.size * (2.4..3.6)                            because 넓은 화면에서 더 크게 벌어진다
-track      = -0.02em
+screen = 390px..1440px
+colour
+  paper      = oklch(0.96 0.004 174) | dark: oklch(0.2 0.01 50)  because 백자의 흰색. 누런 종이색이 아니다
+  ink        = oklch(0.23 0.01 50)   | dark: oklch(0.93 0.005 174)
+  ink.soft   = mix(ink, paper, 35%)
+  glaze      = oklch(0.46 0.13 262)                              because 색은 청화 하나만 쓴다
+type
+  text.face  = "IBM Plex Sans KR", sans-serif
+  text.size  = 16px..18px
+  title.size = text.size * (2.4..3.6)                            because 넓은 화면에서 더 크게 벌어진다
+  track      = -0.02em
 keep contrast(ink, paper) >= 7
 keep area(glaze) <= 4%                                         because 청화는 아껴 쓴다
 keep line in 28..42
@@ -67,14 +69,14 @@ test('reasons and promises are kept as they were written', () => {
 })
 
 test('every wrong line is told with its number', () => {
-  const read = readFoundation('foundation a\nx = 3furlong\ny = 4px\ny = 5px\nkeep beauty >= 9\nz = 1px + oklch(1 0 0)')
+  const read = readFoundation('foundation a\nspace\nx = 3furlong\ny = 4px\ny = 5px\nkeep beauty >= 9\nz = 1px + oklch(1 0 0)')
   assert.ok(!read.ok)
-  assert.deepEqual(read.problems.map(p => p.line), [2, 4, 5])
-  const mixed = readFoundation('foundation a\nz = 1px + oklch(1 0 0)\nw = 2px * 3px\nv = 1 / 0')
+  assert.deepEqual(read.problems.map(p => p.line), [3, 5, 6])
+  const mixed = readFoundation('foundation a\nspace\nz = 1px + oklch(1 0 0)\nw = 2px * 3px\nv = 1 / 0')
   assert.ok(mixed.ok)
   const values = settle(mixed.value, ['z', 'w', 'v'])
   assert.ok(!values.ok)
-  assert.deepEqual(values.problems.map(p => p.line), [2, 3, 4])
+  assert.deepEqual(values.problems.map(p => p.line), [3, 4, 5])
 })
 
 test('a colour survives the way to hex and back, and one outside the screen gives up chroma only', () => {

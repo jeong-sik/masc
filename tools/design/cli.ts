@@ -1,13 +1,16 @@
-// The studio without masc: draw a sheet from the command line.
+// The studio without masc, from the command line.
 //
-//   node tools/design/cli.ts draw page.html [--foundation f.txt] [--parts folder]
-//     [--frames 390,1440] [--out folder] [--browser program]
+//   node tools/design/cli.ts draw page.html --foundation f.txt --frames 390,1440 --out drawn
+//   node tools/design/cli.ts read f.txt
+//   node tools/design/cli.ts cross f.txt --colour g.txt --type h.txt --name both
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { startBrowser } from './src/eyes/browser.ts'
+import { cross, write } from './src/cross.ts'
+import { describe } from './src/css.ts'
 import { findBrowser } from './src/find-browser.ts'
-import { needs, readFoundation, settle } from './src/foundation.ts'
+import { FACETS, type Foundation, needs, readFoundation, settle, type Values } from './src/foundation.ts'
 import { openFonts } from './src/fonts.ts'
 import { nameOf, readFrame } from './src/frames.ts'
 import { orderOf } from './src/order.ts'
@@ -20,7 +23,8 @@ const { positionals, values } = parseArgs({
   options: {
     foundation: { type: 'string' }, parts: { type: 'string' }, assets: { type: 'string' }, frames: { type: 'string', default: '390,1440' },
     out: { type: 'string', default: '.' }, browser: { type: 'string' }, fonts: { type: 'string', default: join(process.env['TMPDIR'] ?? '/tmp', 'design-fonts') },
-    lang: { type: 'string', default: 'ko' },
+    lang: { type: 'string', default: 'ko' }, name: { type: 'string', default: 'crossed' },
+    colour: { type: 'string' }, type: { type: 'string' }, space: { type: 'string' }, shape: { type: 'string' }, motion: { type: 'string' },
   },
 })
 const say = (line: string) => process.stdout.write(`${line}\n`)
@@ -28,35 +32,50 @@ const stop = (why: string): never => { process.stderr.write(`${why}\n`); process
 
 const TYPES: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.gif': 'image/gif' }
 
-async function foundation(path: string | undefined) {
-  if (!path) return undefined
-  const read = readFoundation(await readFile(path, 'utf8'))
-  if (!read.ok) return stop(read.problems.map(p => `line ${p.line}: ${p.why}`).join('\n'))
-  const order = orderOf(needs(read.value))
-  if (order.kind !== 'ordered') return stop(order.kind === 'missing' ? `${order.name} needs ${order.wanted}, which no line decides` : `these names need each other: ${order.names.join(', ')}`)
-  const settled = settle(read.value, order.names)
-  return settled.ok ? { read: read.value, values: settled.value } : stop(settled.problems.map(p => `line ${p.line}: ${p.why}`).join('\n'))
+async function read(path: string): Promise<Foundation> {
+  const found = readFoundation(await readFile(path, 'utf8'))
+  return found.ok ? found.value : stop(found.problems.map(p => `${path}, line ${p.line}: ${p.why}`).join('\n'))
 }
 
-const [verb, sheet] = positionals
-if (verb !== 'draw' || !sheet) stop('usage: cli.ts draw page.html [--foundation file] [--parts folder] [--assets folder] [--frames 390,1440] [--out folder]')
-const frames = values.frames.split(',').map(f => readFrame(f) ?? stop(`"${f}" is not a frame; write 390 or 1080x1350`))
-const program = await findBrowser(values.browser) ?? stop('no Chromium was found; name one with --browser')
-const parts = values.parts ? await Promise.all((await readdir(values.parts)).filter(f => f.endsWith('.html')).map(async f => ({ name: basename(f, '.html'), html: await readFile(join(values.parts!, f), 'utf8') }))) : []
-const assets = new Map<string, Asset>()
-if (values.assets) for (const f of await readdir(values.assets)) { const type = TYPES[extname(f).toLowerCase()]; if (type) assets.set(f, { name: f, type, data: await readFile(join(values.assets, f)) }) }
-const base = await foundation(values.foundation), started = performance.now()
-const browser = await startBrowser(program)
-try {
-  const made = await openHand(browser, openFonts(values.fonts)).make({ html: await readFile(sheet!, 'utf8'), lang: values.lang, foundation: base, parts, assets, frames })
-  await mkdir(values.out, { recursive: true })
-  const stem = join(values.out, basename(sheet!, extname(sheet!)))
-  await writeFile(`${stem}.page.html`, made.page)
-  for (const { seen, picture, glance } of made.shown) {
-    const name = `${stem}.${nameOf(seen.frame).replace(' ', '-')}`
-    await writeFile(`${name}.webp`, picture); await writeFile(`${name}.glance.webp`, glance)
-  }
-  await writeFile(`${stem}.json`, JSON.stringify({ ...made, page: undefined, shown: made.shown.map(({ seen: { tally: _, ...seen } }) => seen) }))
-  say(tell(made))
-  say(`\n${Math.round(performance.now() - started)}ms; pictures in ${values.out}`)
-} finally { await browser.close() }
+function valued(foundation: Foundation): Values {
+  const order = orderOf(needs(foundation))
+  if (order.kind === 'missing') return stop(`${order.name} needs ${order.wanted}, which no line decides`)
+  if (order.kind === 'circle') return stop(`these names need each other: ${order.names.join(', ')}`)
+  const settled = settle(foundation, order.names)
+  return settled.ok ? settled.value : stop(settled.problems.map(p => `line ${p.line}: ${p.why}`).join('\n'))
+}
+
+async function draw(sheet: string): Promise<void> {
+  const frames = values.frames.split(',').map(f => readFrame(f) ?? stop(`"${f}" is not a frame; write 390 or 1080x1350`))
+  const program = await findBrowser(values.browser) ?? stop('no Chromium was found; name one with --browser')
+  const parts = values.parts ? await Promise.all((await readdir(values.parts)).filter(f => f.endsWith('.html')).map(async f => ({ name: basename(f, '.html'), html: await readFile(join(values.parts!, f), 'utf8') }))) : []
+  const assets = new Map<string, Asset>()
+  if (values.assets) for (const f of await readdir(values.assets)) { const type = TYPES[extname(f).toLowerCase()]; if (type) assets.set(f, { name: f, type, data: await readFile(join(values.assets, f)) }) }
+  const base = values.foundation ? await read(values.foundation) : undefined
+  const foundation = base && { read: base, values: valued(base) }
+  const started = performance.now(), browser = await startBrowser(program)
+  try {
+    const made = await openHand(browser, openFonts(values.fonts)).make({ html: await readFile(sheet, 'utf8'), lang: values.lang, foundation, parts, assets, frames })
+    await mkdir(values.out, { recursive: true })
+    const stem = join(values.out, basename(sheet, extname(sheet)))
+    await writeFile(`${stem}.page.html`, made.page)
+    for (const { seen, picture, glance } of made.shown) {
+      const name = `${stem}.${nameOf(seen.frame).replace(' ', '-')}`
+      await writeFile(`${name}.webp`, picture); await writeFile(`${name}.glance.webp`, glance)
+    }
+    await writeFile(`${stem}.json`, JSON.stringify({ ...made, page: undefined, shown: made.shown.map(({ seen: { tally: _, ...seen } }) => seen) }))
+    say(tell(made))
+    say(`\n${Math.round(performance.now() - started)}ms; pictures in ${values.out}`)
+  } finally { await browser.close() }
+}
+
+const [verb, file] = positionals
+if (!file) stop('usage: cli.ts draw page.html | read foundation.txt | cross foundation.txt --colour other.txt')
+else if (verb === 'draw') await draw(file)
+else if (verb === 'read') for (const [name, { light, dark }] of valued(await read(file))) say(`${name.padEnd(16)} ${describe(light)}${dark ? ` | dark: ${describe(dark)}` : ''}`)
+else if (verb === 'cross') {
+  const taken = await Promise.all(FACETS.flatMap(facet => { const from = values[facet]; return from ? [read(from).then(f => ({ facet, from: f }))] : [] }))
+  const made = cross(values.name, await read(file), taken)
+  valued(made)
+  process.stdout.write(write(made))
+} else stop(`"${verb}" is not something this program does`)

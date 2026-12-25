@@ -291,6 +291,8 @@ export function readPage(): Facts {
       rows.push({ at: placeOf(e), n: kids.length, framed: framedKids, w: tenth(first.r.width) })
     }
   }
+  // The marks of an earlier frame can lie on other elements.
+  for (const e of document.querySelectorAll('[data-eyes]')) e.removeAttribute('data-eyes')
   const marked = [...families].map(([family, e], i) => { const mark = `f${i}`; e.setAttribute('data-eyes', mark); return { family, mark } })
   return {
     width, height: Math.ceil(root.scrollHeight), spill: Math.max(0, root.scrollWidth - width), spilling, page: hex(ground),

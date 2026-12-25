@@ -6,6 +6,8 @@ import { toCss } from './css.ts'
 import { type Brought, families, type FontStore } from './fonts.ts'
 import type { Foundation, Values } from './foundation.ts'
 import { fold } from './board.ts'
+import { ground } from './ground.ts'
+import { unnamed } from './names.ts'
 import { type Held, hold } from './promises.ts'
 import { type Shape, shapeOf } from './shape.ts'
 import { type Stray, strays } from './stray.ts'
@@ -38,6 +40,8 @@ export interface Made {
   readonly stray: readonly Stray[]
   readonly parts: Expanded
   readonly missing: readonly string[]
+  /** Custom properties that nothing gives a value. */
+  readonly unnamed: readonly string[]
   readonly refused: readonly string[]
   readonly shape: Shape
 }
@@ -62,7 +66,7 @@ export interface Hand {
 }
 
 export function openHand(browser: Browser, fonts: FontStore): Hand {
-  const css = ({ foundation }: Job) => (foundation ? toCss(foundation.read, foundation.values) : '')
+  const css = ({ foundation }: Job) => (foundation ? toCss(foundation.read, foundation.values) + ground(foundation.values) : '')
   const written = (job: Job) => [css(job), job.html, ...job.parts.map(p => p.html)].join('\n')
   const lay = async (job: Job) => {
     const cuts = await fonts.known(written(job))
@@ -109,6 +113,7 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
           shown, parts, unfetched,
           held: hold(job.foundation?.read.promises ?? [], values, shown.map(s => s.seen)),
           missing: assetsIn(written(job)).filter(name => !job.assets.has(name)),
+          unnamed: unnamed([job.html, ...job.parts.map(p => p.html)].join('\n'), job.foundation?.read),
           refused: drawing.refused.filter(a => !FONT_SERVICE.test(a)),
           shape: shapeOf(last.facts, last.counts, last.palette, last.frame.height),
         }

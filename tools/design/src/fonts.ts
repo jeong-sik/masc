@@ -64,9 +64,17 @@ const rangeOf = (chars: string) => [...chars].map(c => `U+${c.codePointAt(0)!.to
 const chunks = (chars: string[], size: number) => Array.from({ length: Math.ceil(chars.length / size) }, (_, i) => chars.slice(i * size, (i + 1) * size).join(''))
 
 async function get(url: string): Promise<Response> {
-  const answer = await fetch(url, { headers: { 'user-agent': READS_WOFF2 }, signal: AbortSignal.timeout(PATIENCE) })
+  const ask = () => fetch(url, { headers: { 'user-agent': READS_WOFF2 }, signal: AbortSignal.timeout(PATIENCE) })
+  // A lost connection is tried once more: a picture in another font is worth little.
+  const answer = await ask().catch(ask)
   if (!answer.ok) throw new Error(`${new URL(url).host} answered ${answer.status}`)
   return answer
+}
+
+/** What went wrong. A failed fetch keeps it in its cause. */
+function reason(problem: unknown): string {
+  if (!(problem instanceof Error)) return String(problem)
+  return problem.cause instanceof Error ? `${problem.message}, ${problem.cause.message}` : problem.message
 }
 
 export function openFonts(folder: string): FontStore {
@@ -112,7 +120,7 @@ export function openFonts(folder: string): FontStore {
             ;(kept[key] ??= []).push({ file, chars: part })
             added++
           }
-        } catch (problem) { failed.push({ family: wanted.family.family, why: problem instanceof Error ? problem.message : String(problem) }) }
+        } catch (problem) { failed.push({ family: wanted.family.family, why: reason(problem) }) }
       }
       if (added) await write('fonts.json', JSON.stringify(kept))
       return { added, failed }

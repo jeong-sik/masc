@@ -121,8 +121,9 @@ export async function startBrowser(program: string): Promise<Browser> {
       }
     },
     async close() {
-      if (alive) await send('Browser.close', {}).catch(() => undefined)
-      child.kill()
+      // Its profile is thrown away, so it has nothing to save. Asked to end by
+      // itself on a machine with 500 programs waiting, it had not after 27 minutes.
+      child.kill('SIGKILL')
       await gone
     },
   }

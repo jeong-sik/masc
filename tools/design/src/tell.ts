@@ -44,7 +44,7 @@ const some = (lines: readonly string[], most: number) => [...lines.slice(0, most
 const group = (title: string, lines: readonly string[]) => (lines.length ? [title, ...lines.map(l => `  ${l}`)] : [])
 
 export function tell(made: Made): string {
-  const { shown, held, fonts, stray, parts, missing, refused, unfetched } = made
+  const { shown, held, fonts, stray, parts, missing, unnamed, refused, unfetched } = made
   const broken = held.filter(h => !h.kept)
   // The same fault in two frames is told once, with both.
   const faults = new Map<string, { frames: string[]; kind: string }>()
@@ -57,10 +57,11 @@ export function tell(made: Made): string {
   const outside = (sort: Stray['sort']) => stray.filter(s => s.sort === sort)
   return [
     `drawn at ${shown.map(({ seen }) => `${nameOf(seen.frame)} (${seen.whole.width}x${seen.whole.height}px)`).join(', ')}`,
-    ...group(broken.length ? `promises: ${broken.length} of ${held.length} broken` : held.length ? `promises: all ${held.length} kept` : '', broken.map(sayHeld)).filter(Boolean),
+    ...group(`promises: ${broken.length} of ${held.length} broken`, broken.map(sayHeld)),
     ...(held.length && !broken.length ? [`promises: all ${held.length} kept`] : []),
     ...group('to fix', [
       ...told,
+      ...some(unnamed.map(name => `var(${name}) has no value: no line of the foundation decides it`), MOST_OF_A_KIND),
       ...missing.map(name => `there is no asset named ${name}`),
       ...parts.unknown.map(name => `there is no part named ${name}`),
       ...parts.circular.map(name => `the part ${name} contains itself`),

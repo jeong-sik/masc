@@ -1,17 +1,20 @@
 // The foundation of a design, one decision a line:
 //
 //   foundation october-clay
-//   screen      = 390px..1440px
-//   paper       = oklch(0.96 0.004 174) | dark: oklch(0.2 0.01 50)  because 백자의 흰색
-//   text.size   = 16px..18px
-//   title.size  = text.size * 3.2                                   because 제목이 먼저 읽힌다
-//   keep area(glaze) <= 4%                                          because 청화는 아껴 쓴다
+//   screen = 390px..1440px
+//   colour
+//     paper = oklch(0.96 0.004 174) | dark: oklch(0.2 0.01 50)  because 백자의 흰색
+//   type
+//     text.size  = 16px..18px
+//     title.size = text.size * 3.2                              because 제목이 먼저 읽힌다
+//   keep area(glaze) <= 4%                                      because 청화는 아껴 쓴다
 //
-// A definition gives a name its value, often from other names. A promise says
-// what every drawing keeps, and is checked against what was drawn. Both can say
-// why. This module reads the text and computes the values; which order the
-// names come in, and whether one is missing or runs in a circle, is asked of
-// `order`, so that the add-on decides it in one place.
+// A definition gives a name its value, often from other names. It stands under
+// the facet it belongs to, so that one design can take the colours or the type
+// of another. A promise says what every drawing keeps, and is checked against
+// what was drawn. Both can say why. This module reads the text and computes the
+// values; which order the names come in, and whether one is missing or runs in
+// a circle, is asked of `order`, so that the add-on decides it in one place.
 import { type Colour, fromHex, mix } from './colour.ts'
 
 export type Unit = 'px' | 'em' | 'ms' | '%' | 'deg' | ''
@@ -22,7 +25,8 @@ export interface Span { readonly kind: 'number'; readonly unit: Unit; readonly n
 export interface Paint { readonly kind: 'colour'; readonly colour: Colour }
 export interface Face { readonly kind: 'face'; readonly families: readonly string[] }
 export interface Curve { readonly kind: 'curve'; readonly points: readonly [number, number, number, number] }
-export type Value = Span | Paint | Face | Curve
+export interface Shadow { readonly kind: 'shadow'; readonly x: Span; readonly y: Span; readonly blur: Span; readonly colour: Colour }
+export type Value = Span | Paint | Face | Curve | Shadow
 export type Kind = Value['kind']
 
 type Expression =
@@ -30,10 +34,20 @@ type Expression =
   | { readonly kind: 'name'; readonly name: string }
   | { readonly kind: 'sum'; readonly op: '+' | '-' | '*' | '/'; readonly left: Expression; readonly right: Expression }
   | { readonly kind: 'range'; readonly narrow: Expression; readonly wide: Expression }
-  | { readonly kind: 'call'; readonly name: 'mix' | 'alpha'; readonly inputs: readonly Expression[] }
+  | { readonly kind: 'call'; readonly name: keyof typeof CALLS; readonly inputs: readonly Expression[] }
+
+/** The functions whose inputs can be other names, and how many each takes. */
+const CALLS = { mix: 3, alpha: 2, shadow: 4 } as const
+const isCall = (name: string): name is keyof typeof CALLS => Object.hasOwn(CALLS, name)
+
+/** The parts that a design can take from another one. */
+export const FACETS = ['colour', 'type', 'space', 'shape', 'motion'] as const
+export type Facet = (typeof FACETS)[number]
 
 export interface Definition {
   readonly name: string
+  /** None for the screen, which belongs to the whole. */
+  readonly facet: Facet | undefined
   readonly line: number
   readonly value: Expression
   readonly dark: Expression | undefined
@@ -201,14 +215,13 @@ class Reader {
       if (points.length !== 4 || a === undefined || b === undefined || c === undefined || d === undefined) return refuse('curve takes four numbers')
       return { kind: 'value', value: { kind: 'curve', points: [a, b, c, d] } }
     }
-    if (name === 'mix' || name === 'alpha') {
+    if (isCall(name)) {
       const inputs: Expression[] = []
       do inputs.push(this.sum()); while (this.takes(','))
       this.wants(')')
-      const wanted = name === 'mix' ? 3 : 2
-      return inputs.length === wanted ? { kind: 'call', name, inputs } : refuse(`${name} takes ${wanted} values`)
+      return inputs.length === CALLS[name] ? { kind: 'call', name, inputs } : refuse(`${name} takes ${CALLS[name]} values`)
     }
-    return refuse(`${name}() is not a function here. There are oklch, mix, alpha and curve`)
+    return refuse(`${name}() is not a function here. There are oklch, curve, ${Object.keys(CALLS).join(', ')}`)
   }
 }
 
@@ -222,6 +235,9 @@ const whole = (text: string): Expression => {
 // -- Lines. --
 
 const NAME = /^[a-z][a-z0-9-]*(\.[a-z0-9][a-z0-9-]*)*$/
+/** The one name that belongs to no facet: the screens that ranges run between. */
+const SCREEN = 'screen'
+const isFacet = (word: string): word is Facet => FACETS.some(f => f === word)
 const isMeasure = (word: string): word is Measure => Object.hasOwn(MEASURES, word)
 
 function splitReason(text: string): [string, string | undefined] {
@@ -229,14 +245,15 @@ function splitReason(text: string): [string, string | undefined] {
   return at < 0 ? [text.trim(), undefined] : [text.slice(0, at).trim(), text.slice(at).trim().slice('because'.length).trim()]
 }
 
-function definition(name: string, rest: string, line: number): Definition {
+function definition(name: string, rest: string, line: number, facet: Facet | undefined): Definition {
   if (!NAME.test(name)) return refuse(`"${name}" is not a name. Use lower-case letters, digits, hyphens and dots`)
+  if (!facet && name !== SCREEN) return refuse(`write ${name} under the facet it belongs to: a line that says ${FACETS.join(', ')}`)
   const [text, because] = splitReason(rest)
   const [light = '', ...others] = text.split('|')
   if (others.length > 1) return refuse('give one value for the dark')
   const dark = others[0]?.trim()
   if (dark !== undefined && !dark.startsWith('dark:')) return refuse('after "|" comes "dark: value"')
-  return { name, line, value: whole(light), dark: dark === undefined ? undefined : whole(dark.slice('dark:'.length)), because, text }
+  return { name, facet: name === SCREEN ? undefined : facet, line, value: whole(light), dark: dark === undefined ? undefined : whole(dark.slice('dark:'.length)), because, text }
 }
 
 const PROMISE = /^([a-z]+)\s*(?:\(([^)]*)\))?\s*(<=|>=|=|in)\s*(.+)$/
@@ -272,7 +289,7 @@ function promise(rest: string, line: number): Promise_ {
 /** Reads the whole text. Every line that is wrong is told, not the first alone. */
 export function readFoundation(source: string): Read<Foundation> {
   const problems: Problem[] = [], definitions: Definition[] = [], promises: Promise_[] = []
-  let name: string | undefined, about: string | undefined
+  let name: string | undefined, about: string | undefined, facet: Facet | undefined
   source.split(/\r?\n/).forEach((raw, index) => {
     const line = index + 1, text = raw.trim()
     if (!text || text.startsWith('//')) return
@@ -284,10 +301,11 @@ export function readFoundation(source: string): Read<Foundation> {
         name = head[1]; about = head[2]
         return
       }
+      if (isFacet(text)) { facet = text; return }
       if (/^keep\s/.test(text)) { promises.push(promise(text.slice('keep'.length).trim(), line)); return }
       const at = text.indexOf('=')
       if (at < 0) refuse('expected "name = value" or "keep promise"')
-      const made = definition(text.slice(0, at).trim(), text.slice(at + 1), line)
+      const made = definition(text.slice(0, at).trim(), text.slice(at + 1), line, facet)
       const earlier = definitions.find(d => d.name === made.name)
       if (earlier) refuse(`${made.name} is already decided on line ${earlier.line}`)
       definitions.push(made)
@@ -355,6 +373,7 @@ const asShare = (value: Value): number => {
   return value.unit === '%' ? value.narrow / 100 : value.unit === '' ? value.narrow : refuse('a share is a plain number or a percentage')
 }
 const asColour = (value: Value): Colour => (value.kind === 'colour' ? value.colour : refuse('expected a colour here'))
+const asLength = (value: Value): Span => (value.kind === 'number' && (value.unit === 'px' || (value.narrow === 0 && value.wide === 0)) ? { ...value, unit: 'px' } : refuse('expected a length in px here'))
 
 function compute(expression: Expression, look: (name: string) => Value): Value {
   switch (expression.kind) {
@@ -368,9 +387,12 @@ function compute(expression: Expression, look: (name: string) => Value): Value {
       return { kind: 'number', unit: narrow.unit, narrow: narrow.narrow, wide: wide.wide }
     }
     case 'call': {
-      const [first, second, third] = expression.inputs.map(input => compute(input, look))
-      if (expression.name === 'mix') return { kind: 'colour', colour: mix(asColour(first!), asColour(second!), asShare(third!)) }
-      return { kind: 'colour', colour: { ...asColour(first!), a: asShare(second!) } }
+      const [first, second, third, fourth] = expression.inputs.map(input => compute(input, look))
+      switch (expression.name) {
+        case 'mix': return { kind: 'colour', colour: mix(asColour(first!), asColour(second!), asShare(third!)) }
+        case 'alpha': return { kind: 'colour', colour: { ...asColour(first!), a: asShare(second!) } }
+        case 'shadow': return { kind: 'shadow', x: asLength(first!), y: asLength(second!), blur: asLength(third!), colour: asColour(fourth!) }
+      }
     }
   }
 }
@@ -398,9 +420,9 @@ export function settle(foundation: Foundation, names: readonly string[]): Read<V
       problems.push({ line: d.line, why: `${name}: ${problem.message}` })
     }
   }
-  const screen = values.get('screen')?.light
+  const screen = values.get(SCREEN)?.light
   if (screen && (screen.kind !== 'number' || screen.unit !== 'px' || screen.narrow >= screen.wide)) {
-    problems.push({ line: written.get('screen')!.line, why: 'screen runs from the narrowest screen to the widest, as in "390px..1440px"' })
+    problems.push({ line: written.get(SCREEN)!.line, why: 'screen runs from the narrowest screen to the widest, as in "390px..1440px"' })
   }
   for (const p of foundation.promises) {
     for (const wanted of p.of) {
@@ -416,6 +438,6 @@ export function settle(foundation: Foundation, names: readonly string[]): Read<V
 export const USUAL_SCREEN: Span = { kind: 'number', unit: 'px', narrow: 390, wide: 1440 }
 
 export function screenOf(values: Values): Span {
-  const named = values.get('screen')?.light
+  const named = values.get(SCREEN)?.light
   return named?.kind === 'number' ? named : USUAL_SCREEN
 }

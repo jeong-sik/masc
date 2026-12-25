@@ -32,6 +32,7 @@ export function cssValue(value: Value, screen: Span): string {
     case 'colour': return cssColour(value.colour)
     case 'face': return value.families.map(quoted).join(', ')
     case 'curve': return `cubic-bezier(${value.points.map(plain).join(', ')})`
+    case 'shadow': return `${[value.x, value.y, value.blur].map(length => cssValue(length, screen)).join(' ')} ${cssColour(value.colour)}`
   }
 }
 
@@ -58,6 +59,7 @@ export function describe(value: Value): string {
     case 'colour': return `${toHex(value.colour)} ${cssColour(value.colour)}`
     case 'face': return value.families.join(', ')
     case 'curve': return `curve(${value.points.map(plain).join(', ')})`
+    case 'shadow': return `shadow(${[value.x, value.y, value.blur].map(describe).join(', ')}, ${toHex(value.colour)})`
   }
 }
 

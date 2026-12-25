@@ -105,11 +105,11 @@ let decided now chosen v k =
            | Some words ->
              (match v with
               | Writes (p, passage) ->
-                Some { k_until = k.k_until; k_text = (Some words); k_passage =
-                  (Some passage); k_decision = (Some (Wrote p)) }
+                Some { k_until = k.k_until; k_text = (Some words);
+                  k_passage = (Some passage); k_decision = (Some (Wrote p)) }
               | Passes ->
-                Some { k_until = k.k_until; k_text = (Some words); k_passage =
-                  None; k_decision = (Some Passed_over) })
+                Some { k_until = k.k_until; k_text = (Some words);
+                  k_passage = None; k_decision = (Some Passed_over) })
            | None -> None))
   else None
 

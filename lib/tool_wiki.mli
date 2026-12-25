@@ -109,6 +109,11 @@ val describe_unreadable : string -> frontmatter_error -> string
 val page_path : base_path:string -> string -> string
 (** [page_path ~base_path page] is [<wiki_root>/<page>.md]. *)
 
+val announce_page_saved : page:string -> revision:int -> unit
+(** Tells the open screens that [page] is on disk at [revision]. Every writer
+    of a page calls it once the page is in place, after its try at the log and
+    the index. A failed broadcast is logged. *)
+
 type page_name_error = Wiki_page_name.page_name_error =
   | Empty_page_name
   | Bad_page_characters

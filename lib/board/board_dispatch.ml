@@ -1367,10 +1367,14 @@ let sub_board_for_reader ~reader (board : Board.sub_board) =
       then count + 1 else count) store.Board.posts 0 in
     { board with post_count })
 
+let sub_board_saved ~reader board =
+  emit_board_sse_event ~visibility:None Board_changed;
+  sub_board_for_reader ~reader board
+
 let create_sub_board ~reader ~slug ~name ~description ~owner ?members ?access () =
   let store = backend () in
       Board.create_sub_board store ~slug ~name ~description ~owner ?members ?access ()
-      |> Result.map (sub_board_for_reader ~reader)
+      |> Result.map (sub_board_saved ~reader)
 
 let get_sub_board ~reader ~sub_board_id =
   let store = backend () in
@@ -1396,4 +1400,4 @@ let delete_sub_board ~authorization ~sub_board_id =
 
 let update_sub_board ~reader ~sub_board_id ?name ?description ?members ?access () =
   let store = backend () in Board.update_sub_board store ~sub_board_id ?name ?description ?members ?access ()
-      |> Result.map (sub_board_for_reader ~reader)
+      |> Result.map (sub_board_saved ~reader)

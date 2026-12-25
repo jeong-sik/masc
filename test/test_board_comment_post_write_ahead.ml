@@ -687,7 +687,7 @@ let test_queued_post_uses_the_policy_before_append () =
   in
   check_denied_policy failure;
   check_no_posts ();
-  Alcotest.(check (list int)) "a refused post emits no fanout" [0; 0; 0]
+  Alcotest.(check (list int)) "only the policy update is announced" [0; 1; 0]
     (observations ());
   restart_board ();
   check_no_posts ();
@@ -732,7 +732,8 @@ let test_post_admission_defers_the_policy_update () =
   let post_id = Board.Post_id.to_string creation.post.id in
   Alcotest.(check int) "the admitted post has one WAL row" 1
     (List.length (post_rows ()));
-  Alcotest.(check (list int)) "the accepted post emits its fanout once" [1; 1; 0]
+  Alcotest.(check (list int)) "the accepted post and the policy update are each announced once"
+    [1; 2; 0]
     (observations ());
   check_denied_policy (post_refusal_exn (policy_post "admitted-policy"));
   Alcotest.(check int) "the later refusal appends nothing" 1
@@ -798,7 +799,7 @@ let test_new_restrictive_board_rechecks_a_queued_unknown_hearth () =
   in
   check_denied_policy failure;
   check_no_posts ();
-  Alcotest.(check (list int)) "the newly denied post emits no fanout" [0; 0; 0]
+  Alcotest.(check (list int)) "only the new board is announced" [0; 1; 0]
     (observations ());
   restart_board ();
   check_no_posts ();

@@ -447,10 +447,29 @@ let with_wiki_lock ~tool_name ~start_time ctx f : Tool_result.result =
        runtime_err ~tool_name ~start_time
          (sprintf "Wiki lock error: %s" (File_lock_eio.durable_lock_error_to_string error)))
 
-(* Page, then one log line, then the index, all under the wiki lock. The page
-   is already on disk when the other two are written, so a failure there is
-   reported as one: the caller learns that the page changed and which file did
-   not follow. *)
+(* It does not wait for a slow reader, so a writer sends it with the wiki lock
+   held. *)
+let announce_page_saved ~page ~revision =
+  match
+    Sse.broadcast_to ~about:Sse_about.Workspace Sse.Observers
+      (`Assoc
+        [ "type", `String "tui_v2_dataset_changed"
+        ; "dataset", `String "wiki"
+        ; "slug", `String page
+        ; "revision", `Int revision
+        ; "ts_unix", `Float (Time_compat.now ())
+        ])
+  with
+  | () -> ()
+  | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+  | exception exn ->
+    Log.Server.warn "wiki dataset broadcast skipped: %s" (Printexc.to_string exn)
+
+(* Page, then one log line, then the index, then the notice, all under the
+   wiki lock. The page is already on disk when the log and the index are
+   written, so a failure there is reported as one: the caller learns that the
+   page changed and which file did not follow. The notice goes out once the
+   page is in place, whatever fails after that. *)
 let media_refs_of_body ~base_path body =
   Wiki_link.page_media_references body |> Workspace_media.check_references ~base_path
 
@@ -460,6 +479,11 @@ let write_page ~tool_name ~start_time ctx ~path ~content ~body ~action ~revision
   =
   match Fs_compat.save_file_atomic_strict_staged path content with
   | Error failure ->
+    (match failure.Fs_compat.stage with
+     | Fs_compat.After_rename ->
+       invalidate_frontmatter_cache path;
+       announce_page_saved ~page ~revision
+     | Fs_compat.Before_rename -> ());
     runtime_err ~tool_name ~start_time
       (sprintf "Write error: %s" (Fs_compat.atomic_replace_failure_to_string failure))
   | Ok () ->
@@ -472,44 +496,50 @@ let write_page ~tool_name ~start_time ctx ~path ~content ~body ~action ~revision
         ~author:(author :> string)
         ~note:(note :> string)
     in
-    (match Wiki_journal.append_log ~wiki_root line with
-     | Error message ->
-       runtime_err ~tool_name ~start_time
-         (sprintf "%s, but its line could not be appended to log.md: %s" written message)
-     | Ok () ->
-       (match
-          Wiki_journal.write_index ~wiki_root (index_entries ~base_path:ctx.base_path)
-        with
-        | Error message ->
-          runtime_err ~tool_name ~start_time
-            (sprintf "%s, but index.md could not be rebuilt: %s" written message)
-        | Ok () ->
-          let media_refs, missing_media_refs =
-            media_refs_of_body ~base_path:ctx.base_path body
-          in
-          let message =
-            match media_refs, missing_media_refs with
-            | [], _ -> written
-            | refs, [] ->
-              sprintf "%s\nMedia refs (%d): %s" written (List.length refs)
-                (String.concat ", " refs)
-            | refs, missing ->
-              sprintf
-                "%s\nMedia refs (%d): %s\nWarning: missing media_refs not found in workspace media store: %s"
-                written (List.length refs) (String.concat ", " refs)
-                (String.concat ", " missing)
-          in
-          let result = text_ok ~tool_name ~start_time message in
-          match media_refs with
-          | [] -> result
-          | refs ->
-            Tool_result.with_metadata
-              (`Assoc
-                 [ "media_refs", `List (List.map (fun s -> `String s) refs)
-                 ; ( "missing_media_refs"
-                   , `List (List.map (fun s -> `String s) missing_media_refs) )
-                 ])
-              result))
+    let result =
+      (match Wiki_journal.append_log ~wiki_root line with
+       | Error message ->
+         runtime_err ~tool_name ~start_time
+           (sprintf "%s, but its line could not be appended to log.md: %s" written message)
+       | Ok () ->
+         (match
+            Result.bind
+              (read_index_entries ~base_path:ctx.base_path)
+              (Wiki_journal.write_index ~wiki_root)
+          with
+          | Error message ->
+            runtime_err ~tool_name ~start_time
+              (sprintf "%s, but index.md could not be rebuilt: %s" written message)
+          | Ok () ->
+            let media_refs, missing_media_refs =
+              media_refs_of_body ~base_path:ctx.base_path body
+            in
+            let message =
+              match media_refs, missing_media_refs with
+              | [], _ -> written
+              | refs, [] ->
+                sprintf "%s\nMedia refs (%d): %s" written (List.length refs)
+                  (String.concat ", " refs)
+              | refs, missing ->
+                sprintf
+                  "%s\nMedia refs (%d): %s\nWarning: missing media_refs not found in workspace media store: %s"
+                  written (List.length refs) (String.concat ", " refs)
+                  (String.concat ", " missing)
+            in
+            let result = text_ok ~tool_name ~start_time message in
+            match media_refs with
+            | [] -> result
+            | refs ->
+              Tool_result.with_metadata
+                (`Assoc
+                   [ "media_refs", `List (List.map (fun s -> `String s) refs)
+                   ; ( "missing_media_refs"
+                     , `List (List.map (fun s -> `String s) missing_media_refs) )
+                   ])
+                result))
+    in
+    announce_page_saved ~page ~revision;
+    result
 
 (* A field the schema does not offer but a caller sent anyway. *)
 let has_field args name =

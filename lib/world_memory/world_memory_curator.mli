@@ -47,8 +47,8 @@ val sync_wiki_and_artifacts_sync
 type t
 
 (** Spawn the single async World Curator daemon fiber under [sw].
-    [on_updated] is invoked on the Eio fiber after any committed digest change
-    (wired to {!Mcp_server_eio_resource.notify_world_memory_updated}). *)
+    [on_updated] is invoked on the Eio fiber after any committed digest change:
+    the server tells the MCP subscribers and the open screens there. *)
 val start
   :  sw:Eio.Switch.t
   -> base_path:string

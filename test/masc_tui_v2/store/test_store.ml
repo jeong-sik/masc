@@ -31584,7 +31584,7 @@ let () =
                                    file_name = "stale.toml";
                                    source_path = "stale.toml";
                                    source_text = "id = \"stale\"";
-                                   source_revision = String.make 64 'b';
+                                   source_revision = Agent_core_sha256.digest_string "read";
                                    desired_revision = None;
                                    valid = true;
                                    messages = [];

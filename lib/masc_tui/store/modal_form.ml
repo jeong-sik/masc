@@ -797,7 +797,7 @@ let inline_modal_for kind =
             secret = false;
           };
         ]
-    | Nav.Addon_decl_form { file_name; mode; _ } -> (
+    | Nav.Addon_decl_form { file_name; mode } -> (
         match mode with
         | `Create ->
             [
@@ -818,7 +818,7 @@ let inline_modal_for kind =
                 secret = false;
               };
             ]
-        | `Save ->
+        | `Save _ ->
             [
               {
                 Model.key = "source_text";

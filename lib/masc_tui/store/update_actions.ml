@@ -1454,7 +1454,7 @@ and execute_action ~now (m : Model.t) action =
                 then
                   Nav_forms.open_inline_modal m
                     (Nav.Addon_decl_form
-                       { file_name = "addon.toml"; mode = `Create; expected_source_revision = None })
+                       { file_name = "addon.toml"; mode = `Create })
                 else if
                   Nav.equal_workspace m.nav.workspace Nav.Runtime
                   && Nav.equal_runtime_tab m.runtime.active_tab

@@ -521,10 +521,9 @@ let test_streams_and_d4_elevations () =
       Cmd.Post_lane_addon_detach { instance_id = "web-1" };
       Cmd.Post_lane_addon_declaration_save
         {
-          mode = `Save;
+          mode = `Create;
           file_name = "web.toml";
           source_text = "[addon]";
-          expected_source_revision = None;
         };
     ]
   in

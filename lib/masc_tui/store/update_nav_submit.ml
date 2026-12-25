@@ -1509,37 +1509,20 @@ let submit_inline_modal ~now (m : Model.t) =
                         req = Cmd.Post_preset_create { name; description };
                       };
                   ] )
-          | Nav.Addon_decl_form
-                 { file_name = modal_fn; mode; expected_source_revision } ->
+          | Nav.Addon_decl_form { file_name = modal_fn; mode } ->
               let file_name =
                 match mode with
-                | `Save -> modal_fn
+                | `Save _ -> modal_fn
                 | `Create -> Modal_form.modal_field_value ~key:"file_name" modal
               in
               let source_text =
                 Modal_form.modal_field_raw_value ~key:"source_text" modal
               in
-              let cas_ok =
-                match mode with
-                | `Create -> true
-                | `Save -> (
-                    match expected_source_revision with
-                    | Some rev -> Wire_common.is_lowercase_sha256_hex rev
-                    | None -> false)
-              in
               if String.equal file_name "" || not (Filename.check_suffix file_name ".toml")
               then set_modal_error "file_name must end with .toml"
               else if String.equal (String.trim source_text) "" then
                 set_modal_error "source_text is required"
-              else if not cas_ok then
-                set_modal_error
-                  "Save requires a valid 64-hex expected_source_revision (reload declaration)"
               else
-                let rev_to_send =
-                  match mode with
-                  | `Create -> None
-                  | `Save -> expected_source_revision
-                in
                 ( mark_submitting m
                 , [
                     Cmd.Http_post
@@ -1547,12 +1530,7 @@ let submit_inline_modal ~now (m : Model.t) =
                         epoch = m.epoch;
                         req =
                           Cmd.Post_lane_addon_declaration_save
-                            {
-                              mode;
-                              file_name;
-                              source_text;
-                              expected_source_revision = rev_to_send;
-                            };
+                            { mode; file_name; source_text };
                       };
                   ] )
           | Nav.Addon_act_form { instance_id; expected_incarnation } -> (

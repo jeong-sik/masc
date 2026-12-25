@@ -10189,7 +10189,6 @@ let test_wave4_layer3_wire_codecs () =
     prep.skipped
 
 let test_wave4_layer4_wire_codecs () =
-  let valid_sha = String.make 64 'a' in
   let open Yojson.Safe.Util in
   let rd =
     expect_ok "decode_exact_lane_run_detail"
@@ -10247,15 +10246,17 @@ let test_wave4_layer4_wire_codecs () =
   (* 3. Lane Add-ons operator codecs *)
   let decl_create =
     Wire_lane_addons.encode_addon_declaration_save ~mode:`Create ~file_name:"demo.toml"
-      ~source_text:"id = \"demo\"" ~expected_source_revision:(Some valid_sha)
+      ~source_text:"id = \"demo\""
   in
   Alcotest.(check bool) "addon decl create omits expected_source_revision" true
     (decl_create |> member "expected_source_revision" = `Null);
+  let read_at = Agent_core_sha256.digest_string "id = \"read\"" in
   let decl_save =
-    Wire_lane_addons.encode_addon_declaration_save ~mode:`Save ~file_name:"demo.toml"
-      ~source_text:"id = \"demo\"" ~expected_source_revision:(Some valid_sha)
+    Wire_lane_addons.encode_addon_declaration_save ~mode:(`Save read_at) ~file_name:"demo.toml"
+      ~source_text:"id = \"demo\""
   in
-  Alcotest.(check string) "addon decl save includes valid sha" valid_sha
+  Alcotest.(check string) "addon decl save names the revision it was read at"
+    (Agent_core_sha256.to_hex read_at)
     (decl_save |> member "expected_source_revision" |> to_string);
   let act_body =
     Wire_lane_addons.encode_lane_addon_action ~instance_id:"inst-1"

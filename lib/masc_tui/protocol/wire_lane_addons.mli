@@ -128,17 +128,16 @@ type addon_declaration_document = {
   file_name : string;
   source_path : string;
   source_text : string;
-  source_revision : string;
+  source_revision : Agent_core_sha256.t;
   desired_revision : string option;
   valid : bool;
   messages : string list;
 }
 
 val encode_addon_declaration_save :
-  mode:[ `Create | `Save ] ->
+  mode:[ `Create | `Save of Agent_core_sha256.t ] ->
   file_name:string ->
   source_text:string ->
-  expected_source_revision:string option ->
   Yojson.Safe.t
 
 val decode_addon_declaration_document :

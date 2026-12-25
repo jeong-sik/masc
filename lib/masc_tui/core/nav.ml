@@ -139,8 +139,8 @@ type inline_action_kind =
   | Preset_create_form
   | Addon_decl_form of {
       file_name : string;
-      mode : [ `Create | `Save ];
-      expected_source_revision : string option;
+      mode : [ `Create | `Save of Agent_core_sha256.t ];
+          (** [`Save] holds the source revision the declaration was read at. *)
     }
   | Addon_act_form of {
       instance_id : string;
@@ -644,10 +644,9 @@ let equal_inline_action_kind a b =
     | Addon_decl_form x, Addon_decl_form y ->
         String.equal x.file_name y.file_name
         && (match (x.mode, y.mode) with
-           | `Create, `Create | `Save, `Save -> true
-           | `Create, `Save | `Save, `Create -> false)
-        && Option.equal String.equal x.expected_source_revision
-             y.expected_source_revision
+           | `Create, `Create -> true
+           | `Save x, `Save y -> Agent_core_sha256.equal x y
+           | `Create, `Save _ | `Save _, `Create -> false)
     | Addon_act_form x, Addon_act_form y ->
         String.equal x.instance_id y.instance_id
         && String.equal x.expected_incarnation y.expected_incarnation

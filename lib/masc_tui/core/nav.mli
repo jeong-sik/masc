@@ -145,8 +145,8 @@ type inline_action_kind =
   | Preset_create_form
   | Addon_decl_form of {
       file_name : string;
-      mode : [ `Create | `Save ];
-      expected_source_revision : string option;
+      mode : [ `Create | `Save of Agent_core_sha256.t ];
+          (** [`Save] holds the source revision the declaration was read at. *)
     }
   | Addon_act_form of {
       instance_id : string;

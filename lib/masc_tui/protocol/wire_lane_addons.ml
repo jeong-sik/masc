@@ -418,28 +418,28 @@ type addon_declaration_document = {
   file_name : string;
   source_path : string;
   source_text : string;
-  source_revision : string;
+  source_revision : Agent_core_sha256.t;
   desired_revision : string option;
   valid : bool;
   messages : string list;
 }
 
-let encode_addon_declaration_save ~mode ~file_name ~source_text
-    ~expected_source_revision =
-  let base =
-    [
-      ( "mode"
-      , `String (match mode with `Create -> "create" | `Save -> "save") );
-      ("file_name", `String (String.trim file_name));
-      ("source_text", `String source_text);
-    ]
+let encode_addon_declaration_save ~mode ~file_name ~source_text =
+  let mode, revision =
+    match mode with
+    | `Create -> ("create", [])
+    | `Save revision ->
+        ( "save"
+        , [ ( "expected_source_revision"
+            , `String (Agent_core_sha256.to_hex revision) ) ] )
   in
-  let rev_field =
-    match (mode, expected_source_revision) with
-    | `Save, Some rev -> [ ("expected_source_revision", `String (String.trim rev)) ]
-    | `Create, _ | `Save, None -> []
-  in
-  `Assoc (base @ rev_field)
+  `Assoc
+    ([
+       ("mode", `String mode);
+       ("file_name", `String (String.trim file_name));
+       ("source_text", `String source_text);
+     ]
+    @ revision)
 
 let decode_addon_declaration_document json =
   let* _, body = unwrap_v2_or_raw json in
@@ -451,7 +451,12 @@ let decode_addon_declaration_document json =
   let* file_name = required_nonblank_string doc "file_name" in
   let* source_path = required_nonblank_string doc "source_path" in
   let* source_text = required_string_field doc "source_text" in
-  let* source_revision = required_nonblank_string doc "source_revision" in
+  let* revision = required_nonblank_string doc "source_revision" in
+  let* source_revision =
+    Agent_core_sha256.of_hex revision
+    |> Result.map_error (fun error ->
+           "source_revision: " ^ Agent_core_sha256.hex_error_to_string error)
+  in
   let desired_revision =
     match optional_nonblank_string doc "desired_revision" with
     | Ok v -> v

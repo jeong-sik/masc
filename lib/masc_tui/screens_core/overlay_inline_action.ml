@@ -214,9 +214,9 @@ let inline_action_title ~lang (kind : Nav.inline_action_kind) =
            ~en:("Prompt Override · " ^ key))
   | Nav.Preset_create_form ->
       Say.resolve lang (Say.make ~ko:"새 프리셋 생성" ~en:"Create Prompt Preset")
-  | Nav.Addon_decl_form { file_name; mode; _ } ->
+  | Nav.Addon_decl_form { file_name; mode } ->
       let m_ko, m_en =
-        match mode with `Create -> ("생성", "Create") | `Save -> ("편집", "Edit")
+        match mode with `Create -> ("생성", "Create") | `Save _ -> ("편집", "Edit")
       in
       Say.resolve lang
         (Say.make

@@ -145,12 +145,7 @@ let addon ~now (m : Model.t) (act : Slash.addon_action) =
         ] )
   | Slash.Addon_decl_new file_name ->
       Nav_forms.open_inline_modal m
-        (Nav.Addon_decl_form
-           {
-             file_name;
-             mode = `Create;
-             expected_source_revision = None;
-           })
+        (Nav.Addon_decl_form { file_name; mode = `Create })
   | Slash.Addon_slice { run_id; lane_id } ->
       (* A lane is `<instance>/<lane>`; a word without the slash is an instance. *)
       let instance_id, lane_id =

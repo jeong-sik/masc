@@ -410,8 +410,7 @@ let lane_addon_declaration ~now ~source_path
             Nav.Addon_decl_form
               {
                 file_name = doc.file_name;
-                mode = `Save;
-                expected_source_revision = Some doc.source_revision;
+                mode = `Save doc.source_revision;
               }
           in
           let base_modal = Modal_form.inline_modal_for modal_kind in

@@ -569,10 +569,9 @@ type post_request =
   | Post_preset_delete of { name : string }
   (* Lane Add-ons & Browser Operator *)
   | Post_lane_addon_declaration_save of {
-      mode : [ `Create | `Save ];
+      mode : [ `Create | `Save of Agent_core_sha256.t ];
       file_name : string;
       source_text : string;
-      expected_source_revision : string option;
     }
   | Post_lane_addon_observe of { instance_id : string }
   | Post_lane_addon_retain of { instance_id : string }

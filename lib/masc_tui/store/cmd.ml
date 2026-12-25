@@ -546,10 +546,9 @@ type post_request =
   | Post_preset_restore of { name : string }
   | Post_preset_delete of { name : string }
   | Post_lane_addon_declaration_save of {
-      mode : [ `Create | `Save ];
+      mode : [ `Create | `Save of Agent_core_sha256.t ];
       file_name : string;
       source_text : string;
-      expected_source_revision : string option;
     }
   | Post_lane_addon_observe of { instance_id : string }
   | Post_lane_addon_retain of { instance_id : string }
@@ -1404,10 +1403,8 @@ let post_request_body = function
       Wire_presets.encode_preset_save ~name ~description
   | Post_preset_restore { name } | Post_preset_delete { name } ->
       Wire_presets.encode_preset_name ~name
-  | Post_lane_addon_declaration_save
-      { mode; file_name; source_text; expected_source_revision } ->
+  | Post_lane_addon_declaration_save { mode; file_name; source_text } ->
       Wire_lane_addons.encode_addon_declaration_save ~mode ~file_name ~source_text
-        ~expected_source_revision
   | Post_lane_addon_observe { instance_id }
   | Post_lane_addon_retain { instance_id } ->
       Wire_lane_addons.encode_lane_addon_detach ~instance_id

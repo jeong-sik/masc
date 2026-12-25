@@ -1027,7 +1027,8 @@ let initialize_owner_state_blocking
     raise
       (Owner_initialization_failed
          (Startup_path_guard_rejected path_diagnostics));
-  (* Beside the steps below, with the cores that the executor pools get later. *)
+  (* Beside the steps below, with the cores that the executor pools get later. It
+     only reads: a step below can still refuse the start. *)
   let evidence_sweep =
     Server_lane_evidence_sweep.start
       ~sw

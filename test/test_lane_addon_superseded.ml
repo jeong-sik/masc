@@ -490,6 +490,18 @@ let test_gc_ends_where_it_is_told_to () =
     Alcotest.(check bool) "a sweep that may go on ends well" true (Result.is_ok swept);
     Alcotest.(check bool) "and deletes the file" false (Sys.file_exists path))
 
+(* A server start chooses before it knows whether it goes on. *)
+let test_gc_choosing_deletes_nothing () =
+  with_temp_root "lane-retained-gc-choose-" (fun root ->
+    let path = write_text ~root ("evidence/aa/" ^ make_digest "aa" '1' ^ ".json") "{}" in
+    set_mtime path 1.0;
+    match Gc.choose ~domains:1 ~lane_addons_root:root () with
+    | Error detail -> Alcotest.fail detail
+    | Ok chosen ->
+      Alcotest.(check bool) "the chosen file is still there" true (Sys.file_exists path);
+      Alcotest.(check bool) "deleting ends well" true (Result.is_ok (Gc.delete chosen));
+      Alcotest.(check bool) "and takes the file" false (Sys.file_exists path))
+
 (* Evidence that is read through the store moves from the area into its shard.
    Whenever that happens during a sweep, what the evidence names stays. *)
 let test_gc_keeps_what_moving_evidence_names () =
@@ -563,5 +575,6 @@ let () =
             test_prune_unclaimed_native_state;
           Alcotest.test_case "ends at the file where it is told to" `Quick
             test_gc_ends_where_it_is_told_to;
+          Alcotest.test_case "choosing deletes nothing" `Quick test_gc_choosing_deletes_nothing;
           Alcotest.test_case "evidence that moves during the sweep" `Quick
             test_gc_keeps_what_moving_evidence_names ] ) ]

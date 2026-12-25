@@ -25,6 +25,13 @@ type retained_file = {
 (* A retained file as it is on disk, and the digests that are written in it. *)
 type inspected = { file : retained_file; stat : Unix.stats; names : string list }
 
+type chosen = {
+  forgotten : inspected list;
+  kept : int;
+  just_written : int;
+  quiet : Unix.stats -> bool;
+}
+
 let evidence_directory = "evidence"
 let sequences_directory = Lane_addon_store.sequences_directory
 let native_state_directory = Lane_addon_worker_state.native_state_directory
@@ -298,7 +305,7 @@ let inspect ~buffer inspected file =
       | Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK ->
           Error (Printf.sprintf "%s: refusing non-regular file in retained store" file.path))
 
-let sweep_unreachable ?(now = Unix.gettimeofday ()) ?(in_flight_grace_sec = 300.0)
+let choose ?(now = Unix.gettimeofday ()) ?(in_flight_grace_sec = 300.0)
     ?(domains = Domain.recommended_domain_count ()) ?(go_on = fun () -> Ok ())
     ~lane_addons_root () =
   if not (Float.is_finite now) then Error "now must be finite"
@@ -333,96 +340,104 @@ let sweep_unreachable ?(now = Unix.gettimeofday ()) ?(in_flight_grace_sec = 300.
         Hashtbl.replace named_in file.digest (List.rev_append names (names_of file.digest)))
       inspected;
     (* Phase 3: the proved rule says which files go. Validate every file that
-       no record leads to before unlinking any, so safety errors fail closed
+       no record leads to before any is unlinked, so safety errors fail closed
        with zero deletions. *)
     let quiet (stat : Unix.stats) = now -. stat.st_mtime >= in_flight_grace_sec in
     let euid = Unix.geteuid () in
-    let* kept_files, just_written, forgotten =
+    let* kept, just_written, forgotten =
       List.fold_left
         (fun counted (one, (verdict : Reference_sweep_laws.verdict)) ->
-          let* kept_files, just_written, forgotten = counted in
+          let* kept, just_written, forgotten = counted in
           match verdict with
-          | Named -> Ok (kept_files + 1, just_written, forgotten)
+          | Named -> Ok (kept + 1, just_written, forgotten)
           | Just_written ->
               let* () = validate_removable_file ~euid one.file.path one.stat in
-              Ok (kept_files, just_written + 1, forgotten)
+              Ok (kept, just_written + 1, forgotten)
           | Forgotten ->
               let* () = validate_removable_file ~euid one.file.path one.stat in
-              Ok (kept_files, just_written, one :: forgotten))
+              Ok (kept, just_written, one :: forgotten))
         (Ok (0, 0, []))
         (Reference_sweep_laws.verdicts Names.empty Names.mem Names.add
            (fun one -> one.file.digest)
            (fun one -> quiet one.stat)
            names_of inspected (Names.elements named))
     in
-    (* Phase 4: unlink the validated files and re-check identity and grace
-       right before unlink to guard against concurrent swaps. *)
-    let protected_in_flight = ref just_written in
-    let deleted_evidence_files = ref 0 in
-    let deleted_sequence_files = ref 0 in
-    let deleted_bytes = ref 0L in
-    let touched_shards = Hashtbl.create 32 in
-    let* () =
-      List.fold_left
-        (fun acc { file; stat = expected; names = _ } ->
-          let* () = acc in
-          let* () = go_on () in
-          let* stat = lstat file.path in
-          match stat with
-          | None -> Ok ()
-          | Some stat ->
-              let* () = validate_removable_file ~euid file.path stat in
-              if not (same_identity expected stat) then
-                Error
-                  (Printf.sprintf "%s: retained file identity changed before unlink" file.path)
-              else if not (quiet stat) then (
-                incr protected_in_flight;
-                Ok ())
-              else
-                match Unix.unlink file.path with
-                | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok ()
-                | exception Unix.Unix_error (err, _, _) ->
-                    Error (Printf.sprintf "unlink %s: %s" file.path (Unix.error_message err))
-                | () ->
-                    (match file.area with
-                     | Evidence -> incr deleted_evidence_files
-                     | Sequences -> incr deleted_sequence_files);
-                    deleted_bytes := Int64.add !deleted_bytes (Int64.of_int expected.Unix.st_size);
-                    (match file.shard_dir with
-                     | Some shard_dir -> Hashtbl.replace touched_shards shard_dir ()
-                     | None -> ());
-                    Ok ())
-        (Ok ()) forgotten
-    in
-    (* Phase 5: prune shard subdirectories that became empty after unlinking. *)
-    let pruned_shard_dirs = ref 0 in
-    let shard_list =
-      Hashtbl.fold (fun shard_dir () acc -> shard_dir :: acc) touched_shards []
-      |> List.sort String.compare
-    in
-    let* () =
-      List.fold_left
-        (fun acc shard_dir ->
-          let* () = acc in
-          match Unix.rmdir shard_dir with
-          | () ->
-              incr pruned_shard_dirs;
-              Ok ()
-          | exception Unix.Unix_error ((Unix.ENOTEMPTY | Unix.ENOENT | Unix.EEXIST), _, _) ->
-              Ok ()
-          | exception Unix.Unix_error (err, _, _) ->
-              Error (Printf.sprintf "rmdir %s: %s" shard_dir (Unix.error_message err)))
-        (Ok ()) shard_list
-    in
-    Ok
-      {
-        kept_files;
-        protected_in_flight = !protected_in_flight;
-        deleted_evidence_files = !deleted_evidence_files;
-        deleted_sequence_files = !deleted_sequence_files;
-        deleted_bytes = !deleted_bytes;
-        pruned_shard_dirs = !pruned_shard_dirs;
-      }
+    Ok { forgotten; kept; just_written; quiet }
+
+let delete ?(go_on = fun () -> Ok ()) { forgotten; kept = kept_files; just_written; quiet } =
+  let euid = Unix.geteuid () in
+  (* Phase 4: unlink the validated files and re-check identity and grace
+     right before unlink to guard against concurrent swaps. *)
+  let protected_in_flight = ref just_written in
+  let deleted_evidence_files = ref 0 in
+  let deleted_sequence_files = ref 0 in
+  let deleted_bytes = ref 0L in
+  let touched_shards = Hashtbl.create 32 in
+  let* () =
+    List.fold_left
+      (fun acc { file; stat = expected; names = _ } ->
+        let* () = acc in
+        let* () = go_on () in
+        let* stat = lstat file.path in
+        match stat with
+        | None -> Ok ()
+        | Some stat ->
+            let* () = validate_removable_file ~euid file.path stat in
+            if not (same_identity expected stat) then
+              Error
+                (Printf.sprintf "%s: retained file identity changed before unlink" file.path)
+            else if not (quiet stat) then (
+              incr protected_in_flight;
+              Ok ())
+            else
+              match Unix.unlink file.path with
+              | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok ()
+              | exception Unix.Unix_error (err, _, _) ->
+                  Error (Printf.sprintf "unlink %s: %s" file.path (Unix.error_message err))
+              | () ->
+                  (match file.area with
+                   | Evidence -> incr deleted_evidence_files
+                   | Sequences -> incr deleted_sequence_files);
+                  deleted_bytes := Int64.add !deleted_bytes (Int64.of_int expected.Unix.st_size);
+                  (match file.shard_dir with
+                   | Some shard_dir -> Hashtbl.replace touched_shards shard_dir ()
+                   | None -> ());
+                  Ok ())
+      (Ok ()) forgotten
+  in
+  (* Phase 5: prune shard subdirectories that became empty after unlinking. *)
+  let pruned_shard_dirs = ref 0 in
+  let shard_list =
+    Hashtbl.fold (fun shard_dir () acc -> shard_dir :: acc) touched_shards []
+    |> List.sort String.compare
+  in
+  let* () =
+    List.fold_left
+      (fun acc shard_dir ->
+        let* () = acc in
+        match Unix.rmdir shard_dir with
+        | () ->
+            incr pruned_shard_dirs;
+            Ok ()
+        | exception Unix.Unix_error ((Unix.ENOTEMPTY | Unix.ENOENT | Unix.EEXIST), _, _) ->
+            Ok ()
+        | exception Unix.Unix_error (err, _, _) ->
+            Error (Printf.sprintf "rmdir %s: %s" shard_dir (Unix.error_message err)))
+      (Ok ()) shard_list
+  in
+  Ok
+    {
+      kept_files;
+      protected_in_flight = !protected_in_flight;
+      deleted_evidence_files = !deleted_evidence_files;
+      deleted_sequence_files = !deleted_sequence_files;
+      deleted_bytes = !deleted_bytes;
+      pruned_shard_dirs = !pruned_shard_dirs;
+    }
+
+let sweep_unreachable ?now ?in_flight_grace_sec ?domains ?go_on ~lane_addons_root () =
+  let* chosen = choose ?now ?in_flight_grace_sec ?domains ?go_on ~lane_addons_root () in
+  delete ?go_on chosen
 
 let rec verify_owned_subtree ~euid path =
   match Unix.lstat path with

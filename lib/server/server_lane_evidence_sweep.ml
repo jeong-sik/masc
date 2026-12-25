@@ -1,6 +1,8 @@
 type running =
-  { swept : ((Lane_addon_retained_gc.report, string) result * float) Eio.Promise.or_exn
+  { chosen : ((Lane_addon_retained_gc.chosen, string) result * float) Eio.Promise.or_exn
   ; awaited : bool Atomic.t  (* [finish] waits for the sweep. *)
+  ; go_on : unit -> (unit, string) result
+  ; on_own_domain : 'a. (unit -> 'a) -> 'a
   }
 
 let start ~sw ~domain_mgr ~domains ~base_path =
@@ -12,24 +14,33 @@ let start ~sw ~domain_mgr ~domains ~base_path =
     if Atomic.get awaited then Startup_progress.beat ();
     if Shutdown.is_shutting_down_global () then Error "the server is stopping" else Ok ()
   in
-  let sweep () =
+  let choose () =
     let started = Unix.gettimeofday () in
-    let swept =
-      Lane_addon_retained_gc.sweep_unreachable ~domains ~go_on ~lane_addons_root ()
-    in
-    swept, Unix.gettimeofday () -. started
+    let chosen = Lane_addon_retained_gc.choose ~domains ~go_on ~lane_addons_root () in
+    chosen, Unix.gettimeofday () -. started
   in
-  (* On a domain of its own: the sweep blocks on the file system from its first
-     line to its last. *)
-  { swept = Eio.Fiber.fork_promise ~sw (fun () -> Eio.Domain_manager.run_raw domain_mgr sweep)
+  (* The sweep blocks on the file system from its first line to its last. *)
+  let on_own_domain work = Eio.Domain_manager.run_raw domain_mgr work in
+  { chosen = Eio.Fiber.fork_promise ~sw (fun () -> on_own_domain choose)
   ; awaited
+  ; go_on
+  ; on_own_domain
   }
 ;;
 
-let finish { swept; awaited } =
+let finish { chosen; awaited; go_on; on_own_domain } =
   Atomic.set awaited true;
   let asked = Unix.gettimeofday () in
-  match Eio.Promise.await_exn swept with
+  let swept () =
+    let chosen, chose_s = Eio.Promise.await_exn chosen in
+    let deleting = Unix.gettimeofday () in
+    let swept =
+      Result.bind chosen (fun chosen ->
+        on_own_domain (fun () -> Lane_addon_retained_gc.delete ~go_on chosen))
+    in
+    swept, chose_s +. (Unix.gettimeofday () -. deleting)
+  in
+  match swept () with
   | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
   | exception exn ->
     Log.Server.warn "[Startup] lane evidence sweep raised: %s" (Printexc.to_string exn)

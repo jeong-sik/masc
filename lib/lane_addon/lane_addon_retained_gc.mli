@@ -23,6 +23,23 @@ type report = {
   pruned_shard_dirs : int;
 }
 
+type chosen
+(** The files that go, and what was counted while they were chosen. *)
+
+val choose :
+  ?now:float ->
+  ?in_flight_grace_sec:float ->
+  ?domains:int ->
+  ?go_on:(unit -> (unit, string) result) ->
+  lane_addons_root:string ->
+  unit ->
+  (chosen, string) result
+(** Phases 1–3 of {!sweep_unreachable}. Only reads. *)
+
+val delete : ?go_on:(unit -> (unit, string) result) -> chosen -> (report, string) result
+(** Phases 4 and 5 of {!sweep_unreachable}. No record may be written between
+    {!choose} and the end of this. *)
+
 val sweep_unreachable :
   ?now:float ->
   ?in_flight_grace_sec:float ->
@@ -31,7 +48,7 @@ val sweep_unreachable :
   lane_addons_root:string ->
   unit ->
   (report, string) result
-(** Walk every top-level entry below [lane_addons_root] except [evidence],
+(** {!choose}, then {!delete}: walk every top-level entry below [lane_addons_root] except [evidence],
     [sequences], and [native-state] to collect 64-lowercase-hex SHA-256
     substrings, close them transitively through matching JSON files in
     [evidence/] and [sequences/] (both sharded and flat layouts), then delete

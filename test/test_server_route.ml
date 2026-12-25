@@ -745,31 +745,37 @@ let persist_keeper_meta config name =
   | Error detail -> failf "keeper meta write: %s" detail
 ;;
 
-(* A turn row changes the cost window's answer, and the read the announcement
-   starts counts it. *)
-let test_keeper_costs_follow_the_row_write () =
-  with_authentication @@ fun ~base_path ~fx:_ ~clock ->
-  let config = Workspace.default_config base_path in
-  let keeper = "alpha" in
-  persist_keeper_meta config keeper;
-  let total_turns () =
-    match Dashboard_http_keeper_feeds.keeper_costs ~config ~window_minutes:1440 with
-    | Error detail -> failf "the cost read failed: %s" detail
-    | Ok costs ->
-      List.fold_left
-        (fun turns (row : Keeper_cost_view.keeper_row) -> turns + row.sample_count)
-        0 costs.Keeper_cost_view.keepers
-  in
+let cost_turn_row () =
+  `Assoc
+    (Keeper_metrics_record.fields Keeper_metrics_record.Turn
+     @ [ "ts_unix", `Float (Unix.gettimeofday () -. 1.0)
+       ; "channel", `String "turn"
+       ; "cost_usd", `Float 0.5
+       ; "latency_ms", `Int 100
+       ; ( "usage"
+         , `Assoc
+             [ "input_tokens", `Int 3; "output_tokens", `Int 2; "total_tokens", `Int 5 ] )
+       ])
+;;
+
+let cost_window_turns config =
+  match Dashboard_http_keeper_feeds.keeper_costs ~config ~window_minutes:1440 with
+  | Error detail -> failf "the cost read failed: %s" detail
+  | Ok costs ->
+    List.fold_left
+      (fun turns (row : Keeper_cost_view.keeper_row) -> turns + row.sample_count)
+      0 costs.Keeper_cost_view.keepers
+;;
+
+(* [f] with the number of times the Keeper cost window was announced. *)
+let with_cost_announcements ~id f =
   let announced = ref 0 in
-  let id = "keeper-costs-follow-the-row-write" in
-  Eio.Switch.run @@ fun sw ->
   Fun.protect
     ~finally:(fun () ->
       Sse.unsubscribe_external id;
       Keeper_types_support.install_cost_row_written_observer (fun ~base_path:_ -> ());
       Dashboard_http_keeper_feeds.install_keeper_costs_kept_observer (fun ~base_path:_ -> ()))
   @@ fun () ->
-  Server_keeper_cost_broadcast.install ~sw ~clock ~config;
   Sse.subscribe_external ~may_read:(fun _ -> true) ~id
     ~callback:(fun (event : Sse.external_event) ->
       match event.ext_payload with
@@ -782,22 +788,81 @@ let test_keeper_costs_follow_the_row_write () =
          | Ok _ | Error _ -> ())
       | _ -> ())
     ();
-  check int "no turn before the write" 0 (total_turns ());
+  f announced
+;;
+
+(* A turn row changes the cost window's answer, and the read the announcement
+   starts counts it. *)
+let test_keeper_costs_follow_the_row_write () =
+  with_authentication @@ fun ~base_path ~fx:_ ~clock ->
+  let config = Workspace.default_config base_path in
+  let keeper = "alpha" in
+  persist_keeper_meta config keeper;
+  Eio.Switch.run @@ fun sw ->
+  with_cost_announcements ~id:"keeper-costs-follow-the-row-write" @@ fun announced ->
+  Server_keeper_cost_broadcast.install ~sw ~clock ~config;
+  check int "no turn before the write" 0 (cost_window_turns config);
   check int "a read announces nothing" 0 !announced;
-  let row =
-    Keeper_metrics_record.fields Keeper_metrics_record.Turn
-    @ [ "ts_unix", `Float (Unix.gettimeofday () -. 1.0)
-      ; "channel", `String "turn"
-      ; "cost_usd", `Float 0.5
-      ; "latency_ms", `Int 100
-      ; ( "usage"
-        , `Assoc
-            [ "input_tokens", `Int 3; "output_tokens", `Int 2; "total_tokens", `Int 5 ] )
-      ]
-  in
-  Keeper_types_support.append_keeper_metrics config keeper (`Assoc row);
+  Keeper_types_support.append_keeper_metrics config keeper (cost_turn_row ());
   check int "the write is announced once" 1 !announced;
-  check int "the read after the write counts the turn" 1 (total_turns ())
+  check int "the read after the write counts the turn" 1 (cost_window_turns config)
+;;
+
+(* Says what [read] answers to its first, second, ... reading. A sleep on it
+   never ends. *)
+module Scripted_clock = struct
+  type t = { mutable readings : int; read : int -> float }
+  type time = float
+
+  let now t =
+    t.readings <- t.readings + 1;
+    t.read t.readings
+  ;;
+
+  let sleep_until (_ : t) (_ : time) = Eio.Fiber.await_cancel ()
+end
+
+(* The watcher takes the time, then looks for the next row to leave. Here a
+   read keeps rows and that row leaves before the look is over, so the wait
+   ends at the read and the row is already gone. *)
+let test_keeper_costs_announce_a_row_that_left_during_the_look () =
+  with_authentication @@ fun ~base_path ~fx:_ ~clock:_ ->
+  let config = Workspace.default_config base_path in
+  let keeper = "alpha" in
+  persist_keeper_meta config keeper;
+  let keep_a_new_row () =
+    Keeper_types_support.append_keeper_metrics config keeper (cost_turn_row ());
+    ignore (cost_window_turns config : int)
+  in
+  keep_a_new_row ();
+  let started = Unix.gettimeofday () in
+  let leaves =
+    match
+      Dashboard_http_keeper_feeds.keeper_costs_next_change ~base_path:config.base_path
+        ~now:started
+    with
+    | Some at -> at
+    | None -> fail "the kept row has a time it leaves"
+  in
+  Eio.Switch.run @@ fun sw ->
+  with_cost_announcements ~id:"keeper-costs-left-during-the-look" @@ fun announced ->
+  let read_again, set_read_again = Eio.Promise.create () in
+  let clock : float Eio.Time.clock_ty Eio.Resource.t =
+    let read = function
+      | 1 ->
+        keep_a_new_row ();
+        announced := 0;
+        started
+      | _ ->
+        ignore (Eio.Promise.try_resolve set_read_again () : bool);
+        leaves
+    in
+    Eio.Resource.T
+      ({ Scripted_clock.readings = 0; read }, Eio.Time.Pi.clock (module Scripted_clock))
+  in
+  Server_keeper_cost_broadcast.install ~sw ~clock ~config;
+  Eio.Promise.await read_again;
+  check int "the row that left is announced" 1 !announced
 ;;
 
 let test_memprof_numeric_routes_preserve_operator_read_authority () =
@@ -1471,6 +1536,8 @@ let () =
             test_operator_account_usage_routes_are_admin_only
         ; test_case "Keeper costs follow a row written to the ledger" `Quick
             test_keeper_costs_follow_the_row_write
+        ; test_case "Keeper costs announce a row that left during the look" `Quick
+            test_keeper_costs_announce_a_row_that_left_during_the_look
         ; test_case "numeric memprof routes preserve operator read authority" `Quick
             test_memprof_numeric_routes_preserve_operator_read_authority
         ; test_case "numeric memprof wire and selective stacks" `Quick test_memprof_counter_wire_and_selective_stacks

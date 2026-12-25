@@ -42,7 +42,15 @@ let install ~sw ~clock ~(config : Workspace.config) =
           if Eio.Stream.is_empty wake then Eio.Stream.add wake ()));
   Eio.Fiber.fork_daemon ~sw (fun () ->
     let rec watch () =
-      (match next_change ~base_path:config.base_path ~after:(Eio.Time.now clock) with
+      (* Goes over every kept row, each time one row leaves. A reading kept
+         meanwhile stays in [wake], so the wait below ends at once. *)
+      let after = Eio.Time.now clock in
+      let next =
+        Pool_work.submit
+          (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
+             next_change ~base_path:config.base_path ~after))
+      in
+      (match next with
        | None -> Eio.Stream.take wake
        | Some at ->
          (match
@@ -54,7 +62,9 @@ let install ~sw ~clock ~(config : Workspace.config) =
                 Eio.Time.sleep_until clock at;
                 `Left_window)
           with
-          | `Kept_rows_changed -> ()
+          (* The row can have left while the job above waited for a worker, and
+             the next look counts only rows still to leave. *)
+          | `Kept_rows_changed -> if at <= Eio.Time.now clock then announce ()
           | `Left_window -> announce ()));
       watch ()
     in

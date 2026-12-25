@@ -12,15 +12,22 @@ let data_table_page_size = 100
 
 (* Slack does not say which unit its limits count. A character past the
    Basic Multilingual Plane, such as most emoji, is one code point and two
-   UTF-16 units, so counting UTF-16 units keeps a name within the limit
-   under either reading. A refused chart would fail the whole answer. *)
-let utf_16_units text =
+   UTF-16 units, so counting UTF-16 units keeps a text within the limit
+   under either reading. A refused block would fail the whole answer. *)
+let character_units uchar = if Uchar.to_int uchar > 0xFFFF then 2 else 1
+
+(* The byte where the first [limit] units of [text] end, and their number. *)
+let first_units ~limit text =
   let rec walk pos count =
-    if pos >= String.length text then count
+    if pos >= String.length text then pos, count
     else
       let decoded = String.get_utf_8_uchar text pos in
-      let units = if Uchar.to_int (Uchar.utf_decode_uchar decoded) > 0xFFFF then 2 else 1 in
-      walk (pos + Int.max 1 (Uchar.utf_decode_length decoded)) (count + units)
+      let next = count + character_units (Uchar.utf_decode_uchar decoded) in
+      if next > limit then pos, count
+      else walk (pos + Uchar.utf_decode_length decoded) next
   in
   walk 0 0
 ;;
+
+let utf_16_units text = snd (first_units ~limit:max_int text)
+let cut ~limit text = String.sub text 0 (fst (first_units ~limit text))

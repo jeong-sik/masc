@@ -20,13 +20,13 @@ let compose ~base_path ~keeper (address : D.address) raw =
       Keeper_secret_redaction.redact_text secrets text
       |> Observability_redact.redact_text |> String.trim in
     let* () = check (text <> "") "the answer is empty without its secrets" in
-    let wire, limit = match address.route with
+    let wire, fits = match address.route with
       | Slack _ ->
-        Keeper_chat_slack_text.markdown_of_text ~mentionable:[address.speaker] text,
-        Slack_limits.markdown_text_chars
-      | Discord _ -> text, Discord_rest_client.message_content_limit in
-    let* () = check (String_util.utf8_length wire <= limit)
-        "the answer does not fit in one message" in
+        let wire = Keeper_chat_slack_text.markdown_of_text ~mentionable:[address.speaker] text in
+        wire, Slack_limits.utf_16_units wire <= Slack_limits.markdown_text_chars
+      | Discord _ ->
+        text, String_util.utf8_length text <= Discord_rest_client.message_content_limit in
+    let* () = check fits "the answer does not fit in one message" in
     Ok (text, wire)
 ;;
 

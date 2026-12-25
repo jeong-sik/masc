@@ -1,7 +1,16 @@
 (** Slack wire limits shared by generated messages and explicitly authored
-    Block Kit. Plain message text uses Unicode code points. Charts and
-    tables use UTF-16 units and button values use bytes to stay within
-    the platform limits. *)
+    Block Kit. Slack's pages say "characters" and not which unit, and most
+    emoji are one code point and two UTF-16 units.
+
+    Text that masc cuts or draws by itself is counted in UTF-16 units
+    ({!utf_16_units}, {!cut}), the larger number, so it fits whichever unit
+    Slack means. So is every chart and table.
+
+    A check that can only refuse counts other text in code points
+    ([String_util.utf8_length]), the smaller number: it also reads posts that
+    were approved earlier, questions already in Slack and messages that Slack
+    took, and must not turn one of them away for the larger number. Button
+    values are counted in bytes. *)
 
 val session_title_chars : int
 (** Shared by initial titles and explicit renames.
@@ -34,6 +43,12 @@ val data_table_page_size : int
     https://docs.slack.dev/reference/block-kit/blocks/table-block/
     https://docs.slack.dev/reference/block-kit/blocks/data-table-block/ *)
 
+val character_units : Uchar.t -> int
+(** The UTF-16 units of one character: 1 or 2. *)
+
 val utf_16_units : string -> int
-(** Keep the existing conservative counting policy on generated tables
-    and charts when checking explicitly authored ones. *)
+(** The UTF-16 units of a whole text. *)
+
+val cut : limit:int -> string -> string
+(** The first characters of a text, up to [limit] UTF-16 units. A character is
+    never cut in half. *)

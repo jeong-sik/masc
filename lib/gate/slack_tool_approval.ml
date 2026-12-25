@@ -139,7 +139,7 @@ let section_block mrkdwn_text =
     ; ( "text"
       , `Assoc
           [ "type", `String "mrkdwn"
-          ; "text", `String (truncate_codepoints ~limit:Slack_limits.section_text_chars mrkdwn_text)
+          ; "text", `String (Slack_limits.cut ~limit:Slack_limits.section_text_chars mrkdwn_text)
           ] )
     ]
 

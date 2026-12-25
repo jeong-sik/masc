@@ -662,6 +662,16 @@ let run_turn { entry; leave; pooled = _ } turn =
         turn)
 ;;
 
+let serve_tools (entry : pool_entry) ~tools ~on_tool_started ~on_tool_finished run =
+  let bind binding =
+    with_slot_lock entry.turn_slot_mutex (fun () -> entry.turn_slot := binding)
+  in
+  let withdraw () = bind None in
+  Runtime_official_client_mcp_http.begin_turn entry.bridge;
+  bind (Some { client = entry.client; tools; on_tool_started; on_tool_finished });
+  Fun.protect ~finally:withdraw (fun () -> run ~withdraw)
+;;
+
 (* Where a Keeper's host runs. A [Native_none] host gets an empty folder each
    time it spawns, except the one a Keeper's own turns run on Muse Code: muse
    refuses to resume a session whose first cwd is gone, so that host has one

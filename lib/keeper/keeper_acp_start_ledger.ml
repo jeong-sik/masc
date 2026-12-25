@@ -43,6 +43,26 @@ let ledger_request ~system_prompt ~tools { openings; place } =
   }
 ;;
 
+let observe_count ~keeper_name ~runtime_id ~session_id ~system_prompt ~tools ~used_tokens sent =
+  let observation =
+    Keeper_model_input_ledger.Table.observe
+      ~keeper_name
+      ~runtime_id
+      ~session_id
+      ~openings:sent.openings
+      ~request:(ledger_request ~system_prompt ~tools sent)
+      ~usage:
+        (Keeper_model_input_ledger.usage_of_counts
+           ~input_tokens:used_tokens
+           ~cache_read_input_tokens:None)
+  in
+  Log.Keeper.debug
+    ~keeper_name
+    "ACP model input ledger runtime=%s %s"
+    runtime_id
+    (Yojson.Safe.to_string (Keeper_model_input_ledger.observation_to_json observation))
+;;
+
 (* The size signal on this lane (RFC keeper-context-window-in-tokens): the
    ledger holds the agent's own count for the last start range this runtime
    sent. When that count passed the declared limit, the next start opens

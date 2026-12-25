@@ -122,7 +122,7 @@ let choose_command ~now (m : Model.t) (menu : Composer_popup.menu)
       | Use_choice -> (
           match Slash.parse spec.name with
           | Ok cmd -> Update_slash.submit ~now m cmd
-          | Error _ -> write (spec.name ^ " ")))
+          | Error _ -> start_command ~now spec m))
   | Some { kind = Popup_slash_arg { full_text; _ }; _ } ->
       Composer_popup.argument_popup_enter menu ~trimmed:written ~full_text
       |> Update_slash.submit_text ~now m

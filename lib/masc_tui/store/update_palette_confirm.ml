@@ -12,21 +12,15 @@ let slash_command ~now (m : Model.t) (spec : Slash.spec) =
   | Cmd_exec ->
       Nav_forms.open_inline_modal m
         (Nav.Tool_execute_form { tool_name = None; args_json = "{}" })
-  | Cmd_preset -> Update_slash.execute ~now m (Slash.Preset Slash.Preset_list)
-  | Cmd_ctl | Cmd_gate | Cmd_skill | Cmd_prompt | Cmd_addon | Cmd_browser ->
-      (* These say nothing without an argument: it is typed in the composer. *)
-      let drafts =
-        m.drafts |> Drafts.set_current_text (spec.name ^ " ") |> Drafts.set_focus true
-      in
-      ({ m with drafts }, [])
   | Cmd_pulse | Cmd_work | Cmd_knowledge | Cmd_keepers | Cmd_runtime | Cmd_infra | Cmd_keeper
   | Cmd_model | Cmd_config | Cmd_incidents | Cmd_jump | Cmd_voice | Cmd_attach | Cmd_detach
   | Cmd_paste_image | Cmd_play | Cmd_stop | Cmd_page | Cmd_music | Cmd_discord_reply | Cmd_wake
-  | Cmd_up | Cmd_resume | Cmd_pause | Cmd_down | Cmd_queue | Cmd_context | Cmd_tools | Cmd_clear
+  | Cmd_up | Cmd_resume | Cmd_pause | Cmd_down | Cmd_queue | Cmd_context | Cmd_ctl | Cmd_gate
+  | Cmd_skill | Cmd_prompt | Cmd_preset | Cmd_addon | Cmd_browser | Cmd_tools | Cmd_clear
   | Cmd_theme | Cmd_lang | Cmd_account | Cmd_help | Cmd_restart | Cmd_quit -> (
       match Slash.parse spec.name with
       | Ok cmd -> Update_slash.execute ~now m cmd
-      | Error _ -> (m, []))
+      | Error _ -> start_command ~now spec m)
 
 (* Zoomed when the detail pane would not fit beside the list. *)
 let dive_sandbox (m : Model.t) keeper =

@@ -67,6 +67,11 @@ val step_artifact_search :
 
 val focus_composer_for_slash : Model.t -> Model.t * Cmd.t list
 
+val start_command :
+  now:Clock.Mono.t -> Slash.spec -> Model.t -> Model.t * Cmd.t list
+(** Puts the name of a command that needs more than its name into the composer
+    and focuses it. A message being written there stays, with a warning. *)
+
 val open_wardrobe_gift_windows : Model.t -> Model.t * Cmd.t list
 
 val toggle_shop_receipts : Model.t -> Model.t * Cmd.t list

@@ -183,6 +183,41 @@ let test_journeys_slash_palette_filter () =
   Alcotest.(check int) "J9 Infra Repos filter narrows to masc-docs" 1
     (List.length (Infra_store.filtered_repositories inf_r))
 
+(* A command that needs more than its name, chosen in the palette, waits in the
+   composer for the rest. It never takes the place of a message. *)
+let test_palette_starts_commands_that_need_more () =
+  let choose ~draft id =
+    let base = populated_model () in
+    let writing = { base with drafts = Drafts.set_current_text draft base.drafts } in
+    let opened, _ = step writing (char_key ~ctrl:true "k") in
+    let is_choice (entry : Palette_search.palette_entry) =
+      match entry.action with
+      | Palette_search.Pal_slash_spec spec -> Slash.equal_command_id spec.id id
+      | _ -> false
+    in
+    match List.find_index is_choice (Palette_search.palette_entries opened) with
+    | None -> Alcotest.fail "the palette does not list the command"
+    | Some selected ->
+        let chosen, cmds =
+          step { opened with palette = { opened.palette with selected } }
+            (mk_key Keymap.Input.Enter)
+        in
+        Alcotest.(check bool) "nothing is sent" false
+          (has_cmd (function Cmd.Http_post _ -> true | _ -> false) cmds);
+        Alcotest.(check bool) "the composer is focused" true
+          (Drafts.is_focused chosen.drafts);
+        (Drafts.current_draft chosen.drafts).text
+  in
+  List.iter
+    (fun (id, name) ->
+      Alcotest.(check string) (name ^ " in an empty composer") (name ^ " ")
+        (choose ~draft:"" id);
+      Alcotest.(check string) (name ^ " after another command's name") (name ^ " ")
+        (choose ~draft:"/gate " id);
+      Alcotest.(check string) (name ^ " beside a message") "half a message"
+        (choose ~draft:"half a message" id))
+    [ (Slash.Cmd_attach, "/attach"); (Slash.Cmd_page, "/page"); (Slash.Cmd_ctl, "/ctl") ]
+
 let test_removed_pipeline_goal_requires_selection () =
   let initial = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 ~lang:Say.Lang_en () in
   let base_path = Filename.get_temp_dir_name () in
@@ -1461,6 +1496,8 @@ let suites =
   [ ( "stateful_journeys"
     , [ Alcotest.test_case "Slash / Palette / Filter journeys" `Quick
             test_journeys_slash_palette_filter
+      ; Alcotest.test_case "A palette command that needs more waits in the composer"
+            `Quick test_palette_starts_commands_that_need_more
       ; Alcotest.test_case "Selecting an actionable Goal after its predecessor disappears"
             `Quick test_removed_pipeline_goal_requires_selection
       ; Alcotest.test_case

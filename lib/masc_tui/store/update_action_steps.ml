@@ -612,6 +612,27 @@ let focus_composer_for_slash (m : Model.t) =
   in
   ({ m with nav = { m.nav with filter_focused = false }; drafts }, [])
 
+(* A command chosen by a name that is not a whole command: the name waits in
+   the composer, and the rest is typed there. A command word standing alone in
+   the draft gives way to it. A message does not, or it would be gone. *)
+let start_command ~now (spec : Slash.spec) (m : Model.t) =
+  let written = String.trim (Drafts.current_draft m.drafts).text in
+  let is_space = function ' ' | '\t' | '\n' | '\r' -> true | _ -> false in
+  let gives_way =
+    String.equal written ""
+    || (Char.equal written.[0] '/' && not (String.exists is_space written))
+  in
+  let drafts = Drafts.set_focus true m.drafts in
+  if gives_way then
+    ({ m with drafts = Drafts.set_current_text (spec.name ^ " ") drafts }, [])
+  else
+    ( Model.with_toast ~now ~level:Model.Toast_warning
+        (Say.make
+           ~ko:(spec.name ^ " 명령을 넣지 않았습니다. 작성 중인 글을 보내거나 지운 뒤 다시 고르세요")
+           ~en:(spec.name ^ " was not started. Send or clear the draft, then choose it again"))
+        { m with drafts }
+    , [] )
+
 let open_wardrobe_gift_windows (m : Model.t) =
   match active_wardrobe_target m with
   | Some target -> (m, [ Cmd.Open_keeper_gift_windows target.keeper ])

@@ -105,8 +105,9 @@ val untouched : t -> unit
     drop what the session is known to hold. *)
 
 val before_dispatch : t -> ('a, 'e) result -> ('a, 'e) result
-(** The result. An [Error] here comes before anything reached the client, so
-    the turn {!fails_as} [Transient Pre_dispatch_failed]. *)
+(** The result. An [Error] here comes before any of the turn's input was sent,
+    so the turn {!fails_as} [Transient Pre_dispatch_failed]. The client may
+    have answered a setup request by then. *)
 
 val run :
   t ->

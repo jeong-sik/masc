@@ -23,8 +23,12 @@ type resume =
   ; otherwise : otherwise
   }
 
+type plan =
+  | Start of Keeper_acp_start_range.t
+  | Resume of resume
+
 type start_from =
-  | Planned
+  | Planned of Keeper_acp_start_range.t
   | Outgrown of
       { session_id : string
       ; rollover : Keeper_acp_rollover.rollover
@@ -37,13 +41,14 @@ type turn =
   ; claim : Claim.t
   ; response_clock : Response_clock.t
   ; before_send : (unit -> (unit, string) result) option
-  ; compose_start : start_from -> (Keeper_acp_prompt.start, Agent_core.Error.t) result
+  ; compose_start : start_from -> (Keeper_acp_start_range.opening, Agent_core.Error.t) result
   }
 
 type opened =
   { session : Session.t
   ; prompt : string
   ; sent : Host.transmitted_model_input
+  ; on_ledger : Keeper_acp_start_ledger.sent_start option
   }
 
 let close_timeout_s = 1.5
@@ -73,7 +78,10 @@ let refused turn error =
 ;;
 
 let start ({ host = { entry; _ }; settings; before_send; _ } as turn) from =
-  let* { Keeper_acp_prompt.prompt; system_prompt_append; messages } = turn.compose_start from in
+  let* { Keeper_acp_start_range.message = { Keeper_acp_prompt.prompt; system_prompt_append; messages }; on_ledger }
+    =
+    turn.compose_start from
+  in
   let+ session =
     Session.start entry.session ~close:(close entry) ~open_session:(fun () ->
       Runtime_acp_session.new_session
@@ -89,7 +97,7 @@ let start ({ host = { entry; _ }; settings; before_send; _ } as turn) from =
         ())
     |> Result.map_error (refused turn)
   in
-  { session; prompt; sent = Whole_input_transmitted messages }
+  { session; prompt; sent = Whole_input_transmitted messages; on_ledger }
 ;;
 
 (* The host answered that it would not resume, and did not break: the session
@@ -144,7 +152,9 @@ let unresumable turn =
 ;;
 
 let go_on ({ host = { entry; _ }; settings; _ } as turn) { session_id; prompt; otherwise } =
-  let held session = { session; prompt; sent = Held_by_client_session } in
+  let held session =
+    { session; prompt; sent = Held_by_client_session; on_ledger = None }
+  in
   match Session.current entry.session with
   | Some session when String.equal session_id (Session.info session).session_id ->
     let latest = Connection.latest_session_context entry.client ~session_id in
@@ -187,6 +197,6 @@ let go_on ({ host = { entry; _ }; settings; _ } as turn) { session_id; prompt; o
 ;;
 
 let open_session turn = function
-  | None -> start turn Planned
-  | Some resume -> go_on turn resume
+  | Start range -> start turn (Planned range)
+  | Resume resume -> go_on turn resume
 ;;

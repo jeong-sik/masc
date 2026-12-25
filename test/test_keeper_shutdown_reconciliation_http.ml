@@ -320,6 +320,31 @@ let test_purge_workspace_admission_and_retry () =
     check bool "legacy purge removed its agent artifact" false (Sys.file_exists legacy_agent_path))
 ;;
 
+(* Agent record files fold case, so the agent named in capitals and the Keeper
+   have one file, and it is the Keeper's. *)
+let test_a_plain_agent_purge_keeps_a_keepers_record () =
+  with_fixture (fun ~config ~router ~operation:_ ~fx:_ ~admin_get:_ ~admin_post ~worker:_ ->
+    let keeper_name = "http-recorded-keeper" in
+    let meta = require_ok Fun.id (Masc_test_deps.meta_of_json_fixture
+      (`Assoc [ "name", `String keeper_name; "trace_id", `String "http-recorded" ])) in
+    ignore (require_ok Fun.id (Keeper_meta_store.replace_snapshot config meta));
+    let now = Masc_domain.now_iso () in
+    let agent : Masc_domain.agent =
+      { id = None; name = keeper_name; agent_type = "keeper"; status = Masc_domain.Active
+      ; capabilities = []; current_task = None; session_bound_at = now; last_seen = now
+      ; meta = None } in
+    let record = Filename.concat (Workspace.agents_dir config)
+      (Workspace.safe_filename keeper_name ^ ".json") in
+    Out_channel.with_open_bin record (fun channel ->
+      output_string channel (Yojson.Safe.to_string (Masc_domain.agent_to_yojson agent)));
+    let status, _ = http ~router ~headers:admin_post ~meth:"POST"
+      ~path:"/api/v1/dashboard/agents/purge"
+      ~body:(Yojson.Safe.to_string
+        (`Assoc [ "agent_name", `String (String.uppercase_ascii keeper_name) ])) () in
+    check int "no agent has the name in capitals" 404 status;
+    check bool "the Keeper's agent record stays" true (Sys.file_exists record))
+;;
+
 let test_explicit_task_retry_authorization_cas_and_readback () =
   with_fixture (fun ~config ~router ~operation:ownerless ~fx ~admin_get ~admin_post ~worker ->
     let retry_path operation = Printf.sprintf
@@ -490,6 +515,8 @@ let () = run "keeper shutdown acknowledgement HTTP"
         test_commit_rechecks_preview_and_records_verified_actor
     ; test_case "purge admits the captured workspace before existing and new work" `Quick
         test_purge_workspace_admission_and_retry
+    ; test_case "a purge of a plain agent keeps a Keeper's record" `Quick
+        test_a_plain_agent_purge_keeps_a_keepers_record
     ; test_case "a person's Keeper is not purged" `Quick
         test_a_persons_keeper_is_not_purged
     ; test_case "explicit task retry authorization CAS and observation" `Quick

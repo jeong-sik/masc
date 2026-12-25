@@ -1,6 +1,16 @@
 (test
  (name test_runtime_codex_app_server)
- (modules test_runtime_codex_app_server)
+ (modules
+   test_runtime_codex_app_server
+   test_runtime_codex_app_server_accounts
+   test_runtime_codex_app_server_delivery
+   test_runtime_codex_app_server_fixture
+   test_runtime_codex_app_server_items
+   test_runtime_codex_app_server_keeper
+   test_runtime_codex_app_server_production
+   test_runtime_codex_app_server_threads
+   test_runtime_codex_app_server_tools
+   test_runtime_codex_app_server_turns)
  (deps (source_tree %{workspace_root}/config/prompts))
  (libraries closed_turns_fixture native_tool_outcome_fixture masc masc_test_deps masc.skill_snapshot))
 

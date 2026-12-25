@@ -970,6 +970,16 @@
   test_keeper_sandbox_persistent
   test_keeper_teardown_cancel_protect
   test_keeper_turn_driver_failover
+  test_keeper_turn_driver_failover_attempts
+  test_keeper_turn_driver_failover_documents
+  test_keeper_turn_driver_failover_fixture
+  test_keeper_turn_driver_failover_images
+  test_keeper_turn_driver_failover_lanes
+  test_keeper_turn_driver_failover_refusals
+  test_keeper_turn_driver_failover_rests
+  test_keeper_turn_driver_failover_resumes
+  test_keeper_turn_driver_failover_retries
+  test_keeper_turn_driver_failover_spare
   test_keeper_rotation_eligibility_census
   test_keeper_codex_error_carriage
   test_runtime_claude_effort_admission

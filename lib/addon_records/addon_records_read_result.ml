@@ -14,10 +14,6 @@ type t = Answer of answer | Retained of retained | Piece of piece
 open Result.Syntax
 let refuse text = Error (`Invalid_result text)
 
-let answer_sha256 = function
-  | Page { sha256; _ } | File { sha256 } -> Some sha256
-  | Refused _ -> None
-
 (* -- The records a result holds. *)
 
 (* The pin of a record the host named, as the log will read it back. A

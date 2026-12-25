@@ -126,7 +126,6 @@ let test_payload_bytes () =
     in
     let measured = Render.measure_facts_budget ~maximum_bytes:exact ~ordinary_facts ~source_lines in
     check int "serialized byte count" exact measured.total_bytes;
-    check bool "inclusive maximum" true (Render.facts_budget_fits measured);
     check int "same count for recheck" measured.total_bytes
       (Render.facts_payload_bytes ~ordinary_facts ~source_lines)
   in
@@ -152,7 +151,8 @@ let test_uninstalled_receiver_warns_once () =
   Render.set_molt_receiver None;
   Render.reset_uninstalled_receiver_warnings_for_testing ();
   let budget = over_budget ~maximum_bytes:200 in
-  check bool "the payload is past the threshold" false (Render.facts_budget_fits budget);
+  check bool "the payload is past the threshold" false
+    (budget.total_bytes <= budget.maximum_bytes);
   Render.notify_molt_if_recommended ~location ~keeper_id:"k-a" (Render.Molt_recommended budget);
   Render.notify_molt_if_recommended ~location ~keeper_id:"k-a" (Render.Molt_recommended budget);
   check int "two consecutive excesses of one (keeper, budget) warn once" 1

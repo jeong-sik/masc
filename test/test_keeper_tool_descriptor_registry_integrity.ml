@@ -1508,23 +1508,6 @@ let test_wiki_search_descriptor_has_recoverable_query_schema () =
     (List.mem "query" (schema_required_fields descriptor.input_schema))
 ;;
 
-let test_readonly_policy_projection_is_descriptor_owned () =
-  let projected = Descriptor.readonly_internal_names () in
-  List.iter
-    (fun d ->
-      match Descriptor.readonly_static_hint d with
-      | Some true ->
-        Alcotest.(check bool)
-          (d.Descriptor.internal_name ^ " is in descriptor readonly projection")
-          true
-          (List.mem d.Descriptor.internal_name projected)
-      | Some false | None -> ())
-    (all_descriptors ());
-  Alcotest.(check bool)
-    "tool_write_file is not descriptor read-only"
-    false
-    (List.mem "tool_write_file" projected)
-
 let test_concurrent_execution_opt_ins_are_exact () =
   let balance = required_internal_descriptor "keeper_candle_balance" in
   Alcotest.(check bool) "balance policy sync is a serial mutation" true
@@ -1695,7 +1678,6 @@ let test_readonly_policy_is_descriptor_input_aware () =
   let public_input =
     `Assoc [ "pattern", `String "Keeper_tool_descriptor"; "op", `String "rm" ]
   in
-  let internal_input = `Assoc [ "op", `String "rm"; "pattern", `String "x" ] in
   let descriptor =
     match Descriptor.find_public "Grep" with
     | Some descriptor -> descriptor
@@ -1708,23 +1690,7 @@ let test_readonly_policy_is_descriptor_input_aware () =
   Alcotest.(check (option bool))
     "raw public-shaped search input remains read-only"
     (Some true)
-    (Descriptor.readonly_for_input descriptor ~input:public_input);
-  Alcotest.(check (option bool))
-    "public input is translated before readonly policy evaluation"
-    (Some true)
-    (Resolution.readonly_for_tool_call ~tool_name:"Grep" ~input:public_input);
-  Alcotest.(check (option bool))
-    "MCP-prefixed public input follows the same descriptor policy"
-    (Some true)
-    (Resolution.readonly_for_tool_call
-       ~tool_name:"mcp__masc__Grep"
-       ~input:public_input);
-  Alcotest.(check (option bool))
-    "unknown internal op falls back to static read-only hint"
-    (Some true)
-    (Resolution.readonly_for_tool_call
-       ~tool_name:"tool_search_files"
-       ~input:internal_input)
+    (Descriptor.readonly_for_input descriptor ~input:public_input)
 
 let test_public_name_projection_uses_descriptor_resolution () =
   Alcotest.(check (list string))
@@ -1735,19 +1701,10 @@ let test_public_name_projection_uses_descriptor_resolution () =
     "tool_search_files public projections"
     [ "Grep" ]
     (Resolution.public_names_for_internal "tool_search_files");
-  Alcotest.(check (option string))
-    "tool_search_files preferred public projection"
-    (Some "Grep")
-    (Resolution.public_name_for_internal "tool_search_files");
-  Alcotest.(check (option string))
-    "tool_write_file preferred public projection"
-    (Some "Write")
-    (Resolution.public_name_for_internal "tool_write_file");
   Alcotest.(check (list string))
-    "allowed internal routes project to public names"
-    [ "Execute"; "Grep" ]
-    (Resolution.public_names_for_allowed_internal_names
-       [ "tool_execute"; "tool_search_files" ])
+    "tool_write_file public projection"
+    [ "Write" ]
+    (Resolution.public_names_for_internal "tool_write_file")
 ;;
 
 (* Each tool that takes [endpoint] settles the endpoint of its own call in
@@ -2305,10 +2262,6 @@ let () =
             "run plan is a serial write"
             `Quick
             test_run_plan_is_a_serial_write
-        ; test_case
-            "descriptor owns the read-only metadata projection"
-            `Quick
-            test_readonly_policy_projection_is_descriptor_owned
         ; test_case
             "descriptor read-only policy evaluates tool input"
             `Quick

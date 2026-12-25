@@ -6,6 +6,5 @@ val of_string : string -> t option
 val trace_id : t -> string
 val absolute_turn : t -> int
 val equal : t -> t -> bool
-val pp : Format.formatter -> t -> unit
 val to_yojson : t -> Yojson.Safe.t
 val of_yojson : Yojson.Safe.t -> (t, string) result

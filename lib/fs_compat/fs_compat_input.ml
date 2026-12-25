@@ -84,7 +84,6 @@ let with_open_result ~path ~open_input f =
 
 module For_testing = struct
   let with_open = with_open_impl
-  let with_open_result = with_open_result_impl
   let path_mutex_available path =
     Option.is_some (try_with_append_path_mutex path (fun () -> ()))
 end

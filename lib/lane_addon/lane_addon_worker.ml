@@ -16,7 +16,6 @@ type error =
 
 type t = {
   id : string;
-  name : string;
   image : Engine.image_identity;
   protocol : Lane_addon_worker_protocol.t;
   cleanup : unit -> (unit, error) result;
@@ -69,7 +68,6 @@ let cleanup_failure = function
 open Result.Syntax
 let container_id t = t.id
 let image_identity t = t.image
-let container_name t = t.name
 let action_schema t = Protocol.action_schema t.protocol
 let operator_schema t = Protocol.operator_schema t.protocol
 let observation_effect t name = Protocol.observation_effect t.protocol name
@@ -418,7 +416,7 @@ let start ~sw ~clock ~control_timeout_sec ~mgr ~installation_id ~instance_id ~(p
     let protocol = Protocol.create ~instance_id ~contract
       ?artifact_store ?sampling_broker () in
     let connected, set_connected = Eio.Promise.create () in
-    let worker = {id;name;image;protocol;cleanup=worker_cleanup;removed=false;connected} in
+    let worker = {id;image;protocol;cleanup=worker_cleanup;removed=false;connected} in
     let result = try
       on_created worker;
       let* () = if Protocol.revoked protocol then Error Stopped else Ok () in

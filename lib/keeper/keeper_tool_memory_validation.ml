@@ -388,10 +388,6 @@ let memory_write_rejection_fields error_kind =
   | No_memory_write_error -> []
 ;;
 
-let memory_write_error_effect_disposition error_kind =
-  fst (memory_write_failure_effect error_kind)
-;;
-
 type file_binding = { path : string; expected_sha256 : Keeper_memory_file.digest option }
 
 type memory_write_validation =

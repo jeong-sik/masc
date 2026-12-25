@@ -25,12 +25,12 @@ let test_sandbox_state_atomic () =
 ;;
 
 let test_global_switch_atomic () =
-  check bool "global switch starts None" true (Option.is_none (KSL.get_global_switch ()));
+  check bool "global switch starts None" true (Option.is_none (Masc.Keeper_process_switch.get ()));
   (* We cannot create a real Eio.Switch in a unit test, so we use a dummy. *)
   KSL.set_global_switch (Obj.magic 42);
-  check bool "global switch set" true (Option.is_some (KSL.get_global_switch ()));
+  check bool "global switch set" true (Option.is_some (Masc.Keeper_process_switch.get ()));
   KSL.set_global_switch (Obj.magic 43);
-  check bool "global switch overwritten" true (Option.is_some (KSL.get_global_switch ()))
+  check bool "global switch overwritten" true (Option.is_some (Masc.Keeper_process_switch.get ()))
 ;;
 
 let test_seq_ref_unique_under_concurrent_updates () =

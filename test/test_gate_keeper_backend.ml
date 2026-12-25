@@ -907,10 +907,9 @@ let test_keeper_multimodal_reference_falls_back_to_a_text_line () =
               { value = "file-abc123"; mime_type = None })
        ])
 
-(* A reference names no attachment: it resolves at the provider, so it must
-   not satisfy the orphan check — an attachment shipped alongside only a
-   reference would otherwise be silently dropped. *)
-let test_keeper_multimodal_reference_does_not_satisfy_attachment_referencing () =
+(* A reference names no attachment: it resolves at the provider, so an
+   attachment shipped alongside only a reference still gets its own block. *)
+let test_keeper_multimodal_reference_does_not_stand_in_for_an_attachment () =
   let attachment =
     { K.id = "att-img"
     ; att_type = Attachment_store.Image
@@ -922,27 +921,18 @@ let test_keeper_multimodal_reference_does_not_satisfy_attachment_referencing () 
     ; height = None
     }
   in
-  (match
-     Keeper_multimodal_input.validate_attachment_references
-       ~attachments:[ attachment ]
-       [ Keeper_multimodal_input.User_image
-           (Keeper_multimodal_input.Url_ref
-              { value = "https://example.test/a.png"; mime_type = None })
-       ]
-   with
-   | Ok _ -> fail "a reference block must not satisfy attachment referencing"
-   | Error err ->
-       check bool "error names the orphan" true
-         (String_util.contains_substring err "not referenced"));
-  (match
-     Keeper_multimodal_input.validate_attachment_references ~attachments:[]
-       [ Keeper_multimodal_input.User_image
-           (Keeper_multimodal_input.File_id_ref
-              { value = "file-abc123"; mime_type = None })
-       ]
-   with
-   | Ok () -> ()
-   | Error err -> fail ("reference with no attachments must validate: " ^ err))
+  let reference =
+    Keeper_multimodal_input.User_image
+      (Keeper_multimodal_input.Url_ref
+         { value = "https://example.test/a.png"; mime_type = None })
+  in
+  check int "the attachment is added next to the reference" 2
+    (List.length
+       (Keeper_multimodal_input.normalize_user_blocks
+          ~attachments:[ attachment ] [ reference ]));
+  check bool "a reference alone stays as it is" true
+    (Keeper_multimodal_input.normalize_user_blocks ~attachments:[] [ reference ]
+     = [ reference ])
 
 let document_input ~mime_type ~payload =
   let attachment_id = "att-doc" in
@@ -4884,7 +4874,7 @@ let () =
           test_case "multimodal reference falls back to a text line" `Quick
             test_keeper_multimodal_reference_falls_back_to_a_text_line;
           test_case "multimodal reference does not satisfy attachment referencing" `Quick
-            test_keeper_multimodal_reference_does_not_satisfy_attachment_referencing;
+            test_keeper_multimodal_reference_does_not_stand_in_for_an_attachment;
           test_case "multimodal input names text documents for the reader" `Quick
             test_keeper_multimodal_input_names_text_documents_for_the_reader;
           test_case "multimodal input preserves binary documents" `Quick

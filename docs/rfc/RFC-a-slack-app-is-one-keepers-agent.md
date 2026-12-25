@@ -131,7 +131,7 @@ related: ["a-connector-reply-is-the-turns-answer", "a-keeper-takes-every-waiting
 
 - 스트림은 덧붙이기만 된다. 한번 보낸 글은 뺄 수 없다. 그래서 provider 응답의 글은 그 응답이 도구 호출 없이 끝났을 때만 보낸다.
 - RFC a-connector-reply-is-the-turns-answer 는 「글이 차오르는 화면은 유지한다」고 정했다. Slack 에서는 작업 카드가 이 자리를 맡는다. Discord 는 그대로다.
-- 카드에는 도구 결과(`output`)를 넣지 않는다. `Tool_result_ready` 에는 결과 글이 없고, 결과 요약(`tool_result_digest`)은 비밀값을 가리지 않는다.
+- 카드에는 도구 결과(`output`)를 넣지 않는다. `Tool_result_ready` 에는 결과 글이 없다.
 - 카드 `id` 는 `occurrence` 의 `stream_scope`·`block_index` 로 만든다. 한 run 안에서 `stream_scope` 는 늘어나기만 한다(`Keeper_stream_tool_accum`, worker 하나에 하나). 그래서 다시 시도한 응답도 앞 호출의 `id` 를 다시 쓰지 않는다.
 - 채널 스트림의 `recipient_team_id` 는 Events API 감싸개의 `team_id` 에서 읽는다. `auth.test` 에 기대지 않는다.
 - 답이 12,000자를 넘으면 앞 조각을 `stopStream` 의 `markdown_text` 조각에, 나머지 조각을 같은 스레드에 `chat.postMessage` 로 보낸다. 글자 수는 코드포인트로 센다. Slack 문서는 「characters」라고만 쓴다.

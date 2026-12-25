@@ -162,16 +162,6 @@ type hunk =
   | Same of string list
   | Changed of { base : string list; ours : string list; theirs : string list }
 
-let equal_hunk a b =
-  match a, b with
-  | Same x, Same y -> List.equal String.equal x y
-  | Changed x, Changed y ->
-    List.equal String.equal x.base y.base
-    && List.equal String.equal x.ours y.ours
-    && List.equal String.equal x.theirs y.theirs
-  | Same _, Changed _ | Changed _, Same _ -> false
-;;
-
 let hunk_to_json = function
   | Same lines ->
     `Assoc [ "kind", `String "same"; "lines", Json_encode.string_list lines ]

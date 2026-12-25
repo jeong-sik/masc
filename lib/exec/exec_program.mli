@@ -14,4 +14,3 @@ val of_string : string -> (t, unknown) result
 val to_string : t -> string
 val pp : Format.formatter -> t -> unit
 val equal : t -> t -> bool
-val to_yojson : t -> [> `String of string ]

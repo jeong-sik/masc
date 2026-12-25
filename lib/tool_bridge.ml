@@ -33,7 +33,6 @@ type externalization_error = Tool_projection.externalization_error =
 let default_externalize_threshold_bytes = Tool_projection.default_externalize_threshold_bytes
 let attach_artifact_manifest = Tool_projection.attach_artifact_manifest
 let artifact_manifest_reference = Tool_projection.artifact_manifest_reference
-let artifact_result_envelope = Tool_projection.artifact_result_envelope
 let maybe_externalize = Tool_projection.maybe_externalize
 let failure_next_move = Tool_projection.failure_next_move
 let fits_inline = Tool_projection.fits_inline

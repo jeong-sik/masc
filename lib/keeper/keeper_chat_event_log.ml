@@ -1430,21 +1430,10 @@ let replay_position_to_yojson position : Yojson.Safe.t =
   | Some seq -> `Int seq
 ;;
 
-let replay_position_of_yojson (json : Yojson.Safe.t) =
-  match json with
-  | `Null -> replay_position_of_wire None
-  | `Int raw -> replay_position_of_wire (Some raw)
-  | `Assoc _ | `Bool _ | `Float _ | `Intlit _ | `List _ | `String _ -> None
-;;
-
 let seq_is_after position seq =
   match position with
   | Whole_turn -> true
   | After_seq held -> seq > held
-;;
-
-let replay_position_advance position seq =
-  if seq_is_after position seq then After_seq seq else position
 ;;
 
 (** {1 Page} *)

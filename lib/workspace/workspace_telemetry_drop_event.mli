@@ -59,6 +59,3 @@ val kind_to_wire : t -> string
     [[("event_family", family_to_wire t); ("event_kind", kind_to_wire t)]]
     but centralised so the label *names* are also locked at one site. *)
 val to_metric_labels : t -> (string * string) list
-
-(** Pretty-printer (emits ["family/kind"] using the wire labels). *)
-val pp : Format.formatter -> t -> unit

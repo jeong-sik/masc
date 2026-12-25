@@ -29,12 +29,3 @@ let record ~keeper_name ~runtime_id ~body_bytes =
     (Float.of_int body_bytes)
 ;;
 
-let observer ?on_observation ~keeper_name ~runtime_id
-  : Agent_core.Agent.pre_dispatch_serialization_observer
-  =
-  fun observation ->
-  let body_bytes = observation.Llm_provider.Request_wire_observer.body_bytes in
-  Option.iter (fun observe -> observe ~runtime_id ~body_bytes) on_observation;
-  record ~keeper_name ~runtime_id ~body_bytes;
-  Ok ()
-;;

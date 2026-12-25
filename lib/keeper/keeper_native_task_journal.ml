@@ -69,8 +69,6 @@ type t =
   ; source : source
   ; redact_text : string -> string
   ; audits : audits
-  ; health_mutex : Mutex.t
-  ; mutable issues : issue list
   }
 
 let create ~base_path ~keeper_name ~source ~redact_text =
@@ -78,8 +76,6 @@ let create ~base_path ~keeper_name ~source ~redact_text =
   ; source
   ; redact_text
   ; audits = audits ()
-  ; health_mutex = Mutex.create ()
-  ; issues = []
   }
 ;;
 
@@ -162,12 +158,9 @@ let observe (t : t) ~attempt (bound : Keeper_claude_task_binding.bound) =
        Result.to_option prepared
        |> Option.map (fun publication -> receiver (reader_of_publication publication))
      in
-     Mutex.protect t.health_mutex (fun () -> t.issues <- issue :: t.issues);
      record_process_issue t receiver issue);
   outcome
 ;;
-
-let health (t : t) = Mutex.protect t.health_mutex (fun () -> List.rev t.issues)
 
 (* A failed first append may have left no file. *)
 let with_known_receivers ~base_path ~keeper_name (outcome : _ Journal.outcome) =

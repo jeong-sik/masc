@@ -31,8 +31,6 @@
    there is exactly one judge and one set of error messages, never a
    second containment rule invented here. *)
 
-let name = "Execute_script_paths"
-
 type destination = { raw : string; is_cd : bool }
 (* [is_cd]: a cd target must already exist as a directory (the same
    Cwd_not_directory parity a plain argv [cd] gets); write operands may

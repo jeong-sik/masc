@@ -49,10 +49,6 @@ type decode_payload = protocol:Lane_webhook_config.protocol -> body:string -> (Y
 val source_event_ids : Patchbay_signal.trigger_envelope -> string list
 (** The native webhook occurrence the event is. Ordinary Add-on events have
     none. *)
-val read_ref : decode:decode_payload -> config:Workspace.config -> Patchbay_first_class.payload_ref ->
-  (Yojson.Safe.t option, string) result
-(** Recheck the stored body, event identity, receipt and exact pointer before
-    returning the original observation. [None] means this source never issued it. *)
 val grant_keeper : config:Workspace.config -> keeper:string -> principal_at_selection:string -> Patchbay_signal.trigger_envelope -> (unit, string) result
 (** Register only real immutable webhook outputs offered to this concrete
     Keeper by the engine, under the identity the engine chose it by

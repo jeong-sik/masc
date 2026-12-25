@@ -37,7 +37,7 @@ let held (person : Login.person) id =
 
 (* Before the record: the runtime root of the person, and under it the home
    of the account, made or looked at as the store of the key does first
-   ({!Files.make_home}). [Login.person_runtime_root] takes a name that is
+   ({!Files.make_home_for}). [Login.person_runtime_root] takes a name that is
    there as the root: a link that leads nowhere is one. The home is made
    under the real path of the root, the path the store and the removal of
    the folder of the keys spell theirs from.

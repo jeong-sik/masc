@@ -553,12 +553,3 @@ let agent_failed_error_projection error =
   }
 ;;
 
-let agent_failed_error_fields error =
-  let projection = agent_failed_error_projection error in
-  [ "error", `String projection.error
-  ; "error_domain", `String projection.error_domain
-  ; "error_code", `String projection.error_code
-  ; "error_retryable", `Bool projection.error_retryable
-  ; "error_detail", projection.error_detail
-  ]
-;;

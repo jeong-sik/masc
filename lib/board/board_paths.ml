@@ -5,10 +5,6 @@
 
 let board_base_path () = Env_config_core.base_path ()
 
-let board_masc_dir () =
-  Common.masc_dir_from_base_path ~base_path:(board_base_path ())
-;;
-
 let capture_workspace_masc_dir workspace_masc_dir =
   if String.equal workspace_masc_dir "" then
     invalid_arg "Board_paths.capture_workspace_masc_dir: workspace_masc_dir must not be empty";
@@ -61,8 +57,6 @@ let observe_workspace (store : Board_types.store) =
     store.workspace_binding <- retained;
     Ok observation
 
-let check_workspace store = Result.map (fun _ -> ()) (observe_workspace store)
-
 let store_file_path store file =
   file_path ~workspace_masc_dir:(workspace_masc_dir store) file
 
@@ -70,24 +64,3 @@ let persist_path store = store_file_path store Posts
 let comments_path store = store_file_path store Comments
 let reactions_path store = store_file_path store Reactions
 let sub_boards_path store = store_file_path store Sub_boards
-
-let ensure_dir path =
-  if String.equal path "" || String.equal path "." || String.equal path "/"
-  then ()
-  else Fs_compat.mkdir_p path
-;;
-
-let ensure_masc_dir (store : Board_types.store) =
-  let open Result.Syntax in
-  try
-    let* () = check_workspace store in
-    let dir = workspace_masc_dir store in
-    ensure_dir (Filename.dirname dir);
-    ensure_dir dir;
-    let* observation = observe_workspace store in
-    if Board_workspace_binding.workspace_directory_missing observation then
-      Error (Board_workspace_binding.Workspace_directory_changed dir)
-    else Ok ()
-  with exception_ ->
-    Error (Board_workspace_binding.Raised { exception_; backtrace = Printexc.get_raw_backtrace () })
-;;

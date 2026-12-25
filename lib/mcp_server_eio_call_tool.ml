@@ -173,8 +173,6 @@ module For_testing = struct
   let activity_tool_called_payload = activity_tool_called_payload
   let failure_observation = failure_observation
   let record_mcp_server_operation_duration = record_mcp_server_operation_duration
-  let record_mcp_server_operation_duration_sample =
-    record_mcp_server_operation_duration_sample
 end
 
 type keeper_runtime_mcp_log_context = {

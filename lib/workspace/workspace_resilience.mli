@@ -17,9 +17,6 @@ val default_warning_threshold : float
 (** {1 Time helpers} *)
 
 module Time : sig
-  val now : unit -> float
-  (** [now ()] returns the current monotonic Unix-epoch seconds via
-      {!Time_compat.now}. *)
 
   val parse_iso8601_opt : string -> float option
   (** [parse_iso8601_opt s] parses an ISO 8601 UTC timestamp.

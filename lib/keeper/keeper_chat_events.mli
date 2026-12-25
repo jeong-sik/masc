@@ -359,14 +359,6 @@ type 'a next =
     and the publish-time clock reading. The journal line for this event (via
     the {!recorder}) and every live projection of it carry the same [seq] and
     [ts], so a journal replay reproduces the live wire bytes. *)
-val redact_content :
-  redact_text:(string -> string) -> keeper_chat_event -> keeper_chat_event
-(** Redact human content leaves while preserving protocol keys, discriminants,
-    typed states, correlation identities and diagnostic messages. Internal
-    consumers retain this behavior; live AG-UI and the public replay journal
-    use {!public_content}. Arbitrary argument JSON has its separate recursive
-    key/value redaction boundary before becoming event content. *)
-
 val event_error : ?issue:Keeper_chat_notice.t -> string -> keeper_chat_event
 (** Keep the diagnostic for internal consumers. The default classification
     reveals nothing about the cause, even if the text resembles an error. *)
@@ -385,7 +377,7 @@ val public_content :
     Event/correlation identities stay intact. The public replay journal stores
     this safe copy, so reconnects reproduce the public live event. This pure
     projection leaves the original in-process event and private operation
-    failure intact for diagnostics; {!redact_content} keeps its behavior.
+    failure intact for diagnostics.
     An approval's texts reach [redact_text] in parts ({!Approval_text_mask}),
     so a Keeper's values go through {!mask_approval_values} first. *)
 

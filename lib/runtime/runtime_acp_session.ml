@@ -52,10 +52,6 @@ let send_config_option ?on_result t ~session_id ~config_id ~value =
     ~decoder:{ Runtime_acp_protocol.decode = (fun json -> Ok (Runtime_acp_protocol.config_snapshot json)) }
 ;;
 
-let set_config_option t ~session_id ~config_id ~value =
-  send_config_option t ~session_id ~config_id ~value
-  |> Result.map (Option.value ~default:[])
-;;
 
 (* A close is best effort on a session the caller is leaving, so the caller
    bounds how long it waits for the agent to confirm. *)

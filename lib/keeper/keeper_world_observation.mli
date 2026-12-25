@@ -201,11 +201,6 @@ val webhook_received : pending_board_event -> string option
 
 val is_completion_authority_rejection_event : pending_board_event -> bool
 
-val is_task_outcome_event : pending_board_event -> bool
-(** The approval twin of [is_completion_authority_rejection_event]: its own
-    system-authority layer, disjoint from Board Activity and Scheduled
-    Automation. *)
-
 val is_task_cancellation_event : pending_board_event -> bool
 (** A cancellation of a Task this Keeper authored. Disjoint from the Board
     Activity and Scheduled Automation predicates: it has no Board post to point

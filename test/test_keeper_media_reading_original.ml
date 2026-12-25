@@ -158,7 +158,7 @@ let test_complete_round_trip () = with_fixture @@ fun fixture ->
   check bool "all seven declaration fields preserve exact bytes and order" true
     (Runtime_schema.equal_media_reader_decl declaration (Original.declaration restored));
   check bool "restored launch matches actual preparation" true (Request.matches_binding prepared (Original.launch restored));
-  let uri = Original.data_uri restored in
+  let uri = Yojson.Safe.Util.(Original.arguments restored |> member "uri" |> to_string) in
   let comma = String.index uri ',' in
   let decoded = get (fun (`Msg detail) -> detail)
       (Base64.decode (String.sub uri (comma+1) (String.length uri-comma-1))) in

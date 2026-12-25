@@ -299,8 +299,8 @@ let test_streaming_fold_matches_read () =
   List.iter (fun suffix ->
     Out_channel.with_open_bin path (fun oc -> output_string oc (good ^ "\n\nnot json\n{}\n" ^ suffix));
     let listed = read_ok ~keepers_dir ~keeper_id |> List.map snd in
-    let folded = match Events.fold ~keepers_dir ~keeper_id ~init:[] ~f:(fun acc row -> row :: acc) with
-      | Error err -> fail (Events.file_read_error_to_string err) | Ok rev -> List.rev rev in
+    let folded = match Events.fold_with_tail ~keepers_dir ~keeper_id ~init:[] ~f:(fun acc row -> row :: acc) with
+      | Error err -> fail (Events.file_read_error_to_string err) | Ok (rev, _) -> List.rev rev in
     check bool "streaming heat has the same valid, malformed, blank, and final rows" true (listed = folded))
     [good ^ "\n"; good; "broken"; "   "; ""]
 ;;

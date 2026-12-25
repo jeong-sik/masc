@@ -180,9 +180,8 @@ let parse_attachment ~index json =
 
 (* Two attachments sharing an id both parse, but a user_blocks reference
    resolves through {!find_attachment}'s first match, so the second is
-   silently shadowed -- the same silent-drop class as an unreferenced
-   attachment ({!validate_attachment_references}). Reject the duplicate at
-   the parse boundary, naming the id. *)
+   silently shadowed. Reject the duplicate at the parse boundary, naming the
+   id. *)
 let reject_duplicate_attachment_ids (atts : Keeper_chat_store.attachment list) =
   let rec collect seen dups = function
     | [] -> List.rev dups
@@ -553,30 +552,6 @@ let normalize_user_blocks ~attachments blocks =
       attachments
   in
   blocks @ missing_blocks
-
-(* Attachments are a byte store: only user_blocks media blocks referencing an
-   attachment_id are materialized into AGENT_CORE content blocks. An
-   attachment nothing references would be silently dropped, so the request is
-   rejected instead of succeeding without the media. *)
-let validate_attachment_references ~attachments blocks =
-  let referenced = referenced_attachment_ids blocks in
-  let orphan_ids =
-    List.filter_map
-      (fun (att : Keeper_chat_store.attachment) ->
-        if List.exists (String.equal att.id) referenced then None
-        else Some att.id)
-      attachments
-  in
-  match orphan_ids with
-  | [] -> Ok ()
-  | first :: _ ->
-      let ids =
-        orphan_ids |> List.map (Printf.sprintf "%S") |> String.concat ", "
-      in
-      Error
-        (Printf.sprintf
-           "attachments not referenced by user_blocks: %s; every attachment must be referenced by a user_blocks media block such as {\"type\":\"image\",\"attachment_id\":%S}"
-           ids first)
 
 let find_attachment ~attachments attachment_id =
   List.find_opt

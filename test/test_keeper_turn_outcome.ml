@@ -673,36 +673,6 @@ let test_extra_context_receipt_follows_latest_assembly () =
   observe None
 ;;
 
-let test_history_memo_answers_a_purged_body_from_its_new_bytes () =
-  let input = `Assoc [ ("argv", `List [ `String "status" ]) ] in
-  let history_memo = Masc.Keeper_tool_progress_identity.History_memo.create () in
-  let walk body =
-    match
-      Masc.Keeper_tool_progress_identity.digest_history_pairs history_memo
-        [ { tool_name = "masc_status"; input; output_text = body } ]
-    with
-    | [ Some { Masc.Keeper_tool_progress_identity.output_fingerprint; _ } ] -> output_fingerprint
-    | _ -> fail "expected one fingerprinted history pair"
-  in
-  let live body =
-    match
-      Masc.Keeper_tool_progress_identity.digest_tool_io
-        ~tool_name:"masc_status"
-        ~input
-        ~output_text:body ()
-    with
-    | Some { Masc.Keeper_tool_progress_identity.output_fingerprint; _ } -> output_fingerprint
-    | None -> fail "digest_tool_io refused the fixture"
-  in
-  let body = "{\"ok\":true,\"rows\":3}" in
-  let first = walk body in
-  check string "a walk answers what the live hook answers" (live body) first;
-  check string "the next walk answers the same" first (walk body);
-  let cleared = walk "[tool result cleared]" in
-  check bool "a purged body is not answered from the old one" false (String.equal first cleared);
-  check string "and it is answered from its own bytes" (live "[tool result cleared]") cleared
-;;
-
 let test_judged_boundary_rides_the_context () =
   let module Judged = Masc.Keeper_repetition_judged in
   let module Context = Agent_core.Context in
@@ -1271,8 +1241,6 @@ let () =
             test_checkpoint_history_is_not_current_tool_execution;
           test_case "extra-context receipt follows the latest assembly" `Quick
             test_extra_context_receipt_follows_latest_assembly;
-          test_case "history memo answers a purged body from its new bytes" `Quick
-            test_history_memo_answers_a_purged_body_from_its_new_bytes;
           test_case "tool io digest is keyed on the bytes" `Quick
             test_tool_io_digest_is_keyed_on_the_bytes;
           test_case "tool io digest keeps similar calls apart" `Quick

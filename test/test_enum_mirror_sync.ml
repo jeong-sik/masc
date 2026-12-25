@@ -580,7 +580,7 @@ let test_memory_search_source_mirror () =
 let test_fs_write_mode_mirror () =
   check_mirror_in_sync
     ~label:"fs_write_mode_enum_strings"
-    ~owner:Masc.Keeper_tool_filesystem_runtime.valid_fs_write_mode_strings
+    ~owner:Masc.Keeper_tool_write_mode.valid_strings
     ()
 ;;
 
@@ -728,7 +728,7 @@ let test_owners_are_non_empty () =
     (fun (label, owner) ->
       check bool (label ^ " is non-empty") true (owner <> []))
     [ "memory_search_source", Masc.Keeper_tool_memory_runtime.valid_memory_search_source_strings
-    ; "fs_write_mode", Masc.Keeper_tool_filesystem_runtime.valid_fs_write_mode_strings
+    ; "fs_write_mode", Masc.Keeper_tool_write_mode.valid_strings
     ; "sort_order", Masc.Board_dispatch.valid_sort_order_strings
     ; "vote_direction", Masc.Board_votes.valid_vote_direction_strings
     ]

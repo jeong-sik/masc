@@ -288,18 +288,6 @@ let join checkout ~suffix =
   | false, false -> Filename.concat checkout.relative_path suffix
 ;;
 
-type name_resolution =
-  | Resolved of checkout
-  | Not_found
-  | Ambiguous of checkout list
-
-let resolve_by_name discovery ~name =
-  match List.filter (fun c -> String.equal c.name name) (found discovery) with
-  | [ checkout ] -> Resolved checkout
-  | [] -> Not_found
-  | many -> Ambiguous many
-;;
-
 let limit_to_string = function
   | Entry_budget_exhausted { scanned; budget } ->
     Printf.sprintf "entry budget exhausted (scanned %d, budget %d)" scanned budget

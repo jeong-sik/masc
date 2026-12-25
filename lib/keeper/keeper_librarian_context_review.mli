@@ -10,14 +10,11 @@ type withholding_kind =
   | Review_failed of string
 
 val withholding_kind : observation -> withholding_kind
-(** Classify whether publication is permitted, revised by review, or blocked
-    fail-closed due to an incomplete/invalid/failed review call. *)
-
-val permits_publication : observation -> bool
-(** Only {!Skipped} (missing policy, excluded keeper, or empty proposal) and an
-    explicit {!Faithful} or {!Insufficient_evidence} verdict permit publication.
-    {!Needs_revision}, incomplete {!Checking}, {!Failed}, and {!Invalid_answer}
-    fail closed and withhold publication. *)
+(** Whether publication is withheld. Only {!Skipped} (missing policy, excluded
+    keeper, or empty proposal) and an explicit {!Faithful} or
+    {!Insufficient_evidence} verdict are {!Not_withheld}. A {!Needs_revision}
+    verdict, incomplete {!Checking}, {!Failed}, and {!Invalid_answer} withhold
+    publication. *)
 
 val run :
   ?observe:(observation -> unit) ->

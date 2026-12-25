@@ -405,23 +405,6 @@ val append_turn :
   unit ->
   unit
 
-(** Persist a user row followed by one or more tool rows, with no invented
-    assistant terminal. Used when a turn reached a tool-only continuation. *)
-val append_user_and_tool_calls_result :
-  base_dir:string ->
-  keeper_name:string ->
-  user_content:string ->
-  user_attachments:attachment list ->
-  tool_calls:tool_call list ->
-  ?surface:Surface_ref.t ->
-  ?conversation_id:string ->
-  ?external_message_id:string ->
-  ?speaker:speaker ->
-  ?extra_mentions:Keeper_identity.Keeper_id.t list ->
-  ?turn_ref:Ids.Turn_ref.t ->
-  unit ->
-  (unit, string) result
-
 (** Persist one or more tool rows with no assistant terminal. *)
 val append_tool_calls_result :
   base_dir:string ->
@@ -864,8 +847,6 @@ val load_captured_with_source_result :
 (** Strict captured rows with the identity of the file they came from. The
     source is absent only when the file was missing. *)
 val captured_row_message : captured_row -> chat_message
-val captured_row_same_source : captured_row -> captured_row -> bool
-(** Exact original row bytes, independent of later redaction changes. *)
 val captured_row_to_json : captured_row -> Yojson.Safe.t
 val captured_row_of_json : Yojson.Safe.t -> (captured_row, string) result
 

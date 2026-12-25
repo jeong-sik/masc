@@ -5,8 +5,6 @@
 
     [Keeper_turn_sandbox_runtime] includes this module. *)
 
-open Keeper_meta_contract
-
 type policy_network_removal =
   | Policy_network_removed
   | Policy_network_already_absent
@@ -67,9 +65,3 @@ val remove_keeper_volumes_by_name :
   unit ->
   (unit, string) result
 
-val teardown_keeper_sandbox :
-  ?timeout_sec:float ->
-  config:Workspace.config ->
-  meta:keeper_meta ->
-  unit ->
-  (unit, string) result

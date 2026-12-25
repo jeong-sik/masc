@@ -11,10 +11,5 @@ val of_string : string -> (t, string) result
 
 val to_string : t -> string
 
-(** Microseconds since the epoch, on Slack's clock. *)
-val microseconds : t -> int64
-
-(** Earlier first, by {!microseconds}. *)
+(** Earlier first, to the microsecond. *)
 val compare : t -> t -> int
-
-val equal : t -> t -> bool

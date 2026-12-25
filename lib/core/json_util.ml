@@ -368,9 +368,3 @@ let dedupe_keep_order xs =
           loop (x :: seen) (x :: acc) rest
   in
   loop [] [] xs
-
-let normalize_string_list items =
-  items
-  |> List.map String.trim
-  |> List.filter (fun item -> not (String.equal item ""))
-  |> dedupe_keep_order

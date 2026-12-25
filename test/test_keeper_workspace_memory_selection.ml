@@ -12,6 +12,16 @@ let response choice : Types.eval_response =
          label, if label=choice then 1. else 0.)
          ["current_decision";"comparison";"inspect_source";"not_needed"]}] }
 
+let batch_response questions choice =
+  let result = response choice in
+  let answer = snd (List.hd result.Types.answers) in
+  {result with Types.answers=List.map (fun (id,_) -> id,answer) questions}
+
+let select_one ~evaluate ~resolve =
+  match Selection.select_many ~evaluate ~resolve ~purpose [candidate] with
+  | [outcome] -> outcome
+  | [] | _ :: _ :: _ -> Alcotest.fail "one candidate gave other than one outcome"
+
 let with_prompt_override key value f =
   let module Registry = Prompt_registry in
   let previous = (Registry.resolve_prompt key).override_value in
@@ -27,24 +37,24 @@ let test_source_can_change_how_a_memory_is_used () =
   let evaluate ~state ~questions =
     (match questions with
      | [_, Types.Choice {instructions;_}] ->
-       Alcotest.(check string) "one managed policy survives both assessments"
-         "FROZEN_SELECTION" instructions
+       Alcotest.(check bool) "one managed policy survives both assessments" true
+         (String.starts_with ~prefix:"FROZEN_SELECTION " instructions)
      | _ -> Alcotest.fail "expected one selection question");
     Alcotest.(check bool) "frozen purpose survives both assessments" true
       (Yojson.Safe.Util.member "current_purpose" state = purpose);
-    match Yojson.Safe.Util.member "source_detail" state with
+    match Yojson.Safe.Util.(state |> member "candidates" |> index 0 |> member "source_detail") with
     | `Null ->
       (match Prompt_registry.set_override Prompt_names.keeper_memory_selection
           "CHANGED_AFTER_SUMMARY" with
        | Ok () -> () | Error detail -> Alcotest.fail detail);
-      events := !events @ ["summary"]; Ok (response "current_decision")
+      events := !events @ ["summary"]; Ok (batch_response questions "current_decision")
     | detail ->
       Alcotest.(check bool) "actual resolved source is judged" true (detail=source);
-      events := !events @ ["source assessment"]; Ok (response "comparison") in
+      events := !events @ ["source assessment"]; Ok (batch_response questions "comparison") in
   let resolve ~id =
     Alcotest.(check string) "the selected candidate alone is resolved" candidate.id id;
     events := !events @ ["resolve"]; Ok source in
-  (match Selection.select ~evaluate ~resolve ~purpose candidate with
+  (match select_one ~evaluate ~resolve with
    | Selected {use=For_comparison;source_detail;candidate=selected} ->
      Alcotest.(check string) "identity is preserved" candidate.id selected.id;
      Alcotest.(check bool) "scoped source accompanies comparison" true (source_detail=source)
@@ -53,33 +63,33 @@ let test_source_can_change_how_a_memory_is_used () =
     ["summary";"resolve";"source assessment"] !events
 
 let test_unrelated_memory_does_not_fetch_sources () =
-  let evaluate ~state:_ ~questions:_ = Ok (response "not_needed") in
+  let evaluate ~state:_ ~questions = Ok (batch_response questions "not_needed") in
   let resolve ~id:_ = Alcotest.fail "unselected source was fetched" in
-  match Selection.select ~evaluate ~resolve ~purpose candidate with
+  match select_one ~evaluate ~resolve with
   | Not_needed _ -> ()
   | _ -> Alcotest.fail "expected purpose-specific omission"
 
 let test_source_failure_is_not_a_negative_relevance_vote () =
-  let evaluate ~state:_ ~questions:_ = Ok (response "inspect_source") in
-  match Selection.select ~evaluate ~resolve:(fun ~id:_ -> Error "ledger changed") ~purpose candidate with
+  let evaluate ~state:_ ~questions = Ok (batch_response questions "inspect_source") in
+  match select_one ~evaluate ~resolve:(fun ~id:_ -> Error "ledger changed") with
   | Deferred {reason=Source_unavailable "ledger changed";_} -> ()
   | _ -> Alcotest.fail "unavailable source must remain distinguishable from not needed"
 
 let test_unresolved_source_does_not_loop () =
   let calls = ref 0 in
-  let evaluate ~state:_ ~questions:_ = incr calls; Ok (response "inspect_source") in
-  (match Selection.select ~evaluate ~resolve:(fun ~id:_ -> Ok source) ~purpose candidate with
+  let evaluate ~state:_ ~questions = incr calls; Ok (batch_response questions "inspect_source") in
+  (match select_one ~evaluate ~resolve:(fun ~id:_ -> Ok source) with
    | Deferred {reason=Applicability_unresolved;_} -> ()
    | _ -> Alcotest.fail "unresolved applicability must stay deferred");
   Alcotest.(check int) "one summary assessment and one source assessment" 2 !calls
 
 let test_invalid_judgment_does_not_deliver_or_discard_memory () =
   let evaluate ~state:_ ~questions:_ = Ok
-    {Types.model="invalid-fixture";usage=None;answers=["selection", Types.Choice_answer
+    {Types.model="invalid-fixture";usage=None;answers=[candidate.id, Types.Choice_answer
       {choice="comparison";confidence=0.9;probabilities=
         ["current_decision",0.93;"comparison",0.01;"inspect_source",0.05;"not_needed",0.]}]} in
   let resolve ~id:_ = Alcotest.fail "invalid judgment cannot authorize source selection" in
-  match Selection.select ~evaluate ~resolve ~purpose candidate with
+  match select_one ~evaluate ~resolve with
   | Deferred {reason=Invalid_answer _;_} -> ()
   | _ -> Alcotest.fail "invalid probabilities must not become a successful selection"
 
@@ -149,11 +159,6 @@ let test_failed_response_record_prevents_delivery () = with_adapter (fun adapter
   | Error _ -> Alcotest.(check int) "started request identity survives response storage failure" 1
       (List.length (IO.request_ids adapter))
   | Ok _ -> Alcotest.fail "unretained response was delivered as a selection judgment")
-
-let batch_response questions choice =
-  let result = response choice in
-  let answer = snd (List.hd result.Types.answers) in
-  {result with Types.answers=List.map (fun (id,_) -> id,answer) questions}
 
 let test_resolved_sources_are_present_before_any_omission () =
   let rows = List.map (fun (id,event) ->
@@ -888,7 +893,7 @@ let test_missing_guidance_defers_before_evaluation () =
       Registry.set_markdown_dir empty;
       let evaluate ~state:_ ~questions:_ = Alcotest.fail "missing policy reached evaluation" in
       let resolve ~id:_ = Alcotest.fail "missing policy reached source resolution" in
-      match Selection.select ~evaluate ~resolve ~purpose candidate with
+      match select_one ~evaluate ~resolve with
       | Deferred {reason=Evaluation_failed _;_} -> ()
       | _ -> Alcotest.fail "missing policy became a selection or omission")
 

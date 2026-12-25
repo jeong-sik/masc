@@ -248,20 +248,6 @@ val transition_fact_lifecycle
   -> reason:string
   -> (world_fact, store_error) result
 
-(** Atomically supersede [old_fact_id] with active [new_fact_id] inside ONE
-    off-domain [BEGIN IMMEDIATE] SQLite WAL transaction: validates both facts
-    exist, transitions [old_fact_id -> Superseded], records the [Supersedes]
-    edge, and commits the updated {!world_digest}. Any failure rolls back the
-    entire transaction so no dangling [Supersedes] edge is ever persisted. *)
-val supersede_fact
-  :  base_path:string
-  -> now:float
-  -> actor:string
-  -> old_fact_id:string
-  -> new_fact_id:string
-  -> reason:string
-  -> (world_digest, store_error) result
-
 type index_sync_input =
   { entry_id : string
   ; kind : index_entry_kind

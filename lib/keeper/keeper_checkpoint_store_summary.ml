@@ -57,7 +57,9 @@ let summarize_canonical ~session_dir ~session_id ~latest =
                     (Printf.sprintf "the canonical of session %s names session %s" session_id named)))))
 
 let summarize_agent_core_history_file ~session_dir ~snapshot_id ~latest =
-  (* As in [load_agent_core_history_file], a non-segment id is absent. *)
+  (* [snapshot_id] reaches this entry point from the dashboard HTTP surface; a
+     non-segment id ("../..") would read outside the session directory, so it is
+     refused as absent before any filesystem access. *)
   if not (leaf_is_real_segment snapshot_id) then Error Not_found
   else
     protect_summary_read ~on_exception:(fun exn -> Io_error (Printexc.to_string exn)) (fun () ->

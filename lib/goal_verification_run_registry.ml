@@ -352,8 +352,6 @@ module Payload = struct
   let retired_registration_of_yojson _ = Ok None
 end
 
-let evaluated_verdict_of_yojson = Payload.evaluated_verdict_of_yojson
-
 module Store = Run_registry_core.Make (Payload)
 
 let validate_event_json = Store.validate_event_json

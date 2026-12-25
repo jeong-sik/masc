@@ -52,11 +52,6 @@ val make_home_for
   -> account_id:Authz_types.Provider_account_id.t
   -> (unit, string) result
 
-val make_home
-  :  runtime_root:string
-  -> account_id:Authz_types.Provider_account_id.t
-  -> (unit, string) result
-
 (** Makes the home of [account_id] ({!make_home_for}) and then writes [key] as
     the key of [generation] ({!Runtime_api_key_file.write}). The home comes
     first, so an account whose key file is there has its home when [home] is

@@ -138,10 +138,6 @@ type mention_receipt =
   ; request_id : string
   }
 
-let equal_mention_receipt a b =
-  Keeper_id.Keeper_name.equal a.keeper b.keeper
-  && String.equal a.request_id b.request_id
-
 type command =
   | Comment of
       { anchor : anchor

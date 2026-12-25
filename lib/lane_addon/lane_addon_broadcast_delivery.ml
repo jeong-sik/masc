@@ -382,6 +382,4 @@ let recover t = recover_after_scan t ~after_scan:(fun () -> ())
 module For_testing = struct
   let create ~root ~io = {root;io=Some io}
   let recover = recover_after_scan
-  let pending_markers = pending_markers_after_scan
-  let reconcile = reconcile
 end

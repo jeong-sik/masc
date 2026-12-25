@@ -38,34 +38,9 @@ let equal left right =
     Operator_paused { operator_actor = Directive } -> false
 ;;
 
-let hash = function
-  | Operator_paused { operator_actor = Directive } -> 0
-  | Operator_paused { operator_actor = Keeper_down } -> 1
-;;
-
-let pp formatter = function
-  | Operator_paused { operator_actor } ->
-    Format.fprintf
-      formatter
-      "Operator_paused{actor=%s}"
-      (operator_actor_to_wire operator_actor)
-;;
-
 let to_wire = function
   | Operator_paused { operator_actor } ->
     "operator_paused:actor=" ^ operator_actor_to_wire operator_actor
-;;
-
-let of_wire = function
-  | "operator_paused:actor=directive" ->
-    Ok (Operator_paused { operator_actor = Directive })
-  | "operator_paused:actor=keeper_down" ->
-    Ok (Operator_paused { operator_actor = Keeper_down })
-  | wire ->
-    Error
-      (Printf.sprintf
-         "Keeper_latched_reason.of_wire: retired or unknown lifecycle latch %S"
-         wire)
 ;;
 
 module Stable = struct

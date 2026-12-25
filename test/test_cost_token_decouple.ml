@@ -19,6 +19,7 @@
 open Alcotest
 
 module H = Masc.Keeper_hooks_agent_core
+module Cost_events = Masc.Keeper_hooks_agent_core_cost_events
 module Trust = Keeper_usage_trust
 
 let string_field payload key =
@@ -79,7 +80,7 @@ let payload
     ~cost_usd
     ~usage_trust
     () =
-  H.cost_event_payload
+  (Cost_events.assemble_cost_event_payload
     ~agent_name:"test_agent"
     ~task_id:None
     ~trace_id:"test-trace"
@@ -94,7 +95,7 @@ let payload
     ~cache_read_input_tokens
     ~usage_missing
     ~usage_trust
-    ()
+    ()).Cost_events.payload
 
 (* --- the decoupling: untrusted tokens must not drop a real reported cost --- *)
 
@@ -194,11 +195,11 @@ let test_zero_tokens_with_reported_zero_is_no_tokens () =
 let test_trusted_tokens_positive_cost_unchanged () =
   (* Regression guard: the always-trusted path is unaffected. *)
   let p =
-    H.cost_event_payload ~agent_name:"test_agent" ~task_id:None
+    (Cost_events.assemble_cost_event_payload ~agent_name:"test_agent" ~task_id:None
       ~trace_id:"test-trace" ~keeper_turn_id:1 ~agent_core_turn_ordinal:0
       ~model:"test-model" ~usage_projection:(Cost_ledger.Raw_observation Runtime_usage_scope.Per_request)
       ~input_tokens:100 ~output_tokens:50 ~cost_usd:(Some 0.0042)
-      ~usage_trust:Trust.Usage_trusted ()
+      ~usage_trust:Trust.Usage_trusted ()).Cost_events.payload
   in
   check (float 1e-9) "trusted positive cost accounted" 0.0042
     (float_field p "cost_usd");
@@ -360,7 +361,7 @@ let test_native_decode_rate_uses_current_field_only () =
     }
   in
   let payload =
-    H.cost_event_payload
+    (Cost_events.assemble_cost_event_payload
       ~agent_name:"test_agent"
       ~task_id:None
       ~trace_id:"test-trace"
@@ -372,7 +373,7 @@ let test_native_decode_rate_uses_current_field_only () =
       ~output_tokens:5
       ~cost_usd:None
       ~telemetry
-      ()
+      ()).Cost_events.payload
   in
   check
     (float 1e-9)
@@ -426,7 +427,7 @@ let test_timings_cache_fields_land_on_payload () =
     }
   in
   let payload =
-    H.cost_event_payload
+    (Cost_events.assemble_cost_event_payload
       ~agent_name:"test_agent"
       ~task_id:None
       ~trace_id:"test-trace"
@@ -438,7 +439,7 @@ let test_timings_cache_fields_land_on_payload () =
       ~output_tokens:512
       ~cost_usd:None
       ~telemetry
-      ()
+      ()).Cost_events.payload
   in
   check int "cache_n" 1741 (int_field payload "cache_n");
   check int "prompt_n" 26 (int_field payload "prompt_n")
@@ -452,10 +453,10 @@ let test_a_request_row_names_its_cache_lifetime () =
     { T.default_inference_telemetry with T.cache_write_lifetime = Some T.One_hour }
   in
   let row ?telemetry usage_projection =
-    H.cost_event_payload ~agent_name:"keeper" ~task_id:None ~trace_id:"trace"
+    (Cost_events.assemble_cost_event_payload ~agent_name:"keeper" ~task_id:None ~trace_id:"trace"
       ~keeper_turn_id:1 ~agent_core_turn_ordinal:0 ~model:"model"
       ~usage_projection ~input_tokens:10 ~output_tokens:1 ~cost_usd:None
-      ?telemetry ()
+      ?telemetry ()).Cost_events.payload
   in
   let request = Cost_ledger.Raw_observation Runtime_usage_scope.Per_request in
   check string "a request row names the hour its request asked for" "one_hour"
@@ -473,10 +474,10 @@ let test_upstream_provider_lands_on_request_rows_only () =
     { T.default_inference_telemetry with T.upstream_provider = Some "   " }
   in
   let row ?telemetry usage_projection =
-    H.cost_event_payload ~agent_name:"keeper" ~task_id:None ~trace_id:"trace"
+    (Cost_events.assemble_cost_event_payload ~agent_name:"keeper" ~task_id:None ~trace_id:"trace"
       ~keeper_turn_id:1 ~agent_core_turn_ordinal:0 ~model:"model"
       ~usage_projection ~input_tokens:10 ~output_tokens:1 ~cost_usd:None
-      ?telemetry ()
+      ?telemetry ()).Cost_events.payload
   in
   let request = Cost_ledger.Raw_observation Runtime_usage_scope.Per_request in
   let attempt =
@@ -514,10 +515,10 @@ let test_gateway_spend_lands_on_request_rows_only () =
     }
   in
   let row ?(usage_missing = false) ?telemetry usage_projection =
-    H.cost_event_payload ~agent_name:"keeper" ~task_id:None ~trace_id:"trace"
+    (Cost_events.assemble_cost_event_payload ~agent_name:"keeper" ~task_id:None ~trace_id:"trace"
       ~keeper_turn_id:1 ~agent_core_turn_ordinal:0 ~model:"model"
       ~usage_projection ~input_tokens:10 ~output_tokens:1 ~cost_usd:None
-      ~usage_missing ?telemetry ()
+      ~usage_missing ?telemetry ()).Cost_events.payload
   in
   let request = Cost_ledger.Raw_observation Runtime_usage_scope.Per_request in
   let attempt =
@@ -569,11 +570,11 @@ let test_request_cache_fields_read_back_as_written () =
     }
   in
   let row usage_projection =
-    H.cost_event_payload ~agent_name:"keeper" ~task_id:None ~trace_id:"trace"
+    (Cost_events.assemble_cost_event_payload ~agent_name:"keeper" ~task_id:None ~trace_id:"trace"
       ~keeper_turn_id:1 ~agent_core_turn_ordinal:0 ~model:"model"
       ~usage_projection ~runtime_attempt:("routing-run", "runtime-a", 0)
       ~input_tokens:100 ~output_tokens:1 ~cost_usd:None
-      ~cache_creation_input_tokens:30 ~cache_read_input_tokens:60 ~telemetry ()
+      ~cache_creation_input_tokens:30 ~cache_read_input_tokens:60 ~telemetry ()).Cost_events.payload
   in
   let request_row () =
     row (Cost_ledger.Raw_observation Runtime_usage_scope.Per_request)
@@ -613,13 +614,13 @@ let test_request_cache_fields_read_back_as_written () =
 
 let test_response_and_settlement_accounting () =
   let response id ~creation ~read ~input ~missing projection =
-    H.cost_event_payload ~agent_name:"keeper" ~task_id:None ~trace_id:"trace"
+    (Cost_events.assemble_cost_event_payload ~agent_name:"keeper" ~task_id:None ~trace_id:"trace"
       ~keeper_turn_id:7 ~agent_core_turn_ordinal:2 ~model:"model"
       ~response_id:id ~usage_projection:projection
       ~runtime_attempt:("routing-run", "runtime-a", 1)
       ~input_tokens:input ~output_tokens:12 ~cost_usd:None
       ~cache_creation_input_tokens:creation ~cache_read_input_tokens:read
-      ~usage_missing:missing ()
+      ~usage_missing:missing ()).Cost_events.payload
   in
   let raw = response "reply-1" ~creation:20 ~read:70 ~input:100 ~missing:false
       (Cost_ledger.Raw_observation Runtime_usage_scope.Per_request) in
@@ -842,7 +843,7 @@ let test_unreported_wire_cache_is_null_not_zero () =
   in
   let ollama_usage = Option.get ollama_resp.usage in
   let raw_ollama_payload =
-    H.cost_event_payload
+    (Cost_events.assemble_cost_event_payload
       ~agent_name:"keeper"
       ~task_id:None
       ~trace_id:"trace-ollama"
@@ -858,7 +859,7 @@ let test_unreported_wire_cache_is_null_not_zero () =
       ?cache_read_input_tokens:
         (Agent_core.Types.reported_cache_read_input_tokens ollama_resp)
       ?telemetry:ollama_resp.telemetry
-      ()
+      ()).Cost_events.payload
   in
   check int "ollama input tokens" 100 (int_field raw_ollama_payload "input_tokens");
   check int "ollama output tokens" 20 (int_field raw_ollama_payload "output_tokens");
@@ -867,7 +868,7 @@ let test_unreported_wire_cache_is_null_not_zero () =
   check_null_field raw_ollama_payload "cache_miss_input_tokens";
   check_null_field raw_ollama_payload "non_cached_input_tokens";
   let settled_ollama_payload =
-    H.cost_event_payload
+    (Cost_events.assemble_cost_event_payload
       ~agent_name:"keeper"
       ~task_id:None
       ~trace_id:"trace-ollama"
@@ -881,7 +882,7 @@ let test_unreported_wire_cache_is_null_not_zero () =
       ~cache_creation_input_tokens:ollama_usage.cache_creation_input_tokens
       ~cache_read_input_tokens:ollama_usage.cache_read_input_tokens
       ?telemetry:ollama_resp.telemetry
-      ()
+      ()).Cost_events.payload
   in
   check_null_field settled_ollama_payload "cache_creation_tokens";
   check_null_field settled_ollama_payload "cache_read_tokens";
@@ -897,7 +898,7 @@ let test_unreported_wire_cache_is_null_not_zero () =
   in
   let openai_zero_usage = Option.get openai_zero_resp.usage in
   let openai_zero_payload =
-    H.cost_event_payload
+    (Cost_events.assemble_cost_event_payload
       ~agent_name:"keeper"
       ~task_id:None
       ~trace_id:"trace-openai"
@@ -913,7 +914,7 @@ let test_unreported_wire_cache_is_null_not_zero () =
       ?cache_read_input_tokens:
         (Agent_core.Types.reported_cache_read_input_tokens openai_zero_resp)
       ?telemetry:openai_zero_resp.telemetry
-      ()
+      ()).Cost_events.payload
   in
   check_null_field openai_zero_payload "cache_creation_tokens";
   check int "reported zero cache read stays 0" 0
@@ -950,7 +951,7 @@ let test_unreported_wire_cache_is_null_not_zero () =
   check int "claude accounting input stays 120 when cache is omitted" 120
     claude_unreported_usage.input_tokens;
   let claude_unreported_payload =
-    H.cost_event_payload
+    (Cost_events.assemble_cost_event_payload
       ~agent_name:"keeper"
       ~task_id:None
       ~trace_id:"trace-claude"
@@ -966,7 +967,7 @@ let test_unreported_wire_cache_is_null_not_zero () =
       ?cache_read_input_tokens:
         (Agent_core.Types.reported_cache_read_input_tokens claude_unreported_resp)
       ?telemetry:claude_unreported_resp.telemetry
-      ()
+      ()).Cost_events.payload
   in
   check_null_field claude_unreported_payload "cache_creation_tokens";
   check_null_field claude_unreported_payload "cache_read_tokens";
@@ -975,7 +976,7 @@ let test_unreported_wire_cache_is_null_not_zero () =
   let claude_zero_resp = claude_turn_resp ~cache_creation:0 ~cache_read:0 () in
   let claude_zero_usage = Option.get claude_zero_resp.usage in
   let claude_zero_payload =
-    H.cost_event_payload
+    (Cost_events.assemble_cost_event_payload
       ~agent_name:"keeper"
       ~task_id:None
       ~trace_id:"trace-claude"
@@ -991,7 +992,7 @@ let test_unreported_wire_cache_is_null_not_zero () =
       ?cache_read_input_tokens:
         (Agent_core.Types.reported_cache_read_input_tokens claude_zero_resp)
       ?telemetry:claude_zero_resp.telemetry
-      ()
+      ()).Cost_events.payload
   in
   check int "claude explicit zero cache creation stays 0" 0
     (int_field claude_zero_payload "cache_creation_tokens");
@@ -1006,7 +1007,7 @@ let test_unreported_wire_cache_is_null_not_zero () =
   check int "claude inclusive accounting input adds cache write and read" 170
     claude_positive_usage.input_tokens;
   let claude_positive_payload =
-    H.cost_event_payload
+    (Cost_events.assemble_cost_event_payload
       ~agent_name:"keeper"
       ~task_id:None
       ~trace_id:"trace-claude"
@@ -1022,7 +1023,7 @@ let test_unreported_wire_cache_is_null_not_zero () =
       ?cache_read_input_tokens:
         (Agent_core.Types.reported_cache_read_input_tokens claude_positive_resp)
       ?telemetry:claude_positive_resp.telemetry
-      ()
+      ()).Cost_events.payload
   in
   check int "claude positive cache creation is 10" 10
     (int_field claude_positive_payload "cache_creation_tokens");

@@ -617,7 +617,7 @@ let test_a_request_for_another_action_is_refused () =
         Alcotest.(check bool)
           (label ^ ": the receipt is as it was")
           true
-          (AC.equal_chain_receipt opened stored)
+          (opened = stored)
       | None -> Alcotest.failf "%s: receipt missing" label
     in
     refused
@@ -682,7 +682,7 @@ let test_interrupted_dispatch_keeps_its_instance () =
        Alcotest.(check bool)
          "the receipt still waits for its worker"
          true
-         (AC.equal_chain_phase existing.AC.phase AC.Preparing_dispatch)
+         (existing.AC.phase = AC.Preparing_dispatch)
      | AC.Opened _ -> Alcotest.fail "expected the receipt already there");
     let confirmed =
       AC.Worker_confirmed

@@ -9,10 +9,6 @@ val descriptor_for_tool_name : string -> Keeper_tool_descriptor.t option
 
 val public_names_for_internal : string -> string list
 
-val public_name_for_internal : string -> string option
-
-val public_names_for_allowed_internal_names : string list -> string list
-
 val capability_has : Tool_capability.kind -> string -> bool
 (** Consult the descriptor and its internal tool in one catalog publication. *)
 
@@ -37,8 +33,6 @@ val validated_descriptor_and_input_for_tool_call :
     internal name behind a public one, an operator-only name, a transport
     alias, or a name of a descriptor whose model schema has errors) and for a
     name with no descriptor. *)
-
-val readonly_for_tool_call : tool_name:string -> input:Yojson.Safe.t -> bool option
 
 type runtime_decision_outcome =
   | Route_hit of { internal : string }

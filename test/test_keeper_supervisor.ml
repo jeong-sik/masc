@@ -1519,20 +1519,13 @@ let test_supervision_cohorts_custom_size_and_floor () =
   check (list int) "non-positive cohort size coerces to one"
     [ 1; 1; 1; 1; 1 ] floored_sizes
 
-let test_supervision_cohorts_large_custom_size_yields_between_only () =
+let test_supervision_cohorts_large_custom_size () =
   let names = List.init 192 (fun i -> Printf.sprintf "keeper-%03d" i) in
   let entries = registered_entries names in
   let cohorts = Sup.supervision_cohorts ~cohort_size:64 entries in
   check int "cohort count" 3 (List.length cohorts);
-  let visited = ref [] in
-  let yields = ref 0 in
-  Sup.iter_supervision_cohorts
-    ~yield_between:(fun () -> incr yields)
-    cohorts
-    ~f:(fun (cohort : Sup.supervision_cohort) ->
-      visited := cohort.cohort_id :: !visited);
-  check (list int) "visited cohorts" [ 0; 1; 2 ] (List.rev !visited);
-  check int "yield between cohorts only" 2 !yields
+  check (list int) "cohort ids" [ 0; 1; 2 ]
+    (List.map (fun (cohort : Sup.supervision_cohort) -> cohort.cohort_id) cohorts)
 
 let test_fresh_supervision_cohort_keepers_rereads_registry () =
   let entries = registered_entries [ "alpha"; "bravo" ] in
@@ -2928,8 +2921,8 @@ let () =
         test_supervision_cohorts_64_keepers_8x8;
       test_case "custom size and floor" `Quick
         test_supervision_cohorts_custom_size_and_floor;
-      test_case "large custom size yields between cohorts only" `Quick
-        test_supervision_cohorts_large_custom_size_yields_between_only;
+      test_case "large custom size numbers its cohorts in order" `Quick
+        test_supervision_cohorts_large_custom_size;
       test_case "fresh cohort entries are re-read by name" `Quick
         test_fresh_supervision_cohort_keepers_rereads_registry;
       test_case "restart launch noop scoped restore" `Quick

@@ -51,8 +51,6 @@ type captured_row = { raw_line : string; projected_line : string; captured_messa
 
 val captured_row_message : captured_row -> chat_message
 
-val captured_row_same_source : captured_row -> captured_row -> bool
-
 val captured_row_to_json : captured_row -> Yojson.Safe.t
 
 val captured_row_of_json : Yojson.Safe.t -> (captured_row, string) result

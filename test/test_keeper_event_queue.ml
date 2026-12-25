@@ -1241,7 +1241,6 @@ let () =
     not
       (Masc.Keeper_world_observation.is_completion_authority_rejection_event
          outcome_event));
-  assert (Masc.Keeper_world_observation.is_task_outcome_event outcome_event);
   assert (Option.is_none
       (Masc.Keeper_heartbeat_stimulus_intake.event_queue_trigger_of_stimulus outcome_stimulus));
   assert (

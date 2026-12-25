@@ -65,7 +65,7 @@ let test_round_trip_lossy_payloads () =
            (label ^ " of_wire → Unknown raw_error")
            expected_raw
            raw_error
-       | other -> Alcotest.failf "%s expected Unknown, got %a" label D.pp other)
+       | other -> Alcotest.failf "%s expected Unknown, got %s" label (D.to_wire other))
     cases
 ;;
 

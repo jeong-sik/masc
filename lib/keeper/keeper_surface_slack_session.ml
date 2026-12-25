@@ -1,6 +1,5 @@
 (* See keeper_surface_slack_session.mli. *)
 
-let max_title_codepoints = Slack_limits.session_title_chars
 let normalize_title = Slack_chat_stream.normalize_session_title
 
 type action =

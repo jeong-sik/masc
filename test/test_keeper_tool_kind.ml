@@ -66,17 +66,6 @@ let all_tool_kinds =
   ]
 ;;
 
-let test_tool_kind_string_round_trip () =
-  List.iter
-    (fun kind ->
-       match
-         Descriptor.tool_kind_of_string (Descriptor.tool_kind_to_string kind)
-       with
-       | Ok parsed -> check tool_kind_testable "round trip" kind parsed
-       | Error detail -> fail detail)
-    all_tool_kinds
-;;
-
 let test_tool_kind_strings_are_distinct () =
   let rendered = List.map Descriptor.tool_kind_to_string all_tool_kinds in
   check
@@ -84,15 +73,6 @@ let test_tool_kind_strings_are_distinct () =
     "kind strings do not collide"
     (List.length all_tool_kinds)
     (List.length (List.sort_uniq String.compare rendered))
-;;
-
-let test_tool_kind_of_string_rejects_unknown () =
-  match Descriptor.tool_kind_of_string "multitool" with
-  | Error _ -> ()
-  | Ok kind ->
-    failf
-      "unknown tool kind string was accepted as %s"
-      (Descriptor.tool_kind_to_string kind)
 ;;
 
 let test_descriptors_declare_atomic_kind () =
@@ -169,17 +149,9 @@ let () =
     "keeper_tool_kind"
     [ ( "tool_kind"
       , [ test_case
-            "string round trip"
-            `Quick
-            test_tool_kind_string_round_trip
-        ; test_case
             "kind strings are distinct"
             `Quick
             test_tool_kind_strings_are_distinct
-        ; test_case
-            "rejects unknown kind string"
-            `Quick
-            test_tool_kind_of_string_rejects_unknown
         ; test_case
             "descriptors declare atomic kind"
             `Quick

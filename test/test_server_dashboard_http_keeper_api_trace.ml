@@ -1682,8 +1682,9 @@ let test_input_wait_inventory_refuses_unavailable_retained () =
   save {waiting with created_at=11.0};
   check bool "readable canonical history cannot replace missing owned bytes" true
     (Store.list_agent_core_history_files ~session_dir |> List.exists (fun snapshot_id ->
-      match Store.load_agent_core_history_file ~session_dir ~snapshot_id with
-      | Ok old -> old.pending_input=Some pending | Error _ -> false));
+      Result.is_ok
+        (Store.summarize_agent_core_history_file ~session_dir ~snapshot_id
+           ~latest:(fun _ -> None))));
   let retained=Filename.concat (Filename.concat session_dir Store.retained_dirname) (reference.sha256 ^ ".json") in
   let bytes=Fs_compat.load_file retained in
   Sys.remove retained;

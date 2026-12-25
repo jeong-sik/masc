@@ -318,21 +318,6 @@ let test_checkout_budget_truncates_visibly () =
 (* Name resolution and path joining                                    *)
 (* ------------------------------------------------------------------ *)
 
-(* Two checkouts can share a basename once the layout is free. Picking by sort
-   order would be an arbitrary answer to an ambiguous question. *)
-let test_duplicate_basename_is_ambiguous () =
-  with_temp_root (fun root ->
-    make_checkout root "repos/masc";
-    make_checkout root "work/masc";
-    match C.discover ~root with
-    | Ok discovery ->
-      (match C.resolve_by_name discovery ~name:"masc" with
-       | C.Ambiguous many -> check int "both candidates reported" 2 (List.length many)
-       | C.Resolved _ -> fail "must not pick one of two same-named checkouts"
-       | C.Not_found -> fail "expected Ambiguous")
-    | Error e -> fail (C.scan_error_to_string e))
-;;
-
 let test_join_edges () =
   with_temp_root (fun root ->
     make_checkout root "repos/masc";
@@ -433,10 +418,8 @@ let () =
         ; test_case "checkout budget truncates visibly" `Quick
             test_checkout_budget_truncates_visibly
         ] )
-    ; ( "resolution and joining"
-      , [ test_case "duplicate basename is ambiguous" `Quick
-            test_duplicate_basename_is_ambiguous
-        ; test_case "join edges" `Quick test_join_edges
+    ; ( "joining and order"
+      , [ test_case "join edges" `Quick test_join_edges
         ; test_case "sorted and stable" `Quick test_results_are_sorted_and_stable
         ] )
     ; ( "wire"

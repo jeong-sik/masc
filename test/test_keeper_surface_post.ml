@@ -3818,7 +3818,7 @@ let test_slack_session_args_and_gate_input () =
   refused "rename overlong title"
     (`Assoc
        [ "action", `String "rename"
-       ; "title", `String (String.make (SS.max_title_codepoints + 1) 'a')
+       ; "title", `String (String.make (Slack_limits.session_title_chars + 1) 'a')
        ]);
   refused "close with title"
     (`Assoc [ "action", `String "close"; "title", `String "unexpected" ]);

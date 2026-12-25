@@ -7,13 +7,10 @@
     pins the connector, action, channel, thread timestamp, and canonical title
     so replay executes exactly what was approved. *)
 
-val max_title_codepoints : int
-(** Maximum code points for an explicit title, from {!Slack_limits.session_title_chars}. *)
-
 val normalize_title : string -> (string, string) result
 (** Collapse ASCII whitespace into single spaces, trim, reject control
     characters, invalid UTF-8, blank strings, and titles exceeding
-    {!max_title_codepoints}. *)
+    {!Slack_limits.session_title_chars} code points. *)
 
 type action =
   | Rename of { title : string }

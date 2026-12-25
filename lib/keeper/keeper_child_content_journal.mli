@@ -41,17 +41,4 @@ val observe :
   attempt:Runtime_native_tasks.attempt ->
   Keeper_claude_task_binding.child_observation ->
   commit Keeper_receiver_journal.outcome
-(** {!prepare} and [publish]. A failure is kept in {!health}. *)
-
-type issue =
-  { observation_id : string
-  ; ordinal : int
-  ; channel : Runtime_claude_stream_event.content_channel
-  ; error : Keeper_receiver_journal.error option
-  ; cleanup_failure : Keeper_receiver_journal.cleanup_failure list
-  }
-
-val health : t -> issue list
-(** Collector-local failures only; after the collector is gone, historical
-    coverage is unknown. An empty list or a valid read is not evidence of
-    completeness or liveness. *)
+(** {!prepare} and [publish]. *)

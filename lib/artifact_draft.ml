@@ -45,13 +45,6 @@ type export_record =
   ; at : string
   }
 
-let equal_export_record a b =
-  Export_format.equal a.format b.format
-  && Draft_block.Attachment_id.equal a.attachment b.attachment
-  && a.draft_revision = b.draft_revision
-  && String.equal a.actor b.actor
-  && String.equal a.at b.at
-
 type t =
   { target : target
   ; base_publication : int

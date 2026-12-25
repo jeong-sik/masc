@@ -37,9 +37,3 @@ val fresh_supervision_cohort_keepers :
 (** Re-read a cohort's keeper entries from the registry by name. Entries that
     disappeared since the original sweep snapshot are omitted. *)
 
-val iter_supervision_cohorts :
-  ?yield_between:(unit -> unit) ->
-  supervision_cohort list ->
-  f:(supervision_cohort -> unit) ->
-  unit
-(** Iterate cohorts in order and yield only between cohort boundaries. *)

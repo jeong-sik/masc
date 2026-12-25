@@ -550,40 +550,6 @@ let held_of_item item =
 
 let held_of_carried carried = List.concat_map held_of_item carried
 
-type carried_summary =
-  { label : string
-  ; bytes : int
-  ; sha256_prefix : string
-  ; resent_every_resume : bool
-  }
-
-let carried_label = function
-  | Session_store.Context_block block -> "block:" ^ Prompt_block_id.to_string block
-  | Session_store.Context_section section ->
-    "section:" ^ Keeper_context_layers.source_name section
-  | Session_store.Context_section_row { section; _ } ->
-    "section_row:" ^ Keeper_context_layers.source_name section
-  | Session_store.Context_memory_row _ -> "memory_row"
-  | Session_store.Context_carrier -> "carrier"
-  | Session_store.Librarian_working_state -> "librarian_working_state"
-  | Session_store.Historical_task_reference -> "historical_task_reference"
-  | Session_store.Tool_result_receipts -> "tool_result_receipts"
-  | Session_store.Codex_system_prompt -> "codex_system_prompt"
-;;
-
-let carried_sha256_prefix_length = 12
-
-let carried_summaries ~turn_observation ?composed_context messages =
-  carried_context ~turn_observation ~composed_context messages
-  |> List.map (fun item ->
-    { label = carried_label item.held.Session_store.context
-    ; bytes = Keeper_official_client_context_codec.(encoded_length Canonical_source item.message)
-    ; sha256_prefix =
-        String.sub item.held.Session_store.sha256 0 carried_sha256_prefix_length
-    ; resent_every_resume = item.resent_when_held
-    })
-;;
-
 (* Encoding and hashing the carried context is CPU work over immutable
    messages, for this and [resume_prompt]. *)
 let start_held_context ~turn_observation ?composed_context messages =

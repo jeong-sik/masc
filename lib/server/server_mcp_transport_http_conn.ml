@@ -435,8 +435,3 @@ let check_standalone_observer_connect_guard_at ~now ~observer_instance_id
 
 let check_standalone_observer_connect_guard ~observer_instance_id ~credential =
   check_standalone_observer_connect_guard_at ~now:(Time_compat.now ()) ~observer_instance_id ~credential
-
-module For_testing = struct
-  let check_standalone_observer_connect_guard = check_standalone_observer_connect_guard_at
-  let reap_stale_guards = reap_stale_guards_at
-end

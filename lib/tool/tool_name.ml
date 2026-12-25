@@ -41,8 +41,6 @@ module Task_name = struct
   let of_string value =
     List.find_opt (fun name -> String.equal value (to_string name)) all
   ;;
-
-  let pp fmt t = Format.pp_print_string fmt (to_string t)
 end
 
 module Board_name = struct
@@ -144,8 +142,6 @@ module Board_name = struct
     | Board_sub_board_update
     | Board_vote -> false
   ;;
-
-  let pp fmt t = Format.pp_print_string fmt (to_string t)
 end
 
 module Goal_name = struct
@@ -166,8 +162,6 @@ module Goal_name = struct
   let of_string value =
     List.find_opt (fun name -> String.equal value (to_string name)) all
   ;;
-
-  let pp fmt t = Format.pp_print_string fmt (to_string t)
 end
 
 module Operator_name = struct
@@ -190,8 +184,6 @@ module Operator_name = struct
   let of_string value =
     List.find_opt (fun name -> String.equal value (to_string name)) all
   ;;
-
-  let pp fmt t = Format.pp_print_string fmt (to_string t)
 end
 
 module File_name = struct
@@ -206,6 +198,4 @@ module File_name = struct
   let of_string value =
     List.find_opt (fun name -> String.equal value (to_string name)) all
   ;;
-
-  let pp fmt t = Format.pp_print_string fmt (to_string t)
 end

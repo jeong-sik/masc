@@ -308,44 +308,24 @@ let test_parser_rejects_malformed_since_seq () =
            (Astring.String.is_infix ~affix:"since_seq" message))
     [ "-1"; "-2"; {|"12"|}; "1.5"; "null" ]
 
-(* The two spellings of a position are inverses: the request side omits the
-   whole turn, the response side writes it as null. *)
-let test_replay_position_round_trips_both_spellings () =
+(* The request side omits the whole turn, the response side writes it as
+   null. *)
+let test_replay_position_spellings () =
   List.iter
-    (fun position ->
+    (fun (position, response) ->
        Alcotest.(check (option position_testable))
          ("request spelling round-trips " ^ L.replay_position_to_string position)
          (Some position)
          (L.replay_position_of_wire (L.replay_position_to_wire position));
-       Alcotest.(check (option position_testable))
-         ("response spelling round-trips " ^ L.replay_position_to_string position)
-         (Some position)
-         (L.replay_position_of_yojson (L.replay_position_to_yojson position)))
-    [ L.Whole_turn; L.After_seq 0; L.After_seq 12 ];
+       Alcotest.(check bool)
+         ("response spelling of " ^ L.replay_position_to_string position)
+         true
+         (L.replay_position_to_yojson position = response))
+    [ L.Whole_turn, `Null; L.After_seq 0, `Int 0; L.After_seq 12, `Int 12 ];
   Alcotest.(check (option position_testable))
     "a negative integer is no position on the request side"
     None
-    (L.replay_position_of_wire (Some (-1)));
-  Alcotest.(check (option position_testable))
-    "a negative integer is no position on the response side"
-    None
-    (L.replay_position_of_yojson (`Int (-1)));
-  Alcotest.(check (option position_testable))
-    "a string is no position"
-    None
-    (L.replay_position_of_yojson (`String "12"));
-  Alcotest.(check position_testable)
-    "a seq past the position advances it"
-    (L.After_seq 7)
-    (L.replay_position_advance (L.After_seq 3) 7);
-  Alcotest.(check position_testable)
-    "a seq at or before the position leaves it"
-    (L.After_seq 7)
-    (L.replay_position_advance (L.After_seq 7) 7);
-  Alcotest.(check position_testable)
-    "any seq advances the whole turn"
-    (L.After_seq 0)
-    (L.replay_position_advance L.Whole_turn 0)
+    (L.replay_position_of_wire (Some (-1)))
 
 (* ---- handler side: typed reads, dedup, and the exception boundary ---- *)
 
@@ -894,7 +874,7 @@ let () =
         ; Alcotest.test_case "parser rejects malformed since_seq" `Quick
             test_parser_rejects_malformed_since_seq
         ; Alcotest.test_case "a position round-trips both wire spellings" `Quick
-            test_replay_position_round_trips_both_spellings
+            test_replay_position_spellings
         ] )
     ; ( "handler"
       , [ Alcotest.test_case "read result names missing, corrupt and unreadable" `Quick

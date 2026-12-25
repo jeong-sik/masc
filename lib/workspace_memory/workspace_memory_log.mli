@@ -69,18 +69,6 @@ val append_record : path:string -> log_record -> (unit, error) result
 (** Append a single JSONL record line to [path]. A record whose
     line {!record_of_json_line} refuses is refused before anything is written. *)
 
-val append_batch
-  :  path:string
-  -> header:batch_header
-  -> changes:change_entry list
-  -> committed_at:string
-  -> (seq, error) result
-(** Under an exclusive file lock on [path ^ ".lock"], load the current log's
-    [last_committed_seq], validate that [header.batch_id] is fresh and
-    [changes] match [header.batch_id], [header.expected_changes], and strictly
-    increasing [seq] numbers greater than [last_committed_seq], then append
-    [Prepared], all [Change] records, and [Committed], returning [final_seq]. *)
-
 val load_log : path:string -> (log_record list, error) result
 (** Load all complete (newline-terminated) JSONL records from [path]. Returns
     [Ok []] if [path] does not exist. A trailing fragment without a terminating

@@ -43,16 +43,14 @@ val observe :
   attempt:Runtime_native_tasks.attempt ->
   Keeper_claude_task_binding.bound ->
   commit Keeper_receiver_journal.outcome
-(** {!prepare} and [publish]. A failure is kept in {!health} and in the
-    process's issues. *)
+(** {!prepare} and [publish]. A failure is kept in the process's
+    issues. *)
 
 type issue =
   { event_uuid : string
   ; error : Keeper_receiver_journal.error option
   ; cleanup_failure : Keeper_receiver_journal.cleanup_failure list
   }
-
-val health : t -> issue list
 
 type process_issue =
   { receiver : receiver option

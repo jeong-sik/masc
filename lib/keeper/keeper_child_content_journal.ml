@@ -63,21 +63,11 @@ end
 
 include Journal.Make (Subject)
 
-type issue =
-  { observation_id : string
-  ; ordinal : int
-  ; channel : Runtime_claude_stream_event.content_channel
-  ; error : Journal.error option
-  ; cleanup_failure : Journal.cleanup_failure list
-  }
-
 type t =
   { keeper : (Journal.keeper, Journal.error) result
   ; source : Keeper_native_task_journal.source
   ; redact_text : string -> string
   ; audits : audits
-  ; health_mutex : Mutex.t
-  ; mutable issues : issue list
   }
 
 let create ~base_path ~keeper_name ~source ~redact_text =
@@ -85,8 +75,6 @@ let create ~base_path ~keeper_name ~source ~redact_text =
   ; source
   ; redact_text
   ; audits = audits ()
-  ; health_mutex = Mutex.create ()
-  ; issues = []
   }
 ;;
 
@@ -105,31 +93,4 @@ let prepare t ~attempt decision =
   Ok (publication t.audits keeper (Child.view child))
 ;;
 
-let observe t ~attempt decision =
-  let outcome = publish (prepare t ~attempt decision) in
-  (match Journal.problem outcome with
-   | None -> ()
-   | Some (error, cleanup_failure) ->
-     let content =
-       match decision with
-       | Keeper_claude_task_binding.Child_bound bound -> bound.content
-       | Keeper_claude_task_binding.Child_rejected { content; _ } -> content
-     in
-     let ordinal =
-       match content.block with
-       | Runtime_claude_stream_event.Assistant_block { ordinal; _ } -> ordinal
-       | Runtime_claude_stream_event.Partial_block { index; _ } -> index
-     in
-     let issue =
-       { observation_id = content.observation_id
-       ; ordinal
-       ; channel = content.channel
-       ; error
-       ; cleanup_failure
-       }
-     in
-     Mutex.protect t.health_mutex (fun () -> t.issues <- issue :: t.issues));
-  outcome
-;;
-
-let health t = Mutex.protect t.health_mutex (fun () -> List.rev t.issues)
+let observe t ~attempt decision = publish (prepare t ~attempt decision)

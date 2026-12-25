@@ -8,8 +8,3 @@ val compact_preview : max_chars:int -> string -> string * bool
 (** [`Assoc] field-by-key with [`Null] fallback on miss or
     non-Assoc input. *)
 val json_member : string -> Yojson.Safe.t -> Yojson.Safe.t
-
-(** typed-failure variant: accepts both [`Float] and
-    [`Int]; collapses Wrong_shape / Field_absent to [None] at the
-    boundary. *)
-val json_number : string -> Yojson.Safe.t -> float option

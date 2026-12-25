@@ -17,24 +17,5 @@ let test_unicode_boundary () =
     (Result.is_error (Keyboard.of_wire ~key:"a" ~modifiers:["Meta";"Meta"]));
   check bool "unknown modifier refused" true
     (Result.is_error (Keyboard.of_wire ~key:"a" ~modifiers:["Command"]))
-let test_w3c_input_sources () =
-  let field key json = Yojson.Safe.Util.member key json in
-  let actions source = match source with
-    | `List [source] -> field "actions" source |> Yojson.Safe.Util.to_list
-    | _ -> fail "one keyboard source required" in
-  let events = Keyboard.input_source ~id:"owner" (chord "a" ["Meta";"Shift"]) |> actions in
-  check (list string) "down and reverse-order up retain ownership"
-    ["keyDown";"keyDown";"keyDown";"keyUp";"keyUp";"keyUp"]
-    (List.map (fun event -> field "type" event |> Yojson.Safe.Util.to_string) events);
-  check (list string) "modifier chord is held until release"
-    ["\xee\x80\xbd";"\xee\x80\x88";"a";"a";"\xee\x80\x88";"\xee\x80\xbd"]
-    (List.map (fun event -> field "value" event |> Yojson.Safe.Util.to_string) events);
-  let unicode = match Keyboard.text_source ~id:"owner" "한🙂" with Ok value -> actions value | Error detail -> fail detail in
-  check (list string) "Unicode scalars never split into UTF-8 bytes"
-    ["한";"한";"🙂";"🙂"]
-    (List.map (fun event -> field "value" event |> Yojson.Safe.Util.to_string) unicode);
-  check bool "reserved WebDriver key scalar cannot become text input" true
-    (Result.is_error (Keyboard.text_source ~id:"owner" "\xee\x80\x89"))
 let () = run "browser keyboard" ["native",[
-  test_case "Unicode and closed chord boundary" `Quick test_unicode_boundary;
-  test_case "native W3C chord ownership and Unicode scalar input" `Quick test_w3c_input_sources]]
+  test_case "Unicode and closed chord boundary" `Quick test_unicode_boundary]]

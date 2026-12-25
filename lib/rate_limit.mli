@@ -52,9 +52,6 @@ val check_agent_global : key:string -> bool
 (** [check_agent_global ~key] consumes one per-agent token.
     Returns [true] if allowed, [false] if rate-limited. *)
 
-val remaining_agent_global : key:string -> int
-(** Available per-agent tokens for [key]. *)
-
 val headers_agent_global : key:string -> (string * string) list
 (** Rate-limit headers ([X-RateLimit-Limit] / [X-RateLimit-Remaining]) for
     the per-agent limiter at [key]. *)
@@ -102,9 +99,6 @@ module For_testing : sig
 
   val stored_bucket : t -> key:string -> stored_bucket option
   (** [None] when [key] has no bucket. Reading it does not refill. *)
-
-  val stored_agent_global_bucket : key:string -> stored_bucket option
-  (** [stored_bucket] for the per-agent global limiter. *)
 
   val global : unit -> t
   (** The per-client-address limiter behind [check_global]. *)

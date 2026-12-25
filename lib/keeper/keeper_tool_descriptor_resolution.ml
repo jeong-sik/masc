@@ -23,23 +23,6 @@ let public_names_for_internal internal_name =
   |> Keeper_types_profile_toml_normalizers.dedupe_keep_order
 ;;
 
-let public_name_for_internal internal_name =
-  match public_names_for_internal internal_name with
-  | first :: _ -> Some first
-  | [] -> None
-;;
-
-module String_set = Set.Make (String)
-
-let public_names_for_allowed_internal_names internal_names =
-  let allowed = String_set.of_list internal_names in
-  Keeper_tool_descriptor.public_descriptors
-  |> List.filter (fun (descriptor : Keeper_tool_descriptor.t) ->
-    String_set.mem descriptor.internal_name allowed)
-  |> List.concat_map Keeper_tool_descriptor.public_names_of_descriptor
-  |> Keeper_types_profile_toml_normalizers.dedupe_keep_order
-;;
-
 module Inventory = Tool_dispatch.Snapshot
 
 let capability_at inventory kind tool_name descriptor =
@@ -66,19 +49,6 @@ let requires_mcp_session ~selected tool_name =
   requires selected ||
   let current = Inventory.current () in
   not (Inventory.same selected current) && requires current
-;;
-
-let descriptor_and_input_for_tool_call ~tool_name ~input =
-  let stripped = Tool_transport_prefix.strip tool_name in
-  match Keeper_tool_descriptor.find_public stripped with
-  | Some descriptor ->
-    Some
-      ( descriptor
-      , Keeper_tool_descriptor.translate_input_for_descriptor descriptor input )
-  | None ->
-    (match Keeper_tool_descriptor.descriptors_for_internal stripped with
-     | descriptor :: _ -> Some (descriptor, input)
-     | [] -> None)
 ;;
 
 let validate_descriptor_input ~tool_name
@@ -131,15 +101,6 @@ let validated_descriptor_and_input_for_tool_call ~tool_name ~input =
          ~input
        |> Result.map (fun prepared_input -> descriptor, prepared_input))
     (model_name_descriptor ~tool_name)
-;;
-
-let readonly_for_tool_call ~tool_name ~input =
-  match descriptor_and_input_for_tool_call ~tool_name ~input with
-  | Some (descriptor, input) ->
-    (match Keeper_tool_descriptor.readonly_for_input descriptor ~input with
-     | Some _ as decision -> decision
-     | None -> Keeper_tool_descriptor.readonly_static_hint descriptor)
-  | None -> None
 ;;
 
 type runtime_decision_outcome =

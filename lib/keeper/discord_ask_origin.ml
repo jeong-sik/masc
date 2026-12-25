@@ -15,12 +15,6 @@ let of_turn ~(turn_kind : Turn_record.turn_kind) = function
   | None ->
       None
 
-let equal left right =
-  match (left, right) with
-  | Triggered_by a, Triggered_by b -> String.equal a b
-  | Not_triggered, Not_triggered -> true
-  | Triggered_by _, Not_triggered | Not_triggered, Triggered_by _ -> false
-
 let kind_field = "kind"
 let user_id_field = "user_id"
 let triggered_by_kind = "triggered_by"

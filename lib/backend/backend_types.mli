@@ -38,10 +38,6 @@ val node_id_suffix_bytes : int
 
 val generate_node_id : unit -> string
 
-(** Default config rooted at [".masc"]. Node id is generated fresh on each
-    call. *)
-val default_config : unit -> config
-
 (** {1 In-Memory Pub/Sub}
 
     Shared by the Memory and FileSystem backends. *)

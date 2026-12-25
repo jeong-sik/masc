@@ -11,9 +11,6 @@ type connector_state = Connector_config.state =
 
 val connector_state : unit -> connector_state
 
-val is_enabled : unit -> bool
-(** [true] iff {!connector_state} is [Enabled]. *)
-
 (** Installed from the resolved runtime.toml during server bootstrap, before
     any connector starts. A workspace file without [slack.enabled] takes the
     value this build's config/runtime.toml holds. *)

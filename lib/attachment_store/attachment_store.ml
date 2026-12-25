@@ -9,7 +9,6 @@ let default_max_video_bytes = 50 * 1024 * 1024
 let default_ephemeral_max_entries = 500
 let default_ephemeral_max_bytes = 20 * 1024 * 1024
 let thumb_px_buckets = [ 160; 320; 640; 1280 ]
-let min_thumb_px = 160
 let max_thumb_px = 1280
 let default_poster_px = 640
 let transform_timeout_sec = 10.0

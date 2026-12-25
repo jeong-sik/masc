@@ -154,6 +154,5 @@ module Memory : sig
   (** Compare and remove under the same lock. A missing or changed value is retained. *)
 
   val list_keys : t -> prefix:string -> string list result
-  val clear : t -> unit
   val get_or_create : base_path:string -> t
 end

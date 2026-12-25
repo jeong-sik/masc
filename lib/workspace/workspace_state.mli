@@ -33,12 +33,6 @@ val state_observation_to_yojson : state_observation -> Yojson.Safe.t
 (** [{"outcome": "absent" | "decoded" | "recovered"}], with ["fault"] beside
     ["recovered"]. *)
 
-val observe_state_doc :
-  defaults:(unit -> Masc_domain.workspace_state) ->
-  (Yojson.Safe.t option, Workspace_utils_ops.json_doc_error) result ->
-  state_observation
-(** Classify one read of the document. Takes no store, so it cannot write. *)
-
 val observe_state : Workspace_utils_backend_setup.config -> state_observation
 (** Read [state.json] and classify it. Never writes: an undecodable document
     stays as it is, so this is safe where the store's write lock is not, such
@@ -74,4 +68,3 @@ val update_state :
 val next_seq : Workspace_utils_backend_setup.config -> int
 (** Return a committed positive sequence. Exhaustion raises [Sys_error]
     without changing the counter. *)
-

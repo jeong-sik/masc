@@ -462,7 +462,7 @@ let check_stored_image_reader_is_callable_with_read_authority ~agent_core ~name 
           && capability.availability = Keeper_capability_surface.Active)
        (Keeper_capability_surface.tool_capabilities surface));
   check (option bool) "image analysis retains read-only authority" (Some true)
-    (Keeper_tool_descriptor_resolution.readonly_for_tool_call ~tool_name:name ~input);
+    (Keeper_tool_descriptor.readonly_static_hint descriptor);
   check bool "catalog requires read-state permission only" true
     ((Tool_catalog.metadata name).required_permission = Masc_domain.CanReadState);
   match Policy.verdict_for ~identity_tool_index:Masc.Keeper_identity_tool_index.empty ~tool_name:name ~input with

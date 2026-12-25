@@ -32,8 +32,6 @@ val of_turn :
     route, author included, so its author is the route's [user_id]. An
     [Autonomous] turn is one the event queue woke. *)
 
-val equal : t -> t -> bool
-
 val to_yojson : t -> Yojson.Safe.t
 
 val of_yojson : Yojson.Safe.t -> (t, string) result

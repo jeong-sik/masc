@@ -7,9 +7,6 @@ val librarian_working_context_output_schema : Yojson.Safe.t
 (** A pending-input organization pass: only the working contexts, and no
     Memory field. *)
 
-val fusion_judge_output_schema : Yojson.Safe.t
-(** JSON object a Fusion judge must return. *)
-
 val board_attention_judgment_batch_output_schema : Yojson.Safe.t
 (** Strict batch relevance verdict: one [verdicts] array whose items carry the
     exact candidate identity. Decision tokens are owned by
@@ -41,24 +38,3 @@ val anti_rationalization_reviewer_provider_config
     rejected json_object-only providers, leaving every task nonterminal
     (2026-07-21 live incident). *)
 
-val for_deterministic_subcall
-  :  max_tokens:int option
-  -> Llm_provider.Provider_config.t
-  -> Llm_provider.Provider_config.t
-(** Provider shape shared by MASC's deterministic LLM subcalls: no tool choice,
-    no parallel tool use, and thinking fully suppressed.
-
-    Thinking suppression is the load-bearing part. Reasoning-capable
-    providers otherwise spend the whole output budget on thinking and return
-    an empty visible text; production deterministic subcalls observed that
-    failure mode before this shared tuning removed it.
-
-    Deriving from this function means a new subcall inherits the shape instead
-    of re-deriving it, and dropping the suppression becomes a visible override
-    rather than an omission.
-
-    [max_tokens] is passed through because the budget is genuinely
-    site-specific to each bounded input contract; everything else is not.
-
-    This does NOT clear [response_format] — callers compose
-    {!without_response_format} themselves. *)

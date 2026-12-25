@@ -123,8 +123,6 @@ let full_state ~defaults = function
   | Error (State_document_fault _ as fault) ->
       State_recovered { state = defaults (); fault }
 
-let observe_state_doc ~defaults doc = full_state ~defaults (decode_document doc)
-
 type state_file_stamp =
   { sf_dev : int
   ; sf_ino : int
@@ -320,4 +318,3 @@ let next_seq config =
 (* Broadcast moved to Workspace_broadcast (exported via Workspace aggregator).
    Cannot re-export here — broadcast depends on next_seq, which would
    create a circular dep workspace_state <-> workspace_broadcast. *)
-

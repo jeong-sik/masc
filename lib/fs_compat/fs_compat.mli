@@ -29,10 +29,6 @@ module Input : sig
       before_close:(in_channel -> unit) ->
       path:string -> open_input:(string -> in_channel) ->
       (in_channel -> 'a) -> 'a
-    val with_open_result :
-      before_close:(in_channel -> unit) ->
-      path:string -> open_input:(string -> (in_channel, 'error) result) ->
-      (in_channel -> ('a, 'error) result) -> ('a, 'error) result
     val path_mutex_available : string -> bool
     (** [before_close] runs under the actual path mutex; the real close follows
         even if this probe raises. No same-path mutex reentry is permitted. *)
@@ -413,16 +409,6 @@ val sync_owned_reader :
     parent, then revalidate both attachments/snapshots. No creation, overwrite,
     repair or retry. The bounded entered sync is cancellation protected; the
     original cancellation is checked after cleanup. *)
-
-module Owned_reader_for_testing : sig
-  type sync_stage = Sync_file | Sync_parent
-  val sync_owned_reader :
-    before_sync:(sync_stage -> unit) ->
-    parent:Eio.Fs.dir_ty Eio.Path.t -> leaf:string -> owned_reader ->
-    (unit, owned_regular_file_read_error) result
-  (** Fault hook on the real matched descriptor boundary, immediately before
-      each fsync. It runs in the worker and must not perform Eio effects. *)
-end
 
 type owned_regular_file_range_digest =
   { content : string

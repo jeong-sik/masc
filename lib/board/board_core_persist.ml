@@ -94,11 +94,6 @@ let create_store_with_deletion_io_for_testing ~base_path ~io () =
 
 let require_comments_source_readable = Board_comments_source.require_readable
 
-let require_persisted_snapshot_readable = function
-  | Ok () -> Ok ()
-  | Error detail -> Error (Io_error detail)
-;;
-
 let require_model_reload_allowed store ~path = match store.deletion_state with
   | Deletion_unobserved | Deletion_readable { plan = None; _ } -> Ok ()
   | Deletion_readable { plan = Some _; _ } | Deletion_pending _
@@ -528,31 +523,11 @@ let sweep_schedule_timestamps_for_test store =
   with_lock store (fun () -> store.last_sweep, store.last_flush)
 ;;
 
-(** {1 Persistence Paths} *)
-let board_base_path = Board_paths.board_base_path
-let board_masc_dir = Board_paths.board_masc_dir
 let workspace_masc_dir = Board_paths.workspace_masc_dir
 let persist_path = Board_paths.persist_path
 let comments_path = Board_paths.comments_path
 let reactions_path = Board_paths.reactions_path
 let sub_boards_path = Board_paths.sub_boards_path
-let ensure_dir = Board_paths.ensure_dir
-let ensure_masc_dir ~where store =
-  match Board_paths.ensure_masc_dir store with
-  | Ok () -> Ok ()
-  | Error rejection ->
-    let message = Board_workspace_binding.rejection_to_string rejection in
-    let result = Error (Io_error (Printf.sprintf "%s: %s" where message)) in
-    (match Option.bind (Board_workspace_binding.raised rejection)
-             Board_posts_source.reserved_exception with
-     | Some (exception_, backtrace) ->
-       (* Do not invoke a logger after observing cancellation/another reserved
-          cause. Retain the single requested-operation error count and carry
-          the result through the enclosing Board locks. *)
-       Atomic.incr persist_errors;
-       Board_posts_source.defer_reserved ~result exception_ backtrace;
-       result
-     | None -> record_persist_error ~where message; result)
 include Board_core_json
 
 (** {1 Rewrite Helpers} *)

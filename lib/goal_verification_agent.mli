@@ -100,10 +100,6 @@ module For_testing : sig
     | Superseded
     | Deferred of deferral
 
-  val deferral_gate : deferral -> string
-  (** The evaluator's gate name for [Not_reviewed], the constructor name
-      otherwise. *)
-
   val deferral_detail : deferral -> string
 
   (** Why a scan produced no work: the goal store this build cannot read.

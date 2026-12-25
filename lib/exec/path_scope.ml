@@ -24,4 +24,3 @@ let lexical_normalize_relative path =
 
 let raw t = t
 let is_discard_sink t = String.equal t "/dev/null"
-let pp fmt t = Format.pp_print_string fmt t

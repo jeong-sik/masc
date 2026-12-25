@@ -272,7 +272,21 @@ let effort_goes settings (choice : Models_choice.t) line =
                    count
                    (if count = 1 then "place" else "places"));
           ])
-  | Everywhere _, _ :: _ | (Change _ | Add _ | First_of _ | Describe _), _ -> []
+  | Change _, _ ->
+      Models_choice.manner_lost choice line
+      |> Option.map (fun (manner : Say.t) ->
+             Say.make
+               ~ko:
+                 (Printf.sprintf
+                    "이 모델은 지금 단계의 추론 강도(%s)를 지원하지 않습니다. 그 설정은 삭제됩니다."
+                    manner.ko)
+               ~en:
+                 (Printf.sprintf
+                    "This model does not support the reasoning effort of this step (%s). That \
+                     setting will be cleared."
+                    manner.en))
+      |> Option.to_list
+  | Everywhere _, _ :: _ | (Add _ | First_of _ | Describe _), _ -> []
 
 let released (tense : Models_drop.tense) settings =
   match List.length (Models_edit.set_apart settings) with

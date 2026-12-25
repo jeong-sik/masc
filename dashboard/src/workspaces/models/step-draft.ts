@@ -1,5 +1,6 @@
 /** One step while a person is choosing it, and how it is drawn before the server has answered for it. */
 
+import type { BilingualCopy } from '../../lib/copy'
 import serverContract from '../account/account-check-contract.json'
 import type { Change } from './changes'
 import type { ListedModel } from './connect/listed-models'
@@ -16,7 +17,7 @@ import {
   type StepUse,
 } from './model-types'
 import { callersOf, callerSpot, type Part } from './parts'
-import { NO_EFFORT } from './words'
+import { modelManner, NO_EFFORT } from './words'
 
 /** Every effort there is, for a model nobody has named the efforts of. What is chosen of them is sent as it is. */
 export const ALL_EFFORTS: readonly string[] = serverContract.efforts
@@ -98,6 +99,14 @@ export function withModel(settings: ModelSettings, before: StepDraft | null, ref
     request: isSameService ? before.request : [],
     described: toSay(offerOf(settings, service, model), listed),
   }
+}
+
+/** What a step said of how hard to think, when the model that takes its place does not take it and nothing else was chosen. */
+export function mannerLost(settings: ModelSettings, was: StepDraft, draft: StepDraft): BilingualCopy | null {
+  if (draft.effort !== null || draft.thinking !== null) return null
+  const thinks = howItThinks(settings, draft)
+  const isTaken = was.effort !== null ? takesEffort(thinks, was.effort) : was.thinking === null || Boolean(thinks.thinkingSwitch)
+  return isTaken || (was.service === draft.service && was.model === draft.model) ? null : modelManner(was)
 }
 
 /**

@@ -111,6 +111,10 @@ val manner : t -> line -> manner option
 val keeps_manner : t -> line -> spec -> bool
 (** Whether it is what the step asks for now. *)
 
+val manner_lost : t -> line -> Say.t option
+(** What the step says of how hard to reason, when the model that takes its place does
+    not take it and nothing else was chosen. *)
+
 val leaves_efforts_open : line -> bool
 (** Whether a step can call an account that does not say how hard the model can think.
     An official client judges that for itself. *)

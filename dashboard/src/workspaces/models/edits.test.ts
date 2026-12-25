@@ -7,7 +7,7 @@ import { setJob, setSeat } from './job-edits'
 import { stepsOf, type ModelStep } from './model-types'
 import { placesOfModel } from './parts'
 import { mergedBy, replaceModel } from './replace-edit'
-import { ALL_EFFORTS, alsoChanged, draftOf, isUnfinished, usesTools, withAdded, withDraft, withModel, type StepDraft } from './step-draft'
+import { ALL_EFFORTS, alsoChanged, draftOf, isUnfinished, mannerLost, usesTools, withAdded, withDraft, withModel, type StepDraft } from './step-draft'
 import { assignKeepers } from './who-uses-edits'
 
 const MAIN = { kind: 'order', name: 'main' } as const
@@ -154,6 +154,17 @@ it.each<[string, readonly string[] | null, string | null, readonly string[] | un
   expect([typed.effort, described]).toEqual([
     effort, { change: 'describe_model', service: 'router', model: 'nova', max_context: 200_000, tools_support: true, ...(efforts && { efforts }) },
   ])
+})
+
+it('names the effort of a step that the model chosen for it does not take', () => {
+  const offers = [makeOffer('plain', { efforts: [] }), makeOffer('soft', { efforts: ['low'] }), makeOffer('strong', { efforts: ['low', 'high'] })]
+  const settings = makeExample({ services: [makeService('router', [makeAccount('r', 0)], { offers })] })
+  const was = draftOf(settings, opus)
+  const lost = (model: string, over: Partial<StepDraft> = {}) =>
+    mannerLost(settings, was, { ...withModel(settings, was, { service: 'router', model }), ...over })?.en ?? null
+  expect([lost('plain'), lost('soft'), lost('strong')]).toEqual(['high', 'high', null])
+  expect(lost('soft', { effort: 'low' })).toBeNull()
+  expect(mannerLost(settings, was, { ...was, effort: null })).toBeNull()
 })
 
 it('leaves the efforts out when only the context of a model is changed that has a switch and no efforts', () => {

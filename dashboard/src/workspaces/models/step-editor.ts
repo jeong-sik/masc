@@ -17,10 +17,10 @@ import { useOf, type Caller, type StepUse } from './model-types'
 import { useModels } from './models-view'
 import { FormNote } from './save-note'
 import { Fields, SaveButton, useSaving, type Save } from './saving'
-import { alsoChanged, isUnfinished, withAdded, withDraft, withKnownTools, withModel, type ModelRef, type StepDraft } from './step-draft'
+import { alsoChanged, isUnfinished, mannerLost, withAdded, withDraft, withKnownTools, withModel, type ModelRef, type StepDraft } from './step-draft'
 import { StepFields } from './step-fields'
 import { useInSight } from './use-in-sight'
-import { GONE, leftBehindWords, modelWords, say } from './words'
+import { GONE, leftBehindWords, mannerLostWords, modelWords, say } from './words'
 
 export interface StepEditorProps {
   readonly label: string
@@ -131,6 +131,7 @@ export function StepEditor(props: StepEditorProps) {
   const isUntouched = !many && (drafts === begun || unfinished.length === 0) && (edit === null || isHeldBy(stored, edit))
   const reach = readyDraft && props.reach(at, alsoChanged(stored, readyDraft, props.caller).length > 0, edit)
   const isSaid = saving.unsaved?.why.kind === 'gone' && resolveCopy(saving.unsaved.edit.gone ?? GONE) === reach
+  const lost = many || !draft ? null : props.first.map((entry) => mannerLost(stored, entry, draft))[0]
   const leftBehind = many ? [] : props.first.flatMap((entry) => (draft && entry.service !== draft.service ? entry.request : []))
 
   return html`
@@ -160,6 +161,7 @@ export function StepEditor(props: StepEditorProps) {
           <${Fields} saving=${saving}>
             ${many && html`<${Picked} drafts=${drafts} unfinished=${unfinished} from=${from} at=${at} onAt=${setAt} onDrop=${drop} />`}
             ${draft && html`<${StepFields} draft=${draft} use=${useOf(props.caller)} onChange=${change} />`}
+            ${lost && html`<p className="mdl-hint">${mannerLostWords(lost)}</p>`}
             ${leftBehind.length > 0 && html`<p className="mdl-hint">${leftBehindWords(leftBehind)}</p>`}
             ${props.foot}
           <//>

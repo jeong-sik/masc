@@ -11,7 +11,7 @@ let marker_key = "masc_official_historical_task"
 let is_reference (message : Agent_core.Types.message) =
   List.mem_assoc marker_key message.metadata
 
-let message ~current reference =
+let bound_message ~current reference =
   let original = reference.original_turn in
   let scope = Keeper_execution_scope_id.direct_operation reference.operation_id in
   match current, Keeper_repetition_snapshot.active original.frame with
@@ -31,7 +31,19 @@ let message ~current reference =
   | Some _, Some _ | Some _, None | None, _ ->
     Error Keeper_official_client_session_refusal.Task_reference_unbound
 
+let message ~current = function
+  | None -> Ok None
+  | Some reference ->
+    bound_message ~current reference
+    |> Result.map Option.some
+    |> Result.map_error Keeper_official_client_session_refusal.core_error
+
 let require_preserved ~reference messages = match reference with
   | None -> Ok ()
   | Some reference when List.exists ((=) reference) messages -> Ok ()
-  | Some _ -> Error "required historical task reference was removed by model-input projection"
+  | Some _ ->
+    (* The host's own projection removed the reference it was given: a MASC
+       contract break, not a setting or a session state. *)
+    Error
+      (Agent_core.Error.Internal
+         "required historical task reference was removed by model-input projection")

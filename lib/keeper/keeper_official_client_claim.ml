@@ -23,6 +23,13 @@ let find ~base_path ~keeper_name ~client_kind ~runtime_id =
   Ok { base_path; keeper_name; client_kind; runtime_id; stored; plan }
 ;;
 
+let admit_continuation found ~tool_surface_sha256 checkpoint =
+  Store.validate_continuation ~checkpoint ~expected:found.stored ~client_kind:found.client_kind
+    ~runtime_id:found.runtime_id ~tool_surface_sha256
+  |> Result.map_error (fun (_ : string) ->
+    Keeper_official_client_session_refusal.(core_error Gate_continuation_unresumable))
+;;
+
 type session =
   | Saved
   | Unsaved

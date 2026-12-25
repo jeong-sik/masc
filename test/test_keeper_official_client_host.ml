@@ -282,6 +282,33 @@ let test_cancellation_records_terminal_raw_observation () =
     check int "one tool finish" 1 (count Agent_core.Raw_trace.Tool_execution_finished))
 ;;
 
+let test_refused_tools_close_the_trace () =
+  with_active_raw_trace (fun ~path ~active ->
+    let tool =
+      Agent_core.Tool.create ~name:"effect" ~description:"test effect" ~parameters:[] (fun _ ->
+        Ok { Agent_core.Types.content = ""; content_blocks = None; _meta = None })
+    in
+    (match
+       Host.dynamic_tools ~continuation_channel:None ~result_scope:None
+         ~arrived_stimuli:Host.Arrived_stimuli_disabled ~accepts_image_input:true
+         ~content_transport:Runtime_official_client_tool.Mcp ~tool_approval:None
+         ~runtime_label:"test" ~keeper_name:"keeper-raw-authority" ~turn_count:1 ~tools:[ tool ]
+         ~loading_plan:Host.All_on_demand ~hooks:Agent_core.Hooks.empty ~event_bus:None
+         ~context_injector:None ~context:None
+         ~terminal_effect_state:(fun () -> Keeper_tools_agent_core.Terminal_effect_open)
+         ~terminal_error:(ref None) ~pre_tool_rejects:(ref []) ~raw_trace_run:(Some active) ()
+     with
+     | Error _ -> ()
+     | Ok _ -> fail "tools without a Keeper context were accepted");
+    match Agent_core.Raw_trace.read_all ~path () with
+    | Error error -> fail (Agent_core.Error.to_string error)
+    | Ok records ->
+      check bool "the run is over" true
+        (List.exists
+           (fun (record : Agent_core.Raw_trace.record) -> record.record_type = Run_finished)
+           records))
+;;
+
 let scoped_observation : Masc.Keeper_agent_result.tool_call_detail =
   let hash text = Agent_core_sha256.(digest_string text |> to_hex) in
   { tool_name = "effect"; provider = "fixture"; execution_outcome = Tool_result.Ok
@@ -4521,7 +4548,8 @@ let () =
             "cancellation records terminal RAW observation"
             `Quick
             test_cancellation_records_terminal_raw_observation
-
+        ; test_case "tools the host refuses close the RAW run" `Quick
+            test_refused_tools_close_the_trace
         ; test_case "scope observations survive a shared-host attempt replacement" `Quick
             test_scoped_boundary_spans_official_attempts
 

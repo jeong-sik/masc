@@ -45,8 +45,10 @@ val completed :
   settle:(unit -> (unit, Agent_core.Error.t) result) ->
   answer ->
   (Runtime_agent.run_result, Agent_core.Error.t) result
-(** Runs the completion hooks, then [settle], which ends the session's claim.
-    [source] names the client in the recorded attempt. *)
+(** Runs the completion hooks, then [settle], which ends the session's claim,
+    and records the attempt last. A hook or a settlement that fails is the
+    turn's error and leaves no attempt here. [source] names the client in the
+    recorded attempt. *)
 
 val stopped :
   turn ->

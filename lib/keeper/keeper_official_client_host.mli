@@ -22,6 +22,10 @@ val git_author_environment : Keeper_id.Keeper_name.t -> (string * string) list
     [native = "full"] runs git in its own shell on the host, outside any
     sandbox, so its commits name the Keeper only through these. *)
 
+val git_author_environment_of_name :
+  string -> ((string * string) list, Agent_core.Error.t) result
+(** {!git_author_environment} for a name that has not been parsed yet. *)
+
 type turn_observation
 (** The Completion Authority and Goals Awaiting Proof blocks an official turn
     takes out of its context carrier: an event, and a
@@ -887,7 +891,8 @@ val dynamic_tools :
   raw_trace_run:Agent_core.Raw_trace.active_run option ->
   unit ->
   (dynamic_tool list * Keeper_client_tool_outbox.host_producer option, Agent_core.Error.t) result
-(** Project Agent Core tools onto one official-client turn.
+(** Project Agent Core tools onto one official-client turn. An error closes
+    [raw_trace_run]: no turn follows it.
 
     [Some result_scope] is the real runtime's enclosing switch. Its producers
     stay live until that switch drains, so their results do not wake or enter a

@@ -54,6 +54,12 @@ include
        and type canonical_system_guard := canonical_system_guard
 )
 
+let git_author_environment_of_name keeper_name =
+  Keeper_id.Keeper_name.of_string keeper_name
+  |> Result.map git_author_environment
+  |> Result.map_error (config_error ~field:"keeper_name")
+;;
+
 let hook_error ~runtime_label ~hook_name ~stage detail =
   internal_error
     (Printf.sprintf
@@ -2267,6 +2273,10 @@ let dynamic_tools ~result_scope ?base_path ~continuation_channel ~arrived_stimul
     ~hooks ~event_bus ~context_injector ~context ~terminal_effect_state
     ~terminal_error ~pre_tool_rejects
     ?on_tool_boundary ~raw_trace_run () =
+  Result.map_error (fun error ->
+    finish_raw_error ~keeper_name raw_trace_run error;
+    error)
+  @@
   match tools, context with
   | [], _ -> Ok ([], None)
   | _ :: _, None ->

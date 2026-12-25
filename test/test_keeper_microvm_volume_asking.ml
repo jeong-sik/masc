@@ -21,6 +21,12 @@ let legacy = ok (Microvm.work_volume_name ~keeper_name)
 let own ~base_path = ok (Microvm.scoped_work_volume_name ~base_path ~keeper_name)
 let copy ~base_path number = ok (Microvm.copy_work_volume_name ~base_path ~keeper_name ~number)
 
+(* The container service, which every command needs. *)
+type service =
+  | Up
+  | Stops_during_the_copy
+  | Stopped
+
 type machine =
   { base_path : string
   ; mutable volumes : string list
@@ -30,6 +36,7 @@ type machine =
   ; mutable jobs : (unit -> unit) list  (** Copies that were started. *)
   ; mutable marker_unreadable : bool
   ; mutable stops : bool  (** The server stops while the helper copies. *)
+  ; mutable service : service
   }
 
 let strings values = `List (List.map (fun value -> `String value) values)
@@ -38,6 +45,7 @@ let kibibytes_on_disk = 100
 let run machine ~timeout_sec:_ argv =
   let json value = Unix.WEXITED 0, Yojson.Safe.to_string value, "" in
   match argv with
+  | "container" :: _ when machine.service = Stopped -> Unix.WEXITED 1, "", "not running"
   | [ "container"; "volume"; "list"; "--format"; "json" ] ->
     json (`List (List.map (fun id -> `Assoc [ "id", `String id ]) machine.volumes))
   | [ "container"; "list"; "--all"; "--format"; "json" ] -> json (`List [])
@@ -93,7 +101,11 @@ let run_helper machine argv =
       argv
     |> Option.get
   in
-  Unix.WEXITED 0, Printf.sprintf "copied %s\n" target, ""
+  match machine.service with
+  | Up -> Unix.WEXITED 0, Printf.sprintf "copied %s\n" target, ""
+  | Stops_during_the_copy | Stopped ->
+    machine.service <- Stopped;
+    Unix.WEXITED 1, "", "not running"
 ;;
 
 let boot machine =
@@ -127,6 +139,7 @@ let with_machine ?(volumes = [ legacy ]) ?(claimed = [ "/ws/other" ]) check =
          ; jobs = []
          ; marker_unreadable = false
          ; stops = false
+         ; service = Up
          })
 ;;
 
@@ -306,12 +319,27 @@ let test_a_failure_is_told_when_the_marker_cannot_be_read () =
     Alcotest.(check string) "and it is the same question" asked (open_ask machine).Ask.ask_id)
 ;;
 
+let test_a_failure_during_the_copy_is_asked_about_once () =
+  with_machine (fun machine ->
+    waits "shared" machine;
+    answer machine "copy";
+    refused "the copy starts" ~prefix:"microvm_volume_copying" (boot machine);
+    machine.service <- Stops_during_the_copy;
+    run_jobs machine;
+    Alcotest.(check bool) "the question says what went wrong" true
+      (Astring.String.is_infix ~affix:"microvm_volume_copy_failed" (context machine));
+    let asked = (open_ask machine).Ask.ask_id in
+    machine.service <- Up;
+    waits "until it is answered" machine;
+    Alcotest.(check string) "the next command asks the same" asked (open_ask machine).Ask.ask_id)
+;;
+
 let test_a_copy_that_stops_again_waits_for_the_operator () =
   with_machine ~claimed:[] (fun machine ->
     ignore (unfinished machine : string);
     waits "the copy did not finish" machine;
     let asked = (open_ask machine).Ask.ask_id in
-    answer machine "copy";
+    answer machine "copy" ~also:[ "unfinished_copy", Ask.Chose { choice_ids = [ "leave" ] } ];
     refused "it starts over" ~prefix:"microvm_volume_copying" (boot machine);
     machine.stops <- true;
     (match run_jobs machine with
@@ -408,6 +436,8 @@ let () =
         ; Alcotest.test_case "a failed copy asks again" `Quick test_a_failed_copy_asks_again
         ; Alcotest.test_case "a failure is told when the marker cannot be read" `Quick
             test_a_failure_is_told_when_the_marker_cannot_be_read
+        ; Alcotest.test_case "a failure during the copy is asked about once" `Quick
+            test_a_failure_during_the_copy_is_asked_about_once
         ; Alcotest.test_case "a copy that stops again waits for the operator" `Quick
             test_a_copy_that_stops_again_waits_for_the_operator
         ; Alcotest.test_case "a removed Keeper is not asked for" `Quick

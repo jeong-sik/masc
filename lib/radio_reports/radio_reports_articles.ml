@@ -14,13 +14,18 @@ type t = {
 
 let longest_headline = 140
 let longest_summary = 1200
+
+(* The most bytes of a feed or a page. *)
+let longest_answer = 2 * 1024 * 1024
 let one_line text = String.concat " " (Json.words text)
 
 (* The byte order mark that a file may start with. *)
 let without_mark text = Option.value (Text.after "\xEF\xBB\xBF" text) ~default:text
 
 let utf_8 text =
-  if String.is_valid_utf_8 text then Ok (without_mark text) else Error "the publisher's answer is not UTF-8 text"
+  if String.length text > longest_answer then Error "the publisher's answer is too long"
+  else if String.is_valid_utf_8 text then Ok (without_mark text)
+  else Error "the publisher's answer is not UTF-8 text"
 
 (* -- Feeds. -- *)
 
@@ -35,9 +40,11 @@ let children = function
   | Document.Text _ -> []
 
 (* A field is the text before any element in it. *)
-let rec opening = function
-  | Document.Text text :: rest -> text ^ opening rest
-  | Document.Element _ :: _ | [] -> ""
+let opening nodes =
+  let rec texts = function
+    | Document.Text text :: rest -> text :: texts rest
+    | Document.Element _ :: _ | [] -> [] in
+  String.concat "" (texts nodes)
 
 let field ?namespace name item = match named ?namespace name (children item) with
   | first :: _ -> opening (children first)

@@ -25,7 +25,9 @@ val html_head : string -> t list
 
 val parse_xml : string -> (t list, string) result
 (** Strict XML parsing: any parser recovery is an error, never authoritative
-    document metadata. External entities are not resolved. *)
+    document metadata. So is a character number that is not an XML character.
+    External entities are not resolved. The source is read as UTF-8, whatever
+    encoding its declaration names. *)
 
 val text_content : t -> string
 val attribute : string -> t -> string option

@@ -36,6 +36,9 @@ HEADLINES = ("눈 오는 날의 음악회", "Concert update", "'매력일자리'
              "한 해의 마지막", "a" * 140)
 ODD_HEADLINES = ("", "  ", "가" * 141, "<b>속보</b>", "1 < 2", "2 > 1", "줄\u200b바꿈", "두\n줄", "\ue000")
 SUMMARIES = ("서울시가 참여자를 모집한다. 공공형은 1월에 뽑는다.", "Piano & strings on Saturday.", "①", "가…", "음악회 " * 100)
+# Characters written as numbers. The first four are not in Unicode, and XML refuses those of the second list too.
+NUMBERS = ("&#x110000;", "&#1114112;", "&#x7FFFFFFFFFFFFFFF;", "&#xD800;", "&#9;", "&#x1F600;", "&#x00000000000000000041;")
+NOT_IN_XML = ("&#1;", "&#xFFFE;", "&#xFFFF;")
 ODD_SUMMARIES = ("", "(", "···", "<body>", "눈" * 1201, "영\u200b하")
 
 type Request = records.Request
@@ -135,7 +138,7 @@ def feed_text(rng: random.Random) -> Request:
     before: list[tuple[str, str, datetime]] = []
     items = "\n".join(item(rng, key, before) for _ in range(rng.choice((0, 1, 5, 20))))
     head = rng.choice(('<?xml version="1.0" encoding="UTF-8"?>\n', "<?xml version='1.0' encoding='utf-8' ?>\n", "",
-                       "\ufeff"))
+                       "\ufeff", '<?xml version="1.0" encoding="windows-1252"?>\n'))
     spaces = ('xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:atom="http://www.w3.org/2005/Atom" '
               'xmlns:media="http://search.yahoo.com/mrss/"')
     image = "<image><title>뉴스</title><link>https://example.com/</link></image>"
@@ -195,7 +198,7 @@ def page(rng: random.Random) -> Request:
     tags += rng.sample(['<meta charset="utf-8">', '<meta name="description" content="다른 요약">', "<title>기사</title>",
                         "<script>var a = '<meta property=\"og:url\" content=\"x\">';</script>", "<style>a{}</style>",
                         "<link rel=canonical href=/>", "<!-- 광고 -->", "<base href=/>",
-                        '<meta property="og:image" content="a.jpg">',
+                        '<meta property="og:image" content="a.jpg">', '<meta name="a" content="&#x7FFFFFFFFFFFFFFF;">',
                         '<template><meta property="og:description" content="속의 말"></template>'], k=rng.randint(0, 8))
     rng.shuffle(tags)
     if rng.random() < 0.15:
@@ -205,6 +208,23 @@ def page(rng: random.Random) -> Request:
     start = rng.choice(("<!DOCTYPE html>", "", "\ufeff<!doctype html>"))
     text = (f"{start}\n<html lang=ko><head>\n" + "\n".join(tags) + '</head>\n<body><p>본문</p><meta property="og:title" content="몸의 제목"></body></html>')
     return ["article summary", key, where, asked, text]
+
+
+def numbers(rng: random.Random) -> list[Request]:
+    """Feeds and pages with every number in the text, in an attribute and where it is no number."""
+    where = address(rng, "seoul")
+    date = "<pubDate>Thu, 24 Dec 2026 09:00:00 +0900</pubDate>"
+    feeds = [(f"값 {number}", "2.0") for number in NUMBERS + NOT_IN_XML]
+    feeds += [("값", number) for number in NUMBERS + NOT_IN_XML]
+    feeds += [(f"<![CDATA[{number}]]>", "2.0") for number in NUMBERS + NOT_IN_XML]
+    found: list[Request] = [["articles", "seoul", (
+        f'<rss version="{version}"><channel><item><title>{title}</title><link>{where}</link>{date}</item></channel></rss>')]
+        for title, version in feeds]
+    for number in NUMBERS:
+        said = {"og:title": "값" + FEEDS["seoul"].page_title_suffix, "og:url": where, "og:description": f"말 {number}"}
+        tags = "".join(f'<meta property="{name}" content="{content}">' for name, content in said.items())
+        found.append(["article summary", "seoul", where, "값", f"<html><head>{tags}</head></html>"])
+    return found
 
 
 def settings(rng: random.Random, folder: Path, index: int) -> Request:
@@ -260,6 +280,8 @@ class FeedsInOcaml(unittest.TestCase):
             requests: list[Request] = [["news feeds"]]
             requests += [feed_text(rng) for _ in range(FEED_TEXTS)] + [page(rng) for _ in range(PAGES)]
             requests += [settings(rng, home, index) for index in range(SETTINGS)]
+            requests += [["articles", "seoul", "<rss><channel/></rss>".ljust(news_wire.MAX_FEED_BYTES + more)] for more in (0, 1)]
+            requests += numbers(rng)
             for request, said in zip(requests, records.ask(home, requests), strict=True):
                 wanted = answer(request)
                 done[f"{request[0]}: {'refused' if 'refused' in wanted else 'taken'}"] += 1

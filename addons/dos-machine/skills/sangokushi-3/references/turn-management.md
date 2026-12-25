@@ -48,7 +48,7 @@ list. Choosing the current Xiahou Dun index `1`, Enter showed
 had been assigned; the training increase had not happened yet.
 
 After ending Puyang's May commands and Chenliu's June commands with
-`0`, Enter, `y` at each named command prompt, a Puyang report displayed
+`["0","enter"]` and then `["y"]` at each named command prompt, a Puyang report displayed
 `훈련: 훈련도 상승`. Space continued to Puyang's June command.
 Reopening the same officer information showed training 79, morale 57 and
 soldiers 2181, with no pending training assignment line. This proves that
@@ -63,6 +63,12 @@ Their troops remained 2,500, 1,637, 1,900, 589, 939 and 1,500 respectively.
 The March roster indices differed from the selection list: identify officers
 by their visible names before comparing their results. This verifies those
 six completed orders despite the intervening battle, not a fixed training gain.
+
+In April 199 the same order asked for a period as well. For 한당 at 31.영릉 the
+calls were `["1","enter"]`, `["7","enter"]`, `["3","enter"]` at the list,
+`["enter"]`, `["1","enter"]` at `기간을 입력해 주세요(1-6)?`, and `["y"]` at
+`훈련시키겠습니까(Y/N)?`. The numbers in this list are not those of the 개발 list:
+`3` was 한당 here and 손권 there.
 
 ## Cancel an undersupplied expedition and buy food
 
@@ -84,37 +90,45 @@ and advisor prompts rather than restoring the earlier undersupplied preparation.
 
 ## Development orders and the month report
 
-Observed on 2026-10-13 and 2026-10-14 at Liu Bei's May 191 city-6 command by
-the msx-retro-mania Keeper (board post `p-ffdbabf575e181c9c8cd02d7366f92ed`).
+One order in 개발 is six questions, so six calls. Replayed on 2026-12-25 from a
+손책 save at 31.영릉 in April 199, one `masc_dos_press` with
+`include_frame: true` for each row:
 
-`5` (개발), Enter opened `무엇을 하겠습니까(1-4)?` with 1.토지개발 2.경작
-3.치수 4.상업투자. A number and Enter there opened `누구에게 명령하겠습니까(1-3)?`,
-a list of the city's officers.
+| On the screen | `keys` | What comes next |
+| --- | --- | --- |
+| `손책님, 31.영릉에 명령을(0-9)?` | `["5","enter"]` | the 개발 menu: 1.토지개발 2.경작 3.치수 4.상업투자 |
+| `무엇을 하겠습니까(1-4)?` | `["2","enter"]` | the officer list |
+| `누구에게 명령하겠습니까(1-3)?` | `["1","enter"]` | the same question, with `*` beside officer 1 |
+| the same question, `*` in the list | `["enter"]` | the amount |
+| `금을 얼마나 투자하겠습니까(1-100)?` | `["1","0","0","enter"]` | the confirmation; an adviser's window (`주유 말하길`) can stand above it, and `y` still answers the question |
+| `경작하겠습니까(Y/N)?` | `["y"]` | the command prompt |
 
-In the officer list a number and Enter redrew `(1-3)?` and moved the mark
-(`2*`) to that officer; Esc changed nothing. An empty Enter then opened
-`금을 얼마나 투자하겠습니까(1-100)?`. For 상업투자 (`4`), `5`, `0`, Enter echoed
-`50_` and opened `상업투자하겠습니까(Y/N)?`; `y` confirmed. The chosen officer's
-reply (관우: `다음달에 보고할 수 있으리라 생각합니다`) stayed up with
-`waiting_for_key: true` until one Space returned to
-`유비님, 6.평원에 명령을(0-9)?`. The same steps for 경작 (`2`, officer `1`,
-empty Enter, `50`, `y`) also returned to the command prompt. A way out of the
-amount prompt without ordering, and `n` at `상업투자하겠습니까(Y/N)?`, were
-not tried.
+토지개발 (`1`), 치수 (`3`) and 상업투자 (`4`) asked the same questions; the
+confirmation names the order, as in `토지개발하겠습니까(Y/N)?`. An officer who
+already has an order this month is red in the next list and cannot be chosen: give
+the new order to someone else.
 
-A 경작 order had already been sent at this city that month when `5`, `2`,
-Enter was sent again. The prompt redrew `무엇을 하겠습니까(1-4)?` with no
-officer list. A 상업투자 order (`4`, Enter) at the same city later that month
-did open its officer list and went through. The June report listed both
-`경작 : 경작물 상승` and `상업투자 : 상업치 상승`, so the first 경작 order had
-been carried out. This was seen only in that one game state, and the option's
-color was not read; in the training note above, the ordered option was red for
-the rest of that month.
+The amount question names the most it takes, 100 or what is left: `(1-76)` with 76
+gold. Type a number in that range. The field holds only as many digits as that
+number has and drops the rest without a word: at `(1-76)`, `100` went in as `10` and
+the order took 10 gold. The confirmation does not show the amount.
 
-After `0`, Enter, `y` the month report
-(`유비님, 6.평원에 관한 보고서가 도착했습니다` / `아무 키나 누르세요`) came up.
-Two Enter presses with `steps: 300` left the text unchanged (`steps_run: 300`,
-`input_requests: 0`, `waiting_for_key: false`). One `masc_dos_step` of
-4,000,000 steps with no key then showed `유비님, 6.평원에 명령을(0-9)?`. This
-does not show whether the two Enters were dropped or the other cities' turns
-took more than 300 steps.
+Each of these returned to the command prompt without an order: `enter` alone in
+the officer list with no `*`, `enter` alone at the amount, `n` at the confirmation.
+
+The question alone does not tell every state apart. These are the places to read
+in the 640x480 picture, as x, y, width, height, measured in that save with its
+three officers:
+
+| Place | Box | What it shows |
+| --- | --- | --- |
+| question | 155,376,479,66 | what the game asks now |
+| officer list | 321,96,159,107 | `*` on the chosen officer; a used officer is red |
+| 개발 menu | 321,59,94,70 | an option already ordered this month is red |
+
+The chosen officer's reply (`다음달에 보고할 수 있으리라 생각합니다`) can follow the
+`y`. In the replay the call came back after it, at the command prompt. Send
+`["space"]` only while the reply is still in the picture: at the command prompt
+that key hides the information panel.
+
+The next month's report lists what each order did, such as `경작 : 경작율 상승`.

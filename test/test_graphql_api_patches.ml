@@ -614,6 +614,23 @@ let test_patchbay_save_and_delete_patch_authority () =
       ("another person may do neither", read_by ~caller:other_person (), (false, false, false));
       ("the operator may only delete", read_by (), (false, false, true));
     ];
+  (* A request reads the costs once. Asking who may change a patch must not make
+     it read them again, as the start of a mutation does. *)
+  let cost_reads = ref 0 in
+  let keeper_costs ~window_minutes =
+    incr cost_reads;
+    Ok { Masc.Keeper_cost_view.keepers = []; window_minutes; generated_at = 100. }
+  in
+  let around_the_patches =
+    exec_ok ~config ~keeper_costs
+      "{ keeperCosts(windowMinutes: 60) { windowMinutes } patchbay { patches { \
+       authority { editable deletable } } } again: keeperCosts(windowMinutes: 60) { \
+       windowMinutes } }"
+    |> gql_member "data"
+  in
+  Alcotest.(check int) "the costs come back after the patches" 60
+    (gql_int (gql_member "windowMinutes" (gql_member "again" around_the_patches)));
+  Alcotest.(check int) "from what the request had read" 1 !cost_reads;
   Alcotest.(check (list string))
     "another person's save and the operator's save over it are refused"
     [ "PatchAuthorityDenied"; "PatchAuthorityDenied" ]

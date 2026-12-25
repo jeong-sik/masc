@@ -6,7 +6,7 @@ import { isImeComposing, preventRepeatedEnter } from '../../lib/keyboard'
 import { isRecord } from '../../lib/type-guards'
 import { useOneWrite } from '../../lib/use-request'
 import {
-  callMcpToolViaCore, readWorkspacePrecondition, toExpectedWorkspaceBody, validateGoalInput, type GoalMeasure,
+  callMcpToolViaCore, readWorkspacePrecondition, validateGoalInput, type GoalMeasure,
 } from './types'
 import {
   compareEdits, expectedGoal, initialDraft, sameMeasure,
@@ -88,7 +88,7 @@ export function GoalEditor({ target, latest, epoch, onClose, onSaved, onRefresh 
         if (!workspace.ok) return setError(workspace.error.message)
         const result = await callMcpToolViaCore('masc_goal_upsert', {
           id,
-          expected_workspace: toExpectedWorkspaceBody(workspace.value),
+          expected_workspace: workspace.value,
           ...(goal ? { expected_goal: expectedGoal(goal), ...changes } : {
             if_absent: true, ...valid.value, ...(draft.dueDate ? { due_date: draft.dueDate } : {}),
           }),

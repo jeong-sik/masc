@@ -3,6 +3,7 @@ import { observerHeaders } from '../../fixtures/observer/headers'
 import { authSession, bumpSessionEpoch, currentSessionEpoch, resetAuthStateForTests } from '../core/auth'
 import { resetObserverStateForTests, startObserverStream, stopObserverStream } from '../core/observer'
 import { makeSignedInSession } from '../test-support/auth-session'
+import { isWorkspacePathsRead, workspacePathsReply } from '../test-support/workspace-paths-graphql'
 import { bindMusicStudio, refreshMusicInstallation } from './music'
 
 afterEach(() => { stopObserverStream(); resetObserverStateForTests(); vi.unstubAllGlobals(); resetAuthStateForTests() })
@@ -15,7 +16,7 @@ it('sends only to the captured private Lane port and requires a confirmed receip
   authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'test-csrf' })
   vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
     const json = (body: unknown) => Response.json(body)
-    if (url === '/health') return json({ paths: workspace })
+    if (isWorkspacePathsRead(url, init)) return workspacePathsReply('/workspace')
     if (url === '/api/v1/music/capabilities') return json({ protocol: 1, installed: true, revision: 'a'.repeat(64),
       workspace, lanes: [{ instance_id: 'music', incarnation }] })
     if (url !== '/api/v1/lane-addons/operator') throw new Error('Unexpected URL ' + url)
@@ -56,8 +57,8 @@ it('sends only to the captured private Lane port and requires a confirmed receip
 it('tells the open Studio when the server has observed its Lane again', async () => {
   const workspace = { base_path: '/workspace', masc_root: '/workspace/.masc' }
   authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'test-csrf' })
-  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
-    if (url === '/health') return Response.json({ paths: workspace })
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    if (isWorkspacePathsRead(url, init)) return workspacePathsReply('/workspace')
     if (url === '/api/v1/music/capabilities') return Response.json({ protocol: 1, installed: true, revision: 'a'.repeat(64), workspace, lanes: [{ instance_id: 'music', incarnation: 'first' }] })
     throw new Error('Unexpected URL ' + url)
   }))
@@ -82,11 +83,10 @@ it('tells the open Studio when the server has observed its Lane again', async ()
 })
 
 it('retains the Studio writer disposition and leaves a missing receipt unconfirmed', async () => {
-  const workspace = { base_path: '/workspace', masc_root: '/workspace/.masc' }
   authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'test-csrf' })
   let reply: Record<string, unknown> = { ok: false, error: 'Invalid parts', code: 'invalid', save_disposition: 'rejected' }
-  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
-    if (url === '/health') return Response.json({ paths: workspace })
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    if (isWorkspacePathsRead(url, init)) return workspacePathsReply('/workspace')
     if (url === '/api/v1/music/command') return Response.json(reply)
     throw new Error('Unexpected URL ' + url)
   }))

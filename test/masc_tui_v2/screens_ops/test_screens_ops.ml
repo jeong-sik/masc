@@ -184,6 +184,7 @@ let sample_goals : Wire_goals.goal list =
   [
     {
       id = "goal-overhaul";
+      node_id = "node-goal-overhaul";
       title = "MASC Core Architecture Overhaul";
       phase = Wire_goals.Executing;
       priority = 1;
@@ -202,6 +203,7 @@ let sample_goals : Wire_goals.goal list =
     };
     {
       id = "goal-runtime";
+      node_id = "node-goal-runtime";
       title = "OpenAI gpt-6.2 Sol Runtime";
       phase = Wire_goals.Awaiting_confirmation;
       priority = 2;
@@ -219,6 +221,7 @@ let sample_goals : Wire_goals.goal list =
     };
     {
       id = "goal-tui-r6";
+      node_id = "node-goal-tui-r6";
       title = "TUI V2 Round 6 Polish";
       phase = Wire_goals.Completed;
       priority = 3;

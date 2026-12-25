@@ -17,8 +17,10 @@
 open Masc_tui_core
 open Masc_tui_protocol
 
-val open_goal_confirmation_proof_modal :
-  Model.t -> goal_id:string -> criterion_revision:string -> Model.t * Cmd.t list
+val open_goal_confirm_modal :
+  Model.t -> Wire_goals.goal -> Model.t * Cmd.t list
+(** Opens the dialog that shows a Goal's proof and confirms the Goal with it,
+    and sends the read of that proof. *)
 
 val open_memory_act_modal :
   Model.t -> keeper_default:string -> Model.t * Cmd.t list

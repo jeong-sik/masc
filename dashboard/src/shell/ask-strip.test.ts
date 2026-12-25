@@ -8,6 +8,7 @@ import { h } from '../lib/html'
 import { currentRoute, navigate, resetRouterForTests } from '../routes/router'
 import { makeSignedInSession } from '../test-support/auth-session'
 import { gqlKeeperAsk, gqlKeeperAsksListData, isKeeperAsksOpenRead } from '../test-support/gate-graphql'
+import { renderInShell } from '../test-support/relay-shell'
 import { routed } from '../test-support/routed-screen'
 import { stillClock } from '../test-support/still-clock'
 import { InboxTab } from '../workspaces/work/inbox-tab'
@@ -591,7 +592,7 @@ describe('a question on the line under the top bar', () => {
   it.each(['choice', 'submit'])('does not approve a tool from the Inbox %s button', async (action) => {
     const askId = 'inbox-key-target'
     await show(ask({ askId }))
-    const { container } = render(routed(InboxTab, { subroute: 'inbox', onNavigate: vi.fn(), onInspect: vi.fn() }))
+    const { container } = renderInShell(routed(InboxTab, { subroute: 'inbox', onNavigate: vi.fn(), onInspect: vi.fn() }))
     // Only one question is queued. Its badge and submit label vary by locale.
     const row = await within(container).findByRole('listitem')
     await press(within(row).getByRole('button'))

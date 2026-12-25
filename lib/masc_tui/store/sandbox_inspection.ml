@@ -10,6 +10,8 @@ type cleanup =
   | Still_running
   | Finished of Sandboxes_graphql_t.keeper_cleanup_result
 
+type left_volumes = { count : int; size_bytes : int; size_unknown : int }
+
 type row =
   | Heading of section
   | Spacer
@@ -152,6 +154,22 @@ type summary_layout = {
   top_height : int;
 }
 
+let left_volumes (snap : Wire_infra.sandboxes_snapshot) =
+  let member name = function
+    | `Assoc fields -> List.assoc_opt name fields
+    | _ -> None
+  in
+  let read = Option.bind snap.volume_gc_report (member "left_volumes") in
+  let int name =
+    match Option.bind read (member name) with
+    | Some (`Int value) -> Some value
+    | Some _ | None -> None
+  in
+  match int "count", int "size_bytes", int "size_unknown" with
+  | Some count, Some size_bytes, Some size_unknown when count > 0 ->
+    Some { count; size_bytes; size_unknown }
+  | (Some _ | None), (Some _ | None), (Some _ | None) -> None
+
 (* Storage is always attached by the server. Keep fleet observation
    problems independent of whether any disk or GC details are present. *)
 let compact_notices (snap : Wire_infra.sandboxes_snapshot) =
@@ -168,7 +186,12 @@ let compact_notices (snap : Wire_infra.sandboxes_snapshot) =
       [`Tools snap.fleet_metrics_24h]
     else []
   in
-  tools @ cleanup @ scopes
+  let left =
+    match left_volumes snap with
+    | None -> []
+    | Some left -> [`Left_volumes left]
+  in
+  tools @ cleanup @ left @ scopes
 
 let ssh_catalog_unavailable (snap : Wire_infra.sandboxes_snapshot) =
   List.exists
@@ -218,7 +241,9 @@ let summary_layout ~wide (snap : Wire_infra.sandboxes_snapshot) =
         let storage_notices =
           List.length
             (List.filter
-               (function `Cleanup _ | `Scopes _ -> true | `Tools _ -> false)
+               (function
+                 | `Cleanup _ | `Left_volumes _ | `Scopes _ -> true
+                 | `Tools _ -> false)
                notices)
         in
         let second_pool =

@@ -11,6 +11,10 @@ type cleanup =
   | Still_running  (** Its attempt from an earlier pass has not returned yet. *)
   | Finished of Sandboxes_graphql_t.keeper_cleanup_result
 
+(** The volumes that Keepers left, as the last report counted them.
+    [size_bytes] leaves out [size_unknown] of the [count]. *)
+type left_volumes = { count : int; size_bytes : int; size_unknown : int }
+
 type row =
   | Heading of section
   | Spacer
@@ -67,10 +71,14 @@ type summary_layout = {
 
 val ssh_catalog_unavailable : Wire_infra.sandboxes_snapshot -> bool
 
+val left_volumes : Wire_infra.sandboxes_snapshot -> left_volumes option
+(** [None] also when there are none. *)
+
 val compact_notices :
   Wire_infra.sandboxes_snapshot ->
   [ `Tools of Wire_infra.tool_metrics_24h
   | `Cleanup of string list
+  | `Left_volumes of left_volumes
   | `Scopes of int ]
   list
 (** What the summary has to say beside its counts. *)

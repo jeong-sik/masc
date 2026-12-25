@@ -20,5 +20,10 @@ val listing_to_json :
 (** [on_disk] is how many bytes a volume takes. When it cannot be read the size
     is null, which keeps nothing from being deleted. *)
 
+val left_volumes_to_json :
+  (Keeper_microvm_old_volume_removal.left_volumes, string) result -> Yojson.Safe.t
+(** How many volumes were left and how many bytes they take together. The bytes
+    leave out [size_unknown] of them, whose size could not be read. *)
+
 val deletion_to_json :
   (string * Keeper_microvm_old_volume_removal.outcome) list -> Yojson.Safe.t

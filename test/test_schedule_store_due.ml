@@ -83,6 +83,35 @@ let test_cancel_request_marks_cancelled () =
   | None -> fail "schedule missing"
 ;;
 
+(* The ledger writer turns a control character into a space, so a reason made
+   of nothing else would be blank to the reader, and one such row would stop
+   every schedule. *)
+let test_a_cancellation_the_reader_would_refuse_is_not_written () =
+  with_workspace
+  @@ fun config ->
+  let req = insert_ok config (make_request ~schedule_id:"cancel-unreadable" ()) in
+  let before = Workspace_core.read_text config (schedules_path config) in
+  (match make_cancellation ~cancelled_by:(human "operator") ~reason:"\001" with
+   | Error msg -> fail ("cancellation fixture rejected: " ^ msg)
+   | Ok cancellation ->
+     (match
+        Schedule_store.cancel_request
+          config
+          ~authority:Operator_authority
+          ~schedule_id:req.schedule_id
+          ~cancellation
+          ~withdraw_queued_wakes:(fun _request _cancellation -> Ok ())
+      with
+      | Error (Persistence_failed _) -> ()
+      | Error err -> fail (store_error_to_string err)
+      | Ok _ -> fail "a cancellation the ledger cannot give back was accepted"));
+  check string "ledger is unchanged" before
+    (Workspace_core.read_text config (schedules_path config));
+  match get_schedule config ~schedule_id:req.schedule_id with
+  | Some stored -> check_status "still scheduled" Scheduled stored.status
+  | None -> fail "schedule missing"
+;;
+
 (* task-370 follow-up: the durable store previously treated [Wake_running]
    rows of a Running schedule as terminal-toward-prune once the schedule
    itself became Cancelled or any non-{Scheduled,Due,Running} status, so

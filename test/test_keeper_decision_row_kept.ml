@@ -162,15 +162,15 @@ let test_activity_and_turn () =
     in
     check bool "an unrepresentable clock cannot be activity" true
       (Option.is_none invalid_clock.activity);
-    let check_activity = check (option (pair (float 0.) (option int))) in
+    let check_activity = check (option (float 0.)) in
     append config (`Assoc [ "turn_id", `Int 7; "ts_unix", `Float 4_102_444_800. ]);
-    check_activity "time and identity of an untagged turn" (Some (4_102_444_800., Some 7)) (read ());
+    check_activity "time of an untagged turn" (Some 4_102_444_800.) (read ());
     let tool =
       `Assoc [ "event", `String "tool_exec"; "turn", `Int 2; "turn_id", `Int 19
              ; "ts_unix", `Float 4_102_444_860. ]
     in
     append config tool;
-    check_activity "a tool call advances time without a Keeper ID" (Some (4_102_444_860., None)) (read ());
+    check_activity "a tool call advances time" (Some 4_102_444_860.) (read ());
     check string "the call also filled the turn" "kept: turn 7" (kept config);
     List.iter (append config)
       [ `Assoc [ "event", `String "tool_exec"; "ts_unix", `Float 1e18 ]
@@ -180,37 +180,37 @@ let test_activity_and_turn () =
       ; `Assoc [ "event", `String "memory_search"; "turn_id", `Int 89; "ts_unix", `Int 10 ]
       ; `Assoc [ "wall_clock", `Float 10.; "turn_verdict", `String "run" ] ];
     check string "unrelated records do not decide a turn" "turn 7" (shown config);
-    check_activity "neither ambiguity nor audit metadata advances time" (Some (4_102_444_860., None)) (read ());
+    check_activity "neither ambiguity nor audit metadata advances time" (Some 4_102_444_860.) (read ());
     for _ = 1 to Keeper_row_facts.decision_window_lines do append config tool done;
     check string "the older turn leaves the bounded read" "no row" (shown config);
-    check_activity "an active run can outlast the last verdict" (Some (4_102_444_860., None)) (read ());
+    check_activity "an active run can outlast the last verdict" (Some 4_102_444_860.) (read ());
     append config (`Assoc [ "event", `String "turn"; "turn_id", `Int 8; "ts_unix", `Int 4_102_444_920 ]);
     remove_by_hand config;
-    check_activity "the writer advances both observations" (Some (4_102_444_920., Some 8)) (read ());
+    check_activity "the writer advances both observations" (Some 4_102_444_920.) (read ());
     check string "the same held turn answers without the file" "turn 8" (shown config))
 ;;
 
 let test_untimed_turn () =
   with_workspace (fun config ->
     let last () = Trust.latest_activity ~config ~keeper_name in
-    let activity = check (option (pair (float 0.) (option int))) in
+    let activity = check (option (float 0.)) in
     let tool = `Assoc [ "event", `String "tool_exec"; "ts_unix", `Int 100 ] in
     append config tool;
-    activity "prime the mixed record" (Some (100., None)) (last ());
+    activity "prime the mixed record" (Some 100.) (last ());
     append config (row 8);
-    activity "missing time leaves the tool's own clock" (Some (100., None)) (last ());
+    activity "missing time leaves the tool's own clock" (Some 100.) (last ());
     check string "the untimed turn decides" "turn 8" (shown config);
     append config (`Assoc [ "turn_id", `Int 9; "ts_unix", `Int 110; "ts_unix", `Int 111 ]);
     check string "a repeated clock still allows a turn" "turn 9" (shown config);
-    activity "no synthetic identity on a previous tool" (Some (100., None)) (last ());
+    activity "and does not advance time" (Some 100.) (last ());
     for _ = 1 to Keeper_row_facts.decision_window_lines - 2 do append config (row 10) done;
     activity "activity expires at the same line boundary" None (last ());
     append config (`Assoc [ "turn_id", `Int 11; "ts_unix", `Int 200 ]);
     append config (row 12);
-    activity "the previous time keeps its original turn" (Some (200., Some 11)) (last ());
+    activity "an untimed turn leaves the previous time" (Some 200.) (last ());
     append config (`Assoc [ "turn_id", `Int 13; "ts_unix", `Int max_int ]);
     check string "the latest decision survives its invalid clock" "turn 13" (shown config);
-    activity "an invalid clock cannot erase or retag activity" (Some (200., Some 11)) (last ());
+    activity "an invalid clock cannot erase activity" (Some 200.) (last ());
     with_max_bytes "1" (fun () -> append config (row 14));
     activity "rotation discards the previous activity" None (last ()))
 ;;
@@ -220,7 +220,7 @@ let steps = 300
 let test_mixed_record_steps () =
   with_workspace (fun config ->
     let random = Random.State.make [| 61_996 |] in
-    let activity = check (option (pair (float 0.) (option int))) in
+    let activity = check (option (float 0.)) in
     let rec run n history =
       if n <= steps then (
         let ts = float_of_int n in
@@ -229,10 +229,10 @@ let test_mixed_record_steps () =
           | 0 -> row n, Some n, None
           | 1 ->
             `Assoc [ "event", `String "tool_exec"; "turn", `Int n; "ts_unix", `Float ts ],
-            None, Some (ts, None)
+            None, Some ts
           | 2 ->
             `Assoc [ "event", `String "turn"; "turn_id", `Int n; "ts_unix", `Float ts ],
-            Some n, Some (ts, Some n)
+            Some n, Some ts
           | 3 ->
             `Assoc [ "turn_id", `Int n; "ts_unix", `Float ts; "ts_unix", `Null ],
             Some n, None
@@ -676,7 +676,7 @@ let () =
   run
     "keeper_decision_row_kept"
     [ ( "the newest decision row is kept by its writer"
-      , [ test_case "turn identity and Goal activity share the bounded read" `Quick test_activity_and_turn
+      , [ test_case "the newest turn and the last activity share the bounded read" `Quick test_activity_and_turn
         ; test_case "mixed record facts agree before and after cache eviction" `Quick test_mixed_record_steps
         ; test_case "an untimed turn preserves the last activity" `Quick test_untimed_turn
         ; test_case

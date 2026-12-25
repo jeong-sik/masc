@@ -2,23 +2,17 @@ module StringMap = Map.Make (String)
 module StringSet = Set.Make (String)
 open Graphql_goal_activity
 
-type criterion_review_payload = {
-  request_id : string;
-  criterion_revision : string;
-  text : string option;
-}
-
 type criterion_review_view =
   | Criterion_review_unavailable of string
   | Criterion_review_unchecked
-  | Criterion_review_pending of criterion_review_payload
-  | Criterion_review_dispatching of criterion_review_payload
-  | Criterion_review_execution_unknown of criterion_review_payload
-  | Criterion_review_judgment_pending of criterion_review_payload
-  | Criterion_review_deferred of criterion_review_payload
-  | Criterion_review_superseded of criterion_review_payload
-  | Criterion_review_viable of criterion_review_payload
-  | Criterion_review_needs_revision of criterion_review_payload
+  | Criterion_review_pending of string option
+  | Criterion_review_dispatching
+  | Criterion_review_execution_unknown of string
+  | Criterion_review_judgment_pending
+  | Criterion_review_deferred of string option
+  | Criterion_review_superseded
+  | Criterion_review_viable of string
+  | Criterion_review_needs_revision of string
 
 type awaiting_timing_view = {
   creation_to_proof_seconds : float option;
@@ -65,11 +59,7 @@ type verification_record_view = {
 type goal_linked_task_summary_view = {
   total : int;
   done_count : int;
-  open_count : int;
-  terminal : int;
   awaiting_verification : int;
-  cancelled : int;
-  unassigned : int;
 }
 
 type goal_links_entry = {
@@ -147,53 +137,23 @@ let project_criterion_review records =
         (match lookup goal with
          | None -> Criterion_review_unchecked
          | Some record ->
-             let (Goal_store.Criterion { revision; _ }) = record.criterion in
-             let base = record.request_id, revision in
              (match record.phase with
-              | Goal_criterion_review.Pending detail ->
-                  let request_id, criterion_revision = base in
-                  Criterion_review_pending
-                    { request_id; criterion_revision; text = detail }
-              | Goal_criterion_review.Dispatching _ ->
-                  let request_id, criterion_revision = base in
-                  Criterion_review_dispatching
-                    { request_id; criterion_revision; text = None }
+              | Goal_criterion_review.Pending detail -> Criterion_review_pending detail
+              | Goal_criterion_review.Dispatching _ -> Criterion_review_dispatching
               | Goal_criterion_review.Execution_unknown { detail; _ } ->
-                  let request_id, criterion_revision = base in
-                  Criterion_review_execution_unknown
-                    { request_id; criterion_revision; text = Some detail }
-              | Goal_criterion_review.Judged _ ->
-                  let request_id, criterion_revision = base in
-                  Criterion_review_judgment_pending
-                    { request_id; criterion_revision; text = None }
+                  Criterion_review_execution_unknown detail
+              | Goal_criterion_review.Judged _ -> Criterion_review_judgment_pending
               | Goal_criterion_review.Deferred receipt ->
-                  let request_id, criterion_revision = base in
-                  Criterion_review_deferred
-                    {
-                      request_id;
-                      criterion_revision;
-                      text = receipt.result.fallback_reason;
-                    }
-              | Goal_criterion_review.Superseded _ ->
-                  let request_id, criterion_revision = base in
-                  Criterion_review_superseded
-                    { request_id; criterion_revision; text = None }
+                  Criterion_review_deferred receipt.result.fallback_reason
+              | Goal_criterion_review.Superseded _ -> Criterion_review_superseded
               | Goal_criterion_review.Reviewed receipt -> (
-                  let request_id, criterion_revision = base in
                   match receipt.result.verdict with
-                  | Some (Task.Anti_rationalization.Approve r) ->
-                      Criterion_review_viable
-                        { request_id; criterion_revision; text = Some r }
-                  | Some (Task.Anti_rationalization.Reject { reason = r; flaws = _ }) ->
-                      Criterion_review_needs_revision
-                        { request_id; criterion_revision; text = Some r }
+                  | Some (Task.Anti_rationalization.Approve reason) ->
+                      Criterion_review_viable reason
+                  | Some (Task.Anti_rationalization.Reject { reason; flaws = _ }) ->
+                      Criterion_review_needs_revision reason
                   | None ->
-                      Criterion_review_deferred
-                        {
-                          request_id;
-                          criterion_revision;
-                          text = receipt.result.fallback_reason;
-                        })))
+                      Criterion_review_deferred receipt.result.fallback_reason)))
 
 let project_verification config =
   match
@@ -214,16 +174,7 @@ let empty_goal_links_entry =
   {
     linked_tasks = [];
     linked_approvals = [];
-    summary =
-      {
-        total = 0;
-        done_count = 0;
-        open_count = 0;
-        terminal = 0;
-        awaiting_verification = 0;
-        cancelled = 0;
-        unassigned = 0;
-      };
+    summary = { total = 0; done_count = 0; awaiting_verification = 0 };
     pending_approval_count = 0;
     linked_keeper_names = [];
   }
@@ -235,51 +186,19 @@ let links_for_goal (table : goal_links_table) (goal_id : string) =
 
 let summarize_linked_tasks (tasks : Masc_domain.task list) :
     goal_linked_task_summary_view =
-  let total, done_count, open_count, terminal, awaiting, cancelled, unassigned =
+  let total, done_count, awaiting_verification =
     List.fold_left
-      (fun (total, done_c, open_c, term_c, await_c, canc_c, unass_c)
-           (task : Masc_domain.task) ->
-        let assignee = Masc_domain.task_performer_of_status task.task_status in
-        let done_c =
-          if Masc_domain.task_status_is_done task.task_status then done_c + 1
-          else done_c
-        in
-        let open_c, term_c =
-          if Masc_domain.task_status_is_terminal task.task_status then
-            (open_c, term_c + 1)
-          else (open_c + 1, term_c)
-        in
-        let await_c =
-          match task.task_status with
-          | Masc_domain.AwaitingVerification _ -> await_c + 1
-          | Masc_domain.Todo | Masc_domain.Claimed _
-          | Masc_domain.InProgress _ | Masc_domain.Done _
-          | Masc_domain.Cancelled _ ->
-              await_c
-        in
-        let canc_c =
-          match task.task_status with
-          | Masc_domain.Cancelled _ -> canc_c + 1
-          | Masc_domain.Todo | Masc_domain.Claimed _
-          | Masc_domain.InProgress _ | Masc_domain.AwaitingVerification _
-          | Masc_domain.Done _ ->
-              canc_c
-        in
-        let unass_c =
-          match assignee with None -> unass_c + 1 | Some _ -> unass_c
-        in
-        (total + 1, done_c, open_c, term_c, await_c, canc_c, unass_c))
-      (0, 0, 0, 0, 0, 0, 0) tasks
+      (fun (total, done_count, awaiting) (task : Masc_domain.task) ->
+        match task.task_status with
+        | Masc_domain.Done _ -> (total + 1, done_count + 1, awaiting)
+        | Masc_domain.AwaitingVerification _ ->
+            (total + 1, done_count, awaiting + 1)
+        | Masc_domain.Todo | Masc_domain.Claimed _ | Masc_domain.InProgress _
+        | Masc_domain.Cancelled _ ->
+            (total + 1, done_count, awaiting))
+      (0, 0, 0) tasks
   in
-  {
-    total;
-    done_count;
-    open_count;
-    terminal;
-    awaiting_verification = awaiting;
-    cancelled;
-    unassigned;
-  }
+  { total; done_count; awaiting_verification }
 
 let approval_goal_ids approval_json =
   let ids = Json_util.get_string_list approval_json "goal_ids" in
@@ -417,7 +336,7 @@ let project_goal_activity config goal_links_lookup =
                     let decision =
                       Keeper_runtime_trust_snapshot.latest_activity ~config ~keeper_name
                     in
-                    match keeper_event ~keeper_name ~receipt ~decision with
+                    match keeper_event ~receipt ~decision with
                     | Some event -> StringMap.add keeper_name event acc
                     | None -> acc)
                   StringMap.empty linked_keeper_names)

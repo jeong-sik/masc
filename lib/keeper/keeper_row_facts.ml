@@ -60,7 +60,7 @@ let is_turn fields json =
 
 type observation =
   { turn : Yojson.Safe.t option
-  ; activity : (float * int option) option
+  ; activity : float option
   }
 
 let empty = { turn = None; activity = None }
@@ -82,11 +82,7 @@ let receipt_end json =
 
 let time = unique_time "ts_unix"
 
-let of_turn json =
-  { turn = Some json
-  ; activity = Option.map (fun ts -> ts, turn_number "turn_id" json) (time json)
-  }
-;;
+let of_turn json = { turn = Some json; activity = time json }
 
 type decision_line =
   | Decision_row of Yojson.Safe.t
@@ -109,8 +105,7 @@ let decision_line line =
 ;;
 
 (* The two observations have independent stopping points. An untimed
-   turn still supplies the verdict. Only the row with the clock can
-   supply the turn ID of that activity. *)
+   turn still supplies the verdict. *)
 let observe_lines ~on_invalid lines =
   let rec scan last observed = function
     | [] -> observed
@@ -123,7 +118,7 @@ let observe_lines ~on_invalid lines =
           { turn = first observed.turn row.turn; activity = first observed.activity row.activity }
         | Tool_call ts ->
           if Option.is_some observed.activity then observed
-          else { observed with activity = Some (ts, None) }
+          else { observed with activity = Some ts }
         | Other_event -> observed
         | Not_json detail ->
           on_invalid ~last (Some detail);

@@ -495,10 +495,6 @@ let keeper_world_event_rows_owner_mention_title =
 let keeper_world_event_rows_ask_title = "keeper.world.event_rows.ask_title"
 let keeper_world_event_rows_ask_skipped = "keeper.world.event_rows.ask_skipped"
 
-let keeper_world_event_rows_delegate_reply_lookup =
-  "keeper.world.event_rows.delegate_reply_lookup"
-;;
-
 let keeper_world_event_rows_completion_authority_title =
   "keeper.world.event_rows.completion_authority_title"
 ;;

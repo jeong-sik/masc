@@ -1310,9 +1310,11 @@ let format_work_event_observations
        ^ "\n")
 ;;
 
-(* All the bodies of one turn together, quoted: about twenty of the usual size
-   (99% of a week's webhooks were 732 bytes or less before quoting). *)
-let webhooks_received_max_bytes = 16_384
+(* The quoted texts one block of a request brings: webhooks in the turn input,
+   Board posts and comments in the world frame. A text that does not fit is read
+   by the ids its row names. Seven days to 2026-12-24 held 11,691 turns with a
+   Board text; in 90% of them every text fits. *)
+let quoted_texts_max_bytes = 16_384
 
 (* What arrived with the webhooks among these events. Their rows stay in the
    world frame, which marks the turn as holding text of an unknown writer; the
@@ -1326,7 +1328,7 @@ let format_webhooks_received (events : Keeper_world_observation.pending_board_ev
       (fun (used, rows) text ->
          let row = format_prompt_row [ "webhook", text ] in
          let used_with_row = used + String.length row in
-         if used_with_row <= webhooks_received_max_bytes
+         if used_with_row <= quoted_texts_max_bytes
          then used_with_row, row :: rows
          else used, rows)
       (0, [])
@@ -1352,10 +1354,11 @@ let combine_prompt_sections sections =
    grants instruction authority. Relevance and action remain model decisions,
    while external effects still cross the Gate. *)
 (* Claimable Tasks are a discovery list rather than already-admitted durable
-   input. Keep that projection bounded. Board Activity is intentionally not
-   bounded here: all-ready Event Queue admission ACKs the whole batch on turn
-   completion, so hiding any admitted row would claim the Keeper saw input that
-   never reached its prompt. *)
+   input. Keep that projection bounded. Board Activity renders every admitted
+   row: all-ready Event Queue admission ACKs the whole batch on turn completion,
+   so hiding a row would claim the Keeper saw input that never reached its
+   prompt. Only the words of a Board post or comment can be left out, and the
+   row then says how long they are. *)
 let claimable_task_render_budget_rows = 10
 
 let take n xs = List.filteri (fun i _ -> i < n) xs
@@ -1364,9 +1367,36 @@ let render_board_observations
       (events : Keeper_world_observation.pending_board_event list)
   : string
   =
+  (* Only a Board text counts toward the budget: its row names the ids that
+     read it again. A delegated answer, a connector message and a fork result
+     have no such read that always answers, so they stay whole. *)
+  let _, rows =
+    List.fold_left
+      (fun (used, rows) (event : Keeper_world_observation.pending_board_event) ->
+         let row = format_board_event_text event in
+         match event.event_kind, event.preview with
+         | (Board_post_created _ | Board_post_updated _ | Board_comment_added _), Some content ->
+           let used_with_row = used + String.length row in
+           if used_with_row <= quoted_texts_max_bytes
+           then used_with_row, row :: rows
+           else
+             ( used
+             , format_prompt_row
+                 (board_event_fields { event with preview = None }
+                  @ [ "content_bytes", string_of_int (String.length content) ])
+               :: rows )
+         | (Board_post_created _ | Board_post_updated _ | Board_comment_added _), None
+         | ( ( Board_reaction_changed _ | Board_vote_cast _ | Delegate_completed _
+             | Ask_answered_row _ | Composition_completed | Fork_completed _
+             | Schedule_due _ | External_attention _ | Completion_authority_rejected _
+             | Task_outcome _ | Task_cancelled _ | Work_event _ )
+           , _ ) -> used, row :: rows)
+      (0, [])
+      events
+  in
   render_fragment Prompt_names.keeper_world_board_activity_intro []
   ^ "\n"
-  ^ (events |> List.map format_board_event_text |> String.concat "\n")
+  ^ String.concat "\n" (List.rev rows)
 ;;
 
 let board_activity events =

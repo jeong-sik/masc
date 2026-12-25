@@ -953,11 +953,11 @@ let test_thread_activity_does_not_project_unbound_parent_content () =
     | Error unavailable -> fail (Keeper_world_observation_board_signal.unavailable_to_string unavailable)) in
   let rows = events |> List.map (fun event ->
     check (option string) "unbound parent title is absent" None event.Keeper_world_observation.title;
-    check (option string) "unbound parent body is absent" None event.preview;
     check (option string) "unbound parent hearth is absent" None event.hearth;
     let fields = Keeper_unified_prompt.For_testing.board_event_fields event in
     check bool "the prompt omits unbound parent content" false
-      (List.mem_assoc "title" fields || List.mem_assoc "preview" fields || List.mem_assoc "hearth" fields);
+      (List.mem_assoc "title" fields || List.mem_assoc "hearth" fields
+       || List.exists (fun (_, value) -> String.equal value original_body) fields);
     fields) in
   let row key = match List.find_opt (List.mem_assoc key) rows with
     | Some fields -> fields | None -> fail ("missing event field " ^ key) in
@@ -966,12 +966,14 @@ let test_thread_activity_does_not_project_unbound_parent_content () =
     (List.assoc "comment_id" comment);
   check string "the parent comment identity remains available" own_comment_id
     (List.assoc "parent_comment_id" comment);
-  check string "the addressed comment preview remains available" "@alice a reply"
-    (List.assoc "latest_external_preview" comment);
+  check (option string) "the comment's row holds the comment's own words" (Some "@alice a reply")
+    (List.assoc_opt "content" comment);
   let vote = row "vote" in
   check string "the vote keeps its target" ("comment:" ^ own_comment_id) (List.assoc "target" vote);
+  check (option string) "a vote has no words" None (List.assoc_opt "content" vote);
   let reaction = row "reaction" in
-  check string "the reaction keeps its target" ("comment:" ^ own_comment_id) (List.assoc "target" reaction)
+  check string "the reaction keeps its target" ("comment:" ^ own_comment_id) (List.assoc "target" reaction);
+  check (option string) "a reaction has no words" None (List.assoc_opt "content" reaction)
 ;;
 
 let test_queued_edits_keep_their_captured_content () =

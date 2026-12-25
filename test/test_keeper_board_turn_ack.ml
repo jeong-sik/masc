@@ -1,6 +1,6 @@
 (* Board catchup, the Owner-internal turn and durable ACK use production code.
    The fixture seeds the runtime registry and
-   supplies a loopback model response to Board previews with scheduled
+   supplies a loopback model response to Board texts with scheduled
    work. The receipt cases call the cycle directly. The final phase runs
    the outer loop while a chat owns the slot. No sandbox tools are invoked. *)
 open Masc
@@ -372,8 +372,8 @@ data: [DONE]
     (Astring.String.is_infix ~affix:(Printf.sprintf "post_id=%S" post_id)) request_texts)
     "the actual request omitted the admitted Board post identity";
   require (List.exists
-    (Astring.String.is_infix ~affix:(Printf.sprintf "preview=%S" content)) request_texts)
-    "the actual request omitted the short Board preview";
+    (Astring.String.is_infix ~affix:(Printf.sprintf "content=%S" content)) request_texts)
+    "the actual request omitted the Board text";
   let settled = evidence config stimulus_id in
   (* Board input is persisted in the queue checked above. Its reaction ledger
      records the ACK; Schedule/HITL turn reactions are a different contract.
@@ -506,7 +506,7 @@ data: [DONE]
   require (kept.wake = Keeper_world_observation.Attention_wake)
     "the kept turn used the wake read before it waited";
   require (Exact_output_fixture.post_count server = 2) "the kept request did not run its own turn";
-  require (List.exists (Astring.String.is_infix ~affix:(Printf.sprintf "preview=%S" late))
+  require (List.exists (Astring.String.is_infix ~affix:(Printf.sprintf "content=%S" late))
     (last_request_texts ())) "the kept turn omitted the mention that arrived while it waited";
   check_served (last_request_texts ());
   require kept.stimuli_acked "the kept turn did not ACK its sources";
@@ -548,7 +548,7 @@ data: [DONE]
   let third = within (fun () -> Eio.Promise.await done_) in
   require (Exact_output_fixture.post_count server = 3) "the cancellation retried the turn";
   check_cancelled (last_request_texts ());
-  require (List.exists (Astring.String.is_infix ~affix:(Printf.sprintf "preview=%S" third_content))
+  require (List.exists (Astring.String.is_infix ~affix:(Printf.sprintf "content=%S" third_content))
     (last_request_texts ())) "the withdrawn schedule's sibling was missing from the request";
   require (third.stimuli_acked && (evidence config third_id).event_queue_ack_seen)
     "withdrawal blocked the independent Board receipt";

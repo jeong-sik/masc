@@ -738,11 +738,12 @@ let test_queued_comment_keeps_its_author_and_body () =
   let meta = test_meta "queued-reader" in
   let post_id = create_thread ~title:"thread" "thread topic" in
   ignore (add_comment ~post_id ~author:meta.name "earlier participation" : string);
-  let first = add_comment ~post_id ~author:"first-author" "first reply" in
+  let body = "first reply " ^ String.make 2000 'x' in
+  let first = add_comment ~post_id ~author:"first-author" body in
   ignore (add_comment ~post_id ~author:"later-author" "later reply" : string);
-  let event = comment_event ~meta ~post_id ~comment_id:first ~author:"first-author" "first reply" in
-  check (option string) "queued author" (Some "first-author") event.latest_external_author;
-  check (option string) "queued body" (Some "first reply") event.latest_external_preview
+  let event = comment_event ~meta ~post_id ~comment_id:first ~author:"first-author" body in
+  check string "queued author" "first-author" event.author;
+  check (option string) "queued body" (Some body) event.preview
 ;;
 
 let test_board_replay_routes_exact_replies () =
@@ -791,7 +792,7 @@ let test_board_replay_routes_exact_replies () =
     match collect meta with
     | [event] ->
       check (option string) "actual nested reply body" (Some "direct answer")
-        event.Keeper_world_observation.latest_external_preview;
+        event.Keeper_world_observation.preview;
       check bool "comment event" true (match event.event_kind with Board_comment_added _ -> true | _ -> false)
     | events -> failf "expected one direct reply, got %d" (List.length events))
     [poster; parent_author];

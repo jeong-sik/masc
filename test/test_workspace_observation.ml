@@ -141,8 +141,6 @@ let test_read_backlog_snapshot_preserves_unreadable_observation () =
       ; updated_at = 0.0
       ; explicit_mention = false
       ; matched_targets = []
-      ; latest_external_author = None
-      ; latest_external_preview = None
       }
     in
     let observation =

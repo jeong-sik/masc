@@ -217,8 +217,8 @@ let test_complete_multi_question_answers_reach_the_prompt () =
   check (list string) "all question answers survive model-facing field projection"
     [format;details]
     (List.map (fun value -> Yojson.Safe.Util.(value |> member "response" |> member "text" |> to_string)) answers);
-  check bool "display answer and short excerpt are not repeated in model input" false
-    (List.mem_assoc "preview" fields || List.mem_assoc "latest_external_preview" fields)
+  check (option string) "the joined display answer is not repeated in model input" None
+    (List.assoc_opt "content" fields)
 ;;
 
 (* The row is what the turn renders. Left out of the rendered set, the Keeper

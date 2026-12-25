@@ -1,0 +1,23 @@
+(** In which order the songs that were found are shown. *)
+
+type 'a t = 'a Radio_catalog_laws.choice
+(** A found song, and what the order depends on. *)
+
+val choice :
+  asked:string -> played:bool -> automatic:bool -> Radio_station.Track.t -> 'i Radio_catalog_laws.details -> 'a ->
+  'a t
+(** [asked] is what somebody typed. [played] says that the song may not be
+    played again yet, and [automatic] that a listener without any service hears
+    it. *)
+
+val page : saved:('a -> bool) -> most:int -> 'a t list -> 'a list
+(** What a person sees, by {!Radio_catalog_laws.ranked}. The [saved] songs always
+    stay: the search has just written them into the catalog. The first of the
+    others fill the page. *)
+
+val shortlist : ready:('a -> bool) -> most:int -> 'a t list -> 'a list
+(** The songs of the catalog that a page of [most] songs is chosen from, by
+    {!Radio_catalog_laws.shortlisted}: twice as many, or more when more of them
+    are exactly what was typed, and never more than 40. [ready] looks whether a
+    file of the station can be played. It is asked only for a file, when its turn
+    comes. *)

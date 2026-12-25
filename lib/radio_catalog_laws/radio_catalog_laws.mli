@@ -90,3 +90,67 @@ val word_rank : bool list -> rank option
 val rank_of : bool -> bool list -> rank option
 
 val before : rank -> rank -> bool
+
+type uploader =
+| Topic
+| Artist
+| Somebody
+
+type nearness =
+| Own
+| Of_the_topic
+| Of_the_artist
+| Named
+| Loose
+
+val nearness_of : bool -> source -> uploader -> nearness
+
+val distance : nearness -> int
+
+val nearnesses : nearness list
+
+val turns : source list
+
+type 'x choice = { ch_song : 'x; ch_source : source; ch_near : nearness;
+                   ch_played : bool; ch_automatic : bool }
+
+val is_at : nearness -> 'a1 choice -> bool
+
+val by_nearness : 'a1 choice list -> 'a1 choice list
+
+val is_from : source -> 'a1 choice -> bool
+
+val starts_at : nearness -> 'a1 choice list -> bool
+
+val nearest_first : 'a1 choice list list -> 'a1 choice list list
+
+val lines_of : 'a1 choice list -> 'a1 choice list list
+
+val heads : 'a1 choice list list -> 'a1 choice list
+
+val tails : 'a1 choice list list -> 'a1 choice list list
+
+val in_rounds : 'a1 choice list -> 'a1 choice list list -> 'a1 choice list
+
+val mixed : 'a1 choice list -> 'a1 choice list
+
+val automatic_first : 'a1 choice list -> 'a1 choice list
+
+val unplayed_first : 'a1 choice list -> 'a1 choice list
+
+val typed_first : 'a1 choice list -> 'a1 choice list
+
+val ranked : 'a1 choice list -> 'a1 choice list
+
+val page :
+  ('a1 choice -> bool) -> int -> int -> 'a1 choice list -> 'a1 choice list
+
+val shown : ('a1 choice -> bool) -> int -> 'a1 choice list -> 'a1 choice list
+
+val examined : 'a1 choice list -> 'a1 choice list
+
+val can_be_heard : ('a1 choice -> bool) -> 'a1 choice -> bool
+
+val shortlisted :
+  ('a1 choice -> bool) -> int -> int -> int -> 'a1 choice list -> 'a1 choice
+  list

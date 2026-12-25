@@ -43,6 +43,10 @@ val port : string -> string -> (string, string) result
 val scalars : string -> Uchar.t list
 (** Of a UTF-8 text. *)
 
+val folded : string -> string
+(** A UTF-8 text without the difference between capital and small letters, as
+    Python's [str.casefold()] writes it. *)
+
 val letter_or_number : Uchar.t -> bool
 (** Of any script. *)
 

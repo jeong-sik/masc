@@ -30,6 +30,14 @@ let scalars text =
       from (index + Uchar.utf_decode_length decoded) (Uchar.utf_decode_uchar decoded :: kept) in
   from 0 []
 
+let folded text =
+  let kept = Buffer.create (String.length text) in
+  List.iter (fun scalar ->
+    match Uucp.Case.Fold.fold scalar with
+    | `Self -> Buffer.add_utf_8_uchar kept scalar
+    | `Uchars folded -> List.iter (Buffer.add_utf_8_uchar kept) folded) (scalars text);
+  Buffer.contents kept
+
 let unprintable scalar = match Uucp.Gc.general_category scalar with
   | `Cc | `Cf | `Cn | `Co | `Cs -> true
   | `Ll | `Lm | `Lo | `Lt | `Lu | `Mc | `Me | `Mn | `Nd | `Nl | `No | `Pc | `Pd | `Pe | `Pf | `Pi | `Po | `Ps

@@ -342,3 +342,187 @@ let before a b =
      | Whole -> false
      | Every_word -> false
      | Words n -> (<) n m)
+
+type uploader =
+| Topic
+| Artist
+| Somebody
+
+type nearness =
+| Own
+| Of_the_topic
+| Of_the_artist
+| Named
+| Loose
+
+(** val nearness_of : bool -> source -> uploader -> nearness **)
+
+let nearness_of typed s account =
+  if typed
+  then (match s with
+        | Apple_music -> Named
+        | Spotify -> Named
+        | Youtube ->
+          (match account with
+           | Topic -> Of_the_topic
+           | Artist -> Of_the_artist
+           | Somebody -> Named)
+        | Soundcloud -> Named
+        | Vault -> Own
+        | Local -> Own)
+  else Loose
+
+(** val distance : nearness -> int **)
+
+let distance = function
+| Own -> 0
+| Of_the_topic -> Stdlib.Int.succ 0
+| Of_the_artist -> Stdlib.Int.succ (Stdlib.Int.succ 0)
+| Named -> Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0))
+| Loose ->
+  Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ (Stdlib.Int.succ 0)))
+
+(** val nearnesses : nearness list **)
+
+let nearnesses =
+  Own :: (Of_the_topic :: (Of_the_artist :: (Named :: (Loose :: []))))
+
+(** val turns : source list **)
+
+let turns =
+  Spotify :: (Apple_music :: (Youtube :: (Soundcloud :: (Vault :: (Local :: [])))))
+
+type 'x choice = { ch_song : 'x; ch_source : source; ch_near : nearness;
+                   ch_played : bool; ch_automatic : bool }
+
+(** val is_at : nearness -> 'a1 choice -> bool **)
+
+let is_at n c =
+  (=) (distance c.ch_near) (distance n)
+
+(** val by_nearness : 'a1 choice list -> 'a1 choice list **)
+
+let by_nearness songs =
+  flat_map (fun n -> filter (is_at n) songs) nearnesses
+
+(** val is_from : source -> 'a1 choice -> bool **)
+
+let is_from s c =
+  same_source c.ch_source s
+
+(** val starts_at : nearness -> 'a1 choice list -> bool **)
+
+let starts_at n = function
+| [] -> false
+| c :: _ -> is_at n c
+
+(** val nearest_first : 'a1 choice list list -> 'a1 choice list list **)
+
+let nearest_first lines =
+  flat_map (fun n -> filter (starts_at n) lines) nearnesses
+
+(** val lines_of : 'a1 choice list -> 'a1 choice list list **)
+
+let lines_of songs =
+  nearest_first
+    (map (fun s -> filter (is_from s) (by_nearness songs)) turns)
+
+(** val heads : 'a1 choice list list -> 'a1 choice list **)
+
+let rec heads = function
+| [] -> []
+| line :: rest ->
+  (match line with
+   | [] -> heads rest
+   | c :: _ -> c :: (heads rest))
+
+(** val tails : 'a1 choice list list -> 'a1 choice list list **)
+
+let rec tails = function
+| [] -> []
+| line :: rest ->
+  (match line with
+   | [] -> tails rest
+   | _ :: more -> more :: (tails rest))
+
+(** val in_rounds :
+    'a1 choice list -> 'a1 choice list list -> 'a1 choice list **)
+
+let rec in_rounds rounds lines =
+  match rounds with
+  | [] -> []
+  | _ :: more -> app (heads lines) (in_rounds more (tails lines))
+
+(** val mixed : 'a1 choice list -> 'a1 choice list **)
+
+let mixed songs =
+  in_rounds songs (lines_of songs)
+
+(** val automatic_first : 'a1 choice list -> 'a1 choice list **)
+
+let automatic_first songs =
+  app (filter (fun c -> c.ch_automatic) songs)
+    (filter (fun c -> negb c.ch_automatic) songs)
+
+(** val unplayed_first : 'a1 choice list -> 'a1 choice list **)
+
+let unplayed_first songs =
+  app (filter (fun c -> negb c.ch_played) songs)
+    (filter (fun c -> c.ch_played) songs)
+
+(** val typed_first : 'a1 choice list -> 'a1 choice list **)
+
+let typed_first songs =
+  app
+    (automatic_first (mixed (filter (fun c -> negb (is_at Loose c)) songs)))
+    (automatic_first (mixed (filter (is_at Loose) songs)))
+
+(** val ranked : 'a1 choice list -> 'a1 choice list **)
+
+let ranked songs =
+  app (typed_first (filter (fun c -> negb c.ch_played) songs))
+    (typed_first (filter (fun c -> c.ch_played) songs))
+
+(** val page :
+    ('a1 choice -> bool) -> int -> int -> 'a1 choice list -> 'a1 choice list **)
+
+let rec page saved most taken = function
+| [] -> []
+| c :: more ->
+  if saved c
+  then c :: (page saved most taken more)
+  else if (<=) most taken
+       then page saved most taken more
+       else c :: (page saved most (Stdlib.Int.succ taken) more)
+
+(** val shown :
+    ('a1 choice -> bool) -> int -> 'a1 choice list -> 'a1 choice list **)
+
+let shown saved most songs =
+  page saved most (length (filter saved songs)) songs
+
+(** val examined : 'a1 choice list -> 'a1 choice list **)
+
+let examined songs =
+  unplayed_first (by_nearness (automatic_first songs))
+
+(** val can_be_heard : ('a1 choice -> bool) -> 'a1 choice -> bool **)
+
+let can_be_heard ready c =
+  (||) (negb (is_file c.ch_source)) (ready c)
+
+(** val shortlisted :
+    ('a1 choice -> bool) -> int -> int -> int -> 'a1 choice list -> 'a1
+    choice list **)
+
+let rec shortlisted ready enough most taken = function
+| [] -> []
+| c :: more ->
+  if (<=) most taken
+  then []
+  else if (&&) ((<=) enough taken) (is_at Loose c)
+       then []
+       else if can_be_heard ready c
+            then c :: (shortlisted ready enough most (Stdlib.Int.succ taken)
+                        more)
+            else shortlisted ready enough most taken more

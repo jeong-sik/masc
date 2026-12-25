@@ -27,7 +27,7 @@ type loaded_secret_root =
   ; file_entries : (string * string) list
   }
 
-let shared_scope_dirname = "base"
+let shared_scope_dirname = Common.shared_secrets_dirname
 
 let secrets_dirname = "secrets"
 

@@ -206,6 +206,18 @@ val is_keepers_root_store_dirname : string -> bool
     case: on a case-insensitive filesystem (macOS APFS by default)
     [keepers/Tool_Usage] is the same directory as [keepers/tool_usage]. *)
 
+val shared_secrets_dirname : string
+(** The folder of [.masc/secrets] that every Keeper receives beside its own.
+    Value is ["base"]. *)
+
+val webhook_grants_dirname : string
+(** The folder of [.masc/secrets] with the keys the owners of Keepers approved
+    for webhook connections. Value is ["webhook-keepers"]. *)
+
+val webhook_installation_keys_dirname : string
+(** The folder of [.masc/secrets] with the webhook keys of whole
+    installations. Value is ["lane-webhooks"]. *)
+
 val auth_dir_from_base_path : base_path:string -> string
 (** [<base_path>/.masc/auth]. SSOT path so {!Auth} and
     {!Keeper_identity} can both compute it without depending on each

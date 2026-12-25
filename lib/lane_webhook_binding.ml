@@ -40,7 +40,7 @@ let safe_component value =
     | 'a'..'z' | 'A'..'Z' | '0'..'9' | '-' | '_' | '.' -> true | _ -> false) value
 let installation_secret_path ~base_path ~(declaration:Lane_addon_config.declaration) (item:C.t) =
   let ownership_root = Filename.concat (Common.masc_dir_from_base_path ~base_path) Keeper_secret_projection.secrets_dirname in
-  let parts = ["lane-webhooks";declaration.id;item.id;item.secret_name] in
+  let parts = [Common.webhook_installation_keys_dirname;declaration.id;item.id;item.secret_name] in
   ownership_root,List.fold_left Filename.concat ownership_root parts
 let read_secret ~ownership_root ~path =
   Fs_compat.load_owned_regular_file_with_snapshot ~owner_uid:(Unix.geteuid ()) ~single_link:true ~ownership_root path
@@ -234,7 +234,7 @@ let provision_installation ~config ~installation_id ~binding_id ~expected_source
   let base_path = config.Workspace.base_path in
   let ownership_root, file = installation_secret_path ~base_path ~declaration connection in
   let masc = Common.masc_dir_from_base_path ~base_path in
-  let webhooks_root = Filename.concat ownership_root "lane-webhooks" in
+  let webhooks_root = Filename.concat ownership_root Common.webhook_installation_keys_dirname in
   let install_dir = Filename.concat webhooks_root declaration.id in
   let binding_dir = Filename.concat install_dir connection.id in
   let* () = Lane_webhook_grant.ensure_parent_directory masc in

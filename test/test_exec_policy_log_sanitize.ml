@@ -121,6 +121,9 @@ let a_secret_split_over_words_is_hidden () =
   check "a key with no END line hides the rest"
     "tool --db-password [REDACTED]"
     ([ "tool"; "--db-password" ] @ key @ [ "run1" ]);
+  check "a header name inside the key hides the rest"
+    "tool --with-token [REDACTED]"
+    ([ "tool"; "--with-token" ] @ key @ [ "Cookie:" ] @ footer @ [ "run1" ]);
   check "a BEGIN line in one word opens the key too"
     "tool --with-token [REDACTED] run1"
     ([ "tool"; "--with-token"; dashes ^ "BEGIN PRIVATE " ^ last; "fake1" ]

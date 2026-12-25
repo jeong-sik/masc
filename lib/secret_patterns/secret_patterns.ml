@@ -712,9 +712,13 @@ let words_behind_a_split_key word rest =
     match match_from_word pem_begin_re (String.concat " " (word :: up_to_dashes [] rest)) with
     | None -> None
     | Some _ ->
-        (match match_from_word pem_private_key_re (String.concat " " (word :: rest)) with
+        let whole = String.concat " " (word :: rest) in
+        (match match_from_word pem_private_key_re whole with
          | Some stop when stop > String.length word ->
-             Some (words_behind (stop - String.length word) rest)
+             (* A header name in what is hidden opens a value that can go on behind the key. *)
+             if Option.is_some (find_header_name (String.sub whole 0 stop))
+             then Some []
+             else Some (words_behind (stop - String.length word) rest)
          | Some _ | None -> None)
 
 let rec words_behind_a_split_header word = function

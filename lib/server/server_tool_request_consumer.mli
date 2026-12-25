@@ -34,10 +34,10 @@ val of_scope : string -> t option
     refusing genuinely unknown scopes fail-closed. *)
 type retired_scope =
   | Workspace_curator
-  | Keeper_librarian_parts of { scope_hash : string }
-  | Keeper_librarian_partitions of { scope_hash : string }
-  | Keeper_librarian_admission_gate of { scope_hash : string }
-  | Keeper_librarian_admission_closure of { scope_hash : string }
+  | Keeper_librarian_parts of { scope_hash : Agent_core_sha256.t }
+  | Keeper_librarian_partitions of { scope_hash : Agent_core_sha256.t }
+  | Keeper_librarian_admission_gate of { scope_hash : Agent_core_sha256.t }
+  | Keeper_librarian_admission_closure of { scope_hash : Agent_core_sha256.t }
 
 type scope_classification =
   | Active of t

@@ -1229,9 +1229,9 @@ let sweep_stale_current_tasks ~base_path =
           let candidates_rev, pre_scan_failed =
             List.fold_left
               (fun (cands, fail_count) name ->
-                 if not (String_util.is_lowercase_sha256_hex name)
-                 then cands, fail_count
-                 else (
+                 match Agent_core_sha256.of_hex name with
+                 | Error (_ : Agent_core_sha256.hex_error) -> cands, fail_count
+                 | Ok (_ : Agent_core_sha256.t) -> (
                    let path = Filename.concat current_tasks_dir name in
                    match Unix.lstat path with
                    | exception Unix.Unix_error (Unix.ENOENT, _, _) -> cands, fail_count

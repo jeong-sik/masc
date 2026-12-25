@@ -16,10 +16,10 @@ let of_scope stored = List.find_opt (fun consumer -> String.equal stored (scope 
 
 type retired_scope =
   | Workspace_curator
-  | Keeper_librarian_parts of { scope_hash : string }
-  | Keeper_librarian_partitions of { scope_hash : string }
-  | Keeper_librarian_admission_gate of { scope_hash : string }
-  | Keeper_librarian_admission_closure of { scope_hash : string }
+  | Keeper_librarian_parts of { scope_hash : Agent_core_sha256.t }
+  | Keeper_librarian_partitions of { scope_hash : Agent_core_sha256.t }
+  | Keeper_librarian_admission_gate of { scope_hash : Agent_core_sha256.t }
+  | Keeper_librarian_admission_closure of { scope_hash : Agent_core_sha256.t }
 
 type scope_classification =
   | Active of t
@@ -29,8 +29,9 @@ let hashed_retired_scope ~prefix ~make stored =
   if String.starts_with ~prefix stored
   then (
     let plen = String.length prefix in
-    let scope_hash = String.sub stored plen (String.length stored - plen) in
-    if String_util.is_lowercase_sha256_hex scope_hash then Some (make scope_hash) else None)
+    match Agent_core_sha256.of_hex (String.sub stored plen (String.length stored - plen)) with
+    | Ok scope_hash -> Some (make scope_hash)
+    | Error (_ : Agent_core_sha256.hex_error) -> None)
   else None
 ;;
 

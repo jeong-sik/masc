@@ -19,3 +19,7 @@ val read_as_written : string -> Uri.t option
     and drops a port no [int] holds. What follows would go to a server nobody
     wrote. A user name in the text is left to the caller, in
     [Uri.userinfo]. *)
+
+val readable_server : string
+(** What {!read_as_written} asks of a host and a port, for the message that
+    refuses another text. *)

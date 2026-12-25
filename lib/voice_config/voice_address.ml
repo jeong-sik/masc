@@ -15,6 +15,5 @@ let elevenlabs = "https://api.elevenlabs.io/v1"
 let uri = Uri.of_string
 
 let expected =
-  "an http:// or https:// address with a host and no user name; a host name cannot start \
-   with an IPv4 address, and a port is from 1 to 65535"
+  "an http:// or https:// address with a host and no user name; " ^ Url_text.readable_server
 ;;

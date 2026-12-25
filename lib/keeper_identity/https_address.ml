@@ -12,6 +12,5 @@ let of_string text =
 let uri = Uri.of_string
 
 let expected =
-  "an https:// address with a host and no user name; a host name cannot start with an IPv4 \
-   address, and a port is from 1 to 65535"
+  "an https:// address with a host and no user name; " ^ Url_text.readable_server
 ;;

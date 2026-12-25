@@ -641,8 +641,8 @@ let request_error_to_string = function
   | Invalid_request No_resolved_addresses ->
     "resolved_addresses must not be empty"
   | Invalid_request Not_an_http_address ->
-    "the address must start with http:// or https:// and name a host that can be read \
-     whole: a host name cannot start with an IPv4 address, and a port is from 1 to 65535"
+    "the address must start with http:// or https:// and name a host that can be read whole: "
+    ^ Url_text.readable_server
 
 (* One timer covers every yielding establishment stage. Catch only network
    exceptions; cancellation and unexpected exceptions must still unwind. A

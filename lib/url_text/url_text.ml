@@ -50,3 +50,7 @@ let read_as_written text =
        if same_server then Some uri else None
      | (Some _ | None), (Some _ | None) -> None)
 ;;
+
+let readable_server =
+  "a host name cannot start with an IPv4 address, and a port is from 1 to 65535"
+;;

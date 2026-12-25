@@ -699,6 +699,22 @@ let test_a_server_comes_up_past_a_refused_step () =
            (step_path 1 ".model")))
 ;;
 
+(* A probe measures what the server would get, so it needs no better file. *)
+let test_a_probe_comes_up_where_the_server_does () =
+  with_file (fun ~path ~write ->
+    write (config [ gone; short ]);
+    check
+      (result unit string)
+      "the probe comes up"
+      (Ok ())
+      (Runtime_model_catalog_boot.init_standalone ~config_path:path);
+    check
+      (list string)
+      "past the step that the server goes past"
+      [ step_path 1 ".model" ]
+      (passed_over ()))
+;;
+
 (* The same for a job and a seat. One left with nobody to call is unavailable by
    itself: the others work, and the file takes other changes. *)
 let test_a_server_comes_up_without_a_job () =
@@ -1542,6 +1558,9 @@ let () =
         ; case "the health of a table nobody reads" test_the_health_of_a_table_nobody_reads
         ; case "a model without a window is offered" test_a_model_without_a_window_is_offered
         ; case "a server comes up past a refused step" test_a_server_comes_up_past_a_refused_step
+        ; case
+            "a probe comes up where the server does"
+            test_a_probe_comes_up_where_the_server_does
         ; case "a server comes up without a job" test_a_server_comes_up_without_a_job
         ; case "a save answers for the faults it adds" test_a_save_answers_for_the_faults_it_adds
         ; case

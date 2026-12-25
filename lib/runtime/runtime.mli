@@ -23,8 +23,8 @@ val init_default_degraded_observation : Runtime_config_projection.config_observa
     use the same exact bytes without a second filesystem read. *)
 
 val init_default_degraded_report : config_path:string -> (unit, string) result
-(** {!init_default_degraded_observation} of a file it reads itself. Tests start
-    with it. *)
+(** {!init_default_degraded_observation} of a file it reads itself. The probes
+    and the tests start with it. *)
 
 val exact_output_runtime_observations :
   t list ->

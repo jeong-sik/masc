@@ -254,8 +254,8 @@ let run_helper machine argv =
   Unix.WEXITED 0, Printf.sprintf "copied %s\n" target, ""
 ;;
 
-let copying ?(source = legacy) machine =
-  Copying.copy ~run:(run machine) ~run_helper:(run_helper machine)
+let copying_with ?(source = legacy) ~run_helper machine =
+  Copying.copy ~run:(run machine) ~run_helper
     ~available_bytes:(fun folder ->
       Alcotest.(check string) "the disk of the volumes" ("/volumes/" ^ source) folder;
       Ok machine.free)
@@ -263,6 +263,8 @@ let copying ?(source = legacy) machine =
     ~now:(fun () -> copied_at)
     ~source ~image:"image"
 ;;
+
+let copying ?source machine = copying_with ?source ~run_helper:(run_helper machine) machine
 
 let decide machine =
   Choice.decide ~base_path:machine.base_path ~keeper_name ~created_at ~record:(Ok (record machine))
@@ -342,6 +344,33 @@ let test_a_copy_that_stopped_starts_over () =
     ; "before the helper", Before_the_helper
     ; "after the helper", After_the_helper
     ]
+;;
+
+let mark_removed machine =
+  ok (Record.note_keeper_removed ~base_path:machine.base_path ~keeper_name)
+;;
+
+(* The removal of this same Keeper stopped before it was gone, so its files are
+   still its own. *)
+let test_a_keeper_whose_removal_stopped_can_copy () =
+  with_machine (fun machine ->
+    ok
+      (Record.note_in_use ~base_path:machine.base_path ~keeper_name ~created_at ~volume:legacy);
+    mark_removed machine;
+    let copy = ok (copying machine) in
+    Alcotest.(check bool) "it starts on the copy" true (decide machine = Choice.Use copy))
+;;
+
+let test_a_copy_for_a_removed_keeper_is_not_used () =
+  with_machine (fun machine ->
+    let run_helper argv =
+      mark_removed machine;
+      run_helper machine argv
+    in
+    Alcotest.(check bool) "the copy is refused" true
+      (Result.is_error (copying_with ~run_helper machine));
+    Alcotest.(check (option string)) "the record still names the original" (Some legacy)
+      (volume_used (record machine)))
 ;;
 
 let guest ~base_path =
@@ -532,6 +561,10 @@ let () =
             test_the_record_says_first_that_a_copy_is_made
         ; Alcotest.test_case "a copy that stopped starts over" `Quick
             test_a_copy_that_stopped_starts_over
+        ; Alcotest.test_case "a Keeper whose removal stopped can copy" `Quick
+            test_a_keeper_whose_removal_stopped_can_copy
+        ; Alcotest.test_case "a copy for a removed Keeper is not used" `Quick
+            test_a_copy_for_a_removed_keeper_is_not_used
         ; Alcotest.test_case "nothing is written when it cannot start" `Quick
             test_nothing_is_written_when_it_cannot_start
         ; Alcotest.test_case "a guest elsewhere does not hold a volume with a workspace" `Quick

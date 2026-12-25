@@ -208,6 +208,34 @@ let handle_sandbox_volume_choose_again ~tool_name ~start_time (ctx : context) ar
                      ])
                ()))
 
+(* What marks a volume is read with the image the periodic report uses, unless
+   the operator names another. *)
+let handle_sandbox_old_volumes ~tool_name ~start_time (ctx : context) args : Tool_result.result =
+  let base_path = ctx.config.Workspace.base_path in
+  let refuse = workflow_err ~tool_name ~start_time in
+  let failed class_ detail = Tool_result.make_err ~tool_name ~class_ ~start_time detail in
+  match Keeper_microvm_old_volume_answer.request_of_args args with
+  | Error detail -> refuse detail
+  | Ok request ->
+    (match
+       Keeper_volume_gc_host.resolve_claims_image ~base_path
+         (String.trim (get_string args "image" Keeper_volume_gc_host.claims_image))
+     with
+     | Error detail -> refuse detail
+     | Ok None -> refuse "image must not be blank"
+     | Ok (Some image) ->
+       (match Keeper_volume_gc_host.apple_container_ready () with
+        | Error reason ->
+          failed Tool_result.Dependency_unavailable
+            ("Apple Container is not available on this host: " ^ reason)
+        | Ok ready ->
+          (match
+             Keeper_volume_gc_host.old_volumes ready ~base_path ~image
+               ~timeout_sec:(Keeper_volume_gc_host.default_timeout_sec ()) request
+           with
+           | Error detail -> failed Tool_result.Runtime_failure detail
+           | Ok data -> Tool_result.make_ok ~tool_name ~start_time ~data ())))
+
 let handle_keeper_waiting_inventory ~tool_name ~start_time ctx args : Tool_result.result =
   match expect_no_args ~tool_name ~start_time args with
   | Error result -> result
@@ -443,6 +471,7 @@ let dispatch ?ask_source_turn_ref ?ask_continuation_channel ?ask_discord_origin 
         | Tool_schemas_misc.Misc_dashboard | Tool_schemas_misc.Misc_gc
         | Tool_schemas_misc.Misc_sandbox_volume_gc
         | Tool_schemas_misc.Misc_sandbox_volume_choose_again
+        | Tool_schemas_misc.Misc_sandbox_old_volumes
         | Tool_schemas_misc.Misc_keeper_waiting_inventory | Tool_schemas_misc.Misc_tool_help
         | Tool_schemas_misc.Misc_web_fetch | Tool_schemas_misc.Misc_web_search
         | Tool_schemas_misc.Misc_browser_tabs | Tool_schemas_misc.Misc_browser_read
@@ -524,6 +553,8 @@ let dispatch ?ask_source_turn_ref ?ask_continuation_channel ?ask_discord_origin 
       Some (handle_sandbox_volume_gc ~tool_name:name ~start_time:start ctx args)
   | Some Tool_schemas_misc.Misc_sandbox_volume_choose_again ->
       Some (handle_sandbox_volume_choose_again ~tool_name:name ~start_time:start ctx args)
+  | Some Tool_schemas_misc.Misc_sandbox_old_volumes ->
+      Some (handle_sandbox_old_volumes ~tool_name:name ~start_time:start ctx args)
   | Some Tool_schemas_misc.Misc_tool_help ->
       Some (handle_tool_help ~schemas:ctx.help_schemas ~tool_name:name ~start_time:start ctx args)
   | Some Tool_schemas_misc.Misc_ask ->

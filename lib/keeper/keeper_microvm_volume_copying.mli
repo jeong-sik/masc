@@ -45,6 +45,9 @@ val copy :
 
 val available_bytes : string -> (int, string) result
 
+val on_disk : run:run -> timeout_sec:float -> volume:string -> (int, string) result
+(** How many bytes the volume takes on this machine now. *)
+
 val room :
   run:run ->
   available_bytes:(string -> (int, string) result) ->

@@ -39,6 +39,7 @@ type leftover =
 
 type t =
   { workspace : string
+  ; earlier_paths : string list
   ; used : used option
   ; copying_to : string option
   ; copy_while_working : bool
@@ -151,6 +152,7 @@ let to_json record =
   in
   `Assoc
     [ "workspace", `String record.workspace
+    ; "earlier_paths", `List (List.map (fun path -> `String path) record.earlier_paths)
     ; "used", used
     ; "copying_to", copying_to
     ; "copy_while_working", `Bool record.copy_while_working
@@ -229,17 +231,17 @@ let leaving_of_json =
   | _ -> Error "leaving is not an object or null"
 ;;
 
-let shared_with_of_json = function
+let paths_of_json key = function
   | `List paths ->
     List.fold_right
       (fun path rest ->
          match path, rest with
          | `String path, Ok rest -> Ok (path :: rest)
          | _, (Error _ as error) -> error
-         | _, Ok _ -> Error "a path in shared_with is not a string")
+         | _, Ok _ -> Error (Printf.sprintf "a path in %s is not a string" key))
       paths
       (Ok [])
-  | _ -> Error "shared_with is not a list"
+  | _ -> Error (Printf.sprintf "%s is not a list" key)
 ;;
 
 let leftover_of_json =
@@ -271,7 +273,10 @@ let of_json =
     let* leaving = later_field "leaving" ~absent:None ~of_json:leaving_of_json fields in
     let* chosen = later_field "chosen" ~absent:None ~of_json:chosen_of_json fields in
     let* shared_with =
-      later_field "shared_with" ~absent:[] ~of_json:shared_with_of_json fields
+      later_field "shared_with" ~absent:[] ~of_json:(paths_of_json "shared_with") fields
+    in
+    let* earlier_paths =
+      later_field "earlier_paths" ~absent:[] ~of_json:(paths_of_json "earlier_paths") fields
     in
     let* removal = Result.bind (string_field "removal" fields) removal_of_string in
     let* leftovers =
@@ -288,6 +293,7 @@ let of_json =
     in
     Ok
       { workspace
+      ; earlier_paths
       ; used
       ; copying_to
       ; copy_while_working
@@ -302,23 +308,59 @@ let of_json =
 
 (* ── Which folder a record is of ───────────────────────────────── *)
 
-(* A moved folder left nothing at the recorded path, or left a link to
-   itself there. Another folder standing there means this one is a copy. *)
-let copied_from_another_folder ~base_path record =
+type at_path =
+  | No_folder
+  | This_folder
+  | Another_folder
+  | Not_known of string
+
+let at_path ~base_path path =
   let here = workspace_of ~base_path in
-  if String.equal record.workspace here
-  then false
+  let not_known path error =
+    Not_known (Printf.sprintf "%s: %s" path (Unix.error_message error))
+  in
+  if String.equal path here
+  then This_folder
   else
-    match Unix.stat record.workspace, Unix.stat here with
-    | exception Unix.Unix_error _ -> false
-    | there, here ->
-      there.Unix.st_kind = Unix.S_DIR
-      && not (there.Unix.st_dev = here.Unix.st_dev && there.Unix.st_ino = here.Unix.st_ino)
+    match Unix.stat path with
+    | exception Unix.Unix_error ((Unix.ENOENT | Unix.ENOTDIR), _, _) -> No_folder
+    | exception Unix.Unix_error (error, _, _) -> not_known path error
+    | there when there.Unix.st_kind <> Unix.S_DIR -> No_folder
+    | there ->
+      (match Unix.stat here with
+       | exception Unix.Unix_error (error, _, _) -> not_known here error
+       | here ->
+         if there.Unix.st_dev = here.Unix.st_dev && there.Unix.st_ino = here.Unix.st_ino
+         then This_folder
+         else Another_folder)
 ;;
 
+(* A moved folder left nothing at the recorded path, or left a link to
+   itself there. Another folder standing there means this one is a copy. *)
 let of_this_folder ~base_path = function
-  | Some record when not (copied_from_another_folder ~base_path record) -> Some record
-  | Some _ | None -> None
+  | None -> None
+  | Some record ->
+    (match at_path ~base_path record.workspace with
+     | Another_folder -> None
+     | No_folder | This_folder | Not_known _ -> Some record)
+;;
+
+(* [record] is of this folder, which may have been elsewhere when it was written. *)
+let earlier_paths_of ~base_path = function
+  | None -> []
+  | Some { workspace; earlier_paths; _ } ->
+    let here = workspace_of ~base_path in
+    List.filter
+      (fun path -> not (String.equal path here))
+      (List.sort_uniq String.compare (workspace :: earlier_paths))
+;;
+
+let path_of_volume ~base_path record ~volume =
+  let module Names = Keeper_sandbox_microvm_work_volume in
+  Option.bind (Names.volume_workspace_hash volume) (fun hash ->
+    List.find_opt
+      (fun path -> String.equal hash (Names.base_path_volume_hash ~base_path:path))
+      (workspace_of ~base_path :: earlier_paths_of ~base_path (of_this_folder ~base_path record)))
 ;;
 
 (* ── What another version wrote ────────────────────────────────── *)
@@ -400,7 +442,14 @@ let after_first_version ~legacy_work ~kept written =
         (fun row -> if is_partial row.left_volume then { row with kind = Partial_copy } else row)
         written.leftovers
     in
-    adding { written with leftovers } (kept.leftovers @ used_row kept.used @ copying))
+    let earlier_paths =
+      List.filter
+        (fun path -> not (String.equal path written.workspace))
+        (List.sort_uniq String.compare
+           ((kept.workspace :: kept.earlier_paths) @ written.earlier_paths))
+    in
+    adding { written with leftovers; earlier_paths }
+      (kept.leftovers @ used_row kept.used @ copying))
 ;;
 
 let read_file path =
@@ -587,6 +636,7 @@ let in_use ~base_path ~created_at ~volume ~legacy_work record =
        | Unfinished -> with_legacy leftovers ~legacy_work)
   in
   { workspace = workspace_of ~base_path
+  ; earlier_paths = earlier_paths_of ~base_path record
   ; used = Some { volume; keeper_created_at = created_at; state = In_use }
   ; copying_to = None
   ; copy_while_working = false
@@ -605,6 +655,7 @@ let copying ~base_path ~created_at ~source ~copy ~given_up ~at record =
   | None ->
     Ok
       { workspace = workspace_of ~base_path
+      ; earlier_paths = []
       ; used = Some used
       ; copying_to = Some copy
       ; copy_while_working = false
@@ -739,6 +790,7 @@ let removing ~base_path record =
   | Some record -> { record with removal = Unfinished }
   | None ->
     { workspace = workspace_of ~base_path
+    ; earlier_paths = []
     ; used = None
     ; copying_to = None
     ; copy_while_working = false
@@ -784,6 +836,7 @@ let removed ~base_path ~deleted ~kept ~legacy_work ~legacy_present record =
          || List.exists (fun row -> String.equal row.left_volume legacy_work) leftovers
        in
        { workspace = workspace_of ~base_path
+       ; earlier_paths = earlier_paths_of ~base_path (Some record)
        ; used = None
        ; copying_to = None
        ; copy_while_working = false

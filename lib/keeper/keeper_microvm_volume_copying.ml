@@ -257,6 +257,10 @@ let copy ~run ~run_helper ~available_bytes ~timeout_sec ~base_path ~keeper_name 
   Result.map_error (fun detail -> "microvm_volume_copy_failed: " ^ detail) done_
 ;;
 
+let on_disk ~run ~timeout_sec ~volume =
+  read_original ~run ~timeout_sec ~source:volume |> Result.map (fun original -> original.on_disk)
+;;
+
 let room ~run ~available_bytes ~timeout_sec ~source ~going =
   let open Result.Syntax in
   let* original = read_original ~run ~timeout_sec ~source in

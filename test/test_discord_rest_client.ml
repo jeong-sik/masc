@@ -721,7 +721,7 @@ let test_build_embed_request_embeds_included () =
   | _ -> fail "expected Assoc"
 
 (* ---------------------------------------------------------------- *)
-(* split_at_codepoint / truncate_to_limit                           *)
+(* truncate_to_limit                                                *)
 (* ---------------------------------------------------------------- *)
 
 (* Count Unicode scalar values in a UTF-8 string by stepping the
@@ -745,21 +745,6 @@ let repeat_hangul n =
   let b = Buffer.create (n * 3) in
   for _ = 1 to n do Buffer.add_string b hangul done;
   Buffer.contents b
-
-let test_split_at_codepoint_korean_head_valid_utf8 () =
-  let s = repeat_hangul 2500 in
-  let head, tail = R.split_at_codepoint s ~limit:2000 in
-  check bool "head is valid UTF-8" true (String.is_valid_utf_8 head);
-  check bool "tail is valid UTF-8" true (String.is_valid_utf_8 tail);
-  check int "head is exactly 2000 codepoints" 2000 (count_codepoints head);
-  check int "tail is the remaining 500 codepoints" 500 (count_codepoints tail);
-  check string "head ^ tail reconstructs the original" s (head ^ tail)
-
-let test_split_at_codepoint_short_fits () =
-  let s = "hello" in
-  let head, tail = R.split_at_codepoint s ~limit:2000 in
-  check string "short head is the whole string" "hello" head;
-  check string "short tail is empty" "" tail
 
 let test_truncate_to_limit_korean_valid_utf8 () =
   let s = repeat_hangul 2500 in
@@ -1417,11 +1402,7 @@ let () =
             test_build_embed_request_embeds_included
         ] )
     ; ( "codepoint_chunking"
-      , [ test_case "Korean split head/tail valid UTF-8 on boundary" `Quick
-            test_split_at_codepoint_korean_head_valid_utf8
-        ; test_case "short string fits without splitting" `Quick
-            test_split_at_codepoint_short_fits
-        ; test_case "truncate_to_limit keeps valid UTF-8" `Quick
+      , [ test_case "truncate_to_limit keeps valid UTF-8" `Quick
             test_truncate_to_limit_korean_valid_utf8
         ] )
     ; ( "parse_response"

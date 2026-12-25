@@ -27,14 +27,7 @@ val max_message_request_bytes : int
 val chunks : string -> limit:int -> string Seq.t
 (** Split by Unicode scalars without copying suffixes. Iterate once.
     Empty text produces no chunks. A nonpositive limit leaves nonempty
-    input whole, as in {!split_at_codepoint}. *)
-
-val split_at_codepoint : string -> limit:int -> string * string
-(** [split_at_codepoint s ~limit] returns [(head, tail)] where [head] is
-    a valid-UTF-8 prefix of [s] of at most [limit] Unicode scalar values
-    and [tail] is the remainder ([""] when [s] fits). Splitting on
-    codepoint boundaries (not bytes) keeps each piece valid UTF-8 so
-    Discord does not reject it with a 400. *)
+    input whole. *)
 
 val truncate_to_limit : string -> string
 (** Truncate to {!message_content_limit} Unicode scalar values on a

@@ -94,24 +94,7 @@ let escape_mrkdwn s =
   Buffer.contents buf
 
 let truncate_codepoints ~limit s =
-  let len = String.length s in
-  if limit <= 0 || len = 0 then ""
-  else
-    let rec walk pos count =
-      if pos >= len then None
-      else if count >= limit then Some pos
-      else
-        let dec = String.get_utf_8_uchar s pos in
-        let step = min (max 1 (Uchar.utf_decode_length dec)) (len - pos) in
-        walk (pos + step) (count + 1)
-    in
-    match walk 0 0 with
-    | None -> s
-    | Some _ ->
-      let keep = max 0 (limit - 1) in
-      (match walk 0 (limit - keep) with
-       | Some cut -> String.sub s 0 cut ^ "…"
-       | None -> s)
+  String_util.to_string (String_util.utf8_truncate ~max_chars:limit ~suffix:"…" s)
 
 (* The person who presses the button decides on this text, so a mask must not
    run on into the command behind a secret. *)

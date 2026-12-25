@@ -323,6 +323,8 @@ let utf8_offset ?(from = 0) s ~chars =
   in
   if len - from <= chars then len else loop from chars
 
+let utf8_char_prefix ~max_chars s = String.sub s 0 (utf8_offset s ~chars:max_chars)
+
 let utf8_truncate ~max_chars ~suffix s =
   let len = String.length s in
   if utf8_offset s ~chars:max_chars = len then Untouched s

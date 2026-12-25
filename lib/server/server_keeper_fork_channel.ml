@@ -25,7 +25,7 @@ let compose ~base_path ~keeper (address : D.address) raw =
         Keeper_chat_slack_text.markdown_of_text ~mentionable:[address.speaker] text,
         Slack_limits.markdown_text_chars
       | Discord _ -> text, Discord_rest_client.message_content_limit in
-    let* () = check (snd (Discord_rest_client.split_at_codepoint wire ~limit) = "")
+    let* () = check (String_util.utf8_length wire <= limit)
         "the answer does not fit in one message" in
     Ok (text, wire)
 ;;

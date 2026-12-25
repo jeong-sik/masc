@@ -121,6 +121,10 @@ val utf8_offset : ?from:int -> string -> chars:int -> int
     characters are those {!utf8_length} counts, so a cut at this offset is
     between two of them. A [chars] of 0 or less gives [from]. *)
 
+val utf8_char_prefix : max_chars:int -> string -> string
+(** {!utf8_prefix} for a limit in characters: [s] up to its first [max_chars]
+    of them. *)
+
 val utf8_truncate : max_chars:int -> suffix:string -> string -> truncation
 (** {!utf8_safe} for a limit in characters: [Untouched s] when [s] has at most
     [max_chars] of them, otherwise a [prefix] of at most [max_chars] less those

@@ -354,7 +354,7 @@ let asked_so_far ~base_path ~keeper_name =
    nobody would see why. *)
 let ask_if_nothing_is_asked t ~failure question =
   let open Result.Syntax in
-  let { base_path; keeper_name; _ } = t in
+  let { base_path; keeper_name; created_at; _ } = t in
   let asked =
     let* rows = asked_so_far ~base_path ~keeper_name in
     if
@@ -365,6 +365,17 @@ let ask_if_nothing_is_asked t ~failure question =
     then Ok ()
     else
       let* record = Record.load ~base_path ~keeper_name in
+      (* The copy may have reached the record, and then the next command asks
+         about a copy that did not finish. Its original was there. *)
+      let question =
+        match
+          Choice.decide ~base_path ~keeper_name ~created_at ~record:(Ok record)
+            ~listed:(Ok [ Choice.source question ])
+            ~legacy_claims:(fun () -> Error "not read")
+        with
+        | Choice.Ask question -> question
+        | Choice.Use _ | Choice.Make _ | Choice.Unknown _ -> question
+      in
       ask_next t ~record ~rows ~failure question
   in
   match asked with

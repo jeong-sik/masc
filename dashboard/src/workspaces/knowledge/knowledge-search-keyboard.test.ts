@@ -340,7 +340,6 @@ describe('Knowledge keyboard Home/End navigation and IME-safe Escape parity', ()
               pagesReadable: pages.length,
               pagesUnreadable: 0,
               pages,
-              unreadablePages: [],
               tags: [],
               lint: {
                 totalFindings: 0,

@@ -864,6 +864,16 @@ let sent_arguments text =
     i < len && (is_quoted reading i || is_word_char text.[i] || is_escaped text i)
   in
   let rec word_past i = if goes_on i then word_past (i + 1) else i in
+  let rec has_unquoted_expansion i ~past =
+    i < past
+    && (((not (is_quoted reading i))
+         && (not (is_escaped text i))
+         &&
+         match text.[i] with
+         | '$' | '{' -> true
+         | _ -> false)
+        || has_unquoted_expansion (i + 1) ~past)
+  in
   let rec defines_a_function i =
     if i < len && is_space text.[i] then defines_a_function (i + 1) else starts_at text i "("
   in
@@ -884,10 +894,15 @@ let sent_arguments text =
     else (
       let past = word_past i in
       let word = String.sub text i (past - i) in
-      if past > reading.read_to then calls, arguments
+      if past > reading.read_to || (past = reading.read_to && reading.read_to < len)
+      then calls, arguments
       else (
         match next with
-        | Of_curl -> read past next ~calls ((i, past) :: arguments)
+        | Of_curl ->
+          let arguments =
+            if has_unquoted_expansion i ~past then arguments else (i, past) :: arguments
+          in
+          read past next ~calls arguments
         | Of_a_command when opens_a_command word -> read past next ~calls arguments
         | Of_a_command when String.equal word curl && not (defines_a_function past) ->
           read past Of_curl ~calls:(calls + 1) arguments

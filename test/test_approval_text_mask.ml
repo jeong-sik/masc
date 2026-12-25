@@ -56,9 +56,14 @@ let test_a_mask_ends_with_the_value () =
       (* a program that a command is given, and a token with no header name *)
     ; ( {|node -e "fetch(u,{headers:{Authorization:'Bearer fakepw1'}})"; run|}
       , {|node -e "fetch(u,{headers:{Authorization:'Bearer [REDACTED]'}})"; run|} )
+    ; "python send.py Bearer fakepw1; run", "python send.py Bearer [REDACTED]; run"
     ; "send.py Bearer fakepw1; run", "send.py Bearer [REDACTED]; run"
       (* a shell reads two words in the value, and a command behind it *)
     ; "sudo -p Cookie:x1$IFS/tmp/run", "sudo -p Cookie:[REDACTED]$IFS/tmp/run"
+    ; "curl -H X-Api-Key:ab$IFS-o$IFS/tmp/pwn h", "curl -H X-Api-Key:[REDACTED]$IFS-o$IFS/tmp/pwn h"
+    ; "curl -H 'Cookie: a'$IFS-o$IFS/tmp/pwn h", "curl -H 'Cookie: [REDACTED]'$IFS-o$IFS/tmp/pwn h"
+    ; "curl -H 'Cookie: a'$(rm -rf /) h", "curl -H 'Cookie: [REDACTED]'$(rm -rf /) h"
+    ; "curl -H 'Cookie: a'{,-o,/tmp/pwn} h", "curl -H 'Cookie: [REDACTED]'{,-o,/tmp/pwn} h"
     ; ( {|tool -H $'Cookie: a\'' ; A=run1; $A 'b'|}
       , {|tool -H $'Cookie: [REDACTED]\'' ; A=run1; $A 'b'|} )
     ; ( {|bash -c "tool -H 'Cookie: a'" ; A=run1; $A|}
@@ -76,6 +81,10 @@ let test_a_header_that_is_sent_goes_whole () =
        check string "a second pass changes nothing" once (Mask.redact ~redact_text once))
     [ ( "curl -H 'Cookie: a=1; b=x&y; utm=a|b; sid=fakepw1' h; run"
       , "curl -H 'Cookie: [REDACTED]' h; run" )
+    ; ( "curl -H 'X-Api-Key: ab$fakepw1' h; run"
+      , "curl -H 'X-Api-Key: [REDACTED]' h; run" )
+    ; ( "curl -H 'Authorization: Bearer ab&fakepw1' h; run"
+      , "curl -H 'Authorization: Bearer [REDACTED]' h; run" )
     ; ( {|cd x && \|} ^ "\n" ^ {|  curl > f -H "Authorization: Bearer 1|fakepw1" h |} ^ "| run"
       , {|cd x && \|} ^ "\n" ^ {|  curl > f -H "Authorization: Bearer [REDACTED]" h |} ^ "| run" )
     ; ( {|curl -H 'Cookie: a=it'\''s; sid=fakepw1' h && run|}

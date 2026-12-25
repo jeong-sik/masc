@@ -1,0 +1,12 @@
+(include_subdirs no)
+
+;; How a radio station calls its presenters (radio RFC #60381 layer 3): the
+;; signed request that takes a signal of masc.radio_store to MASC, and what
+;; becomes of the signal. proofs/radio_calls says what a call may tell and what
+;; an answer means. addons/radio does the same in Python until the core moves.
+
+(library
+ (name radio_calls)
+ (public_name masc.radio_calls)
+ (libraries digestif eio masc.addon_records masc.http_client masc.radio_calls_laws masc.radio_signals_laws
+  masc.radio_station masc.radio_store))

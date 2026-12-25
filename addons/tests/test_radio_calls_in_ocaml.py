@@ -1,0 +1,392 @@
+"""The OCaml station calls its presenters as the Python station does.
+
+A server on this computer stands in for MASC. It keeps the call, says so for another
+one, refuses it, or gives no whole answer. radio-store-driver and worker.py make the
+same calls, and must send the same bytes and leave the same signals.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections import Counter
+from collections.abc import Iterator
+import contextlib
+import hashlib
+import hmac
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+import random
+import shutil
+import socket
+import sys
+import tempfile
+import threading
+from types import SimpleNamespace
+import unittest
+from unittest import mock
+
+try:
+    import aiohttp  # noqa: F401
+except ImportError as missing:
+    raise unittest.SkipTest("aiohttp is not installed") from missing
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
+
+from models import SignalKind  # noqa: E402
+import patchbay_signal  # noqa: E402
+import test_radio_signals_in_ocaml as signals  # noqa: E402
+import test_radio_store_in_ocaml as records  # noqa: E402
+import worker  # noqa: E402
+
+FOLDERS = 5
+STEPS = 70
+STATION = "radio"
+KEY = b"k" * 64
+DAWN = 1_800_000_000
+PATIENCE = 5.0
+OUTPUTS = ("cue", "mic-ann", "panel-dee", "return-dee")
+WITHOUT_KEY = "mic-ben"
+KINDS = tuple(SignalKind)
+OFTEN = (SignalKind.BREAK_DUE, SignalKind.BREAK_REMINDER, SignalKind.SHIFT_PREPARE)
+SCRIPTS = (SignalKind.SCRIPT_REVIEW, SignalKind.SCRIPT_CHANGES, SignalKind.SCRIPT_QUEUED)
+REASONS = ("prepare_script", "pre_break", "pre_break_reminder", "idle", "calendar_review", "news_review",
+           "news_unavailable", "music_research", "day_plan", "reserve_needed", "reserve_offer", "station_fill",
+           "panel_timeout", "ann is ill")
+# Most calls of these kinds have one of these reasons, and then say more.
+FITTING = {SignalKind.BREAK_DUE: ("prepare_script", "pre_break") * 12,
+           SignalKind.BREAK_REMINDER: ("station_fill",) * 24}
+FLAGS = ("standby_unfilled", "prepare_panel", "check_requests", "prepare_story")
+SECRETS = ("ann is ill", "밤편지", "Main Street")
+MANNERS = ("kept", "kept", "kept before", "another", "no name", "no state", "not json", "a list", "bad", "conflict",
+           "busy", "broken", "half", "nothing", "too long")
+
+type Request = records.Request
+
+
+class Masc(ThreadingHTTPServer):
+    """Answers each call in the next of its manners."""
+
+    daemon_threads = True
+
+    def __init__(self, manners: list[str]):
+        super().__init__(("127.0.0.1", 0), Answer)
+        self.manners = manners
+        self.calls: list[tuple[str, str | None, str | None, bytes]] = []
+        self.over = threading.Event()
+
+    def handle_error(self, request: object, client_address: object) -> None:
+        """Some do not wait for the end of an answer."""
+
+
+class Answer(BaseHTTPRequestHandler):
+    server: Masc
+
+    def log_message(self, format: str, *args: object) -> None:
+        pass
+
+    def do_POST(self) -> None:
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        manner = self.server.manners[len(self.server.calls)]
+        self.server.calls.append((self.path, self.headers.get("Content-Type"),
+                                  self.headers.get("X-MASC-Signature"), body))
+        output = self.path.rsplit("/", 1)[1]
+        event = patchbay_signal.event_id(STATION, output, json.loads(body)["delivery_id"])
+        status, said = answer(manner, event)
+        if manner.startswith("after "):
+            self.server.over.wait(float(manner.split()[1]))
+        if status:
+            self.send_response_only(status)
+            self.send_header("Content-Length", str(len(said) * (2 if manner == "half" else 1)))
+            self.end_headers()
+            self.wfile.write(said)
+
+
+def answer(manner: str, event: str) -> tuple[int, bytes]:
+    """The status, or 0 for a line that ends without one."""
+    kept = json.dumps({"state": "retained", "event_id": event}).encode()
+    match manner:
+        case "kept before":
+            return 202, json.dumps({"state": "already_retained", "event_id": event}).encode()
+        case "another":
+            return 202, json.dumps({"state": "retained", "event_id": "webhook:" + "0" * 64}).encode()
+        case "no name":
+            return 202, json.dumps({"state": "retained", "event_id": ""}).encode()
+        case "no state":
+            return 202, json.dumps({"event_id": event}).encode()
+        case "not json":
+            return 202, b"kept"
+        case "a list":
+            return 202, b"[%b]" % kept
+        case "bad":
+            return 400, kept
+        case "conflict":
+            return 409, kept
+        case "busy":
+            return 503, kept
+        case "broken":
+            return 200, kept
+        case "nothing":
+            return 0, b""
+        case "too long":
+            return 202, kept + b" " * (2049 - len(kept))
+        case _:
+            return 202, kept
+
+
+class Station(signals.Station):
+    """The Python station. Everything that only the broadcast knows is taken as settled."""
+
+    async def call(self, workspace: Path, port: int, signal_id: str, now: float, back: bool) -> str:
+        said: list[str] = []
+
+        async def deliver(*args: object, **options: object) -> tuple[str | None, bool]:
+            said.append("too late")
+            # MASC connects again during the call.
+            self.store.controller_generation += int(back)
+            try:
+                receipt, final = await patchbay_signal.deliver(*args, **options)
+            except patchbay_signal.NotSent:
+                said.append("never left")
+                raise
+            except patchbay_signal.ReceiptMismatch:
+                said.append("taken for another")
+                raise
+            said.append("arrived" if receipt else "refused" if final else "unknown")
+            return receipt, final
+
+        air = SimpleNamespace(
+            store=self.store, clock=lambda: now, receipt_current=lambda *_: True, wired_outputs=set(OUTPUTS),
+            waiting_for_desk=lambda *_: False, signal_current=lambda *_: True, story_due=lambda *_: True,
+            config=SimpleNamespace(station=SimpleNamespace(channel=lambda _: None)))
+        before = self.row(signal_id)
+        assert before is not None
+        with mock.patch.object(worker, "deliver", deliver):
+            await worker.deliver_signal(air, workspace, port, STATION, dict(before))
+        if said:
+            return said[-1]
+        after = self.row(signal_id)
+        assert after is not None
+        return "not now" if after["terminal_error"] == before["terminal_error"] else "too late"
+
+    def request(self, request: Request) -> object:
+        match request:
+            case ["make a call", str() as workspace, int() as port, str() as signal_id, float() as now,
+                  bool() as back]:
+                return asyncio.run(self.call(Path(workspace), port, signal_id, now, back))
+            case _:
+                return super().request(request)
+
+
+def closed_port() -> int:
+    with contextlib.closing(socket.create_server(("127.0.0.1", 0))) as server:
+        return server.getsockname()[1]
+
+
+def keys(folder: Path) -> Path:
+    for output in OUTPUTS:
+        place = folder / "secrets" / "lane-webhooks" / STATION / output
+        place.mkdir(parents=True, mode=0o700)
+        (place / "signing").write_bytes(KEY)
+        (place / "signing").chmod(0o600)
+    return folder
+
+
+def payload(rng: random.Random, kind: SignalKind) -> dict[str, object]:
+    if kind in SCRIPTS:
+        return {"script_id": f"{rng.getrandbits(256):064x}", "revision": rng.randint(1, 9), "channel": "main",
+                "host": "ann", "title": "밤편지", "slot_start": DAWN, "reason": "idle"}
+    said: dict[str, object] = {
+        "channel": rng.choice(("main", "main", "late-night-2", "Main Street", "a" * 65, "", 5, None)),
+        "host": "ann", "guest": "dee", "text": "밤편지", "ask_id": "a1", "script_id": "0" * 64, "revision": 3,
+        "slot_start": rng.choice((DAWN, DAWN, float(DAWN), str(DAWN), True, None)),
+        "slot_end": rng.choice((DAWN + 3_600, DAWN + 3_600, None, False)),
+        "reason": rng.choice((*REASONS, *FITTING.get(kind, ()), 5, None))}
+    for flag in FLAGS:
+        said[flag] = rng.choice((True, True, False, 1, "밤편지"))
+    for word in rng.sample(("channel", "slot_start", "slot_end", "reason", *FLAGS), rng.randint(0, 3)):
+        # The Python station looks for the channel of a call for music.
+        if (kind, word) != (SignalKind.BREAK_DUE, "channel"):
+            del said[word]
+    if kind == SignalKind.SHIFT_PREPARE:
+        said["slot_start"] = DAWN
+    said["prepare"] = rng.random() < 0.5
+    return said
+
+
+class Work:
+    """Signals, and calls that carry them. What Python has says what is called next."""
+
+    def __init__(self, rng: random.Random, workspace: Path, nobody: int) -> None:
+        self.rng, self.workspace, self.nobody = rng, workspace, nobody
+        self.now = DAWN - 200.0
+        self.manners: list[str] = []
+        self.requests: list[Request] = []
+        self.said: list[dict[str, object]] = []
+
+    def do(self, station: Station, request: Request) -> object:
+        self.requests.append(request)
+        self.said.append(station.answer(request))
+        return self.said[-1].get("ok")
+
+    def reminded(self, station: Station) -> None:
+        """Only a presenter who was reminded hears that nobody filled the time."""
+        for output in (*OUTPUTS, WITHOUT_KEY):
+            self.do(station, ["run", "INSERT INTO signals(id, binding, kind, priority, payload_json, created_at, "
+                                     f"next_attempt_at, delivered_at) VALUES('told-{output}', '{output}', "
+                                     f"'radio_break_reminder', 1, '{{}}', {DAWN - 900.0}, 0.0, {DAWN - 899.0})"])
+
+    def posted(self, station: Station, number: int) -> None:
+        kind = self.rng.choice((*KINDS, *OFTEN * 3))
+        output = self.rng.choice((*OUTPUTS, *OUTPUTS, WITHOUT_KEY))
+        line: dict[str, object] = {"panel-dee": "return-dee"} if self.rng.random() < 0.5 else {}
+        said = {**payload(self.rng, kind), "reminder_id": f"told-{output}"}
+        self.do(station, ["post", output, kind.value, said, f"call:{number}", None, False, line,
+                          self.now + number * signals.APART])
+
+    def called(self, station: Station, server: Masc) -> None:
+        rng = self.rng
+        waiting = "delivered_at IS NULL AND terminal_error IS NULL" if rng.random() < 0.9 else "1"
+        rows = station.store.db.execute(f"SELECT id FROM signals WHERE {waiting} ORDER BY rowid").fetchall()
+        if not rows:
+            return
+        signal_id, back = rng.choice(rows)[0], rng.random() < 0.3
+        port = self.nobody if rng.random() < 0.1 else server.server_port
+        self.manners.append(rng.choice(MANNERS))
+        self.do(station, ["make a call", str(self.workspace), port, signal_id, self.now, back])
+        self.do(station, ["signal", signal_id])
+        if len(self.manners) > len(server.calls):
+            self.manners.pop()
+        if back:
+            self.do(station, ["masc is back", self.now])
+
+    def done_by_python(self, folder: Path) -> list[tuple[str, str | None, str | None, bytes]]:
+        station, server = Station(folder), Masc(self.manners)
+        with answering(server):
+            try:
+                self.reminded(station)
+                for number in range(STEPS):
+                    self.now += self.rng.choice((0.25, 1.0, 9.0))
+                    if DAWN - 60 < self.now < DAWN:
+                        # Too little time for both to have the same luck.
+                        self.now = float(DAWN)
+                    if self.rng.random() < 0.1:
+                        mode = self.rng.choice((*["live"] * 6, "off", "rehearsal"))
+                        self.do(station, ["run", f"INSERT OR REPLACE INTO meta(key, value) VALUES('mode', '{mode}')"])
+                    if self.rng.random() < 0.45:
+                        self.posted(station, number)
+                    self.called(station, server)
+            finally:
+                station.store.close()
+        return server.calls
+
+
+@contextlib.contextmanager
+def answering(server: Masc) -> Iterator[Masc]:
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
+    thread.start()
+    try:
+        yield server
+    finally:
+        server.over.set()
+        server.shutdown()
+        server.server_close()
+
+
+def to(port: int, requests: list[Request], from_port: int) -> list[Request]:
+    return [[*request[:2], port, *request[3:]] if request[0] == "make a call" and request[2] == from_port
+            else request for request in requests]
+
+
+@unittest.skipUnless(shutil.which(records.PROGRAM), f"{records.PROGRAM} is not built")
+class CallsInOcaml(unittest.TestCase):
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name).resolve()
+        self.nobody = closed_port()
+        self.workspace = keys(self.folder / "masc")
+
+    def signals(self, name: str, kind: SignalKind, *, output: str = "cue", now: float = DAWN - 50.0) -> Request:
+        return ["post", output, kind.value, {"channel": "main", "slot_start": DAWN, "host": "ann"}, name, None,
+                False, {}, now]
+
+    def test_the_same_calls_leave_the_same_signals(self) -> None:
+        ends: Counter[str] = Counter()
+        words: Counter[str] = Counter()
+        for number in range(FOLDERS):
+            ours, theirs = self.folder / f"ocaml-{number}", self.folder / f"python-{number}"
+            work = Work(random.Random(62_960 + number), self.workspace, self.nobody)
+            expected = work.done_by_python(theirs)
+            python = next((request[2] for request in work.requests
+                           if request[0] == "make a call" and request[2] != self.nobody), 0)
+            server = Masc(work.manners)
+            with answering(server):
+                answers = records.ask(ours, to(server.server_port, work.requests, python))
+            for request, wanted, said in zip(work.requests, work.said, answers, strict=True):
+                with self.subTest(folder=number, request=request, ocaml=said):
+                    if request[0] != "make a call":
+                        self.assertEqual(signals.comparable(said), signals.comparable(wanted))
+                        continue
+                    end, counts, trouble = said["ok"]
+                    self.assertEqual(end, wanted["ok"])
+                    self.assertEqual(trouble is None, end in ("arrived", "not now", "too late"))
+                    self.assertTrue(end == "arrived" or not counts)
+                    self.assertNotIn("밤편지", str(trouble))
+                    ends[str(end)] += 1
+            self.assertEqual(server.calls, expected, number)
+            self.assertEqual(records.rows(ours / "radio.sqlite3"), records.rows(theirs / "radio.sqlite3"), number)
+            for *_, signature, body in expected:
+                self.assertEqual(signature, "sha256=" + hmac.new(KEY, body, hashlib.sha256).hexdigest())
+                for secret in SECRETS:
+                    self.assertNotIn(json.dumps(secret).strip('"'), body.decode())
+                words.update(list(json.loads(body)["payload"]))
+        # The comparison means something only while every end and every word happens.
+        self.assertEqual(set(ends), {"arrived", "taken for another", "refused", "unknown", "never left", "not now",
+                                     "too late"})
+        self.assertGreater(min(ends.values()), 2, ends)
+        self.assertEqual(set(words), {"kind", "script_id", "revision", "channel", "slot_start", "slot_end", "reason",
+                                      *FLAGS})
+        self.assertGreater(min(words.values()), 2, words)
+
+    def done(self, requests: list[Request]) -> list[object]:
+        return [said.get("ok") for said in records.ask(self.folder / "state", requests)]
+
+    def called(self, server: Masc, signal_id: object, now: float) -> Request:
+        return ["make a call", str(self.workspace), server.server_port, signal_id, now, False]
+
+    def test_a_shift_that_begins_is_not_announced(self) -> None:
+        with answering(Masc(["after 20"])) as server:
+            [posted] = self.done([self.signals("next", SignalKind.SHIFT_PREPARE)])
+            assert isinstance(posted, dict)
+            [end, left] = self.done([self.called(server, posted["id"], DAWN - 0.5), ["signal", posted["id"]]])
+        self.assertEqual(end, ["too late", False, None])
+        self.assertEqual(left["stopped"], "preparation_expired")
+        self.assertEqual(len(server.calls), 1)
+
+    def test_a_second_attempt_waits_longer(self) -> None:
+        slow = f"after {PATIENCE + 1}"
+        with answering(Masc([slow, slow])) as server:
+            [posted] = self.done([self.signals("slow", SignalKind.BREAK_DUE)])
+            assert isinstance(posted, dict)
+            first, second = self.done([self.called(server, posted["id"], DAWN - 40.0)] * 2)
+        self.assertEqual((first[0], second[0]), ("unknown", "arrived"))
+        self.assertEqual(server.calls[0], server.calls[1])
+
+    def test_a_key_that_others_can_read_signs_nothing(self) -> None:
+        key = self.workspace / "secrets" / "lane-webhooks" / STATION / "cue" / "signing"
+        key.chmod(0o644)
+        with answering(Masc(["kept"])) as server:
+            [posted] = self.done([self.signals("open", SignalKind.BREAK_DUE)])
+            assert isinstance(posted, dict)
+            [before] = self.done([self.called(server, posted["id"], DAWN - 40.0)])
+            self.assertEqual((before[0], server.calls), ("never left", []))
+            key.chmod(0o600)
+            [after] = self.done([self.called(server, posted["id"], DAWN - 30.0)])
+        self.assertEqual(after, ["arrived", True, None])
+
+
+if __name__ == "__main__":
+    unittest.main()

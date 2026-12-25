@@ -151,7 +151,7 @@ let copy ~run ~run_helper ~available_bytes ~timeout_sec ~base_path ~keeper_name 
       free_copy_name ~base_path ~keeper_name
         ~listed:(List.filter (fun volume -> not (is_unfinished volume)) listed)
     in
-    let* recorded = Record.copying ~base_path ~created_at ~source ~copy ~given_up record in
+    let* recorded = Record.copying ~base_path ~created_at ~source ~copy ~given_up ~at:(now ()) record in
     (* A helper of an earlier try outlives the server that started it, and
        writes only to the unfinished copy. That it is gone is read from the
        listing below. *)
@@ -182,7 +182,15 @@ let copy ~run ~run_helper ~available_bytes ~timeout_sec ~base_path ~keeper_name 
         Printf.sprintf "copying volume %s takes %d bytes, and the disk has %d left" source
           original.on_disk available)
     in
-    let* () = Record.update ~base_path ~keeper_name (fun _ -> Some recorded) in
+    (* The Keeper may have been removed since the record was read. *)
+    let* () =
+      Record.update ~base_path ~keeper_name (fun current ->
+        if current = record then Some recorded else current)
+    in
+    let* current = Record.load ~base_path ~keeper_name in
+    let* () =
+      check (current = Some recorded) (fun () -> "the record changed before the copy was made")
+    in
     let made =
       (* Whether the volume was made is read from the listing: a command that ran
          out of time may still have made it. *)

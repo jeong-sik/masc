@@ -1175,7 +1175,7 @@ let with_post_stream
      body-phase [Eio.Time.Timeout] is phase-distinct from the connect /
      headers phase and must not be mislabelled [Http_operation]. [f] owns
      phase-aware timeout handling and must convert [Eio.Time.Timeout] into a
-     typed [Error] (see [Complete_stream.body_logic] and the Streaming
+     typed [Error] (see [Complete_stream.read_body] and the Streaming
      callers). A body-phase timeout that [f] lets propagate escapes this
      function as the raw exception.
 

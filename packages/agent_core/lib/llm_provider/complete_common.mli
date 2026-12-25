@@ -4,8 +4,8 @@
 
     Only the names something outside this module uses are listed. The compiler
     reports a helper nothing calls (warning 32), which it cannot for a value
-    the module exports. [Complete_stream] and [Complete_sync] include this
-    module, so what they re-export is this interface. *)
+    the module exports. [Complete_sync] includes this module, so what it
+    re-exports is this interface. *)
 
 (** {1 Latency} *)
 
@@ -70,9 +70,18 @@ val emit_token_usage_metrics
   -> Types.api_response
   -> unit
 
-(** {1 Request admission} *)
+val max_response_bytes : Provider_config.t -> int
+(** The image limit when the model can answer with an image, the text limit
+    otherwise. *)
 
-val requires_non_http_transport : Provider_config.provider_kind -> bool
+val content_inline_reasoning
+  :  Provider_config.t
+  -> Capabilities.content_inline_reasoning
+(** Whether the model also puts reasoning in its content channel. Read through
+    the provider-qualified lookup: a capability declared only on a provider row
+    is invisible to a bare model-id lookup. *)
+
+(** {1 Request admission} *)
 
 type thinking_control_request_rejection =
   | Enable_not_declared

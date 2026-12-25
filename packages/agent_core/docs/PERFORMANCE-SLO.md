@@ -8,7 +8,7 @@ sources are cited at each row; calibration history is at the bottom.
 **Definition.**  Milliseconds from provider HTTP request submission
 to the first parsed chunk that carries a non-empty user-visible
 delta (text / reasoning / tool-call argument).  Captured in-process
-in `publish_summary` (`complete_stream.ml`) and emitted as
+in `Complete_stream_progress` and emitted as
 `Streaming_summary.ttft_ms : float option` (RFC-AC-020 §3.2).
 
 Distinct from `Streaming_first_chunk.ttfrc_ms` which fires on the
@@ -64,7 +64,6 @@ table above if the new baseline is materially different.
 
 - RFC-AC-020 — TTFT instrumentation in `Streaming_summary`
 - RFC-AC-019 — Stream-lifetime telemetry aggregation
-- `lib/llm_provider/complete_stream.ml` — capture site (`first_token_at_ref`,
-  `first_event_at_ref`)
+- `lib/llm_provider/complete_stream_progress.ml` — capture site
 - `lib/llm_provider/streaming.ml` — typed predicate
   (`sse_event_is_first_token_signal`)

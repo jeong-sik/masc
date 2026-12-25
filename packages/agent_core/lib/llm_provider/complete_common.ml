@@ -364,17 +364,17 @@ let emit_token_usage_metrics
       ~output_tokens
 ;;
 
-(* The provider-kind sum currently contains only HTTP-backed transports. Keep
-   this exhaustive boundary predicate until the transport type itself carries
-   a non-HTTP variant; adding a provider kind then becomes a compiler-visible
-   decision instead of silently inheriting a wildcard branch. *)
-let requires_non_http_transport = function
-  | Provider_config.Anthropic
-  | Provider_config.Kimi
-  | Provider_config.OpenAI_compat
-  | Provider_config.Ollama
-  | Provider_config.Gemini
-  | Provider_config.Glm -> false
+let max_response_bytes (config : Provider_config.t) =
+  let caps, _ = Provider_config.resolve_request_capabilities config in
+  if Option.is_some config.output_media || Capabilities.supports_image_output caps
+  then Api_common.max_image_response_body
+  else Api_common.max_response_body
+;;
+
+let content_inline_reasoning config =
+  match Provider_config.capabilities_for_config_model config with
+  | Some caps -> caps.Capabilities.content_inline_reasoning
+  | None -> Capabilities.No_content_inline_reasoning
 ;;
 
 (* Agent Core contract (capability axis) — fail loud when an explicit thinking-control

@@ -73,7 +73,7 @@ The [telemetry interface](../../lib/llm_provider/telemetry_event.mli) defines th
 
 ### 4.2 Accumulation during a stream
 
-[Complete_stream](../../lib/llm_provider/complete_stream.ml) records a gap only when both adjacent dispatches have usable timestamps. The metrics hook still receives diagnostic values such as a backwards interval. The accumulator counts the dispatches, tracks chunk kinds and emits one lifecycle summary on the terminal path. `Streaming_first_chunk` remains a distinct event.
+[Complete_stream_progress](../../lib/llm_provider/complete_stream_progress.ml) records a gap only when both adjacent dispatches have usable timestamps. The metrics hook still receives diagnostic values such as a backwards interval. The accumulator counts the dispatches, tracks chunk kinds and emits one lifecycle summary on the terminal path. `Streaming_first_chunk` remains a distinct event.
 
 ### 4.3 Percentile computation
 

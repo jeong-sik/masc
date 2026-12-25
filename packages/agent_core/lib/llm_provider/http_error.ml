@@ -16,7 +16,6 @@ type stream_production =
   | Streaming_heartbeat
   | Streaming_substrate
   | Streaming_done
-  | Streaming_unknown
 [@@deriving yojson, show, enumerate]
 
 type stream_idle_state =
@@ -281,7 +280,6 @@ let stream_production_to_label = function
   | Streaming_heartbeat -> "streaming_heartbeat"
   | Streaming_substrate -> "streaming_substrate"
   | Streaming_done -> "streaming_done"
-  | Streaming_unknown -> "streaming_unknown"
 ;;
 
 let stream_idle_state_to_label = function

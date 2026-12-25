@@ -408,16 +408,6 @@ let freeze_config_response_format (config : Provider_config.t) response_format =
   { config with response_format }
 ;;
 
-let request_url (config : Provider_config.t) =
-  match config.kind with
-  | Provider_config.Gemini -> Complete_sampling.gemini_url ~config ~stream:false
-  | Provider_config.Anthropic
-  | Provider_config.Kimi
-  | Provider_config.OpenAI_compat
-  | Provider_config.Ollama
-  | Provider_config.Glm -> config.base_url ^ config.request_path
-;;
-
 let binding_for_url (config : Provider_config.t) url =
   { provider_id = config.provider_id
   ; model_id = config.model_id
@@ -429,7 +419,8 @@ let binding_for_url (config : Provider_config.t) url =
   }
 ;;
 
-let binding_of_config config = binding_for_url config (request_url config)
+let binding_of_config config =
+  binding_for_url config (Complete_sampling.request_url ~config ~stream:false)
 let binding_observation (plan : t) = plan.binding
 
 let%test "binding observation omits URL credentials and query" =
@@ -584,7 +575,7 @@ let preflight
                      ~body
                      declared_headers
                  in
-                 let url = request_url config in
+                 let url = Complete_sampling.request_url ~config ~stream:false in
                  (* The URL and headers are parsed here, once, so a binding
                     whose endpoint or header cannot be sent is refused before
                     it is admitted rather than when its turn to dispatch

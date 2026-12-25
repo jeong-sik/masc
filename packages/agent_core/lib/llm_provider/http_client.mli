@@ -288,7 +288,7 @@ val run_stream_observer : (unit -> unit) -> unit
     Body consumption in [f] runs OUTSIDE [catch_network]. A body-phase
     [Eio.Time.Timeout] (first-token / prefill wait, inter-chunk idle)
     is therefore NOT mapped to [Http_operation] here. Stream-state-aware
-    callers (see {!Complete_stream.body_logic}) catch it inside [f] and
+    callers (see {!Complete_stream}) catch it inside [f] and
     emit the precise phase (prefill → [First_token], inter-chunk →
     [Stream_idle]); callers that let it propagate get
     [TimeoutError { phase = Unknown_timeout; _ }] as a safe default.

@@ -1,12 +1,6 @@
-(** Streaming HTTP completion implementation.
-
-    Extracted from {!Complete} to keep the entry-point module
-    focused on orchestration and retry logic.
-
-    @since 0.205.9 *)
-
-include Complete_common
-include Complete_sampling
+open Complete_common
+module Progress = Complete_stream_progress
+module Wire = Complete_stream_wire
 
 let emit_stream_event on_event evt =
   try on_event evt with
@@ -16,44 +10,6 @@ let emit_stream_event on_event evt =
       "complete_stream"
       "stream event callback raised: %s"
       (Printexc.to_string exn)
-;;
-
-let stream_error_event = function
-  | Types.Stream_provider_error { message; error_type; provider_status; report; raw } ->
-    Types.SSEError { message; error_type; provider_status; report; raw }
-  | Types.Stream_parse_failed { reason; raw } ->
-    Types.SSEParseFailed { reason; raw }
-  | Types.Stream_ndjson_parse_failed { reason; raw } ->
-    Types.NDJSONParseFailed { reason; raw }
-  | Types.Stream_incomplete { reason } -> Types.StreamIncomplete { reason }
-  | Types.Stream_unknown_event { event_type; raw } ->
-    Types.SSEUnknownEventType { event_type; raw }
-  | Types.Stream_unsupported_part { provider_kind; part; raw } ->
-    Types.SSEUnsupportedPart { provider_kind; part; raw }
-  | Types.Stream_unsupported_response { provider_kind; response; raw } ->
-    Types.SSEUnsupportedResponse { provider_kind; response; raw }
-;;
-
-let stream_event_boundary = function
-  | Types.SSEError _
-  | Types.NDJSONError _
-  | Types.SSEParseFailed _
-  | Types.SSEUndeclaredReasoningMember _
-  | Types.NDJSONParseFailed _
-  | Types.SSEUnknownEventType _
-  | Types.SSEUnsupportedPart _
-  | Types.SSEUnsupportedResponse _ -> `Failure
-  | Types.MessageStart _ -> `Message_start
-  | Types.Connected
-  | Types.ContentBlockStart _
-  | Types.ContentBlockDelta _
-  | Types.ContentBlockStop _
-  | Types.MessageDelta _
-  | Types.InlineContentReplay _ | Types.ResponsesOutputItems _ | Types.PromptProgress _
-  | Types.MessageStop
-  | Types.Ping
-  | Types.Timeout _
-  | Types.StreamIncomplete _ -> `Other
 ;;
 
 let record_streaming_metrics (metrics : Metrics.t) = function
@@ -141,13 +97,6 @@ let%test "OpenAI-compatible parser reads only the declared reasoning member" =
   | Openai_wire.Openai_empty
   | Openai_wire.Openai_provider_error _
   | Openai_wire.Openai_parse_failed _ -> false
-;;
-
-(* Native reasoning dialect and inline content framing are independent axes.
-   Only the explicit content contract authorizes parsing reply bytes as tags. *)
-let inline_reasoning_enabled = function
-  | Capabilities.Think_tags | Capabilities.Think_tags_with_chat_replay -> true
-  | Capabilities.No_content_inline_reasoning | Capabilities.Content_chunks -> false
 ;;
 
 (* Per-provider clean-stream regression guards for the phantom-completion check
@@ -352,29 +301,359 @@ let%test "OpenAI-compatible provider error result finalizes Error" =
   | Ok _ -> false
 ;;
 
-(* Where a stream stands for the timeout that may end it. Before the first
-   output the reader holds a label: waiting for the first frame, waiting for
-   a delta after a frame that carried none, or a production a frame named
-   before any output (a heartbeat, a block opening). After the first output
-   it holds only the production the last named frame left it in. A stall
-   before the first output is a [First_token] timeout whatever the label; a
-   stall after it is [Stream_idle production]. The first output is also what
-   the reader is told through [Http_stream_reader.Continue], so the budget that
-   fired and the knob in the message come from one fact. Every event
-   [Streaming.sse_event_is_first_token_signal] accepts is one
-   [classify_chunk_kind] names a production for, so the move to
-   [After_first_output] always has a production to carry. *)
-type stream_position =
-  | Before_first_output of Http_error.stream_idle_state
-  | After_first_output of Http_error.stream_production
+(* One call to the provider: what every attempt it makes is given. *)
+type 'clock call =
+  { net : [ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
+  ; clock : 'clock option
+  ; connection_cache : Http_connection.cache option
+  ; config : Provider_config.t
+  ; messages : Types.message list
+  ; tools : Yojson.Safe.t list
+  ; provider : string
+  ; credential : Completion_attempt.credential
+  ; first_event : 'clock Deadline_window.t
+  ; body : 'clock Deadline_window.t
+  ; idle_timeout_s : float option
+  ; latency_counter : latency_counter option
+    (** The clock the caller started for the whole call. Only the first attempt
+        is measured on it. *)
+  ; capture_id : string option
+  ; request_wire_observer : Request_wire_observer.try_observe option
+  ; on_event : Types.sse_event -> unit
+  ; on_telemetry : Telemetry_event.t -> unit
+  ; on_gap : chunk_index:int -> inter_chunk_ms:float -> unit
+  ; on_status : int -> unit
+  ; on_wire_chunk : string -> unit
+  }
 
-let stream_position_label = function
-  | Before_first_output state -> Http_error.stream_idle_state_to_label state
-  | After_first_output production -> Http_error.stream_production_to_label production
+(* What the two budgets have left. Both are one window from the start of the
+   call: creating the cached prefix, the connection, the request and the
+   headers all spend from them. *)
+type budgets =
+  { first_event_s : float option
+  ; body_s : float option
+  }
+
+type spent =
+  { knob : Http_stream_reader.timeout_knob
+  ; budget_s : float
+  }
+
+let remaining_budgets call =
+  let remaining knob window =
+    match Deadline_window.remaining window with
+    | `Unbounded -> Ok None
+    | `Remaining seconds -> Ok (Some seconds)
+    | `Spent budget_s -> Error { knob; budget_s }
+  in
+  let open Result.Syntax in
+  let* first_event_s = remaining Http_stream_reader.First_event_timeout call.first_event in
+  let+ body_s = remaining Http_stream_reader.Body_timeout call.body in
+  { first_event_s; body_s }
+;;
+
+let after ~elapsed_s { first_event_s; body_s } =
+  (* A rest of zero is a budget that ran out as the headers arrived: the first
+     read reports it. *)
+  let rest = Option.map (fun budget_s -> Float.max 0.0 (budget_s -. elapsed_s)) in
+  { first_event_s = rest first_event_s; body_s = rest body_s }
+;;
+
+(* Hands one frame to the accumulator and what it accepts to the consumer. *)
+let deliver call progress acc wire frame =
+  Progress.frame
+    progress
+    ~block_kind_at:(Complete_stream_acc.block_kind_at acc)
+    ~empty:(Wire.is_empty frame)
+    (fun show ->
+       Wire.deliver wire frame (fun event ->
+         match Complete_stream_acc.resolve_event acc event with
+         | Types.Stream_event_accepted event -> show event
+         | Types.Stream_event_suppressed -> ()
+         | Types.Stream_event_rejected failure ->
+           show (if Wire.is_failure event then event else Complete_stream_error.event_of_failure failure)));
+  Option.iter call.on_telemetry (Wire.telemetry frame)
+;;
+
+(* Reads until the provider ends the stream or the accumulator has failed it.
+   A failed stream will not use another byte, so the read stops with the
+   judgement: reading on would hold the socket and pay for output until the
+   provider's own end or a deadline.
+
+   It is the close time that moves, not whether it closes. A body left unread
+   ends [Http_client.with_post_stream] as [`Not_drained], so a cached
+   connection is closed here, not parked. The exception is an NDJSON final line
+   with no trailing newline, where [Buf_read.line] consumes to EOF and parking
+   is then correct, the body being spent. *)
+let read_frames call progress acc wire { first_event_s; body_s } reader =
+  let take frame raw =
+    (* The answer's end is settled while the payload is decoded, before anyone
+       is shown the bytes. *)
+    call.on_wire_chunk raw;
+    deliver call progress acc wire frame;
+    if Complete_stream_acc.stream_failed acc
+    then Http_stream_reader.Stop
+    else Http_stream_reader.Continue (Progress.take_output progress)
+  in
+  match
+    Wire.decoder wire ~message_stopped:(fun () -> Complete_stream_acc.message_stopped acc)
+  with
+  | Wire.Lines decode ->
+    Http_stream_reader.read_ndjson
+      ?clock:call.clock
+      ?idle_timeout:call.idle_timeout_s
+      ?first_event_timeout:first_event_s
+      ?body_timeout:body_s
+      ~reader
+      ~on_line:(fun line -> take (decode line) line)
+      ()
+  | Wire.Payloads decode ->
+    Http_stream_reader.read_sse
+      ?clock:call.clock
+      ?idle_timeout:call.idle_timeout_s
+      ?first_event_timeout:first_event_s
+      ?body_timeout:body_s
+      ~max_event_bytes:(max_response_bytes call.config)
+      ~reader
+      ~on_bodiless_body:(fun body ->
+        (* A 200 accepted as SSE whose body is a bare JSON error object, not an
+           event stream: read the envelope as an in-stream error so its declared
+           status reaches retry classification. Anything else is left to the
+           usual incomplete-stream failure at the end. *)
+        Option.iter
+          (fun event -> deliver call progress acc wire (Wire.frame_of_event event))
+          (Streaming.sse_error_event_of_bodiless_body ~raw:body body))
+      ~on_data:(fun ~event_type data -> take (decode ~event_type data) data)
+      ()
+;;
+
+let assembled call progress acc ~wire_format =
+  match Complete_stream_acc.finalize_stream_acc acc with
+  | Ok _ as message ->
+    Progress.finish progress Telemetry_event.Terminal_done;
+    message
+  | Error failure ->
+    (* A failure no event carried: the stream ended before its message did. *)
+    if not (Complete_stream_acc.stream_failed acc)
+    then call.on_event (Complete_stream_error.event_of_failure failure);
+    let { Complete_stream_error.error; diagnostic } =
+      Complete_stream_error.project_stream_error ~wire_format failure
+    in
+    Option.iter Complete_stream_diagnostic.dump_refused_frame diagnostic;
+    Progress.finish
+      progress
+      (Telemetry_event.Terminal_error
+         (Complete_stream_error.terminal_label ~wire_format failure error));
+    Error error
+;;
+
+(* The body of a 200. It returns with the summary finished, whichever way the
+   read ended.
+
+   There is no wall-clock cutoff for a stream that only thinks: reasoning
+   deltas are liveness, and [idle_timeout_s] bounds the gap between them. How
+   long a turn may take is the caller's to say. *)
+let read_body call progress wire ~wire_format budgets reader =
+  let acc = Complete_stream_acc.create_stream_acc () in
+  (* Typed here and not routed through [SSEParseFailed]: an oversized payload is
+     not malformed syntax, and sizes written into a [reason] string would hand
+     downstream a classification it has to parse again. *)
+  let oversized ~actual_bytes ~limit_bytes =
+    Progress.finish
+      progress
+      (Telemetry_event.Terminal_error
+         (Complete_stream_error.wire_error_terminal_label wire_format));
+    Error
+      (Complete_stream_error.http_error_of_oversized_payload
+         ~wire_format
+         ~actual_bytes
+         ~limit_bytes)
+  in
+  match read_frames call progress acc wire budgets reader with
+  | () -> assembled call progress acc ~wire_format
+  | exception Http_stream_reader.Sse_event_too_large { actual_bytes; limit_bytes } ->
+    oversized ~actual_bytes:(Some actual_bytes) ~limit_bytes
+  (* The same policy one level down: a single line larger than the buffered
+     reader's [max_size]. [read_ndjson] has no accumulator, so an oversized
+     NDJSON line can only surface this way. *)
+  | exception Eio.Buf_read.Buffer_limit_exceeded ->
+    oversized ~actual_bytes:None ~limit_bytes:Api_common.max_response_body
+  | exception Eio.Time.Timeout ->
+    (* Name the knob that armed this deadline: until the first output it is the
+       first-event or the body budget, and naming the idle one would send the
+       operator to a value that had no effect on the phase that failed. *)
+    let knob =
+      Http_stream_reader.governing_timeout_knob
+        ~phase:(Progress.budget_phase progress)
+        ~first_event_timeout:budgets.first_event_s
+        ~body_timeout:budgets.body_s
+        ~idle_timeout:call.idle_timeout_s
+    in
+    Error
+      (Progress.timed_out
+         progress
+         ~knob
+         (Printf.sprintf
+            "%s deadline exceeded while %s"
+            (Http_stream_reader.timeout_knob_to_param knob)
+            (Progress.waiting_label progress)))
+;;
+
+let completed call progress wire ~latency response =
+  let latency_ms = latency_ms_int latency in
+  let response = Wire.attach wire response in
+  Option.iter
+    call.on_telemetry
+    (Wire.prefill_complete
+       wire
+       ~provider:call.provider
+       ~model:call.config.model_id
+       response);
+  let reasoning_prefix =
+    Backend_anthropic.transmitted_reasoning_prefix
+      ~config:call.config
+      ~messages:call.messages
+      ~tools:call.tools
+      ~response_content:response.Types.content
+      ()
+  in
+  patch_telemetry
+    response
+    ~config:call.config
+    ~ttfrc_ms:(Progress.first_chunk_ms progress)
+    ~prefill_ms:(Wire.prompt_ms wire)
+    ~reasoning_prefix
+    latency_ms
+;;
+
+(* One attempt, and the ones after it for as long as a refusal may be followed
+   by another. Only the attempt that decides the call observes the request
+   bytes, the HTTP status and a summary of an exchange that never streamed. *)
+let rec send call attempt =
+  let { config; provider; messages; _ } = call in
+  let request = Completion_attempt.request attempt in
+  let answered answer = Completion_outcome.after_serialization ~request answer in
+  let observe_wire =
+    Completion_attempt.wire_observation
+      ~stream:true
+      ~capture_id:call.capture_id
+      ~request_wire_observer:call.request_wire_observer
+      ~config
+      ~messages
+      request
+  in
+  if Completion_attempt.is_last attempt then observe_wire ();
+  let latency =
+    match call.latency_counter with
+    | Some counter when Completion_attempt.is_first attempt -> counter
+    | Some _ | None -> start_latency_counter ?clock:call.clock ()
+  in
+  let progress =
+    Progress.create
+      ~provider
+      ~model:config.model_id
+      ~latency
+      ~on_event:call.on_event
+      ~on_telemetry:call.on_telemetry
+      ~on_gap:call.on_gap
+  in
+  match remaining_budgets call with
+  | Error { knob; budget_s } ->
+    observe_wire ();
+    answered
+      (Error
+         (Progress.timed_out
+            progress
+            ~knob
+            (Printf.sprintf
+               "%s deadline exceeded after %.3fs"
+               (Http_stream_reader.timeout_knob_to_param knob)
+               budget_s)))
+  | Ok budgets ->
+    let url = Complete_sampling.request_url ~config ~stream:true in
+    let headers = Completion_attempt.request_headers call.credential ~body:request.body in
+    let generation =
+      Generation_dispatch.prepare
+        config.generation_authority
+        ~url
+        ~headers
+        ~body_sha256:request.body_sha256
+    in
+    let wire =
+      Wire.create
+        ~config
+        ~codec:request.http_codec
+        ~provider
+        ~model:config.model_id
+        ~generation
+    in
+    let undecided_status = ref None in
+    let exchange () =
+      with_request_metadata ~body:request.body (fun () ->
+        Http_client.with_post_stream
+          ?before_send:(generation_before_send generation)
+          ?cache:call.connection_cache
+          ?clock:call.clock
+          ?connect_timeout_s:config.connect_timeout_s
+          ?first_event_timeout_s:
+            (Deadline_window.shorter budgets.first_event_s budgets.body_s)
+          ~on_response_status:(fun status ->
+            if Completion_attempt.may_send_again attempt ~status
+            then undecided_status := Some status
+            else (
+              observe_wire ();
+              call.on_status status))
+          ~net:call.net
+          ~url
+          ~headers
+          ~body:request.body
+          ~f:(fun ~pre_header_elapsed_s reader ->
+            call.on_event Types.Connected;
+            read_body
+              call
+              progress
+              wire
+              ~wire_format:(Wire.format request.http_codec)
+              (after ~elapsed_s:pre_header_elapsed_s budgets)
+              reader)
+          ())
+    in
+    (match exchange () with
+     | exception (Eio.Cancel.Cancelled _ as exn) ->
+       let backtrace = Printexc.get_raw_backtrace () in
+       Eio.Cancel.protect (fun () ->
+         observe_wire ();
+         Progress.finish progress Telemetry_event.Terminal_cancelled);
+       Printexc.raise_with_backtrace exn backtrace
+     | Ok (Ok response) ->
+       observe_wire ();
+       answered (Ok (completed call progress wire ~latency response))
+     | Ok (Error error) ->
+       observe_wire ();
+       (* Downstream classification ([Retry.classify_error]) reads the status
+          alone, so the codec reads the refusal here, while the provider
+          identity is still known. *)
+       answered (Error (provider_refusal ~http_codec:request.http_codec error))
+     | Error error ->
+       (* No body was read: a status other than 2xx, or the transport failed. *)
+       let refusal = provider_refusal ~http_codec:request.http_codec error in
+       let decided label =
+         observe_wire ();
+         Option.iter call.on_status !undecided_status;
+         Progress.finish progress (Telemetry_event.Terminal_error label)
+       in
+       (match Completion_attempt.after_refusal attempt call.credential refusal with
+        | Send_again next -> send call next
+        | Credential_unreadable error ->
+          decided "auth_refresh_failed";
+          answered (Error error)
+        | Decided ->
+          decided "transport_error";
+          answered (Error refusal)))
 ;;
 
 let complete_stream_http
-      ~sw
+      ~sw:_
       ~net
       ?clock
       ?latency_counter
@@ -386,1315 +665,110 @@ let complete_stream_http
       ?request_wire_observer
       ?admitted_body
       ?on_http_status
-      ?(on_telemetry : (Telemetry_event.t -> unit) option)
+      ?on_telemetry
       ?(metrics = Metrics.get_global ())
-      ?(connection_cache : Http_connection.cache option)
+      ?connection_cache
       ~(config : Provider_config.t)
-      ~(messages : Types.message list)
+      ~messages
       ~tools
-      ~(on_event : Types.sse_event -> unit)
+      ~on_event
       ()
   =
-  let validation =
-    match admitted_body with
-    | Some _ -> Ok ()
-    | None -> validate_all config
-  in
-  let request =
-    match validation with
-    | Error _ as error -> error
-    | Ok () ->
-      (match admitted_body with
-         | None ->
-           serialize_final_http_request_unadmitted ~stream:true ~config ~messages ~tools
-         | Some admitted_body ->
-           if Prepared_completion_request.admitted_body_stream admitted_body
-           then
-             Ok (Prepared_completion_request.admitted_body_request admitted_body)
-           else
-             Error
-               (Http_error.AcceptRejected
-                  { reason =
-                      "sync admitted body cannot be dispatched through the streaming path"
-                  }))
-  in
-  match request with
-  | Error err ->
-    (match admitted_body with
-     | Some body ->
-       Completion_outcome.after_serialization
-         ~request:(Prepared_completion_request.admitted_body_request body)
-         (Error err)
-     | None -> Completion_outcome.before_serialization (Error err))
-  | Ok serialized ->
-    ignore sw;
-    if requires_non_http_transport config.kind
-    then
-      Completion_outcome.after_serialization
-        ~request:serialized
-        (Error
-           (Http_error.NetworkError
-              { message =
-                  Printf.sprintf
-                    "%s provider requires a transport"
-                    (Provider_config.string_of_provider_kind config.kind)
-              ; kind = Unknown
-              }))
-    else (
-      let validate_stream_deadlines () =
-        let open Result.Syntax in
-        let* _ =
-          Http_client.resolve_explicit_deadline
-            ~operation:"with_post_stream"
-            ~parameter:"connect_timeout_s"
-            ~clock
-            ~timeout_s:config.connect_timeout_s
-        in
-        let* _ =
-          Http_client.resolve_explicit_deadline
-            ~operation:"with_post_stream"
-            ~parameter:"first_event_timeout_s"
-            ~clock
-            ~timeout_s:first_event_timeout_s
-        in
-        let* _ =
-          Http_client.resolve_explicit_deadline
-            ~operation:"complete_stream_http"
-            ~parameter:"body_timeout_s"
-            ~clock
-            ~timeout_s:body_timeout_s
-        in
-        Ok ()
+  match
+    Completion_attempt.final_request ~stream:true ~admitted_body ~config ~messages ~tools
+  with
+  | Error error -> Completion_attempt.not_sent ~admitted_body (Error error)
+  | Ok request ->
+    let deadline ~operation ~parameter timeout_s =
+      Http_client.resolve_explicit_deadline ~operation ~parameter ~clock ~timeout_s
+    in
+    let ready =
+      let open Result.Syntax in
+      let* (_ : _ Http_client.explicit_deadline) =
+        deadline
+          ~operation:"with_post_stream"
+          ~parameter:"connect_timeout_s"
+          config.connect_timeout_s
       in
-      match validate_stream_deadlines () with
-      | Error err -> Completion_outcome.after_serialization ~request:serialized (Error err)
-      | Ok () ->
-      match Provider_config.resolve_auth_headers config with
-      | Error reason ->
-        Completion_outcome.after_serialization
-          ~request:serialized
-          (Error (Http_error.AcceptRejected { reason }))
-      | Ok initial_auth_headers ->
-        let current_auth_headers = ref initial_auth_headers in
-        let allow_initial_auth_retry = Provider_config.can_invalidate_credential config in
-        let turn_started_s = Option.map Eio.Time.now clock in
-        let resolve_remaining_stream_budgets () =
-          let elapsed_s =
-            match clock, turn_started_s with
-            | Some c, Some started -> Float.max 0.0 (Eio.Time.now c -. started)
-            | None, _ | Some _, None -> 0.0
-          in
-          if Float.compare elapsed_s 0.0 <= 0
-          then Ok (first_event_timeout_s, body_timeout_s)
-          else (
-            let deduct_opt ~knob_name budget_opt =
-              match budget_opt with
-              | Some b when Float.is_finite b && Float.compare b 0.0 > 0 ->
-                let remaining = b -. elapsed_s in
-                if Float.compare remaining 0.0 <= 0
-                then
-                  Error
-                    ( knob_name
-                    , Printf.sprintf
-                        "%s deadline exceeded after %.3fs"
-                        knob_name
-                        b )
-                else Ok (Some remaining)
-              | Some _ | None -> Ok budget_opt
-            in
-            match deduct_opt ~knob_name:"first_event_timeout_s" first_event_timeout_s with
-            | Error _ as err -> err
-            | Ok eff_first_event ->
-              (match deduct_opt ~knob_name:"body_timeout_s" body_timeout_s with
-               | Error _ as err -> err
-               | Ok eff_body -> Ok (eff_first_event, eff_body)))
-        in
-        let rec dispatch_stream_once
-              ?attempt_latency_counter
-              ~allow_cached_fallback
-              ~allow_auth_retry
-              (serialized : Complete_common.serialized_http_request)
-          =
-          let http_codec = serialized.Complete_common.http_codec in
-          let body_with_stream = serialized.body in
-          let url =
-            match config.kind with
-            | Provider_config.Gemini -> gemini_url ~config ~stream:true
-            | Anthropic | Kimi | OpenAI_compat | Ollama | Glm ->
-              config.base_url ^ config.request_path
-          in
-          let observed_wire = ref false in
-          let observe_wire_once () =
-            if not !observed_wire
-            then (
-              observed_wire := true;
-              (* An admitted body and a body serialized here are observed the same
-                 way: these bytes, under this request's capture_id. *)
-              observe_pre_dispatch_serialization
-                ?request_wire_observer
-                ~messages
-                (serialization_observation ~capture_id ~config ~stream:true serialized))
-          in
-          if (not allow_cached_fallback) && not allow_auth_retry
-          then observe_wire_once ();
-          let requested_at = Unix.gettimeofday () in
-          let latency_counter =
-            match attempt_latency_counter with
-            | Some counter -> counter
-            | None -> start_latency_counter ?clock ()
-          in
-          let ttfrc_ref = ref None in
-          (* The first parsed dispatch and first generated delta are
-             distinct events. Either may lack a usable clock sample. *)
-          let first_token_at_ref : float option ref = ref None in
-          (* Wire-timings side channel. Ollama carries prompt_eval_count /
-         eval_count and the four duration fields only on the [done:true]
-         line; llama-server (OpenAI-compat SSE) carries a [timings] object
-         (including [cache_n], the KV-cache-reused prompt tokens) only on
-         the final chunk. stream_acc (which only sees content/tool deltas)
-         cannot capture either, so we trap them here and patch the
-         finalised response below. *)
-          let provider = Provider_registry.provider_name_of_config config in
-          let model = config.model_id in
-          let active_wire_format =
-            match http_codec with
-            | Provider_http_codec.Ollama_chat -> Http_error.Ndjson
-            | Anthropic_messages
-            | Openai_chat
-            | Openai_responses
-            | Gemini_generate_content
-            | Glm_chat -> Http_error.Sse
-          in
-          let deferred_error_status = ref None in
-          let observe_status =
-            match on_http_status with
-            | Some observe -> observe
-            | None -> fun ~provider ~model_id ~status ->
-              Metrics.deliver (fun () -> metrics.on_http_status ~provider ~model_id ~status)
-          in
-          let may_retry_status status =
-            (allow_cached_fallback && not (Http_client.is_success_status status))
-            || (allow_auth_retry && status = 401)
-          in
-          let on_response_status status =
-            if not (may_retry_status status)
-            then (
-              observe_wire_once ();
-              observe_status ~provider ~model_id:model ~status)
-            else deferred_error_status := Some status
-          in
-      let emit_telemetry evt =
-        record_streaming_metrics metrics evt;
-        match on_telemetry with
-        | Some f -> f evt
-        | None -> ()
+      let* first_event =
+        deadline
+          ~operation:"with_post_stream"
+          ~parameter:"first_event_timeout_s"
+          first_event_timeout_s
       in
-      let module Usage = Provider_http_codec.Token_usage in
-      let module Stream_model = Provider_http_codec.Stream_model in
-      let observed_model = ref Stream_model.empty in
-      let on_model_json json =
-        observed_model := Stream_model.observe_response !observed_model json
+      let* body =
+        deadline
+          ~operation:"complete_stream_http"
+          ~parameter:"body_timeout_s"
+          body_timeout_s
       in
-      let observed_usage = ref Usage.empty in
-      let on_usage_json json =
-        observed_usage := Usage.observe http_codec !observed_usage json
-      in
-      (* These codecs decode a flat start and may derive more events from
-         the same packet. Commit the packet once, after seeing its event kind. *)
-      let first_usage = ref None in
-      let pending_usage = ref None in
-      let observe_anthropic_usage json =
-        let next, delta = Usage.anthropic_event !observed_usage json in
-        pending_usage := Some (json, next);
-        delta
-      in
-      let observe_responses_usage json =
-        pending_usage := Some (json, Usage.observe http_codec !observed_usage json)
-      in
-      let on_payload json = on_model_json json; on_usage_json json in
-      let parse_gemini = Gemini_wire.stream_parser ~on_usage_json in
-      let ollama_reading = ref (None, None) in
-      let stream_timings : Types.inference_timings option ref = ref None in
-      let on_ollama_usage json ~usage ~cache_read =
-        (* The parsed frame supplies its own timings below. No older rate
-           may survive the replacement of the underlying counters. *)
-        stream_timings := None;
-        ollama_reading := (usage, cache_read);
-        on_usage_json json
-      in
-      let observe_chat_timings update =
-        stream_timings := Provider_http_codec.Timing.merge_chat ~previous:!stream_timings (Some update)
-      in
-      let stream_upstream_provider = ref None in
-      (* Gemini reports [usageMetadata.totalTokenCount] beside the counts the
-         backend folds. The backend carries the disagreement as a value
-         ([Gemini_wire.gem_total_token_mismatch]) rather than failing the
-         response; this holds the first one the response reported, so a caller
-         records it once per response instead of once per chunk. *)
-      let stream_total_token_mismatch = ref None in
-      let stream_tool_use_prompt_tokens = ref None in
-      (* Agent Core contract — stream-lifetime accumulators for the
-         [Streaming_summary] variant that fires once at finalize.
-         Hoisted out of [body_logic] so exception paths (timeout,
-         transport error, SSE wire error) can publish too.
-         [summary_published] makes publish_summary idempotent across
-         all four paths. *)
-      let chunk_counter = ref 0 in
-      let last_chunk_t = ref None in
-      let n_thinking = ref 0 in
-      let n_answer = ref 0 in
-      let n_tool_call_start = ref 0 in
-      let n_tool_call_arg_delta = ref 0 in
-      let n_tool_call_complete = ref 0 in
-      let n_substrate = ref 0 in
-      let n_heartbeat = ref 0 in
-      let n_done = ref 0 in
-      let module Gaps = Measured_samples.Reservoir in
-      let gaps = Gaps.create ~capacity:Telemetry_event.stream_gap_capacity () in
-      let terminal_state = ref Telemetry_event.Terminal_done in
-      let summary_published = ref false in
-      let position = ref (Before_first_output Http_error.Awaiting_first_event) in
-      (* Kept apart from [first_token_at_ref], which also needs a latency
-         counter. *)
-      (* Whether the event being dispatched right now carried production. The
-         reader renews the inter-token gap on the [Output] this reports, so a
-         keep-alive must not report one: a provider sending nothing but
-         heartbeats would otherwise hold the stream for the whole turn. Set
-         per event in [project_event] and read once by
-         [continue_unless_failed]. *)
-      let produced_this_event = ref false in
-      (* The last named production moves the position; before the first
-         output it is the label a stall is reported under, after it the
-         phase. *)
-      let produce ~first_token production =
-        position
-        := (match !position with
-            | After_first_output _ -> After_first_output production
-            | Before_first_output _ ->
-              if first_token
-              then After_first_output production
-              else Before_first_output (Http_error.Producing production))
-      in
-      (* [block_kind_at] answers for a stop event, which carries only the
-         block's index: closing a tool_use block is a tool call completing,
-         closing any other block is that block ending and moves the stream's
-         state nowhere. Every Anthropic turn ends with a content_block_stop,
-         so a stall after a text block's stop is an idle gap in
-         streaming_answer, not one while streaming a tool call. *)
-      (* Production is what an inter-token gap measures between. Named over the
-         stream's own kinds so a new kind has to say which it is. A heartbeat
-         is the provider saying the socket is alive, not the model saying
-         anything, and [`Done] ends the stream rather than continuing it. *)
-      let kind_is_production = function
-        | `Thinking | `Answer | `Tool_call_start | `Tool_call_arg_delta
-        | `Tool_call_complete -> true
-        | `Skip | `Substrate | `Heartbeat | `Done | `Wire_error _
-        | `Provider_reported_error | `Provider_declared_condition | `Capability_mismatch ->
-          false
-      in
-      let classify_chunk_kind ~block_kind_at (evt : Types.sse_event) =
-        match evt with
-        | Types.MessageStart _ -> `Skip
-        | Types.ContentBlockStart { content_type = "tool_use"; _ } -> `Tool_call_start
-        | Types.ContentBlockStart _ -> `Substrate
-        | Types.ContentBlockDelta { delta = TextDelta _ | TextSnapshot _; _ } -> `Answer
-        | Types.ContentBlockDelta { delta = MediaDelta _; _ } -> `Answer
-        | Types.ContentBlockDelta { delta = (ThinkingDelta _ | ThinkingSnapshot _); _ } -> `Thinking
-        | Types.ContentBlockDelta { delta = ReasoningDetailsDelta _; _ } -> `Thinking
-        | Types.ContentBlockDelta { delta = ThinkingSignatureDelta _; _ } -> `Substrate
-        | Types.ContentBlockDelta { delta = RedactedThinkingSnapshot _; _ } -> `Substrate
-        | Types.ContentBlockDelta { delta = InputJsonDelta _ | InputJsonSnapshot _; _ } ->
-          `Tool_call_arg_delta
-        | Types.ContentBlockStop { index } ->
-          (match block_kind_at index with
-           | Some Complete_stream_state.Tool_use_block -> `Tool_call_complete
-           | Some
-               ( Complete_stream_state.Text_block | Thinking_block | Reasoning_details_block
-               | Redacted_thinking_block | Tool_result_block _ | Image_block | Document_block
-               | Audio_block | Unknown_block _ )
-           | None -> `Skip)
-        | Types.MessageDelta _ -> `Skip
-        | Types.MessageStop -> `Done
-        | Types.InlineContentReplay _ | Types.ResponsesOutputItems _ | Types.PromptProgress _ -> `Skip
-        | Types.Ping -> `Heartbeat
-        (* A provider-owned error envelope is NOT a wire failure: the response
-           satisfied its contract and the provider reported a problem inside
-           it. Classifying it as a wire error made the summary contradict the
-           [Provider_reported_error] this stream actually returns. *)
-        | Types.SSEError { provider_status = None; _ } -> `Provider_reported_error
-        (* A provider condition declared in the envelope (429 or 5xx) is
-           returned as that [HttpError], not as [Provider_reported_error].
-           Its label is named at finalize from the error the stream returns,
-           so the summary names that [HttpError] too. *)
-        | Types.SSEError { provider_status = Some _; _ } -> `Provider_declared_condition
-        | Types.NDJSONError _ -> `Provider_reported_error
-        (* [SSEParseFailed] is emitted by format-agnostic producers — the
-           Ollama (NDJSON) tool-routing path raises it via
-           [Openai_stream_state.resolve_tool_block ~protocol:"ollama"] — so the format
-           comes from the stream, not from the variant's legacy name. *)
-        | Types.SSEParseFailed _ | Types.SSEUndeclaredReasoningMember _ -> `Wire_error active_wire_format
-        (* Event types exist only in SSE; NDJSON has no event field. *)
-        | Types.SSEUnknownEventType _ -> `Wire_error Http_error.Sse
-        | Types.SSEUnsupportedPart _ -> `Capability_mismatch
-        | Types.SSEUnsupportedResponse _ -> `Capability_mismatch
-        | Types.NDJSONParseFailed _ -> `Wire_error Http_error.Ndjson
-        | Types.Connected -> `Skip
-        | Types.Timeout _ -> `Wire_error active_wire_format
-        | Types.StreamIncomplete _ -> `Skip
-      in
-      let publish_summary ~terminal () =
-        if not !summary_published
-        then (
-          summary_published := true;
-          let p50, p95, pmax =
-            match Gaps.summary_in_place Strict_coverage ~tail:P95 gaps with
-            | Some s -> Some s.median, Some s.tail, Some s.maximum
-            | None -> None, None, None
-          in
-          let ttft_ms = !first_token_at_ref in
-          let prefill_ms =
-            match !ttfrc_ref, ttft_ms with
-            | Some first, Some token when token > first -> Some first
-            | None, _ | Some _, None | Some _, Some _ -> None
-          in
-          emit_telemetry
-            (Telemetry_event.Streaming_summary
-               { provider
-               ; model
-               ; chunk_count = !chunk_counter
-               ; kind_breakdown =
-                   { thinking = !n_thinking
-                   ; answer = !n_answer
-                   ; tool_call_start = !n_tool_call_start
-                   ; tool_call_arg_delta = !n_tool_call_arg_delta
-                   ; tool_call_complete = !n_tool_call_complete
-                   ; substrate = !n_substrate
-                   ; heartbeat = !n_heartbeat
-                   ; done_ = !n_done
-                   }
-               ; ttft_ms
-               ; prefill_ms
-               ; total_ms = latency_ms_float latency_counter
-               ; inter_chunk_population =
-                   Some { measured = Gaps.seen gaps; retained = Gaps.retained gaps }
-               ; inter_chunk_ms_p50 = p50
-               ; inter_chunk_ms_p95 = p95
-               ; inter_chunk_ms_max = pmax
-               ; terminal
-               }))
-      in
-      let auth_headers = !current_auth_headers in
-      match resolve_remaining_stream_budgets () with
-      | Error (knob_name, message) ->
-        let err = Http_error.TimeoutError { message; phase = Http_error.First_token } in
-        observe_wire_once ();
-        emit_stream_event on_event (Types.Timeout message);
-        emit_telemetry
-          (Telemetry_event.Timeout
-             { provider; model; timeout_type = Telemetry_event.Ttft_exceeded });
-        publish_summary
-          ~terminal:
-            (Telemetry_event.Terminal_error
-               (Printf.sprintf "%s_exceeded:awaiting_first_event" knob_name))
-          ();
-        Error err
-      | Ok (eff_first_event_timeout_s, eff_body_timeout_s) ->
-      let pre_header_first_event_timeout_s =
-        match eff_first_event_timeout_s, eff_body_timeout_s with
-        | Some first_s, Some body_s -> Some (Float.min first_s body_s)
-        | Some first_s, None -> Some first_s
-        | None, Some body_s -> Some body_s
-        | None, None -> None
-      in
-      let effective = Provider_config.effective_request_headers config in
-      let headers =
-        (match config.kind with
-         | Provider_config.Anthropic -> Backend_anthropic.request_headers ~body:body_with_stream effective
-         | Kimi | OpenAI_compat | Ollama | Gemini | Glm -> effective) @ auth_headers
-      in
-      let shared_attempt = Generation_dispatch.prepare config.generation_authority
-        ~url ~headers ~body_sha256:serialized.body_sha256 in
-      let on_responses_terminal =
-        Option.map (fun grant evidence -> Generation_dispatch.terminal (Some grant) ~evidence)
-          shared_attempt in
-      match
-        try
-          with_request_metadata ~body:body_with_stream (fun () ->
-          Http_client.with_post_stream
-            ?before_send:(Complete_common.generation_before_send shared_attempt)
-            ?cache:connection_cache
-            ?clock
-            ?connect_timeout_s:config.connect_timeout_s
-            ?first_event_timeout_s:pre_header_first_event_timeout_s
-            ~on_response_status
+      let+ credential = Completion_attempt.credential config in
+      credential, first_event, body
+    in
+    (match ready with
+     | Error error -> Completion_outcome.after_serialization ~request (Error error)
+     | Ok (credential, first_event, body) ->
+       let provider = Provider_registry.provider_name_of_config config in
+       let model_id = config.model_id in
+       let call =
+         { net
+         ; clock
+         ; connection_cache
+         ; config
+         ; messages
+         ; tools
+         ; provider
+         ; credential
+         ; first_event = Deadline_window.open_ first_event
+         ; body = Deadline_window.open_ body
+         ; idle_timeout_s = stream_idle_timeout_s
+         ; latency_counter
+         ; capture_id
+         ; request_wire_observer
+         ; on_event = emit_stream_event on_event
+         ; on_telemetry =
+             (fun event ->
+               record_streaming_metrics metrics event;
+               Option.iter (fun report -> report event) on_telemetry)
+         ; on_gap =
+             (fun ~chunk_index ~inter_chunk_ms ->
+               Metrics.deliver (fun () ->
+                 metrics.on_streaming_chunk ~provider ~model_id ~chunk_index ~inter_chunk_ms))
+         ; on_status =
+             (fun status ->
+               match on_http_status with
+               | Some report -> report ~provider ~model_id ~status
+               | None ->
+                 Metrics.deliver (fun () ->
+                   metrics.on_http_status ~provider ~model_id ~status))
+         ; on_wire_chunk =
+             (fun chunk ->
+               (* One redacted observation offered to the caller without
+                  blocking. Queueing, persistence, capacity and retries stay
+                  outside the provider boundary. *)
+               Option.iter
+                 (fun observe ->
+                    Http_client.run_stream_observer (fun () ->
+                      observe ~provider ~model:model_id ~chunk))
+                 observe_wire_chunk)
+         }
+       in
+       (match
+          Completion_attempt.first
             ~net
-            ~url
-            ~headers
-            ~body:body_with_stream
-            ~f:(fun ~pre_header_elapsed_s reader ->
-            (* The first-event and body budgets both start when the request is
-               dispatched; explicit cachedContents setup and the connection,
-               request and headers have already spent part of them, and the
-               reader arms the rest. A rest of zero is a budget that ran out
-               as the headers arrived: the first read reports it. *)
-            let first_event_timeout_s =
-              Option.map
-                (fun budget_s -> Float.max 0.0 (budget_s -. pre_header_elapsed_s))
-                eff_first_event_timeout_s
-            in
-            let body_timeout_s =
-              Option.map
-                (fun budget_s -> Float.max 0.0 (budget_s -. pre_header_elapsed_s))
-                eff_body_timeout_s
-            in
-            emit_stream_event on_event Types.Connected;
-            (* AGENT_CORE exposes one redacted provider observation to a caller-owned
-               nonblocking offer. Queueing, persistence, capacity, and retries
-               remain outside the provider boundary. *)
-            let observe_wire_chunk chunk =
-              match observe_wire_chunk with
-              | None -> ()
-              | Some observe -> Http_client.run_stream_observer (fun () -> observe ~provider ~model ~chunk)
-            in
-              let body_logic () =
-              let acc = Complete_stream_acc.create_stream_acc () in
-              let failure_emitted = ref false in
-              let openai_state = ref None in
-              let streaming_reasoning =
-                (Reasoning_dialect.for_provider_config config).streaming
-              in
-              (* Whether this model also embeds reasoning in its content
-                 channel. Separate from [streaming_reasoning], which says how
-                 reasoning arrives on its own channel: minimax-m3 uses both.
-                 Resolved through the provider-qualified lookup — a capability
-                 declared only on a provider row is invisible to a bare
-                 model-id lookup. *)
-              let content_inline_reasoning =
-                match Provider_config.capabilities_for_config_model config with
-                | Some caps -> caps.Capabilities.content_inline_reasoning
-                | None -> Capabilities.No_content_inline_reasoning
-              in
-              (* Agent Core contract: chunk_counter / last_chunk_t
-                 hoisted out of body_logic so publish_summary on
-                 exception paths sees consistent state. *)
-              let get_state () =
-                match !openai_state with
-                | Some s -> s
-                | None ->
-                  let inline_reasoning =
-                    inline_reasoning_enabled content_inline_reasoning
-                  in
-                  let s =
-                    Streaming.create_openai_stream_state
-                      ~provider
-                      ~model
-                      ~inline_reasoning
-                      ~preserve_inline_content:(match content_inline_reasoning with
-                        | Capabilities.Think_tags_with_chat_replay -> true
-                        | Capabilities.Think_tags | Capabilities.No_content_inline_reasoning
-                        | Capabilities.Content_chunks -> false)
-                      ()
-                  in
-                  openai_state := Some s;
-                  s
-              in
-              let dispatch (events, tel_opt) =
-                let elapsed_ms = latency_ms_float latency_counter in
-                if events <> []
-                then (
-                  if !chunk_counter = 0 then ttfrc_ref := elapsed_ms;
-                  (* Until the first output, a frame means "a delta may be
-                     next". After it, a frame that projects nothing the
-                     classifier names (a usage-only chunk, a message delta)
-                     leaves the stream where its last production put it: a
-                     stall after such a frame is an idle gap in that state,
-                     not a wait for a first delta that has already come. *)
-                  match !position with
-                  | Before_first_output _ ->
-                    position := Before_first_output Http_error.Awaiting_first_delta
-                  | After_first_output _ -> ());
-                let project_event emitted_evt =
-                  let first_token = Streaming.sse_event_is_first_token_signal emitted_evt in
-                  (* An unavailable first-token time must stay unavailable
-                     even if a later token has a valid timestamp. *)
-                  (match !position with
-                   | Before_first_output _ when first_token -> first_token_at_ref := elapsed_ms
-                   | Before_first_output _ | After_first_output _ -> ());
-                  let produce = produce ~first_token in
-                  emit_stream_event on_event emitted_evt;
-                  let kind =
-                    classify_chunk_kind
-                      ~block_kind_at:(Complete_stream_acc.block_kind_at acc)
-                      emitted_evt
-                  in
-                  let in_output_phase =
-                    match !position with
-                    | After_first_output _ -> true
-                    | Before_first_output _ -> false
-                  in
-                  if first_token || (in_output_phase && kind_is_production kind)
-                  then produced_this_event := true;
-                  match kind with
-                  | `Skip -> ()
-                  | `Thinking ->
-                    produce Http_error.Streaming_thinking;
-                    incr n_thinking
-                  | `Answer ->
-                    produce Http_error.Streaming_answer;
-                    incr n_answer
-                  | `Tool_call_start ->
-                    produce Http_error.Streaming_tool_call;
-                    incr n_tool_call_start
-                  | `Tool_call_arg_delta ->
-                    produce Http_error.Streaming_tool_call;
-                    incr n_tool_call_arg_delta
-                  | `Tool_call_complete ->
-                    produce Http_error.Streaming_tool_call;
-                    incr n_tool_call_complete
-                  | `Substrate ->
-                    produce Http_error.Streaming_substrate;
-                    incr n_substrate
-                  | `Heartbeat ->
-                    produce Http_error.Streaming_heartbeat;
-                    incr n_heartbeat
-                  | `Done ->
-                    produce Http_error.Streaming_done;
-                    incr n_done
-                  | `Wire_error format ->
-                    produce Http_error.Streaming_unknown;
-                    terminal_state
-                    := Telemetry_event.Terminal_error
-                         (Complete_stream_error.wire_error_terminal_label format)
-                  | `Provider_reported_error ->
-                    produce Http_error.Streaming_unknown;
-                    terminal_state
-                    := Telemetry_event.Terminal_error
-                         Complete_stream_error.provider_reported_terminal_label
-                  | `Provider_declared_condition -> produce Http_error.Streaming_unknown
-                  | `Capability_mismatch ->
-                    produce Http_error.Streaming_unknown;
-                    terminal_state
-                    := Telemetry_event.Terminal_error
-                         Complete_stream_error.capability_mismatch_terminal_label
-                in
-                let deliver evt =
-                  if not (Complete_stream_acc.stream_failed acc)
-                  then
-                    match Complete_stream_acc.resolve_event acc evt with
-                    | Types.Stream_event_accepted emitted_evt -> project_event emitted_evt
-                    | Types.Stream_event_suppressed -> ()
-                    | Types.Stream_event_rejected failure ->
-                      failure_emitted := true;
-                      project_event
-                        (if stream_event_boundary evt = `Failure then evt
-                         else stream_error_event failure)
-                in
-                let commit next =
-                  observed_usage := next;
-                  Usage.iter_events http_codec next deliver events
-                in
-                let pending = !pending_usage in
-                pending_usage := None;
-                (match events, pending with
-                 | start :: _, Some (json, next) when stream_event_boundary start = `Message_start ->
-                   (match !first_usage with
-                    | None ->
-                      first_usage := Some next;
-                      commit next
-                    | Some first ->
-                      (* Flat counters lose missing vs zero and lifetimes.
-                         Check the original reading as well as id, model and
-                         lifecycle. Never commit a retransmitted observation. *)
-                      if Usage.observe http_codec Usage.empty json = first then deliver start
-                      else deliver (Types.SSEParseFailed { reason = "message_start_conflict"; raw = "" }))
-                 | _, Some (_, next) -> commit next
-                 | _, None -> Usage.iter_events http_codec !observed_usage deliver events);
-                (* No thinking-only wall-clock cutoff: active reasoning
-                     deltas ARE stream liveness. [stream_idle_timeout_s]
-                     keeps its documented inter-event meaning (a stalled
-                     socket still times out); bounding total turn duration
-                     is the caller's contract, not the stream driver's
-                     (38-bug campaign #10: the cutoff killed models that
-                     legitimately think longer than the idle budget, and
-                     retries re-ran and re-killed the round). *)
-                if events <> []
-                then
-                  if !chunk_counter = 0
-                  then (
-                    let ttfrc_ms = !ttfrc_ref in
-                    emit_telemetry
-                      (Telemetry_event.Streaming_first_chunk
-                         { provider; model; ttfrc_ms; requested_at });
-                    last_chunk_t := elapsed_ms;
-                    chunk_counter := 1)
-                  else (
-                    (* Preserve the raw pair for diagnostics. Only usable
-                       intervals enter the distribution. Missing endpoints
-                       never create a gap across nonadjacent dispatches. *)
-                    (match elapsed_ms, !last_chunk_t with
-                     | Some now, Some last ->
-                       let inter_chunk_ms = now -. last in
-                       Metrics.deliver (fun () ->
-                         metrics.on_streaming_chunk
-                           ~provider ~model_id:model ~chunk_index:!chunk_counter
-                           ~inter_chunk_ms);
-                       Gaps.add gaps inter_chunk_ms
-                     | Some _, None | None, _ -> ());
-                    last_chunk_t := elapsed_ms;
-                    incr chunk_counter);
-                match tel_opt with
-                | Some evt -> emit_telemetry evt
-                | None -> ()
-              in
-              (* A stream the accumulator has failed will not use another
-                 byte, so the read ends with the judgement rather than after
-                 it. What that buys is the time: before this the loop read on
-                 to the provider's own end or to a deadline, and the socket was
-                 held and the output paid for through all of it.
-
-                 It is the close time that moves, not whether it closes. A
-                 body left unread ends [Http_client.with_post_stream] as
-                 [`Not_drained], so a cached connection is closed here, not
-                 parked. The exception is an NDJSON final line with no
-                 trailing newline, where [Buf_read.line] consumes to EOF and
-                 parking is then correct, the body being spent. *)
-              (* The reader arms the first-event budget until the first
-                 [Output] and inter-token idle after it; a Responses
-                 [response.created] or an Anthropic [message_start] is
-                 [Prelude], so the prefill behind it stays under the
-                 first-event bound. *)
-              let continue_unless_failed () =
-                let produced = !produced_this_event in
-                produced_this_event := false;
-                if Complete_stream_acc.stream_failed acc
-                then Http_stream_reader.Stop
-                else if produced
-                then Http_stream_reader.Continue Http_stream_reader.Output
-                else Http_stream_reader.Continue Http_stream_reader.Prelude
-              in
-              let stream_read_result =
-                try
-                  (match http_codec with
-                   | Provider_http_codec.Ollama_chat ->
-                     Http_stream_reader.read_ndjson
-                       ?clock
-                       ?idle_timeout:stream_idle_timeout_s
-                       ?first_event_timeout:first_event_timeout_s
-                       ?body_timeout:body_timeout_s
-                       ~reader
-                       ~on_line:(fun line ->
-                         let parsed =
-                           Ollama_wire.parse_ollama_ndjson_chunk
-                             ~on_model_json ~on_usage:on_ollama_usage line
-                         in
-                         (match parsed with
-                          | Ollama_wire.Ollama_chunk chunk
-                            when chunk.oll_is_done
-                                 && Option.fold ~none:false
-                                      ~some:(fun reason -> not (Api_common.string_is_blank reason))
-                                      chunk.oll_done_reason ->
-                            Generation_dispatch.terminal shared_attempt ~evidence:line
-                          | Ollama_wire.Ollama_chunk _ | Ollama_wire.Ollama_parse_failed _
-                          | Ollama_wire.Ollama_provider_error _ -> ());
-                         observe_wire_chunk line;
-                         let () =
-                           match parsed with
-                           | Ollama_wire.Ollama_parse_failed { raw; reason } ->
-                             dispatch ([ Types.NDJSONParseFailed { raw; reason } ], None)
-                           | Ollama_wire.Ollama_provider_error
-                               { message; error_type; raw }
-                             ->
-                             dispatch
-                               ([ Types.NDJSONError { message; error_type; raw } ], None)
-                           | Ollama_wire.Ollama_chunk chunk ->
-                             (match chunk.oll_timings with
-                              | Some _ as t -> stream_timings := t
-                              | None -> ());
-                             dispatch
-                               (Streaming.ollama_chunk_to_events (get_state ()) chunk)
-                         in
-                         continue_unless_failed ())
-                       ()
-                   | (Provider_http_codec.Anthropic_messages | Provider_http_codec.Openai_chat | Provider_http_codec.Openai_responses | Provider_http_codec.Gemini_generate_content | Provider_http_codec.Glm_chat) as _non_ollama_kind ->
-                     let max_event_bytes =
-                       let caps, _ = Provider_config.resolve_request_capabilities config in
-                       if Option.is_some config.output_media
-                          || Capabilities.supports_image_output caps
-                       then Api_common.max_image_response_body
-                       else Api_common.max_response_body
-                     in
-                     Http_stream_reader.read_sse
-                       ?clock
-                       ?idle_timeout:stream_idle_timeout_s
-                       ?first_event_timeout:first_event_timeout_s
-                       ?body_timeout:body_timeout_s
-                       ~max_event_bytes
-                       ~reader
-                       ~on_bodiless_body:(fun body ->
-                         (* A 200 the transport accepted as SSE whose body is a
-                            bare JSON error object, not an event stream: read
-                            the envelope as an in-stream error so its declared
-                            status reaches retry classification. Anything else
-                            falls through to the usual incomplete-stream
-                            failure at finalization. *)
-                         (match
-                            Streaming.sse_error_event_of_bodiless_body ~raw:body body
-                          with
-                          | None -> ()
-                          | Some evt -> dispatch ([ evt ], None)))
-                       ~on_data:(fun ~event_type data ->
-                         if http_codec <> Provider_http_codec.openai_responses then observe_wire_chunk data;
-                         let () =
-                           let events =
-                             match http_codec with
-                             | Provider_http_codec.Anthropic_messages ->
-                               (match Anthropic_stream.parse_events
-                                        ~on_start:Backend_anthropic.observe_input_transformations
-                                        ~observe_usage:observe_anthropic_usage event_type data with
-                                | _ :: _ as parsed -> parsed, None
-                                | [] ->
-                                  ( [ Types.SSEParseFailed
-                                        { raw = data
-                                        ; reason =
-                                            "anthropic_sse_parser_returned_no_event"
-                                        }
-                                    ]
-                                  , None ))
-                             | Provider_http_codec.Openai_responses ->
-                               let events =
-                                 Streaming.responses_sse_to_events ~on_model_json
-                                   ~on_usage_json:observe_responses_usage
-                                   ?on_terminal:on_responses_terminal (get_state ()) event_type data
-                               in
-                               observe_wire_chunk data;
-                               events
-                             | Provider_http_codec.Openai_chat | Provider_http_codec.Glm_chat ->
-                               let before = !observed_usage in
-                               let after_message_stop = Complete_stream_acc.message_stopped acc in
-                               let parsed =
-                                 Openai_wire.parse_openai_sse_chunk ~after_message_stop
-                                   ~on_payload ~on_timings:observe_chat_timings
-                                   ~streaming_reasoning
-                                   data
-                               in
-                               (match parsed with
-                                | Openai_wire.Openai_chunk chunk ->
-                                  (match chunk.chunk_upstream_provider with
-                                   | Some _ as p -> stream_upstream_provider := p
-                                   | None -> ())
-                                | Openai_wire.Openai_done
-                                | Openai_wire.Openai_empty
-                                | Openai_wire.Openai_provider_error _
-                                | Openai_wire.Openai_parse_failed _
-                                | Openai_wire.Openai_undeclared_reasoning_member _ -> ());
-                               let events, telemetry =
-                                 Streaming.openai_sse_parse_result_to_events (get_state ()) parsed
-                               in
-                               (match parsed with
-                                | (Openai_wire.Openai_empty | Openai_wire.Openai_chunk { chunk_usage = None; _ })
-                                  when not after_message_stop
-                                       && Usage.cache_changed http_codec ~before !observed_usage ->
-                                  (* A timing or rejected usage can change cache
-                                     evidence without a parsed usage. After stop
-                                     the response can retain that observation,
-                                     but the event stream is already closed. *)
-                                  let delta = Types.MessageDelta
-                                    { stop_reason = None; usage = Some Types.empty_delta_usage } in
-                                  events @ [ delta ], telemetry
-                                | Openai_wire.Openai_chunk _ | Openai_wire.Openai_empty
-                                | Openai_wire.Openai_done | Openai_wire.Openai_provider_error _
-                                | Openai_wire.Openai_parse_failed _
-                                | Openai_wire.Openai_undeclared_reasoning_member _ ->
-                                  events, telemetry)
-                             | Provider_http_codec.Gemini_generate_content ->
-                               (match parse_gemini data with
-                                | Gemini_wire.Gemini_chunk chunk ->
-                                  (match !stream_total_token_mismatch with
-                                   | Some _ -> ()
-                                   | None ->
-                                     stream_total_token_mismatch :=
-                                       chunk.Gemini_wire.gem_total_token_mismatch);
-                                  (match chunk.Gemini_wire.gem_tool_use_prompt_tokens with
-                                   | Some _ as count ->
-                                     stream_tool_use_prompt_tokens := count
-                                   | None -> ());
-                                  (match
-                                     Streaming.gemini_chunk_to_events (get_state ()) chunk
-                                   with
-                                   | Ok events -> events
-                                   | Error { reason } ->
-                                     [ Types.SSEParseFailed { raw = data; reason } ], None)
-                                | Gemini_wire.Gemini_provider_error
-                                    { message; error_type; provider_status; report; raw }
-                                  ->
-                                  ( [ Types.SSEError
-                                        { message; error_type; provider_status; report; raw }
-                                    ]
-                                  , None )
-                                | Gemini_wire.Gemini_parse_failed { reason; raw } ->
-                                  [ Types.SSEParseFailed { raw; reason } ], None
-                                | Gemini_wire.Gemini_unsupported_part { part; raw } ->
-                                  ( [ Types.SSEUnsupportedPart
-                                        { provider_kind = Provider_kind.Gemini
-                                        ; part =
-                                            Gemini_wire.gemini_unsupported_part_wire_name
-                                              part
-                                        ; raw
-                                        }
-                                    ]
-                                  , None )
-                                | Gemini_wire.Gemini_unsupported_response
-                                    { response; raw }
-                                  ->
-                                  ( [ Types.SSEUnsupportedResponse
-                                        { provider_kind = Provider_kind.Gemini
-                                        ; response =
-                                            Gemini_wire
-                                            .gemini_unsupported_response_wire_name
-                                              response
-                                        ; raw
-                                        }
-                                    ]
-                                  , None ))
-                             | Provider_http_codec.Ollama_chat ->
-                               [], None (* unreachable: handled above *)
-                           in
-                           dispatch events
-                         in
-                         continue_unless_failed ())
-                       ());
-                  Ok ()
-                with
-                (* Typed at the boundary rather than routed through
-                   [SSEParseFailed]: an oversized payload is not malformed
-                   syntax, and encoding the sizes into a [reason] string would
-                   hand downstream a classification it has to re-parse. *)
-                | Http_stream_reader.Sse_event_too_large { actual_bytes; limit_bytes } ->
-                  terminal_state
-                  := Telemetry_event.Terminal_error
-                       (Http_error.provider_wire_format_to_string active_wire_format
-                        ^ "_wire_error");
-                  Error
-                    (Complete_stream_error.http_error_of_oversized_payload
-                       ~wire_format:active_wire_format
-                       ~actual_bytes:(Some actual_bytes)
-                       ~limit_bytes)
-                (* The same policy one level down: a single line larger than
-                   the buffered reader's [max_size]. Both formats reach here —
-                   [read_ndjson] has no accumulator, so an oversized NDJSON
-                   line can only surface this way, and it used to escape
-                   unclassified. *)
-                | Eio.Buf_read.Buffer_limit_exceeded ->
-                  terminal_state
-                  := Telemetry_event.Terminal_error
-                       (Http_error.provider_wire_format_to_string active_wire_format
-                        ^ "_wire_error");
-                  Error
-                    (Complete_stream_error.http_error_of_oversized_payload
-                       ~wire_format:active_wire_format
-                       ~actual_bytes:None
-                       ~limit_bytes:Api_common.max_response_body)
-                | Eio.Time.Timeout ->
-                  (* The phase, the knob and the telemetry come from one
-                     fact, the position: until the first output the budget
-                     that fired was the first-event one, whatever structural
-                     frame or ping last moved the label; after it, the idle
-                     gap is in the last production. *)
-                  let phase, budget_phase, timeout_type =
-                    match !position with
-                    | Before_first_output _ ->
-                      ( Http_error.First_token
-                      , Http_stream_reader.Before_first_output
-                      , Telemetry_event.Ttft_exceeded )
-                    | After_first_output production ->
-                      ( Http_error.Stream_idle production
-                      , Http_stream_reader.After_first_output
-                      , Telemetry_event.Stream_idle production )
-                  in
-                  (* Agent Core contract: name the knob that actually armed this
-                     deadline. Before the TTFT split every phase was governed
-                     by stream_idle_timeout_s; now a first-event timeout can
-                     come from first_event_timeout_s or body_timeout_s, and
-                     naming the idle knob would send the operator to tune a
-                     value that had no effect on the phase that failed. *)
-                  let governing_knob =
-                    Http_stream_reader.timeout_knob_to_param
-                      (Http_stream_reader.governing_timeout_knob
-                         ~phase:budget_phase
-                         ~first_event_timeout:first_event_timeout_s
-                         ~body_timeout:body_timeout_s
-                         ~idle_timeout:stream_idle_timeout_s)
-                  in
-                  let label = stream_position_label !position in
-                  let message =
-                    Printf.sprintf "%s deadline exceeded while %s" governing_knob label
-                  in
-                  emit_stream_event on_event (Types.Timeout message);
-                  emit_telemetry (Telemetry_event.Timeout { provider; model; timeout_type });
-                  publish_summary
-                    ~terminal:
-                      (Telemetry_event.Terminal_error
-                         (Printf.sprintf "%s_exceeded:%s" governing_knob label))
-                    ();
-                  Error (Http_error.TimeoutError { message; phase })
-              in
-              match stream_read_result with
-              | Error _ as err -> err
-              | Ok () ->
-                let result =
-                  match Complete_stream_acc.finalize_stream_acc acc with
-                  | Ok _ as ok -> ok
-                  | Error serr ->
-                    if not !failure_emitted
-                    then (
-                      failure_emitted := true;
-                      emit_stream_event on_event (stream_error_event serr));
-                    let { Complete_stream_error.error = err; diagnostic } =
-                      Complete_stream_error.project_stream_error
-                        ~wire_format:active_wire_format
-                        serr
-                    in
-                    Option.iter Complete_stream_diagnostic.dump_refused_frame diagnostic;
-                    (match !terminal_state with
-                     | Telemetry_event.Terminal_done ->
-                       terminal_state
-                       := Telemetry_event.Terminal_error
-                            (match serr with
-                             | Types.Stream_provider_error { provider_status = None; _ } ->
-                               Complete_stream_error.provider_reported_terminal_label
-                             | Types.Stream_provider_error { provider_status = Some _; _ } ->
-                               Complete_stream_error.returned_error_terminal_label
-                                 active_wire_format
-                                 err
-                             | Types.Stream_parse_failed _
-                             | Types.Stream_ndjson_parse_failed _
-                             | Types.Stream_unknown_event _
-                             | Types.Stream_incomplete _ ->
-                               Complete_stream_error.wire_error_terminal_label
-                                 active_wire_format
-                             | Types.Stream_unsupported_part _
-                             | Types.Stream_unsupported_response _ ->
-                               Complete_stream_error.capability_mismatch_terminal_label)
-                     | Telemetry_event.Terminal_error _
-                     | Telemetry_event.Terminal_cancelled -> ());
-                    Error err
-                in
-                (* Agent Core contract: emit one [Streaming_summary] at stream
-                   finalize on the normal path. [terminal_state] defaults to
-                   [Terminal_done]; dispatch and finalize errors upgrade it
-                   before publication. *)
-                publish_summary ~terminal:!terminal_state ();
-                result
-            in
-            body_logic ())
-          ())
-        with
-        | Eio.Cancel.Cancelled _ as exn ->
-          let bt = Printexc.get_raw_backtrace () in
-          Eio.Cancel.protect (fun () ->
-            observe_wire_once ();
-            publish_summary ~terminal:Telemetry_event.Terminal_cancelled ());
-          Printexc.raise_with_backtrace exn bt
-      with
-      | Error
-          (( Http_error.HttpError _ | Http_error.NetworkError _ | Http_error.Connect_failed _
-           | Http_error.TimeoutError _ | Http_error.AcceptRejected _
-           | Http_error.ProviderTerminal _ | Http_error.ProviderFailure _ ) as err) ->
-        (* Agent Core contract: transport-level error before body_logic ran (or
-           before its publish). Idempotent via summary_published. A non-200
-           status arrives here, before any body logic, so the codec reads the
-           refusal here too ([Complete_common.provider_refusal]). When an
-           explicit cachedContent attempt is about to retry via implicit
-           caching or a 401 triggers a refreshable-credential retry, suppress
-           the premature summary so one summary fires for the final outcome. *)
-        let refusal = Complete_common.provider_refusal ~http_codec err in
-        (match refusal with
-         | Http_error.HttpError { code = 401; _ }
-           when allow_auth_retry && Provider_config.invalidate_credential config ->
-           (match Provider_config.resolve_auth_headers config with
-            | Ok fresh_auth_headers ->
-              current_auth_headers := fresh_auth_headers;
-              Diag.warn
-                "complete_stream"
-                "HTTP 401 from %s (model=%s); invalidated cached refreshable credential \
-                 and retrying once"
-                provider
-                model;
-              dispatch_stream_once ~allow_cached_fallback ~allow_auth_retry:false serialized
-            | Error reason ->
-              observe_wire_once ();
-              Option.iter
-                (fun status -> observe_status ~provider ~model_id:model ~status)
-                !deferred_error_status;
-              publish_summary
-                ~terminal:(Telemetry_event.Terminal_error "auth_refresh_failed")
-                ();
-              Error (Http_error.AcceptRejected { reason }))
-         | Http_error.HttpError _
-         | Http_error.NetworkError _
-         | Http_error.Connect_failed _
-         | Http_error.TimeoutError _
-         | Http_error.AcceptRejected _
-         | Http_error.ProviderTerminal _
-         | Http_error.ProviderFailure _ ->
-           if not
-                (allow_cached_fallback
-                 && Gemini_context_cache.is_cached_content_error refusal)
-           then (
-             observe_wire_once ();
-             Option.iter
-               (fun status -> observe_status ~provider ~model_id:model ~status)
-               !deferred_error_status;
-             publish_summary ~terminal:(Telemetry_event.Terminal_error "transport_error") ());
-           Error refusal)
-      | Ok (Ok resp) ->
-        observe_wire_once ();
-        let latency_ms = latency_ms_int latency_counter in
-        (* Ollama reports whole readings. Keep usage and cache evidence
-           together even if a later frame only reports a duration. *)
-        let resp =
-          match config.kind with
-          | Provider_config.Ollama ->
-            let usage, reported_cache_read = !ollama_reading in
-            { resp with
-              usage
-            ; telemetry =
-                Some
-                  (Types.with_reported_cache_usage
-                     ~cache_creation_input_tokens:None
-                     ~cache_read_input_tokens:reported_cache_read
-                     resp.telemetry)
-            }
-          | Anthropic | Kimi | OpenAI_compat | Gemini | Glm -> resp
-        in
-        (* Wire timings (Ollama done line, llama-server final SSE chunk) and
-         gateway upstream provider labels populate the otherwise-None telemetry
-         slots before patch_telemetry layers in latency. Provider-independent:
-         whichever branch trapped a payload above wins. *)
-        let resp =
-          match !stream_timings, !stream_upstream_provider with
-          | None, None -> resp
-          | timings, upstream_provider ->
-            let base =
-              Option.value resp.telemetry ~default:Types.default_inference_telemetry
-            in
-            let merged_timings =
-              match timings with
-              | Some _ -> timings
-              | None -> base.timings
-            in
-            let base_with_meta =
-              { base with
-                timings = merged_timings
-              ; upstream_provider =
-                  (match upstream_provider with
-                   | Some _ -> upstream_provider
-                   | None -> base.upstream_provider)
-              }
-            in
-            { resp with telemetry = Some base_with_meta }
-        in
-        (* A disagreement between the provider's own total and the sum the
-           backend assumes is a telemetry observation, not a failure: the
-           response keeps its usage and its stop reason. *)
-        let resp =
-          match !stream_total_token_mismatch, !stream_tool_use_prompt_tokens with
-          | None, None -> resp
-          | total_token_mismatch, tool_use_prompt_tokens ->
-            let base =
-              Option.value resp.telemetry ~default:Types.default_inference_telemetry
-            in
-            { resp with
-              telemetry =
-                Some
-                  { base with
-                    Types.total_token_mismatch =
-                      (match total_token_mismatch with
-                       | Some _ as v -> v
-                       | None -> base.total_token_mismatch)
-                  ; tool_use_prompt_tokens =
-                      (match tool_use_prompt_tokens with
-                       | Some _ as v -> v
-                       | None -> base.tool_use_prompt_tokens)
-                  }
-            }
-        in
-        let resp = Stream_model.attach http_codec !observed_model resp in
-        let resp = Usage.attach http_codec !observed_usage resp in
-        (match !stream_timings with
-         | Some
-             { Types.prompt_n = Some prompt_eval_tokens
-             ; prompt_ms = Some prompt_eval_ms
-             ; _
-             } ->
-           let cache_hit = Usage.prefill_cache_hit !observed_usage resp in
-           emit_telemetry
-             (Telemetry_event.Prefill_complete
-                { provider; model; prompt_eval_tokens; prompt_eval_ms; cache_hit })
-         | Some _ | None -> ());
-        let prefill_ms = Option.bind !stream_timings (fun t -> t.prompt_ms) in
-        let reasoning_prefix =
-          Backend_anthropic.transmitted_reasoning_prefix
-            ~config
+            ?clock
+            ?connection_cache
+            ~stream:true
+            ~remaining:(fun () ->
+              match remaining_budgets call with
+              | Ok { first_event_s; body_s } ->
+                Ok (Deadline_window.shorter first_event_s body_s)
+              | Error { knob = _; budget_s = _ } -> Error `Spent)
             ~messages
             ~tools
-            ~response_content:resp.Types.content
-            ()
-        in
-        Ok
-          (patch_telemetry
-             resp
-             ~config
-             ~ttfrc_ms:!ttfrc_ref
-             ~prefill_ms
-             ~reasoning_prefix
-             latency_ms)
-      | Ok (Error (Http_error.TimeoutError _ as err)) ->
-        observe_wire_once ();
-        publish_summary ~terminal:(Telemetry_event.Terminal_error "timeout_error") ();
-        Error err
-      | Ok (Error err) ->
-        observe_wire_once ();
-        (* agent-core boundary: downstream classification
-           ([Retry.classify_error]) is provider-agnostic and reads the status
-           alone, so the codec reads the refusal here while the provider
-           identity is still known ([Complete_common.provider_refusal]). *)
-        let err = Complete_common.provider_refusal ~http_codec err in
-        let terminal =
-          match !terminal_state with
-          | (Telemetry_event.Terminal_error _ | Telemetry_event.Terminal_cancelled) as
-            terminal -> terminal
-          | Telemetry_event.Terminal_done ->
-            Telemetry_event.Terminal_error
-              (Complete_stream_error.returned_error_terminal_label active_wire_format err)
-        in
-        publish_summary ~terminal ();
-        Error err
-    in
-    let cache_auth_invalidated = ref false in
-    let resolve_gemini_explicit_cache () =
-      match
-        serialized.Complete_common.http_codec,
-        Gemini_context_cache.explicit_cache_ttl_if_enabled ~config
-      with
-      | Provider_http_codec.Gemini_generate_content, Some ttl_s ->
-        (match
-           Backend_gemini.extract_cacheable_prefix_result
-             ~config
-             ~messages
-             ~tools
-             ()
-         with
-         | Error reason ->
-           Diag.warn
-             "gemini_context_cache"
-             "skipping explicit cachedContents for model=%s (%s); falling back to \
-              implicit caching"
-             config.model_id
-             reason;
-           None
-         | Ok prefix ->
-           let min_opt a b =
-             match a, b with
-             | Some x, Some y -> Some (Float.min x y)
-             | Some x, None | None, Some x -> Some x
-             | None, None -> None
-           in
-           (match resolve_remaining_stream_budgets () with
-            | Error _ -> None
-            | Ok (eff_first_event, eff_body) ->
-              let timeout_s =
-                match clock with
-                | None -> None
-                | Some _ ->
-                  min_opt config.connect_timeout_s (min_opt eff_first_event eff_body)
-              in
-              Gemini_context_cache.resolve_or_create
-                ~net
-                ?clock
-                ?timeout_s
-                ?connection_cache
-                ~on_auth_invalidated:(fun () -> cache_auth_invalidated := true)
-                ~config
-                ~auth_headers:!current_auth_headers
-                ~ttl_s
-                ~prefix
-                ()))
-      | ( Provider_http_codec.Gemini_generate_content
-        | Provider_http_codec.Anthropic_messages
-        | Provider_http_codec.Openai_chat
-        | Provider_http_codec.Openai_responses
-        | Provider_http_codec.Ollama_chat
-        | Provider_http_codec.Glm_chat ),
-        None
-      | ( Provider_http_codec.Anthropic_messages
-        | Provider_http_codec.Openai_chat
-        | Provider_http_codec.Openai_responses
-        | Provider_http_codec.Ollama_chat
-        | Provider_http_codec.Glm_chat ),
-        Some _ -> None
-    in
-    let final_serialized, result =
-      match resolve_gemini_explicit_cache () with
-      | None ->
-        if !cache_auth_invalidated
-        then (
-          match Provider_config.resolve_auth_headers config with
-          | Ok fresh_auth_headers ->
-            current_auth_headers := fresh_auth_headers;
-            ( serialized
-            , dispatch_stream_once
-                ?attempt_latency_counter:latency_counter
-                ~allow_cached_fallback:false
-                ~allow_auth_retry:false
-                serialized )
-          | Error reason ->
-            serialized, Error (Http_error.AcceptRejected { reason }))
-        else
-          ( serialized
-          , dispatch_stream_once
-              ?attempt_latency_counter:latency_counter
-              ~allow_cached_fallback:false
-              ~allow_auth_retry:allow_initial_auth_retry
-              serialized )
-      | Some handle ->
-        (match
-           serialize_gemini_cached_http_request
-             ~stream:true
-             ~cached_content:handle.resource_name
-             ~config
-             ~messages
-             ~tools
-         with
-         | Error _ ->
-           ( serialized
-           , dispatch_stream_once
-               ?attempt_latency_counter:latency_counter
-               ~allow_cached_fallback:false
-               ~allow_auth_retry:allow_initial_auth_retry
-               serialized )
-         | Ok cached_serialized ->
-           (match
-              dispatch_stream_once
-                ?attempt_latency_counter:latency_counter
-                ~allow_cached_fallback:true
-                ~allow_auth_retry:allow_initial_auth_retry
-                cached_serialized
-            with
-            | Error err when Gemini_context_cache.is_cached_content_error err ->
-              Gemini_context_cache.invalidate ~key:handle.key;
-              Diag.warn
-                "gemini_context_cache"
-                "stale cachedContent %s rejected during stream for model=%s; retrying \
-                 with implicit caching"
-                handle.resource_name
-                config.model_id;
-              ( serialized
-              , dispatch_stream_once
-                  ~allow_cached_fallback:false
-                  ~allow_auth_retry:false
-                  serialized )
-            | (Ok _ | Error _) as outcome -> cached_serialized, outcome))
-    in
-    Completion_outcome.after_serialization ~request:final_serialized result)
+            credential
+            request
+        with
+        | Error error -> Completion_outcome.after_serialization ~request (Error error)
+        | Ok attempt -> send call attempt))
 ;;

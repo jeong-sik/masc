@@ -29,7 +29,7 @@ val emit_synthetic_events : api_response -> (sse_event -> unit) -> unit
     These predicates distinguish *prelude / scheduling* events
     (which set [prefill_ms] in [Streaming_summary]) from
     *first-token* events (which set [ttft_ms]). The capture site
-    is [Complete_stream] §publish_summary. *)
+    is [Complete_stream_progress]. *)
 
 (** [true] when the SSE event represents the first generated
     content. That means a [ContentBlockDelta] carrying a

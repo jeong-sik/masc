@@ -28,7 +28,6 @@ let idle_labels =
   ; "streaming_heartbeat", Http_error.Streaming_heartbeat
   ; "streaming_substrate", Http_error.Streaming_substrate
   ; "streaming_done", Http_error.Streaming_done
-  ; "streaming_unknown", Http_error.Streaming_unknown
   ]
 
 let canonical_phases =
@@ -36,7 +35,7 @@ let canonical_phases =
   ; "http_operation", Http_error.Http_operation
   ; "non_streaming_body", Http_error.Non_streaming_body
   ; "stream_body", Http_error.Stream_body
-  ; "stream_idle:streaming_unknown", Http_error.Stream_idle Http_error.Streaming_unknown
+  ; "stream_idle:streaming_answer", Http_error.Stream_idle Http_error.Streaming_answer
   ; "provider_step", Http_error.Provider_step
   ; "wall_clock", Http_error.Wall_clock
   ; "capacity_backpressure", Http_error.Capacity_backpressure

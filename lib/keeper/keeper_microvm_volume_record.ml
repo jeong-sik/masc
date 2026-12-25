@@ -640,19 +640,29 @@ let copying ~base_path ~created_at ~source ~copy ~given_up ~at record =
 
 let copying_while_working record = { record with copy_while_working = true }
 
+type stopped_copy =
+  { copy : string
+  ; working_on : string
+  }
+
 let stopped_while_working ~base_path ~created_at record =
   match of_this_folder ~base_path record with
   | Some
       { workspace
-      ; used = Some { keeper_created_at; state = In_use; _ }
+      ; used = Some { volume; keeper_created_at; state = In_use }
       ; copying_to = Some copy
       ; copy_while_working = true
       ; removal = Settled
       ; _
       }
     when String.equal workspace (workspace_of ~base_path)
-         && String.equal keeper_created_at created_at -> Some copy
-  | Some _ | None -> None
+         && String.equal keeper_created_at created_at -> Some { copy; working_on = volume }
+  | Some
+      { used = Some { state = In_use | Making; _ } | None
+      ; removal = Settled | Unfinished
+      ; _
+      }
+  | None -> None
 ;;
 
 let copy_given_up =

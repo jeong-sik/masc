@@ -148,15 +148,16 @@ val http_base_url_setting : string
     where the base URL of the server comes from. *)
 
 val mcp_url_env_key : string
-val masc_http_base_url_opt : unit -> string option
-(** Return only an explicitly configured base URL, normalized by trimming
-    surrounding whitespace and trailing slashes: [transport.http_base_url] of
+val masc_http_base_url_opt : unit -> Public_base_url.t option
+(** Return only an explicitly configured base URL: [transport.http_base_url] of
     the runtime.toml the process loaded. The name is file-owned
     ({!Config_boot_overrides.declare_file_owned}), so once the loader has run a
     process variable of the same name is not read.  Unlike
     {!masc_http_base_url_result}, this never derives an identity from
     [MASC_HOST]/[MASC_HTTP_PORT]; listener admission must use the actual bind
-    configuration instead of re-reading potentially stale environment input. *)
+    configuration instead of re-reading potentially stale environment input.
+    Raises {!Config_error} for a text {!Public_base_url.parse} refuses, which
+    the loader of runtime.toml refuses first. *)
 
 val masc_http_base_url_result : unit -> (string, string) result
 

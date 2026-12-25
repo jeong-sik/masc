@@ -718,7 +718,8 @@ let test_request_authority_keeps_local_callbacks_local () =
         ~bind_host:"127.0.0.1"
         ~bind_port:55137
         ~https_port:None
-        ~explicit_base_url:(Some "https://masc.example.org")
+        ~explicit_base_url:
+          (Some (Result.get_ok (Public_base_url.parse "https://masc.example.org")))
     with
     | Ok policy -> Server_request_authority.projection_context policy
     | Error err ->

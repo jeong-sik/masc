@@ -271,6 +271,13 @@ let handle_shell_ir ctx ~(dispatch : Keeper_shell_tool_command.dispatch) ~defer 
   | Tool_analyze_image | Tool_read_image | Tool_generate_image | Tool_music_render -> None
 ;;
 
+(* The address people open, which the link to a published file starts with. *)
+let public_base () =
+  Option.map
+    (fun (base : Public_base_url.t) -> base.text)
+    (Env_config_core.masc_http_base_url_opt ())
+;;
+
 let handle_in_process ctx descriptor args =
   let name = descriptor.Keeper_tool_descriptor.internal_name in
   match descriptor.Keeper_tool_descriptor.runtime_handler with
@@ -349,10 +356,10 @@ let handle_in_process ctx descriptor args =
          ~args ())
   | Tool_artifact_draft ->
     Some (Keeper_artifact_draft.handle ~base_path:ctx.config.base_path
-      ~public_base:(Env_config_core.masc_http_base_url_opt ()) ~keeper:ctx.meta.name ~args ())
+      ~public_base:(public_base ()) ~keeper:ctx.meta.name ~args ())
   | Tool_artifact_publish ->
     Some (Keeper_artifact_publish.handle ~base_path:ctx.config.base_path
-      ~public_base:(Env_config_core.masc_http_base_url_opt ()) ~author:ctx.meta.name ~args)
+      ~public_base:(public_base ()) ~author:ctx.meta.name ~args)
   | Tool_skill_publish ->
     Some
       (Keeper_skill_publish.handle

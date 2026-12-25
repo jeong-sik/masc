@@ -45,7 +45,6 @@ type trust_policy =
 type trust_policy_error =
   | Malformed_bind_authority
   | Malformed_tls_authority
-  | Malformed_explicit_base_url
 
 type classification =
   | Missing
@@ -67,8 +66,6 @@ let scheme_to_string = Http_origin.scheme_to_string
 let trust_policy_error_to_string = function
   | Malformed_bind_authority -> "configured HTTP bind authority is malformed"
   | Malformed_tls_authority -> "configured HTTPS listener authority is malformed"
-  | Malformed_explicit_base_url ->
-    "configured HTTP base URL is not a valid HTTP(S) trusted identity"
 ;;
 
 let rendered_host host =
@@ -132,28 +129,11 @@ let configured_identity_matches (configured : trusted_identity) request_authorit
           && Host_address.is_loopback_host request_authority.host))
 ;;
 
-let explicit_identity_of_base_url raw =
-  if not (String.equal raw (String.trim raw))
-  then None
-  else
-    let uri = Uri.of_string raw in
-    match
-      Option.bind (Uri.scheme uri) Http_origin.scheme_of_string,
-      Uri.userinfo uri,
-      Uri.host uri,
-      Uri.fragment uri,
-      Uri.query uri
-    with
-    | Some scheme, None, Some host, None, [] ->
-      Option.map
-        (fun authority -> ({ authority; scheme } : trusted_identity))
-        (host_port_of_parts ~host ~port:(Uri.port uri))
-    | Some _, None, Some _, None, _ :: _
-    | Some _, None, Some _, Some _, _
-    | Some _, Some _, _, _, _
-    | Some _, None, None, _, _
-    | None, _, _, _, _ ->
-      None
+let identity_of_base_url
+      { Public_base_url.origin = { Http_origin.authority; scheme }; text = _ }
+  : trusted_identity
+  =
+  { authority; scheme }
 ;;
 
 let make_trust_policy ~bind_host ~bind_port ~https_port ~explicit_base_url :
@@ -182,19 +162,12 @@ let make_trust_policy ~bind_host ~bind_port ~https_port ~explicit_base_url :
      with
      | Error _ as error -> error
      | Ok configured_tls ->
-       (match explicit_base_url with
-        | None ->
-          Ok { configured_bind; configured_tls; explicit_trusted_host = None; listener_scope }
-        | Some raw ->
-          (match explicit_identity_of_base_url raw with
-           | None -> Error Malformed_explicit_base_url
-           | Some explicit_trusted_host ->
-             Ok
-               { configured_bind
-               ; configured_tls
-               ; explicit_trusted_host = Some explicit_trusted_host
-               ; listener_scope
-               })))
+       Ok
+         { configured_bind
+         ; configured_tls
+         ; explicit_trusted_host = Option.map identity_of_base_url explicit_base_url
+         ; listener_scope
+         })
 ;;
 
 let projection_context (trust_policy : trust_policy) : authority =

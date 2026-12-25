@@ -669,7 +669,7 @@ module Otel = struct
       in
       let scheme = String.sub url 0 scheme_end |> String.lowercase_ascii in
       let origin_suffix = String.sub url scheme_end (origin_end - scheme_end) in
-      Public_base_url.is_http_origin (scheme ^ origin_suffix)
+      Result.is_ok (Public_base_url.parse (scheme ^ origin_suffix))
     | Some _ | None -> false
   ;;
 

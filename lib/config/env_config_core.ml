@@ -316,9 +316,20 @@ let http_base_url_toml_key = "transport.http_base_url"
 let http_base_url_setting = Printf.sprintf "%s of runtime.toml" http_base_url_toml_key
 let mcp_url_env_key = "MASC_URL"
 
-let rec masc_http_base_url_result () =
+(* The loader refuses a runtime.toml whose value is not such an address, so
+   only a value that did not pass it raises. *)
+let masc_http_base_url_opt () =
+  match raw_value_opt http_base_url_name |> String_util.option_trim with
+  | None -> None
+  | Some text ->
+    (match Public_base_url.parse text with
+     | Ok base -> Some base
+     | Error reason ->
+       raise (Config_error (Printf.sprintf "%s: %s" http_base_url_setting reason)))
+
+let masc_http_base_url_result () =
   match masc_http_base_url_opt () with
-  | Some base -> Ok base
+  | Some base -> Ok base.Public_base_url.text
   | None ->
       let host =
         match masc_host_opt () with
@@ -336,11 +347,6 @@ let rec masc_http_base_url_result () =
              Host_address.(url_host_to_string (url_host_of_string host))
              (masc_http_port ()))
         host
-
-and masc_http_base_url_opt () =
-  raw_value_opt http_base_url_name
-  |> String_util.option_trim
-  |> Option.map strip_trailing_slashes
 
 (** {1 Core Path / Storage} *)
 

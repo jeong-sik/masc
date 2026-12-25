@@ -89,11 +89,10 @@ let origin_of_authority (authority : Server_request_authority.authority) =
 
 let configured_https_base_url () =
   match Env_config_core.masc_http_base_url_opt () with
-  | None -> None
-  | Some base_url ->
-    (match Server_request_authority.parse_serialized_origin base_url with
-     | Ok { Http_origin.scheme = Http_origin.Https; _ } -> Some base_url
-     | Ok { Http_origin.scheme = Http_origin.Http; _ } | Error `Malformed -> None)
+  | Some { Public_base_url.text; origin = { Http_origin.scheme = Http_origin.Https; _ } } ->
+    Some text
+  | Some { Public_base_url.origin = { Http_origin.scheme = Http_origin.Http; _ }; _ } | None ->
+    None
 ;;
 
 let https_redirect_uri ?request_authority () =
@@ -131,7 +130,7 @@ let server_origin ?request_authority () =
     Ok (origin_of_authority authority)
   | Some _ | None ->
     (match Env_config_core.masc_http_base_url_opt () with
-     | Some base_url -> Ok base_url
+     | Some base_url -> Ok base_url.Public_base_url.text
      | None ->
        (* Zero-config local launch: when transport.http_base_url is unset and MASC_HOST
           is unset or a wildcard bind (0.0.0.0 / ::), fall back to the local
@@ -159,10 +158,13 @@ type client_metadata = { client_id : string; redirect_uris : string list }
 
 let client_metadata () =
   if not (Settings.cimd_enabled.read ()) then None
-  else Option.bind (Env_config_core.masc_http_base_url_opt ()) (fun base_url ->
-    match Server_request_authority.parse_serialized_origin base_url with
-    | Ok ({ Http_origin.scheme = Http_origin.Https; authority } as origin)
-      when authority.port <> Some 0 && Server_request_authority.is_public_dns_host authority.host ->
+  else
+    match Env_config_core.masc_http_base_url_opt () with
+    | Some
+        { Public_base_url.text = base_url
+        ; origin = ({ Http_origin.scheme = Http_origin.Https; authority } as origin)
+        }
+      when Server_request_authority.is_public_dns_host authority.host ->
       let public = Server_request_authority.serialized_origin_to_string origin in
       let callback_path = callback_path () in
       let local =
@@ -181,8 +183,8 @@ let client_metadata () =
         { client_id = public ^ client_metadata_path ()
         ; redirect_uris = List.map (fun origin -> origin ^ callback_path) origins @ local
         }
-    | Ok { Http_origin.scheme = (Http_origin.Http | Http_origin.Https); _ }
-    | Error `Malformed -> None)
+    | Some { Public_base_url.origin = { Http_origin.scheme = Http_origin.Http | Http_origin.Https; _ }; _ }
+    | None -> None
 ;;
 
 let client_metadata_json () =

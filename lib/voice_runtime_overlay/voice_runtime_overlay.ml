@@ -224,7 +224,7 @@ let normalize_base_url value = Host_address.trim_trailing_slashes (String.trim v
    had this as its only caller. *)
 let default_session_base_url () =
   match Env_config_core.masc_http_base_url_opt () with
-  | Some base_url -> normalize_base_url base_url
+  | Some base_url -> normalize_base_url base_url.Public_base_url.text
   | None ->
     Printf.sprintf
       "http://%s:%s"

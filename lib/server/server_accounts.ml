@@ -545,9 +545,6 @@ let run
          zone)
   in
   let initial_table = build_table ~transport_sw:sw in
-  (* Read before [make_http_config], which writes the address the listener
-     binds into this variable when the operator left it unset: after it, a
-     base URL of the operator and that address read the same. *)
   let operator_base_url = Env_config_core.masc_http_base_url_opt () in
   let config = Server_bootstrap_http.make_http_config ~address ~port in
   let* https =
@@ -586,7 +583,7 @@ let run
            ~bind_host:config.host
            ~bind_port:config.port
            ~https_port
-           ~explicit_base_url:(Env_config_core.masc_http_base_url_opt ()))
+           ~explicit_base_url:operator_base_url)
     in
     let* () =
       match

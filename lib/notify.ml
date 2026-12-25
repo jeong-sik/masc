@@ -71,7 +71,7 @@ let sanitize_notification_text s =
    operator configured none (Server_bootstrap_http). *)
 let dashboard_url screen =
   Option.map
-    (fun base_url -> base_url ^ Dashboard_link.path screen)
+    (fun base_url -> base_url.Public_base_url.text ^ Dashboard_link.path screen)
     (Env_config_core.masc_http_base_url_opt ())
 
 (* terminal-notifier reads its options as macOS user defaults, which parse a

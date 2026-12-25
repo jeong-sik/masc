@@ -517,11 +517,16 @@ let test_stops_when_the_accounts_were_turned_off () =
 (* The folder the engine reads definitions from holds one the authorization
    log names as a Person Keeper, one it names as an Operator Keeper, and one
    it does not name. The boot lists the folder but does not judge the names
-   in it, so none of them stops it; the case keeps that stop from coming back. The base URL names no
-   HTTP identity, so the boot stops at the trust policy, a step after the
-   Keeper checks and before the engine starts. *)
+   in it, so none of them stops it; the case keeps that stop from coming back.
+   The base URL is on another origin than the redirect of the login client, so
+   the boot stops there, a step after the Keeper checks and before the engine
+   starts. *)
 let test_keeper_definitions_do_not_stop_the_boot () =
-  with_installation (fun env { base; config = _; store; multi_account } ->
+  Unix.putenv github_secret_env "secret-of-the-case";
+  with_installation
+    ~auth_config:
+      (with_github_client ~redirect_uri:https_redirect ~client_secret_env:github_secret_env)
+    (fun env { base; config = _; store; multi_account } ->
     let ok_exn = function
       | Ok v -> v
       | Error _ -> Alcotest.fail "fixture authz value refused"
@@ -606,10 +611,10 @@ let test_keeper_definitions_do_not_stop_the_boot () =
      | Ok () -> ()
      | Error e -> Alcotest.fail (Authz_keeper.error_detail e));
     write_file (Filename.concat folder "stray.toml") "[keeper]\n";
-    Config_boot_overrides.set Env_config_core.http_base_url_name "ftp://127.0.0.1";
+    Config_boot_overrides.set Env_config_core.http_base_url_name "https://other.example";
     Alcotest.(check string)
       "named Person and Operator definitions and an unnamed one pass the Keeper checks"
-      "trust policy refused"
+      "github redirect on https://masc.example, the base URL is on https://other.example"
       (boot_outcome env ~port:(free_port ()) multi_account))
 ;;
 
@@ -850,13 +855,15 @@ let redirect_check_label = function
   | Error refusal -> refusal_label (Server_accounts.Login_client_refused refusal)
 ;;
 
+let base_url_of text = Result.get_ok (Public_base_url.parse text)
+
 let test_keeper_slack_login_clients () =
   let module Login = Server_account_login in
   let callback = Slack_link_routes.callback_path in
   let origin = "https://masc.example" in
   let base_url =
     match Server_request_authority.make_trust_policy ~bind_host:"127.0.0.1" ~bind_port:8935
-            ~https_port:None ~explicit_base_url:(Some origin) with
+            ~https_port:None ~explicit_base_url:(Some (base_url_of origin)) with
     | Ok policy -> Some (Server_request_authority.projection_context policy)
     | Error error -> Alcotest.fail (Server_request_authority.trust_policy_error_to_string error)
   in
@@ -902,7 +909,7 @@ let test_reads_a_redirect_as_it_is_written () =
         ~bind_host:"127.0.0.1"
         ~bind_port:8935
         ~https_port:None
-        ~explicit_base_url:(Some "https://masc.example")
+        ~explicit_base_url:(Some (base_url_of "https://masc.example"))
     with
     | Ok policy -> Some (Server_request_authority.projection_context policy)
     | Error error -> Alcotest.fail (Server_request_authority.trust_policy_error_to_string error)
@@ -1011,7 +1018,7 @@ let test_compares_a_redirect_with_the_base_url () =
                 ~bind_host:"127.0.0.1"
                 ~bind_port:8935
                 ~https_port:None
-                ~explicit_base_url
+                ~explicit_base_url:(Option.map base_url_of explicit_base_url)
             with
             | Ok policy -> Server_request_authority.projection_context policy
             | Error error ->
@@ -1097,7 +1104,9 @@ let test_the_listener_writes_no_base_url () =
   Alcotest.(check (option string))
     "the getter sees no base URL"
     None
-    (Env_config_core.masc_http_base_url_opt ())
+    (Option.map
+       (fun (base : Public_base_url.t) -> base.text)
+       (Env_config_core.masc_http_base_url_opt ()))
 ;;
 
 let test_stops_on_an_http_mode_outside_its_vocabulary () =
@@ -1155,20 +1164,24 @@ let test_stops_when_the_port_cannot_be_announced () =
     Alcotest.(check (option int)) "no port is recorded" None (recorded_port ~base))
 ;;
 
-(* The base URL of the process names no HTTP(S) identity, so the trust policy
-   is refused after the port bound. The boot stops before it announces: a
-   command that reads the announcement reads a server that goes on to serve.
-   The kernel is asked while the lease is still held, because the release of
-   the lease withdraws an announcement. *)
-let test_stops_before_it_announces_when_the_trust_policy_refuses () =
-  with_installation (fun env { base; config = _; store = _; multi_account } ->
-    Config_boot_overrides.set Env_config_core.http_base_url_name "ftp://127.0.0.1";
+(* The redirect of the login client is compared with the base URL after the
+   port bound. The boot stops before it announces: a command that reads the
+   announcement reads a server that goes on to serve. The kernel is asked
+   while the lease is still held, because the release of the lease withdraws
+   an announcement. *)
+let test_stops_before_it_announces_when_a_redirect_is_refused () =
+  Unix.putenv github_secret_env "secret-of-the-case";
+  with_installation
+    ~auth_config:
+      (with_github_client ~redirect_uri:https_redirect ~client_secret_env:github_secret_env)
+  @@ fun env { base; config = _; store = _; multi_account } ->
+    Config_boot_overrides.set Env_config_core.http_base_url_name "https://other.example";
     let port = free_port () in
     with_lease multi_account
     @@ fun lease ->
     Alcotest.(check string)
-      "the boot under a base URL that names no HTTP identity"
-      "trust policy refused"
+      "the boot under a base URL on another origin"
+      "github redirect on https://masc.example, the base URL is on https://other.example"
       (boot_outcome_under lease env ~port multi_account);
     (match
        Server_startup_takeover.account_server_port_holder
@@ -1181,7 +1194,7 @@ let test_stops_before_it_announces_when_the_trust_policy_refuses () =
        Alcotest.failf "pid %d holds the announcement of the port of a boot that stopped" pid
      | Error rejection ->
        Alcotest.fail (Server_startup_takeover.base_path_lock_rejection_to_string rejection));
-    Alcotest.(check (option int)) "no port is recorded" None (recorded_port ~base))
+    Alcotest.(check (option int)) "no port is recorded" None (recorded_port ~base)
 ;;
 
 let json_of label body =
@@ -1954,7 +1967,7 @@ let test_login_preflight_reports_structured_reasons_without_secrets () =
         ~bind_host:"127.0.0.1"
         ~bind_port:8935
         ~https_port:None
-        ~explicit_base_url:(Some "https://masc.example")
+        ~explicit_base_url:(Some (base_url_of "https://masc.example"))
     with
     | Ok policy -> Some (Server_request_authority.projection_context policy)
     | Error error -> Alcotest.fail (Server_request_authority.trust_policy_error_to_string error)
@@ -2186,7 +2199,7 @@ let test_judges_the_login_clients_as_the_boot_does () =
       Server_account_login.judge_boot
         ~base_path:base
         ~getenv
-        ~operator_base_url
+        ~operator_base_url:(Option.map base_url_of operator_base_url)
         ~bind_host:"127.0.0.1"
         ~bind_port:judged_port
     with
@@ -2197,7 +2210,7 @@ let test_judges_the_login_clients_as_the_boot_does () =
       refusal_label (Server_accounts.Login_client_refused refusal)
     | Error
         (Server_account_login.Trust_policy_refused
-           (_ : Server_request_authority.trust_policy_error)) -> "base URL refused"
+           (_ : Server_request_authority.trust_policy_error)) -> "trust policy refused"
   in
   let judged ?getenv ?operator_base_url auth_config =
     with_installation
@@ -2229,10 +2242,6 @@ let test_judges_the_login_clients_as_the_boot_does () =
     "the base URL is another workspace's"
     "github redirect on https://masc.example, the base URL is on https://other.example"
     (judged ~getenv:secret ~operator_base_url:"https://other.example" github_client);
-  Alcotest.(check string)
-    "the base URL is not an origin"
-    "base URL refused"
-    (judged ~getenv:secret ~operator_base_url:"not a url" github_client);
   (* The installation is judged on its config.json when it is made, so the
      file the boot does not read is written after that. *)
   Alcotest.(check string)
@@ -2308,9 +2317,9 @@ let () =
             `Quick
             test_stops_when_the_port_cannot_be_announced
         ; Alcotest.test_case
-            "the boot stops before it announces when the trust policy refuses"
+            "the boot stops before it announces when a redirect is refused"
             `Quick
-            test_stops_before_it_announces_when_the_trust_policy_refuses
+            test_stops_before_it_announces_when_a_redirect_is_refused
         ; Alcotest.test_case
             "a redirect is read as it is written"
             `Quick

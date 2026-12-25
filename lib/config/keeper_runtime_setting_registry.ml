@@ -1302,18 +1302,13 @@ let all =
        names its own; the variable stays a per-launch override. *)
     setting
       ~meaning:(fun text ->
-        (* Judged as the getter reads it: trimmed, trailing slashes gone. The
-           value is not echoed, since a refused URL can carry a password. *)
-        if Public_base_url.is_http_origin
-             (Env_config_core.strip_trailing_slashes (String.trim text))
-        then Ok ()
-        else
-          Error
-            "expected an http(s) origin with a host and no user, path, query or \
-             fragment, such as https://masc.example.com")
+        Result.map (fun (_ : Public_base_url.t) -> ()) (Public_base_url.parse text))
       ~effective:
         (Reader
-           (fun () -> display_string_option (Env_config_core.masc_http_base_url_opt ())))
+           (fun () ->
+              Env_config_core.masc_http_base_url_opt ()
+              |> Option.map (fun (base : Public_base_url.t) -> base.text)
+              |> display_string_option))
       ~env_name:Env_config_core.http_base_url_name
       ~exposure:(Toml_only Env_config_core.http_base_url_toml_key)
       ~value_kind:String

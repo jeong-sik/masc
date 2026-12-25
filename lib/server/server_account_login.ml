@@ -429,10 +429,9 @@ let redirects_on_the_server ~base_url { google; github; slack } =
 let redirects_on_the_operator_base_url ~operator_base_url ~trust_policy clients =
   redirects_on_the_server
     ~base_url:
-      (* [Server_bootstrap_http.make_http_config] keeps a base URL that is
-         set, so the identity the policy projects is the operator's. *)
       (Option.map
-         (fun (_ : string) -> Server_request_authority.projection_context trust_policy)
+         (fun (_ : Public_base_url.t) ->
+            Server_request_authority.projection_context trust_policy)
          operator_base_url)
     clients
 ;;

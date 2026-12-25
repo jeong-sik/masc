@@ -21,16 +21,9 @@ val max_name_length : int
 
 (** Why no invite link can be built: without a public http(s) base URL there
     is no link to hand on. *)
-type readiness_gap =
-  | No_public_base_url
-  | Public_base_url_not_http
+type readiness_gap = No_public_base_url
 
 val readiness_gap_to_string : readiness_gap -> string
-
-val is_http_public_base_url : string -> bool
-(** Whether a configured [transport.http_base_url] is a plain [http://] or
-    [https://] origin of printable ASCII with a host, an optional valid port,
-    and no userinfo, path, query, or fragment. *)
 
 val play_path : string
 (** [/play]: the page a person opens the link in. *)

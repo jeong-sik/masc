@@ -22,18 +22,13 @@ module Name = struct
   let to_string name = name
 end
 
-type readiness_gap =
-  | No_public_base_url
-  | Public_base_url_not_http
+type readiness_gap = No_public_base_url
 
 let readiness_gap_to_string = function
   | No_public_base_url -> "no_public_base_url"
-  | Public_base_url_not_http -> "public_base_url_not_http"
 
 let play_path = "/play"
 let agent_guide_path = play_path ^ "/agent.md"
-
-let is_http_public_base_url = Public_base_url.is_http_origin
 
 (* A keeper's credential lives at its name through [Common.safe_filename],
    which lowercases, and keeper names may hold capitals. "Minsu" and "minsu"

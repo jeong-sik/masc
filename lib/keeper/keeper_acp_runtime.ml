@@ -529,7 +529,7 @@ let run_without_lifecycle
             (Keeper_acp_rollover.prefer_handoff_for_start ~planned_fresh_rollover
                ~force_fresh_retry)
       in
-      let+ () = require_task_message range.messages in
+      let+ () = require_task_message (Start_range.messages range) in
       Open_session.Start range, []
     | Some session_id ->
       let* messages = project_source prepared.messages in

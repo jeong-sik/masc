@@ -39,14 +39,10 @@ type turn =
         option
   }
 
-type t =
-  { messages : Agent_core.Types.message list
-  ; prefer_handoff : bool
-  ; on_ledger : Keeper_acp_start_ledger.sent_start option
-        (** What the ledger needs to keep the agent's count for this range.
-            [None] for a range of the handoff list, which has no place in the
-            history, and for a sessionless input. *)
-  }
+type t
+(** A range, and the list it was cut from. *)
+
+val messages : t -> Agent_core.Types.message list
 
 val choose : turn -> prefer_handoff:bool -> (t, Agent_core.Error.t) result
 (** [prefer_handoff] is that of {!Keeper_acp_start_list.load}. *)
@@ -54,7 +50,9 @@ val choose : turn -> prefer_handoff:bool -> (t, Agent_core.Error.t) result
 type opening =
   { message : Keeper_acp_prompt.start
   ; on_ledger : Keeper_acp_start_ledger.sent_start option
-        (** Of the range that [message] carries. *)
+        (** What the ledger needs to keep the agent's count for the range that
+            [message] carries. [None] for a range of the handoff list, which
+            has no place in the history, and for a sessionless input. *)
   }
 
 val open_with
@@ -63,5 +61,5 @@ val open_with
   -> use_meta_append:bool
   -> t
   -> (opening, Agent_core.Error.t Keeper_acp_start_fit.failure) result
-(** A shorter range is taken from the same list. [reduce_previous] and
+(** A shorter range is cut from the list that [choose] read. [reduce_previous] and
     [use_meta_append] are those of {!Keeper_acp_prompt.start}. *)

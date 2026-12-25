@@ -53,7 +53,7 @@ type opened =
   ; prompt : string
   ; sent : Keeper_official_client_host.transmitted_model_input
   ; on_ledger : Keeper_acp_start_ledger.sent_start option
-        (** As in {!Keeper_acp_start_range.t}. [None] for a session that went
+        (** As in {!Keeper_acp_start_range.opening}. [None] for a session that went
             on: it was sent no range. *)
   }
 

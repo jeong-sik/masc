@@ -31,17 +31,6 @@ type turn =
         option
   }
 
-type t =
-  { messages : Agent_core.Types.message list
-  ; prefer_handoff : bool
-  ; on_ledger : Keeper_acp_start_ledger.sent_start option
-  }
-
-type opening =
-  { message : Keeper_acp_prompt.start
-  ; on_ledger : Keeper_acp_start_ledger.sent_start option
-  }
-
 (* Only history enters the range projection. Each cut reserves the results in
    the form that the same run will append afterwards. *)
 let reserved_bytes { prepared; goal; carrier; _ } =
@@ -110,18 +99,12 @@ let places_in_handoff (turn : turn) handoff =
   }
 ;;
 
-(* [history_budget], when given, is the history the opening message may carry
-   under the bytes its host keeps whole ([Keeper_acp_start_fit]). The window
-   rule's capacity still bounds the range. The window reserve stays, so the
-   range holds at most [history_budget] bytes under the measure the cut counts
-   in. *)
-let cut ?history_budget ~prefer_handoff (turn : turn) =
-  let reserved_bytes = reserved_bytes turn in
-  let capacity_bytes =
-    match history_budget with
-    | None -> turn.capacity_bytes
-    | Some budget -> Int.min turn.capacity_bytes (reserved_bytes + budget)
-  in
+type source =
+  { list : Start_list.t
+  ; places : places
+  }
+
+let read_source (turn : turn) ~prefer_handoff =
   let list =
     Start_list.load
       ~keepers_dir:turn.keepers_dir
@@ -135,6 +118,29 @@ let cut ?history_budget ~prefer_handoff (turn : turn) =
     match list with
     | From_turn messages -> places_in_turn turn messages
     | From_handoff handoff -> places_in_handoff turn handoff
+  in
+  { list; places }
+;;
+
+type t =
+  { source : source
+  ; messages : Agent_core.Types.message list
+  ; on_ledger : Keeper_acp_start_ledger.sent_start option
+  }
+
+let messages t = t.messages
+
+(* [history_budget], when given, is the history the opening message may carry
+   under the bytes its host keeps whole ([Keeper_acp_start_fit]). The window
+   rule's capacity still bounds the range. The window reserve stays, so the
+   range holds at most [history_budget] bytes under the measure the cut counts
+   in. *)
+let cut ?history_budget (turn : turn) ({ list; places } as source) =
+  let reserved_bytes = reserved_bytes turn in
+  let capacity_bytes =
+    match history_budget with
+    | None -> turn.capacity_bytes
+    | Some budget -> Int.min turn.capacity_bytes (reserved_bytes + budget)
   in
   let on_ledger = ref None in
   let on_carried_front front ~transmitted_bytes ~place =
@@ -166,17 +172,22 @@ let cut ?history_budget ~prefer_handoff (turn : turn) =
       ~finish:turn.project_source
       (Start_list.messages list)
   in
-  { messages; prefer_handoff; on_ledger = !on_ledger }
+  { source; messages; on_ledger = !on_ledger }
 ;;
 
-let choose turn ~prefer_handoff = cut ~prefer_handoff turn
+let choose turn ~prefer_handoff = cut turn (read_source turn ~prefer_handoff)
+
+type opening =
+  { message : Keeper_acp_prompt.start
+  ; on_ledger : Keeper_acp_start_ledger.sent_start option
+  }
 
 let open_with (turn : turn) ~reduce_previous ~use_meta_append (chosen : t) =
   (* The fit sends the last range it asked for, or [chosen] when it asked for
      none. *)
   let sent = ref chosen in
   let project_within ~history_budget =
-    match cut ~history_budget ~prefer_handoff:chosen.prefer_handoff turn with
+    match cut ~history_budget turn chosen.source with
     | Ok shorter ->
       sent := shorter;
       Ok shorter.messages

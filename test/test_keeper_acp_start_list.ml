@@ -201,6 +201,92 @@ let test_a_tail_takes_the_stored_turns_the_whole_history_lacks () =
       (texts (Start_list.messages start))
 ;;
 
+(* Larger than one message that Antigravity keeps whole. *)
+let long_history =
+  List.init 360 (fun index ->
+    said
+      (if index mod 2 = 0 then Types.User else Types.Assistant)
+      (Printf.sprintf "message %d %s" index (String.make 1_000 'x')))
+;;
+
+(* The ledger keeps the agent's count for the range it was sent. A start that
+   was cut again after the first choice sends the shorter one. *)
+let test_the_ledger_gets_the_range_that_was_sent () =
+  Eio_main.run
+  @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  Fun.protect ~finally:Fs_compat.clear_fs
+  @@ fun () ->
+  with_rows []
+  @@ fun dir ->
+  let runtime_id = "acp-start-list.agy" in
+  let (_ : Keeper_client_tool_outbox.snapshot), carrier =
+    Keeper_client_tool_outbox.run_carrier ~base_path:dir ~keeper_name:keeper_id
+      ~artifact_reader_available:false ~viewer:Unowned_only ~read_media:None
+    |> Keeper_client_tool_outbox.run_carrier_load
+    |> Result.fold ~ok:Fun.id ~error:fail
+  in
+  let turn : Keeper_acp_start_range.turn =
+    { keeper_name = keeper_id
+    ; keepers_dir = dir
+    ; base_path = dir
+    ; runtime_id
+    ; driver = Runtime_acp_driver.Antigravity
+    ; input_source = Keeper_request_source.Keeper_history { trace_id = keeper_id }
+    ; input_limit =
+        Result.get_ok
+          (Agent_core.Llm_provider.Input_budget.of_agent_window
+             ~model_id:runtime_id
+             ~max_context_tokens:400_000)
+    ; initial_messages = long_history
+    ; prepared =
+        { messages = long_history
+        ; system_prompt = "System prompt."
+        ; start_context = ""
+        ; composed_context = None
+        ; turn_observation = None
+        ; tools = []
+        ; reasoning_effort = None
+        }
+    ; goal = "go on"
+    ; carrier
+    ; history_front = Keeper_turn_history.starts_whole
+    ; turn_start = Keeper_carried_front.Turn_boundary { end_atom = 0 }
+    ; carried_front_seed = None
+    ; librarian_front = None
+    ; argument_source = None
+    ; capacity_bytes = Keeper_acp_compaction.unbounded_start_capacity_bytes
+    ; unbounded_capacity_bytes = Keeper_acp_compaction.unbounded_start_capacity_bytes
+    ; project_source = Result.ok
+    ; on_window = None
+    ; on_front = None
+    }
+  in
+  let chosen =
+    match Keeper_acp_start_range.choose turn ~prefer_handoff:false with
+    | Ok chosen -> chosen
+    | Error error -> fail (Agent_core.Error.to_string error)
+  in
+  check int "the window takes the whole history" (List.length long_history)
+    (List.length (Keeper_acp_start_range.messages chosen));
+  match
+    Keeper_acp_start_range.open_with turn
+      ~reduce_previous:(fun () -> false)
+      ~use_meta_append:true
+      chosen
+  with
+  | Error (Keeper_acp_start_fit.Over _) -> fail "no range fitted one message"
+  | Error (Keeper_acp_start_fit.Failed error) -> fail (Agent_core.Error.to_string error)
+  | Ok { on_ledger = None; message = _ } -> fail "a range of the history has a place in it"
+  | Ok { on_ledger = Some { place; openings = _ }; message } ->
+    let sent = texts message.messages in
+    check bool "the message carries less than the window took" true
+      (List.length sent < List.length long_history);
+    check (list string) "the ledger's place is where the sent range starts"
+      (texts (List.drop place.message long_history))
+      sent
+;;
+
 let () =
   run
     "keeper_acp_start_list"
@@ -213,6 +299,10 @@ let () =
             test_other_starts_send_the_turns_list
         ; test_case "a tail takes the stored turns the whole history lacks" `Quick
             test_a_tail_takes_the_stored_turns_the_whole_history_lacks
+        ] )
+    ; ( "opening message"
+      , [ test_case "the ledger gets the range that was sent" `Quick
+            test_the_ledger_gets_the_range_that_was_sent
         ] )
     ]
 ;;

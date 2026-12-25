@@ -1043,6 +1043,25 @@ let test_wiki_page_embeds_media_refs_and_lint () = with_base (fun base_path ->
     [ Masc.Wiki_lint.Broken_media_embed_kind; Broken_artifact_embed_kind; Invalid_embed_kind
     ; Unsupported_embed_kind ])
 
+(* Every list, search and read of the wiki leaves out a page over the limit.
+   A save that would make one is refused, and the page stays as it was. *)
+let test_a_wiki_save_over_the_page_limit_is_refused () = with_base (fun base_path ->
+  let config = Masc.Workspace.default_config base_path in
+  let put fields =
+    Server_dashboard_http_wiki.put_page_json ~config ~actor:"tester" ~slug:"long-note"
+      ~body_str:(Yojson.Safe.to_string (`Assoc fields)) () in
+  (match put [ "title", `String "Long note"; "summary", `String "wiki size fixture";
+               "source", `String "observation"; "body", `String "first body" ] with
+   | Ok _ -> ()
+   | Error (_, error) -> Alcotest.fail ("wiki PUT failed: " ^ Yojson.Safe.to_string error));
+  (match put [ "expected_revision", `Int 1;
+               "body", `String (String.make Masc.Wiki_page.max_page_bytes 'x') ] with
+   | Error _ -> ()
+   | Ok _ -> Alcotest.fail "a page that no reader opens was answered as saved");
+  match Masc.Wiki_detail_page.read ~base_path ~slug:"long-note" with
+  | Ok page -> Alcotest.(check int) "the earlier revision is still served" 1 page.fm.revision
+  | Error error -> Alcotest.fail (Masc.Wiki_detail_page.error_message error))
+
 (* The dashboard resolves these addresses to the artifact detail route:
    dashboard/src/routes/router.test.ts spells the same strings. *)
 let test_link_addresses_the_artifact_detail_route () =
@@ -1120,7 +1139,9 @@ let () = Eio_main.run (fun _ ->
         test_catalog_settled_cache_hit_and_tamper_invalidation;
       Alcotest.test_case "extract media refs from Markdown and HTML" `Quick test_extract_media_refs_markdown_and_html;
       Alcotest.test_case "Artifact exists error fidelity and HTTP/Keeper media refs projection" `Quick test_exists_and_http_projection;
-      Alcotest.test_case "wiki page embeds, media_refs, backlinks and embed lint" `Quick test_wiki_page_embeds_media_refs_and_lint];
+      Alcotest.test_case "wiki page embeds, media_refs, backlinks and embed lint" `Quick test_wiki_page_embeds_media_refs_and_lint;
+      Alcotest.test_case "a wiki save over the page limit is refused" `Quick
+        test_a_wiki_save_over_the_page_limit_is_refused];
      "external sharing", [
       Alcotest.test_case "publication and sharing notify their readers" `Quick test_publication_and_sharing_notify;
       Alcotest.test_case "concurrent requests and later replay" `Quick test_share_transactions;

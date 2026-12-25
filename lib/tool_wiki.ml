@@ -63,7 +63,7 @@ type context = {
    one every other tool in the request reads. *)
 let wiki_root ~base_path = Config_dir_resolver.wiki_dir ~base_path
 
-let max_page_bytes = 512 * 1024
+let max_page_bytes = Wiki_page.max_page_bytes
 
 let read_fd_bounded ~max_bytes fd =
   let ic = Unix.in_channel_of_descr fd in
@@ -512,11 +512,11 @@ let announce_page_saved ~page ~revision =
 let media_refs_of_body ~base_path body =
   Wiki_link.page_media_references body |> Workspace_media.check_references ~base_path
 
-let write_page ~tool_name ~start_time ctx ~path ~content ~body ~action ~revision ~page
-    ~(author : Line.t) ~(note : Line.t) ~written
+let write_page ~tool_name ~start_time ctx ~path ~(content : Wiki_page.rendered) ~body ~action
+    ~revision ~page ~(author : Line.t) ~(note : Line.t) ~written
   : Tool_result.result
   =
-  match Fs_compat.save_file_atomic_strict_staged path content with
+  match Fs_compat.save_file_atomic_strict_staged path (content :> string) with
   | Error failure ->
     (match failure.Fs_compat.stage with
      | Fs_compat.After_rename ->
@@ -797,23 +797,17 @@ let handle_create ~can_read_artifact_blob ~tool_name ~start_time ctx args : Tool
                    page)
             | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
               let day = today () in
-              let content =
-                render_page
-                  ~preserve_exact_body
-                  { title; summary; source; author; created = day; revision = 1; tags }
-                  ~updated:day ~body
-              in
-              if preserve_exact_body && String.length content > max_page_bytes
-              then
-                workflow_err ~tool_name ~start_time
-                  (sprintf
-                     "rendered wiki page exceeds %d-byte limit (%d bytes)"
-                     max_page_bytes
-                     (String.length content))
-              else
-                write_page ~tool_name ~start_time ctx ~path ~content ~body
-                  ~action:Wiki_journal.Created ~revision:1 ~page ~author ~note:log_note
-                  ~written:(sprintf "Created wiki page %s at revision 1: %s" page path)
+              (match
+                 render_page
+                   ~preserve_exact_body
+                   { title; summary; source; author; created = day; revision = 1; tags }
+                   ~updated:day ~body
+               with
+               | Error message -> workflow_err ~tool_name ~start_time message
+               | Ok content ->
+                 write_page ~tool_name ~start_time ctx ~path ~content ~body
+                   ~action:Wiki_journal.Created ~revision:1 ~page ~author ~note:log_note
+                   ~written:(sprintf "Created wiki page %s at revision 1: %s" page path))
             | exception Unix.Unix_error (error, operation, _) ->
               runtime_err ~tool_name ~start_time
                 (sprintf "Wiki page error: %s: %s" operation (Unix.error_message error)))))
@@ -922,30 +916,24 @@ let handle_update ~can_read_artifact_blob ~tool_name ~start_time ctx args : Tool
                      ~current_revision:current.revision ~body:(page_body content)
                  | Ok current ->
                    let revision = current.revision + 1 in
-                   let content =
-                     render_page
-                       ~preserve_exact_body
-                       { current with
-                         title = Option.value new_title ~default:current.title
-                       ; summary = Option.value new_summary ~default:current.summary
-                       ; revision
-                       ; tags = Option.value new_tags ~default:current.tags
-                       }
-                       ~updated:(today ()) ~body
-                   in
-                   if preserve_exact_body && String.length content > max_page_bytes
-                   then
-                     workflow_err ~tool_name ~start_time
-                       (sprintf
-                          "rendered wiki page exceeds %d-byte limit (%d bytes)"
-                          max_page_bytes
-                          (String.length content))
-                   else
-                     write_page ~tool_name ~start_time ctx ~path ~content ~body
-                       ~action:Wiki_journal.Updated ~revision ~page ~author:editor
-                       ~note:log_note
-                       ~written:
-                         (sprintf "Updated wiki page %s to revision %d" page revision)))))
+                   (match
+                      render_page
+                        ~preserve_exact_body
+                        { current with
+                          title = Option.value new_title ~default:current.title
+                        ; summary = Option.value new_summary ~default:current.summary
+                        ; revision
+                        ; tags = Option.value new_tags ~default:current.tags
+                        }
+                        ~updated:(today ()) ~body
+                    with
+                    | Error message -> workflow_err ~tool_name ~start_time message
+                    | Ok content ->
+                      write_page ~tool_name ~start_time ctx ~path ~content ~body
+                        ~action:Wiki_journal.Updated ~revision ~page ~author:editor
+                        ~note:log_note
+                        ~written:
+                          (sprintf "Updated wiki page %s to revision %d" page revision))))))
 
 (* Search pages *)
 (* How a page matched a search query. [keeper_memory_search] uses the same two

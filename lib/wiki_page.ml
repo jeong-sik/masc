@@ -227,11 +227,16 @@ let frontmatter_error_to_string = function
 let describe_unreadable path error =
   sprintf "%s (%s)" (Filename.basename path) (frontmatter_error_to_string error)
 
-let render_page ?(preserve_exact_body = false) (header : frontmatter) ~(updated : Line.t) ~body =
+let max_page_bytes = 512 * 1024
+
+type rendered = string
+
+let render_page ?(preserve_exact_body = false) (header : frontmatter) ~(updated : Line.t) ~body
+  : (rendered, string) result =
   let body_end =
     if preserve_exact_body || String.ends_with ~suffix:"\n" body then "" else "\n"
   in
-  sprintf {|---
+  let page = sprintf {|---
 title: %s
 summary: %s
 source: %s
@@ -250,6 +255,11 @@ tags: %s
     (header.created :> string)
     (updated :> string)
     header.revision (Tag.to_line header.tags) body body_end
+  in
+  let bytes = String.length page in
+  if bytes > max_page_bytes
+  then Error (sprintf "rendered wiki page exceeds %d-byte limit (%d bytes)" max_page_bytes bytes)
+  else Ok page
 
 (* The body as the writer sent it: everything after the header, without the
    blank line [render_page] puts between the two. *)

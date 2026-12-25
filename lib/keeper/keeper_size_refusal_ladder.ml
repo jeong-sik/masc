@@ -180,7 +180,7 @@ let history_rungs (ctx : Keeper_attempt_context.try_provider_ctx) ~(state : Keep
         (match ctx.Keeper_attempt_context.turn_boundary with
          | Keeper_carried_front.Turn_boundary_unknown { reason } ->
            Keeper_carried_front.warn_range_opens_on_newest_atom
-             ~keeper_name:ctx.Keeper_attempt_context.keeper_name ~reason
+             ~keeper_name:ctx.Keeper_attempt_context.turn.keeper_name ~reason
          | Keeper_carried_front.Turn_boundary _ -> ())
   in
   (* The summary of what a moved front leaves out rides on the request sent
@@ -195,9 +195,9 @@ let history_rungs (ctx : Keeper_attempt_context.try_provider_ctx) ~(state : Keep
          in
          Keeper_refusal_compaction.prepare_refusal_anchor
            ?max_anchor_bytes:(Keeper_refusal_compaction.refusal_anchor_budget ~trigger state)
-           ~base_path:ctx.Keeper_attempt_context.base_path
-           ~keeper_name:ctx.Keeper_attempt_context.keeper_name
-           ~history_front:ctx.Keeper_attempt_context.history_front
+           ~base_path:ctx.Keeper_attempt_context.turn.base_path
+           ~keeper_name:ctx.Keeper_attempt_context.turn.keeper_name
+           ~history_front:ctx.Keeper_attempt_context.turn.history_front
            ~trigger
            ~pending:state.Keeper_attempt_state.pending_anchor
            ~eviction:{ Keeper_compaction_atom.prefix = front.first_atom; later = [] }
@@ -233,10 +233,10 @@ let history_rungs (ctx : Keeper_attempt_context.try_provider_ctx) ~(state : Keep
         on_boundary_front front;
         prepare_left_out front;
         Log.Keeper.info
-          ~keeper_name:ctx.Keeper_attempt_context.keeper_name
+          ~keeper_name:ctx.Keeper_attempt_context.turn.keeper_name
           "model input carried range refused runtime=%s: the turn's front moves to \
            the turn boundary and the same candidate is asked again front=%s error=%s"
-          ctx.Keeper_attempt_context.runtime_id
+          ctx.Keeper_attempt_context.runtime.id
           (Yojson.Safe.to_string (Keeper_carried_front.seed_to_json front))
           (Agent_core.Error.to_string error))
   ; demotable =
@@ -252,10 +252,10 @@ let history_rungs (ctx : Keeper_attempt_context.try_provider_ctx) ~(state : Keep
         in
         Keeper_attempt_context.emit_carried_range_retry_manifest ctx ~retry:1 decision;
         Log.Keeper.info
-          ~keeper_name:ctx.Keeper_attempt_context.keeper_name
+          ~keeper_name:ctx.Keeper_attempt_context.turn.keeper_name
           "model input current turn demoted runtime=%s: the refused request's tool \
            results leave as markers and the same candidate is asked once more %s error=%s"
-          ctx.Keeper_attempt_context.runtime_id
+          ctx.Keeper_attempt_context.runtime.id
           (Yojson.Safe.to_string (`Assoc decision))
           (Agent_core.Error.to_string error))
   ; refused_first_atom =
@@ -282,10 +282,10 @@ let history_rungs (ctx : Keeper_attempt_context.try_provider_ctx) ~(state : Keep
       (fun error front ->
         prepare_left_out front;
         Log.Keeper.info
-          ~keeper_name:ctx.Keeper_attempt_context.keeper_name
+          ~keeper_name:ctx.Keeper_attempt_context.turn.keeper_name
           "model input carried range refused runtime=%s: the turn's front moves to \
            where this turn began and the same candidate is asked again front=%s error=%s"
-          ctx.Keeper_attempt_context.runtime_id
+          ctx.Keeper_attempt_context.runtime.id
           (Yojson.Safe.to_string (Keeper_carried_front.seed_to_json front))
           (Agent_core.Error.to_string error))
   }
@@ -373,10 +373,10 @@ let settle_in_run_answer (ctx : Keeper_attempt_context.try_provider_ctx) ~(state
     state.Keeper_attempt_state.in_run_answer := None;
     let answer = held_front_answer result in
     (match answer, moved with
-     | Keeper_refusal_compaction.Front_given_back, Keeper_attempt_state.In_run_front_held { before } -> Keeper_turn_front.restore ctx.Keeper_attempt_context.front before
+     | Keeper_refusal_compaction.Front_given_back, Keeper_attempt_state.In_run_front_held { before } -> Keeper_turn_front.restore ctx.Keeper_attempt_context.turn.front before
      | Keeper_refusal_compaction.Front_given_back, Keeper_attempt_state.In_run_rounds_dropped
      | Keeper_refusal_compaction.Front_stays, (Keeper_attempt_state.In_run_front_held _ | Keeper_attempt_state.In_run_rounds_dropped) -> ());
-    Keeper_refusal_compaction.settle_refusal_anchor ~history_front:ctx.Keeper_attempt_context.history_front ~keeper_name:ctx.Keeper_attempt_context.keeper_name
+    Keeper_refusal_compaction.settle_refusal_anchor ~history_front:ctx.Keeper_attempt_context.turn.history_front ~keeper_name:ctx.Keeper_attempt_context.turn.keeper_name
       ~committed:state.Keeper_attempt_state.compaction_anchor ~pending:state.Keeper_attempt_state.pending_anchor answer
 ;;
 

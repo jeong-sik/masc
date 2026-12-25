@@ -1525,7 +1525,7 @@ let live_progress_stalled ~base_path ~keeper_name ~attempt_started_at () =
     ~lease_phase:(Keeper_provider_stall.Provider_active_since attempt_started_at)
     ~now:(Time_compat.now ()) ~threshold_sec:60.0 ~attempt_started_at
     ~permit_wait:Llm_provider.Provider_admission.Before_any_wait
-    ~sample:(Masc.Keeper_turn_driver.For_testing.read_provider_progress
+    ~sample:(Masc.Keeper_agent_core_candidate.live_progress
       ~base_path ~keeper_name ())
 ;;
 
@@ -1558,7 +1558,7 @@ let test_reasoning_refreshes_live_registry_and_preserves_terminal_policy () =
       send (ContentBlockDelta {index=0; delta=ThinkingDelta text});
       Alcotest.(check bool) "reasoning clears the stall through the real probe" false
         (stalled ());
-      match Masc.Keeper_turn_driver.For_testing.read_provider_progress
+      match Masc.Keeper_agent_core_candidate.live_progress
         ~base_path ~keeper_name () with
       | Some sample -> Alcotest.(check (float 0.))
           "the callback stamped the controlled clock" (Time_compat.now ()) sample.last_progress_at

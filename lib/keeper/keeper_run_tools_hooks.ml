@@ -634,7 +634,7 @@ let assemble_hooks
                   meta.name;
                 (* [enable_thinking] and [preserve_thinking] are not rewritten
                    here. The turn driver resolves them per dispatched candidate
-                   ([Keeper_turn_driver.attempt_inference_policy] from the
+                   ([Keeper_agent_core_candidate.run] from the
                    candidate's own runtime seed) and they reach the agent config,
                    which [Pipeline_stage_prepare] reads whenever the turn
                    parameter is [None]. This hook is assembled once per keeper

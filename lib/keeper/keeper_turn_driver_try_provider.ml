@@ -113,7 +113,7 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : Keeper_attempt_s
   (* The dispatch-wide progress also protects retries. Acceptance needs a
      narrower fact: this attempt wrote a tool-result checkpoint. Earlier
      attempts and context-only saves do not authorize a quiet terminal. *)
-  let tool_result_saves_before = Keeper_checkpoint_progress.tool_result_saves ctx.Keeper_attempt_context.checkpoint_progress in
+  let tool_result_saves_before = Keeper_checkpoint_progress.tool_result_saves ctx.Keeper_attempt_context.turn.checkpoint_progress in
   (* This cell belongs to this SDK invocation only. It is a witness for the
      saved-tool empty-terminal normalization, never normal success authority.
      A replay that emitted no new AfterTurn leaves it empty and stays failed. *)
@@ -135,7 +135,7 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : Keeper_attempt_s
            (RFC a-refused-request-commits-no-summary-until-its-resend-is-accepted,
            R3 and R5). *)
         state.Keeper_attempt_state.in_run_answer := None;
-        Keeper_refusal_compaction.settle_refusal_anchor ~history_front:ctx.Keeper_attempt_context.history_front ~keeper_name:ctx.Keeper_attempt_context.keeper_name
+        Keeper_refusal_compaction.settle_refusal_anchor ~history_front:ctx.Keeper_attempt_context.turn.history_front ~keeper_name:ctx.Keeper_attempt_context.turn.keeper_name
           ~committed:state.Keeper_attempt_state.compaction_anchor ~pending:state.Keeper_attempt_state.pending_anchor Keeper_refusal_compaction.Front_stays;
         Agent_core.Hooks.Continue
       (* A restored turn is a replay: it emits no new AfterTurn witness. *)
@@ -176,11 +176,11 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : Keeper_attempt_s
     Keeper_runtime_manifest.Provider_lane_resolved;
   let checkpoint_sink =
     fun (snapshot : Agent_core.Agent.checkpoint_snapshot) ->
-      let assistant_saves_before = Keeper_checkpoint_progress.assistant_saves ctx.Keeper_attempt_context.checkpoint_progress in
-      let saved = Keeper_checkpoint_progress.observe_sink ctx.Keeper_attempt_context.checkpoint_progress ctx.Keeper_attempt_context.checkpoint_sink snapshot in
+      let assistant_saves_before = Keeper_checkpoint_progress.assistant_saves ctx.Keeper_attempt_context.turn.checkpoint_progress in
+      let saved = Keeper_checkpoint_progress.observe_sink ctx.Keeper_attempt_context.turn.checkpoint_progress ctx.Keeper_attempt_context.checkpoint_sink snapshot in
       (match saved, snapshot.stage with
        | Ok (), Agent_core.Agent.After_assistant_collected
-         when Keeper_checkpoint_progress.assistant_saves ctx.Keeper_attempt_context.checkpoint_progress > assistant_saves_before ->
+         when Keeper_checkpoint_progress.assistant_saves ctx.Keeper_attempt_context.turn.checkpoint_progress > assistant_saves_before ->
          (* Only the caller's classified Saved branch advances this witness.
             A stale/no-op sink may also return Ok, but has no saved authority.
             Pair the save in this exact callback with this SDK invocation's
@@ -198,17 +198,17 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : Keeper_attempt_s
   let config_result =
     let base_config =
       Runtime_agent.default_config
-        ~media_store:ctx.Keeper_attempt_context.media_store
-        ~name:ctx.Keeper_attempt_context.name
+        ~media_store:ctx.Keeper_attempt_context.turn.media_store
+        ~name:("agent_core-" ^ ctx.Keeper_attempt_context.runtime.id)
         ~provider_cfg:candidate
-        ~system_prompt:ctx.Keeper_attempt_context.system_prompt
+        ~system_prompt:ctx.Keeper_attempt_context.turn.system_prompt
         ~tools:ctx.Keeper_attempt_context.tools
     in
     (* The gate's pre_tool_use runs before whatever hooks the turn brought:
        composed as [outer], so a call it holds never reaches them, and a call
        it lets through is still theirs to decide on. *)
     let hooks_with_gate =
-      match ctx.Keeper_attempt_context.approval_gate with
+      match ctx.Keeper_attempt_context.turn.approval_gate with
       | None -> ctx.Keeper_attempt_context.hooks
       | Some (gate : Keeper_tool_approval_gate.t) ->
         let gate_hooks =
@@ -247,7 +247,7 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : Keeper_attempt_s
                                 ; model_input_front
                                 }
                             })
-                       ctx.Keeper_attempt_context.on_response_observed_model_input
+                       ctx.Keeper_attempt_context.turn.on_response_observed_model_input
                    in
                    (* The record names the front by the message that opens
                       it: the ledger's atom position counts from this
@@ -268,7 +268,7 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : Keeper_attempt_s
                             carried front always has its opener; the line
                             says so if that ever stops holding. *)
                          Log.Keeper.warn
-                           ~keeper_name:ctx.Keeper_attempt_context.keeper_name
+                           ~keeper_name:ctx.Keeper_attempt_context.turn.keeper_name
                            "model input response window not recorded runtime=%s \
                             first_atom=%d atom_count=%d: the history the request \
                             composed from opens no atom at its front"
@@ -298,7 +298,7 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : Keeper_attempt_s
                    let observation =
                      Keeper_model_input_ledger.Table.observe_with_opens_turn
                        ~opens_turn
-                       ~keeper_name:ctx.Keeper_attempt_context.keeper_name
+                       ~keeper_name:ctx.Keeper_attempt_context.turn.keeper_name
                        ~runtime_id
                        ~session_id:(Keeper_attempt_context.ledger_session ctx)
                        ~openings
@@ -322,7 +322,7 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : Keeper_attempt_s
                     | Keeper_model_input_ledger.Appended _
                     | Keeper_model_input_ledger.Repeated ->
                       Log.Keeper.debug
-                        ~keeper_name:ctx.Keeper_attempt_context.keeper_name
+                        ~keeper_name:ctx.Keeper_attempt_context.turn.keeper_name
                         "model input ledger runtime=%s %s"
                         runtime_id
                         line
@@ -333,7 +333,7 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : Keeper_attempt_s
                     | Keeper_model_input_ledger.Prefix_changed
                     | Keeper_model_input_ledger.History_reset ->
                       Log.Keeper.info
-                        ~keeper_name:ctx.Keeper_attempt_context.keeper_name
+                        ~keeper_name:ctx.Keeper_attempt_context.turn.keeper_name
                         "model input ledger runtime=%s %s"
                         runtime_id
                         line)
@@ -392,25 +392,25 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : Keeper_attempt_s
           ; tool_approval =
               Option.map
                 (fun (gate : Keeper_tool_approval_gate.t) -> gate.tool_approval)
-                ctx.Keeper_attempt_context.approval_gate
+                ctx.Keeper_attempt_context.turn.approval_gate
           ; description =
-              Some (Printf.sprintf "runtime:%s/runtime" ctx.Keeper_attempt_context.runtime_id)
-          ; runtime_id = Some ctx.Keeper_attempt_context.runtime_id
-          ; input_runtime = ctx.Keeper_attempt_context.input_runtime
-          ; execution_actor = (if String.trim ctx.Keeper_attempt_context.keeper_name = "" then None else Some ctx.Keeper_attempt_context.keeper_name)
-          ; checkpoint_sidecar = ctx.Keeper_attempt_context.checkpoint_sidecar
+              Some (Printf.sprintf "runtime:%s/runtime" ctx.Keeper_attempt_context.runtime.id)
+          ; runtime_id = Some ctx.Keeper_attempt_context.runtime.id
+          ; input_runtime = Some ctx.Keeper_attempt_context.runtime
+          ; execution_actor = (if String.trim ctx.Keeper_attempt_context.turn.keeper_name = "" then None else Some ctx.Keeper_attempt_context.turn.keeper_name)
+          ; checkpoint_sidecar = ctx.Keeper_attempt_context.turn.checkpoint_sidecar
           ; session_id = (Keeper_turn_continuity.input_trace_id ctx.Keeper_attempt_context.request_input)
-          ; cache_system_prompt = ctx.Keeper_attempt_context.cache_system_prompt
+          ; cache_system_prompt = ctx.Keeper_attempt_context.turn.cache_system_prompt
           ; provider_cfg =
               { base_config.provider_cfg with
-                system_prompt_cache_prefix = Some ctx.Keeper_attempt_context.system_prompt
+                system_prompt_cache_prefix = Some ctx.Keeper_attempt_context.turn.system_prompt
               }
           ; checkpoint_sink = Some checkpoint_sink
-          ; context_injector = ctx.Keeper_attempt_context.context_injector
-          ; context = ctx.Keeper_attempt_context.context
+          ; context_injector = ctx.Keeper_attempt_context.turn.context_injector
+          ; context = ctx.Keeper_attempt_context.turn.context
           ; enable_thinking = ctx.Keeper_attempt_context.enable_thinking
           ; preserve_thinking = ctx.Keeper_attempt_context.preserve_thinking
-          ; event_bus = ctx.Keeper_attempt_context.event_bus
+          ; event_bus = ctx.Keeper_attempt_context.turn.event_bus
           ; initial_messages = ctx.Keeper_attempt_context.initial_messages
             (* AGENT_CORE's provider-specific serialization boundary reports
                every request's exact body size; the canonical checkpoint's
@@ -435,8 +435,8 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : Keeper_attempt_s
                      Option.map (fun turn -> turn, observation) !preparing_provider_turn;
                    Option.iter
                      (Keeper_request_start.record
-                        ~config:(Workspace.default_config ctx.Keeper_attempt_context.base_path)
-                        ~keeper_name:ctx.Keeper_attempt_context.keeper_name)
+                        ~config:(Workspace.default_config ctx.Keeper_attempt_context.turn.base_path)
+                        ~keeper_name:ctx.Keeper_attempt_context.turn.keeper_name)
                      !(state.Keeper_attempt_state.request_start);
                    state.Keeper_attempt_state.request_start := None;
                    Option.iter
@@ -457,8 +457,8 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : Keeper_attempt_s
                                | Some _ -> None)))
                      ctx.Keeper_attempt_context.on_request_wire_observation;
                    Ok ())
-          ; raw_trace = ctx.Keeper_attempt_context.raw_trace
-          ; trace_link = ctx.Keeper_attempt_context.trace_link
+          ; raw_trace = ctx.Keeper_attempt_context.turn.raw_trace
+          ; trace_link = ctx.Keeper_attempt_context.turn.trace_link
           ; (* An AGENT_CORE run releases the provider lease before the tools
                it executes and takes it back for the next model turn, so the
                attempt watchdog below measures each model turn from its own
@@ -476,7 +476,7 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : Keeper_attempt_s
      attempt that already filled it, and the value this leaves behind is the
      same one [checkpoint_after_attempt] wrote before. *)
   let attempt_agent_ref : Agent_core.Agent.t option ref =
-    match ctx.Keeper_attempt_context.agent_ref with
+    match ctx.Keeper_attempt_context.turn.agent_ref with
     | Some cell -> cell
     | None -> ref None
   in
@@ -588,7 +588,7 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : Keeper_attempt_s
     in
     let reader_available = Result.is_ok (Keeper_recovery_transmission.require_reader ctx.Keeper_attempt_context.tools) in
     let candidates rungs messages request =
-      if Keeper_checkpoint_progress.same_run_retry_allowed ctx.Keeper_attempt_context.checkpoint_progress
+      if Keeper_checkpoint_progress.same_run_retry_allowed ctx.Keeper_attempt_context.turn.checkpoint_progress
       then Agent_core.Agent.one_request request
       else
         let rec drop_steps_needed n =
@@ -627,9 +627,9 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : Keeper_attempt_s
                   (Message_indices.elements !(state.Keeper_attempt_state.dropped_current_turn_atoms))
               in
               Keeper_refusal_compaction.prepare_refusal_anchor
-                ~base_path:ctx.Keeper_attempt_context.base_path
-                ~keeper_name:ctx.Keeper_attempt_context.keeper_name
-                ~history_front:ctx.Keeper_attempt_context.history_front
+                ~base_path:ctx.Keeper_attempt_context.turn.base_path
+                ~keeper_name:ctx.Keeper_attempt_context.turn.keeper_name
+                ~history_front:ctx.Keeper_attempt_context.turn.history_front
                 ~trigger:
                   (Keeper_compaction.Provider_context_overflow
                      { provider_limit_tokens = !(state.Keeper_attempt_state.last_input_limit) })
@@ -637,10 +637,10 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : Keeper_attempt_s
                 ~eviction:{ Keeper_compaction_atom.prefix = first_atom; later }
                 messages;
               Keeper_attempt_state.note_in_run_answer state Keeper_attempt_state.In_run_rounds_dropped;
-              Log.Keeper.info ~keeper_name:ctx.Keeper_attempt_context.keeper_name
+              Log.Keeper.info ~keeper_name:ctx.Keeper_attempt_context.turn.keeper_name
                 "model input oldest current-turn tool rounds dropped after overflow \
                  runtime=%s dropped_count=%d total_dropped_current_turn=%d error=%s"
-                ctx.Keeper_attempt_context.runtime_id
+                ctx.Keeper_attempt_context.runtime.id
                 (List.length to_drop)
                 (Message_indices.cardinal !(state.Keeper_attempt_state.dropped_current_turn_atoms))
                 (Agent_core.Error.to_string refusal);
@@ -659,17 +659,17 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : Keeper_attempt_s
                 in
                 (match reduction with
                  | Error detail ->
-                   Log.Keeper.warn ~keeper_name:ctx.Keeper_attempt_context.keeper_name
+                   Log.Keeper.warn ~keeper_name:ctx.Keeper_attempt_context.turn.keeper_name
                      "model input retained results stay inline runtime=%s: %s"
-                     ctx.Keeper_attempt_context.runtime_id detail
+                     ctx.Keeper_attempt_context.runtime.id detail
                  | Ok (Keeper_memory_delivery_reprojection.Reprojected | Unchanged) -> ());
                 reduction)
               ~boundary:
                 (held_in_run
                    (Keeper_size_refusal_ladder.turn_boundary_step ~authorized:in_run_authorized
                       ~refused_range:rungs.Keeper_size_refusal_ladder.refused_range ~turn_start_front:rungs.Keeper_size_refusal_ladder.turn_start_front
-                      ~held_front:(fun () -> Keeper_turn_front.moved ctx.Keeper_attempt_context.front)
-                      ~hold_front:(Keeper_turn_front.move_to ctx.Keeper_attempt_context.front)
+                      ~held_front:(fun () -> Keeper_turn_front.moved ctx.Keeper_attempt_context.turn.front)
+                      ~hold_front:(Keeper_turn_front.move_to ctx.Keeper_attempt_context.turn.front)
                       ~on_turn_start:rungs.Keeper_size_refusal_ladder.on_turn_start))
               ~demotion:
                 (Keeper_size_refusal_ladder.current_turn_demotion_step ~authorized:in_run_authorized
@@ -679,8 +679,8 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : Keeper_attempt_s
                    (Keeper_size_refusal_ladder.this_turn_start_step ~authorized:in_run_authorized
                       ~refused_first_atom:rungs.Keeper_size_refusal_ladder.refused_first_atom
                       ~this_turn_front:rungs.Keeper_size_refusal_ladder.this_turn_front
-                      ~held_front:(fun () -> Keeper_turn_front.moved ctx.Keeper_attempt_context.front)
-                      ~hold_front:(Keeper_turn_front.move_to ctx.Keeper_attempt_context.front)
+                      ~held_front:(fun () -> Keeper_turn_front.moved ctx.Keeper_attempt_context.turn.front)
+                      ~hold_front:(Keeper_turn_front.move_to ctx.Keeper_attempt_context.turn.front)
                       ~on_this_turn_start:rungs.Keeper_size_refusal_ladder.on_this_turn_start))
               ~current_turn_tools_blob:(fun refusal ->
                 let current_atom_count =
@@ -697,7 +697,7 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : Keeper_attempt_s
                    || not can_escalate
                    || current_atom_count <= 0
                    || not reader_available
-                   || String.equal ctx.Keeper_attempt_context.base_path ""
+                   || String.equal ctx.Keeper_attempt_context.turn.base_path ""
                 then Ok None
                 else (
                   let previous = !(state.Keeper_attempt_state.in_turn_demotion) in
@@ -712,10 +712,10 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : Keeper_attempt_s
                   | Ok next_request ->
                     (match before_bytes, !(state.Keeper_attempt_state.last_composed_bytes) with
                      | Some before, Some after when after < before ->
-                       Log.Keeper.info ~keeper_name:ctx.Keeper_attempt_context.keeper_name
+                       Log.Keeper.info ~keeper_name:ctx.Keeper_attempt_context.turn.keeper_name
                          "model input closed current-turn tool bodies demoted after overflow \
                           runtime=%s refused_atom_count=%d before_bytes=%d after_bytes=%d error=%s"
-                         ctx.Keeper_attempt_context.runtime_id current_atom_count before after
+                         ctx.Keeper_attempt_context.runtime.id current_atom_count before after
                          (Agent_core.Error.to_string refusal);
                        Ok (Some next_request)
                      | Some _, Some _ | None, _ | _, None ->
@@ -748,10 +748,10 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : Keeper_attempt_s
                   | Ok next_request ->
                     (match before_bytes, !(state.Keeper_attempt_state.last_composed_bytes) with
                      | Some before, Some after when after < before ->
-                       Log.Keeper.info ~keeper_name:ctx.Keeper_attempt_context.keeper_name
+                       Log.Keeper.info ~keeper_name:ctx.Keeper_attempt_context.turn.keeper_name
                          "model input closed current-turn tool bodies preview-compacted after \
                           overflow runtime=%s refused_atom_count=%d before_bytes=%d after_bytes=%d error=%s"
-                         ctx.Keeper_attempt_context.runtime_id current_atom_count before after
+                         ctx.Keeper_attempt_context.runtime.id current_atom_count before after
                          (Agent_core.Error.to_string refusal);
                        Ok (Some next_request)
                      | Some _, Some _ | None, _ | _, None ->
@@ -783,12 +783,12 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : Keeper_attempt_s
       lazy (Keeper_turn_input_limit.input_limit_of_provider_config config.Runtime_agent.provider_cfg)
     in
     let cooperative_yield_probe =
-      Keeper_turn_input_limit.closing_at_input_limit ~keeper_name:ctx.Keeper_attempt_context.keeper_name ~runtime_id:ctx.Keeper_attempt_context.runtime_id
+      Keeper_turn_input_limit.closing_at_input_limit ~keeper_name:ctx.Keeper_attempt_context.turn.keeper_name ~runtime_id:ctx.Keeper_attempt_context.runtime.id
         ~active_runtime_id:ctx.Keeper_attempt_context.request_runtime_id
-        ~request_input:ctx.Keeper_attempt_context.request_input ~past_input_limit:ctx.Keeper_attempt_context.past_input_limit
+        ~request_input:ctx.Keeper_attempt_context.request_input ~past_input_limit:ctx.Keeper_attempt_context.turn.past_input_limit
         ~continues:ctx.Keeper_attempt_context.continues
         ~input_limit:(fun () -> Keeper_attempt_context.active_input_limit_of_ctx ~fallback:base_input_limit ctx)
-        ~watch:state.Keeper_attempt_state.rollover ctx.Keeper_attempt_context.cooperative_yield_probe
+        ~watch:state.Keeper_attempt_state.rollover ctx.Keeper_attempt_context.turn.cooperative_yield_probe
     in
     (* Explicit stream stall detection is handled by AGENT_CORE's
        [stream_idle_timeout_s]. No separate liveness FSM for the common
@@ -804,15 +804,15 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : Keeper_attempt_s
        Delegated calls retain their own configured transport boundaries. *)
     let lease_phase, on_yield, on_resume =
       Keeper_provider_stall.observe_provider_lease ~now:Time_compat.now
-        ~on_yield:ctx.Keeper_attempt_context.on_yield ~on_resume:ctx.Keeper_attempt_context.on_resume
+        ~on_yield:ctx.Keeper_attempt_context.turn.on_yield ~on_resume:ctx.Keeper_attempt_context.turn.on_resume
     in
     let manifest_turn_id =
-      Keeper_dispatch_manifest.keeper_turn_id ctx.Keeper_attempt_context.manifest
+      Keeper_dispatch_manifest.keeper_turn_id ctx.Keeper_attempt_context.turn.manifest
     in
     (* Owned here, not inside the run: the stall watchdog below cancels the
        run, and the attempts it made must still reach the observation. *)
     let execution_capture =
-      Runtime_agent.execution_capture ~keeper_name:ctx.Keeper_attempt_context.keeper_name
+      Runtime_agent.execution_capture ~keeper_name:ctx.Keeper_attempt_context.turn.keeper_name
         ?turn_id:manifest_turn_id config
     in
     let run_attempt_switch () =
@@ -820,7 +820,7 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : Keeper_attempt_s
         let run_fn () =
           Eio_guard.check_if_ready ();
           let module Native = Keeper_direct_native_continuation in
-          let boundary = match ctx.Keeper_attempt_context.native_binding with
+          let boundary = match ctx.Keeper_attempt_context.turn.native_binding with
             | Some binding when observe_requests -> Some (Native.capture_request_boundary binding)
             | Some _ | None -> None in
           let input, checkpoint = match continuation_checkpoint with
@@ -828,37 +828,37 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : Keeper_attempt_s
             | None ->
               let blocks = match ctx.Keeper_attempt_context.goal_blocks with
                 | Some blocks -> blocks
-                | None -> [Agent_core.Types.Text ctx.Keeper_attempt_context.goal] in
-              Native.New_input { blocks; metadata = ctx.Keeper_attempt_context.goal_metadata }, ctx.Keeper_attempt_context.agent_core_checkpoint in
+                | None -> [Agent_core.Types.Text ctx.Keeper_attempt_context.turn.goal] in
+              Native.New_input { blocks; metadata = ctx.Keeper_attempt_context.turn.goal_metadata }, ctx.Keeper_attempt_context.agent_core_checkpoint in
           let allow_model_retry =
-            match ctx.Keeper_attempt_context.native_binding, input, ctx.Keeper_attempt_context.on_event with
+            match ctx.Keeper_attempt_context.turn.native_binding, input, ctx.Keeper_attempt_context.on_event with
             | None, Native.New_input _, Some _ ->
               Option.map
                 (fun is_current ~turn ->
                    !preparing_provider_turn = Some turn
-                   && Keeper_checkpoint_progress.tool_result_saves ctx.Keeper_attempt_context.checkpoint_progress
+                   && Keeper_checkpoint_progress.tool_result_saves ctx.Keeper_attempt_context.turn.checkpoint_progress
                       > tool_result_saves_before
                    && is_current ~turn)
-                ctx.Keeper_attempt_context.saved_tool_boundary_is_current
+                ctx.Keeper_attempt_context.turn.saved_tool_boundary_is_current
             | (Some _, _, _ | None, Native.Continue_from_checkpoint, _
               | None, Native.New_input _, None) -> None
           in
           let journal_required =
-            observe_requests || Option.is_some ctx.Keeper_attempt_context.on_request_execution_ready
+            observe_requests || Option.is_some ctx.Keeper_attempt_context.turn.on_request_execution_ready
             || Option.is_some allow_model_retry in
-          let prepared, request_execution = match ctx.Keeper_attempt_context.native_binding, journal_required with
+          let prepared, request_execution = match ctx.Keeper_attempt_context.turn.native_binding, journal_required with
             | None, false -> Ok (config, checkpoint, input), None
             | None, true ->
               (match Keeper_request_execution.prepare
-                  ~first_message:(Keeper_turn_history.front_first_message ctx.Keeper_attempt_context.history_front)
+                  ~first_message:(Keeper_turn_history.front_first_message ctx.Keeper_attempt_context.turn.history_front)
                   ?on_scope_ready:(Option.map (fun ready ~call_id ->
-                    ready ~runtime_id:ctx.Keeper_attempt_context.runtime_id ~execution:(Types_core.Native_execution {call_id})) ctx.Keeper_attempt_context.on_request_execution_ready)
-                  ~base_path:ctx.Keeper_attempt_context.base_path
-                  ~keeper_name:ctx.Keeper_attempt_context.keeper_name ~config () with
+                    ready ~runtime_id:ctx.Keeper_attempt_context.runtime.id ~execution:(Types_core.Native_execution {call_id})) ctx.Keeper_attempt_context.turn.on_request_execution_ready)
+                  ~base_path:ctx.Keeper_attempt_context.turn.base_path
+                  ~keeper_name:ctx.Keeper_attempt_context.turn.keeper_name ~config () with
                | Ok (execution, config) -> Ok (config, checkpoint, input), Some (Ok execution)
                | Error detail -> Error (Agent_core.Error.Internal detail), Some (Error detail))
             | Some binding, _ ->
-              (Native.prepare ~binding ~front:ctx.Keeper_attempt_context.history_front ~runtime_id:ctx.Keeper_attempt_context.runtime_id ~config
+              (Native.prepare ~binding ~front:ctx.Keeper_attempt_context.turn.history_front ~runtime_id:ctx.Keeper_attempt_context.runtime.id ~config
                 ~agent_core_checkpoint:checkpoint ~input ~agent_ref:attempt_agent_ref
                 ?retired_history_cut:ctx.Keeper_attempt_context.native_retired_history_cut ()
               |> Result.map (fun prepared ->
@@ -883,7 +883,7 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : Keeper_attempt_s
                The operator snapshot's inference_inflight counts the calls
                inside this callback. *)
             Inference_inflight_observation.with_observation
-              ~keeper_name:ctx.Keeper_attempt_context.keeper_name ~runtime_id:ctx.Keeper_attempt_context.runtime_id
+              ~keeper_name:ctx.Keeper_attempt_context.turn.keeper_name ~runtime_id:ctx.Keeper_attempt_context.runtime.id
             @@ fun () ->
             let result = match input with
             | Native.Continue_from_checkpoint ->
@@ -895,7 +895,7 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : Keeper_attempt_s
                | Some checkpoint ->
                 Runtime_agent.continue_from_checkpoint
                   ~sw:attempt_sw
-                  ~net:ctx.Keeper_attempt_context.net
+                  ~net:ctx.Keeper_attempt_context.turn.net
                   ~config
                   ~checkpoint
                   ?on_event:ctx.Keeper_attempt_context.on_event
@@ -908,7 +908,7 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : Keeper_attempt_s
             | Native.New_input { blocks; metadata } ->
                 Runtime_agent.run_blocks
                   ~sw:attempt_sw
-                  ~net:ctx.Keeper_attempt_context.net
+                  ~net:ctx.Keeper_attempt_context.turn.net
                   ~config
                   ?agent_core_checkpoint:checkpoint
                   ?on_event:ctx.Keeper_attempt_context.on_event
@@ -930,12 +930,12 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : Keeper_attempt_s
           let evidence =
             if not observe_requests then None
             else
-              match ctx.Keeper_attempt_context.native_binding, request_execution with
+              match ctx.Keeper_attempt_context.turn.native_binding, request_execution with
               | Some binding, _ ->
                 Some
                   (match boundary with
                    | Some (Ok boundary) ->
-                     Native.request_evidence binding ~boundary ~runtime_id:ctx.Keeper_attempt_context.runtime_id
+                     Native.request_evidence binding ~boundary ~runtime_id:ctx.Keeper_attempt_context.runtime.id
                    | Some (Error detail) -> Request_observation.Read_failed detail
                    | None -> Request_observation.Read_failed "native request boundary was not captured")
               | None, Some (Ok execution) ->
@@ -980,7 +980,7 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : Keeper_attempt_s
             ~threshold_sec
             ~attempt_started_at
             ~lease_phase
-            ~probe:ctx.Keeper_attempt_context.provider_progress_probe
+            ~probe:(Some ctx.Keeper_attempt_context.provider_progress_probe)
             ~permit_wait;
           `Attempt_stalled (Unix.gettimeofday ())
         in
@@ -1009,7 +1009,7 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : Keeper_attempt_s
                          "provider call made no progress for %.0fs \
                           (runtime_id=%s)"
                          threshold_sec
-                         ctx.Keeper_attempt_context.runtime_id
+                         ctx.Keeper_attempt_context.runtime.id
                        (* [Wall_clock] is kept deliberately: the existing
                           classifiers
                           ([Runtime_attempt_fsm.should_try_next],
@@ -1042,13 +1042,13 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : Keeper_attempt_s
                        clock to bound the %.0fs no-progress threshold with; \
                        nothing was sent (runtime_id=%s)"
                       threshold_sec
-                      ctx.Keeper_attempt_context.runtime_id
+                      ctx.Keeper_attempt_context.runtime.id
                 }))
     in
     let checkpoint_after =
       Keeper_turn_driver_helpers.checkpoint_after_attempt
-        ?agent_before_attempt ?session_id:(Keeper_turn_continuity.input_trace_id ctx.Keeper_attempt_context.request_input) ?working_context:ctx.Keeper_attempt_context.checkpoint_sidecar
-        ?agent_ref:ctx.Keeper_attempt_context.agent_ref
+        ?agent_before_attempt ?session_id:(Keeper_turn_continuity.input_trace_id ctx.Keeper_attempt_context.request_input) ?working_context:ctx.Keeper_attempt_context.turn.checkpoint_sidecar
+        ?agent_ref:ctx.Keeper_attempt_context.turn.agent_ref
         !attempt_agent_ref
     in
     (* A replay may complete from an already-terminal checkpoint without
@@ -1096,8 +1096,8 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : Keeper_attempt_s
       | Ok run_result ->
         (match
            apply_accept
-             ~runtime_id:ctx.Keeper_attempt_context.error_runtime_id
-             ~accept:ctx.Keeper_attempt_context.accept
+             ~runtime_id:ctx.Keeper_attempt_context.runtime.id
+             ~accept:ctx.Keeper_attempt_context.turn.accept
              run_result
          with
          | Ok _ as accepted -> accepted
@@ -1106,19 +1106,19 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : Keeper_attempt_s
               response. This records evidence after the provider finished;
               it writes nothing for other response shapes. *)
            Keeper_wire_capture.capture_rejected_reasoning
-             ~base_path:ctx.Keeper_attempt_context.base_path
-             ~keeper_name:ctx.Keeper_attempt_context.keeper_name
+             ~base_path:ctx.Keeper_attempt_context.turn.base_path
+             ~keeper_name:ctx.Keeper_attempt_context.turn.keeper_name
              ?turn_id:
-               (Keeper_dispatch_manifest.keeper_turn_id ctx.Keeper_attempt_context.manifest)
+               (Keeper_dispatch_manifest.keeper_turn_id ctx.Keeper_attempt_context.turn.manifest)
              ?trace_id:(Keeper_turn_continuity.input_trace_id ctx.Keeper_attempt_context.request_input)
-             ~runtime_id:ctx.Keeper_attempt_context.runtime_id
+             ~runtime_id:ctx.Keeper_attempt_context.runtime.id
              run_result.response;
            rejected)
       | Error _ as err ->
         complete_saved_tool_terminal
           ~observed_provider_turn_ordinal:!observed_provider_turn_ordinal
           ~tool_results_saved_in_attempt:
-            (Keeper_checkpoint_progress.tool_result_saves ctx.Keeper_attempt_context.checkpoint_progress > tool_result_saves_before)
+            (Keeper_checkpoint_progress.tool_result_saves ctx.Keeper_attempt_context.turn.checkpoint_progress > tool_result_saves_before)
           ~checkpoint:checkpoint_after
           err
     in
@@ -1129,7 +1129,7 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : Keeper_attempt_s
           | Ok _ -> Runtime_observation.Accepted
           | Error error -> Runtime_observation.Rejected (Agent_core.Error.to_string error) in
         Some (Runtime_observation.record_host_acceptance
-          ~keeper_name:ctx.Keeper_attempt_context.keeper_name
+          ~keeper_name:ctx.Keeper_attempt_context.turn.keeper_name
           ?turn_id:manifest_turn_id
           observation acceptance)
       | (Execution_not_reported | Execution_not_dispatched), Ok run_result ->
@@ -1137,12 +1137,12 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : Keeper_attempt_s
       | (Execution_not_reported | Execution_not_dispatched), Error err ->
         Option.map (fun _emit ->
           Runtime_observation.observe_uncaptured_failure
-            ~runtime_id:ctx.Keeper_attempt_context.runtime_id ~keeper_name:ctx.Keeper_attempt_context.keeper_name
+            ~runtime_id:ctx.Keeper_attempt_context.runtime.id ~keeper_name:ctx.Keeper_attempt_context.turn.keeper_name
             ?turn_id:manifest_turn_id
             ~error:(Agent_core.Error.to_string err) ())
-          ctx.Keeper_attempt_context.on_runtime_observation
+          ctx.Keeper_attempt_context.turn.on_runtime_observation
     in
-    Option.iter (fun emit -> Option.iter emit observation) ctx.Keeper_attempt_context.on_runtime_observation;
+    Option.iter (fun emit -> Option.iter emit observation) ctx.Keeper_attempt_context.turn.on_runtime_observation;
     let result = Result.map (fun (run_result : Runtime_agent.run_result) ->
       { run_result with runtime_observation = observation }) result in
     let result = Result.bind result (fun run_result ->
@@ -1162,7 +1162,7 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : Keeper_attempt_s
 (* What the binding's own store knows of the attempt. The answer can take a
    read of the whole history. *)
 let binding_reading (ctx : Keeper_attempt_context.try_provider_ctx) =
-  match ctx.Keeper_attempt_context.native_binding with
+  match ctx.Keeper_attempt_context.turn.native_binding with
   | None -> Keeper_provider_attempt_effect.No_effect_observed
   | Some binding -> Keeper_direct_native_continuation.binding_effect_observation ~binding
 ;;
@@ -1179,7 +1179,7 @@ let may_resend (ctx : Keeper_attempt_context.try_provider_ctx) what =
         (* No client keeps this conversation: every request carries it. *)
       ; goes_on = false
       ; step_saved =
-          not (Keeper_checkpoint_progress.same_run_retry_allowed ctx.Keeper_attempt_context.checkpoint_progress)
+          not (Keeper_checkpoint_progress.same_run_retry_allowed ctx.Keeper_attempt_context.turn.checkpoint_progress)
       ; reading
       }
   in
@@ -1221,7 +1221,7 @@ let run_try_provider_with_history_recovery
     ~attempt:attempt_once () in
   let rungs = Keeper_size_refusal_ladder.history_rungs ctx ~state ~continuity in
   let settle_anchor =
-    Keeper_refusal_compaction.settle_refusal_anchor ~history_front:ctx.Keeper_attempt_context.history_front ~keeper_name:ctx.Keeper_attempt_context.keeper_name
+    Keeper_refusal_compaction.settle_refusal_anchor ~history_front:ctx.Keeper_attempt_context.turn.history_front ~keeper_name:ctx.Keeper_attempt_context.turn.keeper_name
       ~committed:state.Keeper_attempt_state.compaction_anchor ~pending:state.Keeper_attempt_state.pending_anchor
   in
   (* The lane's own answer to a size refusal, which depends on where the
@@ -1231,10 +1231,10 @@ let run_try_provider_with_history_recovery
       ~same_run_retry_authorized
       ~refused_range:rungs.Keeper_size_refusal_ladder.refused_range
       ~turn_start_front:rungs.Keeper_size_refusal_ladder.turn_start_front
-      ~held_front:(fun () -> Keeper_turn_front.moved ctx.Keeper_attempt_context.front)
-      ~restore_front:(Keeper_turn_front.restore ctx.Keeper_attempt_context.front)
+      ~held_front:(fun () -> Keeper_turn_front.moved ctx.Keeper_attempt_context.turn.front)
+      ~restore_front:(Keeper_turn_front.restore ctx.Keeper_attempt_context.turn.front)
       ~settle_anchor
-      ~hold_front:(Keeper_turn_front.move_to ctx.Keeper_attempt_context.front)
+      ~hold_front:(Keeper_turn_front.move_to ctx.Keeper_attempt_context.turn.front)
       ~on_turn_start:rungs.Keeper_size_refusal_ladder.on_turn_start
       ~attempt
       ()
@@ -1253,10 +1253,10 @@ let run_try_provider_with_history_recovery
       ~same_run_retry_authorized
       ~refused_first_atom:rungs.Keeper_size_refusal_ladder.refused_first_atom
       ~this_turn_front:rungs.Keeper_size_refusal_ladder.this_turn_front
-      ~held_front:(fun () -> Keeper_turn_front.moved ctx.Keeper_attempt_context.front)
-      ~restore_front:(Keeper_turn_front.restore ctx.Keeper_attempt_context.front)
+      ~held_front:(fun () -> Keeper_turn_front.moved ctx.Keeper_attempt_context.turn.front)
+      ~restore_front:(Keeper_turn_front.restore ctx.Keeper_attempt_context.turn.front)
       ~settle_anchor
-      ~hold_front:(Keeper_turn_front.move_to ctx.Keeper_attempt_context.front)
+      ~hold_front:(Keeper_turn_front.move_to ctx.Keeper_attempt_context.turn.front)
       ~on_this_turn_start:rungs.Keeper_size_refusal_ladder.on_this_turn_start
       ~first:demotion_ladder
       ~attempt
@@ -1308,8 +1308,8 @@ let run_try_provider_with_truncation_recovery
       ?continuation_checkpoint attempt_ctx candidate
   in
   let first_result, checkpoint_after, success_sample =
-    match ctx.Keeper_attempt_context.input_runtime with
-    | Some { Runtime_instance.execution = Agent_core _; _ } ->
+    match ctx.Keeper_attempt_context.runtime.execution with
+    | Runtime_execution.Agent_core _ ->
       connection_recovery_sequence
         ~same_run_retry_authorized:(fun () ->
           not !answer_started && may_resend ctx Runtime_walk_laws.Same_request)
@@ -1328,9 +1328,9 @@ let run_try_provider_with_truncation_recovery
           | Ok () -> Llm_provider.Http_connection.with_new_connections attempt
           | Error error -> Error error,None,None)
         ~attempt ()
-    | Some { Runtime_instance.execution =
-        (Codex_app_server _ | Claude_code _ | Acp _); _ }
-    | None -> attempt ()
+    | Runtime_execution.Codex_app_server _
+    | Runtime_execution.Claude_code _
+    | Runtime_execution.Acp _ -> attempt ()
   in
   let thinking_can_be_disabled = Keeper_truncation_recovery.retry_without_thinking_admitted candidate in
   match
@@ -1346,15 +1346,15 @@ let run_try_provider_with_truncation_recovery
     when not (Keeper_provider_attempt_effect.allows_same_turn_retry (binding_reading ctx)) ->
     first_result, checkpoint_after, success_sample
   | Keeper_truncation_recovery.Retry_without_thinking continuation_checkpoint ->
-    let cut = match ctx.Keeper_attempt_context.native_binding with
+    let cut = match ctx.Keeper_attempt_context.turn.native_binding with
       | None -> Ok None
       | Some binding ->
         Keeper_direct_native_continuation.authorize_incomplete_response_cut
-          ~binding ~front:ctx.Keeper_attempt_context.history_front ~checkpoint:continuation_checkpoint ()
+          ~binding ~front:ctx.Keeper_attempt_context.turn.history_front ~checkpoint:continuation_checkpoint ()
         |> Result.map Option.some in
     (match cut with
      | Error detail ->
-       Log.Keeper.warn ~keeper_name:ctx.Keeper_attempt_context.keeper_name
+       Log.Keeper.warn ~keeper_name:ctx.Keeper_attempt_context.turn.keeper_name
          "the answer cut at max_tokens is not asked again without thinking: %s" detail;
        first_result, checkpoint_after, success_sample
      | Ok native_retired_history_cut ->
@@ -1382,7 +1382,7 @@ let run_try_provider_with_truncation_recovery
      | Ok () -> ()
      | Error reason ->
        Log.Keeper.warn
-         ~keeper_name:ctx.Keeper_attempt_context.keeper_name
+         ~keeper_name:ctx.Keeper_attempt_context.turn.keeper_name
          "rejected response could not be dropped from the checkpoint and returns as \
           input next turn: %s"
          reason);

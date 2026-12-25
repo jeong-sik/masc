@@ -131,18 +131,18 @@ let new_attempt_state (ctx : Keeper_attempt_context.try_provider_ctx) =
          can offer less: one whose tool choice is [None_] lets the model call
          no tool, and the address text then names a reader that request
          cannot call. *)
-      Keeper_client_tool_outbox.run_carrier ~base_path:ctx.Keeper_attempt_context.base_path
-        ~keeper_name:ctx.Keeper_attempt_context.keeper_name
+      Keeper_client_tool_outbox.run_carrier ~base_path:ctx.Keeper_attempt_context.turn.base_path
+        ~keeper_name:ctx.Keeper_attempt_context.turn.keeper_name
         ~artifact_reader_available:
           (Result.is_ok (Keeper_recovery_transmission.require_reader ctx.Keeper_attempt_context.tools))
-        ~viewer:ctx.Keeper_attempt_context.outbox_viewer ~read_media:ctx.Keeper_attempt_context.read_retained_media
+        ~viewer:ctx.Keeper_attempt_context.turn.outbox_viewer ~read_media:ctx.Keeper_attempt_context.turn.read_retained_media
   ; compaction_anchor =
       ref
         (match ctx.Keeper_attempt_context.request_input with
          | Keeper_turn_continuity.Sessionless _ -> None
          | Keeper_turn_continuity.Keeper_history _ ->
            load_persisted_compaction_anchor
-             ~base_path:ctx.Keeper_attempt_context.base_path ~keeper_name:ctx.Keeper_attempt_context.keeper_name)
+             ~base_path:ctx.Keeper_attempt_context.turn.base_path ~keeper_name:ctx.Keeper_attempt_context.turn.keeper_name)
   ; pending_anchor = ref None
   ; in_run_answer = ref None
   ; last_history_messages = ref None

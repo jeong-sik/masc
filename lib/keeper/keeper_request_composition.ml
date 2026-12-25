@@ -99,7 +99,7 @@ let bounded_model_input_projection
     (fun messages ->
        let open Result.Syntax in
        let* messages =
-         match ctx.Keeper_attempt_context.model_input_projection with
+         match ctx.Keeper_attempt_context.turn.model_input_projection with
          | None -> Ok messages
          | Some project -> project messages
        in
@@ -110,7 +110,7 @@ let bounded_model_input_projection
   let reserved_bytes, prefix_digest =
     Keeper_message_measurement.offload_model_input_cpu (fun () ->
       let reserved_bytes =
-        Keeper_message_measurement.declared_request_reserve_bytes ~system_prompt:ctx.Keeper_attempt_context.system_prompt ~tools:ctx.Keeper_attempt_context.tools
+        Keeper_message_measurement.declared_request_reserve_bytes ~system_prompt:ctx.Keeper_attempt_context.turn.system_prompt ~tools:ctx.Keeper_attempt_context.tools
       in
       (* Give the worker cancellation branch a scheduling point between stages.
          This preparation retains its CPU permit until both stages return. *)
@@ -120,7 +120,7 @@ let bounded_model_input_projection
          the attempt's lifetime. *)
       let prefix_digest =
         Keeper_model_input_ledger.prefix_digest
-          ~system_prompt:ctx.Keeper_attempt_context.system_prompt
+          ~system_prompt:ctx.Keeper_attempt_context.turn.system_prompt
           ~tools:ctx.Keeper_attempt_context.tools
       in
       reserved_bytes, prefix_digest)
@@ -148,7 +148,7 @@ let bounded_model_input_projection
      registry does not hold measures every message. *)
   let measure_message_bytes =
     Keeper_message_measurement_memo.measurer
-      (Keeper_registry.message_sizes ~base_path:ctx.Keeper_attempt_context.base_path ctx.Keeper_attempt_context.keeper_name)
+      (Keeper_registry.message_sizes ~base_path:ctx.Keeper_attempt_context.turn.base_path ctx.Keeper_attempt_context.turn.keeper_name)
       Keeper_message_measurement.history_measurement
   in
   (* This attempt's own encoder, which decides whether a marker makes a
@@ -185,8 +185,8 @@ let bounded_model_input_projection
     | Arguments_bound arguments -> arguments
     | Arguments_unbound ->
       let arguments =
-        if not argument_references_enabled || String.equal ctx.Keeper_attempt_context.base_path "" then None
-        else match ctx.Keeper_attempt_context.argument_demotion_seed, ctx.Keeper_attempt_context.turn_boundary with
+        if not argument_references_enabled || String.equal ctx.Keeper_attempt_context.turn.base_path "" then None
+        else match ctx.Keeper_attempt_context.turn.argument_demotion_seed, ctx.Keeper_attempt_context.turn_boundary with
           | Some seed, Keeper_carried_front.Turn_boundary { end_atom } ->
             (match Keeper_message_measurement.offload_model_input_cpu (fun () ->
                Keeper_model_input_demotion.bind_completed_arguments
@@ -194,7 +194,7 @@ let bounded_model_input_projection
                  ~replay_prefix:ctx.Keeper_attempt_context.argument_replay_prefix messages) with
              | Ok arguments -> Some arguments
              | Error error ->
-               Log.Keeper.warn ~keeper_name:ctx.Keeper_attempt_context.keeper_name
+               Log.Keeper.warn ~keeper_name:ctx.Keeper_attempt_context.turn.keeper_name
                  "model input kept original tool arguments: %s"
                  (argument_binding_error_to_string error);
                None)
@@ -206,7 +206,7 @@ let bounded_model_input_projection
   in
   (* Demoted results leave as markers only for a Keeper that can open them
      again: the marker names a body [artifact_read] reads back. *)
-  let demotion_base_path = if reader_available then ctx.Keeper_attempt_context.base_path else "" in
+  let demotion_base_path = if reader_available then ctx.Keeper_attempt_context.turn.base_path else "" in
   (* The results of turns that ended go as markers on every request, for a
      Keeper that can read them back. *)
   let finished_turn_results = Keeper_carried_range.finished_turn_results_for ~reader_available in
@@ -219,9 +219,9 @@ let bounded_model_input_projection
     in
     fun name -> Same_turn_result_tool_names.mem name names
   in
-  Log.Keeper.info ~keeper_name:ctx.Keeper_attempt_context.keeper_name
+  Log.Keeper.info ~keeper_name:ctx.Keeper_attempt_context.turn.keeper_name
     "model input references runtime=%s context_owner=agent_core turn_boundary=%s blob_reader_available=%b argument_references_enabled=%b finished_turn_results=%s"
-    ctx.Keeper_attempt_context.runtime_id
+    ctx.Keeper_attempt_context.runtime.id
     (Keeper_carried_front.turn_start_to_string ctx.Keeper_attempt_context.turn_boundary) reader_available argument_references_enabled
     (Keeper_carried_range.finished_turn_results_to_string finished_turn_results);
 
@@ -253,8 +253,8 @@ let bounded_model_input_projection
     | Some read -> read
     | None ->
       let read =
-        Keeper_turn_front.stored ctx.Keeper_attempt_context.front
-          ~runtime_id:ctx.Keeper_attempt_context.runtime_id
+        Keeper_turn_front.stored ctx.Keeper_attempt_context.turn.front
+          ~runtime_id:ctx.Keeper_attempt_context.runtime.id
           ~openings
       in
       cold_seed := Some read;
@@ -288,7 +288,7 @@ let bounded_model_input_projection
     let history_openings =
       Keeper_message_measurement.offload_model_input_cpu (fun () ->
         Runtime_model_input_tail_window.openings_from
-          ~first_message:(Keeper_turn_history.front_first_message ctx.Keeper_attempt_context.history_front)
+          ~first_message:(Keeper_turn_history.front_first_message ctx.Keeper_attempt_context.turn.history_front)
           messages)
     in
     let history_digest_at = Runtime_model_input_tail_window.opening_digest history_openings in
@@ -298,18 +298,18 @@ let bounded_model_input_projection
       state.Keeper_attempt_state.ledger
       := (match
             Keeper_model_input_ledger.Table.lookup_in_history
-              ~keeper_name:ctx.Keeper_attempt_context.keeper_name
-              ~runtime_id:ctx.Keeper_attempt_context.runtime_id
+              ~keeper_name:ctx.Keeper_attempt_context.turn.keeper_name
+              ~runtime_id:ctx.Keeper_attempt_context.runtime.id
               ~session_id:(Keeper_attempt_context.ledger_session ctx)
               ~openings:history_openings
           with
           | Keeper_model_input_ledger.Table.Holds ledger -> Some ledger
           | Keeper_model_input_ledger.Table.Dropped_stale ->
             Log.Keeper.info
-              ~keeper_name:ctx.Keeper_attempt_context.keeper_name
+              ~keeper_name:ctx.Keeper_attempt_context.turn.keeper_name
               "model input ledger dropped runtime=%s: the history this request composes \
                from does not hold the positions the table recorded"
-              ctx.Keeper_attempt_context.runtime_id;
+              ctx.Keeper_attempt_context.runtime.id;
             None
           | Keeper_model_input_ledger.Table.Absent -> None));
     (* A turn with no Librarian point still carries the seed: the ledger's
@@ -323,11 +323,11 @@ let bounded_model_input_projection
       | Some (Keeper_turn_continuity.Covered _) -> None, None
       | None | Some Keeper_turn_continuity.No_read_end -> carried_front
         ~ledger:state.Keeper_attempt_state.ledger
-        ~keeper_name:ctx.Keeper_attempt_context.keeper_name
-        ~runtime_id:ctx.Keeper_attempt_context.runtime_id
+        ~keeper_name:ctx.Keeper_attempt_context.turn.keeper_name
+        ~runtime_id:ctx.Keeper_attempt_context.runtime.id
         ~session_id:(Keeper_attempt_context.ledger_session ctx)
         ~openings:history_openings
-        ~after_refusal:(Keeper_turn_front.moved ctx.Keeper_attempt_context.front)
+        ~after_refusal:(Keeper_turn_front.moved ctx.Keeper_attempt_context.turn.front)
         ~cold:(fun () -> (read_cold_seed ~openings:history_openings).Keeper_carried_front.seed)
     in
     Option.iter
@@ -335,20 +335,20 @@ let bounded_model_input_projection
          match !(state.Keeper_attempt_state.ledger) with
          | Some observed ->
            Log.Keeper.info
-             ~keeper_name:ctx.Keeper_attempt_context.keeper_name
+             ~keeper_name:ctx.Keeper_attempt_context.turn.keeper_name
              "model input working ledger replaced runtime=%s: the history this request \
               composes from does not hold the working ledger; the observed table entry \
               does working=%s observed=%s"
-             ctx.Keeper_attempt_context.runtime_id
+             ctx.Keeper_attempt_context.runtime.id
              (Yojson.Safe.to_string (Keeper_model_input_ledger.to_json stale))
              (Yojson.Safe.to_string (Keeper_model_input_ledger.to_json observed))
          | None ->
            Log.Keeper.info
-             ~keeper_name:ctx.Keeper_attempt_context.keeper_name
+             ~keeper_name:ctx.Keeper_attempt_context.turn.keeper_name
              "model input working ledger dropped runtime=%s: the history this request \
               composes from does not open the ledger's front or newest atom with the \
               message it recorded ledger=%s"
-             ctx.Keeper_attempt_context.runtime_id
+             ctx.Keeper_attempt_context.runtime.id
              (Yojson.Safe.to_string (Keeper_model_input_ledger.to_json stale)))
       dropped_ledger;
     (* A turn with a Librarian point starts past it only where the provider
@@ -362,7 +362,7 @@ let bounded_model_input_projection
     let accepted =
       match Keeper_turn_continuity.input_continuity ctx.Keeper_attempt_context.request_input with
       | Some (Keeper_turn_continuity.Covered _) ->
-        (match Keeper_turn_front.moved ctx.Keeper_attempt_context.front with
+        (match Keeper_turn_front.moved ctx.Keeper_attempt_context.turn.front with
          | Some _ as held -> held
          | None -> (read_cold_seed ~openings:history_openings).Keeper_carried_front.seed)
       | None | Some Keeper_turn_continuity.No_read_end -> None
@@ -410,13 +410,13 @@ let bounded_model_input_projection
        leaves them to the request's media projection, as before. Asked of
        every message the turn holds: the carried range is among them. *)
     let images =
-      match ctx.Keeper_attempt_context.image_reader, ctx.Keeper_attempt_context.input_runtime with
-      | Keeper_model_input_image_handle.Image_reader_offered, Some runtime ->
-        if Keeper_message_measurement.offload_model_input_cpu (fun () -> Keeper_turn_media.takes_images_directly runtime messages)
-        then Keeper_model_input_image_handle.Images_as_handles
-        else Keeper_model_input_image_handle.Every_image_as_pixels
-      | Keeper_model_input_image_handle.Image_reader_offered, None
-      | Keeper_model_input_image_handle.No_image_reader, (Some _ | None) ->
+      match ctx.Keeper_attempt_context.image_reader with
+      | Keeper_model_input_image_handle.Image_reader_offered
+        when Keeper_message_measurement.offload_model_input_cpu (fun () ->
+               Keeper_turn_media.takes_images_directly ctx.Keeper_attempt_context.runtime messages) ->
+        Keeper_model_input_image_handle.Images_as_handles
+      | Keeper_model_input_image_handle.Image_reader_offered
+      | Keeper_model_input_image_handle.No_image_reader ->
         Keeper_model_input_image_handle.Every_image_as_pixels
     in
     state.Keeper_attempt_state.last_history_messages := Some messages;
@@ -441,7 +441,7 @@ let bounded_model_input_projection
         ~front
         ~accepted
         ~history_digest_at
-        ~first_message:(Keeper_turn_history.front_first_message ctx.Keeper_attempt_context.history_front)
+        ~first_message:(Keeper_turn_history.front_first_message ctx.Keeper_attempt_context.turn.history_front)
         ~current_turn_results
         ~base_path:demotion_base_path
         ~turn_boundary:ctx.Keeper_attempt_context.turn_boundary
@@ -459,14 +459,14 @@ let bounded_model_input_projection
              provider counts them. *)
           let outcome =
             Keeper_model_input_demotion.materialize
-              ~store:(Tool_blob_store.create ~base_path:ctx.Keeper_attempt_context.base_path)
+              ~store:(Tool_blob_store.create ~base_path:ctx.Keeper_attempt_context.turn.base_path)
               ~addresses:demotion_addresses
               ~pending
               messages
           in
           if outcome.Keeper_model_input_demotion.reverted > 0 && not !store_failure_reported then (
             store_failure_reported := true;
-            Log.Keeper.warn ~keeper_name:ctx.Keeper_attempt_context.keeper_name
+            Log.Keeper.warn ~keeper_name:ctx.Keeper_attempt_context.turn.keeper_name
               "model input kept original tool bodies after externalization failure: count=%d"
               outcome.reverted);
           outcome.Keeper_model_input_demotion.messages)
@@ -485,12 +485,12 @@ let bounded_model_input_projection
     let* view =
       match past_max_context, view.Keeper_request_view.composed.Keeper_carried_range.moved_at_max_context with
       | Some signal, Some moved ->
-        Keeper_turn_front.move_to ctx.Keeper_attempt_context.front moved;
+        Keeper_turn_front.move_to ctx.Keeper_attempt_context.turn.front moved;
         let anchor_updated =
           Keeper_refusal_compaction.commit_compaction_for_evicted
-            ~base_path:ctx.Keeper_attempt_context.base_path
-            ~keeper_name:ctx.Keeper_attempt_context.keeper_name
-            ~history_front:ctx.Keeper_attempt_context.history_front
+            ~base_path:ctx.Keeper_attempt_context.turn.base_path
+            ~keeper_name:ctx.Keeper_attempt_context.turn.keeper_name
+            ~history_front:ctx.Keeper_attempt_context.turn.history_front
             ~trigger:
               (Keeper_compaction.Explicit_hard_limit
                  { capacity_bytes =
@@ -502,17 +502,17 @@ let bounded_model_input_projection
             messages
         in
         Log.Keeper.info
-          ~keeper_name:ctx.Keeper_attempt_context.keeper_name
+          ~keeper_name:ctx.Keeper_attempt_context.turn.keeper_name
           "model input window moved past input limit runtime=%s \
            peak_tokens=%d input_limit=%d window_first_atom=%d front=%s"
-          ctx.Keeper_attempt_context.runtime_id signal.Keeper_carried_range.peak_tokens
+          ctx.Keeper_attempt_context.runtime.id signal.Keeper_carried_range.peak_tokens
           (Llm_provider.Input_budget.to_int signal.Keeper_carried_range.input_limit)
           signal.Keeper_carried_range.window_first_atom
           (Yojson.Safe.to_string (Keeper_carried_front.seed_to_json moved));
         if anchor_updated
            && Keeper_carried_range.leaves_out_past_working_state
                 ~working_state:view.Keeper_request_view.composed.Keeper_carried_range.working_state
-                ~first_message:(Keeper_turn_history.front_first_message ctx.Keeper_attempt_context.history_front)
+                ~first_message:(Keeper_turn_history.front_first_message ctx.Keeper_attempt_context.turn.history_front)
                 ~first_atom:view.Keeper_request_view.composed.Keeper_carried_range.projection.Runtime_model_input_tail_window.dropped_atoms
         then build_view ()
         else Ok view
@@ -533,16 +533,16 @@ let bounded_model_input_projection
         | ( (Keeper_carried_front.Turn_start _ | Keeper_carried_front.Turn_start_unknown _)
           , None )
           when view.Keeper_request_view.composed.Keeper_carried_range.projection.Runtime_model_input_tail_window.dropped_atoms > 0
-               || Keeper_turn_history.front_first_message ctx.Keeper_attempt_context.history_front > 0 ->
+               || Keeper_turn_history.front_first_message ctx.Keeper_attempt_context.turn.history_front > 0 ->
           boundary_anchor_checked := true;
           let first_atom =
             view.Keeper_request_view.composed.Keeper_carried_range.projection.Runtime_model_input_tail_window.dropped_atoms
           in
           let anchor_updated =
             Keeper_refusal_compaction.commit_compaction_for_evicted
-              ~base_path:ctx.Keeper_attempt_context.base_path
-              ~keeper_name:ctx.Keeper_attempt_context.keeper_name
-              ~history_front:ctx.Keeper_attempt_context.history_front
+              ~base_path:ctx.Keeper_attempt_context.turn.base_path
+              ~keeper_name:ctx.Keeper_attempt_context.turn.keeper_name
+              ~history_front:ctx.Keeper_attempt_context.turn.history_front
               ~trigger:
                 (Keeper_compaction.Provider_context_overflow
                    { provider_limit_tokens = !(state.Keeper_attempt_state.last_input_limit) })
@@ -567,19 +567,19 @@ let bounded_model_input_projection
     let completed_arguments = view.Keeper_request_view.completed_arguments in
     if view.Keeper_request_view.argument_prefix_protected && not !argument_protection_reported then (
       argument_protection_reported := true;
-      Log.Keeper.info ~keeper_name:ctx.Keeper_attempt_context.keeper_name
+      Log.Keeper.info ~keeper_name:ctx.Keeper_attempt_context.turn.keeper_name
         "model input kept tool argument prefix to preserve signed reasoning replay");
     let composed = view.Keeper_request_view.composed in
     let pending = List.length composed.Keeper_carried_range.planned.Keeper_model_input_demotion.pending in
     if composed.Keeper_carried_range.plan_cost.Keeper_carried_range.planned_messages > 0 || composed.Keeper_carried_range.plan_cost.Keeper_carried_range.skipped_messages > 0 || pending > 0 then
-      Log.Keeper.info ~keeper_name:ctx.Keeper_attempt_context.keeper_name
+      Log.Keeper.info ~keeper_name:ctx.Keeper_attempt_context.turn.keeper_name
         "model_input_plan runtime=%s duration_ms=%.3f compositions=%d planned_messages=%d skipped_messages=%d pending=%d history_messages=%d history_atoms=%d first_atom=%d"
-        ctx.Keeper_attempt_context.runtime_id composed.Keeper_carried_range.plan_cost.Keeper_carried_range.plan_ms composed.Keeper_carried_range.plan_cost.Keeper_carried_range.compositions
+        ctx.Keeper_attempt_context.runtime.id composed.Keeper_carried_range.plan_cost.Keeper_carried_range.plan_ms composed.Keeper_carried_range.plan_cost.Keeper_carried_range.compositions
         composed.Keeper_carried_range.plan_cost.Keeper_carried_range.planned_messages composed.Keeper_carried_range.plan_cost.Keeper_carried_range.skipped_messages pending
         (List.length messages) composed.Keeper_carried_range.history_atom_count
         composed.Keeper_carried_range.projection.Runtime_model_input_tail_window.dropped_atoms;
     Keeper_carried_front.warn_if_origin_is_unknown_start
-      ~keeper_name:ctx.Keeper_attempt_context.keeper_name composed.Keeper_carried_range.origin;
+      ~keeper_name:ctx.Keeper_attempt_context.turn.keeper_name composed.Keeper_carried_range.origin;
     let history_atom_count = composed.Keeper_carried_range.history_atom_count in
     (* Asked only after a refusal ([current_turn_demotion_sequence]). *)
     state.Keeper_attempt_state.current_turn_demotion :=
@@ -601,7 +601,7 @@ let bounded_model_input_projection
                  ~front
                  ~accepted
                  ~history_digest_at
-                 ~first_message:(Keeper_turn_history.front_first_message ctx.Keeper_attempt_context.history_front)
+                 ~first_message:(Keeper_turn_history.front_first_message ctx.Keeper_attempt_context.turn.history_front)
                  ~current_turn_results:
                    (Keeper_carried_range.Current_turn_demoted { refused_atom_count = history_atom_count })
                  ~base_path:demotion_base_path
@@ -625,7 +625,7 @@ let bounded_model_input_projection
           Log.Keeper.warn
             "%s: reasoning projection declined over the carried range; the \
              backend refuses the request: %s"
-            ctx.Keeper_attempt_context.keeper_name
+            ctx.Keeper_attempt_context.turn.keeper_name
             (Agent_core.Llm_provider.Reasoning_history_projection
              .error_to_string
                error));
@@ -658,11 +658,11 @@ let bounded_model_input_projection
           ; "finished_turn_results", `String (Keeper_carried_range.finished_turn_results_to_string finished_turn_results)
           ]) Keeper_runtime_manifest.History_projection_observed;
       Log.Keeper.info
-        ~keeper_name:ctx.Keeper_attempt_context.keeper_name
+        ~keeper_name:ctx.Keeper_attempt_context.turn.keeper_name
         "model input carried range runtime=%s origin=%s first_atom=%d atoms=%d/%d \
          transmitted_bytes=%d reserved_bytes=%d current_turn_results=%s \
          finished_turn_results=%s working_state_read_end=%s anchor_ahead=%b"
-        ctx.Keeper_attempt_context.runtime_id
+        ctx.Keeper_attempt_context.runtime.id
         (Keeper_carried_front.origin_to_string composed.Keeper_carried_range.origin)
         composed.Keeper_carried_range.projection.Runtime_model_input_tail_window.dropped_atoms
         (history_atom_count - composed.Keeper_carried_range.projection.Runtime_model_input_tail_window.dropped_atoms)
@@ -680,18 +680,18 @@ let bounded_model_input_projection
          part of why the range started where it did. *)
       Option.iter
         (Keeper_carried_front.warn_seed_read_failures
-           ~keeper_name:ctx.Keeper_attempt_context.keeper_name
-           ~runtime_id:ctx.Keeper_attempt_context.runtime_id)
+           ~keeper_name:ctx.Keeper_attempt_context.turn.keeper_name
+           ~runtime_id:ctx.Keeper_attempt_context.runtime.id)
         !cold_seed);
     (match composed.Keeper_carried_range.outlived_seed with
      | Some (seed, dropped) when not !outlived_reported ->
        outlived_reported := true;
        Log.Keeper.warn
-         ~keeper_name:ctx.Keeper_attempt_context.keeper_name
+         ~keeper_name:ctx.Keeper_attempt_context.turn.keeper_name
          "model input carried range dropped its front runtime=%s seed=%s reason=%s \
           history_atoms=%d: the history does not open that atom with the same message, \
           and the request starts over"
-         ctx.Keeper_attempt_context.runtime_id
+         ctx.Keeper_attempt_context.runtime.id
          (Yojson.Safe.to_string (Keeper_carried_front.seed_to_json seed))
          (Keeper_carried_front.dropped_front_to_string dropped)
          history_atom_count
@@ -703,9 +703,9 @@ let bounded_model_input_projection
             Option.iter
               (observe ~measurement:Turn_record.Wire_shape)
               (Runtime_model_input_tail_window.observe history_openings composed.Keeper_carried_range.projection))
-         ctx.Keeper_attempt_context.on_model_input_window_observation
+         ctx.Keeper_attempt_context.turn.on_model_input_window_observation
      | Error _ -> ());
-    let result = match ctx.Keeper_attempt_context.model_input_projection with
+    let result = match ctx.Keeper_attempt_context.turn.model_input_projection with
       | None -> Ok windowed
       | Some inner -> inner windowed in
     (* What this request carried, for the ledger the after-turn hook writes
@@ -821,8 +821,8 @@ let bounded_model_input_projection
               let place = Keeper_request_start.place history_openings ~first_atom in
               Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
                 Keeper_request_start.of_request
-                  ~config:(Workspace.default_config ctx.Keeper_attempt_context.base_path)
-                  ~keeper_name:ctx.Keeper_attempt_context.keeper_name ~trace_id
+                  ~config:(Workspace.default_config ctx.Keeper_attempt_context.turn.base_path)
+                  ~keeper_name:ctx.Keeper_attempt_context.turn.keeper_name ~trace_id
                   ~sends_from:(Keeper_request_start.From_message place)))
            (Keeper_turn_continuity.input_trace_id ctx.Keeper_attempt_context.request_input)
      | Error _, (Ok _ | Error _) | Ok _, Error _ -> ());

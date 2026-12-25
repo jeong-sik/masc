@@ -1,5 +1,4 @@
 open Runtime_agent_core_runner
-open Keeper_internal_error
 open Keeper_turn_driver_helpers
 open Result.Syntax
 
@@ -52,131 +51,24 @@ let run_result_answered (run_result : Runtime_agent.run_result) =
   | Runtime_agent.InputRequired _ -> false
 ;;
 
-type attempt_inference_policy =
-  { attempt_enable_thinking : bool option
-  ; attempt_preserve_thinking : bool option
+type attempted =
+  { result : (named_run_result, Agent_core.Error.t) result
+  ; checkpoint_after : Agent_core.Checkpoint.t option
+  ; effect_disposition : Keeper_provider_attempt_effect.t
+  ; dispatch : Keeper_attempt_dispatch.t
+  ; returned_at : float option
+  ; quota_reset_at : float option
   }
-
-let attempt_inference_policy
-    ~runtime_id
-    ~fallback_enable_thinking
-    ()
-  =
-  let runtime_seed = Runtime_inference.for_runtime ~name:runtime_id in
-  let attempt_enable_thinking =
-    match runtime_seed.thinking_enabled with
-    | Some _ as enabled -> enabled
-    | None -> fallback_enable_thinking
-  in
-  { attempt_enable_thinking; attempt_preserve_thinking = runtime_seed.preserve_thinking }
-
-(* Whether any request of this attempt reached a provider. The pre-dispatch
-   serialization observer fires just before a request leaves, after the
-   pipeline's own checks, so when it never fired no provider saw the attempt.
-   The shape then only says who refused it: the pipeline's route stage refuses
-   a request it will not send with [Attempt_rejected] (no output ceiling, an
-   invalid prepared request), [InputCapacity] (a serving constraint it can
-   judge locally), [ContextOverflow] (a window it counted locally) or
-   [InvalidConfig] (no or an invalid declared context limit), and the media
-   store refuses one whose history media it cannot read or keep ([Media]: a
-   local store, so no provider saw it). A provider gives
-   the same capacity shapes only after a request went out, so they pair with a
-   fired observer. Any other error with no request out, such as a failed
-   token-count round trip, may have reached the provider and stays dispatched.
-   One attempt can send several requests, so a refusal after an earlier one
-   went out is dispatched too. *)
-let provider_attempt_dispatch ~request_serialized result =
-  match request_serialized, result with
-  | ( false
-    , Error
-        ( Agent_core.Error.Api
-            ( Llm_provider.Retry.InvalidRequest
-                { reason = Llm_provider.Retry.Attempt_rejected; _ }
-            | Llm_provider.Retry.InputCapacity _
-            | Llm_provider.Retry.ContextOverflow _ )
-        | Agent_core.Error.Config (Agent_core.Error.InvalidConfig _)
-        | Agent_core.Error.Media _ ) ) ->
-    Keeper_attempt_dispatch.Rejected_before_dispatch
-  | ( (true | false)
-    , ( Ok _
-      | Error
-          (Agent_core.Error.Api
-             ( Llm_provider.Retry.RateLimited _
-             | Llm_provider.Retry.Overloaded _
-             | Llm_provider.Retry.ServerError _
-             | Llm_provider.Retry.AuthError _
-             | Llm_provider.Retry.AuthorizationError _
-             | Llm_provider.Retry.PaymentRequired _
-             | Llm_provider.Retry.NotFound _
-             | Llm_provider.Retry.NetworkError _ | Llm_provider.Retry.Connect_failed _
-             | Llm_provider.Retry.Timeout _ )) ) )
-  | ( true
-    , Error
-        (Agent_core.Error.Api
-           ( Llm_provider.Retry.InvalidRequest _
-           | Llm_provider.Retry.InputCapacity _
-           | Llm_provider.Retry.ContextOverflow _ )) )
-  | ( false
-    , Error
-        (Agent_core.Error.Api
-           (Llm_provider.Retry.InvalidRequest
-              { reason =
-                  ( Llm_provider.Retry.Json_parse_error
-                  | Llm_provider.Retry.Request_body_refused_by_provider _
-                  | Llm_provider.Retry.Refusal_body_not_received
-                  | Llm_provider.Retry.Unknown_invalid_request
-                  | Llm_provider.Retry.Unclassified_status _ )
-              ; _
-              })) )
-  | ((true | false), Error (Agent_core.Error.Provider _))
-  | ((true | false), Error (Agent_core.Error.Agent _))
-  | ((true | false), Error (Agent_core.Error.Mcp _))
-  | ( (true | false)
-    , Error
-        (Agent_core.Error.Config
-           ( Agent_core.Error.MissingEnvVar _
-           | Agent_core.Error.UnsupportedProvider _
-           | Agent_core.Error.CredentialUnavailable _
-           | Agent_core.Error.SensitiveValueInConfig _ )) )
-  | (true, Error (Agent_core.Error.Config (Agent_core.Error.InvalidConfig _)))
-  | ((true | false), Error (Agent_core.Error.Serialization _))
-  | ((true | false), Error (Agent_core.Error.Io _))
-  | ((true | false), Error (Agent_core.Error.Orchestration _))
-  | (true, Error (Agent_core.Error.Media _))
-  | ((true | false), Error (Agent_core.Error.Internal _))
-  | ((true | false), Error (Agent_core.Error.Internal_carried _)) -> Keeper_attempt_dispatch.Dispatched
 
 (* The candidate never reached its client or provider. *)
 let refused_before_dispatch error =
-  ( Error error
-  , None
-  , Keeper_provider_attempt_effect.No_effect_observed
-  , Keeper_attempt_dispatch.Rejected_before_dispatch )
-;;
-
-(* The provider saw the probe. The native turn never began, so it has no
-   execution journal to read. A wait learned by another attempt during the
-   probe rejects this attempt before dispatching the turn. *)
-let probe_dispatch error =
-  match Keeper_internal_error.carried_masc_internal_error error with
-  | Some (Keeper_internal_error.Provider_paths_waiting _) ->
-    Keeper_attempt_dispatch.Rejected_before_dispatch
-  | Some
-      ( Keeper_internal_error.Runtime_exhausted _
-      | Resumable_cli_session _
-      | Accept_rejected _
-      | Internal_unhandled_exception _
-      | Internal_bridge_exception _
-      | Internal_contract_rejected _
-      | Incomplete_tool_transcript _
-      | Terminal_effect_failed _
-      | Provider_attempt_effect_fenced _
-      | Tool_correction_lost _
-      | Host_stopped_turn _
-      | Runtime_connection_closed _
-      | Receipt_persistence_failed _
-      | Gate_replay_repair_required _ )
-  | None -> Keeper_attempt_dispatch.Dispatched
+  { result = Error error
+  ; checkpoint_after = None
+  ; effect_disposition = Keeper_provider_attempt_effect.No_effect_observed
+  ; dispatch = Keeper_attempt_dispatch.Rejected_before_dispatch
+  ; returned_at = None
+  ; quota_reset_at = None
+  }
 ;;
 
 (* Native recovery evidence can close the retry boundary, but cannot erase an
@@ -196,13 +88,11 @@ let observe_native_attempt ?on_request_observation binding run ~on_model_retry ~
     observed := true;
     observe {Request_observation.runtime_profile=runtime_id;attempt=idx;evidence})
     on_request_observation in
-  let provider_returned_at = ref None in
-  let quota_reset_at = ref None in
-  let result, checkpoint, effect_disposition, dispatch =
-    run ?on_request_evidence ~provider_returned_at ~quota_reset_at ~on_retry_runtime ~active_id ~idx ~runtime_id candidate in
+  let { result; checkpoint_after; effect_disposition; dispatch; returned_at; quota_reset_at } =
+    run ?on_request_evidence ~on_retry_runtime ~active_id ~idx ~runtime_id candidate in
   (* NDT-OK: local paths with no provider return are timed here before
      synthesizing missing request evidence or emitting a manifest. *)
-  let observed_at = match !provider_returned_at with
+  let observed_at = match returned_at with
     | Some at -> at
     | None -> Unix.gettimeofday () in
   if not !observed then Option.iter (fun observe ->
@@ -221,34 +111,7 @@ let observe_native_attempt ?on_request_observation binding run ~on_model_retry ~
     | Error _, None, _
     | Error _, Some _, (Keeper_provider_attempt_effect.Effect_attempted
               | Keeper_provider_attempt_effect.Observation_unavailable) -> effect_disposition in
-  (result, checkpoint, effect_disposition, dispatch), observed_at, !quota_reset_at
-;;
-
-let read_provider_progress ~base_path ~keeper_name () =
-  try
-    match Keeper_registry.get ~base_path keeper_name with
-    | Some { current_turn_observation = Some obs; _ } ->
-      Some
-        { Keeper_provider_stall.last_progress_at = obs.last_progress_at
-        ; active_tool_count = obs.active_tool_count
-          (* The approval registry owns this fact. Read it in the same probe
-             call instead of maintaining another copy on the observation. *)
-        ; awaiting_approval =
-            List.exists
-              (fun (p : Keeper_tool_approval_registry.pending) ->
-                 String.equal p.keeper_name keeper_name)
-              (Keeper_tool_approval_registry.pending
-                 (Keeper_tool_approval_registry.shared ()))
-        }
-    | Some _ | None -> None
-  with
-  | Eio.Cancel.Cancelled _ as e -> raise e
-  | exn ->
-    Log.Keeper.warn
-      "progress probe read failed for %s: %s (deadline falls back to elapsed)"
-      keeper_name
-      (Printexc.to_string exn);
-    None
+  (result, checkpoint_after, effect_disposition, dispatch), observed_at, quota_reset_at
 ;;
 
 (* The runtime that ran the native execution this turn goes on with. *)
@@ -639,6 +502,67 @@ let run_named
     ; on_native_task_observation
     }
   in
+  let agent_core_turn =
+    { Keeper_agent_core_candidate.request =
+        { Keeper_attempt_context.keeper_name
+        ; base_path
+        ; front
+        ; history_front
+        ; argument_demotion_seed
+        ; goal
+        ; goal_metadata
+        ; system_prompt
+        ; model_input_projection
+        ; media_store
+        ; outbox_viewer
+        ; read_retained_media
+        ; accept
+        ; approval_gate
+        ; raw_trace
+        ; trace_link
+        ; checkpoint_sidecar
+        ; cache_system_prompt
+        ; checkpoint_progress
+        ; saved_tool_boundary_is_current
+        ; context_injector
+        ; context
+        ; cooperative_yield_probe
+        ; past_input_limit = Keeper_lane_walk.past_input_limit_of_deferral runtime_retry_deferral
+        ; on_request_execution_ready
+        ; native_binding
+        ; sw
+        ; net
+        ; on_yield
+        ; on_resume
+        ; agent_ref
+        ; on_runtime_observation
+        ; on_model_input_window_observation
+        ; on_response_observed_model_input
+        ; event_bus
+        ; manifest
+        }
+    ; admission = admission_turn
+    ; reads
+    ; this_turn_opening
+    ; candidates = candidates.in_order
+    ; attempted = attempted_runtime_ids
+    ; temperature
+    ; enable_thinking
+    ; continue_from_checkpoint
+    ; checkpoint_sink
+    ; prepare_media =
+        Keeper_media_reading.prepare
+          ?source_reader:(Option.map
+            (fun (readers : Keeper_media_reading.source_readers) -> readers.read) media_readers)
+          media_projector
+    ; emit_runtime_manifest
+    ; consume_deferred_lane
+    ; on_checkpoint_prepared
+    ; on_memory_capacity_refusal
+    ; on_request_wire_observation
+    ; on_reply_request
+    }
+  in
   let current_has_remaining_candidates = ref false in
   let current_has_callable_fallback = ref false in
   (* Each walk attempt's last Keeper composition, by walk attempt index: the
@@ -704,7 +628,7 @@ let run_named
     ~provider_answered:(fun (named : named_run_result) -> run_result_answered named.run_result)
     ~emit_runtime_manifest
     ~run_attempt:(observe_native_attempt ?on_request_observation native_binding
-      (fun ?on_request_evidence ~provider_returned_at ~quota_reset_at ~on_retry_runtime ~active_id ~idx
+      (fun ?on_request_evidence ~on_retry_runtime ~active_id ~idx
            ~runtime_id:attempt_runtime_id candidate ->
       Option.iter
         (fun entry ->
@@ -732,10 +656,8 @@ let run_named
       in
       match native_runtime_of_attempt native_binding with
       | Error error ->
-        ( Error error
-        , None
-        , Keeper_provider_attempt_effect.Observation_unavailable
-        , Keeper_attempt_dispatch.Rejected_before_dispatch )
+        { (refused_before_dispatch error) with
+          effect_disposition = Keeper_provider_attempt_effect.Observation_unavailable }
       | Ok native_runtime ->
       match candidate with
       | Keeper_lane_walk.Missing_runtime runtime_id ->
@@ -832,12 +754,6 @@ let run_named
              ; usage_report = Runtime_execution.usage_report runtime.Runtime_instance.execution
              })
         on_runtime_attempt;
-      let inference_policy =
-        attempt_inference_policy
-          ~runtime_id:attempt_runtime_id
-          ~fallback_enable_thinking:enable_thinking
-          ()
-      in
       let run_official run =
         let input = admit_input () in
         let argument_source =
@@ -868,18 +784,43 @@ let run_named
             ; effect_cell
             }
         in
-        provider_returned_at := Some finished.returned_at;
-        quota_reset_at := finished.quota_reset_at;
-        ( selected_runtime_result ?official_client_settlement:finished.settled_session runtime
-            ~lane_attempt_index:idx finished.result
-        , None
-        , finished.effect_disposition
-        , finished.dispatch )
+        { result =
+            selected_runtime_result ?official_client_settlement:finished.settled_session runtime
+              ~lane_attempt_index:idx finished.result
+        ; checkpoint_after = None
+        ; effect_disposition = finished.effect_disposition
+        ; dispatch = finished.dispatch
+        ; returned_at = Some finished.returned_at
+        ; quota_reset_at = finished.quota_reset_at
+        }
       in
-      let on_guidance_prepared () =
-        match on_checkpoint_prepared with
-        | None -> Ok ()
-        | Some admit -> admit ()
+      let run_agent_core sealed =
+        let finished : Keeper_agent_core_candidate.finished =
+          Keeper_agent_core_candidate.run sealed agent_core_turn
+            { Keeper_agent_core_candidate.runtime
+            ; lane_attempt_index = idx
+            ; has_remaining_candidates = !current_has_remaining_candidates
+            ; surface
+            ; hooks
+            ; admit_input
+            ; eager_images = eager_request_images
+            ; project_images
+            ; request_runtime_id = active_id
+            ; on_retry_runtime
+            ; on_request_evidence
+            ; on_event = attempt_on_event
+            ; effect_cell
+            }
+        in
+        Hashtbl.replace composition_by_attempt idx finished.composed;
+        { result =
+            selected_runtime_result finished.answered_by ~lane_attempt_index:idx finished.result
+        ; checkpoint_after = finished.checkpoint_after
+        ; effect_disposition = finished.effect_disposition
+        ; dispatch = finished.dispatch
+        ; returned_at = finished.returned_at
+        ; quota_reset_at = None
+        }
       in
       match runtime.Runtime_instance.execution with
       | Runtime_execution.Codex_app_server config ->
@@ -888,269 +829,7 @@ let run_named
         run_official (Keeper_official_client_candidate.run_acp config)
       | Runtime_execution.Claude_code config ->
         run_official (Keeper_official_client_candidate.run_claude_code config)
-      | Runtime_execution.Agent_core sealed ->
-       Keeper_turn_account.with_call_slot
-         ~has_remaining_candidates:!current_has_remaining_candidates
-         ~runtime
-         ~on_busy:refuse
-         (fun () ->
-            match Keeper_attempt_admission.provider_config admission_turn runtime sealed with
-            | Error error -> refuse error
-            | Ok provider_config ->
-          let request_serialized = ref false in
-          let on_request_wire_observation =
-            Some
-              (fun ~runtime_id ~body_bytes ~serialized ~projected_messages ->
-                 request_serialized := true;
-                 Option.iter
-                   (fun observe -> observe ~runtime_id ~body_bytes ~serialized ~projected_messages)
-                   on_request_wire_observation)
-          in
-          (* The run's own value is for a candidate that states none and whose
-             model no card speaks for. *)
-          let temperature_of candidate =
-            match Runtime_instance.temperature_of_runtime candidate with
-            | Some _ as own -> own
-            | None -> temperature
-          in
-          let model_retry =
-            Keeper_model_retry.create ~walk_owner ~tool_requirement
-              ~candidates:candidates.in_order ~attempted:attempted_runtime_ids
-              ~temperature_of ~on_start:on_retry_runtime runtime
-          in
-          let model_retry_failover =
-            match saved_tool_boundary_is_current, provider_config_transform, output_contract with
-            | Some _, None, Provider_default -> Some (Keeper_model_retry.failover model_retry)
-            | (None, _, _ | Some _, Some _, _ | Some _, None, Tool_verdict) -> None
-          in
-          (* Check an unexplained refusal or an observed 402 without a reset
-             before assembling this turn. Respect a provider wait learned
-             during the check (RFC-provider-path-rest §6.1 K1). *)
-          Keeper_scope_probe.around_attempt
-            ~now:Unix.gettimeofday
-            ~result_time:(fun () -> match !provider_returned_at with
-              | Some at -> at
-              | None -> Unix.gettimeofday ())
-            ~scope:(Runtime_instance.quota_scope_of_runtime runtime)
-            ~candidate:runtime.candidate_backpressure
-            ~waiting_error:(fun ~release_at ->
-              Keeper_internal_error.core_error_of_masc_internal_error
-                (Provider_paths_waiting { runtime_id = attempt_runtime_id; release_at }))
-            ~probe:(fun () ->
-              let outcome =
-                Keeper_scope_probe.probe ~sw ~net ~provider:runtime.provider.id provider_config
-              in
-              provider_returned_at := Some (Unix.gettimeofday ());
-              emit_runtime_manifest ~status:"probed"
-                ~decision:
-                  (`Assoc
-                    [ "routing_action", `String "smallest_request_sent"
-                    ; "runtime_id", `String attempt_runtime_id
-                    ; "routing_reason", `String (Keeper_scope_probe.outcome_label outcome)
-                    ])
-                Keeper_runtime_manifest.Runtime_routed;
-              outcome)
-            ~error_of:(fun (result, _, _, _) ->
-              match result with
-              | Ok (_ : named_run_result) -> None
-              | Error error -> Some error)
-            ~skipped:(fun error ->
-              consume_deferred_lane ();
-              Hashtbl.replace composition_by_attempt idx Keeper_lane_walk.Scope_probe_only;
-              Option.iter (fun observe -> observe Request_observation.Not_dispatched)
-                on_request_evidence;
-              ( Error error
-              , None
-              , Keeper_provider_attempt_effect.No_effect_observed
-              , probe_dispatch error ))
-            ~send:(fun () ->
-          provider_returned_at := None;
-          quota_reset_at := None;
-          let { Keeper_turn_media.attempt_goal_blocks = goal_blocks
-              ; attempt_initial_messages = initial_messages
-              ; attempt_agent_core_checkpoint = agent_core_checkpoint
-              ; attempt_replay_prefix_projection = replay_prefix_projection
-              } = admit_input () in
-          let try_provider_ctx : Keeper_attempt_context.try_provider_ctx =
-            { runtime_id = attempt_runtime_id
-            ; request_runtime_id = active_id
-            ; input_runtime = Some runtime
-            ; error_runtime_id = attempt_runtime_id
-            ; turn_boundary = Keeper_turn_reads.boundary reads
-            ; this_turn_start =
-                (match this_turn_opening with
-                 | Keeper_turn_continuity.Opened_before_its_input ->
-                   Keeper_turn_reads.this_turn reads
-                 | Keeper_turn_continuity.Opened_after_its_input -> None)
-            ; history_front
-            ; argument_demotion_seed
-            ; argument_replay_prefix = replay_prefix_projection
-            ; prepare_request_media =
-                Keeper_turn_media.prepare_request
-                  ~eager_images:eager_request_images
-                  ~on_prepared:(fun ~required ~projected ->
-                    emit_runtime_manifest ~status:"prepared"
-                      ~decision:(Keeper_runtime_manifest.with_payload_role
-                        ~payload_role:Keeper_runtime_manifest.Operator_evidence
-                        (`Assoc
-                          [ "routing_action", `String "selected_request_media_prepared"
-                          ; "runtime_id", `String attempt_runtime_id
-                          ; "required_modalities", `List (List.map (fun kind -> `String kind) required) ]))
-                      Keeper_runtime_manifest.Runtime_routed;
-                    match projected with
-                    | [] -> ()
-                    | _ :: _ ->
-                      emit_runtime_manifest ~status:"degraded"
-                        ~decision:(Keeper_turn_media.degradation_decision
-                          ~runtime_id:attempt_runtime_id (Keeper_turn_media.Projected projected))
-                        Keeper_runtime_manifest.Runtime_routed)
-                  ~prepare_media:(Keeper_media_reading.prepare
-                    ?source_reader:(Option.map
-                      (fun (readers : Keeper_media_reading.source_readers) -> readers.read)
-                      media_readers)
-                    media_projector)
-                  ~project_images runtime
-            ; request_input = Keeper_turn_reads.request_input reads
-            ; front
-            ; base_path
-            ; outbox_viewer
-            ; read_retained_media
-            ; media_store
-            ; keeper_name
-            ; name = "agent_core-" ^ attempt_runtime_id
-            ; goal
-            ; goal_blocks
-            ; goal_metadata
-            ; system_prompt
-            ; (* Only this lane can widen a running turn, so only this lane
-                 is handed the listing. The official-client branches above
-                 take [tools] whole. A caller that named no lane view is not
-                 deferring anything, so this lane sends every tool too --
-                 which is what every caller did before the listing existed. *)
-              tools = surface.agent_core_tools
-            ; deferred_tools =
-                Keeper_agent_tool_surface.deferred_for_native
-                  ~supports:(Llm_provider.Provider_config.supports_deferred_tool_loading provider_config)
-                  ~loader_present:surface.has_loader
-                  ~full_tools:surface.tools
-                  ~callable_tools:surface.agent_core_tools
-            ; (* Every tool the turn can run: a reader behind the listing is
-                 one the model can load and call. *)
-              image_reader = Keeper_model_input_image_handle.image_reader_of_tools surface.tools
-            ; initial_messages
-            ; model_input_projection
-            ; (* Keeper policy knobs, injected from the resolved layer like
-                 [provider_call_deadline_sec] below rather than threaded through
-                 run_named as optionals: every entry point that reaches this
-                 closure -- the turn runner, the recovery worker, the metric
-                 hooks, the test drivers -- gets the operator's value, or the
-                 floor where one exists. [Keeper_turn_driver_try_provider]
-                 builds the options AGENT_CORE reads. *)
-              stream_idle_timeout_s =
-                Keeper_runtime_resolved.stream_idle_timeout_sec ()
-            ; first_event_timeout_s =
-                Keeper_runtime_resolved.first_event_timeout_sec ()
-            ; (* The operator's override, or none: the non-streaming body read
-                 has no floor, the attempt watchdog bounds it. *)
-              body_timeout_s = Keeper_runtime_resolved.body_timeout_override_sec ()
-            ; provider_call_deadline_sec =
-                Keeper_runtime_resolved.provider_call_deadline_sec ()
-            ; (* #28417: the deadline is measured against the keeper's live
-                 progress signal, and this probe is the only thing that
-                 reads it. Injected here rather than imported inside
-                 [Keeper_turn_driver_try_provider] so the stall decision over
-                 there stays pure and unit-testable.
-
-                 Contract: never raises. A failed registry read yields [None],
-                 which degrades the deadline to its pre-#28417 elapsed
-                 ceiling instead of cancelling the attempt being watched. *)
-              provider_progress_probe =
-                Some (read_provider_progress ~base_path ~keeper_name)
-            ; temperature = temperature_of runtime
-            ; accept
-            ; hooks
-            ; approval_gate
-            ; raw_trace
-            ; checkpoint_sidecar
-            ; cache_system_prompt
-            ; checkpoint_sink =
-                Option.map
-                  (Keeper_attempt_checkpoint.canonical_sink ~projection:replay_prefix_projection)
-                  checkpoint_sink
-            ; checkpoint_progress
-            ; saved_tool_boundary_is_current
-            ; model_retry_failover
-            ; on_model_retry_attempt = (fun () -> Keeper_model_retry.started model_retry)
-            ; context_injector
-            ; context
-            ; enable_thinking = inference_policy.attempt_enable_thinking
-            ; preserve_thinking = inference_policy.attempt_preserve_thinking
-            ; cooperative_yield_probe
-            ; past_input_limit = Keeper_lane_walk.past_input_limit_of_deferral runtime_retry_deferral
-            ; continues = Keeper_turn_reads.continues reads
-            ; agent_core_checkpoint
-            ; provider_returned_at
-            ; on_request_evidence
-            ; on_request_execution_ready
-            ; native_binding
-            ; native_retired_history_cut = None
-            ; trace_link
-            ; sw
-            ; net
-            ; on_event = attempt_on_event
-            ; effect_reading =
-                (fun () -> Keeper_official_client_attempt.Effect_cell.read effect_cell)
-            ; on_yield
-            ; on_resume
-            ; agent_ref
-            ; on_runtime_observation
-            ; on_request_wire_observation
-            ; on_reply_request =
-                Option.map
-                  (fun observe ~node_id ~provider_turn ~wire ->
-                    observe ~runtime_id:(active_id ()) ~attempt:idx ~node_id ~provider_turn ~wire)
-                  on_reply_request
-            ; on_model_input_window_observation
-            ; on_response_observed_model_input
-            ; on_request_composed =
-                (fun ~transmitted_bytes ->
-                   Hashtbl.replace composition_by_attempt idx (Keeper_lane_walk.Composed { transmitted_bytes }))
-            ; event_bus
-            ; manifest
-            }
-          in
-          (match on_guidance_prepared () with
-           | Error error -> refused_before_dispatch error
-           | Ok () ->
-          consume_deferred_lane ();
-          let send ?on_reconnect_admission () =
-            Keeper_turn_driver_try_provider.run_try_provider_with_truncation_recovery
-              ?on_reconnect_admission ?on_memory_capacity_refusal
-              ?continuation_checkpoint:
-                (if continue_from_checkpoint then agent_core_checkpoint else None)
-              try_provider_ctx provider_config in
-          let provider_result, checkpoint_after, _success_sample =
-            match Keeper_request_source.before_fork_write input_source on_guidance_prepared with
-            | None -> send ()
-            | Some authorize ->
-              Llm_provider.Http_client.with_post_guard authorize
-                (send ~on_reconnect_admission:on_guidance_prepared)
-          in
-          let { Keeper_attempt_checkpoint.turn_result; checkpoint_after } =
-            Keeper_attempt_checkpoint.project ?checkpoint_after
-              ~projection:replay_prefix_projection provider_result in
-          let turn_result =
-            Keeper_turn_account.translate_api_result
-              ~sealed
-              ~provider:runtime.provider.id
-              turn_result
-          in
-          ( selected_runtime_result (Keeper_model_retry.answered_by model_retry)
-              ~lane_attempt_index:idx turn_result
-          , checkpoint_after
-          , Keeper_official_client_attempt.Effect_cell.read effect_cell
-          , provider_attempt_dispatch ~request_serialized:!request_serialized
-              turn_result ))))))
+      | Runtime_execution.Agent_core sealed -> run_agent_core sealed))
     candidates.in_order)
 ;;
 
@@ -1219,8 +898,6 @@ module For_testing = struct
 
   let run_result_answered = run_result_answered
 
-  let read_provider_progress = read_provider_progress
-
   let make_deferred_runtime_lane ~assignment_id ~failed_runtime_id
         ~next_runtime_id ~later_runtime_ids ~failure =
     Keeper_walk_order.restore_deferred_runtime_lane ~assignment_id ~failed_runtime_id
@@ -1240,9 +917,6 @@ module For_testing = struct
     Keeper_lane_walk.resolve_runtime_candidate_for_attempt
 
   let selected_runtime_result = selected_runtime_result
-  let provider_attempt_dispatch = provider_attempt_dispatch
-
-	  let attempt_inference_policy = attempt_inference_policy
   let attempt_runtime_candidates ~run_attempt =
     Keeper_lane_walk.attempt_runtime_candidates
       ~on_callable_fallback:(fun ~has_callable_fallback:_ -> ())

@@ -11,17 +11,15 @@ let of_model (model : Runtime_schema.model_spec) =
   }
 ;;
 
-(* The two fields merge differently, as [Keeper_turn_driver.attempt_inference_policy]
-   does on the turn path: a declared [enable_thinking] wins and an absent one
-   leaves the request's value, while [preserve_thinking] has no fallback. The
-   turn writes the seed's [preserve_thinking] into its agent config as is, so a
-   request built here must not keep the config's value either. *)
+let enable_thinking seed ~undeclared =
+  match seed.thinking_enabled with
+  | Some _ as declared -> declared
+  | None -> undeclared
+;;
+
 let apply seed (config : Llm_provider.Provider_config.t) =
   { config with
-    enable_thinking =
-      (match seed.thinking_enabled with
-       | Some _ as declared -> declared
-       | None -> config.enable_thinking)
+    enable_thinking = enable_thinking seed ~undeclared:config.enable_thinking
   ; preserve_thinking = seed.preserve_thinking
   }
 ;;

@@ -8,6 +8,12 @@
 
 val to_json : Radio_station_config.t -> Yojson.Safe.t
 
+val for_a_presenter :
+  Radio_station_config.t -> Radio_station_config.programme Radio_schedule_laws.show -> first:int -> past:int ->
+  (string * Yojson.Safe.t) list
+(** What the station tells its presenters of a programme that is on from
+    [first] until [past]. The records know a programme by its digest. *)
+
 val revision : Radio_station_config.t -> (string, string) result
 (** The SHA-256 of the settings, the same as [StationConfig.revision] of
     [addons/radio/models.py] gives for the same file. *)

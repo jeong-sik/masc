@@ -1,0 +1,18 @@
+(** A day of the calendar. *)
+
+type t
+
+val at : Iana_zone.t -> int -> (t, string) result
+(** The local date at an instant. [Error] after the year 9999. *)
+
+val of_string : string -> (t, string) result
+(** [2026-12-25] and no other way to write it. *)
+
+val to_string : t -> string
+
+val month_to_string : int -> int -> string
+(** [2026-12] of a year and a month. *)
+
+val year : t -> int
+val month : t -> int
+val compare : t -> t -> int

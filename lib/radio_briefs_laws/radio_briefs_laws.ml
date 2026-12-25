@@ -1,0 +1,236 @@
+
+(** val negb : bool -> bool **)
+
+let negb = function
+| true -> false
+| false -> true
+
+(** val fst : ('a1 * 'a2) -> 'a1 **)
+
+let fst = function
+| (x, _) -> x
+
+(** val snd : ('a1 * 'a2) -> 'a2 **)
+
+let snd = function
+| (_, y) -> y
+
+(** val app : 'a1 list -> 'a1 list -> 'a1 list **)
+
+let app x =
+  let rec app0 l m =
+    match l with
+    | [] -> m
+    | a :: l1 -> a :: (app0 l1 m)
+  in app0 x
+
+module Nat =
+ struct
+ end
+
+(** val flat_map : ('a1 -> 'a2 list) -> 'a1 list -> 'a2 list **)
+
+let flat_map f =
+  let rec flat_map0 = function
+  | [] -> []
+  | x :: l0 -> app (f x) (flat_map0 l0)
+  in flat_map0
+
+(** val find : ('a1 -> bool) -> 'a1 list -> 'a1 option **)
+
+let find f =
+  let rec find0 = function
+  | [] -> None
+  | x :: tl -> if f x then Some x else find0 tl
+  in find0
+
+type research =
+| Nothing_yet
+| Working
+| Ready
+| Called_off
+
+type version = { vr_for : string; vr_number : int; vr_written : bool;
+                 vr_research : research }
+
+(** val own : string -> version -> bool **)
+
+let own name v =
+  (=) name v.vr_for
+
+(** val current : string -> version list -> version option **)
+
+let current name = function
+| [] -> None
+| v :: _ -> if (&&) (own name v) v.vr_written then Some v else None
+
+(** val last_number : version list -> int **)
+
+let last_number = function
+| [] -> 0
+| v :: _ -> v.vr_number
+
+type plan =
+| Prepared
+| Withdrawn
+| Missing
+
+(** val plan_of : string -> version list -> plan **)
+
+let plan_of name versions =
+  match current name versions with
+  | Some _ -> Prepared
+  | None ->
+    (match find (own name) versions with
+     | Some v -> if v.vr_written then Missing else Withdrawn
+     | None -> Missing)
+
+(** val settled : research -> bool **)
+
+let settled = function
+| Nothing_yet -> false
+| Working -> false
+| Ready -> true
+| Called_off -> true
+
+(** val closes : string -> version -> bool **)
+
+let closes name v =
+  (||) ((||) (negb (own name v)) (negb v.vr_written)) (settled v.vr_research)
+
+(** val commission : string -> version list -> int option **)
+
+let commission name versions =
+  match find (closes name) versions with
+  | Some v -> if own name v then None else Some v.vr_number
+  | None -> Some 0
+
+type edit =
+| Withdraws
+| Leaves_the_sources
+| Calls_off
+| Brings of bool option
+
+type refusal =
+| Nothing_to_withdraw
+| Not_the_editor
+| Needs_a_mark
+
+type outcome =
+| Saves of version
+| Refuses of refusal
+
+(** val is_asked : string option -> string option -> bool **)
+
+let is_asked asked author =
+  match asked with
+  | Some editor ->
+    (match author with
+     | Some name -> (=) editor name
+     | None -> false)
+  | None -> false
+
+(** val research_now : string -> version list -> research **)
+
+let research_now name versions =
+  match current name versions with
+  | Some v -> v.vr_research
+  | None -> Nothing_yet
+
+(** val carried : research -> research **)
+
+let carried = function
+| Nothing_yet -> Nothing_yet
+| Working -> Working
+| Ready -> Ready
+| Called_off -> Nothing_yet
+
+(** val numbered : string -> int -> bool -> research -> version **)
+
+let numbered name n written r =
+  { vr_for = name; vr_number = n; vr_written = written; vr_research = r }
+
+(** val next : string -> version list -> bool -> research -> outcome **)
+
+let next name versions written r =
+  Saves (numbered name (Stdlib.Int.succ (last_number versions)) written r)
+
+(** val save :
+    string option -> string option -> string -> version list -> edit ->
+    outcome **)
+
+let save asked author name versions = function
+| Withdraws ->
+  (match current name versions with
+   | Some _ -> next name versions false Nothing_yet
+   | None ->
+     (match asked with
+      | Some _ -> next name versions false Nothing_yet
+      | None -> Refuses Nothing_to_withdraw))
+| Leaves_the_sources ->
+  next name versions true (carried (research_now name versions))
+| Calls_off -> next name versions true Called_off
+| Brings still_working ->
+  (match still_working with
+   | Some b ->
+     if b
+     then if is_asked asked author
+          then next name versions true Working
+          else Refuses Not_the_editor
+     else next name versions true Ready
+   | None ->
+     (match research_now name versions with
+      | Nothing_yet -> next name versions true Ready
+      | Working -> Refuses Needs_a_mark
+      | Ready -> next name versions true Ready
+      | Called_off -> next name versions true Ready))
+
+(** val songs_first : bool -> int option -> int -> int option **)
+
+let songs_first alone said earlier =
+  match said with
+  | Some songs -> if (||) alone ((=) songs 0) then Some songs else None
+  | None -> if (||) alone ((=) earlier 0) then Some earlier else None
+
+(** val is_a_part : int -> int -> int -> bool **)
+
+let is_a_part start past whole =
+  (&&) ((&&) ((<) start past) ((<=) past whole))
+    ((||) ((<) 0 start) ((<) past whole))
+
+type desk = { dk_start : int; dk_commission : string }
+
+(** val edition_of : string -> (string * string) list -> string option **)
+
+let edition_of commission0 editions =
+  match find (fun e -> (=) commission0 (fst e)) editions with
+  | Some e -> Some (snd e)
+  | None -> None
+
+(** val asked_now :
+    string -> (string * string) list -> desk option list -> (desk * string)
+    option **)
+
+let asked_now unused editions = function
+| [] -> None
+| o :: _ ->
+  (match o with
+   | Some d ->
+     (match edition_of d.dk_commission editions with
+      | Some e -> Some (d, e)
+      | None -> Some (d, unused))
+   | None -> None)
+
+(** val asked_before :
+    (string * string) list -> desk option list -> (desk * string) list **)
+
+let asked_before editions = function
+| [] -> []
+| _ :: later ->
+  flat_map (fun place ->
+    match place with
+    | Some d ->
+      (match edition_of d.dk_commission editions with
+       | Some e -> (d, e) :: []
+       | None -> [])
+    | None -> []) later

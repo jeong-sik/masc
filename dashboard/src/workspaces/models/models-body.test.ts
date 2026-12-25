@@ -118,6 +118,44 @@ it('keeps a refused form open with what was chosen, and closes it once it is sav
   expect([screen.queryByTestId('models-step-editor'), notes(), effortSent()]).toEqual([null, [], ['high', 'low']])
 })
 
+it.each<[string, readonly string[], string | null, string | undefined]>([
+  ['one that takes no effort', ['plain'], 'high', undefined],
+  ['one that takes it', ['strong'], null, 'high'],
+  ['one that takes no effort, then one that takes it', ['plain', 'strong'], null, 'high'],
+  ['one that takes others, then one that takes it', ['soft', 'strong'], null, 'high'],
+])('says that the effort of a step goes only when it is saved without it: %s', async (_, models, lost, sent) => {
+  const offers = [makeOffer('sol'), makeOffer('plain', { efforts: [] }), makeOffer('soft', { efforts: ['low'] }), makeOffer('strong', { efforts: ['low', 'high'] })]
+  server.begin(at('r1', {
+    services: [makeService('codex', [makeAccount('a', 0)], { offers })],
+    orders: [makeOrder('main', [{ ...sol, effort: 'high' }])], jobs: [], media: [],
+  }))
+  open()
+  await openStep('main', 'sol')
+  for (const model of models) await pickModel(model)
+  expect(within(editor()).queryByText(/그 설정은 빠집니다/)?.textContent?.match(/\((.+)\)/)?.[1] ?? null).toBe(lost)
+  server.saves(at('r2'))
+  await saveForm()
+  expect(effortSent()).toEqual([sent])
+})
+
+it('keeps the effort a person chose through a model that does not take it', async () => {
+  const offers = [makeOffer('sol'), makeOffer('plain', { efforts: [] }), makeOffer('strong', { efforts: ['low', 'high'] })]
+  server.begin(at('r1', {
+    services: [makeService('codex', [makeAccount('a', 0)], { offers })],
+    orders: [makeOrder('main', [{ ...sol, effort: 'high' }])], jobs: [], media: [],
+  }))
+  open()
+  await openStep('main', 'sol')
+  await pickModel('strong')
+  await chooseEffort('low')
+  await pickModel('plain')
+  expect(within(editor()).getByText(/그 설정은 빠집니다/).textContent).toContain('(low)')
+  await pickModel('strong')
+  server.saves(at('r2'))
+  await saveForm()
+  expect(effortSent()).toEqual(['low'])
+})
+
 it('gives each reason of a refused change once, and saves it without the model that cannot be there', async () => {
   open()
   server.next(() => ({

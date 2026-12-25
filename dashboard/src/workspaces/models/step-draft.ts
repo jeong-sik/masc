@@ -1,5 +1,6 @@
 /** One step while a person is choosing it, and how it is drawn before the server has answered for it. */
 
+import type { BilingualCopy } from '../../lib/copy'
 import serverContract from '../account/account-check-contract.json'
 import type { Change } from './changes'
 import type { ListedModel } from './connect/listed-models'
@@ -16,7 +17,7 @@ import {
   type StepUse,
 } from './model-types'
 import { callersOf, callerSpot, type Part } from './parts'
-import { NO_EFFORT } from './words'
+import { modelManner, NO_EFFORT, THINKING_ON } from './words'
 
 /** Every effort there is, for a model nobody has named the efforts of. What is chosen of them is sent as it is. */
 export const ALL_EFFORTS: readonly string[] = serverContract.efforts
@@ -48,6 +49,12 @@ export interface StepDraft extends ModelRef {
   /** `null` leaves what is known of the model as it is. It is of the model, so the steps of one list that call it share it. */
   readonly described: Described | null
 }
+
+/** How hard a step thinks. */
+export type Manner = Pick<StepDraft, 'effort' | 'thinking'>
+
+export const mannerOf = (draft: Manner | undefined): Manner => ({ effort: draft?.effort ?? null, thinking: draft?.thinking ?? null })
+export const isSameManner = (one: Manner, other: Manner): boolean => one.effort === other.effort && one.thinking === other.thinking
 
 function toSay(offer: ModelOffer | undefined, listed: ListedModel | null = null): Described | null {
   if (typeof offer?.window === 'number') return null
@@ -98,6 +105,13 @@ export function withModel(settings: ModelSettings, before: StepDraft | null, ref
     request: isSameService ? before.request : [],
     described: toSay(offerOf(settings, service, model), listed),
   }
+}
+
+/** What was asked of how hard to think and is not in the draft, because its model does not take it. A kept effort says that it thinks. */
+export function mannerLost(asked: Manner, { effort, thinking }: Manner): BilingualCopy | null {
+  if (asked.effort !== effort) return modelManner({ effort: asked.effort })
+  if (asked.thinking === thinking || (asked.thinking && effort !== null)) return null
+  return asked.thinking ? THINKING_ON : modelManner({ thinking: asked.thinking })
 }
 
 /**

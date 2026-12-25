@@ -173,6 +173,24 @@ let test_what_is_written_down_goes_for_every_step () =
   let harder = Models_choice.turn_manner settings 1 (chosen (Add (In_order "main")) mini) in
   is_new "an effort nobody knew of is written down with the step" harder [ Efforts ]
 
+let test_an_effort_the_new_model_does_not_take () =
+  let is_lost says choice expected =
+    let effort = Models_choice.manner_lost choice (line choice) in
+    Alcotest.(check (option string)) says expected
+      (Option.map (fun (it : Masc_tui_core.Say.t) -> it.en) effort)
+  in
+  let medium = Models_choice.Change (at "main" 0) in
+  let max = Models_choice.Change (at "긴 글" 1) in
+  is_lost "it has a switch and no efforts" (chosen medium "glm-5.3") (Some "medium");
+  is_lost "it takes others" (chosen max "gpt-6.3-astra") (Some "max");
+  let on = Models_choice.Change (at "main" 2) in
+  is_lost "its thinking was on, and this one has no switch" (chosen on "gpt-6.3-astra")
+    (Some "thinking on");
+  is_lost "this one has a switch" (chosen on "glm-5.3") None;
+  is_lost "it takes this one" (chosen medium "gpt-6.3-astra") None;
+  is_lost "another one was chosen" (chosen max "gpt-6.3-astra high") None;
+  is_lost "nothing was there before" (chosen (Add (In_order "main")) "glm-5.3") None
+
 (* An account can always be asked for more models, and that line stays on the list. *)
 let test_a_name_that_no_model_has () =
   let finds_nothing says expected typed =
@@ -209,6 +227,8 @@ let () =
             test_a_step_for_a_new_account;
           Alcotest.test_case "what is written down" `Quick
             test_what_is_written_down_goes_for_every_step;
+          Alcotest.test_case "an effort that is lost" `Quick
+            test_an_effort_the_new_model_does_not_take;
           Alcotest.test_case "a name no model has" `Quick test_a_name_that_no_model_has;
           Alcotest.test_case "who cannot be called" `Quick
             test_a_service_that_cannot_be_called;

@@ -17,10 +17,12 @@ import { useOf, type Caller, type StepUse } from './model-types'
 import { useModels } from './models-view'
 import { FormNote } from './save-note'
 import { Fields, SaveButton, useSaving, type Save } from './saving'
-import { alsoChanged, isUnfinished, withAdded, withDraft, withKnownTools, withModel, type ModelRef, type StepDraft } from './step-draft'
+import {
+  alsoChanged, isSameManner, isUnfinished, mannerLost, mannerOf, withAdded, withDraft, withKnownTools, withModel, type ModelRef, type StepDraft,
+} from './step-draft'
 import { StepFields } from './step-fields'
 import { useInSight } from './use-in-sight'
-import { GONE, leftBehindWords, modelWords, say } from './words'
+import { GONE, leftBehindWords, mannerLostWords, modelWords, say } from './words'
 
 export interface StepEditorProps {
   readonly label: string
@@ -101,6 +103,8 @@ export function StepEditor(props: StepEditorProps) {
   const [drafts, setDrafts] = useState(begun)
   const [at, setAt] = useState(0)
   const draft = drafts[at]
+  /** How hard the one step was told to think, by its settings or here. A model that does not take it leaves it for the next one. */
+  const [asked, setAsked] = useState(() => mannerOf(begun[0]))
   /** The drafts as they would be saved. */
   const ready = drafts.map((entry) => withKnownTools(stored, entry, uses))
   const readyDraft = ready[at]
@@ -116,14 +120,21 @@ export function StepEditor(props: StepEditorProps) {
     if (draft?.service === service && draft.model === model) return
     // Back at the model it came from, a step is what it was. Back at the service, it has its accounts and values again.
     const [was] = props.first
+    if (was?.service === service && was.model === model) {
+      setAsked(mannerOf(was))
+      return setDrafts([was])
+    }
     const before = [draft, was].find((entry) => entry?.service === service) ?? draft ?? null
-    setDrafts([was?.service === service && was.model === model ? was : withModel(stored, before, ref)])
+    setDrafts([withModel(stored, before && { ...before, ...asked }, ref)])
   })
   const drop = saving.field((index: number) => {
     setDrafts(drafts.filter((_, i) => i !== index))
     setAt(Math.max(0, at > index || at === drafts.length - 1 ? at - 1 : at))
   })
-  const change = saving.field((next: StepDraft) => setDrafts(withDraft(drafts, at, next)))
+  const change = saving.field((next: StepDraft) => {
+    if (draft && !isSameManner(next, draft)) setAsked(mannerOf(next))
+    setDrafts(withDraft(drafts, at, next))
+  })
   const canSave = isReady && drafts.length > 0 && unfinished.length === 0
   const edit = drafts.length > 0 ? props.edit(ready) : null
   // What moves a step, or takes it out, is saved with the press: there is nothing to save or to cancel while the settings
@@ -131,6 +142,7 @@ export function StepEditor(props: StepEditorProps) {
   const isUntouched = !many && (drafts === begun || unfinished.length === 0) && (edit === null || isHeldBy(stored, edit))
   const reach = readyDraft && props.reach(at, alsoChanged(stored, readyDraft, props.caller).length > 0, edit)
   const isSaid = saving.unsaved?.why.kind === 'gone' && resolveCopy(saving.unsaved.edit.gone ?? GONE) === reach
+  const lost = many || !draft ? null : mannerLost(asked, draft)
   const leftBehind = many ? [] : props.first.flatMap((entry) => (draft && entry.service !== draft.service ? entry.request : []))
 
   return html`
@@ -160,6 +172,7 @@ export function StepEditor(props: StepEditorProps) {
           <${Fields} saving=${saving}>
             ${many && html`<${Picked} drafts=${drafts} unfinished=${unfinished} from=${from} at=${at} onAt=${setAt} onDrop=${drop} />`}
             ${draft && html`<${StepFields} draft=${draft} use=${useOf(props.caller)} onChange=${change} />`}
+            ${lost && html`<p className="mdl-hint">${mannerLostWords(lost)}</p>`}
             ${leftBehind.length > 0 && html`<p className="mdl-hint">${leftBehindWords(leftBehind)}</p>`}
             ${props.foot}
           <//>

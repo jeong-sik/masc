@@ -7,7 +7,7 @@ import { setJob, setSeat } from './job-edits'
 import { stepsOf, type ModelStep } from './model-types'
 import { placesOfModel } from './parts'
 import { mergedBy, replaceModel } from './replace-edit'
-import { ALL_EFFORTS, alsoChanged, draftOf, isUnfinished, usesTools, withAdded, withDraft, withModel, type StepDraft } from './step-draft'
+import { ALL_EFFORTS, alsoChanged, draftOf, isUnfinished, mannerLost, usesTools, withAdded, withDraft, withModel, type StepDraft } from './step-draft'
 import { assignKeepers } from './who-uses-edits'
 
 const MAIN = { kind: 'order', name: 'main' } as const
@@ -154,6 +154,23 @@ it.each<[string, readonly string[] | null, string | null, readonly string[] | un
   expect([typed.effort, described]).toEqual([
     effort, { change: 'describe_model', service: 'router', model: 'nova', max_context: 200_000, tools_support: true, ...(efforts && { efforts }) },
   ])
+})
+
+it('names what a step had set of how hard to think, when the model chosen for it does not take that', () => {
+  const offers = [
+    makeOffer('plain', { efforts: [] }), makeOffer('soft', { efforts: ['low'] }), makeOffer('strong', { efforts: ['low', 'high'] }),
+    makeOffer('switch', { efforts: [], thinkingSwitch: true }),
+  ]
+  const settings = makeExample({ services: [makeService('router', [makeAccount('r', 0)], { offers })] })
+  const lost = (effort: string | null, thinking: boolean | null) => ['plain', 'soft', 'strong', 'switch'].map((model) => {
+    const was = { ...draftOf(settings, opus), effort, thinking }
+    return mannerLost(was, withModel(settings, was, { service: 'router', model }))?.en ?? null
+  })
+  expect(lost('high', null)).toEqual(['high', 'high', null, 'high'])
+  expect(lost('high', true)).toEqual(['high', 'high', null, 'high'])
+  expect(lost(null, true)).toEqual(['thinking on', 'thinking on', 'thinking on', null])
+  expect(lost(null, false)).toEqual(['thinking off', 'thinking off', 'thinking off', null])
+  expect(lost(null, null)).toEqual([null, null, null, null])
 })
 
 it('leaves the efforts out when only the context of a model is changed that has a switch and no efforts', () => {

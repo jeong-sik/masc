@@ -59,6 +59,7 @@ LOGIN_FILES = (
     SPOTIFY.format("", "one"), SPOTIFY.format("one two", "one"), SPOTIFY.format("one", "one:two"),
     SPOTIFY.format("one", "a\tb"), SPOTIFY.format("a" * 256, "one"), SPOTIFY.format("a" * 257, "one"),
     SPOTIFY.format("one", "one") + 'market = "KR"\n', SPOTIFY.format("one", "one") + "[apple]\n",
+    '[spotify]\nclient_id = "one"\ns3cret = "client_secret"\n', '[s3cret]\n',
     '[spotify]\nclient_id = "one"\nclient_secret = "s3cret\n', SPOTIFY.format("one", "one") + "#" * MOST_BYTES)
 
 type Reply = tuple[int, str] | None

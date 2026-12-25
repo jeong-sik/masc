@@ -24,17 +24,19 @@ let world answers =
       | _ -> false in
     match List.find_opt is_answer answers with
     | Some (`List [ _; `Null ]) -> Error "no answer"
-    | Some (`List [ _; answer ]) -> Ok (read answer)
+    | Some (`List [ _; answer ]) -> read answer
     | _ -> Error "this was not to be asked" in
-  let shop service ~searched ~looked_up country : Links.shop =
-    { named = ask service "named" country searched;
-      coded = (fun code -> ask service "coded" country looked_up (Radio_recording.isrc_to_string code));
-      song = (fun id -> ask service "song" country looked_up (Track.to_string id)) } in
-  let spotify answer = Option.to_list (Answers.spotify_song answer) @ Answers.spotify_search answer in
-  let lines = function `String output -> Answers.videos output | _ -> [] in
+  let shop service ~named ~coded ~song country : Links.shop =
+    { named = ask service "named" country named;
+      coded = (fun code -> ask service "coded" country coded (Radio_recording.isrc_to_string code));
+      song = (fun id -> ask service "song" country song (Track.to_string id)) } in
+  let apple = shop "apple" ~named:Answers.apple_search ~coded:Answers.apple_songs ~song:Answers.apple_songs in
+  let spotify =
+    shop "spotify" ~named:Answers.spotify_search ~coded:Answers.spotify_search
+      ~song:(fun answer -> Ok (Option.to_list (Answers.spotify_song answer))) in
+  let lines = function `String output -> Ok (Answers.videos output) | _ -> Error "not the lines of yt-dlp" in
   let services : Links.services =
-    { apple = Some (shop "apple" ~searched:Answers.apple_search ~looked_up:Answers.apple_songs);
-      spotify = Some (shop "spotify" ~searched:spotify ~looked_up:spotify "");
+    { apple = Some apple; spotify = Some (spotify "");
       videos = Some (ask "youtube" "named" "" lines) } in
   let questions () =
     let question { service; kind; country; what } = `List [ words service; words kind; words country; words what ] in

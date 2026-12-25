@@ -107,9 +107,20 @@ let itunes_song item = match part "trackId" item with
       ~released:(part "releaseDate" item) ~isrc:None
   | `Assoc _ | `Bool _ | `Float _ | `Intlit _ | `List _ | `Null | `String _ -> None
 
-let apple_songs answer = List.filter_map apple_song (each (part "data" answer))
-let apple_search answer = apple_songs (part "songs" (part "results" answer))
-let itunes answer = List.filter_map itunes_song (each (part "results" answer))
+let no_list = Error "the answer has no list of songs"
+
+let songs read : Yojson.Safe.t -> (t list, string) result = function
+  | `List parts -> Ok (List.filter_map read parts)
+  | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _ -> no_list
+
+let apple_songs answer = songs apple_song (part "data" answer)
+
+(* When Apple Music finds nothing, it leaves out [songs]. *)
+let apple_search answer = match part "results" answer with
+  | `Assoc results -> Option.fold (List.assoc_opt "songs" results) ~none:(Ok []) ~some:apple_songs
+  | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> no_list
+
+let itunes answer = songs itunes_song (part "results" answer)
 
 (* -- Spotify. -- *)
 
@@ -135,7 +146,7 @@ let spotify_song item =
       de_album = text (part "name" album); de_year = year (part "release_date" album);
       de_isrc = isrc (part "isrc" (part "external_ids" item)) }
 
-let spotify_search answer = List.filter_map spotify_song (each (part "items" (part "tracks" answer)))
+let spotify_search answer = songs spotify_song (part "items" (part "tracks" answer))
 
 let spotify_page place answer =
   let* title = text (part "title" answer) in

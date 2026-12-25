@@ -66,7 +66,7 @@ let apple_shop t ~most (login : Logins.apple) country : Links.shop =
     let address =
       Printf.sprintf "https://api.music.apple.com/v1/catalog/%s/%s" (encoded (String.lowercase_ascii country)) path in
     let* reply = t.send (get ~headers:[ bearer login.token; "Origin", login.origin ] address fields) in
-    Result.map read_songs (read "Apple Music" reply) in
+    Result.bind (read "Apple Music" reply) read_songs in
   { named = (fun name ->
       ask Answers.apple_search "search" [ "types", "songs"; "limit", string_of_int most; "term", name ]);
     coded = (fun code -> ask Answers.apple_songs "songs" [ "filter[isrc]", Radio_recording.isrc_to_string code ]);
@@ -79,7 +79,7 @@ let apple_shop t ~most (login : Logins.apple) country : Links.shop =
 let itunes t ~country address fields =
   let american = "US" in
   let countries = if country = american || country = "KR" then [ american ] else [ country; american ] in
-  Links.first (fun country -> Result.map Answers.itunes (public t "iTunes" address (fields @ [ "country", country ])))
+  Links.first (fun country -> Result.bind (public t "iTunes" address (fields @ [ "country", country ])) Answers.itunes)
     countries
 
 (* -- Spotify. -- *)
@@ -124,14 +124,15 @@ let spotify_shop t ~country ~most login : Links.shop =
     let* token = token t login in
     let* reply = t.send (get ~headers:[ bearer token ] ("https://api.spotify.com/v1/" ^ path) fields) in
     if reply.status = unauthorized then t.token <- Laws.without_token token t.token;
-    Result.map read_songs (read "Spotify" reply) in
+    Result.bind (read "Spotify" reply) read_songs in
   let search ~most words =
     ask Answers.spotify_search "search"
       [ "q", words; "type", "track"; "limit", string_of_int most; "market", country ] in
   { named = search ~most;
     coded = (fun code -> search ~most:3 ("isrc:" ^ Radio_recording.isrc_to_string code));
     song = (function
-      | Track.Spotify_song id -> ask (fun answer -> Option.to_list (Answers.spotify_song answer)) ("tracks/" ^ id) []
+      | Track.Spotify_song id ->
+        ask (fun answer -> Ok (Option.to_list (Answers.spotify_song answer))) ("tracks/" ^ id) []
       | Video _ | Apple_song _ | Soundcloud_song _ | Vault_file _ | Local_file _ -> Ok []) }
 
 (* -- All of them. -- *)

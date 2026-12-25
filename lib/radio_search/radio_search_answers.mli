@@ -7,24 +7,25 @@ type t = {
 }
 (** A part of an answer that names no playable song is left out: one without an
     id of its service, an artist and a title, or with a name that is not one line
-    of text. *)
+    of text. An answer without a list of songs where the service has one is an
+    [Error]: it does not say that there are none. *)
 
 (** {1 Apple Music and iTunes}
 
     A song without a length is left out. *)
 
-val apple_search : Yojson.Safe.t -> t list
+val apple_search : Yojson.Safe.t -> (t list, string) result
 (** Songs that Apple Music finds. *)
 
-val apple_songs : Yojson.Safe.t -> t list
+val apple_songs : Yojson.Safe.t -> (t list, string) result
 (** Songs that it was asked for by their id or their ISRC. *)
 
-val itunes : Yojson.Safe.t -> t list
+val itunes : Yojson.Safe.t -> (t list, string) result
 (** Songs that iTunes finds, or was asked for by their id. *)
 
 (** {1 Spotify} *)
 
-val spotify_search : Yojson.Safe.t -> t list
+val spotify_search : Yojson.Safe.t -> (t list, string) result
 val spotify_song : Yojson.Safe.t -> t option
 
 val spotify_page : Radio_station.Track.place -> Yojson.Safe.t -> t option

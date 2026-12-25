@@ -221,9 +221,6 @@ type error =
   | Identity_failure of string
   | Empty_batch
   | Durable_batch_owner_mismatch
-  | Direct_mutation_forbidden
-  | Durable_writer_owner_mismatch
-  | Durable_store_unavailable
   | Durable_construction_cleanup_failed of
       { construction_error : error
       ; cleanup_error : Store.error
@@ -266,12 +263,6 @@ let rec error_to_string = function
   | Empty_batch -> "execution journal batch contains no semantic mutations"
   | Durable_batch_owner_mismatch ->
     "execution journal durable capability does not own the staged batch"
-  | Direct_mutation_forbidden ->
-    "execution journal direct mutation is forbidden after durable writer claim"
-  | Durable_writer_owner_mismatch ->
-    "execution journal durable writer claim does not own this journal"
-  | Durable_store_unavailable ->
-    "execution journal durable writer has no persistent store"
   | Durable_construction_cleanup_failed { construction_error; cleanup_error } ->
     "execution journal durable construction failed with "
     ^ error_to_string construction_error
@@ -331,9 +322,6 @@ let commit_error_disposition = function
   | Identity_failure _
   | Empty_batch
   | Durable_batch_owner_mismatch
-  | Direct_mutation_forbidden
-  | Durable_writer_owner_mismatch
-  | Durable_store_unavailable
   | Durable_construction_cleanup_failed _
   | Reconciliation_scope_mismatch
   | Reconciliation_correlation_mismatch
@@ -1245,51 +1233,21 @@ type journal_state =
 
 type snapshot = { reducer : Reducer.t }
 
-type writer_authority =
-  | Unclaimed_writer
-  | Direct_writer
-  | Claimed_durable_writer of unit ref
-
 type t =
   { scope_id : Store.Scope_id.t
   ; correlation_id : Event.Correlation_id.t
-  ; store_writer : Store.writer option
+  ; store_writer : Store.writer
   ; writer_gate : Eio.Mutex.t
   ; mu : Eio.Mutex.t
-  ; mutable writer_authority : writer_authority
   ; mutable state : journal_state
   }
 
-type durable_writer =
-  { journal : t
-  ; claim : unit ref
-  }
+(* The right to append. [t] alone only reads. *)
+type durable_writer = { journal : t }
 
 let with_read journal f = Eio.Mutex.use_ro journal.mu (fun () -> f journal.state)
 let with_state_write journal f = Eio.Mutex.use_rw ~protect:true journal.mu f
 let with_writer_gate journal f = Eio.Mutex.use_ro journal.writer_gate f
-
-let claim_direct_writer_locked journal =
-  match journal.writer_authority with
-  | Unclaimed_writer ->
-    journal.writer_authority <- Direct_writer;
-    Ok ()
-  | Direct_writer -> Ok ()
-  | Claimed_durable_writer _ -> Error Direct_mutation_forbidden
-;;
-
-let ensure_direct_writer_allowed_locked journal =
-  match journal.writer_authority with
-  | Unclaimed_writer | Direct_writer -> Ok ()
-  | Claimed_durable_writer _ -> Error Direct_mutation_forbidden
-;;
-
-let validate_durable_writer_locked (writer : durable_writer) =
-  match writer.journal.writer_authority with
-  | Claimed_durable_writer claim when claim == writer.claim -> Ok ()
-  | Unclaimed_writer | Direct_writer | Claimed_durable_writer _ ->
-    Error Durable_writer_owner_mismatch
-;;
 
 let length journal = with_read journal (fun state -> Reducer.last_seq state.reducer)
 let last_seq journal = with_read journal (fun state -> Reducer.last_seq state.reducer)
@@ -1460,57 +1418,31 @@ let append_one
   { next_state; events = [ event ]; value = event }
 ;;
 
-type persistence =
-  | Volatile
-  | Durable
-
-let persist_mutation journal (captured_state : journal_state) events =
-  match journal.store_writer with
-  | None -> Ok Volatile
-  | Some store_writer ->
-    let expected_next_seq = Reducer.last_seq captured_state.reducer + 1 in
-    (match Store.append_batch store_writer ~expected_next_seq events with
-     | Ok (Store.Stored | Store.Already_committed) -> Ok Durable
-     | Error error -> Error (Persistence_failure error))
-;;
-
 let commit_mutation
       ?(after_durable_append = fun () -> ())
       journal
       (captured_state : journal_state)
       mutation
   =
-  let* persistence = persist_mutation journal captured_state mutation.events in
-  let publish () =
+  let* () =
+    let expected_next_seq = Reducer.last_seq captured_state.reducer + 1 in
+    match Store.append_batch journal.store_writer ~expected_next_seq mutation.events with
+    | Ok (Store.Stored | Store.Already_committed) -> Ok ()
+    | Error error -> Error (Persistence_failure error)
+  in
+  (* The batch is already durable, and waiting on journal.mu is itself a
+     cancellation point. A cancellation firing there would leave the handle
+     permanently behind its own store: every later commit stages the
+     already-committed sequence again and fails compare_committed. Mirror
+     the store's publication region and protect the acquisition too. *)
+  Eio.Cancel.protect (fun () ->
+    after_durable_append ();
     with_state_write journal (fun () ->
       if not (journal.state == captured_state)
       then Error (Invalid_event "execution writer gate invariant violated")
       else (
         journal.state <- mutation.next_state;
-        Ok mutation.value))
-  in
-  match persistence with
-  | Volatile ->
-    Eio.Fiber.check ();
-    publish ()
-  | Durable ->
-    (* The batch is already durable, and waiting on journal.mu is itself a
-       cancellation point. A cancellation firing there would leave the handle
-       permanently behind its own store: every later direct write stages the
-       already-committed sequence again and fails compare_committed. Mirror
-       the store's publication region and protect the acquisition too. *)
-    Eio.Cancel.protect (fun () ->
-      after_durable_append ();
-      publish ())
-;;
-
-let with_write journal f =
-  with_writer_gate journal (fun () ->
-    let* () = ensure_direct_writer_allowed_locked journal in
-    let captured_state = with_read journal Fun.id in
-    let* mutation = f captured_state in
-    let* () = claim_direct_writer_locked journal in
-    commit_mutation journal captured_state mutation)
+        Ok mutation.value)))
 ;;
 
 let node_record_or_error (state : journal_state) node_id =
@@ -2054,28 +1986,6 @@ let stage_settle_unreturned_tool_attempt journal state ~attempt ~invocation ~res
     { next_state = invocation_closed.next_state; events; value = events }
 ;;
 
-let start_run ?parent_attempt ?causes journal ~agent_name =
-  with_write journal (fun state ->
-    stage_start_run ?parent_attempt ?causes journal state ~agent_name)
-;;
-
-let open_node ?causes journal ~run ~parent ~kind =
-  with_write journal (fun state ->
-    stage_open_node ?causes journal state ~run ~parent ~kind)
-;;
-
-let update_node ?causes journal ~node update =
-  with_write journal (fun state -> stage_update_node ?causes journal state ~node update)
-;;
-
-let close_node ?causes journal ~node terminal =
-  with_write journal (fun state -> stage_close_node ?causes journal state ~node terminal)
-;;
-
-let finish_run ?causes journal ~run terminal =
-  with_write journal (fun state -> stage_finish_run ?causes journal state ~run terminal)
-;;
-
 type batch =
   { journal : t
   ; base_state : journal_state
@@ -2083,30 +1993,14 @@ type batch =
   ; events_rev : Event.t list
   }
 
-type batch_metadata =
-  { base_cursor : cursor
-  ; final_cursor : cursor
-  ; correlation_id : Event.Correlation_id.t
-  }
-
-let begin_batch journal =
+let begin_durable_batch ({ journal } : durable_writer) =
   let base_state = with_read journal Fun.id in
   { journal; base_state; staged_state = base_state; events_rev = [] }
 ;;
 
-let begin_durable_batch (writer : durable_writer) = begin_batch writer.journal
 
 let batch_length batch =
   Reducer.last_seq batch.staged_state.reducer - Reducer.last_seq batch.base_state.reducer
-;;
-
-let batch_metadata batch =
-  { base_cursor =
-      make_cursor batch.journal.scope_id (Reducer.last_seq batch.base_state.reducer)
-  ; final_cursor =
-      make_cursor batch.journal.scope_id (Reducer.last_seq batch.staged_state.reducer)
-  ; correlation_id = batch.journal.correlation_id
-  }
 ;;
 
 let extend_batch batch mutation =
@@ -2299,7 +2193,7 @@ let stage : type value. batch -> value Transaction.t -> (batch * value, error) r
       (stage_abort_run ~causes batch.journal batch.staged_state ~run terminal)
 ;;
 
-let commit_batch_locked ?after_durable_append batch =
+let commit_batch ?after_durable_append batch =
   if batch_length batch = 0
   then Error Empty_batch
   else (
@@ -2320,16 +2214,6 @@ let commit_batch_locked ?after_durable_append batch =
         { next_state = batch.staged_state; events; value = events }))
 ;;
 
-let commit_batch batch =
-  with_writer_gate batch.journal (fun () ->
-    let* () = ensure_direct_writer_allowed_locked batch.journal in
-    if batch_length batch = 0
-    then Error Empty_batch
-    else
-      let* () = claim_direct_writer_locked batch.journal in
-      commit_batch_locked batch)
-;;
-
 let commit_durable_batch_with_after_append
       ~after_durable_append
       (writer : durable_writer)
@@ -2339,8 +2223,7 @@ let commit_durable_batch_with_after_append
   then Error Durable_batch_owner_mismatch
   else
     with_writer_gate writer.journal (fun () ->
-      let* () = validate_durable_writer_locked writer in
-      commit_batch_locked ~after_durable_append batch)
+      commit_batch ~after_durable_append batch)
 ;;
 
 let commit_durable_batch writer batch =
@@ -2359,7 +2242,7 @@ type durable_batch_reconciliation =
   | Applied of Event.t list
   | Already_durable of Event.t list
 
-let replay_exact_batch (state : journal_state) events =
+let replay (state : journal_state) events =
   let rec loop (state : journal_state) = function
     | [] -> Ok state
     | event :: rest ->
@@ -2381,7 +2264,6 @@ let replay_exact_batch (state : journal_state) events =
 
 let reconcile_durable_batch (writer : durable_writer) (batch : batch) =
   with_writer_gate writer.journal (fun () ->
-    let* () = validate_durable_writer_locked writer in
     if batch_length batch = 0
     then Error Empty_batch
     else if not (Store.Scope_id.equal writer.journal.scope_id batch.journal.scope_id)
@@ -2400,7 +2282,7 @@ let reconcile_durable_batch (writer : durable_writer) (batch : batch) =
       let events = reverse_cooperatively batch.events_rev in
       if current_seq = base_seq
       then
-        let* next_state = replay_exact_batch actual_state events in
+        let* next_state = replay actual_state events in
         let+ committed =
           commit_mutation
             writer.journal
@@ -2410,142 +2292,66 @@ let reconcile_durable_batch (writer : durable_writer) (batch : batch) =
         Applied committed
       else if current_seq = final_seq
       then (
-        match writer.journal.store_writer with
-        | None -> Error Durable_store_unavailable
-        | Some store_writer ->
-          (match
-             Store.append_batch store_writer ~expected_next_seq:(base_seq + 1) events
-           with
-           | Ok Store.Already_committed -> Ok (Already_durable events)
-           | Ok Store.Stored ->
-             Error
-               (Reconciliation_store_diverged
-                  { first_seq = base_seq + 1; last_seq = final_seq })
-           | Error (Store.Committed_content_conflict { first_seq; last_seq }) ->
-             Error (Reconciliation_content_conflict { first_seq; last_seq })
-           | Error
-               (( Store.Invalid_argument _
-                 | Store.Identity_failure _
-                 | Store.Io_failure _
-                 | Store.Codec_failure _
-                 | Store.Writer_already_active
-                 | Store.Store_already_attached
-                 | Store.Store_released
-                 | Store.Store_release_forbidden
-                 | Store.Resource_cleanup_failed _
-                 | Store.Construction_cleanup_failed _
-                 | Store.Store_already_exists
-                 | Store.Store_not_found
-                 | Store.Store_initialization_incomplete
-                 | Store.Store_initialization_conflict
-                 | Store.Unsupported_store_version _
-                 | Store.Corrupt_store _
-                 | Store.Correlation_mismatch
-                 | Store.Sequence_conflict _
-                 | Store.Cursor_scope_mismatch
-                 | Store.Cursor_ahead _
-                 | Store.Commit_authority_identity_changed
-                 | Store.Commit_authority_regressed _
-                 | Store.Store_poisoned _
-                 | Store.Commit_outcome_unknown _ ) as error) -> Error (Persistence_failure error)))
+        match
+          Store.append_batch
+            writer.journal.store_writer
+            ~expected_next_seq:(base_seq + 1)
+            events
+        with
+        | Ok Store.Already_committed -> Ok (Already_durable events)
+        | Ok Store.Stored ->
+          Error
+            (Reconciliation_store_diverged
+               { first_seq = base_seq + 1; last_seq = final_seq })
+        | Error (Store.Committed_content_conflict { first_seq; last_seq }) ->
+          Error (Reconciliation_content_conflict { first_seq; last_seq })
+        | Error
+            (( Store.Invalid_argument _
+              | Store.Identity_failure _
+              | Store.Io_failure _
+              | Store.Codec_failure _
+              | Store.Writer_already_active
+              | Store.Store_already_attached
+              | Store.Store_released
+              | Store.Store_release_forbidden
+              | Store.Resource_cleanup_failed _
+              | Store.Construction_cleanup_failed _
+              | Store.Store_already_exists
+              | Store.Store_not_found
+              | Store.Store_initialization_incomplete
+              | Store.Store_initialization_conflict
+              | Store.Unsupported_store_version _
+              | Store.Corrupt_store _
+              | Store.Correlation_mismatch
+              | Store.Sequence_conflict _
+              | Store.Cursor_scope_mismatch
+              | Store.Cursor_ahead _
+              | Store.Commit_authority_identity_changed
+              | Store.Commit_authority_regressed _
+              | Store.Store_poisoned _
+              | Store.Commit_outcome_unknown _ ) as error) -> Error (Persistence_failure error))
       else Error (Reconciliation_conflict { base_seq; final_seq; current_seq })))
 ;;
 
-let abort_run ?causes journal ~run terminal =
-  with_writer_gate journal (fun () ->
-    let* () = ensure_direct_writer_allowed_locked journal in
-    let captured_state = with_read journal Fun.id in
-    let* mutation = stage_abort_run ?causes journal captured_state ~run terminal in
-    let* () = claim_direct_writer_locked journal in
-    commit_mutation journal captured_state mutation)
-;;
-
-let replay_validated_events events =
-  let rec loop (state : journal_state) = function
-    | [] -> Ok state
-    | event :: rest ->
-      let* reducer =
-        match Reducer.apply state.reducer event with
-        | Ok reducer -> Ok reducer
-        | Error violation -> Error (Invariant_violation violation)
-      in
-      Eio.Fiber.yield ();
-      loop
-        { reducer
-        ; events_rev = event :: state.events_rev
-        ; events_by_seq = Event_seq_map.add (Event.seq event) event state.events_by_seq
-        }
-        rest
+let attach_writer ~replay_events store =
+  let* state =
+    replay
+      { reducer = Reducer.empty; events_rev = []; events_by_seq = Event_seq_map.empty }
+      replay_events
   in
-  loop
-    ({ reducer = Reducer.empty; events_rev = []; events_by_seq = Event_seq_map.empty }
-     : journal_state)
-    events
-;;
-
-type construction_source =
-  | Volatile
-  | Durable of
-      { store : Store.t
-      ; replay_events : Event.t list
-      }
-
-let create_internal ?correlation_id source =
-  let* scope_id, correlation_id, state, store_writer =
-    match source with
-    | Volatile ->
-      let* scope_id =
-        match Store.Scope_id.fresh () with
-        | Ok value -> Ok value
-        | Error detail -> Error (Identity_failure detail)
-      in
-      let* correlation_id =
-        match correlation_id with
-        | Some correlation_id -> Ok correlation_id
-        | None -> identity_result (Event.Correlation_id.fresh ())
-      in
-      Ok
-        ( scope_id
-        , correlation_id
-        , { reducer = Reducer.empty
-          ; events_rev = []
-          ; events_by_seq = Event_seq_map.empty
+  match Store.attach store with
+  | Error error -> Error (Persistence_failure error)
+  | Ok store_writer ->
+    Ok
+      { journal =
+          { scope_id = Store.scope_id store
+          ; correlation_id = Store.correlation_id store
+          ; store_writer
+          ; writer_gate = Eio.Mutex.create ()
+          ; mu = Eio.Mutex.create ()
+          ; state
           }
-        , None )
-    | Durable { store; replay_events } ->
-      let store_correlation = Store.correlation_id store in
-      let* () =
-        match correlation_id with
-        | None -> Ok ()
-        | Some correlation_id
-          when Event.Correlation_id.equal correlation_id store_correlation -> Ok ()
-        | Some _ -> Error (Invalid_argument "store correlation identity mismatch")
-      in
-      let* state = replay_validated_events replay_events in
-      let* store_writer =
-        match Store.attach store with
-        | Ok writer -> Ok writer
-        | Error error -> Error (Persistence_failure error)
-      in
-      Ok (Store.scope_id store, store_correlation, state, Some store_writer)
-  in
-  Ok
-    { scope_id
-    ; correlation_id
-    ; store_writer
-    ; writer_gate = Eio.Mutex.create ()
-    ; mu = Eio.Mutex.create ()
-    ; writer_authority = Unclaimed_writer
-    ; state
-    }
-;;
-
-let create ?correlation_id () = create_internal ?correlation_id Volatile
-
-let make_durable_writer journal =
-  let claim = ref () in
-  journal.writer_authority <- Claimed_durable_writer claim;
-  { journal; claim }
+      }
 ;;
 
 let durable_writer_journal (writer : durable_writer) = writer.journal
@@ -2593,8 +2399,8 @@ let release_after_construction_error store construction_error =
 ;;
 
 let journal_writer_of_store ~replay_events store =
-  match create_internal (Durable { store; replay_events }) with
-  | Ok journal -> Ok (make_durable_writer journal)
+  match attach_writer ~replay_events store with
+  | Ok writer -> Ok writer
   | Error construction_error -> release_after_construction_error store construction_error
   | exception exn ->
     let bt = Printexc.get_raw_backtrace () in
@@ -2611,9 +2417,9 @@ let journal_writer_of_store ~replay_events store =
          bt)
 ;;
 
-let create_durable_writer_from open_store =
+let create_durable_writer ~sw ~codec ~dir ~lease ?correlation_id () =
   let* store, initialization =
-    match open_store () with
+    match Store.create ~sw ~codec ~dir ~lease ?correlation_id () with
     | Ok result -> Ok result
     | Error error -> Error (Persistence_failure error)
   in
@@ -2621,9 +2427,9 @@ let create_durable_writer_from open_store =
   writer, initialization
 ;;
 
-let open_durable_writer_from open_store =
+let open_durable_writer ~sw ~codec ~dir ~lease =
   let* (opened : Store.opened) =
-    match open_store () with
+    match Store.open_existing ~sw ~codec ~dir ~lease with
     | Ok result -> Ok result
     | Error error -> Error (Persistence_failure error)
   in
@@ -2631,21 +2437,4 @@ let open_durable_writer_from open_store =
     journal_writer_of_store ~replay_events:opened.replay_events opened.store
   in
   writer, opened.recovery
-;;
-
-let create_durable_writer ~sw ~codec ~dir ?correlation_id () =
-  create_durable_writer_from (fun () -> Store.create ~sw ~codec ~dir ?correlation_id ())
-;;
-
-let create_durable_writer_with_lease ~sw ~codec ~dir ~lease ?correlation_id () =
-  create_durable_writer_from (fun () ->
-    Store.create_with_lease ~sw ~codec ~dir ~lease ?correlation_id ())
-;;
-
-let open_durable_writer ~sw ~codec ~dir =
-  open_durable_writer_from (fun () -> Store.open_existing ~sw ~codec ~dir)
-;;
-
-let open_durable_writer_with_lease ~sw ~codec ~dir ~lease =
-  open_durable_writer_from (fun () -> Store.open_existing_with_lease ~sw ~codec ~dir ~lease)
 ;;

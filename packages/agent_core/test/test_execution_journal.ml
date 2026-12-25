@@ -3,6 +3,10 @@ open Agent_core
 module Internal = Agent_core__
 module Event = Internal.Execution_event
 module Journal = Internal.Execution_journal
+module History = Execution_fixture.History
+module Commit = Execution_fixture.Commit
+
+let with_writer = Execution_fixture.with_writer
 
 let require_ok = function
   | Ok value -> value
@@ -97,6 +101,33 @@ let tool_result name value =
     }
 ;;
 
+let open_tool_invocation_transaction
+      ?(planned_index = 0)
+      ~run
+      ~provider_attempt
+      name
+      input
+  =
+  Journal.Transaction.open_tool_invocation
+    ~run
+    ~provider_attempt
+    ~invocation:
+      (Tool_contract.Invocation.create
+         ~tool_use_id:("provider-" ^ name)
+         ~turn:0
+         ~schedule:{ serial_schedule with planned_index; batch_index = planned_index }
+         ~completion:Tool_contract.Continue_after_success)
+    ~tool_name:name
+    ~input
+    ()
+;;
+
+let open_tool_invocation ?planned_index writer ~run ~provider_attempt name input =
+  Commit.transaction
+    writer
+    (open_tool_invocation_transaction ?planned_index ~run ~provider_attempt name input)
+;;
+
 let external_source value = require_codec_ok (Event.External_source.of_string value)
 
 let check_contiguous events =
@@ -119,21 +150,21 @@ let open_provider_attempt
       ?(turn_ordinal = 0)
       ?(attempt_ordinal = 0)
       ?(model_id = "test-model")
-      journal
+      writer
       run
   =
   let agent_turn =
     require_opened_node
-      (Journal.open_node
-         journal
+      (Commit.open_node
+         writer
          ~run
          ~parent:(Journal.run_root run)
          ~kind:(Event.Agent_turn { ordinal = turn_ordinal }))
   in
   let attempt =
     require_opened_node
-      (Journal.open_node
-         journal
+      (Commit.open_node
+         writer
          ~run
          ~parent:agent_turn
          ~kind:(provider_attempt ~model_id attempt_ordinal))
@@ -141,110 +172,98 @@ let open_provider_attempt
   agent_turn, attempt
 ;;
 
-let build_recursive_run journal =
-  let parent_run = require_started_run (Journal.start_run journal ~agent_name:"keeper") in
-  let parent_agent_turn, parent_turn = open_provider_attempt journal parent_run in
+let build_recursive_run writer =
+  let parent_run = require_started_run (Commit.start_run writer ~agent_name:"keeper") in
+  let parent_agent_turn, parent_turn = open_provider_attempt writer parent_run in
   ignore
     (require_ok
-       (Journal.update_node
-          journal
+       (Commit.update_node
+          writer
           ~node:parent_turn
           (Event.Provider_event (`Assoc [ "phase", `String "started" ]))));
   let thinking =
     require_opened_node
-      (Journal.open_node
-         journal
+      (Commit.open_node
+         writer
          ~run:parent_run
          ~parent:parent_turn
          ~kind:(Event.Output_block { ordinal = 0; block_kind = Event.Thinking_block }))
   in
   ignore
     (require_ok
-       (Journal.update_node
-          journal
+       (Commit.update_node
+          writer
           ~node:thinking
           (Event.Output_delta (`Assoc [ "text", `String "inspect" ]))));
   ignore
     (require_ok
-       (Journal.update_node
-          journal
+       (Commit.update_node
+          writer
           ~node:thinking
           (Event.Output_snapshot
              (Llm_provider.Types.Thinking { content = "inspect source"; signature = None }))));
-  ignore (require_ok (Journal.close_node journal ~node:thinking Event.Succeeded));
+  ignore (require_ok (Commit.close_node writer ~node:thinking Event.Succeeded));
   let invocation =
     require_opened_node
-      (Journal.open_node
-         journal
+      (open_tool_invocation
+         writer
          ~run:parent_run
-         ~parent:parent_turn
-         ~kind:(tool_invocation "read_source"))
+         ~provider_attempt:parent_turn
+         "read_source"
+         (`Assoc [ "path", `String "lib/agent.ml" ]))
   in
-  ignore
-    (require_ok
-       (Journal.update_node
-          journal
-          ~node:invocation
-          (Event.Tool_input_delta (`Assoc [ "path", `String "lib/agent.ml" ]))));
-  ignore
-    (require_ok
-       (Journal.update_node
-          journal
-          ~node:invocation
-          (Event.Tool_input_snapshot
-             (tool_use "read_source" (`Assoc [ "path", `String "lib/agent.ml" ])))));
   let attempt =
     require_opened_node
-      (Journal.open_node
-         journal
+      (Commit.open_node
+         writer
          ~run:parent_run
          ~parent:invocation
          ~kind:Event.Tool_attempt)
   in
   ignore
     (require_ok
-       (Journal.update_node
-          journal
+       (Commit.update_node
+          writer
           ~node:attempt
           (Event.Tool_progress (`Assoc [ "bytes", `Int 512 ]))));
   let child_run =
     require_started_run
-      (Journal.start_run ~parent_attempt:attempt journal ~agent_name:"reviewer")
+      (Commit.start_run ~parent_attempt:attempt writer ~agent_name:"reviewer")
   in
-  let child_agent_turn, child_turn = open_provider_attempt journal child_run in
-  ignore (require_ok (Journal.close_node journal ~node:child_turn Event.Succeeded));
-  ignore (require_ok (Journal.close_node journal ~node:child_agent_turn Event.Succeeded));
+  let child_agent_turn, child_turn = open_provider_attempt writer child_run in
+  ignore (require_ok (Commit.close_node writer ~node:child_turn Event.Succeeded));
+  ignore (require_ok (Commit.close_node writer ~node:child_agent_turn Event.Succeeded));
   let child_finished =
-    require_ok (Journal.finish_run journal ~run:child_run Event.Succeeded)
+    require_ok (Commit.finish_run writer ~run:child_run Event.Succeeded)
   in
   let attempt_closed =
-    require_ok (Journal.close_node journal ~node:attempt Event.Succeeded)
+    require_ok (Commit.close_node writer ~node:attempt Event.Succeeded)
   in
   ignore
     (require_ok
-       (Journal.update_node
+       (Commit.update_node
           ~causes:
             [ Event.Internal_event (Event.event_id attempt_closed)
             ; Event.Internal_event (Event.event_id child_finished)
             ]
-          journal
+          writer
           ~node:invocation
           (Event.Tool_result
              (tool_result "read_source" (`Assoc [ "review", `String "accepted" ])))));
-  ignore (require_ok (Journal.close_node journal ~node:invocation Event.Succeeded));
-  ignore (require_ok (Journal.close_node journal ~node:parent_turn Event.Succeeded));
-  ignore (require_ok (Journal.close_node journal ~node:parent_agent_turn Event.Succeeded));
-  ignore (require_ok (Journal.finish_run journal ~run:parent_run Event.Succeeded));
+  ignore (require_ok (Commit.close_node writer ~node:invocation Event.Succeeded));
+  ignore (require_ok (Commit.close_node writer ~node:parent_turn Event.Succeeded));
+  ignore (require_ok (Commit.close_node writer ~node:parent_agent_turn Event.Succeeded));
+  ignore (require_ok (Commit.finish_run writer ~run:parent_run Event.Succeeded));
   parent_run, child_run
 ;;
 
 let test_recursive_tree_and_global_sequence () =
-  Eio_main.run
-  @@ fun _env ->
-  let journal = require_ok (Journal.create ()) in
-  let parent_run, child_run = build_recursive_run journal in
+  with_writer
+  @@ fun writer ->
+  let journal = Journal.durable_writer_journal writer in
+  let parent_run, child_run = build_recursive_run writer in
   let events = Journal.events journal in
-  check int "all events retained" 25 (List.length events);
+  check int "all events retained" 24 (List.length events);
   check_contiguous events;
   let tool_result_event =
     List.find
@@ -258,18 +277,27 @@ let test_recursive_tree_and_global_sequence () =
    | [ Event.Internal_event attempt; Event.Internal_event child ] ->
      check bool "fan-in causes are distinct" false (Event.Event_id.equal attempt child)
    | _ -> fail "tool result did not retain attempt plus child-run fan-in");
-  let after_fifteen = cursor_at (Journal.current_cursor journal) 15 in
-  let page = require_ok (Journal.read_page journal ~after:after_fifteen ~limit:10 ()) in
+  let after_fourteen = cursor_at (Journal.current_cursor journal) 14 in
+  let page = require_ok (Journal.read_page journal ~after:after_fourteen ~limit:10 ()) in
   let tail = page.events in
   let next = page.next_cursor in
   check int "exclusive cursor" 10 (List.length tail);
-  check bool "cursor order" true (List.for_all (fun event -> Event.seq event > 15) tail);
-  check int "returned cursor watermark" 25 (Journal.cursor_seq next);
-  let ahead = cursor_at next 26 in
+  check bool "cursor order" true (List.for_all (fun event -> Event.seq event > 14) tail);
+  check int "returned cursor watermark" 24 (Journal.cursor_seq next);
+  let ahead = cursor_at next 25 in
   (match Journal.read_page journal ~after:ahead ~limit:1 () with
-   | Error (Journal.Cursor_ahead { after_seq = 26; last_seq = 25 }) -> ()
+   | Error (Journal.Cursor_ahead { after_seq = 25; last_seq = 24 }) -> ()
    | _ -> fail "a cursor ahead of the journal was silently accepted");
-  let foreign = Journal.beginning_cursor (require_ok (Journal.create ())) in
+  let foreign =
+    match Journal.cursor_to_yojson next with
+    | `Assoc fields ->
+      let scope_id = require_codec_ok (Execution_fixture.Store.Scope_id.fresh ()) in
+      let scope_id = `String (Execution_fixture.Store.Scope_id.to_string scope_id) in
+      `Assoc (("scope_id", scope_id) :: List.remove_assoc "scope_id" fields)
+      |> Journal.cursor_of_yojson
+      |> require_codec_ok
+    | _ -> fail "cursor encoder did not return an object"
+  in
   (match Journal.read_page journal ~after:foreign ~limit:1 () with
    | Error Journal.Cursor_scope_mismatch -> ()
    | _ -> fail "a cursor from another journal was silently accepted");
@@ -299,8 +327,8 @@ let test_recursive_tree_and_global_sequence () =
 ;;
 
 let test_codec_roundtrip_and_exactness () =
-  Eio_main.run
-  @@ fun _env ->
+  with_writer
+  @@ fun writer ->
   (match
      ( Event.classify_content_block (tool_use "classification" (`Assoc []))
      , Event.classify_content_block (tool_result "classification" (`Assoc [])) )
@@ -313,8 +341,8 @@ let test_codec_roundtrip_and_exactness () =
   (match Event.External_source.of_string " test-domain" with
    | Error _ -> ()
    | Ok _ -> fail "external source accepted surrounding whitespace");
-  let journal = require_ok (Journal.create ()) in
-  let run, opened = require_ok (Journal.start_run journal ~agent_name:"codec") in
+  let journal = Journal.durable_writer_journal writer in
+  let run, opened = require_ok (Commit.start_run writer ~agent_name:"codec") in
   let event = List.hd (Journal.events journal) in
   check bool "start_run returns its exact event" true (Event.equal opened event);
   let decoded = require_codec_ok (Event.of_json_string (Event.to_json_string event)) in
@@ -347,17 +375,16 @@ let test_codec_roundtrip_and_exactness () =
   (match decoded_invocation with
    | Event.Tool_invocation { tool_name = "pending"; _ } -> ()
    | _ -> fail "tool invocation identity did not round-trip");
-  let agent_turn, turn = open_provider_attempt journal run in
+  let agent_turn, turn = open_provider_attempt writer run in
   let invocation =
     require_opened_node
-      (Journal.open_node journal ~run ~parent:turn ~kind:(tool_invocation "null_input"))
+      (open_tool_invocation
+         writer
+         ~run
+         ~provider_attempt:turn
+         "null_input"
+         `Null)
   in
-  ignore
-    (require_ok
-       (Journal.update_node
-          journal
-          ~node:invocation
-          (Event.Tool_input_snapshot (tool_use "null_input" `Null))));
   (match Journal.find_node journal invocation with
    | Some
        { materialized =
@@ -370,10 +397,10 @@ let test_codec_roundtrip_and_exactness () =
     Event.Failed
       { kind = Event.Tool_failure; detail = "expected codec test stop"; data = None }
   in
-  ignore (require_ok (Journal.close_node journal ~node:invocation failed));
-  ignore (require_ok (Journal.close_node journal ~node:turn Event.Succeeded));
-  ignore (require_ok (Journal.close_node journal ~node:agent_turn Event.Succeeded));
-  ignore (require_ok (Journal.finish_run journal ~run Event.Succeeded))
+  ignore (require_ok (Commit.close_node writer ~node:invocation failed));
+  ignore (require_ok (Commit.close_node writer ~node:turn Event.Succeeded));
+  ignore (require_ok (Commit.close_node writer ~node:agent_turn Event.Succeeded));
+  ignore (require_ok (Commit.finish_run writer ~run Event.Succeeded))
 ;;
 
 let id module_id value =
@@ -596,62 +623,56 @@ let test_recursion_rejections_are_pinned () =
      open-child fence must cover child RUNS, not only nested invocations.
      A wrong [true] in parent_accepts_child or a lost cross-run child
      registration would otherwise go green through the whole suite. *)
-  Eio_main.run
-  @@ fun _env ->
-  let journal = require_ok (Journal.create ()) in
-  let run = require_started_run (Journal.start_run journal ~agent_name:"neg-pins") in
-  let _turn, provider_attempt = open_provider_attempt journal run in
+  with_writer
+  @@ fun writer ->
+  let journal = Journal.durable_writer_journal writer in
+  let run = require_started_run (Commit.start_run writer ~agent_name:"neg-pins") in
+  let _turn, provider_attempt = open_provider_attempt writer run in
   let invocation =
     require_opened_node
-      (Journal.open_node
-         journal
+      (open_tool_invocation
+         writer
          ~run
-         ~parent:provider_attempt
-         ~kind:(tool_invocation "outer"))
+         ~provider_attempt:provider_attempt
+         "outer"
+         (`Assoc []))
   in
-  ignore
-    (require_ok
-       (Journal.update_node
-          journal
-          ~node:invocation
-          (Event.Tool_input_snapshot (tool_use "outer" (`Assoc [])))));
   (match
-     Journal.open_node journal ~run ~parent:invocation ~kind:(tool_invocation "flat")
+     open_tool_invocation writer ~run ~provider_attempt:invocation "flat" (`Assoc [])
    with
-   | Error (Journal.Invariant_violation (Journal.Invalid_parent_kind _)) -> ()
+   | Error (Journal.Invalid_argument _) -> ()
    | Ok _ -> fail "nested invocation was admitted directly under an invocation"
    | Error error -> fail (Journal.error_to_string error));
   let attempt =
     require_opened_node
-      (Journal.open_node journal ~run ~parent:invocation ~kind:Event.Tool_attempt)
+      (Commit.open_node writer ~run ~parent:invocation ~kind:Event.Tool_attempt)
   in
-  (match Journal.open_node journal ~run ~parent:attempt ~kind:Event.Tool_attempt with
+  (match Commit.open_node writer ~run ~parent:attempt ~kind:Event.Tool_attempt with
    | Error (Journal.Invariant_violation (Journal.Invalid_parent_kind _)) -> ()
    | Ok _ -> fail "attempt was admitted directly under an attempt"
    | Error error -> fail (Journal.error_to_string error));
   let child_run =
     require_started_run
-      (Journal.start_run ~parent_attempt:attempt journal ~agent_name:"child")
+      (Commit.start_run ~parent_attempt:attempt writer ~agent_name:"child")
   in
-  (match Journal.close_node journal ~node:attempt Event.Succeeded with
+  (match Commit.close_node writer ~node:attempt Event.Succeeded with
    | Error (Journal.Invariant_violation (Journal.Node_has_open_children _)) -> ()
    | Ok _ -> fail "attempt closed while its child run was still open"
    | Error error -> fail (Journal.error_to_string error));
-  ignore (require_ok (Journal.finish_run journal ~run:child_run Event.Succeeded));
-  ignore (require_ok (Journal.close_node journal ~node:attempt Event.Succeeded));
+  ignore (require_ok (Commit.finish_run writer ~run:child_run Event.Succeeded));
+  ignore (require_ok (Commit.close_node writer ~node:attempt Event.Succeeded));
   check_contiguous (Journal.events journal)
 ;;
 
 let test_open_under_closed_parent_is_parent_node_closed () =
-  Eio_main.run
-  @@ fun _env ->
-  let journal = require_ok (Journal.create ()) in
-  let run = require_started_run (Journal.start_run journal ~agent_name:"closed-parent") in
-  let _agent_turn, attempt = open_provider_attempt journal run in
-  ignore (require_ok (Journal.close_node journal ~node:attempt Event.Succeeded));
+  with_writer
+  @@ fun writer ->
+  let run = require_started_run (Commit.start_run writer ~agent_name:"closed-parent") in
+  let _agent_turn, attempt = open_provider_attempt writer run in
+  ignore (require_ok (Commit.close_node writer ~node:attempt Event.Succeeded));
   match
-    Journal.open_node
-      journal
+    Commit.open_node
+      writer
       ~run
       ~parent:attempt
       ~kind:(Event.Output_block { ordinal = 0; block_kind = Event.Text_block })
@@ -663,14 +684,14 @@ let test_open_under_closed_parent_is_parent_node_closed () =
 ;;
 
 let test_hierarchy_and_lifecycle_rejections () =
-  Eio_main.run
-  @@ fun _env ->
-  let journal = require_ok (Journal.create ()) in
-  let run = require_started_run (Journal.start_run journal ~agent_name:"invalid") in
+  with_writer
+  @@ fun writer ->
+  let journal = Journal.durable_writer_journal writer in
+  let run = require_started_run (Commit.start_run writer ~agent_name:"invalid") in
   let root = Journal.run_root run in
   (match
-     Journal.open_node
-       journal
+     Commit.open_node
+       writer
        ~run
        ~parent:root
        ~kind:(Event.Output_block { ordinal = 0; block_kind = Event.Text_block })
@@ -683,47 +704,47 @@ let test_hierarchy_and_lifecycle_rejections () =
         | Ok _ -> "accepted"
         | Error e -> Journal.error_to_string e));
   check int "rejected open is not committed" 1 (Journal.length journal);
-  let agent_turn, turn = open_provider_attempt journal run in
+  let agent_turn, turn = open_provider_attempt writer run in
   (match
-     Journal.open_node journal ~run ~parent:root ~kind:(Event.Agent_turn { ordinal = 0 })
+     Commit.open_node writer ~run ~parent:root ~kind:(Event.Agent_turn { ordinal = 0 })
    with
    | Error (Journal.Invariant_violation (Journal.Occurrence_already_opened existing))
      when Event.Node_id.equal existing agent_turn -> ()
    | Ok _ | Error _ -> fail "duplicate turn occurrence was not rejected");
-  (match Journal.open_node journal ~run ~parent:agent_turn ~kind:(provider_attempt 0) with
+  (match Commit.open_node writer ~run ~parent:agent_turn ~kind:(provider_attempt 0) with
    | Error (Journal.Invariant_violation (Journal.Occurrence_already_opened existing))
      when Event.Node_id.equal existing turn -> ()
    | Ok _ | Error _ -> fail "duplicate provider occurrence was not rejected");
   (match
-     Journal.update_node journal ~node:turn (Event.Output_delta (`String "wrong"))
+     Commit.update_node writer ~node:turn (Event.Output_delta (`String "wrong"))
    with
    | Error (Journal.Invariant_violation (Journal.Invalid_update_for_node _)) -> ()
    | _ -> fail "invalid update was not rejected");
   let output =
     require_opened_node
-      (Journal.open_node
-         journal
+      (Commit.open_node
+         writer
          ~run
          ~parent:turn
          ~kind:(Event.Output_block { ordinal = 0; block_kind = Event.Text_block }))
   in
-  (match Journal.close_node journal ~node:turn Event.Succeeded with
+  (match Commit.close_node writer ~node:turn Event.Succeeded with
    | Error (Journal.Invariant_violation (Journal.Node_has_open_children _)) -> ()
    | _ -> fail "node with an open child was closed");
-  (match Journal.start_run ~parent_attempt:turn journal ~agent_name:"bad-child" with
+  (match Commit.start_run ~parent_attempt:turn writer ~agent_name:"bad-child" with
    | Error (Journal.Invariant_violation (Journal.Child_run_parent_not_tool_attempt _)) ->
      ()
    | _ -> fail "child run under a provider turn was accepted");
-  (match Journal.close_node journal ~node:root Event.Succeeded with
+  (match Commit.close_node writer ~node:root Event.Succeeded with
    | Error (Journal.Invariant_violation (Journal.Root_must_use_finish_run _)) -> ()
    | _ -> fail "root was closed without finish_run");
-  (match Journal.close_node journal ~node:output Event.Succeeded with
+  (match Commit.close_node writer ~node:output Event.Succeeded with
    | Error (Journal.Invariant_violation (Journal.Output_snapshot_not_materialized _)) ->
      ()
    | _ -> fail "an output block succeeded without a canonical snapshot");
   (match
-     Journal.update_node
-       journal
+     Commit.update_node
+       writer
        ~node:output
        (Event.Output_snapshot (tool_result "streamed" (`String "not-output")))
    with
@@ -731,258 +752,203 @@ let test_hierarchy_and_lifecycle_rejections () =
    | _ -> fail "a tool result was accepted as an output block snapshot");
   ignore
     (require_ok
-       (Journal.update_node
-          journal
+       (Commit.update_node
+          writer
           ~node:output
           (Event.Output_snapshot (Llm_provider.Types.Text "materialized"))));
-  ignore (require_ok (Journal.close_node journal ~node:output Event.Succeeded));
+  ignore (require_ok (Commit.close_node writer ~node:output Event.Succeeded));
+  (match
+     Commit.open_node writer ~run ~parent:turn ~kind:(tool_invocation "without-input")
+   with
+   | Error (Journal.Invariant_violation Journal.Tool_invocation_requires_atomic_open) ->
+     ()
+   | Ok _ | Error _ -> fail "a tool invocation was opened without its input");
+  let input = `Assoc [ "value", `Int 1 ] in
   let invocation =
     require_opened_node
-      (Journal.open_node journal ~run ~parent:turn ~kind:(tool_invocation "streamed"))
+      (open_tool_invocation writer ~run ~provider_attempt:turn "called" input)
   in
+  (match open_tool_invocation writer ~run ~provider_attempt:turn "called" input with
+   | Error (Journal.Invariant_violation (Journal.Occurrence_already_opened existing))
+     when Event.Node_id.equal existing invocation -> ()
+   | Ok _ | Error _ -> fail "the same Tool call was opened twice");
   (match
-     Journal.open_node
-       journal
-       ~run
-       ~parent:turn
-       ~kind:(tool_invocation "same-planned-index")
+     open_tool_invocation writer ~run ~provider_attempt:turn "same-planned-index" input
    with
    | Error
        (Journal.Invariant_violation
           (Journal.Tool_occurrence_conflict { parent; planned_index = 0; existing }))
      when Event.Node_id.equal parent turn && Event.Node_id.equal existing invocation -> ()
    | Ok _ | Error _ -> fail "duplicate Tool occurrence was not rejected");
-  (match
-     Journal.update_node
-       journal
-       ~node:invocation
-       (Event.Tool_result (tool_result "streamed" (`String "early")))
-   with
-   | Error (Journal.Invariant_violation (Journal.Tool_input_not_materialized _)) -> ()
-   | _ -> fail "tool result was accepted before canonical input");
-  (match Journal.open_node journal ~run ~parent:invocation ~kind:Event.Tool_attempt with
-   | Error (Journal.Invariant_violation (Journal.Tool_input_not_materialized _)) -> ()
-   | _ -> fail "tool attempt was opened before canonical input");
-  (match Journal.close_node journal ~node:invocation Event.Succeeded with
-   | Error (Journal.Invariant_violation (Journal.Tool_input_not_materialized _)) -> ()
-   | _ -> fail "tool invocation succeeded without canonical input");
-  (match
-     Journal.update_node
-       journal
-       ~node:invocation
-       (Event.Tool_input_snapshot (Llm_provider.Types.Text "not a tool use"))
-   with
-   | Error (Journal.Invariant_violation (Journal.Tool_input_snapshot_not_tool_use _)) ->
-     ()
-   | _ -> fail "non-tool-use content was accepted as a tool input snapshot");
-  (match
-     Journal.update_node
-       journal
-       ~node:invocation
-       (Event.Tool_input_snapshot (tool_use "another_tool" (`Assoc [])))
-   with
-   | Error (Journal.Invariant_violation (Journal.Tool_input_snapshot_identity_mismatch _))
-     -> ()
-   | _ -> fail "a mismatched tool use was accepted as invocation input");
-  ignore
-    (require_ok
-       (Journal.update_node
-          journal
-          ~node:invocation
-          (Event.Tool_input_snapshot (tool_use "streamed" (`Assoc [ "value", `Int 1 ])))));
-  (match
-     Journal.update_node
-       journal
-       ~node:invocation
-       (Event.Tool_input_snapshot (tool_use "streamed" (`Assoc [ "value", `Int 2 ])))
-   with
+  let update = Commit.update_node writer ~node:invocation in
+  (match update (Event.Tool_input_snapshot (tool_use "called" (`Assoc []))) with
    | Error (Journal.Invariant_violation (Journal.Tool_input_already_materialized _)) -> ()
    | _ -> fail "a second canonical tool input snapshot was accepted");
-  (match
-     Journal.update_node
-       journal
-       ~node:invocation
-       (Event.Tool_input_delta (`String "late"))
-   with
+  (match update (Event.Tool_input_delta (`String "late")) with
    | Error (Journal.Invariant_violation (Journal.Tool_input_delta_after_snapshot _)) -> ()
    | _ -> fail "tool input delta was accepted after its snapshot");
-  (match Journal.close_node journal ~node:invocation Event.Succeeded with
+  (match Commit.close_node writer ~node:invocation Event.Succeeded with
    | Error (Journal.Invariant_violation (Journal.Tool_result_not_materialized _)) -> ()
    | _ -> fail "tool invocation succeeded without a canonical result");
-  (match
-     Journal.update_node
-       journal
-       ~node:invocation
-       (Event.Tool_result (Llm_provider.Types.Text "not a tool result"))
-   with
+  (match update (Event.Tool_result (Llm_provider.Types.Text "not a tool result")) with
    | Error (Journal.Invariant_violation (Journal.Tool_result_snapshot_not_tool_result _))
      -> ()
    | _ -> fail "non-tool-result content was accepted as a tool result snapshot");
-  (match
-     Journal.update_node
-       journal
-       ~node:invocation
-       (Event.Tool_result (tool_result "another_tool" (`Assoc [])))
-   with
+  (match update (Event.Tool_result (tool_result "another_tool" (`Assoc []))) with
    | Error
        (Journal.Invariant_violation (Journal.Tool_result_snapshot_identity_mismatch _)) ->
      ()
    | _ -> fail "a mismatched tool result was accepted by an invocation");
-  let attempt =
-    require_opened_node
-      (Journal.open_node journal ~run ~parent:invocation ~kind:Event.Tool_attempt)
-  in
+  let attempt = require_opened_node (Commit.begin_tool_attempt writer ~invocation) in
   (match
-     Journal.start_run ~parent_attempt:invocation journal ~agent_name:"merged-retry"
+     Commit.start_run ~parent_attempt:invocation writer ~agent_name:"merged-retry"
    with
    | Error (Journal.Invariant_violation (Journal.Child_run_parent_not_tool_attempt _)) ->
      ()
    | _ -> fail "child run was attached to a logical invocation instead of an attempt");
-  let nested_invocation =
-    require_opened_node
-      (Journal.open_node journal ~run ~parent:attempt ~kind:(tool_invocation "nested"))
-  in
-  (match Journal.close_node journal ~node:attempt Event.Succeeded with
-   | Error (Journal.Invariant_violation (Journal.Node_has_open_children _)) -> ()
-   | _ -> fail "tool attempt closed while exact nested work remained open");
-  ignore
-    (require_ok
-       (Journal.close_node
-          journal
-          ~node:nested_invocation
-          (Event.Failed
-             { kind = Event.Tool_failure; detail = "nested tool rejected"; data = None })));
-  (match
-     Journal.update_node
-       journal
-       ~node:invocation
-       (Event.Tool_result (tool_result "streamed" (`Assoc [ "value", `Int 1 ])))
-   with
+  let result = Event.Tool_result (tool_result "called" input) in
+  (match update result with
    | Error (Journal.Invariant_violation (Journal.Tool_result_while_children_open _)) -> ()
    | _ -> fail "tool result was accepted while an attempt was open");
-  ignore (require_ok (Journal.close_node journal ~node:attempt Event.Succeeded));
-  ignore
-    (require_ok
-       (Journal.update_node
-          journal
-          ~node:invocation
-          (Event.Tool_result (tool_result "streamed" (`Assoc [ "value", `Int 1 ])))));
-  (match
-     Journal.update_node
-       journal
-       ~node:invocation
-       (Event.Tool_result (tool_result "streamed" (`Assoc [ "value", `Int 2 ])))
-   with
+  ignore (require_ok (Commit.close_node writer ~node:attempt Event.Succeeded));
+  ignore (require_ok (update result));
+  (match update result with
    | Error (Journal.Invariant_violation (Journal.Tool_result_already_materialized _)) ->
      ()
    | _ -> fail "a second canonical tool result was accepted");
-  (match Journal.open_node journal ~run ~parent:invocation ~kind:Event.Tool_attempt with
+  (match
+     Commit.open_node writer ~run ~parent:invocation ~kind:Event.Tool_attempt
+   with
    | Error (Journal.Invariant_violation (Journal.Child_after_tool_result _)) -> ()
    | _ -> fail "a tool attempt was opened after the canonical result");
-  ignore (require_ok (Journal.close_node journal ~node:invocation Event.Succeeded));
+  ignore (require_ok (Commit.close_node writer ~node:invocation Event.Succeeded));
   let failed_invocation =
     require_opened_node
-      (Journal.open_node
-         journal
+      (open_tool_invocation
+         ~planned_index:1
+         writer
          ~run
-         ~parent:turn
-         ~kind:(tool_invocation ~planned_index:1 "parse_failure"))
+         ~provider_attempt:turn
+         "never_attempted"
+         input)
   in
   ignore
     (require_ok
-       (Journal.close_node
-          journal
+       (Commit.close_node
+          writer
           ~node:failed_invocation
           (Event.Failed
-             { kind = Event.Protocol_failure
-             ; detail = "tool input was not valid JSON"
-             ; data = None
-             })));
-  let invocation_without_provider_id =
-    require_opened_node
-      (Journal.open_node
-         journal
-         ~run
-         ~parent:turn
-         ~kind:
-           (Event.Tool_invocation
-              { provider_tool_use_id = None
-              ; tool_name = "late_identity"
-              ; schedule = { serial_schedule with planned_index = 2; batch_index = 2 }
-              ; completion = Tool_contract.Continue_after_success
-              }))
+             { kind = Event.Tool_failure; detail = "tool was not run"; data = None })));
+  ignore (require_ok (Commit.close_node writer ~node:turn Event.Succeeded));
+  ignore (require_ok (Commit.close_node writer ~node:agent_turn Event.Succeeded));
+  ignore (require_ok (Commit.finish_run writer ~run Event.Succeeded))
+;;
+
+(* A transaction opens a Tool invocation together with its input and its provider
+   id, so only a stored history can hold one that lacks either. *)
+let test_replay_refuses_what_no_transaction_writes () =
+  let refuses label ~provider_tool_use_id ~next expected =
+    let history = History.create () in
+    let run = History.start_run history ~agent_name:"stored" in
+    let open_node parent kind = History.open_node history ~run ~parent ~kind in
+    let turn = open_node run.root (Event.Agent_turn { ordinal = 0 }) in
+    let provider = open_node turn (provider_attempt 0) in
+    let invocation =
+      open_node
+        provider
+        (Event.Tool_invocation
+           { provider_tool_use_id
+           ; tool_name = "stored"
+           ; schedule = serial_schedule
+           ; completion = Tool_contract.Continue_after_success
+           })
+    in
+    next history ~run ~invocation;
+    match History.replay history with
+    | Error violation when expected violation -> ()
+    | Error violation -> failf "%s: %s" label (Journal.show_invariant_violation violation)
+    | Ok _ -> failf "%s was replayed" label
   in
-  let canonical_tool_use =
-    Llm_provider.Types.ToolUse
-      { id = "canonical-late-identity"; name = "late_identity"; input = `Assoc [] }
+  let update update history ~run ~invocation =
+    ignore (History.update_node history ~run ~node:invocation update : Event.t)
   in
-  ignore
-    (require_ok
-       (Journal.update_node
-          journal
-          ~node:invocation_without_provider_id
-          (Event.Tool_input_snapshot canonical_tool_use)));
-  (match
-     Journal.update_node
-       journal
-       ~node:invocation_without_provider_id
-       (Event.Tool_result (tool_result "late_identity" (`Assoc [])))
-   with
-   | Error
-       (Journal.Invariant_violation (Journal.Tool_result_snapshot_identity_mismatch _)) ->
-     ()
-   | _ -> fail "tool result ignored the canonical input correlation identity");
-  let matching_tool_result =
-    Llm_provider.Types.ToolResult
-      { tool_use_id = "canonical-late-identity"
-      ; content = "{}"
-      ; outcome = Llm_provider.Types.Tool_succeeded
-      ; json = Some (`Assoc [])
-      ; content_blocks = None
-      }
+  let without_input = function
+    | Journal.Tool_input_not_materialized _ -> true
+    | _ -> false
   in
-  ignore
-    (require_ok
-       (Journal.update_node
-          journal
-          ~node:invocation_without_provider_id
-          (Event.Tool_result matching_tool_result)));
-  ignore
-    (require_ok
-       (Journal.close_node journal ~node:invocation_without_provider_id Event.Succeeded));
-  ignore (require_ok (Journal.close_node journal ~node:turn Event.Succeeded));
-  ignore (require_ok (Journal.close_node journal ~node:agent_turn Event.Succeeded));
-  ignore (require_ok (Journal.finish_run journal ~run Event.Succeeded))
+  let provider_tool_use_id = Some "provider-stored" in
+  let result = Event.Tool_result (tool_result "stored" (`Assoc [])) in
+  refuses "a result before its input" ~provider_tool_use_id ~next:(update result) without_input;
+  refuses
+    "an attempt before its input"
+    ~provider_tool_use_id
+    ~next:(fun history ~run ~invocation ->
+      ignore
+        (History.open_node history ~run ~parent:invocation ~kind:Event.Tool_attempt
+         : Event.Node_id.t))
+    without_input;
+  refuses
+    "a success without an input"
+    ~provider_tool_use_id
+    ~next:(fun history ~run ~invocation ->
+      ignore (History.close_node history ~run ~node:invocation Event.Succeeded : Event.t))
+    without_input;
+  refuses
+    "an input that is not a tool use"
+    ~provider_tool_use_id
+    ~next:(update (Event.Tool_input_snapshot (Llm_provider.Types.Text "not a tool use")))
+    (function
+      | Journal.Tool_input_snapshot_not_tool_use _ -> true
+      | _ -> false);
+  refuses
+    "the input of another tool"
+    ~provider_tool_use_id
+    ~next:(update (Event.Tool_input_snapshot (tool_use "another_tool" (`Assoc []))))
+    (function
+      | Journal.Tool_input_snapshot_identity_mismatch _ -> true
+      | _ -> false);
+  refuses
+    "a result that does not match the id its input gave"
+    ~provider_tool_use_id:None
+    ~next:(fun history ~run ~invocation ->
+      let input =
+        Llm_provider.Types.ToolUse
+          { id = "id-from-the-input"; name = "stored"; input = `Assoc [] }
+      in
+      update (Event.Tool_input_snapshot input) history ~run ~invocation;
+      update result history ~run ~invocation)
+    (function
+      | Journal.Tool_result_snapshot_identity_mismatch _ -> true
+      | _ -> false)
 ;;
 
 let test_output_snapshot_is_terminal_for_output_updates () =
-  Eio_main.run
-  @@ fun _env ->
-  let journal = require_ok (Journal.create ()) in
+  with_writer
+  @@ fun writer ->
   let run =
-    require_started_run (Journal.start_run journal ~agent_name:"output-snapshot")
+    require_started_run (Commit.start_run writer ~agent_name:"output-snapshot")
   in
-  let agent_turn, turn = open_provider_attempt journal run in
+  let agent_turn, turn = open_provider_attempt writer run in
   let output =
     require_opened_node
-      (Journal.open_node
-         journal
+      (Commit.open_node
+         writer
          ~run
          ~parent:turn
          ~kind:(Event.Output_block { ordinal = 0; block_kind = Event.Text_block }))
   in
   ignore
     (require_ok
-       (Journal.update_node journal ~node:output (Event.Output_delta (`String "a"))));
+       (Commit.update_node writer ~node:output (Event.Output_delta (`String "a"))));
   ignore
     (require_ok
-       (Journal.update_node
-          journal
+       (Commit.update_node
+          writer
           ~node:output
           (Event.Output_snapshot (Llm_provider.Types.Text "answer"))));
   (match
-     Journal.update_node
-       journal
+     Commit.update_node
+       writer
        ~node:output
        (Event.Output_snapshot (Llm_provider.Types.Text "replacement"))
    with
@@ -990,35 +956,35 @@ let test_output_snapshot_is_terminal_for_output_updates () =
      -> ()
    | _ -> fail "a second output snapshot was accepted");
   (match
-     Journal.update_node journal ~node:output (Event.Output_delta (`String "late"))
+     Commit.update_node writer ~node:output (Event.Output_delta (`String "late"))
    with
    | Error (Journal.Invariant_violation (Journal.Output_delta_after_snapshot _)) -> ()
    | _ -> fail "an output delta was accepted after its snapshot");
-  ignore (require_ok (Journal.close_node journal ~node:output Event.Succeeded));
-  ignore (require_ok (Journal.close_node journal ~node:turn Event.Succeeded));
-  ignore (require_ok (Journal.close_node journal ~node:agent_turn Event.Succeeded));
-  ignore (require_ok (Journal.finish_run journal ~run Event.Succeeded))
+  ignore (require_ok (Commit.close_node writer ~node:output Event.Succeeded));
+  ignore (require_ok (Commit.close_node writer ~node:turn Event.Succeeded));
+  ignore (require_ok (Commit.close_node writer ~node:agent_turn Event.Succeeded));
+  ignore (require_ok (Commit.finish_run writer ~run Event.Succeeded))
 ;;
 
 let test_streaming_provider_identity_and_projection () =
-  Eio_main.run
-  @@ fun _env ->
-  let journal = require_ok (Journal.create ()) in
+  with_writer
+  @@ fun writer ->
+  let journal = Journal.durable_writer_journal writer in
   let run =
-    require_started_run (Journal.start_run journal ~agent_name:"streaming-projection")
+    require_started_run (Commit.start_run writer ~agent_name:"streaming-projection")
   in
   let agent_turn =
     require_opened_node
-      (Journal.open_node
-         journal
+      (Commit.open_node
+         writer
          ~run
          ~parent:(Journal.run_root run)
          ~kind:(Event.Agent_turn { ordinal = 0 }))
   in
   let attempt, opened =
     require_ok
-      (Journal.open_node
-         journal
+      (Commit.open_node
+         writer
          ~run
          ~parent:agent_turn
          ~kind:(provider_attempt ~model_id:"streaming-model" 0))
@@ -1029,19 +995,19 @@ let test_streaming_provider_identity_and_projection () =
   let response = provider_response () in
   ignore
     (require_ok
-       (Journal.update_node
-          journal
+       (Commit.update_node
+          writer
           ~node:attempt
           (Event.Provider_event (`Assoc [ "phase", `String "headers" ]))));
   ignore
     (require_ok
-       (Journal.update_node
-          journal
+       (Commit.update_node
+          writer
           ~node:attempt
           (Event.Provider_response_snapshot response)));
   (match
-     Journal.update_node
-       journal
+     Commit.update_node
+       writer
        ~node:attempt
        (Event.Provider_response_snapshot (provider_response ~id:"response-stream-2" ()))
    with
@@ -1051,27 +1017,27 @@ let test_streaming_provider_identity_and_projection () =
    | _ -> fail "a second provider response snapshot was accepted");
   let output =
     require_opened_node
-      (Journal.open_node
-         journal
+      (Commit.open_node
+         writer
          ~run
          ~parent:attempt
          ~kind:(Event.Output_block { ordinal = 0; block_kind = Event.Text_block }))
   in
   ignore
     (require_ok
-       (Journal.update_node journal ~node:output (Event.Output_delta (`String "a"))));
+       (Commit.update_node writer ~node:output (Event.Output_delta (`String "a"))));
   ignore
     (require_ok
-       (Journal.update_node
-          journal
+       (Commit.update_node
+          writer
           ~node:output
           (Event.Output_snapshot (Llm_provider.Types.Text "answer"))));
-  ignore (require_ok (Journal.close_node journal ~node:output Event.Succeeded));
-  ignore (require_ok (Journal.close_node journal ~node:attempt Event.Succeeded));
+  ignore (require_ok (Commit.close_node writer ~node:output Event.Succeeded));
+  ignore (require_ok (Commit.close_node writer ~node:attempt Event.Succeeded));
   let fallback_attempt =
     require_opened_node
-      (Journal.open_node
-         journal
+      (Commit.open_node
+         writer
          ~run
          ~parent:agent_turn
          ~kind:(provider_attempt ~model_id:"streaming-model" 1))
@@ -1083,16 +1049,16 @@ let test_streaming_provider_identity_and_projection () =
     (Event.Node_id.equal attempt fallback_attempt);
   ignore
     (require_ok
-       (Journal.close_node
-          journal
+       (Commit.close_node
+          writer
           ~node:fallback_attempt
           (Event.Failed
              { kind = Event.Provider_failure
              ; detail = "fallback attempt not selected"
              ; data = None
              })));
-  ignore (require_ok (Journal.close_node journal ~node:agent_turn Event.Succeeded));
-  ignore (require_ok (Journal.finish_run journal ~run Event.Succeeded));
+  ignore (require_ok (Commit.close_node writer ~node:agent_turn Event.Succeeded));
+  ignore (require_ok (Commit.finish_run writer ~run Event.Succeeded));
   (match Journal.find_node journal (Journal.run_root run) with
    | Some { children = [ { value = child; _ } ]; _ }
      when Event.Node_id.equal (Event.node_id child) agent_turn -> ()
@@ -1137,15 +1103,15 @@ let test_streaming_provider_identity_and_projection () =
 ;;
 
 let test_json_terminal_and_id_boundaries () =
-  Eio_main.run
-  @@ fun _env ->
-  let journal = require_ok (Journal.create ()) in
-  (match Journal.start_run journal ~agent_name:" \t\n" with
+  with_writer
+  @@ fun writer ->
+  let journal = Journal.durable_writer_journal writer in
+  (match Commit.start_run writer ~agent_name:" \t\n" with
    | Error (Journal.Invalid_argument _) -> ()
    | _ -> fail "whitespace-only agent name entered the journal");
   check int "invalid agent name did not advance journal" 0 (Journal.length journal);
-  let run = require_started_run (Journal.start_run journal ~agent_name:"validation") in
-  let agent_turn, turn = open_provider_attempt journal run in
+  let run = require_started_run (Commit.start_run writer ~agent_name:"validation") in
+  let agent_turn, turn = open_provider_attempt writer run in
   let later_batch : Tool_contract.schedule =
     { planned_index = 0
     ; batch_index = 2
@@ -1248,8 +1214,8 @@ let test_json_terminal_and_id_boundaries () =
   let before_invalid_response = Journal.length journal in
   let invalid_response = provider_response ~cost_usd:(Some nan) () in
   (match
-     Journal.update_node
-       journal
+     Commit.update_node
+       writer
        ~node:turn
        (Event.Provider_response_snapshot invalid_response)
    with
@@ -1277,8 +1243,8 @@ let test_json_terminal_and_id_boundaries () =
     }
   in
   (match
-     Journal.update_node
-       journal
+     Commit.update_node
+       writer
        ~node:turn
        (Event.Provider_response_snapshot miscounted_admission)
    with
@@ -1306,7 +1272,7 @@ let test_json_terminal_and_id_boundaries () =
   let invalid_json_values = [ `Float nan; `Intlit "not-a-json-integer" ] in
   List.iter
     (fun value ->
-       match Journal.update_node journal ~node:turn (Event.Provider_event value) with
+       match Commit.update_node writer ~node:turn (Event.Provider_event value) with
        | Error (Journal.Invalid_event _) -> ()
        | _ -> fail "non-serializable provider JSON entered the in-memory journal")
     invalid_json_values;
@@ -1406,14 +1372,14 @@ let test_json_terminal_and_id_boundaries () =
      failf "a tool result carrying a JSON body was refused: %s" detail);
   let output =
     require_opened_node
-      (Journal.open_node
-         journal
+      (Commit.open_node
+         writer
          ~run
          ~parent:turn
          ~kind:(Event.Output_block { ordinal = 0; block_kind = Event.Text_block }))
   in
   let expect_invalid_terminal terminal =
-    match Journal.close_node journal ~node:output terminal with
+    match Commit.close_node writer ~node:output terminal with
     | Error (Journal.Invalid_event _) -> ()
     | _ -> fail "invalid terminal payload was committed"
   in
@@ -1442,13 +1408,13 @@ let test_json_terminal_and_id_boundaries () =
    | Ok _ -> fail "whitespace-only failure passed the terminal decoder");
   ignore
     (require_ok
-       (Journal.close_node
-          journal
+       (Commit.close_node
+          writer
           ~node:output
           (Event.Cancelled { reason = Some "operator requested stop"; data = None })));
-  ignore (require_ok (Journal.close_node journal ~node:turn Event.Succeeded));
-  ignore (require_ok (Journal.close_node journal ~node:agent_turn Event.Succeeded));
-  ignore (require_ok (Journal.finish_run journal ~run Event.Succeeded));
+  ignore (require_ok (Commit.close_node writer ~node:turn Event.Succeeded));
+  ignore (require_ok (Commit.close_node writer ~node:agent_turn Event.Succeeded));
+  ignore (require_ok (Commit.finish_run writer ~run Event.Succeeded));
   let expect_prefix_only_rejected result =
     match result with
     | Error _ -> ()
@@ -1498,61 +1464,59 @@ let test_terminal_certificate_preserves_payload () =
 ;;
 
 let test_one_top_level_run_per_journal () =
-  Eio_main.run
-  @@ fun _env ->
-  let journal = require_ok (Journal.create ()) in
-  let run = require_started_run (Journal.start_run journal ~agent_name:"root") in
+  with_writer
+  @@ fun writer ->
+  let journal = Journal.durable_writer_journal writer in
+  let run = require_started_run (Commit.start_run writer ~agent_name:"root") in
   let expect_existing_root = function
     | Error (Journal.Invariant_violation Journal.Top_level_run_already_exists) -> ()
     | Error error -> fail (Journal.error_to_string error)
     | Ok _ -> fail "a second top-level run was accepted"
   in
-  expect_existing_root (Journal.start_run journal ~agent_name:"second-root");
+  expect_existing_root (Commit.start_run writer ~agent_name:"second-root");
   check int "rejected root is not committed" 1 (Journal.length journal);
-  ignore (require_ok (Journal.finish_run journal ~run Event.Succeeded));
-  expect_existing_root (Journal.start_run journal ~agent_name:"root-after-finish");
+  ignore (require_ok (Commit.finish_run writer ~run Event.Succeeded));
+  expect_existing_root (Commit.start_run writer ~agent_name:"root-after-finish");
   check int "finished scope is not reused" 2 (Journal.length journal)
 ;;
 
 let test_abort_run_closes_recursive_subtree_atomically () =
-  Eio_main.run
-  @@ fun _env ->
-  let journal = require_ok (Journal.create ()) in
-  let run = require_started_run (Journal.start_run journal ~agent_name:"abort-root") in
-  let _agent_turn, turn = open_provider_attempt journal run in
+  with_writer
+  @@ fun writer ->
+  let journal = Journal.durable_writer_journal writer in
+  let run = require_started_run (Commit.start_run writer ~agent_name:"abort-root") in
+  let _agent_turn, turn = open_provider_attempt writer run in
   let output =
     require_opened_node
-      (Journal.open_node
-         journal
+      (Commit.open_node
+         writer
          ~run
          ~parent:turn
          ~kind:(Event.Output_block { ordinal = 0; block_kind = Event.Thinking_block }))
   in
   ignore
     (require_ok
-       (Journal.update_node journal ~node:output (Event.Output_delta (`String "partial"))));
+       (Commit.update_node writer ~node:output (Event.Output_delta (`String "partial"))));
   let invocation =
     require_opened_node
-      (Journal.open_node journal ~run ~parent:turn ~kind:(tool_invocation "delegate"))
+      (open_tool_invocation
+         writer
+         ~run
+         ~provider_attempt:turn
+         "delegate"
+         (`Assoc [ "task", `String "review" ]))
   in
-  ignore
-    (require_ok
-       (Journal.update_node
-          journal
-          ~node:invocation
-          (Event.Tool_input_snapshot
-             (tool_use "delegate" (`Assoc [ "task", `String "review" ])))));
   let attempt =
     require_opened_node
-      (Journal.open_node journal ~run ~parent:invocation ~kind:Event.Tool_attempt)
+      (Commit.open_node writer ~run ~parent:invocation ~kind:Event.Tool_attempt)
   in
   let child =
     require_started_run
-      (Journal.start_run ~parent_attempt:attempt journal ~agent_name:"child")
+      (Commit.start_run ~parent_attempt:attempt writer ~agent_name:"child")
   in
-  let _child_agent_turn, child_turn = open_provider_attempt journal child in
+  let _child_agent_turn, child_turn = open_provider_attempt writer child in
   let before_rejected_success = Journal.length journal in
-  (match Journal.abort_run journal ~run Event.Succeeded with
+  (match Commit.abort_run writer ~run Event.Succeeded with
    | Error (Journal.Invalid_argument _) -> ()
    | _ -> fail "abort_run accepted a successful terminal");
   check int "rejected abort is atomic" before_rejected_success (Journal.length journal);
@@ -1564,7 +1528,7 @@ let test_abort_run_closes_recursive_subtree_atomically () =
       }
   in
   let before_invalid_terminal = Journal.length journal in
-  (match Journal.abort_run journal ~run invalid_terminal with
+  (match Commit.abort_run writer ~run invalid_terminal with
    | Error (Journal.Invalid_event _) -> ()
    | _ -> fail "abort_run accepted invalid terminal JSON");
   check
@@ -1580,7 +1544,7 @@ let test_abort_run_closes_recursive_subtree_atomically () =
       { source = external_source "test-runtime"; event_id = "cancel-signal-1" }
   in
   let closed =
-    require_ok (Journal.abort_run ~causes:[ cancellation_trigger ] journal ~run terminal)
+    require_ok (Commit.abort_run ~causes:[ cancellation_trigger ] writer ~run terminal)
   in
   check int "every open recursive node was closed" 9 (List.length closed);
   let root_closed = List.hd (List.rev closed) in
@@ -1611,42 +1575,40 @@ let test_abort_run_closes_recursive_subtree_atomically () =
 ;;
 
 let test_abort_run_handles_deep_recursive_composition_iteratively () =
-  Eio_main.run
-  @@ fun _env ->
-  let journal = require_ok (Journal.create ()) in
-  let beginning = Journal.beginning_cursor journal in
-  let root = require_started_run (Journal.start_run journal ~agent_name:"deep-root") in
-  let current_run = ref root in
+  with_writer
+  @@ fun writer ->
+  let journal = Journal.durable_writer_journal writer in
+  let batch = ref (Journal.begin_durable_batch writer) in
+  let stage transaction =
+    let staged, value = require_ok (Journal.stage !batch transaction) in
+    batch := staged;
+    value
+  in
+  let start_run ?parent_attempt agent_name =
+    fst (stage (Journal.Transaction.start_run ?parent_attempt ~agent_name ()))
+  in
+  let root = start_run "deep-root" in
   let deep_chain_depth = 2048 in
-  for index = 0 to deep_chain_depth - 1 do
-    let run = !current_run in
-    let _agent_turn, turn = open_provider_attempt ~turn_ordinal:index journal run in
-    let invocation =
-      require_opened_node
-        (Journal.open_node
-           journal
-           ~run
-           ~parent:turn
-           ~kind:(tool_invocation ("deep-" ^ string_of_int index)))
-    in
-    ignore
-      (require_ok
-         (Journal.update_node
-            journal
-            ~node:invocation
-            (Event.Tool_input_snapshot
-               (tool_use ("deep-" ^ string_of_int index) (`Assoc [ "depth", `Int index ])))));
-    let attempt =
-      require_opened_node
-        (Journal.open_node journal ~run ~parent:invocation ~kind:Event.Tool_attempt)
-    in
-    current_run
-    := require_started_run
-         (Journal.start_run
-            ~parent_attempt:attempt
-            journal
-            ~agent_name:("deep-agent-" ^ string_of_int index))
-  done;
+  let rec nest run = function
+    | 0 -> ()
+    | depth ->
+      let open_node parent kind =
+        fst (stage (Journal.Transaction.open_node ~run ~parent ~kind ()))
+      in
+      let turn = open_node (Journal.run_root run) (Event.Agent_turn { ordinal = 0 }) in
+      let provider = open_node turn (provider_attempt 0) in
+      let invocation, _ =
+        stage
+          (open_tool_invocation_transaction
+             ~run
+             ~provider_attempt:provider
+             "deep"
+             (`Assoc [ "depth", `Int depth ]))
+      in
+      let attempt = open_node invocation Event.Tool_attempt in
+      nest (start_run ~parent_attempt:attempt "deep-agent") (depth - 1)
+  in
+  nest root deep_chain_depth;
   let terminal =
     Event.Cancelled { reason = Some "deep composition cancelled"; data = None }
   in
@@ -1656,17 +1618,18 @@ let test_abort_run_handles_deep_recursive_composition_iteratively () =
   Eio.Fiber.both
     (fun () ->
        Eio.Promise.await peer_ready;
-       abort_result := Some (Journal.abort_run journal ~run:root terminal))
+       abort_result
+       := Some (Journal.stage !batch (Journal.Transaction.abort_run ~run:root terminal)))
     (fun () ->
        Eio.Promise.resolve resolve_peer_ready ();
        Eio.Fiber.yield ();
        peer_observed_abort_in_progress := Option.is_none !abort_result);
   check
     bool
-    "unrelated fiber progresses before deep abort publishes"
+    "unrelated fiber progresses while the deep abort is staged"
     true
     !peer_observed_abort_in_progress;
-  let closed =
+  let batch, closed =
     match !abort_result with
     | Some result -> require_ok result
     | None -> fail "deep abort fiber returned without a result"
@@ -1676,27 +1639,25 @@ let test_abort_run_handles_deep_recursive_composition_iteratively () =
     "every deep recursive node closed"
     (1 + (5 * deep_chain_depth))
     (List.length closed);
-  let page =
-    require_ok
-      (Journal.read_page journal ~after:beginning ~limit:(Journal.length journal) ())
-  in
+  let committed = require_ok (Journal.commit_durable_batch writer batch) in
+  check_contiguous committed;
   check
     int
-    "deep journal cursor is exact"
-    (List.length page.events)
-    (Journal.cursor_seq page.next_cursor)
+    "the whole tree is one durable group"
+    (List.length committed)
+    (Journal.length journal)
 ;;
 
 let test_cancelled_abort_does_not_publish_a_partial_batch () =
-  Eio_main.run
-  @@ fun _env ->
-  let journal = require_ok (Journal.create ()) in
-  let run = require_started_run (Journal.start_run journal ~agent_name:"abort-race") in
-  let _agent_turn, attempt = open_provider_attempt journal run in
+  with_writer
+  @@ fun writer ->
+  let journal = Journal.durable_writer_journal writer in
+  let run = require_started_run (Commit.start_run writer ~agent_name:"abort-race") in
+  let _agent_turn, attempt = open_provider_attempt writer run in
   let output =
     require_opened_node
-      (Journal.open_node
-         journal
+      (Commit.open_node
+         writer
          ~run
          ~parent:attempt
          ~kind:(Event.Output_block { ordinal = 0; block_kind = Event.Thinking_block }))
@@ -1707,7 +1668,7 @@ let test_cancelled_abort_does_not_publish_a_partial_batch () =
     match
       Eio.Cancel.sub (fun cancellation ->
         Eio.Cancel.cancel cancellation Exit;
-        ignore (Journal.abort_run journal ~run terminal);
+        ignore (Commit.abort_run writer ~run terminal);
         false)
     with
     | value -> value
@@ -1718,51 +1679,22 @@ let test_cancelled_abort_does_not_publish_a_partial_batch () =
   check int "cancelled abort publishes no prefix" before (Journal.length journal);
   ignore
     (require_ok
-       (Journal.update_node
-          journal
+       (Commit.update_node
+          writer
           ~node:output
           (Event.Output_delta (`String "after-cancellation"))));
-  let closed = require_ok (Journal.abort_run journal ~run terminal) in
+  let closed = require_ok (Commit.abort_run writer ~run terminal) in
   check int "later abort closes one four-node provider path" 4 (List.length closed);
   check_contiguous (Journal.events journal)
 ;;
 
-let test_concurrent_updates_keep_one_sequence () =
-  Eio_main.run
-  @@ fun _env ->
-  let journal = require_ok (Journal.create ()) in
-  let run = require_started_run (Journal.start_run journal ~agent_name:"concurrent") in
-  let _agent_turn, turn = open_provider_attempt journal run in
-  let output =
-    require_opened_node
-      (Journal.open_node
-         journal
-         ~run
-         ~parent:turn
-         ~kind:(Event.Output_block { ordinal = 0; block_kind = Event.Text_block }))
-  in
-  Eio.Switch.run (fun sw ->
-    List.init 32 Fun.id
-    |> List.iter (fun index ->
-      Eio.Fiber.fork ~sw (fun () ->
-        ignore
-          (require_ok
-             (Journal.update_node
-                journal
-                ~node:output
-                (Event.Output_delta (`Assoc [ "index", `Int index ])))))));
-  let events = Journal.events journal in
-  check int "every update retained" 36 (List.length events);
-  check_contiguous events
-;;
-
 let test_batch_stages_immutably_and_publishes_once () =
-  Eio_main.run
-  @@ fun _env ->
-  let journal = require_ok (Journal.create ()) in
-  let empty = Journal.begin_batch journal in
+  with_writer
+  @@ fun writer ->
+  let journal = Journal.durable_writer_journal writer in
+  let empty = Journal.begin_durable_batch writer in
   check int "empty batch has no events" 0 (Journal.batch_length empty);
-  (match Journal.commit_batch empty with
+  (match Journal.commit_durable_batch writer empty with
    | Error Journal.Empty_batch -> ()
    | Error error -> fail (Journal.error_to_string error)
    | Ok _ -> fail "an empty batch was committed");
@@ -1803,7 +1735,7 @@ let test_batch_stages_immutably_and_publishes_once () =
     require_ok (Journal.stage batch (Journal.Transaction.finish_run ~run Event.Succeeded))
   in
   check int "valid replacement extends original batch" 4 (Journal.batch_length batch);
-  let committed = require_ok (Journal.commit_batch batch) in
+  let committed = require_ok (Journal.commit_durable_batch writer batch) in
   check int "all staged events committed together" 4 (List.length committed);
   check int "one final reducer snapshot is visible" 4 (Journal.length journal);
   check_contiguous committed;
@@ -1822,20 +1754,20 @@ let test_batch_stages_immutably_and_publishes_once () =
 ;;
 
 let test_batch_rejects_a_stale_base_without_rebuilding_events () =
-  Eio_main.run
-  @@ fun _env ->
-  let journal = require_ok (Journal.create ()) in
+  with_writer
+  @@ fun writer ->
+  let journal = Journal.durable_writer_journal writer in
   let batch, (_staged_run, staged_event) =
     require_ok
       (Journal.stage
-         (Journal.begin_batch journal)
+         (Journal.begin_durable_batch writer)
          (Journal.Transaction.start_run ~agent_name:"staged-before-race" ()))
   in
   let _committed_run, committed_event =
-    require_ok (Journal.start_run journal ~agent_name:"concurrent-winner")
+    require_ok (Commit.start_run writer ~agent_name:"concurrent-winner")
   in
   let expect_stale () =
-    match Journal.commit_batch batch with
+    match Journal.commit_durable_batch writer batch with
     | Error (Journal.Stale_batch { expected_last_seq = 0; actual_last_seq = 1 }) -> ()
     | Error error -> fail (Journal.error_to_string error)
     | Ok _ -> fail "a batch from a stale reducer snapshot was committed"
@@ -1852,30 +1784,29 @@ let test_batch_rejects_a_stale_base_without_rebuilding_events () =
 ;;
 
 let test_unreturned_tool_attempt_settles_with_its_child_run () =
-  Eio_main.run
-  @@ fun _env ->
-  let journal = require_ok (Journal.create ()) in
-  let run = require_started_run (Journal.start_run journal ~agent_name:"keeper") in
-  let _agent_turn, provider = open_provider_attempt journal run in
+  with_writer
+  @@ fun writer ->
+  let journal = Journal.durable_writer_journal writer in
+  let run = require_started_run (Commit.start_run writer ~agent_name:"keeper") in
+  let _agent_turn, provider = open_provider_attempt writer run in
   let invocation =
     require_opened_node
-      (Journal.open_node journal ~run ~parent:provider ~kind:(tool_invocation "deploy"))
+      (open_tool_invocation
+         writer
+         ~run
+         ~provider_attempt:provider
+         "deploy"
+         (`Assoc []))
   in
-  ignore
-    (require_ok
-       (Journal.update_node
-          journal
-          ~node:invocation
-          (Event.Tool_input_snapshot (tool_use "deploy" (`Assoc [])))));
   let attempt =
     require_opened_node
-      (Journal.open_node journal ~run ~parent:invocation ~kind:Event.Tool_attempt)
+      (Commit.open_node writer ~run ~parent:invocation ~kind:Event.Tool_attempt)
   in
   let child_run =
     require_started_run
-      (Journal.start_run ~parent_attempt:attempt journal ~agent_name:"reviewer")
+      (Commit.start_run ~parent_attempt:attempt writer ~agent_name:"reviewer")
   in
-  let child_turn, child_provider = open_provider_attempt journal child_run in
+  let child_turn, child_provider = open_provider_attempt writer child_run in
   let before = Journal.length journal in
   let result =
     Llm_provider.Types.ToolResult
@@ -1892,7 +1823,7 @@ let test_unreturned_tool_attempt_settles_with_its_child_run () =
   in
   let settle terminal =
     Journal.stage
-      (Journal.begin_batch journal)
+      (Journal.begin_durable_batch writer)
       (Journal.Transaction.settle_unreturned_tool_attempt
          ~attempt
          ~invocation
@@ -1905,7 +1836,7 @@ let test_unreturned_tool_attempt_settles_with_its_child_run () =
    | Ok _ -> fail "an unreturned attempt was settled as succeeded");
   let terminal = Event.Cancelled { reason = Some "writer exited"; data = None } in
   let batch, events = require_ok (settle terminal) in
-  let committed = require_ok (Journal.commit_batch batch) in
+  let committed = require_ok (Journal.commit_durable_batch writer batch) in
   check
     bool
     "the staged events are the committed events"
@@ -1943,48 +1874,42 @@ let test_unreturned_tool_attempt_settles_with_its_child_run () =
 ;;
 
 let test_unreturned_tool_attempt_rejects_a_cut_inside_its_child_run () =
-  Eio_main.run
-  @@ fun _env ->
-  let journal = require_ok (Journal.create ()) in
-  let run = require_started_run (Journal.start_run journal ~agent_name:"keeper") in
-  let _agent_turn, provider = open_provider_attempt journal run in
+  with_writer
+  @@ fun writer ->
+  let journal = Journal.durable_writer_journal writer in
+  let run = require_started_run (Commit.start_run writer ~agent_name:"keeper") in
+  let _agent_turn, provider = open_provider_attempt writer run in
   let invocation =
     require_opened_node
-      (Journal.open_node journal ~run ~parent:provider ~kind:(tool_invocation "delegate"))
+      (open_tool_invocation
+         writer
+         ~run
+         ~provider_attempt:provider
+         "delegate"
+         (`Assoc []))
   in
-  ignore
-    (require_ok
-       (Journal.update_node
-          journal
-          ~node:invocation
-          (Event.Tool_input_snapshot (tool_use "delegate" (`Assoc [])))));
   let attempt =
     require_opened_node
-      (Journal.open_node journal ~run ~parent:invocation ~kind:Event.Tool_attempt)
+      (Commit.open_node writer ~run ~parent:invocation ~kind:Event.Tool_attempt)
   in
   let child_run =
     require_started_run
-      (Journal.start_run ~parent_attempt:attempt journal ~agent_name:"reviewer")
+      (Commit.start_run ~parent_attempt:attempt writer ~agent_name:"reviewer")
   in
-  let _child_turn, child_provider = open_provider_attempt journal child_run in
+  let _child_turn, child_provider = open_provider_attempt writer child_run in
   let child_invocation =
     require_opened_node
-      (Journal.open_node
-         journal
+      (open_tool_invocation
+         writer
          ~run:child_run
-         ~parent:child_provider
-         ~kind:(tool_invocation "deploy"))
+         ~provider_attempt:child_provider
+         "deploy"
+         (`Assoc []))
   in
-  ignore
-    (require_ok
-       (Journal.update_node
-          journal
-          ~node:child_invocation
-          (Event.Tool_input_snapshot (tool_use "deploy" (`Assoc [])))));
   let _child_attempt =
     require_opened_node
-      (Journal.open_node
-         journal
+      (Commit.open_node
+         writer
          ~run:child_run
          ~parent:child_invocation
          ~kind:Event.Tool_attempt)
@@ -2005,7 +1930,7 @@ let test_unreturned_tool_attempt_rejects_a_cut_inside_its_child_run () =
   in
   (match
      Journal.stage
-       (Journal.begin_batch journal)
+       (Journal.begin_durable_batch writer)
        (Journal.Transaction.settle_unreturned_tool_attempt
           ~attempt
           ~invocation
@@ -2021,47 +1946,41 @@ let test_unreturned_tool_attempt_rejects_a_cut_inside_its_child_run () =
   | Some { status = Journal.Closed _; _ } | None -> fail "the parent attempt was closed"
 ;;
 
-let build_unreturned_parent_with_closed_child ~child_has_result () =
-  let journal = require_ok (Journal.create ()) in
-  let run = require_started_run (Journal.start_run journal ~agent_name:"keeper") in
-  let _, provider = open_provider_attempt journal run in
+let build_unreturned_parent_with_closed_child writer ~child_has_result =
+  let journal = Journal.durable_writer_journal writer in
+  let run = require_started_run (Commit.start_run writer ~agent_name:"keeper") in
+  let _, provider = open_provider_attempt writer run in
   let invocation =
     require_opened_node
-      (Journal.open_node journal ~run ~parent:provider ~kind:(tool_invocation "delegate"))
+      (open_tool_invocation
+         writer
+         ~run
+         ~provider_attempt:provider
+         "delegate"
+         (`Assoc []))
   in
-  ignore
-    (require_ok
-       (Journal.update_node
-          journal
-          ~node:invocation
-          (Event.Tool_input_snapshot (tool_use "delegate" (`Assoc [])))));
   let attempt =
     require_opened_node
-      (Journal.open_node journal ~run ~parent:invocation ~kind:Event.Tool_attempt)
+      (Commit.open_node writer ~run ~parent:invocation ~kind:Event.Tool_attempt)
   in
   let child_run =
     require_started_run
-      (Journal.start_run ~parent_attempt:attempt journal ~agent_name:"reviewer")
+      (Commit.start_run ~parent_attempt:attempt writer ~agent_name:"reviewer")
   in
-  let _, child_provider = open_provider_attempt journal child_run in
+  let _, child_provider = open_provider_attempt writer child_run in
   let child_invocation =
     require_opened_node
-      (Journal.open_node
-         journal
+      (open_tool_invocation
+         writer
          ~run:child_run
-         ~parent:child_provider
-         ~kind:(tool_invocation "deploy"))
+         ~provider_attempt:child_provider
+         "deploy"
+         (`Assoc []))
   in
-  ignore
-    (require_ok
-       (Journal.update_node
-          journal
-          ~node:child_invocation
-          (Event.Tool_input_snapshot (tool_use "deploy" (`Assoc [])))));
   let child_attempt =
     require_opened_node
-      (Journal.open_node
-         journal
+      (Commit.open_node
+         writer
          ~run:child_run
          ~parent:child_invocation
          ~kind:Event.Tool_attempt)
@@ -2069,16 +1988,16 @@ let build_unreturned_parent_with_closed_child ~child_has_result () =
   let child_result = tool_result "deploy" (`Assoc [ "ok", `Bool true ]) in
   if child_has_result
   then (
-    ignore (require_ok (Journal.close_node journal ~node:child_attempt Event.Succeeded));
+    ignore (require_ok (Commit.close_node writer ~node:child_attempt Event.Succeeded));
     ignore
       (require_ok
-         (Journal.update_node journal ~node:child_invocation (Event.Tool_result child_result)));
+         (Commit.update_node writer ~node:child_invocation (Event.Tool_result child_result)));
     ignore
-      (require_ok (Journal.close_node journal ~node:child_invocation Event.Succeeded)));
+      (require_ok (Commit.close_node writer ~node:child_invocation Event.Succeeded)));
   ignore
     (require_ok
-       (Journal.abort_run
-          journal
+       (Commit.abort_run
+          writer
           ~run:child_run
           (Event.Cancelled
              { reason = Some "child cancelled before parent writer exited"; data = None })));
@@ -2101,9 +2020,9 @@ let build_unreturned_parent_with_closed_child ~child_has_result () =
   journal, attempt, invocation, result, child_invocation, child_result
 ;;
 
-let stage_unreturned_parent journal attempt invocation result =
+let stage_unreturned_parent writer attempt invocation result =
   Journal.stage
-    (Journal.begin_batch journal)
+    (Journal.begin_durable_batch writer)
     (Journal.Transaction.settle_unreturned_tool_attempt
        ~attempt
        ~invocation
@@ -2112,13 +2031,13 @@ let stage_unreturned_parent journal attempt invocation result =
 ;;
 
 let test_unreturned_parent_rejects_closed_unknown_child () =
-  Eio_main.run
-  @@ fun _env ->
+  with_writer
+  @@ fun writer ->
   let journal, attempt, invocation, result, _, _ =
-    build_unreturned_parent_with_closed_child ~child_has_result:false ()
+    build_unreturned_parent_with_closed_child writer ~child_has_result:false
   in
   let before = Journal.length journal in
-  (match stage_unreturned_parent journal attempt invocation result with
+  (match stage_unreturned_parent writer attempt invocation result with
    | Error (Journal.Invalid_argument _) -> ()
    | Error error -> fail (Journal.error_to_string error)
    | Ok _ -> fail "parent settled a closed child with an unknown Tool outcome");
@@ -2129,13 +2048,13 @@ let test_unreturned_parent_rejects_closed_unknown_child () =
 ;;
 
 let test_unreturned_parent_accepts_closed_known_child () =
-  Eio_main.run
-  @@ fun _env ->
+  with_writer
+  @@ fun writer ->
   let journal, attempt, invocation, result, child_invocation, child_result =
-    build_unreturned_parent_with_closed_child ~child_has_result:true ()
+    build_unreturned_parent_with_closed_child writer ~child_has_result:true
   in
-  let batch, _ = require_ok (stage_unreturned_parent journal attempt invocation result) in
-  ignore (require_ok (Journal.commit_batch batch));
+  let batch, _ = require_ok (stage_unreturned_parent writer attempt invocation result) in
+  ignore (require_ok (Journal.commit_durable_batch writer batch));
   (match Journal.find_node journal invocation with
    | Some { materialized = Journal.Tool_invocation_state { result = Some actual; _ }; _ }
      -> check bool "parent result recorded with known child" true (actual = result)
@@ -2147,14 +2066,14 @@ let test_unreturned_parent_accepts_closed_known_child () =
 ;;
 
 let test_closed_abort_transaction_stages_one_batch () =
-  Eio_main.run
-  @@ fun _env ->
-  let journal = require_ok (Journal.create ()) in
+  with_writer
+  @@ fun writer ->
+  let journal = Journal.durable_writer_journal writer in
   let terminal = Event.Cancelled { reason = Some "composed abort"; data = None } in
   let batch, (run, opened_run) =
     require_ok
       (Journal.stage
-         (Journal.begin_batch journal)
+         (Journal.begin_durable_batch writer)
          (Journal.Transaction.start_run ~agent_name:"closed-abort" ()))
   in
   let batch, (_turn, opened_turn) =
@@ -2191,7 +2110,7 @@ let test_closed_abort_transaction_stages_one_batch () =
     (Journal.batch_length batch);
   check int "closed transaction is invisible before commit" 0 (Journal.length journal);
   check int "typed abort closes turn and root" 2 (List.length aborted);
-  let committed = require_ok (Journal.commit_batch batch) in
+  let committed = require_ok (Journal.commit_durable_batch writer batch) in
   check
     bool
     "closed transaction retains exact event identities"
@@ -2203,7 +2122,7 @@ let test_closed_abort_transaction_stages_one_batch () =
 ;;
 
 let test_request_snapshot_single_assignment () =
-  Eio_main.run @@ fun _env ->
+  with_writer @@ fun writer ->
   let config = Llm_provider.Provider_config.make ~kind:OpenAI_compat
     ~model_id:"receipt-model" ~base_url:"https://provider.test"
     ~model_capabilities_override:Llm_provider.Capabilities.default_capabilities () in
@@ -2211,18 +2130,18 @@ let test_request_snapshot_single_assignment () =
   let serialized = Llm_provider.Complete.admit_request_body ~stream:false prepared
     |> Result.map_error (fun _ -> "fixture body was refused") |> require_codec_ok in
   let fact = (Llm_provider.Complete.serialized_outcome serialized ()).request_provenance in
-  let journal = require_ok (Journal.create ()) in
-  let run = require_started_run (Journal.start_run journal ~agent_name:"request-snapshot") in
-  let turn = require_opened_node (Journal.open_node journal ~run
+  let journal = Journal.durable_writer_journal writer in
+  let run = require_started_run (Commit.start_run writer ~agent_name:"request-snapshot") in
+  let turn = require_opened_node (Commit.open_node writer ~run
     ~parent:(Journal.run_root run) ~kind:(Event.Agent_turn {ordinal=0})) in
-  let attempt = require_opened_node (Journal.open_node journal ~run ~parent:turn
+  let attempt = require_opened_node (Commit.open_node writer ~run ~parent:turn
     ~kind:(provider_attempt 0)) in
-  ignore (require_ok (Journal.update_node journal ~node:attempt
+  ignore (require_ok (Commit.update_node writer ~node:attempt
     (Event.Provider_request_snapshot fact)));
-  (match Journal.update_node journal ~node:attempt (Event.Provider_request_snapshot fact) with
+  (match Commit.update_node writer ~node:attempt (Event.Provider_request_snapshot fact) with
    | Error (Journal.Invariant_violation (Journal.Provider_request_already_materialized _)) -> ()
    | Error _ | Ok _ -> fail "a second request snapshot replaced the owning attempt's evidence");
-  (match Journal.update_node journal ~node:turn (Event.Provider_request_snapshot fact) with
+  (match Commit.update_node writer ~node:turn (Event.Provider_request_snapshot fact) with
    | Error (Journal.Invariant_violation (Journal.Invalid_update_for_node _)) -> ()
    | Error _ | Ok _ -> fail "a request snapshot was accepted on an agent-turn node");
   let before_response = Option.get (Journal.find_node journal attempt) in
@@ -2261,33 +2180,33 @@ let test_request_snapshot_single_assignment () =
 ;;
 
 let test_turn_progress_boundaries () =
-  Eio_main.run @@ fun _env ->
-  let journal = require_ok (Journal.create ()) in
-  let run = require_started_run (Journal.start_run journal ~agent_name:"turn-progress") in
-  let turn = require_opened_node (Journal.open_node journal ~run
+  with_writer @@ fun writer ->
+  let journal = Journal.durable_writer_journal writer in
+  let run = require_started_run (Commit.start_run writer ~agent_name:"turn-progress") in
+  let turn = require_opened_node (Commit.open_node writer ~run
       ~parent:(Journal.run_root run) ~kind:(Event.Agent_turn {ordinal=0})) in
   let reject node update =
     let before = Journal.events journal in
-    (match Journal.update_node journal ~node update with
+    (match Commit.update_node writer ~node update with
      | Error _ -> () | Ok _ -> fail "invalid turn progress was committed");
     check bool "refusal preserves the committed prefix" true (before=Journal.events journal) in
   let ready = Event.Turn_ready ["inspect";"write"] in
   reject (Journal.run_root run) ready;
   reject turn (Event.Turn_ready [" "]);
-  let ready_event = require_ok (Journal.update_node journal ~node:turn ready) in
+  let ready_event = require_ok (Commit.update_node writer ~node:turn ready) in
   reject turn ready;
-  let provider = require_opened_node (Journal.open_node journal ~run ~parent:turn
+  let provider = require_opened_node (Commit.open_node writer ~run ~parent:turn
       ~kind:(provider_attempt 0)) in
   reject provider ready;
-  ignore (require_ok (Journal.update_node journal ~node:provider
+  ignore (require_ok (Commit.update_node writer ~node:provider
       (Event.Provider_response_snapshot (provider_response ()))));
   List.iter (fun event ->
     let restored = require_codec_ok (Event.of_json_string (Event.to_json_string event)) in
     check bool "turn progress keeps its envelope through durable codec" true (Event.equal event restored))
     [ready_event];
-  let unprepared = require_opened_node (Journal.open_node journal ~run
+  let unprepared = require_opened_node (Commit.open_node writer ~run
       ~parent:(Journal.run_root run) ~kind:(Event.Agent_turn {ordinal=1})) in
-  ignore (require_opened_node (Journal.open_node journal ~run ~parent:unprepared
+  ignore (require_opened_node (Commit.open_node writer ~run ~parent:unprepared
       ~kind:(provider_attempt 0)));
   reject unprepared ready;
   List.iter (fun wire -> match Event.node_update_of_yojson wire with
@@ -2322,9 +2241,9 @@ let () =
             `Quick
             test_recursion_rejections_are_pinned
         ; test_case
-            "concurrent updates share one sequence"
+            "replay refuses what no transaction writes"
             `Quick
-            test_concurrent_updates_keep_one_sequence
+            test_replay_refuses_what_no_transaction_writes
         ; test_case
             "output snapshot terminates output updates"
             `Quick

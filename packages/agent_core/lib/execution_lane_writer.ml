@@ -446,7 +446,7 @@ let open_writer writer ~sw ~lease mode =
   match mode with
   | Create correlation_id ->
     (match
-       Journal.create_durable_writer_with_lease
+       Journal.create_durable_writer
          ~sw
          ~codec:writer.codec
          ~dir:writer.dir
@@ -458,7 +458,7 @@ let open_writer writer ~sw ~lease mode =
      | Ok (durable_writer, _initialization) ->
        Ok (durable_writer, Journal.durable_writer_journal durable_writer))
   | Open_existing ->
-    (match Journal.open_durable_writer_with_lease ~sw ~codec:writer.codec ~dir:writer.dir ~lease with
+    (match Journal.open_durable_writer ~sw ~codec:writer.codec ~dir:writer.dir ~lease with
      | Error error -> Error error
      | Ok (durable_writer, _recovery) ->
        Ok (durable_writer, Journal.durable_writer_journal durable_writer))

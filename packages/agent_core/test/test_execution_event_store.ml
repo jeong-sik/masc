@@ -6,6 +6,9 @@ module Event = Internal.Execution_event
 module Codec = Internal.Execution_codec_executor
 module Journal = Internal.Execution_journal
 module Store = Internal.Execution_event_store
+module History = Execution_fixture.History
+
+let with_temp_dir = Execution_fixture.with_store_dir
 
 exception Cancel_before_append
 exception Cancel_after_append
@@ -28,7 +31,7 @@ let require_runtime = function
 
 let create_store ~codec ~sw ~dir =
   if not (Eio.Path.is_directory dir) then Eio.Path.mkdirs ~exists_ok:false ~perm:0o700 dir;
-  let store, initialization = require_store (Store.create ~sw ~codec ~dir ()) in
+  let store, initialization = require_store (Execution_fixture.create_store ~sw ~codec ~dir ()) in
   (match initialization with
    | Store.Fresh -> ()
    | Store.Recovered_uncommitted_initialization ->
@@ -37,29 +40,11 @@ let create_store ~codec ~sw ~dir =
 ;;
 
 let open_store ~codec ~sw ~dir =
-  Store.open_existing ~sw ~codec ~dir
+  Execution_fixture.open_store ~sw ~codec ~dir
   |> Result.map (fun (opened : Store.opened) -> opened.store, opened.recovery)
 ;;
 
 let attach_store store = require_store (Store.attach store)
-
-let with_temp_dir env f =
-  Eio.Switch.run (fun codec_sw ->
-    let runtime =
-      require_runtime
-        (Runtime_internal.create
-           ~sw:codec_sw
-           ~domain_mgr:(Eio.Stdenv.domain_mgr env)
-           ~domain_count:1)
-    in
-    let codec = Codec.of_runtime runtime in
-    let native_path = Filename.temp_file "agent_core-execution-store-" ".dir" in
-    Sys.remove native_path;
-    let dir = Eio.Path.(Eio.Stdenv.fs env / native_path) in
-    Fun.protect
-      ~finally:(fun () -> Eio.Path.rmtree ~missing_ok:true dir)
-      (fun () -> f codec dir))
-;;
 
 let read_all store =
   match Store.last_seq store with
@@ -97,21 +82,17 @@ let authority_with_format_version ~version payload =
 ;;
 
 let make_four_events correlation_id =
-  let journal = require_journal (Journal.create ~correlation_id ()) in
-  let run, _opened =
-    require_journal (Journal.start_run journal ~agent_name:"store-test")
+  let history = History.create ~correlation_id () in
+  let run = History.start_run history ~agent_name:"store-test" in
+  let turn =
+    History.open_node history ~run ~parent:run.root ~kind:(Event.Agent_turn { ordinal = 0 })
   in
-  let turn, _opened =
-    require_journal
-      (Journal.open_node
-         journal
-         ~run
-         ~parent:(Journal.run_root run)
-         ~kind:(Event.Agent_turn { ordinal = 0 }))
+  let close node =
+    ignore (History.close_node history ~run ~node Event.Succeeded : Event.t)
   in
-  ignore (require_journal (Journal.close_node journal ~node:turn Event.Succeeded));
-  ignore (require_journal (Journal.finish_run journal ~run Event.Succeeded));
-  Journal.events journal
+  close turn;
+  close run.root;
+  History.events history
 ;;
 
 let check_events message expected actual =
@@ -139,19 +120,13 @@ let manual_event ~correlation_id ~run_id ~seq ?parent_event_id payload =
   require_event (Event.make ~envelope payload)
 ;;
 
+(* A child run opened straight under a Tool invocation, as stores written before
+   Tool attempts existed hold it. *)
 let legacy_recursive_events correlation_id =
-  let journal = require_journal (Journal.create ~correlation_id ()) in
-  let parent_run, _ =
-    require_journal (Journal.start_run journal ~agent_name:"legacy-parent")
-  in
-  let turn, _ =
-    require_journal
-      (Journal.open_node
-         journal
-         ~run:parent_run
-         ~parent:(Journal.run_root parent_run)
-         ~kind:(Event.Agent_turn { ordinal = 0 }))
-  in
+  let history = History.create ~correlation_id () in
+  let run = History.start_run history ~agent_name:"legacy-parent" in
+  let open_node parent kind = History.open_node history ~run ~parent ~kind in
+  let turn = open_node run.root (Event.Agent_turn { ordinal = 0 }) in
   let config =
     Llm_provider.Provider_config.make
       ~kind:Llm_provider.Provider_kind.OpenAI_compat
@@ -166,58 +141,33 @@ let legacy_recursive_events correlation_id =
       config
     |> require_event
   in
-  let provider_kind = require_event (Event.provider_attempt ~ordinal:0 binding) in
-  let provider, _ =
-    require_journal
-      (Journal.open_node journal ~run:parent_run ~parent:turn ~kind:provider_kind)
+  let provider = open_node turn (require_event (Event.provider_attempt ~ordinal:0 binding)) in
+  let invocation =
+    open_node
+      provider
+      (Event.Tool_invocation
+         { provider_tool_use_id = Some "legacy-tool-use"
+         ; tool_name = "legacy-tool"
+         ; schedule =
+             { planned_index = 0
+             ; batch_index = 0
+             ; batch_size = 1
+             ; execution_mode = Tool_contract.Serial
+             }
+         ; completion = Tool_contract.Continue_after_success
+         })
   in
-  let invocation, _ =
-    require_journal
-      (Journal.open_node
-         journal
-         ~run:parent_run
-         ~parent:provider
-         ~kind:
-           (Event.Tool_invocation
-              { provider_tool_use_id = Some "legacy-tool-use"
-              ; tool_name = "legacy-tool"
-              ; schedule =
-                  { planned_index = 0
-                  ; batch_index = 0
-                  ; batch_size = 1
-                  ; execution_mode = Tool_contract.Serial
-                  }
-              ; completion = Tool_contract.Continue_after_success
-              }))
+  let input =
+    Llm_provider.Types.ToolUse
+      { id = "legacy-tool-use"; name = "legacy-tool"; input = `Assoc [] }
   in
-  let input_materialized =
-    require_journal
-      (Journal.update_node
-         journal
-         ~node:invocation
-         (Event.Tool_input_snapshot
-            (Llm_provider.Types.ToolUse
-               { id = "legacy-tool-use"; name = "legacy-tool"; input = `Assoc [] })))
+  ignore
+    (History.update_node history ~run ~node:invocation (Event.Tool_input_snapshot input)
+     : Event.t);
+  let (_ : History.run) =
+    History.start_run ~parent:invocation history ~agent_name:"legacy-child"
   in
-  let child_run_id = fresh Event.Run_id.fresh in
-  let child_root_id = fresh Event.Node_id.fresh in
-  let child_root =
-    require_event
-      (Event.make_node
-         ~node_id:child_root_id
-         ~run_id:child_run_id
-         ~parent_node_id:(Some invocation)
-         ~kind:(Event.Agent_run { agent_name = "legacy-child" }))
-  in
-  let child_opened =
-    manual_event
-      ~correlation_id
-      ~run_id:child_run_id
-      ~seq:(Journal.last_seq journal + 1)
-      ~parent_event_id:(Event.Event_id.to_string (Event.event_id input_materialized))
-      (Event.Node_opened child_root)
-  in
-  Journal.events journal @ [ child_opened ]
+  History.events history
 ;;
 
 let rec reverse_failure_data = function
@@ -346,7 +296,7 @@ let test_append_reopen_idempotency_and_paging () =
     check int "fresh read-only watermark after writer release" 4 complete.last_seq;
     check_events "fresh read-only event order" !expected complete.appended_events;
     Eio.Switch.run (fun sw ->
-      let opened = require_store (Store.open_existing ~codec ~sw ~dir) in
+      let opened = require_store (Execution_fixture.open_store ~sw ~codec ~dir) in
       let store = opened.store in
       (match opened.recovery with
        | Store.Clean -> ()
@@ -368,26 +318,18 @@ let test_idempotent_retry_requires_exact_canonical_bytes () =
     Eio.Switch.run (fun sw ->
       let store = create_store ~codec ~sw ~dir in
       let writer = attach_store store in
-      let journal =
-        require_journal (Journal.create ~correlation_id:(Store.correlation_id store) ())
-      in
-      let run, opened =
-        require_journal (Journal.start_run journal ~agent_name:"byte-identity")
-      in
+      let history = History.create ~correlation_id:(Store.correlation_id store) () in
+      let run = History.start_run history ~agent_name:"byte-identity" in
       let closed =
-        match
-          require_journal
-            (Journal.abort_run
-               journal
-               ~run
-               (Event.Failed
-                  { kind = Event.Internal_failure
-                  ; detail = "fixture"
-                  ; data = Some (`Assoc [ "first", `Int 1; "second", `Int 2 ])
-                  }))
-        with
-        | [ event ] -> event
-        | _ -> fail "single-node failed run did not emit one close event"
+        History.close_node
+          history
+          ~run
+          ~node:run.root
+          (Event.Failed
+             { kind = Event.Internal_failure
+             ; detail = "fixture"
+             ; data = Some (`Assoc [ "first", `Int 1; "second", `Int 2 ])
+             })
       in
       let reordered =
         closed
@@ -408,7 +350,7 @@ let test_idempotent_retry_requires_exact_canonical_bytes () =
         (String.equal (Event.to_json_string closed) (Event.to_json_string reordered));
       ignore
         (require_store
-           (Store.append_batch writer ~expected_next_seq:1 [ opened; closed ]));
+           (Store.append_batch writer ~expected_next_seq:1 (History.events history)));
       match
         Store.append_batch writer ~expected_next_seq:(Event.seq reordered) [ reordered ]
       with
@@ -426,7 +368,7 @@ let test_old_store_format_is_explicitly_rejected () =
       let events = legacy_recursive_events (Store.correlation_id store) in
       ignore (require_store (Store.append_batch writer ~expected_next_seq:1 events)));
     Eio.Switch.run (fun sw ->
-      match Journal.open_durable_writer ~sw ~codec ~dir with
+      match Execution_fixture.open_writer ~sw ~codec ~dir with
       | Error (Journal.Invariant_violation (Journal.Child_run_parent_not_tool_attempt _))
         -> ()
       | Error error ->
@@ -443,7 +385,7 @@ let test_old_store_format_is_explicitly_rejected () =
       Eio.Flow.copy_string old_authority file;
       Eio.File.sync file);
     Eio.Switch.run (fun sw ->
-      match Journal.open_durable_writer ~sw ~codec ~dir with
+      match Execution_fixture.open_writer ~sw ~codec ~dir with
       | Error
           (Journal.Persistence_failure
              (Store.Unsupported_store_version { expected = 3; actual = 1 })) -> ()
@@ -497,7 +439,7 @@ let test_read_only_frame_boundaries () =
         check_events "snapshot across a frame boundary" events snapshot.appended_events;
         check_events "suffix across a frame boundary" events suffix.appended_events);
       Eio.Switch.run (fun sw ->
-        let opened = require_store (Store.open_existing ~codec ~sw ~dir) in
+        let opened = require_store (Execution_fixture.open_store ~sw ~codec ~dir) in
         let events = opened.replay_events in
         check int "reopened both events" 2 (List.length events);
         check_events
@@ -755,7 +697,7 @@ let test_semantic_footer_corruption_preserves_authoritative_bytes () =
     require_footer_corruption (Store.read_only_snapshot ~codec ~dir ());
     unchanged "read-only snapshot";
     Eio.Switch.run (fun sw ->
-      require_footer_corruption (Store.open_existing ~codec ~sw ~dir));
+      require_footer_corruption (Execution_fixture.open_store ~sw ~codec ~dir));
     unchanged "reopen")
 ;;
 
@@ -813,7 +755,7 @@ let test_exact_footer_still_checks_the_events () =
         | Ok _ -> fail "reframed event escaped the batch digest"
       in
       reject (Store.read_only_snapshot ~codec ~dir ());
-      Eio.Switch.run (fun sw -> reject (Store.open_existing ~codec ~sw ~dir)))
+      Eio.Switch.run (fun sw -> reject (Execution_fixture.open_store ~sw ~codec ~dir)))
   in
   exercise (List.take 1);
   exercise Fun.id
@@ -830,7 +772,7 @@ let test_rebuilt_index_rejects_reframed_events () =
         let events = make_four_events (Store.correlation_id store) in
         ignore (require_store (Store.append_batch writer ~expected_next_seq:1 events)));
       Eio.Switch.run (fun sw ->
-        let opened = require_store (Store.open_existing ~codec ~sw ~dir) in
+        let opened = require_store (Execution_fixture.open_store ~sw ~codec ~dir) in
         let wal = Eio.Path.(dir / "events.v1.wal") in
         let expected = reframe_opened_event wal (List.hd opened.replay_events) in
         match read opened.store opened.replay_events with
@@ -899,7 +841,7 @@ let test_window_reports_the_first_bad_event () =
     let full = require_first (Store.read_only_snapshot ~codec ~dir ()) in
     let suffix = require_first (Store.read_only_snapshot ~codec ~dir ~previous:initial ()) in
     let recovery =
-      Eio.Switch.run (fun sw -> require_first (Store.open_existing ~codec ~sw ~dir))
+      Eio.Switch.run (fun sw -> require_first (Execution_fixture.open_store ~sw ~codec ~dir))
     in
     check string "same rejection on incremental replay" recovery suffix;
     check string "same rejection across batch boundaries" recovery full;
@@ -1137,7 +1079,7 @@ let test_uncommitted_initialization_is_explicitly_recovered () =
       | Error Store.Store_initialization_incomplete -> ()
       | _ -> fail "orphan initialization was not reported");
     Eio.Switch.run (fun sw ->
-      let store, initialization = require_store (Store.create ~sw ~codec ~dir ()) in
+      let store, initialization = require_store (Execution_fixture.create_store ~sw ~codec ~dir ()) in
       (match initialization with
        | Store.Recovered_uncommitted_initialization -> ()
        | Store.Fresh -> fail "orphan initialization recovery was silent");
@@ -1184,14 +1126,15 @@ let test_failed_create_releases_writer_immediately () =
     let wal = Eio.Path.(dir / "events.v1.wal") in
     Eio.Path.save ~create:(`Exclusive 0o600) wal "preexisting";
     Eio.Switch.run (fun sw ->
-      (match Store.create ~sw ~codec ~dir () with
+      let lease = require_store (Store.acquire_writer_lease ~sw ~dir) in
+      (match Store.create ~sw ~codec ~dir ~lease () with
        | Error Store.Store_already_exists -> ()
        | _ -> fail "preexisting WAL was not rejected");
       Eio.Path.unlink wal;
-      match Store.create ~sw ~codec ~dir () with
+      match Store.create ~sw ~codec ~dir ~lease () with
       | Ok (_store, Store.Fresh) -> ()
       | Error Store.Writer_already_active ->
-        fail "failed create leaked its writer claim until switch release"
+        fail "failed create kept its borrow until switch release"
       | _ -> fail "create did not recover after its prior explicit failure"))
 ;;
 
@@ -1209,8 +1152,9 @@ let test_failed_journal_replay_releases_store_immediately () =
       | Ok Store.Already_committed -> fail "invalid fixture was already committed"
       | Error error -> fail (Store.error_to_string error));
     Eio.Switch.run (fun sw ->
+      let lease = require_store (Store.acquire_writer_lease ~sw ~dir) in
       let expect_semantic_replay_failure () =
-        match Journal.open_durable_writer ~sw ~codec ~dir with
+        match Journal.open_durable_writer ~sw ~codec ~dir ~lease with
         | Error
             (Journal.Invariant_violation
                (Journal.Unknown_parent_event _ | Journal.Unknown_parent_node _)) -> ()
@@ -1229,7 +1173,7 @@ let test_create_unknown_outcome_reconciles_through_open () =
     let blocker = Eio.Path.(dir / "events.v1.commit.initializing") in
     Eio.Path.mkdirs ~exists_ok:false ~perm:0o700 blocker;
     Eio.Switch.run (fun sw ->
-      match Store.create ~sw ~codec ~dir () with
+      match Execution_fixture.create_store ~sw ~codec ~dir () with
       | Error (Store.Commit_outcome_unknown _) -> ()
       | _ -> fail "post-WAL create failure was not classified as outcome unknown");
     Eio.Path.rmtree ~missing_ok:false blocker;
@@ -1323,7 +1267,7 @@ let test_journal_persists_before_publish_and_replays () =
     let opened_event = ref None in
     Eio.Switch.run (fun sw ->
       let writer, initialization =
-        require_journal (Journal.create_durable_writer ~sw ~codec ~dir ())
+        require_journal (Execution_fixture.create_writer ~sw ~codec ~dir)
       in
       (match initialization with
        | Store.Fresh -> ()
@@ -1345,7 +1289,7 @@ let test_journal_persists_before_publish_and_replays () =
       check int "journal published one event" 1 (Journal.length journal));
     Eio.Switch.run (fun sw ->
       let writer, recovery =
-        require_journal (Journal.open_durable_writer ~sw ~codec ~dir)
+        require_journal (Execution_fixture.open_writer ~sw ~codec ~dir)
       in
       (match recovery with
        | Store.Clean -> ()
@@ -1368,7 +1312,7 @@ let test_journal_persists_before_publish_and_replays () =
       check int "finish durably committed" 2 (Journal.last_seq journal));
     Eio.Switch.run (fun sw ->
       let writer, _recovery =
-        require_journal (Journal.open_durable_writer ~sw ~codec ~dir)
+        require_journal (Execution_fixture.open_writer ~sw ~codec ~dir)
       in
       let journal = Journal.durable_writer_journal writer in
       check int "finished scope fully replayed" 2 (Journal.length journal);
@@ -1389,7 +1333,7 @@ let test_cancel_after_durable_append_preserves_live_writer_and_replay () =
     let committed_events = ref [] in
     Eio.Switch.run (fun sw ->
       let writer, _initialization =
-        require_journal (Journal.create_durable_writer ~sw ~codec ~dir ())
+        require_journal (Execution_fixture.create_writer ~sw ~codec ~dir)
       in
       let journal = Journal.durable_writer_journal writer in
       let batch, (run, opened) =
@@ -1481,7 +1425,7 @@ let test_cancel_after_durable_append_preserves_live_writer_and_replay () =
       committed_events := [ opened; finished ]);
     Eio.Switch.run (fun sw ->
       let writer, recovery =
-        require_journal (Journal.open_durable_writer ~sw ~codec ~dir)
+        require_journal (Execution_fixture.open_writer ~sw ~codec ~dir)
       in
       (match recovery with
        | Store.Clean -> ()
@@ -1502,19 +1446,23 @@ let test_durable_journal_batch_commits_one_exact_authority_step () =
     let exact_events = ref [] in
     Eio.Switch.run (fun sw ->
       let writer, initialization =
-        require_journal (Journal.create_durable_writer ~sw ~codec ~dir ())
+        require_journal (Execution_fixture.create_writer ~sw ~codec ~dir)
       in
       (match initialization with
        | Store.Fresh -> ()
        | Store.Recovered_uncommitted_initialization ->
          fail "new durable journal recovered an unexpected initialization");
       let journal = Journal.durable_writer_journal writer in
-      let volatile = require_journal (Journal.create ()) in
+      let foreign_dir = Eio.Path.(dir / "foreign") in
+      Eio.Path.mkdirs ~exists_ok:false ~perm:0o700 foreign_dir;
+      let foreign, _ =
+        require_journal (Execution_fixture.create_writer ~sw ~codec ~dir:foreign_dir)
+      in
       let foreign_batch, _ =
         require_journal
           (Journal.stage
-             (Journal.begin_batch volatile)
-             (Journal.Transaction.start_run ~agent_name:"volatile" ()))
+             (Journal.begin_durable_batch foreign)
+             (Journal.Transaction.start_run ~agent_name:"foreign" ()))
       in
       (match Journal.commit_durable_batch writer foreign_batch with
        | Error Journal.Durable_batch_owner_mismatch -> ()
@@ -1527,9 +1475,9 @@ let test_durable_journal_batch_commits_one_exact_authority_step () =
         (Journal.length journal);
       check
         int
-        "ownership rejection leaves volatile batch unpublished"
+        "ownership rejection leaves the foreign batch unpublished"
         0
-        (Journal.length volatile);
+        (Journal.length (Journal.durable_writer_journal foreign));
       let beginning = Journal.beginning_cursor journal in
       let batch, (run, opened_run) =
         require_journal
@@ -1573,7 +1521,7 @@ let test_durable_journal_batch_commits_one_exact_authority_step () =
       exact_events := expected);
     Eio.Switch.run (fun sw ->
       let writer, recovery =
-        require_journal (Journal.open_durable_writer ~sw ~codec ~dir)
+        require_journal (Execution_fixture.open_writer ~sw ~codec ~dir)
       in
       (match recovery with
        | Store.Clean -> ()
@@ -1593,7 +1541,7 @@ let test_external_wal_mutation_fails_without_journal_publish () =
     Eio.Path.mkdirs ~exists_ok:false ~perm:0o700 dir;
     Eio.Switch.run (fun sw ->
       let writer, _initialization =
-        require_journal (Journal.create_durable_writer ~sw ~codec ~dir ())
+        require_journal (Execution_fixture.create_writer ~sw ~codec ~dir)
       in
       let journal = Journal.durable_writer_journal writer in
       let batch, (run, _opened) =
@@ -1685,55 +1633,22 @@ let stage_finished_batch writer agent_name =
   batch, [ opened_run; opened_turn; closed_turn; closed_run ]
 ;;
 
-let test_durable_writer_rejects_direct_mutation () =
-  Eio_main.run
-  @@ fun env ->
-  (match
-     Journal.commit_error_disposition
-       (Journal.Persistence_failure (Store.Commit_outcome_unknown "test fence"))
-   with
-   | Journal.Reconcile_required -> ()
-   | Journal.Final_failure ->
-     fail "unknown commit outcome was not routed to reconciliation");
-  (match Journal.commit_error_disposition Journal.Direct_mutation_forbidden with
-   | Journal.Final_failure -> ()
-   | Journal.Reconcile_required ->
-     fail "definite writer conflict requested reconciliation");
-  with_temp_dir env (fun codec dir ->
-    Eio.Path.mkdirs ~exists_ok:false ~perm:0o700 dir;
-    Eio.Switch.run (fun sw ->
-      let writer, _initialization =
-        require_journal (Journal.create_durable_writer ~sw ~codec ~dir ())
-      in
-      let journal = Journal.durable_writer_journal writer in
-      (match Journal.start_run journal ~agent_name:"bypass" with
-       | Error Journal.Direct_mutation_forbidden -> ()
-       | Error error -> fail (Journal.error_to_string error)
-       | Ok _ -> fail "start_run bypassed the durable actor claim");
-      let batch, (run, _opened) = stage_started_batch writer "claimed" in
-      let metadata = Journal.batch_metadata batch in
-      check int "durable batch base cursor" 0 (Journal.cursor_seq metadata.base_cursor);
-      check int "durable batch final cursor" 1 (Journal.cursor_seq metadata.final_cursor);
-      (match Journal.commit_batch batch with
-       | Error Journal.Direct_mutation_forbidden -> ()
-       | Error error -> fail (Journal.error_to_string error)
-       | Ok _ -> fail "commit_batch bypassed the durable actor claim");
-      check int "rejected direct commits do not publish" 0 (Journal.length journal);
-      ignore (require_journal (Journal.commit_durable_batch writer batch));
-      (match Journal.finish_run journal ~run Event.Succeeded with
-       | Error Journal.Direct_mutation_forbidden -> ()
-       | Error error -> fail (Journal.error_to_string error)
-       | Ok _ -> fail "finish_run bypassed the durable actor claim");
-      (match
-         Journal.abort_run
-           journal
-           ~run
-           (Event.Cancelled { reason = Some "bypass"; data = None })
-       with
-       | Error Journal.Direct_mutation_forbidden -> ()
-       | Error error -> fail (Journal.error_to_string error)
-       | Ok _ -> fail "abort_run bypassed the durable actor claim");
-      check int "rejected direct paths do not publish" 1 (Journal.length journal)))
+let test_only_an_unknown_outcome_asks_for_reconciliation () =
+  let disposition = function
+    | Journal.Reconcile_required -> "reconcile"
+    | Journal.Final_failure -> "final"
+  in
+  List.iter
+    (fun (expected, error) ->
+       check
+         string
+         (Journal.error_to_string error)
+         expected
+         (disposition (Journal.commit_error_disposition error)))
+    [ "reconcile", Journal.Persistence_failure (Store.Commit_outcome_unknown "test fence")
+    ; "final", Journal.Persistence_failure Store.Writer_already_active
+    ; "final", Journal.Durable_batch_owner_mismatch
+    ]
 ;;
 
 let test_reopened_writer_reconciles_only_exact_batch () =
@@ -1752,14 +1667,14 @@ let test_reopened_writer_reconciles_only_exact_batch () =
     let applied_events = ref [] in
     Eio.Switch.run (fun sw ->
       let writer, _ =
-        require_journal (Journal.create_durable_writer ~sw ~codec ~dir:applied_dir ())
+        require_journal (Execution_fixture.create_writer ~sw ~codec ~dir:applied_dir)
       in
       let batch, (_run, opened) = stage_started_batch writer "reconcile-applied" in
       applied_batch := Some batch;
       applied_events := [ opened ]);
     Eio.Switch.run (fun sw ->
       let writer, _ =
-        require_journal (Journal.open_durable_writer ~sw ~codec ~dir:applied_dir)
+        require_journal (Execution_fixture.open_writer ~sw ~codec ~dir:applied_dir)
       in
       match
         require_journal
@@ -1770,7 +1685,7 @@ let test_reopened_writer_reconciles_only_exact_batch () =
       | Journal.Already_durable _ -> fail "uncommitted batch was reported durable");
     Eio.Switch.run (fun sw ->
       let writer, _ =
-        require_journal (Journal.open_durable_writer ~sw ~codec ~dir:applied_dir)
+        require_journal (Execution_fixture.open_writer ~sw ~codec ~dir:applied_dir)
       in
       match
         require_journal
@@ -1782,14 +1697,14 @@ let test_reopened_writer_reconciles_only_exact_batch () =
     let sequence_batch = ref None in
     Eio.Switch.run (fun sw ->
       let writer, _ =
-        require_journal (Journal.create_durable_writer ~sw ~codec ~dir:sequence_dir ())
+        require_journal (Execution_fixture.create_writer ~sw ~codec ~dir:sequence_dir)
       in
       sequence_batch := Some (fst (stage_finished_batch writer "four-events"));
       let winner, _ = stage_started_batch writer "one-event" in
       ignore (require_journal (Journal.commit_durable_batch writer winner)));
     Eio.Switch.run (fun sw ->
       let writer, _ =
-        require_journal (Journal.open_durable_writer ~sw ~codec ~dir:sequence_dir)
+        require_journal (Execution_fixture.open_writer ~sw ~codec ~dir:sequence_dir)
       in
       match Journal.reconcile_durable_batch writer (Option.get !sequence_batch) with
       | Error
@@ -1800,14 +1715,14 @@ let test_reopened_writer_reconciles_only_exact_batch () =
     let conflicting_batch = ref None in
     Eio.Switch.run (fun sw ->
       let writer, _ =
-        require_journal (Journal.create_durable_writer ~sw ~codec ~dir:content_dir ())
+        require_journal (Execution_fixture.create_writer ~sw ~codec ~dir:content_dir)
       in
       conflicting_batch := Some (fst (stage_started_batch writer "candidate"));
       let winner, _ = stage_started_batch writer "different-bytes" in
       ignore (require_journal (Journal.commit_durable_batch writer winner)));
     Eio.Switch.run (fun sw ->
       let writer, _ =
-        require_journal (Journal.open_durable_writer ~sw ~codec ~dir:content_dir)
+        require_journal (Execution_fixture.open_writer ~sw ~codec ~dir:content_dir)
       in
       match Journal.reconcile_durable_batch writer (Option.get !conflicting_batch) with
       | Error (Journal.Reconciliation_content_conflict { first_seq = 1; last_seq = 1 }) ->
@@ -1816,7 +1731,7 @@ let test_reopened_writer_reconciles_only_exact_batch () =
       | Ok _ -> fail "reconcile accepted different canonical event bytes");
     Eio.Switch.run (fun sw ->
       let writer, _ =
-        require_journal (Journal.create_durable_writer ~sw ~codec ~dir:foreign_dir ())
+        require_journal (Execution_fixture.create_writer ~sw ~codec ~dir:foreign_dir)
       in
       match Journal.reconcile_durable_batch writer (Option.get !applied_batch) with
       | Error Journal.Reconciliation_scope_mismatch -> ()
@@ -1828,15 +1743,17 @@ let test_store_lifecycle_transition_matrix () =
   Eio_main.run
   @@ fun env ->
   with_temp_dir env (fun codec dir ->
+    Eio.Path.mkdirs ~exists_ok:false ~perm:0o700 dir;
     Eio.Switch.run (fun sw ->
-      let store = create_store ~codec ~sw ~dir in
+      let lease = require_store (Store.acquire_writer_lease ~sw ~dir) in
+      let store, _ = require_store (Store.create ~sw ~codec ~dir ~lease ()) in
       ignore (require_store (Store.release_unpublished store));
       ignore (require_store (Store.release_unpublished store));
       (match Store.attach store with
        | Error Store.Store_released -> ()
        | Error error -> fail (Store.error_to_string error)
        | Ok _ -> fail "released unpublished store minted a writer");
-      let reopened, _recovery = require_store (open_store ~codec ~sw ~dir) in
+      let reopened = (require_store (Store.open_existing ~sw ~codec ~dir ~lease)).store in
       let writer = attach_store reopened in
       (match Store.release_unpublished reopened with
        | Error Store.Store_release_forbidden -> ()
@@ -1855,9 +1772,11 @@ let test_explicit_release_removes_long_lived_switch_hooks () =
   Eio_main.run
   @@ fun env ->
   with_temp_dir env (fun codec dir ->
+    Eio.Path.mkdirs ~exists_ok:false ~perm:0o700 dir;
     Eio.Switch.run (fun sw ->
+      let lease = require_store (Store.acquire_writer_lease ~sw ~dir) in
       let release_and_keep_only_weak_reference () =
-        let store = create_store ~codec ~sw ~dir in
+        let store, _ = require_store (Store.create ~sw ~codec ~dir ~lease ()) in
         let weak = Weak.create 1 in
         Weak.set weak 0 (Some store);
         ignore (require_store (Store.release_unpublished store));
@@ -1868,8 +1787,8 @@ let test_explicit_release_removes_long_lived_switch_hooks () =
       (match Weak.get released 0 with
        | None -> ()
        | Some _ -> fail "released store remained retained by a long-lived switch hook");
-      let reopened, _recovery = require_store (open_store ~codec ~sw ~dir) in
-      ignore (require_store (Store.release_unpublished reopened))))
+      let reopened = require_store (Store.open_existing ~sw ~codec ~dir ~lease) in
+      ignore (require_store (Store.release_unpublished reopened.store))))
 ;;
 
 let test_unpublished_store_is_released_with_switch () =
@@ -1990,7 +1909,7 @@ let test_shared_codec_executor_routes_store_work () =
     check int "append does not decode" 0 after_append.decode_canonical_event.requested;
     Eio.Switch.run (fun sw ->
       let durable_writer, _recovery =
-        require_journal (Journal.open_durable_writer ~sw ~codec ~dir)
+        require_journal (Execution_fixture.open_writer ~sw ~codec ~dir)
       in
       let journal = Journal.durable_writer_journal durable_writer in
       check_events
@@ -2006,7 +1925,7 @@ let test_shared_codec_executor_routes_store_work () =
     check int "one submitted window" 1 after_journal_open.decode_wal_window.requested;
     check int "no second decode on open" 0 after_journal_open.decode_canonical_event.requested;
     Eio.Switch.run (fun sw ->
-      let opened = require_store (Store.open_existing ~sw ~codec ~dir) in
+      let opened = require_store (Execution_fixture.open_store ~sw ~codec ~dir) in
       check_events "open replay artifact is exact" !events opened.replay_events;
       let writer = attach_store opened.store in
       (match Store.append_batch writer ~expected_next_seq:1 !events with
@@ -2096,7 +2015,7 @@ let test_released_codec_fails_before_store_mutation () =
         0
         (require_store (Store.last_seq store)));
     Eio.Switch.run (fun sw ->
-      let opened = require_store (Store.open_existing ~sw ~codec:recovery_codec ~dir) in
+      let opened = require_store (Execution_fixture.open_store ~sw ~codec:recovery_codec ~dir) in
       check int "reopen remains empty" 0 (require_store (Store.last_seq opened.store));
       check int "replay remains empty" 0 (List.length opened.replay_events)))
 ;;
@@ -2197,7 +2116,7 @@ let test_actor_lease_survives_store_epochs () =
     Eio.Switch.run (fun owner_sw ->
       let lease = require_store (Store.acquire_writer_lease ~sw:owner_sw ~dir) in
       Eio.Switch.run (fun sw ->
-        let store, _ = require_store (Store.create_with_lease ~sw ~codec ~dir ~lease ()) in
+        let store, _ = require_store (Store.create ~sw ~codec ~dir ~lease ()) in
         let writer = attach_store store in
         ignore (require_store (Store.append_batch writer ~expected_next_seq:1
           (make_four_events (Store.correlation_id store)))));
@@ -2205,7 +2124,7 @@ let test_actor_lease_survives_store_epochs () =
        | Store.Writer_active -> ()
        | Writer_absent _ -> fail "epoch cleanup released actor authority");
       Eio.Switch.run (fun sw ->
-        let reopened = require_store (Store.open_existing_with_lease ~sw ~codec ~dir ~lease) in
+        let reopened = require_store (Store.open_existing ~sw ~codec ~dir ~lease) in
         check int "same actor reopens its canonical epoch" 4
           (require_store (Store.last_seq reopened.store))));
     let original = directory_snapshot dir in
@@ -2232,7 +2151,7 @@ let test_epoch_only_format_cannot_establish_owner_loss () =
      | Error error -> fail (Store.error_to_string error)
      | Ok _ -> fail "old epoch-only terminal was admitted as actor-lifetime evidence");
     Eio.Switch.run (fun sw ->
-      match Store.open_existing ~sw ~codec ~dir with
+      match Execution_fixture.open_store ~sw ~codec ~dir with
       | Error (Store.Unsupported_store_version {expected=3;actual=2}) -> ()
       | Error error -> fail (Store.error_to_string error)
       | Ok _ -> fail "old writer protocol was automatically reopened");
@@ -2369,9 +2288,9 @@ let () =
             `Quick
             test_cursor_scope_and_writer_exclusivity
         ; test_case
-            "durable writer rejects direct mutation"
+            "only an unknown outcome asks for reconciliation"
             `Quick
-            test_durable_writer_rejects_direct_mutation
+            test_only_an_unknown_outcome_asks_for_reconciliation
         ; test_case
             "reopened writer reconciles only an exact batch"
             `Quick

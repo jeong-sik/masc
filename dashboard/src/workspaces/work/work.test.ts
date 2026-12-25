@@ -2225,6 +2225,36 @@ describe('workspaces/work', () => {
     expect(personOnly()).toBeNull()
   })
 
+  it('shows who left a call to a person on the request a patch\'s judge passed on, and on no other', async () => {
+    const queue = {
+      __typename: 'DashboardGateApprovalQueueReady',
+      items: [
+        gqlDashboardGatePendingItem({
+          approvalId: 'passed-on', toolName: 'keeper_surface_post', sequence: 47, waitsForPerson: true, waitingSec: 120,
+          cableHandover: { __typename: 'DashboardGateCableHandoverJudgeAsks', patchId: 'calls', judgeId: 'call-check', note: 'who asked for this post?' },
+        }),
+        gqlDashboardGatePendingItem({ approvalId: 'plain', toolName: 'Execute', sequence: 48, waitsForPerson: true, waitingSec: 30 }),
+      ],
+    }
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (isDashboardGateRead(url)) return jsonResponse({ data: gqlDashboardGateData({ approvalQueue: queue }) })
+      if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData() })
+      if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
+      return jsonResponse({ goals: [] })
+    }) as typeof fetch
+    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await vi.waitFor(() => expect(container.querySelectorAll('.wk-row-btn')).toHaveLength(2))
+    const handover = async (index: number) => {
+      container.querySelectorAll<HTMLButtonElement>('.wk-row-btn')[index]!.click()
+      await flushUi()
+      return container.querySelector('[data-testid="inbox-gate-cable-handover"]')?.textContent ?? null
+    }
+    const passedOn = await handover(0)
+    for (const part of ['calls', 'call-check', 'who asked for this post?']) expect(passedOn).toContain(part)
+    expect(await handover(1)).toBeNull()
+  })
+
   it('reads the Channel Gate again when the Inbox opens after a Gate notice came while it was closed', async () => {
     let gateReads = 0
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {

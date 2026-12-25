@@ -22,6 +22,7 @@ import type { StoredHandoff } from '../../store-normalizers'
 import type {
   ApprovalQueuePhase,
   GateDecisionSource,
+  KeeperApprovalCableHandover,
   KeeperExactAttemptState,
   KeeperSummaryAttemptDisposition,
 } from '../../types/gate'
@@ -987,6 +988,8 @@ export interface GatePendingItem {
   readonly toolName: string
   /** Set when a Patchbay rule holds the call because of text others wrote. */
   readonly outsideText: OutsideTextQuestion | null
+  /** Set when a patch's tool cable left the call to a person. */
+  readonly cableHandover: KeeperApprovalCableHandover | null
   /** The whole input, with its secret values masked by the server. */
   readonly input: string | null
   readonly inputMasked: boolean

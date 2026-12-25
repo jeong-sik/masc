@@ -235,6 +235,17 @@ const dashboardGateQuery = graphql`
                 reason
               }
             }
+            cableHandover {
+              __typename
+              ... on DashboardGateCableHandoverPatchesUnread {
+                patchesUnread
+              }
+              ... on DashboardGateCableHandoverJudgeAsks {
+                patchId
+                judgeId
+                note
+              }
+            }
             inputJson
             inputMasked
             originalInputJson

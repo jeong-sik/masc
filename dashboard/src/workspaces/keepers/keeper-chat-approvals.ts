@@ -49,6 +49,8 @@ import {
 import { approvalRuleLabel } from '../lanes/patchbay-approval-labels'
 import { drawnText, formatCallArguments } from './argument-fields'
 import { ApprovalInputPreview, GateInputPreview } from '../work/approval-input-preview'
+import type { KeeperApprovalCableHandover } from '../../types/gate'
+import { cableHandoverText, readCableHandover } from '../work/cable-handover'
 import { outsideTextQuestion } from '../work/outside-text-question'
 
 // ── The composer commands ────────────────────────────────────────────────
@@ -103,6 +105,8 @@ interface GateRequest {
   readonly tool: string
   readonly effect: string | null
   readonly sources: readonly string[]
+  /** Set when a patch's tool cable left the call to a person. */
+  readonly cableHandover: KeeperApprovalCableHandover | null
   /** The input with its secret values masked by the server. Of a call held over outside text, that call's arguments. */
   readonly input: string | null
   readonly inputMasked: boolean
@@ -143,6 +147,7 @@ async function readGateRequests(signal: AbortSignal): Promise<Result<ReadonlyMap
       tool: held?.tool ?? row.toolName,
       effect: held?.effect ?? null,
       sources: held?.sources ?? [],
+      cableHandover: readCableHandover(row.cableHandover),
       input: held?.args ?? input,
       inputMasked: row.inputMasked,
       original: outsideTextQuestion(row.toolName, original)?.args ?? original,
@@ -511,6 +516,10 @@ export function KeeperChatApprovals(props: {
                 : html`<div className="kp-block-status" role="status">${request ? '판정 결과를' : '요청 내용을'} 읽는 중…</div>`)}
               ${row.kind === 'tool' && row.item.because && html`
                 <div className="kp-approval-note">${drawnText(row.item.because)}</div>
+              `}
+              ${request?.cableHandover && html`
+                <div className="kp-block-status">${cableHandoverText(request.cableHandover)}</div>
+                ${request.cableHandover.kind === 'judge_asks' && html`<${JudgeNote} text=${request.cableHandover.note} />`}
               `}
               ${request?.judge.map((note, i) => note && html`<${JudgeNote} key=${`${i}:${note}`} text=${note} />`)}
               ${request && request.sources.length > 0 && html`

@@ -38,6 +38,59 @@ observation. Read that image; if the current model cannot interpret images,
 report the limitation rather than infer the prompt. `frame_ascii` shows where something is drawn, not
 what it says, and `frame_nonblack` only tells that the picture changed.
 
+## One answer, one call
+
+This section is for a game that stops and waits for you. In a game that keeps
+moving by itself, send one key with `until_ready: false` and a small `steps`
+instead (next section).
+
+Nothing moves on the machine between calls, and every call costs you a response:
+in four recorded orders of `sangokushi-3`, sent one key per call, a response took
+4.8 seconds on average and the call itself 0.6. Send all the keys that answer the
+question on the screen in one `masc_dos_press`, and ask for the picture in the
+same call:
+
+- a number and its `enter`: `{"keys":["5","enter"],"include_frame":true}`
+- an amount and its `enter`: `{"keys":["1","0","0","enter"],"include_frame":true}`
+- a question that takes one key: `{"keys":["y"],"include_frame":true}`
+- a line of a menu moved by arrows, once you have seen that one key moves one
+  line: `{"keys":["down","down","enter"],"include_frame":true}`
+- steps on a map where a step costs nothing, over ground you can see:
+  `{"keys":["right","right"],"include_frame":true}`. If a step opens something, the
+  keys after it go into that. Where a step spends points, as in a battle, send one
+  and read what is left
+
+Keep a number inside the range the question names. Then a look between the digits
+and `enter` only adds a wait. A longer number can be cut without a word, and the
+game takes what is left of it.
+
+End the call where the answer ends, and read its picture before you send the next
+answer. An answer sent ahead, in the same call or in a second call of the same
+response, goes into whatever the game asks by then. With `settled: false`, or when
+a message stands there that asks for nothing, the game may still be moving: run
+`masc_dos_step` with `include_frame: true` before you judge the picture. If the
+same message still stands, run it once more: some messages outlast one step and
+then go on by themselves. If it stands even then, or the game's Skill says that it
+waits for a key, send one key alone, because all it does is clear the message.
+
+When the same question stands there again with an empty field, compare the rest of
+the picture with the one before:
+
+- Your choice now has a mark, or a reply to it came up: the game dealt with the
+  answer. Do not send it again. A reply can also say why the answer was refused.
+- A message that stood there is gone, or a hidden window is back, and nothing
+  replies to you: the first key did only that. Send the same answer once more.
+- Nothing else changed: the game refused the answer, or its `enter` closed what the
+  first key had opened. Look on the screen for the reason. If you see none, send the
+  first key alone and look.
+
+The game's Skill says which menus take a digit without `enter`. Where you do not
+know, test one menu: send the digit alone and look. If it now stands after the
+question, send `enter` alone; if the screen moved on, that menu takes the digit by
+itself; if nothing changed, it takes no digits. Expect the same from the game's
+other menus of that look. Leave `until_ready` at its default for an answer of
+several keys: `until_ready: false` sends only the first.
+
 ## Pressing and waiting
 
 By default `masc_dos_press`, `masc_dos_type` and `masc_dos_step` return once the
@@ -57,7 +110,7 @@ ring; execution continues for `steps` unless the program exits. The response
 reports `steps_run` (budget consumed), `instructions_run` (guest instructions),
 `elapsed_cycles` (emulated clocks) and `keys_pressed`, and always
 reports `settled: false`. That false value does not itself mean the game is busy.
-Read `masc_dos_screen` for the PNG before choosing another input. If the visible
+Read the PNG (`include_frame: true`) before choosing another input. If the visible
 transition still needs time, use `masc_dos_step` with `until_ready: false` without
 repeating the key.
 
@@ -69,11 +122,13 @@ read. Without it the answer has no image. An input that is refused carries no
 image. If the input landed and the frame could not be captured, the answer says
 so in one text line: read `masc_dos_screen` and do not send the input again.
 
-The default remains `until_ready: true`. In a batch, the next key goes in at the
-first empty keyboard poll over an unchanged screen, which is less than rest, so
-do not chain keys across an unobserved screen change. `keys_pressed` is the
-delivered prefix length; the remaining suffix never entered the ring or ledger. Resume only the suffix you still intend to
-send after reading the screen. A delivered key may be ignored or consumed by a
+The default remains `until_ready: true`. Between two keys of one call the machine
+waits only for the first empty keyboard poll over an unchanged screen, which is
+less than rest. That is enough inside one answer when the game shows each key as
+you type it, and not enough across a question: do not send keys for a question you
+have not seen yet. `keys_pressed` is the delivered prefix length; the remaining
+suffix never entered the ring or ledger. Resume only the suffix you still intend
+to send after reading the screen. A delivered key may be ignored or consumed by a
 skip check rather than the intended menu.
 
 ## Saves

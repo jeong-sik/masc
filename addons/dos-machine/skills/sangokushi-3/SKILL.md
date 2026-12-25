@@ -12,50 +12,36 @@ rules — controller, passing, saves — are in the `dos-play` Skill.
 
 ## Timed transitions and explicit input execution
 
-A controlled battle replay on worker source `1632107405` returned
-`settled: true` after one Space and 350,000 execution steps, with two empty keyboard
-polls, while the command menu was absent. With no further key, running another
-4,000,000 execution steps displayed “유비님, 명령을(1–9)?”. A control restored the
-same checkpoint and ran 350,000 plus 4,000,000 execution steps without any key;
-the menu appeared there too. This demonstrates that an ordinary timed transition
-can outlast one empty poll over a still screen. It does not establish that Space
-caused the transition or that every transition needs that instruction count.
-
-That worker returned at the first such poll. `masc_dos_press` now waits for
-twenty-four of them since the last new screen, which gets past the game's
-pauses of about 300,000 and about 1,000,000 steps. A longer pause can still end
-the default call in front of what follows it. A screen that keeps moving, such
-as a battle animation, can run the call to its 4,000,000-step budget and come
-back with `settled: false`; read that picture before deciding what to send.
+The default call gets past the game's pauses of about 300,000 and about 1,000,000
+steps. A longer pause can still end the call in front of what follows it. A screen
+that keeps moving, such as a battle animation, can run the call to its
+4,000,000-step budget and come back with `settled: false`; read that picture before
+deciding what to send.
 
 When a visible prompt calls for one key and the default call returns too early:
 
 1. Send only that key with an explicit run, for example
-   `masc_dos_press {"keys":["space"],"until_ready":false,"steps":4000000}`.
+   `masc_dos_press {"keys":["space"],"until_ready":false,"steps":4000000,"include_frame":true}`.
    Choose the key from the current prompt; this example does not authorize Space
    on an unknown screen. `masc_dos_type` supports the same mode but sends only
    its first character.
-2. Read `masc_dos_screen` and inspect its PNG. This mode reports `settled: false`
+2. Read the PNG that call returns. This mode reports `settled: false`
    regardless of which screen it reaches. It guarantees the requested run
    allowance unless the program exits, not a final prompt.
-3. If the transition remains visible, advance with `masc_dos_step` and
-   `until_ready: false`, then inspect again. Do not repeat an already delivered
-   key just because the picture was unchanged.
+3. If the transition remains visible, advance with `masc_dos_step`,
+   `until_ready: false` and `include_frame: true`, then look again. Do not
+   repeat an already delivered key just because the picture was unchanged.
 
-The default batch mode sends the next key at the first empty poll over an
-unchanged screen and waits for rest only after the last one. `keys_pressed`
-identifies the delivered prefix; in explicit-run mode every later key or character is unsent. A still “어느 부대입니까?” selection
-screen after a digit or time advance can also mean that the selection needs a
-different input. Screen identity or elapsed execution steps alone do not prove
-that the game accepted a command.
+A still `어느 부대입니까?` selection screen after a digit or time advance can
+also mean that the selection needs a different input. An unchanged picture or
+elapsed steps alone do not prove that the game accepted a command.
 
 A small `steps` allowance can end the call before a slow transition does. At a
-month report (`아무 키나 누르세요`), `enter` with `steps: 300` ran 300 steps and
-left the text unchanged; `masc_dos_step` with 4,000,000 steps and no key then
-reached the command prompt. Whether the two Enters were dropped or the other
-cities' turns took more than 300 steps was not told apart. Leave `steps` at its
-default unless a short run is the point, and follow a short `press` with
-`masc_dos_step` before reading an unchanged picture as a refused key.
+month report (`아무 키나 눌러 주세요`), `enter` with `steps: 300` left the text
+unchanged; `masc_dos_step` with 4,000,000 steps and no key then reached the
+command prompt. Leave `steps` at its default unless a short run is the point, and
+follow a short `press` with `masc_dos_step` before reading an unchanged picture as
+a refused key.
 
 ## Boot
 
@@ -82,6 +68,31 @@ wrong code ends the program.
 Use the screen-specific steps below. A `(range)?` label alone does not tell
 whether a digit needs `enter` or what an empty `enter` will do.
 
+Send one whole answer per call, as `dos-play` says. Outside battle that is
+`["7","enter"]` at a menu, `["4","6","enter"]` at a city number,
+`["1","0","0","enter"]` at an amount and `["y"]` at a confirmation. The `enter`
+does not run on into the next window: `["7","enter"]` at the 군사 menu opened the
+훈련 list and left it open, 11 recorded calls out of 11. In a replay of 126
+answers, 76 of them with two or more keys, every key went in at the question it was
+meant for, and the nine payments checked took exactly the gold typed.
+`references/turn-management.md` lists the calls of an order in 개발 and in 훈련.
+
+In an officer list the same question comes back after a good answer: look for the
+`*` (below). Anywhere else outside battle, when it stands there again with an empty
+field, look for the reason. Typing the answer one key at a time does not change it:
+
+- The number is outside the range in the question.
+- A red option or officer cannot be chosen: used this month, or not possible now.
+- The game refuses the number of a city without an arrow on the map. At `어느 곳의
+  정보를 보겠습니까(1-46)?` `["4","6","enter"]` opened 46; 37 has no arrow and was
+  asked again four times out of four, one key per call. From the 도시정보 window
+  `["space"]`, `["enter"]` and `["enter"]` lead back to the command prompt.
+- At the command prompt the panel was hidden, or a message such as `이 지역에는
+  상인이 없습니다` stood there. The first key only cleared that: send the answer
+  again.
+
+What the keys do at each prompt:
+
 - Number then `enter` was observed for ending a ruler's month, the war
   destination, officer and unit-type choices, gold and food amounts, the
   officer carrying food, and the save-slot number. Follow their named steps.
@@ -93,15 +104,13 @@ whether a digit needs `enter` or what an empty `enter` will do.
   prompt.
   At `어떻게 하겠습니까(1-3)` in the save menu, it returns to the command
   prompt.
-- In the 개발 officer list (`누구에게 명령하겠습니까`) a number and `enter`
-  redrew the same prompt and moved the mark (`2*`) to that officer; one empty
-  `enter` then opened the amount prompt. Send the empty `enter` once before
-  concluding that `enter` does nothing in a list. Choosing 경작 again after a
-  경작 order had been sent that month returned to the submenu without an
-  officer list (one game state only; the option's color was not read), while 상업투자
-  the same month opened its list. `esc` in the officer list changed nothing;
-  a way out of the amount prompt and `n` at the confirmation were not tried.
-  Details: `references/turn-management.md`.
+- In an officer list (`누구에게 명령하겠습니까`, `누구에게 훈련시키게 하겠습니까`)
+  a number and `enter` put a small `*` beside that officer, and the question
+  stays the same. The same number again takes the `*` off; another number adds a
+  second one. So read the list, not the question. No `*` where you want it: send
+  the number and `enter`. A `*` on every officer you want and on nobody else: send
+  `enter` alone to go on. `enter` alone with no `*` at all drops the order and
+  returns to the command prompt.
 - Battle-menu digits act immediately; a following `enter` backs out of the
   menu just opened. During officer placement, `enter` does nothing and `0`
   places the officer. Read those sections before sending another key.
@@ -111,9 +120,7 @@ whether a digit needs `enter` or what an empty `enter` will do.
 - `esc` does nothing. At eight prompts — command, submenu, officer list, gold,
   battle menu, move direction, attack type, attack target — the screen stayed
   the same.
-- At the command prompt `space` hides and shows the information panel. While
-  the panel is hidden, the next key only brings it back and is not typed; read
-  the screen before typing the command.
+- At the command prompt `space` hides and shows the information panel.
 
 ## From the title to the first turn
 
@@ -142,18 +149,23 @@ behave differently.
 2 인사, 3 외교, 4 정보, 5 개발, 6 계략, 7 상인, 8 특별, 9 기능. The name at the
 start of the prompt is whose turn it is.
 
-`0`, `enter` asks 이달의 명령을 끝내겠습니까(Y/N)?; `y` ends that ruler's month.
-`masc_dos_press` can send the three keys in one call. Its default batch
-advances between keys on an empty-poll/unchanged-screen observation, which can
-occur during a transition: check `keys_pressed` for the delivered prefix and
-read the PNG (`masc_dos_screen`) before sending any remaining key. Neither
-`settled` nor delivery of all three keys proves the AI rulers finished their
-turns; if a transition is still visible, run `masc_dos_step` with
-`until_ready: false` and inspect again. When the intermediate prompts need
-inspection, use the single-key explicit runs above. Press the three only when
-the prompt names your own ruler.
-Every city the ruler commands takes its own turn in the same month, so the
-prompt comes back with the next city's number.
+Ending the month is two answers for each of your cities that asks for orders; a
+delegated one (`위임`) did not ask. `["0","enter"]` asks `이달의 명령을
+끝내겠습니까(Y/N)?`, and `["y"]` ends the month for the city the prompt named; the
+prompt comes back with your next city's number. Send `y` only at that question, and
+only when the prompt before it named your own ruler.
+
+After your last city the other rulers move. The question box names the one who is
+moving (`제12번째 원소 전략중`) or is empty, and in four of six replayed months the
+call with `y` ran out of its 4,000,000 steps there (`settled: false`). Run
+`masc_dos_step` with `include_frame: true` until something else stands:
+
+- a message without `아무 키나 눌러 주세요`, such as `수송물자가 31.영릉에
+  도착했습니다`: step again until it changes. That line comes up, or the game goes
+  on by itself;
+- `아무 키나 눌러 주세요`: `["space"]`, once for each message;
+- a new question, such as `만나겠습니까(Y/N)?`: read it before you answer;
+- the command prompt of the new month.
 
 ## Going to war
 

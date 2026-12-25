@@ -1025,7 +1025,7 @@ describe('ArtifactsTab opened again', () => {
     const again = render(screen())
     await act(settle)
     expect(rows(again.container)).toEqual([expect.stringContaining('Weekly Report')])
-    expect(again.container.textContent).not.toContain('발행된 아티팩트가 없습니다')
+    expect(again.container.textContent).not.toContain('발행된 산출물이 없습니다')
 
     publish(listing(makeArtifactSummary(newer, 'Monthly Report', 'markdown'), makeArtifactSummary(older, 'Weekly Report', 'markdown')))
     await waitFor(() => expect(rows(again.container)).toHaveLength(2))

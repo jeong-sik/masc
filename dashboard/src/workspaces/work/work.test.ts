@@ -3838,9 +3838,9 @@ describe('workspaces/work', () => {
   })
 
   it.each([
-    { kind: 'tool', first: 'tool-a', next: 'tool-b', button: '승인 (Approve)' },
-    { kind: 'gate', first: 'gate-a', next: 'gate-b', button: '승인 (Approve)' },
-    { kind: 'goal', first: 'goal-a', next: 'goal-b', button: '목표 완료 최종 확정 (Confirm)' },
+    { kind: 'tool', first: 'tool-a', next: 'tool-b', button: '승인' },
+    { kind: 'gate', first: 'gate-a', next: 'gate-b', button: '승인' },
+    { kind: 'goal', first: 'goal-a', next: 'goal-b', button: 'Goal 완료 확정' },
   ])('a second press does not answer the $kind request that took the place of the answered one', async ({ kind, first, next, button }) => {
     const clock = stillClock()
     const answered: string[] = []

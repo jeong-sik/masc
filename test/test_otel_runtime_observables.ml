@@ -99,7 +99,7 @@ let test_departed_subscriber_withdrawn () =
     [ Store.metric_bus_subscriber_depth; Store.metric_bus_subscriber_dropped
     ; Store.metric_agent_core_bus_capacity ]
   in
-  let rows () = Store.snapshot_names names in
+  let rows () = List.concat_map Store.snapshot_named names in
   Bus.publish masc_bus (Bus.mk_event (Bus.Custom ("test.tick", `Int 1)));
   Bus.publish masc_bus (Bus.mk_event (Bus.Custom ("test.tick", `Int 2)));
   refresh ();

@@ -35,9 +35,9 @@ val failure_mask : content:string -> t -> t
 val stored : marker:string -> t -> t
 (** Bind to a host-generated artifact marker and discard all old ranges. *)
 
-val summary : sha256:string -> t option -> t
-(** An empty public layout keeps a recorded response distinct from a
-    legacy projection even if no display spans fit the page. *)
+val summary : recorded:string -> t option -> t
+(** An empty public layout of the recorded text keeps a recorded response
+    distinct from a legacy projection even if no display spans fit the page. *)
 val mask_only : t -> bool
 val has_shared_output : t -> bool
 val observed_text : recorded:string -> t option -> string

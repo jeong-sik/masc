@@ -4,7 +4,7 @@ type span = { kind : kind; start : int; bytes : int }
 type t = {
   schema_check : schema_check;
   app_resource : string option;
-  digest : string;
+  digest : Agent_core_sha256.t;
   spans : span list;
   has_omissions : bool;
   mask_only : bool;
@@ -29,10 +29,10 @@ let has_shared_output t =
   not t.mask_only && List.exists (fun span ->
     match span.kind with Structured | Resource | Resource_link | Media -> true | Text | Omitted -> false) t.spans
 let has_declaration t = t.schema_check <> Undeclared || Option.is_some t.app_resource
-let digest text = Agent_core_sha256.(to_hex (digest_string text))
-let summary ~sha256 view =
+let digest text = Agent_core_sha256.digest_string text
+let summary ~recorded view =
   let schema_check = Option.fold ~none:Undeclared ~some:(fun v -> v.schema_check) view in
-  {schema_check; app_resource=None; digest=sha256; spans=[]; has_omissions=true; mask_only=false}
+  {schema_check; app_resource=None; digest=digest recorded; spans=[]; has_omissions=true; mask_only=false}
 
 let stored ~marker t =
   {t with digest=digest marker; spans=[]; has_omissions=false; mask_only=false}
@@ -46,7 +46,7 @@ let check_name = function
 let to_json t =
   let span s = `List [`String (kind_name s.kind); `Int s.start; `Int s.bytes] in
   `Assoc (["version", `Int 1; "schema_check", `String (check_name t.schema_check);
-           "content_digest", `String t.digest; "parts", `List (List.map span t.spans)]
+           "content_digest", `String (Agent_core_sha256.to_hex t.digest); "parts", `List (List.map span t.spans)]
           @ (if t.mask_only then ["mask_only", `Bool true] else [])
           @ (if t.has_omissions then ["omitted", `Bool true] else [])
           @ match t.app_resource with None -> [] | Some uri -> ["app_resource", `String uri])
@@ -70,7 +70,7 @@ let of_json json =
   let* schema_check = List.find_opt (fun state -> field "schema_check" = Some (`String (check_name state)))
       [Undeclared; Validated; Unchecked] in
   let* digest = match field "content_digest" with
-    | Some (`String s) when String_util.is_lowercase_sha256_hex s -> Some s
+    | Some (`String s) -> Result.to_option (Agent_core_sha256.of_hex s)
     | _ -> None in
   let* spans = match field "parts" with Some (`List values) -> parse 0 [] values | _ -> None in
   let* app_resource = match field "app_resource" with
@@ -86,7 +86,7 @@ let of_json json =
 
 let for_result ~recorded ~redacted t =
   let size = String.length recorded in
-  if not (String.equal (digest recorded) t.digest)
+  if not (Agent_core_sha256.equal (digest recorded) t.digest)
      || List.exists (fun s -> s.start > size || s.bytes > size - s.start) t.spans
   then None
   else if String.equal recorded redacted then Some t

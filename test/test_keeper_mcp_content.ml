@@ -294,7 +294,7 @@ let test_shared_view () =
   let kinds = spans duplicate.shared_view |> Yojson.Safe.Util.to_list
     |> List.map (fun s -> Yojson.Safe.Util.index 0 s |> Yojson.Safe.Util.to_string) in
   check (list string) "mark only the first equivalent copy" ["structured";"text"] kinds;
-  let summary = V.summary ~sha256:(String.make 64 '0') (Some duplicate.shared_view) in
+  let summary = V.summary ~recorded:duplicate.content (Some duplicate.shared_view) in
   check bool "a compact page stays typed without selecting a renderer" true
     (spans summary = `List [] && Option.is_some (V.of_json (V.to_json summary)));
   let secret = project (result [assistant]) in

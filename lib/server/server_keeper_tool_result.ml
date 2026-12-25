@@ -140,7 +140,7 @@ let respond ~original ~config ~keeper req =
                   (* Never allow a budget fallback to promote a line of untyped
                      prose as a second, fabricated structured result. *)
                   let mcp_view = if reading.body.mcp_recorded
-                    then Some (Keeper_mcp_view.summary ~sha256:reading.sha256 reading.body.mcp_view)
+                    then Some (Keeper_mcp_view.summary ~recorded:reading.body.content reading.body.mcp_view)
                     else None in
                   with_images ?mcp_view () in
                 (match reading.body.mcp_view with

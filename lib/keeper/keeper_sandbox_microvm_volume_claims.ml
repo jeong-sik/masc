@@ -104,7 +104,7 @@ let apple_claims_helper_absent ~run ~timeout_sec ~keeper_name =
    a live guest mounting it, or a helper mid-operation -- so a release
    refuses rather than race it. Unlabelled foreign rows prove nothing and
    are not treated as owners. *)
-let apple_keeper_owner_containers_with ~matches_labels ~run ~timeout_sec ~keeper_name =
+let apple_keeper_owner_containers_with ?(helpers = []) ~matches_labels ~run ~timeout_sec ~keeper_name () =
   match apple_claims_inventory ~run ~timeout_sec with
   | Error _ as error -> error
   | Ok inventory ->
@@ -118,15 +118,16 @@ let apple_keeper_owner_containers_with ~matches_labels ~run ~timeout_sec ~keeper
         (Inventory.rows inventory)
     in
     let helpers =
-      List.filter_map
+      helpers
+      @ [ work_volume_trim_name ~keeper_name
+        ; volume_repair_name ~keeper_name
+        ; volume_claim_helper_name ~keeper_name
+        ]
+      |> List.filter_map
         (fun name ->
            match Inventory.presence ~guest_name:name inventory with
            | Ok Inventory.Present -> Some name
            | Ok Inventory.Absent | Error Inventory.Invalid_guest_name -> None)
-        [ work_volume_trim_name ~keeper_name
-        ; volume_repair_name ~keeper_name
-        ; volume_claim_helper_name ~keeper_name
-        ]
     in
     Ok (guests @ helpers)
 ;;
@@ -135,7 +136,7 @@ let apple_keeper_owner_containers ~run ~timeout_sec ~keeper_name =
   apple_keeper_owner_containers_with
     ~matches_labels:(fun (labels : Keeper_microvm_inventory_json.scoping_labels) ->
       String.equal labels.keeper keeper_name)
-    ~run ~timeout_sec ~keeper_name
+    ~run ~timeout_sec ~keeper_name ()
 ;;
 
 let apple_keeper_workspace_owner_containers ~run ~timeout_sec ~workspace_hash ~keeper_name =
@@ -143,7 +144,20 @@ let apple_keeper_workspace_owner_containers ~run ~timeout_sec ~workspace_hash ~k
     ~matches_labels:(fun (labels : Keeper_microvm_inventory_json.scoping_labels) ->
       String.equal labels.keeper keeper_name
       && String.starts_with ~prefix:workspace_hash labels.base_path_hash)
-    ~run ~timeout_sec ~keeper_name
+    ~run ~timeout_sec ~keeper_name ()
+;;
+
+let apple_work_volume_users ~run ~timeout_sec ~base_path ~keeper_name ~volume_name =
+  let of_the_volume =
+    match volume_workspace_hash volume_name with
+    | None -> fun _ -> true
+    | Some hash -> fun base_path_hash -> String.starts_with ~prefix:hash base_path_hash
+  in
+  apple_keeper_owner_containers_with
+    ~helpers:[ Keeper_sandbox_microvm_volume_copy.helper_name ~base_path ~keeper_name ]
+    ~matches_labels:(fun (labels : Keeper_microvm_inventory_json.scoping_labels) ->
+      String.equal labels.keeper keeper_name && of_the_volume labels.base_path_hash)
+    ~run ~timeout_sec ~keeper_name ()
 ;;
 
 (* Record one workspace's claim, idempotently. Fresh Apple provisioning stops

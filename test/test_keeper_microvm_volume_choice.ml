@@ -51,6 +51,7 @@ let record ?used ?copying_to ?(shared_with = []) ?(removal = Record.Settled) ?(l
   ; copying_to
   ; chosen = None
   ; shared_with
+  ; leaving = None
   ; removal
   ; leftovers
   }

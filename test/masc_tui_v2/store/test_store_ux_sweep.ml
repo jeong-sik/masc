@@ -541,8 +541,6 @@ let test_ux_sweep_12_fixes () =
     {
       generated_at = 1795254000.0;
       scope_note = "last 7d";
-      evaluator_status = "healthy";
-      fallback_ratio = Some 0.0;
       last_signal_at = Some 1795253900.0;
       calibration =
         {
@@ -553,11 +551,9 @@ let test_ux_sweep_12_fixes () =
           false_positive_count = 0;
           false_negative_count = 0;
           agreement_rate = Some 1.0;
-          fallback_count = 0;
           distinct_runtime_count = 1;
           verdicts_with_generator_runtime = 1;
           distinct_runtime_rate = Some 1.0;
-          recent_fallback_reasons = [];
           unreadable_record_count = 0;
         };
       recent_verdicts =
@@ -567,11 +563,9 @@ let test_ux_sweep_12_fixes () =
             task_id = "tk-1";
             task_title = "Task tk-1";
             agent_name = "alpha";
-            gate = "completion";
             decision = Wire_verification.Harness_approve;
             reason = "";
             evaluator_runtime = "glm";
-            fallback_reason = None;
             notes_hash = hash64;
           };
         ];
@@ -850,11 +844,9 @@ let test_ux_sweep_12_fixes () =
       task_id = tid;
       task_title = "Title " ^ tid;
       agent_name = "alpha";
-      gate = "harness";
       decision = Wire_verification.Harness_reject;
       reason = "";
       evaluator_runtime = "claude";
-      fallback_reason = None;
       notes_hash = h;
     }
   in
@@ -862,8 +854,6 @@ let test_ux_sweep_12_fixes () =
     {
       generated_at = 1000.0;
       scope_note = "test";
-      evaluator_status = "healthy";
-      fallback_ratio = Some 0.0;
       last_signal_at = None;
       calibration =
         {
@@ -874,11 +864,9 @@ let test_ux_sweep_12_fixes () =
           false_positive_count = 0;
           false_negative_count = 0;
           agreement_rate = Some 1.0;
-          fallback_count = 0;
           distinct_runtime_count = 1;
           verdicts_with_generator_runtime = 2;
           distinct_runtime_rate = Some 1.0;
-          recent_fallback_reasons = [];
           unreadable_record_count = 0;
         };
       recent_verdicts = [ mk_hv "tk-1" hash_tk1; mk_hv "tk-2" hash_tk2 ];

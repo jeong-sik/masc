@@ -360,8 +360,6 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
     {
       generated_at = 1795254000.0;
       scope_note = "last 7d";
-      evaluator_status = "healthy";
-      fallback_ratio = Some 0.0;
       last_signal_at = Some 1795253900.0;
       calibration =
         {
@@ -372,11 +370,9 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
           false_positive_count = 0;
           false_negative_count = 0;
           agreement_rate = Some 1.0;
-          fallback_count = 0;
           distinct_runtime_count = 1;
           verdicts_with_generator_runtime = 1;
           distinct_runtime_rate = Some 1.0;
-          recent_fallback_reasons = [];
           unreadable_record_count = 0;
         };
       recent_verdicts =
@@ -386,11 +382,9 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
             task_id = "task-100";
             task_title = "Task 100";
             agent_name = "alpha";
-            gate = "completion";
             decision = Wire_verification.Harness_approve;
             reason = "";
             evaluator_runtime = "glm";
-            fallback_reason = None;
             notes_hash = valid_hash64;
           };
         ];

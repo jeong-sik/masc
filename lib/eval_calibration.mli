@@ -28,12 +28,10 @@ type verdict_record = {
   task_title : string;
   agent_name : string;
   verdict : Task.Anti_rationalization.verdict;
-  gate : Task.Anti_rationalization.gate;
   evaluator_runtime : string;
   generator_runtime : string option;
   producer_execution : Runtime_response_identity.t option;
   evaluator_execution : Runtime_response_identity.t option;
-  fallback_reason : string option;
   timestamp : float;
 }
 
@@ -50,7 +48,6 @@ type divergence = {
   notes_hash : string;
   evaluator_verdict : Task.Anti_rationalization.verdict;
   human_verdict : label_verdict;
-  gate : Task.Anti_rationalization.gate;
   task_title : string;
 }
 
@@ -131,12 +128,11 @@ val record_human_label :
 
 val stored_record_of_json : Yojson.Safe.t -> (stored_record, string) result
 (** The inverse of the two writers above, and the only decoder of a stored
-    row. Every key is read the way its writer writes it: a key the writer
-    always writes is required, [fallback_reason] is absent for [None], and
-    [generator_runtime], [producer_execution] and [evaluator_execution] are
-    [null] for [None]. A row neither writer produces -- a missing or repeated
-    key, a value of another JSON type, a verdict, gate, label or record type
-    outside the current vocabulary -- is an [Error] naming the key. *)
+    row. Every key a writer writes is required, and [generator_runtime],
+    [producer_execution] and [evaluator_execution] are [null] for [None]. A
+    row with such a key missing or repeated, a value of another JSON type, or
+    a verdict, label or record type outside the current vocabulary is an
+    [Error] naming the key. A key no writer writes is not looked at. *)
 
 val read_window :
   ?since:string -> ?until:string -> base_path:string -> max_rows:int -> unit -> window

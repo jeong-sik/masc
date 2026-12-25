@@ -801,7 +801,7 @@ let test_response_cache_fastpath_authz_invalidation_and_exclusions () =
     (* 3. harnessHealth: variables isolation, invalid-date non-caching, invalidation. *)
     let hh_q =
       "query HarnessQ($since: String) { harnessHealth(since: $since) { \
-       generatedAt scopeNote overview { evaluatorStatus } } }"
+       generatedAt scopeNote overview { lastSignalAt } } }"
     in
     let vars_jan = `Assoc [ ("since", `String "2026-01-01") ] in
     let vars_feb = `Assoc [ ("since", `String "2026-02-01") ] in

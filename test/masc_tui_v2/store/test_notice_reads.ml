@@ -908,8 +908,6 @@ let empty_harness_health : Wire_verification.harness_health =
   {
     generated_at = 0.0;
     scope_note = "";
-    evaluator_status = "";
-    fallback_ratio = Some 0.0;
     last_signal_at = None;
     calibration =
       {
@@ -920,11 +918,9 @@ let empty_harness_health : Wire_verification.harness_health =
         false_positive_count = 0;
         false_negative_count = 0;
         agreement_rate = Some 0.0;
-        fallback_count = 0;
         distinct_runtime_count = 0;
         verdicts_with_generator_runtime = 0;
         distinct_runtime_rate = None;
-        recent_fallback_reasons = [];
         unreadable_record_count = 0;
       };
     recent_verdicts = [];

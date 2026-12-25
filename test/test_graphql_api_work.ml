@@ -144,22 +144,15 @@ let test_harness_health_query () =
         harnessHealth(since: $since, until: $until) {
           generatedAt
           scopeNote
-          overview {
-            evaluatorStatus
-            lastSignalAt
-            staleAt
-            fallbackRatio
-          }
+          overview { lastSignalAt }
           calibration {
             totalVerdicts
             approveCount
             rejectCount
-            gateDistribution { gate count }
             labeledCount
             falsePositiveCount
             falseNegativeCount
             agreementRate
-            fallbackCount
             verdictsWithGeneratorRuntime
             distinctRuntimeCount
             distinctRuntimeRate
@@ -171,7 +164,6 @@ let test_harness_health_query () =
               distinctModelIdentityRate
               unobservedCauses { producer evaluator both }
             }
-            recentFallbackReasons
             unreadableRecordCount
           }
           recentVerdicts {
@@ -179,11 +171,9 @@ let test_harness_health_query () =
             taskId
             taskTitle
             agentName
-            gate
             decision
             reason
             evaluatorRuntime
-            fallbackReason
             notesHash
           }
           recentVerdictsUnreadableCount
@@ -195,8 +185,8 @@ let test_harness_health_query () =
     exec_ok ~config ~allow_mutations:false query
     |> member "data" |> member "harnessHealth"
   in
-  Alcotest.(check string) "empty status IDLE" "IDLE"
-    (empty_snap |> member "overview" |> member "evaluatorStatus" |> to_string);
+  Alcotest.(check bool) "empty lastSignalAt null" true
+    (empty_snap |> member "overview" |> member "lastSignalAt" = `Null);
   Alcotest.(check int) "empty totalVerdicts" 0
     (empty_snap |> member "calibration" |> member "totalVerdicts" |> to_int);
   Alcotest.(check bool) "empty distinctRuntimeRate null" true
@@ -244,8 +234,8 @@ let test_harness_health_query () =
       evaluator_runtime = "judge-rt";
       generator_runtime = Some "judge-rt";
       evaluator_execution = None;
-      gate = Review.Invalid_verdict;
-      fallback_reason = Some "parse failed";
+      gate = Review.Structured_tool;
+      fallback_reason = None;
       retryable_runtimes = [];
       model_absent_runtimes = [];
     }
@@ -264,18 +254,12 @@ let test_harness_health_query () =
     exec_ok ~config ~allow_mutations:false query
     |> member "data" |> member "harnessHealth"
   in
-  let overview = snap |> member "overview" in
   let cal = snap |> member "calibration" in
-  Alcotest.(check string) "status HEALTHY at 0.5 fallback ratio" "HEALTHY"
-    (overview |> member "evaluatorStatus" |> to_string);
-  Alcotest.(check (float 1e-6)) "fallbackRatio 0.5" 0.5
-    (overview |> member "fallbackRatio" |> to_float);
   Alcotest.(check (float 1e-6)) "distinctRuntimeRate 0.5" 0.5
     (cal |> member "distinctRuntimeRate" |> to_float);
   Alcotest.(check int) "totalVerdicts" 2 (cal |> member "totalVerdicts" |> to_int);
   Alcotest.(check int) "approveCount" 1 (cal |> member "approveCount" |> to_int);
   Alcotest.(check int) "rejectCount" 1 (cal |> member "rejectCount" |> to_int);
-  Alcotest.(check int) "fallbackCount" 1 (cal |> member "fallbackCount" |> to_int);
   Alcotest.(check int) "labeledCount" 1 (cal |> member "labeledCount" |> to_int);
   Alcotest.(check int) "falsePositiveCount" 1
     (cal |> member "falsePositiveCount" |> to_int);
@@ -283,17 +267,16 @@ let test_harness_health_query () =
     (cal |> member "falseNegativeCount" |> to_int);
   Alcotest.(check (float 1e-6)) "agreementRate" 0.0
     (cal |> member "agreementRate" |> to_float);
-  Alcotest.(check (list (pair string int))) "gateDistribution sorted"
-    [ ("INVALID_VERDICT", 1); ("STRUCTURED_TOOL", 1) ]
-    (cal |> member "gateDistribution" |> to_list
-     |> List.map (fun g -> (g |> member "gate" |> to_string, g |> member "count" |> to_int)));
-  Alcotest.(check (list string)) "recentFallbackReasons" [ "parse failed" ]
-    (cal |> member "recentFallbackReasons" |> to_list |> List.map to_string);
   Alcotest.(check int) "unobserved both count" 2
     (cal |> member "modelIdentityObservation" |> member "unobservedCauses"
      |> member "both" |> to_int);
   let recent = snap |> member "recentVerdicts" |> to_list in
   Alcotest.(check int) "2 recentVerdicts" 2 (List.length recent);
+  Alcotest.(check (float 1e-6)) "lastSignalAt is the newest verdict"
+    (recent
+     |> List.map (fun r -> r |> member "timestamp" |> to_float)
+     |> List.fold_left Float.max 0.0)
+    (snap |> member "overview" |> member "lastSignalAt" |> to_float);
   let find_verdict tid =
     match
       List.find_opt
@@ -308,17 +291,11 @@ let test_harness_health_query () =
     (v1 |> member "decision" |> to_string);
   Alcotest.(check string) "v1 reason preserves colon" "verified:ok"
     (v1 |> member "reason" |> to_string);
-  Alcotest.(check string) "v1 gate STRUCTURED_TOOL" "STRUCTURED_TOOL"
-    (v1 |> member "gate" |> to_string);
   let v2 = find_verdict "task-hh-2" in
   Alcotest.(check string) "v2 decision REJECT" "REJECT"
     (v2 |> member "decision" |> to_string);
   Alcotest.(check string) "v2 reason" "missing proof"
     (v2 |> member "reason" |> to_string);
-  Alcotest.(check string) "v2 gate INVALID_VERDICT" "INVALID_VERDICT"
-    (v2 |> member "gate" |> to_string);
-  Alcotest.(check (option string)) "v2 fallbackReason" (Some "parse failed")
-    (v2 |> member "fallbackReason" |> to_string_option);
   let empty_window =
     exec_ok ~config ~allow_mutations:false
       ~variables_json:
@@ -1604,7 +1581,7 @@ let suites =
             `Quick test_task_loop_query_and_enum_variable
       ] )
   ; ( "harnessHealth"
-    , [ test_case "idle/healthy overview, calibration math, closed decision/reason, date window"
+    , [ test_case "time of the last verdict, calibration math, closed decision/reason, date window"
             `Quick test_harness_health_query
       ; test_case "model identity pairs compare recorded responses, not runtime names"
             `Quick test_harness_health_model_identity_pairs

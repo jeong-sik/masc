@@ -1141,12 +1141,7 @@ let test_wave3_live_wire_codecs () =
           {
             generated_at = 1795254000.0;
             scope_note = "last 7d";
-            overview =
-              {
-                evaluator_status = HEALTHY;
-                fallback_ratio = Some 0.05;
-                last_signal_at = Some 1795253900.0;
-              };
+            overview = { last_signal_at = Some 1795253900.0 };
             calibration =
               {
                 total_verdicts = 20;
@@ -1156,11 +1151,9 @@ let test_wave3_live_wire_codecs () =
                 false_positive_count = 1;
                 false_negative_count = 0;
                 agreement_rate = Some 0.90;
-                fallback_count = 1;
                 distinct_runtime_count = 2;
                 verdicts_with_generator_runtime = 18;
                 distinct_runtime_rate = Some 0.85;
-                recent_fallback_reasons = [ "timeout" ];
                 unreadable_record_count = 0;
               };
             recent_verdicts =
@@ -1170,11 +1163,9 @@ let test_wave3_live_wire_codecs () =
                   task_id = "task-1";
                   task_title = "Ship Wave 3";
                   agent_name = "alpha";
-                  gate = STRUCTURED_TOOL;
                   decision = APPROVE;
                   reason = "";
                   evaluator_runtime = "opus";
-                  fallback_reason = None;
                   notes_hash = valid_hash;
                 };
               ];
@@ -1192,9 +1183,8 @@ let test_wave3_live_wire_codecs () =
                   (Harness_health_graphql_j.string_of_query_root hh_root) );
             ]))
   in
-  Alcotest.(check string) "harness evaluator_status" "healthy" hh.evaluator_status;
-  Alcotest.(check string) "harness gate" "structured_tool"
-    (List.hd hh.recent_verdicts).gate;
+  Alcotest.(check (option (float 0.001))) "harness last verdict"
+    (Some 1795253900.0) hh.last_signal_at;
   Alcotest.(check bool) "harness decision approve" true
     (match (List.hd hh.recent_verdicts).decision with
      | Wire_verification.Harness_approve -> true

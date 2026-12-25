@@ -267,11 +267,9 @@ type harness_verdict_row = {
   task_id : string;
   task_title : string;
   agent_name : string;
-  gate : string;
   decision : harness_verdict_decision;
   reason : string;
   evaluator_runtime : string;
-  fallback_reason : string option;
   notes_hash : string;
 }
 
@@ -283,19 +281,15 @@ type harness_calibration = {
   false_positive_count : int;
   false_negative_count : int;
   agreement_rate : float option;
-  fallback_count : int;
   distinct_runtime_count : int;
   verdicts_with_generator_runtime : int;
   distinct_runtime_rate : float option;
-  recent_fallback_reasons : string list;
   unreadable_record_count : int;
 }
 
 type harness_health = {
   generated_at : float;
   scope_note : string;
-  evaluator_status : string;
-  fallback_ratio : float option;
   last_signal_at : float option;
   calibration : harness_calibration;
   recent_verdicts : harness_verdict_row list;
@@ -314,17 +308,6 @@ let is_valid_notes_hash s =
         else false
     in
     loop 0
-
-let harness_rail_status_to_string = function
-  | Harness_health_graphql_t.HEALTHY -> "healthy"
-  | Harness_health_graphql_t.WARNING -> "warning"
-  | Harness_health_graphql_t.STALE -> "stale"
-  | Harness_health_graphql_t.IDLE -> "idle"
-
-let harness_evaluation_gate_to_string = function
-  | Harness_health_graphql_t.STRUCTURED_TOOL -> "structured_tool"
-  | Harness_health_graphql_t.INVALID_VERDICT -> "invalid_verdict"
-  | Harness_health_graphql_t.EVALUATOR_UNAVAILABLE -> "evaluator_unavailable"
 
 let harness_verdict_decision_to_string = function
   | Harness_approve -> "approve"
@@ -359,24 +342,15 @@ let decode_harness_verdict_row_graphql
       | Harness_health_graphql_t.APPROVE -> Harness_approve
       | Harness_health_graphql_t.REJECT -> Harness_reject
     in
-    let fallback_reason =
-      match row.fallback_reason with
-      | None -> None
-      | Some s ->
-          let trimmed = String.trim s in
-          if String.equal trimmed "" then None else Some trimmed
-    in
     Ok
       {
         timestamp;
         task_id;
         task_title = row.task_title;
         agent_name = row.agent_name;
-        gate = harness_evaluation_gate_to_string row.gate;
         decision;
         reason = row.reason;
         evaluator_runtime = row.evaluator_runtime;
-        fallback_reason;
         notes_hash = String.trim row.notes_hash;
       }
 
@@ -396,12 +370,9 @@ let decode_harness_health json =
   in
   let snap = root.Harness_health_graphql_t.harness_health in
   let* generated_at = require_finite_float "generatedAt" snap.generated_at in
-  let ov = snap.overview in
-  let* fallback_ratio =
-    require_optional_finite_float "overview.fallbackRatio" ov.fallback_ratio
-  in
   let* last_signal_at =
-    require_optional_finite_float "overview.lastSignalAt" ov.last_signal_at
+    require_optional_finite_float "overview.lastSignalAt"
+      snap.overview.last_signal_at
   in
   let cal = snap.calibration in
   let* agreement_rate =
@@ -424,8 +395,6 @@ let decode_harness_health json =
     {
       generated_at;
       scope_note = snap.scope_note;
-      evaluator_status = harness_rail_status_to_string ov.evaluator_status;
-      fallback_ratio;
       last_signal_at;
       calibration =
         {
@@ -436,11 +405,9 @@ let decode_harness_health json =
           false_positive_count = cal.false_positive_count;
           false_negative_count = cal.false_negative_count;
           agreement_rate;
-          fallback_count = cal.fallback_count;
           distinct_runtime_count = cal.distinct_runtime_count;
           verdicts_with_generator_runtime = cal.verdicts_with_generator_runtime;
           distinct_runtime_rate;
-          recent_fallback_reasons = cal.recent_fallback_reasons;
           unreadable_record_count = cal.unreadable_record_count;
         };
       recent_verdicts;

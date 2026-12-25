@@ -18,6 +18,13 @@ let harness_verdict_detail_lines ~width (m : Model.t) : Detail_text.styled_line 
               ~en:("Read failed · [r] retry · " ^ reason)))
   | Observed.Loading _ | Observed.Value _ | Observed.Absent
   | Observed.Unreported -> ());
+  let elapsed_since at =
+    if at <= 0. || m.freshness.last_wall_unix <= 0. then None
+    else
+      Some
+        (Float.max 0. (m.freshness.last_wall_unix -. at)
+         |> Format_val.format_duration_s)
+  in
   let sample = Observed.to_option m.work.harness_health in
   Option.iter
     (fun (hh : Wire_verification.harness_health) ->
@@ -27,14 +34,10 @@ let harness_verdict_detail_lines ~width (m : Model.t) : Detail_text.styled_line 
         else say ~ko:"최근 표본" ~en:"Recent sample"
       in
       let age =
-        if hh.generated_at <= 0. || m.freshness.last_wall_unix <= 0. then
-          say ~ko:"수집 시각 미보고" ~en:"sample time unavailable"
-        else
-          let elapsed =
-            Float.max 0. (m.freshness.last_wall_unix -. hh.generated_at)
-            |> Format_val.format_duration_s
-          in
-          say ~ko:(elapsed ^ " 전 수집") ~en:("collected " ^ elapsed ^ " ago")
+        match elapsed_since hh.generated_at with
+        | None -> say ~ko:"수집 시각 미보고" ~en:"sample time unavailable"
+        | Some elapsed ->
+            say ~ko:(elapsed ^ " 전 수집") ~en:("collected " ^ elapsed ^ " ago")
       in
       let n = List.length hh.recent_verdicts in
       let unreadable = hh.unreadable_verdicts_count in
@@ -49,17 +52,11 @@ let harness_verdict_detail_lines ~width (m : Model.t) : Detail_text.styled_line 
   | None -> push "No harness verdict selected."
   | Some v ->
       push (Printf.sprintf "Task: %s (%s)" v.task_title v.task_id);
-      push (Printf.sprintf "Keeper: %s · Gate: %s" v.agent_name v.gate);
+      push (Printf.sprintf "Keeper: %s" v.agent_name);
       push
         (Printf.sprintf "Verdict: %s · Evaluator: %s"
            (Wire_verification.harness_verdict_label v)
            v.evaluator_runtime);
-      (match v.fallback_reason with
-      | Some r ->
-          push_all
-            (Detail_text.wrap_lines ~width:w
-               ("Fallback reason: " ^ Chat_secrets.scrub_secrets_in_text r))
-      | None -> push "Fallback reason: none");
       let hash_valid = Wire_verification.is_valid_notes_hash v.notes_hash in
       push ~tone:(if hash_valid then Detail_text.Line_ok else Detail_text.Line_warn)
         (Printf.sprintf "notes_hash (%s): %s"
@@ -69,27 +66,28 @@ let harness_verdict_detail_lines ~width (m : Model.t) : Detail_text.styled_line 
   | Some hh ->
       let c = hh.calibration in
       push ~tone:Detail_text.Line_section "Evaluator Calibration";
-      let fallback_text =
-        match hh.fallback_ratio with
-        | Some ratio -> Printf.sprintf "%.1f%%" (ratio *. 100.0)
-        | None -> "n/a"
+      let last_verdict =
+        match hh.last_signal_at with
+        | None -> say ~ko:"아직 없음" ~en:"none yet"
+        | Some at ->
+            (match elapsed_since at with
+             | None -> say ~ko:"시각 미보고" ~en:"time unavailable"
+             | Some elapsed -> say ~ko:(elapsed ^ " 전") ~en:(elapsed ^ " ago"))
       in
       let agreement_text =
         match c.agreement_rate with
         | Some rate -> Printf.sprintf "%.1f%%" (rate *. 100.0)
         | None -> "n/a"
       in
-      push
-        (Printf.sprintf "Evaluator at sample: %s · Fallback ratio: %s"
-           hh.evaluator_status fallback_text);
+      push (say ~ko:"마지막 판정: " ~en:"Last verdict: " ^ last_verdict);
       push
         (Printf.sprintf
            "Verdicts: %d (approve=%d reject=%d labeled=%d) · Agreement: %s"
            c.total_verdicts c.approve_count c.reject_count c.labeled_count
            agreement_text);
       push
-        (Printf.sprintf "FP=%d · FN=%d · Fallbacks=%d · Calibration unreadable=%d"
-           c.false_positive_count c.false_negative_count c.fallback_count
+        (Printf.sprintf "FP=%d · FN=%d · Calibration unreadable=%d"
+           c.false_positive_count c.false_negative_count
            c.unreadable_record_count);
       (match c.distinct_runtime_rate with
       | Some rate ->
@@ -98,11 +96,6 @@ let harness_verdict_detail_lines ~width (m : Model.t) : Detail_text.styled_line 
                (rate *. 100.0) c.distinct_runtime_count
                c.verdicts_with_generator_runtime)
       | None -> ());
-      if c.recent_fallback_reasons <> [] then (
-        push "Recent fallback reasons:";
-        List.iter
-          (fun r -> push ("  · " ^ Chat_secrets.scrub_secrets_in_text r))
-          c.recent_fallback_reasons);
       if not (String.equal (String.trim hh.scope_note) "") then
         push_all
           (Detail_text.wrap_lines ~width:w

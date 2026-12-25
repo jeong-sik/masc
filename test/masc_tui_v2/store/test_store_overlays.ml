@@ -474,8 +474,6 @@ let test_ux_batch2_modals_settings_overlays () =
     {
       generated_at = 1000.0;
       scope_note = "test";
-      evaluator_status = "healthy";
-      fallback_ratio = Some 0.0;
       last_signal_at = None;
       calibration =
         {
@@ -486,11 +484,9 @@ let test_ux_batch2_modals_settings_overlays () =
           false_positive_count = 0;
           false_negative_count = 0;
           agreement_rate = Some 1.0;
-          fallback_count = 0;
           distinct_runtime_count = 1;
           verdicts_with_generator_runtime = 1;
           distinct_runtime_rate = Some 1.0;
-          recent_fallback_reasons = [];
           unreadable_record_count = 0;
         };
       recent_verdicts =
@@ -500,11 +496,9 @@ let test_ux_batch2_modals_settings_overlays () =
             task_id = "tk-sample";
             task_title = "Sample";
             agent_name = "alpha";
-            gate = "harness";
             decision = Wire_verification.Harness_reject;
             reason = "";
             evaluator_runtime = "claude";
-            fallback_reason = None;
             notes_hash =
               "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
           };

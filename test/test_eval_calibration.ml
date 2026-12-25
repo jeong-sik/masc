@@ -36,9 +36,10 @@ let make_req ?(title = "Fix auth bug") ?(desc = "Fix the login issue")
     evidence_images = [] }
 
 let make_result ?(verdict = AR.Approve "") ?(runtime = "verifier")
-    ?gen_runtime ?evaluator_execution ?(gate = AR.Structured_tool) ?fallback_reason () : AR.review_result =
+    ?gen_runtime ?evaluator_execution () : AR.review_result =
   { verdict = Some verdict; evaluator_runtime = runtime;
-    generator_runtime = gen_runtime; evaluator_execution; gate; fallback_reason;
+    generator_runtime = gen_runtime; evaluator_execution;
+    gate = AR.Structured_tool; fallback_reason = None;
       retryable_runtimes = []; model_absent_runtimes = [] }
 
 (* ================================================================ *)
@@ -151,7 +152,7 @@ let test_record_verdict_reject () =
   let dir = tmpdir () in
   let req = make_req () in
   let result =
-    make_result ~verdict:(AR.Reject { reason = "vague notes"; flaws = None }) ~gate:AR.Structured_tool ()
+    make_result ~verdict:(AR.Reject { reason = "vague notes"; flaws = None }) ()
   in
   Cal.record_verdict ~base_path:dir ~task_id:"task-2" ~req ~result ();
   let store = Cal.store ~base_path:dir in
@@ -166,8 +167,7 @@ let test_record_verdict_approve_with_reason () =
   let dir = tmpdir () in
   let req = make_req () in
   let result =
-    make_result ~verdict:(AR.Approve "verified artifact and board comment")
-      ~gate:AR.Structured_tool ()
+    make_result ~verdict:(AR.Approve "verified artifact and board comment") ()
   in
   Cal.record_verdict ~base_path:dir ~task_id:"task-approve-reason" ~req ~result ();
   let store = Cal.store ~base_path:dir in
@@ -222,7 +222,7 @@ let test_find_divergences_false_positive () =
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let dir = tmpdir () in
   let req = make_req ~title:"FP task" ~notes:"looks ok but not" () in
-  let result = make_result ~verdict:(AR.Approve "") ~gate:AR.Structured_tool () in
+  let result = make_result ~verdict:(AR.Approve "") () in
   Cal.record_verdict ~base_path:dir ~task_id:"t1" ~req ~result ();
   let hash = Cal.notes_hash ~task_title:"FP task" ~notes:"looks ok but not" in
   Cal.record_human_label ~base_path:dir
@@ -242,7 +242,7 @@ let test_find_divergences_false_negative () =
   let dir = tmpdir () in
   let req = make_req ~title:"FN task" ~notes:"actually good work" () in
   let result =
-    make_result ~verdict:(AR.Reject { reason = "unclear"; flaws = None }) ~gate:AR.Structured_tool ()
+    make_result ~verdict:(AR.Reject { reason = "unclear"; flaws = None }) ()
   in
   Cal.record_verdict ~base_path:dir ~task_id:"t2" ~req ~result ();
   let hash = Cal.notes_hash ~task_title:"FN task" ~notes:"actually good work" in
@@ -305,7 +305,7 @@ let test_written_records_are_read_back () =
   Cal.record_verdict ~base_path:dir ~task_id:"full" ~req
     ~result:
       (make_result ~verdict:(AR.Reject { reason = "vague: no evidence"; flaws = None }) ~gen_runtime:"producer"
-         ~evaluator_execution ~gate:AR.Invalid_verdict ~fallback_reason:"bad shape" ())
+         ~evaluator_execution ())
     ();
   let hash = Cal.notes_hash ~task_title:"Round trip" ~notes:"with: colons" in
   Cal.record_human_label ~base_path:dir ~notes_hash:hash ~human_verdict:Cal.Approve_label
@@ -316,9 +316,7 @@ let test_written_records_are_read_back () =
    | [ plain; full ] ->
      check string "plain task" "plain" plain.task_id;
      check bool "plain verdict" true (plain.verdict = AR.Approve "");
-     check bool "plain gate" true (plain.gate = AR.Structured_tool);
      check (option string) "plain has no generator" None plain.generator_runtime;
-     check (option string) "plain has no fallback reason" None plain.fallback_reason;
      check bool "plain has no evaluator identity" true (plain.evaluator_execution = None);
      check string "full task" "full" full.task_id;
      check string "full title" "Round trip" full.task_title;
@@ -326,10 +324,8 @@ let test_written_records_are_read_back () =
      check string "full hash" hash full.notes_hash;
      check bool "full verdict keeps its reason" true
        (full.verdict = AR.Reject { reason = "vague: no evidence"; flaws = None });
-     check bool "full gate" true (full.gate = AR.Invalid_verdict);
      check string "full evaluator" "verifier" full.evaluator_runtime;
      check (option string) "full generator" (Some "producer") full.generator_runtime;
-     check (option string) "full fallback reason" (Some "bad shape") full.fallback_reason;
      check bool "full evaluator identity" true
        (full.evaluator_execution = Some evaluator_execution)
    | rows -> failf "expected two verdicts, read %d" (List.length rows));
@@ -361,7 +357,6 @@ let test_rows_no_writer_produces_are_skipped_and_counted () =
   let renamed key name = (name, List.assoc key written) :: without key in
   let foreign_rows =
     [ renamed "evaluator_runtime" "evaluator_cascade"
-    ; replaced "gate" (`String "format_fallback")
     ; replaced "verdict" (`String "approve_with_minor_documentation_gap:fine")
     ; without "timestamp"
     ; without "producer_execution"

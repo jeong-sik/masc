@@ -178,7 +178,7 @@ val http_transports : clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> trans
 val anonymous_catalog :
   transports:transports ->
   provider:Keeper_oauth_provider.t ->
-  (string * Mcp_client.tool list, Mcp_client.error) result
+  (string * Mcp_client.listing, Mcp_client.error) result
 (** The provider's MCP server asked with no credential, as a [no_credential]
     attach asks it: the negotiated protocol version and the tool list. Nothing
     is stored. *)

@@ -3,28 +3,30 @@ type t = {
   app_resource : string option;
 }
 
+type refusal = App_only | Unreadable of string
+
 let empty = { schema = None; app_resource = None }
-open Option.Syntax
+open Result.Syntax
 
 let unique key fields =
   match String_assoc.find key fields with
-  | Missing -> Some None
-  | One value -> Some (Some value)
-  | Duplicate -> None
+  | Missing -> Ok None
+  | One value -> Ok (Some value)
+  | Duplicate -> Error (Unreadable (Printf.sprintf "it gives %s more than once" key))
 
 let object_field key fields =
   let* value = unique key fields in
   match value with
-  | None -> Some []
-  | Some (`Assoc obj) -> Some obj
-  | Some _ -> None
+  | None -> Ok []
+  | Some (`Assoc obj) -> Ok obj
+  | Some _ -> Error (Unreadable (Printf.sprintf "its %s is not an object" key))
 
-let visible = function
-  | None -> true
-  | Some (`List values) ->
-      List.mem (`String "model") values
-      && List.for_all (function `String ("app" | "model") -> true | _ -> false) values
-  | Some _ -> false
+let shown_to_model = function
+  | None -> Ok ()
+  | Some (`List values) when not (List.mem (`String "model") values) -> Error App_only
+  | Some (`List values)
+    when List.for_all (function `String ("app" | "model") -> true | _ -> false) values -> Ok ()
+  | Some _ -> Error (Unreadable "its visibility is not a list of model and app")
 
 (* Keep a displayable reference, without credentials, query or fragment.
    Unrecognized URI forms do not make an otherwise usable tool disappear. *)
@@ -46,18 +48,19 @@ let of_tool = function
       let* visibility = unique "visibility" ui in
       let* nested = unique "resourceUri" ui in
       let* flat = unique "ui/resourceUri" meta in
-      if not (visible visibility) then None
-      else
-        let app_resource = match nested, flat with
-          | Some left, Some right when left <> right -> None
-          | Some _, _ -> resource nested
-          | None, value -> resource value in
-        (match schema with
-         | Some (`Assoc _ as value) when Mcp_client_schema.unambiguous value ->
-           Some { schema; app_resource }
-         | Some (`Bool _) | None -> Some { schema; app_resource }
-         | Some _ -> None)
-  | _ -> None
+      let* () = shown_to_model visibility in
+      let app_resource = match nested, flat with
+        | Some left, Some right when left <> right -> None
+        | Some _, _ -> resource nested
+        | None, value -> resource value in
+      (match schema with
+       | Some (`Assoc _ as value) when Mcp_client_schema.unambiguous value ->
+         Ok { schema; app_resource }
+       | Some (`Bool _) | None -> Ok { schema; app_resource }
+       | Some (`Assoc _) ->
+         Error (Unreadable "its output schema repeats a key or holds a number that is not finite")
+       | Some _ -> Error (Unreadable "its output schema is neither an object nor a boolean"))
+  | _ -> Error (Unreadable "it is not an object")
 
 let fields {schema; app_resource} =
   let output = match schema with None -> [] | Some value -> ["outputSchema", value] in

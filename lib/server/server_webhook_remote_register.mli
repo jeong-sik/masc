@@ -136,7 +136,9 @@ val targets_json :
   unit ->
   Yojson.Safe.t
 (** Inspect available GitHub repositories/credentials or Linear credentials
-    and teams for the caller's authorized [keepers] list. Never returns tokens. *)
+    and teams for the caller's authorized [keepers] list. Never returns tokens.
+    [credentials_error] names a Linear login or the server's GitHub token that
+    could not be read, which [credentials] leaves out. *)
 
 val register_github :
   ?http_post:http_post ->

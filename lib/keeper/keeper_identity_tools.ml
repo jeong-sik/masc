@@ -176,8 +176,9 @@ let tool_of_json json =
       | Some (`Bool value) -> Some value
       | Some _ | None -> None
     in
-    Option.map (fun output -> { Mcp_client.name; description; input_schema; output; read_only })
-      (Mcp_output_contract.of_tool json)
+    Mcp_output_contract.of_tool json
+    |> Result.to_option
+    |> Option.map (fun output -> { Mcp_client.name; description; input_schema; output; read_only })
   | _ -> None
 ;;
 
@@ -446,11 +447,38 @@ let connect_presented ~transports ~(provider : Provider.t) presented =
 
 let remote_catalog ~transports ~provider presented =
   let* client, post = connect_presented ~transports ~provider presented in
-  let+ tools = Mcp_client.list_tools ~post client in
-  Mcp_client.negotiated_protocol_version client, tools
+  let+ listing = Mcp_client.list_tools ~post client in
+  Mcp_client.negotiated_protocol_version client, listing
 ;;
 
 let anonymous_catalog ~transports ~provider = remote_catalog ~transports ~provider Anonymous
+
+(* Said when a list is received. The saved list, which every turn reads, holds
+   only the tools masc can use. *)
+let log_refused ~keeper_name ~(provider : Provider.t) = function
+  | [] -> ()
+  | _ :: _ as refused ->
+    let said (name, reason) =
+      match name with
+      | Some name -> Printf.sprintf "%s: %s" name reason
+      | None -> reason
+    in
+    Log.Keeper.emit Log.Warn ~keeper_name ~category:Log.Tool
+      ~details:
+        (`Assoc
+           [ "error_kind", `String "keeper_identity_tools_refused"
+           ; "provider", `String provider.id
+           ; ( "refused"
+             , `List
+                 (List.map
+                    (fun (name, reason) ->
+                       `Assoc
+                         [ "tool", Json_encode.string_opt name; "reason", `String reason ])
+                    refused) )
+           ])
+      (Printf.sprintf "%s lists tools masc cannot use: %s" provider.label
+         (String.concat "; " (List.map said refused)))
+;;
 
 let refresh ~attachment ~transports ~(config : Workspace.config) ~keeper_name
       ~(provider : Provider.t) ~now () =
@@ -464,9 +492,10 @@ let refresh ~attachment ~transports ~(config : Workspace.config) ~keeper_name
       | Some publication -> Ok publication
   in
   let* presented = presented_for ~config ~keeper_name ~provider ~attachment in
-  let* _, tools =
+  let* _, { Mcp_client.usable = tools; refused } =
     Result.map_error Mcp_client.error_to_string (remote_catalog ~transports ~provider presented)
   in
+  log_refused ~keeper_name ~provider refused;
   let catalog =
     { provider_id = provider.Provider.id
     ; provider_label = provider.Provider.label
@@ -552,7 +581,7 @@ let check_catalog ~attachment ~transports ~(config : Workspace.config) ~(provide
   let bounded = { transports with mcp_post = guard transports.mcp_post;
     endpoint_post = (fun endpoint -> guard (transports.endpoint_post endpoint)) } in
   let answer = remote_catalog ~transports:bounded ~provider presented in
-  let* protocol, tools = match !interrupted, answer with
+  let* protocol, { Mcp_client.usable = tools; refused = _ } = match !interrupted, answer with
     | Some problem, _ -> Error problem
     | None, Error e -> let* () = current () in Error (Check_protocol e)
     | None, Ok result -> Ok result in
@@ -679,7 +708,7 @@ let rediscover_catalog ~attachment ~observation ~mcp_post ~keeper_name ~(provide
        Post-send [-32601] always re-lists. *)
     let listed =
       match sign, Mcp_client.cached_tools client with
-      | (Tool_absent_before_send | Schema_refused_before_send), Some tools -> Ok tools
+      | (Tool_absent_before_send | Schema_refused_before_send), Some listing -> Ok listing
       | Name_refused_after_send, (Some _ | None)
       | (Tool_absent_before_send | Schema_refused_before_send), None ->
         Mcp_client.list_tools ~post:mcp_post client
@@ -692,7 +721,8 @@ let rediscover_catalog ~attachment ~observation ~mcp_post ~keeper_name ~(provide
              failed: %s"
             provider.Provider.id cause remote_name
             (Mcp_client.error_to_string rediscovery_error))
-     | Ok tools ->
+     | Ok { Mcp_client.usable = tools; refused } ->
+       log_refused ~keeper_name ~provider refused;
        let fresh =
          { provider_id = provider.Provider.id
          ; provider_label = provider.Provider.label

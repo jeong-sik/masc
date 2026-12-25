@@ -188,18 +188,19 @@ let rec unambiguous : Yojson.Safe.t -> bool = function
 let prepare ~modern schema =
   match schema with
   | `Assoc fields when unambiguous schema ->
-    let legacy () = Some { schema; bindings = Ignore } in
+    let legacy () = Ok { schema; bindings = Ignore } in
     (match List.assoc_opt "type" fields with
      | Some (`String "object") ->
        if modern then
-         Option.map (fun selectors -> { schema; bindings = compile selectors }) (Result.to_option (header_bindings schema))
+         Result.map (fun selectors -> { schema; bindings = compile selectors }) (header_bindings schema)
        else legacy ()
      | None when not modern -> legacy ()
      | Some (`List (_ :: _ as types)) when not modern
           && List.for_all (function `String "object" -> true | _ -> false) types ->
        legacy ()
-     | Some _ | None -> None)
-  | _ -> None
+     | Some _ | None -> Error "its input schema does not declare an object")
+  | `Assoc _ -> Error "its input schema repeats a key or holds a number that is not finite"
+  | _ -> Error "its input schema is not an object"
 
 (* The live schema is already unambiguous. Remove each visited key from
    the temporary offer index, so an absent or extra key cannot pass. *)

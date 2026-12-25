@@ -75,8 +75,8 @@ let of_json json =
   let* app_resource = match field "app_resource" with
     | None -> Some None
     | Some uri ->
-        let* output = Mcp_output_contract.of_tool
-            (`Assoc ["_meta", `Assoc ["ui", `Assoc ["resourceUri", uri]]]) in
+        let* output = Result.to_option (Mcp_output_contract.of_tool
+            (`Assoc ["_meta", `Assoc ["ui", `Assoc ["resourceUri", uri]]])) in
         Some output.app_resource in
   let has_omissions = field "omitted" = Some (`Bool true) in
   let mask_only = field "mask_only" = Some (`Bool true) in

@@ -147,8 +147,13 @@ type catalog_authority = Unbound | Bound of catalog_binding option
 
 module Schema = Mcp_client_schema
 
+type listing =
+  { usable : tool list
+  ; refused : (string option * string) list
+  }
+
 type catalog =
-  { ordered : tool list
+  { listing : listing
   ; by_name : (string, tool * Schema.t) Hashtbl.t
   }
 
@@ -188,7 +193,7 @@ let session_id t = t.session
 let cached_tools t =
   let generation = Atomic.get t.tools in
   let cached = Atomic.get generation in
-  if generation == Atomic.get t.tools then Option.map (fun c -> c.ordered) cached else None
+  if generation == Atomic.get t.tools then Option.map (fun c -> c.listing) cached else None
 
 open Result.Syntax
 
@@ -639,32 +644,38 @@ let connect_anonymous ?(client_name = default_client_name)
     ~authorization:Anonymous ()
 
 let tool_of_json ~era json =
-  let open Option.Syntax in
-  let field key json = Result.to_option (unique_member key json) in
-  let* name = field "name" json in
-  let* name = match name with
-    | Some (`String name) when String.trim name <> "" -> Some name
-    | Some _ | None -> None
+  let unreadable reason = Mcp_output_contract.Unreadable reason in
+  let field key json =
+    Result.map_error (fun error -> unreadable (error_to_string error)) (unique_member key json)
   in
+  let* name = match field "name" json with
+    | Ok (Some (`String name)) when String.trim name <> "" -> Ok name
+    | Ok (Some _ | None) -> Error (None, unreadable "the service lists a tool without a name")
+    | Error refusal -> Error (None, refusal)
+  in
+  Result.map_error (fun refusal -> Some name, refusal)
+  @@
   let* output = Mcp_output_contract.of_tool json in
   let* input = field "inputSchema" json in
   let* input_schema = match input, era with
-    | Some schema, _ -> Some schema
-    | None, Legacy -> Some (`Assoc [ "type", `String "object"; "properties", `Assoc [] ])
-    | None, Modern -> None
+    | Some schema, _ -> Ok schema
+    | None, Legacy -> Ok (`Assoc [ "type", `String "object"; "properties", `Assoc [] ])
+    | None, Modern -> Error (unreadable "it declares no input schema")
   in
-  let* prepared = Schema.prepare ~modern:(era = Modern) input_schema in
+  let* prepared =
+    Result.map_error unreadable (Schema.prepare ~modern:(era = Modern) input_schema)
+  in
   let* annotations = field "annotations" json in
   let* hint = match annotations with
     | Some (`Assoc _ as obj) -> field "readOnlyHint" obj
-    | Some _ | None -> Some None
+    | Some _ | None -> Ok None
   in
   let read_only = match hint with Some (`Bool b) -> Some b | Some _ | None -> None in
   let description = match field "description" json with
-    | Some (Some (`String text)) -> text
-    | Some _ | None -> ""
+    | Ok (Some (`String text)) -> text
+    | Ok (Some _ | None) | Error _ -> ""
   in
-  Some ({ name; description; input_schema; output; read_only }, prepared)
+  Ok ({ name; description; input_schema; output; read_only }, prepared)
 
 (* Revision 2026-07-28 gives every result a [resultType]; an earlier
    revision gives none. Only a complete result is read here. *)
@@ -737,26 +748,33 @@ let catalog_with_deadline ~post ~deadline t =
     Ok (List.fold_left (fun acc row ->
       observe row;
       match tool_of_json ~era:t.era row with
-      | Some entry -> entry :: acc
-      | None -> acc) acc rows)
+      | Ok entry -> Either.Left entry :: acc
+      | Error (_, Mcp_output_contract.App_only) -> acc
+      | Error (name, Mcp_output_contract.Unreadable reason) -> Either.Right (name, reason) :: acc)
+      acc rows)
   in
-  let* candidates =
+  let* rows =
     list_pages ~post ~deadline t ~method_:"tools/list" ~key:"tools" ~next_id ~append
   in
+  let candidates, unreadable = List.partition_map Fun.id rows in
   let by_name = Hashtbl.create ~random:true (List.length candidates) in
-  let ordered =
-    List.filter_map (fun ((tool, _) as entry) ->
-      if Hashtbl.find_opt names tool.name <> Some true then None
-      else (Hashtbl.add by_name tool.name entry; Some tool)) candidates
+  let usable, repeated =
+    List.partition_map (fun ((tool, _) as entry) ->
+      if Hashtbl.find_opt names tool.name <> Some true then Either.Right tool.name
+      else (Hashtbl.add by_name tool.name entry; Either.Left tool)) candidates
   in
-  let catalog = { ordered; by_name } in
+  let repeated =
+    List.sort_uniq String.compare repeated
+    |> List.map (fun name -> Some name, "the service lists this name more than once")
+  in
+  let catalog = { listing = { usable; refused = unreadable @ repeated }; by_name } in
   let* () = check_deadline deadline in
   Atomic.set generation (Some catalog);
   let* () = current () in
   Ok catalog
 
 let list_tools ~post t =
-  Result.map (fun c -> c.ordered)
+  Result.map (fun c -> c.listing)
     (catalog_with_deadline ~post ~deadline:(operation_deadline post) t)
 
 let offers t = t.offers

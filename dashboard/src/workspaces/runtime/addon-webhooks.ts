@@ -307,6 +307,8 @@ export interface RemoteWebhookTargets {
   readonly publicOrigin: string | null
   readonly repositories: readonly RemoteWebhookRepoOption[]
   readonly credentials: readonly RemoteWebhookCredentialOption[]
+  /** A login that `credentials` leaves out because it could not be read. */
+  readonly credentialsError: string | null
   readonly defaultEvents: readonly string[]
   readonly availableEvents: readonly string[]
   readonly teams: readonly RemoteLinearTeamOption[]
@@ -1320,6 +1322,7 @@ export function decodeRemoteWebhookTargets(
     publicOrigin: expectNullableString(rec, 'public_origin', context),
     repositories,
     credentials,
+    credentialsError: expectNullableString(rec, 'credentials_error', context),
     defaultEvents: expectStringElements(
       expectRequiredArrayField<unknown>(rec, 'default_events', context),
       'default_events',

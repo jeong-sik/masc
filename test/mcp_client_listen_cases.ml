@@ -199,7 +199,8 @@ let cache () =
            body=Wire.make_response ~id:(member "id" request) payload |> Yojson.Safe.to_string }
     in { Client.deadline_s = 30.; send }
   in
-  let names () = Client.cached_tools client |> Option.map (List.map (fun (t:Client.tool) -> t.name)) in
+  let names () = Client.cached_tools client
+    |> Option.map (fun (l:Client.listing) -> List.map (fun (t:Client.tool) -> t.name) l.usable) in
   let replace () =
     let current = function
       | Listen.Tools_changed ->

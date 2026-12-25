@@ -15,7 +15,12 @@ type listing =
 val error_message : error -> string
 
 val public_error_message : error -> string
-(** Public reply text. Storage causes remain in the error for diagnostics. *)
+(** Public reply text for a Keeper. A storage cause it leaves out is written to
+    the server log. *)
+
+val withhold : message:string -> error -> error
+(** The error for a reader who may not see this host's files: [message] in
+    place of a storage cause, which is written to the server log. *)
 
 val publish : base_path:string -> author:string -> Published_artifact.request ->
   (Published_artifact.t * Published_artifact.revision, error) result
@@ -60,6 +65,9 @@ type share_error =
   | Share_commit_uncertain of Published_artifact_share.receipt
 
 val share_error_message : share_error -> string
+val withhold_share : message:string -> share_error -> share_error
+(** {!withhold} for a share error. *)
+
 val read_share : base_path:string -> id:string -> (Published_artifact_share.snapshot, share_error) result
 (** An interrupted first change may be settled under the publication lock
     before its snapshot can be read. A reported uncertain change can therefore

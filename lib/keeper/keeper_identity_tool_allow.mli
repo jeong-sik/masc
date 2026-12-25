@@ -25,10 +25,11 @@ type outcome =
             not name. Physically the input when the profile named nothing. *)
   ; unnamed : string list
         (** Names the profile asked for that the offering does not hold,
-            sorted. A typo, or a provider that is switched off or not
-            attached. Reported rather than swallowed: a silently dropped
-            name removes a tool and says nothing, which is the failure this
-            selection exists to make visible.
+            sorted. A typo, a tool the service lists and masc cannot use, or
+            a provider that is switched off or not attached. Reported rather
+            than swallowed: a silently dropped name removes a tool and says
+            nothing, which is the failure this selection exists to make
+            visible.
 
             Not an error on its own -- a profile may legitimately name a
             tool from a provider an operator has switched off, and that is

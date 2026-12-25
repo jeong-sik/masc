@@ -4,7 +4,7 @@ module Task = Runtime_native_tasks
 open Result.Syntax
 
 type error_code =
-  | Store_missing | Invalid_scope | Cursor_store_mismatch | Cursor_ahead
+  | Store_missing | Invalid_scope | Invalid_observation | Cursor_store_mismatch | Cursor_ahead
   | Store_corrupt | Conflicting_uuid | Sequence_exhausted | Io_failed
   | Directory_prepare_failed | Store_unavailable | Commit_unconfirmed
   | Invalid_query | Invalid_keeper
@@ -54,7 +54,8 @@ type response = Records of records | Receivers of receivers | Hints of hints | F
 
 let error_code_of_journal = function
   | Receiver_journal.Missing_store -> Store_missing
-  | Invalid_scope _ | Invalid_observation _ -> Invalid_scope
+  | Invalid_scope _ -> Invalid_scope
+  | Invalid_observation _ -> Invalid_observation
   | Cursor_store_mismatch -> Cursor_store_mismatch
   | Cursor_ahead -> Cursor_ahead
   | Corrupt _ -> Store_corrupt
@@ -66,6 +67,7 @@ let error_code_of_journal = function
   | Commit_unconfirmed _ -> Commit_unconfirmed
 let error_name = function
   | Store_missing -> "store_missing" | Invalid_scope -> "invalid_scope"
+  | Invalid_observation -> "invalid_observation"
   | Cursor_store_mismatch -> "cursor_store_mismatch" | Cursor_ahead -> "cursor_ahead"
   | Store_corrupt -> "store_corrupt" | Conflicting_uuid -> "conflicting_uuid"
   | Sequence_exhausted -> "sequence_exhausted" | Io_failed -> "io_failed"

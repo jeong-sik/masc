@@ -320,7 +320,7 @@ let test_mixed_redaction () =
     (compose (public @ [V.Text, "{\n\"password\":\"private\",\n\"rows\":3\n}"]));
   let uri = "ui://studio/" ^ String.make 16384 'x' in
   let contract = Mcp_output_contract.of_tool
-    (`Assoc ["_meta",`Assoc ["ui",`Assoc ["resourceUri", `String uri]]]) |> Option.get in
+    (`Assoc ["_meta",`Assoc ["ui",`Assoc ["resourceUri", `String uri]]]) |> Result.get_ok in
   check string "drop oversized UI declaration before losing the result"
     "OK" (compose ~contract [V.Text, "OK"]);
   List.iter (fun text ->
@@ -370,7 +370,7 @@ let test_mixed_redaction () =
   in
   List.iter check_mixed [true;false];
   let app = Mcp_output_contract.of_tool (`Assoc ["_meta", `Assoc ["ui", `Assoc
-    ["resourceUri",`String "ui://example/sk-demo123/view"]]]) |> Option.get in
+    ["resourceUri",`String "ui://example/sk-demo123/view"]]]) |> Result.get_ok in
   check bool "secret-shaped UI path omitted" true (app.app_resource = None);
   let resource roles = `Assoc ["type",`String "resource";"resource",`Assoc
     ["uri",`String "repo://a/b";"mimeType",`String "text/plain";"text",`String "hidden";
@@ -391,7 +391,7 @@ let test_mixed_redaction () =
 
 let test_output_schema () =
   let declared schema structured =
-    let contract = Mcp_output_contract.of_tool (`Assoc ["outputSchema", schema]) |> Option.get in
+    let contract = Mcp_output_contract.of_tool (`Assoc ["outputSchema", schema]) |> Result.get_ok in
     { (result ?structured []) with contract } in
   let schema = Yojson.Safe.from_string
       {|{"type":"object","properties":{"rows":{"type":"array","items":{"type":"integer"}}},"required":["rows"]}|} in

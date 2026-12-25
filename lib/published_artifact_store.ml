@@ -17,10 +17,27 @@ let error_message = function
   | Conflict { expected; actual } ->
     Printf.sprintf "artifact changed: expected revision %d, current revision %d" expected actual
 
-let public_error_message = function
+(* A reader who is not told the cause cannot pass it on, so the operator finds
+   it in the log. *)
+let log_cause = function
+  | Unavailable cause -> Log.Misc.warn "published artifact store unavailable: %s" cause
+  | Commit_uncertain { id; revision; message } ->
+    Log.Misc.warn "publication of %s revision %d may have committed: %s" id revision message
+  | Invalid _ | Missing | Conflict _ -> ()
+
+let public_error_message error =
+  log_cause error;
+  match error with
   | Unavailable _ -> "Artifact storage is unavailable."
   | Commit_uncertain _ -> "Artifact publication may have committed. Read the revision before retrying."
-  | (Invalid _ | Missing | Conflict _) as error -> error_message error
+  | Invalid _ | Missing | Conflict _ -> error_message error
+
+let withhold ~message error =
+  log_cause error;
+  match error with
+  | Unavailable _ -> Unavailable message
+  | Commit_uncertain { id; revision; message = _ } -> Commit_uncertain { id; revision; message }
+  | Invalid _ | Missing | Conflict _ -> error
 
 let dirname = "published_artifacts"
 
@@ -341,6 +358,13 @@ let share_error_message = function
   | Share_missing -> "artifact not found"
   | Share_operation_reused -> "share operation id was already used for a different request"
   | Share_commit_uncertain _ -> "share operation may have committed; reconcile the same operation id"
+
+let withhold_share ~message = function
+  | Share_unavailable cause ->
+    Log.Misc.warn "published artifact share unavailable: %s" cause;
+    Share_unavailable message
+  | (Share_invalid _ | Share_missing | Share_operation_reused | Share_commit_uncertain _) as error ->
+    error
 
 let protect_share f =
   try f () with
@@ -694,7 +718,14 @@ let publish ~base_path ~author (request : request) =
       ~before_prepare:(fun () -> ()) ~before_directory_fsync:(fun _ -> ())
       ~ownership_root:base_path dir with
       | Ok _ -> Ok ()
-      | Error _ -> Error (Unavailable "artifact directory could not be prepared") in
+      | Error failure ->
+        let failure = match failure with
+          | Keeper_fs_durable_directory.Directory_chain_failed error ->
+            Keeper_fs.Directory_chain_failed error
+          | Keeper_fs_durable_directory.Operation_failed (exn, _) ->
+            Keeper_fs.Operation_failed (Printexc.to_string exn) in
+        Error (Unavailable (Keeper_fs.durable_write_error_to_string
+          { Keeper_fs.renamed = false; stage = Keeper_fs.Directory_prepare; failure })) in
     let* _ = directory_entries ~base_path in
     let id = match request.update with
       | Create -> fresh_id ()

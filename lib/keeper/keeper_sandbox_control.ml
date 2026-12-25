@@ -1062,9 +1062,10 @@ let sandbox_resource_config_json ~base_path ~timeout_sec (meta : keeper_meta) =
   | Remote_ssh -> `Null
 ;;
 
-(* The server's last read of each image-backed volume. A volume that could not
-   be identified is one entry with a null [volume] and the reason, so it never
-   reads as a clean one. *)
+(* The server's last read of each image-backed volume. When the last try could
+   not tell which volumes the Keeper mounts, one more entry has a null [volume]
+   and the reason, so neither a missing nor an old answer reads as a clean
+   one. *)
 let volume_filesystem_json ~base_path (meta : keeper_meta) =
   let module Watch = Keeper_volume_filesystem_watch in
   let unread ~volume ~observed_at ~failure =
@@ -1099,10 +1100,15 @@ let volume_filesystem_json ~base_path (meta : keeper_meta) =
   then `List []
   else
     match Watch.latest_selection ~base_path ~keeper_name:meta.name with
-    | None -> `List [ unread ~volume:None ~observed_at:`Null ~failure:None ]
-    | Some { Watch.selected_at; volumes = Error detail } ->
-      `List [ unread ~volume:None ~observed_at:(`Float selected_at) ~failure:(Some detail) ]
-    | Some { Watch.volumes = Ok volumes; _ } -> `List (List.map of_volume volumes)
+    | None | Some (Watch.Established []) ->
+      (* No read since the server started, or none since the backend changed to
+         an image-backed one. *)
+      `List [ unread ~volume:None ~observed_at:`Null ~failure:None ]
+    | Some (Watch.Established volumes) -> `List (List.map of_volume volumes)
+    | Some (Watch.Not_established { tried_at; detail; _ } as selection) ->
+      `List
+        (List.map of_volume (Watch.known_volumes selection)
+         @ [ unread ~volume:None ~observed_at:(`Float tried_at) ~failure:(Some detail) ])
 ;;
 
 let sandbox_paths_json ~(config : Workspace.config) (meta : keeper_meta) =

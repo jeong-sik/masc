@@ -328,16 +328,17 @@ let workspace_volumes ~(config : Workspace.config) ~now ~probe () =
            let previous, selection =
              Watch.select ~now:(now ()) ~probe ~base_path:config.base_path meta
            in
-           (match selection.Watch.volumes with
-            | Ok volumes -> List.map (fun volume -> meta.name, volume) volumes
-            | Error detail ->
+           (match selection with
+            | Watch.Established _ -> ()
+            | Watch.Not_established { detail; _ } ->
               (match previous with
-               | Some { Watch.volumes = Error previous_detail; _ }
+               | Some (Watch.Not_established { detail = previous_detail; _ })
                  when String.equal previous_detail detail -> ()
-               | Some { Watch.volumes = Ok _ | Error _; _ } | None ->
+               | Some (Watch.Established _ | Watch.Not_established _) | None ->
                  Log.Server.warn
-                   "keeper volume filesystem unread keeper=%s: %s" meta.name detail);
-              []))
+                   "keeper volume filesystem volumes not identified keeper=%s: %s"
+                   meta.name detail));
+           List.map (fun volume -> meta.name, volume) (Watch.known_volumes selection))
       projections
 ;;
 

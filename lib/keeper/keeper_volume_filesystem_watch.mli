@@ -42,11 +42,20 @@ val image_backed : Keeper_meta_contract.keeper_meta -> bool
     carries a placeholder [sandbox_profile]. *)
 
 type selection =
-  { selected_at : float
-  ; volumes : (volume list, string) result
-      (** [Error] when it could not be established which volumes the Keeper
-          mounts, or when its profile is invalid. *)
-  }
+  | Established of volume list
+  | Not_established of
+      { tried_at : float
+      ; detail : string
+      ; known : volume list
+          (** The volumes last established, empty when there were none since the
+              server started. *)
+      }
+      (** It could not be established which volumes the Keeper mounts, or its
+          profile is invalid. *)
+
+val known_volumes : selection -> volume list
+(** The volumes last established. A listing that fails once does not make the
+    server forget them, so damage already found stays in view. *)
 
 val select :
   now:float ->
@@ -57,15 +66,15 @@ val select :
 (** Which volumes the Keeper mounts, by the rule boot uses
     ({!Keeper_sandbox_microvm.resolve_apple_volume_names_with}), after the
     Keeper's TOML is overlaid on [meta]. The answer is kept as the latest and
-    returned beside the previous latest. A Keeper that is not
-    {!image_backed} has no volumes. *)
+    returned after the previous latest. A Keeper that is not {!image_backed}
+    has no volumes. *)
 
 val latest_selection : base_path:string -> keeper_name:string -> selection option
 
 val selected_work_volume :
   base_path:string -> keeper_name:string -> (string, string) result
-(** The work volume of {!latest_selection}, or why there is none to name.
-    Spawns nothing. *)
+(** The work volume in the {!known_volumes} of {!latest_selection}, or why there
+    is none to name. Spawns nothing. *)
 
 val observe :
   now:float ->

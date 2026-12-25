@@ -434,20 +434,33 @@ let test_volume_sweep_names_volumes_from_effective_meta () =
       (Microvm.scoped_work_volume_name ~base_path ~keeper_name:name)
       (Microvm.scoped_build_volume_name ~base_path ~keeper_name:name)
   in
-  let select probe = (snd (Watch.select ~now:1. ~probe ~base_path durable)).Watch.volumes in
+  let select probe = snd (Watch.select ~now:1. ~probe ~base_path durable) in
+  let failed ~volume_name:_ = Microvm.Volume_probe_failed "listing failed" in
   let present listed ~volume_name =
     if List.exists (fun (volume : Watch.volume) -> String.equal volume.name volume_name) listed
     then Microvm.Volume_present
     else Microvm.Volume_absent
   in
-  let check label expected answer = Alcotest.(check bool) label true (answer = Ok expected) in
+  let check label volumes answer =
+    Alcotest.(check bool) label true (answer = Watch.Established volumes)
+  in
+  let check_failed label known answer =
+    match answer with
+    | Watch.Established _ -> Alcotest.failf "%s: a failed listing named the volumes" label
+    | Watch.Not_established _ ->
+      Alcotest.(check bool) label true (Watch.known_volumes answer = known)
+  in
+  check_failed "a first listing that fails knows no volume" [] (select failed);
+  Alcotest.(check bool) "and no work volume is named" true
+    (Result.is_error (Watch.selected_work_volume ~base_path ~keeper_name:name));
   check "an existing legacy pair" legacy (select (present legacy));
   check "the workspace-scoped pair" scoped (select (present scoped));
   check "the scoped pair before a legacy one" scoped (select (present (legacy @ scoped)));
-  Alcotest.(check bool) "an unread listing names no volume" true
-    (Result.is_error (select (fun ~volume_name:_ -> Microvm.Volume_probe_failed "listing failed")));
-  Alcotest.(check bool) "the failure replaces the earlier answer" true
-    (Result.is_error (Watch.selected_work_volume ~base_path ~keeper_name:name))
+  check_failed "a later listing that fails keeps the volumes" scoped (select failed);
+  check_failed "so does the one after it" scoped (select failed);
+  Alcotest.(check (result string string)) "the work volume is still named"
+    (Microvm.scoped_work_volume_name ~base_path ~keeper_name:name)
+    (Watch.selected_work_volume ~base_path ~keeper_name:name)
 
 (* Named once and asserted by both tests below, so a reworded sentence is one
    edit rather than a pair that can drift apart. *)

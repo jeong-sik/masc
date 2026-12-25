@@ -46,6 +46,9 @@ val choose_again :
     the question's id: {!Keeper_microvm_volume_other_choice}. The Keeper goes on
     with the volume it has, and {!for_boot} carries the answer out the next time its
     guest starts. The question that is open already is returned, not asked twice.
+    An answer that was not carried out yet is not used once a new question is
+    asked. When a copy chosen here stops, the Keeper goes on with the volume it
+    has, and a new question says why.
 
     [Error] starts with [microvm_volume_nothing_to_choose] when no volume in use is
     recorded, and is what {!waiting} says when the Keeper cannot start before

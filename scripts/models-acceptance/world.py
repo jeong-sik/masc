@@ -86,6 +86,10 @@ max-context = 1000000
 tools-support = true
 thinking-support = false
 
+# As a new workspace has it.
+[runtime.exact_output_lanes.librarian_memory]
+max_output_tokens = 8192
+
 [runtime.exact_output_lanes.hitl_auto_judge]
 steps = [
   { service = "claude-code", model = "claude-opus-5-5", effort = "medium" },

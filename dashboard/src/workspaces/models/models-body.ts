@@ -35,8 +35,8 @@ function Ways() {
   const { orders, services, jobs, media } = useModels().shown
   if (orders.length === 0) return null
   return html`
-    <nav className="mdl-ways" aria-label=${say('이 화면에서 바로 가기', 'On this page')}>
-      ${services.length > 0 && html`<button type="button" className="mdl-link mdl-way-accounts" onClick=${() => goTo('mdl-accounts-title')}>${say('모델 계정 ↓', 'Accounts ↓')}</button>`}
+    <nav className="mdl-jumps" aria-label=${say('이 화면에서 바로 가기', 'On this page')}>
+      ${services.length > 0 && html`<button type="button" className="mdl-link mdl-jump-accounts" onClick=${() => goTo('mdl-accounts-title')}>${say('모델 계정 ↓', 'Accounts ↓')}</button>`}
       ${jobs.length + media.length > 0 && html`<button type="button" className="mdl-link" onClick=${() => goTo('mdl-jobs-title')}>${say('내부 작업 ↓', 'Internal jobs ↓')}</button>`}
     </nav>
   `

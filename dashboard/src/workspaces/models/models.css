@@ -28,10 +28,10 @@
 .mdl-headline [data-tone="bad"] { color: var(--err-fg); font-weight: 600; }
 .mdl-headline [data-tone="rest"] { color: var(--warn-fg); font-weight: 600; }
 .mdl-refusal { flex-basis: 100%; overflow-wrap: anywhere; }
-.mdl-ways { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); }
-.mdl-ways .mdl-link { color: var(--fg-2); text-decoration: none; }
-.mdl-ways .mdl-link:hover { color: var(--fg-1); text-decoration: underline; }
-.mdl-way-accounts { display: none; }
+.mdl-jumps { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); }
+.mdl-jumps .mdl-link { color: var(--fg-2); text-decoration: none; }
+.mdl-jumps .mdl-link:hover { color: var(--fg-1); text-decoration: underline; }
+.mdl-jump-accounts { display: none; }
 .mdl-head-acts { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
 
 .mdl-columns {
@@ -303,7 +303,7 @@ button.mdl-step[data-tone="now"]:hover { background: color-mix(in oklab, var(--i
 
 @container models (max-width: 940px) {
   .mdl-columns { grid-template: "orders" auto "accounts" auto "jobs" auto / minmax(0, 1fr); }
-  .mdl-way-accounts { display: inline; }
+  .mdl-jump-accounts { display: inline; }
 }
 @container models (max-width: 560px) {
   .mdl-headline { flex-basis: 100%; }

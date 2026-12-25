@@ -165,10 +165,14 @@ val validate_source_text : string -> (validation_report, string) result
 val validate_turn_timeouts : string -> (unit, string) result
 (** Check timeout ordering when a targeted edit uses the shared runtime writer. *)
 
+val connector_keys : string list
+(** Every key the Slack, Discord, Telegram and iMessage connectors read from
+    runtime.toml themselves. *)
+
 val owned_namespaces : string list
-(** The top-level runtime.toml tables the keeper runtime settings live in:
+(** The top-level runtime.toml tables whose unknown keys are refused:
     [keeper_settings] and the first segment of every registry key ([turn],
-    [wire_capture], [web_search], ...). *)
+    [wire_capture], [web_search], ...) and of every one of {!connector_keys}. *)
 val validation_report_is_valid : validation_report -> bool
 val validation_warnings : validation_report -> string list
 (** ["<key>: <detail>"] for each [Warning]. {!load_and_apply} logs them. *)

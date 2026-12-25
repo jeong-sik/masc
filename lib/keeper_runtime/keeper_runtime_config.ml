@@ -171,17 +171,32 @@ let first_segment key =
   | None -> key
 ;;
 
+let connector_keys =
+  [ "slack.enabled"
+  ; "slack.trigger_policy"
+  ; "discord.enabled"
+  ; "discord.trigger_policy"
+  ; "telegram.enabled"
+  ; "imessage.enabled"
+  ; "imessage.reply_mode"
+  ; "imessage.poll_interval_sec"
+  ; "imessage.chat_db_path"
+  ; "imessage.self_chat_guid"
+  ; "imessage.cursor_path"
+  ]
+;;
+
 let owned_namespaces =
-  let add_unique value values =
-    if List.exists (String.equal value) values then values else value :: values
+  let add_unique namespaces key =
+    let namespace = first_segment key in
+    if List.exists (String.equal namespace) namespaces then namespaces
+    else namespace :: namespaces
   in
-  List.fold_left
-    (fun namespaces row ->
-       match Keeper_runtime_setting_registry.toml_key_opt row with
-       | Some key -> add_unique (first_segment key) namespaces
-       | None -> namespaces)
-    [ "keeper_settings" ]
+  List.filter_map
+    Keeper_runtime_setting_registry.toml_key_opt
     Keeper_runtime_setting_registry.all
+  @ connector_keys
+  |> List.fold_left add_unique [ "keeper_settings" ]
 ;;
 
 let is_direct_namespace_child key =
@@ -190,17 +205,12 @@ let is_direct_namespace_child key =
   | _ -> false
 ;;
 
-(* Keys another reader owns inside a table that also holds Keeper settings.
-   The existing Slack connector parsers own [slack] enabled
-   and trigger_policy. The retired [slack] poll_enabled and poll_interval_sec
-   keys are still ignored for compatibility with existing files. Every other
-   key in such a table must be a Keeper setting, so a misspelt one is refused. *)
+(* Keys of the owned tables that this module does not judge. The connectors
+   read theirs, and the retired [slack] poll_enabled and poll_interval_sec are
+   still ignored for compatibility with existing files. Every other key in such
+   a table must be a Keeper setting, so a misspelt one is refused. *)
 let keys_other_readers_own =
-  [ "slack.enabled"
-  ; "slack.trigger_policy"
-  ; "slack.poll_enabled"
-  ; "slack.poll_interval_sec"
-  ]
+  "slack.poll_enabled" :: "slack.poll_interval_sec" :: connector_keys
 ;;
 
 (* Settings of an earlier version that nothing reads any more. A file that

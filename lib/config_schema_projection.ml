@@ -1191,19 +1191,7 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
        let known_keys = Hashtbl.create 128 in
        List.iter
          (fun k -> Hashtbl.replace known_keys k ())
-         [ "runtime.default"
-         ; "slack.enabled"
-         ; "slack.trigger_policy"
-         ; "discord.enabled"
-         ; "discord.trigger_policy"
-         ; "telegram.enabled"
-         ; "imessage.enabled"
-         ; "imessage.reply_mode"
-         ; "imessage.poll_interval_sec"
-         ; "imessage.chat_db_path"
-         ; "imessage.self_chat_guid"
-         ; "imessage.cursor_path"
-         ];
+         ("runtime.default" :: Keeper_runtime_config.connector_keys);
        List.iter
          (fun row ->
             Option.iter (fun k -> Hashtbl.replace known_keys k ()) (Registry.toml_key_opt row))

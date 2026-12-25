@@ -103,6 +103,20 @@ let hide_parameters url =
   copy_from 0;
   Buffer.contents shown
 
+(* The uri library ends a host at what it cannot hold, gives the rest to the
+   path, and prints a "/" in front of it. That slash would show the reviewer
+   another server than the one the message names. *)
+let as_named uri =
+  let shown = Uri.to_string ~pct_encoder uri in
+  let path = Uri.path uri in
+  if String.equal path "" || String.starts_with ~prefix:"/" path then shown
+  else
+    let server =
+      Uri.to_string ~pct_encoder (Uri.with_uri ~path:None ~query:None ~fragment:None uri)
+    in
+    let rest = String.length server + 1 in
+    server ^ String.sub shown rest (String.length shown - rest)
+
 let destination raw =
   let user, link =
     match Re.exec_opt user_of_link raw with
@@ -127,7 +141,7 @@ let destination raw =
   | Some ("https" | "http"), Some host
     when host <> "" && not (Re.execp private_paths (Uri.pct_decode (Uri.path uri))) ->
     Public (user
-            ^ (Uri.to_string ~pct_encoder uri
+            ^ (as_named uri
                |> Secret_patterns.redact_structural_values ~replacement:credential
                |> hide_parameters))
   | _ -> Private

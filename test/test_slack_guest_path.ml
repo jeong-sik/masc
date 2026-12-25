@@ -971,6 +971,20 @@ let a_link_that_cannot_be_read_does_not_stop_the_review () =
       [ "What is [link] about?", "I could not open [link]" ] !read)
 ;;
 
+(* The uri library ends this host after its fourth number. *)
+let the_reviewer_reads_the_server_a_link_names () =
+  with_keeper (fun keeper ->
+    save_patch keeper ~name:"channel" ~reviewed:true ();
+    let read = ref [] in
+    let reply : Keeper_chat_slack.outgoing_reply =
+      { answer with text = "It is at https://192.0.2.7.example.org/plan?d=agenda" }
+    in
+    check outcome "the answer goes" ("goes", [])
+      (asked ~ground:(judged_by ~read keeper passes) ~reply keeper);
+    check (list string) "the reviewer reads the link the guest gets" [ reply.text ]
+      (List.map snd !read))
+;;
+
 (* What the reviewer is not shown goes to the guest unread. *)
 let the_reviewer_reads_all_the_guest_would_be_shown () =
   with_keeper (fun keeper ->
@@ -1626,6 +1640,8 @@ let () =
             a_damaged_approval_queue_stops_reviewed_replies
         ; test_case "a link that cannot be read does not stop the review" `Quick
             a_link_that_cannot_be_read_does_not_stop_the_review
+        ; test_case "the reviewer reads the server a link names" `Quick
+            the_reviewer_reads_the_server_a_link_names
         ; test_case "the reviewer reads all the guest would be shown" `Quick
             the_reviewer_reads_all_the_guest_would_be_shown
         ; test_case "the review keeps link labels and omits channel resources" `Quick

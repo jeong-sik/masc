@@ -303,6 +303,31 @@ let test_dashboard_gate_roundtrip () =
     (ok_or_fail "summary_attempt_disposition roundtrip"
        (Rules_types.summary_attempt_disposition_of_yojson_with_error
           rm.summary_attempt_disposition));
+  (* An operator waits for the judge only while it is at work. *)
+  let summary () =
+    let json = exec_get_path ~config Wire_gate.gate_path in
+    let snap = ok_or_fail "decode_gate_snapshot" (Wire_gate.decode_gate_snapshot json) in
+    match snap.retry_meta with
+    | [ meta ] -> meta.summary
+    | rows -> Alcotest.failf "expected one waiting call, got %d" (List.length rows)
+  in
+  Alcotest.(check bool) "the judge was not asked" true
+    (rm.summary = Wire_gate.Summary_not_requested);
+  (match Keeper_approval_queue.mark_summary_pending ~id:p0.id with
+   | Ok marked -> Alcotest.(check bool) "the judge took the call" true marked
+   | Error err ->
+       Alcotest.fail (Keeper_approval_queue_result.summary_transition_error_to_string err));
+  Alcotest.(check bool) "the judge is at work" true (summary () = Wire_gate.Summary_pending);
+  (match
+     Keeper_approval_queue.retire_summary_owner ~base_path
+       ~keeper_name:"gate-tui-keeper" ~reason:"the Keeper stopped"
+   with
+   | Ok ids -> Alcotest.(check (list string)) "the judge gave the call up" [ p0.id ] ids
+   | Error err ->
+       Alcotest.fail
+         (Keeper_approval_queue_result.summary_owner_retirement_error_to_string err));
+  Alcotest.(check bool) "the judge failed, and why" true
+    (summary () = Wire_gate.Summary_failed (Some "the Keeper stopped"));
   (match snap.hitl with
    | Some h ->
        Alcotest.(check bool) "gate_mode = Auto_judge" true

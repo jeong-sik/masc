@@ -400,7 +400,10 @@ let test_wave4_layer2_wire_codecs () =
   Alcotest.(check bool) "audit scan did not cover the window" true
     partial.recent_resolved_partial;
   let rm = List.hd snap.retry_meta in
-  Alcotest.(check (option string)) "summary_judgment" (Some "require_human") rm.summary_judgment;
+  Alcotest.(check bool) "the judge's advice and its words" true
+    (rm.summary
+     = Wire_gate.Summary_available
+         { judgment = Wire_gate.Judged_require_human; text = Some "Pushes feature branch" });
   let ws : Wire_common.expected_workspace =
     { base_path = "/tmp/ws"; masc_root = "/tmp/ws/.masc" }
   in

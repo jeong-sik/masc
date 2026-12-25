@@ -76,14 +76,24 @@ type hitl_status = {
   judge_lane : judge_lane_status;
 }
 
+type gate_judgment =
+  | Judged_approve
+  | Judged_deny
+  | Judged_require_human
+
+type gate_summary =
+  | Summary_not_requested
+  | Summary_pending
+  | Summary_failed of string option
+  | Summary_available of { judgment : gate_judgment; text : string option }
+
 type gate_retry_meta = {
   id : string;
   input_hash : string;
   sequence : int;
   exact_attempt : Yojson.Safe.t;
   summary_attempt_disposition : Yojson.Safe.t;
-  summary_text : string option;
-  summary_judgment : string option;
+  summary : gate_summary;
 }
 
 type gate_rule = {
@@ -148,10 +158,22 @@ let gate_phase_of_gql = function
   | Dashboard_gate_graphql_t.Phase_human_required -> "human_required"
   | Dashboard_gate_graphql_t.Phase_blocked -> "blocked"
 
-let gate_advisory_judgment_of_gql = function
-  | Dashboard_gate_graphql_t.Adv_approve -> "approve"
-  | Dashboard_gate_graphql_t.Adv_deny -> "deny"
-  | Dashboard_gate_graphql_t.Adv_require_human -> "require_human"
+let gate_judgment_of_gql = function
+  | Dashboard_gate_graphql_t.Adv_approve -> Judged_approve
+  | Dashboard_gate_graphql_t.Adv_deny -> Judged_deny
+  | Dashboard_gate_graphql_t.Adv_require_human -> Judged_require_human
+
+let gate_summary_of_gql = function
+  | Dashboard_gate_graphql_t.DashboardGateSummaryNotRequested _ -> Summary_not_requested
+  | Dashboard_gate_graphql_t.DashboardGateSummaryPending _ -> Summary_pending
+  | Dashboard_gate_graphql_t.DashboardGateSummaryFailed f ->
+      Summary_failed (gql_gate_nonblank_opt f.summary_failed_reason)
+  | Dashboard_gate_graphql_t.DashboardGateSummaryAvailable s ->
+      Summary_available
+        {
+          judgment = gate_judgment_of_gql s.summary.judgment;
+          text = gql_gate_nonblank_opt s.summary.context_summary;
+        }
 
 let gate_exact_status_of_gql = function
   | Dashboard_gate_graphql_t.Exact_dispatch_uncertain -> "dispatch_uncertain"
@@ -299,17 +321,6 @@ let decode_gql_gate_pending
   let retry_meta =
     match gql_gate_nonblank_opt p.pending_input_hash with
     | Some input_hash when p.pending_sequence > 0 ->
-        let summary_text, summary_judgment =
-          match p.summary_status with
-          | Dashboard_gate_graphql_t.DashboardGateSummaryAvailable s ->
-              ( gql_gate_nonblank_opt s.summary.context_summary,
-                Some (gate_advisory_judgment_of_gql s.summary.judgment) )
-          | Dashboard_gate_graphql_t.DashboardGateSummaryFailed f ->
-              (gql_gate_nonblank_opt f.summary_failed_reason, None)
-          | Dashboard_gate_graphql_t.DashboardGateSummaryNotRequested _
-          | Dashboard_gate_graphql_t.DashboardGateSummaryPending _ ->
-              (None, None)
-        in
         Some
           {
             id;
@@ -318,8 +329,7 @@ let decode_gql_gate_pending
             exact_attempt = gate_exact_attempt_to_yojson p.exact_attempt;
             summary_attempt_disposition =
               gate_disposition_to_yojson p.summary_attempt_disposition;
-            summary_text;
-            summary_judgment;
+            summary = gate_summary_of_gql p.summary_status;
           }
     | Some _ | None -> None
   in

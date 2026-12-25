@@ -361,16 +361,6 @@ val provider_l_capabilities : capabilities
 
 val sampling_parameter_to_string : sampling_parameter -> string
 
-(** Resolve the chat-template token for an exact normalized provider/model
-    catalog row whose [thinking_control_format] is [Chat_template_token]. A
-    missing exact pair returns [None]; this function never falls back to a
-    provider-independent model family. The token is catalog data, not a
-    hardcoded backend constant. *)
-val thinking_control_token_for_provider_model_id
-  :  provider_label:string
-  -> model_id:string
-  -> string option
-
 (** Effective request-level parallel tool-use disablement.
 
     Explicit caller disablement always wins. Otherwise, when a request carries
@@ -382,11 +372,6 @@ val effective_disable_parallel_tool_use
   -> supports_parallel_tool_calls:bool
   -> tools_present:bool
   -> bool
-
-(** Resolve Anthropic thinking control from the model catalog. [None] means
-    the catalog declares no Anthropic thinking policy. Bare rows only: the
-    lookup skips provider-qualified rows. *)
-val anthropic_thinking_control_for_model_id : string -> anthropic_thinking_control option
 
 (** Resolve the request's authoritative row with the same provider policy as
     capabilities. A scoped row without a policy stays [None]. Declared

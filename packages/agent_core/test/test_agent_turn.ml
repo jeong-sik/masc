@@ -483,7 +483,7 @@ let test_accumulate_usage_prefers_response_cost () =
 let test_accumulate_usage_does_not_reprice_known_model () =
   Model_catalog_test_support.install_embedded_model_catalog ~suite:"agent_turn";
   Alcotest.(check bool) "fixture model has declared rates" true
-    (Option.is_some (Llm_provider.Pricing.pricing_for_model_opt
+    (Option.is_some (Agent_core_test_deps.declared_pricing
       ~provider:(Llm_provider.Model_catalog.Declared_provider "deepseek") "deepseek-v4-pro"));
   let response_usage : Types.api_usage =
     { input_tokens = 1_000_000

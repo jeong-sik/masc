@@ -509,7 +509,7 @@ let thinking_control_request_rejection_reason
           thinking_control_format=No_thinking_control: enable_thinking=false cannot be \
           encoded and would be silently dropped, letting the model think freely and \
           corrupt JSON-mode output. Declare a thinking_control_format for this model in \
-          Capabilities.for_model_id (models.toml), or route to a model that supports \
+          models.toml, or route to a model that supports \
           disabling thinking (%s)."
          config.model_id
          resolved_dialect)

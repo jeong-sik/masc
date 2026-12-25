@@ -50,11 +50,6 @@
  (modules anthropic_tool_search_live_proof)
  (libraries agent_core_test_deps llm_provider eio eio_main))
 
-(executable
- (name capability_resolution_dump)
- (modules capability_resolution_dump)
- (libraries agent_core_test_deps llm_provider))
-
 (test
  (name test_resource_scoped_execution)
  (modules test_resource_scoped_execution)

@@ -53,7 +53,7 @@ let warn_capability_drop ~model_id ~field =
     Diag.warn
       "backend_openai"
       "dropping request field %s for model %s: capability record reports supports_%s = \
-       false. Update Capabilities.for_model_id if this model actually supports it, \
+       false. Update this model's row in models.toml if it actually supports it, \
        otherwise remove the field from your request config."
       field
       model_id

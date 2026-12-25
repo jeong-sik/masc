@@ -67,7 +67,7 @@ let rules =
             "declared-model"
         ]
         (fun () ->
-           match pricing_for_model_opt "declared-model" with
+           match Agent_core_test_deps.declared_pricing "declared-model" with
            | None -> false
            | Some pricing ->
              close_enough pricing.input_per_million 3.0
@@ -77,16 +77,16 @@ let rules =
   ; holds "catalog miss remains absent" (fun () ->
       with_catalog
         [ test_catalog_entry ~input:1.0 ~output:2.0 "declared-model" ]
-        (fun () -> pricing_for_model_opt "unknown-model" = None))
+        (fun () -> Agent_core_test_deps.declared_pricing "unknown-model" = None))
   ; holds "partial catalog pricing remains absent" (fun () ->
       with_catalog
         [ test_catalog_entry ~input:1.0 "partial-model" ]
-        (fun () -> pricing_for_model_opt "partial-model" = None))
+        (fun () -> Agent_core_test_deps.declared_pricing "partial-model" = None))
   ; holds "catalog pricing preserves absent cache multipliers" (fun () ->
       with_catalog
         [ test_catalog_entry ~input:1.0 ~output:2.0 "partial-cache-pricing" ]
         (fun () ->
-           match pricing_for_model_opt "partial-cache-pricing" with
+           match Agent_core_test_deps.declared_pricing "partial-cache-pricing" with
            | Some
                { input_per_million = 1.0
                ; output_per_million = 2.0
@@ -115,8 +115,8 @@ let rules =
         ]
         (fun () ->
            match
-             ( pricing_for_model_opt "shared-model"
-             , pricing_for_model_opt ~provider:(Model_catalog.Declared_provider "deepseek") "shared-model" )
+             ( Agent_core_test_deps.declared_pricing "shared-model"
+             , Agent_core_test_deps.declared_pricing ~provider:(Model_catalog.Declared_provider "deepseek") "shared-model" )
            with
            | Some generic, Some exact ->
              close_enough generic.input_per_million 9.0
@@ -132,7 +132,7 @@ let rules =
             "shared-model"
         ; test_catalog_entry ~provider_name:"ollama_cloud" ~input:0.0 "shared-model"
         ]
-        (fun () -> pricing_for_model_opt ~provider:(Model_catalog.Declared_provider "ollama_cloud") "shared-model" = None))
+        (fun () -> Agent_core_test_deps.declared_pricing ~provider:(Model_catalog.Declared_provider "ollama_cloud") "shared-model" = None))
   ; holds "unknown declared provider cannot borrow provider-independent pricing" (fun () ->
       with_catalog
         [ test_catalog_entry
@@ -143,7 +143,7 @@ let rules =
             "shared-model"
         ]
         (fun () ->
-           pricing_for_model_opt ~provider:(Model_catalog.Declared_provider "unknown") "shared-model" = None))
+           Agent_core_test_deps.declared_pricing ~provider:(Model_catalog.Declared_provider "unknown") "shared-model" = None))
   ; holds "explicit catalog zero is distinguishable from absence" (fun () ->
       with_catalog
         [ test_catalog_entry
@@ -154,7 +154,7 @@ let rules =
             "declared-free-model"
         ]
         (fun () ->
-           match pricing_for_model_opt "declared-free-model" with
+           match Agent_core_test_deps.declared_pricing "declared-free-model" with
            | Some pricing ->
              close_enough pricing.input_per_million 0.0
              && close_enough pricing.output_per_million 0.0

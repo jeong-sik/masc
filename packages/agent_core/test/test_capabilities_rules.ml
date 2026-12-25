@@ -41,6 +41,12 @@ let named_tool_choice =
   ]
 ;;
 
+let anthropic_policy model_id =
+  anthropic_thinking_control_for_provider_model_id
+    ~provider:(Model_catalog.Anonymous_wire Provider_kind.Anthropic)
+    ~model_id
+;;
+
 let lookup =
   [ holds "an undeclared variant does not inherit a row" (fun () ->
       with_rows "[[models]]\nmodel_id = \"declared\"\nbase = \"openai_chat\"\n" (fun () ->
@@ -52,7 +58,7 @@ let lookup =
       with_rows
         "[[models]]\nmodel_id = \"declared\"\nanthropic_thinking_control = \"adaptive_default\"\n"
         (fun () ->
-           anthropic_thinking_control_for_model_id "declared" = Some Anthropic_adaptive_default))
+           anthropic_policy "declared" = Some Anthropic_adaptive_default))
   ; holds "a provider's own row is seen only through that provider" (fun () ->
       with_rows
         "[[models]]\nmodel_id = \"scoped\"\nprovider_name = \"deepseek-anthropic\"\nanthropic_thinking_control = \"always_adaptive\"\n"
@@ -61,7 +67,7 @@ let lookup =
              ~provider:(Model_catalog.Declared_provider "deepseek-anthropic")
              ~model_id:"scoped"
            = Some Anthropic_always_adaptive
-           && Option.is_none (anthropic_thinking_control_for_model_id "scoped")))
+           && Option.is_none (anthropic_policy "scoped")))
   ]
 ;;
 

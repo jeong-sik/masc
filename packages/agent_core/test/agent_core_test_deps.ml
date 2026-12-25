@@ -44,3 +44,15 @@ let selected_config ~model_id snapshot provider_id =
             ~provider_id:entry.id
             ~model_id)
 ;;
+
+(** What the published catalog charges for [model_id] when [provider] serves it.
+    An anonymous native wire, the default, reads the rows no provider owns. *)
+let declared_pricing
+      ?(provider = Llm_provider.Model_catalog.Anonymous_wire Llm_provider.Provider_kind.Anthropic)
+      model_id
+  =
+  let open Llm_provider in
+  Capabilities.resolve_request_policy ~wire:Provider_kind.Anthropic ~provider ~model_id
+  |> Capabilities.request_policy_pricing_source
+  |> fun source -> Pricing.pricing_for_model source model_id
+;;

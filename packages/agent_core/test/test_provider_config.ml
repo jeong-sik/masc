@@ -2836,7 +2836,7 @@ let test_catalog_policy_native_and_proxy () =
       ~base_url:"https://example.invalid" () in
     let check label expected config =
       check_bool (label ^ " price presence") expected
-        (Option.is_some (Pricing.pricing_for_model_opt
+        (Option.is_some (Agent_core_test_deps.declared_pricing
           ~provider:(Provider_config.provider_reference config) config.model_id));
       check_bool (label ^ " policy presence") expected
         (Option.is_some (Provider_config.anthropic_thinking_control config));
@@ -2908,7 +2908,7 @@ max_context_tokens = 7777
     check_bool "missing scoped policy is authoritative" true
       (Provider_config.anthropic_thinking_control config = None);
     check_bool "missing scoped price is authoritative" true
-      (Pricing.pricing_for_model_opt
+      (Agent_core_test_deps.declared_pricing
         ~provider:(Provider_config.provider_reference config) "shared" = None))
 ;;
 
@@ -2930,7 +2930,7 @@ output_per_million = 2.0
   with_model_catalog_toml catalog (fun () ->
     let config ?provider_id kind = Provider_config.make ~kind ?provider_id
       ~model_id:"shared" ~base_url:"https://example.invalid" () in
-    let priced config = Option.is_some (Pricing.pricing_for_model_opt
+    let priced config = Option.is_some (Agent_core_test_deps.declared_pricing
       ~provider:(Provider_config.provider_reference config) "shared") in
     check_bool "declared wire-label alias can read permitted bare price" true
       (priced (config ~provider_id:"openai_compat" OpenAI_compat));

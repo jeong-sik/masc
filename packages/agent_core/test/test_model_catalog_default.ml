@@ -4,6 +4,14 @@ module Capability_vocab = Llm_provider.Capability_vocab
 module Model_catalog = Llm_provider.Model_catalog
 module Serving_constraint = Llm_provider.Serving_constraint
 
+(* The row a declared provider's label and a model id name. *)
+let lookup_for_provider catalog ~provider_name ~model_id =
+  Model_catalog.lookup_for_provider_reference
+    catalog
+    ~provider:(Model_catalog.Declared_provider provider_name)
+    ~model_id
+;;
+
 let final_request ~stream ~config ~messages =
   Llm_provider.Completion_attempt.final_request
     ~stream ~admitted_body:None ~config ~messages ~tools:[]
@@ -186,7 +194,7 @@ let test_haiku_5_5_row_reaches_the_wire () =
            | _ -> false
            | exception Invalid_argument _ -> true))
       [ Effort.XHigh; Effort.Max ];
-    (match Llm_provider.Pricing.pricing_for_model_opt model_id with
+    (match Agent_core_test_deps.declared_pricing model_id with
      | None -> fail "Haiku 5.5 tiered pricing is missing"
      | Some (pricing : Llm_provider.Pricing.pricing) ->
        check (float 0.0001) "short-context input rate" 0.1 pricing.input_per_million;
@@ -434,7 +442,7 @@ let test_subscription_models_admit_their_reasoning_efforts () =
        let entry =
          match provider_name with
          | None -> Model_catalog.lookup catalog (Llm_provider.Model_identifiers.Model_id.of_string_exn model_id)
-         | Some provider_name -> Model_catalog.lookup_for_provider catalog ~provider_name
+         | Some provider_name -> lookup_for_provider catalog ~provider_name
              ~model_id:(Llm_provider.Model_identifiers.Model_id.of_string_exn model_id)
        in
        match entry with
@@ -1973,7 +1981,7 @@ let test_deepseek_v4_1_flash_1214_catalog_rows () =
   in
   let lookup provider_name model_id =
     match
-      Model_catalog.lookup_for_provider
+      lookup_for_provider
         catalog
         ~provider_name
         ~model_id:(Llm_provider.Model_identifiers.Model_id.of_string_exn model_id)

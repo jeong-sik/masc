@@ -1471,7 +1471,10 @@ thinking_control_token = "<|provider|>"
                 ~model_id:"EXACT-MODEL"
             with
             | Some caps ->
-              check bool "normalized provider and case-folded model resolve" true caps.supports_tools
+              check bool "normalized provider and case-folded model resolve" true caps.supports_tools;
+              check bool "the provider's own row answers, not the bare one" true
+                (caps.thinking_control_format
+                 = Capabilities.Chat_template_token "<|provider|>")
             | None -> fail "normalized provider and case-folded model must resolve");
            check
              (option reject)
@@ -1490,21 +1493,7 @@ thinking_control_token = "<|provider|>"
                 ~provider:(Llm_provider.Model_catalog.Declared_provider "acme")
                 ~model_id:"exact-model-preview");
            check bool "bare exact lookup does not inherit variants" true
-             (Option.is_none (Capabilities.for_model_id "exact-model-preview"));
-           check
-             (option string)
-             "exact provider/model token resolves"
-             (Some "<|provider|>")
-             (Capabilities.thinking_control_token_for_provider_model_id
-                ~provider_label:"acme"
-                ~model_id:"exact-model");
-           check
-             (option string)
-             "provider token near-miss does not fall back to bare family"
-             None
-             (Capabilities.thinking_control_token_for_provider_model_id
-                ~provider_label:"acme"
-                ~model_id:"exact-model-preview")))
+             (Option.is_none (Capabilities.for_model_id "exact-model-preview"))))
 ;;
 
 let test_catalog_json_entry_all_none_uses_base () =
@@ -2195,13 +2184,6 @@ let no_policy_expected_rejection =
 ;;
 
 let test_anthropic_no_policy_row_resolves_to_absent_wire () =
-  check
-    bool
-    "the fixture id has no declared policy"
-    true
-    (Capabilities.anthropic_thinking_control_for_model_id
-       "agent-core-no-policy-anthropic-fixture"
-     = None);
   let config = no_policy_anthropic_config () in
   check
     (option string)

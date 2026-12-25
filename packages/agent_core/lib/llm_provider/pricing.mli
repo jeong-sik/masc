@@ -33,7 +33,7 @@ type pricing =
     A missing row/rate stays missing across global catalog replacement. *)
 type source
 
-(** The three constructors describe a request that named no cache lifetime
+(** The two constructors describe a request that named no cache lifetime
     ({!Provider_default}); {!with_cache_writes} states another. *)
 
 val of_catalog :
@@ -43,11 +43,6 @@ val of_provider_entry :
   catalog:Model_catalog.t option -> provider:Model_catalog.provider_entry -> source
 (** Preserve the effective selected provider declaration, including its exact
     permission to use bare model rows. Do not re-resolve it from a seed catalog. *)
-
-val of_snapshot :
-  snapshot:Catalog_snapshot.t -> provider:Model_catalog.provider_reference -> source
-(** Preserve the admitted provider authority in this whole selection. Removed
-    aliases cannot recover seed permissions. Exact custom scoped rows survive. *)
 
 val with_cache_writes : cache_write_lifetime -> source -> source
 (** The same authority for a request whose cache writes asked for this
@@ -71,17 +66,6 @@ type cache_price_component =
 type cost_estimate =
   | Estimated of float
   | Incomplete of cache_price_component list
-
-(** Read-only inspection of the price declared by the active model catalog.
-    Request execution uses a captured {!source} instead.
-
-    When [provider] is present, the authoritative scoped row takes precedence;
-    bare rows are consulted only when that provider permits them. Omitting
-    [provider] explicitly requests provider-independent pricing. Provider
-    identity is never inferred from a model id or endpoint. Unknown providers,
-    absent rates and missing cache multipliers remain unknown. *)
-val pricing_for_model_opt
-  : ?provider:Model_catalog.provider_reference -> string -> pricing option
 
 (** Estimate USD cost from an explicit pricing value and provider token usage.
     [cache_writes] applies only when the provider supplied no lifetime detail.

@@ -19,18 +19,6 @@ let with_model_id model_id f =
   | Error _ -> None
 ;;
 
-let anthropic_thinking_control_from_catalog ~catalog model_id =
-  Option.bind catalog (fun catalog ->
-    Option.bind (Model_catalog.lookup catalog model_id) (fun entry ->
-      Option.map anthropic_thinking_control_of_vocab_value
-        entry.Model_catalog.anthropic_thinking_control))
-;;
-
-let anthropic_thinking_control_for_model_id model_id =
-  with_model_id model_id
-    (anthropic_thinking_control_from_catalog ~catalog:(Catalog_snapshot.models (Catalog_snapshot.current ())))
-;;
-
 let anthropic_thinking_control_for_provider_from_catalog ~catalog ~provider model_id =
   Option.bind catalog (fun catalog ->
     Option.bind (Model_catalog.lookup_model_for_provider catalog ~provider ~model_id)
@@ -742,24 +730,6 @@ let request_policy_cache_session_header policy = policy.cache_session_header
 let request_policy_supports_provider_routing_filter policy =
   policy.supports_provider_routing_filter
 
-(* The token is the single source of truth carried by the entry's
-   [Chat_template_token] constructor (the parser validated its exactness), so it
-   is read back through the constructor rather than a sibling field. *)
-let token_of_declared_format format =
-  Option.bind format Capability_vocab.token_of_thinking_control_format
-;;
-
-let thinking_control_token_for_provider_model_id ~provider_label ~model_id =
-  let provider = match Provider_kind.of_canonical_string
-      (String.lowercase_ascii (String.trim provider_label)) with
-    | Some kind -> Model_catalog.Anonymous_wire kind
-    | None -> Model_catalog.Declared_provider provider_label in
-  with_model_id model_id (fun model_id ->
-    Option.bind (Catalog_snapshot.model_catalog_for_provider
-      (Catalog_snapshot.current ()) provider) (fun catalog ->
-        Option.bind (Model_catalog.lookup_for_provider_reference catalog ~provider ~model_id)
-          (fun row -> token_of_declared_format row.Model_catalog.thinking_control_format)))
-;;
 
 (* ── Capability drift detection ────────────────────────── *)
 

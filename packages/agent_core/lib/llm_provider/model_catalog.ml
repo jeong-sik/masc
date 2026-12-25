@@ -1047,10 +1047,3 @@ let model_entries_for_provider t ~provider =
 
 (* Label-only readers do not possess declaration authority. Preserve their
    wire-label protection; capability callers carry the typed reference above. *)
-let lookup_for_provider t ~provider_name ~model_id =
-  let provider =
-    match Provider_kind.of_canonical_string (normalize_label provider_name) with
-    | Some kind -> Anonymous_wire kind
-    | None -> Declared_provider provider_name in
-  lookup_for_provider_reference t ~provider ~model_id
-;;

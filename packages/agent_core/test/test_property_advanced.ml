@@ -217,7 +217,7 @@ let test_pricing_non_negative =
     ~name:"pricing is always non-negative"
     (QCheck.make QCheck.Gen.string_printable ~print:(fun s -> s))
     (fun model_id ->
-       match Llm_provider.Pricing.pricing_for_model_opt model_id with
+       match Agent_core_test_deps.declared_pricing model_id with
        | None -> true
        | Some p -> p.input_per_million >= 0.0 && p.output_per_million >= 0.0)
 ;;

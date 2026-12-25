@@ -1026,6 +1026,7 @@ let execution =
         ; Graphql_mounted_fields.runtime_resolved_query_field
         ; Graphql_mounted_fields.dashboard_shell_field
         ; Graphql_mounted_fields.host_disk_field
+        ; Graphql_keeper_memory_health.health_field
         ; goals_query_field
         ; tasks_query_field
         ; planning_query_field
@@ -1075,6 +1076,7 @@ let execution =
     ~read_first_fields:
       (Graphql_mounted_fields.models_metrics_query_field :: keeper_costs_query_field
        :: Graphql_mounted_fields.board_post_memories_field
+       :: Graphql_keeper_memory_health.fleet_field
        :: Graphql_mounted_fields.world_memory_and_skills_fields.verification_requests_field
        :: runtime_metrics_query_field :: tool_quality_query_field :: tool_series_query_field
        :: (Graphql_mounted_fields.sandboxes_query_fields
@@ -1699,6 +1701,7 @@ let execution =
     @ Graphql_mounted_fields.candle_query_fields
     @ Graphql_mounted_fields.runtime_tools_usage_query_fields
     @ Graphql_mounted_fields.logs_and_keeper_memory_bundle.query_fields
+    @ [ Graphql_keeper_memory_health.health_field; Graphql_keeper_memory_health.fleet_field ]
     @ Graphql_mounted_fields.ops_core_query_fields
     @ Graphql_mounted_fields.lane_addons_bundle.query_fields
     @ Graphql_mounted_fields.merged_activity_query_fields

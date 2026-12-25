@@ -1732,7 +1732,7 @@ let render_world_diff_body ~grid ~(rect : Rect.t) ~(theme : Theme.t)
                 (* The age ladder of the whole fleet when its health is loaded *)
                 (match Observed.to_option k.keeper_memory_health with
                 | Some fleet when bottom - !y >= 10 ->
-                    (match Memory_age_summary.fleet fleet.keepers with
+                    (match Memory_age_summary.fleet fleet with
                     | Some (bins, observed_derived) ->
                         let ladder_r =
                           Rect.make ~x:rect.x ~y:!y ~w:rect.w ~h:4

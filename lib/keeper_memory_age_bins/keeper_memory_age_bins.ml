@@ -86,33 +86,14 @@ let of_first_seen ~now timestamps =
 let count t bin = t.(bin)
 let total t = Array.fold_left ( + ) 0 t
 let add a b = Array.init bin_count (fun k -> a.(k) + b.(k))
-let to_json t = `List (Array.to_list (Array.map (fun n -> `Int n) t))
+let counts t = Array.to_list t
 
-let of_json = function
-  | `List items ->
-    let rec counts acc = function
-      | [] -> Ok (List.rev acc)
-      | `Int n :: rest when n >= 0 -> counts (n :: acc) rest
-      | `Int n :: _ -> Error (Printf.sprintf "age_bins count %d is negative" n)
-      | other :: _ ->
-        Error
-          (Printf.sprintf
-             "age_bins count must be an int, got %s"
-             (Yojson.Safe.to_string other))
-    in
-    (match counts [] items with
-     | Error err -> Error err
-     | Ok counts when List.length counts = bin_count -> Ok (Array.of_list counts)
-     | Ok counts ->
-       Error
-         (Printf.sprintf
-            "age_bins must hold %d counts, got %d"
-            bin_count
-            (List.length counts)))
-  | other ->
-    Error
-      (Printf.sprintf
-         "expected age_bins array of %d counts, got %s"
-         bin_count
-         (Yojson.Safe.to_string other))
+let of_counts counts =
+  let given = List.length counts in
+  if given <> bin_count
+  then Error (Printf.sprintf "expected %d age bin counts, got %d" bin_count given)
+  else (
+    match List.find_opt (fun n -> n < 0) counts with
+    | Some n -> Error (Printf.sprintf "age bin count %d is negative" n)
+    | None -> Ok (Array.of_list counts))
 ;;

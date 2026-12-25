@@ -250,25 +250,6 @@ let add_routes ~sw ~clock router =
            | Ok (Some status) ->
              Http.Response.json_value ~request:req
                (`Assoc [ "owner", Server_workspace_memory_curator.Status.to_json status ]) reqd)
-  |> Server_route.get Server_route.Ready_read_signed_in "/api/v1/dashboard/keeper-memory-health" (fun state req reqd ->
-         let base_path = (Mcp_server.workspace_config state).base_path in
-         (* [?keeper=] answers that Keeper's row alone, so a reader told that
-            one Keeper's row moved reads that row instead of the fleet. *)
-         match Option.map String.trim (Server_utils.query_param req "keeper") with
-         | None ->
-           Http.Response.json_value_of_work ~request:req
-             (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
-                `OK, Keeper_memory_health.(read_fleet ~base_path |> fleet_to_json)))
-             reqd
-         | Some "" ->
-           respond_json_value_with_cors ~status:`Bad_request req reqd
-             (`Assoc [ "error", `String "keeper is empty" ])
-         | Some keeper ->
-           Http.Response.json_value ~compress:true ~request:req
-             (Pool_work.submit
-                (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
-                   Keeper_memory_health.(read_row ~base_path ~keeper |> row_to_json))))
-             reqd)
   |> Server_routes_http_routes_keeper_gate.add_routes
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/dashboard/schedule/prune" (fun state operator_name request reqd ->
            let config = Mcp_server.workspace_config state in

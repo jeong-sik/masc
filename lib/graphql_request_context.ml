@@ -167,6 +167,7 @@ type live_ctx = {
     Verification_requests_page.question -> (Verification_requests_page.page, string) result;
   runtime_metrics : unit -> float * Model_inference_metrics.runtime_history;
   board_post_memories : unit -> (Graphql_board_post_memories.t, string) result;
+  keeper_memory_health : unit -> Keeper_memory_health.row list;
   entity_edge_resolutions : int ref;
   response_cache_stamps : backing_cache_stamp list ref;
   response_cache_taint : bool ref;
@@ -271,6 +272,13 @@ let make_live_ctx ~(config : Workspace_utils.config) ~caller ~sources =
           Domain_pool_ref.submit_cpu_or_inline ~name:"Graphql_api.board_post_memories" (fun () ->
             Graphql_board_post_memories.read ~base_path:config.base_path
               ~reads_keeper:sources.reads_keeper ~reader:sources.board_reader));
+      keeper_memory_health =
+        answer_each_once (fun () ->
+          Domain_pool_ref.submit_cpu_or_inline ~name:"Graphql_api.keeper_memory_health"
+            (fun () -> Keeper_memory_health.read_fleet ~base_path:config.base_path)
+          (* The names come from the read itself, so each is judged after it. *)
+          |> List.filter (fun (row : Keeper_memory_health.row) ->
+            sources.reads_keeper row.health.keeper_id));
       entity_edge_resolutions;
       response_cache_stamps;
       response_cache_taint;

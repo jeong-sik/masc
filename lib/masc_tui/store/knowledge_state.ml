@@ -266,7 +266,7 @@ type t = {
     Wire_keeper_memory.keeper_memory_facts Observed.t String_map.t;
   keeper_memory_activity :
     Wire_keeper_memory.keeper_memory_activity Observed.t String_map.t;
-  keeper_memory_health : Wire_keeper_memory_health.keeper_memory_health_fleet Observed.t;
+  keeper_memory_health : Wire_keeper_memory_health.keeper_memory_health_row list Observed.t;
   memory_subview : memory_subview;
   keeper_memory_subview : keeper_memory_subview;
   memory_health_keeper :

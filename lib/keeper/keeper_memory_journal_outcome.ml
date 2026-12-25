@@ -249,11 +249,3 @@ let within ~now points =
          at >= first && at <= last)
       points
 ;;
-
-let facts_by_hour_to_json points =
-  `List
-    (List.map
-       (fun point ->
-          `Assoc [ "recorded_at", `Float point.recorded_at; "facts", `Int point.facts ])
-       points)
-;;

@@ -146,6 +146,8 @@ type live_ctx = {
     Verification_requests_page.question -> (Verification_requests_page.page, string) result;
   runtime_metrics : unit -> float * Model_inference_metrics.runtime_history;
   board_post_memories : unit -> (Graphql_board_post_memories.t, string) result;
+  (* The Keepers the caller may read. *)
+  keeper_memory_health : unit -> Keeper_memory_health.row list;
   entity_edge_resolutions : int ref;
   response_cache_stamps : backing_cache_stamp list ref;
   response_cache_taint : bool ref;

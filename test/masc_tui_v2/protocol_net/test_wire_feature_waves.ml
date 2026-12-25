@@ -1488,18 +1488,7 @@ let test_wave3_live_wire_codecs () =
        (Wire_infra.decode_git_diff
           (parse_json {|{ "has_changes": true, "unified": [], "no_hunk_change": { "kind": "mode_changed", "old_mode": "100644" } }|})));
 
-  (* Surface 4: Memory Health, Ledger, Context, Facts Tree, Journal *)
-  let mhf =
-    expect_ok "decode_keeper_memory_health_fleet"
-      (Wire_keeper_memory_health.decode_keeper_memory_health_fleet
-         (parse_json {|{ "schema": "keeper.memory_os.current_health.v19", "generated_at": 1795254000.0, "keepers": [{ "keeper_id": "alpha", "revision": 5, "updated_at": 1795254000.0, "facts": 30, "observed_facts": 20, "derived_facts": 10, "support_invalidations": 1, "snapshot_bytes": 4096, "added": 2, "removed": 0, "snapshot_present": true, "age_bins": null, "facts_by_hour": [], "librarian_failures": 0, "vision_ingest_errors": 0, "read_error": null, "source_revision": 1, "source_facts": 3, "source_invalidations": 0, "source_snapshot_bytes": 512, "source_snapshot_present": true, "source_read_error": null, "alerts": [{ "severity": "warn", "code": "stale_digest", "target": "alpha", "label": "Stale", "message": "digest lag" }] }] }|}))
-  in
-  let total_facts, _, total_alerts, warn_alerts, _ =
-    Wire_keeper_memory_health.memory_health_fleet_totals mhf
-  in
-  Alcotest.(check int) "fleet memory total_facts" 30 total_facts;
-  Alcotest.(check int) "fleet memory total_alerts" 1 total_alerts;
-  Alcotest.(check int) "fleet memory warn_alerts" 1 warn_alerts;
+  (* Surface 4: Memory Ledger, Context, Facts Tree, Journal *)
   let wml =
     expect_ok "decode_workspace_memory_ledger"
       (Wire_workspace_memory.decode_workspace_memory_ledger

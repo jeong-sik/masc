@@ -1332,8 +1332,8 @@ let test_memory_age_ladder_math_and_keymap_bindings () =
   (* 2. Counts by colour *)
   let bins =
     match
-      Keeper_memory_age_bins.of_json
-        (`List (List.init Keeper_memory_age_bins.bin_count (fun i -> `Int (i + 1))))
+      Keeper_memory_age_bins.of_counts
+        (List.init Keeper_memory_age_bins.bin_count (fun i -> i + 1))
     with
     | Ok bins -> bins
     | Error detail -> Alcotest.fail detail

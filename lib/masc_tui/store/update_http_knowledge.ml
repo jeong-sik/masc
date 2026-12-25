@@ -773,7 +773,7 @@ let keeper_memory_activity ~now
             err m)
 
 let keeper_memory_health ~now
-    (result : (Wire_keeper_memory_health.keeper_memory_health_fleet, Msg.http_error) result)
+    (result : (Wire_keeper_memory_health.keeper_memory_health_row list, Msg.http_error) result)
     (m : Model.t) =
   match result with
   | Ok fleet ->

@@ -68,8 +68,8 @@ status: reference
   - Each Board write accepts optional `"expected_workspace": {"base_path": "...", "masc_root": "..."}` using the canonical paths observed in `/health`. Invalid or mismatched identities return 400 before a write, including comment votes. The route consumes this precondition before dispatching the Board tool; omitting it preserves the authenticated write behavior.
 - `GET /graphql?query=...` (`Query.wikiIndex`, `Query.wikiPage`, `Query.publishedArtifacts`), `POST /api/v1/attachments`, `GET /api/v1/attachments/<id>` (plus `/meta`, `/rendition`, `/pages/<page>`, `/rendition.pdf`, `/text`)
   - workspace wiki pages, published artifacts, and typed workspace attachments; 9-format documents (`pdf`, `hwp`, `hwpx`, `doc`, `docx`, `xls`, `xlsx`, `ppt`, `pptx`) render through the isolated `masc-document-renderer:latest` container (`masc document-renderer-setup`) with cached page PNGs, normalized PDF, and extracted Markdown text (`builtin.document_text` Keeper reader; PDF text uses the builtin PDF reader)
-- `GET /graphql?query=...` (`Query.worldMemory`), `GET /api/v1/memory/diff`, `GET /api/v1/dashboard/keeper-memory-health`
-  - world memory graph/claims (with typed `edges` and Pele compound clusters), temporal memory diffs, and per-Keeper memory health
+- `GET /graphql?query=...` (`Query.worldMemory`, `Query.keeperMemoryHealthFleet`, `Query.keeperMemoryHealth`), `GET /api/v1/memory/diff`
+  - world memory graph/claims (with typed `edges` and Pele compound clusters), the memory health of the Keepers the caller may read, and temporal memory diffs
 - `GET /graphql?query=...` (`Query.keeperMemoryFacts`, `Query.keeperMemoryJournal`, `Query.keeperMemoryOsInternals`, `Query.keeperPersonalMemory`)
   - per-Keeper facts (`merged_from` provenance), journal, OS internals, and personal Memory, each a private read of that Keeper (personal Memory is also never kept in the browser cache)
 - `GET /graphql?query=...` (`Query.keeperToolApprovals`)

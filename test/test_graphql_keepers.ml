@@ -933,6 +933,8 @@ let test_other_roots_execute_on_the_pool () =
     ; "scheduledAutomation { __typename ... on ScheduledAutomationPage { requestCount } }"
     ; "worldMemory { state indexCount claims { claimId claim facets proposals { keeperId } } writers { errorCount } }"
     ; "runtimeResolved { runtimes { runtimeId credentialState } lanes { laneId runtimeIds } exactLanes { __typename } assignments { keeper resolved { __typename } } }"
+    ; "keeperMemoryHealthFleet { keeperName ageBins factsByHour { facts } alerts { code } }"
+    ; "keeperMemoryHealth(keeper: \"alpha\") { keeperName ageBins factsByHour { facts } alerts { code } }"
     ]
   in
   let answers () =
@@ -966,15 +968,17 @@ let test_other_roots_execute_on_the_pool () =
           (domain <> caller))
     roots answered
 
-let graphql_pool_jobs () =
+let pool_jobs name =
   let open Yojson.Safe.Util in
   let lanes = Pool_wait.to_json () in
   [ "read"; "background" ]
   |> List.concat_map (fun lane ->
     lanes |> member lane |> member "by_name" |> to_list)
   |> List.filter (fun job ->
-    String.equal "Graphql_api.execute" (job |> member "name" |> to_string))
+    String.equal name (job |> member "name" |> to_string))
   |> List.fold_left (fun total job -> total + (job |> member "count" |> to_int)) 0
+
+let graphql_pool_jobs () = pool_jobs "Graphql_api.execute"
 
 (* [modelsMetrics] may wait for a read that other callers share, so the
    request's own fiber makes it, once, and the pool job renders what it
@@ -1083,6 +1087,33 @@ let test_models_metrics_are_read_before_the_pool_job () =
     (Yojson.Safe.to_string spread);
   read_by_caller "a fragment" [ 60 ] read_on;
   Alcotest.(check int) "a root in a fragment stays with the caller" 0 jobs
+
+(* The first read of a Keeper's Memory health parses its stores. The request's
+   own fiber has that done for the whole fleet, once, and the job that answers
+   takes the rows from there. *)
+let test_memory_health_is_read_before_the_pool_job () =
+  with_workspace_env @@ fun ~env ~base_path ~config ->
+  seed_persisted_keeper ~base_path ~config "alpha";
+  let answer () =
+    let json =
+      exec_ok ~config ~reads_keeper:(fun _ -> true)
+        "{ first: keeperMemoryHealthFleet { keeperName facts } \
+         second: keeperMemoryHealthFleet { keeperName alerts { code } } }"
+    in
+    Alcotest.(check (list string)) "no GraphQL errors" [] (error_messages json);
+    Yojson.Safe.to_string json
+  in
+  let expected = answer () in
+  Eio.Switch.run @@ fun sw ->
+  Domain_pool_ref.set
+    (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+  Fun.protect ~finally:Domain_pool_ref.clear_for_tests @@ fun () ->
+  let reads = pool_jobs "Graphql_api.keeper_memory_health" in
+  let answers = graphql_pool_jobs () in
+  Alcotest.(check string) "a worker gives the same answer" expected (answer ());
+  Alcotest.(check int) "the fleet is read once" 1
+    (pool_jobs "Graphql_api.keeper_memory_health" - reads);
+  Alcotest.(check int) "one job makes the answer" 1 (graphql_pool_jobs () - answers)
 
 let test_keeper_context_observation_measured_estimated_and_missing () =
   with_workspace @@ fun ~base_path ~config ->
@@ -1813,6 +1844,8 @@ let () =
             `Quick test_keeper_queries_execute_on_the_pool
         ; Alcotest.test_case "modelsMetrics is read before its pool job"
             `Quick test_models_metrics_are_read_before_the_pool_job
+        ; Alcotest.test_case "keeperMemoryHealthFleet is read before its pool job"
+            `Quick test_memory_health_is_read_before_the_pool_job
         ; Alcotest.test_case "the fleet and the costs are read before their pool job"
             `Quick test_the_fleet_and_the_costs_are_read_before_the_pool_job
         ; Alcotest.test_case "the other pool roots execute on the pool"

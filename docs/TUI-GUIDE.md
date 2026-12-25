@@ -413,9 +413,9 @@ Four 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
      use `Home` to jump to top) and **Temporal Diff Scrubber** (`w` cycles
      `24h` → `7d` → `30d`, `m` toggles World vs Keeper scope, `Enter` dives
      into `rev A..B` revision diff).
-   - **Health & Ledger**: fleet Keeper memory health
-     (`GET /api/v1/dashboard/keeper-memory-health`) and workspace memory ledger
-     (`Query.workspaceMemoryLedger` via `GET /graphql`).
+   - **Health & Ledger**: memory health of every Keeper you may read
+     (`Query.keeperMemoryHealthFleet` via `GET /graphql`) and workspace memory
+     ledger (`Query.workspaceMemoryLedger` via `GET /graphql`).
    - **Context**: workspace-wide ordinary & source-bound memory context summary
      (`Query.workspaceMemoryContext` via `GET /graphql`).
 
@@ -493,7 +493,7 @@ or `c` straight into Chat), the top sub-tab bar syncs to all **6 Keeper tabs**
    Temporal Diff `[w]`, **Memory Flow** Braille chart where `[M]` toggles
    between `Flow ▲/▼` and `Net Total`,
    **Retrieval Heat** stacked bar, Librarian recovery `[a]`/`[A]`), **Health**
-   (`/api/v1/dashboard/keeper-memory-health?keeper=<name>`), **Facts Tree**
+   (`Query.keeperMemoryHealth`), **Facts Tree**
    (`/api/v1/keepers/:name/memory-facts` with `Enter` category expand/collapse),
    and **Journal** (`/api/v1/keepers/:name/memory-journal?limit=50&activity=1`).
 4. **Work & Sandbox** (`Keeper_work_sandbox`): split overview combining Keeper's

@@ -2324,6 +2324,33 @@ let test_memory_health_os_read_errors () =
   assert_contains ~label:"failed request carries its own reason" ~needle:"malformed OS response"
     (health_lines (Error (Msg.Decode_error "malformed OS response")))
 
+(* What the graph answers for a Keeper the reader may not read. *)
+let test_memory_health_refusals_say_why () =
+  let keeper = "alpha" in
+  let refusal = "caller is not authorized for this Keeper" in
+  let refused = Error (Msg.Http_error { status = 403; body = refusal; api_error = None }) in
+  let pane reply lines_of =
+    let model = Model.initial ~auth_session:Rbac.admin_session () in
+    let knowledge =
+      model.knowledge
+      |> Knowledge_memory_store.set_keeper_memory_subview Kmem_health
+      |> Knowledge_memory_store.cycle_memory_subview
+    in
+    let model, _ =
+      Update.step ~now:Clock.Mono.zero { model with knowledge }
+        (Msg.Http_reply { epoch = model.epoch; reply })
+    in
+    lines_of model.knowledge
+    |> List.map (fun (l : Detail_text.styled_line) -> l.text)
+    |> String.concat "\n"
+  in
+  assert_contains ~label:"one Keeper's health" ~needle:refusal
+    (pane (Msg.Reply_memory_health_keeper { keeper; result = refused })
+       (Memory_detail_lines.keeper_memory_subview_lines ~width:120 ~name:keeper));
+  assert_contains ~label:"the fleet's health" ~needle:refusal
+    (pane (Msg.Reply_keeper_memory_health refused)
+       (Memory_detail_lines.knowledge_memory_subview_lines ~width:120))
+
 let test_memory_diff_viewport_skip_multi_row_selection () =
   let skip = Masc_tui_screens_core.Memory_explorer.diff_viewport_skip in
   (* Selected 3-row block [30..32] starts past avail_h=12 when scroll=15:
@@ -2725,6 +2752,8 @@ let () =
             `Quick test_memory_activity_journal_window;
           Alcotest.test_case "Memory Health carries read failure details"
             `Quick test_memory_health_os_read_errors;
+          Alcotest.test_case "Memory Health says why a read was refused"
+            `Quick test_memory_health_refusals_say_why;
           Alcotest.test_case
             "diff_viewport_skip keeps multi-row selection inside visible slice"
             `Quick test_memory_diff_viewport_skip_multi_row_selection;

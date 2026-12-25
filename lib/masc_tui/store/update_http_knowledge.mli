@@ -141,7 +141,7 @@ val keeper_memory_activity :
 
 val keeper_memory_health :
   now:Clock.Mono.t ->
-  (Wire_keeper_memory_health.keeper_memory_health_fleet, Msg.http_error) result ->
+  (Wire_keeper_memory_health.keeper_memory_health_row list, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 

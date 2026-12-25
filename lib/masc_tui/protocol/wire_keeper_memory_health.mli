@@ -1,17 +1,24 @@
 (** Keeper memory health wire codecs: one row per Keeper and the fleet totals. *)
 
 val keeper_memory_health_path : ?keeper:string -> unit -> string
+(** GraphQL [Query.keeperMemoryHealth] of [keeper], or
+    [Query.keeperMemoryHealthFleet] without one. *)
 
-(** {1 Fleet Keeper Memory Health ([/api/v1/dashboard/keeper-memory-health])} *)
+type memory_health_alert_code = Keeper_memory_health_graphql_t.alert_code =
+  | Snapshot_read_error
+  | Commit_log_rows_skipped
+  | Source_snapshot_read_error
+  | Librarian_failures
+  | Librarian_starvation
+  | Vision_ingest_errors
 
-type memory_health_alert_severity =
+type memory_health_alert_severity = Keeper_memory_health_graphql_t.alert_severity =
   | Alert_warn
   | Alert_error
 
-type memory_health_alert = {
-  code : string;
+type memory_health_alert = Keeper_memory_health_graphql_t.alert = {
+  code : memory_health_alert_code;
   severity : memory_health_alert_severity;
-  target : string;
   label : string;
   message : string;
 }
@@ -19,7 +26,6 @@ type memory_health_alert = {
 type keeper_memory_health_row = {
   keeper_id : string;
   revision : int;
-  updated_at_unix : float option;
   facts : int;
   observed_facts : int;
   derived_facts : int;
@@ -33,30 +39,24 @@ type keeper_memory_health_row = {
   librarian_failures : int;
   vision_ingest_errors : int;
   read_error : string option;
-  source_revision : int;
   source_facts : int;
   source_invalidations : int;
-  source_snapshot_bytes : int;
-  source_snapshot_present : bool;
   source_read_error : string option;
   alerts : memory_health_alert list;
 }
 
-type keeper_memory_health_fleet = {
-  schema : string;
-  generated_at_unix : float;
-  keepers : keeper_memory_health_row list;
-}
+val memory_health_alert_code_to_string : memory_health_alert_code -> string
 
 val memory_health_alert_severity_to_string :
   memory_health_alert_severity -> string
 
 val memory_health_fleet_totals :
-  keeper_memory_health_fleet -> int * int * int * int * int
+  keeper_memory_health_row list -> int * int * int * int * int
 (** Returns [(total_facts, total_invalidations, total_alerts, warn_alerts, error_alerts)]. *)
 
 val decode_keeper_memory_health_fleet :
-  Yojson.Safe.t -> (keeper_memory_health_fleet, string) result
+  Yojson.Safe.t -> (keeper_memory_health_row list, string) result
 
 val decode_keeper_memory_health_single :
   Yojson.Safe.t -> (keeper_memory_health_row option, string) result
+(** [None] when the fleet has no Keeper of the asked name. *)

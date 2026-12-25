@@ -81,9 +81,9 @@ let test_the_bins_add_up_to_the_facts () =
     (Age_bins.total (Age_bins.add bins bins))
 ;;
 
-let test_json_roundtrip () =
+let test_the_counts_read_back () =
   let bins = Age_bins.of_first_seen ~now [ now; now -. (3.0 *. hour); now -. (40.0 *. day) ] in
-  match Age_bins.of_json (Age_bins.to_json bins) with
+  match Age_bins.of_counts (Age_bins.counts bins) with
   | Error err -> Alcotest.fail err
   | Ok decoded ->
     List.iter
@@ -93,22 +93,17 @@ let test_json_roundtrip () =
       Age_bins.bins
 ;;
 
-let counts n value = `List (List.init n (fun _ -> `Int value))
-
-let test_json_rejects_every_other_shape () =
+let test_other_lists_are_no_ladder () =
+  let zeros n = List.init n (fun _ -> 0) in
   List.iter
-    (fun (label, json) ->
-      Alcotest.(check bool) label true (Result.is_error (Age_bins.of_json json)))
-    [ ( "the four-key object"
-      , `Assoc [ "under_hour", `Int 1; "under_day", `Int 2; "under_week", `Int 3; "older", `Int 4 ] )
-    ; "23 counts", counts 23 0
-    ; "25 counts", counts 25 0
-    ; "no counts", `List []
-    ; "a negative count", `List (`Int (-1) :: List.init 23 (fun _ -> `Int 0))
-    ; "a float count", `List (`Float 1.0 :: List.init 23 (fun _ -> `Int 0))
-    ; "null", `Null
+    (fun (label, counts) ->
+      Alcotest.(check bool) label true (Result.is_error (Age_bins.of_counts counts)))
+    [ "23 counts", zeros 23
+    ; "25 counts", zeros 25
+    ; "no counts", []
+    ; "a negative count", -1 :: zeros 23
     ];
-  Alcotest.(check bool) "24 zero counts" true (Result.is_ok (Age_bins.of_json (counts 24 0)))
+  Alcotest.(check bool) "24 zero counts" true (Result.is_ok (Age_bins.of_counts (zeros 24)))
 ;;
 
 let () =
@@ -121,9 +116,8 @@ let () =
             test_the_bins_between_two_edges_are_equal_log_steps
         ; Alcotest.test_case "the edge words are the edges" `Quick test_the_edge_words_are_the_edges
         ; Alcotest.test_case "the bins add up to the facts" `Quick test_the_bins_add_up_to_the_facts
-        ; Alcotest.test_case "json roundtrip" `Quick test_json_roundtrip
-        ; Alcotest.test_case "json rejects every other shape" `Quick
-            test_json_rejects_every_other_shape
+        ; Alcotest.test_case "the counts read back" `Quick test_the_counts_read_back
+        ; Alcotest.test_case "other lists are no ladder" `Quick test_other_lists_are_no_ladder
         ] )
     ]
 ;;

@@ -104,7 +104,7 @@ val apply_keeper_memory_facts :
   Knowledge_state.t ->
   Knowledge_state.t
 val apply_keeper_memory_health :
-  observed_at:Clock.Mono.t -> Wire_keeper_memory_health.keeper_memory_health_fleet -> Knowledge_state.t -> Knowledge_state.t
+  observed_at:Clock.Mono.t -> Wire_keeper_memory_health.keeper_memory_health_row list -> Knowledge_state.t -> Knowledge_state.t
 val fail_keeper_memory_health :
   reason:string -> retryable:bool -> at:Clock.Mono.t -> Knowledge_state.t -> Knowledge_state.t
 val record_memory_act_answer :

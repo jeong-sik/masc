@@ -120,7 +120,7 @@ let test_keeper_efficiency_wire () =
           (parse_json {|{"data":null,"errors":[{"message":"forbidden"}]}|}))
       : string)
 
-let test_keeper_memory_facts_activity_and_health_decoders () =
+let test_keeper_memory_facts_and_activity_decoders () =
   (* 1. Endpoint builders *)
   Alcotest.(check string) "memory-facts path"
     "/api/v1/keepers/e-masc-leader/memory-facts"
@@ -128,12 +128,6 @@ let test_keeper_memory_facts_activity_and_health_decoders () =
   Alcotest.(check string) "memory-activity path"
     "/api/v1/keepers/e-masc-leader/memory-journal?activity=1&limit=50"
     (Wire_keeper_memory.keeper_memory_activity_path ~keeper:"e-masc-leader" ());
-  Alcotest.(check string) "memory-health fleet path"
-    "/api/v1/dashboard/keeper-memory-health"
-    (Wire_keeper_memory_health.keeper_memory_health_path ());
-  Alcotest.(check string) "memory-health scoped path"
-    "/api/v1/dashboard/keeper-memory-health?keeper=alpha%201"
-    (Wire_keeper_memory_health.keeper_memory_health_path ~keeper:"alpha 1" ());
 
   (* 2. decode_keeper_memory_facts: present + observed/board/derived + retrieval + source_bound *)
   let facts_json =
@@ -416,118 +410,6 @@ let test_keeper_memory_facts_activity_and_health_decoders () =
        (Wire_keeper_memory.decode_keeper_memory_facts
           (parse_json
              {|{"keeper":"alpha","ordinary":{"present":true,"revision":1,"snapshot_sha256":"aa","updated_at":1.0,"facts":[]},"source_bound":{"present":false},"events_unreadable_lines":0,"events_read_error":null}|}))
-      : string);
-
-  (* 4. decode_keeper_memory_health_fleet (v19): age_bins + facts_by_hour + strict rejections *)
-  let bins_24_str =
-    "[" ^ String.concat "," (List.init 24 (fun i -> string_of_int i)) ^ "]"
-  in
-  let health_json =
-    parse_json
-      (Printf.sprintf
-         {|{
-           "schema": "keeper.memory_os.current_health.v19",
-           "generated_at": 1795252099.0,
-           "keepers": [
-             {
-               "keeper_id": "alpha",
-               "revision": 12,
-               "updated_at": 1795252000.0,
-               "facts": 276,
-               "observed_facts": 200,
-               "derived_facts": 76,
-               "support_invalidations": 1,
-               "snapshot_bytes": 40960,
-               "added": 14,
-               "removed": 3,
-               "snapshot_present": true,
-               "age_bins": %s,
-               "facts_by_hour": [
-                 {"recorded_at": 1795240000.0, "facts": 265},
-                 {"recorded_at": 1795252000.0, "facts": 276}
-               ],
-               "librarian_failures": 0,
-               "vision_ingest_errors": 0,
-               "read_error": null,
-               "source_revision": 3,
-               "source_facts": 5,
-               "source_invalidations": 0,
-               "source_snapshot_bytes": 1024,
-               "source_snapshot_present": true,
-               "source_read_error": null,
-               "alerts": [
-                 {"code": "stale_derivation", "severity": "warn", "target": "alpha", "label": "Stale", "message": "1 invalidated"}
-               ]
-             },
-             {
-               "keeper_id": "beta",
-               "revision": 0,
-               "updated_at": null,
-               "facts": 0,
-               "observed_facts": 0,
-               "derived_facts": 0,
-               "support_invalidations": 0,
-               "snapshot_bytes": 0,
-               "added": 0,
-               "removed": 0,
-               "snapshot_present": false,
-               "age_bins": null,
-               "facts_by_hour": [],
-               "librarian_failures": 0,
-               "vision_ingest_errors": 0,
-               "read_error": null,
-               "source_revision": 0,
-               "source_facts": 0,
-               "source_invalidations": 0,
-               "source_snapshot_bytes": 0,
-               "source_snapshot_present": false,
-               "source_read_error": null,
-               "alerts": []
-             }
-           ]
-         }|}
-         bins_24_str)
-  in
-  let fleet = expect_ok "memory health v19" (Wire_keeper_memory_health.decode_keeper_memory_health_fleet health_json) in
-  Alcotest.(check int) "2 health rows" 2 (List.length fleet.keepers);
-  let h0 = List.nth fleet.keepers 0 in
-  let h1 = List.nth fleet.keepers 1 in
-  Alcotest.(check int) "alpha facts" 276 h0.facts;
-  Alcotest.(check int) "alpha source_facts" 5 h0.source_facts;
-  Alcotest.(check int) "alpha facts_by_hour len" 2 (List.length h0.facts_by_hour);
-  (match h0.age_bins with
-  | Some bins ->
-      Alcotest.(check int) "facts of 30 days or older" 23
-        (Keeper_memory_age_bins.count bins
-           (Keeper_memory_age_bins.edge_bin Keeper_memory_age_bins.Month))
-  | None -> Alcotest.fail "expected Some age_bins");
-  Alcotest.(check bool) "beta absent age_bins is None" true (Option.is_none h1.age_bins);
-  ignore
-    (expect_err "reject wrong health schema"
-       (Wire_keeper_memory_health.decode_keeper_memory_health_fleet
-          (parse_json {|{"schema":"keeper.memory_os.current_health.v18","generated_at":1.0,"keepers":[]}|}))
-      : string);
-  ignore
-    (expect_err "reject missing v19 source_* fields on health row"
-       (Wire_keeper_memory_health.decode_keeper_memory_health_fleet
-          (parse_json
-             (Printf.sprintf
-                {|{"schema":"keeper.memory_os.current_health.v19","generated_at":1.0,"keepers":[{"keeper_id":"a","revision":1,"updated_at":1.0,"facts":1,"observed_facts":1,"derived_facts":0,"support_invalidations":0,"snapshot_bytes":10,"added":0,"removed":0,"snapshot_present":true,"age_bins":%s,"facts_by_hour":[],"librarian_failures":0,"vision_ingest_errors":0,"read_error":null,"alerts":[]}]}|}
-                bins_24_str)))
-      : string);
-  ignore
-    (expect_err "reject blank source_read_error on health row"
-       (Wire_keeper_memory_health.decode_keeper_memory_health_fleet
-          (parse_json
-             (Printf.sprintf
-                {|{"schema":"keeper.memory_os.current_health.v19","generated_at":1.0,"keepers":[{"keeper_id":"a","revision":1,"updated_at":1.0,"facts":1,"observed_facts":1,"derived_facts":0,"support_invalidations":0,"snapshot_bytes":10,"added":0,"removed":0,"snapshot_present":true,"age_bins":%s,"facts_by_hour":[],"librarian_failures":0,"vision_ingest_errors":0,"read_error":null,"source_revision":0,"source_facts":0,"source_invalidations":0,"source_snapshot_bytes":0,"source_snapshot_present":false,"source_read_error":"   ","alerts":[]}]}|}
-                bins_24_str)))
-      : string);
-  ignore
-    (expect_err "reject 23-element age_bins"
-       (Wire_keeper_memory_health.decode_keeper_memory_health_fleet
-          (parse_json
-             {|{"schema":"keeper.memory_os.current_health.v19","generated_at":1.0,"keepers":[{"keeper_id":"a","revision":1,"updated_at":1.0,"facts":1,"observed_facts":1,"derived_facts":0,"support_invalidations":0,"snapshot_bytes":10,"added":0,"removed":0,"snapshot_present":true,"age_bins":[0,0,0],"facts_by_hour":[],"librarian_failures":0,"vision_ingest_errors":0,"read_error":null,"source_revision":0,"source_facts":0,"source_invalidations":0,"source_snapshot_bytes":0,"source_snapshot_present":false,"source_read_error":null,"alerts":[]}]}|}))
       : string)
 
 let test_keeper_turn_records_wire () =
@@ -1064,8 +946,8 @@ let suites =
   [ ( "keeper_detail"
     , [ Alcotest.test_case "keeper_efficiency_wire" `Quick
             test_keeper_efficiency_wire
-      ; Alcotest.test_case "Keeper memory facts, activity (8 kinds) & v19 health fleet codecs" `Quick
-            test_keeper_memory_facts_activity_and_health_decoders
+      ; Alcotest.test_case "Keeper memory facts & activity (8 kinds) codecs" `Quick
+            test_keeper_memory_facts_and_activity_decoders
       ; Alcotest.test_case "Keeper waiting inventory wire" `Quick
             test_keeper_waiting_inventory_wire
       ; Alcotest.test_case "Keeper tool stats wire" `Quick

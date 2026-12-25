@@ -5,7 +5,6 @@
     - [Query.keeperMemoryJournal] (backing [/api/v1/keepers/:k/memory-journal])
     - [Query.keeperMemoryOsInternals] (backing [/api/v1/keepers/:k/memory-os-internals])
     - [Query.keeperPersonalMemory] (backing [/api/v1/keepers/:k/memory/personal])
-    - [Query.keeperMemoryHealth] (backing [/api/v1/dashboard/keeper-memory-health])
 
     Polymorphic in ['ctx] so this module never depends on {!Graphql_api} or
     [masc.server]. Disk reads run on the pool. [Query.keeperSandboxLogs]
@@ -15,8 +14,8 @@
     The readings themselves live beside their stores
     ({!Keeper_memory_facts}, {!Keeper_memory_journal},
     {!Keeper_memory_internals}, {!Keeper_personal_memory},
-    {!Keeper_memory_health}, {!Keeper_sandbox_control.logs}); the REST routes
-    print the same values as JSON. *)
+    {!Keeper_sandbox_control.logs}); the REST routes print the same values as
+    JSON. *)
 
 type authorized =
   { config : Workspace.config
@@ -27,13 +26,12 @@ type authorized =
 
 type 'ctx bundle =
   { query_fields : ('ctx, unit) Gql_field_error.Schema.field list
-        (** The seven fields, in the order above. *)
+        (** The six fields, in the order above. *)
   ; pool_fields : ('ctx, unit) Gql_field_error.Schema.field list
         (** The ones for {!Graphql_execution.create}'s [pool_fields]: every
             field below them takes its value from what the root read.
-            [keeperSandboxLogs] starts processes on the main domain's switch,
-            and [keeperMemoryHealth] reads every Keeper's memory in a CPU job
-            of its own. *)
+            [keeperSandboxLogs] is not one: it starts processes on the main
+            domain's switch. *)
   }
 
 val make_bundle :

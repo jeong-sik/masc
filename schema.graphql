@@ -3159,41 +3159,8 @@ type KeeperMemoryFoldedHistory {
 }
 
 type KeeperMemoryHealth {
-  schema: String!
-  generatedAt: Float!
-  keepers: [KeeperMemoryHealthRow!]!
-  keeper: KeeperMemoryHealthRow
-  totals: KeeperMemoryHealthTotals!
-  alertSummary: KeeperMemoryHealthAlertSummary!
-}
-
-type KeeperMemoryHealthAlert {
-  code: String!
-  severity: KeeperMemoryHealthAlertSeverity!
-  target: String!
-  label: String!
-  message: String!
-}
-
-enum KeeperMemoryHealthAlertSeverity {
-  WARN
-  ERROR
-}
-
-type KeeperMemoryHealthAlertSummary {
-  totalAlerts: Int!
-  warnAlerts: Int!
-  errorAlerts: Int!
-  keepersWithAlerts: Int!
-  snapshotReadErrorKeepers: Int!
-  sourceSnapshotReadErrorKeepers: Int!
-  librarianStarvingKeepers: Int!
-}
-
-type KeeperMemoryHealthRow {
-  keeperId: String!
+  keeperName: String!
   revision: Int!
-  updatedAt: Float
   facts: Int!
   observedFacts: Int!
   derivedFacts: Int!
@@ -3204,36 +3171,34 @@ type KeeperMemoryHealthRow {
   snapshotPresent: Boolean!
   ageBins: [Int!]
   factsByHour: [KeeperMemoryFactsAtHour!]!
-  writerKind: String!
-  writerJson: String!
   librarianFailures: Int!
   visionIngestErrors: Int!
-  visionIngestErrorReasons: [KeeperMemoryVisionErrorReason!]!
   readError: String
-  sourceRevision: Int!
   sourceFacts: Int!
   sourceInvalidations: Int!
-  sourceSnapshotBytes: Int!
-  sourceSnapshotPresent: Boolean!
   sourceReadError: String
   alerts: [KeeperMemoryHealthAlert!]!
 }
 
-type KeeperMemoryHealthTotals {
-  facts: Int!
-  observedFacts: Int!
-  derivedFacts: Int!
-  supportInvalidations: Int!
-  snapshotBytes: Int!
-  added: Int!
-  removed: Int!
-  sourceFacts: Int!
-  sourceInvalidations: Int!
-  sourceSnapshotBytes: Int!
-  librarianFailures: Int!
-  visionIngestErrors: Int!
-  readErrors: Int!
-  sourceReadErrors: Int!
+type KeeperMemoryHealthAlert {
+  code: KeeperMemoryHealthAlertCode!
+  severity: KeeperMemoryHealthAlertSeverity!
+  label: String!
+  message: String!
+}
+
+enum KeeperMemoryHealthAlertCode {
+  SNAPSHOT_READ_ERROR
+  COMMIT_LOG_ROWS_SKIPPED
+  SOURCE_SNAPSHOT_READ_ERROR
+  LIBRARIAN_FAILURES
+  LIBRARIAN_STARVATION
+  VISION_INGEST_ERRORS
+}
+
+enum KeeperMemoryHealthAlertSeverity {
+  WARN
+  ERROR
 }
 
 type KeeperMemoryJournalChange {
@@ -3419,11 +3384,6 @@ type KeeperMemorySupportInvalidation {
 
 type KeeperMemoryUpdateSource {
   kind: KeeperMemorySourceKind!
-}
-
-type KeeperMemoryVisionErrorReason {
-  reason: String!
-  count: Int!
 }
 
 enum KeeperMemoryWriterAct {
@@ -6709,7 +6669,8 @@ type Query {
   keeperMemoryJournal(includeActivity: Boolean, keeper: String!, limit: Int): KeeperMemoryJournalResult!
   keeperMemoryOsInternals(keeper: String!): KeeperMemoryOsInternals!
   keeperPersonalMemory(keeper: String!): KeeperPersonalMemoryResult!
-  keeperMemoryHealth(keeper: String): KeeperMemoryHealth!
+  keeperMemoryHealth(keeper: String!): KeeperMemoryHealth
+  keeperMemoryHealthFleet: [KeeperMemoryHealth!]!
   memoryDiff(fromRev: Int, keeper: String, scope: MemoryDiffScope!, toRev: Int, window: MemoryDiffWindow): MemoryDiffResult!
   configSchema(keeper: String, target: String!): ConfigSchemaResult!
   taskInspection(taskId: String!): TaskInspectionResult!

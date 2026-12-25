@@ -4,8 +4,7 @@
     - [Query.keeperMemoryFacts]
     - [Query.keeperMemoryJournal]
     - [Query.keeperMemoryOsInternals]
-    - [Query.keeperPersonalMemory]
-    - [Query.keeperMemoryHealth] *)
+    - [Query.keeperPersonalMemory] *)
 
 open Masc
 
@@ -415,71 +414,6 @@ let test_keeper_memory_reads_privacy_and_absent () =
     (personal_res |> member "data" |> member "keeperPersonalMemory"
     |> member "__typename" |> to_string)
 
-let test_keeper_memory_health_filtering_and_totals () =
-  with_workspace @@ fun ~base_path ~config ->
-  let fleet_q =
-    "{ keeperMemoryHealth { schema generatedAt keepers { keeperId facts \
-     writerKind alerts { code severity } } keeper { keeperId } totals { facts \
-     observedFacts snapshotBytes } alertSummary { totalAlerts warnAlerts \
-     errorAlerts keepersWithAlerts } } }"
-  in
-  (* Empty keeper string rejected *)
-  let empty_k =
-    exec_ok ~config ~reads_keeper:(fun _ -> true)
-      "{ keeperMemoryHealth(keeper: \"  \") { schema } }"
-  in
-  check_failed_not_forbidden "empty keeper param" empty_k;
-  (* The fleet has two Keepers. The one the caller may not read holds more
-     facts and raises an alert, so both would show in the totals. *)
-  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
-  List.iter
-    (fun keeper ->
-      write_file
-        (Filename.concat keepers_dir (keeper ^ ".toml"))
-        "[keeper]\ninstructions = \"Remember.\"\n")
-    [ "alpha"; "secret-k" ];
-  let keeper_health ~config ~keepers_dir keeper =
-    let health =
-      Keeper_memory_health_snapshot.keeper_health ~config ~keepers_dir keeper
-    in
-    if String.equal keeper "secret-k" then
-      { health with facts = 100; read_error = Some "unreadable" }
-    else { health with facts = 5 }
-  in
-  Keeper_memory_health.For_testing.with_runtime ~keeper_health (fun () ->
-      let only_alpha k = String.equal k "alpha" in
-      let open Yojson.Safe.Util in
-      let fleet = exec_ok ~config ~reads_keeper:only_alpha fleet_q in
-      Alcotest.(check int) "fleet no errors" 0 (List.length (error_list fleet));
-      let mh = fleet |> member "data" |> member "keeperMemoryHealth" in
-      let ids =
-        mh |> member "keepers" |> to_list
-        |> List.map (fun r -> r |> member "keeperId" |> to_string)
-      in
-      Alcotest.(check (list string)) "hidden keeper filtered out" [ "alpha" ] ids;
-      Alcotest.(check int) "totals.facts excludes hidden keeper" 5
-        (mh |> member "totals" |> member "facts" |> to_int);
-      Alcotest.(check int) "alertSummary.totalAlerts excludes hidden keeper" 0
-        (mh |> member "alertSummary" |> member "totalAlerts" |> to_int);
-      (* Explicit hidden keeper returns FORBIDDEN *)
-      let denied =
-        exec_ok ~config ~reads_keeper:only_alpha
-          "{ keeperMemoryHealth(keeper: \"secret-k\") { schema } }"
-      in
-      check_forbidden "explicit hidden keeper health forbidden" denied;
-      (* Explicit readable keeper populates both keeper and keepers *)
-      let single =
-        exec_ok ~config ~reads_keeper:only_alpha
-          "{ keeperMemoryHealth(keeper: \"alpha\") { keeper { keeperId facts } \
-           keepers { keeperId } totals { facts } } }"
-      in
-      Alcotest.(check int) "single no errors" 0 (List.length (error_list single));
-      let smh = single |> member "data" |> member "keeperMemoryHealth" in
-      Alcotest.(check string) "single keeperId" "alpha"
-        (smh |> member "keeper" |> member "keeperId" |> to_string);
-      Alcotest.(check int) "single totals.facts" 5
-        (smh |> member "totals" |> member "facts" |> to_int))
-
 let () =
   Alcotest.run "graphql_logs_and_keeper_memory"
     [ ( "dashboardLogs"
@@ -495,9 +429,5 @@ let () =
     ; ( "keeperMemoryReads"
       , [ Alcotest.test_case "privacy and absent stores" `Quick
             test_keeper_memory_reads_privacy_and_absent
-        ] )
-    ; ( "keeperMemoryHealth"
-      , [ Alcotest.test_case "reads_keeper filtering and totals" `Quick
-            test_keeper_memory_health_filtering_and_totals
         ] )
     ]

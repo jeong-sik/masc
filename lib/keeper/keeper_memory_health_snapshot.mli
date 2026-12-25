@@ -1,11 +1,24 @@
-(** One Keeper's current Memory health: the counts read from its stores, the
-    alerts they raise and the row an answer shows. {!Keeper_memory_health}
-    keeps the read rows and puts them into answers. *)
+(** One Keeper's current Memory health: the counts read from its stores and the
+    alerts they raise. {!Keeper_memory_health} keeps what was read and makes
+    the rows an answer shows. *)
+
+type alert_severity =
+  | Alert_warn
+  | Alert_error
+[@@deriving enumerate]
+
+type alert_code =
+  | Snapshot_read_error  (** The current snapshot or the commit log could not be read. *)
+  | Commit_log_rows_skipped
+  | Source_snapshot_read_error
+  | Librarian_failures  (** Runs failed; the ordinary snapshot is still there. *)
+  | Librarian_starvation  (** Runs failed and there is no ordinary snapshot. *)
+  | Vision_ingest_errors
+[@@deriving enumerate]
 
 type alert =
-  { code : string
-  ; severity : Keeper_memory_health_totals.alert_severity
-  ; target : string
+  { code : alert_code
+  ; severity : alert_severity
   ; label : string
   ; message : string
   }
@@ -13,7 +26,6 @@ type alert =
 type keeper_health =
   { keeper_id : string
   ; revision : int
-  ; updated_at : float option
   ; facts : int
   ; observed_facts : int
   ; derived_facts : int
@@ -32,15 +44,12 @@ type keeper_health =
   ; vision_ingest_error_reasons : (string * int) list
   ; read_error : string option
   ; journal_skipped_rows : Keeper_memory_journal_outcome.skipped_rows option
-  ; source_revision : int
   ; source_facts : int
   ; source_invalidations : int
   ; source_snapshot_bytes : int
   ; source_snapshot_present : bool
   ; source_read_error : string option
   }
-
-val schema : string
 
 val health_keeper_ids : keepers_dir:string -> string list
 
@@ -49,11 +58,5 @@ val keeper_health :
 
 val alerts : keeper_health -> alert list
 
-val totals_row : keeper_health -> Keeper_memory_health_totals.Row.t
-
 val age_bins : now:float -> keeper_health -> Keeper_memory_age_bins.t option
 (** How old the facts are at [now], or [None] when the snapshot could not say. *)
-
-val keeper_health_entry_to_json :
-  now:float -> writer:Yojson.Safe.t -> keeper_health -> Yojson.Safe.t
-(** [writer] is the row's [writer] member. *)

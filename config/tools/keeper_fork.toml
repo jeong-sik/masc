@@ -6,7 +6,9 @@ Send just the task and its supporting context. The fork shares your instructions
 and assigned model lane. It has no parent history, files, tools, or ability to act. \
 Continue your own work. A result arrives in its own turn on the original route. \
 Use a shared resource to preserve order when necessary. A later fork cannot \
-read an earlier result until you receive it and explicitly pass it on."""
+read an earlier result until you receive it and explicitly pass it on. A result \
+is a proposal: before you use it, check what was done and what changed since \
+the fork. keeper_fork_status with include_proposal=true reads an earlier one."""
 defer_loading = true
 
 [[params]]

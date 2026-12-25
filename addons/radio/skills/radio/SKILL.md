@@ -7,8 +7,8 @@ description: Present, join or cover a radio show, review scripts or prepare news
 
 ## 지금 맡은 일부터
 
-생방송 질문과 검수 요청을 먼저 확인하세요. 도구가 이름만 보이면 `keeper_tool_search`의
-`names`에 이번 일에 필요한 이름을 함께 넣어 한 번에 불러옵니다.
+생방송 질문과 검수 요청을 먼저 확인하세요. 도구가 이름만 보이면
+이번 일에 필요한 도구를 한 번에 함께 불러옵니다.
 검수 요청은 알림의 `webhook_event_id`로 `radio_scripts`를 열고, 패널은 `radio_inbox`에서 질문을 확인합니다.
 
 - 취재 담당자가 다시 접속했다면 `radio_status(desk_only=true)`의 `my_music_assignments`에서 채널과 방송 시각을 확인합니다.
@@ -115,6 +115,8 @@ Read the live programme and `previous_show_handover` when taking over. After a r
 A new cue can arrive after an earlier inbox read. In `radio_inbox`, check the host's recorded line in `host_text`, the thread and disclosure terms. A `preparing` question or response is private until aired. Hosts can see `channel.prepared_panel_decisions`.
 
 질문에 `reply_review_required`가 켜져 있으면 `radio_panel_reply`에 `consent=true`와 `submit_for_review=true`를 함께 넣어 검수에 맡기거나 출연을 거절하세요. `reply_script`가 있으면 같은 초안을 다시 보내지 마세요. 전용 패널 선으로 수정 요청을 받으면 `radio_scripts`에서 지적한 대목을 확인하고 `radio_script_revise`로 읽을 전문을 다시 보냅니다. 승인된 답만 녹음합니다. 검수자는 `panel_question`과 답을 붙여 읽고 각 차례에 새로 열린 쟁점이나 수정할 대목을 `feedback`에 남깁니다.
+
+분기가 대신 낸 답은 `fork_completed`로 돌아옵니다. 결과가 `uncertain`이면 그 `webhook_event_id`로 `radio_inbox`를 다시 열어 답이 들어갔는지 확인하고, 확인하기 전에는 다시 보내지 마세요. 검수 요청, 녹음, 송출은 각각의 기록으로 확인합니다.
 
 미리 답할 때 후속 질문 검수자에게 그 답을 보여 줘도 좋다면 수락할 때만 `share_for_review=true`를 추가할 수 있습니다. 방송 동의와 별개이며 기본은 비공개입니다.
 검수자는 현재 판본의 `radio_scripts`에 `prepared_answer`가 있으면 앞선 답을 그대로 되풀이해도 되는 질문인지 살피세요. 답을 기다렸다는 사실과 방송을 마쳤다는 사실은 다릅니다. 미방송 답을 검수 의견에 옮겨 쓰지 마세요.

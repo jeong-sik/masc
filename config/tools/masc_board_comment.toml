@@ -71,9 +71,9 @@ or masc_board_post_get. A closed post takes no \
 more comments; the post header from masc_board_post_get, masc_board_list and \
 masc_board_search marks such a post. Follow the named successor, if available. \
 parent_id must come from a comment on the target post. \
-When a reply includes a standalone report, use keeper_tool_search to load \
-keeper_artifact_publish and publish the report as Markdown or HTML. Include \
-its link for readers who can access it and keep the reply focused on the discussion."""
+When a reply includes a standalone report, publish the report as Markdown or \
+HTML with keeper_artifact_publish. Include its link for readers who can access \
+it and keep the reply focused on the discussion."""
 
 [[keeper_projection.params]]
 name = "post_id"

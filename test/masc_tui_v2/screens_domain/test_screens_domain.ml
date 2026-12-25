@@ -3427,16 +3427,26 @@ let test_studio_navigation_renders_workbench () =
          Screen_knowledge.render ~model ~cache ~rect grid))
 
 let test_put_clipped_keeps_spaces () =
-  let grid = Cell_grid.create ~cols:12 ~rows:1 in
-  let took =
-    Domain_helpers.put_clipped ~grid
-      ~clip:(Rect.make ~x:0 ~y:0 ~w:12 ~h:1)
-      ~x:1 ~y:0 ~max_w:11 ~style:Style.default "  a  b "
+  (* The columns taken, and where [a] and [b] are, from the left edge. *)
+  let drawn text =
+    let grid = Cell_grid.create ~cols:12 ~rows:1 in
+    let took =
+      Domain_helpers.put_clipped ~grid
+        ~clip:(Rect.make ~x:0 ~y:0 ~w:12 ~h:1)
+        ~x:0 ~y:0 ~max_w:12 ~style:Style.default text
+    in
+    let at letter =
+      List.find_opt
+        (fun x -> (Cell_grid.get grid ~x ~y:0).glyph = Cell_grid.Ascii letter)
+        (List.init 12 Fun.id)
+    in
+    (took, (at 'a', at 'b'))
   in
-  let glyph x = (Cell_grid.get grid ~x ~y:0).glyph in
-  Alcotest.(check int) "columns taken" 7 took;
-  Alcotest.(check (list bool)) "where the letters are" [ true; true ]
-    [ glyph 3 = Cell_grid.Ascii 'a'; glyph 6 = Cell_grid.Ascii 'b' ]
+  let shown = Alcotest.(pair int (pair (option int) (option int))) in
+  Alcotest.check shown "spaces before, between and after" (7, (Some 2, Some 5))
+    (drawn "  a  b ");
+  Alcotest.check shown "a line break and the indent after it" (5, (Some 2, Some 4))
+    (drawn "  a\n\n      b")
 
 let () =
   Alcotest.run "masc_tui_screens_domain"

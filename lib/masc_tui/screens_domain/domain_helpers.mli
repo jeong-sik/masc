@@ -86,9 +86,9 @@ val put_clipped :
   string ->
   int
 (** The text on one line, cut to [max_w], and the columns it took. Its spaces
-    are kept: they indent a row, line up a column or are part of the code. Text
-    that somebody wrote over several lines goes through
-    {!sanitize_single_line} first. *)
+    are kept: they indent a row, line up a column or are part of the code. Of a
+    text with several lines, a line break and the indent after it are one
+    space. *)
 
 val put_right :
   grid:Cell_grid.t ->

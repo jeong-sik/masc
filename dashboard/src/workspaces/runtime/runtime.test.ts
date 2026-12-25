@@ -4320,7 +4320,7 @@ describe('workspaces/runtime', () => {
         return jsonResponse(providerUsageHistoryUnavailableGqlBody('disabled'))
       }
       if (operation === 'RuntimeToolSeriesQuery') {
-        return jsonResponse({ data: { toolSeries: { generatedAt: 1_700_003_600, windowSince: 1_699_920_000, total: null, buckets: {}, topByTime: [] } } })
+        return jsonResponse({ data: { toolSeries: { generatedAt: 1_700_003_600, windowSince: 1_699_920_000, total: null, buckets: {} } } })
       }
       return jsonResponse({})
     }) as typeof fetch

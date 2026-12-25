@@ -41,6 +41,12 @@ let account_or_fail name =
   | Error problem -> Alcotest.failf "%S is not an account name: %s" name problem
 ;;
 
+let https url =
+  match Https_address.of_string url with
+  | Some address -> address
+  | None -> Alcotest.failf "%s is not an https address" url
+;;
+
 let with_base_path f =
   let base_path =
     Filename.concat (Filename.get_temp_dir_name ())
@@ -793,10 +799,10 @@ let test_a_refusal_after_a_proactive_renewal_is_cleared_by_one_more () =
     Ok
       { Keeper_oauth_discovery.resource = "https://mcp.example.com/v1/mcp"
       ; issuer = "https://auth.example.com"
-      ; authorize_url = "https://auth.example.com/authorize"
-      ; token_url = "https://auth.example.com/oauth/token"
-      ; registration_url = None
-      ; revocation_endpoint = None
+      ; authorize_url = https "https://auth.example.com/authorize"
+      ; token_url = https "https://auth.example.com/oauth/token"
+      ; registration_url = Not_offered
+      ; revocation_endpoint = Not_offered
       ; scopes_supported = []
       ; token_endpoint_auth_methods_supported = []
       ; iss_parameter_supported = false
@@ -883,10 +889,10 @@ let test_a_refused_credential_after_the_read_is_renewed_once_and_the_read_sent_a
     Ok
       { Keeper_oauth_discovery.resource = "https://mcp.example.com/v1/mcp"
       ; issuer = "https://auth.example.com"
-      ; authorize_url = "https://auth.example.com/authorize"
-      ; token_url = "https://auth.example.com/oauth/token"
-      ; registration_url = None
-      ; revocation_endpoint = None
+      ; authorize_url = https "https://auth.example.com/authorize"
+      ; token_url = https "https://auth.example.com/oauth/token"
+      ; registration_url = Not_offered
+      ; revocation_endpoint = Not_offered
       ; scopes_supported = []
       ; token_endpoint_auth_methods_supported = []
       ; iss_parameter_supported = false
@@ -950,10 +956,10 @@ let test_a_refusal_that_arrives_after_a_sibling_renewed_uses_the_siblings_token 
     Ok
       { Keeper_oauth_discovery.resource = "https://mcp.example.com/v1/mcp"
       ; issuer = "https://auth.example.com"
-      ; authorize_url = "https://auth.example.com/authorize"
-      ; token_url = "https://auth.example.com/oauth/token"
-      ; registration_url = None
-      ; revocation_endpoint = None
+      ; authorize_url = https "https://auth.example.com/authorize"
+      ; token_url = https "https://auth.example.com/oauth/token"
+      ; registration_url = Not_offered
+      ; revocation_endpoint = Not_offered
       ; scopes_supported = []
       ; token_endpoint_auth_methods_supported = []
       ; iss_parameter_supported = false

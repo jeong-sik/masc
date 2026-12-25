@@ -85,7 +85,7 @@ val register :
   post:Keeper_oauth_post.t ->
   oauth:Keeper_oauth_provider.oauth ->
   application_type:application_type ->
-  registration_url:string ->
+  registration_url:Https_address.t ->
   client_name:string ->
   redirect_uri:string ->
   unit ->

@@ -19,16 +19,16 @@ let test_discovery_reads_both_hops () =
         [ protected_resource_url; authorization_server_url ]
         (List.rev !asked);
       check str "authorize" "https://auth.atlassian.com/authorize"
-        found.Keeper_oauth_discovery.authorize_url;
+        (found.Keeper_oauth_discovery.authorize_url :> string);
       check str "token" "https://auth.atlassian.com/oauth/token"
-        found.Keeper_oauth_discovery.token_url;
+        (found.Keeper_oauth_discovery.token_url :> string);
       Alcotest.(check Alcotest.bool)
         "S256 is offered" true found.Keeper_oauth_discovery.supports_pkce_s256;
       check Alcotest.bool "the issuer supports public client metadata" true
         found.Keeper_oauth_discovery.supports_public_cimd;
       Alcotest.(check Alcotest.bool)
         "dynamic registration is offered" true
-        (found.Keeper_oauth_discovery.registration_url <> None);
+        (Keeper_oauth_discovery.takes_registrations found);
       Alcotest.(check Alcotest.bool)
         "Jira scopes are published" true
         (List.mem "write:jira:agent-interface" found.Keeper_oauth_discovery.scopes_supported)
@@ -129,8 +129,6 @@ let test_a_header_without_the_parameter_is_not_a_location () =
 (* The header is read by RFC 9110's grammar, so where the value sits and how
    it is written are the grammar's business, not a search for its letters.
    Each case below is one thing a search got wrong. *)
-
-let computed_url = "https://mcp.example.com/.well-known/oauth-protected-resource/mcp"
 
 let discover_with ~ask =
   Keeper_oauth_discovery.discover ~get:named_only_get ~ask
@@ -442,7 +440,8 @@ let test_discovery_falls_back_to_root_when_path_scoped_404 () =
   match Keeper_oauth_discovery.discover ~get ~ask ~mcp_url:"https://mcp.klaviyo.com/mcp" () with
   | Ok d ->
     check str "resource" "https://mcp.klaviyo.com" d.Keeper_oauth_discovery.resource;
-    check str "authorize_url" "https://mcp.klaviyo.com/authorize" d.Keeper_oauth_discovery.authorize_url
+    check str "authorize_url" "https://mcp.klaviyo.com/authorize"
+      (d.Keeper_oauth_discovery.authorize_url :> string)
   | Error err ->
     Alcotest.failf "discovery should have succeeded via root fallback: %s"
       (Keeper_oauth_discovery.error_to_string err)

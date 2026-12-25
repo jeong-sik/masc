@@ -81,7 +81,7 @@ let test_authorize_url_with_existing_query_uses_ampersand () =
   let discovered =
     { (discovered_atlassian ()) with
       Keeper_oauth_discovery.authorize_url =
-        "https://mcp.ramp.com/oauth/authorize?auth_level=auto"
+        https "https://mcp.ramp.com/oauth/authorize?auth_level=auto"
     }
   in
   let pending =
@@ -103,7 +103,7 @@ let test_authorize_url_merges_query_dedups_resource_and_preserves_fragment () =
   let discovered =
     { (discovered_atlassian ()) with
       Keeper_oauth_discovery.authorize_url =
-        "https://mcp.ramp.com/oauth/authorize?tenant=acme&prompt=old&resource=https%3A%2F%2Fmcp.atlassian.com%2Fv2%2Fmcp#step%202"
+        https "https://mcp.ramp.com/oauth/authorize?tenant=acme&prompt=old&resource=https%3A%2F%2Fmcp.atlassian.com%2Fv2%2Fmcp#step%202"
     }
   in
   let pending =
@@ -415,7 +415,7 @@ let test_client_secret_basic_registration_and_token_auth () =
   (match
      Registration.register ~post:(reg_post {|{"client_id":"only-id"}|})
        ~oauth:basic_provider.Provider.oauth ~application_type:Native
-       ~registration_url:"https://auth.example.com/register"
+       ~registration_url:(https "https://auth.example.com/register")
        ~client_name:"MASC" ~redirect_uri ()
    with
    | Error (Registration.Malformed _) -> ()
@@ -461,7 +461,7 @@ let test_client_secret_basic_registration_and_token_auth () =
   let rpost, rseen = recording_post (Ok (200, "{}")) in
   (match
      Flow.revoke ~post:rpost ~client_secret ~auth_method:Provider.Client_secret_basic
-       ~url:"https://auth.example.com/revoke" ~client_id ~token:"rt-1"
+       ~url:(https "https://auth.example.com/revoke") ~client_id ~token:"rt-1"
        ~token_type_hint:"refresh_token" ()
    with
    | Ok () -> ()

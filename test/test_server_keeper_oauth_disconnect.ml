@@ -14,6 +14,11 @@ module Http = Masc.Http_server_eio
 
 let check = Alcotest.check
 
+let https url =
+  match Https_address.of_string url with
+  | Some address -> address
+  | None -> Alcotest.failf "%s is not an https address" url
+
 let base_path () =
   let path =
     Filename.concat (Filename.get_temp_dir_name ())
@@ -750,10 +755,10 @@ let test_disconnect_revokes_with_the_logins_client_and_forgets_it () =
           Ok
             { Keeper_oauth_discovery.resource = "https://mcp.example.com/mcp"
             ; issuer = "https://auth.example.com"
-            ; authorize_url = "https://auth.example.com/authorize"
-            ; token_url = "https://auth.example.com/token"
-            ; registration_url = None
-            ; revocation_endpoint = Some "https://auth.example.com/revoke"
+            ; authorize_url = https "https://auth.example.com/authorize"
+            ; token_url = https "https://auth.example.com/token"
+            ; registration_url = Not_offered
+            ; revocation_endpoint = Offered (https "https://auth.example.com/revoke")
             ; scopes_supported = []
             ; token_endpoint_auth_methods_supported = []
             ; iss_parameter_supported = false
@@ -784,9 +789,13 @@ let test_disconnect_revokes_with_the_logins_client_and_forgets_it () =
 
 (* When the client the token was issued to cannot be named, nothing is sent
    to the provider and the receipt says why: an empty client_id would only
-   come back as the provider's refusal. *)
-let test_disconnect_sends_no_revoke_without_the_logins_client () =
-  let disconnect_with binding =
+   come back as the provider's refusal. The same holds when the provider names
+   a revocation address the token cannot go to. *)
+let test_disconnect_sends_no_revoke_it_cannot_make () =
+  let disconnect_with
+        ?(revocation_endpoint =
+          Keeper_oauth_discovery.Offered (https "https://auth.example.com/revoke"))
+        binding =
     with_disconnect_router
     @@ fun ~base_path ~clock ~router:_ ~headers:_ ->
     let provider = provider_or_fail "slack" in
@@ -794,6 +803,10 @@ let test_disconnect_sends_no_revoke_without_the_logins_client () =
     let path = binding_path base_path provider in
     (match binding with
      | `Absent -> ()
+     | `Named ->
+       (match Store.save_binding ~path (Store.Bound_to_registered (registered "named")) with
+        | Ok () -> ()
+        | Error message -> Alcotest.failf "seeding the binding failed: %s" message)
      | `Unreadable ->
        (* Saved first so the directory is the store's own, then torn. *)
        (match Store.save_binding ~path (Store.Bound_to_registered (registered "torn")) with
@@ -816,10 +829,10 @@ let test_disconnect_sends_no_revoke_without_the_logins_client () =
             Ok
               { Keeper_oauth_discovery.resource = "https://mcp.example.com/mcp"
               ; issuer = "https://auth.example.com"
-              ; authorize_url = "https://auth.example.com/authorize"
-              ; token_url = "https://auth.example.com/token"
-              ; registration_url = None
-              ; revocation_endpoint = Some "https://auth.example.com/revoke"
+              ; authorize_url = https "https://auth.example.com/authorize"
+              ; token_url = https "https://auth.example.com/token"
+              ; registration_url = Not_offered
+              ; revocation_endpoint
               ; scopes_supported = []
               ; token_endpoint_auth_methods_supported = []
               ; iss_parameter_supported = false
@@ -849,6 +862,13 @@ let test_disconnect_sends_no_revoke_without_the_logins_client () =
     in
     !posted, kind, detail
   in
+  let posted, kind, _ =
+    disconnect_with
+      ~revocation_endpoint:(Keeper_oauth_discovery.Unusable "http://auth.example.com/revoke")
+      `Named
+  in
+  check int "a plaintext revocation address: nothing was sent to the provider" 0 posted;
+  check string "a plaintext revocation address: the receipt says it was not sent" "not_sent" kind;
   let outcomes =
     List.map
       (fun (label, binding) ->
@@ -995,10 +1015,10 @@ module Fake_provider = struct
     Ok
       { Keeper_oauth_discovery.resource = "https://mcp.example.com/mcp"
       ; issuer = "https://auth.example.com"
-      ; authorize_url = "https://auth.example.com/authorize"
-      ; token_url = "https://auth.example.com/token"
-      ; registration_url = Some "https://auth.example.com/register"
-      ; revocation_endpoint = None
+      ; authorize_url = https "https://auth.example.com/authorize"
+      ; token_url = https "https://auth.example.com/token"
+      ; registration_url = Offered (https "https://auth.example.com/register")
+      ; revocation_endpoint = Not_offered
       ; scopes_supported = []
       ; token_endpoint_auth_methods_supported = []
       ; iss_parameter_supported = false
@@ -1966,7 +1986,8 @@ let test_cimd_rejection_triggers_automatic_dcr_fallback_and_clears_on_disconnect
     incr dcr_calls;
     Ok (201, Printf.sprintf {|{"client_id":"dcr-fallback-%d"}|} !dcr_calls)
   in
-  let reg_url = ref (Some "https://auth.example.com/register") in
+  let registers = Keeper_oauth_discovery.Offered (https "https://auth.example.com/register") in
+  let reg_url = ref registers in
   let discover ~mcp_url =
     Fake_provider.discover ~mcp_url
     |> Result.map (fun (metadata : Keeper_oauth_discovery.t) ->
@@ -2038,8 +2059,8 @@ let test_cimd_rejection_triggers_automatic_dcr_fallback_and_clears_on_disconnect
   check bool "forged iss does not record CIMD rejection" false
     (Server_keeper_oauth.reject_callback ~provider_error:"invalid_client"
        ~iss:"https://evil.example.com" ~base_path ~state:state3 ~now:13.0 ());
-  (* 6. A CIMD-only provider (registration_url = None) never records CIMD lockout. *)
-  reg_url := None;
+  (* 6. A CIMD-only provider (registration_url = Not_offered) never records CIMD lockout. *)
+  reg_url := Keeper_oauth_discovery.Not_offered;
   let cid_only, state_only_opt = start_linear () in
   check (option string) "CIMD-only start picks CIMD" (Some expected_cimd) cid_only;
   let state_only =
@@ -2077,7 +2098,7 @@ let test_cimd_rejection_triggers_automatic_dcr_fallback_and_clears_on_disconnect
    | Error _ -> ()
    | Ok _ -> Alcotest.fail "replayed state succeeded after iss mismatch");
   (* 8. Valid callback ?error=invalid_client with DCR available records CIMD rejection. *)
-  reg_url := Some "https://auth.example.com/register";
+  reg_url := registers;
   let _, state4_opt = start_linear () in
   let state4 =
     match state4_opt with
@@ -2114,7 +2135,7 @@ let test_an_operator_report_of_a_refused_client_document_moves_the_next_login_to
     incr registrations;
     Ok (201, Printf.sprintf {|{"client_id":"registered-%d"}|} !registrations)
   in
-  let registration_url = ref None in
+  let registration_url = ref Keeper_oauth_discovery.Not_offered in
   let discover ~mcp_url =
     Fake_provider.discover ~mcp_url
     |> Result.map (fun (metadata : Keeper_oauth_discovery.t) ->
@@ -2176,7 +2197,8 @@ let test_an_operator_report_of_a_refused_client_document_moves_the_next_login_to
   let kind, _, _ = start () in
   check string "the refused report left the document in use" "document" kind;
   (* With registration offered, the report moves the next login to it. *)
-  registration_url := Some "https://auth.example.com/register";
+  registration_url :=
+    Keeper_oauth_discovery.Offered (https "https://auth.example.com/register");
   let _, _, superseded_attempt = start () in
   let _, _, refused = start () in
   let status, answer = report "not-an-attempt" in
@@ -2230,10 +2252,10 @@ let test_disconnect_refuses_revoke_when_discovered_issuer_changes () =
           Ok
             { Keeper_oauth_discovery.resource = "https://mcp.example.com/mcp"
             ; issuer = "https://different-auth.example.com"
-            ; authorize_url = "https://different-auth.example.com/authorize"
-            ; token_url = "https://different-auth.example.com/token"
-            ; registration_url = None
-            ; revocation_endpoint = Some "https://different-auth.example.com/revoke"
+            ; authorize_url = https "https://different-auth.example.com/authorize"
+            ; token_url = https "https://different-auth.example.com/token"
+            ; registration_url = Not_offered
+            ; revocation_endpoint = Offered (https "https://different-auth.example.com/revoke")
             ; scopes_supported = []
             ; token_endpoint_auth_methods_supported = []
             ; iss_parameter_supported = false
@@ -2279,8 +2301,8 @@ let () =
             test_a_finished_login_records_the_client_that_redeemed_it;
           Alcotest.test_case "disconnect revokes with the login's client and forgets it"
             `Quick test_disconnect_revokes_with_the_logins_client_and_forgets_it;
-          Alcotest.test_case "disconnect sends no revoke without the login's client"
-            `Quick test_disconnect_sends_no_revoke_without_the_logins_client;
+          Alcotest.test_case "disconnect sends no revoke it cannot make"
+            `Quick test_disconnect_sends_no_revoke_it_cannot_make;
           Alcotest.test_case "disconnect records not_sent when discovery fails"
             `Quick test_disconnect_records_not_sent_when_discovery_fails;
           Alcotest.test_case "logins survive a moved callback and each keeper renews"

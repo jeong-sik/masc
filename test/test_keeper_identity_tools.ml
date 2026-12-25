@@ -34,6 +34,11 @@ let provider () =
   | Error err ->
       Alcotest.failf "declaration rejected: %s" (Provider.error_to_string err)
 
+let https url =
+  match Https_address.of_string url with
+  | Some address -> address
+  | None -> Alcotest.failf "%s is not an https address" url
+
 let temp_base () =
   let path =
     Filename.concat (Filename.get_temp_dir_name ())
@@ -1452,10 +1457,10 @@ let test_a_renewal_with_no_record_of_its_client_asks_for_a_new_login () =
     Ok
       { Keeper_oauth_discovery.resource = "https://mcp.example.com/v1/mcp"
       ; issuer = "https://auth.example.com"
-      ; authorize_url = "https://auth.example.com/authorize"
-      ; token_url = "https://auth.example.com/oauth/token"
-      ; registration_url = None
-      ; revocation_endpoint = None
+      ; authorize_url = https "https://auth.example.com/authorize"
+      ; token_url = https "https://auth.example.com/oauth/token"
+      ; registration_url = Not_offered
+      ; revocation_endpoint = Not_offered
       ; scopes_supported = []
       ; token_endpoint_auth_methods_supported = []
       ; iss_parameter_supported = false
@@ -1497,10 +1502,10 @@ let test_renewal_refuses_when_discovered_issuer_changes () =
     Ok
       { Keeper_oauth_discovery.resource = "https://mcp.example.com/v1/mcp"
       ; issuer = "https://different-auth.example.com"
-      ; authorize_url = "https://different-auth.example.com/authorize"
-      ; token_url = "https://different-auth.example.com/oauth/token"
-      ; registration_url = None
-      ; revocation_endpoint = None
+      ; authorize_url = https "https://different-auth.example.com/authorize"
+      ; token_url = https "https://different-auth.example.com/oauth/token"
+      ; registration_url = Not_offered
+      ; revocation_endpoint = Not_offered
       ; scopes_supported = []
       ; token_endpoint_auth_methods_supported = []
       ; iss_parameter_supported = false
@@ -1592,10 +1597,10 @@ let test_an_expiring_token_is_exchanged_and_stored () =
       {
         Keeper_oauth_discovery.resource = "https://mcp.example.com/v1/mcp";
         issuer = "https://auth.example.com";
-        authorize_url = "https://auth.example.com/authorize";
-        token_url = "https://auth.example.com/oauth/token";
-        registration_url = None;
-        revocation_endpoint = None;
+        authorize_url = https "https://auth.example.com/authorize";
+        token_url = https "https://auth.example.com/oauth/token";
+        registration_url = Not_offered;
+        revocation_endpoint = Not_offered;
         scopes_supported = [];
         token_endpoint_auth_methods_supported = [];
         iss_parameter_supported = false;
@@ -1661,10 +1666,10 @@ let test_concurrent_eio_renewals_coalesce_to_single_flight () =
     Ok
       { Keeper_oauth_discovery.resource = "https://mcp.example.com/v1/mcp"
       ; issuer = "https://auth.example.com"
-      ; authorize_url = "https://auth.example.com/authorize"
-      ; token_url = "https://auth.example.com/oauth/token"
-      ; registration_url = None
-      ; revocation_endpoint = None
+      ; authorize_url = https "https://auth.example.com/authorize"
+      ; token_url = https "https://auth.example.com/oauth/token"
+      ; registration_url = Not_offered
+      ; revocation_endpoint = Not_offered
       ; scopes_supported = []
       ; token_endpoint_auth_methods_supported = []
       ; iss_parameter_supported = false
@@ -1769,10 +1774,10 @@ let test_an_ended_login_is_marked_until_it_is_replaced () =
     Ok
       { Keeper_oauth_discovery.resource = "https://mcp.example.com/v1/mcp"
       ; issuer = "https://auth.example.com"
-      ; authorize_url = "https://auth.example.com/authorize"
-      ; token_url = "https://auth.example.com/oauth/token"
-      ; registration_url = None
-      ; revocation_endpoint = None
+      ; authorize_url = https "https://auth.example.com/authorize"
+      ; token_url = https "https://auth.example.com/oauth/token"
+      ; registration_url = Not_offered
+      ; revocation_endpoint = Not_offered
       ; scopes_supported = []
       ; token_endpoint_auth_methods_supported = []
       ; iss_parameter_supported = false
@@ -1909,10 +1914,10 @@ let check_a_401_is_cleared_by_one_reactive_refresh ~proactive () =
       {
         Keeper_oauth_discovery.resource = "https://mcp.example.com/v1/mcp";
         issuer = "https://auth.example.com";
-        authorize_url = "https://auth.example.com/authorize";
-        token_url = "https://auth.example.com/oauth/token";
-        registration_url = None;
-        revocation_endpoint = None;
+        authorize_url = https "https://auth.example.com/authorize";
+        token_url = https "https://auth.example.com/oauth/token";
+        registration_url = Not_offered;
+        revocation_endpoint = Not_offered;
         scopes_supported = [];
         token_endpoint_auth_methods_supported = [];
         iss_parameter_supported = false;
@@ -2138,8 +2143,8 @@ let test_renewal_cannot_restore_detached_credentials () =
   bind_registered_client ~base_path ~provider ~client_id:"fixture-client" ();
   let discover ~mcp_url:_ = Ok {
     Keeper_oauth_discovery.resource="https://mcp.example.com";
-    issuer="https://auth.example.com";authorize_url="https://auth.example.com/authorize";
-    token_url="https://auth.example.com/token";registration_url=None;revocation_endpoint=None;
+    issuer="https://auth.example.com";authorize_url=https "https://auth.example.com/authorize";
+    token_url=https "https://auth.example.com/token";registration_url=Not_offered;revocation_endpoint=Not_offered;
     scopes_supported=[];token_endpoint_auth_methods_supported=[];iss_parameter_supported=false;
     supports_public_cimd=false;supports_pkce_s256=true} in
   let token_post ~url:_ ~headers:_ ~body:_ =

@@ -39,20 +39,27 @@ val callback_issuer_matches : expected:string -> actual:string -> bool
     [expected]: {!issuers_equal}, or a concrete Microsoft Entra tenant issuer
     matching Entra's [{tenantid}] multi-tenant template issuer. *)
 
+(** An endpoint the metadata may leave out. *)
+type optional_endpoint =
+  | Not_offered
+  | Offered of Https_address.t
+  | Unusable of string
+      (** What the metadata says there, as it can be shown: it is no
+          {!Https_address.t}, so nothing is sent to it. *)
+
 type t = {
   resource : string;  (** the MCP endpoint this authorizes *)
   issuer : string;
-  authorize_url : string;
-  token_url : string;
+  authorize_url : Https_address.t;
+  token_url : Https_address.t;
   supports_public_cimd : bool;
       (** The authorization server advertises Client ID Metadata Documents
           and does not exclude a public client (token auth [none]). *)
-  registration_url : string option;
-      (** RFC 7591 dynamic client registration, when the server offers it. *)
-  revocation_endpoint : string option;
-      (** RFC 7009 token revocation, when the server publishes one. Absent
-          means the provider offers no way to withdraw a token: a disconnect
-          then deletes the local copy and says the provider was not asked. *)
+  registration_url : optional_endpoint;
+      (** RFC 7591 dynamic client registration. *)
+  revocation_endpoint : optional_endpoint;
+      (** RFC 7009 token revocation. Where it is not {!Offered}, a disconnect
+          deletes the local copy and says why the provider was not asked. *)
   scopes_supported : string list;
   token_endpoint_auth_methods_supported : string list;
       (** RFC 8414 [token_endpoint_auth_methods_supported], empty when omitted. *)
@@ -62,6 +69,9 @@ type t = {
       (** Absent S256 is disqualifying rather than a weaker default: without
           it the authorization code is bearer material in a redirect. *)
 }
+
+val takes_registrations : t -> bool
+(** Whether a client can be registered: {!t.registration_url} is {!Offered}. *)
 
 (** How discovery reads. Injected so the two hops can be exercised against
     recorded answers; the shapes here change when a provider changes them,

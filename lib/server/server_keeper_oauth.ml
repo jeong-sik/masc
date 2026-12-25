@@ -1333,6 +1333,7 @@ let client_document_refusal_message = function
   | Record_failed detail -> "the refusal was not recorded: " ^ detail
 
 let record_client_document_refused ~base_path ~now ~keeper ~provider_id ~account ~attempt_id =
+  let module Discovery = Keeper_oauth_discovery in
   match
     Keeper_oauth_pending.awaiting (pending_for_base_path base_path) ~now ~attempt_id ~keeper
       ~provider_id ~account
@@ -1340,10 +1341,13 @@ let record_client_document_refused ~base_path ~now ~keeper ~provider_id ~account
   | None -> Error No_login_awaiting
   | Some held ->
     (match held.Keeper_oauth_pending.client,
-           held.Keeper_oauth_pending.discovered.Keeper_oauth_discovery.registration_url with
-     | (Store.Registered _ | Store.Operator_app _), (Some _ | None) -> Error Not_the_client_document
-     | Store.Metadata_document _, None -> Error No_registration_fallback
-     | Store.Metadata_document { client_id }, Some _ ->
+           held.Keeper_oauth_pending.discovered.Discovery.registration_url with
+     | ( (Store.Registered _ | Store.Operator_app _)
+       , (Discovery.Not_offered | Discovery.Offered _ | Discovery.Unusable _) ) ->
+       Error Not_the_client_document
+     | Store.Metadata_document _, (Discovery.Not_offered | Discovery.Unusable _) ->
+       Error No_registration_fallback
+     | Store.Metadata_document { client_id }, Discovery.Offered _ ->
        (match provider_of_id provider_id with
         | Error detail -> Error (Record_failed detail)
         | Ok provider ->
@@ -1471,7 +1475,7 @@ let reject_callback ?provider_error ?iss ~base_path ~state ~now () =
       | None -> false
     in
     let has_dcr_fallback =
-      Option.is_some in_flight.Keeper_oauth_pending.discovered.Keeper_oauth_discovery.registration_url
+      Keeper_oauth_discovery.takes_registrations in_flight.Keeper_oauth_pending.discovered
     in
     let iss_ok =
       Result.is_ok
@@ -1506,8 +1510,9 @@ type revocation =
           token of ours to revoke (a GitHub CLI provider's credential belongs
           to [gh]) *)
   | Revoke_not_sent of string
-      (** no request was sent because discovery failed or the login's client
-          could not be named *)
+      (** no request was sent because discovery failed, the revocation
+          endpoint is no https address, or the login's client could not be
+          named *)
   | Revoke_revoked  (** the endpoint answered a success *)
   | Revoke_failed of string  (** the endpoint answered a refusal, or nothing *)
 
@@ -1592,8 +1597,12 @@ let revoke_login ?transports ~clock ~(config : Workspace.config) ~(provider : Pr
             (Keeper_oauth_discovery.error_to_string err))
      | Ok discovered ->
        (match discovered.Keeper_oauth_discovery.revocation_endpoint with
-        | None -> Revoke_not_published
-        | Some url ->
+        | Keeper_oauth_discovery.Not_offered -> Revoke_not_published
+        | Keeper_oauth_discovery.Unusable address ->
+          Revoke_not_sent
+            (Printf.sprintf "the revocation endpoint is %s, which is not %s" address
+               Https_address.expected)
+        | Keeper_oauth_discovery.Offered url ->
           (* RFC 7009 has the client identify itself, and the token belongs to
              the client this login used. When that client cannot be named, a
              request with an empty client_id would only come back as the

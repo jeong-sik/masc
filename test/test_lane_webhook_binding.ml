@@ -113,6 +113,8 @@ let test_editor_roundtrip_and_strict_config () = with_declaration (fun ~base_pat
   check bool "duplicate binding refuses" true (Result.is_error (C.parse (`List [raw;raw])));
   check bool "URL credentials refuse" true (Result.is_error (Lane_addon_config.load_source ~packages
       ~manifest_scope:(Declared_authority base_path) ~source_path:path ~source_text:(source ~destination:"https://secret@receiver.example/events" ())));
+  check bool "a port no server has refuses" true (Result.is_error (Lane_addon_config.load_source ~packages
+      ~manifest_scope:(Declared_authority base_path) ~source_path:path ~source_text:(source ~destination:"https://receiver.example:99999/events" ())));
   let installation = load (source ~identity:"{kind=\"installation\"}" ()) in
   let seen = ref [] in
   let reader ~ownership_root:_ ~path = seen := path::!seen; Ok (Some "dedicated-fixture-key") in

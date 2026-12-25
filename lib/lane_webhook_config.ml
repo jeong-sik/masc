@@ -56,7 +56,10 @@ let destination value =
   | None -> Error "invalid webhook destination"
   | Some uri ->
     match Uri.scheme uri,Uri.host uri,Uri.userinfo uri,Uri.fragment uri with
-    | Some "https",Some host,None,None when host<>"" -> Ok value
+    | Some "https",Some host,None,None when host<>"" ->
+        (* The HTTP client that delivers takes no other address. *)
+        if Option.is_some (Url_text.read_as_written value) then Ok value
+        else Error ("webhook destination: " ^ Url_text.readable_server)
     | _ -> Error "webhook destination must be HTTPS without userinfo or fragment"
 let parse_one json =
   let* f = Json_decode_fields.object_fields ~context:"webhook" ~required:["id";"identity";"direction";"secret_name";"protocol"]

@@ -469,29 +469,45 @@ let copied_text text =
 (* Slice by the current output coordinates, retaining the original input
    coordinates. A later masking pass may match part of an earlier replacement;
    every such part still belongs to that replacement's entire source range. *)
-let split_piece piece length =
-  match piece with
-  | Copied { source; text } ->
-      let middle = source.first_byte + length in
-      ( Copied { source = { source with past_byte = middle }; text = String.sub text 0 length }
-      , Copied { source = { source with first_byte = middle };
-                 text = String.sub text length (String.length text - length) } )
-  | Masked { source; replacement } ->
-      ( Masked { source; replacement = String.sub replacement 0 length }
-      , Masked { source; replacement = String.sub replacement length (String.length replacement - length) } )
+let part_of_piece piece ~first ~past =
+  if first = 0 && past = String.length (text_of_piece piece)
+  then piece
+  else (
+    match piece with
+    | Copied { source; text } ->
+      Copied
+        { source =
+            { first_byte = source.first_byte + first; past_byte = source.first_byte + past }
+        ; text = String.sub text first (past - first)
+        }
+    | Masked { source; replacement } ->
+      Masked { source; replacement = String.sub replacement first (past - first) })
 
-let take_output length pieces =
-  let rec take reversed remaining pieces =
-    if remaining = 0 then List.rev reversed, pieces
+(* Output that is not taken yet: the pieces, and how much of the first one is
+   taken. The rest of a piece is not copied for each match in it, or a log full of
+   headers takes four times as long for twice the text. *)
+type output = { taken : int; pieces : source_piece list }
+
+let take_output length output =
+  let rec take reversed remaining { taken; pieces } =
+    if remaining = 0 then List.rev reversed, { taken; pieces }
     else match pieces with
       | [] -> invalid_arg "Secret_patterns.take_output: invalid mapped range"
       | piece :: rest ->
           let size = String.length (text_of_piece piece) in
-          if size <= remaining then take (piece :: reversed) (remaining - size) rest
-          else let first, last = split_piece piece remaining in
-            List.rev (first :: reversed), last :: rest
+          let past = min size (taken + remaining) in
+          take
+            (part_of_piece piece ~first:taken ~past :: reversed)
+            (remaining - (past - taken))
+            (if past = size then { taken = 0; pieces = rest } else { taken = past; pieces })
   in
-  take [] length pieces
+  take [] length output
+
+let remaining_pieces { taken; pieces } =
+  match pieces with
+  | [] -> []
+  | piece :: rest ->
+      part_of_piece piece ~first:taken ~past:(String.length (text_of_piece piece)) :: rest
 
 (* Splitting an earlier replacement can leave adjacent output pieces that own
    overlapping source ranges. Coalesce those into one actual replacement,
@@ -553,9 +569,9 @@ let replace_groups ?(replacement = "[REDACTED]") ?prefix_group matches pieces =
                    (source_of_piece first_piece) rest in
                let masked = Masked { source; replacement } in
                masked :: List.rev_append copied reversed, remaining, past)
-      ([], pieces, 0) matches
+      ([], { taken = 0; pieces }, 0) matches
   in
-  normalize_pieces (List.rev_append reversed remaining)
+  normalize_pieces (List.rev_append reversed (remaining_pieces remaining))
 
 let replace_matches ?replacement pattern pieces =
   replace_groups ?replacement

@@ -213,7 +213,9 @@ let settle_execution (a : Actor.t) claimed_operation_id execution ~ended =
       ~operation_id ~policy ~outcome_ref
   | Some operation_id, Runner.Operation_failed failure ->
     Result.bind (answer_before_stop a failure.Chat_operation.kind) (function
-      | Some outcome_ref -> settle_succeeded a ~operation_id ~policy ~outcome_ref
+      | Some outcome_ref ->
+        settle_unfailed a ~write:Keeper_chat_operation_settlement.succeed_running
+          ~operation_id ~policy ~outcome_ref
       | None -> settle_failed a ~operation_id ~policy ~preparation_wait failure)
 ;;
 

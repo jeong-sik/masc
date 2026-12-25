@@ -31,14 +31,6 @@ type ownership =
   ; own_account_id : string option
   }
 
-type brief_meta =
-  { bm_name : string
-  ; bm_trace_id : string
-  ; bm_created_at : string
-  ; bm_updated_at : string
-  ; bm_sandbox_profile : string
-  }
-
 type last_failure =
   { lf_cause : string
   ; lf_at_unix : float option
@@ -98,7 +90,6 @@ type context_observation =
   { ctx_ratio : float option
   ; ctx_tokens : int option
   ; ctx_max : int option
-  ; ctx_source : string option
   ; ctx_provenance : context_provenance
   ; ctx_estimated_ratio : float option
   ; ctx_unavailable_reason : string option
@@ -106,35 +97,11 @@ type context_observation =
   ; ctx_absolute_turn : int option
   }
 
-type effective_meta_error =
-  { eme_keeper : string
-  ; eme_message : string
-  ; eme_terminal_reason : string
-  ; eme_severity : string
-  ; eme_operator_action_required : bool
-  ; eme_next_action : string
-  }
-
-type candle_decay_entry =
-  { cde_keeper : string
-  ; cde_since : string
-  ; cde_amount_milli : string
-  }
-
-type candle_decay_basis =
-  { cdb_issued_milli : string
-  ; cdb_burned_milli : string
-  ; cdb_half_life_hours : int option
-  ; cdb_keepers : candle_decay_entry list
-  }
-
 type roster_ready_row =
-  { rr_name : string
-  ; rr_keeper_id : string option
-  ; rr_runtime_class : string
+  { rr_keeper_id : string option
   ; rr_group : string option
   ; rr_ownership : ownership
-  ; rr_meta : brief_meta
+  ; rr_sandbox_profile : string
   ; rr_status : string
   ; rr_phase : string
   ; rr_health : string
@@ -154,8 +121,6 @@ type roster_ready_row =
   ; rr_keepalive_running : bool
   ; rr_activation_mode : string
   ; rr_runtime_id : string option
-  ; rr_created_at : string
-  ; rr_updated_at : string
   ; rr_context : context_observation
   ; rr_portrait : Portrait.t
   ; rr_candle_balance_milli : string option
@@ -163,9 +128,7 @@ type roster_ready_row =
   }
 
 type roster_declared_row =
-  { rd_name : string
-  ; rd_runtime_class : string
-  ; rd_group : string option
+  { rd_group : string option
   ; rd_ownership : ownership
   ; rd_status : string
   ; rd_phase : string
@@ -179,15 +142,11 @@ type roster_declared_row =
   }
 
 type roster_unreadable_row =
-  { ru_name : string
-  ; ru_runtime_class : string
-  ; ru_group : string option
+  { ru_group : string option
   ; ru_ownership : ownership
   ; ru_keepalive_running : bool
-  ; ru_effective_meta_error : effective_meta_error
-  ; ru_persisted_meta : brief_meta option
-  ; ru_persisted_created_at : string option
-  ; ru_persisted_updated_at : string option
+  ; ru_message : string
+  ; ru_persisted_sandbox_profile : string option
   ; ru_persisted_activation_mode : string option
   ; ru_portrait : Portrait.t
   ; ru_candle_balance_milli : string option
@@ -247,17 +206,8 @@ type preparation_state_kind =
 
 type preparation_view =
   { pv_phase : Preview.preparation_phase
-  ; pv_turn_ref : string option
   ; pv_started_at_unix : float
   ; pv_state : preparation_state_kind
-  ; pv_finished_at_unix : float option
-  ; pv_elapsed_ns : string option
-  }
-
-type preparation_span_view =
-  { psv_scope_id : int
-  ; psv_parent_scope_id : int option
-  ; psv_preparation : preparation_view
   }
 
 type turn_preview_view =
@@ -266,14 +216,11 @@ type turn_preview_view =
   ; tpv_activity : Preview.activity
   ; tpv_open_activities : Preview.open_activity list
   ; tpv_text_tail : string
-  ; tpv_text_position : Preview.source_position
   ; tpv_last_tool : string option
   ; tpv_last_failure : string option
   ; tpv_updated_at_unix : float
   ; tpv_revision : int
   ; tpv_preparation : preparation_view option
-  ; tpv_preparation_timeline : preparation_span_view list option
-  ; tpv_execution_scope_json : string option
   ; tpv_work_context : Preview.work_context option
   }
 
@@ -287,22 +234,17 @@ type active_turn_view =
   ; atv_preview : turn_preview_view option
   }
 
-(* What the waiting read says of one Keeper: its summary, [None] when the
-   census does not name the Keeper, or why the fleet's waiting read failed. *)
-type turn_waiting =
-  (Waiting.keeper_turn_waiting option, Waiting.waiting_row list) result
-
 type turn_ready_entry =
   { tre_keeper_name : string
   ; tre_chat_control_token : string
   ; tre_turn : active_turn_view option
-  ; tre_waiting : turn_waiting
+  ; tre_waiting : Waiting.keeper_turn_waiting option
   }
 
 type turn_unavailable_entry =
   { tue_keeper_name : string
   ; tue_detail : string
-  ; tue_waiting : turn_waiting
+  ; tue_waiting : Waiting.keeper_turn_waiting option
   }
 
 (* The caller may not read this Keeper's turn ([reads_keeper] said no). It
@@ -341,7 +283,6 @@ type keeper =
 type roster_page =
   { rp_observer_instance_id : string
   ; rp_keepers : keeper list
-  ; rp_count : int
   ; rp_total : int
   ; rp_limit : int
   ; rp_truncated : bool
@@ -349,9 +290,7 @@ type roster_page =
   ; rp_next_offset : int option
   ; rp_roster_revision : string option
   ; rp_name : string option
-  ; rp_projection_cache_bypassed : bool
   ; rp_candle : Candle_observation.t option
-  ; rp_candle_decay : candle_decay_basis option
   }
 
 let ownership_of_name authz_state name =
@@ -364,49 +303,8 @@ let ownership_of_name authz_state name =
       }
   | None -> { own_kind = Ownership_unknown; own_account_id = None }
 
-let candle_decay_of_observation candle =
-  match Candle_observe.decay_basis candle with
-  | None -> None
-  | Some (Error reason) ->
-      Log.Dashboard.warn "GraphQL keepers Candle decay basis unavailable: %s"
-        reason;
-      None
-  | Some (Ok (basis : Candle_decay_basis.t)) ->
-      let half_life_hours, keepers =
-        match basis.decay with
-        | Candle_decay_basis.No_decaying_balance -> (None, [])
-        | Candle_decay_basis.Decaying { half_life; keepers } ->
-            let hours =
-              match half_life with
-              | Candle_decay.Off -> None
-              | Candle_decay.Hours h -> Some h
-            in
-            let rows =
-              List.map
-                (fun (keeper, (entry : Candle_decay_basis.keeper)) ->
-                  { cde_keeper = keeper
-                  ; cde_since = Candle_time.to_rfc3339 entry.since
-                  ; cde_amount_milli = string_of_int entry.amount_milli
-                  })
-                keepers
-            in
-            (hours, rows)
-      in
-      Some
-        { cdb_issued_milli = Z.to_string basis.issued_milli
-        ; cdb_burned_milli = Z.to_string basis.burned_milli
-        ; cdb_half_life_hours = half_life_hours
-        ; cdb_keepers = keepers
-        }
-
-let brief_meta_of_meta (meta : Keeper_meta_contract.keeper_meta) =
-  { bm_name = meta.name
-  ; bm_trace_id = Keeper_id.Trace_id.to_string meta.runtime.trace_id
-  ; bm_created_at = meta.created_at
-  ; bm_updated_at = meta.updated_at
-  ; bm_sandbox_profile =
-      Keeper_types_profile_sandbox.sandbox_profile_to_string meta.sandbox_profile
-  }
+let sandbox_profile_of_meta (meta : Keeper_meta_contract.keeper_meta) =
+  Keeper_types_profile_sandbox.sandbox_profile_to_string meta.sandbox_profile
 
 let attention_of_reading = function
   | Keeper_status_bridge_blocker.Attention_clear ->
@@ -465,7 +363,6 @@ let context_of_reading reading =
   { ctx_ratio = view.ratio
   ; ctx_tokens = view.tokens
   ; ctx_max = view.maximum
-  ; ctx_source = view.source
   ; ctx_provenance =
       (match view.view_provenance with
        | Keeper_context_observation_projection.Provenance_measured -> Ctx_measured
@@ -491,9 +388,7 @@ let roster_row_of_reading ~authz_state ~boot_refusal ~portrait ~candle_balance
   match row with
   | Declared declared ->
       Row_declared
-        { rd_name = name
-        ; rd_runtime_class = Keeper_declared_roster.runtime_class
-        ; rd_group = group_of_declaration declared.group
+        { rd_group = group_of_declaration declared.group
         ; rd_ownership = ownership
         ; rd_status = Keeper_declared_roster.status
         ; rd_phase = Keeper_state_machine.phase_to_string Keeper_declared_roster.phase
@@ -508,24 +403,11 @@ let roster_row_of_reading ~authz_state ~boot_refusal ~portrait ~candle_balance
   | Unreadable unreadable ->
       let persisted = unreadable.persisted in
       Row_unreadable
-        { ru_name = name
-        ; ru_runtime_class = unreadable.runtime_class
-        ; ru_group = group_of_declaration unreadable.group
+        { ru_group = group_of_declaration unreadable.group
         ; ru_ownership = ownership
         ; ru_keepalive_running = unreadable.keepalive_running
-        ; ru_effective_meta_error =
-            { eme_keeper = name
-            ; eme_message = Keeper_roster_row.unreadable_message unreadable
-            ; eme_terminal_reason = Keeper_roster_row.unreadable_terminal_reason
-            ; eme_severity = Keeper_roster_row.unreadable_severity
-            ; eme_operator_action_required = true
-            ; eme_next_action = Keeper_roster_row.unreadable_next_action
-            }
-        ; ru_persisted_meta = Option.map brief_meta_of_meta persisted
-        ; ru_persisted_created_at =
-            Option.map (fun (meta : Keeper_meta_contract.keeper_meta) -> meta.created_at) persisted
-        ; ru_persisted_updated_at =
-            Option.map (fun (meta : Keeper_meta_contract.keeper_meta) -> meta.updated_at) persisted
+        ; ru_message = Keeper_roster_row.unreadable_message unreadable
+        ; ru_persisted_sandbox_profile = Option.map sandbox_profile_of_meta persisted
         ; ru_persisted_activation_mode =
             Option.map
               (fun (meta : Keeper_meta_contract.keeper_meta) ->
@@ -538,12 +420,10 @@ let roster_row_of_reading ~authz_state ~boot_refusal ~portrait ~candle_balance
   | Ready ready ->
       let meta = ready.meta in
       Row_ready
-        { rr_name = name
-        ; rr_keeper_id = Option.map Keeper_id.Uid.to_string meta.keeper_id
-        ; rr_runtime_class = ready.runtime_class
+        { rr_keeper_id = Option.map Keeper_id.Uid.to_string meta.keeper_id
         ; rr_group = ready.group
         ; rr_ownership = ownership
-        ; rr_meta = brief_meta_of_meta meta
+        ; rr_sandbox_profile = sandbox_profile_of_meta meta
         ; rr_status = ready.status
         ; rr_phase = ready.phase
         ; rr_health = ready.health
@@ -576,8 +456,6 @@ let roster_row_of_reading ~authz_state ~boot_refusal ~portrait ~candle_balance
         ; rr_keepalive_running = ready.keepalive_running
         ; rr_activation_mode = Keeper_activation_mode.to_string meta.activation_mode
         ; rr_runtime_id = ready.runtime_id
-        ; rr_created_at = meta.created_at
-        ; rr_updated_at = meta.updated_at
         ; rr_context = context_of_reading ready.context
         ; rr_portrait = portrait
         ; rr_candle_balance_milli = balance
@@ -656,7 +534,7 @@ let read_keepers_page ~(auth : authorized) ~turns ~fresh ~limit ~name ~offset =
         ?offset:parsed_offset ~instance ~config:auth.config request
     with
     | Error message -> Error (Gql_field_error.Keeper_roster_unavailable message)
-    | Ok { page = detailed; portrait; cache_bypassed } ->
+    | Ok { page = detailed; portrait; cache_bypassed = _ } ->
         let page = Keeper_roster_row.page_of_detailed detailed in
         let rows = page.body.listed_rows in
         let window, name =
@@ -671,7 +549,6 @@ let read_keepers_page ~(auth : authorized) ~turns ~fresh ~limit ~name ~offset =
               List.map
                 (keeper_of_row ~auth ~portrait ~candle_balance ~candle_revision ~turns)
                 rows
-          ; rp_count = List.length rows
           ; rp_total = page.total
           ; rp_limit = page.limit
           ; rp_truncated = page.truncated
@@ -690,9 +567,7 @@ let read_keepers_page ~(auth : authorized) ~turns ~fresh ~limit ~name ~offset =
                     window.roster_revision)
                 window
           ; rp_name = Option.map Keeper_id.Keeper_name.to_string name
-          ; rp_projection_cache_bypassed = cache_bypassed
           ; rp_candle = Option.map Candle_observe.summary candle_obs
-          ; rp_candle_decay = Option.bind candle_obs candle_decay_of_observation
           })
 
 (* ------------------------------------------------------------------------- *)
@@ -700,60 +575,28 @@ let read_keepers_page ~(auth : authorized) ~turns ~fresh ~limit ~name ~offset =
 (* ------------------------------------------------------------------------- *)
 
 let preparation_view_of (p : Preview.preparation) : preparation_view =
-  let pv_state, pv_finished_at_unix, pv_elapsed_ns =
-    match p.state with
-    | Preview.Preparation_active -> (Prep_active, None, None)
-    | Preview.Preparation_finished { outcome; elapsed_ns; finished_at } ->
-        let state =
-          match outcome with
-          | Preview.Prepared -> Prep_prepared
-          | Preview.Rejected -> Prep_rejected
-          | Preview.Raised -> Prep_raised
-          | Preview.Cancelled -> Prep_cancelled
-        in
-        (state, Some finished_at, Some (Int64.to_string elapsed_ns))
-  in
   { pv_phase = p.phase
-  ; pv_turn_ref = Option.map Ids.Turn_ref.to_string p.turn_ref
   ; pv_started_at_unix = p.started_at
-  ; pv_state
-  ; pv_finished_at_unix
-  ; pv_elapsed_ns
+  ; pv_state =
+      (match p.state with
+       | Preview.Preparation_active -> Prep_active
+       | Preview.Preparation_finished { outcome = Preview.Prepared; _ } -> Prep_prepared
+       | Preview.Preparation_finished { outcome = Preview.Rejected; _ } -> Prep_rejected
+       | Preview.Preparation_finished { outcome = Preview.Raised; _ } -> Prep_raised
+       | Preview.Preparation_finished { outcome = Preview.Cancelled; _ } -> Prep_cancelled)
   }
 
-let preparation_span_view_of (span : Preview.preparation_span) :
-    preparation_span_view =
-  { psv_scope_id = (span.scope_id :> int)
-  ; psv_parent_scope_id =
-      Option.map
-        (fun (id : Preview.preparation_scope_id) -> (id :> int))
-        span.parent_scope_id
-  ; psv_preparation = preparation_view_of span.preparation
-  }
-
-let preview_view_of ~include_preparation_timeline (preview : Preview.t) :
-    turn_preview_view =
+let preview_view_of (preview : Preview.t) : turn_preview_view =
   { tpv_status_text = Preview.status_text preview
   ; tpv_runtime_id = preview.runtime_id
   ; tpv_activity = preview.activity
   ; tpv_open_activities = preview.open_activities
   ; tpv_text_tail = preview.text_tail
-  ; tpv_text_position = preview.text_position
   ; tpv_last_tool = preview.last_tool
   ; tpv_last_failure = preview.last_failure
   ; tpv_updated_at_unix = preview.updated_at
   ; tpv_revision = preview.revision
   ; tpv_preparation = Option.map preparation_view_of preview.preparation
-  ; tpv_preparation_timeline =
-      (if include_preparation_timeline then
-         Some
-           (List.map preparation_span_view_of
-              (Preview.preparation_spans preview.preparation_timeline))
-       else None)
-  ; tpv_execution_scope_json =
-      Option.map
-        (fun scope -> Yojson.Safe.to_string (Keeper_execution_scope_id.to_json scope))
-        preview.execution_scope
   ; tpv_work_context = preview.work_context
   }
 
@@ -812,10 +655,10 @@ let census_names = function
   | Waiting.Waiting_by_name rows -> List.map fst rows
   | Waiting.Waiting_unavailable { keeper_names; errors = _ } -> keeper_names
 
-let census_waiting census name : turn_waiting =
+let census_waiting census name =
   match census with
-  | Waiting.Waiting_by_name rows -> Ok (List.assoc_opt name rows)
-  | Waiting.Waiting_unavailable { keeper_names = _; errors } -> Error errors
+  | Waiting.Waiting_by_name rows -> List.assoc_opt name rows
+  | Waiting.Waiting_unavailable _ -> None
 
 let census_waiting_errors = function
   | Waiting.Waiting_by_name _ -> []
@@ -823,7 +666,7 @@ let census_waiting_errors = function
 
 (* One Keeper's turn: its owner's turn in flight and chat token, or why the
    owner cannot be read. It reads memory only. *)
-let readable_turn_of ~base_path ~preparation_details_for census keeper_name =
+let readable_turn_of ~base_path census keeper_name =
   let waiting = census_waiting census keeper_name in
   match Keeper_owner_registry.get ~base_path ~keeper_name with
   | Error error ->
@@ -841,9 +684,6 @@ let readable_turn_of ~base_path ~preparation_details_for census keeper_name =
               Preview.current_for_turn_with_revision ~base_path ~keeper_name
                 ~interrupt_token:turn.interrupt_token
             in
-            let include_preparation_timeline =
-              Option.exists (String.equal keeper_name) preparation_details_for
-            in
             let token_str = Keeper_interrupt_token.to_string turn.interrupt_token in
             Some
               { atv_lane = turn.lane
@@ -855,8 +695,7 @@ let readable_turn_of ~base_path ~preparation_details_for census keeper_name =
               ; atv_owner_key =
                   Sse_wire.keeper_turn_observation_key ~interrupt_token:token_str
               ; atv_preview_observed_through = preview_observed_through
-              ; atv_preview =
-                  Option.map (preview_view_of ~include_preparation_timeline) preview
+              ; atv_preview = Option.map preview_view_of preview
               }
       in
       Turn_ready
@@ -866,16 +705,14 @@ let readable_turn_of ~base_path ~preparation_details_for census keeper_name =
         ; tre_waiting = waiting
         }
 
-let read_keeper_turns ~(auth : authorized) ~preparation_details_for =
+let read_keeper_turns ~(auth : authorized) =
   Result.map
     (fun census ->
       { ts_observer_instance_id = auth.observer_instance_id
       ; ts_keepers =
           census_names census
           |> List.filter auth.reads_keeper
-          |> List.map
-               (readable_turn_of ~base_path:auth.config.base_path
-                  ~preparation_details_for census)
+          |> List.map (readable_turn_of ~base_path:auth.config.base_path census)
       ; ts_waiting_errors = census_waiting_errors census
       })
     (read_turn_census ~auth)
@@ -901,9 +738,9 @@ let read_keeper_turns ~(auth : authorized) ~preparation_details_for =
    hold this reader. While the census waits on the domain pool, that fiber
    is suspended and nothing else can reach the [Lazy.t].
 
-   A readable Keeper's entry is the one [Query.keeperTurns] gives it without
-   [preparationDetailsFor]. A Keeper the census does not name (a declared
-   Keeper) has no waiting summary, and its owner read decides the rest. *)
+   A readable Keeper's entry is the one [Query.keeperTurns] gives it. A Keeper
+   the census does not name (a declared Keeper) has no waiting summary, and its
+   owner read decides the rest. *)
 let turn_reader ~(auth : authorized) : turn_reader =
   let census = lazy (read_turn_census ~auth) in
   fun keeper_name ->
@@ -913,8 +750,7 @@ let turn_reader ~(auth : authorized) : turn_reader =
       Result.map
         (fun census ->
           Turn_readable
-            (readable_turn_of ~base_path:auth.config.base_path
-               ~preparation_details_for:None census name))
+            (readable_turn_of ~base_path:auth.config.base_path census name))
         (Lazy.force census)
 
 module Name_map = Map.Make (Keeper_id.Keeper_name)
@@ -1024,26 +860,10 @@ let make_roster_types ~node_typ ~turn_entry_union ~inject_turn_entry ~turns_snap
   let brief_meta_typ =
     Schema.obj "KeeperBriefMeta"
       ~fields:
-        [ Schema.field "name"
+        [ Schema.field "sandboxProfile"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
-            ~resolve:(fun _ (m : brief_meta) -> m.bm_name)
-        ; Schema.field "traceId"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (m : brief_meta) -> m.bm_trace_id)
-        ; Schema.field "createdAt"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (m : brief_meta) -> m.bm_created_at)
-        ; Schema.field "updatedAt"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (m : brief_meta) -> m.bm_updated_at)
-        ; Schema.field "sandboxProfile"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (m : brief_meta) -> m.bm_sandbox_profile)
+            ~resolve:(fun _ (sandbox_profile : string) -> sandbox_profile)
         ]
   in
   let last_failure_typ =
@@ -1200,10 +1020,6 @@ let make_roster_types ~node_typ ~turn_entry_union ~inject_turn_entry ~turns_snap
             ~typ:Schema.int
             ~args:Arg.[]
             ~resolve:(fun _ (c : context_observation) -> c.ctx_max)
-        ; Schema.field "contextSource"
-            ~typ:Schema.string
-            ~args:Arg.[]
-            ~resolve:(fun _ (c : context_observation) -> c.ctx_source)
         ; Schema.field "provenance"
             ~typ:(Schema.non_null context_provenance_enum)
             ~args:Arg.[]
@@ -1240,31 +1056,10 @@ let make_roster_types ~node_typ ~turn_entry_union ~inject_turn_entry ~turns_snap
   let effective_meta_error_typ =
     Schema.obj "KeeperEffectiveMetaError"
       ~fields:
-        [ Schema.field "keeper"
+        [ Schema.field "message"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
-            ~resolve:(fun _ (e : effective_meta_error) -> e.eme_keeper)
-        ; Schema.field "message"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (e : effective_meta_error) -> e.eme_message)
-        ; Schema.field "terminalReason"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (e : effective_meta_error) -> e.eme_terminal_reason)
-        ; Schema.field "severity"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (e : effective_meta_error) -> e.eme_severity)
-        ; Schema.field "operatorActionRequired"
-            ~typ:(Schema.non_null Schema.bool)
-            ~args:Arg.[]
-            ~resolve:(fun _ (e : effective_meta_error) ->
-              e.eme_operator_action_required)
-        ; Schema.field "nextAction"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (e : effective_meta_error) -> e.eme_next_action)
+            ~resolve:(fun _ (message : string) -> message)
         ]
   in
   let portrait_typ, inject_portrait = Portrait.make () in
@@ -1324,58 +1119,10 @@ let make_roster_types ~node_typ ~turn_entry_union ~inject_turn_entry ~turns_snap
     | Candle_observation.Disabled { reason } -> candle_as_disabled reason
     | Candle_observation.Ready supply -> candle_as_ready supply
   in
-  let candle_decay_entry_typ =
-    Schema.obj "KeeperCandleDecayEntry"
-      ~fields:
-        [ Schema.field "keeper"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (e : candle_decay_entry) -> e.cde_keeper)
-        ; Schema.field "since"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (e : candle_decay_entry) -> e.cde_since)
-        ; Schema.field "amountMilli"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (e : candle_decay_entry) -> e.cde_amount_milli)
-        ]
-  in
-  let candle_decay_basis_typ =
-    Schema.obj "KeeperCandleDecayBasis"
-      ~fields:
-        [ Schema.field "issuedMilli"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (b : candle_decay_basis) -> b.cdb_issued_milli)
-        ; Schema.field "burnedMilli"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (b : candle_decay_basis) -> b.cdb_burned_milli)
-        ; Schema.field "halfLifeHours"
-            ~typ:Schema.int
-            ~args:Arg.[]
-            ~resolve:(fun _ (b : candle_decay_basis) -> b.cdb_half_life_hours)
-        ; Schema.field "keepers"
-            ~typ:
-              (Schema.non_null
-                 (Schema.list (Schema.non_null candle_decay_entry_typ)))
-            ~args:Arg.[]
-            ~resolve:(fun _ (b : candle_decay_basis) -> b.cdb_keepers)
-        ]
-  in
   let roster_ready_typ =
     Schema.obj "KeeperRosterReady"
       ~fields:
-        [ Schema.field "name"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : roster_ready_row) -> r.rr_name)
-        ; Schema.field "runtimeClass"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : roster_ready_row) -> r.rr_runtime_class)
-        ; Schema.field "group"
+        [ Schema.field "group"
             ~typ:Schema.string
             ~args:Arg.[]
             ~resolve:(fun _ (r : roster_ready_row) -> r.rr_group)
@@ -1386,7 +1133,7 @@ let make_roster_types ~node_typ ~turn_entry_union ~inject_turn_entry ~turns_snap
         ; Schema.field "meta"
             ~typ:(Schema.non_null brief_meta_typ)
             ~args:Arg.[]
-            ~resolve:(fun _ (r : roster_ready_row) -> r.rr_meta)
+            ~resolve:(fun _ (r : roster_ready_row) -> r.rr_sandbox_profile)
         ; Schema.field "status"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
@@ -1478,14 +1225,6 @@ let make_roster_types ~node_typ ~turn_entry_union ~inject_turn_entry ~turns_snap
             ~typ:Schema.string
             ~args:Arg.[]
             ~resolve:(fun _ (r : roster_ready_row) -> r.rr_runtime_id)
-        ; Schema.field "createdAt"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : roster_ready_row) -> r.rr_created_at)
-        ; Schema.field "updatedAt"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : roster_ready_row) -> r.rr_updated_at)
         ; Schema.field "context"
             ~typ:(Schema.non_null context_observation_typ)
             ~args:Arg.[]
@@ -1509,15 +1248,7 @@ let make_roster_types ~node_typ ~turn_entry_union ~inject_turn_entry ~turns_snap
   let roster_declared_typ =
     Schema.obj "KeeperRosterDeclared"
       ~fields:
-        [ Schema.field "name"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : roster_declared_row) -> r.rd_name)
-        ; Schema.field "runtimeClass"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : roster_declared_row) -> r.rd_runtime_class)
-        ; Schema.field "group"
+        [ Schema.field "group"
             ~typ:Schema.string
             ~args:Arg.[]
             ~resolve:(fun _ (r : roster_declared_row) -> r.rd_group)
@@ -1572,15 +1303,7 @@ let make_roster_types ~node_typ ~turn_entry_union ~inject_turn_entry ~turns_snap
   let roster_unreadable_typ =
     Schema.obj "KeeperRosterUnreadable"
       ~fields:
-        [ Schema.field "name"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : roster_unreadable_row) -> r.ru_name)
-        ; Schema.field "runtimeClass"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : roster_unreadable_row) -> r.ru_runtime_class)
-        ; Schema.field "group"
+        [ Schema.field "group"
             ~typ:Schema.string
             ~args:Arg.[]
             ~resolve:(fun _ (r : roster_unreadable_row) -> r.ru_group)
@@ -1596,22 +1319,12 @@ let make_roster_types ~node_typ ~turn_entry_union ~inject_turn_entry ~turns_snap
         ; Schema.field "effectiveMetaError"
             ~typ:(Schema.non_null effective_meta_error_typ)
             ~args:Arg.[]
-            ~resolve:(fun _ (r : roster_unreadable_row) ->
-              r.ru_effective_meta_error)
+            ~resolve:(fun _ (r : roster_unreadable_row) -> r.ru_message)
         ; Schema.field "persistedMeta"
             ~typ:brief_meta_typ
             ~args:Arg.[]
-            ~resolve:(fun _ (r : roster_unreadable_row) -> r.ru_persisted_meta)
-        ; Schema.field "persistedCreatedAt"
-            ~typ:Schema.string
-            ~args:Arg.[]
             ~resolve:(fun _ (r : roster_unreadable_row) ->
-              r.ru_persisted_created_at)
-        ; Schema.field "persistedUpdatedAt"
-            ~typ:Schema.string
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : roster_unreadable_row) ->
-              r.ru_persisted_updated_at)
+              r.ru_persisted_sandbox_profile)
         ; Schema.field "persistedActivationMode"
             ~typ:Schema.string
             ~args:Arg.[]
@@ -1709,10 +1422,6 @@ let make_roster_types ~node_typ ~turn_entry_union ~inject_turn_entry ~turns_snap
             ~args:Arg.[]
             ~resolve:(fun _ (p : roster_page) ->
               p.rp_keepers)
-        ; Schema.field "count"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (p : roster_page) -> p.rp_count)
         ; Schema.field "total"
             ~typ:(Schema.non_null Schema.int)
             ~args:Arg.[]
@@ -1741,19 +1450,11 @@ let make_roster_types ~node_typ ~turn_entry_union ~inject_turn_entry ~turns_snap
             ~typ:Schema.string
             ~args:Arg.[]
             ~resolve:(fun _ (p : roster_page) -> p.rp_name)
-        ; Schema.field "projectionCacheBypassed"
-            ~typ:(Schema.non_null Schema.bool)
-            ~args:Arg.[]
-            ~resolve:(fun _ (p : roster_page) -> p.rp_projection_cache_bypassed)
         ; Schema.field "candle"
             ~typ:candle_observation_union
             ~args:Arg.[]
             ~resolve:(fun _ (p : roster_page) ->
               Option.map inject_candle p.rp_candle)
-        ; Schema.field "candleDecay"
-            ~typ:candle_decay_basis_typ
-            ~args:Arg.[]
-            ~resolve:(fun _ (p : roster_page) -> p.rp_candle_decay)
         ]
   in
   { page_typ = roster_page_typ; keeper_typ; keeper_as_node; turns_snapshot_typ }
@@ -1919,10 +1620,6 @@ let make_turn_types () =
             ~typ:(Schema.non_null preparation_phase_enum)
             ~args:Arg.[]
             ~resolve:(fun _ (p : preparation_view) -> p.pv_phase)
-        ; Schema.field "turnRef"
-            ~typ:Schema.string
-            ~args:Arg.[]
-            ~resolve:(fun _ (p : preparation_view) -> p.pv_turn_ref)
         ; Schema.field "startedAtUnix"
             ~typ:(Schema.non_null Schema.float)
             ~args:Arg.[]
@@ -1931,44 +1628,6 @@ let make_turn_types () =
             ~typ:(Schema.non_null preparation_state_enum)
             ~args:Arg.[]
             ~resolve:(fun _ (p : preparation_view) -> p.pv_state)
-        ; Schema.field "finishedAtUnix"
-            ~typ:Schema.float
-            ~args:Arg.[]
-            ~resolve:(fun _ (p : preparation_view) -> p.pv_finished_at_unix)
-        ; Schema.field "elapsedNs"
-            ~typ:Schema.string
-            ~args:Arg.[]
-            ~resolve:(fun _ (p : preparation_view) -> p.pv_elapsed_ns)
-        ]
-  in
-  let preparation_span_typ =
-    Schema.obj "KeeperTurnPreparationSpan"
-      ~fields:
-        [ Schema.field "scopeId"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (s : preparation_span_view) -> s.psv_scope_id)
-        ; Schema.field "parentScopeId"
-            ~typ:Schema.int
-            ~args:Arg.[]
-            ~resolve:(fun _ (s : preparation_span_view) -> s.psv_parent_scope_id)
-        ; Schema.field "preparation"
-            ~typ:(Schema.non_null preparation_typ)
-            ~args:Arg.[]
-            ~resolve:(fun _ (s : preparation_span_view) -> s.psv_preparation)
-        ]
-  in
-  let source_position_typ =
-    Schema.obj "KeeperTurnSourcePosition"
-      ~fields:
-        [ Schema.field "generation"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (p : Preview.source_position) -> p.generation)
-        ; Schema.field "startByte"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (p : Preview.source_position) -> p.start_byte)
         ]
   in
   let work_context_typ =
@@ -2010,10 +1669,6 @@ let make_turn_types () =
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
             ~resolve:(fun _ (p : turn_preview_view) -> p.tpv_text_tail)
-        ; Schema.field "textPosition"
-            ~typ:(Schema.non_null source_position_typ)
-            ~args:Arg.[]
-            ~resolve:(fun _ (p : turn_preview_view) -> p.tpv_text_position)
         ; Schema.field "lastTool"
             ~typ:Schema.string
             ~args:Arg.[]
@@ -2034,16 +1689,6 @@ let make_turn_types () =
             ~typ:preparation_typ
             ~args:Arg.[]
             ~resolve:(fun _ (p : turn_preview_view) -> p.tpv_preparation)
-        ; Schema.field "preparationTimeline"
-            ~typ:(Schema.list (Schema.non_null preparation_span_typ))
-            ~args:Arg.[]
-            ~resolve:(fun _ (p : turn_preview_view) ->
-              p.tpv_preparation_timeline)
-        ; Schema.field "executionScopeJson"
-            ~typ:Schema.string
-            ~args:Arg.[]
-            ~resolve:(fun _ (p : turn_preview_view) ->
-              p.tpv_execution_scope_json)
         ; Schema.field "workContext"
             ~typ:work_context_typ
             ~args:Arg.[]
@@ -2114,23 +1759,10 @@ let make_turn_types () =
             ~args:Arg.[]
             ~resolve:(fun _ (r : Waiting.waiting_row) ->
               Waiting.source_to_string r.source)
-        ; Schema.field "waitingOn"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : Waiting.waiting_row) -> r.waiting_on)
         ; Schema.field "what"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
             ~resolve:(fun _ (r : Waiting.waiting_row) -> r.what)
-        ; Schema.field "wakeProducer"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : Waiting.waiting_row) ->
-              Waiting.wake_producer_to_string r.wake_producer)
-        ; Schema.field "since"
-            ~typ:Schema.float
-            ~args:Arg.[]
-            ~resolve:(fun _ (r : Waiting.waiting_row) -> r.since)
         ; Schema.field "dueAt"
             ~typ:Schema.float
             ~args:Arg.[]
@@ -2145,11 +1777,7 @@ let make_turn_types () =
   let waiting_typ =
     Schema.obj "KeeperTurnWaiting"
       ~fields:
-        [ Schema.field "keeperName"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (w : Waiting.keeper_turn_waiting) -> w.keeper_name)
-        ; Schema.field "state"
+        [ Schema.field "state"
             ~typ:(Schema.non_null waiting_state_enum)
             ~args:Arg.[]
             ~resolve:(fun _ (w : Waiting.keeper_turn_waiting) -> w.state)
@@ -2168,10 +1796,6 @@ let make_turn_types () =
                  (Schema.list (Schema.non_null waiting_source_count_typ)))
             ~args:Arg.[]
             ~resolve:(fun _ (w : Waiting.keeper_turn_waiting) -> w.sources)
-        ; Schema.field "since"
-            ~typ:Schema.float
-            ~args:Arg.[]
-            ~resolve:(fun _ (w : Waiting.keeper_turn_waiting) -> w.since)
         ; Schema.field "dueAt"
             ~typ:Schema.float
             ~args:Arg.[]
@@ -2210,33 +1834,20 @@ let make_turn_types () =
               Waiting.next_action_to_string r.next_action)
         ]
   in
-  let waiting_fields waiting_of =
-    [ Schema.field "waiting"
-        ~doc:
-          "null when the waiting read failed, which waitingErrors then \
-           explains, and when the census does not name this Keeper."
-        ~typ:waiting_typ
-        ~args:Arg.[]
-        ~resolve:(fun _ entry ->
-          match waiting_of entry with
-          | Ok waiting -> waiting
-          | Error _ -> None)
-    ; Schema.field "waitingErrors"
-        ~doc:
-          "Why the waiting read failed. The read is one for the whole fleet, \
-           so every Keeper of an answer carries the same errors."
-        ~typ:(Schema.non_null (Schema.list (Schema.non_null waiting_error_typ)))
-        ~args:Arg.[]
-        ~resolve:(fun _ entry ->
-          match waiting_of entry with
-          | Ok _ -> []
-          | Error errors -> errors)
-    ]
+  let waiting_field waiting_of =
+    Schema.field "waiting"
+      ~doc:
+        "null when the waiting read failed, which \
+         KeeperTurnsSnapshot.waitingErrors explains, and when the census does \
+         not name this Keeper."
+      ~typ:waiting_typ
+      ~args:Arg.[]
+      ~resolve:(fun _ entry -> waiting_of entry)
   in
   let turn_ready_typ =
     Schema.obj "KeeperTurnReady"
       ~fields:
-        ([ Schema.field "keeperName"
+        [ Schema.field "keeperName"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
             ~resolve:(fun _ (e : turn_ready_entry) -> e.tre_keeper_name)
@@ -2248,13 +1859,13 @@ let make_turn_types () =
             ~typ:active_turn_typ
             ~args:Arg.[]
             ~resolve:(fun _ (e : turn_ready_entry) -> e.tre_turn)
+        ; waiting_field (fun (e : turn_ready_entry) -> e.tre_waiting)
         ]
-        @ waiting_fields (fun (e : turn_ready_entry) -> e.tre_waiting))
   in
   let turn_unavailable_typ =
     Schema.obj "KeeperTurnUnavailable"
       ~fields:
-        ([ Schema.field "keeperName"
+        [ Schema.field "keeperName"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
             ~resolve:(fun _ (e : turn_unavailable_entry) -> e.tue_keeper_name)
@@ -2262,8 +1873,8 @@ let make_turn_types () =
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
             ~resolve:(fun _ (e : turn_unavailable_entry) -> e.tue_detail)
+        ; waiting_field (fun (e : turn_unavailable_entry) -> e.tue_waiting)
         ]
-        @ waiting_fields (fun (e : turn_unavailable_entry) -> e.tue_waiting))
   in
   let turn_refused_typ =
     Schema.obj "KeeperTurnRefused"
@@ -2333,9 +1944,8 @@ let make_fields ~roster_page_typ ~authorize =
         read_keepers_page ~auth ~turns:(turn_reader ~auth) ~fresh ~limit ~name ~offset)
   ; Schema.io_field "keeperTurns"
       ~typ:(Schema.non_null roster_page_typ.turns_snapshot_typ)
-      ~args:Arg.[ Arg.arg "preparationDetailsFor" ~typ:Arg.string ]
-      ~resolve:(fun info () preparation_details_for ->
+      ~args:Arg.[]
+      ~resolve:(fun info () ->
         let* auth = authorize info.ctx ~parent:"Query" ~field:"keeperTurns" in
-        read_keeper_turns ~auth ~preparation_details_for
-        |> Result.map_error Gql_field_error.failed)
+        read_keeper_turns ~auth |> Result.map_error Gql_field_error.failed)
   ]

@@ -1491,10 +1491,6 @@ let process_task_once ?(registry=Verification_run_registry.global ())
                without a verdict is a no-op inside; its reason goes to the
                verification run below. *)
             let reviewed_request = Verifier_review_original.review_request original in
-            (* The retained original freezes the generator runtime, not the
-               submitting response identity. The current wake cannot bind that
-               identity to this original, even when both name the same
-               runtime. *)
             Eval_calibration.record_verdict
               ~base_path:runtime.config.base_path
               ~task_id:reviewed_request.task_id

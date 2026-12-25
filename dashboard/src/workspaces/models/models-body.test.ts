@@ -38,7 +38,7 @@ const at = (revision: string, over: Partial<ModelSettings> = {}): ModelSettings 
   ],
   orders: [makeOrder('main', [sol, terra]), makeOrder('review', [terra]), makeOrder('old', [sol])],
   jobs: [makeJob('librarian_memory', [terra])],
-  media: [{ seat: 'READS_IMAGES', step: null, answersNow: null, picked: null }],
+  media: [{ seat: 'READS_IMAGES', step: null, answersNow: null, picked: { model: 'terra', effort: null, account: 'a' } }],
   ...over,
 })
 const first = at('r1')
@@ -212,7 +212,7 @@ it('keeps in sight each job that is on and that nobody does, where the row itsel
 
 it('keeps in sight a seat for images whose one model rests, and folds it once that answers', () => {
   const media = (answersNow: { step: number; account: string } | null) => [
-    { seat: 'READS_IMAGES' as const, step: null, answersNow: null, picked: null },
+    { seat: 'READS_IMAGES' as const, step: null, answersNow: null, picked: { model: 'terra', effort: null, account: 'a' } },
     { seat: 'MAKES_IMAGES' as const, step: terra, answersNow, picked: null },
   ]
   const inSight = () => screen.getAllByTestId('models-seat').map((row) => !row.hidden)
@@ -237,11 +237,22 @@ it('names what reads images while nobody chose a model for it, and nothing for w
   server.begin(at('r1', { media: media({}) }))
   open()
   expect(nobody()).toEqual([true, false])
+  expect(screen.getAllByTestId('models-seat').map((row) => !row.hidden)).toEqual([true, false])
   cleanup()
   // A server that runs no settings has not looked for one.
   server.begin(at('r1', { running: false, refusal: 'no such effort', media: media({}) }))
   open()
   expect(nobody()).toEqual([false, false])
+})
+
+it('leads past the orders to the internal jobs', async () => {
+  const scrolled = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => {})
+  server.begin(at('r1', { jobs: [makeJob('well', [terra], { answersNow: { step: 0, account: 'a' } })] }))
+  open()
+  await press(screen.getByRole('button', { name: /^내부 작업/ }))
+  expect(scrolled.mock.contexts).toEqual([screen.getByRole('heading', { name: '내부 작업' })])
+  expect(document.activeElement).toBe(screen.getByRole('heading', { name: '내부 작업' }))
+  scrolled.mockRestore()
 })
 
 it('leads from the top of the screen to a job that nobody does', async () => {

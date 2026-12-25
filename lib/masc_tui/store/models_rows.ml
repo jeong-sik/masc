@@ -98,7 +98,12 @@ let is_undone = function
   | Image_seat ({ seat = Reads_images; _ } as media) -> is_away media
   | Image_seat { seat = Makes_images; _ } -> false
 
-let asks work =
+let is_unfilled (settings : Wire_models.t) ({ seat; step; picked; answers_now = _ } : media) =
+  match seat, step, picked with
+  | Reads_images, None, None -> settings.orders <> [] && Option.is_none (halt settings)
+  | Reads_images, (None | Some _), (None | Some _) | Makes_images, _, _ -> false
+
+let asks settings work =
   is_undone work
   ||
   match work with
@@ -107,7 +112,7 @@ let asks work =
       && List.exists
            (fun (s : step) -> Option.is_some s.refusal)
            (Models_edit.own_steps job)
-  | Image_seat media -> is_away media
+  | Image_seat media -> is_away media || is_unfilled settings media
 
 let jobs (settings : Wire_models.t) =
   let waits (j : job) =
@@ -117,7 +122,7 @@ let jobs (settings : Wire_models.t) =
   in
   let waiting, shown = List.partition waits settings.jobs in
   let asking, quiet =
-    List.partition asks
+    List.partition (asks settings)
       (List.map (fun job -> Internal job) shown
       @ List.map (fun media -> Image_seat media) settings.media)
   in

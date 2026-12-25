@@ -24,6 +24,24 @@ export function Head({ focusKept, children }: { readonly focusKept?: ReturnType<
   return html`<header className="mdl-head" ...${focusKept}><h1 id="mdl-title">${resolveCopy(NAV_TRUNK_COPY.models)}</h1>${children}</header>`
 }
 
+function goTo(title: string) {
+  const head = document.getElementById(title)
+  head?.scrollIntoView({ block: 'start' })
+  head?.focus({ preventScroll: true })
+}
+
+/** Leads past the orders, which can be many screens long. Where the page is wide the accounts stand beside them, and need no way. */
+function Ways() {
+  const { orders, services, jobs, media } = useModels().shown
+  if (orders.length === 0) return null
+  return html`
+    <nav className="mdl-ways" aria-label=${say('이 화면에서 바로 가기', 'On this page')}>
+      ${services.length > 0 && html`<button type="button" className="mdl-link mdl-way-accounts" onClick=${() => goTo('mdl-accounts-title')}>${say('모델 계정 ↓', 'Accounts ↓')}</button>`}
+      ${jobs.length + media.length > 0 && html`<button type="button" className="mdl-link" onClick=${() => goTo('mdl-jobs-title')}>${say('내부 작업 ↓', 'Internal jobs ↓')}</button>`}
+    </nav>
+  `
+}
+
 export function Body({ linkedJob }: {
   /** The internal job a link on another screen led to. */
   readonly linkedJob?: string | undefined
@@ -37,6 +55,7 @@ export function Body({ linkedJob }: {
     <${Head} focusKept=${headKept}>
       ${mayChange && html`<p className="mdl-hint">${say('바꾼 것은 다음 턴부터 씁니다.', 'A change is used from the next turn.')}</p>`}
       <${Headline} />
+      <${Ways} />
       ${mayChange && html`
         <div className="mdl-head-acts" onKeyDown=${preventRepeatedEnter}>
           <${WayBack} />

@@ -27,7 +27,7 @@ function ModelWords({ row, isPicked }: { readonly row: ModelRow; readonly isPick
     <span className="mdl-option-name">${row.label}</span>
     <span className="mdl-option-side tnum">
       ${isPicked && html`<${ShellIcon} name="check" size=${13} />`}
-      ${!row.isTyped && (row.window === null ? say('컨텍스트 모름', 'context unknown') : tokenWords(row.window))}
+      ${!row.isTyped && html`<span><span className="sr-only">${say('컨텍스트 ', 'context ')}</span>${row.window === null ? say('모름', 'unknown') : tokenWords(row.window)}</span>`}
     </span>
   `
 }
@@ -141,6 +141,9 @@ export function ModelPicker({ uses, isPicked, onPick }: ModelPickerProps) {
           onKeyDown=${onKeyDown}
         />
       </label>
+      ${rows.some((row) => row.kind === 'model' && !row.isTyped) && html`
+        <div className="mdl-options-columns" aria-hidden="true"><span>${say('모델', 'Model')}</span><span>${say('컨텍스트', 'Context')}</span></div>
+      `}
       <div
         ref=${list} id=${listId} className="mdl-options ap-scroll-shadow" role="listbox" aria-label=${say('모델', 'Models')}
         tabIndex=${-1}

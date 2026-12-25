@@ -82,6 +82,8 @@ form:has(.mdl-tokens:focus) .mdl-drop { visibility: hidden; }
 /* The list has a surface of its own: the shared scroll shadow is covered at the ends with one solid colour. */
 .mdl-options { --scroll-bg: var(--bg-1); max-block-size: 264px; overflow-y: auto; overscroll-behavior: contain; padding: var(--sp-1); border: 1px solid var(--card-border); border-radius: var(--card-inset-radius); background-color: var(--bg-1); }
 .mdl-options-head { padding: var(--sp-2) var(--sp-2) 2px; color: var(--fg-3); font-size: var(--fs-11); }
+/* What the two sides of a row are. It stands over the list, in line with the words in it. */
+.mdl-options-columns { display: flex; justify-content: space-between; margin-block-end: calc(-1 * var(--sp-1)); padding-inline: calc(var(--sp-3) + 1px); color: var(--fg-3); font-size: var(--fs-11); }
 .mdl-options-none { padding: var(--sp-3) var(--sp-2); color: var(--fg-3); font-size: var(--fs-12); }
 .mdl-option {
   display: flex;

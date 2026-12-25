@@ -18,7 +18,6 @@ import json
 from pathlib import Path
 import random
 import shutil
-import socket
 import sys
 import tempfile
 import threading
@@ -47,6 +46,8 @@ STATION = "radio"
 KEY = b"k" * 64
 DAWN = 1_800_000_000
 PATIENCE = 5.0
+# The system gives this port to nobody who asks for a free one, as the servers here do.
+NOBODY = 1
 OUTPUTS = ("cue", "mic-ann", "panel-dee", "return-dee")
 WITHOUT_KEY = "mic-ben"
 KINDS = tuple(SignalKind)
@@ -180,11 +181,6 @@ class Station(signals.Station):
                 return super().request(request)
 
 
-def closed_port() -> int:
-    with contextlib.closing(socket.create_server(("127.0.0.1", 0))) as server:
-        return server.getsockname()[1]
-
-
 def keys(folder: Path) -> Path:
     for output in OUTPUTS:
         place = folder / "secrets" / "lane-webhooks" / STATION / output
@@ -222,8 +218,8 @@ def payload(rng: random.Random, kind: SignalKind) -> dict[str, object]:
 class Work:
     """Signals, and calls that carry them. What Python has says what is called next."""
 
-    def __init__(self, rng: random.Random, workspace: Path, nobody: int) -> None:
-        self.rng, self.workspace, self.nobody = rng, workspace, nobody
+    def __init__(self, rng: random.Random, workspace: Path) -> None:
+        self.rng, self.workspace = rng, workspace
         self.now = DAWN - 200.0
         self.manners: list[str] = []
         self.requests: list[Request] = []
@@ -256,7 +252,7 @@ class Work:
         if not rows:
             return
         signal_id, back = rng.choice(rows)[0], rng.random() < 0.3
-        port = self.nobody if rng.random() < 0.1 else server.server_port
+        port = NOBODY if rng.random() < 0.1 else server.server_port
         self.manners.append(rng.choice(MANNERS))
         self.do(station, ["make a call", str(self.workspace), port, signal_id, self.now, back])
         self.do(station, ["signal", signal_id])
@@ -309,7 +305,6 @@ class CallsInOcaml(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.folder = Path(folder.name).resolve()
-        self.nobody = closed_port()
         self.workspace = keys(self.folder / "masc")
 
     def signals(self, name: str, kind: SignalKind, *, output: str = "cue", now: float = DAWN - 50.0) -> Request:
@@ -321,10 +316,10 @@ class CallsInOcaml(unittest.TestCase):
         words: Counter[str] = Counter()
         for number in range(FOLDERS):
             ours, theirs = self.folder / f"ocaml-{number}", self.folder / f"python-{number}"
-            work = Work(random.Random(62_960 + number), self.workspace, self.nobody)
+            work = Work(random.Random(62_960 + number), self.workspace)
             expected = work.done_by_python(theirs)
             python = next((request[2] for request in work.requests
-                           if request[0] == "make a call" and request[2] != self.nobody), 0)
+                           if request[0] == "make a call" and request[2] != NOBODY), 0)
             server = Masc(work.manners)
             with answering(server):
                 answers = records.ask(ours, to(server.server_port, work.requests, python))

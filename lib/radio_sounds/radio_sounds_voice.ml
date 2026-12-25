@@ -32,3 +32,8 @@ let read ~folder name ~most =
   found name (fun (file : Fs_compat.owned_regular_file_contents) -> file.snapshot) ~most
     (Fs_compat.load_owned_regular_file_with_snapshot ~owner_uid:(Unix.geteuid ()) ~single_link:true
        ~ownership_root:folder (Filename.concat folder name))
+
+let save ~folder name sound =
+  match Fs_compat.mkdir_p folder with
+  | () -> Fs_compat.save_file_atomic_rename_only (Filename.concat folder name) sound
+  | exception (Sys_error reason | Unix.Unix_error (_, reason, _)) -> Error reason

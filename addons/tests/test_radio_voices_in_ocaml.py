@@ -36,6 +36,7 @@ import voice  # noqa: E402
 
 FILES = 1_500
 LIVE = bytes((0xFF, 0xFB, 0x90, 0x00))
+SLOW = bytes((0xFF, 0xF3, 0x84, 0xC0))
 MONO = 0xC0
 
 STORIES = 60
@@ -462,6 +463,20 @@ def ocaml_reads(driver: Driver, station: Station, address: str) -> list[Json]:
     return answer["ok"]
 
 
+def tag_of_nothing() -> bytes:
+    return b"ID3" + bytes((4, 0, 0, 0, 0, 0, 0))
+
+
+def python_tones(folder: Path, ffmpeg: str, question: str, lengths: list[float]) -> list[Json]:
+    chime = voice.DialogueChime.prepare(ffmpeg)
+    if chime:
+        chime.publish(folder, question)
+    tone = voice.HandoverTone.prepare(ffmpeg)
+    cuts = [tone.excerpt(length) for length in lengths] if tone else []
+    return [[chime.segment_id(question), chime.filename(question), chime.duration] if chime else None,
+            [[tone.publish(folder, cut.audio), cut.duration] for cut in cuts] if tone else None]
+
+
 @unittest.skipUnless(shutil.which(records.PROGRAM), f"{records.PROGRAM} is not built")
 class VoicesInOcaml(unittest.TestCase):
     def setUp(self) -> None:
@@ -489,7 +504,7 @@ class VoicesInOcaml(unittest.TestCase):
         """What the voices can give, and the files in which their programs find it."""
         good = frame(rng, LIVE) * 3
         sounds = {
-            "good": good, "slow": frame(rng, bytes((0xFF, 0xF3, 0x84, 0xC0))) * 2, "noise": bytes(range(200)),
+            "good": good, "slow": frame(rng, SLOW) * 2, "noise": bytes(range(200)),
             "broken": good.replace(good[40:46], b"BROKEN"), "small": good[:10], "none": b"",
             "sound": b"RIFF" + bytes(range(256)) * 200, "sound-broken": b"RIFF BROKEN" + bytes(200),
             "listed": LISTED.encode(),
@@ -528,6 +543,40 @@ class VoicesInOcaml(unittest.TestCase):
         ffmpeg.chmod(0o700)
         answer = self.driver.ask(["cut short", str(made), str(log), str(ffmpeg)])
         self.assertEqual((answer, list(made.iterdir())), ({"ok": "cancelled"}, []))
+
+    def test_the_same_tones_are_made_and_cut_alike(self) -> None:
+        rng, question = random.Random(63_300), "앞 질문"
+        whole = frame(rng, LIVE) * 40
+        lengths = [0.0, 0.03, 0.06, 0.5, 1.0, 1.05, 60.0, rng.random()]
+        for name, sound in {"whole": whole, "tagged": tag_of_nothing() + whole, "slow": frame(rng, SLOW) * 40,
+                            "cut": whole[:-1], "short": whole[:size(LIVE)], "none": b""}.items():
+            with self.subTest(sound=name):
+                # A tone with a tag is refused before anybody cuts it.
+                self.make_tones(name, sound, question, [] if name == "tagged" else lengths)
+
+    def make_tones(self, name: str, sound: bytes, question: str, lengths: list[float]) -> None:
+        said, answers = [], []
+        (self.folder / name).write_bytes(sound)
+        for side in ("python", "ocaml"):
+            folder, log = self.folder / f"{name}-{side}", self.folder / f"{name}-{side}.log"
+            folder.mkdir(mode=0o700)
+            ffmpeg = self.folder / f"{name}-{side}-ffmpeg"
+            ffmpeg.write_text(f'#!/bin/sh\necho "$*" >> "{log}"\ncat "{self.folder / name}"\n', encoding="utf-8")
+            ffmpeg.chmod(0o700)
+            if side == "python":
+                answers.append(python_tones(folder, str(ffmpeg), question, lengths))
+            else:
+                answer = self.driver.ask(["tones", str(folder), str(ffmpeg), question, lengths])
+                answers.append([one.get("ok") for one in answer["ok"]])
+            said.append((log.read_text(encoding="utf-8"), {path.name: path.read_bytes() for path in folder.iterdir()}))
+        self.assertEqual(answers[1], answers[0])
+        self.assertEqual(said[1], said[0])
+        for path in (self.folder / f"{name}-ocaml").iterdir():
+            for changed in (False, True):
+                if changed:
+                    path.write_bytes(path.read_bytes() + b"x")
+                self.assertEqual(self.driver.ask(["is a handover", str(path.parent), path.name])["ok"],
+                                 voice.HandoverTone.available(path.parent, path.name))
 
     def tell(self, story: Story, name: str, seen: Counter[str]) -> None:
         python = Station(self.folder / f"{name}-python", self.folder / "sounds", story)

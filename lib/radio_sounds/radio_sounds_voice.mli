@@ -17,3 +17,7 @@ val read : folder:string -> t -> most:int -> (Fs_compat.owned_regular_file_conte
 (** Both refuse a file that is not the station's own, a folder that others can
     write, a link, and an empty or too large file. This refuses a file with a
     second name too. *)
+
+val save : folder:string -> t -> string -> (unit, string) result
+(** Makes the folder when it is not there. Whoever reads the file meanwhile gets
+    all of the old contents or all of these. *)

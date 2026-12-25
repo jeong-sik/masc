@@ -132,7 +132,45 @@ let test_interrupted_refresh_keeps_publication_and_deletion_resets () = with_dir
   Alcotest.(check (list string)) "remaining current sources rebuilt" ["b"; "c"] (entry_ids reset);
   let changed_b = { b with text = "Edited entry" } in
   let changed = batch (prepare [a; changed_b; c] partial) in
-  Alcotest.(check bool) "changed pass source invalidates partial prose" true (previous changed = `Null))
+  Alcotest.(check bool) "a changed entry it had read drops the partial prose, not the publication" true
+    (previous changed = `String "A");
+  Alcotest.(check (list string)) "the changed entry is read again" ["b"; "c"] (entry_ids changed))
+
+(* An entry the pass had not read is not in its prose. When it leaves or
+   changes, the pass goes on without it. *)
+let test_unread_entry_leaves_the_pass () =
+  let a = source "a" "First entry" and b = source "b" "Other entry" in
+  let c = source "c" "Third entry" and d = source "d" "Last entry" in
+  let partial =
+    get (B.accept (after_size_refusal (batch (prepare [a; b; c; d] B.empty))) ~text:"AB") in
+  let next = batch (prepare [a; b; d] partial) in
+  Alcotest.(check bool) "the prose read so far is kept" true (previous next = `String "AB");
+  Alcotest.(check (list string)) "only the entry left is sent" ["d"] (entry_ids next);
+  let restored = get (B.of_json (B.to_json (B.prepared_state next))) in
+  expect_current [a; b; d]
+    (get (B.accept (batch (prepare [a; b; d] restored)) ~text:"ABD")) "ABD";
+  let changed_c = { c with text = "Edited entry" } in
+  let finished = finish [a; b; changed_c; d] "ABD" partial in
+  expect_stale [a; b; changed_c; d] finished "ABD";
+  let later = batch (prepare [a; b; changed_c; d] finished) in
+  Alcotest.(check (list string)) "the changed entry waits for the next pass" ["c"] (entry_ids later);
+  let removed_a = batch (prepare [b; c; d] partial) in
+  Alcotest.(check bool) "an entry it had read ends the pass" true (previous removed_a = `Null);
+  Alcotest.(check (list string)) "which starts again" ["b"; "c"; "d"] (entry_ids removed_a)
+
+(* With the last unread entry gone, the prose is about everything that is left. *)
+let test_last_unread_entry_leaves_the_pass () =
+  let a = source "a" "First entry" and b = source "b" "Last entry" in
+  let partial =
+    get (B.accept (after_size_refusal (batch (prepare [a; b] B.empty))) ~text:"A") in
+  let finished = match get (B.prepare ~sources:[a] ~contract:fixture_contract
+      ~render:(fun _ -> Alcotest.fail "finished prose was written again") partial) with
+    | B.Cleanup state -> state
+    | B.Unchanged | B.Prepared _ -> Alcotest.fail "finished prose was not published" in
+  expect_current [a] finished "A";
+  let later = batch (prepare [a; source "c" "New entry"] finished) in
+  Alcotest.(check bool) "the next pass goes on from it" true (previous later = `String "A");
+  Alcotest.(check (list string)) "with the new entry" ["c"] (entry_ids later)
 
 let test_no_refresh_discards_obsolete_pass () = with_directory (fun directory ->
   let a = source "a" "Published evidence" in
@@ -268,6 +306,8 @@ let () = Alcotest.run "Workspace memory briefing"
      Alcotest.test_case "changed prompt is stale even when refresh cannot start" `Quick test_changed_contract_is_stale_before_or_after_failed_refresh;
      Alcotest.test_case "fixed pass resumes and eventually publishes under additions" `Quick test_fixed_pass_survives_restart_and_new_additions;
      Alcotest.test_case "failed refresh preserves old publication and removal resets" `Quick test_interrupted_refresh_keeps_publication_and_deletion_resets;
+     Alcotest.test_case "an unread entry leaves without ending the pass" `Quick test_unread_entry_leaves_the_pass;
+     Alcotest.test_case "the last unread entry leaves and the pass is published" `Quick test_last_unread_entry_leaves_the_pass;
      Alcotest.test_case "no refresh persists obsolete pass cleanup" `Quick test_no_refresh_discards_obsolete_pass;
      Alcotest.test_case "strict storage and model output" `Quick test_strict_storage_and_output;
      Alcotest.test_case "actual refusal bisects without losing whole entries" `Quick test_actual_refusal_narrows_without_losing_entries;

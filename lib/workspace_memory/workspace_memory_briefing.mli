@@ -53,8 +53,10 @@ val selected_keys : batch -> key list
 
 val prepared_state : batch -> t
 (** Save this state before calling the model to retain the fixed pass target.
-    New additions wait for the next pass; removal or modification of a target
-    source resets the pass on the next [prepare]. *)
+    New additions wait for the next pass. On the next [prepare] a target source
+    that was removed or modified leaves the pass when the pass had not read it,
+    and ends the pass when it had. When the last unread ones leave, the text
+    written so far is the publication. *)
 
 type preparation = Unchanged | Cleanup of t | Prepared of batch
 
@@ -67,14 +69,16 @@ val prepare
 (** [contract] identifies the effective prompt and output schema. A changed
     contract rebuilds from current entries, without reusing the old summary.
     Additions alone reuse the previous summary and send only new entries.
-    Deletions or changed source contents rebuild without old summary prose.
+    Once a source a summary was made from is deleted or changed, that summary
+    is not reused: a pass that ends this way starts again from the published
+    one when that still holds, and from no summary otherwise.
     Model input contains only [previous_summary] and selected [entries].
     Prepares all remaining entries without estimating provider capacity.
     Sources must have unique, nonblank ids and nonblank text. Call before
     provider admission. [Unchanged] needs no write or model work.
     [Cleanup state] must be saved without model work: it discards an obsolete
-    pass while retaining the current publication, or clears all state when all
-    sources disappear. Only [Prepared batch] renders model input and needs
+    pass while retaining the current publication, publishes a pass that has
+    nothing left to read, or clears all state when all sources disappear. Only [Prepared batch] renders model input and needs
     inference.
 
     Every entry is encoded and hashed, and a shared ledger holds thousands.

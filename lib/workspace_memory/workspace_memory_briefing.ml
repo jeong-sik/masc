@@ -82,8 +82,30 @@ let validate_sources sources =
       else check (Set_util.StringSet.add source.id seen) rest in
   check Set_util.StringSet.empty sources
 
-let pass_is_current ~keys ~contract (building : building) =
-  String.equal building.contract contract && subset building.target keys
+type standing =
+  | Reads_on of building * entry list
+  | Read_whole of publication
+  | Ended
+
+(* The pass under way, without the entries that are gone. An entry it had not
+   read left nothing in its text and is only dropped; with none left to read,
+   the text is the briefing of the rest. One it had read is in the text, so
+   the pass ends; so does one under another contract. *)
+let continue_pass ~keys ~contract (building : building) =
+  let gone = Keys.diff (Keys.of_list building.target) (Keys.of_list keys) in
+  let dropped, unread =
+    List.partition (fun { key; _ } -> Keys.mem key gone) (List.map entry building.remaining) in
+  if not (String.equal building.contract contract
+          && List.length dropped = Keys.cardinal gone)
+  then Ended
+  else
+    let target = List.filter (fun key -> not (Keys.mem key gone)) building.target in
+    match unread, building.text with
+    | _ :: _, _ ->
+      let remaining = List.map (fun entry -> entry.source) unread in
+      Reads_on ({ building with target; remaining }, unread)
+    | [], Some text -> Read_whole { keys = target; text; contract }
+    | [], None -> Ended
 
 let publishes ~keys ~contract t =
   match t.published with
@@ -133,15 +155,15 @@ let prepare ~sources ~contract ~render =
     | _ :: _, (Some _ | None) ->
       if not (nonblank contract) then Error "briefing contract must be nonblank"
       else
-        let start published = start_pass ~entries ~target:keys ~contract published in
-        let building, selected = match t.building with
-          | Some building when pass_is_current ~keys ~contract building ->
-            building, List.map entry building.remaining
-          | Some _ -> start None
-          | None -> start t.published in
-        let state = { t with building = Some building } in
-        let* batch = render_batch ~render ~state ~selected ~remaining:[] in
-        Ok (Prepared batch)
+        let ask (building, selected) =
+          let state = { t with building = Some building } in
+          let* batch = render_batch ~render ~state ~selected ~remaining:[] in
+          Ok (Prepared batch) in
+        match Option.map (continue_pass ~keys ~contract) t.building with
+        | Some (Reads_on (building, unread)) -> ask (building, unread)
+        | Some (Read_whole publication) ->
+          Ok (Cleanup { published = Some publication; building = None })
+        | Some Ended | None -> ask (start_pass ~entries ~target:keys ~contract t.published)
 
 let select ~render batch ~count =
   let available = List.length batch.selected in

@@ -38,7 +38,7 @@ const at = (revision: string, over: Partial<ModelSettings> = {}): ModelSettings 
   ],
   orders: [makeOrder('main', [sol, terra]), makeOrder('review', [terra]), makeOrder('old', [sol])],
   jobs: [makeJob('librarian_memory', [terra])],
-  media: [{ seat: 'READS_IMAGES', step: null, answersNow: null }],
+  media: [{ seat: 'READS_IMAGES', step: null, answersNow: null, picked: null }],
   ...over,
 })
 const first = at('r1')
@@ -212,8 +212,8 @@ it('keeps in sight each job that is on and that nobody does, where the row itsel
 
 it('keeps in sight a seat for images whose one model rests, and folds it once that answers', () => {
   const media = (answersNow: { step: number; account: string } | null) => [
-    { seat: 'READS_IMAGES' as const, step: null, answersNow: null },
-    { seat: 'MAKES_IMAGES' as const, step: terra, answersNow },
+    { seat: 'READS_IMAGES' as const, step: null, answersNow: null, picked: null },
+    { seat: 'MAKES_IMAGES' as const, step: terra, answersNow, picked: null },
   ]
   const inSight = () => screen.getAllByTestId('models-seat').map((row) => !row.hidden)
   server.begin(at('r1', { media: media(null) }))
@@ -223,6 +223,25 @@ it('keeps in sight a seat for images whose one model rests, and folds it once th
   server.begin(at('r1', { media: media({ step: 0, account: 'a' }) }))
   open()
   expect(inSight()).toEqual([false, false])
+})
+
+it('names what reads images while nobody chose a model for it, and nothing for what makes them', () => {
+  const picked = { model: 'terra', effort: 'high', account: 'a' }
+  const media = (over: object) => (['READS_IMAGES', 'MAKES_IMAGES'] as const).map((seat) => ({ seat, step: null, answersNow: null, picked: null, ...(seat === 'READS_IMAGES' ? over : {}) }))
+  const named = () => screen.getAllByTestId('models-seat').map((row) => row.textContent.includes('terra high'))
+  const nobody = () => screen.getAllByTestId('models-seat').map((row) => row.textContent.includes('부를 수 있는 모델이 없습니다'))
+  server.begin(at('r1', { media: media({ picked }) }))
+  open()
+  expect(named()).toEqual([true, false])
+  cleanup()
+  server.begin(at('r1', { media: media({}) }))
+  open()
+  expect(nobody()).toEqual([true, false])
+  cleanup()
+  // A server that runs no settings has not looked for one.
+  server.begin(at('r1', { running: false, refusal: 'no such effort', media: media({}) }))
+  open()
+  expect(nobody()).toEqual([false, false])
 })
 
 it('leads from the top of the screen to a job that nobody does', async () => {

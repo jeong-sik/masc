@@ -82,12 +82,15 @@ let seat view columns ({ seat; step; answers_now } as media : media) =
       Screen_models_steps.alone view columns row ~answers_now step
       @ another_makes_them view media
   | None ->
-      selectable view (Empty_seat seat)
-        (T.line
+      Models_about.picked view.settings media
+      |> Option.map (fun picked -> [ T.gap 2; T.text Faint (Say.resolve view.lang picked) ])
+      |> Option.to_list
+      |> roomiest view
            [
              T.gap indent;
              T.text Soft (say view ~ko:"정하지 않아 MASC가 고릅니다" ~en:"Not set, so MASC picks one");
-           ])
+           ]
+      |> selectable view (Empty_seat seat)
 
 let work view columns (work : Models_rows.work) =
   match work with

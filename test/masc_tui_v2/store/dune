@@ -33,6 +33,7 @@
   masc_tui_core
   masc_tui_protocol
   masc_tui_store
+  astring
   alcotest))
 
 (test

@@ -430,8 +430,8 @@ let settings : Wire_models.t =
     jobs;
     media =
       [
-        { seat = Reads_images; step = Some haiku; answers_now = Some (answered_by 0 haiku) };
-        { seat = Makes_images; step = None; answers_now = None };
+        { seat = Reads_images; step = Some haiku; answers_now = Some (answered_by 0 haiku); picked = None };
+        { seat = Makes_images; step = None; answers_now = None; picked = None };
       ];
   }
 
@@ -449,8 +449,8 @@ let blank : Wire_models.t =
     jobs = [];
     media =
       [
-        { seat = Reads_images; step = None; answers_now = None };
-        { seat = Makes_images; step = None; answers_now = None };
+        { seat = Reads_images; step = None; answers_now = None; picked = None };
+        { seat = Makes_images; step = None; answers_now = None; picked = None };
       ];
   }
 

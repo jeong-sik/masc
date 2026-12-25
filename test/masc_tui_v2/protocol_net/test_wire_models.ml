@@ -81,8 +81,9 @@ let answer =
     "maxOutputTokens": null, "followsDefault": false, "steps": [],
     "lacks": "OUTPUT_LIMIT", "answersNow": null, "resumesAt": null
   }],
-  "media": [{ "seat": "READS_IMAGES", "step": null, "answersNow": null },
-            { "seat": "MAKES_IMAGES", "step": null, "answersNow": null }]
+  "media": [{ "seat": "READS_IMAGES", "step": null, "answersNow": null,
+              "picked": { "model": "inkling-2-mini", "effort": null, "account": "backup" } },
+            { "seat": "MAKES_IMAGES", "step": null, "answersNow": null, "picked": null }]
 }}}|}
 
 let read text = Wire_models_read.decode (Yojson.Safe.from_string text)
@@ -202,6 +203,9 @@ let test_what_is_not_said_stays_unsaid () =
      ] ->
          true
      | _ -> false);
+  Alcotest.(check bool) "what MASC picked to read images" true
+    (List.map (fun (m : media) -> m.picked) settings.media
+     = [ Some { model = "inkling-2-mini"; effort = None; account = "backup" }; None ]);
   Alcotest.(check bool) "a service that names no efforts is not one without" true
     ((List.hd service.offers).efforts = None);
   Alcotest.(check bool) "of a model it does not name it says them once" true

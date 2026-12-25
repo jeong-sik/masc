@@ -202,6 +202,28 @@ let test_what_goes_with_an_account () =
     (true, false)
     (stays "claude-home", stays "glm-home")
 
+let test_what_reads_images () =
+  let said ?(file = Running) (media : media) =
+    Models_about.picked { settings with file } media
+    |> Option.map (Masc_tui_core.Say.resolve Masc_tui_core.Say.Lang_en)
+  in
+  let reads = { seat = Reads_images; step = None; answers_now = None; picked = None } in
+  let pick = { model = grok; effort = Some Effort_high; account = home } in
+  let is_named what now media =
+    Alcotest.(check bool) what now
+      (Option.fold ~none:false
+         ~some:(Astring.String.is_infix ~affix:(grok ^ " high"))
+         (said media))
+  in
+  is_named "the model MASC picked" true { reads with picked = Some pick };
+  is_named "not of a seat that has its own" false
+    { reads with step = Some (List.hd (List.hd settings.orders).steps); picked = Some pick };
+  Alcotest.(check bool) "that nobody can" true (Option.is_some (said reads));
+  Alcotest.(check bool) "which nobody knows while no settings run" true
+    (Option.is_none (said ~file:(Rejected "no such effort") reads));
+  Alcotest.(check bool) "nor of what makes images" true
+    (Option.is_none (said { reads with seat = Makes_images }))
+
 let () =
   let case name test = Alcotest.test_case name `Quick test in
   Alcotest.run "models_told"
@@ -213,4 +235,5 @@ let () =
         ] );
       ("of a turn", [ case "where it goes last" test_where_a_turn_goes_last ]);
       ("of an account", [ case "what goes with it" test_what_goes_with_an_account ]);
+      ("of a seat for images", [ case "what fills it unasked" test_what_reads_images ]);
     ]

@@ -238,6 +238,10 @@ let job path (j : G.job) : (job, string) result =
       resumes_at = j.resumes_at;
     }
 
+let pick path (p : G.pick) : (pick, string) result =
+  let* effort = optional (effort (path ^ ".effort")) p.effort in
+  Ok { model = p.model; effort; account = p.account }
+
 let media path (m : G.media_seat) : (media, string) result =
   let* seat =
     closed
@@ -245,7 +249,8 @@ let media path (m : G.media_seat) : (media, string) result =
       (path ^ ".seat") m.seat
   in
   let* step = optional (step (path ^ ".step")) m.step in
-  Ok { seat; step; answers_now = Option.map position m.answers_now }
+  let* picked = optional (pick (path ^ ".picked")) m.picked in
+  Ok { seat; step; answers_now = Option.map position m.answers_now; picked }
 
 let settings (s : G.model_settings) =
   let* file = file s in

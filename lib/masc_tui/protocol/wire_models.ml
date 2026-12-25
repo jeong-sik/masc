@@ -19,6 +19,12 @@ type spec = {
   request : (string * Yojson.Safe.t) list;
 }
 
+type pick = {
+  model : string;
+  effort : effort option;
+  account : string;
+}
+
 type call = {
   account : string;
   runtime_id : string;
@@ -176,6 +182,7 @@ type media = {
   seat : media_seat;
   step : step option;
   answers_now : position option;
+  picked : pick option;
 }
 
 type t = {

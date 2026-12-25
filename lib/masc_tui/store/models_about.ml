@@ -298,12 +298,38 @@ let without_order (settings : Wire_models.t) =
         ~en:"Assign them to a model order so they can respond."
       :: names
 
+let picked settings (media : media) =
+  match media with
+  | { seat = Reads_images; step = None; picked = Some { model; effort; account }; _ } ->
+      let model =
+        Say.concat ~sep:" "
+          (Say.literal model :: Option.to_list (Models_words.manner ~effort ~thinking:None))
+      in
+      let account = Models_words.account_of settings account in
+      Some
+        (Say.make
+           ~ko:(Printf.sprintf "현재 모델: %s, %s." model.ko account.ko)
+           ~en:(Printf.sprintf "Current model: %s, %s." model.en account.en))
+  | { seat = Reads_images; step = None; picked = None; _ }
+    when Option.is_none (Models_rows.halt settings) ->
+      Some
+        (Say.make ~ko:"현재 호출할 수 있는 모델이 없습니다."
+           ~en:"No model can be called right now.")
+  | { seat = Reads_images | Makes_images; _ } -> None
+
+let empty_seat settings seat =
+  let picked =
+    List.find_opt (fun (m : media) -> m.seat = seat) settings.media
+    |> Fun.flip Option.bind (picked settings)
+  in
+  (not_set :: Option.to_list picked) @ Option.to_list (Models_words.seat seat).about
+
 let of_row ~clock (settings : Wire_models.t) (row : Models_rows.t) =
   match row with
   | Without_order -> without_order settings
   | Order name -> order settings name
   | Step { owner; step = index; was = _ } -> step ~clock settings owner index
-  | Empty_seat seat -> not_set :: Option.to_list (Models_words.seat seat).about
+  | Empty_seat seat -> empty_seat settings seat
   | Unused_orders ->
       named ~ko:"사용하는 Keeper가 없는 순서" ~en:"Unused orders"
         (List.map (fun (o : order) -> o.name) (Models_rows.orders settings).unused)

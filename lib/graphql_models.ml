@@ -276,6 +276,15 @@ let types ~standing ~failed_attempt ~request_value ~job_lack =
         ; field "resumesAt" float (fun (job : View.job) -> job.resumes_at)
         ]
   in
+  let pick_type =
+    Schema.obj "ModelPick"
+      ~fields:
+        [ field "model" (req string) (fun (pick : View.answerer) -> pick.model)
+        ; field "effort" string (fun (pick : View.answerer) ->
+            Option.map Effort.to_string pick.effort)
+        ; field "account" (req string) (fun (pick : View.answerer) -> pick.account)
+        ]
+  in
   let media_seat_type =
     Schema.obj "ModelMediaSeat"
       ~fields:
@@ -285,6 +294,7 @@ let types ~standing ~failed_attempt ~request_value ~job_lack =
             (fun (seat : View.seat) -> seat.seat)
         ; field "step" step_type (fun (seat : View.seat) -> seat.step)
         ; field "answersNow" position_type (fun (seat : View.seat) -> seat.answers_now)
+        ; field "picked" pick_type (fun (seat : View.seat) -> seat.picked)
         ]
   in
   let usage_type =

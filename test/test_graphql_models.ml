@@ -193,7 +193,8 @@ let query =
         steps { refusal calls { account runtimeId } }
         answersNow { step account runtimeId } }
       media { seat step { refusal calls { account runtimeId } }
-        answersNow { step account runtimeId } }
+        answersNow { step account runtimeId }
+        picked { model effort account } }
     } }|}
 ;;
 
@@ -1227,6 +1228,31 @@ let test_the_media_seats () =
     (seats ~is_spent:true opus)
 ;;
 
+let test_what_reads_images_when_nobody_chose () =
+  let picked ?text spent =
+    with_settings ?text
+    @@ fun ~config ~config_path:_ ->
+    List.iter (spend ~resets_at:(Unix.gettimeofday () +. 3600.)) spent;
+    settings config
+    |> member "media"
+    |> to_list
+    |> List.map (fun seat -> member "picked" seat)
+  in
+  let opus account =
+    `Assoc
+      [ "model", `String "claude-opus-5-6"; "effort", `String "high"; "account", `String account ]
+  in
+  check (list json) "the first account whose model reads them" [ opus "first"; `Null ] (picked []);
+  check (list json) "the next one while that rests" [ opus "second"; `Null ] (picked [ first ]);
+  check (list json) "nobody while all of them rest" [ `Null; `Null ] (picked [ first; second ]);
+  check (list json) "and nothing is said of a seat that has a model" [ `Null; `Null ]
+    (picked
+       ~text:
+         (settings_text
+          ^ "\n[runtime.media]\nvision_reader = { service = \"claude-code\", model = \"claude-opus-5-6\", effort = \"high\" }\n")
+       [])
+;;
+
 let revision text =
   Runtime_config_projection.config_source_revision_to_string (Runtime_config_projection.config_source_revision_of_text text)
 ;;
@@ -1814,6 +1840,10 @@ let () =
             test_the_jobs_of_masc_and_of_its_add_ons
         ; test_case "an add-on says what its job does" `Quick test_an_add_on_says_what_its_job_does
         ; test_case "the media seats" `Quick test_the_media_seats
+        ; test_case
+            "what reads images when nobody chose"
+            `Quick
+            test_what_reads_images_when_nobody_chose
         ; test_case
             "a file changed outside says so"
             `Quick

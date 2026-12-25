@@ -55,10 +55,18 @@ type job =
   ; resumes_at : float option
   }
 
+type answerer =
+  { service : Runtime_service.t
+  ; model : string
+  ; effort : Llm_provider.Reasoning_effort.t option
+  ; account : string
+  }
+
 type seat =
   { seat : Runtime_schema.media_seat
   ; step : step option
   ; answers_now : position option
+  ; picked : answerer option
   }
 
 type place =
@@ -69,13 +77,6 @@ type place =
 type skip =
   { place : place
   ; standing : Standing.standing
-  }
-
-type answerer =
-  { service : Runtime_service.t
-  ; model : string
-  ; effort : Llm_provider.Reasoning_effort.t option
-  ; account : string
   }
 
 type answer =
@@ -511,6 +512,17 @@ let without_uncalled runtime_id (step : step) =
   { step with calls = List.filter is_shown step.calls }
 ;;
 
+let answerer_of readings runtime_id =
+  Option.map
+    (fun { runtime; _ } ->
+       { service = Runtime_schema.service_of_provider runtime.provider
+       ; model = runtime.model.api_name
+       ; effort = runtime.model.reasoning_effort
+       ; account = runtime.provider.id
+       })
+    (Hashtbl.find_opt readings runtime_id)
+;;
+
 let seat_views ~now ~step_of readings (media : Runtime_schema.media_overrides) =
   List.map
     (fun seat ->
@@ -525,25 +537,22 @@ let seat_views ~now ~step_of readings (media : Runtime_schema.media_overrides) =
          |> positions_of
          |> answer_of ~now readings ~walk:(fun ~now:(_ : float) ids -> ids)
        in
-       { seat; step; answers_now })
+       let picked =
+         match seat, step with
+         | Runtime_schema.Reads_images, None ->
+           Option.bind
+             (List.nth_opt (Keeper_vision_tool.vision_runtime_ids ~now) 0)
+             (answerer_of readings)
+         | Reads_images, Some _ | Makes_images, (None | Some _) -> None
+       in
+       { seat; step; answers_now; picked })
     Runtime_schema.all_of_media_seat
 ;;
 
 let last_answer ~readings ~base_path ~keeper_name =
   Option.bind (Keeper_turn_pulse.get ~base_path ~keeper_name) (fun pulse -> pulse.last_answer)
   |> Option.map (fun ({ at; runtime_id } : Keeper_turn_pulse.answer) ->
-    { runtime_id
-    ; at
-    ; by =
-        Option.map
-          (fun { runtime; _ } ->
-             { service = Runtime_schema.service_of_provider runtime.provider
-             ; model = runtime.model.api_name
-             ; effort = runtime.model.reasoning_effort
-             ; account = runtime.provider.id
-             })
-          (Hashtbl.find_opt readings runtime_id)
-    })
+    { runtime_id; at; by = answerer_of readings runtime_id })
 ;;
 
 (* The place a Keeper on [order] calls a runtime from: that order's, or else the

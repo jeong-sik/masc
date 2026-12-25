@@ -47,7 +47,7 @@ it('changes of a step what the person changed, and keeps the rest as somebody el
 
 it('does not write a media seat over another model that somebody else put there meanwhile', () => {
   const was = draftOf(makeExample(), sol)
-  const seated = (step: ModelStep) => makeExample({ media: [{ seat: 'READS_IMAGES', step, answersNow: null }] })
+  const seated = (step: ModelStep) => makeExample({ media: [{ seat: 'READS_IMAGES', step, answersNow: null, picked: null }] })
   const edit = setSeat('reads_images', was, { ...was, effort: 'high' })
   expect(edit.draw(seated({ ...sol, ownAccounts: ['a'] }))?.media[0]?.step).toMatchObject({ effort: 'high', ownAccounts: ['a'] })
   expect(edit.draw(seated(opus))).toBeNull()

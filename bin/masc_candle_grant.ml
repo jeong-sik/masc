@@ -17,7 +17,8 @@ Options:
                            portable-name grammar
   --amount-milli N         positive integer milli-Candle credited
   --reason TEXT            non-blank occasion; the duplicate key with --keeper
-  --base DIR               workspace root (default: the recorded default, else cwd)
+  --base DIR               workspace root (default: the current directory when it
+                           holds .masc/config, else the recorded default)
   -h, --help               print this help
 
 Exit codes:
@@ -87,12 +88,11 @@ let () =
     | None -> error ("--reason is required\n" ^ usage)
   in
   let base_path =
-    (match !base with
-     | Some value ->
-       Masc.Workspace.Explicit (Config_dir_resolver.absolute_path value)
-     | None ->
-       Masc.Workspace.Explicit (Config_dir_resolver.base_path_or_cwd ()))
-    |> Masc.Workspace.runtime_base_path
+    match Workspace_root.resolve_current ~flag:!base with
+    | Ok workspace ->
+      Workspace_root.adopt workspace;
+      workspace.Workspace_root.root
+    | Error no_workspace -> error (Workspace_root.error_message no_workspace)
   in
   match
     Candle_grant.grant

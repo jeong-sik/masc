@@ -451,13 +451,8 @@ let test_cli_workspace ?(linked_worktree = false) () =
   let base_path =
     if not linked_worktree then owner_root
     else
-      let main_root = Filename.concat owner_root "main" in
       let worktree_root = Filename.concat owner_root "worktree" in
-      Unix.mkdir main_root 0o700;
-      Unix.mkdir (Filename.concat main_root ".git") 0o700;
       Unix.mkdir worktree_root 0o700;
-      Out_channel.with_open_text (Filename.concat worktree_root ".git") (fun output ->
-        Printf.fprintf output "gitdir: %s/.git/worktrees/checkpoint-purge\n" main_root);
       worktree_root
   in
   Fun.protect
@@ -470,6 +465,17 @@ let test_cli_workspace ?(linked_worktree = false) () =
       let checkpoint = checkpoint_fixture () in
       let session_dir = Masc.Keeper_fs.keeper_session_dir config checkpoint.session_id in
       let runtime_root = Masc.Workspace.masc_dir config in
+      Fs_compat.mkdir_p (Filename.concat runtime_root "config");
+      if linked_worktree then
+        Out_channel.with_open_text (Filename.concat base_path ".git") (fun output ->
+          Printf.fprintf output "gitdir: %s/main/.git/worktrees/checkpoint-purge\n" owner_root);
+      (* The recorded default names another workspace: a run inside this one is
+         about this one, as for every masc command. *)
+      let recorded = Filename.concat owner_root "recorded" in
+      Fs_compat.mkdir_p (Filename.concat recorded ".masc/config");
+      Fs_compat.mkdir_p (Filename.concat owner_root "masc");
+      Out_channel.with_open_text (Filename.concat owner_root "masc/default-base-path")
+        (fun output -> output_string output (recorded ^ "\n"));
       let checkpoint_path =
         Masc.Keeper_checkpoint_store.agent_core_checkpoint_path
           ~session_dir ~session_id:checkpoint.session_id
@@ -548,7 +554,7 @@ let test_cli_workspace ?(linked_worktree = false) () =
         before (workspace_contents owner_root);
       run_cli [];
       Alcotest.(check (list (pair string (option string))))
-        "no base or recorded default uses current workspace without writes"
+        "without --base the current workspace is read, without writes"
         before (workspace_contents owner_root);
       (* An archive entry of the checkpoint before the purge names the
          content the purge removes; the apply deletes it. *)
@@ -993,7 +999,7 @@ let () =
     ; ( "cli"
       , [ Alcotest.test_case "workspace dry-run and apply" `Quick
             (fun () -> test_cli_workspace ())
-        ; Alcotest.test_case "linked worktree: shared runtime dry-run and apply" `Quick
+        ; Alcotest.test_case "a linked worktree is its own workspace" `Quick
             (fun () -> test_cli_workspace ~linked_worktree:true ())
         ; Alcotest.test_case "a recovery writes the turn log line" `Quick
             test_cli_recovery_writes_the_turn_log_line

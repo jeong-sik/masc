@@ -172,7 +172,7 @@
   masc.server
   masc.host_config
   masc_core
-  masc.config_dir_resolver
+  masc.config
   masc.agent_core
   masc.keeper_checkpoint_ref
   unix))
@@ -187,7 +187,7 @@
  (libraries
   masc
   masc.keeper_registry
-  masc.config_dir_resolver
+  masc.config
   masc.masc_candle_runtime
   unix))
 

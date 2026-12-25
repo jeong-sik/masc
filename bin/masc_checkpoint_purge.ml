@@ -40,7 +40,8 @@ Options:
   --keeper NAME            the keeper whose checkpoint is purged; its meta names
                            the trace, and its turn log and Librarian files are read
   --trace ID               optional: refuse unless the keeper's meta names this trace
-  --base DIR               workspace root (default: the recorded default, else cwd)
+  --base DIR               workspace root (default: the current directory when it
+                           holds .masc/config, else the recorded default)
   --apply                  back up, install the purged checkpoint over the head
                            it read, then delete the history archive entries of
                            the checkpoint before it
@@ -281,12 +282,11 @@ let () =
     | Some _ | None -> error ("--keeper is required\n" ^ usage)
   in
   let base_path =
-    (match !base with
-     | Some value ->
-       Masc.Workspace.Explicit (Config_dir_resolver.absolute_path value)
-     | None ->
-       Masc.Workspace.Explicit (Config_dir_resolver.base_path_or_cwd ()))
-    |> Masc.Workspace.runtime_base_path
+    match Workspace_root.resolve_current ~flag:!base with
+    | Ok workspace ->
+      Workspace_root.adopt workspace;
+      workspace.Workspace_root.root
+    | Error no_workspace -> error (Workspace_root.error_message no_workspace)
   in
   let session_store = Masc.Keeper_fs.session_store_path_for_base_path base_path in
   let runtime_root = Filename.dirname session_store in

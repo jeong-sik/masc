@@ -231,16 +231,8 @@ let keep_runtime_base_path_inside_request base_path resolved =
       base_path
   | resolved -> resolved
 
-type base_path_source =
-  | Explicit of string
-  | Ambient of string
-
 let ambient_base_path path =
   keep_runtime_base_path_inside_request path (resolve_ambient ~report:false path)
-
-let runtime_base_path = function
-  | Explicit path -> keep_runtime_base_path_inside_request path (resolve_requested_base_path path)
-  | Ambient path -> ambient_base_path path
 
 (* ============================================ *)
 (* Backend creation                             *)
@@ -520,7 +512,7 @@ let default_config workspace_path =
     [on_backend_ready] is called after backend creation, allowing callers
     to initialize dependent systems (e.g., Board) without Workspace depending on them. *)
 let default_config_uncached ?on_backend_ready workspace_path =
-  let base_path = runtime_base_path (Ambient workspace_path) in
+  let base_path = ambient_base_path workspace_path in
   adopt_for_test_executable base_path;
   let filesystem = Fs_compat.get_fs_opt () in
   let backend_config = backend_config_for base_path in

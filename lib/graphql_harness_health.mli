@@ -1,4 +1,4 @@
-(** The evaluation harness's health: verdicts, calibration, gate counts, and the cached read. *)
+(** The evaluation harness's health: verdicts, calibration, and the cached read. *)
 
 val invalidate_harness_health_cache : ?base_path:string -> unit -> unit
 (** Drop cached domain harness-health snapshots for [base_path], or for every
@@ -30,31 +30,10 @@ type harness_verdict_decision =
 val harness_evaluation_gate_typ :
   (Graphql_request_context.ctx, harness_evaluation_gate option) Gql_field_error.Schema.typ
 
-type harness_model_identity_unobserved_causes = {
-  hmi_producer : int;
-  hmi_evaluator : int;
-  hmi_both : int;
-}
-
-type harness_model_identity_observation = {
-  hmio_observed_verdict_count : int;
-  hmio_unobserved_verdict_count : int;
-  hmio_same_model_identity_count : int;
-  hmio_distinct_model_identity_count : int;
-  hmio_distinct_model_identity_rate : float option;
-  hmio_unobserved_causes : harness_model_identity_unobserved_causes;
-}
-
-type harness_gate_count = {
-  hgc_gate : harness_evaluation_gate;
-  hgc_count : int;
-}
-
 type harness_calibration_stats = {
   hcs_total_verdicts : int;
   hcs_approve_count : int;
   hcs_reject_count : int;
-  hcs_gate_distribution : harness_gate_count list;
   hcs_labeled_count : int;
   hcs_false_positive_count : int;
   hcs_false_negative_count : int;
@@ -63,7 +42,6 @@ type harness_calibration_stats = {
   hcs_verdicts_with_generator_runtime : int;
   hcs_distinct_runtime_count : int;
   hcs_distinct_runtime_rate : float option;
-  hcs_model_identity_observation : harness_model_identity_observation;
   hcs_recent_fallback_reasons : string list;
   hcs_unreadable_record_count : int;
 }
@@ -71,7 +49,6 @@ type harness_calibration_stats = {
 type harness_health_overview = {
   hho_evaluator_status : harness_rail_status;
   hho_last_signal_at : float option;
-  hho_stale_at : float option;
   hho_fallback_ratio : float option;
 }
 

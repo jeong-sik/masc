@@ -2458,7 +2458,6 @@ type HarnessCalibrationStats {
   totalVerdicts: Int!
   approveCount: Int!
   rejectCount: Int!
-  gateDistribution: [HarnessGateCount!]!
   labeledCount: Int!
   falsePositiveCount: Int!
   falseNegativeCount: Int!
@@ -2467,7 +2466,6 @@ type HarnessCalibrationStats {
   verdictsWithGeneratorRuntime: Int!
   distinctRuntimeCount: Int!
   distinctRuntimeRate: Float
-  modelIdentityObservation: HarnessModelIdentityObservation!
   recentFallbackReasons: [String!]!
   unreadableRecordCount: Int!
 }
@@ -2478,15 +2476,9 @@ enum HarnessEvaluationGate {
   EVALUATOR_UNAVAILABLE
 }
 
-type HarnessGateCount {
-  gate: HarnessEvaluationGate!
-  count: Int!
-}
-
 type HarnessHealthOverview {
   evaluatorStatus: HarnessRailStatus!
   lastSignalAt: Float
-  staleAt: Float
   fallbackRatio: Float
 }
 
@@ -2498,21 +2490,6 @@ type HarnessHealthSnapshot {
   recentVerdicts: [HarnessVerdictRow!]!
   recentVerdictsUnreadableCount: Int!
   recentVerdictsConnection(after: String, before: String, first: Int, last: Int): HarnessVerdictConnection!
-}
-
-type HarnessModelIdentityObservation {
-  observedVerdictCount: Int!
-  unobservedVerdictCount: Int!
-  sameModelIdentityCount: Int!
-  distinctModelIdentityCount: Int!
-  distinctModelIdentityRate: Float
-  unobservedCauses: HarnessModelIdentityUnobservedCauses!
-}
-
-type HarnessModelIdentityUnobservedCauses {
-  producer: Int!
-  evaluator: Int!
-  both: Int!
 }
 
 enum HarnessRailStatus {

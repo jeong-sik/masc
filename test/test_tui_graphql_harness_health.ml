@@ -55,31 +55,13 @@ let harness_decision_testable =
   in
   Alcotest.testable pp equal
 
-let contains_substring ~needle haystack =
-  let nlen = String.length needle in
-  let hlen = String.length haystack in
-  if nlen = 0 then true
-  else
-    let rec loop i =
-      if i + nlen > hlen then false
-      else if String.equal (String.sub haystack i nlen) needle then true
-      else loop (i + 1)
-    in
-    loop 0
-
-let test_generated_path_and_omitted_fields () =
+let test_generated_path () =
   Alcotest.(check bool)
     "harness_health_path uses GET /graphql?query=" true
     (String.starts_with ~prefix:"/graphql?query=" Wire_verification.harness_health_path);
   Alcotest.(check bool)
     "harness_health_path under 7500-char GET limit" true
-    (String.length Wire_verification.harness_health_path < 7500);
-  Alcotest.(check bool)
-    "harnessHealth query omits gateDistribution" false
-    (contains_substring ~needle:"gateDistribution" Hh_query.query);
-  Alcotest.(check bool)
-    "harnessHealth query omits modelIdentityObservation" false
-    (contains_substring ~needle:"modelIdentityObservation" Hh_query.query)
+    (String.length Wire_verification.harness_health_path < 7500)
 
 let test_live_harness_health_roundtrip () =
   with_workspace @@ fun ~base_path ~config ->
@@ -294,8 +276,8 @@ let test_fail_closed_on_errors_blank_task_id_and_malformed () =
 let () =
   Alcotest.run "tui_graphql_harness_health"
     [ ( "graphql"
-      , [ Alcotest.test_case "generated GET path fits budget and omits unused fields"
-            `Quick test_generated_path_and_omitted_fields
+      , [ Alcotest.test_case "generated GET path fits budget" `Quick
+            test_generated_path
         ; Alcotest.test_case "live harnessHealth query round-trip" `Quick
             test_live_harness_health_roundtrip
         ; Alcotest.test_case "fail closed on GraphQL errors, blank taskId, malformed JSON"

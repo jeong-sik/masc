@@ -3,7 +3,7 @@ rfc: "deleting-a-keeper-removes-what-was-made-for-it"
 title: "Keeper 를 지우면 그 Keeper 를 위해 만든 것이 같이 지워진다"
 status: Draft
 created: 2026-12-09
-updated: 2026-12-17
+updated: 2026-12-25
 author: claude
 related: ["a-keeper-keeps-its-sandbox-and-names-another-endpoint-per-call", "storage-cleanup-steps-come-from-one-list-and-leave-a-result", "librarian-call-only-proposes-and-one-writer-per-keeper-commits-in-one-line"]
 ---
@@ -44,7 +44,7 @@ related: ["a-keeper-keeps-its-sandbox-and-names-another-endpoint-per-call", "sto
 | 호스트의 토큰 사본은 Keeper 출력에서 그 토큰을 가리는 값의 출처다. 쓰는 곳은 bootstrap 하나다. Keeper 이름마다 파일 하나이고, 어느 기기의 로그인인지는 적지 않는다 | `lib/keeper/keeper_secret_redaction.ml` 의 `sources` |
 | `secrets/base` 는 모든 Keeper 가 읽는 공용 범위다. Keeper 이름 규칙은 `base` 라는 이름을 막지 않는다. 삭제는 secret 폴더를 지우지 않는다 | `lib/keeper/keeper_secret_projection.ml`, `keeper_shutdown_types.ml` |
 | 도구 승인 방식은 프로세스 안의 표에서 이름으로 읽는다. 파일은 서버가 뜰 때 한 번 그 표로 읽힌다. 표와 파일을 같이 고치는 길은 `set` 하나다 | `lib/keeper/keeper_tool_approval_mode.ml` |
-| 공식 클라이언트로 도는 Keeper 는 base path 밖에 폴더를 가진다. `<사용자 config 폴더>/official-clients/<base path 해시>/<종류>/<Keeper 이름 해시>` 이고 종류는 작업 폴더 둘(Codex, ACP)과 홈 폴더 둘(Codex, Muse)이다. 지우는 코드는 없다 | `lib/keeper/keeper_native_cwd.ml` |
+| 공식 클라이언트로 도는 Keeper 는 base path 밖에 폴더를 가진다. `<사용자 config 폴더>/official-clients/<base path 해시>/<종류>/<Keeper 이름 해시>` 이고 종류는 작업 폴더(Codex, Claude Code, ACP), 홈 폴더(Codex, Muse), 대화 폴더(Antigravity)다. 삭제는 종류마다 그 Keeper 의 폴더를 지운다 | `lib/keeper/keeper_native_cwd.ml` 의 `private_folder_kind`, `server_dashboard_http_delete_actions.ml` 의 `purge_keeper_private_client_folders` |
 | 삭제는 원격 기기에 접속하지 않는다. Keeper 혼자 쓰는 endpoint(`private_home = true`)의 등록 항목과 키 파일만 지운다 | `server_dashboard_http_delete_actions.ml` 의 `release_endpoint_credentials` |
 | 원격 작업 폴더를 시간마다 훑는 청소는 서버에 등록되고 meta 가 저장된 Keeper 만 돈다. 계정이 여럿인 서버에서는 돌지 않는다. 지운 Keeper 의 폴더는 아무도 훑지 않는다 | `lib/server/server_keeper_build_maintenance.ml` 의 `sweep`, `lib/keeper/keeper_cleanup_attempt.ml` |
 | 턴 사건, 대화 사건, 궤적, 결정 감사는 `jsonl_retention_days`(기본 30일)가 지나면 서버가 지운다. 뜰 때 한 번, 그 뒤로 하루에 한 번 돈다. 파일만 지우고 `<keeper>/` 폴더는 남긴다 | `lib/server/server_runtime_startup_maintenance.ml`, `lib/server/server_bootstrap_maintenance.ml`, `config/runtime.toml` |
@@ -83,7 +83,6 @@ related: ["a-keeper-keeps-its-sandbox-and-names-another-endpoint-per-call", "sto
 - `memory-postcards/<keeper>/`, `memory-scenes/<keeper>/`
 - `attachments/ephemeral/<keeper>/`
 - 이름을 해시로 쓰는 저장소 넷: `keeper-volume-repairs/`, `paused-work-dispositions-*/`, `keeper_msg_requests/`, `current_tasks/`
-- base path 밖의 공식 클라이언트 폴더 넷(§1.1)
 - `secrets/<keeper>/`
 - `keepers/<keeper>.json.rejected-<시각>`
 - `keepers/.configuration-removals/_<keeper>/`
@@ -136,7 +135,7 @@ related: ["a-keeper-keeps-its-sandbox-and-names-another-endpoint-per-call", "sto
 | `keepers/<keeper>.json.rejected-<시각>` | 운영자. 읽지 못한 meta 를 옮겨 둔 것이다 | 아니다 | 지운다 |
 | `memory-postcards/<keeper>/`, `memory-scenes/<keeper>/` | Keeper 이름과 Memory id 로 찾는다 | 확인하지 못했다(§7) | 지운다. Memory 곁 파일과 같은 이유다 |
 | `attachments/ephemeral/<keeper>/` | 첨부 저장소. 이 폴더의 pin 이 임시 첨부를 읽을 자격이다. pin 은 blob 을 살려 두기도 한다 | 그렇다. 옛 pin 을 쥔다 | 첨부 저장소의 길로 pin 을 푼다. 폴더만 지우면 pin 없는 blob 이 남는다 |
-| base path 밖의 공식 클라이언트 폴더 넷(§1.1) | Codex, ACP, Muse 클라이언트가 작업 폴더와 홈으로 쓴다. 이름 해시가 같으면 같은 폴더다 | 그렇다. 옛 작업 폴더의 파일과 옛 홈의 세션을 읽는다 | 지운다. 경로에 base path 해시가 있어 이 설치의 것만 지워진다 |
+| base path 밖의 공식 클라이언트 폴더(§1.1) | 공식 클라이언트가 작업 폴더, 홈, 대화 폴더로 쓴다. 이름 해시가 같으면 같은 폴더다 | 그렇다. 옛 작업 폴더의 파일과 옛 홈의 세션을 읽고, 옛 대화가 든 폴더에서 뜬다 | 지운다. 경로에 base path 해시가 있어 이 설치의 것만 지워진다 |
 | 이름을 해시로 쓰는 저장소 넷(§1.2) | 확인하지 못했다(§7) | 확인하지 못했다 | L1 에서 읽는 쪽을 확인한 뒤 이 표의 기준으로 정한다 |
 | `secrets/<keeper>/` | Keeper 의 secret(외부 서비스 refresh token·access token env 포함) | 그렇다 | `identity/catalogs/<keeper>/`, `identity/clients/<keeper>/` 와 한 묶음으로 Keeper 자기 범위만 지운다. 이름이 공용 범위 `base` 와 같으면 지우지 않는다 |
 | `ssh/redaction/<keeper>.token` | 그 이름의 Keeper 출력에서 토큰을 가린다 | 가릴 값으로만 쓰인다 | 이 삭제가 집 기기의 폴더를 비웠을 때만 지운다(§3.3). 아니면 남기고 삭제 기록에 적는다 |
@@ -261,7 +260,7 @@ D1 이 "지운다"이면 기록 넷은 L1 에 든다. D4 는 L1 에 든다.
   - 도구 승인 방식이 기본값이고, 「항상 허용」 규칙으로 승인 없이 지나가지 않는다.
   - 압축 기준점, 바깥 채널 주의 기록, Memory 보관 파일이 없다.
   - 임시 첨부의 pin 이 없다.
-  - 공식 클라이언트 작업 폴더와 홈이 비어 있다.
+  - 공식 클라이언트 폴더(§1.1)가 비어 있다.
 - L1 공용 범위: 이름이 `base` 인 Keeper 를 지운 뒤 `secrets/base` 가 그대로다.
 - L2: `--backend remote_ssh` smoke 가 끝에서 Keeper 를 지운다. 원격 폴더에 `.tmp` 말고 항목이 없고, 호스트의 토큰 사본이 없고, 삭제 기록의 결과가 「비웠다」이면 통과다.
 - L2 멈춤: endpoint 를 내린 채 지운다. 삭제가 멈추고 삭제 기록의 결과가 「멈췄다」와 이유다. 등록 항목, 키 파일, 토큰 사본과 호스트의 Keeper 파일이 모두 그대로다. 서버를 다시 띄워도 그 기기에 접속하지 않는다. endpoint 를 올리고 다시 시작하면 끝난다.

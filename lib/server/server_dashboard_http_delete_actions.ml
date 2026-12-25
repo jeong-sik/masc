@@ -75,6 +75,11 @@ let rec remove_path_strict_blocking path =
   | Ok (Some stat) ->
     (match stat.Unix.st_kind with
      | Unix.S_DIR ->
+       (* The commands a Keeper ran leave folders without the write bit, such as
+          a Go module cache, and nothing in one can be removed. When the chmod
+          is refused, the removal below says what stays. *)
+       if stat.Unix.st_perm land 0o700 <> 0o700
+       then (try Unix.chmod path 0o700 with Unix.Unix_error _ -> ());
        let entries =
          try Ok (Sys.readdir path |> Array.to_list |> List.sort String.compare) with
          | exn -> Error (path_error "readdir" path exn) (* cancel-guard-ok: Sys.readdir performs no Eio operation. *)
@@ -369,7 +374,7 @@ let keeper_artifact_path config keeper_name artifact =
          ~base_path:config.Workspace.base_path
          ~keeper_name)
   | Keeper_path_store_artifact _
-  | Keeper_antigravity_dir_artifact
+  | Keeper_private_client_folders_artifact
   | Keeper_tool_approval_artifact
   | Keeper_approval_rules_artifact
   | Keeper_identity_and_secrets_artifact
@@ -579,18 +584,18 @@ let purge_keeper_identity_and_secrets config keeper_name =
        Ok ())
 ;;
 
-let purge_keeper_antigravity_dir config keeper_name =
+let purge_keeper_private_client_folders config keeper_name =
   let base_path = config.Workspace.base_path in
   match Unix.realpath base_path with
   | exception Unix.Unix_error (error, _, _) ->
     Error (Printf.sprintf "%s: %s" base_path (Unix.error_message error))
   | canonical_base ->
     Result.bind
-      (Keeper_native_cwd.antigravity_dir_path
+      (Keeper_native_cwd.private_folders
          ~config_dir:(Env_config_core.masc_config_dir_opt ())
          ~canonical_base
          ~keeper_name)
-      (fun folder -> remove_paths_strict (Option.to_list folder))
+      remove_paths_strict
 ;;
 
 let path_is_absent_blocking path =
@@ -1042,8 +1047,8 @@ let purge_keeper_artifacts config ~keeper_name ~remove_configuration context =
            (match lock_result with
             | Error _ as error -> error
             | Ok () -> remove rest))
-      | Keeper_antigravity_dir_artifact :: rest ->
-        (match purge_keeper_antigravity_dir config keeper_name with
+      | Keeper_private_client_folders_artifact :: rest ->
+        (match purge_keeper_private_client_folders config keeper_name with
          | Error _ as error -> error
          | Ok () -> remove rest)
       | Keeper_tool_approval_artifact :: rest ->
@@ -1099,7 +1104,7 @@ let purge_keeper_artifacts config ~keeper_name ~remove_configuration context =
             | Keeper_board_attention_candidates_artifact
             | Keeper_board_attention_partitions_artifact
             | Keeper_path_store_artifact _
-            | Keeper_antigravity_dir_artifact
+            | Keeper_private_client_folders_artifact
             | Keeper_tool_approval_artifact
             | Keeper_approval_rules_artifact
             | Keeper_identity_and_secrets_artifact
@@ -1151,7 +1156,7 @@ let purge_keeper_artifacts config ~keeper_name ~remove_configuration context =
              | Keeper_board_attention_candidates_artifact
              | Keeper_board_attention_partitions_artifact
              | Keeper_path_store_artifact _
-             | Keeper_antigravity_dir_artifact
+             | Keeper_private_client_folders_artifact
              | Keeper_tool_approval_artifact
              | Keeper_approval_rules_artifact
              | Keeper_identity_and_secrets_artifact
@@ -1182,7 +1187,7 @@ let purge_keeper_artifacts config ~keeper_name ~remove_configuration context =
                | Keeper_board_attention_candidates_artifact
                | Keeper_board_attention_partitions_artifact
                | Keeper_path_store_artifact _
-               | Keeper_antigravity_dir_artifact
+               | Keeper_private_client_folders_artifact
                | Keeper_tool_approval_artifact
                | Keeper_approval_rules_artifact
                | Keeper_identity_and_secrets_artifact

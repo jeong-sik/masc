@@ -53,20 +53,41 @@ type client =
 
 let official_clients_dirname = Runtime_account_home_layout.clients_dir
 
-let private_workspaces = function
-  | Codex_app_server -> "codex-workspaces"
-  | Claude_code -> "claude-workspaces"
-  | Acp -> "acp-workspaces"
+(* The kinds of folder a Keeper can have in the config directory. Deleting the
+   Keeper removes its folder of every kind ([private_folders]), so a kind
+   added here is removed too. *)
+type private_folder_kind =
+  | Codex_workspace
+  | Claude_workspace
+  | Acp_workspace
+  | Codex_home
+  | Muse_home
+  | Antigravity_dir
+[@@deriving enumerate]
+
+let workspace_kind = function
+  | Codex_app_server -> Codex_workspace
+  | Claude_code -> Claude_workspace
+  | Acp -> Acp_workspace
 ;;
 
-let codex_homes = "codex-homes"
-let muse_homes = "muse-homes"
-let antigravity_dirs = "antigravity-dirs"
+let folder_name = function
+  | Codex_workspace -> "codex-workspaces"
+  | Claude_workspace -> "claude-workspaces"
+  | Acp_workspace -> "acp-workspaces"
+  | Codex_home -> "codex-homes"
+  | Muse_home -> "muse-homes"
+  | Antigravity_dir -> "antigravity-dirs"
+;;
 
-let client_label = function
-  | Codex_app_server -> "Codex"
-  | Claude_code -> "Claude Code"
-  | Acp -> "ACP"
+(* The folder in a refusal, as in "the Keeper Codex workspace must ...". *)
+let folder_label = function
+  | Codex_workspace -> "Codex workspace"
+  | Claude_workspace -> "Claude Code workspace"
+  | Acp_workspace -> "ACP workspace"
+  | Codex_home -> "Codex home"
+  | Muse_home -> "Muse home"
+  | Antigravity_dir -> "Antigravity folder"
 ;;
 
 let must ~what rule = Error (Printf.sprintf "the Keeper %s must %s" what rule)
@@ -113,10 +134,10 @@ let own_private ~what dir =
 ;;
 
 (* [<config_dir>/official-clients/<sha256 of the canonical base path>/<folder>/<sha256 of the Keeper name>],
-   made 0700 for the current user. [what] names the folder in a refusal, as
-   in "the Keeper Codex workspace must ...". Raises [Sys_error] and
-   [Unix.Unix_error]. *)
-let private_folder ~config_dir ~base_path ~keeper_name ~what ~folder =
+   made 0700 for the current user. Raises [Sys_error] and [Unix.Unix_error]. *)
+let private_folder ~config_dir ~base_path ~keeper_name kind =
+  let folder = folder_name kind in
+  let what = folder_label kind in
   let must rule = must ~what rule in
   match config_dir with
   | None ->
@@ -179,27 +200,20 @@ let resolve ~config_dir ~base_path ~keeper_name ~sandbox_profile client =
       then Ok canonical
       else Error "the Keeper host tree must not traverse symbolic links"
     | Some (_, Keeper_types_profile_sandbox.Endpoint_owned) | None ->
-      private_folder ~config_dir ~base_path ~keeper_name
-        ~what:(client_label client ^ " workspace")
-        ~folder:(private_workspaces client))
+      private_folder ~config_dir ~base_path ~keeper_name (workspace_kind client))
 ;;
 
 let codex_home ~config_dir ~base_path ~keeper_name =
-  catching_file_errors (fun () ->
-    private_folder ~config_dir ~base_path ~keeper_name
-      ~what:(client_label Codex_app_server ^ " home")
-      ~folder:codex_homes)
+  catching_file_errors (fun () -> private_folder ~config_dir ~base_path ~keeper_name Codex_home)
 ;;
 
 let muse_home ~config_dir ~base_path ~keeper_name =
-  catching_file_errors (fun () ->
-    private_folder ~config_dir ~base_path ~keeper_name ~what:"Muse home" ~folder:muse_homes)
+  catching_file_errors (fun () -> private_folder ~config_dir ~base_path ~keeper_name Muse_home)
 ;;
 
 let antigravity_dir ~config_dir ~base_path ~keeper_name =
   catching_file_errors (fun () ->
-    private_folder ~config_dir ~base_path ~keeper_name ~what:"Antigravity folder"
-      ~folder:antigravity_dirs)
+    private_folder ~config_dir ~base_path ~keeper_name Antigravity_dir)
 ;;
 
 let muse_empty_workspace ~temp_dir ~base_path ~keeper_name =
@@ -235,18 +249,22 @@ let base_folder ~config_dir ~canonical_base =
                 [ official_clients_dirname; Agent_core_sha256.hex canonical_base ])))
 ;;
 
-let antigravity_dir_path ~config_dir ~canonical_base ~keeper_name =
+let private_folders ~config_dir ~canonical_base ~keeper_name =
   base_folder ~config_dir ~canonical_base
-  |> Result.map
-       (Option.map (fun base ->
-          List.fold_left Filename.concat base [ antigravity_dirs; Agent_core_sha256.hex keeper_name ]))
+  |> Result.map (function
+    | None -> []
+    | Some base ->
+      List.map
+        (fun kind ->
+           List.fold_left Filename.concat base [ folder_name kind; Agent_core_sha256.hex keeper_name ])
+        all_of_private_folder_kind)
 ;;
 
 let antigravity_dirs_made ~config_dir ~canonical_base =
   Result.bind (base_folder ~config_dir ~canonical_base) (function
     | None -> Ok []
     | Some base ->
-      let parent = Filename.concat base antigravity_dirs in
+      let parent = Filename.concat base (folder_name Antigravity_dir) in
       catching_file_errors (fun () ->
         if not (Sys.file_exists parent)
         then Ok []

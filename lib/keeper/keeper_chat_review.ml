@@ -37,20 +37,37 @@ let links =
   (* Leave Slack's |label> outside the URL, including for a hidden resource. *)
   compile (seq [ alt [ scheme; private_path ]; rep (compl [ space; set ">|\"" ]) ])
 
-(* The parser decodes query names before classification. Keep redaction markers
+(* The parser decodes query names before classification. Keep the markers
    readable, including when a block description is projected a second time. *)
 let pct_encoder =
-  Uri.pct_encoder ~query_value:(`Custom (`Query_value, "[]", ""))
-    ~fragment:(`Custom (`Fragment, "[]", "")) ()
+  let markers component = `Custom (component, "[]", "") in
+  Uri.pct_encoder ~path:(markers `Path) ~query_key:(markers `Query_key)
+    ~query_value:(markers `Query_value) ~fragment:(markers `Fragment) ()
 
-(* The reviewer decides on the text, so it is masked as an approval is: what
+(* The reviewer decides on the text, so it is masked as a question is: what
    stands around a secret stays in view. *)
-let mask = Approval_text_mask.redact ~redact_text:Secret_patterns.redact_text
+let mask = Approval_text_mask.redact_prose ~redact_text:Secret_patterns.redact_text
 
 (* A secret that the message still carries has a marker of its own.
    [[REDACTED]] says that the value is not in the message. *)
 let credential = "[credential]"
-let carried value = if String.equal value "[REDACTED]" then value else credential
+let taken_out = Re.compile (Re.str "[REDACTED]")
+
+(* A link in a text also takes the signs right behind it: the [)] of a Markdown
+   link, a full stop, a Korean particle. Behind a marker they are no secret. *)
+let is_carried value =
+  let left = Re.replace_string taken_out ~by:"" value in
+  String.equal left value || String.exists Secret_patterns.is_word_char (Uri.pct_decode left)
+
+let carried value = if is_carried value then credential else value
+
+(* The user in [https://me@host]. It ends at the last [@] in front of the path, and a
+   browser reads a backslash as the start of the path too. *)
+let user_of_link =
+  let open Re in
+  compile
+    (seq [ bos; group (seq [ rep1 (compl [ set ":/" ]); str "://" ])
+         ; group (rep (compl [ set "/?#\\" ])); char '@' ])
 
 (* One parameter of a URL, as [Uri.to_string] prints it. *)
 let parameter =
@@ -73,21 +90,29 @@ let rec hide_parameters url =
   Re.replace parameter ~f:hide url
 
 let destination raw =
-  let uri = Uri.of_string raw in
+  let user, link =
+    match Re.exec_opt user_of_link raw with
+    | None -> "", raw
+    | Some found ->
+      let front = Re.Group.get found 0 and user = Re.Group.get found 2 in
+      let behind = Re.Group.stop found 0 in
+      (* A user with a password is taken out of a message. *)
+      let goes_out =
+        user <> "" && is_carried user && String.equal (Secret_patterns.redact_text front) front
+      in
+      ( (if goes_out then credential ^ " " else "")
+      , Re.Group.get found 1 ^ String.sub raw behind (String.length raw - behind) )
+  in
+  (* What the message's own cleaner takes out of the link as it is written gets the
+     marker of a value that is gone. A secret that shows only once the link is decoded
+     goes out with it. *)
+  let uri = Uri.of_string (Secret_patterns.redact_text link) in
   match Uri.scheme uri, Uri.host uri with
   | Some ("https" | "http"), Some host
     when host <> "" && not (Re.execp private_paths (Uri.pct_decode (Uri.path uri))) ->
-    let user =
-      match Uri.user uri, Uri.password uri with
-      | (None | Some ""), _ -> ""
-      (* The redaction of a message takes out a user with a password. *)
-      | Some _, Some password when password <> "" -> ""
-      | Some _, (None | Some _) -> credential ^ " "
-    in
     Public (user
-            ^ (Uri.with_userinfo uri None
-               |> Uri.to_string ~pct_encoder
-               |> mask
+            ^ (Uri.to_string ~pct_encoder uri
+               |> Secret_patterns.redact_structural_values ~replacement:credential
                |> hide_parameters))
   | _ -> Private
 

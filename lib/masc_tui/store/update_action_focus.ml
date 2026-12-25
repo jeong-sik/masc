@@ -100,83 +100,12 @@ let cycle_focus_pane ~now (m : Model.t) (dir : Keymap.cycle_dir) =
       match m.inline_modal with
       | None -> (m, [])
       | Some modal ->
-          let editable =
-            (not modal.submitting)
-            &&
-            match modal.kind, m.drafts.btw with
-            | Nav.Btw_query, Drafts.Btw_idle -> true
-            | ( Nav.Btw_query
-              , ( Drafts.Btw_sending _
-                | Drafts.Btw_streaming _
-                | Drafts.Btw_answered _
-                | Drafts.Btw_failed _ ) ) ->
-                false
-            | ( ( Nav.Gate_reject _
-                | Nav.Verification_reject _
-                | Nav.Harness_overrule _
-                | Nav.Task_cancel _
-                | Nav.Goal_drop _
-                | Nav.Schedule_form
-                | Nav.Connector_form
-                | Nav.Repo_add_form
-                | Nav.Board_new_post
-                | Nav.Board_goal_proposal
-                | Nav.Goal_confirmation_proof
-                | Nav.Memory_act_form
-                | Nav.Wiki_edit_form
-                | Nav.Ma_provider_login_form
-                | Nav.Ma_provider_key_add_form
-                | Nav.Ma_provider_key_replace_form _
-                | Nav.Ma_provider_key_remove_confirm _
-                | Nav.Ma_provider_verify_form _
-        | Nav.Ma_keeper_create_form
-        | Nav.Ma_keeper_assign_form _
-        | Nav.Ma_keeper_turn_form _
-                | Nav.Board_comment _
-                | Nav.Github_token_form _
-                | Nav.Code_finder_form
-                | Nav.Code_search_form
-                | Nav.Keeper_control_confirm _
-                | Nav.Keeper_clear_form _
-                | Nav.Keeper_operator_note_form _
-                | Nav.Discord_reply_form _
-                | Nav.Tool_execute_form _
-                | Nav.Skill_create_form
-                | Nav.Skill_edit_form _
-                | Nav.Skill_delete_confirm _
-                | Nav.Prompt_override_form _
-                | Nav.Preset_create_form
-                | Nav.Addon_decl_form _
-                | Nav.Addon_act_form _
-                | Nav.Browser_interact_form _
-                | Nav.Task_create_form
-                | Nav.Task_transition_form _
-                | Nav.Task_link_goal _
-                | Nav.Goal_upsert_form _
-                | Nav.Board_delete_post _
-                | Nav.Keeper_lifecycle_form _
-                | Nav.Keeper_purge_confirm _
-                | Nav.Addon_attach_form
-                | Nav.Addon_detach_confirm _
-                | Nav.Addon_invoke_action _
-                | Nav.Setup_login_input_form _ )
-              , _ ) ->
-                true
-          in
-          if not editable then (m, [])
+          if not (Modal_form.is_editable m modal) then (m, [])
           else
             let delta =
               match dir with Keymap.Next -> 1 | Keymap.Prev -> -1
             in
-            let next_modal = Modal_form.modal_cycle_field ~delta modal in
-            let modal_edit_cursor =
-              String.length (Modal_form.modal_active_field_value next_modal)
-            in
-            ( {
-                m with
-                inline_modal = Some next_modal;
-                nav = { m.nav with modal_edit_cursor };
-              }
+            ( Update_form_edit.show (Modal_form.modal_cycle_field ~delta modal) m
             , [] ))
   | Some Nav.Ask_answer -> (
       match m.ask_modal with
@@ -462,14 +391,7 @@ let open_personal_memory (m : Model.t) =
       | None -> (m, []))
 
 let quit_app ~now (m : Model.t) =
-  let is_armed =
-    match m.quit_armed_at with
-    | Some armed_at ->
-        let elapsed = Clock.Mono.seconds_since now ~since:armed_at in
-        elapsed >= 0.0 && elapsed <= Armed_actions.quit_arm_window_s
-    | None -> false
-  in
-  if is_armed then
+  if Armed_actions.quit_is_armed ~now m then
     (Armed_actions.disarm_quit m, [ Cmd.Quit Exit_reason.Quit_key ])
   else
     let next =

@@ -120,3 +120,34 @@ let set_active_filter_query q (m : Model.t) =
   if View_fetches.sandbox_selection_changed ~before:m next then
     next, commands @ View_fetches.sandbox_detail_fetch next
   else next, commands
+
+(* The server searches the Wiki pages. Its answer stays with the filter, so a
+   filter that already has one is not asked again. *)
+let wiki_search (m : Model.t) =
+  let query = String.trim m.knowledge.filter_query in
+  let filters_wiki =
+    Option.is_none m.nav.overlay
+    && Nav.equal_workspace m.nav.workspace Nav.Knowledge
+    && Nav.equal_knowledge_tab m.knowledge.active_tab Nav.Knowledge_wiki
+  in
+  if
+    filters_wiki
+    && (not (String.equal query ""))
+    && Option.is_none
+         (Knowledge_documents_store.wiki_search_matching_query m.knowledge)
+  then
+    [
+      Cmd.Http_get
+        { epoch = m.epoch; req = View_fetches.wiki_search_read query };
+    ]
+  else []
+
+let edit change m =
+  let same_search a b =
+    let words text = String.lowercase_ascii (String.trim text) in
+    String.equal (words a) (words b)
+  in
+  let before = current_filter_query m in
+  let after = change before in
+  let m, cmds = set_active_filter_query after m in
+  (m, if same_search before after then cmds else cmds @ wiki_search m)

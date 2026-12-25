@@ -34,6 +34,8 @@ val open_personal_memory :
 val reread_personal_memory : Model.t -> Model.t * Cmd.t list
 (** Drop the open view's rows and ask again. Nothing happens without a view. *)
 
+val wiki_search_read : string -> Cmd.get_request
+
 val verification_requests_read : Work_store.t -> Cmd.get_request
 val verification_rocq_read : Work_store.t -> Cmd.get_request
 

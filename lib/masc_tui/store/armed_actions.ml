@@ -1,7 +1,16 @@
 open Masc_tui_core
 open Masc_tui_protocol
 
+let window_is_open ~now ~window_s armed_at =
+  let elapsed = Clock.Mono.seconds_since now ~since:armed_at in
+  elapsed >= 0.0 && elapsed < window_s
+
 let quit_arm_window_s = 2.5
+
+let quit_is_armed ~now (m : Model.t) =
+  match m.quit_armed_at with
+  | Some armed_at -> window_is_open ~now ~window_s:quit_arm_window_s armed_at
+  | None -> false
 
 let quit_arm_toast_message =
   Say.make ~ko:"한 번 더 Ctrl+Q를 누르면 종료합니다"
@@ -22,6 +31,13 @@ let disarm_quit m =
       { m with Model.quit_armed_at = None; toast }
 
 let keeper_stop_arm_window_s = 2.5
+
+let keeper_stop_is_armed ~now (m : Model.t) =
+  match m.keeper_stop_armed with
+  | Some (_, armed_at) ->
+      window_is_open ~now ~window_s:keeper_stop_arm_window_s armed_at
+  | None -> false
+
 let unbind_arm_window_s = keeper_stop_arm_window_s
 
 let equal_unbind_target a b =
@@ -40,8 +56,7 @@ let equal_unbind_target a b =
 let unbind_is_armed ~now target m =
   match m.Model.unbind_armed with
   | Some (armed, armed_at) when equal_unbind_target armed target ->
-      let elapsed = Clock.Mono.seconds_since now ~since:armed_at in
-      elapsed >= 0.0 && elapsed < unbind_arm_window_s
+      window_is_open ~now ~window_s:unbind_arm_window_s armed_at
   | Some _ | None -> false
 
 let keeper_stop_arm_toast_message ~name =

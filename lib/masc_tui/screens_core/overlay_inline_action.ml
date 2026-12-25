@@ -371,16 +371,7 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     | Some f -> Option.is_some (Modal_form.modal_field_help ~key:f.key)
     | None -> false
   in
-  let editing =
-    not modal.submitting
-    &&
-    (not (Nav.equal_inline_action_kind kind Nav.Btw_query)
-    ||
-    match model.drafts.btw with
-    | Drafts.Btw_idle -> true
-    | Drafts.Btw_sending _ | Drafts.Btw_streaming _ | Drafts.Btw_answered _
-    | Drafts.Btw_failed _ -> false)
-  in
+  let editing = Modal_form.is_editable model modal in
   let multiline_field =
     match focused_field with
     | Some field when editing && Modal_form.modal_field_multiline field -> Some field

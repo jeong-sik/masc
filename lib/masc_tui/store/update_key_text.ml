@@ -3,6 +3,20 @@ open Masc_tui_keymap
 let is_printable_key (ev : Keymap.Input.key_event) =
   (not ev.mods.ctrl) && not ev.mods.alt
 
+let types character (ev : Keymap.Input.key_event) =
+  is_printable_key ev
+  && Keymap.Input.equal_key ev.key (Keymap.Input.Char character)
+
+let holds_ctrl character (ev : Keymap.Input.key_event) =
+  ev.mods.ctrl && (not ev.mods.alt)
+  && Keymap.Input.equal_key ev.key (Keymap.Input.Char character)
+
+let holds_only_ctrl character (ev : Keymap.Input.key_event) =
+  holds_ctrl character ev && not ev.mods.shift
+
+let is_plain_escape (ev : Keymap.Input.key_event) =
+  is_printable_key ev && Keymap.Input.equal_key ev.key Keymap.Input.Escape
+
 let strip_newlines s =
   String.map (function '\n' | '\r' -> ' ' | c -> c) s
 

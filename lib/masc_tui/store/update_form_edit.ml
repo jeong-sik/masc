@@ -1,5 +1,15 @@
 open Masc_tui_core
 
+let show (modal : Model.inline_modal_state) (m : Model.t) =
+  let modal_edit_cursor =
+    String.length (Modal_form.modal_active_field_value modal)
+  in
+  {
+    m with
+    inline_modal = Some modal;
+    nav = { m.nav with modal_edit_cursor };
+  }
+
 let start_board_upload ~now ~notice ~upload (modal : Model.inline_modal_state) (m : Model.t) =
   let upload_id, m = Model.next_modal_submission_id m in
   let board_attachments = Drafts.begin_board_upload ~upload_id modal.board_attachments in

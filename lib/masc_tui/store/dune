@@ -23,6 +23,14 @@
   update_submit_accounts
   update_submit_addons
   update_submit_runtime
+  update_key_dispatch
+  update_key_arms
+  update_key_filter
+  update_key_form
+  update_key_form_picker
+  update_key_composer
+  update_key_screen
+  update_key_sidebar
   update_action_focus
   update_back_overlay
   update_back_workspace

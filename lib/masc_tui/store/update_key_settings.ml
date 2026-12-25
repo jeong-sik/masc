@@ -30,11 +30,6 @@ let stage_remove_settings_key ~now (m : Model.t) =
               m
           , [] ))
 
-let settings_edit_allows_global_action (act : Keymap.action) =
-  Keymap.equal_action act Keymap.Quit_app
-  || Keymap.equal_action act Keymap.Confirm_selected
-  || Keymap.equal_action act Keymap.Pop_back_or_close
-
 let settings_is_open (m : Model.t) =
   match m.nav.overlay with
   | Some (Nav.Settings _) -> true
@@ -259,3 +254,35 @@ let dispatch_settings_overlay_key ~now (m : Model.t)
   | Keymap.Input.Page_down
   | Keymap.Input.Function _ ->
       None
+
+let press_in_field ~now (m : Model.t) norm =
+  match Masc_tui_term.Text_cursor.edit_of_key norm with
+  | Some edit ->
+      ({ m with config = Config_store.edit_field edit m.config }, [])
+  | None ->
+      Update_key_dispatch.run_only
+        [
+          Keymap.Quit_app;
+          Keymap.Confirm_selected;
+          Keymap.Pop_back_or_close;
+          Keymap.Cycle_focus_pane Keymap.Next;
+          Keymap.Cycle_focus_pane Keymap.Prev;
+        ]
+        ~scope_chain:(Pane_focus.focus_scope_chain m)
+        ~now m norm
+
+let press ~now (m : Model.t) (norm : Keymap.Input.key_event) =
+  if Config_store.is_editing_field m.config then press_in_field ~now m norm
+  else
+    let m =
+      if Keymap.Input.equal_key norm.key Keymap.Input.Escape then m
+      else { m with config = Config_store.disarm_discard_confirm m.config }
+    in
+    match dispatch_settings_overlay_key ~now m norm with
+    | Some result -> result
+    | None -> (
+        match
+          Keymap.dispatch ~scope_chain:(Pane_focus.focus_scope_chain m) norm
+        with
+        | Some act -> guard_settings_dirty_leave ~now m act
+        | None -> (m, []))

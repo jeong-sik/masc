@@ -1199,3 +1199,15 @@ let modal_cycle_field ~delta modal =
     let next = (modal.Model.active_field + delta) mod len in
     let active_field = if next < 0 then next + len else next in
     { modal with Model.active_field }
+
+let is_editable (m : Model.t) (modal : Model.inline_modal_state) =
+  let waits_for_question =
+    match m.drafts.btw with
+    | Drafts.Btw_idle -> true
+    | Drafts.Btw_sending _ | Drafts.Btw_streaming _ | Drafts.Btw_answered _
+    | Drafts.Btw_failed _ ->
+        false
+  in
+  (not modal.submitting)
+  && (waits_for_question
+     || not (Nav.equal_inline_action_kind modal.kind Nav.Btw_query))

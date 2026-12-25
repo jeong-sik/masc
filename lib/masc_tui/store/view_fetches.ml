@@ -157,6 +157,7 @@ let add_runtime_accounts ~force (m : Model.t) acc =
     Cmd.Get_runtime_accounts acc
 
 let exact_lane_runs_read = Cmd.Get_exact_lane_runs { limit = 30 }
+let wiki_search_read query = Cmd.Get_wiki_search { query; limit = 30 }
 
 let exact_run_detail_due ~force ~run_id (rt : Runtime_state.t) =
   match rt.exact_run_detail with
@@ -1237,7 +1238,7 @@ let fetches_for_workspace ~force (m : Model.t) =
                (needs_fetch ~force m.knowledge.wiki_log)
                (Cmd.Get_wiki_log { limit = 30 })
           |> add_if needs_wiki_search
-               (Cmd.Get_wiki_search { query = wiki_search_q; limit = 30 }))
+               (wiki_search_read wiki_search_q))
           @ selected_wiki_page_reqs ~force m
       | Nav.Knowledge_artifacts ->
           let selected_artifact_req =

@@ -27,3 +27,7 @@ val modal_update_active_field :
   (string -> string) -> Model.inline_modal_state -> Model.inline_modal_state
 
 val modal_cycle_field : delta:int -> Model.inline_modal_state -> Model.inline_modal_state
+
+val is_editable : Model.t -> Model.inline_modal_state -> bool
+(** Whether keys and pasted text still go into the fields: the form is not being
+    sent, and a [/btw] form is not showing its answer. *)

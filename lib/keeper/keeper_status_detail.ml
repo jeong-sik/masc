@@ -409,7 +409,7 @@ let for_caller ~caller ~keeper fields =
 
 (* TEL-OK: status handler — telemetry surfaces through Otel_metric_store
    counters in the downstream runtime and bridge calls. *)
-let handle_keeper_status_config ?keeper_caller ~(config : Workspace.config) ~(agent_name : string) args : tool_result =
+let handle_keeper_status_config ~keeper_caller ~(config : Workspace.config) ~(agent_name : string) args : tool_result =
   match status_argument_fields args with
   | Error err -> tool_result_error ~class_:Tool_result.Policy_rejection err
   | Ok fields ->
@@ -918,7 +918,7 @@ let handle_keeper_status_config ?keeper_caller ~(config : Workspace.config) ~(ag
          ] in
          tool_result_ok_data
            (for_caller
-              ~caller:(Keeper_access.default_in_process_caller keeper_caller)
+              ~caller:keeper_caller
               ~keeper:m.name
               fields)))
 (* TEL-OK: 1-line delegate to ctx-free body. *)

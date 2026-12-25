@@ -442,7 +442,9 @@ let handle_keeper_lifecycle_post ?body_str ~sw ~clock ~(action : lifecycle_actio
             | Error (status, msg) ->
               respond_error ~status ~request:req ~ok:false reqd msg
             | Ok () ->
-           (match Keeper_tool_surface.dispatch keeper_ctx ~name:tool_name ~args with
+           (match Keeper_tool_surface.dispatch
+                     ~keeper_caller:(Server_auth_context.keeper_caller ())
+                     keeper_ctx ~name:tool_name ~args with
             | Some result when Tool_result.is_success result ->
               (match action with
                | Lifecycle_boot | Lifecycle_clear ->

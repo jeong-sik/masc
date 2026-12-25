@@ -128,7 +128,7 @@ let task_recovery_result ~tool_name ~start_time (ctx : _ context) args =
          (Yojson.Safe.to_string data))
 ;;
 
-let dispatch ?keeper_caller (ctx : 'a context) ~name ~args : Tool_result.result option =
+let dispatch ~keeper_caller (ctx : 'a context) ~name ~args : Tool_result.result option =
   let start = Tool_timing.start () in
   Log.Misc.debug "operator_dispatch: tool=%s agent=%s" name ctx.agent_name;
   let control_ctx : 'a Operator_control.context =
@@ -178,7 +178,7 @@ let dispatch ?keeper_caller (ctx : 'a context) ~name ~args : Tool_result.result 
       Some (task_recovery_result ~tool_name:name ~start_time:start ctx args)
   | Some `Confirm ->
       Some
-        (match Operator_control.confirm_json ?keeper_caller control_ctx args with
+        (match Operator_control.confirm_json ~keeper_caller control_ctx args with
          | Ok json ->
            result_of_json ~tool_name:name ~start_time:start (Ok json)
          | Error (Operator_control.Policy_rejected message) ->

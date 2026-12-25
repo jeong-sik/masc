@@ -10,7 +10,7 @@ let with_dashboard f =
     { config; agent_name = "operator"; help_schemas = [ schema ] }
   in
   let call args =
-    match Masc.Tool_misc.dispatch context ~name:schema.name ~args with
+    match Masc.Tool_misc.dispatch ~keeper_caller:Masc.Keeper_access.Operator_keeper_turn context ~name:schema.name ~args with
     | Some result -> result
     | None -> Alcotest.fail "published dashboard is not routed"
   in

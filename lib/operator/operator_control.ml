@@ -291,7 +291,7 @@ let confirm_error_to_string = function
   | Policy_rejected message | Request_rejected message -> message
 ;;
 
-let confirm_json ?actor ?keeper_caller (ctx : _ context) args :
+let confirm_json ?actor ~keeper_caller (ctx : _ context) args :
     (Yojson.Safe.t, confirm_error) result =
   let req result = Result.map_error (fun message -> Request_rejected message) result in
   let actor, actor_source = resolved_actor ?actor ctx in
@@ -421,11 +421,8 @@ let confirm_json ?actor ?keeper_caller (ctx : _ context) args :
                     Request_rejected
                       (Printf.sprintf "invalid keeper name %S: %s" target_id detail))
                 in
-                let effective_caller =
-                  Keeper_access.default_in_process_caller keeper_caller
-                in
                 Keeper_access.judge_named_keeper
-                  ~caller:effective_caller
+                  ~caller:keeper_caller
                   ~scope
                   ~allow_unregistered_for_admin:false
                   ~keeper:(Keeper_id.Keeper_name.to_string keeper_name)

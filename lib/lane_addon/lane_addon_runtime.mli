@@ -9,14 +9,14 @@ val register_delivery_handler :
     (Yojson.Safe.t, string) result) -> unit
 
 val dispatch : ?caller:string -> ?access:Lane_addon_sources.access ->
-  ?keeper_caller:Keeper_access.caller ->
+  keeper_caller:Keeper_access.caller ->
   ?judged_keeper:Keeper_id.Keeper_name.t ->
   config:Workspace.config -> operation:Lane_addon_operation.operation -> Yojson.Safe.t ->
   (Yojson.Safe.t, Lane_addon_operation.error) result
 (** [caller] is provenance. An omitted [access] is [Unauthenticated]. *)
 
 val dispatch_attributed : ?caller:string -> ?access:Lane_addon_sources.access ->
-  ?keeper_caller:Keeper_access.caller ->
+  keeper_caller:Keeper_access.caller ->
   ?judged_keeper:Keeper_id.Keeper_name.t ->
   config:Workspace.config -> operation:Lane_addon_operation.operation -> Yojson.Safe.t ->
   (Yojson.Safe.t * string list, Lane_addon_operation.error) result

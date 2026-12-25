@@ -7,7 +7,8 @@ let member = Yojson.Safe.Util.member
 let text key json = member key json |> Yojson.Safe.Util.to_string
 let require = function Ok value -> value | Error message -> fail message
 let dispatch config operation fields =
-  Lane_addon_runtime.dispatch ~caller:"native-runtime-tester" ~access:Lane_addon_sources.Operator_configuration
+  Lane_addon_runtime.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn
+    ~caller:"native-runtime-tester" ~access:Lane_addon_sources.Operator_configuration
     ~config ~operation (`Assoc fields) |> Result.map_error Lane_addon_operation.error_to_string |> require
 let write path value = Out_channel.with_open_bin path (fun out -> output_string out value)
 let rec remove path = match (Unix.lstat path).Unix.st_kind with
@@ -280,7 +281,8 @@ let operator_retain () = with_fixture (fun clock root config ->
         @ List.filter (fun (name,_) -> not (List.mem name replaced)) captured))) in
   let unconfirmed = Lane_addon_lifecycle.Cleanup_unconfirmed "an unknown resource remains in the allocation" in
   let retain ?(access=Lane_addon_sources.Operator_configuration) id =
-    Lane_addon_runtime.dispatch ~caller:"retain-tester" ~access ~config ~operation:Lane_addon_operation.Retain (`Assoc ["instance_id",`String id]) in
+    Lane_addon_runtime.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn
+      ~caller:"retain-tester" ~access ~config ~operation:Lane_addon_operation.Retain (`Assoc ["instance_id",`String id]) in
   let still_failed id = match lifecycle id with
     | Lane_addon_lifecycle.Failed _ -> true | Attached | Observing | Detaching _ | Detached _ -> false in
   let release_kind id = inspect id |> member "lifecycle" |> member "release" |> text "kind" in
@@ -320,7 +322,8 @@ let operator_retain () = with_fixture (fun clock root config ->
   (* A file no browser backend writes is unknown in an ego allocation. *)
   let unknown = "foreign.json" in
   let cleanup_refused id = Result.is_error
-    (Lane_addon_runtime.dispatch ~caller:"retain-tester" ~access:Lane_addon_sources.Operator_configuration ~config
+    (Lane_addon_runtime.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn
+      ~caller:"retain-tester" ~access:Lane_addon_sources.Operator_configuration ~config
       ~operation:Lane_addon_operation.Detach (`Assoc ["instance_id",`String id])) in
   let first, _, _, allocation, left = browser_instance ~path:unknown in
   Fun.protect ~finally:(fun () -> remove allocation) (fun () ->
@@ -352,7 +355,8 @@ let operator_retain () = with_fixture (fun clock root config ->
        | Ok _ | Error (Lane_addon_operation.Runtime_failed _) | Error (Lane_addon_operation.Policy_rejected _) -> false);
     check bool "the refused retain kept the failed record" true (still_failed third);
     check bool "the refused retain left no cleanup in progress" true
-      (match Lane_addon_runtime.dispatch ~caller:"retain-tester" ~access:Lane_addon_sources.Operator_configuration ~config
+      (match Lane_addon_runtime.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn
+        ~caller:"retain-tester" ~access:Lane_addon_sources.Operator_configuration ~config
           ~operation:Lane_addon_operation.Detach (`Assoc ["instance_id",`String third]) with
        | Error (Lane_addon_operation.Runtime_failed _) -> true
        | Ok _ | Error (Lane_addon_operation.Request_rejected _) | Error (Lane_addon_operation.Policy_rejected _) -> false));

@@ -53,8 +53,17 @@ let config_root_of (config : Workspace.config) =
 let broadcast_patchbay_updated ~effect_count:_ =
   Workspace_dataset_event.announce Workspace_dataset_event.Patchbay
 
-let trigger_addon_refresh ~(config : Workspace.config) ~run_id ~installation_id
-    ~cable_id : Patchbay_passage.outcome =
+(* An operator's patch refreshes the add-ons an operator Keeper's turn may
+   read: the operator's own, and a person's whose Keeper its owner shares. Any
+   patch may hold a refresh cable, so another patch refreshes the shared ones
+   only. *)
+let caller_of_patch = function
+  | Patchbay_toml.Operator_authority -> Keeper_access.Operator_keeper_turn
+  | Patchbay_toml.Owned (_ : Patchbay_toml.Owner.t) | Patchbay_toml.Shared ->
+      Keeper_access.Unresolved_turn
+
+let trigger_addon_refresh ~(config : Workspace.config) ~authority ~run_id
+    ~installation_id ~cable_id : Patchbay_passage.outcome =
   try
     match
       Lane_addon_inventory.live_of_declaration ~config ~run_id ~installation_id
@@ -72,7 +81,8 @@ let trigger_addon_refresh ~(config : Workspace.config) ~run_id ~installation_id
             (fun instance_id ->
               match
                 Lane_addon_runtime.dispatch ~caller:"patchbay_runtime"
-                  ~access:Lane_addon_sources.Operator_configuration ~config
+                  ~access:Lane_addon_sources.Operator_configuration
+                  ~keeper_caller:(caller_of_patch authority) ~config
                   ~operation:Lane_addon_operation.Observe
                   (`Assoc [ ("instance_id", `String instance_id) ])
               with
@@ -250,11 +260,13 @@ let execute_effect ~(config : Workspace.config) ~now ?happened_at ?outcome
                Patchbay_passage.Walk { walk_id })
         (Patchbay_keeper_delivery.Delivery_not_delivered Patchbay_passage.Self_running_loop)
   | Patchbay_engine.Trigger_addon_refresh
-      { patch_id; run_id; installation_id; envelope; cable_id; ends } ->
+      { patch_id; authority; run_id; installation_id; envelope; cable_id; ends }
+    ->
       line ~patch_id ~cable_id ~ends ~envelope
         ~receiver:(Patchbay_passage.Addon_refresh { run_id; installation_id })
         (Patchbay_keeper_delivery.settled_delivery_of_passage
-           (trigger_addon_refresh ~config ~run_id ~installation_id ~cable_id))
+           (trigger_addon_refresh ~config ~authority ~run_id ~installation_id
+              ~cable_id))
   | Patchbay_engine.Trigger_addon_act
       { patch_id
       ; authority = Patchbay_engine.Operator_declared

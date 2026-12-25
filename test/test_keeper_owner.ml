@@ -6096,7 +6096,7 @@ let test_agent_delegate_submits_owner_operation_without_waiting ?(with_artifact=
          `Assoc [ "target", target; "operation_id", `String "op-never-submitted" ]
        in
        let many =
-         Keeper_tool_surface_ops.keeper_delegate_status_many_body
+         Keeper_tool_surface_ops.keeper_delegate_status_many_body ~keeper_caller:Keeper_access.Operator_keeper_turn
            ~config
            ~caller:"agent-operation-caller"
            (`Assoc [ "operations", `List [ reference; missing; reference ] ])
@@ -6116,7 +6116,7 @@ let test_agent_delegate_submits_owner_operation_without_waiting ?(with_artifact=
           check string "the entry after it is still read" (data first) (data last)
         | other -> fail ("unexpected results: " ^ Yojson.Safe.to_string other));
        let malformed =
-         Keeper_tool_surface_ops.keeper_delegate_status_many_body
+         Keeper_tool_surface_ops.keeper_delegate_status_many_body ~keeper_caller:Keeper_access.Operator_keeper_turn
            ~config
            ~caller:"agent-operation-caller"
            (`Assoc [ "operations", `List [ reference; `String "op" ] ])
@@ -6128,7 +6128,7 @@ let test_agent_delegate_submits_owner_operation_without_waiting ?(with_artifact=
             (Yojson.Safe.to_string (Tool_result.data malformed)) "operations[1]");
        check bool "an empty list rejects the call" false
          (Tool_result.is_success
-            (Keeper_tool_surface_ops.keeper_delegate_status_many_body
+            (Keeper_tool_surface_ops.keeper_delegate_status_many_body ~keeper_caller:Keeper_access.Operator_keeper_turn
                ~config
                ~caller:"agent-operation-caller"
                (`Assoc [ "operations", `List [] ])));
@@ -6137,7 +6137,8 @@ let test_agent_delegate_submits_owner_operation_without_waiting ?(with_artifact=
        let read_targets extra =
          let args = `Assoc
            (("names", `List [ target; `String "keeper-nobody-installed" ]) :: extra) in
-         match Keeper_tool_surface.dispatch ctx ~name:"masc_keeper_delegate_targets" ~args with
+         match Keeper_tool_surface.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn
+           ctx ~name:"masc_keeper_delegate_targets" ~args with
          | None -> fail "delegate targets did not dispatch"
          | Some result -> result
        in
@@ -6623,7 +6624,7 @@ let test_delegate_refusal_names_only_the_callers_own_operation () =
          (string_field "operation_id" (status ~caller:"caller-a" a_one_head));
        (* Several lookups in one call. *)
        let many =
-         Keeper_tool_surface_ops.keeper_delegate_status_many_body
+         Keeper_tool_surface_ops.keeper_delegate_status_many_body ~keeper_caller:Keeper_access.Operator_keeper_turn
            ~config
            ~caller:"caller-a"
            (`Assoc [ "operations", `List [ reference a_long; reference a_two1_head ] ])

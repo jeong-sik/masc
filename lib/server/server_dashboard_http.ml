@@ -335,37 +335,6 @@ let install_goal_projection_observer () =
    extracted to [Server_dashboard_http_composite_enrich] (godfile decomp). *)
 include Server_dashboard_http_composite_enrich
 
-let explicit_operator_actor ~authorized_actor request =
-  match Server_auth_context.current () with
-  | Some (_ : Server_auth_context.caller_context) -> Ok authorized_actor
-  | None ->
-    (match
-       Server_auth.auth_token_from_request request,
-       Server_auth.request_actor_hint request
-     with
-     | None, None -> Error "operator request actor is required"
-     | None, Some _
-     | Some _, None
-     | Some _, Some _ -> Ok authorized_actor)
-;;
-
-let legacy_operator_keeper_caller () =
-  match
-    Runtime_account_access.keeper_access_environment (),
-    Server_auth.request_credential_standing ()
-  with
-  | Runtime_account_access.Test_operator_access, Server_auth.Operator_credential ->
-    Keeper_access.Operator_keeper_turn
-  | ( ( Runtime_account_access.Test_operator_access
-      | Runtime_account_access.Multi_account_zone _
-      | Runtime_account_access.No_keeper_access )
-    , ( Server_auth.Operator_credential
-      | Server_auth.Agent_credential
-      | Server_auth.Player_credential
-      | Server_auth.No_credential ) ) ->
-    Keeper_access.Unresolved_turn
-;;
-
 let operator_control_context ~keeper_caller ~state ~sw ~clock ~config ~agent_name
     : _ Operator_control.context
   =
@@ -418,46 +387,18 @@ let operator_actor_of_caller (caller : Auth_gate.authenticated) =
     Operator_control.Actor_name (Authz_types.Service_id.to_string id)
 ;;
 
-let operator_action_for_caller_http_json ~state ~sw ~clock ~caller ~args =
+let operator_action_http_json ~state ~sw ~clock ~caller ~args =
   let actor = operator_actor_of_caller caller in
   let keeper_caller = Keeper_access.Caller caller in
   let ctx = operator_control_for_actor ~keeper_caller ~state ~sw ~clock ~actor in
   Operator_control.action_json ~actor ctx args
 ;;
 
-let operator_action_http_json ?keeper_caller ~state ~sw ~clock ~authorized_actor request ~args =
-  match explicit_operator_actor ~authorized_actor request with
-  | Error _ as error -> error
-  | Ok name ->
-    let actor = Operator_control.Actor_name name in
-    let keeper_caller =
-      match keeper_caller with
-      | Some c -> c
-      | None -> legacy_operator_keeper_caller ()
-    in
-    let ctx = operator_control_for_actor ~keeper_caller ~state ~sw ~clock ~actor in
-    Operator_control.action_json ~actor ctx args
-;;
-
-let operator_confirm_for_caller_http_json ~state ~sw ~clock ~caller ~args =
+let operator_confirm_http_json ~state ~sw ~clock ~caller ~args =
   let actor = operator_actor_of_caller caller in
   let keeper_caller = Keeper_access.Caller caller in
   let ctx = operator_control_for_actor ~keeper_caller ~state ~sw ~clock ~actor in
   Operator_control.confirm_json ~actor ~keeper_caller ctx args
-;;
-
-let operator_confirm_http_json ?keeper_caller ~state ~sw ~clock ~authorized_actor request ~args =
-  match explicit_operator_actor ~authorized_actor request with
-  | Error message -> Error (Operator_control.Request_rejected message)
-  | Ok name ->
-    let actor = Operator_control.Actor_name name in
-    let keeper_caller =
-      match keeper_caller with
-      | Some c -> c
-      | None -> legacy_operator_keeper_caller ()
-    in
-    let ctx = operator_control_for_actor ~keeper_caller ~state ~sw ~clock ~actor in
-    Operator_control.confirm_json ~actor ~keeper_caller ctx args
 ;;
 
 let operator_error_json message =

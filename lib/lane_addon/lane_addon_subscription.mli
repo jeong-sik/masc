@@ -43,7 +43,7 @@ val key : subscription -> string
 val json : subscription -> Yojson.Safe.t
 val decode : Yojson.Safe.t -> (subscription, string) result
 (** Omitted [access] is unauthenticated; caller text cannot grant private ownership. *)
-val dispatch : ?access:Lane_addon_sources.access -> ?keeper_caller:Keeper_access.caller -> config:Workspace.config -> caller:string -> operation:operation ->
+val dispatch : ?access:Lane_addon_sources.access -> keeper_caller:Keeper_access.caller -> config:Workspace.config -> caller:string -> operation:operation ->
   Yojson.Safe.t -> (Yojson.Safe.t, error) result
 (** [caller] selects a subscription; only explicit, verified [access] grants
     its private read or update authority. The default is unauthenticated. *)
@@ -74,15 +74,15 @@ val install_save_observer : (config:Workspace.config -> unit) -> unit
 (** Register a post-commit callback invoked after a durable [Save] releases the
     subscription mutex. *)
 val render : (Yojson.Safe.t, string) result -> string option
-val handle : ?access:Lane_addon_sources.access -> ?keeper_caller:Keeper_access.caller -> config:Workspace.config -> caller:string -> Yojson.Safe.t -> (Yojson.Safe.t, error) result
-val handle_attributed : ?access:Lane_addon_sources.access -> ?keeper_caller:Keeper_access.caller -> config:Workspace.config -> caller:string -> Yojson.Safe.t ->
+val handle : ?access:Lane_addon_sources.access -> keeper_caller:Keeper_access.caller -> config:Workspace.config -> caller:string -> Yojson.Safe.t -> (Yojson.Safe.t, error) result
+val handle_attributed : ?access:Lane_addon_sources.access -> keeper_caller:Keeper_access.caller -> config:Workspace.config -> caller:string -> Yojson.Safe.t ->
   (Yojson.Safe.t * (string * string) option, error) result
 (** {!handle}, with the installation and the output a [Read] handed over. *)
 
 module For_testing : sig
   val handle :
     ?access:Lane_addon_sources.access ->
-    ?keeper_caller:Keeper_access.caller ->
+    keeper_caller:Keeper_access.caller ->
     replace_cursor_file:(string -> string -> (unit, Fs_compat.atomic_replace_failure) result) ->
     sync_file:(Unix.file_descr -> unit) -> sync_parent:(Unix.file_descr -> unit) ->
     config:Workspace.config -> caller:string -> Yojson.Safe.t -> (Yojson.Safe.t, error) result

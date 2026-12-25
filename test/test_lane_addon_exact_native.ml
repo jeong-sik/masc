@@ -85,7 +85,8 @@ exact_outputs=%s
 sources=[]
 |} manifest (if selected then "[\"plan\"]" else "[]"));
           ignore (Lane_addon_configuration_pass.reconcile_configuration ~config ~directory |> ok) in
-        let instances ()=Lane_addon_runtime.dispatch ~access:Lane_addon_sources.Operator_configuration ~config
+        let instances ()=Lane_addon_runtime.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn
+          ~access:Lane_addon_sources.Operator_configuration ~config
           ~operation:Lane_addon_operation.Inspect (`Assoc []) |> Result.map_error Lane_addon_operation.error_to_string |> ok
           |> member "instances" |> Yojson.Safe.Util.to_list in
         let current ()=instances () |> List.find_opt (fun item ->

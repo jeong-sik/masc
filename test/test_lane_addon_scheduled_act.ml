@@ -178,7 +178,8 @@ let failure_of (dispatch : Schedule_runner.dispatch_result) =
   | _, _ -> failf "expected a failed dispatch, got %s" (Schedule_runner.dispatch_status_to_string dispatch.status)
 
 let receipt config ~instance_id ~request_id =
-  Lane_addon_runtime.dispatch ~access:Lane_addon_sources.Operator_configuration ~config ~operation:Lane_addon_operation.Action_status
+  Lane_addon_runtime.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn
+    ~access:Lane_addon_sources.Operator_configuration ~config ~operation:Lane_addon_operation.Action_status
     (obj [ "instance_id", str instance_id; "request_id", str request_id ])
   |> Result.map_error Lane_addon_operation.error_to_string |> unwrap
 
@@ -200,7 +201,7 @@ let change config schedule_id =
     ; admit_keeper_wake_creation = Keeper_schedule_creation_admission.run
     ; withdraw_queued_keeper_wakes = Keeper_schedule_cancel_withdrawal.run
     ; result_boundary = Tool_output.Sent_to_client } in
-  match Tool_schedule.dispatch context ~name:"masc_schedule_lane_act_update"
+  match Tool_schedule.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn context ~name:"masc_schedule_lane_act_update"
           ~args:(obj [ "schedule_id", str schedule_id; "installation_id", str "quiz"; "action", compose ]) with
   | Some result -> result
   | None -> fail "the update tool is missing"

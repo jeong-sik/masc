@@ -188,7 +188,8 @@ let test_keeper_dispatch () = workspace (fun base ->
     let context : Masc.Tool_misc.context = {
       config = Masc.Workspace.default_config base; agent_name = "session-alias"; help_schemas = [] } in
     let args = action ~id:"keeper-message" ~text:"Hello from the game" "say" in
-    let result = Masc.Tool_misc.dispatch ~lane_access:(Masc.Lane_addon_sources.Keeper "real-keeper")
+    let result = Masc.Tool_misc.dispatch ~keeper_caller:Masc.Keeper_access.Operator_keeper_turn
+      ~lane_access:(Masc.Lane_addon_sources.Keeper "real-keeper")
       context ~name:"masc_play_room" ~args in
     (match result with
      | Some result ->
@@ -213,7 +214,8 @@ let test_tool_presence_respects_observer_lease () = workspace (fun base ->
   let context : Masc.Tool_misc.context = {
     config = Masc.Workspace.default_config base; agent_name = "session-alias"; help_schemas = [] } in
   let dispatch args =
-    match Masc.Tool_misc.dispatch ~lane_access:(Masc.Lane_addon_sources.Keeper "real-keeper")
+    match Masc.Tool_misc.dispatch ~keeper_caller:Masc.Keeper_access.Operator_keeper_turn
+      ~lane_access:(Masc.Lane_addon_sources.Keeper "real-keeper")
       context ~name:"masc_play_room" ~args with
     | Some result ->
         check bool "the guarded tool call succeeds" true (Tool_result.is_success result);

@@ -1237,7 +1237,7 @@ type write_target =
    arguments. A person's call and an agent session's have none. *)
 let handle_write
       ?judged_keeper
-      ?keeper_caller
+      ~keeper_caller
       ?written_in
       ~action
       ~kind
@@ -1247,7 +1247,6 @@ let handle_write
       args
   =
   let dispatched_at = Tool_timing.started_at start_time in
-  let effective_caller = Keeper_access.default_in_process_caller keeper_caller in
   let result =
     let* () =
       match kind with
@@ -1278,7 +1277,7 @@ let handle_write
         let* schedule_id = plain (required_string args "schedule_id") in
         let* stored =
           authorize_row_change
-            ~keeper_caller:effective_caller
+            ~keeper_caller
             ~allow_unregistered_for_admin:true
             ctx
             ~schedule_id
@@ -1290,7 +1289,7 @@ let handle_write
       | Update_schedule, Schedule_payload_projection.Keeper_wake, Some new_keeper, (Some _ | None) ->
         let* allow_unreg = plain (allow_unregistered_keeper_of_args args) in
         judge_keeper_access
-          ~caller:effective_caller
+          ~caller:keeper_caller
           ~scope:Keeper_access_scope.Private_mutate
           ~allow_unregistered_for_admin:allow_unreg
           ~keeper:new_keeper
@@ -1300,7 +1299,7 @@ let handle_write
         , Some installation_id ) ->
         authorize_lane_installation_keeper
           ~config:ctx.config
-          ~caller:effective_caller
+          ~caller:keeper_caller
           ~scope:Keeper_access_scope.Private_mutate
           ~installation_id
       | Update_schedule, Schedule_payload_projection.Keeper_wake, None, (Some _ | None)
@@ -1460,25 +1459,25 @@ let handle_write
   | Ok (Ok request) -> ok ~tool_name ~start_time (schedule_request_json request)
 ;;
 
-let handle_create ?keeper_caller ~tool_name ~start_time ctx args =
-  handle_write ?keeper_caller ~action:Create_schedule ~kind:Schedule_payload_projection.Keeper_wake
+let handle_create ~keeper_caller ~tool_name ~start_time ctx args =
+  handle_write ~keeper_caller ~action:Create_schedule ~kind:Schedule_payload_projection.Keeper_wake
     ~tool_name ~start_time ctx args
 ;;
 
-let handle_update ?keeper_caller ?written_in ~tool_name ~start_time ctx args =
-  handle_write ?keeper_caller ?written_in ~action:Update_schedule
+let handle_update ~keeper_caller ?written_in ~tool_name ~start_time ctx args =
+  handle_write ~keeper_caller ?written_in ~action:Update_schedule
     ~kind:Schedule_payload_projection.Keeper_wake
     ~tool_name ~start_time ctx args
 ;;
 
-let handle_lane_act_create ?keeper_caller ?written_in ~tool_name ~start_time ctx args =
-  handle_write ?keeper_caller ?written_in ~action:Create_schedule
+let handle_lane_act_create ~keeper_caller ?written_in ~tool_name ~start_time ctx args =
+  handle_write ~keeper_caller ?written_in ~action:Create_schedule
     ~kind:Schedule_payload_projection.Lane_act
     ~tool_name ~start_time ctx args
 ;;
 
-let handle_lane_act_update ?keeper_caller ?written_in ~tool_name ~start_time ctx args =
-  handle_write ?keeper_caller ?written_in ~action:Update_schedule
+let handle_lane_act_update ~keeper_caller ?written_in ~tool_name ~start_time ctx args =
+  handle_write ~keeper_caller ?written_in ~action:Update_schedule
     ~kind:Schedule_payload_projection.Lane_act
     ~tool_name ~start_time ctx args
 ;;
@@ -1805,8 +1804,7 @@ let handle_list ~tool_name ~start_time ctx args =
             @ next_cursor)))
 ;;
 
-let handle_get ?keeper_caller ~tool_name ~start_time ctx args =
-  let effective_caller = Keeper_access.default_in_process_caller keeper_caller in
+let handle_get ~keeper_caller ~tool_name ~start_time ctx args =
   match required_string args "schedule_id" with
   | Error msg -> workflow_error ~tool_name ~start_time msg
   | Ok schedule_id ->
@@ -1818,12 +1816,12 @@ let handle_get ?keeper_caller ~tool_name ~start_time ctx args =
        refusal_result
          ~tool_name
          ~start_time
-         (absent_schedule_refusal ~config:ctx.config ~caller:effective_caller state ~schedule_id)
+         (absent_schedule_refusal ~config:ctx.config ~caller:keeper_caller state ~schedule_id)
      | Some request ->
        (match
           authorize_schedule_row_keeper
             ~config:ctx.config
-            ~caller:effective_caller
+            ~caller:keeper_caller
             ~scope:Keeper_access_scope.Private_read
             ~allow_unregistered_for_admin:false
             request
@@ -1844,8 +1842,7 @@ let handle_get ?keeper_caller ~tool_name ~start_time ctx args =
 ;;
 
 (* The canceller is the caller, never an argument: see [caller]. *)
-let handle_cancel ?keeper_caller ~tool_name ~start_time ctx args =
-  let effective_caller = Keeper_access.default_in_process_caller keeper_caller in
+let handle_cancel ~keeper_caller ~tool_name ~start_time ctx args =
   let result =
     let* schedule_id = plain (required_string args "schedule_id") in
     let* reason = plain (required_string args "reason") in
@@ -1856,7 +1853,7 @@ let handle_cancel ?keeper_caller ~tool_name ~start_time ctx args =
     let* () = refuse_other_actor ~actor:cancelled_by ~prefix:"cancelled_by" args in
     let* _stored =
       authorize_row_change
-        ~keeper_caller:effective_caller
+        ~keeper_caller
         ~allow_unregistered_for_admin:false
         ctx
         ~schedule_id
@@ -1898,8 +1895,7 @@ let handle_cancel ?keeper_caller ~tool_name ~start_time ctx args =
 (* Notes append to the store directly (task-381): the note tool owns the
    argument contract while the store owns identity and ordering. The author is
    the caller by the same rule as [scheduled_by] on create. *)
-let handle_note_add ?keeper_caller ~tool_name ~start_time ctx args =
-  let effective_caller = Keeper_access.default_in_process_caller keeper_caller in
+let handle_note_add ~keeper_caller ~tool_name ~start_time ctx args =
   match
     let* schedule_id = plain (required_string args "schedule_id") in
     let* body = plain (required_string args "body") in
@@ -1920,12 +1916,12 @@ let handle_note_add ?keeper_caller ~tool_name ~start_time ctx args =
           refusal_result
             ~tool_name
             ~start_time
-            (absent_schedule_refusal ~config:ctx.config ~caller:effective_caller state ~schedule_id)
+            (absent_schedule_refusal ~config:ctx.config ~caller:keeper_caller state ~schedule_id)
         | Some stored ->
           (match
              authorize_schedule_row_keeper
                ~config:ctx.config
-               ~caller:effective_caller
+               ~caller:keeper_caller
                ~scope:Keeper_access_scope.Private_mutate
                ~allow_unregistered_for_admin:false
                stored
@@ -1963,7 +1959,7 @@ let handle_note_add ?keeper_caller ~tool_name ~start_time ctx args =
                       (match
                          authorize_schedule_row_keeper
                            ~config:ctx.config
-                           ~caller:effective_caller
+                           ~caller:keeper_caller
                            ~scope:Keeper_access_scope.Private_mutate
                            ~allow_unregistered_for_admin:false
                            concurrent
@@ -1983,7 +1979,7 @@ let handle_note_add ?keeper_caller ~tool_name ~start_time ctx args =
                       refusal_result
                         ~tool_name
                         ~start_time
-                        (absent_schedule_refusal ~config:ctx.config ~caller:effective_caller state ~schedule_id)))
+                        (absent_schedule_refusal ~config:ctx.config ~caller:keeper_caller state ~schedule_id)))
               | Error
                   ((Schedule_store.Schedule_already_exists
                    | Schedule_store.Not_schedule_owner _
@@ -2135,8 +2131,7 @@ let notes_contains_of_args args =
     Error (Refusal "contains must be a string")
 ;;
 
-let handle_notes_list ?keeper_caller ~tool_name ~start_time ctx args =
-  let effective_caller = Keeper_access.default_in_process_caller keeper_caller in
+let handle_notes_list ~keeper_caller ~tool_name ~start_time ctx args =
   match
     let* schedule_id = plain (required_string args "schedule_id") in
     let* limit = list_limit_of_args args in
@@ -2157,12 +2152,12 @@ let handle_notes_list ?keeper_caller ~tool_name ~start_time ctx args =
           refusal_result
             ~tool_name
             ~start_time
-            (absent_schedule_refusal ~config:ctx.config ~caller:effective_caller state ~schedule_id)
+            (absent_schedule_refusal ~config:ctx.config ~caller:keeper_caller state ~schedule_id)
         | Some request ->
           (match
              authorize_schedule_row_keeper
                ~config:ctx.config
-               ~caller:effective_caller
+               ~caller:keeper_caller
                ~scope:Keeper_access_scope.Private_read
                ~allow_unregistered_for_admin:false
                request
@@ -2189,7 +2184,7 @@ let handle_notes_list ?keeper_caller ~tool_name ~start_time ctx args =
                            page)))))))
 ;;
 
-let dispatch ?judged_keeper ?keeper_caller ?written_in ctx ~name ~args
+let dispatch ?judged_keeper ~keeper_caller ?written_in ctx ~name ~args
   : Tool_result.result option
   =
   let start_time = Tool_timing.start () in
@@ -2207,20 +2202,20 @@ let dispatch ?judged_keeper ?keeper_caller ?written_in ctx ~name ~args
     handle
       (handle_write
          ?judged_keeper
-         ?keeper_caller
+         ~keeper_caller
          ?written_in
          ~action:Create_schedule
          ~kind:Schedule_payload_projection.Keeper_wake)
-  | Some { action = Update_request; _ } -> handle (handle_update ?keeper_caller ?written_in)
+  | Some { action = Update_request; _ } -> handle (handle_update ~keeper_caller ?written_in)
   | Some { action = List_requests; _ } -> handle handle_list
-  | Some { action = Get_request; _ } -> handle (handle_get ?keeper_caller)
-  | Some { action = Cancel_request; _ } -> handle (handle_cancel ?keeper_caller)
-  | Some { action = Add_note; _ } -> handle (handle_note_add ?keeper_caller)
-  | Some { action = List_notes; _ } -> handle (handle_notes_list ?keeper_caller)
+  | Some { action = Get_request; _ } -> handle (handle_get ~keeper_caller)
+  | Some { action = Cancel_request; _ } -> handle (handle_cancel ~keeper_caller)
+  | Some { action = Add_note; _ } -> handle (handle_note_add ~keeper_caller)
+  | Some { action = List_notes; _ } -> handle (handle_notes_list ~keeper_caller)
   | Some { action = Create_lane_act_request; _ } ->
-    handle (handle_lane_act_create ?keeper_caller ?written_in)
+    handle (handle_lane_act_create ~keeper_caller ?written_in)
   | Some { action = Update_lane_act_request; _ } ->
-    handle (handle_lane_act_update ?keeper_caller ?written_in)
+    handle (handle_lane_act_update ~keeper_caller ?written_in)
   (* [None] is "not a schedule tool". Spelling it out rather than [_] keeps the
      action match exhaustive, so an action added to Tool_schemas_schedule is a
      compile error here instead of an advertised name with no route. *)

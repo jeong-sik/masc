@@ -14,7 +14,7 @@ type tool_result = Tool_result.result
 
 type 'a registry = {
   dispatch :
-    ?keeper_caller:Keeper_access.caller ->
+    keeper_caller:Keeper_access.caller ->
     'a context ->
     name:string ->
     args:Yojson.Safe.t ->
@@ -25,7 +25,7 @@ type 'a registry = {
 
 let registry : 'a registry Atomic.t =
   Atomic.make {
-    dispatch = (fun ?keeper_caller:_ _ctx ~name:_ ~args:_ -> None);
+    dispatch = (fun ~keeper_caller:_ _ctx ~name:_ ~args:_ -> None);
     remote_schemas = [];
     remote_tool_names = [];
   }
@@ -38,8 +38,8 @@ let register_operator_tools ~dispatch ~remote_schemas =
   }
 ;;
 
-let dispatch ?keeper_caller ctx ~name ~args =
-  (Atomic.get registry).dispatch ?keeper_caller ctx ~name ~args
+let dispatch ~keeper_caller ctx ~name ~args =
+  (Atomic.get registry).dispatch ~keeper_caller ctx ~name ~args
 ;;
 
 let remote_schemas () = (Atomic.get registry).remote_schemas

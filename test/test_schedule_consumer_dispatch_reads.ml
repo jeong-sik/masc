@@ -336,7 +336,7 @@ let test_schedule_get_reads_consumption_next_to_the_dispatch_receipt () =
   let open Yojson.Safe.Util in
   let last_wake () =
     let result =
-      Tool_schedule.handle_get
+      Tool_schedule.handle_get ~keeper_caller:Keeper_access.Operator_keeper_turn
         ~tool_name:"masc_schedule_get"
         ~start_time:(Tool_timing.start ())
         ctx

@@ -70,6 +70,7 @@ let operator_ctx ?mcp_session_id env sw config agent_name :
     delegated_dispatch =
       Some
         (Masc.Keeper_tool_boundary.delegated_dispatch
+           ~keeper_caller:Masc.Keeper_access.Operator_keeper_turn
            ~config
            ~agent_name
            ~sw
@@ -82,7 +83,7 @@ let operator_ctx ?mcp_session_id env sw config agent_name :
   }
 
 let dispatch_keeper_exn ctx ~name ~args =
-  match Keeper_tool_surface.dispatch ctx ~name ~args with
+  match Keeper_tool_surface.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn ctx ~name ~args with
   | Some result -> Tool_result.is_success result, Tool_result.message result
   | None -> failwith ("keeper dispatch missing: " ^ name)
 

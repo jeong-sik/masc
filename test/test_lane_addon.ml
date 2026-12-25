@@ -9,7 +9,7 @@ module Runtime = struct
     let access = Option.value ~default:(match caller with
       | None -> Lane_addon_sources.Operator_configuration
       | Some keeper -> Lane_addon_sources.Keeper keeper) access in
-    Lane_addon_runtime.dispatch ?caller ~access ~config ~operation args
+    Lane_addon_runtime.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn ?caller ~access ~config ~operation args
     |> Result.map_error Lane_addon_operation.error_to_string
 end
 module Types = Lane_addon_types
@@ -804,7 +804,7 @@ let test_retained_record_is_released_only_by_its_recorded_engine () =
 
 let test_request_refusals_preserve_runtime_failure_distinction () =
   with_fixture (fun _env _sw config dir _state ->
-    let dispatch operation fields = Lane_addon_runtime.dispatch
+    let dispatch operation fields = Lane_addon_runtime.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn
       ~access:Lane_addon_sources.Operator_configuration ~config ~operation (`Assoc fields) in
     let rejected label = function
       | Error (Lane_addon_operation.Request_rejected _) -> ()
@@ -825,7 +825,7 @@ let test_request_refusals_preserve_runtime_failure_distinction () =
     let action_fields = ["instance_id", `String "absent";
       "expected_incarnation", `String "absent"; "request_id", `String "request";
       "action", `Assoc []] in
-    rejected "missing action target" (Lane_addon_runtime.dispatch ~caller:"fixture-caller"
+    rejected "missing action target" (Lane_addon_runtime.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn ~caller:"fixture-caller"
       ~access:(Lane_addon_sources.Keeper "fixture-caller")
       ~config ~operation:Lane_addon_operation.Act (`Assoc action_fields));
     rejected "invalid slice timestamp" (dispatch Lane_addon_operation.Slice ["since", `String "bad"]);
@@ -870,13 +870,14 @@ let test_unreadable_retained_bindings_are_isolated () = with_fixture (fun env _ 
     (inspect config |> member "instances" |> Yojson.Safe.Util.to_list |> List.length);
   List.iter (fun retained_id ->
     check bool "an unreadable record authorizes no read, even the operator's" true
-      (Result.is_error (Lane_addon_retained_binding.authorize_retained_read ~bindings:records
+      (Result.is_error (Lane_addon_retained_binding.authorize_retained_read ~keeper_caller:Keeper_access.Operator_keeper_turn
+        ~bindings:records
         ~access:Lane_addon_sources.Operator_configuration (record retained_id)));
     check bool "an unreadable record cannot be requested directly" true
       (Result.is_error (Runtime.dispatch ~config ~operation:Lane_addon_operation.Inspect
         (`Assoc ["instance_id",`String retained_id])))) unreadable_ids;
   check bool "the live record keeps its own read authority" true
-    (Result.is_ok (Lane_addon_retained_binding.authorize_retained_read ~bindings:records
+    (Result.is_ok (Lane_addon_retained_binding.authorize_retained_read ~keeper_caller:Keeper_access.Unresolved_turn ~bindings:records
       ~access:Lane_addon_sources.Unauthenticated (record id)));
   let refusal access instance_id =
     match Runtime.dispatch ~config ~access ~operation:Lane_addon_operation.Inspect
@@ -929,7 +930,7 @@ let test_direct_attach_validates_package_binding () =
 [interface]
 binding_schema = '''{"type":"object","properties":{"sources":{"type":"array","items":{"type":"object","properties":{},"additionalProperties":false}},"limit":{"type":"integer","minimum":1}},"required":["sources","limit"],"additionalProperties":false}'''
 |});
-    let attach_binding binding = Lane_addon_runtime.dispatch
+    let attach_binding binding = Lane_addon_runtime.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn
       ~access:Lane_addon_sources.Operator_configuration ~config
       ~operation:Lane_addon_operation.Attach (`Assoc ["manifest_path",`String path;
         "run_id",`String "binding-run";"binding",`Assoc binding]) in
@@ -957,7 +958,7 @@ binding_schema = '''{"type":"object","properties":{"sources":{"type":"array","it
 
 let test_direct_attach_looks_for_the_image_first () =
   with_fixture (fun env _sw config dir state ->
-    let attach_missing () = Lane_addon_runtime.dispatch
+    let attach_missing () = Lane_addon_runtime.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn
       ~access:Lane_addon_sources.Operator_configuration ~config ~operation:Lane_addon_operation.Attach
       (`Assoc ["manifest_path", `String (manifest dir "image-missing");
                "run_id", `String "world"; "binding", `Assoc ["sources", `List []]]) in
@@ -1356,13 +1357,14 @@ let test_private_reads_survive_retirement () = with_fixture (fun env _sw config 
     (match slice_instance foreign id, slice_instance owner "absent-instance" with
      | Error hidden, Error absent -> hidden = absent
      | (Ok _ | Error _), (Ok _ | Error _) -> false);
-  let unverified = Lane_addon_runtime.dispatch ~caller:owner ~config ~operation:Lane_addon_operation.Inspect (`Assoc [])
+  let unverified = Lane_addon_runtime.dispatch ~keeper_caller:Keeper_access.Unresolved_turn
+    ~caller:owner ~config ~operation:Lane_addon_operation.Inspect (`Assoc [])
     |> Result.map_error Lane_addon_operation.error_to_string |> unwrap in
   check Alcotest.int "bare caller attribution never grants private access" 0
     (member "instances" unverified |> Yojson.Safe.Util.to_list |> List.length);
   let tool access name fields =
     let ctx : Tool_misc.context = {config;agent_name=owner;help_schemas=[]} in
-    match Tool_misc.dispatch ~lane_access:access ctx ~name ~args:(`Assoc fields) with
+    match Tool_misc.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn ~lane_access:access ctx ~name ~args:(`Assoc fields) with
     | Some result -> result | None -> fail "Lane tool was not dispatched" in
   let unverified_tool = tool Lane_addon_sources.Unauthenticated "masc_lane_inspect" [] in
   check Alcotest.int "MCP claimed Keeper name does not reveal private instances" 0
@@ -1387,7 +1389,8 @@ let test_private_reads_survive_retirement () = with_fixture (fun env _sw config 
   check Alcotest.int "foreign range query excludes private observations" 0
     (unwrap (call foreign Lane_addon_operation.Slice []) |> member "rows" |> Yojson.Safe.Util.to_list |> List.length);
   check bool "claimed owner with unauthenticated HTTP access is refused" true
-    (Result.is_error (Lane_addon_runtime.dispatch ~caller:owner ~access:Lane_addon_sources.Unauthenticated
+    (Result.is_error (Lane_addon_runtime.dispatch ~keeper_caller:Keeper_access.Unresolved_turn
+      ~caller:owner ~access:Lane_addon_sources.Unauthenticated
       ~config ~operation:Lane_addon_operation.Inspect (`Assoc ["instance_id",`String id])));
   ignore (unwrap (call owner Lane_addon_operation.Evidence ["instance_id",`String id;"row_ids",`List [`String row_id]]));
   ignore (unwrap (call owner Lane_addon_operation.Detach ["instance_id",`String id]));
@@ -1465,7 +1468,7 @@ let test_mcp_attributed_name_is_not_private_lane_authority () =
     Fun.protect ~finally:(fun () ->
       List.iter Client_registry_eio.unregister_mcp_session
         [anonymous_session; owner_session; foreign_session; operator_session]) (fun () ->
-      let id = unwrap (Lane_addon_runtime.dispatch ~caller:owner
+      let id = unwrap (Lane_addon_runtime.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn ~caller:owner
         ~access:(Lane_addon_sources.Keeper owner) ~config ~operation:Lane_addon_operation.Attach
         (`Assoc ["manifest_path", `String (manifest dir "good");
           "run_id", `String "world"; "binding", private_source config dir owner])
@@ -1555,7 +1558,7 @@ let test_private_broadcast_retry_uses_saved_visibility () = with_fixture (fun en
     |> Yojson.Safe.Util.to_list |> List.hd |> text "id" in
   let args = `Assoc ["instance_id",`String id;"row_ids",`List [`String selected];
     "broadcast",`Bool true;"request_id",`String "private-send"] in
-  let send caller access = Lane_addon_runtime.dispatch ~caller ~access ~config
+  let send caller access = Lane_addon_runtime.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn ~caller ~access ~config
     ~operation:Lane_addon_operation.Evidence args in
   let original = send owner (Lane_addon_sources.Keeper owner)
     |> Result.map_error Lane_addon_operation.error_to_string |> unwrap in
@@ -1565,7 +1568,7 @@ let test_private_broadcast_retry_uses_saved_visibility () = with_fixture (fun en
     {config;agent_name="bound-session-alias";help_schemas=[]} in
   let alias_args = `Assoc ["instance_id",`String id;"row_ids",`List [`String selected];
     "broadcast",`Bool true;"request_id",`String "verified-alias-send"] in
-  let alias_result = match Tool_misc.dispatch
+  let alias_result = match Tool_misc.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn
     ~lane_access:(Lane_addon_sources.Keeper owner) alias_context
     ~name:"masc_lane_evidence" ~args:alias_args with
     | Some result -> result | None -> fail "Lane evidence facade was not dispatched" in
@@ -1621,7 +1624,7 @@ let test_private_broadcast_retry_uses_saved_visibility () = with_fixture (fun en
     Unix.rename outer_path saved_path;
     moved := true;
     Unix.mkdir outer_path 0o700;
-    let unavailable = match Tool_misc.dispatch
+    let unavailable = match Tool_misc.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn
       ~lane_access:(Lane_addon_sources.Keeper owner) alias_context
       ~name:"masc_lane_evidence" ~args:alias_args with
       | Some result -> result | None -> fail "completed Lane evidence retry was not dispatched" in

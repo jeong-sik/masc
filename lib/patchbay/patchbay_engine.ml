@@ -124,6 +124,7 @@ type dispatched_effect =
     }
   | Trigger_addon_refresh of {
       patch_id : string;
+      authority : Patchbay_toml.authority;
       run_id : string;
       installation_id : string;
       envelope : Patchbay_signal.trigger_envelope;
@@ -908,6 +909,7 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
               Trigger_addon_refresh
                 {
                   patch_id = patch.id;
+                  authority = patch.authority;
                   run_id;
                   installation_id;
                   envelope = env;
@@ -1286,8 +1288,15 @@ let route ~reach ~patches ~rosters ~owner_of_subject ~eval_gate
                     }
                 else effect_
             | Trigger_addon_refresh
-                { patch_id; run_id; installation_id; envelope; cable_id; ends }
-              as effect_ ->
+                {
+                  patch_id;
+                  authority = (_ : Patchbay_toml.authority);
+                  run_id;
+                  installation_id;
+                  envelope;
+                  cable_id;
+                  ends;
+                } as effect_ ->
                 if
                   leads_back ~patch_id ~cable_id
                     (Patchbay_loop.Refresh { run_id; installation_id })

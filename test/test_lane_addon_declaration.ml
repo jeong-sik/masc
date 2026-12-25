@@ -15,7 +15,7 @@ module Runtime = struct
     let access = Option.value ~default:(match caller with
       | None -> Lane_addon_sources.Operator_configuration
       | Some keeper -> Lane_addon_sources.Keeper keeper) access in
-    Lane_addon_runtime.dispatch ?caller ~access ~config ~operation args
+    Lane_addon_runtime.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn ?caller ~access ~config ~operation args
     |> Result.map_error Lane_addon_operation.error_to_string
 end
 module Editor = Lane_addon_declaration
@@ -100,7 +100,8 @@ let keeper_call config name args =
     (descriptor.runtime_handler=Keeper_tool_descriptor.Tool_masc_misc_dispatch);
   let translated = Keeper_tool_descriptor.translate_input_for_descriptor descriptor args in
   let context : Tool_misc.context = {config;agent_name="editor-keeper";help_schemas=[]} in
-  match Tool_misc.dispatch ~lane_access:(Lane_addon_sources.Keeper "editor-keeper") context ~name:descriptor.internal_name ~args:translated with
+  match Tool_misc.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn
+    ~lane_access:(Lane_addon_sources.Keeper "editor-keeper") context ~name:descriptor.internal_name ~args:translated with
   | Some value -> value | None -> fail "Keeper descriptor has no executable declaration route"
 
 let with_fixture f =

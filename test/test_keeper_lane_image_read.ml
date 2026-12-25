@@ -200,13 +200,14 @@ let test_accounts_sharing_a_server () =
     (read ~config person (lane ~instance_id ~seq:1 uri));
   refuses "an operator's Keeper reads no person's lane" "lane_instance_unavailable"
     (read ~config owner (lane ~instance_id:persons_lane ~seq:1 persons_uri));
-  let without_caller =
-    Lane_addon_snapshot.read_retained_image ~config ~access:(Lane_addon_sources.Keeper owner) ~instance_id
+  let unresolved =
+    Lane_addon_snapshot.read_retained_image ~keeper_caller:Keeper_access.Unresolved_turn
+      ~config ~access:(Lane_addon_sources.Keeper owner) ~instance_id
       ~seq:1 ~max_bytes:65536
       (Option.get (Store.png_blob_reference_of_uri uri))
   in
-  check bool "a read that names no turn caller is refused" true
-    (without_caller = Error Lane_addon_snapshot.Image_instance_unavailable);
+  check bool "a turn whose Keeper was not resolved reads nothing" true
+    (unresolved = Error Lane_addon_snapshot.Image_instance_unavailable);
   reads "an operator Keeper's own lane" owned (read ~config owner (lane ~instance_id ~seq:1 uri));
   reads "a person's Keeper's own lane" persons
     (read ~config person (lane ~instance_id:persons_lane ~seq:1 persons_uri))

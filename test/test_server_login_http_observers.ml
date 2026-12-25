@@ -563,20 +563,7 @@ let browser_operator_broadcast_provenance () =
       Operator_pending_confirm.upsert_pending_confirm config
         { pending with actor_source = Workspace_hooks.Other_actor }
       |> get_ok;
-      assert_origin legacy Masc_domain.External_request (confirm_in_browser token);
-      let via_legacy = "confirmed from the single-user route adapter" in
-      let token = stage via_legacy in
-      let request =
-        Httpun.Request.create
-          ~headers:(Httpun.Headers.of_list [ "X-Masc-Agent", actor ])
-          `POST "/api/v1/operator/confirm"
-      in
-      let legacy_result =
-        Server_dashboard_http.operator_confirm_http_json ~state ~sw
-          ~clock:(Eio.Stdenv.clock t.env) ~authorized_actor:actor request
-          ~args:(confirm_args token)
-      in
-      assert_origin via_legacy Masc_domain.External_request (get_ok legacy_result))))
+      assert_origin legacy Masc_domain.External_request (confirm_in_browser token))))
 ;;
 
 (* Regression for Play SSE (/api/v1/play/events) binding re-validation and expiry:

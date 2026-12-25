@@ -565,7 +565,8 @@ let with_attached ~config ~clock ~sw ~base_path machine f =
       let previous = match snapshot () with Ok (Some snapshot) -> snapshot.observation_seq | _ -> 0 in
       let exports = (Masc.Lane_addon_exports.tool_export_snapshot ~config ~access:Sources.Unauthenticated ~reserved:[]).exports in
       let export = List.find (fun (export : Masc.Lane_addon_tool_export.t) -> export.tool.name=name) exports in
-      (match Masc.Lane_addon_runtime.dispatch ~config ~access:Sources.Operator_configuration
+      (match Masc.Lane_addon_runtime.dispatch ~keeper_caller:Masc.Keeper_access.Operator_keeper_turn
+        ~config ~access:Sources.Operator_configuration
         ~operation:Masc.Lane_addon_operation.Observe (`Assoc ["instance_id",`String export.instance_id]) with
        | Ok _ -> () | Error error -> fail (Masc.Lane_addon_operation.error_to_string error));
       let rec wait () = match snapshot () with
@@ -856,7 +857,8 @@ let test_seat_reads_the_last_dos_observation () =
                       ~access:Sources.Unauthenticated ~reserved:[]).exports in
                   let export = List.find (fun (export : Masc.Lane_addon_tool_export.t) ->
                     export.tool.name = "masc_dos_screen") exports in
-                  (match Masc.Lane_addon_runtime.dispatch ~config ~access:Sources.Operator_configuration
+                  (match Masc.Lane_addon_runtime.dispatch ~keeper_caller:Masc.Keeper_access.Operator_keeper_turn
+                    ~config ~access:Sources.Operator_configuration
                     ~operation:Masc.Lane_addon_operation.Observe (`Assoc ["instance_id", `String export.instance_id]) with
                    | Ok _ -> () | Error error -> fail (Masc.Lane_addon_operation.error_to_string error));
                   await_observed previous in

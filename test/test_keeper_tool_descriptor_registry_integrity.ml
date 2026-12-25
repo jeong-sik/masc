@@ -1935,7 +1935,7 @@ let test_keeper_dispatch_ref_reaches_every_keeper_descriptor () =
       Keeper_schema.schemas
       |> List.filter_map (fun (schema : Masc_domain.tool_schema) ->
         match
-          Keeper_tool_surface.dispatch
+          Keeper_tool_surface.dispatch ~keeper_caller:Masc.Keeper_access.Operator_keeper_turn
             surface_ctx
             ~name:schema.name
             ~args:(`Assoc [])

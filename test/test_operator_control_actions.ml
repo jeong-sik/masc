@@ -117,7 +117,7 @@ let test_task_inject_executes_after_confirmation () =
       Alcotest.(check int) "task not injected before confirmation" 0
         (List.length tasks);
       let confirm_json =
-        Operator_control.confirm_json ctx
+        Operator_control.confirm_json ~keeper_caller:Keeper_access.Operator_keeper_turn ctx
           (`Assoc
             [
               ("actor", `String "operator");
@@ -169,7 +169,7 @@ let test_a_task_that_was_not_stored_is_an_error () =
       in
       Workspace.write_json config (Workspace.backlog_path config) (`String "corrupt");
       (match
-         Operator_control.confirm_json ctx
+         Operator_control.confirm_json ~keeper_caller:Keeper_access.Operator_keeper_turn ctx
            (`Assoc
              [ "confirm_token", Yojson.Safe.Util.member "confirm_token" staged
              ; "decision", `String "confirm"
@@ -224,7 +224,7 @@ let test_the_snapshot_follows_pending_confirmations () =
         Yojson.Safe.Util.(json |> member "confirm_token" |> to_string)
       in
       let confirm token decision =
-        Operator_control.confirm_json ctx
+        Operator_control.confirm_json ~keeper_caller:Keeper_access.Operator_keeper_turn ctx
           (`Assoc
             [ "actor", `String "operator"
             ; "confirm_token", `String token
@@ -433,7 +433,7 @@ let test_operator_task_recovery_tool_is_strict_and_executes_exact_cas () =
   in
   (* A snapshot read before the claim must not answer the one after it. *)
   ignore
-    (Operator_tool.dispatch
+    (Operator_tool.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn
        ctx
        ~name:"masc_operator_snapshot"
        ~args:(`Assoc []));
@@ -442,7 +442,7 @@ let test_operator_task_recovery_tool_is_strict_and_executes_exact_cas () =
    | Error err -> Alcotest.fail (Masc_domain.masc_error_to_string err));
   let snapshot =
     match
-      Operator_tool.dispatch
+      Operator_tool.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn
         ctx
         ~name:"masc_operator_snapshot"
         ~args:(`Assoc [])
@@ -478,7 +478,7 @@ let test_operator_task_recovery_tool_is_strict_and_executes_exact_cas () =
   in
   let invalid =
     match
-      Operator_tool.dispatch
+      Operator_tool.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn
         ctx
         ~name:"masc_operator_task_recovery_resolve"
         ~args:(command [ "heuristic_timeout_sec", `Int 300 ])
@@ -490,7 +490,7 @@ let test_operator_task_recovery_tool_is_strict_and_executes_exact_cas () =
     (Tool_result.is_failed invalid);
   let retired_schema =
     match
-      Operator_tool.dispatch
+      Operator_tool.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn
         ctx
         ~name:"masc_operator_task_recovery_resolve"
         ~args:
@@ -504,7 +504,7 @@ let test_operator_task_recovery_tool_is_strict_and_executes_exact_cas () =
     (Tool_result.is_failed retired_schema);
   let valid =
     match
-      Operator_tool.dispatch
+      Operator_tool.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn
         ctx
         ~name:"masc_operator_task_recovery_resolve"
         ~args:(command [])
@@ -697,7 +697,8 @@ let test_operator_task_recovery_reconciles_awaiting_verification_repair () =
                 in
                 let snapshot =
                   match
-                    Operator_tool.dispatch ctx ~name:"masc_operator_snapshot" ~args:(`Assoc [])
+                    Operator_tool.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn
+                      ctx ~name:"masc_operator_snapshot" ~args:(`Assoc [])
                   with
                   | Some result when Tool_result.is_success result -> Tool_result.data result
                   | Some result -> Alcotest.fail (Tool_result.message result)
@@ -724,7 +725,7 @@ let test_operator_task_recovery_reconciles_awaiting_verification_repair () =
                   Yojson.Safe.Util.(observed_item |> member "review_state" |> to_string);
                 let dispatch_resolve args =
                   match
-                    Operator_tool.dispatch
+                    Operator_tool.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn
                       ctx
                       ~name:"masc_operator_task_recovery_resolve"
                       ~args
@@ -866,7 +867,7 @@ let test_a_body_actor_cannot_confirm_another_actors_action () =
         Yojson.Safe.Util.(staged |> member "confirm_token" |> to_string)
       in
       let confirm ctx =
-        Operator_control.confirm_json ctx
+        Operator_control.confirm_json ~keeper_caller:Keeper_access.Operator_keeper_turn ctx
           (`Assoc
             [ "actor", `String "operator"
             ; "confirm_token", `String confirm_token

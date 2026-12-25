@@ -8,7 +8,7 @@ module Runtime = struct
     let access = Option.value ~default:(match caller with
       | None -> Lane_addon_sources.Operator_configuration
       | Some keeper -> Lane_addon_sources.Keeper keeper) access in
-    Lane_addon_runtime.dispatch ?caller ~access ~config ~operation args
+    Lane_addon_runtime.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn ?caller ~access ~config ~operation args
     |> Result.map_error Lane_addon_operation.error_to_string
 end
 module Types = Lane_addon_types

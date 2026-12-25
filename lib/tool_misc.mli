@@ -40,7 +40,7 @@ val dispatch :
   ?post_ask_to_discord:(Keeper_ask.ask -> Yojson.Safe.t option) ->
   ?lane_access:Lane_addon_sources.access ->
   ?browser_principal:Lane_addon_call_context.principal ->
-  ?keeper_caller:Keeper_access.caller ->
+  keeper_caller:Keeper_access.caller ->
   ?judged_keeper:Keeper_id.Keeper_name.t ->
   context -> name:string ->
   args:Yojson.Safe.t -> Tool_result.result option
@@ -76,7 +76,7 @@ type lane_read =
 
 val read_lane :
   ?lane_access:Lane_addon_sources.access ->
-  ?keeper_caller:Keeper_access.caller ->
+  keeper_caller:Keeper_access.caller ->
   ?judged_keeper:Keeper_id.Keeper_name.t ->
   context -> lane_read -> name:string ->
   args:Yojson.Safe.t -> Tool_result.result * Outside_text_writer.identity list

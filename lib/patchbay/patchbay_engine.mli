@@ -201,6 +201,9 @@ type dispatched_effect =
     }
   | Trigger_addon_refresh of {
       patch_id : string;
+      authority : Patchbay_toml.authority;
+          (** Whose patch the cable is in. Any patch may refresh an add-on, so
+              the host judges which ones this patch reaches. *)
       run_id : string;
       installation_id : string;
       envelope : Patchbay_signal.trigger_envelope;

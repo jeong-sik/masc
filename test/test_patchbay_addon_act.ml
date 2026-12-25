@@ -39,13 +39,13 @@ let action_schema =
         ; "patch_id", string_schema
         ; "cable_id", string_schema ] ]
 
-let package_manifest ~action_tool = Printf.sprintf {|id="composer-package"
+let package_manifest ?(world = "") ~action_tool () = Printf.sprintf {|id="composer-package"
 revision="1"
 title="Patch cable act fixture"
 contributions=["observe","act"]
 image="fixture/image"
 command=["fixture"]
-[world.actions]
+%s[world.actions]
 tool="%s"
 [world.outputs.rows]
 all_lanes = true
@@ -54,8 +54,8 @@ cpus=0.5
 memory_bytes=67108864
 pids=16
 max_reply_bytes=65536
-|} action_tool
-let manifest = package_manifest ~action_tool:"lane_act"
+|} world action_tool
+let manifest = package_manifest ~action_tool:"lane_act" ()
 let declaration ~enabled =
   Printf.sprintf "id=\"composer\"\nenabled=%b\nrun_id=\"desk\"\nmanifest_path=\"../../package.toml\"\n[binding]\nsources=[]\n"
     enabled
@@ -252,28 +252,33 @@ let published_completion config request_id : Patchbay_signal.trigger_envelope =
     ; actor = None }
   | Some _ | None -> fail "the request has no confirmed receipt that was published"
 
-(* The [rows] commit the reader was told of, as its producer names it. The
-   reader's row carries only the event id, so the commit is the one of the
-   live instance that this id names. *)
-let committed_rows config : Patchbay_signal.trigger_envelope =
-  let instance_id =
-    match live_instance config with
-    | Some instance_id -> instance_id
-    | None -> fail "the composer has no live instance" in
-  let named seq = AC.observation_event_id ~instance_id ~seq ~output_id:"rows" in
+let composer_instance config =
+  match live_instance config with
+  | Some instance_id -> instance_id
+  | None -> fail "the composer has no live instance"
+
+let rows_event_id ~instance_id ~seq = AC.observation_event_id ~instance_id ~seq ~output_id:"rows"
+
+(* The [rows] commit [seq] of [instance_id], as its producer names it. *)
+let rows_commit ~instance_id ~seq : Patchbay_signal.trigger_envelope =
+  Patchbay_producer.envelope
+    (Patchbay_producer.Addon_output_committed
+       { event_id = rows_event_id ~instance_id ~seq
+       ; run_id = "desk"
+       ; installation_id = "composer"
+       ; output_id = "rows"
+       ; output_ref =
+           AC.make_observation_output_ref ~run_id:"desk" ~installation_id:"composer" ~output_id:"rows"
+             ~revision_digest:(AC.observation_revision ~instance_id ~seq) |> unwrap })
+
+(* The commit the reader was told of. The reader's row carries only the event
+   id, so the commit is the one of the live instance that this id names. *)
+let committed_rows config =
+  let instance_id = composer_instance config in
   let told = List.map fst (carried config) in
-  match List.find_opt (fun seq -> List.mem (named seq) told) (List.init 8 succ) with
+  match List.find_opt (fun seq -> List.mem (rows_event_id ~instance_id ~seq) told) (List.init 8 succ) with
   | None -> fail "the reader holds no row for an early commit of the live instance"
-  | Some seq ->
-    Patchbay_producer.envelope
-      (Patchbay_producer.Addon_output_committed
-         { event_id = named seq
-         ; run_id = "desk"
-         ; installation_id = "composer"
-         ; output_id = "rows"
-         ; output_ref =
-             AC.make_observation_output_ref ~run_id:"desk" ~installation_id:"composer" ~output_id:"rows"
-               ~revision_digest:(AC.observation_revision ~instance_id ~seq) |> unwrap })
+  | Some seq -> rows_commit ~instance_id ~seq
 
 (* What a deliberation is given for [pointer] of [event]. *)
 let evidence config (event : Patchbay_signal.trigger_envelope) pointer =
@@ -365,6 +370,65 @@ let test_a_cable_into_in_act_runs_the_action_and_publishes_its_completion () =
     check (result string string) "a deliberation is given the result the worker confirmed"
       (Ok {|{"composed":true}|})
       (evidence config completed (List.hd completed.Patchbay_signal.refs)))
+
+let refresh_patch ~authority = Printf.sprintf {|[patch]
+name = "Refresh on submission"
+description = ""
+enabled = true
+%s
+
+[[cables]]
+id = "submitted-refreshes"
+from = "domain:tasks.out.task_submitted"
+to = "addon:desk/composer.in.refresh"
+wake = "now"
+exclude_actor = false
+|} authority
+
+(* What the refresh cable of [patch_id] did with [event]. *)
+let refresh_outcomes config ~patch_id (event : Patchbay_signal.trigger_envelope) =
+  let lines =
+    Patchbay_passage_store.cable_lines ~masc_root:(Workspace.masc_dir config)
+      ~now:(Unix.gettimeofday ()) ~patch_id ~cable_id:"submitted-refreshes" ~limit:8 |> unwrap in
+  List.filter_map (fun (line : Patchbay_passage.t) ->
+    if String.equal line.envelope.Patchbay_signal.event_id event.event_id
+    then Some line.outcome else None) lines.Patchbay_passage_store.newest
+
+(* An add-on with shared storage is one only the operator reads. *)
+let test_only_an_operators_cable_reaches_a_private_add_on () =
+  let manifest = package_manifest ~world:"[world]\nshared_storage=true\n" ~action_tool:"lane_act" () in
+  let declaration ~enabled = "operator_authority=true\n" ^ declaration ~enabled in
+  let person = ref None in
+  let with_workspace root f =
+    Masc_test_rbac_fixture.with_fixture ~base_path:root ~operator_keepers:["reader"] (fun accounts ->
+      person := Some (Authz_types.User_id.to_string accounts.worker_user_id);
+      f ()) in
+  with_chain ~manifest ~declaration ~with_workspace (fun ~clock ~config ~config_root ~worker ~declare:_ ->
+    let place name ~authority =
+      write (Filename.concat config_root ("patches/" ^ name ^ ".toml")) (refresh_patch ~authority) in
+    place "operator-refresh" ~authority:"operator_authority = true";
+    place "shared-refresh" ~authority:"operator_authority = false";
+    place "persons-refresh" ~authority:(Printf.sprintf "owner = %S" (Option.get !person));
+    let envelope = submitted ~task:"task-private" ~revision:"rev-1" in
+    let request_id = fire config envelope in
+    await clock (fun () -> ledger config request_id = Confirmed);
+    check int "the operator's act cable ran the action" 1 (List.length !(worker.calls));
+    let completed = published_completion config request_id in
+    check (result string string) "a deliberation is given the private result"
+      (Ok {|{"composed":true}|})
+      (evidence config completed (List.hd completed.Patchbay_signal.refs));
+    let first = rows_commit ~instance_id:(composer_instance config) ~seq:1 in
+    check bool "and the private rows of a commit" true
+      (Result.is_ok (evidence config first (List.hd first.Patchbay_signal.refs)));
+    check bool "the operator's refresh cable reaches it" true
+      (refresh_outcomes config ~patch_id:"operator-refresh" envelope
+       = [ Patchbay_passage.Delivered { row_id = None } ]);
+    List.iter (fun patch_id ->
+      match refresh_outcomes config ~patch_id envelope with
+      | [ Patchbay_passage.Refused _ ] -> ()
+      | [] | Patchbay_passage.(Delivered _ | Already_held _ | Refused _ | Not_delivered _) :: _ ->
+        failf "%s, which no operator vouched for, was not refused" patch_id)
+      [ "shared-refresh"; "persons-refresh" ])
 
 let test_a_worker_that_ends_first_closes_the_receipt_and_publishes_nothing () =
   with_chain (fun ~clock ~config ~config_root:_ ~worker ~declare ->
@@ -510,7 +574,7 @@ let install_secret root key =
   write path key;
   Unix.chmod path 0o600
 
-let with_webhook ?with_runtime ?(manifest = package_manifest ~action_tool:"compose") ?(declaration = fun ~enabled -> webhook_declaration ~enabled ())
+let with_webhook ?with_runtime ?(manifest = package_manifest ~action_tool:"compose" ()) ?(declaration = fun ~enabled -> webhook_declaration ~enabled ())
     ?(with_workspace = fun root f -> install_secret root fixture_key; f ()) f =
   with_chain ~manifest ~declaration ~with_workspace ?with_runtime f
 
@@ -626,7 +690,7 @@ let test_webhook_confirmed_recovery () =
       check int "package action does not also execute on this port" 0 (List.length !(worker.calls));
       let forged = obj ["instance_id",str instance_id;"expected_incarnation",str instance_id;
         "request_id",str request_id;"action",receipt.action] in
-      match Lane_addon_runtime.dispatch ~config ~caller:Patchbay_addon_host.requester
+      match Lane_addon_runtime.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn ~config ~caller:Patchbay_addon_host.requester
         ~access:Lane_addon_sources.Operator_configuration ~operation:Lane_addon_operation.Act forged with
       | Error (Lane_addon_operation.Policy_rejected _) -> ()
       | Ok _ | Error (Lane_addon_operation.Request_rejected _ | Lane_addon_operation.Runtime_failed _) ->
@@ -708,7 +772,8 @@ max_reply_bytes=65536
       let instance_id = Option.get (live_instance config) in
       let other = obj ["instance_id",str instance_id;"expected_incarnation",str instance_id;
         "request_id",str "ordinary-nonpatch-delivery";"action",obj ["action_id",str "other"]] in
-      match Lane_addon_runtime.dispatch ~config ~caller:"fixture" ~access:Lane_addon_sources.Operator_configuration
+      match Lane_addon_runtime.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn
+        ~config ~caller:"fixture" ~access:Lane_addon_sources.Operator_configuration
               ~operation:Lane_addon_operation.Act other with
       | Error (Lane_addon_operation.Request_rejected _) ->
           check int "unbound export obtained no HTTP authority" 1 (List.length !posts)
@@ -869,6 +934,8 @@ let () =
     [ ( "in.act",
         [ test_case "a cable into in.act runs the action and publishes its completion" `Quick
             test_a_cable_into_in_act_runs_the_action_and_publishes_its_completion
+        ; test_case "only an operator's cable reaches an add-on the operator alone reads" `Quick
+            test_only_an_operators_cable_reaches_a_private_add_on
         ; test_case "a worker that ends first closes the receipt and publishes nothing" `Quick
             test_a_worker_that_ends_first_closes_the_receipt_and_publishes_nothing
         ; test_case "recovery settles a receipt a stopped server left open" `Quick

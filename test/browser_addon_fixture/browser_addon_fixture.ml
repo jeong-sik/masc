@@ -242,7 +242,8 @@ agent_space_id = 0
 |};
           require (Runtime.init_default ~config_path:path);
           run ~sw ~root ~settle:(fun () -> settled:=true)))))
-let dispatch ~config operation fields=Lane_addon_runtime.dispatch ~caller:"browser-fixture"
+let dispatch ~config operation fields=Lane_addon_runtime.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn
+  ~caller:"browser-fixture"
   ~access:Lane_addon_sources.Operator_configuration ~config ~operation (`Assoc fields)
   |> Result.map_error Lane_addon_operation.error_to_string |> require
 let phase ~config id =

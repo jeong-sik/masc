@@ -100,7 +100,7 @@ let schedule_ctx config : Tool_schedule.context =
 ;;
 
 let dispatch config ~name fields =
-  match Tool_schedule.dispatch (schedule_ctx config) ~name ~args:(`Assoc fields) with
+  match Tool_schedule.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn (schedule_ctx config) ~name ~args:(`Assoc fields) with
   | Some result -> result
   | None -> fail ("schedule dispatch returned None: " ^ name)
 ;;
@@ -531,7 +531,7 @@ let test_update_after_concurrent_recurrence_change ~with_watch ~due_fields () =
       replacement := Some (stored_exn config "watched");
       ordinary.admit_keeper_wake_creation config ~keeper_name write) } in
   let watch_fields = if with_watch then ["until_github_run", `String run_url] else [] in
-  let result = match Tool_schedule.dispatch ctx ~name:update_name
+  let result = match Tool_schedule.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn ctx ~name:update_name
       ~args:(`Assoc
         ([ "schedule_id", `String "watched"
          ; "keeper_name", `String wake_keeper
@@ -595,7 +595,7 @@ let test_receipt_update_after_a_concurrent_edit ~with_watch () =
            ] @ watch_fields));
       replacement := Some (stored_exn config "watched");
       ordinary.admit_keeper_wake_creation config ~keeper_name write) } in
-  let result = match Tool_schedule.dispatch ctx ~name:update_name
+  let result = match Tool_schedule.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn ctx ~name:update_name
       ~args:(`Assoc
         ([ "schedule_id", `String "watched"
          ; "keeper_name", `String wake_keeper
@@ -792,7 +792,7 @@ let own_call ?turn config ~name fields =
     }
   in
   let ctx = { (schedule_ctx config) with caller = Tool_schedule.Named_caller wake_keeper } in
-  match Tool_schedule.dispatch ~written_in ctx ~name ~args:(`Assoc fields) with
+  match Tool_schedule.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn ~written_in ctx ~name ~args:(`Assoc fields) with
   | Some result -> check_success name result
   | None -> fail ("schedule dispatch returned None: " ^ name)
 ;;
@@ -861,7 +861,7 @@ let test_a_row_names_the_turn_that_wrote_its_message () =
   wrote "still that turn once the run's outcome is in front" [ "5" ];
   let person = { (schedule_ctx config) with caller = Tool_schedule.Operator_caller "operator" } in
   (match
-     Tool_schedule.dispatch person ~name:update_name
+     Tool_schedule.dispatch ~keeper_caller:Keeper_access.Operator_keeper_turn person ~name:update_name
        ~args:(`Assoc (rewrite "second, and thank them"))
    with
    | Some result -> check_success "a person's edit" result

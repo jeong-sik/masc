@@ -331,7 +331,7 @@ type retained_image_error =
 (* One retained picture for a caller that can read its instance. The reader is
    judged by the visibility [slice] judges and, where accounts share a server,
    by the caller's own account as well, so this opens nothing a slice hides. *)
-let read_retained_image ?keeper_caller ~config ~access ~instance_id ~seq ~max_bytes
+let read_retained_image ~keeper_caller ~config ~access ~instance_id ~seq ~max_bytes
     (reference : evidence) = Eio_context.run_on_owner_domain (fun () ->
   let unreadable result = Result.map_error (fun detail -> Image_unreadable detail) result in
   let m = Lane_addon_instance.manager config in
@@ -339,7 +339,7 @@ let read_retained_image ?keeper_caller ~config ~access ~instance_id ~seq ~max_by
   let readable (binding : Lane_addon_retained_binding.retained_binding) =
     let json = `Assoc binding.Lane_addon_retained_binding.binding_fields in
     Lane_addon_visibility.can_read access binding.Lane_addon_retained_binding.read_visibility
-    && Result.is_ok (Lane_addon_retained_binding.authorize_retained_read ?keeper_caller ~bindings:[json] ~access json) in
+    && Result.is_ok (Lane_addon_retained_binding.authorize_retained_read ~keeper_caller ~bindings:[json] ~access json) in
   let named (binding : Lane_addon_retained_binding.retained_binding) =
     List.assoc_opt "instance_id" binding.Lane_addon_retained_binding.binding_fields = Some (`String instance_id) in
   let* fields = match List.filter named reading.Lane_addon_retained_binding.readable with

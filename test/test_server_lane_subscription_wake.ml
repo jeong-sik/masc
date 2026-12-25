@@ -45,7 +45,7 @@ let with_workspace f =
 
 let current_revision config =
   let inspect =
-    Sub.handle
+    Sub.handle ~keeper_caller:Keeper_access.Operator_keeper_turn
       ~access:Lane_addon_sources.Operator_configuration
       ~config
       ~caller:"operator"
@@ -60,7 +60,7 @@ let save_subs config subs =
     | `Null -> []
     | rev -> ["expected_source_revision", rev]
   in
-  Sub.handle
+  Sub.handle ~keeper_caller:Keeper_access.Operator_keeper_turn
     ~access:Lane_addon_sources.Operator_configuration
     ~config
     ~caller:"operator"

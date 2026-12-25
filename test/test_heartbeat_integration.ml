@@ -1385,7 +1385,7 @@ export = ["starting_addon_tool"]
 |};
   (match
      Lane_addon_runtime.For_testing.with_backend backend (fun () ->
-       Lane_addon_runtime.dispatch
+       Lane_addon_runtime.dispatch ~keeper_caller:Masc.Keeper_access.Operator_keeper_turn
          ~access:Masc.Lane_addon_sources.Operator_configuration
          ~config
          ~operation:Lane_addon_operation.Attach
@@ -3291,7 +3291,7 @@ let test_keeper_up_shared_boundary_outlives_calling_turn () =
               }
             in
             let result =
-              match Masc.Keeper_tool_surface.dispatch ctx ~name:"masc_keeper_up"
+              match Masc.Keeper_tool_surface.dispatch ~keeper_caller:Masc.Keeper_access.Operator_keeper_turn ctx ~name:"masc_keeper_up"
                 ~args:(`Assoc
                   [ "name", `String target_name; "activation_mode", `String "manual" ]) with
               | Some result -> result

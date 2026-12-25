@@ -180,7 +180,7 @@ let status_instructions_with ?(agent_name = "test-agent") ?name config =
     | None -> `Assoc [ ("fast", `Bool true) ]
   in
   let result =
-    Status_detail.handle_keeper_status_config
+    Status_detail.handle_keeper_status_config ~keeper_caller:Masc.Keeper_access.Operator_keeper_turn
       ~config
       ~agent_name
       args
@@ -201,7 +201,7 @@ let status_json_with ?(agent_name = "test-agent") ?name config =
     | None -> `Assoc [ ("fast", `Bool true) ]
   in
   let result =
-    Status_detail.handle_keeper_status_config ~config ~agent_name args
+    Status_detail.handle_keeper_status_config ~keeper_caller:Masc.Keeper_access.Operator_keeper_turn ~config ~agent_name args
   in
   if not (Profile.tool_result_success result) then
     Alcotest.failf "status failed: %s" (Profile.tool_result_body result);
@@ -209,7 +209,7 @@ let status_json_with ?(agent_name = "test-agent") ?name config =
 
 let status_json_with_args config args =
   let result =
-    Status_detail.handle_keeper_status_config
+    Status_detail.handle_keeper_status_config ~keeper_caller:Masc.Keeper_access.Operator_keeper_turn
       ~config
       ~agent_name:"test-agent"
       args
@@ -219,7 +219,7 @@ let status_json_with_args config args =
   Yojson.Safe.from_string (Profile.tool_result_body result)
 
 let status_result_with_args config args =
-  Status_detail.handle_keeper_status_config
+  Status_detail.handle_keeper_status_config ~keeper_caller:Masc.Keeper_access.Operator_keeper_turn
     ~config
     ~agent_name:"test-agent"
     args
@@ -663,7 +663,7 @@ sandbox_image = "base"
            "keeper instructions"
            roundtrip.instructions);
       let status_result =
-        Status_detail.handle_keeper_status_config ~config ~agent_name:"test-agent"
+        Status_detail.handle_keeper_status_config ~keeper_caller:Masc.Keeper_access.Operator_keeper_turn ~config ~agent_name:"test-agent"
           (`Assoc [ ("name", `String name); ("fast", `Bool true) ])
       in
       if not (Profile.tool_result_success status_result) then

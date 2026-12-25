@@ -55,8 +55,6 @@ type pool_entry =
 
 val observe_host : keeper_name:string -> Runtime_acp_host_folders.host_event -> unit
 
-val with_slot_lock : Mutex.t -> (unit -> 'a) -> 'a
-
 val run_serialized_turn : mutex:Eio.Mutex.t -> on_holder_exception:(unit -> unit) -> (unit -> ('a, Agent_core.Error.t) result) -> ('a, Agent_core.Error.t) result
 
 val start_mcp_bridge : driver:Runtime_acp_driver.driver -> keeper_name:string -> sw:Eio.Switch.t -> env:< net : [ `Generic | `Unix ] Eio.Net.ty Eio.Net.t; secure_random : Eio.Flow.source_ty Eio.Flow.source; .. > -> pinned_tool_specs:Yojson.Safe.t list -> turn_slot:active_turn_binding option ref -> turn_slot_mutex:Mutex.t -> Runtime_official_client_mcp_http.t
@@ -125,6 +123,17 @@ val run_turn
   -> ('a, Agent_core.Error.t) result
 (** Runs one turn at a time on the host. An exception out of the turn ends the
     host before it goes on. *)
+
+val serve_tools
+  :  pool_entry
+  -> tools:Keeper_official_client_host.dynamic_tool list
+  -> on_tool_started:
+       (call_id:string -> tool_name:string -> arguments:Yojson.Safe.t -> bool)
+  -> on_tool_finished:(call_id:string -> unit)
+  -> (withdraw:(unit -> unit) -> 'a)
+  -> 'a
+(** Answers the agent's tool calls with this turn's tools until the body ends
+    or calls [withdraw]. *)
 
 val native_cwd_of_posture : config_dir:string option -> temp_dir:string -> base_path:string -> keeper_name:string -> sandbox_profile:Keeper_types_profile_sandbox.sandbox_profile option -> driver:Runtime_acp_driver.driver -> posture_source:Runtime_native_tools.posture_source -> Runtime_native_tools.posture -> (Keeper_acp_pool.host_cwd, Agent_core.Error.t) result
 

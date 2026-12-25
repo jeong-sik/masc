@@ -2702,9 +2702,8 @@ let test_a_late_count_rolls_the_session_over_before_it_resumes () =
          ~model_id:"acp-test"
          ~max_context_tokens:400_000)
   in
-  let before_resume ?(is_gate_continuation = false) latest =
+  let before_resume latest =
     Keeper_acp_runtime.For_testing.rollover_before_resume
-      ~is_gate_continuation
       ~threshold:None
       ~input_limit
       latest
@@ -2718,9 +2717,7 @@ let test_a_late_count_rolls_the_session_over_before_it_resumes () =
     (before_resume (counted 681_551));
   check rollover_t "a late count below it resumes the session" None
     (before_resume (counted 319_999));
-  check rollover_t "no count resumes the session" None (before_resume None);
-  check rollover_t "a Gate continuation stays on its settled session" None
-    (before_resume ~is_gate_continuation:true (counted 681_551))
+  check rollover_t "no count resumes the session" None (before_resume None)
 ;;
 let test_acp_80_pct_rollover_marker_and_overflow_classification () =
   let limit tokens =

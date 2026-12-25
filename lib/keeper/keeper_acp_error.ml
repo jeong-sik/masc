@@ -334,6 +334,21 @@ let classify_prompt_error ?response_clock ~is_gate_continuation ~activity_observ
     session_failure_of_acp_error err, acp_error_to_core_error ?response_clock err
 ;;
 
+let refused_as_too_large_for_context : Runtime_acp_error.error -> bool = function
+  | Rpc_error { refusal = Some (Signal_context_overflow _); _ } -> true
+  | Rpc_error
+      { refusal =
+          ( None
+          | Some
+              ( Signal_request_body_too_large _ | Signal_hard_quota _ | Signal_rate_limited _
+              | Signal_auth_error _ | Signal_authorization_error _ | Signal_provider_unavailable _
+              ) )
+      ; _
+      }
+  | Invalid_config _ | Login_missing | Spawn_refused _ | Protocol_error _ | Host_turn_failed _
+  | Timeout _ | Process_exited _ | Client_closed | Message_over_client_limit _ -> false
+;;
+
 let should_evict_on_session_setup_error = function
   | Runtime_acp_error.Timeout _ | Runtime_acp_error.Protocol_error _ | Runtime_acp_error.Process_exited _ | Runtime_acp_error.Client_closed -> true
   | Runtime_acp_error.Invalid_config _

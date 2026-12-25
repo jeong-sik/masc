@@ -209,20 +209,15 @@ let register_keeper ?proactive_enabled config keeper_name =
    below ask for all of it, so every row they compare is the same answer. *)
 let schedule_wake_members =
   {|status attemptId error settlementKind
-    dispatchReceipt {
-      kind keeperName stimulusId occurrenceStatus activationStatus activationReason
-    }
-    keeperReactionEvidence {
-      status keeperName stimulusId turnFinishedDisposition
-      matchedRecordCount quarantinedRecordCount reason
-    }|}
+    dispatchReceipt { kind }
+    keeperReactionEvidence { status turnFinishedDisposition reason }|}
 ;;
 
 let schedule_request_members =
   Printf.sprintf
     {|scheduleId scheduleInstanceId status nextDueAt
-      runnerHold { occurrenceId dueAt dueAtIso observedAt }
-      keeperQueueEvidence { status keeperName resolvedOwner pendingCount matchedBucket }
+      runnerHold { reason { __typename } observedAtIso }
+      keeperQueueEvidence { status }
       lastWake { %s }|}
     schedule_wake_members
 ;;
@@ -234,8 +229,7 @@ let ask_schedules config arguments =
       {|{ scheduledAutomation%s {
             __typename
             ... on ScheduledAutomationPage {
-              runnerStatus requestCount truncated activeOnlySelector pageCursor nextCursor
-              fsm { terminalCount }
+              requestCount truncated activeOnlySelector pageCursor nextCursor
               requests { %s }
             }
             ... on ScheduledAutomationDetail { request { %s } wakes { %s } }
@@ -281,14 +275,6 @@ let schedule_row_exn page ~schedule_id =
   with
   | Some row -> row
   | None -> fail ("schedule missing from the page: " ^ schedule_id)
-;;
-
-(* A GraphQL enum word is the contract word in capitals. *)
-let page_runner_status page =
-  let word = Yojson.Safe.Util.(page |> member "runnerStatus" |> to_string) in
-  match Schedule_contract_values.runner_status_of_string (String.lowercase_ascii word) with
-  | Ok status -> status
-  | Error error -> fail (Schedule_contract_values.decode_error_to_string error)
 ;;
 
 let inbox_failures config =

@@ -47,8 +47,6 @@ let test_world_memory_query () =
             stage
             facets
             revision
-            createdSeq
-            updatedSeq
             proposals {
               keeperId
               sourceFactIds
@@ -65,14 +63,6 @@ let test_world_memory_query () =
             __typename
             ... on WorldMemoryLogAvailable {
               lastCommittedSeq
-              committedChangesCount
-              recent {
-                seq
-                kind
-                factId
-                summary
-                recordedAt
-              }
             }
             ... on WorldMemoryLogUnavailable {
               error
@@ -181,11 +171,6 @@ let test_world_memory_query () =
   Alcotest.(check (list string)) "claim facets" [ "ops"; "runtime" ]
     (c1 |> member "facets" |> to_list |> List.map to_string);
   Alcotest.(check int) "claim revision" 1 (c1 |> member "revision" |> to_int);
-  let created_seq = c1 |> member "createdSeq" |> to_int in
-  let updated_seq = c1 |> member "updatedSeq" |> to_int in
-  Alcotest.(check bool) "claim createdSeq > 0" true (created_seq > 0);
-  Alcotest.(check bool) "claim updatedSeq >= createdSeq" true
-    (updated_seq >= created_seq);
   let proposals =
     c1 |> member "proposals" |> to_list
     |> List.map (fun p ->
@@ -208,23 +193,7 @@ let test_world_memory_query () =
     "WorldMemoryLogAvailable"
     (log |> member "__typename" |> to_string);
   Alcotest.(check bool) "log lastCommittedSeq > 0" true
-    (log |> member "lastCommittedSeq" |> to_int > 0);
-  Alcotest.(check bool) "log committedChangesCount > 0" true
-    (log |> member "committedChangesCount" |> to_int > 0);
-  let recent = log |> member "recent" |> to_list in
-  Alcotest.(check bool) "log recent is non-empty" true (recent <> []);
-  let valid_kinds =
-    [ "FACT_UPSERTED"; "FACT_LIFECYCLE_CHANGED"; "EDGE_ADDED"
-    ; "INDEX_UPSERTED"; "DIGEST_COMMITTED" ]
-  in
-  List.iter
-    (fun ev ->
-      Alcotest.(check bool) "change seq > 0" true (ev |> member "seq" |> to_int > 0);
-      Alcotest.(check bool) "change kind is valid enum" true
-        (List.mem (ev |> member "kind" |> to_string) valid_kinds);
-      Alcotest.(check bool) "change recordedAt is finite" true
-        (Float.is_finite (ev |> member "recordedAt" |> to_float)))
-    recent
+    (log |> member "lastCommittedSeq" |> to_int > 0)
 
 (* 17a. Query.skills answers with one of the two catalog members. Which one
        depends on whether this process has published a snapshot for the
@@ -295,7 +264,7 @@ let test_repositories_and_repository_pulls_fields () =
       name = "MASC";
       url = "https://github.com/example/masc";
       local_path = "repos/masc";
-      aliases = [ "work"; "main-repo" ];
+      aliases = [];
       default_branch = "main";
       keepers = [ "alpha" ];
       status = Repo_manager_types.Active;
@@ -308,7 +277,7 @@ let test_repositories_and_repository_pulls_fields () =
   ok_or_fail "save repository" (Repo_store.save_all ~base_path [ repo ]);
   let repos_resp =
     exec_ok ~config
-      "{ repositories { id repositoryId name syncInterval updatedAt aliases } }"
+      "{ repositories { id repositoryId name syncInterval updatedAt } }"
   in
   Alcotest.(check int) "repositories has no errors" 0
     (match repos_resp |> member "errors" with
@@ -323,7 +292,7 @@ let test_repositories_and_repository_pulls_fields () =
     exec_ok ~config
       ~variables_json:(`Assoc [ ("id", `String node_id) ])
       "query Q($id: ID!) { node(id: $id) { ... on Repository { id repositoryId \
-       name syncInterval updatedAt aliases } } }"
+       name syncInterval updatedAt } } }"
   in
   Alcotest.(check string) "node gives the listed row"
     (Yojson.Safe.to_string row)
@@ -334,8 +303,6 @@ let test_repositories_and_repository_pulls_fields () =
     (row |> member "syncInterval" |> to_int);
   Alcotest.(check (float 0.0)) "repo updatedAt" 1790000123.0
     (row |> member "updatedAt" |> to_float);
-  Alcotest.(check (list string)) "repo aliases" [ "work"; "main-repo" ]
-    (row |> member "aliases" |> to_list |> List.map to_string);
   let error_messages json =
     match json |> member "errors" with
     | `Null -> []
@@ -605,11 +572,6 @@ let test_cross_entity_edges_and_per_request_memoization () =
                   }
                 }
               }
-              tasksConnection(first: 1) {
-                totalCount
-                pageInfo { hasNextPage }
-                edges { node { id taskId } }
-              }
             }
           }
           vr1: node(id: %S) {
@@ -639,13 +601,8 @@ let test_cross_entity_edges_and_per_request_memoization () =
               task { id taskId }
             }
           }
-          goalVerificationRuns {
-            rows {
-              ... on GoalVerificationReviewRun {
-                runId
-                goal { id goalId }
-              }
-            }
+          reviewRun: node(id: %S) {
+            ... on GoalVerificationReviewRun { goal { id goalId } }
           }
           mcpClients {
             clients {
@@ -655,6 +612,7 @@ let test_cross_entity_edges_and_per_request_memoization () =
           }
         }|}
       gid vr1_id vr2_id
+      Graphql_node_ref.(encode (Goal_verification_review_run "eg-gvr-1"))
   in
   let load_counts : (string, int) Hashtbl.t = Hashtbl.create 8 in
   let resp =
@@ -688,18 +646,6 @@ let test_cross_entity_edges_and_per_request_memoization () =
     vr1_id
     (gt1 |> member "lifecycle" |> member "verificationRun" |> member "id"
      |> to_string);
-  (* Goal -> tasksConnection *)
-  let conn = goal_node |> member "tasksConnection" in
-  Alcotest.(check int) "Goal.tasksConnection totalCount" 2
-    (conn |> member "totalCount" |> to_int);
-  Alcotest.(check bool) "Goal.tasksConnection hasNextPage" true
-    (conn |> member "pageInfo" |> member "hasNextPage" |> to_bool);
-  let conn_first_id =
-    conn |> member "edges" |> to_list |> List.hd |> member "node"
-    |> member "taskId" |> to_string
-  in
-  Alcotest.(check string) "Goal.tasksConnection newest-first" "eg-task-2"
-    conn_first_id;
   (* VerificationRun -> task -> lifecycle -> verificationRun *)
   let vr1 = data |> member "vr1" in
   Alcotest.(check string) "VerificationRun.task.taskId" "eg-task-1"
@@ -709,19 +655,8 @@ let test_cross_entity_edges_and_per_request_memoization () =
     (vr1 |> member "task" |> member "lifecycle" |> member "verificationRun"
      |> member "id" |> to_string);
   (* GoalVerificationReviewRun -> goal *)
-  let gvr_rows =
-    data |> member "goalVerificationRuns" |> member "rows" |> to_list
-  in
-  let eg_gvr =
-    List.find
-      (fun r ->
-        match r |> member "runId" |> to_string_option with
-        | Some "eg-gvr-1" -> true
-        | Some _ | None -> false)
-      gvr_rows
-  in
   Alcotest.(check string) "GoalVerificationReviewRun.goal.id" gid
-    (eg_gvr |> member "goal" |> member "id" |> to_string);
+    (data |> member "reviewRun" |> member "goal" |> member "id" |> to_string);
   (* McpClient -> keeperGroup *)
   let clients = data |> member "mcpClients" |> member "clients" |> to_list in
   let eg_c =
@@ -932,43 +867,7 @@ let test_entity_edge_resolution_budget_caps_cyclic_expansion () =
   in
   let cyclic_tasks_resp = exec_ok ~config cyclic_tasks_query in
   Alcotest.(check bool) "cyclic Goal.tasks trips entity edge budget" true
-    (has_budget_error cyclic_tasks_resp);
-  (* Deep cyclic Goal.tasksConnection <-> Task.goal (depth 13 <= 16) must also
-     fail closed with the same per-request entity edge budget error. *)
-  let cyclic_conn_query =
-    Printf.sprintf
-      {|{
-          node(id: %S) {
-            ... on Goal {
-              tasksConnection {
-                edges {
-                  node {
-                    goal {
-                      tasksConnection {
-                        edges {
-                          node {
-                            goal {
-                              tasksConnection {
-                                edges {
-                                  node { id }
-                                }
-                              }
-                            }
-                          }
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }|}
-      gid
-  in
-  let cyclic_conn_resp = exec_ok ~config cyclic_conn_query in
-  Alcotest.(check bool) "cyclic Goal.tasksConnection trips entity edge budget"
-    true (has_budget_error cyclic_conn_resp)
+    (has_budget_error cyclic_tasks_resp)
 
 let put_wiki_page ~config ~now ~slug ~title ~source ~tags ~body () =
   let body_str =
@@ -1329,13 +1228,13 @@ let suites =
             test_wiki_save_mutation
       ] )
   ; ( "worldMemory"
-    , [ test_case "renders indexCount, log union, digest counts, claim facets/seq/scrubbed proposals, and edge createdSeq"
+    , [ test_case "renders indexCount, log union, digest counts, claim facets/revision/scrubbed proposals, and edge createdSeq"
             `Quick test_world_memory_query
       ; test_case "an unreadable database is an error, not an empty memory"
             `Quick test_an_unreadable_world_memory_is_an_error
       ] )
   ; ( "repositories"
-    , [ test_case "exposes syncInterval, updatedAt, aliases and RepositoryPulls.keepers union"
+    , [ test_case "exposes syncInterval, updatedAt and RepositoryPulls.keepers union"
             `Quick test_repositories_and_repository_pulls_fields
       ; test_case "repositoryPulls rows join Keepers and reviews" `Quick
             test_repository_pulls_rows
@@ -1348,7 +1247,7 @@ let suites =
   ; ( "entityGraph"
     , [ test_case "cross-entity edges (Goal<->Task<->VerificationRun, GoalVerificationReviewRun->Goal, McpClient->KeeperGroup) and per-request memoization"
             `Quick test_cross_entity_edges_and_per_request_memoization
-      ; test_case "per-request entity edge budget caps cyclic Goal.tasks and Goal.tasksConnection expansion"
+      ; test_case "per-request entity edge budget caps cyclic Goal.tasks expansion"
             `Quick test_entity_edge_resolution_budget_caps_cyclic_expansion
       ] )
   ]

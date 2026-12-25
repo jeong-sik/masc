@@ -10,9 +10,9 @@
 
 - Dashboard **Lanes → Add-ons**(`#/lanes/addons`)의 목록에 `first-addon`과
   `count-rows` 모듈이 보입니다.
-- `first-addon`의 `hello` 행에서 `fields.message`를 확인합니다.
-- `count-rows`에는 `first-addon`의 `hello` 출력을 읽은
-  `observed_row_count = 1` 필드가 보입니다.
+- `first-addon`의 **메시지**에 `hello from an empty repository`가 보입니다.
+- `count-rows`의 **받은 행 수**에 `1`이 보입니다. `first-addon`의 `hello`
+  출력에서 읽은 행의 수입니다.
 
 이 과정은 Keeper나 게임, 브라우저의 소유권을 바꾸지 않습니다. 관측과 출력
 구독만으로는 쓰기 권한도 생기지 않습니다.
@@ -139,12 +139,21 @@ lanes = ["hello"]
 
 [resources]
 max_reply_bytes = 4194304
+
+[interface]
+presentation = '''{
+  "readings": [
+    {"lane_id": "hello", "path": ["message"], "label": "메시지", "format": "text"}
+  ]
+}'''
 ```
 
 `command`는 패키지 디렉터리에서 실행되고, `python3`는 서버의 `PATH`에서
 찾습니다. host process의 `[resources]`에는 `max_reply_bytes`만 적습니다.
 `[world.outputs.hello]`는 다른 설치가 선택할 수 있는 출력 포트 이름이고,
 `lanes = ["hello"]`는 worker가 반환한 package-local `lane_id`입니다.
+`presentation`의 `readings`는 화면에 보여 줄 값을 정합니다. 여기서는 `hello` 행의
+`fields.message`를 **메시지**라는 이름으로 보여 줍니다.
 
 ## 3. 설치 전에 worker를 확인한다
 
@@ -219,9 +228,15 @@ Dashboard에서 같은 파일을 만들 수도 있습니다.
 파일을 쓰고 바로 읽습니다.
 
 **Lanes → Add-ons**(`#/lanes/addons`)의 **현재**에서 `first-addon`을 선택합니다.
-worker는 시작하면 스스로 한 번 관측합니다. 그 결과인 `hello` 행이
-**고급 설정과 실행 기록 → 상태 자세히 보기**에 보입니다. **상태 갱신**을 누르면
-worker가 다시 관측합니다.
+worker는 시작하면 스스로 한 번 관측합니다. **고급 설정과 실행 기록 → 상태 자세히
+보기**를 열고 **메시지**가 `hello from an empty repository`인지 확인합니다.
+**상태 갱신**을 누르면 worker가 다시 관측합니다.
+
+`server.py`를 고친 뒤에는 **고급 설정과 실행 기록 → 다시 시작**에서 worker를 다시
+시작합니다. 돌고 있는 worker는 시작할 때 읽은 코드로 계속 돕니다.
+
+화면에서 확인했으면 5단계로 넘어가도 됩니다. 스크립트로 확인하려면 API를 씁니다.
+읽기 자격을 붙이는 법은 [스크립트와 `curl`](sign-in.ko.md#스크립트와-curl)에 있습니다.
 
 읽기 자격으로 `GET /api/v1/lane-addons`를 호출하면 더 자세한 상태를 확인할 수
 있습니다. `configuration.declarations`에서 각 선언의 `desired_revision`,
@@ -237,8 +252,11 @@ worker가 다시 관측합니다.
 서버가 선언을 거절하면 Add-ons 화면에 이유가 보입니다. `GET /api/v1/lane-addons`
 응답의 `configuration.issues`에도 있습니다. `configuration.complete = false`이면
 목록이 불완전하므로 성공으로 추정하지 마세요. 흔한 원인은 틀린 `manifest_path`,
-빠진 `operator_authority`, launcher 부재입니다. launcher는
-`scripts/install-local-build.sh --no-browser-addon`으로 설치하면 빠집니다.
+빠진 `operator_authority`, launcher 부재, 서버의 `PATH`에 없는 `python3`입니다.
+launcher는 `scripts/install-local-build.sh --no-browser-addon`으로 설치하면
+빠집니다. 터미널에서 3단계가 통과해도 서비스로 켠 서버의 `PATH`는 다를 수
+있습니다. 이때는 `native Add-on executable is unavailable`이 보이고, `command`에
+`python3`의 절대 경로를 적으면 됩니다.
 
 ## 5. 다른 Add-on 출력과 `lane_output`으로 잇는다
 
@@ -279,7 +297,17 @@ def observe(sources):
 `tools/call` 분기의 `output = observe()`는
 `output = observe(params["arguments"]["sources"])`로 바꾸고, `serverInfo`의
 `name`도 `count-rows`로 바꿉니다. `lane.toml`에서는 `id`를 `count-rows`,
-`title`을 `Row count`로 바꾸고 `[world.outputs.hello]` 표를 지웁니다.
+`title`을 `Row count`로 바꾸고 `[world.outputs.hello]` 표를 지웁니다. `[interface]`
+표는 다음으로 바꿉니다.
+
+```toml
+[interface]
+presentation = '''{
+  "readings": [
+    {"lane_id": "outputs/first-addon/count", "path": ["observed_row_count"], "label": "받은 행 수", "format": "number"}
+  ]
+}'''
+```
 
 같은 설정 디렉터리에 `count-rows.toml`을 만듭니다.
 
@@ -305,11 +333,12 @@ revision과 완료된 observation sequence를 함께 캡처하므로 임의의 �
 instance를 지정하지 않습니다. 다른 run, 없는 생산자, 없는 출력 이름은
 전체 출력으로 대체하지 않고 incomplete coverage가 됩니다.
 
-`count-rows` 모듈을 선택하고 **상태 갱신**을 누른 뒤, `GET
+`count-rows` 모듈을 선택하고 **상태 갱신**을 누른 뒤, **고급 설정과 실행 기록 →
+상태 자세히 보기**에서 **받은 행 수**가 `1`인지 확인합니다. 0이면 생산자
+manifest의 `lanes`가 worker가 반환한 `lane_id`와 다른 것입니다. API로는 `GET
 /api/v1/lane-addons/slice?run_id=first-addon-demo&lane_id=<instance_id>/outputs/first-addon/count`의
-`rows`에서 `observed_row_count = 1`을 확인합니다. 여기서 `<instance_id>`는
-`count-rows`의 instance ID입니다. 0이면 생산자 manifest의 `lanes`가 worker가
-반환한 `lane_id`와 다른 것입니다. 같은 출력을 다시 읽어도 누적 세기가 늘지
+`rows`에 있는 `observed_row_count`입니다. 여기서 `<instance_id>`는 `count-rows`의
+instance ID입니다. 같은 출력을 다시 읽어도 누적 세기가 늘지
 않습니다. 반환되는 값은 `first-addon`이 이번 완료 출력에 실제로 공급한 행
 수이며 세계 전체 사건 수가 아닙니다.
 

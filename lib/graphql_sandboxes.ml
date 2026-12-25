@@ -672,11 +672,6 @@ let make_fields ~tool_series_stat_typ ~authorize =
             ~args:Arg.[]
             ~resolve:(fun _ (p : ssh_pool) ->
               inject_shim_probe p.sp_shim_probe)
-        ; Schema.field "lastDispatch"
-            ~typ:dispatch_record_union
-            ~args:Arg.[]
-            ~resolve:(fun _ (p : ssh_pool) ->
-              Option.map inject_dispatch_record p.sp_last_dispatch)
         ; Schema.field "accounts"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null ssh_account_typ)))
             ~args:Arg.[]

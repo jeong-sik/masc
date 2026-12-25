@@ -138,6 +138,11 @@ const changes = {
   },
 }
 
+/** The Keepers on the roster, as the screen around the list reads them. The services are read for these. */
+const listKeepers = (...names: readonly string[]) =>
+  resourceCache.fetch(keeperRosterSources.listing, async () =>
+    ok({ rows: names.map(name => ({ name })), observerInstance: null }), { reason: 'manual' })
+
 describe('per-account diagnostics of the MCP services', () => {
   const original = globalThis.fetch
   beforeEach(async () => {
@@ -146,9 +151,7 @@ describe('per-account diagnostics of the MCP services', () => {
     authSession.value = makeSignedInSession()
     resourceCache.clearAll()
     resetRelayEnvironmentForTest()
-    // The services are read for the Keepers on the roster, which the screen around the list has read.
-    await resourceCache.fetch(keeperRosterSources.listing, async () =>
-      ok({ rows: ['haru', 'luna'].map(name => ({ name })), observerInstance: null }))
+    await listKeepers('haru', 'luna')
   })
   afterEach(() => {
     cleanup()
@@ -337,6 +340,38 @@ describe('per-account diagnostics of the MCP services', () => {
     await act(async () => { answer() })
     await waitFor(() => expect(view.queryByText(/down for repair/)).toBeNull())
     expect(view.getByText('Google Drive')).toBeTruthy()
+  })
+
+  it('keeps the list, an opened account and its check while a changed roster is read, and when that fails', async () => {
+    let down = false
+    let answer!: () => void
+    let wait: Promise<void> | undefined
+    const { services } = fixture({ services: async () => {
+      await wait
+      return down ? Response.json({ error: 'down for repair' }, { status: 503 }) : undefined
+    } })
+    const view = await open()
+    fireEvent.click(await view.findByRole('button', { name: 'studio 목록 점검' }))
+    await view.findByText(/목록 응답/)
+    const stays = () => {
+      expect(drives(view)).toEqual(['on', 'warn'])
+      expect(view.getByText(/목록 응답/)).toBeTruthy()
+    }
+    const before = services.mock.calls.length
+    down = true
+    wait = new Promise<void>(resolve => { answer = resolve })
+    // Somebody else's Keeper joins. The list never offers it, and the services are asked about the new roster.
+    await act(async () => { await listKeepers('haru', 'luna', 'newcomer') })
+    await waitFor(() => expect(services).toHaveBeenCalledTimes(before + 1))
+    expect(view.container.querySelector('.refresh-btn')!.getAttribute('aria-busy')).toBe('true')
+    stays()
+    await act(async () => { answer() })
+    await view.findByText(/down for repair/)
+    stays()
+    down = false
+    fireEvent.click(view.getByText('다시 불러오기'))
+    await waitFor(() => expect(view.queryByText(/down for repair/)).toBeNull())
+    stays()
   })
 
   it('closes an account whose service is switched off, and leaves opening it again to the person', async () => {

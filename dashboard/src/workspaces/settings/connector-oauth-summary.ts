@@ -14,6 +14,7 @@ import {
   loadKeeperIdentityConnections,
   readKeeperIdentityConnections,
   useKeeperIdentityConnections,
+  useLastIdentityConnections,
   type KeeperIdentityConnections,
 } from '../keepers/keeper-identity-connections'
 import { timelinePreferenceKey } from '../keepers/connector-timeline-preferences'
@@ -112,7 +113,7 @@ export function ConnectorOAuthSummary({
   readonly preferred?: string
 }) {
   useKeeperIdentityConnections(true)
-  const read = readKeeperIdentityConnections()
+  const read = useLastIdentityConnections(readKeeperIdentityConnections())
   const failure = identityConnectionsFailure(read)
   const preference = timelinePreferenceKey(authSession.value)
   const key = preference && preference + '.settings.keeper'
@@ -145,7 +146,7 @@ export function ConnectorOAuthSummary({
   // An opened account stays open while the services are read again. Once a read ends without its service it
   // is forgotten while rendering, so that it does not open by itself when the service is back.
   if (opened && read.kind !== 'loading' && !active) inspect(null)
-  // The first read is out, or a change made the list stale and it stays while a newer one is read.
+  // The first read is out, or a service or the roster changed and the list stays while a newer one is read.
   const reading = read.kind === 'loading' || (read.kind === 'value' && read.stale && !failure)
   const refresh = () => loadKeeperIdentityConnections('manual')
   const googleCount = services.filter(s => s.isGoogleWorkspace).length

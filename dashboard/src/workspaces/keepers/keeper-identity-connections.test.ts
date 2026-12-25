@@ -26,6 +26,7 @@ import {
   loadKeeperIdentityConnections,
   readKeeperIdentityConnections,
   useKeeperIdentityConnections,
+  useLastIdentityConnections,
   type IdentityConnection,
   type KeeperIdentityConnections,
 } from './keeper-identity-connections'
@@ -317,6 +318,54 @@ describe('Keeper identity connections', () => {
     // The roster lists both now, so the answer about both is the one drawn.
     const view = renderRoster([keeper('alpha'), keeper('beta')])
     expect(chipsOf(view.container.querySelector('[data-keeper="beta"]')).map(([provider]) => provider)).toEqual(['github'])
+  })
+
+  it('gives a list on screen the last answer of the same server until a changed roster has one of its own', async () => {
+    let answer!: (result: unknown) => void
+    vi.mocked(fetchRelayQuery).mockImplementation(() => new Promise((resolve) => { answer = resolve as typeof answer }))
+    const rows = (...names: string[]) =>
+      ok({ keeperIdentityConnections: names.map((name) => ({ keeper: name, connections: [] })) })
+    const List = (_: { turn: number }) => {
+      useKeeperIdentityConnections(true)
+      const read = useLastIdentityConnections(readKeeperIdentityConnections())
+      return html`<p>${read.kind === 'value'
+        ? [...read.data.byKeeper.keys(), read.stale && 'stale', read.refreshError?.message].filter(Boolean).join(' ')
+        : read.kind}</p>`
+    }
+    listKeepers(['alpha'], 'first')
+    let turn = 0
+    const view = render(html`<${List} turn=${turn} />`)
+    const drawn = () => view.container.textContent
+    // The roster is a stand-in here that announces nothing, so the list is drawn again by hand.
+    const listChanged = (names: readonly string[], instance: string) => {
+      listKeepers(names, instance)
+      turn += 1
+      view.rerender(html`<${List} turn=${turn} />`)
+    }
+    const ends = async (result: unknown, shown: string) => {
+      answer(result)
+      await waitFor(() => expect(drawn()).toBe(shown))
+    }
+    expect(drawn()).toBe('loading')
+    await ends(rows('alpha'), 'alpha')
+
+    listChanged(['alpha', 'beta'], 'first')
+    expect(drawn()).toBe('alpha stale')
+    await ends(err({ kind: 'server', status: 503, code: null, message: 'down', retryable: true }), 'alpha stale down')
+    void loadKeeperIdentityConnections('manual')
+    await ends(rows('alpha', 'beta'), 'alpha beta')
+
+    // A refusal ends what was drawn, and asking again does not bring it back.
+    listChanged(['beta'], 'first')
+    expect(drawn()).toBe('alpha beta stale')
+    await ends(err({ kind: 'forbidden', status: 403, code: null, message: 'refused', retryable: false }), 'failed')
+    void loadKeeperIdentityConnections('manual')
+    await waitFor(() => expect(drawn()).toBe('loading'))
+    await ends(rows('beta'), 'beta')
+
+    // Another server instance has other Keepers behind its names.
+    listChanged(['beta', 'gamma'], 'second')
+    expect(drawn()).toBe('loading')
   })
 
   it('reads again after this session changes a Keeper\'s attachments, wherever the call is made', async () => {

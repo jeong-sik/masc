@@ -21,7 +21,7 @@
  * services say the refresh failed and offer to read again.
  */
 
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { graphql } from 'relay-runtime'
 import type {
@@ -69,8 +69,8 @@ const CONNECTIONS_KEY_PREFIX = 'keepers:identity-connections:'
 
 /**
  * The cache entry of one set of Keeper names, whatever order the roster lists them in. Each set has its
- * own entry, so an answer about one roster is never drawn for another and a read that is still out when
- * the roster changes is not joined by the read for the new names.
+ * own entry, so an answer about one roster is never taken for the answer about another and a read that is
+ * still out when the roster changes is not joined by the read for the new names.
  */
 export function keeperIdentityConnectionsKey(keepers: readonly string[], observerInstance: string | null = null): string {
   return CONNECTIONS_KEY_PREFIX + JSON.stringify([observerInstance, [...keepers].sort()])
@@ -227,6 +227,27 @@ export function useKeeperIdentityConnections(enabled: boolean): void {
     if (!enabled || staleRead === null) return
     void loadKeeperIdentityConnections('mount')
   }, [enabled, staleRead])
+}
+
+/**
+ * [read] for a list that is already on screen. A Keeper added or removed, somebody else's too, makes another
+ * roster, whose entry has no answer yet. What the last answer says of a Keeper is still the last thing read
+ * about it, so that answer stays, stale, while the new roster is read and when that read fails for a reason
+ * that may pass. It has to come from the same server instance. A Keeper it does not name has not been read:
+ * the list must not draw it as one without services.
+ */
+export function useLastIdentityConnections(
+  read: Observed<KeeperIdentityConnections>,
+): Observed<KeeperIdentityConnections> {
+  const listed = listedConnections()
+  // The entry the list is drawn from. The answer itself stays in the cache.
+  const [drawn, drawFrom] = useState(listed)
+  const waiting = read.kind === 'loading' || (read.kind === 'failed' && read.retryable)
+  if (!waiting && drawn?.key !== listed?.key) drawFrom(listed)
+  if (!waiting || drawn === null || drawn.key === listed?.key || drawn.instance !== listed?.instance) return read
+  const last = resourceCache.observeKeepingLastValue<KeeperIdentityConnections>(drawn.key).value
+  if (last.kind !== 'value') return read
+  return { ...last, stale: true, ...(read.kind === 'failed' && { refreshError: read.error }) }
 }
 
 const NO_CONNECTIONS: readonly IdentityConnection[] = []

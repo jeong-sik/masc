@@ -393,7 +393,7 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
 - 실행 화면과 운영 보기의 칸. 풀에 든 Keeper 라도 D5 대로다(§3.12).
 - `Operators` 주제와 `/api/v1/operator`. 그대로 `CanAdmin` 이다.
 - Keeper 읽기 규칙을 부르지 않는 읽기 다섯.
-  - 보드 독자(`lib/server/server_auth.ml:811`), 직접 요청 상대(`lib/server/server_account_dashboard_bridge.ml:233`), 첨부(`lib/server/server_routes_http_routes_attachments.ml:649`)는 `visible_keeper_names` 로 가른다. Admin 은 자기 Keeper 와 운영자 Keeper 를, Member 는 자기 Keeper 만 갖는다(`lib/server/server_auth_context.ml:81`).
+  - 보드 독자(`lib/server/server_auth.ml:811`), 직접 요청 상대(`lib/server/server_account_dashboard_bridge.ml:233`), 첨부(`lib/server/server_routes_http_routes_attachments.ml:649`)는 `visible_keeper_names` 로 가른다. Admin 은 자기 Keeper 와 운영자 Keeper 를, Member 는 자기 Keeper 만 갖는다(`lib/keeper_access.ml`).
   - MCP resource(`lib/mcp_server_eio_protocol.ml:732`)와 게시 artifact 의 호스트 정보(`lib/server/server_routes_http_routes_published_artifacts.ml:102`)는 Admin 인지로 가른다.
     - Keeper memory 와 world memory resource 는 D7 이 `Private_read` 로 옮긴다.
   - 그래서 풀의 사람은 공유된 Keeper 의 채팅은 읽어도 그 첨부는 열지 못한다. 필요해지면 첨부도 같은 판정으로 옮긴다.

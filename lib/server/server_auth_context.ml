@@ -42,34 +42,6 @@ let is_local_operator_session ~state (caller : Auth_gate.authenticated) =
 
 let actor_of_principal = Auth_gate.actor_of_principal
 
-let owned_keeper_names ~state (caller : Auth_gate.authenticated) =
-  match caller.Auth_gate.principal with
-  | Authz_types.Principal.Human user_id ->
-    Authz_keeper_state.owned_by state.Authz_state.keepers user_id
-    |> List.map (fun (_keeper_id, (keeper : Authz_keeper_state.keeper)) ->
-      Authz_types.Engine_name.to_string keeper.engine_name)
-  | Authz_types.Principal.Service (_ : Authz_types.Service_id.t) -> []
-;;
-
-let operator_keeper_names ~state =
-  Authz_keeper_state.operator_engine_names state.Authz_state.keepers
-  |> List.map Authz_types.Engine_name.to_string
-;;
-
-let visible_keeper_names ~state (caller : Auth_gate.authenticated) =
-  let owned = owned_keeper_names ~state caller in
-  if is_admin_session caller
-  then List.sort_uniq String.compare (owned @ operator_keeper_names ~state)
-  else owned
-;;
-
-let board_reader_of ~state (caller : Auth_gate.authenticated) =
-  Masc_board_handlers.Board_access.Workspace_member
-    { actor_id = actor_of_principal caller.Auth_gate.principal
-    ; owned_keeper_ids = visible_keeper_names ~state caller
-    }
-;;
-
 let may_read_attachment
       ~state
       ~(caller : Auth_gate.authenticated)
@@ -80,7 +52,7 @@ let may_read_attachment
   | Attachment_store.Durable -> Ok true
   | Attachment_store.Ephemeral _ ->
     let actor = actor_of_principal caller.Auth_gate.principal in
-    let keepers = actor :: visible_keeper_names ~state caller in
+    let keepers = actor :: Keeper_access.visible_keeper_names ~state caller in
     (* One held pin is enough, so a pin that cannot be read decides the answer
        only when no other one is held. *)
     let rec any_held otherwise = function

@@ -4569,6 +4569,83 @@ let test_handle_request_keeper_memory_access_and_readership () =
       Alcotest.(check int) "newest retained commit (#25) has retained_count=24" 24
         (newest_entry |> member "retained_count" |> to_int))
 
+(* A Direct post that addresses a Keeper opens over MCP to who sees that Keeper,
+   as in the dashboard: a person's Keeper to its owner, an Operator Keeper to an
+   administrator's session. *)
+let test_direct_post_to_a_keeper_opens_to_its_owner_over_mcp () =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let clock = Eio.Stdenv.clock env in
+  Eio.Switch.run @@ fun sw ->
+  let was_ready = Eio_guard.is_ready () in
+  Eio_guard.enable ();
+  reset_board_test_globals ();
+  let base_path = temp_dir () in
+  Fun.protect
+    ~finally:(fun () ->
+      reset_board_test_globals ();
+      if not was_ready then Eio_guard.disable ();
+      cleanup_dir base_path)
+    (fun () ->
+      let state = Mcp_eio.For_testing.create_state ~base_path () in
+      ignore (Masc.Workspace.init (Mcp_server.workspace_config state) ~agent_name:None);
+      let every_name_declared =
+        Masc_board_handlers.Recipient_lookup.make (fun candidate ->
+          Ok
+            (Result.to_option
+               (Masc.Board.Agent_id.parse
+                  (Masc_board_handlers.Recipient_lookup.Candidate.to_string candidate))))
+      in
+      (match
+         Masc.Board_dispatch.init_jsonl ~base_path ~recipient_lookup:every_name_declared ()
+       with
+       | Ok () -> ()
+       | Error _ -> Alcotest.fail "Board_dispatch.init_jsonl failed");
+      Masc_test_rbac_fixture.with_fixture ~base_path ~operator_keepers:[ "fleet-keeper" ]
+      @@ fun fx ->
+      Masc_test_rbac_fixture.create_person_keeper fx ~owner:fx.worker_user_id
+        ~keeper_id:"owned-keeper" ~engine_name:"owned-keeper";
+      let direct_post_to keeper =
+        match
+          Masc.Board_dispatch.create_post ~author:"beta"
+            ~content:("Secret plan for @" ^ keeper)
+            ~post_kind:Masc.Board.Human_post ~visibility:Masc.Board.Direct ()
+        with
+        | Ok post -> Masc.Board.Post_id.to_string post.id
+        | Error e -> Alcotest.fail (Masc.Board.Post_publication_failure.to_string e)
+      in
+      let to_owned = direct_post_to "owned-keeper" in
+      let to_fleet = direct_post_to "fleet-keeper" in
+      let call ~user_id ~role tool arguments =
+        Mcp_eio.handle_request
+          ~sender:(Masc_test_deps.gate_principal ~role (Authz_types.User_id.to_string user_id))
+          ~clock ~sw state
+          (Mcp_request_body.Json
+             (`Assoc
+               [ "jsonrpc", `String "2.0"
+               ; "id", `Int 1
+               ; "method", `String "tools/call"
+               ; "params", `Assoc [ "name", `String tool; "arguments", `Assoc arguments ]
+               ]))
+      in
+      let reads ~user_id ~role post_id =
+        let opened = call ~user_id ~role "masc_board_post_get" [ "post_id", `String post_id ] in
+        let listed = call ~user_id ~role "masc_board_list" [] in
+        ( not Yojson.Safe.Util.(opened |> member "result" |> member "isError" |> to_bool)
+        , String_util.contains_substring (Yojson.Safe.to_string listed) post_id )
+      in
+      let opened_and_listed = Alcotest.(pair bool bool) in
+      let member = reads ~user_id:fx.worker_user_id ~role:Masc_domain.Worker in
+      let admin = reads ~user_id:fx.admin_user_id ~role:Masc_domain.Admin in
+      Alcotest.check opened_and_listed "the owner reads what addresses their Keeper"
+        (true, true) (member to_owned);
+      Alcotest.check opened_and_listed "an administrator does not read it"
+        (false, false) (admin to_owned);
+      Alcotest.check opened_and_listed "an administrator reads what addresses an Operator Keeper"
+        (true, true) (admin to_fleet);
+      Alcotest.check opened_and_listed "a member does not read that"
+        (false, false) (member to_fleet))
+
 let test_handle_request_resources_subscribe_requires_session () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -5212,6 +5289,8 @@ let eio_tests = [
   "handle resources/read matrix", `Quick, test_handle_request_resources_read_matrix;
   "handle resources/read keeper memory readership and health", `Quick,
     test_handle_request_keeper_memory_access_and_readership;
+  "a Direct post to a Keeper opens to its owner over MCP", `Quick,
+    test_direct_post_to_a_keeper_opens_to_its_owner_over_mcp;
   "handle resources/templates/list rejects invalid cursor", `Quick,
     test_handle_request_resources_templates_rejects_invalid_cursor;
   "handle resources/subscribe requires session", `Quick,

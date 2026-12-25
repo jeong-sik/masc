@@ -87,9 +87,9 @@ let with_activity_scope scope request reqd use =
   | Some { caller; state = authz } ->
       match scope, caller.binding with
       | Workspace, Auth_gate.Session _ when Access.is_admin_session caller ->
-          use authz caller (Access.visible_keeper_names ~state:authz caller)
+          use authz caller (Keeper_access.visible_keeper_names ~state:authz caller)
       | Personal, Session _ when Auth_gate.is_human_member caller ->
-          use authz caller (Access.owned_keeper_names ~state:authz caller)
+          use authz caller (Keeper_access.owned_keeper_names ~state:authz caller)
       | (Personal | Workspace), (Session _ | Pat _ | Service_credential _ | Player_credential _) ->
           denied ()
 
@@ -641,7 +641,7 @@ let caller_mutable_keepers config =
   let candidates =
     match Server_auth_context.current () with
     | Some { caller; state = authz } ->
-        Server_auth_context.visible_keeper_names ~state:authz caller
+        Keeper_access.visible_keeper_names ~state:authz caller
     | None ->
         if Server_auth.request_credential_standing () = Server_auth.Operator_credential then
           Systhread_host.run ~label:"webhook-keeper-inventory" (fun () ->

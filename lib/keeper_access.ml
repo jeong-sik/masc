@@ -251,6 +251,18 @@ let check_in_process ~caller ~scope ~keeper =
        check ~state ~caller ~scope ~keeper)
 ;;
 
+(* The authorization state this process judges by, or [None] while no zone is
+   published or its log cannot be trusted. *)
+let published_state () =
+  match Runtime_account_access.keeper_access_environment () with
+  | Runtime_account_access.No_keeper_access
+  | Runtime_account_access.Test_operator_access -> None
+  | Runtime_account_access.Multi_account_zone zone ->
+    (match Authz_zone.read zone with
+     | Error (_ : Authz_zone.uncertain) -> None
+     | Ok trusted -> Some (trusted :> Authz_zone.snapshot).Authz_zone.state)
+;;
+
 let operates_in_process ~caller =
   match caller with
   | Caller authenticated -> operates (asker_of_authenticated authenticated)
@@ -258,15 +270,48 @@ let operates_in_process ~caller =
   | Operator_keeper_turn
   | Unresolved_turn -> false
   | Slack_linked_person person ->
-    (match Runtime_account_access.keeper_access_environment () with
-     | Runtime_account_access.No_keeper_access
-     | Runtime_account_access.Test_operator_access -> false
-     | Runtime_account_access.Multi_account_zone zone ->
-       (match Authz_zone.read zone with
-        | Error (_ : Authz_zone.uncertain) -> false
-        | Ok trusted ->
-          let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
-          Authz_state.acts state person && operates (asker_of_person state person)))
+    (match published_state () with
+     | None -> false
+     | Some state ->
+       Authz_state.acts state person && operates (asker_of_person state person))
+;;
+
+let owned_keeper_names ~state (caller : Auth_gate.authenticated) =
+  match caller.Auth_gate.principal with
+  | Authz_types.Principal.Human user_id ->
+    Authz_keeper_state.owned_by state.Authz_state.keepers user_id
+    |> List.map (fun (_keeper_id, (keeper : Authz_keeper_state.keeper)) ->
+      Authz_types.Engine_name.to_string keeper.engine_name)
+  | Authz_types.Principal.Service (_ : Authz_types.Service_id.t) -> []
+;;
+
+let operator_keeper_names ~state =
+  Authz_keeper_state.operator_engine_names state.Authz_state.keepers
+  |> List.map Authz_types.Engine_name.to_string
+;;
+
+let visible_keeper_names ~state (caller : Auth_gate.authenticated) =
+  let owned = owned_keeper_names ~state caller in
+  if is_admin_session caller
+  then List.sort_uniq String.compare (owned @ operator_keeper_names ~state)
+  else owned
+;;
+
+let board_reader_owning (caller : Auth_gate.authenticated) owned_keeper_ids =
+  Masc_board_handlers.Board_access.Workspace_member
+    { actor_id = Auth_gate.actor_of_principal caller.Auth_gate.principal; owned_keeper_ids }
+;;
+
+let board_reader ~state caller =
+  board_reader_owning caller (visible_keeper_names ~state caller)
+;;
+
+let board_reader_in_process caller =
+  board_reader_owning
+    caller
+    (match published_state () with
+     | None -> []
+     | Some state -> visible_keeper_names ~state caller)
 ;;
 
 type denial =

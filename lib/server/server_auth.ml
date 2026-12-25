@@ -579,7 +579,7 @@ let request_credential_standing () =
 let board_access_for_request () =
   match Server_auth_context.current () with
   | Some { Server_auth_context.caller; state } ->
-    ( Server_auth_context.board_reader_of ~state caller
+    ( Keeper_access.board_reader ~state caller
     , Some (Server_auth_context.actor_of_principal caller.Auth_gate.principal) )
   | None -> (Masc_board_handlers.Board_access.Anonymous, None)
 

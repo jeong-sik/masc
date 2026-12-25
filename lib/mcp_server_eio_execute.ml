@@ -29,24 +29,25 @@ let browser_principal_for_caller (caller : Mcp_server_eio_caller_identity.t) =
       caller.bearer.agent_name
 ;;
 
+(* Who reads the Board for the admitted caller. A person reads what the
+   dashboard shows them, the posts that address their Keepers included. A
+   service credential whose owner is a Keeper reads as that Keeper
+   (RFC a-request-reads-its-bearer-once-at-the-door, D5), and any other under
+   its own name. *)
 let board_reader_for_caller ~config (caller : Mcp_server_eio_caller_identity.t) =
   let keeper_reader name =
     match Keeper_meta_store.read_effective_meta_presence config name with
     | Ok (Keeper_meta_store.Meta_present meta) -> Keeper_board_audience.reader_for_keeper meta
     | Ok (Keeper_meta_store.Meta_absent | Keeper_meta_store.Meta_not_current _) | Error _ -> Masc_board_handlers.Board_access.Anonymous
   in
-  let agent_name = caller.bearer.agent_name in
-  match caller.bearer.role with
-  (* An Admin credential reads what is addressed to that person, not every
-     Keeper's Direct posts (design D1); the branch used to answer
-     [Operator]. *)
-  | Masc_domain.Admin ->
-    Masc_board_handlers.Board_access.Workspace_member
-      { actor_id = agent_name; owned_keeper_ids = [] }
-  | Masc_domain.Worker | Masc_domain.Player ->
+  let person = caller.bearer.caller in
+  match person.principal with
+  | Authz_types.Principal.Human (_ : Authz_types.User_id.t) ->
+    Keeper_access.board_reader_in_process person
+  | Authz_types.Principal.Service (_ : Authz_types.Service_id.t) ->
     (match caller.owner_keeper_identity with
      | Some (name, _) -> keeper_reader name
-     | None -> Masc_board_handlers.Board_access.named agent_name)
+     | None -> Masc_board_handlers.Board_access.named caller.bearer.agent_name)
 ;;
 
 (* The answer for a tag whose tools this endpoint cannot run with any

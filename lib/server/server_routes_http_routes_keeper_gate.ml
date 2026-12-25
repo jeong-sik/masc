@@ -323,9 +323,9 @@ let read_gate view state request reqd =
     in
     (match view, caller.binding with
      | Personal, Auth_gate.Session _ when Auth_gate.is_human_member caller ->
-       timeline (fun () -> scoped (Access.owned_keeper_names ~state:authz caller))
+       timeline (fun () -> scoped (Keeper_access.owned_keeper_names ~state:authz caller))
      | Operators, Session _ when can_resolve ->
-       timeline (fun () -> scoped (Access.visible_keeper_names ~state:authz caller))
+       timeline (fun () -> scoped (Keeper_access.visible_keeper_names ~state:authz caller))
      | (Personal | Operators), (Session _ | Pat _ | Service_credential _ | Player_credential _) ->
        denied ())
 ;;

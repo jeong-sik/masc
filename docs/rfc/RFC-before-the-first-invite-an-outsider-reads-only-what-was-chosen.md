@@ -347,7 +347,7 @@ keeper 하위 경로의 래퍼 `with_keeper_subpath_auth` 는 범위가 `Operato
 - 새 권한 `CanViewChosen`. 새 역할 `Viewer` 는 이 권한 하나를 갖는다. `Worker` 와 `Admin` 도 가진다. `has_permission` 은 Admin 을 `_` 한 줄로 모두 허용하고 Worker 와 Player 는 (역할, 권한) 쌍을 모두 적는다(`lib/types/types_auth.ml`). 새 권한을 넣으면 컴파일러가 Worker·Player 의 빠진 쌍을 찾는다. Admin 은 자동으로 갖는다. `Viewer` 줄에는 `_ ->` 를 쓰지 않는다.
 - 고른 것을 돌려주는 경로만 `CanViewChosen` 으로 등록한다. `Viewer` 는 `CanReadState` 가 없어서 나머지는 열리지 않는다.
 - `Viewer` 자격은 `Player` 처럼 인증할 때 역할을 직접 정한다. 주체는 `Principal.Service` 다(`lib/auth_gate.ml`). 그래서 구성원 artifact 같은 사람 전용 핸들러가 거절한다. `Viewer` 가 artifact 를 읽을 필요는 없다. 링크를 가진 사람은 E 로 읽는다.
-- Board 의 글 필터는 역할을 보지 않는다. `board_reader_of` 가 모든 호출자를 `Workspace_member` 로 바꾼다(`lib/server/server_auth_context.ml`). 고른 글만 읽게 하려면 읽는 사람 타입이 하나 더 필요하다(S3).
+- Board 의 글 필터는 역할을 보지 않는다. `Keeper_access.board_reader` 가 모든 호출자를 `Workspace_member` 로 바꾼다(`lib/keeper_access.ml`). 고른 글만 읽게 하려면 읽는 사람 타입이 하나 더 필요하다(S3).
 - 이름은 지운 `Reader`·`CanReadShared` 와 겹치지 않게 쓴다. 옛 `Reader` 는 다른 프로세스의 저장소(`shared_source`)를 읽는 역할이었고, `Viewer` 는 이 서버가 가진 것 가운데 고른 것을 읽는다. 「운영자가 고른 것만 읽는다」는 목적만 같다. `shared_source` 는 다시 만들지 않는다.
 - 고른 것은 코드 상수가 아니라 운영자가 설정 파일에 적는 값이다. 파일은 S1 에서 정한다. 후보는 둘이다.
   - `runtime.toml` 의 새 표. 기능별 표(`[wiki_contents]`)가 이미 있다. 2026-12-02 사용자 원칙이 운영 값을 TOML 에 두라는 것이라 이쪽을 추천한다.

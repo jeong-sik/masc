@@ -3,12 +3,11 @@
     {!Server_account_dashboard_bridge}, and HTTP route handlers.
 
     This module intentionally sits below {!Server_auth} and {!Server_route} so
-    every layer shares one source of truth for principal identity and Board
-    {!Masc_board_handlers.Board_access.Workspace_member} readership without
-    circular module dependencies. The Keeper rules, and the Admin-session
-    check they use (PATs never satisfy {!is_admin_session}), live in
-    {!Keeper_access}; this module asks them with the caller an HTTP gate
-    authenticated. *)
+    every layer shares one source of truth for principal identity without
+    circular module dependencies. The Keeper rules, the Admin-session check
+    they use (PATs never satisfy {!is_admin_session}) and who reads the Board
+    for a request live in {!Keeper_access}; this module asks them with the
+    caller an HTTP gate authenticated. *)
 
 type caller_context =
   { caller : Auth_gate.authenticated
@@ -47,28 +46,11 @@ val is_local_operator_session : state:Authz_state.t -> Auth_gate.authenticated -
     caller with too. *)
 val actor_of_principal : Authz_types.Principal.t -> string
 
-(** Engine names owned by this human, including when they are also an
-    administrator. Excludes operator and shared-by-others Keepers. *)
-val owned_keeper_names : state:Authz_state.t -> Auth_gate.authenticated -> string list
-
-(** Human-owned Person Keeper engine names plus, for an Admin session,
-    registered Operator Keeper engine names. Never includes another person's
-    Keepers. *)
-val visible_keeper_names : state:Authz_state.t -> Auth_gate.authenticated -> string list
-
-(** Privacy-preserving {!Masc_board_handlers.Board_access.reader}: always
-    [Workspace_member] scoped to the caller's principal id and
-    {!visible_keeper_names}, never [Operator]. *)
-val board_reader_of
-  :  state:Authz_state.t
-  -> Auth_gate.authenticated
-  -> Masc_board_handlers.Board_access.reader
-
 (** Whether the caller may read a stored attachment. A durable one is open to
     every member. An ephemeral one is open to its uploader and to a caller who
-    sees a Keeper that holds it ({!visible_keeper_names}). [Error _] when none
-    of those pins is held and one of them could not be read. Reads the pins on
-    a system thread. *)
+    sees a Keeper that holds it ({!Keeper_access.visible_keeper_names}).
+    [Error _] when none of those pins is held and one of them could not be
+    read. Reads the pins on a system thread. *)
 val may_read_attachment
   :  state:Authz_state.t
   -> caller:Auth_gate.authenticated

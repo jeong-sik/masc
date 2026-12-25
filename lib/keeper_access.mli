@@ -119,6 +119,31 @@ val check_in_process
     ({!Lane_addon_visibility}). *)
 val operates_in_process : caller:caller -> bool
 
+(** Engine names owned by this human, including when they are also an
+    administrator. Excludes operator and shared-by-others Keepers. *)
+val owned_keeper_names : state:Authz_state.t -> Auth_gate.authenticated -> string list
+
+(** Human-owned Person Keeper engine names plus, for an Admin session,
+    registered Operator Keeper engine names. Never includes another person's
+    Keepers. *)
+val visible_keeper_names : state:Authz_state.t -> Auth_gate.authenticated -> string list
+
+(** Who reads the Board for a request, an administrator's included: of the
+    [Direct] posts, the caller reads those they wrote and those that address
+    them or a Keeper of {!visible_keeper_names}. Always [Workspace_member],
+    never [Operator]. *)
+val board_reader
+  :  state:Authz_state.t
+  -> Auth_gate.authenticated
+  -> Masc_board_handlers.Board_access.reader
+
+(** {!board_reader} in the published authorization state, for a door that
+    holds no state of its own (MCP). While that state cannot be read, a post
+    that addresses only a Keeper does not open. *)
+val board_reader_in_process
+  :  Auth_gate.authenticated
+  -> Masc_board_handlers.Board_access.reader
+
 (** Why a caller may not act on a Keeper. *)
 type denial =
   | Denied_access

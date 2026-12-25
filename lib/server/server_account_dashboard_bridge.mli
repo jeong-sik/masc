@@ -55,15 +55,6 @@ val authorize
   -> Auth_gate.request
   -> (authorized, Login_routes.answer) result
 
-(** Derives the privacy-preserving {!Masc_board_handlers.Board_access.reader}
-    for an authorized multi-account caller: always [Workspace_member] scoped
-    to the caller's principal id and visible Keepers in [state], never
-    [Operator]. *)
-val board_reader_of
-  :  state:Authz_state.t
-  -> Auth_gate.authenticated
-  -> Masc_board_handlers.Board_access.reader
-
 (** Whether [caller] may read Keeper-scoped memory diffs for [keeper]:
     for [Operator] Keepers requires an active [Admin] session; for [Person]
     Keepers strictly requires that [caller] owns [keeper] in [state] (even
@@ -108,8 +99,8 @@ val observer_event_visible_to
     {!observer_events_path}. Any [notifications/board] payload is redacted to
     an opaque [board_changed] invalidation frame preserving [event_id] with
     zero title, content preview, author, or post-id fields so clients refetch
-    through {!board_reader_of}. All other events return [Some frame] iff
-    {!observer_event_visible_to} permits them, else [None]. *)
+    as their {!Keeper_access.board_reader}. All other events return
+    [Some frame] iff {!observer_event_visible_to} permits them, else [None]. *)
 val project_observer_event
   :  state:Authz_state.t
   -> Auth_gate.authenticated

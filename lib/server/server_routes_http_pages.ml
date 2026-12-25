@@ -711,7 +711,7 @@ let with_graphql_caller state reqd f =
             (fun keeper ->
               Server_auth_context.can_read_keeper_private ~state:authz_state caller ~keeper)
         ; keeper_turn_census = Server_keeper_waiting_inventory.keeper_turns_by_name
-        ; board_reader = Server_auth_context.board_reader_of ~state:authz_state caller
+        ; board_reader = Keeper_access.board_reader ~state:authz_state caller
         ; reads_attachment =
             Server_auth_context.may_read_attachment ~state:authz_state ~caller
         ; authz_state

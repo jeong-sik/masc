@@ -643,17 +643,25 @@ let run_spawned ~on_protocol_result ?on_spawned ~authorize_input ~mgr ~clock ~cw
   let turn_admitted = ref false in
   try
     with_system_prompt_file config.Runtime_claude_command.system_prompt (fun system_prompt_file ->
-    let prompt_notations = Runtime_claude_command.prompt_notations account config.Runtime_claude_command.native in
-    let* argv =
-      Runtime_claude_command.command ~system_prompt_file ~prompt_notations config ~dynamic_tools ~reasoning_effort
-        ~session_mode ~session_id
-    in
-    let environment =
-      Runtime_child_environment.set
-        (config.Runtime_claude_command.git_author_environment
-         @ Runtime_claude_command.prompt_notation_environment prompt_notations
-         @ Runtime_claude_command.mcp_startup_environment config)
-        (Runtime_claude_command.client_environment account)
+    (* One job: the notations walk .masc/accounts, and the arguments carry the
+       output schema and the server set as JSON. *)
+    let* argv, environment =
+      Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+        let prompt_notations =
+          Runtime_claude_command.prompt_notations account config.Runtime_claude_command.native
+        in
+        let* argv =
+          Runtime_claude_command.command ~system_prompt_file ~prompt_notations config ~dynamic_tools ~reasoning_effort
+            ~session_mode ~session_id
+        in
+        let environment =
+          Runtime_child_environment.set
+            (config.Runtime_claude_command.git_author_environment
+             @ Runtime_claude_command.prompt_notation_environment prompt_notations
+             @ Runtime_claude_command.mcp_startup_environment config)
+            (Runtime_claude_command.client_environment account)
+        in
+        Ok (argv, environment))
     in
     Eio.Switch.run (fun sw ->
     let admit () = match authorize_input with

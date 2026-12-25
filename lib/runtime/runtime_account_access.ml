@@ -1372,8 +1372,13 @@ let native_refusal_to_string = function
       (Runtime_native_tools.to_string posture) (person_homes_unread unread)
 ;;
 
+(* The walk opens every folder under .masc/accounts, and one turn asks for each
+   candidate, at admission and twice at the launch. *)
 let authorize_native_when_no_person_homes ~base_path posture =
-  match Layout.persons_remain ~base_path with
+  match
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+      Layout.persons_remain ~base_path)
+  with
   | Ok false -> Ok ()
   | Ok true -> Error (Native_tools_reach_person_homes posture)
   | Error unread -> Error (Person_homes_unread { posture; unread })

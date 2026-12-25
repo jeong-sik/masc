@@ -156,8 +156,10 @@ let copy ~run ~run_helper ~available_bytes ~timeout_sec ~base_path ~keeper_name 
     let* () =
       check
         (match record with
-         | Some { Record.copying_to; _ } -> Option.equal String.equal copying_to (Some copy)
-         | None -> false)
+         | Some { Record.copying_to; removal = Record.Settled; _ } ->
+           Option.equal String.equal copying_to (Some copy)
+         (* The Keeper was removed while its volume was copied. *)
+         | Some { Record.removal = Record.Unfinished; _ } | None -> false)
         (fun () -> "the record changed while the volume was copied")
     in
     let+ () =

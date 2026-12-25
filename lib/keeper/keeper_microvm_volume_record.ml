@@ -591,16 +591,23 @@ let copying ~base_path ~created_at ~source ~copy ~given_up record =
       ; removal = Settled
       ; leftovers = []
       }
-  | Some { removal = Unfinished; _ } -> Error "the removal of a Keeper of this name is not finished"
+  (* A removal that stopped before this Keeper was gone is not one of another
+     Keeper. *)
+  | Some { removal = Unfinished; used; _ }
+    when not
+           (Option.fold ~none:false
+              ~some:(fun used -> String.equal used.keeper_created_at created_at)
+              used) -> Error "the removal of a Keeper of this name is not finished"
   | Some { used = Some { volume; _ }; _ } when not (String.equal volume source) ->
     Error (Printf.sprintf "its record names volume %s, not %s" volume source)
-  | Some ({ used = recorded; removal = Settled; _ } as record) ->
+  | Some ({ used = recorded; removal = Settled | Unfinished; _ } as record) ->
     let leftovers =
       if given_up then with_partial_copy record.leftovers record else record.leftovers
     in
     Ok
       { record with
         used = Some (Option.value recorded ~default:used)
+      ; removal = Settled
       ; copying_to = Some copy
       ; leftovers = without copy leftovers
       }

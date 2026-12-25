@@ -1435,6 +1435,11 @@ export function isSafeWebhookComponent(value: string): boolean {
   return value !== '' && value !== '.' && value !== '..' && /^[a-zA-Z0-9._-]+$/.test(value)
 }
 
+/** A name that can stand in a webhook's address, as `Lane_webhook_config.is_one_segment` asks. */
+export function isWebhookAddressSegment(value: string): boolean {
+  return value !== '' && value !== '.' && value !== '..' && !/[/\\\0]/.test(value)
+}
+
 /** Valid Patchbay jack port segment (disallows `.`, `:`, `/`). */
 export function isSafePatchbayPortName(value: string): boolean {
   return value !== '' && /^[a-zA-Z0-9_-]+$/.test(value)

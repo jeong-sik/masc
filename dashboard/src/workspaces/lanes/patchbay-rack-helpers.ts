@@ -315,7 +315,7 @@ export function mergeWiredAddons(
     outJacks: PatchbayOutJack[]
   }>()
   const ensure = (runId: string, installationId: string) => {
-    const key = `${runId}/${installationId}`
+    const key = addonKey({ runId, installationId })
     let entry = byKey.get(key)
     if (!entry) {
       entry = {

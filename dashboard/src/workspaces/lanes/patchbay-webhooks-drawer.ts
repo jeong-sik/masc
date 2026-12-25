@@ -26,7 +26,7 @@ import {
   buildSignalHubBundleCommand,
   fullEndpointUrl,
   isDynamicWebhookPackage,
-  isSafeWebhookComponent,
+  isWebhookAddressSegment,
   pokeInboundWebhook,
   pokeReceiptLabel,
   signalArgumentError,
@@ -417,12 +417,8 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
     if (createBusy) return
     const id = createId.trim()
     const runId = createRunId.trim() || 'default'
-    if (!isSafeWebhookComponent(id) || id.includes('.')) {
-      setCreateError('설치 ID는 영문·숫자·_- 만 사용할 수 있습니다 (예: signal-hub).')
-      return
-    }
-    if (!isSafeWebhookComponent(runId) || runId.includes('.')) {
-      setCreateError('run_id는 영문·숫자·_- 만 사용할 수 있습니다 (예: default).')
+    if (!isWebhookAddressSegment(id)) {
+      setCreateError('설치 ID를 적어 주세요. 웹훅 주소에 들어가서 / 와 \\ 는 쓸 수 없습니다 (예: signal-hub).')
       return
     }
     const packageName: CarriedTriggerPackage = drawerTab === 'signals' ? 'signal-triggers' : 'webhook'

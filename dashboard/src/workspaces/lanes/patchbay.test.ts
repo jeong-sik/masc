@@ -360,6 +360,25 @@ describe('patchbay-model', () => {
     }
   })
 
+  it('writes every Add-on id into an address and reads the same id back', () => {
+    for (const [runId, installationId, address] of [
+      ['home', 'kitchen:radio', 'addon:home/kitchen:radio'],
+      ['home', '라디오', 'addon:home/라디오'],
+      ['home', 'radio.main', 'addon:home/.radio%2Emain'],
+      ['home', 'my radio', 'addon:home/.my%20radio'],
+      ['a', 'b/c', 'addon:a/.b%2Fc'],
+      ['a/b', 'c', 'addon:.a%2Fb/c'],
+    ] as const) {
+      const owner = { kind: 'addon', runId, installationId } as const
+      expect(moduleAddrKey(owner)).toBe(address)
+      expect(parseOutJack(`${address}.out.rows`)?.owner).toEqual(owner)
+      expect(canConnectJacks(`${address}.out.rows`, 'keeper:dj.in.inbox')).toEqual({ ok: true })
+    }
+    for (const invalid of ['addon:home/radio.main', 'addon:home/.radio', 'addon:a/b/c', 'addon:/c', 'addon:a/']) {
+      expect(parseModuleAddr(invalid)).toBeNull()
+    }
+  })
+
   it('connects schedule outputs only to direct Keeper inboxes', () => {
     const otherInputs = [
       'group:crew.in.broadcast', 'group:crew.in.dispatch_one', 'group:crew.in.route_owner', 'group:crew.in.quorum:2',

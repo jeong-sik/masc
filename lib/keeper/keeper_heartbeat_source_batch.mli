@@ -46,10 +46,13 @@ val verification_pending : turn_input -> unit
 (** Re-arm the cycle's wake check if verification began after intake. *)
 
 val sources : turn_input -> t
-val wake : turn_input -> Keeper_registry.wake_reason
-(** Project payloads only at the observation/prompt boundary. An input without
-    rows is named by its channel: [Proactive_tick] when the Keeper's own
-    schedule decided the cycle, [Woken []] when something it read elsewhere
+val opening : turn_input -> Keeper_turn_opening.t
+(** An input without rows is named by its channel: [Cadence] when the Keeper's
+    own schedule decided the cycle, [Woken []] when something it read elsewhere
     did. What started the cycle does not tell the two apart: the boundary can
     fall due while a woken cycle waits for its turn, and a turn that rolled over
     runs on without a sleep. No Fresh/Resume is inferred. *)
+
+val wake : turn_input -> Keeper_registry.wake_reason
+(** {!opening} as the registry names it: the rows' payloads, for the
+    observation and prompt boundary. *)

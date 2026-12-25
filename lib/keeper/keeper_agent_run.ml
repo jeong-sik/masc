@@ -277,136 +277,6 @@ let capture_skill_snapshot ~base_path =
          ~detail:"Skill snapshot workspace has no published revision")
 ;;
 
-let refused_turn denial =
-  Error
-    (Keeper_walk_owner.account_refused
-       (Runtime_account_access.Turn_refused (Authz_keeper_turn.Denied denial)))
-;;
-
-let refusal_of_reason = function
-  | Slack_turn_admission_laws.Invocation_not_allowed -> Authz_decision.Invocation_not_allowed
-  | Slack_turn_admission_laws.Authorization_uncertain -> Authz_decision.Authorization_uncertain
-;;
-
-(* Whom a person Keeper's turn is for, before the owner check: a person on
-   a channel with a scope (none for the owner's autonomous wake), or a guest
-   of the owner, who names no person. *)
-type person_turn_start =
-  | Owner_turn of
-      { channel : Authz_types.Channel.t
-      ; stored_scope : Authz_types.Authorization_scope.t
-      ; caller : Authz_types.User_id.t option
-      }
-  | Guest_of_owner_turn
-
-let resolve_turn_walk_owner
-      ~keeper_name
-      ~(turn_kind : Turn_record.turn_kind)
-      ~(wake_reason : Keeper_registry.wake_reason option)
-      ~(person_caller : Keeper_chat_operation_payload.person_caller option)
-      ~(chat_writer : Keeper_chat_writer.t Lazy.t)
-  : (Keeper_walk_owner.walk_owner, Agent_core.Error.t) result
-  =
-  match Runtime_account_access.engine_keeper_admission keeper_name with
-  | Runtime_account_access.Registered_operator_keeper ->
-    (match person_caller, turn_kind with
-     | Some _, (Turn_record.Direct | Turn_record.Autonomous) ->
-       Error
-         (Keeper_walk_owner.account_refused
-            (Runtime_account_access.No_operator_keeper keeper_name))
-     | None, Turn_record.Autonomous -> Ok (Keeper_walk_owner.Fleet_keeper_turn { keeper_name })
-     (* A direct turn reads the writer the chat names, judged when the
-        turn opened (RFC connector-requests-and-human-approval
-        §3.4). A guest's turn is an operator turn too; only its speaker
-        differs. *)
-     | None, Turn_record.Direct ->
-       (match Slack_turn_admission_laws.judge_operator (Lazy.force chat_writer) with
-        | Slack_turn_admission_laws.Run () | Slack_turn_admission_laws.Run_guest_turn ->
-          Ok (Keeper_walk_owner.Fleet_keeper_turn { keeper_name })
-        | Slack_turn_admission_laws.Refuse reason -> refused_turn (refusal_of_reason reason)))
-  | Runtime_account_access.Owner_disabled _ ->
-    Error
-      (Keeper_walk_owner.account_refused
-         (Runtime_account_access.Turn_refused
-            (Authz_keeper_turn.Denied (Authz_decision.Principal_inactive Authz_decision.Owner))))
-  | Runtime_account_access.Unregistered_keeper ->
-    Error
-      (Keeper_walk_owner.account_refused
-         (Runtime_account_access.No_operator_keeper keeper_name))
-  | Runtime_account_access.Authz_uncertain ->
-    Error
-      (Keeper_walk_owner.account_refused
-         (Runtime_account_access.Turn_refused
-            (Authz_keeper_turn.Denied Authz_decision.Authorization_uncertain)))
-  | Runtime_account_access.Active_person_keeper { owner; keeper_id; runtime_assigned = _ } ->
-    let owner_turn channel stored_scope caller = Ok (Owner_turn { channel; stored_scope; caller }) in
-    let turn_start =
-      match turn_kind, wake_reason, person_caller with
-      | Turn_record.Direct, (None | Some Keeper_registry.Chat_request), Some caller ->
-        owner_turn Authz_types.Channel.Direct caller.stored_scope (Some caller.user_id)
-      | Turn_record.Direct, (None | Some Keeper_registry.Chat_request), None ->
-        (* No dashboard person: a chat route names an account, which the
-           judgment read when the turn opened turns into a person. Its scope
-           is that of a session turn, as [admit_person_caller] gives one
-           without a token. The person is compared with the owner below, as
-           every caller is. *)
-        (match Slack_turn_admission_laws.judge_person (Lazy.force chat_writer) with
-         | Slack_turn_admission_laws.Run person ->
-           owner_turn Authz_types.Channel.Direct
-             (Authz_types.Pat_binding.scope Authz_types.Pat_binding.Not_pat)
-             (Some person)
-         | Slack_turn_admission_laws.Run_guest_turn -> Ok Guest_of_owner_turn
-         | Slack_turn_admission_laws.Refuse reason -> refused_turn (refusal_of_reason reason))
-      | Turn_record.Direct, Some (Keeper_registry.Proactive_tick | Keeper_registry.Woken _), _ ->
-        Error
-          (Keeper_walk_owner.account_refused
-             (Runtime_account_access.Turn_refused
-                (Authz_keeper_turn.Denied
-                   (Authz_decision.Channel_out_of_scope [ Authz_decision.Policy_scope ]))))
-      | Turn_record.Autonomous, Some Keeper_registry.Proactive_tick, None ->
-        (* The Keeper's own cadence, or a due schedule read beside an empty
-           batch: the wake does not tell them apart, so a person's Keeper is
-           kept from the second where the cycle is decided
-           ([Keeper_world_observation.keeper_cycle_decision]). *)
-        owner_turn Authz_types.Channel.Autonomous Authz_types.Authorization_scope.all None
-      | Turn_record.Autonomous, Some (Keeper_registry.Woken (_ :: _ as stimuli)), None
-        when List.for_all Keeper_person_wake.row_opens_a_turn stimuli ->
-        owner_turn Authz_types.Channel.Autonomous Authz_types.Authorization_scope.all None
-      | Turn_record.Autonomous, Some (Keeper_registry.Woken _), _
-      | Turn_record.Autonomous, Some Keeper_registry.Proactive_tick, Some _
-      | Turn_record.Autonomous, Some Keeper_registry.Chat_request, _
-      | Turn_record.Autonomous, None, _ ->
-        Error
-          (Keeper_walk_owner.account_refused
-             (Runtime_account_access.Turn_refused
-                (Authz_keeper_turn.Denied
-                   (Authz_decision.Channel_out_of_scope [ Authz_decision.Policy_scope ]))))
-    in
-    (match turn_start with
-     | Error _ as err -> err
-     | Ok Guest_of_owner_turn ->
-       Ok
-         (Keeper_walk_owner.Person_keeper_guest_turn
-            { owner; keeper_id; engine_name = keeper_name })
-     | Ok (Owner_turn { channel; stored_scope; caller = expected_owner }) ->
-       (match expected_owner with
-        | Some caller_id when not (Authz_types.User_id.equal owner caller_id) ->
-          Error
-            (Keeper_walk_owner.account_refused
-               (Runtime_account_access.Turn_refused
-                  (Authz_keeper_turn.Denied Authz_decision.Invocation_not_allowed)))
-        | Some _ | None ->
-          Ok
-            (Keeper_walk_owner.Person_keeper_turn
-               { owner
-               ; keeper_id
-               ; engine_name = keeper_name
-               ; channel
-               ; stored_scope
-               ; pat = Authz_types.Pat_binding.Not_pat
-               })))
-;;
-
 (** Run a single keeper turn via Agent_core.Agent.run().
 
     Loads checkpoint, creates working context with the base keeper system
@@ -442,13 +312,8 @@ let run_turn
       ~(build_turn_prompt :
          base_system_prompt:string -> messages:Agent_core.Types.message list -> turn_prompt)
       ~(user_message : string)
-      ~(input_speaker : Keeper_input_speaker.t)
-      ~(woken_by : Keeper_event_queue.stimulus list)
-      ?wake_reason
-      ?person_caller
-      ?dashboard_sender
-      ?resumes
-      ~(turn_kind : Turn_record.turn_kind)
+      ~(speaker : Keeper_turn_principal.turn_speaker)
+      ~(opening : Keeper_turn_opening.t)
       ~(approval_admission : Keeper_approval_origin.admission)
       ~(skill_snapshot : Skill_catalog_snapshot.t)
       ~(tool_authority : Keeper_turn_tool_authority.t)
@@ -494,64 +359,13 @@ let run_turn
   Keeper_turn_finish.with_run ~config ~keeper_name:meta.name
     ~trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id) ~keeper_turn_id
   @@ fun finish ->
-  let walk_owner_result =
-    match
-      resolve_turn_walk_owner
-        ~keeper_name:meta.name
-        ~turn_kind
-        ~wake_reason
-        ~person_caller
-        ~chat_writer
-    with
-    | Error _ as err -> err
-    | Ok (Keeper_walk_owner.Fleet_keeper_turn _ as walk_owner) -> Ok walk_owner
-    | Ok (Keeper_walk_owner.One_shot_walk as walk_owner) -> Ok walk_owner
-    (* Only a direct chat turn is a guest's, which the judgment above
-       gave. *)
-    | Ok (Keeper_walk_owner.Person_keeper_guest_turn _ as walk_owner) -> Ok walk_owner
-    (* A fork or patch walk never runs as a Keeper turn: a turn reads and
-       writes its host's session, turn log and Memory. *)
-    | Ok (Keeper_walk_owner.Fork_walk _)
-    | Ok (Keeper_walk_owner.Patch_walk _) ->
-      Error
-        (Keeper_walk_owner.account_refused
-           (Runtime_account_access.Turn_refused
-              (Authz_keeper_turn.Denied
-                 (Authz_decision.Channel_out_of_scope [ Authz_decision.Policy_scope ]))))
-    | Ok (Keeper_walk_owner.Person_keeper_turn _ as walk_owner) ->
-      (match turn_kind, wake_reason, woken_by with
-       | Turn_record.Autonomous, Some Keeper_registry.Proactive_tick, _ :: _ ->
-         Error
-           (Keeper_walk_owner.account_refused
-              (Runtime_account_access.Turn_refused
-                 (Authz_keeper_turn.Denied
-                   (Authz_decision.Channel_out_of_scope [ Authz_decision.Policy_scope ]))))
-       | Turn_record.Autonomous, _, stimuli
-         when not
-                (List.for_all
-                   (fun (stimulus : Keeper_event_queue.stimulus) ->
-                      Keeper_person_wake.row_opens_a_turn stimulus.payload)
-                   stimuli) ->
-         Error
-           (Keeper_walk_owner.account_refused
-              (Runtime_account_access.Turn_refused
-                 (Authz_keeper_turn.Denied
-                   (Authz_decision.Channel_out_of_scope [ Authz_decision.Policy_scope ]))))
-       | Turn_record.Autonomous, (None | Some (Keeper_registry.Proactive_tick | Keeper_registry.Woken _ | Keeper_registry.Chat_request)), _
-       | Turn_record.Direct, (None | Some (Keeper_registry.Proactive_tick | Keeper_registry.Woken _ | Keeper_registry.Chat_request)), _ ->
-         Ok walk_owner)
-  in
-  match walk_owner_result with
+  match Keeper_turn_opening.owner ~keeper_name:meta.name ~chat_writer opening with
   | Error e -> Keeper_agent_result.not_dispatched e
   | Ok walk_owner ->
+  let turn_kind = Keeper_turn_opening.kind opening in
   let principal =
-    Keeper_turn_principal.of_turn ~walk_owner
-      ~turn_speaker:
-        (match resumes with
-         | Some resumed -> Keeper_turn_principal.Resumes resumed
-         | None -> Keeper_turn_principal.Spoke input_speaker)
-      ~dashboard_sender
-      ~chat_writer
+    Keeper_turn_principal.of_turn ~walk_owner ~turn_speaker:speaker
+      ~dashboard_sender:(Keeper_turn_opening.dashboard_sender opening) ~chat_writer
   in
   let native_binding, native_resume = match native_continuation with
     | None -> None, None
@@ -590,6 +404,7 @@ let run_turn
   (* Section 1: Setup — sanitize input, build context, compose prompt. *)
   (* The speaker of the User message this turn creates. Stamped
      where that message is born and never changed afterwards. *)
+  let input_speaker = Keeper_turn_principal.input_speaker speaker in
   let input_metadata = Keeper_input_speaker.metadata input_speaker in
   let deferred_runtime_lane_ref = ref None in
   let runtime_failures_rev = ref [] in
@@ -794,7 +609,7 @@ let run_turn
     ~turn_ref
     ~runtime:runtime_id_string
     ~task:ctx.task_evidence
-    ~stimuli:(List.map Keeper_turn_log_turn.stimulus woken_by)
+    ~stimuli:(List.map Keeper_turn_log_turn.stimulus (Keeper_turn_opening.stimuli opening))
     ~succeeded:(fun (settlement : Keeper_agent_result.turn_settlement) ->
       Turn_fsm_laws.Finish.succeeded settlement.result)
   @@ fun turn_log ->
@@ -1494,7 +1309,7 @@ let run_turn
                       ~accept:Keeper_tooling.Response.accepts_response
                       ~live_stream_consumer
                       ~caller_lane:
-                        (caller_lane_of_speaker (Option.value resumes ~default:input_speaker))
+                        (caller_lane_of_speaker (Keeper_turn_principal.asked_by speaker))
                       ~on_event
                       ~on_yield
                       ~on_resume

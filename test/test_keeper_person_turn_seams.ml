@@ -2,7 +2,7 @@
    - source.v3 person_caller encoding/decoding and strict source.v2 hard-cut
    - batch non-coalescing across operator vs person, distinct users, and distinct stored_scopes
    - PAT checked at admit vs per-attempt stored_scope/owner/assignment recheck
-   - exhaustive channel & caller routing via Keeper_agent_run.resolve_turn_walk_owner with no chat writer
+   - exhaustive channel & caller routing via Keeper_turn_opening.owner with no chat writer
    - Runtime_account_call.call_in_turn_of acquired before authorize_account + cancellation safety. *)
 
 open Authz_types
@@ -13,9 +13,9 @@ module Batch = Masc.Keeper_chat_operation_batch
 module Channel_k = Keeper_continuation_channel
 module Keeper_walk_owner = Masc.Keeper_walk_owner
 module Keeper_turn_driver = Masc.Keeper_turn_driver
+module Keeper_turn_opening = Masc.Keeper_turn_opening
 module E = Authz_invite_event
 module Eq = Keeper_event_queue
-module Keeper_registry = Masc.Keeper_registry
 module Op = Keeper_chat_operation
 module Payload = Masc.Keeper_chat_operation_payload
 module Z = Authz_zone
@@ -220,10 +220,14 @@ let accepted = function
   | Keeper_chat_operation_queue.Existing _ -> Alcotest.fail "unexpected idempotent replay"
 ;;
 
+let chat_message person_caller =
+  Keeper_turn_opening.Message { person_caller; dashboard_sender = None }
+;;
+
 let test_a2_2_person_turn_seams () =
   (* 1. Unpublished before Access.publish: the process has no published Keeper
         access, so engine_keeper_admission classifies every name as
-        Unregistered_keeper and resolve_turn_walk_owner fails closed for an
+        Unregistered_keeper and Keeper_turn_opening.owner fails closed for an
         operator caller (person_caller=None) and a person caller alike. No
         fleet walk owner is constructed before publication: single-user
         Operator_mode left with #56530, and a fleet turn resolves only for a
@@ -246,22 +250,18 @@ let test_a2_2_person_turn_seams () =
   in
   expect_operator_turn_refused
     "operator caller before publish"
-    (Masc.Keeper_agent_run.resolve_turn_walk_owner ~chat_writer:(lazy Masc.Slack_turn_admission_laws.Not_slack)
+    (Keeper_turn_opening.owner ~chat_writer:(lazy Masc.Slack_turn_admission_laws.Not_slack)
        ~keeper_name:"kp-any"
-       ~turn_kind:Turn_record.Direct
-       ~wake_reason:(Some Keeper_registry.Chat_request)
-       ~person_caller:None);
+       (chat_message None));
   expect_operator_turn_refused
     "person caller before publish"
-    (Masc.Keeper_agent_run.resolve_turn_walk_owner ~chat_writer:(lazy Masc.Slack_turn_admission_laws.Not_slack)
+    (Keeper_turn_opening.owner ~chat_writer:(lazy Masc.Slack_turn_admission_laws.Not_slack)
        ~keeper_name:"kp-any"
-       ~turn_kind:Turn_record.Direct
-       ~wake_reason:(Some Keeper_registry.Chat_request)
-       ~person_caller:
-         (Some
-            { Payload.user_id = get (User_id.of_string (String.make 32 'c'))
-            ; Payload.stored_scope = Authorization_scope.all
-            }));
+       (chat_message
+          (Some
+             { Payload.user_id = get (User_id.of_string (String.make 32 'c'))
+             ; Payload.stored_scope = Authorization_scope.all
+             })));
   Eio_main.run (fun env ->
     Eio.Switch.run (fun sw ->
       Eio_context.with_test_env
@@ -596,7 +596,7 @@ let test_a2_2_person_turn_seams () =
                 (claim_batch "bob-pair"));
 
           (* Advance clock past pat_expiring's deadline: admit now fails, but
-             already-admitted caller_alice still passes resolve_turn_walk_owner and
+             already-admitted caller_alice still passes Keeper_turn_opening.owner and
              authorizes via Not_pat + stored_scope! *)
           now_sec_ref := !now_sec_ref +. 300.0;
           (match
@@ -611,15 +611,23 @@ let test_a2_2_person_turn_seams () =
              Alcotest.failf "expected Pat_expired on late admit, got %s" (Access.refusal_to_string other)
            | Ok _ -> Alcotest.fail "expired PAT must be rejected at admit");
 
-          (* 5. Exhaustive channel & caller routing via resolve_turn_walk_owner. *)
-          let check_walk label ~keeper_name ~turn_kind ~wake_reason ~person_caller check_fn =
+          (* 5. Exhaustive opening & caller routing via Keeper_turn_opening.owner. *)
+          let check_walk label ~keeper_name opening check_fn =
             check_fn
               label
-              (Masc.Keeper_agent_run.resolve_turn_walk_owner ~chat_writer:(lazy Masc.Slack_turn_admission_laws.Not_slack)
-                 ~keeper_name
-                 ~turn_kind
-                 ~wake_reason
-                 ~person_caller)
+              (Keeper_turn_opening.owner ~chat_writer:(lazy Masc.Slack_turn_admission_laws.Not_slack)
+                 ~keeper_name opening)
+          in
+          let woken_by payloads =
+            Keeper_turn_opening.Woken
+              (List.mapi
+                 (fun index payload ->
+                    { Eq.post_id = Printf.sprintf "row-%d" index
+                    ; urgency = Eq.Normal
+                    ; arrived_at = 1.0
+                    ; payload
+                    })
+                 payloads)
           in
           let expect_person ~channel ~owner label = function
             | Ok (Keeper_walk_owner.Person_keeper_turn turn) ->
@@ -645,30 +653,17 @@ let test_a2_2_person_turn_seams () =
           check_walk
             "direct with owner caller (Chat_request)"
             ~keeper_name:alice.engine_name
-            ~turn_kind:Turn_record.Direct
-            ~wake_reason:(Some Keeper_registry.Chat_request)
-            ~person_caller:(Some caller_alice)
-            (expect_person ~channel:Channel.Direct ~owner:alice.user_id);
-          check_walk
-            "direct with owner caller (None wake)"
-            ~keeper_name:alice.engine_name
-            ~turn_kind:Turn_record.Direct
-            ~wake_reason:None
-            ~person_caller:(Some caller_alice)
+            (chat_message (Some caller_alice))
             (expect_person ~channel:Channel.Direct ~owner:alice.user_id);
           check_walk
             "direct with mismatched caller refused"
             ~keeper_name:alice.engine_name
-            ~turn_kind:Turn_record.Direct
-            ~wake_reason:(Some Keeper_registry.Chat_request)
-            ~person_caller:(Some caller_bob)
+            (chat_message (Some caller_bob))
             expect_refused;
           check_walk
             "direct without person_caller refused"
             ~keeper_name:alice.engine_name
-            ~turn_kind:Turn_record.Direct
-            ~wake_reason:(Some Keeper_registry.Chat_request)
-            ~person_caller:None
+            (chat_message None)
             expect_refused;
           (* The dashboard route admits a person Keeper's owner as its caller,
              so the owner's dashboard message opens a turn for them; another
@@ -684,9 +679,7 @@ let test_a2_2_person_turn_seams () =
              check_walk
                "the owner's dashboard message"
                ~keeper_name:alice.engine_name
-               ~turn_kind:Turn_record.Direct
-               ~wake_reason:(Some Keeper_registry.Chat_request)
-               ~person_caller:(Some caller)
+               (chat_message (Some caller))
                (expect_person ~channel:Channel.Direct ~owner:alice.user_id)
            | Ok (Server_keeper_chat_operation_input.Writer _ | Server_keeper_chat_operation_input.No_person) ->
              Alcotest.fail "the owner's dashboard message named no caller"
@@ -717,32 +710,19 @@ let test_a2_2_person_turn_seams () =
               | Ok (Server_keeper_chat_operation_input.Person_keeper_caller _ | Server_keeper_chat_operation_input.Writer _) | Error _ ->
                 Alcotest.fail "a sender Keeper's message named a person"));
           check_walk
-            "direct with Proactive_tick refused"
-            ~keeper_name:alice.engine_name
-            ~turn_kind:Turn_record.Direct
-            ~wake_reason:(Some Keeper_registry.Proactive_tick)
-            ~person_caller:(Some caller_alice)
-            expect_refused;
-          check_walk
             "direct for operator keeper refused"
             ~keeper_name:"kp-operator"
-            ~turn_kind:Turn_record.Direct
-            ~wake_reason:(Some Keeper_registry.Chat_request)
-            ~person_caller:(Some caller_alice)
+            (chat_message (Some caller_alice))
             expect_refused;
           check_walk
             "autonomous Proactive_tick allowed"
             ~keeper_name:alice.engine_name
-            ~turn_kind:Turn_record.Autonomous
-            ~wake_reason:(Some Keeper_registry.Proactive_tick)
-            ~person_caller:None
+            Keeper_turn_opening.Cadence
             (expect_person ~channel:Channel.Autonomous ~owner:alice.user_id);
           check_walk
             "autonomous Woken [Bootstrap] allowed"
             ~keeper_name:alice.engine_name
-            ~turn_kind:Turn_record.Autonomous
-            ~wake_reason:(Some (Keeper_registry.Woken [ Eq.Bootstrap ]))
-            ~person_caller:None
+            (woken_by [ Eq.Bootstrap ])
             (expect_person ~channel:Channel.Autonomous ~owner:alice.user_id);
           let patchbay_row ~receiver_admitted =
             Eq.Patchbay_event
@@ -757,59 +737,33 @@ let test_a2_2_person_turn_seams () =
           check_walk
             "autonomous Woken [Patchbay_event a patch vouched for] allowed"
             ~keeper_name:alice.engine_name
-            ~turn_kind:Turn_record.Autonomous
-            ~wake_reason:
-              (Some (Keeper_registry.Woken [ patchbay_row ~receiver_admitted:true ]))
-            ~person_caller:None
+            (woken_by [ patchbay_row ~receiver_admitted:true ])
             (expect_person ~channel:Channel.Autonomous ~owner:alice.user_id);
           check_walk
             "autonomous Woken [Patchbay_event no patch vouched for] refused"
             ~keeper_name:alice.engine_name
-            ~turn_kind:Turn_record.Autonomous
-            ~wake_reason:
-              (Some (Keeper_registry.Woken [ patchbay_row ~receiver_admitted:false ]))
-            ~person_caller:None
+            (woken_by [ patchbay_row ~receiver_admitted:false ])
             expect_refused;
           check_walk
             "autonomous Woken [] refused fail-closed"
             ~keeper_name:alice.engine_name
-            ~turn_kind:Turn_record.Autonomous
-            ~wake_reason:(Some (Keeper_registry.Woken []))
-            ~person_caller:None
+            (woken_by [])
             expect_refused;
           check_walk
             "autonomous Woken [Schedule_due] refused"
             ~keeper_name:alice.engine_name
-            ~turn_kind:Turn_record.Autonomous
-            ~wake_reason:
-              (Some
-                 (Keeper_registry.Woken
-                    [ Eq.Schedule_due
-                        { occurrence_id = "occ-1"
-                        ; schedule_instance_id = "inst-1"
-                        ; schedule_id = "sched-1"
-                        ; due_at = 1.0
-                        ; payload_digest = "digest"
-                        ; title = None
-                        ; message = "tick"
-                        ; result_delivery = None
-                        }
-                    ]))
-            ~person_caller:None
-            expect_refused;
-          check_walk
-            "autonomous None wake refused"
-            ~keeper_name:alice.engine_name
-            ~turn_kind:Turn_record.Autonomous
-            ~wake_reason:None
-            ~person_caller:None
-            expect_refused;
-          check_walk
-            "autonomous Chat_request refused"
-            ~keeper_name:alice.engine_name
-            ~turn_kind:Turn_record.Autonomous
-            ~wake_reason:(Some Keeper_registry.Chat_request)
-            ~person_caller:None
+            (woken_by
+               [ Eq.Schedule_due
+                   { occurrence_id = "occ-1"
+                   ; schedule_instance_id = "inst-1"
+                   ; schedule_id = "sched-1"
+                   ; due_at = 1.0
+                   ; payload_digest = "digest"
+                   ; title = None
+                   ; message = "tick"
+                   ; result_delivery = None
+                   }
+               ])
             expect_refused;
 
           (* Verify already-admitted caller_alice still authorizes against
@@ -1571,9 +1525,7 @@ streaming = true
                    check_walk
                      "the row alice's patch left opens a turn on her Keeper"
                      ~keeper_name:alice.engine_name
-                     ~turn_kind:Turn_record.Autonomous
-                     ~wake_reason:(Some (Keeper_registry.Woken [ Eq.Patchbay_event event ]))
-                     ~person_caller:None
+                     (woken_by [ Eq.Patchbay_event event ])
                      (expect_person ~channel:Channel.Autonomous ~owner:alice.user_id))
                 rows;
               Alcotest.(check bool)

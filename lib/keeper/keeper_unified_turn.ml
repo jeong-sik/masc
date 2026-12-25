@@ -861,14 +861,11 @@ let run_keeper_cycle
                          ~observation_token
                          { base_dir
                          ; build_turn_prompt
-                         ; wake
+                         ; opening = Keeper_heartbeat_source_batch.opening turn_input
                          ; continuation_channel
                          ; approval_admission = Keeper_approval_origin.Admitted
                              (Keeper_heartbeat_source_batch.selections
                                 (Keeper_heartbeat_source_batch.sources turn_input))
-                         ; woken_by =
-                             Keeper_heartbeat_source_batch.stimuli
-                               (Keeper_heartbeat_source_batch.sources turn_input)
                          ; hitl_resolutions
                          ; config
                          ; drain_turn_event_bus

@@ -1004,18 +1004,15 @@ let run_keeper_invocation_turn_admitted_inner
 		                                ~max_context:initial_execution.max_context
 		                                ~build_turn_prompt
 		                                ~user_message
-		                                ~input_speaker:(match official_checkpoint_resume with
-                                      | Some _ ->
-                                        Keeper_input_speaker.Host_prompt
-                                          Keeper_input_speaker.Official_client_resume
-                                      | None -> input_speaker)
-		                                ?resumes:(match official_checkpoint_resume with
-                                      | Some _ -> Some input_speaker
-                                      | None -> None)
-		                                ~woken_by:[]
-		                                ?person_caller
-		                                ?dashboard_sender:source.dashboard_sender
-		                                ~turn_kind:Turn_record.Direct
+                                      ~speaker:
+                                        (match official_checkpoint_resume with
+                                         | Some _ -> Keeper_turn_principal.Resumes input_speaker
+                                         | None -> Keeper_turn_principal.Spoke input_speaker)
+                                      ~opening:
+                                        (Keeper_turn_opening.Message
+                                           { person_caller
+                                           ; dashboard_sender = source.dashboard_sender
+                                           })
                                 ~repetition_execution
 		                                ~skill_snapshot
 			                                ~tool_authority

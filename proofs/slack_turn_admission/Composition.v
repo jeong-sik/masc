@@ -41,8 +41,8 @@ Definition resumed_for {P K S C : Type} (owner : option P) (from : A.sender K S 
 
 (** Whose own turn a run of a chat account's message is. On a person's Keeper
     the host names the owner for it only when the judgment runs the turn as a
-    person, whom it compares with the owner ([resolve_turn_walk_owner] in
-    [lib/keeper/keeper_agent_run.ml]). *)
+    person, whom it compares with the owner ([owner] in
+    [lib/keeper/keeper_turn_opening.ml]). *)
 Definition owner_of_run {P : Type} (keeper_owner : option P) (w : A.writer P)
     : option P :=
   match keeper_owner, A.judge_person w with

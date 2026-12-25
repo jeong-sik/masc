@@ -2,7 +2,7 @@
 
     Such a turn runs on the owner's Runtime, so a row somebody else caused
     opens none. The turn's admission
-    ([Keeper_agent_run.resolve_turn_walk_owner]) refuses a batch with one such
+    ([Keeper_turn_opening.owner]) refuses a batch with one such
     row whole, and a refused turn acknowledges nothing: the row would hold back
     every row beside it. Whoever reads the queue for work asks the same rule.
     The row stays queued. It joins no batch, asks for no cycle, and does not

@@ -20,6 +20,10 @@ let response ?(content = []) ?(stop_reason = Agent_core.Types.EndTurn) () =
     telemetry = None;
   }
 
+let chat_message person_caller =
+  Masc.Keeper_turn_opening.Message { person_caller; dashboard_sender = None }
+;;
+
 let message ?(role = Agent_core.Types.Assistant) content : Agent_core.Types.message =
   { origin = Llm_provider.Types.Conversation;  role; content; name = None; tool_call_id = None; metadata = [] }
 
@@ -1850,11 +1854,9 @@ let test_single_user_decoded_person_caller_is_refused () =
        (Some person_caller)
        decoded.person_caller);
   match
-    Keeper_agent_run.resolve_turn_walk_owner ~chat_writer:(lazy Masc.Slack_turn_admission_laws.Not_slack)
+    Keeper_turn_opening.owner ~chat_writer:(lazy Masc.Slack_turn_admission_laws.Not_slack)
       ~keeper_name:"operator-keeper"
-      ~turn_kind:Turn_record.Direct
-      ~wake_reason:None
-      ~person_caller:decoded.person_caller
+      (chat_message decoded.person_caller)
   with
   | Ok _ -> Alcotest.fail "Operator keeper must refuse decoded person_caller"
   | Error err ->
@@ -1873,11 +1875,9 @@ let test_55931_rbac_fixture_coexistence () =
       ~engine_name:"kp-worker";
     (* Operator Keeper resolves to Fleet_keeper_turn with no person_caller and refuses person_caller. *)
     (match
-       Keeper_agent_run.resolve_turn_walk_owner ~chat_writer:(lazy Masc.Slack_turn_admission_laws.Not_slack)
+       Keeper_turn_opening.owner ~chat_writer:(lazy Masc.Slack_turn_admission_laws.Not_slack)
          ~keeper_name:"op-fleet"
-         ~turn_kind:Turn_record.Direct
-         ~wake_reason:None
-         ~person_caller:None
+         (chat_message None)
      with
      | Ok (Keeper_walk_owner.Fleet_keeper_turn { keeper_name }) ->
        Alcotest.(check string) "Operator Keeper resolves to Fleet_keeper_turn" "op-fleet" keeper_name
@@ -1890,31 +1890,25 @@ let test_55931_rbac_fixture_coexistence () =
       { user_id = fx.admin_user_id; stored_scope = Authz_types.Authorization_scope.all }
     in
     (match
-       Keeper_agent_run.resolve_turn_walk_owner ~chat_writer:(lazy Masc.Slack_turn_admission_laws.Not_slack)
+       Keeper_turn_opening.owner ~chat_writer:(lazy Masc.Slack_turn_admission_laws.Not_slack)
          ~keeper_name:"kp-worker"
-         ~turn_kind:Turn_record.Direct
-         ~wake_reason:None
-         ~person_caller:(Some worker_caller)
+         (chat_message (Some worker_caller))
      with
      | Ok (Keeper_walk_owner.Person_keeper_turn { owner; engine_name; _ }) ->
        Alcotest.(check bool) "owner matches worker" true (Authz_types.User_id.equal owner fx.worker_user_id);
        Alcotest.(check string) "engine_name matches" "kp-worker" engine_name
      | Ok _ | Error _ -> Alcotest.fail "expected Person_keeper_turn for owner");
     (match
-       Keeper_agent_run.resolve_turn_walk_owner ~chat_writer:(lazy Masc.Slack_turn_admission_laws.Not_slack)
+       Keeper_turn_opening.owner ~chat_writer:(lazy Masc.Slack_turn_admission_laws.Not_slack)
          ~keeper_name:"kp-worker"
-         ~turn_kind:Turn_record.Direct
-         ~wake_reason:None
-         ~person_caller:(Some admin_caller)
+         (chat_message (Some admin_caller))
      with
      | Error _ -> ()
      | Ok _ -> Alcotest.fail "Admin must not drive another user's Person Keeper");
     (match
-       Keeper_agent_run.resolve_turn_walk_owner ~chat_writer:(lazy Masc.Slack_turn_admission_laws.Not_slack)
+       Keeper_turn_opening.owner ~chat_writer:(lazy Masc.Slack_turn_admission_laws.Not_slack)
          ~keeper_name:"unregistered-keeper"
-         ~turn_kind:Turn_record.Direct
-         ~wake_reason:None
-         ~person_caller:None
+         (chat_message None)
      with
      | Error _ -> ()
      | Ok _ -> Alcotest.fail "unregistered keeper must fail closed");

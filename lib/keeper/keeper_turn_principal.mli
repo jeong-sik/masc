@@ -47,6 +47,13 @@ type turn_speaker =
       (** An official-client resume of a turn in the same operation, carrying
           that turn's speaker. *)
 
+val input_speaker : turn_speaker -> Keeper_input_speaker.t
+(** Who the turn's own message is from. A resume's message is the host's. *)
+
+val asked_by : turn_speaker -> Keeper_input_speaker.t
+(** Who asked for the turn's work. A resume goes on with what the speaker of
+    the resumed turn asked. *)
+
 val of_turn :
   walk_owner:Keeper_walk_owner.walk_owner ->
   turn_speaker:turn_speaker ->

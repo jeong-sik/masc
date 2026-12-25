@@ -4872,18 +4872,6 @@ let projection_http_fixture requests =
       `OK,
       {|{"id":"projection-a","model":"projection-http-fixture","choices":[{"index":0,"message":{"role":"assistant","content":""},"finish_reason":"stop"}]}|}) }
 
-(* What every fixture turn is admitted with, so a test can read it back from
-   the turn log's [Opened]. *)
-let production_fixture_woken_by : Keeper_event_queue.stimulus list =
-  [ { post_id = "workspace-message:fixture-request"
-    ; urgency = Normal
-    ; arrived_at = 0.0
-    ; payload =
-        Workspace_message { wmsg_request_id = "fixture-request"; wmsg_from = "fixture-sender" }
-    }
-  ]
-;;
-
 (* The sources of a turn's input and of its answer, which decide the history
    file each is written to ({!Keeper_context_core_history}). A direct turn
    writes both to the main file. A turn the Keeper started itself writes its
@@ -4899,7 +4887,7 @@ let production_fixture_session_base ~base_path = Filename.concat base_path "keep
 
 let run_production_keeper_turn_as ?on_produced_checkpoint ?(with_turn = fun run -> run ()) ~keeper_turn_id
     ~history:(history_user_source, history_assistant_source)
-    ~input_speaker ~turn_kind ~write_cost_ledger ~after_turn
+    ~write_cost_ledger ~after_turn
     ~dynamic_context_for_tools
     ~http_fixture ~base_path ~trace_id
     ~user_message ~cli_path ~model ~turn_instructions () =
@@ -5042,9 +5030,9 @@ steps = [%s]
                                            "--- Turn-specific instructions ---\n" ^ ti)
                                     })
                                 ~user_message
-                                ~input_speaker
-                                ~woken_by:production_fixture_woken_by
-                                ~turn_kind
+                                ~speaker:(Keeper_turn_principal.Spoke (Person Owner))
+                                ~opening:(Keeper_turn_opening.Message
+                                  { person_caller = None; dashboard_sender = None })
                                 ~skill_snapshot:
                                   (Skill_catalog_snapshot.config_unreadable
                                      ~detail:"test fixture has no Skill publication")
@@ -5072,8 +5060,6 @@ let run_production_keeper_turn_with_projection ~write_cost_ledger ~after_turn
     ~dynamic_context_for_tools ~http_requests ~base_path ~trace_id
     ~user_message ~cli_path ~model ~turn_instructions =
   run_production_keeper_turn_as ~keeper_turn_id:1 ~history:direct_history
-    ~input_speaker:(Keeper_input_speaker.Person Keeper_input_speaker.Owner)
-    ~turn_kind:Turn_record.Direct
     ~write_cost_ledger ~after_turn ~dynamic_context_for_tools
     ~http_fixture:(Option.map projection_http_fixture http_requests)
     ~base_path ~trace_id ~user_message ~cli_path ~model ~turn_instructions ()
@@ -5111,8 +5097,7 @@ let run_production_keeper_turn ~base_path ~trace_id ~user_message ~cli_path ~mod
 let run_production_keeper_turn_numbered ~keeper_turn_id ~history ~base_path ~trace_id
     ~user_message ~cli_path =
   run_production_keeper_turn_as ~keeper_turn_id ~history
-    ~input_speaker:(Keeper_input_speaker.Person Keeper_input_speaker.Owner)
-    ~turn_kind:Turn_record.Direct ~write_cost_ledger:false ~after_turn:ignore
+    ~write_cost_ledger:false ~after_turn:ignore
     ~dynamic_context_for_tools:None ~http_fixture:None ~base_path ~trace_id ~user_message
     ~cli_path ~model:"gpt-fixture" ~turn_instructions:None ()
 ;;
@@ -5178,8 +5163,7 @@ let test_production_tool_result_durable_at_handoff () =
   in
   with_fixture ~close_before_turn:true [init_result; account_chatgpt; thread_result] @@ fun cli_path ->
   let result = run_production_keeper_turn_as ~on_produced_checkpoint ~with_turn:with_interval ~keeper_turn_id:1
-    ~history:direct_history ~input_speaker:(Keeper_input_speaker.Person Keeper_input_speaker.Owner)
-    ~turn_kind:Turn_record.Direct ~write_cost_ledger:false ~after_turn:ignore
+    ~history:direct_history ~write_cost_ledger:false ~after_turn:ignore
     ~dynamic_context_for_tools:None ~http_fixture:(Some { candidates = [first_http]; respond })
     ~base_path ~trace_id ~user_message:"Post the result to the dashboard."
     ~cli_path ~model:"gpt-fixture" ~turn_instructions:None () in
@@ -5289,8 +5273,7 @@ let test_a_production_turn_reads_the_end_of_its_history ~cut_off () =
     @@ fun cli_path ->
     match
       run_production_keeper_turn_as ~with_turn ~keeper_turn_id:4 ~history:direct_history
-        ~input_speaker:(Keeper_input_speaker.Person Keeper_input_speaker.Owner)
-        ~turn_kind:Turn_record.Direct ~write_cost_ledger:false ~after_turn
+        ~write_cost_ledger:false ~after_turn
         ~dynamic_context_for_tools:None
         ~http_fixture:(Some { candidates = [ first_http ]; respond })
         ~base_path ~trace_id ~user_message:"Read the history." ~cli_path ~model:"gpt-fixture"
@@ -5399,8 +5382,7 @@ let test_production_runtime_walk_receipt ~recover () =
           Printf.printf "RUNTIME_WALK_PRODUCER_RECEIPT %s\n%!" (Yojson.Safe.to_string raw)
         in
         let result=run_production_keeper_turn_as ~keeper_turn_id:1 ~history:direct_history
-          ~input_speaker:(Keeper_input_speaker.Person Keeper_input_speaker.Owner)
-          ~turn_kind:Turn_record.Direct ~write_cost_ledger:false ~after_turn
+          ~write_cost_ledger:false ~after_turn
           ~dynamic_context_for_tools:None ~http_fixture:(Some http_fixture)
           ~base_path ~trace_id ~user_message:"Reply without tools."
           ~cli_path ~model:"gpt-fixture" ~turn_instructions:None () in

@@ -592,7 +592,7 @@ let test_identity_check_waits_for_a_starting_server () =
   ignore (check_health ~ms:2_000 due false "in-flight health check is sent once" : Model.t);
   let offline, recovery = health ~ms:2_100 due (Error (Msg.Transport Health.Connect_refused)) in
   Alcotest.(check bool) "a stopped listener returns to offline recovery" true
-    (offline.freshness.server_offline && Option.is_none offline.server_starting
+    (offline.freshness.server_offline && Option.is_none (step offline)
      && List.exists (function Cmd.Start_local_server -> true | _ -> false) recovery);
   let timed_out, _ = health ~ms:2_100 due (Error (Msg.Transport Health.Timeout)) in
   let health_again = check_health ~ms:3_100 timed_out true "health timeout schedules another check" in
@@ -673,7 +673,28 @@ let test_identity_check_waits_for_a_starting_server () =
   ignore (check_health ~ms:5_120 refused false "sign-in refusal stops retrying" : Model.t);
   let reset, _ = Update_session.revert_runtime_token_to_default ~now:(at 500) waiting in
   Alcotest.(check bool) "credential reset clears startup evidence for the prior epoch" true
-    (Option.is_none reset.server_starting)
+    (Option.is_none reset.server_starting);
+  (* While offline it is the server this TUI starts: known until that start
+     ends, and not taken for the startup a server that answers reports. *)
+  let under_way (m : Model.t) = Option.is_some m.server_starting in
+  let starts = List.exists (function Cmd.Start_local_server -> true | _ -> false) in
+  let nothing_listens = Error (Msg.Transport Health.Connect_refused) in
+  Alcotest.(check bool) "the TUI's own start is under way" true (under_way offline);
+  let retried, _ = Update.step ~now:(at 2_200) offline (Msg.Key_event (char_key "r")) in
+  let retried, cmds = health ~ms:2_300 retried nothing_listens in
+  Alcotest.(check bool) "a retry before that server listens leaves the start alone" true
+    (under_way retried && not (starts cmds));
+  let ended, _ =
+    Update.step ~now:(at 2_400) retried (Msg.Server_start_result (Error "it ended"))
+  in
+  Alcotest.(check bool) "a start that ended is not under way" false (under_way ended);
+  let again, cmds = Update.step ~now:(at 2_500) ended (Msg.Key_event (char_key "s")) in
+  Alcotest.(check bool) "[s] starts another" true (under_way again && starts cmds);
+  let answered, _ = health ~ms:2_600 again (Ok public_health) in
+  let gated, _ = identity ~ms:2_700 answered (Error refusal) in
+  Alcotest.(check bool) "a starting server that answers opens the auth gate" true
+    (step gated = expected_step
+     && gated.nav.overlay = Some (Nav.System_gate Nav.Auth_gate))
 
 (* 4. 409 workspace_mismatch recovery without loop *)
 let test_workspace_mismatch_recovery () =

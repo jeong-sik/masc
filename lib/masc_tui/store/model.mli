@@ -306,7 +306,8 @@ type t = {
   last_auth_recheck_mono : Clock.Mono.t option;
   server_starting : server_starting option;
       (** Startup reported by the current server, kept until the identity
-          check settles or the connection scope changes. *)
+          check settles or the connection scope changes. While
+          [freshness.server_offline], the local server this TUI is starting. *)
   attention : Attention.t;
   incidents : Incidents.t;
   unknown_observation_topics : String_set.t;

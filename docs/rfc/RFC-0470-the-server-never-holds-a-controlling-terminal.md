@@ -24,8 +24,8 @@ implementation_prs: ["#38633", "#55120"]
   SIGTTIN·SIGTTOU 를 보낸다. 기본 동작은 정지다.
 - 서버는 자식을 자기 그룹에 둔다. 그래서 서버와 공식 클라이언트 자식 9개가 모두 `T` 가 됐다.
 
-masc-tui 가 띄운 서버에서는 이 일이 생기지 않는다. masc-tui 는 서버를 `fork` + `setsid` 로
-띄운다(`lib/process/process_eio_detached.ml`). 서버는 새 세션의 리더가 되고 제어 터미널이 없다.
+masc-tui 가 띄운 서버에서는 이 일이 생기지 않는다. masc-tui 는 서버를 새 세션으로
+띄운다(`lib/process/process_eio_detached.ml`). 서버는 그 세션의 리더가 되고 제어 터미널이 없다.
 자식이 `/dev/tty` 를 열면 ENXIO 로 실패한다. 프롬프트는 멈춤이 아니라 실패로 끝난다.
 
 터미널에서 `masc start` 로 띄우면 서버와 모든 자식이 그 터미널을 제어 터미널로 갖는다.
@@ -37,7 +37,8 @@ masc-tui 가 띄운 서버에서는 이 일이 생기지 않는다. masc-tui 는
   물려받지 않는다. 새 세션의 리더가 나중에 터미널 장치를 열어야 한다면 `O_NOCTTY` 로 열어
   제어 터미널을 새로 얻지 않는다.
 - **I2.** 서버의 프로세스 그룹을 끄면 자손이 모두 끝난다. 이 그룹을 끄는 곳은 여럿이다.
-  - masc-tui 와 `masc setup` 의 `Masc_tui_server_lifecycle.stop`: TERM 을 보내고 5초 뒤 KILL 한다.
+  - masc-tui 와 `masc setup` 의 `Masc_server_lifecycle.stop`: TERM 을 보내고 그룹이 끝날 때까지
+    기다린다. 서버가 스스로 정한 종료 한도(`[shutdown] force_timeout_sec`)를 5초 넘기면 KILL 한다.
   - launchd 의 그룹 종료.
   - 운영자의 `kill -- -<pgid>`.
 - **I3.** 터미널에서 띄운 서버도 Ctrl+C 와 터미널 닫힘에 정리 종료한다.
@@ -55,8 +56,8 @@ masc-tui 가 띄운 서버에서는 이 일이 생기지 않는다. masc-tui 는
 자식은 `/dev/tty` 를 열지 못하게 된다. 하지만 I2 가 깨진다.
 
 - 자식이 서버 그룹을 떠나서, 그룹을 끄는 신호가 자식에게 닿지 않는다.
-- `masc setup` 은 TERM 뒤 5초에 KILL 한다. 서버 정리는 10초까지 걸릴 수 있다. 그 사이에 서버가
-  KILL 되면 자식은 고아로 남는다. 적대적 리뷰에서 ppid 1 인 고아를 재현했다.
+- 정리를 끝내지 못한 서버가 KILL 되면 자식은 고아로 남는다. TERM 뒤 5초에 KILL 하던 `masc setup`
+  으로 적대적 리뷰에서 ppid 1 인 고아를 재현했다.
 - 터미널 hangup, launchd 의 그룹 종료도 자식을 놓친다. 손자 프로세스는 신호를 아예 받지 못한다.
 
 ### 3.2 서버가 SIGTTIN·SIGTTOU 무시
@@ -95,7 +96,7 @@ masc-tui 가 띄운 서버에서는 이 일이 생기지 않는다. masc-tui 는
   1. masc-tui 의 `Masc_tui_server_lifecycle.start` 가 쓰는 시작 경로를 공용 라이브러리로 옮겨
      함께 쓴다. 이 경로는 `open_startup_output` 으로
      `<base_path>/.masc/logs/masc-server-<port>.log` 를 열고,
-     `Process_eio_detached.spawn_detached_writing_to` 로 `masc start` 자식을 `fork` + `setsid` 한다.
+     `Process_eio_detached.spawn_detached_writing_to` 로 `masc start` 자식을 새 세션으로 띄운다.
      자식에게는 제어 터미널이 없으므로 위의 직접 서버 경로로 들어가며, 서버 소유권 잠금은 자식만 잡는다.
   2. 서버의 stdin 은 `/dev/null`, stdout·stderr 는 같은 시작 출력 파일이다. 파일은 서버가 직접
      `O_APPEND` 로 쓰고, 감독은 별도 읽기 디스크립터로 처음부터 따라 읽어 자기 stdout 에 보여 준다.

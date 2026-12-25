@@ -76,6 +76,9 @@ val request :
     Use [`Unreserved] to keep punctuation escaped in object path segments.
     The query is sent verbatim in either mode. *)
 
+val forget_connect_failure : url:string -> unit
+(** {!Pool.forget_connect_failure} on the pool of the calling domain. *)
+
 val request_stream :
   retention:'body Pool.body_retention ->
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->

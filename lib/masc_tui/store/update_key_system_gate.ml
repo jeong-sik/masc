@@ -38,15 +38,13 @@ let dispatch_system_gate_key ~now (m : Model.t) gate
                 m
             , [] )
       | Model.Mismatch_none | Model.Mismatch_recovering ->
-          let server_identity =
-            { m.server_identity with autostart_attempted = true }
-          in
+          let next, cmds = Update_session.start_local_server m in
           Some
             ( Model.with_toast ~now ~level:Model.Toast_info
                 (Say.make ~ko:"로컬 MASC 서버 시작 요청 중..."
                    ~en:"Starting local MASC server...")
-                { m with server_identity }
-            , [ Cmd.Start_local_server ] ))
+                next
+            , cmds ))
   | (Nav.Server_offline | Nav.Auth_gate), Keymap.Input.Char "r"
     when Update_key_text.is_printable_key norm ->
       Some (Update_actions.execute_action ~now m Keymap.Refresh)

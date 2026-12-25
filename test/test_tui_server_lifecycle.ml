@@ -56,9 +56,8 @@ let test_server_argv () =
        ~port:8935)
 
 let outcome_str = function
-  | L.Ready -> "Ready"
+  | L.Answered () -> "Answered"
   | L.Server_exited code -> Printf.sprintf "Server_exited %d" code
-  | L.Timed_out n -> Printf.sprintf "Timed_out %d" n
 
 let outcome_testable =
   Alcotest.testable
@@ -69,64 +68,41 @@ let test_wait_ready_immediately () =
   let slept = ref 0 in
   let o =
     L.wait_healthy
-      ~health_ok:(fun () -> true)
+      ~answer:(fun () -> Some ())
       ~child_exit:(fun () -> None)
-      ~attempts:5
       ~sleep:(fun () -> incr slept)
   in
-  Alcotest.check outcome_testable "ready without sleeping" L.Ready o;
+  Alcotest.check outcome_testable "ready without sleeping" (L.Answered ()) o;
   Alcotest.(check int) "never slept" 0 !slept
 
-let test_wait_ready_on_third () =
-  let n = ref 0 in
-  let slept = ref 0 in
-  let o =
-    L.wait_healthy
-      ~health_ok:(fun () ->
-        incr n;
-        !n >= 3)
-      ~child_exit:(fun () -> None)
-      ~attempts:10
-      ~sleep:(fun () -> incr slept)
-  in
-  Alcotest.check outcome_testable "ready on third poll" L.Ready o;
-  Alcotest.(check int) "slept between the three polls" 2 !slept
+(* 14 seconds of boot at the TUI's four polls a second, and an hour of it:
+   how long the boot takes does not end the wait. *)
+let test_wait_outlasts_a_long_boot () =
+  List.iter
+    (fun polls ->
+      let n = ref 0 in
+      let slept = ref 0 in
+      let o =
+        L.wait_healthy
+          ~answer:(fun () ->
+            incr n;
+            if !n >= polls then Some () else None)
+          ~child_exit:(fun () -> None)
+          ~sleep:(fun () -> incr slept)
+      in
+      Alcotest.check outcome_testable "ready once the boot is over" (L.Answered ()) o;
+      Alcotest.(check int) "slept between the polls" (polls - 1) !slept)
+    [ 3; 56; 14_400 ]
 
 let test_wait_server_exited () =
   let o =
     L.wait_healthy
-      ~health_ok:(fun () -> false)
+      ~answer:(fun () -> None)
       ~child_exit:(fun () -> Some 1)
-      ~attempts:5
       ~sleep:(fun () -> ())
   in
   Alcotest.check outcome_testable "child death stops the wait and says how"
     (L.Server_exited 1) o
-
-let test_wait_times_out () =
-  let slept = ref 0 in
-  let o =
-    L.wait_healthy
-      ~health_ok:(fun () -> false)
-      ~child_exit:(fun () -> None)
-      ~attempts:3
-      ~sleep:(fun () -> incr slept)
-  in
-  Alcotest.check outcome_testable "exhausts attempts" (L.Timed_out 3) o;
-  Alcotest.(check int) "slept between attempts only" 2 !slept
-
-let test_wait_zero_attempts () =
-  let slept = ref 0 in
-  let o =
-    L.wait_healthy
-      ~health_ok:(fun () -> false)
-      ~child_exit:(fun () -> None)
-      ~attempts:0
-      ~sleep:(fun () -> incr slept)
-  in
-  Alcotest.check outcome_testable "no attempts times out at zero" (L.Timed_out 0)
-    o;
-  Alcotest.(check int) "never slept" 0 !slept
 
 let test_start_stop_reaped () =
   let dir = Filename.temp_file "tui-lifecycle" "" in
@@ -146,30 +122,12 @@ let test_start_stop_reaped () =
   | Error e -> Alcotest.failf "start failed: %s" e
   | Ok owned ->
       let pgid = L.owned_pgid owned in
-      (* The child sets its own process group after fork, so [-pgid] can lag
-         the parent's return by a scheduler tick; poll briefly rather than
-         race it. *)
-      let rec await_alive tries =
-        if Process_eio_detached.is_pgid_alive ~pgid then true
-        else if tries <= 0 then false
-        else (
-          Unix.sleepf 0.05;
-          await_alive (tries - 1))
-      in
       Alcotest.(check bool)
-        "owned server comes up after start" true (await_alive 40);
-      L.stop owned ~grace_sec:0.3;
-      let rec await_exit tries =
-        if not (L.is_running owned) then true
-        else if tries <= 0 then false
-        else (
-          Unix.sleepf 0.05;
-          await_exit (tries - 1))
-      in
+        "owned server comes up after start" true
+        (Process_eio_detached.is_pgid_alive ~pgid);
+      L.stop owned;
       Alcotest.(check bool)
-        "lifecycle observes and reaps the exited child" true (await_exit 40);
-      Alcotest.(check bool)
-        "reaped startup handle stays exited" false (L.is_running owned);
+        "lifecycle observes and reaps the exited child" false (L.is_running owned);
       Alcotest.(check bool)
         "owned server is gone after stop and reap" false
         (Process_eio_detached.is_pgid_alive ~pgid);
@@ -210,6 +168,54 @@ let start_fake ~script ~base_path ~port =
   with
   | Error e -> Alcotest.failf "start failed: %s" e
   | Ok owned -> owned
+
+(* The TUI runs its network in a second domain, and OCaml refuses fork(2) for
+   the rest of a process that has started one. *)
+let test_a_process_with_domains_starts_a_server () =
+  Domain.join (Domain.spawn (fun () -> ()));
+  let base_path = temp_dir "tui-lifecycle-domain" in
+  let script = write_script base_path "fake-masc" "#!/bin/sh\nexit 4\n" in
+  let report = await_exit_report (start_fake ~script ~base_path ~port:18993) in
+  Alcotest.(check string) "the server ran" "exited with status 4" report.L.status
+
+(* A server finishes its Keepers' turns after SIGTERM and then exits 0. *)
+let test_stop_waits_for_the_servers_own_shutdown () =
+  let base_path = temp_dir "tui-lifecycle-shutdown" in
+  let script =
+    write_script base_path "fake-masc"
+      "#!/bin/sh\n\
+       trap 'sleep 1; echo stored > turns; exit 0' TERM\n\
+       echo up > up\n\
+       sleep 30\n"
+  in
+  let owned = start_fake ~script ~base_path ~port:18992 in
+  let rec await_up tries =
+    if not (Sys.file_exists (Filename.concat base_path "up")) then
+      if tries <= 0 then Alcotest.fail "the server did not come up"
+      else begin
+        Unix.sleepf 0.05;
+        await_up (tries - 1)
+      end
+  in
+  await_up 100;
+  L.stop owned;
+  Alcotest.(check string) "it stored what its turns did" "stored\n"
+    (read_file (Filename.concat base_path "turns"));
+  Alcotest.(check bool) "it ended by itself" true
+    (match L.observe_exit owned with
+     | L.Exited_with (Unix.WEXITED 0) -> true
+     | L.Exited_with (Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _)
+     | L.Still_running | L.Reaped_elsewhere -> false)
+
+let test_kill_waits_out_the_servers_own_limit () =
+  let base_path = temp_dir "tui-lifecycle-limit" in
+  let masc = Filename.concat base_path ".masc" in
+  let config = Filename.concat masc "config" in
+  List.iter (fun dir -> Unix.mkdir dir 0o755) [ masc; config ];
+  Out_channel.with_open_bin (Filename.concat config "runtime.toml") (fun oc ->
+      output_string oc "[shutdown]\nforce_timeout_sec = 45.0\n");
+  Alcotest.(check bool) "SIGKILL comes after the workspace's limit" true
+    (L.kill_after_sec ~base_path > 45.0)
 
 let last_line_testable =
   Alcotest.testable
@@ -348,10 +354,8 @@ let () =
       ( "wait_healthy",
         [
           Alcotest.test_case "ready immediately" `Quick test_wait_ready_immediately;
-          Alcotest.test_case "ready on third" `Quick test_wait_ready_on_third;
+          Alcotest.test_case "outlasts a long boot" `Quick test_wait_outlasts_a_long_boot;
           Alcotest.test_case "server exited" `Quick test_wait_server_exited;
-          Alcotest.test_case "times out" `Quick test_wait_times_out;
-          Alcotest.test_case "zero attempts" `Quick test_wait_zero_attempts;
         ] );
       ( "start_due",
         [
@@ -374,5 +378,14 @@ let () =
           Alcotest.test_case "the tail read keeps the last line whole" `Quick
             test_the_tail_read_keeps_the_last_line_whole;
           Alcotest.test_case "last line of text" `Quick test_last_line_of_text;
+        ] );
+      ( "owned_server",
+        [
+          Alcotest.test_case "a process with domains starts a server" `Quick
+            test_a_process_with_domains_starts_a_server;
+          Alcotest.test_case "stop waits for the server's own shutdown" `Quick
+            test_stop_waits_for_the_servers_own_shutdown;
+          Alcotest.test_case "SIGKILL waits out the server's own limit" `Quick
+            test_kill_waits_out_the_servers_own_limit;
         ] );
     ]

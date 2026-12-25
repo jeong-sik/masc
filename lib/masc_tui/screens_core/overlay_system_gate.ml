@@ -177,14 +177,18 @@ let render_system_gate grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                      ~en:"Unable to reach the MASC server.")
           in
           let autostart_line =
-            if model.server_identity.autostart_attempted then
-              Say.resolve lang
-                (Say.make ~ko:"로컬 서버 자동 시작을 시도했습니다."
-                   ~en:"Local server autostart was attempted.")
-            else
-              Say.resolve lang
-                (Say.make ~ko:"로컬 MASC 서버를 시작하거나 재연결하세요."
-                   ~en:"Start the local MASC server or retry connection.")
+            Say.resolve lang
+              (match model.server_starting with
+               | Some _ ->
+                   Say.make
+                     ~ko:"로컬 서버를 시작하는 중입니다. 준비되면 자동으로 연결합니다."
+                     ~en:"Starting a local server. The TUI will connect when it is ready."
+               | None when model.server_identity.autostart_attempted ->
+                   Say.make ~ko:"로컬 서버 자동 시작을 시도했습니다."
+                     ~en:"Local server autostart was attempted."
+               | None ->
+                   Say.make ~ko:"로컬 MASC 서버를 시작하거나 재연결하세요."
+                     ~en:"Start the local MASC server or retry connection.")
           in
           draw_lines inner ~rail_tone:(Some Theme.Status_critical)
             [

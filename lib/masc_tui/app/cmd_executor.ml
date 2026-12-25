@@ -706,15 +706,11 @@ let rec execute t = function
 
 let execute_all t cmds = List.iter (execute t) (Cmd.flatten cmds)
 
-let shutdown ?(preserve_owned_server = false) t =
+let shutdown t =
   Atomic.set t.Executor_state.closed true;
   ignore (Atomic.fetch_and_add t.Executor_state.wiki_editor_gen 1 : int);
   ignore (Atomic.exchange t.Executor_state.pending_editor None : Executor_state.pending_editor option);
   Memory_diagram_render.cancel_active_memory_diagram t;
   Media_player.shutdown t.Executor_state.media_player;
   Voice_runner.stop t.Executor_state.voice_runner;
-  Sse_hub.shutdown t.Executor_state.sse_hub;
-  if not preserve_owned_server then
-    match Atomic.exchange t.Executor_state.owned_server None with
-    | Some owned -> Owned_local_server.stop_owned_server_async owned
-    | None -> ()
+  Sse_hub.shutdown t.Executor_state.sse_hub

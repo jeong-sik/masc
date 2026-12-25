@@ -1,7 +1,7 @@
 (** Detached background spawn primitives for Execute process tasks.
 
     Extracted from [process_eio.ml] during godfile decomposition.
-    Provides fork-based process group spawning with tree-kill lifecycle.
+    Spawns a child in a session of its own, with tree-kill lifecycle.
 
     @since God file decomposition *)
 
@@ -198,32 +198,44 @@ type quiet_output =
   | Discard
   | Write_to of Unix.file_descr
 
+external open_directory : string -> Unix.file_descr = "masc_open_process_directory"
+
+external posix_spawn_session
+  :  string
+  -> string array
+  -> string array
+  -> Unix.file_descr option
+  -> (int * Unix.file_descr) list
+  -> int
+  = "masc_posix_spawnp_session"
+
+(* posix_spawn(2) and not {!fork_session_ready}: OCaml refuses fork(2) for the
+   rest of a process that has started a domain, and the TUI, which starts its
+   server here, runs its network in one. *)
 let spawn_detached_quiet ~label ~argv ~env ~cwd ~output =
   match argv with
   | [] -> Error (label ^ ": empty argv")
   | bin :: _ ->
-      let devnull_ref = ref None in
-      let cleanup_setup_fds () =
-        match !devnull_ref with
-        | None -> ()
-        | Some fd ->
-            close_quietly fd;
-            devnull_ref := None
+      let opened = ref [] in
+      let opens fd =
+        opened := fd :: !opened;
+        fd
       in
-      (try
-         let devnull =
-           Unix.openfile "/dev/null" [ Unix.O_RDWR; Unix.O_CLOEXEC ] 0
-         in
-         devnull_ref := Some devnull;
-         let out = match output with Discard -> devnull | Write_to fd -> fd in
-         let pid = fork_session_ready
-           ~child_setup:(fun () ->
-             if cwd <> "" then resume_syscall (fun () -> Unix.chdir cwd);
-             connect_standard ~stdin:devnull ~stdout:out ~stderr:out)
-           ~child_exec:(fun () -> Unix.execvpe bin (Array.of_list argv) env)
-         in
-         begin
-           cleanup_setup_fds ();
+      (match
+         Fun.protect
+           ~finally:(fun () -> List.iter close_quietly !opened)
+           (fun () ->
+             let devnull =
+               opens (Unix.openfile "/dev/null" [ Unix.O_RDWR; Unix.O_CLOEXEC ] 0)
+             in
+             let cwd =
+               if String.equal cwd "" then None else Some (opens (open_directory cwd))
+             in
+             let out = match output with Discard -> devnull | Write_to fd -> fd in
+             posix_spawn_session bin (Array.of_list argv) env cwd
+               [ 0, devnull; 1, out; 2, out ])
+       with
+       | pid ->
            Ok
              {
                devnull_pid = pid;
@@ -232,18 +244,10 @@ let spawn_detached_quiet ~label ~argv ~env ~cwd ~output =
                   start time; command behavior remains process-boundary driven. *)
                devnull_started_at = Unix.gettimeofday ();
              }
-         end
-       with
-       | Unix.Unix_error (err, fn, arg) ->
-           cleanup_setup_fds ();
+       | exception Unix.Unix_error (err, fn, arg) ->
            Error
              (Printf.sprintf "%s %s: %s (%s %s)"
-                label bin (Unix.error_message err) fn arg)
-       | exn -> (* cancel-guard-ok: Unix fork and exec perform no Eio operation *)
-           cleanup_setup_fds ();
-           Error
-             (Printf.sprintf "%s %s: %s" label bin
-                (Printexc.to_string exn)))
+                label bin (Unix.error_message err) fn arg))
 
 let spawn_detached_devnull ~argv ~env ~cwd =
   spawn_detached_quiet ~label:"spawn_detached_devnull" ~argv ~env ~cwd

@@ -476,12 +476,14 @@ let with_sigpipe_ignored fn =
       | None -> ())
     fn
 
-let write_exit_line_fd fd reason =
-  let payload = Exit_reason.wire_line reason ^ "\n" in
+let write_line_fd fd line =
   with_sigpipe_ignored (fun () ->
       ignore
-        (Terminal_out.write_all_fd ~stall_limit_s:0.5 fd payload
+        (Terminal_out.write_all_fd ~stall_limit_s:0.5 fd (line ^ "\n")
           : (unit, Unix.error) result))
+
+let write_exit_line_fd fd reason =
+  write_line_fd fd (Exit_reason.wire_line reason)
 
 let safe_close_fd fd =
   match Unix.close fd with
@@ -1245,10 +1247,11 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
 
         (* LIFO release registration order:
            1. Exit-line writer (runs LAST after terminal & signal teardown)
-           2. Wake_bell signal pipe & Signals handlers
-           3. Termios raw mode restoration
-           4. Terminal_out alt-screen / Kitty CSI u leave & stdout drain
-           5. Cmd_executor / Sse_hub / Voice_runner / Io_domain / Worker_pool *)
+           2. Stop of the local server this TUI started
+           3. Wake_bell signal pipe & Signals handlers
+           4. Termios raw mode restoration
+           5. Terminal_out alt-screen / Kitty CSI u leave & stdout drain
+           6. Cmd_executor / Sse_hub / Voice_runner / Io_domain / Worker_pool *)
         Eio.Switch.on_release sw (fun () ->
             with_sigpipe_ignored (fun () ->
                 let reason = !exit_reason in
@@ -1269,6 +1272,21 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
                       | exception Unix.Unix_error _ -> ());
                     orig_stderr := None;
                     safe_close_fd fd));
+
+        let local_server = ref None in
+        (* Signals act as they did before the TUI by now, so ^C leaves at once:
+           the server has its SIGTERM and ends by itself. *)
+        Eio.Switch.on_release sw (fun () ->
+            match !local_server with
+            | None -> ()
+            | Some (server, lang) ->
+                if Masc_server_lifecycle.is_running server then
+                  write_line_fd
+                    (Option.value !orig_stderr ~default:Unix.stderr)
+                    (Say.resolve lang
+                       (Say.make ~ko:"로컬 서버를 종료하는 중입니다."
+                          ~en:"Stopping the local server."));
+                Masc_server_lifecycle.stop server);
 
         let bell = Wake_bell.create () in
         Wake_bell.attach_signal_pipe ~sw bell;
@@ -1533,8 +1551,11 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
                ~on_quit ~on_restart ()
            in
            Eio.Switch.on_release work_sw (fun () ->
-               Cmd_executor.shutdown ~preserve_owned_server:!restart_requested
-                 executor);
+               Cmd_executor.shutdown executor;
+               if not !restart_requested then
+                 local_server :=
+                   Atomic.get executor.Executor_state.owned_server
+                   |> Option.map (fun server -> (server, !model.lang)));
 
         let presented_run_next = ref None in
         let output_behind = poll_frame_output ~presenter ~work_selection ~presented_run_next ~scheduler in

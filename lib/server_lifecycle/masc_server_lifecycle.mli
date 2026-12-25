@@ -38,23 +38,24 @@ val server_argv :
 (** The exact argv for the child server: [masc_bin start], then [flags] as
     given, then the base path, host and port. No shell interpolation. *)
 
-type 'exit health_outcome =
-  | Ready  (** [/health] answered ok within the budget. *)
+type ('answer, 'exit) health_outcome =
+  | Answered of 'answer  (** what [answer] said. *)
   | Server_exited of 'exit
       (** the child died before answering; carries what [child_exit] said. *)
-  | Timed_out of int  (** attempts exhausted; carries the attempts made. *)
 
 val wait_healthy :
-  health_ok:(unit -> bool) ->
+  answer:(unit -> 'answer option) ->
   child_exit:(unit -> 'exit option) ->
-  attempts:int ->
   sleep:(unit -> unit) ->
-  'exit health_outcome
-(** Poll [health_ok] up to [attempts] times, sleeping between tries via
-    [sleep]. Returns [Ready] as soon as [health_ok] holds, [Server_exited]
-    the moment [child_exit] answers, and [Timed_out] once the attempts
-    run out. Pure over the injected effects, so tests drive it with fakes.
-    [attempts <= 0] yields [Timed_out 0] without calling [sleep]. *)
+  ('answer, 'exit) health_outcome
+(** Poll [answer], sleeping between tries via [sleep]. [answer] is [None] while
+    asking again can still get another answer. Returns [Answered] with the
+    first one it gives and [Server_exited] the moment [child_exit] answers.
+    Nothing else ends the wait: a large workspace takes long to boot, and the
+    server ends a boot that stopped making progress itself. That watch runs on
+    the server's main fiber, so a boot that blocks before it starts, or blocks
+    that fiber, is waited for until the caller gives up. Pure over the injected
+    effects, so tests drive it with fakes. *)
 
 type owned_server
 (** A background server started by this process. *)
@@ -136,9 +137,16 @@ val start :
     this process exiting. Returns the owned handle, or a message on spawn
     failure. *)
 
-val stop : owned_server -> grace_sec:float -> unit
-(** Tree-kill only this owned server: SIGTERM to the process group, then
-    SIGKILL after [grace_sec] if anything survives. Idempotent. *)
+val stop : owned_server -> unit
+(** SIGTERM to this server's process group, then wait until the group has
+    ended. What is left of it after {!kill_after_sec}, as {!start} read it, gets
+    SIGKILL. Blocks the calling thread. *)
+
+val kill_after_sec : base_path:string -> float
+(** How long {!stop} waits: the limit a server of this workspace sets its own
+    shutdown, [[shutdown] force_timeout_sec], and 5 seconds. The server
+    interrupts its Keepers and stores what their turns did within that limit,
+    so a shorter wait would lose it. *)
 
 (** {1 A server started from a terminal}
 

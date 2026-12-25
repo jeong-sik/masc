@@ -94,10 +94,11 @@ let test_devnull_pgid_exists_immediately () =
       ~close:(fun () -> ())
 
 let test_setup_eof_rejects_without_leaking_fds () =
-  (* An ordinary file cannot be chdir'd into. Both children finish setsid but
-     fail before readiness; the parent must report Error and close all its
-     pipe/devnull descriptors. Unlike an arbitrary nonexistent path, this
-     fixture cannot accidentally become a valid directory. *)
+  (* An ordinary file cannot be chdir'd into. The piped child finishes setsid
+     but fails before readiness, and the quiet one is never started; the
+     parent must report Error and close all its pipe/devnull descriptors.
+     Unlike an arbitrary nonexistent path, this fixture cannot accidentally
+     become a valid directory. *)
   let cwd = Filename.temp_file "detached-invalid-cwd" ".file" in
   Fun.protect ~finally:(fun () -> Sys.remove cwd) (fun () ->
     let descriptors_before = Array.length (Sys.readdir "/dev/fd") in

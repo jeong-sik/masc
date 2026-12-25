@@ -2,7 +2,7 @@
 
     It is started with posix_spawn(2), as {!Posix_spawn_process_mgr} starts
     its children, so a server running several domains can start it (fork(2)
-    is refused there, which rules out {!Process_eio_detached}). It runs in a
+    is refused there). It runs in a
     process group of its own (not a session of its own), reads [/dev/null]
     and writes [output] on both stdout and stderr. Nothing stops it on its
     own: when [sw] is released this process only stops waiting for it, and

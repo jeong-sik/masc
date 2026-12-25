@@ -31,8 +31,9 @@ let handle_tools_list ~capability_surface ~args () =
   | Some failure -> failure
   | None ->
     Keeper_tool_execution.success
-      (Keeper_tool_shared_runtime.keeper_tools_list_json_for_surface
-         ~capability_surface)
+      (Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+         Keeper_tool_shared_runtime.keeper_tools_list_json_for_surface
+           ~capability_surface))
 ;;
 
 let capability_search_failure error =
@@ -89,13 +90,16 @@ let handle_capability_search ~capability_surface ~args () =
   match capability_search_query args with
   | Error error -> invalid_capability_search_arguments error
   | Ok query ->
-    (match
-       Keeper_tool_shared_runtime.keeper_capability_search_json_for_surface
-         ~capability_surface
-         ~query
-     with
-     | Ok data -> Keeper_tool_execution.success_data data
-     | Error error -> capability_search_failure error)
+    (* Every search indexes the whole surface in a database of its own and
+       reads nothing but the frozen surface, so a worker does all of it. *)
+    Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+      match
+        Keeper_tool_shared_runtime.keeper_capability_search_json_for_surface
+          ~capability_surface
+          ~query
+      with
+      | Ok data -> Keeper_tool_execution.success_data data
+      | Error error -> capability_search_failure error)
 ;;
 
 let network_read_gate_operation = Keeper_gate.network_read_gate_operation

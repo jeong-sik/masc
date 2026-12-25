@@ -37,22 +37,27 @@ let projected_surface (project : Keeper_tools_agent_core.model_tool_projection) 
     | None -> []
     | Some agent -> Agent_core.Tool_set.to_list (Agent_core.Agent.tools agent)
   in
-  let view = project ~runtime ~carried in
-  { accepts_image_input =
-      (match view.image_admission with
-       | Keeper_tools_agent_core.Image_input_admitted -> true
-       | Keeper_tools_agent_core.Image_input_unavailable -> false)
-  ; tools = view.tools
-  ; agent_core_tools = view.agent_core_tools
-  ; loading_plan =
-      Keeper_official_client_host.declared_plan
-        ~on_demand:view.on_demand_tool_names
-        ~result_bounds:view.result_bounds
-  ; has_loader =
-      (match view.listing with
-       | Keeper_tools_agent_core.Listing _ -> true
-       | Keeper_tools_agent_core.No_listing -> false)
-  }
+  (* Builds every tool list of the attempt again and looks for an image model
+     among all declared runtimes. The projection also notes its view in cells of
+     the turn, so a cancelled caller waits until the worker has stopped writing
+     them. *)
+  Domain_pool_ref.submit_cpu_to_end_or_inline ~name:__FUNCTION__ (fun () ->
+    let view = project ~runtime ~carried in
+    { accepts_image_input =
+        (match view.image_admission with
+         | Keeper_tools_agent_core.Image_input_admitted -> true
+         | Keeper_tools_agent_core.Image_input_unavailable -> false)
+    ; tools = view.tools
+    ; agent_core_tools = view.agent_core_tools
+    ; loading_plan =
+        Keeper_official_client_host.declared_plan
+          ~on_demand:view.on_demand_tool_names
+          ~result_bounds:view.result_bounds
+    ; has_loader =
+        (match view.listing with
+         | Keeper_tools_agent_core.Listing _ -> true
+         | Keeper_tools_agent_core.No_listing -> false)
+    })
 ;;
 
 let surface

@@ -62,8 +62,11 @@ let config (prepared : prepared) = prepared.config
 let prepared_checkpoint (prepared : prepared) = prepared.checkpoint
 let prepared_input (prepared : prepared) = prepared.input
 
+(* The record holds every tool call of the session's direct operations, and
+   this decodes it for each checkpoint a call retains. *)
 let validate_scope binding (checkpoint : Agent_core.Checkpoint.t) =
-  let* frame = Keeper_repetition_context.load checkpoint.context
+  let* frame = Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+      Keeper_repetition_context.load checkpoint.context)
     |> Result.map_error Keeper_repetition_snapshot.error_to_string in
   match Keeper_repetition_snapshot.active frame with
   | Some scope when Keeper_execution_scope_id.equal scope

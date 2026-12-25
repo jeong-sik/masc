@@ -60,7 +60,7 @@ let publish_catalog models =
 
 let identity_catalog ~auth =
   match
-    Llm_provider.Model_catalog.of_toml_string
+    Llm_provider.Model_catalog.of_toml_string ~source:"identity fixture"
       (Printf.sprintf
          {|
 [[providers]]

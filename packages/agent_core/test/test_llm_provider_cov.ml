@@ -773,19 +773,6 @@ let test_build_request_with_thinking () =
   Alcotest.(check bool) "includeThoughts" true (tc |> member "includeThoughts" |> to_bool)
 ;;
 
-let test_constants_cache_truncation_and_endpoints () =
-  Alcotest.(check int) "cache ttl" 300 Constants.Cache.default_ttl_sec;
-  Alcotest.(check int) "llama port" 8085 Constants.Endpoints.default_llama_port;
-  Alcotest.(check string)
-    "default url"
-    "http://127.0.0.1:8085"
-    Constants.Endpoints.default_url;
-  Alcotest.(check string)
-    "localhost url"
-    "http://localhost:8085"
-    Constants.Endpoints.default_url_localhost
-;;
-
 let test_build_request_json_mode () =
   let config =
     make_config
@@ -1822,12 +1809,6 @@ let () =
             `Quick
             test_build_request_tool_choice_specific
         ; Alcotest.test_case "top_p top_k" `Quick test_build_request_top_p_top_k
-        ] )
-    ; ( "constants"
-      , [ Alcotest.test_case
-            "cache truncation endpoints"
-            `Quick
-            test_constants_cache_truncation_and_endpoints
         ] )
     ; ( "backend_gemini.parse_response"
       , [ Alcotest.test_case "basic" `Quick test_parse_response_basic

@@ -42,7 +42,7 @@ import type { ShellVerificationRequestsQuery } from '../__generated__/ShellVerif
 import { earliestFirst } from '../lib/earliest-first'
 import { readInstantMs } from '../lib/format-time'
 import { resourceCache } from '../core/resource-cache'
-import { subscribeObserverFrames, subscribeObserverResync } from '../core/observer'
+import { observerSseInstanceId, subscribeObserverFrames, subscribeObserverResync } from '../core/observer'
 import { followReads, readNotice, type ServerRead } from '../core/observer-notice'
 import { activeContrast, activeTheme, updateUserPrefs } from '../lib/user-prefs'
 import { readCode, type CodeRead, type SentCode } from '../lib/wire-decode'
@@ -1891,6 +1891,15 @@ export function installShellObservers(fetchImpl?: typeof fetch): () => void {
     if (scope.canRead) void probeBuildConnectionInfo()
   })
 
+  // A server that comes back can be another build. The top bar shows the difference only once it is known.
+  let instance = observerSseInstanceId.peek()
+  const unsubInstance = observerSseInstanceId.subscribe((next) => {
+    if (next === null || next === instance) return
+    const cameBack = instance !== null
+    instance = next
+    if (cameBack && buildScope.peek().canRead) void probeBuildConnectionInfo({ force: true })
+  })
+
   return () => {
     stopHostDiskObservation()
     unsubResync()
@@ -1899,6 +1908,7 @@ export function installShellObservers(fetchImpl?: typeof fetch): () => void {
     unsubEpoch()
     unsubAuth()
     unsubBuildScope()
+    unsubInstance()
     if (hitlDebounceTimer) {
       clearTimeout(hitlDebounceTimer)
       hitlDebounceTimer = null

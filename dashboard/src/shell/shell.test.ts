@@ -17,6 +17,7 @@ import {
 import {
   observerConnected,
   resetObserverStateForTests,
+  setObserverSseInstanceId,
   startObserverStream,
   stopObserverStream,
   viewProvenance,
@@ -2954,6 +2955,31 @@ describe('Proposal A+ Shell components', () => {
           mismatched: false,
         })
       } finally { stopObserving() }
+    })
+
+    it('asks for the build again when another instance of the server answers, and not when the same one does', async () => {
+      authSession.value = makeSignedInSession({ role: 'admin' })
+      let healthReads = 0
+      vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input) !== '/health') return hitlJson({ error: 'unexpected' }, 500)
+        healthReads += 1
+        return healthJson({
+          status: 'mismatched',
+          binary_source_identity: SERVER_IDENTITY,
+          dashboard_source_identity: BUNDLE_IDENTITY,
+        })
+      }))
+      const stopObserving = installShellObservers()
+      try {
+        for (const instance of ['first', null, 'first', null]) setObserverSseInstanceId(instance)
+        expect(healthReads).toBe(0)
+        setObserverSseInstanceId('second')
+        await waitFor(() => expect(buildConnectionInfo.value.mismatched).toBe(true))
+        expect(healthReads).toBe(1)
+      } finally {
+        stopObserving()
+        setObserverSseInstanceId(null)
+      }
     })
 
     it('forgets the reading when the session can no longer read the server', async () => {

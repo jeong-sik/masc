@@ -14,10 +14,6 @@ val bool_of_string : ?default:bool -> string -> bool
 (** Read [name] with [Sys.getenv_opt] and parse it with [bool_of_string]. *)
 val bool_env : ?default:bool -> string -> bool
 
-(** Temporarily set [name] while [f] runs, then restore the previous value.
-
-    OCaml 5.5 adds [Unix.unsetenv], but this library still supports the 5.4
-    floor. If [name] was absent, this restores it to [""]. The parsers in this
-    module treat [""]
-    equivalently to an absent value. *)
+(** Temporarily set [name] while [f] runs, then restore the previous value, or
+    remove [name] when it had none. *)
 val with_env : string -> string -> (unit -> 'a) -> 'a

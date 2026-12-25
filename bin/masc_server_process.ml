@@ -351,26 +351,6 @@ let run_inside_scheduler ~shutdown ~port serve env =
   Masc_server_shutdown.disarm shutdown;
   Log.Server.info "MASC MCP: Shutdown complete."
 
-(* [Eio_posix.Sched.clear_event_fd] in the locked eio 1.3 lets EINTR escape
-   the scheduler loop, killing the server (#43225). The loop state is
-   unrecoverable from the outside, so record the signal and process state,
-   then exit. Every sampled field is scheduler-independent (atomics, a
-   try-lock counter, module-init constants). *)
-let exit_on_scheduler_eintr ~shutdown ~syscall =
-  let backtrace = Printexc.get_backtrace () in
-  let context : Masc.Server_scheduler_eintr.context =
-    { pending_shutdown = Masc_server_shutdown.pending_signal shutdown
-    ; uptime_s = Masc.Server_startup_state.elapsed_since_start ()
-    ; mcp_sessions = Server_mcp_transport_http_conn.active_session_count ()
-    ; ocaml_version = Sys.ocaml_version
-    ; masc_version = Build_version.current
-    ; git_commit = Build_identity.embedded_commit
-    ; pid = Unix.getpid ()
-    }
-  in
-  Log.Server.error "%s" (Masc.Server_scheduler_eintr.describe context ~syscall ~backtrace);
-  exit 1
-
 let run ?schema_observation ?(record_default = false)
       ?(previous_owner = Refuse_previous_owner) ~prepare_identity ~host ~port
       ~base_path:cli_base_path ~accept_store_quarantine () =
@@ -426,7 +406,4 @@ let run ?schema_observation ?(record_default = false)
     | None -> run ()
     | Some (mode, directory) -> Masc_schema_observation_report.around ~mode ~directory run
   in
-  match Eio_main.run run_observed with
-  | () -> ()
-  | exception Unix.Unix_error (Unix.EINTR, syscall, _) ->
-    exit_on_scheduler_eintr ~shutdown ~syscall
+  Eio_main.run run_observed

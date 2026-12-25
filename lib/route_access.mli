@@ -11,8 +11,8 @@
 type self_authenticated_reason =
   | Mcp_transport
       (** [/mcp] and its profiles, and the observer streams [/ag-ui/events] and
-          [/events/presence]: the transport answers 401 with a
-          [WWW-Authenticate] challenge. *)
+          [/events/presence]: the handler asks [Auth_gate.decide] itself and
+          answers a refusal with a 401 or 403 JSON body. *)
   | Signed_addon_webhook
       (** A configured Add-on inbound binding checks its own signed delivery. *)
   | External_oauth_callback

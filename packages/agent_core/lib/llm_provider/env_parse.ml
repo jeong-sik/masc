@@ -16,13 +16,17 @@ let with_env name value f =
   let original = Sys.getenv_opt name in
   let restore () =
     match original with
-    (* OCaml 5.5 adds Unix.unsetenv, but this library still supports the 5.4
-       floor. All readers in this module treat the empty string as unset/default,
-       so tests can safely restore absent variables to an empty value. *)
-    | None -> Unix.putenv name ""
+    | None -> Unix.unsetenv name
     | Some v -> Unix.putenv name v
   in
   Fun.protect ~finally:restore (fun () ->
     Unix.putenv name value;
     f ())
+;;
+
+let%test "with_env leaves an absent variable absent" =
+  let name = "AGENT_CORE_ENV_PARSE_ABSENT" in
+  Unix.unsetenv name;
+  with_env name "set" (fun () -> ());
+  Option.is_none (Sys.getenv_opt name)
 ;;

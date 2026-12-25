@@ -22,7 +22,9 @@ let executable () =
   | Some path -> Ok path
   | None ->
       Error
-        (Printf.sprintf "%s is not installed; run scripts/install-alphatex.sh"
+        (Printf.sprintf
+           "%s is not installed; in a masc source checkout of the server's version, \
+            run scripts/install-alphatex.sh"
            executable_name)
 
 let lane_executable ~base_path ~executable ~selected

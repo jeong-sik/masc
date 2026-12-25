@@ -3,8 +3,7 @@
     the process when they do not finish in time. *)
 
 type t
-(** One server's shutdown. Create it before the scheduler starts: what ends the
-    scheduler from inside is told apart by {!pending_signal} after it. *)
+(** One server's shutdown. *)
 
 val create : startup_config:Masc.Shutdown.config -> t
 (** [startup_config] is used when the settings read at the time of the signal
@@ -13,9 +12,6 @@ val create : startup_config:Masc.Shutdown.config -> t
 val install_signal_handlers : t -> unit
 (** SIGTERM and SIGINT mark the process as shutting down and leave the first
     signal for {!run_when_signalled}. *)
-
-val pending_signal : t -> Masc.Shutdown.signal option
-(** A signal that arrived and that {!run_when_signalled} has not taken. *)
 
 val run_when_signalled : t -> clock:_ Eio.Time.clock -> unit
 (** Waits for a signal, starts the watchdog and runs the phases. Returns when

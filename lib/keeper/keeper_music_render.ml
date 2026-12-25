@@ -184,7 +184,8 @@ let summary_of_stdout ~audio stdout =
         | true, Some player -> Ok { title; tracks; bars; player = Some player }
         | true, None ->
           unexpected
-            "it does not say what played the WAV; an operator updates it with \
+            "it does not say what played the WAV; an operator updates it from a \
+             masc source checkout of this server's version with \
              scripts/install-alphatex.sh")
      | _ -> unexpected "no integer tracks and bars")
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
@@ -469,7 +470,8 @@ let handle ~base_path ~keeper_name ~args =
          ~effect_disposition:Tool_result.Proven_pre_effect
          (error_output
             (Printf.sprintf
-               "%s is not on the server's PATH; an operator installs it with \
+               "%s is not on the server's PATH; an operator installs it from a \
+                masc source checkout of this server's version with \
                 scripts/install-alphatex.sh"
                executable_name))
      | Some executable ->

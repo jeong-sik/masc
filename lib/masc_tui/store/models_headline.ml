@@ -29,15 +29,40 @@ let halted settings =
         { urgent = true; says = Say.literal why };
       ]
 
+(* The steps with settings the server refuses, of those that are called: not of an
+   order nobody uses or of a job that is off. *)
+let misfits (settings : Wire_models.t) =
+  let of_list owner steps =
+    List.mapi (fun step (s : step) -> (s, Models_rows.Number { owner; step })) steps
+  in
+  List.concat
+    [
+      List.concat_map
+        (fun (o : order) -> of_list (In_order o.name) o.steps)
+        (Models_rows.orders settings).used;
+      List.concat_map
+        (fun (j : job) ->
+          if j.enabled then of_list (In_job j.name) (Models_edit.own_steps j) else [])
+        settings.jobs;
+      List.concat_map
+        (fun (m : media) -> of_list (In_seat m.seat) (Option.to_list m.step))
+        settings.media;
+    ]
+  |> List.filter_map (fun ((s : step), spot) ->
+         Option.map (fun _ -> spot) s.refusal)
+
+let undone settings = List.filter Models_rows.is_undone (Models_rows.jobs settings).asking
+
+(* Before the first order nobody has a model, and the list says that there is
+   none. *)
+let without_model (settings : Wire_models.t) =
+  if settings.orders = [] then [] else Models_rows.without_order settings
+
 let everybody (settings : Wire_models.t) =
   let on_order = List.filter (fun (k : keeper) -> Option.is_some k.order) settings.keepers in
   let counted is_one = List.length (List.filter is_one on_order) in
   let count = List.length on_order in
-  (* Before the first order nobody has a model, and the list says that there is
-     none. *)
-  let without_model =
-    if settings.orders = [] then 0 else List.length (Models_rows.without_order settings)
-  in
+  let without_model = List.length (without_model settings) in
   let comes_to which = counted (fun k -> Models_walk.outlook settings k = which) in
   let stuck = comes_to Stuck and unsure = comes_to Retried in
   let passed_on =
@@ -55,21 +80,7 @@ let everybody (settings : Wire_models.t) =
     in
     List.concat_map (fun (s : service) -> List.filter_map (wants s) s.accounts) settings.services
   in
-  (* Of the steps that are called: not those of an order nobody uses or of a job
-     that is off. *)
-  let misfits =
-    List.concat
-      [
-        List.concat_map (fun (o : order) -> o.steps) (Models_rows.orders settings).used;
-        List.concat_map
-          (fun (j : job) -> if j.enabled then Models_edit.own_steps j else [])
-          settings.jobs;
-        List.filter_map (fun (m : media) -> m.step) settings.media;
-      ]
-    |> List.filter (fun (s : step) -> Option.is_some s.refusal)
-    |> List.length
-  in
-  let undone = List.filter Models_rows.is_undone (Models_rows.jobs settings).asking in
+  let misfits = List.length (misfits settings) in
   let keepers = plural count "Keeper" "Keepers" in
   let runs = Option.is_none (Models_rows.halt settings) in
   let all =
@@ -136,7 +147,7 @@ let everybody (settings : Wire_models.t) =
       ]
   in
   let idle_jobs =
-    match List.length undone with
+    match List.length (undone settings) with
     | 0 -> []
     | _ when not runs -> []
     | idle ->
@@ -222,6 +233,27 @@ let everybody (settings : Wire_models.t) =
     [
       halted settings; all; cannot; no_model; may_not; later; idle_jobs; absent; login;
       key; keyless; refused; to_change;
+    ]
+
+let places (settings : Wire_models.t) =
+  let asks (s : service) (a : account) =
+    if Option.is_some (Models_standing.wants s a) || Models_standing.has_no_program a then
+      Some (Models_rows.Line (Account { service = s.name; account = a.name }))
+    else None
+  in
+  let of_work : Models_rows.work -> Models_rows.spot = function
+    | Internal job -> Line (Job job.name)
+    | Image_seat { seat; _ } -> Number { owner = In_seat seat; step = 0 }
+  in
+  let runs = Option.is_none (Models_rows.halt settings) in
+  List.concat
+    [
+      misfits settings;
+      (if without_model settings = [] then [] else [ Models_rows.Line Without_order ]);
+      List.concat_map
+        (fun (s : service) -> List.filter_map (asks s) s.accounts)
+        settings.services;
+      (if runs then List.map of_work (undone settings) else []);
     ]
 
 let stuck ~clock settings (order : order) =

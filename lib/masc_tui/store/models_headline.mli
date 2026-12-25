@@ -6,6 +6,9 @@ open Masc_tui_protocol
 
 val everybody : Wire_models.t -> Models_sentence.t list
 
+val places : Wire_models.t -> Models_rows.spot list
+(** The lines where a person does what {!everybody} asks for. *)
+
 val stuck : clock:Models_words.clock -> Wire_models.t -> Wire_models.order -> Say.t option
 (** Of an order nothing in it can answer. *)
 

@@ -85,6 +85,21 @@ let jump settings by t =
         ~some:(fun (_, index) -> at rows index t)
         (List.nth_opt starts next)
 
+let next settings spots t =
+  let rows = Models_rows.list { unused = true; off = true; quiet = true } settings in
+  let index row = List.find_index (Models_rows.equal row) rows in
+  let places =
+    List.filter_map (fun spot -> Option.bind (Models_rows.nearest rows spot) index) spots
+    |> List.sort_uniq Int.compare
+  in
+  let below =
+    Option.bind (Option.bind t.row index) (fun here ->
+        List.find_opt (fun place -> place > here) places)
+  in
+  let first = List.nth_opt places 0 in
+  Option.bind (if Option.is_some below then below else first) (List.nth_opt rows)
+  |> Option.fold ~none:t ~some:(fun row -> stand_on settings (Line row) t)
+
 let near settings t =
   match t.row with
   | Some _ as row -> row

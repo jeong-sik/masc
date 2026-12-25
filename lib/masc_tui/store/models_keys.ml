@@ -120,9 +120,16 @@ let anywhere (store : Models_store.t) (settings : Wire_models.t) =
     | None -> []
     | Some _ -> [ Models_line_keys.another_line ]
   in
+  (* The line on top says how many there are, and this goes to them. *)
+  let asked_for =
+    match Models_headline.places settings with
+    | [] -> []
+    | _ :: _ as places ->
+        [ on "f" ~ko:"조치할 곳으로" ~en:"What needs you" (quiet (Models_store.next places)) ]
+  in
   (* A narrow screen has no room for the last ones, so first comes how to get
      about. *)
-  lines @ (part :: undo store) @ (connect :: new_order :: keepers)
+  lines @ (part :: asked_for) @ undo store @ (connect :: new_order :: keepers)
 
 type all = { on_line : Models_binding.t list; on_screen : Models_binding.t list }
 

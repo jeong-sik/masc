@@ -360,6 +360,33 @@ let test_down_reaches_every_line () =
   let first, _ = press [ plain Home ] middle in
   Alcotest.(check int) "and Home to the first" 0 first.place.index
 
+let test_one_key_goes_to_what_needs_a_person () =
+  let settings = Fixture.settings in
+  let asking (row : Models_rows.t option) =
+    match row with
+    | Some (Account { service; account }) ->
+        let of_name name (s : service) = String.equal s.name name in
+        let service = List.find (of_name service) settings.services in
+        let is_it (a : account) = String.equal a.name account in
+        Option.is_some (Models_standing.wants service (List.find is_it service.accounts))
+    | Some _ | None -> false
+  in
+  let store, requests = press (letters "f") (opened settings) in
+  Alcotest.(check bool) "to the account that has to sign in again" true
+    (asking store.place.row);
+  Alcotest.check sent "and nothing is changed by it" [] requests;
+  let around, _ = press (letters "f") store in
+  Alcotest.(check bool) "around to the same one, as there is no other" true
+    (around.place.row = store.place.row);
+  let folded =
+    let off (s : service) = List.for_all (fun (a : account) -> not a.enabled) s.accounts in
+    List.find off settings.services
+  in
+  let away = List.hd folded.accounts in
+  let place : Models_rows.t = Account { service = folded.name; account = away.name } in
+  Alcotest.(check bool) "one that is folded away is unfolded" true
+    ((Models_store.next [ Line place ] store).place.row = Some place)
+
 (* The settings after the step was taken out of the order. *)
 let without_step (settings : Wire_models.t) name step =
   let orders =
@@ -484,6 +511,7 @@ let () =
         [
           case "a change that was not saved" test_a_change_that_was_not_saved_waits_for_one_key;
           case "every line" test_down_reaches_every_line;
+          case "what needs a person" test_one_key_goes_to_what_needs_a_person;
           case "the last step, taken out twice" test_the_last_step_taken_out_twice;
           case "a step somebody else took out" test_a_step_somebody_else_took_out;
           case "two steps with one model" test_the_other_step_with_the_same_model;

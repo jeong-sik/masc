@@ -553,6 +553,7 @@ Six 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
    | Key | Action |
    |---|---|
    | `Tab` / `Shift+Tab` | Go to the next / previous part |
+   | `f` | Go to the next line that needs you: an account to sign in to, a key to replace, a job nobody does |
    | `Enter` | Change the selected model, or open the settings of the order, account or job |
    | `+` | Add a model after the last one |
    | `<` / `>` | Move the model or the account earlier / later |

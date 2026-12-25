@@ -57,10 +57,6 @@ module Rest = struct
     [
       { operation = "masc_status"; auth_mode = Conditional_bearer;
         routes = [ (GET, "/api/v1/status") ] };
-      { operation = "masc_tasks"; auth_mode = Conditional_bearer;
-        routes = [ (GET, "/api/v1/tasks") ] };
-      { operation = "masc_messages"; auth_mode = Conditional_bearer;
-        routes = [ (GET, "/api/v1/messages") ] };
       { operation = "masc_operator_digest"; auth_mode = Conditional_bearer;
         routes = [ (GET, "/api/v1/operator/digest") ] };
       { operation = "masc_operator_action"; auth_mode = Bearer_required;
@@ -69,8 +65,6 @@ module Rest = struct
         routes = [ (POST, "/api/v1/operator/confirm") ] };
       { operation = "masc_broadcast"; auth_mode = Bearer_required;
         routes = [ (POST, "/api/v1/broadcast") ] };
-      { operation = "masc_agent_card"; auth_mode = Conditional_bearer;
-        routes = [ (GET, "/.well-known/agent.json") ] };
     ]
 
   let rest_binding_of_operation name =
@@ -147,7 +141,6 @@ module Rest = struct
       ( "tasks",
         [
           "masc_status";
-          "masc_tasks";
           "masc_add_task";
           "masc_batch_add_tasks";
           "masc_transition";

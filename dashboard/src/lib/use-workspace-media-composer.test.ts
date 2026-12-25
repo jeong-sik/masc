@@ -139,12 +139,6 @@ describe('useWorkspaceMediaComposer', () => {
       if (url === '/api/v1/attachments' && init?.method === 'POST') {
         return makeAttachmentUploadResponse(VALID_SHA, 'task-shot.png')
       }
-      if (url.includes('/api/v1/tasks')) {
-        return new Response(JSON.stringify({ tasks: [], count: 0 }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        })
-      }
       return new Response(JSON.stringify({ goals: [], count: 0 }), {
         status: 200,
         headers: { 'Content-Type': 'application/json' },

@@ -87,8 +87,6 @@ Required thresholds:
 | established MCP JSON-RPC P95 | < 300 ms |
 | established MCP JSON-RPC P99 | < 800 ms |
 | REST `/api/v1/status` P95 | < 150 ms |
-| REST `/api/v1/tasks?limit=50` P95 | < 250 ms |
-| REST `/api/v1/messages?limit=20` P95 | < 250 ms |
 | SSE connection success | < 1 second |
 | SSE delivery P95 | < 500 ms |
 | SSE reconnect/drop count | < 3 per 5 minutes |

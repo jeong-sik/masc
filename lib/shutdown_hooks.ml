@@ -81,7 +81,6 @@ let run_all () =
   else
     Log.Server.warn "[Shutdown] registered hooks finished with %d failures (%.2fs)"
       failed_hooks registered_elapsed_s;
-  (* Clear transient A2A state to free memory *)
   (* Clear session identity caches *)
   Client_registry_eio.clear_all ();
   (* Best-effort cleanup of transient files under <base>/.masc/tmp/.

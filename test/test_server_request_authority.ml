@@ -361,8 +361,6 @@ let authority_projection_routes =
   ; "/dashboard"
   ; "/dashboard/keepers"
   ; "/api/v1/openapi.json"
-  ; "/.well-known/agent.json"
-  ; "/.well-known/agent-card.json"
   ; "/health"
   ]
 ;;

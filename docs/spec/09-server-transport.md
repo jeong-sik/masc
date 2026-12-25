@@ -325,7 +325,7 @@ trust_class)`를 함께 보존한다. HTTP/2는 `:authority`만 authority 원천
 `OPTIONS *`는 일반 missing authority와 합치지 않고 지원하지 않는 request
 target으로 명시적으로 거부한다.
 
-Auth/CORS, redirect, OpenAPI, agent-card, discovery/runtime projection은 이
+Auth/CORS, redirect, OpenAPI, discovery/runtime projection은 이
 typed authority만 소비한다. downstream에서 raw `Host`/`:authority`를 다시
 고르거나 설정 host로 fallback하는 경로는 두지 않는다.
 
@@ -426,7 +426,7 @@ credential 을 확인하므로 다른 요청처럼 센다
 
 | 그룹 | Prefix | 모듈 | 예시 경로 |
 |------|--------|------|----------|
-| Frontend | `/`, `/health` | `_frontend` | `GET /health`, `GET /.well-known/agent.json` |
+| Frontend | `/`, `/health` | `_frontend` | `GET /health`, `GET /api/v1/openapi.json` |
 | Dashboard | `/api/v1/dashboard/*` | `_dashboard` | `GET /api/v1/dashboard/transport-health` |
 | Workspace | `/api/v1/workspace/*`, `/api/v1/git/*` | `_workspace` | `GET /api/v1/workspace/children` |
 | Provider Runs | `/api/v1/providers`, `/api/v1/models/*` | `_provider_runs` | `GET /api/v1/providers` |

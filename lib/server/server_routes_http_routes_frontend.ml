@@ -6,7 +6,6 @@ open Server_voice_config
 
 module Http = Http_server_eio
 module Common = Server_routes_http_common
-module Runtime = Server_routes_http_runtime
 
 let respond_redirect = Server_canonical_host.respond_redirect
 let canonical_loopback_location = Server_canonical_host.canonical_loopback_location
@@ -41,16 +40,6 @@ let add_routes router =
      constant: it reads no state. *)
   |> Server_route.Serving.get Server_route.Always_public Server_health_paths.liveness liveness_handler
   |> Server_route.get Server_route.Always_public Server_health_paths.readiness readiness_handler
-  |> Server_route.get Server_route.Ready_read_signed_in "/.well-known/agent.json" (fun _state req reqd ->
-         let request_authority = Server_request_authority.current_exn () in
-         Http.Response.json_value
-           (Runtime.agent_card_json ~request_authority req)
-           reqd)
-  |> Server_route.get Server_route.Ready_read_signed_in "/.well-known/agent-card.json" (fun _state req reqd ->
-         let request_authority = Server_request_authority.current_exn () in
-         Http.Response.json_value
-           (Runtime.agent_card_json ~request_authority req)
-           reqd)
   |> Server_route.get (Server_route.Self_authenticated Route_access.Mcp_transport) "/ag-ui/events" handle_ag_ui_events
   |> Server_route.get (Server_route.Self_authenticated Route_access.Mcp_transport) Server_auth.presence_events_path handle_presence_events
   |> Server_route.get Server_route.Ready_read_anyone "/favicon.ico" (fun _state req reqd ->

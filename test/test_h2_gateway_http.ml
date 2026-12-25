@@ -126,14 +126,12 @@ let test_upgrade_only_lsp_route_is_unavailable_on_h2 () =
    Auth_gate RBAC on HTTP/2 as on HTTP/1.1. *)
 let test_public_read_follows_the_router () =
   with_gateway ~make_routes:production (fun ~player ~reader client ->
-    check int "agent card requires a credential" 401
-      (status ~meth:`GET client "/.well-known/agent.json");
-    check int "agent-card.json requires a credential" 401
-      (status ~meth:`GET client "/.well-known/agent-card.json");
-    check int "agent card admits Worker reader" 200
-      (status ~token:reader ~meth:`GET client "/.well-known/agent.json");
-    check int "agent card denies Player" 403
-      (status ~token:player ~meth:`GET client "/.well-known/agent.json");
+    check int "the OpenAPI document requires a credential" 401
+      (status ~meth:`GET client "/api/v1/openapi.json");
+    check int "it admits a Worker reader" 200
+      (status ~token:reader ~meth:`GET client "/api/v1/openapi.json");
+    check int "it denies a Player" 403
+      (status ~token:player ~meth:`GET client "/api/v1/openapi.json");
     check int "a route that is Always_public stays open" 200
       (status ~meth:`GET client "/health"))
 

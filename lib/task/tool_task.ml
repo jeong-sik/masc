@@ -191,7 +191,6 @@ let handle_transition ~tool_name ~start_time ctx args =
            | Masc_domain.Task_error.TransitionRejected _
            | Masc_domain.Task_error.VerificationSuperseded _ )
        | Masc_domain.Agent _ | Masc_domain.Auth _ | Masc_domain.System _ ) -> ());
-  (* Notify A2A subscribers on successful transition *)
   (match result with
    | Ok _ ->
         (* Notification harness: push task transition to all active sessions *)

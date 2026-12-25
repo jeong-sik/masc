@@ -53,16 +53,11 @@ let test_advertised_base_url_uses_typed_trusted_scheme () =
       | Server_request_authority.Untrusted ) ->
       fail "expected valid authority"
   in
-  check string "trusted HTTPS base" "https://masc.example.com"
-    (Server_routes_http_runtime.advertised_base_url
-       ~request_authority
-       request);
   with_env "MASC_HTTP_PORT" (Some "9000") (fun () ->
-      let host, port =
-        Server_routes_http_runtime.advertised_host_port ~request_authority
-      in
-      check string "typed authority host" "masc.example.com" host;
-      check int "typed HTTPS default port" 443 port)
+      check string "trusted HTTPS base" "https://masc.example.com"
+        (Server_routes_http_runtime.advertised_base_url
+           ~request_authority
+           request))
 
 let test_explicit_base_url_opt_never_derives_from_bind_env () =
   Masc_test_deps.with_http_base_url None (fun () ->

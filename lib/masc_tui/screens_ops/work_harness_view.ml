@@ -9,16 +9,7 @@ let render_harness ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
   else
     let theme = Ops_common.theme_of_model model in
     let bp = Ops_common.layout_bp model in
-    let left_rect, right_rect =
-      if Model.is_zoomed_active model then
-        (Rect.empty, rect)
-      else
-        let left_ratio =
-          Sidebar_layout.effective_split_ratio_for_width ~total_w:rect.w ~base:0.48 model
-        in
-        Layout.adaptive_split_2 ~stack_on_compact:true ~left_ratio
-          ~top_ratio:0.48 bp rect
-    in
+    let left_rect, right_rect = Work_panes.harness ~bp rect model in
     let hh_opt = Observed.to_option model.work.harness_health in
     let status_badge =
       let badge glyph tone text : Card.badge option =

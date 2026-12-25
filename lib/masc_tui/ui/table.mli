@@ -60,14 +60,10 @@ type layout_result = {
 
 val text_cell : ?fg:Color.t -> ?attrs:Attr.t -> string -> cell_content
 
-val resolve_columns :
-  ?col_gap:int ->
-  avail_w:int ->
-  column list ->
-  (column * int) list * column list
-(** Compute [(visible_with_widths, dropped_columns)] for [avail_w] (including
-    the 2-cell selection gutter, 1-cell right breathing margin when [avail_w >= 20],
-    and column gaps defaulting to [2] when [avail_w >= 52] or [1] otherwise). *)
+val data_rows :
+  ?col_gap:int -> ?header_separator:bool -> rect:Rect.t -> column list -> int
+(** How many rows of data {!draw} has room for in [rect]. The columns count: a
+    table that has to drop one says so in its last row. *)
 
 val compute_viewport :
   total_rows:int ->

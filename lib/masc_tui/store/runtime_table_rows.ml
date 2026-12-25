@@ -1,19 +1,10 @@
 open Masc_tui_core
 
-let table_data_rows ~bp ~(rect : Rect.t) (columns : Masc_tui_ui.Table.column list) =
-  if rect.w <= 0 || rect.h <= 0 then 1
-  else
-    let col_gap = Masc_tui_ui.Layout.table_col_gap bp in
-    let _, dropped = Masc_tui_ui.Table.resolve_columns ~col_gap ~avail_w:rect.w columns in
-    let has_hidden_notice = dropped <> [] && rect.h >= 3 in
-    let header_rows = if rect.h >= 2 then 1 else 0 in
-    let footer_rows = if has_hidden_notice then 1 else 0 in
-    let sep_rows =
-      if header_rows = 1 && rect.h - header_rows - footer_rows >= 3
-      then 1
-      else 0
-    in
-    max 1 (rect.h - header_rows - sep_rows - footer_rows)
+let table_data_rows ~bp ~rect columns =
+  max 1
+    (Masc_tui_ui.Table.data_rows
+       ~col_gap:(Masc_tui_ui.Layout.table_col_gap bp)
+       ~rect columns)
 
 let column ~id ~priority ~min_width ?max_width ~weight ~align () : Masc_tui_ui.Table.column =
   { id; header = Say.literal id; priority; min_width; max_width; weight; align }

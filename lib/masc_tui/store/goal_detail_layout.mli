@@ -1,0 +1,67 @@
+(** Which rows of the Goal detail card hold what, from the top down.
+
+    The card draws from this and its scroll ends by it. *)
+
+open Masc_tui_core
+open Masc_tui_protocol
+
+type hold = {
+  glyph : Glyph.t;
+  tone : Theme.status_token;
+  label : Say.t;
+}
+
+val stage_of_phase : Wire_goals.goal_phase -> int * hold option
+(** The step of the pipeline a Goal is at, and why it stays there. *)
+
+val stepper_rows : Wire_goals.goal_phase -> int
+(** One, and another for why it stays there. *)
+
+type gauge = {
+  gauge_rect : Rect.t;
+  done_count : int;
+  total : int;
+  observed_at : Clock.Mono.t;
+}
+
+type section = {
+  heading : Rect.t;  (** Empty when the section is too short for one. *)
+  body : Rect.t;
+}
+
+type proof =
+  | Rejected of Wire_verification.verification_request
+  | Submitted of Wire_verification.verification_request
+
+type t = {
+  content : Rect.t;
+  title : Rect.t;  (** Two rows for the title band, or one for the criterion. *)
+  stepper : Rect.t;
+  gauge : gauge option;
+  note : (Rect.t * string) option;
+  warnings : Rect.t;
+  criteria : section;
+  criteria_markdown : string;
+  proof : (proof * section) option;
+  actions : Rect.t;  (** The keys in the last row, under a rule if there are two. *)
+}
+
+val link_warnings : Model.t -> int * int
+(** How many Tasks have no Goal, and how many Candle payouts could not be
+    attributed. *)
+
+val of_goal :
+  bp:Masc_tui_ui.Layout.breakpoint ->
+  warn_links:bool ->
+  linked:Wire_tasks.task list ->
+  verifications:Wire_verification.verification_request list ->
+  Rect.t ->
+  Model.t ->
+  Wire_goals.goal ->
+  t
+(** The rect is the inside of the card. [linked] and [verifications] are the
+    Goal's own. [warn_links] when nothing else on the screen shows
+    {!link_warnings}. *)
+
+val max_scroll : theme:Theme.t -> lang:Say.lang -> t -> int
+(** The criteria and a rejection scroll together, so the longer one decides. *)

@@ -125,9 +125,41 @@ let resolve_columns_with_gap ?col_gap ~avail_w columns =
     let widths = Layout.allocate ~total:content_w ~gap constraints in
     (gap, List.combine visible widths, dropped)
 
-let resolve_columns ?col_gap ~avail_w columns =
-  let _, visible, dropped = resolve_columns_with_gap ?col_gap ~avail_w columns in
-  (visible, dropped)
+(* The rows that are not data: the header, the rule under it and, when a column
+   had no room, the notice that says so. *)
+type frame = {
+  gap : int;
+  shown : (column * int) list;
+  dropped : column list;
+  header_rows : int;
+  sep_rows : int;
+  data_rows : int;
+  notice_rows : int;
+}
+
+let frame ?col_gap ~header_separator ~(rect : Rect.t) columns =
+  let gap, shown, dropped =
+    resolve_columns_with_gap ?col_gap ~avail_w:rect.w columns
+  in
+  let notice_rows = if dropped <> [] && rect.h >= 3 then 1 else 0 in
+  let header_rows = if rect.h >= 2 then 1 else 0 in
+  let below_header = rect.h - header_rows - notice_rows in
+  let sep_rows =
+    if header_separator && header_rows = 1 && below_header >= 3 then 1 else 0
+  in
+  {
+    gap;
+    shown;
+    dropped;
+    header_rows;
+    sep_rows;
+    data_rows = Int.max 0 (below_header - sep_rows);
+    notice_rows;
+  }
+
+let data_rows ?col_gap ?(header_separator = true) ~(rect : Rect.t) columns =
+  if Rect.is_empty rect then 0
+  else (frame ?col_gap ~header_separator ~rect columns).data_rows
 
 let compute_viewport ~total_rows ~viewport_rows ~scroll ~selected =
   if total_rows <= 0 || viewport_rows <= 0 then (0, false)
@@ -178,20 +210,16 @@ let draw_virtual grid ~(rect : Rect.t) ~(theme : Theme.t)
       selected_visible = false;
     }
   else
-    let gap, visible_columns, dropped_columns =
-      resolve_columns_with_gap ?col_gap ~avail_w:rect.w columns
-    in
-    let has_hidden_notice = dropped_columns <> [] && rect.h >= 3 in
-    let header_rows = if rect.h >= 2 then 1 else 0 in
-    let footer_rows = if has_hidden_notice then 1 else 0 in
-    let sep_rows =
-      if header_separator && header_rows = 1
-         && rect.h - header_rows - footer_rows >= 3
-      then 1
-      else 0
-    in
-    let viewport_rows =
-      Int.max 0 (rect.h - header_rows - sep_rows - footer_rows)
+    let {
+      gap;
+      shown = visible_columns;
+      dropped = dropped_columns;
+      header_rows;
+      sep_rows;
+      data_rows = viewport_rows;
+      notice_rows;
+    } =
+      frame ?col_gap ~header_separator ~rect columns
     in
     let viewport_start, selected_visible =
       compute_viewport ~total_rows ~viewport_rows ~scroll ~selected
@@ -408,7 +436,7 @@ let draw_virtual grid ~(rect : Rect.t) ~(theme : Theme.t)
                 (Grapheme.truncate_to_width ~max_width:avail
                    (Say.resolve lang lbl)))
      | Some _ | None -> ());
-    if has_hidden_notice then begin
+    if notice_rows = 1 then begin
       let py = Rect.bottom rect - 1 in
       let dropped_count = List.length dropped_columns in
       let names =

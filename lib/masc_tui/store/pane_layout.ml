@@ -117,9 +117,7 @@ let body_rect m =
       ~h:body_h
   else Rect.make ~x:margin ~y:top_h ~w:full_w ~h:body_h
 
-let work_pipeline_has_linked_card m =
-  (not (Model.is_zoomed_active m))
-  && inner_body_width m >= 96 && inner_body_height m >= 15
+let work_pipeline_has_linked_card m = Work_panes.has_linked_card (body_rect m) m
 
 let work_pipeline_verifs_visible m =
   work_pipeline_has_linked_card m
@@ -630,84 +628,8 @@ let pane_rects m =
               let c_r, g_r = split_v_fixed ~gap:gap_v rem1 c_h in
               if has_attn then [ a_r; c_r; g_r; right_col ]
               else [ c_r; g_r; right_col ]
-        | Nav.Work -> (
-            match m.Model.work.active_tab with
-            | Nav.Work_pipeline ->
-                let body =
-                  Rect.make ~x:br.x ~y:(br.y + 1) ~w:br.w ~h:(max 0 (br.h - 1))
-                in
-                let left_ratio =
-                  Sidebar_layout.effective_split_ratio_for_width ~total_w:body.w ~base:0.46 m
-                in
-                let l, r = split2 ~left_ratio ~top_ratio:0.52 body in
-                if work_pipeline_has_linked_card m then
-                  let l_top, l_bot = split_v_ratio ~gap:gap_v l 0.54 in
-                  [ l_top; l_bot; r ]
-                else [ l; r ]
-            | Nav.Work_tasks ->
-                let body =
-                  Rect.make ~x:br.x ~y:(br.y + 1) ~w:br.w ~h:(max 0 (br.h - 1))
-                in
-                let a, b =
-                  if body.w >= 96 then
-                    let ratio =
-                      Sidebar_layout.effective_split_ratio_for_width ~total_w:body.w ~base:0.54 m
-                    in
-                    split_h_ratio ~gap:gap_h body ratio
-                  else split_v_ratio ~gap:gap_v body 0.52
-                in
-                [ a; b ]
-            | Nav.Work_schedules ->
-                let a, b =
-                  if br.w >= 96 then
-                    let ratio =
-                      Sidebar_layout.effective_split_ratio_for_width ~total_w:br.w ~base:0.60 m
-                    in
-                    split_h_ratio ~gap:gap_h br ratio
-                  else split_v_ratio ~gap:gap_v br 0.58
-                in
-                [ a; b ]
-            | Nav.Work_inbox ->
-                let base_ratio =
-                  match m.Model.work.inbox_subview with
-                  | Work_store.Inbox_rules -> 0.56
-                  | Work_store.Inbox_history -> 0.42
-                  | Work_store.Inbox_queue ->
-                      if
-                        Option.is_some
-                          (Attention.current_filtered_item
-                             ~query:m.Model.work.filter_query m.Model.attention)
-                      then 0.42
-                      else 0.56
-                in
-                let left_ratio =
-                  Sidebar_layout.effective_split_ratio_for_width ~total_w:br.w ~base:base_ratio m
-                in
-                let a, b = split2 ~left_ratio ~top_ratio:0.45 br in
-                [ a; b ]
-            | Nav.Work_candle_scorecard ->
-                let kpi_h = if br.h >= 22 then 5 else 0 in
-                let main_r =
-                  Rect.make ~x:br.x ~y:(br.y + kpi_h) ~w:br.w
-                    ~h:(max 0 (br.h - kpi_h))
-                in
-                let left_r =
-                  if main_r.w >= 96 then
-                    let ratio =
-                      Sidebar_layout.effective_split_ratio_for_width ~total_w:main_r.w
-                        ~base:0.56 m
-                    in
-                    fst (split_h_ratio ~gap:gap_h main_r ratio)
-                  else main_r
-                in
-                let bal_r, ev_r = split_v_ratio ~gap:gap_v left_r 0.54 in
-                [ bal_r; ev_r ]
-            | Nav.Work_harness ->
-                let left_ratio =
-                  Sidebar_layout.effective_split_ratio_for_width ~total_w:br.w ~base:0.48 m
-                in
-                let a, b = split2 ~left_ratio ~top_ratio:0.48 br in
-                [ a; b ])
+        | Nav.Work ->
+            Work_panes.in_focus_order ~bp:(layout_breakpoint m) br m
         | Nav.Knowledge ->
             let base, min_ratio, max_ratio, top_ratio =
               match m.Model.knowledge.active_tab with

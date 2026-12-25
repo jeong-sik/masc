@@ -60,6 +60,19 @@ let move_inbox ~delta ~pane_index ~viewport_rows ~zoomed_work (m : Model.t) =
   else
     ({ m with work = move_selection ~pane_index:0 ~viewport_rows ~delta m }, [])
 
+(* The JSON card takes the place of the detail beside a list. *)
+let scroll_detail_json ~delta ~panes ~json (m : Model.t) =
+  let max_scroll =
+    match json with
+    | None -> 0
+    | Some json ->
+        let bp = Surface_frame.ui_bp m in
+        let detail : Rect.t = panes ~bp (Surface_frame.ui_body_rect m) m in
+        if Rect.is_empty detail then 0
+        else Update_nav_scroll_limits.json_card_max_scroll ~bp ~max_depth:4 detail json
+  in
+  Nav_scroll.json_card ~max_scroll ~delta m
+
 let move_task_dive ~delta ~pane_index (m : Model.t) =
   if Option.equal Int.equal (Pane_layout.dive_work_json_pane_index m) (Some pane_index)
   then
@@ -98,44 +111,12 @@ let move_task_dive ~delta ~pane_index (m : Model.t) =
         in
         ({ m with work }, [])
 
-let scroll_task_json ~delta (m : Model.t) =
-  let max_scroll =
-    match Work_store.selected_task m.work with
-    | None -> 0
-    | Some tk ->
-        let bp = Surface_frame.ui_bp m in
-        let br = Surface_frame.ui_body_rect m in
-        let _, body_r = Rect.split_v br ~top_h:1 in
-        let detail_r =
-          if body_r.w >= 96 then
-            let ratio =
-              Sidebar_layout.effective_split_ratio_for_width ~total_w:body_r.w ~base:0.54 m
-            in
-            match
-              Masc_tui_ui.Layout.split_h_bp bp body_r
-                [ Masc_tui_ui.Layout.Ratio ratio; Masc_tui_ui.Layout.Flex 1 ]
-            with
-            | [ _; r ] -> r
-            | _ -> Rect.empty
-          else
-            match
-              Masc_tui_ui.Layout.split_v_bp bp body_r
-                [ Masc_tui_ui.Layout.Ratio 0.52; Masc_tui_ui.Layout.Flex 1 ]
-            with
-            | [ _; b ] -> b
-            | _ -> Rect.empty
-        in
-        if Rect.is_empty detail_r then 0
-        else
-          Update_nav_scroll_limits.json_card_max_scroll ~bp ~max_depth:4 detail_r
-            (Work_dive_content.json_of_task tk)
-  in
-  Nav_scroll.json_card ~max_scroll ~delta m
-
 let move_tasks ~delta ~pane_index ~viewport_rows (m : Model.t) =
   if Pane_layout.is_work_task_zoomed m then move_task_dive ~delta ~pane_index m
   else if m.infra.show_raw_json && pane_index = 1 then
-    scroll_task_json ~delta m
+    scroll_detail_json ~delta m
+      ~panes:(fun ~bp rect m -> (Work_panes.tasks ~bp rect m).detail)
+      ~json:(Option.map Work_dive_content.json_of_task (Work_store.selected_task m.work))
   else
     let work = move_selection ~pane_index ~viewport_rows ~delta m in
     let nav =
@@ -198,47 +179,6 @@ let move_goal_dive ~delta ~pane_index ~viewport_rows (m : Model.t) =
         in
         ({ m with work }, [])
 
-let scroll_goal_json ~delta (m : Model.t) =
-  let max_scroll =
-    match Work_store.selected_goal m.work with
-    | None -> 0
-    | Some g ->
-        let bp = Surface_frame.ui_bp m in
-        let br = Surface_frame.ui_body_rect m in
-        let right_r =
-          if br.w >= 96 then
-            let ratio =
-              Sidebar_layout.effective_split_ratio_for_width ~total_w:br.w ~base:0.46 m
-            in
-            match
-              Masc_tui_ui.Layout.split_h_bp bp br
-                [ Masc_tui_ui.Layout.Ratio ratio; Masc_tui_ui.Layout.Flex 1 ]
-            with
-            | [ _; r ] -> r
-            | _ -> Rect.empty
-          else
-            let goals_n = List.length (Work_store.filtered_goals m.work) in
-            let top_h =
-              min
-                (max 5 (br.h / 2))
-                (Masc_tui_ui.Layout.adaptive_list_height
-                   ~items:goals_n ~overhead:4 ~min_h:5
-                   ~max_h:10 ())
-            in
-            match
-              Masc_tui_ui.Layout.split_v_bp bp br
-                [ Masc_tui_ui.Layout.Fixed top_h; Masc_tui_ui.Layout.Flex 1 ]
-            with
-            | [ _; b ] -> b
-            | _ -> Rect.empty
-        in
-        if Rect.is_empty right_r then 0
-        else
-          Update_nav_scroll_limits.json_card_max_scroll ~bp ~max_depth:4
-            right_r (Work_dive_content.json_of_goal g)
-  in
-  Nav_scroll.json_card ~max_scroll ~delta m
-
 let move_pipeline ~delta ~pane_index ~viewport_rows (m : Model.t) =
   if Pane_layout.is_work_goal_zoomed m then move_goal_dive ~delta ~pane_index ~viewport_rows m
   else
@@ -248,7 +188,9 @@ let move_pipeline ~delta ~pane_index ~viewport_rows (m : Model.t) =
       || (pane_index = 1 && not has_linked_card)
     in
     if m.infra.show_raw_json && is_detail then
-      scroll_goal_json ~delta m
+      scroll_detail_json ~delta m
+        ~panes:(fun ~bp rect m -> (Work_panes.goals ~bp rect m).detail)
+        ~json:(Option.map Work_dive_content.json_of_goal (Work_store.selected_goal m.work))
     else
       let work = move_selection ~has_linked_card ~pane_index ~viewport_rows ~delta m in
       let nav =

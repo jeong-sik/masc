@@ -9,7 +9,9 @@ val select_standalone : unit -> (Llm_provider.Catalog_snapshot.t, string) result
 (** The published catalog. An [Error] says the built-in catalog did not load. *)
 
 val init_standalone : config_path:string -> (unit, string) result
-(** Check the catalog, then {!Runtime.init_default}. *)
+(** Check the catalog, then come up on the file as the server does
+    ({!Runtime.init_default_degraded_report}): a probe measures what the server
+    would get. The log names what is gone past. *)
 
 val load_standalone_config_observation :
   runtime_config_path:string -> (Runtime_config_projection.config_observation, string) result

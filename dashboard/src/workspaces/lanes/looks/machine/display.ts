@@ -8,7 +8,7 @@ import type { Candle } from '../candle'
 import type { Thing } from '../look'
 import { DAY_SLOTS, isGone, type LanesScene, type SceneFlow, type SceneKeeper } from '../scene'
 import { drawCreature, drawSmall } from './creature'
-import { penAt, wordDots, type Dots, type FontOf } from './dots'
+import { digitsWide, penAt, wordDots, type Dots, type FontOf } from './dots'
 import { KOREAN, clamp, type Rect } from './type'
 
 /** CSS pixels of one dot. */
@@ -96,14 +96,14 @@ export interface Talk {
 const waxOf = (k: SceneKeeper | undefined, unix: number): number => k?.turnStartedAt == null ? 1 : 1 - clamp(0, (unix - k.turnStartedAt) / BURNS_SEC, 1)
 const two = (n: number): string => String(n).padStart(2, '0')
 
-/** The largest of these sizes in which the words fit, cut with an ellipsis when none does. */
-function sayFitting(dots: Dots, text: string, x: number, y: number, room: number, sizes: readonly number[], font: FontOf): number {
-  const size = sizes.find((s) => wordDots(text, s, font).w <= room)
-  if (size !== undefined) return dots.say(text, x, y, size, font)
-  const last = sizes.at(-1) ?? 14, letters = [...text]
+/** The largest of these sizes in which the words fit, cut with an ellipsis when none does. What stands before and after them is never cut. */
+function sayFitting(dots: Dots, text: string, x: number, y: number, room: number, sizes: readonly number[], font: FontOf, before = '', after = ''): number {
+  const whole = before + text + after, size = sizes.find((s) => wordDots(whole, s, font).w <= room)
+  if (size !== undefined) return dots.say(whole, x, y, size, font)
+  const last = sizes.at(-1) ?? 14, letters = [...text], cut = (most: number) => `${before}${letters.slice(0, most).join('').trimEnd()}…${after}`
   let low = 0, high = letters.length
-  while (low < high) { const mid = Math.ceil((low + high) / 2); if (wordDots(`${letters.slice(0, mid).join('')}…`, last, font).w <= room) low = mid; else high = mid - 1 }
-  return dots.say(`${letters.slice(0, low).join('').trimEnd()}…`, x, y, last, font)
+  while (low < high) { const mid = Math.ceil((low + high) / 2); if (wordDots(cut(mid), last, font).w <= room) low = mid; else high = mid - 1 }
+  return dots.say(cut(low), x, y, last, font)
 }
 
 function bars(dots: Dots, day: readonly (number | null)[], x: number, foot: number, high: number, w: number): void {
@@ -116,25 +116,31 @@ function bars(dots: Dots, day: readonly (number | null)[], x: number, foot: numb
   })
 }
 
+/** The line at the top: its words, and numbers in digits. */
+interface Line { readonly size: number; readonly w: number; readonly parts: readonly { readonly text: string; readonly digits?: true; readonly after: number }[] }
+const THICK = 4
+const lineWide = ({ size, w, parts }: Line): number => parts.reduce((all, { text, digits, after }) => all + after + (digits ? digitsWide(text, w, THICK) : wordDots(text, size, PLAIN).w), 0)
+
 function idleScreen(dots: Dots, { scene, seats, unix, tick, candle }: Talk): void {
-  const { across, down } = dots, roomy = across >= 340, high = down >= 58 ? 21 : 18, size = roomy ? 16 : 14, w = roomy ? 13 : 11, foot = 2 + high - 2
+  const { across, down } = dots, roomy = across >= 340, high = down >= 58 ? 21 : 18, foot = high
   const works = scene.keepers.filter(turning).length, unseen = scene.keepers.filter((k) => k.activity === 'unobserved').length, owed = sumOf(scene.keepers.map((k) => k.backlog))
   // Who is down was read. When nothing else was, nobody can say how many work.
   const blind = unseen > 0 && scene.keepers.every((k) => k.activity === 'unobserved' || k.activity === 'down')
+  const lineIn = (size: number, w: number, gap: number, end: string): Line => ({ size, w, parts: blind ? [{ text: `${scene.keepers.length}명이 일하는지 모릅니다`, after: 0 }] : [
+    { text: String(works), digits: true, after: 4 }, { text: `/${scene.keepers.length - unseen}명${end}`, after: gap },
+    ...unseen > 0 ? [{ text: `${unseen}명 모름`, after: gap }] : [],
+    ...owed === null ? [] : [{ text: '밀린 일', after: 5 }, { text: String(owed.n), digits: true as const, after: 2 }, ...owed.least ? [{ text: '+', after: 0 }] : []],
+  ] })
+  const at = new Date(unix * 1000), time = `${two(at.getHours())}:${two(at.getMinutes())}`, tw = roomy ? 11 : 9, clock = across - 3 - digitsWide(time, tw, 3)
+  const small = lineIn(14, 11, 9, '이 일합니다'), beside = [...roomy ? [lineIn(16, 13, 16, '이 일합니다')] : [], small].find((line) => 3 + lineWide(line) + 9 <= clock)
+  // Where the line needs the room of the time, the time goes: the round clock on the desk tells it too.
+  const line = beside ?? (3 + lineWide(small) <= across ? small : lineIn(14, 11, 9, ''))
   let x = 3
-  if (blind) x += dots.say(`${scene.keepers.length}명이 일하는지 모릅니다`, x + 1, foot, size, PLAIN)
-  else {
-    x = dots.digits(String(works), x, 2, w, high, 4) + 4
-    x += dots.say(`/${scene.keepers.length - unseen}명이 일합니다`, x, foot, size, PLAIN) + (roomy ? 16 : 9)
-    if (unseen > 0) x += dots.say(`${unseen}명 모름`, x, foot, size, PLAIN) + (roomy ? 16 : 9)
-    if (owed !== null) x = dots.digits(String(owed.n), x + dots.say('밀린 일', x, foot, size, PLAIN) + 5, 2, w, high, 4)
-    if (owed?.least === true) x += 2 + dots.say('+', x + 2, foot, size + 4, PLAIN)
-  }
-  const at = new Date(unix * 1000), time = `${two(at.getHours())}:${two(at.getMinutes())}`, tw = roomy ? 11 : 9, long = 4 * tw + 4 * Math.max(2, Math.round(tw * 0.22)) + 2
-  dots.digits(time, across - long - 3, 2, tw, high, 3)
-  if (scene.diskPct !== null) {
-    const said = `디스크 ${scene.diskPct}%`, wide = wordDots(said, size, PLAIN).w
-    if (x + 18 + wide + 14 < across - long) dots.say(said, across - long - 18, foot, size, PLAIN, 'right')
+  for (const { text, digits, after } of line.parts) x = (digits ? dots.digits(text, x, 2, line.w, high, THICK) : x + dots.say(text, x, foot, line.size, PLAIN)) + after
+  if (beside !== undefined) {
+    dots.digits(time, clock, 2, tw, high, 3)
+    const said = `디스크 ${scene.diskPct}%`
+    if (scene.diskPct !== null && x + 18 + wordDots(said, line.size, PLAIN).w <= clock - 15) dots.say(said, clock - 15, foot, line.size, PLAIN, 'right')
   }
   const stage = stageOf(across, seats.day)
   dots.fill(0, down - 1, stage, 1)
@@ -158,10 +164,10 @@ export function dayOfAll(scene: LanesScene): readonly (number | null)[] {
 
 const arrow = (dots: Dots, x: number, y: number): void => { dots.fill(x, y, 12, 2); for (let i = 0; i < 5; i++) dots.fill(x + 11 + i, y - 4 + i, 1, 10 - i * 2) }
 
-/** Who gets what a flow brings: Keepers, who stand there as candles, and in words every place without one. */
-export function reachedBy({ receivers }: SceneFlow): { readonly keepers: readonly string[]; readonly others: readonly string[] } {
+/** Who gets what a flow brings: Keepers, who stand there as candles, and every place without one, which is told in words. */
+export function reachedBy({ receivers }: SceneFlow): { readonly keepers: readonly string[]; readonly others: readonly { readonly title: string; readonly gone: boolean }[] } {
   const ends = [...new Map(receivers.map(({ end }) => [end.key, end])).values()]
-  return { keepers: [...new Set(ends.flatMap((end) => end.keepers))], others: ends.filter((end) => end.keepers.length === 0).map((end) => isGone(end) ? `${end.title} · 목록에 없음` : end.title) }
+  return { keepers: [...new Set(ends.flatMap((end) => end.keepers))], others: ends.filter((end) => end.keepers.length === 0).map((end) => ({ title: end.title, gone: isGone(end) })) }
 }
 
 /** The least room for the first of the places that have no candle. */
@@ -185,7 +191,10 @@ function flowScreen(dots: Dots, flow: SceneFlow, { tick, candle }: Talk): void {
   dots.fill(x - 2, down - 1, shown.length * 21, 1)
   x += shown.length * 21
   if (keepers.length > shown.length) x += dots.say(`+${keepers.length - shown.length}`, x, down - 6, 14, PLAIN) + 5
-  if (other !== undefined) sayFitting(dots, further.length === 0 ? other : `${other} 외 ${further.length}곳`, x + 2, down - 9, right - 12 - x, [15, 13], PLAIN)
+  if (other === undefined) return
+  const left = right - 12 - x, after = further.length === 0 ? '' : ` 외 ${further.length}곳`
+  const before = !other.gone ? '' : wordDots(`목록에 없는 ${other.title}${after}`, 13, PLAIN).w <= left ? '목록에 없는 ' : '없는 '
+  sayFitting(dots, other.title, x + 2, down - 9, left, [15, 13], PLAIN, before, after)
 }
 
 const doingOf = (k: SceneKeeper, unix: number, asks: boolean): string => {

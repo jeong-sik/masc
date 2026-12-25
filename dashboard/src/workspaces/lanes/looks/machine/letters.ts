@@ -66,9 +66,12 @@ export function lettersIn(layer: HTMLElement, faces: Faces, measure: Measure): L
       slips.sync(paper.slips)
       rest.hidden = more === null
       if (more !== null) { rest.style.cssText = `left:${more.x}px;top:${more.y}px;width:${more.w}px;height:${more.h}px`; put(rest.firstElementChild, `+${more.asks.length}`) }
-      const heard = before
-      if (heard !== null && asked.some(({ id }) => !heard.has(id))) { bell.replaceChildren(drawn(BELL)); bell.classList.add('rings') }
-      before = new Set(asked.map(({ id }) => id))
+      // While the questions cannot be read, the bell remembers the ones it rang for.
+      if (asks !== null) {
+        const heard = before
+        if (heard !== null && asks.some(({ id }) => !heard.has(id))) { bell.replaceChildren(drawn(BELL)); bell.classList.add('rings') }
+        before = new Set(asks.map(({ id }) => id))
+      }
       tick(unix)
     },
     shine(light) {

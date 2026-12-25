@@ -125,7 +125,16 @@ let anywhere (store : Models_store.t) (settings : Wire_models.t) =
     match Models_headline.places settings with
     | [] -> []
     | _ :: _ as places ->
-        [ on "f" ~ko:"조치할 곳으로" ~en:"What needs you" (quiet (Models_store.next places)) ]
+        let nth, count = Models_place.passed settings places store.place in
+        let of_all =
+          match nth with
+          | Some nth -> Printf.sprintf " (%d/%d)" nth count
+          | None -> Printf.sprintf " (%d)" count
+        in
+        [
+          on "f" ~ko:("조치할 곳" ^ of_all) ~en:("What needs you" ^ of_all)
+            (quiet (Models_store.next places));
+        ]
   in
   let by_name =
     on "/" ~ko:"검색" ~en:"Find" (show (Find (Models_find.start settings)))

@@ -33,6 +33,10 @@ val next : Wire_models.t -> Models_rows.spot list -> t -> t
 (** To the first of these below the line that is chosen, going around. One that is
     folded away is unfolded. Stays where it is when there are none. *)
 
+val passed : Wire_models.t -> Models_rows.spot list -> t -> int option * int
+(** Which of these the chosen line is, from 1, and how many lines they are on. [None]
+    when it is none of them. *)
+
 val near : Wire_models.t -> t -> Models_rows.t option
 (** The line that is chosen, or the one that took the place of a line that is
     gone. *)

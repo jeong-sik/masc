@@ -600,7 +600,17 @@ let test_one_key_goes_to_what_needs_a_person () =
   let away = List.hd folded.accounts in
   let place : Models_rows.t = Account { service = folded.name; account = away.name } in
   Alcotest.(check bool) "one that is folded away is unfolded" true
-    ((Models_store.next [ Line place ] store).place.row = Some place)
+    ((Models_store.next [ Line place ] store).place.row = Some place);
+  let both = Models_headline.places settings @ [ Line place ] in
+  let passed (store : Models_store.t) = Models_place.passed settings both store.place in
+  let first = Models_store.next both (opened settings) in
+  Alcotest.(check (list (pair (option int) int))) "it knows which of them it is on"
+    [ (None, 2); (Some 1, 2); (Some 2, 2); (Some 1, 2) ]
+    (List.map passed
+       [
+         opened settings; first; Models_store.next both first;
+         Models_store.next both (Models_store.next both first);
+       ])
 
 (* The settings after the step was taken out of the order. *)
 let without_step (settings : Wire_models.t) name step =

@@ -565,12 +565,12 @@ Six 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
    |---|---|
    | `Tab` / `Shift+Tab` | Go to the next / previous part |
    | `/` | Go to an order, a model, an account or an internal job by its name, also when it is folded away |
-   | `f` | Go to the next line that needs you: an account to sign in to, a key to replace, a job nobody does |
+   | `f` | Go to the next line that needs you: an account to sign in to, a key to replace, a job nobody does. The key line says how many there are, and which one you are on |
    | `Enter` | Change the selected model, or open the settings of the order, account or job |
    | `+` | Add a model after the last one |
    | `<` / `>` | Move the model or the account earlier / later |
    | `e` | Replace this model everywhere it is used |
-   | `d` | Take the model out, disconnect the account, or remove the order |
+   | `d` | Take the model out, disconnect the account, or remove the order. Before an account goes, the models that only it answers are listed |
    | `x` | Stop sending the values set on this model, such as a temperature |
    | `n` | Make a new order |
    | `w` | Move Keepers to another order |

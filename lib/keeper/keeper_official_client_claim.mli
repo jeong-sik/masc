@@ -36,6 +36,14 @@ val find :
 (** A claim an earlier process left open is marked for recovery first. The
     error is a record that cannot be read or allows no turn. *)
 
+val admit_continuation :
+  found ->
+  tool_surface_sha256:string ->
+  Keeper_semantic_execution.official_client_checkpoint ->
+  (unit, Agent_core.Error.t) result
+(** Whether a turn that must go on in the checkpoint's session finds it here
+    as it was left, with the same tools. *)
+
 type t
 
 (** Whether the client keeps the session where a later turn can resume it. *)

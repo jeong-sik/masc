@@ -239,14 +239,8 @@ let run_without_lifecycle
   let native_client = Keeper_native_posture.acp config in
   let runtime_label = Keeper_native_posture.label native_client in
   let profile = Runtime_acp_profile.profile_of_driver config.driver in
-  let hooks = Option.value hooks ~default:Agent_core.Hooks.empty in
-  let receipts =
-    Option.map (fun notify -> Keeper_official_client_tool_receipts.create ~notify) on_client_event
-  in
-  let tool_hooks =
-    match receipts with
-    | None -> hooks
-    | Some r -> Keeper_official_client_tool_receipts.hooks r hooks
+  let receipts, hooks =
+    Keeper_official_client_tool_receipts.attach ~notify:on_client_event hooks
   in
   let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
   let* env =
@@ -254,11 +248,7 @@ let run_without_lifecycle
     | Some env -> Ok env
     | None -> Error (Keeper_acp_error.internal_error "Eio standard environment is not initialized for ACP runtime")
   in
-  let* git_author_environment =
-    Keeper_id.Keeper_name.of_string keeper_name
-    |> Result.map Host.git_author_environment
-    |> Result.map_error (Keeper_acp_error.config_error ~field:"keeper_name")
-  in
+  let* git_author_environment = Host.git_author_environment_of_name keeper_name in
   let clock = Eio.Stdenv.clock env in
   let proc_mgr = Posix_spawn_process_mgr.foreground_mgr ~clock ~grace_seconds:5.0 in
   let* ({ Claim.stored = stored_session; plan = claim_plan; _ } as found) =
@@ -336,23 +326,15 @@ let run_without_lifecycle
     | Some (checkpoint : Keeper_semantic_execution.official_client_checkpoint) ->
       (* Refuse a different stored turn before invoking its hooks. The actual
          tool surface can be checked only after before_turn_params. *)
-      Session_store.validate_continuation
-        ~checkpoint ~expected:stored_session ~client_kind:Acp ~runtime_id
-        ~tool_surface_sha256:checkpoint.tool_surface_sha256
-      |> Result.map_error (fun (_ : string) ->
-          Keeper_official_client_session_refusal.core_error
-            Keeper_official_client_session_refusal.Gate_continuation_unresumable)
+      Claim.admit_continuation found ~tool_surface_sha256:checkpoint.tool_surface_sha256
+        checkpoint
   in
   (* What the person asked, for a turn that continues their request. A resume
      sends it in front of the prompt ([Host.is_carried_on_resume]). It is not a
      message of the history, which a compaction reads. *)
   let* historical_task_message =
-    match official_task_reference with
-    | None -> Ok None
-    | Some reference ->
-      Keeper_official_task_reference.message ~current:official_client_continuation reference
-      |> Result.map Option.some
-      |> Result.map_error Keeper_official_client_session_refusal.core_error
+    Keeper_official_task_reference.message ~current:official_client_continuation
+      official_task_reference
   in
   (* Run hooks once at the planned ordinal. The prepared surface, like the
      canonical context, can still require a fresh vendor session. *)
@@ -592,9 +574,8 @@ let run_without_lifecycle
   in
   let prepared = { prepared with Host.messages } in
   let* () =
-    Keeper_official_task_reference.require_preserved
-      ~reference:historical_task_message prepared.messages
-    |> Result.map_error Keeper_acp_error.internal_error
+    Keeper_official_task_reference.require_preserved ~reference:historical_task_message
+      prepared.messages
   in
   let composed_context = prepared.composed_context in
   let goal_with_handoff =
@@ -670,7 +651,7 @@ let run_without_lifecycle
       ~turn_count:hook_turn_count
       ~tools:prepared.tools
       ~loading_plan
-      ~hooks:tool_hooks
+      ~hooks
       ~event_bus
       ~context_injector
       ~context
@@ -680,9 +661,6 @@ let run_without_lifecycle
       ~raw_trace_run
       ?on_tool_boundary:on_official_client_tool_boundary
       ()
-    |> Result.map_error (fun err ->
-      Host.finish_raw_error ~keeper_name raw_trace_run err;
-      err)
   in
   let dynamic_tools =
     List.map

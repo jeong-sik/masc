@@ -1143,19 +1143,9 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
          ~field:"eio_clock"
          "Codex app-server runtime requires the initialized Eio clock")
   | Some env, Some clock ->
-    let* git_author_environment =
-      Keeper_id.Keeper_name.of_string keeper_name
-      |> Result.map Host.git_author_environment
-      |> Result.map_error (config_error ~field:"keeper_name")
-    in
-    let receipts =
-      Option.map (fun notify -> Keeper_official_client_tool_receipts.create ~notify) on_client_event
-    in
-    let hooks = match hooks with Some hooks -> hooks | None -> Agent_core.Hooks.empty in
-    let hooks =
-      match receipts with
-      | Some receipts -> Keeper_official_client_tool_receipts.hooks receipts hooks
-      | None -> hooks
+    let* git_author_environment = Host.git_author_environment_of_name keeper_name in
+    let receipts, hooks =
+      Keeper_official_client_tool_receipts.attach ~notify:on_client_event hooks
     in
     let* ({ Claim.stored = stored_session; plan = claim_plan; _ } as found) =
       Claim.find ~base_path ~keeper_name ~client_kind:Codex ~runtime_id
@@ -1229,13 +1219,11 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
         ~native_posture
         tools
     in
-    let* () = match official_client_continuation with
+    let* () =
+      match official_client_continuation with
       | None -> Ok ()
-      | Some checkpoint ->
-        Keeper_official_client_session_store.validate_continuation ~checkpoint
-          ~expected:stored_session ~client_kind:Codex ~runtime_id ~tool_surface_sha256
-        |> Result.map_error (fun (_ : string) ->
-          Keeper_official_client_session_refusal.core_error Keeper_official_client_session_refusal.Gate_continuation_unresumable) in
+      | Some checkpoint -> Claim.admit_continuation found ~tool_surface_sha256 checkpoint
+    in
     let claim_plan =
       Keeper_official_client_session_store.reconcile_tool_surface
         claim_plan
@@ -1258,12 +1246,10 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
         Runtime_codex_config.Persistent resume, resume, Claim.Saved
     in
     let turn_count = claim_plan.turn_count in
-    let* historical_task_message = match official_task_reference with
-      | None -> Ok None
-      | Some reference -> Keeper_official_task_reference.message
-          ~current:official_client_continuation reference
-        |> Result.map Option.some
-        |> Result.map_error Keeper_official_client_session_refusal.core_error in
+    let* historical_task_message =
+      Keeper_official_task_reference.message ~current:official_client_continuation
+        official_task_reference
+    in
     let initial_messages = Option.to_list historical_task_message @ initial_messages in
     let* prepared =
       Host.prepare_turn
@@ -1294,11 +1280,10 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
       |> String.concat "\n\n"
       |> String.trim
     in
-    let* () = Keeper_official_task_reference.require_preserved
-      ~reference:historical_task_message prepared.messages
-      (* The host's own model-input projection removed the reference it was
-         given: a MASC contract break, not a setting or a session state. *)
-      |> Result.map_error internal_error in
+    let* () =
+      Keeper_official_task_reference.require_preserved ~reference:historical_task_message
+        prepared.messages
+    in
     (* Preserve the declaration until the selected account admits it. The raw
        run start records this request; the admission hook records the wire
        effort after live negotiation, including on every resumed turn. *)
@@ -1487,11 +1472,12 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
       ; full_shell_boundary
       }
     in
-    let* (host_dynamic_tools, _) =
+    let host_tools ?base_path ~result_scope ~arrived_stimuli ~raw_trace_run tools =
       Host.dynamic_tools
         ~continuation_channel
-        ~result_scope:None
-        ~arrived_stimuli:Host.Arrived_stimuli_disabled
+        ~result_scope
+        ?base_path
+        ~arrived_stimuli
         ~content_transport:Runtime_official_client_tool.Codex
         ~accepts_image_input
         (* These lanes drive a provider CLI that has no place to show an
@@ -1501,7 +1487,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
         ~runtime_label
         ~keeper_name
         ~turn_count
-        ~tools:prepared.tools
+        ~tools
         ~loading_plan
         ~hooks
         ~event_bus
@@ -1510,9 +1496,15 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
         ~terminal_effect_state
         ~terminal_error
         ~pre_tool_rejects
-        ~raw_trace_run:None
+        ~raw_trace_run
         ?on_tool_boundary:on_official_client_tool_boundary
         ()
+    in
+    (* Only to see whether the client takes these tools. The ones the turn
+       runs are made once its trace is open. *)
+    let* host_dynamic_tools, _ =
+      host_tools ~result_scope:None ~arrived_stimuli:Host.Arrived_stimuli_disabled
+        ~raw_trace_run:None prepared.tools
     in
     let dynamic_tools =
       List.map
@@ -1591,33 +1583,10 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
                  requested_reasoning_effort)
             ())
     in
-    let* (host_dynamic_tools, result_producer) =
-      Host.dynamic_tools
-        ~continuation_channel
-        ~result_scope:(Some result_scope)
-        ~base_path
+    let* host_dynamic_tools, result_producer =
+      host_tools ~base_path ~result_scope:(Some result_scope)
         ~arrived_stimuli:(Host.arrived_stimuli_of_input_source input_source)
-        ~content_transport:Runtime_official_client_tool.Codex
-        ~accepts_image_input
-        (* These lanes drive a provider CLI that has no place to show an
-           operator prompt mid-turn, so a decision asking for one is rejected
-           rather than admitted. *)
-        ~tool_approval:None
-        ~runtime_label
-        ~keeper_name
-        ~turn_count
-        ~tools:prepared.tools
-        ~loading_plan
-        ~hooks
-        ~event_bus
-        ~context_injector
-        ~context
-        ~terminal_effect_state
-        ~terminal_error
-        ~pre_tool_rejects
-        ~raw_trace_run
-        ?on_tool_boundary:on_official_client_tool_boundary
-        ()
+        ~raw_trace_run prepared.tools
     in
     let produced_results = ref None in
     let confirmed_tool_calls = ref [] in

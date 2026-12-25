@@ -81,3 +81,12 @@ let hooks t (original : Agent_core.Hooks.hooks) =
   ; post_tool_use = Some (after original.post_tool_use)
   ; post_tool_use_failure = Some (after original.post_tool_use_failure)
   }
+
+let attach ~notify hooks_of_turn =
+  let original = Option.value hooks_of_turn ~default:Agent_core.Hooks.empty in
+  match notify with
+  | None -> None, original
+  | Some notify ->
+    let receipts = create ~notify in
+    Some receipts, hooks receipts original
+;;

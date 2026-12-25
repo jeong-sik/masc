@@ -170,6 +170,10 @@ let decode_point json =
       | "provider:credit limit" -> "provider:API key credit limit"
       | "provider:credit usage (all time)" -> "provider:API key usage (all time)"
       | _ -> kind_word
+    else if String.equal source (Usage.source_to_string Usage.Kimi_coding_usages_read) then
+      match kind_word with
+      | "provider:usage (provider resetTime)" -> "provider:usage (provider reset time)"
+      | _ -> kind_word
     else kind_word
   in
   let* kind =

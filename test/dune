@@ -872,6 +872,16 @@
   test_shutdown_benign_termination
   test_stop_reason_label
   test_workspace
+  test_workspace_backlog_commit
+  test_workspace_backlog_read
+  test_workspace_cancel
+  test_workspace_fixture
+  test_workspace_messages
+  test_workspace_observation
+  test_workspace_orphans
+  test_workspace_sessions
+  test_workspace_task_rules
+  test_workspace_verdicts
   test_workspace_state_recovery
   test_exec_tap
   test_auth

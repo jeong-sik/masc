@@ -3,7 +3,9 @@ domain = "work"
 description = """
 Atomically replace a scheduled or due schedule with this Keeper wake. Keep schedule_id; issue a new
 schedule_instance_id to separate future evidence. Running and terminal requests
-cannot change. If both due inputs and recurrence_kind are omitted, keep the
+cannot change. Neither can a due one whose Lane action has started, until the
+schedule runner records the start on its next tick. Both are refused with
+error_kind transition_refused. If both due inputs and recurrence_kind are omitted, keep the
 latest stored due time, recurrence and expiry; a content edit does not
 reschedule the wake. Those three are the only fields kept from the stored
 definition; every other field is replaced by this call's arguments. An explicit

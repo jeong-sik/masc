@@ -650,28 +650,20 @@ let test_world_view_rechecks_other_connections () = with_base @@ fun base_path -
   let private_added = read () in
   Alcotest.(check bool) "new private fact stays private"
     true (List.map (fun (f : World.world_fact) -> f.fact_id) private_added.facts = [first.fact_id]);
-  (match private_added.log with
-   | Log_available { last_committed_seq; committed_changes_count; _ } ->
-     Alcotest.(check int) "new sequence observed" second.updated_seq last_committed_seq;
-     Alcotest.(check int) "only shared changes" 1 committed_changes_count
-   | Log_unavailable _ -> Alcotest.fail "expected a complete change page");
-  let set_kind kind =
-    change_history_fixture ~base_path (Printf.sprintf
-      "UPDATE world_change_log SET kind = '%s' WHERE seq = %d" kind first.updated_seq)
+  Alcotest.(check int) "new sequence observed" second.updated_seq
+    (require_world private_added.last_committed_seq);
+  let rename_log from to_ =
+    change_history_fixture ~base_path (Printf.sprintf "ALTER TABLE %s RENAME TO %s" from to_)
   in
-  let kind = World.change_event_kind_to_string World.Fact_upserted in
-  set_kind "invalid";
+  rename_log "world_change_log" "moved_change_log";
   let incomplete = read () in
-  (match incomplete.log with
-   | Log_unavailable _ -> ()
-   | Log_available _ -> Alcotest.fail "a broken change row returned the cached log");
+  Alcotest.(check bool) "a missing change log does not return the cached sequence" true
+    (Result.is_error incomplete.last_committed_seq);
   Alcotest.(check int) "facts still readable" 1 (List.length incomplete.facts);
   Alcotest.(check bool) "partial answer was not cached" false (incomplete == read ());
-  set_kind kind;
-  match (read ()).log with
-  | Log_available { committed_changes_count; _ } ->
-    Alcotest.(check int) "repaired change page read" 1 committed_changes_count
-  | Log_unavailable _ -> Alcotest.fail "repair remained hidden"
+  rename_log "moved_change_log" "world_change_log";
+  Alcotest.(check int) "restored change log read" second.updated_seq
+    (require_world (read ()).last_committed_seq)
 
 let test_world_balance () = with_base @@ fun base_path ->
   let open Yojson.Safe.Util in

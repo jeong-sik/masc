@@ -494,14 +494,6 @@ let make_fields (type ctx)
               ~typ:(Schema.non_null Schema.int)
               ~args:Arg.[]
               ~resolve:(fun _ (f : World_memory_types.world_fact) -> f.revision)
-          ; Schema.field "createdSeq"
-              ~typ:(Schema.non_null Schema.int)
-              ~args:Arg.[]
-              ~resolve:(fun _ (f : World_memory_types.world_fact) -> f.created_seq)
-          ; Schema.field "updatedSeq"
-              ~typ:(Schema.non_null Schema.int)
-              ~args:Arg.[]
-              ~resolve:(fun _ (f : World_memory_types.world_fact) -> f.updated_seq)
           ; Schema.field "proposals"
               ~typ:
                 (Schema.non_null
@@ -605,87 +597,13 @@ let make_fields (type ctx)
                 d.resource_count)
           ]
 
-    type world_memory_change_kind =
-      | World_memory_change_fact_upserted
-      | World_memory_change_fact_lifecycle_changed
-      | World_memory_change_edge_added
-      | World_memory_change_index_upserted
-      | World_memory_change_digest_committed
-    [@@deriving enumerate]
-
-    let world_memory_change_kind = function
-      | World_memory_types.Fact_upserted -> World_memory_change_fact_upserted
-      | World_memory_types.Fact_lifecycle_changed ->
-          World_memory_change_fact_lifecycle_changed
-      | World_memory_types.Edge_added -> World_memory_change_edge_added
-      | World_memory_types.Index_upserted -> World_memory_change_index_upserted
-      | World_memory_types.Digest_committed -> World_memory_change_digest_committed
-
-    let world_memory_change_kind_name = function
-      | World_memory_change_fact_upserted -> "FACT_UPSERTED"
-      | World_memory_change_fact_lifecycle_changed -> "FACT_LIFECYCLE_CHANGED"
-      | World_memory_change_edge_added -> "EDGE_ADDED"
-      | World_memory_change_index_upserted -> "INDEX_UPSERTED"
-      | World_memory_change_digest_committed -> "DIGEST_COMMITTED"
-
-    let world_memory_change_kind_typ =
-      Schema.enum "WorldMemoryChangeKind"
-        ~values:
-          (List.map
-             (fun v -> Schema.enum_value (world_memory_change_kind_name v) ~value:v)
-             all_of_world_memory_change_kind)
-
-    let world_memory_change_typ =
-      Schema.obj "WorldMemoryChange"
-        ~fields:
-          [ Schema.field "seq"
-              ~typ:(Schema.non_null Schema.int)
-              ~args:Arg.[]
-              ~resolve:(fun _ (c : World_memory_view.change) -> c.seq)
-          ; Schema.field "kind"
-              ~typ:(Schema.non_null world_memory_change_kind_typ)
-              ~args:Arg.[]
-              ~resolve:(fun _ (c : World_memory_view.change) ->
-                world_memory_change_kind c.kind)
-          ; Schema.field "factId"
-              ~typ:(Schema.non_null Schema.string)
-              ~args:Arg.[]
-              ~resolve:(fun _ (c : World_memory_view.change) -> c.fact_id)
-          ; Schema.field "summary"
-              ~typ:(Schema.non_null Schema.string)
-              ~args:Arg.[]
-              ~resolve:(fun _ (c : World_memory_view.change) -> c.summary)
-          ; Schema.field "recordedAt"
-              ~typ:(Schema.non_null Schema.float)
-              ~args:Arg.[]
-              ~resolve:(fun _ (c : World_memory_view.change) -> c.recorded_at)
-          ]
-
-    type world_memory_log_available =
-      { wml_last_committed_seq : int
-      ; wml_committed_changes_count : int
-      ; wml_recent : World_memory_view.change list
-      }
-
     let world_memory_log_available_typ =
       Schema.obj "WorldMemoryLogAvailable"
         ~fields:
           [ Schema.field "lastCommittedSeq"
               ~typ:(Schema.non_null Schema.int)
               ~args:Arg.[]
-              ~resolve:(fun _ (l : world_memory_log_available) ->
-                l.wml_last_committed_seq)
-          ; Schema.field "committedChangesCount"
-              ~typ:(Schema.non_null Schema.int)
-              ~args:Arg.[]
-              ~resolve:(fun _ (l : world_memory_log_available) ->
-                l.wml_committed_changes_count)
-          ; Schema.field "recent"
-              ~typ:
-                (Schema.non_null
-                   (Schema.list (Schema.non_null world_memory_change_typ)))
-              ~args:Arg.[]
-              ~resolve:(fun _ (l : world_memory_log_available) -> l.wml_recent)
+              ~resolve:(fun _ (seq : int) -> seq)
           ]
 
     let world_memory_log_unavailable_typ =
@@ -709,15 +627,8 @@ let make_fields (type ctx)
       Schema.add_type world_memory_log_typ world_memory_log_unavailable_typ
 
     let wrap_world_memory_log = function
-      | World_memory_view.Log_available
-          { last_committed_seq; committed_changes_count; recent } ->
-          world_memory_log_as_available
-            { wml_last_committed_seq = last_committed_seq
-            ; wml_committed_changes_count = committed_changes_count
-            ; wml_recent = recent
-            }
-      | World_memory_view.Log_unavailable err ->
-          world_memory_log_as_unavailable err
+      | Ok seq -> world_memory_log_as_available seq
+      | Error err -> world_memory_log_as_unavailable err
 
     type world_memory_read =
       { wm_view : World_memory_view.t
@@ -797,7 +708,7 @@ let make_fields (type ctx)
               ~resolve:(fun _ (r : world_memory_read) ->
                 Option.map
                   (fun (a : World_memory_view.available) ->
-                    wrap_world_memory_log a.log)
+                    wrap_world_memory_log a.last_committed_seq)
                   (world_memory_available r))
           ]
 
@@ -844,26 +755,22 @@ let make_fields (type ctx)
           [ Schema.field "reference"
               ~typ:(Schema.non_null skill_reference_typ)
               ~args:Arg.[]
-              ~resolve:(fun _ (reference, _profile, _diagnostics) -> reference)
+              ~resolve:(fun _ (reference, _profile) -> reference)
           ; Schema.field "activationTool"
               ~typ:(Schema.non_null Schema.string)
               ~args:Arg.[]
-              ~resolve:(fun _ (_reference, (profile : Keeper_skill_observability.profile), _diagnostics) ->
+              ~resolve:(fun _ (_reference, (profile : Keeper_skill_observability.profile)) ->
                 profile.activation_tool)
           ; Schema.field "execution"
               ~typ:(Schema.non_null Schema.string)
               ~args:Arg.[]
-              ~resolve:(fun _ (_reference, (profile : Keeper_skill_observability.profile), _diagnostics) ->
+              ~resolve:(fun _ (_reference, (profile : Keeper_skill_observability.profile)) ->
                 Keeper_skill_observability.execution_label profile.surface)
           ; Schema.field "bodyBytes"
               ~typ:(Schema.non_null Schema.int)
               ~args:Arg.[]
-              ~resolve:(fun _ (_reference, (profile : Keeper_skill_observability.profile), _diagnostics) ->
+              ~resolve:(fun _ (_reference, (profile : Keeper_skill_observability.profile)) ->
                 profile.body_bytes)
-          ; Schema.field "diagnostics"
-              ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
-              ~args:Arg.[]
-              ~resolve:(fun _ (_reference, _profile, diagnostics) -> diagnostics)
           ]
 
     let skill_unavailable_surface_typ =
@@ -889,8 +796,8 @@ let make_fields (type ctx)
       Schema.add_type skill_surface_typ skill_unavailable_surface_typ
 
     let wrap_skill_surface = function
-      | Skill_catalog_view.Instruction { reference; profile; diagnostics } ->
-          skill_surface_as_instruction (reference, profile, diagnostics)
+      | Skill_catalog_view.Instruction { reference; profile } ->
+          skill_surface_as_instruction (reference, profile)
       | Skill_catalog_view.Unavailable { reference; error } ->
           skill_surface_as_unavailable (reference, error)
 

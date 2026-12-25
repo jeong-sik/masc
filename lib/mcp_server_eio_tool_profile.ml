@@ -380,11 +380,7 @@ let page_items_with_cursor ~kind items cursor =
         | None ->
             (* [decode_cursor] returns [None] for three different
                failure modes (base64 decode failed / kind-prefix
-               mismatch / int_of_string_opt failed).  Promoting it to
-               [(int, string) result] is a separate change because it
-               is the second [decode_cursor] in the tree (the other
-               lives in [graphql_api]) and the [int option] contract
-               is exercised by both. *)
+               mismatch / int_of_string_opt failed). *)
             Error
               (Printf.sprintf
                  "Invalid params: cursor %S could not be decoded \

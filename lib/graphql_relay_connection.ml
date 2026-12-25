@@ -83,21 +83,6 @@ let decode_key_cursor codec cursor =
                  in
                  codec.decode_key payload)
 
-let offset_codec prefix =
-  let encode_key index =
-    if index < 0 then invalid_arg "Graphql_relay_connection.encode_cursor: negative index";
-    string_of_int index
-  in
-  let decode_key digits =
-    match int_of_string_opt digits with
-    | Some index when index >= 0 && String.equal (string_of_int index) digits -> Ok index
-    | Some _ | None -> Error "Cursor offset is not a canonical non-negative integer"
-  in
-  { prefix; encode_key; decode_key; equal_key = Int.equal; compare_key = Int.compare }
-
-let encode_cursor ~prefix index = encode_key_cursor (offset_codec prefix) index
-let decode_cursor ~prefix cursor = decode_key_cursor (offset_codec prefix) cursor
-
 let bounds codec ~first ~last ~after ~before =
   let validate arg = function
     | Some n when n < 0 ->
@@ -117,9 +102,8 @@ let bounds codec ~first ~last ~after ~before =
   let* upper = decode "before" before in
   Ok (lower, upper)
 
-(* A window is a prefix of [rows]. Offset and keyset cursors differ only in
-   how they locate it. Relay applies [first] before [last], but both page
-   flags use the length before either cut. *)
+(* A window is a prefix of [rows]. Relay applies [first] before [last], but
+   both page flags use the length before either cut. *)
 type 'a window = {
   rows : 'a list;
   length : int;
@@ -148,7 +132,7 @@ let page ~first ~last ~total_count ~cursor window =
     | [] -> []
     | _ :: _ when index = front -> []
     | node :: rest ->
-        let cursor = cursor index node in
+        let cursor = cursor node in
         { node; cursor } :: emit (index + 1) rest
   in
   let edges = emit skip (List.drop skip window.rows) in
@@ -162,26 +146,6 @@ let page ~first ~last ~total_count ~cursor window =
       ~has_previous_page:(has_more window.removed_before last) edges
   in
   { edges; page_info; total_count }
-
-let slice ~prefix ?first ?after ?last ?before items =
-  let codec = offset_codec prefix in
-  let* lower, upper = bounds codec ~first ~last ~after ~before in
-  let total_count = List.length items in
-  let start =
-    match lower with
-    | None -> 0
-    | Some n -> if n >= total_count then total_count else n + 1
-  in
-  let stop = match upper with None -> total_count | Some n -> min total_count n in
-  let window =
-    { rows = List.drop start items
-    ; length = max 0 (stop - start)
-    ; removed_before = start > 0
-    ; removed_after = stop < total_count
-    }
-  in
-  let cursor index _ = encode_key_cursor codec (start + index) in
-  Ok (page ~first ~last ~total_count ~cursor window)
 
 type 'k keyset = {
   codec : 'k key_codec;
@@ -231,7 +195,7 @@ let apply_keyset { codec; first; last; lower; upper } ~key_of items =
              let removed_after = List.exists (fun n -> not (precedes n)) items in
              { rows; length = List.length rows; removed_before; removed_after })
   in
-  let cursor _ node = encode_key_cursor codec (key_of node) in
+  let cursor node = encode_key_cursor codec (key_of node) in
   page ~first ~last ~total_count ~cursor window
 
 let slice_by_key ~codec ~key_of ?first ?after ?last ?before items =

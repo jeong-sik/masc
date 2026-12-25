@@ -10,8 +10,6 @@ open Graphql_goal_activity
 type entity_graph_types = {
   eg_goal : (Graphql_request_context.live_ctx, string, Goal_store.goal) Graphql_nodes.node_entry;
   eg_task : (Graphql_request_context.live_ctx, string, Masc_domain.task) Graphql_nodes.node_entry;
-  eg_task_connection_typ :
-    (Graphql_request_context.ctx, Masc_domain.task Graphql_relay_connection.connection option) Schema.typ;
   eg_verification_run :
     (Graphql_request_context.live_ctx, string, Verification_run_registry.run) Graphql_nodes.node_entry;
   eg_goal_verification_review_run :
@@ -62,11 +60,11 @@ let task_assignee_fields
       ~resolve:(fun _ view -> assignee_of view)
   ]
 
-(* Goal, Task, TaskConnection, VerificationRun and GoalVerificationReviewRun
-   fields are defined inside this [Schema.fix] block so their cross-entity
-   edges can reference one another without cycles. A proof verdict names the
-   review run that produced it, and that run names its Goal, so the verdict
-   types and the completion states that hold them are built here too. *)
+(* Goal, Task, VerificationRun and GoalVerificationReviewRun fields are
+   defined inside this [Schema.fix] block so their cross-entity edges can
+   reference one another without cycles. A proof verdict names the review run
+   that produced it, and that run names its Goal, so the verdict types and the
+   completion states that hold them are built here too. *)
 let entity_graph : entity_graph_types =
   Schema.fix (fun recurse ->
       let task_claimed_typ =
@@ -323,15 +321,6 @@ let entity_graph : entity_graph_types =
                              Gql_field_error.Failed
                                (Graphql_task_history.refusal_message refusal))))
             ])
-      in
-      let task_edge_typ =
-        recurse.obj "TaskEdge" ~fields:(fun self ->
-            Graphql_relay_fields.edge_fields self.eg_task.Graphql_nodes.typ)
-      in
-      let eg_task_connection_typ =
-        recurse.obj "TaskConnection" ~fields:(fun _self ->
-            Graphql_relay_fields.counted_fields ~edge_typ:task_edge_typ
-              ~page_info_typ:Graphql_connections.page_info_typ ~total_count_doc:"Count of tasks in this backlog snapshot." ())
       in
       let eg_goal_verification_review_run_typ =
         recurse.obj
@@ -844,50 +833,6 @@ let entity_graph : entity_graph_types =
                                     (List.length tasks)))))
             ; Schema.io_field
                 ~doc:
-                  "Relay cursor connection over canonical Task nodes linked to \
-                   this Goal, ordered newest-first by (createdAt, taskId) with \
-                   identity-anchored keyset cursors."
-                "tasksConnection"
-                ~typ:(Schema.non_null self.eg_task_connection_typ)
-                ~args:
-                  Arg.
-                    [ Arg.arg "first" ~typ:Arg.int
-                    ; Arg.arg "after" ~typ:Arg.string
-                    ; Arg.arg "last" ~typ:Arg.int
-                    ; Arg.arg "before" ~typ:Arg.string
-                    ]
-                ~resolve:(fun info (g : Goal_store.goal) first after last before ->
-                  match
-                    self.eg_task.Graphql_nodes.authorize info.ctx
-                  with
-                  | Error msg -> Error msg
-                  | Ok live ->
-                      (match Lazy.force live.Graphql_request_context.goal_links_lookup with
-                       | Error detail -> Error (Gql_field_error.Failed detail)
-                       | Ok table ->
-                           (match
-                              Result.bind
-                                (Graphql_node_ref.answer_each
-                                   (fun (t : Masc_domain.task) ->
-                                     self.eg_task.Graphql_nodes.load live t.id)
-                                   (Graphql_goal_ledgers.links_for_goal table g.id).Graphql_goal_ledgers.linked_tasks)
-                                (fun tasks ->
-                                  Graphql_relay_connection.slice_by_key
-                                    ~codec:Graphql_task_fields.task_key_codec
-                                    ~key_of:Graphql_task_fields.task_connection_key
-                                    ?first ?after ?last ?before
-                                    (Graphql_connections.in_cursor_order ~codec:Graphql_task_fields.task_key_codec
-                                       ~key_of:Graphql_task_fields.task_connection_key tasks)
-                                  |> Result.map_error Gql_field_error.failed)
-                            with
-                            | Error error -> Error error
-                            | Ok conn ->
-                                Result.map (fun () -> conn)
-                                  (Graphql_request_context.consume_entity_edge_budget live
-                                     (List.length
-                                        conn.Graphql_relay_connection.edges)))))
-            ; Schema.io_field
-                ~doc:
                   "Relay cursor connection over this Goal's review runs that \
                    the verification-run registry still holds, newest first \
                    by (startedAt, runId)."
@@ -1049,7 +994,6 @@ let entity_graph : entity_graph_types =
       {
         eg_goal;
         eg_task;
-        eg_task_connection_typ;
         eg_verification_run;
         eg_goal_verification_review_run;
         eg_verification_run_result_typ = Graphql_verification_runs.verification_run_result_typ;
@@ -1060,7 +1004,6 @@ let entity_graph : entity_graph_types =
 
 let goal_typ = entity_graph.eg_goal.Graphql_nodes.typ
 let task_typ = entity_graph.eg_task.Graphql_nodes.typ
-let task_connection_typ = entity_graph.eg_task_connection_typ
 let verification_run_typ = entity_graph.eg_verification_run.Graphql_nodes.typ
 let goal_verification_review_run_typ =
   entity_graph.eg_goal_verification_review_run.Graphql_nodes.typ

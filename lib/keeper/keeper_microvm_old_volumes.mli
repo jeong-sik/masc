@@ -25,6 +25,13 @@ type standing =
 (** Why a volume cannot be chosen. *)
 type obstacle =
   | In_use_here  (** This workspace's record names it as the Keeper's volume. *)
+  | Keeper_may_start_on_it
+      (** This workspace has a Keeper of the name and no record of its volume. The
+          Keeper may start on this one, without asking. *)
+  | Build_volume_beside of string
+      (** The build volume of the older name, still there. It is found through its
+          work volume, so the work volume goes last. Only a deletion says this:
+          both can be named together. *)
   | Containers of string list
   | Held_by of (string * standing) list
   | Nobody_named
@@ -43,7 +50,8 @@ type t =
   ; kind : kind
   ; workspaces : (string * standing) list
       (** For the older names: every workspace named on the volume. Empty when it
-          was not read, which an obstacle then says. *)
+          was not read, which an obstacle then says. For the others: the path the
+          volume was made at, when this workspace is not there. *)
   ; obstacles : obstacle list  (** Empty when the operator may delete it. *)
   }
 
@@ -52,15 +60,19 @@ val list :
   keeper_name:string ->
   record:(Keeper_microvm_volume_record.t option, string) result ->
   listed:string list ->
+  keeper_here:(unit -> (bool, string) result) ->
   users:(string -> (string list, string) result) ->
   claims:(string -> (Keeper_microvm_volume_choice.claims, string) result) ->
   standing_of_other:(string -> standing) ->
   (t list, string) result
 (** [listed] is every Apple volume of this machine; only volumes on it are
-    returned. [users] are the containers that may have the volume mounted, and
+    returned. [keeper_here]: whether this workspace has a Keeper of that name,
+    asked only when it matters.
+    [users] are the containers that may have the volume mounted, and
     [claims] what is written on it. [claims] starts a helper on the volume, so it
     is not called while a container may use it. [standing_of_other] is asked
-    about the other workspaces that did not say they left.
+    about the other workspaces named on it. Of one that said it left, only
+    {!Uses_it} counts.
 
     [Error] only when [keeper_name] cannot name a volume. A record that cannot be
     read is an obstacle of the volumes of the older name; the leftovers it names

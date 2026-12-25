@@ -46,24 +46,15 @@
  (libraries
   agent_lifecycle_laws
   masc.tool_batch_laws
-  agent_core_strings
   llm_provider
   (re_export agent_core_base)
   (re_export agent_core_protocol)
   eio
   eio.unix
-  eio_main
-  cohttp
-  cohttp-eio
-  tls
-  tls-eio
-  ca-certs
-  mtime.clock.os
    masc.agent_core.digest
   large_array
   masc.json_field
   masc.string_util
-  dune-build-info
   cstruct
   optint
   yojson
@@ -71,7 +62,6 @@
   ppx_deriving_yojson.runtime
   uri
   unix
-  re
   uucp
   uunf
   mcp_protocol_bundle)

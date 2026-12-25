@@ -70,8 +70,10 @@ let from_ambient () : string option =
       let trace_id = OT.Span_ctx.trace_id span_ctx in
       let parent_id = OT.Span_ctx.parent_id span_ctx in
       if OT.Trace_id.is_valid trace_id && OT.Span_id.is_valid parent_id then
-        Some (to_traceparent ~trace_id ~parent_id
-                ~sampled:(OT.Span_ctx.sampled span_ctx) ())
+        (* Every span MASC opens is exported. The library's context for an open
+           span says it is not sampled, and a receiver that follows the caller
+           would then drop its own half of the trace. *)
+        Some (to_traceparent ~trace_id ~parent_id ~sampled:true ())
       else
         None
     | None -> None

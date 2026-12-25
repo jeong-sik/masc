@@ -177,7 +177,6 @@ val run_turn
   -> ?shared_context:Agent_core.Context.t
   -> ?repetition_execution:Keeper_repetition_scope.Execution.t
   -> ?event_bus:Agent_core.Event_bus.t
-  -> ?trace_link:string * string
   -> ?continuation_channel:Keeper_continuation_channel.t
   -> chat_writer:Keeper_chat_writer.t Lazy.t
        (** Who wrote the turn's chat message, judged once: the value the

@@ -86,8 +86,10 @@
   masc.time_codec
   masc_random_id
   masc.masc_process
+  opentelemetry
   masc.otel_spans
   masc.otel_genai
+  masc.otel_trace_context
   tls-eio
   masc.json_encode
   masc.string_util)

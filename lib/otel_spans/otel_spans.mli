@@ -1,7 +1,7 @@
 (** OTel Spans — OpenTelemetry span lifecycle for masc.
 
-    When [MASC_OTEL_ENABLED=true] (default), creates real OTel spans exported via OTLP.
-    When explicitly disabled, all operations are zero-cost no-ops.
+    While {!Otel_config.enabled}, creates spans and exports them over OTLP.
+    Otherwise every operation only runs its body.
 
     @since 2.103.0 *)
 
@@ -78,7 +78,7 @@ val probe_endpoint :
     Safe to call when disabled (no-op). Resets [is_exporter_active] to [false]. *)
 val shutdown : ?enabled:bool -> unit -> unit
 
-(** [with_span ~name ~attrs f] wraps [f] in an OTel span.
+(** [with_span ~name ~kind ~attrs f] wraps [f] in an OTel span.
     When disabled, calls [f] with a no-op trace-id extractor.
     [f] receives a thunk that returns [Some trace_id_hex] inside a span,
     [None] otherwise.
@@ -87,6 +87,7 @@ val shutdown : ?enabled:bool -> unit -> unit
     the ambient parent. Use at operation boundaries to keep traces small. *)
 val with_span :
   name:string ->
+  ?kind:Opentelemetry.Span.kind ->
   ?attrs:Opentelemetry.key_value list ->
   ?force_new_trace_id:bool ->
   ((unit -> (string * string) option) -> 'a) ->

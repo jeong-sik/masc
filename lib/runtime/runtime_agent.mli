@@ -136,7 +136,6 @@ type config = Runtime_agent_context.config = {
   pre_dispatch_serialization_observer :
     Agent_core.Agent.pre_dispatch_serialization_observer option;
   raw_trace : Agent_core.Raw_trace.t option;
-  trace_link : (string * string) option;
   enable_thinking : bool option;
   preserve_thinking : bool option;
   checkpoint_sidecar : Yojson.Safe.t option;

@@ -737,21 +737,6 @@ let start_background_maintenance ~sw ~clock ~net ~env (state : Mcp_server.server
     ();
   start_otel_exporter_background ~sw (fun () -> Otel_spans.setup_exporter ~sw env);
   Shutdown.register ~name:"otel_exporter" ~priority:20 Otel_spans.shutdown;
-  (* Wire AGENT_CORE OTLP exporter so AGENT_CORE spans/metrics reach the
-     same collector as MASC-native telemetry.  The endpoint is read from
-     the same env-var that MASC's own OTLP client uses. *)
-  (match Sys.getenv_opt "OTEL_EXPORTER_OTLP_ENDPOINT" with
-   | Some endpoint ->
-     let config = Agent_core.Otel_export.default_export_config ~endpoint in
-     let instance = Agent_core.Otel_tracer.create_instance_eio () in
-     let tracer = Agent_core.Otel_tracer.tracer_of_instance instance in
-     Runtime_agent_context.set_agent_core_tracer tracer;
-     let (_state : Agent_core.Otel_export.t) =
-       Agent_core.Otel_export.start_daemon ~sw ~clock:env#clock ~net ~config instance
-     in
-     Log.Server.info "AGENT_CORE OTLP exporter daemon started (endpoint=%s)" endpoint
-   | None ->
-     Log.Server.info "OTEL_EXPORTER_OTLP_ENDPOINT not set; AGENT_CORE telemetry export disabled");
   (* Scheduler-lag probe: 1s sleep, gauge = overshoot. A pure-Eio fiber
      cannot observe a blocked domain from inside while it is blocked, but
      the first tick after the block lands carries the full stall duration,

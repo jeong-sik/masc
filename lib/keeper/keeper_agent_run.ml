@@ -201,7 +201,6 @@ let run_turn
       ?shared_context
       ?repetition_execution
       ?event_bus
-      ?trace_link
       ?continuation_channel
       ~(chat_writer : Keeper_chat_writer.t Lazy.t)
       ~release_post
@@ -905,7 +904,6 @@ let run_turn
                         (Option.map
                            (Keeper_turn_scope.bus ~scope:event_scope)
                            event_bus)
-                      ?trace_link
                       ~on_request_observation:(Requests.note_journal requests)
                       ~on_runtime_attempt:
                         (fun attempt ->

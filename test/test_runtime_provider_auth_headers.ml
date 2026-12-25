@@ -2312,13 +2312,12 @@ let test_runtime_agent_context_preserves_provider_sampling_config () =
     prepared.agent_config.min_p
 
 (* A fresh agent and a resumed one take the same options (#48385): the
-   approval callback, the AGENT_CORE tracer and the keeper-turn span link the
-   runtime config carries reach both. *)
+   approval callback the runtime config carries and MASC's tracer reach
+   both. *)
 let test_runtime_agent_context_fresh_and_resumed_agents_share_options () =
   let tool_approval (_ : Agent_core.Hooks.tool_approval_request) =
     Agent_core.Hooks.Denied
   in
-  let trace_link = Some ("keeper-trace", "keeper-span") in
   let config =
     { (Runtime_agent.default_config
          ~media_store:(Agent_core.History.Memory_store.create ())
@@ -2328,7 +2327,6 @@ let test_runtime_agent_context_fresh_and_resumed_agents_share_options () =
          ~tools:[])
       with
       tool_approval = Some tool_approval
-    ; trace_link
     }
   in
   let check_options label (options : Agent_core.Agent.options) =
@@ -2337,30 +2335,23 @@ let test_runtime_agent_context_fresh_and_resumed_agents_share_options () =
        | Some installed -> installed == tool_approval
        | None -> false);
     check bool (label ^ " tracer") true
-      (options.tracer == Agent_core.Tracing.fmt);
-    check (option (pair string string)) (label ^ " trace_link") trace_link
-      options.trace_link
+      (options.tracer == Agent_core_tracer.tracer)
   in
-  Runtime_agent_context.set_agent_core_tracer Agent_core.Tracing.fmt;
-  Fun.protect
-    ~finally:(fun () ->
-      Runtime_agent_context.set_agent_core_tracer Agent_core.Tracing.null)
-    (fun () ->
-       Eio_main.run (fun env ->
-           let agent =
-             Runtime_agent_context.create_agent
-               ~net:(Eio.Stdenv.net env)
-               ~config
-               ()
-           in
-           check_options "fresh" (Agent_core.Agent.options agent);
-           let prepared =
-             Runtime_agent_context.prepare_resume
-               ~config
-               ~checkpoint:(Agent_core.Agent.checkpoint agent)
-               ~transport:None
-           in
-           check_options "resumed" prepared.options))
+  Eio_main.run (fun env ->
+      let agent =
+        Runtime_agent_context.create_agent
+          ~net:(Eio.Stdenv.net env)
+          ~config
+          ()
+      in
+      check_options "fresh" (Agent_core.Agent.options agent);
+      let prepared =
+        Runtime_agent_context.prepare_resume
+          ~config
+          ~checkpoint:(Agent_core.Agent.checkpoint agent)
+          ~transport:None
+      in
+      check_options "resumed" prepared.options)
 
 let test_runtime_agent_context_resume_patches_stale_response_format_to_base_contract () =
   let provider_cfg_with_response_format =

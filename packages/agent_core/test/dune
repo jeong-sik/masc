@@ -130,8 +130,6 @@
   test_model_identifiers
   test_multimodal
   test_multivendor_events
-  test_otel_export
-  test_otel_tracer
   test_pipeline
   test_pipeline_common_coverage
   test_pipeline_deep
@@ -227,8 +225,6 @@
   test_model_identifiers
   test_multimodal
   test_multivendor_events
-  test_otel_export
-  test_otel_tracer
   test_pipeline
   test_pipeline_cancellation
   test_pipeline_disposition
@@ -634,11 +630,6 @@
  (libraries agent_core_test_deps llm_provider alcotest cstruct eio eio_main))
 
 (test
- (name test_otel_tracer_fiber)
- (modules test_otel_tracer_fiber)
- (libraries agent_core_test_deps agent_core alcotest eio_main))
-
-(test
  (name test_tls_cancellability)
  (modules test_tls_cancellability)
  (libraries
@@ -891,7 +882,6 @@
   test_agent_turn_rules
   test_hooks_rules
   test_mcp_rules
-  test_otel_span_scope
   test_pipeline_rules
   test_pipeline_stage_prepare)
  (libraries agent_core_test_deps agent_core agent_core_base agent_core_protocol llm_provider alcotest eio_main)

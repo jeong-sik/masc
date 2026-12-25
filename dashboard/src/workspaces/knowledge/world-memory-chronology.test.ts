@@ -2,12 +2,15 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { html } from '../../lib/html'
 import { afterEach, expect, it, vi } from 'vitest'
 import { initUserPrefs, updateUserPrefs, userPrefs } from '../../lib/user-prefs'
-import { decodeWorldDiff } from './types'
 import { WorldMemoryChronology } from './world-memory-chronology'
 import { WorldMemoryReading } from './world-memory-reading'
 import type { WorldMemoryChronicleEvent, WorldMemoryChronology as ChronologyData } from './world-memory-chronology-model'
 
 afterEach(cleanup)
+
+const chronologyOf = (
+  events: readonly WorldMemoryChronicleEvent[], rangeStartSec: number, rangeEndSec: number,
+): ChronologyData => ({ events, rangeStartSec, rangeEndSec, missingEvidence: 0, retainedFromSeq: null })
 
 it('updates dates for the same record in the reader and the chronology when the language changes', async () => {
   const previous = userPrefs.peek().language
@@ -15,20 +18,20 @@ it('updates dates for the same record in the reader and the chronology when the 
   const date = new Date('2026-12-02T18:00:00.000Z')
   const timestampSec = date.getTime() / 1000
   const event: WorldMemoryChronicleEvent = {
-    key: 'added:seq:1', kind: 'added', seq: 1, timestampSec, factId: 'fact', currentClaimId: 'fact',
+    kind: 'added', seq: 1, timestampSec, factId: 'fact', revision: 1, currentClaimId: 'fact',
     claimLabel: 'Recorded evidence', previousClaimText: null, summary: null, authorKeeper: 'atlas', category: 'fact',
   }
-  const chronology = { events: [event], rangeStartSec: timestampSec, rangeEndSec: timestampSec }
+  const chronology = chronologyOf([event], timestampSec, timestampSec)
   const label = (language: string) => new Intl.DateTimeFormat(language, { dateStyle: 'full' }).format(date)
   const readingLabel = (language: string) => new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'short' }).format(date)
   try {
     updateUserPrefs({ language: 'ko' })
-    const view = render(html`<${WorldMemoryChronology} chronology=${chronology} diff=${null} window="24h" status="ready" view="list"
+    const view = render(html`<${WorldMemoryChronology} chronology=${chronology} window="24h" status="ready" view="list"
       onOpenEventClaim=${vi.fn()} onViewChange=${vi.fn()} onSelectEvent=${vi.fn()}
       selectedChange=${null} selectedClaimId=${null} />`)
     const element = screen.getByLabelText(label('ko'))
     const day = element.getAttribute('datetime')
-    const reading = render(html`<${WorldMemoryReading} chronology=${chronology} claims=${[]} diff=${null}
+    const reading = render(html`<${WorldMemoryReading} chronology=${chronology} claims=${[]}
       historyStatus="ready" currentStatus="ready" window="24h" onDive=${vi.fn()} />`)
     const time = reading.container.querySelector('time')!
     expect(time.textContent).toBe(readingLabel('ko'))
@@ -48,21 +51,22 @@ it('pins the exact selected revision on the pooled time axis only while it is av
   const start = Date.parse('2026-12-02T00:00:00Z') / 1000
   const end = start + 24 * 60 * 60
   const selected: WorldMemoryChronicleEvent = {
-    key: 'edge_added:seq:73', kind: 'edge_added', seq: 73, timestampSec: start + 18 * 60 * 60,
-    factId: 'result', currentClaimId: 'result', claimLabel: '기록에 근거한 결정',
+    kind: 'edge_added', seq: 73, timestampSec: start + 18 * 60 * 60,
+    factId: 'result', revision: null, currentClaimId: 'result', claimLabel: '기록에 근거한 결정',
     previousClaimText: null, summary: null, authorKeeper: 'atlas', category: 'decision',
   }
   const nearby: WorldMemoryChronicleEvent = {
-    ...selected, key: 'edge_added:seq:74', seq: 74, timestampSec: start + 18 * 60 * 60 + 1,
+    ...selected, seq: 74, timestampSec: start + 18 * 60 * 60 + 1,
   }
   const updated: WorldMemoryChronicleEvent = {
-    ...selected, key: 'updated:seq:88', kind: 'updated', seq: 88, timestampSec: end,
+    ...selected, kind: 'updated', seq: 88, timestampSec: end,
   }
-  const chronology = { rangeStartSec: start, rangeEndSec: end, events: [updated, nearby, selected] }
+  const chronology = chronologyOf([updated, nearby, selected], start, end)
   const view = (event: WorldMemoryChronicleEvent | null, data: ChronologyData = chronology) => html`
-    <${WorldMemoryChronology} chronology=${data} diff=${null} window="24h" status="ready" view="list"
+    <${WorldMemoryChronology} chronology=${data} window="24h" status="ready" view="list"
       onOpenEventClaim=${vi.fn()} onViewChange=${vi.fn()} onSelectEvent=${vi.fn()}
-      selectedChange=${event && { event, snapshot: null, origin: 'relation' }} selectedClaimId="result" />
+      selectedChange=${event && { seq: event.seq, state: { kind: 'held', event, refreshError: null }, origin: 'relation' }}
+      selectedClaimId="result" />
   `
   const axis = () => screen.getByRole('figure', { name: '기록 시각 분포' })
   const marker = () => axis().querySelector<HTMLTimeElement>('.wc-axis-selection')
@@ -93,64 +97,53 @@ it('pins the exact selected revision on the pooled time axis only while it is av
 
 it.each(['list', 'lanes'] as const)('keeps keyboard focus attached to the same history record in %s', (mode) => {
   const timestampSec = Date.parse('2026-12-02T18:00:00Z') / 1_000
-  const canonical: WorldMemoryChronicleEvent = {
-    key: 'updated:seq:42', kind: 'updated', seq: 42, timestampSec,
-    factId: 'original', currentClaimId: 'original', claimLabel: 'Sequenced row',
-    previousClaimText: null, summary: null, authorKeeper: 'atlas', category: 'fact',
+  const recorded: WorldMemoryChronicleEvent = {
+    kind: 'updated', seq: 42, timestampSec, factId: 'original', revision: 1, currentClaimId: 'original',
+    claimLabel: 'Original evidence', previousClaimText: null, summary: null, authorKeeper: 'atlas', category: 'fact',
   }
-  const row = { ...canonical, key: 'updated:row:0', seq: null, claimLabel: 'Original evidence' }
-  const replacement = { ...row, factId: 'replacement', currentClaimId: 'replacement', claimLabel: 'Replacement evidence' }
-  const view = (event: WorldMemoryChronicleEvent) => {
-    const snapshot = decodeWorldDiff({ range: { window: '24h' } })
-    if (!snapshot.ok) throw new Error(snapshot.error)
-    const chronology = { rangeStartSec: timestampSec - 60, rangeEndSec: timestampSec + 60, events: [event] }
-    return html`
-      <${WorldMemoryChronology} chronology=${chronology} diff=${snapshot.value} window="24h" status="ready" view=${mode}
-        onOpenEventClaim=${vi.fn()} onViewChange=${vi.fn()} onSelectEvent=${vi.fn()}
-        selectedChange=${null} selectedClaimId=${null} />
-    `
-  }
+  const view = (event: WorldMemoryChronicleEvent) => html`
+    <${WorldMemoryChronology} chronology=${chronologyOf([event], timestampSec - 60, timestampSec + 60)}
+      window="24h" status="ready" view=${mode} onOpenEventClaim=${vi.fn()} onViewChange=${vi.fn()} onSelectEvent=${vi.fn()}
+      selectedChange=${null} selectedClaimId=${null} />
+  `
   const action = (name: string) => mode === 'list'
     ? within(screen.getByRole('heading', { name }).closest('li')!).getByRole('button', { name: '현재 기억을 지도에서 보기' })
     : within(screen.getByRole('region', { name: 'atlas 변경 기록' })).getByRole('button', { name: new RegExp(name) })
 
-  const rendered = render(view(canonical))
-  const stable = action('Sequenced row')
+  const rendered = render(view(recorded))
+  const stable = action('Original evidence')
   stable.focus()
-  rendered.rerender(view({ ...canonical, claimLabel: 'Sequenced row with refreshed text' }))
-  expect(action('Sequenced row with refreshed text')).toBe(stable)
+  rendered.rerender(view({ ...recorded, claimLabel: 'Original evidence, reread' }))
+  expect(action('Original evidence, reread')).toBe(stable)
   expect(document.activeElement).toBe(stable)
 
   const heading = screen.getByRole('heading', { name: '기억의 연대기' })
-  rendered.rerender(view({ ...canonical, currentClaimId: 'different-current-claim' }))
-  expect(action('Sequenced row')).toBe(stable)
+  rendered.rerender(view({ ...recorded, currentClaimId: 'different-current-claim' }))
+  expect(action('Original evidence')).toBe(stable)
   expect(document.activeElement).toBe(heading)
 
   stable.focus()
-  rendered.rerender(view(row))
-  expect(document.activeElement).toBe(heading)
-
-  const original = action('Original evidence')
-  original.focus()
-  rendered.rerender(view(replacement))
-  expect(action('Replacement evidence')).toBe(original)
+  rendered.rerender(view({
+    ...recorded, seq: 43, factId: 'replacement', currentClaimId: 'replacement', claimLabel: 'Replacement evidence',
+  }))
+  expect(action('Replacement evidence')).toBeTruthy()
   expect(document.activeElement).toBe(heading)
 
   const kind = screen.getByRole('combobox', { name: '변경 유형' })
   kind.focus()
-  rendered.rerender(view(row))
+  rendered.rerender(view(recorded))
   expect(document.activeElement).toBe(kind)
 })
 
 it('starts another period unfiltered, also when the reader comes back to the first one', () => {
   const now = Date.parse('2026-12-02T12:00:00Z') / 1000
   const change = (kind: 'added' | 'updated', seq: number): WorldMemoryChronicleEvent => ({
-    key: `${kind}:seq:${seq}`, kind, seq, timestampSec: now - seq, factId: `fact-${seq}`, currentClaimId: null,
+    kind, seq, timestampSec: now - seq, factId: `fact-${seq}`, revision: 1, currentClaimId: null,
     claimLabel: `기억 ${seq}`, previousClaimText: null, summary: null, authorKeeper: 'atlas', category: 'decision',
   })
-  const chronology = { rangeStartSec: now - 3600, rangeEndSec: now, events: [change('added', 1), change('updated', 2)] }
+  const chronology = chronologyOf([change('added', 1), change('updated', 2)], now - 3600, now)
   const view = (window: '24h' | '7d') => html`
-    <${WorldMemoryChronology} chronology=${chronology} diff=${null} window=${window} status="ready" view="list"
+    <${WorldMemoryChronology} chronology=${chronology} window=${window} status="ready" view="list"
       onOpenEventClaim=${vi.fn()} onViewChange=${vi.fn()} onSelectEvent=${vi.fn()} selectedChange=${null} selectedClaimId=${null} />
   `
   const rendered = render(view('24h'))

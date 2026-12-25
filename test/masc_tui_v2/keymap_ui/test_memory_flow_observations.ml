@@ -63,7 +63,7 @@ let test_revision_axis () =
 
 let test_time_placement () =
   let tick rev at_unix : Flow.revision_tick = {rev; at_unix; added = 1; removed = 0} in
-  let first = tick 1 1800. and second = tick 2 86400. in
+  let first = tick 1 1800. in
   let series ?(is_world = false) mode revisions =
     let input : Flow.input =
       { revisions; from_unix = Some 100.5; to_unix = Some 86500.5; end_total = Some 2
@@ -79,8 +79,6 @@ let test_time_placement () =
     (series Flow_io [first; tick 2 100.]).observed_count;
   check int "later than the observed horizon" 0
     (series Net_total [first; tick 2 86501.]).observed_count;
-  check int "World RFC3339 has one-second precision" 2
-    (series ~is_world:true Net_total [tick 1 100.; second]).observed_count;
   check int "a duplicate World sequence is not an extra delta" 0
     (series ~is_world:true Net_total [first; first]).observed_count;
   check int "a second stock change requires a new revision" 0

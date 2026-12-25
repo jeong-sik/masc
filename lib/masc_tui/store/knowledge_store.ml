@@ -25,51 +25,11 @@ let active_list_len t =
   | Nav.Knowledge_memory -> List.length (Knowledge_memory_store.memory_left_rows t)
   | Nav.Knowledge_studio -> 0
 
-let move_selection ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~delta t =
+let move_selection ?(pane_index = 0) ?viewport_rows ~max_detail_scroll ~delta t =
   match t.Knowledge_state.active_tab with
   | Nav.Knowledge_board | Nav.Knowledge_wiki | Nav.Knowledge_artifacts ->
       if pane_index = 1 then
-        let max_scroll =
-          match max_detail_scroll with
-          | Some ms -> max 0 ms
-          | None -> (
-              let vis =
-                max 1
-                  (Option.value viewport_rows
-                     ~default:Store_scroll.default_viewport_rows)
-              in
-              match t.Knowledge_state.active_tab with
-              | Nav.Knowledge_board -> (
-                  match Knowledge_board_store.board_detail_post t with
-                  | Some p ->
-                      max 0 (List.length (String.split_on_char '\n' p.body) - vis)
-                  | None -> 0)
-              | Nav.Knowledge_wiki -> (
-                  let body_opt =
-                    Option.bind (Knowledge_documents_store.selected_wiki_slug t)
-                      (fun slug ->
-                        Option.map
-                          (fun (p : Wire_wiki.wiki_page_detail) ->
-                            p.body_markdown)
-                          (Observed.to_option (Knowledge_documents_store.wiki_page_for ~slug t)))
-                  in
-                  match body_opt with
-                  | Some body ->
-                      max 0 (List.length (String.split_on_char '\n' body) - vis)
-                  | None -> 0)
-              | Nav.Knowledge_artifacts -> (
-                  match Knowledge_documents_store.selected_artifact t with
-                  | Some a ->
-                      let body_lines =
-                        match Knowledge_documents_store.artifact_detail_for_entry a t with
-                        | Some d ->
-                            List.length (String.split_on_char '\n' d.content)
-                        | None -> 0
-                      in
-                      max 0 (8 + body_lines - vis)
-                  | None -> 0)
-              | Nav.Knowledge_memory | Nav.Knowledge_studio -> 0)
-        in
+        let max_scroll = Lazy.force max_detail_scroll in
         let detail_scroll_offset =
           Store_scroll.clamp_scroll ~max_scroll (t.Knowledge_state.detail_scroll_offset + delta)
         in
@@ -147,14 +107,14 @@ let move_selection ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~delta t 
         | Some d
           when Knowledge_memory_store.memory_diagram_matches_scope ~keeper_opt:t.Knowledge_state.memory_diff_keeper d
           ->
-            let max_scroll = Option.value max_detail_scroll ~default:0 in
+            let max_scroll = Lazy.force max_detail_scroll in
             Knowledge_memory_store.scroll_memory_diagram ~max_scroll ~delta t
         | Some _ | None -> (
             match t.Knowledge_state.memory_reading with
             | Some entry
               when Knowledge_memory_reading.memory_reading_matches_scope ~keeper_opt:t.Knowledge_state.memory_diff_keeper
                      entry ->
-                let max_scroll = Option.value max_detail_scroll ~default:0 in
+                let max_scroll = Lazy.force max_detail_scroll in
                 Knowledge_memory_store.scroll_memory_reading ~max_scroll ~delta t
             | Some _ | None -> (
                 match t.Knowledge_state.memory_diff_keeper, t.Knowledge_state.memory_view_mode with
@@ -164,17 +124,7 @@ let move_selection ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~delta t 
                     Knowledge_memory_store.move_memory_facts ~keeper:kp ?viewport_rows ~delta t
                 | Some _, Knowledge_state.View_diff
                 | None, (Knowledge_state.View_evolution | Knowledge_state.View_facts | Knowledge_state.View_diff) ->
-                    let max_scroll =
-                      match max_detail_scroll with
-                      | Some ms -> max 0 ms
-                      | None ->
-                          let vis =
-                            max 1
-                              (Option.value viewport_rows
-                                 ~default:Store_scroll.default_viewport_rows)
-                          in
-                          max 0 (Knowledge_memory_store.memory_diff_line_count t - vis)
-                    in
+                    let max_scroll = Lazy.force max_detail_scroll in
                     let diff_scroll_offset =
                       Store_scroll.clamp_scroll ~max_scroll
                         (t.Knowledge_state.diff_scroll_offset + delta)

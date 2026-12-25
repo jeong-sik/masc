@@ -60,7 +60,7 @@ let visual_row_for_selection t ~selected_index =
   | Nav.Runtime_addons_browser ->
       (selected_index, selected_index)
 
-let move_selection ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~delta t =
+let move_selection ?(pane_index = 0) ?viewport_rows ~max_detail_scroll ~delta t =
   match t.Runtime_state.active_tab with
   | Nav.Runtime_models -> Runtime_spend_store.map_models (Models_keys.scroll delta) t
   | Nav.Runtime_efficiency_spend ->
@@ -78,14 +78,7 @@ let move_selection ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~delta t 
   | Nav.Runtime_tools_usage -> (
       match t.Runtime_state.tools_subview with
       | Runtime_state.Tools_usage_calls ->
-          let buckets_n = Tool_usage.bucket_count (Runtime_tools_store.selected_tool_usage t) in
-          let max_scroll =
-            match max_detail_scroll with
-            | Some ms -> max 0 ms
-            | None ->
-                let vis = max 1 (Option.value viewport_rows ~default:10) in
-                max 0 (buckets_n - vis)
-          in
+          let max_scroll = Lazy.force max_detail_scroll in
           let scroll_offset =
             Store_scroll.clamp_scroll ~max_scroll (t.Runtime_state.scroll_offset + delta)
           in
@@ -118,74 +111,28 @@ let move_selection ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~delta t 
             in
             { t with Runtime_state.skill_selected_index; skill_scroll_offset }
           else
-            let max_scroll =
-              match max_detail_scroll with
-              | Some ms -> max 0 ms
-              | None -> (
-                  match Observed.to_option (Tool_dashboard.current_surface t.Runtime_state.tools_dashboard) with
-                  | Some (Wire_tool_catalog.Keeper_surface_available s) ->
-                      let vis = max 1 (Option.value viewport_rows ~default:10) in
-                      max 0 (List.length s.tools + 8 - vis)
-                  | Some (Keeper_surface_unavailable _) | None -> 0)
-            in
+            let max_scroll = Lazy.force max_detail_scroll in
             let scroll_offset =
               Store_scroll.clamp_scroll ~max_scroll (t.Runtime_state.scroll_offset + delta)
             in
             { t with Runtime_state.scroll_offset }
       | Runtime_state.Tools_quality_gate ->
           if pane_index = 1 then
-            let max_scroll =
-              match max_detail_scroll with
-              | Some ms -> max 0 ms
-              | None -> (
-                  let rej_n =
-                    match Observed.to_option t.Runtime_state.gate_tool_events with
-                    | Some ev -> List.length ev.tool_rejections
-                    | None -> 0
-                  in
-                  let wait_n =
-                    match Observed.to_option t.Runtime_state.keeper_waiting_inventory with
-                    | Some (_, inv) -> List.length inv.rows
-                    | None -> 0
-                  in
-                  let vis = max 1 (Option.value viewport_rows ~default:10) in
-                  max 0 (rej_n + wait_n + 10 - vis))
-            in
+            let max_scroll = Lazy.force max_detail_scroll in
             let detail_scroll_offset =
               Store_scroll.clamp_scroll ~max_scroll
                 (t.Runtime_state.detail_scroll_offset + delta)
             in
             { t with Runtime_state.detail_scroll_offset }
           else
-            let max_scroll =
-              match max_detail_scroll with
-              | Some ms -> max 0 ms
-              | None -> (
-                  match Observed.to_option t.Runtime_state.tool_quality with
-                  | Some tq ->
-                      let vis = max 1 (Option.value viewport_rows ~default:10) in
-                      let total_lines =
-                        4 + Int.min 20 (List.length tq.by_tool)
-                        + (if tq.failure_categories = [] then 0
-                           else
-                             2 + Int.min 12 (List.length tq.failure_categories))
-                        + (if tq.by_keeper = [] then 0
-                           else 2 + Int.min 10 (List.length tq.by_keeper))
-                        + (if tq.by_runtime = [] then 0
-                           else 2 + Int.min 10 (List.length tq.by_runtime))
-                      in
-                      max 0 (total_lines - vis)
-                  | None -> 0)
-            in
+            let max_scroll = Lazy.force max_detail_scroll in
             let scroll_offset =
               Store_scroll.clamp_scroll ~max_scroll (t.Runtime_state.scroll_offset + delta)
             in
             { t with Runtime_state.scroll_offset }
       | Runtime_state.Tools_prompts_presets ->
           if pane_index = 1 then
-            let max_scroll =
-              match max_detail_scroll with Some ms -> max 0 ms | None -> 200
-            in
+            let max_scroll = Lazy.force max_detail_scroll in
             let detail_scroll_offset =
               Store_scroll.clamp_scroll ~max_scroll
                 (t.Runtime_state.detail_scroll_offset + delta)
@@ -270,9 +217,7 @@ let move_selection ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~delta t 
   | Nav.Runtime_addons_browser ->
       if t.Runtime_state.addon_catalog_mode then
         if pane_index = 1 then
-          let max_scroll =
-            match max_detail_scroll with Some ms -> max 0 ms | None -> 0
-          in
+          let max_scroll = Lazy.force max_detail_scroll in
           let detail_scroll_offset =
             Store_scroll.clamp_scroll ~max_scroll
               (t.Runtime_state.detail_scroll_offset + delta)

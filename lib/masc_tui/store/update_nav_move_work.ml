@@ -2,25 +2,18 @@ open Masc_tui_core
 open Masc_tui_keymap
 open Masc_tui_protocol
 
+let move_selection ?has_linked_card ~pane_index ~viewport_rows ~delta (m : Model.t) =
+  Work_store.move_selection ?has_linked_card ~pane_index ~viewport_rows
+    ~max_detail_scroll:(lazy (Work_scroll_limits.work_detail_max_scroll m))
+    ~delta m.work
+
 let move_inbox ~delta ~pane_index ~viewport_rows ~zoomed_work (m : Model.t) =
   if pane_index = 1 || zoomed_work then
-    let max_detail_scroll = Work_scroll_limits.work_detail_max_scroll m in
-    ( {
-        m with
-        work =
-          Work_store.move_selection ~pane_index:1
-            ~viewport_rows ~max_detail_scroll ~delta
-            m.work;
-      }
-    , [] )
+    ({ m with work = move_selection ~pane_index:1 ~viewport_rows ~delta m }, [])
   else if
     not (Work_store.equal_inbox_subview m.work.inbox_subview Work_store.Inbox_queue)
   then
-    ( {
-        m with
-        work = Work_store.move_selection ~pane_index:0 ~viewport_rows ~delta m.work;
-      }
-    , [] )
+    ({ m with work = move_selection ~pane_index:0 ~viewport_rows ~delta m }, [])
   else if
     Attention.filtered_items ~query:m.work.filter_query m.attention
     <> []
@@ -63,21 +56,9 @@ let move_inbox ~delta ~pane_index ~viewport_rows ~zoomed_work (m : Model.t) =
            | Some gs -> gs.recent_resolved <> []
            | None -> false)
   then
-    let max_detail_scroll = Work_scroll_limits.work_detail_max_scroll m in
-    ( {
-        m with
-        work =
-          Work_store.move_selection ~pane_index:1
-            ~viewport_rows ~max_detail_scroll ~delta
-            m.work;
-      }
-    , [] )
+    ({ m with work = move_selection ~pane_index:1 ~viewport_rows ~delta m }, [])
   else
-    ( {
-        m with
-        work = Work_store.move_selection ~pane_index:0 ~viewport_rows ~delta m.work;
-      }
-    , [] )
+    ({ m with work = move_selection ~pane_index:0 ~viewport_rows ~delta m }, [])
 
 let move_task_dive ~delta ~pane_index (m : Model.t) =
   if Option.equal Int.equal (Pane_layout.dive_work_json_pane_index m) (Some pane_index)
@@ -156,13 +137,7 @@ let move_tasks ~delta ~pane_index ~viewport_rows (m : Model.t) =
   else if m.infra.show_raw_json && pane_index = 1 then
     scroll_task_json ~delta m
   else
-    let max_detail_scroll =
-      if pane_index = 1 then Some (Work_scroll_limits.work_detail_max_scroll m)
-      else None
-    in
-    let work =
-      Work_store.move_selection ~pane_index ~viewport_rows ?max_detail_scroll ~delta m.work
-    in
+    let work = move_selection ~pane_index ~viewport_rows ~delta m in
     let nav =
       if pane_index = 0 && not (Int.equal work.selected_index m.work.selected_index)
       then { m.nav with json_scroll_offset = 0 }
@@ -191,14 +166,7 @@ let move_schedules ~delta ~pane_index ~viewport_rows ~zoomed_work (m : Model.t)
       let next = { m with work } in
       (next, View_fetches.fetches_for_current_view next)
   | None ->
-      let max_detail_scroll =
-        if eff_pane = 1 then Some (Work_scroll_limits.work_detail_max_scroll m) else None
-      in
-      let work =
-        Work_store.move_selection ~pane_index:eff_pane
-          ~viewport_rows ?max_detail_scroll ~delta m.work
-      in
-      ({ m with work }, [])
+      ({ m with work = move_selection ~pane_index:eff_pane ~viewport_rows ~delta m }, [])
 
 let move_goal_dive ~delta ~pane_index ~viewport_rows (m : Model.t) =
   if Option.equal Int.equal (Pane_layout.dive_work_json_pane_index m) (Some pane_index)
@@ -282,15 +250,7 @@ let move_pipeline ~delta ~pane_index ~viewport_rows (m : Model.t) =
     if m.infra.show_raw_json && is_detail then
       scroll_goal_json ~delta m
     else
-      let max_detail_scroll =
-        if is_detail then Some (Work_scroll_limits.work_detail_max_scroll m)
-        else None
-      in
-      let work =
-        Work_store.move_selection ~pane_index
-          ~has_linked_card ~viewport_rows
-          ?max_detail_scroll ~delta m.work
-      in
+      let work = move_selection ~has_linked_card ~pane_index ~viewport_rows ~delta m in
       let nav =
         if pane_index = 0 && not (Int.equal work.selected_index m.work.selected_index)
         then { m.nav with json_scroll_offset = 0 }
@@ -310,30 +270,7 @@ let apply_move ~delta ~pane_index ~viewport_rows (m : Model.t) (dir : Keymap.mov
   | Nav.Work_pipeline ->
       move_pipeline ~delta ~pane_index ~viewport_rows m
   | Nav.Work_candle_scorecard ->
-      let max_detail_scroll =
-        if pane_index = 1 then Some (Work_scroll_limits.work_detail_max_scroll m)
-        else None
-      in
-      ( {
-          m with
-          work =
-            Work_store.move_selection ~pane_index
-              ~viewport_rows ?max_detail_scroll
-              ~delta m.work;
-        }
-      , [] )
+      ({ m with work = move_selection ~pane_index ~viewport_rows ~delta m }, [])
   | Nav.Work_harness ->
       let eff_pane = if zoomed_work then 1 else pane_index in
-      let is_detail = eff_pane = 1 in
-      let max_detail_scroll =
-        if is_detail then Some (Work_scroll_limits.work_detail_max_scroll m)
-        else None
-      in
-      ( {
-          m with
-          work =
-            Work_store.move_selection ~pane_index:eff_pane
-              ~viewport_rows ?max_detail_scroll
-              ~delta m.work;
-        }
-      , [] )
+      ({ m with work = move_selection ~pane_index:eff_pane ~viewport_rows ~delta m }, [])

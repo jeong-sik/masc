@@ -242,12 +242,12 @@ let test_nav_fix7_symmetric_viewport_scrolling_all_stores () =
     Work_store.empty
     |> Work_store.apply_planning ~observed_at:t0 { goals = goals15; tasks = [] }
   in
-  let w_deep = Work_store.move_selection ~viewport_rows:vr ~delta:10 w0 in
+  let w_deep = Work_store.move_selection ~max_detail_scroll:(lazy 0) ~viewport_rows:vr ~delta:10 w0 in
   Alcotest.(check int) "Work scroll_offset = 10 - 5 + 1 = 6" 6 w_deep.scroll_offset;
-  let w_up1 = Work_store.move_selection ~viewport_rows:vr ~delta:(-1) w_deep in
+  let w_up1 = Work_store.move_selection ~max_detail_scroll:(lazy 0) ~viewport_rows:vr ~delta:(-1) w_deep in
   Alcotest.(check int) "Work Up inside window keeps scroll_offset = 6" 6
     w_up1.scroll_offset;
-  let w_up_edge = Work_store.move_selection ~viewport_rows:vr ~delta:(-4) w_up1 in
+  let w_up_edge = Work_store.move_selection ~max_detail_scroll:(lazy 0) ~viewport_rows:vr ~delta:(-4) w_up1 in
   Alcotest.(check int) "Work Up past top edge pulls scroll_offset = 5" 5
     w_up_edge.scroll_offset;
 
@@ -284,9 +284,9 @@ let test_nav_fix7_symmetric_viewport_scrolling_all_stores () =
            signal_only = true;
          }
   in
-  let k_deep = Knowledge_store.move_selection ~viewport_rows:vr ~delta:10 k0 in
+  let k_deep = Knowledge_store.move_selection ~max_detail_scroll:(lazy 0) ~viewport_rows:vr ~delta:10 k0 in
   Alcotest.(check int) "Knowledge scroll_offset = 6" 6 k_deep.scroll_offset;
-  let k_up1 = Knowledge_store.move_selection ~viewport_rows:vr ~delta:(-1) k_deep in
+  let k_up1 = Knowledge_store.move_selection ~max_detail_scroll:(lazy 0) ~viewport_rows:vr ~delta:(-1) k_deep in
   Alcotest.(check int) "Knowledge Up inside window keeps scroll_offset = 6" 6
     k_up1.scroll_offset;
 
@@ -310,9 +310,9 @@ let test_nav_fix7_symmetric_viewport_scrolling_all_stores () =
     |> Infra_store.set_tab Nav.Infra_repos_changes
     |> Infra_store.apply_repositories ~observed_at:t0 repos15
   in
-  let inf_deep = Infra_store.move_selection ~fleet:Fleet_state.empty ~viewport_rows:vr ~delta:10 inf0 in
+  let inf_deep = Infra_store.move_selection ~max_detail_scroll:(lazy 0) ~fleet:Fleet_state.empty ~viewport_rows:vr ~delta:10 inf0 in
   Alcotest.(check int) "Infra scroll_offset = 6" 6 inf_deep.scroll_offset;
-  let inf_up1 = Infra_store.move_selection ~fleet:Fleet_state.empty ~viewport_rows:vr ~delta:(-1) inf_deep in
+  let inf_up1 = Infra_store.move_selection ~max_detail_scroll:(lazy 0) ~fleet:Fleet_state.empty ~viewport_rows:vr ~delta:(-1) inf_deep in
   Alcotest.(check int) "Infra Up inside window keeps scroll_offset = 6" 6
     inf_up1.scroll_offset;
 
@@ -567,7 +567,7 @@ let test_p2_grouped_top_header_row0_restoration () =
   in
   let rt_deep =
     List.fold_left
-      (fun acc _ -> Runtime_store.move_selection ~viewport_rows:vr ~delta:1 acc)
+      (fun acc _ -> Runtime_store.move_selection ~max_detail_scroll:(lazy 0) ~viewport_rows:vr ~delta:1 acc)
       rt0 (List.init 8 Fun.id)
   in
   Alcotest.(check bool) "Runtime efficiency scrolled down past row 0" true
@@ -575,14 +575,14 @@ let test_p2_grouped_top_header_row0_restoration () =
   let rt_back_step =
     List.fold_left
       (fun acc _ ->
-        Runtime_store.move_selection ~viewport_rows:vr ~delta:(-1) acc)
+        Runtime_store.move_selection ~max_detail_scroll:(lazy 0) ~viewport_rows:vr ~delta:(-1) acc)
       rt_deep (List.init 8 Fun.id)
   in
   Alcotest.(check int)
     "Runtime efficiency stepping Up to index 0 restores scroll_offset=0" 0
     rt_back_step.scroll_offset;
   let rt_home =
-    Runtime_store.move_selection ~viewport_rows:vr ~delta:(-100000) rt_deep
+    Runtime_store.move_selection ~max_detail_scroll:(lazy 0) ~viewport_rows:vr ~delta:(-100000) rt_deep
   in
   Alcotest.(check int) "Runtime efficiency Home restores scroll_offset=0" 0
     rt_home.scroll_offset;
@@ -644,7 +644,7 @@ let test_p2_grouped_top_header_row0_restoration () =
   in
   let kw_deep =
     List.fold_left
-      (fun acc _ -> Knowledge_store.move_selection ~viewport_rows:vr ~delta:1 acc)
+      (fun acc _ -> Knowledge_store.move_selection ~max_detail_scroll:(lazy 0) ~viewport_rows:vr ~delta:1 acc)
       kw0 (List.init 8 Fun.id)
   in
   Alcotest.(check bool) "Wiki scrolled down past row 0" true
@@ -652,13 +652,13 @@ let test_p2_grouped_top_header_row0_restoration () =
   let kw_back =
     List.fold_left
       (fun acc _ ->
-        Knowledge_store.move_selection ~viewport_rows:vr ~delta:(-1) acc)
+        Knowledge_store.move_selection ~max_detail_scroll:(lazy 0) ~viewport_rows:vr ~delta:(-1) acc)
       kw_deep (List.init 8 Fun.id)
   in
   Alcotest.(check int) "Wiki stepping Up to index 0 restores scroll_offset=0" 0
     kw_back.scroll_offset;
   let kw_home =
-    Knowledge_store.move_selection ~viewport_rows:vr ~delta:(-100000) kw_deep
+    Knowledge_store.move_selection ~max_detail_scroll:(lazy 0) ~viewport_rows:vr ~delta:(-100000) kw_deep
   in
   Alcotest.(check int) "Wiki Home restores scroll_offset=0" 0
     kw_home.scroll_offset;
@@ -706,7 +706,7 @@ let test_p2_grouped_top_header_row0_restoration () =
   in
   let kb_deep =
     List.fold_left
-      (fun acc _ -> Knowledge_store.move_selection ~viewport_rows:vr ~delta:1 acc)
+      (fun acc _ -> Knowledge_store.move_selection ~max_detail_scroll:(lazy 0) ~viewport_rows:vr ~delta:1 acc)
       kb0 (List.init 8 Fun.id)
   in
   Alcotest.(check bool) "Board expanded chain scrolled past row 0" true
@@ -714,7 +714,7 @@ let test_p2_grouped_top_header_row0_restoration () =
   let kb_back =
     List.fold_left
       (fun acc _ ->
-        Knowledge_store.move_selection ~viewport_rows:vr ~delta:(-1) acc)
+        Knowledge_store.move_selection ~max_detail_scroll:(lazy 0) ~viewport_rows:vr ~delta:(-1) acc)
       kb_deep (List.init kb_deep.selected_index Fun.id)
   in
   Alcotest.(check int)
@@ -724,7 +724,7 @@ let test_p2_grouped_top_header_row0_restoration () =
     "Board expanded chain stepping Up to index 0 restores scroll_offset=0" 0
     kb_back.scroll_offset;
   let kb_home =
-    Knowledge_store.move_selection ~viewport_rows:vr ~delta:(-100000) kb_deep
+    Knowledge_store.move_selection ~max_detail_scroll:(lazy 0) ~viewport_rows:vr ~delta:(-100000) kb_deep
   in
   Alcotest.(check int) "Board expanded chain Home restores scroll_offset=0" 0
     kb_home.scroll_offset
@@ -772,14 +772,14 @@ let test_p2_schedules_attention_scroll_and_filter_guard () =
     |> Work_store.apply_schedules ~observed_at:t0
          (List.init 10 mk_sched, None)
   in
-  let w_tasks = Work_store.move_selection ~viewport_rows:5 ~delta:9 w0 in
+  let w_tasks = Work_store.move_selection ~max_detail_scroll:(lazy 0) ~viewport_rows:5 ~delta:9 w0 in
   Alcotest.(check int) "Tasks scroll_offset = 5" 5 w_tasks.scroll_offset;
   let w_sched0 = Work_store.set_tab Nav.Work_schedules w0 in
-  let w_scheds = Work_store.move_selection ~viewport_rows:5 ~delta:8 w_sched0 in
+  let w_scheds = Work_store.move_selection ~max_detail_scroll:(lazy 0) ~viewport_rows:5 ~delta:8 w_sched0 in
   Alcotest.(check int)
     "Schedules tab scroll_offset scrolls symmetrically (8 - 5 + 1 = 4)" 4
     w_scheds.schedules_scroll_offset;
-  let w_scheds_up1 = Work_store.move_selection ~viewport_rows:5 ~delta:(-1) w_scheds in
+  let w_scheds_up1 = Work_store.move_selection ~max_detail_scroll:(lazy 0) ~viewport_rows:5 ~delta:(-1) w_scheds in
   Alcotest.(check int) "Schedules Up inside window keeps scroll_offset=4" 4
     w_scheds_up1.schedules_scroll_offset;
 

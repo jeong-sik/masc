@@ -347,11 +347,11 @@ let test_tool_selection () =
   let reduced = Runtime_tools_store.apply_tools_dashboard ~observed_at:t1 shrink
       {state with tools_catalog_selected_index = 2} in
   Alcotest.(check (option string)) "one key after inventory reduction" (Some "two")
-    (name (Runtime_store.move_selection ~delta:(-1) reduced));
-  let next = Runtime_store.move_selection ~delta:1 state in
+    (name (Runtime_store.move_selection ~max_detail_scroll:(lazy 0) ~delta:(-1) reduced));
+  let next = Runtime_store.move_selection ~max_detail_scroll:(lazy 0) ~delta:1 state in
   Alcotest.(check (option string)) "select in group" (Some "one") (name next);
   Alcotest.(check (option string)) "move to the next domain" (Some "three")
-    (name (Runtime_store.move_selection ~delta:1 next));
+    (name (Runtime_store.move_selection ~max_detail_scroll:(lazy 0) ~delta:1 next));
   Alcotest.(check (option string)) "clamp to a filtered result" (Some "two")
     (name {next with filter_query = "two"});
   Alcotest.(check (option string)) "no matching tool" None (name {next with filter_query = "other"})

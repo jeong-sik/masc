@@ -370,10 +370,13 @@ val move_selection :
   fleet:Fleet_state.t ->
   ?pane_index:int ->
   ?viewport_rows:int ->
-  ?max_detail_scroll:int ->
+  max_detail_scroll:int Lazy.t ->
   delta:int ->
   t ->
   t
+(** [max_detail_scroll] is where the detail beside the list ends, measured from
+    how it is drawn. Only a move that scrolls the detail asks for it. *)
+
 val set_filter : string -> t -> t
 val mark_stale_all : t -> t
 
@@ -524,9 +527,6 @@ val apply_git_worktrees :
   Wire_infra.git_worktree_entry list ->
   t ->
   t
-val code_right_pane_selects : t -> bool
-(** Whether Up and Down select a row of the Code right pane (search matches,
-    an answer's places) rather than scroll it. *)
 
 val lsp_hover_lines : t -> string list
 (** The lines of a hover answer, as the results pane draws them. *)

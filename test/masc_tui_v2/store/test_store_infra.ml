@@ -362,7 +362,7 @@ let test_sandbox_navigation_waits_for_exact_keeper () =
   let warm, _ = reply ~now:t0 base [ "beta" ] in
   let targeted = target warm in
   let clamped =
-    { targeted with infra = Infra_store.move_selection ~fleet:targeted.fleet ~delta:0 targeted.infra }
+    { targeted with infra = Infra_store.move_selection ~max_detail_scroll:(lazy 0) ~fleet:targeted.fleet ~delta:0 targeted.infra }
   in
   assert_waiting clamped [];
   let missing =
@@ -615,7 +615,7 @@ let test_sandbox_navigation_waits_for_exact_keeper () =
   let disappeared, reads = reply ~now:t2 available [ "beta" ] in
   assert_waiting disappeared reads;
   let browsing =
-    { disappeared with infra = Infra_store.move_selection ~fleet:disappeared.fleet ~delta:1 disappeared.infra }
+    { disappeared with infra = Infra_store.move_selection ~max_detail_scroll:(lazy 0) ~fleet:disappeared.fleet ~delta:1 disappeared.infra }
   in
   Alcotest.(check (option string)) "explicit movement selects a browse row" (Some "beta")
     (Model.selected_sandbox_keeper browsing);
@@ -743,7 +743,7 @@ let test_infra_changes_follow_the_selected_repository () =
            (fun (n : Masc_tui_ui.Diff.numbered) -> (n.old_line, n.new_line))
            (Infra_store.change_preview_rows fc)
      | None -> []);
-  let inf2 = Infra_store.move_selection ~fleet:Fleet_state.empty ~pane_index:0 ~delta:1 inf1 in
+  let inf2 = Infra_store.move_selection ~max_detail_scroll:(lazy 0) ~fleet:Fleet_state.empty ~pane_index:0 ~delta:1 inf1 in
   Alcotest.(check (option string)) "the cursor is on docs" (Some "docs")
     (Option.map
        (fun (r : Wire_infra.repository) -> r.id)
@@ -831,7 +831,7 @@ let test_infra_changes_follow_the_selected_repository () =
   Alcotest.(check (list string))
     "the panel keeps masc's answer while the docs read is out"
     [ "lib/a.ml"; "lib/b.ml" ]
-    (paths (Infra_store.move_selection ~fleet:Fleet_state.empty ~pane_index:0 ~delta:(-1) m_moved.infra));
+    (paths (Infra_store.move_selection ~max_detail_scroll:(lazy 0) ~fleet:Fleet_state.empty ~pane_index:0 ~delta:(-1) m_moved.infra));
   let _, cmds_doc = Nav_filter.set_active_filter_query "doc" m_docs in
   Alcotest.(check (list string))
     "a filter edit that keeps the cursor asks for nothing" []

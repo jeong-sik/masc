@@ -219,7 +219,7 @@ let test_removed_pipeline_goal_requires_selection () =
     clamped.work.selected_index;
   Alcotest.(check (option string)) "a pane clamp leaves the Goal unselected"
     None (selected clamped);
-  let still_cleared = Work_store.move_selection ~pane_index:0 ~delta:0 removed.work in
+  let still_cleared = Work_store.move_selection ~max_detail_scroll:(lazy 0) ~pane_index:0 ~delta:0 removed.work in
   Alcotest.(check int) "a zero move keeps the cleared selection index" (-1)
     still_cleared.selected_index;
   Alcotest.(check int) "a after a pane clamp sends no POST" 0 (List.length (posts clamped));

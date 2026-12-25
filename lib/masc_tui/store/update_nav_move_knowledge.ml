@@ -35,7 +35,7 @@ let moved_knowledge ~delta ~eff_pane ~has_matching_diagram ~max_detail_scroll ~v
     Knowledge_memory_store.move_memory_subview_scroll ~max_scroll ~delta m.knowledge
   else
     Knowledge_store.move_selection ~pane_index:eff_pane
-      ~viewport_rows ?max_detail_scroll ~delta
+      ~viewport_rows ~max_detail_scroll ~delta
       m.knowledge
 
 (* Asks for what the list now names, when that is not what the detail holds. *)
@@ -139,13 +139,10 @@ let apply_move ~delta ~pane_index ~viewport_rows (m : Model.t) =
     | None -> None
   in
   let max_detail_scroll =
-    if eff_pane = 1 then
-      if has_matching_diagram then
-        Some (Update_nav_scroll_limits.memory_diagram_max_scroll m)
-      else if has_matching_reading then
-        Some (Update_nav_scroll_limits.memory_reading_max_scroll m)
-      else Some (Knowledge_scroll_limits.knowledge_detail_max_scroll m)
-    else None
+    lazy
+      (if has_matching_diagram then Update_nav_scroll_limits.memory_diagram_max_scroll m
+       else if has_matching_reading then Update_nav_scroll_limits.memory_reading_max_scroll m
+       else Knowledge_scroll_limits.knowledge_detail_max_scroll m)
   in
   let knowledge =
     moved_knowledge ~delta ~eff_pane ~has_matching_diagram ~max_detail_scroll ~viewport_rows m

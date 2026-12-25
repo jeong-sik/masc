@@ -1622,7 +1622,6 @@ type Goal implements Node {
   linkedKeepers: [Keeper!]
   activity: GoalActivity!
   tasks: [Task!]!
-  tasksConnection(after: String, before: String, first: Int, last: Int): TaskConnection!
   verificationRuns(after: String, first: Int): GoalVerificationReviewRunConnection!
   pushedToOperator: Boolean
 }
@@ -2202,17 +2201,6 @@ type GoalVerificationReviewRunUnavailable {
 
 union GoalVerificationRow = GoalVerificationReviewRun | GoalVerificationScanSkipped
 
-type GoalVerificationRowConnection {
-  edges: [GoalVerificationRowEdge!]!
-  pageInfo: PageInfo!
-  totalCount: Int!
-}
-
-type GoalVerificationRowEdge {
-  cursor: String!
-  node: GoalVerificationRow!
-}
-
 type GoalVerificationRunCompleted {
   outcome: GoalVerificationOutcome!
   evaluatedVerdict: GoalEvaluatedVerdict
@@ -2230,7 +2218,6 @@ union GoalVerificationRunState = GoalVerificationRunCompleted | GoalVerification
 type GoalVerificationRunsSnapshot {
   generatedAt: String!
   rows: [GoalVerificationRow!]!
-  rowsConnection(after: String, before: String, first: Int, last: Int): GoalVerificationRowConnection!
 }
 
 type GoalVerificationScanSkipped {
@@ -2473,7 +2460,6 @@ type HarnessHealthSnapshot {
   calibration: HarnessCalibrationStats!
   recentVerdicts: [HarnessVerdictRow!]!
   recentVerdictsUnreadableCount: Int!
-  recentVerdictsConnection(after: String, before: String, first: Int, last: Int): HarnessVerdictConnection!
 }
 
 enum HarnessRailStatus {
@@ -2483,20 +2469,9 @@ enum HarnessRailStatus {
   IDLE
 }
 
-type HarnessVerdictConnection {
-  edges: [HarnessVerdictEdge!]!
-  pageInfo: PageInfo!
-  totalCount: Int!
-}
-
 enum HarnessVerdictDecision {
   APPROVE
   REJECT
-}
-
-type HarnessVerdictEdge {
-  cursor: String!
-  node: HarnessVerdictRow!
 }
 
 type HarnessVerdictRow {
@@ -8372,12 +8347,6 @@ type TaskClaimed {
   claimedAt: String!
 }
 
-type TaskConnection {
-  edges: [TaskEdge!]!
-  pageInfo: PageInfo!
-  totalCount: Int!
-}
-
 type TaskContract {
   completionContract: [String!]!
   requiredEvidence: [String!]!
@@ -8395,11 +8364,6 @@ type TaskDone {
   assigneeName: String!
   completedAt: String!
   notes: String
-}
-
-type TaskEdge {
-  cursor: String!
-  node: Task!
 }
 
 type TaskFlaw {
@@ -8600,7 +8564,6 @@ type TasksSnapshot {
   generatedAt: String!
   currentTasks: [Task!]!
   backlog: TaskBacklogCounts!
-  tasksConnection(after: String, before: String, first: Int, last: Int): TaskConnection!
 }
 
 type ToolQuality {
@@ -9056,17 +9019,6 @@ type VerificationRunCompleted {
   tools: [VerificationToolObservation!]!
 }
 
-type VerificationRunConnection {
-  edges: [VerificationRunEdge!]!
-  pageInfo: PageInfo!
-  totalCount: Int!
-}
-
-type VerificationRunEdge {
-  cursor: String!
-  node: VerificationRun!
-}
-
 union VerificationRunResult = VerificationRun | VerificationRunUnavailable
 
 type VerificationRunRunning {
@@ -9088,7 +9040,6 @@ union VerificationRunsResult = VerificationRunsSnapshot | VerificationRunsUnavai
 type VerificationRunsSnapshot {
   generatedAt: String!
   runs: [VerificationRun!]!
-  runsConnection(after: String, before: String, first: Int, last: Int): VerificationRunConnection!
 }
 
 type VerificationRunsUnavailable {

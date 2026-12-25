@@ -106,4 +106,10 @@ val slice_by_key :
     - Applies [first] from the front and then [last] from the back, computing
       [PageInfo] flags against the cursor-filtered window and [total_count] as
       [List.length items] (the snapshot/windowed list length, not necessarily
-      an unbounded store total). *)
+      an unbounded store total).
+    - [HasPreviousPage]: with [last], whether more than [last] edges remain
+      after cursor filtering; without it, whether [after] left any edge out.
+    - [HasNextPage]: with [first], whether more than [first] edges remain
+      after cursor filtering; without it, whether [before] left any edge out.
+    - [start_cursor] and [end_cursor] are [None] when [edges = []], and the
+      first/last returned edge cursors otherwise. *)

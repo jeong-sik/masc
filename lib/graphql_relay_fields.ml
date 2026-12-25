@@ -27,19 +27,18 @@ let page_info () =
             p.end_cursor)
       ]
 
-let edge_fields node_typ =
-  [ Schema.field "cursor"
-      ~typ:(Schema.non_null Schema.string)
-      ~args:Arg.[]
-      ~resolve:(fun _ (e : 'a Relay.edge) -> e.cursor)
-  ; Schema.field "node"
-      ~typ:(Schema.non_null node_typ)
-      ~args:Arg.[]
-      ~resolve:(fun _ (e : 'a Relay.edge) -> e.node)
-  ]
-
 let edge ~prefix node_typ =
-  Schema.obj (prefix ^ "Edge") ~fields:(edge_fields node_typ)
+  Schema.obj (prefix ^ "Edge")
+    ~fields:
+      [ Schema.field "cursor"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : 'a Relay.edge) -> e.cursor)
+      ; Schema.field "node"
+          ~typ:(Schema.non_null node_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : 'a Relay.edge) -> e.node)
+      ]
 
 let page_fields ~edge_typ ~page_info_typ ~edges ~page_info =
   [ Schema.field "edges"

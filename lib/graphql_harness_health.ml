@@ -631,59 +631,6 @@ let harness_verdict_row_typ =
           ~resolve:(fun _ (r : harness_verdict_row) -> r.hvr_notes_hash)
       ]
 
-let harness_verdict_key_codec :
-    (float * string * string * string * string)
-    Graphql_relay_connection.key_codec =
-  {
-    prefix = "HarnessVerdict";
-    encode_key =
-      (fun (ts, task_id, notes_hash, agent_name, evaluator_runtime) ->
-        Yojson.Safe.to_string
-          (`List
-            [
-              `String (Graphql_relay_connection.encode_float_bits_hex ts);
-              `String task_id;
-              `String notes_hash;
-              `String agent_name;
-              `String evaluator_runtime;
-            ]));
-    decode_key =
-      (fun raw ->
-        match Yojson.Safe.from_string raw with
-        | exception Yojson.Json_error _ ->
-            Error "Invalid HarnessVerdict cursor JSON"
-        | `List
-            [
-              `String ts_hex;
-              `String task_id;
-              `String notes_hash;
-              `String agent_name;
-              `String evaluator_runtime;
-            ] ->
-            (match Graphql_relay_connection.decode_float_bits_hex ts_hex with
-             | Error _ as err -> err
-             | Ok ts ->
-                 Ok (ts, task_id, notes_hash, agent_name, evaluator_runtime))
-        | _ -> Error "Invalid HarnessVerdict cursor tuple");
-    equal_key = (fun k1 k2 -> compare_harness_verdict_key k1 k2 = 0);
-    compare_key = compare_harness_verdict_key;
-  }
-
-let harness_verdict_key (r : harness_verdict_row) =
-  ( r.hvr_timestamp,
-    r.hvr_task_id,
-    r.hvr_notes_hash,
-    r.hvr_agent_name,
-    r.hvr_evaluator_runtime )
-
-let harness_verdict_connection_typ =
-  Graphql_connections.make_connection_typ ~prefix:"HarnessVerdict"
-    ~total_count_doc:
-      "Count of recent verdicts in this snapshot's recentVerdicts window, \
-       distinct from HarnessCalibrationStats.totalVerdicts across the full \
-       scan window."
-    harness_verdict_row_typ
-
 let harness_health_snapshot_typ =
   Schema.obj "HarnessHealthSnapshot"
     ~fields:
@@ -715,14 +662,4 @@ let harness_health_snapshot_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (s : harness_health_snapshot) ->
             s.hhs_recent_verdicts_unreadable_count)
-      ; Graphql_connections.keyset_connection_field
-          ~doc:
-            "Relay cursor connection over this snapshot's recentVerdicts \
-             window, ordered deterministically newest-first with keyset \
-             cursors; totalCount reflects the recentVerdicts window, not \
-             HarnessCalibrationStats.totalVerdicts."
-          ~name:"recentVerdictsConnection" ~codec:harness_verdict_key_codec
-          ~key_of:harness_verdict_key ~map_node:Fun.id
-          ~conn_typ:harness_verdict_connection_typ
-          ~items:(fun (s : harness_health_snapshot) -> s.hhs_recent_verdicts)
       ]

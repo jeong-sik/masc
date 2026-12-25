@@ -14,11 +14,5 @@ val make_connection_typ :
 val in_cursor_order :
   codec:'k Graphql_relay_connection.key_codec -> key_of:('a -> 'k) -> 'a list -> 'a list
 
-val keyset_connection_field :
-  doc:string -> name:string -> codec:'c Graphql_relay_connection.key_codec ->
-  key_of:('a -> 'c) -> map_node:('a -> 'b) ->
-  conn_typ:(Graphql_request_context.ctx, 'b Graphql_relay_connection.connection option) Gql_field_error.Schema.typ ->
-  items:('src -> 'a list) -> (Graphql_request_context.ctx, 'src) Gql_field_error.Schema.field
-
 val task_history_connection_typ :
   (Graphql_request_context.ctx, Graphql_task_history.connection option) Gql_field_error.Schema.typ

@@ -41,7 +41,7 @@ let with_workspace f =
     (fun () ->
       let config = Workspace_utils.default_config base_path in
       ignore (Workspace.init config ~agent_name:None);
-      f ~base_path ~config)
+      f ~config)
 
 let parse_doc_or_fail label query =
   match Graphql_parser.parse query with
@@ -274,7 +274,7 @@ let test_introspection_meta_validation () =
   in
   assert_valid ~operation_name:"IntrospectionQuery"
     "GraphQL Playground IntrospectionQuery validates" playground_introspection;
-  with_workspace @@ fun ~base_path:_ ~config ->
+  with_workspace @@ fun ~config ->
   let open Yojson.Safe.Util in
   let resp =
     Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
@@ -311,7 +311,7 @@ let test_introspection_meta_validation () =
     end)
 
 let test_operation_execution () =
-  with_workspace @@ fun ~base_path:_ ~config ->
+  with_workspace @@ fun ~config ->
   let open Yojson.Safe.Util in
   let run ?variables_json ?operation_name query =
     let response =
@@ -376,7 +376,7 @@ let test_operation_execution () =
 
 (* 3. GraphQL October 2021 `6.1.2 runtime variable coercion *)
 let test_section_6_variable_coercion () =
-  with_workspace @@ fun ~base_path:_ ~config ->
+  with_workspace @@ fun ~config ->
   let open Yojson.Safe.Util in
   let enum_query =
     "query Q($window: TaskLoopWindow!) { taskLoop(window: $window) { __typename } }"
@@ -529,7 +529,7 @@ let test_section_6_variable_coercion () =
 
 (* 4. Introspection-driven field_permissions coverage *)
 let test_field_permissions_introspection_coverage () =
-  with_workspace @@ fun ~base_path:_ ~config ->
+  with_workspace @@ fun ~config ->
   let open Yojson.Safe.Util in
   let query =
     {|{
@@ -574,7 +574,7 @@ let no_document_ids id = Alcotest.failf "this request names no document id: %s" 
 
 (* 5. POST /graphql request JSON envelope checks *)
 let test_handle_request_envelope () =
-  with_workspace @@ fun ~base_path:_ ~config ->
+  with_workspace @@ fun ~config ->
   let assert_bad label body =
     let resp = Graphql_api.handle_request ~config ~caller:(Masc_test_deps.operator_caller ())
       ~find_document:no_document_ids body in
@@ -610,75 +610,8 @@ let test_handle_request_envelope () =
   Alcotest.(check bool) "object extensions accepted" true
     (ok_ext_resp.status = `OK)
 
-(* 7. End-to-end GraphQL execution across all 4 Relay Cursor Connection fields *)
-let test_relay_connections_e2e () =
-  with_workspace @@ fun ~base_path:_ ~config ->
-  let open Yojson.Safe.Util in
-  let run_ok query =
-    let resp =
-      Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
-        ~query ()
-    in
-    Alcotest.(check bool) "HTTP 200 OK" true (resp.status = `OK);
-    Yojson.Safe.from_string resp.body
-  in
-  (* The additive connection fields execute cleanly on an empty workspace. *)
-  let three_conn_query =
-    {|{
-        verificationRuns {
-          __typename
-          ... on VerificationRunsSnapshot {
-          runsConnection(first: 10) {
-            totalCount
-            pageInfo { hasNextPage hasPreviousPage startCursor endCursor }
-            edges { cursor node { verificationId } }
-          }
-          }
-        }
-        goalVerificationRuns {
-          rowsConnection(first: 10) {
-            totalCount
-            pageInfo { hasNextPage hasPreviousPage startCursor endCursor }
-            edges {
-              cursor
-              node {
-                __typename
-                ... on GoalVerificationReviewRun { runId }
-                ... on GoalVerificationScanSkipped { runId }
-              }
-            }
-          }
-        }
-        harnessHealth {
-          recentVerdictsConnection(first: 10) {
-            totalCount
-            pageInfo { hasNextPage hasPreviousPage startCursor endCursor }
-            edges { cursor node { taskId } }
-          }
-        }
-      }|}
-  in
-  let three_json = run_ok three_conn_query in
-  Alcotest.(check bool) "3 connections no errors" true
-    (member "errors" three_json = `Null);
-  let data = three_json |> member "data" in
-  let check_empty_conn label conn =
-    Alcotest.(check int) (label ^ " totalCount") 0 (conn |> member "totalCount" |> to_int);
-    Alcotest.(check int) (label ^ " edges") 0 (List.length (conn |> member "edges" |> to_list));
-    let pi = conn |> member "pageInfo" in
-    Alcotest.(check bool) (label ^ " hasNextPage") false (pi |> member "hasNextPage" |> to_bool);
-    Alcotest.(check bool) (label ^ " hasPreviousPage") false (pi |> member "hasPreviousPage" |> to_bool);
-    Alcotest.(check bool) (label ^ " startCursor null") true (pi |> member "startCursor" = `Null);
-    Alcotest.(check bool) (label ^ " endCursor null") true (pi |> member "endCursor" = `Null)
-  in
-  check_empty_conn "verificationRuns.runsConnection"
-    (data |> member "verificationRuns" |> member "runsConnection");
-  check_empty_conn "goalVerificationRuns.rowsConnection"
-    (data |> member "goalVerificationRuns" |> member "rowsConnection");
-  check_empty_conn "harnessHealth.recentVerdictsConnection"
-    (data |> member "harnessHealth" |> member "recentVerdictsConnection")
-
-(* 8. Keyset / identity-anchored Graphql_relay_connection.slice_by_key tests *)
+(* 6. Keyset / identity-anchored Graphql_relay_connection.slice_by_key tests
+   (Relay Cursor Connections Spec §4) *)
 let test_relay_connection_keyset_unit () =
   let module Conn = Graphql_relay_connection in
   let ok_conn label = function
@@ -924,295 +857,6 @@ let test_relay_connection_keyset_unit () =
   assert_err "negative last"
     (Conn.slice_by_key ~codec ~key_of:Fun.id ~last:(-1) [ r1 ])
 
-(* 9. Non-empty E2E pagination across the 3 connections *)
-let test_relay_connections_nonempty_e2e () =
-  with_workspace @@ fun ~base_path ~config ->
-  let open Yojson.Safe.Util in
-  let ok_or_fail label = function
-    | Ok v -> v
-    | Error msg -> Alcotest.failf "%s: %s" label msg
-  in
-  let run_ok ?variables_json query =
-    let resp =
-      Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
-        ?variables_json ~query ()
-    in
-    Alcotest.(check bool) "HTTP 200 OK" true (resp.status = `OK);
-    Yojson.Safe.from_string resp.body
-  in
-
-  (* 9a. verificationRuns.runsConnection with prepend between pages *)
-  let module Vrr = Masc.Verification_run_registry in
-  let vr_reg = Vrr.global () in
-  let reg_vr id started_at =
-    Vrr.register_running vr_reg ~verification_id:id ~task_id:("task-" ^ id)
-      ~producer:"keeper-relay" ~authority_kind:Masc.Verification_run_registry.System_llm_agent_kind
-      ~authority_actor:"verifier-relay" ~started_at
-  in
-  reg_vr "relay-vr-1" 1800000100.0;
-  reg_vr "relay-vr-2" 1800000200.0;
-  reg_vr "relay-vr-3" 1800000300.0;
-  let vr_query =
-    {|query VrPage($first: Int, $after: String) {
-        verificationRuns {
-          __typename
-          ... on VerificationRunsSnapshot {
-          runsConnection(first: $first, after: $after) {
-            totalCount
-            pageInfo { hasNextPage hasPreviousPage startCursor endCursor }
-            edges { cursor node { verificationId startedAt } }
-          }
-          }
-        }
-      }|}
-  in
-  let vr_p1 =
-    run_ok ~variables_json:(`Assoc [ ("first", `Int 2) ]) vr_query
-    |> member "data" |> member "verificationRuns" |> member "runsConnection"
-  in
-  let vr_ids conn =
-    conn |> member "edges" |> to_list
-    |> List.map (fun e -> e |> member "node" |> member "verificationId" |> to_string)
-  in
-  Alcotest.(check int) "vr p1 totalCount" 3 (vr_p1 |> member "totalCount" |> to_int);
-  Alcotest.(check (list string)) "vr p1 ids" [ "relay-vr-3"; "relay-vr-2" ]
-    (vr_ids vr_p1);
-  Alcotest.(check bool) "vr p1 hasNextPage" true
-    (vr_p1 |> member "pageInfo" |> member "hasNextPage" |> to_bool);
-  let vr_end_c1 = vr_p1 |> member "pageInfo" |> member "endCursor" |> to_string in
-  (* Register newer run r4 before fetching page 2 *)
-  reg_vr "relay-vr-4" 1800000400.0;
-  let vr_p2 =
-    run_ok
-      ~variables_json:
-        (`Assoc [ ("first", `Int 2); ("after", `String vr_end_c1) ])
-      vr_query
-    |> member "data" |> member "verificationRuns" |> member "runsConnection"
-  in
-  Alcotest.(check int) "vr p2 totalCount" 4 (vr_p2 |> member "totalCount" |> to_int);
-  Alcotest.(check (list string)) "vr p2 ids no duplicate r2" [ "relay-vr-1" ]
-    (vr_ids vr_p2);
-  Alcotest.(check bool) "vr p2 hasNextPage" false
-    (vr_p2 |> member "pageInfo" |> member "hasNextPage" |> to_bool);
-  Alcotest.(check bool) "vr p2 hasPreviousPage" true
-    (vr_p2 |> member "pageInfo" |> member "hasPreviousPage" |> to_bool);
-  (* Re-registering relay-vr-2 at a newer started_at must not match the old
-     (1800000200.0, "relay-vr-2") cursor and jump back to the front. *)
-  reg_vr "relay-vr-2" 1800000500.0;
-  let vr_p2_rereg =
-    run_ok
-      ~variables_json:
-        (`Assoc [ ("first", `Int 2); ("after", `String vr_end_c1) ])
-      vr_query
-    |> member "data" |> member "verificationRuns" |> member "runsConnection"
-  in
-  Alcotest.(check (list string))
-    "vr p2 after re-registering r2 does not jump back to front" [ "relay-vr-1" ]
-    (vr_ids vr_p2_rereg);
-  Alcotest.(check bool) "vr p2 rereg hasNextPage" false
-    (vr_p2_rereg |> member "pageInfo" |> member "hasNextPage" |> to_bool);
-  Alcotest.(check bool) "vr p2 rereg hasPreviousPage" true
-    (vr_p2_rereg |> member "pageInfo" |> member "hasPreviousPage" |> to_bool);
-  (* The registry prepends the latest registration at an equal time.
-     Replacing the first edge must not strand its sibling on page two. *)
-  reg_vr "relay-vr-z" 1800000600.0;
-  reg_vr "relay-vr-a" 1800000600.0;
-  let vr_page variables =
-    run_ok ~variables_json:(`Assoc variables) vr_query
-    |> member "data" |> member "verificationRuns" |> member "runsConnection"
-  in
-  let tie = vr_page [ "first", `Int 1 ] in
-  Alcotest.(check (list string)) "verification tie uses the cursor order"
-    [ "relay-vr-z" ] (vr_ids tie);
-  let anchor = tie |> member "pageInfo" |> member "endCursor" in
-  reg_vr "relay-vr-z" 1800000700.0;
-  Alcotest.(check (list string)) "verification sibling survives anchor replacement"
-    [ "relay-vr-a" ] (vr_ids (vr_page [ "first", `Int 1; "after", anchor ]));
-  let vr_bad =
-    run_ok
-      ~variables_json:
-        (`Assoc
-          [
-            ( "after",
-              `String
-                (Base64.encode_string "VerificationRun:7ff8000000000000:nan") );
-          ])
-      vr_query
-  in
-  Alcotest.(check bool) "vr NaN cursor rejected" true
-    (List.length (vr_bad |> member "errors" |> to_list) >= 1);
-
-  (* 9b. goalVerificationRuns.rowsConnection across Review + Scan_skipped union members *)
-  let module Gvrr = Masc.Goal_verification_run_registry in
-  let gvr_reg = Gvrr.global () in
-  let measure =
-    Goal_measure.done_when
-      ~condition:(ok_or_fail "cond" (Goal_measure.make_label "Verified"))
-  in
-  let criterion =
-    Goal_store.Criterion
-      { revision = "r1"; title = "Goal"; measure; procedure = "Verify" }
-  in
-  let skipped started_at =
-    Gvrr.record_scan_skipped gvr_reg ~run_id:"relay-gvr-skipped" ~started_at
-      ~unavailable:
-        {
-          Goal_store.file = "goals.json";
-          reason =
-            Goal_store.Schema_rejected { field = "status"; detail = "forbidden" };
-          mirror = Goal_store.Mirror_absent;
-          reset_step = Goal_store.Repair_field "status";
-        }
-  in
-  skipped 1800001000.0;
-  Gvrr.register_running gvr_reg ~run_id:"relay-gvr-review" ~goal_id:"goal-relay"
-    ~request_id:"req-relay" ~criterion ~review_kind:Gvrr.Proof
-    ~authority_actor:"goal-bot" ~started_at:1800001000.0;
-  let gvr_query =
-    {|query GvrPage($first: Int, $after: String) {
-        goalVerificationRuns {
-          rowsConnection(first: $first, after: $after) {
-            totalCount
-            pageInfo { hasNextPage hasPreviousPage endCursor }
-            edges {
-              cursor
-              node {
-                __typename
-                ... on GoalVerificationReviewRun { runId goalId }
-                ... on GoalVerificationScanSkipped { runId unavailable { file } }
-              }
-            }
-          }
-        }
-      }|}
-  in
-  let gvr_p1 =
-    run_ok ~variables_json:(`Assoc [ ("first", `Int 1) ]) gvr_query
-    |> member "data" |> member "goalVerificationRuns" |> member "rowsConnection"
-  in
-  Alcotest.(check int) "gvr p1 totalCount" 2
-    (gvr_p1 |> member "totalCount" |> to_int);
-  let gvr_e1 = List.hd (gvr_p1 |> member "edges" |> to_list) in
-  Alcotest.(check string) "gvr p1 typename" "GoalVerificationScanSkipped"
-    (gvr_e1 |> member "node" |> member "__typename" |> to_string);
-  Alcotest.(check string) "gvr p1 runId" "relay-gvr-skipped"
-    (gvr_e1 |> member "node" |> member "runId" |> to_string);
-  Alcotest.(check bool) "gvr p1 hasNextPage" true
-    (gvr_p1 |> member "pageInfo" |> member "hasNextPage" |> to_bool);
-  let gvr_c1 = gvr_p1 |> member "pageInfo" |> member "endCursor" |> to_string in
-  skipped 1800001001.0;
-  let gvr_p2 =
-    run_ok
-      ~variables_json:
-        (`Assoc [ ("first", `Int 2); ("after", `String gvr_c1) ])
-      gvr_query
-    |> member "data" |> member "goalVerificationRuns" |> member "rowsConnection"
-  in
-  let gvr_e2_list = gvr_p2 |> member "edges" |> to_list in
-  Alcotest.(check int) "gvr p2 edge count" 1 (List.length gvr_e2_list);
-  let gvr_e2 = List.hd gvr_e2_list in
-  Alcotest.(check string) "gvr p2 typename" "GoalVerificationReviewRun"
-    (gvr_e2 |> member "node" |> member "__typename" |> to_string);
-  Alcotest.(check string) "gvr p2 runId" "relay-gvr-review"
-    (gvr_e2 |> member "node" |> member "runId" |> to_string);
-  Alcotest.(check string) "gvr p2 goalId" "goal-relay"
-    (gvr_e2 |> member "node" |> member "goalId" |> to_string);
-  Alcotest.(check bool) "gvr p2 hasNextPage" false
-    (gvr_p2 |> member "pageInfo" |> member "hasNextPage" |> to_bool);
-  Alcotest.(check bool) "gvr p2 hasPreviousPage" true
-    (gvr_p2 |> member "pageInfo" |> member "hasPreviousPage" |> to_bool);
-
-  (* 9c. harnessHealth.recentVerdictsConnection with seeded JSONL verdicts *)
-  let module Calibration = Masc.Eval_calibration in
-  let module Review = Masc.Task.Anti_rationalization in
-  let record_test_verdict task_id agent_name =
-    let req : Review.review_request =
-      {
-        task_title = "Title " ^ task_id;
-        task_description = "desc";
-        task_id;
-        completion_notes = "notes " ^ task_id;
-        agent_name;
-        evidence_refs = [];
-        evidence_images = [];
-      }
-    in
-    let result : Review.review_result =
-      {
-        verdict = Some (Review.Approve ("ok " ^ task_id));
-        evaluator_runtime = "judge-relay";
-        generator_runtime = Some "prod-relay";
-        evaluator_execution = None;
-        gate = Review.Structured_tool;
-        fallback_reason = None;
-        retryable_runtimes = [];
-        model_absent_runtimes = [];
-      }
-    in
-    Calibration.record_verdict ~base_path ~task_id ~req ~result ()
-  in
-  record_test_verdict "task-hv-1" "agent-a";
-  record_test_verdict "task-hv-2" "agent-b";
-  record_test_verdict "task-hv-3" "agent-c";
-  Graphql_harness_health.invalidate_harness_health_cache ~base_path ();
-  let hv_query =
-    {|query HvPage($first: Int, $after: String) {
-        harnessHealth {
-          recentVerdictsConnection(first: $first, after: $after) {
-            totalCount
-            pageInfo { hasNextPage hasPreviousPage endCursor }
-            edges { cursor node { taskId agentName decision } }
-          }
-        }
-      }|}
-  in
-  let hv_p1 =
-    run_ok ~variables_json:(`Assoc [ ("first", `Int 1) ]) hv_query
-    |> member "data" |> member "harnessHealth"
-    |> member "recentVerdictsConnection"
-  in
-  Alcotest.(check int) "hv p1 totalCount" 3
-    (hv_p1 |> member "totalCount" |> to_int);
-  let hv_p1_ids =
-    hv_p1 |> member "edges" |> to_list
-    |> List.map (fun e -> e |> member "node" |> member "taskId" |> to_string)
-  in
-  Alcotest.(check int) "hv p1 edge count" 1 (List.length hv_p1_ids);
-  Alcotest.(check bool) "hv p1 hasNextPage" true
-    (hv_p1 |> member "pageInfo" |> member "hasNextPage" |> to_bool);
-  let hv_c1 = hv_p1 |> member "pageInfo" |> member "endCursor" |> to_string in
-  let hv_p2 =
-    run_ok
-      ~variables_json:
-        (`Assoc [ ("first", `Int 5); ("after", `String hv_c1) ])
-      hv_query
-    |> member "data" |> member "harnessHealth"
-    |> member "recentVerdictsConnection"
-  in
-  let hv_p2_ids =
-    hv_p2 |> member "edges" |> to_list
-    |> List.map (fun e -> e |> member "node" |> member "taskId" |> to_string)
-  in
-  Alcotest.(check int) "hv p2 edge count" 2 (List.length hv_p2_ids);
-  Alcotest.(check bool) "hv p2 hasNextPage" false
-    (hv_p2 |> member "pageInfo" |> member "hasNextPage" |> to_bool);
-  Alcotest.(check bool) "hv p2 hasPreviousPage" true
-    (hv_p2 |> member "pageInfo" |> member "hasPreviousPage" |> to_bool);
-  Alcotest.(check (list string)) "hv combined taskIds match all 3"
-    [ "task-hv-1"; "task-hv-2"; "task-hv-3" ]
-    (List.sort String.compare (hv_p1_ids @ hv_p2_ids));
-  let hv_bad =
-    run_ok
-      ~variables_json:
-        (`Assoc
-          [
-            ("after", `String (Base64.encode_string "HarnessVerdict:not-json"));
-          ])
-      hv_query
-  in
-  Alcotest.(check bool) "hv malformed cursor rejected" true
-    (List.length (hv_bad |> member "errors" |> to_list) >= 1)
-
 let () =
   Alcotest.run "graphql_spec_validation"
     [
@@ -1235,9 +879,5 @@ let () =
         [
           Alcotest.test_case "Graphql_relay_connection keyset unit spec" `Quick
             test_relay_connection_keyset_unit;
-          Alcotest.test_case "4 additive connection fields e2e" `Quick
-            test_relay_connections_e2e;
-          Alcotest.test_case "4 additive connection fields non-empty e2e" `Quick
-            test_relay_connections_nonempty_e2e;
         ] );
     ]

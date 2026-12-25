@@ -106,9 +106,9 @@ let send_to_target ~now ~mode (m : Model.t) =
       still_uploading ~now m
   | Some keeper -> send_to ~now ~mode m keeper
 
-let put_draft ~keeper (d : Drafts.keeper_draft) =
+let put_draft ~keeper ~uploading_count (d : Drafts.keeper_draft) =
   Drafts.set_keeper_draft_slot ~keeper ~text:d.text ~cursor:d.cursor
-    ~attachments:d.attachments ~uploading_count:d.uploading_count
+    ~attachments:d.attachments ~uploading_count
 
 let choose_command ~now (m : Model.t) (menu : Composer_popup.menu)
     (choice : Composer_popup.candidate option) =
@@ -159,7 +159,9 @@ and send_draft ~now ~mode (m : Model.t) =
 (* [@keeper text] sends [text] with the attachments of the draft it was
    written in, through the slot of the Keeper it names. That slot may hold an
    unsent draft: it is set aside and put back as it was. When nothing was sent,
-   the written draft goes back too. *)
+   the written draft goes back too. An upload counts for its slot and not for a
+   draft: [@keeper /attach path] starts one while the slot is in use, and it is
+   still in flight when the drafts are back. *)
 and send_through ~now ~mode (m : Model.t) ~keeper ~text (written : Drafts.keeper_draft) =
   let written_in = Drafts.target_keeper_key m.drafts in
   let cleared = Drafts.clear_current_draft_all m.drafts in
@@ -167,15 +169,17 @@ and send_through ~now ~mode (m : Model.t) ~keeper ~text (written : Drafts.keeper
   let drafts =
     cleared
     |> Drafts.set_active_keeper keeper
-    |> put_draft ~keeper
-         { written with text; cursor = String.length text; uploading_count = 0 }
+    |> put_draft ~keeper ~uploading_count:0
+         { written with text; cursor = String.length text }
   in
   let sent, cmds = submit ~now ~mode { m with drafts } in
   let left = Drafts.draft_for ~keeper sent.drafts in
-  let drafts = put_draft ~keeper set_aside sent.drafts in
+  let uploading_count = set_aside.uploading_count + left.uploading_count in
+  let drafts = put_draft ~keeper ~uploading_count set_aside sent.drafts in
   if String.equal left.text "" && left.attachments = [] then ({ sent with drafts }, cmds)
   else
-    let drafts = put_draft ~keeper:written_in written drafts in
+    let { Drafts.uploading_count; _ } = Drafts.draft_for ~keeper:written_in drafts in
+    let drafts = put_draft ~keeper:written_in ~uploading_count written drafts in
     let drafts =
       match m.drafts.active_keeper with
       | Some keeper -> Drafts.set_active_keeper keeper drafts

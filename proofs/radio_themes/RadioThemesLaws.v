@@ -255,7 +255,7 @@ Section Turns.
   Qed.
 
   Lemma none_in_front_of_the_found_one :
-    forall ready front one back,
+    forall ready front (one : name) back,
     find ready (front ++ one :: back) = Some one -> ~ In one front ->
     forall other, In other front -> ready other = false.
   Proof.

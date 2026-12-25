@@ -239,7 +239,7 @@ end
 
 type decision = Decision.t
 
-type decision_source =
+type decision_source = Keeper_approval_lifecycle.decision_source =
   | Always_allowed
   | Auto_judge
   | Human_operator
@@ -300,18 +300,8 @@ let approval_decision_to_string = function
   | Decision.Reject reason -> "reject:" ^ reason
 ;;
 
-let decision_source_to_string = function
-  | Always_allowed -> "always_allowed"
-  | Auto_judge -> "auto_judge"
-  | Human_operator -> "human_operator"
-;;
-
-let decision_source_of_string = function
-  | "always_allowed" -> Some Always_allowed
-  | "auto_judge" -> Some Auto_judge
-  | "human_operator" -> Some Human_operator
-  | _ -> None
-;;
+let decision_source_to_string = Keeper_approval_lifecycle.decision_source_to_string
+let decision_source_of_string = Keeper_approval_lifecycle.decision_source_of_string
 
 let authorization_source_to_string = function
   | One_shot_resolution -> "one_shot_resolution"

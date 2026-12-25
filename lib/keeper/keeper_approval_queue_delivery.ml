@@ -107,8 +107,15 @@ let deliver_resolution ~base_path (entry : pending_approval) decision =
     ~channel:entry.continuation_channel
 ;;
 
-let ensure_resolution_chat_projection =
+(* The resolving side and the turn that takes the decision both ask for this
+   row, and either may write it first. Reading who decided here gives both the
+   same row. *)
+let ensure_resolution_chat_projection ~base_path ~keeper_name ~approval_id ~tool_name ~decision =
   Keeper_approval_queue_projection.ensure_resolution_chat_projection
+    ~base_path ~keeper_name ~approval_id ~tool_name ~decision
+    ~decided_by:(decided_by ~base_path ~id:approval_id)
+;;
+
 let ensure_replay_chat_projection =
   Keeper_approval_queue_projection.ensure_replay_chat_projection
 let continuation_settled_chat_projection_present =

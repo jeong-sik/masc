@@ -694,7 +694,8 @@ let history_tool_groups ~tools_mode rows =
     match row.role with
     | Wire_chat_history.Role_tool -> Option.is_none row.failure_kind
     | Wire_chat_history.Role_user | Wire_chat_history.Role_peer _ | Wire_chat_history.Role_assistant
-    | Wire_chat_history.Role_system | Wire_chat_history.Role_request_failure -> false
+    | Wire_chat_history.Role_system | Wire_chat_history.Role_approval _
+    | Wire_chat_history.Role_request_failure -> false
   in
   let turn_ref (row : Wire_chat_history.chat_message) =
     match row.turn_ref, row.provenance with

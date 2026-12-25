@@ -26,7 +26,10 @@ open Keeper_chat_store_transcript_load
    row on the replay path. The consequence accepted: a slot first written
    without a summary is not backfilled by a later writer that has one, the
    same way [tool_name] is not. Pinned by
-   test/test_keeper_chat_store_approval_summary.ml. *)
+   test/test_keeper_chat_store_approval_summary.ml.
+
+   [decided_by] is not compared either: a writer that no longer finds the
+   decision in the approval store writes the row without it. *)
 let approval_lifecycle_equal left right =
   let artifact_equal left right =
     match left, right with

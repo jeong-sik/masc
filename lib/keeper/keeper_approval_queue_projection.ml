@@ -200,6 +200,7 @@ let record_pending ~call_summary (entry : pending_approval) =
        ; phase = Keeper_approval_lifecycle.Approval_requested
        ; artifact_ref = None
        ; call_summary
+       ; decided_by = None
        }
    with
    | Ok () -> ()
@@ -379,6 +380,7 @@ let ensure_resolution_chat_projection
       ~approval_id
       ~tool_name
       ~decision
+      ~decided_by
   =
   let phase =
     match decision with
@@ -393,6 +395,7 @@ let ensure_resolution_chat_projection
     ; phase
     ; artifact_ref = None
     ; call_summary = requested_call_summary ~base_path ~keeper_name ~approval_id
+    ; decided_by
     }
 ;;
 
@@ -425,6 +428,7 @@ let replay_chat_projection
       ; phase
       ; artifact_ref = Some artifact_ref
       ; call_summary
+      ; decided_by = None
       }
 ;;
 
@@ -486,6 +490,7 @@ let project_settled_continuation
            ; artifact_ref = None
            ; call_summary =
                requested_call_summary ~base_path ~keeper_name ~approval_id
+           ; decided_by = None
            })
 ;;
 

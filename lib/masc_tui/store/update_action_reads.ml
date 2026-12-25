@@ -115,6 +115,7 @@ let latest_keeper_reply_text (m : Model.t) : (string * string) option =
                       | Wire_chat_history.Role_user
                       | Wire_chat_history.Role_peer _
                       | Wire_chat_history.Role_system
+                      | Wire_chat_history.Role_approval _
                       | Wire_chat_history.Role_tool
                       | Wire_chat_history.Role_request_failure ->
                           None)

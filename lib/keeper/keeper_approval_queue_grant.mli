@@ -78,6 +78,11 @@ val asked_in : base_path:string -> id:string -> Ids.Turn_ref.t option
     pending. [None] when the store holds no such approval of this workspace,
     or its request names no turn. *)
 
+val decided_by :
+  base_path:string -> id:string -> Keeper_approval_lifecycle.decision_source option
+(** Who decided this approval, approved or rejected. [None] while it is pending
+    and when the store holds no such approval of this workspace. *)
+
 val approved_resolution_delivery :
   base_path:string ->
   id:string ->

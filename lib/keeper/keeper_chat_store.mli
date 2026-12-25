@@ -100,6 +100,10 @@ type approval_lifecycle = Keeper_chat_types.approval_lifecycle =
             row then reads on its own when the pane loads a history window
             that does not include the request. [None] when the tool stated
             nothing or no request row exists to copy from. *)
+  ; decided_by : Keeper_approval_lifecycle.decision_source option
+        (** Who decided. A resolution row carries it when the store still held
+            the decision as the row was written; no other phase has it. Like
+            [call_summary] it takes no part in whether two rows agree. *)
   }
 
 type append_once_result = Keeper_chat_types.append_once_result =

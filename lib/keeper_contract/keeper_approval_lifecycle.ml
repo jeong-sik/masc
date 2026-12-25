@@ -52,3 +52,21 @@ let approval_lifecycle_phase_of_label = function
   | "continuation_failed" -> Some Approval_continuation_failed
   | _ -> None
 ;;
+
+type decision_source =
+  | Always_allowed
+  | Auto_judge
+  | Human_operator
+
+let decision_source_to_string = function
+  | Always_allowed -> "always_allowed"
+  | Auto_judge -> "auto_judge"
+  | Human_operator -> "human_operator"
+;;
+
+let decision_source_of_string = function
+  | "always_allowed" -> Some Always_allowed
+  | "auto_judge" -> Some Auto_judge
+  | "human_operator" -> Some Human_operator
+  | _ -> None
+;;

@@ -451,6 +451,7 @@ let count_transcript_rows ~(model : Model.t) ~keeper ~width =
             | Wire_chat_history.Role_tool -> ([], msg.retained_images)
             | Wire_chat_history.Role_user | Wire_chat_history.Role_peer _
             | Wire_chat_history.Role_assistant | Wire_chat_history.Role_system
+            | Wire_chat_history.Role_approval _
             | Wire_chat_history.Role_request_failure ->
                 Chat_media.document_embeds_for_message ~lang:model.lang
                   ~height:retained_height
@@ -513,6 +514,7 @@ let count_transcript_rows ~(model : Model.t) ~keeper ~width =
                 think_r + trace_r + hdr
                 + count_markdown_rows ~theme ~width ~rail_present ~prefix
                     ~embeds:doc_embeds msg.content
+            | Wire_chat_history.Role_approval _ -> 1
             | Wire_chat_history.Role_system ->
                 1
                 + count_markdown_rows ~theme ~width ~rail_present:true

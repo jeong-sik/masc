@@ -59,7 +59,8 @@ val resolve_entry :
 
 val ensure_resolution_chat_projection :
   base_path:string -> keeper_name:string -> approval_id:string ->
-  tool_name:string option -> decision:decision -> (unit, string) result
+  tool_name:string option -> decision:decision -> decided_by:decision_source option ->
+  (unit, string) result
 
 val reconcile_replay_chat_projection :
   base_path:string -> keeper_name:string -> approval_id:string ->

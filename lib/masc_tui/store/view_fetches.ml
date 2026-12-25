@@ -2029,6 +2029,7 @@ let hydrate_chat_tool_results ?(allow_next_page = false) ?keeper (m : Model.t) =
                     | Wire_chat_history.Role_peer _
                     | Wire_chat_history.Role_assistant
                     | Wire_chat_history.Role_system
+                    | Wire_chat_history.Role_approval _
                     | Wire_chat_history.Role_request_failure ->
                         ());
                     List.iter

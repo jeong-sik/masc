@@ -124,6 +124,7 @@ let test_rows_without_a_message_are_left_out () =
     ; phase = Approval_requested
     ; artifact_ref = None
     ; call_summary = None
+    ; decided_by = None
     }
   in
   [ row ~id:"r1" ~role:User "hi"

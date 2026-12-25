@@ -223,6 +223,7 @@ let test_approval_row_once () =
     ; phase = Keeper_approval_lifecycle.Approval_requested
     ; artifact_ref = None
     ; call_summary = None
+    ; decided_by = None
     }
   in
   let write () = K.append_approval_lifecycle_once ~base_dir ~keeper_name ~lifecycle |> ok in

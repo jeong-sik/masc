@@ -3389,6 +3389,30 @@ let test_tool_expand_live_trace_pagination_and_row_count_parity () =
         trace_tools = [];
       };
       {
+        Wire_chat_history.id = "p-approval-1";
+        role =
+          Wire_chat_history.Role_approval
+            {
+              tool_name = Some "bash";
+              phase = Keeper_approval_lifecycle.Approval_requested;
+              decided_by = None;
+              call_summary = Some "git status";
+            };
+        content = "";
+        ts_unix = now_unix -. 550.0;
+        turn_ref = None;
+        model_used = None;
+        tool_call_id = None;
+        tool_call_name = None;
+        execution_id = None;
+        provenance = None;
+        failure_kind = None;
+        thinking = None;
+        retained_images = [];
+        tool_meta = None;
+        trace_tools = [];
+      };
+      {
         Wire_chat_history.id = "p-tool-1";
         role = Wire_chat_history.Role_tool;
         content = {|{"cmd":"git status"}|};

@@ -54,6 +54,7 @@ let resolution ~approval_id ~call_summary : K.approval_lifecycle =
   ; phase = Keeper_approval_lifecycle.Approval_resolved_approved
   ; artifact_ref = None
   ; call_summary
+  ; decided_by = None
   }
 
 (* The resolution slot already holds a row with one summary; a retry that
@@ -131,6 +132,7 @@ let test_replay_reconcile_with_a_different_summary_writes_no_correction () =
       ; phase = Keeper_approval_lifecycle.Approval_replay_applied
       ; artifact_ref = Some artifact_ref
       ; call_summary = Some "ls -la"
+      ; decided_by = None
       }
     in
     let first_row_id =
@@ -149,6 +151,26 @@ let test_replay_reconcile_with_a_different_summary_writes_no_correction () =
       "no correction row was written"
       1
       (List.length (lifecycle_rows ~base_dir ~approval_id)))
+
+(* The side that resolves an approval and the turn that takes it both write the
+   resolution row. The one that comes second may no longer find who decided. *)
+let test_the_row_keeps_who_decided () =
+  with_base "keeper-chat-approval-decided-by" (fun base_dir ->
+    let approval_id = "appr_decided_by" in
+    let undecided = resolution ~approval_id ~call_summary:None in
+    let decided =
+      { undecided with decided_by = Some Keeper_approval_lifecycle.Auto_judge }
+    in
+    let write lifecycle = K.append_approval_lifecycle_once ~base_dir ~keeper_name ~lifecycle in
+    let first_row_id = appended_row_id "decided resolution" (write decided) in
+    let second_row_id = already_present_row_id "resolution without a decider" (write undecided) in
+    Alcotest.(check string) "the existing row is the one reported" first_row_id second_row_id;
+    match lifecycle_rows ~base_dir ~approval_id with
+    | [ (_, stored) ] ->
+      Alcotest.(check bool) "the stored row names the decider" true
+        (stored.decided_by = Some Keeper_approval_lifecycle.Auto_judge)
+    | rows ->
+      Alcotest.failf "expected one lifecycle row, found %d" (List.length rows))
 
 (* Contrast: [tool_name] is a fact, and two known names that disagree are a
    conflict on the same slot. This is the line the summary sits on the other
@@ -185,6 +207,10 @@ let () =
             "replay reconcile with a different summary writes no correction"
             `Quick
             test_replay_reconcile_with_a_different_summary_writes_no_correction
+        ; Alcotest.test_case
+            "the row keeps who decided"
+            `Quick
+            test_the_row_keeps_who_decided
         ; Alcotest.test_case
             "a different known tool name still conflicts"
             `Quick

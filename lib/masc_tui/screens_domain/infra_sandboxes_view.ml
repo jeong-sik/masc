@@ -137,12 +137,11 @@ let left_volumes_notice ~lang left =
       then [ Format_val.format_value Format_val.Bytes (Float.of_int size_bytes) ]
       else []
     in
+    (* What was not read comes first: a narrow card cuts the end of the line. *)
     ( String.concat " · "
-        ((Printf.sprintf "%s %d" (say ~ko:"여기서 쓰지 않는 옛 볼륨" ~en:"Old volumes not used here") count
-          :: size)
-         @ some size_unknown (say ~ko:"크기 모름" ~en:"size unknown")
-         @ some records_not_read
-             (say ~ko:"기록을 읽지 못한 Keeper" ~en:"Keepers whose record was not read"))
+        (some records_not_read (say ~ko:"기록 못 읽음" ~en:"Records not read")
+         @ (Printf.sprintf "%s %d" (say ~ko:"안 쓰는 옛 볼륨" ~en:"Unused old volumes") count :: size)
+         @ some size_unknown (say ~ko:"크기 모름" ~en:"size unknown"))
     , records_not_read > 0 )
 
 let left_volumes_line ~theme ~lang left =

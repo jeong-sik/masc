@@ -4,8 +4,8 @@ let () = Candle_status.install_appraiser_check (fun () -> Ok ())
 
 (** A Goal's way through the two Candle steps: the verifier's passing result
     writes a Snapshot, and the operator's confirmation writes a PayoutOwed
-    (RFC-goal-candle-ledger 3.2). The confirmation goes through the HTTP route's
-    handler, the one caller that installs the step. *)
+    (RFC-goal-candle-ledger 3.2). The confirmation goes through what the
+    [confirmGoal] mutation runs, the one caller that installs the step. *)
 
 open Alcotest
 open Masc
@@ -13,8 +13,6 @@ open Masc
 module A = Candle_appraisal
 module Registry = Runtime_exact_output_registry
 module Exact_fixture = Exact_output_fixture
-
-module Route = Server_routes_http_routes_verification
 
 (* {1 Fixtures} *)
 
@@ -205,26 +203,18 @@ let current_verdict config goal_id =
 let confirm config goal_id =
   let goal = stored_goal config goal_id in
   let verdict = current_verdict config goal_id in
-  Route.For_testing.commit_goal_confirmation_json
-    ~config
-    ~operator_id:"operator-a"
-    (`Assoc
-        [ "goal_id", `String goal_id
-        ; "criterion_revision", `String goal.Goal_store.criterion_revision
-        ; "request_id", `String verdict.Goal_verification.request_id
-        ; "verification_run_id", `String verdict.Goal_verification.verification_run_id
-        ; "expected_operator_id", `String "operator-a"
-        ; "expected_runtime_instance_id", `String Build_identity.runtime_instance_id
-        ; "expected_workspace", `Assoc
-            [ "base_path", `String (Unix.realpath config.base_path)
-            ; "masc_root", `String (Unix.realpath (Workspace.masc_dir config)) ]
-        ])
+  Graphql_goal_confirmation.confirm
+    { config; operator_id = "operator-a" }
+    ~goal_id
+    ~criterion_revision:goal.Goal_store.criterion_revision
+    ~request_id:verdict.Goal_verification.request_id
+    ~verification_run_id:verdict.Goal_verification.verification_run_id
 ;;
 
 let confirmed config goal_id =
   match confirm config goal_id with
   | Ok _ -> ()
-  | Error error -> failf "confirm: %s" (Route.For_testing.confirmation_error_to_string error)
+  | Error error -> failf "confirm: %s" (Goal_store.write_error_to_string error)
 ;;
 
 (* Availability is a source edge here; these lifecycle checks exercise the
@@ -476,7 +466,7 @@ let test_invalid_config_after_human_confirmation_can_be_retried () =
   (match confirm config goal_id with
    | Ok _ -> fail "confirmation must report the invalid Candle config"
    | Error error ->
-     let detail = Route.For_testing.confirmation_error_to_string error in
+     let detail = Goal_store.write_error_to_string error in
      check bool "explains the possibly retained confirmation" true
        (String_util.contains_substring detail "human confirmation may already be recorded");
      check bool "explains how to retry" true
@@ -531,7 +521,7 @@ let test_a_payout_that_cannot_be_written_refuses_the_confirmation () =
         "the refusal names the step"
         true
         (String_util.contains_substring
-           (Route.For_testing.confirmation_error_to_string error)
+           (Goal_store.write_error_to_string error)
            "candle payout owed");
       check string "the phase did not move" "awaiting_confirmation" (phase config goal_id));
   confirmed config goal_id;

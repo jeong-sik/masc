@@ -1012,7 +1012,8 @@ let execution =
     ~mutations:
       (Graphql_mounted_fields.patchbay_mutation_fields @ Graphql_mounted_fields.storage_mutation_fields @ Graphql_mounted_fields.wiki_bundle.mutation_fields
       @ Graphql_mounted_fields.web_push_mutation_fields
-      @ Graphql_mounted_fields.board_mutation_fields)
+      @ Graphql_mounted_fields.board_mutation_fields
+      @ Graphql_mounted_fields.goal_mutation_fields)
     ~pool_fields:
       (Graphql_mounted_fields.keepers_query_fields @ Graphql_mounted_fields.patchbay_query_fields @ Graphql_mounted_fields.lane_addons_bundle.pool_fields
       @ Graphql_mounted_fields.gate_bundle.pool_fields
@@ -1024,7 +1025,7 @@ let execution =
       @ Graphql_mounted_fields.published_artifacts_bundle.query_fields
       @ Graphql_mounted_fields.candle_query_fields
       @ Graphql_mounted_fields.logs_and_keeper_memory_bundle.pool_fields
-      @ Graphql_mounted_fields.ops_core_bundle.pool_fields
+      @ Graphql_mounted_fields.ops_core_query_fields
       @ [ Graphql_mounted_fields.world_memory_and_skills_fields.world_memory_field
         ; Graphql_mounted_fields.keeper_cleanup_field
         ; Graphql_mounted_fields.runtime_resolved_query_field
@@ -1703,7 +1704,7 @@ let execution =
     @ Graphql_mounted_fields.candle_query_fields
     @ Graphql_mounted_fields.runtime_tools_usage_query_fields
     @ Graphql_mounted_fields.logs_and_keeper_memory_bundle.query_fields
-    @ Graphql_mounted_fields.ops_core_bundle.query_fields
+    @ Graphql_mounted_fields.ops_core_query_fields
     @ Graphql_mounted_fields.lane_addons_bundle.query_fields
     @ Graphql_mounted_fields.merged_activity_query_fields
     @ Graphql_mounted_fields.connector_turns_bundle.query_fields
@@ -2170,7 +2171,7 @@ let handle_query_http ~config ~caller ~sources ?usage_client ?document_id ~allow
                           let has_data, has_errors = inspect_graphql_json json in
                           let http_payload =
                             match (response_cache_key, ctx) with
-                            | Some key, Graphql_request_context.Live live
+                            | Some key, Graphql_request_context.Live { live; _ }
                               when has_data
                                    && not has_errors
                                    && not !(live.Graphql_request_context.response_cache_taint) -> (

@@ -78,6 +78,8 @@ status: reference
   - the Gate queue, its standing rules and recent decisions
 - `GET /graphql?query=...` (`Query.planning`, `Query.goals`, `Query.candleLedger`)
   - planning + goals GraphQL reads and fleet Candle ledger
+- `POST /graphql` (`Mutation.confirmGoal`)
+  - the operator's last word on a proven Goal; the input names the proof that was read, and the answer is the Goal
 - `GET /graphql?query=...` (`Query.repositories`, `Query.repositoryPulls`), `GET /api/v1/ide/repository-activity`
   - workspace repository registry and repository write activity
 - `GET /graphql?query=...` (`Query.sandboxes`, `Query.keeperSandbox`)

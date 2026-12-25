@@ -3,9 +3,7 @@
  *
  * - `MasterDetail` (42%/58%) + `VirtualList` for bounded DOM (<1,200 nodes).
  * - Strict closed-sum `goal_phase` badges (rejecting legacy `status` field).
- * - Strict `decodeGoalConfirmation()` reading `verification.completion.verdict` + `/health` `runtime_instance_id`.
  * - Goal writes require both a matching RBAC role and a server that supports the operation.
- * - Per-effect `AbortController` guards detail confirmation fetches against selection races.
  * - Verification verdicts strictly scoped to the selected Goal's linked tasks (zero unrelated fallback).
  */
 
@@ -28,9 +26,11 @@ import { graphql, readInlineData, type OperationAvailability } from 'relay-runti
 import { err, ok, type Result } from '../../lib/result'
 import type { GoalsTabWorkGoal_goal$key } from '../../__generated__/GoalsTabWorkGoal_goal.graphql'
 import type { GoalsTabGoalsQuery } from '../../__generated__/GoalsTabGoalsQuery.graphql'
+import type { GoalConfirm_goal$key } from '../../__generated__/GoalConfirm_goal.graphql'
 import type { GoalEvidenceMeasurement_goal$key } from '../../__generated__/GoalEvidenceMeasurement_goal.graphql'
 import type { GoalVerificationRunsSection_goal$key } from '../../__generated__/GoalVerificationRunsSection_goal.graphql'
 import type { GoalVerificationRunsProof_goal$key } from '../../__generated__/GoalVerificationRunsProof_goal.graphql'
+import { GoalConfirm } from './goal-confirm'
 import { GoalLatestMeasurement } from './goal-evidence'
 import { GoalEditor } from './goal-editor'
 import { canEditGoal, type GoalEditorTarget } from './goal-editor-fields'
@@ -41,17 +41,16 @@ import { proofFailure, proofReceipt, type ProofRequest } from './goal-proof-requ
 import { useOneWrite } from '../../lib/use-request'
 import { mapRelayGoalToItem, mapRelayWorkGoalToItem, readGoalsTabCoreGoal } from './planning-relay'
 import {
-  activeWorkspaceId, authSession, canAccessMemberWorkspace, canManageWorkspaceContent,
+  authSession, canAccessMemberWorkspace, canManageWorkspaceContent,
   canWriteWorkspaceContent, currentSessionEpoch, isEpochCurrent, isSharedWorkspaceReadOnly,
 } from '../../core/auth'
 import { markViewSynced } from '../../core/observer'
-import { followReads } from '../../core/observer-notice'
 import { useLateRead } from '../../core/late-read'
 import {
   formatObserved, observedAbsent, observedFailed, observedLoading, observedUnreported, observedValue,
   resourceCache, type FetchReason, type Observed,
 } from '../../core/resource-cache'
-import { apiGet, apiMutate, type ApiError } from '../../core/transport'
+import { apiMutate, type ApiError } from '../../core/transport'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { TimeAgo } from '../../components/common/time-ago'
 import { VerificationSubmission } from './verification-submission'
@@ -60,7 +59,6 @@ import { formatDuration, formatRelativeTime } from '../../lib/format-time'
 import { reviewObservationDetail, reviewObservationLabel } from '../../lib/review-observation'
 import { LinkedItemAbsent, MasterDetail } from '../../components/primitives/master-detail'
 import { PopoverMenu } from '../../components/primitives/popover-menu'
-import { TargetLockedAction } from '../../components/primitives/target-locked-action'
 import { VirtualList } from '../../components/primitives/virtual-list'
 import { isMobileViewport, isPhoneOnItsSide, pushShellToast, rereadHitlAfterDecision } from '../../shell/shell-state'
 import { createButtonFace } from '../../components/common/list-head-buttons'
@@ -68,16 +66,13 @@ import { ReadState } from '../../components/common/read-state'
 import {
   GOAL_PHASES,
   availableGoalActions,
-  decodeGoalConfirmation,
   goalActivitySourceLabel,
   goalPhaseIsOpen,
   goalPhaseLabel,
   goalPhaseTone,
   readWorkspacePrecondition,
-  toExpectedWorkspaceBody,
   type GoalAction,
   type GoalActivity,
-  type GoalConfirmationEvidence,
   type GoalItem,
   type GoalPhase,
   type VerificationRequestItem,
@@ -85,7 +80,6 @@ import {
 import { ROUTE, entityPath } from '../../routes/paths'
 import { TASK_STATUS_COPY, NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
 import {
-  GOAL_READS,
   goalListKey,
   goalsAnswerHoldsList,
   goalsAnswerWithoutListError,
@@ -111,21 +105,11 @@ interface GoalListRead {
   readonly detailRefs: ReadonlyMap<string, GoalDetailRef>
 }
 
-/** A Goal as its measurement, its verifier runs and its verdict's run read it. */
+/** A Goal as its measurement, its confirmation, its verifier runs and its verdict's run read it. */
 type GoalDetailRef = GoalEvidenceMeasurement_goal$key
+  & GoalConfirm_goal$key
   & GoalVerificationRunsSection_goal$key
   & GoalVerificationRunsProof_goal$key
-
-type ConfirmationRead = {
-  readonly epoch: number
-  readonly goalId: string
-  readonly source: Observed<GoalListRead>
-  readonly evidence: GoalConfirmationEvidence | null
-} & (
-  | { readonly kind: 'loading' }
-  | { readonly kind: 'failed'; readonly message: string }
-  | { readonly kind: 'ready'; readonly evidence: GoalConfirmationEvidence }
-)
 
 const emptyRows: readonly never[] = []
 
@@ -206,6 +190,7 @@ const goalsTabGoalsQuery = graphql`
           ...GoalsTabCoreGoal_goal
           ...GoalsTabWorkGoal_goal
           ...GoalEvidenceMeasurement_goal
+          ...GoalConfirm_goal
           ...GoalVerificationRunsSection_goal
           ...GoalVerificationRunsProof_goal
         }
@@ -214,6 +199,7 @@ const goalsTabGoalsQuery = graphql`
         goals {
           ...GoalsTabCoreGoal_goal
           ...GoalEvidenceMeasurement_goal
+          ...GoalConfirm_goal
           ...GoalVerificationRunsSection_goal
           ...GoalVerificationRunsProof_goal
         }
@@ -365,21 +351,6 @@ function phaseFilterLabel(filter: GoalPhaseFilter): string {
   return goalPhaseLabel(filter)
 }
 
-interface SyncPillState {
-  readonly tone: 'info' | 'warn'
-  readonly text: string
-}
-
-function renderSyncPill(pill: SyncPillState | null) {
-  if (!pill) return null
-  return html`
-    <span className=${`wk-status-pill wk-status-pill--${pill.tone}`} role="status" title=${pill.text}>
-      ${pill.tone === 'info' && html`<${InlineSpinner} size="xs" />`}
-      <span className="wk-status-pill-text">${pill.text}</span>
-    </span>
-  `
-}
-
 type PhaseAction = Exclude<GoalAction, 'request_complete'>
 
 function actionLabel(action: PhaseAction): string {
@@ -468,11 +439,14 @@ export function GoalsTab(props: GoalsTabProps) {
   const goals = goalRead?.goals ?? emptyRows
   const verificationRows = verificationRead?.rows ?? emptyRows
   const goalsCurrent = goalObservation.kind === 'value' && !goalObservation.stale
+  // The list is one that `ReadState` tells of: a reread failed or is late.
+  const goalsDoubted = goalObservation.kind !== 'value' || goalsLate
   const goalCountsKnown = goalsCurrent && goalRead?.rejectedCount === 0
   const verificationsCurrent = canReadVerificationList && verificationObservation.kind === 'value'
     && !verificationObservation.stale && verificationObservation.data.recovery === null
   const [phaseFilter, setPhaseFilter] = useState<GoalPhaseFilter>('OPEN')
   const [query, setQuery] = useState('')
+  const [detailVisible, setDetailVisible] = useState(false)
   const handleSearchKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {
     if (!isDismissEscape(e)) return
     if (query !== '') {
@@ -490,7 +464,7 @@ export function GoalsTab(props: GoalsTabProps) {
   const editingGoal = editor?.kind === 'edit' && goalsCurrent
     ? goals.find(goal => goal.id === editor.goal.id) : null
 
-  // Transition & Confirmation state
+  // Transition state
   const [transitionNote, setTransitionNote] = useState('')
   // A response can arrive while another Goal is open. Keep unconfirmed
   // input on its own Goal, scoped to this session and tab.
@@ -508,10 +482,7 @@ export function GoalsTab(props: GoalsTabProps) {
   const [otherAction, setOtherAction] = useState<string | null>(null)
   const actionBusy = transition.running ?? otherAction
   const [actionFeedback, setActionFeedback] = useState<{ kind: 'err'; message: string } | null>(null)
-
-  const [confirmationRead, setConfirmationRead] = useState<ConfirmationRead | null>(null)
-  const [liveConfirmRev, setLiveConfirmRev] = useState<string | null>(null)
-  const confirmAbortRef = useRef<AbortController | null>(null)
+  const [confirmFailure, setConfirmFailure] = useState<{ readonly goalId: string; readonly reason: string } | null>(null)
 
   // Verification verdict state
   const [verdictReasonByReq, setVerdictReasonByReq] = useState<Record<string, string>>({})
@@ -571,20 +542,6 @@ export function GoalsTab(props: GoalsTabProps) {
     && selectedGoalId !== null && selectedGoalId === (props.entityId ?? null)
   const taskLinksIncomplete = selectedGoal !== null
     && (goalRead?.incompleteTaskLinks.has(selectedGoal.id) === true || !!verificationRead?.recovery)
-  const selectedConfirmationRead = confirmationRead?.epoch === epoch
-    && confirmationRead.goalId === selectedGoal?.id ? confirmationRead : null
-  const currentConfirmation = selectedConfirmationRead?.evidence ?? null
-  const confirmationCurrent = selectedConfirmationRead?.kind === 'ready'
-    && selectedConfirmationRead.source === goalObservation && goalsCurrent
-
-  // A Goal notice names no Goal, so any of them may have changed the evidence being confirmed.
-  useEffect(() => {
-    if (!currentConfirmation) return undefined
-    return followReads(GOAL_READS, (_due, cause) => {
-      if (cause !== 'changed' || !isEpochCurrent(epoch)) return
-      setLiveConfirmRev(`${currentConfirmation.criterionRevision}:sse-${Date.now()}`)
-    })
-  }, [currentConfirmation, epoch])
   const verification = selectedGoal?.verification
   const timing = verification?.state === 'current' ? verification.timing : undefined
   const observedTiming = goalsCurrent && (
@@ -595,11 +552,9 @@ export function GoalsTab(props: GoalsTabProps) {
   const confirmation = selectedGoal?.phase === 'Completed' && currentCompletion?.state === 'proven'
     ? currentCompletion.confirmation ?? null : null
   const selectedDetailRef = selectedGoal ? goalRead?.detailRefs.get(selectedGoal.id) ?? null : null
-  // While a Goal awaits confirmation, an admin reads the evidence from the
-  // confirmation read below, which the confirm action is locked to. Everyone
-  // else reads the same verdict here.
+  // A Goal that awaits confirmation shows its proof where it is confirmed.
   const proof = verification?.state === 'stale' ? verification.historical
-    : verification?.state === 'current' && (selectedGoal?.phase !== 'Awaiting_confirmation' || !canAdminGoal)
+    : verification?.state === 'current' && selectedGoal?.phase !== 'Awaiting_confirmation'
       ? verification.completion : null
   const isStaleProof = verification?.state === 'stale'
   const proofHeading = isStaleProof
@@ -608,77 +563,10 @@ export function GoalsTab(props: GoalsTabProps) {
       ? '검증 반증 사유'
       : '검증 증거'
 
-  const loadConfirmation = useCallback(async (goalId: string, source: Observed<GoalListRead>) => {
-    if (!canManageWorkspaceContent(authSession.peek()) || !isEpochCurrent(epoch) || source.kind !== 'value' || source.stale) return
-    confirmAbortRef.current?.abort()
-    const controller = new AbortController()
-    confirmAbortRef.current = controller
-    const { signal } = controller
-    const owner = { epoch, goalId, source }
-    const retainEvidence = (previous: ConfirmationRead | null): GoalConfirmationEvidence | null =>
-      previous?.epoch === epoch && previous.goalId === goalId ? previous.evidence : null
-    const isTransientFailure = (kind: string): boolean =>
-      kind === 'network' || kind === 'timeout' || kind === 'server'
-
-    setConfirmationRead((previous) => ({ ...owner, kind: 'loading', evidence: retainEvidence(previous) }))
-
-    const wsRes = await readWorkspacePrecondition(undefined, { requireRuntimeInstanceId: true })
-    if (signal.aborted || !isEpochCurrent(epoch)) return
-    if (!wsRes.ok) {
-      const keep = isTransientFailure(wsRes.error.kind)
-      setConfirmationRead((previous) => ({
-        ...owner,
-        kind: 'failed',
-        message: wsRes.error.message,
-        evidence: keep ? retainEvidence(previous) : null,
-      }))
-      return
-    }
-    const params = new URLSearchParams({
-      goal_id: goalId,
-      expected_base_path: wsRes.value.base_path,
-      expected_masc_root: wsRes.value.masc_root,
-    })
-    const res = await apiGet<unknown>(`/api/v1/goals/confirmation?${params.toString()}`, { signal })
-    if (signal.aborted || !isEpochCurrent(epoch)) return
-    if (!res.ok) {
-      const keep = isTransientFailure(res.error.kind)
-      setConfirmationRead((previous) => ({
-        ...owner,
-        kind: 'failed',
-        message: res.error.message,
-        evidence: keep ? retainEvidence(previous) : null,
-      }))
-      return
-    }
-    const decoded = decodeGoalConfirmation(res.value, goalId, wsRes.value)
-    if (!decoded.ok) {
-      setConfirmationRead({
-        ...owner,
-        kind: 'failed',
-        message: decoded.error,
-        evidence: null,
-      })
-      return
-    }
-    setConfirmationRead({ ...owner, kind: 'ready', evidence: decoded.value })
-    setLiveConfirmRev(decoded.value.criterionRevision)
-  }, [epoch, canAdminGoal])
-
   useEffect(() => {
     setTransitionNote('')
     setActionFeedback(null)
   }, [selectedGoal?.id])
-
-  useEffect(() => {
-    if (canAdminGoal && selectedGoal && selectedGoal.phase === 'Awaiting_confirmation') {
-      void loadConfirmation(selectedGoal.id, goalObservation)
-    } else if (!canAdminGoal) {
-      confirmAbortRef.current?.abort()
-      setConfirmationRead(null)
-    }
-    return () => confirmAbortRef.current?.abort()
-  }, [selectedGoal?.id, selectedGoal?.phase, goalObservation, loadConfirmation, canAdminGoal])
 
   const refreshEditedGoals = () => {
     resourceCache.invalidateTopic('goals')
@@ -706,7 +594,7 @@ export function GoalsTab(props: GoalsTabProps) {
         goal_id: goal.id,
         ...input,
         ...(input.action !== 'request_complete' && note ? { note } : {}),
-        expected_workspace: toExpectedWorkspaceBody(wsRes.value),
+        expected_workspace: wsRes.value,
       })
       if (!isEpochCurrent(epoch)) return
       if (!res.ok) {
@@ -728,35 +616,11 @@ export function GoalsTab(props: GoalsTabProps) {
     })
   }
 
-  const handleConfirmCompletion = async () => {
-    if (!canManageWorkspaceContent(authSession.peek())) return
-    const confirmation = currentConfirmation
-    if (!confirmation || !confirmationCurrent || !isEpochCurrent(epoch) || actionBusy !== null
-        || resourceCache.peek(goalListKey) !== goalsRecorded
-        || selectedGoalRef.current !== confirmation.goalId
-        || liveConfirmRev !== confirmation.criterionRevision) return
-    setOtherAction('confirm')
-    setActionFeedback(null)
-    const res = await apiMutate<unknown>('POST', '/api/v1/goals/confirmation', {
-      goal_id: confirmation.goalId,
-      criterion_revision: confirmation.criterionRevision,
-      request_id: confirmation.requestId,
-      verification_run_id: confirmation.verificationRunId,
-      expected_workspace: confirmation.workspace,
-      expected_operator_id: confirmation.inspectionOperatorId,
-      expected_runtime_instance_id: confirmation.runtimeInstanceId,
-    })
-    if (!isEpochCurrent(epoch)) return
+  const confirmAnswered = (goal: GoalItem, refusal: string | null) => {
     setOtherAction(null)
-    if (!res.ok) {
-      setActionFeedback({ kind: 'err', message: `완료 확정 실패: ${res.error.message}` })
-      return
-    }
-    setActionFeedback(null)
-    pushShellToast(`목표 ${confirmation.goalId} 최종 완료 확정됨`, 'success')
-    rereadHitlAfterDecision(['planning'])
-    resourceCache.invalidateTopic('goals')
-    void loadData('manual')
+    if (refusal === null) return pushShellToast(`${goal.title} · 완료를 확정했습니다.`, 'success')
+    setConfirmFailure({ goalId: goal.id, reason: refusal })
+    pushShellToast(`${goal.title} · 완료 확정 실패: ${refusal}`, 'error')
   }
 
   const copyText = async (label: string, text: string) => {
@@ -815,14 +679,6 @@ export function GoalsTab(props: GoalsTabProps) {
   // and complete; otherwise an empty or partial list would read as "none".
   const relatedVerificationsKnown = verificationsCurrent && goalsCurrent
     && !verificationRead?.incomplete && !taskLinksIncomplete
-
-  const confirmationSyncPill: SyncPillState | null = canReadMember && currentConfirmation !== null
-    ? selectedConfirmationRead?.kind === 'loading'
-      ? { tone: 'info', text: '증거 확인 중…' }
-      : !confirmationCurrent
-        ? { tone: 'warn', text: '증거 · 마지막 조회' }
-        : null
-    : null
 
   const createFace = createButtonFace(isMobileViewport.value, false, '새 목표')
   const readState = html`
@@ -1168,70 +1024,32 @@ export function GoalsTab(props: GoalsTabProps) {
             </div>
           </section>`}
 
-          ${!sharedReadOnly && selectedGoal.phase === 'Awaiting_confirmation' && html`
+          ${selectedGoal.phase === 'Awaiting_confirmation' && selectedDetailRef && html`
             <section className="wk-section" aria-label="목표 최종 완료 확인">
-              <div className="wk-section-head">
-                <h3 className="wk-section-title">Goal 완료 확인</h3>
-                <div className="wk-pane-status-slot">
-                  ${renderSyncPill(confirmationSyncPill)}
-                </div>
-                ${currentConfirmation && html`
-                  <button
-                    type="button"
-                    className="btn-ghost"
-                    aria-label="완료 증거 복사"
-                    title="완료 증거 복사"
-                    onClick=${() => void copyText('완료 증거', currentConfirmation.evidence)}
-                  >
-                    증거 복사
-                  </button>
+              <h3 className="wk-section-title">Goal 완료 확인</h3>
+              <${GoalConfirm}
+                key=${selectedGoal.id}
+                goal=${selectedDetailRef}
+                canConfirm=${canAdminGoal}
+                visible=${detailVisible}
+                disabled=${actionBusy !== null || goalsDoubted}
+                onSend=${() => {
+                  setOtherAction('confirm')
+                  setActionFeedback(null)
+                  setConfirmFailure(null)
+                }}
+                onAnswer=${(refusal: string | null) => confirmAnswered(selectedGoal, refusal)}
+              >
+                ${confirmFailure?.goalId === selectedGoal.id && html`
+                  <div className="wk-notice wk-notice--err" role="alert">완료 확정 실패 · ${confirmFailure.reason}</div>
                 `}
-                ${canAdminGoal && html`
-                  <button type="button" className="btn-ghost" disabled=${!goalsCurrent} onClick=${() => void loadConfirmation(selectedGoal.id, goalObservation)}>
-                    증거 다시 불러오기
-                  </button>
-                `}
-              </div>
-              ${!canAdminGoal && html`
+              <//>
+              ${!canAdminGoal && !sharedReadOnly && html`
                 <div className="wk-notice wk-notice--info" data-testid="goal-confirm-admin-locked">
                   최종 완료 확정은 관리자만 할 수 있습니다.
                 </div>
               `}
-              ${!currentConfirmation && selectedConfirmationRead?.kind === 'loading' && html`
-                <span className="dtable-absent" role="status"><${InlineSpinner} /> Verifier 증명 증거 불러오는 중…</span>
-              `}
-              ${selectedConfirmationRead?.kind === 'failed' && html`
-                <div className="wk-notice wk-notice--err" role="alert">${selectedConfirmationRead.message}</div>
-              `}
-              ${currentConfirmation && html`
-                <div className="wk-muted-sm">
-                  증명 주체: <strong>${currentConfirmation.actor}</strong> (${currentConfirmation.authorityKind}) · 기록: ${formatRelativeTime(currentConfirmation.recordedAt)}
-                </div>
-                <${MarkdownContent} class="wk-prose" text=${currentConfirmation.evidence} />
-                <${TargetLockedAction}
-                  target=${{
-                    workspaceId: activeWorkspaceId.peek(),
-                    keeper: currentConfirmation.actor,
-                    requestId: currentConfirmation.requestId,
-                    revision: currentConfirmation.criterionRevision,
-                  }}
-                  currentRevision=${liveConfirmRev ?? currentConfirmation.criterionRevision}
-                  lockedEpoch=${epoch}
-                  onRefresh=${() => {
-                    if (goalsCurrent) void loadConfirmation(selectedGoal.id, goalObservation)
-                    else void loadData('manual')
-                  }}
-                >
-                  <button
-                    type="button"
-                    className="wk-btn-ok"
-                    disabled=${actionBusy !== null || !confirmationCurrent}
-                    onClick=${() => void handleConfirmCompletion()}
-                  >
-                    ${actionBusy === 'confirm' ? '확정 중…' : '최종 완료 확정 (Confirm Completion)'}
-                  </button>
-                <//>
-              `}
+              ${canReadVerificationList && html`<${GoalProofRun} goal=${selectedDetailRef} />`}
             </section>
           `}
 
@@ -1413,6 +1231,7 @@ export function GoalsTab(props: GoalsTabProps) {
         hasSelection=${selectedGoal !== null || linkedGoalAbsent}
         selectionKey=${selectedGoalId}
         linkedKey=${props.entityId ?? null}
+        onDetailVisibilityChange=${setDetailVisible}
         masterLabel="목표 목록"
         detailLabel="목표 상세"
         emptyDetail=${html`<div className="wk-detail-pad"><span className="dtable-absent">목표를 선택하면 단계 전환, 기준 심사, 검증 판정 및 연결 Task를 확인할 수 있습니다.</span></div>`}

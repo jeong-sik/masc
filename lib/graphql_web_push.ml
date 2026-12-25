@@ -20,7 +20,7 @@ let key_octets name text =
     (Web_push_base64url.decode text)
 ;;
 
-let make_fields ~authorize =
+let make_fields ~authorize ~start_mutation =
   let subscription_typ =
     Schema.obj "WebPushSubscription"
       ~fields:
@@ -95,7 +95,7 @@ let make_fields ~authorize =
           ; arg "auth" ~typ:(non_null string)
           ]
       ~resolve:(fun info () endpoint p256dh auth ->
-        let* { dir; caller } = authorize info.Schema.ctx ~parent:"Mutation" ~field in
+        let* { dir; caller } = start_mutation info.Schema.ctx ~field in
         let* account =
           match caller with
           | Authz_types.Principal.Human user_id -> Ok (Authz_types.User_id.to_string user_id)
@@ -127,7 +127,7 @@ let make_fields ~authorize =
       ~args:Arg.[ arg "id" ~typ:(non_null string) ]
       ~resolve:(fun info () id ->
         let* { dir; caller = (_ : Authz_types.Principal.t) } =
-          authorize info.Schema.ctx ~parent:"Mutation" ~field
+          start_mutation info.Schema.ctx ~field
         in
         Result.map
           (fun removed -> not (List.is_empty removed))

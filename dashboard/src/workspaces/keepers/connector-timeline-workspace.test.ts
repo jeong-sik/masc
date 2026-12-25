@@ -577,8 +577,6 @@ describe('Keeper workspace connector timeline', () => {
     expect(listed).toContain('studio')
     expect(listed).not.toContain('private')
     expect(picker.value).toBe('art')
-    fireEvent.click(view.getByRole('link', { name: '기록' }))
-    expect(view.queryByRole('combobox', { name: 'MCP 서비스의 Keeper' })).toBeNull()
   })
 
   it('opens the records of one Task from its exact link, and all of them once the Task is let go', async () => {

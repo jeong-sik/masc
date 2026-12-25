@@ -98,7 +98,6 @@ let make_stream_projection
       ~observe_session_work
       ~observe_activity
       ~on_session_meta_updated
-      ~on_native_action
       ~on_native_tool_completion
       ~on_usage_report
       ~on_event
@@ -293,13 +292,6 @@ let make_stream_projection
             ; "origin", `String "native"
             ; "arguments", Option.value raw_input ~default:(`Assoc [])
             ]);
-      Option.iter
-        (fun observe ->
-           Runtime_native_tools.observe_exact_action
-             ~official_turn
-             ~observe
-             observation)
-        on_native_action;
       Host.record_raw_native_tool
         ~keeper_name
         ~raw_trace_run

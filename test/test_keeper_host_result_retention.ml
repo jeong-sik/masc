@@ -16,7 +16,6 @@ let with_workspace f =
 
 let project_with_producer ?(result_scope=None) ?(hooks=Agent_core.Hooks.empty)
     ?(effect_state = Keeper_tools_agent_core.Terminal_effect_open)
-    ?(on_result_handoff = fun ~invocation:_ ~content:_ -> ())
     ?(loading_plan = Host.All_on_demand) ?read_arrived ?(raw_trace_run = None)
     ~base_path ~stop ~terminal_error handler =
   let tool = Agent_core.Tool.create ~name:"CompleteEffect" ~description:"Complete an effect once"
@@ -35,14 +34,14 @@ let project_with_producer ?(result_scope=None) ?(hooks=Agent_core.Hooks.empty)
     ~context:(Some (Agent_core.Context.create_sync ()))
     ~terminal_effect_state:(fun () -> effect_state)
     ~terminal_error ~pre_tool_rejects:(ref []) ~on_tool_boundary:(fun ~tool_name:_ -> Ok stop)
-    ~on_result_handoff ~raw_trace_run () with
+    ~raw_trace_run () with
   | Ok ([tool], producer) -> tool, producer
   | Ok _ -> fail "one original tool required"
   | Error error -> fail (Agent_core.Error.to_string error)
 
-let project ?result_scope ?hooks ?effect_state ?on_result_handoff ?loading_plan ?read_arrived
+let project ?result_scope ?hooks ?effect_state ?loading_plan ?read_arrived
     ?raw_trace_run ~base_path ~stop ~terminal_error handler =
-  fst (project_with_producer ?result_scope ?hooks ?effect_state ?on_result_handoff
+  fst (project_with_producer ?result_scope ?hooks ?effect_state
     ?loading_plan ?read_arrived ?raw_trace_run ~base_path ~stop ~terminal_error handler)
 
 let stop = Host.Terminal_tool_boundary {tool_name="CompleteEffect";outcome=Durable_stimulus_deferred}
@@ -586,13 +585,9 @@ let test_mixed_groups_use_exact_serialized_size () =
 
 let test_mcp_reused_string_id_keeps_physical_invocations () = with_workspace (fun base_path ->
   let module Mcp = Runtime_official_client_mcp in
-  let effects = ref 0 and invocations = ref [] and pending_stops = ref [] in
+  let effects = ref 0 and pending_stops = ref [] in
   let stop_latch = ref None in
   let tool = project ~base_path ~stop:(Some stop) ~terminal_error:(ref None)
-      ~on_result_handoff:(fun ~invocation ~content:_ ->
-        invocations := !invocations @
-          [Agent_core.Tool_contract.Invocation.tool_use_id invocation,
-           Agent_core.Tool_contract.Invocation.planned_index invocation])
       (fun _ -> incr effects; returned ()) in
   let session = Mcp.create_session () in
   let dispatch message =
@@ -626,8 +621,6 @@ let test_mcp_reused_string_id_keeps_physical_invocations () = with_workspace (fu
     | Some _ | None -> fail "MCP dispatch lost its response") [first;second];
   check (option string) "transport stop callback has not latched yet" None
     (Option.map (fun _ -> "latched") !stop_latch);
-  check (list (pair string int)) "Host assigns distinct physical indices to reused MCP id"
-    ["reused-client-id",0;"reused-client-id",1] !invocations;
   check int "both effects actually execute" 2 !effects;
   check int "both stop notifications await transport response handling" 2 (List.length !pending_stops);
   check int "both originals survive identical producer, MCP id, arguments and result" 2

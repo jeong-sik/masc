@@ -1627,10 +1627,6 @@ let run_turn
                               observe (Keeper_hooks_agent_core.Official_tool_result
                                 { block_index; tool_call_id; execution_id }))
                            on_tool_stream_observation)
-                      ~on_official_client_result_handoff:
-                        s.Keeper_run_tools_hooks.observe_official_client_result_handoff
-                      ~on_official_client_native_action:
-                        s.Keeper_run_tools_hooks.observe_official_client_native_action
                       ~on_official_client_usage_report:
                         s.Keeper_run_tools_hooks.observe_official_client_usage_report
                       ())

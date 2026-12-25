@@ -452,7 +452,7 @@ let run_keeper_turn ?(tools = []) ?(initial_messages = []) ?event_bus
     ?(reasoning_effort = None) ?hooks
     ?required_native_posture
     ?event_capture ?on_child_content_observation ?on_native_task_observation ?on_native_tool_progress ?on_native_tool_completion ?on_event ?agent_core_checkpoint ?runtime_manifest_context
-    ?runtime_manifest_append ?raw_trace ?on_official_client_native_action
+    ?runtime_manifest_append ?raw_trace
     ?on_official_client_usage_report ?on_runtime_attempt ?on_runtime_observation
     ?on_refused_model_input
     ?(system_prompt = "pre-dispatch fixture system prompt")
@@ -518,7 +518,6 @@ let run_keeper_turn ?(tools = []) ?(initial_messages = []) ?event_bus
                            ?runtime_manifest_context
                            ?runtime_manifest_append
                            ~raw_trace
-                           ?on_official_client_native_action
                            ?on_official_client_usage_report ?on_runtime_attempt ?on_runtime_observation
                            ?on_refused_model_input
                            ?on_request_attribution
@@ -955,14 +954,11 @@ let test_request_cache_presence () =
 let test_child_tool_metadata_does_not_replace_root_observation () =
   let base_path = temp_workspace () in
   Fun.protect ~finally:(fun () -> cleanup_tree base_path) (fun () ->
-    let native_actions = ref [] in
     with_fixture
       [Emit parent_tool_assistant; Emit child_tool_assistant; Emit child_tool_result;
        Emit result_with_aggregate_usage]
       (fun cli_path ->
-        match run_keeper_turn ~base_path ~cli_path ~goal:"CHILD_METADATA"
-            ~on_official_client_native_action:(fun ~runtime_id:_ ~official_turn:_ ~identity ~tool_name ->
-              native_actions := (identity, tool_name) :: !native_actions) () with
+        match run_keeper_turn ~base_path ~cli_path ~goal:"CHILD_METADATA" () with
         | Error error -> fail (Agent_core.Error.to_string error)
         | Ok turn ->
             check string "Keeper response model belongs to the root" "claude-fixture"
@@ -971,9 +967,7 @@ let test_child_tool_metadata_does_not_replace_root_observation () =
              | Some {request_context=Some context; _} ->
                  check int "Keeper root occupancy excludes child input and cache" 205
                    context.input_tokens
-             | _ -> fail "root request context was dropped");
-            check bool "child native effect still reaches the observer" true
-              (List.mem (Runtime_native_tools.Call_id "child-read", "Read") !native_actions)))
+             | _ -> fail "root request context was dropped")))
 ;;
 
 let checkpoint_with_messages
@@ -1374,7 +1368,6 @@ let test_keeper_distinguishes_native_and_masc_tool_provenance () =
       ~parameters:[ marker_param ]
       (fun _ -> Ok { Agent_core.Types.content = "MASC_TOOL_RESULT"; content_blocks = None; _meta = None })
   in
-  let native_actions = ref [] in
   Fun.protect
     ~finally:(fun () -> cleanup_tree base_path)
     (fun () ->
@@ -1409,11 +1402,6 @@ let test_keeper_distinguishes_native_and_masc_tool_provenance () =
                ~cli_path
                ~goal:"USE_NATIVE_AND_MASC_TOOLS"
                ~raw_trace
-               ~on_official_client_native_action:
-                 (fun ~runtime_id ~official_turn ~identity ~tool_name ->
-                    native_actions :=
-                      (runtime_id, official_turn, identity, tool_name)
-                      :: !native_actions)
                ()
            with
            | Error error -> fail (Agent_core.Error.to_string error)
@@ -1463,14 +1451,7 @@ let test_keeper_distinguishes_native_and_masc_tool_provenance () =
                      record.native_tool_identity
                      = Some (Agent_core.Raw_trace.Call_id "native-call-1")
                      && record.native_tool_origin = Some Agent_core.Raw_trace.Built_in)
-                  native_starts);
-             check bool "only the built-in reaches Skill native action observer" true
-               (match List.rev !native_actions with
-                | [ ( "claude.claude-fixture"
-                    , 1
-                    , Runtime_native_tools.Call_id "native-call-1"
-                    , "Bash" ) ] -> true
-                | _ -> false)))
+                  native_starts)))
 ;;
 
 (* #39360: Claude Code also reports a MASC tool call as an [mcp__masc__*]
@@ -6712,32 +6693,6 @@ let test_gate_resume_overflow_is_session_full () =
     true
 ;;
 
-let test_native_action_observer_keeps_exact_provider_identity () =
-  let seen = ref [] in
-  let observe ~official_turn ~identity ~tool_name =
-    seen := (official_turn, identity, tool_name) :: !seen
-  in
-  Keeper_claude_code_runtime.For_testing.observe_stream_native_action ~turn_count:9 ~observe
-    (Runtime_claude_stream_event.Native_tool_started
-       { Runtime_native_tools.identity = Some (Call_id "claude-call")
-       ; tool_name = Some "Edit"
-       ; origin = Built_in
-       });
-  Keeper_claude_code_runtime.For_testing.observe_stream_native_action ~turn_count:10 ~observe
-    (Runtime_claude_stream_event.Native_tool_started
-       { Runtime_native_tools.identity = Some (Call_id "claude-call-2")
-       ; tool_name = None
-       ; origin = Built_in
-       });
-  check
-    bool
-    "exact only"
-    true
-    (match List.rev !seen with
-     | [ 9, Runtime_native_tools.Call_id "claude-call", "Edit" ] -> true
-     | _ -> false)
-;;
-
 (* [--tools] narrows the CLI's built-in set to the names it lists, and the
    CLI defers MCP tool schemas only while its own [ToolSearch] is among them.
    A posture that drops the name therefore sends every masc tool schema
@@ -8580,8 +8535,7 @@ let () =
            test_a_start_superseding_a_floor_refusal_carries_the_address_form;
          test_case "the address form names the offered reader" `Quick
            test_address_form_names_the_offered_reader])
-    ; ( "native action", [ test_case "partial content boundary identity" `Quick test_partial_content_boundaries_keep_message_and_channel_identity
-        ; test_case "exact provider identity" `Quick test_native_action_observer_keeps_exact_provider_identity ] )
+    ; ( "native action", [ test_case "partial content boundary identity" `Quick test_partial_content_boundaries_keep_message_and_channel_identity ] )
     ; ( "usage scope"
       , [ test_case "result-only usage keeps client-turn scope" `Quick
             test_result_only_usage_keeps_client_turn_scope

@@ -12,11 +12,6 @@ module For_testing : sig
     Runtime_claude_error.error ->
     Agent_core.Error.t
 
-  val observe_stream_native_action :
-    turn_count:int ->
-    observe:(official_turn:int -> identity:Runtime_native_tools.action_identity ->
-      tool_name:string -> unit) ->
-    Runtime_claude_stream_event.stream_event -> unit
   val host_stop_turn_identity : session_id:string -> turn_count:int -> string
   (** Deterministic durable identity used when a dynamic-tool host stop arrives
       before Claude emits its terminal result-frame turn id. *)
@@ -132,8 +127,6 @@ val run :
   history_front:Keeper_turn_history.front ->
   ?on_official_client_tool_boundary:
     (tool_name:string -> (Keeper_official_client_host.host_stop option, Agent_core.Error.t) result) ->
-  ?on_official_client_result_handoff:
-    (invocation:Agent_core.Tool_contract.Invocation.t -> content:string -> unit) ->
   ?on_native_tool_progress:
     (block_index:int -> tool_call_id:string option -> Runtime_native_tools.progress -> unit) ->
   ?on_provider_retry:(Runtime_claude_api_retry.t -> unit) ->
@@ -152,8 +145,6 @@ val run :
       native occurrence after the spawning
       call closes. It emits no model content, native completion or receipt.
       Journal/UI transport is a separate consumer of this callback. *)
-  ?on_native_action:(official_turn:int ->
-    identity:Runtime_native_tools.action_identity -> tool_name:string -> unit) ->
   ?on_usage_report:(Keeper_client_usage_report.t -> unit) ->
   ?on_tool_execution:
     (block_index:int -> tool_call_id:string -> execution_id:Ids.Execution_id.t -> unit) ->

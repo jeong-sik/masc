@@ -81,14 +81,10 @@ val run :
     (tool_name:string -> (Keeper_official_client_host.host_stop option, Agent_core.Error.t) result) ->
   ?on_tool_execution:
     (block_index:int -> tool_call_id:string -> execution_id:Ids.Execution_id.t -> unit) ->
-  ?on_official_client_result_handoff:
-    (invocation:Agent_core.Tool_contract.Invocation.t -> content:string -> unit) ->
   ?on_native_tool_progress:
     (block_index:int -> tool_call_id:string option -> Runtime_native_tools.progress -> unit) ->
   ?on_native_tool_completion:
     (block_index:int -> tool_call_id:string option -> Runtime_native_tools.completion -> unit) ->
-  ?on_native_action:(official_turn:int ->
-    identity:Runtime_native_tools.action_identity -> tool_name:string -> unit) ->
   ?on_usage_report:(Keeper_client_usage_report.t -> unit) ->
   event_bus:Agent_core.Event_bus.t option ->
   raw_trace:Agent_core.Raw_trace.t option ->
@@ -152,11 +148,6 @@ module For_testing : sig
   val observe_failed_dispatch :
     observe_transport_uncertain:(unit -> unit) -> Runtime_codex_error.error -> unit
 
-  val observe_stream_native_action :
-    turn_count:int ->
-    observe:(official_turn:int -> identity:Runtime_native_tools.action_identity ->
-      tool_name:string -> unit) ->
-    Runtime_codex_turn.stream_event -> unit
   (** Resolves the managed guidance for native read mode. Other postures add
       no guidance. Missing or invalid text returns an error before a session
       is claimed or a model request is dispatched. *)

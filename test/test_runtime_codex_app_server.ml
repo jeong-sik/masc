@@ -9555,32 +9555,6 @@ let test_official_client_host_text_projection_is_hard_cut () =
   | Ok _ -> fail "non-text official-client projection was silently admitted"
 ;;
 
-let test_native_action_observer_keeps_exact_provider_identity () =
-  let seen = ref [] in
-  let observe ~official_turn ~identity ~tool_name =
-    seen := (official_turn, identity, tool_name) :: !seen
-  in
-  Keeper_codex_runtime.For_testing.observe_stream_native_action ~turn_count:7 ~observe
-    (Runtime_codex_turn.Native_tool_started
-       { Runtime_native_tools.identity = Some (Call_id "codex-call")
-       ; tool_name = Some "Read"
-       ; origin = Built_in
-       });
-  Keeper_codex_runtime.For_testing.observe_stream_native_action ~turn_count:8 ~observe
-    (Runtime_codex_turn.Native_tool_started
-       { Runtime_native_tools.identity = None
-       ; tool_name = Some "Read"
-       ; origin = Built_in
-       });
-  check
-    bool
-    "exact only"
-    true
-    (match List.rev !seen with
-     | [ 7, Runtime_native_tools.Call_id "codex-call", "Read" ] -> true
-     | _ -> false)
-;;
-
 let () =
   run "runtime codex app-server"
     [ ( "reasoning", [test_case "Keeper retains reasoning before native tools and answer" `Quick
@@ -9610,7 +9584,6 @@ let () =
         ; test_case "keeper exact content boundaries" `Quick test_keeper_codex_content_boundaries
         ; test_case "late content delta is rejected" `Quick test_codex_content_delta_after_completion_is_rejected
         ] )
-    ; ( "native action", [ test_case "exact provider identity" `Quick test_native_action_observer_keeps_exact_provider_identity ] )
     ; ( "tool names"
       , [ test_case "two tools of one name are refused" `Quick
             test_two_dynamic_tools_of_one_name_are_refused

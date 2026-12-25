@@ -47,14 +47,6 @@ type agent_setup =
   ; observe_tool_round : unit -> unit
   ; model_input_projection : Keeper_history_projection.t
   ; media_readers : Keeper_media_reading.source_readers
-  ; observe_official_client_result_handoff :
-      runtime_id:string ->
-      invocation:Agent_core.Tool_contract.Invocation.t ->
-      content:string ->
-      unit
-  ; observe_official_client_native_action :
-      runtime_id:string -> official_turn:int ->
-      identity:Runtime_native_tools.action_identity -> tool_name:string -> unit
   ; observe_official_client_usage_report :
       Keeper_client_usage_report.t -> unit
   ; spend_attempts : unit -> Keeper_turn_spend.attempt list
@@ -336,9 +328,6 @@ let assemble_hooks
        mutex gives those effects one order without introducing a process-global
        gate or serializing tool execution itself. *)
     let serialize_tool_observer = create_tool_observer_serialization () in
-    let observe_official_client_result_handoff ~runtime_id:_ ~invocation:_ ~content:_ = () in
-    let observe_official_client_native_action
-          ~runtime_id:_ ~official_turn:_ ~identity:_ ~tool_name:_ = () in
     let active_tool_surface_enabled = ref false in
     let active_checkpoint_owner = ref None in
     let request_only_context = ref false in
@@ -1194,8 +1183,6 @@ let assemble_hooks
       ; observe_tool_round = (fun () -> Request_round.restored position)
       ; model_input_projection
       ; media_readers = ctx.media_readers
-      ; observe_official_client_result_handoff
-      ; observe_official_client_native_action
       ; observe_official_client_usage_report
       ; spend_attempts = (fun () -> Keeper_turn_spend.attempts !spend)
       ; acc

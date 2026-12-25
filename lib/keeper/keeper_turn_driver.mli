@@ -192,14 +192,6 @@ val run_named :
     (block_index:int -> tool_call_id:string option -> Runtime_native_tools.completion -> unit) ->
   ?on_tool_execution:
     (block_index:int -> tool_call_id:string -> execution_id:Ids.Execution_id.t -> unit) ->
-  ?on_official_client_result_handoff:
-    (runtime_id:string ->
-     invocation:Agent_core.Tool_contract.Invocation.t ->
-     content:string ->
-       unit) ->
-  ?on_official_client_native_action:
-    (runtime_id:string -> official_turn:int ->
-     identity:Runtime_native_tools.action_identity -> tool_name:string -> unit) ->
   ?on_official_client_usage_report:
     (Keeper_client_usage_report.t -> unit) ->
   ?on_model_input_window_observation:

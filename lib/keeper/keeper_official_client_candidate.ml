@@ -65,19 +65,6 @@ type turn =
   ; on_tool_execution :
       (block_index:int -> tool_call_id:string -> execution_id:Ids.Execution_id.t -> unit)
         option
-  ; on_result_handoff :
-      (runtime_id:string ->
-       invocation:Agent_core.Tool_contract.Invocation.t ->
-       content:string ->
-       unit)
-        option
-  ; on_native_action :
-      (runtime_id:string ->
-       official_turn:int ->
-       identity:Runtime_native_tools.action_identity ->
-       tool_name:string ->
-       unit)
-        option
   ; on_native_tool_progress :
       (block_index:int ->
        tool_call_id:string option ->
@@ -310,19 +297,6 @@ let transmitted turn candidate window ~tools transmitted =
     turn.on_request_attribution
 ;;
 
-let hand_off_result turn candidate ~invocation ~content =
-  Option.iter
-    (fun observe -> observe ~runtime_id:(runtime_id candidate) ~invocation ~content)
-    turn.on_result_handoff
-;;
-
-let native_action turn candidate ~official_turn ~identity ~tool_name =
-  Option.iter
-    (fun observe ->
-       observe ~runtime_id:(runtime_id candidate) ~official_turn ~identity ~tool_name)
-    turn.on_native_action
-;;
-
 (* These clients cut their start from the history the Agent Core requests are
    built from, so a start measured or moved there names the same place here. An
    ACP host's own ledger can move it further. The others keep no ledger, so this
@@ -449,10 +423,8 @@ let run_codex (config : Runtime_execution.codex_app_server) turn candidate =
              ~history_front:turn.history_front
              ?on_official_client_tool_boundary:turn.on_tool_boundary
              ?on_tool_execution:turn.on_tool_execution
-             ~on_official_client_result_handoff:(hand_off_result turn candidate)
              ?on_native_tool_progress:turn.on_native_tool_progress
              ?on_native_tool_completion:turn.on_native_tool_completion
-             ~on_native_action:(native_action turn candidate)
              ?on_usage_report:turn.on_usage_report
              ~event_bus:turn.event_bus
              ~raw_trace:turn.raw_trace
@@ -557,9 +529,7 @@ let run_acp (config : Runtime_execution.acp_client) turn candidate =
         ~turn_start:(Keeper_turn_reads.official_client_boundary turn.reads)
         ~history_front:turn.history_front
         ?on_official_client_tool_boundary:turn.on_tool_boundary
-        ~on_official_client_result_handoff:(hand_off_result turn candidate)
         ?on_native_tool_completion:turn.on_native_tool_completion
-        ~on_native_action:(native_action turn candidate)
         ?on_usage_report:turn.on_usage_report
         ?on_tool_execution:turn.on_tool_execution
         ~event_bus:turn.event_bus
@@ -649,7 +619,6 @@ let run_claude_code (config : Runtime_execution.claude_code) turn candidate =
                 ~turn_start:(Keeper_turn_reads.official_client_boundary turn.reads)
                 ~history_front:turn.history_front
                 ?on_official_client_tool_boundary:turn.on_tool_boundary
-                ~on_official_client_result_handoff:(hand_off_result turn candidate)
                 ?on_native_tool_progress:turn.on_native_tool_progress
                 ?on_provider_retry:
                   (Option.map (fun observe -> observe ~attempt) turn.on_provider_retry)
@@ -658,7 +627,6 @@ let run_claude_code (config : Runtime_execution.claude_code) turn candidate =
                   (Option.map (fun observe -> observe ~attempt) turn.on_child_content_observation)
                 ?on_native_task_observation:
                   (Option.map (fun observe -> observe ~attempt) turn.on_native_task_observation)
-                ~on_native_action:(native_action turn candidate)
                 ?on_usage_report:turn.on_usage_report
                 ?on_tool_execution:turn.on_tool_execution
                 ~event_bus:turn.event_bus

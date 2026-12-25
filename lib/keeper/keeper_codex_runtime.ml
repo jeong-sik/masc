@@ -479,7 +479,7 @@ let api_usage_of_token_usage (usage : Runtime_codex_turn.token_usage)
 (* Always installed so usage-window reports and the thread's usage counts are
    recorded. A turn nobody streams, traces or observes gets only those; its
    other events are ignored as before. *)
-let codex_stream_callback ?on_native_tool_progress ?on_native_tool_completion ?receipts ~keeper_name ~quota_scope ~raw_trace_run ~turn_count ~on_native_action
+let codex_stream_callback ?on_native_tool_progress ?on_native_tool_completion ?receipts ~keeper_name ~quota_scope ~raw_trace_run ~turn_count
     ~on_usage_report ~position on_event =
   (* The thread's running count, reported under the app-server turn id (the
      identity the completion hook also writes for a Codex turn) and the
@@ -511,8 +511,8 @@ let codex_stream_callback ?on_native_tool_progress ?on_native_tool_completion ?r
            })
       on_usage_report
   in
-  match on_event, raw_trace_run, on_native_action, receipts, on_native_tool_completion, on_native_tool_progress with
-  | None, None, None, None, None, None ->
+  match on_event, raw_trace_run, receipts, on_native_tool_completion, on_native_tool_progress with
+  | None, None, None, None, None ->
     Some
       (function
         | Runtime_codex_turn.Usage_windows_reported report ->
@@ -657,9 +657,6 @@ let codex_stream_callback ?on_native_tool_progress ?on_native_tool_completion ?r
                emit (Agent_core.Types.ContentBlockStop { index }))
             (Hashtbl.find_opt tool_indexes call_id)
         | Runtime_codex_turn.Native_tool_started observation ->
-          Option.iter
-            (fun observe -> Runtime_native_tools.observe_exact_action ~official_turn:turn_count ~observe observation)
-            on_native_action;
           Host.record_raw_native_tool
             ~keeper_name
             ~raw_trace_run
@@ -1138,7 +1135,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
     ~on_transmitted_model_input ~hooks
     ~context_injector ~context ~terminal_effect_state ~event_bus ~raw_trace ~on_event
     ~observe_effect_attempted ~observe_successful_tool_completion ~observe_transport_uncertain ~effect_reading
-    ~on_tool_execution ~on_official_client_tool_boundary ~on_official_client_result_handoff ~on_native_action ~on_native_tool_completion ~on_native_tool_progress
+    ~on_tool_execution ~on_official_client_tool_boundary ~on_native_tool_completion ~on_native_tool_progress
     ~on_usage_report ~(account : Runtime_codex_config.authorized_account)
     ~(config : Runtime_execution.codex_app_server) =
   on_results_ready None;
@@ -1523,7 +1520,6 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
         ~pre_tool_rejects
         ~raw_trace_run:None
         ?on_tool_boundary:on_official_client_tool_boundary
-        ~on_result_handoff:on_official_client_result_handoff
         ()
     in
     let dynamic_tools =
@@ -1629,7 +1625,6 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
         ~pre_tool_rejects
         ~raw_trace_run
         ?on_tool_boundary:on_official_client_tool_boundary
-        ~on_result_handoff:on_official_client_result_handoff
         ()
     in
     let produced_results = ref None in
@@ -1711,7 +1706,7 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
       Claim.run claim (fun () ->
         let observe_stream =
           codex_stream_callback ?receipts ?on_native_tool_completion ?on_native_tool_progress
-          ~keeper_name ~quota_scope ~raw_trace_run ~turn_count ~on_native_action
+          ~keeper_name ~quota_scope ~raw_trace_run ~turn_count
           ~on_usage_report
           ~position:
             (match thread_mode with
@@ -2084,10 +2079,8 @@ let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ?(on_off
     ~history_front
     ?on_official_client_tool_boundary
     ?on_tool_execution
-    ?(on_official_client_result_handoff = fun ~invocation:_ ~content:_ -> ())
     ?on_native_tool_progress
     ?on_native_tool_completion
-    ?on_native_action
     ?on_usage_report
     ~event_bus ~raw_trace ~on_event ~effect_cell
     ~(account : Runtime_codex_config.authorized_account)
@@ -2278,7 +2271,7 @@ let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ?(on_off
           ~context_injector
           ~context
           ~terminal_effect_state
-        ~on_tool_execution ~on_official_client_tool_boundary ~on_official_client_result_handoff ~on_native_action ~on_native_tool_completion ~on_native_tool_progress
+        ~on_tool_execution ~on_official_client_tool_boundary ~on_native_tool_completion ~on_native_tool_progress
           ~on_usage_report
           ~event_bus
           ~raw_trace
@@ -2297,21 +2290,6 @@ let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ?(on_off
 
 module For_testing = struct
   let observe_failed_dispatch = observe_failed_dispatch
-  let observe_stream_native_action ~turn_count ~observe event =
-    match
-      codex_stream_callback
-        ~keeper_name:"test"
-        ~quota_scope:(Runtime_quota_window.scope_of_codex_home None)
-        ~raw_trace_run:None
-        ~turn_count
-        ~on_native_action:(Some observe)
-        ~on_usage_report:None
-        ~position:Keeper_usage_resolution.Fresh
-        None
-    with
-    | Some callback -> callback event
-    | None -> invalid_arg "native observer did not install Codex stream callback"
-  ;;
   let native_posture_note = native_posture_note
   let codex_error_to_core_error = codex_error_to_core_error
   let session_failure_of_client_error = session_failure_of_client_error

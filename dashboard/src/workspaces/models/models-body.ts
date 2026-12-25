@@ -31,7 +31,7 @@ function goTo(title: string) {
 }
 
 /** Leads past the orders, which can be many screens long. Where the page is wide the accounts stand beside them, and need no way. */
-function Ways() {
+function Jumps() {
   const { orders, services, jobs, media } = useModels().shown
   if (orders.length === 0) return null
   return html`
@@ -53,13 +53,17 @@ export function Body({ linkedJob }: {
   const [replaces, setReplaces] = useState(false)
   return html`
     <${Head} focusKept=${headKept}>
-      ${mayChange && html`<p className="mdl-hint">${say('바꾼 것은 다음 턴부터 씁니다.', 'A change is used from the next turn.')}</p>`}
-      <${Headline} />
-      <${Ways} />
+      <div className="mdl-head-says">
+        <${Headline} />
+        <div className="mdl-leads">
+          ${mayChange && html`<p className="mdl-hint">${say('바꾼 것은 다음 턴부터 씁니다.', 'A change is used from the next turn.')}</p>`}
+          <${Jumps} />
+          ${mayChange && html`<${SettingsLink} page="answers" className="mdl-link" />`}
+        </div>
+      </div>
       ${mayChange && html`
         <div className="mdl-head-acts" onKeyDown=${preventRepeatedEnter}>
           <${WayBack} />
-          <${SettingsLink} page="answers" className="btn-ghost" />
           ${everyStep(stored).length > 0 && html`<button type="button" className="btn-ghost" onClick=${() => setReplaces(true)}>${say('모든 곳에서 모델 바꾸기', 'Replace a model everywhere')}</button>`}
           <button type="button" className="btn-ghost" data-focus-home onClick=${() => openConnect()}>${say('모델 계정 연결', 'Connect a model account')}</button>
         </div>

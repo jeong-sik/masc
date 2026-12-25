@@ -476,9 +476,8 @@ let api_usage_of_token_usage (usage : Runtime_codex_turn.token_usage)
   }
 ;;
 
-(* Always installed so usage-window reports and the thread's usage counts are
-   recorded. A turn nobody streams, traces or observes gets only those; its
-   other events are ignored as before. *)
+(* Always installed: usage windows, usage counts, compactions and cancelled
+   requests are recorded whether or not anyone streams or traces the turn. *)
 let codex_stream_callback ?on_native_tool_progress ?on_native_tool_completion ?receipts ~keeper_name ~quota_scope ~raw_trace_run ~turn_count
     ~on_usage_report ~position on_event =
   (* The thread's running count, reported under the app-server turn id (the
@@ -511,220 +510,208 @@ let codex_stream_callback ?on_native_tool_progress ?on_native_tool_completion ?r
            })
       on_usage_report
   in
-  match on_event, raw_trace_run, receipts, on_native_tool_completion, on_native_tool_progress with
-  | None, None, None, None, None ->
-    Some
-      (function
-        | Runtime_codex_turn.Usage_windows_reported report ->
-          record_usage_windows ~quota_scope report
-        | Runtime_codex_turn.Usage_reported { thread_id; turn_id; model; frame } ->
-          report_usage ~thread_id ~turn_id ~model frame
-        | Turn_started _ | Text_delta _ | Thinking_delta _ | Text_completed _ | Thinking_completed _ | Media_output _ | Dynamic_tool_started _ | Dynamic_tool_finished _ | Tool_delivery_closed _
-        | Native_tool_started _ | Native_tool_finished _ | Native_tool_progress _ | Elicitation_cancelled _
-        | Compaction_observed | Turn_finished _ -> ())
-  | _ ->
-    let emit event = Option.iter (fun callback -> callback event) on_event in
-    let next_tool_index = ref 1 in
-    let thinking_indexes = Hashtbl.create 8 in
-    let text_indexes = Hashtbl.create 8 in
-    let closed_content = Hashtbl.create 8 in
-    let first_text = ref true in
-    let current_text = ref None in
-    let last_text_index = ref None in
-    let fresh_text_index () =
-      if !first_text then (first_text := false; 0)
-      else let index = !next_tool_index in incr next_tool_index; index
-    in
-    let text_index item_id =
-      let key = match item_id with Some _ -> item_id | None -> !current_text in
-      let index = match Hashtbl.find_opt text_indexes key with
-        | Some index -> index
-        | None ->
-            let index = match key, Hashtbl.find_opt text_indexes None with
-              | Some _, Some index when not (Hashtbl.mem closed_content index) ->
-                  Hashtbl.remove text_indexes None; index
-              | _ -> fresh_text_index () in
-            Hashtbl.replace text_indexes key index; index in
-      current_text := key;
-      last_text_index := Some index;
-      index
-    in
-    let stop_content index =
-      if not (Hashtbl.mem closed_content index) then begin
-        Hashtbl.add closed_content index ();
-        emit (Agent_core.Types.ContentBlockStop {index})
-      end
-    in
-    let tool_indexes = Hashtbl.create 8 in
-    let native_tool_indexes = Hashtbl.create 8 in
-    (* Each agentMessage item is one assistant message; a commentary item and
-       the final answer after it are two. *)
-    let text_stream = Keeper_official_client_text_stream.create ~equal:String.equal () in
-    let emit_text ~index text =
-      emit (Agent_core.Types.ContentBlockDelta
-        { index; delta = Agent_core.Types.TextDelta text })
-    in
-    Some
-      (function
-        | Runtime_codex_turn.Turn_started { turn_id; model } ->
-          emit (Agent_core.Types.MessageStart { id = turn_id; model; usage = None })
-        | Runtime_codex_turn.Text_delta { item_id; delta } ->
-          emit_text ~index:(text_index item_id)
-            (Keeper_official_client_text_stream.forward text_stream ~message:item_id delta)
-        | Runtime_codex_turn.Thinking_delta { item_id; part; delta } ->
-          let key = item_id, part in
-          let index = match Hashtbl.find_opt thinking_indexes key with
-            | Some index -> index
-            | None ->
-                let index = !next_tool_index in
-                incr next_tool_index;
-                Hashtbl.add thinking_indexes key index;
-                index in
-          emit (Agent_core.Types.ContentBlockDelta
-            { index; delta = Agent_core.Types.ThinkingDelta delta })
-        | Runtime_codex_turn.Text_completed {item_id; source} ->
-          let key = match item_id with Some _ -> item_id | None -> !current_text in
-          let index = match Hashtbl.find_opt text_indexes key with
-            | Some _ as found -> found
-            | None when source = Runtime_codex_turn.Adopted_anonymous_content ->
-                let found = Hashtbl.find_opt text_indexes None in
-                Option.iter (fun index ->
-                  Hashtbl.remove text_indexes None;
-                  Hashtbl.replace text_indexes key index) found;
-                found
-            | None -> None in
-          Option.iter stop_content index;
-          if key = !current_text then current_text := None;
-          if key = None then Hashtbl.remove text_indexes None
-        | Runtime_codex_turn.Thinking_completed {item_id; part} ->
-          Option.iter stop_content (Hashtbl.find_opt thinking_indexes (item_id, part))
-        | Runtime_codex_turn.Media_output media ->
-          let index = !next_tool_index in
-          incr next_tool_index;
-          emit
-            (Agent_core.Types.ContentBlockStart
-               { index
-               ; content_type = "image"
-               ; tool_id = None
-               ; tool_name = None
-               });
-          emit
-            (Agent_core.Types.ContentBlockDelta
-               { index
-               ; delta =
-                   Agent_core.Types.MediaDelta
-                     { media_type = media.mime_type
-                     ; source =
-                         Llm_provider.Types.Base64
-                           (Base64.encode_string media.data_bytes)
-                     }
-               });
-          emit (Agent_core.Types.ContentBlockStop { index })
-        | Runtime_codex_turn.Dynamic_tool_started
-            { call_id; tool_name; arguments } ->
-          Keeper_official_client_text_stream.tool_row text_stream;
-          let index = !next_tool_index in
-          incr next_tool_index;
-          Option.iter
-            (fun receipts -> Keeper_official_client_tool_receipts.start receipts ~call_id ~block_index:index)
-            receipts;
-          Hashtbl.replace tool_indexes call_id index;
-          emit
-            (Agent_core.Types.ContentBlockStart
-               { index
-               ; content_type = "tool_use"
-               ; tool_id = Some call_id
-               ; tool_name = Some tool_name
-               });
-          emit
-            (Agent_core.Types.ContentBlockDelta
-               { index
-               ; delta =
-                   Agent_core.Types.InputJsonSnapshot
-                     (Yojson.Safe.to_string arguments)
-               })
-        | Runtime_codex_turn.Tool_delivery_closed {pending_tool_calls} ->
-          Option.iter (fun active ->
-            ignore (Host.observe_raw_trace ~keeper_name ~stage:Host.Tool_finish (fun () ->
-              Agent_core.Raw_trace.record_hook_invoked active
-                ~hook_name:"codex_tool_delivery_closed" ~hook_decision:"retain_for_next_turn"
-                ~hook_detail:(string_of_int pending_tool_calls) ()))) raw_trace_run
-        | Runtime_codex_turn.Dynamic_tool_finished { call_id } ->
-          Option.iter (fun receipts -> Keeper_official_client_tool_receipts.finish receipts ~call_id) receipts;
-          Option.iter
-            (fun index ->
-               Hashtbl.remove tool_indexes call_id;
-               emit (Agent_core.Types.ContentBlockStop { index }))
-            (Hashtbl.find_opt tool_indexes call_id)
-        | Runtime_codex_turn.Native_tool_started observation ->
-          Host.record_raw_native_tool
-            ~keeper_name
-            ~raw_trace_run
-            ~phase:`Started
-            observation;
-          let index =
-            match Option.bind observation.identity (Hashtbl.find_opt native_tool_indexes) with
-            | Some index -> index
-            | None ->
-                let index = !next_tool_index in
-                incr next_tool_index;
-                Option.iter
-                  (fun identity -> Hashtbl.add native_tool_indexes identity index)
-                  observation.identity;
-                index
-          in
-          emit
-            (Agent_core.Types.ContentBlockStart
-               { index
-               ; content_type = Runtime_native_tools.stream_content_type
-               ; tool_id = Runtime_native_tools.call_id observation
-               ; tool_name = observation.tool_name
-               })
-        | Runtime_codex_turn.Native_tool_progress {item_id; progress} ->
-          Option.iter (fun index ->
-            Option.iter (fun observe -> observe ~block_index:index ~tool_call_id:(Some item_id) progress)
-              on_native_tool_progress)
-            (Hashtbl.find_opt native_tool_indexes (Runtime_native_tools.Call_id item_id))
-        | Runtime_codex_turn.Native_tool_finished {observation; completion} ->
-          Host.record_raw_native_tool
-            ~keeper_name
-            ~raw_trace_run
-            ~phase:`Finished
-            observation;
-          Option.iter
-            (fun identity ->
-               Option.iter
-                 (fun index ->
-                    Option.iter (fun finish -> finish ~block_index:index
-                      ~tool_call_id:(Runtime_native_tools.call_id observation) completion)
-                      on_native_tool_completion;
-                    Hashtbl.remove native_tool_indexes identity;
-                    emit (Agent_core.Types.ContentBlockStop { index }))
-                 (Hashtbl.find_opt native_tool_indexes identity))
-            observation.identity
-        | Runtime_codex_turn.Elicitation_cancelled
-            { server_name; mode = _; reason = Runtime_codex_turn.Host_input_unavailable } ->
-          Log.Keeper.info ~keeper_name
-            "Codex MCP request cancelled: host input unavailable (server=%s); the user did not decline it"
-            server_name
-        | Runtime_codex_turn.Usage_windows_reported report ->
-          record_usage_windows ~quota_scope report
-        | Runtime_codex_turn.Usage_reported { thread_id; turn_id; model; frame } ->
-          report_usage ~thread_id ~turn_id ~model frame
-        | Runtime_codex_turn.Compaction_observed ->
-          Log.Keeper.info ~keeper_name "Codex context compaction completed"
-        | Runtime_codex_turn.Turn_finished { text } ->
-          Option.iter (fun remainder ->
-            let index = match !last_text_index with
-              | Some index when not (Hashtbl.mem closed_content index) -> index
-              | Some _ | None -> fresh_text_index () in
-            emit_text ~index remainder;
-            stop_content index)
-            (Keeper_official_client_text_stream.remainder text_stream ~final_text:text);
-          emit
-            (Agent_core.Types.MessageDelta
-               { stop_reason = Some Agent_core.Types.EndTurn; usage = None });
-          emit Agent_core.Types.MessageStop)
+  let emit event = Option.iter (fun callback -> callback event) on_event in
+  let next_tool_index = ref 1 in
+  let thinking_indexes = Hashtbl.create 8 in
+  let text_indexes = Hashtbl.create 8 in
+  let closed_content = Hashtbl.create 8 in
+  let first_text = ref true in
+  let current_text = ref None in
+  let last_text_index = ref None in
+  let fresh_text_index () =
+    if !first_text then (first_text := false; 0)
+    else let index = !next_tool_index in incr next_tool_index; index
+  in
+  let text_index item_id =
+    let key = match item_id with Some _ -> item_id | None -> !current_text in
+    let index = match Hashtbl.find_opt text_indexes key with
+      | Some index -> index
+      | None ->
+          let index = match key, Hashtbl.find_opt text_indexes None with
+            | Some _, Some index when not (Hashtbl.mem closed_content index) ->
+                Hashtbl.remove text_indexes None; index
+            | _ -> fresh_text_index () in
+          Hashtbl.replace text_indexes key index; index in
+    current_text := key;
+    last_text_index := Some index;
+    index
+  in
+  let stop_content index =
+    if not (Hashtbl.mem closed_content index) then begin
+      Hashtbl.add closed_content index ();
+      emit (Agent_core.Types.ContentBlockStop {index})
+    end
+  in
+  let tool_indexes = Hashtbl.create 8 in
+  let native_tool_indexes = Hashtbl.create 8 in
+  (* Each agentMessage item is one assistant message; a commentary item and
+     the final answer after it are two. *)
+  let text_stream = Keeper_official_client_text_stream.create ~equal:String.equal () in
+  let emit_text ~index text =
+    emit (Agent_core.Types.ContentBlockDelta
+      { index; delta = Agent_core.Types.TextDelta text })
+  in
+  Some
+    (function
+      | Runtime_codex_turn.Turn_started { turn_id; model } ->
+        emit (Agent_core.Types.MessageStart { id = turn_id; model; usage = None })
+      | Runtime_codex_turn.Text_delta { item_id; delta } ->
+        emit_text ~index:(text_index item_id)
+          (Keeper_official_client_text_stream.forward text_stream ~message:item_id delta)
+      | Runtime_codex_turn.Thinking_delta { item_id; part; delta } ->
+        let key = item_id, part in
+        let index = match Hashtbl.find_opt thinking_indexes key with
+          | Some index -> index
+          | None ->
+              let index = !next_tool_index in
+              incr next_tool_index;
+              Hashtbl.add thinking_indexes key index;
+              index in
+        emit (Agent_core.Types.ContentBlockDelta
+          { index; delta = Agent_core.Types.ThinkingDelta delta })
+      | Runtime_codex_turn.Text_completed {item_id; source} ->
+        let key = match item_id with Some _ -> item_id | None -> !current_text in
+        let index = match Hashtbl.find_opt text_indexes key with
+          | Some _ as found -> found
+          | None when source = Runtime_codex_turn.Adopted_anonymous_content ->
+              let found = Hashtbl.find_opt text_indexes None in
+              Option.iter (fun index ->
+                Hashtbl.remove text_indexes None;
+                Hashtbl.replace text_indexes key index) found;
+              found
+          | None -> None in
+        Option.iter stop_content index;
+        if key = !current_text then current_text := None;
+        if key = None then Hashtbl.remove text_indexes None
+      | Runtime_codex_turn.Thinking_completed {item_id; part} ->
+        Option.iter stop_content (Hashtbl.find_opt thinking_indexes (item_id, part))
+      | Runtime_codex_turn.Media_output media ->
+        let index = !next_tool_index in
+        incr next_tool_index;
+        emit
+          (Agent_core.Types.ContentBlockStart
+             { index
+             ; content_type = "image"
+             ; tool_id = None
+             ; tool_name = None
+             });
+        emit
+          (Agent_core.Types.ContentBlockDelta
+             { index
+             ; delta =
+                 Agent_core.Types.MediaDelta
+                   { media_type = media.mime_type
+                   ; source =
+                       Llm_provider.Types.Base64
+                         (Base64.encode_string media.data_bytes)
+                   }
+             });
+        emit (Agent_core.Types.ContentBlockStop { index })
+      | Runtime_codex_turn.Dynamic_tool_started
+          { call_id; tool_name; arguments } ->
+        Keeper_official_client_text_stream.tool_row text_stream;
+        let index = !next_tool_index in
+        incr next_tool_index;
+        Option.iter
+          (fun receipts -> Keeper_official_client_tool_receipts.start receipts ~call_id ~block_index:index)
+          receipts;
+        Hashtbl.replace tool_indexes call_id index;
+        emit
+          (Agent_core.Types.ContentBlockStart
+             { index
+             ; content_type = "tool_use"
+             ; tool_id = Some call_id
+             ; tool_name = Some tool_name
+             });
+        emit
+          (Agent_core.Types.ContentBlockDelta
+             { index
+             ; delta =
+                 Agent_core.Types.InputJsonSnapshot
+                   (Yojson.Safe.to_string arguments)
+             })
+      | Runtime_codex_turn.Tool_delivery_closed {pending_tool_calls} ->
+        Option.iter (fun active ->
+          ignore (Host.observe_raw_trace ~keeper_name ~stage:Host.Tool_finish (fun () ->
+            Agent_core.Raw_trace.record_hook_invoked active
+              ~hook_name:"codex_tool_delivery_closed" ~hook_decision:"retain_for_next_turn"
+              ~hook_detail:(string_of_int pending_tool_calls) ()))) raw_trace_run
+      | Runtime_codex_turn.Dynamic_tool_finished { call_id } ->
+        Option.iter (fun receipts -> Keeper_official_client_tool_receipts.finish receipts ~call_id) receipts;
+        Option.iter
+          (fun index ->
+             Hashtbl.remove tool_indexes call_id;
+             emit (Agent_core.Types.ContentBlockStop { index }))
+          (Hashtbl.find_opt tool_indexes call_id)
+      | Runtime_codex_turn.Native_tool_started observation ->
+        Host.record_raw_native_tool
+          ~keeper_name
+          ~raw_trace_run
+          ~phase:`Started
+          observation;
+        let index =
+          match Option.bind observation.identity (Hashtbl.find_opt native_tool_indexes) with
+          | Some index -> index
+          | None ->
+              let index = !next_tool_index in
+              incr next_tool_index;
+              Option.iter
+                (fun identity -> Hashtbl.add native_tool_indexes identity index)
+                observation.identity;
+              index
+        in
+        emit
+          (Agent_core.Types.ContentBlockStart
+             { index
+             ; content_type = Runtime_native_tools.stream_content_type
+             ; tool_id = Runtime_native_tools.call_id observation
+             ; tool_name = observation.tool_name
+             })
+      | Runtime_codex_turn.Native_tool_progress {item_id; progress} ->
+        Option.iter (fun index ->
+          Option.iter (fun observe -> observe ~block_index:index ~tool_call_id:(Some item_id) progress)
+            on_native_tool_progress)
+          (Hashtbl.find_opt native_tool_indexes (Runtime_native_tools.Call_id item_id))
+      | Runtime_codex_turn.Native_tool_finished {observation; completion} ->
+        Host.record_raw_native_tool
+          ~keeper_name
+          ~raw_trace_run
+          ~phase:`Finished
+          observation;
+        Option.iter
+          (fun identity ->
+             Option.iter
+               (fun index ->
+                  Option.iter (fun finish -> finish ~block_index:index
+                    ~tool_call_id:(Runtime_native_tools.call_id observation) completion)
+                    on_native_tool_completion;
+                  Hashtbl.remove native_tool_indexes identity;
+                  emit (Agent_core.Types.ContentBlockStop { index }))
+               (Hashtbl.find_opt native_tool_indexes identity))
+          observation.identity
+      | Runtime_codex_turn.Elicitation_cancelled
+          { server_name; mode = _; reason = Runtime_codex_turn.Host_input_unavailable } ->
+        Log.Keeper.info ~keeper_name
+          "Codex MCP request cancelled: host input unavailable (server=%s); the user did not decline it"
+          server_name
+      | Runtime_codex_turn.Usage_windows_reported report ->
+        record_usage_windows ~quota_scope report
+      | Runtime_codex_turn.Usage_reported { thread_id; turn_id; model; frame } ->
+        report_usage ~thread_id ~turn_id ~model frame
+      | Runtime_codex_turn.Compaction_observed ->
+        Log.Keeper.info ~keeper_name "Codex context compaction completed"
+      | Runtime_codex_turn.Turn_finished { text } ->
+        Option.iter (fun remainder ->
+          let index = match !last_text_index with
+            | Some index when not (Hashtbl.mem closed_content index) -> index
+            | Some _ | None -> fresh_text_index () in
+          emit_text ~index remainder;
+          stop_content index)
+          (Keeper_official_client_text_stream.remainder text_stream ~final_text:text);
+        emit
+          (Agent_core.Types.MessageDelta
+             { stop_reason = Some Agent_core.Types.EndTurn; usage = None });
+        emit Agent_core.Types.MessageStop)
 ;;
 
 (* The failed turn's [codexErrorInfo] is the provider's own classification,

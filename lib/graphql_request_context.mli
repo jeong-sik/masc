@@ -23,7 +23,7 @@ type memoized_verification_runs = {
 }
 
 type memoized_goal_verification_runs = {
-  mgvr_rows : Goal_verification_run_registry.row list;
+  mgvr_reviews : Goal_verification_run_registry.run list;
   mgvr_reviews_by_id : Goal_verification_run_registry.run Map.Make(String).t;
 }
 

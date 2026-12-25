@@ -244,7 +244,7 @@ val decode_kimi_coding_usages : Yojson.Safe.t -> (report, decode_error) result
     above 0; its length maps like a Codex length.  [detail.used] and
     [detail.limit] are decimal strings read as integers, [used] within
     [0..limit].  The top-level [usage] is one more window labelled
-    "usage (provider reset time)": it states no length, only its
+    "usage (provider resetTime)": it states no length, only its
     [resetTime].  [usages.*.used_ratio] is not read.
     A [booster_wallet] whose balance has [type = "BOOSTER"] also yields a
     Credit row. Optional [amount] and [amountLeft] are fixed-point values in

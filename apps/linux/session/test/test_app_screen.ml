@@ -296,7 +296,7 @@ let saved_records_resume () =
   Alcotest.(check (list string)) "opens the chat and runs" [ "history imp"; "run imp op-1" ] (command_names commands);
   Alcotest.(check bool) "says what it left, and why" true
     (match A.notice t with
-     | Some notice -> String.ends_with ~suffix:"bad.json(읽지 못했어요: EACCES)" notice
+     | Some notice -> String.ends_with ~suffix:"bad.json(읽지 못했습니다: EACCES)" notice
      | None -> false)
 
 let token_refused_once () =

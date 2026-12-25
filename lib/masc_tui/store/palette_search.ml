@@ -259,26 +259,39 @@ let palette_entries_with_overflow (m : Model.t) :
            let extra_aliases =
              match it.target with
              | Nav.Menu_infra Nav.Infra_repos_changes ->
-                 [ "workspace"; "작업 공간"; "repo"; "repos"; "repository";
-                   "저장소"; "git"; "diff"; "변경" ]
+                 [ "workspace"; "작업 공간"; "워크스페이스"; "repo"; "repos";
+                   "repository"; "저장소"; "git"; "diff"; "변경" ]
              | Nav.Menu_infra Nav.Infra_code ->
-                 [ "workspace"; "작업 공간"; "code"; "코드"; "files"; "파일";
-                   "tree"; "트리"; "git" ]
+                 [ "workspace"; "작업 공간"; "워크스페이스"; "code"; "코드";
+                   "files"; "파일"; "tree"; "트리"; "git" ]
              | Nav.Menu_infra Nav.Infra_sandboxes ->
                  [ "sandbox"; "vm"; "ssh"; "docker"; "container"; "샌드박스" ]
              | Nav.Menu_account ->
                  [ "account"; "session"; "token"; "pat"; "provider"; "auth";
-                   "계정"; "세션"; "토큰"; "인증"; "제공자" ]
+                   "계정"; "세션"; "토큰"; "인증"; "제공자"; "프로바이더" ]
+             | Nav.Menu_pulse -> [ "펄스" ]
+             | Nav.Menu_work Nav.Work_pipeline -> [ "목표" ]
+             | Nav.Menu_work Nav.Work_tasks -> [ "태스크"; "작업" ]
+             | Nav.Menu_work Nav.Work_schedules -> [ "일정" ]
+             | Nav.Menu_work Nav.Work_candle_scorecard -> [ "캔들" ]
+             | Nav.Menu_knowledge Nav.Knowledge_board -> [ "보드"; "게시판" ]
+             | Nav.Menu_knowledge Nav.Knowledge_wiki -> [ "위키" ]
+             | Nav.Menu_knowledge Nav.Knowledge_artifacts -> [ "아티팩트" ]
+             | Nav.Menu_keepers | Nav.Menu_keeper_tab _ -> [ "키퍼" ]
+             | Nav.Menu_runtime Nav.Runtime_models -> [ "프로바이더"; "제공자" ]
+             | Nav.Menu_runtime Nav.Runtime_addons_browser ->
+                 [ "애드온"; "플러그인" ]
+             | Nav.Menu_queue_context -> [ "큐" ]
              | Nav.Menu_infra Nav.Infra_activity_logs
-             | Nav.Menu_pulse
-             | Nav.Menu_work _
-             | Nav.Menu_knowledge _
-             | Nav.Menu_keepers
-             | Nav.Menu_keeper_tab _
-             | Nav.Menu_runtime _
+             | Nav.Menu_work (Nav.Work_inbox | Nav.Work_harness)
+             | Nav.Menu_knowledge (Nav.Knowledge_memory | Nav.Knowledge_studio)
+             | Nav.Menu_runtime
+                 ( Nav.Runtime_efficiency_spend
+                 | Nav.Runtime_job_runs
+                 | Nav.Runtime_tools_usage
+                 | Nav.Runtime_connectors )
              | Nav.Menu_settings
              | Nav.Menu_incidents
-             | Nav.Menu_queue_context
              | Nav.Menu_help ->
                  []
            in

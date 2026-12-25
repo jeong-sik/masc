@@ -40,9 +40,9 @@
       "If a song needs a sign-in, try Station audio when available. Speech resumes automatically.",
     ],
     [
-      "‘방송 듣기’를 한 번 누르세요. 애플 뮤직 없이도 들을 수 있어요.",
-      "‘재생기’에서 ‘자동 선택’이나 원하는 서비스를 고르면 바로 시작해요. 다음에도 선택을 기억해요.",
-      "로그인이 필요하면 ‘방송국 음원’을 눌러 보세요. 대체곡이 없어도 다음 멘트는 이어져요.",
+      "‘방송 듣기’를 한 번 누르세요. 애플 뮤직 없이도 들을 수 있습니다.",
+      "‘재생기’에서 ‘자동 선택’이나 원하는 서비스를 고르면 바로 시작합니다. 다음에도 선택을 기억합니다.",
+      "로그인이 필요하면 ‘방송국 음원’을 눌러 보세요. 대체곡이 없어도 다음 멘트는 이어집니다.",
     ],
   ];
   const element = id => document.getElementById(id);
@@ -130,8 +130,8 @@
 
   function updatePlayerHint() {
     element("player-hint").textContent = window.RadioPlayer.isTuned()
-      ? (language ? "재생기를 바꿔도 지금 듣는 멘트는 이어져요." : "Changing players keeps the current speech playing.")
-      : (language ? "원하는 항목을 누르면 바로 듣기를 시작해요." : "Choose a player to start listening.");
+      ? (language ? "재생기를 바꿔도 지금 듣는 멘트는 이어집니다." : "Changing players keeps the current speech playing.")
+      : (language ? "원하는 항목을 누르면 바로 듣기를 시작합니다." : "Choose a player to start listening.");
   }
 
   function configure(locale, ready = true) {
@@ -648,7 +648,7 @@
         : `Scheduled song: ${planned}. The next segment will start automatically.`;
     } else if (route.checking) {
       badge.textContent = language ? "방송국 음원" : "STATION AUDIO";
-      note = language ? "방송국 음원을 확인하고 있어요." : "Checking station audio.";
+      note = language ? "방송국 음원을 확인하고 있습니다." : "Checking station audio.";
     } else if (route.signal) {
       badge.textContent = language ? "방송국 신호" : "STATION SIGNAL";
       title.textContent = language ? "잠시 후 다음 순서가 이어집니다" : "Joining the next segment";
@@ -664,34 +664,34 @@
       badge.textContent = language ? "방송국 연주곡" : "STATION ORIGINAL";
       title.textContent = route.track.title;
       cue.hidden = true;
-      note = language ? `‘${planned}’ 대신 방송국 연주곡을 들려드려요.` : `Station music in place of “${planned}”.`;
+      note = language ? `‘${planned}’ 대신 방송국 연주곡을 들려드립니다.` : `Station music in place of “${planned}”.`;
     } else {
       badge.textContent = (language ? "음악 · " : "MUSIC · ") + name;
       title.textContent = planned;
       cue.hidden = !seg.text;
       note = route.connected
         ? (language ? "다음 멘트와 음악도 자동으로 이어집니다." : "Speech and music continue automatically.")
-        : (language ? "이 재생기는 로그인이나 재생 허용이 필요할 수 있어요." : "This player may require sign-in or permission to play.");
+        : (language ? "이 재생기는 로그인이나 재생 허용이 필요할 수 있습니다." : "This player may require sign-in or permission to play.");
     }
     if (route.provider === "spotify" && window.RadioPlayer?.manualSpotify?.(seg.id)) {
-      note = language ? "Spotify에서 재생 버튼을 눌러 주세요. 로그인이 필요할 수 있어요. 다음 멘트는 자동으로 이어집니다."
+      note = language ? "Spotify에서 재생 버튼을 눌러 주세요. 로그인이 필요할 수 있습니다. 다음 멘트는 자동으로 이어집니다."
         : "Press Play in Spotify. You may need to sign in. Speech will resume automatically.";
     } else if (youtube === "offscreen") {
       note = language ? "YouTube 영상이 화면에 보이면 현재 방송 시점부터 재생합니다."
         : "Bring the YouTube player into view to join the song at its live position.";
     } else if (loading) {
-      note = language ? "곡을 불러오고 있어요." : "Loading the song.";
+      note = language ? "곡을 불러오고 있습니다." : "Loading the song.";
     } else if (youtube === "waiting") {
-      note = language ? "YouTube에서 재생을 준비하고 있어요." : "Waiting for YouTube playback.";
+      note = language ? "YouTube에서 재생을 준비하고 있습니다." : "Waiting for YouTube playback.";
     } else if (youtube === "retry") {
-      note = language ? "YouTube 재생이 멈췄어요. 다시 시도하거나 재생기를 바꿔 보세요. 다음 멘트는 자동으로 이어집니다."
+      note = language ? "YouTube 재생이 멈췄습니다. 다시 시도하거나 재생기를 바꿔 보세요. 다음 멘트는 자동으로 이어집니다."
         : "YouTube playback stopped. Retry or choose a different player. Speech will resume automatically.";
     }
     if (route.provider === "spotify" && window.RadioPlayer?.soloistUncertain?.(seg.id)) {
-      note = language ? "이 Mac에서 재생이 시작됐는지 확인할 수 없어요. 소리가 없으면 Sync Spotify를 눌러 주세요."
+      note = language ? "이 Mac에서 재생이 시작됐는지 확인할 수 없습니다. 소리가 없으면 Sync Spotify를 눌러 주세요."
         : "Playback on this Mac is unconfirmed. If you hear nothing, press Sync Spotify.";
     } else if (route.provider === "spotify" && window.RadioPlayer?.soloistEnded?.(seg.id)) {
-      note = language ? "이 Mac의 Soloist 재생이 끝났어요. Spotify에서 재생 버튼을 눌러 주세요. 다음 멘트는 자동으로 이어집니다."
+      note = language ? "이 Mac의 Soloist 재생이 끝났습니다. Spotify에서 재생 버튼을 눌러 주세요. 다음 멘트는 자동으로 이어집니다."
         : "Soloist stopped on this Mac. Press Play in Spotify. Speech will resume automatically.";
     }
     status.classList?.toggle("is-loading", loading);

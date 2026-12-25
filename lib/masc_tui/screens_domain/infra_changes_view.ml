@@ -13,7 +13,7 @@ let repo_status_display ~lang = function
   | Wire_infra.Repo_paused ->
       ( Glyph.Live_paused
       , Theme.Status_historical
-      , Say.resolve lang (Say.make ~ko:"일시 정지" ~en:"paused") )
+      , Say.resolve lang (Say.make ~ko:"일시정지" ~en:"paused") )
   | Wire_infra.Repo_cloning ->
       ( Glyph.Live_working
       , Theme.Status_active

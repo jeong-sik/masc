@@ -484,6 +484,14 @@ let focus_counts t =
           changed_count;
         }
 
+let section_title_for_key ~section_id ~title =
+  if String.equal section_id "fusion" || String.equal title "Panel Deliberation"
+  then Say.make ~ko:"패널 심의" ~en:"Panel Deliberation"
+  else Say.literal title
+
+let section_title_say (sec : settings_tree_section) =
+  section_title_for_key ~section_id:sec.section_id ~title:sec.title
+
 let tree_sections t =
   match Observed.to_option t.schema with
   | None -> []
@@ -579,7 +587,12 @@ let tree_sections t =
           let matches =
             if String.equal q "" then is_field_visible_in_focus t f
             else
+              let title_ko =
+                Say.resolve Say.Lang_ko
+                  (section_title_for_key ~section_id:sid ~title)
+              in
               Text_util.contains_ci ~needle:q title
+              || Text_util.contains_ci ~needle:q title_ko
               || Text_util.contains_ci ~needle:q subtitle
               || field_matches_query ~q f
           in

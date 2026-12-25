@@ -170,7 +170,7 @@ let can_edit_local_toml t =
   Local_operator_login.is_local_host t.Executor_state.cli.host || Option.is_some (Atomic.get t.Executor_state.owned_server)
 
 let remote_editor_blocked_message =
-  "Remote server attached: edit config via Settings (HTTP /api/v1/config/patch), local $EDITOR blocked"
+  "Remote server attached: edit config via Settings (local $EDITOR blocked)"
 
 let runtime_editor_notice t ~epoch ?(ack_scope = Msg.Ack_toast_only) label result =
   Ui_bus.publish_stream_receipt t.Executor_state.bus
@@ -311,7 +311,7 @@ let execute_editor_escape_hatch t target =
         emit_ack
           ~label:
             (Say.make
-               ~ko:"원격 서버 연결: 설정 화면(HTTP /api/v1/config/patch)에서 편집하세요 (로컬 $EDITOR 차단)"
+               ~ko:"원격 서버 연결: 설정 화면에서 편집하세요 (로컬 $EDITOR 차단)"
                ~en:remote_editor_blocked_message)
           (Error
              (Msg.Transport (Health.Other_io remote_editor_blocked_message)))

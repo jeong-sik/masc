@@ -120,7 +120,9 @@ let render_sandbox_summary grid ~(rect : Rect.t) ~(theme : Theme.t)
       | Some (Wire_infra.Sandbox_ssh_unbound u, _) ->
           Ops_common.draw_kv_row grid ~rect ~y:!y ~theme ~bg ~label_w:10
             ~key:(Ops_common.say model ~ko:"백엔드" ~en:"Backend")
-            ~value:(Printf.sprintf "%s · %s" u.backend (Wire_infra.ssh_binding_name u.binding_state))
+            ~value:
+              (Printf.sprintf "%s · %s" u.backend
+                 (U.ssh_binding_label ~lang:model.lang u.binding_state))
             ~val_fg:theme.status_attention ~val_attrs:Attr.bold ();
           incr y;
           if !y < bot then

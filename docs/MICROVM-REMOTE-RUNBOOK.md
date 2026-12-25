@@ -109,8 +109,9 @@ build volume 이 없는 backend 에서는 열 것이 없어 요청을 막지 않
 `read_roots` 없는 `path=` 때문에 guest 요청이 전부 거절된다. 이미 떠 있는 guest 도
 같은 설정 파일을 읽으므로 서버를 멈춘 뒤 둘을 바꾸고 시작한다. 서버는 첫 실행 전에
 shim 을 `--probe` 해서 그 shim 이 말하는 프로토콜 major(v2 또는 v3)로 프레임을
-보내고, shim 은 받은 major 로 답한다. 다만 v2 shim 은 관측 상자를
-만들 수 없어서 그 요청들은 예전처럼 judge 로 간다. shim 은 모르는 설정 키를
+보내고, shim 은 받은 major 로 답한다. 다만 probe 에 `effect_box` 가 없는
+shim(v2 shim 과 v0.83.17 이하의 shim)에는 Effect 명령을 보내지 않고
+`microvm_remote_effect_box_missing` 으로 거절한다. shim 은 모르는 설정 키를
 거부하므로, 서버가 설정에 쓰는 키를 늘리는 릴리즈는 이 줄 다섯처럼 같은 창에
 교체한다. 두 major 밖의 shim 만 `remote_shim_version_skew` 로 거부된다.
 microVM 게스트 agent 인 shim 에는 이 참음이 없다. shim 이 서버와 같은 소스에서
@@ -130,7 +131,8 @@ Apple 게스트에서는 게스트 agent 가 요청마다 그 경로의 shim 을
 2026-10-13 에 0.49.0 을 0.52.0 으로 바꿨을 때 재시작 없이 게스트 18개가 새
 릴리즈로 답했다(#42726). 다만 서버는 probe 답을 프로세스가 사는 동안 들고 있고
 게스트는 다시 probe 하지 않는다. 그래서 `keeper_lane_status` 의 `shim_release` 와 이
-WARN 은 서버를 다시 띄운 뒤에야 새 shim 을 반영한다.
+WARN 은 서버를 다시 띄운 뒤에야 새 shim 을 반영한다. 답에 `effect_box` 가 없던
+shim 만 Effect 명령마다 다시 probe 하므로, 바꾸면 재시작 없이 풀린다.
 
 바이너리와 `.sha256` 은 파일 두 개라, 하나만 바뀐 순간에 부팅하는 게스트는
 `microvm_shim_hash_mismatch` 로 한 번 거절된다. 둘 다 같은 디렉터리의 임시 이름으로

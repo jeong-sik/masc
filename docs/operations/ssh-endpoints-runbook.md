@@ -636,9 +636,10 @@ Before the switch, run the new shim's `--probe` on the endpoint.
 Before admitting Keepers, verify the endpoint account's local service
 access as described above. The probe reports kernel capability only. Verify
 own-root access after the switch with an Effect command. A Docker Desktop
-bind mount has produced a box that refused the Keeper's own root. Without `effect_box` every Effect command
-is refused with `effect_box_unsupported`, and the shim does not run it
-unboxed.
+bind mount has produced a box that refused the Keeper's own root. To a shim
+without `effect_box` the server sends no Effect command: each one ends with
+`remote_ssh_effect_box_missing`. The server probes such a shim again on every
+call, so a replaced shim is used without a server restart.
 
 ### Reading the evidence instead of the report
 
@@ -667,8 +668,9 @@ sentence saying so is not.
 | `remote_ssh_endpoint_unreachable` | Pinned SSH connect/probe failed or exited 255. | Check host/port, sshd, key authorization, host key, and connect timeout. |
 | `remote_ssh_probe_invalid` | `--probe` did not return the typed probe JSON. | Verify the installed binary and remote PATH; reinstall the shim. |
 | `remote_shim_version_skew` | Remote shim major version is incompatible. | Build and bootstrap the shim from the same MASC revision. |
-| `remote_shim_outdated` (WARN, not a failure) | The endpoint's shim names a different MASC release than this server, or names none because it predates the stamp. The lane keeps running. | Reinstall the shim from this server's release with the same bootstrap command. |
-| `effect_box_unsupported` | The shim refused an Effect command: this endpoint's kernel cannot build the Effect box, because its Landlock ABI is below 3. The shim's `--probe` lists no `effect_box`. The shim does not run an Effect command unboxed. | Move the endpoint to a kernel with Landlock ABI 3 or later and Landlock enabled, or run those Keepers on Docker or a microVM. |
+| `remote_shim_outdated` (WARN, not a failure) | The endpoint's shim names a different MASC release than this server, or names none because it predates the stamp. The lane keeps running, as long as the shim offers `effect_box`. | Reinstall the shim from this server's release with the same bootstrap command. |
+| `remote_ssh_effect_box_missing` | The server did not send an Effect command, because the shim's `--probe` lists no `effect_box`. A shim from v0.83.17 or before does not know the box and would run the command inside reach of the other Keepers on the endpoint. A newer shim leaves it out when the kernel's Landlock ABI is below 3. | Reinstall the shim from this server's release with the same bootstrap command; the next call uses it. If the shim is already current, move the endpoint to a kernel with Landlock ABI 3 or later and Landlock enabled, or run those Keepers on Docker or a microVM. |
+| `effect_box_unsupported` | The shim refused an Effect command: this endpoint's kernel cannot build the Effect box, because its Landlock ABI is below 3. The shim's `--probe` lists no `effect_box`, so the server normally stops first with `remote_ssh_effect_box_missing`. The shim does not run an Effect command unboxed. | Move the endpoint to a kernel with Landlock ABI 3 or later and Landlock enabled, or run those Keepers on Docker or a microVM. |
 | `effect_box_error` | The shim refused an Effect command: the box could not be built, or the config breaks a rule read on the resolved path. For an entry the config declares, the detail names the key and the entry's number, never the entry's path. The shim's own fixed names (the system read roots, `/tmp`, the request root) it does print. | `<key> entry N cannot be granted`: the entry is a link, is not a directory, or is not on the host. `<key> entry N resolves inside remote_root`, `path entry N resolves inside remote_root` or `... resolves to remote_root or to a directory above it`: a link leads a `read_roots` or `write_roots` entry, or a `path` directory, into the endpoint root or above it. `... resolves under a write_roots entry or the shared tmp directory`: a link leads a `read_roots` entry, a `path` entry or the `env_file` under `/tmp` or a `write_roots` entry. `the program found through path= resolves under ...` or `... resolves inside remote_root`: the program a lookup in `path=` found for the name the request gave without a slash is there. `the program found through path= cannot be resolved`: that program was removed or re-pointed between its lookup and its check; run the request again, and look for a link that is being changed. `the request root resolves under the system read root ...`: `remote_root` is kept under a system read root; move it. `the request root cannot be resolved` or `the ruleset cannot be created`: the endpoint's filesystem or kernel could not build the box; the reason follows the colon. Fix the config or the link. |
 | `remote_git_unavailable` | Remote `git --version` failed. | Install/fix git for the endpoint account. |
 | `remote_ssh_root_missing` | Declared `remote_root` is absent. | Rerun bootstrap or restore the declared root. |

@@ -12,7 +12,7 @@
 멈춥니다. 서버를 멈추기 전에 Mac에서 `sw_vers -productVersion`으로 봅니다. TUI만 쓰는 Mac도 같습니다. 26보다
 낮으면 macOS를 먼저 올리거나 0.90.0에 머뭅니다. 0.90.0이 macOS 15에서 쓸 수 있는 마지막 버전입니다.
 
-1. **0.90.0이 도는 동안** [masc 밖의 앱과 감시 도구](#masc-밖의-앱과-감시-도구),
+1. **0.90.0이 도는 동안** [SSH 기기의 shim](#ssh-기기의-shim), [masc 밖의 앱과 감시 도구](#masc-밖의-앱과-감시-도구),
    [메모리와 주소 공간](#메모리와-주소-공간), [Antigravity Keeper의 폴더](#antigravity-keeper의-폴더)를
    봅니다.
 2. **멈추고 백업합니다.** [0.90 안내의 준비](upgrade-0.89-to-0.90.ko.md#준비)에서 [준비-1]과
@@ -34,6 +34,43 @@
 5. **켠 뒤** [화면을 새로 엽니다](#켠-뒤).
 
 돌아가려면 [되돌아가야 한다면](#되돌아가야-한다면)을 봅니다.
+
+## SSH 기기의 shim
+
+SSH 기기(`runtime.toml`의 `[exec.ssh.endpoints.…]`)가 없으면 이 절은 건너뜁니다. microVM의 shim은 설치기가
+서버와 함께 바꿉니다.
+
+**서버를 올리기 전에 기기의 shim을 먼저 봅니다** (#62864). 0.91.0은 shim이 `effect_box`를 할 수 있다고 답한
+기기에만 명령을 보냅니다. 0.83.17까지의 shim은 이 답을 하지 않습니다. 그런 기기에서는 파일을 바꿀 수 있는
+명령이 모두 `remote_ssh_effect_box_missing`으로 거절됩니다.
+
+기기마다 서버와 같은 계정과 키로 묻습니다. `BASE`는 `.masc`가 있는 폴더, `NAME`은
+`[exec.ssh.endpoints.…]`의 이름입니다. 포트, 계정, 주소는 `runtime.toml`의 `port`, `user`, `host`입니다.
+`identity_file`이나 `known_hosts_file`을 적어 두었으면 그 경로를 씁니다.
+
+```sh
+BASE=/path/to/base
+NAME=builder
+ssh -F none -o BatchMode=yes -o IdentitiesOnly=yes \
+  -i "$BASE/.masc/ssh/$NAME.key" \
+  -o UserKnownHostsFile="$BASE/.masc/ssh/known_hosts.d/$NAME" \
+  -p <포트> <계정>@<주소> masc-exec-shim --probe
+```
+
+`tenant_id`가 있는 기기에서는 `masc-exec-shim` 대신
+`<tenant_remote_home>/.local/bin/masc-exec-shim-<tenant_id>`를 적습니다.
+
+접속이 안 되거나 `command not found`가 나오면 shim의 답이 아닙니다. 계정과 경로를 먼저 고칩니다.
+JSON 답의 `capabilities`에 `effect_box`가 있으면 할 일이 없습니다. 없으면 답의 `release`를 봅니다.
+
+- **0.83.17 이하이거나 `release`가 없으면** shim을 0.90.0 릴리스의 것으로 바꿉니다. 0.83.17까지와는 설정
+  파일도 다르므로 [SSH endpoint 운영서](../operations/ssh-endpoints-runbook.md)의 "The build that adds the
+  Effect box" 대목에서 `read_roots=`를 먼저 읽습니다. 그 대목은 서버를 멈추라고 하지만, 0.90.0 서버는 이미
+  Effect 상자를 알아 멈추지 않아도 됩니다. 바꾸는 동안 그 기기로 가는 명령은 실패할 수 있습니다.
+- **그보다 새것이면** 기기의 커널이 Landlock ABI 3을 갖추지 못한 것입니다. Linux 6.2 이상이 필요합니다. 이런
+  기기에서는 0.90.0에서도 shim이 같은 명령을 거절했습니다.
+
+서버를 올린 뒤에 바꿔도 됩니다. 다음 명령부터 풀리고, 서버를 다시 켜지 않습니다.
 
 ## masc 밖의 앱과 감시 도구
 

@@ -35,7 +35,7 @@ let stub_main () =
     print_string (Exec_ssh_protocol.render_probe
       { name = "masc-exec-shim"
       ; version = string_of_int Exec_ssh_protocol.protocol_version ^ ".0.0"
-      ; capabilities = [Exec_ssh_protocol.observe_capability]
+      ; capabilities = [Exec_ssh_protocol.observe_capability; Exec_ssh_protocol.effect_box_capability]
       ; release = None; boot_id = None });
     exit 0);
   let header = read_exact Unix.stdin 8 in

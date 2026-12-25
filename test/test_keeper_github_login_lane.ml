@@ -74,7 +74,7 @@ let stub_main () =
       (Exec_ssh_protocol.render_probe
          { name = "masc-exec-shim"
          ; version = string_of_int Exec_ssh_protocol.protocol_version ^ ".0.0"
-         ; capabilities = []
+         ; capabilities = [ Exec_ssh_protocol.effect_box_capability ]
          ; release = None
          ; boot_id = None
          });

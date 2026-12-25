@@ -55,7 +55,7 @@ import base64, json, os, pathlib, struct, subprocess, sys
 if sys.argv[1:] == ["--probe"]:
     if os.environ.get("PROBE_EXIT"):
         raise SystemExit(int(os.environ["PROBE_EXIT"]))
-    print(json.dumps(dict(name="masc-exec-shim", version="3.0", capabilities=[])))
+    print(json.dumps(dict(name="masc-exec-shim", version="3.0", capabilities=["effect_box"])))
     raise SystemExit(0)
 header = sys.stdin.buffer.read(8)
 request = json.loads(sys.stdin.buffer.read(struct.unpack(">Q", header)[0]))

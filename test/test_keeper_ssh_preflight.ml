@@ -65,7 +65,7 @@ let stub_main () =
         (Exec_ssh_protocol.render_probe
            { name = "masc-exec-shim"
            ; version = Printf.sprintf "%d.0.0" Exec_ssh_protocol.protocol_version
-           ; capabilities = []
+           ; capabilities = [ Exec_ssh_protocol.effect_box_capability ]
            ; release = Some Build_version.current
            ; boot_id = None
            });
@@ -85,7 +85,7 @@ let stub_main () =
          probe into a skew. *)
       write_all Unix.stdout
         (Printf.sprintf
-           {|{"name":"masc-exec-shim","version":"%d.0.0","capabilities":[]}|}
+           {|{"name":"masc-exec-shim","version":"%d.0.0","capabilities":["effect_box"]}|}
            Exec_ssh_protocol.protocol_version);
       exit 0)
   else (

@@ -35,6 +35,17 @@ let stub_main () =
   let args =
     Array.to_list (Array.sub Sys.argv 4 (Array.length Sys.argv - 4))
   in
+  if Array.exists (String.ends_with ~suffix:"--probe") Sys.argv
+  then (
+    write_all Unix.stdout
+      (Exec_ssh_protocol.render_probe
+         { name = "masc-exec-shim"
+         ; version = string_of_int Exec_ssh_protocol.protocol_version ^ ".0.0"
+         ; capabilities = [ Exec_ssh_protocol.effect_box_capability ]
+         ; release = None
+         ; boot_id = None
+         });
+    exit 0);
   save (frame_path ^ ".argv") (String.concat "\n" args);
   let header = read_exact Unix.stdin 8 in
   let body_len =

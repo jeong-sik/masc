@@ -1100,6 +1100,44 @@ let wire_major t =
        Exec_ssh_protocol.newest)
 ;;
 
+(* The major to frame an [Effect] request in, or why it is not sent. A shim
+   that cannot build the Effect box refuses the request itself, but a shim
+   from v0.83.17 or before does not know the box and runs the command without
+   one, inside reach of every other Keeper on the host. So the shim has to say
+   it has the box before this server sends the command
+   (RFC-effect-mode-stays-inside-the-keeper-root, D5). An answer without the
+   box is asked again, because the shim may have been replaced since. A probe
+   that gave no answer sends nothing either, but it is the connection that
+   failed, so it is reported as one; the next request probes again. *)
+let effect_major t =
+  let boxed (answer : probe_answer) =
+    List.mem Exec_ssh_protocol.effect_box_capability answer.capabilities
+  in
+  let unknown detail =
+    Error
+      (transport_error t
+         ("the command was not sent, because the shim did not answer its probe: " ^ detail))
+  in
+  match Atomic.get t.shared.probe_answer with
+  | Some answer when boxed answer -> Ok answer.major
+  | Some _ | None ->
+    (match run_probe t with
+     | Error detail -> unknown detail
+     | Ok (_ : Exec_ssh_protocol.major) ->
+       (match Atomic.get t.shared.probe_answer with
+        | None -> unknown "the probe left no answer"
+        | Some answer when boxed answer -> Ok answer.major
+        | Some answer ->
+          Error
+            (Printf.sprintf
+               "%s: endpoint %s: the command was not sent, because the shim (release %s) \
+                does not offer %s and could run it outside the Keeper's own folder; %s. If \
+                the shim is already current, the host's kernel lacks Landlock ABI 3"
+               (code t "effect_box_missing") t.name
+               (Option.value answer.release ~default:"not named")
+               Exec_ssh_protocol.effect_box_capability (outdated_shim_repair t))))
+;;
+
 (* Whether the shim confirmed it accepted this request, read off the front of
    its stderr. Evidence for the operator, not a verdict: no classification
    reads it. [Acceptance_not_asked] is a shim that does not advertise the
@@ -1435,6 +1473,7 @@ module Stdio_request = struct
     | Probe_unavailable of string
     | Interactive_unavailable of
         { major : Exec_ssh_protocol.major; capabilities : string list }
+    | Effect_box_unavailable of string
 
   let prepare ?(mode = Exec_ssh_protocol.Effect) ~timeout_sec endpoint
       ~argv ~env ~cwd =
@@ -1544,6 +1583,14 @@ module Stdio_request = struct
         if not supported then
           Error (Interactive_unavailable { major = answer.major; capabilities = answer.capabilities })
         else
+          let box =
+            match prepared.request.mode with
+            | Exec_ssh_protocol.Effect -> Result.map ignore (effect_major prepared.endpoint)
+            | Exec_ssh_protocol.Observe | Exec_ssh_protocol.Guest_local -> Ok ()
+          in
+          match box with
+          | Error detail -> Error (Effect_box_unavailable detail)
+          | Ok () ->
           let acceptance_frame = acceptance_requested_of_probe ~v:answer.major (Some answer) in
           let request = { prepared.request with acceptance_frame } in
           match Exec_ssh_protocol.encode_request request ~stdin:"" with
@@ -1771,15 +1818,22 @@ let runner_for_root ?(stdout_mode = Text_capture) ?(mode = Exec_ssh_protocol.Eff
        | Error error -> transport_failed ~failure:Transport_failed error
        | Ok cwd ->
       Eio.Switch.run (fun sw ->
-      (* [wire_major] probes a first-time endpoint, so the capability is read
-         after it, not beside it. [sw] releases the slot from the moment it is
+      (* Both probe a first-time endpoint, so the capability is read after
+         them, not beside them. [sw] releases the slot from the moment it is
          taken, so a deadline that wins the race against the taking cannot
          keep it. *)
       let take_slot () =
-        let v = wire_major t in
-        Eio.Semaphore.acquire t.shared.semaphore;
-        Eio.Switch.on_release sw (fun () -> Eio.Semaphore.release t.shared.semaphore);
-        v
+        let admitted =
+          match mode with
+          | Exec_ssh_protocol.Effect -> effect_major t
+          | Exec_ssh_protocol.Observe | Exec_ssh_protocol.Guest_local -> Ok (wire_major t)
+        in
+        Result.map
+          (fun v ->
+             Eio.Semaphore.acquire t.shared.semaphore;
+             Eio.Switch.on_release sw (fun () -> Eio.Semaphore.release t.shared.semaphore);
+             v)
+          admitted
       in
       match start_within deadline ~overhead:(dispatch_overhead_sec t) ~timeout_sec take_slot with
       | Withheld detail ->
@@ -1787,7 +1841,11 @@ let runner_for_root ?(stdout_mode = Text_capture) ?(mode = Exec_ssh_protocol.Eff
            failure is recorded. *)
         observation := Execution_unavailable Request_withheld_at_deadline;
         transport_failed ~failure:Transport_failed (transport_error t detail)
-      | Start (v, timeout_sec) ->
+      | Start (Error detail, _) ->
+        record_dispatch_for t
+          (Dispatch_failed { at = Unix.gettimeofday (); failure = Transport_failed; detail });
+        transport_failed ~failure:Transport_failed detail
+      | Start (Ok v, timeout_sec) ->
       (* The frame carries the payload time, so it is built once the slot is
          held and that time is known. *)
       let acceptance_frame =

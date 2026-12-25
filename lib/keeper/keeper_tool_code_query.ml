@@ -380,6 +380,7 @@ let session_refusal_text = function
     Printf.sprintf
       "the endpoint's shim cannot hold an interactive session (it offers: %s)"
       (String.concat ", " capabilities)
+  | Keeper_sandbox_remote.Stdio_request.Effect_box_unavailable reason -> reason
 ;;
 
 let carrier_text : string Keeper_sandbox_remote_stdio.failure -> string = function

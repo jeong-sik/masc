@@ -29,7 +29,8 @@ let action_of_failure = function
      transport, or protocol may be unavailable; this does not establish that \
      the machine is powered off. The operator must inspect the endpoint; if \
      the detail names remote_ssh_version_error, the operator has to replace the \
-     shim. A \
+     shim. If it names effect_box_missing, nothing was sent and the detail says \
+     how the operator replaces the shim. A \
      dispatched effect may have happened; inspect it before running it again."
   | Keeper_sandbox_remote.Shim_refused ->
     "The shim reported an error instead of a payload result. It can name a \

@@ -125,23 +125,32 @@ let cleanup_notice ~lang keepers =
     (List.length keepers)
     (String.concat ", " keepers)
 
-let left_volumes_notice ~lang { Inspection.count; size_bytes; size_unknown } =
-  let size =
-    if size_unknown = count
-    then Say.resolve lang (Say.make ~ko:"크기 모름" ~en:"size unknown")
-    else
-      Format_val.format_bytes (Float.of_int size_bytes)
-      ^
-      if size_unknown = 0
-      then ""
-      else
-        Printf.sprintf " (%s %d)"
-          (Say.resolve lang (Say.make ~ko:"크기 모름" ~en:"size unknown"))
-          size_unknown
-  in
-  Printf.sprintf "%s %d · %s"
-    (Say.resolve lang (Say.make ~ko:"옛 볼륨" ~en:"Old volumes"))
-    count size
+let left_volumes_notice ~lang left =
+  let say ~ko ~en = Say.resolve lang (Say.make ~ko ~en) in
+  match left with
+  | Inspection.Not_read reason ->
+    say ~ko:"옛 볼륨을 읽지 못함" ~en:"Old volumes not read" ^ " · " ^ reason, true
+  | Inspection.Counted { count; size_bytes; size_unknown; records_not_read } ->
+    let some n text = if n = 0 then [] else [ Printf.sprintf "%s %d" text n ] in
+    let size =
+      if count > size_unknown
+      then [ Format_val.format_value Format_val.Bytes (Float.of_int size_bytes) ]
+      else []
+    in
+    ( String.concat " · "
+        ((Printf.sprintf "%s %d" (say ~ko:"여기서 쓰지 않는 옛 볼륨" ~en:"Old volumes not used here") count
+          :: size)
+         @ some size_unknown (say ~ko:"크기 모름" ~en:"size unknown")
+         @ some records_not_read
+             (say ~ko:"기록을 읽지 못한 Keeper" ~en:"Keepers whose record was not read"))
+    , records_not_read > 0 )
+
+let left_volumes_line ~theme ~lang left =
+  let text, not_all_read = left_volumes_notice ~lang left in
+  ( text
+  , if not_all_read
+    then H.status_style ~theme Theme.Status_attention
+    else H.secondary_style ~theme () )
 
 let draw_quiet_empty_groups grid ~(rect : Rect.t) ~(theme : Theme.t) ~lang
     ~bg ~prefix groups =
@@ -564,10 +573,9 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
               | None -> ()
               | Some left ->
                   if !y < bot then begin
+                    let text, style = left_volumes_line ~theme ~lang left in
                     ignore
-                      (H.put_clipped ~grid ~clip:i3 ~x:i3.x ~y:!y ~max_w:i3.w
-                         ~style:(H.secondary_style ~theme ())
-                         (left_volumes_notice ~lang left));
+                      (H.put_clipped ~grid ~clip:i3 ~x:i3.x ~y:!y ~max_w:i3.w ~style text);
                     incr y
                   end);
              if snap.unobserved_reasons <> [] && !y < bot then
@@ -737,7 +745,7 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
                      cleanup_notice ~lang keepers,
                      H.status_style ~theme Theme.Status_attention
                    | `Left_volumes left ->
-                     left_volumes_notice ~lang left, H.secondary_style ~theme ()
+                     left_volumes_line ~theme ~lang left
                    | `Scopes count ->
                      Printf.sprintf "Unobserved: %d scopes" count, H.whisper_style ~theme ()
                  in

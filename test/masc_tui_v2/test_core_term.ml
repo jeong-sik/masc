@@ -520,6 +520,11 @@ module Screen = struct
   let plain =
     { text = " "; fg = Color.Default; bg = Color.Default; attrs = 0; link = "" }
 
+  let same a b =
+    String.equal a.text b.text
+    && Color.equal a.fg b.fg && Color.equal a.bg b.bg
+    && Int.equal a.attrs b.attrs && String.equal a.link b.link
+
   (* Text no frame draws, so a cell the presenter leaves out is seen. *)
   let unwritten = { plain with text = "?" }
 
@@ -659,7 +664,7 @@ let check_screen_shows label (screen : Screen.t) grid =
         | " " -> { cell with fg = Color.Default; attrs = cell.attrs land lnot 3 }
         | _ -> cell
       in
-      if visible shown <> visible drawn then
+      if not (Screen.same (visible shown) (visible drawn)) then
         Alcotest.failf "%s: column %d of row %d shows %S, not %S (or its style)"
           label x y shown.text text)
     screen.cells

@@ -22,10 +22,16 @@ type listing =
   }
 
 val read :
-  run:run -> timeout_sec:float -> base_path:string -> image:string -> (listing, string) result
+  run:run ->
+  timeout_sec:float ->
+  base_path:string ->
+  image:string ->
+  keeper_here:(string -> (bool, string) result) ->
+  (listing, string) result
 (** The Keepers are the ones this workspace has a record of, and every one a
     volume of the older name is there for. [image] is what the helper runs that
-    reads the marker of such a volume. *)
+    reads the marker of such a volume. [keeper_here]: whether this workspace has
+    a Keeper of that name now. *)
 
 type outcome =
   | Deleted
@@ -38,21 +44,25 @@ val delete :
   timeout_sec:float ->
   base_path:string ->
   image:string ->
+  keeper_here:(string -> (bool, string) result) ->
   volumes:string list ->
   (string * outcome) list
-(** One outcome for each name. Build volumes go first: without its work volume
-    a build volume is not judged here. *)
+(** One outcome for each name, which the server log gets too. Build volumes go
+    first: without its work volume a build volume is not judged here. A work
+    volume is held while its build volume is there. *)
 
 val workspace_is_gone :
   run:run ->
   timeout_sec:float ->
   base_path:string ->
   image:string ->
+  keeper_here:(string -> (bool, string) result) ->
   volume:string ->
   workspace:string ->
   at:string ->
   (unit, string) result
-(** The operator says that [workspace], named on [volume], does not come back.
-    Written on the volume as having left. [Error] when a folder is at that path,
-    or the volume does not name it. A workspace that uses the volume again takes
-    it back. *)
+(** The operator says that [workspace], listed with [volume], does not come back.
+    Written on a volume of the older name as having left; a workspace that uses
+    the volume again takes it back. For another volume it is written in the
+    Keeper's record. [Error] when a folder is at that path, or the volume is not
+    listed with it. *)

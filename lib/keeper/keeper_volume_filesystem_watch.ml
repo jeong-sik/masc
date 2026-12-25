@@ -31,14 +31,16 @@ type observation =
 
 let latest_by_volume : observation Volume_map.t Atomic.t = Atomic.make Volume_map.empty
 
-let volumes_of_meta (meta : Keeper_meta_contract.keeper_meta) =
+type selection =
+  { selected_at : float
+  ; volumes : (volume list, string) result
+  }
+
+let latest_by_keeper : selection Volume_map.t Atomic.t = Atomic.make Volume_map.empty
+
+let image_backed (meta : Keeper_meta_contract.keeper_meta) =
   match meta.sandbox_profile, meta.microvm_backend with
-  | Keeper_types_profile.Micro_vm, Some Keeper_microvm_backend.Apple_container ->
-    List.filter_map
-      (fun (kind, name) -> Result.to_option (Result.map (fun name -> { name; kind }) name))
-      [ Work, Keeper_sandbox_microvm.work_volume_name ~keeper_name:meta.name
-      ; Build, Keeper_sandbox_microvm.build_volume_name ~keeper_name:meta.name
-      ]
+  | Keeper_types_profile.Micro_vm, Some Keeper_microvm_backend.Apple_container -> true
   | ( Keeper_types_profile.Micro_vm
     , (None | Some (Keeper_microvm_backend.Microsandbox | Keeper_microvm_backend.Nerdctl_kata)) )
   | ( (Keeper_types_profile.Docker | Keeper_types_profile.Remote_ssh)
@@ -46,11 +48,56 @@ let volumes_of_meta (meta : Keeper_meta_contract.keeper_meta) =
       | Some
           ( Keeper_microvm_backend.Apple_container
           | Keeper_microvm_backend.Microsandbox
-          | Keeper_microvm_backend.Nerdctl_kata ) ) ) -> []
+          | Keeper_microvm_backend.Nerdctl_kata ) ) ) -> false
 ;;
 
-let volumes_of_durable_meta ~base_path meta =
-  Result.map volumes_of_meta (Keeper_meta_contract.effective_meta_result ~base_path meta)
+let volumes_of_meta ~probe ~base_path (meta : Keeper_meta_contract.keeper_meta) =
+  if not (image_backed meta)
+  then Ok []
+  else
+    Keeper_sandbox_microvm.resolve_apple_volume_names_with
+      ~probe ~base_path ~keeper_name:meta.name
+    |> Result.map (function
+      | `Legacy (work, build) | `Workspace_scoped (work, build) ->
+        [ { name = work; kind = Work }; { name = build; kind = Build } ])
+;;
+
+(* Two workspaces in one process can each run a Keeper of the same name. *)
+let keeper_key ~base_path ~keeper_name =
+  Keeper_sandbox_microvm.base_path_volume_hash ~base_path ^ "/" ^ keeper_name
+;;
+
+let latest_selection ~base_path ~keeper_name =
+  Volume_map.find_opt (keeper_key ~base_path ~keeper_name) (Atomic.get latest_by_keeper)
+;;
+
+let rec record_selection ~key selection =
+  let current = Atomic.get latest_by_keeper in
+  let next = Volume_map.add key selection current in
+  if Atomic.compare_and_set latest_by_keeper current next
+  then Volume_map.find_opt key current
+  else record_selection ~key selection
+;;
+
+let select ~now ~probe ~base_path (meta : Keeper_meta_contract.keeper_meta) =
+  let volumes =
+    Result.bind
+      (Keeper_meta_contract.effective_meta_result ~base_path meta)
+      (volumes_of_meta ~probe ~base_path)
+  in
+  let selection = { selected_at = now; volumes } in
+  let key = keeper_key ~base_path ~keeper_name:meta.name in
+  record_selection ~key selection, selection
+;;
+
+let selected_work_volume ~base_path ~keeper_name =
+  match latest_selection ~base_path ~keeper_name with
+  | None -> Error "the server has not read this Keeper's volumes yet"
+  | Some { volumes = Error detail; _ } -> Error detail
+  | Some { volumes = Ok volumes; _ } ->
+    (match List.find_opt (fun volume -> volume.kind = Work) volumes with
+     | Some { name; _ } -> Ok name
+     | None -> Error "the last volume read found no image-backed work volume")
 ;;
 
 (* Only the map changes inside the CAS: a retry re-runs this, so the read and

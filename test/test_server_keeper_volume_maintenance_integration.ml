@@ -29,11 +29,15 @@ let restore_env name = function
   | None -> Unix.unsetenv name
 ;;
 
-let volume_name kind keeper =
+let scoped_keeper = "volume-observe-scoped"
+
+let volume_name ~base_path kind keeper =
   let result =
-    match kind with
-    | Watch.Work -> Keeper_sandbox_microvm.work_volume_name ~keeper_name:keeper
-    | Watch.Build -> Keeper_sandbox_microvm.build_volume_name ~keeper_name:keeper
+    match kind, String.equal keeper scoped_keeper with
+    | Watch.Work, false -> Keeper_sandbox_microvm.work_volume_name ~keeper_name:keeper
+    | Watch.Build, false -> Keeper_sandbox_microvm.build_volume_name ~keeper_name:keeper
+    | Watch.Work, true -> Keeper_sandbox_microvm.scoped_work_volume_name ~base_path ~keeper_name:keeper
+    | Watch.Build, true -> Keeper_sandbox_microvm.scoped_build_volume_name ~base_path ~keeper_name:keeper
   in
   match result with Ok name -> name | Error detail -> fail detail
 ;;
@@ -139,7 +143,8 @@ let test_running_sweep_does_not_mutate_volumes () =
       let work_keeper = "volume-observe-work" in
       let build_keeper = "volume-observe-build" in
       let backup_keeper = "volume-observe-backup" in
-      let fixture_keepers = [ work_keeper; build_keeper; backup_keeper ] in
+      let fixture_keepers = [ work_keeper; build_keeper; backup_keeper; scoped_keeper ] in
+      let volume_name = volume_name ~base_path:config.base_path in
       List.iter (seed_keeper config ~keepers_dir) fixture_keepers;
       let specs =
         [ work_keeper, Watch.Work, true
@@ -148,6 +153,8 @@ let test_running_sweep_does_not_mutate_volumes () =
         ; build_keeper, Watch.Build, true
         ; backup_keeper, Watch.Work, true
         ; backup_keeper, Watch.Build, false
+        ; scoped_keeper, Watch.Work, true
+        ; scoped_keeper, Watch.Build, false
         ]
       in
       let volumes =
@@ -179,7 +186,7 @@ let test_running_sweep_does_not_mutate_volumes () =
       Eio.Switch.run (fun owners_sw ->
         (match Keeper_owner_registry.install_from_store ~sw:owners_sw
                  ~operation_runner:None config with
-         | Ok count -> check int "all fixture owners installed" 3 count
+         | Ok count -> check int "all fixture owners installed" 4 count
          | Error error -> fail (Keeper_owner_registry.install_error_to_string error));
         let owners =
           List.map
@@ -220,7 +227,7 @@ let test_running_sweep_does_not_mutate_volumes () =
         check (list string) "no Owner maintenance admitted during the sweep"
           [] !maintenance_admissions);
       let posts = Board_dispatch.list_posts ~reader:Masc_board_handlers.Board_access.Operator ~limit:20 () in
-      check int "one actual Board post per damaged volume" 3 (List.length posts);
+      check int "one actual Board post per damaged volume" 4 (List.length posts);
       let post_ids posts =
         List.map (fun (post : Board.post) -> Board.Post_id.to_string post.id) posts
         |> List.sort String.compare

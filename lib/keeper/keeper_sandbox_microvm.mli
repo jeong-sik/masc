@@ -411,7 +411,6 @@ val work_volume_trim_name : keeper_name:string -> string
 
 type discard_read_failure =
   | Discard_backend_unsupported of Keeper_microvm_backend.t
-  | Discard_volume_name_invalid of string
   | Discard_inspect_unavailable of Keeper_microvm_cli_output.error
   | Discard_inspect_failed of Unix.process_status
   | Discard_inspect_invalid_json
@@ -425,9 +424,9 @@ type work_volume_discard_default =
   | Superblock_unreadable of discard_read_failure
 
 val read_work_volume_discard_default :
-  backend:Keeper_microvm_backend.t -> keeper_name:string -> timeout_sec:float ->
+  backend:Keeper_microvm_backend.t -> volume_name:string -> timeout_sec:float ->
   work_volume_discard_default
-(** Inspect the current backend's expected Keeper-named work volume, require
+(** Inspect the named work volume ({!resolve_apple_volume_names}), require
     its exact name and ext4 source, then read the host superblock. This does
     not establish exclusive workspace ownership. Apple
     uses complete canonical CLI capture. Other backends explicitly refuse.
@@ -653,6 +652,30 @@ val scoped_build_volume_name :
 
 val scoped_build_volume_name_with_hash :
   workspace_hash:string -> keeper_name:string -> (string, string) result
+
+type apple_volume_names =
+  [ `Legacy of string * string
+  | `Workspace_scoped of string * string
+  ]
+(** The work volume, then the build volume. *)
+
+val resolve_apple_volume_names_with :
+  probe:(volume_name:string -> volume_probe_outcome) ->
+  base_path:string ->
+  keeper_name:string ->
+  (apple_volume_names, string) result
+(** Which volumes this workspace's Keeper mounts on Apple: the
+    workspace-scoped pair when its work volume exists, else the legacy pair
+    when that work volume exists, else the scoped pair a fresh boot creates.
+    A failed probe is an [Error], never absence. This names volumes; it does
+    not establish who else uses a legacy one. *)
+
+val resolve_apple_volume_names :
+  base_path:string ->
+  keeper_name:string ->
+  timeout_sec:float ->
+  (apple_volume_names, string) result
+(** {!resolve_apple_volume_names_with} over {!apple_volume_probe}. *)
 
 val build_volume_mount_args : volume_name:string -> string list
 

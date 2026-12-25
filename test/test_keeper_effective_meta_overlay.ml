@@ -416,22 +416,38 @@ let test_volume_sweep_names_volumes_from_effective_meta () =
     ~instructions:"Name the image-backed volumes.";
   let config = Workspace.default_config base in
   let durable = seed_runtime_meta config name in
-  let expected =
-    match
-      ( Masc.Keeper_sandbox_microvm.work_volume_name ~keeper_name:name
-      , Masc.Keeper_sandbox_microvm.build_volume_name ~keeper_name:name )
-    with
-    | Ok work, Ok build ->
-      [ { Masc.Keeper_volume_filesystem_watch.name = work; kind = Masc.Keeper_volume_filesystem_watch.Work }
-      ; { name = build; kind = Masc.Keeper_volume_filesystem_watch.Build }
-      ]
-    | Error detail, _ | _, Error detail -> Alcotest.failf "volume name refused: %s" detail
+  let module Microvm = Masc.Keeper_sandbox_microvm in
+  let module Watch = Masc.Keeper_volume_filesystem_watch in
+  let base_path = config.base_path in
+  let named = function
+    | Ok name -> name
+    | Error detail -> Alcotest.failf "volume name refused: %s" detail
   in
-  match
-    Masc.Keeper_volume_filesystem_watch.volumes_of_durable_meta ~base_path:config.base_path durable
-  with
-  | Ok volumes -> Alcotest.(check bool) "work and build volumes" true (volumes = expected)
-  | Error detail -> Alcotest.failf "effective meta refused: %s" detail
+  let volumes work build =
+    [ { Watch.name = named work; kind = Watch.Work }; { name = named build; kind = Watch.Build } ]
+  in
+  let legacy =
+    volumes (Microvm.work_volume_name ~keeper_name:name) (Microvm.build_volume_name ~keeper_name:name)
+  in
+  let scoped =
+    volumes
+      (Microvm.scoped_work_volume_name ~base_path ~keeper_name:name)
+      (Microvm.scoped_build_volume_name ~base_path ~keeper_name:name)
+  in
+  let select probe = (snd (Watch.select ~now:1. ~probe ~base_path durable)).Watch.volumes in
+  let present listed ~volume_name =
+    if List.exists (fun (volume : Watch.volume) -> String.equal volume.name volume_name) listed
+    then Microvm.Volume_present
+    else Microvm.Volume_absent
+  in
+  let check label expected answer = Alcotest.(check bool) label true (answer = Ok expected) in
+  check "an existing legacy pair" legacy (select (present legacy));
+  check "the workspace-scoped pair" scoped (select (present scoped));
+  check "the scoped pair before a legacy one" scoped (select (present (legacy @ scoped)));
+  Alcotest.(check bool) "an unread listing names no volume" true
+    (Result.is_error (select (fun ~volume_name:_ -> Microvm.Volume_probe_failed "listing failed")));
+  Alcotest.(check bool) "the failure replaces the earlier answer" true
+    (Result.is_error (Watch.selected_work_volume ~base_path ~keeper_name:name))
 
 (* Named once and asserted by both tests below, so a reworded sentence is one
    edit rather than a pair that can drift apart. *)

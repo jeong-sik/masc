@@ -28,8 +28,9 @@ pruning it from the server is deliberately out of scope:
 
 Keeper dissolution removes its git worktrees through
 [#42619](https://github.com/jeong-sik/masc/pull/42619). Apple microVM
-volume names, however, contain the Keeper name without a workspace identity.
-Automatic removal is skipped until ownership can be established; retained
+volumes with the older names (`masc-keeper-work-<name>`,
+`masc-keeper-build-<name>`), however, carry no workspace identity.
+Their automatic removal is skipped until ownership can be established; retained
 volumes as well as the dune cache can consume disk space.
 
 ## The incident this addresses

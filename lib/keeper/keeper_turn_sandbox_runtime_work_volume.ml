@@ -6,46 +6,8 @@ open Keeper_turn_sandbox_runtime_record
 open Keeper_turn_sandbox_runtime_run_argv
 open Keeper_turn_sandbox_runtime_container
 
-let resolve_apple_volume_names_with ~probe ~base_path ~keeper_name =
-  let open Result.Syntax in
-  let* scoped_work =
-    Keeper_sandbox_microvm.scoped_work_volume_name ~base_path ~keeper_name
-    |> Result.map_error (fun message -> "microvm_work_volume_unnamed: " ^ message)
-  in
-  let* scoped_build =
-    Keeper_sandbox_microvm.scoped_build_volume_name ~base_path ~keeper_name
-    |> Result.map_error (fun message -> "microvm_build_volume_unnamed: " ^ message)
-  in
-  match probe ~volume_name:scoped_work with
-  | Keeper_sandbox_microvm.Volume_present ->
-    Ok (`Workspace_scoped (scoped_work, scoped_build))
-  | Keeper_sandbox_microvm.Volume_probe_failed message ->
-    Error ("microvm_work_volume_probe_failed: " ^ message)
-  | Keeper_sandbox_microvm.Volume_absent ->
-    let* legacy_work =
-      Keeper_sandbox_microvm.work_volume_name ~keeper_name
-      |> Result.map_error (fun message -> "microvm_work_volume_unnamed: " ^ message)
-    in
-    let* legacy_build =
-      Keeper_sandbox_microvm.build_volume_name ~keeper_name
-      |> Result.map_error (fun message -> "microvm_build_volume_unnamed: " ^ message)
-    in
-    (match probe ~volume_name:legacy_work with
-     | Keeper_sandbox_microvm.Volume_present ->
-       Ok (`Legacy (legacy_work, legacy_build))
-     | Keeper_sandbox_microvm.Volume_probe_failed message ->
-       Error ("microvm_work_volume_probe_failed: " ^ message)
-     | Keeper_sandbox_microvm.Volume_absent ->
-       Ok (`Workspace_scoped (scoped_work, scoped_build)))
-;;
-
-let resolve_apple_volume_names ~base_path ~keeper_name ~timeout_sec =
-  resolve_apple_volume_names_with
-    ~probe:(fun ~volume_name ->
-      Keeper_sandbox_microvm.apple_volume_probe ~volume_name ~timeout_sec)
-    ~base_path
-    ~keeper_name
-;;
+let resolve_apple_volume_names_with = Keeper_sandbox_microvm.resolve_apple_volume_names_with
+let resolve_apple_volume_names = Keeper_sandbox_microvm.resolve_apple_volume_names
 
 (** The work volume: Apple's working tree is on a guest ext4 disk;
     Linux nerdctl uses a persistent runtime-managed directory, without Apple's
@@ -282,7 +244,20 @@ let microvm_guest_provisions ?apple_volumes (t : t) ~backend ~(shim : boot_shim)
 let ensure_microvm_work_volume_mounted ?timeout_sec (t : t) ~backend ~container_name =
   match Keeper_sandbox_microvm.work_volume_name ~keeper_name:t.meta.name with
   | Error detail -> Error ("microvm_work_volume_unnamed: " ^ detail)
-  | Ok volume_name ->
+  | Ok unscoped_name ->
+    (* Message text only. On Apple the name is the volume watch's last
+       answer, so a failed admission does not spend another CLI call. *)
+    let volume_name =
+      match (backend : Keeper_microvm_backend.t) with
+      | Keeper_microvm_backend.Microsandbox | Keeper_microvm_backend.Nerdctl_kata -> unscoped_name
+      | Keeper_microvm_backend.Apple_container ->
+        (match
+           Keeper_volume_filesystem_watch.selected_work_volume
+             ~base_path:t.config.base_path ~keeper_name:t.meta.name
+         with
+         | Ok name -> name
+         | Error detail -> "not identified: " ^ detail)
+    in
     let probe =
       Keeper_sandbox_microvm.work_volume_mounted_probe_argv_for backend ~container_name
     in

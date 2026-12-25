@@ -97,11 +97,11 @@ let count command f = read f.calls |> String.split_on_char '\n'
 
 let test_fallback_and_other_backend_leave_the_default_unreadable () = with_fixture @@ fun f ->
   check bool "unsupported backend is explicit" true
-    (M.read_work_volume_discard_default ~backend:Backend.Nerdctl_kata ~keeper_name:keeper ~timeout_sec:5.
+    (M.read_work_volume_discard_default ~backend:Backend.Nerdctl_kata ~volume_name:volume ~timeout_sec:5.
      = M.Superblock_unreadable (M.Discard_backend_unsupported Backend.Nerdctl_kata));
   check string "unsupported backend executes no CLI" "" (read f.calls);
   Process_eio.reset_for_testing ();
-  match M.read_work_volume_discard_default ~backend:Backend.Apple_container ~keeper_name:keeper ~timeout_sec:5. with
+  match M.read_work_volume_discard_default ~backend:Backend.Apple_container ~volume_name:volume ~timeout_sec:5. with
   | M.Superblock_unreadable (M.Discard_inspect_unavailable _) -> ()
   | M.Discard_default_set | M.Discard_default_absent | M.Superblock_unreadable _ ->
     fail "fallback preview was treated as a superblock authority"
@@ -113,12 +113,12 @@ let test_actual_inspect_binding_and_complete_capture () = with_fixture @@ fun f 
     "configuration", `Assoc ["name", `String volume; "format", `String "ext4"; "source", `String f.image];
     "tail", `String padding]]));
   check bool "source hidden beyond previews is read" true
-    (M.read_work_volume_discard_default ~backend:Backend.Apple_container ~keeper_name:keeper ~timeout_sec:5.
+    (M.read_work_volume_discard_default ~backend:Backend.Apple_container ~volume_name:volume ~timeout_sec:5.
      = M.Discard_default_set);
   write f.inspect (Yojson.Safe.to_string (`List [`Assoc ["configuration", `Assoc
     ["name", `String "another-volume"; "format", `String "ext4"; "source", `String f.image]] ]));
   let read_default () =
-    M.read_work_volume_discard_default ~backend:Backend.Apple_container ~keeper_name:keeper ~timeout_sec:5. in
+    M.read_work_volume_discard_default ~backend:Backend.Apple_container ~volume_name:volume ~timeout_sec:5. in
   (match read_default () with
    | M.Superblock_unreadable (M.Discard_volume_mismatch _) -> ()
    | M.Discard_default_set | M.Discard_default_absent | M.Superblock_unreadable _ ->
@@ -132,7 +132,7 @@ let test_actual_inspect_binding_and_complete_capture () = with_fixture @@ fun f 
 
 let test_inspected_image_reads_absent_and_refuses_foreign_or_short () = with_fixture @@ fun f ->
   let read_default () =
-    M.read_work_volume_discard_default ~backend:Backend.Apple_container ~keeper_name:keeper ~timeout_sec:5. in
+    M.read_work_volume_discard_default ~backend:Backend.Apple_container ~volume_name:volume ~timeout_sec:5. in
   (match read_default () with
    | M.Discard_default_absent -> ()
    | M.Discard_default_set | M.Superblock_unreadable _ ->

@@ -1000,24 +1000,27 @@ let why_no_container (meta : keeper_meta) ~preflight containers =
               Some
                 "no container: network_mode=policy is not available on sandbox_profile=docker, because the Docker egress boundary is unmeasured (RFC-0415). Set network_mode to none or inherit here, or move this keeper to microvm"))
 
-let work_volume_discard_default_json ~(timeout_sec : float) (meta : keeper_meta) =
+let work_volume_discard_default_json ~base_path ~(timeout_sec : float) (meta : keeper_meta) =
   match meta.sandbox_profile, meta.microvm_backend with
   | Micro_vm, Some Keeper_microvm_backend.Apple_container ->
     let module Microvm = Keeper_sandbox_microvm in
     let state, error =
-      match Microvm.read_work_volume_discard_default
-          ~backend:Keeper_microvm_backend.Apple_container ~keeper_name:meta.name ~timeout_sec with
-      | Microvm.Discard_default_set -> "set", `Null
-      | Microvm.Discard_default_absent -> "absent", `Null
-      | Microvm.Superblock_unreadable failure ->
-        "unreadable", `String (Microvm.discard_read_failure_message failure)
+      match Microvm.resolve_apple_volume_names ~base_path ~keeper_name:meta.name ~timeout_sec with
+      | Error detail -> "unreadable", `String detail
+      | Ok (`Legacy (volume_name, _) | `Workspace_scoped (volume_name, _)) ->
+        (match Microvm.read_work_volume_discard_default
+                 ~backend:Keeper_microvm_backend.Apple_container ~volume_name ~timeout_sec with
+         | Microvm.Discard_default_set -> "set", `Null
+         | Microvm.Discard_default_absent -> "absent", `Null
+         | Microvm.Superblock_unreadable failure ->
+           "unreadable", `String (Microvm.discard_read_failure_message failure))
     in
     `Assoc ["state", `String state; "error", error]
   | Micro_vm, (Some (Keeper_microvm_backend.Microsandbox | Keeper_microvm_backend.Nerdctl_kata) | None)
   | (Docker | Remote_ssh), (Some _ | None) -> `Null
 ;;
 
-let sandbox_resource_config_json ~timeout_sec (meta : keeper_meta) =
+let sandbox_resource_config_json ~base_path ~timeout_sec (meta : keeper_meta) =
   match meta.sandbox_profile with
   | Micro_vm ->
     (* The same resolution the boot argv takes, so the size shown is the size
@@ -1041,7 +1044,7 @@ let sandbox_resource_config_json ~timeout_sec (meta : keeper_meta) =
       ; "guest_size_error", guest_size_error
       ; "guest_size_error_code", guest_size_error_code
       ; "work_volume_size", `String (Env_config_sandbox.Runtime.microvm_work_volume_size ())
-      ; "work_volume_discard_default", work_volume_discard_default_json ~timeout_sec meta
+      ; "work_volume_discard_default", work_volume_discard_default_json ~base_path ~timeout_sec meta
       ; "pids_limit", `Null
       ; "tmpfs_size", `Null
       ]
@@ -1057,6 +1060,49 @@ let sandbox_resource_config_json ~timeout_sec (meta : keeper_meta) =
       ; "tmpfs_size", `String (Env_config_sandbox.Hardening.tmpfs_size ())
       ]
   | Remote_ssh -> `Null
+;;
+
+(* The server's last read of each image-backed volume. A volume that could not
+   be identified is one entry with a null [volume] and the reason, so it never
+   reads as a clean one. *)
+let volume_filesystem_json ~base_path (meta : keeper_meta) =
+  let module Watch = Keeper_volume_filesystem_watch in
+  let unread ~volume ~observed_at ~failure =
+    `Assoc
+      [ "volume", Json_encode.string_opt volume
+      ; "observed_at", observed_at
+      ; "image", `Null
+      ; "filesystem", `Null
+      ; "observation_failed", Json_encode.string_opt failure
+      ; "repair_backup", `Null
+      ]
+  in
+  let of_volume (volume : Watch.volume) =
+    match Watch.latest ~volume:volume.name with
+    | None -> unread ~volume:(Some volume.name) ~observed_at:`Null ~failure:None
+    | Some observation ->
+      (* §3.3: a work volume's backup is the operator's to check
+         and remove. A build volume is recreated, never backed up. *)
+      let repair_backup =
+        match volume.kind with
+        | Watch.Build -> None
+        | Watch.Work ->
+          Option.bind (Watch.source observation) (fun image ->
+            let backup = Keeper_volume_repair.backup_path ~image in
+            if Sys.file_exists backup then Some backup else None)
+      in
+      `Assoc
+        (Watch.observation_fields observation
+         @ [ "repair_backup", Json_encode.string_opt repair_backup ])
+  in
+  if not (Watch.image_backed meta)
+  then `List []
+  else
+    match Watch.latest_selection ~base_path ~keeper_name:meta.name with
+    | None -> `List [ unread ~volume:None ~observed_at:`Null ~failure:None ]
+    | Some { Watch.selected_at; volumes = Error detail } ->
+      `List [ unread ~volume:None ~observed_at:(`Float selected_at) ~failure:(Some detail) ]
+    | Some { Watch.volumes = Ok volumes; _ } -> `List (List.map of_volume volumes)
 ;;
 
 let sandbox_paths_json ~(config : Workspace.config) (meta : keeper_meta) =
@@ -1440,39 +1486,11 @@ let live_status_json ?(include_preflight = true)
             Keeper_sandbox_runtime.docker_preflight_to_yojson
             preflight
         else `Null );
-      ("resource_config", sandbox_resource_config_json ~timeout_sec meta);
+      ("resource_config", sandbox_resource_config_json ~base_path:config.base_path ~timeout_sec meta);
       (* The server's last superblock read of each image-backed volume;
          this cached projection
          spawns nothing. The discard default above is a separate fresh read. *)
-      ( "volume_filesystem"
-      , `List
-          (List.map
-             (fun (volume : Keeper_volume_filesystem_watch.volume) ->
-                match Keeper_volume_filesystem_watch.latest ~volume:volume.name with
-                | Some observation ->
-                  (* §3.3: a work volume's backup is the operator's to check
-                     and remove. A build volume is recreated, never backed up. *)
-                  let repair_backup =
-                    match volume.kind with
-                    | Keeper_volume_filesystem_watch.Build -> None
-                    | Keeper_volume_filesystem_watch.Work ->
-                      Option.bind (Keeper_volume_filesystem_watch.source observation) (fun image ->
-                        let backup = Keeper_volume_repair.backup_path ~image in
-                        if Sys.file_exists backup then Some backup else None)
-                  in
-                  `Assoc
-                    (Keeper_volume_filesystem_watch.observation_fields observation
-                     @ [ "repair_backup", Json_encode.string_opt repair_backup ])
-                | None ->
-                  `Assoc
-                    [ "volume", `String volume.name
-                    ; "observed_at", `Null
-                    ; "image", `Null
-                    ; "filesystem", `Null
-                    ; "observation_failed", `Null
-                    ; "repair_backup", `Null
-                    ])
-             (Keeper_volume_filesystem_watch.volumes_of_meta meta)) );
+      "volume_filesystem", volume_filesystem_json ~base_path:config.base_path meta;
       ("paths", sandbox_paths_json ~config meta);
       ("container_error", Json_encode.string_opt container_error);
       ("container_error_code", container_error_code);

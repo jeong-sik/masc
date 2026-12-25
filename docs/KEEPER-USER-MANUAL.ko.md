@@ -515,8 +515,11 @@ TUI 플릿 목록에서는 그룹이 없는 Keeper 를 공통 이름 접두어�
 Docker 안의 작업 디렉토리는 `/home/keeper/playground/<이름>/`이고 호스트
 디렉토리는 `<base>/.masc/playground/` 아래에 있다. microVM의 실행 경로는
 `/masc-work/<정규화된 이름>/`이며 작업 트리는 런타임의 이름 있는 볼륨에 있다.
-remote_ssh는 엔드포인트의 작업 루트를 사용한다. microVM 볼륨 이름에는 작업 공간이
-없으므로 같은 런타임 저장소의 동명 Keeper는 서로의 트리를 공유할 수 있다.
+remote_ssh는 엔드포인트의 작업 루트를 사용한다. Apple container의 새 볼륨은 이름에
+작업 공간이 들어가서(`masc-keeper-ws-<작업 공간 해시>-work-<이름>`) 다른 작업 공간과
+섞이지 않는다. 그 볼륨이 없고 옛 이름의 볼륨(`masc-keeper-work-<이름>`)이 있으면 옛
+볼륨을 계속 쓴다. 옛 이름과 다른 백엔드의 볼륨 이름에는 작업 공간이 없으므로, 같은
+런타임 저장소의 동명 Keeper는 서로의 트리를 공유할 수 있다.
 
 remote_ssh Keeper 폴더(`remote_root/<keeper>`)에는 엔드포인트 사용자만 들어갈 수
 있어야 한다. bootstrap 이 그 폴더를 `0700` 으로 만든다. 그룹이나 다른 사용자가

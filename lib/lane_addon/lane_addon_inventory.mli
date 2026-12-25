@@ -12,8 +12,10 @@ type held = {
 }
 
 val held : Lane_addon_instance.manager -> held
-(** As they are at this moment, on the owner domain. A reading is taken first:
-    what it is then laid against holds every instance that started before it. *)
+(** As they are at this moment, on the owner domain. A reading is laid against
+    the ones taken after it: they hold every instance that started before it
+    and still runs. One that ended during the reading is only in those taken
+    before it. *)
 
 type inventory_presence = Live | Retained
 

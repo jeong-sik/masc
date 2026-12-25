@@ -54,6 +54,7 @@ type fake = {
   home : Fake.engine;
   condition_checks : int ref;
   sweeps : int ref;
+  beside_sweep : (unit -> unit) ref;
   swept : Lane_addon_slot.sweep_item list ref;
   liveness : (string -> bool) option ref;
   ends : (string, unit Eio.Promise.u) Hashtbl.t;
@@ -76,7 +77,7 @@ let make_backend () =
   let state = { events = ref []; state_owners=Hashtbl.create 4; recovered_state_owners=Hashtbl.create 4; recovered_runtimes=Hashtbl.create 4; observations = ref []; recovery_barrier = ref None;
                 startup_available = ref true; startup_barrier = ref None; cleanup_available = ref true;
                 image_available = ref true; create_refusal = ref None;
-                world = Fake.create home; home; condition_checks = ref 0; sweeps = ref 0; swept = ref []; liveness = ref None;
+                world = Fake.create home; home; condition_checks = ref 0; sweeps = ref 0; beside_sweep = ref ignore; swept = ref []; liveness = ref None;
                 ends = Hashtbl.create 4 } in
   let record event = state.events := event :: !(state.events) in
   let proven ~engine work =
@@ -203,6 +204,7 @@ let make_backend () =
       Fake.condition_met state.world condition);
     sweep = (fun ~runtime ~is_live_instance ->
       incr state.sweeps;
+      !(state.beside_sweep) ();
       state.liveness := Some is_live_instance;
       let result = Lane_addon_slot.sweep (Fake.port state.world) ~runtime ~is_live_instance in
       Result.iter (fun items -> state.swept := !(state.swept) @ items) result;
@@ -1785,11 +1787,13 @@ let test_live_inspection_leaves_out_retained_instances () =
 
 (* A pass works from one reading of the records while cleanups and workers go
    on ending beside it. *)
-let test_a_pass_sees_what_ended_after_its_reading () =
-  with_fixture (fun env _ config directory packages _ ->
+let test_a_pass_sees_what_ended_beside_its_reading () =
+  with_fixture (fun env _ config directory packages state ->
     let clock = Eio.Stdenv.clock env in
     let manifest = package packages "ready" in
-    write (Filename.concat directory "observer.toml") (declaration ~id:"observer" ~manifest ());
+    let path = Filename.concat directory "observer.toml" in
+    let bytes = declaration ~id:"observer" ~manifest () in
+    write path bytes;
     ignore (reconcile config directory);
     let id = declared_instance config "observer" |> text "instance_id" in
     await_ready clock config id;
@@ -1800,7 +1804,7 @@ let test_a_pass_sees_what_ended_after_its_reading () =
     let cleaned_id = text "instance_id" (`Assoc cleaned) in
     Hashtbl.replace m.Lane_addon_instance.recovering cleaned_id (Lane_addon_instance.Cleaning cleaned);
     let _superseded, records = unwrap (Lane_addon_pass_records.read m ~folders:[]) in
-    let ended = Lane_addon_pass_records.cleanup_ended m records in
+    let ended = Lane_addon_pass_records.ended_beside m records in
     let of_observer () = Lane_addon_pass_records.of_declaration m records "observer"
       |> List.map (fun (_, fields) -> text "instance_id" (`Assoc fields)) in
     check bool "a cleanup that still runs has not ended" false (ended cleaned);
@@ -1808,9 +1812,52 @@ let test_a_pass_sees_what_ended_after_its_reading () =
     Hashtbl.remove m.Lane_addon_instance.recovering cleaned_id;
     check bool "a cleanup that ended after the reading has" true (ended cleaned);
     check bool "a record nobody cleaned keeps its state" false (ended untouched);
+    (* The read suspends, and the other fiber lets both go before it returns.
+       The worker is held under a second name, so the real one runs on. *)
+    let ending = "ending-worker" in
+    Hashtbl.replace m.Lane_addon_instance.entries ending (Hashtbl.find m.Lane_addon_instance.entries id);
+    Hashtbl.replace m.Lane_addon_instance.recovering cleaned_id (Lane_addon_instance.Cleaning cleaned);
+    let reading = ref None in
+    Eio.Fiber.both
+      (fun () -> reading := Some (unwrap (Lane_addon_pass_records.read m ~folders:[])))
+      (fun () ->
+        Hashtbl.remove m.Lane_addon_instance.entries ending;
+        Hashtbl.remove m.Lane_addon_instance.recovering cleaned_id);
+    let _superseded, during = Option.get !reading in
+    check bool "a worker that ended during the reading has" true
+      (Lane_addon_pass_records.ended_beside m during ["instance_id", `String ending]);
+    check bool "and so has a cleanup" true (Lane_addon_pass_records.ended_beside m during cleaned);
+    check bool "a worker that still runs has not" false
+      (Lane_addon_pass_records.ended_beside m during ["instance_id", `String id]);
+    let attached = instance config id in
     detach clock config id;
     await clock (fun () -> Lane_addon_inventory.live_instances ~config = []);
-    check (list string) "a worker that ended after the reading is a past record" [id] (of_observer ()))
+    check (list string) "a worker that ended after the reading is a past record" [id] (of_observer ());
+    (* A whole pass: the cleanup of the previous server's instance ends between
+       the reading and the pass's own look at the record. *)
+    let detached = instance config id in
+    Runtime.For_testing.reset ();
+    let store = Store.create ~root:(Filename.concat (Workspace.masc_dir config) "lane-addons") in
+    unwrap (Store.save_binding store ~instance_id:id attached);
+    write path bytes;
+    let m = Lane_addon_instance.manager config in
+    Hashtbl.replace m.Lane_addon_instance.recovering id
+      (Lane_addon_instance.Cleaning (Yojson.Safe.Util.to_assoc attached));
+    let sweeps = !(state.sweeps) in
+    state.beside_sweep := (fun () ->
+      unwrap (Store.save_binding store ~instance_id:id detached);
+      Hashtbl.remove m.Lane_addon_instance.recovering id);
+    ignore (reconcile config directory);
+    state.beside_sweep := ignore;
+    check int "the cleanup ended within the pass" (sweeps + 1) !(state.sweeps);
+    check int "a cleanup that ended is not run again" 0 (recovery_requests state);
+    check string "its outcome stays on record" "detached" (phase (instance config id));
+    check int "the next worker waits for the next pass" 1 (List.length (starts state));
+    ignore (reconcile config directory);
+    let replacement = declared_instance config "observer" |> text "instance_id" in
+    check bool "which starts it" true (replacement <> id);
+    await_ready clock config replacement;
+    detach clock config replacement)
 
 let test_unreadable_records_hold_only_the_declaration_they_name () =
   with_fixture (fun env _ config directory packages state ->
@@ -2703,8 +2750,8 @@ let () = run "Lane Add-on TOML reconciliation" ["declarative optional extension"
     test_unparsable_file_holds_every_declaration_but_not_inspect;
   test_case "a live inspection leaves out retained instances" `Quick
     test_live_inspection_leaves_out_retained_instances;
-  test_case "a pass sees what ended after its reading" `Quick
-    test_a_pass_sees_what_ended_after_its_reading;
+  test_case "a pass sees what ended beside its reading" `Quick
+    test_a_pass_sees_what_ended_beside_its_reading;
   test_case "a binding store that cannot be listed stops reconciliation" `Quick
     test_unlistable_binding_store_stops_reconciliation;
   test_case "binding inventory issues carry failure-kind tags" `Quick

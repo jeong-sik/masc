@@ -16,13 +16,15 @@ let redaction_for ~base_dir ~keeper_name =
     ~base_path:base_dir
     ~keeper_name
 
-(* No signature names text, so the store keeps such bytes as [Text] when they
-   are UTF-8 without binary control bytes. An archive, a program or an encrypted
-   document has no signature here either, and a mask inside one breaks it. *)
+(* A mask inside an archive or a program breaks it. The store names some formats by
+   their signature, and a NUL byte tells the others. A log with colour codes and a
+   text in CP949 have none. The store does not keep them as [Text], but people read
+   them all the same. *)
 let text_file_bytes redaction bytes =
-  match Attachment_store.sniff_mime bytes, Text_format.body_fault bytes with
-  | None, None -> Keeper_secret_redaction.redact_text redaction bytes
-  | None, Some (Text_format.Not_utf8 | Text_format.Control_byte _) | Some _, _ -> bytes
+  match Attachment_store.sniff_mime bytes with
+  | None when not (String.contains bytes '\000') ->
+    Keeper_secret_redaction.redact_prose redaction bytes
+  | None | Some _ -> bytes
 
 let redact_attachment redaction (att : attachment) =
   (* Never run text secret-redaction regexes over binary/base64 payloads or

@@ -202,8 +202,9 @@ let test_an_attached_file_is_a_capture_only_its_keeper_holds () =
 ;;
 
 (* The post that names a text file hides the Keeper's secrets in its own text,
-   and the people who open the file read no more than that. A file that is no
-   text is kept whole, since a mask inside it would break it. *)
+   and the people who open the file read no more than that. What stands around a
+   secret stays, so that a script they download still runs. A file that is no text
+   is kept whole, since a mask inside it would break it. *)
 let test_an_attached_text_file_hides_the_keepers_secret () =
   let base = temp_dir () in
   Fun.protect ~finally:(fun () -> remove_tree base) @@ fun () ->
@@ -228,8 +229,13 @@ let test_an_attached_text_file_hides_the_keepers_secret () =
        | Ok None -> Alcotest.fail "the store does not hold the attached file"
        | Error error -> Alcotest.fail (Attachment_store.get_error_to_string error))
   in
-  Alcotest.(check string) "a log" "login with [REDACTED]\nok\n"
-    (attached ("login with " ^ value ^ "\nok\n"));
+  Alcotest.(check string) "a log with colours" "\027[31mlogin with [REDACTED]\027[0m\nok\n"
+    (attached ("\027[31mlogin with " ^ value ^ "\027[0m\nok\n"));
+  let script = Printf.sprintf {|curl -H "Authorization: Basic %s" https://example.org/items | jq .|} in
+  Alcotest.(check string) "a script with a secret in it" (script "[REDACTED]")
+    (attached (script value));
+  Alcotest.(check string) "a script that names its secret" (script "$TOKEN")
+    (attached (script "$TOKEN"));
   let archive = "entry\000Authorization: x\000end" in
   Alcotest.(check string) "an archive" archive (attached archive)
 ;;

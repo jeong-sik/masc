@@ -424,6 +424,10 @@ Keeper는 `radio_listeners`로 최근 168시간까지 채널별·전체 기록�
 빈 목록도 그대로 표시합니다. 검색어에는 가수와 제목 등 공개된 정보만 넣으세요.
 `unanswered`에는 답하지 않았거나 일부만 답한 서비스의 이름이 나옵니다.
 찾는 곡이 그 서비스에 있을 수 있으니 잠시 뒤 다시 검색하세요.
+곡은 길이를 알 때만 목록에 등록합니다. `unregistered`에는 찾았지만 길이를 읽지 못한 곡
+(`seconds`가 null)과 길이가 45초보다 짧거나 900초보다 긴 곡이 나옵니다. YouTube와 Spotify 링크는
+`radio_media`에 실제 길이를 `duration`으로 넣어 등록하세요. `spotify.toml`이 없으면 Spotify 링크의
+길이를 읽을 수 없고, `yt-dlp`가 없으면 YouTube와 SoundCloud 링크를 `radio_search`로 등록할 수 없습니다.
 
 현재 회차의 진행자는 비교 결과의 `music_context`에서 실제로 끝난 문답, 최근 멘트,
 오늘 방송한 자료와 대기 중인 신청 수를 함께 봅니다. 최근 방송한 멘트에서 검수 중 뺀 곡은
@@ -1412,6 +1416,7 @@ python3 scripts/radio-ctl.py --base-path /path/to/masc-workspace --masc-port 893
   그 주소에서 기본 수신 포트(예시의 `19424`)로 연결되도록 프록시를 별도로 설정하고 접속을 확인하세요.
 - [같은 녹음과 방송국 연주곡 등록 방법](README.md#listen-without-opening-a-provider-for-each-song)을 보고
   송출할 수 있는 음원을 준비하세요. 같은 녹음의 로컬 파일을 쓰려면 `--music-dir`를 지정합니다.
+  `ffprobe`가 길이를 읽지 못한 파일은 등록하지 않습니다.
   방송국 연주곡은 별도의 `intervals/catalog.json`에서 읽습니다. 새로 설치하면 이 목록은 비어 있습니다.
 
 ### 이 Mac에서 Spotify로 듣기

@@ -172,9 +172,16 @@ class Services(search.TrackSearcher):
         assert found is not None
         return found.rows
 
+    def soundcloud(self, link: str, page: Json, item: Json | None) -> list[dict]:
+        self.output.write_text("" if item is None else json.dumps(item) + "\n")
+        self.answer = page
+        row = self._verify_soundcloud_oembed_sync(link, measure=True)
+        sc_id = f"sc:{search.identity('radio-sc-v1', link)[:32]}"
+        return [{"id": sc_id, **row}] if row else []
+
 
 def shown(row: dict) -> list[object]:
-    return [row["id"], row["artist"], row["title"], row["seconds"], row.get("duration_measured", False),
+    return [row["id"], row["artist"], row["title"], row["seconds"],
             row.get("channel") or None, row.get("album") or None, row.get("release_year"), row.get("isrc"),
             row.get("raw_title") or None]
 
@@ -213,14 +220,13 @@ async def finds(rng: random.Random, services: Services) -> list[tuple[records.Re
         ask(["page", link, services.answer], [row] if row else [])
         account = rng.choice(ARTISTS)
         link = f"https://soundcloud.com/{letters(rng, 5).lower()}/{letters(rng, 7).lower()}"
-        services.answer = described(rng, {
+        sc_page = described(rng, {
             "title": rng.choice((f"Night by {account.strip()}", "Night", f"Night by {account.strip()} ", "by day")),
             "author_name": account,
             "html": rng.choice(("api.soundcloud.com/tracks/1", "url=x%2Ftracks%2F1", "x%2ftracks%2f1", "/playlists/1",
                                 None))})
-        row = services._verify_soundcloud_oembed_sync(link)
-        sc_id = f"sc:{search.identity('radio-sc-v1', link)[:32]}"
-        ask(["page", link, services.answer], [{"id": sc_id, **row}] if row else [])
+        sc_item = rng.choice((None, video(rng), video(rng)))
+        ask(["page", link, sc_page, sc_item], services.soundcloud(link, sc_page, sc_item))
 
         items = some(video)
         lines = [json.dumps(item) for item in items + rng.sample(items, len(items) // 3)]

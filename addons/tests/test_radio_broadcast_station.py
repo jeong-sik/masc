@@ -2816,6 +2816,27 @@ main().catch((e) => { console.error(e); process.exit(1); });
             )
             self.assertIn("DISCOVER_REF_OK", proc_disc.stdout)
 
+    async def test_a_station_measures_its_music_with_the_ffprobe_beside_its_ffmpeg(self):
+        import worker as radio_worker
+
+        tools = self.root / "tools"
+        tools.mkdir()
+        probe = tools / "ffprobe"
+        probe.write_text("#!/bin/sh\necho 97.2\n", encoding="utf-8")
+        probe.chmod(0o700)
+        (self.media_dir / "Artist - Song.mp3").write_bytes(b"ID3")
+        state_dir = self.root / "serve-state"
+        args = radio_worker.build_parser().parse_args([
+            "--state-dir", str(state_dir), "--no-youtube",
+            "--music-dir", str(self.media_dir), "--ffmpeg", str(tools / "ffmpeg"),
+        ])
+        # A service manager can start the station with a PATH that has no media tools.
+        with patch.dict(os.environ, {"PATH": ""}), patch.object(radio_worker, "requests"):
+            await radio_worker.serve(args)
+        store = RadioStore(state_dir)
+        self.addCleanup(store.close)
+        self.assertEqual([t["seconds"] for t in store.list_tracks(source=TrackSource.LOCAL)], [97])
+
     async def test_two_hour_shift_commitments_handover_and_anti_abandonment(self):
         shift_toml = """
 [station]
@@ -3928,6 +3949,10 @@ class BroadcastStationHttpTests(unittest.IsolatedAsyncioTestCase):
         local_file.write_bytes(mp3_bytes)
         os.chmod(local_file, 0o600)
         self.search.music_dir = music_dir.resolve()
+        # The files here are no real audio, so ffprobe cannot read their length.
+        probe = patch("search._probe_duration_sync", return_value=120)
+        probe.start()
+        self.addCleanup(probe.stop)
         self.assertEqual(self.search.scan_local_music(), 1)
         loc_track = self.store.list_tracks(source=TrackSource.LOCAL)[0]
 

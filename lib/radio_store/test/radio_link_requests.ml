@@ -49,18 +49,17 @@ let with_logins logins (services : Links.services) : Links.services =
   { apple = given "apple" services.apple; spotify = given "spotify" services.spotify;
     videos = given "youtube" services.videos }
 
-let shown (found : Answers.t) = `List [ words (Track.to_string found.song.place.id); `Bool found.measured ]
+let shown (found : Answers.t) = words (Track.to_string found.song.place.id)
 
 let act db = function
   | `List [ `String "link songs"; `List answers; `List logins; `String country; `List unavailable; `String by;
-            `Bool measured; `Float at; `String id ] ->
+            `Float at; `String id ] ->
     let* id = Track.of_string id in
     let* unavailable =
       Masc_result_list.map (function `String id -> Track.of_string id | _ -> Error "not an id") unavailable in
     let services, questions = world answers in
     let* linked =
-      Links.link db (with_logins logins services) ~country ~unavailable ~by:(Some by) ~now:(fun () -> at) ~measured
-        id in
+      Links.link db (with_logins logins services) ~country ~unavailable ~by:(Some by) ~now:(fun () -> at) id in
     Ok (`List [ `List (List.map shown linked.kept); `Bool (linked.trouble <> []); questions () ])
   | `List [ `String "on apple"; `List answers; `String country; `List without; `String id ] ->
     let* id = Track.of_string id in

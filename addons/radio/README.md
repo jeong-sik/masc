@@ -31,11 +31,11 @@ participating Keepers through Patchbay cables.
   pre-scripted segments, and live `interrupt=true` ad-lib breaks.
 - **Dynamic multi-source track search & playout (`radio_search`, `radio_play`, `radio_speak`)**:
   Hosts discover, verify, and seamlessly mix tracks across **6 playable sources**:
-  - **Spotify**: Zero-auth live URL/URI verification via Spotify oEmbed, live keyword search via Spotify Web API (`<data-dir>/spotify.toml` or `--spotify-toml`), browser playback via official Spotify Embed / IFrame API, and automatic host-side loopback sync when `--spotify-soloist` is enabled.
+  - **Spotify**: Live URL/URI verification and keyword search via Spotify Web API (`<data-dir>/spotify.toml` or `--spotify-toml`), browser playback via official Spotify Embed / IFrame API, and automatic host-side loopback sync when `--spotify-soloist` is enabled.
   - **Apple Music**: Zero-auth live URL verification and keyword search via iTunes Lookup/Search API, full synced MusicKit JS v3 playback when `--apple-music-token-file` is configured (`Connect Apple Music`), and zero-auth official Apple Music Embed fallback.
   - **YouTube**: Live search via `yt-dlp` and oEmbed with synchronized YouTube IFrame playback.
-  - **SoundCloud**: Zero-auth live URL verification via SoundCloud oEmbed and official SoundCloud Widget playback.
-  - **Local Audio (`--music-dir`)**: Streamed to web listeners via active-playing RFC 7233 range-capable `GET /track/{track_id}` routed through the Web Audio live VU meter, plus local `afplay` on host speakers.
+  - **SoundCloud**: Zero-auth live URL verification via SoundCloud oEmbed, its length via `yt-dlp`, and official SoundCloud Widget playback.
+  - **Local Audio (`--music-dir`)**: Streamed to web listeners via active-playing RFC 7233 range-capable `GET /track/{track_id}` routed through the Web Audio live VU meter, plus local `afplay` on host speakers. A file whose length `ffprobe` cannot read is not registered.
   - **Generated / Uploaded Vault Audio (`vault:<sha256>`)**: Auto-generated FFmpeg/external music and registered vault audio are mirrored into the track catalog, playable via `radio_play` / `radio_speak`, streamed via `GET /media/{asset_id}`, and metered on the live VU display.
   Calling `radio_search(query=..., source="all")` interleaves live results round-robin across available sources while keeping queues, requests, reactions, and `recently_played` deduplication per-channel.
   For an artist and full title, the first round of matches favors station audio
@@ -47,6 +47,12 @@ participating Keepers through Patchbay cables.
   source. Search does not change requests or scheduled recordings.
   `unanswered` names the services that gave no answer, or only part of it. A song
   missing from `tracks` can still be there, so search again later.
+  The catalog takes a song only with a known length. `unregistered` lists the
+  songs that were found without one (`seconds` is null), or whose length is
+  outside 45 to 900 seconds. Without `yt-dlp`, `radio_search` cannot read the
+  length of YouTube or SoundCloud links. `radio_media` registers a YouTube or
+  Spotify link with a `duration`, and answers with `unregistered` when nobody
+  knows it.
 
   Supply a second public artist and title in `compare_with` to run two lookups
   concurrently. Compare `tracks` and `comparison.tracks` under the same channel,
@@ -396,7 +402,8 @@ Create an owner-only directory (`chmod 700 /path/to/radio-data`) containing:
 - `spotify.toml` (`chmod 600`, optional): Spotify Web API Client Credentials
   TOML (`[spotify]` with `client_id` and `client_secret`) auto-discovered from
   `--data-dir` (or overridden via `--spotify-toml`) for live Spotify keyword
-  search (direct Spotify URLs also work zero-auth via Spotify oEmbed).
+  search and direct Spotify URLs. Without it, Spotify oEmbed names the song of a
+  URL but not its length, so the song needs `radio_media` with a `duration`.
 
 ### Listen without opening a provider for each song
 

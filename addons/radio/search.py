@@ -13,7 +13,7 @@ import asyncio
 import base64
 from collections import OrderedDict
 from collections.abc import Collection, Iterator
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from http.client import HTTPException
 from itertools import islice
 import json
@@ -169,15 +169,35 @@ class ComparisonPool:
 
 
 @dataclass(frozen=True, slots=True)
+class Unregistered:
+    """A song that was found, but that the catalogue does not take.
+
+    `seconds` is None if nobody could read its length. Otherwise a song is not that long, or not that short.
+    """
+
+    source: TrackSource
+    artist: str
+    title: str
+    url: str
+    seconds: int | None
+
+
+@dataclass(frozen=True, slots=True)
 class Gaps:
     """What a search could not find out, beside the songs that it found."""
 
     # Services that gave no answer, or only part of it.
     unanswered: set[TrackSource] = field(default_factory=set)
+    unregistered: list[Unregistered] = field(default_factory=list)
 
     def reply(self) -> dict:
         """The fields of a tool reply. A search that missed nothing adds no field."""
-        return {"unanswered": sorted(self.unanswered)} if self.unanswered else {}
+        told: dict = {}
+        if self.unanswered:
+            told["unanswered"] = sorted(self.unanswered)
+        if self.unregistered:
+            told["unregistered"] = [asdict(song) for song in self.unregistered]
+        return told
 
 
 @dataclass(frozen=True, slots=True)
@@ -213,7 +233,7 @@ def _candidate(row: dict, row_id: str) -> dict:
         "channel": str(row.get("channel") or "") or None,
         "duration_s": _whole_seconds(row.get("seconds")),
         "isrc": normalize_isrc(row.get("isrc")),
-        "playable": row.get("duration_measured") is not False,
+        "playable": True,
     }
 
 
@@ -321,31 +341,43 @@ def _youtube_row(vid: str, upload: Upload, credit: tuple[str, str], seconds: int
             "id": vid,
             "artist": plain(artist or "Unknown Artist", 120),
             "title": plain(title, 180),
-            "seconds": seconds if seconds is not None else 210,
+            "seconds": seconds,
             "channel": plain(upload.uploader, 120) if upload.uploader else "",
             "album": plain(upload.album, 180) if upload.album else "",
             "release_year": upload.release_year,
             "raw_title": upload.title,
-            "duration_measured": seconds is not None,
         }
     except ValueError:
         return None
 
 
-def _playable_seconds(value: object) -> int | None:
-    """A video's length if a song can be that long."""
-    if not isinstance(value, (int, float, str)):
+_LEGACY_UNMEASURED_SECONDS = 210
+_MAX_PAGE_SECONDS = 86_400 * 365
+
+
+def _page_seconds(value: object) -> int | None:
+    """The length that yt-dlp gives for a page. A live stream has none."""
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
         return None
     try:
-        seconds = round(float(value))
-    except (ValueError, OverflowError):
+        raw = float(value)
+    except ValueError:
         return None
-    return seconds if MIN_TRACK_SECONDS <= seconds <= MAX_TRACK_SECONDS else None
+    if not math.isfinite(raw) or raw <= 0 or raw > _MAX_PAGE_SECONDS:
+        return None
+    seconds = round(raw)
+    return seconds if 0 < seconds <= _MAX_PAGE_SECONDS else None
 
 
-def _probe_duration_sync(ffprobe: str | None, path: Path) -> int:
+def _playable_seconds(value: object) -> int | None:
+    """A page's length if a song can be that long."""
+    seconds = _page_seconds(value)
+    return seconds if seconds is not None and MIN_TRACK_SECONDS <= seconds <= MAX_TRACK_SECONDS else None
+
+
+def _probe_duration_sync(ffprobe: str | None, path: Path) -> int | None:
     if not ffprobe:
-        return 180
+        return None
     try:
         proc = subprocess.run(
             [
@@ -362,7 +394,7 @@ def _probe_duration_sync(ffprobe: str | None, path: Path) -> int:
                     return sec
     except (OSError, subprocess.SubprocessError, ValueError, OverflowError):
         pass
-    return 180
+    return None
 
 
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -396,11 +428,6 @@ def _itunes_storefronts(country: str | None) -> tuple[str, ...]:
 def _apple_storefronts(country: str | None) -> tuple[str, ...]:
     cc = _safe_country(country).lower()
     return tuple(dict.fromkeys((cc, "kr", "us")))
-
-
-def _safe_millis_to_seconds(millis: object, default: int = 210) -> int:
-    seconds = _measured_seconds(millis)
-    return default if seconds is None else seconds
 
 
 def _measured_seconds(millis: object) -> int | None:
@@ -525,7 +552,6 @@ class TrackSearcher:
         self._spotify_lock = threading.Lock()
         self._apple_token_cache: tuple[tuple[int, ...] | None, str | None] = (None, None)
         self._apple_lock = threading.Lock()
-        self._unmeasured_ids: set[str] = set()
         self._inflight_bundles: dict[str, asyncio.Task[list[dict]]] = {}
         self._bg_tasks: set[asyncio.Task[object]] = set()
         self._storefront_apple_cache: OrderedDict[tuple[str, str, str], tuple[float, dict | None]] = OrderedDict()
@@ -553,6 +579,7 @@ class TrackSearcher:
             return []
         root = self.music_dir
         results: list[dict] = []
+        unmeasured: list[Path] = []
         for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
             # Prune symlinked directories
             safe_dirs = []
@@ -586,6 +613,9 @@ class TrackSearcher:
                 else:
                     artist, title = "Local Library", stem
                 sec = _probe_duration_sync(self.ffprobe, resolved)
+                if sec is None:
+                    unmeasured.append(rel)
+                    continue
                 tid = "local:" + identity("radio-local-track-v1", str(rel))
                 results.append({
                     "track_id": tid,
@@ -595,6 +625,10 @@ class TrackSearcher:
                     "local_path": str(resolved),
                     "tags": ["local"],
                 })
+        if unmeasured:
+            LOG.warning("%d local files are not registered, because %s. The first is %s.", len(unmeasured),
+                        "ffprobe did not read their length" if self.ffprobe else "ffprobe is not on PATH",
+                        unmeasured[0])
         return results
 
     def _commit_local_entries(self, entries: list[dict]) -> int:
@@ -713,14 +747,28 @@ class TrackSearcher:
                         added_by=actor,
                     )
                     if tr:
-                        if cand.get("duration_measured") is False:
-                            self._unmeasured_ids.add(tr["id"])
-                        else:
-                            self._unmeasured_ids.discard(tr["id"])
                         tracks.append(tr)
                 except ValueError:
                     continue
         return tracks
+
+    def _read_page_sync(self, url: str) -> dict:
+        """What yt-dlp says of one page. Empty without yt-dlp, or if it could not read the page."""
+        if not self.yt_dlp:
+            return {}
+        try:
+            proc = subprocess.run(
+                [
+                    self.yt_dlp, "--ignore-config", "--no-playlist",
+                    "--dump-json", "--skip-download", "--no-warnings",
+                    "--", url,
+                ],
+                capture_output=True, text=True, timeout=10, check=False,
+            )
+            item = json.loads(proc.stdout.splitlines()[0]) if proc.returncode == 0 and proc.stdout.strip() else None
+        except (OSError, subprocess.SubprocessError, ValueError):
+            return {}
+        return item if isinstance(item, dict) else {}
 
     def _youtube_uploads_sync(self, vid: str, *, measure: bool) -> tuple[list[Upload], int | None] | None:
         """One video as yt-dlp and as YouTube describe it, in that order, and its length.
@@ -733,24 +781,11 @@ class TrackSearcher:
         if not isinstance(data.get("title"), str) or not data["title"].strip():
             return [], None
         described = Upload(data["title"].strip(), str(data.get("author_name") or "").strip(), None, "", None)
-        if not measure or not self.yt_dlp:
+        if not measure:
             return [described], None
-        try:
-            proc = subprocess.run(
-                [
-                    self.yt_dlp, "--ignore-config", "--no-playlist",
-                    "--dump-json", "--skip-download", "--no-warnings",
-                    "--", f"https://www.youtube.com/watch?v={vid}",
-                ],
-                capture_output=True, text=True, timeout=10, check=False,
-            )
-            item = json.loads(proc.stdout.splitlines()[0]) if proc.returncode == 0 and proc.stdout.strip() else None
-        except (OSError, subprocess.SubprocessError, ValueError):
-            item = None
-        if not isinstance(item, dict):
-            return [described], None
+        item = self._read_page_sync(f"https://www.youtube.com/watch?v={vid}")
         read = _read_upload(item)
-        return [described] if read is None else [read, described], _playable_seconds(item.get("duration"))
+        return [described] if read is None else [read, described], _page_seconds(item.get("duration"))
 
     async def _look_up_youtube(self, vid: str, *, measure: bool) -> Videos | None:
         """The song row of one video, from the first description whose names fit. None if YouTube did not answer."""
@@ -977,7 +1012,6 @@ class TrackSearcher:
             "release_year": _parse_year(attrs.get("releaseDate")),
             "isrc": normalize_isrc(attrs.get("isrc")),
             "url": clean_url,
-            "duration_measured": True,
         }
 
     def _search_apple_catalog_sync(
@@ -1067,8 +1101,9 @@ class TrackSearcher:
         artists = item.get("artists") or []
         artist_names = [a.get("name", "").strip() for a in artists if isinstance(a, dict) and isinstance(a.get("name"), str)]
         raw_artist = ", ".join(a for a in artist_names if a) or "Spotify Artist"
-        measured = _measured_seconds(item.get("duration_ms"))
-        sec = 210 if measured is None else measured
+        sec = _measured_seconds(item.get("duration_ms"))
+        if sec is None:
+            return None
         album_obj = item.get("album") if isinstance(item.get("album"), dict) else {}
         raw_album = album_obj.get("name")
         ext_ids = item.get("external_ids") if isinstance(item.get("external_ids"), dict) else {}
@@ -1088,7 +1123,6 @@ class TrackSearcher:
             "release_year": _parse_year(album_obj.get("release_date")),
             "isrc": normalize_isrc(ext_ids.get("isrc")),
             "url": f"https://open.spotify.com/track/{suri.split(':')[-1]}",
-            "duration_measured": measured is not None,
         }
 
     def _spotify_get_json_sync(self, url: str) -> dict | None:
@@ -1178,7 +1212,7 @@ class TrackSearcher:
             return None
         if not isinstance(data.get("title"), str):
             return {}
-        # The title is the song's name. Spotify does not say who plays it.
+        # The title is the song's name. Spotify does not say who plays it, or how long it is.
         try:
             clean_artist = plain(str(data.get("author_name") or "").strip() or "Spotify", 120)
             clean_title = plain(data["title"].strip()[:180], 180)
@@ -1188,12 +1222,11 @@ class TrackSearcher:
             "id": suri,
             "artist": clean_artist,
             "title": clean_title,
-            "seconds": 210,
+            "seconds": None,
             "album": "",
             "release_year": None,
             "isrc": None,
             "url": track_url,
-            "duration_measured": False,
         }
 
     def _verify_apple_lookup_sync(self, aid: str, country: str = "US") -> dict | None:
@@ -1239,11 +1272,10 @@ class TrackSearcher:
                     "release_year": _parse_year(item.get("releaseDate")),
                     "isrc": None,
                     "url": f"https://music.apple.com/{cc.lower()}/song/{aid}",
-                    "duration_measured": True,
                 }
         return {} if saw_ok and catalog is not None else None
 
-    def _verify_soundcloud_oembed_sync(self, sc_url: str) -> dict | None:
+    def _verify_soundcloud_oembed_sync(self, sc_url: str, *, measure: bool) -> dict | None:
         """Empty if SoundCloud has no such track, None if it did not answer."""
         url = "https://soundcloud.com/oembed?" + urllib.parse.urlencode({"format": "json", "url": sc_url})
         data = _http_get_json_sync(url, timeout=6.0, no_page=OEMBED_NO_PAGE)
@@ -1263,7 +1295,7 @@ class TrackSearcher:
         return {
             "artist": clean_artist,
             "title": clean_title,
-            "seconds": 210,
+            "seconds": _page_seconds(self._read_page_sync(sc_url).get("duration")) if measure else None,
             "url": sc_url,
         }
 
@@ -1286,10 +1318,6 @@ class TrackSearcher:
                         added_by=actor,
                     )
                     if saved:
-                        if cand.get("duration_measured") is False:
-                            self._unmeasured_ids.add(saved["id"])
-                        else:
-                            self._unmeasured_ids.discard(saved["id"])
                         out.append(saved)
                 except ValueError:
                     continue
@@ -1320,10 +1348,6 @@ class TrackSearcher:
                         added_by=actor,
                     )
                     if saved:
-                        if cand.get("duration_measured") is False:
-                            self._unmeasured_ids.add(saved["id"])
-                        else:
-                            self._unmeasured_ids.discard(saved["id"])
                         out.append(saved)
                 except ValueError:
                     continue
@@ -1344,9 +1368,6 @@ class TrackSearcher:
             await asyncio.gather(*tasks, return_exceptions=True)
         if self._recording_decider is not None:
             await self._recording_decider.close()
-
-    def _is_measured(self, track: dict) -> bool:
-        return track["id"] not in self._unmeasured_ids and type(track.get("seconds")) is int and track["seconds"] > 0
 
     def _put_storefront_apple_cache(self, key: tuple[str, str, str], value: dict | None, now: float) -> None:
         if key in self._storefront_apple_cache:
@@ -1426,8 +1447,6 @@ class TrackSearcher:
         isrc_hint: str | None,
         excl: str | None,
     ) -> tuple[dict | None, bool]:
-        if track.get("id") in self._unmeasured_ids:
-            return None, True
         seconds = _whole_seconds(track.get("seconds"))
         saw_network_error = False
         isrc = normalize_isrc(track.get("isrc")) or normalize_isrc(isrc_hint)
@@ -1630,7 +1649,7 @@ class TrackSearcher:
                     had_error = True
 
             decider = self._recording_decider
-            reference = _reference(track, src, track["seconds"] if self._is_measured(track) else 0, isrc=isrc)
+            reference = _reference(track, src, track["seconds"], isrc=isrc)
             # Without the program nothing is linked, so nothing is looked up either.
             plan = await decider.plan(reference) if decider is not None else None
             if plan is None:
@@ -1661,7 +1680,7 @@ class TrackSearcher:
                             bundle_ids.append(saved[0]["id"])
                             seen_sources.add(source)
 
-                if TrackSource.YOUTUBE not in seen_sources and self.allow_youtube and self.yt_dlp and self._is_measured(track):
+                if TrackSource.YOUTUBE not in seen_sources and self.allow_youtube and self.yt_dlp:
                     try:
                         yt_query = f"{track['artist']} {track['title']} Topic"
                         videos = await self._fetch_youtube_candidates(yt_query, 5, mixed=True)
@@ -1680,9 +1699,6 @@ class TrackSearcher:
                         had_error = True
 
         elif src == TrackSource.YOUTUBE:
-            if not self._is_measured(track):
-                self.store.record_resolution(track_id, "single_source")
-                return [track]
             reference = _reference(
                 track, src, track["seconds"], channel=str(track.get("channel") or "").strip() or None, isrc=isrc)
             decider = self._recording_decider
@@ -1920,6 +1936,29 @@ class TrackSearcher:
                 break
         return kept
 
+    def _refresh_track_seconds(
+        self, existing: dict, seconds: int | None, actor: str | None, *, url: str = ""
+    ) -> dict:
+        if seconds is None or seconds == existing["seconds"]:
+            return existing
+        with self.store.transaction():
+            updated = self.store.upsert_track(
+                track_id=existing["id"],
+                source=TrackSource(existing["source"]),
+                artist=existing["artist"],
+                title=existing["title"],
+                seconds=seconds,
+                channel=existing.get("channel") or "",
+                url=existing.get("url") or url,
+                local_path=existing.get("local_path"),
+                tags=existing.get("tags") or [],
+                added_by=existing.get("added_by") or actor,
+                isrc=existing.get("isrc"),
+                album=existing.get("album") or "",
+                release_year=existing.get("release_year"),
+            )
+        return updated or existing
+
     async def search(
         self,
         query: str,
@@ -1941,7 +1980,8 @@ class TrackSearcher:
         q = query.strip()
         if not q:
             return []
-        unanswered = (gaps or Gaps()).unanswered
+        gaps = gaps or Gaps()
+        unanswered = gaps.unanswered
 
         previews: dict[str, dict] = {}
         daily = rotation(previews) if rotation else None
@@ -1960,13 +2000,22 @@ class TrackSearcher:
         if direct_vid and source in ("all", "youtube"):
             existing = self.store.get_track(direct_vid)
             if existing:
+                if existing["seconds"] == _LEGACY_UNMEASURED_SECONDS and allow_live_youtube and self.allow_youtube and self.yt_dlp:
+                    item = await asyncio.to_thread(self._read_page_sync, f"https://www.youtube.com/watch?v={direct_vid}")
+                    existing = self._refresh_track_seconds(existing, _playable_seconds(item.get("duration")), actor)
                 return annotate([existing])
             if allow_live_youtube and self.allow_youtube:
                 found = await self._look_up_youtube(direct_vid, measure=True)
                 if found is None or found.unread:
                     unanswered.add(TrackSource.YOUTUBE)
                 elif found.rows:
-                    return annotate(self._commit_youtube_candidates(found.rows, actor))
+                    row, = found.rows
+                    if _playable_seconds(row["seconds"]) is not None:
+                        return annotate(self._commit_youtube_candidates([row], actor))
+                    gaps.unregistered.append(Unregistered(
+                        TrackSource.YOUTUBE, row["artist"], row["title"],
+                        f"https://www.youtube.com/watch?v={direct_vid}", row["seconds"]))
+                    return []
             if is_explicit_yt_url:
                 return []
 
@@ -1975,15 +2024,26 @@ class TrackSearcher:
         if direct_sp and source in ("all", "spotify"):
             existing = self.store.get_track(direct_sp)
             if existing:
+                if existing["seconds"] == _LEGACY_UNMEASURED_SECONDS and self.allow_live_network and self.has_spotify_credentials():
+                    meta = await asyncio.to_thread(self._verify_spotify_api_sync, direct_sp)
+                    if meta:
+                        committed = self._commit_spotify_candidates([meta], actor)
+                        if committed:
+                            return annotate(committed)
                 return annotate([existing])
             if self.allow_live_network:
                 meta = None
                 if self.has_spotify_credentials():
                     meta = await asyncio.to_thread(self._verify_spotify_api_sync, direct_sp)
+                    if meta is None:
+                        unanswered.add(TrackSource.SPOTIFY)
                 if not meta:
                     meta = await asyncio.to_thread(self._verify_spotify_oembed_sync, direct_sp)
                 if meta is None:
                     unanswered.add(TrackSource.SPOTIFY)
+                elif meta and meta["seconds"] is None:
+                    gaps.unregistered.append(Unregistered(
+                        TrackSource.SPOTIFY, meta["artist"], meta["title"], meta["url"], None))
                 elif meta:
                     committed = self._commit_spotify_candidates([meta], actor)
                     return annotate(committed)
@@ -1996,6 +2056,12 @@ class TrackSearcher:
         if direct_apple and source in ("all", "apple_music"):
             existing = self.store.get_track(f"apple:{direct_apple}")
             if existing:
+                if existing["seconds"] == _LEGACY_UNMEASURED_SECONDS and self.allow_live_network:
+                    meta = await asyncio.to_thread(self._verify_apple_lookup_sync, direct_apple, _safe_country(country))
+                    if meta:
+                        committed = self._commit_apple_candidates([meta], actor)
+                        if committed:
+                            return annotate(committed)
                 return annotate([existing])
             if self.allow_live_network:
                 meta = await asyncio.to_thread(self._verify_apple_lookup_sync, direct_apple, _safe_country(country))
@@ -2012,11 +2078,19 @@ class TrackSearcher:
             sc_id = f"sc:{identity('radio-sc-v1', direct_sc)[:32]}"
             existing = self.store.get_track(sc_id)
             if existing:
+                if existing["seconds"] == _LEGACY_UNMEASURED_SECONDS and self.allow_live_network and self.yt_dlp:
+                    item = await asyncio.to_thread(self._read_page_sync, direct_sc)
+                    existing = self._refresh_track_seconds(
+                        existing, _playable_seconds(item.get("duration")), actor, url=direct_sc,
+                    )
                 return annotate([existing])
             if self.allow_live_network:
-                meta = await asyncio.to_thread(self._verify_soundcloud_oembed_sync, direct_sc)
+                meta = await asyncio.to_thread(self._verify_soundcloud_oembed_sync, direct_sc, measure=True)
                 if meta is None:
                     unanswered.add(TrackSource.SOUNDCLOUD)
+                elif meta and _playable_seconds(meta["seconds"]) is None:
+                    gaps.unregistered.append(Unregistered(
+                        TrackSource.SOUNDCLOUD, meta["artist"], meta["title"], meta["url"], meta["seconds"]))
                 elif meta:
                     with self.store.transaction():
                         saved = self.store.upsert_track(
@@ -2329,7 +2403,6 @@ class TrackSearcher:
                     "url": f"https://music.apple.com/{cc.lower()}/song/{apple_sid}" if apple_sid else "",
                     "store": "Apple Music" if apple_sid else "iTunes",
                     "ref": f"{clean_artist} - {clean_title}",
-                    "duration_measured": True,
                 })
             if out:
                 return out
@@ -2478,7 +2551,7 @@ class TrackSearcher:
                 return [dict(item) for item in cached_sc[1]]
             if not self.allow_live_network:
                 return []
-            meta = await asyncio.to_thread(self._verify_soundcloud_oembed_sync, direct_sc)
+            meta = await asyncio.to_thread(self._verify_soundcloud_oembed_sync, direct_sc, measure=False)
             if meta is None:
                 unanswered.add(TrackSource.SOUNDCLOUD)
                 return []

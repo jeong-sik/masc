@@ -46,8 +46,7 @@ let start () =
   scene, services
 
 let shown songs =
-  `List (List.map (fun (found : Answers.t) ->
-    `List [ words (Track.to_string found.song.place.id); `Bool found.measured ]) songs)
+  `List (List.map (fun (found : Answers.t) -> words (Track.to_string found.song.place.id)) songs)
 
 let one found = shown (Option.to_list found)
 

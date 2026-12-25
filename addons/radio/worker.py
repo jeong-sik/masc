@@ -24,6 +24,7 @@ import sqlite3
 import sys
 import time
 import tomllib
+from typing import assert_never
 
 HERE = Path(__file__).resolve().parent
 if not (HERE / "protocol.py").is_file():
@@ -93,7 +94,8 @@ from shift_log import (
     HOST_LINE_WINDOW, aired_dialogue, host_aircheck, on_air_today, previous_shift_id, reflect,
     report as shift_report, standby_history,
 )
-from search import AutomaticFiles, ComparisonPool, Gaps, TrackSearcher, _probe_duration_sync
+from search import AutomaticFiles, ComparisonPool, Gaps, TrackSearcher, Unregistered, _probe_duration_sync
+from spot_mix import _resolve_ffprobe
 from spotify_bridge import Soloist, SpotifySync
 from stage import CUE_MODES
 from readings import INDEX_NAME as READINGS_INDEX, RefusalReason, load_readings
@@ -352,7 +354,10 @@ TOOL_SPECS = {
         "hear a station substitute. When prefer_auto_sources is enabled, mixed search favors those "
         "candidates within the same rotation and label tier. Playback is never guaranteed. "
         "unanswered names the services that gave no answer, or only part of it. A song missing from tracks "
-        "can still be there. Search again later before you call it unavailable.",
+        "can still be there. Search again later before you call it unavailable. "
+        "unregistered lists songs that were found but cannot play. seconds is null when nobody could read the "
+        "length, and otherwise outside 45 to 900. Search again later, register a YouTube or Spotify link with "
+        "radio_media and its real duration, or use another link.",
         closed({
             "query": {**STR, "maxLength": 1024},
             "compare_with": {**STR, "maxLength": 1024},
@@ -595,7 +600,10 @@ TOOL_SPECS = {
     ),
     "radio_media": (
         "Register existing station media (allowed local images/videos/audio or official YouTube/Apple Music/Spotify links) "
-        "into the SHA-256 content-addressed vault, list assets, or inspect one asset.",
+        "into the SHA-256 content-addressed vault, list assets, or inspect one asset. "
+        "Audio and music links also become tracks. One listed in unregistered cannot play, because nobody could "
+        "read its length. Give a link to radio_search, which can read it, or register it again with its real "
+        "duration in seconds.",
         closed({
             "action": {"type": "string", "enum": ["register", "list", "get"]},
             "title": {**STR, "maxLength": 140},
@@ -837,8 +845,13 @@ class RadioWorker:
             self.store.register_close(self._hub.close)
         return self._hub
 
-    async def _mirror_asset_to_catalog(self, asset: dict, actor: str | None) -> dict | None:
-        """Mirror playable vault audio or external track assets into the shared tracks catalog."""
+    async def _mirror_asset_to_catalog(
+        self, asset: dict, actor: str | None, given: float | None
+    ) -> dict | Unregistered | None:
+        """Mirror playable vault audio or external track assets into the shared tracks catalog.
+
+        `given` is the length that this registration names. The vault keeps that of the first one, which can be none.
+        """
         def _clean_ws(val: object, fallback: str) -> str:
             if not isinstance(val, str):
                 return fallback
@@ -847,7 +860,7 @@ class RadioWorker:
 
         kind = asset.get("kind")
         explicit_artist = asset.get("artist") if isinstance(asset.get("artist"), str) and asset["artist"].strip() else None
-        raw_dur = asset.get("duration")
+        raw_dur = asset["duration"] if asset.get("duration") is not None else given
         explicit_dur: int | None = None
         if type(raw_dur) in (int, float) and math.isfinite(raw_dur) and raw_dur > 0:
             explicit_dur = max(1, min(int(round(float(raw_dur))), 14400))
@@ -862,8 +875,10 @@ class RadioWorker:
                     vault_path = await self.hub.vault.file_path_async(asset["asset_id"])
                     if vault_path is not None:
                         sec = await asyncio.to_thread(_probe_duration_sync, self.search.ffprobe, vault_path)
-                    else:
-                        sec = 180
+                if sec is None and (existing := self.store.get_track(f"vault:{asset['asset_id']}")):
+                    sec = int(existing["seconds"])
+                if sec is None:
+                    return Unregistered(TrackSource.VAULT, artist, title, asset["media_path"], None)
                 return self.store.upsert_track(
                     track_id=f"vault:{asset['asset_id']}",
                     source=TrackSource.VAULT,
@@ -881,7 +896,9 @@ class RadioWorker:
                     explicit_artist or (existing["artist"] if existing else None) or asset.get("creator"),
                     "Station",
                 )
-                sec = explicit_dur if explicit_dur is not None else (int(existing["seconds"]) if existing else 180)
+                sec = explicit_dur if explicit_dur is not None else (int(existing["seconds"]) if existing else None)
+                if sec is None:
+                    return Unregistered(TrackSource.YOUTUBE, artist, title, ext_ref, None)
                 return self.store.upsert_track(
                     track_id=ext_ref,
                     source=TrackSource.YOUTUBE,
@@ -898,7 +915,9 @@ class RadioWorker:
                     explicit_artist or (existing["artist"] if existing else None) or asset.get("creator"),
                     "Station",
                 )
-                sec = explicit_dur if explicit_dur is not None else (int(existing["seconds"]) if existing else 180)
+                sec = explicit_dur if explicit_dur is not None else (int(existing["seconds"]) if existing else None)
+                if sec is None:
+                    return Unregistered(TrackSource.APPLE_MUSIC, artist, title, ext_ref, None)
                 return self.store.upsert_track(
                     track_id=ext_ref,
                     source=TrackSource.APPLE_MUSIC,
@@ -915,7 +934,9 @@ class RadioWorker:
                     explicit_artist or (existing["artist"] if existing else None) or asset.get("creator"),
                     "Station",
                 )
-                sec = explicit_dur if explicit_dur is not None else (int(existing["seconds"]) if existing else 180)
+                sec = explicit_dur if explicit_dur is not None else (int(existing["seconds"]) if existing else None)
+                if sec is None:
+                    return Unregistered(TrackSource.SPOTIFY, artist, title, ext_ref, None)
                 return self.store.upsert_track(
                     track_id=ext_ref,
                     source=TrackSource.SPOTIFY,
@@ -929,6 +950,18 @@ class RadioWorker:
             LOG.warning("Could not mirror asset %s (%s) to tracks catalog: %s", asset.get("asset_id"), kind, exc)
             return None
         return None
+
+    async def _asset_reply(self, asset: dict, actor: str | None, given: float | None = None) -> dict:
+        mirrored = await self._mirror_asset_to_catalog(asset, actor or "operator", given)
+        match mirrored:
+            case None:
+                return {"asset": asset}
+            case Unregistered():
+                return {"asset": asset, **Gaps(unregistered=[mirrored]).reply()}
+            case dict():
+                return {"asset": asset, "track": keeper_track(mirrored)}
+            case _ as unreachable:
+                assert_never(unreachable)
 
     def snapshot(self, args: dict) -> dict:
         fields(args, INPUT_SCHEMA["required"])
@@ -3073,11 +3106,7 @@ class RadioWorker:
                 asset = await self.hub.vault.register_existing_async(
                     actor or "operator", reg_args, allow_any_path=(actor is None), mark_effect=mark_effect,
                 )
-                mirrored = await self._mirror_asset_to_catalog(asset, actor or "operator")
-                out = {"asset": asset}
-                if mirrored is not None:
-                    out["track"] = keeper_track(mirrored)
-                return out
+                return await self._asset_reply(asset, actor, reg_args.get("duration"))
 
             case "radio_generate":
                 gen_args = dict(args)
@@ -3089,11 +3118,7 @@ class RadioWorker:
                     gen_args["channel"] = ch_obj.id
                 self.air._check_host_authority(st, ch_obj, actor, now)
                 asset = await self.hub.vault.generate_async(actor or "operator", gen_args, mark_effect=mark_effect)
-                mirrored = await self._mirror_asset_to_catalog(asset, actor or "operator")
-                out = {"asset": asset}
-                if mirrored is not None:
-                    out["track"] = keeper_track(mirrored)
-                return out
+                return await self._asset_reply(asset, actor)
 
             case "radio_cue":
                 ch_id = slug(require_str(args["channel"], "channel", max_len=64), "channel")
@@ -3813,6 +3838,7 @@ async def run_station(args, sock):
         search = TrackSearcher(
             store,
             music_dir=args.music_dir,
+            ffprobe=_resolve_ffprobe(args.ffmpeg) if args.ffmpeg else None,
             allow_youtube=not args.no_youtube,
             allow_live_network=True,
             spotify_toml=args.spotify_toml or config.spotify_path,

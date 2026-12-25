@@ -50,11 +50,10 @@ type linked = {
 
 val link :
   Radio_store.Database.t -> services -> country:string -> unavailable:Radio_station.Track.t list -> by:string option ->
-  now:(unit -> float) -> measured:bool -> Radio_station.Track.t -> (linked, string) result
+  now:(unit -> float) -> Radio_station.Track.t -> (linked, string) result
 (** Looks for a song of the catalog on the services that it is not linked with yet,
     and links what is the same recording. {!Radio_store.Recordings.due} says when
-    to do it again. [measured] says that a service told the length of the song: by
-    any other length nothing is compared. No [unavailable] video is taken. What the
-    song's own service says of it is written before the others are asked. Not to be
-    called while the station may ask nobody: the song would count as one that no
-    other service has. *)
+    to do it again. No [unavailable] video is taken. What the song's own service
+    says of it is written before the others are asked. Not to be called while the
+    station may ask nobody: the song would count as one that no other service
+    has. *)

@@ -7,7 +7,38 @@ module Screen_change = Screen_change
    proofs/msx_play/MsxPlayLaws.v. *)
 module Play = Msx_play_laws
 
-type key = Msx.key
+(* The function keys the keyboard matrix has: the core's type takes any number.
+   Every printable character is listed, and whether it has a place in the matrix
+   is asked when it is pressed. *)
+type function_number = int
+let all_of_function_number = [ 1; 2; 3; 4; 5 ]
+type printable = char
+let all_of_printable =
+  let first = Char.code '!' and last = Char.code '~' in
+  List.init (last - first + 1) (fun i -> Char.chr (first + i))
+;;
+
+(* The core's type, written out so that [all_of_key] lists every key: a key the
+   core adds does not compile here until it is in this list and has a name in
+   [key_to_string], and [key_of_string] reads that name. *)
+type key = Msx.key =
+  | Up
+  | Down
+  | Left
+  | Right
+  | Space
+  | Trigger_a
+  | Trigger_b
+  | Shift
+  | Ctrl
+  | Graph
+  | Esc
+  | Return
+  | Function of function_number
+  | Char of printable
+  | Backspace
+  | Select
+[@@deriving enumerate]
 
 type sprite = { index : int; x : int; y : int; pattern : int; color : int }
 
@@ -134,37 +165,6 @@ let required_bios_files = List.filter required_bios_file all_of_bios_file
 let main_rom_file = bios_file_name Main_rom
 let bios_file_names = List.map bios_file_name all_of_bios_file
 
-let key_of_string s : (key, string) result =
-  match String.lowercase_ascii s with
-  | "up" -> Ok Msx.Up
-  | "down" -> Ok Msx.Down
-  | "left" -> Ok Msx.Left
-  | "right" -> Ok Msx.Right
-  | "space" -> Ok Msx.Space
-  | "esc" | "escape" -> Ok Msx.Esc
-  | "return" | "enter" -> Ok Msx.Return
-  | "backspace" -> Ok Msx.Backspace
-  | "trigger_a" -> Ok Msx.Trigger_a
-  | "trigger_b" -> Ok Msx.Trigger_b
-  | "shift" -> Ok Msx.Shift
-  | "ctrl" -> Ok Msx.Ctrl
-  | "graph" -> Ok Msx.Graph
-  | "select" -> Ok Msx.Select
-  | "f1" -> Ok (Msx.Function 1)
-  | "f2" -> Ok (Msx.Function 2)
-  | "f3" -> Ok (Msx.Function 3)
-  | "f4" -> Ok (Msx.Function 4)
-  | "f5" -> Ok (Msx.Function 5)
-  | k when String.length k = 1 && Char.code k.[0] > 32 && Char.code k.[0] < 127 ->
-    Ok (Msx.Char k.[0])
-  | k ->
-    Error
-      (Printf.sprintf
-         "unknown key %S: use up, down, left, right, space, esc, return, backspace, \
-          trigger_a, trigger_b, shift, ctrl, graph, select, f1-f5, or one character"
-         k)
-;;
-
 let key_to_string : key -> string = function
   | Msx.Up -> "up"
   | Msx.Down -> "down"
@@ -182,6 +182,30 @@ let key_to_string : key -> string = function
   | Msx.Select -> "select"
   | Msx.Function n -> Printf.sprintf "f%d" n
   | Msx.Char c -> String.make 1 c
+;;
+
+module Key_names = Map.Make (String)
+
+let keys_by_name = Key_names.of_list (List.map (fun key -> key_to_string key, key) all_of_key)
+
+(* A character is said as "one character" in the refusal, not listed. *)
+let named_keys =
+  List.filter (fun name -> String.length name > 1) (List.map key_to_string all_of_key)
+;;
+
+let key_of_string s : (key, string) result =
+  let name =
+    match String.lowercase_ascii s with
+    | "escape" -> key_to_string Esc
+    | "enter" -> key_to_string Return
+    | name -> name
+  in
+  match Key_names.find_opt name keys_by_name with
+  | Some key -> Ok key
+  | None ->
+    Error
+      (Printf.sprintf "unknown key %S: use %s, or one character" name
+         (String.concat ", " named_keys))
 ;;
 
 type sound_clip = { origin : int; first_sample : int; rate : int; pcm : string }

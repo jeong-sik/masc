@@ -372,6 +372,19 @@ let test_moving_calls_declare_progress () =
    | Error error -> fail ("bridge refused the step result: " ^ error.Agent_core.Types.message))
 ;;
 
+let test_a_key_is_read_in_either_case_and_by_its_other_name () =
+  let same said key =
+    check bool (Printf.sprintf "%s presses %s" said key) true
+      (match Msx_lane.key_of_string said, Msx_lane.key_of_string key with
+       | Ok said, Ok key -> said = key
+       | Error _, _ | _, Error _ -> false)
+  in
+  same "Escape" "esc";
+  same "ENTER" "return";
+  same "Trigger_A" "trigger_a";
+  same "A" "a"
+;;
+
 let test_press_validation () =
   with_workspace @@ fun base_path ->
   ignore (boot_machine base_path : Tool_result.result);
@@ -2102,6 +2115,8 @@ let () =
         ; test_case "press writes the ledger" `Quick test_press_ledger
         ; test_case "moving calls declare progress" `Quick test_moving_calls_declare_progress
         ; test_case "Backspace sequence ledger" `Quick test_backspace_sequence_ledger
+        ; test_case "a key is read in either case and by its other name" `Quick
+            test_a_key_is_read_in_either_case_and_by_its_other_name
         ; test_case "press validation" `Quick test_press_validation
         ; test_case "press sequence taps keys in turn" `Quick test_press_sequence
         ; test_case "cartridge inventory" `Quick test_inventory

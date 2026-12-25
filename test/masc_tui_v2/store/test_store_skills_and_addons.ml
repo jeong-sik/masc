@@ -59,7 +59,7 @@ let test_skill_mutation_reference () =
     Alcotest.(check bool) "exact operations keep the selected structured reference" true
       (mutations m beta.reference = exact)) [available; cached Wire_skills.Skill_read_write];
   let alias = cached Wire_skills.Skill_read_write in
-  let edit, _ = Update_actions.execute_slash ~now alias (Slash.Skill (Slash.Skill_edit "compile")) in
+  let edit, _ = Update.execute_slash ~now alias (Slash.Skill (Slash.Skill_edit "compile")) in
   Alcotest.(check bool) "previous read alias cannot open another skill's edit form" true
     (Option.is_none edit.inline_modal);
   expect_none (catalog [beta; surface beta.reference "other-source"]) beta.reference;
@@ -70,7 +70,7 @@ let test_skill_mutation_reference () =
 let test_preset_denial_refresh () =
   let now = Clock.Mono.zero in
   let initial = Model.initial ~auth_session:Rbac.admin_session () in
-  let view, _ = Update_actions.execute_slash ~now initial (Slash.Preset Slash.Preset_list) in
+  let view, _ = Update.execute_slash ~now initial (Slash.Preset Slash.Preset_list) in
   let deny (m : Model.t) = fst (Update.step ~now m
     (Msg.Http_reply {epoch = m.epoch; reply = Msg.Reply_presets
       (Error (Msg.Http_error {status = 403; body = ""; api_error = None}))})) in
@@ -134,7 +134,7 @@ let suites =
               in
               let run_slash m cmd_str =
                 match Slash.parse cmd_str with
-                | Ok p -> Update_actions.execute_slash ~now:t0 m p
+                | Ok p -> Update.execute_slash ~now:t0 m p
                 | Error _ -> Alcotest.fail ("slash parse failed: " ^ cmd_str)
               in
               (* /skill refresh emits Post_skills_refresh *)

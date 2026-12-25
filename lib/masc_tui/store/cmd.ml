@@ -1489,6 +1489,15 @@ let rec flatten_one acc = function
 
 let flatten cmds = List.rev (List.fold_left flatten_one [] cmds)
 
+let reads req cmds =
+  let path = get_request_path req in
+  let reads_it = function
+    | Http_get { req; _ } -> String.equal (get_request_path req) path
+    | _ -> false
+  in
+  List.exists reads_it (flatten cmds)
+[@@warning "-4"] (* only a GET reads *)
+
 let standard_timeout_sec = 12.0
 let heavy_timeout_sec = 30.0
 

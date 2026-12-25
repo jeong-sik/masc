@@ -191,6 +191,14 @@ let open_overlay (m : Model.t) overlay =
   in
   (next, View_fetches.fetches_for_current_view next)
 
+let open_incidents (m : Model.t) =
+  let incidents = m.incidents |> Incidents.reset_view |> Incidents.mark_all_read in
+  open_overlay { m with incidents } Nav.Incidents
+
+let open_settings_at ~target tab (m : Model.t) =
+  let config = m.config |> Config_store.set_target target |> Config_store.set_tab tab in
+  open_overlay { m with config } (Nav.Settings tab)
+
 let open_global_settings ?search_query (m : Model.t) =
   match Rbac_policy.decide_overlay m.auth_session (Nav.Settings Nav.Settings_general_ui) with
   | Rbac.Denied reason -> rbac_denied_nav m reason
@@ -419,12 +427,7 @@ let navigate_menu_target ?(keep_sidebar_focus = false) (m : Model.t)
   | Nav.Menu_settings ->
       if keep_sidebar_focus then (m, []) else open_global_settings m
   | Nav.Menu_incidents ->
-      if keep_sidebar_focus then (m, [])
-      else
-        let incidents =
-          m.incidents |> Incidents.reset_view |> Incidents.mark_all_read
-        in
-        open_overlay { m with incidents } Nav.Incidents
+      if keep_sidebar_focus then (m, []) else open_incidents m
   | Nav.Menu_queue_context ->
       if keep_sidebar_focus then (m, [])
       else open_overlay m (Nav.Queue_context Nav.Drawer_queue)

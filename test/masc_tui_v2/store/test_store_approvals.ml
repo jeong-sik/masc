@@ -293,7 +293,7 @@ let suites =
               let run_slash (m : Model.t) cmd_str =
                 match Slash.parse cmd_str with
                 | Ok p ->
-                    let m_next, cmds = Update_actions.execute_slash ~now:t0 m p in
+                    let m_next, cmds = Update.execute_slash ~now:t0 m p in
                     (m_next, Cmd.flatten cmds)
                 | Error _ -> Alcotest.fail ("slash parse failed: " ^ cmd_str)
               in

@@ -1,4 +1,4 @@
-(** Arms of [Update_actions.execute_slash], one function per
+(** Arms of [Update_slash.execute], one function per
     {!Masc_tui_keymap.Slash.parsed} constructor, named after the constructor in
     lower case. Each function is the right-hand side of its arm as it was: it
     takes [~now] when the arm read it, the model, and what the constructor
@@ -15,9 +15,9 @@
     [Discord_reply], [Attach], [Detach], [Paste_image], [Play], [Page],
     [Clear], [Theme], [Lang], [Score].
 
-    [execute_slash] reaches these arms only after
+    [Update_slash.execute] reaches these arms only after
     [Rbac_policy.decide_slash_parsed] allowed the command. No function here
-    repeats that check, so a caller other than [execute_slash] would skip it.
+    repeats that check, so a caller other than [Update_slash.execute] would skip it.
     Checks made inside the helpers a function calls are untouched.
 
     The module is private to the library: nothing outside [masc_tui_store] can

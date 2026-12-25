@@ -9,6 +9,16 @@ val activate_sidebar_cursor : Model.t -> Model.t * Cmd.t list
 
 val open_overlay : Model.t -> Nav.overlay -> Model.t * Cmd.t list
 
+val open_incidents : Model.t -> Model.t * Cmd.t list
+(** From the top of the list, with every incident marked read. *)
+
+val open_settings_at :
+  target:Masc_tui_protocol.Wire_config.config_target ->
+  Nav.settings_tab ->
+  Model.t ->
+  Model.t * Cmd.t list
+(** The settings of [target]. A search left in the settings stays. *)
+
 val open_global_settings :
   ?search_query:string -> Model.t -> Model.t * Cmd.t list
 

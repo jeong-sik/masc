@@ -773,6 +773,9 @@ val delete_request_path : delete_request -> string
 val delete_request_body : delete_request -> Yojson.Safe.t
 val flatten : t list -> t list
 
+val reads : get_request -> t list -> bool
+(** Whether one of these commands, batches included, reads this already. *)
+
 val standard_timeout_sec : float
 (** Default per-request HTTP timeout ([12.0]s) for lightweight state reads and
     quick mutations. *)

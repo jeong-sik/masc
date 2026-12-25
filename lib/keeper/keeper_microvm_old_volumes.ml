@@ -139,7 +139,16 @@ let older_work ~base_path ~volume ~record ~keeper_here ~users ~claims ~standing_
 
 (* Its name carries the path it was made at. A workspace there may use a volume
    of that name, also a copy that was made anew after this one was left. *)
-let leftover ~base_path ~volume ~kind ~origin_gone ~record ~users =
+let leftover ~base_path ~volume ~kind ~record ~users =
+  let origin_gone =
+    match record with
+    | None -> false
+    | Some { Record.leftovers; _ } ->
+      List.exists
+        (fun { Record.left_volume; origin_gone; _ } ->
+           origin_gone && String.equal left_volume volume)
+        leftovers
+  in
   let workspaces, origin =
     match Record.path_of_volume ~base_path record ~volume with
     | None -> [], [ Origin_unknown ]
@@ -156,45 +165,78 @@ let leftover ~base_path ~volume ~kind ~origin_gone ~record ~users =
   { volume; kind; workspaces; obstacles = origin @ containers users ~volume }
 ;;
 
+(* Every volume [list] judges, with its kind: the ones of the older name, and
+   what the record names. *)
+let on_machine ~keeper_name ~record ~listed =
+  let open Result.Syntax in
+  let* older_work_name = Microvm.work_volume_name ~keeper_name in
+  let+ older_build_name = Microvm.build_volume_name ~keeper_name in
+  let older =
+    if not (mem older_work_name listed)
+    then []
+    else
+      (older_work_name, Older_work)
+      :: (if mem older_build_name listed then [ older_build_name, Older_build ] else [])
+  in
+  let leftovers =
+    match record with
+    | None -> []
+    | Some { Record.leftovers; _ } ->
+      List.filter_map
+        (fun { Record.left_volume = volume; kind; _ } ->
+           if String.equal volume older_work_name || not (mem volume listed)
+           then None
+           else
+             match kind with
+             | Record.Partial_copy -> Some (volume, Partial_copy)
+             | Record.Superseded | Record.Removed_keeper_legacy -> Some (volume, Superseded))
+        leftovers
+  in
+  older @ leftovers
+;;
+
 let list
       ~base_path ~keeper_name ~record ~listed ~keeper_here ~users ~claims ~standing_of_other
   =
   let open Result.Syntax in
-  let* older_work_name = Microvm.work_volume_name ~keeper_name in
-  let+ older_build_name = Microvm.build_volume_name ~keeper_name in
   (* What a record names that came with a copy of another folder is that one's. *)
   let record = Result.map (Record.of_this_folder ~base_path) record in
-  let older =
-    if not (mem older_work_name listed)
-    then []
-    else (
-      let work =
-        older_work ~base_path ~volume:older_work_name ~record ~keeper_here ~users ~claims
-          ~standing_of_other
-      in
-      let build =
-        if mem older_build_name listed
-        then [ { work with volume = older_build_name; kind = Older_build } ]
-        else []
-      in
-      work :: build)
+  let* older_work_name = Microvm.work_volume_name ~keeper_name in
+  let+ volumes =
+    on_machine ~keeper_name ~record:(Result.value ~default:None record) ~listed
   in
-  let leftovers =
-    match record with
-    | Error _ | Ok None -> []
-    | Ok (Some { Record.leftovers; _ } as record) ->
-      List.filter_map
-        (fun { Record.left_volume = volume; kind; origin_gone } ->
-           if String.equal volume older_work_name || not (mem volume listed)
-           then None
-           else (
-             let kind =
-               match kind with
-               | Record.Partial_copy -> Partial_copy
-               | Record.Superseded | Record.Removed_keeper_legacy -> Superseded
-             in
-             Some (leftover ~base_path ~volume ~kind ~origin_gone ~record ~users)))
-        leftovers
+  let work =
+    lazy
+      (older_work ~base_path ~volume:older_work_name ~record ~keeper_here ~users ~claims
+         ~standing_of_other)
   in
-  older @ leftovers
+  List.map
+    (fun (volume, kind) ->
+       match kind with
+       | Older_work -> Lazy.force work
+       | Older_build -> { (Lazy.force work) with volume; kind }
+       | Superseded | Partial_copy ->
+         leftover ~base_path ~volume ~kind ~record:(Result.value ~default:None record) ~users)
+    volumes
+;;
+
+let left_here ~base_path ~keeper_name ~record ~listed =
+  let open Result.Syntax in
+  let record = Record.of_this_folder ~base_path record in
+  let* older_work_name = Microvm.work_volume_name ~keeper_name in
+  let+ volumes = on_machine ~keeper_name ~record ~listed in
+  let left_older_name =
+    (not (used_here record ~volume:older_work_name))
+    && (Record.left_by_removed_keeper record ~volume:older_work_name
+        ||
+        match record with
+        | Some { Record.used = Some _; _ } -> true
+        | Some { Record.used = None; _ } | None -> false)
+  in
+  List.filter_map
+    (fun (volume, kind) ->
+       match kind with
+       | Superseded | Partial_copy -> Some volume
+       | Older_work | Older_build -> if left_older_name then Some volume else None)
+    volumes
 ;;

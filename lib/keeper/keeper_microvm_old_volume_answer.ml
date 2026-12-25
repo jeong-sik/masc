@@ -141,6 +141,19 @@ let listing_to_json ~on_disk { Removal.volumes; unreadable_records; still_marked
     ]
 ;;
 
+let left_volumes_to_json read =
+  match (read : (Removal.left_volumes, string) result) with
+  | Error detail -> `Assoc [ "error", `String detail ]
+  | Ok { Removal.sizes; records_not_read } ->
+    let known = List.filter_map (fun (_, size) -> Result.to_option size) sizes in
+    `Assoc
+      [ "count", `Int (List.length sizes)
+      ; "size_bytes", `Int (List.fold_left ( + ) 0 known)
+      ; "size_unknown", `Int (List.length sizes - List.length known)
+      ; "records_not_read", `Int (List.length records_not_read)
+      ]
+;;
+
 let deletion_to_json outcomes =
   let one (volume, outcome) =
     let name, more =

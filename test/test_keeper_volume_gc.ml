@@ -636,6 +636,7 @@ let periodic_judge ~requests () ~claims_image ~request =
   Ok report
 ;;
 
+let none_left = { Masc.Keeper_microvm_old_volume_removal.sizes = []; records_not_read = [] }
 let not_reached step () = Alcotest.failf "%s ran after a failed step" step
 
 let outcome_name (pass : Periodic.t) =
@@ -652,6 +653,7 @@ let test_a_periodic_pass_only_reports_and_stops_at_the_first_failed_step () =
       ~ready:(fun () -> Ok ())
       ~resolve_claims_image:(fun () -> Ok (Some "masc-test-minimal:image"))
       ~judge:(periodic_judge ~requests)
+      ~left_volumes:(fun () -> failwith "no listing")
   in
   (match pass.Periodic.outcome, !requests with
    | Periodic.Reported answer, [ Gc.Report_only ] ->
@@ -660,41 +662,70 @@ let test_a_periodic_pass_only_reports_and_stops_at_the_first_failed_step () =
        (Answer.reclaim_candidates answer)
    | _ -> Alcotest.failf "expected one report-only judgement, got %s" (outcome_name pass));
   Alcotest.(check (float 0.0)) "the pass carries its time" observed_at pass.Periodic.observed_at;
-  let ended ~ready ~resolve ~judge =
-    outcome_name
-      (Periodic.observe ~now:(fun () -> observed_at) ~ready ~resolve_claims_image:resolve ~judge)
+  Alcotest.(check bool) "left volumes that were not read do not fail the judgement" true
+    (match pass.Periodic.left_volumes with
+     | Some (Error _) -> true
+     | Some (Ok _) | None -> false);
+  let ended ?(left_volumes_read = false) ~ready ~resolve ~judge () =
+    let pass =
+      Periodic.observe ~now:(fun () -> observed_at) ~ready ~resolve_claims_image:resolve ~judge
+        ~left_volumes:(fun () -> Ok none_left)
+    in
+    Alcotest.(check bool) "left volumes need only Apple Container" left_volumes_read
+      (Option.is_some pass.Periodic.left_volumes);
+    outcome_name pass
   in
   let never_judged () ~claims_image:_ ~request:_ = not_reached "the judgement" () in
   Alcotest.(check string) "a host without Apple Container skips before anything else"
     "skipped: no Apple Container"
     (ended ~ready:(fun () -> Error "no Apple Container") ~resolve:(not_reached "the image")
-       ~judge:never_judged);
+       ~judge:never_judged ());
   Alcotest.(check string) "an image that does not resolve fails before the judgement"
     "failed: no pinned image"
-    (ended ~ready:(fun () -> Ok ()) ~resolve:(fun () -> Error "no pinned image")
-       ~judge:never_judged);
+    (ended ~left_volumes_read:true ~ready:(fun () -> Ok ())
+       ~resolve:(fun () -> Error "no pinned image") ~judge:never_judged ());
   Alcotest.(check string) "a failed judgement fails the pass" "failed: volume listing failed"
-    (ended ~ready:(fun () -> Ok ()) ~resolve:(fun () -> Ok None)
-       ~judge:(fun () ~claims_image:_ ~request:_ -> Error "volume listing failed"));
+    (ended ~left_volumes_read:true ~ready:(fun () -> Ok ()) ~resolve:(fun () -> Ok None)
+       ~judge:(fun () ~claims_image:_ ~request:_ -> Error "volume listing failed") ());
   Alcotest.(check string) "a raised step fails the pass"
     ("failed: " ^ Printexc.to_string (Failure "probe crashed"))
     (ended ~ready:(fun () -> failwith "probe crashed") ~resolve:(not_reached "the image")
-       ~judge:never_judged)
+       ~judge:never_judged ())
 ;;
 
 let test_the_periodic_report_the_server_writes () =
   let answer = answer_after ~execute:false in
   List.iter
-    (fun (outcome, written) ->
+    (fun (outcome, left_volumes, written) ->
        Alcotest.(check string) "the pass as written"
          (Yojson.Safe.to_string (`Assoc (("observed_at", `Float observed_at) :: written)))
-         (Yojson.Safe.to_string (Periodic.to_json { Periodic.observed_at; outcome })))
+         (Yojson.Safe.to_string (Periodic.to_json { Periodic.observed_at; outcome; left_volumes })))
     [ ( Periodic.Reported answer
-      , [ "outcome", `String "reported"; "answer", Answer.to_json answer ] )
+      , Some
+          (Ok
+             { Masc.Keeper_microvm_old_volume_removal.sizes =
+                 [ "first", Ok 4096; "second", Error "no answer"; "third", Ok 1024 ]
+             ; records_not_read = [ "bob", "broken" ]
+             })
+      , [ "outcome", `String "reported"
+        ; "answer", Answer.to_json answer
+        ; ( "left_volumes"
+          , `Assoc
+              [ "count", `Int 3
+              ; "size_bytes", `Int 5120
+              ; "size_unknown", `Int 1
+              ; "records_not_read", `Int 1
+              ] )
+        ] )
     ; ( Periodic.Skipped "no Apple Container"
+      , None
       , [ "outcome", `String "skipped"; "reason", `String "no Apple Container" ] )
     ; ( Periodic.Failed "volume listing failed"
-      , [ "outcome", `String "failed"; "reason", `String "volume listing failed" ] )
+      , Some (Error "volume listing failed")
+      , [ "outcome", `String "failed"
+        ; "reason", `String "volume listing failed"
+        ; "left_volumes", `Assoc [ "error", `String "volume listing failed" ]
+        ] )
     ]
 ;;
 

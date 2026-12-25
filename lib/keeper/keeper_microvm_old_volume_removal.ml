@@ -126,6 +126,35 @@ let read ~run ~timeout_sec ~base_path ~image ~keeper_here =
   }
 ;;
 
+type left_volumes =
+  { sizes : (string * (int, string) result) list
+  ; records_not_read : (string * string) list
+  }
+
+let left_volumes ~run ~timeout_sec ~base_path ~on_disk =
+  let open Result.Syntax in
+  let* listed = Probe.list_apple_volumes ~run ~timeout_sec in
+  let* recorded = recorded_keepers ~base_path in
+  let records_not_read, records =
+    List.partition_map
+      (fun keeper_name ->
+         match Record.load ~base_path ~keeper_name with
+         | Error detail -> Either.Left (keeper_name, detail)
+         | Ok record -> Either.Right (keeper_name, record))
+      (List.sort String.compare recorded)
+  in
+  let+ volumes =
+    List.fold_right
+      (fun (keeper_name, record) rest ->
+         let* rest = rest in
+         let+ left = Old.left_here ~base_path ~keeper_name ~record ~listed in
+         left @ rest)
+      records
+      (Ok [])
+  in
+  { sizes = List.map (fun volume -> volume, on_disk volume) volumes; records_not_read }
+;;
+
 type outcome =
   | Deleted
   | Not_listed

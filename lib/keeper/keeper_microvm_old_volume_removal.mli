@@ -37,6 +37,23 @@ val read :
     reads the marker of such a volume. [keeper_here]: whether this workspace has
     a Keeper of that name now. *)
 
+type left_volumes =
+  { sizes : (string * (int, string) result) list
+      (** Every volume a Keeper here left, and how many bytes it takes. *)
+  ; records_not_read : (string * string) list
+      (** Keepers whose record cannot be read, and why. What they left is not
+          among [sizes]. *)
+  }
+
+val left_volumes :
+  run:run ->
+  timeout_sec:float ->
+  base_path:string ->
+  on_disk:(string -> (int, string) result) ->
+  (left_volumes, string) result
+(** {!Keeper_microvm_old_volumes.left_here} for every Keeper this workspace has a
+    record of. Starts no helper and does not need the lock. *)
+
 type outcome =
   | Deleted
   | Not_listed  (** No Keeper here left a volume of that name, or it is gone. *)

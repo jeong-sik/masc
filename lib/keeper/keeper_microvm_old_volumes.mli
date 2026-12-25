@@ -77,3 +77,15 @@ val list :
     [Error] only when [keeper_name] cannot name a volume. A record that cannot be
     read is an obstacle of the volumes of the older name; the leftovers it names
     are not known then. *)
+
+val left_here :
+  base_path:string ->
+  keeper_name:string ->
+  record:Keeper_microvm_volume_record.t option ->
+  listed:string list ->
+  (string list, string) result
+(** Those of {!list} that this workspace's record says its Keeper left. Whether
+    another workspace still uses one is not known without reading it.
+
+    A volume of the older name is not among them while the record names no volume
+    in use: the Keeper may still start on it, or ask about it. *)

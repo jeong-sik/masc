@@ -43,12 +43,6 @@ module Keeper_group_ref : sig
 
   val of_group_name : string option -> t
   (** [Some name] is [Named name]. [None] is [Ungrouped]. *)
-
-  val to_field : t -> string
-  (** ["named:<name>"] for [Named name], ["ungrouped"] for [Ungrouped]. A
-      [KeeperGroup] serves this text as [groupId] and writes it as the field of
-      its global id. The [named:] tag keeps a group literally named
-      ["ungrouped"] apart from the Keepers that declare no group. *)
 end
 
 (** One Board object that implements [Node]. *)

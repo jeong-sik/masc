@@ -7,7 +7,6 @@ module Z = Authz_zone
 
 let dashboard_bridge_rbac_and_sse_matrix () =
   with_installation (fun t ->
-    with_unbound_board @@ fun () ->
     Eio.Switch.run (fun sw ->
       with_unified_router ~t ~sw (fun router ->
       let admin = fresh_browser () in
@@ -1084,7 +1083,6 @@ let dashboard_bridge_live_engine_regressions () =
          sandbox telemetry admits both Admin and Owner and denies unrelated Worker (403). *)
 let unified_rbac_d1_d2_d3_d4_matrix () =
   with_installation (fun t ->
-    with_unbound_board @@ fun () ->
     let previous_fs = Fs_compat.get_fs_opt () in
     Fun.protect
       ~finally:(fun () ->

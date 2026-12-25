@@ -752,16 +752,10 @@ let a_member_reads_what_the_workspace_shares () =
     Fs_compat.set_fs (Eio.Stdenv.fs t.env);
     Masc_test_deps.with_workspace t.base
     @@ fun () ->
-    Fun.protect ~finally:Masc.Board.reset_global_for_test
-    @@ fun () ->
-    Fun.protect ~finally:Masc.Board_dispatch.reset_for_test
-    @@ fun () ->
     Eio.Switch.run (fun sw ->
       let state = Masc.Mcp_server.For_testing.create_state ~base_path:t.base in
       let config = Masc.Mcp_server.workspace_config state in
       ignore (Masc.Workspace.init config ~agent_name:None);
-      Masc.Board.reset_global_for_test ();
-      Masc.Board_dispatch.reset_for_test ();
       let every_name_declared =
         Masc.Recipient_lookup.make (fun candidate ->
           Ok
@@ -1098,16 +1092,10 @@ let a_member_keeper_receives_a_direct_post () =
     Fs_compat.set_fs (Eio.Stdenv.fs t.env);
     Masc_test_deps.with_workspace t.base
     @@ fun () ->
-    Fun.protect ~finally:Masc.Board.reset_global_for_test
-    @@ fun () ->
-    Fun.protect ~finally:Masc.Board_dispatch.reset_for_test
-    @@ fun () ->
     Eio.Switch.run (fun sw ->
       let state = Masc.Mcp_server.For_testing.create_state ~base_path:t.base in
       let config = Masc.Mcp_server.workspace_config state in
       ignore (Masc.Workspace.init config ~agent_name:None);
-      Masc.Board.reset_global_for_test ();
-      Masc.Board_dispatch.reset_for_test ();
       Result.get_ok
         (Masc.Board_dispatch.init_jsonl
            ~base_path:(Env_config_core.base_path ())

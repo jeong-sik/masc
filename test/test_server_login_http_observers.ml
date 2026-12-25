@@ -5,6 +5,19 @@ module Q = Authz_browser_request
 module R = Login_routes
 module Z = Authz_zone
 
+(* A server ends by cancelling its switch. A stream that [f] leaves open then
+   ends with [f], and not when its next frame reaches no socket for 90
+   seconds. *)
+let with_server_switch f =
+  let exception Stopped in
+  try
+    Eio.Switch.run (fun sw ->
+      f sw;
+      Eio.Switch.fail sw Stopped)
+  with
+  | Stopped -> ()
+;;
+
 (* #60566: while the engine starts, [POST /mcp] is answered by the person
    endpoint, whose tools are not the engine's. A client that connected then
    keeps a [subscriptions/listen] stream. When the engine is ready
@@ -292,7 +305,7 @@ let account_observer_events_reach_only_their_readers () =
         | None -> Fs_compat.clear_fs ())
     @@ fun () ->
     Fs_compat.set_fs (Eio.Stdenv.fs t.env);
-    Eio.Switch.run (fun sw ->
+    with_server_switch (fun sw ->
       let clock = Eio.Stdenv.clock t.env in
       let state = Masc.Mcp_server.For_testing.create_state ~base_path:t.base in
       with_unified_router ~t ~sw ~state (fun router ->
@@ -584,12 +597,6 @@ let play_events_sse_binding_revocation_and_expiry () =
     Fs_compat.set_fs (Eio.Stdenv.fs t.env);
     Masc_test_deps.with_workspace t.base
     @@ fun () ->
-    Fun.protect ~finally:Masc.Board.reset_global_for_test
-    @@ fun () ->
-    Fun.protect ~finally:Masc.Board_dispatch.reset_for_test
-    @@ fun () ->
-    Masc.Board.reset_global_for_test ();
-    Masc.Board_dispatch.reset_for_test ();
     Eio.Switch.run (fun sw ->
       let clock = Eio.Stdenv.clock t.env in
       let mono_clock = Eio.Stdenv.mono_clock t.env in
@@ -912,16 +919,7 @@ let hub_keeper_events_reach_only_their_readers () =
     Fs_compat.set_fs (Eio.Stdenv.fs t.env);
     Masc_test_deps.with_workspace t.base
     @@ fun () ->
-    (* The board binds one workspace per process, and every test here has its
-       own installation: release a binding an earlier test left, as the play
-       events test does, and release ours when done. *)
-    Fun.protect ~finally:Masc.Board.reset_global_for_test
-    @@ fun () ->
-    Fun.protect ~finally:Masc.Board_dispatch.reset_for_test
-    @@ fun () ->
-    Masc.Board.reset_global_for_test ();
-    Masc.Board_dispatch.reset_for_test ();
-    Eio.Switch.run (fun sw ->
+    with_server_switch (fun sw ->
       let clock = Eio.Stdenv.clock t.env in
       let mono_clock = Eio.Stdenv.mono_clock t.env in
       let net = Eio.Stdenv.net t.env in

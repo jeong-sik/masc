@@ -21,7 +21,7 @@ type t =
   | Drop_values of at
   | Move_step of { at : at; by : direction }
   | Remove_step of at
-  | New_order of { name : string; call : call }
+  | New_order of { name : string; call : call; limit : int option }
   | Limit_order of { order : string; tokens : int option }
   | Remove_order of { order : string; keepers_to : string option }
   | Put_keepers of { keepers : string list; order : string }
@@ -322,15 +322,16 @@ let for_everybody settings order =
 
 let first_order = "main"
 
-let new_order (settings : Wire_models.t) name spec =
-  Set_order { order = name; steps = [ spec ]; max_context = None }
+let new_order (settings : Wire_models.t) name ~limit spec =
+  Set_order { order = name; steps = [ spec ]; max_context = limit }
   :: (if settings.orders = [] then for_everybody settings name else [])
 
 let plain ~service ({ model; effort } : Wire_model_connections.suggestion) : spec =
   { service; model; effort; thinking = None; accounts = None; request = [] }
 
 let begun_with (settings : Wire_models.t) spec =
-  if settings.orders = [] then new_order settings first_order spec else []
+  if settings.orders = [] then new_order settings first_order ~limit:None spec
+  else []
 
 let put_keepers settings keepers order =
   let moves_default = moves_default settings keepers in
@@ -382,10 +383,10 @@ let changes settings = function
       on_step settings at (fun index specs -> moved index by specs)
   | Remove_step at ->
       on_step settings at (fun index specs -> Some (without index specs))
-  | New_order { name; call } -> (
+  | New_order { name; call; limit } -> (
       match order_named settings name with
       | Some _ -> Error (Order_taken name)
-      | None -> Ok (calling settings call @ new_order settings name call.spec))
+      | None -> Ok (calling settings call @ new_order settings name ~limit call.spec))
   | Limit_order { order; tokens } ->
       let* steps = specs settings (In_order order) in
       Ok [ Set_order { order; steps; max_context = tokens } ]

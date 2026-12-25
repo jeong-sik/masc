@@ -89,6 +89,67 @@ let test_one_model_after_another () =
   Alcotest.(check bool) "and the list is open for the next one" true
     (open_now store = Model (Models_choice.start settings (Add (In_order "main"))))
 
+(* The screen reads the name of a model, how hard it reasons and its context from one
+   line. *)
+let test_a_model_with_its_effort_and_context () =
+  let settings = Fixture.settings in
+  let new_order text = snd (press (letters "n" @ [ enter ] @ letters text @ [ enter ]) (opened settings)) in
+  let order name spec max_context = writes [ Set_order { order = name; steps = [ spec ]; max_context } ] in
+  let sol = plain_spec ~effort:Effort_xhigh "codex" "gpt-6.2-sol" in
+  Alcotest.check sent "both are saved with the model"
+    (order "gpt-6.2-sol" sol (Some 180_000))
+    (new_order "sol xhigh 180k");
+  Alcotest.check sent "in either order" (new_order "sol xhigh 180k") (new_order "sol 180K XHIGH");
+  Alcotest.check sent "an arrow chooses another effort"
+    (order "gpt-6.2-sol" { sol with effort = Some Effort_max } (Some 180_000))
+    (snd
+       (press
+          (letters "n" @ [ enter ] @ letters "sol xhigh 180k" @ [ plain Right; enter ])
+          (opened settings)));
+  let added = letters "+grok-4.7 high" @ [ enter ] in
+  let steps =
+    specs settings "main" @ [ plain_spec ~effort:Effort_high "openrouter" "x-ai/grok-4.7" ]
+  in
+  Alcotest.check sent "an order that stands keeps its limit"
+    (writes [ Set_order { order = "main"; steps; max_context = None } ])
+    (snd (press added (on_order "main" settings)))
+
+let test_a_name_can_end_like_an_effort () =
+  let max : offer =
+    match Fixture.settings.services with
+    | { offers = opus :: _; _ } :: _ -> { opus with model = "claude-max" }
+    | _ -> Alcotest.fail "the fixture's first service has models"
+  in
+  let with_max (s : service) =
+    if String.equal s.name "claude-code" then { s with offers = s.offers @ [ max ] } else s
+  in
+  let settings =
+    { Fixture.settings with services = List.map with_max Fixture.settings.services }
+  in
+  let _, requests = press (letters "+claude max" @ [ enter ]) (on_order "main" settings) in
+  Alcotest.check sent "then it is the name"
+    (writes
+       [
+         Set_order
+           {
+             order = "main";
+             steps = specs settings "main" @ [ plain_spec "claude-code" "claude-max" ];
+             max_context = None;
+           };
+       ])
+    requests
+
+let test_what_a_model_does_not_take_is_not_left_out () =
+  let refused text =
+    let store, requests =
+      press (letters ("+" ^ text) @ [ enter ]) (on_order "main" Fixture.settings)
+    in
+    Alcotest.check sent (text ^ " is not saved without it") [] requests;
+    Alcotest.(check bool) "and the list stays open" true (Option.is_some store.panel)
+  in
+  refused "astra xhigh";
+  refused "astra 100k"
+
 let test_a_job_leaves_the_default_order () =
   let settings = Fixture.settings and job = "workspace_memory_curator" in
   let follows = on (Line (Follows_default job)) settings in
@@ -492,6 +553,9 @@ let () =
         [
           case "a new order" test_a_new_order_takes_the_name_of_its_model;
           case "one model after another" test_one_model_after_another;
+          case "a model with its effort and context" test_a_model_with_its_effort_and_context;
+          case "a name that ends like an effort" test_a_name_can_end_like_an_effort;
+          case "what a model does not take" test_what_a_model_does_not_take_is_not_left_out;
           case "a job" test_a_job_leaves_the_default_order;
           case "a job without a limit" test_a_job_is_first_told_how_long_its_answers_may_be;
           case "the values of a step" test_the_values_of_a_step_go_with_one_key;

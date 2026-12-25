@@ -40,8 +40,9 @@ type t =
   | Drop_values of at  (** The step stops sending request values of its own. *)
   | Move_step of { at : at; by : direction }
   | Remove_step of at
-  | New_order of { name : string; call : call }
-      (** The first one becomes the default, and every Keeper goes by it. *)
+  | New_order of { name : string; call : call; limit : int option }
+      (** The first one becomes the default, and every Keeper goes by it. [limit] is
+          the most context it uses. *)
   | Limit_order of { order : string; tokens : int option }
   | Remove_order of { order : string; keepers_to : string option }
       (** The Keepers that walk it go to [keepers_to], which also becomes the

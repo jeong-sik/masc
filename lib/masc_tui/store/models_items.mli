@@ -46,6 +46,9 @@ type wanted =
       leads : string option;  (** The service whose models go first. *)
     }
 
+val is_named_by : query:string -> service -> string -> bool
+(** Whether the words find this model of the service. *)
+
 val items : Wire_models.t -> wanted -> listings -> query:string -> item list
 (** In this order: what the catalog knows, what servers listed, the accounts
     whose server can be asked, and what was typed. All of the service that leads

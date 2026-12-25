@@ -224,7 +224,7 @@ type last_review = {
   verdict : review_verdict;
 }
 
-type measurement = { measured_criterion : string; content_digest : string }
+type measurement = { measured_criterion : string; content_digest : Agent_core_sha256.t }
 
 type memory = {
   last_measurement : measurement option;
@@ -326,7 +326,8 @@ let rings (row : Goal_event_row.ledger_row) ~fact ~phase ~criterion_revision ~ac
        match memory.last_measurement with
        | Some m when String.equal m.measured_criterion criterion_revision ->
            Agent_core_sha256.(digest_string
-             (Yojson.Safe.to_string (`List [`String phase_digest; `String m.content_digest])) |> to_hex)
+             (Yojson.Safe.to_string
+                (`List [`String phase_digest; `String (to_hex m.content_digest)])) |> to_hex)
        | None | Some _ -> phase_digest)
   ; actor
   }

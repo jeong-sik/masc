@@ -596,9 +596,10 @@ let test_measurement_retains_the_original_turn () = with_workspace (fun config -
     let first = List.nth rows 1 in
     check string "recovered row preserves its original committed ID" pending.Goal_store.event_id first.event_id;
     let proof = Option.get first.measurement_work in
-    check string "recovered revision is independently verifiable"
-      (Goal_event_row.measurement_content_revision ~goal_id ~criterion_revision
-         ~observed_value:"new reading" ~evidence:"note:observed at source") proof.revision))
+    check bool "recovered revision is independently verifiable" true
+      (Agent_core_sha256.equal proof.revision
+         (Goal_event_row.measurement_content_revision ~goal_id ~criterion_revision
+            ~observed_value:"new reading" ~evidence:"note:observed at source"))))
 
 let test_same_observation_while_previous_intent_is_pending () = with_workspace (fun config ->
   let goal_id = create config (Person_client "planner") "Compare committed evidence" in
@@ -619,9 +620,11 @@ let test_same_observation_while_previous_intent_is_pending () = with_workspace (
   let changed = record next_value in
   check bool "repeat of the still-pending content creates no fresh progress" false same.changed_content;
   check bool "changed content earns a new revision" true changed.changed_content;
-  check string "the same content uses the canonical revision"
-    (Goal_event_row.measurement_content_revision ~goal_id ~criterion_revision ~observed_value:"first reading"
-       ~evidence:"note:observed at source") (Goal_measurement.content_revision same.measurement);
+  check bool "the same content uses the canonical revision" true
+    (Agent_core_sha256.equal
+       (Goal_event_row.measurement_content_revision ~goal_id ~criterion_revision
+          ~observed_value:"first reading" ~evidence:"note:observed at source")
+       (Goal_measurement.content_revision same.measurement));
   let measured = ledger_rows config ~goal_id "measured" in
   check int "every observed measurement reaches history" 3 (List.length measured);
   List.iter (fun row ->

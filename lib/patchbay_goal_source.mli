@@ -148,7 +148,7 @@ type last_review = {
 }
 
 (** What the producer carries for one Goal from row to row. *)
-type measurement = { measured_criterion : string; content_digest : string }
+type measurement = { measured_criterion : string; content_digest : Agent_core_sha256.t }
 
 type memory = {
   last_measurement : measurement option;

@@ -18,7 +18,7 @@ type writing_turn = {
 }
 type measurement_work = {
   origin : writing_turn;
-  revision : string;
+  revision : Agent_core_sha256.t;
   changed_content : bool;
 }
 
@@ -106,7 +106,8 @@ val measurement_work_of_payload : Yojson.Safe.t -> (measurement_work option, str
     measurement has no recorded originating turn. *)
 
 val measurement_content_revision :
-  goal_id:string -> criterion_revision:string -> observed_value:string -> evidence:string -> string
+  goal_id:string -> criterion_revision:string -> observed_value:string -> evidence:string ->
+  Agent_core_sha256.t
 (** Content identity shared by the writer and ledger consumers; recorded time and row identity are excluded. *)
 
 val measurement_evidence_reference : string -> (string, string) result

@@ -22,7 +22,7 @@ module Measurement : sig
     goal_id : string;
     keeper : string;
     turn : Shared_types.Turn_ref.t;
-    revision : string;
+    revision : Agent_core_sha256.t;
     prior_roots : causal_root list;
     store_revision : int;
   }

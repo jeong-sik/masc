@@ -9,7 +9,7 @@ type writing_turn = {
 }
 type measurement_work = {
   origin : writing_turn;
-  revision : string;
+  revision : Agent_core_sha256.t;
   changed_content : bool;
 }
 
@@ -21,7 +21,7 @@ type caller =
 let measurement_content_revision ~goal_id ~criterion_revision ~observed_value ~evidence =
   let content = `List (List.map (fun s -> `String s)
       [goal_id; criterion_revision; observed_value; evidence]) in
-  Agent_core_sha256.(digest_string (Yojson.Safe.to_string content) |> to_hex)
+  Agent_core_sha256.digest_string (Yojson.Safe.to_string content)
 
 (* Evidence the verification store can read: its reference classifier, plus
    the artifact path check its snapshotter applies (an [artifact:] path that
@@ -225,7 +225,8 @@ let phase_changed ~(previous : Goal_document.goal) (goal : Goal_document.goal) c
 let measurement_work_to_yojson work =
   `Assoc ["keeper", `String work.origin.keeper; "turn", Ids.Turn_ref.to_yojson work.origin.turn;
           "prior_roots", Patchbay_causes.roots_to_yojson work.origin.prior_roots;
-          "content_revision", `String work.revision; "changed_content", `Bool work.changed_content]
+          "content_revision", `String (Agent_core_sha256.to_hex work.revision);
+          "changed_content", `Bool work.changed_content]
 
 type measurement_commit = {
   criterion_revision : string;
@@ -373,7 +374,7 @@ let measurement_work_of_payload payload =
   | [] -> Ok None
   | [`Assoc fields] ->
     (match List.sort (fun (a, _) (b, _) -> String.compare a b) fields with
-     | ["changed_content", `Bool changed_content; "content_revision", `String revision;
+     | ["changed_content", `Bool changed_content; "content_revision", `String recorded;
         "keeper", `String keeper; "prior_roots", raw_roots; "turn", raw_turn] ->
        let* actor = caller_of_payload payload in
        (match actor with
@@ -384,8 +385,8 @@ let measurement_work_of_payload payload =
           let* criterion_revision = text_field payload "criterion_revision" in
           let* observed_value = text_field payload "observed_value" in
           let* evidence = text_field payload "evidence" in
-          let observed = measurement_content_revision ~goal_id ~criterion_revision ~observed_value ~evidence in
-          if String.equal revision observed then
+          let revision = measurement_content_revision ~goal_id ~criterion_revision ~observed_value ~evidence in
+          if String.equal recorded (Agent_core_sha256.to_hex revision) then
             Ok (Some { origin={keeper;turn;prior_roots}; revision; changed_content })
           else Error "measurement turn evidence conflicts with its business revision"
         | Keeper _ | Person _ | Service _ -> Error "measured turn producer differs from its authenticated caller")

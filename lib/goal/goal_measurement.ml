@@ -193,7 +193,8 @@ let resolve_work config (witnesses : Patchbay_causes.Measurement.t list) =
           | (Other_goal_write | Measurement_write _),false -> add acc w (Proven M.Aborted)
           | Measurement_write {work=Some work;_},true
             when String.equal row.goal_id w.goal_id && String.equal work.origin.keeper w.keeper
-                 && Ids.Turn_ref.equal work.origin.turn w.turn && String.equal work.revision w.revision
+                 && Ids.Turn_ref.equal work.origin.turn w.turn
+                 && Agent_core_sha256.equal work.revision w.revision
                  && work.origin.prior_roots=w.prior_roots && work.changed_content -> add acc w (Proven M.Recorded)
           | (Measurement_write _ | Other_goal_write | Supporting_row),true ->
               add acc w (Conflict_in_history ("conflicting Goal work receipt " ^ row.event_id))) answers direct in
@@ -321,7 +322,8 @@ let record ?observe_commit config ~goal_id ~criterion_revision ~observed_value ~
                 observed_value; evidence; actor = actor_name; recorded_at = Masc_domain.now_iso () } in
               let changed_content = match latest previous goal with
                 | None -> true
-                | Some row -> not (String.equal (content_revision row) (content_revision item)) in
+                | Some row ->
+                    not (Agent_core_sha256.equal (content_revision row) (content_revision item)) in
               Ok (goal, Ok (item, changed_content, state.version + 1)))
     with
     | Ok (goal_at_recording, Ok (measurement, changed_content, _)) ->

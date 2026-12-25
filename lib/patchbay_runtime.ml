@@ -195,7 +195,7 @@ let dispatch_tool_envelope ~config envelope =
 let observe_lane_tool_success observer_id ~config ~keeper_name ~tool_name content =
   match Json_util.assoc_member_opt "patchbay_subject" content with
   | Some (`String subject)
-    when String_util.is_lowercase_sha256_hex subject ->
+    when Result.is_ok (Agent_core_sha256.of_hex subject) ->
       let attempt =
         match Json_util.assoc_member_opt "patchbay_retry" content with
         | Some (`Bool true) -> Patchbay_routing.next_event_id ~prefix:"act"

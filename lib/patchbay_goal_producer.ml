@@ -104,7 +104,8 @@ let memory_to_yojson ({ outside_move; last_review; last_measurement } : Source.m
   let observation = match last_measurement with
     | None -> []
     | Some m -> [Field.last_measurement, `Assoc
-        [Field.criterion_revision, `String m.measured_criterion; Field.content_digest, `String m.content_digest]] in
+        [Field.criterion_revision, `String m.measured_criterion;
+         Field.content_digest, `String (Agent_core_sha256.to_hex m.content_digest)]] in
   `Assoc
     ([
       (Field.outside_move, nullable (fun event_id -> `String event_id) outside_move);
@@ -156,6 +157,14 @@ let ledger_string ~what ~valid : Yojson.Safe.t -> (string, string) result = func
   | `String _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `List _ | `Assoc _ ->
       Error (what ^ " is not a value the Goal ledger writes")
 
+let ledger_digest ~what : Yojson.Safe.t -> (Agent_core_sha256.t, string) result =
+  let refused = what ^ " is not a value the Goal ledger writes" in
+  function
+  | `String text ->
+      Agent_core_sha256.of_hex text
+      |> Result.map_error (fun (_ : Agent_core_sha256.hex_error) -> refused)
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `List _ | `Assoc _ -> Error refused
+
 let nullable_of of_yojson : Yojson.Safe.t -> ('a option, string) result = function
   | `Null -> Ok None
   | json -> Result.map Option.some (of_yojson json)
@@ -194,7 +203,7 @@ let memory_of_yojson json =
             let* measured_criterion = Result.bind (field Field.criterion_revision)
                 (ledger_string ~what:Field.criterion_revision ~valid:Goal_event_row.is_text_value) in
             let* content_digest = Result.bind (field Field.content_digest)
-                (ledger_string ~what:Field.content_digest ~valid:String_util.is_lowercase_sha256_hex) in
+                (ledger_digest ~what:Field.content_digest) in
             Ok (Some {Source.measured_criterion; content_digest}, [Field.last_measurement]))
   in
   object_with ~what:"a Goal's entry"

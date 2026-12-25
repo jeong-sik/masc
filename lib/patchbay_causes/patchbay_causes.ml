@@ -63,20 +63,28 @@ module Measurement = struct
   type resolution = Recorded | Aborted
   type t = {
     measurement_id : string; goal_id : string; keeper : string;
-    turn : Shared_types.Turn_ref.t; revision : string; prior_roots : causal_root list; store_revision : int;
+    turn : Shared_types.Turn_ref.t; revision : Agent_core_sha256.t; prior_roots : causal_root list;
+    store_revision : int;
   }
   let to_yojson w =
     `Assoc ["measurement_id", `String w.measurement_id; "goal_id", `String w.goal_id;
-            "keeper", `String w.keeper; "turn", Shared_types.Turn_ref.to_yojson w.turn; "revision", `String w.revision;
+            "keeper", `String w.keeper; "turn", Shared_types.Turn_ref.to_yojson w.turn;
+            "revision", `String (Agent_core_sha256.to_hex w.revision);
             "prior_roots", roots_to_yojson w.prior_roots; "store_revision", `Int w.store_revision]
-  let of_yojson = function
+  let of_yojson =
+    let invalid = "invalid pending Goal measurement witness" in
+    function
     | `Assoc members ->
       (match List.sort (fun (a,_) (b,_) -> String.compare a b) members with
        | ["goal_id",`String goal_id; "keeper",`String keeper; "measurement_id",`String measurement_id;
           "prior_roots",raw_roots; "revision",`String revision; "store_revision",`Int store_revision; "turn",raw_turn]
-         when store_revision > 0 && List.for_all text [goal_id;keeper;measurement_id;revision] ->
-         Result.bind (roots_of_yojson raw_roots) (fun prior_roots ->
-           Result.map (fun turn -> {measurement_id;goal_id;keeper;turn;revision;prior_roots;store_revision}) (Shared_types.Turn_ref.of_yojson raw_turn))
-       | _ -> Error "invalid pending Goal measurement witness")
+         when store_revision > 0 && List.for_all text [goal_id;keeper;measurement_id] ->
+         let ( let* ) = Result.bind in
+         let* revision = Agent_core_sha256.of_hex revision
+           |> Result.map_error (fun (_ : Agent_core_sha256.hex_error) -> invalid) in
+         let* prior_roots = roots_of_yojson raw_roots in
+         let* turn = Shared_types.Turn_ref.of_yojson raw_turn in
+         Ok {measurement_id;goal_id;keeper;turn;revision;prior_roots;store_revision}
+       | _ -> Error invalid)
     | _ -> Error "expected a Goal measurement witness object"
 end

@@ -91,7 +91,7 @@ val resolve_work : Workspace_utils.config -> Patchbay_causes.Measurement.t list 
 val set_turn_capture : (keeper:string -> Goal_event_row.writing_turn option) -> unit
 (** Resolve the authenticated Keeper against the invocation currently writing. *)
 
-val content_revision : t -> string
+val content_revision : t -> Agent_core_sha256.t
 (** Digest of the Goal, criterion revision, observed value and evidence. *)
 
 val record :

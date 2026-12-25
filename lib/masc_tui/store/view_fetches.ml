@@ -824,11 +824,7 @@ let keeper_tab_fetches ~force ~name ~tab (m : Model.t) =
       |> add_if
            (needs_fetch ~force m.knowledge.board)
            (Cmd.Get_board_feed
-              {
-                filter = Knowledge_board_store.board_filter m.knowledge;
-                limit = Some 50;
-                offset = None;
-              })
+              { filter = Knowledge_board_store.board_filter m.knowledge })
       |> shop_receipt_reqs ~force ~name m
       |> wardrobe_reqs ~force ~name m
       |> add_if sandbox_needed (Cmd.Get_keeper_sandbox { keeper = name })
@@ -1096,11 +1092,7 @@ let fetches_for_workspace ~force (m : Model.t) =
       |> add_if
            (needs_fetch ~force m.knowledge.board)
            (Cmd.Get_board_feed
-              {
-                filter = Knowledge_board_store.board_filter m.knowledge;
-                limit = Some 30;
-                offset = None;
-              })
+              { filter = Knowledge_board_store.board_filter m.knowledge })
       |> add_if
            (needs_fetch ~force m.knowledge.world_memory)
            Cmd.Get_world_memory
@@ -1221,18 +1213,14 @@ let fetches_for_workspace ~force (m : Model.t) =
                 if thread_matches then []
                 else
                   [
-                    Cmd.Get_board_thread { post_id; comment_limit = Some 100 };
+                    Cmd.Get_board_thread { post_id };
                   ]
           in
           ([]
           |> add_if
                (needs_fetch ~force m.knowledge.board)
                (Cmd.Get_board_feed
-                  {
-                    filter = Knowledge_board_store.board_filter m.knowledge;
-                    limit = Some 50;
-                    offset = None;
-                  })
+                  { filter = Knowledge_board_store.board_filter m.knowledge })
           |> add_if
                (needs_fetch ~force m.knowledge.board_hearths)
                Cmd.Get_board_hearths)

@@ -10,10 +10,11 @@ val board : bp:Masc_tui_ui.Layout.breakpoint -> Rect.t -> Model.t -> Pane_split.
 type board_feed = {
   hearths : Rect.t;  (** Empty, like [rule], in a short card. *)
   rule : Rect.t;
+  unread : Rect.t;  (** Empty when the server read the whole Board. *)
   posts : Rect.t;
 }
 
-val board_feed : Rect.t -> board_feed
+val board_feed : Rect.t -> Knowledge_state.t -> board_feed
 (** What stands inside the card of the posts, from the top down. *)
 
 val memory : bp:Masc_tui_ui.Layout.breakpoint -> Rect.t -> Model.t -> Pane_split.t

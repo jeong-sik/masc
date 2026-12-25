@@ -285,11 +285,6 @@ val karma_event_to_yojson : karma_event -> Yojson.Safe.t
     [{recipient, voter, target_kind, target_id, delta, ts, ts_iso}].
     [ts_iso] is RFC-3339 UTC (["YYYY-MM-DDTHH:MM:SSZ"]). *)
 
-val get_agent_karma : store -> agent_name:string -> int
-(** Returns the karma projection for [agent_name] from the same
-    ledger-backed totals used by {!get_all_karma}.  Self-upvotes are
-    excluded. *)
-
 val get_all_karma : store -> (string * int) list
 (** Returns [(agent_name, total_peer_upvotes)] for every author in
     the store by replaying the karma ledger.  Memoised in

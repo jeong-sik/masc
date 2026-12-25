@@ -195,9 +195,9 @@ val judge_named_keeper
   -> (unit, refusal) result
 
 (** The {!caller} for the person a stored record names by user id, such as the
-    one who made a schedule: what the record asks for is judged by what that
-    person may do now. {!Unresolved_turn} when [id] is not a user id; one that
-    names nobody is refused like a person who does not act. *)
+    one who made a schedule or owns a patch: what the record asks for is judged
+    by what that person may do now. {!Unresolved_turn} when [id] is not a user
+    id; one that names nobody is refused like a person who does not act. *)
 val caller_of_person : string -> caller
 
 (** Resolve the {!caller} representing a running turn of the Keeper whose

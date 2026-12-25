@@ -98,6 +98,28 @@ when = "any"
 exclude_actor = false
 |}
 
+(* A patch that has the installation read again when a task is made. [belongs]
+   is the lines that say whose patch it is. *)
+let refresh_on_creation belongs = Printf.sprintf {|[patch]
+name = "Refresh chain"
+description = ""
+enabled = true
+%s
+
+[[cables]]
+id = "created-refreshes"
+from = "domain:tasks.out.task_created"
+to = "addon:desk/composer.in.refresh"
+wake = "now"
+exclude_actor = false
+|} belongs
+let the_operators = "operator_authority = true"
+let a_persons user =
+  Printf.sprintf "operator_authority = false\nowner = %S" (Authz_types.User_id.to_string user)
+let nobodys = "operator_authority = false"
+let write_refresh_patch ~root patch_id belongs =
+  write (Filename.concat root (".masc/config/patches/" ^ patch_id ^ ".toml")) (refresh_on_creation belongs)
+
 (* The worker: the arguments of every action it ran, newest first, and a
    barrier its action waits on. *)
 type worker = { calls : Yojson.Safe.t list ref; barrier : unit Eio.Promise.t option ref;
@@ -186,6 +208,10 @@ let submitted ~task ~revision : Patchbay_signal.trigger_envelope =
   ; fact = Patchbay_signal.Task_submitted
   ; refs = [ { Patchbay_first_class.kind = Patchbay_first_class.Task_ref; id = task; revision_digest = revision } ]
   ; actor = Some "submitter" }
+
+let created ~task : Patchbay_signal.trigger_envelope =
+  { (submitted ~task ~revision:"rev-1") with
+    event_id = "ev-created-" ^ task; fact = Patchbay_signal.Task_created }
 
 (* Routes the submission and returns the request id of the one act it fired. *)
 let fire config envelope =
@@ -739,10 +765,12 @@ let provision_owner_connection accounts ~root ~keeper ~key =
         | _ -> fail "owner provisioning route did not return HTTP" in
       check int "the owner's authenticated POST provisioned the exact connection" 200 status))
 
-let with_person_connection ?(operator_keepers=[]) ~keeper ~personal_key root f =
+let with_person_connection ?(operator_keepers=[]) ?(prepare = fun (_ : Masc_test_rbac_fixture.t) -> ())
+    ~keeper ~personal_key root f =
   Masc_test_rbac_fixture.with_fixture ~base_path:root ~operator_keepers (fun accounts ->
     Masc_test_rbac_fixture.create_person_keeper accounts ~owner:accounts.worker_user_id
       ~keeper_id:"webhook-owner" ~engine_name:keeper;
+    prepare accounts;
     install_secret root "different installation fixture key";
     provision_owner_connection accounts ~root ~keeper ~key:personal_key;
     f ())
@@ -867,6 +895,41 @@ let test_person_keeper_uses_only_its_bound_connection () =
       check bool "the submitted task's actor was a different principal" true
         (envelope.actor <> Some keeper)))
 
+(* What each patch's refresh cable made of [event], from the passage record. *)
+let refreshes config (event : Patchbay_signal.trigger_envelope) patch_ids =
+  List.map (fun patch_id ->
+    let lines =
+      Patchbay_passage_store.cable_lines ~masc_root:(Workspace.masc_dir config) ~now:(Time_compat.now ())
+        ~patch_id ~cable_id:"created-refreshes" ~limit:8 |> unwrap in
+    let answers = List.filter_map (fun (line : Patchbay_passage.t) ->
+      if String.equal line.envelope.event_id event.event_id then Some line.outcome else None) lines.newest in
+    patch_id, match answers with
+      | [ Patchbay_passage.Delivered _ ] -> "read again"
+      | [ Patchbay_passage.Refused _ ] -> "refused"
+      | [ Patchbay_passage.Already_held _ | Patchbay_passage.Not_delivered _ ] | [] | _ :: _ :: _ ->
+        failf "%s has no one answer for the event" patch_id) patch_ids
+
+(* An installation that holds the connection of a person's Keeper is that
+   person's. The same event reaches it through every patch below. *)
+let test_a_persons_patch_has_their_own_keepers_add_on_read_again () =
+  let keeper = "refreshed-person" in
+  let declaration ~enabled = webhook_declaration ~keeper ~enabled () in
+  let with_workspace root f =
+    with_person_connection ~keeper ~personal_key:"isolated person-only fixture key" root f
+      ~prepare:(fun accounts ->
+        write_refresh_patch ~root "own" (a_persons accounts.worker_user_id);
+        write_refresh_patch ~root "neighbours" (a_persons accounts.admin_user_id);
+        write_refresh_patch ~root "operators" the_operators;
+        write_refresh_patch ~root "shared" nobodys) in
+  with_webhook ~declaration ~with_workspace (fun ~clock ~config ~config_root:_ ~worker ~declare:_ ->
+    let read = !(worker.observations) in
+    let event = created ~task:"task-11" in
+    ignore (emit ~config event);
+    check (list (pair string string)) "only the owner's patch has it read again"
+      [ "own", "read again"; "neighbours", "refused"; "operators", "refused"; "shared", "refused" ]
+      (refreshes config event [ "own"; "neighbours"; "operators"; "shared" ]);
+    await clock (fun () -> !(worker.observations) > read))
+
 (* The reason an aborted request's receipt closed with. *)
 let aborted_reason config request_id =
   match AC.read_receipt ~masc_dir:(Workspace.masc_dir config) ~request_id |> unwrap with
@@ -971,6 +1034,9 @@ let () =
             test_with_no_live_worker_nothing_is_sent_and_no_receipt_is_written
         ; test_case "a receipt whose instance records were removed does not close as never reached" `Quick
             test_a_receipt_whose_instance_records_were_removed_does_not_close_as_never_reached ] )
+    ; ( "in.refresh",
+        [ test_case "a person's patch has their own Keeper's add-on read again" `Quick
+            test_a_persons_patch_has_their_own_keepers_add_on_read_again ] )
     ; ( "webhook delivery",
         [ test_case "a signed Act POST and its settled receipt survive lost notification" `Quick
             test_webhook_confirmed_recovery

@@ -53,15 +53,6 @@ let config_root_of (config : Workspace.config) =
 let broadcast_patchbay_updated ~effect_count:_ =
   Workspace_dataset_event.announce Workspace_dataset_event.Patchbay
 
-(* An operator's patch refreshes the add-ons an operator Keeper's turn may
-   read: the operator's own, and a person's whose Keeper its owner shares. Any
-   patch may hold a refresh cable, so another patch refreshes the shared ones
-   only. *)
-let caller_of_patch = function
-  | Patchbay_toml.Operator_authority -> Keeper_access.Operator_keeper_turn
-  | Patchbay_toml.Owned (_ : Patchbay_toml.Owner.t) | Patchbay_toml.Shared ->
-      Keeper_access.Unresolved_turn
-
 let trigger_addon_refresh ~(config : Workspace.config) ~authority ~run_id
     ~installation_id ~cable_id : Patchbay_passage.outcome =
   try
@@ -82,7 +73,7 @@ let trigger_addon_refresh ~(config : Workspace.config) ~authority ~run_id
               match
                 Lane_addon_runtime.dispatch ~caller:"patchbay_runtime"
                   ~access:Lane_addon_sources.Operator_configuration
-                  ~keeper_caller:(caller_of_patch authority) ~config
+                  ~keeper_caller:(Patchbay_caller.acts_as authority) ~config
                   ~operation:Lane_addon_operation.Observe
                   (`Assoc [ ("instance_id", `String instance_id) ])
               with

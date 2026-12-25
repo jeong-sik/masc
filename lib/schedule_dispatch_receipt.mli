@@ -90,9 +90,6 @@ val dispatch_receipt_of_detail :
 
 val dispatch_receipt_to_yojson : dispatch_receipt -> Yojson.Safe.t
 
-val keeper_wake_occurrence_status_to_string :
-  keeper_wake_occurrence_status -> string
-
 val keeper_wake_reaction_ledger_status_json_fields :
   keeper_wake_reaction_ledger_status option -> (string * Yojson.Safe.t) list
 

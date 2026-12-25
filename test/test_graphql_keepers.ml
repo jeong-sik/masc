@@ -931,7 +931,7 @@ let test_other_roots_execute_on_the_pool () =
   let roots =
     [ "patchbay { patches { id revision authority { __typename editable } } templates { templateId } }"
     ; "laneAddons { __typename ... on LaneAddonsSnapshot { instances { instanceId } rows { rowId } } }"
-    ; "scheduledAutomation { __typename ... on ScheduledAutomationPage { requestCount runnerStatus } }"
+    ; "scheduledAutomation { __typename ... on ScheduledAutomationPage { requestCount } }"
     ; "worldMemory { state indexCount claims { claimId claim facets proposals { keeperId } } writers { errorCount } }"
     ; "runtimeResolved { runtimes { runtimeId credentialState } lanes { laneId runtimeIds } exactLanes { __typename } assignments { keeper resolved { __typename } } }"
     ]

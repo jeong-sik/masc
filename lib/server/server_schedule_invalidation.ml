@@ -1,19 +1,11 @@
-let notice_count = Atomic.make 0
-let notices () = Atomic.get notice_count
-
 (* The workspace invalidation worker coalesces per base path and names the
    one it drained; the observers it tells are the process's. *)
 let publish ~base_path:_ = Sse.broadcast_to_sse_observers ~about:Sse_about.Workspace Schedule_invalidation_event.json
 
 (* The store callback only records work and wakes a switch-owned worker.
    Fanout and disconnect hooks may yield, so they must not run on a schedule
-   mutation's completion path. A change is counted when it is published,
-   since a reader can read the list only after that. *)
+   mutation's completion path. *)
 let start ~sw ~mono_clock =
-  let publish ~base_path =
-    Atomic.incr notice_count;
-    publish ~base_path
-  in
   let enqueue = Server_workspace_invalidation.start ~sw ~mono_clock ~publish in
   Schedule_store.install_change_observer enqueue;
   Eio.Switch.on_release sw (fun () ->
@@ -21,10 +13,9 @@ let start ~sw ~mono_clock =
       ~current:enqueue ~replacement:(fun ~base_path:_ -> ())))
 ;;
 
-(* The runner's own changes are not store writes: its status and holds live
-   in memory. It runs on its own fiber, so it publishes directly. *)
+(* The runner's holds are not store writes: they live in memory. It runs on
+   its own fiber, so it publishes directly. *)
 let announce ~base_path =
-  Atomic.incr notice_count;
   try publish ~base_path with
   | Eio.Cancel.Cancelled _ as e -> raise e
   | exn ->

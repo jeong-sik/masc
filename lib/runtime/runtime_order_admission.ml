@@ -94,21 +94,29 @@ let described (config : config) (step : order_step) =
   |> Fun.flip Option.bind (fun service -> described_model service step.model)
 ;;
 
+(* The catalog says the window of a model by its other names too. An account asks
+   for the model by the one the step has, so its call can still come to none. *)
+let window_is_known ~snapshot (config : config) (calls : calls) (step : order_step) =
+  let stated =
+    Option.bind (described config step) (fun (model : service_model) -> model.spec.max_context)
+  in
+  (Option.is_some stated
+   || Option.is_some
+        (Catalog.max_context snapshot ~accounts:config.providers step.service ~model:step.model))
+  && List.for_all (fun (_, (call : Validation.call)) -> Option.is_some call.window) calls
+;;
+
 let step_faults ~snapshot config ~knows ~unmade calls (step : order_step)
   : Refusal.step_fault list
   =
   if not (knows step.service)
   then [ Unknown_service ]
-  else (
-    match
-      ( Option.bind (described config step) (fun (model : service_model) -> model.spec.max_context)
-      , Catalog.max_context snapshot step.service ~model:step.model )
-    with
-    | None, None -> [ Unknown_window ]
-    | Some _, (Some _ | None) | None, Some _ ->
-      List.filter_map
-        Fun.id
-        [ window_fault calls; thinking_fault ~snapshot config ~unmade calls step ])
+  else if not (window_is_known ~snapshot config calls step)
+  then [ Unknown_window ]
+  else
+    List.filter_map
+      Fun.id
+      [ window_fault calls; thinking_fault ~snapshot config ~unmade calls step ]
 ;;
 
 type verdict =
@@ -149,16 +157,9 @@ let knows_service config service =
   knows ~snapshot:(Llm_provider.Catalog_snapshot.current ()) config service
 ;;
 
-(* The catalog says the window of a model by its other names too. The account
-   asks for it by the one name, so its call can still come to no window. *)
-let faults_at_account config provider (call : Validation.call) step =
+let faults_at_account config provider call step =
   let snapshot = Llm_provider.Catalog_snapshot.current () in
-  let faults =
-    step_faults ~snapshot config ~knows:(knows ~snapshot config) ~unmade:[] [ provider, call ] step
-  in
-  match faults, call.window with
-  | [], None -> [ Refusal.Unknown_window ]
-  | [], Some (_ : int) | _ :: _, (Some _ | None) -> faults
+  step_faults ~snapshot config ~knows:(knows ~snapshot config) ~unmade:[] [ provider, call ] step
 ;;
 
 let judged_steps ~snapshot ~dropped (config : config) (runtimes : Runtime_instance.t list) =

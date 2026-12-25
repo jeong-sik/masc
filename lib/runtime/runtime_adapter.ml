@@ -1144,32 +1144,11 @@ let resolve_model ~declarations ~declaration ~base_url (provider : Runtime_schem
     (spec : Runtime_schema.model_spec) =
   let open Result.Syntax in
   let* kind = provider_kind_for_http_provider ?declaration provider in
-  (* Vertex AI serves the canonical Gemini model catalog without duplicating
-     [serves_bare_models] onto a second [models.toml] provider row. When a
-     [vertex-gemini] provider omits [catalog-provider] and has no matching
-     provider row of its own, resolve capabilities against the canonical
-     ["gemini"] provider row so Gemini 3 models inherit
-     [Gemini_explicit_cached_content] while Gemini 4 rows keep
-     [No_prompt_cache_wire]. *)
-  let capability_provider_id =
-    match provider.api_format, declaration, provider.catalog_provider with
-    | Runtime_schema.Vertex_gemini_api, None, None -> "gemini"
-    | Runtime_schema.Vertex_gemini_api, (Some _ | None), (Some _ | None)
-    | ( ( Runtime_schema.Messages_api
-        | Runtime_schema.Chat_completions_api
-        | Runtime_schema.Ollama_api
-        | Runtime_schema.Gemini_api
-        | Runtime_schema.Codex_app_server_runtime
-        | Runtime_schema.Claude_code_runtime
-        | Runtime_schema.Acp_runtime )
-      , _
-      , _ ) -> Runtime_schema.catalog_provider_id provider
-  in
   let request_policy =
     Llm_provider.Capabilities.resolve_snapshot_request_policy
       ~snapshot:declarations
       ~wire:kind
-      ~provider_id:capability_provider_id
+      ~provider_id:(Runtime_service_catalog.provider_of_account declarations provider)
       ~model_id:spec.api_name
   in
   let request_path = request_path_for_http_provider ~provider ~declaration ~kind ~base_url in

@@ -7,6 +7,10 @@ module Client = Runtime_client_models
    no provider row is. *)
 let claude = "claude"
 
+(* Google's API. Vertex serves the same models, and the catalog has no provider
+   for it. *)
+let gemini = "gemini"
+
 (* The catalog providers whose rows describe the models an official client
    runs, the nearest first. *)
 let client_providers : Runtime_service.t -> (Llm_provider.Provider_kind.t * string) list = function
@@ -16,7 +20,7 @@ let client_providers : Runtime_service.t -> (Llm_provider.Provider_kind.t * stri
     ; Llm_provider.Provider_kind.OpenAI_compat, "openai"
     ]
   | Acp Antigravity ->
-    [ Llm_provider.Provider_kind.Gemini, "gemini"
+    [ Llm_provider.Provider_kind.Gemini, gemini
     ; Llm_provider.Provider_kind.Anthropic, claude
     ]
   | Acp Kimi_code ->
@@ -158,6 +162,33 @@ let client_row service ~model =
   | _ :: _ as providers -> published_row ~providers model
 ;;
 
+(* --- The rows that describe an account's models --- *)
+
+let provider_of_account snapshot (account : Runtime_schema.provider) =
+  match account.api_format, account.catalog_provider, Snapshot.find snapshot account.id with
+  | Vertex_gemini_api, None, None -> gemini
+  | Vertex_gemini_api, (Some _ | None), (Some _ | None)
+  | ( ( Messages_api
+      | Chat_completions_api
+      | Ollama_api
+      | Gemini_api
+      | Codex_app_server_runtime
+      | Claude_code_runtime
+      | Acp_runtime )
+    , _
+    , _ ) -> Runtime_schema.catalog_provider_id account
+;;
+
+(* The account that goes by the name of the service says it for all of them: the
+   others name that row. *)
+let provider_of_service snapshot ~accounts name =
+  List.find_opt
+    (fun (account : Runtime_schema.provider) ->
+       Option.is_none account.catalog_provider && String.equal account.id name)
+    accounts
+  |> Option.fold ~none:name ~some:(provider_of_account snapshot)
+;;
+
 (* --- What a service takes --- *)
 
 (* The lookup also answers to a provider's aliases. An account speaks as the
@@ -181,12 +212,12 @@ let client_models service =
 
 (* An official client can take less than the API behind it: Codex does. Only
    the rows that name the client speak for it. *)
-let max_context snapshot (service : Runtime_service.t) ~model =
+let max_context snapshot ~accounts (service : Runtime_service.t) ~model =
   let of_provider provider model = Client.context_in_snapshot ~provider snapshot model in
   match service with
   | Claude_code -> Client.context_in_snapshot ~client:Claude_code snapshot model
   | Codex -> Client.context_in_snapshot ~client:Codex snapshot model
-  | Http name -> of_provider name model
+  | Http name -> of_provider (provider_of_service snapshot ~accounts name) model
   | Acp _ ->
     let listed =
       List.find_opt
@@ -204,8 +235,12 @@ let max_context snapshot (service : Runtime_service.t) ~model =
 ;;
 
 (* An official client samples as it sees fit. *)
-let recommended_temperature snapshot (service : Runtime_service.t) ~model =
-  match service with
-  | Http provider -> Client.recommended_temperature_in_snapshot ~provider snapshot model
+let recommended_temperature snapshot (account : Runtime_schema.provider) ~model =
+  match Runtime_schema.service_of_provider account with
+  | Http _ ->
+    Client.recommended_temperature_in_snapshot
+      ~provider:(provider_of_account snapshot account)
+      snapshot
+      model
   | Claude_code | Codex | Acp _ -> None
 ;;

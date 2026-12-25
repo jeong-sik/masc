@@ -21,7 +21,7 @@ type service =
   ; unknown_model_efforts : Thinking.levels
   }
 
-let of_client snapshot ~thinking (service : Runtime_service.t) client =
+let of_client snapshot ~thinking ~window (service : Runtime_service.t) client =
   match Client.models_for_snapshot client snapshot with
   | Error detail ->
     Log.Runtime.warn "no model to offer for %s: %s" (Runtime_service.name service) detail;
@@ -35,7 +35,7 @@ let of_client snapshot ~thinking (service : Runtime_service.t) client =
          else (
            let { Thinking.efforts; switch } = thinking ~model in
            { model
-           ; window = Catalog.max_context snapshot service ~model
+           ; window = window ~model
            ; efforts
            ; thinking_switch = switch
            ; takes_tools = true
@@ -49,12 +49,12 @@ let of_client snapshot ~thinking (service : Runtime_service.t) client =
     |> List.rev
 ;;
 
-let of_acp_client snapshot (service : Runtime_service.t) =
+let of_acp_client ~window (service : Runtime_service.t) =
   List.map
     (fun ({ id = model; efforts; max_context = _; quota_pool = _ } :
             Runtime_model_services.client_model) ->
        { model
-       ; window = Catalog.max_context snapshot service ~model
+       ; window = window ~model
        ; efforts = Thinking.levels_of_list efforts
        ; thinking_switch = false
        ; takes_tools = true
@@ -70,10 +70,10 @@ let of_acp_client snapshot (service : Runtime_service.t) =
 
 (* What the catalog says of its provider's models, before any account is asked.
    A model made only for speech, transcription, images or video takes no turn. *)
-let of_provider snapshot ~thinking (service : Runtime_service.t) name =
+let of_provider snapshot ~thinking name =
   let provider = Models.Declared_provider name in
   match Snapshot.find snapshot name, Snapshot.model_catalog_for_provider snapshot provider with
-  | Some { kind; _ }, Some catalog when Catalog.knows snapshot service ->
+  | Some { kind; _ }, Some catalog when Catalog.knows snapshot (Http name) ->
     List.filter_map
       (fun (row : Models.model_entry) ->
          let model = Llm_provider.Model_identifiers.Model_id.to_string row.model_id in
@@ -115,8 +115,8 @@ let of_provider snapshot ~thinking (service : Runtime_service.t) name =
 ;;
 
 let describe
-      snapshot
       ~thinking
+      ~window
       (service : Runtime_schema.service)
       listed
       (model : Runtime_schema.service_model)
@@ -132,8 +132,8 @@ let describe
   { model = spec.api_name
   ; window =
       (match or_listed spec.max_context (fun offer -> offer.window) with
-       | Some _ as window -> window
-       | None -> Catalog.max_context snapshot service.name ~model:spec.api_name)
+       | Some _ as known -> known
+       | None -> window ~model:spec.api_name)
   ; efforts =
       (match efforts, listed with
        | Unsaid, Some offer -> offer.efforts
@@ -164,13 +164,16 @@ let of_service snapshot (config : Runtime_schema.config) name =
     |> Option.value
          ~default:{ Runtime_schema.name; accounts = Nobody; start = Fixed; models = [] }
   in
+  let accounts = config.providers in
   let thinking = Thinking.at_service snapshot config service.name in
+  let window ~model = Catalog.max_context snapshot ~accounts service.name ~model in
   let listed =
     match service.name with
-    | Claude_code -> of_client snapshot ~thinking service.name Client.Claude_code
-    | Codex -> of_client snapshot ~thinking service.name Client.Codex
-    | Http name -> of_provider snapshot ~thinking service.name name
-    | Acp _ -> of_acp_client snapshot service.name
+    | Claude_code -> of_client snapshot ~thinking ~window service.name Client.Claude_code
+    | Codex -> of_client snapshot ~thinking ~window service.name Client.Codex
+    | Http name ->
+      of_provider snapshot ~thinking (Catalog.provider_of_service snapshot ~accounts name)
+    | Acp _ -> of_acp_client ~window service.name
   in
   let offer_of (model : Runtime_schema.service_model) =
     List.find_opt (fun offer -> String.equal offer.model model.spec.api_name) listed
@@ -179,14 +182,14 @@ let of_service snapshot (config : Runtime_schema.config) name =
     List.map
       (fun offer ->
          match Runtime_schema.described_model service offer.model with
-         | Some model -> describe snapshot ~thinking service (Some offer) model
+         | Some model -> describe ~thinking ~window service (Some offer) model
          | None -> offer)
       listed
     @ List.filter_map
         (fun model ->
            if Option.is_some (offer_of model)
            then None
-           else Some (describe snapshot ~thinking service None model))
+           else Some (describe ~thinking ~window service None model))
         service.models
   in
   { models

@@ -141,15 +141,6 @@ type load_failure =
       { lane_id : string
       ; resolution : resolution_failure
       }
-  | Max_context_absent of
-      { runtime_id : string
-      ; execution_model : string
-          }
-  | Client_compact_window_below_floor of
-      { runtime_id : string
-      ; declared_window : int
-      ; client_floor : int
-      }
   | Admission_allowances_disagree of
       Llm_provider.Provider_admission.allowance_disagreement list
   | Thinking_requests_inadmissible of thinking_request_refusal list
@@ -465,26 +456,6 @@ let to_diagnostic_text ~(config_path : string) : load_failure -> string = functi
       lane_id
       resolution.unresolved_id
       (resolution_suffix resolution)
-  | Max_context_absent { runtime_id; execution_model } ->
-    Printf.sprintf
-      "%s: runtime %S (model=%s) has no max-context from its account or from the model's table \
-       under [runtime.services], and no AGENT_CORE capability catalog max-context; state it at \
-       one of them or add the model to the capability catalog (no silent default — \
-       RFC-0206 §2.1)"
-      config_path
-      runtime_id
-      execution_model
-  | Client_compact_window_below_floor { runtime_id; declared_window; client_floor } ->
-    Printf.sprintf
-      "%s: runtime %S resolves to max-context = %d, and its Claude Code client \
-       requires an --autocompact window of at least %d tokens. Set at least \
-       %d where this runtime's max-context is defined (the order, the account, or \
-       the model's table under [runtime.services])"
-      config_path
-      runtime_id
-      declared_window
-      client_floor
-      client_floor
   | Thinking_requests_inadmissible refusals ->
     let refusal_line (refusal : thinking_request_refusal) =
       Printf.sprintf
@@ -584,8 +555,6 @@ let to_operator_text ~(config_path : string) (failure : load_failure) : string =
   | Order_not_declared _
   | Reference_unresolved _
   | Lane_candidate_unresolved _
-  | Max_context_absent _
-  | Client_compact_window_below_floor _
   | Admission_allowances_disagree _
   | Thinking_requests_inadmissible _
   | Exact_slot_body_deadlines_absent _

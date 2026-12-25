@@ -11,15 +11,29 @@ val client_models : Runtime_service.t -> Runtime_model_services.client_model lis
 (** The models masc knows an ACP client by, which no catalog row lists. Empty
     for any other service. *)
 
+val provider_of_account : Llm_provider.Catalog_snapshot.t -> Runtime_schema.provider -> string
+(** The catalog provider whose rows describe the models of an HTTP account. It is
+    the one the account speaks as, but for an account at Vertex that names no row
+    and has none of its own id: the catalog lists those models under [gemini]. *)
+
+val provider_of_service :
+  Llm_provider.Catalog_snapshot.t -> accounts:Runtime_schema.provider list -> string -> string
+(** {!provider_of_account} of the accounts that answer for the HTTP service of
+    this name, among those of the file. *)
+
 val max_context :
-  Llm_provider.Catalog_snapshot.t -> Runtime_service.t -> model:string -> int option
+  Llm_provider.Catalog_snapshot.t ->
+  accounts:Runtime_schema.provider list ->
+  Runtime_service.t ->
+  model:string ->
+  int option
 (** The tokens the catalog says the model takes there. [None] for a model it
     does not list. *)
 
 val recommended_temperature :
-  Llm_provider.Catalog_snapshot.t -> Runtime_service.t -> model:string -> float option
-(** The temperature the catalog recommends for the model there. [None] when it
-    does not say, and for an official client, which takes none. *)
+  Llm_provider.Catalog_snapshot.t -> Runtime_schema.provider -> model:string -> float option
+(** The temperature the catalog recommends for the model at the account. [None]
+    when it does not say, and for an official client, which takes none. *)
 
 val client_row :
   Runtime_service.t -> model:string -> Llm_provider.Capabilities.capabilities option

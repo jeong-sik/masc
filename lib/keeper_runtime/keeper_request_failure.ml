@@ -97,6 +97,11 @@ type cause =
       ; retry_after : float option
       ; detail : string
       }
+  | Provider_payment_required of
+      { provider : string option
+      ; retry_after : float option
+      ; detail : string
+      }
   | Provider_spawn_refused of
       { provider : string
       ; detail : string
@@ -225,6 +230,13 @@ let unnamed_core_cause error =
               | None -> Core (Keeper_request_failure_core.of_core_error error)))))
 ;;
 
+let cause_of_account_refusal ~provider ~retry_after ~detail
+  : Llm_provider.Retry.account_refusal -> cause
+  = function
+  | Unpaid -> Provider_payment_required { provider; retry_after; detail }
+  | Limit_spent -> Provider_quota_exhausted { provider; retry_after; detail }
+;;
+
 let cause_of_core_error (error : Agent_core.Error.t) =
   match error with
   | Agent_core.Error.Api (Agent_core.Retry.NetworkError { message; kind }) ->
@@ -233,8 +245,12 @@ let cause_of_core_error (error : Agent_core.Error.t) =
     Provider_connect_failed { provider = None; kind; detail = message }
   | Agent_core.Error.Api (Agent_core.Retry.RateLimited { message; retry_after }) ->
     Provider_rate_limited { provider = None; retry_after; detail = message }
-  | Agent_core.Error.Api (Agent_core.Retry.PaymentRequired { message; retry_after; _ }) ->
-    Provider_quota_exhausted { provider = None; retry_after; detail = message }
+  | Agent_core.Error.Api (Agent_core.Retry.PaymentRequired { status; message; retry_after }) ->
+    cause_of_account_refusal
+      ~provider:None
+      ~retry_after
+      ~detail:message
+      (Llm_provider.Retry.account_refusal_of_status status)
   | Agent_core.Error.Api (Agent_core.Retry.AuthError { message })
   | Agent_core.Error.Api (Agent_core.Retry.AuthorizationError { message }) ->
     Provider_auth_required { provider = None; detail = message }
@@ -268,8 +284,8 @@ let cause_of_core_error (error : Agent_core.Error.t) =
       (Llm_provider.Error.RateLimit { provider; retry_after; detail }) ->
     Provider_rate_limited { provider = Some provider; retry_after; detail }
   | Agent_core.Error.Provider
-      (Llm_provider.Error.HardQuota { provider; refusal = _; retry_after; detail }) ->
-    Provider_quota_exhausted { provider = Some provider; retry_after; detail }
+      (Llm_provider.Error.HardQuota { provider; refusal; retry_after; detail }) ->
+    cause_of_account_refusal ~provider:(Some provider) ~retry_after ~detail refusal
   | Agent_core.Error.Provider (Llm_provider.Error.AuthError { provider; detail })
   | Agent_core.Error.Provider (Llm_provider.Error.AuthorizationError { provider; detail }) ->
     Provider_auth_required { provider = Some provider; detail }
@@ -574,6 +590,17 @@ let summary_of_cause = function
     (match String.trim detail with
      | "" -> who ^ " quota is exhausted" ^ wait
      | trimmed -> who ^ " quota is exhausted" ^ wait ^ ": " ^ one_line trimmed)
+  | Provider_payment_required { provider; retry_after; detail } ->
+    let who = runtime_provider_label provider in
+    let wait =
+      match retry_after with
+      | Some seconds -> Printf.sprintf " (retry after %.1fs)" seconds
+      | None -> ""
+    in
+    (match String.trim detail with
+     | "" -> who ^ " refused the account until it is paid for" ^ wait
+     | trimmed ->
+       who ^ " refused the account until it is paid for" ^ wait ^ ": " ^ one_line trimmed)
   | Provider_spawn_refused { provider; detail } ->
     Printf.sprintf "Client '%s' could not start: %s" provider (one_line detail)
   | Provider_timeout { provider; phase; detail } ->
@@ -676,7 +703,8 @@ let failure_kind_of_cause = function
   | Account_refused refusal -> failure_kind_of_account_refusal refusal
   | Provider_auth_required _ -> Failure_kind.Not_signed_in
   | Provider_key_refused _ -> Failure_kind.Key_refused
-  | Provider_rate_limited _ | Provider_quota_exhausted _ | Input_capacity ->
+  | Provider_rate_limited _ | Provider_quota_exhausted _ | Provider_payment_required _
+  | Input_capacity ->
     Failure_kind.No_quota
   | Provider_timeout _ -> Failure_kind.Silent
   | Provider_spawn_refused _ -> Failure_kind.Not_started
@@ -873,6 +901,13 @@ let cause_to_yojson = function
   | Provider_quota_exhausted { provider; retry_after; detail } ->
     `Assoc
       [ "kind", `String "provider_quota_exhausted"
+      ; "provider", (match provider with Some value -> `String value | None -> `Null)
+      ; "retry_after", (match retry_after with Some value -> `Float value | None -> `Null)
+      ; "detail", `String detail
+      ]
+  | Provider_payment_required { provider; retry_after; detail } ->
+    `Assoc
+      [ "kind", `String "provider_payment_required"
       ; "provider", (match provider with Some value -> `String value | None -> `Null)
       ; "retry_after", (match retry_after with Some value -> `Float value | None -> `Null)
       ; "detail", `String detail
@@ -1096,6 +1131,13 @@ let cause_of_yojson (json : Yojson.Safe.t) =
               Result.bind (opt_float_field kind fields "retry_after") (fun retry_after ->
                 Result.map
                   (fun detail -> Provider_quota_exhausted { provider; retry_after; detail })
+                  (string_field kind fields "detail"))))
+        | "provider_payment_required" ->
+          require kind [ "provider"; "retry_after"; "detail" ] fields (fun () ->
+            Result.bind (opt_string_field kind fields "provider") (fun provider ->
+              Result.bind (opt_float_field kind fields "retry_after") (fun retry_after ->
+                Result.map
+                  (fun detail -> Provider_payment_required { provider; retry_after; detail })
                   (string_field kind fields "detail"))))
         | "provider_spawn_refused" ->
           require kind [ "provider"; "detail" ] fields (fun () ->

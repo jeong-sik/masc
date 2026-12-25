@@ -110,7 +110,7 @@ function causeWords(service: string, cause: Cause, renewal: Renewal): BilingualC
     case 'WINDOW':
       return { ko: '한도를 다 썼습니다', en: 'Allowance used up' }
     case 'PAYMENT':
-      return { ko: '결제를 확인하세요', en: 'Check the payment' }
+      return { ko: '구독과 결제를 확인하세요', en: 'Check the subscription and payment' }
     case 'CREDENTIAL':
       return refusedWords(renewal)
     case 'KEY_MISSING':

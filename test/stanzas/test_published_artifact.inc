@@ -13,7 +13,7 @@
 (test
  (name test_published_artifact_share)
  (modules test_published_artifact_share)
- (libraries masc alcotest))
+ (libraries masc masc.agent_core.digest alcotest))
 
 (test
  (name test_published_artifact_checks)

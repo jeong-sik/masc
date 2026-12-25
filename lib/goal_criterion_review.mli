@@ -3,7 +3,7 @@
     reviewer observations are durable before they grant any current verdict.
     An uncertain execution is never replayed. Goal -> review-ledger lock order. *)
 
-type original = { prompt : string; system_prompt : string; lookup_binding : string }
+type original = { prompt : string; system_prompt : string; lookup_binding : Agent_core_sha256.t }
 type receipt = {
   original : original;
   result : Task.Anti_rationalization.review_result;

@@ -491,7 +491,7 @@ let durable_metadata_save ~ownership_root path json =
 let publication_matches (artifact : Published_artifact.t) (request : Share.request) =
   match artifact.revisions with
   | latest :: _ -> latest.revision = request.expected_artifact_revision
-      && String.equal latest.body.sha256 request.expected_artifact_sha256
+      && String.equal latest.body.sha256 (Agent_core_sha256.to_hex request.expected_artifact_sha256)
   | [] -> false
 
 let recover_pending_share ~base_path ~id ~artifact =
@@ -758,9 +758,11 @@ let set_shared ~base_path ~id ~shared =
   let* latest = match artifact.revisions with
     | latest :: _ -> Ok latest
     | [] -> Error (Unavailable "artifact has no revision") in
+  let* expected_artifact_sha256 = Agent_core_sha256.of_hex latest.body.sha256
+    |> Result.map_error (fun error -> Unavailable (Agent_core_sha256.hex_error_to_string error)) in
   let request : Share.request =
     { operation_id = Random_id.uuid_v7 (); expected_version = snapshot.version; requested = shared;
-      expected_artifact_revision = latest.revision; expected_artifact_sha256 = latest.body.sha256 } in
+      expected_artifact_revision = latest.revision; expected_artifact_sha256 } in
   let* receipt = change_share ~base_path ~id request |> Result.map_error share_error_to_artifact_error in
   match receipt.Share.outcome with
     | Share.Applied state -> Ok state.shared

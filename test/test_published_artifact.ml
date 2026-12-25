@@ -61,7 +61,8 @@ let share_ok = function
 let share_request (artifact : A.t) suffix expected_version requested : Masc.Published_artifact_share.request =
   let latest = match artifact.revisions with latest :: _ -> latest | [] -> Alcotest.fail "artifact has no revisions" in
   { operation_id = "01890e2a-4c8e-7b21-9f3c-" ^ suffix; expected_version; requested;
-    expected_artifact_revision = latest.revision; expected_artifact_sha256 = latest.body.sha256 }
+    expected_artifact_revision = latest.revision;
+    expected_artifact_sha256 = Result.get_ok (Agent_core_sha256.of_hex latest.body.sha256) }
 
 let test_share_transactions () = with_base (fun base_path ->
   let module Share = Masc.Published_artifact_share in
@@ -271,7 +272,7 @@ let test_share_http_preconditions () = with_base (fun base_path ->
   let fields = ["id", `String artifact.id; "shared", `Bool true;
     "operation_id", `String operation.operation_id; "expected_version", `Int 0;
     "expected_artifact_revision", `Int operation.expected_artifact_revision;
-    "expected_artifact_sha256", `String operation.expected_artifact_sha256] in
+    "expected_artifact_sha256", `String (Agent_core_sha256.to_hex operation.expected_artifact_sha256)] in
   let decode fields = Routes.decode_share_request ~config ~body:(Yojson.Safe.to_string (`Assoc fields)) in
   (match decode (("expected_workspace", workspace) :: fields) with
    | Ok (id, decoded) ->
@@ -800,7 +801,7 @@ let test_workspace_http_permissions () = with_base (fun base_path ->
         let share_body = Yojson.Safe.to_string (`Assoc ["id", `String artifact.id; "shared", `Bool true;
           "operation_id", `String operation.operation_id; "expected_version", `Int operation.expected_version;
           "expected_artifact_revision", `Int operation.expected_artifact_revision;
-          "expected_artifact_sha256", `String operation.expected_artifact_sha256;
+          "expected_artifact_sha256", `String (Agent_core_sha256.to_hex operation.expected_artifact_sha256);
           "expected_workspace", `Assoc ["base_path", `String served.base_path; "masc_root", `String served.masc_root]]) in
         let legacy = Yojson.Safe.to_string (`Assoc ["id", `String artifact.id; "shared", `Bool true]) in
         check "unguarded sharing request is refused" 400 (post ~body:legacy admin_post "/api/v1/published-artifact-shares");

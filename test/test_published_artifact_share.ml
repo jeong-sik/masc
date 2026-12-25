@@ -4,7 +4,7 @@ let id = "artifact-" ^ String.make 32 'a'
 let operation suffix = "01890e2a-4c8e-7b21-9f3c-" ^ suffix
 let request operation_id expected_version requested =
   { Share.operation_id; expected_version; requested; expected_artifact_revision = 1;
-    expected_artifact_sha256 = String.make 64 'a' }
+    expected_artifact_sha256 = Agent_core_sha256.digest_string "original" }
 let ok = function
   | Ok value -> value
   | Error (Share.Invalid detail) -> Alcotest.fail detail

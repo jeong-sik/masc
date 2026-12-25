@@ -1,7 +1,7 @@
 module AR = Task.Anti_rationalization
 open Result.Syntax
 
-type original = { prompt : string; system_prompt : string; lookup_binding : string }
+type original = { prompt : string; system_prompt : string; lookup_binding : Agent_core_sha256.t }
 type receipt = {
   original : original;
   result : AR.review_result;
@@ -53,16 +53,17 @@ let list decode = function
     Error "Goal criterion review expects a list"
 let original_to_json (original : original) = `Assoc [
   "prompt", `String original.prompt; "system_prompt", `String original.system_prompt;
-  "lookup_binding", `String original.lookup_binding]
+  "lookup_binding", `String (Agent_core_sha256.to_hex original.lookup_binding)]
 let original_of_json json =
   let* fields = fields ["prompt"; "system_prompt"; "lookup_binding"] json in
   let* prompt = text "prompt" fields in
   let* system_prompt = text "system_prompt" fields in
   let* lookup_binding = text "lookup_binding" fields in
-  if String.trim prompt = "" || String.trim system_prompt = ""
-    || not (String_util.is_lowercase_sha256_hex lookup_binding)
-  then Error "Goal criterion review original is incomplete"
-  else Ok {prompt; system_prompt; lookup_binding}
+  match Agent_core_sha256.of_hex lookup_binding with
+  | Ok lookup_binding when String.trim prompt <> "" && String.trim system_prompt <> "" ->
+    Ok {prompt; system_prompt; lookup_binding}
+  | Ok (_ : Agent_core_sha256.t) | Error (_ : Agent_core_sha256.hex_error) ->
+    Error "Goal criterion review original is incomplete"
 let tools_to_json tools = `List (List.map Verification_run_registry.tool_observation_to_yojson tools)
 let receipt_to_json (receipt : receipt) = `Assoc [
   "original", original_to_json receipt.original;

@@ -1,7 +1,7 @@
 type snapshot = { version : int; shared : bool }
 type request =
   { operation_id : string; expected_version : int; requested : bool
-  ; expected_artifact_revision : int; expected_artifact_sha256 : string }
+  ; expected_artifact_revision : int; expected_artifact_sha256 : Agent_core_sha256.t }
 type outcome = Applied of snapshot | Conflict of snapshot
 type receipt = { request : request; outcome : outcome; publication_matches : bool }
 type t = { id : string; snapshot : snapshot; latest : receipt option }
@@ -18,8 +18,6 @@ let valid_operation_id value =
   | Ok canonical -> String.equal value canonical
   | Error _ -> false
 
-let valid_sha256 = String_util.is_lowercase_sha256_hex
-
 let initial ~id ~shared =
   if not (Published_artifact.valid_id id) then Error (Invalid Published_artifact.invalid_id_message)
   else Ok { id; snapshot = { version = 0; shared }; latest = None }
@@ -31,7 +29,6 @@ let latest state = state.latest
 let valid_request request =
   valid_operation_id request.operation_id && valid_version request.expected_version
   && valid_version request.expected_artifact_revision && request.expected_artifact_revision > 0
-  && valid_sha256 request.expected_artifact_sha256
 
 let receipt_snapshot receipt = match receipt.outcome with
   | Applied snapshot | Conflict snapshot -> snapshot
@@ -74,7 +71,8 @@ let receipt_to_json receipt =
   `Assoc ["operation_id", `String receipt.request.operation_id;
           "expected_version", `Int receipt.request.expected_version;
           "expected_artifact_revision", `Int receipt.request.expected_artifact_revision;
-          "expected_artifact_sha256", `String receipt.request.expected_artifact_sha256;
+          "expected_artifact_sha256",
+            `String (Agent_core_sha256.to_hex receipt.request.expected_artifact_sha256);
           "requested", `Bool receipt.request.requested;
           "publication_matches", `Bool receipt.publication_matches;
           "outcome", `String kind; "snapshot", snapshot_to_json snapshot]
@@ -113,6 +111,8 @@ let receipt_of_json json =
   let* expected_version = version "expected_version" values in
   let* expected_artifact_revision = version "expected_artifact_revision" values in
   let* expected_artifact_sha256 = string "expected_artifact_sha256" values in
+  let* expected_artifact_sha256 = Agent_core_sha256.of_hex expected_artifact_sha256
+    |> Result.map_error (fun (_ : Agent_core_sha256.hex_error) -> Invalid "invalid share receipt") in
   let* requested = boolean "requested" values in
   let* publication_matches = boolean "publication_matches" values in
   let* snapshot = snapshot_of_json (List.assoc "snapshot" values) in

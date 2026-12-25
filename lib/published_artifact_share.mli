@@ -9,7 +9,7 @@
 type snapshot = { version : int; shared : bool }
 type request =
   { operation_id : string; expected_version : int; requested : bool
-  ; expected_artifact_revision : int; expected_artifact_sha256 : string }
+  ; expected_artifact_revision : int; expected_artifact_sha256 : Agent_core_sha256.t }
 type outcome = Applied of snapshot | Conflict of snapshot
 type receipt = { request : request; outcome : outcome; publication_matches : bool }
 type t
@@ -23,7 +23,6 @@ val snapshot : t -> snapshot
 val latest : t -> receipt option
 val valid_operation_id : string -> bool
 val valid_version : int -> bool
-val valid_sha256 : string -> bool
 val receipt_snapshot : receipt -> snapshot
 val apply : t -> publication_matches:bool -> request -> (transition, error) result
 (** This checks the latest identity only; the store owns earlier receipts. *)

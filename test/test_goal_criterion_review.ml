@@ -348,7 +348,8 @@ let test_started_agent_reconciles_interrupted_dispatch () = with_workspace (fun 
   let goal_id = create config in
   let requested = current config goal_id in
   let original : R.original = {prompt="Retained original criterion";
-    system_prompt="Read-only criterion review"; lookup_binding=String.make 64 '0'} in
+    system_prompt="Read-only criterion review";
+    lookup_binding=Agent_core_sha256.digest_string "lookup"} in
   ignore (get (R.begin_dispatch config requested original));
   with_reviewer (fun ~base_path:_ ?sw:_ ?execution_owner:_ ~evaluator_runtime:_ ~candidate_kind:_ ~prompt:_
       ?system_prompt:_ ?goal_blocks:_ ~report_tool_schema:_ ~lookup:_ ~on_tool_result:_

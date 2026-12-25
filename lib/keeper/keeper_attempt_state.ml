@@ -78,17 +78,6 @@ let keepers_dir_for_base_path base_path =
   else Some (Config_dir_resolver.keepers_dir_for_base_path ~base_path)
 ;;
 
-let load_persisted_compaction_anchor ~base_path ~keeper_name =
-  match keepers_dir_for_base_path base_path with
-  | None -> None
-  | Some keepers_dir ->
-    (match Keeper_compaction.latest_anchor ~keepers_dir ~keeper_id:keeper_name with
-     | Ok anchor -> anchor
-     | Error err ->
-       Log.Keeper.warn ~keeper_name "compaction anchor load failed: %s"
-         (Keeper_compaction.store_error_to_string err);
-       None)
-;;
 
 (* The earliest front an in-run step held is the one to give back, whichever
    step moves after it. *)
@@ -141,7 +130,8 @@ let new_attempt_state (ctx : Keeper_attempt_context.try_provider_ctx) =
         (match ctx.Keeper_attempt_context.request_input with
          | Keeper_turn_continuity.Sessionless _ -> None
          | Keeper_turn_continuity.Keeper_history _ ->
-           load_persisted_compaction_anchor
+           Keeper_rollover_anchor.latest
+             ~client:"Agent Core"
              ~base_path:ctx.Keeper_attempt_context.turn.base_path ~keeper_name:ctx.Keeper_attempt_context.turn.keeper_name)
   ; pending_anchor = ref None
   ; in_run_answer = ref None

@@ -14,7 +14,7 @@ open Result.Syntax
    read, and a file that vanishes mid-lane is a read failure, which the
    caller already knows how to hold. *)
 let resolve_config_path ~base_path ~keeper_name =
-  Keeper_sandbox_ssh.runtime_config_path ~base_path
+  Keeper_sandbox_runtime_toml.path ~base_path
   |> Option.to_result
        ~none:
          (Printf.sprintf
@@ -25,12 +25,9 @@ let resolve_config_path ~base_path ~keeper_name =
 
 let read_allowlist ~config_path ~keeper_name =
   let* runtime_config =
-    Runtime_toml.parse_file config_path
-    |> Result.map_error (fun errors ->
-      Printf.sprintf
-        "egress_runtime_config_invalid: keeper %s: %s"
-        keeper_name
-        (errors |> List.map Runtime_toml.show_parse_error |> String.concat "; "))
+    Keeper_sandbox_runtime_toml.read config_path
+    |> Result.map_error
+         (Printf.sprintf "egress_runtime_config_invalid: keeper %s: %s" keeper_name)
   in
   (* No table is an empty allowlist rather than a failure. Omitting it is a
      coherent way to say "reaches nothing", and it is what a listener with no

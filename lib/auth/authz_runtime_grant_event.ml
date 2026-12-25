@@ -71,18 +71,6 @@ let error_to_string = function
   | Empty_effects -> "a delegated Runtime grant must allow at least one effect"
 ;;
 
-type expiry_member =
-  | Expires of int
-  | Never
-  | Not_an_expiry
-
-let expiry_member = function
-  | Authz_body.Int at_ms -> Expires at_ms
-  | Authz_body.Null -> Never
-  | Authz_body.Bool _ | Authz_body.String _ | Authz_body.List _ | Authz_body.Object _ ->
-    Not_an_expiry
-;;
-
 let delegated_of ~grant_id ~runtime_id ~grantee ~allowed_effects ~expires_at_ms =
   let* grant_id =
     Result.map_error (fun error -> Invalid_grant_id error) (Grant_id.of_string grant_id)
@@ -122,21 +110,14 @@ let of_body (body : Authz_body.t) =
            ( Authz_body.string_value grant_id
            , Authz_body.string_value runtime_id
            , Authz_body.string_value grantee
-           , expiry_member expiry )
+           , Authz_body.nullable_int_value expiry )
          with
-         | Some grant_id, Some runtime_id, Some grantee, Expires at_ms ->
-           delegated_of
-             ~grant_id
-             ~runtime_id
-             ~grantee
-             ~allowed_effects
-             ~expires_at_ms:(Some at_ms)
-         | Some grant_id, Some runtime_id, Some grantee, Never ->
-           delegated_of ~grant_id ~runtime_id ~grantee ~allowed_effects ~expires_at_ms:None
+         | Some grant_id, Some runtime_id, Some grantee, Some expires_at_ms ->
+           delegated_of ~grant_id ~runtime_id ~grantee ~allowed_effects ~expires_at_ms
          | ( (None | Some _)
            , (None | Some _)
            , (None | Some _)
-           , (Expires _ | Never | Not_an_expiry) ) -> Error Wrong_members)
+           , (None | Some _) ) -> Error Wrong_members)
       | _ -> Error Wrong_members)
     else Error (Unknown_event event)
   | Authz_body.Object _ -> Error Wrong_members

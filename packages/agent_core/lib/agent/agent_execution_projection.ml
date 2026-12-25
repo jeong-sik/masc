@@ -56,7 +56,7 @@ type output_block_kind = Event.output_block_kind =
 
 let output_block_kind_to_string = Event.output_block_kind_to_string
 
-type node_kind =
+type node_kind = Event.node_kind =
   | Agent_run of { agent_name : string }
   | Agent_turn of { ordinal : int }
   | Provider_attempt of
@@ -95,7 +95,7 @@ type node_update =
   | Tool_progress of Yojson.Safe.t
   | Tool_result of Llm_provider.Types.content_block
 
-type failure_kind =
+type failure_kind = Event.failure_kind =
   | Provider_failure
   | Tool_failure
   | Hook_failure
@@ -104,13 +104,13 @@ type failure_kind =
   | Protocol_failure
   | Internal_failure
 
-type failure =
+type failure = Event.failure =
   { kind : failure_kind
   ; detail : string
   ; data : Yojson.Safe.t option
   }
 
-type terminal =
+type terminal = Event.terminal =
   | Succeeded
   | Failed of failure
   | Cancelled of
@@ -131,7 +131,7 @@ type payload =
 
 module External_source = Event.External_source
 
-type cause =
+type cause = Event.cause =
   | Internal_event of Event_id.t
   | External_event of
       { source : External_source.t
@@ -382,21 +382,11 @@ let cursor_of_yojson json =
 
 let cursor_seq (cursor : cursor) = cursor.seq
 
-let node_kind = function
-  | Event.Agent_run { agent_name } -> Agent_run { agent_name }
-  | Event.Agent_turn { ordinal } -> Agent_turn { ordinal }
-  | Event.Provider_attempt { ordinal; target } -> Provider_attempt { ordinal; target }
-  | Event.Output_block { ordinal; block_kind } -> Output_block { ordinal; block_kind }
-  | Event.Tool_invocation { provider_tool_use_id; tool_name; schedule; completion } ->
-    Tool_invocation { provider_tool_use_id; tool_name; schedule; completion }
-  | Event.Tool_attempt -> Tool_attempt
-;;
-
 let node value =
   { node_id = Event.node_id value
   ; run_id = Event.node_run_id value
   ; parent_node_id = Event.parent_node_id value
-  ; kind = node_kind (Event.node_kind value)
+  ; kind = Event.node_kind value
   }
 ;;
 
@@ -414,37 +404,11 @@ let node_update = function
   | Event.Tool_result value -> Tool_result value
 ;;
 
-let failure_kind = function
-  | Event.Provider_failure -> Provider_failure
-  | Event.Tool_failure -> Tool_failure
-  | Event.Hook_failure -> Hook_failure
-  | Event.Observer_failure -> Observer_failure
-  | Event.Persistence_failure -> Persistence_failure
-  | Event.Protocol_failure -> Protocol_failure
-  | Event.Internal_failure -> Internal_failure
-;;
-
-let failure (value : Event.failure) =
-  { kind = failure_kind value.kind; detail = value.detail; data = value.data }
-;;
-
-let terminal = function
-  | Event.Succeeded -> Succeeded
-  | Event.Failed value -> Failed (failure value)
-  | Event.Cancelled { reason; data } -> Cancelled { reason; data }
-;;
-
 let payload = function
   | Event.Node_opened value -> Node_opened (node value)
   | Event.Node_updated { node_id; update } ->
     Node_updated { node_id; update = node_update update }
-  | Event.Node_closed { node_id; terminal = value } ->
-    Node_closed { node_id; terminal = terminal value }
-;;
-
-let cause = function
-  | Event.Internal_event event_id -> Internal_event event_id
-  | Event.External_event { source; event_id } -> External_event { source; event_id }
+  | Event.Node_closed { node_id; terminal } -> Node_closed { node_id; terminal }
 ;;
 
 let event value =
@@ -454,7 +418,7 @@ let event value =
   ; correlation_id = Event.correlation_id value
   ; seq = Event.seq value
   ; parent_event_id = Event.parent_event_id value
-  ; causes = List.map cause (Event.causes value)
+  ; causes = Event.causes value
   ; payload = payload (Event.payload value)
   ; event_time = envelope.Event_envelope.event_time
   ; observed_at = envelope.observed_at

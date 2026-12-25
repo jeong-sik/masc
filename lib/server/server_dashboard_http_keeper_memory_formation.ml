@@ -114,8 +114,7 @@ type read_error =
 let snapshot_error = function
   | Snapshot.Snapshot_not_found _ | Snapshot.Part_not_found _ -> Not_found
   | Snapshot.Unknown_keeper _ | Snapshot.Store_read_failed _ | Snapshot.Malformed_snapshot _
-  | Snapshot.Invalid_artifact_reference _ | Snapshot.Artifact_read_failed _
-  | Snapshot.Artifact_missing _ | Snapshot.Artifact_length_mismatch _ -> Unavailable
+  | Snapshot.Artifact_unreadable _ -> Unavailable
 ;;
 
 (* A projected tool exchange starts with one assistant message followed by

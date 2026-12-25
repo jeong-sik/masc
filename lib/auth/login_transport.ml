@@ -9,6 +9,13 @@ type post = url:string -> headers:(string * string) list -> body:string -> (resp
 
 let max_answer_bytes = 64 * 1024
 
+let json_object body : Yojson.Safe.t option =
+  match Yojson.Safe.from_string body with
+  | exception Yojson.Json_error (_ : string) -> None
+  | `Assoc _ as answer -> Some answer
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
+;;
+
 (* An https URL with a host and no query or fragment: the rule for a
    provider endpoint and for the redirect URI of a client. *)
 let has_control_or_space s =

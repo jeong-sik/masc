@@ -1185,14 +1185,7 @@ type DashboardShellCounts {
 union DashboardShellDiskFilesystem = DashboardShellDiskFilesystemMeasured | DashboardShellDiskFilesystemProbeError
 
 type DashboardShellDiskFilesystemMeasured {
-  path: String!
-  filesystem: String!
-  mountedOn: String!
-  totalBytes: String!
-  usedBytes: String!
-  availableBytes: String!
   capacityPercent: Float!
-  availablePercent: Float!
 }
 
 type DashboardShellDiskFilesystemProbeError {
@@ -1208,14 +1201,9 @@ enum DashboardShellDiskHealthStatus {
 }
 
 type DashboardShellDiskObservation {
-  mascRoot: String!
-  snapshotTtlSec: Float!
   status: DashboardShellDiskStatus!
   healthStatus: DashboardShellDiskHealthStatus!
-  statusReasons: [DashboardShellDiskStatusReason!]!
-  operatorActionRequired: Boolean!
   exhaustionTotal: Int!
-  lastExhaustionTs: Float
   filesystem: DashboardShellDiskFilesystem!
 }
 
@@ -1227,13 +1215,6 @@ enum DashboardShellDiskStatus {
   UNAVAILABLE
 }
 
-enum DashboardShellDiskStatusReason {
-  LOW_DISK_SPACE
-  CRITICAL_DISK_SPACE
-  DISK_PROBE_UNAVAILABLE
-  STORAGE_SPACE_EXHAUSTED_ENOSPC
-}
-
 type DashboardShellGroup {
   group: String
   keeperCount: Int!
@@ -1241,19 +1222,8 @@ type DashboardShellGroup {
 }
 
 type DashboardShellPaths {
-  processCwd: String!
   effectiveBasePath: String!
   effectiveMascRoot: String!
-  currentTaskPath: String!
-  currentTaskShape: String!
-  currentTaskError: String
-  inputBasePath: String
-  resolutionSource: String
-  effectiveHasMascDir: Boolean!
-  rootsDiverge: Boolean!
-  startupRejected: Boolean!
-  startupAbortEligible: Boolean!
-  warning: String
 }
 
 type DashboardShellScorecard {
@@ -1274,12 +1244,7 @@ type DashboardShellScorecard {
 }
 
 type DashboardShellStatus {
-  basePath: String!
-  workspaceRoot: String!
-  workspacePath: String!
-  workspaceDiffers: Boolean!
   project: String!
-  tempoIntervalS: Float
   version: String
 }
 

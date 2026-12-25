@@ -316,7 +316,7 @@ let failed = function
 
 let another_task_moves = with_task (fun config ->
   write_host config;
-  ignore (W.add_task config ~title:"other" ~priority:1 ~description:"");
+  ignore (Masc_test_deps.add_task config ~title:"other" ~priority:1 ~description:"");
   let expected_version = (W.read_backlog config).version in
   let while_read () =
     ignore (require (W.claim_task_r config ~agent_name:"second" ~task_id:"task-002" ())) in

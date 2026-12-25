@@ -64,6 +64,8 @@ export const SETTINGS_FIELD_NAMES: Readonly<Record<string, FieldName>> = {
   'turn.admission_max_events': ['한 턴에 받는 일의 수', '쌓인 일이 더 많으면 나머지는 다음 턴에 받습니다.'],
   'turn.batch_limit': ['한 번에 살피는 Keeper 큐의 수', '서버가 밀린 전달을 정리할 때 한 번에 살피는 수입니다. 한 턴의 크기는 바뀌지 않습니다.'],
   'turn.compaction_anchor_max_bytes': ['압축한 뒤에도 남기는 대화', '최근 대화를 이 크기까지 그대로 보냅니다. 모델 창의 4분의 1이 더 작으면 그만큼만 보냅니다.'],
+  'official_clients.context_rollover_threshold': ['새 세션으로 넘어가는 대화의 크기', 'Kimi Code, Mistral Vibe 같은 프로그램의 대화가 모델 창의 이 비율까지 차면, 다음 턴은 요약으로 시작하는 새 세션을 엽니다. 모델에 따로 적은 값이 있으면 그것을 씁니다.'],
+  'official_clients.compaction_keep_ratio': ['새 세션에 그대로 남기는 최근 대화', '요약하지 않고 넘기는 비율입니다. 모델에 따로 적은 값이 있으면 그것을 씁니다.'],
   'turn.own_turns_max': ['다시 보여 주는 지난 턴의 수', 'Keeper가 전에 한 일을 턴마다 이만큼 다시 보냅니다. 0이면 보내지 않습니다.'],
   'turn.own_board_posts_max': ['다시 보여 주는 자기 게시글의 수', '이미 쓴 글을 또 쓰지 않게 최근에 쓴 글을 보냅니다. 0이면 보내지 않습니다.'],
   'turn.fleet_messages_max': ['보여 주는 전체 공지의 수', '모두에게 보낸 메시지를 최근 것부터 보냅니다. 0이면 보내지 않습니다.'],
@@ -130,6 +132,7 @@ export const SETTINGS_FIELD_NAMES: Readonly<Record<string, FieldName>> = {
   'vision.candidate_backoff_max_sec': ['이미지를 읽을 다음 모델로 넘어가기 전 가장 긴 대기'],
   'voice_bridge.http_request_timeout_sec': ['음성 서비스의 답을 기다리는 시간', '말을 글로 옮기거나 글을 소리로 만들 때입니다.'],
   'voice_bridge.audio_test_tone_timeout_sec': ['스피커 시험 소리를 기다리는 시간', '스피커가 되는지 보려고 짧은 소리를 낼 때입니다.'],
+  'voice_bridge.whisper_model_url': ['음성 인식 모델을 받는 주소', '`whisper-cli`가 쓸 모델입니다. `https`로 시작하고 파일 이름으로 끝나야 합니다.'],
 
   // 샌드박스
   'sandbox.microvm_memory': ['microVM 메모리'],
@@ -169,6 +172,8 @@ export const SETTINGS_FIELD_NAMES: Readonly<Record<string, FieldName>> = {
   'official_clients.client_name': ['Codex 같은 공식 프로그램에 알리는 이름', '연결할 때 `clientInfo`의 `name`으로 보냅니다. 다른 프로그램의 이름은 적지 않습니다.'],
   'official_clients.client_title': ['Codex에 보이는 이름', '연결할 때 `clientInfo`의 `title`로 보냅니다. 다른 프로그램의 이름은 적지 않습니다.'],
   'official_clients.muse_permission_profile': ['Muse Code 권한 프로필', '`:read-only`, `:ask-me`, `:auto-review`, `:unrestricted` 가운데 하나입니다.'],
+  'official_clients.admission_timeout_sec': ['Claude Code와 Codex가 요청을 받기까지 기다리는 시간', '요청을 받은 뒤에는 이 시간으로 끊지 않습니다.'],
+  'official_clients.session_idle_sec': ['쓰지 않는 공식 프로그램을 켜 두는 시간', 'Kimi Code, Mistral Vibe, Muse Code, Grok Build, Antigravity에 적용됩니다.'],
   'result_filter.memory_bytes': ['저장한 도구 결과를 거를 때 쓰는 메모리', '한 번 거를 때의 최대 크기입니다.'],
   'result_filter.fuel': ['저장한 도구 결과를 거를 때 쓰는 계산량', '한 번 거를 때 실행하는 WebAssembly 명령의 최대 수입니다.'],
   'result_filter.concurrent': ['저장한 도구 결과를 동시에 거르는 수', '넘으면 앞선 것이 끝날 때까지 기다립니다.'],
@@ -197,7 +202,9 @@ export const SETTINGS_FIELD_NAMES: Readonly<Record<string, FieldName>> = {
   'session.max_age_sec': ['쉬는 MCP 세션을 두는 시간'],
   'session.sse_grace_period_sec': ['연결이 닫힌 MCP 세션을 두는 시간'],
   'transport.list_page_size': ['MCP 목록 한 쪽의 개수', '도구나 리소스 목록을 이만큼씩 나눠 보냅니다.'],
+  'transport.mcp_task_after_sec': ['오래 걸리는 MCP 도구 호출에 번호를 먼저 주는 시간', '호출이 이보다 오래 걸리면 번호를 주고 나중에 결과를 가져가게 합니다. MCP task를 쓰는 클라이언트에만 적용됩니다.'],
   'dashboard.keeper_action_stale_sec': ['조용한 Keeper를 알리는 시간', '마지막으로 움직인 뒤 이 시간이 지나면 주의로 표시합니다.'],
+  'dashboard.agent_stuck_threshold_sec': ['조용한 에이전트를 멈춘 것으로 보는 시간', '일하는 중이라고 알린 에이전트에만 적용됩니다.'],
   'dashboard.access_change_ring_entries': ['보여 주는 접근 변경 수', '「계정」의 「접근 변경」에 최근 것부터 이만큼 보입니다.'],
   'dashboard.activity_summary_rows': ['활동 요약이 읽는 도구 호출 수', 'Keeper 하나를 요약할 때마다 셉니다.'],
   'dashboard.execution_timeout_sec': ['실행 화면을 계산하는 시간'],
@@ -251,7 +258,7 @@ export const SETTINGS_FIELD_NAMES: Readonly<Record<string, FieldName>> = {
   'otel.enabled': ['OpenTelemetry로 보내기', '서버의 추적과 지표를 OpenTelemetry를 받는 주소로 보냅니다.'],
   'otel.endpoint': ['OpenTelemetry를 받는 주소', 'OTLP/HTTP 주소입니다. `/v1/traces` 같은 뒤의 경로는 적지 않습니다.'],
   'maintenance.pulse_interval_sec': ['정리하는 일을 도는 간격'],
-  'maintenance.repo_sync_interval_sec': ['맞출 저장소를 찾는 간격', '자동으로 맞추는 Git 저장소 가운데 때가 된 것을 찾습니다.'],
+  'maintenance.repo_sync_interval_sec': ['동기화할 저장소를 찾는 간격', '자동으로 동기화하는 Git 저장소 가운데 때가 된 것을 찾습니다.'],
   'maintenance.schedule_runner_interval_sec': ['때가 된 예약을 찾는 간격'],
 }
 

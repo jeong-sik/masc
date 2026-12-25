@@ -411,7 +411,6 @@ let freeze_serialization
   else (
     match
       Complete_common.serialize_http_request_body_with_thinking_control
-        ~stream:false
         ~anthropic_thinking_control
         ~config
         ~messages:request.messages

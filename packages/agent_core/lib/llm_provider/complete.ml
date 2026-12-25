@@ -60,19 +60,6 @@ let serving_constraint = Prepared_completion_request.serving_constraint
 let admit_request = Prepared_completion_request.admit
 let admitted_fit = Prepared_completion_request.admitted_fit
 
-let inspect_serialized_request
-      ~stream
-      ~(config : Provider_config.t)
-      ~(messages : Types.message list)
-      ?(tools = [])
-      ()
-  =
-  Result.bind (validate_all config) (fun () ->
-    Result.map
-      (serialization_observation ~capture_id:None ~config ~stream)
-      (serialize_final_http_request_unadmitted ~stream ~config ~messages ~tools))
-;;
-
 (* Validate before any callbacks. A whole-call budget starts at preflight.
    A wait-only budget starts at admission. An already opened window retains
    its absolute deadline, including any time spent measuring the request. *)

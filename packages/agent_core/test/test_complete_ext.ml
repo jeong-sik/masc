@@ -272,7 +272,7 @@ let test_opaque_transport_does_not_require_http_serialization () =
         Some { Capabilities.anthropic_capabilities with max_output_tokens = None } } in
   let messages = [ Types.user_msg "hello" ] in
   check bool "fixture has no valid built-in HTTP body" true
-    (Result.is_error (Complete.inspect_serialized_request ~stream:false ~config ~messages ()));
+    (Result.is_error (Completion_attempt.final_request ~stream:false ~admitted_body:None ~config ~messages ~tools:[]));
   let calls = ref 0 in
   let transport = transport_of_sync (fun () ->
     incr calls;

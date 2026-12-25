@@ -23,7 +23,7 @@ let rules =
                ()
            in
            match
-             serialize_final_http_request_unadmitted
+             serialize_http_request
                ~stream
                ~config
                ~messages:[ Types.user_msg "hello" ]

@@ -4,6 +4,11 @@ module Capability_vocab = Llm_provider.Capability_vocab
 module Model_catalog = Llm_provider.Model_catalog
 module Serving_constraint = Llm_provider.Serving_constraint
 
+let final_request ~stream ~config ~messages =
+  Llm_provider.Completion_attempt.final_request
+    ~stream ~admitted_body:None ~config ~messages ~tools:[]
+;;
+
 let first_model_id ~suite catalog =
   match Model_catalog.model_entries catalog with
   | [] -> failf "%s: repo model catalog should not be empty" suite
@@ -219,12 +224,12 @@ let test_haiku_prefill_admission () =
       let config = config ?enable_thinking ~response_format () in
       List.iter (fun stream ->
         check bool "prefill rejected before ordinary/streaming request is emitted" true
-          (match P.Complete.inspect_serialized_request ~stream ~config ~messages:prefill () with
+          (match final_request ~stream ~config ~messages:prefill with
            | Error (P.Http_error.AcceptRejected {reason}) -> String.equal reason expected_refusal
            | Ok _ | Error _ -> false);
         check bool "user-ending history with previous assistant remains accepted" true
           (Result.is_ok
-            (P.Complete.inspect_serialized_request ~stream ~config ~messages:continued ())))
+            (final_request ~stream ~config ~messages:continued)))
         [false; true];
       check bool "exact shared serializer artifact rejects the same prefill" true
         (match P.Backend_anthropic.build_request_artifact_with_thinking_control
@@ -240,7 +245,7 @@ let test_haiku_prefill_admission () =
       List.iter (fun stream ->
         check bool "other model and Kimi continuation behavior is preserved" true
           (Result.is_ok
-            (P.Complete.inspect_serialized_request ~stream ~config ~messages:prefill ())))
+            (final_request ~stream ~config ~messages:prefill)))
         [false; true])
       [config ~model_id:"claude-haiku-4-5" ();
        config ~kind:P.Provider_config.Kimi ~model_id:"kimi-for-coding" ()];
@@ -268,19 +273,19 @@ let test_documented_claude_prefill_exclusions () =
            (Capabilities.for_model_id model_id));
       List.iter (fun stream ->
         check bool (model_id ^ " refuses final assistant before dispatch") true
-          (match P.Complete.inspect_serialized_request ~stream ~config ~messages:prefill () with
+          (match final_request ~stream ~config ~messages:prefill with
            | Error (P.Http_error.AcceptRejected {reason}) -> String.equal reason expected
            | Ok _ | Error _ -> false);
         check bool (model_id ^ " retains accepted user-ending history") true
-          (Result.is_ok (P.Complete.inspect_serialized_request ~stream ~config
-            ~messages:(prefill @ [user]) ()))) [false; true])
+          (Result.is_ok (final_request ~stream ~config
+            ~messages:(prefill @ [user])))) [false; true])
       ["claude-fable-5"; "claude-fable-5-1"; "claude-fable-5-2"; "claude-mythos-5";
        "claude-mythos-preview"; "claude-opus-5-5"; "claude-sonnet-5"; "claude-sonnet-5-5";
        "claude-opus-5-6"; "claude-sonnet-5-6"];
     List.iter (fun model_id ->
       check bool (model_id ^ " keeps existing default admission") true
-        (Result.is_ok (P.Complete.inspect_serialized_request ~stream:false
-          ~config:(config model_id) ~messages:prefill ())))
+        (Result.is_ok (final_request ~stream:false
+          ~config:(config model_id) ~messages:prefill)))
       ["claude-haiku-4-5"; "unlisted-model"])
 ;;
 
@@ -323,7 +328,7 @@ let test_claude_5_6_always_adaptive () =
         (body |> member "output_config" |> member "effort" |> to_string);
       List.iter (fun stream ->
         check bool (model_id ^ " rejects disabling thinking") true
-          (match P.Complete.inspect_serialized_request ~stream ~config:(config false) ~messages () with
+          (match final_request ~stream ~config:(config false) ~messages with
            | Error (P.Http_error.AcceptRejected {reason}) ->
              String.ends_with ~suffix:"cannot disable always-on adaptive thinking" reason
            | Ok _ | Error _ -> false)) [false; true])

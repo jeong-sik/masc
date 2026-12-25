@@ -1040,7 +1040,8 @@ let test_admitted_body_is_frozen_across_catalog_mutation () =
          let prepared = Complete.prepare_request ~config:cfg ~messages () in
          let admitted_evidence =
            match
-             Complete.inspect_serialized_request ~stream:false ~config:cfg ~messages ()
+             Completion_attempt.final_request
+               ~stream:false ~admitted_body:None ~config:cfg ~messages ~tools:[]
            with
            | Ok evidence -> evidence
            | Error (Http_error.AcceptRejected { reason }) -> fail reason
@@ -1059,7 +1060,8 @@ let test_admitted_body_is_frozen_across_catalog_mutation () =
          in
          (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some ((thinking_catalog "always_adaptive")))));
          let fresh_serialization =
-           Complete.inspect_serialized_request ~stream:false ~config:cfg ~messages ()
+           Completion_attempt.final_request
+               ~stream:false ~admitted_body:None ~config:cfg ~messages ~tools:[]
          in
          let result =
            (Complete.complete_admitted
@@ -1089,8 +1091,8 @@ let test_admitted_body_is_frozen_across_catalog_mutation () =
             "catalog mutation changes what a fresh serialization would send"
             false
             (String.equal
-               fresh.Request_wire_observer.body_sha256
-               admitted_evidence.Request_wire_observer.body_sha256));
+               fresh.Complete_common.body_sha256
+               admitted_evidence.Complete_common.body_sha256));
        (match result with
         | Ok _ -> ()
         | Error _ -> fail "frozen admitted body was reserialized before dispatch");
@@ -1100,7 +1102,7 @@ let test_admitted_body_is_frozen_across_catalog_mutation () =
          check
            int
            "frozen admission bytes"
-           admitted_evidence.Request_wire_observer.body_bytes
+           (String.length admitted_evidence.Complete_common.body)
            (String.length body);
          check
            string

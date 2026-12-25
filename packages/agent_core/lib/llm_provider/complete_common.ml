@@ -772,14 +772,13 @@ let serialize_http_request_parts
 ;;
 
 let serialize_http_request_body_with_thinking_control
-      ~stream
       ~anthropic_thinking_control
       ~config
       ~messages
       ~tools
   =
   serialize_http_request_parts
-    ~stream
+    ~stream:false
     ~anthropic_serialization_policy:
       (Frozen_anthropic_thinking_control anthropic_thinking_control)
     ~config
@@ -789,9 +788,9 @@ let serialize_http_request_body_with_thinking_control
     Compact_json.to_string json)
 ;;
 
-let serialize_http_request_body ~stream ~(config : Provider_config.t) ~messages ~tools =
+let serialize_http_request_body ~(config : Provider_config.t) ~messages ~tools =
   serialize_http_request_parts
-    ~stream
+    ~stream:false
     ~anthropic_serialization_policy:Resolve_nonexact_anthropic_thinking_control
     ~config
     ~messages
@@ -826,18 +825,6 @@ let serialize_gemini_cached_http_request
   | Error reason -> Error (Http_error.AcceptRejected { reason })
 ;;
 
-let serialize_http_request ~stream ~(config : Provider_config.t) ~messages ~tools =
-  serialize_http_request_parts
-    ~stream
-    ~anthropic_serialization_policy:Resolve_nonexact_anthropic_thinking_control
-    ~config
-    ~messages
-    ~tools
-  |> Result.map (fun (http_codec, json, output_token_receipt, message_rows) ->
-    seal_serialized ~http_codec ~body:(Compact_json.to_string json)
-      ~output_token_receipt ~message_rows)
-;;
-
 (* The one place a request tree becomes the bytes the transport sends.
    Streaming fields join the tree before its single encoding, so no codec
    encodes the whole request only to parse and encode it again (#55637).
@@ -846,9 +833,7 @@ let serialize_http_request ~stream ~(config : Provider_config.t) ~messages ~tool
 let encode_final_body ~stream ~http_codec json =
   let with_stream_fields fields =
     Http_request_stream.encode ~fields json
-    |> Result.map_error (fun error ->
-      Http_error.AcceptRejected
-        { reason = Stream_request_fields.body_injection_error_to_string error })
+    |> Result.map_error (fun reason -> Http_error.AcceptRejected { reason })
   in
   match stream, http_codec with
   | false, ( Provider_http_codec.Anthropic_messages | Ollama_chat | Openai_responses
@@ -867,14 +852,12 @@ let encode_final_body ~stream ~http_codec json =
 (* Serialize the exact body shape used by the built-in HTTP transport. The
    body is the provider's to accept or refuse; nothing here measures it
    against a limit of its own. *)
-let serialize_final_http_request_unadmitted
+let serialize_http_request
       ~stream
       ~(config : Provider_config.t)
       ~messages
       ~tools
   =
-  (* Literal validation stays in [Http_request_stream.encode]; the digest is
-     taken from the final transmitted bytes. *)
   Result.bind
     (serialize_http_request_parts
        ~stream

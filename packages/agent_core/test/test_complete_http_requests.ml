@@ -204,50 +204,6 @@ let test_complete_invalid_uri_rejects_before_wire_observation () =
   | Error _ -> fail "invalid URI returned the wrong typed error"
 ;;
 
-let test_complete_stream_final_wire_injection_grows_the_body () =
-  Eio_main.run
-  @@ fun env ->
-  try
-    Eio.Switch.run
-    @@ fun sw ->
-    let request_count = ref 0 in
-    let base_url =
-      start_mock_server
-        ~sw
-        ~net:env#net
-        ~on_request:(fun () -> incr request_count)
-        "must not arrive"
-    in
-    let unlimited = make_openai_config base_url in
-    let pre_injection_bytes =
-      match
-        Complete_common.serialize_http_request
-          ~stream:true
-          ~config:unlimited
-          ~messages
-          ~tools:[]
-      with
-      | Error _ -> fail "fixture serialization failed"
-      | Ok serialized -> String.length serialized.Complete_common.body
-    in
-    let final_bytes =
-      match
-        Complete.inspect_serialized_request ~stream:true ~config:unlimited ~messages ()
-      with
-      | Error _ -> fail "final request inspection failed"
-      | Ok observation -> observation.Request_wire_observer.body_bytes
-    in
-    check
-      bool
-      "stream injection grows the final body"
-      true
-      (final_bytes > pre_injection_bytes);
-    check int "no HTTP dispatch" 0 !request_count;
-    Eio.Switch.fail sw Exit
-  with
-  | Exit -> ()
-;;
-
 (* ── complete: Openai compat ─────────────────────────── *)
 
 let test_complete_openai_ok () =
@@ -1182,10 +1138,6 @@ let suites =
             "invalid URI rejects before wire observation"
             `Quick
             test_complete_invalid_uri_rejects_before_wire_observation
-      ; test_case
-            "stream body limit includes final wire injection"
-            `Quick
-            test_complete_stream_final_wire_injection_grows_the_body
       ; test_case "openai ok" `Quick test_complete_openai_ok
       ; test_case
             "openai responses sync ok"

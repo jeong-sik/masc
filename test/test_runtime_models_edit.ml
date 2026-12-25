@@ -1863,7 +1863,6 @@ let said_in_a_request ~runtime field =
     in
     (match
        Llm_provider.Complete_common.serialize_http_request_body
-         ~stream:false
          ~config
          ~messages:[]
          ~tools:[]

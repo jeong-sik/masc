@@ -141,21 +141,6 @@ val admit_request
 
 val admitted_fit : admitted_request -> context_fit
 
-(** Serialize the exact final body shape that the built-in HTTP transport would
-    send and return metadata only. Streaming inspection includes every
-    transport-owned field injection such as [stream_options.include_usage].
-
-    The function performs no network I/O; callers may use [body_bytes] to
-    project an input. All other request validation remains active. The request body, headers, prompts, and
-    tool arguments are not returned. *)
-val inspect_serialized_request
-  :  stream:bool
-  -> config:Provider_config.t
-  -> messages:Types.message list
-  -> ?tools:Yojson.Safe.t list
-  -> unit
-  -> (Request_wire_observer.observation, Http_error.http_error) result
-
 (** {1 Transport} *)
 
 (** Opaque handle for a monotonic latency measurement.

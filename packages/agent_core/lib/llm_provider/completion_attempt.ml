@@ -5,7 +5,7 @@ let final_request ~stream ~admitted_body ~config ~messages ~tools =
   | None ->
     let open Result.Syntax in
     let* () = Complete_common.validate_all config in
-    Complete_common.serialize_final_http_request_unadmitted
+    Complete_common.serialize_http_request
       ~stream
       ~config
       ~messages

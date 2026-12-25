@@ -5,36 +5,18 @@ type conflict =
   ; members : World_memory_types.world_fact list
   }
 
-type change =
-  { seq : int
-  ; kind : World_memory_types.change_event_kind
-  ; fact_id : string
-  ; summary : string
-  ; recorded_at : float
-  }
-
-type log =
-  | Log_unavailable of World_memory_store.store_error
-  | Log_available of
-      { last_committed_seq : int
-      ; committed_changes_count : int
-      ; recent : change list
-      }
-
 type available =
   { facts : World_memory_types.world_fact list
   ; edges : World_memory_types.world_edge list
   ; conflicts : conflict list
   ; digest : World_memory_types.world_digest option
   ; index_count : int
-  ; log : log
+  ; last_committed_seq : (int, World_memory_store.store_error) result
   }
 
 type t =
   | Missing
   | Available of available
-
-let recent_limit = 20
 
 let supporting_keepers (fact : World_memory_types.world_fact) =
   World_memory_types.keepers_of_provenance fact.provenance
@@ -44,43 +26,12 @@ let support_count (fact : World_memory_types.world_fact) =
   List.length (World_memory_types.proposals_of_provenance fact.provenance)
 ;;
 
-let visible_change = function
-  | World_memory_store.Private_change | Missing_change_evidence -> false
-  | Claim_added _ | Claim_updated _ | Claim_retracted _
-  | Shared_edge _ | Shared_index | Shared_digest -> true
-;;
-
-;;
-
-let log_of_events snapshot events max_seq =
-  let classify = World_memory_store.shared_change_of_snapshot snapshot in
-  let visible = List.filter (fun event -> visible_change (classify event)) events in
-  let recent =
-    visible
-    |> List.rev
-    |> List.take recent_limit
-    |> List.map (fun (ev : World_memory_types.change_event) ->
-      { seq = ev.seq
-      ; kind = ev.kind
-      ; fact_id = ev.target_id
-      ; summary = ev.summary
-      ; recorded_at = ev.recorded_at
-      })
-  in
-  Log_available
-    { last_committed_seq = max_seq
-    ; committed_changes_count = List.length visible
-    ; recent
-    }
-;;
-
-let of_snapshot (snapshot : World_memory_store.consistent_snapshot) change_log =
+let of_snapshot (snapshot : World_memory_store.consistent_snapshot) last_committed_seq =
   (* Never leak keeper-private scoped facts into workspace-shared World Memory views. *)
   let facts =
     List.filter
       (fun (f : World_memory_types.world_fact) ->
-         (not (World_memory_types.is_private_scope f.scope))
-         && World_memory_types.is_active_lifecycle f.lifecycle)
+         not (World_memory_types.is_private_scope f.scope))
       snapshot.facts
   in
   let fact_tbl : (string, World_memory_types.world_fact) Hashtbl.t =
@@ -112,23 +63,16 @@ let of_snapshot (snapshot : World_memory_store.consistent_snapshot) change_log =
          | Supersedes | Refines -> None)
       edges
   in
-  let log =
-    match change_log with
-    | Error err -> Log_unavailable err
-    | Ok (events, max_seq) -> log_of_events snapshot events max_seq
-  in
   { facts
   ; edges
   ; conflicts
   ; digest = snapshot.digest
   ; index_count = List.length snapshot.entries
-  ; log
+  ; last_committed_seq
   }
 ;;
 
-let read_available =
-  World_memory_store.history_reader ~page:Tail ~limit:200 ~project:of_snapshot
-;;
+let read_available = World_memory_store.snapshot_reader ~project:of_snapshot
 
 let read ~base_path =
   read_available ~base_path

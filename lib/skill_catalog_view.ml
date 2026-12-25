@@ -2,7 +2,6 @@ type surface =
   | Instruction of
       { reference : Skill_reference.t
       ; profile : Keeper_skill_observability.profile
-      ; diagnostics : string list
       }
   | Unavailable of
       { reference : Skill_reference.t
@@ -23,15 +22,6 @@ type t =
   | Unready of unready
   | Ready of ready
 
-let diagnostic_messages diagnostics identity =
-  List.filter_map
-    (fun (diagnostic : Keeper_skill_catalog.projection_diagnostic) ->
-       if Skill_reference.equal_identity identity diagnostic.identity
-       then Some (Keeper_skill_catalog.error_to_string diagnostic.error)
-       else None)
-    diagnostics
-;;
-
 let surfaces_of_snapshot snapshot =
   let catalog, diagnostics = Keeper_skill_catalog.all_entries_of_snapshot snapshot in
   let skills = Keeper_skill_catalog.skills catalog in
@@ -46,7 +36,6 @@ let surfaces_of_snapshot snapshot =
               { reference
               ; profile =
                   Keeper_skill_observability.of_skill_with_reference reference skill
-              ; diagnostics = diagnostic_messages diagnostics reference.identity
               }))
   in
   let projected_references =

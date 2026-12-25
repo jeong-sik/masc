@@ -104,22 +104,18 @@ val read_change_log
   -> limit:int
   -> (change_event list * int, store_error) result
 
-type history_page = After of int | Tail
-
 val max_change_log_rows : int
 (** Retention bound for the World Memory change log. *)
 
-val history_reader
-  :  page:history_page
-  -> limit:int
-  -> project:(consistent_snapshot -> (change_event list * int, store_error) result -> 'a)
+val snapshot_reader
+  :  project:(consistent_snapshot -> (int, store_error) result -> 'a)
   -> base_path:string
   -> ('a option, store_error) result
-(** Construct a reader for a pure projection of one SQLite read snapshot.
-    The cache retains the projection only. Inactive facts remain available
-    to [project] for visibility checks. A malformed change page can be
-    reported alongside the current facts, but is never cached. [Ok None]
-    is a missing database. *)
+(** Construct a reader for a pure projection of one SQLite read snapshot: the
+    active facts and the last sequence of the change log. The cache retains
+    the projection only. A sequence that did not read can be reported
+    alongside the current facts, but is never cached. [Ok None] is a missing
+    database. *)
 
 type public_replacement =
   { predecessor_fact_id : string
@@ -140,14 +136,6 @@ type shared_change =
   | Shared_digest
   | Private_change
   | Missing_change_evidence
-
-val shared_change_of_snapshot : consistent_snapshot -> change_event -> shared_change
-(** Interpret history using event-time evidence. A pre-existing row without
-    evidence is eligible only when its subject can be proved from that same
-    snapshot. Fact and endpoint visibility respects both the event scope
-    and current private ownership. An edge has no replacement witness when
-    the recorded endpoints, present edge tuple or retained claims do not
-    establish one. *)
 
 type balance_snapshot =
   { inventory : consistent_snapshot

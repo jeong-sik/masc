@@ -465,14 +465,15 @@ let read_semantic_rows db ~operation ~where ~keep =
 
 let semantic_rows db ~active_only =
   (* Settled rows are never deleted, so a read of the open ones leaves them
-     out in SQL instead of decoding them all. SQL asks the record: the
-     denormalized phase is not authority before validation, and a damaged
-     index must not hide an outstanding operation. A record that is not JSON
-     still reaches the decoder, which names it. *)
+     out in SQL instead of decoding them all. Both the phase column and the
+     record must say settled: the column is not authority before validation,
+     and a damaged one must not hide an outstanding operation. A row where
+     the two disagree, or whose record is not JSON, still reaches the decoder,
+     which names it. *)
   let where =
     if active_only
     then
-      " WHERE CASE WHEN json_valid(record_json) THEN json_extract(record_json, '$.phase.kind') END IS NOT 'settled'"
+      " WHERE phase <> 'settled' OR CASE WHEN json_valid(record_json) THEN json_extract(record_json, '$.phase.kind') END IS NOT 'settled'"
     else ""
   in
   read_semantic_rows db ~operation:"read semantic executions" ~where

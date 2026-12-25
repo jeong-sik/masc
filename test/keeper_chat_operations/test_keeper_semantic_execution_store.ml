@@ -592,7 +592,14 @@ let test_only_the_audit_decodes_settled_records () =
       | None -> fail "queued input was not claimable");
     match Keeper_chat_operation_inspection.inspect_outstanding ~path with
     | Error (Keeper_chat_operation_store.Integrity_error _) -> ()
-    | Ok _ | Error _ -> fail "the audit passed over an unreadable settled record")
+    | Ok _ | Error _ -> fail "the audit passed over an unreadable settled record");
+  with_path (fun path ->
+    with_open path (fun store ->
+      with_db path (fun db -> sql db
+        {|INSERT INTO semantic_executions VALUES ('disagreeing', 0, 'suspended', '{"phase":{"kind":"settled"}}')|});
+      match Keeper_chat_operation_queue.has_claimable_queued store ~now:1. with
+      | Error (Keeper_chat_operation_store.Integrity_error _) -> ()
+      | Ok _ | Error _ -> fail "a command passed over a record whose column is not settled"))
 
 let direct_id value =
   Chat.Operation_id.of_string value |> string_ok |> Scope.direct_operation

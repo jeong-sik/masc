@@ -1,5 +1,5 @@
 let () =
-  run
+  Alcotest.run
     "runtime_claude_code"
     (List.concat
        [ Test_runtime_claude_code_launch.suites

@@ -11,7 +11,7 @@
    silent fallback would broaden the trigger surface on a typo. *)
 
 let () =
-  run "server_slack_trigger_policy"
+  Alcotest.run "server_slack_trigger_policy"
     (List.concat
        [ Test_server_slack_trigger_policy_load.suites
        ; Test_server_slack_trigger_policy_apps.suites

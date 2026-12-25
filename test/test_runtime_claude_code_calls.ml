@@ -726,7 +726,9 @@ let suites =
             test_assistant_parent_provenance_is_required
       ; test_case "real two-request turn separates spend from occupancy" `Quick
             test_real_two_request_turn_separates_spend_from_occupancy
-      ; test_case "ordinary response writes once" `Quick
+      ] )
+  ; ( "response delivery"
+    , [ test_case "ordinary response writes once" `Quick
             (fun () -> test_dynamic_tool_callback ())
       ; test_case "a tool answer is prepared on the pool" `Quick
             test_a_tool_answer_is_prepared_on_the_pool

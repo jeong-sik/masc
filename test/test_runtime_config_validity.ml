@@ -1,5 +1,5 @@
 let () =
-  run "runtime_config_validity"
+  Alcotest.run "runtime_config_validity"
     (List.concat
        [ Test_runtime_config_validity_catalog.suites
        ; Test_runtime_config_validity_context.suites

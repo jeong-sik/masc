@@ -690,8 +690,9 @@ type hint_use =
 
 (* OpenAI documents [languages] and [keywords] for this model and for no other
    file transcription model (API reference, "Create transcription", read
-   2026-12-25). Another model, or another server that answers the same address,
-   may refuse a field it does not know, so it is asked without them. *)
+   2026-12-25). Another model may refuse a field it does not know, so it is
+   asked without them. The name alone decides: a server that is not OpenAI's
+   and serves a model under this name is sent them too, with the recording. *)
 let openai_model_taking_hints = "gpt-transcribe"
 
 let hint_use endpoint ~model hints =

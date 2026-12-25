@@ -651,11 +651,18 @@ this needs a server and the local operator's session, and takes the same
 containers the route does: WAV, FLAC, MP3, WebM, Ogg Opus and MP4.
 
 `--language` and `--name` are hints for the transcriber, and each can be
-repeated. They go to OpenAI's `gpt-transcribe` as `languages[]` and
-`keywords[]`. No other model or service is sent them: the answer then says
-`"hints":"not_taken"`. Without either option the answer has no `hints`.
+repeated. An `openai_compat` endpoint whose model is `gpt-transcribe` is sent
+them as `languages[]` and `keywords[]`. Any other model or kind is asked
+without them, and the answer says `"hints":"not_taken"`. Without either option
+the answer has no `hints`.
 
-Measured 2026-12-25 with `gpt-transcribe` on the first ten minutes of one
+The server takes a request of up to `transport.max_body_bytes`, 20 MiB unless
+it is changed: about 11 minutes of 16 kHz mono WAV. An HTTP endpoint has 30
+seconds to answer, or `voice_bridge.http_request_timeout_sec` when that is
+shorter. Send a long recording as MP3, or in parts.
+
+Measured 2026-12-25 by uploading to OpenAI directly, not with this command:
+`gpt-transcribe` on the first ten minutes of one
 podcast episode in each language (8.4 minutes for the Japanese one), once
 without hints and once with the language and the names in the programme's own
 description. An upload took 9 to 16 seconds.
@@ -669,9 +676,12 @@ description. An upload took 9 to 16 seconds.
 
 A name in a transcript is not evidence of how the name is written.
 
-On failure the exit status is 1. `--status-fd` gets a code that says whether
-the recording may have reached a transcription service;
-`masc voice-transcribe --help` lists them.
+When the transcription fails the exit status is 1, and stderr says so when the
+recording may already have been sent to a transcription service: running the
+command again can send it twice. `--status-fd` gets a code that tells the same;
+`masc voice-transcribe --help` lists them. Interrupting the command does not
+call back a recording the server has received. A mistake in the arguments ends
+with 124, or 2 for an unusable `--status-fd`, and writes no code.
 
 ### There is no retry count
 

@@ -38,6 +38,7 @@ type voice_error =
 type transcribe_error =
   | Transcribe_unreachable of unreachable
   | Transcribe_not_sent of string
+  | Transcribe_refused of { status : int; sentence : string }
   | Transcribe_unanswered of string
   | Transcribe_failed of Masc.Voice_transcription_failure.t
   | Transcribe_http_status of int
@@ -229,6 +230,21 @@ let render_voice ~clock server ~agent_id ~message =
         | None -> Error (Http_status status)))
   | status -> Error (Http_status status)
 
+(* The server answers these before the route runs: it checks who asks, then
+   reads the body up to its limit, and only then transcribes. *)
+let transcribe_refusal ~status body =
+  match status with
+  | 401 | 403 ->
+    Transcribe_refused { status; sentence = refusal ~action:"the recording" ~status body }
+  | 413 ->
+    Transcribe_refused
+      { status
+      ; sentence =
+          "The recording is larger than the server takes in one request \
+           (transport.max_body_bytes)."
+      }
+  | status -> Transcribe_http_status status
+
 let transcribe_voice ~clock server ~hints ~content_type ~recording =
   let url =
     Uri.with_query
@@ -256,9 +272,9 @@ let transcribe_voice ~clock server ~hints ~content_type ~recording =
      | status, json ->
        (match Masc.Voice_transcription_failure.of_json json with
         | Some failure -> Error (Transcribe_failed failure)
-        | None -> Error (Transcribe_http_status status))
+        | None -> Error (transcribe_refusal ~status body))
      | exception Yojson.Json_error _ ->
-       Error (if status = 200 then Transcribe_unreadable else Transcribe_http_status status))
+       Error (if status = 200 then Transcribe_unreadable else transcribe_refusal ~status body))
 
 let fetch ~clock server =
   let open Result.Syntax in

@@ -513,7 +513,7 @@ let initial ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_ko)
     keeper_stop_armed = None;
     unbind_armed = None;
     typing_guard = Typing_guard.released;
-    answer_guard = Answer_guard.released;
+    answer_guard = Answer_guard.start;
     keeper_resume_op_ids = [];
     keeper_lifecycle_seq = 1;
     modal_submission_seq = 1;

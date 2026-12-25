@@ -12,6 +12,10 @@ val route_access_of_ask_modal : Model.ask_modal -> Rbac.route_access
 val fast_approval_target : Model.t -> Attention.entry option * Rbac.route_access
 (** The selected approval and the permission its fast action requires. *)
 
+val fast_approval_is_a_selected_row : Model.t -> bool
+(** On the waiting list of [Pulse] and [Work > Inbox] the target is the row that
+    the operator selected. Elsewhere the approval strip picks it. *)
+
 val route_access_of_keymap_action_in_model :
   Model.t -> Keymap.action -> Rbac.route_access
 (** Context-aware capability requirement for overloaded keymap actions such as

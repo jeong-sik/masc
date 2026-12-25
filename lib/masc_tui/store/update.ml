@@ -1466,16 +1466,18 @@ let step_unguarded ~now (m : Model.t) msg =
   in
   (next, final_cmds)
 
-(* Which hand a message is, for [Typing_guard]. Every message is named, so a new
-   one cannot reach the guard without being placed. *)
-let arrival_of_msg : Msg.t -> Typing_guard.arrival = function
-  | Msg.Key_event ev -> Typing_guard.arrival_of_key ev
-  | Msg.Paste_text _ -> Typing_guard.Typed
-  | Msg.Mouse_event (Keymap.Input.Left_press _) -> Typing_guard.Pointer_press
-  | Msg.Mouse_event
-      ( Keymap.Input.Wheel _ | Keymap.Input.Left_drag _
-      | Keymap.Input.Left_release _ ) ->
-      Typing_guard.Pointer_move
+(* Where a message comes from, for the two guards. Every message is named, so a new
+   one cannot reach them without being placed. *)
+type source =
+  | Key of Keymap.Input.key_event
+  | Paste
+  | Pointer of Keymap.Input.mouse_event
+  | Machine
+
+let source_of_msg : Msg.t -> source = function
+  | Msg.Key_event ev -> Key ev
+  | Msg.Paste_text _ -> Paste
+  | Msg.Mouse_event ev -> Pointer ev
   | Msg.Boot
   | Msg.Terminal_focus _
   | Msg.Resize _
@@ -1499,7 +1501,28 @@ let arrival_of_msg : Msg.t -> Typing_guard.arrival = function
   | Msg.Models_told _
   | Msg.Attachment_uploaded _
   | Msg.Inspector_image_fetched _ ->
-      Typing_guard.Machine
+      Machine
+
+let arrival_of_msg msg : Typing_guard.arrival =
+  match source_of_msg msg with
+  | Key ev -> Typing_guard.arrival_of_key ev
+  | Paste -> Typing_guard.Typed
+  | Pointer (Keymap.Input.Left_press _) -> Typing_guard.Pointer_press
+  | Pointer
+      ( Keymap.Input.Wheel _ | Keymap.Input.Left_drag _
+      | Keymap.Input.Left_release _ ) ->
+      Typing_guard.Pointer_move
+  | Machine -> Typing_guard.Machine
+
+let hand_of_msg msg : Answer_guard.hand =
+  match source_of_msg msg with
+  | Key ev -> Answer_guard.Key ev
+  | Pointer (Keymap.Input.Left_press _) -> Answer_guard.Click
+  | Pointer
+      ( Keymap.Input.Wheel _ | Keymap.Input.Left_drag _
+      | Keymap.Input.Left_release _ )
+  | Paste | Machine ->
+      Answer_guard.Other
 
 let typing_guard_notice =
   Say.make
@@ -1552,45 +1575,50 @@ let step_past_typing_guard ~now (m : Model.t) msg =
         in
         (next, cmds)
 
-let hand_of_msg msg : Answer_guard.hand =
-  (match msg with
-   | Msg.Key_event key -> Answer_guard.Key key
-   | _ -> (
-       match arrival_of_msg msg with
-       | Typing_guard.Machine -> Answer_guard.Nobody
-       | Typing_guard.Escape_key | Typing_guard.Command_key | Typing_guard.Typed
-       | Typing_guard.Pointer_press | Typing_guard.Pointer_move ->
-           Answer_guard.Other_input))
-  [@warning "-4"]
-
-let answer_guard_notice =
+let refused_press_notice =
   Say.make
-    ~ko:
-      "방금 올라온 요청이라 누른 것을 받지 않았습니다. 확인하고, 잠시 쉬었다가 다시 \
-       누르세요"
+    ~ko:"방금 올라온 요청이라 누른 것을 받지 않았습니다. 키를 놓고 잠시 뒤에 다시 누르세요"
     ~en:
-      "This request has only just come up, so that press was not taken. Check \
-       it, pause for a moment and press again"
+      "This request has only just come up, so that press was not taken. Let go of \
+       the key and press again after a moment"
 
-(* The one place an answer leaves. It asks which request was answered, or which
-   question in the window got its answer, not with which key, so [Y], [a] and
-   Enter are held alike. *)
+(* The notice does not take the place of the reason why an answer failed. *)
+let shows_a_problem ~now (m : Model.t) =
+  match (Model.expire_toast ~now m).toast with
+  | Some { level = Model.Toast_warning | Model.Toast_error; _ } -> true
+  | Some { level = Model.Toast_info | Model.Toast_success; _ } | None -> false
+
+let refuse_press ~now (m : Model.t) hand answers =
+  let m =
+    match hand with
+    | Answer_guard.Key key -> (
+        (* It still takes back what any other key takes back. *)
+        match
+          Update_key_arms.settle ~now m (Keymap.normalize_key_event key)
+        with
+        | Update_key_arms.Goes_on m | Update_key_arms.Cancelled m -> m)
+    | Answer_guard.Click | Answer_guard.Other -> m
+  in
+  let answer_guard = Answer_guard.refused ~now hand answers m.answer_guard in
+  let m = { m with answer_guard } in
+  if shows_a_problem ~now m then m
+  else Model.with_toast ~now ~level:Model.Toast_info refused_press_notice m
+
+(* The one place where every answer leaves, whatever key or screen gave it. *)
 let step ~now (m : Model.t) msg =
   let next, cmds = step_past_typing_guard ~now m msg in
   let hand = hand_of_msg msg in
-  let answered = Attention_answers.answered cmds in
-  let picked = Attention_answers.picked ~before:m ~after:next in
-  match Answer_guard.refuse ~now ~answered ~picked m.answer_guard hand with
-  | Some answer_guard ->
-      ( Model.with_toast ~now ~level:Model.Toast_warning answer_guard_notice
-          { m with answer_guard }
-      , [] )
-  | None ->
-      let answer_guard =
-        Answer_guard.settle ~now ~answered
-          ~before:(Attention_answers.in_front m)
-          ~after:(Attention_answers.in_front next)
-          m.answer_guard hand
-      in
-      if Answer_guard.equal answer_guard next.answer_guard then (next, cmds)
-      else ({ next with answer_guard }, cmds)
+  let answers = Attention_answers.answers ~before:m ~after:next cmds in
+  if Answer_guard.refuses ~now hand answers m.answer_guard then
+    (refuse_press ~now m hand answers, [])
+  else
+    let answer_guard =
+      Answer_guard.taken ~now hand
+        ~did_something:(not (next == m && List.is_empty cmds))
+        answers
+        ~before:(Attention_answers.in_front m)
+        ~after:(Attention_answers.in_front next)
+        m.answer_guard
+    in
+    if Answer_guard.equal answer_guard next.answer_guard then (next, cmds)
+    else ({ next with answer_guard }, cmds)

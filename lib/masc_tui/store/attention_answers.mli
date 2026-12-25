@@ -16,18 +16,14 @@ val fast_approve_top : now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
 
 val fast_deny_top : now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
 
-val in_front : Model.t -> Answer_guard.front option
-(** What one key would answer now: the question in an open question window, or
-    the request that [Y] and [N] decide. [None] while an answer is on its way,
-    so a request comes up again when sending fails, and for a goal, which [Y]
-    only opens. *)
+val in_front : Model.t -> Answer_guard.in_front
+(** What [Y], [N], [a] to [d] and the palette answer here, and the verification
+    that [a] approves. A window or a menu does not change what is under it. *)
 
-val picked : before:Model.t -> after:Model.t -> Answer_guard.front option
-(** The question in the open question window, when the step from [before] to
-    [after] chose, changed or cleared its answer. *)
-
-val answered : Cmd.t list -> Answer_guard.request list
-(** The requests that these commands answer. *)
+val answers :
+  before:Model.t -> after:Model.t -> Cmd.t list -> Answer_guard.answer list
+(** What a step answered: a choice taken in the open question window, and the
+    requests that its commands decide. *)
 
 val teleport_blocked : now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
 

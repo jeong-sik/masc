@@ -296,17 +296,14 @@ let test_part1_ask_modal_and_honest_surfaces () =
                   ]
             | Error _ -> false)
      | None -> false);
-  (* Retrying Ctrl+Enter after error resends exact preserved drafts and Ok closes modal.
-     The returned question takes an answer once it has been in front for a while. *)
-  let retried_at = Clock.Mono.after_s t0 (2.0 *. Answer_guard.first_pause_s) in
+  (* Retrying Ctrl+Enter after error resends exact preserved drafts and Ok closes modal *)
   let m_retry, cmds_retry =
-    Update.step ~now:retried_at m_all_err
-      (Msg.Key_event (mk_key ~ctrl:true Keymap.Input.Enter))
+    step m_all_err (mk_key ~ctrl:true Keymap.Input.Enter)
   in
   Alcotest.(check bool) "Retry after error emits Post_ask_answer again" true
     (Option.is_some (find_ask_post cmds_retry));
   let m_retry_ok, _ =
-    Update.step ~now:retried_at m_retry
+    Update.step ~now:t0 m_retry
       (Msg.Http_reply
          {
            epoch = m_retry.epoch;

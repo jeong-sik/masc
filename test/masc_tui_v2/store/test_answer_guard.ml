@@ -1,5 +1,5 @@
-(* The hold on an answer to a request that has only just come up. Each case
-   asserts which answers left. Nothing here pins wording or layout. *)
+(* One press answers one request. Each case asserts which answers left or which
+   state stayed. Nothing here pins wording or layout. *)
 
 open Masc_tui_core
 open Masc_tui_keymap
@@ -16,6 +16,10 @@ let key k : Keymap.Input.key_event = { key = k; mods = Keymap.Input.no_mods }
 let char_key s = key (Keymap.Input.Char s)
 let enter = key Keymap.Input.Enter
 
+(* [Y] where a text field may have the focus. *)
+let alt_y : Keymap.Input.key_event =
+  { key = Keymap.Input.Char "y"; mods = { Keymap.Input.no_mods with alt = true } }
+
 let tool_approval ?(asked_at = 90.0) id : Wire_approvals.held_tool_approval =
   {
     approval_id = id;
@@ -30,7 +34,8 @@ let tool_approval ?(asked_at = 90.0) id : Wire_approvals.held_tool_approval =
     viewer_can_answer = true;
   }
 
-let question ?(pages = [ "q1" ]) id : Wire_approvals.ask_row =
+let question ?(pages = [ "q1" ]) ?(mode = Wire_approvals.Ask_single) id :
+    Wire_approvals.ask_row =
   {
     ask_id = id;
     keeper = "alpha";
@@ -43,7 +48,7 @@ let question ?(pages = [ "q1" ]) id : Wire_approvals.ask_row =
             question_id;
             header = "Lane";
             prompt = "Which lane?";
-            mode = Wire_approvals.Ask_single;
+            mode;
             allow_free_text = false;
             free_text_hint = None;
             choices =
@@ -80,8 +85,8 @@ let first_screen () =
 let with_tools approvals m =
   reply ~now:loaded_at m (Msg.Reply_tool_approvals (Ok approvals))
 
-let with_questions ids m =
-  reply ~now:loaded_at m (Msg.Reply_asks (Ok (List.map question ids)))
+let with_asks asks m = reply ~now:loaded_at m (Msg.Reply_asks (Ok asks))
+let with_questions ids = with_asks (List.map question ids)
 
 let with_gates ids m =
   let gates : Wire_gate.gate_snapshot =
@@ -107,6 +112,48 @@ let in_the_inbox ?(pane_index = 0) (m : Model.t) =
     work = Work_store.set_tab Nav.Work_inbox m.work
   }
 
+let verification id : Wire_verification.verification_request =
+  {
+    request_id = id;
+    task_id = "task-" ^ id;
+    task_title = "Patch " ^ id;
+    submitted_by = "alpha";
+    created_at_unix = None;
+    completion_contract = [];
+    required_artifacts = [];
+    submitted_evidence = Wire_verification.Submitted [];
+    evidence_projection_error = None;
+    review_observation = None;
+  }
+
+let read_verifications ~now ids (m : Model.t) =
+  reply ~now m
+    (Msg.Reply_verifications
+       { view = `Pending
+       ; generation = m.work.verification_generation
+       ; result =
+           Ok
+             { requests = List.map verification ids
+             ; coverage =
+                 { backlog_issue = None
+                 ; awaiting_unresolved_total = Some (List.length ids)
+                 ; unreadable_total = None
+                 ; truncated = false
+                 }
+             }
+       })
+
+(* Work > Pipeline with the keys on the card of the waiting verifications. *)
+let on_the_verification_card ids (m : Model.t) =
+  { m with
+    nav = { m.nav with workspace = Nav.Work; pane_index = 1 };
+    work =
+      m.work
+      |> Work_store.toggle_verification_view
+      |> Work_store.set_tab Nav.Work_pipeline
+  }
+  |> read_verifications ~now:loaded_at ids
+
 let answers cmds =
   List.filter_map
     (function
@@ -121,6 +168,9 @@ let answers cmds =
           Some ((if approved then "approve " else "deny ") ^ id)
       | Cmd.Http_post { req = Cmd.Post_ask_answer { ask_id; _ }; _ } ->
           Some ("answer " ^ ask_id)
+      | Cmd.Http_post
+          { req = Cmd.Post_verification_verdict { verification_id; _ }; _ } ->
+          Some ("verdict " ^ verification_id)
       | _ -> None)
     (Cmd.flatten cmds)
 
@@ -141,6 +191,11 @@ let repeats ?(from = 0.0) first_repeat =
   go (from +. first_repeat)
 
 let held first_repeat = 0.0 :: repeats first_repeat
+
+let in_front ?verification fast : G.in_front = { fast; verification }
+
+let check_in_front what expected m =
+  Alcotest.(check bool) what true (Attention_answers.in_front m = expected)
 
 let long_enough = G.first_pause_s *. 1.25
 let too_early = G.first_pause_s /. 4.0
@@ -175,30 +230,6 @@ let test_a_held_key_answers_one_question () =
   check_sent "[a] picks a choice for one question" [ "answer q1" ]
     (snd (press_at moments (char_key "a") (in_the_inbox ~pane_index:1 (waiting ()))))
 
-let test_a_held_enter_opens_a_question_and_does_not_answer_it () =
-  let inbox = first_screen () |> with_questions [ "q1"; "q2" ] |> in_the_inbox in
-  let opened, sent = press_at (held 0.5) enter inbox in
-  check_sent "the key that opened the window answered nothing" [] sent;
-  Alcotest.(check bool) "the question is still open" true
-    (Option.equal Nav.equal_overlay opened.nav.overlay (Some Nav.Ask_answer));
-  let sending, sent = press_at [ 10.0 ] enter opened in
-  check_sent "a new press sends the choice" [ "answer q1" ] sent;
-  (* The same Enter stays down while the server takes the answer. The window
-     closes, the next question is selected, and Enter opens it. *)
-  let taken =
-    reply ~now:(at 10.1) sending
-      (Msg.Reply_work_mutation
-         { label = Say.literal "Ask answer"
-         ; attention_id = Some "ask:q1"
-         ; decision_kind = Some Work_store.Decision_ask_answered
-         ; target_id = Some "q1"
-         ; keeper = Some "alpha"
-         ; result = Ok ()
-         })
-  in
-  check_sent "the next question got no answer" []
-    (snd (press_at (repeats ~from:10.0 0.5) enter taken))
-
 (* The questions of the open window that have an answer, sent or not. *)
 let chosen (m : Model.t) =
   match m.ask_modal with
@@ -211,15 +242,39 @@ let chosen (m : Model.t) =
             (Ask_modal_draft.ask_question_response modal q))
         modal.ask.questions
 
-let test_a_held_enter_answers_one_page_of_a_question_window () =
-  let inbox =
-    reply ~now:loaded_at (first_screen ())
-      (Msg.Reply_asks (Ok [ question ~pages:[ "p1"; "p2"; "p3" ] "q" ]))
-    |> in_the_inbox
-  in
+let ask_answer_taken ~now ask_id m =
+  reply ~now m
+    (Msg.Reply_work_mutation
+       { label = Say.literal "Ask answer"
+       ; attention_id = Some ("ask:" ^ ask_id)
+       ; decision_kind = Some Work_store.Decision_ask_answered
+       ; target_id = Some ask_id
+       ; keeper = Some "alpha"
+       ; result = Ok ()
+       })
+
+let test_a_held_enter_opens_a_question_and_does_not_answer_it () =
+  let inbox = first_screen () |> with_questions [ "one"; "two" ] |> in_the_inbox in
   let opened, sent = press_at (held 0.5) enter inbox in
   check_sent "the key that opened the window sent nothing" [] sent;
   check_sent "and chose nothing" [] (chosen opened);
+  let sending, sent = press_at [ 10.0 ] enter opened in
+  check_sent "a new press sends the choice" [ "answer one" ] sent;
+  (* The same Enter stays down while the server takes the answer. The window
+     closes, the next question is selected, and Enter opens it. *)
+  let next, sent =
+    ask_answer_taken ~now:(at 10.1) "one" sending
+    |> press_at (repeats ~from:10.0 0.5) enter
+  in
+  check_sent "the next question got no answer" [] sent;
+  check_sent "and no choice" [] (chosen next)
+
+let window_of ask =
+  first_screen () |> with_asks [ ask ] |> in_the_inbox |> press_at [ 0.0 ] enter
+  |> fst
+
+let test_a_held_enter_answers_one_page_of_a_question_window () =
+  let opened = window_of (question ~pages:[ "p1"; "p2"; "p3" ] "q") in
   let first, sent = press_at (10.0 :: repeats ~from:10.0 0.5) enter opened in
   check_sent "a held press sent nothing" [] sent;
   check_sent "it chose for the page that was read" [ "p1" ] (chosen first);
@@ -229,23 +284,26 @@ let test_a_held_enter_answers_one_page_of_a_question_window () =
   check_sent "the press on the last page sends them all" [ "answer q" ]
     (snd (press_at (30.0 :: repeats ~from:30.0 0.5) enter second))
 
-let test_moving_between_pages_is_not_held () =
-  let opened, _ =
-    reply ~now:loaded_at (first_screen ())
-      (Msg.Reply_asks (Ok [ question ~pages:[ "p1"; "p2"; "p3" ] "q" ]))
-    |> in_the_inbox
-    |> press_at [ 0.0 ] enter
-  in
-  let moved, _ = press_at [ 0.1; 0.2 ] (key Keymap.Input.Tab) opened in
-  Alcotest.(check (option int)) "Tab twice shows the third page" (Some 2)
-    (Option.map (fun (modal : Model.ask_modal) -> modal.question_idx)
-       moved.ask_modal);
-  check_sent "a choice there is taken at once" [ "p3" ]
-    (chosen (fst (press_at [ 0.3 ] (char_key "b") moved)))
+let test_a_held_enter_takes_a_choice_and_does_not_send_it () =
+  let opened = window_of (question ~mode:Wire_approvals.Ask_multi "q") in
+  (* Enter takes the first choice when none is taken, and sends when one is. *)
+  let taken, sent = press_at (10.0 :: repeats ~from:10.0 0.5) enter opened in
+  check_sent "the press took a choice" [ "q1" ] (chosen taken);
+  check_sent "and sent nothing" [] sent;
+  check_sent "a new press sends it" [ "answer q" ]
+    (snd (press_at [ 20.0 ] enter taken))
 
-let failed = Error (Msg.Http_error { status = 500; body = ""; api_error = None })
+let test_a_held_key_decides_one_verification () =
+  let card = first_screen () |> on_the_verification_card [ "v1"; "v2"; "v3" ] in
+  let sending, sent = press_at [ 0.0 ] (char_key "a") card in
+  check_sent "the press" [ "verdict v1" ] sent;
+  let next = read_verifications ~now:(at 0.2) [ "v2"; "v3" ] sending in
+  let next, sent = press_at (repeats 0.5) (char_key "a") next in
+  check_sent "the key is still down" [] sent;
+  check_sent "a new press" [ "verdict v2" ]
+    (snd (press_at [ 10.0 ] (char_key "a") next))
 
-let test_a_held_key_does_not_send_a_failed_answer_again () =
+let test_a_held_key_does_not_answer_a_request_that_comes_back () =
   let sending, sent =
     first_screen ()
     |> with_tools [ tool_approval "r1" ]
@@ -259,36 +317,19 @@ let test_a_held_key_does_not_send_a_failed_answer_again () =
          ; approval_id = "r1"
          ; attention_id = "tool:r1"
          ; decision = Wire_approvals.Tool_approve
-         ; result = failed
+         ; result =
+             Error (Msg.Http_error { status = 500; body = ""; api_error = None })
          })
   in
   let refused, sent = press_at (repeats 0.5) (char_key "Y") came_back in
   check_sent "the key is still down" [] sent;
+  Alcotest.(check bool) "the screen still says why it failed" true
+    (match refused.toast with
+     | Some { level = Model.Toast_error; _ } -> true
+     | Some { level = Model.Toast_info | Model.Toast_success | Model.Toast_warning; _ }
+     | None -> false);
   check_sent "a new press" [ "approve r1" ]
-    (snd (press_at [ 10.0 ] (char_key "Y") refused));
-  let opened, _ =
-    first_screen ()
-    |> with_questions [ "q1" ]
-    |> in_the_inbox
-    |> press_at [ 0.0 ] enter
-  in
-  let sending, sent = press_at [ 10.0 ] enter opened in
-  check_sent "the press in the window" [ "answer q1" ] sent;
-  let came_back =
-    reply ~now:(at 10.2) sending
-      (Msg.Reply_work_mutation
-         { label = Say.literal "Ask answer"
-         ; attention_id = Some "ask:q1"
-         ; decision_kind = Some Work_store.Decision_ask_answered
-         ; target_id = Some "q1"
-         ; keeper = Some "alpha"
-         ; result = failed
-         })
-  in
-  let refused, sent = press_at (repeats ~from:10.0 0.5) enter came_back in
-  check_sent "Enter is still down" [] sent;
-  check_sent "a new press in the window" [ "answer q1" ]
-    (snd (press_at [ 20.0 ] enter refused))
+    (snd (press_at [ 10.0 ] (char_key "Y") refused))
 
 (* ---------- Presses of their own ---------- *)
 
@@ -341,6 +382,28 @@ let test_another_key_in_between_shows_the_key_was_let_go () =
   check_sent "Enter, a choice, Enter" [ "answer q1" ]
     (snd (press_at [ 0.2 ] enter chosen))
 
+let test_moving_between_pages_is_not_held () =
+  let opened = window_of (question ~pages:[ "p1"; "p2"; "p3" ] "q") in
+  let moved, _ = press_at [ 0.1; 0.2 ] (key Keymap.Input.Tab) opened in
+  Alcotest.(check (option int)) "Tab twice shows the third page" (Some 2)
+    (Option.map (fun (modal : Model.ask_modal) -> modal.question_idx)
+       moved.ask_modal);
+  check_sent "a choice there is taken at once" [ "p3" ]
+    (chosen (fst (press_at [ 0.3 ] (char_key "b") moved)))
+
+let test_a_refused_press_takes_a_confirmation_back () =
+  let waiting =
+    first_screen () |> with_tools (List.map tool_approval [ "r1"; "r2" ])
+  in
+  let after_one, _ = press_at [ 0.0 ] (char_key "Y") waiting in
+  let armed =
+    { after_one with keeper_stop_armed = Some ("alpha", at 60.0) }
+  in
+  let refused, sent = press_at [ too_early ] (char_key "Y") armed in
+  check_sent "the press is refused" [] sent;
+  Alcotest.(check bool) "stopping a Keeper has to be asked again" true
+    (Option.is_none refused.keeper_stop_armed)
+
 (* ---------- A request that comes up by itself ---------- *)
 
 let test_a_request_that_comes_up_by_itself_is_not_answered_at_once () =
@@ -357,43 +420,107 @@ let test_a_request_that_comes_up_by_itself_is_not_answered_at_once () =
   check_sent "once it has been in front" [ "approve older" ]
     (snd (press_at [ long_enough ] (char_key "Y") refused))
 
+let test_the_strip_of_another_screen_was_not_selected () =
+  let inbox =
+    first_screen ()
+    |> with_tools (List.map tool_approval [ "r1"; "r2" ])
+    |> in_the_inbox
+  in
+  let selected, _ = press_at [ 0.0 ] (key Keymap.Input.Down) inbox in
+  (* Enter goes to the Keeper of [r2]. The strip there picks [r1]. *)
+  let chat, _ = press_at [ 5.0 ] enter selected in
+  let refused, sent = press_at [ 5.0 +. too_early ] alt_y chat in
+  check_sent "right after the screen changed" [] sent;
+  check_sent "once it has been in front" [ "approve r1" ]
+    (snd (press_at [ 5.0 +. long_enough ] alt_y refused))
+
+let test_an_open_form_is_not_held_by_what_passes_under_it () =
+  let form, _ =
+    first_screen () |> with_gates [ "g1" ] |> press_at [ 0.0 ] (char_key "N")
+  in
+  let written, _ = press_at [ 2.0 ] (char_key "x") form in
+  let covered =
+    reply ~now:(at 3.0) written
+      (Msg.Reply_tool_approvals (Ok [ tool_approval "r9" ]))
+  in
+  check_in_front "another request came up under the form"
+    (in_front (Row (Some (G.Tool_approval "r9"))))
+    covered;
+  let passed = reply ~now:(at 3.4) covered (Msg.Reply_tool_approvals (Ok [])) in
+  check_sent "the form names its request" [ "deny g1" ]
+    (snd (press_at [ 3.5 ] enter passed))
+
 (* ---------- The decisions a step cannot show ---------- *)
 
-let holding : G.t =
-  G.Holding
-    { front = { request = G.Gate "one"; window_page = None }
-    ; moved_with = None
-    ; until = at 1.0
-    }
-
-let test_what_the_guard_leaves_alone () =
-  let refuses answered hand =
-    Option.is_some (G.refuse ~now:(at 0.0) ~answered ~picked:None holding hand)
+let test_only_a_key_or_a_click_goes_to_a_request () =
+  let one = G.Gate "one" and two = G.Gate "two" in
+  let refuses hand =
+    let guard =
+      G.taken ~now:(at 0.0) hand ~did_something:true []
+        ~before:(in_front (Row (Some one)))
+        ~after:(in_front (Row (Some two)))
+        G.start
+    in
+    G.refuses ~now:(at too_early) (G.Key (char_key "Y"))
+      [ { request = two; question = None; opened = false } ]
+      guard
   in
-  Alcotest.(check bool) "a press on the held request" true
-    (refuses [ G.Gate "one" ] (G.Key enter));
-  Alcotest.(check bool) "a form that answers another request" false
-    (refuses [ G.Gate "two" ] (G.Key enter));
-  Alcotest.(check bool) "the same id of another kind" false
-    (refuses [ G.Question "one" ] (G.Key enter));
-  Alcotest.(check bool) "a step that answers nothing" false
-    (refuses [] (G.Key enter));
-  Alcotest.(check bool) "a step that is nobody's press" false
-    (refuses [ G.Gate "one" ] G.Nobody)
+  Alcotest.(check bool) "a key that moves the selection" false
+    (refuses (G.Key (char_key "j")));
+  Alcotest.(check bool) "a click on the row" false (refuses G.Click);
+  Alcotest.(check bool) "the wheel, which runs on after the finger" true
+    (refuses G.Other)
 
-let test_every_kind_of_request_can_be_in_front () =
-  let in_front m =
-    Option.map (fun (f : G.front) -> f.request) (Attention_answers.in_front m)
+let test_a_reply_is_never_refused () =
+  let one = G.Gate "one" in
+  let guard =
+    G.taken ~now:(at 0.0) G.Other ~did_something:true []
+      ~before:(in_front (Strip None))
+      ~after:(in_front (Strip (Some one)))
+      G.start
   in
-  Alcotest.(check bool) "nothing waits" true (in_front (first_screen ()) = None);
-  Alcotest.(check bool) "a tool call" true
-    (in_front (first_screen () |> with_tools [ tool_approval "t" ])
-     = Some (G.Tool_approval "t"));
-  Alcotest.(check bool) "a gate" true
-    (in_front (first_screen () |> with_gates [ "g" ]) = Some (G.Gate "g"));
-  Alcotest.(check bool) "a question" true
-    (in_front (first_screen () |> with_questions [ "q" ])
-     = Some (G.Question "q"))
+  let answer : G.answer = { request = one; question = None; opened = false } in
+  Alcotest.(check bool) "a press" true
+    (G.refuses ~now:(at too_early) (G.Key enter) [ answer ] guard);
+  Alcotest.(check bool) "a reply" false
+    (G.refuses ~now:(at too_early) G.Other [ answer ] guard);
+  Alcotest.(check bool) "a request the operator opened" false
+    (G.refuses ~now:(at too_early) (G.Key enter)
+       [ { answer with opened = true } ]
+       guard)
+
+let test_an_add_on_has_its_own_question_ids () =
+  Alcotest.(check bool) "the same id of a Keeper and of an Add-on" false
+    (G.equal_request
+       (G.Question { ask_id = "q"; addon = None })
+       (G.Question { ask_id = "q"; addon = Some "weather" }))
+
+let test_what_is_in_front () =
+  let away (m : Model.t) =
+    { m with nav = { m.nav with workspace = Nav.Keepers } }
+  in
+  check_in_front "nothing" (in_front (Strip None)) (first_screen ());
+  check_in_front "the first screen has the waiting list"
+    (in_front (Row (Some (G.Tool_approval "t"))))
+    (first_screen () |> with_tools [ tool_approval "t" ]);
+  check_in_front "a tool call on another screen"
+    (in_front (Strip (Some (G.Tool_approval "t"))))
+    (first_screen () |> with_tools [ tool_approval "t" ] |> away);
+  check_in_front "a gate on another screen"
+    (in_front (Strip (Some (G.Gate "g"))))
+    (first_screen () |> with_gates [ "g" ] |> away);
+  let question = G.Question { ask_id = "q"; addon = None } in
+  let inbox = first_screen () |> with_questions [ "q" ] |> in_the_inbox in
+  check_in_front "a selected question" (in_front (Row (Some question))) inbox;
+  check_in_front "the same one under the palette"
+    (in_front (Row (Some question)))
+    { inbox with nav = { inbox.nav with overlay = Some Nav.Palette } };
+  check_in_front "a verification next to the strip"
+    (in_front ~verification:(G.Verification "v")
+       (Strip (Some (G.Tool_approval "t"))))
+    (first_screen ()
+     |> with_tools [ tool_approval "t" ]
+     |> on_the_verification_card [ "v" ])
 
 let () =
   let case name f = Alcotest.test_case name `Quick f in
@@ -405,8 +532,11 @@ let () =
             test_a_held_enter_opens_a_question_and_does_not_answer_it
         ; case "Enter answers one page of a question window"
             test_a_held_enter_answers_one_page_of_a_question_window
-        ; case "a failed answer is not sent again"
-            test_a_held_key_does_not_send_a_failed_answer_again
+        ; case "Enter takes a choice and does not send it"
+            test_a_held_enter_takes_a_choice_and_does_not_send_it
+        ; case "decides one verification" test_a_held_key_decides_one_verification
+        ; case "a request that comes back is not answered again"
+            test_a_held_key_does_not_answer_a_request_that_comes_back
         ] )
     ; ( "presses of their own"
       , [ case "a press after a pause answers the next request"
@@ -419,14 +549,23 @@ let () =
             test_another_key_in_between_shows_the_key_was_let_go
         ; case "moving between pages is not held"
             test_moving_between_pages_is_not_held
+        ; case "a refused press takes a confirmation back"
+            test_a_refused_press_takes_a_confirmation_back
         ] )
     ; ( "a request that comes up by itself"
       , [ case "is not answered at once"
             test_a_request_that_comes_up_by_itself_is_not_answered_at_once
+        ; case "the strip of another screen was not selected"
+            test_the_strip_of_another_screen_was_not_selected
+        ; case "an open form is not held by what passes under it"
+            test_an_open_form_is_not_held_by_what_passes_under_it
         ] )
     ; ( "decisions"
-      , [ case "what the guard leaves alone" test_what_the_guard_leaves_alone
-        ; case "every kind of request can be in front"
-            test_every_kind_of_request_can_be_in_front
+      , [ case "only a key or a click goes to a request"
+            test_only_a_key_or_a_click_goes_to_a_request
+        ; case "a reply is never refused" test_a_reply_is_never_refused
+        ; case "an Add-on has its own question ids"
+            test_an_add_on_has_its_own_question_ids
+        ; case "what is in front" test_what_is_in_front
         ] )
     ]

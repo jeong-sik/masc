@@ -795,6 +795,9 @@ type post_wait =
       (** The server answers when the work the POST started ends, and the
           executor waits for that answer with no window of its own. *)
 
+val answered_requests : t list -> Answer_guard.request list
+(** The waiting requests that these commands decide, batches included. *)
+
 val wait_for_post : post_request -> post_wait
 (** Exhaustive per-endpoint wait for {!post_request}. The executor gives each
     POST this wait. A personal Keeper turn is [Until_answer]: the server

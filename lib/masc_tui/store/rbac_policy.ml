@@ -939,20 +939,22 @@ let delete_selected_access (m : Model.t) : Rbac.route_access =
   then Rbac.Manage_own_keeper
   else Rbac.Admin_only
 
+let on_work_inbox (m : Model.t) =
+  Option.is_none m.nav.overlay
+  && Option.is_none m.nav.inspector
+  && Nav.equal_workspace m.nav.workspace Nav.Work
+  && Nav.equal_work_tab m.work.active_tab Nav.Work_inbox
+
+let on_pulse_attention (m : Model.t) =
+  Option.is_none m.nav.overlay
+  && Option.is_none m.nav.inspector
+  && Nav.equal_workspace m.nav.workspace Nav.Pulse
+  && Model.equal_pulse_pane (Model.active_pulse_pane m) Model.Pulse_attention
+
+let fast_approval_is_a_selected_row m = on_work_inbox m || on_pulse_attention m
+
 let actionable_approval_item (m : Model.t) =
-  let on_work_inbox =
-    Option.is_none m.nav.overlay
-    && Option.is_none m.nav.inspector
-    && Nav.equal_workspace m.nav.workspace Nav.Work
-    && Nav.equal_work_tab m.work.active_tab Nav.Work_inbox
-  in
-  let on_pulse_attention =
-    Option.is_none m.nav.overlay
-    && Option.is_none m.nav.inspector
-    && Nav.equal_workspace m.nav.workspace Nav.Pulse
-    && Model.equal_pulse_pane (Model.active_pulse_pane m) Model.Pulse_attention
-  in
-  if on_work_inbox then
+  if on_work_inbox m then
     if
       Work_store.equal_inbox_subview m.work.inbox_subview
         Work_store.Inbox_queue
@@ -963,7 +965,7 @@ let actionable_approval_item (m : Model.t) =
       | Some e when not (Attention.is_in_flight ~id:e.id m.attention) -> Some e
       | Some _ | None -> None
     else None
-  else if on_pulse_attention then
+  else if on_pulse_attention m then
     match Attention.current_filtered_item ~query:"" m.attention with
     | Some e when not (Attention.is_in_flight ~id:e.id m.attention) -> Some e
     | Some _ | None -> None

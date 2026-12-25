@@ -574,6 +574,25 @@ describe('Keeper workspace connector timeline', () => {
     expect(picker.value).toBe('art')
   })
 
+  it('keeps an opened account of a service when another Keeper this account may read is added', async () => {
+    const roster = [...keepers]
+    network({ roster })
+    resetRouterForTests(connectorTimelinePath({ kind: 'services' }))
+    const view = render(html`<${route} />`)
+    fireEvent.click(await view.findByRole('button', { name: 'GitHub 계정별 점검' }))
+    await view.findByRole('dialog', { name: 'GitHub 연결 점검' })
+    roster.push({ name: 'added', ownership: operator })
+    const read = readKeeperIdentityConnections()
+    if (read.kind !== 'value') throw new Error('the services have been read')
+    vi.mocked(readKeeperIdentityConnections).mockReturnValue(observedValue({
+      byKeeper: new Map([...read.data.byKeeper, ['added', [github]]]),
+    }))
+    await act(async () => { await loadKeeperRosterSource('listing', 'manual') })
+    const picker = view.getByLabelText('MCP 서비스의 Keeper') as HTMLSelectElement
+    await waitFor(() => expect([...picker.options].map(option => option.value)).toContain('added'))
+    expect(view.getByRole('dialog', { name: 'GitHub 연결 점검' })).toBeTruthy()
+  })
+
   it('opens the records of one Task from its exact link, and all of them once the Task is let go', async () => {
     network({ githubTask: 'team:42', extra: url => url.searchParams.get('operationName') === 'ConnectorQuestionsQuery'
       ? asksResponse({ ...ask, taskId: 'team:42' }, { ...ask, askId: 'second', taskId: 'team:420', context: '별개 요청' })

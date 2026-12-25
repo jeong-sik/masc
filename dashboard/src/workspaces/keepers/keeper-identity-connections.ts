@@ -21,7 +21,7 @@
  * services say the refresh failed and offer to read again.
  */
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { graphql } from 'relay-runtime'
 import type {
@@ -235,6 +235,9 @@ export function useKeeperIdentityConnections(enabled: boolean): void {
  * about it, so that answer stays, stale, while the new roster is read and when that read fails for a reason
  * that may pass. It has to come from the same server instance. A Keeper it does not name has not been read:
  * the list must not draw it as one without services.
+ *
+ * An entry the list has left is let go. The same Keepers can be listed again, and its answer would be the older
+ * one: it is read anew, and the last answer stays until then.
  */
 export function useLastIdentityConnections(
   read: Observed<KeeperIdentityConnections>,
@@ -242,6 +245,13 @@ export function useLastIdentityConnections(
   const listed = listedConnections()
   // The entry the list is drawn from. The answer itself stays in the cache.
   const [drawn, drawFrom] = useState(listed)
+  const drawnKey = drawn?.key ?? null
+  const heldKey = useRef(drawnKey)
+  useEffect(() => {
+    const left = heldKey.current
+    heldKey.current = drawnKey
+    if (left !== null && left !== drawnKey) resourceCache.clearKey(left)
+  }, [drawnKey])
   const waiting = read.kind === 'loading' || (read.kind === 'failed' && read.retryable)
   if (!waiting && drawn?.key !== listed?.key) drawFrom(listed)
   if (!waiting || drawn === null || drawn.key === listed?.key || drawn.instance !== listed?.instance) return read

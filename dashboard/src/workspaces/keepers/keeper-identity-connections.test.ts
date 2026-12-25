@@ -355,9 +355,14 @@ describe('Keeper identity connections', () => {
     void loadKeeperIdentityConnections('manual')
     await ends(rows('alpha', 'beta'), 'alpha beta')
 
+    // The Keepers of the first answer are listed again. That answer is the older one by now.
+    listChanged(['alpha'], 'first')
+    expect(drawn()).toBe('alpha beta stale')
+    await ends(rows('alpha'), 'alpha')
+
     // A refusal ends what was drawn, and asking again does not bring it back.
     listChanged(['beta'], 'first')
-    expect(drawn()).toBe('alpha beta stale')
+    expect(drawn()).toBe('alpha stale')
     await ends(err({ kind: 'forbidden', status: 403, code: null, message: 'refused', retryable: false }), 'failed')
     void loadKeeperIdentityConnections('manual')
     await waitFor(() => expect(drawn()).toBe('loading'))

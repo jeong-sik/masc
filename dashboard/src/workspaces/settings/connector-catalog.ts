@@ -91,10 +91,13 @@ function CatalogDetails({ keeper, provider, connections }: {
       if (result.ok) setAccounts(accountsFor(result.value, keeper, provider))
       else failed(result.error.retryable)
     }).catch(() => failed(false))
-    void readRecentCalls(keeper, provider, connections, controller.signal)
-      .catch(() => null).then(value => {
-        if (current()) setHistory(before => value ?? (before ? { ...before, stale: true } : null))
-      })
+    const noCalls = (mayPass: boolean) => {
+      if (current()) setHistory(before => mayPass && before ? { ...before, stale: true } : null)
+    }
+    void readRecentCalls(keeper, provider, connections, controller.signal).then(result => {
+      if (!result.ok) noCalls(result.error.retryable)
+      else if (current()) setHistory(result.value)
+    }).catch(() => noCalls(false))
     return () => controller.abort()
   }, [keeper, provider, connections])
 

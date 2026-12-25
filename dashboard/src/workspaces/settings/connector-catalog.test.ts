@@ -74,7 +74,8 @@ function attached(keeper: string) {
 function fixture(options: {
   accounts?: (keeper: string) => unknown
   post?: (body: unknown) => Promise<Response>
-  historyUnavailable?: boolean
+  /** The answer about the recorded calls, in place of the recorded calls. */
+  noHistory?: () => Response | undefined
   visible?: () => string[]
   driveState?: (keeper: string) => 'ON' | 'OFF' | 'UNREADABLE'
   /** Runs before each answer about the services. What it returns is answered instead. */
@@ -110,7 +111,8 @@ function fixture(options: {
     if (url.pathname === '/graphql' && query.includes('keeperToolCalls')) {
       const variables = JSON.parse(url.searchParams.get('variables') ?? 'null') ?? JSON.parse(String(init?.body)).variables
       history(variables, query)
-      if (options.historyUnavailable) return json({ errors: [{ message: 'private diagnosis' }] })
+      const instead = options.noHistory?.()
+      if (instead) return instead
       return json({ data: { keeperToolCalls: { keeper: variables.keeper, health: 'ok',
         calls: variables.keeper === 'haru' ? [okCall, failedCall] : [] } } })
     }
@@ -200,7 +202,7 @@ describe('per-account diagnostics of the MCP services', () => {
 
   it('requires explicit default, keeps the preferred Keeper and never echoes a provider error', async () => {
     const { post } = fixture({ post: async () => Response.json({ ...listing, account: 'default', keeper: 'luna',
-      status: 'unauthorized', detail: 'private diagnosis' }), historyUnavailable: true })
+      status: 'unauthorized', detail: 'private diagnosis' }), noHistory: () => Response.json({ errors: [{ message: 'private diagnosis' }] }) })
     const view = await open('luna')
     const check = await view.findByRole('button', { name: '기본 계정 목록 점검' })
     await view.findByText('호출 기록을 읽지 못했습니다.')
@@ -391,18 +393,17 @@ describe('per-account diagnostics of the MCP services', () => {
   it('keeps an opened account and its check when the accounts cannot be read again, until they are refused', async () => {
     let status = 200
     let complete!: (result: Response) => void
-    const options = {
-      accounts: (keeper: string) => status === 200 ? attached(keeper) : Response.json({ error: 'private diagnosis' }, { status }),
+    const failure = () => Response.json({ error: 'private diagnosis' }, { status })
+    const { accounts, history } = fixture({
+      accounts: keeper => status === 200 ? attached(keeper) : failure(),
       post: () => new Promise<Response>(resolve => { complete = resolve }),
-      historyUnavailable: false,
-    }
-    const { accounts, history } = fixture(options)
+      noHistory: () => status === 200 ? undefined : failure(),
+    })
     const view = await open()
     fireEvent.click(await view.findByRole('button', { name: 'studio 목록 점검' }))
     await view.findByText('파일 검색')
     const readAgain = async (next: number) => {
       status = next
-      options.historyUnavailable = next !== 200
       const before = [accounts.mock.calls.length, history.mock.calls.length]
       await act(async () => { changes['a login ends in another browser']() })
       await waitFor(() => expect([accounts.mock.calls.length, history.mock.calls.length]).toEqual(before.map(count => count + 1)))
@@ -421,6 +422,8 @@ describe('per-account diagnostics of the MCP services', () => {
     await readAgain(403)
     await view.findByText(/계정을 불러오지 못했습니다/)
     expect(view.queryByRole('button', { name: 'studio 목록 점검' })).toBeNull()
+    await view.findByText('호출 기록을 읽지 못했습니다.')
+    expect(view.queryByText('파일 검색')).toBeNull()
     expect(document.body.textContent).not.toContain('private diagnosis')
   })
 

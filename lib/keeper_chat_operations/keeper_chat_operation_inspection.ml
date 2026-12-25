@@ -113,7 +113,11 @@ let inspect_store_with ~scope ~path =
     let* semantic_executions = match scope with
       | Pending_inputs -> Ok []
       | All_durable_records -> Keeper_chat_operation_store.semantic_rows db ~active_only:false
-      | Outstanding_integrity_audit -> Keeper_chat_execution_record.outstanding_semantic_rows db in
+      | Outstanding_integrity_audit ->
+        (* The selection passes over settled records. An audit decodes them
+           too, and refuses the store when one does not decode. *)
+        let* () = Schema.validate_saved_state db in
+        Keeper_chat_execution_record.outstanding_semantic_rows db in
     let* input_history = Schema.read_input_history db in
     let* input_checkpoints = match scope with
       | Pending_inputs -> Ok []

@@ -39,8 +39,14 @@ let same_admission expected observed =
 type batch_plan = { members : Id.t list; input : Yojson.Safe.t }
 type batch_selector = Operation.t -> Operation.t list -> (batch_plan option, string) result
 
+(* Whether the operation already has its own execution, settled or not. *)
+let has_execution_with_db db (operation : Operation.t) =
+  Keeper_chat_operation_store.semantic_get_with_db db
+    (Keeper_execution_scope_id.direct_operation operation.operation_id)
+  |> Result.map Option.is_some
+;;
+
 let prioritize_admission db select (incoming : Operation.t) =
-  let* executions = Keeper_chat_operation_store.semantic_rows db ~active_only:false in
   let* queued = with_statement db ~operation:"read admission queue"
     ("SELECT " ^ Rows.operation_columns ^ " FROM operations WHERE state = 'queued' AND NOT EXISTS (SELECT 1 FROM operation_batch_members b WHERE b.operation_id = operations.operation_id AND b.execution_id <> b.operation_id) ORDER BY sequence")
     (fun stmt ->
@@ -54,9 +60,7 @@ let prioritize_admission db select (incoming : Operation.t) =
     | [] -> Ok (List.rev rows)
     | (row : Operation.t) :: rest ->
       let* binding = Keeper_chat_operation_store.batch_execution_with_db db row.operation_id in
-      let scoped = List.exists (fun (execution : Semantic.t) ->
-        Keeper_execution_scope_id.equal execution.id
-          (Keeper_execution_scope_id.direct_operation row.operation_id)) executions in
+      let* scoped = has_execution_with_db db row in
       fresh (if Option.is_some binding || scoped then rows else row :: rows) rest in
   let* candidates = fresh [] queued in
   let* plan = select incoming candidates |> Result.map_error (fun detail -> Keeper_chat_operation_store.Invalid_input detail) in
@@ -226,12 +230,9 @@ let next_runtime_retry_wake store ~now =
 
 
 let freeze_batch_with_db db ~may_start ~select (head : Operation.t) =
-  let* executions = Keeper_chat_operation_store.semantic_rows db ~active_only:false in
-  let scoped operation = List.exists (fun (execution : Semantic.t) ->
-    Keeper_execution_scope_id.equal execution.id
-      (Keeper_execution_scope_id.direct_operation operation.Operation.operation_id)) executions in
+  let* scoped = has_execution_with_db db head in
   let* existing = Keeper_chat_operation_store.batch_execution_with_db db head.operation_id in
-  if Option.is_some existing || scoped head then Ok { head with batch_membership = existing }
+  if Option.is_some existing || scoped then Ok { head with batch_membership = existing }
   else
     let* queued = with_statement db ~operation:"read batch candidates"
       ("SELECT " ^ Rows.operation_columns ^ " FROM operations WHERE state = 'queued' AND NOT EXISTS (SELECT 1 FROM operation_batch_members b WHERE b.operation_id = operations.operation_id AND b.execution_id <> b.operation_id) ORDER BY sequence")
@@ -253,11 +254,13 @@ let freeze_batch_with_db db ~may_start ~select (head : Operation.t) =
         else from_head rest
     and fresh_prefix acc = function
       | [] -> Ok (List.rev acc)
-      | operation :: _ when scoped operation || not (may_start operation) -> Ok (List.rev acc)
-      | operation :: rest ->
-        let* binding = Keeper_chat_operation_store.batch_execution_with_db db operation.operation_id in
-        if Option.is_some binding then Ok (List.rev acc)
-        else fresh_prefix (operation :: acc) rest
+      | (operation : Operation.t) :: rest ->
+        let* scoped = has_execution_with_db db operation in
+        if scoped || not (may_start operation) then Ok (List.rev acc)
+        else
+          let* binding = Keeper_chat_operation_store.batch_execution_with_db db operation.operation_id in
+          if Option.is_some binding then Ok (List.rev acc)
+          else fresh_prefix (operation :: acc) rest
     in
     let* candidates = from_head queued in
     let* plan = select head candidates |> Result.map_error (fun detail -> Keeper_chat_operation_store.Invalid_input detail) in

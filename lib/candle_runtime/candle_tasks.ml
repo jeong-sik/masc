@@ -1,6 +1,8 @@
 (* See candle_tasks.mli. *)
 
 open Result.Syntax
+module Ids = Set_util.StringSet
+module By_id = Set_util.StringMap
 
 let backlog_source config =
   let path = Workspace_backlog.backlog_path config in
@@ -32,10 +34,21 @@ let row_id = function
 
 let possible_row_ids ~wanted = function
   | `Assoc fields -> List.filter_map (function
-      | "id", `String id when String.trim id <> "" && List.mem id wanted -> Some id
+      | "id", `String id when String.trim id <> "" && Ids.mem id wanted -> Some id
       | _ -> None) fields |> List.sort_uniq String.compare
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> []
 ;;
+
+(* The rows of each id [ids_of] gives, in the order read. One walk serves every
+   Task a payout asks for: the backlog lock is held meanwhile. *)
+let rows_by_id ids_of rows =
+  List.fold_left (fun found row ->
+    List.fold_left (fun found id -> By_id.add_to_list id row found) found (ids_of row))
+    By_id.empty rows
+  |> By_id.map List.rev
+;;
+
+let rows_of id by_id = Option.value ~default:[] (By_id.find_opt id by_id)
 
 let duplicate_payout_field = function
   | `Assoc fields -> List.exists (fun key ->
@@ -90,6 +103,7 @@ let fragments_of_damaged_row = function
 ;;
 
 let archived_tasks config ~wanted =
+  let wanted = Ids.of_list wanted in
   let context = "tasks-archive.json" in
   match
     Workspace_utils_ops.read_json_doc config (Workspace_utils_paths_backend.archive_path config)
@@ -116,7 +130,7 @@ let archived_tasks config ~wanted =
            let fragments = fragments_of_damaged_row row in
            let failures = List.fold_left (fun all id -> (id, (detail, fragments)) :: all) failures possible_ids in
            decode (index + 1) found failures (Some detail) rest
-         | Some id when List.mem id wanted ->
+         | Some id when Ids.mem id wanted ->
            (match if duplicate_payout_field row then Error "duplicate payout field"
                   else Masc_domain.task_of_yojson row with
             | Ok task -> decode (index + 1) (task :: found) failures unidentified rest
@@ -202,10 +216,6 @@ let uncertain_fragments ~detail fragments =
   | _ :: _ -> Ok (Candle_event.Found_uncertain fragments, Some detail)
 ;;
 
-let find_task task_id tasks =
-  List.find_opt (fun (task : Masc_domain.task) -> String.equal task.id task_id) tasks
-;;
-
 (* Read the backlog first, then the archive, then the links, and each only when
    an earlier read left a Task unfound. A Task that is in neither store while
    its links remain is an error, and the next read usually resolves it: the
@@ -220,11 +230,16 @@ let lookup_results config ~goal_id task_ids =
   | [] -> Ok []
   | _ :: _ ->
     let* backlog, raw_rows = backlog_source config in
-    let tasks = backlog.Masc_domain.tasks in
+    let wanted = Ids.of_list task_ids in
+    let if_wanted id = if Ids.mem id wanted then [id] else [] in
+    let tasks_by_id =
+      rows_by_id (fun (task : Masc_domain.task) -> if_wanted task.id) backlog.Masc_domain.tasks in
+    let raw_by_id = rows_by_id (possible_row_ids ~wanted) raw_rows in
+    let deleted_ids = List.concat_map (fun (receipt : Masc_domain.task_deletion_receipt) ->
+      if_wanted (Masc_domain.task_deletion_task_id_to_string receipt.deleted_task_id))
+      backlog.task_deletion_receipts |> Ids.of_list in
     let unidentified = List.exists (fun row -> Option.is_none (row_id row)) raw_rows in
-    let missing =
-      List.filter (fun task_id -> Option.is_none (find_task task_id tasks)) task_ids
-    in
+    let missing = List.filter (fun task_id -> not (By_id.mem task_id tasks_by_id)) task_ids in
     let archived, linked =
       match missing with
       | [] -> Ok ([], [], None), Ok []
@@ -236,23 +251,20 @@ let lookup_results config ~goal_id task_ids =
         archived, linked
     in
     let find task_id =
-      let copies rows = List.filter (fun (task : Masc_domain.task) -> String.equal task.id task_id) rows in
-      let raw_copies = List.filter (fun row -> List.mem task_id (possible_row_ids ~wanted:task_ids row)) raw_rows in
-      let deleted = List.exists (fun (receipt : Masc_domain.task_deletion_receipt) ->
-        String.equal (Masc_domain.task_deletion_task_id_to_string receipt.deleted_task_id) task_id)
-        backlog.task_deletion_receipts in
+      let raw_copies = rows_of task_id raw_by_id in
+      let deleted = Ids.mem task_id deleted_ids in
       let deletion_detail = Printf.sprintf "task %s has a deletion receipt; remaining copies do not prove its original status" task_id in
       let duplicate_detail = Printf.sprintf "task %s has duplicate rows in a source" task_id in
       let raw_uncertain = unidentified || List.exists duplicate_payout_field raw_copies in
       let raw_fragments = List.concat_map fragments_of_damaged_row raw_copies in
       let raw_detail = Printf.sprintf "task %s belongs to a backlog with ambiguous payout fields or identities" task_id in
-      match copies tasks, deleted with
+      match rows_of task_id tasks_by_id, deleted with
       | (_ :: _), _ when raw_uncertain -> uncertain_fragments ~detail:raw_detail raw_fragments
       | [task], false -> observe_one task
       | (_ :: _ as rows), _ -> uncertain_rows ~detail:(if deleted then deletion_detail else duplicate_detail) rows
       | [], _ ->
         let* archived, failures, unidentified = archived in
-        let rows = copies archived in
+        let rows = List.filter (fun (task : Masc_domain.task) -> String.equal task.id task_id) archived in
         let damaged = List.concat_map (fun (id, (_, fragments)) ->
           if String.equal id task_id then fragments else []) failures in
         let reason =
@@ -303,13 +315,11 @@ let damaged_backlog_observations config task_ids =
     | Error error -> Error (Workspace_utils_ops.json_doc_error_to_string error) in
   let* fields = Candle_json.object_fields ~context document in
   let* rows, _ = Candle_json.field ~context "tasks" (Candle_json.as_list Result.ok) fields in
+  let by_id = rows_by_id (possible_row_ids ~wanted:(Ids.of_list task_ids)) rows in
   Ok (List.map (fun task_id ->
-    let fragments = List.concat_map (fun row ->
-      if List.mem task_id (possible_row_ids ~wanted:task_ids row)
-      then fragments_of_damaged_row row else []) rows in
-    task_id, match fragments with
+    task_id, match List.concat_map fragments_of_damaged_row (rows_of task_id by_id) with
     | [] -> Candle_event.Unobserved
-    | _ :: _ -> Candle_event.Found_uncertain fragments) task_ids)
+    | _ :: _ as fragments -> Candle_event.Found_uncertain fragments) task_ids)
 ;;
 
 (* A broken backlog does not make a separately readable archive disappear.

@@ -85,33 +85,50 @@ val abort_incomplete_batches
     [recovery_report.incomplete_batches] and return the updated recovery
     report with [incomplete_batches = []]. *)
 
+type prepared = private {
+  header : batch_header;
+  after_seq : seq;
+  log_end : int;
+}
+(** A batch whose [Prepared] record {!prepare_batch} wrote. Its changes are
+    numbered after [after_seq], the last committed one. [log_end] is the length
+    the log had with that record at its end. *)
+
 val prepare_batch
   :  path:string
-  -> header:batch_header
-  -> (seq, error) result
-(** Phase 1 of two-phase commit: under the exclusive log lock, verify
-    [header.batch_id] is fresh and append a [Prepared] record, returning the
-    current [last_committed_seq] so the caller can number subsequent changes. *)
+  -> author:string
+  -> started_at:string
+  -> expected_changes:int
+  -> (prepared, error) result
+(** Phase 1 of two-phase commit: under the exclusive log lock, append a
+    [Prepared] record with a new batch id. The last committed [seq] comes from
+    the last [Committed] record: only the lines from there to the end are read,
+    and one of them that does not decode is an [Error]. {!recover_file} is what
+    reads the lines before it. *)
 
 val commit_prepared_batch
   :  path:string
-  -> batch_id:batch_id
+  -> prepared
   -> changes:change_entry list
   -> committed_at:string
   -> (seq, error) result
-(** Phase 2 (commit) of two-phase commit: under the exclusive log lock, verify
-    [batch_id] is an in-flight [Prepared] batch whose [expected_changes] matches
-    [changes], validate strictly increasing [seq > last_committed_seq], and
-    append the [Change] records plus [Committed], returning [final_seq]. *)
+(** Phase 2 (commit) of two-phase commit: under the exclusive log lock, check
+    [changes] against the batch's [expected_changes], require strictly
+    increasing [seq > after_seq], and append the [Change] records plus
+    [Committed], returning [final_seq]. A log that is no longer [log_end] long
+    was written to since: it is replayed whole, the batch has to be in flight
+    there, and [changes] have to follow its last committed [seq] instead. *)
 
 val abort_prepared_batch
   :  path:string
-  -> batch_id:batch_id
+  -> prepared
   -> aborted_at:string
   -> reason:string
   -> (unit, error) result
 (** Phase 2 (abort) of two-phase commit: under the exclusive log lock, append an
-    [Aborted] record for an in-flight [Prepared] batch. *)
+    [Aborted] record for the batch. A log that was written to since
+    {!prepare_batch} is replayed whole first: a batch already aborted there is
+    left as it is, and one that is no longer in flight is an [Error]. *)
 
 val recover_file : path:string -> (recovery_report, error) result
 (** Load [path] and compute [recover] over its JSONL records. *)

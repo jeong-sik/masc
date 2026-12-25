@@ -99,7 +99,17 @@ let test_observation_table_is_fully_read () =
   requires_observation "uniq one operand" [ "uniq"; "f" ];
   requires_observation "file read" [ "file"; "f" ];
   passes "date read" [ "date"; "-u" ];
+  List.iter
+    (fun words -> passes (String.concat " " ("date" :: words)) ("date" :: words))
+    [ []; [ "+%F %T" ]; [ "-Iseconds" ]; [ "-uIseconds" ]; [ "--iso-8601=seconds" ]; [ "-R" ]
+    ; [ "-ud"; "@0"; "+%s" ]; [ "-d@0" ]; [ "-d"; "-1 day"; "+%F" ]; [ "--date"; "yesterday" ]
+    ; [ "--utc"; "--date=@0"; "+%F" ]; [ "-r"; "notes.txt" ]; [ "--rfc-3339=seconds" ]
+    ];
   passes "hostname flag" [ "hostname"; "-f" ];
+  passes "hostname alone" [ "hostname" ];
+  passes "hostname addresses" [ "hostname"; "-I" ];
+  passes "hostname long option" [ "hostname"; "--fqdn" ];
+  passes "printf text around strings" [ "printf"; {|%-10s|%.3s\t100%%\n|}; "a"; "b" ];
   passes "env bare" [ "env" ];
   passes "printenv bare" [ "printenv" ];
   passes "true closes an or-line" [ "true" ];
@@ -203,6 +213,30 @@ let test_write_shapes_require_observation () =
   requires_observation "date sets clock" [ "date"; "-s"; "2026-01-01" ];
   requires_observation "date --set sets clock" [ "date"; "--set=2026-01-01" ];
   requires_observation "hostname sets name" [ "hostname"; "evil.example" ];
+  List.iter
+    (fun argv -> requires_observation (String.concat " " argv) argv)
+    [ [ "date"; "-s2026-01-01" ]; [ "date"; "-us"; "2026-01-01" ]; [ "date"; "-us2026-01-01" ]
+    ; [ "date"; "--se=2026-01-01" ]; [ "date"; "--s"; "2026-01-01" ]
+    ; [ "date"; "010100002026" ]; [ "date"; "-u"; "010100002026" ]
+    ; [ "date"; "+%F"; "-s"; "2026-01-01" ]; [ "date"; "-d"; "@0"; "010100002026" ]
+    ; [ "date"; "--"; "010100002026" ]; [ "date"; "-d" ]
+    ; [ "hostname"; "-F"; "name.txt" ]; [ "hostname"; "-Fname.txt" ]
+    ; [ "hostname"; "--file=name.txt" ]; [ "hostname"; "--fi=name.txt" ]
+    ; [ "hostname"; "-b" ]; [ "hostname"; "--boot" ]; [ "hostname"; "-fb" ]
+    ; [ "hostname"; "-f"; "evil.example" ]
+    ; [ "printf" ]; [ "printf"; "-v"; "NAME"; "%s"; "x" ]; [ "printf"; "--"; "x" ]
+    ; [ "printf"; "%d"; "1" ]; [ "printf"; "%b"; "x" ]; [ "printf"; "%*s"; "1"; "x" ]
+    ; [ "printf"; {|\045s|} ]; [ "printf"; "~+"; "NAME" ]
+    ];
+  List.iter
+    (fun script ->
+      check bool script false (Readonly.classify_script script |> is_static))
+    [ "date -us 2026-01-01"; "date 010100002026 && pwd"; "hostname --file=name.txt | cat"
+    ; "printf -v NAME x; ls" ];
+  List.iter
+    (fun script ->
+      check bool script true (Readonly.classify_script script |> is_static))
+    [ "date -u +%FT%TZ && hostname -s"; "printf '%s\\n' a b | wc -l" ];
   requires_observation "uniq second operand writes" [ "uniq"; "a"; "b" ];
   requires_observation "uniq operands after -- can start with a dash"
     [ "uniq"; "--"; "-input"; "-output" ];

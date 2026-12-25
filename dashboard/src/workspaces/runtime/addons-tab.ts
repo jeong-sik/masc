@@ -43,9 +43,9 @@ import {
 import { followReads, noticeNamesFor } from '../../core/observer-notice'
 import { MasterDetail, RefreshButton, StructuredPayloadView, VirtualList } from '../../components/primitives'
 import type { VirtualListHandle } from '../../components/primitives/virtual-list'
-import { expectOptionalRecordArrayField, expectWireRecord } from '../../lib/wire-decode'
+import { expectRequiredArrayField, expectRequiredStringField, expectWireRecord } from '../../lib/wire-decode'
 import { pushShellToast } from '../../shell/shell-state'
-import { EMPTY_BINDING_TEXT, decodePackagePreview, parseBindingText, type PackagePreview } from './addon-attach'
+import { EMPTY_BINDING_TEXT, decodeImageIssue, decodePackagePreview, parseBindingText, type PackagePreview } from './addon-attach'
 import { DECLARATION_PATH, decodeDeclarationReceipt, type DeclarationReceipt } from './addon-declaration'
 import { AddonBrowserPanel } from './addon-browser-panel'
 import { AddonDeclarationCard } from './addon-declaration-card'
@@ -132,57 +132,46 @@ const AddonPatchTargets = lazy(async () => ({ default: (await import('./addon-pa
 
 function decodePackageCatalogPayload(raw: unknown): PackageCatalogPayload {
   const ctx = 'GET /api/v1/lane-addons/package-catalog'
-  const rec = expectWireRecord(raw, ctx)
-  return {
-    ...(rec as unknown as PackageCatalogPayload),
-    entries: expectOptionalRecordArrayField<PackageCatalogPayload['entries'][number]>(rec, 'entries', ctx),
-  }
+  const packages: CatalogPackage[] = []
+  const issues: PackageCatalogPayload['issues'][number][] = []
+  expectRequiredArrayField<unknown>(expectWireRecord(raw, ctx), 'entries', ctx).forEach((item, index) => {
+    const at = `${ctx} entries[${index}]`
+    const entry = expectWireRecord(item, at)
+    if (entry.kind === 'issue') {
+      issues.push({ path: expectRequiredStringField(entry, 'path', at), message: expectRequiredStringField(entry, 'message', at) })
+    } else if (entry.kind === 'package') {
+      packages.push({
+        manifest_path: expectRequiredStringField(entry, 'manifest_path', at),
+        id: expectRequiredStringField(entry, 'id', at),
+        title: expectRequiredStringField(entry, 'title', at),
+        revision: expectRequiredStringField(entry, 'revision', at),
+        imageIssue: decodeImageIssue(entry.image, `${at}.image`),
+        carried: entry.carried === undefined ? undefined : expectRequiredStringField(entry, 'carried', at),
+      })
+    } else throw new Error(`${at}: 알 수 없는 항목 종류 "${String(entry.kind)}"입니다.`)
+  })
+  return { packages, issues }
 }
 
-type PackageCatalogEntry = PackageCatalogPayload['entries'][number]
-type CatalogPackage = Extract<PackageCatalogEntry, { kind: 'package' }>
-function catalogPackages(payload: PackageCatalogPayload): CatalogPackage[] {
-  return payload.entries.filter((entry): entry is CatalogPackage => entry.kind === 'package')
-}
-function catalogIssues(payload: PackageCatalogPayload): Extract<PackageCatalogEntry, { kind: 'issue' }>[] {
-  return payload.entries.filter((entry): entry is Extract<PackageCatalogEntry, { kind: 'issue' }> => entry.kind === 'issue')
-}
-/** Why the engine could not confirm the pinned image when the catalog was
- * listed, or null when it did, when the package runs no image, or when the
- * listing did not ask. The same answer keeps the package out of the installed
- * list and keeps Attach off (#57273). */
-function catalogImageIssue(entry: CatalogPackage): string | null {
-  const image = entry.image
-  if (image === null || image === undefined || image.state !== 'unverified') return null
-  return typeof image.detail === 'string' && image.detail.trim() !== '' ? image.detail : '이미지를 확인할 수 없습니다.'
-}
-function catalogReadyPackages(payload: PackageCatalogPayload): CatalogPackage[] {
-  return catalogPackages(payload).filter((entry) => catalogImageIssue(entry) === null)
-}
-function catalogUnverifiedPackages(payload: PackageCatalogPayload): CatalogPackage[] {
-  return catalogPackages(payload).filter((entry) => catalogImageIssue(entry) !== null)
+interface CatalogPackage {
+  readonly manifest_path: string
+  readonly id: string
+  readonly title: string
+  readonly revision: string
+  /** Why the engine could not confirm the pinned image, or null. It keeps the package out of the installed list
+   * and keeps Attach off (#57273). */
+  readonly imageIssue: string | null
+  /** The package of this server that the folder stands for. A declaration names it instead of the folder,
+   * which stays at the build that wrote it. */
+  readonly carried?: string
 }
 
 /** Installed packages only: the route takes no directory, so a member with a
- * read token never enumerates workspace folder names (#56655). A package row
- * carries the engine's answer about its pinned image when the listing asked. */
+ * read token never enumerates workspace folder names (#56655). */
 interface PackageCatalogPayload {
-  readonly root: string
-  readonly entries: readonly (
-    | { readonly kind: 'issue'; readonly path: string; readonly message: string }
-    | {
-        readonly kind: 'package'
-        readonly manifest_path: string
-        readonly id: string
-        readonly title: string
-        readonly revision: string
-        readonly description: string | null
-        readonly image?: { readonly state: 'available' | 'unverified'; readonly detail?: string } | null
-        /** The package of this server that the folder stands for. A declaration names it instead of the folder,
-         * which stays at the build that wrote it. */
-        readonly carried?: string
-      }
-  )[]
+  readonly packages: readonly CatalogPackage[]
+  /** The manifests that the server refused. */
+  readonly issues: readonly { readonly path: string; readonly message: string }[]
 }
 
 /**
@@ -793,8 +782,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
   // The engine's answer about each pinned image arrived with the catalog: a
   // package it could not confirm is not an installed package the Admin can
   // attach, so it is listed apart with its reason, read before Attach (#57273).
-  const readyPackages = catalog ? catalogReadyPackages(catalog) : []
-  const unverifiedPackages = catalog ? catalogUnverifiedPackages(catalog) : []
+  const readyPackages = catalog?.packages.filter((entry) => entry.imageIssue === null) ?? []
+  const unverifiedPackages = catalog?.packages.filter((entry) => entry.imageIssue !== null) ?? []
 
   // A late receipt can refresh the rack, but it must not change a later choice.
   useLayoutEffect(() => {
@@ -1478,7 +1467,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   `
 
   const previewCatalogEntry = preview !== null && catalog !== null
-    ? catalogPackages(catalog).find((entry) => entry.manifest_path === preview.manifest_path) ?? null
+    ? catalog.packages.find((entry) => entry.manifest_path === preview.manifest_path) ?? null
     : null
   const moduleFacts = !rackError && selectionMatches && selectedModule !== null && rack !== null && html`
     <${AddonModuleFacts} module=${selectedModule} rack=${rack} subscriptions=${subscriptions} subscriptionEditing=${subscriptionEditing}
@@ -1834,7 +1823,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                 <div key=${entry.manifest_path} role="status" data-testid="addon-catalog-image-unverified" style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--sp-2)', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--bg-2)', borderRadius: 'var(--radius-sm)' }}>
                   <span style=${{ fontSize: 'var(--fs-12)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', minWidth: 0 }}>
                     <span className="mono" style=${{ overflowWrap: 'anywhere' }}>${entry.id} @ ${entry.revision} · ${entry.title}</span>
-                    <span style=${{ color: 'var(--err-fg)', overflowWrap: 'anywhere' }}>⚠ 이미지를 확인할 수 없음 · ${catalogImageIssue(entry)}</span>
+                    <span style=${{ color: 'var(--err-fg)', overflowWrap: 'anywhere' }}>⚠ 이미지를 확인할 수 없음 · ${entry.imageIssue}</span>
                     <span className="mono" style=${{ color: 'var(--fg-2)', overflowWrap: 'anywhere' }}>${entry.manifest_path}</span>
                   </span>
                   <button type="button" className="btn-ghost" style=${{ padding: 'var(--sp-0) var(--sp-1)', fontSize: 'var(--fs-11)', flexShrink: 0, whiteSpace: 'nowrap' }} onClick=${() => void handlePreviewManifest(entry)}>
@@ -1844,10 +1833,10 @@ export function AddonsTab(props: WorkspaceViewProps) {
               `)}
             </div>
           `}
-          ${catalogIssues(catalog).length > 0 && html`
+          ${catalog.issues.length > 0 && html`
             <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', borderTop: '1px solid var(--line-1)', paddingTop: 'var(--sp-2)' }}>
-              <div style=${{ fontSize: 'var(--fs-11)', fontWeight: 600 }}>거절된 매니페스트 (${catalogIssues(catalog).length})</div>
-              ${catalogIssues(catalog).map((entry, idx) => html`<div key=${`i-${idx}`} style=${{ fontSize: 'var(--fs-11)', color: 'var(--err-fg)' }}>⚠ ${entry.path}: ${entry.message}</div>`)}
+              <div style=${{ fontSize: 'var(--fs-11)', fontWeight: 600 }}>거절된 매니페스트 (${catalog.issues.length})</div>
+              ${catalog.issues.map((entry, idx) => html`<div key=${`i-${idx}`} style=${{ fontSize: 'var(--fs-11)', color: 'var(--err-fg)' }}>⚠ ${entry.path}: ${entry.message}</div>`)}
             </div>
           `}
           ${previewPending && html`<p role="status" className="la-instructions">선택한 패키지의 실행 조건을 확인하고 있습니다.</p>`}

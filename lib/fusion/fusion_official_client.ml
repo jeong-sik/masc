@@ -138,8 +138,8 @@ let codex_usage = function
     { Fusion_types.input_tokens = thread_total.input_tokens; output_tokens = thread_total.output_tokens }
   | Thread_count_replaced -> Fusion_types.zero_usage
 
-let acp_usage ~driver (usage : Runtime_acp_client.usage) : Fusion_types.usage =
-  let normalized = Runtime_acp_client.normalize_usage driver usage in
+let acp_usage ~driver (usage : Runtime_acp_usage.usage) : Fusion_types.usage =
+  let normalized = Runtime_acp_usage.normalize_usage driver usage in
   { input_tokens = normalized.input_tokens
   ; output_tokens = normalized.output_tokens
   }
@@ -174,7 +174,7 @@ type host_tool_grant =
 
 type acp_host =
   { grok_host_use : Runtime_grok_home.host_use
-  ; permission_policy : Runtime_acp_client.permission_policy
+  ; permission_policy : Runtime_acp_permission.permission_policy
   }
 
 (* Grok Build names every tool in [_meta]; a host without that structured
@@ -184,23 +184,23 @@ type acp_host =
    admits. *)
 let acp_host ~driver grant =
   match grant, driver with
-  | Host_image_generation, Runtime_acp_client.Grok_build ->
+  | Host_image_generation, Runtime_acp_driver.Grok_build ->
     { grok_host_use = Runtime_grok_home.Image_generation
-    ; permission_policy = Runtime_acp_client.Allow_host_image_generation
+    ; permission_policy = Runtime_acp_permission.Allow_host_image_generation
     }
   | ( No_host_tool
-    , ( Runtime_acp_client.Antigravity
-      | Runtime_acp_client.Kimi_code
-      | Runtime_acp_client.Mistral_vibe
-      | Runtime_acp_client.Muse_code
-      | Runtime_acp_client.Grok_build ) )
+    , ( Runtime_acp_driver.Antigravity
+      | Runtime_acp_driver.Kimi_code
+      | Runtime_acp_driver.Mistral_vibe
+      | Runtime_acp_driver.Muse_code
+      | Runtime_acp_driver.Grok_build ) )
   | ( Host_image_generation
-    , ( Runtime_acp_client.Antigravity
-      | Runtime_acp_client.Kimi_code
-      | Runtime_acp_client.Mistral_vibe
-      | Runtime_acp_client.Muse_code ) ) ->
+    , ( Runtime_acp_driver.Antigravity
+      | Runtime_acp_driver.Kimi_code
+      | Runtime_acp_driver.Mistral_vibe
+      | Runtime_acp_driver.Muse_code ) ) ->
     { grok_host_use = Runtime_grok_home.Answer_only
-    ; permission_policy = Runtime_acp_client.Deny_all
+    ; permission_policy = Runtime_acp_permission.Deny_all
     }
 ;;
 
@@ -210,7 +210,7 @@ type failure =
   | Codex_failure of Runtime_codex_error.error
   | Claude_failure of Runtime_claude_error.error
   | Claude_admission_failure of Runtime_claude_error.error
-  | Acp_failure of Runtime_acp_client.error
+  | Acp_failure of Runtime_acp_error.error
 
 let failure_detail ~runtime_id = function
   | Missing_reply -> Printf.sprintf "%s: completed turn has no assistant reply" runtime_id
@@ -220,7 +220,7 @@ let failure_detail ~runtime_id = function
   | Claude_failure error | Claude_admission_failure error ->
     Printf.sprintf "%s: %s" runtime_id (Runtime_claude_error.error_to_string error)
   | Acp_failure error ->
-    Printf.sprintf "%s: %s" runtime_id (Runtime_acp_client.error_to_string error)
+    Printf.sprintf "%s: %s" runtime_id (Runtime_acp_error.error_to_string error)
 ;;
 
 (* 어댑터마다 자기 [Timeout] 갈래를 갖는다. 그것을 문자열로 접으면 Fusion
@@ -282,18 +282,18 @@ let panel_failure ~runtime_id = function
        | Runtime_claude_error.Process_exited _
        | Runtime_claude_error.Unhandled_exception _ ) as error) ->
     provider_error ~runtime_id (Runtime_claude_error.error_to_string error)
-  | Acp_failure (Runtime_acp_client.Timeout _) -> Fusion_types.Timeout
+  | Acp_failure (Runtime_acp_error.Timeout _) -> Fusion_types.Timeout
   | Acp_failure
-      (( Runtime_acp_client.Invalid_config _
-       | Runtime_acp_client.Login_missing
-       | Runtime_acp_client.Spawn_refused _
-       | Runtime_acp_client.Protocol_error _
-       | Runtime_acp_client.Rpc_error _
-       | Runtime_acp_client.Host_turn_failed _
-       | Runtime_acp_client.Process_exited _
-       | Runtime_acp_client.Client_closed
-       | Runtime_acp_client.Message_over_client_limit _ ) as error) ->
-    provider_error ~runtime_id (Runtime_acp_client.error_to_string error)
+      (( Runtime_acp_error.Invalid_config _
+       | Runtime_acp_error.Login_missing
+       | Runtime_acp_error.Spawn_refused _
+       | Runtime_acp_error.Protocol_error _
+       | Runtime_acp_error.Rpc_error _
+       | Runtime_acp_error.Host_turn_failed _
+       | Runtime_acp_error.Process_exited _
+       | Runtime_acp_error.Client_closed
+       | Runtime_acp_error.Message_over_client_limit _ ) as error) ->
+    provider_error ~runtime_id (Runtime_acp_error.error_to_string error)
 
 
 type caller =
@@ -359,19 +359,19 @@ let standing_of_signal_refusal ~now = function
 ;;
 
 let acp_standing_of_error ~now :
-  Runtime_acp_client.error -> Runtime_candidate_standing.observation option
+  Runtime_acp_error.error -> Runtime_candidate_standing.observation option
   = function
-  | Runtime_acp_client.Rpc_error { refusal; _ }
-  | Runtime_acp_client.Host_turn_failed { refusal; _ } -> standing_of_signal_refusal ~now refusal
-  | Runtime_acp_client.Login_missing ->
+  | Runtime_acp_error.Rpc_error { refusal; _ }
+  | Runtime_acp_error.Host_turn_failed { refusal; _ } -> standing_of_signal_refusal ~now refusal
+  | Runtime_acp_error.Login_missing ->
     Some (Runtime_candidate_standing.Credential_refused { noted_at = now })
-  | Runtime_acp_client.Invalid_config _
-  | Runtime_acp_client.Spawn_refused _
-  | Runtime_acp_client.Protocol_error _
-  | Runtime_acp_client.Timeout _
-  | Runtime_acp_client.Process_exited _
-  | Runtime_acp_client.Client_closed
-  | Runtime_acp_client.Message_over_client_limit _ -> None
+  | Runtime_acp_error.Invalid_config _
+  | Runtime_acp_error.Spawn_refused _
+  | Runtime_acp_error.Protocol_error _
+  | Runtime_acp_error.Timeout _
+  | Runtime_acp_error.Process_exited _
+  | Runtime_acp_error.Client_closed
+  | Runtime_acp_error.Message_over_client_limit _ -> None
 ;;
 
 let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ?model_guard
@@ -733,24 +733,24 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ?mode
     in
     let* () =
       Runtime_official_client_tool.validate_image_inputs images
-      |> Result.map_error (fun detail -> Acp_failure (Runtime_acp_client.Invalid_config detail))
+      |> Result.map_error (fun detail -> Acp_failure (Runtime_acp_error.Invalid_config detail))
     in
     let* (_host : Runtime_account_access.host_account) =
       authorize_host ~caller (Runtime_account_access.Acp_client execution.driver)
     in
-    let profile = Runtime_acp_client.profile_of_driver execution.driver in
+    let profile = Runtime_acp_profile.profile_of_driver execution.driver in
     within_declared_deadline
       ~expired:(fun secs ->
         acp_failed
-          (Runtime_acp_client.Timeout
+          (Runtime_acp_error.Timeout
              (Runtime_timeout_payload.of_acp ~stage:"fusion panelist" ~timeout_s:secs)))
     @@ fun () ->
     Eio.Switch.run
     @@ fun sw ->
-    (match Runtime_acp_client.create_isolated_workspace ~sw ~prefix:"fusion" () with
+    (match Runtime_acp_host_folders.create_isolated_workspace ~sw ~prefix:"fusion" () with
      | Error err -> acp_failed err
      | Ok isolated_cwd ->
-       let acp_config : Runtime_acp_client.config =
+       let acp_config : Runtime_acp_protocol.config =
          { driver = execution.driver
          ; cli_path = execution.cli_path
          ; args = execution.args
@@ -780,25 +780,25 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ?mode
        with
        (* A missing login file ends the start before the client is spawned,
           and the observer hears only a started client. *)
-       | Error (Runtime_acp_client.Login_missing as err) -> acp_failed err
+       | Error (Runtime_acp_error.Login_missing as err) -> acp_failed err
        | Error
-           (( Runtime_acp_client.Invalid_config _
-            | Runtime_acp_client.Spawn_refused _
-            | Runtime_acp_client.Protocol_error _
-            | Runtime_acp_client.Rpc_error _
-            | Runtime_acp_client.Timeout _
-            | Runtime_acp_client.Process_exited _
-            | Runtime_acp_client.Host_turn_failed _
-            | Runtime_acp_client.Client_closed
-            | Runtime_acp_client.Message_over_client_limit _ ) as err) ->
+           (( Runtime_acp_error.Invalid_config _
+            | Runtime_acp_error.Spawn_refused _
+            | Runtime_acp_error.Protocol_error _
+            | Runtime_acp_error.Rpc_error _
+            | Runtime_acp_error.Timeout _
+            | Runtime_acp_error.Process_exited _
+            | Runtime_acp_error.Host_turn_failed _
+            | Runtime_acp_error.Client_closed
+            | Runtime_acp_error.Message_over_client_limit _ ) as err) ->
          Error (Acp_failure err)
        | Ok client ->
          Fun.protect
-           ~finally:(fun () -> Runtime_acp_client.close client)
+           ~finally:(fun () -> Runtime_acp_connection.close client)
            (fun () ->
-              let caps = Runtime_acp_client.capabilities client in
+              let caps = Runtime_acp_connection.capabilities client in
               let use_meta_append =
-                profile.system_prompt_channel = Runtime_acp_client.Meta_antigravity_append
+                profile.system_prompt_channel = Runtime_acp_driver.Meta_antigravity_append
                 && caps.antigravity_system_prompt_append
               in
               let* prompt_text, system_prompt_append =
@@ -811,10 +811,10 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ?mode
                   |> Result.map_error (fun detail -> Setup_failure detail)
               in
               let blocks =
-                Runtime_acp_client.Text_block prompt_text
+                Runtime_acp_protocol.Text_block prompt_text
                 :: List.map
                      (fun (img : image_input) ->
-                        Runtime_acp_client.Image_block
+                        Runtime_acp_protocol.Image_block
                           { mime_type = img.media_type; base64_data = img.base64_data })
                      images
               in
@@ -827,13 +827,13 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ?mode
               | Error err -> acp_failed err
               | Ok () ->
                 let mode =
-                  Runtime_acp_client.resolve_mode_for_posture
+                  Runtime_acp_protocol.resolve_mode_for_posture
                     ~driver:execution.driver
                     ~posture:Runtime_native_tools.Native_none
                     ~configured_mode:execution.mode
                 in
                 (match
-                   Runtime_acp_client.new_session
+                   Runtime_acp_session.new_session
                      client
                      ~cwd:isolated_cwd
                      ?system_prompt_append
@@ -847,12 +847,12 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ?mode
                  | Error err -> acp_failed err
                  | Ok session ->
                    let observed = Atomic.make session in
-                   let keep = Runtime_acp_client.keeps_named_model
+                   let keep = Runtime_acp_session.keeps_named_model
                        ~driver:execution.driver ~model:execution.model in
                    let changed = Atomic.make false in
                    let on_event = Option.map (fun _ event ->
                      let before = Atomic.get observed in
-                     let after = Runtime_acp_client.session_after_event
+                     let after = Runtime_acp_session.session_after_event
                          ~driver:execution.driver before event in
                      if before != after then (
                        if not (keep after) then Atomic.set changed true;
@@ -861,7 +861,7 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ?mode
                    in
                    let unavailable notify =
                      notify ();
-                     acp_failed (Runtime_acp_client.Protocol_error {
+                     acp_failed (Runtime_acp_error.Protocol_error {
                        stage = "session/model";
                        detail = "the session did not keep the selected model" })
                    in
@@ -893,29 +893,29 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ?mode
                       answered ();
                       let usage = acp_usage ~driver:execution.driver res.usage in
                       on_usage usage;
-                      if caps.close_session && Runtime_acp_client.is_alive client
+                      if caps.close_session && Runtime_acp_connection.is_alive client
                       then
                         ignore
-                          (Runtime_acp_client.close_session
+                          (Runtime_acp_session.close_session
                              ~timeout_s:1.5
                              client
                              ~session_id:session.session_id
-                           : (unit, Runtime_acp_client.error) result);
+                           : (unit, Runtime_acp_error.error) result);
                       let* observed_model =
                         match model_guard with
                         | Some notify when Atomic.get changed -> unavailable notify
-                        | Some _ -> Ok (Runtime_acp_client.model_selection_to_string execution.model)
+                        | Some _ -> Ok (Runtime_acp_driver.model_selection_to_string execution.model)
                         | None ->
                           match session.current_model_id with
                           | Some m when String.trim m <> "" -> Ok m
                           | Some _ | None ->
-                            Ok (Runtime_acp_client.model_selection_to_string execution.model)
+                            Ok (Runtime_acp_driver.model_selection_to_string execution.model)
                       in
                       (* The panel answer is the last message; what the host said
                          before a tool call is not part of it. *)
                       let media_outputs =
                         List.map
-                          (fun (m : Runtime_acp_client.media_output) ->
+                          (fun (m : Runtime_acp_media.media_output) ->
                              { mime_type = m.mime_type; data_bytes = m.data_bytes })
                           res.media_outputs
                       in

@@ -140,18 +140,18 @@ let signal_refusal_is_binding_rest = function
   | None -> false
 ;;
 
-let acp_error_is_binding_rest : Runtime_acp_client.error -> bool = function
-  | Runtime_acp_client.Rpc_error { refusal; _ }
-  | Runtime_acp_client.Host_turn_failed { refusal; _ } ->
+let acp_error_is_binding_rest : Runtime_acp_error.error -> bool = function
+  | Runtime_acp_error.Rpc_error { refusal; _ }
+  | Runtime_acp_error.Host_turn_failed { refusal; _ } ->
     signal_refusal_is_binding_rest refusal
-  | Runtime_acp_client.Invalid_config _
-  | Runtime_acp_client.Login_missing
-  | Runtime_acp_client.Spawn_refused _
-  | Runtime_acp_client.Protocol_error _
-  | Runtime_acp_client.Timeout _
-  | Runtime_acp_client.Process_exited _
-  | Runtime_acp_client.Client_closed
-  | Runtime_acp_client.Message_over_client_limit _ -> false
+  | Runtime_acp_error.Invalid_config _
+  | Runtime_acp_error.Login_missing
+  | Runtime_acp_error.Spawn_refused _
+  | Runtime_acp_error.Protocol_error _
+  | Runtime_acp_error.Timeout _
+  | Runtime_acp_error.Process_exited _
+  | Runtime_acp_error.Client_closed
+  | Runtime_acp_error.Message_over_client_limit _ -> false
 ;;
 
 let refused_for_binding_rest = function
@@ -221,21 +221,21 @@ let refused_for_input_size = function
   | Execution_failed
       { cause =
           Fusion_official_client.Acp_failure
-            ( Runtime_acp_client.Rpc_error
+            ( Runtime_acp_error.Rpc_error
                 { refusal = Some (Llm_provider.Retry.Signal_context_overflow _); _ }
-            | Runtime_acp_client.Host_turn_failed
+            | Runtime_acp_error.Host_turn_failed
                 { refusal = Some (Llm_provider.Retry.Signal_context_overflow _); _ }
-            | Runtime_acp_client.Message_over_client_limit _ )
+            | Runtime_acp_error.Message_over_client_limit _ )
       ; runtime_id = _
       } -> true
   | Execution_failed
       { cause =
           Fusion_official_client.Acp_failure
-            ( Runtime_acp_client.Invalid_config _
-            | Runtime_acp_client.Login_missing
-            | Runtime_acp_client.Spawn_refused _
-            | Runtime_acp_client.Protocol_error _
-            | Runtime_acp_client.Rpc_error
+            ( Runtime_acp_error.Invalid_config _
+            | Runtime_acp_error.Login_missing
+            | Runtime_acp_error.Spawn_refused _
+            | Runtime_acp_error.Protocol_error _
+            | Runtime_acp_error.Rpc_error
                 { refusal =
                     ( None
                     | Some
@@ -247,7 +247,7 @@ let refused_for_input_size = function
                         | Llm_provider.Retry.Signal_provider_unavailable _ ) )
                 ; _
                 }
-            | Runtime_acp_client.Host_turn_failed
+            | Runtime_acp_error.Host_turn_failed
                 { refusal =
                     ( None
                     | Some
@@ -259,9 +259,9 @@ let refused_for_input_size = function
                         | Llm_provider.Retry.Signal_provider_unavailable _ ) )
                 ; _
                 }
-            | Runtime_acp_client.Timeout _
-            | Runtime_acp_client.Process_exited _
-            | Runtime_acp_client.Client_closed )
+            | Runtime_acp_error.Timeout _
+            | Runtime_acp_error.Process_exited _
+            | Runtime_acp_error.Client_closed )
       ; runtime_id = _
       }
   | Execution_failed { cause = Fusion_official_client.Missing_reply; runtime_id = _ }

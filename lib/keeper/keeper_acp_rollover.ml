@@ -47,7 +47,7 @@ let rollover_of_usage ~context_used ~context_size ~input_limit ~threshold =
    session. *)
 let rollover_before_resume ~is_gate_continuation ~threshold ~input_limit latest =
   match latest with
-  | Some { Runtime_acp_client.held_tokens; window_tokens } when not is_gate_continuation ->
+  | Some { Runtime_acp_connection.held_tokens; window_tokens } when not is_gate_continuation ->
     rollover_of_usage
       ~threshold
       ~context_used:(Some held_tokens)

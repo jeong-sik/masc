@@ -9,7 +9,7 @@
     1. Starts a loopback [Runtime_official_client_mcp_http] server exposing two
        real MASC tools: [masc_probe_ping] (builtin roundtrip check) and
        [keeper_skill] (backed by the workspace's [.agents/skills] catalog).
-    2. Spawns ONE persistent [Runtime_acp_client.t] under a driver-scoped
+    2. Spawns ONE persistent [Runtime_acp_connection.t] under a driver-scoped
        [Eio.Switch.t] and completes ACP v1 [initialize] + [session/new].
     3. Executes Turn 1 (cold): invokes [masc_probe_ping] over MCP HTTP and
        verifies the exact nonce roundtrip on both the MCP server and reply.
@@ -28,12 +28,12 @@ type turn_report =
   { latency_ms : int
   ; stop_reason : string
   ; text_preview : string
-  ; usage : Runtime_acp_client.usage
+  ; usage : Runtime_acp_usage.usage
   ; usage_source : Runtime_acp_client.usage_source
   }
 
 type driver_report =
-  { driver : Runtime_acp_client.driver
+  { driver : Runtime_acp_driver.driver
   ; posture : Runtime_native_tools.posture
   ; passed : bool
   ; init_ms : int
@@ -196,11 +196,11 @@ let json_string_field key = function
 ;;
 
 let default_model_for_driver = function
-  | Runtime_acp_client.Antigravity -> Some "gemini-3.8-flash-high"
-  | Runtime_acp_client.Kimi_code -> None
-  | Runtime_acp_client.Mistral_vibe -> None
-  | Runtime_acp_client.Muse_code -> None
-  | Runtime_acp_client.Grok_build -> None
+  | Runtime_acp_driver.Antigravity -> Some "gemini-3.8-flash-high"
+  | Runtime_acp_driver.Kimi_code -> None
+  | Runtime_acp_driver.Mistral_vibe -> None
+  | Runtime_acp_driver.Muse_code -> None
+  | Runtime_acp_driver.Grok_build -> None
 ;;
 
 let parse_posture raw =
@@ -212,11 +212,11 @@ let parse_posture raw =
     Error (Printf.sprintf "unknown posture %S (expected none, read, or full)" other)
 ;;
 
-let probe_one_driver ~env ~cwd ~timeout_s ~model_override ~posture (driver : Runtime_acp_client.driver)
+let probe_one_driver ~env ~cwd ~timeout_s ~model_override ~posture (driver : Runtime_acp_driver.driver)
   : driver_report
   =
-  let driver_name = Runtime_acp_client.driver_to_string driver in
-  let mcp_server_name = Runtime_acp_client.bridge_server_name driver ~owner:driver_name in
+  let driver_name = Runtime_acp_driver.driver_to_string driver in
+  let mcp_server_name = Runtime_acp_profile.bridge_server_name driver ~owner:driver_name in
   let nonce = Printf.sprintf "masc-acp-%s-ok" driver_name in
   let expected_pong = "MASC_PONG:" ^ nonce in
   let skills_root = Filename.concat cwd ".agents/skills" in
@@ -314,18 +314,18 @@ let probe_one_driver ~env ~cwd ~timeout_s ~model_override ~posture (driver : Run
           ~call_tool:handle_tool
           ()
       in
-      let mcp_server = Runtime_acp_client.mcp_http_server_of_bridge bridge in
+      let mcp_server = Runtime_acp_protocol.mcp_http_server_of_bridge bridge in
       let acp_cwd_result =
         match posture with
         | Runtime_native_tools.Native_none ->
-          Runtime_acp_client.create_isolated_workspace ~sw ~prefix:"probe" ()
+          Runtime_acp_host_folders.create_isolated_workspace ~sw ~prefix:"probe" ()
         | Runtime_native_tools.Native_read | Runtime_native_tools.Native_full -> Ok cwd
       in
       let start_result =
         match acp_cwd_result with
         | Error err -> Error err
         | Ok acp_cwd ->
-          let base_cfg = Runtime_acp_client.default_config ~driver ~cwd:acp_cwd in
+          let base_cfg = Runtime_acp_protocol.default_config ~driver ~cwd:acp_cwd in
           let skills_dirs =
             match posture with
             | Runtime_native_tools.Native_none -> []
@@ -334,7 +334,7 @@ let probe_one_driver ~env ~cwd ~timeout_s ~model_override ~posture (driver : Run
               then [ skills_root ]
               else []
           in
-          let config : Runtime_acp_client.config =
+          let config : Runtime_acp_protocol.config =
             { base_cfg with
               skills_dirs
             ; dangerously_skip_permissions = (posture = Runtime_native_tools.Native_full)
@@ -374,27 +374,27 @@ let probe_one_driver ~env ~cwd ~timeout_s ~model_override ~posture (driver : Run
         ; skill_reply_verified = false
         ; turn1 = None
         ; turn2 = None
-        ; error = Some (Runtime_acp_client.error_to_string err)
+        ; error = Some (Runtime_acp_error.error_to_string err)
         }
       | Ok (client, acp_cwd) ->
-        let init_ms = Runtime_acp_client.init_latency_ms client in
-        let profile = Runtime_acp_client.profile_of_driver driver in
+        let init_ms = Runtime_acp_connection.init_latency_ms client in
+        let profile = Runtime_acp_profile.profile_of_driver driver in
         let system_prompt_append =
           match profile.system_prompt_channel with
-          | Runtime_acp_client.Meta_antigravity_append ->
+          | Runtime_acp_driver.Meta_antigravity_append ->
             Some
               "You are a MASC Keeper running a live ACP verification probe. Follow instructions concisely and call requested MCP tools directly."
-          | Runtime_acp_client.Framed_in_first_prompt -> None
+          | Runtime_acp_driver.Framed_in_first_prompt -> None
         in
         let model =
           (match model_override with
            | Some _ as m -> m
            | None -> default_model_for_driver driver)
-          |> Option.map Runtime_acp_client.model_selection_of_string
+          |> Option.map Runtime_acp_driver.model_selection_of_string
         in
-        let mode = Runtime_acp_client.mode_of_posture driver posture in
+        let mode = Runtime_acp_profile.mode_of_posture driver posture in
         match
-          Runtime_acp_client.new_session
+          Runtime_acp_session.new_session
             client
             ~cwd:acp_cwd
             ?system_prompt_append
@@ -404,7 +404,7 @@ let probe_one_driver ~env ~cwd ~timeout_s ~model_override ~posture (driver : Run
             ()
         with
         | Error err ->
-          Runtime_acp_client.close client;
+          Runtime_acp_connection.close client;
           { driver
           ; posture
           ; passed = false
@@ -421,14 +421,14 @@ let probe_one_driver ~env ~cwd ~timeout_s ~model_override ~posture (driver : Run
           ; skill_reply_verified = false
           ; turn1 = None
           ; turn2 = None
-          ; error = Some (Runtime_acp_client.error_to_string err)
+          ; error = Some (Runtime_acp_error.error_to_string err)
           }
         | Ok session ->
           let session_id = session.session_id in
           let negotiated_model = session.current_model_id in
           let negotiated_mode = session.current_mode_id in
           let permission_policy =
-            Runtime_acp_client.permission_policy_of_posture
+            Runtime_acp_permission.permission_policy_of_posture
               ~mcp_server_name
               ~allowed_tool_names:[ "masc_probe_ping"; "keeper_skill" ]
               ~read_roots:[]
@@ -449,14 +449,14 @@ let probe_one_driver ~env ~cwd ~timeout_s ~model_override ~posture (driver : Run
                   (Runtime_acp_client.prompt
                      client
                      ~session_id
-                     ~blocks:[ Runtime_acp_client.Text_block text ]
+                     ~blocks:[ Runtime_acp_protocol.Text_block text ]
                      ~permission_policy
                      ()))
             with
             | Ok result -> result
             | Error `Timeout ->
               Error
-                (Runtime_acp_client.Timeout
+                (Runtime_acp_error.Timeout
                    (Runtime_timeout_payload.of_acp ~stage:"session/prompt" ~timeout_s))
           in
           let t1_start = now_ms () in
@@ -464,7 +464,7 @@ let probe_one_driver ~env ~cwd ~timeout_s ~model_override ~posture (driver : Run
           let t1_ms = max 0 (now_ms () - t1_start) in
           (match turn1_res with
            | Error err ->
-             Runtime_acp_client.close client;
+             Runtime_acp_connection.close client;
              { driver
              ; posture
              ; passed = false
@@ -481,12 +481,12 @@ let probe_one_driver ~env ~cwd ~timeout_s ~model_override ~posture (driver : Run
              ; skill_reply_verified = false
              ; turn1 = None
              ; turn2 = None
-             ; error = Some ("turn1: " ^ Runtime_acp_client.error_to_string err)
+             ; error = Some ("turn1: " ^ Runtime_acp_error.error_to_string err)
              }
            | Ok r1 ->
              let turn1_report : turn_report =
                { latency_ms = t1_ms
-               ; stop_reason = Runtime_acp_client.stop_reason_to_string r1.stop_reason
+               ; stop_reason = Runtime_acp_protocol.stop_reason_to_string r1.stop_reason
                ; text_preview = truncate_preview r1.text
                ; usage = r1.usage
                ; usage_source = r1.usage_source
@@ -509,7 +509,7 @@ let probe_one_driver ~env ~cwd ~timeout_s ~model_override ~posture (driver : Run
              let mcp_phase =
                Runtime_official_client_mcp.phase_to_string (Runtime_official_client_mcp_http.client_phase bridge)
              in
-             Runtime_acp_client.close client;
+             Runtime_acp_connection.close client;
              (match turn2_res with
               | Error err ->
                 { driver
@@ -527,12 +527,12 @@ let probe_one_driver ~env ~cwd ~timeout_s ~model_override ~posture (driver : Run
                 ; skill_reply_verified = false
                 ; turn1 = Some turn1_report
                 ; turn2 = None
-                ; error = Some ("turn2: " ^ Runtime_acp_client.error_to_string err)
+                ; error = Some ("turn2: " ^ Runtime_acp_error.error_to_string err)
                 }
               | Ok r2 ->
                 let turn2_report : turn_report =
                   { latency_ms = t2_ms
-                  ; stop_reason = Runtime_acp_client.stop_reason_to_string r2.stop_reason
+                  ; stop_reason = Runtime_acp_protocol.stop_reason_to_string r2.stop_reason
                   ; text_preview = truncate_preview r2.text
                   ; usage = r2.usage
                   ; usage_source = r2.usage_source
@@ -588,7 +588,7 @@ let probe_one_driver ~env ~cwd ~timeout_s ~model_override ~posture (driver : Run
     }
 ;;
 
-let usage_to_yojson (u : Runtime_acp_client.usage) : Yojson.Safe.t =
+let usage_to_yojson (u : Runtime_acp_usage.usage) : Yojson.Safe.t =
   `Assoc
     [ "input_tokens", `Int u.input_tokens
     ; "output_tokens", `Int u.output_tokens
@@ -605,7 +605,7 @@ let usage_to_yojson (u : Runtime_acp_client.usage) : Yojson.Safe.t =
     ]
 ;;
 
-let normalized_usage_to_yojson (u : Runtime_acp_client.normalized_usage) : Yojson.Safe.t =
+let normalized_usage_to_yojson (u : Runtime_acp_usage.normalized_usage) : Yojson.Safe.t =
   `Assoc
     [ "input_tokens", `Int u.input_tokens
     ; "output_tokens", `Int u.output_tokens
@@ -668,13 +668,13 @@ let turn_report_to_yojson ~driver (t : turn_report) : Yojson.Safe.t =
     ; "usage", usage_to_yojson t.usage
     ; "usage_source", usage_source_to_yojson t.usage_source
     ; ( "normalized_usage"
-      , normalized_usage_to_yojson (Runtime_acp_client.normalize_usage driver t.usage) )
+      , normalized_usage_to_yojson (Runtime_acp_usage.normalize_usage driver t.usage) )
     ]
 ;;
 
 let driver_report_to_yojson (r : driver_report) : Yojson.Safe.t =
   `Assoc
-    [ "driver", `String (Runtime_acp_client.driver_to_string r.driver)
+    [ "driver", `String (Runtime_acp_driver.driver_to_string r.driver)
     ; "posture", `String (Runtime_native_tools.to_string r.posture)
     ; "passed", `Bool r.passed
     ; "init_ms", `Int r.init_ms
@@ -700,7 +700,7 @@ let driver_report_to_yojson (r : driver_report) : Yojson.Safe.t =
 ;;
 
 let driver_names =
-  List.map Runtime_acp_client.driver_to_string Runtime_acp_client.all_drivers
+  List.map Runtime_acp_driver.driver_to_string Runtime_acp_driver.all_drivers
 ;;
 
 let parse_drivers raw =
@@ -712,7 +712,7 @@ let parse_drivers raw =
   let rec go acc = function
     | [] -> Ok (List.rev acc)
     | item :: rest ->
-      (match Runtime_acp_client.driver_of_string item with
+      (match Runtime_acp_driver.driver_of_string item with
        | Some d -> go (d :: acc) rest
        | None ->
          Error
@@ -774,7 +774,7 @@ let () =
            then
              Printf.eprintf
                "[masc-acp-probe] running live 2-turn probe for %s (posture=%s)...\n%!"
-               (Runtime_acp_client.driver_to_string driver)
+               (Runtime_acp_driver.driver_to_string driver)
                (Runtime_native_tools.to_string posture);
            probe_one_driver
              ~env

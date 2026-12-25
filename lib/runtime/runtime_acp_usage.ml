@@ -1,5 +1,3 @@
-(** Token counts reported by ACP hosts and their canonical spend accounting. *)
-
 open Runtime_acp_driver
 
 let nonneg n = if n < 0 then 0 else n

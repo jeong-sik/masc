@@ -208,7 +208,7 @@ let claude (error : Runtime_claude_error.error) : 'rejection Outcome.unanswered 
 (* JSON-RPC's own refusals: the host did not run the request, so nothing was
    generated. *)
 let acp_request_not_run code =
-  match Runtime_acp_client.jsonrpc_code_of_int code with
+  match Runtime_acp_error.jsonrpc_code_of_int code with
   | Jsonrpc_parse_error | Jsonrpc_invalid_request | Jsonrpc_method_not_found
   | Jsonrpc_invalid_params -> true
   | Jsonrpc_internal_error | Jsonrpc_server_error _ | Jsonrpc_http_status _
@@ -225,7 +225,7 @@ let acp_refusal ~(overflow : Outcome.size_fact) (signal : Llm_provider.Retry.sig
   | Signal_hard_quota _ | Signal_rate_limited _ | Signal_provider_unavailable _ -> Silent Busy
   | Signal_auth_error _ | Signal_authorization_error _ -> Silent Unavailable
 
-let acp (error : Runtime_acp_client.error) : 'rejection Outcome.unanswered =
+let acp (error : Runtime_acp_error.error) : 'rejection Outcome.unanswered =
   match error with
   | Message_over_client_limit _ -> Refused (Sized Input_too_large)
   | Rpc_error { code; refusal = Some signal; _ } when acp_request_not_run code ->

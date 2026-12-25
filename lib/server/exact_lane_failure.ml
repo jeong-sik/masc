@@ -203,17 +203,17 @@ let cli_failure = function
      | Fusion_official_client.Claude_failure error
      | Fusion_official_client.Claude_admission_failure error -> claude_error error
      | Fusion_official_client.Acp_failure
-         (Runtime_acp_client.Invalid_config _ | Runtime_acp_client.Login_missing) ->
+         (Runtime_acp_error.Invalid_config _ | Runtime_acp_error.Login_missing) ->
        Configuration_refused
-     | Fusion_official_client.Acp_failure (Runtime_acp_client.Spawn_refused refusal) ->
+     | Fusion_official_client.Acp_failure (Runtime_acp_error.Spawn_refused refusal) ->
        spawn_refusal refusal
-     | Fusion_official_client.Acp_failure (Runtime_acp_client.Message_over_client_limit _) ->
+     | Fusion_official_client.Acp_failure (Runtime_acp_error.Message_over_client_limit _) ->
        Input_refused Request_body
      | Fusion_official_client.Acp_failure
-         ( Runtime_acp_client.Rpc_error { refusal; _ }
-         | Runtime_acp_client.Host_turn_failed { refusal; _ } ) -> acp_refusal refusal
+         ( Runtime_acp_error.Rpc_error { refusal; _ }
+         | Runtime_acp_error.Host_turn_failed { refusal; _ } ) -> acp_refusal refusal
      | Fusion_official_client.Acp_failure
-         ( Runtime_acp_client.Timeout _
-         | Runtime_acp_client.Protocol_error _
-         | Runtime_acp_client.Process_exited _
-         | Runtime_acp_client.Client_closed ) -> Transient)
+         ( Runtime_acp_error.Timeout _
+         | Runtime_acp_error.Protocol_error _
+         | Runtime_acp_error.Process_exited _
+         | Runtime_acp_error.Client_closed ) -> Transient)

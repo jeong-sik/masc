@@ -41,7 +41,7 @@ let claude_code config =
 ;;
 
 let acp (config : Runtime_execution.acp_client) =
-  let label = "ACP(" ^ Runtime_acp_client.driver_to_string config.driver ^ ")" in
+  let label = "ACP(" ^ Runtime_acp_driver.driver_to_string config.driver ^ ")" in
   client label Runtime_native_tools.Native_none (Runtime_execution.Acp config)
 ;;
 

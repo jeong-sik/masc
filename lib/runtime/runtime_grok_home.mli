@@ -43,7 +43,7 @@
     though the [ask] rule [*] applied and MASC had set mode [default]. So
     the host's Grok home is {!grok_home_directory} inside this [HOME], not
     the operator's; only the sign-in file is shared
-    ([Runtime_acp_client], [GROK_AUTH_PATH]). *)
+    ({!Runtime_acp_host_command.grok_home_environment}, [GROK_AUTH_PATH]). *)
 
 val grok_home_directory : string
 (** [.grok], directly under the host's [HOME]: the host's [GROK_HOME]. *)
@@ -106,6 +106,6 @@ val prepare : home:string -> use:host_use -> (string, string) result
     {!settings_relative_path} and {!agent_profile} at
     {!agent_profile_file} under [home], and return the profile's path for
     [grok agent --agent-profile]. [home] is an empty folder MASC made for this
-    host ([Runtime_acp_client.create_isolated_workspace]); a [home] with
+    host ([Runtime_acp_host_folders.create_isolated_workspace]); a [home] with
     anything in it is an [Error] with nothing written. Folders are created
     [0700], files [0600], and nothing is replaced. *)

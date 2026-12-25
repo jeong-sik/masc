@@ -1,6 +1,6 @@
 (** The persistent ACP children of the Keepers: where each runs, the MCP bridge it is given, the turn that holds it, and its end. *)
 
-val evict_keeper : keeper_name:string -> Runtime_acp_client.close_outcome
+val evict_keeper : keeper_name:string -> Runtime_acp_host_folders.close_outcome
 (** Stop and remove the persistent ACP child owned by [keeper_name], then say
     how every ACP host started under [keeper_name] since the last call ended,
     whoever closed it: a turn error, a rollover, a pool slot taken by another
@@ -26,12 +26,12 @@ val evict_all : unit -> unit
 (** Stop and remove every persistent ACP child process in the pool (used during
     server shutdown and root-switch teardown). Safe to call multiple times. *)
 
-val process_config_sha256 : native_posture:Runtime_native_tools.posture -> skills_dirs:string list -> agent_compaction:Runtime_acp_client.agent_compaction option -> Runtime_execution.acp_client -> string
+val process_config_sha256 : native_posture:Runtime_native_tools.posture -> skills_dirs:string list -> agent_compaction:Runtime_acp_protocol.agent_compaction option -> Runtime_execution.acp_client -> string
 
 val tool_spec : Keeper_official_client_host.dynamic_tool -> Yojson.Safe.t
 
 type active_turn_binding =
-  { client : Runtime_acp_client.t
+  { client : Runtime_acp_connection.t
   ; tools : Keeper_official_client_host.dynamic_tool list
   ; on_tool_started :
       call_id:string -> tool_name:string -> arguments:Yojson.Safe.t -> bool
@@ -39,9 +39,9 @@ type active_turn_binding =
   }
 
 type pool_entry =
-  { client : Runtime_acp_client.t
+  { client : Runtime_acp_connection.t
   ; bridge : Runtime_official_client_mcp_http.t
-  ; mcp_server : Runtime_acp_client.mcp_http_server
+  ; mcp_server : Runtime_acp_protocol.mcp_http_server
   ; acp_cwd : string
   ; turn_slot : active_turn_binding option ref
   ; turn_slot_mutex : Stdlib.Mutex.t
@@ -52,7 +52,7 @@ type pool_entry =
   ; stop_owner : unit -> unit
   }
 
-val observe_host : keeper_name:string -> Runtime_acp_client.host_event -> unit
+val observe_host : keeper_name:string -> Runtime_acp_host_folders.host_event -> unit
 
 val with_slot_lock : Mutex.t -> (unit -> 'a) -> 'a
 
@@ -60,16 +60,16 @@ val evict_entry_if_same : Keeper_acp_pool.key -> pool_entry -> unit
 
 val run_serialized_turn : mutex:Eio.Mutex.t -> on_holder_exception:(unit -> unit) -> (unit -> ('a, Agent_core.Error.t) result) -> ('a, Agent_core.Error.t) result
 
-val start_mcp_bridge : driver:Runtime_acp_client.driver -> keeper_name:string -> sw:Eio.Switch.t -> env:< net : [ `Generic | `Unix ] Eio.Net.ty Eio.Net.t; secure_random : Eio.Flow.source_ty Eio.Flow.source; .. > -> pinned_tool_specs:Yojson.Safe.t list -> turn_slot:active_turn_binding option ref -> turn_slot_mutex:Mutex.t -> Runtime_official_client_mcp_http.t
+val start_mcp_bridge : driver:Runtime_acp_driver.driver -> keeper_name:string -> sw:Eio.Switch.t -> env:< net : [ `Generic | `Unix ] Eio.Net.ty Eio.Net.t; secure_random : Eio.Flow.source_ty Eio.Flow.source; .. > -> pinned_tool_specs:Yojson.Safe.t list -> turn_slot:active_turn_binding option ref -> turn_slot_mutex:Mutex.t -> Runtime_official_client_mcp_http.t
 
 val declared_skills_dirs : config_dir:string option -> base_path:string -> Runtime_execution.acp_client -> (String.t list, Agent_core.Error.t) result
 
-val start_unless_stopped : stop:unit Eio.Promise.t -> (unit -> ('a, Runtime_acp_client.error) result) -> ('a, Runtime_acp_client.error) result
+val start_unless_stopped : stop:unit Eio.Promise.t -> (unit -> ('a, Runtime_acp_error.error) result) -> ('a, Runtime_acp_error.error) result
 
 val folders_made_for_host : Keeper_acp_pool.host_cwd -> 'a -> 'a list
 
-val acquire_persistent_entry : on_initialize_error:(Runtime_acp_client.error -> unit) -> root_sw:Eio.Switch.t -> env:< fs : Eio.Fs.dir_ty Eio.Path.t; net : [ `Generic | `Unix ] Eio.Net.ty Eio.Net.t; secure_random : Eio.Flow.source_ty Eio.Flow.source; .. > -> proc_mgr:[> [> `Generic ] Eio.Process.mgr_ty ] Eio.Resource.t -> clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> key:Keeper_acp_pool.key -> native_posture:Runtime_native_tools.posture -> skills_dirs:string list -> pinned_tool_specs:Yojson.Safe.t list -> agent_compaction:Runtime_acp_client.agent_compaction option -> git_author_environment:(string * string) list -> kept_home:string option -> keeps_session:bool -> config:Runtime_execution.acp_client -> (pool_entry, Runtime_acp_client.error) result
+val acquire_persistent_entry : on_initialize_error:(Runtime_acp_error.error -> unit) -> root_sw:Eio.Switch.t -> env:< fs : Eio.Fs.dir_ty Eio.Path.t; net : [ `Generic | `Unix ] Eio.Net.ty Eio.Net.t; secure_random : Eio.Flow.source_ty Eio.Flow.source; .. > -> proc_mgr:[> [> `Generic ] Eio.Process.mgr_ty ] Eio.Resource.t -> clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> key:Keeper_acp_pool.key -> native_posture:Runtime_native_tools.posture -> skills_dirs:string list -> pinned_tool_specs:Yojson.Safe.t list -> agent_compaction:Runtime_acp_protocol.agent_compaction option -> git_author_environment:(string * string) list -> kept_home:string option -> keeps_session:bool -> config:Runtime_execution.acp_client -> (pool_entry, Runtime_acp_error.error) result
 
-val native_cwd_of_posture : config_dir:string option -> temp_dir:string -> base_path:string -> keeper_name:string -> sandbox_profile:Keeper_types_profile_sandbox.sandbox_profile option -> driver:Runtime_acp_client.driver -> posture_source:Runtime_native_tools.posture_source -> Runtime_native_tools.posture -> (Keeper_acp_pool.host_cwd, Agent_core.Error.t) result
+val native_cwd_of_posture : config_dir:string option -> temp_dir:string -> base_path:string -> keeper_name:string -> sandbox_profile:Keeper_types_profile_sandbox.sandbox_profile option -> driver:Runtime_acp_driver.driver -> posture_source:Runtime_native_tools.posture_source -> Runtime_native_tools.posture -> (Keeper_acp_pool.host_cwd, Agent_core.Error.t) result
 
-val kept_home_of_driver : base_path:string -> keeper_name:string -> Runtime_acp_client.driver -> (string option, Agent_core.Error.t) result
+val kept_home_of_driver : base_path:string -> keeper_name:string -> Runtime_acp_driver.driver -> (string option, Agent_core.Error.t) result

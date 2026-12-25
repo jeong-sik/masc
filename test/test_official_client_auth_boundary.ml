@@ -311,15 +311,15 @@ let test_claude_code_declared_read_reads_only_its_cwd () =
 (* ---------- ACP hosts ---------- *)
 
 let acp_argv ?(skip_permissions = false) driver posture =
-  Runtime_acp_client.For_testing.build_argv ~native_posture:posture
-    { (Runtime_acp_client.default_config ~driver ~cwd:"/acp-cwd-unused") with
+  Runtime_acp_host_command.build_argv ~native_posture:posture
+    { (Runtime_acp_protocol.default_config ~driver ~cwd:"/acp-cwd-unused") with
       dangerously_skip_permissions = skip_permissions
     }
     ~gemini_dir:None
 ;;
 
 let acp_env driver posture =
-  Runtime_acp_client.For_testing.host_environment ~base_env:[| "PATH=/usr/bin" |] ~driver
+  Runtime_acp_host_command.host_environment ~base_env:[| "PATH=/usr/bin" |] ~driver
     ~extra_strip_env:[] ~git_author_environment:[] (Some posture)
   |> Array.to_list
 ;;
@@ -339,11 +339,11 @@ let test_acp_cwd_by_posture () =
     | Ok cwd -> cwd
     | Error error -> fail (Agent_core.Error.to_string error)
   in
-  (match cwd ~driver:Runtime_acp_client.Antigravity Runtime_native_tools.Native_none with
+  (match cwd ~driver:Runtime_acp_driver.Antigravity Runtime_native_tools.Native_none with
    | Keeper_acp_pool.Isolated_per_spawn -> ()
    | Keeper_acp_pool.Keeper_folder dir ->
      fail ("none ran in a Keeper folder: " ^ dir));
-  (match cwd ~driver:Runtime_acp_client.Muse_code Runtime_native_tools.Native_none with
+  (match cwd ~driver:Runtime_acp_driver.Muse_code Runtime_native_tools.Native_none with
    | Keeper_acp_pool.Isolated_per_spawn -> fail "Muse's none folder would go with its host"
    | Keeper_acp_pool.Keeper_folder dir ->
      check string "Muse's none folder is in the temporary folder" temp_dir
@@ -352,7 +352,7 @@ let test_acp_cwd_by_posture () =
   (match
      Eio_main.run (fun _ ->
        Eio.Switch.run (fun sw ->
-         Runtime_acp_client.create_isolated_workspace ~sw ~prefix:("keeper-" ^ keeper_name) ()
+         Runtime_acp_host_folders.create_isolated_workspace ~sw ~prefix:("keeper-" ^ keeper_name) ()
          |> Result.map (fun dir ->
            ( within ~root:canary.base dir
            , within ~root:dir canary.auth_dir ))))
@@ -360,8 +360,8 @@ let test_acp_cwd_by_posture () =
    | Ok (under_base, holds_auth) ->
      check bool "the none folder lies outside the base path" false under_base;
      check bool "the none folder does not hold the auth folder" false holds_auth
-   | Error error -> fail (Runtime_acp_client.error_to_string error));
-  match cwd ~driver:Runtime_acp_client.Antigravity Runtime_native_tools.Native_read with
+   | Error error -> fail (Runtime_acp_error.error_to_string error));
+  match cwd ~driver:Runtime_acp_driver.Antigravity Runtime_native_tools.Native_read with
   | Keeper_acp_pool.Isolated_per_spawn -> fail "read ran in a new empty folder"
   | Keeper_acp_pool.Keeper_folder dir -> check_outside_the_base_path ~label:"the read folder" canary dir
 ;;
@@ -371,38 +371,38 @@ let test_acp_cwd_by_posture () =
 let test_acp_none_hands_no_native_read () =
   let none = Runtime_native_tools.Native_none in
   check bool "Muse: run.toolset lists no native tool" true
-    (List.mem "run.toolset=[]" (acp_argv Runtime_acp_client.Muse_code none));
+    (List.mem "run.toolset=[]" (acp_argv Runtime_acp_driver.Muse_code none));
   check bool "Vibe: the tool allowlist holds only the session plan" true
-    (List.mem {|VIBE_ENABLED_TOOLS=["todo"]|} (acp_env Runtime_acp_client.Mistral_vibe none));
+    (List.mem {|VIBE_ENABLED_TOOLS=["todo"]|} (acp_env Runtime_acp_driver.Mistral_vibe none));
   check bool "Antigravity: an operator skip-permissions flag is dropped" false
     (List.mem "--dangerously-skip-permissions"
-       (acp_argv ~skip_permissions:true Runtime_acp_client.Antigravity none));
+       (acp_argv ~skip_permissions:true Runtime_acp_driver.Antigravity none));
   (* Kimi Code receives no posture in argv or env. Under
      none it runs in session mode "default" in a new empty folder; whether its
      read tool asks MASC before reading an absolute path outside that folder
      is not established here. *)
-  let kimi = Runtime_acp_client.Kimi_code in
+  let kimi = Runtime_acp_driver.Kimi_code in
   check (list string) "Kimi: argv is the same under none and full"
     (acp_argv kimi Runtime_native_tools.Native_full) (acp_argv kimi none);
   check (list string) "Kimi: env is the same under none and full"
     (acp_env kimi Runtime_native_tools.Native_full) (acp_env kimi none);
   check string "Kimi: session mode under none" "default"
-    (Runtime_acp_client.mode_of_posture kimi none)
+    (Runtime_acp_profile.mode_of_posture kimi none)
 ;;
 
 let test_acp_declared_read_hands_a_native_read () =
   let read = Runtime_native_tools.Native_read in
   (* Under a declared read posture Muse and Vibe get
-     read_file and no path rule; runtime_acp_client.ml records a live Muse
+     read_file and no path rule; runtime_acp_host_command.ml records a live Muse
      read_file reading /etc/hosts, outside its workspace. *)
   check bool "Muse: run.toolset adds read_file and search" true
-    (List.mem {|run.toolset=["read_file","search"]|} (acp_argv Runtime_acp_client.Muse_code read));
+    (List.mem {|run.toolset=["read_file","search"]|} (acp_argv Runtime_acp_driver.Muse_code read));
   check bool "Vibe: the tool allowlist adds read_file" true
     (List.mem {|VIBE_ENABLED_TOOLS=["todo","read_file"]|}
-       (acp_env Runtime_acp_client.Mistral_vibe read));
+       (acp_env Runtime_acp_driver.Mistral_vibe read));
   check bool "Antigravity: skip-permissions is still dropped" false
     (List.mem "--dangerously-skip-permissions"
-       (acp_argv ~skip_permissions:true Runtime_acp_client.Antigravity read))
+       (acp_argv ~skip_permissions:true Runtime_acp_driver.Antigravity read))
 ;;
 
 (* MASC's answer when a host asks to run a native read. The frame carries
@@ -423,7 +423,7 @@ let test_acp_permission_answer_for_a_canary_read () =
   let own_file = Filename.concat keeper_dir "notes.txt" in
   write_file ~mode:0o600 own_file "the Keeper's own notes";
   let read_roots =
-    match Runtime_acp_client.read_root_of_dir keeper_dir with
+    match Runtime_acp_permission.read_root_of_dir keeper_dir with
     | Ok root -> [ root ]
     | Error detail -> fail detail
   in
@@ -440,14 +440,14 @@ let test_acp_permission_answer_for_a_canary_read () =
   in
   List.iter
     (fun driver ->
-       let label = Runtime_acp_client.driver_to_string driver in
-       let mcp_server_name = Runtime_acp_client.bridge_server_name driver ~owner:keeper_name in
+       let label = Runtime_acp_driver.driver_to_string driver in
+       let mcp_server_name = Runtime_acp_profile.bridge_server_name driver ~owner:keeper_name in
        let answer posture path =
-         Runtime_acp_client.should_allow_tool_call
+         Runtime_acp_permission.should_allow_tool_call
            ~policy:
-             (Runtime_acp_client.permission_policy_of_posture ~mcp_server_name
+             (Runtime_acp_permission.permission_policy_of_posture ~mcp_server_name
                 ~allowed_tool_names:[] ~read_roots posture)
-           (Runtime_acp_client.For_testing.classify_tool_call_json ~driver ~mcp_server_name
+           (Runtime_acp_tool_call.classify_tool_call_json ~driver ~mcp_server_name
               (frame path))
        in
        check bool (label ^ ": none refuses the canary read") false
@@ -456,7 +456,7 @@ let test_acp_permission_answer_for_a_canary_read () =
          (answer Runtime_native_tools.Native_read canary.token);
        check bool (label ^ ": read allows a read in the Keeper's folder") true
          (answer Runtime_native_tools.Native_read own_file))
-    Runtime_acp_client.all_drivers
+    Runtime_acp_driver.all_drivers
 ;;
 
 let () =

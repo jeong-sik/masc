@@ -4,11 +4,11 @@ module Acp = Runtime_acp_client
 (* ── SSE stream projection ────────────────────────────────────────────────── *)
 
 let should_fence_tool_call_started
-      ?(server_isolation = Acp.Shared_or_multi_server)
+      ?(server_isolation = Runtime_acp_driver.Shared_or_multi_server)
       ~native_posture
       ~mcp_server_name
       ~allowed_tool_names
-      (identity : Acp.tool_call_identity)
+      (identity : Runtime_acp_protocol.tool_call_identity)
   =
   (* Pinned MASC MCP tools report their own exact effect boundary via
      Host.dynamic_tools, and MASC-managed lazy MCP schema reads are read-only
@@ -16,32 +16,32 @@ let should_fence_tool_call_started
      Implicit_mcp_kind call under Shared_or_multi_server isolation, or
      posture-disallowed native CLI tool fences same-turn retry. *)
   match identity with
-  | (Acp.Mcp_tool _ | Acp.Managed_mcp_schema_read _) as mcp_or_schema ->
+  | (Runtime_acp_protocol.Mcp_tool _ | Runtime_acp_protocol.Managed_mcp_schema_read _) as mcp_or_schema ->
     not
-      (Acp.should_allow_tool_call
+      (Runtime_acp_permission.should_allow_tool_call
          ~server_isolation
-         ~policy:(Acp.Allow_masc_mcp_only { mcp_server_name; allowed_tool_names })
+         ~policy:(Runtime_acp_permission.Allow_masc_mcp_only { mcp_server_name; allowed_tool_names })
          mcp_or_schema)
   (* These leave nothing outside the host's session, so a retry after them
      repeats no effect. *)
-  | Acp.Host_session_tool
+  | Runtime_acp_protocol.Host_session_tool
       { tool =
-          ( Acp.Plan_list
-          | Acp.Mcp_tool_search
-          | Acp.Session_wait
-          | Acp.Saved_result_read
-          | Acp.Context_compaction )
+          ( Runtime_acp_protocol.Plan_list
+          | Runtime_acp_protocol.Mcp_tool_search
+          | Runtime_acp_protocol.Session_wait
+          | Runtime_acp_protocol.Saved_result_read
+          | Runtime_acp_protocol.Context_compaction )
       ; name = _
       } -> false
-  | Acp.Native_tool { kind; _ } ->
+  | Runtime_acp_protocol.Native_tool { kind; _ } ->
     (match native_posture with
      | Runtime_native_tools.Native_full -> true
-     | Runtime_native_tools.Native_read -> not (Acp.is_read_only_tool_kind kind)
+     | Runtime_native_tools.Native_read -> not (Runtime_acp_tool_call.is_read_only_tool_kind kind)
      | Runtime_native_tools.Native_none -> true)
 ;;
 
 type stream_projection =
-  { on_acp_event : Acp.stream_event -> unit
+  { on_acp_event : Runtime_acp_protocol.stream_event -> unit
   ; on_tool_started :
       call_id:string -> tool_name:string -> arguments:Yojson.Safe.t -> bool
   ; on_tool_finished : call_id:string -> unit
@@ -53,14 +53,14 @@ type stream_projection =
   }
 
 let completion_of_acp_tool_status
-  : Acp.tool_call_status -> Runtime_native_tools.completion option
+  : Runtime_acp_protocol.tool_call_status -> Runtime_native_tools.completion option
   = function
-  | Acp.Tool_pending | Acp.Tool_in_progress -> None
-  | Acp.Tool_completed ->
+  | Runtime_acp_protocol.Tool_pending | Runtime_acp_protocol.Tool_in_progress -> None
+  | Runtime_acp_protocol.Tool_completed ->
     Some { Runtime_native_tools.outcome = Completion_reported; exit_code = None }
-  | Acp.Tool_failed ->
+  | Runtime_acp_protocol.Tool_failed ->
     Some { Runtime_native_tools.outcome = Error_reported; exit_code = None }
-  | Acp.Tool_other_status s ->
+  | Runtime_acp_protocol.Tool_other_status s ->
     Some { Runtime_native_tools.outcome = Unrecognized_status s; exit_code = None }
 ;;
 
@@ -423,24 +423,24 @@ let make_stream_projection
              ~mcp_server_name
              ~allowed_tool_names
              identity -> observe_own_call ~call_id:tool_call_id
-    | Some (Acp.Host_session_tool { tool = Acp.Context_compaction; name = _ }) ->
+    | Some (Runtime_acp_protocol.Host_session_tool { tool = Runtime_acp_protocol.Context_compaction; name = _ }) ->
       observe_session_work ~call_id:tool_call_id
     | Some
-        (Acp.Host_session_tool
+        (Runtime_acp_protocol.Host_session_tool
            { tool =
-               ( Acp.Plan_list
-               | Acp.Mcp_tool_search
-               | Acp.Session_wait
-               | Acp.Saved_result_read )
+               ( Runtime_acp_protocol.Plan_list
+               | Runtime_acp_protocol.Mcp_tool_search
+               | Runtime_acp_protocol.Session_wait
+               | Runtime_acp_protocol.Saved_result_read )
            ; name = _
            }) ->
       observe_session_work ~call_id:tool_call_id;
       observe_activity ()
-    | Some (Acp.Mcp_tool _ | Acp.Managed_mcp_schema_read _ | Acp.Native_tool _) ->
+    | Some (Runtime_acp_protocol.Mcp_tool _ | Runtime_acp_protocol.Managed_mcp_schema_read _ | Runtime_acp_protocol.Native_tool _) ->
       observe_activity ()
   in
   let on_acp_event = function
-    | Acp.Text_delta { text = delta; message_id = _ } ->
+    | Runtime_acp_protocol.Text_delta { text = delta; message_id = _ } ->
       observe_activity ();
       agent_message_is_arriving (fun native_stops ->
           let prefix = ensure_message_started_locked () @ close_open_thought_locked () in
@@ -465,7 +465,7 @@ let make_stream_projection
           @ [ Agent_core.Types.ContentBlockDelta
                 { index = idx; delta = Agent_core.Types.TextDelta delta }
             ])
-    | Acp.Thought_delta delta ->
+    | Runtime_acp_protocol.Thought_delta delta ->
       observe_activity ();
       agent_message_is_arriving (fun native_stops ->
           let prefix = ensure_message_started_locked () @ close_open_text_locked () in
@@ -490,7 +490,7 @@ let make_stream_projection
           @ [ Agent_core.Types.ContentBlockDelta
                 { index = idx; delta = Agent_core.Types.ThinkingDelta delta }
             ])
-    | Acp.Media_output media ->
+    | Runtime_acp_protocol.Media_output media ->
       observe_activity ();
       agent_message_is_arriving (fun native_stops ->
           let prefix =
@@ -519,7 +519,7 @@ let make_stream_projection
                 }
             ; Agent_core.Types.ContentBlockStop { index = idx }
             ])
-    | Acp.Usage_updated
+    | Runtime_acp_protocol.Usage_updated
         { prompt_tokens
         ; completion_tokens
         ; cached_tokens
@@ -530,8 +530,8 @@ let make_stream_projection
         } ->
       (match on_usage_report, prompt_tokens, completion_tokens with
        | Some report, Some raw_input, Some raw_output ->
-         let raw : Acp.usage =
-           { Acp.empty_usage with
+         let raw : Runtime_acp_usage.usage =
+           { Runtime_acp_usage.empty_usage with
              input_tokens = raw_input
            ; output_tokens = raw_output
            ; cached_read_tokens = cached_tokens
@@ -552,13 +552,13 @@ let make_stream_projection
               ~vendor_total_tokens:total_tokens
               raw)
        | _ -> ())
-    | Acp.Tool_call_started { tool_call_id; title; kind = _; status; raw_input; identity } ->
+    | Runtime_acp_protocol.Tool_call_started { tool_call_id; title; kind = _; status; raw_input; identity } ->
       observe_call ~tool_call_id (Some identity);
       let anonymous_idx =
         match identity with
-        | Acp.Native_tool { name; _ } | Acp.Host_session_tool { name; _ } ->
+        | Runtime_acp_protocol.Native_tool { name; _ } | Runtime_acp_protocol.Host_session_tool { name; _ } ->
           record_native_tool_started ~tool_call_id ~title ~name ~raw_input
-        | Acp.Mcp_tool _ | Acp.Managed_mcp_schema_read _ -> None
+        | Runtime_acp_protocol.Mcp_tool _ | Runtime_acp_protocol.Managed_mcp_schema_read _ -> None
       in
       (* A fast native tool can arrive in one piece: a single tool_call whose
          status is already terminal, with no tool_call_update behind it. Its
@@ -567,12 +567,12 @@ let make_stream_projection
        | None -> ()
        | Some completion ->
          finish_native_tool ?anonymous_idx ~tool_call_id completion)
-    | Acp.Tool_call_updated
+    | Runtime_acp_protocol.Tool_call_updated
         { tool_call_id; title; kind = _; status; raw_input; raw_output = _; media_outputs; identity } ->
       observe_call ~tool_call_id identity;
       let anonymous_idx =
         match identity with
-        | Some (Acp.Native_tool { name; _ } | Acp.Host_session_tool { name; _ }) ->
+        | Some (Runtime_acp_protocol.Native_tool { name; _ } | Runtime_acp_protocol.Host_session_tool { name; _ }) ->
           let fallback_title =
             match title, name with
             | Some t, _ when String.trim t <> "" -> t
@@ -580,10 +580,10 @@ let make_stream_projection
             | (Some _ | None), (Some _ | None) -> "tool_call"
           in
           record_native_tool_started ~tool_call_id ~title:fallback_title ~name ~raw_input
-        | Some (Acp.Mcp_tool _ | Acp.Managed_mcp_schema_read _) | None -> None
+        | Some (Runtime_acp_protocol.Mcp_tool _ | Runtime_acp_protocol.Managed_mcp_schema_read _) | None -> None
       in
       List.iter
-        (fun (media : Acp.media_output) ->
+        (fun (media : Runtime_acp_media.media_output) ->
            let dedupe_key = tool_call_id, media.mime_type, media.data_bytes in
            let is_new =
              Stdlib.Mutex.protect stream_mu (fun () ->
@@ -629,7 +629,7 @@ let make_stream_projection
             | None -> ()
             | Some completion ->
               finish_native_tool ?anonymous_idx ~tool_call_id completion))
-    | (Acp.Mode_updated _ | Acp.Config_options_updated _) as meta_ev ->
+    | (Runtime_acp_protocol.Mode_updated _ | Runtime_acp_protocol.Config_options_updated _) as meta_ev ->
       on_session_meta_updated meta_ev
   in
   let on_tool_started ~call_id ~tool_name ~arguments =

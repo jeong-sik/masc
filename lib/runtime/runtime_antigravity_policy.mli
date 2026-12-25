@@ -1,9 +1,9 @@
 (** Pure Antigravity CLI permission-pattern syntax, canonical path containment,
     and declarative ACP [settings.json] policy helpers.
 
-    This leaf module has no dependency on {!Runtime_account_access} or
-    {!Runtime_acp_client}, keeping the [lib/runtime] module graph acyclic when
-    shared by {!Runtime_acp_client} and {!Runtime_antigravity_home}. *)
+    This leaf module does not depend on {!Runtime_account_access} or on the ACP
+    client, so {!Runtime_acp_tool_call}, {!Runtime_acp_host_folders} and
+    {!Runtime_antigravity_home} can share it without a cycle. *)
 
 type error =
   { path : string

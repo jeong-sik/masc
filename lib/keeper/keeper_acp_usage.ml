@@ -1,8 +1,7 @@
-module Acp = Runtime_acp_client
 module Muse_log = Runtime_muse_session_log
 
-let api_usage_of_acp_usage ~driver (u : Acp.usage) : Agent_core.Types.api_usage =
-  let normalized = Acp.normalize_usage driver u in
+let api_usage_of_acp_usage ~driver (u : Runtime_acp_usage.usage) : Agent_core.Types.api_usage =
+  let normalized = Runtime_acp_usage.normalize_usage driver u in
   { Agent_core.Types.input_tokens = normalized.input_tokens
   ; output_tokens = normalized.output_tokens
   ; cache_creation_input_tokens = normalized.cache_creation_input_tokens
@@ -14,7 +13,7 @@ let api_usage_of_acp_usage ~driver (u : Acp.usage) : Agent_core.Types.api_usage 
 (* The cache counts as the client reported them, read as
    [api_usage_of_acp_usage] reads them for spend: a count the client left
    out stays unreported. *)
-let reported_cache_usage_of_acp_usage (u : Acp.usage) : Agent_core.Types.reported_cache_usage =
+let reported_cache_usage_of_acp_usage (u : Runtime_acp_usage.usage) : Agent_core.Types.reported_cache_usage =
   { Agent_core.Types.cache_creation_input_tokens = Option.map (Int.max 0) u.cached_write_tokens
   ; cache_read_input_tokens = Option.map (Int.max 0) u.cached_read_tokens
   }
@@ -31,9 +30,9 @@ let usage_is_nonzero (u : Agent_core.Types.api_usage) =
    running total is a conversation counter: the turn spent its difference from
    the count the turn before it left, not the whole total again. *)
 let usage_scope_of_driver driver =
-  match (Acp.profile_of_driver driver).usage_count_span with
-  | Acp.Counts_per_prompt -> Runtime_usage_scope.Turn_total
-  | Acp.Counts_per_session -> Runtime_usage_scope.Conversation_cumulative
+  match (Runtime_acp_profile.profile_of_driver driver).usage_count_span with
+  | Runtime_acp_driver.Counts_per_prompt -> Runtime_usage_scope.Turn_total
+  | Runtime_acp_driver.Counts_per_session -> Runtime_usage_scope.Conversation_cumulative
 ;;
 
 (* A host count as the spend ledger's report, or [None] when it carries no
@@ -49,7 +48,7 @@ let client_usage_report
       ~conversation_id
       ~position
       ~vendor_total_tokens
-      (raw : Acp.usage)
+      (raw : Runtime_acp_usage.usage)
   =
   let usage = api_usage_of_acp_usage ~driver raw in
   if usage_is_nonzero usage
@@ -77,10 +76,10 @@ let client_usage_report
    apart. An observer still running or linked without a journal adds nothing,
    and the line counts them. A journal that could not be read leaves the turn
    without counts, and the line says why. *)
-let log_usage_source ~keeper_name ~turn_id (source : Acp.usage_source) =
+let log_usage_source ~keeper_name ~turn_id (source : Runtime_acp_client.usage_source) =
   match source with
-  | Acp.Usage_from_acp -> ()
-  | Acp.Usage_from_muse_journal turn ->
+  | Runtime_acp_client.Usage_from_acp -> ()
+  | Runtime_acp_client.Usage_from_muse_journal turn ->
     let main = turn.Muse_log.main
     and review = turn.Muse_log.review
     and observers = turn.Muse_log.observers in
@@ -109,7 +108,7 @@ let log_usage_source ~keeper_name ~turn_id (source : Acp.usage_source) =
       observer_counts.Muse_log.cache_read_tokens
       observer_counts.Muse_log.output_tokens
       observer_counts.Muse_log.reasoning_tokens
-  | Acp.Usage_unreadable err ->
+  | Runtime_acp_client.Usage_unreadable err ->
     Log.Keeper.warn
       ~keeper_name
       "Muse turn usage unreadable turn_id=%s: %s"
@@ -120,12 +119,12 @@ let log_usage_source ~keeper_name ~turn_id (source : Acp.usage_source) =
 (* What the session holds after the turn, as the host counted it: ACP's
    [usage_update.used] ("tokens currently in context"), or for Muse the newest
    request's counted input plus output from its journal
-   ({!Runtime_acp_client.usage_channel}). The rollover rule, the ledger and the
+   ({!Runtime_acp_driver.usage_channel}). The rollover rule, the ledger and the
    gauge all read this count. The turn's [inputTokens] is no size: it sums
    every model request of the turn (and, on Muse, reviews and observers), and
    ACP keeps per-turn token accounting an open question apart from the
    session's context (End-Turn Token Usage RFD, Draft). No count, no rollover. *)
-let effective_context_used (u : Acp.usage) =
+let effective_context_used (u : Runtime_acp_usage.usage) =
   match u.context_used with
   | Some used when used > 0 -> Some used
   | Some _ | None -> None
@@ -134,7 +133,7 @@ let effective_context_used (u : Acp.usage) =
 (* The gauge's reading of that count. The window stays the configured one:
    [usage_update.size] is the agent's model window, which can be larger than
    the limit the operator declared for this lane. *)
-let held_context_of_usage (u : Acp.usage) : Runtime_observation.request_context option =
+let held_context_of_usage (u : Runtime_acp_usage.usage) : Runtime_observation.request_context option =
   Option.map
     (fun used ->
        { Runtime_observation.input_tokens = used
@@ -145,13 +144,13 @@ let held_context_of_usage (u : Acp.usage) : Runtime_observation.request_context 
     (effective_context_used u)
 ;;
 
-let stop_reason_of_acp_stop_reason : Acp.stop_reason -> Agent_core.Types.stop_reason = function
-  | Acp.End_turn -> Agent_core.Types.EndTurn
-  | Acp.Max_tokens -> Agent_core.Types.MaxTokens
-  | Acp.Refusal -> Agent_core.Types.Refusal
-  | Acp.Max_turn_requests -> Agent_core.Types.PauseTurn
-  | Acp.Cancelled -> Agent_core.Types.PauseTurn
-  | Acp.Other_stop_reason _ -> Agent_core.Types.PauseTurn
+let stop_reason_of_acp_stop_reason : Runtime_acp_protocol.stop_reason -> Agent_core.Types.stop_reason = function
+  | Runtime_acp_protocol.End_turn -> Agent_core.Types.EndTurn
+  | Runtime_acp_protocol.Max_tokens -> Agent_core.Types.MaxTokens
+  | Runtime_acp_protocol.Refusal -> Agent_core.Types.Refusal
+  | Runtime_acp_protocol.Max_turn_requests -> Agent_core.Types.PauseTurn
+  | Runtime_acp_protocol.Cancelled -> Agent_core.Types.PauseTurn
+  | Runtime_acp_protocol.Other_stop_reason _ -> Agent_core.Types.PauseTurn
 ;;
 
 let provider_turn_identity ~session_id ~turn_count =

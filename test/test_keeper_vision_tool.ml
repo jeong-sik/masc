@@ -3126,12 +3126,11 @@ let run_candidate_standing () =
 
 let test_acp_failure_advances_timeout_standing_and_exception_handling () =
   let module F = Masc.Fusion_official_client in
-  let module Acp = Runtime_acp_client in
   let can_advance = Vt.For_testing.official_failure_can_advance in
   (* P1 #9a: retryable ACP failures advance to the next vision candidate *)
-  assert (can_advance (F.Acp_failure (Acp.Spawn_refused (Process_eio.Executable_not_found "kimi"))));
+  assert (can_advance (F.Acp_failure (Runtime_acp_error.Spawn_refused (Process_eio.Executable_not_found "kimi"))));
   let invalid_config_failures =
-    [ F.Acp_failure (Acp.Invalid_config "image_input_unsupported")
+    [ F.Acp_failure (Runtime_acp_error.Invalid_config "image_input_unsupported")
     ; F.Codex_failure (Runtime_codex_error.Invalid_config "native posture refused")
     ; F.Claude_admission_failure (Runtime_claude_error.Invalid_config "native posture refused")
     ; F.Claude_failure (Runtime_claude_error.Invalid_config "native posture refused")
@@ -3148,15 +3147,15 @@ let test_acp_failure_advances_timeout_standing_and_exception_handling () =
        assert (String.equal (assoc_string "failure_class" json) "runtime_failure");
        assert (String.equal (assoc_string "error" json) "provider_error"))
     invalid_config_failures;
-  assert (can_advance (F.Acp_failure (Acp.Protocol_error { stage = "prompt"; detail = "eof" })));
+  assert (can_advance (F.Acp_failure (Runtime_acp_error.Protocol_error { stage = "prompt"; detail = "eof" })));
   assert
     (can_advance
        (F.Acp_failure
-          (Acp.Timeout (Runtime_timeout_payload.of_acp ~stage:"prompt" ~timeout_s:30.0))));
-  assert (can_advance (F.Acp_failure (Acp.Process_exited { detail = "exited 1"; stderr_tail = ""; last_activity = None })));
-  assert (can_advance (F.Acp_failure Acp.Client_closed));
+          (Runtime_acp_error.Timeout (Runtime_timeout_payload.of_acp ~stage:"prompt" ~timeout_s:30.0))));
+  assert (can_advance (F.Acp_failure (Runtime_acp_error.Process_exited { detail = "exited 1"; stderr_tail = ""; last_activity = None })));
+  assert (can_advance (F.Acp_failure Runtime_acp_error.Client_closed));
   let acp ?(code = -32000) ?data message =
-    F.Acp_failure (Acp.rpc_error ~method_name:"session/prompt" ~code ~message ~data)
+    F.Acp_failure (Runtime_acp_error.rpc_error ~method_name:"session/prompt" ~code ~message ~data)
   in
   List.iter (fun status -> assert (can_advance (acp ~code:status "provider refused request")))
     [ 429; 401; 403; 503 ];

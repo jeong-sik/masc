@@ -1,5 +1,3 @@
-(** Static capabilities and command-line defaults for each ACP driver. *)
-
 open Runtime_acp_driver
 
 (* The name the drivers whose host takes it as is give their bridge, and the

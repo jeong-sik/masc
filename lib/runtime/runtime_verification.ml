@@ -371,8 +371,8 @@ let measure ~runtime_id ~selected_model ~challenge ~run =
 let selected_model ~(provider : Runtime_schema.provider) ~(model : Runtime_schema.model_spec) =
   match provider.api_format with
   | Acp_runtime ->
-    Runtime_acp_client.model_selection_of_string model.api_name
-    |> Runtime_acp_client.model_selection_to_string
+    Runtime_acp_driver.model_selection_of_string model.api_name
+    |> Runtime_acp_driver.model_selection_to_string
   | Messages_api | Chat_completions_api | Ollama_api | Gemini_api | Vertex_gemini_api
   | Codex_app_server_runtime | Claude_code_runtime -> model.api_name
 ;;
@@ -582,30 +582,30 @@ let verify ~secure_random ~sw ~net ~mgr ~clock ?fs ~cwd ~cwd_path ~timeout_s ~ac
          | Ok _host ->
            Eio.Switch.run (fun acp_sw ->
              let map_err = function
-               | Runtime_acp_client.Spawn_refused _ as
+               | Runtime_acp_error.Spawn_refused _ as
                  err ->
-                 Error (Unavailable (Client_not_started (Runtime_acp_client.error_to_string err)))
-               | Runtime_acp_client.Invalid_config _ as err ->
-                 Error (Unavailable (Invalid_configuration (Runtime_acp_client.error_to_string err)))
-               | Runtime_acp_client.Login_missing as err ->
+                 Error (Unavailable (Client_not_started (Runtime_acp_error.error_to_string err)))
+               | Runtime_acp_error.Invalid_config _ as err ->
+                 Error (Unavailable (Invalid_configuration (Runtime_acp_error.error_to_string err)))
+               | Runtime_acp_error.Login_missing as err ->
                  Error
-                   (Unavailable (Client_not_authenticated (Runtime_acp_client.error_to_string err)))
-               | Runtime_acp_client.Timeout _ -> Error Timed_out
-               | ( Runtime_acp_client.Rpc_error { refusal; _ }
-                 | Runtime_acp_client.Host_turn_failed { refusal; _ } ) as err ->
-                 Error (failure_of_acp_refusal (Runtime_acp_client.error_to_string err) refusal)
-               | ( Runtime_acp_client.Protocol_error _
-                 | Runtime_acp_client.Process_exited _
-                 | Runtime_acp_client.Client_closed
-                 | Runtime_acp_client.Message_over_client_limit _ ) as err ->
-                 Error (Provider_rejected (Runtime_acp_client.error_to_string err))
+                   (Unavailable (Client_not_authenticated (Runtime_acp_error.error_to_string err)))
+               | Runtime_acp_error.Timeout _ -> Error Timed_out
+               | ( Runtime_acp_error.Rpc_error { refusal; _ }
+                 | Runtime_acp_error.Host_turn_failed { refusal; _ } ) as err ->
+                 Error (failure_of_acp_refusal (Runtime_acp_error.error_to_string err) refusal)
+               | ( Runtime_acp_error.Protocol_error _
+                 | Runtime_acp_error.Process_exited _
+                 | Runtime_acp_error.Client_closed
+                 | Runtime_acp_error.Message_over_client_limit _ ) as err ->
+                 Error (Provider_rejected (Runtime_acp_error.error_to_string err))
              in
-             match Runtime_acp_client.create_isolated_workspace ~sw:acp_sw ~prefix:"verify" () with
+             match Runtime_acp_host_folders.create_isolated_workspace ~sw:acp_sw ~prefix:"verify" () with
              | Error err -> map_err err
              | Ok isolated_cwd ->
-               let active_client : Runtime_acp_client.t option Atomic.t = Atomic.make None in
+               let active_client : Runtime_acp_connection.t option Atomic.t = Atomic.make None in
                let mcp_server_name =
-                 Runtime_acp_client.bridge_server_name execution.driver ~owner:runtime.id
+                 Runtime_acp_profile.bridge_server_name execution.driver ~owner:runtime.id
                in
                let bridge =
                  Runtime_official_client_mcp_http.start
@@ -630,7 +630,7 @@ let verify ~secure_random ~sw ~net ~mgr ~clock ?fs ~cwd ~cwd_path ~timeout_s ~ac
                        let run_call () = tool.call ~call_id arguments in
                        let res =
                          match Atomic.get active_client with
-                         | Some client -> Runtime_acp_client.with_external_activity client run_call
+                         | Some client -> Runtime_acp_connection.with_external_activity client run_call
                          | None -> run_call ()
                        in
                        Some
@@ -645,8 +645,8 @@ let verify ~secure_random ~sw ~net ~mgr ~clock ?fs ~cwd ~cwd_path ~timeout_s ~ac
                      else None)
                    ()
                in
-               let mcp_server = Runtime_acp_client.mcp_http_server_of_bridge bridge in
-               let acp_config : Runtime_acp_client.config =
+               let mcp_server = Runtime_acp_protocol.mcp_http_server_of_bridge bridge in
+               let acp_config : Runtime_acp_protocol.config =
                  { driver = execution.driver
                  ; cli_path = execution.cli_path
                  ; args = execution.args
@@ -676,7 +676,7 @@ let verify ~secure_random ~sw ~net ~mgr ~clock ?fs ~cwd ~cwd_path ~timeout_s ~ac
                | Ok client ->
                  Atomic.set active_client (Some client);
                  let mode =
-                   Runtime_acp_client.resolve_mode_for_posture
+                   Runtime_acp_protocol.resolve_mode_for_posture
                      ~driver:execution.driver
                      ~posture:Runtime_native_tools.Native_none
                      ~configured_mode:execution.mode
@@ -684,10 +684,10 @@ let verify ~secure_random ~sw ~net ~mgr ~clock ?fs ~cwd ~cwd_path ~timeout_s ~ac
                  Fun.protect
                    ~finally:(fun () ->
                      Atomic.set active_client None;
-                     Runtime_acp_client.close client)
+                     Runtime_acp_connection.close client)
                    (fun () ->
                       match
-                        Runtime_acp_client.new_session
+                        Runtime_acp_session.new_session
                           client
                           ~cwd:isolated_cwd
                           ~mcp_server
@@ -702,7 +702,7 @@ let verify ~secure_random ~sw ~net ~mgr ~clock ?fs ~cwd ~cwd_path ~timeout_s ~ac
                         let observed = Atomic.make session in
                         let on_event event =
                           let before = Atomic.get observed in
-                          let after = Runtime_acp_client.session_after_event
+                          let after = Runtime_acp_session.session_after_event
                             ~driver:execution.driver before event in
                           if before != after then Atomic.set observed after
                         in
@@ -711,9 +711,9 @@ let verify ~secure_random ~sw ~net ~mgr ~clock ?fs ~cwd ~cwd_path ~timeout_s ~ac
                              client
                              ~session_id:session.session_id
                              ~on_event
-                             ~blocks:[ Runtime_acp_client.Text_block prompt ]
+                             ~blocks:[ Runtime_acp_protocol.Text_block prompt ]
                              ~permission_policy:
-                               (Runtime_acp_client.Allow_masc_mcp_only
+                               (Runtime_acp_permission.Allow_masc_mcp_only
                                   { mcp_server_name
                                   ; allowed_tool_names = [ tool.name ]
                                   })
@@ -721,15 +721,15 @@ let verify ~secure_random ~sw ~net ~mgr ~clock ?fs ~cwd ~cwd_path ~timeout_s ~ac
                          with
                          | Error err -> map_err err
                          | Ok res ->
-                           if (Runtime_acp_client.capabilities client).close_session
-                              && Runtime_acp_client.is_alive client
+                           if (Runtime_acp_connection.capabilities client).close_session
+                              && Runtime_acp_connection.is_alive client
                            then
                              ignore
-                               (Runtime_acp_client.close_session
+                               (Runtime_acp_session.close_session
                                   ~timeout_s:1.5
                                   client
                                   ~session_id:session.session_id
-                                : (unit, Runtime_acp_client.error) Stdlib.result);
+                                : (unit, Runtime_acp_error.error) Stdlib.result);
                            let observed_model = (Atomic.get observed).reported_model_id in
                            (* A host may narrate before it calls the tool; the
                               answer to check is the last message. *)

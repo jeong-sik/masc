@@ -110,7 +110,7 @@ fusion_official_client.mli	failure	Setup_failure	-	Silent Unavailable	the client
 fusion_official_client.mli	failure	Codex_failure	-	> runtime_codex_app_server.mli error	read the error
 fusion_official_client.mli	failure	Claude_failure	-	> runtime_claude_error.mli error	read the error
 fusion_official_client.mli	failure	Claude_admission_failure	-	> runtime_claude_error.mli error	the login-only preflight; same type
-fusion_official_client.mli	failure	Acp_failure	-	> runtime_acp_client.mli error	read the error
+fusion_official_client.mli	failure	Acp_failure	-	> runtime_acp_error.mli error	read the error
 runtime_codex_app_server.mli	error	Invalid_config	-	Silent Unavailable	setup
 runtime_codex_app_server.mli	error	Spawn_refused	-	Silent Unavailable	the process did not start
 runtime_codex_app_server.mli	error	Reasoning_effort_admission_failed	-	Silent Unavailable	the account refused the declared effort before any turn input
@@ -167,18 +167,18 @@ runtime_claude_error.mli	error	Quota_blocked	-	Silent Busy	the account's quota
 runtime_claude_error.mli	error	Process_exited	-	Silent Lost	the client died
 runtime_claude_error.mli	error	Unhandled_exception	-	Silent Lost	a host-side exception
 runtime_claude_error.mli	error	Timeout	-	Silent Lost	masc's limit on one step of the client passed
-runtime_acp_client.mli	error	Invalid_config	-	Silent Unavailable	setup
-runtime_acp_client.mli	error	Login_missing	-	Silent Unavailable	nobody is logged in to the client; nothing was started
-runtime_acp_client.mli	error	Spawn_refused	-	Silent Unavailable	the process did not start
-runtime_acp_client.mli	error	Protocol_error	-	Silent Lost	the client broke its protocol
-runtime_acp_client.mli	error	Rpc_error	refusal = None	Silent Lost	a code and a message; neither is read
-runtime_acp_client.mli	error	Rpc_error	refusal = Some signal	> retry.mli signal_refusal	read the signal
-runtime_acp_client.mli	error	Timeout	-	Silent Lost	masc's limit on one step of the client passed
-runtime_acp_client.mli	error	Process_exited	-	Silent Lost	the client died
-runtime_acp_client.mli	error	Host_turn_failed	refusal = None	Silent Lost	a code and a message in the host's record; neither is read
-runtime_acp_client.mli	error	Host_turn_failed	refusal = Some signal	> retry.mli signal_refusal	read the signal
-runtime_acp_client.mli	error	Client_closed	-	Silent Lost	masc closed the client
-runtime_acp_client.mli	error	Message_over_client_limit	-	Refused (Sized Input_too_large)	masc measured the message and did not send it
+runtime_acp_error.mli	error	Invalid_config	-	Silent Unavailable	setup
+runtime_acp_error.mli	error	Login_missing	-	Silent Unavailable	nobody is logged in to the client; nothing was started
+runtime_acp_error.mli	error	Spawn_refused	-	Silent Unavailable	the process did not start
+runtime_acp_error.mli	error	Protocol_error	-	Silent Lost	the client broke its protocol
+runtime_acp_error.mli	error	Rpc_error	refusal = None	Silent Lost	a code and a message; neither is read
+runtime_acp_error.mli	error	Rpc_error	refusal = Some signal	> retry.mli signal_refusal	read the signal
+runtime_acp_error.mli	error	Timeout	-	Silent Lost	masc's limit on one step of the client passed
+runtime_acp_error.mli	error	Process_exited	-	Silent Lost	the client died
+runtime_acp_error.mli	error	Host_turn_failed	refusal = None	Silent Lost	a code and a message in the host's record; neither is read
+runtime_acp_error.mli	error	Host_turn_failed	refusal = Some signal	> retry.mli signal_refusal	read the signal
+runtime_acp_error.mli	error	Client_closed	-	Silent Lost	masc closed the client
+runtime_acp_error.mli	error	Message_over_client_limit	-	Refused (Sized Input_too_large)	masc measured the message and did not send it
 retry.mli	signal_refusal	Signal_context_overflow	the host did not run the request	Refused (Sized Input_too_large)	JSON-RPC's own refusal of the request, so nothing was generated
 retry.mli	signal_refusal	Signal_context_overflow	a turn failed	Refused (Sized Window_reached)	the error does not say whether the answer had begun
 retry.mli	signal_refusal	Signal_request_body_too_large	-	Refused (Sized Input_too_large)	HTTP 413

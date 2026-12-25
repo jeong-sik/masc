@@ -91,7 +91,7 @@ module Catalog = Llm_provider.Model_catalog
 module Effort = Llm_provider.Reasoning_effort
 
 let unspecified_model_names =
-  [ Runtime_acp_client.model_selection_to_string Runtime_acp_client.keep_cli_default; "auto" ]
+  [ Runtime_acp_driver.model_selection_to_string Runtime_acp_driver.keep_cli_default; "auto" ]
 ;;
 
 let is_unspecified_model (raw : string) : bool =
@@ -145,7 +145,7 @@ let split_catalog_effort_suffix ~catalog (raw_lower : string)
 
 let antigravity_catalog_rows ~catalog : (string * Catalog.model_entry) list =
   let client_models =
-    match Runtime_model_services.find (Runtime_service.Acp Runtime_acp_client.Antigravity) with
+    match Runtime_model_services.find (Runtime_service.Acp Runtime_acp_driver.Antigravity) with
     | None -> []
     | Some service -> service.Runtime_model_services.models
   in
@@ -197,13 +197,13 @@ let review_model_of_runtime
     : review_model =
   let is_antigravity =
     match rt.provider.acp with
-    | Some { Runtime_schema.driver = Runtime_acp_client.Antigravity; _ } -> true
+    | Some { Runtime_schema.driver = Runtime_acp_driver.Antigravity; _ } -> true
     | Some
         { Runtime_schema.driver =
-            Runtime_acp_client.Kimi_code
-            | Runtime_acp_client.Mistral_vibe
-            | Runtime_acp_client.Muse_code
-            | Runtime_acp_client.Grok_build
+            Runtime_acp_driver.Kimi_code
+            | Runtime_acp_driver.Mistral_vibe
+            | Runtime_acp_driver.Muse_code
+            | Runtime_acp_driver.Grok_build
         ; _
         }
     | None -> false

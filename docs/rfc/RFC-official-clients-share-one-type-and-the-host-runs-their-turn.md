@@ -15,7 +15,7 @@ related: ["a-persons-keeper-runs-on-the-engine", "retained-results-carrier-shrin
 - 이슈: #53656 (판정 댓글: https://github.com/jeong-sik/masc/issues/53656#issuecomment-7027856576)
 - §1 의 사실은 main `a26795cff182c` 의 코드에서 읽었다. §1.1 의 fix 기록은 2026-11-20 에 git 기록에서 셌다.
 - 공식 클라이언트는 Codex, Claude Code, Antigravity, ACP 넷이다.
-- ACP 는 driver 로 Muse Code, Mistral Vibe, Kimi Code, Antigravity 를 띄운다(`Runtime_acp_client.driver`). 그래서 Antigravity 는 CLI 클라이언트로도, ACP driver 로도 뜬다.
+- ACP 는 driver 로 Muse Code, Mistral Vibe, Kimi Code, Antigravity 를 띄운다(`Runtime_acp_driver.driver`). 그래서 Antigravity 는 CLI 클라이언트로도, ACP driver 로도 뜬다.
 - 2026-12-22 에 다시 읽었다. Antigravity CLI 어댑터는 없어졌고 Antigravity 는 ACP driver 로만 뜬다. 남은 어댑터는 Codex, Claude Code, ACP 셋이다. 이 문서의 「어댑터 넷」은 위 커밋 때의 수다.
 - **정한 데까지**: 목표 모양(§2), 묶음 순서와 확인 방법(§3), 지킬 것(§4). 방식 여덟은 열린 결정이다(§5).
 
@@ -147,7 +147,7 @@ host 의 모듈 주석은 어댑터가 도구 기록을 wire 로 옮기기만 �
 | # | 묶음 | 확인 |
 |---|---|---|
 | S1 | `Official_client.t` 와 codec. §1.4 의 열거 다섯을 지운다 | `rg -n '^type (official_client_kind\|client_kind)\b' lib` 가 비었다. §1.4 의 `client` 네 모듈에 `type client` 가 없다. codec 은 `Official_client.all` 전부에서 왕복한다. CI type-check |
-| S2 | protocol 글자를 쓰는 곳이 codec 을 읽는다 | `rg -l '"codex-app-server"\|"claude-code"\|"antigravity-cli"' lib bin --type ocaml` 에 codec 파일과 `antigravity-cli` 폴더 이름을 쓰는 파일(`runtime_antigravity_home.ml`, `runtime_antigravity_policy.ml`, `runtime_acp_client.ml`)만 남는다 |
+| S2 | protocol 글자를 쓰는 곳이 codec 을 읽는다 | `rg -l '"codex-app-server"\|"claude-code"\|"antigravity-cli"' lib bin --type ocaml` 에 codec 파일과 `antigravity-cli` 폴더 이름을 쓰는 파일(`runtime_antigravity_home.ml`, `runtime_antigravity_policy.ml`, `runtime_acp_host_folders.ml`)만 남는다 |
 | S4a (끝) | session claim 을 `Keeper_official_client_claim` 하나로 옮겼다. 결과는 typed `Claim.t` 다 | `rg -n 'load_reconciled_for_runtime\|plan_claim' lib/keeper/keeper_{codex,claude_code,acp}_runtime.ml` 이 비었다 |
 | S4b | Start·Resume prompt 와 context 종류를 host 로 옮긴다. continuation 과 tool surface 확인도 여기서 옮긴다. ACP 의 tool surface 지문은 hook 이 도구를 뺀 뒤의 준비 결과에서 나오므로, 준비와 떼어 옮길 수 없다 | 어댑터에 `start_prompt`·`resume_prompt`·`framed_prompt_for_turn`·`reconcile_context`·`reconcile_tool_surface`·`validate_continuation` 호출이 없다. 보낸 prompt 를 가짜 클라이언트가 받은 그대로 비교한다. 가짜 클라이언트로 continuation 불일치가 dispatch 전에 거절되는지 본다 |
 | S4c (끝) | 끝맺음(settle, recovery, release)을 같은 모듈로 옮겼다 | 어댑터에 `Session_store.settle` 계열 호출이 없다. 끝나는 방식마다 저장한 session 상태를 `test_official_client_claim` 이 본다 |
@@ -173,7 +173,7 @@ provider 종류 표는 이 RFC 밖이다. `Runtime_setup_spec.http_kind` 와 dis
 
 | # | 정할 것 | 후보 | 먼저 읽을 것 |
 |---|---|---|---|
-| D1 | `Official_client.t` 가 사는 library | 새 leaf library, 또는 `masc.masc_types` | `masc_runtime` 과 `masc_keeper_chat_operations` 는 서로 의존하지 않는다(`lib/runtime/dune`, `lib/keeper_chat_operations/dune`). 둘과 `bin` 이 모두 닿아야 한다. ACP 생성자가 담을 `Runtime_acp_client.driver` 는 지금 `masc_runtime` 에 있다 |
+| D1 | `Official_client.t` 가 사는 library | 새 leaf library, 또는 `masc.masc_types` | `masc_runtime` 과 `masc_keeper_chat_operations` 는 서로 의존하지 않는다(`lib/runtime/dune`, `lib/keeper_chat_operations/dune`). 둘과 `bin` 이 모두 닿아야 한다. ACP 생성자가 담을 `Runtime_acp_driver.driver` 는 지금 `masc_runtime` 에 있다 |
 | D2 | 저장 철자 | 저장 철자를 protocol 글자(`claude-code`)로 합친다(Fresh state), 또는 철자 둘을 codec 모듈 안에 둔다 | session store 와 semantic execution 기록을 읽는 곳 전부 |
 | D3 | `Runtime_execution.t` 가 클라이언트별 설정을 담는 법 | 생성자 넷을 둔다, 또는 `Official of` 와 클라이언트로 색인한 GADT 를 쓴다 | `Runtime_execution` 을 match 하는 곳 전부, 다계정 판정(`Runtime_account_access`, #53668) |
 | D4 | 부분 집합 | 그 집합만 받는 함수가 있으면 닫힌 부분 type 과 `to_official` 하나를 둔다. 사본이면 지운다 | `Runtime_account_home_layout.client`, `Model_catalog.suggested_client`, `Runtime_account_access.host_client` 를 쓰는 곳 |

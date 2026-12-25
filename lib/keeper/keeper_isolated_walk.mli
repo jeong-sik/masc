@@ -34,7 +34,7 @@ type acquisition_error =
 type eviction_failure =
   | Close_raised of string
   | Child_not_reaped
-  | Host_folders_left of Runtime_acp_client.folder_left * Runtime_acp_client.folder_left list
+  | Host_folders_left of Runtime_acp_host_folders.folder_left * Runtime_acp_host_folders.folder_left list
 
 type cleanup_failure =
   | Walk_base_unresolved of removal_error

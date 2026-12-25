@@ -6,7 +6,7 @@ module Session = Keeper_acp_session
 let process_config_sha256
       ~(native_posture : Runtime_native_tools.posture)
       ~(skills_dirs : string list)
-      ~(agent_compaction : Acp.agent_compaction option)
+      ~(agent_compaction : Runtime_acp_protocol.agent_compaction option)
       (config : Runtime_execution.acp_client)
   =
   let strings xs = `List (List.map (fun s -> `String s) xs) in
@@ -15,7 +15,7 @@ let process_config_sha256
   let compaction =
     match agent_compaction with
     | None -> []
-    | Some { Acp.limit_tokens; threshold } ->
+    | Some { Runtime_acp_protocol.limit_tokens; threshold } ->
       [ ( "agent_compaction"
         , `Assoc [ "limit_tokens", `Int limit_tokens; "threshold", `Float threshold ] )
       ]
@@ -23,19 +23,19 @@ let process_config_sha256
   (* The same goes for a host that starts at an effort. One that takes effort
      per session serves them all. *)
   let effort =
-    match (Acp.profile_of_driver config.driver).effort_channel, config.effort with
-    | Acp.Effort_at_start, Some effort ->
+    match (Runtime_acp_profile.profile_of_driver config.driver).effort_channel, config.effort with
+    | Runtime_acp_driver.Effort_at_start, Some effort ->
       [ "reasoning_effort", `String (Llm_provider.Reasoning_effort.to_string effort) ]
-    | Acp.Effort_at_start, None | Acp.Effort_in_session _, (Some _ | None) -> []
+    | Runtime_acp_driver.Effort_at_start, None | Runtime_acp_driver.Effort_in_session _, (Some _ | None) -> []
   in
   let payload =
     `Assoc
-      ([ "driver", `String (Acp.driver_to_string config.driver)
+      ([ "driver", `String (Runtime_acp_driver.driver_to_string config.driver)
       ; "cli_path", `String config.cli_path
       ; "args", strings config.args
       ; "strip_env", strings config.strip_env
       ; "skills_dirs", strings skills_dirs
-      ; "contributor_mode", `String (Acp.contributor_mode_to_string config.contributor_mode)
+      ; "contributor_mode", `String (Runtime_acp_driver.contributor_mode_to_string config.contributor_mode)
       ; "oauth_source_present", `Bool (Option.is_some config.oauth_source)
       ; "oauth_source", `String (Option.value config.oauth_source ~default:"")
       ; "native_posture", `String (Runtime_native_tools.to_string native_posture)
@@ -69,7 +69,7 @@ let tool_result (result : Host.dynamic_tool_result) : Runtime_official_client_mc
 (* ── Per-Keeper persistent ACP process & MCP bridge pool ──────────────────── *)
 
 type active_turn_binding =
-  { client : Acp.t
+  { client : Runtime_acp_connection.t
   ; tools : Host.dynamic_tool list
   ; on_tool_started :
       call_id:string -> tool_name:string -> arguments:Yojson.Safe.t -> bool
@@ -78,9 +78,9 @@ type active_turn_binding =
 
 (* The owner's switch keeps the ACP child and its MCP bridge alive between turns. *)
 type pool_entry =
-  { client : Acp.t
+  { client : Runtime_acp_connection.t
   ; bridge : Runtime_official_client_mcp_http.t
-  ; mcp_server : Acp.mcp_http_server
+  ; mcp_server : Runtime_acp_protocol.mcp_http_server
   ; acp_cwd : string
   ; turn_slot : active_turn_binding option ref
   ; turn_slot_mutex : Stdlib.Mutex.t
@@ -98,7 +98,7 @@ let registered_root_switch : Eio.Switch.t option ref = ref None
 let close_pool_entry (entry : pool_entry) =
   Eio.Cancel.protect (fun () ->
     Keeper_acp_pool.close_owned_client
-      ~close_client:(fun () -> Acp.close_awaiting_reap entry.client)
+      ~close_client:(fun () -> Runtime_acp_connection.close_awaiting_reap entry.client)
       ~stop_owner:entry.stop_owner)
 ;;
 
@@ -108,8 +108,8 @@ let close_pool_entry (entry : pool_entry) =
    here. *)
 let release_pool_entry (entry : pool_entry) =
   match close_pool_entry entry with
-  | Acp.Closed | Acp.Host_folders_left _ -> ()
-  | Acp.Child_not_reaped ->
+  | Runtime_acp_host_folders.Closed | Runtime_acp_host_folders.Host_folders_left _ -> ()
+  | Runtime_acp_host_folders.Child_not_reaped ->
     Log.Keeper.warn
       "persistent ACP host in %s closed; its child was not reaped in time"
       entry.acp_cwd
@@ -122,7 +122,7 @@ let release_pool_entry (entry : pool_entry) =
    per name that has a host running or a removal to report. *)
 type hosts_of_name =
   { running : int
-  ; folders : Acp.host_folders
+  ; folders : Runtime_acp_host_folders.host_folders
   }
 
 let hosts_by_name : (string, hosts_of_name) Hashtbl.t = Hashtbl.create 16
@@ -130,7 +130,7 @@ let hosts_by_name_mutex = Stdlib.Mutex.create ()
 
 (* Every host a Keeper lane starts reports here, whoever closes it later: a
    turn error, a rollover, a pool slot taken over, a turn switch that ends. *)
-let observe_host ~keeper_name (event : Acp.host_event) =
+let observe_host ~keeper_name (event : Runtime_acp_host_folders.host_event) =
   Stdlib.Mutex.protect hosts_by_name_mutex (fun () ->
     let held =
       match Hashtbl.find_opt hosts_by_name keeper_name with
@@ -139,9 +139,9 @@ let observe_host ~keeper_name (event : Acp.host_event) =
     in
     let next =
       match event, held.folders with
-      | Acp.Host_began, (Ok () | Error _) -> { held with running = held.running + 1 }
-      | Acp.Host_ended folders, Ok () -> { running = held.running - 1; folders }
-      | Acp.Host_ended (Ok () | Error _), Error _ -> { held with running = held.running - 1 }
+      | Runtime_acp_host_folders.Host_began, (Ok () | Error _) -> { held with running = held.running + 1 }
+      | Runtime_acp_host_folders.Host_ended folders, Ok () -> { running = held.running - 1; folders }
+      | Runtime_acp_host_folders.Host_ended (Ok () | Error _), Error _ -> { held with running = held.running - 1 }
     in
     match next with
     | { running = 0; folders = Ok () } -> Hashtbl.remove hosts_by_name keeper_name
@@ -153,13 +153,13 @@ let observe_host ~keeper_name (event : Acp.host_event) =
 let take_hosts ~keeper_name =
   Stdlib.Mutex.protect hosts_by_name_mutex (fun () ->
     match Hashtbl.find_opt hosts_by_name keeper_name with
-    | None -> Acp.Closed
+    | None -> Runtime_acp_host_folders.Closed
     | Some { running = 0; folders } ->
       Hashtbl.remove hosts_by_name keeper_name;
       (match folders with
-       | Ok () -> Acp.Closed
-       | Error (first, rest) -> Acp.Host_folders_left (first, rest))
-    | Some { running = _; folders = Ok () | Error _ } -> Acp.Child_not_reaped)
+       | Ok () -> Runtime_acp_host_folders.Closed
+       | Error (first, rest) -> Runtime_acp_host_folders.Host_folders_left (first, rest))
+    | Some { running = _; folders = Ok () | Error _ } -> Runtime_acp_host_folders.Child_not_reaped)
 ;;
 
 let with_slot_lock mutex f =
@@ -181,7 +181,7 @@ let evict_entry_if_same key (target : pool_entry) =
    included, so this close logs nothing and the caller says what is left. *)
 let close_for_eviction (entry : pool_entry) =
   match close_pool_entry entry with
-  | Acp.Closed | Acp.Child_not_reaped | Acp.Host_folders_left _ -> ()
+  | Runtime_acp_host_folders.Closed | Runtime_acp_host_folders.Child_not_reaped | Runtime_acp_host_folders.Host_folders_left _ -> ()
 ;;
 
 let evict_keeper ~keeper_name =
@@ -191,8 +191,8 @@ let evict_keeper ~keeper_name =
 
 let evict_keeper_for_workspace ~base_path ~keeper_name =
   (match evict_keeper ~keeper_name with
-   | Acp.Closed | Acp.Host_folders_left _ -> ()
-   | Acp.Child_not_reaped ->
+   | Runtime_acp_host_folders.Closed | Runtime_acp_host_folders.Host_folders_left _ -> ()
+   | Runtime_acp_host_folders.Child_not_reaped ->
      Log.Keeper.warn ~keeper_name "an ACP host of this Keeper has not ended yet");
   Keeper_acp_rollover.clear_rollover_marker ~base_path ~keeper_id:keeper_name
 ;;
@@ -244,7 +244,7 @@ let run_serialized_turn
         on_holder_exception ();
         Printexc.raise_with_backtrace exn bt)
   with
-  | Eio.Mutex.Poisoned _ -> Error (Keeper_acp_error.acp_error_to_core_error Acp.Client_closed)
+  | Eio.Mutex.Poisoned _ -> Error (Keeper_acp_error.acp_error_to_core_error Runtime_acp_error.Client_closed)
 ;;
 
 let inactive_turn_closed_response () : Runtime_official_client_mcp_http.tool_response =
@@ -283,7 +283,7 @@ let start_mcp_bridge ~driver ~keeper_name ~sw ~env ~pinned_tool_specs ~turn_slot
     (* The bridge is named for its Keeper here, once. The policy and the
        stream projection read the name back from the started bridge, never
        from the driver. *)
-    ~server_name:(Acp.bridge_server_name driver ~owner:keeper_name)
+    ~server_name:(Runtime_acp_profile.bridge_server_name driver ~owner:keeper_name)
     (* The pool key pins tool_surface_sha256, so returning the pinned tool schemas
        unconditionally ensures tools/list serves the full MASC tool catalog
        during Acp.start and session/new before any turn_slot is bound. *)
@@ -324,7 +324,7 @@ let start_mcp_bridge ~driver ~keeper_name ~sw ~env ~pinned_tool_specs ~turn_slot
               ~finally:(fun () ->
                 Eio.Cancel.protect (fun () -> b.on_tool_finished ~call_id))
               (fun () ->
-                Acp.with_external_activity b.client (fun () ->
+                Runtime_acp_connection.with_external_activity b.client (fun () ->
                   let result = tool.call ~call_id arguments in
                   { Runtime_official_client_mcp_http.outcome = tool_result result
                   ; stop = result.abort_turn
@@ -388,7 +388,7 @@ let start_unless_stopped ~(stop : unit Eio.Promise.t) start =
     ~combine:(fun _stopped started -> started)
     (fun () ->
       Eio.Promise.await stop;
-      Error Acp.Client_closed)
+      Error Runtime_acp_error.Client_closed)
     start
 ;;
 
@@ -415,7 +415,7 @@ let spawn_persistent_entry
       ~kept_home
       ~keeps_session
       ~(config : Runtime_execution.acp_client)
-  : (pool_entry, Acp.error) result
+  : (pool_entry, Runtime_acp_error.error) result
   =
   let ready_promise, resolve_ready = Eio.Promise.create () in
   let shutdown_promise, resolve_shutdown = Eio.Promise.create () in
@@ -430,12 +430,12 @@ let spawn_persistent_entry
     (try
        Eio.Switch.run (fun keeper_sw ->
          if Atomic.get stop_flag
-         then Eio.Promise.resolve resolve_ready (Error Acp.Client_closed)
+         then Eio.Promise.resolve resolve_ready (Error Runtime_acp_error.Client_closed)
          else (
            let acp_cwd_res =
              match key.cwd with
              | Keeper_acp_pool.Isolated_per_spawn ->
-               Acp.create_isolated_workspace ~sw:keeper_sw ~prefix:("keeper-" ^ key.keeper_name) ()
+               Runtime_acp_host_folders.create_isolated_workspace ~sw:keeper_sw ~prefix:("keeper-" ^ key.keeper_name) ()
              | Keeper_acp_pool.Keeper_folder dir -> Ok dir
            in
            match acp_cwd_res with
@@ -451,8 +451,8 @@ let spawn_persistent_entry
                  ~turn_slot
                  ~turn_slot_mutex
              in
-             let mcp_server = Acp.mcp_http_server_of_bridge bridge in
-             let acp_config : Acp.config =
+             let mcp_server = Runtime_acp_protocol.mcp_http_server_of_bridge bridge in
+             let acp_config : Runtime_acp_protocol.config =
                { driver = config.driver
                ; cli_path = config.cli_path
                ; args = config.args
@@ -488,8 +488,8 @@ let spawn_persistent_entry
              | Ok client ->
                if Atomic.get stop_flag
                then (
-                 Acp.close client;
-                 Eio.Promise.resolve resolve_ready (Error Acp.Client_closed))
+                 Runtime_acp_connection.close client;
+                 Eio.Promise.resolve resolve_ready (Error Runtime_acp_error.Client_closed))
                else (
                  let entry =
                    { client
@@ -512,7 +512,7 @@ let spawn_persistent_entry
      with
      | Eio.Cancel.Cancelled _ as exn ->
        (match Eio.Promise.peek ready_promise with
-        | None -> Eio.Promise.resolve resolve_ready (Error Acp.Client_closed)
+        | None -> Eio.Promise.resolve resolve_ready (Error Runtime_acp_error.Client_closed)
         | Some _ -> ());
        raise exn
      | exn ->
@@ -520,7 +520,7 @@ let spawn_persistent_entry
         | None ->
           Eio.Promise.resolve
             resolve_ready
-            (Error (Acp.Protocol_error { stage = "persistent_spawn"; detail = Printexc.to_string exn }))
+            (Error (Runtime_acp_error.Protocol_error { stage = "persistent_spawn"; detail = Printexc.to_string exn }))
         | Some _ -> ()));
     `Stop_daemon);
   try Eio.Promise.await ready_promise with
@@ -548,7 +548,7 @@ let acquire_persistent_entry
       ~kept_home
       ~keeps_session
       ~(config : Runtime_execution.acp_client)
-  : (pool_entry, Acp.error) result
+  : (pool_entry, Runtime_acp_error.error) result
   =
   ensure_root_switch_cleanup root_sw;
   Keeper_acp_pool.evict_idle
@@ -559,11 +559,11 @@ let acquire_persistent_entry
     ~is_busy:(fun entry -> Atomic.get entry.in_flight)
     ~close:release_pool_entry;
   match Keeper_acp_pool.find_opt pool key with
-  | Some entry when Acp.is_alive entry.client -> Ok entry
+  | Some entry when Runtime_acp_connection.is_alive entry.client -> Ok entry
   | previous ->
     Option.iter (evict_entry_if_same key) previous;
     (match config.driver, kept_home with
-     | Acp.Antigravity, Some _ ->
+     | Runtime_acp_driver.Antigravity, Some _ ->
        (* The next host starts in the folder an earlier Antigravity host runs in
           and replaces its files, so that one is closed first. Its conversation
           stays there for the next host to resume. Another client's host stays
@@ -571,10 +571,10 @@ let acquire_persistent_entry
        Keeper_acp_pool.evict_keeper_if
          pool
          ~keeper_name:key.keeper_name
-         ~matches:(fun (entry : pool_entry) -> Acp.driver entry.client = Acp.Antigravity)
+         ~matches:(fun (entry : pool_entry) -> Runtime_acp_connection.driver entry.client = Runtime_acp_driver.Antigravity)
          ~close:release_pool_entry
-     | Acp.Antigravity, None
-     | (Acp.Kimi_code | Acp.Mistral_vibe | Acp.Muse_code | Acp.Grok_build), (Some _ | None) ->
+     | Runtime_acp_driver.Antigravity, None
+     | (Runtime_acp_driver.Kimi_code | Runtime_acp_driver.Mistral_vibe | Runtime_acp_driver.Muse_code | Runtime_acp_driver.Grok_build), (Some _ | None) ->
        ());
     let* fresh =
       spawn_persistent_entry
@@ -598,7 +598,7 @@ let acquire_persistent_entry
         pool
         ~key
         ~fresh
-        ~is_alive:(fun entry -> Acp.is_alive entry.client)
+        ~is_alive:(fun entry -> Runtime_acp_connection.is_alive entry.client)
         ~close:release_pool_entry
     in
     Ok winner
@@ -614,7 +614,7 @@ let acquire_persistent_entry
    caller required has no Keeper file to read a sandbox from, as on the Codex
    path. *)
 let native_cwd_of_posture ~config_dir ~temp_dir ~base_path ~keeper_name ~sandbox_profile
-    ~(driver : Acp.driver) ~(posture_source : Runtime_native_tools.posture_source)
+    ~(driver : Runtime_acp_driver.driver) ~(posture_source : Runtime_native_tools.posture_source)
     native_posture =
   let keeper_folder resolved =
     resolved
@@ -624,10 +624,10 @@ let native_cwd_of_posture ~config_dir ~temp_dir ~base_path ~keeper_name ~sandbox
   match (native_posture : Runtime_native_tools.posture) with
   | Native_none ->
     (match driver, posture_source with
-     | Acp.Muse_code, Declared_on_disk ->
+     | Runtime_acp_driver.Muse_code, Declared_on_disk ->
        keeper_folder (Keeper_native_cwd.muse_empty_workspace ~temp_dir ~base_path ~keeper_name)
-     | Acp.Muse_code, Program_defined _
-     | ( (Acp.Antigravity | Acp.Kimi_code | Acp.Mistral_vibe | Acp.Grok_build)
+     | Runtime_acp_driver.Muse_code, Program_defined _
+     | ( (Runtime_acp_driver.Antigravity | Runtime_acp_driver.Kimi_code | Runtime_acp_driver.Mistral_vibe | Runtime_acp_driver.Grok_build)
        , (Declared_on_disk | Program_defined _) ) -> Ok Keeper_acp_pool.Isolated_per_spawn)
   | Native_read | Native_full ->
     keeper_folder
@@ -638,14 +638,14 @@ let native_cwd_of_posture ~config_dir ~temp_dir ~base_path ~keeper_name ~sandbox
 (* A Muse Code or Antigravity Keeper's host starts with the Keeper's own
    folder, kept across starts so the sessions it resumes are still there
    ({!Keeper_native_cwd}). Other drivers take none. *)
-let kept_home_of_driver ~base_path ~keeper_name (driver : Acp.driver) =
+let kept_home_of_driver ~base_path ~keeper_name (driver : Runtime_acp_driver.driver) =
   let kept ~field make =
     make ~config_dir:(Env_config_core.masc_config_dir_opt ()) ~base_path ~keeper_name
     |> Result.map Option.some
     |> Result.map_error (Keeper_acp_error.config_error ~field)
   in
   match driver with
-  | Acp.Muse_code -> kept ~field:"acp.muse_home" Keeper_native_cwd.muse_home
-  | Acp.Antigravity -> kept ~field:"acp.antigravity_dir" Keeper_native_cwd.antigravity_dir
-  | Acp.Kimi_code | Acp.Mistral_vibe | Acp.Grok_build -> Ok None
+  | Runtime_acp_driver.Muse_code -> kept ~field:"acp.muse_home" Keeper_native_cwd.muse_home
+  | Runtime_acp_driver.Antigravity -> kept ~field:"acp.antigravity_dir" Keeper_native_cwd.antigravity_dir
+  | Runtime_acp_driver.Kimi_code | Runtime_acp_driver.Mistral_vibe | Runtime_acp_driver.Grok_build -> Ok None
 ;;

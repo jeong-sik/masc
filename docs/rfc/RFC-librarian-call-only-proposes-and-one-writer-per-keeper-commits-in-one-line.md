@@ -722,7 +722,7 @@ type slot_outcome = Slot_answered | Unanswered of unanswered
 - `Unsized` 는 크기를 말하지 않은 거절이다. HTTP 400 과 422, 모델이 내용을 거절한 stop reason, Codex 의 타입 있는 요청 거절이 여기다. provider 가 받은 요청을 두고 한 판정이라 거절이다. 크기 사실이라고 부르지 않고, 크기 사실이 필요한 곳에 쓰지 않는다.
 - 선언이나 probe 로 알아낸 경계를 넘는 입력(`Capacity_input_rejected`)은 `Input_too_large` 다. 보내기 전에 token 수와 견준 것이다.
 - CLI 의 창 넘침은 client 가 준 타입 있는 칸으로 가른다. Claude 는 tool 을 쓰지 않았고 응답을 내지 않았을 때만 `Input_too_large` 다. Codex 는 tool 을 쓰지 않았을 때다. 그 밖은 `Window_reached` 다. 생성을 쓴 것을 「생성하지 않았다」로 읽지 않으려는 것이다. HTTP 의 둘째 변경과 같은 이유다.
-- ACP host 의 오류는 타입 있는 칸만 읽는다(`Runtime_acp_client` 가 `Retry.signal_refusal` 로 푼다). 넘침은 host 가 요청을 돌리지 않았다고 JSON-RPC code 로 알렸을 때만 `Input_too_large` 다. 돌린 턴의 오류는 답이 시작됐는지 말하지 않으므로 `Window_reached` 다.
+- ACP host 의 오류는 타입 있는 칸만 읽는다(`Runtime_acp_error` 가 `Retry.signal_refusal` 로 푼다). 넘침은 host 가 요청을 돌리지 않았다고 JSON-RPC code 로 알렸을 때만 `Input_too_large` 다. 돌린 턴의 오류는 답이 시작됐는지 말하지 않으므로 `Window_reached` 다.
 - Muse Code 1.5.1 은 한 메시지 한도(10,485,760바이트)를 넘은 질문을 그렇게 거절한다(code `-32602`, `data` 의 `kind` 가 `inputTooLarge`). 모델의 창을 넘은 질문은 2026-12-23 에 글로만 알렸다. 그때는 말 없음이고, 크기를 타입으로 알리는 다른 slot 이 불려야 폭이 줄어든다.
 - Antigravity 가 거절을 타입으로 알리는지는 재지 않았다. 한 메시지 한도는 masc 가 보내기 전에 잰다.
 - Claude CLI 는 실패한 턴에 HTTP status 를 실어 준다. 분류는 그것을 읽지 않는다. 읽으면 HTTP 의 status 분류가 CLI 경로에 하나 더 생긴다. 그래서 Claude CLI 의 400 은 말 없음이고 폭을 줄이지 않는다.

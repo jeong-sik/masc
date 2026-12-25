@@ -189,27 +189,27 @@ let claude_admission =
     Client.Claude_admission_failure e)
 
 let acp =
-  below client "Acp_failure" ~file:"runtime_acp_client.mli" ~type_:"error" (fun e -> Client.Acp_failure e)
+  below client "Acp_failure" ~file:"runtime_acp_error.mli" ~type_:"error" (fun e -> Client.Acp_failure e)
 
 (* The error of a turn the host ran: JSON-RPC's internal error. *)
 let acp_refused =
   below acp "Rpc_error" ~case:"refusal = Some signal" ~file:"retry.mli" ~type_:"signal_refusal" (fun signal ->
-    Acp.Rpc_error { method_name = ""; code = -32603; message = ""; data = None; refusal = Some signal })
+    Runtime_acp_error.Rpc_error { method_name = ""; code = -32603; message = ""; data = None; refusal = Some signal })
 
 let acp_turn_refused =
   below acp "Host_turn_failed" ~case:"refusal = Some signal" ~file:"retry.mli" ~type_:"signal_refusal"
-    (fun signal -> Acp.Host_turn_failed { code = ""; message = ""; refusal = Some signal })
+    (fun signal -> Runtime_acp_error.Host_turn_failed { code = ""; message = ""; refusal = Some signal })
 
 (* The two ways Muse Code 1.5.1 refused a question for its size on 2026-12-23,
    as its answer to [session/prompt] arrives: over its frame limit, typed in
    [data], and over the model's window, told in the message alone. *)
 let muse_over_frame_limit =
-  Acp.rpc_error ~method_name:"session/prompt" ~code:(-32602)
+  Runtime_acp_error.rpc_error ~method_name:"session/prompt" ~code:(-32602)
     ~message:"Invalid params: the prompt does not fit the host's 10485760-byte frame limit"
     ~data:(Some (`Assoc [ "kind", `String "inputTooLarge"; "limitBytes", `Int 10485760 ]))
 
 let muse_over_window =
-  Acp.rpc_error ~method_name:"session/prompt" ~code:(-32603)
+  Runtime_acp_error.rpc_error ~method_name:"session/prompt" ~code:(-32603)
     ~message:"model failed after 4 attempts: The conversation no longer fits the model's context window"
     ~data:None
 
@@ -441,21 +441,21 @@ let samples =
   ; at claude "Process_exited" (Runtime_claude_error.Process_exited { detail = ""; turn_admitted = false })
   ; at claude "Unhandled_exception" (Runtime_claude_error.Unhandled_exception "")
   ; at claude "Timeout" (Runtime_claude_error.Timeout (Runtime_timeout_payload.of_seconds 0.))
-  ; at acp "Invalid_config" (Acp.Invalid_config "")
-  ; at acp "Login_missing" Acp.Login_missing
-  ; at acp "Spawn_refused" (Acp.Spawn_refused Process_eio.Empty_argv)
-  ; at acp "Protocol_error" (Acp.Protocol_error { stage = ""; detail = "" })
+  ; at acp "Invalid_config" (Runtime_acp_error.Invalid_config "")
+  ; at acp "Login_missing" Runtime_acp_error.Login_missing
+  ; at acp "Spawn_refused" (Runtime_acp_error.Spawn_refused Process_eio.Empty_argv)
+  ; at acp "Protocol_error" (Runtime_acp_error.Protocol_error { stage = ""; detail = "" })
   ; at acp "Rpc_error" ~case:"refusal = None" muse_over_window
   ; { (at acp_refused "Signal_context_overflow" ~case:"the host did not run the request"
          (Retry.Signal_context_overflow { message = ""; limit = None })) with
       visit = acp.make muse_over_frame_limit
     }
-  ; at acp "Timeout" (Acp.Timeout (Runtime_timeout_payload.of_acp ~stage:"" ~timeout_s:0.))
-  ; at acp "Process_exited" (Acp.Process_exited { detail = ""; stderr_tail = ""; last_activity = None })
+  ; at acp "Timeout" (Runtime_acp_error.Timeout (Runtime_timeout_payload.of_acp ~stage:"" ~timeout_s:0.))
+  ; at acp "Process_exited" (Runtime_acp_error.Process_exited { detail = ""; stderr_tail = ""; last_activity = None })
   ; at acp "Host_turn_failed" ~case:"refusal = None"
-      (Acp.Host_turn_failed { code = ""; message = ""; refusal = None })
-  ; at acp "Client_closed" Acp.Client_closed
-  ; at acp "Message_over_client_limit" (Acp.Message_over_client_limit { message_bytes = 1; max_bytes = 0 })
+      (Runtime_acp_error.Host_turn_failed { code = ""; message = ""; refusal = None })
+  ; at acp "Client_closed" Runtime_acp_error.Client_closed
+  ; at acp "Message_over_client_limit" (Runtime_acp_error.Message_over_client_limit { message_bytes = 1; max_bytes = 0 })
   ; at acp_refused "Signal_context_overflow" ~case:"a turn failed"
       (Retry.Signal_context_overflow { message = ""; limit = None })
   ; at acp_turn_refused "Signal_context_overflow" ~case:"a turn failed"

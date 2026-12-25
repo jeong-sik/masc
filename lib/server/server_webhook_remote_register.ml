@@ -148,34 +148,18 @@ let dedup_preserve_order items =
     items
 ;;
 
-let is_safe_webhook_component value =
-  value <> ""
-  && value <> "."
-  && value <> ".."
-  && String.for_all
-       (function
-         | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '-' | '_' | '.' -> true
-         | _ -> false)
-       value
-;;
-
 let build_public_webhook_url ~public_origin ~installation_id ~binding_id =
-  if not (is_safe_webhook_component installation_id)
-  then Error "installation_id contains invalid characters"
-  else if not (is_safe_webhook_component binding_id)
-  then Error "binding_id contains invalid characters"
+  if not (Lane_webhook_config.is_one_segment installation_id)
+  then Error "installation_id cannot stand in a webhook address"
+  else if not (Lane_webhook_config.is_one_segment binding_id)
+  then Error "binding_id cannot stand in a webhook address"
   else (
     let trimmed = Host_address.trim_trailing_slashes (String.trim public_origin) in
     match Server_request_authority.parse_serialized_origin trimmed with
     | Ok ({ Http_origin.scheme = Http_origin.Https; authority } as origin)
       when authority.port <> Some 0 && Server_request_authority.is_public_dns_host authority.host ->
       let canonical = Server_request_authority.serialized_origin_to_string origin in
-      Ok
-        (Printf.sprintf
-           "%s/api/v1/lane-webhooks/%s/%s"
-           canonical
-           (Uri.pct_encode installation_id)
-           (Uri.pct_encode binding_id))
+      Ok (canonical ^ Lane_webhook_config.endpoint_path ~installation_id ~binding_id)
     | Ok { Http_origin.scheme = Http_origin.Https | Http_origin.Http; _ }
     | Error `Malformed ->
       Error "public HTTPS origin is required (loopback, HTTP, and IP literals are not accepted)")

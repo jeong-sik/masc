@@ -694,10 +694,12 @@ let test_installation_http_provision_and_inventory () =
                    | Error Lane_webhook_ingress.Authentication_failed -> ()
                    | Error _ -> fail "unauthorized keeper poke must fail with Authentication_failed before reading key"
                    | Ok _ -> fail "unauthorized keeper poke must be rejected");
+                  (* An id is free text. A person can name an installation in Korean. *)
+                  let gh_id = "회의봇" in
                   let gh_source = source ~identity:{|{kind="installation"}|} ()
                     |> String.split_on_char '\n'
                     |> List.map (fun line ->
-                         if String.equal line {|id="installation"|} then {|id="gh-inst"|}
+                         if String.equal line {|id="installation"|} then Printf.sprintf "id=\"%s\"" gh_id
                          else if String.starts_with ~prefix:"protocol=" line then {|protocol="github_v1"|}
                          else if String.starts_with ~prefix:"manifest_path=" line then
                            Printf.sprintf "manifest_path=%S" (Filename.concat packages "lane.toml")
@@ -707,17 +709,17 @@ let test_installation_http_provision_and_inventory () =
                   write gh_path gh_source;
                   let gh_decl = Lane_addon_config.load_source ~packages
                     ~manifest_scope:(Declared_authority base_path) ~source_path:gh_path ~source_text:gh_source |> ok in
-                  attach ~config ~directory "gh-inst";
+                  attach ~config ~directory gh_id;
                   let () =
                     B.provision_installation ~config:(Workspace.default_config base_path)
-                      ~installation_id:"gh-inst" ~binding_id:"receive"
+                      ~installation_id:gh_id ~binding_id:"receive"
                       ~expected_source_revision:gh_decl.source_revision ~key:"gh-secret"
                     |> Result.map_error Lane_webhook_grant.error_to_string |> ok
                   in
                   let gh_receipt =
                     Lane_webhook_ingress.poke ~expected_source_revision:None
                       ~config:(Workspace.default_config base_path)
-                      ~installation_id:"gh-inst"
+                      ~installation_id:gh_id
                       ~binding_id:"receive"
                       ~can_trigger_keeper:(fun _ -> true)
                       ~payload:(`Assoc ["action", `String "opened"; "number", `Int 7])
@@ -734,6 +736,15 @@ let test_installation_http_provision_and_inventory () =
                     Yojson.Safe.Util.(gh_evidence |> member "protocol" |> to_string);
                   check string "github_v1 poke payload readable directly via evidence" "opened"
                     Yojson.Safe.Util.(gh_evidence |> member "payload" |> member "action" |> to_string);
+                  let delivery = {|{"action":"opened","number":7}|} in
+                  let delivery_status, _ =
+                    http_request router ~meth:"POST"
+                      ~path:(C.endpoint_path ~installation_id:gh_id ~binding_id:"receive")
+                      ~headers:["X-GitHub-Event", "pull_request"; "X-GitHub-Delivery", "gh-1";
+                        "X-Hub-Signature-256",
+                          "sha256=" ^ Digestif.SHA256.(to_hex (hmac_string ~key:"gh-secret" delivery))]
+                      ~body:delivery in
+                  check int "a sender reaches the installation at its address" 202 delivery_status;
                   detach_all ~clock ~config ~directory))))))))
 
 let test_all_webhook_protocols_and_dynamic_ports () =

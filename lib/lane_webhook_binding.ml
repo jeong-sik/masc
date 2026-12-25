@@ -35,9 +35,6 @@ let error_to_string = function
 let same_authority a b =
   if String.equal a.authority_revision b.authority_revision then Ok () else Error Authority_changed
 let digest json = Agent_core_sha256.hex (Yojson.Safe.to_string (Yojson.Safe.sort json))
-let safe_component value =
-  value<>"" && value<>"." && value<>".." && String.for_all (function
-    | 'a'..'z' | 'A'..'Z' | '0'..'9' | '-' | '_' | '.' -> true | _ -> false) value
 let installation_secret_path ~base_path ~(declaration:Lane_addon_config.declaration) (item:C.t) =
   let ownership_root = Filename.concat (Common.masc_dir_from_base_path ~base_path) Keeper_secret_projection.secrets_dirname in
   let parts = ["lane-webhooks";declaration.id;item.id;item.secret_name] in
@@ -53,7 +50,7 @@ let read_key ~base_path ~subject declaration (item:C.t) = match item.identity wi
       (match read_secret ~ownership_root ~path with Ok (Some value) -> Ok value
        | Ok None | Error _ -> Error "webhook credential unavailable")
 let selected (d:Lane_addon_config.declaration) binding_id =
-  if not d.enabled || not (safe_component d.id) then Error Binding_unavailable else
+  if not d.enabled then Error Binding_unavailable else
   match List.find_opt (fun (item:C.t) -> String.equal item.id binding_id) d.webhooks with
   | None -> Error Binding_unavailable | Some item -> Ok item
 let materialize ~declaration:(d:Lane_addon_config.declaration) ~owner ~principal ~read_key item =
@@ -191,8 +188,7 @@ let credential_status_to_string = function
   | Status_declaration_disabled -> "declaration_disabled"
   | Status_storage_unavailable -> "storage_unavailable"
 let inspect_connection ~base_path ~(declaration : Lane_addon_config.declaration) (item : C.t) =
-  if not (safe_component declaration.id) then Status_storage_unavailable
-  else if not declaration.enabled then Status_declaration_disabled
+  if not declaration.enabled then Status_declaration_disabled
   else match declaration.authority with
   | Lane_addon_config.Unmarked -> Status_operator_authority_required
   | Operator_marked ->
@@ -227,8 +223,8 @@ let provision_installation ~config ~installation_id ~binding_id ~expected_source
     | Lane_addon_config.Operator_marked when declaration.enabled -> Ok ()
     | Operator_marked | Unmarked -> Error Lane_webhook_grant.Connection_denied in
   let* connection = match List.find_opt (fun (c : C.t) -> String.equal c.id binding_id) declaration.webhooks with
-    | Some ({ identity = Installation; _ } as c) when safe_component declaration.id -> Ok c
-    | Some { identity = Installation | Keeper _; _ } | None -> Error Lane_webhook_grant.Connection_denied in
+    | Some ({ identity = Installation; _ } as c) -> Ok c
+    | Some { identity = Keeper _; _ } | None -> Error Lane_webhook_grant.Connection_denied in
   let* _ = Lane_webhook_grant.decode_key connection.protocol key
     |> Result.map_error (fun detail -> Lane_webhook_grant.Invalid_key detail) in
   let base_path = config.Workspace.base_path in

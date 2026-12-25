@@ -31,6 +31,11 @@ val parse : Yojson.Safe.t -> (t list, string) result
     path components and destinations with credentials or fragments fail. *)
 val to_json : t -> Yojson.Safe.t
 val identity_to_json : identity -> Yojson.Safe.t
+val is_one_segment : string -> bool
+(** Whether a name can stand in a connection's address, and name the directory
+    of an installation's keys. *)
+val endpoint_path : installation_id:string -> binding_id:string -> string
+(** The path a sender posts an inbound connection's events to. *)
 val validate_ports : ?allow_dynamic_ports:bool -> run_id:string -> installation_id:string ->
   outputs:Lane_addon_types.output_ports -> action_ids:string list -> t list -> (unit, string) result
 (** A bound port must belong to the package (unless [allow_dynamic_ports] is

@@ -181,8 +181,11 @@ let apple_keeper_owner_containers ~run ~timeout_sec ~keeper_name =
     ~run ~timeout_sec ~keeper_name ()
 ;;
 
-let apple_keeper_workspace_owner_containers ~run ~timeout_sec ~workspace_hash ~keeper_name =
+let apple_keeper_workspace_owner_containers ?helpers ~run ~timeout_sec ~workspace_hash ~keeper_name
+      ()
+  =
   apple_keeper_owner_containers_with
+    ?helpers
     ~matches_labels:(fun (labels : Keeper_microvm_inventory_json.scoping_labels) ->
       String.equal labels.keeper keeper_name
       && String.starts_with ~prefix:workspace_hash labels.base_path_hash)

@@ -50,8 +50,11 @@ val room :
   available_bytes:(string -> (int, string) result) ->
   timeout_sec:float ->
   source:string ->
+  going:string option ->
   (int * int, string) result
-(** The bytes a copy of [source] takes now, and those its disk has left. *)
+(** The bytes a copy of [source] takes now, and those its disk has left. [going] is
+    a volume that is deleted before the copy starts: what it takes now counts as
+    left, and as nothing when that cannot be read. *)
 
 val delete_unfinished :
   run:run -> timeout_sec:float -> base_path:string -> keeper_name:string -> (unit, string) result

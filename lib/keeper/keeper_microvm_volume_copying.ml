@@ -257,11 +257,17 @@ let copy ~run ~run_helper ~available_bytes ~timeout_sec ~base_path ~keeper_name 
   Result.map_error (fun detail -> "microvm_volume_copy_failed: " ^ detail) done_
 ;;
 
-let room ~run ~available_bytes ~timeout_sec ~source =
+let room ~run ~available_bytes ~timeout_sec ~source ~going =
   let open Result.Syntax in
   let* original = read_original ~run ~timeout_sec ~source in
   let+ available = available_bytes original.folder in
-  original.on_disk, available
+  let freed =
+    match Option.map (fun volume -> read_original ~run ~timeout_sec ~source:volume) going with
+    | Some (Ok gone) -> gone.on_disk
+    (* The copy may have stopped before its volume was made. *)
+    | Some (Error _) | None -> 0
+  in
+  original.on_disk, available + freed
 ;;
 
 let tell_the_original ~run ~timeout_sec ~base_path ~keeper_name ~image =

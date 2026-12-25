@@ -145,7 +145,7 @@ let volume_question t question =
     if List.mem Record.Copy answers
     then
       Copying.room ~run:t.run ~available_bytes:t.available_bytes ~timeout_sec:t.timeout_sec
-        ~source:(Choice.source question)
+        ~source:(Choice.source question) ~going:None
     else Error "not asked"
   in
   let* choices =
@@ -327,7 +327,7 @@ let ask t ~record ~ask_id ~failure question =
 
 (* {!Keeper_microvm_volume_other_choice}: nothing waits for this answer. *)
 let ask_other ~run ~available_bytes ~timeout_sec ~base_path ~keeper_name ~created_at ~record
-      ~rows ~listed ~failure ~current
+      ~rows ~listed ~failure ~current ~going
   =
   let open Result.Syntax in
   let family = other_family ~created_at ~record ~current in
@@ -356,7 +356,7 @@ let ask_other ~run ~available_bytes ~timeout_sec ~base_path ~keeper_name ~create
       "복사는 샌드박스가 다음에 켜질 때 시작하고, 끝날 때까지 이 Keeper의 샌드박스 명령은 실행되지 \
        않습니다. 복사가 실패하면 지금 볼륨으로 계속 일합니다. "
       ^ copying_says ~others:true
-          ~room:(Copying.room ~run ~available_bytes ~timeout_sec ~source:current)
+          ~room:(Copying.room ~run ~available_bytes ~timeout_sec ~source:current ~going)
     else ""
   in
   let* question = Other.question ~current ~copying offered in
@@ -462,9 +462,10 @@ let ask_if_nothing_is_asked t ~failure question =
   | Error detail -> Log.Keeper.info ~keeper_name "%s" detail
 ;;
 
-(* The same for a copy the Keeper can go on without. *)
+(* The same for a copy the Keeper can go on without. [going]: the unfinished copy
+   that is deleted once this is asked. *)
 let ask_other_if_nothing_is_asked ~run ~available_bytes ~timeout_sec ~base_path ~keeper_name
-      ~created_at ~listed ~failure ~current
+      ~created_at ~listed ~failure ~current ~going
   =
   let open Result.Syntax in
   let asked =
@@ -478,7 +479,7 @@ let ask_other_if_nothing_is_asked ~run ~available_bytes ~timeout_sec ~base_path 
       let* record = Record.load ~base_path ~keeper_name in
       let+ (_ : string) =
         ask_other ~run ~available_bytes ~timeout_sec ~base_path ~keeper_name ~created_at ~record
-          ~rows ~listed ~failure ~current
+          ~rows ~listed ~failure ~current ~going
       in
       ()
   in
@@ -517,11 +518,11 @@ let without_stopped_copy ~run ~available_bytes ~timeout_sec ~base_path ~keeper_n
   let* record = Record.load ~base_path ~keeper_name in
   match Record.stopped_while_working ~base_path ~created_at record with
   | None -> Ok failure
-  | Some { Record.working_on; copy = _ } ->
+  | Some { Record.working_on; copy } ->
     let failure = Some (Option.value failure ~default:interrupted) in
     let ask ~listed =
       ask_other_if_nothing_is_asked ~run ~available_bytes ~timeout_sec ~base_path ~keeper_name
-        ~created_at ~listed ~failure ~current:working_on
+        ~created_at ~listed ~failure ~current:working_on ~going:(Some copy)
     in
     (match Probe.list_apple_volumes ~run ~timeout_sec with
      (* The Keeper worked on this one; the others are not known. *)
@@ -605,6 +606,7 @@ and use_or_change t ~spent ~failure ~record ~listed ~rows ~current =
       (match
          ask_other ~run:t.run ~available_bytes:t.available_bytes ~timeout_sec:t.timeout_sec
            ~base_path ~keeper_name ~created_at ~record ~rows ~listed ~failure ~current
+           ~going:None
        with
        | Ok ask_id -> stay ~keep:(Some ask_id)
        | Error detail ->
@@ -698,7 +700,7 @@ and copy_in_background t ~ask_id ~source ~question =
            (* The volume it works on was there; the others are not known. *)
            ask_other_if_nothing_is_asked ~run:t.run ~available_bytes:t.available_bytes
              ~timeout_sec:t.timeout_sec ~base_path ~keeper_name ~created_at ~listed:[ source ]
-             ~failure ~current:source))
+             ~failure ~current:source ~going:None))
   in
   let copy () =
     match
@@ -793,7 +795,7 @@ let choose_again ~run ~available_bytes ~timeout_sec ~base_path ~keeper_name ~cre
         | None | Some { resolution = Ask.Answered_by _ | Ask.Withdrawn_because _; _ } ->
           let+ ask_id =
             ask_other ~run ~available_bytes ~timeout_sec ~base_path ~keeper_name ~created_at
-              ~record ~rows ~listed ~failure ~current
+              ~record ~rows ~listed ~failure ~current ~going:None
             |> Result.map_error asking_failed
           in
           withdraw_others ~base_path ~keeper_name ~keep:(Some ask_id) rows;

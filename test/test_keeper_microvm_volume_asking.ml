@@ -540,15 +540,29 @@ let test_a_copy_chosen_later_that_fails () =
       (Record.left_behind (Some (record machine)) ~volume:copy))
 ;;
 
+(* What it says of taking a copy. *)
+let copying_says machine affix =
+  let copying =
+    List.concat_map (fun (question : Ask.question) -> question.choices)
+      (open_ask machine).Ask.questions
+    |> List.find (fun (choice : Ask.choice) -> String.equal choice.choice_id "copy")
+  in
+  Alcotest.(check bool) ("the copy says: " ^ affix) true
+    (Astring.String.is_infix ~affix (Option.value copying.description ~default:""))
+;;
+
 let test_a_copy_chosen_later_when_the_server_stops () =
   let stopped check =
     with_copy_chosen_later (fun machine ~copy ->
       machine.stops <- true;
+      (* Just under 0.05 GiB, and over it with what the half copy takes. *)
+      machine.free <- 53_687_000;
       (match run_jobs machine with
        | exception Eio.Cancel.Cancelled _ -> ()
        | () -> Alcotest.fail "the server did not stop");
       check machine;
       says machine "서버가 꺼졌습니다";
+      copying_says machine "지금 0.1 GiB 남아 있습니다";
       Alcotest.(check bool) "the half copy is gone" false (List.mem copy machine.volumes))
   in
   stopped goes_on;

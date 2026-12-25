@@ -32,6 +32,14 @@ let rec skip text i accepts =
   if i < String.length text && accepts text.[i] then skip text (i + 1) accepts else i
 ;;
 
+let holds_digit text =
+  String.exists
+    (function
+      | '0' .. '9' -> true
+      | _ -> false)
+    text
+;;
+
 (* {1 Header values} *)
 
 type opening =
@@ -87,6 +95,8 @@ let schemes =
   ; "splunk"; "aws4-hmac-sha256"
   ]
 ;;
+
+let names_scheme word = List.exists (String.equal (String.lowercase_ascii word)) schemes
 
 (* The end of the quote signs at [i], as they stand around a value. *)
 let rec quote_signs text i =
@@ -151,8 +161,7 @@ let credential text ~name from =
   let word = skip text from is_name_char in
   let next = skip text word is_space in
   let is_scheme () =
-    let scheme = String.lowercase_ascii (String.sub text from (word - from)) in
-    List.exists (String.equal scheme) schemes
+    names_scheme (String.sub text from (word - from))
     || Option.is_some (equals_at text next)
     || ends_header text ~name (skip text next is_value_char)
   in
@@ -192,14 +201,17 @@ and field text i ~quoted spans =
         | None -> spans))
 ;;
 
-let header_value text ~name ~quoted from spans =
-  let start = credential text ~name from in
+let credential_value text ~quoted start spans =
   match equals_at text start with
   | Some equals when quote_signs text (equals + 1) > equals + 1 -> field text start ~quoted spans
   | Some _ | None ->
     (match value_at text start with
      | Some { first; past; behind } -> fields text behind ~quoted ((first, past) :: spans)
      | None -> spans)
+;;
+
+let header_value text ~name ~quoted from spans =
+  credential_value text ~quoted (credential text ~name from) spans
 ;;
 
 let header_name =
@@ -311,10 +323,7 @@ let quoted_bearer_tokens text =
          let from = skip text past_scheme is_space in
          match value_at text from with
          | Some { first; past; behind = _ }
-           when from > past_scheme
-                && String.exists
-                     (function '0' .. '9' -> true | _ -> false)
-                     (String.sub text first (past - first)) ->
+           when from > past_scheme && holds_digit (String.sub text first (past - first)) ->
            Some first
          | Some _ | None -> None)
        else None)
@@ -446,16 +455,19 @@ let holds_a_command credential =
   || Re.execp substitution credential
 ;;
 
+(* The token of each [Bearer x1], on the reading of [redact_text]. *)
+let bearer_tokens text =
+  List.map
+    (fun found -> Re.Group.stop found 1, Re.Group.stop found 0)
+    (Re.all Secret_patterns.bearer_token_re (Secret_patterns.with_ascii_words text))
+;;
+
 (* Where [redact_text] would mask on into the command: it takes a header to the
    end of its line, a key block with no end to the end of the text, [$(..)] as
    part of a password, and in [A=bearer run1] the program that runs. It does not
-   see a name cut at one of these. *)
-let seams text =
-  let bearers =
-    List.map
-      (fun found -> Re.Group.stop found 1)
-      (Re.all Secret_patterns.bearer_token_re (Secret_patterns.with_ascii_words text))
-  in
+   see a name cut at one of these. [shows] picks the URL passwords to show. *)
+let seams ~shows text =
+  let bearers = List.map fst (bearer_tokens text) in
   let headers = List.map (fun found -> Re.Group.start found 1) (headers text) in
   let keys =
     List.filter_map
@@ -465,21 +477,23 @@ let seams text =
   let urls =
     List.filter_map
       (fun (first, past) ->
-         if holds_a_command (String.sub text first (past - first)) then Some (first + 1) else None)
+         if shows (String.sub text first (past - first)) then Some (first + 1) else None)
       (offsets Secret_patterns.url_credential_re text)
   in
   List.sort_uniq Int.compare (bearers @ headers @ keys @ urls)
 ;;
 
+module Positions = Set.Make (Int)
+
 (* The quotes are read in [text] as it is: a mask can take the [#] or the quote
    sign that tells what is quoted. The token goes after [redact_text] has seen it
    whole, for a known secret can go on where a token ends. *)
-let redact ~redact_text text =
-  let tokens = quoted_bearer_tokens text in
-  let cuts = List.sort_uniq Int.compare (tokens @ seams text) in
+let redact_between ~seams ~header_values ~redact_text text =
+  let tokens = Positions.of_list (quoted_bearer_tokens text) in
+  let cuts = Positions.elements (Positions.union tokens (Positions.of_list (seams text))) in
   let part from past =
     let shown = redact_text (String.sub text from (past - from)) in
-    if List.exists (Int.equal from) tokens
+    if Positions.mem from tokens
     then cover shown [ 0, skip shown 0 is_value_char ]
     else shown
   in
@@ -491,6 +505,104 @@ let redact ~redact_text text =
   let text = cover text (offsets plain_url_credential_re text) in
   let text = cover text (key_lines text) in
   cover text (header_values text)
+;;
+
+let redact ~redact_text text =
+  redact_between ~seams:(seams ~shows:holds_a_command) ~header_values ~redact_text text
+;;
+
+(* {1 A text that is read and not run} *)
+
+(* A word behind a header name that is no secret: one with no letter or digit of
+   ASCII, as in [Cookie: 작은 파일], and the name of a scheme, as in
+   [Authorization: Bearer <token>]. *)
+let is_plain_word text (first, past) =
+  let word = String.sub text first (past - first) in
+  names_scheme word || not (String.exists Secret_patterns.is_word_char word)
+;;
+
+let is_token_char = function
+  | '-' | '.' | '_' | '~' -> true
+  | c -> is_base64_char c
+;;
+
+(* The values behind a header name, the last one first. The first word goes. The
+   second one goes too when it can be the credential of a scheme: behind the name of
+   one, as [name=value], as a token with a digit ([KakaoAK 1a2b]) and as the last
+   word of the header. *)
+let prose_header_value text ~name from =
+  let from =
+    match value_at text from with
+    | Some _ -> from
+    | None -> quote_signs text from (* [cookie: "a=b; c=d"] *)
+  in
+  let past = skip text from is_name_char in
+  let next = skip text past is_space in
+  let is_credential () =
+    let scheme = String.sub text from (past - from) in
+    let behind = skip text next is_value_char in
+    let word = String.sub text next (behind - next) in
+    names_scheme scheme
+    || Option.is_some (equals_at text next)
+    || (holds_digit word && String.for_all is_token_char word)
+    || ends_header text ~name behind
+  in
+  if past > from
+     && next > past
+     && next < String.length text
+     && is_value_char text.[next]
+     && is_credential ()
+  then credential_value text ~quoted:true next [ from, past ]
+  else credential_value text ~quoted:true from []
+;;
+
+(* No word behind a name is a program here, so a name counts wherever it stands:
+   [> Cookie: x] of a log, [(Cookie: x)]. Each is read up to the next one, so that
+   a text full of names takes no longer than another of its length. *)
+let prose_header_values text =
+  let rec read spans = function
+    | [] -> List.rev spans
+    | (first, from) :: later ->
+      let past =
+        match later with
+        | (next, _) :: _ -> next
+        | [] -> String.length text
+      in
+      let start = Int.max 0 (first - 1) in
+      let own = String.sub text start (past - start) in
+      let values =
+        prose_header_value own ~name:(first - start) (from - start)
+        |> List.filter (fun value -> not (is_plain_word own value))
+        |> List.map (fun (first, past) -> first + start, past + start)
+      in
+      read (values @ spans) later
+  in
+  read [] (List.map (fun found -> Re.Group.offset found 0) (headers text))
+;;
+
+let variable_password =
+  let open Re in
+  let name = rep1 (alt [ rg 'a' 'z'; rg 'A' 'Z'; rg '0' '9'; char '_' ]) in
+  compile (seq [ str ":$"; name; char '@'; stop ])
+;;
+
+(* [://bot:$TOKEN@] and [://bot:$(token)@] say where the password is, and hold none. *)
+let names_a_password credential =
+  Re.execp variable_password credential || Re.execp substitution credential
+;;
+
+let redact_prose ~redact_text text =
+  (* What [redact_text] leaves whole holds nothing to mask here. *)
+  if String.equal (redact_text text) text then text
+  else (
+    let text =
+      redact_between
+        ~seams:(seams ~shows:names_a_password)
+        ~header_values:prose_header_values
+        ~redact_text
+        text
+    in
+    cover text (bearer_tokens text))
 ;;
 
 let redact_strings ~on_string json =

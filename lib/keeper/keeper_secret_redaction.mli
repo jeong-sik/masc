@@ -83,6 +83,11 @@ val redact_approval_text : t -> string -> string
     are replaced alike; the generic patterns are held to the value itself, so what
     runs behind a secret stays in view ({!Approval_text_mask}). *)
 
+val redact_prose : t -> string -> string
+(** {!redact_approval_text} for a text that is read and not run, such as a question
+    or a file: a token in a sentence and a header inside a word are secrets there
+    ({!Approval_text_mask.redact_prose}). *)
+
 val redact_text_mapped : t -> string -> Secret_patterns.source_piece list
 (** Same policy as {!redact_text}, with half-open original input byte spans.
     No output-text comparison is used to recover replacement positions. *)

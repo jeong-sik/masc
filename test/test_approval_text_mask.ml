@@ -125,6 +125,43 @@ let contains text part =
   in
   loop 0
 
+(* No word of a question or of a file is a program. So a header name and a [Bearer]
+   count wherever they stand, and what holds no secret comes back whole. *)
+let test_a_text_that_nobody_runs () =
+  let mask = Mask.redact_prose ~redact_text in
+  List.iter
+    (fun (text, expected) ->
+       let once = mask text in
+       check string text expected once;
+       check string "a second pass changes nothing" once (mask once))
+    [ ( "토큰 Bearer eyJhbGciOiJIUzI1NiJ9.e30.abc1 이 만료됐어요"
+      , "토큰 Bearer [REDACTED] 이 만료됐어요" )
+    ; ( "`Authorization: Basic eA==` 로 보낼까요?"
+      , "`Authorization: Basic [REDACTED]` 로 보낼까요?" )
+    ; "> Cookie: a=b; c=d\n> Host: h", "> Cookie: [REDACTED]; c=[REDACTED]\n> Host: h"
+    ; {|cookie: "a=b; c=d"|}, {|cookie: "[REDACTED]; c=[REDACTED]"|}
+    ; {|Authorization: "Basic eA=="|}, {|Authorization: "Basic [REDACTED]"|}
+    ; "X-Api-Key: abcd1234 입니다", "X-Api-Key: [REDACTED] 입니다"
+    ; ( "Authorization: KakaoAK 1a2b 로 보내요"
+      , "Authorization: [REDACTED] [REDACTED] 로 보내요" )
+    ; ( {|curl -H "Authorization: Custom abc" u; run|}
+      , {|curl -H "Authorization: [REDACTED] [REDACTED]" u; run|} )
+    ; ( "curl -H X-Api-Key:abc https://h.test/v1/items"
+      , "curl -H X-Api-Key:[REDACTED] https://h.test/v1/items" )
+    ; ( {|X-Goog-Api-Key: "abc" # 배포에 써요|}
+      , {|X-Goog-Api-Key: "[REDACTED]" # 배포에 써요|} )
+    ; "curl https://u:a;b;c@h/x", "curl https[REDACTED]h/x"
+    ];
+  List.iter
+    (fun text -> check string text text (mask text))
+    [ {|curl -s -H "Authorization: Bearer $TOKEN" https://h.test/v1/items | jq .|}
+    ; "api-key: ${{ secrets.KEY }}"
+    ; "- Cookie: 브라우저가 저장하는 작은 파일"
+    ; {|f(u,{headers:{Authorization:"Bearer "+t},method:"POST"});g()|}
+    ; "Authorization: Bearer <token>"
+    ; "git clone https://bot:$TOKEN@h.test/a.git"
+    ]
+
 (* The arguments are printed on one line, and are masked again on their way to a
    journal, to Slack and to the terminal. *)
 let test_every_place_shows_the_next_line () =
@@ -631,17 +668,24 @@ let test_a_header_name_is_no_value () =
    as much memory, for twice the text. The memory is measured, for a clock differs
    from run to run: a walk that takes none is not found here. *)
 let test_the_work_grows_with_the_text () =
-  let allocated text =
+  let allocated mask text =
     let before = Gc.allocated_bytes () in
-    ignore (Sys.opaque_identity (Command_secret_mask.redact_command text) : string);
+    ignore (Sys.opaque_identity (mask text) : string);
     Gc.allocated_bytes () -. before
   in
   let times n text = String.concat "" (List.init n (fun _ -> text)) in
+  let grows mask (what, text) =
+    let growth = allocated mask (text 4000) /. allocated mask (text 1000) in
+    check bool (Printf.sprintf "%s: %.1f times the memory for 4 times the text" what growth) true
+      (growth < 6.)
+  in
   List.iter
-    (fun (what, text) ->
-       let growth = allocated (text 4000) /. allocated (text 1000) in
-       check bool (Printf.sprintf "%s: %.1f times the memory for 4 times the text" what growth) true
-         (growth < 6.))
+    (grows (Mask.redact_prose ~redact_text))
+    [ ("header names in one word", fun n -> times n "Cookie:$")
+    ; ("header names in the fields of one", fun n -> "Cookie: a=b" ^ times n ";c=/Cookie:d")
+    ];
+  List.iter
+    (grows Command_secret_mask.redact_command)
     [ ("texts in one word", fun n -> times n "'password: x y',")
     ; ("a long word in front of a text", fun n -> times n "abcdef" ^ "'" ^ times n "password: x " ^ "'")
     ; ("a long quoted text in front", fun n -> "echo \"" ^ times n "abc " ^ "\"'" ^ times n "password: x " ^ "'")
@@ -685,6 +729,7 @@ let () =
         ; test_case "what may run is shown" `Quick test_what_may_run_is_shown
         ; test_case "a mask moves no quote" `Quick test_a_mask_moves_no_quote
         ; test_case "a known secret goes whole" `Quick test_a_known_secret_goes_whole
+        ; test_case "a text that nobody runs" `Quick test_a_text_that_nobody_runs
         ; test_case "every place shows the next line" `Quick test_every_place_shows_the_next_line
         ; test_case "a command below a sensitive key is shown" `Quick
             test_a_command_below_a_sensitive_key_is_shown

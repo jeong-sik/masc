@@ -29,6 +29,19 @@ val redact : redact_text:(string -> string) -> string -> string
     ({!Keeper_secret_redaction.redact_approval_text}). A second pass hides
     no command, but it can mask one more [name=value] behind a value. *)
 
+val redact_prose : redact_text:(string -> string) -> string -> string
+(** {!redact} for a text that is read and not run: a question, an answer, a file.
+    No word is a program there, so more of them is a secret: the word behind a
+    header name wherever that stands ([> Cookie: x] of a log, [(Cookie: x)]), the
+    next one when it can be the credential of a scheme ([Authorization: KakaoAK
+    1a2b]), the [; name=value] behind it, the token of each [Bearer x1], and all of
+    a URL's password. All else stays, and so does what only names a secret or a
+    scheme: [Authorization: Bearer $TOKEN], [Authorization: Bearer <token>],
+    [https://bot:$TOKEN@h], [Cookie: 작은 파일]. A plain word right behind a header
+    name goes with its mask, as in [{Authorization: value}].
+
+    A text that [redact_text] leaves whole comes back whole. *)
+
 val redact_strings : on_string:(string -> string) -> Yojson.Safe.t -> Yojson.Safe.t
 (** {!Secret_patterns.redact_json_with} for an approval. Below a sensitive key it
     masks each value and not the whole, so a command there still shows

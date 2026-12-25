@@ -226,7 +226,8 @@ let test_permission_set_narrowing_denies_reads () =
     ; ("keeperMemoryJournal", "{ keeperMemoryJournal(keeper: \"alpha\") { __typename } }")
     ; ("keeperMemoryOsInternals", "{ keeperMemoryOsInternals(keeper: \"alpha\") { keeper } }")
     ; ("keeperPersonalMemory", "{ keeperPersonalMemory(keeper: \"alpha\") { __typename } }")
-    ; ("keeperMemoryHealth", "{ keeperMemoryHealth { schema } }")
+    ; ("keeperMemoryHealth", "{ keeperMemoryHealth(keeper: \"alpha\") { facts } }")
+    ; ("keeperMemoryHealthFleet", "{ keeperMemoryHealthFleet { facts } }")
     ; ("memoryDiff", "{ memoryDiff(scope: WORLD) { __typename } }")
     ; ("configSchema", "{ configSchema(target: \"runtime\") { __typename } }")
     ; ("taskInspection", "{ taskInspection(taskId: \"t1\") { __typename } }")
@@ -317,6 +318,7 @@ let test_permission_set_narrowing_denies_reads () =
     ; "keeperMemoryOsInternals"
     ; "keeperPersonalMemory"
     ; "keeperMemoryHealth"
+    ; "keeperMemoryHealthFleet"
     ; "memoryDiff"
     ; "taskInspection"
     ; "laneAddons"

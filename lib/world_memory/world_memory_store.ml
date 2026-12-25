@@ -1409,13 +1409,15 @@ let read_index_snapshot ~base_path =
 
 type history_page = After of int | Tail
 
+let last_seq_on_db db =
+  with_stmt db "SELECT COALESCE(MAX(seq), 0) FROM world_change_log" (fun stmt ->
+    if Sqlite3.step stmt = Sqlite3.Rc.ROW
+    then Ok (Sqlite3.column_int stmt 0)
+    else Error (sqlite_err db "max change_log seq"))
+;;
+
 let read_changes_on_db db ~page ~limit =
-  let* last_seq =
-    with_stmt db "SELECT COALESCE(MAX(seq), 0) FROM world_change_log" (fun stmt ->
-      if Sqlite3.step stmt = Sqlite3.Rc.ROW
-      then Ok (Sqlite3.column_int stmt 0)
-      else Error (sqlite_err db "max change_log seq"))
-  in
+  let* last_seq = last_seq_on_db db in
   let* has_evidence = schema_table_present db "world_change_evidence" in
   let evidence_column, join =
     if has_evidence
@@ -1488,19 +1490,19 @@ let read_change_log ~base_path ~since_seq ~limit =
   read_change_page ~base_path ~page:(After since_seq) ~limit
 ;;
 
-let history_reader ~page ~limit ~project =
+let snapshot_reader ~project =
   let cache =
     Sqlite_read_cache.create ~storage:(Sqlite_file.Owned sqlite_journal)
       ~capacity:16 ~max_idle_per_path:1 ~configure:ignore
   in
   let load ~file:_ db =
-    let* snapshot, changes =
+    let* snapshot, last_seq =
       with_read_tx db (fun db ->
         let* () = require_schema db in
-        let* snapshot = read_snapshot_on_db ~include_inactive:true db in
-        Ok (snapshot, read_changes_on_db db ~page ~limit))
+        let* snapshot = read_snapshot_on_db ~include_inactive:false db in
+        Ok (snapshot, last_seq_on_db db))
     in
-    Ok (project snapshot changes, Result.is_ok changes)
+    Ok (project snapshot last_seq, Result.is_ok last_seq)
   in
   fun ~base_path ->
     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
@@ -1528,6 +1530,12 @@ type shared_change =
   | Private_change
   | Missing_change_evidence
 
+(* Interpret history using event-time evidence. A pre-existing row without
+   evidence is eligible only when its subject can be proved from that same
+   snapshot. Fact and endpoint visibility respects both the event scope and
+   current private ownership. An edge has no replacement witness when the
+   recorded endpoints, present edge tuple or retained claims do not establish
+   one. *)
 let shared_change_of_snapshot (snapshot : consistent_snapshot) =
   let facts = Hashtbl.create (List.length snapshot.facts) in
   let edges = Hashtbl.create (List.length snapshot.edges) in

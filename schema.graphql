@@ -8485,7 +8485,6 @@ type SkillInstructionSurface {
   activationTool: String!
   execution: String!
   bodyBytes: Int!
-  diagnostics: [String!]!
 }
 
 type SkillReference {
@@ -9662,22 +9661,6 @@ enum WorldMemoryAct {
   SKIP_LINE
 }
 
-type WorldMemoryChange {
-  seq: Int!
-  kind: WorldMemoryChangeKind!
-  factId: String!
-  summary: String!
-  recordedAt: Float!
-}
-
-enum WorldMemoryChangeKind {
-  FACT_UPSERTED
-  FACT_LIFECYCLE_CHANGED
-  EDGE_ADDED
-  INDEX_UPSERTED
-  DIGEST_COMMITTED
-}
-
 type WorldMemoryClaim {
   claimId: String!
   claim: String!
@@ -9688,8 +9671,6 @@ type WorldMemoryClaim {
   scope: String!
   facets: [String!]!
   revision: Int!
-  createdSeq: Int!
-  updatedSeq: Int!
   proposals: [WorldMemoryProposal!]!
 }
 
@@ -9819,8 +9800,6 @@ union WorldMemoryLog = WorldMemoryLogAvailable | WorldMemoryLogUnavailable
 
 type WorldMemoryLogAvailable {
   lastCommittedSeq: Int!
-  committedChangesCount: Int!
-  recent: [WorldMemoryChange!]!
 }
 
 type WorldMemoryLogUnavailable {

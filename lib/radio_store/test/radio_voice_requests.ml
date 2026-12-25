@@ -162,6 +162,24 @@ let read_aloud env settings lines =
     Ok (`List [ outcome read; `List (List.map failure failures) ]) in
   Result.map (fun all -> `List all) (Masc_result_list.map read lines)
 
+(* Whoever asked for a recording goes away while ffmpeg works on it. The folders
+   of recordings are made in [folder], and deleted as in the server. *)
+let cut_short env ~folder ~log ~ffmpeg =
+  Filename.set_temp_dir_name folder;
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  Fun.protect ~finally:Fs_compat.clear_fs (fun () ->
+    let ended = ref "it did not end" in
+    let make () =
+      match Master.make env ~ffmpeg:(Some ffmpeg) ~seconds:60. Normal Refuse (Master.Mp3 (String.make 200 'x')) with
+      | Ok (_ : string) -> ended := "made"
+      | Error why -> ended := why
+      | exception Eio.Cancel.Cancelled _ -> ended := "cancelled"
+      | exception other -> ended := Printexc.to_string other in
+    let rec goes_away () =
+      if written log = 0 then (Eio.Time.sleep (Eio.Stdenv.clock env) 0.01; goes_away ()) in
+    Eio.Fiber.first make goes_away;
+    !ended)
+
 let act db = function
   | `List [ `String "how long"; `Bool live; `String path ] ->
     Result.map (fun seconds -> `Float seconds) (Mp3.seconds ~live (file path))
@@ -170,4 +188,6 @@ let act db = function
       Eio.Switch.run (fun sw ->
         Masc_http_client.with_scoped_pool ~sw ~env (fun () ->
           read_aloud env settings lines)))
+  | `List [ `String "cut short"; `String folder; `String log; `String ffmpeg ] ->
+    Ok (`String (Eio_main.run (fun env -> cut_short env ~folder ~log ~ffmpeg)))
   | request -> Radio_call_requests.act db request

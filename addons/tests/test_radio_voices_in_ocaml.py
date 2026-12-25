@@ -521,6 +521,14 @@ class VoicesInOcaml(unittest.TestCase):
         self.assertEqual((again[0], failures, station.asked()), (name, [], asked))
         self.assertGreater(recording.stat().st_mtime, NOW / 2)
 
+    def test_a_recording_that_is_cut_short_leaves_no_files(self) -> None:
+        made, log, ffmpeg = self.folder / "made", self.folder / "log", self.folder / "ffmpeg"
+        made.mkdir()
+        ffmpeg.write_text(f'#!/bin/sh\necho started >> "{log}"\nexec sleep 60\n', encoding="utf-8")
+        ffmpeg.chmod(0o700)
+        answer = self.driver.ask(["cut short", str(made), str(log), str(ffmpeg)])
+        self.assertEqual((answer, list(made.iterdir())), ({"ok": "cancelled"}, []))
+
     def tell(self, story: Story, name: str, seen: Counter[str]) -> None:
         python = Station(self.folder / f"{name}-python", self.folder / "sounds", story)
         ocaml = Station(self.folder / f"{name}-ocaml", self.folder / "sounds", story)

@@ -42,7 +42,7 @@ type progress =
       joined : joined option;
     }
   | Stopped of { action : action; why : why }
-  | Unanswered of { sent : sent; reason : Say.t; since : since }
+  | Unanswered of { sent : sent; since : since }
 
 type undo = {
   changes : Wire_models_write.undo;
@@ -98,7 +98,7 @@ let unanswered reason (sent : sent) t =
   match sent.action, t.waiting with
   | Read_file, Connect _ :: _ -> stop sent.action (Not_saved (Some reason)) t
   | (Change _ | Connect _ | Take_back | Read_file), _ ->
-      stands sent.action (Unanswered { sent; reason; since = Not_read }) t
+      stands sent.action (Unanswered { sent; since = Not_read }) t
 
 let afresh = function
   | Change edit -> Change (Models_edit.afresh edit)
@@ -294,10 +294,10 @@ let read (settings : Wire_models.t) t =
       if has_it settings ~on ~saved_as then
         has_landed action (with_what_it_took settings action ~before ~saved_as t)
       else stays t
-  | Unanswered { sent; reason; since = _ } ->
+  | Unanswered { sent; since = _ } ->
       let looked since =
         let waiting = without_take_back t.waiting in
-        stays { t with progress = Unanswered { sent; reason; since }; waiting }
+        stays { t with progress = Unanswered { sent; since }; waiting }
       in
       if String.equal settings.revision sent.on then looked As_before
       else if have_it settings sent then has_landed sent.action (found sent t)

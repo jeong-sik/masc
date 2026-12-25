@@ -57,7 +57,7 @@ let own_accounts view (step : step) =
       Some (String.concat ", " (List.map (Models_words.account view.settings) names))
 
 (* What the next turn has to do with a step. *)
-type turn = Waits | Answers | Tries_again
+type turn = Waits | Answers of { account : string } | Tries_again
 
 (* The first way to say it that fits, or else the last. *)
 let rec fitting ~room = function
@@ -80,7 +80,17 @@ let state view columns turn ~room (step : step) =
   let own = List.map (T.text Faint) (Option.to_list (own_accounts view step)) in
   let ink, ways =
     match turn with
-    | Answers -> (T.Accent, [ Say.make ~ko:"현재 활성" ~en:"Active now" ])
+    | Answers { account } ->
+        let now = Say.make ~ko:"현재 활성" ~en:"Active now" in
+        (* Beside several dots, whose turn it is. *)
+        let whose =
+          match calls step with
+          | [] | [ _ ] -> []
+          | _ :: _ :: _ ->
+              let name = Models_words.account view.settings account in
+              [ Say.make ~ko:(now.ko ^ ": " ^ name) ~en:(now.en ^ ": " ^ name) ]
+        in
+        (T.Accent, whose @ [ now ])
     | Tries_again ->
         ( T.Resting
         , [
@@ -108,7 +118,7 @@ let step_line view columns row ~number ~turn (step : step) =
   let tone, _ = Models_standing.step ~clock:view.clock view.settings step in
   let name_ink : T.ink =
     match turn, tone with
-    | Answers, _ -> Bright
+    | Answers _, _ -> Bright
     | Tries_again, _ | Waits, Ready -> Plain
     | Waits, (Resting | Needs_person | Off) -> Soft
   in
@@ -144,13 +154,13 @@ let step_line view columns row ~number ~turn (step : step) =
 
 let numbered turn index =
   let ink : T.ink =
-    match turn with Answers -> Accent | Tries_again -> Resting | Waits -> Faint
+    match turn with Answers _ -> Accent | Tries_again -> Resting | Waits -> Faint
   in
   T.number ink number_width (string_of_int (index + 1))
 
 let turn_at step (at : position) =
   if Models_standing.is_unsure (Some step) ~runtime_id:at.runtime_id then Tries_again
-  else Answers
+  else Answers { account = at.account }
 
 let steps view columns owner ~(answers_now : position option) ~is_awaited steps =
   let turn index step =

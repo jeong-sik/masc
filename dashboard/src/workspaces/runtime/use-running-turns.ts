@@ -67,7 +67,7 @@ export function useRunningTurns(): RunningTurnsRead {
     }
     const unsubFrames = subscribeObserverFrames((frame) => {
       if (!isEpochCurrent(epoch)) return
-      const event = parseKeeperTurnPreviewEvent(frame.event, frame.data)
+      const event = parseKeeperTurnPreviewEvent(frame.data)
       if (event !== null) {
         setPreviews((held) =>
           retainFleetTurnPreview(held, event.keeperName, {

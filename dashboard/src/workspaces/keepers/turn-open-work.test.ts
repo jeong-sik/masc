@@ -98,7 +98,8 @@ describe('turn open work', () => {
   })
 
   it('carries the open work through a live preview event', () => {
-    const event = parseKeeperLiveObserverEvent('keeper_turn_preview_changed', {
+    const event = parseKeeperLiveObserverEvent({
+      type: 'keeper_turn_preview_changed',
       name: 'wkbl-growth',
       observation: {
         owner_key: 'o',

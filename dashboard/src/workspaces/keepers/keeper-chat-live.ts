@@ -146,10 +146,10 @@ export function useChatLive(keeperName: string, ownership: KeeperOwnership | und
       refresh: reads.refresh,
     })
     const unsubscribeFrames = subscribeObserverFrames((frame) => {
-      const event = parseKeeperLiveObserverEvent(frame.event, frame.data, keeperName)
+      const event = parseKeeperLiveObserverEvent(frame.data, keeperName)
       switch (event?.kind) {
         case 'turn_preview':
-          if (event.ownerKey) receivePreview(event.ownerKey, event.preview)
+          receivePreview(event.ownerKey, event.preview)
           break
         case 'turn_changed':
           invalidateTurn()

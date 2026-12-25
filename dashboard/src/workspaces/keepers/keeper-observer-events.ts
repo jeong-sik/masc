@@ -4,7 +4,7 @@ import { type ChatFramePosition, observerFramePosition } from '../../lib/keeper-
 import { decodeOpenActivities } from './turn-open-work'
 import { decodeTurnPreparation, decodeTurnWorkContext } from './turn-context'
 import type { KeeperActiveTurnPreview, TurnActivity } from './types'
-import { isRecord } from '../../lib/type-guards'
+import { isNonBlank, isRecord } from '../../lib/type-guards'
 import { asFiniteNumber, asNonEmptyString } from '../../lib/json-coerce'
 import { decodeOptionalLocationName } from './chat-surface'
 
@@ -48,17 +48,27 @@ function decodeTurnPreview(raw: unknown): KeeperActiveTurnPreview | null {
   }
 }
 
-export function keeperRowName(data: unknown): string | null {
-  const payload = observerEventPayload(data)
-  return payload ? asNonEmptyString(payload.name) : null
+/** An observer event about one Keeper. */
+interface KeeperEvent {
+  readonly type: string
+  readonly keeper: string
+  readonly payload: Record<string, unknown>
 }
 
-export function keeperMemoryEvidenceChanged(event: string, data: unknown, keeper: string): boolean {
-  const payload = observerEventPayload(data)
-  if (!payload) return false
-  switch (payload.type ?? event) {
-    case 'keeper_turn_succeeded': return payload.name === keeper
-    case 'workspace_dataset_changed': return payload.dataset === 'memory_health' && payload.keeper === keeper
+/** Whose event a frame is. The server writes one flat record, its kind in
+ *  `type` and the Keeper in `name`; the waiting inventory alone says
+ *  `keeper_name` (`server_observation_input.ml`). */
+export function keeperEvent(data: unknown): KeeperEvent | null {
+  if (!isRecord(data) || !isNonBlank(data.type)) return null
+  const keeper = data.type === 'keeper_waiting_inventory_changed' ? data.keeper_name : data.name
+  return isNonBlank(keeper) ? { type: data.type, keeper, payload: data } : null
+}
+
+export function keeperMemoryEvidenceChanged(data: unknown, keeper: string): boolean {
+  if (!isRecord(data)) return false
+  switch (data.type) {
+    case 'keeper_turn_succeeded': return data.name === keeper
+    case 'workspace_dataset_changed': return data.dataset === 'memory_health' && data.keeper === keeper
     default: return false
   }
 }
@@ -66,7 +76,7 @@ export function keeperMemoryEvidenceChanged(event: string, data: unknown, keeper
 export type KeeperObserverChatSignal =
   | {
       readonly kind: 'turn_preview'
-      readonly ownerKey: string | null
+      readonly ownerKey: string
       readonly preview: KeeperActiveTurnPreview
     }
   | { readonly kind: 'turn_changed' }
@@ -80,20 +90,6 @@ export type KeeperObserverChatSignal =
       readonly agUiEvent: Record<string, unknown>
     }
 
-/**
- * Pure extractor for shared Observer SSE frames scoped to a single Keeper's
- * Chat view. Handles both flat event records and JSON-RPC `params` envelopes,
- * matching the live OCaml broadcast shapes (`server_turn_preview_broadcast.ml`).
- */
-// A shared Observer frame carries its event flat or in a JSON-RPC `params` envelope.
-function observerEventPayload(data: unknown): Record<string, unknown> | null {
-  return isRecord(data) ? (isRecord(data.params) ? data.params : data) : null
-}
-
-function observerEventKeeper(payload: Record<string, unknown>): string | null {
-  return asNonEmptyString(payload.keeper_name) ?? asNonEmptyString(payload.keeper) ?? asNonEmptyString(payload.name) ?? asNonEmptyString(payload.agent_name)
-}
-
 interface KeeperTurnPreviewEvent {
   readonly keeperName: string
   readonly ownerKey: string
@@ -105,44 +101,32 @@ interface KeeperTurnPreviewEvent {
  * it belongs to. For a caller that follows every Keeper;
  * `parseKeeperLiveObserverEvent` is the one for a single Keeper's Chat view.
  */
-export function parseKeeperTurnPreviewEvent(eventName: string, data: unknown): KeeperTurnPreviewEvent | null {
-  const payload = observerEventPayload(data)
-  const keeperName = payload ? observerEventKeeper(payload) : null
-  if (keeperName === null) return null
-  const signal = parseKeeperLiveObserverEvent(eventName, data, keeperName)
-  // A preview that names no turn cannot be laid over one.
-  return signal?.kind === 'turn_preview' && signal.ownerKey !== null
-    ? { keeperName, ownerKey: signal.ownerKey, preview: signal.preview }
+export function parseKeeperTurnPreviewEvent(data: unknown): KeeperTurnPreviewEvent | null {
+  const event = keeperEvent(data)
+  if (!event) return null
+  const signal = chatSignal(event)
+  return signal?.kind === 'turn_preview'
+    ? { keeperName: event.keeper, ownerKey: signal.ownerKey, preview: signal.preview }
     : null
 }
 
-export function parseKeeperLiveObserverEvent(
-  eventName: string,
-  data: unknown,
-  keeperName: string,
-): KeeperObserverChatSignal | null {
-  const payload = observerEventPayload(data)
-  const eventType =
-    (payload ? (asNonEmptyString(payload.type) ?? asNonEmptyString(payload.event_type) ?? asNonEmptyString(payload.event)) : null)
-    ?? (eventName !== 'message' ? eventName : null)
-  if (!eventType) return null
-
-  const rowKeeper = payload ? observerEventKeeper(payload) : null
-
+/** What a shared Observer frame says to one Keeper's Chat view. */
+export function parseKeeperLiveObserverEvent(data: unknown, keeperName: string): KeeperObserverChatSignal | null {
+  const event = keeperEvent(data)
   // A refresh can only be caused by an event addressed to this Keeper.
-  if (rowKeeper !== keeperName) return null
+  return event?.keeper === keeperName ? chatSignal(event) : null
+}
 
-  if (eventType === 'keeper_waiting_inventory_changed') {
-    return { kind: 'waiting_changed', queueChanged: payload?.queue_kind === 'chat_operation' }
+function chatSignal({ type, payload }: KeeperEvent): KeeperObserverChatSignal | null {
+  if (type === 'keeper_waiting_inventory_changed') {
+    return { kind: 'waiting_changed', queueChanged: payload.queue_kind === 'chat_operation' }
   }
-  if (eventType === 'keeper_chat_appended') {
-    if (payload) {
-      if (!decodeOptionalLocationName(payload.server_name).ok) return null
-      if (!decodeOptionalLocationName(payload.channel_name).ok) return null
-    }
+  if (type === 'keeper_chat_appended') {
+    if (!decodeOptionalLocationName(payload.server_name).ok) return null
+    if (!decodeOptionalLocationName(payload.channel_name).ok) return null
     return { kind: 'chat_appended' }
   }
-  if (eventType === 'keeper_chat_operation_event' && payload) {
+  if (type === 'keeper_chat_operation_event') {
     const operationId = asNonEmptyString(payload.operation_id)
     const agUiEvent = isRecord(payload.ag_ui_event) ? payload.ag_ui_event : null
     if (!operationId || !agUiEvent || !asNonEmptyString(agUiEvent.type)) return null
@@ -150,25 +134,19 @@ export function parseKeeperLiveObserverEvent(
     if (!position.ok) return null
     return { kind: 'chat_operation_event', operationId, position: position.position, agUiEvent }
   }
-  if (eventType === 'keeper_turn_succeeded' && payload) {
+  if (type === 'keeper_turn_succeeded') {
     const elapsedMs = asFiniteNumber(payload.elapsed_ms)
     const atUnix = asFiniteNumber(payload.ts_unix)
     if (elapsedMs === null || !Number.isInteger(elapsedMs) || elapsedMs < 0
       || atUnix === null || atUnix <= 0 || !Number.isFinite(new Date(atUnix * 1000).getTime())) return null
     return { kind: 'turn_succeeded', elapsedMs, atUnix }
   }
-  if (eventType === 'keeper_turn_changed') return { kind: 'turn_changed' }
-  if (eventType === 'keeper_turn_preview_changed' && payload) {
-    const obs = isRecord(payload.observation) ? payload.observation : null
-    const previewRaw =
-      (obs && isRecord(obs.preview) ? obs.preview : null)
-      ?? (isRecord(payload.preview) ? payload.preview : null)
-    const preview = decodeTurnPreview(previewRaw)
-    if (preview) {
-      const ownerKey = (obs ? asNonEmptyString(obs.owner_key) : null) ?? asNonEmptyString(payload.owner_key)
-      return { kind: 'turn_preview', ownerKey, preview }
-    }
-    return null
+  if (type === 'keeper_turn_changed') return { kind: 'turn_changed' }
+  if (type === 'keeper_turn_preview_changed' && isRecord(payload.observation)) {
+    const preview = decodeTurnPreview(payload.observation.preview)
+    // A preview that names no turn cannot be laid over one.
+    const ownerKey = asNonEmptyString(payload.observation.owner_key)
+    return preview && ownerKey ? { kind: 'turn_preview', ownerKey, preview } : null
   }
   return null
 }

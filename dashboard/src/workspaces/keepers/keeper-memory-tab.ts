@@ -250,7 +250,7 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
       } finally { running = false }
     }
     const offFrame = subscribeObserverFrames(frame => {
-      if (keeperMemoryEvidenceChanged(frame.event, frame.data, keeperName)) void refresh()
+      if (keeperMemoryEvidenceChanged(frame.data, keeperName)) void refresh()
     })
     const offReconnect = subscribeObserverReconnect(() => { void refresh() })
     const offResync = subscribeObserverResync(reason => { if (reason === 'observer_resync_required') void refresh() })

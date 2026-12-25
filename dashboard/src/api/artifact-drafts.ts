@@ -1228,18 +1228,10 @@ export function applyDraftDelta(current: DraftFullView, delta: DraftDeltaView): 
  * Matches a live Observer SSE invalidation frame targeting `artifact_draft`
  * scoped to `["artifact", artifactId]`.
  */
-export function isArtifactDraftInvalidation(frame: ObserverFrame, artifactId: string): boolean {
-  if (!isRecord(frame.data)) return false
-  const payload = isRecord(frame.data.payload) ? frame.data.payload : frame.data
-  if (payload.topic !== 'artifact_draft') return false
-  const scope = payload.scope
-  if (Array.isArray(scope) && scope.length === 2 && scope[0] === 'artifact' && scope[1] === artifactId) {
-    return true
-  }
-  if (isRecord(scope) && scope.kind === 'Artifact' && scope.value === artifactId) {
-    return true
-  }
-  return false
+export function isArtifactDraftInvalidation({ data }: ObserverFrame, artifactId: string): boolean {
+  if (!isRecord(data) || data.topic !== 'artifact_draft') return false
+  const { scope } = data
+  return Array.isArray(scope) && scope[0] === 'artifact' && scope[1] === artifactId
 }
 
 // ── HTTP API Client Functions ─────────────────────────────────────────────

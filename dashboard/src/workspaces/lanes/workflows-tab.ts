@@ -804,7 +804,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
 
     const unsubFrame = subscribeObserverFrames((frame) => {
       if (!isEpochCurrent(epoch)) return
-      const previewEvent = parseKeeperTurnPreviewEvent(frame.event, frame.data)
+      const previewEvent = parseKeeperTurnPreviewEvent(frame.data)
       if (previewEvent !== null) {
         setTurnPreviews((prev) =>
           retainFleetTurnPreview(prev, previewEvent.keeperName, {

@@ -32,6 +32,7 @@ import { menuPath } from '../../routes/screen-name'
 import { err, ok, type Result } from '../../lib/result'
 import type { KeyState } from '../provider-credentials/account-facts'
 import { isSignedInAccountMember } from './keeper-access'
+import { keeperEvent } from './keeper-observer-events'
 import {
   describeWireType,
   expectRecordElements,
@@ -856,46 +857,26 @@ export function decodePersonalKeeperObserverFrame(
   frame: ObserverFrame,
   keeperIdOfEngine: ReadonlyMap<string, string>,
 ): PersonalKeeperObserverSignal | null {
-  if (!isRecord(frame.data)) return null
-  const data = frame.data
-  const payload = isRecord(data.payload)
-    ? data.payload
-    : isRecord(data.params)
-      ? data.params
-      : data
-
-  const rawType = asNonEmptyString(payload.type) ?? asNonEmptyString(data.type) ?? asNonEmptyString(frame.event)
-  if (!rawType || !MA_KEEPER_OBSERVER_EVENT_SET.has(rawType)) return null
-  const eventType = rawType as MaKeeperObserverEventType
-
-  const engineName =
-    asNonEmptyString(payload.name)
-    ?? asNonEmptyString(payload.keeper)
-    ?? asNonEmptyString(payload.keeper_name)
-    ?? asNonEmptyString(data.name)
-    ?? asNonEmptyString(data.keeper)
-    ?? asNonEmptyString(data.keeper_name)
-  const keeperId = engineName === null ? undefined : keeperIdOfEngine.get(engineName)
+  const event = keeperEvent(frame.data)
+  if (!event || !MA_KEEPER_OBSERVER_EVENT_SET.has(event.type)) return null
+  const eventType = event.type as MaKeeperObserverEventType
+  const keeperId = keeperIdOfEngine.get(event.keeper)
   if (keeperId === undefined) return null
 
-  const observation = isRecord(payload.observation) ? payload.observation : null
-  const preview = observation && isRecord(observation.preview)
-    ? observation.preview
-    : isRecord(payload.preview)
-      ? payload.preview
-      : null
-
-  const statusText = (preview && asNonEmptyString(preview.status_text)) ?? asNonEmptyString(payload.status_text)
-  const activity = (preview && asNonEmptyString(preview.activity)) ?? asNonEmptyString(payload.activity)
-  const textTail = (preview && asNonEmptyString(preview.text_tail)) ?? asNonEmptyString(payload.text_tail)
-  const toolName = asNonEmptyString(payload.tool) ?? asNonEmptyString(payload.tool_name)
-  const stateLabel = asNonEmptyString(payload.state) ?? asNonEmptyString(payload.phase)
+  const { payload } = event
+  // A turn preview comes inside its observation, the progress of a personal turn flat.
+  const shown = isRecord(payload.observation) && isRecord(payload.observation.preview)
+    ? payload.observation.preview
+    : payload
+  const statusText = asNonEmptyString(shown.status_text)
+  const activity = asNonEmptyString(shown.activity)
+  const textTail = asNonEmptyString(shown.text_tail)
+  const toolName = asNonEmptyString(payload.tool_name)
 
   const summaryParts = [
     statusText,
     activity && statusText !== activity ? activity : null,
     toolName ? `tool:${toolName}` : null,
-    stateLabel,
   ].filter((part): part is string => part !== null)
 
   const summary = summaryParts.length > 0 ? summaryParts.join(' · ') : eventType

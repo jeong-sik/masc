@@ -115,3 +115,4 @@ proofs/candle_payout	MascCandlePayout	CandlePayoutLaws.v	candle_payout_laws	lib/
 proofs/studio_arrangements	MascStudioArrangements	StudioArrangementLaws.v	studio_arrangement_laws	lib/studio_arrangement_laws	14
 proofs/login_sharing	MascLoginSharing	LoginSharingLaws.v	login_sharing_laws	lib/login_sharing_laws	21
 proofs/scoped_review	MascScopedReview	ScopedReviewLaws.v	scoped_review_laws	lib/keeper	32
+proofs/tool_cable	MascToolCable	ToolCableLaws.v	tool_cable_laws	lib/tool_cable_laws	18

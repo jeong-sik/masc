@@ -1,0 +1,24 @@
+(** The proof verification script counts one "Closed under the global context"
+    line per theorem below: none of them may depend on any axiom. *)
+
+From MascToolCable Require Import ToolCableLaws.
+From MascToolCable Require Composition.
+
+Print Assumptions the_check_passes_exactly_the_sound_cables.
+Print Assumptions a_cable_takes_exactly_the_kinds_it_lists.
+Print Assumptions the_gate_answers_exactly_the_calls_no_cable_takes.
+Print Assumptions what_runs_was_permitted_or_judged.
+Print Assumptions a_person_is_asked_only_by_the_judge_or_for_unread_patches.
+Print Assumptions a_call_waits_for_the_answer_it_already_asked_for.
+Print Assumptions a_permission_already_given_stands.
+Print Assumptions a_call_made_again_while_it_waits_runs_once.
+Print Assumptions while_a_person_is_asked_only_a_yes_runs_the_call.
+Print Assumptions bug_a_workspace_that_allows_everything_runs_a_stopped_call.
+Print Assumptions bug_unread_patches_run_a_call_the_cable_would_have_taken.
+Print Assumptions bug_one_reading_runs_a_call_the_new_judge_never_read.
+Print Assumptions bug_a_silent_judge_lets_a_call_run.
+Print Assumptions bug_a_model_stops_the_call_a_person_approved.
+Print Assumptions bug_a_call_left_to_a_person_runs_twice.
+Print Assumptions bug_a_call_runs_while_a_person_is_asked_about_it.
+Print Assumptions Composition.neither_question_answers_the_other.
+Print Assumptions Composition.bug_a_model_answers_for_the_person.

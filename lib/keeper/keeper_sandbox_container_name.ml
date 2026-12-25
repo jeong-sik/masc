@@ -13,6 +13,10 @@ type spec =
   | Micro_vm_volume_claim of { keeper_name : string }
       (** The claims helper of the same spelling family: one helper name per
           keeper name is what serializes claim writes across workspaces. *)
+  | Micro_vm_volume_copy of
+      { keeper_name : string
+      ; base_path : string
+      }
   | Docker_persistent of
       { keeper_name : string
       ; network_mode : Keeper_types_profile_sandbox.network_mode
@@ -124,6 +128,12 @@ let make spec =
       ~prefix:"masc-keeper-work"
       ~keeper_segment:keeper_name
       ~qualifiers:[ "claims" ]
+  | Micro_vm_volume_copy { keeper_name; base_path } ->
+    fit
+      ~limit:micro_vm_guest_max_length
+      ~prefix:"masc-keeper-copy"
+      ~keeper_segment:keeper_name
+      ~qualifiers:[ base_path_segment base_path ]
   | Docker_persistent { keeper_name; network_mode; base_path; image } ->
     spell
       ~prefix:"masc-keeper-docker"

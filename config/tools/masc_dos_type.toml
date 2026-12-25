@@ -3,9 +3,11 @@ domain = "play"
 description = """
 Type text on the shared DOS machine.
 
-Sends the characters in turn. For a name or a number a program is asking for; \
-a menu wants masc_dos_press, where the arrows and enter have names. A \
-character the US layout has no key for is refused before anything is typed. \
+Sends the characters in turn, for a name or other text a program asks for. \
+Use masc_dos_press for a menu choice or an amount: enter and the arrows have \
+names there, so one call can hold the whole answer, as in \
+["5", "0", "enter"]. A character the US layout has no key for is refused \
+before anything is typed. \
 By default each character waits for an empty keyboard poll over an unchanged \
 screen, and the last one until the screen is at rest: an empty poll in \
 twenty-four 50000-step readings since its last new screen. Neither proves a final \

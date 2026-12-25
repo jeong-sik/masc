@@ -30,7 +30,7 @@ type tool_request_destination = private {
   installation_id : string;
   package_id : string;
   tool : string;
-  source_revision : string;
+  source_revision : Agent_core_sha256.t;
   configuration_revision : string;
   max_reply_bytes : int;
   (** The destination package's declared worker frame. Arguments the host

@@ -162,7 +162,7 @@ let retain_tool_request_owner ~config ~access ~reserved ~(export : Lane_addon_ex
 
 type tool_request_destination = {
   installation_id : string; package_id : string; tool : string;
-  source_revision : string; configuration_revision : string; max_reply_bytes : int;
+  source_revision : Agent_core_sha256.t; configuration_revision : string; max_reply_bytes : int;
 }
 let with_tool_request_destination_on_owner ~config ~access ~reserved ~(export : Lane_addon_exports.tool_export) ~prepare ~use =
     let root = Lane_addon_instance.store_directory config in

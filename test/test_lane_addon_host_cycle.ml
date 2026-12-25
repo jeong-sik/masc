@@ -683,13 +683,14 @@ let test_capture_factory_uses_actual_live_declaration_before_any_rpc () =
     let capture (destination : Lane_addon_tool_call.tool_request_destination) =
       let json=`Assoc ["installation",`String destination.installation_id;
         "package",`String destination.package_id;"tool",`String destination.tool;
-        "source_revision",`String destination.source_revision;
+        "source_revision",`String (Agent_core_sha256.to_hex destination.source_revision);
         "configuration_revision",`String destination.configuration_revision;
         "max_reply_bytes",`Int destination.max_reply_bytes] in Ok (json,json,`Assoc ["index",`String "fixture"]) in
     let captured=match Lane_addon_tool_call.capture_tool_request_owner ~config ~access ~reserved:[] ~export
       ~scope:"trusted-capture" ~request_id:"original" ~capture with
       | Ok json -> json | Error _ -> fail "live configured capture was refused" in
-    check string "source bytes come from the actual declaration" declaration.source_revision (text "source_revision" captured);
+    check string "source bytes come from the actual declaration"
+      (Agent_core_sha256.to_hex declaration.source_revision) (text "source_revision" captured);
     check string "configuration comes from the admitted payload" declaration.revision (text "configuration_revision" captured);
     check int "the frame comes from the installed package declaration" fixture_frame
       (member "max_reply_bytes" captured |> Yojson.Safe.Util.to_int);

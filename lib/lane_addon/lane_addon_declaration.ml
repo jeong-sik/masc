@@ -1,6 +1,6 @@
 type document = {
   file_name : string; source_path : string; source_text : string;
-  source_revision : string; desired_revision : string option;
+  source_revision : Agent_core_sha256.t; desired_revision : string option;
   enabled : bool option; run_id : string option; binding : Yojson.Safe.t option;
   storage_private : bool; messages : string list;
   installation_id : string option;
@@ -8,14 +8,13 @@ type document = {
 }
 type error_code = Invalid_request | Not_found | Revision_conflict | Invalid_declaration | Io_error
 type error = { code : error_code; message : string; current : document option }
-type expectation = Create | Save of string
+type expectation = Create | Save of Agent_core_sha256.t
 type write_request = { file_name : string; source_text : string; expected : expectation }
 type write_state = Created | Saved | Unchanged
 type durability = Durable | Unconfirmed of string
 type receipt = { document : document; state : write_state; durability : durability }
 open Result.Syntax
 let reject ?current code message = Error {code;message;current}
-let digest text = Agent_core_sha256.(to_hex (digest_string text))
 let code = function Invalid_request -> "invalid_request" | Not_found -> "not_found"
   | Revision_conflict -> "revision_conflict" | Invalid_declaration -> "invalid_declaration" | Io_error -> "io_error"
 let nullable = function None -> `Null | Some text -> `String text
@@ -27,7 +26,7 @@ let webhook_port (hook : Lane_webhook_config.t) =
 
 let document_to_json (d : document) = `Assoc ["file_name",`String d.file_name;
   "source_path",`String d.source_path; "source_text",`String d.source_text;
-  "source_revision",`String d.source_revision; "desired_revision",nullable d.desired_revision;
+  "source_revision",`String (Agent_core_sha256.to_hex d.source_revision); "desired_revision",nullable d.desired_revision;
   "enabled",(match d.enabled with None -> `Null | Some flag -> `Bool flag);
   "run_id",nullable d.run_id; "binding",Option.value d.binding ~default:`Null;
   "installation_id",nullable d.installation_id;
@@ -58,16 +57,22 @@ let file_name name =
     || String.length name < String.length ".toml" || not (Filename.check_suffix name ".toml")
   then reject Invalid_request "file_name must be one direct-child .toml filename" else Ok name
 let read_request json = let* fields = fields ["source_path"] json in text fields "source_path"
+let source_revision_of_text text =
+  Agent_core_sha256.of_hex text |> Result.map_error (fun error ->
+    "expected_source_revision: " ^ Agent_core_sha256.hex_error_to_string error)
 let write_request json =
   let* fields = fields ["mode";"file_name";"source_text";"expected_source_revision"] json in
   let* name = text fields "file_name" in let* file_name = file_name name in
   let* source_text = match List.assoc_opt "source_text" fields with
     | Some (`String value) -> Ok value | _ -> reject Invalid_request "source_text requires a string" in
+  let refused () = reject Invalid_request "mode=create forbids a revision; mode=save requires expected_source_revision as a lowercase SHA-256" in
   let* expected = match List.assoc_opt "mode" fields, List.assoc_opt "expected_source_revision" fields with
     | Some (`String "create"), None -> Ok Create
-    | Some (`String "save"), Some (`String revision)
-        when String_util.is_lowercase_sha256_hex revision -> Ok (Save revision)
-    | _ -> reject Invalid_request "mode=create forbids a revision; mode=save requires expected_source_revision as a lowercase SHA-256" in
+    | Some (`String "save"), Some (`String revision) ->
+        (match Agent_core_sha256.of_hex revision with
+         | Ok revision -> Ok (Save revision)
+         | Error (_ : Agent_core_sha256.hex_error) -> refused ())
+    | _ -> refused () in
   Ok {file_name;source_text;expected}
 let protect f = try f () with
   | Unix.Unix_error (error,call,path) -> reject Io_error (call ^ " " ^ path ^ ": " ^ Unix.error_message error)
@@ -107,7 +112,7 @@ let describe ~packages ~workspace ~snapshot ~path source_text =
         (if collision then "another declaration has the same installation id" :: messages else messages) in
   let messages = if snapshot.complete then messages
     else "configuration inventory is incomplete" :: messages in
-  let file = {file_name=Filename.basename path;source_path=path;source_text;source_revision=digest source_text;
+  let file = {file_name=Filename.basename path;source_path=path;source_text;source_revision=Agent_core_sha256.digest_string source_text;
     desired_revision;messages;installation_id=None;enabled=None;run_id=None;binding=None;
     storage_private=false;webhooks=None} in
   match parsed with
@@ -176,7 +181,7 @@ let write_with ~replace_file ~packages ~workspace ~directory request = protect (
   let current = Option.map (describe ~packages ~workspace ~snapshot ~path) bytes in
   let* () = match request.expected,current with
     | Create,None -> Ok ()
-    | Save revision,Some observed when revision=observed.source_revision -> Ok ()
+    | Save revision,Some observed when Agent_core_sha256.equal revision observed.source_revision -> Ok ()
     | Create,Some _ | Save _,(None | Some _) -> reject ?current Revision_conflict "declaration source changed; read the current document before saving" in
   if not snapshot.complete then reject ?current Io_error "configuration inventory is unreadable; no declaration was written"
   else

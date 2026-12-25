@@ -267,7 +267,7 @@ let test_document_owner_ledger_starts_with_an_owner () =
     let path_b = Filename.concat directory "unowned-b.toml" in
     let path_c = Filename.concat directory "owned-c.toml" in
     let bytes = declaration ~id:"unowned" () in
-    let rev = Lane_addon_store.digest bytes in
+    let rev = Agent_core_sha256.digest_string bytes in
     write path_a bytes;
     write path_b bytes;
     write path_c bytes;
@@ -327,7 +327,7 @@ let test_unconfirmed_shared_save_withdraws_private_owner () =
     write path owned_bytes;
     runtime_result (Lane_addon_document_owner.assign
       ~root:(Filename.concat (Workspace.masc_dir config) "lane-addons") ~source_path:path
-      ~keeper:"editor-keeper" ~source_revision:revision);
+      ~keeper:"editor-keeper" ~source_revision:(Agent_core_sha256.digest_string owned_bytes));
     let shared = declaration ~id:"private-save" () in
     let replace_file path source = Fs_compat.Atomic_replace_for_testing.save_file_atomic_strict_staged
       ~sync_parent:(fun _ -> raise (Unix.Unix_error (Unix.EIO,"fsync",directory))) path source in

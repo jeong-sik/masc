@@ -6,13 +6,13 @@ type t
 val read : root:string -> source_path:string -> (t option, string) result
 (** What the last record says. [None] when there is no record, or the last one
     withdrew the owner. *)
-val admits : t -> source_revision:string -> bool
+val admits : t -> source_revision:Agent_core_sha256.t -> bool
 (** Whether the record names these exact bytes, whoever its Keeper is. A record
     that does not was written for a document that has changed since. *)
-val permits : t -> keeper:string -> source_revision:string -> bool
+val permits : t -> keeper:string -> source_revision:Agent_core_sha256.t -> bool
 (** {!admits}, for this Keeper alone. *)
 val assign : root:string -> source_path:string -> keeper:string ->
-  source_revision:string -> (unit, string) result
+  source_revision:Agent_core_sha256.t -> (unit, string) result
 (** Operator configuration authority only: [keeper] alone may read these exact
     bytes, whatever an earlier record said. *)
 

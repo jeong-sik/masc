@@ -15,8 +15,8 @@ let max_limit = 3000
 
 (* A cursor below zero is no cursor. *)
 let seq_param req key =
-  Server_utils.int_query_param req key ~default:(-1)
-  |> Result.map (fun seq -> if seq < 0 then None else Some seq)
+  Server_utils.int_param ~name:key (Server_utils.query_param req key)
+  |> Result.map (function Some seq when seq >= 0 -> Some seq | Some _ | None -> None)
 ;;
 
 let category_selectors_param req key =

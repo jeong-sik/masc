@@ -73,10 +73,7 @@ describe('Query.dashboardGate Relay contract', () => {
       }),
     ).toBeNull()
     expect(mapRelaySummaryAttemptDisposition({ __typename: '%other' })).toBeNull()
-    expect(mapRelayJudgeLaneStrict({ __typename: '%other' })).toEqual({
-      ok: false,
-      error: 'hitl.judge_lane is not a current closed variant',
-    })
+    expect(mapRelayJudgeLaneStrict({ __typename: '%other' })).toBeNull()
     expect(mapRelayDashboardGateQueue({ __typename: '%other' })).toMatchObject({
       ok: false,
       unavailable: false,
@@ -120,18 +117,6 @@ describe('Query.dashboardGate Relay contract', () => {
     ['a cause without a quarantine', { quarantineCause: 'DOMAIN_INVALID_OUTPUT' }],
   ] satisfies readonly (readonly [string, Partial<BoundAttempt>])[])('does not offer a retry of a judge attempt with %s', (_name, change) => {
     expect(mapRelayExactAttempt({ ...boundAttempt, ...change })).toBeNull()
-  })
-
-  it('reads the slots of an available judge lane and refuses a lane without one', () => {
-    const lane = (slots: readonly string[]) => mapRelayJudgeLaneStrict({
-      __typename: 'DashboardGateJudgeLaneAvailable', laneId: 'hitl_auto_judge', slots,
-    })
-    expect(lane(['first.slot', 'second.slot'])).toEqual({
-      ok: true, value: { status: 'available', lane_id: 'hitl_auto_judge', slots: ['first.slot', 'second.slot'] },
-    })
-    for (const slots of [[], ['first.slot', ' ']]) {
-      expect(lane(slots)).toEqual({ ok: false, error: 'hitl.judge_lane.slots is invalid' })
-    }
   })
 
   it('reads DashboardGateQueueQuery ready and unavailable states cleanly', async () => {

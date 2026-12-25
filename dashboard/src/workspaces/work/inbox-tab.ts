@@ -482,8 +482,7 @@ export function mapRelayDashboardGateToInbox(
   }
 
   const hitl = gate.hitl
-  const laneRes = hitl?.judgeLane ? mapRelayJudgeLaneStrict(hitl.judgeLane) : null
-  const judgeLane = laneRes?.ok ? laneRes.value : null
+  const judgeLane = hitl?.judgeLane ? mapRelayJudgeLaneStrict(hitl.judgeLane) : null
   const wsModeDecoded = mapInboxModeStatus(hitl?.gateMode ? readRelayModeStatusData(hitl.gateMode) : null)
   const extModeDecoded = mapInboxModeStatus(
     hitl?.externalGateMode ? readRelayModeStatusData(hitl.externalGateMode) : null,

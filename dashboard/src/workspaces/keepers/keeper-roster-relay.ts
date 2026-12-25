@@ -17,7 +17,6 @@ import { readCandleAccountRevision } from '../../lib/candle-observation'
 import { isKeeperEquipment, type KeeperEquipment } from '../../lib/keeper-portrait'
 import { decodeValidatedTurnSlots, sumTurnSlots } from './turn-context'
 import type { KeeperOwnership, KeeperPreparationRequirement, KeeperRosterItem } from './types'
-import { isRecord } from '../../lib/type-guards'
 import { asFiniteNumber, asNonEmptyString, asSafeInt, parseJsonOrNull } from '../../lib/json-coerce'
 import type { KeeperListing } from './keeper-roster-read'
 import { mapRelayPreparationRequirement } from './keeper-turns-relay'
@@ -295,12 +294,9 @@ function mapRelayPortrait(
 }
 
 export function mapRelayKeeperRosterPage(
-  page: KeeperRosterRelayQuery$data['keepers'] | null | undefined,
+  page: KeeperRosterRelayQuery$data['keepers'],
   readOrder: number,
 ): Result<KeeperRosterPageSlice, ApiError> {
-  if (!page || !Array.isArray(page.members as unknown)) {
-    return err(decodeFailed('Query.keepers 응답 형식이 잘못되었습니다.', 'invalid_keeper_roster'))
-  }
   let hasCandleProjection = false
   if (page.candle !== null && page.candle !== undefined) {
     switch (page.candle.__typename) {
@@ -317,11 +313,7 @@ export function mapRelayKeeperRosterPage(
   }
 
   const rows: KeeperRosterItem[] = []
-  for (const keeper of page.members) {
-    if (!isRecord(keeper) || !isRecord(keeper.observation)) {
-      return err(decodeFailed('Query.keepers: Keeper 행 형식이 잘못되었습니다.', 'invalid_keeper_roster'))
-    }
-    const { name, observation: row } = keeper
+  for (const { name, observation: row } of page.members) {
     switch (row.__typename) {
       case 'KeeperRosterReady': {
         const ownershipRes = mapRelayOwnership(row.ownership)

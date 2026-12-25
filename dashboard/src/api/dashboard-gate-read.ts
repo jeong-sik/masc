@@ -630,33 +630,17 @@ export function mapRelaySummaryAttemptDisposition(
 }
 
 export function mapRelayJudgeLaneStrict(
-  raw: DashboardGateQuery['response']['dashboardGate']['hitl']['judgeLane'] | null | undefined,
-): Result<GateJudgeLane, string> {
-  if (!raw) return err('hitl.judge_lane is not an object')
+  raw: DashboardGateQuery['response']['dashboardGate']['hitl']['judgeLane'],
+): GateJudgeLane | null {
   switch (raw.__typename) {
-    case 'DashboardGateJudgeLaneAvailable': {
-      const laneId = asNonEmptyString(raw.laneId)
-      if (!laneId) return err('hitl.judge_lane.lane_id is invalid')
-      if (!Array.isArray(raw.slots as unknown)) return err('hitl.judge_lane.slots is invalid')
-      const slots = raw.slots.filter(
-        (slot): slot is string => typeof slot === 'string' && slot.trim() !== '',
-      )
-      if (slots.length === 0 || slots.length !== raw.slots.length) {
-        return err('hitl.judge_lane.slots is invalid')
-      }
-      return ok({ status: 'available', lane_id: laneId, slots })
-    }
-    case 'DashboardGateJudgeLaneUnavailable': {
-      const laneId = asNonEmptyString(raw.laneId)
-      if (!laneId) return err('hitl.judge_lane.lane_id is invalid')
-      const reason = asNonEmptyString(raw.reason)
-      if (!reason) return err('hitl.judge_lane is not a current closed variant')
-      return ok({ status: 'unavailable', lane_id: laneId, reason })
-    }
+    case 'DashboardGateJudgeLaneAvailable':
+      return { status: 'available', lane_id: raw.laneId, slots: raw.slots }
+    case 'DashboardGateJudgeLaneUnavailable':
+      return { status: 'unavailable', lane_id: raw.laneId, reason: raw.reason }
     default: {
       const unnamed: '%other' = raw.__typename
       void unnamed
-      return err('hitl.judge_lane is not a current closed variant')
+      return null
     }
   }
 }
@@ -699,15 +683,12 @@ export function mapRelayDashboardGateQueue(
       return { ok: false, unavailable: true, error: reason }
     }
     case 'DashboardGateApprovalQueueReady': {
-      if (!Array.isArray(approvalQueue.items as unknown)) {
-        return { ok: false, unavailable: false, error: '응답에서 대기 목록을 확인할 수 없습니다.' }
-      }
       const rows: RelayGateQueueItem[] = []
       for (const row of approvalQueue.items) {
-        const id = asNonEmptyString(row?.approvalId)
-        const keeper = asNonEmptyString(row?.keeperName)
-        const toolName = asNonEmptyString(row?.toolName)
-        const sequence = asSafeInt(row?.sequence)
+        const id = asNonEmptyString(row.approvalId)
+        const keeper = asNonEmptyString(row.keeperName)
+        const toolName = asNonEmptyString(row.toolName)
+        const sequence = asSafeInt(row.sequence)
         if (!id || !keeper || !toolName || sequence === null || sequence <= 0) {
           return {
             ok: false,

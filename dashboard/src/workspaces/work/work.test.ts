@@ -1720,6 +1720,7 @@ describe('workspaces/work', () => {
         historyReads.push(asked)
         return jsonResponse(gqlTaskHistoryNextRead('task-99', laterPages.shift()!))
       }
+      if (isTaskVerificationsRead(url)) return gqlVerificationRequests()
       if (url.startsWith('/graphql')) return gqlPlanning()
       return jsonResponse({})
     }) as typeof fetch
@@ -1790,6 +1791,7 @@ describe('workspaces/work', () => {
           ? new Promise<Response>((resolve) => { answerFirstTask = resolve })
           : jsonResponse(gqlTaskHistoryFirstRead('task-100', gqlTaskHistoryPage([{ offset: 1, event: { kind: 'step-100' } }])))
       }
+      if (isTaskVerificationsRead(url)) return gqlVerificationRequests()
       if (url.startsWith('/graphql')) return gqlPlanning()
       return jsonResponse({})
     }) as typeof fetch
@@ -4900,6 +4902,7 @@ describe('workspaces/work', () => {
       if (isScheduledAutomationPageRead(url)) {
         return jsonResponse({ data: gqlScheduledAutomationPageData([], { requestCount: 0, truncated: false }) })
       }
+      if (isTaskVerificationsRead(url)) return gqlVerificationRequests()
       if (url.startsWith('/graphql')) return gqlPlanning()
       return jsonResponse({})
     }) as typeof fetch
@@ -4937,6 +4940,7 @@ describe('workspaces/work', () => {
       if (isScheduledAutomationPageRead(url)) {
         return jsonResponse({ data: gqlScheduledAutomationPageData([], { requestCount: 0, truncated: false }) })
       }
+      if (isTaskVerificationsRead(url)) return gqlVerificationRequests()
       if (url.startsWith('/graphql')) return gqlPlanning()
       return jsonResponse({})
     }) as typeof fetch
@@ -4992,6 +4996,7 @@ describe('workspaces/work', () => {
       if (isScheduledAutomationPageRead(url)) {
         return jsonResponse({ data: gqlScheduledAutomationPageData([], { requestCount: 0, truncated: false }) })
       }
+      if (isTaskVerificationsRead(url)) return gqlVerificationRequests()
       if (url.startsWith('/graphql')) return gqlPlanning()
       return jsonResponse({})
     }) as typeof fetch

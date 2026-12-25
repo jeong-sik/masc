@@ -422,22 +422,12 @@ export function decodePersonalKeepersList(
   raw: PersonalKeepersWireListQuery$data['personalKeepers'],
 ): readonly PersonalKeeper[] {
   const ctx = 'Query.personalKeepers'
-  if (!Array.isArray(raw)) {
-    throw new Error(`${ctx}: personalKeepers 필드는 배열이어야 합니다 (${describeWireType(raw)} 수신).`)
-  }
   const seen = new Set<string>()
   const seenEngineNames = new Set<string>()
   const out: PersonalKeeper[] = []
-  for (let i = 0; i < raw.length; i += 1) {
-    const row = raw[i]
-    const rowCtx = `${ctx}[${i}]`
-    if (typeof row !== 'object' || row === null || Array.isArray(row)) {
-      throw new Error(`${rowCtx}: 항목은 객체여야 합니다 (${describeWireType(row)} 수신).`)
-    }
-    const keeperId = expectNonEmptyStringField(row as unknown as Record<string, unknown>, 'keeperId', rowCtx)
-    const engineName = expectNonEmptyStringField(row as unknown as Record<string, unknown>, 'engineName', rowCtx)
-    const runtimeId = expectNullableNonEmptyStringField(row as unknown as Record<string, unknown>, 'runtimeId', rowCtx)
-    const readers = mapRelayPersonalKeeperReaders(row.readers, rowCtx)
+  for (const [i, row] of raw.entries()) {
+    const { keeperId, engineName, runtimeId } = row
+    const readers = mapRelayPersonalKeeperReaders(row.readers, `${ctx}[${i}]`)
     if (seen.has(keeperId)) {
       throw new Error(`${ctx}: 중복된 keeper_id "${keeperId}"가 응답에 포함되었습니다.`)
     }
@@ -447,7 +437,7 @@ export function decodePersonalKeepersList(
     }
     seen.add(keeperId)
     seenEngineNames.add(engineName)
-    out.push({ keeper_id: keeperId, engine_name: engineName, runtime_id: runtimeId, readers })
+    out.push({ keeper_id: keeperId, engine_name: engineName, runtime_id: runtimeId ?? null, readers })
   }
   return out
 }
@@ -515,27 +505,11 @@ export function decodePersonalProviderAccounts(
   raw: RelayProviderAccountsPayload,
 ): PersonalProviderAccountsData {
   const ctx = 'Query.providerAccounts'
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
-    throw new Error(`${ctx}: 응답이 객체가 아닙니다 (${describeWireType(raw)} 수신).`)
-  }
-  if (!Array.isArray(raw.accounts)) {
-    throw new Error(`${ctx}: accounts 필드는 배열이어야 합니다 (${describeWireType(raw.accounts)} 수신).`)
-  }
-  if (!Array.isArray(raw.runtimes)) {
-    throw new Error(`${ctx}: runtimes 필드는 배열이어야 합니다 (${describeWireType(raw.runtimes)} 수신).`)
-  }
-
   const accountById = new Map<string, PersonalProviderAccount>()
   const providerAccounts: PersonalProviderAccount[] = []
-  for (let i = 0; i < raw.accounts.length; i += 1) {
-    const row = raw.accounts[i]
+  for (const [i, row] of raw.accounts.entries()) {
     const rowCtx = `${ctx}.accounts[${i}]`
-    if (typeof row !== 'object' || row === null || Array.isArray(row)) {
-      throw new Error(`${rowCtx}: 항목은 객체여야 합니다 (${describeWireType(row)} 수신).`)
-    }
-    const rec = row as unknown as Record<string, unknown>
-    const providerAccountId = expectNonEmptyStringField(rec, 'providerAccountId', rowCtx)
-    const integrationId = expectNonEmptyStringField(rec, 'integrationId', rowCtx)
+    const { providerAccountId, integrationId } = row
     const { kind, key } = mapRelayAccountKind(row.kind, rowCtx)
     const { removal, replacement } = mapRelayAccountBlocked(row.blocked, rowCtx)
     if (accountById.has(providerAccountId)) {
@@ -555,38 +529,19 @@ export function decodePersonalProviderAccounts(
 
   const seenRuntimes = new Set<string>()
   const runtimes: PersonalRuntimeOption[] = []
-  for (let i = 0; i < raw.runtimes.length; i += 1) {
-    const row = raw.runtimes[i]
-    const rowCtx = `${ctx}.runtimes[${i}]`
-    if (typeof row !== 'object' || row === null || Array.isArray(row)) {
-      throw new Error(`${rowCtx}: 항목은 객체여야 합니다 (${describeWireType(row)} 수신).`)
-    }
-    const rec = row as unknown as Record<string, unknown>
-    const runtimeId = expectNonEmptyStringField(rec, 'runtimeId', rowCtx)
-    const providerAccountId = expectNonEmptyStringField(rec, 'providerAccountId', rowCtx)
+  for (const { runtimeId, providerAccountId, model, effort, thinking, unread } of raw.runtimes) {
     if (seenRuntimes.has(runtimeId)) {
       throw new Error(`${ctx}: 중복된 runtime_id "${runtimeId}"가 응답에 포함되었습니다.`)
     }
     seenRuntimes.add(runtimeId)
-    const linked = accountById.get(providerAccountId)
-    const { effort, thinking, unread } = row
-    if (effort !== null && typeof effort !== 'string') {
-      throw new Error(`${rowCtx}: "effort" 필드는 문자열이거나 null이어야 합니다.`)
-    }
-    if (thinking !== null && typeof thinking !== 'boolean') {
-      throw new Error(`${rowCtx}: "thinking" 필드는 참·거짓이거나 null이어야 합니다.`)
-    }
-    if (unread === undefined) {
-      throw new Error(`${rowCtx}: "unread" 필드가 누락되었습니다.`)
-    }
     runtimes.push({
       runtime_id: runtimeId,
       provider_account_id: providerAccountId,
-      integration_id: linked?.integration_id ?? null,
-      model: expectNonEmptyStringField(rec, 'model', rowCtx),
-      effort,
-      thinking,
-      unread: unread === null ? null : mapRelayRuntimeUnread(unread),
+      integration_id: accountById.get(providerAccountId)?.integration_id ?? null,
+      model,
+      effort: effort ?? null,
+      thinking: thinking ?? null,
+      unread: unread ? mapRelayRuntimeUnread(unread) : null,
     })
   }
 

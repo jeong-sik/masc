@@ -1,0 +1,179 @@
+open Result.Syntax
+module Claim = Keeper_official_client_claim
+module Connection = Runtime_acp_connection
+module Host = Keeper_official_client_host
+module Response_clock = Keeper_official_client_attempt.Response_clock
+module Session = Keeper_acp_session
+
+type settings =
+  { skills_dirs : string list
+  ; mode : string
+  ; model : Runtime_acp_driver.model_selection
+  ; effort : Llm_provider.Reasoning_effort.t option
+  }
+
+type resume =
+  { session_id : string
+  ; prompt : string
+  }
+
+type start_from =
+  | Planned
+  | Outgrown
+  | Lost
+
+type turn =
+  { host : Keeper_acp_host.pool_entry
+  ; settings : settings
+  ; claim : Claim.t
+  ; response_clock : Response_clock.t
+  ; before_send : (unit -> (unit, string) result) option
+  ; leave_host : unit -> unit
+  ; must_resume : bool
+  ; outgrown : session_id:string -> Connection.session_context option -> bool
+  ; compose_start : start_from -> (Keeper_acp_prompt.start, Agent_core.Error.t) result
+  }
+
+type opened =
+  { session : Session.t
+  ; prompt : string
+  ; sent : Host.transmitted_model_input
+  }
+
+let close_timeout_s = 1.5
+
+let close (host : Keeper_acp_host.pool_entry) session_id =
+  if (Connection.capabilities host.client).close_session && Connection.is_alive host.client
+  then
+    ignore
+      (Runtime_acp_session.close_session ~timeout_s:close_timeout_s host.client ~session_id
+       : (unit, Runtime_acp_error.error) result)
+;;
+
+let leave_if_broken turn error =
+  if Keeper_acp_error.should_evict_on_session_setup_error error then turn.leave_host ()
+;;
+
+let failed turn ~at error =
+  Response_clock.record turn.response_clock at;
+  Claim.fails_as turn.claim (Keeper_acp_error.session_failure_of_acp_error error);
+  Keeper_acp_error.acp_error_to_core_error ~response_clock:turn.response_clock error
+;;
+
+let refused turn error =
+  let at = Time_compat.now () in
+  leave_if_broken turn error;
+  failed turn ~at error
+;;
+
+let start ({ host; settings; before_send; _ } as turn) from =
+  let* { Keeper_acp_prompt.prompt; system_prompt_append; messages } = turn.compose_start from in
+  let+ session =
+    Session.start host.session ~close:(close host) ~open_session:(fun () ->
+      Runtime_acp_session.new_session
+        host.client
+        ~cwd:host.acp_cwd
+        ?before_send
+        ?system_prompt_append
+        ~mcp_server:host.mcp_server
+        ~additional_directories:settings.skills_dirs
+        ~mode:settings.mode
+        ~model:settings.model
+        ?effort:settings.effort
+        ())
+    |> Result.map_error (refused turn)
+  in
+  { session; prompt; sent = Whole_input_transmitted messages }
+;;
+
+(* The host answered that it would not resume, and did not break: the session
+   may still be in the store that [session/load] reads. *)
+let may_still_load : Runtime_acp_error.error -> bool = function
+  | Rpc_error _ | Protocol_error _ -> true
+  | Invalid_config _ | Login_missing | Spawn_refused _ | Host_turn_failed _ | Timeout _
+  | Process_exited _ | Client_closed | Message_over_client_limit _ -> false
+;;
+
+(* [None] from a host that can do neither. *)
+let reopen { host; settings = { skills_dirs; mode; model; effort }; _ } ~session_id =
+  let can = Connection.capabilities host.client in
+  let load () =
+    Runtime_acp_session.load_session
+      host.client
+      ~session_id
+      ~cwd:host.acp_cwd
+      ~mcp_server:host.mcp_server
+      ~additional_directories:skills_dirs
+      ~mode
+      ~model
+      ?effort
+      ()
+  in
+  if can.resume_session
+  then (
+    match
+      Runtime_acp_session.resume_session
+        host.client
+        ~session_id
+        ~cwd:host.acp_cwd
+        ~mcp_server:host.mcp_server
+        ~additional_directories:skills_dirs
+        ~mode
+        ~model
+        ?effort
+        ()
+    with
+    | Error error
+      when can.load_session && may_still_load error && Connection.is_alive host.client ->
+      Some (load ())
+    | (Ok _ | Error _) as answer -> Some answer)
+  else if can.load_session
+  then Some (load ())
+  else None
+;;
+
+let unresumable turn =
+  Claim.fails_as turn.claim (Transient Pre_dispatch_failed);
+  Error Keeper_official_client_session_refusal.(core_error Gate_continuation_unresumable)
+;;
+
+let go_on ({ host; settings; _ } as turn) { session_id; prompt } =
+  let held session = { session; prompt; sent = Held_by_client_session } in
+  match Session.current host.session with
+  | Some session when String.equal session_id (Session.info session).session_id ->
+    let latest = Connection.latest_session_context host.client ~session_id in
+    Session.observe_latest session latest;
+    if turn.outgrown ~session_id latest
+    then start turn Outgrown
+    else
+      Session.reconfigure
+        host.client
+        session
+        ~mode:settings.mode
+        ~model:settings.model
+        ?effort:settings.effort
+        ()
+      |> Result.map (fun () -> held session)
+      |> Result.map_error (refused turn)
+  | Some _ | None ->
+    Session.close_current host.session ~close:(close host);
+    (match reopen turn ~session_id with
+     | Some (Ok info) -> Ok (held (Session.resume host.session info))
+     | None -> if turn.must_resume then unresumable turn else start turn Lost
+     | Some (Error error) ->
+       let at = Time_compat.now () in
+       leave_if_broken turn error;
+       if turn.must_resume
+       then unresumable turn
+       else if Connection.is_alive host.client
+       then start turn Lost
+       else
+         (* Only here is the refusal the turn's result, so only here does its
+            time go on the clock. *)
+         Error (failed turn ~at error))
+;;
+
+let open_session turn = function
+  | None -> start turn Planned
+  | Some resume -> go_on turn resume
+;;

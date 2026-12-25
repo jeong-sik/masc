@@ -4,6 +4,7 @@ module Session_store = Keeper_official_client_session_store
 module Claim = Keeper_official_client_claim
 module Finish = Keeper_official_client_finish
 module Session = Keeper_acp_session
+module Open_session = Keeper_acp_open_session
 module Start_list = Keeper_acp_start_list
 
 (** Unified Keeper projection for persistent ACP v1 official runtimes
@@ -164,6 +165,11 @@ type local_fit =
   ; mutable reduced : bool
   ; mutable released : bool
   }
+
+let held_by_client = function
+  | Host.Held_by_client_session -> true
+  | Host.Whole_input_transmitted _ -> false
+;;
 
 let run_without_lifecycle
       ~local_fit
@@ -432,10 +438,10 @@ let run_without_lifecycle
       force_fresh_retry
       || Keeper_acp_rollover.rollover_marker_matches ~base_path ~keeper_id:keeper_name ~runtime_id ~session_id
   in
-  let is_resume =
-    keeps_session
-    && Option.is_some claim_plan.previous_settlement
-    && not planned_fresh_rollover
+  let resumed_session =
+    match claim_plan.previous_settlement with
+    | Some { session_id; _ } when keeps_session && not planned_fresh_rollover -> Some session_id
+    | Some _ | None -> None
   in
   let raw_prepared_messages = prepared.messages in
   (* Only history enters the range projection. Each cut reserves the
@@ -563,14 +569,14 @@ let run_without_lifecycle
             ~sends_from:Keeper_request_start.From_handoff_list)
         (Start_list.messages start)
   in
+  let start_prefers_handoff =
+    Keeper_acp_rollover.prefer_handoff_for_start ~planned_fresh_rollover ~force_fresh_retry
+  in
   let* messages =
-    if is_resume
-    then finish raw_prepared_messages
-    else (
-      let prefer_handoff =
-        Keeper_acp_rollover.prefer_handoff_for_start ~planned_fresh_rollover ~force_fresh_retry
-      in
-      project_start_messages ~prefer_handoff raw_prepared_messages)
+    match resumed_session with
+    | Some _ -> finish raw_prepared_messages
+    | None ->
+      project_start_messages ~prefer_handoff:start_prefers_handoff raw_prepared_messages
   in
   let prepared = { prepared with Host.messages } in
   let* () =
@@ -578,28 +584,17 @@ let run_without_lifecycle
       prepared.messages
   in
   let composed_context = prepared.composed_context in
-  let goal_with_handoff =
-    if not is_resume
-    then goal_text
-    else (
-      match claim_plan.previous_settlement with
-      | None -> goal_text
-      | Some { session_id; _ } ->
-        Keeper_turn_bridge.prepend_resume_handoff
-          ~input_source
-          ~base_path
-          ~keeper_name
-          ~client_kind:Acp
-          ~runtime_id
-          ~session_id
-          ~goal:goal_text)
-  in
   (* A resume carries only its delta. A fresh start cannot declare what it
      holds until the host has selected its system channel and the opening
      message has been fitted. Settlement uses the transmitted input below. *)
-  let resume_prompt_opt, held_context =
-    if is_resume
-    then (
+  let (resume : Open_session.resume option), held_context =
+    match resumed_session with
+    | None -> None, []
+    | Some session_id ->
+      let goal =
+        Keeper_turn_bridge.prepend_resume_handoff ~input_source ~base_path ~keeper_name
+          ~client_kind:Acp ~runtime_id ~session_id ~goal:goal_text
+      in
       let system_notice = system_guard.resume_system_notice in
       let held =
         Session_store.held_context_for_resume claim_plan ~expected:stored_session
@@ -609,10 +604,9 @@ let run_without_lifecycle
          address decision separate in case the host needs a fresh start. *)
       let delivery =
         Keeper_acp_prompt.resume ~keeper_name ~driver:config.driver ~carrier:results.resume_carrier
-          ~held ~system_notice ~goal:goal_with_handoff prepared
+          ~held ~system_notice ~goal prepared
       in
-      Some delivery.prompt, delivery.held_context)
-    else None, []
+      Some { session_id; prompt = delivery.prompt }, delivery.held_context
   in
   let effective_effort =
     Runtime_acp_driver.resolve_effective_effort
@@ -620,13 +614,22 @@ let run_without_lifecycle
       ?model_effort:config.effort
       ()
   in
-  let effective_mode =
-    Runtime_acp_protocol.resolve_mode_for_posture
-      ~driver:config.driver
-      ~posture:native_posture
-      ~configured_mode:config.mode
+  let session_settings : Open_session.settings =
+    { skills_dirs
+    ; mode =
+        Runtime_acp_protocol.resolve_mode_for_posture
+          ~driver:config.driver
+          ~posture:native_posture
+          ~configured_mode:config.mode
+    ; model = config.model
+    ; effort = effective_effort
+    }
   in
-  let raw_trace_prompt = Option.value resume_prompt_opt ~default:goal_with_handoff in
+  let raw_trace_prompt =
+    match resume with
+    | Some { prompt; _ } -> prompt
+    | None -> goal_text
+  in
   let raw_trace_run =
     Host.start_raw_trace
       ~keeper_name
@@ -734,7 +737,7 @@ let run_without_lifecycle
     then (local_fit.reduced <- true; true)
     else false
   in
-  let fitted_start ~use_meta_append ~goal ~prefer_handoff ~whole =
+  let fitted_start ~use_meta_append ~prefer_handoff ~whole =
     let* messages =
       match whole with
       | Some messages -> Ok messages
@@ -750,22 +753,15 @@ let run_without_lifecycle
     in
     match
       Keeper_acp_prompt.start ~reduce_previous ~keeper_name ~driver:config.driver ~carrier
-        ~use_meta_append ~started_at:(Time_compat.now ()) ~goal ~project_within
+        ~use_meta_append ~started_at:(Time_compat.now ()) ~goal:goal_text ~project_within
         { prepared with Host.messages }
     with
-    | Ok { prompt; system_prompt_append; messages } -> Ok (prompt, system_prompt_append, messages)
+    | Ok start -> Ok start
     | Error (Keeper_acp_start_fit.Failed error) -> Error error
     | Error (Keeper_acp_start_fit.Over over) ->
       let err = Runtime_acp_error.Message_over_client_limit over in
       Claim.fails_as claim (Keeper_acp_error.session_failure_of_acp_error err);
       Error (Keeper_acp_error.acp_error_to_core_error err)
-  in
-  let build_fallback_start_prompt ~prefer_handoff ~use_meta_append () =
-    (* Resume fallback must run the same canonical hydration + bounded Start
-       range projection as a fresh Start, using plain [goal_text] without
-       prepending a redundant resume handoff onto the full history. A
-       rollover start prefers the handoff list, as a planned one does. *)
-    fitted_start ~use_meta_append ~goal:goal_text ~prefer_handoff ~whole:None
   in
   let is_gate_continuation = Option.is_some official_client_continuation in
   let module Response = Keeper_official_client_attempt.Response_clock in
@@ -773,18 +769,32 @@ let run_without_lifecycle
     let evict_or_close () =
       if persistent then Keeper_acp_host.evict_entry_if_same key entry else Runtime_acp_connection.close entry.Keeper_acp_host.client
     in
-    let setup_failure err =
-      Response.record response_clock (Time_compat.now ());
-      if Keeper_acp_error.should_evict_on_session_setup_error err then evict_or_close ();
-      Claim.fails_as claim (Keeper_acp_error.session_failure_of_acp_error err);
-      Keeper_acp_error.acp_error_to_core_error ~response_clock err
-    in
-    let close_session_best_effort sid =
-      if (Runtime_acp_connection.capabilities entry.Keeper_acp_host.client).close_session && Runtime_acp_connection.is_alive entry.Keeper_acp_host.client
-      then
-        ignore
-          (Runtime_acp_session.close_session ~timeout_s:1.5 entry.Keeper_acp_host.client ~session_id:sid
-           : (unit, Runtime_acp_error.error) result)
+    let outgrown ~session_id latest =
+      match
+        Keeper_acp_rollover.rollover_before_resume
+          ~is_gate_continuation
+          ~threshold:(Runtime.context_rollover_threshold_of_runtime_id runtime_id)
+          ~input_limit
+          latest
+      with
+      | None -> false
+      | Some rollover ->
+        Keeper_acp_compaction.compact_for_rollover
+          ?keep_ratio:(Runtime.compaction_keep_ratio_of_runtime_id runtime_id)
+          ~keepers_dir
+          ~keeper_id:keeper_name
+          ~history_front
+          ~rollover
+          ~initial_messages
+          ();
+        Log.Keeper.info
+          ~keeper_name
+          "ACP session %s reached the rollover threshold after its last turn \
+           settled (%d/%d tokens); compacted anchor and starting a fresh session"
+          session_id
+          rollover.Keeper_acp_rollover.used_tokens
+          rollover.Keeper_acp_rollover.limit_tokens;
+        true
     in
     Keeper_acp_host.run_serialized_turn
       ~mutex:entry.Keeper_acp_host.turn_mutex
@@ -816,210 +826,32 @@ let run_without_lifecycle
         profile.system_prompt_channel = Runtime_acp_driver.Meta_antigravity_append
         && caps.antigravity_system_prompt_append
       in
-      let open_fresh_session ~prompt_text:fresh_prompt ~system_prompt_append:sys_append ~msgs =
-        let* session =
-          Session.start entry.Keeper_acp_host.session ~close:close_session_best_effort ~open_session:(fun () ->
-            Runtime_acp_session.new_session
-              entry.Keeper_acp_host.client
-              ~cwd:entry.Keeper_acp_host.acp_cwd
-              ?before_send
-              ?system_prompt_append:sys_append
-              ~mcp_server:entry.Keeper_acp_host.mcp_server
-              ~additional_directories:skills_dirs
-              ~mode:effective_mode
-              ~model:config.model
-              ?effort:effective_effort
-              ())
-          |> Result.map_error setup_failure
-        in
-        Ok (session, false, fresh_prompt, msgs)
+      let compose_start (from : Open_session.start_from) =
+        match from with
+        | Planned ->
+          fitted_start ~use_meta_append ~prefer_handoff:start_prefers_handoff
+            ~whole:(Some prepared.messages)
+        (* A session the turn meant to resume was given no start. One that
+           ran out of room prefers the handoff list, as a planned rollover
+           does. *)
+        | Outgrown -> fitted_start ~use_meta_append ~prefer_handoff:true ~whole:None
+        | Lost -> fitted_start ~use_meta_append ~prefer_handoff:false ~whole:None
       in
-      (* Establish, reconfigure, or resume the ACP session on the persistent child. *)
-      let* session, resumed, active_prompt_text, transmitted_messages =
-        if not is_resume
-        then (
-          let* start_prompt_text, sys_append, start_msgs =
-            fitted_start ~use_meta_append ~goal:goal_with_handoff
-              ~prefer_handoff:(Keeper_acp_rollover.prefer_handoff_for_start ~planned_fresh_rollover ~force_fresh_retry)
-              ~whole:(Some prepared.messages)
-          in
-          open_fresh_session
-            ~prompt_text:start_prompt_text
-            ~system_prompt_append:sys_append
-            ~msgs:start_msgs)
-        else (
-          let active_resume_prompt =
-            Option.value resume_prompt_opt ~default:goal_with_handoff
-          in
-          match claim_plan.previous_settlement, Session.current entry.Keeper_acp_host.session with
-          | Some { session_id; _ }, Some session
-            when String.equal session_id (Session.info session).session_id ->
-            let latest = Runtime_acp_connection.latest_session_context entry.Keeper_acp_host.client ~session_id in
-            Session.observe_latest session latest;
-            (match
-               Keeper_acp_rollover.rollover_before_resume
-                 ~is_gate_continuation
-                 ~threshold:(Runtime.context_rollover_threshold_of_runtime_id runtime_id)
-                 ~input_limit
-                 latest
-             with
-             | Some rollover ->
-               Keeper_acp_compaction.compact_for_rollover
-                 ?keep_ratio:(Runtime.compaction_keep_ratio_of_runtime_id runtime_id)
-                 ~keepers_dir
-                 ~keeper_id:keeper_name
-                 ~history_front
-                 ~rollover
-                 ~initial_messages
-                 ();
-               Log.Keeper.info
-                 ~keeper_name
-                 "ACP session %s reached the rollover threshold after its last turn \
-                  settled (%d/%d tokens); compacted anchor and starting a fresh session"
-                 session_id
-                 rollover.Keeper_acp_rollover.used_tokens
-                 rollover.Keeper_acp_rollover.limit_tokens;
-               let* start_prompt, start_sys, start_msgs =
-                 build_fallback_start_prompt ~prefer_handoff:true ~use_meta_append ()
-               in
-               open_fresh_session
-                 ~prompt_text:start_prompt
-                 ~system_prompt_append:start_sys
-                 ~msgs:start_msgs
-             | None ->
-               let* () =
-                 Session.reconfigure
-                   entry.Keeper_acp_host.client
-                   session
-                   ~mode:effective_mode
-                   ~model:config.model
-                   ?effort:effective_effort
-                   ()
-                 |> Result.map_error setup_failure
-               in
-               Ok (session, true, active_resume_prompt, prepared.messages))
-          | Some { session_id; _ }, _ ->
-            Session.close_current entry.Keeper_acp_host.session ~close:close_session_best_effort;
-            let resume_outcome =
-              if caps.resume_session
-              then (
-                match
-                  Runtime_acp_session.resume_session
-                    entry.Keeper_acp_host.client
-                    ~session_id
-                    ~cwd:entry.Keeper_acp_host.acp_cwd
-                    ~mcp_server:entry.Keeper_acp_host.mcp_server
-                    ~additional_directories:skills_dirs
-                    ~mode:effective_mode
-                    ~model:config.model
-                    ?effort:effective_effort
-                    ()
-                with
-                | Ok info -> `Resumed info
-                | Error (Runtime_acp_error.Rpc_error _ | Runtime_acp_error.Protocol_error _)
-                  when caps.load_session && Runtime_acp_connection.is_alive entry.Keeper_acp_host.client ->
-                  (match
-                     Runtime_acp_session.load_session
-                       entry.Keeper_acp_host.client
-                       ~session_id
-                       ~cwd:entry.Keeper_acp_host.acp_cwd
-                       ~mcp_server:entry.Keeper_acp_host.mcp_server
-                       ~additional_directories:skills_dirs
-                       ~mode:effective_mode
-                       ~model:config.model
-                       ?effort:effective_effort
-                       ()
-                   with
-                   | Ok info -> `Resumed info
-                   | Error err -> `Failed err)
-                | Error
-                    (( Runtime_acp_error.Invalid_config _
-                     | Runtime_acp_error.Login_missing
-                     | Runtime_acp_error.Spawn_refused _
-                     | Runtime_acp_error.Protocol_error _
-                     | Runtime_acp_error.Rpc_error _
-                     | Runtime_acp_error.Host_turn_failed _
-                     | Runtime_acp_error.Timeout _
-                     | Runtime_acp_error.Process_exited _
-                     | Runtime_acp_error.Client_closed
-                     | Runtime_acp_error.Message_over_client_limit _ ) as err) ->
-                  `Failed err)
-              else if caps.load_session
-              then (
-                match
-                  Runtime_acp_session.load_session
-                    entry.Keeper_acp_host.client
-                    ~session_id
-                    ~cwd:entry.Keeper_acp_host.acp_cwd
-                    ~mcp_server:entry.Keeper_acp_host.mcp_server
-                    ~additional_directories:skills_dirs
-                    ~mode:effective_mode
-                    ~model:config.model
-                    ?effort:effective_effort
-                    ()
-                with
-                | Ok info -> `Resumed info
-                | Error err -> `Failed err)
-              else `Unsupported
-            in
-            (match resume_outcome with
-             | `Resumed info ->
-               let session = Session.resume entry.Keeper_acp_host.session info in
-               Ok (session, true, active_resume_prompt, prepared.messages)
-             | `Unsupported ->
-               if is_gate_continuation
-               then (
-                 Claim.fails_as claim (Transient Pre_dispatch_failed);
-                 Error
-                   (Keeper_official_client_session_refusal.core_error
-                      Keeper_official_client_session_refusal.Gate_continuation_unresumable))
-               else (
-                 let* fallback_prompt, fallback_sys, fallback_msgs =
-                   build_fallback_start_prompt ~prefer_handoff:false ~use_meta_append ()
-                 in
-                 open_fresh_session
-                   ~prompt_text:fallback_prompt
-                   ~system_prompt_append:fallback_sys
-                   ~msgs:fallback_msgs)
-             | `Failed err ->
-               let returned_at = Time_compat.now () in
-               if Keeper_acp_error.should_evict_on_session_setup_error err then evict_or_close ();
-               if is_gate_continuation
-               then (
-                 (* Gate continuation MUST bind strictly to its settled session;
-                    never fall back to a fresh session and run effects there. *)
-                 Claim.fails_as claim (Transient Pre_dispatch_failed);
-                 Error
-                   (Keeper_official_client_session_refusal.core_error
-                      Keeper_official_client_session_refusal.Gate_continuation_unresumable))
-               else if not (Runtime_acp_connection.is_alive entry.Keeper_acp_host.client)
-               then (
-                 (* A resume failure followed by a fresh start is no
-                    longer the turn's result. Adopt only the returned one. *)
-                 Response.record response_clock returned_at;
-                 Claim.fails_as claim (Keeper_acp_error.session_failure_of_acp_error err);
-                 Error (Keeper_acp_error.acp_error_to_core_error ~response_clock err))
-               else (
-                 (* Child restarted or prior session gone: open a clean session with
-                    bounded hydrated start prompt + system prompt so zero context is lost. *)
-                 let* fallback_prompt, fallback_sys, fallback_msgs =
-                   build_fallback_start_prompt ~prefer_handoff:false ~use_meta_append ()
-                 in
-                 open_fresh_session
-                   ~prompt_text:fallback_prompt
-                   ~system_prompt_append:fallback_sys
-                   ~msgs:fallback_msgs))
-          | None, _ ->
-            let* start_prompt_text, sys_append, start_msgs =
-              fitted_start ~use_meta_append ~goal:goal_with_handoff
-                ~prefer_handoff:(Keeper_acp_rollover.prefer_handoff_for_start ~planned_fresh_rollover ~force_fresh_retry)
-                ~whole:(Some prepared.messages)
-            in
-            open_fresh_session
-              ~prompt_text:start_prompt_text
-              ~system_prompt_append:sys_append
-              ~msgs:start_msgs)
+      let* { Open_session.session; prompt = active_prompt_text; sent = transmitted } =
+        Open_session.open_session
+          { host = entry
+          ; settings = session_settings
+          ; claim
+          ; response_clock
+          ; before_send
+          ; leave_host = evict_or_close
+          ; must_resume = is_gate_continuation
+          ; outgrown
+          ; compose_start
+          }
+          resume
       in
+      let resumed = held_by_client transmitted in
       let session_info = Session.info session in
       let session_id = session_info.session_id in
       let effective_model =
@@ -1074,10 +906,6 @@ let run_without_lifecycle
       let* () = Claim.mark_active claim ~session_id |> Result.map_error Keeper_acp_error.internal_error in
       let* () =
         Claim.mark_turn_starting claim ~session_id |> Result.map_error Keeper_acp_error.internal_error
-      in
-      let transmitted =
-        if resumed then Host.Held_by_client_session
-        else Host.Whole_input_transmitted transmitted_messages
       in
       let* () =
         match on_official_execution_ready () with
@@ -1291,7 +1119,7 @@ let run_without_lifecycle
          | false, Some _, Some _, (Some _ | None) -> ());
         if Option.is_some rollover
         then (
-          close_session_best_effort session_id;
+          Open_session.close entry session_id;
           evict_or_close ());
         close_delivery_frontier ();
         Ok
@@ -1299,7 +1127,6 @@ let run_without_lifecycle
               ( prompt_res
               , effective_model
               , transmitted
-              , resumed
               , compacted
               , rollover
               , stream.Keeper_acp_stream.observed_tool_calls () ))
@@ -1536,11 +1363,11 @@ let run_without_lifecycle
               ( prompt_res
               , effective_model
               , transmitted
-              , resumed
               , compacted
               , rollover
               , acp_tool_calls_json )) ->
         natural_completion := true;
+        let resumed = held_by_client transmitted in
         let session_id = prompt_res.session_id in
         let turn_id = Keeper_acp_usage.provider_turn_identity ~session_id ~turn_count in
         let* () =

@@ -120,13 +120,14 @@ val find_header_name : string -> (int * int) option
     and where the value behind it starts. {!redact_text} masks that value up to the
     line end. *)
 
-val ends_in_an_unfinished_header : string -> bool
-(** Whether the text ends in a header whose value goes on behind it: an
-    [Authorization] or [Proxy-Authorization] header with one word behind the colon, any
-    header {!find_header_name} knows with only the name of a scheme there
-    ([X-Auth-Token: Bearer]), or one that ends in [;] or [,] ([Cookie: a=x;]). An
-    [Authorization] header that holds a key with no scheme in front of it reads the
-    same way. *)
+val words_behind_a_split_secret : string -> string list -> string list option
+(** [words_behind_a_split_secret word rest] is for a word of a command that is hidden
+    whole, with the words behind it. [Some words] when a secret that starts in [word] can
+    go on in [rest], and [words] are the ones behind that secret. Behind a private key
+    these are the words after its [END] line, or none when the key has no such line.
+    Behind a header {!find_header_name} knows there are none, whether it holds a value
+    or not and also when its colon is in a later word ([Cookie], [:], [a=x]): nothing
+    says where its value ends. [None] when no such secret starts in [word]. *)
 
 val bearer_token_re : Re.re
 (** [Bearer <token>], on the reading of {!with_ascii_words}. The token holds at

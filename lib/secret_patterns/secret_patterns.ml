@@ -647,36 +647,63 @@ let find_header_name text =
 
 let sensitive_header_re = Re.compile sensitive_header
 
-(* More of the value follows a header that ends this way. The first word behind
-   [Authorization:] names the scheme and the credentials follow it (RFC 9110, section
-   11.4); any other header needs the name of a known scheme there. A [;] or [,] says
-   that another cookie or parameter follows. *)
-let unfinished_header_re =
-  let at_end = Re.seq [ horizontal_space; Re.eos ] in
-  let scheme = [ "basic"; "bearer"; "digest"; "token"; "aws4-hmac-sha256" ] in
-  Re.compile
-    (Re.alt
-       [ Re.seq
-           [ Re.bow
-           ; Re.no_case (Re.str "authorization")
-           ; horizontal_space
-           ; Re.char ':'
-           ; horizontal_space
-           ; Re.rep1 (Re.compl [ Re.space ])
-           ; at_end
-           ]
-       ; Re.seq
-           [ sensitive_header_name; Re.no_case (Re.alt (List.map Re.str scheme)); at_end ]
-       ; Re.seq
-           [ sensitive_header_name
-           ; Re.rep (Re.compl [ Re.set "\r\n" ])
-           ; Re.set ";,"
-           ; at_end
-           ]
-       ])
+(* The words behind the first [covered] bytes of [words], each with the space in front
+   of it. None behind a word that is covered in part: what its other part opens is not
+   read. *)
+let rec words_behind covered = function
+  | [] -> []
+  | words when covered = 0 -> words
+  | _ :: _ when covered < 0 -> []
+  | word :: rest -> words_behind (covered - 1 - String.length word) rest
 
-let ends_in_an_unfinished_header text =
-  Re.execp unfinished_header_re (with_ascii_words text)
+let words_behind_a_split_key word rest =
+  let match_from_word re text =
+    match Re.exec_opt re text with
+    | Some found when Re.Group.start found 0 < String.length word ->
+        Some (Re.Group.stop found 0)
+    | Some _ | None -> None
+  in
+  let has_dashes word = contains_substring ~haystack:word ~needle:"-----" in
+  (* No word inside a [BEGIN] line holds the five dashes, so the line is looked for
+     up to the next word that does and not in the whole command. *)
+  let rec up_to_dashes acc = function
+    | [] -> List.rev acc
+    | word :: _ when has_dashes word -> List.rev (word :: acc)
+    | word :: rest -> up_to_dashes (word :: acc) rest
+  in
+  if not (has_dashes word)
+  then None
+  else
+    match match_from_word pem_begin_re (String.concat " " (word :: up_to_dashes [] rest)) with
+    | None -> None
+    | Some _ ->
+        let whole = String.concat " " (word :: rest) in
+        (match match_from_word pem_private_key_re whole with
+         | Some stop when stop > String.length word ->
+             (* A header name in what is hidden opens a value that can go on behind the key. *)
+             if Option.is_some (find_header_name (String.sub whole 0 stop))
+             then Some []
+             else Some (words_behind (stop - String.length word) rest)
+         | Some _ | None -> None)
+
+let rec words_behind_a_split_header word = function
+  | blank :: rest when String.equal (String.trim blank) "" ->
+      words_behind_a_split_header word rest
+  | next :: _ when String.starts_with ~prefix:":" (String.trim next) ->
+      (match find_header_name (word ^ " " ^ next) with
+       | Some (start, _) when start < String.length word -> Some []
+       | Some _ | None -> None)
+  | _ :: _ | [] -> None
+
+(* A header hides the rest also when it holds a value: the next word can go on with it,
+   and nothing tells such a word from a plain one of the command. *)
+let words_behind_a_split_secret word rest =
+  if Option.is_some (find_header_name word)
+  then Some []
+  else
+    match words_behind_a_split_key word rest with
+    | Some _ as behind -> behind
+    | None -> words_behind_a_split_header word rest
 
 (* What any pass of [redact_pieces] masks: an unterminated PEM block is masked
    too, so its header alone decides. A text this scan does not match leaves

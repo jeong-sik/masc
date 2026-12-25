@@ -12,8 +12,11 @@ type outcome =
           confirmed run of the Goal can be paid. [detail] is for the log. It
           also names a receipt of the refused request that was not written. *)
   | Superseded of string
+      (** This payout is over, or the Goal has another one now. *)
   | Retry_later of { goal_id : string; detail : string }
-      (** Nothing new was asked. A pulse may look again. *)
+      (** An answer or a source is awaited. No lost judgment was asked for
+          again, and nothing was asked while Candle is off. A pulse may look
+          again. *)
   | Asked_again of { goal_id : string; detail : string }
       (** A lost judgment was asked for once more, and its answer is awaited. *)
   | Rejected of { goal_id : string; detail : string }

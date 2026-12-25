@@ -23,11 +23,6 @@ let with_store f =
     let root = Filename.concat parent "store" in f root (Store.create ~root))
 let retain store = Owner.retain ~store ~scope ~request_id ~installation_id:"original-installation"
   ~package_id:"curator" ~tool:"classify" ~summary:`Null ~request
-let owned_or_conflict = function
-  | Ok holder -> Some holder
-  | Error Owner.Binding_conflict -> None
-  | Error (Owner.Store_unavailable _ | Owner.Invalid_identity _ | Owner.Invalid_request _ as error) ->
-    Alcotest.fail (Owner.error_to_string error)
 let load store = some (owned (Owner.load ~store ~scope ~request_id))
 let advance store expected event = Owner.advance ~store ~expected ~event
 let stored store expected event = match updated (advance store expected event) with
@@ -84,15 +79,6 @@ let test_expected_history_and_exact_uncertain_ack_are_distinct () = with_store (
    | Error Owner.Binding_conflict -> ()
    | Error (Owner.Store_unavailable _ | Owner.Invalid_identity _ | Owner.Invalid_request _) | Ok () ->
      Alcotest.fail "replacement acquired the advancing original request");
-  let hold ~installation_id request = owned_or_conflict (Owner.hold ~store ~scope ~request_id ~installation_id
-    ~package_id:"curator" ~tool:"classify" ~summary:`Null ~request) in
-  Alcotest.(check bool) "a replacement is told that another installation holds the request" true
-    (hold ~installation_id:"replacement" request = Some Owner.Another_installation);
-  Alcotest.(check bool) "the first installation still holds it" true
-    (hold ~installation_id:"original-installation" request = Some Owner.This_installation);
-  Alcotest.(check bool) "its own ID bound to another request is a conflict, not another holder" true
-    (hold ~installation_id:"original-installation" (`Assoc ["input",`String "another input"]) = None);
-  check_events "asking who holds it leaves its history intact" (events next) (load store);
   (* Reusing an old capture to acknowledge the first intent cannot append or
      acknowledge an arbitrary later tail. *)
   owned (retain store);

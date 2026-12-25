@@ -142,8 +142,7 @@ let one_payment config goal_id = match paid config goal_id with
 
 (* The worker's settle step for each waiting payout, on this fiber. It skips
    the worker's availability gate and candidate preparation: every caller
-   below starts with Candle enabled and Candidates already written, and with
-   Candle off each payout comes back Superseded instead of being deferred. *)
+   below starts with Candle enabled and Candidates already written. *)
 let drain config appraise =
   let base_path = config.Workspace.base_path in
   List.map (Candle_appraise.settle_one ~now ~appraise ~base_path)
@@ -237,7 +236,9 @@ let test_equal_task_titles_keep_distinct_retained_appraisals () =
     (match request with
      | A.Relation relation ->
        let first () = Candle_appraisal_intent.attempt
-         (Candle_appraisal_intent.question ~identity ~prompt:"Judge only the captured contribution." request |> ok) 0 in
+         (Candle_appraisal_intent.question
+            ~appraiser:{Candle_appraisal_intent.installation="original-installation";package="candle-appraiser"} ~identity
+           ~prompt:"Judge only the captured contribution." request |> ok) 0 in
        let intent = first () and replay = first () in
        check string "reconstructing an original request retains its ID"
          (Candle_appraisal_intent.request_id intent) (Candle_appraisal_intent.request_id replay);
@@ -790,8 +791,8 @@ let addon_answer request =
   `Assoc ["status", `String "answered"; "output", output; "slot", `String "scripted-addon-exact"]
 (* [submitted] is told of each new request. [status] is what the Add-on says of
    the request it holds under an ID. *)
-let addon_appraiser ?(slot_endings=(fun _ -> fail "only a refused question needs its slot endings")) config
-    ~registry ~submitted ~status =
+let addon_appraiser ?(slot_endings=(fun _ -> fail "only a refused question needs its slot endings"))
+    ?(installation="original-installation") config ~registry ~submitted ~status =
   let call ~arguments =
     match Yojson.Safe.Util.(to_string (member "kind" arguments)) with
     | "read" -> status Yojson.Safe.Util.(to_string (member "request_id" arguments))
@@ -802,14 +803,16 @@ let addon_appraiser ?(slot_endings=(fun _ -> fail "only a refused question needs
       status id
     | _ -> fail "unexpected Add-on operation" in
   let store = Lane_addon_store.create ~root:(Filename.concat config.Workspace.base_path "request-ownership") in
+  let package_id = "candle-appraiser" in
   let asked ~request_id_at =
     Lane_addon_tool_request_owner.load_chain ~store ~scope:"candle-appraisals" ~request_id_at
     |> Result.map List.length |> Result.map_error Lane_addon_tool_request_owner.error_to_string in
-  let retain ~request_id ~request = Lane_addon_tool_request_owner.hold ~store
-    ~scope:"candle-appraisals" ~request_id ~installation_id:"original-installation"
-    ~package_id:"candle-appraiser" ~tool:"candle_appraise" ~summary:`Null ~request
+  let retain ~request_id ~request = Lane_addon_tool_request_owner.retain ~store
+    ~scope:"candle-appraisals" ~request_id ~installation_id:installation
+    ~package_id ~tool:"candle_appraise" ~summary:`Null ~request
     |> Result.map_error (fun error -> Lane_addon_exports.Unavailable (Lane_addon_tool_request_owner.error_to_string error)) in
-  Server_candle_appraiser.For_testing.run ~registry ~base_path:config.Workspace.base_path ~asked ~retain ~call ~slot_endings
+  Server_candle_appraiser.For_testing.run ~registry ~base_path:config.Workspace.base_path
+    ~appraiser:{Candle_appraisal_intent.installation;package=package_id} ~asked ~retain ~call ~slot_endings
 
 let test_retained_addon_results_resume_the_original_payout () =
   with_workspace @@ fun config ->
@@ -844,6 +847,54 @@ let test_retained_addon_results_resume_the_original_payout () =
     idle ();
     check int "settled debt is not submitted again" 5 !submissions;
     check int "Paid is appended once" 1 (List.length (paid config waiting.goal_id)))
+
+(* The appraiser is installed anew while a payout is open. Nobody else can read
+   what the first installation answered, so the second one is asked every
+   question, and its start is the only event. *)
+let test_an_appraiser_installed_anew_is_asked_every_question () =
+  with_workspace @@ fun config ->
+  let waiting = prepared config "another-appraiser" in
+  let registry = Runs.create () in
+  (* An answer can be read one pass after its question was handed over. *)
+  let appraiser ~answers installation =
+    let records = Hashtbl.create 8 and asked = ref [] in
+    let submitted id request =
+      asked := !asked @ [Yojson.Safe.Util.(to_string (member "stage" request)), id];
+      Hashtbl.add records id (request, ref false) in
+    let status id = match Hashtbl.find_opt records id with
+      | None -> addon_reply id "absent" []
+      | Some (request, handed_over) when !handed_over && answers request ->
+        addon_reply id "finished" ["result", addon_answer request]
+      | Some (_, handed_over) -> handed_over := true; addon_reply id "pending" [] in
+    addon_appraiser ~installation config ~registry ~submitted ~status, asked in
+  let all_but_the_last request = Yojson.Safe.Util.(to_string (member "stage" request)) <> "weights" in
+  let first, asked_first = appraiser ~answers:all_but_the_last "first-appraiser" in
+  let second, asked_second = appraiser ~answers:(fun _ -> true) "second-appraiser" in
+  let present = ref first and installed_anew = ref false in
+  let passes count = List.iter (fun _ -> Candle_payout_worker.pulse (); idle ()) (List.init count Fun.id) in
+  let every_question = ["grade";"relation";"relation";"relation";"weights"] in
+  let stages asked = List.map fst !asked in
+  Eio.Switch.run (fun sw ->
+    Candle_payout_worker.start ~sw ~config
+      ~appraise:(fun why -> !present why)
+      ~appraiser_declaration_changed:(fun () ->
+        let changed = !installed_anew in
+        installed_anew := false;
+        changed) ();
+    idle ();
+    passes 5;
+    check (list string) "the first one is asked every question" every_question (stages asked_first);
+    check int "and leaves the last one open" 0 (List.length (paid config waiting.goal_id));
+    present := second;
+    installed_anew := true;
+    passes 6);
+  check (list string) "the second one is asked every question once" every_question (stages asked_second);
+  check (list string) "the first one is asked nothing more" every_question (stages asked_first);
+  let payment = one_payment config waiting.goal_id in
+  check (list string) "the payout holds the judgments of the second one only" (List.map snd !asked_second)
+    ((payment.grade_trace.run_id
+      :: List.map (fun (relation : Candle_appraisal.task_relation) -> relation.trace.run_id) payment.relations)
+     @ [payment.weights_trace.run_id])
 
 let refused_judgment = `Assoc ["status", `String "input_refused"; "kind", `String "context_overflow"]
 
@@ -1074,6 +1125,7 @@ let () =
         (test_prompt_mutation_retries_rejected_payout ~preset:true ~clear:true)
       ;test_case "persisted appraisal prompt clear retries rejected payout" `Quick (test_prompt_mutation_retries_rejected_payout ~clear:true)
       ;test_case "retained Add-on results resume the original payout" `Quick test_retained_addon_results_resume_the_original_payout
+      ;test_case "an appraiser that is installed anew is asked every question" `Quick test_an_appraiser_installed_anew_is_asked_every_question
       ;test_case "a lost judgment is asked again and the payout ends" `Quick
         (test_a_lost_judgment_is_asked_again_and_the_payout_ends ~lost:(`Assoc ["status", `String "outcome_unknown"]))
       ;test_case "a question that one slot took is asked again and the payout ends" `Quick

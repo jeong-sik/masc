@@ -381,7 +381,7 @@ let private_recipient_context () =
 let conflicting_names () =
   let module Export = Lane_addon_tool_export in
   let export instance_id name =
-    Export.create ~owner:(Export.create_owner ~installation_id:instance_id ~instance_id)
+    Export.create ~owner:(Export.create_owner ~installation_id:instance_id ~package_id:"fixture" ~instance_id)
       ~tool:(Mcp_protocol.Mcp_types.make_tool ~name ()) in
   let exports =
     [ export "radio" "play"; export "studio" "stop"; export "radio" "host_read"
@@ -422,7 +422,7 @@ let overlapping_webhooks () =
             resources={cpus=0.5;memory_bytes=134217728L;pids=Some 16;max_reply_bytes=65536}} } in
       let station ?(run_id = "current") installation_id =
         let owner = Export.configured_owner
-            ~owner:(Export.create_owner ~installation_id ~instance_id:installation_id)
+            ~owner:(Export.create_owner ~installation_id ~package_id:package.id ~instance_id:installation_id)
             ~observation_effect:(fun _ -> Lane_addon_call_context.Reads_only)
             ~installation_id ~run_id ~source_path:"local" ~package ~binding:(`Assoc []) in
         Export.create ~owner ~tool in

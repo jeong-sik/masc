@@ -95,9 +95,11 @@ has to move together with the server: the server refuses a declaration whose
    rename the three tables `[runtime.addon_exact_lanes.<old id>.…]` to the new id.
 4. Install the new masc and start it.
 
-A payout that was open goes on under the new id. The server counts a question that
-the old installation took as lost, also an answered one, and asks it again as a
-further attempt when it starts. The same holds on the way back.
+From masc 0.91.0 on, a payout that was open goes on under the new id. The new
+installation is asked all its questions from the first one on, also those that the
+old installation answered. When it answers each of them, that goes on by itself up
+to the payout. 0.90.0 refuses such a payout until the earlier masc is back with the
+old declaration and tables.
 
 The old volume stays, and what was paid stays in the Candle ledger. To go back,
 stop the server, restore the old declaration and tables, and install the earlier

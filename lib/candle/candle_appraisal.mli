@@ -24,8 +24,7 @@ type error =
   | Execution_rejected of string
       (** An authentication, configuration or local admission refusal prevents
           the declared executions from serving this request, only some of its
-          model slots refused the input, its outcome is unknown, or another
-          Add-on installation than the present one took it. Keep the
+          model slots refused the input, or its outcome is unknown. Keep the
           obligation pending and await a change event instead of replaying the
           same appraisal on a pulse. An unusable model *output* is
           [Invalid_response], not this variant. *)

@@ -29,20 +29,22 @@ let with_workspace f =
   let base_path = Filename.temp_dir "candle-addon-consumer-" "" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path; Fs_compat.clear_fs ())
     (fun () -> f base_path)
-let runner ?(installation_id="original-installation") ?(why=Candle_payout_laws.Pulse)
+let original_appraiser = {Candle_appraisal_intent.installation="original-installation";package="candle-appraiser"}
+let runner ?(appraiser=original_appraiser) ?(why=Candle_payout_laws.Pulse)
     ?(slot_endings=(fun _ -> fail "only a refused question needs its slot endings")) ~registry ~base_path ~call request =
   let store = Lane_addon_store.create ~root:(Filename.concat base_path "request-ownership") in
   let asked ~request_id_at =
     Lane_addon_tool_request_owner.load_chain ~store ~scope:"candle-appraisals" ~request_id_at
     |> Result.map List.length |> Result.map_error Lane_addon_tool_request_owner.error_to_string in
-  let retain ~request_id ~request = Lane_addon_tool_request_owner.hold ~store
-    ~scope:"candle-appraisals" ~request_id ~installation_id ~package_id:"candle-appraiser" ~tool:"candle_appraise"
-    ~summary:`Null ~request
+  let retain ~request_id ~request = Lane_addon_tool_request_owner.retain ~store
+    ~scope:"candle-appraisals" ~request_id ~installation_id:appraiser.Candle_appraisal_intent.installation
+    ~package_id:appraiser.package ~tool:"candle_appraise" ~summary:`Null ~request
     |> Result.map_error (function
       | Lane_addon_tool_request_owner.Store_unavailable detail -> Lane_addon_exports.Unavailable detail
       | (Binding_conflict | Invalid_identity _ | Invalid_request _) as error -> Lane_addon_exports.Host_refusal
         (Lane_addon_call_context.Rejected (Lane_addon_tool_request_owner.error_to_string error))) in
-  Server_candle_appraiser.For_testing.run ~registry ~base_path ~asked ~retain ~call ~slot_endings why ~identity request
+  Server_candle_appraiser.For_testing.run ~registry ~base_path ~appraiser ~asked ~retain ~call
+    ~slot_endings why ~identity request
 
 let test_lost_submit_reply_reads_the_retained_original_after_restart () =
   with_workspace @@ fun base_path ->
@@ -444,59 +446,40 @@ let test_missing_terminal_payload_is_not_silently_repaired_by_reread () =
   check bool "restored original evidence preserves the first receipt" true
     (original = stored_run registry answer.trace.run_id)
 
-let test_a_replacement_cannot_replay_an_unknown_original () =
+(* Only the worker that took an attempt can tell how it ended, so the appraiser
+   that takes over is asked itself, and neither finds an attempt of the other. *)
+let test_an_appraiser_that_takes_over_is_asked_itself takes_over () =
   with_workspace @@ fun base_path ->
-  let unknown ~arguments =
-    reply (request_id arguments) "finished" ["result", `Assoc ["status",`String "outcome_unknown"]] in
-  (match runner ~installation_id:"installation-a" ~registry:(Runs.create ()) ~base_path ~call:unknown grade with
-   | Error (A.Execution_rejected _) -> ()
-   | Ok _ | Error (A.Transport_unavailable _ | A.Asked_again _ | A.Invalid_response _ | A.Judgment_refused _) -> fail "original unknown must be terminal");
-  (* Drop all observer state and reconstruct the adapter. Durable original
-     ownership, not the old observer's terminal row, still fences dispatch. *)
-  let contacted_replacement = ref false in
-  let absent ~arguments = contacted_replacement := true; reply (request_id arguments) "absent" [] in
-  (match runner ~installation_id:"installation-b" ~registry:(Runs.create ()) ~base_path ~call:absent grade with
-   | Error (A.Execution_rejected _) -> ()
-   | Ok _ | Error (A.Transport_unavailable _ | A.Asked_again _ | A.Invalid_response _ | A.Judgment_refused _) -> fail "a fresh replacement claimed the original");
-  check bool "replacement is refused before any RPC" false !contacted_replacement;
-  (match runner ~installation_id:"installation-a" ~registry:(Runs.create ()) ~base_path ~call:unknown grade with
-   | Error (A.Execution_rejected _) -> ()
-   | Ok _ | Error (A.Transport_unavailable _ | A.Asked_again _ | A.Invalid_response _ | A.Judgment_refused _) -> fail "original installation lost its retained terminal")
-
-(* The appraiser's declaration was replaced while a question was open. Only the
-   worker of the first one could tell how it ended. *)
-let test_a_question_that_another_installation_took_is_asked_again_for_an_event () =
-  with_workspace @@ fun base_path ->
-  let registry = Runs.create () in
-  let held = Hashtbl.create 2 and submitted = ref [] in
-  let call ~arguments =
-    let id = request_id arguments in
-    match operation arguments, Hashtbl.find_opt held id with
-    | "read", None -> reply id "absent" []
-    | "submit", None -> submitted := id :: !submitted; Hashtbl.add held id (); reply id "pending" []
-    | "read", Some () -> reply id "pending" []
-    | _ -> fail "a retained attempt must not be submitted again" in
-  let ask installation_id why = runner ~installation_id ~why ~registry ~base_path ~call grade in
+  let submitted = ref [] in
+  let worker ending =
+    let held = Hashtbl.create 1 in
+    fun ~arguments ->
+      let id = request_id arguments in
+      match operation arguments, Hashtbl.mem held id with
+      | "read", false -> reply id "absent" []
+      | "submit", false -> submitted := id :: !submitted; Hashtbl.add held id (); reply id "pending" []
+      | "read", true -> ending id
+      | _ -> fail "a retained attempt must not be submitted again" in
+  let first = worker (fun id -> reply id "finished" ["result", `Assoc ["status",`String "outcome_unknown"]])
+  and second = worker (fun id -> reply id "pending" []) in
+  (* A registry of its own each time: only the stored attempts tell what was asked. *)
+  let ask appraiser call why = runner ~appraiser ~why ~registry:(Runs.create ()) ~base_path ~call grade in
   let is_waiting what = function
     | Error (A.Transport_unavailable _) -> ()
     | Ok _ | Error (A.Asked_again _ | A.Invalid_response _ | A.Execution_rejected _ | A.Judgment_refused _) ->
       fail what in
-  is_waiting "the first installation holds an open question" (ask "installation-a" Candle_payout_laws.Event);
-  let first = List.hd !submitted in
-  (match ask "installation-b" Candle_payout_laws.Pulse with
-   | Error (A.Execution_rejected _) -> ()
-   | Ok _ | Error (A.Transport_unavailable _ | A.Asked_again _ | A.Invalid_response _ | A.Judgment_refused _) ->
-     fail "a pulse must return the loss as it is");
-  check (list string) "a pulse asks nothing again" [first] !submitted;
-  (match ask "installation-b" Candle_payout_laws.Event with
-   | Error (A.Asked_again _) -> ()
-   | Ok _ | Error (A.Transport_unavailable _ | A.Invalid_response _ | A.Execution_rejected _ | A.Judgment_refused _) ->
-     fail "an event must ask the present installation");
-  check bool "under a request ID of its own" false (String.equal first (List.hd !submitted));
-  List.iter (fun why ->
-    is_waiting "a question that the present installation holds is only read" (ask "installation-b" why))
-    [Candle_payout_laws.Event;Candle_payout_laws.Pulse];
-  check int "and is not asked beside" 2 (List.length !submitted)
+  let is_lost what = function
+    | Error (A.Execution_rejected _) -> ()
+    | Ok _ | Error (A.Transport_unavailable _ | A.Asked_again _ | A.Invalid_response _ | A.Judgment_refused _) ->
+      fail what in
+  is_waiting "the first one is asked" (ask original_appraiser first Candle_payout_laws.Pulse);
+  is_lost "nobody can tell how that ended" (ask original_appraiser first Candle_payout_laws.Pulse);
+  is_waiting "the second one is asked without an event" (ask takes_over second Candle_payout_laws.Pulse);
+  is_waiting "and then only read" (ask takes_over second Candle_payout_laws.Event);
+  is_lost "the first one still has its own attempt" (ask original_appraiser first Candle_payout_laws.Pulse);
+  match !submitted with
+  | [second_id;first_id] -> check bool "under a request ID of its own" false (String.equal first_id second_id)
+  | _ -> fail "each one must be asked once"
 
 let test_domain_decode_rejects_incomplete_recipient_weights () =
   with_workspace @@ fun base_path ->
@@ -579,9 +562,10 @@ let () = run "Candle Add-on consumer"
     test_case "restart append retry preserves unmeasured duration" `Quick test_restarted_receipt_append_does_not_invent_a_duration;
     test_case "failed unmeasured Running receipt retries without duration" `Quick test_unmeasured_running_receipt_append_retries_without_a_duration;
     test_case "missing terminal payload stays unavailable" `Quick test_missing_terminal_payload_is_not_silently_repaired_by_reread;
-    test_case "replacement cannot replay an unknown original" `Quick test_a_replacement_cannot_replay_an_unknown_original;
-    test_case "a question that another installation took is asked again for an event" `Quick
-      test_a_question_that_another_installation_took_is_asked_again_for_an_event;
+    test_case "another installation that takes over is asked itself" `Quick
+      (test_an_appraiser_that_takes_over_is_asked_itself {original_appraiser with installation="another-installation"});
+    test_case "another package under the same declaration is asked itself" `Quick
+      (test_an_appraiser_that_takes_over_is_asked_itself {original_appraiser with package="another-appraiser"});
     test_case "full Candle decoding checks every recipient" `Quick test_domain_decode_rejects_incomplete_recipient_weights;
     test_case "pulses only read a pending original" `Quick test_pulses_only_read_a_pending_original;
     test_case "malformed state cannot authorize submit" `Quick test_malformed_worker_state_cannot_authorize_submission;

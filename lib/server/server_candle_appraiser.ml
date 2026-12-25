@@ -205,28 +205,21 @@ let look_at ~registry ~base_path ~call ~slot_endings ~observe_slots intent =
            "Candle appraisal request ID already belongs to different input" (Exact.final_to_json final))))
 (* [asked] counts the attempts that are retained for one question. Attempts are
    numbered without a gap, so the last one is the one that counts. *)
-let run_with ~registry ~base_path ~asked ~retain ~call ~slot_endings ?(observe_slots=(fun _ -> None)) why ~identity request =
+let run_with ~registry ~base_path ~appraiser ~asked ~retain ~call ~slot_endings ?(observe_slots=(fun _ -> None)) why ~identity request =
   let key = prompt_key request in
   let resolution = Prompt_registry.resolve_prompt key in
   let* prompt = Prompt_registry.render_resolved_prompt_template key resolution
       ["appraisal_input", Yojson.Safe.to_string (A.input request)]
     |> Result.map_error (fun detail -> A.Transport_unavailable detail) in
-  let* question = Intent.question ~identity ~prompt request
+  let* question = Intent.question ~appraiser ~identity ~prompt request
     |> Result.map_error (fun detail -> A.Execution_rejected detail) in
   let* asked = asked ~request_id_at:(fun number -> Intent.request_id (Intent.attempt question number))
     |> Result.map_error (fun detail -> A.Transport_unavailable detail) in
   let look number learned =
     let intent = Intent.attempt question number in
-    let* holder = retain ~request_id:(Intent.request_id intent) ~request:(Intent.to_worker_request intent)
+    let* () = retain ~request_id:(Intent.request_id intent) ~request:(Intent.to_worker_request intent)
       |> Result.map_error call_error in
-    let* stands = match holder with
-      | Lane_addon_tool_request_owner.This_installation ->
-        look_at ~registry ~base_path ~call ~slot_endings ~observe_slots intent
-      (* Only the worker of the installation that took the attempt can tell how
-         it ended, and that installation no longer provides the tool. *)
-      | Lane_addon_tool_request_owner.Another_installation ->
-        Ok (Laws.Lost (A.Execution_rejected
-          "Candle appraisal was taken by an Add-on installation that no longer provides the tool")) in
+    let* stands = look_at ~registry ~base_path ~call ~slot_endings ~observe_slots intent in
     learned stands in
   let learned asked_again = function
     | Laws.Answered answer -> Ok answer
@@ -278,16 +271,13 @@ let slot_endings ~store intent =
           (Exact.Call_ended (Exact.Answered _ | Exact.Invalid_output _ | Exact.Output_limit_reached _)
           | Exact.Call_refused _);_};_} ->
         Error "the host's proof holds another ending")
-let run ~config why ~identity request =
+(* The runner looks up the appraiser at its first question and keeps it for the
+   rest. A payout takes all its judgments through one runner, so one appraiser
+   gave them all, also when another one takes over in between. The payout asks
+   one question after the other, so nothing forces the lookup twice at a time. *)
+let run ~config why =
   let reserved = Unified_tool_registry.reserved_tool_names () in
-  let* export = resolve ~config ~reserved |> Result.map_error (fun detail -> A.Transport_unavailable detail) in
-  let call ~arguments = Lane_addon_tool_call.call_exported_tool_with_principal
-    ~principal:(Some Lane_addon_call_context.Operator) ~config
-    ~access:Lane_addon_sources.Operator_configuration ~reserved ~export ~arguments in
-  (* Candle reads its originals by ID only, so it keeps no summary of them. *)
-  let retain ~request_id ~request = Lane_addon_tool_call.retain_tool_request_owner
-    ~config ~access:Lane_addon_sources.Operator_configuration ~reserved ~export
-    ~scope ~request_id ~summary:`Null ~request in
+  let found = lazy (resolve ~config ~reserved) in
   let store = Lane_addon_store.of_config config in
   let asked ~request_id_at =
     Lane_addon_tool_request_owner.load_chain ~store ~scope ~request_id_at
@@ -303,10 +293,21 @@ let run ~config why ~identity request =
           ~schema:(A.schema (Intent.request intent)) exact) with
     | Ok observations -> observations
     | Error detail -> Log.Misc.warn "Candle slot observations unavailable: %s" detail; None in
-  run_with ~registry:(Runs.global ()) ~base_path:config.base_path ~asked ~retain ~call
-    ~slot_endings:(slot_endings ~store) ~observe_slots why ~identity request
+  fun ~identity request ->
+    let* export = Result.map_error (fun detail -> A.Transport_unavailable detail) (Lazy.force found) in
+    let call ~arguments = Lane_addon_tool_call.call_exported_tool_with_principal
+      ~principal:(Some Lane_addon_call_context.Operator) ~config
+      ~access:Lane_addon_sources.Operator_configuration ~reserved ~export ~arguments in
+    (* Candle reads its originals by ID only, so it keeps no summary of them. *)
+    let retain ~request_id ~request = Lane_addon_tool_call.retain_tool_request_owner
+      ~config ~access:Lane_addon_sources.Operator_configuration ~reserved ~export
+      ~scope ~request_id ~summary:`Null ~request in
+    run_with ~registry:(Runs.global ()) ~base_path:config.base_path
+      ~appraiser:{Intent.installation=Lane_addon_tool_export.installation_id export.owner;
+        package=Lane_addon_tool_export.package_id export.owner}
+      ~asked ~retain ~call ~slot_endings:(slot_endings ~store) ~observe_slots why ~identity request
 module For_testing = struct
   let slot_endings = slot_endings
-  let run ~registry ~base_path ~asked ~retain ~call ~slot_endings why ~identity request =
-    run_with ~registry ~base_path ~asked ~retain ~call ~slot_endings why ~identity request
+  let run ~registry ~base_path ~appraiser ~asked ~retain ~call ~slot_endings why ~identity request =
+    run_with ~registry ~base_path ~appraiser ~asked ~retain ~call ~slot_endings why ~identity request
 end

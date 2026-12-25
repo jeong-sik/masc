@@ -157,7 +157,8 @@ let run ~sw ~read_browser_document backend m e =
         e.Lane_addon_instance.cancel_worker <- Some (fun () -> Eio.Switch.fail worker_sw Lane_addon_instance.Worker_detached);
         let installation_id = Lane_addon_instance.installation_name e in
         let export_owner =
-          Lane_addon_tool_export.create_owner ~installation_id ~instance_id:e.Lane_addon_instance.instance_id in
+          Lane_addon_tool_export.create_owner ~installation_id ~package_id:e.Lane_addon_instance.package.id
+            ~instance_id:e.Lane_addon_instance.instance_id in
         let on_authority authority =
           e.Lane_addon_instance.authority <- Some authority;
           Lane_addon_instance_record.persist m e in

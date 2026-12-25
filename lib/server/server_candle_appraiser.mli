@@ -15,13 +15,18 @@ val run : config:Workspace.config -> Candle_payout_laws.wake -> Candle_appraisal
     that first time too. A replay-only restart marker may still be replaced by
     the actual worker result.
 
+    A question belongs to the appraiser that is asked, which is an Add-on
+    installation and the package it runs: only the worker that took an attempt can
+    tell how it ended. So an appraiser that takes over is asked every question of
+    an open payout itself, one after the other. The runner that [run] returns
+    looks up the appraiser at its first question and asks no other one. A payout
+    that is settled through one runner holds the judgments of one appraiser.
+
     A judgment is lost when its attempt ended without an answer that can be
     used: the outcome is unknown, the answer does not decode, the output limit
-    was reached, or the host did not allow the request. It is lost too when the
-    attempt was taken by another Add-on installation than the one that provides
-    the tool now: only the worker of the first can tell how it ended. A lost
-    attempt is never dispatched anew. A call made for an [Event] asks the same
-    question once more under the request ID of the next attempt
+    was reached, or the host did not allow the request. A lost attempt is never
+    dispatched anew. A call made for an [Event] asks the same question once more
+    under the request ID of the next attempt
     ([Candle_payout_laws.judge]); a call made for a [Pulse] returns the loss. An
     attempt that may still answer is only read, whatever the call was made for.
 
@@ -35,9 +40,10 @@ module For_testing : sig
   (** How each model slot ended an attempt that came back as refused, read from
       the host's proof of its call. *)
   val run : registry:Exact_lane_run_registry.t -> base_path:string
+    -> appraiser:Candle_appraisal_intent.appraiser
     -> asked:(request_id_at:(int -> string) -> (int, string) result)
     -> retain:(request_id:string -> request:Yojson.Safe.t ->
-      (Lane_addon_tool_request_owner.holder, Lane_addon_exports.tool_call_error) result)
+      (unit, Lane_addon_exports.tool_call_error) result)
     -> call:(arguments:Yojson.Safe.t ->
       (Mcp_protocol.Mcp_types.tool_result, Lane_addon_exports.tool_call_error) result)
     -> slot_endings:(Candle_appraisal_intent.t -> (Candle_payout_laws.slot list, string) result)

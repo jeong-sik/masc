@@ -124,7 +124,8 @@ function cacheHitPct(pair: PairedCacheInput | null): number | null {
 
 /** What the rows cost, added up hour by hour: an hour of a runtime that does
  *  not say what it cost leaves out that hour, not the runtime's whole day.
- *  null when no hour said. Usage adds up its cost chart the same way. */
+ *  null when no hour said. It counts what each turn's answer cost; the cost
+ *  chart on Usage also counts the requests a turn made before that answer. */
 export function reportedCostUsd(rows: readonly RuntimeCallMetricRow[]): number | null {
   return sumOrNull(rows.flatMap((row) => row.buckets.map((bucket) => bucket.total_cost_usd)))
 }

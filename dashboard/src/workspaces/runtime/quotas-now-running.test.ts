@@ -28,7 +28,7 @@ const scope: ProviderUsageScope = {
   standing: standingOf('verified'), account_fact_noted_at: null, state: 'not_reported_since_start', windows: [],
 }
 const enriched = enrichQuotaScopes({
-  scopes: [scope], accountEmails: new Map(), runtimes, lanes: [], assignments: [], history: null, nowUnix: NOW,
+  scopes: [scope], accountEmails: new Map(), runtimes, lanes: [], assignments: [], nowUnix: NOW,
 })
 const resolved: OverviewRead<RuntimeResolvedPayload> = {
   kind: 'ready',
@@ -150,7 +150,7 @@ describe('the turns running now on 「지금 실행」 (RFC quotas D2)', () => {
     const scopeWith = { ...scope, runtime_ids: ['cc.opus', 'cc.twin', 'cc.haiku'] }
     const accounts = enrichQuotaScopes({
       scopes: [scopeWith], accountEmails: new Map(), runtimes: [...runtimes, twin, sibling, stray], lanes: [], assignments: [],
-      history: null, nowUnix: NOW,
+      nowUnix: NOW,
     })
     draw({
       accounts: { kind: 'ready', data: accounts },

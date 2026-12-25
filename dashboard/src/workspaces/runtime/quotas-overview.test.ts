@@ -109,7 +109,6 @@ describe('Quotas overview tabs', () => {
       runtimes,
       lanes: [],
       assignments: [],
-      history: null,
       nowUnix: NOW,
     })
     act(() => {
@@ -174,7 +173,7 @@ describe('Quotas overview tabs', () => {
     }
     const show = (scopes: ProviderUsageScope[]) => {
       const data = enrichQuotaScopes({
-        scopes, runtimes, accountEmails: new Map(), lanes: [], assignments: [], history: null, nowUnix: NOW,
+        scopes, runtimes, accountEmails: new Map(), lanes: [], assignments: [], nowUnix: NOW,
       })
       act(() => {
         render(html`<${QuotasLimitsOverview}
@@ -262,7 +261,6 @@ describe('Quotas limit row for windows whose blocking is unknown', () => {
       runtimes,
       lanes: [],
       assignments: [],
-      history: null,
       nowUnix: NOW,
     })
     act(() => {
@@ -388,7 +386,6 @@ describe('Quotas limit row for windows whose blocking is unknown', () => {
       runtimes,
       lanes: [],
       assignments: [],
-      history: null,
       nowUnix: NOW,
     })
     act(() => {
@@ -436,7 +433,6 @@ describe('Quotas limit row for windows whose blocking is unknown', () => {
       runtimes: [runtimeRow('sn.m', 'sn', 'm')],
       lanes: [],
       assignments: [],
-      history: null,
       nowUnix: NOW,
     })
     act(() => {
@@ -542,7 +538,6 @@ describe('Quotas limit row for windows whose blocking is unknown', () => {
       runtimes,
       lanes: [],
       assignments: [],
-      history: null,
       nowUnix: NOW,
     })
     act(() => {
@@ -649,7 +644,6 @@ describe('Quotas limit row for windows whose blocking is unknown', () => {
       runtimes: [],
       lanes: [],
       assignments: [],
-      history: null,
       nowUnix: NOW,
     })
     act(() => {

@@ -94,6 +94,12 @@ describe('ToolQualityBody', () => {
     render(null, { container: empty })
     empty.remove()
 
+    // The chart reads 30 days and this record 7: calls before that leave it empty under a chart that is not.
+    const earlier = mount(html`<${ToolQualityBody} obs=${value({ ...none, window_hours: 168 })} win="30d" chartHasCalls=${true} />`)
+    expect(earlier.querySelector('[data-testid="tool-quality-none"]')).not.toBeNull()
+    render(null, { container: earlier })
+    earlier.remove()
+
     const el = mount(html`<${ToolQualityBody} obs=${value({ ...none, malformed: 3 })} win="24h" />`)
     // 0.0% of nothing is not a success rate.
     expect(el.querySelector('[data-testid="tool-quality-totals"]')?.textContent?.match(/\d+/g)).toEqual(['3'])

@@ -83,7 +83,6 @@ function enrich(
     runtimes: opts.runtimes ?? [],
     lanes: opts.lanes ?? [],
     assignments: opts.assignments ?? [],
-    history: null,
     nowUnix: NOW,
   })
 }

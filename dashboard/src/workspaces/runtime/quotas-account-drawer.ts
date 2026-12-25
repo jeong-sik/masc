@@ -11,6 +11,7 @@ import {
   formatDurationKo,
   utilizationToPct,
   type EnrichedQuotaScope,
+  type ScopeHistorySummary,
   type WindowBurnAnalysis,
 } from './quota-scope-view'
 import {
@@ -151,20 +152,81 @@ function historyPointValueLabel(pt: ProviderUsageHistoryPoint): string {
   }
 }
 
+export interface AccountHistoryRead {
+  readonly history: ScopeHistorySummary | null
+  /** Why the history is missing or short of what was reported. */
+  readonly note: string | null
+}
+
 export interface AccountDrawerContext {
   readonly nowUnix: number
   readonly canManageProviders: boolean
-  /** Why the usage history is missing or short of what was reported. */
-  readonly historyNote: string | null
+  /** The account's past use as it is known now; the drawer asks again whenever the read behind it changes. */
+  readonly readHistory: (scope: ProviderUsageScope) => AccountHistoryRead
   /** Where this session manages the credentials of an account. */
   readonly credentialsHref: (scope: ProviderUsageScope) => string
   readonly onInspect: (payload: WorkspaceInspectPayload) => void
   readonly onNavigate: (path: string) => void
 }
 
+function AccountHistory({ scope, read, nowUnix }: {
+  readonly scope: ProviderUsageScope
+  readonly read: AccountDrawerContext['readHistory']
+  readonly nowUnix: number
+}) {
+  const { history, note } = read(scope)
+  return html`
+    <section className="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
+      <h4 style=${{ margin: 0, fontSize: 'var(--fs-13)', color: 'var(--fg-1)' }}>
+        지난 사용량${history ? ` (${history.days}일)` : ''}
+      </h4>
+      ${note !== null && html`<div className="dtable-absent" role="status">${note}</div>`}
+      ${history !== null && (history.points.length === 0
+        ? html`<div className="dtable-absent">이 동안 이 계정이 알려 준 사용량이 없습니다.</div>`
+        : html`
+            <div className="mono tnum" style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-2)', display: 'flex', gap: 'var(--sp-3)', flexWrap: 'wrap' }}>
+              <span>관측 일수 ${history.observedDays}일</span>
+              <span style=${{ color: history.exhaustedDays > 0 ? 'var(--err-fg)' : 'var(--ok-fg)', fontWeight: 600 }}>
+                소진 일수 ${history.exhaustedDays}일
+              </span>
+              ${history.peakPct !== null && html`<span>최고 사용률 ${history.peakPct.toFixed(1)}%</span>`}
+            </div>
+            <div style=${{ overflowX: 'auto' }}>
+              <table className="dtable" style=${{ width: '100%', fontSize: 'var(--fs-11)' }}>
+                <thead>
+                  <tr>
+                    <th>관측 시각</th>
+                    <th>창</th>
+                    <th>사용량</th>
+                    <th>리셋</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${history.points.slice(0, 14).map((pt, pIdx) => {
+                    const ptPct = utilizationToPct(pt.utilization)
+                    const labels = windowLabels(pt, history.points)
+                    return html`
+                      <tr key=${pIdx}>
+                        <td className="mono tnum" style=${{ whiteSpace: 'nowrap' }} title=${formatPastInstant(pt.observed_at, nowUnix)}>${formatPastClock(pt.observed_at, nowUnix)}</td>
+                        <td className="mono" title=${labels.label}>${labels.displayLabel}</td>
+                        <td className="mono tnum" style=${{ color: ptPct !== null && ptPct >= 100 ? 'var(--err-fg)' : 'var(--fg-1)' }}>
+                          ${historyPointValueLabel(pt)}
+                        </td>
+                        <td className="mono tnum" style=${{ whiteSpace: 'nowrap' }} title=${formatQuotaInstant(pt.resets_at, nowUnix)}>${formatQuotaClock(pt.resets_at, nowUnix)}</td>
+                      </tr>
+                    `
+                  })}
+                </tbody>
+              </table>
+            </div>
+          `)}
+    </section>
+  `
+}
+
 export function openAccountDrawer(item: EnrichedQuotaScope, ctx: AccountDrawerContext): void {
   const { nowUnix, canManageProviders } = ctx
-  const { scope, classification, windowBurns, history, impact, scopeRuntimes } = item
+  const { scope, classification, windowBurns, impact, scopeRuntimes } = item
   const badge = scopeBadgeSpec(item)
   const pid = item.primaryProviderId
   // The account's standing as the server gave it. An account no runtime uses
@@ -196,7 +258,7 @@ export function openAccountDrawer(item: EnrichedQuotaScope, ctx: AccountDrawerCo
       classification,
       creditHighlights: item.creditHighlights,
       windowBurns,
-      history,
+      history: ctx.readHistory(scope).history,
       impact,
     },
     render: () => html`
@@ -400,51 +462,7 @@ export function openAccountDrawer(item: EnrichedQuotaScope, ctx: AccountDrawerCo
               `}
         </section>
 
-        <section className="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
-          <h4 style=${{ margin: 0, fontSize: 'var(--fs-13)', color: 'var(--fg-1)' }}>
-            지난 사용량${history ? ` (${history.days}일)` : ''}
-          </h4>
-          ${ctx.historyNote !== null && html`<div className="dtable-absent" role="status">${ctx.historyNote}</div>`}
-          ${history !== null && (history.points.length === 0
-            ? html`<div className="dtable-absent">이 동안 이 계정이 알려 준 사용량이 없습니다.</div>`
-            : html`
-                <div className="mono tnum" style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-2)', display: 'flex', gap: 'var(--sp-3)', flexWrap: 'wrap' }}>
-                  <span>관측 일수 ${history.observedDays}일</span>
-                  <span style=${{ color: history.exhaustedDays > 0 ? 'var(--err-fg)' : 'var(--ok-fg)', fontWeight: 600 }}>
-                    소진 일수 ${history.exhaustedDays}일
-                  </span>
-                  ${history.peakPct !== null && html`<span>최고 사용률 ${history.peakPct.toFixed(1)}%</span>`}
-                </div>
-                <div style=${{ overflowX: 'auto' }}>
-                  <table className="dtable" style=${{ width: '100%', fontSize: 'var(--fs-11)' }}>
-                    <thead>
-                      <tr>
-                        <th>관측 시각</th>
-                        <th>창</th>
-                        <th>사용량</th>
-                        <th>리셋</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      ${history.points.slice(0, 14).map((pt, pIdx) => {
-                        const ptPct = utilizationToPct(pt.utilization)
-                        const labels = windowLabels(pt, history.points)
-                        return html`
-                          <tr key=${pIdx}>
-                            <td className="mono tnum" style=${{ whiteSpace: 'nowrap' }} title=${formatPastInstant(pt.observed_at, nowUnix)}>${formatPastClock(pt.observed_at, nowUnix)}</td>
-                            <td className="mono" title=${labels.label}>${labels.displayLabel}</td>
-                            <td className="mono tnum" style=${{ color: ptPct !== null && ptPct >= 100 ? 'var(--err-fg)' : 'var(--fg-1)' }}>
-                              ${historyPointValueLabel(pt)}
-                            </td>
-                            <td className="mono tnum" style=${{ whiteSpace: 'nowrap' }} title=${formatQuotaInstant(pt.resets_at, nowUnix)}>${formatQuotaClock(pt.resets_at, nowUnix)}</td>
-                          </tr>
-                        `
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              `)}
-        </section>
+        <${AccountHistory} scope=${scope} read=${ctx.readHistory} nowUnix=${nowUnix} />
 
         <section className="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
           <h4 style=${{ margin: 0, fontSize: 'var(--fs-13)', color: 'var(--fg-1)' }}>이 계정을 쓰는 모델 · 순서 · Keeper</h4>

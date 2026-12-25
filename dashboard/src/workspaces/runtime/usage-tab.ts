@@ -52,7 +52,15 @@ import {
   type ModelsMetricsPayload,
   type WorkspaceViewProps,
 } from './types'
-import { aggregateModelBuckets, cacheBucketCoverageLabel, matchesModelWindow, pairedCacheCoverage, reportedCost } from './usage-model'
+import {
+  aggregateModelBuckets,
+  cacheBucketCoverageLabel,
+  matchesModelWindow,
+  pairedCacheCoverage,
+  reportedCost,
+  wholeWindow,
+  type UsageChartPoint,
+} from './usage-model'
 import type { RuntimeMetrics24hSnapshot } from '../../api/runtime-metrics'
 import { callWords } from './call-words'
 import { callNames, loadCallNames } from './model-names'
@@ -325,16 +333,18 @@ export function UsageTab(props: WorkspaceViewProps) {
   const cacheHitPct = useMemo(() => pairedCacheCoverage(effectiveModels?.models ?? []).hitPct, [effectiveModels])
   const cacheBucketCoverage = useMemo(() => cacheBucketCoverageLabel(buckets), [buckets])
 
+  const readAtSec = modelsObs.kind === 'value' ? modelsObs.updatedAt / 1000 : null
   const charts = useMemo(() => {
-    const at = buckets.map((b) => b.ts)
-    const drawn = (values: readonly (number | null)[]): uPlot.AlignedData =>
-      values.some((value) => value !== null) ? [at, [...values]] : [[], []]
+    const hours = readAtSec === null ? [] : wholeWindow(buckets, windowToModelsParams(win), readAtSec)
+    const at = hours.map((b) => b.ts)
+    const drawn = (value: (b: UsageChartPoint) => number | null, reported: boolean): uPlot.AlignedData =>
+      reported ? [at, hours.map(value)] : [[], []]
     return {
-      cost: drawn(buckets.map((b) => b.costUsd)),
-      requests: drawn(buckets.map((b) => b.entries)),
-      cache: drawn(buckets.map((b) => b.cacheHitPct)),
+      cost: drawn((b) => b.costUsd, cost.usd !== null),
+      requests: drawn((b) => b.entries, buckets.length > 0),
+      cache: drawn((b) => b.cacheHitPct, buckets.some((b) => b.cacheHitPct !== null)),
     }
-  }, [buckets])
+  }, [buckets, cost, win, readAtSec])
   const nothing = effectiveModels !== null && buckets.length === 0
 
   const emptyChart = (unreported: string): string => snapshotError ? `읽지 못했습니다: ${snapshotError}`

@@ -92,7 +92,6 @@ describe('the OpenCode Go table on the limits tab', () => {
       runtimes,
       lanes: [],
       assignments: [],
-      history: null,
       nowUnix: NOW,
     })
     act(() => {

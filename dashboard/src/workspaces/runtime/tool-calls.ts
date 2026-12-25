@@ -111,7 +111,7 @@ export function ToolCallsPanel({ win }: { readonly win: TimeWindow }) {
           : seriesObs.kind === 'loading' ? '시간별 호출을 불러오는 중…'
           : '이 기간에 도구 호출이 없습니다.'}
       />
-      <${ToolQualityPanel} win=${win} />
+      <${ToolQualityPanel} win=${win} chartHasCalls=${called !== null} />
     </div>
   `
 }

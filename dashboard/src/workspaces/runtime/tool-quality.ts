@@ -224,8 +224,6 @@ const TOOL_COLUMNS: readonly DataTableColumn<ToolQualityToolRow>[] = [
   { id: 'truncated', header: '잘린 출력', accessor: (r) => r.output_truncated_count, numeric: true, sortable: true, width: '6rem' },
 ]
 
-const TOP_FAILURE_CATEGORIES = 8
-
 function BreakdownList(props: {
   readonly title: string
   readonly testId: string
@@ -258,9 +256,11 @@ function ratesOf(rates: readonly ToolQualityRate[]) {
 export function ToolQualityBody(props: {
   obs: Observed<ToolQualityPayload>
   win: TimeWindow
+  /** The chart above draws calls. */
+  chartHasCalls?: boolean
   onRetry?: () => Promise<unknown>
 }) {
-  const { obs, win, onRetry } = props
+  const { obs, win, chartHasCalls = false, onRetry } = props
   if (obs.kind === 'loading') {
     return html`<div className="wka-card" role="status" data-testid="tool-quality-loading">도구 호출 품질 불러오는 중…</div>`
   }
@@ -276,9 +276,14 @@ export function ToolQualityBody(props: {
     return html`<div className="wka-card" role="status" data-testid="tool-quality-absent">도구 호출 품질 기록이 아직 없습니다.</div>`
   }
   const data = obs.data
-  // The chart above says that nothing was called; a record nobody could read is still told here.
-  if (data.total === 0 && data.malformed === 0) return null
   const clamped = win === '30d' && data.window_hours !== null && data.window_hours < 720
+  // An empty chart above says that nothing was called; a record nobody could read is still told here. A chart with
+  // calls may reach further back than this record does.
+  if (data.total === 0 && data.malformed === 0) {
+    return chartHasCalls
+      ? html`<div className="wka-card dtable-absent" data-testid="tool-quality-none">${describeToolQualitySample(data)}에는 부른 도구가 없습니다.</div>`
+      : null
+  }
   return html`
     <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)', minWidth: 0 }} data-testid="tool-quality-body">
       <section style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', minWidth: 0 }} data-testid="tool-quality-tools">
@@ -307,7 +312,7 @@ export function ToolQualityBody(props: {
       </section>
       <div className="tq-lists">
         <${BreakdownList} title="실패 원인" testId="tool-quality-failures"
-          rows=${data.failure_categories.slice(0, TOP_FAILURE_CATEGORIES).map((row) => ({ name: row.category, count: row.count }))} />
+          rows=${data.failure_categories.map((row) => ({ name: row.category, count: row.count }))} />
         <${BreakdownList} title="Keeper별 성공률" testId="tool-quality-keepers" rows=${ratesOf(data.by_keeper)} />
         <${BreakdownList} title="모델별 성공률" testId="tool-quality-models" rows=${ratesOf(data.by_runtime)} />
       </div>
@@ -315,12 +320,12 @@ export function ToolQualityBody(props: {
   `
 }
 
-export function ToolQualityPanel(props: { win: TimeWindow }) {
-  const { win } = props
+export function ToolQualityPanel(props: { win: TimeWindow; chartHasCalls: boolean }) {
+  const { win, chartHasCalls } = props
   const epoch = sessionEpoch.value
   const obs = resourceCache.observe<ToolQualityPayload>(toolQualityCacheKey(win)).value
   useEffect(() => {
     void loadToolQuality(win, 'mount')
   }, [win, epoch])
-  return html`<${ToolQualityBody} obs=${obs} win=${win} onRetry=${() => loadToolQuality(win, 'manual')} />`
+  return html`<${ToolQualityBody} obs=${obs} win=${win} chartHasCalls=${chartHasCalls} onRetry=${() => loadToolQuality(win, 'manual')} />`
 }

@@ -191,7 +191,6 @@ describe('Pulse Quotas line against 「지금 실행」', () => {
       runtimes: [],
       lanes: resolvedDoc.lanes,
       assignments: [],
-      history: null,
       nowUnix: NOW,
     })
     act(() => {

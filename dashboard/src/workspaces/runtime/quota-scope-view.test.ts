@@ -233,7 +233,6 @@ describe('quota-scope-view', () => {
       runtimes,
       lanes,
       assignments,
-      history: null,
       nowUnix: NOW,
     })
 
@@ -365,7 +364,6 @@ describe('quota-scope-view', () => {
       runtimes: [],
       lanes: [],
       assignments: [],
-      history: null,
       nowUnix: NOW,
     })
 
@@ -693,7 +691,6 @@ describe('quota-scope-view', () => {
       runtimes,
       lanes: [],
       assignments: [],
-      history: null,
       nowUnix: NOW,
     })
     const byId = new Map(enriched.map((i) => [i.primaryProviderId, i]))
@@ -790,7 +787,6 @@ describe('quota-scope-view', () => {
       runtimes,
       lanes,
       assignments,
-      history: null,
       nowUnix: NOW,
     })
     const [teamA, teamB, teamC] = enriched
@@ -838,7 +834,6 @@ describe('quota-scope-view', () => {
       runtimes: [],
       lanes: [],
       assignments: [],
-      history: null,
       nowUnix: NOW,
     })
     expect(orphan?.displayName).toBe('키 파일 /srv/keys/old')
@@ -909,7 +904,6 @@ describe('quota-scope-view', () => {
       runtimes,
       lanes: [],
       assignments: [],
-      history: null,
       nowUnix: NOW,
     })
     expect(rebound.map((item) => item.scopeRuntimes.map((rt) => rt.id)))

@@ -61,8 +61,10 @@ import {
 import {
   enrichQuotaScopes,
   modelsPathOf,
+  summarizeScopeHistory,
   type EnrichedQuotaScope,
 } from './quota-scope-view'
+import type { AccountHistoryRead } from './quotas-account-drawer'
 import type { QuotasOverviewProps } from './quotas-overview'
 import type { OverviewRead } from './quotas-overview-parts'
 import { QuotasLimitsView } from './quotas-limits-view'
@@ -167,6 +169,14 @@ function resolvedRead(obs: Observed<RuntimeResolvedPayload>): OverviewRead<Runti
   }
 }
 
+function readAccountHistory(scope: ProviderUsageScope): AccountHistoryRead {
+  const obs = readProviderUsageHistory()
+  return {
+    history: obs.kind === 'value' ? summarizeScopeHistory(scope, obs.data) : null,
+    note: historyNoteOf(obs),
+  }
+}
+
 /** Why the drawer's usage history is missing or short of what was reported. */
 function historyNoteOf(obs: Observed<ProviderUsageHistoryResponse>): string | null {
   switch (obs.kind) {
@@ -205,7 +215,6 @@ export function QuotasTab(props: WorkspaceViewProps & { readonly screen: QuotasS
   // an Admin session is a failed read; the role re-check it starts moves a
   // session that lost Admin to a new epoch, which lands here.
   const accountsAdminOnly = !canReadOperatorAccounts(session)
-  const historyObs = readProviderUsageHistory()
   const gatewaySpendObs = resourceCache.observe<KeeperGatewaySpendPayload>(QUOTAS_GATEWAY_SPEND_KEY).value
   const settings = modelSettings.value
   const laneRunsObs = readRunningLaneRuns()
@@ -353,9 +362,6 @@ export function QuotasTab(props: WorkspaceViewProps & { readonly screen: QuotasS
   }, [restEnds, clockLooks, session.kind, epoch, canManageHost])
   const accountEmails = useMemo(() => loginsOf(settings), [settings])
 
-  const historyData: ProviderUsageHistoryResponse | null =
-    historyObs.kind === 'value' ? historyObs.data : null
-
   const accountsData = accountsObs.kind === 'value' ? accountsObs.data : null
   const enrichedScopes = useMemo(
     () => enrichQuotaScopes({
@@ -364,10 +370,9 @@ export function QuotasTab(props: WorkspaceViewProps & { readonly screen: QuotasS
       runtimes: resolvedData?.runtimes ?? [],
       lanes: resolvedData?.lanes ?? [],
       assignments: resolvedData?.assignments ?? [],
-      history: historyData,
       nowUnix,
     }),
-    [accountsData, resolvedData, accountEmails, historyData, nowUnix],
+    [accountsData, resolvedData, accountEmails, nowUnix],
   )
 
   const overview: QuotasOverviewProps = {
@@ -433,7 +438,7 @@ export function QuotasTab(props: WorkspaceViewProps & { readonly screen: QuotasS
           enrichedScopes=${enrichedScopes}
           nowUnix=${nowUnix}
           canManageProviders=${canManageProviders}
-          historyNote=${historyNoteOf(historyObs)}
+          readHistory=${readAccountHistory}
           credentialsHref=${credentialsHref}
           onInspect=${props.onInspect}
           onNavigate=${props.onNavigate}

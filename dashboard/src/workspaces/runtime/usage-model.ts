@@ -50,6 +50,7 @@ export function matchesModelWindow(
 
 interface AggregatedModelBucket {
   readonly ts: number
+  /** Requests to models: a turn's last one and the ones it made before that. */
   readonly entries: number
   /** The sum over the models that reported a cost; null when none did. */
   readonly costUsd: number | null
@@ -163,6 +164,24 @@ export function reportedCost(buckets: readonly AggregatedModelBucket[]) {
     usd: priced.length > 0 ? priced.reduce((sum, bucket) => sum + bucket.costUsd!, 0) : null,
     shortBuckets: buckets.filter((bucket) => bucket.costShort).length,
   }
+}
+
+export type UsageChartPoint = Pick<AggregatedModelBucket, 'ts' | 'entries' | 'costUsd' | 'cacheHitPct'>
+
+/** Every bucket of the window, oldest first. The server leaves out the ones without a request, and a line drawn
+ *  over the gap would show work where there was none: nothing asked and nothing spent is zero, with no hit rate. */
+export function wholeWindow(
+  buckets: readonly AggregatedModelBucket[],
+  window: { readonly windowMinutes: number; readonly bucketMinutes: number },
+  readAtSec: number,
+): readonly UsageChartPoint[] {
+  const width = window.bucketMinutes * SECONDS_PER_MINUTE
+  const reported = new Map(buckets.map((bucket) => [bucket.ts, bucket]))
+  const startOf = (sec: number) => Math.floor(sec / width) * width
+  const starts = new Set(reported.keys())
+  for (let ts = startOf(readAtSec - window.windowMinutes * SECONDS_PER_MINUTE); ts <= readAtSec; ts += width) starts.add(ts)
+  return [...starts].sort((a, b) => a - b)
+    .map((ts) => reported.get(ts) ?? { ts, entries: 0, costUsd: 0, cacheHitPct: null })
 }
 
 export function cacheBucketCoverageLabel(buckets: readonly AggregatedModelBucket[]): string {

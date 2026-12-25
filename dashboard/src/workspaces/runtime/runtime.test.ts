@@ -53,7 +53,7 @@ import { addonView } from '../lanes/addon-route'
 import { RuntimeWorkspace } from './index'
 import { blue, browserRack } from './addon-browser.test-fixture'
 import { ProviderAccountsTab } from '../account/provider-accounts-tab'
-import { aggregateModelBuckets, cacheBucketCoverageLabel, matchesModelWindow, pairedCacheCoverage, reportedCost } from './usage-model'
+import { aggregateModelBuckets, cacheBucketCoverageLabel, matchesModelWindow, pairedCacheCoverage, reportedCost, wholeWindow } from './usage-model'
 import {
   formatLocalReleaseTime,
   formatReleaseSummary,
@@ -392,6 +392,21 @@ describe('Usage coverage aggregation', () => {
     ] } as never)
     expect(buckets.map((row) => [row.costUsd, row.costShort])).toEqual([[6, false], [1, true]])
     expect(reportedCost(buckets)).toEqual({ usd: 7, shortBuckets: 1 })
+  })
+
+  it('draws the hours without a request as zero, with no hit rate, and keeps what the others said', () => {
+    const HOUR = 3600
+    const at = 480_000 * HOUR
+    const buckets = aggregateModelBuckets({ models: [
+      model({ buckets: [bucket({ ts_start: at }), bucket({ ts_start: at + 2 * HOUR, total_cost_usd: null })] }),
+    ] } as never)
+    const hours = wholeWindow(buckets, { windowMinutes: 180, bucketMinutes: 60 }, at + 2 * HOUR + 60)
+    expect(hours.map((hour) => [hour.ts - at, hour.entries, hour.costUsd, hour.cacheHitPct])).toEqual([
+      [-HOUR, 0, 0, null],
+      [0, 10, 1, 50],
+      [HOUR, 0, 0, null],
+      [2 * HOUR, 10, null, 50],
+    ])
   })
 
   it('keeps a reported zero apart from no report, and does not wait for the cost of a failed call', () => {

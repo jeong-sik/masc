@@ -375,19 +375,6 @@ let with_base_path_lease base_path run =
     run
 ;;
 
-(* [run canonical_base_path] while the lease is held, with [base_path] resolved
-   to its real path first. *)
-let with_canonical_base_path_lease base_path run =
-  with_base_path_lease base_path (fun () ->
-    match Unix.realpath base_path with
-    | exception exn ->
-      errorf
-        "workspace BasePath canonicalization failed base_path=%s: %s"
-        base_path
-        (Printexc.to_string exn)
-    | canonical_base_path -> run canonical_base_path)
-;;
-
 let run_under_base_path_lease base_path command =
   match command with
   | [] -> errorf "lease-run requires a command"
@@ -400,7 +387,7 @@ let run_under_base_path_lease base_path command =
 ;;
 
 let run_tool_blob_maintenance base_path delete_previous_candidates =
-  with_canonical_base_path_lease base_path (fun canonical_base_path ->
+  with_base_path_lease base_path (fun () ->
     let mode =
       if delete_previous_candidates
       then Tool_blob_maintenance.Delete_previous_candidates
@@ -408,19 +395,19 @@ let run_tool_blob_maintenance base_path delete_previous_candidates =
     in
     (match
        Tool_blob_maintenance.run ~scope:Server_tool_blob_scope.scope
-         ~base_path:canonical_base_path
+         ~base_path
          ~mode
      with
      | Error error ->
        errorf
          "tool blob maintenance failed base_path=%s: %s"
-         canonical_base_path
+         base_path
          (Tool_blob_maintenance.error_to_string error)
      | Ok report ->
        Yojson.Safe.to_channel
          stdout
          (`Assoc
-           [ "base_path", `String canonical_base_path
+           [ "base_path", `String base_path
            ; "live_references", `Int report.live_references
            ; "blobs_observed", `Int report.blobs_observed
            ; "candidates_recorded", `Int report.candidates_recorded
@@ -439,14 +426,14 @@ let run_tool_blob_maintenance base_path delete_previous_candidates =
    store whose scan cannot complete is reported and makes the command fail;
    the sweep itself deletes nothing in that store. *)
 let run_vision_kept_maintenance base_path =
-  with_canonical_base_path_lease base_path (fun canonical_base_path ->
+  with_base_path_lease base_path (fun () ->
     let consumer_paths =
       Tool_blob_maintenance.consumer_paths Server_tool_blob_scope.scope
-        ~base_path:canonical_base_path
+        ~base_path
     in
     let keepers_dir =
       Config_dir_resolver.keepers_dir_for_base_path
-        ~base_path:canonical_base_path
+        ~base_path
     in
     let* vision_dirs =
       match Sys.readdir keepers_dir with
@@ -489,7 +476,7 @@ let run_vision_kept_maintenance base_path =
       Yojson.Safe.to_channel
         stdout
         (`Assoc
-          [ "base_path", `String canonical_base_path
+          [ "base_path", `String base_path
           ; ( "stores"
             , `List
                 (List.map
@@ -539,24 +526,24 @@ let run_vision_kept_maintenance base_path =
    failure rule as [vision-kept-maintenance]: a directory whose scan cannot
    complete fails the command and deletes nothing in that directory. *)
 let run_media_reading_maintenance base_path =
-  with_canonical_base_path_lease base_path (fun canonical_base_path ->
+  with_base_path_lease base_path (fun () ->
     let module M = Masc.Keeper_media_reading_maintenance in
     let masc_dir =
-      Common.masc_dir_from_base_path ~base_path:canonical_base_path
+      Common.masc_dir_from_base_path ~base_path
     in
     (* One scan of the durable consumers serves every keeper directory. *)
     (match
        ( M.keeper_dirs ~masc_dir
        , Tool_blob_maintenance.live_references
            ~scope:Server_tool_blob_scope.scope
-           ~base_path:canonical_base_path )
+           ~base_path )
      with
      | Error error, _ ->
        errorf "media reading store unreadable: %s" (M.error_to_string error)
      | Ok _, Error error ->
        errorf
          "durable reference scan failed base_path=%s: %s"
-         canonical_base_path
+         base_path
          (Tool_blob_maintenance.error_to_string error)
      | Ok dirs, Ok live ->
        let reports =
@@ -577,7 +564,7 @@ let run_media_reading_maintenance base_path =
          Yojson.Safe.to_channel
            stdout
            (`Assoc
-             [ "base_path", `String canonical_base_path
+             [ "base_path", `String base_path
              ; ( "stores"
                , `List
                    (List.filter_map
@@ -724,8 +711,20 @@ let validate_schedule_ledger_cmd =
          $ schedule_ledger_file))
 ;;
 
+(* The folder the server serves under the name in [--base-path], found by the
+   rule of every masc command ([Workspace_root]): [W/.masc] and a link to W are
+   W. Taken as typed, some readers look below [W/.masc] and others below W, and
+   a sweep that finds no reference in the one place deletes what is still in use
+   in the other. *)
 let workspace_arg doc =
-  Arg.(required & opt (some dir) None & info [ "base-path" ] ~docv:"PATH" ~doc)
+  let named = Arg.(required & opt (some dir) None & info [ "base-path" ] ~docv:"PATH" ~doc) in
+  Term.(
+    ret
+      (const (fun path ->
+         match Workspace_root.resolve_current ~flag:(Some path) with
+         | Ok workspace -> `Ok workspace.Workspace_root.root
+         | Error error -> `Error (false, Workspace_root.error_message error))
+       $ named))
 ;;
 
 let base_path =
@@ -736,12 +735,6 @@ let base_path =
    logins and move work. Never open a workspace backend or take a writer lease.
    Only a completed inventory writes a JSON result. *)
 let validate_keeper_names base_path =
-  let* base_path =
-    match Unix.realpath base_path with
-    | path -> Ok path
-    | exception Unix.Unix_error (cause, _, _) ->
-      errorf "cannot resolve %s: %s" base_path (Unix.error_message cause)
-  in
   let root = Common.masc_dir_from_base_path ~base_path in
   let* () =
     match Unix.stat root with
@@ -1141,14 +1134,7 @@ let validate_stores_cmd =
            cmdliner_result
              (if jobs < 1
               then errorf "--jobs must be at least 1, got %d" jobs
-              else
-                (* The scans read the workspace the server serves. The server
-                   resolves its path with [Workspace_root] through symlinks,
-                   and Exact proof links and slot observations name the store
-                   root below it. *)
-                match Workspace_root.resolve_current ~flag:(Some base_path) with
-                | Error error -> errorf "%s" (Workspace_root.error_message error)
-                | Ok workspace -> validate_stores ~jobs workspace.Workspace_root.root))
+              else validate_stores ~jobs base_path))
          $ base_path
          $ scan_jobs))
 ;;
@@ -1294,49 +1280,41 @@ let judge_runtime_config ~base_path path =
 ;;
 
 (* The path is the one boot locks for this BasePath, read by
-   [Runtime_config_file.config_path]'s rules. A relative BasePath is made absolute first:
-   the resolver anchors a relative one at itself. *)
+   [Runtime_config_file.config_path]'s rules. *)
 let validate_runtime_config base_path allow_empty_workspace =
-  match Unix.realpath base_path with
-  | exception Unix.Unix_error (error, _, _) ->
-    errorf
-      "workspace BasePath cannot be resolved base_path=%s: %s"
-      base_path
-      (Unix.error_message error)
-  | base_path ->
-    (* Readers still using ambient workspace resolution must see the canonical
-       CLI root, just as they do after main_eio adopts its workspace. *)
-    Adopted_workspace.adopt base_path;
-    let resolution = Config_dir_resolver.resolve_for_base_path ~base_path in
-    let config_root = resolution.config_root.path in
-    let path = Filename.concat config_root Config_dir_resolver.runtime_toml_filename in
-    let empty_workspace () =
-      Printf.printf "runtime.toml absent path=%s empty_workspace=allowed\n%!" path;
+  (* Readers still using ambient workspace resolution must see the canonical
+     CLI root, just as they do after main_eio adopts its workspace. *)
+  Adopted_workspace.adopt base_path;
+  let resolution = Config_dir_resolver.resolve_for_base_path ~base_path in
+  let config_root = resolution.config_root.path in
+  let path = Filename.concat config_root Config_dir_resolver.runtime_toml_filename in
+  let empty_workspace () =
+    Printf.printf "runtime.toml absent path=%s empty_workspace=allowed\n%!" path;
+    Ok ()
+  in
+  (* Boot's own config-root decision says whether it writes the file. *)
+  let absent () =
+    match Server_runtime_config_root_bootstrap.missing_runtime_toml_at_boot ~base_path with
+    | Server_runtime_config_root_bootstrap.Written_at_boot ->
+      Printf.printf "runtime.toml absent path=%s boot_writes_seed=yes\n%!" path;
       Ok ()
-    in
-    (* Boot's own config-root decision says whether it writes the file. *)
-    let absent () =
-      match Server_runtime_config_root_bootstrap.missing_runtime_toml_at_boot ~base_path with
-      | Server_runtime_config_root_bootstrap.Written_at_boot ->
-        Printf.printf "runtime.toml absent path=%s boot_writes_seed=yes\n%!" path;
-        Ok ()
-      | Server_runtime_config_root_bootstrap.Left_missing (_ : string)
-        when allow_empty_workspace -> empty_workspace ()
-      | Server_runtime_config_root_bootstrap.Left_missing reason ->
-        errorf
-          "runtime.toml is absent path=%s and boot does not write one (%s), so \
-           the server would start with no model; wrong --base-path? \
-           pass --allow-empty-workspace only for an intentional new \
-           workspace"
-          path
-          reason
-    in
-    (match resolution.config_root.source with
-     | Config_dir_resolver.Missing -> absent ()
-     | Config_dir_resolver.Local_masc ->
-       if Sys.file_exists path
-       then judge_runtime_config ~base_path path
-       else absent ())
+    | Server_runtime_config_root_bootstrap.Left_missing (_ : string)
+      when allow_empty_workspace -> empty_workspace ()
+    | Server_runtime_config_root_bootstrap.Left_missing reason ->
+      errorf
+        "runtime.toml is absent path=%s and boot does not write one (%s), so \
+         the server would start with no model; wrong --base-path? \
+         pass --allow-empty-workspace only for an intentional new \
+         workspace"
+        path
+        reason
+  in
+  (match resolution.config_root.source with
+   | Config_dir_resolver.Missing -> absent ()
+   | Config_dir_resolver.Local_masc ->
+     if Sys.file_exists path
+     then judge_runtime_config ~base_path path
+     else absent ())
 ;;
 
 let allow_empty_workspace =

@@ -209,7 +209,7 @@
  (modules masc_exec_ssh_bootstrap)
  (public_name masc-exec-ssh-bootstrap)
  (package masc)
- (libraries masc masc.keeper_registry masc.masc_random_id masc.runtime masc.sandbox_tenancy masc_workspace masc.masc_process fs_compat exec_shim cmdliner unix eio eio_main))
+ (libraries masc masc.config masc.keeper_registry masc.masc_random_id masc.runtime masc.sandbox_tenancy masc_workspace masc.masc_process fs_compat exec_shim cmdliner unix eio eio_main))
 
 ;; Capability probe runner.  Answers "can runtime R reach tool T"
 ;; without writing to the keeper's chat, checkpoint, or memory, which is what
@@ -305,7 +305,7 @@
  (modules masc_trace masc_trace_manifests)
  (public_name masc-trace)
  (package masc)
- (libraries yojson masc.config_dir_resolver masc.dated_jsonl masc.keeper_log_history
+ (libraries yojson masc.config masc.config_dir_resolver masc.dated_jsonl masc.keeper_log_history
   masc.keeper_contract masc.masc_core masc.tool_types))
 
 ;; What bare `masc` does: the TUI on a terminal, the server everywhere else.

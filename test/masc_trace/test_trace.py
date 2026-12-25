@@ -42,6 +42,7 @@ def check_dated_evidence(binary, base):
           for segment in ordered),
         *(f"1 [tool {segment}] ok duration_ms=1" for segment in ordered),
     ], result.stdout
+    assert trace(binary, root).stdout == result.stdout, "W/.masc names the workspace W"
 
     # Two regular names can point at one physical receipt or tool-call file.
     for store, hidden, visible in ((receipts, "[receipt ", "[tool "),

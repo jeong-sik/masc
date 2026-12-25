@@ -23,7 +23,8 @@ let text ?(of_ = "") fields key = match member fields key with
 
 let digest fields key =
   let* value = text ~of_:"render." fields key in
-  if Worker.is_sha256 value then Ok value else Error ("render." ^ key ^ " is not a SHA-256 digest")
+  Agent_core_sha256.of_hex value |> Result.map_error (fun (_ : Agent_core_sha256.hex_error) ->
+    "render." ^ key ^ " is not a SHA-256 digest")
 
 (* The name of the instrument. A phrase without one plays the SoundFont. *)
 let instrument fields =
@@ -34,7 +35,7 @@ let instrument fields =
     let* (_ : string) = text ~of_:"selection." selection "plugin_path" in
     text ~of_:"selection." selection "name"
 
-type render = { midi : string; output : Yojson.Safe.t }
+type render = { midi : Agent_core_sha256.t; output : Yojson.Safe.t }
 
 let render fields =
   let* render = optional_object "render" (member fields "render") in
@@ -42,7 +43,7 @@ let render fields =
   | None -> Ok None
   | Some render ->
     let* midi = digest render "midi_sha256" in
-    let* (_ : string) = digest render "wav_sha256" in
+    let* (_ : Agent_core_sha256.t) = digest render "wav_sha256" in
     Ok (Some { midi; output = member render "output_path" })
 
 (* A failed export published no file, so all it may cite is the snapshot that
@@ -81,7 +82,7 @@ let phrase source observation =
   let* render = render fields in
   let* () = complete source observation fields state render in
   let* subject = match render with
-    | Some render -> Ok render.midi
+    | Some render -> Ok (Agent_core_sha256.to_hex render.midi)
     | None -> text ~of_:"observation." observation "id" in
   Worker.row ~kind:Worker.Value source observation ~lane ~subject ~title:(instrument ^ ": " ^ state)
     ~fields:(fields @ [

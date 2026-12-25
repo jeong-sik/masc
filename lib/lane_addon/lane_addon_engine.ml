@@ -288,8 +288,11 @@ let image_arguments runtime image = match runtime with
   | Docker -> ["image"; "inspect"; "--format"; "{{.Id}}"; image]
   | Apple_container -> ["image"; "inspect"; image]
 let image_of_inspect runtime raw =
-  let sha256 value = String.length value = 71
-    && String.starts_with ~prefix:"sha256:" value && hex sha256_hex_length (String.sub value 7 sha256_hex_length) in
+  let prefix = "sha256:" in
+  let sha256 value =
+    let named = String.length prefix in
+    String.starts_with ~prefix value
+    && Result.is_ok (Agent_core_sha256.of_hex (String.sub value named (String.length value - named))) in
   match runtime with
   | Docker -> let value = String.trim raw in
       if sha256 value then Ok (Docker_image_id value)

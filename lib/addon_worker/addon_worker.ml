@@ -52,17 +52,13 @@ let rec finite = function
 
 let json_string = function Some text -> `String text | None -> `Null
 
-let is_sha256 digest =
-  String.length digest = 64
-  && String.for_all (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false) digest
-
 let evidence_item item =
   let* fields = object_value "evidence item" item in
   let* sha256 = optional "sha256" (field fields "sha256") in
-  let* () = match sha256 with
-    | Some digest when not (is_sha256 digest) ->
+  let* () = match Option.map Agent_core_sha256.of_hex sha256 with
+    | Some (Error (_ : Agent_core_sha256.hex_error)) ->
       Error "sha256 must be a lowercase SHA-256 digest or null"
-    | Some _ | None -> Ok () in
+    | Some (Ok _) | None -> Ok () in
   let* uri = nonempty "evidence.uri" (field fields "uri") in
   Ok (`Assoc [ "uri", `String uri; "sha256", json_string sha256 ])
 

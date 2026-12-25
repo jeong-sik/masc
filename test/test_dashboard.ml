@@ -100,7 +100,7 @@ let damage_backlog config =
 let test_recovered_tasks () =
   with_workspace @@ fun config ->
   let module W = Lib.Workspace in
-  ignore (W.add_task config ~title:"preserved-task" ~priority:1 ~description:"recoverable");
+  ignore (Masc_test_deps.add_task config ~title:"preserved-task" ~priority:1 ~description:"recoverable");
   let version = (W.read_backlog config).version in
   damage_backlog config;
   let compact = Dashboard.generate_compact config in

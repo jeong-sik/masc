@@ -122,7 +122,7 @@ let test_mod_task_commits_only_prepared_input () =
   let module W = Masc.Workspace in
   ignore (W.init config ~agent_name:(Some agent_name));
   List.iter (fun title ->
-    ignore (W.add_task config ~title ~priority:1 ~description:""))
+    ignore (Masc_test_deps.add_task config ~title ~priority:1 ~description:""))
     ["raw"; "prepared"];
   let args id = `Assoc ["task_id", `String id; "action", `String "claim"] in
   let transition () =

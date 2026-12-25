@@ -210,7 +210,7 @@ let test_verify_title_names_the_verification () =
     let config = W.default_config base_path in
     ignore (W.init config ~agent_name:None);
     ignore
-      (W.add_task config ~title:"Ship the thing" ~priority:1 ~description:"");
+      (Masc_test_deps.add_task config ~title:"Ship the thing" ~priority:1 ~description:"");
     let task =
       match (W.read_backlog config).tasks with
       | [ task ] -> task
@@ -1156,7 +1156,7 @@ let test_invalid_reference_snapshot_rejects_hidden_payload () =
    than an arbitrary stimulus detached from the authoritative Task. *)
 let commit_rejection_for_delivery config ~producer ~verification_id ~reason ~authority =
   ignore (W.init config ~agent_name:(Some producer));
-  ignore (W.add_task config ~title:"deliver rejected submission" ~priority:1
+  ignore (Masc_test_deps.add_task config ~title:"deliver rejected submission" ~priority:1
     ~description:"route the current committed rejection to its producer");
   let backlog = match Workspace_backlog.read_backlog_r config with
     | Ok backlog -> backlog | Error detail -> Alcotest.fail detail in
@@ -1486,7 +1486,7 @@ let test_system_llm_agent_commits_without_a_keeper_verifier () =
           ensure_keeper_meta config "system-test-worker";
           ensure_producer_playground config "system-test-worker";
           ignore
-            (W.add_task
+            (Masc_test_deps.add_task
                config
                ~contract
                ~title:"system authority test"
@@ -1564,7 +1564,7 @@ let test_system_llm_agent_defers_invalid_contract_without_rejecting_task () =
           let config = W.default_config base_path in
           ignore (W.init config ~agent_name:(Some "contract-retry-worker"));
           ignore
-            (W.add_task
+            (Masc_test_deps.add_task
                config
                ~title:"invalid completion contract"
                ~priority:1
@@ -1775,7 +1775,7 @@ let test_system_llm_agent_uses_persisted_request_contract_snapshot () =
             }
           in
           ignore
-            (W.add_task
+            (Masc_test_deps.add_task
                config
                ~contract:original_contract
                ~title:"persisted contract snapshot"
@@ -2006,7 +2006,7 @@ let test_rejected_verdict_audit_preserves_reason () =
     let config = W.default_config base_path in
     ignore (W.init config ~agent_name:(Some "audit-producer"));
     ignore
-      (W.add_task
+      (Masc_test_deps.add_task
          config
          ~title:"preserve rejected verdict fact"
          ~priority:1
@@ -2107,7 +2107,7 @@ let test_verdict_audit_names_the_judging_runtime () =
     let config = W.default_config base_path in
     ignore (W.init config ~agent_name:(Some "runtime-producer"));
     ignore
-      (W.add_task
+      (Masc_test_deps.add_task
          config
          ~title:"name the judging runtime"
          ~priority:1
@@ -2237,7 +2237,7 @@ let test_raw_workspace_submission_notifies_once () =
         let config = W.default_config base_path in
         ignore (W.init config ~agent_name:(Some "raw-workspace-worker"));
         ignore
-          (W.add_task
+          (Masc_test_deps.add_task
              config
              ~title:"raw Workspace submission"
              ~priority:1
@@ -2315,7 +2315,7 @@ let with_pending_receipt_task f =
   with_scoped_hook Workspace_hooks.observe_task_fn (fun _ _ -> ()) @@ fun () ->
   let config = W.default_config base_path in
   ignore (W.init config ~agent_name:(Some "receipt-worker"));
-  ignore (W.add_task config ~title:"Submission commit receipt" ~priority:1
+  ignore (Masc_test_deps.add_task config ~title:"Submission commit receipt" ~priority:1
     ~description:"Preserve persisted evidence across transition failures");
   let accepted = function
     | Ok _ -> ()
@@ -2425,7 +2425,7 @@ let test_rejected_submission_captures_current_handoff_on_first_retry () =
     { summary; reason = None; next_step = None; failure_mode = None
     ; evidence_refs = [reference]
     ; updated_at = Some "2026-10-25T00:00:00Z"; updated_by = Some producer } in
-  ignore (W.add_task config ~title:"Independent artifact retry" ~priority:1
+  ignore (Masc_test_deps.add_task config ~title:"Independent artifact retry" ~priority:1
     ~description:"No Goal association is required for a Task submission");
   let accepted = function
     | Ok _ -> ()
@@ -2942,7 +2942,7 @@ let create_protocol_evidence_request ~sandbox_profile
   write_keeper_profile ~base_path ~keeper_name:"omega"
     ~sandbox_profile;
   ignore
-    (W.add_task
+    (Masc_test_deps.add_task
        config
        ~title:"Produce typed verification evidence"
        ~priority:1
@@ -4038,7 +4038,7 @@ let test_keeper_task_projection_never_exposes_snapshot_or_verdict_action () =
     let config = W.default_config base_path in
     ignore (W.init config ~agent_name:None);
     ignore
-      (W.add_task
+      (Masc_test_deps.add_task
          config
          ~title:"Produce one verifiable artifact"
          ~priority:1
@@ -4432,7 +4432,7 @@ let test_submit_with_unreadable_producer_meta_refuses_artifacts () =
       Fs_compat.mkdir_p (Filename.dirname toml_path);
       Fs_compat.save_file toml_path "[keeper\nsandbox_profile = \"microvm\"\n";
       ignore
-        (W.add_task config ~title:"Produce evidence" ~priority:1 ~description:"");
+        (Masc_test_deps.add_task config ~title:"Produce evidence" ~priority:1 ~description:"");
       let task =
         match (W.read_backlog config).tasks with
         | [ task ] -> task

@@ -6,9 +6,10 @@ defer_loading = true
 [[params]]
 name = "name"
 type = "string"
+min_length = 1
 description = """
-Optional keeper handle. When omitted, stop matching containers across the \
-active fleet."""
+Optional keeper handle; an empty one is refused. When omitted, stop matching \
+containers across the active fleet."""
 
 [[params]]
 name = "container_kind"

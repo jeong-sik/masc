@@ -39,7 +39,6 @@ type utility_view = {
   fusion_member : string option;
   utility_gate : string option;
   branches : switch_branch_view list;
-  utility_out_jacks : Patchbay_offered_jacks.out_jack_view list;
 }
 
 type cable_view = {
@@ -65,6 +64,23 @@ type cable_geometry =
 
 val cable_geometry_name : cable_geometry -> string
 
+type module_kind =
+  | Module_keeper
+  | Module_group
+  | Module_goal
+  | Module_tasks
+  | Module_verifier
+  | Module_fusion
+  | Module_board
+  | Module_schedule
+  | Module_addon
+  | Module_tool
+  | Module_utility
+  | Module_walk
+[@@deriving enumerate]
+
+val module_kind_name : module_kind -> string
+
 type bay_pin_view = {
   pin_id : string;
   pin_title : string;
@@ -73,7 +89,7 @@ type bay_pin_view = {
 
 type placed_module_view = {
   address : string;
-  module_kind : Graphql_patchbay_jack_parts.module_kind;
+  module_kind : module_kind;
   slot_index : int;
 }
 

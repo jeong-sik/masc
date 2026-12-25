@@ -158,9 +158,9 @@ type dataset =
           change, or a change in the server's own tools the rack offers.
           The Add-on declaration reconcile
           ({!Lane_addon_configuration_pass.reconcile_configuration}) sends it when a
-          package's declarations, the files the load refused, or the load's
-          completeness changed. A save through the server wakes the
-          reconcile; a hand edit waits for the next maintenance beat. *)
+          package's declarations changed, not when only the files the load
+          refused did. A save through the server wakes the reconcile; a hand
+          edit waits for the next maintenance beat. *)
 
 val event_type : string
 

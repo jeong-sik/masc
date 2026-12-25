@@ -557,7 +557,7 @@ let test_a_goal_filter_hears_the_moves_of_its_goals_tasks () =
   let open Yojson.Safe.Util in
   Alcotest.check json "Query.patchbay counts the withheld event with its reason"
     (Yojson.Safe.from_string
-       {|{"deliveredCount":1,"alreadyHeldCount":0,"undelivered":[{"reason":"GOAL_LINKS_UNREAD","count":1}],"waiting":{"rowCount":1}}|})
+       {|{"undelivered":[{"reason":"GOAL_LINKS_UNREAD","count":1}],"waiting":{"rowCount":1}}|})
     (member "passage" (List.assoc "c-goal-1" (queried_cables ~config)));
   let pending () = Option.is_some (Patchbay_task_input.head
       (Workspace_backlog.read_backlog config).Masc_domain.patchbay_task_inputs) in

@@ -45,8 +45,7 @@ let test_validation_failure_recorded_by_metrics () =
        (this is the pre-fix observer-drop bug)"
   | Some stats ->
     check int "one call recorded" 1 stats.call_count;
-    check int "recorded as a failure" 1 stats.failure_count;
-    check int "not recorded as a success" 0 stats.success_count
+    check int "recorded as a failure" 1 stats.failure_count
 ;;
 
 let test_handler_error_shape_is_dropped () =

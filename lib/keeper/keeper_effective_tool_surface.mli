@@ -23,11 +23,8 @@ type skill_load_reason =
 type t =
   { keeper_name : string
   ; runtime_id : string
-  ; official_client_kind : string
   ; tool_delivery : tool_delivery
   ; native_posture : Runtime_native_tools.posture option
-  ; masc_enabled : bool
-        (** Whether the turn gets any MASC tool; {!tools} says which. *)
   ; skill_names : string list option
         (** [None] means all; [Some []] means the profile explicitly selects none. *)
   ; tool_deny : string list
@@ -106,7 +103,6 @@ module For_testing : sig
     keeper_name:string ->
     runtime_id:string ->
     skills_left_out:string list ->
-    official_client_kind:string ->
     tool_delivery:tool_delivery ->
     native_posture:Runtime_native_tools.posture option ->
     tool_deny:string list ->
@@ -122,7 +118,6 @@ module For_testing : sig
     keeper_name:string ->
     runtime_id:string ->
     skills_left_out:string list ->
-    official_client_kind:string ->
     tool_delivery:tool_delivery ->
     native_posture:Runtime_native_tools.posture option ->
     tool_deny:string list ->

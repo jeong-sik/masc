@@ -108,7 +108,6 @@ let project
   Keeper_effective_tool_surface.For_testing.project
     ~keeper_name:"fixture"
     ~runtime_id:"fixture.runtime"
-    ~official_client_kind:"codex"
     ~tool_delivery:Keeper_effective_tool_surface.Tools_delivered
     ~native_posture:(Some native_posture)
     ~tool_deny:[]
@@ -513,7 +512,6 @@ let test_runtime_capability_suppression_is_explicit_and_empty () =
     Keeper_effective_tool_surface.For_testing.project
       ~keeper_name:"fixture"
       ~runtime_id:"fixture.runtime"
-      ~official_client_kind:"agent_core"
       ~tool_delivery:
         Keeper_effective_tool_surface.Tools_suppressed_runtime_unsupported
             ~tool_deny:[]
@@ -623,7 +621,6 @@ let test_masc_disabled_withholds_all_tools_and_skills () =
       Keeper_effective_tool_surface.For_testing.project_with_masc_tools
         ~masc_tools
         ~keeper_name:"person-keeper" ~runtime_id:"account.claude" ~skills_left_out:[]
-        ~official_client_kind:"agent_core"
         ~tool_delivery:Keeper_effective_tool_surface.Tools_delivered
         ~native_posture:None ~tool_deny:[]
         ~skill_names:None ~current_task_id:None
@@ -633,10 +630,8 @@ let test_masc_disabled_withholds_all_tools_and_skills () =
     | Error error -> fail (Keeper_effective_tool_surface.projection_error_to_string error)
   in
   let enabled_surface = project_with Keeper_masc_tools.Full in
-  check bool "masc_enabled=true marks masc_enabled true" true enabled_surface.masc_enabled;
   check bool "masc_enabled=true exposes tools" true (enabled_surface.tools <> []);
   let disabled_surface = project_with Keeper_masc_tools.No_tools in
-  check bool "masc_enabled=false marks masc_enabled false" false disabled_surface.masc_enabled;
   check (list string) "masc_enabled=false exposes zero tools" []
     (names disabled_surface);
   check int "masc_enabled=false emits zero instruction skills" 0

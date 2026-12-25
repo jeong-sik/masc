@@ -41,6 +41,22 @@ let recorded_keepers ~base_path =
          (Array.to_list names))
 ;;
 
+(* A path the operator said was gone may have a folder again. That is written, or
+   the volume would be free once more when the folder's disk is detached. *)
+let load_seen ~base_path ~keeper_name =
+  match Record.load ~base_path ~keeper_name with
+  | Error _ as unread -> unread
+  | Ok record ->
+    let seen = Record.origin_seen ~base_path record in
+    if seen <> record
+    then (
+      match Record.update ~base_path ~keeper_name (Record.origin_seen ~base_path) with
+      | Ok () -> ()
+      | Error detail ->
+        Log.Keeper.warn ~keeper_name "a workspace that is there again was not recorded: %s" detail);
+    Ok seen
+;;
+
 let standing_of_other ~base_path ~keeper_name ~volume path =
   match Record.at_path ~base_path path with
   | Record.No_folder | Record.This_folder -> Old.Folder_missing
@@ -76,7 +92,7 @@ let read ~run ~timeout_sec ~base_path ~image ~keeper_here =
     List.fold_right
       (fun keeper_name rest ->
          let* rest = rest in
-         let record = Record.load ~base_path ~keeper_name in
+         let record = load_seen ~base_path ~keeper_name in
          let+ old =
            of_keeper ~run ~timeout_sec ~base_path ~image ~keeper_here ~listed ~record keeper_name
          in
@@ -127,7 +143,7 @@ let find ~run ~timeout_sec ~base_path ~image ~keeper_here volume =
   | None -> Ok None
   | Some keeper_name ->
     let* listed = Probe.list_apple_volumes ~run ~timeout_sec in
-    let record = Record.load ~base_path ~keeper_name in
+    let record = load_seen ~base_path ~keeper_name in
     let+ old =
       of_keeper ~run ~timeout_sec ~base_path ~image ~keeper_here ~listed ~record keeper_name
     in
@@ -173,7 +189,7 @@ let log_outcome volume = function
   | Deleted -> Log.Keeper.info "the operator deleted old volume %s" volume
   | Held _ -> Log.Keeper.info "old volume %s was not deleted: something holds it" volume
   | Not_listed -> Log.Keeper.info "old volume %s was not deleted: it is not listed" volume
-  | Failed detail -> Log.Keeper.warn "old volume %s was not deleted: %s" volume detail
+  | Failed detail -> Log.Keeper.warn "deleting old volume %s failed: %s" volume detail
 ;;
 
 let is_older_build volume =

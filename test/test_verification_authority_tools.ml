@@ -98,10 +98,27 @@ let is_layout_probe_py =
     idx
 ;;
 
+(* What a fake endpoint answers its probe with, as a Python literal: this
+   server sends a command only to a shim that offers the Effect box. *)
+let python_probe =
+  Yojson.Safe.to_string
+    (`String
+       (Exec_ssh_protocol.render_probe
+          { name = "masc-exec-shim"
+          ; version = string_of_int Exec_ssh_protocol.protocol_version ^ ".0.0"
+          ; capabilities = [ Exec_ssh_protocol.effect_box_capability ]
+          ; release = None
+          ; boot_id = None
+          }))
+;;
+
 let ssh_script_for ~layout_body =
   Printf.sprintf
     {|#!/usr/bin/env python3
 import sys, json, base64
+if any(arg.endswith("--probe") for arg in sys.argv[1:]):
+    sys.stdout.write(%s)
+    sys.exit(0)
 prefix = sys.stdin.buffer.read(8)
 length = int.from_bytes(prefix, "big")
 frame = prefix + sys.stdin.buffer.read(length)
@@ -111,6 +128,7 @@ body = %s if %s else %s
 sys.stdout.write(body)
 sys.stderr.write(%s)
 |}
+    python_probe
     (Yojson.Safe.to_string (`String layout_body))
     is_layout_probe_py
     (Yojson.Safe.to_string (`String ssh_fixture_body))
@@ -1419,6 +1437,9 @@ let test_remote_surface_keeps_its_captured_destination () =
         shim_error=None; observed_syscalls=[] } in
     let script = Printf.sprintf {|#!/usr/bin/env python3
 import sys, json, base64
+if any(arg.endswith("--probe") for arg in sys.argv[1:]):
+    sys.stdout.write(%s)
+    sys.exit(0)
 prefix = sys.stdin.buffer.read(8)
 length = int.from_bytes(prefix, "big")
 request, _ = json.JSONDecoder().raw_decode(sys.stdin.buffer.read(length).decode())
@@ -1427,7 +1448,7 @@ with open(%s, 'a') as log:
     log.write(json.dumps({'ssh': sys.argv[1:], 'argv': argv, 'cwd': base64.b64decode(request['cwd']).decode()}) + '\n')
 sys.stdout.write('{"entries":[],"checkouts":[],"limit":null}' if %s else 'original endpoint content')
 sys.stderr.write(%s)
-|} (Yojson.Safe.to_string (`String log_path)) is_layout_probe_py (Yojson.Safe.to_string (`String trailer)) in
+|} python_probe (Yojson.Safe.to_string (`String log_path)) is_layout_probe_py (Yojson.Safe.to_string (`String trailer)) in
     with_surface ~ssh_script:script (fun config surface ->
       let get = function Ok value -> value | Error reason -> Alcotest.fail reason in
       let original_endpoint = Masc.Keeper_sandbox_ssh.resolve_endpoint
@@ -1487,6 +1508,9 @@ let test_keeper_endpoint_read_preserves_png_bytes () =
       {|#!/usr/bin/env python3
 import base64, json, sys
 
+if any(arg.endswith("--probe") for arg in sys.argv[1:]):
+    sys.stdout.write(%s)
+    sys.exit(0)
 stream = sys.stdin.buffer
 length = int.from_bytes(stream.read(8), "big")
 request, _ = json.JSONDecoder().raw_decode(stream.read(length).decode())
@@ -1497,6 +1521,7 @@ with open(%s, "rb") as image:
     sys.stdout.buffer.write(image.read(int(argv[-1])))
 sys.stderr.write(%s)
 |}
+      python_probe
       (Yojson.Safe.to_string (`String fixture))
       (Yojson.Safe.to_string (`String trailer)) in
   with_surface ~ssh_script (fun config surface ->

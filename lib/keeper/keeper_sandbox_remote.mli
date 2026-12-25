@@ -247,7 +247,8 @@ type dispatch_failure =
   | Transport_failed
       (** no readable trailer: the connection, the transport's exit, or a
           trailer this build cannot read; a version error names itself in
-          the detail *)
+          the detail. Also an [Effect] request {!runner} did not send because
+          the shim does not offer the Effect box *)
   | Shim_refused  (** the shim answered a [shim_error]: jail, config, box *)
   | Trailer_disagreement  (** transport status and trailer contradict *)
 
@@ -398,6 +399,9 @@ module Stdio_request : sig
     | Probe_unavailable of string
     | Interactive_unavailable of
         { major : Exec_ssh_protocol.major; capabilities : string list }
+    | Effect_box_unavailable of string
+        (** an [Effect] request to a shim that does not offer the Effect box,
+            or did not say; the text names the repair *)
 
   val prepare :
     ?mode:Exec_ssh_protocol.mode -> timeout_sec:float -> endpoint ->
@@ -477,6 +481,7 @@ module Stdio_request : sig
   (** Holds this endpoint's shared session lease through callback completion
       and its carrier cleanup. Requires a decoded V3 probe with the exact
       interactive-stdin capability; a failed probe never assumes a version.
+      An [Effect] request also requires the shim to offer the Effect box.
       The launch environment is a fresh copy of the prepared snapshot. *)
 
   type completion =
@@ -521,7 +526,13 @@ val runner :
     [Observe] or [Guest_local] only for an endpoint {!observe_supported}
     answered yes for. Docker accepts only [Observe], even when called without
     an explicit mode. This Keeper microVM runner rejects [Guest_local] before sending a request;
-    [Effect] and [Observe] retain their existing behavior. OpenSSH and guest requests use the Keeper workspace as
+    [Effect] and [Observe] retain their existing behavior.
+
+    An [Effect] request is sent only to a shim whose probe offers
+    [effect_box]. A shim without it, or one that did not answer its probe, gets
+    nothing: the call ends [Transport_failed] with [Request_not_sent]. A shim
+    that last answered without the box is probed again on each call, so a
+    replaced shim is used without a restart. OpenSSH and guest requests use the Keeper workspace as
     both request root and default cwd; Docker uses its already-resolved workdir.
     The local wall-clock budget includes the
     endpoint connect timeout and a bounded drain grace in addition to the

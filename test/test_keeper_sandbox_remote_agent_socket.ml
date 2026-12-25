@@ -112,6 +112,9 @@ type proxy_mode =
       }
       (* the first [answered_first] connections are [Relay_all], the next
          [silent_connections] get no word at all, the rest are [Relay_all] *)
+  | After_the_probe of proxy_mode
+      (* connection 0 carries the runner's probe and is [Relay_all]; the
+         request after it gets the given mode *)
 
 let send_forged_hello client =
   Eio.Flow.copy_string (Relay.encode (Relay.Hello (forged_hello ()))) client
@@ -140,7 +143,7 @@ let relay_answers upstream client =
 
 let drop_answers upstream _client = drain upstream
 
-let serve ~net ~agent_socket mode index client =
+let rec serve ~net ~agent_socket mode index client =
   match mode with
   | Relay_all -> relay ~net ~agent_socket ~answers:relay_answers client
   | Drop_answers -> relay ~net ~agent_socket ~answers:drop_answers client
@@ -151,6 +154,8 @@ let serve ~net ~agent_socket mode index client =
     if answered_first <= index && index < answered_first + silent_connections
     then drain client
     else relay ~net ~agent_socket ~answers:relay_answers client
+  | After_the_probe mode ->
+    serve ~net ~agent_socket (if index = 0 then Relay_all else mode) index client
 
 (* Each connection is closed when its handler returns. *)
 let proxy ~sw ~net ~agent_socket ~mode socket =
@@ -315,7 +320,8 @@ let test_a_late_hello_leaves_the_request_its_budget () =
 (* No answer reaches the host, so its own budget (connect + T + 4 s) ends the
    request: a stalled lane, not a payload timeout. *)
 let test_a_request_with_no_answer_ends_at_the_host_budget () =
-  with_proxy ~mode:Drop_answers ~connect_timeout_sec:1
+  need_effect_box ();
+  with_proxy ~mode:(After_the_probe Drop_answers) ~connect_timeout_sec:1
   @@ fun session ->
   match run_request ~timeout_sec:1.0 session.endpoint [ "true" ] with
   | ( Masc_exec.Sandbox_target.Transport_failed
@@ -327,7 +333,8 @@ let test_a_request_with_no_answer_ends_at_the_host_budget () =
 (* The connection ends after the request started going out and before an
    exit chunk. The request may have started, so it is not "not sent". *)
 let test_a_connection_cut_after_the_request_is_a_transport_failure () =
-  with_proxy ~mode:Close_after_request
+  need_effect_box ();
+  with_proxy ~mode:(After_the_probe Close_after_request)
   @@ fun session ->
   match run_request session.endpoint [ "true" ] with
   | ( Masc_exec.Sandbox_target.Transport_failed

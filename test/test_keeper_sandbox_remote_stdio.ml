@@ -41,10 +41,11 @@ let carrier dir mode binary args =
   if not probe then (
     save (Filename.concat dir "carrier.pid") (string_of_int (Unix.getpid ()));
     save (Filename.concat dir "carrier.cwd") (Sys.getcwd ()));
-  if probe && List.mem mode ["disabled"; "v2"; "broken"] then (
+  if probe && List.mem mode ["disabled"; "v2"; "broken"; "boxless"] then (
     print_endline (match mode with
       | "disabled" -> {|{"name":"masc-exec-shim","version":"3.0.0","capabilities":[]}|}
       | "v2" -> {|{"name":"masc-exec-shim","version":"2.4.1","capabilities":["interactive_stdin"]}|}
+      | "boxless" -> {|{"name":"masc-exec-shim","version":"3.0.0","capabilities":["interactive_stdin"]}|}
       | _ -> "not a probe"); exit 0);
   if not probe && List.mem mode ["wrong-major"; "wrong-mode"] then (
     let header = really_input_string stdin 8 in
@@ -140,7 +141,7 @@ let test_prepare_refusals_do_not_probe () =
     | Error (Request.Invalid_request _) -> ()
     | Error (Request.Docker_unavailable
         | Request.Mode_unavailable _ | Request.Probe_unavailable _
-        | Request.Interactive_unavailable _) | Ok _ ->
+        | Request.Interactive_unavailable _ | Request.Effect_box_unavailable _) | Ok _ ->
       fail "invalid timeout was not refused before effects")
     [0.0; -1.0; infinity; nan];
   let guest = Remote.of_agent_socket ~base_path:fixture.dir ~keeper_name:"guest"
@@ -184,7 +185,8 @@ let test_probe_refusals_precede_dispatch () =
     (match result with
      | Error (Stdio.Refused (Request.Interactive_unavailable _ | Request.Probe_unavailable _)) -> ()
      | Error (Stdio.Refused (Request.Docker_unavailable
-          | Request.Mode_unavailable _ | Request.Invalid_request _)
+          | Request.Mode_unavailable _ | Request.Invalid_request _
+          | Request.Effect_box_unavailable _)
          | Stdio.Dispatch_declined _ | Stdio.Process_unavailable _ | Stdio.Runtime_unavailable _
          | Stdio.Guest_unavailable _ | Stdio.Host_timeout)
      | Ok _ -> fail "peer capability/probe refusal was lost");
@@ -193,6 +195,22 @@ let test_probe_refusals_precede_dispatch () =
     check bool "one unsent observation" true
       (!receipts = [Remote.Execution_unavailable Remote.Request_not_sent]))
     ["disabled"; "v2"; "broken"]
+
+(* The shim can hold a session but would run its command unboxed. It is asked
+   twice because the first answer could be from before a repair. *)
+let test_a_shim_without_the_effect_box_gets_no_session () =
+  with_fixture ~mode:"boxless" @@ fun fixture -> with_runtime @@ fun _ ->
+  let prepared = prepare fixture ["/bin/true"] in
+  let dispatches = ref 0 in
+  let result = invoke prepared ~on_dispatch:(fun () -> incr dispatches; Ok ())
+      (fun ~input:_ ~output:_ -> fail "a session opened without the Effect box") in
+  (match result with
+   | Error (Stdio.Refused (Request.Effect_box_unavailable reason)) ->
+     check bool "the refusal is named" true
+       (String.starts_with ~prefix:"microvm_remote_effect_box_missing:" reason)
+   | Error _ | Ok _ -> fail "the missing Effect box was not the refusal");
+  check int "dispatch hook did not run" 0 !dispatches;
+  check (list string) "only probes ran" ["probe"; "probe"] (log fixture)
 
 let test_dispatch_decline_sends_no_request () =
   with_fixture @@ fun fixture -> with_runtime @@ fun _ ->
@@ -448,7 +466,7 @@ let test_guest_mcp_uses_socket_without_process_runtime () =
     match Relay.request_kind_of_byte (read_exact peer 1).[0] with
     | Some Relay.Probe ->
       incr probes;
-      send (Relay.Stdout {|{"name":"masc-exec-shim","version":"3.0.0","capabilities":["interactive_stdin","request_acceptance_frame"]}|});
+      send (Relay.Stdout {|{"name":"masc-exec-shim","version":"3.0.0","capabilities":["interactive_stdin","request_acceptance_frame","effect_box"]}|});
       send (Relay.Exit (Relay.Exited 0))
     | Some Relay.Interactive_run ->
       check bool "owner admitted before payload frame" true !admitted;
@@ -545,6 +563,8 @@ let () =
       ["session",
        [test_case "pure preparation refuses before probe" `Quick test_prepare_refusals_do_not_probe;
         test_case "probe and capability refusals precede dispatch" `Quick test_probe_refusals_precede_dispatch;
+        test_case "a shim without the Effect box gets no session" `Quick
+          test_a_shim_without_the_effect_box_gets_no_session;
         test_case "typed dispatch decline sends no request" `Quick test_dispatch_decline_sends_no_request;
         test_case "dispatch hook cannot redirect carrier cwd" `Quick test_dispatch_hook_cannot_redirect_carrier_cwd;
         test_case "actual shim MCP preserves two full results" `Quick test_actual_shim_mcp_retains_full_results;

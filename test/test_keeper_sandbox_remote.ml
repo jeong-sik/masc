@@ -77,6 +77,11 @@ let stub_main () =
        (fun arg -> String.equal arg "--probe" || String.equal arg "masc-exec-shim --probe")
        args
   then (
+    (* "probe-plain" and "probe-v2" are shims from before the Effect box. *)
+    let box =
+      if List.mem mode [ "probe-plain"; "probe-v2" ] then []
+      else [ Exec_ssh_protocol.effect_box_capability ]
+    in
     let capabilities =
       if List.mem mode ["accept-large-observe"; "accept-large-refusal"] then
         [Exec_ssh_protocol.interactive_stdin_capability;
@@ -98,7 +103,7 @@ let stub_main () =
       (Exec_ssh_protocol.render_probe
          { name = "masc-exec-shim"
            ; version = string_of_int major ^ ".0.0"
-           ; capabilities
+           ; capabilities = capabilities @ box
            ; release = None
            ; boot_id = None
            });
@@ -912,30 +917,81 @@ let test_the_outdated_shim_warning_names_the_microvm_repair () =
       (contains "masc-exec-ssh-bootstrap" entry.message)
 ;;
 
-(* A shim one release behind speaks v2. The runner reads that from the
-   probe before its first dispatch and frames every request to that
-   endpoint in v2 -- no mode field -- so an upgrade of the server alone
-   does not stop a single tool_execute; and a box can only be asked of a
-   shim that speaks v3, which the endpoint's probe also says. *)
-let test_a_v2_shim_is_spoken_to_in_v2 () =
+(* A shim that speaks v2 is from before the Effect box: it would run a
+   command inside reach of the other Keepers on the host. The probe says so,
+   and the server sends it neither an Effect command nor an observation. *)
+let test_a_v2_shim_gets_no_command () =
   with_eio @@ fun () ->
   let base_path = temp_dir () in
   let cli, frame_path = make_stub ~dir:base_path ~mode:"probe-v2" in
   let state = make_state ~base_path ~cli in
   let runner = Keeper_sandbox_remote.runner ~timeout_sec:2.0 state in
-  let status, stdout, _ = run_request runner ~cwd:None () in
-  check status_testable "the v2 shim's answer is read" (Unix.WEXITED 3) status;
-  check string "stdout" "guest-out" stdout;
-  (match Exec_ssh_protocol.decode_request (read_file frame_path) with
-   | Error error -> fail error
-   | Ok (request, _) ->
-     check int "framed in the shim's major" 2 (Exec_ssh_protocol.int_of_major request.v);
-     check string "and therefore unboxed" "effect" (Exec_ssh_protocol.mode_to_string request.mode));
+  let status, _, stderr = run_request runner ~cwd:None () in
+  check status_testable "an Effect command is refused" (Unix.WEXITED 1) status;
+  check bool "because the box is missing" true
+    (contains "microvm_remote_effect_box_missing:" stderr);
+  check bool "and was not sent" false (Sys.file_exists frame_path);
   check bool "no box from a v2 shim" false (Keeper_sandbox_remote.observe_supported state);
   let boxed = Keeper_sandbox_remote.runner ~mode:Exec_ssh_protocol.Observe ~timeout_sec:2.0 state in
   let status, _, stderr = run_request boxed ~cwd:None () in
   check status_testable "asking a v2 shim for a box is refused before the wire" (Unix.WEXITED 1) status;
   check bool "by name" true (contains "remote_ssh_version_error" stderr)
+;;
+
+(* What the shim answers its probe with decides whether an Effect command is
+   sent, and is asked again on every call until it offers the box: replacing
+   the shim is enough, without a server restart. *)
+let test_an_effect_command_waits_for_a_shim_with_the_box () =
+  with_eio @@ fun () ->
+  let base_path = temp_dir () in
+  let stub, frame_path = make_stub ~dir:base_path ~mode:"exit3" in
+  let answer_path = Filename.concat base_path "probe-answer.json" in
+  let cli = Filename.concat base_path "replaced-shim" in
+  save cli
+    (Printf.sprintf
+       "#!/bin/sh\ncase \"$*\" in\n  *--probe*) exec cat %s ;;\n  *) exec %s \"$@\" ;;\nesac\n"
+       (shell_quote answer_path) (shell_quote stub));
+  Unix.chmod cli 0o700;
+  let install capabilities =
+    save answer_path
+      (Exec_ssh_protocol.render_probe
+         { name = "masc-exec-shim"
+         ; version = string_of_int Exec_ssh_protocol.protocol_version ^ ".0.0"
+         ; capabilities
+         ; release = Some "0.83.17"
+         ; boot_id = None
+         })
+  in
+  let receipts = ref [] in
+  let runner mode =
+    Keeper_sandbox_remote.runner ~mode
+      ~on_receipt:(fun receipt -> receipts := receipt :: !receipts)
+      ~timeout_sec:2.0 (make_state ~base_path ~cli)
+  in
+  let effect_runner = runner Exec_ssh_protocol.Effect in
+  let refused label code =
+    receipts := [];
+    let status, _, stderr = run_request effect_runner ~cwd:None () in
+    check status_testable (label ^ ": refused") (Unix.WEXITED 1) status;
+    check bool (label ^ ": " ^ stderr) true (String.starts_with ~prefix:code stderr);
+    check bool (label ^ ": nothing was sent") false (Sys.file_exists frame_path);
+    check bool (label ^ ": and the call says so") true
+      (!receipts
+       = [ Keeper_sandbox_remote.Execution_unavailable Keeper_sandbox_remote.Request_not_sent ]);
+    stderr
+  in
+  let (_ : string) = refused "no answer" "microvm_remote_transport_error:" in
+  install [ Exec_ssh_protocol.observe_capability ];
+  let stderr = refused "an answer without the box" "microvm_remote_effect_box_missing:" in
+  check bool "it names the file to replace" true
+    (contains (Config_dir_resolver.microvm_shim_dir ~base_path) stderr);
+  let status, _, _ = run_request (runner Exec_ssh_protocol.Observe) ~cwd:None () in
+  check status_testable "an observation has its own box and still runs" (Unix.WEXITED 3) status;
+  Sys.remove frame_path;
+  install [ Exec_ssh_protocol.observe_capability; Exec_ssh_protocol.effect_box_capability ];
+  let status, stdout, _ = run_request effect_runner ~cwd:None () in
+  check status_testable "the same runner works once the shim is replaced" (Unix.WEXITED 3) status;
+  check string "stdout" "guest-out" stdout
 ;;
 
 (* The lane report is the last dispatch's own branch and the
@@ -2264,8 +2320,9 @@ let () =
               test_unattached_lanes_name_who_acts_by_profile
           ; test_case "observe support is what the shim advertises" `Quick
               test_observe_support_is_what_the_shim_advertises
-          ; test_case "a v2 shim is spoken to in v2" `Quick
-              test_a_v2_shim_is_spoken_to_in_v2
+          ; test_case "a v2 shim gets no command" `Quick test_a_v2_shim_gets_no_command
+          ; test_case "an effect command waits for a shim with the box" `Quick
+              test_an_effect_command_waits_for_a_shim_with_the_box
           ; test_case "the lane report is what the last dispatch said" `Quick
               test_the_lane_report_is_what_the_last_dispatch_said
           ; test_case "the lane status names who acts" `Quick

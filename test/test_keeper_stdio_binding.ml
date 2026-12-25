@@ -116,7 +116,7 @@ let test_strict_retained_shape_and_real_budget_boundary () =
     match Request.prepare ~timeout_sec:1. endpoint ~argv ~env:[||] ~cwd:None with
     | Error (Request.Invalid_request _) -> ()
     | Error (Request.Docker_unavailable | Request.Mode_unavailable _ | Request.Probe_unavailable _
-        | Request.Interactive_unavailable _) | Ok _ ->
+        | Request.Interactive_unavailable _ | Request.Effect_box_unavailable _) | Ok _ ->
       fail "invalid actual host or guest connection budget was prepared")
     [guest ~connect:0 base; process ~connect:(-10) base]
 

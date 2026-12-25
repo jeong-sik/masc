@@ -259,6 +259,17 @@ let save path content =
 let stub_main () =
   let frame_path = Sys.argv.(2) in
   let mode = if Array.length Sys.argv > 3 then Sys.argv.(3) else "ok" in
+  if Array.exists (String.ends_with ~suffix:"--probe") Sys.argv
+  then (
+    write_all Unix.stdout
+      (Exec_ssh_protocol.render_probe
+         { name = "masc-exec-shim"
+         ; version = string_of_int Exec_ssh_protocol.protocol_version ^ ".0.0"
+         ; capabilities = [ Exec_ssh_protocol.effect_box_capability ]
+         ; release = None
+         ; boot_id = None
+         });
+    exit 0);
   let header = read_exact Unix.stdin 8 in
   let body_len = Bytes.get_int64_be (Bytes.unsafe_of_string header) 0 |> Int64.to_int in
   let frame = header ^ read_exact Unix.stdin body_len in

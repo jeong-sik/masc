@@ -482,7 +482,8 @@ let fake_shim_probe =
   Exec_ssh_protocol.render_probe
     { name = "masc-exec-shim"
     ; version = string_of_int Exec_ssh_protocol.protocol_version ^ ".0.0"
-    ; capabilities = [ Exec_ssh_protocol.observe_capability ]
+    ; capabilities =
+        [ Exec_ssh_protocol.observe_capability; Exec_ssh_protocol.effect_box_capability ]
     ; release = None
     ; boot_id = None
     }
@@ -1397,15 +1398,15 @@ let remote_reader_with_allowed_paths ~allowed_paths =
 (* The shim's stdin is the framed request; keep it so the test can read the
    argv the endpoint was asked to run. The runner holds stdin open until the
    child exits, so the frame is read by its own length -- an 8-byte big-endian
-   prefix L, then L bytes -- never to EOF. The probe that precedes each
-   dispatch runs this same script; it keeps nothing, or it would overwrite
-   the frame. *)
+   prefix L, then L bytes -- never to EOF. The probe that precedes the first
+   dispatch runs this same script; it answers as a shim and keeps nothing, or
+   it would overwrite the frame. *)
 let fake_ssh_recording_script ~frame_path =
   let quoted suffix = Filename.quote (frame_path ^ suffix) in
   Printf.sprintf
     {|#!/bin/sh
 case "$*" in
-  *--probe*) ;;
+  *--probe*) printf '%%s' '%s'; exit 0 ;;
   *)
     dd bs=1 count=8 of=%s 2>/dev/null
     len=0
@@ -1419,6 +1420,7 @@ printf 'remote-file-content'
 printf '%%s' '%s' >&2
 exit 0
 |}
+    fake_shim_probe
     (quoted ".len") (quoted ".len") (quoted ".body") (quoted ".len") (quoted ".body")
     (Filename.quote frame_path)
     (Exec_ssh_protocol.render_trailer
@@ -1584,7 +1586,7 @@ let test_failed_endpoint_preflight_keeps_original_error_and_tree_refusal () =
     Exec_ssh_protocol.render_probe
       { name = "masc-exec-shim"
       ; version = string_of_int Exec_ssh_protocol.protocol_version ^ ".0.0"
-      ; capabilities = []
+      ; capabilities = [ Exec_ssh_protocol.effect_box_capability ]
       ; release = None
       ; boot_id = None
       }

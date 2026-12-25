@@ -1372,11 +1372,10 @@ let test_screens_execute_on_the_pool () =
             lifecycle { ... on TaskClaimed { assignee { name } assigneeName } }
           } } } }|}
     ; {|{ dashboardShell { status { project } counts { tasks keepers } }
-          hostDisk { mascRoot }
+          hostDisk { status }
           planning { ... on PlanningSnapshot { taskBacklog { claimed done } goals { title } } }
           keeperGroups { ... on KeeperGroupsSnapshot { configuredKeeperNames } }
           verificationRuns { ... on VerificationRunsSnapshot { runs { verificationId } } }
-          goalVerificationRuns { rows { __typename } }
           verificationRocq { status }
           mcpClients { clients { name keeper { name } } }
           keeperToolApprovals { approvalId }

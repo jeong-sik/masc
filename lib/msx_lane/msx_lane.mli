@@ -20,12 +20,12 @@ module Screen_change : module type of Screen_change
 type key = Msx.key
 
 val key_of_string : string -> (key, string) result
-(** Names a caller may send: [up down left right space esc return
-    trigger_a trigger_b f1 f2 f3 f4 f5], or one printable character. The
+(** Reads a name {!key_to_string} writes, in either case, and also [escape]
+    and [enter]. Any other name is refused with the names there are. A
     character's place in the matrix is checked when it is pressed. *)
 
 val key_to_string : key -> string
-(** Canonical ledger spelling; inverse of {!key_of_string} for named keys. *)
+(** The spelling the ledger keeps. *)
 
 val display_mode_to_string : Msx.display_mode -> string
 (** The canonical wire spelling of a display mode, for JSON renderers that

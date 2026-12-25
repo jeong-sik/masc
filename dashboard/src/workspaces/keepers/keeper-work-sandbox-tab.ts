@@ -46,7 +46,9 @@ import { fetchKeeperToolCallsApi, fetchKeeperToolStatsApi } from './keeper-turn-
 import type { KeeperOwnership, KeeperRetainedProjection, KeeperToolCallEntry, KeeperToolSource } from './types'
 import { ROUTE, keeperPath } from '../../routes/paths'
 import { openScreenLabel } from '../../routes/screen-name'
+import { configChoiceWord } from '../../lib/config-choice-words'
 import { isImeComposing } from '../../lib/keyboard'
+import { probeKindWord } from '../infra/sandboxes-words'
 
 export interface KeeperWorkSandboxTabProps {
   readonly keeperName: string
@@ -134,10 +136,10 @@ function KeeperWorkSandboxView(props: KeeperWorkSandboxTabProps) {
     <div className="kp-scroll-pane" data-keeper-tab="work-sandbox">
       <${KeeperForks} keeper=${keeperName} ownership=${ownership} />
       <div className="kp-grid-2">
-        <!-- Linked Tasks -->
+        <!-- Tasks this Keeper holds -->
         <section className="kp-card" aria-label="연결된 작업">
           <div className="kp-card-head">
-            <h3>Linked Tasks (${observedCount(tasksRead.received, tasks?.tasks.length, limited)})</h3>
+            <h3>연결된 작업 (${observedCount(tasksRead.received, tasks?.tasks.length, limited)})</h3>
             ${canReadMember && html`
               <button type="button" className="btn-ghost" onClick=${() => props.onNavigate(ROUTE.workTasks)}>
                 ${openScreenLabel(ROUTE.workTasks)} →
@@ -174,7 +176,7 @@ function KeeperWorkSandboxView(props: KeeperWorkSandboxTabProps) {
         <!-- Keeper Sandbox Status -->
         <section className="kp-card" aria-label="Keeper 샌드박스 상태">
           <div className="kp-card-head">
-            <h3>Sandbox Status</h3>
+            <h3>샌드박스 상태</h3>
             ${!adminLocked && html`
               <div className="kp-pill-row">
                 <button
@@ -213,19 +215,18 @@ function KeeperWorkSandboxView(props: KeeperWorkSandboxTabProps) {
                   : sandbox ? html`
                       <div className="kp-grid-2">
                         <div className="kp-kv-box">
-                          <span className="kp-kv-k">Backend</span>
-                          <span className="kp-kv-v">${sandbox.backend}</span>
+                          <span className="kp-kv-k">실행 환경</span>
+                          <span className="kp-kv-v">${configChoiceWord('keeper.sandbox_profile', sandbox.backend)}</span>
                         </div>
                         <div className="kp-kv-box">
-                          <span className="kp-kv-k">Probe State</span>
-                          <span className="kp-kv-v">${sandbox.probe_kind}</span>
+                          <span className="kp-kv-k">측정</span>
+                          <span className="kp-kv-v">${probeKindWord(sandbox.probe_kind)}</span>
                         </div>
                       </div>
                       <${SandboxToolUsage} observation=${sandbox.toolMetrics} />
                       <details className="ap-disclosure kst-sandbox-details" data-testid="keeper-sandbox-details-disclosure">
                         <summary className="ap-disclosure-trigger">
                           <span>샌드박스 세부 동작</span>
-                          <span className="mono kst-host-logs-hint">${sandbox.backend} · ${sandbox.probe_kind}</span>
                         </summary>
                         <div className="ap-disclosure-body">
                           <div className="kp-pill-row">
@@ -233,7 +234,7 @@ function KeeperWorkSandboxView(props: KeeperWorkSandboxTabProps) {
                               type="button"
                               className="btn-ghost"
                               onClick=${() => props.onInspect({
-                                title: `Sandbox · ${keeperName}`,
+                                title: `샌드박스 · ${keeperName}`,
                                 subtitle: sandbox.backend,
                                 kind: 'sandbox',
                                 data: sandbox.summary,
@@ -351,7 +352,7 @@ function KeeperLocalWork(props: Pick<KeeperWorkSandboxTabProps, 'keeperName' | '
       <!-- Operator-Note Editor -->
       <section className="kp-card" aria-label="운영자 노트 편집기">
         <div className="kp-card-head">
-          <h3 title=${`${noteBytes} B`}>Operator Note</h3>
+          <h3 title=${`${noteBytes} B`}>운영자 노트</h3>
           <div className="kp-pill-row">
             ${noteRead.received && html`
               <span
@@ -403,20 +404,20 @@ function KeeperLocalWork(props: Pick<KeeperWorkSandboxTabProps, 'keeperName' | '
       <!-- Tool Stats 24h Summary -->
       <section className="kp-card" aria-label="도구 호출 통계">
         <div className="kp-card-head">
-          <h3>Tool Stats (24h · ${observedCount(statsRead.received, toolStats?.total_entries, statsLimited)} calls)</h3>
+          <h3>도구 호출 통계 (24시간 · ${observedCount(statsRead.received, toolStats?.total_entries, statsLimited)}번)</h3>
         </div>
         <${KeeperReadNotice} label="도구 호출 통계" read=${statsRead} />
         <${RetainedNotice} observation=${toolStats?.retained} />
         ${statsWarning && html`<p className="kp-roster-sub" role="status">${statsWarning}</p>`}
-        ${statsRead.received && !statsLimited && toolStats?.tools.length === 0 && html`<div className="kp-empty">24h 도구 통계 없음</div>`}
+        ${statsRead.received && !statsLimited && toolStats?.tools.length === 0 && html`<div className="kp-empty">24시간 동안 부른 도구가 없습니다</div>`}
         ${toolStats && toolStats.tools.length > 0 && html`
               <div className="kp-grid-4">
                 ${toolStats.tools.slice(0, 8).map((st) => html`
                   <div key=${st.name} className="kp-kv-box">
                     <span className="kp-kv-k kst-tool-stat-key" title=${st.name}>${st.name}</span>
-                    <span className="kp-kv-v">${st.call_count} calls</span>
+                    <span className="kp-kv-v">${st.call_count}번</span>
                     <span className="kp-roster-sub">
-                      ok ${st.success_count} · fail ${st.failure_count} · p95 ${Math.round(st.p95_duration_ms)}ms
+                      성공 ${st.success_count} · 실패 ${st.failure_count} · p95 ${Math.round(st.p95_duration_ms)}ms
                     </span>
                   </div>
                 `)}
@@ -428,7 +429,7 @@ function KeeperLocalWork(props: Pick<KeeperWorkSandboxTabProps, 'keeperName' | '
         ? html`
             <section className="kp-card" aria-label="도구 호출 내역">
               <div className="kp-card-head">
-                <h3>Tool Calls</h3>
+                <h3>도구 호출 내역</h3>
               </div>
               <div className="kp-empty" data-testid="keeper-tool-calls-admin-locked" role="status">
                 도구 호출 상세 내역 조회는 관리자 전용입니다.
@@ -465,11 +466,11 @@ function KeeperLocalToolCalls(props: Pick<KeeperWorkSandboxTabProps, 'keeperName
   const { data: toolCalls } = callsRead
 
   const toolCallColumns = useMemo<readonly DataTableColumn<KeeperToolCallEntry>[]>(() => [
-    { id: 'tool', header: 'Tool', width: '16rem', accessor: (r) => r.tool, sortable: true },
-    { id: 'kind', header: 'Kind', width: '5.5rem', accessor: (r) => r.record_kind },
+    { id: 'tool', header: '도구', width: '16rem', accessor: (r) => r.tool, sortable: true },
+    { id: 'kind', header: '종류', width: '5.5rem', accessor: (r) => r.record_kind },
     {
       id: 'outcome',
-      header: 'Outcome',
+      header: '결과',
       width: '7rem',
       cell: (r) => html`
         <span className="kp-pill" data-tone=${recordedToolOutcomeTone(r.outcome)}>
@@ -479,13 +480,13 @@ function KeeperLocalToolCalls(props: Pick<KeeperWorkSandboxTabProps, 'keeperName
     },
     {
       id: 'duration',
-      header: 'Duration (ms)',
+      header: '걸린 시간 (ms)',
       width: '8rem',
       accessor: (r) => Math.round(r.duration_ms),
       numeric: true,
       sortable: true,
     },
-    { id: 'turn', header: 'Turn', width: '4.5rem', accessor: (r) => r.turn ?? null, numeric: true },
+    { id: 'turn', header: '턴', width: '4.5rem', accessor: (r) => r.turn ?? null, numeric: true },
   ], [])
 
   const callsWarning = toolSourceWarning(toolCalls)
@@ -495,7 +496,7 @@ function KeeperLocalToolCalls(props: Pick<KeeperWorkSandboxTabProps, 'keeperName
     <!-- Paginated Virtualized Tool Calls -->
     <section className="kp-card" aria-label="도구 호출 내역">
       <div className="kp-card-head">
-        <h3>Tool Calls (${observedCount(callsRead.received, toolCalls?.count, callsLimited)})</h3>
+        <h3>도구 호출 내역 (${observedCount(callsRead.received, toolCalls?.count, callsLimited)})</h3>
         <div className="kp-pill-row">
           <button
             type="button"

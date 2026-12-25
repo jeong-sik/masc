@@ -641,7 +641,7 @@ export function KeeperSandboxTerminal(props: KeeperSandboxTerminalProps) {
             <span className="kst-status-dot" aria-hidden="true" />
             <span>${statusMeta.label}</span>
           </span>
-          <h3 className="kst-title">Live Sandbox Terminal</h3>
+          <h3 className="kst-title">실시간 출력</h3>
           ${effectiveBackend && html`
             <span className="kst-badge mono" data-testid="kst-backend-badge">sandbox: ${effectiveBackend}</span>
           `}
@@ -796,10 +796,10 @@ export function KeeperSandboxTerminal(props: KeeperSandboxTerminalProps) {
                   ${termState.lines.length > 0
                     ? '현재 필터와 일치하는 출력 줄이 없습니다.'
                     : termState.noTask
-                      ? '실행 중인 명령이 없습니다. 지난 기록은 아래 Tool Calls에 있습니다.'
+                      ? '실행 중인 명령이 없습니다. 지난 기록은 아래 「도구 호출 내역」에 있습니다.'
                       : connStatus === 'connecting'
                         ? '실시간 샌드박스 출력 스트림에 연결 중…'
-                        : '실시간 출력이 없습니다. 지난 기록은 아래 Tool Calls에 있습니다.'}
+                        : '실시간 출력이 없습니다. 지난 기록은 아래 「도구 호출 내역」에 있습니다.'}
                 </div>
               `
             : filteredLines.map((line) => {

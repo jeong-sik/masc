@@ -525,35 +525,6 @@ export type WorldClaimProvenance =
   | ({ readonly kind: 'proposed_by' } & WorldClaimProposal)
   | { readonly kind: 'proposed_by_keepers'; readonly proposals: readonly WorldClaimProposal[] }
 
-function decodeWorldClaimProposal(raw: unknown): WorldClaimProposal | null {
-  if (!isRecord(raw)) return null
-  const keeperId = asNonEmptyString(raw.keeper_id)
-  return keeperId ? { keeperId, sourceFactIds: asNonBlankStrings(raw.source_fact_ids) } : null
-}
-
-function decodeWorldClaimProvenance(raw: unknown): WorldClaimProvenance | null {
-  if (!isRecord(raw)) return null
-  switch (raw.kind) {
-    case 'proposed_by': {
-      const proposal = decodeWorldClaimProposal(raw)
-      return proposal ? { kind: raw.kind, ...proposal } : null
-    }
-    case 'proposed_by_keepers': {
-      if (!Array.isArray(raw.proposals)) return null
-      const proposals = raw.proposals.map(decodeWorldClaimProposal)
-      if (proposals.length < 2) return null
-      const decoded: WorldClaimProposal[] = []
-      for (const proposal of proposals) {
-        if (proposal === null) return null
-        decoded.push(proposal)
-      }
-      return { kind: raw.kind, proposals: decoded }
-    }
-    default:
-      return null
-  }
-}
-
 export interface WorldClaimRow {
   readonly claimId: string
   readonly claim: string
@@ -610,10 +581,7 @@ export interface WorldMvccSummary {
 export interface WorldMemoryViewModel {
   readonly ledgerState: 'available' | 'missing'
   readonly claimsCount: number
-  readonly factsCount: number
-  readonly classifiedCount: number | null
   readonly conflictsCount: number
-  readonly excludedCount: number
   readonly worldMvcc: WorldMvccSummary | null
   readonly observedRev?: number
   readonly claims: readonly WorldClaimRow[]
@@ -630,136 +598,6 @@ export interface WorldMemoryViewModel {
   readonly writersErrorCount: number
   readonly writersWarnCount: number
   readonly writers: readonly LibrarianWriterRow[]
-}
-
-export function decodeWorldMemory(raw: unknown): Result<WorldMemoryViewModel, string> {
-  if (!isRecord(raw)) return err('공유 기억 응답이 JSON 객체가 아닙니다.')
-
-  const ledgerState = raw.ledger_state === 'missing' ? 'missing' : raw.ledger_state === 'available' ? 'available' : null
-  if (!ledgerState) return err(`알 수 없는 공유 기억 ledger_state: ${String(raw.ledger_state)}`)
-
-  const inv = isRecord(raw.inventory) ? raw.inventory : {}
-  const recent = isRecord(raw.recent_batches) ? raw.recent_batches : null
-  const observedRev = ledgerState === 'available' && recent?.status === 'available'
-    ? asSafeInt(recent.last_committed_seq) : null
-
-  let worldMvcc: WorldMvccSummary | null = null
-  if (isRecord(raw.world_mvcc)) {
-    const m = raw.world_mvcc
-    worldMvcc = {
-      digestRevision: asSafeInt(m.digest_revision),
-      digestSha256: asNonEmptyString(m.digest_sha256),
-      edgesCount: asSafeInt(m.edges_count) ?? 0,
-      indexCount: asSafeInt(m.index_count) ?? 0,
-      canonicalCount: asSafeInt(m.canonical_count) ?? 0,
-      wikiCount: asSafeInt(m.wiki_count) ?? 0,
-      artifactCount: asSafeInt(m.artifact_count) ?? 0,
-      resourceCount: asSafeInt(m.resource_count) ?? 0,
-    }
-  }
-
-  const claims: WorldClaimRow[] = []
-  if (Array.isArray(raw.claims)) {
-    for (const c of raw.claims) {
-      if (!isRecord(c)) continue
-      const claimId = asNonEmptyString(c.claim_id)
-      if (!claimId) continue
-      claims.push({
-        claimId,
-        claim: asString(c.claim, ''),
-        stage: asString(c.stage, 'unknown'),
-        supportingKeepers: asNonBlankStrings(c.supporting_keepers),
-        supportCount: asSafeInt(c.support_count) ?? 0,
-        hasSourceBound: c.has_source_bound === true,
-        category: asNonEmptyString(c.category),
-        scope: asNonEmptyString(c.scope),
-        facets: asNonBlankStrings(c.facets),
-        revision: asSafeInt(c.revision),
-        provenance: decodeWorldClaimProvenance(c.provenance),
-      })
-    }
-  }
-
-  const activeConflicts: MemoryConflictRow[] = []
-  if (Array.isArray(raw.active_conflicts)) {
-    for (const cf of raw.active_conflicts) {
-      if (!isRecord(cf)) continue
-      const conflictId = asNonEmptyString(cf.conflict_id)
-      if (!conflictId) continue
-      const competing: CompetingClaimItem[] = []
-      if (Array.isArray(cf.competing_claims)) {
-        for (const cc of cf.competing_claims) {
-          if (!isRecord(cc)) continue
-          competing.push({
-            storeKind: asString(cc.store_kind, 'ordinary'),
-            keeperId: asString(cc.keeper_id, 'unknown'),
-            path: asNonEmptyString(cc.path),
-            claimSha256: asString(cc.claim_sha256, ''),
-            resolved: cc.resolved === true,
-            claim: asNonEmptyString(cc.claim),
-            category: asNonEmptyString(cc.category),
-            origin: asNonEmptyString(cc.origin),
-          })
-        }
-      }
-      activeConflicts.push({
-        conflictId,
-        description: asString(cf.description, ''),
-        memberCount: asSafeInt(cf.member_count) ?? competing.length,
-        competingClaims: competing,
-      })
-    }
-  }
-
-  const br = isRecord(raw.briefing) ? raw.briefing : {}
-  const bp = isRecord(br.building_pass) ? br.building_pass : null
-
-  const lw = isRecord(raw.librarian_writers) ? raw.librarian_writers : {}
-  const writersMode = lw.writers === 'running' ? 'running' : 'none_in_process'
-  const writers: LibrarianWriterRow[] = []
-  if (writersMode === 'running' && Array.isArray(lw.keepers)) {
-    for (const k of lw.keepers) {
-      if (!isRecord(k)) continue
-      const keeper = asNonEmptyString(k.keeper)
-      const row = isRecord(k.row) ? k.row : k
-      if (!keeper) continue
-      const sf = isRecord(row.snapshot_file) ? row.snapshot_file : null
-      writers.push({
-        keeper,
-        state: asString(row.state, 'unknown'),
-        stopReason: asNonEmptyString(row.stop) ?? asNonEmptyString(row.stop_reason) ?? asNonEmptyString(row.stopped),
-        availableActs: asNonBlankStrings(row.available_acts),
-        snapshotSha: sf ? asNonEmptyString(sf.sha) : null,
-        snapshotBytes: sf ? asSafeInt(sf.bytes) : null,
-        snapshotFault: sf ? asNonEmptyString(sf.fault) : null,
-      })
-    }
-  }
-
-  return ok({
-    ledgerState,
-    claimsCount: asSafeInt(inv.claims_count) ?? claims.length,
-    factsCount: asSafeInt(inv.facts_count) ?? 0,
-    classifiedCount: asSafeInt(inv.classified_count),
-    conflictsCount: asSafeInt(inv.conflicts_count) ?? activeConflicts.length,
-    excludedCount: asSafeInt(inv.excluded_count) ?? 0,
-    worldMvcc,
-    ...(observedRev !== null && observedRev >= 0 && { observedRev }),
-    claims,
-    activeConflicts,
-    briefing: {
-      status: asString(br.status, 'missing'),
-      text: asNonEmptyString(br.text),
-      sourceIdsCount: asSafeInt(br.source_ids_count) ?? 0,
-      error: asNonEmptyString(br.error),
-      buildingTarget: bp ? asSafeInt(bp.target) : null,
-      buildingRemaining: bp ? asSafeInt(bp.remaining) : null,
-    },
-    writersMode,
-    writersErrorCount: asSafeInt(lw.error) ?? 0,
-    writersWarnCount: asSafeInt(lw.warn) ?? 0,
-    writers,
-  })
 }
 
 type PublicReplacementEndpoint = { readonly factId: string; readonly claim: string }

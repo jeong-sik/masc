@@ -675,11 +675,11 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
 
     await renderDive(container)
     const writersTab = () => [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
-      .find((button) => button.textContent?.includes('Librarian Writers'))
+      .find((button) => button.textContent?.includes('Librarian 상태'))
     await vi.waitFor(() => expect(writersTab()).toBeDefined())
     writersTab()!.click()
 
-    const writers = () => container.querySelector('section[aria-label="Librarian Writers 상태 및 복구"]')
+    const writers = () => container.querySelector('section[aria-label="Librarian 상태 및 복구"]')
     await vi.waitFor(() => expect(writers()?.textContent).toContain('atlas'))
     expect(writers()?.textContent).toContain('조회 전용')
     expect([...writers()!.querySelectorAll('button')].some((button) => (
@@ -1472,20 +1472,20 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
 
     // Switch to Temporal Diff -> Updated and verify structured Before/After card
     const diffTab = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
-      .find((b) => b.textContent?.includes('Temporal Diff'))!
+      .find((b) => b.textContent?.includes('바뀐 기억'))!
     diffTab.click()
-    await vi.waitFor(() => expect(container.querySelector('[aria-label="Temporal Memory Diff"]')).not.toBeNull())
+    await vi.waitFor(() => expect(container.querySelector('[aria-label="바뀐 기억"]')).not.toBeNull())
 
-    const updatedBtn = [...container.querySelectorAll<HTMLButtonElement>('[aria-label="Diff 유형"] button')]
-      .find((b) => b.textContent?.includes('Updated'))!
+    const updatedBtn = [...container.querySelectorAll<HTMLButtonElement>('[aria-label="바뀐 종류"] button')]
+      .find((b) => b.textContent?.includes('수정'))!
     updatedBtn.click()
     await vi.waitFor(() => expect(container.querySelector('[data-testid="memory-diff-entry"]')).not.toBeNull())
 
     const entry = container.querySelector('[data-testid="memory-diff-entry"]')!
     expect(entry.textContent).toContain('Raw hex permitted')
     expect(entry.textContent).toContain('Use strict OKLCH tokens across Dashboard CSS')
-    expect(entry.textContent).toContain('Before')
-    expect(entry.textContent).toContain('After')
+    expect(entry.querySelector('.mg-diff-pane--before')).not.toBeNull()
+    expect(entry.querySelector('.mg-diff-pane--after')).not.toBeNull()
 
     container.querySelector<HTMLButtonElement>('[data-testid="mg-tab-categories"]')!.click()
     await vi.waitFor(() => {
@@ -1779,16 +1779,15 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     await vi.waitFor(() => expect(container.querySelector('.u-over')).not.toBeNull())
 
     const chart = container.querySelector('.uplot-host')!
-    expect(chart.querySelector('.uplot-title')?.textContent?.includes('Net Total')).toBe(endTotal !== null)
-    expect(chart.querySelector('.u-legend')?.textContent?.includes('Net Total')).toBe(endTotal !== null)
+    expect(chart.querySelector('.u-legend')?.textContent?.includes('전체')).toBe(endTotal !== null)
     expect(chart.textContent?.includes('증감만 표시합니다')).toBe(endTotal === null)
 
     // Open Temporal Diff tab (Added subtab active by default)
     const diffTab = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
-      .find((b) => b.textContent?.includes('Temporal Diff'))!
+      .find((b) => b.textContent?.includes('바뀐 기억'))!
     diffTab.click()
     await vi.waitFor(() => expect(container.querySelectorAll('[data-testid="memory-diff-entry"]')).toHaveLength(3))
-    expect(container.textContent).toContain('Retrieval history unavailable')
+    expect(container.textContent).toContain('기록 없음')
 
     const over = container.querySelector<HTMLElement>('.u-over')!
     const width = Number.parseFloat(over.style.width) || 400

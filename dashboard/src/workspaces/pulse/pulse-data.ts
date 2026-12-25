@@ -831,7 +831,6 @@ export function mapRelayPulseWorldMemory(
     source: 'world_memory_db',
     ledger_state,
     claims_count: ledger_state === 'available' ? wm.claims.length : 0,
-    facts_count: ledger_state === 'available' ? wm.claims.length : 0,
     conflicts_count: ledger_state === 'available' ? wm.conflicts.length : 0,
     briefing_status: digest ? 'current' : 'missing',
     briefing_text: digest ? asNonEmptyString(digest.text) : null,

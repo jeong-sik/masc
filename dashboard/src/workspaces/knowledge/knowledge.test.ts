@@ -1695,14 +1695,14 @@ describe('workspaces/knowledge', () => {
     refresh.click()
     await vi.waitFor(() => expect(container.textContent).toContain('공유 기억 조회 실패'))
     expect(container.textContent).toContain('+1 / ~0 / -0')
-    expect(container.querySelector('[aria-label="Temporal Memory Diff"]')?.textContent).toContain('fact_id')
+    expect(container.querySelector('[aria-label="바뀐 기억"]')?.textContent).toContain('fact_id')
     worldAvailable = true
     refresh.click()
     await vi.waitFor(() => expect(container.textContent).toContain('main is squash-only'))
 
     // Active Conflicts tab shows side-by-side claims + honest read-only notice
     const conflictsTab = [...container.querySelectorAll('button[role="tab"]')].find((b) =>
-      b.textContent?.includes('Active Conflicts'),
+      b.textContent?.includes('충돌'),
     ) as HTMLButtonElement
     conflictsTab.click()
     await flushUi(2)
@@ -1712,7 +1712,7 @@ describe('workspaces/knowledge', () => {
 
     // Librarian Writers tab: 1-click resume & adopt fire exact POST /api/v1/keepers/sangsu/memory/act
     const writersTab = [...container.querySelectorAll('button[role="tab"]')].find((b) =>
-      b.textContent?.includes('Librarian Writers'),
+      b.textContent?.includes('Librarian 상태'),
     ) as HTMLButtonElement
     writersTab.click()
     await flushUi(2)
@@ -2451,7 +2451,7 @@ describe('workspaces/knowledge', () => {
     await flushUi()
     expect(periodButtons()).toEqual([])
     const diffTab = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
-      .find((b) => b.textContent?.includes('Temporal Diff'))!
+      .find((b) => b.textContent?.includes('바뀐 기억'))!
     diffTab.click()
     await flushUi()
     const diffEntry = container.querySelector<HTMLDetailsElement>('[data-testid="memory-diff-entry"]')

@@ -813,16 +813,16 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                                 <span className="pulse-fleet-group-name">${groupLabel}</span>
                                 <div className="pulse-header-meta">
                                   <span className="pulse-pill" data-tone=${group.activeCount > 0 ? 'ok' : 'default'}>
-                                    ${group.activeCount}/${group.keepers.length} active
+                                    ${group.keepers.length}명 중 ${group.activeCount}명 활동
                                   </span>
                                   ${group.failingCount > 0 && html`
                                     <span className="pulse-pill" data-tone="bad">
-                                      ⚠ ${group.failingCount} fault
+                                      ⚠ 실패 ${group.failingCount}명
                                     </span>
                                   `}
                                   ${restingCount > 0 && html`
                                     <span className="pulse-pill" data-tone="warn">
-                                      ⏸ ${restingCount} rest
+                                      ⏸ 쉼 ${restingCount}명
                                     </span>
                                   `}
                                   ${failedTurns > 0 && html`
@@ -844,7 +844,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                                         })
                                       }}
                                     >
-                                      ✕ ${formatCompactCount(failedTurns).short} fail
+                                      ✕ 실패 턴 ${formatCompactCount(failedTurns).short}
                                     </button>
                                   `}
                                   <span
@@ -852,7 +852,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                                     data-tone="brass"
                                     title=${`24h 턴 총 ${turnFmt.exact} (성공 ${okTurns} · 휴식 ${restedTurns} · 실패 ${failedTurns})`}
                                   >
-                                    ${turnFmt.short} turns/24h
+                                    24시간 ${turnFmt.short}턴
                                   </span>
                                   <button
                                     type="button"
@@ -1192,19 +1192,15 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                     : html`
                       <div className="pulse-kv-grid">
                         <div className="pulse-kv">
-                          <span className="pulse-kv-k">Claims</span>
+                          <span className="pulse-kv-k">기억</span>
                           <span className="pulse-kv-v">${formatCompactCount(worldMemory.claims_count).short}</span>
                         </div>
                         <div className="pulse-kv">
-                          <span className="pulse-kv-k">Facts</span>
-                          <span className="pulse-kv-v">${formatCompactCount(worldMemory.facts_count).short}</span>
-                        </div>
-                        <div className="pulse-kv">
-                          <span className="pulse-kv-k">Conflicts</span>
+                          <span className="pulse-kv-k">충돌</span>
                           <span className="pulse-kv-v">${worldMemory.conflicts_count}</span>
                         </div>
                         <div className="pulse-kv">
-                          <span className="pulse-kv-k">Wiki Pages</span>
+                          <span className="pulse-kv-k">Wiki 문서</span>
                           <span className="pulse-kv-v">
                             ${worldMemory.wiki_count !== null ? worldMemory.wiki_count : '없음'}
                           </span>

@@ -294,7 +294,7 @@ function PersonalMemoryList({ keeperName, initialPostcardId, selection, retracti
   const columns = useMemo<readonly DataTableColumn<PersonalMemoryFact>[]>(() => [
     {
       id: 'account',
-      header: 'Account',
+      header: '계정',
       width: '16%',
       accessor: (r) => r.account.user_id,
       cell: (r) => html`<span className="kp-wrap-text">${accountLabel(r)}</span>`,
@@ -302,24 +302,24 @@ function PersonalMemoryList({ keeperName, initialPostcardId, selection, retracti
     },
     {
       id: 'conversation',
-      header: 'Conversation',
+      header: '대화',
       width: '18%',
       cell: (r) => html`<span className="kp-wrap-text">${conversationLabel(r)}</span>`,
     },
     {
       id: 'claim',
-      header: 'Claim',
+      header: '기억',
       cell: (r) => html`<span className="kp-wrap-text">${r.claim}</span>`,
     },
     {
       id: 'evidence',
-      header: 'Evidence messages',
+      header: '근거 메시지',
       width: '12%',
       cell: (r) => html`<span className="kp-wrap-text">${r.evidence_message_ids.join(', ')}</span>`,
     },
     {
       id: 'last_seen',
-      header: 'Last seen',
+      header: '마지막 확인',
       width: '6.5rem',
       cell: (r) => html`<${FactSeen} seenAt=${r.last_seen} firstSeenAt=${r.first_seen} />`,
       sortable: true,
@@ -370,11 +370,11 @@ function PersonalMemoryList({ keeperName, initialPostcardId, selection, retracti
     : refresh
 
   return html`
-    <section className="kp-card" aria-label="Personal Memory Facts">
+    <section className="kp-card" aria-label="개인 기억">
       <div className="kp-card-head">
-        <h3>Personal Facts</h3>
+        <h3>개인 기억</h3>
         ${read.received && data?.present && html`
-          <span className="kp-pill" data-tone="info">rev ${data.revision} · ${data.facts.length} facts</span>
+          <span className="kp-pill" data-tone="info">rev ${data.revision} · ${data.facts.length}개</span>
         `}
         ${!recovery && html`<${RefreshButton} targetLabel="개인 기억" onRefresh=${refreshList} />`}
       </div>

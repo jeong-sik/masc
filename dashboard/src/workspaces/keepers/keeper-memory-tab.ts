@@ -376,7 +376,7 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
   const ordinaryColumns = useMemo<readonly DataTableColumn<RichOrdinaryMemoryFact>[]>(() => [
     {
       id: 'category',
-      header: 'Category',
+      header: '카테고리',
       width: '9.5rem',
       accessor: (r) => r.category,
       cell: (r) => html`<span className="kp-mem-clip" title=${r.category}>${r.category}</span>`,
@@ -384,7 +384,7 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
     },
     {
       id: 'claim',
-      header: 'Claim',
+      header: '기억',
       cell: (r) => html`
         <${FactClaim} open=${openClaims.has(ordinaryFactKey(r))} onToggle=${() => toggleClaim(ordinaryFactKey(r))}>
           <${MarkdownContent} text=${r.claim} />
@@ -393,7 +393,7 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
     },
     {
       id: 'lineage',
-      header: 'Lineage',
+      header: '근거',
       width: '12.5rem',
       cell: (r) => html`
         <${FactLineageCell}
@@ -408,7 +408,7 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
     },
     {
       id: 'last_seen',
-      header: 'Last seen',
+      header: '마지막 확인',
       width: '6.5rem',
       cell: (r) => html`<${FactSeen} seenAt=${r.last_seen} firstSeenAt=${r.first_seen} />`,
       sortable: true,
@@ -426,7 +426,7 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
           disabled=${retracting}
           onClick=${() => selectFactForRetract(r.memory_id)}
         >
-          Retract 선택
+          철회 선택
         </button>
         ${ordinaryMemoryIdPattern.test(r.memory_id) && r.claim.trim() && html`
           <button type="button" className="btn-ghost btn-compact" disabled=${!factsRead.received}
@@ -437,10 +437,10 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
   ], [selectFactForRetract, retracting, openClaims, toggleClaim, factsRead.received, postcardSelection])
 
   const sourceBoundColumns = useMemo<readonly DataTableColumn<SourceBoundMemoryFact>[]>(() => [
-    { id: 'path', header: 'Source Path', width: '18rem', accessor: (r) => r.path, sortable: true },
+    { id: 'path', header: '파일', width: '18rem', accessor: (r) => r.path, sortable: true },
     {
       id: 'claim',
-      header: 'Claim',
+      header: '기억',
       cell: (r) => html`
         <${FactClaim} open=${openClaims.has(sourceBoundFactKey(r))} onToggle=${() => toggleClaim(sourceBoundFactKey(r))}>
           <${MarkdownContent} text=${r.claim} />
@@ -449,7 +449,7 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
     },
     {
       id: 'first_seen',
-      header: 'First seen',
+      header: '처음 적음',
       width: '6.5rem',
       cell: (r) => html`<${FactSeen} seenAt=${r.first_seen} />`,
       sortable: true,
@@ -646,12 +646,12 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
             <div className="ap-disclosure-body">
             <section className="kp-grid-4" aria-label="Memory OS 내부 상태">
             <div className="kp-kv-box">
-              <span className="kp-kv-k">Compaction</span>
+              <span className="kp-kv-k">대화 압축</span>
               <span className="kp-kv-v">
                 ${compaction.read_error
                   ? '⚠ 읽기 오류'
                   : compaction.present
-                    ? `${compaction.epoch_count} epochs`
+                    ? `${compaction.epoch_count}번`
                     : '없음'}
               </span>
               ${compactionDetail !== null && html`<span
@@ -662,7 +662,7 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
               </span>`}
             </div>
             <div className="kp-kv-box">
-              <span className="kp-kv-k">Canonical Turns</span>
+              <span className="kp-kv-k">저장된 턴</span>
               <span className="kp-kv-v">
                 ${internals.canonical_turns.read_error
                   ? '⚠ 읽기 오류'
@@ -680,14 +680,14 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
               </span>
             </div>
             <div className="kp-kv-box">
-              <span className="kp-kv-k">Memory Digest</span>
-              <span className="kp-kv-v">${internals.memory_digest.present ? `${internals.memory_digest.fact_count} facts` : '없음'}</span>
+              <span className="kp-kv-k">기억 요약</span>
+              <span className="kp-kv-v">${internals.memory_digest.present ? `${internals.memory_digest.fact_count}개` : '없음'}</span>
               <span className="kp-roster-sub">
                 rev ${internals.memory_digest.revision ?? '없음'} · ${internals.memory_digest.bytes} B
               </span>
             </div>
             <div className="kp-kv-box">
-              <span className="kp-kv-k">Librarian Molt</span>
+              <span className="kp-kv-k">Librarian 정리</span>
               <span
                 className="kp-kv-v"
                 title=${`${internals.librarian_molt.writer_kind}${writerStateLabel ? ` · ${writerStateLabel}` : ''}`}
@@ -730,7 +730,7 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
         return html`
           <section className="kp-card mg-cat-dist" aria-label="카테고리 분포">
             <div className="kp-card-head">
-              <h3>Category Distribution (${categoryBuckets.length})</h3>
+              <h3>카테고리 분포 (${categoryBuckets.length})</h3>
               <div className="kp-pill-row">
                 <span className="kp-pill" data-tone="ok">관측 ${totalObserved}</span>
                 <span className="kp-pill" data-tone="info">유도 ${totalDerived}</span>
@@ -782,8 +782,8 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
       ${mergeVelocityData[0].length > 0 && html`
         <${UPlotChart}
           id=${`keeper-memory-merge-${keeperName}`}
-          title="Librarian Merge & Consolidation Velocity"
-          subtitle=${html`<span className="kp-roster-sub mono">events ${journal?.activity?.events.length ?? 0}건</span>`}
+          title="기억이 생기고 합쳐지고 철회된 수"
+          subtitle=${html`<span className="kp-roster-sub mono">기록 ${journal?.activity?.events.length ?? 0}건</span>`}
           data=${mergeVelocityData}
           series=${KEEPER_MERGE_VELOCITY_SERIES}
           height=${170}
@@ -795,9 +795,9 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
       `}
 
       <!-- Ordinary Memory Facts (3-way discriminated) -->
-      <section className="kp-card" aria-label="Ordinary Memory Facts">
+      <section className="kp-card" aria-label="일반 기억">
         <div className="kp-card-head">
-          <h3>Ordinary Facts</h3>
+          <h3>일반 기억</h3>
           ${recovery && html`<div role="status">${recoveryMessage(recovery)}</div>`}
           ${factsRead.received && eligiblePostcards.length > 0 && html`
             <button type="button" className="btn-ghost btn-compact" onClick=${() => {
@@ -809,14 +809,14 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
           `}
           ${factsRead.received && facts?.ordinary.state === 'present' && html`
             <span className="kp-pill" data-tone="ok">
-              rev ${facts.ordinary.revision} · ${facts.ordinary.facts.length} facts
+              rev ${facts.ordinary.revision} · ${facts.ordinary.facts.length}개
             </span>
           `}
         </div>
         ${facts && (facts.ordinary.state === 'absent'
             ? html`<div className="kp-empty" data-branch="absent">스냅샷 없음 (present: false)</div>`
             : facts.ordinary.state === 'read_error'
-              ? html`<div className="ap-error" data-branch="read_error" role="alert">Ordinary 읽기 오류: ${facts.ordinary.read_error}</div>`
+              ? html`<div className="ap-error" data-branch="read_error" role="alert">일반 기억 읽기 오류: ${facts.ordinary.read_error}</div>`
               : html`
                   <${DataTable}
                     data=${filteredOrdinary}
@@ -827,14 +827,14 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
                     estimateRowHeight=${96}
                     maxHeight=${360}
                     className="kp-mem-facts"
-                    emptyLabel="Ordinary fact 없음"
-                    caption="Keeper Ordinary Memory Facts"
+                    emptyLabel="일반 기억이 없습니다"
+                    caption="일반 기억"
                   />
                   ${ordinaryCard && html`<${KeeperMemoryPostcards} key=${ordinaryCard.memory_id}
                     keeper=${keeperName} fact=${ordinaryCard} onClose=${closeOrdinary} onAccessLost=${onOrdinaryAccessLost} />`}
                   ${facts.ordinary.support_invalidations.length > 0 && html`
                     <div className="ap-error sev-warn">
-                      Support Invalidations: ${facts.ordinary.support_invalidations.length}건
+                      근거를 잃은 기억 ${facts.ordinary.support_invalidations.length}건
                     </div>
                   `}
                 `)}
@@ -845,19 +845,19 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
       `}
 
       <!-- Source-Bound Memory Facts (3-way discriminated) -->
-      <section className="kp-card" aria-label="Source-Bound Memory Facts">
+      <section className="kp-card" aria-label="파일에 묶인 기억">
         <div className="kp-card-head">
-          <h3>Source-Bound Facts</h3>
+          <h3>파일에 묶인 기억</h3>
           ${factsRead.received && sourceBound?.state === 'present' && html`
             <span className="kp-pill" data-tone="info">
-              rev ${sourceBound.revision} · ${sourceBound.facts.length} facts
+              rev ${sourceBound.revision} · ${sourceBound.facts.length}개
             </span>
           `}
         </div>
         ${sourceBound && (sourceBound.state === 'absent'
-            ? html`<div className="kp-empty" data-branch="absent">Source-bound 스냅샷 없음 (present: false)</div>`
+            ? html`<div className="kp-empty" data-branch="absent">파일에 묶인 기억의 스냅샷 없음 (present: false)</div>`
             : sourceBound.state === 'read_error'
-              ? html`<div className="ap-error" data-branch="read_error" role="alert">Source-bound 읽기 오류: ${sourceBound.read_error}</div>`
+              ? html`<div className="ap-error" data-branch="read_error" role="alert">파일에 묶인 기억 읽기 오류: ${sourceBound.read_error}</div>`
               : html`
                   <${DataTable}
                     data=${filteredSourceBound}
@@ -866,12 +866,12 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
                     initialSort=${{ id: 'first_seen', desc: true }}
                     maxHeight=${220}
                     className="kp-mem-facts"
-                    emptyLabel="Source-bound fact 없음"
-                    caption="Keeper Source-Bound Memory Facts"
+                    emptyLabel="파일에 묶인 기억이 없습니다"
+                    caption="파일에 묶인 기억"
                   />
                   ${sourceBound.invalidations.length > 0 && html`
                     <div className="ap-error sev-warn">
-                      Source Invalidations: ${sourceBound.invalidations.map((i) => `${i.source_path} (${i.reason})`).join(', ')}
+                      파일이 달라져 쓰지 않는 기억: ${sourceBound.invalidations.map((i) => `${i.source_path} (${i.reason})`).join(', ')}
                     </div>
                   `}
                 `)}
@@ -942,9 +942,9 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
               <${MemoryActionNotice} state=${actFeedback} pending="메모리 복구 적용 중…" />
             </section>
 
-            <section className="kp-card" aria-label="Memory Retraction Cleanup">
+            <section className="kp-card" aria-label="기억 철회">
               <div className="kp-card-head">
-                <h3>Fact Retraction Cleanup</h3>
+                <h3>기억 철회</h3>
               </div>
               ${recovery && html`
                 <div role="alert">${recoveryMessage(recovery)}</div>
@@ -986,7 +986,7 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
                 >
                   ${retractFeedback?.kind === 'pending'
                     ? html`<${InlineSpinner} size="xs" /> 철회 요청 중…`
-                    : 'Fact 철회'}
+                    : '기억 철회'}
                 </button>
               <//>
               <${MemoryActionNotice} state=${retractFeedback} pending="메모리 철회 요청 중…" />
@@ -1004,19 +1004,19 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
       >
         <summary className="ap-disclosure-trigger">
           <span>
-            Memory Journal 및 활동 로그 (${journalRead.received ? journal?.returned ?? '—' : '—'})
+            기억이 바뀐 기록 (${journalRead.received ? journal?.returned ?? '—' : '—'})
             ${journal && journal.undecodable_lines > 0 && html`
-              <span className="kp-pill" data-tone="warn">⚠ undecodable ${journal.undecodable_lines}</span>
+              <span className="kp-pill" data-tone="warn">⚠ 읽지 못한 줄 ${journal.undecodable_lines}</span>
             `}
           </span>
         </summary>
         <div className="ap-disclosure-body">
-      <section className="kp-card" aria-label="Memory Journal 및 활동 로그">
+      <section className="kp-card" aria-label="기억이 바뀐 기록">
         <div className="kp-card-head">
-          <h3>Memory Journal (${journalRead.received ? journal?.returned ?? '—' : '—'})</h3>
+          <h3>기억이 바뀐 기록 (${journalRead.received ? journal?.returned ?? '—' : '—'})</h3>
           ${journal && journal.undecodable_lines > 0 && html`
             <span className="kp-pill" data-tone="warn">
-              ⚠ undecodable ${journal.undecodable_lines}
+              ⚠ 읽지 못한 줄 ${journal.undecodable_lines}
             </span>
           `}
         </div>

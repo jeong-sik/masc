@@ -159,7 +159,6 @@ export interface PulseWorldMemoryDigest {
   readonly source: string | null
   readonly ledger_state: 'available' | 'missing'
   readonly claims_count: number
-  readonly facts_count: number
   readonly conflicts_count: number
   readonly briefing_status: string
   readonly briefing_text: string | null

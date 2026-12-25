@@ -120,7 +120,7 @@ let authorize_on_zone_admitted ?forbid_query_token ~zone ~now_ms route_access re
   match decide_on_zone ?forbid_query_token ~zone ~now_ms route_access request with
   | Error reason -> respond_keeper_access_refusal reqd reason
   | Ok (allowed, state, gate_req) ->
-    let admission = Server_keeper_event_readers.admission gate_req in
+    let admission = Server_keeper_event_readers.admission route_access gate_req in
     Server_keeper_event_readers.with_admission admission (fun () -> f allowed state admission)
 ;;
 
@@ -158,7 +158,14 @@ let with_keeper_access reqd ~scope ~keeper f =
       Keeper_access.judge ~state ~caller:(Keeper_access.Caller caller) ~scope ~keeper
   in
   match judged with
-  | Ok () -> f ()
+  | Ok () ->
+    (match Server_keeper_event_readers.current () with
+     | None -> f ()
+     | Some admission ->
+       (* A stream [f] opens ends when the caller loses this Keeper. *)
+       Server_keeper_event_readers.with_admission
+         (Server_keeper_event_readers.on_keeper admission ~scope ~keeper)
+         f)
   | Error (Keeper_access.Denied_access as denial) ->
     respond_forbidden reqd (Keeper_access.denial_to_string denial)
   | Error Keeper_access.Denied_pat_lacks_own_keeper ->
@@ -379,7 +386,7 @@ let with_tool_principal_auth ~tool_name handler request reqd =
     reqd
 ;;
 
-let decide_keeper_subpath ~scope ~keeper request =
+let admit_keeper_subpath ~scope ~keeper request =
   match Runtime_account_access.current_multi_account_zone () with
   | None -> Error Engine_starting
   | Some (zone, now_ms) ->
@@ -395,7 +402,7 @@ let decide_keeper_subpath ~scope ~keeper request =
     in
     (match decide_on_zone ~zone ~now_ms:(now_ms ()) route_access request with
      | Error reason -> Error reason
-     | Ok (Auth_gate.Authenticated caller, authz_state, (_ : Auth_gate.request)) ->
+     | Ok (Auth_gate.Authenticated caller, authz_state, gate_req) ->
        if not (Ctx.check_keeper_access ~state:authz_state ~caller ~scope ~keeper)
        then
          Error
@@ -405,15 +412,23 @@ let decide_keeper_subpath ~scope ~keeper request =
                  (Keeper_access.denial_to_string Keeper_access.Denied_access)))
        else if is_unsafe && not (Keeper_access.pat_allows_keeper_mutation caller)
        then Error (Refused (Ctx.gate_error_answer Auth_gate.Pat_scope_lacks_own_keeper))
-       else Ok (caller, authz_state)
+       else (
+         let admission = Server_keeper_event_readers.admission route_access gate_req in
+         Ok (caller, authz_state, Server_keeper_event_readers.on_keeper admission ~scope ~keeper))
      | Ok ((Auth_gate.Anonymous | Auth_gate.Judged_by_route), _, (_ : Auth_gate.request)) ->
        Error (Refused (Ctx.gate_error_answer Auth_gate.Credential_required)))
 ;;
 
+let decide_keeper_subpath ~scope ~keeper request =
+  admit_keeper_subpath ~scope ~keeper request
+  |> Result.map (fun (caller, state, (_ : Server_keeper_event_readers.admission)) -> caller, state)
+;;
+
 let authorize_keeper_subpath ~scope ~keeper request reqd on_allowed =
-  match decide_keeper_subpath ~scope ~keeper request with
+  match admit_keeper_subpath ~scope ~keeper request with
   | Error reason -> respond_keeper_access_refusal reqd reason
-  | Ok (caller, state) -> on_allowed caller state
+  | Ok (caller, state, admission) ->
+    Server_keeper_event_readers.with_admission admission (fun () -> on_allowed caller state)
 ;;
 
 let with_keeper_subpath_auth ~scope ~keeper handler request reqd =

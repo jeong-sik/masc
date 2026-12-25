@@ -13,6 +13,15 @@
     from outside this module, so no caller can write a frame without waiting
     for it.
 
+    A stream runs on long after a gate admitted its request, so the response
+    judges that request again ({!Server_keeper_event_readers.still_admitted})
+    before each frame and before its keepalive. Once the request is no longer
+    admitted, no frame is written and the response is closed: a stream that
+    carries frames ends at its next one, and a quiet stream within one
+    {!Server_mcp_transport_http_headers.sse_ping_interval_s}. The client that
+    connects again gets the gate's refusal. A response opened outside a zone
+    gate has no such request and is not judged.
+
     A response belongs to the domain that runs its connection. httpun's
     writer is not domain-safe, and the connection's write loop uses it
     without any lock of ours. *)
@@ -23,7 +32,8 @@ type outcome =
   | Written  (** The frame reached the socket. *)
   | Closed
   (** The response was closed before the frame reached the socket: by
-      {!close}, by an earlier [send] that did not end [Written], by httpun
+      {!close}, by an earlier [send] that did not end [Written], by this
+      [send] because the request is no longer admitted, by httpun
       when the connection failed, or by the transport ending the stream
       (an HTTP/2 peer reset, a stalled flush, or connection end). A client
       that went away while the frame was waiting ends here: the connection's
@@ -69,14 +79,17 @@ val respond :
     {!Server_mcp_transport_http_headers.sse_stalled_after_s}, the bound the
     HTTP/2 listeners give their streams.
     [flush_headers_immediately] is httpun's: the head is written before the
-    first frame, for a stream whose first frame can wait.
+    first frame, for a stream whose first frame can wait. The request that is
+    judged again is the one bound to the calling fiber
+    ({!Server_keeper_event_readers.current}).
 
     The response keeps itself alive until it is closed. Once no frame was
     written for {!Server_mcp_transport_http_headers.sse_ping_interval_s} by
     [clock], it asks [idle] and does what that answers; without [idle] it
     writes {!keepalive_frame}. The time counts from the last start or end of
     a {!send} from any fiber, and a {!send} that still waits for the socket
-    holds it off, so a stream that carries frames is not asked. The keepalive is
+    holds it off, so a stream that carries frames is not asked, and neither
+    is one whose request is no longer admitted. The keepalive is
     what tells an HTTP/1.1 response that its quiet client left: a keepalive
     that is not taken closes the response like any [send].
 
@@ -119,10 +132,11 @@ val is_closed : t -> bool
 
 val await_closed : t -> unit
 (** Returns once the response is closed: by {!close}, by a [send] that did
-    not end [Written], or by the transport ending the stream under it (an
+    not end [Written], by a due keepalive that found the request no longer
+    admitted, or by the transport ending the stream under it (an
     HTTP/2 peer reset, a stalled flush or connection end,
     {!Http_reqd.Body_writer.stream_end}).
-    httpun reports no such end, so on HTTP/1.1 only the first two apply. A
+    httpun reports no such end, so on HTTP/1.1 only the first three apply. A
     fiber that waits for events elsewhere races this to stop producing for a
     client that is gone; {!serve} does so for the producer it runs. *)
 

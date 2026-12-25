@@ -2955,6 +2955,7 @@
 (include stanzas/test_fleet_stream.inc)
 
 (include stanzas/test_server_sse_response.inc)
+(include stanzas/test_ide_lsp_socket_access.inc)
 (include stanzas/test_server_mcp_listen_stream.inc)
 
 (include stanzas/test_server_sse_pump.inc)

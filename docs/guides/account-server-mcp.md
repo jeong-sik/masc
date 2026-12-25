@@ -145,9 +145,10 @@ Revoking the token in Account → Access Tokens takes effect on the next request
 request is judged by its token before the session is read, so a revoked token
 reaches no session. `DELETE /mcp` with the `Mcp-Session-Id` header ends a
 session (204). `GET /mcp` with the header opens the event stream of the
-session. A stream that was open at the revocation stays open: it judges the
-token again for Keeper and Operators events and stops them, but it still
-delivers Workspace events and the messages addressed to its session.
+session. A stream that was open at the revocation, that one or the answer of
+a `subscriptions/listen`, delivers nothing more: it judges the token again
+before each event, and ends at the next one, or at its next keepalive (30
+seconds) when it is quiet.
 
 ## Check it by hand
 

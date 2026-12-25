@@ -714,10 +714,20 @@ let person_of (t : R.t) { Auth_preview.user_id; namespace } =
 
 let owner_of t person = Server_setup_account_login.Person (person_of t person)
 
+(* The answer streams until the person has signed in at the provider, so it
+   outlives the judgement of [as_person], and the response judges the request
+   again ([Server_sse_response]). *)
 let connect t ~base_path request reqd =
-  as_person t request reqd (fun (_ : Authz_state.t) person ->
-    with_body reqd (fun body ->
-      Server_setup_account_login.start ~owner:(owner_of t person) ~base_path ~body request reqd))
+  with_authority reqd (fun request_authority ->
+    let admission =
+      Server_keeper_event_readers.admission
+        Auth_preview.person_access
+        (gate_request ~request_authority request)
+    in
+    Server_keeper_event_readers.with_admission admission (fun () ->
+      as_person t request reqd (fun (_ : Authz_state.t) person ->
+        with_body reqd (fun body ->
+          Server_setup_account_login.start ~owner:(owner_of t person) ~base_path ~body request reqd))))
 ;;
 
 let login_status t ~base_path request reqd =

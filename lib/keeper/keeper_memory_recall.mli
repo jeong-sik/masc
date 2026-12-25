@@ -101,27 +101,39 @@ val record_memory_recall_read_error :
     {!read_file_tail_lines_result}.  This is logging only; callers must
     choose their own degraded value explicitly. *)
 
-(** {1 User Message Extraction} *)
+(** {1 What was said} *)
 
 val user_messages_newest_first : Agent_core.Types.message list -> string list
 (** Visible User-role text excluding runtime-context carriers;
     invalid or duplicate carrier provenance is omitted with a diagnostic. *)
 
-val load_history_user_messages_result :
+type author =
+  | Other_side
+      (** What was said to this Keeper: by a person, by another Keeper, or by
+          the server that woke it. *)
+  | This_keeper  (** Its reply, or what it wrote in a turn of its own. *)
+
+type said =
+  { author : author
+  ; text : string
+  }
+
+val author_to_string : author -> string
+
+val find_last_said :
   path:string ->
-  limit:int ->
   in_conversation:(Ids.Turn_ref.t option -> bool) ->
-  accept:(string -> bool) ->
-  (string list, Keeper_memory_recall_exn_class.t) result * int
-(** Scan retained user messages newest-first until [limit] messages satisfy
-    [accept], or the file ends. [in_conversation] says from the turn a row
-    names whether the row belongs to the running conversation
-    ({!Keeper_session_record.holds_row}); a row that does not is passed over
-    before its message is decoded. Internal History sources and runtime-context
-    carriers remain excluded. Invalid or duplicate carrier provenance counts
-    as an unreadable row rather than searchable User-role text.
-    There is no raw-row or candidate-message cap. A missing file is [Ok []];
-    other read failures are [Error class]. The second value counts visited
-    rows that could not be decoded, including those visited before a failure.
-    [accept] runs on the calling fiber. Its effects are not rolled back on
-    [Error], so callers must keep tentative selection state local to this read. *)
+  (said -> 'a option) ->
+  ('a option, Keeper_memory_recall_exn_class.t) result * int
+(** [find_last_said ~path ~in_conversation find] is the first [Some] that
+    [find] gives for what a row of one history file says, or [None] when it
+    gives none. [find] is asked on the calling fiber, from the newest row to
+    the oldest. [in_conversation] says from the turn a row names whether the
+    row belongs to the running conversation ({!Keeper_session_record.holds_row});
+    a row that does not is passed over before its message is decoded. Prompts
+    this server wrote, tool observations and runtime-context carriers are passed
+    over. Invalid or duplicate carrier provenance counts as an unreadable row
+    rather than searchable text. A missing file is [Ok None]; other read
+    failures are [Error class], also when [find] was already asked about some
+    rows. The second value counts visited rows that could not be decoded,
+    including those visited before a failure. *)

@@ -2,7 +2,7 @@
     label on the memory-bank history swallow counter.
 
     Bounds the Otel_metric_store label cardinality of the swallowed-exception
-    counter emitted from [Keeper_memory_recall.load_history_user_messages].
+    counter emitted from [Keeper_memory_recall.find_last_said].
 
     The previous implementation (PR #15781) passed [Printexc.to_string exn]
     directly as the label value. That string carries exception-specific

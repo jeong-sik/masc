@@ -771,6 +771,7 @@
   test_keeper_sandbox_runner
   test_keeper_sandbox_read_runner
   test_keeper_volume_gc
+  test_keeper_microvm_old_volumes
   test_keeper_microvm_volume_choice
   test_keeper_microvm_volume_copy
   test_keeper_microvm_volume_asking
@@ -1141,6 +1142,7 @@
   test_keeper_sandbox_runner
   test_keeper_sandbox_read_runner
   test_keeper_volume_gc
+  test_keeper_microvm_old_volumes
   test_keeper_microvm_volume_choice
   test_keeper_microvm_volume_copy
   test_keeper_microvm_volume_asking

@@ -57,6 +57,9 @@ type leftover =
 
 type t =
   { workspace : string  (** The folder's path when the record was written. *)
+  ; earlier_paths : string list
+      (** Where the folder was before. A volume's name carries only a hash of the
+          path it was made at, and this says which path that is. *)
   ; used : used option
   ; copying_to : string option
       (** The copy being made of [used]. [used] stays the volume copied from
@@ -99,6 +102,14 @@ val of_this_folder : base_path:string -> t option -> t option
 
 val names : t option -> volume:string -> bool
 (** Whether the record knows of [volume], whatever it says about it. *)
+
+val another_folder_at : base_path:string -> string -> bool
+(** Whether a folder other than this workspace stands at that path. *)
+
+val path_of_volume : base_path:string -> t option -> volume:string -> string option
+(** The path of this workspace that [volume] was made at: the present one or an
+    earlier one. [None] when its name carries no path, or one the record does not
+    know. *)
 
 val left_by_removed_keeper : t option -> volume:string -> bool
 

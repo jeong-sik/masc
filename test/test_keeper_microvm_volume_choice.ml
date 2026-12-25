@@ -47,6 +47,7 @@ let record ?used ?copying_to ?(shared_with = []) ?(removal = Record.Settled) ?(l
       workspace
   =
   { Record.workspace = Record.workspace_of ~base_path:workspace
+  ; earlier_paths = []
   ; used
   ; copying_to
   ; chosen = None

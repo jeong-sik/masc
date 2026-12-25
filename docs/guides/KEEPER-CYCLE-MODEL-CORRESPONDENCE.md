@@ -117,6 +117,8 @@ failure. `Receipt.summarize` then makes two separate decisions.
 | --- | --- | --- |
 | Empty, retained row, missing continuation or write error | No | No |
 | All settled, at least one withdrawal | Yes | No |
+| Some rows ended, the others left for the next turn on purpose | Yes | No |
+| Every row left for the next turn | No | No |
 | Receipt committed but a follow-up failed, all rows settled | Yes | No, the loop records the queue failure |
 | All receipts committed or replayed successfully | Yes | Only on success with at least one schedule |
 

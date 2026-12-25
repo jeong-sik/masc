@@ -469,7 +469,8 @@ let test_human_wake_settlement () =
       let write () =
         match AQ.ensure_settled_continuation_chat_projection ~base_path ~keeper_name ~keep_unused:false ~resolution with
         | Ok AQ.Continuation_projection_recorded -> ()
-        | Ok Continuation_projection_not_ready -> Alcotest.fail "no host replay is due"
+        | Ok (Continuation_projection_not_ready | Continuation_projection_left_for_next_turn) ->
+          Alcotest.fail "no later turn is due"
         | Error reason -> Alcotest.fail reason
       in
       write ();
@@ -495,7 +496,7 @@ let test_human_wake_settlement () =
     (match AQ.ensure_settled_continuation_chat_projection ~base_path ~keeper_name
              ~keep_unused:false
              ~resolution:{ wake with channel = other } with
-     | Error _ | Ok Continuation_projection_not_ready -> ()
+     | Error _ | Ok (Continuation_projection_not_ready | Continuation_projection_left_for_next_turn) -> ()
      | Ok Continuation_projection_recorded -> Alcotest.fail "a different route cannot close a review");
     let changed = { call with input =
       `Assoc [ "call", `String "publish"; "writers", `List [`String "first"; `String "new"] ] } in

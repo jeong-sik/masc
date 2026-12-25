@@ -1,4 +1,6 @@
 
+val existsb : ('a1 -> bool) -> 'a1 list -> bool
+
 val forallb : ('a1 -> bool) -> 'a1 list -> bool
 
 val collect : ('a1 -> bool) -> 'a1 list -> bool -> 'a1 list -> bool * 'a1 list
@@ -140,11 +142,14 @@ module Receipt :
  sig
   type terminal =
   | Retained
+  | Left_for_next
   | Withdrawn
   | Followup_failed
   | Confirmed
 
   val resolved : terminal -> bool
+
+  val ended : terminal -> bool
 
   val confirmed : terminal -> bool
 

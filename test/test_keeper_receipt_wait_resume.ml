@@ -1128,7 +1128,8 @@ let test_every_approval_wait_gets_its_answer () =
                    ~resolution:(Keeper_direct_gate_continuation.resolution admission))
             with
             | Approval.Continuation_projection_recorded -> ()
-            | Approval.Continuation_projection_not_ready -> fail "the slot stayed open");
+            | Approval.(Continuation_projection_not_ready | Continuation_projection_left_for_next_turn) ->
+              fail "the slot stayed open");
            command_ok
              (Registry.discharge_direct_gate ~base_path ~keeper_name ~operation_id:id
                 ~obligation);

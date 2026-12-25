@@ -48,6 +48,8 @@ Print Assumptions Receipt.resolved_row.
 Print Assumptions Receipt.confirmed_row.
 Print Assumptions Receipt.confirmed_resolved.
 Print Assumptions Receipt.settled_iff.
+Print Assumptions Receipt.a_row_left_for_the_next_turn.
+Print Assumptions Receipt.bug_a_left_row_waited_for_the_tick.
 Print Assumptions Receipt.delivered_iff.
 Print Assumptions Receipt.service_iff.
 Print Assumptions Receipt.nonreceipt_anywhere.

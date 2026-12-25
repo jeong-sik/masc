@@ -2063,6 +2063,13 @@ let poison_only_approval_key ~base_path ~keeper_name approval_id =
     (fun () -> output_string channel (duplicate ^ "\n"))
 ;;
 
+let row_ends ~projections selection =
+  let acknowledged = ref false in
+  ignore (Keeper_heartbeat_loop.For_testing.settle_hitl_selection ~projections
+    ~acknowledge:(fun ~selection:_ -> acknowledged := true; None) selection);
+  !acknowledged
+;;
+
 let test_fresh_hitl_cohort_settles_and_acks_each_input () =
   List.iter (fun case ->
     with_hitl_ctx "hitl-fresh-cohort-ack" (fun ~base_path ~keeper_name ~meta ~ctx ->
@@ -2095,10 +2102,8 @@ let test_fresh_hitl_cohort_settles_and_acks_each_input () =
       check (list string) "each input keeps its own projection result"
         [ first_id; second_id ]
         (List.map (fun ((resolution : Q.hitl_resolution), _) -> resolution.approval_id) projections);
-      let can_ack = Keeper_heartbeat_loop.For_testing.hitl_selection_has_recorded_continuation
-        ~projections in
       let selected = Keeper_heartbeat_source_batch.selections intake.source_batch
-        |> List.filter can_ack in
+        |> List.filter (row_ends ~projections) in
       let expected_acked = match case with
         | `Both_ready -> [ first_id; second_id ]
         | `Second_unconsumed -> [ first_id ]
@@ -2139,8 +2144,7 @@ let test_a_checkpoint_keeps_the_approval_of_a_call_not_made_yet () =
     let row_may_leave_after cycle_outcome =
       let projections = Keeper_heartbeat_loop.For_testing.settle_hitl_continuations
         ~base_path ~keeper_name ~cycle_outcome:(Some cycle_outcome) ~resolutions:[ resolution ] in
-      Keeper_heartbeat_loop.For_testing.hitl_selection_has_recorded_continuation
-        ~projections selection in
+      row_ends ~projections selection in
     let progress () =
       (Keeper_approval_queue.approved_resolution_delivery ~base_path ~id:approval_id
        |> Result.map_error Keeper_approval_queue_result.grant_error_to_string |> hitl_ok).progress in
@@ -2224,9 +2228,11 @@ let test_approved_reviewed_calls_open_one_turn () =
 
 (* A turn can end after its first call: an answer that it posts ends it, and so
    does a client that fails after it. The approvals of the calls behind that one
-   go to the next turn. A turn that makes no call lets one go. *)
+   go to the next turn, which a finished turn opens at once. A turn that makes no
+   call lets one go. *)
 let test_a_turn_that_ended_early_leaves_the_other_approvals () =
-  List.iter (fun ended_with ->
+  let module Loop = Keeper_heartbeat_loop in
+  List.iter (fun (ended_with, finished) ->
     with_hitl_ctx "hitl-reviewed-left" (fun ~base_path ~keeper_name ~meta ~ctx ->
       let home = Keeper_continuation_channel.keeper ~keeper_name |> hitl_ok in
       let approve call = approve_call ~base_path ~keeper_name
@@ -2237,7 +2243,7 @@ let test_a_turn_that_ended_early_leaves_the_other_approvals () =
       let use id =
         ignore (Keeper_approval_queue_grant.close_review ~base_path ~id ~keeper_name ~channel:home
           |> Result.map_error Keeper_approval_queue_result.grant_error_to_string |> hitl_ok) in
-      let turn ~told ~makes =
+      let turn ~told ~makes ~more =
         let taken = (Keeper_heartbeat_stimulus_intake.heartbeat_event_intake
           ~ctx ~meta_after_triage:meta).source_batch in
         check (list string) "the turn is told of" told
@@ -2249,21 +2255,33 @@ let test_a_turn_that_ended_early_leaves_the_other_approvals () =
         List.iter use makes;
         let projections = Keeper_heartbeat_loop.For_testing.settle_hitl_continuations
           ~base_path ~keeper_name ~cycle_outcome:(Some (ended_with meta)) ~resolutions in
-        List.iter (fun selection ->
-          if Keeper_heartbeat_loop.For_testing.hitl_selection_has_recorded_continuation
-               ~projections selection
-          then ignore (Keeper_registry_event_queue.terminalize_pending_turn_completed_result
-            ~base_path keeper_name ~applied_at:1000.0 ~selection |> hitl_ok))
+        (* A failed turn acknowledges no row. The next intake drops the row of
+           an approval that is settled. *)
+        let complete selection =
+          if not finished then None
+          else Loop.For_testing.settle_hitl_selection ~projections selection
+            ~acknowledge:(fun ~selection ->
+              Keeper_registry_event_queue.terminalize_pending_turn_completed_result
+                ~base_path keeper_name ~applied_at:1000.0 ~selection
+              |> Loop.turn_terminal_settlement ~label:"fixture" |> Option.some) in
+        let batch = Loop.settle_turn_batch ~complete
           (Keeper_heartbeat_source_batch.selections taken) in
-      turn ~told:[ first; second; third ] ~makes:[ second ];
-      turn ~told:[ first; third ] ~makes:[];
-      turn ~told:[ third ] ~makes:[ third ];
+        check bool "the next turn starts at once" (finished && more)
+          (Loop.For_testing.next_cycle_starts_now ~after_failure:None
+             ~rollover:Loop.No_rollover ~stimuli_acked:(Loop.batch_settled batch)
+             ~pending_stimulus:(fun () -> Loop.For_testing.pending_stimulus_remains
+               ~ctx ~keeper_name ~waiting_for_slack:false)) in
+      turn ~told:[ first; second; third ] ~makes:[ second ] ~more:true;
+      turn ~told:[ first; third ] ~makes:[] ~more:true;
+      turn ~told:[ third ] ~makes:[ third ] ~more:false;
+      turn ~told:[] ~makes:[] ~more:false;
       check int "no approval is left" 0 (List.length (hitl_queue ~base_path ~keeper_name))))
-    [ completed_outcome
-    ; failed_outcome ~source_disposition:Keeper_unified_turn.Follow_failure_route
-        ~route:(Keeper_runtime_failure_route.Rotate_now
-          { rotate = Keeper_runtime_failure_route.No_progress_truncated })
-        ~deferred_runtime_lane:None ]
+    [ completed_outcome, true
+    ; ( failed_outcome ~source_disposition:Keeper_unified_turn.Follow_failure_route
+          ~route:(Keeper_runtime_failure_route.Rotate_now
+            { rotate = Keeper_runtime_failure_route.No_progress_truncated })
+          ~deferred_runtime_lane:None
+      , false ) ]
 ;;
 
 (* The Gate lets a reviewed call through only on the route where it was asked.

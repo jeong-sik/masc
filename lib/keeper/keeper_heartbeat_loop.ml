@@ -764,7 +764,7 @@ type turn_terminal_settlement =
    receipt). Nothing is left for this turn to settle, nothing re-delivers it
    because it is not pending, and it is not a queue failure. *)
 let terminal_settlement ?queue_failure terminal =
-  { settled = Receipt.resolved terminal; queue_failure; terminal }
+  { settled = Receipt.ended terminal; queue_failure; terminal }
 ;;
 
 let turn_terminal_settlement ~label result =
@@ -1048,21 +1048,29 @@ let settle_hitl_continuations ~base_path ~keeper_name ~exit ~resolutions =
       ~base_path ~keeper_name ~keep_unused ~resolution ~route)
 ;;
 
-let hitl_selection_has_recorded_continuation ~projections
+(* [acknowledge] ends the row. The row of an approval ends with its recorded
+   continuation. One that is left for the next turn stays in the queue, and the
+   batch says so: the next turn starts without waiting for the tick. *)
+let settle_hitl_selection ~projections ~acknowledge
     (selection : Keeper_event_queue_state.pending_selection) =
   match selection.source.payload with
   | Keeper_event_queue.Hitl_resolved resolution ->
-    List.exists (fun ((projected : Keeper_event_queue.hitl_resolution), result) ->
-      String.equal projected.approval_id resolution.approval_id
-      && match result with
-         | Ok Keeper_approval_queue.Continuation_projection_recorded -> true
-         | Ok Keeper_approval_queue.Continuation_projection_not_ready | Error _ -> false)
-      projections
+    (match
+       List.find_opt (fun ((projected : Keeper_event_queue.hitl_resolution), _) ->
+         String.equal projected.approval_id resolution.approval_id) projections
+     with
+     | Some (_, Ok Keeper_approval_queue.Continuation_projection_recorded) ->
+       acknowledge ~selection
+     | Some (_, Ok Keeper_approval_queue.Continuation_projection_left_for_next_turn) ->
+       Some (terminal_settlement Receipt.Left_for_next)
+     | Some (_, (Ok Keeper_approval_queue.Continuation_projection_not_ready | Error _))
+     | None -> None)
   | Keeper_event_queue.Bootstrap | Board_routing_pending _ | Board_signal _
   | Board_attention _ | Schedule_due _ | Connector_attention _
   | Ask_answered _ | Completion_authority_rejected _ | Task_cancelled _
   | Workspace_message _ | Delegate_completed _ | Composition_completed _
-  | Tool_result_ready _ | Check_run_finished _ | Fork_completed _ | Task_outcome _ | Patchbay_event _ -> true
+  | Tool_result_ready _ | Check_run_finished _ | Fork_completed _ | Task_outcome _ | Patchbay_event _ ->
+    acknowledge ~selection
 ;;
 
 
@@ -1800,8 +1808,10 @@ let run_keepalive_unified_turn
         ~exit ~resolutions:!hitl_resolutions_for_cycle in
       List.iter (fun ((resolution : Keeper_event_queue.hitl_resolution), result) ->
         match result with
-        | Ok Keeper_approval_queue.Continuation_projection_recorded
-        | Ok Keeper_approval_queue.Continuation_projection_not_ready -> ()
+        | Ok
+            ( Keeper_approval_queue.Continuation_projection_recorded
+            | Keeper_approval_queue.Continuation_projection_not_ready
+            | Keeper_approval_queue.Continuation_projection_left_for_next_turn ) -> ()
         | Error detail ->
           Log.Keeper.warn ~keeper_name:meta_after_triage.name
             "approval continuation projection failed approval=%s: %s" resolution.approval_id detail;
@@ -1815,10 +1825,8 @@ let run_keepalive_unified_turn
          their existing quarantine/defer/preserve disposition. *)
       let selections = Keeper_heartbeat_source_batch.selections !source_batch in
       let batch =
-        let complete selection =
-          if hitl_selection_has_recorded_continuation ~projections selection
-          then terminalize_completed_selection ~selection
-          else None
+        let complete =
+          settle_hitl_selection ~projections ~acknowledge:terminalize_completed_selection
         in
         match Turn_exit.batch exit with
         | Batch_ack_completed -> settle_turn_batch ~complete selections
@@ -2474,7 +2482,7 @@ module For_testing = struct
   let settle_hitl_continuations ~base_path ~keeper_name ~cycle_outcome ~resolutions =
     settle_hitl_continuations ~base_path ~keeper_name ~exit:(turn_exit cycle_outcome) ~resolutions
   ;;
-  let hitl_selection_has_recorded_continuation = hitl_selection_has_recorded_continuation
+  let settle_hitl_selection = settle_hitl_selection
 
   let record_replay_owned_turn_started_reactions =
     record_replay_owned_turn_started_reactions

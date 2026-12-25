@@ -123,11 +123,13 @@ type exact_request_lookup =
 
 type continuation_readiness =
   | Continuation_waiting_for_replay
+  | Continuation_left_for_next_turn
   | Continuation_ready of string option
 
 type continuation_projection_result =
   | Continuation_projection_recorded
   | Continuation_projection_not_ready
+  | Continuation_projection_left_for_next_turn
 
 type grant_consumption =
   | Consumption_committed of Keeper_approval.Audit.receipt

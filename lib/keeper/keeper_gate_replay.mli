@@ -182,9 +182,10 @@ val approved_resolution_message :
   string
 (** Render an unspent approval. For a call that the host makes, the model is
     told that its result is missing. For a call that the Keeper makes, it gets
-    the exact input and hears that the approval ends with this turn. A turn
-    that stops at a checkpoint before the call takes the approval along, and
-    the turn that goes on is told again. *)
+    the exact input and hears that the approval ends with this turn, unless a
+    later one names it. A turn that ends before the call can leave the approval
+    to the next one ([Approved_effect_laws.keeps_unused]), which is told
+    again. *)
 
 val user_message_with_hitl_resolution :
   base_path:string ->

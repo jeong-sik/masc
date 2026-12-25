@@ -118,6 +118,7 @@ type continuation_projection_result =
   Keeper_approval_queue_result.continuation_projection_result =
   | Continuation_projection_recorded
   | Continuation_projection_not_ready
+  | Continuation_projection_left_for_next_turn
 
 (* Close an unused approval before its receipt is written. A retry can finish
    the receipt after a crash without giving the next turn an executable
@@ -179,14 +180,13 @@ let settled_continuation_readiness
      | Error error -> Error (grant_error_to_string error)
      | Ok { request; progress } ->
        let ready = Continuation_ready (Some request.tool_name) in
-       (match
-          Approved_effect_laws.after_the_turn
-            progress
-            (Keeper_gate_types.maker_of_operation request.tool_name)
-            keep_unused
-        with
+       let maker = Keeper_gate_types.maker_of_operation request.tool_name in
+       (match Approved_effect_laws.after_the_turn progress maker keep_unused with
         | Done -> Ok ready
-        | Wait -> Ok Continuation_waiting_for_replay
+        | Wait ->
+          (match maker with
+           | Keeper_makes -> Ok Continuation_left_for_next_turn
+           | Host_makes _ -> Ok Continuation_waiting_for_replay)
         | Close ->
           close_unused ~base_path ~id ~channel:resolution.channel request
           |> Result.map (fun () -> ready)))

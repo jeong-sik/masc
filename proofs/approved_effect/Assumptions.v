@@ -21,6 +21,7 @@ Print Assumptions an_unread_call_is_refused.
 Print Assumptions the_rule_before_never_got_past_it.
 Print Assumptions Composition.every_approval_is_visited.
 Print Assumptions Composition.a_turn_that_ends_leaves_fewer_rows.
+Print Assumptions Composition.the_next_turn_does_not_wait.
 Print Assumptions Composition.a_turn_takes_the_only_row_it_carried.
 Print Assumptions Composition.a_turn_lets_only_the_first_go.
 Print Assumptions Composition.a_row_that_stays_is_good_for_its_call.

@@ -5841,6 +5841,7 @@ let test_consumed_grant_without_outcome_stays_actionable () =
      | _ -> fail "fixture selection was not an approval resolution"
    with
    | Ok Keeper_approval_queue.Continuation_projection_not_ready -> ()
+   | Ok Keeper_approval_queue.Continuation_projection_left_for_next_turn -> fail "the host makes this call"
    | Ok Keeper_approval_queue.Continuation_projection_recorded ->
      fail "continuation was recorded before replay outcome durability"
    | Error detail -> fail detail);
@@ -5930,7 +5931,7 @@ let test_consumed_grant_with_outcome_retires_without_a_turn () =
      | _ -> fail "fixture selection was not an approval resolution"
    with
    | Ok Keeper_approval_queue.Continuation_projection_recorded -> ()
-   | Ok Keeper_approval_queue.Continuation_projection_not_ready ->
+   | Ok (Keeper_approval_queue.Continuation_projection_not_ready | Keeper_approval_queue.Continuation_projection_left_for_next_turn) ->
      fail "durable replay was not ready for continuation projection"
    | Error detail -> fail detail);
   (match
@@ -6064,7 +6065,7 @@ let test_rejected_resolution_projection_precedes_turn_intake () =
      | _ -> fail "fixture selection was not an approval resolution"
    with
    | Ok Keeper_approval_queue.Continuation_projection_recorded -> ()
-   | Ok Keeper_approval_queue.Continuation_projection_not_ready ->
+   | Ok (Keeper_approval_queue.Continuation_projection_not_ready | Keeper_approval_queue.Continuation_projection_left_for_next_turn) ->
      fail "rejection incorrectly waited for a replay outcome"
    | Error detail -> fail detail);
   check (list string) "completed rejection turn owns a continuation receipt"

@@ -135,6 +135,7 @@ type continuation_projection_result =
   Keeper_approval_queue_result.continuation_projection_result =
   | Continuation_projection_recorded
   | Continuation_projection_not_ready
+  | Continuation_projection_left_for_next_turn
 
 (** Whether an approval let a call through, or was closed. A rejection has
     nothing to spend. *)
@@ -149,7 +150,7 @@ val approval_is_spent :
     anew. [keep_unused] says that a later turn can still make that call with it,
     as [Approved_effect_laws.keeps_unused] answers for a turn of the Keeper's
     own: nothing is recorded then, and the answer is
-    [Continuation_projection_not_ready]
+    [Continuation_projection_left_for_next_turn]
     ([Approved_effect_laws.after_the_turn]). The receipt only attests that the
     turn received the decision and makes no claim about a tool result. It goes
     to the chat of [keeper_name], the Keeper whose turn took the resolution. *)

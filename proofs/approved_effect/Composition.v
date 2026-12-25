@@ -24,10 +24,13 @@
 
 From Stdlib Require Import List Bool.
 From MascKeeperScheduling Require KeeperSchedulingLaws.
+From MascKeeperCycle Require KeeperCycleLaws.
 From MascKeeperFork Require Composition.
 From MascApprovedEffect Require Import ApprovedEffectLaws.
 Import ListNotations.
 Module Row := MascKeeperFork.Composition.Grant.
+Module Rows := MascKeeperCycle.KeeperCycleLaws.Receipt.
+Module Cadence := MascKeeperCycle.KeeperCycleLaws.Cadence.
 Module Line := MascKeeperScheduling.KeeperSchedulingLaws.Decision_line.
 
 Section Turn.
@@ -141,6 +144,31 @@ Proof.
     exists first. split; [now left |]. apply filter_In. split; [now left |].
     apply a_row_that_is_not_kept_is_taken. unfold keeps. rewrite Over, Any.
     simpl. rewrite (proj2 (same_is first first) eq_refl). reflexivity.
+Qed.
+
+(** What the queue is told of a row that the turn carried
+    ([Keeper_heartbeat_loop.settle_turn_batch]). *)
+Definition end_of_row x carried (a : Approval) : Rows.terminal :=
+  if nothing_left x carried a then Rows.Confirmed else Rows.Left_for_next.
+
+(** The turn that ends with its work looks at the queue at once, so an approval
+    that it left does not wait for the periodic tick. Every row was written. *)
+Theorem the_next_turn_does_not_wait
+    (answered : Route -> bool) (x : Row.E.outcome Meta Route) carried :
+  Row.settles answered x -> goes_on x = false -> carried <> [] ->
+  Cadence.next_cycle Cadence.Ordinary false
+    (Rows.settled (Rows.summarize (map (end_of_row x carried) carried))) =
+  Cadence.Inspect_pending.
+Proof.
+  intros Ends Over Some_row. apply Cadence.consult_queue_iff. split; [| right; split; reflexivity].
+  apply Rows.settled_iff. split.
+  - rewrite in_map_iff. intros [a [Kept _]]. unfold end_of_row in Kept.
+    destruct (nothing_left x carried a); discriminate.
+  - destruct (a_turn_that_ends_leaves_fewer_rows answered x carried Ends Over Some_row)
+      as [a [Carried Taken]].
+    rewrite (recorded_when_it_ends _ _ _ _ Ends) in Taken. apply filter_In in Taken.
+    destruct Taken as [_ Taken]. exists Rows.Confirmed. split; [| reflexivity].
+    apply in_map_iff. exists a. unfold end_of_row. rewrite Taken. split; [reflexivity | exact Carried].
 Qed.
 
 (** A turn that carried one approval and ended with its work takes its row. *)

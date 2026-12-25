@@ -604,12 +604,12 @@ Qed.
 
 (** ---- Several approvals in one turn ---- *)
 
-(** Approvals that share a turn are all of one kind, and only the two kinds
-    that can be taken together share at all. *)
+(** Approvals that share a turn are all of one kind, and the two kinds that can
+    be taken together do share one. *)
 Theorem a_shared_turn_has_one_kind : forall first next,
-  may_share first next = true ->
+  may_share first next = true <->
   first = next /\ (first = Host_call \/ first = Reviewed_call).
-Proof. intros [] []; simpl; intro H; try discriminate; auto. Qed.
+Proof. intros [] []; simpl; intuition discriminate. Qed.
 
 (** The answer comes from the first approval that does not pass by. *)
 Theorem the_first_answer_counts :

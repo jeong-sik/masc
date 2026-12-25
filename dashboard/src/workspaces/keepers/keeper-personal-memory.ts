@@ -370,9 +370,9 @@ function PersonalMemoryList({ keeperName, initialPostcardId, selection, retracti
     : refresh
 
   return html`
-    <section className="kp-card" aria-label="개인 기억">
+    <section className="kp-card" aria-label="Personal Memory Facts">
       <div className="kp-card-head">
-        <h3>개인 기억</h3>
+        <h3>Personal Facts</h3>
         ${read.received && data?.present && html`
           <span className="kp-pill" data-tone="info">rev ${data.revision} · ${data.facts.length}건</span>
         `}
@@ -413,7 +413,7 @@ function PersonalMemoryList({ keeperName, initialPostcardId, selection, retracti
               caption="Keeper Personal Memory Facts"
             />
           `
-        : html`<div className="kp-empty">개인 기억이 없습니다</div>`)}
+        : html`<div className="kp-empty">기억이 없습니다</div>`)}
       ${!recovery && read.received && postcardId && !facts.some(fact => fact.memory_id === postcardId) && html`
         <p role="status">이 엽서에 연결된 기억을 현재 목록에서 찾을 수 없습니다.</p>
       `}

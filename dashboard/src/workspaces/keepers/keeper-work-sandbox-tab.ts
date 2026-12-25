@@ -174,7 +174,7 @@ function KeeperWorkSandboxView(props: KeeperWorkSandboxTabProps) {
         <!-- Keeper Sandbox Status -->
         <section className="kp-card" aria-label="Keeper 샌드박스 상태">
           <div className="kp-card-head">
-            <h3>샌드박스 상태</h3>
+            <h3>Sandbox Status</h3>
             ${!adminLocked && html`
               <div className="kp-pill-row">
                 <button
@@ -350,7 +350,7 @@ function KeeperLocalWork(props: Pick<KeeperWorkSandboxTabProps, 'keeperName' | '
       <!-- Operator-Note Editor -->
       <section className="kp-card" aria-label="운영자 노트 편집기">
         <div className="kp-card-head">
-          <h3 title=${`${noteBytes} B`}>운영자 노트</h3>
+          <h3 title=${`${noteBytes} B`}>Operator Note</h3>
           <div className="kp-pill-row">
             ${noteRead.received && html`
               <span
@@ -427,7 +427,7 @@ function KeeperLocalWork(props: Pick<KeeperWorkSandboxTabProps, 'keeperName' | '
         ? html`
             <section className="kp-card" aria-label="도구 호출 내역">
               <div className="kp-card-head">
-                <h3>도구 호출 내역</h3>
+                <h3>Tool Calls</h3>
               </div>
               <div className="kp-empty" data-testid="keeper-tool-calls-admin-locked" role="status">
                 도구 호출 상세 내역 조회는 관리자 전용입니다.
@@ -494,7 +494,7 @@ function KeeperLocalToolCalls(props: Pick<KeeperWorkSandboxTabProps, 'keeperName
     <!-- Paginated Virtualized Tool Calls -->
     <section className="kp-card" aria-label="도구 호출 내역">
       <div className="kp-card-head">
-        <h3>도구 호출 내역 (${observedCount(callsRead.received, toolCalls?.count, callsLimited)})</h3>
+        <h3>Tool Calls (${observedCount(callsRead.received, toolCalls?.count, callsLimited)})</h3>
         <div className="kp-pill-row">
           <button
             type="button"
@@ -531,7 +531,7 @@ function KeeperLocalToolCalls(props: Pick<KeeperWorkSandboxTabProps, 'keeperName
         maxHeight=${320}
         virtualizeThreshold=${30}
         emptyLabel="도구 호출 기록 없음"
-        caption="도구 호출 내역"
+        caption="Keeper Tool Calls"
       />`}
     </section>
   `

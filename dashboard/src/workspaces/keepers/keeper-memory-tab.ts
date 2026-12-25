@@ -730,7 +730,7 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
         return html`
           <section className="kp-card mg-cat-dist" aria-label="카테고리 분포">
             <div className="kp-card-head">
-              <h3>카테고리 분포 (${categoryBuckets.length})</h3>
+              <h3>Category Distribution (${categoryBuckets.length})</h3>
               <div className="kp-pill-row">
                 <span className="kp-pill" data-tone="ok">관측 ${totalObserved}</span>
                 <span className="kp-pill" data-tone="info">유도 ${totalDerived}</span>
@@ -944,7 +944,7 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
 
             <section className="kp-card" aria-label="Memory Retraction Cleanup">
               <div className="kp-card-head">
-                <h3>기억 철회</h3>
+                <h3>Fact Retraction Cleanup</h3>
               </div>
               ${recovery && html`
                 <div role="alert">${recoveryMessage(recovery)}</div>
@@ -986,7 +986,7 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
                 >
                   ${retractFeedback?.kind === 'pending'
                     ? html`<${InlineSpinner} size="xs" /> 철회 요청 중…`
-                    : '기억 철회'}
+                    : 'Fact 철회'}
                 </button>
               <//>
               <${MemoryActionNotice} state=${retractFeedback} pending="메모리 철회 요청 중…" />

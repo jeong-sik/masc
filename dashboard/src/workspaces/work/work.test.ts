@@ -3465,7 +3465,7 @@ describe('workspaces/work', () => {
     await flushUi()
     expect(container.querySelector('.wk-detail-pad')?.textContent).toContain('operator-quiz-0830')
     expect(container.querySelector('.wk-detail-pad')?.textContent).toContain('lane_act declaration_missing')
-    expect(container.querySelector('.wk-detail-pad')?.textContent).toContain('예약 실패')
+    expect(container.querySelector('.wk-detail-pad')?.textContent).toContain('Schedule Failure')
   })
 
   it('updates the open Inbox after a scheduled Keeper turn fails', async () => {

@@ -4615,7 +4615,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     } else {
       expect(stats.textContent).not.toContain('0 calls')
       expect(stats.textContent).not.toContain('24시간 동안 부른 도구가 없습니다')
-      expect(calls.textContent).not.toContain('도구 호출 내역 (0)')
+      expect(calls.textContent).not.toContain('Tool Calls (0)')
       expect(calls.textContent).not.toContain('도구 호출 기록 없음')
     }
   })
@@ -4647,7 +4647,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       return Response.json({}, { status: 404 })
     })
     const view = render(html`<${KeeperWorkSandboxTab} keeperName="hermes" ownership=${{ kind: 'operator' }} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
-    await view.findByRole('heading', { name: '도구 호출 내역 (1)' })
+    await view.findByRole('heading', { name: 'Tool Calls (1)' })
     expect(view.getByRole('heading', { name: 'Tool Stats (24h · 1 calls)' })).toBeTruthy()
     expect(view.container.textContent).not.toContain('recovered append error')
   })
@@ -4691,7 +4691,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     let view = open()
     fireEvent.click(view.getByRole('button', { name: '자세히 보기' }))
     fireEvent.click(await view.findByRole('button', { name: '철회 선택' }))
-    const submit = () => view.getByRole('button', { name: '기억 철회' }) as HTMLButtonElement
+    const submit = () => view.getByRole('button', { name: 'Fact 철회' }) as HTMLButtonElement
     fireEvent.click(submit())
     await waitFor(() => expect(writes).toBe(1))
     if (reopen) {
@@ -4766,7 +4766,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(factReads).toBe(1)
 
     fireEvent.click(view.getByRole('button', { name: '철회 선택' }))
-    fireEvent.click(view.getByRole('button', { name: '기억 철회' }))
+    fireEvent.click(view.getByRole('button', { name: 'Fact 철회' }))
     expect((view.getByRole('button', { name: '철회 요청 중…' }) as HTMLButtonElement).disabled).toBe(true)
     expect(retractions[0]?.retractions).toEqual([{ memory_id: 'fact-A', reason: 'operator_cleanup' }])
     await act(async () => {

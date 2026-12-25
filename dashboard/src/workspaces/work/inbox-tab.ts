@@ -1807,7 +1807,7 @@ export function InboxTab(props: WorkspaceViewProps) {
           ${selectedEntry.kind === 'tool_approval' && html`
             <div className="wk-section-head">
               <div className="wk-min-w-0">
-                <span className="wk-badge wk-badge--warn">도구 승인</span>
+                <span className="wk-badge wk-badge--warn">Tool Approval</span>
                 <h2 className="wk-heading">${selectedEntry.item.tool}</h2>
               </div>
               <${KeeperBadge} id=${selectedEntry.item.keeper} variant="persona" portrait=${true} />
@@ -1852,7 +1852,7 @@ export function InboxTab(props: WorkspaceViewProps) {
           ${selectedEntry.kind === 'keeper_ask' && html`
             <div className="wk-section-head">
               <div className="wk-min-w-0">
-                <span className="wk-badge wk-badge--info">Keeper 질문</span>
+                <span className="wk-badge wk-badge--info">Keeper Ask</span>
                 <h2 ref=${askHeading} tabIndex=${-1} className="wk-heading" title=${selectedEntry.item.askId}>
                   ${selectedEntry.item.questions[0]?.header || '질문 응답'}
                 </h2>
@@ -2017,7 +2017,7 @@ export function InboxTab(props: WorkspaceViewProps) {
           ${selectedEntry.kind === 'schedule_failure' && html`
             <div className="wk-section-head">
               <div className="wk-min-w-0">
-                <span className="wk-badge wk-badge--err">예약 실패</span>
+                <span className="wk-badge wk-badge--err">Schedule Failure</span>
                 <h2 className="wk-heading">${selectedEntry.item.scheduleId}</h2>
               </div>
               <${KeeperBadge} id="schedule_runner" variant="persona" portrait=${true} />

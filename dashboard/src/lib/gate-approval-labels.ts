@@ -48,7 +48,7 @@ export function approvalPhaseView(phase: ApprovalQueuePhase): ApprovalPhaseView 
     case 'queued':
       return {
         key: 'queued',
-        label: '● 판정 대기',
+        label: '● Queue waiting',
         detail: '판정 시작 대기',
         severity: 'sev-warn',
       }

@@ -1504,6 +1504,51 @@ enabled = true
     check int "a patch without rules needs no declaration" 0 (List.length ordinary.outside_text))
 ;;
 
+(* A page that does not know the section writes the patch back without it. *)
+let replacing_judges () =
+  with_keeper (fun keeper ->
+    let module Store = Patchbay_patch_store in
+    let config = keeper.config and id = "judged-edit" in
+    let path = Patchbay_toml.patch_file_path ~config_root:(Store.config_root_of config) ~id in
+    let owner =
+      Patchbay_toml.Owner.of_string (Authz_types.User_id.to_string keeper.fx.admin_user_id)
+    in
+    let save toml =
+      Store.save ~config ~caller:(Patchbay_toml.Operator owner)
+        ~replaces:Store.Whatever_is_stored ~id ~toml
+    in
+    let judges toml =
+      match save toml with
+      | Store.Saved doc -> List.length doc.judges
+      | _ -> fail "expected a saved patch"
+    in
+    let bare = "[patch]\nname = \"Judged\"\noperator_authority = true\n" in
+    let judge = "\n[[judges]]\nid = \"check\"\ninstructions = \"Read the call.\"\n" in
+    check int "a judge is saved" 1 (judges (bare ^ judge));
+    let before = Fs_compat.load_file path in
+    (match save bare with
+     | Store.Save_validation_failure _ -> ()
+     | _ -> fail "a replacement must account for the stored judges");
+    check string "and nothing is written" before (Fs_compat.load_file path);
+    check int "an edit that names them keeps them" 1 (judges (bare ^ judge));
+    check int "an empty section clears them" 0 (judges ("judges = []\n" ^ bare));
+    check int "a patch without judges needs no declaration" 0 (judges bare);
+    (* What cannot be read hides no judge beside it. *)
+    List.iter
+      (fun stored ->
+        Fs_compat.save_file_atomic path stored |> require Fun.id;
+        let without = "outside_text = []\n" ^ bare in
+        (match save without with
+         | Store.Save_validation_failure _ -> ()
+         | _ -> fail "a repair must account for the stored judges");
+        check string "and the broken file stays" stored (Fs_compat.load_file path);
+        check int "an empty section clears them" 0 (judges ("judges = []\n" ^ without)))
+      [ bare ^ judge ^ "\n[[judges]]\nid = \"other\"\ninstruction = \"Read it.\"\n"
+      ; "[patch]\nname = 3\n" ^ judge
+      ; "this is not a patch\n"
+      ])
+;;
+
 let a_path_that_cannot_be_made_leaves_nothing () =
   with_keeper (fun keeper ->
     let admin = keeper.fx.admin_user_id in
@@ -1592,6 +1637,7 @@ let () =
             (replacing_approval_rules ~broken_cable:false)
         ; test_case "a broken cable cannot hide approval rules during replacement" `Quick
             (replacing_approval_rules ~broken_cable:true)
+        ; test_case "a save does not drop the stored judges" `Quick replacing_judges
         ; test_case "a path that cannot be made leaves nothing" `Quick
             a_path_that_cannot_be_made_leaves_nothing
         ] )

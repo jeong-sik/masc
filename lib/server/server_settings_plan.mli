@@ -68,9 +68,9 @@ val preset_revision : (string * string) list -> string
 (** The digest of a preset's files by path; {!row.seen} of a preset. *)
 
 val patch_submission : id:string -> string -> (string, string) result
-(** The text a patch is given to its store with. One without approval rules
-    says so, because the store refuses a patch that leaves out rules the stored
-    one has. *)
+(** The text a patch is given to its store with. One without approval rules or
+    without judges says so, because the store refuses a patch that leaves out
+    what the stored one has. *)
 
 val digest : string -> string
 (** What {!row.seen} says of a text. A Skill folder has its revision there. *)

@@ -1316,30 +1316,6 @@ let test_models_metrics_query () =
    windows with the kind, utilization, source and role as variants, and one
    that has not says since when it has been silent. The usage table is
    process-wide and has no reset; the provider ids here are this test's own. *)
-let runtime_accounts_toml =
-  "[providers.ra_claude]\n\
-   protocol = \"claude-code\"\n\
-   command = \"/usr/bin/true\"\n\
-   \n\
-   [providers.ra_codex]\n\
-   protocol = \"codex-app-server\"\n\
-   command = \"/usr/bin/true\"\n\
-   \n\
-   [runtime]\n\
-   default = \"main\"\n\
-   \n\
-   [runtime.orders.main]\n\
-   steps = [{ service = \"claude-code\", model = \"sonnet\" }]\n\
-   \n\
-   [runtime.orders.codex]\n\
-   steps = [{ service = \"codex\", model = \"sol\" }]\n\
-   \n\
-   [runtime.services.claude-code.models.sonnet]\n\
-   max-context = 200000\n\
-   \n\
-   [runtime.services.codex.models.sol]\n\
-   max-context = 400000\n"
-
 let test_runtime_accounts_query () =
   with_workspace @@ fun ~base_path ~config ->
   let saved = Runtime_config_commit.For_testing.snapshot () in

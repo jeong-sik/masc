@@ -46,6 +46,7 @@ type patch_doc = {
   bays : Patchbay_bay_layout.bay_pin list;
   utilities : (Patchbay_first_class.slug * Patchbay_signal.utility_spec) list;
   walks : Patchbay_walks.walk list;
+  judges : Patchbay_judges.judge list;
   outside_text : string Outside_text_laws.rule list;
   cables : Patchbay_signal.cable list;
 }
@@ -981,11 +982,13 @@ let map_indexed_result fn items =
   loop 0 [] items
 
 (* What only an Operator declares (RFC a-patch-cable-runs-a-named-keeper-walk
-   §3.10): a walk, which runs a Keeper's persona and runtime, a cable into a
-   port that acts on an event or runs on it, and a cable that wakes the Keeper
-   for posts that call its owner. *)
-let declares_operator_parts ~walks ~outside_text ~cables =
-  not (List.is_empty walks) || not (List.is_empty outside_text)
+   §3.10): a walk, which runs a Keeper's persona and runtime, a judge, which
+   calls the operator's models, a cable into a port that acts on an event or
+   runs on it, and a cable that wakes the Keeper for posts that call its
+   owner. *)
+let declares_operator_parts ~walks ~judges ~outside_text ~cables =
+  not (List.is_empty walks) || not (List.is_empty judges)
+  || not (List.is_empty outside_text)
   || List.exists
        (fun (cable : Patchbay_signal.cable) ->
          Patchbay_first_class.requires_operator_authority_in_port cable.to_jack.port
@@ -994,11 +997,12 @@ let declares_operator_parts ~walks ~outside_text ~cables =
        cables
 
 let needs_operator_authority (doc : patch_doc) =
-  declares_operator_parts ~walks:doc.walks ~outside_text:doc.outside_text ~cables:doc.cables
+  declares_operator_parts ~walks:doc.walks ~judges:doc.judges
+    ~outside_text:doc.outside_text ~cables:doc.cables
 
 let operator_parts =
-  "[[outside_text]], [[walks]] or in.act:<action_id>, in.deliberate, in.run or \
-   out.owner_mention cables"
+  "[[outside_text]], [[walks]], [[judges]] or in.act:<action_id>, in.deliberate, \
+   in.run or out.owner_mention cables"
 
 (* A card placed by [patch].mounted or [[bays]] for a utility or a walk the
    patch does not declare has no kind to draw and no jacks to wire. *)
@@ -1172,7 +1176,26 @@ let take_outside_text pairs =
       Ok (Some rules, rest)
   | _ :: _, _ -> Error (Invalid_schema "duplicate [[outside_text]] section")
 
-type rule_input = Rules_omitted | Rules_declared
+(* A judge has no address, so no card or jack of the graph names one. *)
+let take_judges pairs =
+  let ( let* ) = Result.bind in
+  let ctx = "[[judges]]" in
+  match List.partition (fun (k, _) -> String.equal k "judges") pairs with
+  | [], rest -> Ok (None, rest)
+  | [ (_, value) ], rest ->
+      let* tables = expect_table_array ~allow_empty_array:true ~ctx value in
+      let* judges =
+        Result.map_error
+          (fun (index, error) ->
+            Invalid_schema
+              (Printf.sprintf "%s[%d]: %s" ctx index
+                 (Patchbay_judges.parse_error_to_string error)))
+          (Patchbay_judges.parse tables)
+      in
+      Ok (Some judges, rest)
+  | _ :: _ :: _, _ -> Error (Invalid_schema "duplicate [[judges]] section")
+
+type sections = { has_rules : bool; has_judges : bool }
 
 let parse_submission ~id content =
   match validate_patch_id id with
@@ -1183,7 +1206,12 @@ let parse_submission ~id content =
       | Ok (Otoml.TomlTable pairs) ->
           let open Result.Syntax in
           let* rules, pairs = take_outside_text pairs in
+          let* declared, pairs = take_judges pairs in
+          let named =
+            { has_rules = Option.is_some rules; has_judges = Option.is_some declared }
+          in
           let outside_text = Option.value ~default:[] rules in
+          let judges = Option.value ~default:[] declared in
           let rec walk header utilities walks cables bays = function
             | [] -> (
                 match header with
@@ -1205,7 +1233,7 @@ let parse_submission ~id content =
                     if Patchbay_fusion_wiring.presets ~utilities <> [] && not operator_authority then
                       Error (Invalid_schema "Fusion seats require [patch].operator_authority = true")
                     else if
-                      declares_operator_parts ~walks ~outside_text ~cables
+                      declares_operator_parts ~walks ~judges ~outside_text ~cables
                       && not operator_authority
                     then
                       Error
@@ -1241,6 +1269,7 @@ let parse_submission ~id content =
                                   bays;
                                   utilities;
                                   walks;
+                                  judges;
                                   outside_text;
                                   cables;
                                 })))
@@ -1314,7 +1343,7 @@ let parse_submission ~id content =
                             unknown)))
           in
           let* doc = walk None None None None None pairs in
-          Ok (doc, if Option.is_some rules then Rules_declared else Rules_omitted)
+          Ok (doc, named)
       | Ok
           (( Otoml.TomlString _
            | Otoml.TomlInteger _
@@ -1403,6 +1432,10 @@ let to_toml_string (doc : patch_doc) =
     (fun walk ->
       Buffer.add_string buf (Patchbay_walks.to_toml ~quote:Otoml_strings.quote walk))
     doc.walks;
+  List.iter
+    (fun judge ->
+      Buffer.add_string buf (Patchbay_judges.to_toml ~quote:Otoml_strings.quote judge))
+    doc.judges;
   List.iter
     (fun (rule : string Outside_text_laws.rule) ->
       Buffer.add_string buf
@@ -1861,6 +1894,15 @@ let refused_patch_may_have_rules content =
   | None -> true
   | Some (_, _, pairs) -> (
       match take_outside_text pairs with
+      | Ok ((None | Some []), _) -> false
+      | Ok (Some (_ :: _), _) | Error _ -> true)
+
+(* One mistyped judge or header says nothing about the judges beside it. *)
+let refused_patch_may_have_judges content =
+  match Option.bind (Result.to_option (Otoml_strings.parse content)) as_table with
+  | None -> true
+  | Some pairs -> (
+      match take_judges pairs with
       | Ok ((None | Some []), _) -> false
       | Ok (Some (_ :: _), _) | Error _ -> true)
 

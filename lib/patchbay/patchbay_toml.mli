@@ -49,6 +49,9 @@ type patch_doc = {
       (** [[[walks]]], in the order declared. A [walk:<id>] address in
           [mounted], [bays] or a cable names one of these. A patch that
           declares any walk is an Operator's ({!needs_operator_authority}). *)
+  judges : Patchbay_judges.judge list;
+      (** [[[judges]]], in the order declared, each id once. No address names a
+          judge. A patch that declares any judge is an Operator's too. *)
   outside_text : string Outside_text_laws.rule list;
   (** A rule can only add an approval request. Its Keeper and effects are checked
       before the host stores it. *)
@@ -96,18 +99,19 @@ val parse_error_to_string : parse_error -> string
 
 val needs_operator_authority : patch_doc -> bool
 (** Return [true] when [doc] declares what only an Operator declares: any
-    [[[walks]]] or [[[outside_text]]] table, or a cable into a port for which
+    [[[walks]]], [[[judges]]] or [[[outside_text]]] table, or a cable into a port for which
     {!Patchbay_first_class.requires_operator_authority_in_port} holds
     ([in.act:<action_id>], [in.deliberate] or [in.run]), or a cable from
     [out.owner_mention]. *)
 
 val parse_toml : id:string -> string -> (patch_doc, parse_error) result
 (** Strictly parse a patch TOML document via [Otoml_strings.parse], enforcing:
-    - only [[patch]], [[[utilities]]], [[[walks]]], [[[outside_text]]], [[[cables]]] and
+    - only [[patch]], [[[utilities]]], [[[walks]]], [[[judges]]], [[[outside_text]]], [[[cables]]] and
       [[[bays]]] top-level keys;
     - no unknown keys inside any table and no embedded [id] in [[patch]];
     - each [[[walks]]] table as {!Patchbay_walks.parse_walk} reads it, and a
       placed [walk:<id>] card only for a walk the patch declares;
+    - the [[[judges]]] tables as {!Patchbay_judges.parse} reads them;
     - jack strings as {!Patchbay_first_class.parse_out_jack} and
       {!Patchbay_first_class.parse_in_jack} read them;
     - [review] on every cable from [out.connector_answer] and on no other: the id
@@ -119,16 +123,22 @@ val parse_toml : id:string -> string -> (patch_doc, parse_error) result
     when it is [Shared] and wires a Keeper's connector path. {!authorize_write}
     judges that once the owner is settled. *)
 
-type rule_input = Rules_omitted | Rules_declared
+type sections = { has_rules : bool; has_judges : bool }
+(** Whether a text has an [outside_text] and a [judges] section. *)
 
-val parse_submission : id:string -> string -> (patch_doc * rule_input, parse_error) result
-(** Like {!parse_toml}, keeping the distinction between an omitted rule
-    section and an explicit top-level [outside_text = []]. Only the
-    latter can clear existing rules when replacing a patch. *)
+val parse_submission : id:string -> string -> (patch_doc * sections, parse_error) result
+(** Like {!parse_toml}, with the sections that the text has. An explicit
+    top-level [outside_text = []] or [judges = []] is a section. Only that
+    clears what is stored when a patch is replaced, so a page that does not
+    know a section cannot drop it without a word. *)
 
 val refused_patch_may_have_rules : string -> bool
 (** For a rejected stored document, [false] only if the header and rule
     section are readable and there are no rules, enabled or disabled. *)
+
+val refused_patch_may_have_judges : string -> bool
+(** For a rejected stored document, [false] only if it is TOML and has no
+    [judges] section with anything in it. Judges that cannot be read count. *)
 
 val parse_stored : id:string -> string -> (patch_doc, parse_error) result
 (** {!parse_toml} for a patch file. A [Shared] patch that wires a connector path

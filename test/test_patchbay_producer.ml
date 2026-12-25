@@ -293,6 +293,7 @@ let patch : Patchbay_toml.patch_doc =
     authority = Patchbay_toml.Shared;
     archetype = None;
     walks = [];
+    judges = [];
     outside_text = [];
     cover = None;
     mounted = [];

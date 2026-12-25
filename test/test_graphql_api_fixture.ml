@@ -165,3 +165,29 @@ let gql_list = function
 
 let make_admin_caller ~narrowing () : Auth_gate.authenticated =
   { (make_worker_caller ~narrowing ()) with Auth_gate.role = Masc_domain.Admin }
+
+(* Two official clients with an order each. The provider ids are the tests' own:
+   the usage table is process-wide. *)
+let runtime_accounts_toml =
+  "[providers.ra_claude]\n\
+   protocol = \"claude-code\"\n\
+   command = \"/usr/bin/true\"\n\
+   \n\
+   [providers.ra_codex]\n\
+   protocol = \"codex-app-server\"\n\
+   command = \"/usr/bin/true\"\n\
+   \n\
+   [runtime]\n\
+   default = \"main\"\n\
+   \n\
+   [runtime.orders.main]\n\
+   steps = [{ service = \"claude-code\", model = \"sonnet\" }]\n\
+   \n\
+   [runtime.orders.codex]\n\
+   steps = [{ service = \"codex\", model = \"sol\" }]\n\
+   \n\
+   [runtime.services.claude-code.models.sonnet]\n\
+   max-context = 200000\n\
+   \n\
+   [runtime.services.codex.models.sol]\n\
+   max-context = 400000\n"

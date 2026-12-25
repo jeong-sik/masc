@@ -52,7 +52,11 @@ function Undecided({ service }: { readonly service: ModelService }) {
   `
 }
 
-export function ServiceCard({ service }: { readonly service: ModelService }) {
+export function ServiceCard({ service, linked }: {
+  readonly service: ModelService
+  /** The account a link on another screen led to. */
+  readonly linked?: string | undefined
+}) {
   const { change } = useModels()
   const inOrder = accountsAsShown(service)
   const aside = service.accounts.filter((account) => !inOrder.includes(account))
@@ -63,7 +67,7 @@ export function ServiceCard({ service }: { readonly service: ModelService }) {
   }
   const row = (account: ModelAccount, index: number | null) => html`
     <${AccountRow}
-      key=${account.name} service=${service} account=${account}
+      key=${account.name} service=${service} account=${account} isLinked=${account.name === linked}
       place=${index === null ? null : { index, names: inOrder.map((entry) => entry.name), onMove: move }}
     />
   `

@@ -1,13 +1,15 @@
 /**
- * Quotas · 한도: the GraphQL Hive card under the operator accounts. Hive is one
- * more outgoing connection the operator checks there: whether the server reads
- * its settings, whether this start sent its schema and the Dashboard's documents, and how the usage
- * report stands (graphql-hive-status-read.ts, graphql-hive-usage-lines.ts). It only
- * shows; nothing here changes the publish or the report.
+ * The GraphQL Hive part of the settings about records and metrics. Hive is one more place the server sends them to, and
+ * `[graphql_hive]` in the settings file switches it on. Here a person sees whether the server reads those settings, whether
+ * this start sent its schema and the Dashboard's documents, and how the usage report stands (graphql-hive-status-read.ts,
+ * graphql-hive-usage-lines.ts). Nothing here changes the publish or the report.
  */
 
-import { html } from '../../lib/html'
+import { useEffect, type ReactNode } from 'react'
+import { sessionEpoch } from '../../core/auth'
 import type { Observed } from '../../core/resource-cache'
+import { html } from '../../lib/html'
+import { RUNTIME_TOML_PATH } from '../../routes/paths'
 import type { GraphqlHiveDeployment } from './graphql-hive-deployment-read'
 import type {
   GraphqlHiveOffReason,
@@ -15,11 +17,10 @@ import type {
   GraphqlHiveRetryReason,
   GraphqlHiveStopReason,
 } from './graphql-hive-publish-read'
-import type { GraphqlHiveSettingsState, GraphqlHiveStatus } from './graphql-hive-status-read'
+import { loadGraphqlHiveStatus, readGraphqlHiveStatus, type GraphqlHiveSettingsState, type GraphqlHiveStatus } from './graphql-hive-status-read'
 import { graphqlHiveUsageLines, type HiveFact } from './graphql-hive-usage-lines'
 import { formatUnixTime } from './types'
-
-const TITLE = 'GraphQL Hive'
+import './graphql-hive-status-card.css'
 
 export const GRAPHQL_HIVE_SETTINGS_LABEL: Record<GraphqlHiveSettingsState, string> = {
   not_read: '아직 안 읽음',
@@ -199,8 +200,9 @@ export function graphqlHiveDeploymentLines(
 }
 
 function Facts({ facts }: { readonly facts: readonly HiveFact[] }) {
+  if (facts.length === 0) return null
   return html`
-    <dl className="qo-kv-row mono tnum">
+    <dl className="hive-facts tnum">
       ${facts.map((fact) => html`
         <div key=${fact.label}>
           <dt>${fact.label}</dt>
@@ -211,78 +213,86 @@ function Facts({ facts }: { readonly facts: readonly HiveFact[] }) {
   `
 }
 
-function Usage({ status }: { readonly status: GraphqlHiveStatus }) {
-  const lines = graphqlHiveUsageLines(status.usage)
-  const failure = lines.lastFailure
+function Step({ name, lines, testId, detailTestId, children }: {
+  readonly name: string
+  readonly lines: GraphqlHiveStepLines
+  readonly testId: string
+  readonly detailTestId: string
+  readonly children?: ReactNode
+}) {
   return html`
-    <span className="qo-card-kicker">사용량 보고</span>
-    <p className=${lines.failed ? 'qo-card-sub qo-note-failed' : 'qo-card-sub'} data-testid="graphql-hive-usage">
-      ${lines.headline}
-    </p>
-    ${lines.facts.length > 0 && html`<${Facts} facts=${lines.facts} />`}
-    ${lines.detail !== null && html`<p className="qo-note mono" data-testid="graphql-hive-usage-detail">${lines.detail}</p>`}
-    ${failure !== null && html`
-      <p className="qo-card-sub" data-testid="graphql-hive-usage-failure">${failure.headline}</p>
-      <${Facts} facts=${failure.facts} />
-      <p className="qo-note mono" data-testid="graphql-hive-usage-failure-detail">${failure.detail}</p>
-    `}
-  `
-}
-
-function Deployment({ status }: { readonly status: GraphqlHiveStatus }) {
-  const lines = graphqlHiveDeploymentLines(status.deployment, status.publish.kind)
-  return html`
-    <span className="qo-card-kicker">Dashboard 문서</span>
-    <p className=${lines.failed ? 'qo-card-sub qo-note-failed' : 'qo-card-sub'} data-testid="graphql-hive-deployment">
-      ${lines.headline}
-    </p>
-    ${lines.facts.length > 0 && html`<${Facts} facts=${lines.facts} />`}
-    ${lines.detail !== null && html`<p className="qo-note mono" data-testid="graphql-hive-deployment-detail">${lines.detail}</p>`}
+    <div className="hive-step">
+      <h4>${name}</h4>
+      <div>
+        <p data-failed=${lines.failed ? 'true' : undefined} data-testid=${testId}>${lines.headline}</p>
+        <${Facts} facts=${lines.facts} />
+        ${lines.detail !== null && html`<p className="hive-detail mono" data-testid=${detailTestId}>${lines.detail}</p>`}
+        ${children}
+      </div>
+    </div>
   `
 }
 
 function Body({ status }: { readonly status: GraphqlHiveStatus }) {
-  const lines = graphqlHivePublishLines(status.publish)
-  const settingsFacts: readonly HiveFact[] = [
-    { label: '설정', value: GRAPHQL_HIVE_SETTINGS_LABEL[status.settings] },
-    ...(status.target !== null ? [{ label: '대상', value: status.target }] : []),
-  ]
+  if (status.settings === 'absent') return html`<p className="hive-rest">지금은 꺼져 있습니다.</p>`
+  const usage = graphqlHiveUsageLines(status.usage)
+  const failure = usage.lastFailure
   return html`
-    <${Facts} facts=${settingsFacts} />
-    ${status.settingsProblems.map((problem, index) => html`
-      <p key=${index} className="qo-note qo-note-failed" data-testid="graphql-hive-settings-problem">${problem}</p>
-    `)}
-    <span className="qo-card-kicker">스키마 등록</span>
-    <p className=${lines.failed ? 'qo-card-sub qo-note-failed' : 'qo-card-sub'} data-testid="graphql-hive-publish">
-      ${lines.headline}
-    </p>
-    ${lines.facts.length > 0 && html`<${Facts} facts=${lines.facts} />`}
-    ${lines.detail !== null && html`<p className="qo-note mono" data-testid="graphql-hive-detail">${lines.detail}</p>`}
-    <${Deployment} status=${status} />
-    <${Usage} status=${status} />
+    <div className="hive-step">
+      <h4>설정</h4>
+      <div>
+        <p data-failed=${status.settings === 'refused' ? 'true' : undefined}>${GRAPHQL_HIVE_SETTINGS_LABEL[status.settings]}</p>
+        <${Facts} facts=${status.target === null ? [] : [{ label: '대상', value: status.target }]} />
+        ${status.settingsProblems.map((problem) => html`
+          <p key=${problem} className="hive-detail mono" data-testid="graphql-hive-settings-problem">${problem}</p>
+        `)}
+      </div>
+    </div>
+    <${Step} name="스키마 등록" lines=${graphqlHivePublishLines(status.publish)} testId="graphql-hive-publish" detailTestId="graphql-hive-detail" />
+    <${Step} name="Dashboard 문서" lines=${graphqlHiveDeploymentLines(status.deployment, status.publish.kind)}
+      testId="graphql-hive-deployment" detailTestId="graphql-hive-deployment-detail" />
+    <${Step} name="사용량 보고" lines=${usage} testId="graphql-hive-usage" detailTestId="graphql-hive-usage-detail">
+      ${failure !== null && html`
+        <p data-testid="graphql-hive-usage-failure">${failure.headline}</p>
+        <${Facts} facts=${failure.facts} />
+        <p className="hive-detail mono" data-testid="graphql-hive-usage-failure-detail">${failure.detail}</p>
+      `}
+    <//>
   `
 }
 
 function readBody(read: Exclude<Observed<GraphqlHiveStatus>, { readonly kind: 'absent' }>) {
   switch (read.kind) {
     case 'loading':
-      return html`<p className="qo-note">불러오는 중</p>`
+      return html`<p className="hive-rest">불러오는 중</p>`
     case 'unreported':
-      return html`<p className="qo-note">서버가 알려 주지 않았습니다</p>`
+      return html`<p className="hive-rest">서버가 알려 주지 않았습니다</p>`
     case 'failed':
-      return html`<p className="qo-note qo-note-failed" role="alert">조회 실패: ${read.error.message}</p>`
+      return html`<p className="hive-rest" data-failed="true" role="alert">조회 실패: ${read.error.message}</p>`
     case 'value':
       return html`<${Body} status=${read.data} />`
   }
 }
 
+const TITLE_ID = 'graphql-hive-title'
+
 /** Draws nothing for a session that may not read it. */
 export function GraphqlHiveStatusCard({ read }: { readonly read: Observed<GraphqlHiveStatus> }) {
   if (read.kind === 'absent') return null
   return html`
-    <section className="qo-card" data-testid="graphql-hive-status" aria-label=${TITLE}>
-      <div className="qo-card-head"><span className="qo-card-kicker">${TITLE}</span></div>
+    <section className="set-section hive" data-testid="graphql-hive-status" aria-labelledby=${TITLE_ID}>
+      <div className="set-section-head"><h3 id=${TITLE_ID}>GraphQL Hive로 보내기</h3></div>
+      <div className="set-field-desc set-section-note">
+        서버의 GraphQL 스키마와 사용 기록을 Hive에 올립니다. <a href=${`#${RUNTIME_TOML_PATH}`}>설정 파일</a>의 <code>[graphql_hive]</code>에서 켭니다.
+      </div>
       ${readBody(read)}
     </section>
   `
+}
+
+/** The same, read when it opens. */
+export function GraphqlHivePanel() {
+  const epoch = sessionEpoch.value
+  useEffect(() => { void loadGraphqlHiveStatus('mount') }, [epoch])
+  return html`<${GraphqlHiveStatusCard} read=${readGraphqlHiveStatus()} />`
 }

@@ -35,7 +35,7 @@ import { currentRoute, navigate as goTo, resetRouterForTests } from '../../route
 import { refreshMusicInstallation } from '../../api/music'
 import { currentSessionEpoch } from '../../core/auth'
 import { makePlayerSession, makeSignedInSession, makeSignedOutSession } from '../../test-support/auth-session'
-import { makeSettings } from '../../test-support/model-settings'
+import { makeKeeper, makeOrder, makeSettings, makeStep } from '../../test-support/model-settings'
 import { isRuntimeResolvedGqlUrl, runtimeResolvedGqlBody } from '../../test-support/runtime-resolved-graphql'
 import {
   isLaneAddonsRelayUrl,
@@ -135,8 +135,12 @@ function emptyKeeperEfficiencyGql(): Response {
   })
 }
 
+function modelSettingsGql(settings: ReturnType<typeof makeSettings>): Response {
+  return jsonResponse({ data: { modelSettings: settings } })
+}
+
 function emptyModelSettingsGql(): Response {
-  return jsonResponse({ data: { modelSettings: makeSettings() } })
+  return modelSettingsGql(makeSettings())
 }
 
 function emptyQuotasKeeperCostsGql(): Response {
@@ -719,12 +723,12 @@ describe('workspaces/runtime', () => {
     expect(rows[1]!.textContent).toContain('잔액')
     expect(limits.querySelector('[data-testid="qo-limits-silent"]')!.textContent).toContain('Ollama Local')
 
-    // The account's drawer opens the Models screen, where its key is changed.
+    // The account's drawer opens it on the Models screen, where its key is changed.
     ;(limits.querySelector('[data-testid="qo-account-scope-openai"]') as HTMLButtonElement).click()
     const drawerHost = document.createElement('div')
     render(onInspect.mock.calls.at(-1)![0].render(), { container: drawerHost })
     drawerHost.querySelector<HTMLButtonElement>('[data-testid="quota-detail-actions"] button')!.click()
-    expect(onNavigate).toHaveBeenCalledWith('/models')
+    expect(onNavigate).toHaveBeenCalledWith('/models?account=openai')
   })
 
   it('QuotasTab leads with usable runtimes, remaining limits and 24h tokens, and keeps paths and cutoff timing in the drawers', async () => {
@@ -879,7 +883,7 @@ describe('workspaces/runtime', () => {
         })
       }
       if (operation === 'modelsScreenQuery') {
-        return emptyModelSettingsGql()
+        return modelSettingsGql(makeSettings({ orders: [makeOrder('pool-a', [makeStep('codex', 'gpt')])], keepers: [makeKeeper('wkbl-data', 'pool-a')] }))
       }
       if (operation === 'QuotasTabKeeperCostsQuery') {
         return emptyQuotasKeeperCostsGql()
@@ -898,6 +902,10 @@ describe('workspaces/runtime', () => {
       expect(container.querySelector('[data-testid="qo-now-account-scope-claude"]')).not.toBeNull()
     })
 
+    // What the Models screen reads says that the Keeper has no account to call.
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="qo-troubles"] [data-tone="bad"]')).not.toBeNull()
+    })
     // Accounts sit in their server standing's group; nothing is verified, so that group is absent.
     expect(container.querySelector('[data-testid="qo-now-verified"]')).toBeNull()
     expect(container.querySelector('[data-testid="qo-now-deferred"] [data-testid="qo-now-account-scope-claude"]')).not.toBeNull()
@@ -4919,56 +4927,6 @@ describe('workspaces/runtime', () => {
       expect(container.textContent).not.toContain(ACCOUNTS_REFUSAL)
     },
   )
-
-  const hiveStatusFetch = (hiveReads: string[]) => vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = String(input)
-    if (isRuntimeResolvedGqlUrl(url)) {
-      return jsonResponse(runtimeResolvedGqlBody({ runtimes: [], lanes: [], exact_lanes: { state: 'read', lanes: [] }, assignments: [] }))
-    }
-    const operation = graphqlOperation(url, init)
-    if (operation === 'GraphqlHiveStatusReadQuery') {
-      hiveReads.push(url)
-      return jsonResponse({ data: { graphqlHiveStatus: {
-        settings: 'CONFIGURED',
-        target: 'hive-target-1',
-        settingsProblems: [],
-        publish: { __typename: 'GraphqlHivePublishRetrying', at: 1_700_000_000, retryReason: 'RATE_LIMITED', httpStatus: 429, nextInSeconds: 30, detail: 'HTTP 429' },
-        deployment: null,
-        usage: { __typename: 'GraphqlHiveUsageOff', offReason: 'NOT_STARTED' },
-      } } })
-    }
-    if (isRuntimeAccountsGqlUrl(url)) return jsonResponse(runtimeAccountsGqlBody([]))
-    if (isProviderUsageHistoryGqlUrl(url)) return jsonResponse(providerUsageHistoryUnavailableGqlBody('no history'))
-    if (operation === 'modelsScreenQuery') return emptyModelSettingsGql()
-    if (operation === 'QuotasTabKeeperCostsQuery') return emptyQuotasKeeperCostsGql()
-    if (operation === 'RuntimeMetricsReadQuery') return emptyRuntimeMetricsGql()
-    return jsonResponse({})
-  }) as typeof fetch
-
-  it('shows the GraphQL Hive publish on Limits to an Admin with its reason in words', async () => {
-    globalThis.fetch = hiveStatusFetch([])
-    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="quotas-limits" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
-    await vi.waitFor(() => {
-      expect(container.querySelector('[data-testid="graphql-hive-publish"]')?.textContent?.trim())
-        .toBe('다시 시도 대기 · 요청이 너무 많음')
-    })
-    const card = container.querySelector('[data-testid="graphql-hive-status"]')?.textContent ?? ''
-    expect(card).toContain('hive-target-1')
-    expect(card).toContain('429')
-    expect(card).toContain('30초 뒤')
-    expect(container.querySelector('[data-testid="graphql-hive-usage"]')?.textContent?.trim())
-      .toBe('꺼짐 · 아직 시작 전')
-  })
-
-  it('sends no GraphQL Hive read for a member', async () => {
-    const hiveReads: string[] = []
-    globalThis.fetch = hiveStatusFetch(hiveReads)
-    authSession.value = makeSignedInSession({ role: 'worker' })
-    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="quotas-limits" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
-    await flushUi(25)
-    expect(hiveReads).toEqual([])
-    expect(container.querySelector('[data-testid="graphql-hive-status"]')).toBeNull()
-  })
 
   it('flags a failed refresh of retained gateway spend only while Limits shows it', async () => {
     let reportsGo = true

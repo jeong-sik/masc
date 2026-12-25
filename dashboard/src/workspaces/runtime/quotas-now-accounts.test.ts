@@ -2,7 +2,7 @@
 import { html } from '../../lib/html'
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ROUTE } from '../../routes/paths'
+import { modelAccountPath, ROUTE } from '../../routes/paths'
 import { makeKeeper, makeOrder, makeSettings, makeStep } from '../../test-support/model-settings'
 import type { ModelsHeld } from './model-names'
 import { enrichQuotaScopes } from './quota-scope-view'
@@ -200,7 +200,7 @@ describe('the accounts of 「지금 실행」 by standing', () => {
     expect(host.querySelector('[data-testid="qo-now-no-lane-keeper-only"]')).not.toBeNull()
   })
 
-  it('sends a missing or a refused key to the Models screen, and no other block', () => {
+  it('sends a missing or a refused key to its account on the Models screen, and no other block', () => {
     const onNavigate = vi.fn()
     const rows = [
       account('nokey', standingOf('blocked_account', 'key_missing')),
@@ -216,7 +216,7 @@ describe('the accounts of 「지금 실행」 by standing', () => {
     expect(link('payment')).toBeNull()
     expect(link('down')).toBeNull()
     act(() => link('refused')!.click())
-    expect(onNavigate).toHaveBeenCalledWith(ROUTE.models)
+    expect(onNavigate).toHaveBeenCalledWith(modelAccountPath('refused'))
   })
 
   it('shows no such link to a session that cannot change the shared accounts', () => {

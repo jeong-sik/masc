@@ -217,8 +217,8 @@ describe('provider pool grouping and human naming', () => {
     const cc = view.pools[0]!
     expect(cc.title).toBe('Claude Code')
     expect(cc.status).toBe('partial')
-    expect(cc.statusLabel).toBe('2 / 3 가용')
-    expect(cc.primarySummary).toBe('가용 잔여 89%–92%')
+    expect([cc.usableCount, cc.totalCount]).toEqual([2, 3])
+    expect(cc.primarySummary).toContain('89%–92%')
     expect(cc.timingLabel).toContain('다음 충원')
 
     // Usable accounts first (89%, then 92%), exhausted account last; unnamed accounts number sequentially across active + silent.
@@ -567,7 +567,7 @@ describe('display-only usage provenance', () => {
 
   it('timestamps the named meter only when the summary uses standing alone', () => {
     const account = row([meter])
-    expect(account.summaryText).toBe('가용')
+    expect(account.summaryText).toBe('')
     expect(account.windows[0]).toMatchObject({ observedAt: NOW - 300, meter: { remainingPct: 0 } })
     expect(account.summaryObserved).toBeNull()
   })

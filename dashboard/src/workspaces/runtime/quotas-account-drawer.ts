@@ -21,6 +21,7 @@ import {
   RESET_WITHOUT_OBSERVATION,
   resolveRuntimeMediaCapabilities,
   type ProviderUsageHistoryPoint,
+  type ProviderUsageScope,
   type ProviderUsageWindow,
   type WorkspaceInspectPayload,
 } from './types'
@@ -153,8 +154,8 @@ function historyPointValueLabel(pt: ProviderUsageHistoryPoint): string {
 export interface AccountDrawerContext {
   readonly nowUnix: number
   readonly canManageProviders: boolean
-  /** Where this session manages provider credentials. */
-  readonly credentialsHref: string
+  /** Where this session manages the credentials of an account. */
+  readonly credentialsHref: (scope: ProviderUsageScope) => string
   readonly onInspect: (payload: WorkspaceInspectPayload) => void
   readonly onNavigate: (path: string) => void
 }
@@ -259,7 +260,7 @@ export function openAccountDrawer(item: EnrichedQuotaScope, ctx: AccountDrawerCo
               <button
                 type="button"
                 className="btn-ghost"
-                onClick=${() => ctx.onNavigate(ctx.credentialsHref)}
+                onClick=${() => ctx.onNavigate(ctx.credentialsHref(scope))}
               >
                 자격 증명 관리
               </button>

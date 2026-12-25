@@ -16,6 +16,7 @@
 }
 .mdl-account[draggable="true"] { cursor: grab; }
 .mdl-account[draggable="true"]:hover { background: var(--card-inset-bg); }
+.mdl-account[data-linked="true"] { background: var(--card-inset-bg); box-shadow: inset var(--card-accent-w) 0 0 0 var(--info-border); }
 .mdl-account[data-held="true"] { opacity: 0.4; }
 .mdl-account[data-off="true"] .mdl-account-name { color: var(--fg-3); }
 .mdl-account[data-drop]::after {

@@ -169,7 +169,7 @@ describe('Quotas overview tabs', () => {
     const overviewText = host.textContent ?? ''
     expect(host.querySelectorAll('[data-testid="qo-limit-row"]')).toHaveLength(1)
     expect(overviewText).toContain('Claude Code')
-    expect(overviewText).toContain('1 / 2 가용')
+    expect(host.querySelector('[data-testid="qo-limit-row"]')?.getAttribute('data-pool-status')).toBe('partial')
     expect(overviewText).toContain('Claude Code (alice@example.com) · opus')
     expect(overviewText).not.toContain('claude_code_f2458adc')
     expect(overviewText).not.toContain('claude_code_ac22c1f2')
@@ -711,9 +711,9 @@ describe('Quotas limit row for windows whose blocking is unknown', () => {
       [meter({ kind: 'five_hour' }, 30), meter({ kind: 'seven_day' }, 40)],
       rateHeld,
     )
-    expect(gaugeText(rateHeldRow)).toBe(standingShortLabel(rateHeld))
-    expect(gaugeText(rateHeldRow)).not.toContain('차단 여부 미확인')
-    expect(gaugeText(rateHeldRow)).not.toContain('한도 수치 미보고')
+    // The pill says it, so the row does not say it again.
+    expect(rateHeldRow.querySelector('.qo-pill')?.textContent?.trim()).toBe(standingShortLabel(rateHeld))
+    expect(gaugeText(rateHeldRow)).toBe('')
 
     // (b) indefinite payment block with room left:
     // - without a gating window (unclassified_limit at 40% used), effectiveRemainingPct is null so gauge preserves standingShortLabel
@@ -722,9 +722,9 @@ describe('Quotas limit row for windows whose blocking is unknown', () => {
       [meter({ kind: 'five_hour' }, 40)],
       paymentBlocked,
     )
-    expect(gaugeText(paymentUnmeteredRow)).toBe(standingShortLabel(paymentBlocked))
-    expect(gaugeText(paymentUnmeteredRow)).not.toContain('차단 여부 미확인')
-    expect(gaugeText(paymentUnmeteredRow)).not.toContain('한도 수치 미보고')
+    // The pill says it, so the row does not say it again.
+    expect(paymentUnmeteredRow.querySelector('.qo-pill')?.textContent?.trim()).toBe(standingShortLabel(paymentBlocked))
+    expect(gaugeText(paymentUnmeteredRow)).toBe('')
 
     // - with a gating window at 40% used, quotas-overview-model sets effectiveRemainingPct = 0, so pill keeps standingShortLabel and gauge renders 0% 남음
     const paymentGatedRow = renderRow(
@@ -780,7 +780,8 @@ describe('Quotas limit row for windows whose blocking is unknown', () => {
       `, { container: host })
     })
     const noRuntimeRow = host.querySelector('[data-testid="qo-limit-row"]')!
-    expect(gaugeText(noRuntimeRow)).toBe('쓰는 모델 없음')
+    expect(noRuntimeRow.querySelector('.qo-pill')?.textContent?.trim()).toBe('쓰는 모델 없음')
+    expect(gaugeText(noRuntimeRow)).toBe('')
     expect(gaugeText(noRuntimeRow)).not.toContain('한도 수치 미보고')
 
     // (3) Flat table toggle keeps raw wire identifier in parens when humanized

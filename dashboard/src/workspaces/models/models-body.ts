@@ -42,9 +42,11 @@ function Jumps() {
   `
 }
 
-export function Body({ linkedJob }: {
+export function Body({ linkedJob, linkedAccount }: {
   /** The internal job a link on another screen led to. */
   readonly linkedJob?: string | undefined
+  /** The shared account one led to. */
+  readonly linkedAccount?: string | undefined
 }) {
   const focusKept = useFocusKept()
   // A link of the headline goes once what it asks for is done.
@@ -71,7 +73,7 @@ export function Body({ linkedJob }: {
     <//>
     <${Blocked} />
     ${!mayChange && html`<p className="mdl-hint">${say('보기만 할 수 있습니다. 바꾸려면 관리자에게 부탁하세요.', 'You can look but not change anything. Ask an administrator to change it.')}</p>`}
-    <div className="mdl-columns" ...${focusKept}><${Orders} /><${Accounts} /><${Jobs} linked=${linkedJob} /></div>
+    <div className="mdl-columns" ...${focusKept}><${Orders} /><${Accounts} linked=${linkedAccount} /><${Jobs} linked=${linkedJob} /></div>
     ${replaces && html`<${ReplaceModel} onClose=${() => setReplaces(false)} />`}
     <${ConnectWindow} />
     <${Foot} />

@@ -703,7 +703,7 @@ function buildAccountRow(
     summaryText = NO_RUNTIME_LABEL
   } else if (bottleneckChip !== null) {
     status = 'usable'
-    statusLabel = '가용'
+    statusLabel = '사용 가능'
     effectiveRemainingPct = bottleneckChip.remainingPct
     summaryText = `${bottleneckChip.label} ${formatRemainingPct(bottleneckChip.remainingPct)} 남음`
     summaryObserved = oldestObservation([bottleneckChip])
@@ -734,14 +734,14 @@ function buildAccountRow(
     summaryObserved = oldestObservation(creditChips)
   } else {
     status = 'note_only'
-    statusLabel = '가용'
+    statusLabel = '사용 가능'
     effectiveRemainingPct = null
     // A metered window is drawn under its own name below the row; its
     // text is not repeated here without one.
     summaryText = windows
       .map((chip) => (!isMeteredChip(chip) && (chip.kind === 'credit_or_note' || chip.kind === 'reset_elapsed') ? chip.text : ''))
       .filter((t) => t.length > 0)
-      .join(' · ') || '가용'
+      .join(' · ')
     summaryObserved = oldestObservation(
       windows.filter((chip) => chip.kind === 'credit_or_note' && !isMeteredChip(chip)),
     )
@@ -800,11 +800,11 @@ function buildMultiAccountSummary(accounts: readonly AccountQuotaRow[]): string 
   const resetReadyCount = accounts.filter((acc) => acc.status === 'reset_ready').length
   const parts: string[] = []
   if (usableGating.length === 1) {
-    parts.push(`가용 잔여 ${formatRemainingPct(usableGating[0]!)}`)
+    parts.push(`${formatRemainingPct(usableGating[0]!)} 남음`)
   } else if (usableGating.length > 1) {
     const min = formatRemainingPct(usableGating[0]!)
     const max = formatRemainingPct(usableGating[usableGating.length - 1]!)
-    parts.push(min === max ? `가용 잔여 ${min}` : `가용 잔여 ${min}–${max}`)
+    parts.push(min === max ? `${min} 남음` : `${min}–${max} 남음`)
   }
   if (usableCredits.length > 0) {
     parts.push(usableCredits.slice(0, 2).join(' · '))
@@ -814,7 +814,7 @@ function buildMultiAccountSummary(accounts: readonly AccountQuotaRow[]): string 
   }
   if (parts.length > 0) return parts.join(' · ')
   const firstUnusable = accounts.find((acc) => !acc.isUsable)
-  return firstUnusable !== undefined ? firstUnusable.summaryText : '가용'
+  return firstUnusable?.summaryText ?? ''
 }
 
 export function buildProviderPoolView(
@@ -891,9 +891,11 @@ export function buildProviderPoolView(
       ? sole!.statusLabel
       : status === 'exhausted'
         ? allAuthOrConfigBlocked
-          ? `0 / ${totalCount} 차단`
-          : `0 / ${totalCount} 소진`
-        : `${usableCount} / ${totalCount} 가용`
+          ? '모두 막힘'
+          : '모두 소진'
+        : status === 'usable'
+          ? '모두 사용 가능'
+          : `${totalCount}개 중 ${usableCount}개 사용 가능`
 
     const effectivePct = isSingle
       ? sole!.effectiveRemainingPct

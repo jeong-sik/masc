@@ -50,6 +50,11 @@ export const HOST_STORAGE_PATH = `${ROUTE.infraSandboxes}?section=storage`
 /** The text of runtime.toml, under the advanced settings. */
 export const RUNTIME_TOML_PATH = `${ROUTE.settings}?section=toml`
 
+/** The models screen with one shared account in sight. */
+export function modelAccountPath(account: string): string {
+  return `${ROUTE.models}?account=${encodeURIComponent(account)}`
+}
+
 /** The settings that hold the words, whatever page they stand on. */
 export function settingsSearchPath(words: string): string {
   return `${ROUTE.settings}?q=${encodeURIComponent(words)}`

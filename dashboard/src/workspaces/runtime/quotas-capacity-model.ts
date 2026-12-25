@@ -910,7 +910,7 @@ export function computeSevenDayCapacity(params: {
         activeKeepers24h: economics.activeKeepers24h,
         uncalibratedUsablePoolCount: 0,
         posture: 'over_pace',
-        bottleneckSummary: tightest !== null ? (tightest as { note: string }).note : '모든 한도 풀 소진',
+        bottleneckSummary: tightest !== null ? (tightest as { note: string }).note : '모든 제공자의 한도 소진',
         pools: contributions,
       }
     }

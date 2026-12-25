@@ -1,4 +1,5 @@
 import { isUtilizationSpent, isWindowCurrentlySpent } from '../../lib/quota-window'
+import { modelAccountPath, ROUTE } from '../../routes/paths'
 import { holdsCallsBack } from './standing-view'
 import {
   canonicalizeCurrency,
@@ -136,6 +137,12 @@ export interface ScopeImpactSummary {
   readonly runtimeIds: readonly string[]
   readonly laneIds: readonly string[]
   readonly keepers: readonly string[]
+}
+
+/** The models screen with this account in sight. An account is called there by the provider of its models. */
+export function modelsPathOf(scope: ProviderUsageScope): string {
+  const [provider] = scope.providers
+  return provider === undefined ? ROUTE.models : modelAccountPath(provider.id)
 }
 
 export interface EnrichedQuotaScope {

@@ -296,7 +296,7 @@ function KeeperCapacityCard(props: {
         <div className="qo-card-value mono tnum">미산출</div>
         <p className="qo-card-sub">${capacity.reason}</p>
         <p className="qo-card-foot mono tnum">
-          가용 풀 ${capacity.usablePoolCount}개 · 즉시 잔여 7일 창 ${capacity.sevenDayWindowUnits.toFixed(1)}개분
+          쓸 수 있는 제공자 ${capacity.usablePoolCount}개 · 남은 7일 한도 ${capacity.sevenDayWindowUnits.toFixed(1)}개분
         </p>
       </article>
     `
@@ -329,13 +329,13 @@ function KeeperCapacityCard(props: {
               ? '24시간 활동 Keeper 0기(비-Keeper 호출)로 턴 예산만 표시 · '
               : '활동 Keeper 수 미확인으로 턴 예산만 표시 · '}
         병목: ${capacity.bottleneckSummary}
-        ${capacity.uncalibratedUsablePoolCount > 0 ? ` · 미보정 풀 ${capacity.uncalibratedUsablePoolCount}개 제외(하한)` : ''}
+        ${capacity.uncalibratedUsablePoolCount > 0 ? ` · 턴을 세어 보지 못한 제공자 ${capacity.uncalibratedUsablePoolCount}개는 뺐습니다` : ''}
       </p>
       ${capacity.pools.length > 0 && html`
         <details className="qo-fold qo-cap-fold" data-testid="qo-capacity-breakdown">
-          <summary>산출 근거 (${capacity.pools.length}개 풀)</summary>
+          <summary>계산한 방법 (제공자 ${capacity.pools.length}개)</summary>
           <p className="qo-note qo-cap-formula">
-            공식: floor(풀별 7일 무중단 일일 허용 턴 합계 ÷ 활동 Keeper 1기당 일평균 턴)
+            공식: floor(제공자별 7일 무중단 일일 허용 턴 합계 ÷ 활동 Keeper 1기당 일평균 턴)
           </p>
           <ul className="qo-cap-list">
             ${capacity.pools.map((p) => html`
@@ -465,7 +465,8 @@ function WindowChipView(props: {
 }
 
 function accountCellTooltip(acc: AccountQuotaRow, nowUnix: number): string {
-  const parts = [acc.label, acc.statusLabel, acc.summaryText]
+  const parts = [acc.label, acc.statusLabel]
+  if (acc.summaryText !== '' && acc.summaryText !== acc.statusLabel) parts.push(acc.summaryText)
   const targetReset = acc.isUsable ? acc.bottleneckResetAt : acc.soonestRecoveryAt
   if (targetReset !== null) {
     parts.push(`${acc.isUsable ? '리셋' : '복구'} ${resetText(targetReset, nowUnix)}`)
@@ -544,7 +545,9 @@ function SingleAccountPoolRow(props: {
                 <span className="qo-limit-left mono tnum">${formatRemainingPct(acc.effectiveRemainingPct)} 남음</span>
               `
             : html`
-                <span className=${`qo-provider-text ${replaceNoteOnlyFallback ? 'qo-provider-text-muted' : ''} ${isCreditText ? 'mono tnum' : ''}`}>${textSummary}</span>
+                ${textSummary !== pool.statusLabel && html`
+                  <span className=${`qo-provider-text ${replaceNoteOnlyFallback ? 'qo-provider-text-muted' : ''} ${isCreditText ? 'mono tnum' : ''}`}>${textSummary}</span>
+                `}
               `}
         </div>
 
@@ -605,7 +608,7 @@ function MultiAccountPoolRow(props: {
           >
             <span className="qo-chevron" aria-hidden="true">${expanded ? '▾' : '▸'}</span>
             <span className="qo-provider-title">${pool.title}</span>
-            <span className="qo-meta-chip mono tnum">${pool.totalCount}계정</span>
+            <span className="qo-meta-chip tnum">계정 ${pool.totalCount}개</span>
           </button>
           ${pool.keeperCount > 0 && html`<span className="qo-meta-chip mono tnum">Keeper ${pool.keeperCount}</span>`}
         </div>
@@ -613,7 +616,7 @@ function MultiAccountPoolRow(props: {
         <span className=${`qo-pill ${pillClassForPool(pool)}`}>${pool.statusLabel}</span>
 
         <div className="qo-provider-gauge qo-provider-gauge-cells">
-          <div className="qo-acct-cells" role="group" aria-label=${`${pool.title} 계정별 가용 상태`}>
+          <div className="qo-acct-cells" role="group" aria-label=${`${pool.title} 계정별 상태`}>
             ${pool.accounts.map((acc) => {
               // A fresh usage report can reach the view before the server
               // updates standing. Only positive balances need a visible minimum.
@@ -658,7 +661,7 @@ function MultiAccountPoolRow(props: {
             aria-expanded=${expanded}
             onClick=${onToggle}
           >
-            ${expanded ? '접기' : '개별 확인'}
+            ${expanded ? '접기' : '계정 보기'}
           </button>
         </div>
       </div>
@@ -743,7 +746,7 @@ function accountTableColumns(nowUnix: number): readonly DataTableColumn<FlatAcco
       accessor: (r) =>
         r.account.effectiveRemainingPct !== null
           ? formatRemainingPct(r.account.effectiveRemainingPct)
-          : r.account.summaryText,
+          : r.account.summaryText || '—',
       numeric: true,
       sortable: true,
       sortValue: (r) => r.account.effectiveRemainingPct ?? (r.account.isUsable ? UNMETERED_TABLE_SORT_SENTINEL : -1),
@@ -832,7 +835,7 @@ function LimitsSection(props: {
       title="제공자별 한도"
       testId="qo-limits"
       aside=${view.pools.length > 0 && html`
-        <span className="qo-totals mono tnum">가용 ${view.usablePoolCount} / ${view.totalPoolCount} 풀</span>
+        <span className="qo-totals tnum">제공자 ${view.totalPoolCount}개 중 ${view.usablePoolCount}개 사용 가능</span>
         <${TableToggle} open=${table} onToggle=${() => setTable(!table)} testId="qo-limits-table-toggle" />
       `}
     >

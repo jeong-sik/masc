@@ -58,7 +58,6 @@ import { RefreshButton } from '../../components/primitives'
 import { restClockDelayMs, someRestIsOver } from './quota-rest-groups'
 import { loginsOf } from './call-words'
 import { loadModelSettings, modelSettings } from './model-names'
-import { loadGraphqlHiveStatus, readGraphqlHiveStatus } from './graphql-hive-status-read'
 import {
   canReadOperatorAccounts,
   loadProviderUsageHistory,
@@ -71,6 +70,7 @@ import {
 } from './operator-accounts-read'
 import {
   enrichQuotaScopes,
+  modelsPathOf,
   type EnrichedQuotaScope,
 } from './quota-scope-view'
 import type { RuntimeMetrics24hSnapshot } from '../../api/runtime-metrics'
@@ -91,6 +91,7 @@ import {
   type KeeperCostsPayload,
   type KeeperGatewaySpendPayload,
   type ProviderUsageHistoryResponse,
+  type ProviderUsageScope,
   type RuntimeAccountsPayload,
   type RuntimeResolvedPayload,
   type WorkspaceViewProps,
@@ -197,8 +198,8 @@ function mapQuotasKeeperGatewaySpend(
 
 /** Where this session signs in again or changes a key: an Admin the shared
  *  accounts, a member their own. */
-function credentialsPath(session: AuthSession): string {
-  return canAccessAdmin(session) ? ROUTE.models : ROUTE.accountProviders
+function credentialsPath(session: AuthSession, scope: ProviderUsageScope): string {
+  return canAccessAdmin(session) ? modelsPathOf(scope) : ROUTE.accountProviders
 }
 
 /** The accounts part of the overview. The account drawer joins the accounts
@@ -278,7 +279,6 @@ export function QuotasTab(props: WorkspaceViewProps & { readonly screen: QuotasS
   const gatewaySpendObs = resourceCache.observe<KeeperGatewaySpendPayload>(QUOTAS_GATEWAY_SPEND_KEY).value
   const settings = modelSettings.value
   const laneRunsObs = readRunningLaneRuns()
-  const hiveObs = readGraphqlHiveStatus()
 
   const [nowUnix, setNowUnix] = useState(() => Date.now() / 1000)
   const mountedRef = useRef(true)
@@ -313,7 +313,6 @@ export function QuotasTab(props: WorkspaceViewProps & { readonly screen: QuotasS
         accountsLoad,
         loadProviderUsageHistory(providerDays, reason),
         loadModelSettings(reason),
-        loadGraphqlHiveStatus(reason),
         loadRuntimeMetrics(reason),
         resourceCache.fetch<KeeperCostsPayload>(
           QUOTAS_KEEPER_COSTS_KEY,
@@ -479,7 +478,7 @@ export function QuotasTab(props: WorkspaceViewProps & { readonly screen: QuotasS
     },
     nowUnix,
   }
-  const credentialsHref = credentialsPath(session)
+  const credentialsHref = (scope: ProviderUsageScope) => credentialsPath(session, scope)
   // The reads each screen draws from. A member's accounts and run reads are
   // absent and give no time.
   const showGatewaySpend = overview.accounts.kind === 'ready'
@@ -530,7 +529,6 @@ export function QuotasTab(props: WorkspaceViewProps & { readonly screen: QuotasS
         <${QuotasLimitsView}
           overview=${overview}
           enrichedScopes=${enrichedScopes}
-          hive=${hiveObs}
           nowUnix=${nowUnix}
           canManageProviders=${canManageProviders}
           credentialsHref=${credentialsHref}

@@ -1,6 +1,6 @@
 /** The accounts, one card for each service. The services nobody uses are folded away. */
 
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { html } from '../../lib/html'
 import { areRanked, everyStep, type ModelAccount, type ModelService, type ModelSettings } from './model-types'
 import { useModels } from './models-view'
@@ -16,7 +16,10 @@ const isLeftAlone = (settings: ModelSettings, service: ModelService): boolean =>
   !service.undecided && service.accounts.every((account) => isUnused(settings, account))
   && !everyStep(settings).some((step) => step.service === service.name)
 
-export function Accounts() {
+export function Accounts({ linked }: {
+  /** The account a link on another screen led to. */
+  readonly linked?: string | undefined
+}) {
   const { shown } = useModels()
   const noteSpot = useNoteSpot()
   const [all, setAll] = useState(false)
@@ -26,9 +29,16 @@ export function Accounts() {
     const alone = shown.services.filter((service) => isLeftAlone(shown, service))
     return new Set(alone.length < shown.services.length ? alone.flatMap(({ accounts }) => accounts).map(({ name }) => name) : [])
   })
-  // A service that has to say that a change was not saved stays in sight.
+  const list = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (linked === undefined) return
+    const row = list.current?.querySelector<HTMLElement>(`[data-account="${CSS.escape(linked)}"]`)
+    row?.scrollIntoView({ block: 'center' })
+    row?.querySelector<HTMLElement>('button')?.focus({ preventScroll: true })
+  }, [linked])
+  // A service stays in sight when it has to say that a change was not saved, or when a link led to it.
   const speaks = ({ name, accounts }: ModelService) =>
-    noteSpot === `service ${name}` || accounts.some((account) => noteSpot === `account ${account.name}`)
+    noteSpot === `service ${name}` || accounts.some((account) => account.name === linked || noteSpot === `account ${account.name}`)
   const ranked = shown.services.filter(areRanked)
   const folded = shown.services.filter((service) =>
     isLeftAlone(shown, service) && service.accounts.every(({ name }) => foldedAtFirst.has(name)) && !speaks(service))
@@ -40,9 +50,9 @@ export function Accounts() {
           ? say('한 계정이 안 되면 다음 계정을 씁니다.', 'When one cannot answer, the next one is used.')
           : say('위에 있는 계정부터 쓰고, 안 되면 다음 계정을 씁니다.', 'The one on top is used first. When it cannot answer, the next one is.')}</p>`}
       </header>
-      <div className="mdl-service-list">
+      <div className="mdl-service-list" ref=${list}>
         ${[...shown.services.filter((service) => !folded.includes(service)), ...(all ? folded : [])]
-          .map((service) => html`<${ServiceCard} key=${service.name} service=${service} />`)}
+          .map((service) => html`<${ServiceCard} key=${service.name} service=${service} linked=${linked} />`)}
       </div>
       ${folded.length > 0 && html`
         <button type="button" className="mdl-fold" aria-expanded=${all ? 'true' : 'false'} onClick=${() => setAll(!all)}>

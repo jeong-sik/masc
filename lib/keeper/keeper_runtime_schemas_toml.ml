@@ -6,15 +6,14 @@
     partial runtime surface, so a reader of these values never has to ask
     whether a schema loaded.
 
-    All of them now load from TOML, including the two whose numbers an OCaml
+    All of them now load from TOML, including the one whose numbers an OCaml
     module owns: keeper_artifact_read's max_bytes bounds belong to
-    [Keeper_artifact_read] and keeper_analyze_image's media-type enum to
-    [Keeper_vision_tool]. Moving them cut those derivations, and the pin that
+    [Keeper_artifact_read]. Moving them cut that derivation, and the pin that
     was supposed to arrive with the move did not. keeper_artifact_read then
     drifted: #32748 lowered the bound in OCaml and the file kept advertising
     65536, so a model reading the schema could ask for four times what the
-    handler accepts. [test_keeper_runtime_schemas_toml_parity] now pins both
-    files against their owner modules, which is what makes the literals safe. *)
+    handler accepts. [test_keeper_runtime_schemas_toml_parity] now pins the
+    file against its owner module, which is what makes the literals safe. *)
 
 let schema_of_name = Tool_definition_embedded.schema
 

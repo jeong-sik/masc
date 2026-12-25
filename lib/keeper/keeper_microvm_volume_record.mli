@@ -74,7 +74,8 @@ val load : base_path:string -> keeper_name:string -> (t option, string) result
     The first version of the record starts a Keeper on another volume than its
     copy and drops the fields it does not know. After such a version ran, the
     Keeper is back on the volume it had here, and the one used meanwhile is a
-    leftover. *)
+    leftover. In a copy of another folder it had none here, and stays on the one
+    used meanwhile. *)
 
 val update :
   base_path:string -> keeper_name:string -> (t option -> t option) -> (unit, string) result

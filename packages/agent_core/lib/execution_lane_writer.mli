@@ -4,8 +4,13 @@
     mutations are accepted as typed journal transactions, committed by the
     actor, and acknowledged only after the journal authority is durable.
     One canonical writer lease covers the actor's entire lifetime, including
-    journal reopen epochs and explicit reconciliation-wake waits. Epoch
-    cleanup cannot make a live actor appear ownerless.
+    journal reopen epochs. Epoch cleanup cannot make a live actor appear
+    ownerless.
+
+    When the store cannot say whether a commit landed, the actor reopens it and
+    asks once more. If the answer is still unknown the scope fails with
+    {!Reconciliation_unresolved} and every accepted ticket settles with it; a
+    later {!resume} reads the store again.
 
     This module is private to AGENT_CORE. It owns no product policy and exposes no
     storage primitive or raw-event append path. *)
@@ -18,14 +23,6 @@ type reconciliation_evidence = private
   ; latest_outcome_unknown : Execution_journal.error
   ; outcome_count : int
   }
-
-type reconciliation_wake_source =
-  | Durability_health_changed
-  | Operator_requested
-
-type reconciliation_wake_event =
-  | External_wake of reconciliation_wake_source
-  | Close_requested
 
 type scope_failure =
   | Initialization_failed of Execution_journal.error
@@ -42,7 +39,7 @@ type scope_failure =
       { evidence : reconciliation_evidence
       ; interruption : exn
       }
-  | Reconciliation_unresolved_on_close of { evidence : reconciliation_evidence }
+  | Reconciliation_unresolved of { evidence : reconciliation_evidence }
   | Supervisor_cancelled of exn
   | Unexpected_exception of exn
 
@@ -75,7 +72,6 @@ type worker_phase =
   | Idle
   | Committing_group
   | Reconciling_group
-  | Awaiting_reconciliation_wake
 
 type 'a receipt =
   { value : 'a
@@ -94,9 +90,7 @@ type stats =
   ; committed_commands : int
   ; committed_events : int
   ; reconciliation_unknowns : int
-  ; reconciliation_wakes : int
   ; current_reconciliation : reconciliation_evidence option
-  ; last_reconciliation_wake : reconciliation_wake_event option
   }
 
 type read_error =
@@ -159,14 +153,6 @@ val close : t -> unit
 
 val await_closed : t -> (unit, scope_failure) result
 val close_and_await : t -> (unit, scope_failure) result
-
-(** Signal that external durability health or operator state changed while the
-    actor is waiting after a repeated unknown outcome. Returns [true] only when
-    this call atomically claims the next reconciliation cycle; concurrent or
-    early signals return [false] and are never reported as accepted work. The
-    signal carries no retry count or deadline; it is an event, not an execution
-    budget. *)
-val wake_reconciliation : t -> source:reconciliation_wake_source -> bool
 
 (** Lossless projection reads use the journal cursor as their SSOT. A caller
     may retain its last acknowledged cursor and replay after any wake hint. *)

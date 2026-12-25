@@ -9,14 +9,6 @@ type reconciliation_evidence =
   ; outcome_count : int
   }
 
-type reconciliation_wake_source =
-  | Durability_health_changed
-  | Operator_requested
-
-type reconciliation_wake_event =
-  | External_wake of reconciliation_wake_source
-  | Close_requested
-
 type scope_failure =
   | Initialization_failed of Journal.error
   | Initialization_reconciliation_failed of
@@ -32,7 +24,7 @@ type scope_failure =
       { evidence : reconciliation_evidence
       ; interruption : exn
       }
-  | Reconciliation_unresolved_on_close of { evidence : reconciliation_evidence }
+  | Reconciliation_unresolved of { evidence : reconciliation_evidence }
   | Supervisor_cancelled of exn
   | Unexpected_exception of exn
 
@@ -63,7 +55,6 @@ type worker_phase =
   | Idle
   | Committing_group
   | Reconciling_group
-  | Awaiting_reconciliation_wake
 
 type 'a receipt =
   { value : 'a
@@ -82,9 +73,7 @@ type stats =
   ; committed_commands : int
   ; committed_events : int
   ; reconciliation_unknowns : int
-  ; reconciliation_wakes : int
   ; current_reconciliation : reconciliation_evidence option
-  ; last_reconciliation_wake : reconciliation_wake_event option
   }
 
 type read_error =
@@ -146,15 +135,12 @@ type t =
   ; mutable worker_phase : worker_phase
   ; mutable journal_view : journal_view
   ; mutable pending_outcome : reconciliation_evidence option
-  ; mutable reconciliation_wake_token : unit ref
-  ; mutable last_reconciliation_wake : reconciliation_wake_event option
   ; mutable accepted : int
   ; mutable settled : int
   ; mutable committed_groups : int
   ; mutable committed_commands : int
   ; mutable committed_events : int
   ; mutable reconciliation_unknowns : int
-  ; mutable reconciliation_wakes : int
   ; ready : (unit, scope_failure) result Eio.Promise.t
   ; resolve_ready : (unit, scope_failure) result Eio.Promise.u
   ; closed : (unit, scope_failure) result Eio.Promise.t
@@ -176,16 +162,11 @@ type pending_reconciliation =
 type epoch_result =
   | Epoch_closed
   | Epoch_reconcile of pending_reconciliation
-  | Epoch_await_reconciliation_wake of
-      { pending : pending_reconciliation
-      ; observed_wake : unit ref
-      }
   | Epoch_failed of scope_failure
 
 type group_result =
   | Continue
   | Reconcile of pending_group
-  | Await_reconciliation_wake of pending_group
   | Group_failed of scope_failure
 
 let reconciliation_evidence_to_string evidence =
@@ -216,8 +197,8 @@ let scope_failure_to_string = function
     ^ reconciliation_evidence_to_string evidence
     ^ ": "
     ^ Printexc.to_string interruption
-  | Reconciliation_unresolved_on_close { evidence } ->
-    "execution lane writer closed with an unresolved commit outcome after "
+  | Reconciliation_unresolved { evidence } ->
+    "execution lane writer could not learn whether its commit was stored after "
     ^ reconciliation_evidence_to_string evidence
   | Supervisor_cancelled reason ->
     "execution lane writer supervisor cancelled: " ^ Printexc.to_string reason
@@ -372,20 +353,11 @@ let observe_reconciliation_unknown evidence error =
   }
 ;;
 
-let unresolved_on_close writer evidence =
-  with_lock writer.mu (fun () ->
-    match writer.admission with
-    | Draining -> Some (Reconciliation_unresolved_on_close { evidence })
-    | Accepting | Failed _ | Closed -> None)
-;;
-
 let mark_reconciling writer staged evidence =
   Eio.Cancel.protect (fun () ->
     with_lock writer.mu (fun () ->
       writer.worker_phase <- Reconciling_group;
       writer.journal_view <- Reconciliation_in_progress;
-      if Option.is_none writer.pending_outcome
-      then writer.last_reconciliation_wake <- None;
       writer.pending_outcome <- Some evidence;
       writer.reconciliation_unknowns <- writer.reconciliation_unknowns + 1);
     let rec mark = function
@@ -403,8 +375,6 @@ let mark_initialization_reconciling writer evidence =
     with_lock writer.mu (fun () ->
       writer.worker_phase <- Reconciling_group;
       writer.journal_view <- Reconciliation_in_progress;
-      if Option.is_none writer.pending_outcome
-      then writer.last_reconciliation_wake <- None;
       writer.pending_outcome <- Some evidence;
       writer.reconciliation_unknowns <- writer.reconciliation_unknowns + 1))
 ;;
@@ -460,10 +430,6 @@ let detach_ready writer =
   await ()
 ;;
 
-let reconciliation_wake_token writer =
-  with_lock writer.mu (fun () -> writer.reconciliation_wake_token)
-;;
-
 let rec run_ready writer durable_writer journal =
   match detach_ready writer with
   | None -> Epoch_closed
@@ -473,11 +439,6 @@ let rec run_ready writer durable_writer journal =
        Eio.Fiber.check ();
        run_ready writer durable_writer journal
      | Reconcile pending -> Epoch_reconcile (Group_outcome_unknown pending)
-     | Await_reconciliation_wake pending ->
-       Epoch_await_reconciliation_wake
-         { pending = Group_outcome_unknown pending
-         ; observed_wake = reconciliation_wake_token writer
-         }
      | Group_failed failure -> Epoch_failed failure)
 ;;
 
@@ -532,9 +493,7 @@ let reconcile_pending writer durable_writer journal pending =
      | Journal.Reconcile_required ->
        let evidence = observe_reconciliation_unknown pending.evidence error in
        mark_reconciling writer pending.staged evidence;
-       (match unresolved_on_close writer evidence with
-        | Some failure -> Group_failed failure
-        | None -> Await_reconciliation_wake { pending with evidence })
+       Group_failed (Reconciliation_unresolved { evidence })
      | Journal.Final_failure ->
        Group_failed
          (Reconciliation_failed
@@ -566,7 +525,6 @@ let failure_after_reconciliation pending reconciliation_error =
 ;;
 
 let run_epoch writer ~lease mode pending =
-  let observed_wake = reconciliation_wake_token writer in
   Eio.Switch.run (fun store_sw ->
     match open_writer writer ~sw:store_sw ~lease mode with
     | Error error ->
@@ -583,9 +541,7 @@ let run_epoch writer ~lease mode pending =
            | Initialization_outcome_unknown evidence -> evidence
            | Group_outcome_unknown pending -> pending.evidence
          in
-         (match unresolved_on_close writer evidence with
-          | Some failure -> Epoch_failed failure
-          | None -> Epoch_await_reconciliation_wake { pending; observed_wake })
+         Epoch_failed (Reconciliation_unresolved { evidence })
        | Journal.Final_failure, None -> Epoch_failed (Initialization_failed error)
        | Journal.Final_failure, Some pending ->
          Epoch_failed (failure_after_reconciliation pending error))
@@ -604,9 +560,6 @@ let run_epoch writer ~lease mode pending =
             Eio.Fiber.check ();
             run_ready writer durable_writer journal
           | Reconcile pending -> Epoch_reconcile (Group_outcome_unknown pending)
-          | Await_reconciliation_wake pending ->
-            Epoch_await_reconciliation_wake
-              { pending = Group_outcome_unknown pending; observed_wake }
           | Group_failed failure -> Epoch_failed failure)))
 ;;
 
@@ -655,7 +608,7 @@ let fail_actor writer failure =
                 | Mutation_writer_failed _
                 | Reconciliation_failed _
                 | Reconciliation_interrupted _
-                | Reconciliation_unresolved_on_close _ ) ) -> failure
+                | Reconciliation_unresolved _ ) ) -> failure
           in
           writer.admission <- Failed failure;
           writer.worker_phase <- Idle;
@@ -692,41 +645,6 @@ let fail_actor writer failure =
       ignore (Eio.Promise.try_resolve writer.resolve_closed (Error failure) : bool))
 ;;
 
-let await_reconciliation_wake writer observed_wake =
-  let rec await () =
-    Eio.Mutex.lock writer.mu;
-    if writer.reconciliation_wake_token != observed_wake
-    then (
-      let wake = writer.last_reconciliation_wake in
-      Eio.Mutex.unlock writer.mu;
-      match wake with
-      | Some wake -> wake
-      | None -> invalid_arg "execution lane reconciliation wake has no typed source")
-    else (
-      match writer.admission with
-      | Failed _ | Closed ->
-        Eio.Mutex.unlock writer.mu;
-        invalid_arg "execution lane reconciliation wait outlived its admission"
-      | Draining ->
-        writer.reconciliation_wake_token <- ref ();
-        writer.last_reconciliation_wake <- Some Close_requested;
-        writer.reconciliation_wakes <- writer.reconciliation_wakes + 1;
-        writer.worker_phase <- Reconciling_group;
-        Eio.Mutex.unlock writer.mu;
-        Close_requested
-      | Accepting ->
-        writer.worker_phase <- Awaiting_reconciliation_wake;
-        (match Eio.Condition.await writer.changed writer.mu with
-         | () ->
-           Eio.Mutex.unlock writer.mu;
-           await ()
-         | exception exn ->
-           Eio.Mutex.unlock writer.mu;
-           raise exn))
-  in
-  await ()
-;;
-
 let run_actor writer =
   let run () =
     Eio.Switch.run (fun owner_sw ->
@@ -742,10 +660,6 @@ let run_actor writer =
             Eio.Fiber.yield ();
             Eio.Fiber.check ();
             epochs Open_existing (Some next)
-          | Epoch_await_reconciliation_wake { pending; observed_wake } ->
-            let _wake = await_reconciliation_wake writer observed_wake in
-            Eio.Fiber.check ();
-            epochs Open_existing (Some pending)
         in
         epochs writer.initial_mode None)
   in
@@ -779,15 +693,12 @@ let spawn ~sw ~codec ~dir initial_mode =
     ; worker_phase = Starting
     ; journal_view = No_journal
     ; pending_outcome = None
-    ; reconciliation_wake_token = ref ()
-    ; last_reconciliation_wake = None
     ; accepted = 0
     ; settled = 0
     ; committed_groups = 0
     ; committed_commands = 0
     ; committed_events = 0
     ; reconciliation_unknowns = 0
-    ; reconciliation_wakes = 0
     ; ready
     ; resolve_ready
     ; closed
@@ -802,30 +713,6 @@ let spawn ~sw ~codec ~dir initial_mode =
        run_actor writer;
        `Stop_daemon));
   writer
-;;
-
-let signal_reconciliation_locked writer event =
-  match writer.pending_outcome, writer.journal_view, writer.worker_phase with
-  | Some _, Reconciliation_in_progress, Awaiting_reconciliation_wake ->
-    writer.reconciliation_wake_token <- ref ();
-    writer.last_reconciliation_wake <- Some event;
-    writer.reconciliation_wakes <- writer.reconciliation_wakes + 1;
-    writer.worker_phase <- Reconciling_group;
-    true
-  | None, _, _
-  | Some _, (No_journal | Available _ | Unavailable _), _
-  | ( Some _
-    , Reconciliation_in_progress
-    , (Starting | Idle | Committing_group | Reconciling_group) ) -> false
-;;
-
-let wake_reconciliation writer ~source =
-  let wake =
-    with_lock writer.mu (fun () ->
-      signal_reconciliation_locked writer (External_wake source))
-  in
-  if wake then Eio.Condition.broadcast writer.changed;
-  wake
 ;;
 
 let submit writer transaction =
@@ -851,7 +738,6 @@ let close writer =
     with_lock writer.mu (fun () ->
       match writer.admission with
       | Accepting ->
-        ignore (signal_reconciliation_locked writer Close_requested);
         writer.admission <- Draining;
         true
       | Draining | Failed _ | Closed -> false)
@@ -964,8 +850,6 @@ let stats writer =
     ; committed_commands = writer.committed_commands
     ; committed_events = writer.committed_events
     ; reconciliation_unknowns = writer.reconciliation_unknowns
-    ; reconciliation_wakes = writer.reconciliation_wakes
     ; current_reconciliation = writer.pending_outcome
-    ; last_reconciliation_wake = writer.last_reconciliation_wake
     })
 ;;

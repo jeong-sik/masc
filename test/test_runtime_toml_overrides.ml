@@ -324,6 +324,39 @@ ping_interval_sec = 30.0
     (Keeper_runtime_config.validation_report_is_valid report);
   check int "no Keeper issues" 0 (List.length report.issues)
 
+let test_connector_tables_refuse_an_unknown_key () =
+  let validate text = Keeper_runtime_config.validate_doc (parse_or_fail text) in
+  let of_known_keys =
+    validate
+      {|[discord]
+enabled = true
+trigger_policy = "mention_only"
+[telegram]
+enabled = true
+[imessage]
+enabled = true
+reply_mode = "typo_is_judged_elsewhere"
+poll_interval_sec = 5.0
+chat_db_path = "/tmp/chat.db"
+self_chat_guid = "guid"
+cursor_path = "/tmp/cursor.json"
+|}
+  in
+  check int "the connectors judge their own keys" 0 (List.length of_known_keys.issues);
+  List.iter
+    (fun (text, key) ->
+       match (validate text).issues with
+       | [ { key = found
+           ; kind = Keeper_runtime_config.Unknown_key
+           ; severity = Keeper_runtime_config.Error
+           ; detail = _
+           } ] -> check string "the refused key" key found
+       | issues -> failf "%s: %d issues instead of one unknown key" key (List.length issues))
+    [ "[discord]\ntrigger_polcy = \"mention_only\"\n", "discord.trigger_polcy"
+    ; "[telegram]\nenabeld = true\n", "telegram.enabeld"
+    ; "[imessage]\nreply_mod = \"always\"\n", "imessage.reply_mod"
+    ]
+
 let test_a_file_sets_the_facts_threshold () =
   with_clean_boot_overrides @@ fun () ->
   with_base_path @@ fun base_path ->
@@ -1754,6 +1787,8 @@ let () =
             test_runtime_provider_binding_under_keeper_namespace_is_not_claimed
         ; test_case "Slack ping accepts connector and retired keys" `Quick
             test_slack_ping_accepts_connector_and_retired_keys
+        ; test_case "connector tables refuse an unknown key" `Quick
+            test_connector_tables_refuse_an_unknown_key
         ; test_case "a file sets the facts threshold" `Quick
             test_a_file_sets_the_facts_threshold
         ; test_case "boot enforces supervisor and rotation bounds" `Quick test_supervisor_and_rotation_bounds_reach_boot

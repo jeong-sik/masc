@@ -244,14 +244,6 @@ let gone_past ~jobs refusals =
     refusals
 ;;
 
-let warn_steps_passed_over refusals =
-  List.iter
-    (fun refusal ->
-       let { path; message } : Runtime_toml.parse_error = error_of_order_refusal refusal in
-       Log.Server.warn "%s: %s. This server goes past it" path message)
-    refusals
-;;
-
 let still_called (passed : Runtime_order_admission.passed) runtimes =
   List.filter (fun (r : t) -> not (List.mem r.id passed.runtime_ids)) runtimes
 ;;
@@ -267,12 +259,8 @@ let runtimes_that_answer ~purpose ~dropped cfg runtimes =
        Runtime_order_admission.check_change ~on_disk ~dropped cfg runtimes
        |> Result.map_error Runtime_order_admission.stop_refusals
      | Boot ->
-       let+ (passed : Runtime_order_admission.passed) =
-         Runtime_order_admission.pass_over ~dropped cfg runtimes
-         |> Result.map_error (List.concat_map snd)
-       in
-       warn_steps_passed_over (gone_past ~jobs:passed.jobs passed.refusals);
-       passed)
+       Runtime_order_admission.pass_over ~dropped cfg runtimes
+       |> Result.map_error (List.concat_map snd))
     |> Result.map_error (fun refusals -> Orders_refused refusals)
   in
   Ok (still_called passed runtimes, passed)
@@ -500,6 +488,34 @@ let load_list ~config_path =
          , loaded.keeper_assignments
          , loaded.media
          , loaded.lanes ))
+;;
+
+type as_server =
+  { loaded : materialized_config
+  ; goes_past : Runtime_toml.parse_error list
+  }
+
+let load_as_server ~config_path =
+  let+ (_ : Runtime_config_projection.config_observation), ((loaded : materialized_config), jobs) =
+    load_file ~config_path ~purpose:Boot
+  in
+  let accounts =
+    List.filter_map
+      (fun (at_fault : Runtime_account_admission.at_fault) ->
+         if at_fault.called
+         then Some (error_of_account_fault (Runtime_account_admission.by_provider_id at_fault))
+         else None)
+      loaded.account_faults
+  in
+  let steps = List.map error_of_order_refusal (gone_past ~jobs loaded.order_refusals) in
+  { loaded; goes_past = accounts @ steps }
+;;
+
+let goes_past_text { goes_past; loaded = _ } =
+  match goes_past with
+  | [] -> None
+  | _ :: _ ->
+    Some ("The server goes past what it cannot use:\n" ^ lines_of_errors goes_past)
 ;;
 
 let runtimes_of_config cfg =

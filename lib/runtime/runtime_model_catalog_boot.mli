@@ -17,14 +17,7 @@ val load_standalone_config_observation :
     [runtime_config_path] for {!Runtime.init_default_degraded_observation}
     and the sibling readers of the same bytes. *)
 
-val load_standalone_list :
-  config_path:string
-  -> ( Runtime_instance.t list
-       * Runtime_instance.t
-       * (string * string) list
-       * Runtime_schema.media_overrides
-       * Runtime_lane.t list
-     , string )
-     result
-(** Check the catalog, then {!Runtime_config_load.load_list}. Activates nothing. The
-    error is the diagnostic text of the load failure. *)
+val load_standalone_as_server :
+  config_path:string -> (Runtime_config_load.as_server, string) result
+(** Check the catalog, then {!Runtime_config_load.load_as_server}. Activates
+    nothing. The error is the diagnostic text of the load failure. *)

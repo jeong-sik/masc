@@ -135,3 +135,17 @@ val load_file :
 val load_observation :
   Runtime_config_projection.config_observation -> purpose:purpose ->
   (Runtime_config_projection.config_observation * (materialized_config * Runtime_schema.exact_output_lane_decl list), Runtime_config_error.load_failure) result
+
+type as_server =
+  { loaded : materialized_config
+  ; goes_past : Runtime_toml.parse_error list
+      (** The accounts it calls, the steps, the jobs and the service tables that
+          it cannot use, each at the key to repair. *)
+  }
+
+val load_as_server : config_path:string -> (as_server, Runtime_config_error.load_failure) result
+(** The file as a server that comes up on it has it ([Boot]), for a process that
+    tells a person what the server does with the file. Nothing is published. *)
+
+val goes_past_text : as_server -> string option
+(** What a person reads of [goes_past]; [None] when there is nothing. *)

@@ -215,6 +215,53 @@ let persisted_history_opens_whatever_its_names () =
   check string "observation does not repair it" "{broken"
     (read (Filename.concat metadata_dir "broken-one.json"))
 
+(* A server starts on each of these files and goes past what it cannot use, so
+   the history opens as it does beside that server. The doctor names what the
+   server goes past. *)
+let what_a_server_goes_past_keeps_history_open () =
+  with_workspace @@ fun base ->
+  runtime_workspace base;
+  let root = Filename.concat base ".masc" in
+  let metadata_dir = Filename.concat root "keepers" in
+  Unix.mkdir metadata_dir 0o700;
+  write (Filename.concat metadata_dir "scout.json")
+    (Yojson.Safe.to_string (Masc_test_deps.current_meta_json_fixture ~name:"scout" ()));
+  let runtime_path = Filename.concat root "config/runtime.toml" in
+  let settings = read runtime_path in
+  let with_next_step step =
+    String.split_on_char '\n' settings
+    |> List.map (fun line ->
+      if String.starts_with ~prefix:"steps = [" line
+      then Printf.sprintf "%s, { %s }]" (String.sub line 0 (String.length line - 1)) step
+      else line)
+    |> String.concat "\n" in
+  let without_its_key = {|
+[providers.moved]
+display-name = "Moved"
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:9/v1"
+credentials = { type = "file", path = "/nowhere/key" }
+
+[runtime.services.moved.models."deepseek-v4.1-flash"]
+max-context = 32768
+tools-support = true
+|} in
+  List.iter (fun (what, text, place) ->
+    write runtime_path text;
+    let observed = inspect ~base_path:(Some base) in
+    check bool (what ^ ": the history opens") true
+      (Onboarding_status.opening observed = Onboarding_status.Open_existing_history);
+    check bool (what ^ ": the doctor says where it is") true
+      (String_util.contains_substring
+         (message Onboarding_status.Runtime_configuration observed) place))
+    [ "a step of a service nobody has"
+    , with_next_step {|service = "nobody", model = "any"|}
+    , "runtime.orders.main.steps.2.service"
+    ; "an account whose key file is gone"
+    , with_next_step {|service = "moved", model = "deepseek-v4.1-flash"|} ^ without_its_key
+    , "providers.moved.credentials"
+    ]
+
 (* Only what every Keeper shares holds history closed; the model connection,
    this computer's sandbox and runtime roots of persons are advisory. Pinned
    per id so moving a check across fails here instead of silently changing
@@ -494,6 +541,8 @@ let () = run "Onboarding observations"
                    a_load_failure_says_what_failed;
                  test_case "persisted history opens whatever its names" `Quick
                    persisted_history_opens_whatever_its_names;
+                 test_case "what a server goes past keeps history open" `Quick
+                   what_a_server_goes_past_keeps_history_open;
                  test_case "only checks every Keeper shares hold history closed" `Quick
                    only_shared_checks_hold_history_closed;
                  test_case "a workspace that asks for accounts is an account installation" `Quick

@@ -17,7 +17,7 @@ let load_standalone_config_observation ~runtime_config_path =
   after_catalog_selection (fun () ->
     Runtime_config_file.load_config_observation ~runtime_config_path ())
 
-let load_standalone_list ~config_path =
+let load_standalone_as_server ~config_path =
   after_catalog_selection (fun () ->
-    Runtime_config_load.load_list ~config_path
+    Runtime_config_load.load_as_server ~config_path
     |> Result.map_error (Runtime_config_error.to_diagnostic_text ~config_path))

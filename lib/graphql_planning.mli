@@ -51,9 +51,6 @@ type tasks_snapshot = {
   ts_backlog : task_backlog_counts;
 }
 
-val goal_store_unavailable_typ :
-  (Graphql_request_context.ctx, Goal_store.unavailable option) Gql_field_error.Schema.typ
-
 val planning_result_typ :
   (Graphql_request_context.ctx, [ `PlanningResult ]) Gql_field_error.Schema.abstract_typ
 

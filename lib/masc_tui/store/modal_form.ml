@@ -232,7 +232,7 @@ let inline_modal_for kind =
             secret = false;
           };
         ]
-    | Nav.Goal_confirmation_proof
+    | Nav.Goal_confirm _
     | Nav.Memory_act_form
     | Nav.Wiki_edit_form ->
         []
@@ -893,7 +893,7 @@ let inline_modal_for kind =
     | Nav.Repo_add_form
     | Nav.Board_new_post
     | Nav.Board_goal_proposal
-    | Nav.Goal_confirmation_proof
+    | Nav.Goal_confirm _
     | Nav.Memory_act_form
     | Nav.Wiki_edit_form
     | Nav.Ma_provider_login_form
@@ -944,8 +944,24 @@ let inline_modal_for kind =
     Model.skill_target_at_open = None;
     Model.skill_preview_id = None;
     Model.note_prefill_id = None;
+    Model.goal_standing = None;
     Model.error = None;
   }
+
+let goal_proof_to_confirm (modal : Model.inline_modal_state) =
+  match modal.goal_standing with
+  | Some
+      ( Wire_goal_confirmation.Proven proof
+      | Wire_goal_confirmation.Confirmed_unfinished proof ) ->
+      Some proof
+  | Some (Wire_goal_confirmation.Unproven | Wire_goal_confirmation.Not_waiting)
+  | None ->
+      None
+
+let takes_enter (modal : Model.inline_modal_state) =
+  (match modal.kind with
+  | Nav.Goal_confirm _ -> Option.is_some (goal_proof_to_confirm modal)
+  | _ -> true) [@warning "-4"]
 
 let modal_field_raw_value ~key modal =
   match
@@ -1122,21 +1138,6 @@ let modal_field_help ~key =
         (Say.make
            ~ko:"개인 Keeper로 보낼 메시지 (UTF-8 최대 4096바이트 · 응답 최대 120초)"
            ~en:"Message to personal keeper (UTF-8 max 4096 bytes · up to 120s)")
-  | "confirm_request_id" ->
-      Some
-        (Say.make
-           ~ko:"Goal 확인 요청에서 서버가 발급한 request_id"
-           ~en:"Server-issued request_id from GET /goals/confirmation")
-  | "confirm_verification_run_id" ->
-      Some
-        (Say.make
-           ~ko:"서버가 발급한 verification_run_id"
-           ~en:"Server-issued verification_run_id")
-  | "confirm_operator_id" ->
-      Some
-        (Say.make
-           ~ko:"expected_operator_id 값"
-           ~en:"Expected operator ID (expected_operator_id)")
   | "connector" ->
       Some
         (Say.make
@@ -1228,5 +1229,7 @@ let is_editable (m : Model.t) (modal : Model.inline_modal_state) =
         false
   in
   (not modal.submitting)
-  && (waits_for_question
-     || not (Nav.equal_inline_action_kind modal.kind Nav.Btw_query))
+  && ((match modal.kind with
+      | Nav.Btw_query -> waits_for_question
+      | Nav.Goal_confirm _ -> false
+      | _ -> true) [@warning "-4"])

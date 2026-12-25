@@ -20,6 +20,7 @@ let long_text =
 let goal phase : Wire_goals.goal =
   {
     id = "goal";
+    node_id = "node-goal";
     title = "Goal";
     phase;
     priority = 1;

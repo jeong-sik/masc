@@ -202,7 +202,7 @@ type get_request =
   | Get_presets
   | Get_preset_show of { name : string }
   | Get_exact_lane_run_detail of { run_id : string }
-  | Get_goal_confirmation of { goal_id : string }
+  | Get_goal_confirmation of { goal_id : string; node_id : string }
   | Get_lane_addon_declaration of { source_path : string }
   | Get_lane_addon_action_status of {
       instance_id : string;
@@ -242,7 +242,10 @@ type post_request =
       note : string option;
       expected_workspace : Wire_common.expected_workspace;
     }
-  | Post_goal_confirmation of Wire_goals.goal_confirmation_request
+  | Post_goal_confirmation of {
+      goal_id : string;
+      proof : Wire_goal_confirmation.proof;
+    }
   | Post_verification_verdict of {
       task_id : string;
       verification_id : string;
@@ -933,8 +936,8 @@ let get_request_path = function
   | Get_preset_show { name } -> Wire_presets.preset_show_path ~name
   | Get_exact_lane_run_detail { run_id } ->
       Wire_lane_runs.exact_lane_run_detail_path ~run_id
-  | Get_goal_confirmation { goal_id } ->
-      Wire_goals.goal_confirmation_get_path ~goal_id
+  | Get_goal_confirmation { node_id; _ } ->
+      Wire_goal_confirmation.read_path ~node_id
   | Get_lane_addon_declaration { source_path } ->
       Wire_lane_addons.lane_addon_declaration_read_path ~source_path
   | Get_lane_addon_action_status { instance_id; request_id } ->
@@ -949,7 +952,7 @@ let post_request_path = function
   | Post_tool_approval _ -> Wire_approvals.keeper_tool_approval_path
   | Post_gate_resolution _ -> "/api/v1/dashboard/gate/resolve"
   | Post_goal_transition _ -> "/api/v1/tools/masc_goal_transition"
-  | Post_goal_confirmation _ -> Wire_goals.goal_confirmation_path
+  | Post_goal_confirmation _ -> "/graphql"
   | Post_verification_verdict _ -> Wire_verification.verification_verdict_path
   | Post_memory_act { keeper; _ } ->
       Wire_world_memory.keeper_memory_act_path ~keeper
@@ -1174,7 +1177,7 @@ let post_request_body = function
   | Post_goal_transition { goal_id; action; note; expected_workspace } ->
       Wire_goals.encode_goal_transition ~goal_id ~action ~note
         ~expected_workspace
-  | Post_goal_confirmation req -> Wire_goals.encode_goal_confirmation req
+  | Post_goal_confirmation { proof; _ } -> Wire_goal_confirmation.confirm_body proof
   | Post_verification_verdict { task_id; verification_id; verdict; notes } ->
       Wire_verification.encode_verification_verdict ~task_id ~verification_id ~verdict
         ~notes

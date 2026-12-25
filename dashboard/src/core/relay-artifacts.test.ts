@@ -431,7 +431,7 @@ describe('Relay schema, artifacts, and transport contract', () => {
       'GoalsTabReadsVerificationRequestsQuery',
       'PublishedArtifactsListQuery',
     ])
-    expect(fetched.filter(({ path }) => path !== '/graphql' && path !== '/api/v1/goals/confirmation')).toEqual([])
+    expect(fetched.filter(({ path }) => path !== '/graphql')).toEqual([])
     view.unmount()
   })
 

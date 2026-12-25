@@ -561,17 +561,19 @@ let is_text_capture_active m =
         || models_types_text m
 
 (* A text field takes typed keys now. A form that was submitted and waits for
-   its reply is open and takes none, and neither does an [Inline_action]
-   overlay whose modal is gone. Closing those loses no text. The field of a
-   login on the Models screen is open for what its client may ask: while nothing
-   is written there, its end is what the person waits for. *)
+   its reply is open and takes none, and neither does a dialog without a field
+   or an [Inline_action] overlay whose modal is gone. Closing those loses no
+   text. The field of a login on the Models screen is open for what its client
+   may ask: while nothing is written there, its end is what the person waits
+   for. *)
 let is_typing_text m =
   is_text_capture_active m
   &&
   match m.Model.nav.Model.overlay with
   | Some (Nav.Inline_action _) -> (
       match m.Model.inline_modal with
-      | Some (modal : Model.inline_modal_state) -> not modal.Model.submitting
+      | Some (modal : Model.inline_modal_state) ->
+          (not modal.Model.submitting) && modal.Model.fields <> []
       | None -> false)
   | Some Nav.Ask_answer -> (
       match m.Model.ask_modal with

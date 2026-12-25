@@ -16,8 +16,9 @@
      백업을 덮어씁니다.
 3. **검사하고 설치합니다.** 0.90 안내의 [4단계](upgrade-0.89-to-0.90.ko.md#4-검사하고-설치하기)에서
    [검사-1], [검사-2], [설치-1]만 차례로 실행합니다. 검사가 거절하면 고친 뒤에 설치합니다.
-4. **TUI도 서버와 함께 0.93.0으로 설치합니다.** 0.92.0의 TUI는 0.93.0 서버의 Board를 읽지 못합니다
-   (#62930). TUI를 다른 컴퓨터에서 쓴다면 그곳에도 설치합니다. 열려 있던 대시보드 탭은 새로 고칩니다.
+4. **TUI도 서버와 함께 0.93.0으로 설치합니다.** 0.92.0의 TUI는 0.93.0 서버의 Board를 읽지
+   못하고 (#62930), Goal의 완료를 확정하지 못합니다 (#62931). TUI를 다른 컴퓨터에서 쓴다면 그곳에도
+   설치합니다. 열려 있던 대시보드 탭은 새로 고칩니다.
 
 ## masc 밖의 앱과 감시 도구
 
@@ -29,6 +30,7 @@ WATCHERS=/path/to/scripts
 grep -rnE \
   -e '(runtimeProbe|RuntimeProbe|runtime_probe)' \
   -e '(board/reactions|boardPosts?([^a-zA-Z]|$))' \
+  -e '(goals/confirmation|goalConfirmation)' \
   -e '/graphql([^a-zA-Z]|$)' \
   "$WATCHERS"
 ```
@@ -63,6 +65,12 @@ grep -rnE \
 
 서버가 글, 댓글, 추천, 반응의 기록을 다 읽지 못하면 `boardPosts`의 `unreadableSources`에 그 이름이 나옵니다.
 목록이 비었는지 보는 앱은 이 칸도 봅니다.
+
+**Goal의 완료를 확정하던 `GET`·`POST /api/v1/goals/confirmation`과 GraphQL `goalConfirmation`이
+없어집니다** (#62931). 증명은 Goal을 읽을 때 함께 옵니다. `verification`의 `completion`이
+`GoalProofProven`이면 그 `verdict`가 증명입니다. `verdict`의 `criterion.revision`, `requestId`,
+`verificationRunId`와 Goal의 `id`를 `confirmGoal(input: { goalId, criterionRevision, requestId, verificationRunId })`로
+보내면 확정됩니다. 그사이 증명이 바뀌었으면 서버가 `GoalConfirmationFailed`로 거절합니다.
 
 **GraphQL에서 대시보드와 TUI가 읽지 않던 칸 331개와 타입 65개가 없어집니다** (#62929). 화면에서 달라지는
 것은 없습니다. 직접 만든 쿼리가 없어진 것을 하나라도 물으면 쿼리 전체가 거절됩니다. 위 명령에 `/graphql`이

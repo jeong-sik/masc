@@ -35,6 +35,7 @@ val make_bundle :
     parent:string ->
     field:string ->
     (authorized, Gql_field_error.t) result) ->
+  start_mutation:('ctx -> field:string -> (authorized, Gql_field_error.t) result) ->
   'ctx bundle
 (** Builds all Wiki GraphQL types, the 6 [Query] fields (in exact schema order:
     [wikiIndex], [wikiPages], [wikiLog], [wikiLint], [wikiPage], [wikiSearch]),

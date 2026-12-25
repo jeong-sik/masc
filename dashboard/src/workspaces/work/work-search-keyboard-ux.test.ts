@@ -343,7 +343,7 @@ describe('work search and keyboard UX', () => {
           }),
         })
       }
-      if (graphqlOperation(url, init) === 'InboxGoalConfirmationsQuery') {
+      if (graphqlOperation(url, init) === 'InboxGoalsQuery') {
         return Response.json({ data: { planning: { __typename: 'PlanningSnapshot', goals: [] } } })
       }
       if (url.includes('/scheduled-automation/failures')) {

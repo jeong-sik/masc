@@ -1,6 +1,6 @@
 /**
- * @generated SignedSource<<e12e7417619b39db20998113e662ca4c>>
- * @relayHash 56375995d943e42d5729ebabee8968f7
+ * @generated SignedSource<<2544285254198c468625cbe8fbdd093f>>
+ * @relayHash 942b43b68181e7be5fee2ac5c80ef812
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 /* eslint-disable */
 // @ts-nocheck
 
-// @relayRequestID 448b8f7cc53106534fa474da6bbac9f16dc28c85890de330f95abb92bc09920e
+// @relayRequestID 63f09889b9ceb041e0af9b75ff5fef088f00e149b504aa9c72417b022015df94
 
 import { ConcreteRequest } from 'relay-runtime';
 import { FragmentRefs } from "relay-runtime";
@@ -93,6 +93,13 @@ v4 = {
       "args": null,
       "kind": "ScalarField",
       "name": "kind",
+      "storageKey": null
+    },
+    {
+      "alias": null,
+      "args": null,
+      "kind": "ScalarField",
+      "name": "resumePhase",
       "storageKey": null
     }
   ],
@@ -357,12 +364,12 @@ return {
     ]
   },
   "params": {
-    "cacheID": "56375995d943e42d5729ebabee8968f7",
-    "id": "448b8f7cc53106534fa474da6bbac9f16dc28c85890de330f95abb92bc09920e",
+    "cacheID": "942b43b68181e7be5fee2ac5c80ef812",
+    "id": "63f09889b9ceb041e0af9b75ff5fef088f00e149b504aa9c72417b022015df94",
     "metadata": {},
     "name": "PulseGoalsQuery",
     "operationKind": "query",
-    "text": "query PulseGoalsQuery {\n  goals {\n    __typename\n    ... on GoalsSnapshot {\n      pendingApprovalsTotal\n      goals {\n        ...PulseGoalRow_goal\n        id\n      }\n    }\n    ... on ApprovalQueueUnavailable {\n      title\n      operatorDetail\n    }\n    ... on GoalStoreUnavailable {\n      reason\n      field\n      file\n      mirror {\n        status\n        goalCount\n      }\n      resetStep\n    }\n    ... on GoalTaskLinksUnavailable {\n      detail\n    }\n  }\n}\n\nfragment PulseGoalRow_goal on Goal {\n  goalId\n  title\n  phase {\n    kind\n  }\n  updatedAt\n  linkedTaskSummary {\n    total\n    done\n    awaitingVerification\n  }\n  pendingApprovalCount\n  linkedKeeperNames\n}\n"
+    "text": "query PulseGoalsQuery {\n  goals {\n    __typename\n    ... on GoalsSnapshot {\n      pendingApprovalsTotal\n      goals {\n        ...PulseGoalRow_goal\n        id\n      }\n    }\n    ... on ApprovalQueueUnavailable {\n      title\n      operatorDetail\n    }\n    ... on GoalStoreUnavailable {\n      reason\n      field\n      file\n      mirror {\n        status\n        goalCount\n      }\n      resetStep\n    }\n    ... on GoalTaskLinksUnavailable {\n      detail\n    }\n  }\n}\n\nfragment PulseGoalRow_goal on Goal {\n  goalId\n  title\n  phase {\n    kind\n    resumePhase\n  }\n  updatedAt\n  linkedTaskSummary {\n    total\n    done\n    awaitingVerification\n  }\n  pendingApprovalCount\n  linkedKeeperNames\n}\n"
   }
 };
 })();

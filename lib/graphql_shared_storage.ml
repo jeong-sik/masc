@@ -565,11 +565,7 @@ let browse_error_message ~preview_limit = function
       Keeper_host_exchange.error_message err
 ;;
 
-let make_grant_fields ~authorize =
-  let keeper_authority ctx ~parent ~field =
-    let* auth = authorize ctx ~parent ~field in
-    Ok (auth.config, auth.reads_keeper, auth.actor)
-  in
+let make_grant_fields ~authorize ~start_mutation =
   let candidate =
     Schema.obj "SharedStorageCandidate"
       ~fields:
@@ -585,7 +581,7 @@ let make_grant_fields ~authorize =
       ~doc:"Readable operator Keepers with persisted identities whose profiles permit file transfer."
       ~typ:(Schema.non_null (Schema.list (Schema.non_null candidate))) ~args:[]
       ~resolve:(fun info () ->
-        let* config, reads_keeper, _actor = keeper_authority info.Schema.ctx ~parent:"Query" ~field in
+        let* { config; reads_keeper; _ } = authorize info.Schema.ctx ~parent:"Query" ~field in
         Storage.candidates ~base_path:config.Workspace.base_path ~reads_keeper
         |> Result.map_error (fun e -> Gql_field_error.Failed (Storage.error_message e)))
   in
@@ -706,7 +702,7 @@ let make_grant_fields ~authorize =
                 ; arg "keeperName" ~typ:(non_null string)
                 ; arg "storage" ~typ:(non_null string) ]
       ~resolve:(fun info () raw_directory keeper_name storage ->
-        let* config, reads_keeper, actor = keeper_authority info.Schema.ctx ~parent:"Query" ~field in
+        let* { config; reads_keeper; actor } = authorize info.Schema.ctx ~parent:"Query" ~field in
         let* keeper = Name.of_string keeper_name |> Result.map_error Gql_field_error.failed in
         let* () =
           if reads_keeper keeper_name then Ok ()
@@ -765,7 +761,7 @@ let make_grant_fields ~authorize =
                 ; arg "name" ~typ:(non_null string)
                 ; arg "storage" ~typ:(non_null string) ]
       ~resolve:(fun info () raw_directory keeper_name name storage ->
-        let* config, reads_keeper, actor = keeper_authority info.Schema.ctx ~parent:"Query" ~field in
+        let* { config; reads_keeper; actor } = authorize info.Schema.ctx ~parent:"Query" ~field in
         let* keeper = Name.of_string keeper_name |> Result.map_error Gql_field_error.failed in
         let* () =
           if reads_keeper keeper_name then Ok ()
@@ -862,7 +858,7 @@ let make_grant_fields ~authorize =
                 ; arg "action" ~typ:(non_null action)
                 ; arg "keeperRevision" ~typ:string ]
       ~resolve:(fun info () name expected_revision raw action keeper_revision ->
-        let* config, reads_keeper, actor = keeper_authority info.Schema.ctx ~parent:"Mutation" ~field in
+        let* { config; reads_keeper; actor } = start_mutation info.Schema.ctx ~field in
         let reply =
           let* expected_revision = expected_revision_argument expected_revision in
           let* change =
@@ -894,7 +890,7 @@ let make_grant_fields ~authorize =
                 ; arg "action" ~typ:(non_null action)
                 ; arg "workerRevision" ~typ:string ]
       ~resolve:(fun info () name expected_revision installation_id action worker_revision ->
-        let* auth = authorize info.Schema.ctx ~parent:"Mutation" ~field in
+        let* auth = start_mutation info.Schema.ctx ~field in
         let config = auth.config in
         let reply =
           let* expected_revision = expected_revision_argument expected_revision in
@@ -959,7 +955,7 @@ let make_grant_fields ~authorize =
                 ; arg "name" ~typ:string
                 ; arg "subfolder" ~typ:string ]
       ~resolve:(fun info () preset_id name subfolder ->
-        let* auth = authorize info.Schema.ctx ~parent:"Mutation" ~field in
+        let* auth = start_mutation info.Schema.ctx ~field in
         let reply =
           Storage.register_preset ?name ?subfolder
             ~base_path:auth.config.Workspace.base_path ~preset_id ()
@@ -1009,7 +1005,7 @@ let make_grant_fields ~authorize =
       ~args:Arg.[ arg "storage" ~typ:(non_null string)
                 ; arg "expectedRevision" ~typ:(non_null string) ]
       ~resolve:(fun info () name expected_revision ->
-        let* auth = authorize info.Schema.ctx ~parent:"Mutation" ~field in
+        let* auth = start_mutation info.Schema.ctx ~field in
         let reply =
           let* expected_revision = expected_revision_argument expected_revision in
           Storage.remove_checked ~base_path:auth.config.Workspace.base_path
@@ -1091,7 +1087,7 @@ let make_grant_fields ~authorize =
                 ; arg "region" ~typ:(non_null string)
                 ; arg "secretAccessKey" ~typ:(non_null string) ]
       ~resolve:(fun info () access_key_id bucket endpoint name path_style prefix provider region secret_access_key ->
-        let* auth = authorize info.Schema.ctx ~parent:"Mutation" ~field in
+        let* auth = start_mutation info.Schema.ctx ~field in
         let addressing =
           Option.map
             (fun ps -> if ps then S3_sigv4.Path_style else S3_sigv4.Virtual_hosted)
@@ -1144,7 +1140,7 @@ let make_grant_fields ~authorize =
       ~typ:(Schema.non_null s3_probe_result_obj)
       ~args:Arg.[ arg "storage" ~typ:(non_null string) ]
       ~resolve:(fun info () storage ->
-        let* auth = authorize info.Schema.ctx ~parent:"Mutation" ~field in
+        let* auth = start_mutation info.Schema.ctx ~field in
         let reply =
           Storage.test_s3 ~base_path:auth.config.Workspace.base_path ~name:storage
           |> s3_probe_reply

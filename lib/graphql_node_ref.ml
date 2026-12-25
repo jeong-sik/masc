@@ -223,6 +223,17 @@ let decode id =
   in
   if String.equal (encode node_ref) id then Some node_ref else None
 
+let decode_goal id =
+  match decode id with
+  | Some (Goal goal_id) -> Some goal_id
+  | Some
+      ( Mcp_client _ | Task _ | Verification_run _ | Keeper_group _
+      | Goal_verification_review_run _ | Keeper_tool_approval _ | Wiki_page _
+      | Board _ | Keeper_ask _ | Lane_addon _ | Attachment _ | Repository _
+      | Published_artifact _ | Keeper _ | Keeper_turn _ )
+  | None ->
+      None
+
 let decode_board id =
   match decode id with
   | Some (Board board) -> Some board

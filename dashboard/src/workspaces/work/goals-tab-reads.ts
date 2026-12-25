@@ -44,7 +44,7 @@ import { decodeFailed } from '../../core/transport'
 export const goalListKey = 'work:goals:list'
 export const verificationListKey = 'work:goals:verification'
 /** `Query.planning`: the Goal projection. */
-export const GOAL_READS: readonly ServerRead[] = ['goals']
+const GOAL_READS: readonly ServerRead[] = ['goals']
 const VERIFICATION_READS: readonly ServerRead[] = ['verification_requests']
 /** Each list's cache topics: the notices that name its read, and the name this dashboard's own writes
  *  invalidate (`goals`, `verification`). */

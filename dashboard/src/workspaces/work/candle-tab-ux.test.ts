@@ -36,6 +36,7 @@ import {
   isGoalCandleObservationRead,
 } from '../../test-support/candle-graphql'
 import { renderInShell as render } from '../../test-support/relay-shell'
+import { isWorkspacePathsRead, workspacePathsReply } from '../../test-support/workspace-paths-graphql'
 import {
   CandleTab,
   humanDiagnosticKindLabel,
@@ -107,9 +108,7 @@ function mountCandleTab(opts: {
     if (isCandleTabLedgerRead(input, init)) {
       return jsonResponse({ data: gqlCandleLedgerReady(opts.ledgerOverrides ?? {}) })
     }
-    if (url === '/health') {
-      return jsonResponse({ paths: { effective_base_path: '/work', effective_masc_root: '/work/.masc' } })
-    }
+    if (isWorkspacePathsRead(input, init)) return workspacePathsReply('/work')
     if (isGoalCandleObservationRead(input, init)) {
       const parsed = parseGraphqlRequest(input, init)
       const goalId = String(parsed?.vars.goalId ?? '')

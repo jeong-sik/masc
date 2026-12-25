@@ -70,19 +70,24 @@ let edit ~now (m : Model.t) (modal : Model.inline_modal_state)
       | Some edit -> Update_form_edit.edit_active_field m modal edit
       | None -> Update_key_dispatch.run ~now m norm
 
-let read_answer ~now m (norm : Keymap.Input.key_event) =
-  let character =
-    if Update_key_text.is_printable_key norm then
-      Update_key_text.key_char_opt norm.key
-    else None
-  in
-  match character with
-  | Some "y" -> Update_actions.execute_action ~now m Keymap.Copy_selected
+let letter (norm : Keymap.Input.key_event) =
+  if Update_key_text.is_printable_key norm then
+    Update_key_text.key_char_opt norm.key
+  else None
+
+(* A dialog that shows a text and has no field to type in. *)
+let read_text ~now m norm =
+  match letter norm with
   | Some "j" -> Update_nav_move.apply_move m Keymap.Down
   | Some "k" -> Update_nav_move.apply_move m Keymap.Up
   | Some "g" -> Update_nav_move.apply_move m Keymap.Home
   | Some "G" -> Update_nav_move.apply_move m Keymap.End
   | Some _ | None -> Update_key_dispatch.run ~now m norm
+
+let read_answer ~now m norm =
+  match letter norm with
+  | Some "y" -> Update_actions.execute_action ~now m Keymap.Copy_selected
+  | Some _ | None -> read_text ~now m norm
 
 let press ~now (m : Model.t) modal (norm : Keymap.Input.key_event) =
   if starts_new_line norm then new_line m modal
@@ -94,5 +99,8 @@ let press ~now (m : Model.t) modal (norm : Keymap.Input.key_event) =
     Update_actions.execute_action ~now { m with runtime }
       Keymap.Pop_back_or_close
   else if Modal_form.is_editable m modal then edit ~now m modal norm
-  else if is_kind Nav.Btw_query modal then read_answer ~now m norm
-  else Update_key_dispatch.run ~now m norm
+  else
+    (match modal.kind with
+    | Nav.Btw_query -> read_answer ~now m norm
+    | Nav.Goal_confirm _ -> read_text ~now m norm
+    | _ -> Update_key_dispatch.run ~now m norm) [@warning "-4"]

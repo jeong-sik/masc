@@ -896,27 +896,29 @@ let clear_work_reads (work : Work_store.t) =
    - The same Keeper and path can name a file in another workspace, so the
      File inspector forgets its body and reads again.
    - The fleet's stream closes with its epoch, and the word that it closed is
-     dropped with it. The reading it told waits for the next stream. *)
+     dropped with it. The reading it told waits for the next stream.
+   - A Goal confirmation shows a proof the previous process read, or waits
+     for an answer the epoch guard drops, so its dialog closes. *)
 let leave_old_epoch ~now ~(before : Model.t) (after : Model.t) =
   if Epoch.equal before.epoch after.epoch then after
   else
-    let clear_harness_overlay =
+    let close_dialog_of_old_process =
       (function
-        | Some (Nav.Inline_action (Nav.Harness_overrule _)) -> None
+        | Some (Nav.Inline_action (Nav.Harness_overrule _ | Nav.Goal_confirm _)) -> None
         | overlay -> overlay) [@warning "-4"]
     in
     let nav =
       {
         after.nav with
-        overlay = clear_harness_overlay after.nav.overlay;
-        return_overlay = clear_harness_overlay after.nav.return_overlay;
+        overlay = close_dialog_of_old_process after.nav.overlay;
+        return_overlay = close_dialog_of_old_process after.nav.return_overlay;
       }
     in
     let inline_modal =
       Option.bind after.inline_modal
         (fun (modal : Model.inline_modal_state) ->
           (match modal.kind with
-          | Nav.Harness_overrule _ -> None
+          | Nav.Harness_overrule _ | Nav.Goal_confirm _ -> None
           | _ -> Some { modal with submitting = false; note_prefill_id = None })
           [@warning "-4"])
     in

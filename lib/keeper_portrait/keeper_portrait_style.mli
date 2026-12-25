@@ -1,6 +1,9 @@
 (** Art direction is independent of a Keeper's anatomy and wardrobe. *)
 type t = Classic | Gothic | Gore
 
+val all : t list
+(** In declaration order, which {!of_name} draws from. *)
+
 val to_string : t -> string
 val of_string : string -> t option
 

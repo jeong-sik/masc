@@ -1,11 +1,11 @@
-type t = Classic | Gothic | Gore
+type t = Classic | Gothic | Gore [@@deriving enumerate]
 
 let to_string = function
   | Classic -> "classic"
   | Gothic -> "gothic"
   | Gore -> "gore"
 
-let styles = [| Classic; Gothic; Gore |]
+let styles = Array.of_list all
 let of_string raw = Array.find_opt (fun style -> String.equal (to_string style) raw) styles
 
 let of_name name =

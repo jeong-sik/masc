@@ -1486,7 +1486,8 @@ let test_disable_keeps_configuration_evidence_and_manual_workers () =
     check int "repeated off never starts another worker" 2 (List.length (starts state));
     check_application config "observer" "inactive";
     let observed = inspect config |> member "configuration" |> values "declarations" |> List.hd in
-    check string "observation names exact off bytes" disabled.source_revision (text "source_revision" observed);
+    check string "observation names exact off bytes"
+      (Agent_core_sha256.to_hex disabled.source_revision) (text "source_revision" observed);
     check bool "manual attachment is untouched" false (List.mem manual (stops state));
     let retained = dispatch config Lane_addon_operation.Slice ["run_id",`String "declared-world"] in
     check bool "off preserves existing evidence" true

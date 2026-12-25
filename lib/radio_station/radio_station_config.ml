@@ -27,7 +27,6 @@ type speech = {
   backchannel_models : route list;
 }
 
-
 type recording = {
   tracks : Track.t list;
   local_sha256 : (Track.t * string) list;

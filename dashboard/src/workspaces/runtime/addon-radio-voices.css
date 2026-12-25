@@ -58,6 +58,8 @@
   background: transparent;
   border: 0;
 }
+.radio-voices .rv-toggle + .rv-toggle { border-block-start: 1px solid var(--line-1); }
+.radio-voices .rv-toggle[aria-expanded=true] { background: var(--brass-soft); }
 .rv-toggle strong { font-size: var(--fs-14); }
 .rv-toggle span { color: var(--fg-2); font-size: var(--fs-12); }
 .rv-toggle svg:last-child { margin-inline-start: auto; }

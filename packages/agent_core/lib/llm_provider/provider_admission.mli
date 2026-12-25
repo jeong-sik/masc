@@ -216,16 +216,9 @@ type seat_source =
     queued.
 
     The allowance and conflict rules of an endpoint are those of
-    {!with_admission}. *)
+    {!with_admission}. [rest] is consumed at most once, and each source of it
+    only after every earlier one was full. *)
 val take_first_seat
-  :  'owner * seat_source
-  -> ('owner * seat_source) list
-  -> 'owner * seat
-
-(** As {!take_first_seat}, but demand the later sources only after every
-    earlier one was full. The sequence is consumed at most once and stops
-    as soon as a seat is acquired. *)
-val take_first_seat_seq
   :  'owner * seat_source
   -> ('owner * seat_source) Seq.t
   -> 'owner * seat
@@ -238,12 +231,6 @@ val take_first_seat_until
   :  'owner * seat_source
   -> ('owner * seat_source, 'reason) result Seq.t
   -> ('owner * seat, 'reason) result
-
-(** The first source of the list, in order, that gives a seat without
-    waiting, with the value the caller paired with it; the same question
-    {!take_first_seat} asks before it waits. [None] when every source is
-    full: nothing waits, queues or stays held. *)
-val try_first_seat : ('owner * seat_source) list -> ('owner * seat) option
 
 (** Return the seat's permit to its source. Returning a seat twice returns
     it once. *)

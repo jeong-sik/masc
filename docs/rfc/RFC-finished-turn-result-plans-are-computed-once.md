@@ -99,7 +99,6 @@ related: ["tool-results-age-out-of-context"]
 - history 인코더(`Keeper_context_core.message_measurer`)는 측정기 하나에 버퍼 하나를 둔다(`keeper_context_core_message_json.ml:169-189`). 측정기는 걸음 하나의 것이다.
 - `Provider_config.t` 의 `credential_source` 는 `Refreshable_credential of (unit -> …)` 를 담는다.
   - `Stdlib.compare` 는 함수 값에서 예외를 낸다. 설정 값을 통째로 표의 키로 쓸 수 없다.
-  - 응답 캐시는 필드를 빠짐없이 펼쳐(warning 9) 고른 값만 키에 넣는다(`packages/agent_core/lib/llm_provider/cache.ml`).
 
 ## 2. 원인
 

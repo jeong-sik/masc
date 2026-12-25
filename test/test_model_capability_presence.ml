@@ -59,7 +59,7 @@ let resolved_capabilities runtime_id =
   | Some runtime ->
     (match runtime.Runtime_instance.execution with
      | Runtime_execution.Agent_core sealed ->
-       Agent_core.Provider_runtime_binding.capabilities_for_provider_config
+       Llm_provider.Provider_config.request_capabilities_for_config
          (Runtime_account_access.api_declaration sealed)
      | Runtime_execution.Claude_code _
      | Runtime_execution.Codex_app_server _

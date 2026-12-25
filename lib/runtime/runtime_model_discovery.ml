@@ -58,7 +58,7 @@ let connection_of_json = function
     let* raw_kind = match raw_kind, provider_id with
       | Some _, _ | None, None -> Ok raw_kind
       | None, Some id ->
-        (match Agent_core.Provider_runtime_binding.find id with
+        (match Llm_provider.Catalog_snapshot.(find (current ()) id) with
          | Some provider ->
            (match provider.kind with
             | Llm_provider.Provider_kind.OpenAI_compat -> Ok (Some "openai_compat")
@@ -130,7 +130,7 @@ let wire_of_connection (connection : connection) =
   match connection.provider with
   | Anonymous_endpoint -> fallback
   | Named_provider provider_id ->
-    (match Agent_core.Provider_runtime_binding.find provider_id with
+    (match Llm_provider.Catalog_snapshot.(find (current ()) provider_id) with
      | Some {kind; _}
        when kind = Llm_provider.Provider_kind.Glm && connection.protocol = Openai ->
        Llm_provider.Provider_kind.Glm
@@ -147,7 +147,7 @@ let with_catalog_image_input (connection : connection) (model : model) =
       | Some catalog, Ok model_id ->
         let wire = wire_of_connection connection in
         Llm_provider.Capabilities.declared_image_input_for_provider_model
-          ~catalog ~wire:(Some wire) ~provider ~model_id
+          ~catalog ~wire ~provider ~model_id
       | None, _ | Some _, Error _ -> None
     in
     {model with supports_image_input = catalog_capability}
@@ -201,7 +201,7 @@ let connection_of_provider (provider : Runtime_schema.provider) =
       | Gemini -> Error Invalid_connection in
     let name = Runtime_schema.catalog_provider_id provider in
     {protocol; endpoint; credential = provider.credentials;
-     provider = (match Agent_core.Provider_runtime_binding.find name with
+     provider = (match Llm_provider.Catalog_snapshot.(find (current ()) name) with
        | Some _ -> Named_provider name
        | None -> Anonymous_endpoint)}
 

@@ -11,8 +11,6 @@ auth = "none"
 capabilities_base = "openai_chat"
 [[providers]]
 id = "label-b"
-aliases = ["label-b-alias"]
-default_model = "overlap"
 kind = "openai_compat"
 base_url = "https://b.invalid"
 request_path = "/v1/chat/completions"
@@ -66,16 +64,16 @@ let with_catalog ?(endpoint="http://127.0.0.1:11434") f =
   Fun.protect ~finally:(fun () -> Llm_provider.Catalog_snapshot.publish previous)
     (fun () -> (Llm_provider.Catalog_snapshot.publish (Masc_test_deps.admit_catalogs ~models:(Some ((catalog endpoint))))); f ())
 
-let resolve_binding ?model provider =
-  match Agent_core.Provider_runtime_binding.find provider with
-  | None -> Error `Unknown_provider
-  | Some binding ->
-    Agent_core.Provider_runtime_binding.to_provider_config ?model binding
-    |> Result.map_error (fun _ -> `Missing_default)
-
-let config provider = match resolve_binding ~model:"overlap" provider with
-  | Ok config -> config
-  | Error _ -> Alcotest.fail "registered model binding was refused"
+let config provider =
+  let snapshot = Catalog_snapshot.current () and model_id = "overlap" in
+  match Catalog_snapshot.find snapshot provider with
+  | None -> Alcotest.failf "no provider %S in the catalog" provider
+  | Some entry ->
+    Provider_config.make ~kind:entry.kind ~provider_id:entry.id ~model_id
+      ~base_url:entry.base_url ~request_path:entry.request_path ()
+    |> Provider_config.with_request_policy
+         (Capabilities.resolve_snapshot_request_policy ~snapshot ~wire:entry.kind
+            ~provider_id:entry.id ~model_id)
 let caps config = match Provider_config.capabilities_for_config_model config with
   | Some caps -> caps | None -> Alcotest.fail "provider model capabilities disappeared"
 
@@ -118,31 +116,6 @@ let policy () = with_catalog (fun () ->
   | Ok request ->
     Alcotest.(check string) "B forcing reaches final Chat body" "required"
       Yojson.Safe.Util.(Yojson.Safe.from_string request.Complete_common.body |> member "tool_choice" |> to_string))
-
-let with_env key value f =
-  let previous = Sys.getenv_opt key in
-  Fun.protect ~finally:(fun () -> match previous with
-    | None -> Unix.unsetenv key | Some previous -> Unix.putenv key previous)
-    (fun () ->
-      (match value with None -> Unix.unsetenv key | Some value -> Unix.putenv key value);
-      f ())
-
-let no_default () = with_catalog (fun () ->
-  Alcotest.(check bool) "provider without catalog default cannot reach execution" true
-    (Result.is_error (resolve_binding "label-a")))
-let declared_default () = with_catalog (fun () ->
-  with_env "LABEL_B_DEFAULT_MODEL" (Some "ambient-model") (fun () ->
-    let config = match resolve_binding "label-b" with
-      | Ok config -> config | Error _ -> Alcotest.fail "declared default was refused" in
-    Alcotest.(check string) "catalog default wins independently of derived environment key" "overlap" config.model_id;
-    Alcotest.(check (option string)) "auto retains canonical provider" (Some "label-b") config.provider_id;
-    Alcotest.(check (option int)) "auto retains exact model context" (Some 32768)
-      (Provider_config.context_window config)))
-let alias_default () = with_catalog (fun () ->
-  let config = match resolve_binding "label-b-alias" with
-    | Ok config -> config | Error _ -> Alcotest.fail "alias default was refused" in
-  Alcotest.(check string) "alias resolves declared default" "overlap" config.model_id;
-  Alcotest.(check (option string)) "alias carries canonical binding identity" (Some "label-b") config.provider_id)
 
 let expect_timeout clock request =
   match Eio.Time.with_timeout clock 5. (fun () -> Ok (request ())) with
@@ -224,8 +197,6 @@ let get_sync_deadline_covers_stalled_body () =
 
 let () = Alcotest.run "runtime model label binding"
   ["provider authority",["identity",`Quick,identity;"context",`Quick,context;"policy and wire",`Quick,policy];
-   "catalog defaults",["missing default",`Quick,no_default;"declared default",`Quick,declared_default;
-     "canonical alias",`Quick,alias_default];
    "http deadlines",["DNS deadline",`Quick,get_sync_deadline_covers_dns_resolution;
      "POST DNS deadline",`Quick,post_sync_deadline_covers_dns_resolution;
      "stalled body deadline",`Quick,get_sync_deadline_covers_stalled_body]]

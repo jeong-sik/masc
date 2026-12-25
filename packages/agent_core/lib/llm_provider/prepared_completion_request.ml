@@ -88,7 +88,7 @@ let admit_serialized_body ~stream prepared =
   let open Result.Syntax in
   let* () = Complete_common.validate_all config in
   let* serialized_request =
-    Complete_common.serialize_final_http_request_unadmitted
+    Complete_common.serialize_http_request
       ~stream
       ~config
       ~messages:request.messages

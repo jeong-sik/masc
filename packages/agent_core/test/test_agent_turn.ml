@@ -152,7 +152,7 @@ let test_prepare_messages_no_reducer () =
     ]
   in
   let result =
-    Agent_turn.prepare_messages ~messages:msgs ~turn_params:Hooks.default_turn_params ()
+    Agent_turn.prepare_messages ~messages:msgs ~turn_params:Hooks.default_turn_params
   in
   Alcotest.(check int) "same count" 1 (List.length result)
 ;;
@@ -170,7 +170,7 @@ let test_prepare_messages_extra_context () =
   let turn_params =
     { Hooks.default_turn_params with extra_system_context = Some "You are in test mode." }
   in
-  let result = Agent_turn.prepare_messages ~messages:msgs ~turn_params () in
+  let result = Agent_turn.prepare_messages ~messages:msgs ~turn_params in
   Alcotest.(check int) "appended system context" 2 (List.length result);
   let carrier = List.nth result 1 in
   Alcotest.(check bool) "is User role" true (carrier.role = Types.User);
@@ -332,7 +332,7 @@ let test_prepare_messages_system_prompt_override_noop () =
       system_prompt_override = Some "Custom system prompt"
     }
   in
-  let result = Agent_turn.prepare_messages ~messages:msgs ~turn_params () in
+  let result = Agent_turn.prepare_messages ~messages:msgs ~turn_params in
   (* system_prompt_override is handled in pipeline stage_parse, not
      in prepare_messages. Message count should remain unchanged. *)
   Alcotest.(check int) "no extra message from override" 1 (List.length result)
@@ -354,7 +354,7 @@ let test_prepare_messages_both_override_and_extra_context () =
     ; system_prompt_override = Some "You are a reviewer."
     }
   in
-  let result = Agent_turn.prepare_messages ~messages:msgs ~turn_params () in
+  let result = Agent_turn.prepare_messages ~messages:msgs ~turn_params in
   (* extra_system_context injects a User message; system_prompt_override
      is applied separately in pipeline. So only extra_system_context
      adds a message here. *)
@@ -483,7 +483,7 @@ let test_accumulate_usage_prefers_response_cost () =
 let test_accumulate_usage_does_not_reprice_known_model () =
   Model_catalog_test_support.install_embedded_model_catalog ~suite:"agent_turn";
   Alcotest.(check bool) "fixture model has declared rates" true
-    (Option.is_some (Llm_provider.Pricing.pricing_for_model_opt
+    (Option.is_some (Agent_core_test_deps.declared_pricing
       ~provider:(Llm_provider.Model_catalog.Declared_provider "deepseek") "deepseek-v4-pro"));
   let response_usage : Types.api_usage =
     { input_tokens = 1_000_000

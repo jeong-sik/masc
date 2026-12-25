@@ -781,7 +781,6 @@ let test_native_request_provenance_reopen () =
              (Some Yojson.Safe.Util.(Yojson.Safe.from_string body |> member "max_tokens" |> to_int))
              (Llm_provider.Types.output_token_receipt_effective request.output_token_receipt)
          | Llm_provider.Completion_outcome.Not_serialized
-         | Llm_provider.Completion_outcome.Cache_reused _
          | Llm_provider.Completion_outcome.External_unobserved
          | Llm_provider.Completion_outcome.Interrupted_unobserved ->
            fail "native serialized evidence was lost before durable projection");

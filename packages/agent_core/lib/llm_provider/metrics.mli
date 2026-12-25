@@ -58,9 +58,7 @@ type token_usage =
     Hooks run synchronously. Return promptly, especially on the streaming
     path and when a caller has already opened a whole-call deadline. *)
 type t =
-  { on_cache_hit : model_id:string -> unit
-  ; on_cache_miss : model_id:string -> unit
-  ; on_request_start : provider:string -> model_id:string -> unit
+  { on_request_start : provider:string -> model_id:string -> unit
   ; on_request_end : provider:string -> model_id:string -> latency_ms:int option -> unit
   ; on_error :
       provider:string -> model_id:string -> message:string -> reason:error_reason -> unit

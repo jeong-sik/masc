@@ -177,28 +177,13 @@ let credential_source_tag = function
   | Provider_config.Refreshable_credential _ -> "refreshable"
 ;;
 
-let provider_authentication_tag = function
-  | Provider_config.No_auth -> "no_auth"
-  | Provider_config.Api_key -> "api_key"
-;;
-
 let provider_identity_tag (config : Provider_config.t) =
   let provider_id = Option.value ~default:"" config.provider_id in
-  let binding =
-    match Provider_config.selected_provider_identity config with
-    | None -> "none"
-    | Some { Provider_config.authentication; credential_scope } ->
-      provider_authentication_tag authentication
-      ^ ":"
-      ^ Option.value ~default:"" credential_scope
-  in
   provider_id
   ^ "\x01"
   ^ auth_scheme_tag config.auth_scheme
   ^ "\x01"
   ^ credential_source_tag config.credential_source
-  ^ "\x01"
-  ^ binding
 ;;
 
 let credential_fingerprint ~(config : Provider_config.t) ~auth_headers =

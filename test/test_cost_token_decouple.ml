@@ -837,9 +837,9 @@ let test_unreported_wire_cache_is_null_not_zero () =
     {|{"model":"qwen3:8b","done":true,"done_reason":"stop","message":{"role":"assistant","content":"ok"},"prompt_eval_count":100,"eval_count":20}|}
   in
   let ollama_resp =
-    match Llm_provider.Backend_ollama.parse_ollama_response ollama_json with
-    | Ok resp -> resp
-    | Error err -> failf "ollama parse: %s" err
+    match Llm_provider.Backend_ollama.parse_ollama_response_with_json ollama_json with
+    | Ok (_, resp) -> resp
+    | Error err -> failf "ollama parse: %s" (Llm_provider.Backend_ollama.response_error_message err)
   in
   let ollama_usage = Option.get ollama_resp.usage in
   let raw_ollama_payload =

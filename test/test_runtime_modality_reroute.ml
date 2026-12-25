@@ -874,7 +874,7 @@ tools-support = false
   let resolved_provider_caps rt =
     match rt.Runtime_instance.execution with
     | Runtime_execution.Agent_core sealed ->
-      Agent_core.Provider_runtime_binding.capabilities_for_provider_config
+      Llm_provider.Provider_config.request_capabilities_for_config
         (Runtime_account_access.api_declaration sealed)
     | _ -> failf "%s is not Agent_core" rt.id
   in

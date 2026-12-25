@@ -51,12 +51,6 @@ val make_refreshable_credential
 type request_policy_snapshot
 (** Internal request-owned catalog resolution, including absent entries. *)
 
-type provider_authentication = No_auth | Api_key
-
-type provider_identity = private
-  { authentication : provider_authentication
-  ; credential_scope : string option
-  }
 (** Attribution facts from the admitted provider selection. No credential
     material or mutable catalog handle is retained here. *)
 
@@ -523,25 +517,11 @@ val resolve_request_capabilities : t -> Capabilities.capabilities * capability_s
     and conservative tool-choice flags. A frozen absence never reopens catalog
     or registry state. *)
 
+val request_capabilities_for_config : t -> Capabilities.capabilities
+(** The capabilities of {!resolve_request_capabilities}, without their source. *)
+
 val with_request_policy : Capabilities.request_policy -> t -> t
-(** Attach an already selected policy, preserving existing provider identity
-    when it still matches. This does not look up any catalog or credential. *)
-
-val with_binding_policy
-  :  authentication:provider_authentication
-  -> credential_scope:string option
-  -> Capabilities.request_policy
-  -> t
-  -> t
-(** Attach the admitted binding's policy and attribution facts together.
-    Requires an explicit canonical [provider_id]. This is not a lookup;
-    the caller supplies facts from its already selected declaration. *)
-
-val selected_provider_identity : t -> provider_identity option
-(** Read only selection-owned authentication and credential scope. Changing
-    [provider_id] or [kind] invalidates that selection. Model or endpoint
-    overrides do not change provider identity. An unselected config never
-    acquires attribution facts from a later global catalog. *)
+(** Attach an already selected policy. This does not look up any catalog. *)
 
 val freeze_for_request : t -> t
 (** Capture the catalog resolution for this request without changing explicit

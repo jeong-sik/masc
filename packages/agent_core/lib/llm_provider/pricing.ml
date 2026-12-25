@@ -39,9 +39,6 @@ let of_catalog ~catalog ~provider =
 let of_provider_entry ~catalog ~provider =
   {catalog; scope = Selected_provider provider; cache_writes = Provider_default}
 
-let of_snapshot ~snapshot ~provider =
-  of_catalog ~catalog:(Catalog_snapshot.model_catalog_for_provider snapshot provider) ~provider
-
 let with_cache_writes cache_writes source = { source with cache_writes }
 
 type cache_price_component =
@@ -78,17 +75,6 @@ let pricing_for_model source model_id =
         Model_catalog.lookup_model_for_provider_entry catalog ~provider ~model_id
     in
     Option.bind row pricing_of_catalog_entry
-;;
-
-let pricing_for_model_opt ?provider model_id =
-  let snapshot = Catalog_snapshot.current () in
-  match provider with
-  | Some provider -> pricing_for_model (of_snapshot ~snapshot ~provider) model_id
-  | None ->
-    (match Catalog_snapshot.models snapshot, Model_identifiers.Model_id.of_string model_id with
-     | None, _ | _, Error _ -> None
-     | Some catalog, Ok model_id ->
-       Option.bind (Model_catalog.lookup catalog model_id) pricing_of_catalog_entry)
 ;;
 
 let estimate_cost

@@ -4,6 +4,19 @@ module Capability_vocab = Llm_provider.Capability_vocab
 module Model_catalog = Llm_provider.Model_catalog
 module Serving_constraint = Llm_provider.Serving_constraint
 
+(* The row a declared provider's label and a model id name. *)
+let lookup_for_provider catalog ~provider_name ~model_id =
+  Model_catalog.lookup_for_provider_reference
+    catalog
+    ~provider:(Model_catalog.Declared_provider provider_name)
+    ~model_id
+;;
+
+let final_request ~stream ~config ~messages =
+  Llm_provider.Completion_attempt.final_request
+    ~stream ~admitted_body:None ~config ~messages ~tools:[]
+;;
+
 let first_model_id ~suite catalog =
   match Model_catalog.model_entries catalog with
   | [] -> failf "%s: repo model catalog should not be empty" suite
@@ -181,7 +194,7 @@ let test_haiku_5_5_row_reaches_the_wire () =
            | _ -> false
            | exception Invalid_argument _ -> true))
       [ Effort.XHigh; Effort.Max ];
-    (match Llm_provider.Pricing.pricing_for_model_opt model_id with
+    (match Agent_core_test_deps.declared_pricing model_id with
      | None -> fail "Haiku 5.5 tiered pricing is missing"
      | Some (pricing : Llm_provider.Pricing.pricing) ->
        check (float 0.0001) "short-context input rate" 0.1 pricing.input_per_million;
@@ -219,12 +232,12 @@ let test_haiku_prefill_admission () =
       let config = config ?enable_thinking ~response_format () in
       List.iter (fun stream ->
         check bool "prefill rejected before ordinary/streaming request is emitted" true
-          (match P.Complete.inspect_serialized_request ~stream ~config ~messages:prefill () with
+          (match final_request ~stream ~config ~messages:prefill with
            | Error (P.Http_error.AcceptRejected {reason}) -> String.equal reason expected_refusal
            | Ok _ | Error _ -> false);
         check bool "user-ending history with previous assistant remains accepted" true
           (Result.is_ok
-            (P.Complete.inspect_serialized_request ~stream ~config ~messages:continued ())))
+            (final_request ~stream ~config ~messages:continued)))
         [false; true];
       check bool "exact shared serializer artifact rejects the same prefill" true
         (match P.Backend_anthropic.build_request_artifact_with_thinking_control
@@ -240,7 +253,7 @@ let test_haiku_prefill_admission () =
       List.iter (fun stream ->
         check bool "other model and Kimi continuation behavior is preserved" true
           (Result.is_ok
-            (P.Complete.inspect_serialized_request ~stream ~config ~messages:prefill ())))
+            (final_request ~stream ~config ~messages:prefill)))
         [false; true])
       [config ~model_id:"claude-haiku-4-5" ();
        config ~kind:P.Provider_config.Kimi ~model_id:"kimi-for-coding" ()];
@@ -268,19 +281,19 @@ let test_documented_claude_prefill_exclusions () =
            (Capabilities.for_model_id model_id));
       List.iter (fun stream ->
         check bool (model_id ^ " refuses final assistant before dispatch") true
-          (match P.Complete.inspect_serialized_request ~stream ~config ~messages:prefill () with
+          (match final_request ~stream ~config ~messages:prefill with
            | Error (P.Http_error.AcceptRejected {reason}) -> String.equal reason expected
            | Ok _ | Error _ -> false);
         check bool (model_id ^ " retains accepted user-ending history") true
-          (Result.is_ok (P.Complete.inspect_serialized_request ~stream ~config
-            ~messages:(prefill @ [user]) ()))) [false; true])
+          (Result.is_ok (final_request ~stream ~config
+            ~messages:(prefill @ [user])))) [false; true])
       ["claude-fable-5"; "claude-fable-5-1"; "claude-fable-5-2"; "claude-mythos-5";
        "claude-mythos-preview"; "claude-opus-5-5"; "claude-sonnet-5"; "claude-sonnet-5-5";
        "claude-opus-5-6"; "claude-sonnet-5-6"];
     List.iter (fun model_id ->
       check bool (model_id ^ " keeps existing default admission") true
-        (Result.is_ok (P.Complete.inspect_serialized_request ~stream:false
-          ~config:(config model_id) ~messages:prefill ())))
+        (Result.is_ok (final_request ~stream:false
+          ~config:(config model_id) ~messages:prefill)))
       ["claude-haiku-4-5"; "unlisted-model"])
 ;;
 
@@ -323,7 +336,7 @@ let test_claude_5_6_always_adaptive () =
         (body |> member "output_config" |> member "effort" |> to_string);
       List.iter (fun stream ->
         check bool (model_id ^ " rejects disabling thinking") true
-          (match P.Complete.inspect_serialized_request ~stream ~config:(config false) ~messages () with
+          (match final_request ~stream ~config:(config false) ~messages with
            | Error (P.Http_error.AcceptRejected {reason}) ->
              String.ends_with ~suffix:"cannot disable always-on adaptive thinking" reason
            | Ok _ | Error _ -> false)) [false; true])
@@ -429,7 +442,7 @@ let test_subscription_models_admit_their_reasoning_efforts () =
        let entry =
          match provider_name with
          | None -> Model_catalog.lookup catalog (Llm_provider.Model_identifiers.Model_id.of_string_exn model_id)
-         | Some provider_name -> Model_catalog.lookup_for_provider catalog ~provider_name
+         | Some provider_name -> lookup_for_provider catalog ~provider_name
              ~model_id:(Llm_provider.Model_identifiers.Model_id.of_string_exn model_id)
        in
        match entry with
@@ -1034,10 +1047,9 @@ let test_catalog_only_runtime_projects_serving_constraint () =
   with_clean_model_catalog_override (fun () ->
     (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (catalog))));
     match
-      Capabilities.for_provider_model_id
-        ~wire:None
+      Agent_core_test_deps.capabilities_at
         ~provider:(Llm_provider.Model_catalog.Declared_provider "evidence-runtime")
-        ~model_id:"evidence-model"
+        "evidence-model"
     with
     | Some { Capabilities.serving_constraint = Some constraint_; _ } ->
       check
@@ -1081,10 +1093,9 @@ let test_kimi_coding_rows_leave_temperature_out () =
     List.iter
       (fun model_id ->
         match
-          Capabilities.for_provider_model_id
-            ~wire:None
+          Agent_core_test_deps.capabilities_at
             ~provider:(Llm_provider.Model_catalog.Declared_provider "kimi_coding")
-            ~model_id
+            model_id
         with
         | None -> fail ("kimi_coding resolves no capabilities for " ^ model_id)
         | Some caps ->
@@ -1813,10 +1824,9 @@ let test_vendor_docs_ssot_catalog_alignment () =
     List.iter
       (fun model_id ->
          match
-           Capabilities.for_provider_model_id
-             ~wire:None
+           Agent_core_test_deps.capabilities_at
              ~provider:(Model_catalog.Declared_provider "kimi_coding_anthropic")
-             ~model_id
+             model_id
          with
          | None -> failf "missing kimi_coding_anthropic row %s" model_id
          | Some caps ->
@@ -1919,10 +1929,9 @@ let test_text_only_catalog_rows_and_mistral_medium_35 () =
         match provider with
         | None -> Capabilities.for_model_id model_id
         | Some p ->
-          Capabilities.for_provider_model_id
-            ~wire:None
+          Agent_core_test_deps.capabilities_at
             ~provider:(Llm_provider.Model_catalog.Declared_provider p)
-            ~model_id
+            model_id
       in
       match caps with
       | Some c -> c
@@ -1968,7 +1977,7 @@ let test_deepseek_v4_1_flash_1214_catalog_rows () =
   in
   let lookup provider_name model_id =
     match
-      Model_catalog.lookup_for_provider
+      lookup_for_provider
         catalog
         ~provider_name
         ~model_id:(Llm_provider.Model_identifiers.Model_id.of_string_exn model_id)

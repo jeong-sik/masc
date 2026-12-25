@@ -189,37 +189,20 @@ val load_default : unit -> (t, string) result
     is undeclared; no family, suffix or qualified-name reconstruction occurs. *)
 val lookup : t -> Model_identifiers.Model_id.t -> model_entry option
 
-(** Exact normalized lookup across provider-scoped rows. [provider_name] is
-    trimmed and ASCII case-folded. The parsed [model_id] (no leading or
-    trailing whitespace, by {!Model_identifiers.Model_id.of_string}) equals the
-    row's declared [model_id] after ASCII case-folding. There is no family/prefix match on the model identity. The
-    provider and model remain separate values; AGENT_CORE never synthesizes slash,
-    colon, or dot-qualified model ids.
+(** Exact lookup across provider-scoped rows with the caller's provider
+    authority. The provider label is trimmed and ASCII case-folded, and the
+    parsed [model_id] equals the row's declared one after case-folding. There
+    is no family or prefix match, and AGENT_CORE never synthesizes slash, colon
+    or dot-qualified model ids.
 
-    When no row matches the requested [provider_name] verbatim, the name is
-    canonicalized once through the catalog's own [[providers]] alias data (the
-    first entry whose [id] or [aliases] contains the requested name, in
-    declaration order) and the exact lookup is retried with that entry's [id].
-    This applies the same alias-to-canonical-id policy the binding registry
-    uses for its own catalog, so both capability paths answer alike. A
-    verbatim row always wins over an alias-resolved one, and resolution is
-    single-step (a canonical id is never re-resolved). Wire-kind labels
-    ({!Provider_kind.to_string} values such as ["openai_compat"]) are never
-    canonicalized: they are what configs without an explicit provider id
-    synthesize, and an alias claiming one would capture every anonymous
-    config of that wire kind.
+    When no row names a declared provider verbatim, its label is canonicalized
+    once through the catalog's own [[providers]] ids and aliases, in
+    declaration order, and the lookup is retried with that entry's id. A
+    verbatim row always wins over an alias-resolved one. An anonymous wire
+    tries only its verbatim wire label and never resolves a catalog provider or
+    its aliases, so an alias cannot capture every anonymous config of a wire.
 
-    Provider-independent exact lookup remains exclusively in {!lookup}. *)
-val lookup_for_provider
-  :  t
-  -> provider_name:string
-  -> model_id:Model_identifiers.Model_id.t
-  -> model_entry option
-
-(** Exact scoped lookup with the caller's provider authority. Verbatim rows
-    retain precedence. Declared ids and aliases may equal a wire-kind label;
-    anonymous wires try only their verbatim wire label and never resolve a
-    catalog provider or its aliases. Model identities still match exactly. *)
+    Provider-independent lookup is {!lookup}. *)
 val lookup_for_provider_reference
   :  t
   -> provider:provider_reference

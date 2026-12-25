@@ -830,23 +830,6 @@ let test_wire_envelope_and_cross_feature_injection_rejected () =
    with
    | Ok _ -> ()
    | Error _ -> fail "unrelated domain metadata must remain admissible");
-  let wire_phase_message =
-    { (msg "reserved wire metadata") with
-      role = Types.Assistant
-    ; metadata = [ "openai.responses.phase", `String "commentary" ]
-    }
-  in
-  (match
-     EO.admit
-       ~target:(target snapshot "cross-feature")
-       ~messages:[ wire_phase_message ]
-       (requirement EO.Json_syntax)
-   with
-   | Error error ->
-     (match EO.admission_error_disposition error with
-      | EO.Input_contract_rejected -> ()
-      | _ -> fail "reserved wire metadata lost its neutral disposition")
-   | Ok _ -> fail "reserved wire metadata must reject before dispatch");
   let tool_role_message = { (msg "tool role") with role = Types.Tool } in
   (match
      EO.admit

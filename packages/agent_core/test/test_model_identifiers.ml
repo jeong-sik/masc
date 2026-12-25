@@ -1,6 +1,14 @@
 (** Exact identifier admission, catalog matching and provider ownership. *)
 open Llm_provider
 
+(* The row a declared provider's label and a model id name. *)
+let lookup_for_provider catalog ~provider_name ~model_id =
+  Model_catalog.lookup_for_provider_reference
+    catalog
+    ~provider:(Model_catalog.Declared_provider provider_name)
+    ~model_id
+;;
+
 let model_of = Model_identifiers.Model_id.of_string_exn
 let same_model left right = Model_identifiers.Model_id.equal (model_of left) (model_of right)
 
@@ -91,7 +99,7 @@ let test_lookup_folds_case_and_rejects_padding () =
   Alcotest.(check bool) "padded query is not a model id" true
     (Result.is_error (Model_identifiers.Model_id.of_string "  gpt-5.6-sol\t"));
   (match
-     Model_catalog.lookup_for_provider
+     lookup_for_provider
        catalog
        ~provider_name:"openai-responses"
        ~model_id:(Model_identifiers.Model_id.of_string_exn "GPT-5.6-TERRA")
@@ -120,7 +128,7 @@ let test_lookup_misses_stay_misses () =
 
 (* #37074: ollama.com serves "deepseek-v4.1-flash" under both the bare name
    and a ":cloud" suffix, but the catalog carried only the bare row while
-   [lookup_for_provider] (and, separately,
+   [Model_catalog.lookup_for_provider_reference] (and, separately,
    [Exact_output_catalog_binding.resolve_exact]) compare model_id with exact
    equality, never a prefix -- so a deployment whose runtime binding named
    the ":cloud" spelling resolved to no catalog row and the target was
@@ -135,7 +143,7 @@ let test_ollama_cloud_deepseek_cloud_suffix_resolves () =
   in
   let expect_row ~model_id ~expected_model_id =
     match
-      Model_catalog.lookup_for_provider
+      lookup_for_provider
         catalog
         ~provider_name:"ollama_cloud"
         ~model_id:(Model_identifiers.Model_id.of_string_exn model_id)
@@ -269,7 +277,7 @@ let test_scoped_lookup_matches_a_scan_of_the_rows () =
          (fun (provider_name, model_id) ->
             let label = Printf.sprintf "%s / %s" provider_name model_id in
             match
-              ( Model_catalog.lookup_for_provider catalog ~provider_name
+              ( lookup_for_provider catalog ~provider_name
                   ~model_id:(Model_identifiers.Model_id.of_string_exn model_id)
               , scan_scoped_rows rows ~provider_name ~model_id )
             with
@@ -284,7 +292,7 @@ let test_scoped_lookup_matches_a_scan_of_the_rows () =
   | [] -> Alcotest.fail "the catalog has no row that names a provider"
   | (provider, _) :: _ ->
     (match
-       Model_catalog.lookup_for_provider catalog ~provider_name:provider
+       lookup_for_provider catalog ~provider_name:provider
          ~model_id:(Model_identifiers.Model_id.of_string_exn "no-row-declares-this-model")
      with
      | None -> ()
@@ -323,7 +331,7 @@ let scoped_answer catalog ~provider_name ~model_id =
   match Model_identifiers.Model_id.of_string model_id with
   | Error detail -> Error detail
   | Ok model_id ->
-    (match Model_catalog.lookup_for_provider catalog ~provider_name ~model_id with
+    (match lookup_for_provider catalog ~provider_name ~model_id with
      | Some (entry : Model_catalog.model_entry) ->
        Ok (entry.provider_name, entry.max_context_tokens)
      | None -> Error "no such row")

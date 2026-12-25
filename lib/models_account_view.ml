@@ -183,7 +183,7 @@ let place_of names name = List.find_index (String.equal name) names
 let in_catalog (service : Runtime_service.t) =
   match service with
   | Claude_code | Codex | Acp _ -> true
-  | Http name -> Option.is_some (Agent_core.Provider_runtime_binding.find name)
+  | Http name -> Option.is_some (Llm_provider.Catalog_snapshot.(find (current ()) name))
 ;;
 
 (* A server connected by its address is neither in the services file nor in the

@@ -173,13 +173,6 @@ let content_uses_exact_cross_feature = function
   | Types.Text _ | Types.Image _ | Types.Document _ | Types.Audio _ -> false
 ;;
 
-let contains_reserved_response_phase_metadata metadata =
-  List.exists
-    (fun (key, _) ->
-       String.equal key Backend_openai_responses.response_phase_metadata_key)
-    metadata
-;;
-
 let uses_anthropic_schema_prefill (config : Provider_config.t) messages =
   match config.kind, config.response_format, List.rev messages with
   | ( Provider_config.Anthropic
@@ -214,7 +207,6 @@ let request_uses_exact_cross_feature (request : Llm_transport.completion_request
   || List.exists
        (fun (message : Types.message) ->
           message.role = Types.Tool
-          || contains_reserved_response_phase_metadata message.metadata
           || List.exists content_uses_exact_cross_feature message.content)
        request.messages
 ;;
@@ -411,7 +403,6 @@ let freeze_serialization
   else (
     match
       Complete_common.serialize_http_request_body_with_thinking_control
-        ~stream:false
         ~anthropic_thinking_control
         ~config
         ~messages:request.messages

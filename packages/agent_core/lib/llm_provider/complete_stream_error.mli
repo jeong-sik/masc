@@ -5,7 +5,7 @@ val event_of_failure : Types.stream_error -> Types.sse_event
     the [http_error] the stream returns for it. A provider's error envelope and
     a capability AGENT_CORE does not project are not wire failures: the response
     was structurally valid. A provider condition declared inside the stream (429
-    or 5xx) is returned as [HttpError] by {!http_error_of_stream_error} and is
+    or 5xx) is returned as [HttpError] by {!project_stream_error} and is
     labelled with that status, e.g. ["sse_stream_error: HTTP 502"]. *)
 val terminal_label
   :  wire_format:Http_error.provider_wire_format
@@ -42,19 +42,14 @@ type projection =
   }
 
 (** Pure projection of a stream failure and its optional diagnostic intent.
+    A provider envelope that declares a provider condition
+    ([Types.provider_status]: 429 or 5xx) is [HttpError] with that status and
+    only the error object as its body, so it is classified as the same status
+    line before the stream would be; any other envelope is [ProviderFailure
+    Provider_reported_error].
     The streaming finalizer owns executing the diagnostic after its failure
     event and before its terminal summary. *)
 val project_stream_error
   :  ?wire_format:Http_error.provider_wire_format
   -> Types.stream_error
   -> projection
-
-(** Pure error-only projection. A provider envelope that
-    declares a provider condition ([Types.provider_status]: 429 or 5xx) is
-    [HttpError] with that status and only the error object as its body, so it
-    is classified as the same status line before the stream would be; any other
-    envelope is [ProviderFailure Provider_reported_error]. *)
-val http_error_of_stream_error
-  :  ?wire_format:Http_error.provider_wire_format
-  -> Types.stream_error
-  -> Http_error.http_error

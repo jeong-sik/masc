@@ -801,11 +801,8 @@ let ollama_native_user_message ~modality_priority content
       Error
         (Printf.sprintf
            "Backend_openai_serialize.ollama_native_user_message: document block \
-            (media_type %S) reached serialization; %s"
-           media_type
-           (Api_common.document_admission_error_to_string
-              (Api_common.Document_wire_has_no_representation
-                 { wire_form = Api_common.Document_unrepresentable; media_type })))
+            (media_type %S) reached a wire that has no document part"
+           media_type)
     | Audio { source; _ } :: _ ->
       Error (ollama_unsupported_media_error ~block:"audio" source)
     | (Thinking _ | ReasoningDetails _ | RedactedThinking _ | ToolUse _

@@ -17,7 +17,7 @@ let check_provider requirement ~runtime_id provider_config =
   match requirement with
   | Optional -> Ok ()
   | Required ->
-    if (Agent_core.Provider_runtime_binding.capabilities_for_provider_config provider_config).supports_tools
+    if (Llm_provider.Provider_config.request_capabilities_for_config provider_config).supports_tools
     then Ok ()
     else Error {runtime_id;reason=Binding_tools_unsupported}
 

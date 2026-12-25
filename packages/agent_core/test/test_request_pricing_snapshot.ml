@@ -22,7 +22,6 @@ base_url = "https://pricing.invalid"
 request_path = "/v1/chat/completions"
 auth = "none"
 capabilities_base = "openai_chat"
-default_model = "request-model"
 serves_bare_models = ["request-model", "returned-model"]
 |} ^ row "request-model" 1.0 2.0 ^ row "returned-model" 4.0 8.0 in
   Model_catalog.of_toml_string ~source:"request pricing fixture" source |> get
@@ -32,15 +31,9 @@ let with_catalog catalog run =
   Fun.protect ~finally:(fun () -> Llm_provider.Catalog_snapshot.publish previous)
     (fun () -> (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (catalog)))); run ())
 
-let binding catalog =
-  let declarations = Catalog_snapshot.of_model_catalog (Some catalog)
-    |> Result.map_error Catalog_snapshot.error_to_string |> get in
-  match Provider_runtime_binding.find_in_declarations declarations "pricing-provider" with
-  | Some binding -> binding
-  | None -> Alcotest.fail "declared pricing provider missing"
-
-let config binding = Provider_runtime_binding.to_provider_config binding
-  |> Result.map_error Agent_core.Error.to_string |> get
+let config catalog =
+  Agent_core_test_deps.selected_config ~model_id:"request-model"
+    (Agent_core_test_deps.admit_catalogs ~models:(Some catalog)) "pricing-provider"
 
 let raw_config () = Provider_config.make ~kind:OpenAI_compat
     ~provider_id:"pricing-provider" ~model_id:"request-model"
@@ -72,15 +65,6 @@ let check_cost expected response =
   Alcotest.(check (option (float 1e-9))) "cost uses the request-owned price authority"
     expected (Option.bind response.Llm_provider.Types.usage (fun usage -> usage.cost_usd))
 
-let test_selected_before_config () =
-  let original = catalog 1.0 and replacement = catalog 10.0 in
-  with_catalog original (fun () ->
-    let selected = binding original in
-    (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (replacement))));
-    let selected = config selected in
-    check_cost (Some 3.0) (complete ~stream:false ~config:selected
-      ~before_response:(fun () -> ()) (response ())))
-
 let test_frozen_before_call () =
   with_catalog (catalog 1.0) (fun () ->
     let frozen = Provider_config.freeze_for_request (raw_config ()) in
@@ -102,7 +86,7 @@ let test_returned_model () =
 let test_absence_and_agent_usage () =
   let original = catalog ~priced:false 1.0 in
   with_catalog original (fun () ->
-    let selected = config (binding original) in
+    let selected = config original in
     (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some ((catalog 10.0)))));
     let result = complete ~stream:false ~config:selected ~before_response:(fun () -> ()) (response ()) in
     check_cost None result;
@@ -131,9 +115,9 @@ let test_provider_reported_cost () =
 let test_fresh_selection () =
   let original = catalog 1.0 and replacement = catalog 10.0 in
   with_catalog original (fun () ->
-    let selected = config (binding original) in
+    let selected = config original in
     (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (replacement))));
-    check_cost (Some 30.0) (complete ~stream:false ~config:(config (binding replacement))
+    check_cost (Some 30.0) (complete ~stream:false ~config:(config replacement)
       ~before_response:(fun () -> ()) (response ()));
     check_cost (Some 3.0) (complete ~stream:false
       ~config:{selected with Provider_config.base_url = "https://rotated.invalid"}
@@ -152,7 +136,7 @@ let test_missing_cache_price () =
 let test_agent_run_price ?cost ~priced ~model expected () =
   let original = catalog ~priced 1.0 in
   with_catalog original (fun () ->
-    let provider_config = config (binding original) in
+    let provider_config = config original in
     Eio_main.run (fun env -> Eio.Switch.run (fun sw ->
       let transport = transport ~before_response:(fun () -> (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some ((catalog 10.0))))))
           (response ?cost ~model ()) in
@@ -216,8 +200,7 @@ let test_lifetime_allocation_bounds () =
 
 let () = Alcotest.run "request pricing snapshot"
   ["price authority", List.map (fun (name, run) -> Alcotest.test_case name `Quick run)
-    ["selection before config conversion", test_selected_before_config;
-     "frozen config before dispatch", test_frozen_before_call;
+    ["frozen config before dispatch", test_frozen_before_call;
      "sync catalog replacement during call", test_during_call false;
      "stream catalog replacement during call", test_during_call true;
      "exact returned model in captured catalog", test_returned_model;

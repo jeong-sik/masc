@@ -7,7 +7,6 @@ type serialized_request =
 type request_provenance =
   | Not_serialized
   | Serialized of serialized_request
-  | Cache_reused of serialized_request
   | External_unobserved
   | Interrupted_unobserved
 
@@ -41,15 +40,10 @@ let interrupted_unobserved result =
   { result; request_provenance = Interrupted_unobserved }
 ;;
 
-let cache_reused ~request result =
-  { result; request_provenance = Cache_reused (seal_request request) }
-;;
-
 let request_provenance_to_yojson provenance =
   let state, request = match provenance with
     | Not_serialized -> "not_serialized", None
     | Serialized request -> "serialized", Some request
-    | Cache_reused request -> "cache_reused", Some request
     | External_unobserved -> "external_unobserved", None
     | Interrupted_unobserved -> "interrupted_unobserved", None
   in
@@ -93,7 +87,6 @@ let request_provenance_of_yojson json =
   | `String "external_unobserved", `Null -> Ok External_unobserved
   | `String "interrupted_unobserved", `Null -> Ok Interrupted_unobserved
   | `String "serialized", request -> Result.map (fun r -> Serialized r) (decode_request request)
-  | `String "cache_reused", request -> Result.map (fun r -> Cache_reused r) (decode_request request)
   | _ -> Error "request provenance: unknown state or contradictory request evidence"
 ;;
 

@@ -3,103 +3,6 @@
 open Agent_core
 open Llm_provider
 
-let injected = function
-  | Ok body -> body
-  | Error error -> Alcotest.fail (Stream_request_fields.body_injection_error_to_string error)
-;;
-
-let test_inject_stream_param_basic () =
-  let body = {|{"model":"gpt-4","messages":[]}|} in
-  let result = injected (Stream_request_fields.inject_stream_param body) in
-  let json = Yojson.Safe.from_string result in
-  let open Yojson.Safe.Util in
-  Alcotest.(check bool) "stream present" true (json |> member "stream" |> to_bool);
-  Alcotest.(check string) "model preserved" "gpt-4" (json |> member "model" |> to_string)
-;;
-
-let test_inject_stream_param_existing_stream () =
-  let body = {|{"stream":false,"model":"test"}|} in
-  let result = injected (Stream_request_fields.inject_stream_param body) in
-  let json = Yojson.Safe.from_string result in
-  let fields =
-    match json with
-    | `Assoc fs -> fs
-    | _ -> []
-  in
-  let stream_fields = List.filter (fun (k, _) -> k = "stream") fields in
-  Alcotest.(check int) "one stream key" 1 (List.length stream_fields);
-  Alcotest.(check bool) "stream is true" true (List.assoc "stream" fields = `Bool true)
-;;
-
-let test_inject_stream_param_non_json () =
-  match Stream_request_fields.inject_stream_param "not json" with
-  | Error Stream_request_fields.Body_not_json -> ()
-  | Error Stream_request_fields.Body_not_object -> Alcotest.fail "unparseable text is not JSON at all"
-  | Ok body -> Alcotest.failf "an unparseable body was accepted as %S" body
-;;
-
-(* The rejection text reaches [AcceptRejected.reason] and the logs, and the
-   body is the prompt payload, so it must not quote any of it. *)
-let test_injection_error_text_does_not_quote_the_body () =
-  let secret = "sk-secret-prompt-fragment" in
-  List.iter
-    (fun body ->
-       match Stream_request_fields.inject_stream_param body with
-       | Ok accepted -> Alcotest.failf "a malformed body was accepted as %S" accepted
-       | Error error ->
-         let text = Stream_request_fields.body_injection_error_to_string error in
-         Alcotest.(check bool)
-           ("error text omits the body " ^ body)
-           false
-           (Agent_core_strings.contains_substring_ci ~haystack:text ~needle:secret))
-    [ {|{"prompt":"|} ^ secret ^ {|" oops}|}; "[\"" ^ secret ^ "\"]" ]
-;;
-
-let test_inject_stream_param_empty () =
-  let body = "{}" in
-  let result = injected (Stream_request_fields.inject_stream_param body) in
-  let json = Yojson.Safe.from_string result in
-  let open Yojson.Safe.Util in
-  Alcotest.(check bool) "stream added" true (json |> member "stream" |> to_bool)
-;;
-
-let test_inject_stream_param_array () =
-  match Stream_request_fields.inject_stream_param "[1,2,3]" with
-  | Error Stream_request_fields.Body_not_object -> ()
-  | Error Stream_request_fields.Body_not_json -> Alcotest.fail "an array is valid JSON"
-  | Ok body -> Alcotest.failf "a JSON array was accepted as %S" body
-;;
-
-(* Both injectors refuse the same inputs, so no caller can end up with a
-   body that one of them left unstreamed and another let through. *)
-let test_inject_stream_refusals_agree () =
-  List.iter
-    (fun body ->
-       let refused injector =
-         Result.is_error (injector body)
-       in
-       Alcotest.(check bool) ("param refuses " ^ body) true
-         (refused Stream_request_fields.inject_stream_param);
-       Alcotest.(check bool) ("combined refuses " ^ body) true
-         (refused Stream_request_fields.inject_stream_and_options))
-    [ "not json"; "[1,2,3]"; ""; "null"; "42"; {|"text"|}; "{not-json" ]
-;;
-
-let test_inject_stream_and_options_fields () =
-  List.iter
-    (fun (body, expected) ->
-       Alcotest.(check (result string string)) body (Ok expected)
-         (Stream_request_fields.inject_stream_and_options body
-          |> Result.map_error Stream_request_fields.body_injection_error_to_string))
-    [ ( {|{"model":"glm-4"}|}
-      , {|{"stream_options":{"include_usage":true},"stream":true,"model":"glm-4"}|} )
-    ; ( {|{"model":"gpt-4","stream":false}|}
-      , {|{"stream_options":{"include_usage":true},"stream":true,"model":"gpt-4"}|} )
-    ; ( {|{"a":1,"stream":true,"stream_options":{"x":1}}|}
-      , {|{"stream_options":{"include_usage":true},"stream":true,"a":1}|} )
-    ]
-;;
-
 let test_read_sse_basic () =
   Eio_main.run
   @@ fun _env ->
@@ -1165,26 +1068,7 @@ let test_anthropic_rate_limit_headers_parsing () =
 let () =
   Alcotest.run
     "HTTP Client"
-    [ ( "inject_stream_param"
-      , [ Alcotest.test_case "basic" `Quick test_inject_stream_param_basic
-        ; Alcotest.test_case
-            "existing stream"
-            `Quick
-            test_inject_stream_param_existing_stream
-        ; Alcotest.test_case "non-json" `Quick test_inject_stream_param_non_json
-        ; Alcotest.test_case "empty object" `Quick test_inject_stream_param_empty
-        ; Alcotest.test_case "array" `Quick test_inject_stream_param_array
-        ; Alcotest.test_case "refusals agree" `Quick test_inject_stream_refusals_agree
-        ; Alcotest.test_case
-            "error text does not quote the body"
-            `Quick
-            test_injection_error_text_does_not_quote_the_body
-        ; Alcotest.test_case
-            "and_options replaces both fields"
-            `Quick
-            test_inject_stream_and_options_fields
-        ] )
-    ; ( "read_sse"
+    [ ( "read_sse"
       , [ Alcotest.test_case "basic events" `Quick test_read_sse_basic
         ; Alcotest.test_case
             "multiple data fields join"

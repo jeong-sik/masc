@@ -122,9 +122,9 @@ let http_provider_takes_key (provider : Runtime_schema.provider) =
       | Runtime_schema.Ollama_api
       | Runtime_schema.Gemini_api ) ) ->
     let catalog_id = Runtime_schema.catalog_provider_id provider in
-    (match Agent_core.Provider_runtime_binding.find catalog_id with
-     | Some binding ->
-       binding.Agent_core.Provider_runtime_binding.requires_api_key
+    (match Llm_provider.Catalog_snapshot.(find (current ()) catalog_id) with
+     | Some entry ->
+       Llm_provider.Catalog_snapshot.requires_api_key entry.authentication
        || Option.is_some provider.credentials
      | None -> Option.is_some provider.credentials)
   | ( Runtime_schema.Http (_ : string)

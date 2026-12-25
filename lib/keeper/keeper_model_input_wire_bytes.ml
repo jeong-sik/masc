@@ -51,7 +51,7 @@ let measurer ~config message =
   | Ok messages ->
     (match
        Agent_core.Llm_provider.Complete_common.serialize_http_request_body
-         ~stream:false ~config ~messages ~tools:[]
+         ~config ~messages ~tools:[]
      with
      | Ok body -> Some (String.length body)
      | Error (_ : Agent_core.Llm_provider.Http_error.http_error) -> None)

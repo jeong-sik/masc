@@ -29,7 +29,6 @@ let projected wire = let response=parse wire in match assistant_message_of_respo
 let parts () =
  let input=[item ~phase:(`String"commentary") ["checking"];item ~phase:(`String"final_answer") ["one";"two"]] in
  let message=projected(response input) in
- Alcotest.(check bool) "no last phase on aggregate" false (List.mem_assoc "openai.responses.phase" message.metadata);
  Alcotest.(check bool) "original per-item phases and multiText" true (equal_items (replay_input_items message) input)
 let nullable () = List.iter(fun phase->let input=[item ?phase ["answer"]] in Alcotest.(check bool) "nullable exact replay" true (equal_items (replay_input_items(projected(response input))) input)) [None;Some `Null;Some (`String "commentary");Some (`String "final_answer")]
 let bad_phase () = match Codec.parse_response_result (response[item ~phase:(`String "not_a_known_phase") ["answer"]]) with Error _->()|Ok _->Alcotest.fail"unknown phase accepted"
@@ -45,9 +44,6 @@ let telemetry_roundtrip () =
  let message=match assistant_message_of_response restored with Ok m->m|Error e->Alcotest.fail(show_assistant_message_error e) in
  Alcotest.(check bool) "replay after actual telemetry codec" true (equal_items (replay_input_items message) input)
 
-let legacy () =
- let message=make_message ~metadata:[Codec.response_phase_metadata Codec.Commentary] ~role:Assistant [Text"manual"] in
- Alcotest.(check bool) "existing manual metadata" true (equal_items (replay_input_items message) [item ~phase:(`String"commentary") ["manual"]])
 end
 
 module Streams = struct
@@ -271,8 +267,8 @@ let encrypted_reasoning_long_id_stays_within_the_error_budget () =
     (* The operator-facing string is built downstream and clipped there, so the
        record must survive that pass with both digests intact. *)
     (match
-       Complete_stream_error.http_error_of_stream_error
-         (Stream_parse_failed { reason; raw })
+       (Complete_stream_error.project_stream_error
+          (Stream_parse_failed { reason; raw })).error
      with
      | Llm_provider.Http_error.ProviderFailure { message; _ } ->
        Alcotest.(check int) "the projected message keeps both digests" 2 (count message);
@@ -294,21 +290,6 @@ let encrypted_reasoning_long_id_stays_within_the_error_budget () =
   | Error _ -> Alcotest.fail "a long id changed the failure reason"
   | Ok _ -> Alcotest.fail "changed ciphertext under a long id was accepted"
 end
-
-let cache_roundtrip () =
-  let input=[Sync.item ~phase:(`String "commentary") ["checking"];
-             Sync.item ~phase:(`String "final_answer") ["one";"two"]] in
-  let response=Sync.parse(Sync.response input) in
-  let cached=Cache.response_to_json response in
-  let restored=match Cache.response_of_json cached with Some response->response
-    | None->Alcotest.fail "valid native output cache entry rejected" in
-  let message=match assistant_message_of_response restored with Ok message->message
-    | Error error->Alcotest.fail(show_assistant_message_error error) in
-  Alcotest.(check bool) "public cache retains native grouping" true
-    (Sync.equal_items (replay_input_items message) input);
-  let corrupt={response with content=[Text "shortened"]} in
-  Alcotest.(check bool) "invalid grouping is a miss" true
-    (Option.is_none(Cache.response_of_json(Cache.response_to_json corrupt)))
 
 let chat_control () =
   let wire={|{"id":"chat","model":"gpt-5.5","choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"answer"}}]}|} in
@@ -363,8 +344,6 @@ let () = Alcotest.run "provider replay conformance" [
   Alcotest.test_case "unknown phase refusal" `Quick Sync.bad_phase;
   Alcotest.test_case "tool ordering" `Quick Sync.tool_order;
   Alcotest.test_case "telemetry roundtrip" `Quick Sync.telemetry_roundtrip;
-  Alcotest.test_case "manual phase control" `Quick Sync.legacy;
-  Alcotest.test_case "public response cache" `Quick cache_roundtrip;
   Alcotest.test_case "Chat control" `Quick chat_control;
   Alcotest.test_case "reasoning without its following item" `Quick reasoning_without_its_following_item];
  "stream",[

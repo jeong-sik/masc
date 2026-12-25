@@ -5,7 +5,7 @@ let final_request ~stream ~admitted_body ~config ~messages ~tools =
   | None ->
     let open Result.Syntax in
     let* () = Complete_common.validate_all config in
-    Complete_common.serialize_final_http_request_unadmitted
+    Complete_common.serialize_http_request
       ~stream
       ~config
       ~messages
@@ -158,7 +158,7 @@ let explicit_cache
       (request : Complete_common.serialized_http_request)
   =
   let resolve ttl_s =
-    match Backend_gemini.extract_cacheable_prefix_result ~config ~messages ~tools () with
+    match Backend_gemini.extract_cacheable_prefix ~config ~messages ~tools () with
     | Error reason ->
       Diag.warn
         "gemini_context_cache"

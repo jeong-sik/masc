@@ -56,20 +56,12 @@ type cacheable_prefix =
     degradation steps. [toolConfig] is omitted ([None]) whenever [tools] is
     empty, matching the Gemini REST API contract. Returns [Error reason]
     instead of raising on invalid history/tool-result projections. *)
-val extract_cacheable_prefix_result
-  :  config:Provider_config.t
-  -> messages:Types.message list
-  -> ?tools:Yojson.Safe.t list
-  -> unit
-  -> (cacheable_prefix, string) result
-
-(** Raising convenience wrapper around {!extract_cacheable_prefix_result}. *)
 val extract_cacheable_prefix
   :  config:Provider_config.t
   -> messages:Types.message list
   -> ?tools:Yojson.Safe.t list
   -> unit
-  -> cacheable_prefix
+  -> (cacheable_prefix, string) result
 
 val build_request_artifact
   :  ?stream:bool

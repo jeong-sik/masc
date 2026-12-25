@@ -989,7 +989,7 @@ let refusal_message = function
   | Config_refusal reason | History_refusal reason -> reason
 ;;
 
-let extract_cacheable_prefix_result
+let extract_cacheable_prefix
       ~(config : Provider_config.t)
       ~(messages : message list)
       ?(tools : Yojson.Safe.t list = [])
@@ -1021,12 +1021,6 @@ let extract_cacheable_prefix_result
          | Some _ -> tool_config_json_of_choice config.tool_choice
        in
        Ok { system_instruction; tools_json; tool_config_json })
-;;
-
-let extract_cacheable_prefix ~config ~messages ?tools () =
-  match extract_cacheable_prefix_result ~config ~messages ?tools () with
-  | Ok prefix -> prefix
-  | Error reason -> invalid_arg reason
 ;;
 
 let build_request_artifact_typed

@@ -129,9 +129,6 @@ let test_vertex_endpoint_and_bearer () =
     (Provider_config.auth_headers_for_config config);
   Alcotest.check Alcotest.bool "token absent from persistent nonsecret headers" true
     (not (List.mem_assoc "Authorization" config.headers));
-  Alcotest.check Alcotest.bool "different authentication scheme partitions cached responses" true
-    (Cache.request_fingerprint ~config ~messages:[] () <>
-     Cache.request_fingerprint ~config:{config with auth_scheme=Provider_default} ~messages:[] ());
   Alcotest.check Alcotest.string "native streaming resource"
     (global ^ "/models/gemini-3.7-flash:streamGenerateContent?alt=sse")
     (Complete_sampling.gemini_url ~config ~stream:true)
@@ -2839,7 +2836,7 @@ let test_catalog_policy_native_and_proxy () =
       ~base_url:"https://example.invalid" () in
     let check label expected config =
       check_bool (label ^ " price presence") expected
-        (Option.is_some (Pricing.pricing_for_model_opt
+        (Option.is_some (Agent_core_test_deps.declared_pricing
           ~provider:(Provider_config.provider_reference config) config.model_id));
       check_bool (label ^ " policy presence") expected
         (Option.is_some (Provider_config.anthropic_thinking_control config));
@@ -2911,7 +2908,7 @@ max_context_tokens = 7777
     check_bool "missing scoped policy is authoritative" true
       (Provider_config.anthropic_thinking_control config = None);
     check_bool "missing scoped price is authoritative" true
-      (Pricing.pricing_for_model_opt
+      (Agent_core_test_deps.declared_pricing
         ~provider:(Provider_config.provider_reference config) "shared" = None))
 ;;
 
@@ -2933,7 +2930,7 @@ output_per_million = 2.0
   with_model_catalog_toml catalog (fun () ->
     let config ?provider_id kind = Provider_config.make ~kind ?provider_id
       ~model_id:"shared" ~base_url:"https://example.invalid" () in
-    let priced config = Option.is_some (Pricing.pricing_for_model_opt
+    let priced config = Option.is_some (Agent_core_test_deps.declared_pricing
       ~provider:(Provider_config.provider_reference config) "shared") in
     check_bool "declared wire-label alias can read permitted bare price" true
       (priced (config ~provider_id:"openai_compat" OpenAI_compat));
@@ -2948,8 +2945,8 @@ let test_bare_thinking_policy_is_anonymous_native_only () =
     (identity_catalog ~verbatim:false ~row_base:false ~wire_base:false
      ^ "\n[[models]]\nmodel_id = \"bare-only\"\nanthropic_thinking_control = \"adaptive_default\"\n")
     (fun () ->
-      let policy provider = Capabilities.anthropic_thinking_control_for_provider_model_id
-        ~provider ~model_id:"bare-only" in
+      let policy provider = Agent_core_test_deps.anthropic_policy_at
+        ~provider "bare-only" in
       check_bool "anonymous native reads the bare row's policy" true
         (policy (Model_catalog.Anonymous_wire Provider_kind.Anthropic)
          = Some Capabilities.Anthropic_adaptive_default);

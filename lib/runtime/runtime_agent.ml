@@ -131,7 +131,7 @@ type run_result = {
 (* ================================================================ *)
 
 let provider_caps_of_config =
-  Agent_core.Provider_runtime_binding.capabilities_for_provider_config
+  Llm_provider.Provider_config.request_capabilities_for_config
 
 let provider_label (provider_cfg : Llm_provider.Provider_config.t) =
   Printf.sprintf

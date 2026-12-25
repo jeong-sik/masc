@@ -314,19 +314,6 @@ let validate_optional_thinking_control_token = function
   | Some token -> Result.map Option.some (validate_thinking_control_token token)
 ;;
 
-(** The canonical, lossless operator representation of a thinking-control
-    format. Both fields derive from exhaustive projections rather than carrying
-    their own wire-label table. The public constructor can carry any string, so
-    encoding validates its token and returns a typed error instead of emitting
-    an invalid declaration. *)
-let encode_thinking_control_format format
-  : (thinking_control_format_fields, thinking_control_format_codec_error) result
-  =
-  Result.map
-    (fun token -> { label = canonical_label_of_thinking_control_format format; token })
-    (validate_optional_thinking_control_token (token_of_thinking_control_format format))
-;;
-
 (** Decode only exact canonical labels. No trimming, case folding, aliasing, or
     default selection occurs here. [thinking_control_token] is part of the same
     declaration: it is required by [chat_template_token], forbidden elsewhere,

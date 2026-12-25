@@ -50,11 +50,6 @@
  (modules anthropic_tool_search_live_proof)
  (libraries agent_core_test_deps llm_provider eio eio_main))
 
-(executable
- (name capability_resolution_dump)
- (modules capability_resolution_dump)
- (libraries agent_core_test_deps llm_provider))
-
 (test
  (name test_resource_scoped_execution)
  (modules test_resource_scoped_execution)
@@ -122,7 +117,6 @@
   test_initial_messages
   test_injection
   test_integration
-  test_llm_cache
   test_llm_provider_error
   test_log
   test_mcp
@@ -131,6 +125,7 @@
   test_mcp_integration
   test_model_catalog_default
   test_model_catalog_composition
+  test_request_capabilities
   test_request_pricing_snapshot
   test_model_identifiers
   test_multimodal
@@ -147,7 +142,6 @@
   test_provider_admission
   test_provider_failure_attribution
   test_provider_config
-  test_provider_runtime_binding
   test_raw_trace
   test_raw_trace_deep
   test_retry
@@ -220,7 +214,6 @@
   test_initial_messages
   test_injection
   test_integration
-  test_llm_cache
   test_llm_provider_error
   test_log
   test_mcp
@@ -229,6 +222,7 @@
   test_mcp_integration
   test_model_catalog_default
   test_model_catalog_composition
+  test_request_capabilities
   test_request_pricing_snapshot
   test_model_identifiers
   test_multimodal
@@ -252,7 +246,6 @@
   test_provider_admission
   test_provider_failure_attribution
   test_provider_config
-  test_provider_runtime_binding
   test_raw_trace
   test_raw_trace_deep
   test_retry
@@ -454,7 +447,7 @@
    test_exact_output_flow_candidates
    test_exact_output_flow_fixture
    test_exact_output_flow_formats
-   test_exact_output_flow_guarded
+   test_exact_output_flow_observed_responses
    test_exact_output_flow_measurement
    test_exact_output_flow_permits
    test_exact_output_flow_refusals
@@ -475,7 +468,6 @@
  (name test_complete_http)
  (modules
    test_complete_http
-   test_complete_http_cache
    test_complete_http_deadlines
    test_complete_http_evidence
    test_complete_http_fixture

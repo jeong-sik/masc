@@ -489,9 +489,9 @@ let ollama_rate fields =
   let body =
     {|{"model":"m","message":{"role":"assistant","content":"ok"},"done":true,"done_reason":"stop",|}
     ^ fields ^ "}" in
-  match Llm_provider.Backend_ollama.parse_ollama_response body with
-  | Error message -> Alcotest.fail message
-  | Ok response -> observed_throughput response
+  match Llm_provider.Backend_ollama.parse_ollama_response_with_json body with
+  | Error error -> Alcotest.fail (Llm_provider.Backend_ollama.response_error_message error)
+  | Ok (_, response) -> observed_throughput response
 ;;
 
 let test_ollama_rate_source () =

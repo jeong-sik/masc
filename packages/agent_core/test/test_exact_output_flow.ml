@@ -7,6 +7,6 @@ let () =
        ; Test_exact_output_flow_measurement.suites
        ; Test_exact_output_flow_settlement.suites
        ; Test_exact_output_flow_refusals.suites
-       ; Test_exact_output_flow_guarded.suites
+       ; Test_exact_output_flow_observed_responses.suites
        ; Test_exact_output_flow_permits.suites
        ])

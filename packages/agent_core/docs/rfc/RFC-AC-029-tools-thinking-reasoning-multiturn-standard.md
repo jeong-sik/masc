@@ -221,7 +221,6 @@ from the positions that the filter retained.
 | Chat response → Chat history | Preserve the existing canonical assistant shape; invent no Responses phase. |
 | Responses sync → Responses history | Preserve each native message and all its text parts under its original phase. |
 | Responses stream → Responses history | Use actual output-item/part coordinates and terminal/item-done evidence; preserve native item order independently of chunk arrival. |
-| Response cache → Responses history | Preserve the witness; malformed/stale grouping is a miss. |
 | Missing, null and known phase | Preserve their distinct wire forms; unsupported values refuse replay. |
 | Partial tools or dropped reasoning | Keep the existing terminal/reasoning policy; remove only the corresponding content partition. |
 | Keeper visible-answer normalization | Keep native grouped history intact; a collapsed display string cannot replace differently phased items. |
@@ -245,7 +244,7 @@ Paths below are relative to `packages/agent_core/`.
 | Chat canonical response → Chat request, without invented phase | `test/test_response_phase_replay.ml`: `chat_control` |
 | Responses sync → assistant history → manual request | Same file: `Sync.parts`, `Sync.nullable`, `Sync.tool_order` |
 | Responses SSE → accumulator → assistant history → manual request | Same file: `Streams.native_order`, `Streams.item_done_without_terminal_output`, `Streams.nullable` |
-| Native grouping through response cache and telemetry codecs | Same file: `cache_roundtrip`, `Sync.telemetry_roundtrip` |
+| Native grouping through the telemetry codec | Same file: `Sync.telemetry_roundtrip` |
 | Unknown phase, conflicting native item identity, incomplete stream | Same file: `Sync.bad_phase`, `Streams.conflicting_identity`, `Streams.unterminated` |
 | Encrypted reasoning and tool-result manual replay | `test/test_backend_openai_codec.ml`: Responses replay fixtures with `encrypted_content` and `function_call_output` |
 | Stateful Responses request | Same file: `test_responses_build_request_includes_previous_response_id` checks the request field; it does not prove server-side conversation retention |

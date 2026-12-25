@@ -5,7 +5,7 @@ let install_embedded_model_catalog () =
 ;;
 
 let declared_pricing model_id =
-  match Llm_provider.Pricing.pricing_for_model_opt model_id with
+  match Agent_core_test_deps.declared_pricing model_id with
   | Some pricing -> pricing
   | None -> Alcotest.failf "expected catalog pricing for %S" model_id
 ;;
@@ -57,7 +57,7 @@ let test_pricing_gpt55 () =
    "qwen3.5-35b-a3b" until that row stopped declaring prices, and the failure
    could not say whether the rule had broken or the row had moved: the id now
    resolves to the provider-less "qwen3" entry, which declares no prices at
-   all, so [pricing_for_model_opt] answers None and the case fails on a model
+   all, so [Agent_core_test_deps.declared_pricing] answers None and the case fails on a model
    that was never the subject. 22 rows carry the shape today. *)
 let test_incomplete_cache_pricing_remains_declared () =
   let catalog =
@@ -66,7 +66,7 @@ let test_incomplete_cache_pricing_remains_declared () =
     | None -> Alcotest.fail "no model catalog is installed"
   in
   let declares_base_prices_only (entry : Llm_provider.Model_catalog.model_entry) =
-    (* Provider-less rows only: [pricing_for_model_opt] without a provider id
+    (* Provider-less rows only: [Agent_core_test_deps.declared_pricing] without a provider id
        looks at exactly those, so a scoped row would not be reachable here. *)
     Option.is_none entry.provider_name
     && Option.is_some entry.input_per_million
@@ -88,7 +88,7 @@ let test_incomplete_cache_pricing_remains_declared () =
       let model_id =
         Llm_provider.Model_identifiers.Model_id.to_string entry.model_id
       in
-      match Llm_provider.Pricing.pricing_for_model_opt model_id with
+      match Agent_core_test_deps.declared_pricing model_id with
       | None ->
         Alcotest.failf "%s declares base prices and they are not observable" model_id
       | Some (pricing : Llm_provider.Pricing.pricing) ->
@@ -104,7 +104,7 @@ let test_pricing_unknown () =
   Alcotest.(check bool)
     "unpriced"
     true
-    (Option.is_none (Llm_provider.Pricing.pricing_for_model_opt "future-model-xyz"))
+    (Option.is_none (Agent_core_test_deps.declared_pricing "future-model-xyz"))
 ;;
 
 let test_estimate_cost () =

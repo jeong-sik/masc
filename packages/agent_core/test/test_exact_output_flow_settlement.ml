@@ -501,7 +501,7 @@ let test_concurrent_duplicate_flow_does_not_double_dispatch () =
     (is_replay left <> is_replay right)
 ;;
 
-let check_cancellation_terminalizes_outer_attempt ?(guarded=false) ~after_dispatch () =
+let check_cancellation_terminalizes_outer_attempt ~after_dispatch =
   let reached_boundary, resolve_reached_boundary = Eio.Promise.create () in
   let (cancelled, replay, receipt_dispatches, evidence), posts =
     with_server
@@ -511,7 +511,7 @@ let check_cancellation_terminalizes_outer_attempt ?(guarded=false) ~after_dispat
       ~response:(openai_response {|{"name":"accepted"}|})
     @@ fun ~sw:_ ~net ~clock ~base_url ->
     with_catalog [ catalog_entry ~id:"cancel-flow" ~base_url
-      ~request_path:(if guarded then "/v1/responses" else "/v1/chat/completions") ~native:true ~json:true () ]
+      ~request_path:"/v1/chat/completions" ~native:true ~json:true () ]
     @@ fun snapshot ->
     let flow = start_flow (frozen_flow snapshot [ "cancel-flow" ]) in
     let context_ready, resolve_context_ready = Eio.Promise.create () in
@@ -538,16 +538,10 @@ let check_cancellation_terminalizes_outer_attempt ?(guarded=false) ~after_dispat
                    Eio.Promise.resolve resolve_reached_boundary ();
                    Eio.Fiber.await_cancel ()) in
                let before_advance ~failed:_ ~next:_ = fail "cancelled attempt advanced to a successor" in
-               if guarded then
-                 ignore (EO.execute_flow_once_guarded ~net ~clock
-                   ~on_measurement_terminal:(fun _ -> Ok ())
-                   ~before_measurement_dispatch:(fun _ -> Ok ())
-                   ~before_dispatch ~before_advance ~validate:accepting_test_validator flow)
-               else
-                 ignore (execute_with_accepting_test_validator ~net ~clock
-                   ~on_measurement_terminal:(fun _ -> Ok ())
-                   ~before_measurement_dispatch:(fun _ -> Ok ())
-                   ~before_dispatch ~before_advance flow));
+               ignore (execute_with_accepting_test_validator ~net ~clock
+                 ~on_measurement_terminal:(fun _ -> Ok ())
+                 ~before_measurement_dispatch:(fun _ -> Ok ())
+                 ~before_dispatch ~before_advance flow));
              false
            with
            | Eio.Cancel.Cancelled reason ->
@@ -594,19 +588,11 @@ let check_cancellation_terminalizes_outer_attempt ?(guarded=false) ~after_dispat
 ;;
 
 let test_cancellation_before_dispatch_terminalizes_outer_attempt () =
-  check_cancellation_terminalizes_outer_attempt ~after_dispatch:false ()
+  check_cancellation_terminalizes_outer_attempt ~after_dispatch:false
 ;;
 
 let test_cancellation_after_dispatch_terminalizes_outer_attempt () =
-  check_cancellation_terminalizes_outer_attempt ~after_dispatch:true ()
-;;
-
-let test_guarded_cancellation_before_dispatch () =
-  check_cancellation_terminalizes_outer_attempt ~guarded:true ~after_dispatch:false ()
-;;
-
-let test_guarded_cancellation_after_dispatch () =
-  check_cancellation_terminalizes_outer_attempt ~guarded:true ~after_dispatch:true ()
+  check_cancellation_terminalizes_outer_attempt ~after_dispatch:true
 ;;
 
 let suites =
@@ -639,13 +625,5 @@ let suites =
             "cancellation after dispatch terminalizes with one POST"
             `Quick
             test_cancellation_after_dispatch_terminalizes_outer_attempt
-      ; test_case
-            "guarded cancellation before dispatch propagates"
-            `Quick
-            test_guarded_cancellation_before_dispatch
-      ; test_case
-            "guarded cancellation after dispatch propagates"
-            `Quick
-            test_guarded_cancellation_after_dispatch
       ] )
   ]

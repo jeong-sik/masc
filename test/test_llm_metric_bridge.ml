@@ -22,14 +22,6 @@ let find_otel_sample name ~labels =
 
 let test_metric_names_stable () =
   Alcotest.(check string)
-    "cache hits metric"
-    "masc_llm_provider_cache_hits_total"
-    Metrics.metric_llm_provider_cache_hits;
-  Alcotest.(check string)
-    "cache misses metric"
-    "masc_llm_provider_cache_misses_total"
-    Metrics.metric_llm_provider_cache_misses;
-  Alcotest.(check string)
     "requests started metric"
     "masc_llm_provider_requests_started_total"
     Metrics.metric_llm_provider_requests_started;
@@ -72,11 +64,12 @@ let test_metric_names_stable () =
 
 let test_metric_store_exports_otel_samples () =
   let model_id = Printf.sprintf "bridge-otel-sample-%d" (Unix.getpid ()) in
-  let labels = [ ("model", model_id) ] in
-  let before = metric Metrics.metric_llm_provider_cache_hits ~labels in
-  Bridge.emit_cache_hit ~model_id;
-  match find_otel_sample Metrics.metric_llm_provider_cache_hits ~labels with
-  | None -> Alcotest.fail "missing cache hit metric in OTel sample snapshot"
+  let provider = "bridge-otel-provider" in
+  let labels = [ ("provider", provider); ("model", model_id) ] in
+  let before = metric Metrics.metric_llm_provider_requests_started ~labels in
+  (Bridge.make_sink ()).on_request_start ~provider ~model_id;
+  match find_otel_sample Metrics.metric_llm_provider_requests_started ~labels with
+  | None -> Alcotest.fail "missing request start metric in OTel sample snapshot"
   | Some sample ->
     Alcotest.(check (float 0.0001))
       "sample value reflects metric store"
@@ -84,7 +77,7 @@ let test_metric_store_exports_otel_samples () =
       sample.value;
     (match sample.kind with
      | Otel_metrics.Counter -> ()
-     | _ -> Alcotest.fail "cache hit metric must export as OTel counter")
+     | _ -> Alcotest.fail "request start metric must export as OTel counter")
 
 let test_metric_store_registers_otel_source_once () =
   Alcotest.(check bool)
@@ -106,13 +99,10 @@ let test_sink_records_agent_core_callbacks () =
   let sink : Llm_provider.Metrics.t = Bridge.make_sink () in
   let model_id = Printf.sprintf "bridge-test-model-%d" (Unix.getpid ()) in
   let provider = "bridge-test-provider" in
-  let model_labels = [ ("model", model_id) ] in
   let provider_model_labels = [ ("provider", provider); ("model", model_id) ] in
   let retry_labels =
     [ ("provider", provider); ("model", model_id); ("attempt", "2") ]
   in
-  let before_hit = metric Metrics.metric_llm_provider_cache_hits ~labels:model_labels in
-  let before_miss = metric Metrics.metric_llm_provider_cache_misses ~labels:model_labels in
   let before_start =
     metric Metrics.metric_llm_provider_requests_started ~labels:provider_model_labels
   in
@@ -143,8 +133,6 @@ let test_sink_records_agent_core_callbacks () =
       (Metrics.metric_llm_provider_streaming_inter_chunk ^ "_count")
       ~labels:provider_model_labels
   in
-  sink.on_cache_hit ~model_id;
-  sink.on_cache_miss ~model_id;
   sink.on_request_start ~provider ~model_id;
   sink.on_error
     ~provider ~model_id
@@ -156,12 +144,6 @@ let test_sink_records_agent_core_callbacks () =
   sink.on_tool_calls ~provider ~model_id ~count:3;
   sink.on_streaming_first_chunk ~provider ~model_id ~ttfrc_ms:25.0;
   sink.on_streaming_chunk ~provider ~model_id ~chunk_index:1 ~inter_chunk_ms:7.5;
-  check_metric_delta "cache hit +1"
-    Metrics.metric_llm_provider_cache_hits
-    ~labels:model_labels ~before:before_hit ~delta:1.0;
-  check_metric_delta "cache miss +1"
-    Metrics.metric_llm_provider_cache_misses
-    ~labels:model_labels ~before:before_miss ~delta:1.0;
   check_metric_delta "request start +1"
     Metrics.metric_llm_provider_requests_started
     ~labels:provider_model_labels ~before:before_start ~delta:1.0;

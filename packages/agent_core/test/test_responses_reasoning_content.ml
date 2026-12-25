@@ -1,4 +1,4 @@
-(** Public Responses output → cache → assistant → checkpoint → request.
+(** Public Responses output → assistant → checkpoint → request.
     Synthetic wire fixtures establish no MiniMax activation or HTTP behavior. *)
 open Llm_provider
 open Types
@@ -33,10 +33,6 @@ let parse items =
   | Error {detail;_} -> Alcotest.fail detail
 let restored_assistant ?(config=config) response =
   let response = Complete_common.patch_telemetry response ~config None in
-  let response = Cache.response_to_json response |> Yojson.Safe.to_string
-    |> Yojson.Safe.from_string |> Cache.response_of_json in
-  let response = match response with Some response -> response
-    | None -> Alcotest.fail "actual response cache rejected valid evidence" in
   let message = match assistant_message_of_response response with
     | Ok message -> message | Error error -> Alcotest.fail (show_assistant_message_error error) in
   let media_store = Agent_core.History.Memory_store.create () in
@@ -179,7 +175,7 @@ let row_declaration () =
     "[[models]]\nmodel_id = \"declared-responses\"\nreasoning_replay = \"preserve_responses_text\"\n") in
   match Model_catalog.model_entries catalog with
   | [entry] -> Alcotest.(check bool) "a catalog row declares the dedicated typed policy" true
-      ((Capabilities.apply_catalog_entry ~provider_entry:None ~wire:None entry).reasoning_replay_override=Force_preserve_responses_text)
+      ((Capabilities.apply_catalog_entry entry).reasoning_replay_override=Force_preserve_responses_text)
   | [] | _::_ -> Alcotest.fail "one catalog entry expected"
 
 let opaque_endpoint_control () =

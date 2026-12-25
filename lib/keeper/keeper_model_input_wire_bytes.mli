@@ -23,7 +23,7 @@ val measurer :
   Agent_core.Types.message ->
   int option
 (** [measurer ~config message] is the length of the body
-    {!Agent_core.Llm_provider.Complete_common.serialize_http_request} builds
+    {!Agent_core.Llm_provider.Complete_common.serialize_http_request_body} builds
     for [config] from [message] alone, preceded by an assistant message that
     calls each of its tool results, with no tools.
 

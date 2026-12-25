@@ -3,24 +3,7 @@ open Llm_provider
 open Capability_vocab
 
 let rules =
-  [ holds "thinking_control_format encoder rejects an empty public token" (fun () ->
-      match encode_thinking_control_format (Chat_template_token "") with
-      | Error (Invalid_token { token = ""; invalidity = Empty_token }) -> true
-      | Ok _ | Error (Unknown_label _) | Error (Token_required) | Error (Token_forbidden)
-      | Error (Invalid_token { invalidity = Empty_token | Leading_or_trailing_whitespace; _ }) -> false)
-  ; holds "thinking_control_format encoder rejects a whitespace-only public token" (fun () ->
-      match encode_thinking_control_format (Chat_template_token " \t ") with
-      | Error (Invalid_token { token = " \t "; invalidity = Empty_token }) -> true
-      | Ok _ | Error (Unknown_label _) | Error (Token_required) | Error (Token_forbidden)
-      | Error (Invalid_token { invalidity = Empty_token | Leading_or_trailing_whitespace; _ }) -> false)
-  ; holds "thinking_control_format encoder rejects a padded public token" (fun () ->
-      match encode_thinking_control_format (Chat_template_token " <|think|> ") with
-      | Error
-          (Invalid_token
-             { token = " <|think|> "; invalidity = Leading_or_trailing_whitespace }) -> true
-      | Ok _ | Error (Unknown_label _) | Error (Token_required) | Error (Token_forbidden)
-      | Error (Invalid_token { invalidity = Empty_token | Leading_or_trailing_whitespace; _ }) -> false)
-  ; holds "thinking_control_format canonical labels are unique" (fun () ->
+  [ holds "thinking_control_format canonical labels are unique" (fun () ->
       List.length (List.sort_uniq String.compare thinking_control_format_values)
       = List.length thinking_control_format_values)
   ; holds "thinking_control_format decoder rejects noncanonical labels exactly" (fun () ->
@@ -65,7 +48,9 @@ let rules =
            let token = if String.equal label token_label then Some "<|think|>" else None in
            match decode_thinking_control_format { label; token } with
            | Error _ -> false
-           | Ok format -> encode_thinking_control_format format = Ok { label; token })
+           | Ok format ->
+             canonical_label_of_thinking_control_format format = label
+             && token_of_thinking_control_format format = token)
         thinking_control_format_values)
   ; holds "a template token is required, and is not trimmed into shape" (fun () ->
       let label = canonical_label_of_thinking_control_format (Chat_template_token "<|think|>") in

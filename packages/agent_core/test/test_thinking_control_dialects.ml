@@ -96,7 +96,7 @@ let catalog_capabilities ?provider_id model_id =
     match provider_id with
     | None -> CAP.for_model_id model_id
     | Some provider_label ->
-      CAP.for_provider_model_id ~wire:None ~provider:(Llm_provider.Model_catalog.Declared_provider provider_label) ~model_id
+      Agent_core_test_deps.capabilities_at ~provider:(Llm_provider.Model_catalog.Declared_provider provider_label) model_id
   in
   match capabilities with
   | Some caps -> caps
@@ -1385,7 +1385,7 @@ let test_openrouter_reasoning_enabled_responses_request () =
     check bool "exact scoped row declares boolean reasoning" true
       (caps.thinking_control_format = CAP.Reasoning_enabled);
     let serialized = Result.bind (Complete.validate_all config) (fun () ->
-      Complete.serialize_http_request ~stream:false ~config
+      Llm_provider.Complete_common.serialize_http_request ~stream:false ~config
         ~messages:[user_msg "Explain the evidence."] ~tools:[]) in
     let artifact = match serialized with
       | Ok artifact -> artifact

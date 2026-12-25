@@ -204,50 +204,6 @@ let test_complete_invalid_uri_rejects_before_wire_observation () =
   | Error _ -> fail "invalid URI returned the wrong typed error"
 ;;
 
-let test_complete_stream_final_wire_injection_grows_the_body () =
-  Eio_main.run
-  @@ fun env ->
-  try
-    Eio.Switch.run
-    @@ fun sw ->
-    let request_count = ref 0 in
-    let base_url =
-      start_mock_server
-        ~sw
-        ~net:env#net
-        ~on_request:(fun () -> incr request_count)
-        "must not arrive"
-    in
-    let unlimited = make_openai_config base_url in
-    let pre_injection_bytes =
-      match
-        Complete_common.serialize_http_request
-          ~stream:true
-          ~config:unlimited
-          ~messages
-          ~tools:[]
-      with
-      | Error _ -> fail "fixture serialization failed"
-      | Ok serialized -> String.length serialized.Complete_common.body
-    in
-    let final_bytes =
-      match
-        Complete.inspect_serialized_request ~stream:true ~config:unlimited ~messages ()
-      with
-      | Error _ -> fail "final request inspection failed"
-      | Ok observation -> observation.Request_wire_observer.body_bytes
-    in
-    check
-      bool
-      "stream injection grows the final body"
-      true
-      (final_bytes > pre_injection_bytes);
-    check int "no HTTP dispatch" 0 !request_count;
-    Eio.Switch.fail sw Exit
-  with
-  | Exit -> ()
-;;
-
 (* ── complete: Openai compat ─────────────────────────── *)
 
 let test_complete_openai_ok () =
@@ -1111,15 +1067,12 @@ let test_vertex_native_transport () =
         let tools = [`Assoc ["name", `String "inspect_workspace";
           "description", `String "Inspect workspace";
           "input_schema", `Assoc ["type", `String "object"; "properties", `Assoc []]]] in
-        let cache : Cache.t = {
-          get=(fun ~key:_ -> fail "refreshable account must not read a static response cache");
-          set=(fun ~key:_ ~ttl_sec:_ _ -> fail "refreshable account must not populate a static response cache") } in
         let http_events = ref [] in
         let http_observer = Http_request_observer.create (fun event -> http_events := event :: !http_events; Ok ()) in
         let result = Http_request_observer.with_observer http_observer (fun () ->
           if stream then (Complete.complete_stream ~sw ~net:env#net ~config
             ~messages ~tools ~on_event:(fun _ -> ()) ()).Llm_provider.Completion_outcome.result
-          else (Complete.complete ~sw ~net:env#net ~config ~messages ~tools ~cache ()).Llm_provider.Completion_outcome.result) in
+          else (Complete.complete ~sw ~net:env#net ~config ~messages ~tools ()).Llm_provider.Completion_outcome.result) in
         (match result with
          | Error _ -> fail "native Vertex-shaped transport failed"
          | Ok response -> check bool "native function call survives transport" true
@@ -1185,10 +1138,6 @@ let suites =
             "invalid URI rejects before wire observation"
             `Quick
             test_complete_invalid_uri_rejects_before_wire_observation
-      ; test_case
-            "stream body limit includes final wire injection"
-            `Quick
-            test_complete_stream_final_wire_injection_grows_the_body
       ; test_case "openai ok" `Quick test_complete_openai_ok
       ; test_case
             "openai responses sync ok"

@@ -12,7 +12,6 @@ type serialized_request = private
 type request_provenance =
   | Not_serialized
   | Serialized of serialized_request
-  | Cache_reused of serialized_request
   | External_unobserved
   | Interrupted_unobserved
 
@@ -41,14 +40,6 @@ val external_unobserved : 'a -> 'a t
 (** The caller interrupted work before receiving its native outcome. No
     serialization or non-serialization fact is inferred from cancellation. *)
 val interrupted_unobserved : 'a -> 'a t
-
-(** A response cache supplied this result. The sealed body and receipt belong
-    to this lookup request, not to a new dispatch or the cached response's
-    original provider call. *)
-val cache_reused
-  :  request:Complete_common.serialized_http_request
-  -> 'a
-  -> 'a t
 
 (** Durable read projection of request facts. Decoding validates the receipt,
     body length and digest, but cannot establish dispatch or reconstruct the

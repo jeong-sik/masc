@@ -5,7 +5,7 @@
 
     @since 0.46.0  Sync completion
     @since 0.53.0  Streaming
-    @since 0.54.0  Optional cache + metrics hooks
+    @since 0.54.0  Optional metrics hooks
     @since 0.78.0  Transport abstraction
 
     @stability Internal
@@ -13,8 +13,7 @@
 
 type model_identity = Reported_model | Configured_model_fallback
 (** [Reported_model] preserves the provider-parsed model, including absence as
-    an empty string, for callers that must validate attribution. It bypasses
-    response caches, which may already contain fallback-annotated identities. *)
+    an empty string, for callers that must validate attribution. *)
 
 (** {1 Canonical Prepared Request} *)
 
@@ -142,21 +141,6 @@ val admit_request
 
 val admitted_fit : admitted_request -> context_fit
 
-(** Serialize the exact final body shape that the built-in HTTP transport would
-    send and return metadata only. Streaming inspection includes every
-    transport-owned field injection such as [stream_options.include_usage].
-
-    The function performs no network I/O; callers may use [body_bytes] to
-    project an input. All other request validation remains active. The request body, headers, prompts, and
-    tool arguments are not returned. *)
-val inspect_serialized_request
-  :  stream:bool
-  -> config:Provider_config.t
-  -> messages:Types.message list
-  -> ?tools:Yojson.Safe.t list
-  -> unit
-  -> (Request_wire_observer.observation, Http_error.http_error) result
-
 (** {1 Transport} *)
 
 (** Opaque handle for a monotonic latency measurement.
@@ -203,11 +187,6 @@ val make_http_transport
     When [transport] is provided, uses that transport for I/O.
     Otherwise falls back to the built-in HTTP transport.
 
-    With the built-in HTTP transport and a static credential, [cache] checks
-    the exact serialized request before I/O and stores successful responses.
-    Injected transports and refreshable credentials bypass this optional
-    response cache. Injected transports still run normally, without requiring
-    an HTTP codec or serialization. Provider prompt caching is independent.
     When [connection_cache] is provided, the built-in HTTP transport reuses idle
     connections. It has no effect when a custom [transport] is supplied.
     When [metrics] is provided, fires lifecycle callbacks. Injected
@@ -216,14 +195,12 @@ val make_http_transport
     by itself supplies no HTTP status.
 
     Returns the response result together with immutable request provenance.
-    [Cache_reused] describes the current lookup body, without asserting a new
-    dispatch or reconstructing the original cached call. Native provenance
-    survives errors and response annotation; observers are independent.
+    Native provenance survives errors and response annotation; observers are independent.
 
-    @return an outcome with [Ok api_response] on success (possibly from cache)
+    @return an outcome with [Ok api_response] on success
     @return an outcome with [Error http_error] on failure. A response with no content blocks
     fails closed as [ProviderFailure { kind = Empty_completion { stop_reason } }]
-    for built-in HTTP, cache, and injected transports alike. *)
+    for built-in HTTP and injected transports alike. *)
 val complete
   :  sw:Eio.Switch.t
   -> net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
@@ -234,7 +211,6 @@ val complete
   -> ?tools:Yojson.Safe.t list
   -> ?trace_context:(string * string) list
   -> ?model_identity:model_identity
-  -> ?cache:Cache.t
   -> ?connection_cache:Http_connection.cache
   -> ?metrics:Metrics.t
   -> ?body_timeout_s:float
@@ -260,7 +236,6 @@ val complete_admitted
   -> ?clock:'a Eio.Time.clock
   -> ?transport:Llm_transport.t
   -> admitted_request
-  -> ?cache:Cache.t
   -> ?connection_cache:Http_connection.cache
   -> ?metrics:Metrics.t
   -> ?body_timeout_s:float
@@ -279,7 +254,6 @@ val complete_serialized
   -> ?clock:_ Eio.Time.clock
   -> ?transport:Llm_transport.t
   -> serialized_request
-  -> ?cache:Cache.t
   -> ?connection_cache:Http_connection.cache
   -> ?metrics:Metrics.t
   -> ?body_timeout_s:float
@@ -289,7 +263,7 @@ val complete_serialized
   -> unit
   -> (Types.api_response, Http_error.http_error) result Completion_outcome.t
 (** [body_timeout_s] is the caller-owned deadline, in seconds, for the provider
-    round-trip of a non-streaming call after a cache miss. It must be finite and
+    round-trip of a non-streaming call. It must be finite and
     greater than zero and requires [clock].
 
     It starts once the endpoint's admission permit is held, not when [complete]
@@ -315,9 +289,8 @@ val complete_serialized
     [body_timeout_s] still arms inside it, so whichever bound is narrower
     fires and its message names that parameter (#27888).
 
-    Both contracts are validated before
-    cache lookup, so an invalid value or missing clock is rejected as [Error
-    (AcceptRejected _)] even when a cached response exists.
+    Both contracts are validated first: an invalid value or a missing clock is
+    rejected as [Error (AcceptRejected _)] before anything is sent.
 
     With no injected [transport], the built-in HTTP path owns the single
     deadline around [Http_client.post_sync]; [config.connect_timeout_s] is not

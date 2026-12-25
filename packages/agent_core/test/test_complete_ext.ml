@@ -49,9 +49,7 @@ let make_response
 ;;
 
 type metric_probe =
-  { mutable cache_hits : int
-  ; mutable cache_misses : int
-  ; mutable starts : int
+  { mutable starts : int
   ; mutable ends : int
   ; mutable errors : string list
   ; mutable statuses : int list
@@ -61,9 +59,7 @@ type metric_probe =
   }
 
 let metric_probe () =
-  { cache_hits = 0
-  ; cache_misses = 0
-  ; starts = 0
+  { starts = 0
   ; ends = 0
   ; errors = []
   ; statuses = []
@@ -75,9 +71,7 @@ let metric_probe () =
 
 let metrics_of_probe probe =
   { Metrics.noop with
-    on_cache_hit = (fun ~model_id:_ -> probe.cache_hits <- probe.cache_hits + 1)
-  ; on_cache_miss = (fun ~model_id:_ -> probe.cache_misses <- probe.cache_misses + 1)
-  ; on_request_start = (fun ~provider:_ ~model_id:_ -> probe.starts <- probe.starts + 1)
+    on_request_start = (fun ~provider:_ ~model_id:_ -> probe.starts <- probe.starts + 1)
   ; on_request_end = (fun ~provider:_ ~model_id:_ ~latency_ms:_ -> probe.ends <- probe.ends + 1)
   ; on_error =
       (fun ~provider:_ ~model_id:_ ~message ~reason:_ ->
@@ -182,66 +176,13 @@ let test_gemini_url_variants () =
 
 (* ── complete wrapper paths ───────────────────────────── *)
 
-let test_cache_hit_clears_latency_telemetry () =
-  Eio_main.run
-  @@ fun env ->
-  Eio.Switch.run
-  @@ fun sw ->
-  let telemetry =
-    { Types.default_inference_telemetry with
-      request_latency_ms = Some 4242
-    ; ttfrc_ms = Some 1.5
-    ; prefill_ms = Some 2.5
-    ; reasoning_tokens = Some 3
-    ; reported_gateway_spend =
-        Some
-          { Types.billing_source = Some "go-plus"
-          ; list_cost_usd = Some 3.03e-05
-          ; allowance_usd = Some 3.636e-05
-          }
-    }
-  in
-  let stored =
-    { (make_response ~content:[ Types.Text "cached" ] ()) with
-      Types.telemetry = Some telemetry
-    }
-  in
-  let cache : Cache.t =
-    { get = (fun ~key:_ -> Some (Cache.response_to_json stored))
-    ; set = (fun ~key:_ ~ttl_sec:_ _ -> ())
-    }
-  in
-  (* No injected transport: an injected transport bypasses the cache, and a
-     hit must never reach the network. *)
-  let config = make_config ~model_id:"cache-hit-test" () in
-  let messages = [ Types.user_msg "hello" ] in
-  match (Complete.complete ~sw ~net:(Eio.Stdenv.net env) ~config ~messages ~cache ()).Llm_provider.Completion_outcome.result with
-  | Error err -> failf "unexpected complete error: %s" (string_of_http_error err)
-  | Ok resp ->
-    (match resp.telemetry with
-     | None -> fail "expected telemetry on a cache hit"
-     | Some t ->
-       check (option int) "hit clears request latency" None t.request_latency_ms;
-       check (option (float 0.)) "hit clears ttfrc" None t.ttfrc_ms;
-       check (option (float 0.)) "hit clears prefill" None t.prefill_ms;
-       check
-         bool
-         "hit does not replay the original request's gateway spend"
-         true
-         (Option.is_none t.reported_gateway_spend);
-       check (option int) "hit keeps non-latency telemetry" (Some 3) t.reasoning_tokens)
-
-let test_complete_transport_bypasses_cache_with_metrics_and_trace_headers () =
+let test_complete_transport_reports_metrics_and_trace_headers () =
   Eio_main.run
   @@ fun env ->
   Eio.Switch.run
   @@ fun sw ->
   let probe = metric_probe () in
   let metrics = metrics_of_probe probe in
-  let cache : Cache.t =
-    { get = (fun ~key:_ -> fail "opaque transport must not read HTTP response cache")
-    ; set = (fun ~key:_ ~ttl_sec:_ _ -> fail "opaque transport must not write HTTP response cache")
-    } in
   let calls = ref 0 in
   let config =
     make_config
@@ -287,7 +228,6 @@ let test_complete_transport_bypasses_cache_with_metrics_and_trace_headers () =
       ~config
       ~messages
       ~trace_context:[ "traceparent", "new"; "tracestate", "state" ]
-      ~cache
       ~metrics
       ()).Llm_provider.Completion_outcome.result
   in
@@ -308,7 +248,6 @@ let test_complete_transport_bypasses_cache_with_metrics_and_trace_headers () =
       ~config
       ~messages
       ~trace_context:[ "traceparent", "new"; "tracestate", "state" ]
-      ~cache
       ~metrics
       ()).Llm_provider.Completion_outcome.result
   in
@@ -316,8 +255,6 @@ let test_complete_transport_bypasses_cache_with_metrics_and_trace_headers () =
    | Ok resp -> check string "fresh transport text" "done" (Types.text_of_response resp)
    | Error err -> failf "unexpected transport error: %s" (string_of_http_error err));
   check int "transport called twice" 2 !calls;
-  check int "no cache miss" 0 probe.cache_misses;
-  check int "no cache hit" 0 probe.cache_hits;
   check int "request start twice" 2 probe.starts;
   check int "request end twice" 2 probe.ends;
   check (list int) "custom result has no observed HTTP status" [] (List.rev probe.statuses);
@@ -325,7 +262,7 @@ let test_complete_transport_bypasses_cache_with_metrics_and_trace_headers () =
   check (list int) "tool calls" [ 1; 1 ] (List.rev probe.tool_calls)
 ;;
 
-let test_opaque_transport_cache_bypass_does_not_require_http_serialization () =
+let test_opaque_transport_does_not_require_http_serialization () =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   let config =
@@ -335,21 +272,15 @@ let test_opaque_transport_cache_bypass_does_not_require_http_serialization () =
         Some { Capabilities.anthropic_capabilities with max_output_tokens = None } } in
   let messages = [ Types.user_msg "hello" ] in
   check bool "fixture has no valid built-in HTTP body" true
-    (Result.is_error (Complete.inspect_serialized_request ~stream:false ~config ~messages ()));
-  let cache : Cache.t =
-    { get = (fun ~key:_ -> fail "opaque request must not read response cache")
-    ; set = (fun ~key:_ ~ttl_sec:_ _ -> fail "opaque request must not write response cache")
-    } in
+    (Result.is_error (Completion_attempt.final_request ~stream:false ~admitted_body:None ~config ~messages ~tools:[]));
   let calls = ref 0 in
   let transport = transport_of_sync (fun () ->
     incr calls;
     { Llm_transport.response = Ok (make_response ()); latency_ms = None }) in
-  for _ = 1 to 2 do
-    match (Complete.complete ~sw ~net:(Eio.Stdenv.net env) ~transport ~config ~messages ~cache ()).Llm_provider.Completion_outcome.result with
-    | Ok _ -> ()
-    | Error err -> failf "opaque request was rejected: %s" (string_of_http_error err)
-  done;
-  check int "opaque request always reaches its transport" 2 !calls
+  (match (Complete.complete ~sw ~net:(Eio.Stdenv.net env) ~transport ~config ~messages ()).Llm_provider.Completion_outcome.result with
+   | Ok _ -> ()
+   | Error err -> failf "opaque request was rejected: %s" (string_of_http_error err));
+  check int "opaque request reaches its transport" 1 !calls
 ;;
 
 let test_complete_injected_transport_rejects_typed_empty () =
@@ -527,51 +458,6 @@ let test_complete_stream_injected_terminal_outcomes () =
          ~config:(make_config ()) ~messages:[ Types.user_msg "hello" ]
          ~on_event:(fun _ -> ()) ()).Llm_provider.Completion_outcome.result
        |> check_content_free_terminal stop_reason)
-    content_free_terminal_stops
-;;
-
-let test_complete_cached_empty_fails_before_transport () =
-  Eio_main.run
-  @@ fun env ->
-  Eio.Switch.run
-  @@ fun sw ->
-  let response = make_response ~stop_reason:Types.EndTurn ~content:[] () in
-  let cached_json = Cache.response_to_json response in
-  let cache : Cache.t =
-    { get = (fun ~key:_ -> Some cached_json); set = (fun ~key:_ ~ttl_sec:_ _ -> ()) }
-  in
-  let observations = ref 0 in
-  let result =
-    (Complete.complete
-      ~sw
-      ~net:(Eio.Stdenv.net env)
-      ~config:(make_config ~model_id:"cached-empty" ())
-      ~messages:[ Types.user_msg "hello" ]
-      ~cache
-      ~request_wire_observer:(fun _ -> incr observations; Ok ())
-      ()).Llm_provider.Completion_outcome.result
-  in
-  check int "cache hit does not emit dispatch observation" 0 !observations;
-  check_typed_empty_completion Types.EndTurn result
-;;
-
-let test_complete_cached_terminal_outcomes () =
-  Eio_main.run @@ fun env ->
-  Eio.Switch.run @@ fun sw ->
-  List.iter
-    (fun stop_reason ->
-       let response = make_response ~stop_reason ~content:[] () in
-       let cached_json = Cache.response_to_json response in
-       let cache : Cache.t =
-         { get = (fun ~key:_ -> Some cached_json)
-         ; set = (fun ~key:_ ~ttl_sec:_ _ -> fail "cache hit must not be stored again") }
-       in
-       let observations = ref 0 in
-       (Complete.complete ~sw ~net:(Eio.Stdenv.net env)
-         ~config:(make_config ()) ~messages:[ Types.user_msg "hello" ] ~cache
-         ~request_wire_observer:(fun _ -> incr observations; Ok ()) ()).Llm_provider.Completion_outcome.result
-       |> check_content_free_terminal stop_reason;
-       check int "cached terminal has no dispatch observation" 0 !observations)
     content_free_terminal_stops
 ;;
 
@@ -1043,16 +929,14 @@ let () =
     "complete_ext"
     [ "helpers", [ test_case "gemini URL variants" `Quick test_gemini_url_variants ]
     ; ( "complete"
-      , [ test_case "cache hit clears latency telemetry" `Quick
-            test_cache_hit_clears_latency_telemetry
-        ; test_case
-            "transport bypasses response cache with metrics and trace headers"
+      , [ test_case
+            "transport reports metrics and trace headers"
             `Quick
-            test_complete_transport_bypasses_cache_with_metrics_and_trace_headers
+            test_complete_transport_reports_metrics_and_trace_headers
         ; test_case
-            "opaque cache bypass does not require HTTP serialization"
+            "opaque transport does not require HTTP serialization"
             `Quick
-            test_opaque_transport_cache_bypass_does_not_require_http_serialization
+            test_opaque_transport_does_not_require_http_serialization
         ; test_case
             "provider failure is one shot"
             `Quick
@@ -1089,12 +973,6 @@ let () =
             "injected stream preserves terminal outcomes"
             `Quick
             test_complete_stream_injected_terminal_outcomes
-        ; test_case
-            "cached empty fails before transport"
-            `Quick
-            test_complete_cached_empty_fails_before_transport
-        ; test_case "cached terminal outcomes are preserved" `Quick
-            test_complete_cached_terminal_outcomes
         ; test_case
             "stream transport success metrics and telemetry"
             `Quick

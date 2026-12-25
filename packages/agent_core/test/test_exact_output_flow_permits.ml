@@ -453,7 +453,7 @@ let test_a_flow_sends_under_the_seat_its_caller_took () =
         (frozen_candidates
            [ flow_candidate_as snapshot ~id:"bound-primary" ~target_ref:"bound-primary" ])
     in
-    let (), seat = Provider_admission.take_first_seat ((), primary_seat_source snapshot) [] in
+    let (), seat = Provider_admission.take_first_seat ((), primary_seat_source snapshot) Seq.empty in
     let held_while_sending = ref None in
     let result =
       EO.execute_flow_once
@@ -504,7 +504,7 @@ let test_a_seat_of_another_endpoint_is_refused_before_any_request () =
     let (), seat =
       Provider_admission.take_first_seat
         ((), Provider_admission.Endpoint_seats successor_config)
-        []
+        Seq.empty
     in
     let callbacks = ref 0 in
     let counted _ =

@@ -22,7 +22,6 @@ module History = Agent_core_base.History
 module Util = Agent_core_base.Util
 module Fs_result = Fs_result
 module Context = Agent_core_base.Context
-module Provider_runtime_binding = Provider_runtime_binding
 module Exact_output = Llm_provider.Exact_output
 module Binding_identity = Binding_identity
 module Provider_failure_attribution = Provider_failure_attribution

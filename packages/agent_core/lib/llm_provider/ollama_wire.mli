@@ -67,18 +67,6 @@ type kv_cache_read =
   ; semantics : kv_cache_semantics
   }
 
-(** Tolerantly decode an optional numeric JSON member ([`Int], [`Intlit], or
-    finite [`Float]) into a non-negative integer clamped to [[0, Int.max_int]],
-    returning [None] on absent, null, or non-numeric values without raising
-    [Yojson.Safe.Util.Type_error]. *)
-val optional_non_negative_int_member : string -> Yojson.Safe.t -> int option
-
-(** Extract non-negative KV-cache reuse telemetry from an Ollama or llama.cpp
-    JSON response object. Returns [None] when no KV-cache field is present or
-    when a field carries a negative/non-integer value. Repeated keys and
-    conflicting values or prompt accounting conventions have no reading. *)
-val extract_kv_cache_read : Yojson.Safe.t -> kv_cache_read option
-
 (** Normalize [(prompt_eval_count, kv_cache_read)] into
     [(inclusive_input_tokens, cache_read_input_tokens, reported_cache_read_opt)]
     matching {!Types.api_usage}'s inclusive [input_tokens] contract. *)

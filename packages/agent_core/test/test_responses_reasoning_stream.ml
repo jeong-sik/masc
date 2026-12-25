@@ -43,9 +43,7 @@ let texts response=List.filter_map(function Thinking{content;_}->Some content
 let check expected s=Alcotest.(check(list string))"canonical reasoning"expected(texts(result s))
 let persisted_input response =
   let response=Complete_common.patch_telemetry response ~config None in
-  let restored=match Cache.response_of_json(Cache.response_to_json response)with
-    | Some r->r | None->Alcotest.fail "response cache rejected stream" in
-  let message=match assistant_message_of_response restored with Ok m->m
+  let message=match assistant_message_of_response response with Ok m->m
     | Error e->Alcotest.fail(show_assistant_message_error e) in
   let media_store=Agent_core.History.Memory_store.create () in
   let message=match Agent_core.History.of_wire_message media_store message with Ok m->m

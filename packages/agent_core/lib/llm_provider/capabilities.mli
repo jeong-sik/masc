@@ -361,16 +361,6 @@ val provider_l_capabilities : capabilities
 
 val sampling_parameter_to_string : sampling_parameter -> string
 
-(** Resolve the chat-template token for an exact normalized provider/model
-    catalog row whose [thinking_control_format] is [Chat_template_token]. A
-    missing exact pair returns [None]; this function never falls back to a
-    provider-independent model family. The token is catalog data, not a
-    hardcoded backend constant. *)
-val thinking_control_token_for_provider_model_id
-  :  provider_label:string
-  -> model_id:string
-  -> string option
-
 (** Effective request-level parallel tool-use disablement.
 
     Explicit caller disablement always wins. Otherwise, when a request carries
@@ -383,46 +373,16 @@ val effective_disable_parallel_tool_use
   -> tools_present:bool
   -> bool
 
-(** Resolve Anthropic thinking control from the model catalog. [None] means
-    the catalog declares no Anthropic thinking policy. Bare rows only: the
-    lookup skips provider-qualified rows. *)
-val anthropic_thinking_control_for_model_id : string -> anthropic_thinking_control option
-
-(** Resolve the request's authoritative row with the same provider policy as
-    capabilities. A scoped row without a policy stays [None]. Declared
-    providers read bare catalog rows only when permitted; anonymous native
-    wires retain bare catalog lookup. *)
-val anthropic_thinking_control_for_provider_model_id
-  :  provider:Model_catalog.provider_reference
-  -> model_id:string
-  -> anthropic_thinking_control option
-
-(** Resolve an explicit provider/model pair while preserving whether the
-    caller declared an identity or knows only a wire kind. Exact scoped rows
-    win. A declared provider reads bare catalog rows only when its catalog
-    entry declares [serves_bare_models]. Anonymous native wires retain bare
-    catalog lookup; anonymous
-    OpenAI-compatible endpoints do not borrow bare model facts. Provider bases
-    answer last. Anonymous wire labels never resolve catalog provider aliases.
-
-    [wire] selects the base for providers with multiple wire kinds. [None]
-    uses the provider's default base. *)
-val for_provider_model_id
-  :  wire:Provider_kind.t option
-  -> provider:Model_catalog.provider_reference
-  -> model_id:string
-  -> capabilities option
-
 val declared_image_input_for_provider_model
   :  catalog:Model_catalog.t
-  -> wire:Provider_kind.t option
+  -> wire:Provider_kind.t
   -> provider:Model_catalog.provider_reference
   -> model_id:Model_identifiers.Model_id.t
   -> bool option
 (** Resolve declaration provenance from one immutable catalog and an exact
     permitted model row. An explicit row value wins, followed by its selected
     capability base's explicit declaration; absence remains [None]. The base
-    selection follows {!for_provider_model_id}, including wire overrides and
+    selection follows {!resolve_request_policy}, including wire overrides and
     scoped-row shadowing. Bare rows use only their own base. Unknown providers,
     anonymous endpoints and missing or foreign rows supply no borrowed facts.
     Effective protocol defaults are not a source. *)
@@ -522,16 +482,17 @@ val for_model_id : string -> capabilities option
 val capabilities_of_kind : Provider_kind.t -> capabilities
 
 (** Pure projection of one admitted catalog row. Bare rows use their own
-    declared preset/default. For a scoped row, [provider_entry] and [wire]
-    select its admitted provider/wire base. [base] supplies that selection's
-    effective provider capabilities when the row has no explicit base.
+    declared preset/default. For a scoped row, [owner] is the provider that
+    names it and the wire the request goes over; together they select its
+    capability base. [base] supplies that selection's effective provider
+    capabilities when the row has no explicit base.
     Lookup, request preparation and exact-output admission share this function;
     it reads no process-global source. When [supports_initial_system] is false,
     bare rows keep their replay rule without imposing an initial-System envelope. *)
 val apply_catalog_entry :
   ?base:capabilities -> ?supports_initial_system:bool ->
-  provider_entry:Model_catalog.provider_entry option ->
-  wire:Provider_kind.t option -> Model_catalog.model_entry -> capabilities
+  ?owner:Model_catalog.provider_entry * Provider_kind.t ->
+  Model_catalog.model_entry -> capabilities
 
 (** {2 Capability Drift Detection} *)
 

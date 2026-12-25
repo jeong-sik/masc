@@ -54,101 +54,6 @@ let test_identity_is_structural () =
   check_bool "transport participates" false (Binding_identity.equal first other_transport)
 ;;
 
-let publish_catalog models =
-  Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models)
-;;
-
-let identity_catalog ~auth =
-  match
-    Llm_provider.Model_catalog.of_toml_string ~source:"identity fixture"
-      (Printf.sprintf
-         {|
-[[providers]]
-id = "captured-identity"
-aliases = ["captured-identity-alias"]
-kind = "openai_compat"
-base_url = "https://identity.example.invalid"
-request_path = "/v1/chat/completions"
-auth = %S
-default_model = "identity-model"
-capabilities_base = "openai_chat"
-|}
-         auth)
-  with
-  | Ok catalog -> catalog
-  | Error detail -> Alcotest.fail detail
-;;
-
-let with_identity_catalog f =
-  let previous = Llm_provider.Catalog_snapshot.current () in
-  Fun.protect
-    ~finally:(fun () -> Llm_provider.Catalog_snapshot.publish previous)
-    f
-;;
-
-let test_selected_identity_retains_authentication ~replace_before_construction () =
-  with_identity_catalog (fun () ->
-    let original = identity_catalog ~auth:"api-key" in
-    let replacement = identity_catalog ~auth:"none" in
-    publish_catalog (Some original);
-    let binding = match Provider_runtime_binding.find "captured-identity-alias" with
-      | Some binding -> binding
-      | None -> Alcotest.fail "original binding is absent" in
-    if replace_before_construction then publish_catalog (Some replacement);
-    let config = match Provider_runtime_binding.to_provider_config binding with
-      | Ok config -> config
-      | Error error -> Alcotest.fail (Error.to_string error) in
-    let config = {config with api_key=Llm_provider.Secret.of_string "fixture-identity-token"} in
-    let identity () = Binding_identity.of_provider_config
-      ~transport:Binding_identity.Http config |> require_identity in
-    let first = identity () in
-    publish_catalog (Some replacement);
-    let replaced = identity () in
-    check_bool "catalog replacement cannot change failure ownership" true
-      (Binding_identity.equal first replaced);
-    let next_binding = match Provider_runtime_binding.find "captured-identity" with
-      | Some binding -> binding | None -> Alcotest.fail "replacement binding is absent" in
-    let next_config = match Provider_runtime_binding.to_provider_config next_binding with
-      | Ok selected -> {selected with api_key=config.api_key}
-      | Error error -> Alcotest.fail (Error.to_string error) in
-    let next_identity = Binding_identity.of_provider_config
-      ~transport:Binding_identity.Http next_config |> require_identity in
-    check_bool "a fresh selection observes the changed authentication" false
-      (Binding_identity.equal first next_identity);
-    publish_catalog None;
-    check_bool "removing declarations cannot change failure ownership" true
-      (Binding_identity.equal first (identity ()));
-    let altered_provider = {config with provider_id=Some "different-explicit-provider"} in
-    let altered_wire = {config with kind=PC.Anthropic} in
-    List.iter (fun altered ->
-      check_bool "changing provider identity invalidates selection-owned attribution" true
-        (Option.is_none (PC.selected_provider_identity altered)))
-      [altered_provider;altered_wire];
-    let moved_endpoint = {config with base_url="https://override.example.invalid"} in
-    check_bool "an endpoint override retains the selected identity" true
-      (PC.selected_provider_identity moved_endpoint = PC.selected_provider_identity config);
-    let next_model = {config with model_id="next-model"} |> PC.freeze_for_request in
-    check_bool "request policy refresh preserves unchanged provider identity" true
-      (PC.selected_provider_identity next_model = PC.selected_provider_identity config))
-;;
-
-let test_unselected_identity_does_not_acquire_catalog_facts () =
-  with_identity_catalog (fun () ->
-    publish_catalog None;
-    let config = PC.make ~kind:PC.OpenAI_compat
-      ~provider_id:"captured-identity-alias" ~model_id:"identity-model"
-      ~base_url:"https://identity.example.invalid" () |> PC.freeze_for_request in
-    let identity () = Binding_identity.of_provider_config
-      ~transport:Binding_identity.Http config |> require_identity in
-    let original = identity () in
-    publish_catalog (Some (identity_catalog ~auth:"none"));
-    check_bool "an unselected config cannot acquire later declaration ownership" true
-      (Binding_identity.equal original (identity ()));
-    check_string "provider observation keeps the explicit identity"
-      "captured-identity-alias"
-      (Provider_runtime_binding.provider_id_of_provider_config config))
-;;
-
 let test_identity_observation_is_redacted () =
   let raw_key = "raw-api-secret" in
   let identity =
@@ -781,12 +686,6 @@ let () =
     "provider failure attribution"
     [ ( "binding identity"
       , [ Alcotest.test_case "structural equality" `Quick test_identity_is_structural
-        ; Alcotest.test_case "selected identity survives catalog replacement" `Quick
-            (test_selected_identity_retains_authentication ~replace_before_construction:false)
-        ; Alcotest.test_case "identity selection precedes config construction" `Quick
-            (test_selected_identity_retains_authentication ~replace_before_construction:true)
-        ; Alcotest.test_case "unselected identity cannot acquire later catalog facts" `Quick
-            test_unselected_identity_does_not_acquire_catalog_facts
         ; Alcotest.test_case
             "redacted observation"
             `Quick

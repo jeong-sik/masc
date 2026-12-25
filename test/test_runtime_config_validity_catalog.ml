@@ -4,13 +4,21 @@ open Test_runtime_config_validity_fixture
 
 module Exact_output = Agent_core.Exact_output
 
+(* The row a declared provider's label and a model id name. *)
+let lookup_for_provider catalog ~provider_name ~model_id =
+  Llm_provider.Model_catalog.lookup_for_provider_reference
+    catalog
+    ~provider:(Llm_provider.Model_catalog.Declared_provider provider_name)
+    ~model_id
+;;
+
 let test_deployment_agent_core_model_catalog_covers_live_runpod_mtp () =
   with_deployment_agent_core_model_catalog @@ fun catalog ->
   let runpod_model_id = "qwen36-35b-a3b-mtp" in
   let provider_labels = [ "runpod_mtp"; "vllm-qwen3-mtp" ] in
   let expect_provider_lookup provider_name =
     match
-      Llm_provider.Model_catalog.lookup_for_provider
+      lookup_for_provider
         catalog
         ~provider_name
         ~model_id:(Llm_provider.Model_identifiers.Model_id.of_string_exn runpod_model_id)
@@ -40,10 +48,9 @@ let test_deployment_agent_core_model_catalog_covers_live_runpod_mtp () =
   List.iter
     (fun provider_label ->
        match
-         Llm_provider.Capabilities.for_provider_model_id
-           ~wire:None
+         Agent_core_test_deps.capabilities_at
            ~provider:(Llm_provider.Model_catalog.Declared_provider provider_label)
-           ~model_id:runpod_model_id
+           runpod_model_id
        with
        | None ->
          failf "expected RunPod qwen3.6 capability lookup for %s" provider_label
@@ -55,10 +62,9 @@ let test_deployment_agent_core_model_catalog_covers_live_runpod_mtp () =
     (fun provider_label ->
        let name = "RunPod qwen3.6 gate " ^ provider_label in
        match
-         Llm_provider.Capabilities.for_provider_model_id
-           ~wire:None
+         Agent_core_test_deps.capabilities_at
            ~provider:(Llm_provider.Model_catalog.Declared_provider provider_label)
-           ~model_id:runpod_model_id
+           runpod_model_id
        with
        | None ->
          failf "RunPod qwen3.6 must resolve via gate path (%s)"
@@ -95,10 +101,9 @@ let test_deployment_agent_core_model_catalog_covers_glm_streaming_reasoning () =
        in
        let label = provider_label ^ "/" ^ model_id in
        match
-         Llm_provider.Capabilities.for_provider_model_id
-           ~wire:None
+         Agent_core_test_deps.capabilities_at
            ~provider:(Llm_provider.Model_catalog.Declared_provider provider_label)
-           ~model_id
+           model_id
        with
        | None -> failf "expected deployment GLM capability for %s" label
        | Some caps ->
@@ -126,7 +131,7 @@ let test_deployment_agent_core_model_catalog_covers_live_runpod_rtxa6000_gemma (
   let model_id = "gemma4-coder-fable5-q4km" in
   let provider_name = "runpod_rtxa6000" in
   (match
-     Llm_provider.Model_catalog.lookup_for_provider catalog ~provider_name
+     lookup_for_provider catalog ~provider_name
        ~model_id:(Llm_provider.Model_identifiers.Model_id.of_string_exn model_id)
    with
    | None ->
@@ -140,10 +145,9 @@ let test_deployment_agent_core_model_catalog_covers_live_runpod_rtxa6000_gemma (
      check (option int) (provider_name ^ " context") (Some 262144)
        entry.max_context_tokens);
   match
-    Llm_provider.Capabilities.for_provider_model_id
-      ~wire:None
+    Agent_core_test_deps.capabilities_at
       ~provider:(Llm_provider.Model_catalog.Declared_provider "runpod_rtxa6000")
-      ~model_id
+      model_id
   with
   | None ->
     failf
@@ -164,7 +168,7 @@ let test_deployment_agent_core_model_catalog_covers_local_gemma4_e2b_qat () =
   let model_id = "hf.co/unsloth/gemma-4-E2B-it-qat-GGUF:UD-Q4_K_XL" in
   let provider_name = "ollama" in
   (match
-     Llm_provider.Model_catalog.lookup_for_provider catalog ~provider_name
+     lookup_for_provider catalog ~provider_name
        ~model_id:(Llm_provider.Model_identifiers.Model_id.of_string_exn model_id)
    with
    | None ->
@@ -188,10 +192,9 @@ let test_deployment_agent_core_model_catalog_covers_local_gemma4_e2b_qat () =
           Some token
         | Some _ | None -> None));
   match
-    Llm_provider.Capabilities.for_provider_model_id
-      ~wire:None
+    Agent_core_test_deps.capabilities_at
       ~provider:(Llm_provider.Model_catalog.Declared_provider "ollama")
-      ~model_id
+      model_id
   with
   | None -> failf "local Gemma4 E2B QAT must resolve via strict Ollama gate path"
   | Some caps ->
@@ -204,14 +207,7 @@ let test_deployment_agent_core_model_catalog_covers_local_gemma4_e2b_qat () =
     check bool "Local Gemma4 E2B audio input" true caps.supports_audio_input;
     check bool "Local Gemma4 E2B chat-template token thinking" true
       (Llm_provider.Capabilities.(
-         caps.thinking_control_format = Chat_template_token "<|think|>"));
-    check
-      (option string)
-      "Local Gemma4 E2B thinking token"
-      (Some "<|think|>")
-      (Llm_provider.Capabilities.thinking_control_token_for_provider_model_id
-         ~provider_label:"ollama"
-         ~model_id)
+         caps.thinking_control_format = Chat_template_token "<|think|>"))
 
 let test_deployment_agent_core_model_catalog_preserve_axes_resolve () =
   with_deployment_agent_core_model_catalog @@ fun catalog ->
@@ -223,7 +219,7 @@ let test_deployment_agent_core_model_catalog_preserve_axes_resolve () =
         expected
     =
     match
-      Llm_provider.Model_catalog.lookup_for_provider catalog ~provider_name
+      lookup_for_provider catalog ~provider_name
        ~model_id:(Llm_provider.Model_identifiers.Model_id.of_string_exn model_id)
     with
     | None ->
@@ -243,10 +239,9 @@ let test_deployment_agent_core_model_catalog_preserve_axes_resolve () =
       ~model_id
       "chat_template_kwargs_preserve_thinking";
     match
-      Llm_provider.Capabilities.for_provider_model_id
-        ~wire:None
+      Agent_core_test_deps.capabilities_at
         ~provider:(Llm_provider.Model_catalog.Declared_provider provider_name)
-        ~model_id
+        model_id
     with
     | None ->
       failf "expected AGENT_CORE capabilities for provider=%s model=%s" provider_name model_id
@@ -264,10 +259,9 @@ let test_deployment_agent_core_model_catalog_preserve_axes_resolve () =
       ~model_id
       "preserve_always";
     match
-      Llm_provider.Capabilities.for_provider_model_id
-        ~wire:None
+      Agent_core_test_deps.capabilities_at
         ~provider:(Llm_provider.Model_catalog.Declared_provider provider_name)
-        ~model_id
+        model_id
     with
     | None ->
       failf "expected AGENT_CORE capabilities for provider=%s model=%s" provider_name model_id
@@ -340,11 +334,9 @@ let test_deployment_agent_core_model_catalog_modality_priorities_resolve () =
              Llm_provider.Capabilities.for_model_id
                (Llm_provider.Model_identifiers.Model_id.to_string entry.model_id)
            | Some provider_label ->
-             Llm_provider.Capabilities.for_provider_model_id
-               ~wire:None
+             Agent_core_test_deps.capabilities_at
                ~provider:(Llm_provider.Model_catalog.Declared_provider provider_label)
-               ~model_id:
-                 (Llm_provider.Model_identifiers.Model_id.to_string entry.model_id)
+               (Llm_provider.Model_identifiers.Model_id.to_string entry.model_id)
          in
          (match capabilities with
           | None ->

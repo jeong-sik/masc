@@ -79,12 +79,11 @@ val prepare_tools
 val make_system_context_message : string -> Types.message
 (** The canonical fresh System-context carrier, including its wire text marker. *)
 
-(** Preserve the complete transcript and inject optional turn context. *)
-
+(** The complete transcript, then the turn's outside context, then its system
+    context. {!prepare_turn} sends this list. *)
 val prepare_messages
   :  messages:Types.message list
   -> turn_params:Hooks.turn_params
-  -> unit
   -> Types.message list
 
 (** Full turn preparation: exact caller-supplied tools plus messages. A failed

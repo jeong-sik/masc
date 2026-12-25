@@ -153,12 +153,11 @@ type serialized_http_request = private
   ; message_rows : Request_wire_observer.message_rows option
   }
 
-(** The request body alone, with no digest and no artifact: for a caller
-    that measures a body or wraps it in an artifact of its own and never
-    dispatches it. *)
+(** The body of a request that does not stream, with no digest and no artifact:
+    for a caller that measures a body or wraps it in an artifact of its own and
+    never dispatches it. *)
 val serialize_http_request_body_with_thinking_control
-  :  stream:bool
-  -> anthropic_thinking_control:Capabilities.anthropic_thinking_control option
+  :  anthropic_thinking_control:Capabilities.anthropic_thinking_control option
   -> config:Provider_config.t
   -> messages:Types.message list
   -> tools:Yojson.Safe.t list
@@ -167,15 +166,14 @@ val serialize_http_request_body_with_thinking_control
 (** {!serialize_http_request_body_with_thinking_control} with the thinking
     control resolved from [config]. *)
 val serialize_http_request_body
-  :  stream:bool
-  -> config:Provider_config.t
+  :  config:Provider_config.t
   -> messages:Types.message list
   -> tools:Yojson.Safe.t list
   -> (string, Http_error.http_error) result
 
 (** Serialize a Gemini [generateContent] request referencing an explicit
     [cachedContent] resource name, sealing its body digest and output-token
-    receipt through the same boundary as {!serialize_final_http_request_unadmitted}. *)
+    receipt through the same boundary as {!serialize_http_request}. *)
 val serialize_gemini_cached_http_request
   :  stream:bool
   -> cached_content:string
@@ -184,14 +182,9 @@ val serialize_gemini_cached_http_request
   -> tools:Yojson.Safe.t list
   -> (serialized_http_request, Http_error.http_error) result
 
+(** The exact request the built-in HTTP transport sends, streaming fields
+    included. *)
 val serialize_http_request
-  :  stream:bool
-  -> config:Provider_config.t
-  -> messages:Types.message list
-  -> tools:Yojson.Safe.t list
-  -> (serialized_http_request, Http_error.http_error) result
-
-val serialize_final_http_request_unadmitted
   :  stream:bool
   -> config:Provider_config.t
   -> messages:Types.message list

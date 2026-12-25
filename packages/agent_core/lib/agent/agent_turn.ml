@@ -142,23 +142,10 @@ let outside_context_message turn_params =
    request (where [native_role Outside_context = Native_user] precedes it)
    instead of discarding [System_context] as spent. Both stay inside the
    strictly trailing volatile suffix. *)
-let append_context_message ~messages ~context_message ?outside_context_message () =
-  let messages =
-    match outside_context_message with
-    | None -> messages
-    | Some message -> Util.snoc messages message
-  in
-  match context_message with
-  | None -> messages
-  | Some message -> Util.snoc messages message
-;;
-
-let prepare_messages ~messages ~turn_params () =
-  append_context_message
-    ~messages
-    ~context_message:(context_message turn_params)
-    ?outside_context_message:(outside_context_message turn_params)
-    ()
+let prepare_messages ~messages ~turn_params =
+  messages
+  @ Option.to_list (outside_context_message turn_params)
+  @ Option.to_list (context_message turn_params)
 ;;
 
 (* The caller's projection and its narrower requests run caller code; an
@@ -181,11 +168,7 @@ let prepare_turn
       ?model_input_projection
       ()
   =
-  let context_message = context_message turn_params in
-  let outside_context_message = outside_context_message turn_params in
-  let prepared =
-    append_context_message ~messages ~context_message ?outside_context_message ()
-  in
+  let prepared = prepare_messages ~messages ~turn_params in
   let request_of effective_messages =
     let tools =
       request_tools ~tools ~eager_tools ~deferred_tools ~defer_loading effective_messages
@@ -236,13 +219,13 @@ let prepare_turn
     in
     let context_message =
       collect_carrier
-        ~expected:context_message
+        ~expected:(context_message turn_params)
         ~origin:System_context
         ~error_detail:"model input projection returned multiple current context carriers"
     in
     let outside_retained =
       collect_carrier
-        ~expected:outside_context_message
+        ~expected:(outside_context_message turn_params)
         ~origin:Outside_context
         ~error_detail:
           "model input projection returned multiple current outside context carriers"

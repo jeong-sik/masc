@@ -67,12 +67,6 @@ val response_error_message : response_error -> string
 val parse_ollama_response_with_json :
   ?content_inline_reasoning:Capabilities.content_inline_reasoning -> string ->
   (Yojson.Safe.t * Types.api_response, response_error) result
-(** Return the same parsed tree used for the successful response. *)
-
-val parse_ollama_response_result :
-  ?content_inline_reasoning:Capabilities.content_inline_reasoning -> string ->
-  (Types.api_response, response_error) result
-(** A synchronous data response is deliverable only after its unique [done]
-    field confirms completion. Provider error envelopes may omit this field. *)
-
-val parse_ollama_response : ?content_inline_reasoning:Capabilities.content_inline_reasoning -> string -> (Types.api_response, string) result
+(** The response with the tree it was parsed from. A synchronous data response
+    is deliverable only after its unique [done] field confirms completion.
+    Provider error envelopes may omit this field. *)

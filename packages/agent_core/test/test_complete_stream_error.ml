@@ -2,8 +2,10 @@ open Agent_core_test_deps
 open Llm_provider
 open Complete_stream_error
 
+let http_error ?wire_format error = (project_stream_error ?wire_format error).error
+
 let maps_to_sse_wire_failure ~expected_kind stream_error =
-  match http_error_of_stream_error stream_error with
+  match http_error stream_error with
   | Http_error.ProviderFailure
       { kind = Http_error.Provider_wire_error { format = Http_error.Sse; kind }; _ } ->
     kind = expected_kind
@@ -105,7 +107,7 @@ let rules =
         report = Types.Unstated_errored_choice
         &&
         (match
-           http_error_of_stream_error
+           http_error
              (Types.Stream_provider_error
                 { message; error_type; provider_status; report; raw })
          with
@@ -140,7 +142,7 @@ let rules =
       | Openai_wire.Openai_undeclared_reasoning_member _ -> false)
   ; holds "generic stream provider type stays diagnostic" (fun () ->
       match
-        http_error_of_stream_error
+        http_error
           (Types.Stream_provider_error
              { message = "provider refused"
              ; error_type = Some "provider_owned_type"
@@ -190,7 +192,7 @@ let rules =
       with
       | Openai_wire.Openai_provider_error { message; error_type; provider_status; report; raw } ->
         (match
-           http_error_of_stream_error
+           http_error
              (Types.Stream_provider_error
                 { message; error_type; provider_status; report; raw })
          with
@@ -253,7 +255,7 @@ let rules =
       let http_error = function
         | Openai_wire.Openai_provider_error { message; error_type; provider_status; report; raw } ->
           Some
-            (http_error_of_stream_error
+            (http_error
                (Types.Stream_provider_error
                   { message; error_type; provider_status; report; raw }))
         | Openai_wire.Openai_chunk _
@@ -342,7 +344,7 @@ let rules =
               } ) -> false)
   ; holds "provider error diagnostic uses the active wire format" (fun () ->
       match
-        http_error_of_stream_error
+        http_error
           ~wire_format:Http_error.Ndjson
           (Types.Stream_provider_error
              { message = "provider refused"
@@ -362,7 +364,7 @@ let rules =
         (Types.Stream_parse_failed { reason = "bad json"; raw = "x" }))
   ; holds "semantic parse failure uses the active NDJSON wire format" (fun () ->
       match
-        http_error_of_stream_error
+        http_error
           ~wire_format:Http_error.Ndjson
           (Types.Stream_parse_failed { reason = "bad shape"; raw = "{}" })
       with
@@ -415,7 +417,7 @@ let rules =
       | Http_error.AcceptRejected _ | Http_error.ProviderTerminal _ -> false)
   ; holds "stream incompleteness remains distinct from malformed payload" (fun () ->
       match
-        http_error_of_stream_error
+        http_error
           (Types.Stream_incomplete { reason = "terminal marker missing" })
       with
       | Http_error.ProviderFailure
@@ -468,7 +470,7 @@ let rules =
   ; holds "parse failure echoes the offending raw buffer for diagnosis" (fun () ->
       let reason = "malformed_tool_use:index:1:missing_id" in
       let raw = {|{"location":"Tokyo"}{}|} in
-      match http_error_of_stream_error (Types.Stream_parse_failed { reason; raw }) with
+      match http_error (Types.Stream_parse_failed { reason; raw }) with
       | Http_error.ProviderFailure { message; _ } ->
         message = Printf.sprintf "SSE parse failed: %s raw=%S" reason raw
       | Http_error.HttpError _ | Http_error.NetworkError _ | Http_error.Connect_failed _ | Http_error.TimeoutError _
@@ -476,7 +478,7 @@ let rules =
   ; holds "parse failure raw excerpt is bounded" (fun () ->
       let reason = "malformed_tool_use:index:0:missing_id" in
       let raw = String.make 1000 'x' in
-      match http_error_of_stream_error (Types.Stream_parse_failed { reason; raw }) with
+      match http_error (Types.Stream_parse_failed { reason; raw }) with
       | Http_error.ProviderFailure { message; _ } ->
         String.length message < String.length raw
       | Http_error.HttpError _ | Http_error.NetworkError _ | Http_error.Connect_failed _ | Http_error.TimeoutError _
@@ -484,7 +486,7 @@ let rules =
   ; holds "parse failure redacts authorization values in the echoed raw buffer" (fun () ->
       let reason = "malformed_tool_use:index:0:missing_id" in
       let raw = {|{"auth":"Bearer opaque-token"}{}|} in
-      match http_error_of_stream_error (Types.Stream_parse_failed { reason; raw }) with
+      match http_error (Types.Stream_parse_failed { reason; raw }) with
       | Http_error.ProviderFailure { message; _ } ->
         message
         = Printf.sprintf
@@ -499,7 +501,7 @@ let rules =
         (Types.Stream_unknown_event { event_type = "surprise"; raw = "event: surprise" }))
   ; holds "unsupported content part is a capability mismatch" (fun () ->
       match
-        http_error_of_stream_error
+        http_error
           (Types.Stream_unsupported_part
              { provider_kind = Provider_kind.Gemini; part = "executableCode"; raw = "{}" })
       with
@@ -531,7 +533,7 @@ let rules =
       | Http_error.AcceptRejected _ | Http_error.ProviderTerminal _ -> false)
   ; holds "unsupported response is a capability mismatch" (fun () ->
       match
-        http_error_of_stream_error
+        http_error
           (Types.Stream_unsupported_response
              { provider_kind = Provider_kind.Gemini; response = "candidates"; raw = "{}" })
       with

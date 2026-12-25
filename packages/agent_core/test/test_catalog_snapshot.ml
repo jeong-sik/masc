@@ -85,33 +85,8 @@ output_per_million = 18.0
   Alcotest.(check (option (float 0.000001))) "captured request preserves requested alias price"
     (Some 7.) (input (Pricing.pricing_for_model (Provider_config.pricing_source config) "same-model"));
   Alcotest.(check (option (float 0.000001))) "price observation preserves requested alias price"
-    (Some 7.) (input (Pricing.pricing_for_model_opt
+    (Some 7.) (input (Agent_core_test_deps.declared_pricing
       ~provider:(Model_catalog.Declared_provider "requested-alias") "same-model")))
-
-let test_token_does_not_use_bare_row () = with_publication (fun () ->
-  let model_catalog = models {|[[providers]]
-id = "token-provider"
-kind = "ollama"
-base_url = "https://token.example.invalid"
-request_path = "/api/chat"
-auth = "none"
-capabilities_base = "ollama"
-serves_bare_models = ["bare-token"]
-[[models]]
-model_id = "bare-token"
-base = "ollama"
-thinking_control_format = "chat_template_token"
-thinking_control_token = "<|bare|>"
-|} in
-  D.publish (D.of_model_catalog (Some model_catalog) |> admitted);
-  List.iter (fun (label, provider) ->
-    Alcotest.(check bool) "generic capability lookup permits this exact bare row" true
-      (Option.is_some (Capabilities.for_provider_model_id ~wire:None ~provider ~model_id:"bare-token"));
-    Alcotest.(check (option string)) "token getter still requires an exact scoped row" None
-      (Capabilities.thinking_control_token_for_provider_model_id
-        ~provider_label:label ~model_id:"bare-token"))
-    ["token-provider", Model_catalog.Declared_provider "token-provider";
-     "ollama", Model_catalog.Anonymous_wire Provider_kind.Ollama])
 
 let test_provider_required_fields () =
   let fields = [
@@ -259,5 +234,4 @@ let () = Alcotest.run "catalog snapshot"
    "consumers",[
     "packaged OpenAI retains only exact model policy",`Quick,test_packaged_openai_is_models_only];
    "replacement policy",[
-    "raw requested alias retains exact scoped precedence",`Quick,test_raw_alias_scoped_precedence;
-    "token lookup does not gain bare fallback",`Quick,test_token_does_not_use_bare_row]]
+    "raw requested alias retains exact scoped precedence",`Quick,test_raw_alias_scoped_precedence]]

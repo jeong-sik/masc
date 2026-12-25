@@ -74,7 +74,7 @@ type lifecycle_snapshot =
 [@@deriving yojson]
 
 let typed_provider_runtime_name (cfg : Llm_provider.Provider_config.t option) =
-  Option.map Provider_runtime_binding.provider_id_of_provider_config cfg
+  Option.map Llm_provider.Provider_config.capability_provider_label cfg
 ;;
 
 let hook_decision_to_string = function

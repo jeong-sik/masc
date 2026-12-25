@@ -6,7 +6,7 @@ open Agent_core
 (* ── Helpers ─────────────────────────────────────────────────── *)
 
 let declared_pricing model_id =
-  match Llm_provider.Pricing.pricing_for_model_opt model_id with
+  match Agent_core_test_deps.declared_pricing model_id with
   | Some pricing -> pricing
   | None -> failf "expected catalog pricing for %S" model_id
 ;;
@@ -98,7 +98,7 @@ let test_pricing_known_models () =
     bool
     "catalog zero remains declared despite absent cache multipliers"
     true
-    (match Llm_provider.Pricing.pricing_for_model_opt "hf.co/unsloth/gemma-4" with
+    (match Agent_core_test_deps.declared_pricing "hf.co/unsloth/gemma-4" with
      | Some
          { input_per_million = 0.0
          ; output_per_million = 0.0
@@ -113,7 +113,7 @@ let test_pricing_known_models () =
     bool
     "undeclared local model remains unpriced"
     true
-    (Option.is_none (Llm_provider.Pricing.pricing_for_model_opt "llama-3.1-70b"))
+    (Option.is_none (Agent_core_test_deps.declared_pricing "llama-3.1-70b"))
 ;;
 
 let test_pricing_cost_estimation () =

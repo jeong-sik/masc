@@ -427,7 +427,7 @@ let test_prepare_messages_orders_outside_before_system_for_turn_scoped () =
     ; extra_outside_context = Some "## Active goals\n- ship fix"
     }
   in
-  let prepared = Agent_core.Agent_turn.prepare_messages ~messages:base ~turn_params () in
+  let prepared = Agent_core.Agent_turn.prepare_messages ~messages:base ~turn_params in
   let origins = List.map (fun (m : Agent_core.Types.message) -> m.origin) prepared in
   Alcotest.(check bool)
     "prepare_messages places Outside_context before System_context"

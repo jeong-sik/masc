@@ -1202,7 +1202,6 @@ let levels_that_go_out (request : Llm_provider.Provider_config.t) =
     in
     match
       Llm_provider.Complete_common.serialize_http_request_body
-        ~stream:false
         ~config
         ~messages:[]
         ~tools:[]

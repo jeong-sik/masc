@@ -56,41 +56,12 @@ type kv_cache_read =
   ; semantics : kv_cache_semantics
   }
 
-let non_negative_int_of_float f =
-  if not (Float.is_finite f)
-  then None
-  else if f <= 0.0
-  then Some 0
-  else if f >= Float.of_int Int.max_int
-  then Some Int.max_int
-  else Some (int_of_float f)
-;;
-
-let clamped_non_negative_int_of_json = function
-  | `Int n -> Some (Json_util.clamp_non_negative n)
-  | `Intlit s ->
-    (match int_of_string_opt s with
-     | Some n -> Some (Json_util.clamp_non_negative n)
-     | None ->
-       (match float_of_string_opt s with
-        | Some f -> non_negative_int_of_float f
-        | None -> None))
-  | `Float f -> non_negative_int_of_float f
-  | `Null | `Bool _ | `String _ | `List _ | `Assoc _ -> None
-;;
-
-let optional_non_negative_int_member key obj =
-  Option.bind (Json_util.assoc_member_opt key obj) clamped_non_negative_int_of_json
-;;
-
 let cache_value = function
   | Provider_http_codec.Timing.Inclusive tokens ->
     Some { tokens; semantics = Inclusive_in_prompt_eval }
   | Exclusive tokens -> Some { tokens; semantics = Exclusive_from_prompt_eval }
   | No_cache_field | Invalid_cache -> None
 ;;
-
-let extract_kv_cache_read json = cache_value (Provider_http_codec.Timing.ollama_cache json)
 
 let resolve_prompt_tokens ~prompt_eval_count ~kv_cache_read =
   let prompt_eval_count = Json_util.clamp_non_negative prompt_eval_count in

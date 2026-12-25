@@ -10,27 +10,6 @@ let effective_disable_parallel_tool_use
   caller_disabled || (tools_present && not supports_parallel_tool_calls)
 ;;
 
-(* The lookups below take a parsed [Model_id.t]. Each public entry parses the
-   caller's string once here and answers [None] for a malformed id, as every
-   lookup did when each of them parsed (and discarded) the id itself. *)
-let with_model_id model_id f =
-  match Model_identifiers.Model_id.of_string model_id with
-  | Ok model_id -> f model_id
-  | Error _ -> None
-;;
-
-let anthropic_thinking_control_from_catalog ~catalog model_id =
-  Option.bind catalog (fun catalog ->
-    Option.bind (Model_catalog.lookup catalog model_id) (fun entry ->
-      Option.map anthropic_thinking_control_of_vocab_value
-        entry.Model_catalog.anthropic_thinking_control))
-;;
-
-let anthropic_thinking_control_for_model_id model_id =
-  with_model_id model_id
-    (anthropic_thinking_control_from_catalog ~catalog:(Catalog_snapshot.models (Catalog_snapshot.current ())))
-;;
-
 let anthropic_thinking_control_for_provider_from_catalog ~catalog ~provider model_id =
   Option.bind catalog (fun catalog ->
     Option.bind (Model_catalog.lookup_model_for_provider catalog ~provider ~model_id)
@@ -456,19 +435,22 @@ let overrides_of_catalog_entry (entry : Model_catalog.model_entry) =
   }
 ;;
 
-let provider_wire_preset ~wire (provider : Model_catalog.provider_entry) =
-  match provider.capability_policy, wire with
-  | Model_provider_catalog.Models_only, _ | Provider_defaults _, None -> None
-  | Provider_defaults {base=_;by_identity_kind}, Some wire ->
-    List.assoc_opt wire by_identity_kind
-;;
-
-let provider_preset ~wire (provider : Model_catalog.provider_entry) =
+let provider_base_preset (provider : Model_catalog.provider_entry) =
   match provider.capability_policy with
   | Model_provider_catalog.Models_only -> None
-  | Provider_defaults {base;by_identity_kind} ->
-    Some (match Option.bind wire (fun kind -> List.assoc_opt kind by_identity_kind) with
-      | Some preset -> preset | None -> base)
+  | Provider_defaults { base; by_identity_kind = _ } -> Some base
+;;
+
+let provider_wire_preset ~wire (provider : Model_catalog.provider_entry) =
+  match provider.capability_policy with
+  | Model_provider_catalog.Models_only -> None
+  | Provider_defaults { base = _; by_identity_kind } -> List.assoc_opt wire by_identity_kind
+;;
+
+let provider_preset ~wire provider =
+  match provider_wire_preset ~wire provider with
+  | Some _ as preset -> preset
+  | None -> provider_base_preset provider
 ;;
 
 let project_catalog_control_replay ~supports_initial_system ~bare_model_row capabilities =
@@ -478,19 +460,21 @@ let project_catalog_control_replay ~supports_initial_system ~bare_model_row capa
   else capabilities
 ;;
 
-let apply_catalog_entry ?base ?(supports_initial_system = true) ~provider_entry ~wire
+(* [base] and [owner], the provider that names the row and the wire it is asked
+   over, say nothing about a row no provider names. *)
+let apply_catalog_entry ?base ?(supports_initial_system = true) ?owner
     (entry : Model_catalog.model_entry) : capabilities =
-  let base, provider_entry, wire = match entry.provider_name with
-    | None -> None, None, None
-    | Some _ -> base, provider_entry, wire in
+  let base, owner = match entry.provider_name with
+    | None -> None, None
+    | Some _ -> base, owner in
   let overrides = overrides_of_catalog_entry entry in
-  let wire_base = Option.bind provider_entry (provider_wire_preset ~wire)
+  let wire_base = Option.bind owner (fun (provider, wire) -> provider_wire_preset ~wire provider)
     |> Option.map capabilities_of_preset in
   let base, base_label = match wire_base, overrides.base_label with
     | Some capabilities, _ -> Some capabilities, None
     | None, Some label -> base, Some label
     | None, None ->
-      let provider_base = Option.bind provider_entry (provider_preset ~wire:None)
+      let provider_base = Option.bind owner (fun (provider, _wire) -> provider_base_preset provider)
         |> Option.map capabilities_of_preset in
       (match provider_base with Some _ -> provider_base | None -> base), None in
   let capabilities =
@@ -514,10 +498,7 @@ let declared_image_input_for_provider_model ~catalog ~wire ~provider ~model_id =
       (fun provider_entry ->
         Option.bind (Model_catalog.lookup_model_for_provider catalog ~provider ~model_id)
           (fun entry ->
-            let provider_entry, wire = match entry.Model_catalog.provider_name with
-              | None -> None, None
-              | Some _ -> Some provider_entry, wire in
-            (apply_catalog_entry ~provider_entry ~wire entry).declared_image_input))
+            (apply_catalog_entry ~owner:(provider_entry, wire) entry).declared_image_input))
 ;;
 
 (** Look up capabilities for [model_id] in the loaded model catalog only.
@@ -534,13 +515,16 @@ let for_model_id_from_catalog catalog model_id =
   match catalog with
   | Some catalog ->
     (match Model_catalog.lookup catalog model_id with
-     | Some entry -> Some (apply_catalog_entry ~provider_entry:None ~wire:None entry)
+     | Some entry -> Some (apply_catalog_entry entry)
      | None -> None)
   | None -> None
 ;;
 
 let for_model_id model_id =
-  with_model_id model_id (for_model_id_from_catalog (Catalog_snapshot.models (Catalog_snapshot.current ())))
+  match Model_identifiers.Model_id.of_string model_id with
+  | Error _ -> None
+  | Ok model_id ->
+    for_model_id_from_catalog (Catalog_snapshot.models (Catalog_snapshot.current ())) model_id
 ;;
 
 let for_provider_reference_base ~catalog ~wire ~provider =
@@ -568,10 +552,11 @@ let catalog_answer_from_catalog ~catalog ~wire ~provider ~model_id =
   match row with
   | Some (catalog, entry) ->
     (match entry.Model_catalog.provider_name with
-     | None -> Model_row (apply_catalog_entry ~provider_entry:None ~wire:None entry), true
+     | None -> Model_row (apply_catalog_entry entry), true
      | Some _ ->
-       let provider_entry = Model_catalog.provider_entry_for_reference catalog provider in
-       Model_row (apply_catalog_entry ~provider_entry ~wire entry), false)
+       let owner = Option.map (fun provider -> provider, wire)
+           (Model_catalog.provider_entry_for_reference catalog provider) in
+       Model_row (apply_catalog_entry ?owner entry), false)
   | None ->
     (match for_provider_reference_base ~catalog ~wire ~provider with
      | Some preset -> Provider_preset preset, false
@@ -620,7 +605,7 @@ let resolve_request_policy_from_catalog ~catalog ~wire ~provider ~model_id =
     }
   | Ok model_id ->
   let catalog_answer, bare_model_row =
-    catalog_answer_from_catalog ~catalog ~wire:(Some wire) ~provider ~model_id
+    catalog_answer_from_catalog ~catalog ~wire ~provider ~model_id
   in
   let anthropic_thinking_control =
     match wire with
@@ -648,7 +633,7 @@ let resolve_bound_request_policy ~catalog ~wire ~(provider : Model_catalog.provi
   let supports_provider_routing_filter =
     provider.Model_catalog.supports_provider_routing_filter
   in
-  let capabilities = match provider_wire_preset ~wire:(Some wire) provider with
+  let capabilities = match provider_wire_preset ~wire provider with
     | Some preset -> Some (capabilities_of_preset preset)
     | None -> capabilities in
   let row = match Model_identifiers.Model_id.of_string model_id with
@@ -669,10 +654,8 @@ let resolve_bound_request_policy ~catalog ~wire ~(provider : Model_catalog.provi
     ; supports_provider_routing_filter
     }
   | Some row ->
-    let scoped_provider = match row.Model_catalog.provider_name with
-      | None -> None | Some _ -> Some provider in
     let catalog_answer = Model_row (apply_catalog_entry ?base:capabilities
-        ~provider_entry:scoped_provider ~wire:(Some wire) row) in
+        ~owner:(provider, wire) row) in
     let anthropic_thinking_control = match wire with
       | Provider_kind.Anthropic -> Option.map anthropic_thinking_control_of_vocab_value
           row.anthropic_thinking_control
@@ -705,21 +688,6 @@ let resolve_request_policy ~wire ~provider ~model_id =
   resolve_request_policy_from_catalog ~catalog ~wire ~provider ~model_id
 ;;
 
-let for_provider_model_id ~wire ~provider ~model_id =
-  with_model_id model_id (fun model_id ->
-    let catalog = Catalog_snapshot.model_catalog_for_provider
-        (Catalog_snapshot.current ()) provider in
-    capabilities_of_catalog_answer
-      (fst (catalog_answer_from_catalog ~catalog ~wire ~provider ~model_id)))
-;;
-
-let anthropic_thinking_control_for_provider_model_id ~provider ~model_id =
-  with_model_id model_id (fun model_id ->
-    let catalog = Catalog_snapshot.model_catalog_for_provider
-        (Catalog_snapshot.current ()) provider in
-    anthropic_thinking_control_for_provider_from_catalog ~catalog ~provider model_id)
-;;
-
 let request_policy_catalog_answer policy = policy.catalog_answer
 
 let project_request_control_replay ~supports_initial_system policy =
@@ -742,24 +710,6 @@ let request_policy_cache_session_header policy = policy.cache_session_header
 let request_policy_supports_provider_routing_filter policy =
   policy.supports_provider_routing_filter
 
-(* The token is the single source of truth carried by the entry's
-   [Chat_template_token] constructor (the parser validated its exactness), so it
-   is read back through the constructor rather than a sibling field. *)
-let token_of_declared_format format =
-  Option.bind format Capability_vocab.token_of_thinking_control_format
-;;
-
-let thinking_control_token_for_provider_model_id ~provider_label ~model_id =
-  let provider = match Provider_kind.of_canonical_string
-      (String.lowercase_ascii (String.trim provider_label)) with
-    | Some kind -> Model_catalog.Anonymous_wire kind
-    | None -> Model_catalog.Declared_provider provider_label in
-  with_model_id model_id (fun model_id ->
-    Option.bind (Catalog_snapshot.model_catalog_for_provider
-      (Catalog_snapshot.current ()) provider) (fun catalog ->
-        Option.bind (Model_catalog.lookup_for_provider_reference catalog ~provider ~model_id)
-          (fun row -> token_of_declared_format row.Model_catalog.thinking_control_format)))
-;;
 
 (* ── Capability drift detection ────────────────────────── *)
 

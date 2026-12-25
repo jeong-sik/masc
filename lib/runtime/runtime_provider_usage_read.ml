@@ -43,9 +43,10 @@ type readable =
    environment of the read.  runtime.toml refuses [usage-read] on an
    official-client protocol; a Codex app-server, agy and the Muse Code CLI
    answer without a turn. Claude Code states its windows only
-   during one, and the other ACP hosts state none outside one: Kimi Code
-   2.8.1 and Mistral Vibe 3.1.0 have no usage command, and grok 1.0.92
-   answers [usage] that it cannot show the plan's usage there yet. *)
+   during one, and the other ACP hosts are not asked outside one: Kimi Code
+   2.8.1 has no usage command, Mistral Vibe 3.1.0 answers only an open
+   session ([Runtime_vibe_allowance]), and grok 1.0.92 answers [usage] that
+   it cannot show the plan's usage there yet. *)
 let how_of_runtime (rt : Runtime_instance.t) =
   match rt.execution with
   | Runtime_execution.Agent_core sealed ->

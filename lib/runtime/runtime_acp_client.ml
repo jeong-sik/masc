@@ -827,6 +827,76 @@ let report_muse_compactions ~journal_mark ~unexplained_calls ~on_event =
   | Some _ | None -> ()
 ;;
 
+(* The numbers of the plan decide, never the text of the failed prompt. A
+   read that fails leaves the cause unnamed, as it was. *)
+let vibe_plan_refusal t ~session_id ~message =
+  let module Allowance = Runtime_vibe_allowance in
+  let read () =
+    Runtime_acp_connection.rpc_call_decoded
+      t
+      ~method_name:Allowance.account_read_method
+      ~params:(`Assoc [ "sessionId", `String session_id ])
+      ~decoder:{ Runtime_acp_protocol.decode = Allowance.of_account }
+  in
+  let answer =
+    match
+      Eio.Time.with_timeout
+        t.Runtime_acp_connection.clock
+        Allowance.read_timeout_s
+        (fun () -> Ok (read ()))
+    with
+    | Ok answer -> answer
+    | Error `Timeout ->
+      Error
+        (Runtime_acp_error.Timeout
+           (Runtime_timeout_payload.of_acp
+              ~stage:Allowance.account_read_method
+              ~timeout_s:Allowance.read_timeout_s))
+  in
+  match answer with
+  | Ok (Some allowance) when Allowance.spent allowance ->
+    Some
+      (Llm_provider.Retry.Signal_hard_quota
+         { message
+         ; refusal = Llm_provider.Retry.Limit_spent
+         ; retry_after = None
+         ; resets_at = allowance.Allowance.resets_at
+         })
+  | Ok (Some _ | None) -> None
+  | Error err ->
+    Log.Runtime_agent.warn
+      "ACP %s: the plan's allowance could not be read after a failed prompt: %s"
+      (driver_to_string t.Runtime_acp_connection.driver)
+      (Runtime_acp_error.error_to_string err);
+    None
+;;
+
+(* Vibe answers a prompt its plan no longer covers with an error that names no
+   cause ({!Runtime_vibe_allowance}), so that error is followed by one read of
+   the plan. The other hosts name the cause themselves. *)
+let with_cause_from_plan t ~session_id err =
+  match t.Runtime_acp_connection.driver with
+  | Runtime_acp_driver.Antigravity
+  | Runtime_acp_driver.Kimi_code
+  | Runtime_acp_driver.Muse_code
+  | Runtime_acp_driver.Grok_build -> err
+  | Runtime_acp_driver.Mistral_vibe ->
+    (match err with
+     | Runtime_acp_error.Rpc_error ({ refusal = None; message; _ } as failed) ->
+       Runtime_acp_error.Rpc_error
+         { failed with refusal = vibe_plan_refusal t ~session_id ~message }
+     | Runtime_acp_error.Rpc_error { refusal = Some (_ : Llm_provider.Retry.signal_refusal); _ }
+     | Runtime_acp_error.Invalid_config _
+     | Runtime_acp_error.Login_missing
+     | Runtime_acp_error.Spawn_refused _
+     | Runtime_acp_error.Protocol_error _
+     | Runtime_acp_error.Timeout _
+     | Runtime_acp_error.Process_exited _
+     | Runtime_acp_error.Host_turn_failed _
+     | Runtime_acp_error.Client_closed
+     | Runtime_acp_error.Message_over_client_limit _ -> err)
+;;
+
 let prompt
       t
       ~session_id
@@ -1059,7 +1129,7 @@ let prompt
          Host_record_counted (Host_record_unreadable err))
   in
   match result, host_record with
-  | Error err, _ -> Error err
+  | Error err, _ -> Error (with_cause_from_plan t ~session_id err)
   | Ok _, Host_recorded_failure { code; message; status; quota_evidence } ->
     (* The answer said [end_turn]; the record says the prompt failed. *)
     let refusal =

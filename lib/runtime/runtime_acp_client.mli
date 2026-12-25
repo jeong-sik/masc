@@ -212,7 +212,12 @@ val prompt
     request ([initialize], [session/new], [session/load], [session/resume],
     [session/set_*]) has a silence deadline either. [prior_context_used] is
     the session's last counted occupancy before this prompt. When using ACP
-    usage updates to detect compaction, the first update is compared with it. *)
+    usage updates to detect compaction, the first update is compared with it.
+
+    When Mistral Vibe fails a prompt with an [Rpc_error] that names no cause,
+    the plan's allowance is read on the same session, for at most
+    {!Runtime_vibe_allowance.read_timeout_s}. A spent plan becomes the error's
+    [refusal], with the time the plan resets. *)
 
 (** {1 Pure helpers exposed for testing} *)
 

@@ -18,7 +18,7 @@ colour
   paper = #ffffff
   ink = #101010
   seal = #aa2200
-type
+scale
   text.size = 16px
   title.size = text.size * 3
 space
@@ -32,27 +32,29 @@ colour
   ember = #ff9920
   paper = mix(char, ember, 5%)  because 불빛이 조금 묻은 숯
   ink = #f4eee0
-type
+scale
   step = 4px
   text.size = step * 5
 keep contrast(ink, paper) >= 9
 keep sizes <= 3`)
 
 test('a facet is taken whole, with the names its lines are made of and the promises that watch it', () => {
-  const both = cross('both', clay, [{ facet: 'colour', from: night }]), values = valuesOf(both)
+  const { foundation: both, stays } = cross('both', clay, [{ facet: 'colour', from: night }]), values = valuesOf(both)
   assert.deepEqual(both.definitions.filter(d => d.facet === 'colour').map(d => d.name).sort(), ['char', 'ember', 'ink', 'paper', 'seal'])
   assert.deepEqual(values.get('text.size')!.light, { kind: 'number', unit: 'px', narrow: 16, wide: 16 })
+  // The seal is a colour of its own, so nothing tells it to change.
+  assert.deepEqual(stays, ['seal'])
   assert.deepEqual(both.promises.map(p => p.text).sort(), ['contrast(ink, paper) >= 9', 'sizes <= 5'])
 })
 
 test('what is not taken follows what is: a gap made from the text size follows the new text size', () => {
-  const values = valuesOf(cross('both', clay, [{ facet: 'type', from: night }]))
+  const values = valuesOf(cross('both', clay, [{ facet: 'scale', from: night }]).foundation)
   assert.deepEqual(values.get('gap')!.light, { kind: 'number', unit: 'px', narrow: 40, wide: 40 })
   assert.deepEqual(values.get('title.size')!.light, { kind: 'number', unit: 'px', narrow: 60, wide: 60 })
 })
 
 test('a foundation that was written out reads back as the same decisions', () => {
-  const both = cross('both', clay, [{ facet: 'colour', from: night }]), again = read(write(both))
+  const both = cross('both', clay, [{ facet: 'colour', from: night }]).foundation, again = read(write(both))
   const plain = (f: Foundation) => ({
     definitions: f.definitions.map(({ name, facet, text, because }) => ({ name, facet, text, because })).sort((a, b) => a.name.localeCompare(b.name)),
     promises: f.promises.map(({ text, because }) => ({ text, because })),

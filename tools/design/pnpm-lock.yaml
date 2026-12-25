@@ -185,6 +185,9 @@ importers:
 
   .:
     dependencies:
+      harfbuzzjs:
+        specifier: 1.6.4
+        version: 1.6.4
       parse5:
         specifier: 8.1.1
         version: 8.1.1
@@ -369,6 +372,9 @@ packages:
     engines: {node: '>=18'}
     hasBin: true
 
+  harfbuzzjs@1.6.4:
+    resolution: {integrity: sha512-T/PyfhVt1gGR2Tkf5KJUj1DQFkVBXHw552lS1iLEEDhV1Lukb3eq1pk2ov85kgbT2YUiZtJBTak9w+M7YgzUEQ==}
+
   parse5@8.1.1:
     resolution: {integrity: sha512-EcR/6WDcU7b2N3vQSxKALCk9lXGtUMQxXio008OEMBE0kavu/7JLfBEeFPzi43nMqVDSbEn3QCK+BMCc9zO//w==}
 
@@ -494,6 +500,8 @@ snapshots:
       '@esbuild/win32-arm64': 0.28.2
       '@esbuild/win32-ia32': 0.28.2
       '@esbuild/win32-x64': 0.28.2
+
+  harfbuzzjs@1.6.4: {}
 
   parse5@8.1.1:
     dependencies:

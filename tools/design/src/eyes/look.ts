@@ -2,10 +2,12 @@
 // picture, and the facts read from the page and from its pixels.
 import type { Browser, Page } from './browser.ts'
 import { type Counts, countsOf } from './counts.ts'
-import { fromHex, fromRgb, toHex, toRgb } from '../colour.ts'
-import { type Fault, faultsOf, ratio } from './checks.ts'
+import { type Fault, faultsOf } from './checks.ts'
+import { readCuts, type Used } from './cuts.ts'
+import { hideLetters, type Lettered, letters, showLetters } from './ink.ts'
+import { type Placed, readNodes } from './nodes.ts'
 import { type Facts, readPage } from './page.ts'
-import { behind, type Patch, patches, type Tally, tally } from './palette.ts'
+import { type Patch, patches, type Tally, tally } from './palette.ts'
 import { readPng } from './png.ts'
 import { readStyles, type Written } from './styles.ts'
 
@@ -26,6 +28,9 @@ export interface Seen {
   /** The part of the page that was drawn. */
   readonly whole: Region
   readonly facts: Facts
+  /** The lines of its words, each with what it stands on. */
+  readonly lines: readonly Lettered[]
+  readonly nodes: readonly Placed[]
   readonly tally: Tally
   readonly palette: readonly Patch[]
   readonly counts: Counts
@@ -36,6 +41,10 @@ export interface Region { readonly x: number; readonly y: number; readonly width
 
 export interface Drawing {
   run: Page['run']
+  /** Lays the page out for this frame, and tells which fonts its words ask for. */
+  wants(frame: Frame): Promise<Used[]>
+  /** Gives the page these fonts, as the rules of a style sheet. */
+  carry(rules: string): Promise<void>
   /** Lays the page out for this frame and reads it. */
   see(frame: Frame): Promise<Seen>
   /** The picture of the frame that was seen last. */
@@ -100,18 +109,25 @@ export async function draw(browser: Browser, html: string): Promise<Drawing> {
   return {
     refused,
     run: page.run,
+    async wants(frame) { await lay(frame); return page.run(readCuts) },
+    async carry(rules) {
+      await page.run((text: string) => { document.querySelector('style[data-from="fonts"]')!.textContent = text }, rules)
+      // A font is read when words ask for it.
+      await page.run(async () => { document.body.getBoundingClientRect(); await document.fonts.ready })
+    },
     async see(frame) {
       await lay(frame)
-      const read = await page.run(readPage)
-      whole = { x: 0, y: 0, width: frame.width, height: Math.min(TALLEST, frame.fixed ? frame.height : Math.max(frame.height, read.height)) }
-      const pixels = readPng(await shoot(whole, HALF, { format: 'png', optimizeForSpeed: true })), counted = tally(pixels), palette = patches(counted)
-      // Styles do not say what is behind words over a picture; the pixels do.
-      const facts = { ...read, lines: read.lines.map(l => {
-        if (l.under) return l
-        const seen = behind(pixels, HALF, l, toRgb(fromHex(l.colour)!), rgb => ratio(l.colour, toHex(fromRgb(rgb))))
-        return seen ? { ...l, under: toHex(fromRgb(seen)) } : l
-      }) }
-      return { frame, whole, facts, tally: counted, palette, counts: countsOf(facts, palette), faults: faultsOf(facts, frame) }
+      const facts = await page.run(readPage), nodes = await page.run(readNodes)
+      whole = { x: 0, y: 0, width: frame.width, height: Math.min(TALLEST, frame.fixed ? frame.height : Math.max(frame.height, facts.height)) }
+      const pixels = async () => readPng(await shoot(whole, HALF, { format: 'png', optimizeForSpeed: true }))
+      const shot = await pixels(), counted = tally(shot), palette = patches(counted)
+      await page.run(hideLetters)
+      const bare = await pixels()
+      await page.run(showLetters)
+      // Letters that fade in would otherwise be fading when the picture is taken.
+      await page.run(settle)
+      const lines = facts.lines.map(l => letters(l, shot, bare, HALF))
+      return { frame, whole, facts, lines, nodes, tally: counted, palette, counts: countsOf(facts, palette, whole.height / frame.height), faults: faultsOf(facts, lines, frame) }
     },
     picture: (region = whole, scale = 1) => shoot(region, scale, { format: 'webp', quality: QUALITY }),
     find: async selector => (await page.run(placed, selector)) ?? undefined,

@@ -1,8 +1,11 @@
 // The studio without masc, from the command line.
 //
 //   node tools/design/cli.ts draw page.html --foundation f.txt --frames 390,1440 --out drawn
-//   node tools/design/cli.ts read f.txt
+//   node tools/design/cli.ts values f.txt
 //   node tools/design/cli.ts cross f.txt --colour g.txt --type h.txt --name both
+//   node tools/design/cli.ts mark page.html            gives every element its mark
+//   node tools/design/cli.ts read page.html e12
+//   node tools/design/cli.ts edit page.html '[{"kind":"swap","in":"e12","old":"a","new":"b"}]'
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -14,6 +17,8 @@ import { FACETS, type Foundation, needs, readFoundation, settle, type Values } f
 import { openFonts } from './src/fonts.ts'
 import { nameOf, readFrame } from './src/frames.ts'
 import { orderOf } from './src/order.ts'
+import { edit, type Edit, read as readElement, stamp } from './src/nodes.ts'
+import { outline } from './src/outline.ts'
 import { openHand } from './src/studio.ts'
 import { tell } from './src/tell.ts'
 import type { Asset } from './src/compose.ts'
@@ -24,7 +29,7 @@ const { positionals, values } = parseArgs({
     foundation: { type: 'string' }, parts: { type: 'string' }, assets: { type: 'string' }, frames: { type: 'string', default: '390,1440' },
     out: { type: 'string', default: '.' }, browser: { type: 'string' }, fonts: { type: 'string', default: join(process.env['TMPDIR'] ?? '/tmp', 'design-fonts') },
     lang: { type: 'string', default: 'ko' }, name: { type: 'string', default: 'crossed' },
-    colour: { type: 'string' }, type: { type: 'string' }, space: { type: 'string' }, shape: { type: 'string' }, motion: { type: 'string' },
+    colour: { type: 'string' }, type: { type: 'string' }, scale: { type: 'string' }, space: { type: 'string' }, shape: { type: 'string' }, motion: { type: 'string' },
   },
 })
 const say = (line: string) => process.stdout.write(`${line}\n`)
@@ -32,7 +37,7 @@ const stop = (why: string): never => { process.stderr.write(`${why}\n`); process
 
 const TYPES: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.gif': 'image/gif' }
 
-async function read(path: string): Promise<Foundation> {
+async function foundationAt(path: string): Promise<Foundation> {
   const found = readFoundation(await readFile(path, 'utf8'))
   return found.ok ? found.value : stop(found.problems.map(p => `${path}, line ${p.line}: ${p.why}`).join('\n'))
 }
@@ -51,7 +56,7 @@ async function draw(sheet: string): Promise<void> {
   const parts = values.parts ? await Promise.all((await readdir(values.parts)).filter(f => f.endsWith('.html')).map(async f => ({ name: basename(f, '.html'), html: await readFile(join(values.parts!, f), 'utf8') }))) : []
   const assets = new Map<string, Asset>()
   if (values.assets) for (const f of await readdir(values.assets)) { const type = TYPES[extname(f).toLowerCase()]; if (type) assets.set(f, { name: f, type, data: await readFile(join(values.assets, f)) }) }
-  const base = values.foundation ? await read(values.foundation) : undefined
+  const base = values.foundation ? await foundationAt(values.foundation) : undefined
   const foundation = base && { read: base, values: valued(base) }
   const started = performance.now(), browser = await startBrowser(program)
   try {
@@ -64,18 +69,34 @@ async function draw(sheet: string): Promise<void> {
       await writeFile(`${name}.webp`, picture); await writeFile(`${name}.glance.webp`, glance)
     }
     await writeFile(`${stem}.json`, JSON.stringify({ ...made, page: undefined, shown: made.shown.map(({ seen: { tally: _, ...seen } }) => seen) }))
+    await writeFile(`${stem}.outline.txt`, `${made.shown.map(({ seen }) => outline(seen, foundation?.values)).join('\n\n')}\n`)
     say(tell(made))
     say(`\n${Math.round(performance.now() - started)}ms; pictures in ${values.out}`)
   } finally { await browser.close() }
 }
 
-const [verb, file] = positionals
-if (!file) stop('usage: cli.ts draw page.html | read foundation.txt | cross foundation.txt --colour other.txt')
-else if (verb === 'draw') await draw(file)
-else if (verb === 'read') for (const [name, { light, dark }] of valued(await read(file))) say(`${name.padEnd(16)} ${describe(light)}${dark ? ` | dark: ${describe(dark)}` : ''}`)
-else if (verb === 'cross') {
-  const taken = await Promise.all(FACETS.flatMap(facet => { const from = values[facet]; return from ? [read(from).then(f => ({ facet, from: f }))] : [] }))
-  const made = cross(values.name, await read(file), taken)
-  valued(made)
-  process.stdout.write(write(made))
-} else stop(`"${verb}" is not something this program does`)
+const [verb, file, more] = positionals
+if (!file) stop('usage: cli.ts draw page.html | values foundation.txt | cross foundation.txt --colour other.txt | mark page.html | read page.html e12 | edit page.html edits')
+else switch (verb) {
+  case 'draw': await draw(file); break
+  case 'values':
+    for (const [name, { light, dark }] of valued(await foundationAt(file))) say(`${name.padEnd(16)} ${describe(light)}${dark ? ` | dark: ${describe(dark)}` : ''}`)
+    break
+  case 'cross': {
+    const taken = await Promise.all(FACETS.flatMap(facet => { const from = values[facet]; return from ? [foundationAt(from).then(f => ({ facet, from: f }))] : [] }))
+    const made = cross(values.name, await foundationAt(file), taken)
+    valued(made.foundation)
+    process.stdout.write(write(made.foundation))
+    if (made.stays.length) process.stderr.write(`these stay as they were, because they are made of nothing the two share: ${made.stays.join(', ')}\n`)
+    break
+  }
+  case 'mark': await writeFile(file, stamp(await readFile(file, 'utf8')).source); break
+  case 'read': say(readElement(await readFile(file, 'utf8'), more ?? '') ?? stop(`there is no element ${more}`)); break
+  case 'edit': {
+    const done = edit(await readFile(file, 'utf8'), JSON.parse(more ?? '[]') as Edit[])
+    if (!done.ok) stop(`change ${done.edit + 1}: ${done.why}`)
+    else await writeFile(file, done.value.source)
+    break
+  }
+  default: stop(`"${verb}" is not something this program does`)
+}

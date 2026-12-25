@@ -1,10 +1,11 @@
 // What came of a drawing, in the few lines its author needs to read. What is
 // wrong comes first, and each line says where.
 import type { Fault } from './eyes/checks.ts'
-import type { Held } from './promises.ts'
+import { fromSteps, type Held } from './promises.ts'
 import { nameOf } from './frames.ts'
 import { local, type Made, swapped } from './studio.ts'
 import type { Stray } from './stray.ts'
+import { verdictOf } from './verdict.ts'
 
 const one = (n: number) => String(Math.round(n * 100) / 100)
 const MOST_OF_A_KIND = 4
@@ -13,6 +14,7 @@ export function sayFault(f: Fault): string {
   switch (f.kind) {
     case 'spill': return f.side === 'right' ? `the page runs ${f.by}px past the right edge${f.at.length ? ` at ${f.at.join(', ')}` : ''}` : `the drawing runs ${f.by}px below its frame`
     case 'clipped': return `its box hides part of "${f.text}" at ${f.at}`
+    case 'covered': return `something lies over "${f.text}" at ${f.at}, so that it cannot be read`
     case 'overlap': return `"${f.text}" lies on "${f.other}" at ${f.at}`
     case 'contrast': return `contrast ${f.ratio}, needs ${f.least}: "${f.text}" ${f.ink} on ${f.under} at ${f.at}`
     case 'cut': return `a line ends inside a word, ${f.places}x: "${f.text}|" at ${f.at}; set word-break: keep-all`
@@ -27,9 +29,16 @@ export function sayFault(f: Fault): string {
   }
 }
 
-function sayHeld({ promise, measured, frame }: Held): string {
-  const value = measured === null ? 'nothing to measure' : `${one(measured)}${promise.unit}`
-  return `keep ${promise.text}: ${value}${frame ? ` at ${nameOf(frame)}` : ''}`
+function promised(held: readonly Held[]): string[] {
+  const all = held.map(h => ({ ...h, verdict: verdictOf(h) }))
+  const broken = all.flatMap(({ promise, verdict }) => (verdict.kind === 'broken' ? [`keep ${promise.text}: ${one(fromSteps(promise, verdict.worst.steps))}${promise.unit} at ${nameOf(verdict.worst.frame)}`] : []))
+  const unmeasured = all.flatMap(({ promise, verdict }) => (verdict.kind === 'unmeasured' ? [`keep ${promise.text}`] : []))
+  const kept = held.length - broken.length - unmeasured.length
+  return [
+    ...group(`promises: ${broken.length} of ${held.length} broken`, broken),
+    ...(kept ? [`promises: ${kept === held.length ? `all ${kept}` : kept} kept`] : []),
+    ...group('nothing in the drawing to hold these against', unmeasured),
+  ]
 }
 
 const SAME_COLOUR = 0.02
@@ -44,8 +53,7 @@ const some = (lines: readonly string[], most: number) => [...lines.slice(0, most
 const group = (title: string, lines: readonly string[]) => (lines.length ? [title, ...lines.map(l => `  ${l}`)] : [])
 
 export function tell(made: Made): string {
-  const { shown, held, fonts, stray, parts, missing, unnamed, refused, unfetched } = made
-  const broken = held.filter(h => !h.kept)
+  const { shown, held, fonts, stray, parts, missing, unnamed, refused, unfetched, lacking } = made
   // The same fault in two frames is told once, with both.
   const faults = new Map<string, { frames: string[]; kind: string }>()
   for (const { seen } of shown) for (const f of seen.faults) {
@@ -57,8 +65,7 @@ export function tell(made: Made): string {
   const outside = (sort: Stray['sort']) => stray.filter(s => s.sort === sort)
   return [
     `drawn at ${shown.map(({ seen }) => `${nameOf(seen.frame)} (${seen.whole.width}x${seen.whole.height}px)`).join(', ')}`,
-    ...group(`promises: ${broken.length} of ${held.length} broken`, broken.map(sayHeld)),
-    ...(held.length && !broken.length ? [`promises: all ${held.length} kept`] : []),
+    ...promised(held),
     ...group('to fix', [
       ...told,
       ...some(unnamed.map(name => `var(${name}) has no value: no line of the foundation decides it`), MOST_OF_A_KIND),
@@ -71,6 +78,7 @@ export function tell(made: Made): string {
       ...fonts.filter(swapped).map(f => `"${f.asked}" is not here; ${f.drew} drew it`),
       ...fonts.filter(local).filter(f => !swapped(f)).map(f => `"${f.asked}" is only on this machine; elsewhere another font draws it`),
       ...unfetched.map(({ family, why }) => `"${family}" could not be fetched: ${why}`),
+      ...lacking.map(({ family, letters }) => `"${family}" has no ${[...letters].join(', ')}; another font draws ${[...letters].length > 1 ? 'them' : 'it'}`),
     ]),
     ...(held.length || stray.some(s => s.nearest) ? group('written out instead of named', (['colour', 'size', 'face', 'time'] as const).flatMap(sort => some(outside(sort).map(sayStray), MOST_OF_A_KIND))) : []),
   ].join('\n')

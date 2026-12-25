@@ -20,6 +20,8 @@ export interface Counts {
   readonly boxes: number
   readonly nest: number
   readonly motion: number
+  /** The height of the page, in screens. */
+  readonly screens: number
   /** The size that most characters are set in, and the largest one. */
   readonly body: number
   readonly title: number
@@ -40,7 +42,7 @@ export const FRAME_W = 120, FRAME_H = 48
 export const isFrame = (b: Facts['boxes'][number]): boolean =>
   b.w > FRAME_W && b.h > FRAME_H && (b.shadow || b.border.filter(Boolean).length >= 3 || (b.fill !== null && b.radius > 0))
 
-export function countsOf(facts: Facts, palette: readonly Patch[]): Counts {
+export function countsOf(facts: Facts, palette: readonly Patch[], screens: number): Counts {
   const lines = facts.lines.filter(l => l.chars > 1)
   const running = facts.blocks.filter(b => b.rows.length >= RUNNING_ROWS && !b.vertical && b.rows.reduce((n, r) => n + r.chars, 0) >= RUNNING_CHARS)
   const sizes = heaviest(lines.map(l => [Math.round(l.size * 2) / 2, l.chars] as const))
@@ -77,6 +79,7 @@ export function countsOf(facts: Facts, palette: readonly Patch[]): Counts {
     boxes: frames.length,
     nest: Math.max(0, ...frames.map(b => b.depth + 1)),
     motion: Math.max(0, ...facts.moves),
+    screens: Math.round(screens * 100) / 100,
     body: sizes[0]?.[0] ?? 0,
     title: Math.max(0, ...lines.map(l => l.size)),
   }
@@ -98,5 +101,6 @@ export function measured(counts: Counts, measure: Exclude<Measure, 'contrast' | 
     case 'boxes': return counts.boxes
     case 'nest': return counts.nest
     case 'motion': return counts.motion
+    case 'screens': return counts.screens
   }
 }

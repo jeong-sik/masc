@@ -15,6 +15,7 @@ colour
   glaze      = oklch(0.46 0.13 262)                              because 색은 청화 하나만 쓴다
 type
   text.face  = "IBM Plex Sans KR", sans-serif
+scale
   text.size  = 16px..18px
   title.size = text.size * (2.4..3.6)                            because 넓은 화면에서 더 크게 벌어진다
   track      = -0.02em
@@ -86,4 +87,25 @@ test('a colour survives the way to hex and back, and one outside the screen give
   const shown = fromHex(toHex(loud))!
   assert.ok(Math.abs(shown.l - loud.l) < 0.01 && Math.abs(shown.h - loud.h) < 1.5 && shown.c < loud.c)
   assert.equal(Math.round(contrast(fromHex('#000')!, fromHex('#fff')!)), 21)
+})
+
+test('a colour is moved to the nearest lightness that reads on its ground, and keeps its hue', () => {
+  const { values } = settled(`foundation a
+colour
+  dawn    = oklch(0.95 0.02 90)
+  night   = oklch(0.2 0.02 260)
+  grey    = oklch(0.6 0 0)
+  orange  = oklch(0.71 0.19 42)
+  by.day   = clear(orange, dawn, 4.5)
+  by.night = clear(orange, night, 4.5)
+  too.much = clear(orange, grey, 12)
+  words    = over(dawn, #ffffff, #101010)
+  letters  = over(night, #ffffff, #101010)`)
+  const colour = (name: string) => { const v = values.get(name)!.light; assert.ok(v.kind === 'colour'); return v.colour }
+  const day = colour('by.day')
+  assert.ok(contrast(day, colour('dawn')) >= 4.5 && contrast(day, colour('dawn')) < 4.7 && day.h === 42)
+  assert.deepEqual(colour('by.night'), colour('orange'))
+  // On a middle grey nothing reaches 12; black comes nearest.
+  assert.equal(colour('too.much').l, 0)
+  assert.deepEqual([toHex(colour('words')), toHex(colour('letters'))], ['#101010', '#ffffff'])
 })

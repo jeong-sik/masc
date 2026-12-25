@@ -1,16 +1,24 @@
 // Puts a sheet together: the values of its foundation, the fonts and pictures
 // it carries, the parts it is built from, and the markup its author wrote.
+import { type Level, type Levelled, levelled } from './level.ts'
 
 export interface Part { readonly name: string; readonly html: string }
 export interface Asset { readonly name: string; readonly type: string; readonly data: Buffer }
-export interface Cut { readonly family: string; readonly weight: string; readonly italic: boolean; readonly range: string | undefined; readonly data: Buffer }
+export interface Cut {
+  readonly family: string
+  /** One weight, or the lightest and the heaviest of a font that varies. */
+  readonly weight: string
+  readonly italic: boolean
+  readonly stretch: string | undefined
+  readonly level: Level | undefined
+  readonly data: Buffer
+}
 
 export interface Sheet {
   readonly html: string
   readonly lang: string
   readonly css: string
   readonly parts: readonly Part[]
-  readonly cuts: readonly Cut[]
   readonly assets: ReadonlyMap<string, Asset>
 }
 
@@ -19,20 +27,27 @@ const ASSET = /asset:([\w-][\w./-]*)/g
 // The letters are inside the page, so a link to the font service asks for nothing.
 const FONT_LINK = /<link\b[^>]*\bhref=["']?https:\/\/fonts\.(?:googleapis|gstatic)\.com\b[^>]*>\s*/gi
 
-export const face = ({ family, weight, italic, range, data }: Cut): string =>
-  `@font-face { font-family: "${family}"; font-weight: ${weight}; font-style: ${italic ? 'italic' : 'normal'};${range ? ` unicode-range: ${range};` : ''} src: url(${dataUrl('font/woff2', data)}) format("woff2"); }`
+const percent = (n: number) => `${Math.round(n * 1000) / 10}%`
+const even = ({ scale, above, below }: Levelled) => ` size-adjust: ${percent(scale)}; ascent-override: ${percent(above)}; descent-override: ${percent(below)}; line-gap-override: 0%;`
+
+/** The rule of a font that a page carries, levelled with the others. */
+export function face({ family, weight, italic, stretch, level, data }: Cut, packed?: Buffer): string {
+  const src = packed ? `url(${dataUrl('font/woff2', packed)}) format("woff2")` : `url(${dataUrl('font/ttf', data)}) format("truetype")`
+  return `@font-face { font-family: "${family}"; font-weight: ${weight}; font-style: ${italic ? 'italic' : 'normal'};${stretch ? ` font-stretch: ${stretch};` : ''}${level ? even(levelled(level)) : ''} src: ${src}; }`
+}
 
 /** The names of the assets that a text asks for. */
 export const assetsIn = (text: string): string[] => [...new Set([...text.matchAll(ASSET)].map(m => m[1]!))]
 
 /** A whole page. What the engine adds comes first, so the author's styles win. */
-export function compose({ html, lang, css, parts, cuts, assets }: Sheet): string {
+export function compose({ html, lang, css, parts, assets }: Sheet): string {
   const filled = (text: string) => text.replace(ASSET, (whole, name: string) => { const a = assets.get(name); return a ? dataUrl(a.type, a.data) : whole })
   const head = [
     '<meta charset="utf-8">',
     '<meta name="viewport" content="width=device-width, initial-scale=1">',
     `<style data-from="foundation">\n${css}</style>`,
-    ...(cuts.length ? [`<style data-from="fonts">\n${cuts.map(face).join('\n')}\n</style>`] : []),
+    // Filled when it is known which fonts the words are set in.
+    '<style data-from="fonts"></style>',
     ...parts.map(p => `<template data-part="${p.name}">${filled(p.html)}</template>`),
   ].join('\n')
   const body = filled(html).replace(FONT_LINK, ''), opened = /<head(?:\s[^>]*)?>/i.exec(body)
@@ -71,7 +86,12 @@ export function expand(): Expanded {
   const build = (within: ParentNode, above: readonly string[]) => {
     for (const [name, content] of parts) for (const given of [...within.querySelectorAll(name)]) {
       if (above.includes(name) || above.length >= DEEPEST) { circular.add(name); given.remove(); continue }
-      const copy = content.cloneNode(true) as DocumentFragment
+      const copy = content.cloneNode(true) as DocumentFragment, mark = given.getAttribute('data-n')
+      // What a part draws carries the mark of the element that asked for it.
+      if (mark) {
+        for (const e of copy.querySelectorAll('[data-n]')) e.setAttribute('data-n', `${mark}/${e.getAttribute('data-n')!}`)
+        for (const e of copy.children) if (!e.matches('style')) e.setAttribute('data-n', mark)
+      }
       // The styles of a part are written once, however often it is used.
       for (const s of copy.querySelectorAll('style')) { if (!styled.has(name)) { s.setAttribute('data-part-style', name); document.head.append(s) } else s.remove() }
       styled.add(name); used.add(name)

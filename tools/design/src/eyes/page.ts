@@ -14,9 +14,11 @@ export interface Line {
   /** Letter spacing in em. */
   readonly track: number
   readonly upper: boolean
+  /** The box of its letters alone. The box of the line is taller and can be wider. */
+  readonly ink: { readonly x: number; readonly y: number; readonly w: number; readonly h: number }
+  /** The colour of its letters as it is written, and how much of it shows, from 0 to 1. */
   readonly colour: string
-  /** The plain colour behind it, or null over a picture or gradient. */
-  readonly under: string | null
+  readonly strength: number
   /** Part of a picture of something, such as a drawn card or screen. */
   readonly drawn: boolean
   /** The line ends inside a Hangul word. */
@@ -75,15 +77,11 @@ export interface Facts {
   readonly sideways: readonly { readonly at: string; readonly by: number }[]
   readonly moves: readonly number[]
   readonly families: readonly { readonly family: string; readonly mark: string }[]
-  /** The distinct characters that each cut of a family has to draw. */
-  readonly letters: readonly Letters[]
 }
-
-export interface Letters { readonly family: string; readonly weight: number; readonly italic: boolean; readonly stretch: number; readonly chars: string }
 
 export function readPage(): Facts {
   const HANGUL = /[\u1100-\u11ff\u3130-\u318f\uac00-\ud7a3]/
-  const MOST_LINES = 6000
+  const MOST_LINES = 6000, CLIPPED = 2
   const tenth = (n: number) => Math.round(n * 10) / 10
   const width = innerWidth
 
@@ -142,6 +140,9 @@ export function readPage(): Facts {
   }
 
   const placeOf = (e: Element): string => {
+    // A marked element is named by its mark, which reading and editing take.
+    const marked = e.closest('[data-n]')
+    if (marked) return `${marked.getAttribute('data-n')!}${marked === e ? '' : ` > ${e.localName}`}`
     const one = (x: Element) => {
       const id = x.id ? `#${x.id}` : '', cls = !id && x.classList[0] ? `.${x.classList[0]}` : ''
       const same = x.parentElement ? [...x.parentElement.children].filter(o => o.tagName === x.tagName && (cls ? o.classList[0] === x.classList[0] : true)) : []
@@ -153,12 +154,30 @@ export function readPage(): Facts {
     return parts.join(' > ') || 'body'
   }
 
+  const faint = new Map<Element, number>()
+  const opacity = (e: Element | null): number => {
+    if (!e) return 1
+    let is = faint.get(e)
+    if (is === undefined) { is = Number(style(e).opacity) * opacity(e.parentElement); faint.set(e, is) }
+    return is
+  }
+  // Where the letters of a line lie, asked of the font that draws them.
+  const inkOf = (s: CSSStyleDeclaration, words: string, q: { left: number; right: number; top: number; bottom: number }) => {
+    const whole = { x: tenth(q.left + scrollX), y: tenth(q.top + scrollY), w: tenth(q.right - q.left), h: tenth(q.bottom - q.top) }
+    if (s.writingMode !== 'horizontal-tb') return whole
+    cell.font = `${s.fontStyle} ${s.fontWeight} ${s.fontSize} ${s.fontFamily}`
+    cell.letterSpacing = s.letterSpacing === 'normal' ? '0px' : s.letterSpacing
+    const m = cell.measureText(s.textTransform === 'uppercase' ? words.toUpperCase() : words), baseline = q.top + m.fontBoundingBoxAscent
+    const left = q.left - m.actualBoundingBoxLeft, right = q.left + m.actualBoundingBoxRight
+    return { x: tenth(left + scrollX), y: tenth(baseline - m.actualBoundingBoxAscent + scrollY), w: tenth(right - left), h: tenth(m.actualBoundingBoxAscent + m.actualBoundingBoxDescent) }
+  }
+
   // -- Text, line by line as it was set. --
   interface Row { x: number; right: number; y: number; h: number; chars: number }
   const lines: Line[] = [], blockOf = new Map<Element, { index: number; rows: Row[]; size: number; chars: number }>()
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
   const range = document.createRange()
-  const families = new Map<string, Element>(), letters = new Map<string, { family: string; weight: number; italic: boolean; stretch: number; seen: Set<string> }>()
+  const families = new Map<string, Element>()
   for (let node = walker.nextNode() as Text | null; node && lines.length < MOST_LINES; node = walker.nextNode() as Text | null) {
     const text = node.data, e = node.parentElement
     if (!e || !text.trim() || e.closest('script,style,noscript,template,title') || !shown(e) || hidden(e)) continue
@@ -184,12 +203,7 @@ export function readPage(): Facts {
     if (!runs.length) continue
     const size = parseFloat(s.fontSize), family = s.fontFamily.split(',')[0]!.replace(/["']/g, '').trim()
     if (!families.has(family)) families.set(family, e)
-    const italic = s.fontStyle !== 'normal', weight = Number(s.fontWeight), stretch = parseFloat(s.fontStretch) || 100, cutKey = `${family}|${weight}|${italic}|${stretch}`
-    let used = letters.get(cutKey)
-    if (!used) { used = { family, weight, italic, stretch, seen: new Set() }; letters.set(cutKey, used) }
-    const cased = s.textTransform === 'uppercase' ? text.toUpperCase() : s.textTransform === 'none' ? text : text + text.toUpperCase()
-    for (const c of cased) if (c > ' ') used.seen.add(c)
-    const back = under(e), ink = paint(s.webkitTextFillColor || s.color), faded = back && over(ink, back)
+    const ink = paint(s.webkitTextFillColor || s.color)
     let block = blockOf.get(host)
     if (!block) { block = { index: blockOf.size, rows: [], size, chars: 0 }; blockOf.set(host, block) }
     // The nearest box that hides what does not fit.
@@ -199,22 +213,23 @@ export function readPage(): Facts {
     const drawn = !!e.closest('[role="img"]:not(svg), [aria-hidden="true"]')
     runs.forEach((q, k) => {
       const after = runs[k + 1], words = text.slice(q.from, q.to)
-      const h = q.bottom - q.top
+      const h = q.bottom - q.top, letters = inkOf(s, words, q)
+      const right = letters.x + letters.w - scrollX, left = letters.x - scrollX, top = letters.y - scrollY, bottom = top + letters.h
       lines.push({
         x: tenth(q.left + scrollX), y: tenth(q.top + scrollY), w: tenth(q.right - q.left), h: tenth(h), block: block.index,
         chars: words.replace(/\s+/g, ' ').length, text: words.replace(/\s+/g, ' ').slice(0, 48), size, weight: Number(s.fontWeight), family,
         track: s.letterSpacing === 'normal' ? 0 : Math.round((parseFloat(s.letterSpacing) / size) * 1000) / 1000,
-        upper: s.textTransform === 'uppercase', colour: hex(faded ?? ink), under: back && hex(back),
+        upper: s.textTransform === 'uppercase', colour: hex(ink), strength: Math.round(ink[3] * opacity(e) * 1000) / 1000, ink: letters,
         drawn,
         // A line that ends goes on below and to the left. A large first letter does not, and neither do letters stacked one by one.
         cut: !!after && after.from === q.to && after.left < q.right - 1 && after.to - q.from > 2 && HANGUL.test(text[q.to - 1] ?? '') && HANGUL.test(text[after.from] ?? ''),
-        clipped: !!wall && (q.right > wall.right + 2 || q.left < wall.left - 2 || q.bottom > wall.bottom + h * 0.3 || q.top < wall.top - h * 0.3),
+        clipped: !!wall && (right > wall.right + CLIPPED || left < wall.left - CLIPPED || bottom > wall.bottom + CLIPPED || top < wall.top - CLIPPED),
       })
       // A raised figure or a smaller word belongs to the row it overlaps.
-      const top = q.top + scrollY
-      const row = block.rows.find(o => Math.min(o.y + o.h, top + h) - Math.max(o.y, top) > Math.min(o.h, h) * 0.4)
+      const y = q.top + scrollY
+      const row = block.rows.find(o => Math.min(o.y + o.h, y + h) - Math.max(o.y, y) > Math.min(o.h, h) * 0.4)
       if (row) { row.x = Math.min(row.x, q.left); row.right = Math.max(row.right, q.right); row.chars += words.length; row.h = Math.max(row.h, h) }
-      else block.rows.push({ x: q.left, right: q.right, y: top, h, chars: words.length })
+      else block.rows.push({ x: q.left, right: q.right, y, h, chars: words.length })
       block.chars += words.length
     })
   }
@@ -247,6 +262,9 @@ export function readPage(): Facts {
   const gaps: number[] = [], moves = new Set<number>(), spilling: string[] = [], sideways: { at: string; by: number }[] = []
   const seconds = (list: string) => list.split(',').map(t => (t.trim().endsWith('ms') ? parseFloat(t) : parseFloat(t) * 1000))
   for (const e of document.body.querySelectorAll('*')) {
+    const moving = style(e)
+    if (moving.transitionDuration !== '0s') for (const t of seconds(moving.transitionDuration)) if (t > 0) moves.add(t)
+    if (moving.animationName !== 'none') for (const t of seconds(moving.animationDuration)) if (t > 0) moves.add(t)
     if (e.parentElement?.closest('svg')) continue
     if (!shown(e) || hidden(e)) continue
     const r = e.getBoundingClientRect()
@@ -271,8 +289,6 @@ export function readPage(): Facts {
     if (tag === 'img') pictures.push({ at: placeOf(e), broken: (e as HTMLImageElement).complete && (e as HTMLImageElement).naturalWidth === 0, named: e.hasAttribute('alt') })
     if (tag === 'button' || (tag === 'a' && e.hasAttribute('href') && !s.display.startsWith('inline')) || tag === 'input' || tag === 'select' || e.getAttribute('role') === 'button') controls.push({ at: placeOf(e), x: tenth(r.left + scrollX), y: tenth(r.top + scrollY), w: tenth(r.width), h: tenth(r.height) })
     if (r.right > width + 1 && spilling.length < 5 && !(e.parentElement && e.parentElement.getBoundingClientRect().right > width + 1) && r.right + scrollX <= root.scrollWidth + 1) spilling.push(placeOf(e))
-    if (s.transitionDuration !== '0s') for (const t of seconds(s.transitionDuration)) if (t > 0) moves.add(t)
-    if (s.animationName !== 'none') for (const t of seconds(s.animationDuration)) if (t > 0) moves.add(t)
     // Siblings of one width side by side, and the space between siblings.
     const kids = [...e.children].filter(k => shown(k)).map(k => ({ k, r: k.getBoundingClientRect() })).filter(k => k.r.width > 0 && k.r.height > 0)
     for (let i = 1; i < kids.length; i++) {
@@ -297,6 +313,5 @@ export function readPage(): Facts {
   return {
     width, height: Math.ceil(root.scrollHeight), spill: Math.max(0, root.scrollWidth - width), spilling, page: hex(ground),
     lines, blocks, boxes, rows, gaps, controls, pictures, sideways, moves: [...moves], families: marked,
-    letters: [...letters.values()].map(({ seen, ...cut }) => ({ ...cut, chars: [...seen].sort().join('') })),
   }
 }

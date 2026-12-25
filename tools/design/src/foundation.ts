@@ -4,7 +4,10 @@
 //   screen = 390px..1440px
 //   colour
 //     paper = oklch(0.96 0.004 174) | dark: oklch(0.2 0.01 50)  because 백자의 흰색
+//     glaze = clear(oklch(0.46 0.13 262), paper, 4.5)           because 청화 안료
 //   type
+//     title.face = "Gowun Batang", serif
+//   scale
 //     text.size  = 16px..18px
 //     title.size = text.size * 3.2                              because 제목이 먼저 읽힌다
 //   keep area(glaze) <= 4%                                      because 청화는 아껴 쓴다
@@ -15,7 +18,7 @@
 // what was drawn. Both can say why. This module reads the text and computes the
 // values; which order the names come in, and whether one is missing or runs in
 // a circle, is asked of `order`, so that the add-on decides it in one place.
-import { type Colour, fromHex, mix } from './colour.ts'
+import { type Colour, clear, contrast, fromHex, mix } from './colour.ts'
 
 export type Unit = 'px' | 'em' | 'ms' | '%' | 'deg' | ''
 const UNITS: readonly Unit[] = ['px', 'em', 'ms', '%', 'deg', '']
@@ -37,11 +40,15 @@ type Expression =
   | { readonly kind: 'call'; readonly name: keyof typeof CALLS; readonly inputs: readonly Expression[] }
 
 /** The functions whose inputs can be other names, and how many each takes. */
-const CALLS = { mix: 3, alpha: 2, shadow: 4 } as const
+const CALLS = { mix: 3, alpha: 2, over: 3, clear: 3, shadow: 4 } as const
 const isCall = (name: string): name is keyof typeof CALLS => Object.hasOwn(CALLS, name)
 
-/** The parts that a design can take from another one. */
-export const FACETS = ['colour', 'type', 'space', 'shape', 'motion'] as const
+/**
+ * The parts that a design can take from another one. The sizes of words are
+ * not with their faces: a layout is made of its sizes and spaces, and keeps
+ * them when it takes the letters of another.
+ */
+export const FACETS = ['colour', 'type', 'scale', 'space', 'shape', 'motion'] as const
 export type Facet = (typeof FACETS)[number]
 
 export interface Definition {
@@ -62,7 +69,7 @@ export type Comparison = (typeof COMPARISONS)[number]
 /** What a promise counts or measures, in the drawing or among the values. */
 export const MEASURES = {
   contrast: 2, area: 1, sizes: 0, weights: 0, faces: 0, hues: 0, radius: 0, shadows: 0,
-  smallest: 0, line: 0, lead: 0, edges: 0, boxes: 0, nest: 0, motion: 0,
+  smallest: 0, line: 0, lead: 0, edges: 0, boxes: 0, nest: 0, motion: 0, screens: 0,
 } as const satisfies Record<string, number>
 export type Measure = keyof typeof MEASURES
 
@@ -73,6 +80,8 @@ export interface Promise_ {
   readonly comparison: Comparison
   readonly low: number
   readonly high: number
+  /** How many digits after the point a reading keeps: one more than the bound is written with. */
+  readonly digits: number
   readonly unit: Unit
   readonly because: string | undefined
   readonly text: string
@@ -256,6 +265,8 @@ function definition(name: string, rest: string, line: number, facet: Facet | und
   return { name, facet: name === SCREEN ? undefined : facet, line, value: whole(light), dark: dark === undefined ? undefined : whole(dark.slice('dark:'.length)), because, text }
 }
 
+const finer = (...bounds: readonly number[]) => Math.max(...bounds.map(b => (String(b).split('.')[1] ?? '').length)) + 1
+
 const PROMISE = /^([a-z]+)\s*(?:\(([^)]*)\))?\s*(<=|>=|=|in)\s*(.+)$/
 
 function promise(rest: string, line: number): Promise_ {
@@ -272,15 +283,16 @@ function promise(rest: string, line: number): Promise_ {
   })
   const [low, high] = parts
   if (!low || parts.length > 2) return refuse('the bound is one number, or two as in "30..42"')
+  if (measure === 'area' && parts.some(part => part.unit !== '%')) return refuse('write a share of the picture in %, as in 4%')
   if (relation === 'in') {
     if (!high) return refuse('after "in" come two numbers, as in "30..42"')
     if (high.unit !== low.unit && low.unit !== '') return refuse('the two bounds have different units')
-    return { line, measure, of, comparison: '=', low: low.value, high: high.value, unit: high.unit, because, text }
+    return { line, measure, of, comparison: '=', low: low.value, high: high.value, digits: finer(low.value, high.value), unit: high.unit, because, text }
   }
   if (high) return refuse('use "in" for two bounds')
   const comparison = COMPARISONS.find(c => c === relation)!
   return {
-    line, measure, of, comparison, unit: low.unit, because, text,
+    line, measure, of, comparison, unit: low.unit, digits: finer(low.value), because, text,
     low: comparison === '<=' ? -Infinity : low.value,
     high: comparison === '>=' ? Infinity : low.value,
   }
@@ -372,6 +384,11 @@ const asShare = (value: Value): number => {
   if (value.kind !== 'number' || value.narrow !== value.wide) return refuse('a share is one number')
   return value.unit === '%' ? value.narrow / 100 : value.unit === '' ? value.narrow : refuse('a share is a plain number or a percentage')
 }
+const MOST_CONTRAST = 21
+const asRatio = (value: Value): number => {
+  if (value.kind !== 'number' || value.unit !== '' || value.narrow !== value.wide) return refuse('a contrast is one plain number, such as 4.5')
+  return value.narrow >= 1 && value.narrow <= MOST_CONTRAST ? value.narrow : refuse(`a contrast runs from 1 to ${MOST_CONTRAST}`)
+}
 const asColour = (value: Value): Colour => (value.kind === 'colour' ? value.colour : refuse('expected a colour here'))
 const asLength = (value: Value): Span => (value.kind === 'number' && (value.unit === 'px' || (value.narrow === 0 && value.wide === 0)) ? { ...value, unit: 'px' } : refuse('expected a length in px here'))
 
@@ -391,6 +408,11 @@ function compute(expression: Expression, look: (name: string) => Value): Value {
       switch (expression.name) {
         case 'mix': return { kind: 'colour', colour: mix(asColour(first!), asColour(second!), asShare(third!)) }
         case 'alpha': return { kind: 'colour', colour: { ...asColour(first!), a: asShare(second!) } }
+        case 'over': {
+          const ground = asColour(first!), one = asColour(second!), other = asColour(third!)
+          return { kind: 'colour', colour: contrast(other, ground) > contrast(one, ground) ? other : one }
+        }
+        case 'clear': return { kind: 'colour', colour: clear(asColour(first!), asColour(second!), asRatio(third!)) }
         case 'shadow': return { kind: 'shadow', x: asLength(first!), y: asLength(second!), blur: asLength(third!), colour: asColour(fourth!) }
       }
     }

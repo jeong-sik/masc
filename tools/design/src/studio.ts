@@ -1,12 +1,15 @@
 // Draws a sheet and tells its author what came of it.
 import type { Browser } from './eyes/browser.ts'
 import { draw, type Drawing, type Frame, type Region, type Seen } from './eyes/look.ts'
-import { assetsIn, compose, expand, type Asset, type Expanded, type Part } from './compose.ts'
+import { assetsIn, compose, type Cut, expand, type Asset, type Expanded, face, type Part } from './compose.ts'
 import { toCss } from './css.ts'
-import { type Brought, families, type FontStore } from './fonts.ts'
+import { toWoff2 } from './cut.ts'
+import { families } from './faces.ts'
+import type { FontStore, Lacking, Unfetched } from './fonts.ts'
 import type { Foundation, Values } from './foundation.ts'
 import { fold } from './board.ts'
 import { ground } from './ground.ts'
+import { lettersOf } from './letters.ts'
 import { unnamed } from './names.ts'
 import { type Held, hold } from './promises.ts'
 import { type Shape, shapeOf } from './shape.ts'
@@ -36,7 +39,8 @@ export interface Made {
   readonly shown: readonly Shown[]
   readonly held: readonly Held[]
   readonly fonts: readonly Font[]
-  readonly unfetched: Brought['failed']
+  readonly unfetched: readonly Unfetched[]
+  readonly lacking: readonly Lacking[]
   readonly stray: readonly Stray[]
   readonly parts: Expanded
   readonly missing: readonly string[]
@@ -54,8 +58,9 @@ const same = (asked: string, drew: string) => {
   return plain(drew).startsWith(plain(asked)) || plain(asked).startsWith(plain(drew))
 }
 
-const whole = () => {
+const whole = (fonts: string) => {
   for (const e of document.querySelectorAll('[data-eyes]')) e.removeAttribute('data-eyes')
+  document.querySelector('style[data-from="fonts"]')!.textContent = fonts
   return `<!doctype html>\n${document.documentElement.outerHTML}\n`
 }
 
@@ -65,37 +70,42 @@ export interface Hand {
   look(job: Job, frame: Frame, where: string | Region, scale: number): Promise<Buffer | undefined>
 }
 
+const rules = (cuts: readonly Cut[], packed: boolean) => cuts.map(c => face(c, packed ? toWoff2(c.data) : undefined)).join('\n')
+/** The axes that a sheet moves by their own names. */
+const axesIn = (text: string) => [...new Set([...text.matchAll(/["']([A-Za-z]{4})["']\s+-?[\d.]/g)].map(m => m[1]!))]
+
+interface Dressed { readonly cuts: readonly Cut[]; readonly unfetched: readonly Unfetched[]; readonly lacking: readonly Lacking[] }
+
 export function openHand(browser: Browser, fonts: FontStore): Hand {
   const css = ({ foundation }: Job) => (foundation ? toCss(foundation.read, foundation.values) + ground(foundation.values) : '')
   const written = (job: Job) => [css(job), job.html, ...job.parts.map(p => p.html)].join('\n')
-  const lay = async (job: Job) => {
-    const cuts = await fonts.known(written(job))
-    const drawing = await draw(browser, compose({ html: job.html, lang: job.lang, css: css(job), parts: job.parts, cuts, assets: job.assets }))
-    try { return { drawing, carried: new Set(cuts.map(c => c.family.toLowerCase())), parts: await drawing.run(expand) } }
-    catch (problem) { await drawing.close(); throw problem }
-  }
 
-  /**
-   * Lays the sheet out and does the work at each frame. When letters are
-   * missing they are brought in, and the sheet is laid out again with them.
-   */
-  const drawn = async <T, R>(job: Job, at: (drawing: Drawing, seen: Seen) => Promise<T>, end: (laid: Awaited<ReturnType<typeof lay>>, all: readonly T[], unfetched: Brought['failed']) => Promise<R>): Promise<R> => {
-    const unfetched = new Map<string, string>()
-    for (;;) {
-      const laid = await lay(job), all: T[] = []
-      try {
-        let added = 0
-        for (const frame of job.frames) {
-          const seen = await laid.drawing.see(frame)
-          const brought = await fonts.bring(seen.facts.letters.filter(l => !unfetched.has(l.family)))
-          for (const { family, why } of brought.failed) unfetched.set(family, why)
-          added = brought.added
-          if (added) break
-          all.push(await at(laid.drawing, seen))
+  /** Lays the sheet out at each frame, brings in the fonts it asks for there, and does the work. */
+  const drawn = async <T, R>(job: Job, at: (drawing: Drawing, seen: Seen) => Promise<T>, end: (drawing: Drawing, parts: Expanded, all: readonly T[], dressed: Dressed) => Promise<R>): Promise<R> => {
+    const drawing = await draw(browser, compose({ html: job.html, lang: job.lang, css: css(job), parts: job.parts, assets: job.assets }))
+    try {
+      const parts = await drawing.run(expand), all: T[] = [], source = written(job), letters = lettersOf([job.html, ...job.parts.map(p => p.html)]), axes = axesIn(source)
+      const cuts = new Map<string, Cut>(), unfetched = new Map<string, Unfetched>(), lacking = new Map<string, Lacking>(), asked = new Set<string>()
+      for (const frame of job.frames) {
+        // Lines that are set in another font can end elsewhere and ask for more.
+        for (;;) {
+          const wanted = (await drawing.wants(frame)).filter(u => !asked.has(JSON.stringify(u)))
+          if (!wanted.length) break
+          const before = cuts.size
+          for (const used of wanted) {
+            asked.add(JSON.stringify(used))
+            const worn = await fonts.wear(used, letters, axes)
+            for (const c of worn.cuts) cuts.set(`${c.family}|${c.weight}|${c.italic}`, c)
+            for (const u of worn.unfetched) unfetched.set(u.family, u)
+            for (const l of worn.lacking) lacking.set(l.family, l)
+          }
+          if (cuts.size === before) break
+          await drawing.carry(rules([...cuts.values()], false))
         }
-        if (!added) return await end(laid, all, [...unfetched].map(([family, why]) => ({ family, why })))
-      } finally { await laid.drawing.close() }
-    }
+        all.push(await at(drawing, await drawing.see(frame)))
+      }
+      return await end(drawing, parts, all, { cuts: [...cuts.values()], unfetched: [...unfetched.values()], lacking: [...lacking.values()] })
+    } finally { await drawing.close() }
   }
 
   return {
@@ -104,13 +114,13 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
         const picture = await drawing.picture()
         return { seen, picture, glance: await fold(browser, { picture, width: seen.whole.width, height: seen.whole.height }) }
       },
-      async ({ drawing, carried, parts }, shown, unfetched): Promise<Made> => {
-        const values: Values = job.foundation?.values ?? new Map(), last = shown.at(-1)!.seen
+      async (drawing, parts, shown, { cuts, unfetched, lacking }): Promise<Made> => {
+        const values: Values = job.foundation?.values ?? new Map(), last = shown.at(-1)!.seen, carried = new Set(cuts.map(c => c.family.toLowerCase()))
         return {
           fonts: (await drawing.fonts()).map(({ asked, drew }) => ({ asked, drew: drew[0] ?? '', carried: carried.has(asked.toLowerCase()) && drew.some(d => same(asked, d)) })),
           stray: strays(await drawing.styles(), values),
-          page: await drawing.run(whole),
-          shown, parts, unfetched,
+          page: await drawing.run(whole, rules(cuts, true)),
+          shown, parts, unfetched, lacking,
           held: hold(job.foundation?.read.promises ?? [], values, shown.map(s => s.seen)),
           missing: assetsIn(written(job)).filter(name => !job.assets.has(name)),
           unnamed: unnamed([job.html, ...job.parts.map(p => p.html)].join('\n'), job.foundation?.read),
@@ -120,7 +130,7 @@ export function openHand(browser: Browser, fonts: FontStore): Hand {
       }),
     look: (job, frame, where, scale) => drawn({ ...job, frames: [frame] },
       async drawing => { const region = typeof where === 'string' ? await drawing.find(where) : where; return region && await drawing.picture(region, scale) },
-      async (_, [picture]) => picture),
+      async (_drawing, _parts, [picture]) => picture),
   }
 }
 

@@ -22,8 +22,8 @@ export function ground(values: Values): string {
   p, li, dd, figcaption, blockquote { text-wrap: pretty; }
   a, button, input, select, textarea { font: inherit; letter-spacing: inherit; color: inherit; }
   button { background: none; border: 0; padding: 0; cursor: pointer; }
-  img, svg, video, canvas { display: block; max-width: 100%; }
-  img, video { height: auto; }
+  img, svg, video, canvas { display: block; }
+  img, video { max-width: 100%; height: auto; }
   table { border-collapse: collapse; }
 }
 `

@@ -97,6 +97,30 @@ export function contrast(one: Colour, other: Colour): number {
   return (high + 0.05) / (low + 0.05)
 }
 
+// A screen rounds colours to 8 bits, which must not take the last bit of contrast.
+const ROUNDING = 0.03
+
+/**
+ * The colour in the nearest lightness that reads on this ground with at least
+ * this contrast; its hue stays. Where none does, the lightness that reads best.
+ */
+export function clear(colour: Colour, ground: Colour, least: number): Colour {
+  if (contrast(colour, ground) >= least) return colour
+  const under = luminance(toRgb(ground)) + 0.05, wanted = Math.min(least + ROUNDING, 21)
+  const light = (l: number) => luminance(toRgb({ ...colour, l })) + 0.05
+  /** The first lightness from here to the end that reads, or undefined. */
+  const towards = (end: 0 | 1): number | undefined => {
+    const reads = (l: number) => (end ? light(l) / under : under / light(l)) >= wanted
+    if (!reads(end)) return undefined
+    let not = colour.l, does: number = end
+    const STEPS = 24
+    for (let i = 0; i < STEPS; i++) { const middle = (not + does) / 2; if (reads(middle)) does = middle; else not = middle }
+    return does
+  }
+  const found = [towards(0), towards(1)].filter(l => l !== undefined).sort((a, b) => Math.abs(a - colour.l) - Math.abs(b - colour.l))[0]
+  return { ...colour, l: found ?? (under / light(0) > light(1) / under ? 0 : 1) }
+}
+
 /** How far apart two colours look: the distance in OKLab. */
 export function distance(one: Rgb, other: Rgb): number {
   const a = toOklab(one), b = toOklab(other)

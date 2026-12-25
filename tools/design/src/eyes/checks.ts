@@ -2,12 +2,14 @@
 // does not fit or falls on other text. Taste is not judged here.
 import { fromHex, type Rgb, toRgb } from '../colour.ts'
 import type { Frame } from './look.ts'
+import type { Lettered } from './ink.ts'
 import type { Facts, Line } from './page.ts'
 
 export type Fault =
   | { readonly kind: 'spill'; readonly side: 'right' | 'bottom'; readonly by: number; readonly at: readonly string[] }
   | { readonly kind: 'clipped'; readonly at: string; readonly text: string }
   | { readonly kind: 'overlap'; readonly at: string; readonly text: string; readonly other: string }
+  | { readonly kind: 'covered'; readonly at: string; readonly text: string }
   | { readonly kind: 'contrast'; readonly at: string; readonly text: string; readonly ratio: number; readonly least: number; readonly ink: string; readonly under: string }
   | { readonly kind: 'cut'; readonly at: string; readonly text: string; readonly places: number }
   | { readonly kind: 'tiny'; readonly at: string; readonly text: string; readonly size: number; readonly chars: number }
@@ -43,6 +45,8 @@ const PRESS = 24
 // A space between words is a quarter to a third of an em. Twice that is a hole.
 const LOOSE = 0.65
 const TOUCHES_BOX = 2.5
+// Letters filled with a picture or a gradient have no ink of their own to read.
+const FAINTEST = 0.05
 const SMALLEST_LATIN = 11, SMALLEST_HANGUL = 12
 const TOUCHES_EDGE = 6
 
@@ -53,7 +57,7 @@ const beside = (a: { y: number; h: number }, b: { y: number; h: number }) => Mat
 
 /** The box whose side the text touches, where that side can be seen. */
 function touched(l: Line, boxes: readonly Boxed[]): Boxed | undefined {
-  const sides = [l.x, l.x + l.w]
+  const sides = [l.ink.x, l.ink.x + l.ink.w]
   return boxes.find(b => {
     if (b.inline || b.w < l.h || !beside(l, b)) return false
     const [, right, , left] = b.border
@@ -68,8 +72,8 @@ function touched(l: Line, boxes: readonly Boxed[]): Boxed | undefined {
 }
 
 /** Faults, each kind once per place, the worst first within a kind. */
-export function faultsOf(facts: Facts, frame: Pick<Frame, 'height' | 'fixed'>): Fault[] {
-  const { lines, blocks } = facts
+export function faultsOf(facts: Facts, lines: readonly Lettered[], frame: Pick<Frame, 'height' | 'fixed'>): Fault[] {
+  const { blocks } = facts
   const at = (l: Line) => blocks[l.block]!.at
   const found: Fault[] = []
   if (facts.spill > 1) found.push({ kind: 'spill', side: 'right', by: facts.spill, at: facts.spilling })
@@ -79,30 +83,29 @@ export function faultsOf(facts: Facts, frame: Pick<Frame, 'height' | 'fixed'>): 
   const first = (kind: string, place: string) => { const key = `${kind} ${place}`; if (once.has(key)) return false; once.add(key); return true }
   for (const l of lines) if (l.clipped && first('clipped', at(l))) found.push({ kind: 'clipped', at: at(l), text: l.text })
 
+  for (const l of lines) if (!l.seen && !l.clipped && !l.drawn && l.strength > FAINTEST && first('covered', at(l))) found.push({ kind: 'covered', at: at(l), text: l.text })
+
   // Lines are compared with the ones that begin before they end.
-  const tall = lines.filter(l => l.chars > 1 && l.w > 4).toSorted((a, b) => a.y - b.y)
+  const tall = lines.filter(l => l.chars > 1 && l.ink.w > 4).toSorted((a, b) => a.ink.y - b.ink.y)
   const OVER = 0.3
   tall.forEach((a, i) => {
     for (let k = i + 1; k < tall.length; k++) {
-      const b = tall[k]!
-      if (b.y >= a.y + a.h) break
+      const b = tall[k]!, p = a.ink, q = b.ink
+      if (q.y >= p.y + p.h) break
       if (a.block === b.block) continue
-      // The box of a line is taller than its letters; only the middle counts.
-      const inset = (l: Line) => ({ top: l.y + l.h * 0.22, bottom: l.y + l.h * 0.82 })
-      const p = inset(a), q = inset(b)
-      const wide = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x), high = Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top)
+      const wide = Math.min(p.x + p.w, q.x + q.w) - Math.max(p.x, q.x), high = Math.min(p.y + p.h, q.y + q.h) - Math.max(p.y, q.y)
       if (wide <= 0 || high <= 0) continue
-      const small = Math.min(a.w * (p.bottom - p.top), b.w * (q.bottom - q.top))
+      const small = Math.min(p.w * p.h, q.w * q.h)
       if ((wide * high) / small > OVER && first('overlap', at(b))) found.push({ kind: 'overlap', at: at(b), text: b.text, other: a.text })
     }
   })
 
   const weak = new Map<string, Fault & { kind: 'contrast' }>()
   for (const l of lines) {
-    if (!l.under || l.drawn) continue
-    const have = ratio(l.colour, l.under), least = contrastNeeded(l)
-    const key = `${l.colour} ${l.under} ${least}`
-    if (have < least - 0.005 && !weak.has(key)) weak.set(key, { kind: 'contrast', at: at(l), text: l.text, ratio: Math.round(have * 100) / 100, least, ink: l.colour, under: l.under })
+    if (!l.seen || l.drawn || l.strength <= FAINTEST) continue
+    const have = ratio(l.shows, l.under), least = contrastNeeded(l)
+    const key = `${l.shows} ${l.under} ${least}`
+    if (have < least - 0.005 && !weak.has(key)) weak.set(key, { kind: 'contrast', at: at(l), text: l.text, ratio: Math.round(have * 100) / 100, least, ink: l.shows, under: l.under })
   }
   found.push(...[...weak.values()].sort((a, b) => a.ratio - b.ratio))
 
@@ -114,7 +117,7 @@ export function faultsOf(facts: Facts, frame: Pick<Frame, 'height' | 'fixed'>): 
   if (tiniest) found.push({ kind: 'tiny', at: at(tiniest), text: tiniest.text, size: tiniest.size, chars: small.reduce((n, l) => n + l.chars, 0) })
 
   for (const l of lines) {
-    const gap = Math.min(l.x, facts.width - l.x - l.w)
+    const gap = Math.min(l.ink.x, facts.width - l.ink.x - l.ink.w)
     // A headline may be set to the edge, or past it, on purpose.
     if (gap >= 0 && gap < TOUCHES_EDGE && l.size < LARGE && l.chars > 3 && first('edge', 'page')) found.push({ kind: 'edge', at: at(l), text: l.text, gap })
   }

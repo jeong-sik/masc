@@ -47,7 +47,9 @@ export function toCss(foundation: Foundation, values: Values): string {
     rows.map(([name, value]) => `${indent}${cssName(name)}: ${cssValue(value, screen)};`).join('\n')
   const light = block(all.map(({ name, settled }) => [name, settled.light] as const), '  ')
   const dark = all.flatMap(({ name, settled }) => (settled.dark ? [[name, settled.dark] as const] : []))
-  const scheme = dark.length ? 'light dark' : 'light'
+  // Fields and scroll bars take the side that the paper is on.
+  const paper = values.get('paper')?.light, night = paper?.kind === 'colour' && paper.colour.l < 0.5
+  const scheme = dark.length ? 'light dark' : night ? 'dark' : 'light'
   return `:root {\n  color-scheme: ${scheme};\n${light}\n}\n` +
     (dark.length ? `@media (prefers-color-scheme: dark) {\n  :root {\n${block(dark, '    ')}\n  }\n}\n` : '')
 }

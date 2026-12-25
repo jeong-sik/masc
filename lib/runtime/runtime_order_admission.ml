@@ -8,6 +8,23 @@ module Validation = Runtime_config_validation
 (* The accounts that call the model of a step, and how. *)
 type calls = (provider * Validation.call) list
 
+(* An account that is on and of which no runtime could be made for the step. *)
+type unmade =
+  { account : string
+  ; reason : string
+  }
+
+(* The loader refuses the file for an account that it cannot place, and says of
+   a key or a home itself that nobody can read it. *)
+let unmade_of ~dropped ({ account; runtime_id } : step_call) =
+  match (List.assoc_opt runtime_id dropped : Refusal.drop_reason option) with
+  | Some (Execution_unbuildable reason) -> Some { account; reason }
+  | Some
+      ( Provider_disabled _ | Provider_not_declared _ | Catalog_provider_refused _
+      | Passed_over | Account_unread _ )
+  | None -> None
+;;
+
 let window_fault (calls : calls) : Refusal.step_fault option =
   List.find_map (fun (_, call) -> Validation.window_below_client_floor call) calls
   |> Option.map (fun window ->
@@ -18,8 +35,9 @@ let window_fault (calls : calls) : Refusal.step_fault option =
 (* What the step says about thinking, first against the efforts the model is
    known to take and then as the request it comes to. A step that says nothing
    leaves the service to its own default. A step that only turns reasoning off
-   has no level, so only the request can say whether the wire has a switch. *)
-let thinking_fault ~snapshot config (calls : calls) (step : order_step)
+   has no level, so only the request can say whether the wire has a switch.
+   Where no account has a request, each account of the step says so itself. *)
+let thinking_fault ~snapshot config ~unmade (calls : calls) (step : order_step)
   : Refusal.step_fault option
   =
   let table = Services.model_path step.service step.model in
@@ -57,7 +75,7 @@ let thinking_fault ~snapshot config (calls : calls) (step : order_step)
      with
      | Takes levels when not (List.exists (Effort.equal level) levels) ->
        Some (Refusal.Effort_not_taken levels)
-     | Unasked reason ->
+     | Unasked reason when List.is_empty unmade ->
        Some
          (Refusal.Request_refused
             (Printf.sprintf
@@ -65,6 +83,7 @@ let thinking_fault ~snapshot config (calls : calls) (step : order_step)
                step.model
                (Runtime_service.name step.service)
                reason))
+     | Unasked (_ : string) -> None
      | Takes (_ : Effort.t list) | Unsaid -> request_fault ())
 ;;
 
@@ -75,7 +94,9 @@ let described (config : config) (step : order_step) =
   |> Fun.flip Option.bind (fun service -> described_model service step.model)
 ;;
 
-let step_faults ~snapshot config ~knows calls (step : order_step) : Refusal.step_fault list =
+let step_faults ~snapshot config ~knows ~unmade calls (step : order_step)
+  : Refusal.step_fault list
+  =
   if not (knows step.service)
   then [ Unknown_service ]
   else (
@@ -85,7 +106,9 @@ let step_faults ~snapshot config ~knows calls (step : order_step) : Refusal.step
     with
     | None, None -> [ Unknown_window ]
     | Some _, (Some _ | None) | None, Some _ ->
-      List.filter_map Fun.id [ window_fault calls; thinking_fault ~snapshot config calls step ])
+      List.filter_map
+        Fun.id
+        [ window_fault calls; thinking_fault ~snapshot config ~unmade calls step ])
 ;;
 
 type verdict =
@@ -99,15 +122,20 @@ type judged =
   ; index : int
   ; step : order_step
   ; asked_for : string list  (** The runtimes the step makes. *)
+  ; unmade : unmade list  (** The accounts that cannot be called for it. *)
   ; verdict : verdict
   }
 
-let refusals_of { place; index; step; verdict; asked_for = _ } =
+let refusals_of { place; index; step; verdict; unmade; asked_for = _ } =
   let refused fault = Refusal.Step_refused { place; index; step; fault } in
+  let of_account { account; reason } =
+    Refusal.Account_of_step_refused { place; index; step; account; reason }
+  in
   match verdict with
-  | Answers | Silent -> []
+  | Silent -> []
   | Refused faults -> List.map refused faults
-  | Unfit unfit -> [ refused (Refusal.Unfit unfit) ]
+  | Answers -> List.map of_account unmade
+  | Unfit unfit -> refused (Refusal.Unfit unfit) :: List.map of_account unmade
 ;;
 
 let knows ~snapshot (config : config) service =
@@ -125,16 +153,19 @@ let knows_service config service =
    asks for it by the one name, so its call can still come to no window. *)
 let faults_at_account config provider (call : Validation.call) step =
   let snapshot = Llm_provider.Catalog_snapshot.current () in
-  let faults = step_faults ~snapshot config ~knows:(knows ~snapshot config) [ provider, call ] step in
+  let faults =
+    step_faults ~snapshot config ~knows:(knows ~snapshot config) ~unmade:[] [ provider, call ] step
+  in
   match faults, call.window with
   | [], None -> [ Refusal.Unknown_window ]
   | [], Some (_ : int) | _ :: _, (Some _ | None) -> faults
 ;;
 
-let judged_steps ~snapshot (config : config) (runtimes : Runtime_instance.t list) =
+let judged_steps ~snapshot ~dropped (config : config) (runtimes : Runtime_instance.t list) =
   let knows = knows ~snapshot config in
   let of_step place index ({ step; calls; start = _ } : answered_step) =
     let asked_for = List.map (fun (call : step_call) -> call.runtime_id) calls in
+    let unmade = List.filter_map (unmade_of ~dropped) calls in
     let made =
       List.filter (fun (runtime : Runtime_instance.t) -> List.mem runtime.id asked_for) runtimes
     in
@@ -144,15 +175,20 @@ let judged_steps ~snapshot (config : config) (runtimes : Runtime_instance.t list
         made
     in
     let verdict =
-      match step_faults ~snapshot config ~knows calls step, made with
-      | (_ :: _ as faults), ([] | _ :: _) -> Refused faults
-      | [], [] -> Silent
-      | [], _ :: _ ->
+      match step_faults ~snapshot config ~knows ~unmade calls step, made, unmade with
+      | [], [], [] -> Silent
+      | [], _ :: _, _ ->
         (match List.find_map (Runtime_step_fitness.unfit place) made with
          | Some unfit -> Unfit unfit
          | None -> Answers)
+      | faults, _, _ ->
+        Refused
+          (faults
+           @ List.map
+               (fun { account; reason } -> Refusal.Account_unbuildable { account; reason })
+               unmade)
     in
-    { place; index; step; asked_for; verdict }
+    { place; index; step; asked_for; unmade; verdict }
   in
   List.concat_map
     (fun (place, steps) -> List.mapi (of_step place) steps)
@@ -178,12 +214,12 @@ type judgement =
 
 let nothing = { tables = []; stopped = []; steps = [] }
 
-let judge (config : config) runtimes =
+let judge ~dropped (config : config) runtimes =
   let snapshot = Llm_provider.Catalog_snapshot.current () in
   let unread (service : service) =
     if knows ~snapshot config service.name then None else Some service.name
   in
-  let steps = judged_steps ~snapshot config runtimes in
+  let steps = judged_steps ~snapshot ~dropped config runtimes in
   let is_stopped (job : exact_output_lane_decl) =
     match List.filter (is_of job) steps with
     | [] -> false
@@ -238,8 +274,9 @@ let under_names names judgement =
 ;;
 
 (* The steps of [now] that are at fault and did not wait in [before]: one that
-   was not there, and one that answered. The accounts a step states say who
-   answers it, not what it asks. *)
+   was not there, one that answered, and one that is called now at an account
+   that cannot be called for it. The accounts a step states say who answers it,
+   not what it asks. *)
 let newly_at_fault ~before now =
   let here now was = equal_step_place now.place was.place in
   let pairs, _ =
@@ -255,11 +292,21 @@ let newly_at_fault ~before now =
       (fun other -> answers other && is_at place other && same_question step other.step)
       steps
   in
+  let went_without { place; step; _ } { account; reason = _ } =
+    List.exists
+      (fun other ->
+         is_at place other
+         && same_question step other.step
+         && List.exists (fun (known : unmade) -> String.equal known.account account) other.unmade)
+      before
+  in
   (* Nobody can answer a silent step, or a step before it calls its accounts
      already. The second one waits for nothing while that other one answers. *)
   let waited (step, was) =
+    List.for_all (went_without step) step.unmade
+    &&
     match was.verdict with
-    | Answers -> false
+    | Answers -> answers step
     | Refused _ | Unfit _ -> true
     | Silent -> is_answered now step || not (is_answered before was)
   in
@@ -302,8 +349,8 @@ let added ~before now =
 
 let refusals = added ~before:nothing
 
-let check config runtimes =
-  match refusals (judge config runtimes) with
+let check ~dropped config runtimes =
+  match refusals (judge ~dropped config runtimes) with
   | [] -> Ok ()
   | _ :: _ as refusals -> Error refusals
 ;;
@@ -352,8 +399,8 @@ let without_unfit steps (job : exact_output_lane_decl) =
   { job with slot_ids = List.filter (fun id -> not (List.mem id unfit)) job.slot_ids }
 ;;
 
-let pass_over (config : config) (runtimes : Runtime_instance.t list) =
-  let { tables; steps; stopped = _ } = judge config runtimes in
+let pass_over ~dropped (config : config) (runtimes : Runtime_instance.t list) =
+  let { tables; steps; stopped = _ } = judge ~dropped config runtimes in
   let refused =
     List.filter
       (fun { verdict; _ } ->
@@ -399,12 +446,13 @@ let stop_refusals = function
   | Orders_emptied orders -> List.concat_map snd orders
 ;;
 
-let check_change ~on_disk config runtimes =
-  let now = judge config runtimes in
+let check_change ~on_disk ~dropped config runtimes =
+  let now = judge ~dropped config runtimes in
   match refusals now with
   | [] -> Ok (nothing_passed config runtimes)
   | _ :: _ ->
     (match added ~before:(on_disk ()) now with
-     | [] -> Result.map_error (fun orders -> Orders_emptied orders) (pass_over config runtimes)
+     | [] ->
+       Result.map_error (fun orders -> Orders_emptied orders) (pass_over ~dropped config runtimes)
      | _ :: _ as added -> Error (More_faults added))
 ;;

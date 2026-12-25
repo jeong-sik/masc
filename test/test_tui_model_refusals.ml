@@ -94,28 +94,33 @@ let as_the_screen_reads_it : Edit.refusal -> Answer.refusal =
       | Window_below_client_floor { window; floor } ->
           Window_too_small { place; window; floor }
       | Request_refused detail -> Request_refused { place; detail }
+      | Account_unbuildable { account; reason } ->
+          Request_refused { place; detail = Runtime_config_error.cannot_be_called ~account reason }
       | Unfit (Answer_form_unstated _) -> Answer_form_unstated { place; service; model }
       | Unfit Service_does_no_jobs -> Service_does_no_jobs { place; service; model }
       | Unfit (Cannot_judge _) -> Cannot_judge { place; service; model }
       | Unfit Reads_no_images -> Reads_no_images { place; model }
       | Unfit Makes_no_images -> Makes_no_images { place; model })
+  | Step_at_fault (Account_of_step_refused { place; index; account; reason; _ }) ->
+      let place = at ~step:index place in
+      Request_refused { place; detail = Runtime_config_error.cannot_be_called ~account reason }
   | Invalid { message; _ } -> Invalid { message }
 
 let refusals : Edit.refusal list =
   let http = Runtime_service.of_name "own" in
   let review : Schema.exact_lane_owner = Builtin Verifier in
   let main : Schema.step_place = Order "main" in
+  let step : Schema.order_step =
+    {
+      service = http;
+      model = "small";
+      effort = Some High;
+      thinking = None;
+      accounts = None;
+      request = [];
+    }
+  in
   let at place fault : Edit.refusal =
-    let step : Schema.order_step =
-      {
-        service = http;
-        model = "small";
-        effort = Some High;
-        thinking = None;
-        accounts = None;
-        request = [];
-      }
-    in
     Step_at_fault (Step_refused { place; index = 1; step; fault })
   in
   [
@@ -153,6 +158,10 @@ let refusals : Edit.refusal list =
     at main (Effort_not_taken [ Low; High ]);
     at main (Window_below_client_floor { window = 32_768; floor = 200_000 });
     at main (Request_refused "no request can carry it");
+    at main (Account_unbuildable { account = "own"; reason = "it states a kind" });
+    Step_at_fault
+      (Account_of_step_refused
+         { place = main; index = 1; step; account = "own"; reason = "it states a kind" });
     at (Job review) (Unfit (Answer_form_unstated [ "a-key" ]));
     at (Job review) (Unfit Service_does_no_jobs);
     at (Job review) (Unfit (Cannot_judge "it runs tools of its own"));

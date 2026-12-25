@@ -28,8 +28,8 @@ let validate_no_dangling_bindings
   | dangling -> Error (Undeclared_bindings dangling)
 ;;
 
-(* The step of a job or a seat makes the runtime it calls, so one that is not
-   here could not be built. *)
+(* The step of a job or a seat makes the runtime it calls. One that is neither
+   here nor gone past is of a declaration the loader refuses. *)
 let validate_runtime_references
     ~(dropped_bindings : (string * drop_reason) list) (runtimes : t list)
     (references : runtime_reference list)
@@ -71,11 +71,10 @@ let validate_order_names (config : Runtime_schema.config) : (unit, load_failure)
 let media_override_references ~dropped_bindings (media : Runtime_schema.media_overrides) =
   let of_opt key runtime_id =
     match runtime_id, Option.bind runtime_id (Fun.flip List.assoc_opt dropped_bindings) with
-    | None, (Some _ | None) | Some _, Some (Passed_over | Account_unread _) -> []
+    | None, (Some _ | None)
+    | Some _, Some (Passed_over | Execution_unbuildable _ | Account_unread _) -> []
     | ( Some id
-      , ( Some
-            ( Provider_disabled _ | Provider_not_declared _ | Catalog_provider_refused _
-            | Execution_unbuildable _ )
+      , ( Some (Provider_disabled _ | Provider_not_declared _ | Catalog_provider_refused _)
         | None ) ) ->
       [ { site = "[runtime.media]." ^ key
         ; shape = Scalar
@@ -90,14 +89,13 @@ let media_override_references ~dropped_bindings (media : Runtime_schema.media_ov
 (* Whether a lane walks on without the candidate, as an exact-output lane does
    with such a slot. The operator turned its provider off, a choice
    written down in runtime.toml, or this server came up past the step that asks
-   for it or past its account. Every other reason a binding has no runtime is a
-   typo or a declaration the loader refuses. *)
+   for it or past its account. Where such a step or account is refused instead,
+   {!Runtime_order_admission} has said so before there is a lane. Every other
+   reason a binding has no runtime is a typo that the loader refuses. *)
 let walked_past ~(dropped_bindings : (string * drop_reason) list) id =
   match List.assoc_opt id dropped_bindings with
-  | Some (Provider_disabled _ | Passed_over | Account_unread _) -> true
-  | Some
-      (Provider_not_declared _ | Catalog_provider_refused _ | Execution_unbuildable _)
-  | None -> false
+  | Some (Provider_disabled _ | Passed_over | Execution_unbuildable _ | Account_unread _) -> true
+  | Some (Provider_not_declared _ | Catalog_provider_refused _) | None -> false
 ;;
 
 (* The runtimes the steps of an order call must exist. A candidate a walk goes

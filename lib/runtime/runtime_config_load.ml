@@ -28,13 +28,10 @@ let exact_lane_reference ~owner ~key id =
   }
 ;;
 
-(* The runtimes the steps of a job call. The registry's targets are the runtime
-   bindings, so one that could not be built would be admitted nowhere: it is
-   refused here by name instead of vanishing as a dropped slot.
-
-   A slot whose provider the operator turned off is left out and shown as
-   dropped, whatever its kind: turning one provider off must not refuse the
-   whole file. *)
+(* The runtimes the steps of a job call. A slot the job walks past is left out
+   and shown as dropped, whatever its kind: turning one provider off, or an
+   account that the catalog of a newer build has no call for, must not refuse the
+   whole file. Any other that is not in the table is refused here by name. *)
 let exact_lane_slot_references
     ~dropped_bindings
     (decls : Runtime_schema.exact_output_lane_decl list)
@@ -241,7 +238,8 @@ let gone_past ~jobs refusals =
   List.filter
     (fun (refusal : order_refusal) ->
        match refusal with
-       | Step_refused { place; _ } -> not (Runtime_schema.is_job_turned_off jobs place)
+       | Step_refused { place; _ } | Account_of_step_refused { place; _ } ->
+         not (Runtime_schema.is_job_turned_off jobs place)
        | Job_unanswered _ | Service_table_unknown _ -> true)
     refusals
 ;;
@@ -259,18 +257,18 @@ let still_called (passed : Runtime_order_admission.passed) runtimes =
 ;;
 
 (* The runtimes the walks call, and the steps gone past. *)
-let runtimes_that_answer ~purpose cfg runtimes =
+let runtimes_that_answer ~purpose ~dropped cfg runtimes =
   let* passed =
     (match purpose with
      | Strict ->
-       Runtime_order_admission.check cfg runtimes
+       Runtime_order_admission.check ~dropped cfg runtimes
        |> Result.map (fun () -> Runtime_order_admission.nothing_passed cfg runtimes)
      | Save { on_disk } ->
-       Runtime_order_admission.check_change ~on_disk cfg runtimes
+       Runtime_order_admission.check_change ~on_disk ~dropped cfg runtimes
        |> Result.map_error Runtime_order_admission.stop_refusals
      | Boot ->
        let+ (passed : Runtime_order_admission.passed) =
-         Runtime_order_admission.pass_over cfg runtimes
+         Runtime_order_admission.pass_over ~dropped cfg runtimes
          |> Result.map_error (List.concat_map snd)
        in
        warn_steps_passed_over (gone_past ~jobs:passed.jobs passed.refusals);
@@ -346,7 +344,7 @@ let materialize_config
     List.map (fun ((rt : t), reason) -> rt.id, reason) left_out @ dropped_bindings
   in
   let* runtimes, { Runtime_order_admission.refusals = order_refusals; runtime_ids; jobs } =
-    runtimes_that_answer ~purpose cfg runtimes
+    runtimes_that_answer ~purpose ~dropped:dropped_bindings cfg runtimes
   in
   let dropped_bindings =
     List.map (fun id -> id, Passed_over) runtime_ids @ dropped_bindings

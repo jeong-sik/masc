@@ -90,6 +90,10 @@ type step_fault =
       ; floor : int
       }
   | Request_refused of string
+  | Account_unbuildable of
+      { account : string
+      ; reason : string
+      }
   | Unfit of unfit
 
 type order_refusal =
@@ -103,6 +107,13 @@ type order_refusal =
       ; index : int
       ; step : Runtime_schema.order_step
       ; fault : step_fault
+      }
+  | Account_of_step_refused of
+      { place : Runtime_schema.step_place
+      ; index : int
+      ; step : Runtime_schema.order_step
+      ; account : string
+      ; reason : string
       }
 
 (* The ways loading runtime.toml fails, closed so a consumer decides per case
@@ -153,8 +164,9 @@ type load_failure =
    here — at load, over the whole binding list — is what makes the absence
    visible without a reference to hang the message on (masc#28403).
    [Provider_disabled], [Execution_unbuildable], [Passed_over] and
-   [Account_unread] stay non-fatal: a binding MASC cannot run
-   is excluded rather than fatal. *)
+   [Account_unread] stay non-fatal here: a binding MASC cannot run
+   is excluded, and {!Runtime_order_admission} judges the step that asks for
+   it. *)
 let dangling_reference_reason = function
   | Provider_not_declared id ->
     Some (Printf.sprintf "names provider %S, which has no [providers.%s] row" id id)
@@ -283,6 +295,10 @@ let error_of_account_fault (provider_id, (fault : Runtime_account_fault.t))
   }
 ;;
 
+let cannot_be_called ~account reason =
+  Printf.sprintf "account %S cannot be called for it: %s" account reason
+;;
+
 let error_of_order_refusal refusal : Runtime_toml.parse_error =
   let nobody = "no account answers for it, and the catalog has no provider of that name" in
   match refusal with
@@ -291,6 +307,10 @@ let error_of_order_refusal refusal : Runtime_toml.parse_error =
   | Job_unanswered { owner; waiting } ->
     { path = Runtime_toml_orders.place_path (Runtime_schema.Job owner)
     ; message = Runtime_toml_orders.nobody_answers waiting
+    }
+  | Account_of_step_refused { place; index; step = _; account; reason } ->
+    { path = Runtime_toml_orders.step_path place index
+    ; message = cannot_be_called ~account reason
     }
   | Step_refused { place; index; step; fault } ->
     let path = Runtime_toml_orders.step_path place index in
@@ -357,6 +377,8 @@ let error_of_order_refusal refusal : Runtime_toml.parse_error =
               | None -> Runtime_toml_orders.thinking_key)
        ; message = reason
        }
+     | Account_unbuildable { account; reason } ->
+       { path; message = cannot_be_called ~account reason }
      | Unfit (Answer_form_unstated keys) ->
        { path = key Runtime_toml_orders.model_key
        ; message =

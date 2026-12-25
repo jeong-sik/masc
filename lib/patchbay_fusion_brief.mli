@@ -2,7 +2,8 @@
     the event points at, as they are when the deliberation starts.
 
     A cable carries pointers and no text ({!Patchbay_producer}), so the
-    prompt is made here. A Task, a Goal, a Board post with its newest
+    prompt is made here. A Task, a Goal with its latest transition note and the
+    verdict on its current criterion, a Board post with its newest
     comments ({!Board.Comment_page.newest}), an earlier deliberation, the
     body a signed webhook received, the output an Add-on committed and the
     result of an action it finished are read as text. A pointer of any other kind is named by its kind, id and revision.

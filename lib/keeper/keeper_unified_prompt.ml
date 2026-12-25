@@ -501,15 +501,15 @@ let format_goal_observations (summaries : goal_summary list) : string =
               , [ render_fragment
                     Prompt_names.keeper_world_active_goals_measurement_not_recorded [] ] )
           in
+          (* The note and the verifier's reason are free text. Quoted as a JSON
+             string, each stays on one line and its end is visible. *)
           let review =
             match summary.summary_review_note with
             | None -> []
             | Some note ->
               [ render_fragment Prompt_names.keeper_world_active_goals_review
-                  [ "note", note ] ]
+                  [ "note", Yojson.Safe.to_string (`String note) ] ]
           in
-          (* The reason is free text from the verifier. Quoted as a JSON
-             string, it stays on one line and its end is visible. *)
           let verdict =
             match summary.summary_verdict with
             | Ok No_verdict_for_current_criterion -> []

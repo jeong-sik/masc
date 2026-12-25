@@ -61,3 +61,15 @@ let wait_for_message_eio ~clock (registry : Session.registry) ~agent_name ~timeo
     log_mcp_exn ~label:"listen wait_loop interrupted" exn;
     Session.update_activity registry ~agent_name ~is_listening:false ();
     None
+
+let auth_refusal_data err =
+  `Assoc
+    (( "effect_disposition"
+     , `String
+         (Tool_result.failure_effect_disposition_to_string
+            Tool_result.Proven_pre_effect) )
+     ::
+     (match Masc_domain.dashboard_auth_error_code err with
+      | Some code -> [ "auth_error_code", `String code ]
+      | None -> []))
+;;

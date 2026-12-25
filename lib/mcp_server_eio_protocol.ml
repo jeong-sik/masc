@@ -1111,21 +1111,27 @@ let handle_request
                           | Mcp_transport_protocol.Stateless_protocol _ -> true
                           | Mcp_transport_protocol.Legacy_protocol -> false
                         in
-                        let { Auth.agent_name = audit_agent; token; _ } = sender in
-                        let elicitation_owner =
+                        let { Auth.agent_name = audit_agent; role; pat_binding; narrowing; token; _ } =
+                          sender
+                        in
+                        let elicitation_owner, authorization =
                           if stateless && Mcp_elicitation.needs_confirmation name
                           then
-                            Some (Mcp_elicitation.owner
-                              ~workspace:base_path
-                              ~profile:(Mcp_server_eio_types.tool_profile_to_string call_profile)
-                              ~agent_name:audit_agent ~credential:token)
-                          else None
+                            ( Some (Mcp_elicitation.owner
+                                ~workspace:base_path
+                                ~profile:(Mcp_server_eio_types.tool_profile_to_string call_profile)
+                                ~agent_name:audit_agent ~credential:token)
+                            , Auth.authorize_tool_for_principal
+                                ~agent_name:audit_agent ~role ~pat_binding ~narrowing
+                                ~tool_name:name )
+                          else None, Ok ()
                         in
                         let elicitation_outcome =
                           Mcp_elicitation.evaluate
                             ~stateless
                             ~supports_form_elicitation:
                               (Mcp_transport_protocol.request_supports_form_elicitation req.params)
+                            ~authorization
                             ~owner:elicitation_owner
                             ~tool_name:name
                             ~arguments:
@@ -1209,6 +1215,36 @@ let handle_request
                           result
                         in
                         let proceed () = run_tool_call call_tool in
+                        let refuse ~action ~outcome ?structured_content message =
+                          audit_elicitation
+                            ~action
+                            ~outcome
+                            ~state_id:
+                              (Mcp_server_eio_call_request.request_state call);
+                          Log.Mcp.info "tools/call elicitation refused: %s" name;
+                          Otel_dispatch_hook.with_request_context
+                            otel_context
+                            (fun () ->
+                               Mcp_server_eio_call_tool.record_mcp_server_operation_duration_sample
+                                 ~tool_name:name
+                                 ~success:false
+                                 ~duration_seconds:
+                                   (max 0.0 (Eio.Time.now clock -. operation_start_time));
+                               make_response
+                                 ~id
+                                 (`Assoc
+                                   ([
+                                      ("resultType", `String "complete");
+                                      ( "content"
+                                      , `List
+                                          [ `Assoc [ ("type", `String "text"); ("text", `String message) ] ] );
+                                      ("isError", `Bool true);
+                                    ]
+                                    @
+                                    match structured_content with
+                                    | Some data -> [ "structuredContent", data ]
+                                    | None -> [])))
+                        in
                         match elicitation_outcome with
                         | Proceed false -> proceed ()
                         | Proceed true ->
@@ -1263,30 +1299,13 @@ let handle_request
                               | Some Mcp_elicitation.Accept -> "elicitation_error", "error"
                               | None -> "elicitation_refused", "refused"
                             in
-                            audit_elicitation
-                              ~action
-                              ~outcome
-                              ~state_id:
-                                (Mcp_server_eio_call_request.request_state call);
-                            Log.Mcp.info "tools/call elicitation refused: %s" name;
-                            Otel_dispatch_hook.with_request_context
-                              otel_context
-                              (fun () ->
-                                 Mcp_server_eio_call_tool.record_mcp_server_operation_duration_sample
-                                   ~tool_name:name
-                                   ~success:false
-                                   ~duration_seconds:
-                                     (max 0.0 (Eio.Time.now clock -. operation_start_time));
-                                 make_response
-                                   ~id
-                                   (`Assoc
-                                     [
-                                       ("resultType", `String "complete");
-                                       ( "content"
-                                       , `List
-                                           [ `Assoc [ ("type", `String "text"); ("text", `String message) ] ] );
-                                       ("isError", `Bool true);
-                                     ])))
+                            refuse ~action ~outcome message
+                        | Forbidden err ->
+                            refuse
+                              ~action:"elicitation_forbidden"
+                              ~outcome:"forbidden"
+                              ~structured_content:(Mcp_server_eio_helpers.auth_refusal_data err)
+                              (Masc_domain.masc_error_to_string err))
 	                    with
 	                    | Mcp_server_eio_call_tool.Managed_agent_translation_failed
 		                        reason ->

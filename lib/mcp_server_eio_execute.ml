@@ -205,24 +205,12 @@ let execute_tool_eio
       msg
   in
   let auth_error_result err =
-    let message = Masc_domain.masc_error_to_string err in
-    let fields =
-      [ ( "effect_disposition"
-        , `String
-            (Tool_result.failure_effect_disposition_to_string
-               Tool_result.Proven_pre_effect) )
-      ]
-      @
-      match Masc_domain.dashboard_auth_error_code err with
-      | Some code -> [ "auth_error_code", `String code ]
-      | None -> []
-    in
     Tool_result.make_err
       ~tool_name:name
       ~class_:Tool_result.Policy_rejection
       ~start_time:(Tool_timing.start ())
-      ~data:(`Assoc fields)
-      message
+      ~data:(Mcp_server_eio_helpers.auth_refusal_data err)
+      (Masc_domain.masc_error_to_string err)
   in
   let with_non_public_tool_audit ~agent_name (result : Tool_result.result) =
     if is_non_public_tool

@@ -16,7 +16,7 @@ let owner =
   E.owner ~workspace:"fixture" ~profile:"full" ~agent_name:"fixture-user"
     ~credential:"fixture-client-credential"
 
-let evaluate = E.evaluate ~owner:(Some owner)
+let evaluate = E.evaluate ~authorization:(Ok ()) ~owner:(Some owner)
 
 let args = `Assoc [ ("post_id", `String "p-abc") ]
 
@@ -362,11 +362,39 @@ let test_form_capability () =
 ;;
 
 let test_authentication_required () =
-  match E.evaluate ~stateless:true ~supports_form_elicitation:true ~owner:None
+  match E.evaluate ~stateless:true ~supports_form_elicitation:true ~authorization:(Ok ()) ~owner:None
     ~tool_name:"masc_board_delete" ~arguments:args ~request_state:None ~input_responses:None with
   | E.Refuse { decision = None; _ } -> ()
-  | E.Proceed _ | E.Ask _ | E.Refuse { decision = Some _; _ } ->
+  | E.Proceed _ | E.Ask _ | E.Forbidden _ | E.Refuse { decision = Some _; _ } ->
     Alcotest.fail "confirmation requires an authenticated request"
+;;
+
+let test_lost_permission_keeps_the_pending () =
+  E.reset_store_for_test ();
+  let call ~authorization ~request_state ~input_responses =
+    E.evaluate ~stateless:true ~supports_form_elicitation:true ~authorization
+      ~owner:(Some owner) ~tool_name:"masc_board_delete" ~arguments:args
+      ~request_state ~input_responses
+  in
+  let forbidden =
+    Error
+      (Masc_domain.Auth
+         (Masc_domain.Auth_error.Forbidden
+            { agent = "fixture-user"; action = "masc_board_delete" }))
+  in
+  let pending =
+    match call ~authorization:(Ok ()) ~request_state:None ~input_responses:None with
+    | Ask pending -> pending
+    | _ -> Alcotest.fail "expected Ask"
+  in
+  (match
+     call ~authorization:forbidden ~request_state:(Some pending.id)
+       ~input_responses:(Some (accept_answer pending.request_id))
+   with
+   | Forbidden _ -> ()
+   | _ -> Alcotest.fail "an accepted call ran without permission");
+  check bool_ "the question is still open" true
+    (Option.is_some (E.pending_for_test pending.id))
 ;;
 
 let () =
@@ -376,6 +404,8 @@ let () =
         [ Alcotest.test_case "client declares form mode" `Quick test_form_capability
         ; Alcotest.test_case "confirmation requires an authenticated request" `Quick
             test_authentication_required
+        ; Alcotest.test_case "a lost permission refuses the answer" `Quick
+            test_lost_permission_keeps_the_pending
         ; Alcotest.test_case "destructive set is exact" `Quick test_needs_confirmation_set_is_exact
         ; Alcotest.test_case "legacy never elicits" `Quick test_legacy_never_elicits
         ; Alcotest.test_case "read-only proceeds without capability" `Quick

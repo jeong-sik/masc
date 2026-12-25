@@ -84,10 +84,13 @@ type gate_outcome =
   (** Do not execute. [decision] names the user's decline/cancel when the
       refusal came from an answer; [None] covers capability, unknown
       state, call mismatch, and malformed answers. *)
+  | Forbidden of Masc_domain.masc_error
+  (** Do not execute, and do not ask: the caller may not run this tool. *)
 
 val evaluate :
   stateless:bool ->
   supports_form_elicitation:bool ->
+  authorization:(unit, Masc_domain.masc_error) result ->
   owner:owner option ->
   tool_name:string ->
   arguments:Yojson.Safe.t ->
@@ -104,4 +107,9 @@ val evaluate :
     pending call [Proceed true]. Every other resume is [Refuse], and a
     stateless client without form capability or an authenticated owner
     gets [Refuse]. Only a resume with the same owner can consume its
-    pending confirmation. *)
+    pending confirmation.
+
+    [authorization] is whether the caller may run [tool_name]. It is read only
+    for a call that needs confirmation, before anything else about it: an
+    [Error] is [Forbidden], and a pending confirmation is left as it was.
+    [Ok] grants nothing; the executor checks the permission again. *)

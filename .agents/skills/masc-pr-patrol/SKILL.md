@@ -98,9 +98,12 @@ query($endCursor: String) {
 ### 2. 읽는다
 
 ```sh
-gh pr view <N> --repo jeong-sik/masc --json headRefOid,baseRefName,isDraft,body,reviews,comments
-gh pr diff <N> --repo jeong-sik/masc
+gh api repos/jeong-sik/masc/contents/scripts/review/pr-bundle.py -H 'Accept: application/vnd.github.raw' \
+  | python3 - jeong-sik/masc <N>
 ```
+
+본문, head, base, 파일 목록, 앞선 리뷰와 줄 댓글, 검사, 전체 `diff` 가 JSON 하나로 온다.
+답이 크면 저장되고, `keeper_artifact_read` 의 `filter` 로 필요한 부분을 읽는다. 목록의 `totalCount` 가 받은 수보다 크면 나머지는 따로 읽는다.
 
 1. head SHA 를 적어 둔다. 판정은 이 SHA 에 대한 것이다.
 2. PR 본문에서 "무엇이 달라지는가"를 한 문장으로 적는다. 이 문장이 확인 대상이다.

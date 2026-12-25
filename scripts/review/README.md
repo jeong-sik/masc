@@ -30,6 +30,18 @@ session performed the review, which base and complete diff it saw, or a Release
 CI run. Report the scope actually reviewed and distinguish unverified facts. Two Keepers
 sharing a GitHub account do not create two authenticated account reviews.
 
+## Reading one pull request at once
+
+```sh
+python3 scripts/review/pr-bundle.py O/R N
+```
+
+This prints one JSON object with the title, body, head, base, files, reviews,
+review threads, comments, checks and the full `diff`. Each list carries
+`totalCount`; when it is larger than the number of `nodes`, the rest has to be
+read separately. A large answer is stored, and `keeper_artifact_read` with
+`filter` reads the parts that are needed.
+
 ## Reading current reviews
 
 ```sh

@@ -1,0 +1,66 @@
+
+val negb : bool -> bool
+
+val length : 'a1 list -> int
+
+val app : 'a1 list -> 'a1 list -> 'a1 list
+
+module Nat :
+ sig
+ end
+
+val filter : ('a1 -> bool) -> 'a1 list -> 'a1 list
+
+val find : ('a1 -> bool) -> 'a1 list -> 'a1 option
+
+val asks : bool -> int -> int -> bool
+
+val rest : int -> int -> int -> int -> int
+
+type 'item call =
+| Present of 'item list
+| Review of 'item list
+| Silent
+
+val presenter_hears : 'a1 list -> 'a1 call list
+
+val desk_reviews : 'a1 list -> 'a1 call list
+
+val desk_hears : bool option -> 'a1 list -> 'a1 list -> bool -> 'a1 call list
+
+val tells : bool option -> 'a1 list -> 'a1 list -> bool -> 'a1 call list
+
+type standing =
+| Waits
+| Goes
+| Over
+| Passes_on
+
+val for_presenter : bool -> bool -> bool -> bool -> bool -> standing
+
+type matter =
+| News of bool
+| Silence of bool * bool option
+
+val still_so : matter -> bool
+
+val as_it_is_now : matter -> standing
+
+val for_another : matter -> standing
+
+val for_editor : bool -> bool -> bool -> matter -> standing
+
+type 'job lookup = { lk_job : 'job; lk_until : int; lk_over : bool }
+
+type 'job look =
+| Has of 'job lookup
+| Starts
+| Busy
+
+val read_again : int -> int -> int -> int
+
+val kept : int -> 'a1 lookup list -> 'a1 lookup list
+
+val running : 'a1 lookup list -> int
+
+val looks : ('a1 -> bool) -> int -> 'a1 lookup list -> 'a1 look

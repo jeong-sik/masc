@@ -1,0 +1,9 @@
+;; Pure Rocq-extracted decision laws for the news desk of a radio station
+;; (proofs/radio_newsroom).
+
+(include_subdirs no)
+
+(library
+ (name masc_radio_newsroom_laws)
+ (public_name masc.radio_newsroom_laws)
+ (wrapped false))

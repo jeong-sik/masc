@@ -1,0 +1,16 @@
+From MascRadioNewsroom Require Import RadioNewsroomLaws.
+
+Print Assumptions the_publishers_have_their_rest.
+Print Assumptions a_change_is_seen_soon.
+Print Assumptions no_round_is_missed.
+Print Assumptions nobody_is_called_for_nothing.
+Print Assumptions a_new_editor_gets_everything_that_waits.
+Print Assumptions the_same_editor_gets_only_what_is_new.
+Print Assumptions an_alert_goes_to_whoever_presents.
+Print Assumptions open_news_is_not_dropped.
+Print Assumptions what_an_editor_hears_still_holds.
+Print Assumptions nobody_is_forgotten_meanwhile.
+Print Assumptions an_answer_is_given_in_time.
+Print Assumptions a_page_is_read_once.
+Print Assumptions only_so_many_pages_are_read_at_once.
+Print Assumptions a_page_is_read_again_in_time.

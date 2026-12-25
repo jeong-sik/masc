@@ -1,0 +1,14 @@
+(include_subdirs no)
+
+;; The news desk of a radio station: it asks the publishers every quarter of an
+;; hour, tells whoever presents and the news editor what is new, and reads the
+;; page of an article for them (radio RFC #60381 layer 3).
+;; masc.radio_newsroom_laws decides, masc.radio_store keeps the leads and the
+;; alerts, and masc.radio_outside asks the publishers. addons/radio/news_wire.py
+;; does the same in Python until the core moves.
+
+(library
+ (name radio_newsroom)
+ (public_name masc.radio_newsroom)
+ (libraries eio yojson masc.addon_records masc.radio_news_laws masc.radio_newsroom_laws masc.radio_reports
+  masc.radio_schedule_laws masc.radio_signals_laws masc.radio_station masc.radio_store masc.result_list))

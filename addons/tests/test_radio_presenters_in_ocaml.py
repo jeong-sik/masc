@@ -143,8 +143,8 @@ MORNING: Fields = {
                  one_show("talk", 11, "밤의 책방", "cho"), {"id": "loop", "name": "Loop", "default_host": ALL_DAY}]}
 
 
-def late_reads_a_book(document: Fields) -> None:
-    row = morning(document, "late")
+def late_reads_a_book(document: Fields, channel: str = "late") -> None:
+    row = morning(document, channel)
     del row["host"]
     row["format"] = "reading"
 

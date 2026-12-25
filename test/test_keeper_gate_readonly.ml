@@ -759,7 +759,14 @@ let test_observation_scripts_pass_the_table () =
   check bool
     "argv costume of an observation reads without judgment"
     true
-    (executes ~operation:"tool_execute" ~sandbox_profile:microvm [ "bash"; "-lc"; "ls -la repos" ]);
+    (executes ~operation:"tool_execute" ~sandbox_profile:microvm [ "bash"; "-c"; "ls -la repos" ]);
+  List.iter
+    (fun argv ->
+      check bool
+        (String.concat " " argv ^ " runs a file of the home folder in front of the observation")
+        false
+        (executes ~operation:"tool_execute" ~sandbox_profile:microvm argv))
+    [ [ "bash"; "-lc"; "ls -la repos" ]; [ "sh"; "-i"; "-c"; "ls -la repos" ]; [ "zsh"; "-c"; "ls -la repos" ] ];
   check bool
     "argv costume of a write still faces the judge"
     false

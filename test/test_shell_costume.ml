@@ -87,7 +87,8 @@ module Invocation = Masc_exec.Shell_invocation
 
 let reading_name = function
   | Invocation.Not_a_shell -> "not a shell"
-  | Invocation.Script { script; shell } -> Printf.sprintf "%s runs %S" shell script
+  | Invocation.Script { script; shell; startup_file } ->
+    Printf.sprintf "%s runs %S%s" shell script (if startup_file then " after a startup file" else "")
   | Invocation.Shell (Invocation.Command_string script) ->
     Printf.sprintf "a shell, command string %S" script
   | Invocation.Shell (Invocation.Command_line { operand; behind }) ->
@@ -167,6 +168,26 @@ let test_reading_of_a_shell_that_is_no_script () =
     "arguments behind the script may be anything"
     {|sh runs "echo hi"|}
     (Invocation.read ~program:"sh" ~text:Fun.id ~handed:Invocation.no_words [ Some "-c"; Some "echo hi"; None ])
+;;
+
+(* sh, bash 3.2, bash 5.3, dash, zsh and ksh were run with one file of each
+   name in the home folder. What each read in front of the script is what
+   these say. *)
+let test_a_startup_file_in_front_of_the_script () =
+  let runs argv expected = reads (String.concat " " argv) expected (Invocation.of_argv argv) in
+  let alone shell = Printf.sprintf {|%s runs "ls"|} shell in
+  let after shell = alone shell ^ " after a startup file" in
+  List.iter
+    (fun shell ->
+      runs [ shell; "-c"; "ls" ] (alone shell);
+      runs [ shell; "-euo"; "pipefail"; "-c"; "ls" ] (alone shell);
+      runs [ shell; "-lc"; "ls" ] (after shell);
+      runs [ shell; "-c"; "-i"; "ls" ] (after shell);
+      runs [ shell; "-l"; "-o"; "errexit"; "-c"; "--"; "ls" ] (after shell);
+      runs [ shell; "--login"; "-c"; "ls" ] (after shell))
+    [ "sh"; "bash"; "dash"; "ksh" ];
+  runs [ "zsh"; "-c"; "ls" ] (after "zsh");
+  runs [ "zsh"; "-lc"; "ls" ] (after "zsh")
 ;;
 
 (* ksh 93u+ on its own option letters. *)
@@ -402,6 +423,10 @@ let () =
             "reading of a shell that is no script"
             `Quick
             test_reading_of_a_shell_that_is_no_script
+        ; Alcotest.test_case
+            "a startup file in front of the script"
+            `Quick
+            test_a_startup_file_in_front_of_the_script
         ; Alcotest.test_case "reading of ksh" `Quick test_reading_of_ksh
         ; Alcotest.test_case "reading of handed arguments" `Quick test_reading_of_handed_arguments
         ] )

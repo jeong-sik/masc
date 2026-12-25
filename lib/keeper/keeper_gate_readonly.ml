@@ -667,6 +667,16 @@ let classify_script script =
     Needs_observation Unproven_request
 ;;
 
+(* A shell that runs a file of the home folder in front of the script runs
+   more than the script: the Keeper writes that folder. What the script itself
+   says still counts, so a command that needs judgment keeps its judge. *)
+let classify_costume { Keeper_tooling.Shell_costume.script; startup_file; shell = _ } =
+  let script = classify_script script in
+  if startup_file
+  then choose_classification [ script; Needs_observation Unproven_request ]
+  else script
+;;
+
 (* Classify an already-lowered [Masc_exec.Shell_ir.t] directly without
    re-parsing the JSON [gate_input] envelope. When the IR is a simple command
    wearing a shell costume ([sh -c script]), unwrap and classify the script
@@ -684,7 +694,7 @@ let classify_command_ir = function
      | Some args ->
        let argv = Masc_exec.Exec_program.to_string simple.Ir.bin :: args in
        (match Keeper_tooling.Shell_costume.of_argv argv with
-        | Some costume -> classify_script costume.Keeper_tooling.Shell_costume.script
+        | Some costume -> classify_costume costume
         | None -> classify_ir ir)
      | None -> classify_ir ir)
   | (Ir.Pipeline _ | Ir.Sequence _) as ir -> classify_ir ir
@@ -716,7 +726,7 @@ let classify_command input =
           then Needs_observation Unproven_request
           else
             (match Keeper_tooling.Shell_costume.of_argv strings with
-             | Some costume -> classify_script costume.Keeper_tooling.Shell_costume.script
+             | Some costume -> classify_costume costume
              | None -> classify_argv strings)
         | _ ->
           (match List.assoc_opt "command" inner with

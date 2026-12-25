@@ -571,7 +571,7 @@ let judge_operands
             let parent_cwd = !stage_cwd in
             let parent_mkdir = !mkdir_seen in
             (match shell_reading ~handed:handed_words written with
-             | Masc_exec.Shell_invocation.Script { script; shell = _ }
+             | Masc_exec.Shell_invocation.Script { script; shell = _; startup_file = _ }
              | Masc_exec.Shell_invocation.Shell
                  (Masc_exec.Shell_invocation.Command_string script) ->
                walk_text ~names ~parent_cwd ~parent_mkdir script

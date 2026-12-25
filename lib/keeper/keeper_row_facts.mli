@@ -46,16 +46,16 @@ val receipt_end : Yojson.Safe.t -> (float * string) option
 
 type observation = private
   { turn : Yojson.Safe.t option
-  ; activity : (float * int option) option
+  ; activity : float option
   }
 
 val empty : observation
 
 val observe_lines : on_invalid:(last:bool -> string option -> unit) -> string list -> observation
 (** Read the bounded tail in file order. The newest turn or tool call
-    with a recorded time supplies activity. Only a turn supplies an ID.
-    [on_invalid] receives the parser's diagnostic for malformed JSON
-    and [None] for a non-object. [last] marks the last line in the file. *)
+    with a recorded time supplies activity. [on_invalid] receives the
+    parser's diagnostic for malformed JSON and [None] for a non-object.
+    [last] marks the last line in the file. *)
 
 val newest_decision
   :  path:string

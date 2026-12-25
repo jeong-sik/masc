@@ -10,7 +10,10 @@
     none: {!Runtime_instance.partition_bindings} gives both. An account that is on
     and of which no call can be made ([Execution_unbuildable]) is a fault of the
     step that calls it. It is one of the whole step where no other account
-    answers, and of the account alone where another does.
+    answers, and of the account alone where another does. A media seat calls one
+    account, the first that is on, and a job those that take jobs: what is wrong
+    with the others is no fault there, and what they answer elsewhere is nothing
+    to the seat or the job.
 
     A step whose service has no account yet is still judged on its service, its
     window and the levels an account of it would take ({!Runtime_model_thinking});

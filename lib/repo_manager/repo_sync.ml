@@ -31,17 +31,17 @@ let advance_outcome_label = function
    Every skip is a typed outcome the caller must consume; none of them is an
    [Error] because the fetch itself succeeded and refs are current. *)
 let advance_working_tree ~repository : advance_outcome =
-  let target_ref = "origin/" ^ repository.default_branch in
-  match Repo_git.ahead_behind ~repository ~target_ref () with
+  let { local_path; default_branch; _ } = repository in
+  match Repo_git.ahead_behind ~local_path ~branch:default_branch () with
   | Error reason -> Advance_inspect_failed { reason }
   | Ok (0, _ahead) -> Already_current
   | Ok (behind, _ahead) -> (
-      match Repo_git.current_branch ~repository () with
+      match Repo_git.current_branch ~local_path () with
       | Error reason -> Advance_inspect_failed { reason }
-      | Ok current when not (String.equal current repository.default_branch) ->
+      | Ok current when not (String.equal current default_branch) ->
           Skipped_not_on_default_branch { current }
       | Ok _default -> (
-          match Repo_git.status_summary ~repository () with
+          match Repo_git.status_summary ~local_path () with
           | Error reason -> Advance_inspect_failed { reason }
           | Ok summary
             when summary.Repo_git.staged_files > 0
@@ -54,7 +54,7 @@ let advance_working_tree ~repository : advance_outcome =
                   conflicted = summary.Repo_git.conflicted_files;
                 }
           | Ok _clean -> (
-              match Repo_git.fast_forward ~repository ~target_ref with
+              match Repo_git.fast_forward ~repository with
               | Ok () -> Advanced { behind }
               | Error reason -> Fast_forward_refused { behind; reason })))
 

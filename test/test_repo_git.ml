@@ -423,14 +423,13 @@ let test_status_summary_counts_porcelain_rows () =
       (match run_cmd ~cwd:source ["git"; "commit"; "-m"; "tracked"] with
       | Ok () -> ()
       | Error e -> Alcotest.fail ("git commit tracked failed: " ^ e));
-      let repo = sample_repo ~url:source source in
-      (match Repo_git.status_summary ~repository:repo () with
+      (match Repo_git.status_summary ~local_path:source () with
       | Error e -> Alcotest.fail ("clean status failed: " ^ e)
       | Ok summary ->
           Alcotest.(check int) "clean changed" 0 summary.changed_files);
       write_file tracked "modified\n";
       write_file (Filename.concat source "untracked.txt") "new\n";
-      (match Repo_git.status_summary ~repository:repo () with
+      (match Repo_git.status_summary ~local_path:source () with
       | Error e -> Alcotest.fail ("dirty status failed: " ^ e)
       | Ok summary ->
           Alcotest.(check int) "dirty changed" 2 summary.changed_files;
@@ -440,7 +439,7 @@ let test_status_summary_counts_porcelain_rows () =
       (match run_cmd ~cwd:source ["git"; "add"; "tracked.txt"] with
       | Ok () -> ()
       | Error e -> Alcotest.fail ("git add modified failed: " ^ e));
-      match Repo_git.status_summary ~repository:repo () with
+      match Repo_git.status_summary ~local_path:source () with
       | Error e -> Alcotest.fail ("staged status failed: " ^ e)
       | Ok summary ->
           Alcotest.(check int) "staged changed" 2 summary.changed_files;
@@ -452,13 +451,12 @@ let test_status_summary_uses_read_only_git_conventions () =
   with_temp_dir (fun tmp ->
       let source = Filename.concat tmp "source" in
       init_local_repo source;
-      let repo = sample_repo ~url:source source in
       let captured = ref [] in
       Fun.protect
         ~finally:(fun () -> Exec_tap.disable ())
         (fun () ->
           Exec_tap.enable ~writer:(fun line -> captured := line :: !captured);
-          match Repo_git.status_summary ~repository:repo () with
+          match Repo_git.status_summary ~local_path:source () with
           | Error e -> Alcotest.fail ("status failed: " ^ e)
           | Ok _ ->
               let joined = String.concat "\n" (List.rev !captured) in
@@ -1080,9 +1078,7 @@ let test_stopped_run_does_not_quote_what_it_printed () =
               (Repo_git.grep_at ~local_path ~pathspec:"" ~pattern:"API_KEY" ~ignore_case:false
                  ~max_matches:10 ()) )
         ; ( "merge"
-          , Repo_git.fast_forward
-              ~repository:(sample_repo ~url:"unused" local_path)
-              ~target_ref:"origin/main" )
+          , Repo_git.fast_forward ~repository:(sample_repo ~url:"unused" local_path) )
         ]
       in
       Alcotest.(check (list string)) "no failure quotes standard output" []
@@ -1109,11 +1105,10 @@ let test_refused_output_is_not_quoted () =
   let through_git stdout run =
     with_fake_git ~stdout ~exit_code:0 (fun local_path -> Result.map ignore (run local_path))
   in
-  let repository local_path = sample_repo ~url:"unused" local_path in
-  let status_summary local_path = Repo_git.status_summary ~repository:(repository local_path) () in
+  let status_summary local_path = Repo_git.status_summary ~local_path () in
   let status_files local_path = Repo_git.status_files_at ~local_path () in
   let ahead_behind local_path =
-    Repo_git.ahead_behind ~repository:(repository local_path) ~target_ref:"origin/main" ()
+    Repo_git.ahead_behind ~local_path ~branch:"main" ()
   in
   let branch_status output = Result.map ignore (Repo_git.branch_status_of_porcelain_v2_z output) in
   let branches fields =

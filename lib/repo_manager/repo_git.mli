@@ -5,6 +5,9 @@ val validate_argument : field:string -> string -> (unit, string) result
     URL and ref declarations use this at HTTP, catalog and Git boundaries so
     they cannot become command options. *)
 
+val origin_ref : string -> string
+(** The ref that holds the last fetched state of a branch, [origin/<branch>]. *)
+
 val inspection_timeout_sec : float
 (** Total default budget for one request's repository Git inspection. *)
 
@@ -110,12 +113,11 @@ val fetch : repository:repository -> (string list, string) result
     second for a minute fails with git's own error, and the sync records that
     error. *)
 
-val fast_forward :
-  repository:repository -> target_ref:string -> (unit, string) result
-(** [fast_forward ~repository ~target_ref] advances the current branch to
-    [target_ref] with a hook-suppressed [git merge --ff-only]. Returns [Error]
-    (without mutating history) when the move is not a pure fast-forward, so a
-    divergent working tree is never overwritten. The target ref must already be
+val fast_forward : repository:repository -> (unit, string) result
+(** [fast_forward ~repository] advances the current branch to the {!origin_ref}
+    of the default branch with a hook-suppressed [git merge --ff-only]. Returns
+    [Error] (without mutating history) when the move is not a pure fast-forward,
+    so a divergent working tree is never overwritten. That ref must already be
     fetched. *)
 
 val get_branches :
@@ -155,26 +157,26 @@ val common_dir :
     inspection contract as {!checkout_identity}. *)
 
 val current_branch :
-  ?timeout_sec:float -> repository:repository -> unit -> (string, string) result
-(** [current_branch ~repository] returns the short name of the checked-out
+  ?timeout_sec:float -> local_path:string -> unit -> (string, string) result
+(** [current_branch ~local_path] returns the short name of the checked-out
     branch via [git rev-parse --abbrev-ref HEAD]. A detached HEAD returns
     ["HEAD"]. Read-only ([GIT_OPTIONAL_LOCKS=0]) with a bounded timeout. *)
 
 val ahead_behind :
   ?timeout_sec:float ->
-  repository:repository ->
-  target_ref:string ->
+  local_path:string ->
+  branch:string ->
   unit ->
   (int * int, string) result
-(** [ahead_behind ~repository ~target_ref] returns [(behind, ahead)]:
-    [behind] counts commits reachable from [target_ref] but not from HEAD,
-    [ahead] the reverse, via
-    [git rev-list --left-right --count <target_ref>...HEAD]. The target ref
+(** [ahead_behind ~local_path ~branch] returns [(behind, ahead)]:
+    [behind] counts commits reachable from the {!origin_ref} of [branch] but
+    not from HEAD, [ahead] the reverse, via
+    [git rev-list --left-right --count origin/<branch>...HEAD]. That ref
     must already be fetched. Read-only with a bounded timeout. *)
 
 val status_summary :
-  ?timeout_sec:float -> repository:repository -> unit -> (status_summary, string) result
-(** [status_summary ~repository] returns a read-only dirty-tree summary using
+  ?timeout_sec:float -> local_path:string -> unit -> (status_summary, string) result
+(** [status_summary ~local_path] returns a read-only dirty-tree summary using
     [git --no-optional-locks status --porcelain=v1] with
     [GIT_OPTIONAL_LOCKS=0]. It returns [Error _] instead of inventing a clean
     result when Git cannot inspect the repository. *)

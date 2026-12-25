@@ -11,6 +11,8 @@ let validate_argument ~field value : (unit, string) result =
   else Stdlib.Ok ()
 ;;
 
+let origin_ref branch = "origin/" ^ branch
+
 let merge_env overrides =
   let keys = List.map fst overrides in
   let has_key entry =
@@ -360,7 +362,7 @@ let record_target_fetch ~repository =
   in
   let* common_dir = first [ "rev-parse"; "--path-format=absolute"; "--git-common-dir" ] in
   let* origin_url = first [ "remote"; "get-url"; "origin" ] in
-  let target_ref = "origin/" ^ repository.default_branch in
+  let target_ref = origin_ref repository.default_branch in
   let* oid = first [ "rev-parse"; target_ref ] in
   let fetch_head = Filename.concat common_dir "FETCH_HEAD" in
   let prefix = "branch '" ^ repository.default_branch ^ "' of " in
@@ -408,15 +410,16 @@ let fetch ~repository : (string list, string) result =
       | Ok lines -> Ok lines
       | Error msg -> Error msg)
 
-(* [fast_forward ~repository ~target_ref] advances the current branch to
-   [target_ref] with `git merge --ff-only`. git refuses (non-zero exit) unless
+(* [fast_forward ~repository] advances the current branch to the fetched
+   default branch with `git merge --ff-only`. git refuses (non-zero exit) unless
    the move is a pure fast-forward: it never creates a merge commit, rebases, or
    rewrites history, so it cannot drop, reorder, or overwrite commits. A
    non-fast-forward (divergent tree) is returned as [Error] and the caller must
    preserve the tree rather than force the move. No credential is needed (the
    merge is local; the ref must already be fetched). *)
-let fast_forward ~repository ~target_ref : (unit, string) result =
+let fast_forward ~repository : (unit, string) result =
   let open Result.Syntax in
+  let target_ref = origin_ref repository.default_branch in
   let* () = validate_argument ~field:"target_ref" target_ref in
   run_git_effect ~cwd:repository.local_path
     [ "-c"; "core.hooksPath=/dev/null"; "merge"; "--ff-only"; "--"; target_ref ]
@@ -512,9 +515,9 @@ let common_dir ?(timeout_sec = inspection_timeout_sec) ~local_path () =
   | Error detail -> Stdlib.Error detail
 ;;
 
-let current_branch ?(timeout_sec = inspection_timeout_sec) ~repository () =
+let current_branch ?(timeout_sec = inspection_timeout_sec) ~local_path () =
   match
-    run_git ~cwd:repository.local_path ~env:read_only_git_env
+    run_git ~cwd:local_path ~env:read_only_git_env
       ~timeout_sec
       [ "rev-parse"; "--abbrev-ref"; "HEAD" ]
   with
@@ -524,15 +527,16 @@ let current_branch ?(timeout_sec = inspection_timeout_sec) ~repository () =
 
 let ahead_behind
     ?(timeout_sec = inspection_timeout_sec)
-    ~repository
-    ~target_ref
+    ~local_path
+    ~branch
     ()
     : (int * int, string) result
   =
   let open Result.Syntax in
+  let target_ref = origin_ref branch in
   let* () = validate_argument ~field:"target_ref" target_ref in
   match
-    run_git ~cwd:repository.local_path ~env:read_only_git_env
+    run_git ~cwd:local_path ~env:read_only_git_env
       ~timeout_sec
       [ "rev-list"; "--left-right"; "--count"; target_ref ^ "...HEAD" ]
   with
@@ -551,9 +555,9 @@ let ahead_behind
           Stdlib.Error
             "git rev-list --left-right --count returned something other than two tab-separated counts")
 
-let status_summary ?(timeout_sec = inspection_timeout_sec) ~repository () =
+let status_summary ?(timeout_sec = inspection_timeout_sec) ~local_path () =
   match
-    run_git ~cwd:repository.local_path ~env:read_only_git_env
+    run_git ~cwd:local_path ~env:read_only_git_env
       ~timeout_sec
       ["--no-optional-locks"; "status"; "--porcelain=v1"; "--untracked-files=normal"]
   with

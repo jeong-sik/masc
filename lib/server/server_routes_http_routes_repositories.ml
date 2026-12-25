@@ -34,9 +34,8 @@ let status_json status =
   , Repo_manager_types.status_error_message status )
 
 let git_status_json ~base_path (repo : Repo_manager_types.repository) =
-  let abs_local_path = Repo_store.local_path ~base_path repo in
-  let repo_for_git = { repo with local_path = abs_local_path } in
-  match Repo_git.status_summary ~repository:repo_for_git () with
+  let local_path = Repo_store.local_path ~base_path repo in
+  match Repo_git.status_summary ~local_path () with
   | Ok summary ->
       `Assoc
         [
@@ -62,10 +61,9 @@ let git_status_json ~base_path (repo : Repo_manager_types.repository) =
    diff, blame) are looking at an out-of-date working tree — surfaced here so
    the dashboard can render staleness instead of implying "no changes". *)
 let sync_currency_json ~base_path (repo : Repo_manager_types.repository) =
-  let abs_local_path = Repo_store.local_path ~base_path repo in
-  let repo_for_git = { repo with local_path = abs_local_path } in
-  let target_ref = "origin/" ^ repo.default_branch in
-  match Repo_git.ahead_behind ~repository:repo_for_git ~target_ref () with
+  let local_path = Repo_store.local_path ~base_path repo in
+  let target_ref = Repo_git.origin_ref repo.default_branch in
+  match Repo_git.ahead_behind ~local_path ~branch:repo.default_branch () with
   | Ok (behind, ahead) ->
       `Assoc
         [
@@ -149,7 +147,7 @@ let branch_json ~default_branch name =
         (String.length name - String.length remote_prefix)
     else name
   in
-  let default_names = [default_branch; "origin/" ^ default_branch] in
+  let default_names = [default_branch; Repo_git.origin_ref default_branch] in
   `Assoc
     [
       ("name", `String short_name);

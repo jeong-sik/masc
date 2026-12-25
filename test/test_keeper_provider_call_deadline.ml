@@ -1,7 +1,7 @@
 (** Tests for #27349 -- provider-call wall-clock deadline + in-flight
     elapsed-time observation.
 
-    Two units, both pure and Eio-free:
+    What it covers:
 
     - {!Masc.Keeper_heartbeat_loop_in_turn_pulse.in_flight_elapsed_ms} /
       [since_last_progress_ms]: the raw elapsed-time facts the heartbeat
@@ -22,11 +22,8 @@
       that is taking a while"; the fixtures below are the two 2026-08-12
       production attempts that proved it, one of each kind.
 
-    The Eio fiber race that applies the verdict has no unit fixture, matching
-    this file's existing coverage boundary (no test calls
-    [run_try_provider_attempt] directly either -- see
-    test_keeper_turn_driver_failover.ml for the
-    candidate-rotation layer's equivalent boundary). *)
+    - {!Masc.Keeper_provider_stall.run_unless_stalled}: the race that applies
+      the verdict, on a clock that moves by itself. *)
 
 module Pulse = Masc.Keeper_heartbeat_loop_in_turn_pulse
 
@@ -401,6 +398,51 @@ let test_resumed_provider_retains_later_stream_progress () =
        ~sample:(sample ~last_progress_at:(now -. 1.0) ~active_tool_count:0 ()))
 ;;
 
+(* {1 run_unless_stalled -- the race that applies the verdict} *)
+
+(* The mock clock moves on whenever every fiber waits, so minutes pass at once.
+   The watchdog dates progress with [Time_compat.now], which reads it too. *)
+let watched ~probe attempt =
+  Eio_mock.Backend.run_full (fun env ->
+    let clock = env#clock in
+    Time_compat.set_clock (clock :> float Eio.Time.clock_ty Eio.Resource.t);
+    Fun.protect ~finally:Time_compat.clear_clock (fun () ->
+      Keeper_provider_stall.run_unless_stalled
+        ~clock
+        ~threshold_sec
+        ~probe
+        ~lease_phase:(Atomic.make (Keeper_provider_stall.Provider_active_since 0.0))
+        ~permit_wait:(Atomic.make no_wait)
+        (fun () -> attempt clock)))
+;;
+
+let test_a_silent_attempt_is_cancelled () =
+  let cancelled = ref false in
+  let silent (_ : Eio_mock.Clock.t) =
+    try Eio.Fiber.await_cancel () with
+    | Eio.Cancel.Cancelled _ as ended ->
+      cancelled := true;
+      raise ended
+  in
+  (match watched ~probe:(fun () -> None) silent with
+   | Keeper_provider_stall.Stalled { at = _ } -> ()
+   | Keeper_provider_stall.Finished _ -> fail "a silent attempt cannot finish");
+  check bool "the attempt was told to stop" true !cancelled
+;;
+
+let test_a_working_attempt_outlives_the_threshold () =
+  let working () =
+    sample ~last_progress_at:(Time_compat.now ()) ~active_tool_count:0 ()
+  in
+  let slow clock =
+    Eio.Time.sleep clock (threshold_sec *. 4.0);
+    "answer"
+  in
+  match watched ~probe:working slow with
+  | Keeper_provider_stall.Finished answer -> check string "its answer" "answer" answer
+  | Keeper_provider_stall.Stalled { at = _ } -> fail "a working attempt was cut"
+;;
+
 let () =
   run
     "keeper_provider_call_deadline"
@@ -447,6 +489,12 @@ let () =
             "the watchdog counts from the end of the permit wait"
             `Quick
             test_the_watchdog_counts_from_the_end_of_the_permit_wait
+        ] )
+    ; ( "run_unless_stalled"
+      , [ test_case "a silent attempt is cancelled" `Quick
+            test_a_silent_attempt_is_cancelled
+        ; test_case "a working attempt outlives the threshold" `Quick
+            test_a_working_attempt_outlives_the_threshold
         ] )
     ; ( "wall_clock_timeout_integration"
       , [ test_case "carries the Wall_clock phase" `Quick

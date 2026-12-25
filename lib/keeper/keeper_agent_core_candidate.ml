@@ -392,7 +392,7 @@ let send turn (candidate : candidate) progress ~sealed ~retry provider_config =
   | Error error -> refused_before_dispatch candidate error
   | Ok () ->
     turn.consume_deferred_lane ();
-    let result, checkpoint_after, _success_sample =
+    let result, checkpoint_after =
       send_authorized turn ~admit ctx provider_config
     in
     let { Keeper_attempt_checkpoint.turn_result; checkpoint_after } =

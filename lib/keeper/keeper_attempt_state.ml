@@ -37,16 +37,16 @@ type attempt_state =
            when demoting the tool results and bound arguments in those atoms
            would carry fewer bytes, [None] when it would change nothing. *)
   ; in_turn_demotion : Keeper_carried_range.in_turn_overflow_demotion ref
-        (* Escalated only by [in_run_narrower] past [this_turn_start] after a
+        (* Escalated only by [Keeper_in_run_candidates] past [this_turn_start] after a
            mid-turn size refusal: demotes already-closed current-turn [ToolUse]
            arguments and [ToolResult] bodies, falling back to deterministic
            head+tail previews when blob demotion cannot shrink the payload. *)
   ; dropped_current_turn_atoms : Message_indices.t ref
         (* Atom indices of oldest completed tool-round cycles inside the
-           current turn dropped by [in_run_narrower] after mid-turn overflow. *)
+           current turn dropped by [Keeper_in_run_candidates] after mid-turn overflow. *)
   ; last_composed_bytes : int option ref
         (* [transmitted_bytes] of the most recent composition in this attempt,
-           used by [in_run_narrower] to skip demotion rungs that do not shrink. *)
+           used by [Keeper_in_run_candidates] to skip demotion rungs that do not shrink. *)
   ; retained_results : Keeper_client_tool_outbox.run_carrier
         (* The run's first attempt loads the outbox; every later attempt
            carries that snapshot in the form the capacity-refusal hook left

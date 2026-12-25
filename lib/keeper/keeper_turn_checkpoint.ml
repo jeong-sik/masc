@@ -82,17 +82,12 @@ let saved_tool_boundary_is_current t ~turn =
 let elapsed_s t = Mtime.Span.to_float_ns (Mtime_clock.count t.clock) /. 1e9
 
 let observe_stop_reason t hooks =
-  let after_turn = function
-    | Agent_core.Hooks.AfterTurn { response; _ } ->
-        Keeper_checkpoint_cadence.observe_assistant_stop_reason t.cadence
-          ~stop_reason:response.stop_reason;
-        Agent_core.Hooks.Continue
-    | AfterRestoredTurn _ | BeforeTurn _ | BeforeTurnParams _ | PreToolUse _
-    | PostToolUse _ | PostToolUseFailure _ | OnStop _ | OnError _ | OnToolError _ ->
-        Agent_core.Hooks.Continue
+  let outer =
+    Agent_core.Hooks.on_after_turn (fun ~turn:_ response ->
+      Keeper_checkpoint_cadence.observe_assistant_stop_reason t.cadence
+        ~stop_reason:response.stop_reason)
   in
-  Agent_core.Hooks.compose
-    ~outer:{ Agent_core.Hooks.empty with after_turn = Some after_turn } ~inner:hooks
+  Agent_core.Hooks.compose ~outer ~inner:hooks
 
 let history_of t checkpoint = Keeper_turn_history.with_checkpoint t.history checkpoint
 let history_as_saved t stored written = Keeper_turn_history.as_saved t.history stored written

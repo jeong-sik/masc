@@ -69,4 +69,23 @@ val attempt_stalled :
 
 val observe_provider_lease : now:(unit -> float) -> on_yield:(unit -> unit) option -> on_resume:(unit -> unit) option -> provider_lease_phase Atomic.t * (unit -> unit) * (unit -> unit)
 
-val await_attempt_stall : clock:[> float Eio.Time.clock_ty ] Eio.Time.clock -> threshold_sec:float -> attempt_started_at:float -> probe:(unit -> provider_progress_sample option) option -> lease_phase:provider_lease_phase Atomic.t -> permit_wait:Llm_provider.Provider_admission.permit_wait Atomic.t -> unit
+type 'a watched =
+  | Finished of 'a
+  | Stalled of { at : float }
+
+val run_unless_stalled :
+  clock:[> float Eio.Time.clock_ty ] Eio.Time.clock ->
+  threshold_sec:float ->
+  probe:(unit -> provider_progress_sample option) ->
+  lease_phase:provider_lease_phase Atomic.t ->
+  permit_wait:Llm_provider.Provider_admission.permit_wait Atomic.t ->
+  (unit -> 'a) ->
+  'a watched
+(** Run the attempt beside a watchdog that asks {!provider_lease_stalled} every
+    few seconds, and cancel whichever is still going when the other ends. A
+    fiber has to ask: a plain timeout only counts elapsed time, and the verdict
+    depends on the Keeper's progress.
+
+    An outer cancellation goes through unchanged. Agent Core's own idle and
+    body timeouts come back as values inside ['a], so neither is mistaken for
+    this deadline. *)

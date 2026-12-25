@@ -66,8 +66,8 @@ let memory_unchanged : Keeper_memory_delivery_reprojection.t =
    The ladder sends the attempt again after a step moves something
    ([turn_boundary_resend_sequence], [current_turn_demotion_sequence],
    [this_turn_start_resend_sequence]). A request after the run's checkpoint
-   stage composes again in the same run instead ([in_run_narrower]). Both
-   call these steps over the same [history_rungs], so a rung answers a
+   stage composes again in the same run instead ([Keeper_in_run_candidates]).
+   Both call these steps over the same [history_rungs], so a rung answers a
    refusal the same way on either path.
    [authorized] is the ladder's same-run authority, asked where the ladder
    always asked it. *)
@@ -289,52 +289,6 @@ let history_rungs (ctx : Keeper_attempt_context.try_provider_ctx) ~(state : Keep
           (Yojson.Safe.to_string (Keeper_carried_front.seed_to_json front))
           (Agent_core.Error.to_string error))
   }
-;;
-
-(* The next candidates of a request after the run's checkpoint stage, the ladder's
-   rungs in its order without memory: the carrier, the turn boundary, the
-   demotion and where this turn began. Agent Core asks each only after the
-   one before it was refused for size before it was sent, so each composes
-   over what the rungs before it moved. A step that moves nothing gives no
-   candidate. A carrier that cannot switch gives none and closes the rest,
-   as the ladder's [on_projection_failure] closes its rungs, so the turn
-   ends with the refusal. *)
-let in_run_narrower
-      ~carrier
-      ~boundary
-      ~demotion
-      ~this_turn
-      ~current_turn_tools_blob
-      ~current_turn_tools_preview
-      ~drop_current_turn_rounds
-      ~compose
-  =
-  let closed = ref false in
-  let composed () = Result.map Option.some (compose ()) in
-  let holding step refusal =
-    match step refusal with
-    | Front_held _ -> composed ()
-    | Front_kept -> Ok None
-  in
-  List.map
-    (fun candidate refusal -> if !closed then Ok None else candidate refusal)
-    ([ (fun refusal ->
-         match carrier refusal with
-         | Ok Keeper_memory_delivery_reprojection.Reprojected -> composed ()
-         | Ok Keeper_memory_delivery_reprojection.Unchanged -> Ok None
-         | Error (_ : string) ->
-           closed := true;
-           Ok None)
-     ; holding boundary
-     ; (fun refusal ->
-         match demotion refusal with
-         | Results_demoted -> composed ()
-         | Nothing_to_demote -> Ok None)
-     ; holding this_turn
-     ; current_turn_tools_blob
-     ; current_turn_tools_preview
-     ]
-     @ drop_current_turn_rounds)
 ;;
 
 (* The front a refusal moved stays when the request sent instead was

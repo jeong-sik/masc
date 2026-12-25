@@ -34,9 +34,9 @@ val complete_saved_tool_terminal :
 val connection_recovery_sequence :
   same_run_retry_authorized:(unit -> bool) ->
   on_reconnect:(Llm_provider.Http_error.network_error_kind -> unit) ->
-  reconnect:(unit -> (('ok, Agent_core.Error.t) result * 'checkpoint * 'sample)) ->
-  attempt:(unit -> (('ok, Agent_core.Error.t) result * 'checkpoint * 'sample)) ->
-  unit -> (('ok, Agent_core.Error.t) result * 'checkpoint * 'sample)
+  reconnect:(unit -> ('ok, Agent_core.Error.t) result * 'checkpoint) ->
+  attempt:(unit -> ('ok, Agent_core.Error.t) result * 'checkpoint) ->
+  unit -> ('ok, Agent_core.Error.t) result * 'checkpoint
 (** A connection lost ([Http_error.network_error_kind_loses_connection])
     before the answer began ([Agent_core.Types.sse_event_starts_answer]) and
     before checkpoint or effect progress may be answered by rebuilding the same
@@ -57,7 +57,6 @@ val run_try_provider_with_truncation_recovery :
   Llm_provider.Provider_config.t ->
   (Runtime_agent.run_result, Agent_core.Error.t) result
   * Agent_core.Checkpoint.t option
-  * (string * Obj.t) option
 (** One run: every provider attempt to this candidate. The history recovery
     sends a sessionless input once with its seed whole; the
     continuation below may follow it. A Keeper input retains memory

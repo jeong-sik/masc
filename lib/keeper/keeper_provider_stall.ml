@@ -1,14 +1,3 @@
-(** Keeper_turn_driver_try_provider — extracted [try_provider] closure.
-
-    RFC-0051 PR-3a: closure-to-toplevel-fn conversion with explicit ctx record.
-    The [try_provider] closure was defined inside [Keeper_turn_driver.run_named]
-    and captured ~51 variables from the enclosing scope. This module makes
-    that boundary explicit via a record, so the compiler verifies every
-    dependency and the function body is independently testable.
-
-    @since RFC-0051 PR-3a *)
-
-
 (** A reading of the keeper's live in-turn progress signal (#28417).
 
     Mirrors the two fields of [Keeper_registry_types.turn_observation] the
@@ -122,32 +111,52 @@ let provider_lease_stalled ~lease_phase ~now ~threshold_sec ~attempt_started_at
       ~attempt_started_at:(max resumed_at attempt_started_at) ~permit_wait ~sample
 ;;
 
-(* #28417: blocks until the attempt has gone [threshold_sec] without a
-   progress signal, then returns. [probe] is contracted not to raise (the
-   injection site converts a failed registry read into [None]), so a
-   transient read failure degrades this fiber to the elapsed fallback instead
-   of cancelling the attempt it is watching. *)
-let rec await_attempt_stall ~clock ~threshold_sec ~attempt_started_at ~probe
-    ~lease_phase ~permit_wait =
+(* Blocks until the attempt has gone [threshold_sec] without a progress signal
+   (#28417). [probe] does not raise: its owner turns a failed registry read into
+   [None], and the verdict then falls back to elapsed time instead of cancelling
+   the attempt it watches. *)
+let rec await_attempt_stall ~clock ~threshold_sec ~attempt_started_at ~probe ~lease_phase
+    ~permit_wait =
   Eio.Time.sleep clock progress_poll_interval_sec;
-  let sample =
-    match probe with
-    | Some read -> read ()
-    | None -> None
-  in
+  let sample = probe () in
   (* [Time_compat.now], not [Eio.Time.now clock]: the value this is subtracted
      from ([turn_observation.last_progress_at]) is stamped by
      [Keeper_registry_setup.stamp_turn_progress] with [Time_compat.now], and a
      difference between two clocks is only meaningful when both readings come
      from the same one. [clock] is used for sleeping, not for dating. *)
-  if provider_lease_stalled
-       ~lease_phase:(Atomic.get lease_phase)
-       ~now:(Time_compat.now ())
-       ~threshold_sec
-       ~attempt_started_at
-       ~permit_wait:(Atomic.get permit_wait)
-       ~sample
-  then ()
-  else await_attempt_stall ~clock ~threshold_sec ~attempt_started_at ~probe
-    ~lease_phase ~permit_wait
+  if
+    not
+      (provider_lease_stalled
+         ~lease_phase:(Atomic.get lease_phase)
+         ~now:(Time_compat.now ())
+         ~threshold_sec
+         ~attempt_started_at
+         ~permit_wait:(Atomic.get permit_wait)
+         ~sample)
+  then
+    await_attempt_stall ~clock ~threshold_sec ~attempt_started_at ~probe ~lease_phase
+      ~permit_wait
+;;
+
+type 'a watched =
+  | Finished of 'a
+  | Stalled of { at : float }
+
+let run_unless_stalled ~clock ~threshold_sec ~probe ~lease_phase ~permit_wait run =
+  let attempt_started_at = Time_compat.now () in
+  let attempt () = Finished (run ()) in
+  let watchdog () =
+    await_attempt_stall ~clock ~threshold_sec ~attempt_started_at ~probe ~lease_phase
+      ~permit_wait;
+    Stalled { at = Unix.gettimeofday () }
+  in
+  (* An answer that arrives in the scheduler pass that also finds the stall is
+     still the answer. *)
+  let combine a b =
+    match a, b with
+    | Finished _, (Finished _ | Stalled _) -> a
+    | Stalled _, Finished _ -> b
+    | Stalled _, Stalled _ -> a
+  in
+  Eio.Fiber.first ~combine attempt watchdog
 ;;

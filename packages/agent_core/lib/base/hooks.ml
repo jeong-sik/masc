@@ -450,6 +450,28 @@ let compose ~outer ~inner =
   }
 ;;
 
+let on_before_turn listen =
+  let before_turn = function
+    | BeforeTurn { turn; messages = _ } ->
+      listen ~turn;
+      Continue
+    | BeforeTurnParams _ | AfterTurn _ | AfterRestoredTurn _ | PreToolUse _ | PostToolUse _
+    | PostToolUseFailure _ | OnStop _ | OnError _ | OnToolError _ -> Continue
+  in
+  { empty with before_turn = Some before_turn }
+;;
+
+let on_after_turn listen =
+  let after_turn = function
+    | AfterTurn { turn; response; tool_source_map = _ } ->
+      listen ~turn response;
+      Continue
+    | AfterRestoredTurn _ | BeforeTurn _ | BeforeTurnParams _ | PreToolUse _ | PostToolUse _
+    | PostToolUseFailure _ | OnStop _ | OnError _ | OnToolError _ -> Continue
+  in
+  { empty with after_turn = Some after_turn }
+;;
+
 (* ── Hook exception safety regression tests ─────────────────── *)
 
 let%test "invoke_validated: Sys.Break remains reserved" =

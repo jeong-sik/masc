@@ -1035,7 +1035,8 @@ let test_keeper_node_reads_like_the_list () =
   let named name = row_named members name in
   check string "alpha is ready" "KeeperRosterReady" (typename_of (named "alpha"));
   check string "zeta is unreadable" "KeeperRosterUnreadable" (typename_of (named "zeta"));
-  (* The comparison above holds for these two only when they have values. *)
+  (* The comparison above holds for the two candle fields only when they have
+     values. *)
   let candle_of name field =
     named name |> member "observation" |> member field |> to_string_option
   in

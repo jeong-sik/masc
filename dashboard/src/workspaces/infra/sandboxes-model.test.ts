@@ -221,10 +221,10 @@ describe('volumeGcWord', () => {
       }).volumeGc)?.text
     const counted = (count: number, size_bytes: number, size_unknown = 0, records_not_read = 0) =>
       left({ count, size_bytes, size_unknown, records_not_read })
-    expect(counted(3, 42 * 1024 ** 3)).toBe('옛 볼륨 3개 · 42.0 GiB')
-    expect(counted(3, 1024 ** 3, 1)).toBe('옛 볼륨 3개 · 1.0 GiB · 크기 모름 1개')
-    expect(counted(2, 0, 2)).toBe('옛 볼륨 2개 · 크기 모름 2개')
-    expect(counted(0, 0, 0, 1)).toBe('옛 볼륨 0개 · 기록을 읽지 못한 Keeper 1')
+    expect(counted(3, 42 * 1024 ** 3)).toBe('여기서 쓰지 않는 옛 볼륨 3개 · 42.0 GiB')
+    expect(counted(3, 1024 ** 3, 1)).toBe('여기서 쓰지 않는 옛 볼륨 3개 · 1.0 GiB · 크기 모름 1개')
+    expect(counted(2, 0, 2)).toBe('여기서 쓰지 않는 옛 볼륨 2개 · 크기 모름 2개')
+    expect(counted(0, 0, 0, 1)).toBe('여기서 쓰지 않는 옛 볼륨 0개 · 기록을 읽지 못한 Keeper 1')
     expect(counted(0, 0)).toBeUndefined()
     expect(left({ error: 'no answer' })).toBe('옛 볼륨을 읽지 못함 · no answer')
     expect(left(undefined)).toBeUndefined()

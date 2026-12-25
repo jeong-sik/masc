@@ -9,7 +9,7 @@ type input =
 type refusal =
   | Not_compiled of string
   | Failed of string
-  | Answer_too_long
+  | Answer_too_long of string
   | Memory_exceeded
   | Fuel_exceeded
   | Stopped
@@ -44,7 +44,7 @@ let reply_of_output output =
      | "answer text" -> Ok (Answer { input = Text; content = rest })
      | "refused not-compiled" -> Ok (Refused (Not_compiled rest))
      | "refused failed" -> Ok (Refused (Failed rest))
-     | "refused answer-bytes" -> Ok (Refused Answer_too_long)
+     | "refused answer-bytes" -> Ok (Refused (Answer_too_long rest))
      | "refused memory-bytes" -> Ok (Refused Memory_exceeded)
      | "refused fuel" -> Ok (Refused Fuel_exceeded)
      | "refused stopped" -> Ok (Refused Stopped)

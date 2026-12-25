@@ -50,12 +50,34 @@ fn keeps_what_is_not_utf8_as_text() {
 fn explains_a_wrong_filter() {
     let (line, why) = filter(".[", "[]");
     assert_eq!((line.as_str(), why.contains("closing bracket")), ("refused not-compiled", true), "{why}");
+    let (line, why) = filter(r#"test("\d")"#, "\"1\"");
+    assert_eq!((line.as_str(), why.contains("two backslashes")), ("refused not-compiled", true), "{why}");
     let (line, why) = filter("mapp(.a)", "[]");
     assert_eq!((line.as_str(), why.contains("mapp/1")), ("refused not-compiled", true), "{why}");
     let (line, why) = filter(".a", "[1]");
     assert_eq!((line.as_str(), why.contains("not valid JSON")), ("refused failed", false), "{why}");
     let (line, why) = filter(".a", r#"{"a":"\ud83d"}"#);
     assert_eq!((line.as_str(), why.contains("not valid JSON")), ("refused failed", true), "{why}");
+}
+
+#[test]
+fn says_what_a_long_value_was_asked_for() {
+    let rows = format!("[{}]", vec![r#"{"id":1}"#; 200].join(","));
+    let (line, why) = filter(".id", &rows);
+    assert_eq!((line.as_str(), why.starts_with("cannot index [{"), why.ends_with(r#"with "id""#)), ("refused failed", true, true), "{why}");
+}
+
+#[test]
+fn has_the_filters_of_jq_that_jaq_leaves_out() {
+    let row = r#"[1,"a\tb\\c\"d",null,true]"#;
+    assert_eq!(filter("@tsv", row), is("answer json", "1\ta\\tb\\\\c\"d\t\ttrue"));
+    assert_eq!(filter("@csv", row), is("answer json", "1,\"a\tb\\c\"\"d\",,true"));
+    assert_eq!(filter(".[]|select(IN(1,3))", "[1,2,3]"), is("answer json", "1\n3"));
+    assert_eq!(filter("INDEX(.id)", r#"[{"id":1}]"#), is("answer json", r#"{"1":{"id":1}}"#));
+    for (program, need) in [(".[0]|@tsv", "takes an array"), ("[.]|@tsv", "tojson or join")] {
+        let (line, why) = filter(program, "[1]");
+        assert_eq!((line.as_str(), why.contains(need)), ("refused failed", true), "{program}: {why}");
+    }
 }
 
 #[test]
@@ -75,7 +97,8 @@ fn has_no_clock_and_no_environment() {
 
 #[test]
 fn ends_at_each_limit_without_a_part_of_the_answer() {
-    assert_eq!(filter_within(MEMORY, FUEL, "10", "range(100)", b"0"), is("refused answer-bytes", ""));
+    assert_eq!(filter_within(MEMORY, FUEL, "10", "range(100)", b"0"), is("refused answer-bytes", "at most its first 5 values fit"));
+    assert_eq!(filter_within(MEMORY, FUEL, "10", "[range(6)]", b"0"), is("refused answer-bytes", "its first value alone is 13 bytes"));
     assert_eq!(filter_within(MEMORY, "20000000", "65536", "[range(1e9)]|length", b"0"), is("refused fuel", ""));
     assert_eq!(filter_within("4194304", FUEL, "65536", "[range(1e7)]|length", b"0"), is("refused memory-bytes", ""));
     assert_eq!(filter_within("4", FUEL, "65536", ".", b"123456"), is("refused memory-bytes", ""));

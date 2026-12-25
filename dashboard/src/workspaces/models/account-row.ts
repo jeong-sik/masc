@@ -76,8 +76,8 @@ function menuItems(props: AccountRowProps, view: ModelsView, asking: Asking, onO
   return [
     ...answering,
     ...(canMove ? [
-      { id: 'earlier', label: say('앞으로', 'Earlier'), separatorBefore: answering.length > 0, ...moves(place.index - 1) },
-      { id: 'later', label: say('뒤로', 'Later'), ...moves(place.index + 1) },
+      { id: 'earlier', label: say('한 칸 앞으로', 'Earlier'), separatorBefore: answering.length > 0, ...moves(place.index - 1) },
+      { id: 'later', label: say('한 칸 뒤로', 'Later'), ...moves(place.index + 1) },
     ] : []),
     ...(service.undecided || !canOrder(service) ? [] : [{
       id: 'aside',

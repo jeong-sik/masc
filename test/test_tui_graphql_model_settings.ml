@@ -193,7 +193,8 @@ let test_jobs_and_image_seats_are_read () =
      | _ -> false);
   check bool "a model reads images, and MASC finds the one that makes them" true
     (match settings.media with
-     | [ { seat = Reads_images; step = Some _ }; { seat = Makes_images; step = None } ] -> true
+     | [ { seat = Reads_images; step = Some _; _ }; { seat = Makes_images; step = None; _ } ] ->
+       true
      | _ -> false)
 
 (* What the server makes of the changes the screen sends. *)

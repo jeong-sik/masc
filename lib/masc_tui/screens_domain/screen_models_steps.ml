@@ -148,12 +148,14 @@ let numbered turn index =
   in
   T.number ink number_width (string_of_int (index + 1))
 
+let turn_at step (at : position) =
+  if Models_standing.is_unsure (Some step) ~runtime_id:at.runtime_id then Tries_again
+  else Answers
+
 let steps view columns owner ~(answers_now : position option) ~is_awaited steps =
   let turn index step =
     match answers_now with
-    | Some at when Int.equal at.step index && (is_awaited || index > 0) ->
-        if Models_standing.is_unsure (Some step) ~runtime_id:at.runtime_id then Tries_again
-        else Answers
+    | Some at when Int.equal at.step index && (is_awaited || index > 0) -> turn_at step at
     | Some _ | None -> Waits
   in
   List.concat
@@ -165,5 +167,6 @@ let steps view columns owner ~(answers_now : position option) ~is_awaited steps 
          step_line view columns row ~number ~turn step)
        steps)
 
-let alone view columns row step =
-  step_line view columns row ~number:(T.gap number_width) ~turn:Waits step
+let alone view columns row ~answers_now step =
+  let turn = Option.fold ~none:Waits ~some:(turn_at step) answers_now in
+  step_line view columns row ~number:(T.gap number_width) ~turn step

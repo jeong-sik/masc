@@ -57,6 +57,7 @@ type job =
 type seat =
   { seat : Runtime_schema.media_seat
   ; step : step option
+  ; answers_now : position option
   }
 
 type place =
@@ -500,15 +501,21 @@ let without_uncalled runtime_id (step : step) =
   { step with calls = List.filter is_shown step.calls }
 ;;
 
-let seat_views ~step_of (media : Runtime_schema.media_overrides) =
+let seat_views ~now ~step_of readings (media : Runtime_schema.media_overrides) =
   List.map
     (fun seat ->
-       { seat
-       ; step =
-           Runtime_schema.step_of_seat media seat
-           |> Option.map (step_of ~place:(Runtime_schema.Seat seat) 0)
-           |> Option.map (without_uncalled (Runtime_schema.runtime_of_seat media seat))
-       })
+       let step =
+         Runtime_schema.step_of_seat media seat
+         |> Option.map (step_of ~place:(Runtime_schema.Seat seat) 0)
+         |> Option.map (without_uncalled (Runtime_schema.runtime_of_seat media seat))
+       in
+       let answers_now, (_ : float option) =
+         Option.to_list step
+         |> List.filter (fun ({ refusal; _ } : step) -> Option.is_none refusal)
+         |> positions_of
+         |> answer_of ~now readings ~walk:(fun ~now:(_ : float) ids -> ids)
+       in
+       { seat; step; answers_now })
     Runtime_schema.all_of_media_seat
 ;;
 
@@ -750,6 +757,6 @@ let load ~now ~(config : Workspace.config) =
                 ~readings
                 ~positions)
     ; jobs = job_views ~now ~step_of readings settings
-    ; media = seat_views ~step_of settings.media
+    ; media = seat_views ~now ~step_of readings settings.media
     }
 ;;

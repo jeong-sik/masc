@@ -35,7 +35,7 @@ export function Body({ linkedJob }: {
   const [replaces, setReplaces] = useState(false)
   return html`
     <${Head} focusKept=${headKept}>
-      ${mayChange && html`<p className="mdl-hint">${say('바꾸면 바로 저장하고, 다음 턴부터 씁니다.', 'A change is saved at once and used from the next turn.')}</p>`}
+      ${mayChange && html`<p className="mdl-hint">${say('바꾼 것은 다음 턴부터 씁니다.', 'A change is used from the next turn.')}</p>`}
       <${Headline} />
       ${mayChange && html`
         <div className="mdl-head-acts" onKeyDown=${preventRepeatedEnter}>

@@ -1,7 +1,7 @@
 /**
  * What MASC itself calls models for, besides the answers of the Keepers: its internal jobs, and the two that deal
- * with images. A job nobody chose a model for goes by the default order. Those that ask nothing of a person are folded
- * away.
+ * with images. A job nobody chose a model for goes by the default order. Those somebody does now, and those that are off,
+ * are folded away.
  */
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
@@ -12,9 +12,9 @@ import { ShellIcon } from '../../shell/icons'
 import { Chain, StepRefusal } from './chain'
 import type { Edit } from './edit'
 import { InlineField } from './inline-field'
-import { isUndone, JobGap, stuckWords } from './job-gap'
+import { isAway, isUndone, isVacant, JobGap, stuckWords, waitsForAnOrder } from './job-gap'
 import { setJob, setSeat, type JobSetting } from './job-edits'
-import { ownSteps, seatName, type ModelJob, type ModelMediaSeat } from './model-types'
+import { callAt, ownSteps, seatName, type ModelJob, type ModelMediaSeat } from './model-types'
 import { useModels } from './models-view'
 import { lengthNote, readLength, type Reading } from './readings'
 import type { Spot } from './parts'
@@ -23,7 +23,7 @@ import type { Save } from './saving'
 import { StepChip } from './step-chip'
 import { draftOf, type StepDraft } from './step-draft'
 import { Misfit, StepEditor } from './step-editor'
-import { counted, jobWords, say, seatKindWords, seatWords, tokenText, tokenWords } from './words'
+import { addonOf, counted, jobWords, say, seatKindWords, seatWords, tokenText, tokenWords } from './words'
 
 /** Gives the focus back to the button that opened something, once that is closed. */
 function useFocusBack(isOpen: boolean): (element: HTMLElement | null) => void {
@@ -92,7 +92,7 @@ function JobRow({ job, stuck, isFolded, isLinked }: {
   const register = useFocusBack(chooses)
   const words = jobWords(job.name)
   return html`
-    <li ref=${row} className="mdl-job" data-testid="models-job" hidden=${isFolded} data-off=${job.enabled ? undefined : 'true'}>
+    <li ref=${row} className="mdl-job" data-testid="models-job" data-undone=${isUndone(job) || undefined} hidden=${isFolded} data-off=${job.enabled ? undefined : 'true'}>
       <div>
         <h3>${resolveCopy(words.name)}</h3>
         ${words.about && html`<p className="mdl-hint">${resolveCopy(words.about)}</p>`}
@@ -100,7 +100,7 @@ function JobRow({ job, stuck, isFolded, isLinked }: {
       <div className="mdl-job-body">
         ${!job.enabled && html`<p className="mdl-hint">${say('꺼 두었습니다.', 'Turned off.')}</p>`}
         ${ownSteps(job).length > 0 || chooses
-          ? html`<${Chain} chain=${{ kind: 'job', name: job.name }} answersNow=${job.answersNow} isAwaited=${false} startsOpen=${chooses} onClosed=${() => setChooses(false)} />`
+          ? html`<${Chain} chain=${{ kind: 'job', name: job.name }} answersNow=${job.answersNow} isAwaited=${true} startsOpen=${chooses} onClosed=${() => setChooses(false)} />`
           : job.enabled && html`<${JobGap} job=${job} writes=${writes} onChoose=${() => setChooses(true)} onLength=${() => setWrites(!writes)} register=${register} />`}
         ${stuck !== null && html`<p className="mdl-stuck">${stuck}</p>`}
         ${writes && html`<${AnswerLength} job=${job} onClose=${() => setWrites(false)} />`}
@@ -120,7 +120,8 @@ function JobRow({ job, stuck, isFolded, isLinked }: {
   `
 }
 
-function SeatRow({ media: { seat: kind, step }, isFolded }: { readonly media: ModelMediaSeat; readonly isFolded: boolean }) {
+function SeatRow({ media, isFolded }: { readonly media: ModelMediaSeat; readonly isFolded: boolean }) {
+  const { seat: kind, step, answersNow } = media
   const { stored, mayChange, canChange } = useModels()
   /** The step as it was when the editor was opened, `was: null` for a seat that had none. */
   const [open, setOpen] = useState<{ readonly was: StepDraft | null } | null>(null)
@@ -132,7 +133,7 @@ function SeatRow({ media: { seat: kind, step }, isFolded }: { readonly media: Mo
   const close = () => setOpen(null)
   const toggle = seat === null ? undefined : () => setOpen(open === null ? { was: step ? draftOf(stored, step) : null } : null)
   return html`
-    <li className="mdl-job" data-testid="models-seat" hidden=${isFolded}>
+    <li className="mdl-job" data-testid="models-seat" data-undone=${isVacant(media) || undefined} hidden=${isFolded}>
       <div>
         <h3>${name}</h3>
         ${words.about && html`<p className="mdl-hint">${resolveCopy(words.about)}</p>`}
@@ -141,7 +142,7 @@ function SeatRow({ media: { seat: kind, step }, isFolded }: { readonly media: Mo
         <ol className="mdl-chain" aria-label=${name}>
           ${step
             ? html`<li><${StepChip}
-                step=${step} place=${null} answering=${null} isOpen=${open !== null} onOpen=${toggle} register=${register}
+                step=${step} place=${null} answering=${callAt([step], answersNow) ?? null} isOpen=${open !== null} onOpen=${toggle} register=${register}
               /></li>`
             : html`<li className="mdl-unset">
                 <span className="mdl-hint">${say('정하지 않아 MASC가 고릅니다.', 'Not set, so MASC picks one.')}</span>
@@ -157,6 +158,7 @@ function SeatRow({ media: { seat: kind, step }, isFolded }: { readonly media: Mo
               </li>`}
         </ol>
         ${step && open === null && html`<${StepRefusal} step=${step} number=${null} />`}
+        ${seat === 'makes_images' && isAway(media) && stored.running && html`<p className="mdl-hint">${say('지금은 MASC가 그림을 만들 수 있는 다른 모델을 찾습니다.', 'For now MASC looks for another model that makes images.')}</p>`}
         ${mayChange && open && seat !== null && html`
           <${StepEditor}
             label=${name} first=${open.was ? [open.was] : []} many=${false}
@@ -185,6 +187,8 @@ const wantsModel = (job: ModelJob): boolean =>
 /** A row of the list, and whether a person has something to do or to know there. */
 interface Row {
   readonly spot: Spot
+  /** What it is told by while it is folded away. The jobs of an Add-on share its name. */
+  readonly name: string
   readonly asks: boolean
   readonly draw: (isFolded: boolean) => ReactNode
 }
@@ -199,8 +203,7 @@ export function Jobs({ linked }: {
   /** The rows that asked for a person since the screen was opened. What was put right does not go away under their hands. */
   const [asked, setAsked] = useState<ReadonlySet<Spot>>(new Set())
   if (shown.jobs.length === 0 && shown.media.length === 0) return null
-  // Before the first order nothing is to be done about these here: it brings them their models.
-  const idle = stored.orders.length === 0 ? stored.jobs.filter((job) => job.enabled && job.steps.length === 0) : []
+  const idle = stored.jobs.filter((job) => waitsForAnOrder(stored, job))
   const jobs = shown.jobs.filter((job) => !idle.some(({ name }) => name === job.name))
   const rows: readonly Row[] = [
     ...jobs.map((job): Row => {
@@ -209,6 +212,7 @@ export function Jobs({ linked }: {
       const isLinked = job.name === linked
       return {
         spot,
+        name: addonOf(job.name) ?? resolveCopy(jobWords(job.name).name),
         asks: isLinked || noteSpot === spot || wantsModel(job) || stored.jobs.some((entry) => entry.name === job.name && isUndone(entry)),
         draw: (isFolded) => html`<${JobRow} key=${spot} job=${job} stuck=${stuck} isFolded=${isFolded} isLinked=${isLinked} />`,
       }
@@ -218,7 +222,8 @@ export function Jobs({ linked }: {
       const name = seatName(media.seat)
       return {
         spot,
-        asks: Boolean(media.step?.refusal) || (name !== null && noteSpot === `seat ${name}`),
+        name: resolveCopy(seatKindWords(media.seat).name),
+        asks: stored.media.some((entry) => entry.seat === media.seat && isAway(entry)) || (name !== null && noteSpot === `seat ${name}`),
         draw: (isFolded) => html`<${SeatRow} key=${spot} media=${media} isFolded=${isFolded} />`,
       }
     }),
@@ -226,7 +231,8 @@ export function Jobs({ linked }: {
   const asking = rows.filter(({ asks, spot }) => asks && !asked.has(spot))
   if (asking.length > 0) setAsked(new Set([...asked, ...asking.map(({ spot }) => spot)]))
   const isQuiet = ({ asks, spot }: Row) => !asks && !asked.has(spot)
-  const quiet = rows.filter(isQuiet).length
+  const quiet = rows.filter(isQuiet)
+  const isAll = quiet.length === rows.length
   return html`
     <section className="mdl-jobs" aria-labelledby="mdl-jobs-title">
       <header className="mdl-section-head">
@@ -237,10 +243,14 @@ export function Jobs({ linked }: {
         `작업 ${idle.length}개는 모델이 없어 아직 돌지 않습니다. 모든 Keeper가 쓰는 순서를 만들면 그 순서를 따릅니다.`,
         `Without a model, ${counted(idle.length, 'job')} cannot run yet. Make an order for every Keeper, and it serves ${idle.length === 1 ? 'the job' : 'them'} too.`,
       )}</p>`}
-      <ul className="mdl-job-list" hidden=${!all && quiet === rows.length}>${rows.map((row) => row.draw(!all && isQuiet(row)))}</ul>
-      ${quiet > 0 && html`
+      <ul className="mdl-job-list" hidden=${!all && isAll}>${rows.map((row) => row.draw(!all && isQuiet(row)))}</ul>
+      ${quiet.length > 0 && html`
         <button type="button" className="mdl-fold" aria-expanded=${all ? 'true' : 'false'} onClick=${() => setAll(!all)}>
-          ${all ? say('손댈 것이 없는 작업 접기', 'Hide the jobs that need nothing') : say(`손댈 것이 없는 작업 ${quiet}개 보기`, `Show ${counted(quiet, 'job')} that ${quiet === 1 ? 'needs' : 'need'} nothing`)}
+          ${all
+            ? isAll ? say('작업 접기', 'Hide the jobs') : say('다른 작업 접기', 'Hide the other jobs')
+            : isAll ? say(`작업 ${quiet.length}개 보기`, `Show ${counted(quiet.length, 'job')}`)
+              : say(`다른 작업 ${quiet.length}개 보기`, `Show ${counted(quiet.length, 'other job')}`)}
+          ${!all && html`<span className="mdl-fold-names">${[...new Set(quiet.map(({ name }) => name))].join(', ')}</span>`}
         </button>
       `}
     </section>

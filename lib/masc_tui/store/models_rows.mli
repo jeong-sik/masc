@@ -25,7 +25,7 @@ type t =
   | Job of string
   | Follows_default of string
       (** Under the name of a job, in place of steps of its own. *)
-  | Quiet_jobs  (** Folds and unfolds the jobs that ask nothing of a person. *)
+  | Quiet_jobs  (** Folds and unfolds {!jobs.quiet}. *)
 
 val equal : t -> t -> bool
 
@@ -86,9 +86,17 @@ type jobs = {
           there is nothing else to do about them, so nobody can stand on them. *)
   asking : work list;
       (** On, and nobody does it now or the server goes past one of its steps. Where
-          the job itself does not say why, the default order or the headline does. *)
-  quiet : work list;  (** The rest. A person has nothing to do about them. *)
+          the job itself does not say why, the default order or the headline does.
+          A seat whose own model is away is here too. *)
+  quiet : work list;  (** The rest: somebody does them now, or they are off. *)
 }
+
+val is_away : media -> bool
+(** The model a person chose for the seat is not called now. *)
+
+val is_undone : work -> bool
+(** On, and nobody does it now. Only the chosen model reads images. While the one that
+    makes them is away, MASC looks for another, so that seat is never said to be. *)
 
 val jobs : Wire_models.t -> jobs
 

@@ -192,7 +192,8 @@ let query =
       jobs { name required enabled maxOutputTokens followsDefault lacks resumesAt
         steps { refusal calls { account runtimeId } }
         answersNow { step account runtimeId } }
-      media { seat step { refusal calls { account runtimeId } } }
+      media { seat step { refusal calls { account runtimeId } }
+        answersNow { step account runtimeId } }
     } }|}
 ;;
 
@@ -1141,10 +1142,11 @@ let test_the_jobs_of_masc_and_of_its_add_ons () =
 ;;
 
 let test_the_media_seats () =
-  let seats reader =
+  let seats ?(is_spent = false) reader =
     with_settings
       ~text:(Printf.sprintf "%s\n[runtime.media]\nvision_reader = %s\n" settings_text reader)
     @@ fun ~config ~config_path:_ ->
+    if is_spent then spend ~resets_at:(Unix.gettimeofday () +. 3600.) first;
     settings config
     |> member "media"
     |> to_list
@@ -1156,18 +1158,20 @@ let test_the_media_seats () =
           Some
             ( step |> member "calls" |> to_list
               |> List.map (fun call -> call |> member "runtimeId" |> to_string)
-            , step |> member "refusal" = `Null ) ))
+            , seat |> member "answersNow" |> to_option (fun at -> at |> member "runtimeId" |> to_string) ) ))
   in
-  let seat = pair string (option (pair (list string) bool)) in
-  check (list seat) "one calls a model nobody says reads images, and MASC chooses for the other"
-    [ "READS_IMAGES", Some ([ own ], false); "MAKES_IMAGES", None ]
+  let seat = pair string (option (pair (list string) (option string))) in
+  check (list seat) "nobody says that this model reads images, and MASC chooses for the other seat"
+    [ "READS_IMAGES", Some ([ own ], None); "MAKES_IMAGES", None ]
     (seats {|{ service = "own", model = "big/model:1", temperature = 0.5 }|});
+  let opus = {|{ service = "claude-code", model = "claude-opus-5-6", effort = "high" }|} in
+  let calls = [ first; "resting.claude-opus-5-6-high" ] in
   check (list seat) "the first account that is on is called, and no other"
-    [ ( "READS_IMAGES"
-      , Some ([ first; "resting.claude-opus-5-6-high" ], true) )
-    ; "MAKES_IMAGES", None
-    ]
-    (seats {|{ service = "claude-code", model = "claude-opus-5-6", effort = "high" }|})
+    [ "READS_IMAGES", Some (calls, Some first); "MAKES_IMAGES", None ]
+    (seats opus);
+  check (list seat) "nor while that one rests"
+    [ "READS_IMAGES", Some (calls, None); "MAKES_IMAGES", None ]
+    (seats ~is_spent:true opus)
 ;;
 
 let revision text =

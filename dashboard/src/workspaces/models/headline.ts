@@ -4,6 +4,7 @@ import { resolveCopy } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { readAgain } from './blocked'
 import { openConnect } from './connect/opening'
+import { isUndone, isVacant, waitsForAnOrder } from './job-gap'
 import { callAt, haltOf, isAwaited, isInUse, isStuck, ownSteps, walksAnOrder, type ModelAccount, type ModelService, type ModelSettings } from './model-types'
 import { useModels } from './models-view'
 import { askedOf, hasNoProgram, notHereWords, outlookOf, renewalOf, type Renewal } from './standing-words'
@@ -23,6 +24,12 @@ function showMisfit() {
   const step = document.querySelector<HTMLElement>('.mdl-step[data-misfit]:not([data-off] *)')
   step?.scrollIntoView({ block: 'center' })
   step?.focus({ preventScroll: true })
+}
+
+function showUndone() {
+  const row = document.querySelector<HTMLElement>('.mdl-job[data-undone]')
+  row?.scrollIntoView({ block: 'center' })
+  row?.querySelector('button')?.focus({ preventScroll: true })
 }
 
 interface WaitingAccount {
@@ -83,6 +90,9 @@ export function Headline() {
     const call = callAt(steps, answersNow)
     return answersNow && answersNow.step > 0 && call && outlookOf(call) === 'answers' && isAwaited(stored, name)
   }).length
+  const undone = halt === null
+    ? stored.jobs.filter((job) => isUndone(job) && !waitsForAnOrder(stored, job)).length + stored.media.filter(isVacant).length
+    : 0
   const waiting = waitingAccounts(stored)
   const misfits = countMisfits(stored)
   const absent = stored.services.flatMap(({ name: service, label, accounts }) => {
@@ -124,6 +134,10 @@ export function Headline() {
         `순서 ${passedOn}개는 앞 모델이 답하지 못해 다음 모델이 답합니다.`,
         `In ${counted(passedOn, 'order')} the first model cannot answer, so a later one does.`,
       )}</span>`}
+      ${undone > 0 && html`<button type="button" className="mdl-link" onClick=${showUndone}>${say(
+        `내부 작업 ${undone}개는 지금 돌지 않습니다.`,
+        `${counted(undone, 'internal job')} cannot run right now.`,
+      )}</button>`}
       ${firstAbsent && html`<button type="button" className="mdl-link" disabled=${!mayChange} onClick=${() => openConnect(firstAbsent.service, firstAbsent.account)}>${absent.length === 1
         ? resolveCopy(notHereWords(firstAbsent.label))
         : say(`모델 프로그램 ${absent.length}개가 이 컴퓨터에 없습니다`, `${absent.length} model programs are not on this computer`)}.</button>`}

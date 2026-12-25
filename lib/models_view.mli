@@ -90,6 +90,10 @@ type job =
 type seat =
   { seat : Runtime_schema.media_seat
   ; step : step option  (** [None] when the file leaves the choice to MASC. *)
+  ; answers_now : position option
+    (** The one call of [step], when it is answered now. [None] too while there is no
+        [step]. When nobody answers it, nobody reads images, but MASC goes on to
+        another model that makes them. *)
   }
 
 type place =

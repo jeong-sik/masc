@@ -171,7 +171,11 @@ type job = {
 }
 
 type media_seat = Reads_images | Makes_images
-type media = { seat : media_seat; step : step option }
+type media = {
+  seat : media_seat;
+  step : step option;
+  answers_now : position option;
+}
 
 type t = {
   revision : string;

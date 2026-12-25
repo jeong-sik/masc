@@ -2,7 +2,7 @@
 
 import { html } from '../../lib/html'
 import { resolveCopy, type BilingualCopy } from '../../lib/copy'
-import { orderNamed, type ModelJob, type ModelSettings } from './model-types'
+import { orderNamed, type ModelJob, type ModelMediaSeat, type ModelSettings } from './model-types'
 import { useModels } from './models-view'
 import { clockWords, jobWords, say } from './words'
 
@@ -48,6 +48,16 @@ function lackOf({ followsDefault, lacks }: ModelJob): Gap | null {
 
 /** Whether nobody does a job now that is on. Where its row does not say why, the card of the default order or the headline does. */
 export const isUndone = ({ enabled, lacks, answersNow }: ModelJob): boolean => enabled && (Boolean(lacks) || !answersNow)
+
+/** Whether the model a person chose for a seat is not called now. MASC finds one for a seat that has none. */
+export const isAway = ({ step, answersNow }: ModelMediaSeat): boolean => Boolean(step) && !answersNow
+
+/** Whether nobody fills a seat now. Only the chosen model reads images; while the one that makes them is away, MASC looks for another. */
+export const isVacant = (media: ModelMediaSeat): boolean => media.seat === 'READS_IMAGES' && isAway(media)
+
+/** Before the first order nothing is to be done about a job without a model: the order brings it one. */
+export const waitsForAnOrder = ({ orders }: ModelSettings, { enabled, steps }: ModelJob): boolean =>
+  orders.length === 0 && enabled && steps.length === 0
 
 /**
  * Why nobody does a job now that is on: it lacks something, or an account comes

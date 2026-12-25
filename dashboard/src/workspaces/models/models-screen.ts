@@ -161,6 +161,10 @@ export const modelsScreenQueryNode = graphql`
         step {
           ...modelsScreenStep_step @relay(mask: false)
         }
+        answersNow {
+          step
+          account
+        }
       }
     }
   }

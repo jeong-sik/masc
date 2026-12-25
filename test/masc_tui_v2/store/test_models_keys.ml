@@ -259,7 +259,7 @@ let test_a_job_waits_for_an_order () =
   Alcotest.(check bool) "a limit is not asked for while the server would refuse it" false
     (opens_something memory)
 
-let test_a_job_that_needs_nothing_is_folded () =
+let test_a_job_somebody_does_is_folded () =
   let stuck = "librarian_exact" and passed_over = "verifier_exact" in
   let change (j : job) =
     match j.steps with
@@ -293,7 +293,29 @@ let test_a_job_that_needs_nothing_is_folded () =
   Alcotest.(check (list string)) "nor is one folded when its order does not answer either" on_now
     (in_sight { Fixture.settings with jobs; orders });
   Alcotest.(check (list string)) "or while the server runs no settings" on_now
-    (in_sight { Fixture.settings with jobs; file = Rejected "no such effort" })
+    (in_sight { Fixture.settings with jobs; file = Rejected "no such effort" });
+  let with_seat seat ~answered =
+    let of_reader (m : media) =
+      { m with seat; answers_now = (if answered then m.answers_now else None) }
+    in
+    let chosen = List.filter (fun (m : media) -> Option.is_some m.step) Fixture.settings.media in
+    { Fixture.settings with media = List.map of_reader chosen }
+  in
+  let seat_in_sight seat ~answered =
+    let is_seat (row : Models_rows.t) =
+      match row with Step { owner = In_seat _; _ } -> true | _ -> false
+    in
+    List.exists is_seat (Models_store.rows (opened (with_seat seat ~answered)))
+  in
+  Alcotest.(check (list bool)) "nor a seat for images whose own model is away"
+    [ true; true; false; false ]
+    [
+      seat_in_sight Reads_images ~answered:false; seat_in_sight Makes_images ~answered:false;
+      seat_in_sight Reads_images ~answered:true; seat_in_sight Makes_images ~answered:true;
+    ];
+  let said seat = List.length (Models_headline.everybody (with_seat seat ~answered:false)) in
+  Alcotest.(check int) "another model makes the images meanwhile, and nobody else reads them"
+    (said Makes_images + 1) (said Reads_images)
 
 let test_down_reaches_every_line () =
   let store = opened Fixture.settings in
@@ -436,6 +458,6 @@ let () =
           case "a question over the list" test_a_question_is_about_the_line_it_was_asked_of;
           case "a menu item that is gone" test_a_menu_item_that_is_gone;
           case "a job before its order" test_a_job_waits_for_an_order;
-          case "a job that needs nothing" test_a_job_that_needs_nothing_is_folded;
+          case "a job somebody does" test_a_job_somebody_does_is_folded;
         ] );
     ]

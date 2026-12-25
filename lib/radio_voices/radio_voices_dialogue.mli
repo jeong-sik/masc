@@ -9,7 +9,8 @@ type line = {
 
 type connect = url:string -> (line -> (string, string) result) -> (string, string) result
 (** Opens a connection, and closes it when the function is done. An [Error] when
-    it does not open or breaks. *)
+    it does not open or breaks. What is sent holds the key and the words, so it
+    must not be logged. *)
 
 val address : string
 

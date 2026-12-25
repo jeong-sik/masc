@@ -22,7 +22,7 @@ type care =
 
 val in_a_folder : (string -> ('a, string) result) -> ('a, string) result
 (** For files that a program writes. Only this user can look into the folder, and
-    it is gone when the function is done. *)
+    it is gone when the function is done or cancelled. *)
 
 val make :
   Eio_unix.Stdenv.base -> ffmpeg:string option -> seconds:float -> timing -> care -> sound -> (string, string) result

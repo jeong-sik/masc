@@ -57,4 +57,8 @@ type failure = {
 
 val read : t -> limits -> plan -> line -> wanted:(unit -> bool) -> outcome * failure list
 (** Also says who had no voice for it. The same line is only read once: its
-    recording is used again as long as it is in the folder. *)
+    recording is used again as long as it is in the folder.
+
+    [wanted] is asked before each voice. The plan is not read again in between,
+    so [wanted] must also say no once the settings that the plan came from have
+    changed or cannot be read. *)

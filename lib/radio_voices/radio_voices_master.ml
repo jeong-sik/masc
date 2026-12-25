@@ -17,12 +17,17 @@ type care = Refuse | Convert | Play_as_it_is
 let smallest_sound = 64
 let smallest_recording = 129
 
+let forget folder = try Fs_compat.remove_tree folder with Sys_error _ | Unix.Unix_error _ -> ()
+
+(* What a switch does at its end is done for a cancelled fiber too, where
+   [Fun.protect] would not get a thread to delete the folder. *)
 let in_a_folder act =
-  match Filename.temp_dir "masc-voice-" "" with
-  | exception Sys_error reason -> Error reason
-  | folder ->
-    let forget () = try Fs_compat.remove_tree folder with Sys_error _ -> () in
-    Fun.protect ~finally:forget (fun () -> act folder)
+  Eio.Switch.run (fun sw ->
+    match Filename.temp_dir "masc-voice-" "" with
+    | exception Sys_error reason -> Error reason
+    | folder ->
+      Eio.Switch.on_release sw (fun () -> forget folder);
+      act folder)
 
 let ffmpeg_makes env ffmpeg ~seconds timing care ~ending bytes =
   in_a_folder (fun folder ->

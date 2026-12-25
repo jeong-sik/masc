@@ -167,6 +167,7 @@ module Effect : sig
     | Manage_machine_shared
     | Admin_disable_block
     | Read_audit_metadata
+  [@@deriving enumerate]
 
   (** The label of an effect, such as [read_state]. A scoped PAT record holds
       it on disk (plan C4-1b), so renaming one orphans every record written

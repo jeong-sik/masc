@@ -50,6 +50,8 @@ const MEMBERS_FIXTURE = {
 }
 
 const PERMISSION_SETS_FIXTURE = {
+  member_permissions: ['CanReadState', 'CanAddTask'],
+  effects: ['read_state', 'use_tool'],
   permission_sets: [
     {
       permission_set_id: 'ps-ro',

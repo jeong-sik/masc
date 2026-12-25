@@ -4,7 +4,7 @@
 (** What the permission set Admin routes answer
     (RFC a-person-is-narrowed-inside-their-role, L2):
     - [GET /api/v1/auth/permission-sets] lists existing permission sets and
-      their holders;
+      their holders, and the names a set can be made of;
     - [POST /api/v1/auth/permission-sets] creates a permission set;
     - [PUT /api/v1/auth/permission-sets/<id>] revises an existing permission
       set;
@@ -37,8 +37,12 @@
     [<path>/<permission_set_id>]. *)
 val path : string
 
-(** [GET /api/v1/auth/permission-sets]. A 200 [{"permission_sets": [...]}],
-    one object per existing permission set in the order of the ids. Each entry
+(** [GET /api/v1/auth/permission-sets]. A 200
+    [{"permission_sets": [...], "member_permissions": [...], "effects": [...]}].
+    [member_permissions] is every permission the Member role holds and
+    [effects] is every effect a scope can name, both as the labels {!create}
+    takes and [effects] in the ascending order it asks for. [permission_sets]
+    has one object per existing permission set in the order of the ids. Each entry
     carries [permission_set_id], [name], [permissions] (canonical
     {!Masc_domain.permission_to_string} labels), [scope]
     ([{"runtimes": ..., "allowed_effects": ...}]), [holders] (the user ids of

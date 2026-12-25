@@ -565,6 +565,41 @@ let non_admins_and_bad_requests_are_refused () =
     check "attach invalid set id" (Ps.attach_member t.routes (request admin) ~user_id:member_str ~body:{|{"permission_set_id":".."}|}) 400)
 ;;
 
+let every_name_the_list_offers_can_be_saved () =
+  with_installation (fun t ->
+    let admin = Some t.admin in
+    let answer = Ps.list t.routes (read admin) in
+    let offered key =
+      match member key answer with
+      | Some (`List (_ :: _ as names)) -> names
+      | Some _ | None -> Alcotest.failf "no %s in %S" key answer.body
+    in
+    let permissions = offered "member_permissions" in
+    let effects = offered "effects" in
+    Alcotest.(check bool)
+      "a permission only an Admin holds is not offered"
+      false
+      (List.mem (`String (Masc_domain.permission_to_string Masc_domain.CanAdmin)) permissions);
+    let scope = `Assoc [ "runtimes", `String "all"; "allowed_effects", `List effects ] in
+    let body =
+      Yojson.Safe.to_string
+        (`Assoc
+            [ "name", `String "everything"; "permissions", `List permissions; "scope", scope ])
+    in
+    let id = created (Ps.create t.routes (request admin) ~body) in
+    match List.assoc_opt id (listed (Ps.list t.routes (read admin))) with
+    | None -> Alcotest.fail "created set not listed"
+    | Some fields ->
+      Alcotest.(check (option json_testable))
+        "every offered permission is kept"
+        (Some (`List permissions))
+        (List.assoc_opt "permissions" fields);
+      Alcotest.(check (option json_testable))
+        "every offered effect is kept"
+        (Some scope)
+        (List.assoc_opt "scope" fields))
+;;
+
 let () =
   Alcotest.run
     "login_permission_set_routes"
@@ -573,6 +608,10 @@ let () =
             "an Admin creates, lists, revises, and deletes"
             `Quick
             an_admin_creates_lists_revises_and_deletes
+        ; Alcotest.test_case
+            "every name the list offers can be saved"
+            `Quick
+            every_name_the_list_offers_can_be_saved
         ; Alcotest.test_case
             "an Admin attaches, detaches, and respects holders and roles"
             `Quick

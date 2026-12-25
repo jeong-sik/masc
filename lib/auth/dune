@@ -34,7 +34,7 @@
   masc.tool_types
   time_compat)
  (preprocess
-  (pps ppx_deriving.show ppx_deriving.eq)))
+  (pps ppx_deriving.show ppx_deriving.eq ppx_enumerate)))
 
 ; account_base.css and account_page.css are the sheet's only copy, the base
 ; first. The binary carries the two as one string, so a page sends the sheet

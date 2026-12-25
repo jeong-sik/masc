@@ -2,14 +2,11 @@ module Cur = Keeper_memory_os_current
 module Types = Keeper_memory_os_types
 module Events = Keeper_memory_os_events
 
-type diff_scope =
-  | Scope_world
-  | Scope_keeper of string
-
 type diff_window =
   | Window_24h
   | Window_7d
   | Window_30d
+[@@deriving enumerate]
 
 type diff_range =
   | Range_window of diff_window
@@ -18,116 +15,10 @@ type diff_range =
       ; to_rev : int option
       }
 
-type retrieval_heat =
-  | Heat_hot
-  | Heat_warm
-  | Heat_cold
-  | Heat_never
-
-let retrieval_heat_to_string = function
-  | Heat_hot -> "hot"
-  | Heat_warm -> "warm"
-  | Heat_cold -> "cold"
-  | Heat_never -> "never_retrieved"
-;;
-
 let window_seconds = function
   | Window_24h -> Masc_time_constants.day
   | Window_7d -> 7.0 *. Masc_time_constants.day
   | Window_30d -> 30.0 *. Masc_time_constants.day
-;;
-
-let window_to_string = function
-  | Window_24h -> "24h"
-  | Window_7d -> "7d"
-  | Window_30d -> "30d"
-;;
-
-let window_of_string raw =
-  match String.lowercase_ascii (String.trim raw) with
-  | "24h" -> Some Window_24h
-  | "7d" -> Some Window_7d
-  | "30d" -> Some Window_30d
-  | _ -> None
-;;
-
-let classify_retrieval_heat ~now ~retrieved_count ~last_retrieved_at =
-  if retrieved_count <= 0
-  then Heat_never
-  else (
-    let age_sec =
-      match last_retrieved_at with
-      | Some ts -> Float.max 0.0 (now -. ts)
-      | None -> Float.infinity
-    in
-    if Float.compare age_sec Masc_time_constants.day <= 0 || retrieved_count >= 5
-    then Heat_hot
-    else if Float.compare age_sec (7.0 *. Masc_time_constants.day) <= 0
-            || retrieved_count >= 2
-    then Heat_warm
-    else Heat_cold)
-;;
-
-let parse_diff_query ~scope ~keeper ~window ~from_rev ~to_rev =
-  let open Result.Syntax in
-  let* parsed_scope =
-    match String_util.option_trim scope, String_util.option_trim keeper with
-    | None, None -> Error ("scope", "scope parameter is required (world or keeper name)")
-    | Some "world", None -> Ok Scope_world
-    | Some "world", Some _ ->
-      Error ("keeper", "keeper parameter is not valid when scope=world")
-    | Some "keeper", Some k ->
-      if Keeper_config.validate_name k
-      then Ok (Scope_keeper k)
-      else Error ("keeper", Printf.sprintf "invalid keeper name %S" k)
-    | Some "keeper", None ->
-      Error ("keeper", "keeper parameter is required when scope=keeper")
-    | Some raw, None ->
-      if Keeper_config.validate_name raw
-      then Ok (Scope_keeper raw)
-      else Error ("scope", Printf.sprintf "invalid scope %S" raw)
-    | Some _, Some _ ->
-      Error ("scope", "use either scope=<keeper> or scope=keeper&keeper=<keeper>")
-    | None, Some k ->
-      if Keeper_config.validate_name k
-      then Ok (Scope_keeper k)
-      else Error ("keeper", Printf.sprintf "invalid keeper name %S" k)
-  in
-  let* parsed_range =
-    match String_util.option_trim window, String_util.option_trim from_rev, String_util.option_trim to_rev with
-    | None, None, None -> Ok (Range_window Window_24h)
-    | Some w, None, None ->
-      (match window_of_string w with
-       | Some win -> Ok (Range_window win)
-       | None ->
-         Error
-           ("window", Printf.sprintf "invalid window %S; expected 24h, 7d, or 30d" w))
-    | Some _, (Some _ | None), Some _ | Some _, Some _, None ->
-      Error ("window", "cannot combine window with from_rev/to_rev")
-    | None, None, Some _ ->
-      Error ("from_rev", "from_rev is required when to_rev is specified")
-    | None, Some raw_from, raw_to_opt ->
-      (match int_of_string_opt raw_from with
-       | None -> Error ("from_rev", "from_rev must be a non-negative integer")
-       | Some from_v when from_v < 0 ->
-         Error ("from_rev", "from_rev must be a non-negative integer")
-       | Some from_v ->
-         (match raw_to_opt with
-          | None -> Ok (Range_revs { from_rev = from_v; to_rev = None })
-          | Some raw_to ->
-            (match int_of_string_opt raw_to with
-             | None -> Error ("to_rev", "to_rev must be a non-negative integer")
-             | Some to_v when to_v < from_v ->
-               Error ("to_rev", "to_rev must be greater than or equal to from_rev")
-             | Some to_v -> Ok (Range_revs { from_rev = from_v; to_rev = Some to_v }))))
-  in
-  Ok (parsed_scope, parsed_range)
-;;
-
-let rfc3339_of_unix ts =
-  match Ptime.of_float_s ts with
-  | Some p -> Ptime.to_rfc3339 ~tz_offset_s:0 p
-  | None -> ""
 ;;
 
 (* ------------------------------------------------------------------------- *)
@@ -159,7 +50,7 @@ module World_balance = struct
     | Claim_retracted _ -> Retract
     | Claim_updated _ -> Update
     | Private_change -> Hidden
-    | Shared_edge _ | Shared_index | Shared_digest -> Auxiliary
+    | Shared_edge _ | Shared_index -> Auxiliary
     | Missing_change_evidence -> Unresolved
   ;;
 
@@ -222,7 +113,7 @@ module World_balance = struct
               match (kind : Changes.shared_change) with
               | Private_change | Missing_change_evidence -> false
               | Claim_added _ | Claim_updated _ | Claim_retracted _
-              | Shared_edge _ | Shared_index | Shared_digest -> true
+              | Shared_edge _ | Shared_index -> true
             in
             partition e.seq lower e.recorded_at (pair :: selected) [] visible rest
     in
@@ -350,8 +241,6 @@ module World_balance = struct
     current, checked
   ;;
 end
-
-let world_balance_counts = World_balance.counts
 
 (* ------------------------------------------------------------------------- *)
 (* Keeper balance computation                                                *)
@@ -642,58 +531,28 @@ module Keeper_balance = struct
   ;;
 end
 
-let keeper_balance = Keeper_balance.keeper
-
 (* ------------------------------------------------------------------------- *)
-(* Retrieval heat + shared File_version_cache                                *)
+(* Retrieval heat                                                            *)
 (* ------------------------------------------------------------------------- *)
 
-type retrieval_heat_summary =
-  | Heat_complete of
-      { hot : int
-      ; warm : int
-      ; cold : int
-      ; never_retrieved : int
-      ; total_events : int
-      ; unreadable_event_lines : int
-      }
-  | Heat_incomplete of
-      { inventory_unavailable : bool
-      ; failed_event_sources : int
-      ; failed_snapshots : int
-      ; unreadable_event_lines : int
-      }
+type retrieval_heat =
+  | Heat_hot
+  | Heat_warm
+  | Heat_cold
+  | Heat_never
+[@@deriving enumerate]
 
-let retrieval_heat_summary_to_json = function
-  | Heat_complete { hot; warm; cold; never_retrieved; total_events; unreadable_event_lines } ->
-    `Assoc
-      [ "status", `String "complete"
-      ; "hot", `Int hot
-      ; "warm", `Int warm
-      ; "cold", `Int cold
-      ; "never_retrieved", `Int never_retrieved
-      ; "total_events", `Int total_events
-      ; "unreadable_event_lines", `Int unreadable_event_lines
-      ]
-  | Heat_incomplete
-      { inventory_unavailable
-      ; failed_event_sources
-      ; failed_snapshots
-      ; unreadable_event_lines
-      } ->
-    `Assoc
-      [ "status", `String "incomplete"
-      ; "inventory_unavailable", `Bool inventory_unavailable
-      ; "failed_event_sources", `Int failed_event_sources
-      ; "failed_snapshots", `Int failed_snapshots
-      ; "unreadable_event_lines", `Int unreadable_event_lines
-      ]
-;;
-
-type heat_stats =
-  { retrieved_count : int
-  ; last_retrieved_at : float option
+type fact_retrieval =
+  { count : int
   ; heat : retrieval_heat
+  }
+
+type heat_counts =
+  { hot : int
+  ; warm : int
+  ; cold : int
+  ; never_retrieved : int
+  ; total_events : int
   }
 
 type event_heat_table =
@@ -722,46 +581,56 @@ let read_event_heat_table ?(wanted = fun _ -> true) ~keepers_dir ~keeper_id () =
        { by_memory_id; total_events; unreadable_events }, tail)
 ;;
 
-let lookup_event_heat ~now table memory_id =
-  let retrieved_count, last_retrieved_at =
-    match Hashtbl.find_opt table.by_memory_id memory_id with
-    | None -> 0, None
-    | Some (count, last) -> count, Some last
-  in
-  let heat = classify_retrieval_heat ~now ~retrieved_count ~last_retrieved_at in
-  { retrieved_count; last_retrieved_at; heat }
+(* A log with a row that could not be read cannot say how often a fact was
+   retrieved. *)
+let whole_table (table : event_heat_table) =
+  if table.unreadable_events = 0
+  then Ok table
+  else
+    Error
+      (Printf.sprintf "%d rows of the retrieval log did not read" table.unreadable_events)
 ;;
 
-type heat_tally =
-  { hot : int
-  ; warm : int
-  ; cold : int
-  ; never : int
-  }
-
-let empty_heat_tally = { hot = 0; warm = 0; cold = 0; never = 0 }
-
-let count_heat ~now table tally memory_id =
-  match (lookup_event_heat ~now table memory_id).heat with
-  | Heat_hot -> { tally with hot = tally.hot + 1 }
-  | Heat_warm -> { tally with warm = tally.warm + 1 }
-  | Heat_cold -> { tally with cold = tally.cold + 1 }
-  | Heat_never -> { tally with never = tally.never + 1 }
+(* The reader sees that the heat is not known, and the log says why. *)
+let or_say_why ~keeper_id = function
+  | Ok known -> Some known
+  | Error detail ->
+    Log.Keeper.warn ~keeper_name:keeper_id "retrieval heat left out: %s" detail;
+    None
 ;;
 
-type event_heat =
-  | Complete_events of event_heat_table
-  | Unreadable_rows of int
-  | Unavailable_event_source
-
-let event_heat_of_read = function
-  | Ok ({ unreadable_events = 0; _ } as table) -> Complete_events table
-  | Ok { unreadable_events; _ } -> Unreadable_rows unreadable_events
-  | Error _ -> Unavailable_event_source
+let fact_retrieval ~now (table : event_heat_table) memory_id =
+  match Hashtbl.find_opt table.by_memory_id memory_id with
+  | None -> { count = 0; heat = Heat_never }
+  | Some (count, last) ->
+    let age_sec = Float.max 0.0 (now -. last) in
+    let heat =
+      if Float.compare age_sec Masc_time_constants.day <= 0 || count >= 5
+      then Heat_hot
+      else if Float.compare age_sec (7.0 *. Masc_time_constants.day) <= 0 || count >= 2
+      then Heat_warm
+      else Heat_cold
+    in
+    { count; heat }
 ;;
 
-(* Shared across REST and GraphQL so warm fleet heat reads reuse the same
-   decoded tables and fact-ID sets per Keeper. *)
+let no_heat = { hot = 0; warm = 0; cold = 0; never_retrieved = 0; total_events = 0 }
+
+(* [counts] and the facts of one more Keeper, whose events [table] holds. *)
+let count_heat ~now (table : event_heat_table) (counts : heat_counts) memory_ids =
+  List.fold_left
+    (fun (counts : heat_counts) memory_id ->
+       match (fact_retrieval ~now table memory_id).heat with
+       | Heat_hot -> { counts with hot = counts.hot + 1 }
+       | Heat_warm -> { counts with warm = counts.warm + 1 }
+       | Heat_cold -> { counts with cold = counts.cold + 1 }
+       | Heat_never -> { counts with never_retrieved = counts.never_retrieved + 1 })
+    { counts with total_events = counts.total_events + table.total_events }
+    memory_ids
+;;
+
+(* Kept between reads, so that a warm read of the fleet decodes only the files
+   that changed. *)
 let fleet_event_tables : event_heat_table File_version_cache.t = File_version_cache.create ()
 let fleet_current_ids : string list File_version_cache.t = File_version_cache.create ()
 
@@ -773,1024 +642,536 @@ let load_fleet_projection cache path ~decode =
 
 let fleet_event_table ~keepers_dir ~keeper_id =
   let path = Events.path_for_keepers_dir ~keepers_dir ~keeper_id in
+  (* An [Error] is not kept. A log whose last row is still being written is read
+     again. *)
   let decode () =
     match read_event_heat_table ~keepers_dir ~keeper_id () with
     | Ok (table, Events.Complete_rows) -> Ok table
-    | Ok (table, Events.Unterminated_row) -> Error (`Uncached table)
-    | Error error -> Error (`Read_failed error)
+    | Ok (table, Events.Unterminated_row) -> Error (Ok table)
+    | Error error -> Error (Error (Events.file_read_error_to_string error))
   in
   match load_fleet_projection fleet_event_tables path ~decode with
-  | Ok table | Error (`Uncached table) -> event_heat_of_read (Ok table)
-  | Error (`Read_failed _) -> Unavailable_event_source
+  | Ok table | Error (Ok table) -> whole_table table
+  | Error (Error detail) -> Error detail
+;;
+
+let fleet_current_memory_ids ~keepers_dir ~keeper_id =
+  load_fleet_projection
+    fleet_current_ids
+    (Cur.path_for_keepers_dir ~keepers_dir ~keeper_id)
+    ~decode:(fun () ->
+      Cur.read_for_keepers_dir ~keepers_dir ~keeper_id
+      |> Result.map (function
+           | None -> []
+           | Some (snapshot : Cur.t) -> List.map Types.memory_id snapshot.facts))
 ;;
 
 let fleet_retrieval_heat ~now ~reads_keeper ~keepers_dir =
+  let add counts keeper_id =
+    Option.bind counts (fun counts ->
+      let open Result.Syntax in
+      or_say_why ~keeper_id
+        (let* table = fleet_event_table ~keepers_dir ~keeper_id in
+         let+ memory_ids = fleet_current_memory_ids ~keepers_dir ~keeper_id in
+         count_heat ~now table counts memory_ids))
+  in
   match Cur.list_keeper_ids_with_suffix ~keepers_dir ~suffix:Cur.suffix with
-  | Error _ ->
-    Heat_incomplete
-      { inventory_unavailable = true
-      ; failed_event_sources = 0
-      ; failed_snapshots = 0
-      ; unreadable_event_lines = 0
-      }
-  | Ok keeper_ids ->
-    let tally = ref empty_heat_tally in
-    let total_events = ref 0 in
-    let unreadable_event_lines = ref 0 in
-    let failed_event_sources = ref 0 in
-    let failed_snapshots = ref 0 in
-    List.iter
-      (fun keeper_id ->
-         let heat = fleet_event_table ~keepers_dir ~keeper_id in
-         let current_path = Cur.path_for_keepers_dir ~keepers_dir ~keeper_id in
-         let current_ids =
-           load_fleet_projection fleet_current_ids current_path ~decode:(fun () ->
-             Cur.read_for_keepers_dir ~keepers_dir ~keeper_id
-             |> Result.map (function
-                  | None -> []
-                  | Some (snap : Cur.t) -> List.map Types.memory_id snap.facts))
-         in
-         (match current_ids with
-          | Ok _ -> ()
-          | Error _ -> incr failed_snapshots);
-         match heat with
-         | Complete_events table ->
-           total_events := !total_events + table.total_events;
-           (match current_ids with
-            | Ok ids -> tally := List.fold_left (count_heat ~now table) !tally ids
-            | Error _ -> ())
-         | Unreadable_rows count ->
-           unreadable_event_lines := !unreadable_event_lines + count
-         | Unavailable_event_source -> incr failed_event_sources)
-      (List.filter reads_keeper keeper_ids);
-    if !failed_event_sources = 0 && !failed_snapshots = 0 && !unreadable_event_lines = 0
-    then
-      Heat_complete
-        { hot = !tally.hot
-        ; warm = !tally.warm
-        ; cold = !tally.cold
-        ; never_retrieved = !tally.never
-        ; total_events = !total_events
-        ; unreadable_event_lines = 0
-        }
-    else
-      Heat_incomplete
-        { inventory_unavailable = false
-        ; failed_event_sources = !failed_event_sources
-        ; failed_snapshots = !failed_snapshots
-        ; unreadable_event_lines = !unreadable_event_lines
-        }
+  | Ok keeper_ids -> List.fold_left add (Some no_heat) (List.filter reads_keeper keeper_ids)
+  | Error detail ->
+    Log.Misc.warn "retrieval heat of every Keeper left out: %s" detail;
+    None
 ;;
 
 (* ------------------------------------------------------------------------- *)
-(* Typed diff projection                                                     *)
+(* What both diffs say of the range they cover                               *)
 (* ------------------------------------------------------------------------- *)
 
 type diff_range_view =
-  { window : diff_window option
-  ; end_total : int option
+  { end_total : int option
   ; from_rev : int option
   ; to_rev : int option
   ; from_unix : float option
   ; to_unix : float option
   }
 
-type world_diff_op =
-  | World_op_added
-  | World_op_updated
-  | World_op_retracted
-  | World_op_edge_added
-  | World_op_index_upserted
-  | World_op_digest_committed
+let window_bounds = function
+  | Librarian_history_window.Time (from_unix, to_unix) -> Some from_unix, Some to_unix
+  | Librarian_history_window.Revisions _ -> None, None
+;;
 
-type world_replacement_endpoint =
-  { fact_id : string
+(* ------------------------------------------------------------------------- *)
+(* World Memory                                                              *)
+(* ------------------------------------------------------------------------- *)
+
+type claim_change_kind =
+  | Added
+  | Updated
+  | Retracted
+[@@deriving enumerate]
+
+type world_claim_change =
+  { seq : int
+  ; recorded_at : float option
+  ; kind : claim_change_kind
+  ; fact_id : string
+  ; revision : int
+  ; actor : string
+  ; summary : string
   ; claim : string
+  ; previous_claim : string option
   }
 
-type world_replacement =
-  { predecessor : world_replacement_endpoint
-  ; successor : world_replacement_endpoint
-  }
-
-type world_revision =
-  { rev : int
-  ; batch_id : string
-  ; fact_id : string
-  ; recorded_at : string
-  ; op : world_diff_op
-  ; replacement : world_replacement option
-  }
-
-type world_change_entry =
+type world_added_edge =
   { seq : int
-  ; fact_id : string
-  ; claim_id : string
-  ; summary : string
-  ; recorded_at : string
-  ; claim_text : string
-  ; before_text : string option
-  ; author_keeper : string
-  ; ts : float option
-  ; batch_id : string
-  ; payload_json : string
-  ; current_revision : int
-  ; current_lifecycle : string
+  ; recorded_at : float option
+  ; from_fact_id : string
+  ; replacement : World_memory_changes.public_replacement option
   }
 
-type world_updated_entry =
+type world_updated_index =
   { seq : int
-  ; fact_id : string
-  ; claim_id : string
-  ; summary : string
-  ; recorded_at : string
-  ; claim_text : string
-  ; before_text : string option
-  ; author_keeper : string
-  ; ts : float option
-  ; after_json : string
-  ; current_revision : int
-  ; current_lifecycle : string
+  ; recorded_at : float option
+  ; target_id : string
   }
 
-type world_diff_counts =
-  { total_claims_now : int
-  ; added : int
-  ; updated : int
-  ; retracted : int
-  ; incomplete_batches : int
-  ; aborted_batches : int
-  }
-
-type world_diff_history =
-  { edge_changes : int
-  ; index_updates : int
-  ; digest_commits : int
-  ; missing_evidence : int
-  ; retained_from_seq : int option
-  }
+type world_change =
+  | World_claim of world_claim_change
+  | World_edge of world_added_edge
+  | World_index of world_updated_index
 
 type world_diff =
-  { source : string
-  ; observed_rev : int
+  { observed_rev : int
   ; range : diff_range_view
-  ; counts : world_diff_counts
-  ; history : world_diff_history
-  ; retrieval_heat : retrieval_heat_summary
-  ; revisions : world_revision list
-  ; added : world_change_entry list
-  ; updated : world_updated_entry list
-  ; retracted : world_change_entry list
-  ; unparseable_timestamps : int
+  ; total_claims_now : int
+  ; retrieval_heat : unit -> heat_counts option
+  ; missing_evidence : int
+  ; retained_from_seq : int option
+  ; changes : world_change list
   }
 
-type keeper_limit_cause =
-  | Cause_live_rows
-  | Cause_live_bytes
-  | Cause_archive_rows
-  | Cause_archive_bytes
-  | Cause_result_rows
-  | Cause_result_bytes
+(* [None] for a change that may not be shown. *)
+let world_change (event : World_memory_types.change_event)
+      (change : World_memory_changes.shared_change) =
+  let seq = event.seq in
+  let recorded_at =
+    Option.map (fun (_ : Ptime.t) -> event.recorded_at) (Ptime.of_float_s event.recorded_at)
+  in
+  let claim kind ~previous (current : World_memory_types.fact_version) =
+    Some
+      (World_claim
+         { seq
+         ; recorded_at
+         ; kind
+         ; fact_id = event.target_id
+         ; revision = current.version_revision
+         ; actor = event.actor
+         ; summary = event.summary
+         ; claim = current.version_text
+         ; previous_claim =
+             Option.map
+               (fun (version : World_memory_types.fact_version) -> version.version_text)
+               previous
+         })
+  in
+  match change with
+  | Claim_added current -> claim Added ~previous:None current
+  | Claim_updated { previous; current } -> claim Updated ~previous current
+  | Claim_retracted { previous; current } -> claim Retracted ~previous current
+  | Shared_edge replacement ->
+    Some (World_edge { seq; recorded_at; from_fact_id = event.target_id; replacement })
+  | Shared_index -> Some (World_index { seq; recorded_at; target_id = event.target_id })
+  | Private_change | Missing_change_evidence -> None
+;;
 
-type keeper_folded_history =
-  { through_seq : int
-  ; min_revision : int
-  ; max_revision : int
-  ; min_at : float
-  ; max_at : float
-  }
+let lacks_evidence : World_memory_changes.shared_change -> bool = function
+  | Missing_change_evidence -> true
+  | Claim_added _ | Claim_updated _ | Claim_retracted _
+  | Shared_edge _ | Shared_index | Private_change -> false
+;;
 
-type keeper_sequence_gap =
-  { first : int
-  ; last : int
-  }
+let read_world ?(now = Time_compat.now ()) ~reads_keeper ~config ~range () =
+  let module Changes = World_memory_changes in
+  let open Result.Syntax in
+  let base_path = config.Workspace.base_path in
+  let* () =
+    match World_memory_db.presence ~base_path with
+    | Present | Absent -> Ok ()
+    | Unreadable detail ->
+      Error
+        ("world memory db unavailable: " ^ World_memory_db.error_to_string (Db_unavailable detail))
+  in
+  let reads_fact = World_memory_types.fact_readable ~reads_keeper in
+  let* ({ Changes.changes; retained_from_seq; observed_rev; _ } as history) =
+    Changes.read_balance_snapshot ~reads_keeper ~base_path
+    |> Result.map_error (fun error ->
+         "world memory history unavailable: " ^ World_memory_db.error_to_string error)
+  in
+  let filter, from_rev, to_rev =
+    match range with
+    | Range_window window ->
+      Librarian_history_window.Time (now -. window_seconds window, now), None, observed_rev
+    | Range_revs { from_rev; to_rev } ->
+      let to_rev = Option.value to_rev ~default:observed_rev in
+      Librarian_history_window.Revisions (from_rev, to_rev), Some from_rev, to_rev
+  in
+  let from_unix, to_unix = window_bounds filter in
+  let in_range =
+    List.filter
+      (fun ((event : World_memory_types.change_event), _) ->
+         Librarian_history_window.includes filter ~at:event.recorded_at
+           ~revision:(Some event.seq))
+      changes
+  in
+  let total_claims_now, end_total = World_balance.counts ~reads_fact ~range:filter history in
+  Ok
+    { observed_rev
+    ; range = { end_total; from_rev; to_rev = Some to_rev; from_unix; to_unix }
+    ; total_claims_now
+    ; retrieval_heat =
+        (fun () ->
+          fleet_retrieval_heat ~now ~reads_keeper
+            ~keepers_dir:(Keeper_memory_writers.binding ~base_path).keepers_dir)
+    ; missing_evidence =
+        List.length (List.filter (fun (_, change) -> lacks_evidence change) in_range)
+    ; retained_from_seq
+    ; changes = List.filter_map (fun (event, change) -> world_change event change) in_range
+    }
+;;
 
-type keeper_coverage_status =
-  | Coverage_complete
-  | Coverage_partial
+(* ------------------------------------------------------------------------- *)
+(* One Keeper's Memory                                                       *)
+(* ------------------------------------------------------------------------- *)
 
-type keeper_diff_coverage =
-  { status : keeper_coverage_status
-  ; folded_detail : keeper_folded_history option
-  ; retention_applies : bool
-  ; input_limited : bool
-  ; output_limited : bool
-  ; limit_causes : keeper_limit_cause list
-  ; row_limit : int
-  ; byte_limit : int
+type limit_cause =
+  | Live_rows
+  | Live_bytes
+  | Archive_rows
+  | Archive_bytes
+  | Result_rows
+  | Result_bytes
+[@@deriving enumerate]
+
+type partial_history =
+  { folded_through_seq : int option
+  ; limit_causes : limit_cause list
+  ; archive_inconsistent : bool
   ; conflicting_sequences : int
-  ; unsequenced_in_window : int
-  ; unplaced_in_revision_range : int
-  ; missing_sequences : keeper_sequence_gap list
+  ; missing_sequences : Librarian_history_diff.gap list
+  ; unreadable_lines : int
+  ; unplaced_changes : int
+  ; unresolved_successors : int
   ; snapshot_ahead : bool
   ; snapshot_behind : bool
-  ; unreadable_lines : int
-  ; unresolved_successors : int
   }
 
-type keeper_diff_counts =
-  { total_facts_now : int
-  ; added : int
-  ; updated : int
-  ; retracted : int
-  ; invalidated : int
-  ; journal_failures_in_window : int
-  ; journal_quarantines_in_window : int
-  ; undecodable_journal_lines : int
+let nothing_missing =
+  { folded_through_seq = None
+  ; limit_causes = []
+  ; archive_inconsistent = false
+  ; conflicting_sequences = 0
+  ; missing_sequences = []
+  ; unreadable_lines = 0
+  ; unplaced_changes = 0
+  ; unresolved_successors = 0
+  ; snapshot_ahead = false
+  ; snapshot_behind = false
   }
+;;
 
-type keeper_diff_fact =
+type keeper_fact =
   { memory_id : string
   ; category : string
-  ; origin : string
-  ; text : string
-  ; first_seen_unix : float
-  ; last_seen_unix : float
-  ; retrieval_count : int option
-  ; last_retrieved_at_unix : float option
-  ; heat : retrieval_heat option
+  ; origin : Types.origin_kind
+  ; claim : string
+  ; first_seen : float
+  ; retrieval : fact_retrieval option
   }
 
-type keeper_diff_added =
-  { order : int
-  ; seq : int option
-  ; at_unix : float
-  ; added_at_rev : int option
-  ; fact : keeper_diff_fact
-  }
-
-type keeper_diff_updated =
-  { order : int
-  ; seq : int option
-  ; at_unix : float
-  ; relation : Librarian_history_diff.relation
+type keeper_updated_fact =
+  { relation : Librarian_history_diff.relation
   ; at_rev : int option
-  ; before : keeper_diff_fact
-  ; after : keeper_diff_fact
+  ; recorded_at : float
+  ; before : keeper_fact
+  ; after : keeper_fact
   ; after_source : Librarian_history_diff.body_source
   }
 
-type keeper_diff_retracted =
-  { order : int
-  ; seq : int option
-  ; at_unix : float
-  ; memory_id : string
+type keeper_retracted_fact =
+  { memory_id : string
   ; category : string
-  ; text : string
-  ; removed_at_rev : int option
-  ; removed_by : string option
-  ; drop_reason : string option
-  }
-
-type keeper_diff_invalidated =
-  { order : int
-  ; seq : int option
-  ; at_unix : float
-  ; memory_id : string
-  ; text : string
+  ; claim : string
   ; at_rev : int option
-  ; missing_premise_ids : string list
+  ; recorded_at : float
+  ; removed_by : Cur.source_kind option
+  ; reason : string option
+  ; missing_premise_ids : string list option
   }
 
-type keeper_diff_unresolved =
-  { order : int
-  ; seq : int option
-  ; at_unix : float
-  ; before_id : string
-  ; after_id : string
-  ; relation : Librarian_history_diff.relation
-  ; at_rev : int option
-  }
+type keeper_change =
+  | Fact_added of keeper_fact
+  | Fact_updated of keeper_updated_fact
+  | Fact_retracted of keeper_retracted_fact
 
-type keeper_diff_revision =
-  { seq : int
-  ; rev : int
-  ; at_unix : float
-  ; source : string
+type keeper_revision =
+  { rev : int
+  ; recorded_at : float
   ; added : int
   ; removed : int
-  ; invalidated : int
   }
 
 type keeper_diff =
   { keeper : string
   ; range : diff_range_view
-  ; coverage : keeper_diff_coverage
-  ; counts : keeper_diff_counts
-  ; retrieval_heat : retrieval_heat_summary
-  ; revisions : keeper_diff_revision list
-  ; added : keeper_diff_added list
-  ; updated : keeper_diff_updated list
-  ; retracted : keeper_diff_retracted list
-  ; invalidated : keeper_diff_invalidated list
-  ; unresolved_links : keeper_diff_unresolved list
+  ; total_facts_now : int
+  ; retrieval_heat : heat_counts option
+  ; partial_history : partial_history option
+  ; revisions : keeper_revision list
+  ; changes : keeper_change list
   ; writer_status : Keeper_memory_writer_health.keeper_writer
   }
 
-type diff_result =
-  | World_diff of world_diff
-  | Keeper_diff of keeper_diff
-
-let make_keeper_fact ~heat_lookup (fact : Types.fact) : keeper_diff_fact =
-  let id = Types.memory_id fact in
-  let retrieval_count, last_retrieved_at_unix, heat =
-    match heat_lookup id with
-    | Some hs -> Some hs.retrieved_count, hs.last_retrieved_at, Some hs.heat
-    | None -> None, None, None
-  in
-  { memory_id = id
+let keeper_fact ~retrieval (fact : Types.fact) : keeper_fact =
+  let memory_id = Types.memory_id fact in
+  { memory_id
   ; category = Types.category_to_string fact.category
-  ; origin = Types.origin_kind_to_string fact.origin.kind
-  ; text = fact.claim
-  ; first_seen_unix = fact.first_seen
-  ; last_seen_unix = fact.last_seen
-  ; retrieval_count
-  ; last_retrieved_at_unix
-  ; heat
+  ; origin = fact.origin.kind
+  ; claim = fact.claim
+  ; first_seen = fact.first_seen
+  ; retrieval = retrieval memory_id
   }
 ;;
 
-let fact_diff_entry_json (f : keeper_diff_fact) =
-  [ "memory_id", `String f.memory_id
-  ; "category", `String f.category
-  ; "origin", `String f.origin
-  ; "text", `String f.text
-  ; "first_seen_unix", `Float f.first_seen_unix
-  ; "last_seen_unix", `Float f.last_seen_unix
-  ; "retrieval_count", Json_encode.int_opt f.retrieval_count
-  ; "last_retrieved_at_unix", Json_encode.float_opt f.last_retrieved_at_unix
-  ; ( "heat"
-    , match f.heat with
-      | Some h -> `String (retrieval_heat_to_string h)
-      | None -> `Null )
-  ]
+(* [None] for a fact whose successor is not known: only how many there are is
+   told. *)
+let keeper_change ~retrieval ((at : Librarian_history_diff.position), event) =
+  match (event : Librarian_history_diff.event) with
+  | Added fact -> Some (Fact_added (keeper_fact ~retrieval fact))
+  | Updated { before; after; relation; body_source } ->
+    Some
+      (Fact_updated
+         { relation
+         ; at_rev = at.revision
+         ; recorded_at = at.at
+         ; before = keeper_fact ~retrieval before
+         ; after = keeper_fact ~retrieval after
+         ; after_source = body_source
+         })
+  | Removed { fact; reason; missing } ->
+    Some
+      (Fact_retracted
+         { memory_id = Types.memory_id fact
+         ; category = Types.category_to_string fact.category
+         ; claim = fact.claim
+         ; at_rev = at.revision
+         ; recorded_at = at.at
+         ; removed_by = Option.map (fun (source : Cur.source) -> source.kind) at.source
+         ; reason
+         ; missing_premise_ids = missing
+         })
+  | Successor_unavailable -> None
 ;;
 
-let relation_to_string = function
-  | Librarian_history_diff.Revision -> "revision"
-  | Librarian_history_diff.Program_revision -> "program_revision"
-  | Librarian_history_diff.Program_absorption -> "program_absorption"
+let keeper_revision (commit : Librarian_memory_change.t) : keeper_revision =
+  { rev = commit.revision
+  ; recorded_at = commit.at
+  ; added = List.length commit.added
+  ; removed = List.length commit.removed
+  }
 ;;
 
-let body_source_to_string = function
-  | Librarian_history_diff.Same_commit -> "same_commit"
-  | Librarian_history_diff.Held_before -> "held_before"
-  | Librarian_history_diff.Current_snapshot -> "current_snapshot"
-  | Librarian_history_diff.Archived_fact -> "archived_fact"
+(* The texts of a change: the only part of it that can grow. *)
+let change_bytes change =
+  let fact_texts (fact : keeper_fact) = [ fact.memory_id; fact.claim ] in
+  let texts =
+    match change with
+    | Fact_added fact -> fact_texts fact
+    | Fact_updated { before; after; _ } -> fact_texts before @ fact_texts after
+    | Fact_retracted { memory_id; claim; reason; missing_premise_ids; _ } ->
+      memory_id :: claim
+      :: (Option.to_list reason @ Option.value ~default:[] missing_premise_ids)
+  in
+  List.fold_left (fun bytes text -> bytes + String.length text) 0 texts
 ;;
 
-type keeper_row_action =
-  | Push_added of keeper_diff_added * Yojson.Safe.t
-  | Push_updated of keeper_diff_updated * Yojson.Safe.t
-  | Push_retracted of keeper_diff_retracted * Yojson.Safe.t
-  | Push_invalidated of keeper_diff_invalidated * Yojson.Safe.t
-  | Push_unresolved of keeper_diff_unresolved * Yojson.Safe.t
-
-let read_keeper_diff ~now ~config ~keeper_id ~range =
+let read_keeper ?(now = Time_compat.now ()) ~config ~keeper_id ~range () =
   let module Diff = Librarian_history_diff in
+  let module History = Librarian_history_window in
+  let open Result.Syntax in
   let binding = Keeper_memory_writers.binding ~base_path:config.Workspace.base_path in
   let keepers_dir = binding.keepers_dir in
   let log_path = Librarian_log_store.path_for_keepers_dir ~keepers_dir ~keeper_id in
-  match Cur.read_with_deferred_snapshot_digest ~keepers_dir ~keeper_id with
-  | Error detail -> Error ("snapshot read failed: " ^ detail)
-  | Ok captured ->
-    let snapshot = Option.map fst captured in
-    let current = Option.fold ~none:[] ~some:(fun (s : Cur.t) -> s.facts) snapshot in
-    let revision = Option.fold ~none:0 ~some:(fun (s : Cur.t) -> s.revision) snapshot in
-    let filter, window, lo_time, hi_time, from_rev =
-      match range with
-      | Range_window w ->
-        let lo = now -. window_seconds w in
-        Diff.Time (lo, now), Some w, Some lo, Some now, None
-      | Range_revs { from_rev; to_rev } ->
-        ( Diff.Revisions (from_rev, Option.value ~default:max_int to_rev)
-        , None
-        , None
-        , None
-        , Some from_rev )
+  let* captured =
+    Cur.read_with_deferred_snapshot_digest ~keepers_dir ~keeper_id
+    |> Result.map_error (fun detail -> "snapshot read failed: " ^ detail)
+  in
+  let snapshot = Option.map fst captured in
+  let current = Option.fold ~none:[] ~some:(fun (s : Cur.t) -> s.facts) snapshot in
+  let revision = Option.fold ~none:0 ~some:(fun (s : Cur.t) -> s.revision) snapshot in
+  let filter =
+    match range with
+    | Range_window window -> History.Time (now -. window_seconds window, now)
+    | Range_revs { from_rev; to_rev } ->
+      History.Revisions (from_rev, Option.value ~default:max_int to_rev)
+  in
+  let max_bytes =
+    Keeper_memory_os_render.hard_backstop_bytes
+      ~maximum_bytes:(Env_config.KeeperMemoryOs.facts_max_bytes ())
+  in
+  let* history, formation =
+    History.read_with_formation ~current:snapshot ~range:filter ~max_bytes log_path
+    |> Result.map_error (fun error ->
+         "memory history read failed: " ^ Private_jsonl_scan.error_to_string error)
+  in
+  let diff = Diff.project_window ~range:filter ~current ~revision history in
+  let end_total =
+    let captured_with_digest =
+      Option.map
+        (fun (s, digest) ->
+           s, (digest () : Agent_core.Checkpoint_objects.digest :> string))
+        captured
     in
-    let max_bytes =
-      Keeper_memory_os_render.hard_backstop_bytes
-        ~maximum_bytes:(Env_config.KeeperMemoryOs.facts_max_bytes ())
-    in
-    let history_res =
-      let open Result.Syntax in
-      let* history, formation =
-        Librarian_history_window.read_with_formation
-          ~current:snapshot ~range:filter ~max_bytes log_path
-      in
-      let diff = Diff.project_window ~range:filter ~current ~revision history in
-      let captured_with_digest =
-        Option.map
-          (fun (s, digest) ->
-             s, (digest () : Agent_core.Checkpoint_objects.digest :> string))
-          captured
-      in
-      let end_total =
-        keeper_balance ~snapshot:captured_with_digest ~range:filter ~history ~diff ~formation
-      in
-      Ok (history, diff, end_total)
-    in
-    (match history_res with
-     | Error error ->
-       Error ("memory history read failed: " ^ Private_jsonl_scan.error_to_string error)
-     | Ok (history, diff, end_total) ->
-       let to_rev =
-         match range with
-         | Range_window _ -> None
-         | Range_revs { to_rev = Some rev; _ } -> Some rev
-         | Range_revs { to_rev = None; _ } ->
-           Some
-             (List.fold_left
-                (fun hi (c : Librarian_memory_change.t) -> max hi c.revision)
-                revision
-                history.changes)
-       in
-       let visible = Hashtbl.create 64 in
-       let remember fact = Hashtbl.replace visible (Types.memory_id fact) () in
-       List.iter remember current;
-       List.iter
-         (function
-           | _, Diff.Added f -> remember f
-           | _, Diff.Updated { before; after; _ } ->
-             remember before;
-             remember after
-           | _, (Diff.Removed _ | Diff.Successor_unavailable _) -> ())
-         diff.events;
-       let heat =
+    Keeper_balance.keeper ~snapshot:captured_with_digest ~range:filter ~history ~diff
+      ~formation
+  in
+  let current_ids = List.map Types.memory_id current in
+  let visible = Hashtbl.create 64 in
+  let remember memory_id = Hashtbl.replace visible memory_id () in
+  List.iter remember current_ids;
+  List.iter
+    (function
+      | _, Diff.Added fact -> remember (Types.memory_id fact)
+      | _, Diff.Updated { before; after; _ } ->
+        remember (Types.memory_id before);
+        remember (Types.memory_id after)
+      | _, (Diff.Removed _ | Diff.Successor_unavailable) -> ())
+    diff.events;
+  let events =
+    or_say_why ~keeper_id
+      (let* table, (Events.Complete_rows | Events.Unterminated_row) =
          read_event_heat_table ~wanted:(Hashtbl.mem visible) ~keepers_dir ~keeper_id ()
-         |> Result.map fst
-         |> event_heat_of_read
+         |> Result.map_error Events.file_read_error_to_string
        in
-       let heat_lookup id =
-         match heat with
-         | Complete_events table -> Some (lookup_event_heat ~now table id)
-         | Unreadable_rows _ | Unavailable_event_source -> None
-       in
-       let int_opt = Json_encode.int_opt in
-       let added = ref []
-       and updated = ref []
-       and retracted = ref []
-       and invalidated = ref []
-       and unresolved = ref [] in
-       let rows_left = ref Librarian_archive.max_detailed_rows
-       and bytes_left = ref max_bytes in
-       let output_rows = ref diff.events_limited
-       and output_bytes = ref false in
-       let admit_jsons jsons =
-         let count = List.length jsons in
-         if count > !rows_left
-         then (
-           output_rows := true;
-           false)
-         else (
-           let bytes =
-             List.fold_left
-               (fun n row -> n + String.length (Yojson.Safe.to_string row) + 1)
-               0
-               jsons
-           in
-           if bytes > !bytes_left
-           then (
-             output_bytes := true;
-             false)
-           else (
-             bytes_left := !bytes_left - bytes;
-             rows_left := !rows_left - count;
-             true))
-       in
-       let ordered = List.mapi (fun order event -> order, event) diff.events in
-       List.iter
-         (fun (order, ((p : Diff.position), event)) ->
-            let base_json fields =
-              `Assoc
-                (("order", `Int order)
-                 :: ("seq", int_opt p.seq)
-                 :: ("at_unix", `Float p.at)
-                 :: fields)
-            in
-            let actions =
-              match event with
-              | Diff.Added f ->
-                let fact = make_keeper_fact ~heat_lookup f in
-                let entry : keeper_diff_added =
-                  { order; seq = p.seq; at_unix = p.at; added_at_rev = p.revision; fact }
-                in
-                let row =
-                  base_json
-                    (("added_at_rev", int_opt p.revision) :: fact_diff_entry_json fact)
-                in
-                [ Push_added (entry, row) ]
-              | Diff.Updated { before; after; relation = r; body_source } ->
-                let bf = make_keeper_fact ~heat_lookup before in
-                let af = make_keeper_fact ~heat_lookup after in
-                let entry : keeper_diff_updated =
-                  { order
-                  ; seq = p.seq
-                  ; at_unix = p.at
-                  ; relation = r
-                  ; at_rev = p.revision
-                  ; before = bf
-                  ; after = af
-                  ; after_source = body_source
-                  }
-                in
-                let row =
-                  base_json
-                    [ "relation", `String (relation_to_string r)
-                    ; "at_rev", int_opt p.revision
-                    ; "before", `Assoc (fact_diff_entry_json bf)
-                    ; "after", `Assoc (fact_diff_entry_json af)
-                    ; "after_source", `String (body_source_to_string body_source)
-                    ]
-                in
-                [ Push_updated (entry, row) ]
-              | Diff.Successor_unavailable { before; successor_id; relation = r } ->
-                let entry : keeper_diff_unresolved =
-                  { order
-                  ; seq = p.seq
-                  ; at_unix = p.at
-                  ; before_id = Types.memory_id before
-                  ; after_id = successor_id
-                  ; relation = r
-                  ; at_rev = p.revision
-                  }
-                in
-                let row =
-                  base_json
-                    [ "before_id", `String entry.before_id
-                    ; "after_id", `String entry.after_id
-                    ; "relation", `String (relation_to_string r)
-                    ; "at_rev", int_opt p.revision
-                    ]
-                in
-                [ Push_unresolved (entry, row) ]
-              | Diff.Removed { fact; reason; missing } ->
-                let removed_by =
-                  Option.map
-                    (fun (s : Cur.source) -> Cur.source_kind_to_string s.kind)
-                    p.source
-                in
-                let ret_entry : keeper_diff_retracted =
-                  { order
-                  ; seq = p.seq
-                  ; at_unix = p.at
-                  ; memory_id = Types.memory_id fact
-                  ; category = Types.category_to_string fact.category
-                  ; text = fact.claim
-                  ; removed_at_rev = p.revision
-                  ; removed_by
-                  ; drop_reason = reason
-                  }
-                in
-                let ret_row =
-                  base_json
-                    [ "memory_id", `String ret_entry.memory_id
-                    ; "category", `String ret_entry.category
-                    ; "text", `String ret_entry.text
-                    ; "removed_at_rev", int_opt p.revision
-                    ; "removed_by", Json_encode.string_opt removed_by
-                    ; "drop_reason", Json_encode.string_opt reason
-                    ]
-                in
-                let inv_actions =
-                  match missing with
-                  | None -> []
-                  | Some ids ->
-                    let inv_entry : keeper_diff_invalidated =
-                      { order
-                      ; seq = p.seq
-                      ; at_unix = p.at
-                      ; memory_id = Types.memory_id fact
-                      ; text = fact.claim
-                      ; at_rev = p.revision
-                      ; missing_premise_ids = ids
-                      }
-                    in
-                    let inv_row =
-                      base_json
-                        [ "memory_id", `String inv_entry.memory_id
-                        ; "text", `String inv_entry.text
-                        ; "at_rev", int_opt p.revision
-                        ; "missing_premise_ids", `List (List.map (fun s -> `String s) ids)
-                        ]
-                    in
-                    [ Push_invalidated (inv_entry, inv_row) ]
-                in
-                Push_retracted (ret_entry, ret_row) :: inv_actions
-            in
-            let jsons =
-              List.map
-                (function
-                  | Push_added (_, j)
-                  | Push_updated (_, j)
-                  | Push_retracted (_, j)
-                  | Push_invalidated (_, j)
-                  | Push_unresolved (_, j) -> j)
-                actions
-            in
-            if admit_jsons jsons
-            then
-              List.iter
-                (function
-                  | Push_added (e, _) -> added := e :: !added
-                  | Push_updated (e, _) -> updated := e :: !updated
-                  | Push_retracted (e, _) -> retracted := e :: !retracted
-                  | Push_invalidated (e, _) -> invalidated := e :: !invalidated
-                  | Push_unresolved (e, _) -> unresolved := e :: !unresolved)
-                actions)
-         (List.rev ordered);
-       let ticks =
-         List.fold_left
-           (fun ticks (c : Librarian_memory_change.t) ->
-              let inv_count =
-                List.fold_left
-                  (fun n (_, what) ->
-                     match what with
-                     | Librarian_effects.Support_lost _ -> n + 1
-                     | Dropped _ | Molted _ | Merged_into _ | Revised_into _
-                     | Superseded_by _ | Retracted _ -> n)
-                  0
-                  c.removed
-              in
-              let source_str = Cur.source_kind_to_string c.source.kind in
-              let added_len = List.length c.added in
-              let removed_len = List.length c.removed in
-              let row =
-                `Assoc
-                  [ "seq", `Int c.seq
-                  ; "rev", `Int c.revision
-                  ; "at_unix", `Float c.at
-                  ; "source", `String source_str
-                  ; "added", `Int added_len
-                  ; "removed", `Int removed_len
-                  ; "invalidated", `Int inv_count
-                  ]
-              in
-              if admit_jsons [ row ]
-              then
-                { seq = c.seq
-                ; rev = c.revision
-                ; at_unix = c.at
-                ; source = source_str
-                ; added = added_len
-                ; removed = removed_len
-                ; invalidated = inv_count
-                }
-                :: ticks
-              else ticks)
-           []
-           (List.rev diff.ticks)
-       in
-       let retrieval_heat =
-         match heat with
-         | Complete_events table ->
-           let tally =
-             List.fold_left
-               (fun acc fact -> count_heat ~now table acc (Types.memory_id fact))
-               empty_heat_tally
-               current
-           in
-           Heat_complete
-             { hot = tally.hot
-             ; warm = tally.warm
-             ; cold = tally.cold
-             ; never_retrieved = tally.never
-             ; total_events = table.total_events
-             ; unreadable_event_lines = 0
-             }
-         | Unreadable_rows unreadable_event_lines ->
-           Heat_incomplete
-             { inventory_unavailable = false
-             ; failed_event_sources = 0
-             ; failed_snapshots = 0
-             ; unreadable_event_lines
-             }
-         | Unavailable_event_source ->
-           Heat_incomplete
-             { inventory_unavailable = false
-             ; failed_event_sources = 1
-             ; failed_snapshots = 0
-             ; unreadable_event_lines = 0
-             }
-       in
-       let first_rev = function
-         | [] -> None
-         | (c : Librarian_memory_change.t) :: _ -> Some c.revision
-       in
-       let unplaced =
-         match filter, history.changes with
-         | Diff.Time _, _ -> 0
-         | Revisions (lo, _), _
-           when Option.fold
-                  ~none:false
-                  ~some:(fun (f : Librarian_archive.folded) -> lo > f.max_revision)
-                  history.folded -> 0
-         | Revisions (lo, _), (first : Librarian_memory_change.t) :: _
-           when lo > first.revision -> 0
-         | Revisions _, _ -> history.unsequenced_count
-       in
-       let beyond_snapshot =
-         match range with
-         | Range_revs { to_rev = Some upper; _ } -> upper > revision
-         | Range_revs { to_rev = None; _ } | Range_window _ -> false
-       in
-       let retention_applies =
-         Option.fold
-           ~none:false
-           ~some:(Librarian_history_window.intersects filter)
-           history.folded
-       in
-       let folded_detail =
-         Option.map
-           (fun (f : Librarian_archive.folded) ->
-              { through_seq = f.through_seq
-              ; min_revision = f.min_revision
-              ; max_revision = f.max_revision
-              ; min_at = f.min_at
-              ; max_at = f.max_at
-              })
-           history.folded
-       in
-       let partial =
-         history.input_limited
-         || !output_rows
-         || !output_bytes
-         || retention_applies
-         || history.conflicting > 0
-         || history.unreadable > 0
-         || diff.gaps <> []
-         || diff.snapshot_ahead
-         || diff.snapshot_behind
-         || unplaced > 0
-         || diff.unsequenced_in_range > 0
-         || !unresolved <> []
-       in
-       let limit_causes =
-         List.filter_map
-           (fun (hit, cause) -> if hit then Some cause else None)
-           [ history.live_cut.by_rows, Cause_live_rows
-           ; history.live_cut.by_bytes, Cause_live_bytes
-           ; history.archive_cut.by_rows, Cause_archive_rows
-           ; history.archive_cut.by_bytes, Cause_archive_bytes
-           ; !output_rows, Cause_result_rows
-           ; !output_bytes, Cause_result_bytes
-           ]
-       in
-       let writer_status =
-         Keeper_memory_writer_health.keeper_writer ~config binding keeper_id
-       in
-       Ok
-         (Keeper_diff
-            { keeper = keeper_id
-            ; range =
-                { window
-                ; end_total = if partial || beyond_snapshot then None else end_total
-                ; from_rev =
-                    (match from_rev with
-                     | Some _ -> from_rev
-                     | None -> first_rev diff.ticks)
-                ; to_rev =
-                    (match to_rev with
-                     | Some _ -> to_rev
-                     | None -> first_rev (List.rev diff.ticks))
-                ; from_unix = lo_time
-                ; to_unix = hi_time
-                }
-            ; coverage =
-                { status = if partial then Coverage_partial else Coverage_complete
-                ; folded_detail
-                ; retention_applies
-                ; input_limited = history.input_limited
-                ; output_limited = !output_rows || !output_bytes
-                ; limit_causes
-                ; row_limit = Librarian_archive.max_detailed_rows
-                ; byte_limit = max_bytes
-                ; conflicting_sequences = history.conflicting
-                ; unsequenced_in_window = diff.unsequenced_in_range
-                ; unplaced_in_revision_range = unplaced
-                ; missing_sequences =
-                    List.map
-                      (fun (g : Diff.gap) -> { first = g.first_seq; last = g.last_seq })
-                      diff.gaps
-                ; snapshot_ahead = diff.snapshot_ahead
-                ; snapshot_behind = diff.snapshot_behind
-                ; unreadable_lines = history.unreadable
-                ; unresolved_successors = List.length !unresolved
-                }
-            ; counts =
-                { total_facts_now = List.length current
-                ; added = List.length !added
-                ; updated = List.length !updated
-                ; retracted = List.length !retracted
-                ; invalidated = List.length !invalidated
-                ; journal_failures_in_window = 0
-                ; journal_quarantines_in_window = 0
-                ; undecodable_journal_lines =
-                    Librarian_history_window.undecodable_rows history
-                }
-            ; retrieval_heat
-            ; revisions = ticks
-            ; added = !added
-            ; updated = !updated
-            ; retracted = !retracted
-            ; invalidated = !invalidated
-            ; unresolved_links = !unresolved
-            ; writer_status
-            }))
-;;
-
-let read_world_diff_from_mvcc_db ~now ~reads_keeper ~base_path ~keepers_dir ~range =
-  let module Changes = World_memory_changes in
-  let reads_fact = World_memory_types.fact_readable ~reads_keeper in
-  match Changes.read_balance_snapshot ~reads_keeper ~base_path with
-  | Error err -> Error ("world memory history unavailable: " ^ World_memory_db.error_to_string err)
-  | Ok ({ changes; retained_from_seq; observed_rev; _ } as history) ->
-    let from_unix_opt, to_unix_opt, from_rev_opt, to_rev_opt, window_opt, filter =
-      match range with
-      | Range_window window ->
-        let from_unix = now -. window_seconds window in
-        ( Some from_unix
-        , Some now
-        , None
-        , None
-        , Some window
-        , Librarian_history_window.Time (from_unix, now) )
-      | Range_revs { from_rev; to_rev } ->
-        let upper = Option.value to_rev ~default:observed_rev in
-        ( None
-        , None
-        , Some from_rev
-        , Some upper
-        , None
-        , Librarian_history_window.Revisions (from_rev, upper) )
+       whole_table table)
+  in
+  let retrieval memory_id =
+    Option.map (fun table -> fact_retrieval ~now table memory_id) events
+  in
+  let rows_left = ref Librarian_archive.max_detailed_rows
+  and bytes_left = ref max_bytes
+  and rows_cut = ref diff.events_limited
+  and bytes_cut = ref false in
+  let admit bytes =
+    if !rows_left = 0
+    then (
+      rows_cut := true;
+      false)
+    else if bytes > !bytes_left
+    then (
+      bytes_cut := true;
+      false)
+    else (
+      decr rows_left;
+      bytes_left := !bytes_left - bytes;
+      true)
+  in
+  (* Admits the newest first, so an answer that is cut keeps the latest, and
+     returns them in the order they came. *)
+  let admitted ~bytes rows =
+    List.fold_left
+      (fun kept row -> if admit (bytes row) then row :: kept else kept)
+      []
+      (List.rev rows)
+  in
+  let changes =
+    admitted ~bytes:change_bytes (List.filter_map (keeper_change ~retrieval) diff.events)
+  in
+  let revisions = admitted ~bytes:(Fun.const 0) (List.map keeper_revision diff.ticks) in
+  let limit_causes =
+    List.filter_map
+      (fun (hit, cause) -> if hit then Some cause else None)
+      [ history.live_cut.by_rows, Live_rows
+      ; history.live_cut.by_bytes, Live_bytes
+      ; history.archive_cut.by_rows, Archive_rows
+      ; history.archive_cut.by_bytes, Archive_bytes
+      ; !rows_cut, Result_rows
+      ; !bytes_cut, Result_bytes
+      ]
+  in
+  let unplaced_changes =
+    match filter, history.changes with
+    | History.Time _, _ -> diff.unsequenced_in_range
+    | History.Revisions (lo, _), _
+      when Option.fold
+             ~none:false
+             ~some:(fun (f : Librarian_archive.folded) -> lo > f.max_revision)
+             history.folded -> 0
+    | History.Revisions (lo, _), (first : Librarian_memory_change.t) :: _
+      when lo > first.revision -> 0
+    | History.Revisions _, _ -> history.unsequenced_count
+  in
+  let partial_history =
+    let history =
+      { folded_through_seq =
+          Option.bind history.folded (fun (f : Librarian_archive.folded) ->
+            if History.intersects filter f then Some f.through_seq else None)
+      ; limit_causes
+      ; archive_inconsistent = history.archive_inconsistent
+      ; conflicting_sequences = history.conflicting
+      ; missing_sequences = diff.gaps
+      ; unreadable_lines = history.unreadable
+      ; unplaced_changes
+      ; unresolved_successors =
+          List.length
+            (List.filter
+               (function
+                 | _, Diff.Successor_unavailable -> true
+                 | _, (Diff.Added _ | Diff.Updated _ | Diff.Removed _) -> false)
+               diff.events)
+      ; snapshot_ahead = diff.snapshot_ahead
+      ; snapshot_behind = diff.snapshot_behind
+      }
     in
-    let in_range (event : World_memory_types.change_event) =
-      Librarian_history_window.includes filter ~at:event.recorded_at ~revision:(Some event.seq)
+    if history = nothing_missing then None else Some history
+  in
+  let beyond_snapshot =
+    match range with
+    | Range_revs { to_rev = Some upper; _ } -> upper > revision
+    | Range_revs { to_rev = None; _ } | Range_window _ -> false
+  in
+  let from_rev, to_rev =
+    let first_rev = function
+      | [] -> None
+      | (commit : Librarian_memory_change.t) :: _ -> Some commit.revision
     in
-    let active_public_count, end_total =
-      world_balance_counts ~reads_fact ~range:filter history
-    in
-    let undated = ref 0 in
-    let added : world_change_entry list ref = ref [] in
-    let updated : world_updated_entry list ref = ref [] in
-    let retracted : world_change_entry list ref = ref [] in
-    let revisions : world_revision list ref = ref [] in
-    let edges = ref 0 in
-    let index_updates = ref 0 in
-    let digest_commits = ref 0 in
-    let missing_evidence = ref 0 in
-    let emit_revision ?replacement (event : World_memory_types.change_event) ~op =
-      if Option.is_none (Ptime.of_float_s event.recorded_at) then incr undated;
-      let rep =
-        Option.map
-          (fun ({ predecessor_fact_id
-                ; predecessor_claim
-                ; successor_fact_id
-                ; successor_claim
-                } : Changes.public_replacement) ->
-             { predecessor =
-                 { fact_id = predecessor_fact_id; claim = predecessor_claim }
-             ; successor =
-                 { fact_id = successor_fact_id; claim = successor_claim }
-             })
-          replacement
-      in
-      revisions :=
-        { rev = event.seq
-        ; batch_id = World_memory_types.change_event_kind_to_string event.kind
-        ; fact_id = event.target_id
-        ; recorded_at = rfc3339_of_unix event.recorded_at
-        ; op
-        ; replacement = rep
+    match range with
+    | Range_window _ -> first_rev diff.ticks, first_rev (List.rev diff.ticks)
+    | Range_revs { from_rev; to_rev = Some to_rev } -> Some from_rev, Some to_rev
+    | Range_revs { from_rev; to_rev = None } ->
+      ( Some from_rev
+      , Some
+          (List.fold_left
+             (fun highest (commit : Librarian_memory_change.t) ->
+                max highest commit.revision)
+             revision
+             history.changes) )
+  in
+  let from_unix, to_unix = window_bounds filter in
+  Ok
+    { keeper = keeper_id
+    ; range =
+        { end_total =
+            (if Option.is_some partial_history || beyond_snapshot then None else end_total)
+        ; from_rev
+        ; to_rev
+        ; from_unix
+        ; to_unix
         }
-        :: !revisions
-    in
-    let emit_change_entry destination (event : World_memory_types.change_event)
-          ~(current : World_memory_types.fact_version) ~previous ~op =
-      let payload_json =
-        Yojson.Safe.to_string (World_memory_types.change_event_to_json event)
-      in
-      let entry : world_change_entry =
-        { seq = event.seq
-        ; fact_id = event.target_id
-        ; claim_id = event.target_id
-        ; summary = event.summary
-        ; recorded_at = rfc3339_of_unix event.recorded_at
-        ; claim_text = current.version_text
-        ; before_text = Option.map (fun (v : World_memory_types.fact_version) -> v.version_text) previous
-        ; author_keeper = event.actor
-        ; ts = if Float.is_finite event.recorded_at then Some event.recorded_at else None
-        ; batch_id = World_memory_types.change_event_kind_to_string event.kind
-        ; payload_json
-        ; current_revision = current.version_revision
-        ; current_lifecycle =
-            World_memory_types.lifecycle_to_string current.version_lifecycle
-        }
-      in
-      destination := entry :: !destination;
-      emit_revision event ~op
-    in
-    let emit_updated_entry (event : World_memory_types.change_event)
-          ~(current : World_memory_types.fact_version) ~previous =
-      let after_json =
-        Yojson.Safe.to_string (World_memory_types.change_event_to_json event)
-      in
-      let entry : world_updated_entry =
-        { seq = event.seq
-        ; fact_id = event.target_id
-        ; claim_id = event.target_id
-        ; summary = event.summary
-        ; recorded_at = rfc3339_of_unix event.recorded_at
-        ; claim_text = current.version_text
-        ; before_text = Option.map (fun (v : World_memory_types.fact_version) -> v.version_text) previous
-        ; author_keeper = event.actor
-        ; ts = if Float.is_finite event.recorded_at then Some event.recorded_at else None
-        ; after_json
-        ; current_revision = current.version_revision
-        ; current_lifecycle =
-            World_memory_types.lifecycle_to_string current.version_lifecycle
-        }
-      in
-      updated := entry :: !updated;
-      emit_revision event ~op:World_op_updated
-    in
-    List.iter
-      (fun (event, kind) ->
-         if in_range event
-         then
-           match kind with
-           | Changes.Claim_added current ->
-             emit_change_entry added event ~current ~previous:None ~op:World_op_added
-           | Changes.Claim_updated { previous; current } ->
-             emit_updated_entry event ~current ~previous
-           | Changes.Claim_retracted { previous; current } ->
-             emit_change_entry retracted event ~current ~previous ~op:World_op_retracted
-           | Changes.Shared_edge replacement ->
-             incr edges;
-             emit_revision ?replacement event ~op:World_op_edge_added
-           | Changes.Shared_index ->
-             incr index_updates;
-             emit_revision event ~op:World_op_index_upserted
-           | Changes.Shared_digest ->
-             incr digest_commits;
-             emit_revision event ~op:World_op_digest_committed
-           | Changes.Private_change -> ()
-           | Changes.Missing_change_evidence -> incr missing_evidence)
-      changes;
-    let added_list = List.rev !added in
-    let updated_list = List.rev !updated in
-    let retracted_list = List.rev !retracted in
-    Ok
-      (World_diff
-         { source = "world_memory_db"
-         ; observed_rev
-         ; range =
-             { window = window_opt
-             ; end_total
-             ; from_rev = from_rev_opt
-             ; to_rev = Some (Option.value to_rev_opt ~default:observed_rev)
-             ; from_unix = from_unix_opt
-             ; to_unix = to_unix_opt
-             }
-         ; counts =
-             { total_claims_now = active_public_count
-             ; added = List.length added_list
-             ; updated = List.length updated_list
-             ; retracted = List.length retracted_list
-             ; incomplete_batches = 0
-             ; aborted_batches = 0
-             }
-         ; history =
-             { edge_changes = !edges
-             ; index_updates = !index_updates
-             ; digest_commits = !digest_commits
-             ; missing_evidence = !missing_evidence
-             ; retained_from_seq
-             }
-         ; retrieval_heat = fleet_retrieval_heat ~now ~reads_keeper ~keepers_dir
-         ; revisions = List.rev !revisions
-         ; added = added_list
-         ; updated = updated_list
-         ; retracted = retracted_list
-         ; unparseable_timestamps = !undated
-         })
-;;
-
-let read_world_diff ~now ~reads_keeper ~config ~range =
-  let base_path = config.Workspace.base_path in
-  let keepers_dir = (Keeper_memory_writers.binding ~base_path).keepers_dir in
-  match World_memory_db.presence ~base_path with
-  | Present | Absent ->
-    read_world_diff_from_mvcc_db ~now ~reads_keeper ~base_path ~keepers_dir ~range
-  | Unreadable detail ->
-    Error
-      ("world memory db unavailable: "
-       ^ World_memory_db.error_to_string (Db_unavailable detail))
-;;
-
-let read_diff ?(now = Time_compat.now ()) ~reads_keeper ~config ~scope ~range () =
-  match scope with
-  | Scope_world -> read_world_diff ~now ~reads_keeper ~config ~range
-  | Scope_keeper keeper_id -> read_keeper_diff ~now ~config ~keeper_id ~range
+    ; total_facts_now = List.length current
+    ; retrieval_heat =
+        Option.map (fun table -> count_heat ~now table no_heat current_ids) events
+    ; partial_history
+    ; revisions
+    ; changes
+    ; writer_status = Keeper_memory_writer_health.keeper_writer ~config binding keeper_id
+    }
 ;;

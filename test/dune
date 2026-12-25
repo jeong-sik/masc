@@ -3472,6 +3472,11 @@
  (libraries masc_test_deps masc_tui_core masc_tui_protocol yojson))
 
 (test
+ (name test_tui_graphql_keeper_memory_diff)
+ (modules test_tui_graphql_keeper_memory_diff)
+ (libraries masc_test_deps masc_tui_protocol uri yojson))
+
+(test
  (name test_tui_graphql_keeper_memory_health)
  (modules test_tui_graphql_keeper_memory_health)
  (libraries masc_test_deps masc_tui_protocol yojson))
@@ -4805,7 +4810,7 @@
 (test
  (name test_workspace_memory_ledger_view)
  (modules test_workspace_memory_ledger_view)
- (libraries alcotest masc.agent_core masc.agent_core.digest yojson masc masc.server masc.fs_compat masc.config_dir_resolver masc.sqlite_file masc.string_util unix))
+ (libraries alcotest masc.agent_core masc.agent_core.digest yojson masc masc.fs_compat masc.config_dir_resolver masc.sqlite_file masc.string_util unix))
 
 (test
  (name test_workspace_memory_ledger)

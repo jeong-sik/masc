@@ -1,13 +1,20 @@
-(* TUI read model for GraphQL [Query.worldMemory].
+(* TUI read model for GraphQL [Query.worldMemory], [Query.worldMemoryDiff] and
+   [Query.keeperMemoryDiff].
 
    Source of truth for the fields TUI selects from [schema.graphql].
    Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
-   regenerate [world_memory_graphql_query.ml] and
-   [world_memory_graphql_query.mli].
+   regenerate the query modules in this folder.
 
-   Only what a screen draws is selected: the shared claims, their edges and
-   contradictions, the digest, and each Librarian writer. [writers] is null
-   when the server process runs no writer table. *)
+   Only what a screen draws is selected. World Memory: the shared claims, their
+   edges and contradictions, the digest, and each Librarian writer. [writers] is
+   null when the server process runs no writer table. The diffs: what changed in
+   World Memory, or in one Keeper's memory with its writer, over a time window
+   or a range of revisions.
+
+   Do NOT attach an [adapter.ocaml] to union types here:
+   [Planning_graphql_normalize] rewrites GraphQL union objects
+   [{"__typename":"T", ...}] into atdgen's native [["T", {...}]] form before
+   decoding (RFC #57418 §3.4). *)
 
 type world_state = [
   | World_missing <json name="MISSING">
@@ -114,4 +121,239 @@ type world_memory = {
 
 type query_root = {
   world_memory <json name="worldMemory"> : world_memory;
+}
+
+(* What both diffs say of the range they cover. *)
+
+type memory_diff_window = [
+  | Window_24h <json name="WINDOW_24H">
+  | Window_7d <json name="WINDOW_7D">
+  | Window_30d <json name="WINDOW_30D">
+] <ocaml repr="classic">
+
+type memory_diff_range = {
+  end_total <json name="endTotal"> : int nullable;
+  from_rev <json name="fromRev"> : int nullable;
+  to_rev <json name="toRev"> : int nullable;
+  from_unix <json name="fromUnix"> : float nullable;
+  to_unix <json name="toUnix"> : float nullable;
+}
+
+type retrieval_heat_summary = {
+  hot : int;
+  warm : int;
+  cold : int;
+  never_retrieved <json name="neverRetrieved"> : int;
+  total_events <json name="totalEvents"> : int;
+}
+
+type memory_diff_unavailable = {
+  detail : string;
+}
+
+(* One Keeper's memory. *)
+
+type memory_heat = [
+  | Heat_hot <json name="HOT">
+  | Heat_warm <json name="WARM">
+  | Heat_cold <json name="COLD">
+  | Heat_never_retrieved <json name="NEVER_RETRIEVED">
+] <ocaml repr="classic">
+
+type fact_retrieval = {
+  retrieval_count <json name="count"> : int;
+  heat : memory_heat;
+}
+
+type fact_origin = [
+  | Origin_authored <json name="AUTHORED">
+  | Origin_injected <json name="INJECTED">
+] <ocaml repr="classic">
+
+type memory_fact_entry <graphql fragment="KeeperMemoryDiffFact"> = {
+  memory_id <json name="memoryId"> : string;
+  category : string;
+  origin : fact_origin;
+  text <json name="claim"> : string;
+  first_seen_unix <json name="firstSeen"> : float;
+  retrieval : fact_retrieval nullable;
+}
+
+type memory_added_fact = {
+  fact : memory_fact_entry;
+}
+
+type modification_relation = [
+  | Revision <json name="REVISION">
+  | Program_revision <json name="PROGRAM_REVISION">
+  | Program_absorption <json name="PROGRAM_ABSORPTION">
+] <ocaml repr="classic">
+
+type successor_body_source = [
+  | Same_commit <json name="SAME_COMMIT">
+  | Held_before <json name="HELD_BEFORE">
+  | Current_snapshot <json name="CURRENT_SNAPSHOT">
+  | Archived_fact <json name="ARCHIVED_FACT">
+] <ocaml repr="classic">
+
+type memory_updated_fact = {
+  relation : modification_relation;
+  at_rev <json name="atRev"> : int nullable;
+  at_unix <json name="recordedAt"> : float;
+  before : memory_fact_entry;
+  after : memory_fact_entry;
+  after_source <json name="afterSource"> : successor_body_source;
+}
+
+type removal_source = [
+  | Removed_by_librarian <json name="LIBRARIAN">
+  | Removed_by_explicit_write <json name="EXPLICIT_WRITE">
+  | Removed_by_explicit_retract <json name="EXPLICIT_RETRACT">
+] <ocaml repr="classic">
+
+type memory_retracted_fact = {
+  memory_id <json name="memoryId"> : string;
+  category : string;
+  text <json name="claim"> : string;
+  at_rev <json name="atRev"> : int nullable;
+  at_unix <json name="recordedAt"> : float;
+  removed_by <json name="removedBy"> : removal_source nullable;
+  drop_reason <json name="reason"> : string nullable;
+  missing_premise_ids <json name="missingPremiseIds"> : string list nullable;
+}
+
+type keeper_change = [
+  | Fact_added <json name="KeeperMemoryDiffAddedFact"> of memory_added_fact
+  | Fact_updated <json name="KeeperMemoryDiffUpdatedFact"> of memory_updated_fact
+  | Fact_retracted <json name="KeeperMemoryDiffRetractedFact"> of memory_retracted_fact
+] <ocaml repr="classic">
+
+type memory_revision_tick = {
+  rev : int;
+  at_unix <json name="recordedAt"> : float;
+  added : int;
+  removed : int;
+}
+
+type history_limit = [
+  | Live_rows <json name="LIVE_ROWS">
+  | Live_bytes <json name="LIVE_BYTES">
+  | Archive_rows <json name="ARCHIVE_ROWS">
+  | Archive_bytes <json name="ARCHIVE_BYTES">
+  | Result_rows <json name="RESULT_ROWS">
+  | Result_bytes <json name="RESULT_BYTES">
+] <ocaml repr="classic">
+
+type sequence_gap = {
+  first : int;
+  last : int;
+}
+
+type partial_history = {
+  folded_through_seq <json name="foldedThroughSeq"> : int nullable;
+  limit_causes <json name="limitCauses"> : history_limit list;
+  archive_inconsistent <json name="archiveInconsistent"> : bool;
+  conflicting_sequences <json name="conflictingSequences"> : int;
+  missing_sequences <json name="missingSequences"> : sequence_gap list;
+  unreadable_lines <json name="unreadableLines"> : int;
+  unplaced_changes <json name="unplacedChanges"> : int;
+  unresolved_successors <json name="unresolvedSuccessors"> : int;
+  snapshot_ahead <json name="snapshotAhead"> : bool;
+  snapshot_behind <json name="snapshotBehind"> : bool;
+}
+
+type writer_absence_reason = [
+  | None_in_process <json name="NONE_IN_PROCESS">
+  | Keeper_not_registered <json name="KEEPER_NOT_REGISTERED">
+] <ocaml repr="classic">
+
+type writer_absence = {
+  absence_reason <json name="reason"> : writer_absence_reason;
+}
+
+type writer_status = [
+  | KeeperMemoryWriterAbsence <json name="KeeperMemoryWriterAbsence"> of writer_absence
+  | WorldMemoryWriter <json name="WorldMemoryWriter"> of writer
+] <ocaml repr="classic">
+
+type keeper_memory_diff = {
+  range : memory_diff_range;
+  total_facts_now <json name="totalFactsNow"> : int;
+  retrieval_heat <json name="retrievalHeat"> : retrieval_heat_summary nullable;
+  partial_history <json name="partialHistory"> : partial_history nullable;
+  revisions : memory_revision_tick list;
+  changes : keeper_change list;
+  writer_status <json name="writerStatus"> : writer_status;
+}
+
+type keeper_memory_diff_result = [
+  | KeeperMemoryDiff <json name="KeeperMemoryDiff"> of keeper_memory_diff
+  | KeeperMemoryDiffUnavailable <json name="MemoryDiffUnavailable"> of memory_diff_unavailable
+] <ocaml repr="classic">
+
+type keeper_memory_diff_query_variables = {
+  keeper : string;
+  window : memory_diff_window nullable;
+  from_rev <json name="fromRev"> : int nullable;
+  to_rev <json name="toRev"> : int nullable;
+}
+
+type keeper_memory_diff_query_root = {
+  keeper_memory_diff <json name="keeperMemoryDiff"> : keeper_memory_diff_result;
+}
+
+(* World Memory. *)
+
+type claim_change_kind = [
+  | Claim_added <json name="ADDED">
+  | Claim_updated <json name="UPDATED">
+  | Claim_retracted <json name="RETRACTED">
+] <ocaml repr="classic">
+
+type world_claim_change = {
+  seq : int;
+  at_unix <json name="recordedAt"> : float nullable;
+  kind : claim_change_kind;
+  claim_id <json name="claimId"> : string;
+  actor : string;
+  summary : string;
+  text <json name="claim"> : string;
+  before_text <json name="previousClaim"> : string nullable;
+}
+
+(* A change that touches no claim: only when it came is drawn, and how many
+   there were. *)
+type world_other_change = {
+  seq : int;
+  at_unix <json name="recordedAt"> : float nullable;
+}
+
+type world_change = [
+  | Claim_changed <json name="WorldMemoryDiffClaimChange"> of world_claim_change
+  | Edge_added <json name="WorldMemoryDiffAddedEdge"> of world_other_change
+  | Index_updated <json name="WorldMemoryDiffUpdatedIndex"> of world_other_change
+] <ocaml repr="classic">
+
+type world_memory_diff = {
+  range : memory_diff_range;
+  total_claims_now <json name="totalClaimsNow"> : int;
+  retrieval_heat <json name="retrievalHeat"> : retrieval_heat_summary nullable;
+  missing_evidence <json name="missingEvidence"> : int;
+  retained_from_seq <json name="retainedFromSeq"> : int nullable;
+  changes : world_change list;
+}
+
+type world_memory_diff_result = [
+  | WorldMemoryDiff <json name="WorldMemoryDiff"> of world_memory_diff
+  | WorldMemoryDiffUnavailable <json name="MemoryDiffUnavailable"> of memory_diff_unavailable
+] <ocaml repr="classic">
+
+type world_memory_diff_query_variables = {
+  window : memory_diff_window nullable;
+  from_rev <json name="fromRev"> : int nullable;
+  to_rev <json name="toRev"> : int nullable;
+}
+
+type world_memory_diff_query_root = {
+  world_memory_diff <json name="worldMemoryDiff"> : world_memory_diff_result;
 }

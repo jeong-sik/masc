@@ -870,47 +870,9 @@ let suites =
                 "Esc #3 closes Incidents overlay" true
                 (Option.is_none m_e3.nav.overlay);
               (* 2. Knowledge > Memory: [D] pins Window_revs + zooms; Esc unzooms then restores previous window *)
-              let mdiff : Wire_memory_diff.memory_diff =
-                {
-                  scope = Wire_memory_diff.Scope_world;
-                  range =
-                    {
-                      window = Some "7d";
-                      from_rev = Some 10;
-                      to_rev = Some 22;
-                      end_total = None;
-                      from_unix = None;
-                      to_unix = None;
-                    };
-                  retrieval_heat =
-                    Some {
-                      hot = 0;
-                      warm = 0;
-                      cold = 0;
-                      never_retrieved = 0;
-                      total_events = 0;
-                      unreadable_event_lines = 0;
-                    };
-                  body =
-                    Wire_memory_diff.World_diff
-                      {
-                        counts =
-                          {
-                            total_claims_now = 0;
-                            added = 0;
-                            updated = 0;
-                            retracted = 0;
-                            incomplete_batches = 0;
-                            aborted_batches = 0;
-                          };
-                        history = None;
-                        unparseable_timestamps = 0;
-                        revisions = [];
-                        added = [];
-                        updated = [];
-                        retracted = [];
-                      };
-                }
+              let mdiff =
+                Tui_memory_diff_fixture.(
+                  world_diff ~range:(range ~from_rev:10 ~to_rev:22 ()) [])
               in
               let k7d =
                 Knowledge_state.empty

@@ -16,8 +16,10 @@ import {
   makePublishedArtifactDocumentGqlEnvelope,
   makePublishedArtifactsListingGqlEnvelope,
 } from '../../test-support/published-artifacts-graphql'
+import { renderInShell } from '../../test-support/relay-shell'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import { normalizeWikiGraphqlFixture } from '../../test-support/wiki-graphql'
+import { fakeWorldLog } from '../../test-support/world-log-graphql'
 import { isWorldMemoryGraphql, worldMemoryGraphqlBody } from '../../test-support/world-memory-graphql'
 import { KnowledgeWorkspace, preloadKnowledgeSubroute } from './index'
 import { AtlasIndex } from './memory-atlas-index'
@@ -105,7 +107,7 @@ describe('Knowledge keyboard Home/End navigation and IME-safe Escape parity', ()
 
   async function openTab(subroute: KnowledgeSubroute) {
     await preloadKnowledgeSubroute(subroute)
-    render(html`<${RoutedScreen} screen=${KnowledgeWorkspace} subroute=${subroute} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    renderInShell(html`<${RoutedScreen} screen=${KnowledgeWorkspace} subroute=${subroute} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
   }
 
   beforeEach(() => {
@@ -314,11 +316,13 @@ describe('Knowledge keyboard Home/End navigation and IME-safe Escape parity', ()
   })
 
   it('supports 2-step IME-safe Escape on MemoryTab Claim 검색', async () => {
-    const envelope = { schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1_796_200_000 }
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    const log = fakeWorldLog()
+    globalThis.fetch = vi.fn<typeof fetch>(async (input, init) => {
       if (isWorldMemoryGraphql(input)) {
         return jsonResponse(worldMemoryGraphqlBody({
-          ...envelope,
+          schema_version: 1,
+          instance_id: 'inst-1',
+          generated_at_unix: 1_796_200_000,
           data: {
             source: 'world_memory_db',
             ledger_state: 'available',
@@ -332,8 +336,8 @@ describe('Knowledge keyboard Home/End navigation and IME-safe Escape parity', ()
           },
         }))
       }
-      return jsonResponse({ ...envelope, data: { range: { window: '24h' }, revisions: [] } })
-    }) as typeof fetch
+      return log.answer(input, init)
+    })
 
     await openTab('memory')
     fireEvent.click(await within(container).findByRole('button', { name: '관계와 상세' }))

@@ -367,8 +367,12 @@ let answer t ~epoch ~path ~requested_at ~show (req : Cmd.get_request) : Msg.t =
       reply (Reply_artifact_checks (read Wire_artifacts.decode_artifact_checks))
   | Get_world_memory -> reply (Reply_world_memory (read Wire_world_memory.decode_world_memory))
   | Get_memory_diff { keeper; window } ->
-      let result = read Wire_memory_diff.decode_memory_diff in
-      reply (Reply_memory_diff { keeper; window; result })
+      let decode =
+        match keeper with
+        | Some _ -> Wire_memory_diff.decode_keeper_memory_diff
+        | None -> Wire_memory_diff.decode_world_memory_diff
+      in
+      reply (Reply_memory_diff { keeper; window; result = read decode })
   | Get_keeper_memory_os_internals { keeper } ->
       let result = read Wire_keeper_memory_journal.decode_memory_os_internals in
       reply (Reply_keeper_memory_os_internals { keeper; result })

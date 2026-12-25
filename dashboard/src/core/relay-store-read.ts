@@ -36,7 +36,7 @@ import { signal, type ReadonlySignal } from '@preact/signals-react'
 import { DEFAULT_GET_TIMEOUT_MS } from '../config/constants'
 import { ok, type Result } from '../lib/result'
 import { authSession, canAccessMemberWorkspace, sessionEpoch } from './auth'
-import { fetchRelayQuery, getRelayEnvironment } from './relay-environment'
+import { fetchRelayQuery, getRelayEnvironment, type FetchRelayQueryOptions } from './relay-environment'
 import { resourceCache, type FetchReason, type Observed } from './resource-cache'
 import type { ApiError } from './transport'
 
@@ -64,6 +64,8 @@ export interface StoreReadSpec<Q extends OperationType> {
   readonly variables: Q['variables']
   readonly ttlMs: number
   readonly topics: readonly string[]
+  /** Why an answer is none. The read then fails in those words, and the answer before it stays in the store. */
+  readonly refusal?: FetchRelayQueryOptions<Q['response']>['refusal']
 }
 
 /** What a view needs of a read to tell one answer from the next and to refuse one. */
@@ -133,6 +135,7 @@ export function createStoreRead<Q extends OperationType>(spec: StoreReadSpec<Q>)
       signal: abort,
       environment,
       timeoutMs: DEFAULT_GET_TIMEOUT_MS,
+      refusal: spec.refusal,
     })
     if (!res.ok) return res
     const current = preparation.peek()

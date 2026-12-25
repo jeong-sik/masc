@@ -88,7 +88,8 @@ let review_at row at =
 
 let version_at row at =
   let* revision = Db.number_at row at in
-  let* copy = Result.bind (Db.text_at row (at + 1)) Copy.of_string in
+  let* written = Db.text_at row (at + 1) in
+  let* copy = Result.map_error (fun reason -> "what a script says: " ^ reason) (Copy.of_string written) in
   let* submitted_at = Db.real_at row (at + 2) in
   let* event = Db.text_or_null_at row (at + 3) in
   let* beside = Db.text_or_null_at row (at + 4) in

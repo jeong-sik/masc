@@ -68,9 +68,11 @@ let versions db slot =
      json_extract(music_research_json, '$.check.state'), research_cancelled FROM programme_briefs \
      WHERE channel = ? AND slot_start = ? ORDER BY version DESC" (place slot) version
 
-let read_with of_json = function
+let read_with what of_json = function
   | None -> Ok None
-  | Some written -> Result.map Option.some (Result.bind (Json.of_string written) of_json)
+  | Some written ->
+    let read = Result.bind (Json.of_string written) of_json in
+    Result.map_error (fun reason -> Printf.sprintf "the %s of a note: %s" what reason) (Result.map Option.some read)
 
 let note_at row =
   let* number = Db.number_at row 0 in
@@ -78,8 +80,8 @@ let note_at row =
   let* written_at = Db.real_at row 2 in
   let* words = Db.text_at row 3 in
   let* songs_first = Db.number_at row 4 in
-  let* research = Result.bind (Db.text_or_null_at row 5) (read_with Research.of_json) in
-  let* excerpt = Result.bind (Db.text_or_null_at row 6) (read_with Excerpt.of_json) in
+  let* research = Result.bind (Db.text_or_null_at row 5) (read_with "sources" Research.of_json) in
+  let* excerpt = Result.bind (Db.text_or_null_at row 6) (read_with "passage" Excerpt.of_json) in
   Ok { number; author; written_at; words; songs_first; research; excerpt }
 
 let notes_of db slot versions =

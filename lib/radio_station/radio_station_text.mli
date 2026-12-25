@@ -20,8 +20,8 @@ val spoken : most:int -> string -> (string, string) result
     and the marks [**], [<], [>], [\[] and [\]] are refused. *)
 
 val https_url : string -> (string, string) result
-(** An [https] address with a host and without a user name. A blank or
-    control character inside is refused. *)
+(** An [https] address of at most 2,048 characters with a host and without a
+    user name. A blank or control character inside is refused. *)
 
 val sha256 : string -> (string, string) result
 (** 64 lowercase hexadecimal digits. *)

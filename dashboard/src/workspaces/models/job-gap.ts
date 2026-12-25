@@ -2,7 +2,7 @@
 
 import { html } from '../../lib/html'
 import { resolveCopy, type BilingualCopy } from '../../lib/copy'
-import { orderNamed, type ModelJob } from './model-types'
+import { orderNamed, type ModelJob, type ModelSettings } from './model-types'
 import { useModels } from './models-view'
 import { clockWords, jobWords, say } from './words'
 
@@ -46,26 +46,24 @@ function lackOf({ followsDefault, lacks }: ModelJob): Gap | null {
   }
 }
 
+/** Whether nobody does a job now that is on. Where its row does not say why, the card of the default order or the headline does. */
+export const isUndone = ({ enabled, lacks, answersNow }: ModelJob): boolean => enabled && (Boolean(lacks) || !answersNow)
+
 /**
- * A job that is on and that nobody does now: it lacks something, or an account
- * comes back. When nothing in the default order answers, the card of that order
- * says so, and while the server runs no settings, the headline does.
+ * Why nobody does a job now that is on: it lacks something, or an account comes
+ * back. When nothing in the default order answers, the card of that order says
+ * so, and while the server runs no settings, the headline does.
  */
-export function StuckLine({ job }: { readonly job: ModelJob }) {
-  const { stored, now } = useModels()
-  const saved = stored.jobs.find((entry) => entry.name === job.name)
+export function stuckWords(stored: ModelSettings, name: string, now: number): string | null {
+  const saved = stored.jobs.find((entry) => entry.name === name)
   if (!saved?.enabled || saved.answersNow || saved.steps.length === 0 || !stored.running) return null
   const lack = lackOf(saved)
-  if (lack) return html`<p className="mdl-stuck">${lack.says}</p>`
+  if (lack) return lack.says
   const order = typeof stored.defaultOrder === 'string' ? orderNamed(stored, stored.defaultOrder) : undefined
   if (saved.followsDefault && !order?.answersNow) return null
   const back = typeof saved.resumesAt === 'number' ? clockWords(saved.resumesAt, now) : null
-  return html`
-    <p className="mdl-stuck">
-      ${say('지금은 이 일을 할 수 있는 계정이 없습니다.', 'No account can do this job right now.')}
-      ${back && ` ${say(`${back.ko}에 돌아옵니다.`, `Back ${back.en}.`)}`}
-    </p>
-  `
+  const none = say('지금은 이 일을 할 수 있는 계정이 없습니다.', 'No account can do this job right now.')
+  return back ? `${none} ${say(`${back.ko}에 돌아옵니다.`, `Back ${back.en}.`)}` : none
 }
 
 /** What a job without steps of its own goes by, or what it lacks. `null` until the server has said it. */

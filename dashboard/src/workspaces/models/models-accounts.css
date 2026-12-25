@@ -77,7 +77,8 @@
 
 /* ── Internal jobs ── */
 .mdl-job { display: grid; grid-template-columns: 216px minmax(0, 1fr) auto; gap: var(--sp-1) var(--sp-4); align-items: center; padding: var(--sp-2) var(--sp-3) var(--sp-2) var(--sp-4); }
-.mdl-job + .mdl-job { border-block-start: 1px solid var(--line-1); }
+.mdl-job[hidden] { display: none; }
+.mdl-job:not([hidden]) ~ .mdl-job { border-block-start: 1px solid var(--line-1); }
 /* With an editor or a note under the steps, the name stays next to the steps. */
 .mdl-job:has(.mdl-job-body > * + *) { align-items: start; }
 .mdl-job h3 { font-size: var(--fs-13); font-weight: 600; }

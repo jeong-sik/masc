@@ -194,11 +194,13 @@ export const modelsScreenStepFragment = graphql`
   }
 `
 
-interface NavigateProps {
+interface ScreenProps {
+  /** The internal job a link on another screen led to. */
+  readonly linkedJob?: string | undefined
   readonly onNavigate: (path: string) => void
 }
 
-function Settings({ queryRef, isBehind, onNavigate }: NavigateProps & {
+function Settings({ queryRef, isBehind, linkedJob, onNavigate }: ScreenProps & {
   readonly queryRef: PreloadedQuery<modelsScreenQuery>
   readonly isBehind: boolean
 }) {
@@ -208,7 +210,7 @@ function Settings({ queryRef, isBehind, onNavigate }: NavigateProps & {
   const now = readAtMs / 1000
   useReturns(stored, now)
   const view = useModelsView({ stored, now, mayChange: canManageWorkspaceContent(authSession.value), isBehind, onNavigate })
-  return html`<${ModelsContext.Provider} value=${view}><${Body} /><//>`
+  return html`<${ModelsContext.Provider} value=${view}><${Body} linkedJob=${linkedJob} /><//>`
 }
 
 /** The frame, with a block where each part will stand. */
@@ -232,7 +234,7 @@ function Unread({ reason }: { readonly reason: string }) {
   `
 }
 
-function Opened({ onNavigate }: NavigateProps) {
+function Opened({ linkedJob, onNavigate }: ScreenProps) {
   const opening = useStoreRead(modelsRead)
   useEffect(followModelSettings, [])
   switch (opening.kind) {
@@ -250,7 +252,7 @@ function Opened({ onNavigate }: NavigateProps) {
             fallback=${(reason: string) => html`<${Unread} reason=${reason} />`}
           >
             <${Suspense} fallback=${html`<${Waiting} />`}>
-              <${Settings} queryRef=${opening.queryRef} isBehind=${opening.refreshError !== null || isReadBehind()} onNavigate=${onNavigate} />
+              <${Settings} queryRef=${opening.queryRef} isBehind=${opening.refreshError !== null || isReadBehind()} linkedJob=${linkedJob} onNavigate=${onNavigate} />
             <//>
           <//>
         <//>
@@ -258,6 +260,6 @@ function Opened({ onNavigate }: NavigateProps) {
   }
 }
 
-export function ModelsScreen({ onNavigate }: NavigateProps) {
-  return html`<section className="mdl" aria-labelledby="mdl-title"><${Opened} onNavigate=${onNavigate} /></section>`
+export function ModelsScreen({ linkedJob, onNavigate }: ScreenProps) {
+  return html`<section className="mdl" aria-labelledby="mdl-title"><${Opened} linkedJob=${linkedJob} onNavigate=${onNavigate} /></section>`
 }

@@ -76,7 +76,7 @@ function Reviewer({ seat, owner, reading, team }: Pick<RoleCardProps, 'owner' | 
   return html`
     <li>
       ${job?.enabled === false
-        ? html`<p className="mdl-hint">${say(`${index + 1}번 검수자는 꺼 두었습니다.`, `Reviewer ${index + 1} is turned off.`)} <a href=${`#${ROUTE.models}`}>${say('모델 화면의 「내부 작업」에서 켜세요.', 'Turn it on under Internal jobs of the Models screen.')}</a></p>`
+        ? html`<p className="mdl-hint">${say(`${index + 1}번 검수자는 꺼 두었습니다.`, `Reviewer ${index + 1} is turned off.`)} <a href=${`#${ROUTE.models}?job=${encodeURIComponent(name)}`}>${say('모델 화면의 「내부 작업」에서 켜세요.', 'Turn it on under Internal jobs of the Models screen.')}</a></p>`
         : steps.length === 0
           ? html`
             <span className="mdl-hint">${job?.followsDefault ? say('기본 순서를 따릅니다.', 'Follows the default order.') : say('아직 모델이 없습니다.', 'No model yet.')}</span>

@@ -43,9 +43,9 @@ const at = (revision: string, over: Partial<ModelSettings> = {}): ModelSettings 
 })
 const first = at('r1')
 
-function Scene({ mayChange = true }: { readonly mayChange?: boolean }) {
+function Scene({ mayChange = true, linkedJob }: { readonly mayChange?: boolean; readonly linkedJob?: string }) {
   const view = useModelsView({ stored: server.held.value, now: 0, mayChange, isBehind: false, onNavigate: () => {} })
-  return html`<section className="mdl"><${ModelsContext.Provider} value=${view}><${Body} /><//></section>`
+  return html`<section className="mdl"><${ModelsContext.Provider} value=${view}><${Body} linkedJob=${linkedJob} /><//></section>`
 }
 const open = () => render(html`<${Scene} />`)
 const press = (button: HTMLElement) => act(async () => { fireEvent.click(button) })
@@ -171,6 +171,53 @@ it('asks for each number a job needs as it is refused for it, and sends all of t
   server.saves(at('r2'))
   await saveForm()
   expect(server.sent[3]?.changes).toMatchObject([{ steps: [{ model: 'nova' }] }, { max_output_tokens: 9000 }])
+})
+
+it('folds the jobs that need nothing, and leaves one in sight that was put right there', async () => {
+  const answersNow = { step: 0, account: 'a' }
+  const jobs = (over: Parameters<typeof makeJob>[2]) => [
+    makeJob('stuck', [terra], { answersNow, ...over }),
+    makeJob('without_model', [], { lacks: 'MODEL' }),
+    makeJob('misfit', [{ ...terra, refusal: 'no such effort' }], { answersNow }),
+    makeJob('well', [terra], { answersNow }),
+    makeJob('off', [], { enabled: false, lacks: 'MODEL' }),
+  ]
+  server.begin(at('r1', { jobs: jobs({ answersNow: null, lacks: 'OUTPUT_LIMIT' }) }))
+  open()
+  const inSight = () => screen.getAllByTestId('models-job').map((row) => !row.hidden)
+  expect(inSight()).toEqual([true, true, true, false, false])
+  act(() => { server.held.value = server.now = at('r2', { jobs: jobs({}) }) })
+  expect(inSight()).toEqual([true, true, true, false, false])
+  await press(screen.getByRole('button', { name: /^손댈 것이 없는 작업/ }))
+  expect(inSight()).toEqual([true, true, true, true, true])
+})
+
+it('keeps in sight each job that is on and that nobody does, where the row itself does not say why', () => {
+  const inSight = () => screen.getAllByTestId('models-job').map((row) => !row.hidden)
+  const jobs = [
+    makeJob('follows', [sol, terra], { followsDefault: true }),
+    makeJob('own', [terra]),
+    makeJob('off', [terra], { enabled: false }),
+  ]
+  // Nobody in the default order answers.
+  server.begin(at('r1', { orders: [makeOrder('main', [sol, terra], { answersNow: null })], jobs }))
+  open()
+  expect(inSight()).toEqual([true, true, false])
+  cleanup()
+  // The server runs no settings.
+  server.begin(at('r2', { running: false, refusal: 'no such effort', jobs }))
+  open()
+  expect(inSight()).toEqual([true, true, false])
+})
+
+it('shows the job that a link leads to, also one that is off', () => {
+  const scrolled = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => {})
+  server.begin(at('r1', { jobs: ['atlas/outline', 'atlas/check'].map((name) => makeJob(name, [terra], { enabled: false })) }))
+  render(html`<${Scene} linkedJob="atlas/check" />`)
+  const rows = screen.getAllByTestId('models-job')
+  expect(rows.map((row) => !row.hidden)).toEqual([false, true])
+  expect(scrolled.mock.contexts).toEqual([rows[1]])
+  scrolled.mockRestore()
 })
 
 it('repairs a file that names an order it does not have with one save, which serves everybody with the first order', async () => {
@@ -328,6 +375,7 @@ it('shows the models of a job that is off: they may have to be changed before it
   server.begin(at('r1', { jobs: [makeJob('librarian_memory', [terra], { enabled: false })] }))
   open()
   server.next(() => ({ kind: 'refused', refusals: [{ code: 'cannot_judge', place: { kind: 'job', name: 'librarian_memory', step: 0 } }] }))
+  await press(screen.getByRole('button', { name: /^손댈 것이 없는 작업/ }))
   await press(screen.getByRole('button', { name: /작업 켜기/ }))
   expect([notes().length, within(screen.getByTestId('models-job')).getAllByTestId('models-step').length]).toEqual([1, 1])
 })

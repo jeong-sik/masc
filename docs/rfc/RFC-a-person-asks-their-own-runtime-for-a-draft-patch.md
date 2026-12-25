@@ -170,7 +170,7 @@ related: ["a-patch-cable-connects-named-jacks-across-modules"]
 
 | 층 | 내용 | 확인 |
 |---|---|---|
-| R | 이 RFC | `scripts/rfc-generate-index.py --check` |
+| R | 이 RFC | 문서 검토 (frontmatter·링크 확인) |
 | E | 평가 세트, 그래프 비교 함수, 판정 함수 | 새 suite `test_patch_assistant_eval` |
 | S1 | `Patchbay_toml.check` 와 `checked` 만 받는 `write`, 출발 잭 `produced` 검사 | `test_patchbay_*` |
 | S2 | `Patch_assistant`: 도구 둘, 프롬프트, `Runtime_account_access.Patch_assistant_turn`, mutation | 가짜 런타임 왕복 suite, `test_graphql_api` |

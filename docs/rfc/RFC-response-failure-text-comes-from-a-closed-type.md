@@ -214,7 +214,7 @@ L0 이 Draft 인 동안 L1 부터 같은 native stack 으로 묶는다(헌법 `w
 
 | 층 | 내용 | 확인 |
 |---|---|---|
-| L0 | 이 RFC | `python3 scripts/rfc-generate-index.py --check` |
+| L0 | 이 RFC | 문서 검토 (frontmatter·링크 확인) |
 | L1 | `Server_refusal` 에 `Diagnostic`·`Sentence`·`Incident_id`·`Failure`·`Private` 를 더한다. `keeper_memory_history_resolution.ml` 의 `private_failure` 를 이 모듈로 옮긴다 | 경로가 든 `Sys_error` 로 만든 `Diagnostic.t` 를 넘긴 응답에 그 경로가 없고 `code`·`incident_id` 가 있다. 로그 한 줄에 같은 `incident_id` 와 경로가 있다. 옮긴 route 의 응답 모양은 그대로다 |
 | L2a | A2: 인증 거절. 첫 커밋은 `10d9b799ab37` 이고, 분류를 `Server_refusal` 로 옮겨 `/mcp` 도 같이 쓴다(아래 「L2a」) | bearer 를 실은 요청이 저장소 읽기에 실패하면 REST 503 본문과 `/mcp` 401 `error.message` 에 경로가 없다. 거절 로그 줄 하나에 같은 `incident_id` 와 원문이 있다. 상태 코드와 `auth_error_code` 는 그대로다. 고치기 전 코드에서는 `/mcp` 시험이 실패한다 |
 | L2b | A1: `routes_activity`(4곳), `dashboard_http_keeper_api_post`(1곳), `dashboard_handlers`(1곳), `keeper_control`(1곳) | route 마다 예외를 내는 입력을 넣는다. 본문에 예외 글이 없고 정한 상태·`code` 가 온다. 고치기 전 코드에서는 같은 시험이 실패한다 |

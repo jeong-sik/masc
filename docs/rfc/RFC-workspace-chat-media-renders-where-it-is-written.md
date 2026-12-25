@@ -166,7 +166,7 @@ YouTube 는 `[YouTube]` 칩과 OSC 8 링크이고, `/play` 는 기본 브라우�
 
 | 층 | 범위 | 확인 |
 |---|---|---|
-| L1 | 이 RFC | `python3 scripts/rfc-generate-index.py --check` |
+| L1 | 이 RFC | 문서 검토 (frontmatter·링크 확인) |
 | L2 | OCaml: `Wiki_link.Youtube_embed`, `Keeper_chat_media_store.Video`, 공유 시험 표 | PR `type-check`, 대상 시험 `test.yml` |
 | L3 | 서버: 채팅 history·broadcast 의 `embeds` | PR `type-check`, 대상 시험 `test.yml` |
 | L4 | Dashboard: `attachment-cards.ts` 분리, mime 우선 slot, YouTube 카드, TTS 재생 | `pnpm typecheck`, vitest(만든 요소와 속성), `index.js` gzip 비교 |

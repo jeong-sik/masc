@@ -853,6 +853,12 @@ in the guide's
 [section on kept evidence](guides/upgrade-0.90-to-0.91.ko.md#보관한-add-on-증거)
 **before the first start**.
 
+Versions after `v0.91.0` refuse some Keeper names, such as `docker` and `base`, names
+longer than 64 bytes and names that start with a dot. A Keeper with such a name no
+longer runs, and the server does not boot while the folder that records the work sent
+to it is still there. **Before you install one**, follow
+[the guide from 0.91.0 to 0.92.0 (Korean)](guides/upgrade-0.91-to-0.92.ko.md).
+
 A running server is not replaced by the install alone. Wind down the work in
 progress, restart the server, and check `masc --version`, `/health?full=1`,
 and the dashboard again. To go back to an earlier version, use that tag's

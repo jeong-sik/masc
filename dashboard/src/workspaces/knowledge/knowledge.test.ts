@@ -1,6 +1,6 @@
 import { graphqlOperation, parseGraphqlRequest } from '../../test-support/graphql-request'
 import { html } from '../../lib/html'
-import { act, fireEvent, render } from '@testing-library/react'
+import { act, fireEvent, render, within } from '@testing-library/react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('uplot', () => {
@@ -415,6 +415,14 @@ describe('workspaces/knowledge', () => {
   const origFetch = globalThis.fetch
   const readState = () => container.querySelector<HTMLElement>('[data-testid="read-state"]')
   const rereadButton = () => readState()!.querySelector('button')!
+  const hearthSelect = () => container.querySelector<HTMLSelectElement>('select.kn-hearth-select')!
+  const pickHearth = async (name: string) => {
+    await act(async () => {
+      hearthSelect().value = name
+      hearthSelect().dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await flushUi()
+  }
 
   beforeAll(async () => {
     await Promise.all([
@@ -561,11 +569,6 @@ describe('workspaces/knowledge', () => {
     const totalDomNodes = container.querySelectorAll('*').length
     expect(totalDomNodes).toBeLessThan(1200)
 
-    // No redundant in-page L1 sub-tab bar; hearth strip caps to top 6 + select dropdown
-    expect(container.querySelector('.kn-subbar')).toBeNull()
-    expect(container.querySelectorAll('.kn-hearth-strip .btn-ghost')).toHaveLength(7) // '전체 Hearth' + top 6
-    expect(container.querySelector('select.kn-hearth-select')).not.toBeNull()
-
     // Zero-count emojis are collapsed behind [+☺] trigger (only 👍 is inline!)
     const reactionBar = container.querySelector('.kn-reactions')!
     expect(reactionBar.textContent).toContain('👍')
@@ -617,61 +620,39 @@ describe('workspaces/knowledge', () => {
     expect(container.querySelector('h2.kn-heading')?.textContent).toBe('Archived post title')
   })
 
-  it('a phone picks a Hearth from one select after the search, and keeps a picked Hearth that leaves the list', async () => {
-    const width = viewportWidth.value
-    try {
-      viewportWidth.value = 428
-      const post = gqlBoardPostRow({ postId: 'post-a', title: 'Post A', body: 'Body A', author: 'sangsu', hearth: 'arch', votes: 1, replyCount: 0, createdAtIso: '2026-11-24T05:00:00Z' })
-      // More Hearths than the desktop strip's six chips: the phone select lists them all.
-      const hearths = [
-        { name: 'eng', count: 30 },
-        ...Array.from({ length: 6 }, (_, idx) => ({ name: `topic-${idx + 1}`, count: 20 - idx })),
-        { name: 'arch', count: 1 },
-      ]
-      const label = (h: { name: string; count: number }) => `${h.name}:#${h.name} (${h.count})`
-      let hearthReads = 0
-      globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const gql = parseGraphqlRequest(input, init)
-        if (gql?.op === 'BoardTabHearthsQuery') {
-          hearthReads += 1
-          return gqlBoardHearths(hearthReads === 1 ? hearths : hearths.filter((h) => h.name !== 'arch'))
-        }
-        if (gql?.op === 'BoardTabSubBoardsQuery') return gqlBoardSubBoards([])
-        if (gql?.op === 'BoardTabPostsQuery') return gqlBoardPosts([post])
-        return jsonResponse({})
-      }) as typeof fetch
+  it('lists every Hearth, and keeps a picked Hearth that leaves the list', async () => {
+    const post = gqlBoardPostRow({ postId: 'post-a', title: 'Post A', body: 'Body A', author: 'sangsu', hearth: 'arch', votes: 1, replyCount: 0, createdAtIso: '2026-11-24T05:00:00Z' })
+    const hearths = [
+      { name: 'eng', count: 30 },
+      ...Array.from({ length: 6 }, (_, idx) => ({ name: `topic-${idx + 1}`, count: 20 - idx })),
+      { name: 'arch', count: 1 },
+    ]
+    const label = (h: { name: string; count: number }) => `${h.name}:#${h.name} (${h.count})`
+    let hearthReads = 0
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const gql = parseGraphqlRequest(input, init)
+      if (gql?.op === 'BoardTabHearthsQuery') {
+        hearthReads += 1
+        return gqlBoardHearths(hearthReads === 1 ? hearths : hearths.filter((h) => h.name !== 'arch'))
+      }
+      if (gql?.op === 'BoardTabSubBoardsQuery') return gqlBoardSubBoards([])
+      if (gql?.op === 'BoardTabPostsQuery') return gqlBoardPosts([post])
+      return jsonResponse({})
+    }) as typeof fetch
 
-      render(html`<${RoutedScreen} screen=${KnowledgeWorkspace} subroute="board" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
-      await flushUi()
+    render(html`<${RoutedScreen} screen=${KnowledgeWorkspace} subroute="board" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await flushUi()
 
-      const bar = container.querySelector('.kn-board-filter-bar')!
-      const select = () => bar.querySelector<HTMLSelectElement>('select.kn-hearth-select')!
-      const options = () => [...select().options].map((option) => `${option.value}:${option.textContent!.trim()}`)
-      // The search row leads: the search, then the list's buttons.
-      expect(bar.firstElementChild!.matches('.list-head-row')).toBe(true)
-      expect(bar.firstElementChild!.firstElementChild!.matches('input[type="search"]')).toBe(true)
-      expect(bar.querySelector('.kn-hearth-strip')).toBeNull()
-      expect(options()).toEqual([':전체 Hearth', ...hearths.map(label)])
+    const options = () => [...hearthSelect().options].map((option) => `${option.value}:${option.textContent!.trim()}`)
+    expect(options()).toEqual([':전체 Hearth', ...hearths.map(label)])
 
-      await act(async () => {
-        select().value = 'arch'
-        select().dispatchEvent(new Event('change', { bubbles: true }))
-      })
-      await flushUi()
+    await pickHearth('arch')
+    expect(hearthReads).toBe(2)
+    expect(options()).toEqual([':전체 Hearth', 'arch:arch', ...hearths.filter((h) => h.name !== 'arch').map(label)])
+    expect(hearthSelect().value).toBe('arch')
 
-      expect(hearthReads).toBe(2)
-      expect(options()).toEqual([':전체 Hearth', 'arch:arch', ...hearths.filter((h) => h.name !== 'arch').map(label)])
-      expect(select().value).toBe('arch')
-
-      await act(async () => {
-        select().value = ''
-        select().dispatchEvent(new Event('change', { bubbles: true }))
-      })
-      await flushUi()
-      expect(select().value).toBe('')
-    } finally {
-      await act(async () => { viewportWidth.value = width })
-    }
+    await pickHearth('')
+    expect(hearthSelect().value).toBe('')
   })
 
   it.each([false, true])('a phone says the 200 cap in its search, and keeps the feed note for a skipped scan only (skipped: %s)', async (skipped) => {
@@ -1028,11 +1009,63 @@ describe('workspaces/knowledge', () => {
     )
     await flushUi(10)
     hearthsUp = false
-    const chip = (label: string) =>
-      [...container.querySelectorAll('button')].find((b) => (b.textContent ?? '').trim().startsWith(label))
-    chip('#architecture')?.click()
+    await pickHearth('architecture')
     await vi.waitFor(() => { expect(container.textContent).toContain('Hearth 목록 조회 실패') }, { timeout: 2000 })
-    expect(chip('전체 Hearth')).toBeDefined()
+    await pickHearth('')
+    expect(hearthSelect().value).toBe('')
+  })
+
+  it('lists no post of the last filter under one that could not be read', async () => {
+    // Of the Hearth picked below: the feed drops a post of another one by itself.
+    const post = gqlBoardPostRow({
+      postId: 'read-before', title: 'Post read before', body: 'Body', author: 'sangsu',
+      hearth: 'architecture', votes: 1, replyCount: 0, createdAtIso: '2026-11-24T05:00:00Z',
+    })
+    // Set, a read of the unreachable Hearth waits for it before it fails.
+    let held: Promise<void> | null = null
+    let unreachableReads = 0
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const gql = parseGraphqlRequest(input, init)
+      if (gql?.op === 'BoardTabHearthsQuery') return gqlBoardHearths([{ name: 'architecture', count: 1 }])
+      if (gql?.op === 'BoardTabSubBoardsQuery') return gqlBoardSubBoards([])
+      if (gql?.op === 'BoardTabPostQuery') return gqlBoardPostFound(post, [])
+      if (gql?.op === 'BoardTabPostsQuery') {
+        if (gql.vars.hearth !== 'architecture') return gqlBoardPosts([post])
+        unreachableReads += 1
+        await held
+        return jsonResponse({ error: 'posts are out of reach' }, 503)
+      }
+      return jsonResponse({ error: 'unexpected route' }, 404)
+    }) as typeof fetch
+    const rows = () => [...container.querySelectorAll('.kn-row-btn')].filter((row) => row.textContent?.includes('Post read before'))
+
+    render(
+      html`<${RoutedScreen} screen=${KnowledgeWorkspace} subroute="board" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      { container },
+    )
+    await flushUi(10)
+    expect(rows()).toHaveLength(1)
+
+    await pickHearth('architecture')
+    await vi.waitFor(() => { expect(readState()?.textContent).toContain('게시글 조회 불가') }, { timeout: 2000 })
+    expect(readState()?.textContent).not.toContain('마지막 조회 결과')
+    expect(rows()).toHaveLength(0)
+
+    // Nor while it is read again, nor once that read fails too.
+    let release = () => {}
+    held = new Promise<void>((resolve) => { release = resolve })
+    const readsBefore = unreachableReads
+    await act(async () => { rereadButton().click() })
+    await vi.waitFor(() => { expect(unreachableReads).toBeGreaterThan(readsBefore) }, { timeout: 2000 })
+    await flushUi(4)
+    expect(rows()).toHaveLength(0)
+    expect(hearthSelect().value).toBe('architecture')
+    release()
+    await vi.waitFor(() => { expect(readState()?.textContent).toContain('게시글 조회 불가') }, { timeout: 2000 })
+    expect(rows()).toHaveLength(0)
+
+    await pickHearth('')
+    await vi.waitFor(() => { expect(rows()).toHaveLength(1) }, { timeout: 2000 })
   })
 
   it('Artifacts reads a published document for a signed-in worker member', async () => {
@@ -1669,7 +1702,7 @@ describe('workspaces/knowledge', () => {
     )
     await flushUi()
 
-    container.querySelector<HTMLButtonElement>('section[aria-label="공유 기억 읽기"] .wc-controls > button')!.click()
+    within(container).getByText('관계와 상세', { selector: 'button' }).click()
     await flushUi()
     expect(fetchedUrls).toContain('/api/v1/memory/diff?scope=world&window=24h')
     expect(container.textContent).toContain('main is squash-only')
@@ -1679,26 +1712,25 @@ describe('workspaces/knowledge', () => {
     await flushUi()
     expect(fetchedUrls).toContain('/api/v1/memory/diff?scope=world&window=7d')
     expect(fetchedUrls.filter(url => isWorldMemoryGraphql(url))).toHaveLength(1)
-    expect(container.textContent).toContain('7d 메모리 Diff 불러오는 중')
+    expect(readState()?.textContent).toContain('불러오는 중')
     expect(container.textContent).not.toContain('+1 / ~0 / -0')
     expect(container.textContent).toContain('main is squash-only')
     failSevenDayRead(jsonResponse({ error: 'diff unavailable' }, 500))
-    await vi.waitFor(() => expect(container.textContent).toContain('7d 메모리 Diff 조회 실패'))
+    await vi.waitFor(() => expect(readState()?.textContent).toContain('diff unavailable'))
     expect(container.textContent).toContain('main is squash-only')
     setTimeWindow('24h')
     await flushUi()
     expect(container.textContent).toContain('+1 / ~0 / -0')
-    expect(container.textContent).not.toContain('7d 메모리 Diff 조회 실패')
+    expect(readState()).toBeNull()
 
-    const refresh = [...container.querySelectorAll('button')].find(b => b.textContent?.trim() === '새로고침')!
     worldAvailable = false
-    refresh.click()
-    await vi.waitFor(() => expect(container.textContent).toContain('공유 기억 조회 실패'))
+    observer.rereadMountedViews()
+    await vi.waitFor(() => expect(readState()?.textContent).toContain('공유 기억 조회 불가'))
     expect(container.textContent).toContain('+1 / ~0 / -0')
-    expect(container.querySelector('[aria-label="Temporal Memory Diff"]')?.textContent).toContain('fact_id')
     worldAvailable = true
-    refresh.click()
-    await vi.waitFor(() => expect(container.textContent).toContain('main is squash-only'))
+    rereadButton().click()
+    await vi.waitFor(() => expect(readState()).toBeNull())
+    expect(container.textContent).toContain('main is squash-only')
 
     // Active Conflicts tab shows side-by-side claims + honest read-only notice
     const conflictsTab = [...container.querySelectorAll('button[role="tab"]')].find((b) =>
@@ -2447,7 +2479,7 @@ describe('workspaces/knowledge', () => {
     // The top bar picks the period; the screen has no second picker, in the list or in the details.
     const periodButtons = () => [...container.querySelectorAll('button')].filter((button) => /^(24|7|30)(시간|일|h|d)$/.test(button.textContent!.trim()))
     expect(periodButtons()).toEqual([])
-    container.querySelector<HTMLButtonElement>('section[aria-label="공유 기억 읽기"] .wc-controls > button')!.click()
+    within(container).getByText('관계와 상세', { selector: 'button' }).click()
     await flushUi()
     expect(periodButtons()).toEqual([])
     const diffTab = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
@@ -2634,10 +2666,10 @@ describe('workspaces/knowledge', () => {
       reconnectListeners.add(listener)
       return () => { reconnectListeners.delete(listener) }
     })
-    const resyncListeners = new Set<observer.ResyncListener>()
-    vi.spyOn(observer, 'subscribeObserverResync').mockImplementation((listener) => {
-      resyncListeners.add(listener)
-      return () => { resyncListeners.delete(listener) }
+    const frameListeners = new Set<observer.ObserverListener>()
+    vi.spyOn(observer, 'subscribeObserverFrames').mockImplementation((listener) => {
+      frameListeners.add(listener)
+      return () => { frameListeners.delete(listener) }
     })
     const envelope = { schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1732430000 }
     // Bodies that decode, so the reads hold values and a re-read must get past the cache.
@@ -2682,12 +2714,14 @@ describe('workspaces/knowledge', () => {
     await flushUi()
     expect([worldReads(), reads('/api/v1/memory/diff')]).toEqual([2, 2])
 
-    // A dropped stream reads nothing yet: its reconnect will.
-    for (const listener of resyncListeners) listener('observer_eof')
-    await flushUi()
-    expect([worldReads(), reads('/api/v1/memory/diff')]).toEqual([2, 2])
-    // A resync the server asks for inside a live stream reads again now.
-    for (const listener of resyncListeners) listener('observer_resync_required')
+    // The server names the shared memory twice at once. One more read answers both.
+    resourceCache.invalidateTopic('world_memory')
+    for (let i = 0; i < 2; i++) {
+      for (const listener of frameListeners) {
+        listener({ event: 'message', id: null, data: { type: 'workspace_dataset_changed', dataset: 'world_memory' }, raw: '' })
+      }
+    }
+    await vi.waitFor(() => expect([worldReads(), reads('/api/v1/memory/diff')]).toEqual([3, 3]))
     await flushUi()
     expect([worldReads(), reads('/api/v1/memory/diff')]).toEqual([3, 3])
   })
@@ -2734,8 +2768,6 @@ describe('workspaces/knowledge', () => {
     }) as typeof fetch
     const detail = () => container.querySelector('.md-detail')!
     const selectedRows = () => [...container.querySelectorAll('.kn-row-btn[data-selected="true"]')]
-    const refresh = () => [...container.querySelectorAll<HTMLButtonElement>('button')]
-      .find((button) => button.textContent?.trim() === '새로고침')!
 
     it('Wiki says a linked page is not in the list, and shows no other page in its place', async () => {
       globalThis.fetch = wikiFetch(['page-a'])
@@ -2798,7 +2830,7 @@ describe('workspaces/knowledge', () => {
       await flushUi()
       expect(detail().textContent).toContain('Text of First report')
 
-      refresh().click()
+      observer.rereadMountedViews()
       await flushUi()
       expect(detail().textContent).toContain('Text of First report')
       expect(selectedRows().map((row) => row.textContent)).toEqual([expect.stringContaining('First report')])

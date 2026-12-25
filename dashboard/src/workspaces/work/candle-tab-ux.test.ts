@@ -154,6 +154,19 @@ describe('CandleTab UX & keyboard navigation', () => {
     expect(humanSlotLabel('wing')).toBe('wing')
   })
 
+  it('shows the ledger it last read when it is opened again', async () => {
+    const first = mountCandleTab({ ledgerOverrides: { balances: SAMPLE_BALANCES } })
+    await flushUi()
+    expect(first.container.textContent).toContain('Keeper Candle 리더보드 (3)')
+    first.unmount()
+
+    resourceCache.invalidateAll()
+    const again = mountCandleTab({ ledgerOverrides: { balances: SAMPLE_BALANCES.slice(0, 1) } })
+    expect(again.container.textContent).toContain('Keeper Candle 리더보드 (3)')
+    await flushUi()
+    expect(again.container.textContent).toContain('Keeper Candle 리더보드 (1)')
+  })
+
   it('renders humanized policy, diagnostic, and slot labels while preserving raw wire values in title', async () => {
     const { container } = mountCandleTab({
       ledgerOverrides: {

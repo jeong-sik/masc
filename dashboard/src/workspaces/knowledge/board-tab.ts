@@ -19,6 +19,7 @@ import { useEagerState } from '../../lib/eager-state'
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -63,6 +64,7 @@ import {
 import { boardTypedMedia, normalizeBoardAttachments, type BoardTypedMedia } from '../../api/board'
 import { graphql } from 'relay-runtime'
 import { fetchRelayQuery } from '../../core/relay-environment'
+import { useLateRead } from '../../core/late-read'
 import { resourceCache } from '../../core/resource-cache'
 import { type ApiError, apiMutate, decodeFailed } from '../../core/transport'
 import type { BoardTabHearthsQuery } from '../../__generated__/BoardTabHearthsQuery.graphql'
@@ -86,10 +88,10 @@ import { extractAttachmentIdFromPath, isWorkspaceMediaPath } from '../../lib/kee
 import { err, ok } from '../../lib/result'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { MasterDetail } from '../../components/primitives/master-detail'
-import { RefreshButton } from '../../components/primitives/refresh-button'
 import { VirtualList, type VirtualListHandle } from '../../components/primitives/virtual-list'
 import { isMobileViewport, isPhoneOnItsSide, pushShellToast } from '../../shell/shell-state'
-import { createButtonFace, refreshIcon } from '../../components/common/list-head-buttons'
+import { createButtonFace } from '../../components/common/list-head-buttons'
+import { ReadState } from '../../components/common/read-state'
 import {
   foldSuccessionChains,
   partitionReactions,
@@ -931,25 +933,32 @@ export function BoardTab(props: WorkspaceViewProps) {
   const canReadBoard = canAccessMemberWorkspace(session)
   const canWriteBoard = canWriteWorkspaceContent(session)
   const canAdminBoard = canManageWorkspaceContent(session)
-  // Hydrate synchronously from ResourceCache when revisiting Board so frame 1 paints without flicker.
-  const initialCached = useMemo(() => {
-    const { cacheKey } = boardCacheKeyFor('recent', true, '')
-    const peeked = resourceCache.peek<BoardBundle>(cacheKey)
-    return peeked?.kind === 'value' ? peeked.data : null
-  }, [])
-  const [bundle, setBundle] = useState<BoardBundle>(() => initialCached ?? EMPTY_BOARD_BUNDLE)
-  const [loading, setLoading] = useState(() => initialCached === null)
-  const [loadError, setLoadError] = useState<string | null>(null)
-
   // Filters: Signal-only ON by default per TUI `#6`
   const [signalOnly, setSignalOnly] = useState(true)
   const [sortBy, setSortBy] = useState<'recent' | 'hot' | 'trending' | 'discussed'>('recent')
   const [selectedHearth, setSelectedHearth] = useState<string>('')
   const [query, setQuery] = useState('')
+  const boardObs = resourceCache.observeKeepingLastValue<BoardBundle>(
+    boardCacheKeyFor(sortBy, signalOnly, selectedHearth).cacheKey,
+  ).value
+  const boardLate = useLateRead(boardObs)
+  // While other filters are read for the first time, the posts of the last ones stay. Once they cannot be read, only
+  // the list of Hearths stays, to choose another by, and reading them again brings no post back.
+  const lastBundle = useRef(EMPTY_BOARD_BUNDLE)
+  const bundle = useMemo<BoardBundle>(() => {
+    if (!canReadBoard) return EMPTY_BOARD_BUNDLE
+    if (boardObs.kind === 'value') return boardObs.data
+    if (boardObs.kind === 'loading') return lastBundle.current
+    const { hearths, subBoards } = lastBundle.current
+    return { ...EMPTY_BOARD_BUNDLE, hearths, subBoards }
+  }, [boardObs, canReadBoard])
+  useLayoutEffect(() => {
+    if (boardObs.kind !== 'loading') lastBundle.current = bundle
+  }, [boardObs, bundle])
 
   // Selection & Detail
   const [selectedPostId, setSelectedPostId] = useState<string | null>(
-    () => props.entityId ?? initialCached?.posts[0]?.id ?? null,
+    () => props.entityId ?? bundle.posts[0]?.id ?? null,
   )
   const { route } = props
   const routedCommentId = route.workspace === 'knowledge' && route.subroute === 'board' && route.entityId === selectedPostId
@@ -977,7 +986,6 @@ export function BoardTab(props: WorkspaceViewProps) {
     }
   }, [])
   detailRef.current = detail
-  const boardSeqRef = useRef(0)
   const selectedPostIdRef = useRef<string | null>(selectedPostId)
   selectedPostIdRef.current = selectedPostId
   const [kbdCursorIndex, setKbdCursorIndex] = useState<number | null>(null)
@@ -1020,18 +1028,10 @@ export function BoardTab(props: WorkspaceViewProps) {
   const replyViewRef = useRef<{ postId: string; commentId: string | null; scroll: boolean } | null>(null)
 
   const loadBoard = useCallback(async (reason: 'mount' | 'manual' | 'sse' = 'mount') => {
-    const seq = ++boardSeqRef.current
-    if (!canAccessMemberWorkspace(authSession.peek())) {
-      setBundle(EMPTY_BOARD_BUNDLE)
-      setLoading(false)
-      setLoadError(null)
-      return
-    }
-    if (reason !== 'sse') setLoading(true)
-    setLoadError(null)
+    if (!canAccessMemberWorkspace(authSession.peek())) return
     const { sortOrder, cacheKey } = boardCacheKeyFor(sortBy, signalOnly, selectedHearth)
 
-    const obs = await resourceCache.fetch<BoardBundle>(
+    await resourceCache.fetch<BoardBundle>(
       cacheKey,
       async (signal) => {
         const [postsRes, hearthsRes, subBoardsRes] = await Promise.all([
@@ -1131,19 +1131,17 @@ export function BoardTab(props: WorkspaceViewProps) {
       },
       { ttlMs: 10_000, topics: ['board', 'board_post', 'board_comment'], reason },
     )
-    if (seq !== boardSeqRef.current) return
-    setLoading(false)
-    if (obs.kind === 'value') {
-      setBundle(obs.data)
-      markViewSynced()
-      setSelectedPostId((prev) => {
-        if (prev && (prev === props.entityId || obs.data.posts.some((p) => p.id === prev))) return prev
-        return obs.data.posts[0]?.id ?? null
-      })
-    } else if (obs.kind === 'failed') {
-      setLoadError(obs.error.message)
-    }
-  }, [sortBy, signalOnly, selectedHearth, props.entityId, canReadBoard])
+  }, [sortBy, signalOnly, selectedHearth, canReadBoard])
+
+  // A selected post stays while a current list has it, or a link names it. Without one the first post opens.
+  useEffect(() => {
+    if (boardObs.kind !== 'value' || boardObs.stale) return
+    const { posts } = boardObs.data
+    markViewSynced()
+    setSelectedPostId((prev) => (
+      prev && (prev === props.entityId || posts.some((p) => p.id === prev)) ? prev : posts[0]?.id ?? null
+    ))
+  }, [boardObs, props.entityId])
 
   useEffect(() => {
     if (props.entityId) setSelectedPostId(props.entityId)
@@ -1655,8 +1653,6 @@ export function BoardTab(props: WorkspaceViewProps) {
     await loadPostDetail(postId, ctrl.signal, { preserveOnError: true, resetWindow: false })
   }
 
-  const refreshByHand = () => loadBoard('manual')
-
   const handleToggleCreatePost = () => {
     if (!canWriteWorkspaceContent(authSession.peek())) return
     if (showCreate) {
@@ -1873,32 +1869,20 @@ export function BoardTab(props: WorkspaceViewProps) {
     await loadBoard('manual')
   }
 
-  const TOP_HEARTH_CHIP_LIMIT = 6
   const allHearthOptions = useMemo(() => {
     const sortedHearths = [...bundle.hearths]
       .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
-      .map((h) => ({ key: `h:${h.name}`, value: h.name, label: `#${h.name}`, count: h.count, title: h.name }))
+      .map((h) => ({ key: `h:${h.name}`, value: h.name, label: `#${h.name}`, count: h.count }))
     const subBoardItems = bundle.subBoards.map((sb) => ({
       key: `sb:${sb.id}`,
       value: sb.slug,
-      label: `/${sb.slug}`,
+      label: sb.name === sb.slug ? `/${sb.slug}` : `/${sb.slug} ${sb.name}`,
       count: sb.postCount,
-      title: sb.description || sb.name,
     }))
     return [...sortedHearths, ...subBoardItems]
   }, [bundle.hearths, bundle.subBoards])
+  const subBoardAbout = bundle.subBoards.find((sb) => sb.slug === selectedHearth)?.description ?? ''
 
-  const visibleHearthChips = useMemo(() => {
-    const top = allHearthOptions.slice(0, TOP_HEARTH_CHIP_LIMIT)
-    if (selectedHearth && !top.some((item) => item.value === selectedHearth)) {
-      const activeOption = allHearthOptions.find((item) => item.value === selectedHearth)
-      if (activeOption) return [...top, activeOption]
-    }
-    return top
-  }, [allHearthOptions, selectedHearth])
-
-  const overflowHearthCount = Math.max(0, allHearthOptions.length - TOP_HEARTH_CHIP_LIMIT)
-  // A phone picks a Hearth from the one list that holds them all, beside the other filters.
   const mobile = isMobileViewport.value
 
   foldedFeedRef.current = foldedFeed
@@ -1986,49 +1970,46 @@ export function BoardTab(props: WorkspaceViewProps) {
     const emptyText = query.trim() !== '' && bundle.hasMore
       ? `최근 ${BOARD_FEED_LIMIT}건 안에 맞는 글이 없습니다.`
       : '표시할 게시글이 없습니다.'
-    // A phone puts the search first, on screen and for the keyboard and reader alike.
-    const searchField = html`
-      <input
-        type="search"
-        className="kn-input"
-        data-shortcut-search="true"
-        placeholder=${searchHint}
-        value=${query}
-        onInput=${(e: SyntheticEvent) => setQuery((e.target as HTMLInputElement).value)}
-        onKeyDown=${(e: ReactKeyboardEvent<HTMLInputElement>) => {
-          if (!isDismissEscape(e)) return
-          if (query !== '') {
-            e.preventDefault()
-            e.stopPropagation()
-            setQuery('')
-          } else {
-            e.currentTarget.blur()
-          }
-        }}
-        aria-label="게시판 검색"
-      />
-    `
-    // A phone names the list by its tab above and puts these buttons beside the search.
     const createFace = createButtonFace(mobile, showCreate, '새 글')
-    const headButtons = html`
-      ${canWriteBoard && html`
-        <button type="button" className=${createFace.className} aria-label=${createFace.ariaLabel} onClick=${handleToggleCreatePost}>
-          ${createFace.content}
-        </button>
-      `}
-      <${RefreshButton} onRefresh=${refreshByHand} icon=${refreshIcon(mobile)} />
+    const readState = html`
+      <${ReadState}
+        reads=${canReadBoard
+          ? [{ label: '게시글', observation: boardObs, late: boardLate, retained: boardObs.kind === 'loading' && bundle.posts.length > 0 }]
+          : []}
+        onReread=${() => loadBoard('manual')}
+      />
     `
     return html`
     <div ref=${boardMasterRef} className="kn-pane-col">
-      ${mobile ? html`<h1 className="sr-only">${resolveCopy(NAV_SUBTAB_COPY.board)} (${foldedFeed.length})</h1>` : html`
-        <div className="kn-pane-head">
-          <h1 className="kn-pane-title">${resolveCopy(NAV_SUBTAB_COPY.board)} <span className="kn-count">(${foldedFeed.length})</span></h1>
-          <div className="kn-actions">${headButtons}</div>
-        </div>
-      `}
+      <h1 className="sr-only">${resolveCopy(NAV_SUBTAB_COPY.board)} (${foldedFeed.length})</h1>
 
       <div className="kn-filter-bar kn-board-filter-bar">
-        ${mobile && html`<div className="list-head-row">${searchField}${headButtons}</div>`}
+        <div className="list-head-row">
+          <input
+            type="search"
+            className="kn-input"
+            data-shortcut-search="true"
+            placeholder=${searchHint}
+            value=${query}
+            onInput=${(e: SyntheticEvent) => setQuery((e.target as HTMLInputElement).value)}
+            onKeyDown=${(e: ReactKeyboardEvent<HTMLInputElement>) => {
+              if (!isDismissEscape(e)) return
+              if (query !== '') {
+                e.preventDefault()
+                e.stopPropagation()
+                setQuery('')
+              } else {
+                e.currentTarget.blur()
+              }
+            }}
+            aria-label="게시판 검색"
+          />
+          ${canWriteBoard && html`
+            <button type="button" className=${createFace.className} aria-label=${createFace.ariaLabel} onClick=${handleToggleCreatePost}>
+              ${createFace.content}
+            </button>
+          `}
+        </div>
         <div className="kn-toolbar">
           <div className="kn-chips" role="group" aria-label="피드 신호 필터">
             <button
@@ -2061,52 +2042,25 @@ export function BoardTab(props: WorkspaceViewProps) {
           </select>
         </div>
 
-        ${!mobile && searchField}
-
         ${(allHearthOptions.length > 0 || selectedHearth !== '') && html`
-          <div className="kn-hearth-bar">
-            ${!mobile && html`<div className="kn-hearth-strip" role="group" aria-label="Hearth 및 Sub-board 필터">
-              <button
-                type="button"
-                className="btn-ghost btn-sm"
-                aria-pressed=${selectedHearth === ''}
-                onClick=${() => setSelectedHearth('')}
-              >
-                전체 Hearth
-              </button>
-              ${visibleHearthChips.map((item) => html`
-                <button
-                  key=${item.key}
-                  type="button"
-                  className="btn-ghost btn-sm"
-                  aria-pressed=${selectedHearth === item.value}
-                  onClick=${() => setSelectedHearth(item.value)}
-                  title=${item.title}
-                >
-                  ${item.label} <span className="kn-count">${item.count}</span>
-                </button>
-              `)}
-            </div>`}
-            ${(mobile || overflowHearthCount > 0) && html`
-              <select
-                className="kn-select kn-hearth-select"
-                aria-label="전체 Hearth 선택"
-                value=${selectedHearth}
-                onChange=${(e: SyntheticEvent) => setSelectedHearth((e.target as HTMLSelectElement).value)}
-              >
-                <option value="">${mobile ? '전체 Hearth' : `더보기 (+${overflowHearthCount})`}</option>
-                ${selectedHearth !== '' && !allHearthOptions.some((item) => item.value === selectedHearth) && html`
-                  <option value=${selectedHearth}>${selectedHearth}</option>
-                `}
-                ${allHearthOptions.map((item) => html`
-                  <option key=${item.key} value=${item.value}>
-                    ${item.label} (${item.count})
-                  </option>
-                `)}
-              </select>
+          <select
+            className="kn-select kn-hearth-select"
+            aria-label="Hearth"
+            value=${selectedHearth}
+            onChange=${(e: SyntheticEvent) => setSelectedHearth((e.target as HTMLSelectElement).value)}
+          >
+            <option value="">전체 Hearth</option>
+            ${selectedHearth !== '' && !allHearthOptions.some((item) => item.value === selectedHearth) && html`
+              <option value=${selectedHearth}>${selectedHearth}</option>
             `}
-          </div>
+            ${allHearthOptions.map((item) => html`
+              <option key=${item.key} value=${item.value}>
+                ${item.label} (${item.count})
+              </option>
+            `)}
+          </select>
         `}
+        ${subBoardAbout !== '' && html`<p className="kn-body-sm">${subBoardAbout}</p>`}
       </div>
 
       ${showCreate && canWriteBoard && html`
@@ -2172,7 +2126,6 @@ export function BoardTab(props: WorkspaceViewProps) {
         </form>
       `}
 
-      ${loadError && html`<div className="kn-notice kn-notice--err kn-inset" role="alert">${loadError}</div>`}
       ${bundle.filterError && html`<div className="kn-notice kn-notice--err kn-inset" role="alert">${bundle.filterError}</div>`}
 
       ${(bundle.signalScanTruncated || (!mobile && (bundle.hasMore || bundle.filteredOutCount > 0))) && html`
@@ -2188,23 +2141,20 @@ export function BoardTab(props: WorkspaceViewProps) {
         </div>
       `}
 
-      ${loading && bundle.posts.length === 0
-        ? html`<div className="kn-detail-pad"><span className="dtable-absent">게시글 불러오는 중…</span></div>`
-        : html`
-            <${VirtualList}
-              navRef=${boardListRef}
-              selectedKey=${selectedPostId}
-              scrollParent=${isPhoneOnItsSide.value}
-              items=${foldedFeed}
-              estimateSize=${84}
-              height="100%"
-              ariaLabel="게시판 목록"
-              keyboardNavigation=${true}
-              getItemKey=${getBoardRowKey}
-              empty=${html`<div className="kn-detail-pad"><span className="dtable-absent">${emptyText}</span></div>`}
-              renderItem=${renderBoardRow}
-            />
-          `}
+      <${VirtualList}
+        navRef=${boardListRef}
+        selectedKey=${selectedPostId}
+        scrollParent=${isPhoneOnItsSide.value}
+        items=${foldedFeed}
+        estimateSize=${84}
+        height="100%"
+        ariaLabel="게시판 목록"
+        keyboardNavigation=${true}
+        getItemKey=${getBoardRowKey}
+        empty=${boardObs.kind === 'value' && html`<div className="kn-detail-pad"><span className="dtable-absent">${emptyText}</span></div>`}
+        renderItem=${renderBoardRow}
+      />
+      ${readState}
     </div>
   `
   }, [
@@ -2216,22 +2166,22 @@ export function BoardTab(props: WorkspaceViewProps) {
     sortBy,
     query,
     allHearthOptions,
+    subBoardAbout,
     selectedHearth,
-    visibleHearthChips,
-    overflowHearthCount,
     mobile,
     newTitle,
     newHearth,
     newBody,
     postAttachments,
     busy,
-    loadError,
+    boardObs,
+    boardLate,
     bundle.filterError,
     bundle.signalScanTruncated,
     bundle.hasMore,
     bundle.filteredOutCount,
     bundle.posts.length,
-    loading,
+    canReadBoard,
     selectedPostId,
     getBoardRowKey,
     renderBoardRow,
@@ -2532,7 +2482,7 @@ export function BoardTab(props: WorkspaceViewProps) {
     // A post is selected and is not there: the pane says whether it is on its way.
     : html`
         <div className="kn-detail-pad">
-          ${detailLoading || loading
+          ${detailLoading || boardObs.kind === 'loading'
             ? html`<span className="dtable-absent">게시글 불러오는 중…</span>`
             : html`<div className="kn-notice kn-notice--err" role="alert">${detailError ?? `게시글 ${selectedPostId}을 확인할 수 없습니다.`}</div>`}
         </div>

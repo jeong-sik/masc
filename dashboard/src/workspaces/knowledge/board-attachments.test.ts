@@ -6,6 +6,7 @@ import { html } from '../../lib/html'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AttachmentRef } from '../../api/attachments'
 import { authSession, bumpSessionEpoch } from '../../core/auth'
+import { rereadMountedViews } from '../../core/observer'
 import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { RoutedScreen } from '../../test-support/routed-screen'
@@ -144,7 +145,7 @@ describe('Board attachments decode, upload-first submit, and inline gallery rend
     expect(view.queryByRole('button', { name: /비추천|답글|고정|삭제|반응 추가/ })).toBeNull()
     expect(view.queryByTestId('attachment-composer')).toBeNull()
     expect(view.queryByRole('textbox', { name: /댓글/ })).toBeNull()
-    fireEvent.click(view.getByRole('button', { name: '새로고침' }))
+    rereadMountedViews()
     await waitFor(() => {
       expect(fetchMock.mock.calls.filter(([input]) => graphqlOperation(String(input)) === 'BoardTabPostsQuery')).toHaveLength(2)
     })

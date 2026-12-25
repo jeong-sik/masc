@@ -768,7 +768,7 @@ describe('MarkdownContent workspace media & rich embeds', () => {
       //    and publishes new Artifact -> topic invalidation immediately refreshes on next render
       includeNewItems = true
       resourceCache.invalidateTopic('wiki')
-      resourceCache.invalidateTopic('artifacts')
+      resourceCache.invalidateTopic('published_artifacts')
 
       // Unmounted in a commit of its own: React merges two renders made in one act() into the last one.
       render(null, { container })

@@ -3,6 +3,7 @@ import { graphqlOperation } from '../../test-support/graphql-request'
 import { cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
+import { rereadMountedViews } from '../../core/observer'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { resetTimeWindowForTests } from '../../core/time-window'
@@ -327,9 +328,7 @@ describe('MemoryTab via Query.worldMemory (Relay GraphQL)', () => {
     })
 
     mode = 'log_unavailable'
-    const refreshBtn = () => view.container.querySelector<HTMLButtonElement>('[data-label="새로고침"]')!
-    await vi.waitFor(() => expect(refreshBtn().getAttribute('aria-busy')).toBe('false'))
-    fireEvent.click(refreshBtn())
+    rereadMountedViews()
     await vi.waitFor(() => {
       const obs = resourceCache.observe<{ readonly world: { readonly ledgerState: string; readonly observedRev?: number } }>('kn:memory:world').value
       expect(obs.kind).toBe('value')
@@ -340,8 +339,7 @@ describe('MemoryTab via Query.worldMemory (Relay GraphQL)', () => {
     })
 
     mode = 'graphql_error'
-    await vi.waitFor(() => expect(refreshBtn().getAttribute('aria-busy')).toBe('false'))
-    fireEvent.click(refreshBtn())
+    rereadMountedViews()
     await vi.waitFor(() => {
       expect(view.container.textContent).toContain('world memory db unavailable: locked')
     })

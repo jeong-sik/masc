@@ -13,7 +13,7 @@ import { commitLocalUpdate } from 'relay-runtime'
 import { authSession, resetAuthStateForTests, sessionEpoch } from '../../core/auth'
 import { forgetUnsavedPatch, keepUnsavedPatch, unsavedPatch } from './patchbay-drafts'
 import * as observer from '../../core/observer'
-import { markViewSnapshot, resetObserverStateForTests, viewProvenance } from '../../core/observer'
+import { resetObserverStateForTests, viewProvenance } from '../../core/observer'
 import { getRelayEnvironment, resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { observedAbsent, observedValue, resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
@@ -1308,7 +1308,7 @@ describe('WorkflowsTab DOM integration', () => {
     expect(unread()).toBeNull()
 
     gatewayDown = true
-    markViewSnapshot()
+    resetObserverStateForTests()
     await pressRefresh()
     await waitFor(() => {
       for (const source of ['Add-on 목록', 'Goal 목록', 'Task 목록', 'Keeper 목록']) {
@@ -1538,7 +1538,7 @@ describe('WorkflowsTab DOM integration', () => {
     })
 
     // The page fell behind. The refresh reads the cards at once and the patch list later.
-    markViewSnapshot()
+    resetObserverStateForTests()
     let release: (response: Response) => void = () => {}
     answer = () => new Promise<Response>((resolve) => { release = resolve })
     await pressRefresh()
@@ -1574,7 +1574,7 @@ describe('WorkflowsTab DOM integration', () => {
     })
 
     // The page fell behind, and the read that answers the refresh takes a while.
-    markViewSnapshot()
+    resetObserverStateForTests()
     let answerRefresh: (response: Response) => void = () => {}
     answer = () => new Promise<Response>((resolve) => { answerRefresh = resolve })
     await pressRefresh()
@@ -1621,7 +1621,7 @@ describe('WorkflowsTab DOM integration', () => {
 
     // The stream was cut and is back, so anything may have been missed. The patch list reads again at once, and
     // the tab reads the whole page a moment later.
-    markViewSnapshot()
+    resetObserverStateForTests()
     slow = true
     const rosterReads = graphqlReads('KeeperRosterRelayQuery')
     await act(async () => {

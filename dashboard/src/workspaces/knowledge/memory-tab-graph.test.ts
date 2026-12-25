@@ -5,6 +5,7 @@ import { html } from '../../lib/html'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as clipboard from '../../components/common/copyable-code'
 import { authSession, bumpSessionEpoch } from '../../core/auth'
+import { rereadMountedViews } from '../../core/observer'
 import { resourceCache } from '../../core/resource-cache'
 import { resetTimeWindowForTests, setTimeWindow, timeWindow, type TimeWindow } from '../../core/time-window'
 import { navigate, resetRouterForTests } from '../../routes/router'
@@ -428,7 +429,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     fireEvent.click(link.getByRole('button', { name: '연결된 변경 열기' }))
     await vi.waitFor(() => expect(historyReads).toBe(2))
     currentRevision = 4
-    container.querySelector<HTMLButtonElement>('[data-label="새로고침"]')!.click()
+    rereadMountedViews()
     await link.findByText('현재 지도 · 버전 4')
     const graphTab = view.getByRole('tab', { name: '관계도', selected: true })
     graphTab.focus()
@@ -455,9 +456,10 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     expect(document.activeElement).toBe(view.getByRole('tab', { name: '관계도', selected: true }))
   })
 
-  it('draws the map only when opened and reuses it across unchanged linked views', async () => {
+  it('draws the map only when opened, and keeps it until the shared memories change', async () => {
     stubWorldFlowCanvas()
     const drawMap = vi.spyOn(memoryDependencyLayout, 'layoutMemoryDependencies')
+    let failedWriters = 0
     const claims = [
       { claim_id: 'wf-source', claim: 'Measured calibration', stage: 'canonical' },
       { claim_id: 'wf-result', claim: 'Recorded adjustment', stage: 'canonical' },
@@ -469,6 +471,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
         return jsonResponse(worldMemoryGraphqlBody({ ...envelope, data: {
           source: 'world_memory_db', ledger_state: 'available', claims,
           edges: [{ from_fact_id: 'wf-result', to_fact_id: 'wf-source', kind: 'refines', created_seq: 42 }],
+          librarian_writers: { writers: 'running', error: failedWriters, warn: 0, keepers: [] },
         } }))
       }
       return jsonResponse({ ...envelope, data: { source: 'world_memory_db', range: { window: url.searchParams.get('window') } } })
@@ -493,6 +496,18 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     await openTab('관계도')
     await view.findByTestId('mg-edge')
     expect(drawMap).toHaveBeenCalledTimes(firstMapCalls)
+
+    const readAgain = async () => {
+      failedWriters += 1
+      rereadMountedViews()
+      await vi.waitFor(() => expect(resourceCache.observe('kn:memory:world').value)
+        .toMatchObject({ stale: false, data: { world: { writersErrorCount: failedWriters } } }))
+    }
+    await readAgain()
+    expect(drawMap).toHaveBeenCalledTimes(firstMapCalls)
+    claims.push({ claim_id: 'wf-new', claim: 'Second adjustment', stage: 'canonical' })
+    await readAgain()
+    await vi.waitFor(() => expect(drawMap.mock.calls.length).toBeGreaterThan(firstMapCalls))
   })
 
   it('opens a linked public claim by exact ID and copies only its date window', async () => {
@@ -624,7 +639,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     toggle.focus()
     fireEvent.click(toggle)
     snapshotClaims = claims.slice(0, 2)
-    container.querySelector<HTMLButtonElement>('[data-label="새로고침"]')!.click()
+    rereadMountedViews()
     await vi.waitFor(() => expect(view.queryByRole('searchbox', { name: '기억 묶음 검색' })).toBeNull())
     fireEvent.click(toggle)
     expect(view.queryByRole('button', { name: /선택한 항목만/ })).toBeNull()
@@ -632,12 +647,11 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     expect(trigger.getAttribute('aria-expanded')).toBe('true')
 
     snapshotClaims = claims
-    const refresh = container.querySelector<HTMLButtonElement>('[data-label="새로고침"]')!
-    refresh.click()
+    rereadMountedViews()
     const reopenedSearch = await view.findByRole('searchbox', { name: '기억 묶음 검색' })
     reopenedSearch.focus()
     snapshotClaims = claims.slice(0, 2)
-    refresh.click()
+    rereadMountedViews()
     await vi.waitFor(() => expect(choices().getAllByRole('button')).toHaveLength(2))
     expect(document.activeElement).toBe(reopenedSearch)
 
@@ -818,7 +832,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     await vi.waitFor(() => expect(selected()?.textContent).toContain(unsequenced.claim_text))
 
     unsequenced = { ...unsequenced, claim_text: 'Different note from a fresh response' }
-    container.querySelector<HTMLButtonElement>('.wm-provenance .refresh-btn')!.click()
+    rereadMountedViews()
     await vi.waitFor(() => {
       expect(entry(unsequenced.claim_text)).toBeDefined()
       expect(chronology()?.textContent).toContain('선택한 변경이 현재 조회 결과에 없습니다.')
@@ -1013,7 +1027,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     expect(requests).toHaveBeenCalledExactlyOnceWith('own-cedar', 'own-birch')
 
     settled = true
-    fireEvent.click(within(container).getByRole('button', { name: '새로고침' }))
+    rereadMountedViews()
     await privateView.findByText('완료')
     expect(roster).toHaveBeenCalledTimes(2)
     expect(requests.mock.calls).toEqual([['own-cedar', 'own-birch'], ['own-cedar', 'own-birch']])
@@ -1145,7 +1159,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     const reopened = await world.findByRole('region', { name: '선택한 대체 관계' })
     await vi.waitFor(() => expect(document.activeElement).toBe(reopened))
     priorIsPublic = false
-    container.querySelector<HTMLButtonElement>('.wm-provenance .refresh-btn')!.click()
+    rereadMountedViews()
     await vi.waitFor(() => {
       expect(world.queryByRole('region', { name: '선택한 대체 관계' })).toBeNull()
       expect(document.activeElement).toBe(world.getByRole('tab', { name: '관계도' }))
@@ -1202,11 +1216,11 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     expect(request.mock.calls.some(([url]) => String(url).includes('from_rev='))).toBe(false)
 
     worldRev += 1
-    container.querySelector<HTMLButtonElement>('.wm-provenance .refresh-btn')!.click()
+    rereadMountedViews()
     await vi.waitFor(() => expect(view.queryByText('Original public assumption')).toBeNull())
     expect(view.queryByRole('button', { name: '최근 대체 관계 보기' })).toBeNull()
     includeReplacement = false
-    container.querySelector<HTMLButtonElement>('.wm-provenance .refresh-btn')!.click()
+    rereadMountedViews()
     await vi.waitFor(() => {
       expect(resourceCache.observe('kn:memory:diff:24h').value).toMatchObject({ stale: false, data: { observedRev: worldRev } })
       expect(view.queryByText('Original public assumption')).toBeNull()
@@ -1297,7 +1311,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
       history = within(await view.findByRole('region', { name: '공유 기억 연대기' }))
 
       resultIsPublic = false
-      container.querySelector<HTMLButtonElement>('.wm-provenance .refresh-btn')!.click()
+      rereadMountedViews()
       await vi.waitFor(() => {
         const pinned = history.getByRole('region', { name: '선택한 관계 기록' })
         expect(pinned.textContent).not.toContain('Explains relation evidence')
@@ -1552,7 +1566,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     expect(timeWindow.peek()).toBe('24h')
 
     sourceIsPublic = false
-    container.querySelector<HTMLButtonElement>('.wm-provenance .refresh-btn')!.click()
+    rereadMountedViews()
     await vi.waitFor(() => {
       const record = container.querySelector('[aria-label="선택한 관계 기록"]')
       expect(record?.querySelector('time')?.getAttribute('datetime')).toBe('2026-11-01T14:12:36.000Z')
@@ -1701,7 +1715,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
       expect(treeRow('Atlas-only claim')).toBeDefined()
     })
     snapshotClaims = claims.filter((claim) => claim.claim_id !== 'wf-atlas')
-    container.querySelector<HTMLButtonElement>('[data-label="새로고침"]')!.click()
+    rereadMountedViews()
     await vi.waitFor(() => {
       expect(scopeControl('match-count')).toBeNull()
       expect(treeRows()).toHaveLength(snapshotClaims.length)

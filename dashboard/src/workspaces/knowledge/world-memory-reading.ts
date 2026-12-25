@@ -2,6 +2,7 @@ import { html } from '../../lib/html'
 import { useMemo, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import type { TimeWindow } from '../../core/time-window'
 import { currentUiLang } from '../../lib/copy'
+import { SettingsLink } from '../settings/settings-link'
 import { labelForWorldEdgeKind } from './memory-graph-model'
 import { WorldMemoryHistoryCoverage } from './world-memory-chronology'
 import { WORLD_MEMORY_CHANGE_LABELS, type WorldMemoryChronicleEvent, type WorldMemoryChronology } from './world-memory-chronology-model'
@@ -130,7 +131,10 @@ export function WorldMemoryReading(props: {
           <button key=${id} type="button" className="btn-ghost btn-sm" aria-pressed=${lens === id}
             onClick=${() => { setLens(id); setPage(0) }}>${label}</button>`)}
       </div>
-      <button type="button" className="btn-ghost" onClick=${(e: ReactMouseEvent) => props.onDive(e.currentTarget as HTMLButtonElement)}>관계와 상세</button>
+      <div className="kn-actions">
+        <${SettingsLink} page="memory" className="btn-ghost" />
+        <button type="button" className="btn-ghost" onClick=${(e: ReactMouseEvent) => props.onDive(e.currentTarget as HTMLButtonElement)}>관계와 상세</button>
+      </div>
     </div>
     ${lens !== 'participants' && status === 'ready' && html`<${WorldMemoryHistoryCoverage} coverage=${coverage} />`}
     ${lens !== 'participants' && unresolvedRelations > 0 && html`<p className="wc-coverage">이 기간의 공개 관계 추가 ${unresolvedRelations}건은 연결된 기억의 원문을 확인할 수 없습니다.</p>`}

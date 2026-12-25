@@ -69,6 +69,11 @@
   flex: none;
 }
 
+/* A list without rows is as tall as what it says, so the read state comes right after that. */
+.kn-pane-col > .vlist[data-empty] {
+  flex: 0 0 content;
+}
+
 .kn-filter-bar {
   flex: none;
   padding: var(--sp-2) var(--sp-3);
@@ -326,93 +331,12 @@
   min-width: 0;
 }
 
-.kn-toolbar-status-slot {
-  display: inline-flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--sp-1);
-  min-width: 0;
-  flex: 1 1 0%;
-  overflow: hidden;
-}
-
-.kn-status-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--chip-gap);
-  vertical-align: middle;
-  min-width: 0;
-  max-width: 100%;
-  height: var(--chip-h);
-  padding: 0 var(--chip-pad-x);
-  border-radius: var(--chip-radius);
-  background: var(--chip-bg);
-  color: var(--chip-fg);
-  font-family: var(--chip-font-family);
-  font-size: var(--chip-font-size);
-  font-weight: var(--chip-font-weight);
-  line-height: var(--chip-h);
-}
-
-.kn-status-pill-text {
-  display: block;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.kn-status-pill--info {
-  background: var(--info-soft);
-  color: var(--info-fg);
-}
-
-.kn-status-pill--warn {
-  background: var(--warn-soft);
-  color: var(--warn-fg);
-}
-
 .kn-chips {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-1);
   min-width: 0;
-}
-
-.kn-hearth-bar {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  min-width: 0;
-}
-
-.kn-hearth-strip {
-  display: flex;
-  flex-wrap: nowrap;
-  align-items: center;
-  gap: var(--sp-1);
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow-x: auto;
-  padding-block: var(--sp-1);
-  margin-block: calc(var(--sp-1) * -1);
-  scrollbar-width: none;
-}
-
-.kn-hearth-strip::-webkit-scrollbar {
-  display: none;
-}
-
-.kn-hearth-strip .btn-ghost {
-  flex: none;
-  white-space: nowrap;
-}
-
-/* The strip scrolls sideways and clips, so a focus ring inside it is drawn inward, as in .vlist. */
-.kn-hearth-strip :focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: -2px;
 }
 
 .kn-diff-summary-text {
@@ -423,37 +347,30 @@
   flex: 1 1 auto;
 }
 
-.kn-hearth-select {
-  flex: none;
-  max-width: 160px;
-  font-size: var(--fs-12);
-}
-
-/* A phone reads the Board under one search field and one row of filters:
-   signal, sort and Hearth. */
-.ap-shell[data-mobile="true"] .kn-board-filter-bar {
+/* The Board is read under one search field and one row of filters: signal,
+   sort and Hearth. */
+.kn-board-filter-bar {
   flex-direction: row;
   flex-wrap: wrap;
   align-items: center;
 }
 
-.ap-shell[data-mobile="true"] .kn-board-filter-bar > .list-head-row {
+.kn-board-filter-bar > .list-head-row,
+.kn-board-filter-bar > p {
   flex: 1 0 100%;
 }
 
 /* The Hearth list takes the width the signal chips and the sort leave, so a
    390px phone keeps the row whole and cuts the Hearth name short. */
-.ap-shell[data-mobile="true"] .kn-board-filter-bar > .kn-toolbar {
+.kn-board-filter-bar > .kn-toolbar {
   flex: 0 1 auto;
   flex-wrap: nowrap;
 }
 
-.ap-shell[data-mobile="true"] .kn-board-filter-bar > .kn-hearth-bar {
+.kn-board-filter-bar > .kn-hearth-select {
   flex: 1 1 0;
-}
-
-.ap-shell[data-mobile="true"] .kn-board-filter-bar .kn-hearth-select {
-  flex: 1 1 auto;
+  max-width: 16rem;
+  font-size: var(--fs-12);
 }
 
 .kn-count {
@@ -477,13 +394,6 @@
   border-bottom: 1px solid var(--line-1);
   background: var(--bg-2);
   min-width: 0;
-}
-
-.kn-pane-title {
-  margin: 0;
-  font-size: var(--fs-14);
-  font-weight: 600;
-  color: var(--fg-1);
 }
 
 .kn-detail-pad {

@@ -52,11 +52,14 @@ import {
   authSession,
   canAccessMemberWorkspace,
   canManageWorkspaceContent,
-  currentSessionEpoch,
   isEpochCurrent,
   sessionEpoch,
 } from '../../core/auth'
-import { markViewSnapshot } from '../../core/observer'
+import { useFollowedReads } from '../../core/followed-reads'
+import { useLateRead } from '../../core/late-read'
+import { markViewSynced } from '../../core/observer'
+import type { ServerRead } from '../../core/observer-notice'
+import { resourceCache, type FetchReason } from '../../core/resource-cache'
 import {
   prepareArtifactHtmlPreview,
   prepareArtifactHtmlPreviewWithMeta,
@@ -80,10 +83,9 @@ import {
 import { KeeperBadge } from '../../components/keeper-badge'
 import { LinkedItemAbsent, MasterDetail } from '../../components/primitives/master-detail'
 import { PopoverMenu } from '../../components/primitives/popover-menu'
-import { RefreshButton } from '../../components/primitives/refresh-button'
 import { VirtualList, type VirtualListHandle } from '../../components/primitives/virtual-list'
 import { isMobileViewport, isPhoneOnItsSide, pushShellToast } from '../../shell/shell-state'
-import { refreshIcon } from '../../components/common/list-head-buttons'
+import { ReadState } from '../../components/common/read-state'
 import { ArtifactShareControl } from './artifact-share'
 import { DocumentTabs, UnsavedRowMark, reorderDocumentTabs, type DocumentTabItem } from './document-tabs'
 import { forgetArtifactEdits, keepArtifactEdits, unsavedArtifactEdits } from './artifact-unsaved-edits'
@@ -98,12 +100,21 @@ import {
 } from './types'
 import { ROUTE, entityPath } from '../../routes/paths'
 
-import { readPublishedArtifactsList, type ArtifactListBundle } from './artifact-observations'
+import {
+  PUBLISHED_ARTIFACTS_LIST_KEY,
+  readPublishedArtifactsList,
+  type ArtifactListBundle,
+} from './artifact-observations'
 import { asNonEmptyString, asSafeInt, asString } from '../../lib/json-coerce'
 
 type HtmlHydrationState =
   | { readonly key: string; readonly kind: 'ready'; readonly result: SandboxedHtmlMediaHydrationResult }
   | { readonly key: string; readonly kind: 'error'; readonly message: string }
+
+const NO_ARTIFACTS: ArtifactListBundle = { artifacts: [], diagnostics: [] }
+
+/** What the list, its check marks and the open document are read from. */
+const ARTIFACT_TAB_READS: readonly ServerRead[] = ['published_artifacts', 'artifact_checks']
 
 const IMPORTABLE_DOCUMENT_ACCEPT = Object.values(DOCUMENT_FORMAT_EXTENSIONS).join(',')
 
@@ -147,9 +158,10 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   const canListArtifacts = canAccessMemberWorkspace(session)
   const canManageArtifacts = canManageWorkspaceContent(session)
   const canImportDraft = canManageArtifacts
-  const [bundle, setBundle] = useState<ArtifactListBundle>({ artifacts: [], diagnostics: [] })
-  const [loading, setLoading] = useState(true)
-  const [loadError, setLoadError] = useState<string | null>(null)
+  const listObs = resourceCache.observeKeepingLastValue<ArtifactListBundle>(PUBLISHED_ARTIFACTS_LIST_KEY).value
+  const listLate = useLateRead(listObs)
+  const list = canListArtifacts && listObs.kind === 'value' ? listObs.data : null
+  const { artifacts, diagnostics } = list ?? NO_ARTIFACTS
   const [formatFilter, setFormatFilter] = useState<'all' | 'html' | 'markdown'>('all')
   const [query, setQuery] = useState('')
 
@@ -157,7 +169,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   // An address that names no artifact, as the menu's does, selects the one edited last.
   const unsavedEdits = unsavedArtifactEdits()
   const [selectedId, setSelectedId] = useState<string | null>(
-    () => props.entityId ?? [...unsavedEdits.keys()].at(-1) ?? null,
+    () => props.entityId ?? [...unsavedEdits.keys()].at(-1) ?? artifacts[0]?.id ?? null,
   )
   const [selectedRevision, setSelectedRevision] = useState<string | null>(linkedRev)
   const [kbdCursorIndex, setKbdCursorIndex] = useState<number | null>(null)
@@ -171,12 +183,16 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   useShortcutSearchTarget(artifactsMasterRef)
   const [openTabIds, setOpenTabIds] = useState<readonly string[]>(() => {
     const unsaved = [...unsavedEdits.keys()]
-    return props.entityId && !unsavedEdits.has(props.entityId) ? [...unsaved, props.entityId] : unsaved
+    return selectedId !== null && !unsavedEdits.has(selectedId) ? [...unsaved, selectedId] : unsaved
   })
   const [editingDraftIds, setEditingDraftIds] = useState<Readonly<Record<string, boolean>>>(() =>
     Object.fromEntries([...unsavedEdits.keys()].map((id) => [id, true])),
   )
-  const [importedDraftsById, setImportedDraftsById] = useState<Readonly<Record<string, DraftFullView>>>({})
+  // A document imported here is open before the list has been read with it.
+  const [importedById, setImportedById] = useState<Readonly<Record<string, {
+    readonly artifact: PublishedArtifactItem
+    readonly draft?: DraftFullView
+  }>>>({})
 
   const [showImportPanel, setShowImportPanel] = useState(false)
   const [importAttachmentId, setImportAttachmentId] = useState('')
@@ -217,8 +233,8 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   // the first render, before the effect that reads it has run.
   const docLoading = canListArtifacts && selectedId !== null && doc === null && docError === null
   // The artifact a link names, once a list was read without it.
-  const linkedArtifactAbsent = !loading && loadError === null && selectedId !== null
-    && selectedId === (props.entityId ?? null) && !bundle.artifacts.some((a) => a.id === selectedId)
+  const linkedArtifactAbsent = list !== null && listObs.kind === 'value' && !listObs.stale && selectedId !== null
+    && selectedId === (props.entityId ?? null) && !artifacts.some((a) => a.id === selectedId)
   const docAbortRef = useRef<AbortController | null>(null)
   const checksAbortRef = useRef<AbortController | null>(null)
   const mountedRef = useRef(true)
@@ -255,13 +271,13 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
       checksAbortRef.current?.abort()
       setChecksList(null)
       setEditingDraftIds((prev) => (Object.keys(prev).length === 0 ? prev : {}))
-      setImportedDraftsById((prev) => (Object.keys(prev).length === 0 ? prev : {}))
+      setImportedById((prev) => (Object.keys(prev).length === 0 ? prev : {}))
       setShowImportPanel(false)
     }
   }, [canManageArtifacts])
 
   useEffect(() => {
-    setImportedDraftsById((prev) => (Object.keys(prev).length === 0 ? prev : {}))
+    setImportedById((prev) => (Object.keys(prev).length === 0 ? prev : {}))
   }, [epoch])
 
   useEffect(() => {
@@ -290,46 +306,32 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
     }
   }, [])
 
-  const loadList = useCallback(async (reason: 'mount' | 'manual' = 'mount') => {
-    const curSession = authSession.peek()
-    if (!canAccessMemberWorkspace(curSession)) {
-      setBundle({ artifacts: [], diagnostics: [] })
+  const loadList = useCallback(async (reason: FetchReason) => {
+    if (!canAccessMemberWorkspace(authSession.peek())) {
       setSelectedId(null)
       setDoc(null)
-      setLoading(false)
-      setLoadError(null)
       return
     }
-    const startEpoch = currentSessionEpoch()
-    setLoading(true)
-    setLoadError(null)
     void loadChecks()
-    const obs = await readPublishedArtifactsList(reason)
-    if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-    setLoading(false)
-    if (obs.kind === 'value') {
-      setBundle(obs.data)
-      markViewSnapshot()
-      setSelectedId((prev) => {
-        // A read keeps what is selected: the artifact the reader picked, or
-        // the one a link names, in the list or not. The document is read by
-        // its id, so one the list does not hold is shown or says why not.
-        const nextId = (prev && (prev === props.entityId || obs.data.artifacts.some((a) => a.id === prev)))
-          ? prev
-          : (obs.data.artifacts[0]?.id ?? null)
-        if (nextId) {
-          setOpenTabIds((tabs) => (tabs.includes(nextId) ? tabs : [...tabs, nextId]))
-        }
-        return nextId
-      })
-    } else if (obs.kind === 'failed') {
-      setLoadError(obs.error.message)
-    }
-  }, [props.entityId, loadChecks])
+    await readPublishedArtifactsList(reason)
+  }, [loadChecks])
 
   useEffect(() => {
     void loadList('mount')
   }, [loadList, canListArtifacts, epoch])
+
+  // A selected artifact stays while a current list has it, or a link names it, in the list or not: the document is
+  // read by its id, so one that the list does not have is shown or says why not. Without one the first artifact opens.
+  const listCurrent = list !== null && listObs.kind === 'value' && !listObs.stale
+  useEffect(() => {
+    if (!listCurrent) return
+    markViewSynced()
+    const selected = selectedIdRef.current
+    if (selected !== null && (selected === props.entityId || artifacts.some((a) => a.id === selected))) return
+    const first = artifacts[0]?.id ?? null
+    setSelectedId(first)
+    if (first !== null) setOpenTabIds((tabs) => (tabs.includes(first) ? tabs : [...tabs, first]))
+  }, [artifacts, listCurrent, props.entityId])
 
   const loadDocument = useCallback(async (id: string, revision: string | null, signal?: AbortSignal) => {
     if (!canAccessMemberWorkspace(authSession.peek())) return
@@ -423,7 +425,23 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
     }
   }, [selectedId, selectedRevision, epoch, loadDocument])
 
-  const refreshByHand = () => loadList('manual')
+  const activeArtifact = doc?.artifact
+    ?? (selectedId ? artifacts.find((a) => a.id === selectedId) ?? importedById[selectedId]?.artifact ?? null : null)
+  const activeEditorId =
+    canManageArtifacts
+    && activeArtifact !== null
+    && Boolean(editingDraftIds[activeArtifact.id])
+    && activeArtifact.format === 'markdown'
+      ? activeArtifact.id
+      : null
+
+  // The change may be to the document on screen: another revision, or its share state. One in the editor
+  // is read when the editor closes, since a newer revision makes the editor open its draft again.
+  const reread = (reason: FetchReason) => {
+    if (selectedId !== null && activeEditorId === null) rereadShown(selectedId)
+    return loadList(reason)
+  }
+  useFollowedReads(ARTIFACT_TAB_READS, () => { void reread('sse') })
 
   const htmlDocKey = doc && doc.artifact.format === 'html'
     ? `${epoch}:${doc.artifact.id}:${doc.artifact.revision}:${doc.artifact.sha256}:${doc.content.length}`
@@ -494,14 +512,14 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
-    return bundle.artifacts.filter((a) => {
+    return artifacts.filter((a) => {
       if (formatFilter !== 'all' && a.format !== formatFilter) return false
       if (q && !a.title.toLowerCase().includes(q) && !a.summary.toLowerCase().includes(q) && !a.id.toLowerCase().includes(q)) {
         return false
       }
       return true
     })
-  }, [bundle.artifacts, formatFilter, query])
+  }, [artifacts, formatFilter, query])
   filteredRef.current = filtered
 
   useEffect(() => {
@@ -541,9 +559,9 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   }, [canListArtifacts, openArtifactTab])
 
   const tabItems = useMemo<readonly DocumentTabItem[]>(() => {
-    const byId = new Map(bundle.artifacts.map((a) => [a.id, a]))
+    const byId = new Map(artifacts.map((a) => [a.id, a]))
     return openTabIds.map((id) => {
-      const found = byId.get(id) ?? (doc?.artifact.id === id ? doc.artifact : null)
+      const found = byId.get(id) ?? (doc?.artifact.id === id ? doc.artifact : importedById[id]?.artifact)
       return {
         id,
         kind: 'artifact' as const,
@@ -552,7 +570,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
         badge: found ? found.format.toUpperCase() : undefined,
       }
     })
-  }, [openTabIds, bundle.artifacts, doc, unsavedEdits])
+  }, [openTabIds, artifacts, doc, importedById, unsavedEdits])
 
   const closeArtifactTab = useCallback((id: string) => {
     forgetArtifactEdits(id)
@@ -657,11 +675,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   const openImportedArtifact = useCallback(
     (artifact: PublishedArtifactSummary, draft?: DraftFullView) => {
       const item = toPublishedArtifactItemFromImport(artifact)
-      setBundle((prev) => ({
-        ...prev,
-        artifacts: [item, ...prev.artifacts.filter((a) => a.id !== item.id)],
-      }))
-      if (draft) setImportedDraftsById((prev) => ({ ...prev, [item.id]: draft }))
+      setImportedById((prev) => ({ ...prev, [item.id]: { artifact: item, draft } }))
       openArtifactTab(item.id)
       setEditingDraftIds((prev) => ({ ...prev, [item.id]: true }))
       setShowImportPanel(false)
@@ -756,41 +770,46 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
     [importTitle, runImportByAttachmentId],
   )
 
-  // A phone names the list by its tab above and puts refresh beside the search.
   // Importing a document as a draft stays with a wide screen.
   const mobile = isMobileViewport.value
-  const refreshButton = html`<${RefreshButton} onRefresh=${refreshByHand} icon=${refreshIcon(mobile)} />`
-  const searchInput = html`
-    <input
-      type="search"
-      className="kn-input"
-      data-shortcut-search="true"
-      placeholder=${mobile ? '아티팩트 검색' : '아티팩트 제목, 요약, ID 검색…'}
-      value=${query}
-      onInput=${(e: SyntheticEvent) => setQuery((e.target as HTMLInputElement).value)}
-      onKeyDown=${(e: ReactKeyboardEvent<HTMLInputElement>) => {
-        if (!isDismissEscape(e)) return
-        if (query !== '') {
-          e.preventDefault()
-          e.stopPropagation()
-          setQuery('')
-        } else {
-          e.currentTarget.blur()
-        }
-      }}
-      aria-label="아티팩트 검색"
+  const readState = html`
+    <${ReadState}
+      reads=${canListArtifacts
+        ? [{ label: '아티팩트 목록', observation: listObs, late: listLate }]
+        : []}
+      onReread=${() => reread('manual')}
     />
   `
   const masterPane = html`
     <div ref=${artifactsMasterRef} className="kn-pane-col">
-      ${mobile ? html`<h1 className="sr-only">${resolveCopy(NAV_SUBTAB_COPY.artifacts)} (${filtered.length})</h1>` : html`
-      <div className="kn-pane-head">
-        <h1 className="kn-pane-title">${resolveCopy(NAV_SUBTAB_COPY.artifacts)} <span className="kn-count">(${filtered.length})</span></h1>
-        <div className="kn-actions">
-          ${canImportDraft && html`
+      <h1 className="sr-only">${resolveCopy(NAV_SUBTAB_COPY.artifacts)} (${list ? filtered.length : '—'})</h1>
+
+      <div className="kn-filter-bar">
+        <div className="list-head-row">
+          <input
+            type="search"
+            className="kn-input"
+            data-shortcut-search="true"
+            placeholder="아티팩트 검색"
+            title="제목, 요약, ID에서 찾습니다"
+            value=${query}
+            onInput=${(e: SyntheticEvent) => setQuery((e.target as HTMLInputElement).value)}
+            onKeyDown=${(e: ReactKeyboardEvent<HTMLInputElement>) => {
+              if (!isDismissEscape(e)) return
+              if (query !== '') {
+                e.preventDefault()
+                e.stopPropagation()
+                setQuery('')
+              } else {
+                e.currentTarget.blur()
+              }
+            }}
+            aria-label="아티팩트 검색"
+          />
+          ${!mobile && canImportDraft && html`
             <button
               type="button"
-              className="btn-ghost kn-btn-compact"
+              className="btn-ghost"
               data-testid="artifacts-import-btn"
               aria-expanded=${showImportPanel ? 'true' : 'false'}
               onClick=${() => {
@@ -801,10 +820,19 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
               초안으로 가져오기
             </button>
           `}
-          ${refreshButton}
+        </div>
+        <div className="kn-chips" role="group" aria-label="아티팩트 형식 필터">
+          <button type="button" className="btn-ghost btn-sm" aria-pressed=${formatFilter === 'all'} onClick=${() => setFormatFilter('all')}>
+            All <span className="kn-count">${list ? artifacts.length : '—'}</span>
+          </button>
+          <button type="button" className="btn-ghost btn-sm" aria-pressed=${formatFilter === 'html'} onClick=${() => setFormatFilter('html')}>
+            HTML
+          </button>
+          <button type="button" className="btn-ghost btn-sm" aria-pressed=${formatFilter === 'markdown'} onClick=${() => setFormatFilter('markdown')}>
+            Markdown
+          </button>
         </div>
       </div>
-      `}
 
       ${!mobile && canImportDraft && showImportPanel && html`
         <section
@@ -899,128 +927,96 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
         </section>
       `}
 
-      <div className="kn-filter-bar">
-        <div className="kn-chips" role="group" aria-label="아티팩트 형식 필터">
-          <button type="button" className="btn-ghost btn-sm" aria-pressed=${formatFilter === 'all'} onClick=${() => setFormatFilter('all')}>
-            All <span className="kn-count">${bundle.artifacts.length}</span>
-          </button>
-          <button type="button" className="btn-ghost btn-sm" aria-pressed=${formatFilter === 'html'} onClick=${() => setFormatFilter('html')}>
-            HTML
-          </button>
-          <button type="button" className="btn-ghost btn-sm" aria-pressed=${formatFilter === 'markdown'} onClick=${() => setFormatFilter('markdown')}>
-            Markdown
-          </button>
-        </div>
-        ${mobile ? html`<div className="list-head-row">${searchInput}${refreshButton}</div>` : searchInput}
-      </div>
-
       ${!canListArtifacts && html`
         <div className="kn-notice kn-notice--info kn-inset" data-testid="artifacts-admin-locked" role="status">
           아티팩트 목록을 조회하려면 워크스페이스 멤버(Worker 또는 Admin) 권한이 필요합니다.
         </div>
       `}
-      ${loadError && html`<div className="kn-notice kn-notice--err kn-inset" role="alert">${loadError}</div>`}
-      ${bundle.diagnostics.length > 0 && html`
+      ${diagnostics.length > 0 && html`
         <div className="kn-notice kn-notice--warn kn-inset">
-          읽기 진단 경고 ${bundle.diagnostics.length}건
+          읽기 진단 경고 ${diagnostics.length}건
         </div>
       `}
 
-      ${loading && bundle.artifacts.length === 0
-        ? html`<div className="kn-detail-pad"><span className="dtable-absent">아티팩트 불러오는 중…</span></div>`
-        : html`
-            <${VirtualList}
-              navRef=${artifactsListRef}
-              selectedKey=${selectedId}
-              scrollParent=${isPhoneOnItsSide.value}
-              items=${filtered}
-              estimateSize=${76}
-              height="100%"
-              ariaLabel="발행된 아티팩트 목록"
-              keyboardNavigation=${true}
-              getItemKey=${(a: PublishedArtifactItem) => a.id}
-              empty=${html`<div className="kn-detail-pad"><span className="dtable-absent">발행된 HTML/Markdown 아티팩트가 없습니다.</span></div>`}
-              renderItem=${(a: PublishedArtifactItem, index: number) => {
-                const checkState = resolveCheckState(a)
-                const isChecked = checkState?.kind === 'known' && checkState.check?.checked === true
-                return html`
-                  <button
-                    type="button"
-                    className="kn-row-btn"
-                    data-selected=${selectedId === a.id ? 'true' : 'false'}
-                    data-kbd-cursor=${index === kbdCursorIndex ? 'true' : undefined}
-                    onFocus=${(e: ReactFocusEvent<HTMLButtonElement>) => {
-                      if (e.relatedTarget instanceof HTMLElement && e.currentTarget.closest('.vlist')?.contains(e.relatedTarget)) {
-                        setKbdCursorIndex(index)
-                      }
-                    }}
-                    onClick=${() => {
-                      setKbdCursorIndex(index)
-                      openArtifactTab(a.id)
-                    }}
-                  >
-                    <div className="kn-row-top">
-                      <span className="kn-row-title">${mobile && unsavedEdits.has(a.id) && html`<${UnsavedRowMark} testId=${`row-dirty-${a.id}`} />`}${a.title}</span>
-                      <div className="kn-row-badges">
-                        ${isChecked && html`
-                          <span className="kn-badge kn-badge--ok" data-testid=${`artifact-row-checked-${a.id}`} title="확인됨">✓</span>
-                        `}
-                        <span className=${`kn-badge ${a.format === 'html' ? 'kn-badge--info' : 'kn-badge--ok'}`}>
-                          ${a.format.toUpperCase()}
-                        </span>
-                      </div>
-                    </div>
-                    <div className="kn-row-meta">
-                      <${KeeperBadge} id=${a.author} />
-                      <span className="mono tnum">r${a.revision}</span>
-                      <span className="tnum">${formatBytes(a.bytes)}</span>
-                      <span>${formatRelativeTime(a.createdAt)}</span>
-                    </div>
-                  </button>
-                `
+      <${VirtualList}
+        navRef=${artifactsListRef}
+        selectedKey=${selectedId}
+        scrollParent=${isPhoneOnItsSide.value}
+        items=${filtered}
+        estimateSize=${76}
+        height="100%"
+        ariaLabel="발행된 아티팩트 목록"
+        keyboardNavigation=${true}
+        getItemKey=${(a: PublishedArtifactItem) => a.id}
+        empty=${list && html`<div className="kn-detail-pad"><span className="dtable-absent">${artifacts.length > 0
+          ? '조건에 맞는 아티팩트가 없습니다.'
+          : '발행된 아티팩트가 없습니다.'}</span></div>`}
+        renderItem=${(a: PublishedArtifactItem, index: number) => {
+          const checkState = resolveCheckState(a)
+          const isChecked = checkState?.kind === 'known' && checkState.check?.checked === true
+          return html`
+            <button
+              type="button"
+              className="kn-row-btn"
+              data-selected=${selectedId === a.id ? 'true' : 'false'}
+              data-kbd-cursor=${index === kbdCursorIndex ? 'true' : undefined}
+              onFocus=${(e: ReactFocusEvent<HTMLButtonElement>) => {
+                if (e.relatedTarget instanceof HTMLElement && e.currentTarget.closest('.vlist')?.contains(e.relatedTarget)) {
+                  setKbdCursorIndex(index)
+                }
               }}
-            />
-          `}
+              onClick=${() => {
+                setKbdCursorIndex(index)
+                openArtifactTab(a.id)
+              }}
+            >
+              <div className="kn-row-top">
+                <span className="kn-row-title">${mobile && unsavedEdits.has(a.id) && html`<${UnsavedRowMark} testId=${`row-dirty-${a.id}`} />`}${a.title}</span>
+                <div className="kn-row-badges">
+                  ${isChecked && html`
+                    <span className="kn-badge kn-badge--ok" data-testid=${`artifact-row-checked-${a.id}`} title="확인됨">✓</span>
+                  `}
+                  <span className=${`kn-badge ${a.format === 'html' ? 'kn-badge--info' : 'kn-badge--ok'}`}>
+                    ${a.format.toUpperCase()}
+                  </span>
+                </div>
+              </div>
+              <div className="kn-row-meta">
+                <${KeeperBadge} id=${a.author} />
+                <span className="mono tnum">r${a.revision}</span>
+                <span className="tnum">${formatBytes(a.bytes)}</span>
+                <span>${formatRelativeTime(a.createdAt)}</span>
+              </div>
+            </button>
+          `
+        }}
+      />
+      ${readState}
     </div>
   `
 
   const activeCheckState = canManageArtifacts && doc ? resolveCheckState(doc.artifact) : null
-  const activeArtifact = doc?.artifact
-    ?? (selectedId ? bundle.artifacts.find((a) => a.id === selectedId) ?? null : null)
-  const activeEditorId =
-    canManageArtifacts
-    && activeArtifact !== null
-    && Boolean(editingDraftIds[activeArtifact.id])
-    && activeArtifact.format === 'markdown'
-      ? activeArtifact.id
-      : null
 
   const handleEditorDirtyBlocksChange = useCallback((nextMap: DraftDirtyBlockMap, id: string) => {
     keepArtifactEdits(id, nextMap)
   }, [])
 
+  /** The editor has the draft of the import from here on. The document stays open, listed or not. */
   const handleInitialDraftConsumed = useCallback((id: string) => {
-    setImportedDraftsById((prev) => {
-      if (prev[id] === undefined) return prev
-      const next = { ...prev }
-      delete next[id]
-      return next
+    setImportedById((prev) => {
+      const imported = prev[id]
+      return imported?.draft === undefined ? prev : { ...prev, [id]: { artifact: imported.artifact } }
     })
   }, [])
 
   const handleEditorPublished = useCallback((newRev: number) => {
     if (!activeEditorId) return
-    setImportedDraftsById((prev) => {
-      if (prev[activeEditorId] === undefined) return prev
-      const next = { ...prev }
-      delete next[activeEditorId]
-      return next
-    })
+    handleInitialDraftConsumed(activeEditorId)
     const published = String(newRev)
     setSelectedRevision(published)
     void loadList('manual')
     void loadDocument(activeEditorId, published)
-  }, [activeEditorId, loadList, loadDocument])
+  }, [activeEditorId, handleInitialDraftConsumed, loadList, loadDocument])
 
   const handleEditorClose = useCallback(() => {
     if (!activeEditorId) return
@@ -1038,14 +1034,10 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
       delete next[activeEditorId]
       return next
     })
-    setImportedDraftsById((prev) => {
-      if (prev[activeEditorId] === undefined) return prev
-      const next = { ...prev }
-      delete next[activeEditorId]
-      return next
-    })
+    handleInitialDraftConsumed(activeEditorId)
     forgetArtifactEdits(activeEditorId)
-  }, [activeEditorId, unsavedEdits])
+    rereadShown(activeEditorId)
+  }, [activeEditorId, handleInitialDraftConsumed, unsavedEdits, rereadShown])
 
   const detailContent = activeEditorId && activeArtifact
     ? html`
@@ -1060,7 +1052,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
             artifactId=${activeArtifact.id}
             artifactTitle=${activeArtifact.title}
             artifactRevision=${activeArtifact.revision}
-            initialDraft=${importedDraftsById[activeArtifact.id]}
+            initialDraft=${importedById[activeArtifact.id]?.draft}
             onInitialDraftConsumed=${handleInitialDraftConsumed}
             initialDirtyBlocks=${unsavedEdits.get(activeArtifact.id)}
             onDirtyBlocksChange=${handleEditorDirtyBlocksChange}

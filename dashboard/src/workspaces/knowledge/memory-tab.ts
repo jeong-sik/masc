@@ -12,7 +12,7 @@
  *   (`POST /api/v1/keepers/:k/memory/act`: `resume | adopt | restart_reading | skip_item | skip_line`).
  */
 
-import { graphql } from 'relay-runtime'
+import { graphql, recycleNodesInto } from 'relay-runtime'
 import type {
   MemoryTabWorldMemoryQuery,
   MemoryTabWorldMemoryQuery$data,
@@ -43,18 +43,18 @@ import {
   isSharedWorkspaceReadOnly,
   sessionEpoch,
 } from '../../core/auth'
-import { markViewSynced, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
+import { markViewSynced } from '../../core/observer'
+import { noticeNamesFor, type ServerRead } from '../../core/observer-notice'
+import { useFollowedReads } from '../../core/followed-reads'
 import { useLateRead } from '../../core/late-read'
-import { formatObserved, observedValue, resourceCache } from '../../core/resource-cache'
+import { formatObserved, observedValue, resourceCache, type FetchReason } from '../../core/resource-cache'
 import { TIME_WINDOW_PARAM, timeWindow, type TimeWindow } from '../../core/time-window'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import { type ApiError, apiGetV2, apiMutate, decodeFailed } from '../../core/transport'
 import { copyToClipboard } from '../../components/common/copyable-code'
-import { InlineSpinner } from '../../components/common/inline-spinner'
+import { ReadState } from '../../components/common/read-state'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
-import { RefreshButton } from '../../components/primitives/refresh-button'
-import { SettingsLink } from '../settings/settings-link'
 import { StructuredPayloadView } from '../../components/primitives/structured-payload'
 import { UPlotChart, formatBrushRangeLabel, type UPlotBrushRange, type UPlotSeriesSpec } from '../../components/primitives/uplot-chart'
 import { pushShellToast } from '../../shell/shell-state'
@@ -68,7 +68,7 @@ import {
   type WorldMemoryEdge,
 } from './memory-graph-model'
 import { MemoryGraphView, type MemoryGraphFocusRequest } from './memory-graph-view'
-import { BoardPostMemories, loadBoardPostMemories } from './board-post-memories'
+import { BoardPostMemories } from './board-post-memories'
 import { indexWorldMemoryBundles } from './world-memory-bundles'
 import { WorldMemoryCategoryExplorer, type WorldMemoryCategoryPosition } from './world-memory-category-explorer'
 import {
@@ -148,7 +148,9 @@ const MEMORY_FLOW_SERIES: readonly UPlotSeriesSpec[] = [
 ]
 
 const WORLD_KEY = 'kn:memory:world'
-const MEMORY_TOPICS = ['memory', 'world_memory', 'librarian']
+const MEMORY_READS: readonly ServerRead[] = ['world_memory']
+/** The names that make an answer here old: the notices of the shared memory, and what a recovery act invalidates (`memory`). */
+const MEMORY_TOPICS: readonly string[] = ['memory', ...noticeNamesFor(MEMORY_READS)]
 
 function memoryDiffKey(win: TimeWindow) {
   return `kn:memory:diff:${win}`
@@ -590,7 +592,7 @@ function mapWorldMemoryData(
   })
 }
 
-function loadWorld(reason: 'mount' | 'manual' | 'sse') {
+function loadWorld(reason: FetchReason) {
   if (!canAccessMemberWorkspace(authSession.peek())) return Promise.resolve(undefined)
   return resourceCache.fetch<WorldMemoryBundle>(
     WORLD_KEY,
@@ -601,13 +603,17 @@ function loadWorld(reason: 'mount' | 'manual' | 'sse') {
         { signal },
       )
       if (!res.ok) return res
-      return mapWorldMemoryData(res.value.worldMemory)
+      const read = mapWorldMemoryData(res.value.worldMemory)
+      // Every Keeper that saves a memory names this read, and most leave the shared ones as they were. What did not
+      // change stays the same object, so the map of it is not laid out again.
+      const last = resourceCache.peek<WorldMemoryBundle>(WORLD_KEY)
+      return read.ok && last?.kind === 'value' ? ok(recycleNodesInto(last.data, read.value)) : read
     },
     { ttlMs: 12_000, topics: MEMORY_TOPICS, reason },
   )
 }
 
-function loadMemoryDiff(win: TimeWindow, reason: 'mount' | 'manual' | 'sse') {
+function loadMemoryDiff(win: TimeWindow, reason: FetchReason) {
   if (!canAccessMemberWorkspace(authSession.peek())) return Promise.resolve(undefined)
   return resourceCache.fetch<WorldDiffViewModel>(
     memoryDiffKey(win),
@@ -632,12 +638,14 @@ export function MemoryTab(props: WorkspaceViewProps) {
   const directRequestAccess = recoveryUnavailable ? 'shared' : canReadMember ? 'available' : 'unavailable'
   const activeWin: TimeWindow = timeWindow.value
   const epoch = sessionEpoch.value
-  const worldRead = resourceCache.observe<WorldMemoryBundle>(WORLD_KEY)
+  const worldRead = resourceCache.observeKeepingLastValue<WorldMemoryBundle>(WORLD_KEY)
   const worldObs = worldRead.value
-  const diffObs = resourceCache.observe<WorldDiffViewModel>(memoryDiffKey(activeWin)).value
+  const diffObs = resourceCache.observeKeepingLastValue<WorldDiffViewModel>(memoryDiffKey(activeWin)).value
   const worldLate = useLateRead(worldObs)
   const diffLate = useLateRead(diffObs)
   const world = worldObs.kind === 'value' ? worldObs.data.world : null
+  const worldClaims = world?.claims
+  const worldConflicts = world?.activeConflicts
   const worldEdges = worldObs.kind === 'value' ? worldObs.data.edges : EMPTY_WORLD_EDGES
   const diffData = diffObs.kind === 'value' ? diffObs.data : null
   const [diveEpoch, setDiveEpoch] = useState<number | null>(null)
@@ -729,27 +737,6 @@ export function MemoryTab(props: WorkspaceViewProps) {
   useEffect(() => {
     if (canReadMember && (routeLink || linkedId)) void loadWorld('mount')
   }, [canReadMember, routeLink, linkedKind, linkedId, epoch])
-  // The observer says when reads may be behind: on a stream that may have
-  // missed frames (the first, one after a session change, one after a gap),
-  // and when the server asks for a resync inside a live stream. A dropped
-  // stream only marks the reads stale; its reconnect reads them again.
-  useEffect(() => {
-    if (!canReadMember) return undefined
-    const readAgain = () => {
-      void loadWorld('sse')
-      void loadMemoryDiff(activeWin, 'sse')
-    }
-    const unsubReconnect = subscribeObserverReconnect(readAgain)
-    const unsubResync = subscribeObserverResync((reason) => {
-      resourceCache.invalidateKey(WORLD_KEY)
-      resourceCache.invalidateKey(memoryDiffKey(activeWin))
-      if (reason === 'observer_resync_required') readAgain()
-    })
-    return () => {
-      unsubReconnect()
-      unsubResync()
-    }
-  }, [activeWin, epoch, canReadMember])
   useEffect(() => {
     if (worldObs.kind === 'value' && !worldObs.stale
         && diffObs.kind === 'value' && !diffObs.stale) markViewSynced()
@@ -759,14 +746,15 @@ export function MemoryTab(props: WorkspaceViewProps) {
     if (!canAdminRecovery) setActKeeper(null)
   }, [canAdminRecovery])
 
-  const refresh = () => {
+  const reread = (reason: FetchReason) => Promise.all([loadWorld(reason), loadMemoryDiff(timeWindow.peek(), reason)])
+  // The notice of a changed memory says nothing of what two Keepers asked each other.
+  const rereadWithRequests = (reason: FetchReason) => {
     setDirectRequestRefreshVersion((version) => version + 1)
-    return Promise.all([
-      loadWorld('manual'),
-      loadMemoryDiff(timeWindow.peek(), 'manual'),
-      visibleSection === 'posts' ? loadBoardPostMemories('manual') : undefined,
-    ])
+    return reread(reason)
   }
+  useFollowedReads(MEMORY_READS, (cause) => {
+    void (cause === 'changed' ? reread('sse') : rereadWithRequests('sse'))
+  })
 
   const executeRecoveryAct = async (
     keeper: string,
@@ -809,7 +797,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
     setActFeedback(null)
     pushShellToast(`${keeper} → ${kind}: ${summary}`, 'success')
     resourceCache.invalidateTopic('memory')
-    await refresh()
+    await rereadWithRequests('manual')
   }
 
   const flowChartData = useMemo<uPlot.AlignedData>(() => {
@@ -822,22 +810,22 @@ export function MemoryTab(props: WorkspaceViewProps) {
   const hasFlowTotal = flowChartData.length === 4
 
   const worldCategories = useMemo(() => {
-    if (!diving || !world) return []
+    if (!diving || !worldClaims) return []
     const counts = new Map<string, number>()
-    for (const c of world.claims) {
+    for (const c of worldClaims) {
       const cat = normalizeCategory(c.category ?? 'fact')
       counts.set(cat, (counts.get(cat) ?? 0) + 1)
     }
     return [...counts.entries()]
       .map(([category, count]) => ({ category, count }))
       .sort((a, b) => b.count - a.count || a.category.localeCompare(b.category))
-  }, [diving, world])
+  }, [diving, worldClaims])
 
-  const worldAtlasSnapshot = useMemo(() => world && ({
-    claims: world.claims,
+  const worldAtlasSnapshot = useMemo(() => worldClaims && worldConflicts ? {
+    claims: worldClaims,
     edges: worldEdges,
-    activeConflicts: world.activeConflicts,
-  }), [world, worldEdges])
+    activeConflicts: worldConflicts,
+  } : null, [worldClaims, worldConflicts, worldEdges])
   // The map is drawn only in the dive view; the atlas snapshot can warm off the main thread before that.
   const worldGraphSnapshot = useMemo(
     () => diving && worldAtlasSnapshot ? prepareWorldRelationGraph(worldAtlasSnapshot) : null,
@@ -846,7 +834,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
   const fullWorldGraph = worldGraphSnapshot?.layout ?? null
   const readWorldBundles = useMemo(() => fullWorldGraph ? () => indexWorldMemoryBundles(fullWorldGraph) : null,
     [fullWorldGraph])
-  const worldParticipation = useMemo(() => world ? indexWorldMemoryParticipation(world.claims) : null, [world])
+  const worldParticipation = useMemo(() => worldClaims ? indexWorldMemoryParticipation(worldClaims) : null, [worldClaims])
   useEffect(() => {
     if (!readWorldBundles || !worldParticipation) return
     setGraphScope((scope) => hasWorldMemoryFilter(scope) || scope.pinned.size > 0
@@ -990,8 +978,8 @@ export function MemoryTab(props: WorkspaceViewProps) {
     }
   }, [diving])
   const chronology = useMemo(
-    () => diffData ? buildWorldMemoryChronology(diffData, world?.claims ?? [], worldEdges, currentHistoryRevision) : null,
-    [diffData, world?.claims, worldEdges, currentHistoryRevision],
+    () => diffData ? buildWorldMemoryChronology(diffData, worldClaims ?? [], worldEdges, currentHistoryRevision) : null,
+    [diffData, worldClaims, worldEdges, currentHistoryRevision],
   )
   const revealChronology = useCallback((focusRecord = false) => setChronologyRequest(({ sequence, byView }) => ({
     sequence: sequence + 1,
@@ -1401,41 +1389,15 @@ export function MemoryTab(props: WorkspaceViewProps) {
     return structured.filter((item) => matchesWorldFlowBrushRange(item.timestampSec, brushRange, flowBucketSizeSec))
   }, [diving, diffData, diffSubTab, brushRange, flowBucketSizeSec])
 
-  const syncPill = (() => {
-    const worldLoading = worldObs.kind === 'loading'
-    const diffLoading = diffObs.kind === 'loading'
-    const parts: string[] = []
-    if (worldLoading && diffLoading) {
-      parts.push('공유 기억 · Diff 불러오는 중…')
-    } else if (worldLoading) {
-      parts.push('공유 기억 불러오는 중…')
-    } else if (diffLoading) {
-      parts.push(`${activeWin} 메모리 Diff 불러오는 중…`)
-    }
-    if (worldLate && diffLate) {
-      parts.push('마지막 조회')
-    } else if (worldLate) {
-      parts.push('공유 기억 · 마지막 조회')
-    } else if (diffLate) {
-      parts.push(`${activeWin} Diff · 마지막 조회`)
-    }
-    if (parts.length === 0) return null
-    return {
-      tone: (worldLate || diffLate ? 'warn' : 'info') as 'warn' | 'info',
-      loading: worldLoading || diffLoading,
-      text: parts.join(' · '),
-    }
-  })()
-
   const filteredClaims = useMemo(() => {
-    const all = world?.claims ?? []
+    const all = worldClaims ?? []
     const needle = claimQuery.trim().toLowerCase()
     if (needle === '') return all
     return all.filter((row) =>
       row.claim.toLowerCase().includes(needle)
       || row.claimId.toLowerCase().includes(needle)
       || (row.category?.toLowerCase().includes(needle) ?? false))
-  }, [world, claimQuery])
+  }, [worldClaims, claimQuery])
 
   useLayoutEffect(() => {
     const root = memoryRootRef.current
@@ -1447,24 +1409,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
 
   return html`
     <div ref=${memoryRootRef} className="kn-scroll-body">
-      <div className="kn-toolbar wm-provenance">
-        <h1 className="kn-pane-title">${resolveCopy(NAV_SUBTAB_COPY.memory)}</h1>
-        <div className="kn-toolbar-status-slot">
-          ${syncPill && html`
-            <span className=${`kn-status-pill kn-status-pill--${syncPill.tone}`} role="status" title=${syncPill.text}>
-              ${syncPill.loading && html`<${InlineSpinner} size="xs" />`}
-              <span className="kn-status-pill-text">${syncPill.text}</span>
-            </span>
-          `}
-        </div>
-        <div className="kn-actions">
-          <${SettingsLink} page="memory" className="btn-ghost" />
-          <${RefreshButton} onRefresh=${refresh} />
-        </div>
-      </div>
-
-      ${worldObs.kind === 'failed' && html`<div className="kn-notice kn-notice--err" role="alert">공유 기억 조회 실패. ${worldObs.error.message}</div>`}
-      ${(worldObs.kind === 'absent' || worldObs.kind === 'unreported') && html`<p role="status">서버에서 공유 기억을 확인할 수 없습니다.</p>`}
+      <h1 className="sr-only">${resolveCopy(NAV_SUBTAB_COPY.memory)}</h1>
       ${linkedTargetAvailable === false && html`
         <p className="kn-notice" role="status" data-testid="world-memory-link-unavailable">
           ${linkedKind === 'keeper'
@@ -1472,9 +1417,6 @@ export function MemoryTab(props: WorkspaceViewProps) {
             : '현재 공유 기억에서 링크의 기억을 찾을 수 없습니다.'}
         </p>
       `}
-
-      ${diffObs.kind === 'failed' && html`<div className="kn-notice kn-notice--err" role="alert">${activeWin} 메모리 Diff 조회 실패. ${diffObs.error.message}</div>`}
-      ${(diffObs.kind === 'absent' || diffObs.kind === 'unreported') && html`<p role="status">서버에서 ${activeWin} 메모리 Diff를 확인할 수 없습니다.</p>`}
 
       <div ref=${readingRegion} hidden=${diving}>
         <${WorldMemoryReading} key=${epoch} claims=${world?.claims} participation=${worldParticipation?.byClaim}
@@ -1928,6 +1870,13 @@ export function MemoryTab(props: WorkspaceViewProps) {
         </div>
       `}
       `}
+      <${ReadState}
+        reads=${[
+          { label: '공유 기억', observation: worldObs, late: worldLate },
+          { label: `${activeWin} 변경 기록`, observation: diffObs, late: diffLate },
+        ]}
+        onReread=${() => rereadWithRequests('manual')}
+      />
     </div>
   `
 }

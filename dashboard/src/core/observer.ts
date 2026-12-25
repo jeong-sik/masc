@@ -216,12 +216,6 @@ export function markViewSynced(): void {
   }
 }
 
-export function markViewSnapshot(): void {
-  if (!connectedSignal.peek()) {
-    provenanceSignal.value = 'SNAPSHOT'
-  }
-}
-
 function notifyStreamGap(reason: string): void {
   const listeners = getResyncListenersSnapshot()
   for (let i = 0; i < listeners.length; i++) {

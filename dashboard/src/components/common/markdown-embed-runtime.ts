@@ -13,6 +13,7 @@ import {
   isSharedWorkspaceReadOnly,
 } from '../../core/auth'
 import { graphql, readInlineData } from 'relay-runtime'
+import { noticeNamesFor } from '../../core/observer-notice'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import type { ApiError } from '../../core/transport'
@@ -197,7 +198,7 @@ async function fetchArtifactEmbedMeta(id: string, epoch: number, signal: AbortSi
   const obs = await resourceCache.fetch<Map<string, EmbedMetadata>>(
     ARTIFACT_EMBED_META_KEY,
     loadArtifactIndexMetaMap,
-    { ttlMs: EMBED_INDEX_TTL_MS, topics: ['artifacts', 'artifact_published'], reason: 'mount' },
+    { ttlMs: EMBED_INDEX_TTL_MS, topics: noticeNamesFor(['published_artifacts']), reason: 'mount' },
   )
   if (obs.kind !== 'value' || signal.aborted || !isEpochCurrent(epoch)) return null
   return obs.data.get(id) ?? { status: 'not_found' }

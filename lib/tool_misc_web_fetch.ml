@@ -115,7 +115,11 @@ let blocked_ip_reason ip =
    [/] is refused. And curl built with libidn2 maps a non-ASCII host through
    UTS46 — a fullwidth [ｔ] in [localhosｔ] becomes [localhost] — so a host
    with any byte outside [A-Za-z0-9.:-] is refused; punycode names remain
-   fetchable as written. *)
+   fetchable as written.
+
+   The host and the port read here must also be the ones in the text
+   ({!Url_text.read_as_written}): curl is given the text, and the pin is made
+   of what was read. *)
 let host_bytes_are_ascii_name host =
   String.for_all
     (function
@@ -143,7 +147,7 @@ let strip_trailing_dot host =
   if n > 1 && host.[n - 1] = '.' then String.sub host 0 (n - 1) else host
 
 (* A cited source is a name, not permission to connect to its address. *)
-let parsed_host { Http_url.uri; host; text = _ } =
+let parsed_host { Http_url.uri; host; text } =
   match Uri.userinfo uri with
   | Some _ -> Error "URL userinfo is not fetchable"
   | None ->
@@ -154,6 +158,8 @@ let parsed_host { Http_url.uri; host; text = _ } =
       else if String.equal lowered "." then Error "URL has no host"
       else if not (host_bytes_are_ascii_name lowered) then
         Error "host contains bytes outside [A-Za-z0-9.:-]"
+      else if Option.is_none (Url_text.read_as_written text) then
+        Error ("the server is not read as it is written: " ^ Url_text.readable_server)
       else Ok lowered
 
 let source_host text =
@@ -1110,11 +1116,9 @@ let default_http_fetch ~timeout_sec ~headers ~max_response_bytes destination =
             if redirect_count >= max_redirects then Error Redirect_limit_exceeded
             else
               let next =
-                match Url_text.read redirect_url with
+                match Url_text.resolve ~base:request_url.Http_url.uri redirect_url with
                 | None -> Error "redirect target cannot be read"
-                | Some target ->
-                    Uri.resolve "" request_url.Http_url.uri target
-                    |> Uri.to_string |> validate_redirect_target
+                | Some target -> validate_redirect_target (Uri.to_string target)
               in
               match next with
               | Error reason -> Error (Invalid_redirect reason)

@@ -822,6 +822,10 @@ let test_destination_boundary () =
          the percent-encoded form decodes to the same non-ASCII bytes. *)
     ; "http://localhosｔ/"
     ; "http://localhos%EF%BD%94/"
+      (* curl dials no such port, and a host is pinned as it is written. *)
+    ; "https://example.com:99999/"
+    ; "https://example.com:99999999999999999999/"
+    ; "https://ex%61mple.com/"
     ]
   in
   List.iter

@@ -42,14 +42,8 @@ let list ~what (fields : t) name =
 ;;
 
 let digest_of_hex text =
-  let rec check i =
-    if i = 64 then true
-    else
-      match text.[i] with
-      | '0' .. '9' | 'a' .. 'f' -> check (i + 1)
-      | _ -> false
-  in
-  if String.length text = 64 && check 0
-  then Ok text
-  else Error (Printf.sprintf "not 64 lowercase hex characters: %S" text)
+  match Agent_core_sha256.of_hex text with
+  | Ok (_ : Agent_core_sha256.t) -> Ok text
+  | Error (_ : Agent_core_sha256.hex_error) ->
+    Error (Printf.sprintf "not 64 lowercase hex characters: %S" text)
 ;;

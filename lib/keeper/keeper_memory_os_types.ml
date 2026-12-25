@@ -238,7 +238,7 @@ let personal_id_prefix = "sha256-personal:"
 
 (* A memory identity is the hex SHA-256 of the claim bytes, so the digit count
    is the digest's, not a chosen width. *)
-let memory_id_digits = 64
+let memory_id_digits = 2 * Agent_core_sha256.digest_size
 
 (* Two facts of one store share their first 12 digits once in about 2^48 pairs. *)
 let short_memory_id_digits = 12
@@ -250,18 +250,11 @@ let short_memory_id value =
   else value
 ;;
 
-let is_lowercase_hex = function
-  | '0' .. '9' | 'a' .. 'f' -> true
-  | _ -> false
-;;
-
 let has_digest ~prefix value =
-  let prefix_length = String.length prefix in
-  String.length value = prefix_length + memory_id_digits
-  && String.starts_with ~prefix value
-  && String.for_all
-       is_lowercase_hex
-       (String.sub value prefix_length memory_id_digits)
+  let start = String.length prefix in
+  String.starts_with ~prefix value
+  && Result.is_ok
+       (Agent_core_sha256.of_hex (String.sub value start (String.length value - start)))
 ;;
 
 let is_ordinary_memory_id = has_digest ~prefix:memory_id_prefix

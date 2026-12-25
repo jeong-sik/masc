@@ -53,7 +53,6 @@ type rendered_line = {
 
 let default_workspace_image_rows = 6
 let min_workspace_image_width = 16
-let sha256_hex_len = 64
 let max_safe_query_px = 4096
 let short_path_tail_max_len = 16
 let workspace_api_prefix = "/api/v1/"
@@ -191,33 +190,20 @@ let rec text = function
         | Block ->
             "\n" ^ String.concat "" (List.map text children) ^ "\n"
 
-let is_lower_hex = function '0' .. '9' | 'a' .. 'f' -> true | _ -> false
-
 let is_ascii_digit = function '0' .. '9' -> true | _ -> false
 
-let is_hex64 s ~pos ~len =
-  Int.equal len sha256_hex_len
-  && pos >= 0
-  && pos + sha256_hex_len <= String.length s
-  &&
-  let rec loop i =
-    if i = sha256_hex_len then true
-    else if is_lower_hex s.[pos + i] then loop (i + 1)
-    else false
-  in
-  loop 0
+let after_prefix ~prefix text =
+  if String.starts_with ~prefix text then
+    let start = String.length prefix in
+    Some (String.sub text start (String.length text - start))
+  else None
 
-let has_sub_prefix ~pos ~prefix s =
-  let plen = String.length prefix in
-  pos >= 0
-  && pos + plen <= String.length s
-  &&
-  let rec loop i =
-    if i = plen then true
-    else if Char.equal s.[pos + i] prefix.[i] then loop (i + 1)
-    else false
-  in
-  loop 0
+let is_sha256 text = Result.is_ok (Agent_core_sha256.of_hex text)
+
+let is_attachment_id text =
+  match after_prefix ~prefix:attachment_id_prefix text with
+  | Some digest -> is_sha256 digest
+  | None -> false
 
 let ascii_zero = Char.code '0'
 let max_ascii_int_digits = 9
@@ -315,32 +301,15 @@ let normalize_workspace_media_src raw =
               in
               (p, validate_safe_query q)
         in
-        if not query_ok then None
-        else
-          let att_plen = String.length attachment_id_prefix in
-          if String.starts_with ~prefix:workspace_attachments_prefix path then
-            let plen = String.length workspace_attachments_prefix in
-            let rest_len = String.length path - plen in
-            if
-              Int.equal rest_len (att_plen + sha256_hex_len)
-              && has_sub_prefix ~pos:plen ~prefix:attachment_id_prefix path
-              && is_hex64 path ~pos:(plen + att_plen) ~len:sha256_hex_len
-            then Some path
-            else None
-          else if String.starts_with ~prefix:workspace_media_prefix path then
-            let plen = String.length workspace_media_prefix in
-            let rest_len = String.length path - plen in
-            if
-              Int.equal rest_len sha256_hex_len
-              && is_hex64 path ~pos:plen ~len:sha256_hex_len
-            then Some path
-            else if
-              Int.equal rest_len (att_plen + sha256_hex_len)
-              && has_sub_prefix ~pos:plen ~prefix:attachment_id_prefix path
-              && is_hex64 path ~pos:(plen + att_plen) ~len:sha256_hex_len
-            then Some path
-            else None
-          else None
+        let names_a_stored_image =
+          match after_prefix ~prefix:workspace_attachments_prefix path with
+          | Some id -> is_attachment_id id
+          | None -> (
+              match after_prefix ~prefix:workspace_media_prefix path with
+              | Some id -> is_sha256 id || is_attachment_id id
+              | None -> false)
+        in
+        if query_ok && names_a_stored_image then Some path else None
 
 let parse_data_uri uri =
   if not (String.starts_with ~prefix:"data:" uri) then

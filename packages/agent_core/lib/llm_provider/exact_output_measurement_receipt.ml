@@ -192,14 +192,7 @@ let expected_fields =
   ]
 ;;
 
-let is_sha256 value =
-  String.length value = 64
-  && String.for_all
-       (function
-         | '0' .. '9' | 'a' .. 'f' -> true
-         | _ -> false)
-       value
-;;
+let is_sha256 value = Result.is_ok (Agent_core_sha256.of_hex value)
 
 let shape_is_valid snapshot =
   match snapshot.phase, snapshot.dispatch, snapshot.outcome with

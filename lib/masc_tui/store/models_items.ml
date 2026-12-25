@@ -17,6 +17,11 @@ let model_of = function
   | Listed { model; _ } -> model.model
   | Written { model; _ } -> model
 
+let without_maker model =
+  match String.rindex_opt model '/' with
+  | None -> model
+  | Some slash -> String.sub model (slash + 1) (String.length model - slash - 1)
+
 type listing =
   | Asked
   | Answered of Wire_model_listing.model list

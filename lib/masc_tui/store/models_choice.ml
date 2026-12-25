@@ -69,18 +69,29 @@ let has_to settings t line need =
 
 let listed_as t = said_of t.listings
 
+let finds line (typed : Models_typed.t) =
+  is_named_by ~query:typed.name (service_of line) (model_of line)
+  && Models_typed.can_name typed (model_of line)
+
 let typed t line =
   let whole, shorter = Models_typed.readings t.query in
-  let finds_it (typed : Models_typed.t) =
-    is_named_by ~query:typed.name (service_of line) (model_of line)
-  in
-  Option.value ~default:whole (List.find_opt finds_it (whole :: shorter))
+  Option.value ~default:whole (List.find_opt (finds line) (whole :: shorter))
 
+(* The whole name of the model is typed, with or without its maker. *)
+let is_named_in_full t line =
+  let model = String.lowercase_ascii (model_of line) in
+  List.exists
+    (fun word -> String.equal word model || String.equal word (without_maker model))
+    (Models_words.each_word (String.lowercase_ascii (typed t line).name))
+
+(* A listed line is what the servers said already. To put that together again for
+   each line takes seconds in a long list. *)
 let known_size t line =
-  match line, listed_as t line with
-  | Offered { offer = { window = Some _ as known; _ }; _ }, _ -> known
-  | (Offered _ | Listed _ | Written _), Some model -> model.window
-  | (Offered _ | Listed _ | Written _), None -> None
+  match line with
+  | Offered { offer = { window = Some _ as known; _ }; _ } -> known
+  | Listed { model; _ } -> model.window
+  | Offered _ | Written _ ->
+      Option.bind (listed_as t line) (fun (model : Wire_model_listing.model) -> model.window)
 
 (* Of a model nobody describes, the size typed after its name is its own. *)
 let typed_size t line =
@@ -225,8 +236,14 @@ let is_known t = function
 (* What the text finds, read with the longest name that finds a model. *)
 let found settings t =
   let rec first (typed : Models_typed.t) shorter =
+    let is_found = function
+      | Line line as item ->
+          (not (is_known t item)) || Models_typed.can_name typed (model_of line)
+      | More _ -> true
+    in
     let found =
       Models_items.items settings (wanted settings t) t.listings ~query:typed.name
+      |> List.filter is_found
     in
     match shorter with
     | next :: rest when not (List.exists (is_known t) found) -> first next rest
@@ -235,22 +252,36 @@ let found settings t =
   let whole, shorter = Models_typed.readings t.query in
   first whole shorter
 
+(* The one that was named in full goes before those that only have the words. *)
 let passed_over settings t =
-  List.find_map
-    (function
-      | Line line as item when is_known t item && not (takes_what_was_typed t line) ->
-          Some line
-      | Line _ | More _ -> None)
-    (snd (found settings t))
+  let every =
+    List.filter_map
+      (function
+        | Line line as item when is_known t item && not (takes_what_was_typed t line) ->
+            Some line
+        | Line _ | More _ -> None)
+      (snd (found settings t))
+  in
+  match List.find_opt (is_named_in_full t) every with
+  | Some _ as named -> named
+  | None -> List.nth_opt every 0
 
 (* In place of a model that does not take what was typed, nothing else is offered:
-   Enter would choose its name on another service, or ask one for more models. *)
+   Enter would choose its name on another service, or ask one for more models. When
+   it was named in full, that goes for models with a longer name too, and only the
+   same model on another service is left. *)
 let items settings t =
-  let is_passed_over = Option.is_some (passed_over settings t) in
-  let is_offered = function
-    | More _ -> not is_passed_over
-    | Line line as item ->
-        takes_what_was_typed t line && (is_known t item || not is_passed_over)
+  let is_offered =
+    match passed_over settings t with
+    | None -> (function More _ -> true | Line line -> takes_what_was_typed t line)
+    | Some passed ->
+        let in_full = is_named_in_full t passed in
+        (function
+        | More _ -> false
+        | Line line as item ->
+            is_known t item
+            && takes_what_was_typed t line
+            && ((not in_full) || is_named_in_full t line))
   in
   List.filter is_offered (snd (found settings t))
 

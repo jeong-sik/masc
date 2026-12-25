@@ -6,7 +6,7 @@ import { html } from '../../lib/html'
 import { approvalSummary } from './patchbay-approval-rules'
 import { FoldedDiagram, RackDiagram } from './patchbay-diagram-view'
 import type { MemberQualification } from './patchbay-group-qualification'
-import { renderPatchToml, type PatchbayPatch } from './patchbay-model'
+import { judgesToolCalls, renderPatchToml, type PatchbayPatch } from './patchbay-model'
 import type { PresetApplication, PresetPlan, PresetSheetState } from './patchbay-preset-apply'
 import { PresetRoles } from './patchbay-preset-roles'
 import type { PatchbayPreset } from './patchbay-presets'
@@ -217,7 +217,12 @@ export function PresetSheet(props: PresetSheetProps) {
         ${outputs?.controls}
         ${patch !== null && (patch.outsideText ?? []).length > 0
           && html`<${SavedRules} patch=${patch} keptCount=${plan.keptRules.length} />`}
-        ${patch !== null && !patch.enabled && plan.keptToolCables.length > 0 && html`
+        ${patch !== null && plan.replacedJudges.length > 0 && html`
+          <p className="pb-sheet-conflict" role="status" data-testid="pb-preset-judges-replaced">
+            ID가 같은 심판은 프리셋의 지시문과 모델 순서로 바뀝니다: ${plan.replacedJudges.map((judge) => judge.id).join(', ')}
+          </p>
+        `}
+        ${patch !== null && !patch.enabled && !plan.savesCopy && patch.cables.some(judgesToolCalls) && html`
           <p className="pb-sheet-conflict" role="status" data-testid="pb-preset-judges-off">
             꺼진 상태로 덮어씁니다. 이 패치를 다시 켤 때까지 심판이 도구 호출을 판정하지 않습니다.
           </p>

@@ -4232,6 +4232,35 @@ describe('PatchbayRack DOM integration', () => {
     act(() => { resourceCache.clearAll() })
   })
 
+  it('saves one cable for the tool calls of a Keeper and names the judge that the preset replaces', async () => {
+    const toolCable = (keeper: string, whenFilter: string): PatchbayCable => ({ ...studio.patch.cables[0]!, id: `judged-${keeper}`,
+      fromJack: `keeper:${keeper}.out.tool_input`, toJack: `keeper:${keeper}.in.tool_run`, whenFilter, judge: 'post-check' })
+    const judge = (id: string, instructions: string) => ({ id, order: null, instructions })
+    const template = { ...studio, patch: { ...studio.patch,
+      cables: [...studio.patch.cables, toolCable('host', 'effect:runs_code')],
+      judges: [judge('post-check', 'Stop a command.'), judge('same', 'Stop nothing.')] } }
+    const target = { ...studio.patch, revision: 'bound-base', enabled: true,
+      cables: [toolCable('host', 'effect:answers_here'), toolCable('guest', 'effect:answers_here')],
+      judges: [judge('post-check', 'Stop a wrong post.'), judge('same', 'Stop nothing.')] }
+    const { selectInstallation, submit, saved } = await mountBindingSheet(
+      undefined, { ...STUDIO_SETUP, templates: [template], target },
+    )
+    selectInstallation()
+    expect(q('pb-preset-judges-replaced')).toBeNull()
+    await act(async () => { fireEvent.click(q('pb-preset-mode-overwrite')!) })
+    const replaced = q('pb-preset-judges-replaced')?.textContent
+    await act(async () => { fireEvent.click(submit()) })
+    const toml = saved[0]!.toml
+    expect(toml.match(/from = "keeper:host\.out\.tool_input"/gu)).toHaveLength(1)
+    expect(toml).toContain('when = "effect:runs_code"')
+    expect(toml).toContain('from = "keeper:guest.out.tool_input"')
+    expect(toml.match(/\[\[judges\]\]/gu)).toHaveLength(2)
+    expect(toml).toContain('Stop a command.')
+    expect(replaced).toContain('post-check')
+    expect(replaced).not.toContain('same')
+    act(() => { resourceCache.clearAll() })
+  })
+
   it('binds an output by its id alone and keeps the template cables that do not start at an Add-on', async () => {
     const editors = studio.patch.cables.find(cable => cable.toJack === 'group:studio-editors.in.dispatch_one')!
     const handoff = { ...editors, id: 'handoff', fromJack: 'domain:tasks.out.task_submitted', toJack: 'keeper:coordinator.in.inbox' }

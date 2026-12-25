@@ -2076,16 +2076,6 @@ enum GoalResumablePhase {
   AWAITING_CONFIRMATION
 }
 
-type GoalRollup {
-  activeCount: Int!
-  verifyingCount: Int!
-  awaitingConfirmationCount: Int!
-  doneCount: Int!
-  droppedCount: Int!
-  pausedCount: Int!
-  blockedCount: Int!
-}
-
 type GoalStaleCriterion {
   historicalCompletion: GoalHistoricalCompletion
 }
@@ -2187,10 +2177,8 @@ union GoalVerificationRunState = GoalVerificationRunCompleted | GoalVerification
 union GoalsResult = ApprovalQueueUnavailable | GoalStoreUnavailable | GoalTaskLinksUnavailable | GoalsSnapshot
 
 type GoalsSnapshot {
-  generatedAt: String!
   goals: [Goal!]!
   pendingApprovalsTotal: Int!
-  rollup: GoalRollup!
 }
 
 union GraphqlHiveDeployment = GraphqlHiveDeploymentDeployed | GraphqlHiveDeploymentNoDocuments | GraphqlHiveDeploymentRetired | GraphqlHiveDeploymentRetrying | GraphqlHiveDeploymentSkipped | GraphqlHiveDeploymentStopped | GraphqlHiveDeploymentWaiting
@@ -6332,9 +6320,7 @@ enum PersonalKeeperReaders {
 union PlanningResult = GoalStoreUnavailable | PlanningSnapshot
 
 type PlanningSnapshot {
-  generatedAt: String!
   goals: [Goal!]!
-  rollup: GoalRollup!
   taskBacklog: TaskBacklogCounts!
 }
 
@@ -8612,7 +8598,6 @@ type TasksBacklogUnavailable {
 union TasksResult = TasksBacklogUnavailable | TasksSnapshot
 
 type TasksSnapshot {
-  generatedAt: String!
   currentTasks: [Task!]!
   backlog: TaskBacklogCounts!
 }

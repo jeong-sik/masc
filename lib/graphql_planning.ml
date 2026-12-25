@@ -18,9 +18,7 @@ type task_backlog_counts = {
 }
 
 type planning_snapshot = {
-  generated_at : string;
   goals : Goal_store.goal list;
-  rollup : Goal_store.rollup;
   task_backlog : task_backlog_counts;
 }
 
@@ -31,10 +29,8 @@ type cached_entry = {
 }
 
 type goals_snapshot = {
-  generated_at : string;
   goals : Goal_store.goal list;
   pending_approvals_total : int;
-  rollup : Goal_store.rollup;
 }
 
 (* ------------------------------------------------------------------------- *)
@@ -118,14 +114,7 @@ let load_planning_cached (config : Workspace_utils.config) =
            invalidate_planning_cache ~base_path ();
            Error unavailable
        | Ok (goals, task_backlog) ->
-           let snapshot : planning_snapshot =
-             {
-               generated_at = Masc_domain.now_iso ();
-               goals;
-               rollup = Goal_store.compute_rollup goals;
-               task_backlog;
-             }
-           in
+           let snapshot : planning_snapshot = { goals; task_backlog } in
            let entry_id = Graphql_request_context.next_backing_entry_id () in
            let committed =
              atomic_update_cache_committed (fun cur ->
@@ -156,44 +145,9 @@ let load_planning_cached (config : Workspace_utils.config) =
            Ok (snapshot, stamp))
 
 type tasks_snapshot = {
-  ts_generated_at : string;
   ts_tasks : Masc_domain.task list;
   ts_backlog : task_backlog_counts;
 }
-
-let goal_rollup_typ =
-  Schema.obj "GoalRollup"
-    ~fields:
-      [ Schema.field "activeCount"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Goal_store.rollup) -> r.active_count)
-      ; Schema.field "verifyingCount"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Goal_store.rollup) -> r.verifying_count)
-      ; Schema.field "awaitingConfirmationCount"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Goal_store.rollup) ->
-            r.awaiting_confirmation_count)
-      ; Schema.field "doneCount"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Goal_store.rollup) -> r.done_count)
-      ; Schema.field "droppedCount"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Goal_store.rollup) -> r.dropped_count)
-      ; Schema.field "pausedCount"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Goal_store.rollup) -> r.paused_count)
-      ; Schema.field "blockedCount"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (r : Goal_store.rollup) -> r.blocked_count)
-      ]
 
 let task_backlog_counts_typ =
   Schema.obj "TaskBacklogCounts"
@@ -278,18 +232,10 @@ let goal_store_unavailable_typ =
 let planning_snapshot_typ =
   Schema.obj "PlanningSnapshot"
     ~fields:
-      [ Schema.field "generatedAt"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : planning_snapshot) -> s.generated_at)
-      ; Schema.field "goals"
+      [ Schema.field "goals"
           ~typ:(Schema.non_null (Schema.list (Schema.non_null Graphql_entity_graph.goal_typ)))
           ~args:Arg.[]
           ~resolve:(fun _ (s : planning_snapshot) -> s.goals)
-      ; Schema.field "rollup"
-          ~typ:(Schema.non_null goal_rollup_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : planning_snapshot) -> s.rollup)
       ; Schema.field "taskBacklog"
           ~typ:(Schema.non_null task_backlog_counts_typ)
           ~args:Arg.[]
@@ -336,11 +282,7 @@ let goal_task_links_unavailable_typ =
 let goals_snapshot_typ =
   Schema.obj "GoalsSnapshot"
     ~fields:
-      [ Schema.field "generatedAt"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : goals_snapshot) -> s.generated_at)
-      ; Schema.field "goals"
+      [ Schema.field "goals"
           ~typ:(Schema.non_null (Schema.list (Schema.non_null Graphql_entity_graph.goal_typ)))
           ~args:Arg.[]
           ~resolve:(fun _ (s : goals_snapshot) -> s.goals)
@@ -348,10 +290,6 @@ let goals_snapshot_typ =
           ~typ:(Schema.non_null Schema.int)
           ~args:Arg.[]
           ~resolve:(fun _ (s : goals_snapshot) -> s.pending_approvals_total)
-      ; Schema.field "rollup"
-          ~typ:(Schema.non_null goal_rollup_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : goals_snapshot) -> s.rollup)
       ]
 
 let goals_result_typ : (Graphql_request_context.ctx, [ `GoalsResult ]) Schema.abstract_typ =
@@ -372,11 +310,7 @@ let goals_as_snapshot =
 let tasks_snapshot_typ =
   Schema.obj "TasksSnapshot"
     ~fields:
-      [ Schema.field "generatedAt"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : tasks_snapshot) -> s.ts_generated_at)
-      ; Schema.field "currentTasks"
+      [ Schema.field "currentTasks"
           ~doc:
             "The tasks a screen lists: those that have not ended, in backlog \
              order, then the latest ones that ended in the last day."

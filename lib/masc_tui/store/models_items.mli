@@ -47,10 +47,17 @@ type wanted =
           (** The service and the model that are called, which stay in the list
               whatever the model can do. *)
       leads : string option;  (** The service whose models go first. *)
+      calls : string list;
+          (** The services that are called there already. For a name nobody lists they
+              go before the others. *)
     }
 
 val is_named_by : query:string -> service -> string -> bool
 (** Whether the words find this model of the service. *)
+
+val likely : Wire_models.t -> calls:string list -> query:string -> string list
+(** Of the services that are called there, those that have a model whose name starts
+    like the typed one: [claude-opus-6] goes with [claude-opus-5-6]. *)
 
 val items : Wire_models.t -> wanted -> listings -> query:string -> item list
 (** In this order: what the catalog knows, what servers listed, the accounts

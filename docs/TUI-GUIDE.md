@@ -544,8 +544,8 @@ Six 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
 
 1. **Models**: which model answers each Keeper, and which account pays. One
    sentence on top says whether every Keeper can be answered now. Below it:
-   - **Orders**: the models to try, first to last. Each model has one dot per
-     account, and the one that answers now is marked. A resting model says when
+   - **Orders**: the models to try, first to last. The dot tells whether a model
+     can answer, and the one that answers now is marked. A resting model says when
      it returns. Orders nobody uses are folded into one line.
    - **Shared model accounts**: each service with its accounts in the order they
      are called, their 5-hour and weekly use, when a resting account returns, and
@@ -582,8 +582,8 @@ Six 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
    model, the effort can follow the name: `sol high`. For the first model of a new
    order its context limit can too, as in `sol high 200k`, and for a model nobody
    describes so can the size of its context. `←` and `→` still change the effort.
-   To call a model the list does not have, write the service first:
-   `codex gpt-nova-7 high 300k`.
+   A model the list does not have is offered through the services the order calls
+   already. For another one, write the service first: `codex gpt-nova-7 high 300k`.
    A change is saved at once. When one is refused, the list it was chosen in
    opens again with the reason. If somebody else saved first, the screen reads
    the new settings and offers the same change again. While a list or a field is

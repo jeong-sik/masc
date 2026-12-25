@@ -12,5 +12,8 @@ val picked : Wire_models.t -> Wire_models.media -> Say.t option
     chose one, and to make images also while the chosen one is away. That it finds none
     is not said while the server runs no settings. *)
 
+val quiet_jobs : Wire_models.t -> Say.t list
+(** The names of the jobs that are folded away. *)
+
 val shares_a_login : string list -> Say.t
 (** Of an account on the same login as the ones with these labels. *)

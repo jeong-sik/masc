@@ -41,6 +41,7 @@ type wanted =
       needs : need list;
       now : (string * string) option;
       leads : string option;
+      calls : string list;
     }
 
 (* {1 What a model can do} *)
@@ -138,7 +139,23 @@ let unknown ~known models =
 let is_named_by ~query (service : service) model =
   Models_words.matches ~query [ service.label; service.name; model ]
 
-let any (settings : Wire_models.t) ~needs ~now ~leads listings ~query =
+(* [gpt] of [gpt-6.2-sol], [deepseek/deepseek] of [deepseek/deepseek-v4.1]. *)
+let family model =
+  match String.index_opt model '-' with
+  | Some length -> String.sub model 0 length
+  | None -> model
+
+let likely (settings : Wire_models.t) ~calls ~query =
+  match List.rev (Models_words.each_word query) with
+  | [] -> []
+  | typed :: _ ->
+      let is_kin (offer : offer) = String.equal (family offer.model) (family typed) in
+      let has_kin name (service : service) =
+        String.equal service.name name && List.exists is_kin service.offers
+      in
+      List.filter (fun name -> List.exists (has_kin name) settings.services) calls
+
+let any (settings : Wire_models.t) ~needs ~now ~leads ~calls listings ~query =
   let matches = is_named_by ~query in
   let is_now (service : service) model = now = Some (service.name, model) in
   let known (service : service) =
@@ -212,12 +229,21 @@ let any (settings : Wire_models.t) ~needs ~now ~leads listings ~query =
     List.partition (fun (service : service) -> leads = Some service.name) settings.services
   in
   let whole service = offered service @ listed service @ typed service @ more service in
-  let every part = List.concat_map part others in
-  let known = every offered @ every listed in
+  let known = List.concat_map offered others @ List.concat_map listed others in
+  (* A model nobody lists most likely belongs to a service that is called there, and
+     before the others to one that has models of that name. *)
+  let near = likely settings ~calls ~query @ calls in
+  let place (service : service) =
+    Option.value ~default:(List.length near)
+      (List.find_index (String.equal service.name) near)
+  in
+  let nearest = List.stable_sort (fun a b -> Int.compare (place a) (place b)) in
+  let later = nearest others in
   List.concat_map whole leading
   @ known
-  @ (if known = [] then List.concat_map typed_with_its_service settings.services else [])
-  @ every more @ every typed
+  @ (if known = [] then List.concat_map typed_with_its_service (nearest settings.services)
+     else [])
+  @ List.concat_map more later @ List.concat_map typed later
 
 let only (settings : Wire_models.t) ~service ~model =
   List.concat_map
@@ -237,7 +263,7 @@ type unfit = { service : service; accounts : account list }
 let unfit (settings : Wire_models.t) wanted listings ~query =
   match wanted with
   | Only _ -> []
-  | Any { needs; now; leads = _ } ->
+  | Any { needs; now; leads = _; calls = _ } ->
       let typed = String.trim query in
       let cannot (model : Wire_model_listing.model) =
         is_named typed model && not (List.for_all (may_meet model) needs)
@@ -269,4 +295,5 @@ let unfit (settings : Wire_models.t) wanted listings ~query =
 let items (settings : Wire_models.t) wanted listings ~query =
   match wanted with
   | Only { service; model } -> only settings ~service ~model
-  | Any { needs; now; leads } -> any settings ~needs ~now ~leads listings ~query
+  | Any { needs; now; leads; calls } ->
+      any settings ~needs ~now ~leads ~calls listings ~query

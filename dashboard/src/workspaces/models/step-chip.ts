@@ -1,4 +1,4 @@
-/** One step of a list: the model, its accounts, and what they can do now. */
+/** One step of a list: the model, and what it does now. How each account of its service stands is said once, among the accounts. */
 
 import { useState, type DragEvent, type KeyboardEvent } from 'react'
 import { ChevronDown } from 'lucide-react'
@@ -7,22 +7,8 @@ import { resolveCopy } from '../../lib/copy'
 import { dragged, dragProps, isPastMiddle, landing, letGo, moveByKeys, pointed } from './dragging'
 import { serviceNamed, type ChainRef, type ModelCall, type ModelService, type ModelStep } from './model-types'
 import { useModels } from './models-view'
-import { outlookOf, stepState, toneOf, UNKNOWN } from './standing-words'
+import { outlookOf, stepState, UNKNOWN } from './standing-words'
 import { modelManner, say } from './words'
-
-/** A dot for each account. Where only some of them can answer, the line beside the dots does not tell, so they say it themselves. */
-function AccountDots({ step }: { readonly step: ModelStep }) {
-  if (step.refusal || step.calls.length === 0) return null
-  const tones = step.calls.map((call) => toneOf(call.enabled, call.standing))
-  const ready = tones.filter((tone) => tone === 'ok').length
-  const words = say(`계정 ${tones.length}개 가운데 ${ready}개가 지금 답할 수 있습니다.`, `${ready} of its ${tones.length} accounts can answer now.`)
-  return html`
-    <span className="mdl-dots" aria-hidden="true" title=${ready > 0 && tones.length > 1 ? words : undefined}>
-      ${step.calls.map(({ account }, index) => html`<span key=${account} className="mdl-dot" data-tone=${tones[index]} />`)}
-    </span>
-    ${ready > 0 && ready < tones.length && html`<span className="sr-only">${words}</span>`}
-  `
-}
 
 /** Who a ready step is called through: the service, and the accounts the step names. Several are counted where the step opens and lists them. */
 function serviceLine(service: ModelService | undefined, step: ModelStep, opens: boolean): string {
@@ -117,7 +103,7 @@ export function StepChip({ step, place, answering, isOpen, onOpen, register }: S
       ${manner && html`<span className="mdl-step-manner">${resolveCopy(manner)}</span>`}
       ${mayChange && html`<${ChevronDown} className="mdl-step-opens" size=${14} aria-hidden="true" />`}
     </span>
-    <span className="mdl-step-line"><${AccountDots} step=${step} /><span>${line()}</span></span>
+    <span className="mdl-step-line"><span className="mdl-dot" data-tone=${state.tone} aria-hidden="true" /><span>${line()}</span></span>
   `
   const look = {
     'data-tone': outlook === 'answers' ? 'now' : state.tone,

@@ -117,22 +117,52 @@ let test_a_model_with_its_effort_and_context () =
 let test_a_model_nobody_lists_and_its_service () =
   let settings = Fixture.settings in
   let model = "gpt-nova-7" in
-  let _, requests =
-    press (letters "+codex gpt-nova-7 high 300k" @ [ enter ]) (on_order "main" settings)
-  in
   let steps = specs settings "main" @ [ plain_spec ~effort:Effort_high "codex" model ] in
-  Alcotest.check sent "it is described and put in at once"
-    (writes
-       [
-         Setting
-           (Describe_model
-              {
-                service = "codex"; model; max_context = 300_000; tools_support = None;
-                efforts = None; images_support = None;
-              });
-         Set_order { order = "main"; steps; max_context = None };
-       ])
-    requests
+  let put_in text =
+    let _, requests = press (letters ("+" ^ text) @ [ enter ]) (on_order "main" settings) in
+    Alcotest.check sent "it is described and put in at once"
+      (writes
+         [
+           Setting
+             (Describe_model
+                {
+                  service = "codex"; model; max_context = 300_000; tools_support = None;
+                  efforts = None; images_support = None;
+                });
+           Set_order { order = "main"; steps; max_context = None };
+         ])
+      requests
+  in
+  put_in "codex gpt-nova-7 high 300k";
+  (* Codex is what this order calls first. *)
+  put_in "gpt-nova-7 high 300k"
+
+let test_a_model_nobody_lists_goes_where_its_family_is () =
+  let settings = Fixture.settings in
+  let put_in text =
+    snd (press (letters ("+" ^ text) @ [ enter ]) (on_order "main" settings))
+    |> List.concat_map (function
+         | Models_request.Settings (Write { changes = Edit changes; _ }) ->
+             List.filter_map
+               (function
+                 | Setting (Describe_model { service; _ }) -> Some service
+                 | _ -> None)
+               changes
+         | _ -> [])
+  in
+  let through = Alcotest.(check (list string)) in
+  through "Codex is called first, but has no such models" [ "claude-code" ]
+    (put_in "claude-opus-6 300k");
+  through "and of one that is like nobody's, nothing is saved" [] (put_in "nova-7 300k")
+
+let test_a_new_order_does_not_guess_the_service () =
+  let keys = letters "n" @ [ enter ] @ letters "gpt-nova-7 high 300k" @ [ enter ] in
+  let _, requests = press keys (opened Fixture.settings) in
+  let is_write : Models_request.t -> bool = function
+    | Settings (Write _) -> true
+    | _ -> false
+  in
+  Alcotest.(check bool) "nothing is saved" false (List.exists is_write requests)
 
 let test_a_name_can_end_like_an_effort () =
   let max : offer =
@@ -277,6 +307,25 @@ let test_a_keeper_goes_to_another_order () =
   let keys = letters "wwriter" @ [ enter ] @ letters "rev" @ [ enter ] in
   let _, requests = press keys (opened Fixture.settings) in
   Alcotest.check sent "both were found by a few letters"
+    (writes [ Assign { keepers = [ "writer" ]; order = Some "reviewers" } ])
+    requests
+
+let test_a_keeper_is_not_offered_the_order_it_is_on () =
+  let store, _ = press (letters "w" @ [ enter ]) (on_order "main" Fixture.settings) in
+  match open_now store with
+  | Orders { chosen; _ } as picker ->
+      Alcotest.(check bool) "Enter goes somewhere else" true
+        (Option.is_some chosen && chosen <> Some "main");
+      let store, _ = press [ plain (Char "x"); plain Backspace ] store in
+      Alcotest.(check bool) "also after a letter was taken back" true
+        (open_now store = picker)
+  | _ -> Alcotest.fail "the list of orders is not open"
+
+let test_a_keeper_of_another_order_comes_here () =
+  (* [writer] is on [main]. *)
+  let keys = letters "wwriter" @ [ enter; enter ] in
+  let _, requests = press keys (on_order "reviewers" Fixture.settings) in
+  Alcotest.check sent "it goes to the order the person stands on"
     (writes [ Assign { keepers = [ "writer" ]; order = Some "reviewers" } ])
     requests
 
@@ -637,6 +686,10 @@ let () =
           case "one model after another" test_one_model_after_another;
           case "a model with its effort and context" test_a_model_with_its_effort_and_context;
           case "a model nobody lists" test_a_model_nobody_lists_and_its_service;
+          case "a model nobody lists, by its family"
+            test_a_model_nobody_lists_goes_where_its_family_is;
+          case "a model nobody lists, in a new order"
+            test_a_new_order_does_not_guess_the_service;
           case "a name that ends like an effort" test_a_name_can_end_like_an_effort;
           case "a service named like an effort" test_the_name_of_a_service_is_no_effort;
           case "a version after the name" test_a_version_is_no_size;
@@ -645,6 +698,8 @@ let () =
           case "a job without a limit" test_a_job_is_first_told_how_long_its_answers_may_be;
           case "the values of a step" test_the_values_of_a_step_go_with_one_key;
           case "a Keeper" test_a_keeper_goes_to_another_order;
+          case "another order" test_a_keeper_is_not_offered_the_order_it_is_on;
+          case "a Keeper of another order" test_a_keeper_of_another_order_comes_here;
           case "several Keepers" test_several_keepers_go_together;
           case "an account" test_an_account_moves_in_its_service;
         ] );

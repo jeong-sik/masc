@@ -1,5 +1,5 @@
-(** The steps of an order or a job, one under the other: the model, one dot for
-    each account, and what they do now. *)
+(** The steps of an order or a job, one under the other: the model, and what it does
+    now. How each account of its service stands is said once, among the accounts. *)
 
 open Masc_tui_protocol
 open Masc_tui_store

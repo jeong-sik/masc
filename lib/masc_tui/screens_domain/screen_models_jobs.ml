@@ -114,17 +114,18 @@ let lines view =
         let count = List.length quiet in
         let is_open = view.folds.quiet in
         let jobs = if count = 1 then "job" else "jobs" in
+        let holds = List.map (Say.resolve view.lang) (Models_about.quiet_jobs view.settings) in
         let line =
           match asking with
           | [] ->
-              fold view Quiet_jobs ~is_open
+              fold view Quiet_jobs ~is_open ~holds
                 ~open_:(say view ~ko:"작업 접기" ~en:"Hide the jobs")
                 ~closed:
                   (say view
                      ~ko:(Printf.sprintf "작업 %d개 보기" count)
                      ~en:(Printf.sprintf "Show %d %s" count jobs))
           | _ :: _ ->
-              fold view Quiet_jobs ~is_open
+              fold view Quiet_jobs ~is_open ~holds
                 ~open_:(say view ~ko:"다른 작업 접기" ~en:"Hide the other jobs")
                 ~closed:
                   (say view

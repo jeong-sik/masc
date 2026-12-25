@@ -221,11 +221,27 @@ let efforts_to_state settings t line =
 
 (* {1 The list} *)
 
+(* The services that are called where the model goes. *)
+let called_there settings = function
+  | Change { was; _ } -> [ was.service ]
+  | Everywhere { service; _ } | Describe { service; _ } -> [ service ]
+  | Add owner ->
+      Models_edit.steps settings owner
+      |> Result.fold ~error:(fun _ -> [])
+           ~ok:(List.map (fun (step : step) -> step.spec.service))
+  | First_of _ -> []
+
 let wanted settings t =
   match t.purpose with
   | Describe { service; model } -> Only { service; model }
   | Change _ | Add _ | First_of _ | Everywhere _ ->
-      Any { needs = needs settings t; now = present t.purpose; leads = t.leads }
+      Any
+        {
+          needs = needs settings t;
+          now = present t.purpose;
+          leads = t.leads;
+          calls = called_there settings t.purpose;
+        }
 
 (* A model that is there, and no name that only might be one. *)
 let is_known t = function
@@ -283,7 +299,21 @@ let items settings t =
             && takes_what_was_typed t line
             && ((not in_full) || is_named_in_full t line))
   in
-  List.filter is_offered (snd (found settings t))
+  let typed, found = found settings t in
+  let offered = List.filter is_offered found in
+  let likely =
+    Models_items.likely settings ~calls:(called_there settings t.purpose) ~query:typed.name
+  in
+  let is_likely = function
+    | Line line -> List.mem (service_of line).name likely
+    | More _ -> false
+  in
+  (* Who says how much it reads has the model in mind, and needs no longer list. Any
+     other service would be a guess, and Enter would save it. *)
+  match List.partition (function Line _ -> true | More _ -> false) offered with
+  | (first :: _ as lines), more when Option.is_some typed.size && is_likely first ->
+      lines @ more
+  | _ -> offered
 
 let unfit settings t =
   let typed, _ = found settings t in

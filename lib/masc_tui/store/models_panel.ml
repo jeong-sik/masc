@@ -90,8 +90,28 @@ let orders settings (finder : orders_for finder) =
 let from_first_keeper settings finder =
   { finder with chosen = Models_pick.first keeper_name (keepers settings finder) }
 
+(* The orders without those one of the Keepers is on: there Enter would move nobody. *)
+let elsewhere (settings : Wire_models.t) (finder : orders_for finder) =
+  let is_theirs (o : order) =
+    match finder.subject with
+    | Users_go _ -> false
+    | Keepers_go names ->
+        List.exists
+          (fun (k : keeper) ->
+            List.mem k.name names && Option.equal String.equal k.order (Some o.name))
+          settings.keepers
+  in
+  List.filter (fun o -> not (is_theirs o)) (orders settings finder)
+
 let from_first_order settings finder =
-  { finder with chosen = Models_pick.first order_name (orders settings finder) }
+  let found = orders settings finder in
+  (* Of what was typed, the first is meant, whoever is on it. *)
+  let first =
+    match elsewhere settings finder with
+    | _ :: _ as others when String.equal finder.query "" -> others
+    | [] | _ :: _ -> found
+  in
+  { finder with chosen = Models_pick.first order_name first }
 
 let find_keepers settings order =
   let subject = { order; marked = [] } in
@@ -100,19 +120,11 @@ let find_keepers settings order =
 let find_keeper name =
   Keepers { subject = { order = None; marked = [] }; query = name; chosen = Some name }
 
-let find_order (settings : Wire_models.t) ~from subject =
+let find_order settings ~from subject =
   let finder = { subject; query = ""; chosen = None } in
-  let now =
-    match subject with
-    | Users_go _ | Keepers_go [] -> None
-    | Keepers_go (name :: _) ->
-        Option.bind
-          (List.find_opt (fun (k : keeper) -> String.equal k.name name) settings.keepers)
-          (fun (k : keeper) -> k.order)
-  in
-  let target = match from with Some _ -> from | None -> now in
-  match Models_pick.index order_name target (orders settings finder) with
-  | Some _ -> Orders { finder with chosen = target }
+  let is_from (o : order) = Option.equal String.equal from (Some o.name) in
+  match List.find_opt is_from (elsewhere settings finder) with
+  | Some here -> Orders { finder with chosen = Some here.name }
   | None -> Orders (from_first_order settings finder)
 
 let write settings value =

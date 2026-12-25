@@ -184,6 +184,15 @@ export function isUncalled(settings: ModelSettings, { name, enabled, standing }:
     && !everyStep(settings).some((step) => !step.refusal && step.calls.some((call) => call.account === name))
 }
 
+/** An account as a model finds it. One can fail for this model alone, and the server then counts the account itself as ready. */
+export function accountFor(settings: ModelSettings, { service, model }: Pick<ModelStep, 'service' | 'model'>, account: ModelAccount): ModelAccount {
+  const call = everyStep(settings)
+    .filter((step) => !step.refusal && step.service === service && step.model === model)
+    .flatMap((step) => step.calls)
+    .find((made) => made.account === account.name)
+  return call ? { ...account, standing: call.standing } : account
+}
+
 /** What an account says of itself, beside its name. */
 export function accountWords(settings: ModelSettings, service: ModelService, account: ModelAccount, now: number): BilingualCopy {
   if (!account.enabled) return { ko: '꺼 두었습니다', en: 'Turned off' }

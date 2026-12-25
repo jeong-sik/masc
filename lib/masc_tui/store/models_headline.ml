@@ -175,19 +175,28 @@ let everybody (settings : Wire_models.t) =
           ~ko:(Printf.sprintf "계정 %d개에 로그인이 필요합니다." count)
           ~en:(Printf.sprintf "Sign-in required for %d accounts." count))
   in
-  let key =
-    of_accounts New_key
-      ~one:(fun name ->
-        urgent ~ko:(name.ko ^ " 계정에 유효한 API 키를 입력하세요.")
-          ~en:(Printf.sprintf "Enter a valid API key for %s." name.en))
-      ~many:(fun count ->
-        urgent
-          ~ko:(Printf.sprintf "계정 %d개에 유효한 API 키를 입력하세요." count)
-          ~en:(Printf.sprintf "Enter valid API keys for %d accounts." count))
-  in
   let has_no_key (a : account) =
     Option.bind a.standing (fun (s : Wire_runtime_standing.t) -> s.cause)
     = Some Wire_runtime_standing.Cause_key_missing
+  in
+  let key =
+    of_accounts New_key ~is_it:has_no_key
+      ~one:(fun name ->
+        urgent ~ko:(name.ko ^ " 계정에 API 키를 입력하세요.")
+          ~en:(Printf.sprintf "Enter an API key for %s." name.en))
+      ~many:(fun count ->
+        urgent
+          ~ko:(Printf.sprintf "계정 %d개에 API 키를 입력하세요." count)
+          ~en:(Printf.sprintf "Enter API keys for %d accounts." count))
+    @ of_accounts New_key
+        ~is_it:(fun a -> not (has_no_key a))
+        ~one:(fun name ->
+          urgent ~ko:(name.ko ^ " 계정의 API 키를 교체하세요.")
+            ~en:(Printf.sprintf "Replace the API key of %s." name.en))
+        ~many:(fun count ->
+          urgent
+            ~ko:(Printf.sprintf "계정 %d개의 API 키를 교체하세요." count)
+            ~en:(Printf.sprintf "Replace the API keys of %d accounts." count))
   in
   let keyless =
     of_accounts Its_environment ~is_it:has_no_key

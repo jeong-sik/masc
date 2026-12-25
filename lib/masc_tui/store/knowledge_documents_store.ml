@@ -824,9 +824,9 @@ let wiki_markdown_embeds ~lang t (detail : Wire_wiki.wiki_page_detail) =
             Some
               (Embed_note
                  (match exists with
-                 | Some true -> named ~ko:"아티팩트" ~en:"Artifact" name
-                 | Some false -> named ~ko:"없는 아티팩트" ~en:"Missing artifact" name
-                 | None -> named ~ko:"확인하지 못한 아티팩트" ~en:"Unchecked artifact" name))
+                 | Some true -> named ~ko:"산출물" ~en:"Artifact" name
+                 | Some false -> named ~ko:"없는 산출물" ~en:"Missing artifact" name
+                 | None -> named ~ko:"확인하지 못한 산출물" ~en:"Unchecked artifact" name))
         | Wire_wiki.Embed_media { sha256; media = Media_ready { path } } ->
             Some
               (Embed_image
@@ -837,7 +837,7 @@ let wiki_markdown_embeds ~lang t (detail : Wire_wiki.wiki_page_detail) =
                    path;
                    rows = (if graphics then wiki_image_rows else 0);
                    fallback =
-                     say ~ko:"그림을 불러오는 중이에요."
+                     say ~ko:"이미지를 불러오는 중입니다."
                        ~en:"Loading the image.";
                  })
         | Wire_wiki.Embed_media { sha256; media = Media_missing } ->

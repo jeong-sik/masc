@@ -22,10 +22,11 @@ let replace_key account : act =
 let key_is_elsewhere =
   Say.make
     ~ko:
-      "이 계정은 로그인 대신 환경 변수나 키를 씁니다. MASC 서버의 환경 변수나 설정 파일에서 바꾸세요."
+      "이 계정은 로그인 대신 환경 변수나 API 키를 사용합니다. MASC 서버의 환경 변수나 설정 파일에서 \
+       변경하세요."
     ~en:
-      "This account uses an environment variable or a key instead of a login. Change it in \
-       the environment of the MASC server or in its settings file."
+      "This account uses an environment variable or API key instead of a login. Change it in \
+       the MASC server environment or settings file."
 
 (* Nobody signs in to a program that is not there. The window that connects an
    account opens its install guide. *)
@@ -33,9 +34,9 @@ let again (service : service) (account : account) =
   let sign_in act = on "l" ~ko:"다시 로그인" ~en:"Sign in again" act in
   match service.kind, account.login_command, account.billing with
   | Client, _, _ when Models_standing.has_no_program account ->
-      on "l" ~ko:"설치 방법 보기" ~en:"How to install it"
+      on "l" ~ko:"설치 방법 보기" ~en:"How to install"
         (look_at (Some service.name))
-  | Api, _, _ -> on "l" ~ko:"키 바꾸기" ~en:"Replace its key" (replace_key account.name)
+  | Api, _, _ -> on "l" ~ko:"키 교체" ~en:"Replace key" (replace_key account.name)
   | Client, Some command, _ ->
       let entry = Models_entry.command command (Again account.name) in
       sign_in (show (Get_in { entry; behind = None }))
@@ -58,9 +59,9 @@ let its_account (settings : Wire_models.t) name =
 
 let one_login =
   Say.make
-    ~ko:"로그인은 하나만 둘 수 있습니다. 바꾸려면 이 계정에서 l을 눌러 다시 로그인하세요."
+    ~ko:"로그인은 하나만 유지할 수 있습니다. 변경하려면 이 계정에서 l을 눌러 다시 로그인하세요."
     ~en:
-      "It keeps only one login. To change who is signed in, press l on this account and sign \
+      "Only one login is kept at a time. To switch accounts, press l on this account and sign \
        in again."
 
 let to_account row says : act =
@@ -126,7 +127,7 @@ let look_again connections choosing =
 
 let removes connections choosing kept =
   let behind = Models_connect.Open { connections; page = Choosing choosing } in
-  on ~key:Delete "Ctrl+D" ~ko:"지우기" ~en:"Remove"
+  on ~key:Delete "Ctrl+D" ~ko:"삭제" ~en:"Delete"
     (show (Remove_login { kept; behind; attempt = None }))
 
 let choosing settings connections choosing =
@@ -181,7 +182,7 @@ let own connections (own : Models_connect.own) =
 let connect settings : Models_connect.t -> Models_binding.t list = function
   | Reading _ -> [ close ~ko:"닫기" ~en:"Close" ]
   | Unread _ ->
-      [ enter ~ko:"다시 읽기" ~en:"Read again" look; close ~ko:"닫기" ~en:"Close" ]
+      [ enter ~ko:"다시 불러오기" ~en:"Reload" look; close ~ko:"닫기" ~en:"Close" ]
   | Open { connections; page = Choosing page } -> choosing settings connections page
   | Open { connections; page = Placing page } -> placing settings connections page
   | Open { connections; page = Own page } -> own connections page
@@ -200,7 +201,7 @@ let remove_login (kept : Models_connect.kept) ~behind ~attempt =
   | Some _ -> [ close ~ko:"닫기" ~en:"Close" ]
   | None ->
       [
-        enter ~ko:"지우기" ~en:"Remove" remove;
+        enter ~ko:"삭제" ~en:"Delete" remove;
         on ~key:Escape "Esc" ~ko:"그대로 두기" ~en:"Keep it" (show (Connect behind));
       ]
 
@@ -218,8 +219,8 @@ let give_up ?(asks_too = []) behind =
     (t, asks_too @ requests)
   in
   match behind with
-  | None -> on ~key:Escape "Esc" ~ko:"그만두기" ~en:"Cancel" act
-  | Some _ -> on ~key:Escape "Esc" ~ko:"다른 것 고르기" ~en:"Choose something else" act
+  | None -> on ~key:Escape "Esc" ~ko:"취소" ~en:"Cancel" act
+  | Some _ -> on ~key:Escape "Esc" ~ko:"다른 항목 선택" ~en:"Choose another" act
 
 let key (settings : Wire_models.t) (entry : Models_entry.t) ~behind ~text =
   let window = Models_panel.Get_in { entry; behind } in
@@ -303,14 +304,14 @@ let get_in settings (entry : Models_entry.t) ~behind =
       let page =
         Option.map
           (fun page ->
-            on ~key:Tab "Tab" ~ko:"키 만드는 곳 열기" ~en:"Open where keys are made"
+            on ~key:Tab "Tab" ~ko:"키 발급 페이지 열기" ~en:"Open API key page"
               (asks (Open_page page)))
           page
       in
       let ko, en =
         match entry.into with
         | New _ -> ("연결", "Connect")
-        | Again _ -> ("키 바꾸기", "Replace the key")
+        | Again _ -> ("키 교체", "Replace key")
       in
       (enter ~ko ~en (key settings entry ~behind ~text) :: Option.to_list page)
       @ [ give_up behind ]

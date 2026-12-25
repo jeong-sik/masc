@@ -343,7 +343,7 @@ let request_goal_transition ~now (m : Model.t) ~level ~toast
   | None ->
       ( Model.with_toast ~now ~level:Model.Toast_warning
           (Say.make
-             ~ko:"목표 상태를 바꾸려면 서버 워크스페이스 정보가 필요합니다"
+             ~ko:"Goal 상태를 변경하려면 서버 작업 공간 정보가 필요합니다"
              ~en:"Goal transitions need the server workspace identity")
           m
       , [] )
@@ -723,7 +723,7 @@ let request_keeper_interrupt ?(from_escape = false) ~now ~keeper ~target
   in
   ( Model.with_toast ~now ~level:Model.Toast_warning
       (Say.make
-         ~ko:("키퍼 턴 중단 요청 전송: " ^ keeper)
+         ~ko:("Keeper 턴 중단 요청 전송: " ^ keeper)
          ~en:("Interrupt requested for keeper turn: " ^ keeper))
       { m with fleet; drafts }
   , [
@@ -897,7 +897,7 @@ let missing_lifecycle_keeper_usage ~now ~cmd (m : Model.t) =
       (Say.make
          ~ko:
            (Printf.sprintf
-              "사용법: %s <keeper> (또는 키퍼를 선택한 뒤 실행)" cmd)
+              "사용법: %s <keeper> (또는 Keeper를 선택한 뒤 실행)" cmd)
          ~en:(Printf.sprintf "Usage: %s <keeper> (or select a Keeper first)" cmd))
       m
   , [] )
@@ -937,5 +937,5 @@ let apply_toggle_turn_details ~now (m : Model.t) =
 
 let missing_composer_choice ~now m =
   Model.with_toast ~now ~level:Model.Toast_warning
-    (Say.make ~ko:"선택한 추천 항목이 없어졌어요. 다시 선택하거나 초안을 수정하세요."
+    (Say.make ~ko:"선택한 추천 항목이 사라졌습니다. 다시 선택하거나 초안을 수정하세요."
        ~en:"The selected suggestion is unavailable. Choose again or edit the draft.") m

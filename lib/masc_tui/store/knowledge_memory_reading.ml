@@ -243,7 +243,7 @@ let reading_format_basis_lines ~lang = function
       in
       [
         Printf.sprintf "%s (board post:%s%s)"
-          (reading_say lang ~ko:"관측 · 보드" ~en:"Observed · Board")
+          (reading_say lang ~ko:"관측 · Board" ~en:"Observed · Board")
           post_id c_part;
       ]
   | Wire_keeper_memory.Basis_derived derivs ->

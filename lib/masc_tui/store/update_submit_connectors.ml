@@ -19,7 +19,7 @@ let binding_target (form : Form.t) =
           (Say.make
              ~ko:
                (Printf.sprintf
-                  "대상 종류 \"%s\" 를 읽을 수 없습니다. channel 또는 server" kind)
+                  "대상 종류 \"%s\"을(를) 읽을 수 없습니다. channel 또는 server를 입력하세요" kind)
              ~en:
                (Printf.sprintf
                   "\"%s\" is not a target kind: use channel or server" kind))
@@ -36,8 +36,8 @@ let unmentioned_stance form =
         (Say.make
            ~ko:
              (Printf.sprintf
-                "안 부른 글 설정 \"%s\" 를 읽을 수 없습니다. passive, wake 또는 \
-                 ignore"
+                "미호출 메시지 설정 \"%s\"을(를) 읽을 수 없습니다. passive, wake 또는 \
+                 ignore를 입력하세요"
                 typed)
            ~en:
              (Printf.sprintf
@@ -145,7 +145,7 @@ let reply_on_discord (form : Form.t) =
       Discord_reply_draft.discord_reply_form form.m form.modal.kind
       |> Option.to_result
            ~none:
-             (Say.make ~ko:"워크스페이스 확인 후 다시 시도하세요"
+             (Say.make ~ko:"작업 공간 확인 후 다시 시도하세요"
                 ~en:"Retry after the workspace is identified")
     in
     if

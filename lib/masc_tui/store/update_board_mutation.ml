@@ -118,7 +118,7 @@ let vote ~now ~post_id result m =
           (Say.make ~ko:"투표가 반영되었습니다" ~en:"Vote recorded") m in
       let thread = if viewing_post ~post_id next then [refresh_thread ~post_id next] else [] in
       next, refresh_feed next :: thread
-  | Error err -> failed ~now ~context:(Say.make ~ko:"보드 투표" ~en:"Board vote") err m
+  | Error err -> failed ~now ~context:(Say.make ~ko:"Board 투표" ~en:"Board vote") err m
 
 let delete_post ~now ~post_id ~modal_submission_id result (m : Model.t) =
   match result with

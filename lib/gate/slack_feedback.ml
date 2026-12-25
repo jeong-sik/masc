@@ -55,9 +55,9 @@ let buttons_block ~keeper_name ~turn =
                   [ "type", `String "feedback_buttons"
                   ; "action_id", `String action_id
                   ; ( "positive_button"
-                    , button ~text:"좋아요" ~accessibility_label:"이 답이 좋아요" good )
+                    , button ~text:"도움됨" ~accessibility_label:"이 답변이 도움이 되었습니다" good )
                   ; ( "negative_button"
-                    , button ~text:"아쉬워요" ~accessibility_label:"이 답이 아쉬워요" bad )
+                    , button ~text:"아쉬움" ~accessibility_label:"이 답변이 아쉽습니다" bad )
                   ]
               ] )
         ])

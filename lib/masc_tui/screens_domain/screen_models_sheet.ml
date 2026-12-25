@@ -85,7 +85,7 @@ let keepers view (finder : Models_panel.keepers_of Models_panel.finder) =
           T.line
             [
               T.gap margin;
-              T.text Resting (say view ~ko:"맞는 Keeper가 없습니다." ~en:"No Keeper matches.");
+              T.text Resting (say view ~ko:"일치하는 Keeper가 없습니다." ~en:"No Keeper matches.");
             ];
         ]
     | _ :: _, None -> []
@@ -110,12 +110,12 @@ let keepers view (finder : Models_panel.keepers_of Models_panel.finder) =
 let where_to (settings : Wire_models.t) : Models_panel.orders_for -> Say.t = function
   | Keepers_go [ name ] ->
       Say.make
-        ~ko:(Printf.sprintf "「%s」 Keeper를 어느 순서로 옮길까요?" name)
+        ~ko:(Printf.sprintf "「%s」 Keeper를 어느 순서로 이동하시겠습니까?" name)
         ~en:(Printf.sprintf "Which order should “%s” use?" name)
   | Keepers_go names ->
       let count = List.length names in
       Say.make
-        ~ko:(Printf.sprintf "Keeper %d명을 어느 순서로 옮길까요?" count)
+        ~ko:(Printf.sprintf "Keeper %d명을 어느 순서로 이동하시겠습니까?" count)
         ~en:(Printf.sprintf "Which order should these %d Keepers use?" count)
   | Users_go order -> (
       match
@@ -124,11 +124,11 @@ let where_to (settings : Wire_models.t) : Models_panel.orders_for -> Say.t = fun
           ~followers:(List.length (Models_rows.followers settings order))
       with
       | None ->
-          Say.make ~ko:"따로 정하지 않은 Keeper는 이제 어느 순서를 쓸까요?"
+          Say.make ~ko:"별도 지정이 없는 Keeper의 기본 순서로 어느 순서를 사용하시겠습니까?"
             ~en:"Which order should be the default from now on?"
       | Some who ->
           Say.make
-            ~ko:(Printf.sprintf "%s 「%s」 순서를 씁니다. 어느 순서로 옮길까요?" who.ko order)
+            ~ko:(Printf.sprintf "%s 「%s」 순서를 사용 중입니다. 어느 순서로 이동하시겠습니까?" who.ko order)
             ~en:(Printf.sprintf "“%s” serves %s. Which order should they use?" order who.en))
 
 let orders view (finder : Models_panel.orders_for Models_panel.finder) =
@@ -141,7 +141,7 @@ let orders view (finder : Models_panel.orders_for Models_panel.finder) =
           T.line
             [
               T.gap margin;
-              T.text Resting (say view ~ko:"맞는 순서가 없습니다." ~en:"No order matches.");
+              T.text Resting (say view ~ko:"일치하는 순서가 없습니다." ~en:"No order matches.");
             ];
         ]
     | _ :: _, Some order, Keepers_go keepers ->

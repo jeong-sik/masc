@@ -336,7 +336,7 @@ let arcade_announcement ~agent_name
          | Msx_lane.Cartridge name -> (name, "카트리지")
        in
        Printf.sprintf
-         "%s 님이 %s (%s) 를 아케이드에 올렸습니다 — MSX 화면에서 관전하세요"
+         "%s 님이 %s (%s)를 아케이드에 올렸습니다 — MSX 화면에서 관전하세요"
          agent_name name kind)
 ;;
 

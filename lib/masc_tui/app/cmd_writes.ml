@@ -379,7 +379,7 @@ let execute_post t ~epoch req =
             Some
               (Msg.Reply_action_ack
                  {
-                   label = Say.make ~ko:"일정 생성 완료" ~en:"Schedule created";
+                   label = Say.make ~ko:"예약 생성 완료" ~en:"Schedule created";
                    ack_scope = Msg.Ack_close_modal_and_refresh;
                    for_modal = Some Nav.Schedule_form;
                    result;
@@ -467,7 +467,7 @@ let execute_post t ~epoch req =
                  {
                    keeper;
                    label =
-                     Say.make ~ko:"OAuth 공급자 상태 전환됨"
+                     Say.make ~ko:"OAuth 제공자 상태 전환됨"
                        ~en:"OAuth provider toggled";
                    result;
                  })
@@ -566,7 +566,7 @@ let execute_post t ~epoch req =
               (Msg.Reply_action_ack
                  {
                    label =
-                     Say.make ~ko:"애드온 연결(Attach) 요청 완료"
+                     Say.make ~ko:"Add-on 연결 요청 완료"
                        ~en:"Lane addon attached";
                    ack_scope = (if from_modal then Msg.Ack_close_modal_and_refresh else Msg.Ack_refresh_view);
                    for_modal = (if from_modal then Some Nav.Addon_attach_form else None);
@@ -579,7 +579,7 @@ let execute_post t ~epoch req =
                  {
                    label =
                      Say.make
-                       ~ko:("애드온 분리 완료: " ^ instance_id)
+                       ~ko:("Add-on 분리 완료: " ^ instance_id)
                        ~en:("Lane addon detached: " ^ instance_id);
                    ack_scope = Msg.Ack_close_modal_and_refresh;
                    for_modal =
@@ -593,7 +593,7 @@ let execute_post t ~epoch req =
                  {
                    label =
                      Say.make
-                       ~ko:("애드온 액션 호출됨: " ^ instance_id)
+                       ~ko:("Add-on 액션 호출됨: " ^ instance_id)
                        ~en:("Lane addon action queued: " ^ instance_id);
                    ack_scope = Msg.Ack_close_modal_and_refresh;
                    for_modal =
@@ -611,16 +611,16 @@ let execute_post t ~epoch req =
             let label =
               match action with
               | `Boot ->
-                  Say.make ~ko:("키퍼 부팅 요청 완료: " ^ keeper)
+                  Say.make ~ko:("Keeper 부팅 요청 완료: " ^ keeper)
                     ~en:("Keeper boot applied: " ^ keeper)
               | `Up ->
-                  Say.make ~ko:("키퍼 시작(up) 완료: " ^ keeper)
+                  Say.make ~ko:("Keeper 시작(up) 완료: " ^ keeper)
                     ~en:("Keeper up applied: " ^ keeper)
               | `Shutdown ->
-                  Say.make ~ko:("키퍼 종료 완료: " ^ keeper)
+                  Say.make ~ko:("Keeper 종료 완료: " ^ keeper)
                     ~en:("Keeper shutdown applied: " ^ keeper)
               | `Reset ->
-                  Say.make ~ko:("키퍼 리셋 완료: " ^ keeper)
+                  Say.make ~ko:("Keeper 리셋 완료: " ^ keeper)
                     ~en:("Keeper reset applied: " ^ keeper)
             in
             Some
@@ -633,7 +633,7 @@ let execute_post t ~epoch req =
                  {
                    keeper;
                    label =
-                     Say.make ~ko:("키퍼 대화 이력 초기화 완료: " ^ keeper)
+                     Say.make ~ko:("Keeper 대화 이력 초기화 완료: " ^ keeper)
                        ~en:("Keeper history cleared: " ^ keeper);
                    refresh_roster = true;
                    result;
@@ -643,13 +643,13 @@ let execute_post t ~epoch req =
             let label =
               match directive with
               | Wire_keeper_control.Directive_pause ->
-                  Say.make ~ko:("키퍼 일시 정지됨: " ^ keeper)
+                  Say.make ~ko:("Keeper 일시정지됨: " ^ keeper)
                     ~en:("Keeper paused: " ^ keeper)
               | Wire_keeper_control.Directive_wakeup ->
-                  Say.make ~ko:("키퍼 기상(wakeup) 전송됨: " ^ keeper)
+                  Say.make ~ko:("Keeper 깨우기 전송됨: " ^ keeper)
                     ~en:("Keeper wakeup sent: " ^ keeper)
               | Wire_keeper_control.Directive_resume _ ->
-                  Say.make ~ko:("키퍼 재개(resume) 완료: " ^ keeper)
+                  Say.make ~ko:("Keeper 재개 완료: " ^ keeper)
                     ~en:("Keeper resumed: " ^ keeper)
             in
             Some
@@ -716,7 +716,7 @@ let execute_post t ~epoch req =
                   ~en:("External Gate mode set: " ^ mode_s)
               else
                 Say.make
-                  ~ko:("워크스페이스 Gate 모드 변경됨: " ^ mode_s)
+                  ~ko:("작업 공간 게이트 모드 변경됨: " ^ mode_s)
                   ~en:("Workspace Gate mode set: " ^ mode_s)
             in
             Some
@@ -762,7 +762,7 @@ let execute_post t ~epoch req =
                  {
                    label =
                      Say.make
-                       ~ko:(Printf.sprintf "키퍼 승인 모드 변경됨: %s=%s" keeper
+                       ~ko:(Printf.sprintf "Keeper 승인 모드 변경됨: %s=%s" keeper
                               mode_s)
                        ~en:(Printf.sprintf "Keeper approval mode set: %s=%s"
                               keeper mode_s);
@@ -910,8 +910,8 @@ let execute_post t ~epoch req =
               (Msg.Reply_lane_addon_mutation
                  {
                    label =
-                     Say.make ~ko:("애드온 관측 트리거: " ^ instance_id)
-                       ~en:("Addon observe triggered: " ^ instance_id);
+                     Say.make ~ko:("Add-on 관측 트리거: " ^ instance_id)
+                       ~en:("Add-on observe triggered: " ^ instance_id);
                    refresh_addons = true;
                    result;
                  })
@@ -921,8 +921,8 @@ let execute_post t ~epoch req =
               (Msg.Reply_lane_addon_mutation
                  {
                    label =
-                     Say.make ~ko:("애드온 리소스 인수 완료: " ^ instance_id)
-                       ~en:("Addon resources retained: " ^ instance_id);
+                     Say.make ~ko:("Add-on 리소스 인수 완료: " ^ instance_id)
+                       ~en:("Add-on resources retained: " ^ instance_id);
                    refresh_addons = true;
                    result;
                  })
@@ -932,8 +932,8 @@ let execute_post t ~epoch req =
               (Msg.Reply_lane_addon_mutation
                  {
                    label =
-                     Say.make ~ko:("애드온 증거 보존/전달 완료: " ^ instance_id)
-                       ~en:("Addon evidence preserved/delivered: " ^ instance_id);
+                     Say.make ~ko:("Add-on 증거 보존/전달 완료: " ^ instance_id)
+                       ~en:("Add-on evidence preserved/delivered: " ^ instance_id);
                    refresh_addons = false;
                    result;
                  })

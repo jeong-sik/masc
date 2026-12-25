@@ -51,7 +51,7 @@ let page ?(google = false) ~nonce ~title ~body ~script () =
    not, so the scripts of the pages find its elements either way. Without a
    client the start is a 404, and the button cannot be pressed. *)
 let no_github_login =
-  "이 서버에는 GitHub 로그인이 설정되어 있지 않아요. 이 서버를 운영하는 사람에게 알려 주세요."
+  "이 서버에는 GitHub 로그인이 설정되어 있지 않습니다. 이 서버 운영자에게 알려 주세요."
 ;;
 
 let escape_html text =
@@ -166,17 +166,17 @@ addEventListener("hashchange", () => {
   if (googleGo) googleGo.disabled = true;
   document.getElementById("accept").hidden = true;
   document.getElementById("note").textContent =
-    "새 초대 링크를 불러오고 있어요. 화면이 바뀌지 않으면 새로고침해 주세요.";
+    "새 초대 링크를 불러오고 있습니다. 화면이 바뀌지 않으면 새로고침해 주세요.";
   location.reload();
 });
 document.getElementById("invite").value = token;
 const googleInvite = document.getElementById("google-invite");
 if (googleInvite) googleInvite.value = token;
 if (token === "") {
-  document.title = "이 주소에는 초대 정보가 없어요";
+  document.title = "이 주소에는 초대 정보가 없습니다";
   document.getElementById("title").textContent = document.title;
   document.getElementById("note").textContent =
-    "받은 초대 링크 전체를 그대로 다시 열어 주세요. 주소 끝의 # 뒤 글자까지 있어야 해요.";
+    "받은 초대 링크 전체를 그대로 다시 열어 주세요. 주소 끝의 # 뒤 글자까지 있어야 합니다.";
   document.getElementById("accept").hidden = true;
   document.getElementById("back").hidden = false;
 }|}
@@ -194,8 +194,8 @@ let invite_page ?return_to ?(cookie_transport = Authz_browser_request.Https_secu
          "\n"
          ([ "<div class=\"narrow\">"
           ; "<div class=\"card\">"
-          ; "<h1 id=\"title\">초대를 받았어요</h1>"
-          ; "<p id=\"note\">계정으로 로그인하면 초대를 수락하고 이 서버를 쓸 수 있어요.</p>"
+          ; "<h1 id=\"title\">초대를 받았습니다</h1>"
+          ; "<p id=\"note\">계정으로 로그인하면 초대를 수락하고 이 서버를 사용할 수 있습니다.</p>"
           ; "<div id=\"accept\">"
           ; start_form ~invite:true ~github ~return_to ~label:"GitHub로 로그인하고 수락하기"
           ]
@@ -210,8 +210,8 @@ let invite_page ?return_to ?(cookie_transport = Authz_browser_request.Https_secu
              else [])
           @ transport_callout cookie_transport
           @ [ "<ul class=\"notes\">"
-            ; "<li>초대 링크는 한 번만 쓸 수 있어요.</li>"
-            ; "<li>기한이 지나면 쓸 수 없어요.</li>"
+            ; "<li>초대 링크는 한 번만 사용할 수 있습니다.</li>"
+            ; "<li>기한이 지나면 사용할 수 없습니다.</li>"
             ; "</ul>"
             ; "</div>"
             ; "<p id=\"back\" hidden><a class=\"button block\" href=\"/\">로그인 화면으로</a></p>"
@@ -315,7 +315,7 @@ leave.addEventListener("click", async () => {
   }
   leaving = false;
   leave.removeAttribute("aria-disabled");
-  leaveNote.textContent = "로그아웃하지 못했어요. 잠시 뒤에 다시 눌러 주세요.";
+  leaveNote.textContent = "로그아웃하지 못했습니다. 잠시 뒤에 다시 눌러 주세요.";
 });
 show();|}
     Authz_browser_request.csrf_header
@@ -327,10 +327,10 @@ show();|}
 let local_operator_card =
   [ "<div class=\"card\">"
   ; "<h1>이 컴퓨터에서 로그인</h1>"
-  ; "<p>이 서버를 띄운 사람이라면 터미널에서 아래 명령을 실행해 주세요. 로그인된 대시보드가 브라우저에 열려요.</p>"
+  ; "<p>이 서버를 실행한 사용자라면 터미널에서 아래 명령을 실행해 주세요. 로그인된 대시보드가 브라우저에 열립니다.</p>"
   ; "<pre><code>masc dashboard</code></pre>"
   ; Printf.sprintf
-      "<p class=\"hint\">명령을 쓸 수 없으면 <a href=\"%s\">대시보드의 계정 화면</a>에 작업 공간의 <code>.masc/auth/local-operator.key</code> 파일 내용을 붙여 넣어도 돼요.</p>"
+      "<p class=\"hint\">명령을 쓸 수 없으면 <a href=\"%s\">대시보드의 계정 화면</a>에 작업 공간의 <code>.masc/auth/local-operator.key</code> 파일 내용을 붙여 넣어도 됩니다.</p>"
       Dashboard_link.(path Account)
   ; "</div>"
   ]
@@ -357,7 +357,7 @@ let home_page ?return_to ?(cookie_transport = Authz_browser_request.Https_secure
     else
       [ "<div class=\"card\">"
       ; "<h1>로그인</h1>"
-      ; "<p>초대받은 계정으로 로그인하면 내 구독을 연결하고 내 Keeper를 만들 수 있어요.</p>"
+      ; "<p>초대받은 계정으로 로그인하면 구독을 연결하고 개인 Keeper를 만들 수 있습니다.</p>"
       ; start_form ~invite:false ~github ~return_to ~label:"GitHub로 계속하기"
       ]
       @ (if google
@@ -378,7 +378,7 @@ let home_page ?return_to ?(cookie_transport = Authz_browser_request.Https_secure
           @ transport_callout cookie_transport
           @ (if people_sign_in
              then
-               [ "<p class=\"hint center\">초대 링크를 받았다면 그 링크를 먼저 열어 주세요. 초대는 이 서버를 운영하는 사람에게 요청할 수 있어요.</p>" ]
+               [ "<p class=\"hint center\">초대 링크를 받았다면 그 링크를 먼저 열어 주세요. 초대는 이 서버 운영자에게 요청할 수 있습니다.</p>" ]
              else [])
           @ [ "</div>"
               (* The two views below are shown in place of the sign-in, so each
@@ -387,22 +387,22 @@ let home_page ?return_to ?(cookie_transport = Authz_browser_request.Https_secure
                  open. *)
             ; "<div id=\"unread\" class=\"narrow\" role=\"alert\" hidden>"
             ; "<div class=\"card\">"
-            ; "<h1>로그인 상태를 확인하지 못했어요</h1>"
-            ; "<p>서버가 지금 로그인 상태를 알려 주지 못해요. 로그인은 그대로일 수 있어요. 잠시 뒤에 다시 열어 주세요.</p>"
+            ; "<h1>로그인 상태를 확인하지 못했습니다</h1>"
+            ; "<p>서버가 지금 로그인 상태를 알려 주지 못합니다. 로그인은 유지되고 있을 수 있습니다. 잠시 뒤에 다시 열어 주세요.</p>"
             ; "<p><a class=\"button block\" href=\"/\">다시 열기</a></p>"
             ; "</div>"
-            ; "<p class=\"hint center\">계속 이러면 이 서버를 운영하는 사람에게 알려 주세요.</p>"
+            ; "<p class=\"hint center\">계속 이러면 이 서버 운영자에게 알려 주세요.</p>"
             ; "</div>"
               (* For a session whose console the server cannot give now. *)
             ; "<div id=\"stuck\" class=\"narrow\" role=\"alert\" hidden>"
             ; "<div class=\"card\">"
-            ; "<h1>지금은 내 계정 화면을 열 수 없어요</h1>"
-            ; "<p>로그인은 되어 있어요. 서버가 지금 이 화면을 보여 주지 못해요. 잠시 뒤에 다시 열어 주세요.</p>"
+            ; "<h1>지금은 내 계정 화면을 열 수 없습니다</h1>"
+            ; "<p>로그인은 되어 있습니다. 서버가 지금 이 화면을 보여 주지 못합니다. 잠시 뒤에 다시 열어 주세요.</p>"
             ; "<p><a class=\"button primary block\" href=\"/\">다시 열기</a></p>"
             ; "<p><button id=\"leave\" type=\"button\" class=\"block\">로그아웃</button></p>"
             ; "<p id=\"leave-note\" class=\"hint\" role=\"status\"></p>"
             ; "</div>"
-            ; "<p class=\"hint center\">계속 이러면 이 서버를 운영하는 사람에게 알려 주세요.</p>"
+            ; "<p class=\"hint center\">계속 이러면 이 서버 운영자에게 알려 주세요.</p>"
             ; "</div>"
             ]))
     ~script:home_script
@@ -419,14 +419,14 @@ let local_link_script page =
     {|const code = location.hash.slice(1);
 history.replaceState(null, "", location.pathname);
 function fail(text) {
-  document.title = "로그인하지 못했어요";
+  document.title = "로그인하지 못했습니다";
   document.getElementById("title").textContent = document.title;
   document.getElementById("note").textContent = text;
   document.getElementById("again").hidden = false;
 }
-const rerun = "터미널에서 masc dashboard 를 다시 실행해 주세요.";
+const rerun = "터미널에서 masc dashboard를 다시 실행해 주세요.";
 if (code === "") {
-  fail("주소에 로그인 코드가 없어요. " + rerun);
+  fail("주소에 로그인 코드가 없습니다. " + rerun);
 } else {
   fetch("%s", {
     method: "POST",
@@ -438,19 +438,19 @@ if (code === "") {
         if (session.status === 200) {
           location.replace(%s);
         } else {
-          fail("로그인은 됐지만 브라우저가 로그인 쿠키를 저장하지 않았어요. Safari 는 http 주소에서 이 쿠키를 버려요. 링크를 Chrome 이나 Firefox 로 열고 " + rerun);
+          fail("로그인은 되었지만 브라우저가 로그인 쿠키를 저장하지 않았습니다. Safari는 http 주소에서 이 쿠키를 버립니다. 링크를 Chrome이나 Firefox로 열고 " + rerun);
         }
-      }, () => fail("서버에 닿지 못했어요. " + rerun));
+      }, () => fail("서버에 연결하지 못했습니다. " + rerun));
     } else if (answer.status === 401) {
-      fail("링크가 만료됐거나 이미 쓰였어요. 링크는 한 번만, 2분 안에 쓸 수 있어요. " + rerun);
+      fail("링크가 만료되었거나 이미 사용되었습니다. 링크는 한 번만, 2분 안에 사용할 수 있습니다. " + rerun);
     } else if (answer.status === 403) {
-      fail("서버가 이 로그인을 거절했어요. 링크는 서버를 띄운 컴퓨터의 브라우저에서 127.0.0.1 이나 localhost 주소로만 열려요. 그 컴퓨터에서 열었다면 로컬 운영자 계정이 꺼져 있거나 더 이상 Admin 이 아니에요.");
+      fail("서버가 이 로그인을 거절했습니다. 링크는 서버를 실행한 컴퓨터의 브라우저에서 127.0.0.1이나 localhost 주소로만 열립니다. 그 컴퓨터에서 열었다면 로컬 운영자 계정이 꺼져 있거나 더 이상 Admin이 아닙니다.");
     } else if (answer.status === 404) {
-      fail("이 서버에는 로컬 운영자 로그인이 꺼져 있어요. 작업 공간의 .masc/auth/local-operator.key 가 있는지 확인해 주세요.");
+      fail("이 서버에는 로컬 운영자 로그인이 꺼져 있습니다. 작업 공간의 .masc/auth/local-operator.key가 있는지 확인해 주세요.");
     } else {
-      fail("서버가 지금 로그인을 받지 못했어요. 잠시 뒤에 " + rerun);
+      fail("서버가 지금 로그인을 받을 수 없습니다. 잠시 뒤에 " + rerun);
     }
-  }, () => fail("서버에 닿지 못했어요. 서버가 켜져 있는지 확인하고 " + rerun));
+  }, () => fail("서버에 연결하지 못했습니다. 서버가 켜져 있는지 확인하고 " + rerun));
 }|}
     Login_routes.local_login_path
     (Yojson.Safe.to_string (`String (Dashboard_page.path page)))
@@ -470,8 +470,8 @@ let local_link_page
          "\n"
          ([ "<div class=\"narrow\">"
           ; "<div class=\"card\">"
-          ; "<h1 id=\"title\">로그인하고 있어요</h1>"
-          ; "<p id=\"note\" role=\"status\">잠시만 기다려 주세요. 로그인되면 대시보드가 열려요.</p>"
+          ; "<h1 id=\"title\">로그인하고 있습니다</h1>"
+          ; "<p id=\"note\" role=\"status\">잠시만 기다려 주세요. 로그인되면 대시보드가 열립니다.</p>"
           ]
           @ transport_callout cookie_transport
           @ [ "</div>"
@@ -493,9 +493,9 @@ let unknown_dashboard_page ~nonce () =
             "\n"
             [ "<div class=\"narrow\">"
             ; "<div class=\"card\">"
-            ; "<h1>이 서버가 모르는 화면을 가리키는 링크예요</h1>"
-            ; "<p role=\"status\">masc 를 새로 설치했다면 서버를 다시 시작한 뒤, \
-               터미널에서 masc dashboard 를 다시 실행해 주세요.</p>"
+            ; "<h1>이 서버가 모르는 화면을 가리키는 링크입니다</h1>"
+            ; "<p role=\"status\">masc를 새로 설치했다면 서버를 다시 시작한 뒤, \
+               터미널에서 masc dashboard를 다시 실행해 주세요.</p>"
             ; "</div>"
             ; "<p class=\"hint center\"><a href=\"/\">로그인 화면으로</a></p>"
             ; "</div>"

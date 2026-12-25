@@ -586,7 +586,7 @@ let draw_composition_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
                         ~en:(Printf.sprintf "Lane %s [%s]" lane_id order)
                   | Wire_turn_forecast.Walk_refused reason ->
                       Ops_common.say model
-                        ~ko:(Printf.sprintf "탐색 거부됨: %s" reason)
+                        ~ko:(Printf.sprintf "탐색 거절됨: %s" reason)
                         ~en:(Printf.sprintf "Walk refused: %s" reason)
                 in
                 push (Typography.structure ~bg ~bold:true theme) walk_s;
@@ -1004,7 +1004,7 @@ let draw_flow_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
     (if st.checkpoints_auth_denied then
        push (Typography.status ~bg theme Theme.Status_attention)
          (Ops_common.say model
-            ~ko:"  체크포인트 조회가 거부됐습니다"
+            ~ko:"  체크포인트 조회가 거절되었습니다"
             ~en:"  Checkpoint access denied")
      else
        match st.checkpoints with
@@ -1097,10 +1097,12 @@ let draw_flow_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
                 txt_one))
     | Observed.Absent ->
         push (Typography.whisper ~bg theme)
-          (Ops_common.say model ~ko:"  운영자 노트: 없음 (/ctl note 로 작성)"
+          (Ops_common.say model ~ko:"  운영자 노트: 없음 (/ctl note로 작성)"
              ~en:"  Operator note: none (use /ctl note to set)")
     | Observed.Loading _ ->
-        push (Typography.whisper ~bg theme) "  Operator note: loading..."
+        push (Typography.whisper ~bg theme)
+          (Ops_common.say model ~ko:"  운영자 노트: 불러오는 중…"
+             ~en:"  Operator note: loading…")
     | Observed.Failed { reason; _ } ->
         push (Typography.status ~bg theme Theme.Status_critical)
           ("  Operator note err: " ^ reason)
@@ -1551,7 +1553,7 @@ let draw_response_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
             end;
             if tr.assistant <> [] then begin
               section
-                (Ops_common.say model ~ko:"키퍼 응답 (Assistant)" ~en:"Assistant Reply");
+                (Ops_common.say model ~ko:"Keeper 응답" ~en:"Assistant Reply");
               List.iter
                 (fun (l : Wire_turn_records.transcript_line) ->
                   let safe = Ops_common.scrub_secrets_in_text l.content in
@@ -1588,7 +1590,7 @@ let draw_response_subtab grid ~(rect : Rect.t) ~(theme : Theme.t)
             push
               (Typography.status ~bg theme Theme.Status_attention)
               (Ops_common.say model
-                 ~ko:"  이 턴의 도구 호출 조회가 거부됐습니다"
+                 ~ko:"  이 턴의 도구 호출 조회가 거절되었습니다"
                  ~en:"  Access to this turn's tool calls was denied")
           else
             let ev_tbl : (string, Wire_keeper_tool_calls.tool_call_entry) Hashtbl.t

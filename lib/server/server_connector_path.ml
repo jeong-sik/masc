@@ -3,7 +3,7 @@ type refusal =
   | No_connector_path of string
   | Continuation_unread of string
 
-let no_connector_path_notice = "지금은 이 Keeper가 이 요청을 받을 수 없어요."
+let no_connector_path_notice = "지금은 이 Keeper가 이 요청을 받을 수 없습니다."
 let answer_not_sent_notice = Keeper_chat_run_signal.answer_not_sent_notice
 
 let open_selected ~config ~keeper_name ~chat_writer ~route ~pending_continuation members =

@@ -68,7 +68,7 @@ let format_librarian_status ~config_state ~failures_since_start =
     | Invalid -> "INVALID"
   in
   Printf.sprintf
-    "%s | LIBRARIAN-FAILURES-SINCE-START: %d"
+    "%s (failures: %d)"
     config_label
     failures_since_start
 ;;
@@ -360,7 +360,7 @@ let keepers_section_for ?base_path now : section =
     | gv, wm, tf ->
         Printf.sprintf "Keepers (guard violations: %d, meta write errors: %d, tool errors: %d)" gv wm tf
   in
-  { title; content; empty_msg = "(no keepers registered)" }
+  { title; content; empty_msg = "(no Keepers registered)" }
 
 let keepers_section now = keepers_section_for now
 

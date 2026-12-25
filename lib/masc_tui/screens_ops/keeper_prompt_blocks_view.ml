@@ -290,14 +290,14 @@ let draw_right_pane grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
     || st.prompt_capture_auth_denied
   then
     say_lines
-      ~ko:"블록 본문과 턴 비교는 관리자 세션에서 읽어요 (/prompt-capture)"
+      ~ko:"블록 본문과 턴 비교는 관리자 세션에서 확인할 수 있습니다 (/prompt-capture)"
       ~en:"Block text needs an admin session (/prompt-capture)"
   else
     match st.prompt_blocks_mode with
     | Keeper_context_store.Prompt_mode_block_text -> (
         match block_opt with
         | None ->
-            say_lines ~ko:"이 턴에 기록된 블록이 없어요."
+            say_lines ~ko:"이 턴에 기록된 블록이 없습니다."
               ~en:"No blocks recorded for this turn."
         | Some block -> (
             match Keeper_context_store.prompt_capture_for_selected_turn st with
@@ -336,12 +336,12 @@ let draw_right_pane grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
                           then
                             Ops_common.say model
                               ~ko:
-                                "서버 사본 · sha256 다름 · 비밀값과 연결 앱 개인 기억을 뺐어요"
+                                "서버 사본 · sha256 다름 · 시크릿과 연결 앱 개인 기억을 제외했습니다"
                               ~en:
                                 "The server's copy · sha256 differs · secrets and connector personal memory removed"
                           else
                             Ops_common.say model
-                              ~ko:"서버 사본 · sha256 다름 · 비밀값을 가렸어요"
+                              ~ko:"서버 사본 · sha256 다름 · 시크릿을 가렸습니다"
                               ~en:
                                 "The server's copy · sha256 differs · secrets redacted"));
                     draw_text text_r text
@@ -349,7 +349,7 @@ let draw_right_pane grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
                     say_lines
                       ~ko:
                         (Printf.sprintf
-                           "이 턴의 본문은 남아 있지 않아요. 캡처(%s)의 같은 블록은 내용이 달라요."
+                           "이 턴의 본문은 남아 있지 않습니다. 캡처(%s)의 같은 블록은 내용이 다릅니다."
                            capture_ref)
                       ~en:
                         (Printf.sprintf
@@ -358,7 +358,7 @@ let draw_right_pane grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
                 | Keeper_context_store.Block_text_not_captured ->
                     say_lines
                       ~ko:
-                        (Printf.sprintf "이 턴의 캡처(%s)에는 이 블록이 없어요."
+                        (Printf.sprintf "이 턴의 캡처(%s)에는 이 블록이 없습니다."
                            capture_ref)
                       ~en:
                         (Printf.sprintf "Turn capture (%s) has no such block."
@@ -371,12 +371,12 @@ let draw_right_pane grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
                 Ops_common.draw_observed_empty grid ~rect:body_r ~theme
                   ~lang:model.lang st.prompt_captures
                   ~empty_msg:
-                    (Say.make ~ko:"비교할 이전 캡처 턴이 없어요"
+                    (Say.make ~ko:"비교할 이전 캡처 턴이 없습니다"
                        ~en:"No earlier captured turn to compare against")
             | Observed.Value _ | Observed.Absent ->
                 say_lines
                   ~ko:
-                    "이 턴보다 앞선 프롬프트 캡처 기록이 없어 턴 비교 Diff를 만들 수 없어요."
+                    "이 턴보다 앞선 프롬프트 캡처 기록이 없어 턴 비교 Diff를 만들 수 없습니다."
                   ~en:
                     "No earlier captured turn is retained to compute a turn diff.")
         | Some _ -> (
@@ -386,7 +386,7 @@ let draw_right_pane grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
                   ~lang:model.lang st.prompt_diff
                   ~empty_msg:
                     (Say.make
-                       ~ko:"비교 대상 턴 중 하나의 프롬프트 캡처가 없어요"
+                       ~ko:"비교 대상 턴 중 하나의 프롬프트 캡처가 없습니다"
                        ~en:
                          "Prompt capture is unavailable for one of the compared turns")
             | Some diff ->
@@ -430,7 +430,7 @@ let draw_right_pane grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
         | Some { pc_system_prompt = Some text; _ } -> draw_text body_r text
         | Some { pc_system_prompt = None; _ } ->
             say_lines
-              ~ko:"이 턴에는 별도 System prompt 파티션이 기록되지 않았어요."
+              ~ko:"이 턴에는 별도 시스템 프롬프트 영역이 기록되지 않았습니다."
               ~en:"No separate system prompt partition was recorded for this turn.")
     | Keeper_context_store.Prompt_mode_assembled -> (
         match Keeper_context_store.prompt_capture_for_selected_turn st with
@@ -441,14 +441,14 @@ let draw_right_pane grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
                 (Say.make
                    ~ko:
                      (Printf.sprintf
-                        "이 턴(%s)의 프롬프트 캡처가 남아 있지 않아요"
+                        "이 턴(%s)의 프롬프트 캡처가 남아 있지 않습니다"
                         turn_ref_s)
                    ~en:
                      (Printf.sprintf "No prompt capture retained for turn %s"
                         turn_ref_s))
         | Some { pc_assembled = Some text; _ } -> draw_text body_r text
         | Some { pc_assembled = None; _ } ->
-            say_lines ~ko:"이 턴에는 조립된 추가 맥락이 없어요."
+            say_lines ~ko:"이 턴에는 조립된 추가 맥락이 없습니다."
               ~en:"No assembled extra context was recorded for this turn.")
 
 let draw grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
@@ -546,7 +546,7 @@ let draw grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
             (Ops_common.put_line ~clip:list_r grid ~x:list_r.x ~y:list_r.y
                ~max_w:list_r.w
                ~style:(Typography.whisper ~bg theme)
-               (Ops_common.say model ~ko:"이 턴에 기록된 블록이 없어요"
+               (Ops_common.say model ~ko:"이 턴에 기록된 블록이 없습니다"
                   ~en:"No blocks recorded for this turn"))
         else
           let rows =

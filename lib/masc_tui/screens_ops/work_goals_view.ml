@@ -12,8 +12,8 @@ let criterion_badge_text ~lang = function
   | Wire_goals.Criterion_valid ->
       ( Glyph.to_utf8 Glyph.Check_mark ^ " "
         ^ Say.resolve lang
-            (Say.make ~ko:"실재·도달 가능 검증됨"
-               ~en:"Validated (real & reachable)")
+            (Say.make ~ko:"기준 검증 완료"
+               ~en:"Criterion validated")
       , Theme.Status_ok )
   | Wire_goals.Criterion_pending ->
       ( Glyph.to_utf8 Glyph.Transport_reconnecting ^ " "
@@ -465,7 +465,7 @@ let render_linked_tasks_card ?precomputed_linked ?precomputed_verifs grid
              line1);
         let line2 =
           Ops_common.say model
-            ~ko:"goal_id 미연결 작업은 완료 시 캔들 미귀속 상태로 기록됩니다"
+            ~ko:"Goal 미연결 Task는 완료 시 Candle 미귀속 상태로 기록됩니다"
             ~en:"Tasks without goal_id record unattributed Candles on completion"
         in
         ignore
@@ -585,7 +585,7 @@ let render_pipeline ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
             let cs = Int.to_string ledger.diagnostics.unattributed_count in
             Some
               (match model.lang with
-               | Say.Lang_ko -> "미귀속 캔들 " ^ cs ^ "건"
+               | Say.Lang_ko -> "미귀속 Candle " ^ cs ^ "건"
                | Say.Lang_en -> cs ^ " unattributed Candles")
         | Some _ | None -> None
       in

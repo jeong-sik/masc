@@ -10,15 +10,15 @@ let discord_reply ~now (m : Model.t) =
    | Some keeper, Some workspace when Model.is_in_keeper_chat m ->
        let sources = Palette_search.discord_sources_in_history ~keeper m in
        if sources = [] then
-         warn ~ko:"불러온 채팅에 답장할 수 있는 Discord 원본이 없습니다"
+         warn ~ko:"불러온 대화에 답장할 수 있는 Discord 원본이 없습니다"
            ~en:"No replyable Discord messages in loaded history"
        else
          Palette_search.open_palette m
            (Model.Palette_discord_replies { epoch = m.epoch; workspace; sources })
    | Some _, None when Model.is_in_keeper_chat m ->
-       warn ~ko:"워크스페이스를 확인하는 중입니다" ~en:"Waiting for workspace identity"
+       warn ~ko:"작업 공간을 확인하는 중입니다" ~en:"Waiting for workspace identity"
    | _ ->
-       warn ~ko:"Keeper 채팅에서 /discord-reply를 실행하세요"
+       warn ~ko:"Keeper 대화에서 /discord-reply를 실행하세요"
          ~en:"Run /discord-reply in Keeper chat")
 
 let attach ~now (m : Model.t) (raw_path : string) =
@@ -409,7 +409,7 @@ let score ~now (m : Model.t) (index : int) =
   match loaded_alphatex_sources m with
   | None ->
       ( Model.with_toast ~now ~level:Model.Toast_warning
-          (Say.make ~ko:"/score: 열린 키퍼 대화가 없습니다"
+          (Say.make ~ko:"/score: 열린 Keeper 대화가 없습니다"
              ~en:"/score: no keeper conversation is open")
           m,
         [] )

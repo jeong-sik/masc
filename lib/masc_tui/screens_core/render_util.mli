@@ -27,11 +27,13 @@ type sandbox_status = {
   tone : Theme.status_token;
 }
 
-val sandbox_status : Infra_store.sandbox_row -> sandbox_status
+val sandbox_status : lang:Say.lang -> Infra_store.sandbox_row -> sandbox_status
 (** State describes guest presence, SSH reachability or a declaration.
     Neither a socket path nor a configured container implies liveness. *)
 
-val sandbox_socket : Wire_infra.socket_status -> Glyph.t * Theme.status_token * string
+val guest_presence_label : lang:Say.lang -> Wire_infra.guest_presence -> string
+
+val sandbox_socket : lang:Say.lang -> Wire_infra.socket_status -> Glyph.t * Theme.status_token * string
 
 val draw_sandbox_detail_notice :
   Cell_grid.t ->

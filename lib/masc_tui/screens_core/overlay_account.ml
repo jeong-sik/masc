@@ -7,9 +7,9 @@ open Masc_tui_store
 let mode_label ~(lang : Say.lang) (session : Rbac.auth_session) =
   match session with
   | Rbac.Probing_health | Rbac.Probing_identity _ ->
-      Say.resolve lang (Say.make ~ko:"확인 중 (Probing)" ~en:"Probing")
+      Say.resolve lang (Say.make ~ko:"확인 중" ~en:"Probing")
   | Rbac.Signed_in _ | Rbac.Signed_out _ | Rbac.Auth_unavailable _ ->
-      Say.resolve lang (Say.make ~ko:"계정 인증 (RBAC)" ~en:"Account RBAC")
+      Say.resolve lang (Say.make ~ko:"계정 인증" ~en:"Account RBAC")
 
 let token_source_label ~(lang : Say.lang) = function
   | Account_store.Token_startup_default ->
@@ -45,13 +45,13 @@ let format_integration_line ~lang (it : Wire_account.person_integration) =
   in
   let calls_str =
     match it.calls with
-    | Wire_account.Calls_allowed -> "OK"
+    | Wire_account.Calls_allowed -> tr "허용" "OK"
     | Wire_account.Calls_refused r ->
         tr "거절됨: " "refused: " ^ Wire_account.integration_refusal_to_string r
   in
   let models_str =
     match it.models with
-    | [] -> tr "부를 수 있는 모델 없음" "no model to call"
+    | [] -> tr "호출 가능한 모델 없음" "no model to call"
     | xs ->
         let names = List.map (fun (m : Wire_account.person_model) -> m.model) xs in
         let shown = 2 in
@@ -68,9 +68,11 @@ let format_account_line ~lang ~(acct_store : Account_store.t)
     (acc : Wire_account.provider_account) =
   let kind_str =
     match acc.kind with
-    | Wire_account.Provider_login -> "login"
+    | Wire_account.Provider_login ->
+        Say.resolve lang (Say.make ~ko:"로그인" ~en:"login")
     | Wire_account.Provider_key ks ->
-        "key:" ^ Wire_account.provider_key_state_to_string ks
+        Say.resolve lang (Say.make ~ko:"키:" ~en:"key:")
+        ^ Wire_account.provider_key_state_to_string ks
   in
   let warn_tags =
     match acc.blocked with
@@ -199,28 +201,37 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
         let role_s = Rbac.role_display session in
         let adv =
           put_kv grid ~clip:body_clip ~x:content_x ~y:!y ~key_st:struct_st
-            ~val_st:anchor_st ~key:"Mode" mode_s
+            ~val_st:anchor_st
+            ~key:(Say.resolve lang (Say.make ~ko:"모드" ~en:"Mode"))
+            mode_s
         in
         let sep_x = content_x + adv + 3 in
         ignore
           (put_kv grid ~clip:body_clip ~x:sep_x ~y:!y ~key_st:struct_st
-             ~val_st:ok_st ~key:"Role" role_s);
+             ~val_st:ok_st
+             ~key:(Say.resolve lang (Say.make ~ko:"역할" ~en:"Role"))
+             role_s);
         next_line ();
         if line_ok () then begin
           let adv_p =
             put_kv grid ~clip:body_clip ~x:content_x ~y:!y ~key_st:struct_st
-              ~val_st:primary_st ~key:"Principal" principal_s
+              ~val_st:primary_st
+              ~key:(Say.resolve lang (Say.make ~ko:"계정" ~en:"Principal"))
+              principal_s
           in
           let bx = content_x + adv_p + 3 in
           ignore
             (put_kv grid ~clip:body_clip ~x:bx ~y:!y ~key_st:struct_st
-               ~val_st:primary_st ~key:"Binding" binding_s);
+               ~val_st:primary_st
+               ~key:(Say.resolve lang (Say.make ~ko:"인증 방식" ~en:"Binding"))
+               binding_s);
           next_line ()
         end;
         if line_ok () then begin
           ignore
             (put_kv grid ~clip:body_clip ~x:content_x ~y:!y ~key_st:struct_st
-               ~val_st:whisper_st ~key:"Token"
+               ~val_st:whisper_st
+               ~key:(Say.resolve lang (Say.make ~ko:"토큰" ~en:"Token"))
                (token_source_label ~lang model.account.token_source));
           next_line ()
         end;
@@ -246,7 +257,9 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
           in
           ignore
             (put_clipped grid ~clip:body_clip ~x:content_x ~y:!y ~style:crit_st
-               (Glyph.to_utf8 Glyph.Locked ^ " Auth error: " ^ clean));
+               (Glyph.to_utf8 Glyph.Locked
+                ^ Say.resolve lang (Say.make ~ko:" 인증 오류: " ~en:" Auth error: ")
+                ^ clean));
           next_line ()
       | Some _ | None -> ());
       (* Inline Masked Token / PAT Editor *)
@@ -310,7 +323,10 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
                 (put_clipped grid ~clip:body_clip ~x:content_x ~y:!y
                    ~style:crit_st
                    (Glyph.to_utf8 Glyph.Locked
-                    ^ " HTTP 403 (read_state or manage_own_provider required): " ^ clean));
+                    ^ Say.resolve lang
+                        (Say.make ~ko:" 권한 부족 (HTTP 403): "
+                           ~en:" HTTP 403 (permission required): ")
+                    ^ clean));
               next_line ()
           | Some _ | None -> ());
           (* Integrations scope honesty *)
@@ -321,8 +337,8 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
                   (put_clipped grid ~clip:body_clip ~x:content_x ~y:!y
                      ~style:whisper_st
                      (Say.resolve lang
-                        (Say.make ~ko:"연결할 수 있는 서비스를 읽는 중..."
-                           ~en:"Reading the services you can connect...")));
+                        (Say.make ~ko:"연결 가능한 제공자를 불러오는 중..."
+                           ~en:"Reading the providers you can connect...")));
                 next_line ()
             | Observed.Failed { reason; _ } ->
                 let clean =
@@ -333,8 +349,8 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
                   (put_clipped grid ~clip:body_clip ~x:content_x ~y:!y
                      ~style:warn_st
                      (Say.resolve lang
-                        (Say.make ~ko:"연결할 수 있는 서비스를 읽지 못했습니다: "
-                           ~en:"The services you can connect could not be read: ")
+                        (Say.make ~ko:"연결 가능한 제공자를 읽지 못했습니다: "
+                           ~en:"The providers you can connect could not be read: ")
                       ^ clean));
                 next_line ()
             | Observed.Unreported | Observed.Absent ->
@@ -342,8 +358,8 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
                   (put_clipped grid ~clip:body_clip ~x:content_x ~y:!y
                      ~style:whisper_st
                      (Say.resolve lang
-                        (Say.make ~ko:"연결할 수 있는 서비스를 아직 읽지 않았습니다 ([r] 새로고침)"
-                           ~en:"The services you can connect are not read yet ([r] refresh)")));
+                        (Say.make ~ko:"연결 가능한 제공자를 아직 불러오지 않았습니다 ([r] 새로고침)"
+                           ~en:"The providers you can connect are not read yet ([r] refresh)")));
                 next_line ()
             | Observed.Value { data; _ } ->
                 if data.integrations = [] then begin
@@ -351,8 +367,8 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
                     (put_clipped grid ~clip:body_clip ~x:content_x ~y:!y
                        ~style:whisper_st
                        (Say.resolve lang
-                          (Say.make ~ko:"이 서버에는 연결할 수 있는 서비스가 없습니다"
-                             ~en:"This server has no service to connect")));
+                          (Say.make ~ko:"이 서버에는 연결 가능한 제공자가 없습니다"
+                             ~en:"This server has no provider to connect")));
                   next_line ()
                 end
                 else
@@ -383,8 +399,12 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
                     | None -> "")
               in
               let line =
-                Printf.sprintf "Active CLI login: %s [%s] (%s)%s"
-                  r.integration_id r.status r.login_id extra
+                Say.resolve lang
+                  (Say.make
+                     ~ko:(Printf.sprintf "진행 중인 CLI 로그인: %s [%s] (%s)%s"
+                            r.integration_id r.status r.login_id extra)
+                     ~en:(Printf.sprintf "Active CLI login: %s [%s] (%s)%s"
+                            r.integration_id r.status r.login_id extra))
               in
               ignore
                 (put_clipped grid ~clip:body_clip ~x:content_x ~y:!y
@@ -536,7 +556,7 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
               | Rbac.Allowed -> (ok_n + 1, denied)
               | Rbac.Denied reason ->
                   let item =
-                    Printf.sprintf "%s (%s)" row.key
+                    Printf.sprintf "%s (%s)" (Say.resolve lang row.label)
                       (Say.resolve lang (Rbac.short_deny_reason_say reason))
                   in
                   (ok_n, item :: denied))
@@ -579,15 +599,21 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
             let login_extra =
               if Option.is_some (Runtime_accounts_store.active_setup_login_id model.runtime)
               then
-                (if Option.is_some model.runtime.setup_login_auth_url then " · [o] Page"
-                 else "")
-                ^ " · [e] Input · [L] Poll · [x] Cancel"
+                let page_s =
+                  if Option.is_some model.runtime.setup_login_auth_url then
+                    Say.resolve lang (Say.make ~ko:" · [o] 페이지" ~en:" · [o] Page")
+                  else ""
+                in
+                page_s
+                ^ Say.resolve lang
+                    (Say.make ~ko:" · [e] 입력 · [L] 상태 확인 · [x] 취소"
+                       ~en:" · [e] Input · [L] Poll · [x] Cancel")
               else ""
             in
             let keeper_extra =
               if Rbac.is_allowed session Rbac.Manage_own_keeper then
                 Say.resolve lang
-                  (Say.make ~ko:" · [p] 개인 키퍼" ~en:" · [p] Keepers")
+                  (Say.make ~ko:" · [p] 개인 Keeper" ~en:" · [p] Keepers")
               else ""
             in
             Say.resolve lang

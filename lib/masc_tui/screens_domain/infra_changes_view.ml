@@ -256,7 +256,7 @@ let render_repos_changes ~(model : Model.t) ~cache ~(rect : Rect.t)
       (H.card_spec ?subtitle:gap_note ~focused:ch_focused
          (Say.resolve lang
             (Say.make
-               ~ko:(Printf.sprintf "키퍼 파일 변경 (%d)" (List.length changes))
+               ~ko:(Printf.sprintf "Keeper 파일 변경 (%d)" (List.length changes))
                ~en:(Printf.sprintf "Keeper File Changes (%d)" (List.length changes)))))
   in
   if not (Rect.is_empty ch_inner) then begin

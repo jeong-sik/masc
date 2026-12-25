@@ -376,7 +376,7 @@ let keeper_attention_badge =
   , Say.make ~ko:"승인/질문 필요" ~en:"Needs Action" )
 
 let keeper_idle_badge =
-  (Glyph.Live_idle, Theme.Status_historical, Say.make ~ko:"유휴" ~en:"Idle")
+  (Glyph.Live_idle, Theme.Status_historical, Say.make ~ko:"대기 중" ~en:"Idle")
 
 let keeper_live_status ~has_attention (k : Wire_keepers_roster.keeper_summary) =
   if has_attention then keeper_attention_badge
@@ -387,8 +387,8 @@ let keeper_live_status ~has_attention (k : Wire_keepers_roster.keeper_summary) =
         , Theme.Status_critical
         , Say.make ~ko:"실행 실패" ~en:"Failing" )
     | Wire_keepers_roster.Keeper_offline ->
-        ( Glyph.Live_failing
-        , Theme.Status_critical
+        ( Glyph.Live_idle
+        , Theme.Status_historical
         , Say.make ~ko:"오프라인" ~en:"Offline" )
     | Wire_keepers_roster.Keeper_working ->
         ( Glyph.Live_working
@@ -419,7 +419,7 @@ let keeper_live_status ~has_attention (k : Wire_keepers_roster.keeper_summary) =
     | Wire_keepers_roster.Keeper_paused ->
         ( Glyph.Live_paused
         , Theme.Status_historical
-        , Say.make ~ko:"일시 정지" ~en:"Paused" )
+        , Say.make ~ko:"일시정지" ~en:"Paused" )
     | Wire_keepers_roster.Keeper_idle -> (
         match k.active_turn with
         | Some _ ->
@@ -433,15 +433,7 @@ let activation_label = function
   | Wire_keepers_roster.Activation_on_demand -> Say.make ~ko:"호출" ~en:"ON-DEMAND"
   | Wire_keepers_roster.Activation_manual -> Say.make ~ko:"수동" ~en:"MANUAL"
 
-let turn_lane_label = function
-  | Wire_keeper_turns.Lane_chat -> Say.make ~ko:"대화" ~en:"chat"
-  | Wire_keeper_turns.Lane_proactive -> Say.make ~ko:"자율" ~en:"proactive"
-  | Wire_keeper_turns.Lane_schedule -> Say.make ~ko:"일정" ~en:"schedule"
-  | Wire_keeper_turns.Lane_board -> Say.make ~ko:"보드" ~en:"board"
-  | Wire_keeper_turns.Lane_task -> Say.make ~ko:"작업" ~en:"task"
-  | Wire_keeper_turns.Lane_verification -> Say.make ~ko:"검증" ~en:"verify"
-  | Wire_keeper_turns.Lane_maintenance -> Say.make ~ko:"점검" ~en:"maint"
-  | Wire_keeper_turns.Lane_internal -> Say.make ~ko:"내부" ~en:"internal"
+let turn_lane_label = Chat_live_phase.turn_lane_label
 
 let keeper_sandbox_status ~model:(m : Model.t) ~select name =
   let row = match Infra_store.observed_sandbox_row ~keeper:name m.infra with
@@ -454,7 +446,7 @@ let keeper_sandbox_status ~model:(m : Model.t) ~select name =
   match row with
   | None -> Glyph.to_utf8 Glyph.Missing_absent, Theme.Status_historical
   | Some row ->
-      let status = Masc_tui_screens_core.Render_util.sandbox_status row in
+      let status = Masc_tui_screens_core.Render_util.sandbox_status ~lang:m.lang row in
       select status, status.tone
 
 let keeper_sandbox_tag ~model name =
@@ -527,24 +519,24 @@ let keeper_turn_summary ~(model : Model.t) (k : Wire_keepers_roster.keeper_summa
 
 let goal_phase_badge = function
   | Wire_goals.Executing ->
-      (Glyph.Live_working, Theme.Status_active, Say.make ~ko:"진행 중" ~en:"Executing")
+      (Glyph.Live_working, Theme.Status_active, Say.make ~ko:"실행 중" ~en:"Executing")
   | Wire_goals.Verifying ->
       (Glyph.Live_working, Theme.Status_active, Say.make ~ko:"검증 중" ~en:"Verifying")
   | Wire_goals.Awaiting_confirmation ->
       ( Glyph.Action_required
       , Theme.Status_attention
-      , Say.make ~ko:"확정 대기" ~en:"Awaiting Confirm" )
+      , Say.make ~ko:"확인 대기" ~en:"Awaiting confirmation" )
   | Wire_goals.Completed ->
       (Glyph.Check_mark, Theme.Status_ok, Say.make ~ko:"완료" ~en:"Completed")
   | Wire_goals.Dropped ->
       (Glyph.Live_failing, Theme.Status_historical, Say.make ~ko:"중단" ~en:"Dropped")
   | Wire_goals.Paused _ ->
-      (Glyph.Live_paused, Theme.Status_historical, Say.make ~ko:"보류" ~en:"Paused")
+      (Glyph.Live_paused, Theme.Status_historical, Say.make ~ko:"일시정지" ~en:"Paused")
   | Wire_goals.Blocked _ ->
       (Glyph.Live_failing, Theme.Status_critical, Say.make ~ko:"차단됨" ~en:"Blocked")
 
-let task_todo_word = Say.make ~ko:"시작 전" ~en:"Todo"
-let task_in_progress_word = Say.make ~ko:"진행 중" ~en:"InProgress"
+let task_todo_word = Say.make ~ko:"시작 전" ~en:"To do"
+let task_in_progress_word = Say.make ~ko:"진행 중" ~en:"In progress"
 
 let task_status_badge = function
   | Wire_tasks.Todo -> (Glyph.Live_idle, Theme.Status_historical, task_todo_word)
@@ -555,11 +547,11 @@ let task_status_badge = function
   | Wire_tasks.AwaitingVerification _ ->
       ( Glyph.Action_required
       , Theme.Status_attention
-      , Say.make ~ko:"검증 대기" ~en:"AwaitingVerify" )
+      , Say.make ~ko:"검증 대기" ~en:"Awaiting verification" )
   | Wire_tasks.Done _ ->
       (Glyph.Check_mark, Theme.Status_ok, Say.make ~ko:"완료" ~en:"Done")
   | Wire_tasks.Cancelled _ ->
-      (Glyph.Live_failing, Theme.Status_historical, Say.make ~ko:"취소" ~en:"Cancelled")
+      (Glyph.Live_failing, Theme.Status_historical, Say.make ~ko:"취소됨" ~en:"Cancelled")
 
 (* A rejected Task is InProgress again, and that badge alone reads as work
    under way. While the rejection is unanswered the Task's badge says so. *)
@@ -634,7 +626,7 @@ let schedule_status_badge = function
   | Wire_schedules.Sched_scheduled ->
       (Glyph.Live_healthy, Theme.Status_ok, Say.make ~ko:"예약됨" ~en:"Scheduled")
   | Wire_schedules.Sched_due ->
-      (Glyph.Action_required, Theme.Status_attention, Say.make ~ko:"실행 도래" ~en:"Due")
+      (Glyph.Action_required, Theme.Status_attention, Say.make ~ko:"실행 예정" ~en:"Due")
   | Wire_schedules.Sched_running ->
       (Glyph.Live_working, Theme.Status_active, Say.make ~ko:"실행 중" ~en:"Running")
   | Wire_schedules.Sched_succeeded ->
@@ -642,14 +634,14 @@ let schedule_status_badge = function
   | Wire_schedules.Sched_failed ->
       (Glyph.Live_failing, Theme.Status_critical, Say.make ~ko:"실패" ~en:"Failed")
   | Wire_schedules.Sched_cancelled ->
-      (Glyph.Live_paused, Theme.Status_historical, Say.make ~ko:"취소" ~en:"Cancelled")
+      (Glyph.Live_paused, Theme.Status_historical, Say.make ~ko:"취소됨" ~en:"Cancelled")
   | Wire_schedules.Sched_expired ->
       (Glyph.Recovered, Theme.Status_historical, Say.make ~ko:"만료" ~en:"Expired")
 
 let wake_disposition_text ~lang = function
   | Wire_schedules.Wake_succeeded ->
       ( Glyph.to_utf8 Glyph.Check_mark ^ " "
-        ^ Say.resolve lang (Say.make ~ko:"정상 기상" ~en:"Woke OK")
+        ^ Say.resolve lang (Say.make ~ko:"전달 성공" ~en:"Dispatched")
       , Theme.Status_ok )
   | Wire_schedules.Wake_failed reason ->
       let label =
@@ -665,5 +657,5 @@ let wake_disposition_text ~lang = function
       , Theme.Status_active )
   | Wire_schedules.Wake_never ->
       ( Glyph.to_utf8 Glyph.Missing_absent ^ " "
-        ^ Say.resolve lang (Say.make ~ko:"기상 이력 없음" ~en:"Never woken")
+        ^ Say.resolve lang (Say.make ~ko:"실행 기록 없음" ~en:"No recorded runs")
       , Theme.Status_historical )

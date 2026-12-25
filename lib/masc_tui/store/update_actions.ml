@@ -266,7 +266,7 @@ and submit_composer ~now ~mode (m : Model.t) =
             in
             ( Model.with_toast ~now ~level:Model.Toast_info
                 (Say.make
-                   ~ko:("대상 키퍼 전환됨: @" ^ mentioned_keeper)
+                   ~ko:("대상 Keeper 전환됨: @" ^ mentioned_keeper)
                    ~en:("Target keeper switched to @" ^ mentioned_keeper))
                 { m with drafts }
             , [] )
@@ -346,7 +346,7 @@ and submit_composer ~now ~mode (m : Model.t) =
               Palette_search.open_palette m Model.Palette_keepers
             in
             ( Model.with_toast ~now ~level:Model.Toast_warning
-                (Say.make ~ko:"대상 키퍼를 먼저 선택하세요"
+                (Say.make ~ko:"대상 Keeper를 먼저 선택하세요"
                    ~en:"Select a target keeper first")
                 opened
             , cmds )
@@ -771,7 +771,7 @@ and execute_action ~now (m : Model.t) action =
                         if was_new_keeper then
                           Say.make
                             ~ko:
-                              ("새 키퍼 이름 설정됨: " ^ config.new_keeper_name
+                              ("새 Keeper 이름 설정됨: " ^ config.new_keeper_name
                              ^ " (Ctrl+S 저장)")
                             ~en:
                               ("New keeper name set: " ^ config.new_keeper_name
@@ -910,7 +910,7 @@ and execute_action ~now (m : Model.t) action =
             let next =
               { m with nav; config }
               |> Model.with_toast ~now ~level:Model.Toast_info
-                   (Say.make ~ko:"새 키퍼 이름을 입력하고 Enter 를 누르세요"
+                   (Say.make ~ko:"새 Keeper 이름을 입력하고 Enter를 누르세요"
                       ~en:"Type new keeper name and press Enter")
             in
             let view_cmds = View_fetches.fetches_for_current_view next in
@@ -968,7 +968,7 @@ and execute_action ~now (m : Model.t) action =
             (next, cmds)
           else
             ( Model.with_toast ~now ~level:Model.Toast_info
-                (Say.make ~ko:"설정 저장은 Ctrl+S 를 사용하세요"
+                (Say.make ~ko:"설정 저장은 Ctrl+S를 사용하세요"
                    ~en:"Use Ctrl+S to save config changes")
                 m
             , [] )
@@ -1024,9 +1024,9 @@ and execute_action ~now (m : Model.t) action =
                       ( Model.with_toast ~now ~level:Model.Toast_info
                           (Say.make
                              ~ko:
-                               "목표 생성은 목표(Goals), 작업 생성은 작업(Tasks), 일정 생성은 일정(Schedules) 탭에서 [n]을 누르세요"
+                               "Goal 생성은 Goal, Task 생성은 Task, 예약 생성은 예약 탭에서 [n]을 누르세요"
                              ~en:
-                               "Press [n] on Goals to create a goal, Tasks to add a task, or Schedules to add a schedule")
+                               "Press [n] on Goals to create a Goal, Tasks to add a Task, or Schedules to add a schedule")
                           m
                       , [] ))
               | Nav.Runtime -> (
@@ -1515,7 +1515,7 @@ and execute_action ~now (m : Model.t) action =
                            })
                   | None ->
                       ( Model.with_toast ~now ~level:Model.Toast_info
-                          (Say.make ~ko:"액션을 호출할 애드온을 선택하세요"
+                          (Say.make ~ko:"액션을 호출할 Add-on을 선택하세요"
                              ~en:"Select an addon instance to invoke an action")
                           m
                       , [] ))
@@ -1639,7 +1639,7 @@ and execute_action ~now (m : Model.t) action =
               | Rbac.Allowed ->
               ( Model.with_toast ~now ~level:Model.Toast_info
                   (Say.make
-                     ~ko:("외부 편집기로 위키 열기: " ^ slug)
+                     ~ko:("외부 편집기로 Wiki 열기: " ^ slug)
                      ~en:("Opening wiki page in $EDITOR: " ^ slug))
                   m
               , [ Cmd.Open_editor_escape_hatch (Cmd.Edit_wiki_page slug) ] ))

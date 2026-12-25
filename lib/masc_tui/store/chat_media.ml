@@ -126,7 +126,7 @@ let document_embeds_for_message ~lang ~height ~document_pages ~content images =
                   fallback =
                     Say.resolve lang
                       (Say.make
-                         ~ko:(Printf.sprintf "%d쪽 미리보기를 불러오는 중이에요." page)
+                         ~ko:(Printf.sprintf "%d쪽 미리보기를 불러오는 중입니다." page)
                          ~en:(Printf.sprintf "Loading page %d preview." page));
                 }
             in

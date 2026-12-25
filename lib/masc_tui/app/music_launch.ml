@@ -35,7 +35,7 @@ let lane_executable ~base_path ~executable ~selected
   match cap.revision with
   | None -> Error "The MASC server cannot open Music Studio: its build has none, or it finds no Node.js"
   | Some _ when not (List.exists admitted cap.lanes) ->
-      Error "Music Studio Lane is unavailable. Check Runtime → Addons & Browser"
+      Error "Music Studio Lane is unavailable. Check Runtime → Add-ons & Browser"
   | Some revision ->
       (try
          if not (String.equal cap.base_path (Unix.realpath base_path)

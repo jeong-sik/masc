@@ -89,14 +89,14 @@ let failure_status = function
 (* The sentence of a refused page. None names what was refused, so a page
    tells a visitor nothing about an invitation or an account. *)
 let failure_sentence = function
-  | Bad_request -> "로그인 요청을 읽을 수 없어요."
-  | Unauthorized -> "로그인이 끝나지 않았어요. 처음부터 다시 해 주세요."
-  | Forbidden -> "이 계정은 여기에 로그인할 수 없어요."
-  | Not_found -> "이 서버에는 이 로그인 방법이 설정되어 있지 않아요."
-  | Conflict -> "이 초대나 계정으로 다른 로그인이 먼저 끝났어요."
-  | Internal_error -> "서버가 로그인을 마치지 못했어요."
-  | Bad_gateway -> "로그인 서비스가 예상과 다르게 답했어요. 다시 해 주세요."
-  | Unavailable -> "지금은 서버가 로그인을 받을 수 없어요. 잠시 뒤에 다시 해 주세요."
+  | Bad_request -> "로그인 요청을 읽을 수 없습니다."
+  | Unauthorized -> "로그인이 끝나지 않았습니다. 처음부터 다시 시도해 주세요."
+  | Forbidden -> "이 계정은 여기에 로그인할 수 없습니다."
+  | Not_found -> "이 서버에는 이 로그인 방법이 설정되어 있지 않습니다."
+  | Conflict -> "이 초대나 계정으로 다른 로그인이 먼저 끝났습니다."
+  | Internal_error -> "서버가 로그인을 마치지 못했습니다."
+  | Bad_gateway -> "로그인 서비스가 예상과 다르게 응답했습니다. 다시 시도해 주세요."
+  | Unavailable -> "지금은 서버가 로그인을 받을 수 없습니다. 잠시 뒤에 다시 시도해 주세요."
 ;;
 
 (* ---- answers ---- *)
@@ -147,12 +147,12 @@ let refused_page ~nonce failure =
         ~nonce
         ~title:"MASC 로그인 실패"
         (card
-           [ "<h1>로그인하지 못했어요</h1>"
+           [ "<h1>로그인하지 못했습니다</h1>"
            ; "<p>" ^ failure_sentence failure ^ "</p>"
            ; "<p><a class=\"button primary block\" href=\"/\">로그인 화면으로</a></p>"
            ; "<ul class=\"notes\">"
            ; "<li>초대를 받았다면 받은 초대 링크를 다시 열어 주세요.</li>"
-           ; "<li>계속 안 되면 이 서버를 운영하는 사람에게 알려 주세요.</li>"
+           ; "<li>계속 안 되면 이 서버 운영자에게 알려 주세요.</li>"
            ; "</ul>"
            ])
   }
@@ -175,8 +175,8 @@ let completion_page ~nonce ~return_to ~cookie =
         ~nonce
         ~title:"MASC 로그인 완료"
         (card
-           [ "<h1>로그인됐어요</h1>"
-           ; "<p>곧 이동해요. 이동하지 않으면 아래 단추를 눌러 주세요.</p>"
+           [ "<h1>로그인되었습니다</h1>"
+           ; "<p>곧 이동합니다. 이동하지 않으면 아래 버튼을 눌러 주세요.</p>"
            ; Printf.sprintf
                "<p><a id=\"next\" class=\"button primary block\" href=\"%s\">계속하기</a></p>"
                (escape (T.Local_path.to_string return_to))

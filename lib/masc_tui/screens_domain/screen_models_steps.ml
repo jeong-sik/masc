@@ -80,13 +80,13 @@ let state view columns turn ~room (step : step) =
   let own = List.map (T.text Faint) (Option.to_list (own_accounts view step)) in
   let ink, ways =
     match turn with
-    | Answers -> (T.Accent, [ Say.make ~ko:"지금 답합니다" ~en:"Answering now" ])
+    | Answers -> (T.Accent, [ Say.make ~ko:"현재 활성" ~en:"Active now" ])
     | Tries_again ->
         ( T.Resting
         , [
-            Say.make ~ko:"지난번에 답하지 못했지만 다시 불러 봅니다"
-              ~en:"No answer last time, tried again";
-            Say.make ~ko:"다시 불러 봅니다" ~en:"Tried again";
+            Say.make ~ko:"이전 호출 실패 후 재시도"
+              ~en:"Retrying after previous failure";
+            Say.make ~ko:"재시도" ~en:"Retrying";
           ] )
     | Waits ->
         let tone, ways = Models_standing.step ~clock:view.clock view.settings step in

@@ -28,7 +28,7 @@ let inline_modal_for kind =
         [
           {
             Model.key = "reason";
-            label = Say.make ~ko:"검증 거절 사유" ~en:"Verification rejection reason";
+            label = Say.make ~ko:"검증 반려 사유" ~en:"Verification rejection reason";
             value = "";
             required = true;
             secret = false;
@@ -82,7 +82,7 @@ let inline_modal_for kind =
         [
           {
             Model.key = "keeper";
-            label = Say.make ~ko:"대상 키퍼" ~en:"Target keeper";
+            label = Say.make ~ko:"대상 Keeper" ~en:"Target Keeper";
             value = "";
             required = true;
             secret = false;
@@ -139,7 +139,7 @@ let inline_modal_for kind =
           };
           {
             Model.key = "keeper";
-            label = Say.make ~ko:"연결할 키퍼" ~en:"Keeper to bind";
+            label = Say.make ~ko:"연결할 Keeper" ~en:"Keeper to bind";
             value = "";
             required = true;
             secret = false;
@@ -198,7 +198,7 @@ let inline_modal_for kind =
           };
           {
             Model.key = "hearth";
-            label = Say.make ~ko:"서브보드 (선택)" ~en:"Sub-board (optional)";
+            label = Say.make ~ko:"서브 Board (선택)" ~en:"Sub-board (optional)";
             value = "";
             required = false;
             secret = false;
@@ -304,7 +304,7 @@ let inline_modal_for kind =
         [
           {
             Model.key = "ma_keeper_id";
-            label = Say.make ~ko:"개인 키퍼 ID" ~en:"Personal keeper ID";
+            label = Say.make ~ko:"개인 Keeper ID" ~en:"Personal Keeper ID";
             value = "";
             required = true;
             secret = false;
@@ -508,7 +508,7 @@ let inline_modal_for kind =
           {
             Model.key = "lifecycle_action";
             label =
-              Say.make ~ko:"라이프사이클 액션" ~en:"Lifecycle action";
+              Say.make ~ko:"수명주기 액션" ~en:"Lifecycle action";
             value = "pause";
             required = true;
             secret = false;
@@ -582,8 +582,8 @@ let inline_modal_for kind =
           {
             Model.key = "addon_action_name";
             label =
-              Say.make ~ko:"애드온 액션 이름 (비워두면 JSON 그대로 전송)"
-                ~en:"Addon action name (blank sends raw JSON)";
+              Say.make ~ko:"Add-on 액션 이름 (비워두면 JSON 그대로 전송)"
+                ~en:"Add-on action name (blank sends raw JSON)";
             value = first_action;
             required = false;
             secret = false;
@@ -615,7 +615,7 @@ let inline_modal_for kind =
             Model.key = "confirm";
             label =
               Say.make
-                ~ko:(Printf.sprintf "확인: 키퍼 이름(%s)을 정확히 입력" keeper)
+                ~ko:(Printf.sprintf "확인: Keeper 이름(%s)을 정확히 입력" keeper)
                 ~en:(Printf.sprintf "Confirm: type keeper name (%s)" keeper);
             value = "";
             required = true;
@@ -664,7 +664,7 @@ let inline_modal_for kind =
             Model.key = "confirm";
             label =
               Say.make
-                ~ko:(Printf.sprintf "확인: 키퍼 이름(%s)을 정확히 입력" keeper)
+                ~ko:(Printf.sprintf "확인: Keeper 이름(%s)을 정확히 입력" keeper)
                 ~en:(Printf.sprintf "Confirm: type keeper name (%s)" keeper);
             value = "";
             required = true;
@@ -834,8 +834,8 @@ let inline_modal_for kind =
             Model.key = "action";
             label =
               Say.make
-                ~ko:(Printf.sprintf "애드온 액션 JSON 객체 (%s)" instance_id)
-                ~en:(Printf.sprintf "Addon action JSON object (%s)" instance_id);
+                ~ko:(Printf.sprintf "Add-on 액션 JSON 객체 (%s)" instance_id)
+                ~en:(Printf.sprintf "Add-on action JSON object (%s)" instance_id);
             value = "{}";
             required = true;
             secret = false;
@@ -1024,12 +1024,12 @@ let modal_field_help ~key =
   | "confirm_keeper" ->
       Some
         (Say.make
-           ~ko:"boot/pause/resume은 비워도 됨 · shutdown/reset 시 키퍼 이름 입력 필수"
+           ~ko:"boot/pause/resume은 비워도 됨 · shutdown/reset 시 Keeper 이름 입력 필수"
            ~en:"Blank OK for boot/pause/resume · type keeper name for shutdown/reset")
   | "confirm_purge_keeper" ->
       Some
         (Say.make
-           ~ko:"키퍼 이름을 정확히 입력하고 Enter (설정·런타임 영구 제거)"
+           ~ko:"Keeper 이름을 정확히 입력하고 Enter (설정·런타임 영구 제거)"
            ~en:"Type exact keeper name + Enter to permanently purge keeper")
   | "addon_manifest_path" ->
       Some
@@ -1044,7 +1044,7 @@ let modal_field_help ~key =
   | "addon_action_name" ->
       Some
         (Say.make
-           ~ko:"선언된 애드온 액션 이름 ([←→] 전환)"
+           ~ko:"선언된 Add-on 액션 이름 ([←→] 전환)"
            ~en:"Declared addon action name ([←→] cycle)")
   | "confirm_addon_detach" ->
       Some
@@ -1099,12 +1099,12 @@ let modal_field_help ~key =
   | "ma_turn_message" ->
       Some
         (Say.make
-           ~ko:"개인 키퍼로 보낼 메시지 (UTF-8 최대 4096바이트 · 응답 최대 120초)"
+           ~ko:"개인 Keeper로 보낼 메시지 (UTF-8 최대 4096바이트 · 응답 최대 120초)"
            ~en:"Message to personal keeper (UTF-8 max 4096 bytes · up to 120s)")
   | "confirm_request_id" ->
       Some
         (Say.make
-           ~ko:"GET /goals/confirmation 에서 서버가 발급한 request_id"
+           ~ko:"Goal 확인 요청에서 서버가 발급한 request_id"
            ~en:"Server-issued request_id from GET /goals/confirmation")
   | "confirm_verification_run_id" ->
       Some
@@ -1119,7 +1119,7 @@ let modal_field_help ~key =
   | "connector" ->
       Some
         (Say.make
-           ~ko:"예: discord, telegram (←→ 로 순환)"
+           ~ko:"예: discord, telegram (←→로 순환)"
            ~en:"e.g. discord, telegram (←→ to cycle)")
   | "verdict" ->
       Some

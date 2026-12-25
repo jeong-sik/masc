@@ -66,20 +66,20 @@ let in_words settings = function
       let on = named settings found in
       let says =
         Say.make
-          ~ko:(Printf.sprintf "이 칸은 %s 계정을 부르지 않습니다." on.ko)
+          ~ko:(Printf.sprintf "이 단계는 %s 계정을 호출하지 않습니다." on.ko)
           ~en:(Printf.sprintf "This step does not call %s." on.en)
       and choose =
         if can_choose then
-          [ Say.make ~ko:"계정에서 고르세요." ~en:"Choose it under Accounts." ]
+          [ Say.make ~ko:"계정 항목에서 선택하세요." ~en:"Select it under Accounts." ]
         else []
       in
       Say.concat ~sep:" " (says :: choose)
   | Turned_off off ->
       let on = named settings off in
       Say.make
-        ~ko:(Printf.sprintf "이 모델을 찾은 %s 계정이 꺼져 있습니다. 그 계정을 켜세요." on.ko)
+        ~ko:(Printf.sprintf "이 모델이 발견된 %s 계정이 꺼져 있습니다. 계정을 먼저 켜세요." on.ko)
         ~en:
-          (Printf.sprintf "%s, where this model was found, %s off. Turn it on." on.en
+          (Printf.sprintf "%s, where this model was found, %s disabled. Enable it first." on.en
              (is_or_are off))
   | Not_called_by { found; steps } ->
       let on = named settings found in
@@ -87,10 +87,10 @@ let in_words settings = function
       let places = Models_words.places (List.map place steps) in
       Say.make
         ~ko:
-          (Printf.sprintf "%s 계정에서 찾은 모델인데, 이 계정을 부르지 않는 칸이 있습니다: %s."
+          (Printf.sprintf "%s 계정에서 발견된 모델이지만, 이 계정을 호출하지 않는 단계가 있습니다: %s."
              on.ko places.ko)
         ~en:
-          (Printf.sprintf "The model was found on %s, and these steps do not call that: %s."
+          (Printf.sprintf "This model was found on %s, but these steps do not call it: %s."
              on.en places.en)
 
 let not_called settings choice line =
@@ -109,9 +109,10 @@ let gone_past settings choice line =
         Say.make
           ~ko:
             (Printf.sprintf
-               "이 모델은 %s 계정에서 찾았습니다. 다른 계정에 없으면 그 계정은 지나갑니다." on.ko)
+               "이 모델은 %s 계정에서 발견되었습니다. 해당 모델이 없는 다른 계정은 건너뜁니다."
+               on.ko)
           ~en:
             (Printf.sprintf
-               "This model was found on %s. An account that does not have it is gone past."
+               "This model was found on %s. Other accounts that do not offer it will be skipped."
                on.en);
       ]

@@ -162,7 +162,7 @@ let keeper_diagnostic_banner ~name (m : Model.t) : keeper_banner_row list =
                  | first :: _ as xs ->
                      Some
                        (Printf.sprintf "%s %d (%s: %s)"
-                          (say ~ko:"레인 실패" ~en:"Walk failures")
+                          (say ~ko:"실행 실패" ~en:"Walk failures")
                           (List.length xs) first.runtime_id first.summary)
                else None);
             ]
@@ -234,7 +234,7 @@ let keeper_diagnostic_banner ~name (m : Model.t) : keeper_banner_row list =
             | [] -> ""
           in
           Some
-            (Printf.sprintf "%s %d%s" (say ~ko:"대기 큐" ~en:"Waiting")
+            (Printf.sprintf "%s %d%s" (say ~ko:"대기열" ~en:"Waiting")
                inv.row_count head)
       | Some _ | None -> None
     in

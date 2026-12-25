@@ -160,26 +160,26 @@ let order_menu (settings : Wire_models.t) order =
       (if everybody_is_here || settings.keepers = [] then []
        else
          [
-           item ~ko:"모든 Keeper가 쓰기" ~en:"Use for every Keeper"
+           item ~ko:"모든 Keeper에 적용" ~en:"Apply to all Keepers"
              (Save (For_everybody order));
          ]);
       (if is settings.default_order then []
        else
          [
-           item ~ko:"따로 정하지 않은 Keeper가 쓰기"
-             ~en:"Make it the default"
+           item ~ko:"기본 순서로 지정"
+             ~en:"Set as default order"
              (Save (Set (Set_default { order })));
          ]);
       [
         (if is settings.spare_order then
-           item ~ko:"막혔을 때 쓰지 않기" ~en:"Stop using it as the spare"
+           item ~ko:"예비 순서 해제" ~en:"Clear spare order"
              (Save (Set (Set_spare { order = None })))
          else
-           item ~ko:"다른 순서가 막혔을 때 쓰기" ~en:"Use when another order fails"
+           item ~ko:"예비 순서로 지정" ~en:"Set as spare order"
              (Save (Set (Set_spare { order = Some order }))));
-        item ~ko:"이름 바꾸기" ~en:"Rename" (Write (Name_of_order order));
-        value settings ~ko:"컨텍스트" ~en:"Context" (Context_of_order order);
-        item ~ko:"지우기" ~en:"Remove" (Remove order);
+        item ~ko:"이름 변경" ~en:"Rename" (Write (Name_of_order order));
+        value settings ~ko:"컨텍스트 상한" ~en:"Context limit" (Context_of_order order);
+        item ~ko:"삭제" ~en:"Delete" (Remove order);
       ];
     ]
 
@@ -190,26 +190,26 @@ let job_menu (settings : Wire_models.t) (job : job) =
   (* With no model to go by, the server neither turns it on nor takes a limit. *)
   | No_steps, false, _ | No_steps, true, None -> []
   | No_steps, true, Some _ ->
-      [ length ~ko:"답 길이 정하기" ~en:"Set its answer length" ]
+      [ length ~ko:"출력 길이 설정" ~en:"Set max output length" ]
   (* One that needs a limit cannot be turned on before it has one. *)
   | (Own _ | Followed _), false, _ ->
       [
         item ~ko:"켜기" ~en:"Turn on" (turn true);
-        length ~ko:"답 길이" ~en:"Answer length";
+        length ~ko:"출력 길이" ~en:"Max output length";
       ]
   | (Own _ | Followed _), true, default ->
       let follow =
         match job.steps, default with
         | Own _, Some _ ->
             [
-              item ~ko:"기본 순서로 되돌리기" ~en:"Follow the default order"
+              item ~ko:"기본 순서로 되돌리기" ~en:"Follow default order"
                 (Save (Follow_default job.name));
             ]
         | (Own _ | Followed _ | No_steps), (Some _ | None) -> []
       in
       List.concat
         [
-          [ length ~ko:"답 길이" ~en:"Answer length" ];
+          [ length ~ko:"출력 길이" ~en:"Max output length" ];
           follow;
           (if job.required then [] else [ item ~ko:"끄기" ~en:"Turn off" (turn false) ]);
         ]
@@ -220,22 +220,22 @@ let account_menu settings (service : service) (account : account) =
     if service.undecided then []
     else if Option.is_some account.place then
       [
-        item ~ko:"평소에는 빼 두기" ~en:"Keep it aside"
+        item ~ko:"기본 순서에서 제외" ~en:"Exclude from default rotation"
           (Save (Keep_aside { service = service.name; account = name }));
       ]
     else
       [
         item
-          ~ko:(service.label ^ " 순서에 넣기")
-          ~en:(Printf.sprintf "Put in the %s order" service.label)
+          ~ko:(service.label ^ " 계정 순서에 포함")
+          ~en:(Printf.sprintf "Include in %s account order" service.label)
           (Save (Put_in_order { service = service.name; account = name }));
       ]
   in
   let turn enabled = Save (Set (Enable_account { account = name; enabled })) in
   placed
   @ [
-      item ~ko:"이름 바꾸기" ~en:"Rename" (Write (Label_of_account name));
-      value settings ~ko:"동시에 부르는 수" ~en:"Calls at once" (Calls_of_account name);
+      item ~ko:"이름 변경" ~en:"Rename" (Write (Label_of_account name));
+      value settings ~ko:"동시 호출 제한" ~en:"Concurrency limit" (Calls_of_account name);
       (if account.enabled then item ~ko:"끄기" ~en:"Turn off" (turn false)
        else item ~ko:"켜기" ~en:"Turn on" (turn true));
     ]
@@ -299,5 +299,5 @@ let lost settings panel =
   | Orders finder -> among order_name finder.chosen (orders settings finder)
   | Menu { row; chosen } -> (
       match menu settings row with
-      | [] -> Some (Say.make ~ko:"이제 없습니다." ~en:"It is gone.")
+      | [] -> Some (Say.make ~ko:"더 이상 존재하지 않습니다." ~en:"No longer available.")
       | _ :: _ as items -> among item_does chosen items)

@@ -1758,7 +1758,7 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
                   Model.with_toast ~now ~duration_s:Signals.interrupt_arm_window_s
                     ~level:Model.Toast_warning
                     (Say.make
-                       ~ko:"종료하려면 Ctrl+C 를 한 번 더 누르세요"
+                       ~ko:"종료하려면 Ctrl+C를 한 번 더 누르세요"
                        ~en:"Press Ctrl+C again to quit")
                     !model;
                 scheduler :=

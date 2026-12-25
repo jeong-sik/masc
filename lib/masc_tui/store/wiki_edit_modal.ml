@@ -25,7 +25,7 @@ let open_wiki_edit_modal_for_detail (d : Wire_wiki.wiki_page_detail) m =
         [
           {
             Model.key = "wiki_slug";
-            label = Say.make ~ko:"위키 슬러그" ~en:"Wiki slug";
+            label = Say.make ~ko:"Wiki 슬러그" ~en:"Wiki slug";
             value = d.slug;
             required = true;
             secret = false;

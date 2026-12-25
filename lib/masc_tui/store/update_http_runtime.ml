@@ -25,7 +25,7 @@ let runtime_accounts ~now
           (fun { settle_failed_read } ->
             (on_runtime (fun (x : Runtime_state.t) ->
                { x with usage_windows = settle_failed_read x.usage_windows })))
-        ~source:(Health.Source_runtime "usage") ~ko:"프로바이더 할당 조회"
+        ~source:(Health.Source_runtime "usage") ~ko:"제공자 한도 조회"
         ~en:"Provider usage fetch" err m
 
 let keeper_costs ~now
@@ -45,7 +45,7 @@ let keeper_costs ~now
           (fun { settle_failed_read } ->
             (on_runtime (fun (x : Runtime_state.t) ->
                { x with keeper_costs = settle_failed_read x.keeper_costs })))
-        ~source:(Health.Source_runtime "costs") ~ko:"키퍼 비용 조회"
+        ~source:(Health.Source_runtime "costs") ~ko:"Keeper 비용 조회"
         ~en:"Keeper costs fetch" err m
 
 let efficiency ~now
@@ -313,7 +313,7 @@ let gate_tool_events ~now
                      x with
                      gate_tool_events = settle_failed_read x.gate_tool_events;
                    })))
-            ~source:Health.Source_client_http ~ko:"게이트 도구 거부 지표 조회"
+            ~source:Health.Source_client_http ~ko:"게이트 도구 거절 지표 조회"
             ~en:"Gate tool events fetch" err m)
 
 let tool_quality ~now

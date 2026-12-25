@@ -1544,7 +1544,7 @@ let draw_world_stories ~grid ~(rect : Rect.t) ~theme ~lang ~bg ~(k : Knowledge_s
   let order = match k.world_order with
     | Knowledge_state.World_recent -> say lang ~ko:"최근 변화" ~en:"Latest changes"
     | World_changes -> say lang ~ko:"자주 바뀐 기억" ~en:"Frequently changed"
-    | World_contributors -> say lang ~ko:"현재 참여 키퍼순" ~en:"Most current participants" in
+    | World_contributors -> say lang ~ko:"현재 참여 Keeper순" ~en:"Most current participants" in
   notice (order ^ " [s] · [Enter] " ^ say lang ~ko:"기록 · [.] 관계" ~en:"Record · [.] Relations");
   let coverage = function
     | Observed.Failed {reason; _} -> notice reason

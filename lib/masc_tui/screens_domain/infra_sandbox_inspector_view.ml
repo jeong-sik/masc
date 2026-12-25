@@ -90,7 +90,7 @@ let draw_sandbox_inspector_body ~row ?(scroll = 0) ~(layout : Inspection.layout)
     let pad_x = H.pad_x ~bp inner in
     let bg = Color.of_rgb theme.surface_1 in
     (* Section 1: Elevated Identity Header Band (surface_2, full-bleed on inner) *)
-    let status = Sandbox.sandbox_status row in
+    let status = Sandbox.sandbox_status ~lang row in
     let right_status =
       let prefix = Option.fold ~none:"" ~some:(fun g -> Glyph.to_utf8 g ^ " ") status.glyph in
       prefix ^ status.state ^ " · " ^ status.tag
@@ -147,7 +147,7 @@ let draw_sandbox_inspector_body ~row ?(scroll = 0) ~(layout : Inspection.layout)
             (Say.resolve lang (Say.make ~ko:"호스트/VM" ~en:"Host/VM"))
             (Printf.sprintf "%s (%s)" g.guest_name g.backend)
       | Socket status ->
-          let sg, st, sl = Sandbox.sandbox_socket status in
+          let sg, st, sl = Sandbox.sandbox_socket ~lang status in
           let sock_detail =
             match status with
             | Wire_infra.Socket_present { path_basename = Some b }
@@ -394,12 +394,12 @@ let draw_sandbox_inspector_body ~row ?(scroll = 0) ~(layout : Inspection.layout)
                ~y:empty_box.y ~max_w:(Int.max 0 (empty_box.w - 2))
                ~style:(H.whisper_style ~theme ())
                (Say.resolve lang
-                  (Say.make ~ko:"이 키퍼의 기록이 없습니다"
+                  (Say.make ~ko:"이 Keeper의 기록이 없습니다"
                      ~en:"No retained records for this Keeper")));
           if rem_rows >= 2 then
             let empty_hint =
               if Model.is_zoomed_active model then
-                Say.make ~ko:"[e] 키퍼 설정 · [S] SSH 풀 · [p] 프로브"
+                Say.make ~ko:"[e] Keeper 설정 · [S] SSH 풀 · [p] 프로브"
                   ~en:"[e] Keeper Cfg · [S] SSH Pools · [p] Probe"
               else
                 Say.make ~ko:"[Enter/z] 확대 보기 · [e] 설정"
@@ -522,7 +522,7 @@ let draw_sandbox_inspector ?(scroll = 0) ~grid ~cache ~(rect : Rect.t)
       (fun _ ->
         Say.resolve lang
           (if zoomed then
-             Say.make ~ko:"[e] 키퍼 설정 · [o] 키퍼 · [S] SSH 풀 · [p] 프로브"
+             Say.make ~ko:"[e] Keeper 설정 · [o] Keeper · [S] SSH 풀 · [p] 프로브"
                ~en:"[e] Keeper Cfg · [o] Keeper · [S] SSH Pools · [p] Probe"
            else
              Say.make ~ko:"[Enter/z] 확대 · [e] 설정 · [p] 프로브"
@@ -543,7 +543,7 @@ let draw_sandbox_inspector ?(scroll = 0) ~grid ~cache ~(rect : Rect.t)
         | Infra_store.Target_keeper _, Observed.Value _ ->
             H.draw_empty_notice ~grid ~rect ~theme
               (Say.resolve lang
-                 (Say.make ~ko:"목록에 이 키퍼의 샌드박스가 없습니다"
+                 (Say.make ~ko:"목록에 이 Keeper의 샌드박스가 없습니다"
                     ~en:"No sandbox row for this Keeper"))
         | Infra_store.Browse_sandboxes, _
         | Infra_store.Target_keeper _,

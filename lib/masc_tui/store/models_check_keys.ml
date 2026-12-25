@@ -71,14 +71,14 @@ let once_more settings (check : Models_check.t) =
   | [] -> []
   | _ :: _ ->
       [
-        on "t" ~ko:"다시 불러 보기" ~en:"Try again"
+        on "t" ~ko:"다시 테스트" ~en:"Test again"
           (Models_store.try_out check.since check.about);
       ]
 
 let check store settings (check : Models_check.t) =
   let asks, closes =
     match check.progress with
-    | Asking -> ([], close ~ko:"그만 묻고 닫기" ~en:"Stop and close")
+    | Asking -> ([], close ~ko:"중단하고 닫기" ~en:"Stop and close")
     | Over | Broken _ -> (once_more settings check, close ~ko:"닫기" ~en:"Close")
   in
   List.concat
@@ -106,7 +106,7 @@ let disconnect ~account (cost : Models_panel.cost) =
   (* It opens by itself, so its key is one that nothing before it is answered with. *)
   | Steps { steps; cursor = _ } ->
       [
-        on "y" ~ko:"칸도 지우고 연결 끊기" ~en:"Disconnect and remove the steps"
+        on "y" ~ko:"단계도 제거하고 연결 끊기" ~en:"Disconnect and remove steps"
           (take_out ~with_steps:steps);
         keep;
       ]

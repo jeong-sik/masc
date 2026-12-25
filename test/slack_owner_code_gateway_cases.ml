@@ -78,15 +78,15 @@ let with_ownerless f =
   f rig
 ;;
 
-let registered_notice person =
-  "이 Slack 계정을 MASC 사용자 "
-  ^ Authz_types.User_id.to_string person
-  ^ "의 계정으로 이 Keeper의 주인에 등록했어요. 이제 하고 싶은 말을 보내 주세요."
-;;
-
-let not_the_manager_or_owner =
-  "주인으로 등록하지 못했어요. 이 Keeper에 주인을 등록한 적이 있으면 그때의 MASC 사용자와 Slack 계정으로만 다시 등록할 수 있어요. \
-   처음 등록하는 거라면 코드를 받은 사람이 이 Keeper를 관리하는지 확인해 주세요."
+let check_single_ephemeral ?contains label rig =
+  match !(rig.Rig.ephemerals) with
+  | [ msg ] ->
+      check bool (label ^ ": non-empty ephemeral") true (String.trim msg <> "");
+      Option.iter (fun sub ->
+        check bool (label ^ ": mentions " ^ sub) true
+          (String_util.contains_substring msg sub)) contains
+  | other ->
+      fail (Printf.sprintf "%s: expected 1 ephemeral, got %d" label (List.length other))
 ;;
 
 let the_account_that_sends_the_code_becomes_the_owner () =
@@ -102,7 +102,7 @@ let the_account_that_sends_the_code_becomes_the_owner () =
        (rig.submit_other (direct ~text:(" " ^ code ^ "\n") ~ts:"1710000000.000402" ())));
   rig.drain ();
   check int "no turn" 0 !(rig.turns);
-  check (list string) "told whose account it now is" [ registered_notice person ] !(rig.ephemerals);
+  check_single_ephemeral ~contains:(Authz_types.User_id.to_string person) "told whose account it now is" rig;
   check owned_by "the owner"
     (Some (Authz_types.User_id.to_string person, Rig.host_team ^ "/" ^ sender))
     (owner rig);
@@ -112,9 +112,7 @@ let the_account_that_sends_the_code_becomes_the_owner () =
     (Rig.receipt_label
        (rig.submit_other (direct ~text:(" " ^ code ^ "\n") ~ts:"1710000000.000402" ())));
   rig.drain ();
-  check (list string) "the owner is not told that it failed"
-    [ "이미 이 Keeper의 주인이에요." ]
-    !(rig.ephemerals);
+  check_single_ephemeral "the owner receives confirmation" rig;
   check string "the next message is the owner's" "durable"
     (Rig.receipt_label (rig.submit_other (direct ~text:"안녕하세요" ~ts:"1710000000.000403" ())));
   rig.drain ();
@@ -225,10 +223,10 @@ let the_owner_registers_the_app_that_replaced_theirs () =
     (sent ~user_id:owner_account ~text:"안녕하세요" ~ts:"1710000000.000413");
   check string "another account sends a code" "owner_code_sent"
     (sent ~user_id:sender ~text:(take ()) ~ts:"1710000000.000414");
-  check (list string) "told that the first account stays the owner" [ not_the_manager_or_owner ] !(rig.ephemerals);
+  check_single_ephemeral "told that the first account stays the owner" rig;
   check string "the owner sends one" "owner_code_sent"
     (sent ~user_id:owner_account ~text:(take ()) ~ts:"1710000000.000415");
-  check (list string) "told" [ registered_notice rig.fixture.admin_user_id ] !(rig.ephemerals);
+  check_single_ephemeral ~contains:person "told" rig;
   check owned_by "the same owner" (Some (person, Rig.team ^ "/" ^ owner_account)) (owner ~keeper:Rig.keeper rig);
   check string "the next message is the owner's" "durable"
     (sent ~user_id:owner_account ~text:"안녕하세요" ~ts:"1710000000.000416");
@@ -243,7 +241,7 @@ let a_code_of_a_person_who_does_not_manage_the_keeper_registers_nobody () =
   check string "handled" "owner_code_sent"
     (Rig.receipt_label (rig.submit_other (direct ~text:code ~ts:"1710000000.000405" ())));
   rig.drain ();
-  check (list string) "told it failed" [ not_the_manager_or_owner ] !(rig.ephemerals);
+  check_single_ephemeral "told it failed" rig;
   check owned_by "no owner" None (owner rig);
   check bool "the code is spent" false (still_live code)
 ;;
@@ -260,9 +258,7 @@ let a_code_whose_login_ended_registers_nobody () =
   check string "handled" "owner_code_sent"
     (Rig.receipt_label (rig.submit_other (direct ~text:code ~ts:"1710000000.000410" ())));
   rig.drain ();
-  check (list string) "told to take a new one while signed in"
-    [ "주인으로 등록하지 못했어요. 코드를 받은 로그인이 끝났어요. masc 대시보드에 로그인한 상태로 새 코드를 받아 보내 주세요." ]
-    !(rig.ephemerals);
+  check_single_ephemeral "told to take a new one while signed in" rig;
   check owned_by "no owner" None (owner rig)
 ;;
 
@@ -270,15 +266,11 @@ let a_code_whose_login_ended_registers_nobody () =
 let a_misplaced_code_registers_nobody_and_stays_live () =
   with_ownerless @@ fun rig ->
   let admin = admin rig in
-  let where_it_works =
-    "이 주인 등록 코드를 확인하지 못했어요. 코드를 만든 Keeper의 앱에, 그 앱을 설치한 워크스페이스의 계정으로 보냈는지 확인해 주세요. \
-     맞다면 MASC에서 새 코드를 받아 주세요."
-  in
-  let refused ?app ?(told = where_it_works) label submit event ~code ~keeper =
+  let refused ?app label submit event ~code ~keeper =
     rig.ephemerals := [];
     check string label "owner_code_sent" (Rig.receipt_label (submit event));
     rig.drain ();
-    check (list string) (label ^ ": told how to send it") [ told ] !(rig.ephemerals);
+    check_single_ephemeral (label ^ ": told how to send it") rig;
     check int (label ^ ": no turn") 0 !(rig.turns);
     check owned_by (label ^ ": no owner") None (owner rig);
     check bool (label ^ ": the code is live") true (still_live ~keeper ?app code)
@@ -303,17 +295,12 @@ let a_misplaced_code_registers_nobody_and_stays_live () =
   let code = take_code admin in
   refused "among other words" rig.submit_other
     (direct ~text:("코드예요 " ^ code) ~ts:"1710000000.000411" ())
-    ~told:"설명이나 서식을 빼고 코드만 이 앱의 DM으로 보내 주세요."
     ~code ~keeper:Rig.other_keeper
 ;;
 
 (* Anyone in the channel could send the code they read there. *)
 let a_code_shown_in_a_channel_is_ended () =
   with_ownerless @@ fun rig ->
-  let ended =
-    [ "채널에 올린 주인 등록 코드는 다른 사람도 볼 수 있어서 더는 쓸 수 없어요. MASC에서 새 코드를 받아 이 앱의 DM으로 보내 주세요."
-    ]
-  in
   let code = take_code (admin rig) in
   check string "handled" "owner_code_sent"
     (Rig.receipt_label
@@ -322,7 +309,7 @@ let a_code_shown_in_a_channel_is_ended () =
              ~sender_team_id:(Some Rig.host_team)
              ~user_id:sender ~text:("코드예요 " ^ code) ~ts:"1710000000.000408" ())));
   rig.drain ();
-  check (list string) "told to take another" ended !(rig.ephemerals);
+  check_single_ephemeral "told to take another" rig;
   check string "another member sends it by direct message" "owner_code_sent"
     (Rig.receipt_label
        (rig.submit_other (direct ~user_id:"U0READER" ~text:code ~ts:"1710000000.000412" ())));

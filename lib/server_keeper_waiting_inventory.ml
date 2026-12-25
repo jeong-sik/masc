@@ -292,7 +292,7 @@ let queue_payload_what ~quotes_patches : Keeper_event_queue.stimulus_payload -> 
   | Bootstrap -> "기동 직후 첫 턴"
   | Schedule_due wake ->
     Printf.sprintf
-      "예약 실행 시각 도래 · %s"
+      "예약 실행 예정 · %s"
       (match wake.title with
        | Some title -> title
        | None -> wake.schedule_id)
@@ -303,23 +303,23 @@ let queue_payload_what ~quotes_patches : Keeper_event_queue.stimulus_payload -> 
      | Hitl_rejected _ -> Printf.sprintf "운영자 거절됨 · %s" resolution.approval_id)
   | Ask_answered _ -> "질문 답변 도착"
   | Completion_authority_rejected rejection ->
-    Printf.sprintf "작업 %s 완료 증거 거절됨" rejection.car_task_id
+    Printf.sprintf "작업 %s 완료 증거 반려됨" rejection.car_task_id
   | Task_outcome outcome ->
     Printf.sprintf "작업 %s 증거 승인됨 (%s)" outcome.to_task_id outcome.to_verification_id
   | Task_cancelled cancellation ->
     Printf.sprintf
-      "%s가 작업 %s 취소"
+      "%s: 작업 %s 취소"
       cancellation.tc_cancelled_by
       cancellation.tc_task_id
-  | Workspace_message message -> Printf.sprintf "%s가 보낸 메시지" message.wmsg_from
+  | Workspace_message message -> Printf.sprintf "%s의 메시지" message.wmsg_from
   | Delegate_completed dc ->
     (match dc.dc_terminal with
      | Delegate_replied _ ->
-       Printf.sprintf "%s의 답 도착 · %s" dc.dc_keeper dc.dc_operation_id
+       Printf.sprintf "%s의 답변 도착 · %s" dc.dc_keeper dc.dc_operation_id
      | Delegate_no_reply ->
-       Printf.sprintf "%s가 답 없이 끝냄 · %s" dc.dc_keeper dc.dc_operation_id
+       Printf.sprintf "%s: 답변 없이 종료 · %s" dc.dc_keeper dc.dc_operation_id
      | Delegate_failed _ ->
-       Printf.sprintf "%s가 끝내지 못함 · %s" dc.dc_keeper dc.dc_operation_id)
+       Printf.sprintf "%s: 완료하지 못함 · %s" dc.dc_keeper dc.dc_operation_id)
   | Tool_result_ready _ -> "도구 결과 확인 예정"
   | Fork_completed c -> "분기 결과 도착 · " ^ c.fk_id
   (* This read is public and the sentence can quote what the check printed,
@@ -334,9 +334,9 @@ let queue_payload_what ~quotes_patches : Keeper_event_queue.stimulus_payload -> 
      | Composition_cancelled _ ->
        Printf.sprintf "%s 취소됨 · %s" cc.cc_tool cc.cc_request_id)
   | Patchbay_event event when quotes_patches ->
-    "패치베이 케이블 사건 · "
+    "Patchbay 이벤트 · "
     ^ Option.value event.pe_operator_summary ~default:event.pe_sentence
-  | Patchbay_event event -> "패치베이 케이블 사건 · " ^ event.pe_event_id
+  | Patchbay_event event -> "Patchbay 이벤트 · " ^ event.pe_event_id
 ;;
 
 let urgency_what_suffix : Keeper_event_queue.urgency -> string = function
@@ -1178,9 +1178,9 @@ let pending_confirm_observation_rows ~before ~after =
     | Pending_confirm_observation.Deadline_unavailable ->
         Some ("deadline_unavailable", "운영자 확인 기한 관측 불가", Wait_for_observation_recovery, false)
     | Pending_confirm_observation.Workspace_unobserved ->
-        Some ("workspace_unobserved", "이 작업공간의 운영자 확인을 관측하지 않음", Switch_to_workspace, true)
+        Some ("workspace_unobserved", "이 작업 공간의 운영자 확인을 관측하지 않음", Switch_to_workspace, true)
     | Pending_confirm_observation.Scope_unavailable ->
-        Some ("scope_unavailable", "운영자 확인의 작업공간 경로를 확인할 수 없음", Repair_workspace_path, true)
+        Some ("scope_unavailable", "운영자 확인의 작업 공간 경로를 확인할 수 없음", Repair_workspace_path, true)
   in
   match detail with
   | None -> [], false

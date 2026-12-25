@@ -8,10 +8,10 @@ let title settings { into; way } =
     | Again account -> Models_words.account_of settings account
   in
   match way, into with
-  | Key _, New _ -> Say.make ~ko:(whose.ko ^ " 키 넣기") ~en:(whose.en ^ " key")
+  | Key _, New _ -> Say.make ~ko:(whose.ko ^ " API 키 입력") ~en:(whose.en ^ " API key")
   | Key _, Again _ ->
-      Say.make ~ko:(whose.ko ^ " 계정의 키 바꾸기")
-        ~en:(Printf.sprintf "Replace the key of %s" whose.en)
+      Say.make ~ko:(whose.ko ^ " 계정 API 키 교체")
+        ~en:(Printf.sprintf "Replace API key for %s" whose.en)
   | (Command _ | Login _), New _ ->
       Say.make ~ko:(whose.ko ^ " 로그인") ~en:(Printf.sprintf "Sign in to %s" whose.en)
   | (Command _ | Login _), Again _ ->
@@ -23,80 +23,81 @@ let calm = Models_sentence.calm
 let about_login { id; address; code; failed; _ } =
   match failed, id with
   | Some says, _ -> [ { Models_sentence.urgent = true; says } ]
-  | None, None -> [ calm ~ko:"로그인을 여는 중입니다." ~en:"Opening the login." ]
+  | None, None -> [ calm ~ko:"로그인 화면을 여는 중입니다." ~en:"Opening sign-in." ]
   | None, Some _ -> (
       let page =
         match address with
         | None -> []
         | Some _ ->
             [
-              calm ~ko:"브라우저에 로그인 페이지를 열었습니다. 거기서 로그인하세요."
-                ~en:"The page to sign in on is open in your browser. Sign in there.";
+              calm ~ko:"브라우저에 로그인 페이지를 열었습니다. 브라우저에서 로그인하세요."
+                ~en:"The sign-in page is open in your browser. Sign in there.";
             ]
       in
       match code, address with
       | Some code, _ ->
           page
           @ [
-              calm ~ko:("그 페이지에 넣을 코드: " ^ code)
-                ~en:("The code that page asks for: " ^ code);
-              calm ~ko:"로그인을 마치기를 기다립니다. 여기에 적을 것은 없습니다."
-                ~en:"Waiting until you have signed in. There is nothing to write here.";
+              calm ~ko:("페이지에 입력할 코드: " ^ code)
+                ~en:("Verification code for that page: " ^ code);
+              calm ~ko:"로그인 완료를 기다리는 중입니다. 여기에 입력할 내용은 없습니다."
+                ~en:"Waiting for sign-in to complete. Nothing to enter here.";
             ]
       | None, Some _ ->
           page
           @ [
-              calm ~ko:"로그인을 마치기를 기다립니다. 코드를 받으면 아래에 붙여 넣으세요."
-                ~en:"Waiting until you have signed in. If you are given a code, paste it below.";
+              calm ~ko:"로그인 완료를 기다리는 중입니다. 코드를 받으면 아래에 붙여 넣으세요."
+                ~en:"Waiting for sign-in to complete. If you receive a code, paste it below.";
             ]
       | None, None ->
           [
-            calm ~ko:"로그인을 마치기를 기다립니다." ~en:"Waiting until you have signed in.";
+            calm ~ko:"로그인 완료를 기다리는 중입니다." ~en:"Waiting for sign-in to complete.";
           ])
 
 let about { way; into } =
   match way with
   | Key { attempt = Some _; _ } ->
-      [ calm ~ko:"키를 바꾸는 중입니다." ~en:"Replacing the key." ]
+      [ calm ~ko:"API 키를 교체하는 중입니다." ~en:"Replacing the API key." ]
   | Key { attempt = None; _ } ->
       let replaces =
         match into with
         | New _ -> []
         | Again _ ->
             [
-              calm ~ko:"지금 쓰는 키를 이 키로 바꿉니다."
-                ~en:"This key replaces the one the account uses now.";
+              calm ~ko:"현재 사용 중인 키를 이 키로 교체합니다."
+                ~en:"This key replaces the one the account currently uses.";
             ]
       in
       replaces
       @ [
-          calm ~ko:"MASC 서버가 파일에 보관합니다. 화면과 기록에는 남지 않습니다."
-            ~en:"The MASC server keeps it in a file. It is not shown or logged.";
+          calm ~ko:"MASC 서버가 파일에 보관합니다. 화면과 로그에는 표시되지 않습니다."
+            ~en:"The MASC server stores it in a file. It is not displayed or logged.";
         ]
   | Command _ ->
       [
         calm
-          ~ko:"MASC 서버가 도는 컴퓨터의 터미널에서 이 명령으로 로그인한 뒤 Enter를 누르세요."
+          ~ko:"MASC 서버가 실행 중인 컴퓨터의 터미널에서 이 명령으로 로그인한 뒤 Enter를 누르세요."
           ~en:
-            "Sign in with this command in a terminal on the computer MASC runs on, then press \
+            "Sign in with this command in a terminal on the machine running MASC, then press \
              Enter.";
       ]
   | Login login -> about_login login
 
 let page { way; _ } =
   match way with
-  | Key _ | Command _ -> Say.make ~ko:"키를 만드는 곳" ~en:"Keys are made at"
-  | Login _ -> Say.make ~ko:"로그인 페이지" ~en:"Sign in at"
+  | Key _ | Command _ -> Say.make ~ko:"키 발급 페이지" ~en:"API key page"
+  | Login _ -> Say.make ~ko:"로그인 페이지" ~en:"Sign-in page"
 
 let field_hint { way; _ } =
   match way with
   | Key { attempt = None; _ } ->
-      Some (Say.make ~ko:"키를 붙여 넣으세요" ~en:"Paste the key")
+      Some (Say.make ~ko:"API 키를 붙여 넣으세요" ~en:"Paste the API key")
   | Login { failed = None; id = Some _; code = None; address = Some _; _ } ->
       Some (Say.make ~ko:"코드를 여기에 붙여 넣으세요" ~en:"Paste the code here")
   | Login { failed = None; id = Some _; code = None; address = None; _ } ->
       Some
-        (Say.make ~ko:"아래에서 물으면 여기에 적으세요" ~en:"Write here what it asks for below")
+        (Say.make ~ko:"아래에서 요청하는 값을 여기에 입력하세요"
+           ~en:"Enter the value requested below")
   | Key { attempt = Some _; _ } | Command _ | Login { failed = Some _; _ }
   | Login { failed = None; id = None; _ }
   | Login { failed = None; id = Some _; code = Some _; _ } ->

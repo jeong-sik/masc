@@ -196,7 +196,7 @@ let active_focus_label m =
   | Some Nav.Incidents ->
       Say.make ~ko:"오버레이 · 이력" ~en:"OVERLAY · Incidents"
   | Some (Nav.Queue_context _) ->
-      Say.make ~ko:"오버레이 · 큐/컨텍스트" ~en:"OVERLAY · Queue/Ctx"
+      Say.make ~ko:"오버레이 · 대기열/컨텍스트" ~en:"OVERLAY · Queue/Ctx"
   | Some (Nav.Inline_action _) ->
       Say.make ~ko:"입력 모달" ~en:"MODAL"
   | Some Nav.Ask_answer -> (
@@ -249,7 +249,7 @@ let active_focus_label m =
                 | Model.Pulse_attention -> pane_prefix ~ko:"확인 대기" ~en:"Attention"
                 | Model.Pulse_companies -> pane_prefix ~ko:"조직" ~en:"Companies"
                 | Model.Pulse_goals -> pane_prefix ~ko:"목표" ~en:"Goals"
-                | Model.Pulse_world -> pane_prefix ~ko:"월드 펄스" ~en:"World")
+                | Model.Pulse_world -> pane_prefix ~ko:"월드 Pulse" ~en:"World")
             | Nav.Work -> (
                 let zoomed = Model.is_zoomed_active m in
                 match m.Model.work.active_tab with
@@ -297,10 +297,10 @@ let active_focus_label m =
                       pane_prefix ~ko:"작업 상세" ~en:"Task Detail"
                     else pane_prefix ~ko:"작업 목록" ~en:"Tasks"
                 | Nav.Work_schedules ->
-                    if zoomed then Say.make ~ko:"확대 · 일정 상세" ~en:"ZOOM · Schedule"
+                    if zoomed then Say.make ~ko:"확대 · 예약 상세" ~en:"ZOOM · Schedule"
                     else if m.Model.nav.Model.pane_index = 1 then
-                      pane_prefix ~ko:"일정 상세" ~en:"Schedule Detail"
-                    else pane_prefix ~ko:"예약 일정" ~en:"Schedules"
+                      pane_prefix ~ko:"예약 상세" ~en:"Schedule Detail"
+                    else pane_prefix ~ko:"예약" ~en:"Schedules"
                 | Nav.Work_inbox ->
                     if zoomed then Say.make ~ko:"확대 · 인스펙터" ~en:"ZOOM · Inspector"
                     else if m.Model.nav.Model.pane_index = 1 then
@@ -309,7 +309,7 @@ let active_focus_label m =
                 | Nav.Work_candle_scorecard ->
                     if m.Model.nav.Model.pane_index = 1 then
                       pane_prefix ~ko:"원장 이벤트" ~en:"Ledger Events"
-                    else pane_prefix ~ko:"키퍼 잔액" ~en:"Balances"
+                    else pane_prefix ~ko:"Keeper 잔액" ~en:"Balances"
                 | Nav.Work_harness ->
                     if zoomed then Say.make ~ko:"확대 · 하네스 상세" ~en:"ZOOM · Run Detail"
                     else if m.Model.nav.Model.pane_index = 1 then
@@ -322,12 +322,12 @@ let active_focus_label m =
                     if zoomed then Say.make ~ko:"확대 · 타래 보기" ~en:"ZOOM · Thread"
                     else if m.Model.nav.Model.pane_index = 1 then
                       pane_prefix ~ko:"타래 보기" ~en:"Thread"
-                    else pane_prefix ~ko:"보드" ~en:"Board"
+                    else pane_prefix ~ko:"Board" ~en:"Board"
                 | Nav.Knowledge_wiki ->
-                    if zoomed then Say.make ~ko:"확대 · 위키 보기" ~en:"ZOOM · Wiki View"
+                    if zoomed then Say.make ~ko:"확대 · Wiki 보기" ~en:"ZOOM · Wiki View"
                     else if m.Model.nav.Model.pane_index = 1 then
-                      pane_prefix ~ko:"위키 보기" ~en:"Wiki View"
-                    else pane_prefix ~ko:"위키 트리" ~en:"Wiki Tree"
+                      pane_prefix ~ko:"Wiki 보기" ~en:"Wiki View"
+                    else pane_prefix ~ko:"Wiki 트리" ~en:"Wiki Tree"
                 | Nav.Knowledge_artifacts ->
                     if zoomed then Say.make ~ko:"확대 · 산출물 상세" ~en:"ZOOM · Artifact"
                     else if m.Model.nav.Model.pane_index = 1 then
@@ -343,7 +343,7 @@ let active_focus_label m =
                 if Model.is_personal_keepers_mode m then
                   if m.Model.nav.Model.pane_index = 1 then
                     pane_prefix ~ko:"개인 대화" ~en:"Conversation"
-                  else pane_prefix ~ko:"개인 키퍼" ~en:"Personal Keepers"
+                  else pane_prefix ~ko:"개인 Keeper" ~en:"Personal Keepers"
                 else
                 let active_trace_section =
                   match Model.selected_keeper_name m with
@@ -426,7 +426,7 @@ let active_focus_label m =
                       | Nav.Keeper_config
                       | Nav.Keeper_identity )
                     , (Some _ | None) ) ->
-                      pane_prefix ~ko:"키퍼 프리뷰" ~en:"Preview"
+                      pane_prefix ~ko:"Keeper 프리뷰" ~en:"Preview"
                 else if m.Model.nav.Model.pane_index = 1 then
                   if Pane_layout.keeper_preview_has_inner_split m then
                     match (m.Model.fleet.keeper_dive_tab, active_trace_section) with
@@ -447,9 +447,9 @@ let active_focus_label m =
                         | Nav.Keeper_config
                         | Nav.Keeper_identity )
                       , (Some _ | None) ) ->
-                        pane_prefix ~ko:"키퍼 프리뷰" ~en:"Preview"
-                  else pane_prefix ~ko:"키퍼 프리뷰" ~en:"Preview"
-                else pane_prefix ~ko:"키퍼 목록" ~en:"Fleet"
+                        pane_prefix ~ko:"Keeper 프리뷰" ~en:"Preview"
+                  else pane_prefix ~ko:"Keeper 프리뷰" ~en:"Preview"
+                else pane_prefix ~ko:"Keeper 목록" ~en:"Fleet"
             | Nav.Runtime -> (
                 let zoomed = Model.is_zoomed_active m in
                 match m.Model.runtime.active_tab with
@@ -474,10 +474,10 @@ let active_focus_label m =
                         Say.make ~ko:"확대 · 패키지 미리보기" ~en:"ZOOM · Pkg Preview"
                       else if m.Model.nav.Model.pane_index = 1 then
                         pane_prefix ~ko:"패키지 미리보기" ~en:"Pkg Preview"
-                      else pane_prefix ~ko:"애드온 카탈로그" ~en:"Addon Catalog"
+                      else pane_prefix ~ko:"Add-on 카탈로그" ~en:"Add-on Catalog"
                     else if m.Model.nav.Model.pane_index = 1 then
                       pane_prefix ~ko:"브라우저·탭" ~en:"Browser"
-                    else pane_prefix ~ko:"애드온 레인" ~en:"Addons")
+                    else pane_prefix ~ko:"Add-on Lane" ~en:"Add-ons")
             | Nav.Infra -> (
                 let zoomed = Model.is_zoomed_active m in
                 match m.Model.infra.active_tab with

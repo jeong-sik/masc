@@ -844,7 +844,7 @@ let test_zai_quota_limit () =
 let test_kimi_coding_usages () =
   check (list string) "windows; usages.*.used_ratio is not read"
     [ "limit=- five_hour fraction 0.2 resets=1790262616 role=gates"
-    ; "limit=- label \"usage (provider resetTime)\" fraction 0.15 resets=1790763016 role=gates"
+    ; "limit=- label \"usage (provider reset time)\" fraction 0.15 resets=1790763016 role=gates"
     ]
     (decoded_windows Usage.decode_kimi_coding_usages ~source:"kimi_coding.usages"
        kimi_coding_usages_response);
@@ -870,7 +870,7 @@ let test_kimi_coding_usages () =
        {|{"limits":[],"usage":{"limit":"10","used":"11"}}|});
   check (list string) "a count left out is read from the other one"
     [ "limit=- five_hour fraction 0 resets=1789952947 role=gates"
-    ; "limit=- label \"usage (provider resetTime)\" fraction 1 resets=1790215747 role=gates"
+    ; "limit=- label \"usage (provider reset time)\" fraction 1 resets=1790215747 role=gates"
     ]
     (decoded_windows Usage.decode_kimi_coding_usages ~source:"kimi_coding.usages"
        kimi_coding_usages_zero_counts_left_out);
@@ -968,14 +968,14 @@ let test_kimi_booster_wallet () =
     (has_booster_warn before_omitted);
   let before_contradiction = latest_seq () in
   check (list string) "missing amount with positive amountLeft warns and keeps plan window"
-    [ "limit=- label \"usage (provider resetTime)\" fraction 0.15 resets=1790763016 role=gates" ]
+    [ "limit=- label \"usage (provider reset time)\" fraction 0.15 resets=1790763016 role=gates" ]
     (decoded_windows Usage.decode_kimi_coding_usages ~source:"kimi_coding.usages"
        {|{"limits":[],"usage":{"limit":"100","used":"15","remaining":"85","resetTime":"2026-09-30T10:10:16.485718Z"},"booster_wallet":{"balance":{"type":"BOOSTER","amountLeft":"100","unit":"UNIT_CURRENCY"}}}|});
   check bool "warning logged when amountLeft is positive but amount is missing" true
     (has_booster_warn before_contradiction);
   let before_zero_contradiction = latest_seq () in
   check (list string) "zero amount with positive amountLeft warns and keeps plan window"
-    [ "limit=- label \"usage (provider resetTime)\" fraction 0.15 resets=1790763016 role=gates" ]
+    [ "limit=- label \"usage (provider reset time)\" fraction 0.15 resets=1790763016 role=gates" ]
     (decoded_windows Usage.decode_kimi_coding_usages ~source:"kimi_coding.usages"
        {|{"limits":[],"usage":{"limit":"100","used":"15","remaining":"85","resetTime":"2026-09-30T10:10:16.485718Z"},"booster_wallet":{"balance":{"type":"BOOSTER","amount":"0","amountLeft":"100","unit":"UNIT_CURRENCY"}}}|});
   check bool "warning logged when amountLeft is positive but amount is zero" true
@@ -983,7 +983,7 @@ let test_kimi_booster_wallet () =
   List.iter
     (fun (name, wallet) ->
       check (list string) name
-        [ "limit=- label \"usage (provider resetTime)\" fraction 0.15 resets=1790763016 role=gates" ]
+        [ "limit=- label \"usage (provider reset time)\" fraction 0.15 resets=1790763016 role=gates" ]
         (decoded_windows Usage.decode_kimi_coding_usages ~source:"kimi_coding.usages"
            (Printf.sprintf
               {|{"limits":[],"usage":{"limit":"100","used":"15","remaining":"85","resetTime":"2026-09-30T10:10:16.485718Z"},"booster_wallet":%s}|}

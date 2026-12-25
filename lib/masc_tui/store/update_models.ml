@@ -186,7 +186,7 @@ let told ~now ~attempt (news : Msg.models_news) (m : Model.t) =
       let may_be_asked =
         match result with Ok () -> true | Error err -> may_be_done err
       in
-      take ~now ~ko:"모델 불러 보기" ~en:"Asking models for an answer"
+      take ~now ~ko:"모델 연결 테스트" ~en:"Testing model connections"
         (Models_joining.check_ended ~attempt ~may_be_asked)
         result m
 

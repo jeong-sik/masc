@@ -86,8 +86,8 @@ let render_help_overlay grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     let lang = model.lang in
     let title =
       Say.resolve lang
-        (Say.make ~ko:"? · 동적 단축키 도움말 (SSOT)"
-           ~en:"? · Dynamic SSOT Keymap Help")
+        (Say.make ~ko:"? · 단축키 도움말"
+           ~en:"? · Keymap Help")
     in
     let inner =
       Card.draw ~cache grid ~rect:modal_r ~theme

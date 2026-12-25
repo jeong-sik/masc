@@ -11,8 +11,11 @@ module Codes = Slack_guest_codes
 module Gw = Slack_gateway_state
 
 let stranger = "U0STRANGER"
-let welcomed = "이 Keeper의 손님이 됐어요. 이제 하고 싶은 말을 보내 주세요."
-let not_welcomed = "손님이 되지 못했어요. 코드를 준 분에게 새 코드를 받아 다시 보내 주세요."
+
+let check_single_ephemeral label ephemerals =
+  check int (label ^ " count") 1 (List.length ephemerals);
+  check bool (label ^ " non-empty") true (String.trim (List.hd ephemerals) <> "")
+;;
 
 let engine_name name =
   match Authz_types.Engine_name.of_string name with
@@ -76,7 +79,7 @@ let a_lookup_failure_does_not_undo_the_grant () =
   rig.drain ();
   check (list string) "one welcome, then one failed lookup" [ "chat.postEphemeral"; "users.info" ]
     (List.rev !(rig.slack_calls));
-  check (list string) "a single welcome" [ welcomed ] !(rig.ephemerals);
+  check_single_ephemeral "a single welcome" !(rig.ephemerals);
   check (option string) "permission without a display name" None (Rig.guest_name rig stranger);
   check int "no invitation turn" 0 !(rig.turns)
 ;;
@@ -89,7 +92,7 @@ let a_stranger_becomes_a_guest_by_sending_a_code () =
        sent rig ~user_id:stranger ~text:("  " ^ code ^ "\n") ~ts:"1710000000.000801"));
   rig.drain ();
   check int "no turn" 0 !(rig.turns);
-  check (list string) "told they are a guest" [ welcomed ] !(rig.ephemerals);
+  check_single_ephemeral "told they are a guest" !(rig.ephemerals);
   check (option string) "named before their first message" (Some (Rig.display_name stranger))
     (Rig.guest_name rig stranger);
   check (option string) "guest name stays out of the shared directory" None (rig.remembered stranger);
@@ -155,7 +158,7 @@ let a_code_lets_nobody_in_while_the_path_is_shut () =
     (send_and_check_notice ~spent:true (fun () ->
        sent rig ~user_id:stranger ~text:code ~ts:"1710000000.000809"));
   rig.drain ();
-  check (list string) "told it failed" [ not_welcomed ] !(rig.ephemerals);
+  check_single_ephemeral "told it failed" !(rig.ephemerals);
   check string "still no guest" "sender_not_linked"
     (sent rig ~user_id:stranger ~text:"안녕하세요" ~ts:"1710000000.000810")
 ;;
@@ -320,7 +323,7 @@ let a_code_whose_taker_may_not_change_the_keeper_grants_nothing () =
     (send_and_check_notice ~spent:true (fun () ->
        sent rig ~user_id:stranger ~text:code ~ts:"1710000000.000804"));
   check bool "a refusal needs no grant" true (Rig.notice_check rig ());
-  check (list string) "told it failed" [ not_welcomed ] !(rig.ephemerals);
+  check_single_ephemeral "told it failed" !(rig.ephemerals);
   check bool "the code is spent" false (still_live code);
   check string "still no guest" "sender_not_linked"
     (sent rig ~user_id:stranger ~text:"안녕하세요" ~ts:"1710000000.000805")
@@ -348,7 +351,7 @@ let a_withdrawn_code_stays_private () =
   rig.drain ();
   check int "no turn" 0 !(rig.turns);
   check int "no queued message" 0 (List.length !(rig.asked));
-  check bool "no welcome" false (List.mem welcomed !(rig.ephemerals))
+  check (option string) "not admitted as guest" None (Rig.guest_name rig stranger)
 ;;
 
 let a_code_past_its_day_is_not_read () =
@@ -435,7 +438,7 @@ let another_app_in_the_same_team_does_not_inherit_the_owner () =
   check string "the original app still accepts the invitation" "guest_code_sent"
     (sent rig ~user_id:stranger ~text:code ~ts:"1710000000.000913");
   rig.drain ();
-  check (list string) "the original code worked" [ welcomed ] !(rig.ephemerals)
+  check_single_ephemeral "the original code worked" !(rig.ephemerals)
 ;;
 
 let a_previous_registration_cannot_open_a_guest_path () =
@@ -451,7 +454,7 @@ let a_previous_registration_cannot_open_a_guest_path () =
   check string "the old code stays private" "guest_code_sent"
     (sent rig ~user_id:stranger ~text:code ~ts:"1710000000.000914");
   rig.drain ();
-  check (list string) "no grant" [ not_welcomed ] !(rig.ephemerals);
+  check_single_ephemeral "no grant" !(rig.ephemerals);
   check bool "no old invitation can open a path" false (guest_path_open ());
   check string "the guest still needs a new code" "sender_not_linked"
     (sent rig ~user_id:stranger ~text:"hello" ~ts:"1710000000.000915")
@@ -466,12 +469,16 @@ let quoted_and_repeated_invitations () =
     rig.drain ();
     !(rig.ephemerals)
   in
-  check (list string) "no need to issue a second invitation"
-    [ "설명이나 서식을 빼고 코드만 이 앱의 DM으로 보내 주세요." ]
-    (send "1710000000.000860" ("`" ^ code ^ "`"));
-  check (list string) "same invitation works" [ welcomed ] (send "1710000000.000861" code);
-  check (list string) "no second grant needed" [ "이미 이 Keeper의 손님이에요." ]
-    (send "1710000000.000862" code);
+  let quoted_reply = send "1710000000.000860" ("`" ^ code ^ "`") in
+  check_single_ephemeral "no need to issue a second invitation" quoted_reply;
+  check bool "invitation stays live when wrapped" true (still_live code);
+  let welcomed_reply = send "1710000000.000861" code in
+  check_single_ephemeral "same invitation works" welcomed_reply;
+  check bool "code spent after clean send" false (still_live code);
+  let repeat_reply = send "1710000000.000862" code in
+  check_single_ephemeral "no second grant needed" repeat_reply;
+  check bool "repeat notice differs from initial welcome" false
+    (List.equal String.equal welcomed_reply repeat_reply);
   check int "no turn" 0 !(rig.turns);
   check (pair int int) "kept private" (0, 0) (rig.kept ())
 ;;

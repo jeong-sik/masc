@@ -43,62 +43,63 @@ let now settings = function
 (* {1 Words} *)
 
 let title settings = function
-  | Name_of_new_order -> Say.make ~ko:"새 순서의 이름" ~en:"Name of the new order"
+  | Name_of_new_order -> Say.make ~ko:"새 순서 이름" ~en:"New order name"
   | Name_of_order order ->
       Say.make
-        ~ko:(Printf.sprintf "「%s」 순서의 새 이름" order)
-        ~en:(Printf.sprintf "New name of “%s”" order)
+        ~ko:(Printf.sprintf "「%s」 순서 새 이름" order)
+        ~en:(Printf.sprintf "Rename “%s”" order)
   | Context_of_order order ->
       Say.make
-        ~ko:(Printf.sprintf "「%s」 순서의 컨텍스트" order)
-        ~en:(Printf.sprintf "Context of “%s”" order)
+        ~ko:(Printf.sprintf "「%s」 순서 컨텍스트 상한" order)
+        ~en:(Printf.sprintf "Context limit for “%s”" order)
   | Context_of_every_order ->
       Say.make ~ko:"기본 컨텍스트 상한" ~en:"Default context limit"
   | Label_of_account account ->
       let account = Models_words.account settings account in
       Say.make
-        ~ko:(Printf.sprintf "「%s」 계정의 새 이름" account)
-        ~en:(Printf.sprintf "New name of “%s”" account)
+        ~ko:(Printf.sprintf "「%s」 계정 새 이름" account)
+        ~en:(Printf.sprintf "Rename “%s”" account)
   | Calls_of_account account ->
       let account = Models_words.account settings account in
       Say.make
-        ~ko:(Printf.sprintf "「%s」 계정이 동시에 부르는 수" account)
-        ~en:(Printf.sprintf "Calls “%s” takes at once" account)
+        ~ko:(Printf.sprintf "「%s」 계정 동시 호출 제한" account)
+        ~en:(Printf.sprintf "Concurrency limit for “%s”" account)
   | Answer_of_job job ->
       let job = Models_words.owner (In_job job) in
-      Say.make ~ko:(job.ko ^ "의 답 길이")
-        ~en:(Printf.sprintf "Answer length of %s" job.en)
+      Say.make ~ko:(job.ko ^ " 출력 길이")
+        ~en:(Printf.sprintf "Max output length for %s" job.en)
 
-let context = Say.make ~ko:"컨텍스트는 모델이 한 번에 읽는 양입니다."
-    ~en:"The context is how much a model reads at once."
+let context =
+  Say.make ~ko:"컨텍스트는 모델이 한 번에 읽을 수 있는 토큰 양입니다."
+    ~en:"Context is how many tokens a model can read at once."
 
 let note (settings : Wire_models.t) = function
   | Name_of_new_order when settings.orders = [] ->
       let name = Models_edit.first_order in
       Some
         (Say.make
-           ~ko:(Printf.sprintf "비우면 이름은 「%s」 입니다." name)
-           ~en:(Printf.sprintf "Left empty, it is called “%s”." name))
+           ~ko:(Printf.sprintf "비워 두면 이름은 「%s」입니다." name)
+           ~en:(Printf.sprintf "If left empty, it will be named “%s”." name))
   | Name_of_new_order ->
       Some
-        (Say.make ~ko:"비우면 첫 모델의 이름을 씁니다."
-           ~en:"Left empty, it takes the name of its first model.")
+        (Say.make ~ko:"비워 두면 첫 모델의 이름을 사용합니다."
+           ~en:"If left empty, it uses the name of the first model.")
   | Name_of_order _ | Label_of_account _ -> None
   | Context_of_order _ ->
       Some
         (Say.concat ~sep:" "
            [
              context;
-             Say.make ~ko:"비우면 기본 상한을 따릅니다."
-               ~en:"Left empty, it goes by the default context limit.";
+             Say.make ~ko:"비워 두면 기본 상한을 따릅니다."
+               ~en:"If left empty, it uses the default context limit.";
            ])
   | Context_of_every_order ->
       Some
         (Say.concat ~sep:" "
            [
              context;
-             Say.make ~ko:"비우면 모델마다 받을 수 있는 만큼 씁니다."
-               ~en:"Left empty, each model uses what it takes.";
+             Say.make ~ko:"비워 두면 각 모델의 최대 컨텍스트를 사용합니다."
+               ~en:"If left empty, each model uses its full context limit.";
            ])
   | Calls_of_account name -> (
       match Models_words.account_named settings name with
@@ -106,27 +107,28 @@ let note (settings : Wire_models.t) = function
           Some
             (Say.make
                ~ko:
-                 "내부 작업이 이 계정으로 동시에 부르는 수입니다. Keeper의 답은 세지 않습니다. 비우면 내부 작업은 이 계정을 부르지 않습니다."
+                 "내부 작업이 이 계정으로 동시에 보낼 수 있는 요청 수입니다. Keeper 응답은 \
+                  포함되지 않습니다. 비워 두면 내부 작업은 이 계정을 사용하지 않습니다."
                ~en:
-                 "How many calls internal jobs make on it at once. The answers of your \
-                  Keepers are not counted. Left empty, internal jobs do not call it.")
+                 "Maximum concurrent requests internal jobs can send to this account. Keeper \
+                  turns are not counted. If left empty, internal jobs will not use this account.")
       | Some ({ kind = Api; _ }, _) | None ->
           Some
-            (Say.make ~ko:"이 계정으로 동시에 보내는 요청 수입니다. 비우면 수를 정하지 않습니다."
-               ~en:"How many requests go out on it at once. Left empty, there is no limit."))
+            (Say.make ~ko:"이 계정으로 동시에 보낼 수 있는 최대 요청 수입니다. 비워 두면 제한을 두지 않습니다."
+               ~en:"Maximum concurrent requests for this account. Leave empty for no limit."))
   | Answer_of_job name ->
       let how =
         match answer_limit settings name with
-        | None -> Say.make ~ko:"8k처럼 적으세요." ~en:"Write it like 8k."
+        | None -> Say.make ~ko:"8k처럼 입력하세요." ~en:"Enter a value such as 8k."
         | Some _ ->
-            Say.make ~ko:"비우면 모델에 맡깁니다. 답 길이가 꼭 있어야 하는 작업도 있습니다."
-              ~en:"Left empty, the model decides. Some jobs cannot go without one."
+            Say.make ~ko:"비워 두면 모델 기본값을 따릅니다. 출력 길이 설정이 필수인 작업도 있습니다."
+              ~en:"If left empty, the model default is used. Some jobs require an explicit limit."
       in
       Some
         (Say.concat ~sep:" "
            [
-             Say.make ~ko:"한 번 부를 때 받는 가장 긴 답입니다. 토큰으로 셉니다."
-               ~en:"The longest answer one call may give, in tokens.";
+             Say.make ~ko:"한 번 호출할 때 허용하는 최대 출력 길이입니다. 토큰 단위로 입력합니다."
+               ~en:"Maximum output length per call, in tokens.";
              how;
            ])
 
@@ -139,7 +141,7 @@ type reading =
   | Unreadable of Say.t
 
 let name_taken =
-  Say.make ~ko:"이미 있는 이름입니다." ~en:"There is already an order with this name."
+  Say.make ~ko:"이미 사용 중인 이름입니다." ~en:"An order with this name already exists."
 
 let read_order_name settings text keep =
   match String.trim text with
@@ -154,8 +156,8 @@ let read_context ~now text change =
   | _, Some count -> if now = Some count then Same else Change (change (Some count))
   | _, None ->
       Unreadable
-        (Say.make ~ko:"200k, 1M, 262144 처럼 적어 주세요."
-           ~en:"Write it like 200k, 1M or 262144.")
+        (Say.make ~ko:"200k, 1M, 262144처럼 입력해 주세요."
+           ~en:"Enter a value such as 200k, 1M, or 262144.")
 
 let read settings value ~opened_with text =
   match value with
@@ -190,7 +192,7 @@ let read settings value ~opened_with text =
       | _, Some calls when calls > 0 -> limit (Some calls)
       | _, (Some _ | None) ->
           Unreadable
-            (Say.make ~ko:"1 이상인 수를 적어 주세요." ~en:"Write a whole number from 1 up."))
+            (Say.make ~ko:"1 이상의 정수를 입력해 주세요." ~en:"Enter a whole number of 1 or greater."))
   | Answer_of_job job -> (
       let limit max_output_tokens =
         Change (Set (Limit_job { job; max_output_tokens }))
@@ -201,4 +203,4 @@ let read settings value ~opened_with text =
       | _, (Some _ as count) -> limit count
       | _, None ->
           Unreadable
-            (Say.make ~ko:"8k, 16000 처럼 적어 주세요." ~en:"Write it like 8k or 16000."))
+            (Say.make ~ko:"8k, 16000처럼 입력해 주세요." ~en:"Enter a value such as 8k or 16000."))

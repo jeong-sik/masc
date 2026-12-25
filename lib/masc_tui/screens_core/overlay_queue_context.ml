@@ -44,8 +44,8 @@ let context_gauge_reading (k : Wire_keepers_roster.keeper_summary) =
                      turn)
             | None ->
                 Say.make
-                  ~ko:(Printf.sprintf "%s tok · 창 크기 미보고%s" tok turn)
-                  ~en:(Printf.sprintf "%s tok · window unreported%s" tok turn))
+                  ~ko:(Printf.sprintf "%s tok · 컨텍스트 크기 미보고%s" tok turn)
+                  ~en:(Printf.sprintf "%s tok · context size unreported%s" tok turn))
         | Wire_keepers_roster.Context_not_measured { reason; _ } ->
             Fleet_live_state.context_unavailable_label reason
       in
@@ -81,7 +81,7 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     let title =
       Say.resolve lang
         (Say.make
-           ~ko:(Printf.sprintf "@%s 대기열 · 컨텍스트 · 일정" display_keeper)
+           ~ko:(Printf.sprintf "@%s 대기열 · 컨텍스트 · 예약" display_keeper)
            ~en:(Printf.sprintf "@%s Queue, Context & Schedules" display_keeper))
     in
     let inner =
@@ -128,13 +128,13 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             match t with
             | Nav.Drawer_queue ->
                 Say.resolve lang
-                  (Say.make ~ko:"작업 · 큐" ~en:"Work & Queue")
+                  (Say.make ~ko:"작업 · 대기열" ~en:"Work & Queue")
             | Nav.Drawer_context ->
                 Say.resolve lang
                   (Say.make ~ko:"컨텍스트 · 캐시" ~en:"Context Window & Cache")
             | Nav.Drawer_schedules ->
                 Say.resolve lang
-                  (Say.make ~ko:"일정" ~en:"Schedules")
+                  (Say.make ~ko:"예약" ~en:"Schedules")
           in
           let is_act = Nav.equal_queue_context_tab t active_tab in
           if is_act then begin
@@ -269,7 +269,7 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                  push crit_st (Say.resolve lang label ^ " · " ^ reason)
              | Observed.Loading _ | Observed.Unreported | Observed.Absent ->
                  let label = if Option.is_none (Model.target_keeper model) then
-                     Say.make ~ko:"키퍼를 선택하세요" ~en:"Select a Keeper"
+                     Say.make ~ko:"Keeper를 선택하세요" ~en:"Select a Keeper"
                    else Say.make ~ko:"서버 대기열 조회 중…" ~en:"Reading server queue…" in
                  push whisper_st (Say.resolve lang label));
             let run_next = Chat_submit.queue_run_next_target model in
@@ -300,7 +300,7 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                        | Drafts.Mode_direct ->
                            Say.make ~ko:"[직접]" ~en:"[Direct]"
                        | Drafts.Mode_steer ->
-                           Say.make ~ko:"[조향]" ~en:"[Steer]"
+                           Say.make ~ko:"[방향 수정]" ~en:"[Steer]"
                        | Drafts.Mode_follow_up ->
                            Say.make ~ko:"[후속]" ~en:"[FollowUp]")
                   in
@@ -353,8 +353,8 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
               push whisper_st
                 (Say.resolve lang
                    (Say.make
-                      ~ko:(Printf.sprintf "  다른 키퍼 초안 %d건 보존 중" others)
-                      ~en:(Printf.sprintf "  %d other keeper draft(s) preserved"
+                      ~ko:(Printf.sprintf "  다른 Keeper 초안 %d건 보존 중" others)
+                      ~en:(Printf.sprintf "  %d other Keeper draft(s) preserved"
                              others)));
             let rows = List.rev !rows_acc in
             let max_skip = Int.max 0 (List.length rows - Int.max 1 body_r.h) in
@@ -782,7 +782,7 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                          ~en:(Printf.sprintf "Next: %s (no candidates)" lane_id)
                    | Wire_turn_forecast.Walk_refused reason, _ ->
                        say
-                         ~ko:("다음 요청 거부: " ^ reason)
+                         ~ko:("다음 요청 거절: " ^ reason)
                          ~en:("Next refused: " ^ reason)
                  in
                  put_body_line ~style:struct_st next_s
@@ -931,18 +931,18 @@ let render_queue_context_drawer grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                 | Observed.Loading _ ->
                     ( whisper_st
                     , Say.resolve lang
-                        (Say.make ~ko:"예약 일정 불러오는 중…"
+                        (Say.make ~ko:"예약 불러오는 중…"
                            ~en:"Loading schedules…") )
                 | Observed.Failed { reason; _ } ->
                     ( crit_st
                     , Say.resolve lang
                         (Say.make
-                           ~ko:("예약 일정 조회 실패: " ^ reason)
+                           ~ko:("예약 조회 실패: " ^ reason)
                            ~en:("Schedules fetch failed: " ^ reason)) )
                 | Observed.Value _ | Observed.Absent | Observed.Unreported ->
                     ( whisper_st
                     , Say.resolve lang
-                        (Say.make ~ko:"등록된 예약 일정이 없습니다."
+                        (Say.make ~ko:"등록된 예약이 없습니다."
                            ~en:"No schedules registered.") )
               in
               ignore

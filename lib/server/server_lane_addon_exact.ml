@@ -300,7 +300,7 @@ let call ~before_dispatch ~after_failed_call ~cli_runner ~base_path ~slots ~size
       match Receipt.of_walk ~callback_error_to_string:Fun.id ~rejection_to_string:Fun.id
               ~declared:slots ~excluded:skipped result with
       | Ok receipt -> receipt
-      | Error detail -> invalid_arg ("invalid original Addon walk: " ^ detail)
+      | Error detail -> invalid_arg ("invalid original Add-on walk: " ^ detail)
     in
     let outcome =
       match result with

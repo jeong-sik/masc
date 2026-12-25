@@ -48,7 +48,7 @@ let render_left_pane ~model ~cache ~(rect : Rect.t) ~(theme : Theme.t) grid =
   let pk = model.Model.personal_keepers in
   let keepers = Personal_keepers_store.keepers_list pk in
   let title =
-    Say.resolve lang (Say.make ~ko:"개인 키퍼" ~en:"Personal Keepers")
+    Say.resolve lang (Say.make ~ko:"개인 Keeper" ~en:"Personal Keepers")
   in
   let badge =
     match pk.own_keeper_forbidden with
@@ -138,13 +138,13 @@ let render_left_pane ~model ~cache ~(rect : Rect.t) ~(theme : Theme.t) grid =
           ignore
             (put_clipped grid ~clip ~x:cx ~y:!y ~style:whisper_st
                (Say.resolve lang
-                  (Say.make ~ko:"개인 키퍼 불러오는 중..."
-                     ~en:"Personal keepers: loading...")));
+                  (Say.make ~ko:"개인 Keeper 불러오는 중..."
+                     ~en:"Personal Keepers: loading...")));
           next_line ()
       | Observed.Failed { reason; _ } ->
           ignore
             (put_clipped grid ~clip ~x:cx ~y:!y ~style:warn_st
-               (tr ~lang ~ko:"키퍼 조회 오류: " ~en:"Keepers error: "
+               (tr ~lang ~ko:"Keeper 조회 실패: " ~en:"Keepers error: "
                 ^ scrub_single reason));
           next_line ()
       | Observed.Unreported | Observed.Absent ->
@@ -158,8 +158,8 @@ let render_left_pane ~model ~cache ~(rect : Rect.t) ~(theme : Theme.t) grid =
           ignore
             (put_clipped grid ~clip ~x:cx ~y:!y ~style:whisper_st
                (Say.resolve lang
-                  (Say.make ~ko:"개인 키퍼 없음 — [n]을 눌러 생성하세요"
-                     ~en:"No personal keepers yet — press [n] to create one")));
+                  (Say.make ~ko:"개인 Keeper 없음 — [n]을 눌러 생성하세요"
+                     ~en:"No personal Keepers yet — press [n] to create one")));
           next_line ()
       | Observed.Value { data = rows; _ } ->
           let sel_idx = pk.selected_keeper_idx in
@@ -263,7 +263,7 @@ let render_left_pane ~model ~cache ~(rect : Rect.t) ~(theme : Theme.t) grid =
       let fclip = Rect.make ~x:cx ~y:fy ~w:cw ~h:1 in
       let bar =
         Say.resolve lang
-          (Say.make ~ko:"[n] 키퍼 생성  [a] 모델 연결  [r] 새로고침"
+          (Say.make ~ko:"[n] Keeper 생성  [a] 모델 연결  [r] 새로고침"
              ~en:"[n] Create  [a] Assign  [r] Refresh")
       in
       ignore (put_clipped grid ~clip:fclip ~x:cx ~y:fy ~style:acc_st bar)
@@ -300,7 +300,7 @@ let build_transcript_lines ~width ~lang ~theme ~bg
                   ~en:"No conversation started — press [s] to send a turn"
               else
                 Say.make
-                  ~ko:"활성 대화가 없습니다 — [ / ] 로 이전 대화를 열거나 [s]로 새 대화를 시작하세요"
+                  ~ko:"활성 대화가 없습니다 — [ / ]로 이전 대화를 열거나 [s]로 새 대화를 시작하세요"
                   ~en:"No active conversation — press [ or ] to view history, or [s] to start a new turn"
         in
         push whisper_st (Say.resolve lang empty_msg)
@@ -316,7 +316,7 @@ let build_transcript_lines ~width ~lang ~theme ~bg
                   (wrap_prefixed ~width
                      ~prefix:
                        (tr ~lang
-                          ~ko:(Printf.sprintf "키퍼 (%s): " model)
+                          ~ko:(Printf.sprintf "Keeper (%s): " model)
                           ~en:(Printf.sprintf "Keeper (%s): " model))
                      ~cont_prefix:"  " text)
             | Wire_personal_keepers.Turn_failed
@@ -436,8 +436,8 @@ let render_right_pane ~model ~cache ~(rect : Rect.t) ~(theme : Theme.t) grid =
             (put_clipped grid ~clip ~x:cx ~y:!y ~style:whisper_st
                (Say.resolve lang
                   (Say.make
-                     ~ko:"개인 키퍼를 선택하거나 [n]으로 새 개인 키퍼를 만드세요."
-                     ~en:"Select a personal keeper or press [n] to create one.")))
+                     ~ko:"개인 Keeper를 선택하거나 [n]으로 새 개인 Keeper를 만드세요."
+                     ~en:"Select a personal Keeper or press [n] to create one.")))
     | Some k ->
         (* Keeper & Runtime header *)
         if line_ok () then begin
@@ -453,7 +453,7 @@ let render_right_pane ~model ~cache ~(rect : Rect.t) ~(theme : Theme.t) grid =
             (put_clipped grid ~clip ~x:cx ~y:!y ~style:anchor_st
                (tr ~lang
                   ~ko:
-                    (Printf.sprintf "키퍼: %s   모델: %s" k.keeper_id rt_desc)
+                    (Printf.sprintf "Keeper: %s   모델: %s" k.keeper_id rt_desc)
                   ~en:
                     (Printf.sprintf "Keeper: %s   Model: %s" k.keeper_id rt_desc)));
           next_line ()
@@ -668,7 +668,7 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
     | Rbac.Denied reason ->
         Masc_tui_screens_core.Render_util.draw_locked_panel grid ~cache ~rect
           ~theme ~model
-          ~title:(Say.make ~ko:"개인 키퍼" ~en:"Personal Keepers")
+          ~title:(Say.make ~ko:"개인 Keeper" ~en:"Personal Keepers")
           ~reason
     | Rbac.Allowed ->
         if rect.w >= 88 then begin

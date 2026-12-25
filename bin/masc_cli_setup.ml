@@ -445,7 +445,7 @@ let run_with_selection ~base_path ~port ~initialize ~prepare_image ~validate_run
         print_endline (ok_line (Printf.sprintf
           "Setup is done. The workspace server stays on %s; masc stop --base-path %s ends it."
           (Host_address.loopback_origin ~port) (Filename.quote base_path)));
-        print_endline "Next, create your first Keeper on the Patchbay.";
+        print_endline "Next, create your first Keeper in Patchbay.";
         Option.iter print_endline (ssh_forward_line ~port);
         let open_command =
           Printf.sprintf "masc dashboard --page patchbay --base-path %s --port %d"
@@ -455,7 +455,7 @@ let run_with_selection ~base_path ~port ~initialize ~prepare_image ~validate_run
         else (
           (* The dashboard said why above. The server is up, so the next try
              is the dashboard alone, not setup again. *)
-          Printf.eprintf "The Patchbay did not open. Try again with: %s\n%!" open_command;
+          Printf.eprintf "Patchbay did not open. Try again with: %s\n%!" open_command;
           1)
       with
       | Model_check_failed ->

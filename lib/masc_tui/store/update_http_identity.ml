@@ -31,7 +31,7 @@ let oauth_providers ~now
                   settle_failed_read m.keeper_context.oauth_providers;
               };
           })
-        ~source:Health.Source_client_http ~ko:"OAuth 공급자 조회"
+        ~source:Health.Source_client_http ~ko:"OAuth 제공자 조회"
         ~en:"OAuth providers fetch" err m
 
 let oauth_attached_tools ~now ~keeper

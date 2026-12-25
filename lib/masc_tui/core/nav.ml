@@ -218,10 +218,10 @@ let workspace_of_index = function
   | _ -> None
 
 let workspace_label = function
-  | Pulse -> Say.make ~ko:"펄스" ~en:"Pulse"
+  | Pulse -> Say.make ~ko:"Pulse" ~en:"Pulse"
   | Work -> Say.make ~ko:"작업" ~en:"Work"
   | Knowledge -> Say.make ~ko:"지식" ~en:"Knowledge"
-  | Keepers -> Say.make ~ko:"키퍼" ~en:"Keepers"
+  | Keepers -> Say.make ~ko:"Keepers" ~en:"Keepers"
   | Runtime -> Say.make ~ko:"런타임" ~en:"Runtime"
   | Infra -> Say.make ~ko:"인프라" ~en:"Infra"
 
@@ -236,11 +236,11 @@ let all_work_tabs =
   ]
 
 let work_tab_label = function
-  | Work_pipeline -> Say.make ~ko:"목표" ~en:"Goals"
-  | Work_tasks -> Say.make ~ko:"작업" ~en:"Tasks"
-  | Work_schedules -> Say.make ~ko:"일정" ~en:"Schedules"
+  | Work_pipeline -> Say.make ~ko:"Goal" ~en:"Goals"
+  | Work_tasks -> Say.make ~ko:"Task" ~en:"Tasks"
+  | Work_schedules -> Say.make ~ko:"예약" ~en:"Schedules"
   | Work_inbox -> Say.make ~ko:"수신함" ~en:"Inbox"
-  | Work_candle_scorecard -> Say.make ~ko:"캔들 · 성과" ~en:"Candle & Scorecard"
+  | Work_candle_scorecard -> Say.make ~ko:"Candle · 성과" ~en:"Candle & Scorecard"
   | Work_harness -> Say.make ~ko:"하네스" ~en:"Harness"
 
 let next_work_tab = function
@@ -263,10 +263,10 @@ let all_knowledge_tabs =
   [ Knowledge_board; Knowledge_wiki; Knowledge_artifacts; Knowledge_memory; Knowledge_studio ]
 
 let knowledge_tab_label = function
-  | Knowledge_board -> Say.make ~ko:"보드" ~en:"Board"
-  | Knowledge_wiki -> Say.make ~ko:"위키" ~en:"Wiki"
+  | Knowledge_board -> Say.make ~ko:"Board" ~en:"Board"
+  | Knowledge_wiki -> Say.make ~ko:"Wiki" ~en:"Wiki"
   | Knowledge_artifacts -> Say.make ~ko:"산출물" ~en:"Artifacts"
-  | Knowledge_memory -> Say.make ~ko:"기억" ~en:"Memory"
+  | Knowledge_memory -> Say.make ~ko:"공유 기억" ~en:"Memory"
   | Knowledge_studio -> Say.make ~ko:"스튜디오" ~en:"Studio"
 
 let next_knowledge_tab = function
@@ -287,10 +287,10 @@ let all_keepers_fleet_modes =
   [ Fleet_companies; Fleet_attention; Fleet_pulse_wall; Fleet_personal ]
 
 let keepers_fleet_mode_label = function
-  | Fleet_companies -> Say.make ~ko:"회사별" ~en:"Companies"
+  | Fleet_companies -> Say.make ~ko:"조직별" ~en:"Organizations"
   | Fleet_attention -> Say.make ~ko:"확인 우선" ~en:"Attention"
-  | Fleet_pulse_wall -> Say.make ~ko:"24h 펄스" ~en:"24h Wall"
-  | Fleet_personal -> Say.make ~ko:"개인 키퍼" ~en:"Personal"
+  | Fleet_pulse_wall -> Say.make ~ko:"24시간 현황" ~en:"24h Wall"
+  | Fleet_personal -> Say.make ~ko:"개인 Keeper" ~en:"Personal"
 
 let next_keepers_fleet_mode = function
   | Fleet_companies -> Fleet_attention
@@ -320,7 +320,7 @@ let runtime_tab_label = function
   | Runtime_job_runs -> Say.make ~ko:"내부 작업 기록" ~en:"Internal job runs"
   | Runtime_tools_usage -> Say.make ~ko:"도구 · 사용량" ~en:"Tools & Usage"
   | Runtime_connectors -> Say.make ~ko:"커넥터 · 클라이언트" ~en:"Connectors"
-  | Runtime_addons_browser -> Say.make ~ko:"애드온 · 브라우저" ~en:"Addons & Browser"
+  | Runtime_addons_browser -> Say.make ~ko:"Add-on · 브라우저" ~en:"Add-ons & Browser"
 
 let next_runtime_tab = function
   | Runtime_models -> Runtime_efficiency_spend
@@ -404,10 +404,10 @@ let all_settings_tabs =
 
 let settings_tab_label = function
   | Settings_general_ui -> Say.make ~ko:"일반 · UI" ~en:"General & UI"
-  | Settings_keepers_companies -> Say.make ~ko:"키퍼 · 회사" ~en:"Keepers & Companies"
+  | Settings_keepers_companies -> Say.make ~ko:"Keeper · 조직" ~en:"Keepers & Organizations"
   | Settings_sandbox_ssh -> Say.make ~ko:"샌드박스 · SSH" ~en:"Sandbox & SSH"
   | Settings_voice_integrations -> Say.make ~ko:"음성 · 연동" ~en:"Voice & Integrations"
-  | Settings_board_memory_candle -> Say.make ~ko:"보드 · 기억 · 캔들" ~en:"Board, Memory & Candle"
+  | Settings_board_memory_candle -> Say.make ~ko:"Board · 기억 · Candle" ~en:"Board, Memory & Candle"
 
 let next_settings_tab = function
   | Settings_general_ui -> Settings_keepers_companies
@@ -1123,7 +1123,7 @@ let all_menu_items =
     {
       section = Sec_system;
       target = Menu_queue_context;
-      label = Say.make ~ko:"큐 · 컨텍스트" ~en:"Queue & Ctx";
+      label = Say.make ~ko:"대기열 · 컨텍스트" ~en:"Queue & Ctx";
       shortcut = Some "9/^T";
     };
     {

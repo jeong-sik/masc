@@ -30,13 +30,13 @@ let palette_section_header ~lang = function
   | Palette_search.Pal_sec_workspaces ->
       Say.resolve lang (Say.make ~ko:"화면 · 메뉴" ~en:"Screens & Menus")
   | Palette_search.Pal_sec_keepers ->
-      Say.resolve lang (Say.make ~ko:"키퍼" ~en:"Keepers")
+      Say.resolve lang (Say.make ~ko:"Keepers" ~en:"Keepers")
   | Palette_search.Pal_sec_companies ->
-      Say.resolve lang (Say.make ~ko:"조직" ~en:"Companies")
+      Say.resolve lang (Say.make ~ko:"조직" ~en:"Organizations")
   | Palette_search.Pal_sec_goals_tasks ->
-      Say.resolve lang (Say.make ~ko:"목표 · 작업" ~en:"Goals & Tasks")
+      Say.resolve lang (Say.make ~ko:"Goal · Task" ~en:"Goals & Tasks")
   | Palette_search.Pal_sec_board_wiki ->
-      Say.resolve lang (Say.make ~ko:"보드 · 위키" ~en:"Board & Wiki")
+      Say.resolve lang (Say.make ~ko:"Board · Wiki" ~en:"Board & Wiki")
   | Palette_search.Pal_sec_sandboxes ->
       Say.resolve lang (Say.make ~ko:"샌드박스" ~en:"Sandboxes")
   | Palette_search.Pal_sec_settings ->
@@ -136,7 +136,7 @@ let render_palette grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                ~en:"Ctrl+K · Universal Command & Entity Palette")
       | Model.Palette_keepers ->
           Say.resolve lang
-            (Say.make ~ko:"Ctrl+G · 키퍼 빠른 전환" ~en:"Ctrl+G · Keeper Switcher")
+            (Say.make ~ko:"Ctrl+G · Keeper 빠른 전환" ~en:"Ctrl+G · Keeper Switcher")
       | Model.Palette_discord_replies _ ->
           Say.resolve lang
             (Say.make ~ko:"답장할 Discord 원본 선택" ~en:"Select a Discord message to reply to")
@@ -188,8 +188,8 @@ let render_palette grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                | Model.Palette_discord_replies _ ->
                    Say.make ~ko:"작성자, 본문, 원본 ID 검색" ~en:"Search author, message, or source ID"
                | Model.Palette_commands | Model.Palette_keepers ->
-                   Say.make ~ko:"검색어 입력 (워크스페이스, 키퍼, 목표, 설정, /명령)..."
-                     ~en:"Fuzzy search workspaces, keepers, goals, settings, /commands...")
+                   Say.make ~ko:"검색어 입력 (작업 공간, Keeper, Goal, 설정, /명령)..."
+                     ~en:"Fuzzy search workspaces, Keepers, Goals, settings, /commands...")
           in
           ignore
             (Cell_grid.put_text ~clip:q_row grid ~x:placeholder_x ~y:inner.y
@@ -225,7 +225,7 @@ let render_palette grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             ( Model.Palette_commands
             , Say.resolve lang (Say.make ~ko:"^K 명령·전체" ~en:"^K Commands") );
             ( Model.Palette_keepers
-            , Say.resolve lang (Say.make ~ko:"^G 키퍼" ~en:"^G Keepers") );
+            , Say.resolve lang (Say.make ~ko:"^G Keepers" ~en:"^G Keepers") );
           ]
         in
         let mx = ref q_left in

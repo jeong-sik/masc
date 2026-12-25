@@ -97,7 +97,7 @@ let candle_event_summary ~lang = function
       , Theme.Status_active
       , tr ~lang
           ~ko:
-            (Printf.sprintf "%s (작업 %d · 키퍼 %d)" goal_id candidate_task_count
+            (Printf.sprintf "%s (Task %d · Keeper %d)" goal_id candidate_task_count
                candidate_keeper_count)
           ~en:
             (Printf.sprintf "%s (%dt / %dk)" goal_id candidate_task_count
@@ -107,10 +107,10 @@ let candle_event_summary ~lang = function
       , Theme.Status_attention
       , Printf.sprintf "%s · %s" goal_id observation )
   | Wire_candle.Candle_window_held { goal_id; task_count } ->
-      ( tr ~lang ~ko:"창 보류" ~en:"held"
+      ( tr ~lang ~ko:"집계 기간 보류" ~en:"held"
       , Theme.Status_attention
       , tr ~lang
-          ~ko:(Printf.sprintf "%s (작업 %d건)" goal_id task_count)
+          ~ko:(Printf.sprintf "%s (Task %d건)" goal_id task_count)
           ~en:(Printf.sprintf "%s (%d tasks)" goal_id task_count) )
   | Wire_candle.Candle_window_released { goal_id } ->
       (tr ~lang ~ko:"보류 해제" ~en:"released", Theme.Status_ok, goal_id)
@@ -183,7 +183,7 @@ let draw_candle_kpi_strip grid ~(rect : Rect.t) ~(theme : Theme.t)
     {
       (Card.default_spec
          ~title:
-           (Ops_common.say model ~ko:"캔들 경제 · 반감기 요약"
+           (Ops_common.say model ~ko:"Candle 경제 · 반감기 요약"
               ~en:"Candle Economy · Half-Life"))
       with
       subtitle =
@@ -262,8 +262,8 @@ let draw_candle_kpi_strip grid ~(rect : Rect.t) ~(theme : Theme.t)
         , Glyph.to_utf8 Glyph.Ai_spark ^ " " ^ circ_str
         , Typography.ai ~bg ~bold:true theme
         , Ops_common.say model
-            ~ko:(Printf.sprintf "보유 키퍼 %d명" active_k)
-            ~en:(Printf.sprintf "%d active keepers" active_k)
+            ~ko:(Printf.sprintf "보유 Keeper %d명" active_k)
+            ~en:(Printf.sprintf "%d active Keepers" active_k)
         , Typography.whisper ~bg theme );
         ( Ops_common.say model ~ko:"발행" ~en:"Issued"
         , issued_str
@@ -352,10 +352,10 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
         match decay with
         | Some (_, half_life_sec) ->
             Printf.sprintf "%s (%s)"
-              (Ops_common.say model ~ko:"반감기 감쇠 곡선 · 키퍼 잔액"
+              (Ops_common.say model ~ko:"반감기 감쇠 곡선 · Keeper 잔액"
                  ~en:"Half-Life Decay & Balances")
               (Format_val.format_duration_s half_life_sec)
-        | None -> Ops_common.say model ~ko:"키퍼별 잔액" ~en:"Keeper Balances"
+        | None -> Ops_common.say model ~ko:"Keeper별 잔액" ~en:"Keeper Balances"
       in
       let bal_spec : Card.spec =
         {
@@ -391,7 +391,7 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
             Ops_common.draw_observed_empty grid ~rect:b_inner ~theme
               ~lang:model.lang model.work.candle_ledger
               ~empty_msg:
-                (Say.make ~ko:"캔들 원장 데이터 없음" ~en:"No candle ledger data")
+                (Say.make ~ko:"Candle 원장 데이터 없음" ~en:"No Candle ledger data")
         | Some _ ->
             let chart_h =
               match decay with
@@ -454,7 +454,7 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                 if chart_h > 0 && rest_r.h >= 3 then begin
                   Card.draw_hairline ~pad_x:0 ~bg
                     ~label:
-                      (Ops_common.say model ~ko:"키퍼별 잔액"
+                      (Ops_common.say model ~ko:"Keeper별 잔액"
                          ~en:"Keeper Balances")
                     grid ~rect:rest_r ~y:rest_r.y ~theme;
                   rest_r.y + 1
@@ -475,13 +475,13 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                     if not (String.equal (String.trim model.work.filter_query) "")
                     then
                       Ops_common.say model
-                        ~ko:"필터와 일치하는 캔들 잔액이 없습니다"
-                        ~en:"No candle balances match the filter"
+                        ~ko:"필터와 일치하는 Candle 잔액이 없습니다"
+                        ~en:"No Candle balances match the filter"
                     else
                       Ops_common.say model
                         ~ko:
                           (Printf.sprintf
-                             "발행된 잔액 없음 · 미연결 작업 %d건을 목표에 연결하면 캔들이 발행됩니다"
+                             "발행된 잔액 없음 · 미연결 Task %d건을 Goal에 연결하면 Candle이 발행됩니다"
                              unlinked_n)
                         ~en:
                           (Printf.sprintf
@@ -507,7 +507,7 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                   [
                     {
                       id = "keeper";
-                      header = Say.make ~ko:"키퍼" ~en:"Keeper";
+                      header = Say.make ~ko:"Keeper" ~en:"Keeper";
                       priority = 0;
                       min_width = 12;
                       max_width = Some 20;
@@ -682,12 +682,12 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
           {
             (Card.default_spec
                ~title:
-                 (Ops_common.say model ~ko:"일간 · 7일 조직 · 키퍼 성과"
+                 (Ops_common.say model ~ko:"일간 · 7일 조직 · Keeper 성과"
                     ~en:"Daily / 7d Achievement Board"))
             with
             hotkey =
               Some
-                (Ops_common.say model ~ko:"[e] 캔들 설정" ~en:"[e] Candle Settings");
+                (Ops_common.say model ~ko:"[e] Candle 설정" ~en:"[e] Candle Settings");
             footer_hint =
               (if Rect.is_empty kpi_rect then
                  Some
@@ -897,7 +897,7 @@ let render_candle_scorecard ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
           if !y < bot then begin
             Card.draw_hairline ~pad_x:0 ~bg:r_bg
               ~label:
-                (Ops_common.say model ~ko:"상위 기여 키퍼" ~en:"Top Keepers")
+                (Ops_common.say model ~ko:"상위 기여 Keeper" ~en:"Top Keepers")
               grid ~rect:content ~y:!y ~theme;
             incr y
           end;

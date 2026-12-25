@@ -10,7 +10,7 @@ let caps = Presenter.default_capabilities
 
 let incident_source_label ~lang = function
   | Health.Source_keeper name ->
-      Say.resolve lang (Say.make ~ko:("키퍼:" ^ name) ~en:("Keeper:" ^ name))
+      Say.resolve lang (Say.make ~ko:("Keeper:" ^ name) ~en:("Keeper:" ^ name))
   | Health.Source_runtime id ->
       Say.resolve lang (Say.make ~ko:("런타임:" ^ id) ~en:("Runtime:" ^ id))
   | Health.Source_sandbox name ->

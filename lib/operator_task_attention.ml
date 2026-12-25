@@ -57,7 +57,7 @@ let summary ~ko = function
   | Held_without_keeper_route { task_id; title; assignee; _ } ->
     Printf.sprintf
       (if ko
-       then "%s · %s 담당 · 키퍼 대기열 없음"
+       then "%s · %s 담당 · Keeper 대기열 없음"
        else "%s: held by %s, which has no Keeper queue")
       (task_label ~task_id ~title)
       assignee
@@ -71,7 +71,7 @@ let summary ~ko = function
   | Producer_record_unreadable { task_id; title; producer; detail; _ } ->
     Printf.sprintf
       (if ko
-       then "%s · %s 의 키퍼 기록을 읽지 못함: %s"
+       then "%s · %s의 Keeper 기록을 읽지 못함: %s"
        else "%s: the Keeper record for %s does not decode: %s")
       (task_label ~task_id ~title)
       producer
@@ -86,7 +86,7 @@ let summary ~ko = function
 ;;
 
 let next_step = function
-  | Held_without_keeper_route _ -> "inspect the task owner before choosing recovery"
+  | Held_without_keeper_route _ -> "inspect the Task owner before choosing recovery"
   | Producer_identity_ambiguous _ ->
     "compare the Task owner, verdict and queue history before repairing the producer name"
   | Producer_record_unreadable _ -> "repair the Keeper record, then this resolves itself"

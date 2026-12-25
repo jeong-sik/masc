@@ -41,7 +41,7 @@ let at_the_end view (service : service) (account : account) =
   in
   let aside =
     if is_aside service account then
-      [ Say.make ~ko:"평소에는 빼 둡니다" ~en:"Kept aside" ]
+      [ Say.make ~ko:"기본 호출 대상에서 제외됩니다" ~en:"Excluded from default calls" ]
     else []
   in
   let refused = Option.to_list (Models_standing.refused ~clock:view.clock account) in
@@ -135,7 +135,7 @@ let described_line view (service : service) (offer : offer) =
   let row = Models_rows.Described { service = service.name; model = offer.model } in
   let window =
     match offer.window with
-    | None -> say view ~ko:"컨텍스트 모름" ~en:"context unknown"
+    | None -> say view ~ko:"컨텍스트 크기 미보고" ~en:"context size unreported"
     | Some window ->
         let window = Models_words.tokens window in
         say view ~ko:("컨텍스트 " ^ window) ~en:("Context " ^ window)
@@ -147,7 +147,7 @@ let described_line view (service : service) (offer : offer) =
          T.gap indent;
          T.text Plain offer.model;
          T.gap 2;
-         T.text Faint (say view ~ko:"직접 적은 모델" ~en:"Written down by hand");
+         T.text Faint (say view ~ko:"수동 등록 모델" ~en:"Manually configured");
        ])
 
 let service_lines view ~labels ~logins ~bars (service : service) =
@@ -157,8 +157,8 @@ let service_lines view ~labels ~logins ~bars (service : service) =
     else if service.undecided then
       [
         T.text Resting
-          (say view ~ko:"어느 계정부터 부를지 아직 정하지 않았습니다."
-             ~en:"Nobody has said which account comes first.");
+          (say view ~ko:"우선 호출할 계정이 아직 설정되지 않았습니다."
+             ~en:"No primary account order has been set yet.");
       ]
     else
       match service.start with
@@ -219,13 +219,13 @@ let lines view =
         let is_open = view.folds.off in
         let line =
           fold view Off_services ~is_open
-            ~open_:(say view ~ko:"꺼 둔 서비스 접기" ~en:"Hide the services that are off")
+            ~open_:(say view ~ko:"비활성 제공자 접기" ~en:"Hide inactive providers")
             ~closed:
               (say view
-                 ~ko:(Printf.sprintf "꺼 둔 서비스 %d개 보기" count)
+                 ~ko:(Printf.sprintf "비활성 제공자 %d개 보기" count)
                  ~en:
-                   (if count = 1 then "Show 1 service that is off"
-                    else Printf.sprintf "Show %d services that are off" count))
+                   (if count = 1 then "Show 1 inactive provider"
+                    else Printf.sprintf "Show %d inactive providers" count))
         in
         line :: (if is_open then List.map of_service off else [])
   in

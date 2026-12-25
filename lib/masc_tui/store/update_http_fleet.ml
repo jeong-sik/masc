@@ -137,7 +137,7 @@ let keepers_roster ~now ~(started_at : Clock.Mono.t)
           (fun { settle_failed_read } ->
             (on_fleet (fun (x : Fleet_state.t) ->
                { x with keepers = settle_failed_read x.keepers })))
-        ~source:Health.Source_client_http ~ko:"키퍼 목록 조회"
+        ~source:Health.Source_client_http ~ko:"Keeper 목록 조회"
         ~en:"Keepers roster fetch" err m
 
 let keeper_row ~now ~keeper ~observer_instance_id ~(started_at : Clock.Mono.t)
@@ -156,7 +156,7 @@ let keeper_row ~now ~keeper ~observer_instance_id ~(started_at : Clock.Mono.t)
   | Error err ->
       let next, cmds = Update_reply_failure.err_reply ~now
         ~fail:(on_fleet (Fleet_roster.require_roster_read ~since:started_at))
-        ~source:Health.Source_client_http ~ko:"키퍼 행 조회" ~en:"Keeper row fetch" err m in
+        ~source:Health.Source_client_http ~ko:"Keeper 행 조회" ~en:"Keeper row fetch" err m in
       (match err with
        | Msg.Workspace_mismatch _ -> (next, cmds)
        | Msg.Http_error _ | Msg.Decode_error _ | Msg.Transport _ ->
@@ -194,7 +194,7 @@ let keeper_turns ~now ~(started_at : Clock.Mono.t)
                  turns_background_refresh = false;
                  turns_refresh_queued = false;
                })))
-        ~source:Health.Source_client_http ~ko:"키퍼 턴 상태 조회"
+        ~source:Health.Source_client_http ~ko:"Keeper 턴 상태 조회"
         ~en:"Keeper turns fetch" err m
       |> continue_turn_refresh m
 

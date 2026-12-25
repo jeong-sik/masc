@@ -19,7 +19,7 @@ let build_stream_rows ~(theme : Theme.t) ~(model : Model.t) ~keeper_name ~width
            ~prefix:(Glyph.to_utf8 Glyph.Action_required ^ " ")
            ~prefix_fg:theme.status_attention ~prefix_attrs:Attr.bold
            ~text:
-             (Ops_common.say model ~ko:("프로바이더 재시도: " ^ retry_s)
+             (Ops_common.say model ~ko:("제공자 재시도: " ^ retry_s)
                 ~en:("Provider retry: " ^ retry_s))
            ~text_fg:theme.status_attention ~bg_rgb:base_bg ~attrs:Attr.bold ())
   | None -> ());
@@ -279,7 +279,7 @@ let build_pending_tx_rows ~(theme : Theme.t) ~(model : Model.t) ~keeper ~width
           match tx.mode with
           | Drafts.Mode_direct -> None
           | Drafts.Mode_steer ->
-              Some (Ops_common.say model ~ko:"조향" ~en:"Steer")
+              Some (Ops_common.say model ~ko:"방향 수정" ~en:"Steer")
           | Drafts.Mode_follow_up ->
               Some (Ops_common.say model ~ko:"후속" ~en:"Queue")
         in

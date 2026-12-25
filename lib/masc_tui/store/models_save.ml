@@ -74,8 +74,8 @@ let without_take_back = function
   | ((Change _ | Connect _ | Read_file) :: _ | []) as waiting -> waiting
 
 let not_taken_back =
-  Say.make ~ko:"되돌리지 않았습니다. 파일을 읽은 뒤 다시 u 를 누르세요."
-    ~en:"Not taken back. Once the file is read, press u again."
+  Say.make ~ko:"되돌리지 않았습니다. 파일을 불러온 뒤 다시 u를 누르세요."
+    ~en:"Not undone. After the file is loaded, press u again."
 
 let stands action progress t =
   match action, t.waiting with
@@ -140,7 +140,7 @@ let rec start (settings : Wire_models.t) action t =
   | Read_file, None -> next settings t
   | Read_file, Some expected_revision ->
       let says =
-        Say.make ~ko:"바뀐 설정 파일을 읽었습니다." ~en:"Read the changed settings file."
+        Say.make ~ko:"변경된 설정 파일을 불러왔습니다." ~en:"Loaded the changed settings file."
       in
       send ~expected_revision
         { action; changes = Edit []; on; before = settings; says; did = says }
@@ -162,12 +162,12 @@ let rec start (settings : Wire_models.t) action t =
           let says =
             if again then
               Say.make
-                ~ko:(Printf.sprintf "다시 바꿨습니다: %s." did.ko)
-                ~en:(Printf.sprintf "Changed again: %s." did.en)
+                ~ko:(Printf.sprintf "다시 적용했습니다: %s." did.ko)
+                ~en:(Printf.sprintf "Reapplied: %s." did.en)
             else
               Say.make
                 ~ko:(Printf.sprintf "되돌렸습니다: %s." did.ko)
-                ~en:(Printf.sprintf "Taken back: %s." did.en)
+                ~en:(Printf.sprintf "Undone: %s." did.en)
           in
           (* When anything was saved after that the server refuses it, and a
              person decides. *)

@@ -4,21 +4,21 @@ open Wire_models
 open Models_sentence
 
 let on_no_order =
-  urgent ~ko:"아직 모델을 정하지 않았습니다." ~en:"No model has been chosen for it yet."
+  urgent ~ko:"아직 모델이 지정되지 않았습니다." ~en:"No model has been assigned yet."
 
 (* Why nobody answers, and what changes that: time, where a provider said when,
    or else a person. *)
 let stuck ~clock (keeper : keeper) ~passed =
   let nobody =
-    Say.make ~ko:"지금은 답할 수 있는 계정이 없습니다." ~en:"No account can answer right now."
+    Say.make ~ko:"지금은 응답할 수 있는 계정이 없습니다." ~en:"No account can respond right now."
   in
   let then_ =
     match keeper.resumes_at, passed with
     | Some at, _ -> [ Models_standing.back ~clock at ]
     | None, _ :: _ ->
         [
-          Say.make ~ko:"아래를 손봐야 다시 답합니다."
-            ~en:"What is below needs you before it can answer.";
+          Say.make ~ko:"아래 항목을 해결해야 다시 응답합니다."
+            ~en:"Resolve the issues below to resume responses.";
         ]
     | None, [] -> []
   in
@@ -54,14 +54,14 @@ let fallback settings ~own (keeper : keeper) (next : keeper_position) =
   | false, None -> []
   | true, None ->
       [
-        calm ~ko:"안 되면 같은 모델을 다른 계정으로 부릅니다."
+        calm ~ko:"실패하면 같은 모델을 다른 계정으로 호출합니다."
           ~en:"If that fails, the same model is called on another account.";
       ]
   | true, Some later ->
       [
         calm
           ~ko:
-            (Printf.sprintf "안 되면 같은 모델을 다른 계정으로 부르고, 그다음은 %s입니다."
+            (Printf.sprintf "실패하면 같은 모델을 다른 계정으로 호출하고, 그다음은 %s입니다."
                later.ko)
           ~en:
             (Printf.sprintf
@@ -70,7 +70,7 @@ let fallback settings ~own (keeper : keeper) (next : keeper_position) =
   | false, Some later ->
       [
         calm
-          ~ko:(Printf.sprintf "안 되면 다음은 %s입니다." later.ko)
+          ~ko:(Printf.sprintf "실패하면 다음은 %s입니다." later.ko)
           ~en:(Printf.sprintf "If that fails, next is %s." later.en);
       ]
 
@@ -81,18 +81,20 @@ let then_spare settings ~own keeper next =
   | Some { spare; answers = true } ->
       [
         calm
-          ~ko:(Printf.sprintf "모두 안 되면 「%s」 순서로 넘어갑니다." spare)
-          ~en:(Printf.sprintf "If all of them fail, it goes on to “%s”." spare);
+          ~ko:(Printf.sprintf "모두 실패하면 예비 순서 「%s」로 넘어갑니다." spare)
+          ~en:(Printf.sprintf "If all of them fail, falls back to spare order “%s”." spare);
       ]
   | Some { spare; answers = false } ->
       [
         calm
           ~ko:
             (Printf.sprintf
-               "모두 안 되면 「%s」 순서로 넘어가지만, 지금은 거기서도 답할 수 없습니다." spare)
+               "모두 실패하면 예비 순서 「%s」로 넘어가지만, 지금은 거기서도 응답할 수 없습니다."
+               spare)
           ~en:
             (Printf.sprintf
-               "If all of them fail, it goes on to “%s”, which cannot answer now either."
+               "If all of them fail, falls back to spare order “%s”, which cannot respond now \
+                either."
                spare);
       ]
 
@@ -102,7 +104,7 @@ let answer settings ~own keeper
   let model =
     match here with
     | Some (step : step) -> Models_words.model step.spec
-    | None -> Say.make ~ko:"없어진 모델" ~en:"a model that is gone"
+    | None -> Say.make ~ko:"삭제된 모델" ~en:"a removed model"
   in
   let service =
     Option.fold ~none:""
@@ -114,18 +116,18 @@ let answer settings ~own keeper
     if Models_standing.is_unsure here ~runtime_id then
       calm
         ~ko:
-          (Printf.sprintf "다음 턴은 %s 모델을 다시 불러 봅니다. %s 「%s」 계정을 씁니다." model.ko
-             service account)
+          (Printf.sprintf "다음 턴은 %s 모델을 다시 시도합니다. %s 「%s」 계정을 사용합니다."
+             model.ko service account)
         ~en:
-          (Printf.sprintf "The next turn tries %s again, on the %s account “%s”." model.en
+          (Printf.sprintf "The next turn retries %s on %s account “%s”." model.en
              service account)
     else
       calm
         ~ko:
-          (Printf.sprintf "다음 턴은 %s 모델이 답합니다. %s 「%s」 계정을 씁니다." model.ko service
-             account)
+          (Printf.sprintf "다음 턴은 %s 모델이 응답합니다. %s 「%s」 계정을 사용합니다."
+             model.ko service account)
         ~en:
-          (Printf.sprintf "The next turn is answered by %s, on the %s account “%s”." model.en
+          (Printf.sprintf "The next turn will use %s on %s account “%s”." model.en
              service account)
   in
   (called :: fallback settings ~own keeper next) @ then_spare settings ~own keeper next
@@ -135,9 +137,9 @@ let may_not_answer settings keeper =
   | Answers | Stuck -> []
   | Retried ->
       [
-        urgent ~ko:"지난번에 답하지 못한 계정만 남아 답이 안 올 수 있습니다."
+        urgent ~ko:"직전에 응답하지 못한 계정만 남아 응답이 오지 않을 수 있습니다."
           ~en:
-            "Only accounts that did not answer last time are left, so there may be no answer.";
+            "Only accounts that failed last time remain, so responses may fail.";
       ]
 
 let passed_over ~clock settings ~own (keeper : keeper) =
@@ -174,15 +176,15 @@ let passed_over ~clock settings ~own (keeper : keeper) =
     | Misfit ->
         calm
           ~ko:(Printf.sprintf "%s 모델은 설정이 맞지 않아 건너뜁니다." ko)
-          ~en:(Printf.sprintf "%s, is passed over: its settings do not fit." en)
+          ~en:(Printf.sprintf "%s is skipped due to invalid configuration." en)
     | Too_small ->
         calm
           ~ko:(Printf.sprintf "%s 모델은 컨텍스트가 좁아 건너뜁니다." ko)
-          ~en:(Printf.sprintf "%s, is passed over: it takes less context." en)
+          ~en:(Printf.sprintf "%s is skipped because its context is too small." en)
     | Nobody ->
         calm
-          ~ko:(Printf.sprintf "%s 모델은 부를 계정이 없어 건너뜁니다." ko)
-          ~en:(Printf.sprintf "%s, is passed over: it has no account to call." en)
+          ~ko:(Printf.sprintf "%s 모델은 호출할 계정이 없어 건너뜁니다." ko)
+          ~en:(Printf.sprintf "%s is skipped because no account is available." en)
     | Accounts skips ->
         let accounts = Say.concat ~sep:", " (List.map named skips) and does = does skips in
         if Models_walk.is_next keeper at then
@@ -193,7 +195,7 @@ let passed_over ~clock settings ~own (keeper : keeper) =
         else
           calm
             ~ko:(Printf.sprintf "%s 모델은 %s: %s." ko does.ko accounts.ko)
-            ~en:(Printf.sprintf "%s, is %s: %s." en does.en accounts.en)
+            ~en:(Printf.sprintf "%s is %s: %s." en does.en accounts.en)
   in
   List.map says (Models_walk.passed ~clock settings ~own keeper)
 
@@ -204,9 +206,10 @@ let from_spare ~own (keeper : keeper) =
         urgent
           ~ko:
             (Printf.sprintf
-               "「%s」 순서에는 바로 답할 계정이 없어 예비 순서 「%s」 차례입니다." own order)
+               "「%s」 순서에 바로 응답할 계정이 없어 예비 순서 「%s」 차례입니다." own order)
           ~en:
-            (Printf.sprintf "Nobody in “%s” is ready, so it is the turn of the spare order “%s”."
+            (Printf.sprintf
+               "No account in “%s” is ready, so spare order “%s” is active."
                own order);
       ]
   | Some _ | None -> []
@@ -221,25 +224,25 @@ let last ~clock (keeper : keeper) =
           let model = String.concat " " (model :: Option.to_list effort) in
           [
             calm
-              ~ko:(Printf.sprintf "마지막 답: %s, %s." at.ko model)
-              ~en:(Printf.sprintf "Last answer: %s, %s." at.en model);
+              ~ko:(Printf.sprintf "마지막 응답: %s, %s." at.ko model)
+              ~en:(Printf.sprintf "Last response: %s, %s." at.en model);
           ]
       | None ->
           [
             calm
-              ~ko:(Printf.sprintf "마지막 답: %s, %s (지금 설정에는 없습니다)." at.ko runtime_id)
+              ~ko:(Printf.sprintf "마지막 응답: %s, %s (현재 설정에 없음)." at.ko runtime_id)
               ~en:
-                (Printf.sprintf "Last answer: %s, %s (no longer in the settings)." at.en
+                (Printf.sprintf "Last response: %s, %s (no longer in settings)." at.en
                    runtime_id);
           ])
 
 let halted : Models_rows.halt -> Models_sentence.t = function
   | Not_read_yet ->
-      urgent ~ko:"서버가 설정 파일을 아직 읽지 않아서 답하지 않습니다."
-        ~en:"It does not answer: the server has not read the settings file yet."
+      urgent ~ko:"서버가 설정 파일을 아직 불러오지 않아 응답하지 않습니다."
+        ~en:"Cannot respond: the server has not loaded the settings file yet."
   | Not_accepted _ ->
-      urgent ~ko:"서버가 이 설정을 받지 않아서 답하지 않습니다."
-        ~en:"It does not answer: the server refuses these settings."
+      urgent ~ko:"서버가 이 설정을 적용하지 못해 응답하지 않습니다."
+        ~en:"Cannot respond: the server rejected these settings."
 
 let keeper ~clock settings (keeper : keeper) =
   let now =

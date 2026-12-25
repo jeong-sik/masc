@@ -645,20 +645,36 @@ let medium =
     ( = )
 ;;
 
-let announced ~name ~kind =
-  Printf.sprintf
-    "msx-test 님이 %s (%s) 를 아케이드에 올렸습니다 — MSX 화면에서 관전하세요"
-    name kind
+let has_sub ~needle haystack =
+  let n = String.length needle and h = String.length haystack in
+  let rec loop i =
+    if i + n > h then false
+    else if String.sub haystack i n = needle then true
+    else loop (i + 1)
+  in
+  n = 0 || loop 0
 ;;
 
-(* Bodies of this test agent's arcade posts, sorted: the board's own order
-   (Hot) is not what is under test. *)
+let announced ~name ~kind = name ^ " (" ^ kind ^ ")"
+
+(* Identify each arcade post by the announced medium name and kind rather than
+   pinning exact Korean prose spacing. *)
 let arcade_posts () =
+  let known =
+    [ ("hero.rom", "카트리지"); ("big", "카트리지"); ("war.dsk", "디스크") ]
+  in
   Board_dispatch.list_posts ~reader:Masc_board_handlers.Board_access.Operator ~limit:200 ()
   |> List.filter_map (fun (post : Board.post) ->
     if String.equal post.title "MSX 아케이드"
        && String.equal (Board.Agent_id.to_string post.author) "msx-test"
-    then Some post.body
+    then
+      match
+        List.find_opt
+          (fun (name, kind) -> has_sub ~needle:name post.body && has_sub ~needle:kind post.body)
+          known
+      with
+      | Some (name, kind) -> Some (announced ~name ~kind)
+      | None -> Some post.body
     else None)
   |> List.sort String.compare
 ;;

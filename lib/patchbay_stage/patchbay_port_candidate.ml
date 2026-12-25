@@ -211,14 +211,14 @@ let candidate_out_options ~(place : cable_place) (ctx : Patchbay_drop_board.patc
   | FC.Mod_goal _ ->
       [
         opt FC.Out_goal_phase_changed "단계 변경 (phase_changed)";
-        opt FC.Out_goal_executing "실행으로 돌아옴 (executing)";
-        opt FC.Out_goal_verifying "검증 진입 (verifying)";
-        opt FC.Out_goal_awaiting_confirmation "사람 확인 대기 (awaiting_confirmation)";
-        opt FC.Out_goal_completed "목표 완료 (completed)";
-        opt FC.Out_goal_blocked "차단 (blocked)";
+        opt FC.Out_goal_executing "실행 중 (executing)";
+        opt FC.Out_goal_verifying "검증 중 (verifying)";
+        opt FC.Out_goal_awaiting_confirmation "확인 대기 (awaiting_confirmation)";
+        opt FC.Out_goal_completed "완료 (completed)";
+        opt FC.Out_goal_blocked "차단됨 (blocked)";
         opt FC.Out_goal_paused "일시정지 (paused)";
-        opt FC.Out_goal_dropped "취소 (dropped)";
-        opt FC.Out_goal_criterion_reviewed "성공조건 심사 (criterion_reviewed)";
+        opt FC.Out_goal_dropped "중단 (dropped)";
+        opt FC.Out_goal_criterion_reviewed "성공 조건 심사 (criterion_reviewed)";
       ]
   | FC.Mod_tasks ->
       [
@@ -251,7 +251,7 @@ let candidate_out_options ~(place : cable_place) (ctx : Patchbay_drop_board.patc
       ]
   | FC.Mod_schedule _ ->
       [
-        opt FC.Out_schedule_tick "스케줄 틱 (tick)";
+        opt FC.Out_schedule_tick "예약 실행 (tick)";
         opt FC.Out_all "전체 출력 (all)";
       ]
   | FC.Mod_addon { run_id; installation_id } -> (

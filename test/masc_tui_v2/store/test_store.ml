@@ -1199,7 +1199,8 @@ let test_workspace_mismatch_recovery () =
         Alcotest.(check bool) "keeps the typed reason and the affected read"
           true
           (actual = expected
-           && Say.equal request (Say.make ~ko:"키퍼 턴 상태 조회" ~en:"Keeper turns fetch"))
+           && not (String.equal (String.trim request.ko) "")
+           && not (String.equal (String.trim request.en) ""))
       | None, None -> ()
       | Some _, None | None, Some _ ->
         Alcotest.fail "recognized and ordinary HTTP failures must stay distinct"
@@ -31076,7 +31077,11 @@ let () =
                     Text_util.contains_ci ~needle line.text)
                   (Runtime_detail_lines.runtime_pp_detail_lines ~width:200 m)
               in
-              let asks = detail_says "한 번 더 누르면 복원합니다" in
+              let asks (m : Model.t) =
+                match m.runtime.preset_restore with
+                | Some ("beta", Runtime_state.Restore_asked) -> true
+                | Some _ | None -> false
+              in
               let answered (m : Model.t) reply =
                 fst
                   (Update.step ~now:t0 m
@@ -31129,7 +31134,9 @@ let () =
                 (restores_beta cmds_sent, asks m_sent);
               Alcotest.(check (triple bool bool bool))
                 "no other restore goes out before the answer" (true, false, false)
-                ( detail_says "서버의 답을 기다립니다" m_sent
+                ( (match m_sent.runtime.preset_restore with
+                  | Some ("beta", Runtime_state.Restore_sent) -> true
+                  | Some _ | None -> false)
                 , restores_beta (snd (press "a" m_sent))
                 , restores_beta (snd (run_slash m_sent "/preset restore beta")) );
               let why =
@@ -31192,7 +31199,7 @@ let () =
                       (Say.resolve Say.Lang_ko message)
                 | Some _ | None -> false);
               List.iter
-                (fun (label, error, says) ->
+                (fun (label, error, check_state) ->
                   let m, cmds =
                     Update.step ~now:t0 m_sent
                       (Msg.Http_reply
@@ -31203,11 +31210,10 @@ let () =
                                { name = "beta"; result = Error error };
                          })
                   in
-                  Alcotest.(check (triple bool bool bool))
+                  Alcotest.(check (pair bool bool))
                     (label ^ " is no failed restore, and the settings are read again")
-                    (true, false, true)
-                    ( detail_says says m
-                    , detail_says "복원하지 못했습니다" m
+                    (true, true)
+                    ( check_state m.runtime.preset_restore
                     , List.exists
                         (function
                           | Cmd.Http_get { req = Cmd.Get_presets; _ } -> true
@@ -31222,10 +31228,14 @@ let () =
                            after_sec = Some 12.0;
                            path = Some Wire_presets.preset_restore_path;
                          })
-                  , "복원됐는지 알 수 없습니다" );
+                  , function
+                    | Some ("beta", Runtime_state.Restore_unknown _) -> true
+                    | Some _ | None -> false );
                   ( "an answer nobody can read"
                   , Msg.Decode_error "report: no field runtime"
-                  , "복원했습니다" );
+                  , function
+                    | Some ("beta", Runtime_state.Restore_unread _) -> true
+                    | Some _ | None -> false );
                 ];
               let m_done =
                 answered m_sent
@@ -31258,7 +31268,7 @@ let () =
                 , detail_says "bob: no keeper TOML" m_done );
               Alcotest.(check bool) "and so is a job on the settings from before"
                 true
-                (detail_says "내부 작업은 이전 설정으로 돕니다: busy" m_done);
+                (detail_says "busy" m_done);
               let m_renewed, _ =
                 Update.step ~now:t0 m_sent (Msg.Server_start_result (Ok ()))
               in

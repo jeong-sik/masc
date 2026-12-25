@@ -606,7 +606,7 @@ let workspace_bindings =
       let slash = workspace_slash ws in
       let desc =
         Say.make
-          ~ko:(Printf.sprintf "%s 워크스페이스로 이동" (Say.resolve Say.Lang_ko label))
+          ~ko:(Printf.sprintf "%s 작업 공간으로 이동" (Say.resolve Say.Lang_ko label))
           ~en:(Printf.sprintf "Switch to %s workspace" (Say.resolve Say.Lang_en label))
       in
       [
@@ -657,10 +657,10 @@ let say_voice = Say.make ~ko:"음성" ~en:"Voice"
 let say_approve = Say.make ~ko:"승인" ~en:"Approve"
 let say_deny = Say.make ~ko:"거절" ~en:"Deny"
 let say_palette = Say.make ~ko:"팔레트" ~en:"Palette"
-let say_keeper = Say.make ~ko:"키퍼" ~en:"Keeper"
+let say_keeper = Say.make ~ko:"Keeper" ~en:"Keeper"
 let say_model = Say.make ~ko:"모델" ~en:"Model"
 let say_tools = Say.make ~ko:"도구" ~en:"Tools"
-let say_queue = Say.make ~ko:"큐/컨텍스트" ~en:"Queue/Ctx"
+let say_queue = Say.make ~ko:"대기열/컨텍스트" ~en:"Queue/Ctx"
 let say_help = Say.make ~ko:"도움말" ~en:"Help"
 let say_composer = Say.make ~ko:"입력" ~en:"Write"
 let say_filter = Say.make ~ko:"검색" ~en:"Filter"
@@ -728,7 +728,7 @@ let bindings : binding list =
         ~action:Open_account ~key_display:"@" ~hint_label:say_account
         ~help_desc:
           (Say.make
-             ~ko:"계정·세션·토큰 전환 및 다중 계정 프로바이더 오버레이 열기"
+             ~ko:"계정·세션·토큰 전환 및 다중 계정 제공자 오버레이 열기"
              ~en:"Open Account, Session, Token & Multi-Account Provider overlay")
         ~slash_twin:"/account" ~footer_priority:6 (bare_char '@');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_overlays
@@ -741,7 +741,7 @@ let bindings : binding list =
         ~slash_twin:"/config" ~footer_priority:6 (bare_char ',');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Teleport_blocked ~key_display:"J" ~hint_label:say_teleport
-        ~help_desc:(Say.make ~ko:"가장 긴급한 대기/차단 키퍼로 점프" ~en:"Teleport to highest-priority blocked item")
+        ~help_desc:(Say.make ~ko:"가장 긴급한 대기/차단 Keeper로 이동" ~en:"Teleport to highest-priority blocked item")
         ~slash_twin:"/jump" ~footer_priority:8 (bare_char 'J');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_overlays
         ~action:Open_incidents ~key_display:"8" ~hint_label:say_incidents
@@ -753,7 +753,7 @@ let bindings : binding list =
         ~slash_twin:"/incidents" ~footer_priority:7 (bare_char 'I');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_overlays
         ~action:Open_queue_context ~key_display:"9" ~hint_label:say_queue
-        ~help_desc:(Say.make ~ko:"키퍼 큐·컨텍스트·예약 서랍 열기" ~en:"Open Queue & Context drawer")
+        ~help_desc:(Say.make ~ko:"Keeper 대기열·컨텍스트·예약 서랍 열기" ~en:"Open Queue & Context drawer")
         ~slash_twin:"/queue" ~footer_priority:0 (bare_char '9');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Voice_ptt_toggle ~key_display:"V" ~hint_label:say_voice
@@ -866,7 +866,7 @@ let bindings : binding list =
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Toggle_memory_sort ~key_display:"s"
         ~hint_label:(Say.make ~ko:"기억 정렬" ~en:"Mem Sort")
-        ~help_desc:(Say.make ~ko:"기억 정렬 전환 (키퍼 최근/조회 · 세계 최근/변경/기여)" ~en:"Sort memories (keeper recent/searches, world recent/changes/contributors)")
+        ~help_desc:(Say.make ~ko:"기억 정렬 전환 (Keeper 최근/조회 · 공유 최근/변경/기여)" ~en:"Sort memories (Keeper recent/searches, world recent/changes/contributors)")
         ~footer_priority:0 (bare_char 's');
       (* --- Screen Hotkeys Registered in Single SSOT --- *)
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
@@ -874,33 +874,33 @@ let bindings : binding list =
         ~hint_label:(Say.make ~ko:"정렬/풀설정" ~en:"Sort/Pools")
         ~help_desc:
           (Say.make
-             ~ko:"목표·보드 정렬 / Keeper 옷장 화풍 / 샌드박스 SSH 풀 설정"
+             ~ko:"Goal·Board 정렬 / Keeper 옷장 화풍 / 샌드박스 SSH 풀 설정"
              ~en:"Cycle Goals/Board sort or Keeper wardrobe style / Open Sandbox SSH pool settings")
         ~footer_priority:0 (bare_char 'S');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Cycle_hearth_or_overrule ~key_display:"h"
-        ~hint_label:(Say.make ~ko:"서브보드/재정의" ~en:"Hearth/Overrule")
-        ~help_desc:(Say.make ~ko:"보드 서브보드(hearth) 순환 / 하네스 판정 재정의" ~en:"Board hearth picker cycle / Harness overrule")
+        ~hint_label:(Say.make ~ko:"서브 Board/재정의" ~en:"Hearth/Overrule")
+        ~help_desc:(Say.make ~ko:"Board 서브 Board(hearth) 순환 / 하네스 판정 재정의" ~en:"Board hearth picker cycle / Harness overrule")
         ~footer_priority:0 (bare_char 'h');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Cycle_time_window ~key_display:"w"
         ~hint_label:(Say.make ~ko:"기간 창" ~en:"Window")
-        ~help_desc:(Say.make ~ko:"옷장 장면 / 일정 대상 Keeper / 기억 기간·10/100턴 / 도구 호출 기간 전환" ~en:"Cycle wardrobe scene, schedule Keeper, memory period or last 10/100 captured turns or tools window")
+        ~help_desc:(Say.make ~ko:"옷장 장면 / 예약 대상 Keeper / 기억 기간·10/100턴 / 도구 호출 기간 전환" ~en:"Cycle wardrobe scene, schedule Keeper, memory period or last 10/100 captured turns or tools window")
         ~footer_priority:0 (bare_char 'w');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Cycle_view_mode ~key_display:"v"
         ~hint_label:(Say.make ~ko:"보기 전환" ~en:"View")
-        ~help_desc:(Say.make ~ko:"예정 일정/원장 전환 / 산출물·도구·컨텍스트·검증증거·기억·키퍼로그·코드 Git 하위뷰 / 기억 다이어그램 모드 전환" ~en:"Switch Schedules between upcoming and ledger / Cycle sub-view (Artifacts/Tools/Context/Verification/Memory/Keeper Logs/Code Git) or Memory diagram mode")
+        ~help_desc:(Say.make ~ko:"예정 예약/원장 전환 / 산출물·도구·컨텍스트·검증증거·기억·Keeper 로그·코드 Git 하위뷰 / 기억 다이어그램 모드 전환" ~en:"Switch Schedules between upcoming and ledger / Cycle sub-view (Artifacts/Tools/Context/Verification/Memory/Keeper Logs/Code Git) or Memory diagram mode")
         ~footer_priority:0 (bare_char 'v');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Context_primary_action ~key_display:"c"
-        ~hint_label:(Say.make ~ko:"확인/댓글/채팅" ~en:"Check/Reply/Chat")
-        ~help_desc:(Say.make ~ko:"산출물 확인 / 보드 댓글·복구 / 키퍼·Inbox 빠른 채팅 / 목표 완료 / 작업 전이 / 애드온·브라우저 실행" ~en:"Artifact check / Board comment or recovery / Quick chat (Keepers/Inbox) / Goal complete / Task transition / Addon & Browser act")
+        ~hint_label:(Say.make ~ko:"확인/댓글/대화" ~en:"Check/Reply/Chat")
+        ~help_desc:(Say.make ~ko:"산출물 확인 / Board 댓글·복구 / Keeper·수신함 빠른 대화 / Goal 완료 / Task 전이 / Add-on·브라우저 실행" ~en:"Artifact check / Board comment or recovery / Quick chat (Keepers/Inbox) / Goal complete / Task transition / Add-on & Browser act")
         ~footer_priority:0 (bare_char 'c');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_composer
         ~action:Draft_wardrobe_request ~key_display:"R"
         ~hint_label:(Say.make ~ko:"장신구 요청 초안" ~en:"Draft outfit request")
-        ~help_desc:(Say.make ~ko:"옷장의 장신구를 구매하거나 착용할 요청을 키퍼 채팅에 작성"
+        ~help_desc:(Say.make ~ko:"옷장의 장신구를 구매하거나 착용할 요청을 Keeper 대화에 작성"
                       ~en:"Draft a purchase or equip request for the previewed wardrobe item in Keeper Chat")
         ~footer_priority:0 (bare_char 'R');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
@@ -934,7 +934,7 @@ let bindings : binding list =
         ~hint_label:(Say.make ~ko:"이전 항목/이력" ~en:"Prev Item")
         ~help_desc:
           (Say.make
-             ~ko:"이전 항목·이력·리비전 (장신구 미리보기 / 턴 / 키퍼 / 섹션 / 댓글 / 산출물 리비전 / 코드 변경 검토 파일 / 위키 본문 링크)"
+             ~ko:"이전 항목·이력·리비전 (장신구 미리보기 / 턴 / Keeper / 섹션 / 댓글 / 산출물 리비전 / 코드 변경 검토 파일 / Wiki 본문 링크)"
              ~en:"Step older/previous item (ornament preview / turn / keeper / section / comment / artifact rev / Code review file / wiki body link)")
         ~footer_priority:0 (bare_char '<');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_navigation
@@ -942,7 +942,7 @@ let bindings : binding list =
         ~hint_label:(Say.make ~ko:"다음 항목/이력" ~en:"Next Item")
         ~help_desc:
           (Say.make
-             ~ko:"다음 항목·이력·리비전 (장신구 미리보기 / 턴 / 키퍼 / 섹션 / 댓글 / 산출물 리비전 / 코드 변경 검토 파일 / 위키 본문 링크)"
+             ~ko:"다음 항목·이력·리비전 (장신구 미리보기 / 턴 / Keeper / 섹션 / 댓글 / 산출물 리비전 / 코드 변경 검토 파일 / Wiki 본문 링크)"
              ~en:"Step newer/next item (ornament preview / turn / keeper / section / comment / artifact rev / Code review file / wiki body link)")
         ~footer_priority:0 (bare_char '>');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
@@ -953,47 +953,47 @@ let bindings : binding list =
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Upvote_board_target ~key_display:"u"
         ~hint_label:(Say.make ~ko:"바로 추천" ~en:"Upvote now")
-        ~help_desc:(Say.make ~ko:"보드 글·댓글 추천 (1회 입력으로 확정)" ~en:"Board post/comment upvote (one press)")
+        ~help_desc:(Say.make ~ko:"Board 글·댓글 추천 (1회 입력으로 확정)" ~en:"Board post/comment upvote (one press)")
         ~footer_priority:0 (bare_char 'u');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Unbind_connector ~key_display:"U"
         ~hint_label:(Say.make ~ko:"연결 해제(2회)" ~en:"Unbind (2x)")
-        ~help_desc:(Say.make ~ko:"커넥터 바인딩 해제 / OAuth 공급자 연결 해제" ~en:"Unbind selected connector binding / Disconnect OAuth provider")
+        ~help_desc:(Say.make ~ko:"커넥터 바인딩 해제 / OAuth 제공자 연결 해제" ~en:"Unbind selected connector binding / Disconnect OAuth provider")
         ~footer_priority:0 (bare_char 'U');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Entity_approve_or_assign ~key_display:"a"
         ~hint_label:(Say.make ~ko:"승인/배정/전환" ~en:"Approve/Toggle")
-        ~help_desc:(Say.make ~ko:"목표·검증·하네스 승인 / 보드 댓글 / 사서 라이터 재개 / 키퍼 모델 보기 / 프리셋 복원 / OAuth·키퍼 생명주기 / Acting 레일 토글" ~en:"Approve goal/verification/harness, board comment, resume writer, open the Keeper's model, restore preset, OAuth/keeper lifecycle, or toggle Acting rail")
+        ~help_desc:(Say.make ~ko:"Goal·검증·하네스 승인 / Board 댓글 / 사서 기록기 재개 / Keeper 모델 보기 / 프리셋 복원 / OAuth·Keeper 수명주기 / 활동 레일 토글" ~en:"Approve Goal/verification/harness, Board comment, resume writer, open the Keeper's model, restore preset, OAuth/Keeper lifecycle, or toggle Acting rail")
         ~footer_priority:0 (bare_char 'a');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Entity_reject_or_cancel ~key_display:"x"
         ~hint_label:(Say.make ~ko:"반려/취소" ~en:"Reject/Cancel")
-        ~help_desc:(Say.make ~ko:"작업 취소 / 검증·하네스 반려 / 목표 일시중지 / 승인 규칙·스킬·프리셋 삭제 / 프롬프트·파라미터 초기화 / 애드온 분리 / 키퍼 생명주기" ~en:"Cancel task, reject verification/harness, pause goal, delete gate rule/skill/preset, clear prompt/param, detach addon, or keeper lifecycle")
+        ~help_desc:(Say.make ~ko:"Task 취소 / 검증·하네스 반려 / Goal 일시정지 / 승인 규칙·스킬·프리셋 삭제 / 프롬프트·파라미터 초기화 / Add-on 분리 / Keeper 수명주기" ~en:"Cancel Task, reject verification/harness, pause Goal, delete gate rule/skill/preset, clear prompt/param, detach Add-on, or Keeper lifecycle")
         ~footer_priority:0 (bare_char 'x');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Edit_or_export ~key_display:"e"
         ~hint_label:(Say.make ~ko:"편집/내보내기" ~en:"Edit/Export")
-        ~help_desc:(Say.make ~ko:"목표·위키·스킬·프롬프트·파라미터·키퍼·샌드박스·애드온 편집 / 도구 실행 / 산출물 내보내기 / 기억 변천" ~en:"Edit goal/wiki/skill/prompt/param/keeper/sandbox/addon, execute tool, export artifact, or Memory Evolution")
+        ~help_desc:(Say.make ~ko:"Goal·Wiki·스킬·프롬프트·파라미터·Keeper·샌드박스·Add-on 편집 / 도구 실행 / 산출물 내보내기 / 기억 변천" ~en:"Edit Goal/Wiki/skill/prompt/param/Keeper/sandbox/Add-on, execute tool, export artifact, or Memory Evolution")
         ~footer_priority:0 (bare_char 'e');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Delete_selected ~key_display:"d"
         ~hint_label:(Say.make ~ko:"삭제" ~en:"Delete")
-        ~help_desc:(Say.make ~ko:"선택 항목 삭제·분리 확인(게시글/애드온/키퍼) / 기억 Diff 보기 / 키퍼 설정 미리보기" ~en:"Delete or detach selected item (post/addon/keeper) / Memory Diff view / Keeper config dry-run")
+        ~help_desc:(Say.make ~ko:"선택 항목 삭제·분리 확인(게시글/Add-on/Keeper) / 기억 Diff 보기 / Keeper 설정 미리보기" ~en:"Delete or detach selected item (post/Add-on/Keeper) / Memory Diff view / Keeper config dry-run")
         ~footer_priority:0 (bare_char 'd');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Configure_provider_key ~key_display:"K"
         ~hint_label:(Say.make ~ko:"GitHub 키" ~en:"GitHub key")
-        ~help_desc:(Say.make ~ko:"키퍼 GitHub PAT 설정(마스킹)" ~en:"Set the Keeper's GitHub PAT (masked)")
+        ~help_desc:(Say.make ~ko:"Keeper GitHub PAT 설정(마스킹)" ~en:"Set the Keeper's GitHub PAT (masked)")
         ~footer_priority:0 (bare_char 'K');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Account_login ~key_display:"l"
         ~hint_label:(Say.make ~ko:"로그인" ~en:"Login")
-        ~help_desc:(Say.make ~ko:"키퍼 OAuth·GitHub 디바이스 로그인 시작" ~en:"Start the Keeper's OAuth or GitHub device login")
+        ~help_desc:(Say.make ~ko:"Keeper OAuth·GitHub 디바이스 로그인 시작" ~en:"Start the Keeper's OAuth or GitHub device login")
         ~footer_priority:0 (bare_char 'l');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Poll_account_login ~key_display:"L"
         ~hint_label:(Say.make ~ko:"로그인 확인" ~en:"Check Login")
-        ~help_desc:(Say.make ~ko:"키퍼 생명주기 모달 / 진행 중인 OAuth 로그인 상태 조회" ~en:"Keeper lifecycle modal / Read in-flight OAuth login status")
+        ~help_desc:(Say.make ~ko:"Keeper 수명주기 모달 / 진행 중인 OAuth 로그인 상태 조회" ~en:"Keeper lifecycle modal / Read in-flight OAuth login status")
         ~footer_priority:0 (bare_char 'L');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Copy_hash ~key_display:"H"
@@ -1003,14 +1003,14 @@ let bindings : binding list =
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Dismiss_errors ~key_display:"X"
         ~hint_label:(Say.make ~ko:"오류 닫기" ~en:"Dismiss")
-        ~help_desc:(Say.make ~ko:"채팅 실패 알림 닫기 / 하네스 판정 재정의" ~en:"Dismiss chat failure notices / Harness overrule")
+        ~help_desc:(Say.make ~ko:"대화 실패 알림 닫기 / 하네스 판정 재정의" ~en:"Dismiss chat failure notices / Harness overrule")
         ~footer_priority:0 (bare_char 'X');
       bind ~scope:Screen_context ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Keeper_wake_or_online ~key_display:"W"
         ~hint_label:(Say.make ~ko:"깨우기/온라인" ~en:"Wake/Online")
         ~help_desc:
           (Say.make
-             ~ko:"[키퍼] 깨우기/온라인/재개 (/up·/resume)"
+             ~ko:"[Keeper] 깨우기/온라인/재개 (/up·/resume)"
              ~en:"[Keepers] Wake/online/resume Keeper (/up·/resume)")
         ~slash_twin:"/wake" ~footer_priority:0 (bare_char 'W');
       bind ~scope:Screen_context ~tier:Bare_unfocused ~category:Cat_actions
@@ -1018,29 +1018,29 @@ let bindings : binding list =
         ~hint_label:(Say.make ~ko:"중지(2회)" ~en:"Stop (2x)")
         ~help_desc:
           (Say.make
-             ~ko:"[키퍼] 중지·오프라인 (2회 확인, /pause 일시정지)"
+             ~ko:"[Keeper] 중지·오프라인 (2회 확인, /pause 일시정지)"
              ~en:"[Keepers] Stop/shutdown Keeper (2x confirm, /pause)")
         ~slash_twin:"/down" ~footer_priority:0 (bare_char 'D');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:(Board_vote `Up) ~key_display:"+"
         ~hint_label:(Say.make ~ko:"추천" ~en:"Upvote")
-        ~help_desc:(Say.make ~ko:"보드 글·댓글 추천 (2회 입력 확정)" ~en:"Board post/comment upvote (2-press armed)")
+        ~help_desc:(Say.make ~ko:"Board 글·댓글 추천 (2회 입력 확정)" ~en:"Board post/comment upvote (2-press armed)")
         ~footer_priority:0 (bare_char '+');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:(Board_vote `Down) ~key_display:"-"
         ~hint_label:(Say.make ~ko:"비추천" ~en:"Downvote")
-        ~help_desc:(Say.make ~ko:"보드 글·댓글 비추천 (2회 입력 확정)" ~en:"Board post/comment downvote (2-press armed)")
+        ~help_desc:(Say.make ~ko:"Board 글·댓글 비추천 (2회 입력 확정)" ~en:"Board post/comment downvote (2-press armed)")
         ~footer_priority:0 (bare_char '-');
       (* --- Screen-Context Specialized Hotkeys (Zero Collisions in Unfocused_nav) --- *)
       bind ~scope:Screen_context ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Cycle_signal_or_source ~key_display:"s"
         ~hint_label:(Say.make ~ko:"신호/소스" ~en:"Signal/Src")
-        ~help_desc:(Say.make ~ko:"[보드/인프라] 보드 신호 필터 / 인프라 로그 소스 전환" ~en:"[Board/Infra] Board Signal-Only toggle / Infra log source cycle")
+        ~help_desc:(Say.make ~ko:"[Board/인프라] Board 신호 필터 / 인프라 로그 소스 전환" ~en:"[Board/Infra] Board Signal-Only toggle / Infra log source cycle")
         ~footer_priority:0 (bare_char 's');
       bind ~scope:Screen_context ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Toggle_memory_scope ~key_display:"m"
-        ~hint_label:(Say.make ~ko:"월드/키퍼" ~en:"World/Keeper")
-        ~help_desc:(Say.make ~ko:"[기억 탭] 월드 vs 선택 키퍼 범위 전환" ~en:"[Memory tab] Toggle World vs Keeper scope")
+        ~hint_label:(Say.make ~ko:"공유/Keeper" ~en:"World/Keeper")
+        ~help_desc:(Say.make ~ko:"[기억 탭] 공유 vs 선택 Keeper 범위 전환" ~en:"[Memory tab] Toggle World vs Keeper scope")
         ~footer_priority:0 (bare_char 'm');
       bind ~scope:Screen_context ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Copy_public_url ~key_display:"Y"
@@ -1050,7 +1050,7 @@ let bindings : binding list =
       bind ~scope:Screen_context ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Probe_sandbox ~key_display:"p"
         ~hint_label:(Say.make ~ko:"프로브/고정/파일" ~en:"Probe/Pin/Find")
-        ~help_desc:(Say.make ~ko:"[보드] 고정 토글 / [샌드박스] 상태 프로브 / [코드] 퍼지 파일 찾기 / [애드온] 패키지 카탈로그" ~en:"[Board] Pin toggle / [Sandboxes] Probe health / [Code] Fuzzy file finder / [Addons] Package catalog")
+        ~help_desc:(Say.make ~ko:"[Board] 고정 토글 / [샌드박스] 상태 프로브 / [코드] 퍼지 파일 찾기 / [Add-on] 패키지 카탈로그" ~en:"[Board] Pin toggle / [Sandboxes] Probe health / [Code] Fuzzy file finder / [Add-ons] Package catalog")
         ~footer_priority:0 (bare_char 'p');
       bind ~scope:Screen_context ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Ask_code_name ~key_display:"q"
@@ -1070,17 +1070,17 @@ let bindings : binding list =
       bind ~scope:Screen_context ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Refresh_browser_tabs ~key_display:"t"
         ~hint_label:(Say.make ~ko:"탭 새로고침" ~en:"Tabs")
-        ~help_desc:(Say.make ~ko:"[애드온·브라우저] 브라우저 탭 목록 새로고침" ~en:"[Addons & Browser] Refresh browser tabs")
+        ~help_desc:(Say.make ~ko:"[Add-on·브라우저] 브라우저 탭 목록 새로고침" ~en:"[Add-ons & Browser] Refresh browser tabs")
         ~footer_priority:0 (bare_char 't');
       bind ~scope:Screen_context ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Open_memory_recovery ~key_display:"A"
         ~hint_label:(Say.make ~ko:"기억 복구" ~en:"Recovery")
-        ~help_desc:(Say.make ~ko:"[기억 탭] 사서 라이터 복구 모달 열기" ~en:"[Memory] Open librarian writer recovery modal")
+        ~help_desc:(Say.make ~ko:"[기억 탭] 사서 기록기 복구 모달 열기" ~en:"[Memory] Open librarian writer recovery modal")
         ~footer_priority:0 (bare_char 'A');
       bind ~scope:Screen_context ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Open_personal_memory ~key_display:"E"
         ~hint_label:(Say.make ~ko:"개인 기억" ~en:"Personal")
-        ~help_desc:(Say.make ~ko:"[키퍼 기억 탭] Discord 계정별 개인 기억 열기·닫기" ~en:"[Keeper Memory] Open or close personal memory by Discord account")
+        ~help_desc:(Say.make ~ko:"[Keeper 기억 탭] Discord 계정별 개인 기억 열기·닫기" ~en:"[Keeper Memory] Open or close personal memory by Discord account")
         ~footer_priority:0 (bare_char 'E');
       bind ~scope:Screen_context ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Search_prev_match ~key_display:"N"
@@ -1095,19 +1095,19 @@ let bindings : binding list =
       bind ~scope:Screen_context ~tier:Universal_ctrl ~category:Cat_actions
         ~action:Open_external_editor ~key_display:"Ctrl+E"
         ~hint_label:(Say.make ~ko:"외부 편집기" ~en:"$EDITOR")
-        ~help_desc:(Say.make ~ko:"[런타임] runtime.toml 추가·편집 · [위키/설정] 외부 $EDITOR · [컴포저] 줄 끝 이동" ~en:"[Runtime] Add or edit runtimes in runtime.toml · [Wiki/Settings] Open $EDITOR · [Composer] End of line")
+        ~help_desc:(Say.make ~ko:"[런타임] runtime.toml 추가·편집 · [Wiki/설정] 외부 $EDITOR · [컴포저] 줄 끝 이동" ~en:"[Runtime] Add or edit runtimes in runtime.toml · [Wiki/Settings] Open $EDITOR · [Composer] End of line")
         ~footer_priority:0 (ctrl_char 'e');
       bind ~scope:Screen_context ~tier:Universal_ctrl ~category:Cat_actions
         ~action:Interrupt_turn ~key_display:"Ctrl+X"
         ~hint_label:(Say.make ~ko:"턴 중단" ~en:"Interrupt")
-        ~help_desc:(Say.make ~ko:"진행 중인 키퍼 턴 중단 요청" ~en:"Interrupt active keeper turn")
+        ~help_desc:(Say.make ~ko:"진행 중인 Keeper 턴 중단 요청" ~en:"Interrupt active Keeper turn")
         ~footer_priority:0 (ctrl_char 'x');
       bind ~scope:Screen_context ~tier:Bare_unfocused ~category:Cat_navigation
         ~action:(Cycle_doc_tab Prev) ~key_display:"("
         ~hint_label:(Say.make ~ko:"이전 문서 탭" ~en:"Prev Doc Tab")
         ~help_desc:
           (Say.make
-             ~ko:"[위키/산출물] 이전 문서 탭 · [턴 흐름] 이전 실행 기록"
+             ~ko:"[Wiki/산출물] 이전 문서 탭 · [턴 흐름] 이전 실행 기록"
              ~en:"Previous Wiki/Artifact tab or older turn flow records")
         ~footer_priority:0 (bare_char '(');
       bind ~scope:Screen_context ~tier:Bare_unfocused ~category:Cat_navigation
@@ -1115,7 +1115,7 @@ let bindings : binding list =
         ~hint_label:(Say.make ~ko:"다음 문서 탭" ~en:"Next Doc Tab")
         ~help_desc:
           (Say.make
-             ~ko:"[위키/산출물] 다음 문서 탭 · [턴 흐름] 다음 실행 기록"
+             ~ko:"[Wiki/산출물] 다음 문서 탭 · [턴 흐름] 다음 실행 기록"
              ~en:"Next Wiki/Artifact tab or newer turn flow records")
         ~footer_priority:0 (bare_char ')');
       bind ~scope:Screen_context ~tier:Bare_unfocused ~category:Cat_navigation
@@ -1123,7 +1123,7 @@ let bindings : binding list =
         ~hint_label:(Say.make ~ko:"문서 탭 닫기" ~en:"Close Doc Tab")
         ~help_desc:
           (Say.make
-             ~ko:"[위키/산출물] 현재 열린 문서 탭 닫기"
+             ~ko:"[Wiki/산출물] 현재 열린 문서 탭 닫기"
              ~en:"[Wiki/Artifacts] Close active open document tab")
         ~footer_priority:0 (bare_char 'w');
       bind ~scope:Screen_context ~tier:Universal_ctrl ~category:Cat_navigation
@@ -1131,7 +1131,7 @@ let bindings : binding list =
         ~hint_label:(Say.make ~ko:"문서 탭 닫기" ~en:"Close Doc Tab")
         ~help_desc:
           (Say.make
-             ~ko:"[위키/산출물] 현재 열린 문서 탭 닫기 · [컴포저] 단어 삭제"
+             ~ko:"[Wiki/산출물] 현재 열린 문서 탭 닫기 · [컴포저] 단어 삭제"
              ~en:"[Wiki/Artifacts] Close active open document tab · [Composer] Kill word")
         ~footer_priority:0 (ctrl_char 'w');
       (* --- Composer-Focused Bindings --- *)
@@ -1236,7 +1236,7 @@ let bindings : binding list =
         ~footer_priority:5 (ctrl_char 'k');
       bind ~scope:Global ~tier:Universal_ctrl ~category:Cat_overlays
         ~action:Open_keeper_switcher ~key_display:"Ctrl+G" ~hint_label:say_keeper
-        ~help_desc:(Say.make ~ko:"키퍼/채팅 빠른 전환기 열기" ~en:"Open Keeper/Chat switcher")
+        ~help_desc:(Say.make ~ko:"Keeper/대화 빠른 전환기 열기" ~en:"Open Keeper/Chat switcher")
         ~slash_twin:"/keeper" ~footer_priority:8 (ctrl_char 'g');
       bind ~scope:Global ~tier:Universal_ctrl ~category:Cat_overlays
         ~action:Open_model_switcher ~key_display:"Ctrl+L" ~hint_label:say_model
@@ -1253,12 +1253,12 @@ let bindings : binding list =
         ~slash_twin:"/tools" ~footer_priority:9 (ctrl_char 'o');
       bind ~scope:Global ~tier:Universal_ctrl ~category:Cat_overlays
         ~action:Open_queue_context ~key_display:"Ctrl+T" ~hint_label:say_queue
-        ~help_desc:(Say.make ~ko:"키퍼 큐·컨텍스트·예약 서랍 열기" ~en:"Open Queue & Context drawer")
+        ~help_desc:(Say.make ~ko:"Keeper 대기열·컨텍스트·예약 서랍 열기" ~en:"Open Queue & Context drawer")
         ~slash_twin:"/queue" ~footer_priority:7 (ctrl_char 't');
       bind ~scope:Global ~tier:Universal_ctrl ~category:Cat_actions
         ~action:Cycle_origin_mode ~key_display:"Ctrl+F"
         ~hint_label:(Say.make ~ko:"표시 모드" ~en:"Origin")
-        ~help_desc:(Say.make ~ko:"채팅 발신 표시 모드 순환 (bare/inline/row)" ~en:"Cycle chat origin mode")
+        ~help_desc:(Say.make ~ko:"대화 발신 표시 모드 순환 (bare/inline/row)" ~en:"Cycle chat origin mode")
         ~footer_priority:0 (ctrl_char 'f');
       bind ~scope:Global ~tier:Universal_ctrl ~category:Cat_actions
         ~action:Quit_app ~key_display:"Ctrl+Q" ~hint_label:say_quit
@@ -1271,7 +1271,7 @@ let bindings : binding list =
         ~action:Open_account ~key_display:"Alt+A" ~hint_label:say_account
         ~help_desc:
           (Say.make
-             ~ko:"계정·세션·토큰 전환 및 다중 계정 프로바이더 오버레이 열기"
+             ~ko:"계정·세션·토큰 전환 및 다중 계정 제공자 오버레이 열기"
              ~en:"Open Account, Session, Token & Multi-Account Provider overlay")
         ~slash_twin:"/account" ~footer_priority:0 (alt_char 'a');
       bind ~scope:Global ~tier:Modern_accel ~category:Cat_overlays
@@ -1288,7 +1288,7 @@ let bindings : binding list =
         ~slash_twin:"/config" ~footer_priority:0 (fn_key 10);
       bind ~scope:Global ~tier:Modern_accel ~category:Cat_actions
         ~action:Teleport_blocked ~key_display:"Alt+J" ~hint_label:say_teleport
-        ~help_desc:(Say.make ~ko:"가장 긴급한 대기/차단 키퍼로 점프" ~en:"Teleport to highest-priority blocked item")
+        ~help_desc:(Say.make ~ko:"가장 긴급한 대기/차단 Keeper로 이동" ~en:"Teleport to highest-priority blocked item")
         ~slash_twin:"/jump" ~footer_priority:5 (alt_char 'j');
       bind ~scope:Global ~tier:Modern_accel ~category:Cat_overlays
         ~action:Open_incidents ~key_display:"Alt+I" ~hint_label:say_incidents
@@ -1582,7 +1582,7 @@ let contextual_help_entries ~lang =
       desc =
         Say.resolve lang
           (Say.make
-             ~ko:"[스킬/보드] 스킬 카탈로그 새로고침 / 보드 답글"
+             ~ko:"[스킬/Board] 스킬 카탈로그 새로고침 / Board 답글"
              ~en:"[Skills/Board] Refresh skill catalog / reply on board");
       slash_twin = None;
       action = Refresh;
@@ -1592,8 +1592,8 @@ let contextual_help_entries ~lang =
       desc =
         Say.resolve lang
           (Say.make
-             ~ko:"[애드온·브라우저] 애드온 관측 트리거 / 브라우저 장면 조회"
-             ~en:"[Addons & Browser] Trigger addon observe / fetch browser scene");
+             ~ko:"[Add-on·브라우저] Add-on 관측 트리거 / 브라우저 장면 조회"
+             ~en:"[Add-ons & Browser] Trigger Add-on observe / fetch browser scene");
       slash_twin = None;
       action = Context_primary_action;
     };
@@ -1602,8 +1602,8 @@ let contextual_help_entries ~lang =
       desc =
         Say.resolve lang
           (Say.make
-             ~ko:"[애드온] 애드온 슬라이스 조회"
-             ~en:"[Addons] Fetch addon slice");
+             ~ko:"[Add-on] Add-on 슬라이스 조회"
+             ~en:"[Add-ons] Fetch Add-on slice");
       slash_twin = None;
       action = Dive_selected;
     };
@@ -1622,7 +1622,7 @@ let contextual_help_entries ~lang =
       desc =
         Say.resolve lang
           (Say.make
-             ~ko:"[Work Inbox] 선택한 대기 항목의 키퍼 채팅으로 이동"
+             ~ko:"[수신함] 선택한 대기 항목의 Keeper 대화로 이동"
              ~en:"[Work Inbox] Jump to selected attention item's Keeper chat");
       slash_twin = None;
       action = Context_primary_action;
@@ -1642,7 +1642,7 @@ let contextual_help_entries ~lang =
       desc =
         Say.resolve lang
           (Say.make
-             ~ko:"[키퍼] 상점 영수증 열기·닫기"
+             ~ko:"[Keeper] 상점 영수증 열기·닫기"
              ~en:"[Keepers] Open or close shop receipts");
       slash_twin = None;
       action = Draft_wardrobe_request;
@@ -1652,7 +1652,7 @@ let contextual_help_entries ~lang =
       desc =
         Say.resolve lang
           (Say.make
-             ~ko:"[키퍼] 이어지는 창문(주고받은 선물)을 브라우저로 열기"
+             ~ko:"[Keeper] 선물 기록을 브라우저로 열기"
              ~en:"[Keepers] Open the gift windows in the browser");
       slash_twin = None;
       action = Draft_wardrobe_request;
@@ -1662,7 +1662,7 @@ let contextual_help_entries ~lang =
       desc =
         Say.resolve lang
           (Say.make
-             ~ko:"[목표 상세 / 키퍼 설정] 성공 조건·Dry-run 미리보기 스크롤"
+             ~ko:"[Goal 상세 / Keeper 설정] 성공 조건·Dry-run 미리보기 스크롤"
              ~en:"[Goal Dive / Keeper Config] Scroll measure or dry-run preview");
       slash_twin = None;
       action = Move Down;
@@ -1672,7 +1672,7 @@ let contextual_help_entries ~lang =
       desc =
         Say.resolve lang
           (Say.make
-             ~ko:"[설정 / 키퍼 설정 / 프롬프트·파라미터] 핵심·변경값 ↔ 전체 기본값 포함 전환"
+             ~ko:"[설정 / Keeper 설정 / 프롬프트·파라미터] 핵심 · 변경값 ↔ 전체 기본값 포함 전환"
              ~en:"[Settings / Keeper Config / Prompts & Params] Toggle Changed & Active vs All incl. Defaults");
       slash_twin = None;
       action = Open_settings;
@@ -1761,7 +1761,7 @@ let compact_help_group ~lang (grp : help_group) : help_group =
                   keys = [ "1..6"; "Ctrl/Alt+1..6"; "F1..F6" ];
                   desc =
                     Say.resolve lang
-                      (Say.make ~ko:"워크스페이스 전환 (1..6)"
+                      (Say.make ~ko:"작업 공간 전환 (1..6)"
                          ~en:"Switch workspace (1..6)");
                   slash_twin = Some "/pulse../infra";
                 }

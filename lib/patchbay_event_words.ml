@@ -237,7 +237,7 @@ let task_transition_change_ko = function
 
 let verdict_change_ko = function
   | Patchbay_signal.Verdict_approved -> "검증 승인됨"
-  | Patchbay_signal.Verdict_rejected -> "검증 거절됨"
+  | Patchbay_signal.Verdict_rejected -> "검증 반려됨"
 
 let flaw_progress_words_ko = function
   | Some Patchbay_signal.Flaw_progress.Not_shrinking -> ", 결함이 줄지 않음"
@@ -248,12 +248,12 @@ let flaw_progress_words_ko = function
       ""
 
 let goal_phase_words_ko = function
-  | Patchbay_signal.Goal_executing -> "진행 중"
+  | Patchbay_signal.Goal_executing -> "실행 중"
   | Patchbay_signal.Goal_verifying -> "검증 중"
-  | Patchbay_signal.Goal_awaiting_confirmation -> "최종 확인 대기"
+  | Patchbay_signal.Goal_awaiting_confirmation -> "확인 대기"
   | Patchbay_signal.Goal_completed -> "완료"
   | Patchbay_signal.Goal_dropped -> "중단"
-  | Patchbay_signal.Goal_paused -> "일시 정지"
+  | Patchbay_signal.Goal_paused -> "일시정지"
   | Patchbay_signal.Goal_blocked -> "차단됨"
 
 let approval_moment_words_ko = function
@@ -264,7 +264,7 @@ let approval_moment_words_ko = function
 let walk_block_reason_ko = function
   | Patch_walk_laws.Private_record -> "비공개 기록 포함"
   | Patch_walk_laws.Another_person -> "다른 사용자 정보 포함"
-  | Patch_walk_laws.Secret -> "비밀 정보 포함"
+  | Patch_walk_laws.Secret -> "시크릿 포함"
   | Patch_walk_laws.Internal_id -> "내부 식별자 포함"
   | Patch_walk_laws.Off_instructions -> "지시 범위 이탈"
 
@@ -340,16 +340,16 @@ let operator_note_sentence_ko (envelope : Patchbay_signal.trigger_envelope) =
       Printf.sprintf "%s 호출 실패%s." tool_name by
   | Patchbay_signal.Addon_output_committed { output_id } ->
       if Lane_webhook_ingress_store.is_event_id event_id then
-        Printf.sprintf "애드온 출력 %s 웹훅 수신 (%s, 조회 도구: %s)."
+        Printf.sprintf "Add-on 출력 %s 웹훅 수신 (%s, 조회 도구: %s)."
           output_id event_id webhook_evidence_tool
-      else Printf.sprintf "애드온 출력 %s 갱신됨." output_id
+      else Printf.sprintf "Add-on 출력 %s 갱신됨." output_id
   | Patchbay_signal.Addon_action_completed { action_id } ->
-      Printf.sprintf "%s의 애드온 동작 %s 완료."
+      Printf.sprintf "%s의 Add-on 동작 %s 완료."
         (named_work_ko ~refs ~subject) action_id
   | Patchbay_signal.Schedule_tick { message; keeper_name = _ } ->
       if String.trim message = "" then
-        Printf.sprintf "예약 실행 %s 도래." subject
-      else Printf.sprintf "예약 실행 %s 도래. %s" subject message
+        Printf.sprintf "예약 %s 실행 예정." subject
+      else Printf.sprintf "예약 %s 실행 예정. %s" subject message
   | Patchbay_signal.Group_all_idle ->
       Printf.sprintf "그룹 %s 전체 유휴." subject
   | Patchbay_signal.Board_post_published ->
@@ -359,9 +359,9 @@ let operator_note_sentence_ko (envelope : Patchbay_signal.trigger_envelope) =
   | Patchbay_signal.Board_upvoted ->
       Printf.sprintf "게시글 %s 추천됨%s." subject by
   | Patchbay_signal.Fusion_settled ->
-      Printf.sprintf "%s 협의 완료." (named_work_ko ~refs ~subject)
+      Printf.sprintf "%s 심의 완료." (named_work_ko ~refs ~subject)
   | Patchbay_signal.Fusion_degraded ->
-      Printf.sprintf "%s 협의가 답변 없이 종료됨." (named_work_ko ~refs ~subject)
+      Printf.sprintf "%s 심의가 답변 없이 종료됨." (named_work_ko ~refs ~subject)
   | Patchbay_signal.Walk_ended ending -> (
       let work = named_work_ko ~refs ~subject in
       match ending with
@@ -383,6 +383,6 @@ let operator_note_sentence_ko (envelope : Patchbay_signal.trigger_envelope) =
         (Patchbay_first_class.slug_to_string check)
         started
         (check_ending_event_ko ending)
-  | Patchbay_signal.Connector_message _ -> "채널 요청으로 턴을 시작했어요."
-  | Patchbay_signal.Connector_answer _ -> "채널에 보낼 답변이 나왔어요."
-  | Patchbay_signal.Owner_mentioned _ -> "채널 글이 이 Keeper의 주인을 불렀어요."
+  | Patchbay_signal.Connector_message _ -> "채널 요청으로 턴을 시작했습니다."
+  | Patchbay_signal.Connector_answer _ -> "채널에 보낼 답변이 준비되었습니다."
+  | Patchbay_signal.Owner_mentioned _ -> "채널 글에서 이 Keeper의 주인을 호출했습니다."

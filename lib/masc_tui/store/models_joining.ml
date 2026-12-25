@@ -160,11 +160,11 @@ let login_removed ~attempt ~service result : step =
   let says =
     match result with
     | Ok () when Wire_model_kept_login.leaves_token ~service ->
-        Say.make ~ko:"로그인 폴더를 지웠습니다. 키체인의 토큰은 남아 있습니다."
-          ~en:"The folder of the login is removed. Its token is still in the keychain."
+        Say.make ~ko:"로그인 폴더를 삭제했습니다. 키체인의 토큰은 남아 있습니다."
+          ~en:"Deleted the login folder. Its token remains in the keychain."
     | Ok () ->
-        Say.make ~ko:"이 컴퓨터에 남은 로그인을 지웠습니다."
-          ~en:"The login is removed from this computer."
+        Say.make ~ko:"이 컴퓨터에 저장된 로그인을 삭제했습니다."
+          ~en:"Deleted the saved login from this machine."
     | Error why -> why
   in
   let t = Models_store.tell says t in
@@ -212,7 +212,7 @@ let key_replaced ~attempt result : step =
   (* What is open now is about something else, so it is not said there. *)
   | None, Error why ->
       let failed =
-        Say.make ~ko:"키를 바꾸지 못했습니다." ~en:"The key was not replaced."
+        Say.make ~ko:"API 키를 교체하지 못했습니다." ~en:"Failed to replace the API key."
       in
       let says = Say.concat ~sep:" " [ failed; why ] in
       ((if Option.is_none t.panel then Models_store.tell says t else t), reads)
@@ -238,9 +238,9 @@ let check_ended ~attempt ~may_be_asked result =
 let not_listed settings refusal =
   match Models_refusal.remedy refusal with
   | Some Give_key ->
-      Say.make ~ko:"서버가 이 계정의 키를 받아 주지 않습니다. 계정 줄에서 l을 눌러 키를 바꾸세요."
+      Say.make ~ko:"제공자가 이 계정의 API 키를 거절했습니다. 계정 줄에서 l을 눌러 키를 교체하세요."
         ~en:
-          "The server does not accept the key of this account. Press l on the account to \
+          "The provider rejected the API key for this account. Press l on the account row to \
            replace it."
   | Some (Say_window | Drop_step _ | Fill_order _) | None ->
       Models_refusal.refusal settings refusal

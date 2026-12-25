@@ -43,7 +43,7 @@ let open_activity_phrase = function
   | Wire_keeper_turns.Open_tool { name; stage = Wire_keeper_turns.Tool_executing; _ } ->
       Say.make ~ko:("도구 실행 중 · " ^ name) ~en:("Running " ^ name)
   | Wire_keeper_turns.Open_tool { name; stage = Wire_keeper_turns.Tool_requested; _ } ->
-      Say.make ~ko:("도구 실행 전 · " ^ name) ~en:("Calling " ^ name)
+      Say.make ~ko:("도구 호출 중 · " ^ name) ~en:("Calling " ^ name)
   | Wire_keeper_turns.Open_response { channel = Wire_keeper_turns.Channel_thinking; _ } ->
       Say.make ~ko:"추론 중" ~en:"Thinking"
   | Wire_keeper_turns.Open_response { channel = Wire_keeper_turns.Channel_text; _ } ->
@@ -91,7 +91,7 @@ let open_work_of_preview (p : Wire_keeper_turns.turn_preview) =
   | Some [] ->
       Some
         { kind = Open_nothing
-        ; phrase = Say.make ~ko:"열린 일 없음" ~en:"Nothing open"
+        ; phrase = Say.make ~ko:"진행 중인 작업 없음" ~en:"No active work"
         ; since_unix = None
         }
   | Some (first :: more) -> (
@@ -157,16 +157,16 @@ let working_detail_of_active_turn (turn_opt : Wire_keeper_turns.active_turn opti
                       match p.last_tool with
                       | Some tool ->
                           Say.make
-                            ~ko:("도구 활동: " ^ tool)
-                            ~en:("Tool activity: " ^ tool)
+                            ~ko:("도구 실행 중 · " ^ tool)
+                            ~en:("Running tool · " ^ tool)
                       | None ->
-                          Say.make ~ko:"도구 활동 중" ~en:"Tool activity")
+                          Say.make ~ko:"도구 실행 중" ~en:"Running tool")
                   | Wire_keeper_turns.Preview_streaming ->
-                      Say.make ~ko:"응답 생성 중…" ~en:"Streaming…"
+                      Say.make ~ko:"응답 받는 중" ~en:"Receiving response"
                   | Wire_keeper_turns.Preview_waiting ->
-                      Say.make ~ko:"응답 대기 중" ~en:"Waiting for model"
+                      Say.make ~ko:"응답 대기 중" ~en:"Awaiting response"
                   | Wire_keeper_turns.Preview_preparing ->
-                      Say.make ~ko:"턴 준비 중" ~en:"Preparing turn"
+                      Say.make ~ko:"준비 중" ~en:"Preparing"
                   | Wire_keeper_turns.Preview_failed ->
                       Say.make ~ko:"시도 실패" ~en:"Attempt failed")))
       | None -> Say.make ~ko:"턴 실행 중" ~en:"In turn")
@@ -251,7 +251,7 @@ let context_unavailable_label = function
   | Wire_keepers_roster.Context_usage_scope_unavailable ->
       Say.make ~ko:"범위 모름" ~en:"scope unknown"
   | Wire_keepers_roster.Context_tokens_exceed_window ->
-      Say.make ~ko:"창 초과" ~en:"over window"
+      Say.make ~ko:"컨텍스트 초과" ~en:"over context"
   | Wire_keepers_roster.Context_input_estimate ->
       Say.make ~ko:"입력 추정" ~en:"input estimated"
   | Wire_keepers_roster.Context_input_provenance_unavailable ->

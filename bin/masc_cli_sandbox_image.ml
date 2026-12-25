@@ -451,8 +451,8 @@ let sandbox_image_cmd ~base_path =
         "microVM runtime whose image store to use (one of "
         ^ String.concat ", " Keeper_microvm_backend.valid_strings
         ^ "). Omit for Docker's store, which is where sandbox_profile = \"docker\" \
-           keepers look. Each runtime keeps its images apart from Docker's, so a \
-           microvm keeper cannot see one built without this."
+           Keepers look. Each runtime keeps its images apart from Docker's, so a \
+           microVM Keeper cannot see one built without this."
       in
       Arg.(value & opt (some string) None & info [ "runtime" ] ~docv:"RUNTIME" ~doc)
     in

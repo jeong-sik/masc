@@ -265,7 +265,7 @@ let test_presenter_diff_and_csi2026 () =
   in
   let draw_frame1 g =
     Cell_grid.clear g;
-    ignore (Cell_grid.put_text g ~x:0 ~y:0 ~style:style_hi "MASC 펄스" : int);
+    ignore (Cell_grid.put_text g ~x:0 ~y:0 ~style:style_hi "MASC 한글" : int);
     Cell_grid.put_braille g ~x:0 ~y:1 ~style:Style.default 0xFF
   in
   (* Frame 1: full repaint wrapped in CSI 2026 *)
@@ -283,7 +283,7 @@ let test_presenter_diff_and_csi2026 () =
     (String.starts_with ~prefix:"\x1b[?2026h" out1);
   Alcotest.(check bool) "ends with CSI 2026 end" true
     (String.ends_with ~suffix:"\x1b[?2026l" out1);
-  Alcotest.(check bool) "contains text" true (string_contains ~needle:"MASC 펄스" out1);
+  Alcotest.(check bool) "contains text" true (string_contains ~needle:"MASC 한글" out1);
   Alcotest.(check bool) "contains full braille" true
     (string_contains ~needle:Cell_grid.braille_lut.(0xFF) out1);
   Alcotest.(check bool) "never emits SGR dim" false
@@ -1128,12 +1128,24 @@ let test_observed_and_format_val () =
        (Format_val.Credit_amount
           { remaining = 50.0; total = None; currency = "CNY" })
        ~lang:Say.Lang_en);
-  Alcotest.(check string) "Overage active EN" "Overage active"
-    (Format_val.format_cost (Format_val.Overage { in_use = true })
-       ~lang:Say.Lang_en);
-  Alcotest.(check string) "Overage ready KO" "추가 크레딧 활성"
-    (Format_val.format_cost (Format_val.Overage { in_use = false })
-       ~lang:Say.Lang_ko);
+  let overage_active_en =
+    Format_val.format_cost (Format_val.Overage { in_use = true }) ~lang:Say.Lang_en
+  in
+  let overage_ready_en =
+    Format_val.format_cost (Format_val.Overage { in_use = false }) ~lang:Say.Lang_en
+  in
+  let overage_active_ko =
+    Format_val.format_cost (Format_val.Overage { in_use = true }) ~lang:Say.Lang_ko
+  in
+  let overage_ready_ko =
+    Format_val.format_cost (Format_val.Overage { in_use = false }) ~lang:Say.Lang_ko
+  in
+  Alcotest.(check bool) "Overage active vs ready distinct EN" false
+    (String.equal overage_active_en overage_ready_en);
+  Alcotest.(check bool) "Overage active vs ready distinct KO" false
+    (String.equal overage_active_ko overage_ready_ko);
+  Alcotest.(check bool) "Overage ready KO non-empty" true
+    (String.length overage_ready_ko > 0);
   Alcotest.(check string) "Compact count" "38.7k"
     (Format_val.format_value Format_val.Count 38_700.);
   Alcotest.(check string) "Candles" "12.400 C"

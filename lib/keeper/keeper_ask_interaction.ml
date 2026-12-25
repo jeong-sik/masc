@@ -11,7 +11,7 @@ type outcome =
 let notice = function
   | Recorded -> "답을 저장했습니다."
   | Already_answered -> "이미 답한 질문입니다."
-  | Withdrawn -> "Keeper가 질문을 거뒀습니다."
+  | Withdrawn -> "Keeper가 질문을 철회했습니다."
   | Not_authorized -> "이 질문에 답할 수 있는 계정이 아닙니다."
   | Not_this_message -> "이 메시지의 질문을 확인할 수 없습니다. 대시보드에서 확인해 주세요."
   | Invalid_answer -> "답을 확인할 수 없습니다. 대시보드에서 선택해 주세요."

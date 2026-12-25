@@ -54,11 +54,10 @@ let has_no_program (account : account) =
   && Option.bind account.standing (fun (s : Standing.t) -> s.cause)
      = Some Cause_program_missing
 
-(* What each client is called ends in a vowel, so the particle is always the same. *)
 let not_here (service : service) =
   Say.make
-    ~ko:(service.label ^ "가 이 컴퓨터에 없습니다")
-    ~en:(service.label ^ " is not on this computer")
+    ~ko:(Printf.sprintf "이 컴퓨터에 %s 프로그램이 없습니다" service.label)
+    ~en:(service.label ^ " is not installed on this machine")
 
 let is_unsure (step : step option) ~runtime_id =
   let failed (call : call) =
@@ -74,32 +73,32 @@ let credential_of about = Option.map (fun (service, account) -> credential servi
 (* Why it does not answer, or what a person has to do about it. *)
 let why (about : (service * account) option) : Standing.cause option -> Say.t = function
   | Some Cause_rate ->
-      Say.make ~ko:"한꺼번에 너무 많이 불렀습니다" ~en:"Called too often at once"
-  | Some Cause_window -> Say.make ~ko:"한도를 다 썼습니다" ~en:"Allowance used up"
-  | Some Cause_payment -> Say.make ~ko:"구독과 결제를 확인하세요" ~en:"Check the subscription and payment"
+      Say.make ~ko:"요청 속도 한도에 도달했습니다" ~en:"Rate limit reached"
+  | Some Cause_window -> Say.make ~ko:"사용량 한도에 도달했습니다" ~en:"Usage limit reached"
+  | Some Cause_payment -> Say.make ~ko:"구독과 결제를 확인하세요" ~en:"Check subscription and billing"
   | Some Cause_credential -> (
       match credential_of about with
-      | Some New_key -> Say.make ~ko:"키를 바꾸세요" ~en:"Replace its key"
+      | Some New_key -> Say.make ~ko:"API 키를 교체하세요" ~en:"Replace the API key"
       | Some Its_environment ->
-          Say.make ~ko:"이 계정이 거절됐습니다" ~en:"This account was refused"
-      | Some New_login | None -> Say.make ~ko:"로그인이 필요합니다" ~en:"You need to sign in")
+          Say.make ~ko:"인증이 거절되었습니다" ~en:"Authentication was rejected"
+      | Some New_login | None -> Say.make ~ko:"로그인이 필요합니다" ~en:"Sign-in required")
   | Some Cause_key_missing -> (
       match credential_of about with
-      | Some Its_environment -> Say.make ~ko:"키가 없습니다" ~en:"It has no key"
+      | Some Its_environment -> Say.make ~ko:"API 키가 설정되어 있지 않습니다" ~en:"API key is missing"
       | Some (New_login | New_key) | None ->
-          Say.make ~ko:"API 키를 넣으세요" ~en:"Add an API key")
+          Say.make ~ko:"API 키를 입력하세요" ~en:"Enter an API key")
   | Some Cause_program_missing ->
       Option.fold about
         ~none:
-          (Say.make ~ko:"프로그램이 이 컴퓨터에 없습니다"
-             ~en:"Its program is not on this computer")
+          (Say.make ~ko:"이 컴퓨터에 프로그램이 설치되어 있지 않습니다"
+             ~en:"Program is not installed on this machine")
         ~some:(fun (service, (_ : account)) -> not_here service)
   | Some Cause_request ->
-      Say.make ~ko:"서비스가 요청을 모두 거절합니다" ~en:"The service refuses every request"
+      Say.make ~ko:"제공자가 요청을 거절했습니다" ~en:"Provider rejected the request"
   | Some Cause_provider ->
-      Say.make ~ko:"서비스가 답하지 않았습니다" ~en:"The service did not answer"
-  | Some Cause_connection -> Say.make ~ko:"연결하지 못했습니다" ~en:"Could not connect"
-  | None -> Say.make ~ko:"답하지 못했습니다" ~en:"It did not answer"
+      Say.make ~ko:"제공자가 응답하지 않았습니다" ~en:"Provider did not respond"
+  | Some Cause_connection -> Say.make ~ko:"제공자에 연결하지 못했습니다" ~en:"Could not connect to provider"
+  | None -> Say.make ~ko:"응답하지 못했습니다" ~en:"Did not respond"
 
 (* When it is called again. Until a time its provider said, it is not. A time
    MASC set itself only puts it behind every other account. *)
@@ -108,18 +107,18 @@ let called_again ~(clock : Models_words.clock) = function
       let time = Models_words.at clock time in
       match by with
       | Until_by_provider ->
-          Say.make ~ko:(time.ko ^ "에 돌아옵니다") ~en:("Back " ^ time.en)
+          Say.make ~ko:(time.ko ^ "에 다시 사용 가능합니다") ~en:("Available again " ^ time.en)
       | Until_by_masc ->
-          Say.make ~ko:(time.ko ^ "까지 맨 나중에 부릅니다") ~en:("Called last until " ^ time.en))
+          Say.make ~ko:(time.ko ^ "까지 후순위로 호출합니다") ~en:("Deprioritized until " ^ time.en))
   | Some _ | None ->
-      Say.make ~ko:"차례가 오면 다시 불러 봅니다" ~en:"Tried again in its turn"
+      Say.make ~ko:"차례가 오면 다시 시도합니다" ~en:"Retried when its turn comes"
 
 (* What the server says of an account that something calls. *)
 let judged ~clock about ({ state; cause; until } : Standing.t) =
   let why = why about in
   match state, until with
-  | Verified, _ -> Say.make ~ko:"쓸 수 있습니다" ~en:"Ready"
-  | Unverified, _ -> Say.make ~ko:"아직 써 보지 않았습니다" ~en:"Not used yet"
+  | Verified, _ -> Say.make ~ko:"사용 가능합니다" ~en:"Available"
+  | Unverified, _ -> Say.make ~ko:"아직 확인 기록이 없습니다" ~en:"Unverified"
   | Blocked, _ -> why cause
   (* A person has to help, whatever the time is. *)
   | Blocked_account, _ when not (is_rest cause) -> why cause
@@ -129,10 +128,10 @@ let judged ~clock about ({ state; cause; until } : Standing.t) =
   | (Deferred | Blocked_account), Some _ ->
       let again = called_again ~clock until in
       if cause = Some Standing.Cause_payment then
-        Say.concat ~sep:". " [ Say.make ~ko:"결제가 막혔습니다" ~en:"Payment refused"; again ]
+        Say.concat ~sep:". " [ Say.make ~ko:"결제가 거절되었습니다" ~en:"Payment failed"; again ]
       else again
 
-let unknown = Say.make ~ko:"상태를 모릅니다" ~en:"State unknown"
+let unknown = Say.make ~ko:"상태를 확인할 수 없습니다" ~en:"Status unknown"
 
 (* The server judges no account that nothing calls, and calls no step it
    refuses. An account that some other step does call is only unknown for now, and
@@ -142,7 +141,7 @@ let account ~clock settings (account : account) =
     Option.is_none step.refusal
     && List.exists (fun (c : call) -> String.equal c.account account.name) step.calls
   in
-  if not account.enabled then Say.make ~ko:"꺼 두었습니다" ~en:"Turned off"
+  if not account.enabled then Say.make ~ko:"꺼져 있습니다" ~en:"Disabled"
   else
     match account.standing with
     | Some standing -> judged ~clock (Models_words.account_named settings account.name) standing
@@ -150,24 +149,24 @@ let account ~clock settings (account : account) =
       when Option.is_some (Models_rows.halt settings)
            || List.exists is_called (Models_edit.every_step settings) ->
         unknown
-    | None -> Say.make ~ko:"부르는 곳이 없습니다" ~en:"Nothing calls it"
+    | None -> Say.make ~ko:"사용하는 곳이 없습니다" ~en:"Not used anywhere"
 
 let refused ~clock (account : account) =
   match tone ~enabled:account.enabled account.standing, account.refused_at with
   | Needs_person, Some at ->
       let ago = Models_words.ago clock at in
-      Some (Say.make ~ko:(ago.ko ^ " 거절") ~en:("Refused " ^ ago.en))
+      Some (Say.make ~ko:(ago.ko ^ " 거절됨") ~en:("Refused " ^ ago.en))
   | Needs_person, None | (Ready | Resting | Off), _ -> None
 
 (* What follows the name of an account that was refused. *)
 let turned_away = function
   | Some New_login | None ->
-      Say.make ~ko:"계정에 로그인이 필요합니다" ~en:"Needs you to sign in"
-  | Some Its_environment -> Say.make ~ko:"계정이 거절됐습니다" ~en:"Was refused"
-  | Some New_key -> Say.make ~ko:"계정의 키를 바꾸세요" ~en:"Needs another key"
+      Say.make ~ko:"로그인이 필요합니다" ~en:"Sign-in required"
+  | Some Its_environment -> Say.make ~ko:"인증이 거절되었습니다" ~en:"Authentication rejected"
+  | Some New_key -> Say.make ~ko:"API 키 교체가 필요합니다" ~en:"API key replacement required"
 
 let has_none_here =
-  Say.make ~ko:"계정의 프로그램이 이 컴퓨터에 없습니다" ~en:"Has no program on this computer"
+  Say.make ~ko:"이 컴퓨터에 프로그램이 없습니다" ~en:"Program not installed on this machine"
 
 (* Several accounts share a line there, so each says one thing: when it is
    called again, or else what is wrong. *)
@@ -183,15 +182,16 @@ let named ~clock settings (name, (standing : Standing.t)) =
     | { state = Verified | Unverified; _ } -> judged ~clock about standing
   in
   let account = Models_words.account settings name in
-  Say.make ~ko:(account ^ " " ^ says.ko)
-    ~en:(account ^ " " ^ String.uncapitalize_ascii says.en)
+  Say.make
+    ~ko:(Printf.sprintf "「%s」(%s)" account says.ko)
+    ~en:(Printf.sprintf "%s (%s)" account (String.uncapitalize_ascii says.en))
 
 let back ~clock at =
   let at = Models_words.at clock at in
-  Say.make ~ko:(at.ko ^ "에 돌아옵니다.") ~en:(Printf.sprintf "Back %s." at.en)
+  Say.make ~ko:(at.ko ^ "에 다시 사용 가능합니다.") ~en:(Printf.sprintf "Available again %s." at.en)
 
 let no_account =
-  (Needs_person, [ Say.make ~ko:"켜진 계정이 없습니다" ~en:"No account is on" ])
+  (Needs_person, [ Say.make ~ko:"활성화된 계정이 없습니다" ~en:"No enabled account" ])
 
 (* A step that calls nobody. An account is not called twice for the same model,
    so a step has none left when the steps before it called them all. Nothing is
@@ -208,11 +208,11 @@ let silent (settings : Wire_models.t) (spec : spec) =
   match service with
   | None -> no_account
   | Some { undecided = true; _ } when Option.is_none spec.accounts ->
-      (Needs_person, [ Say.make ~ko:"계정 순서를 정하세요" ~en:"Put its accounts in order" ])
+      (Needs_person, [ Say.make ~ko:"계정 순서를 정하세요" ~en:"Set the account order" ])
   | Some { accounts; _ } ->
       if List.exists (fun (a : account) -> a.enabled && is_asked a) accounts then
         ( Off
-        , [ Say.make ~ko:"앞 번호에서 이미 부릅니다" ~en:"Already called by an earlier step" ] )
+        , [ Say.make ~ko:"앞 단계에서 이미 호출합니다" ~en:"Already called in an earlier step" ] )
       else no_account
 
 (* When an account is called, the soonest first (RFC provider-path-rest, K1 and
@@ -258,7 +258,7 @@ let called ~clock settings (step : step) =
               let ways =
                 match by with
                 | Until_by_provider ->
-                    [ Say.make ~ko:("쉬는 중, " ^ again.ko) ~en:("Resting. " ^ again.en); again ]
+                    [ Say.make ~ko:("휴식 중, " ^ again.ko) ~en:("Resting. " ^ again.en); again ]
                 | Until_by_masc -> [ again ]
               in
               (tone, ways)
@@ -269,7 +269,7 @@ let step ~clock settings (step : step) =
   match step.refusal with
   | Some _ ->
       ( Needs_person
-      , [ Say.make ~ko:"설정이 맞지 않아 건너뜁니다" ~en:"Skipped: its settings do not fit" ] )
+      , [ Say.make ~ko:"설정이 맞지 않아 건너뜁니다" ~en:"Skipped due to invalid configuration" ] )
   | None -> called ~clock settings step
 
 let away ~clock settings (service : service) =
@@ -287,8 +287,8 @@ let away ~clock settings (service : service) =
       let tone = tone ~enabled:true speaks.standing in
       let shorter =
         match tone with
-        | Resting -> [ Say.make ~ko:"나중에 부릅니다" ~en:"called later" ]
-        | Needs_person -> [ Say.make ~ko:"확인이 필요합니다" ~en:"needs a look" ]
+        | Resting -> [ Say.make ~ko:"나중에 호출합니다" ~en:"called later" ]
+        | Needs_person -> [ Say.make ~ko:"확인이 필요합니다" ~en:"needs attention" ]
         | Ready | Off -> []
       in
       Some (tone, account ~clock settings speaks :: shorter)

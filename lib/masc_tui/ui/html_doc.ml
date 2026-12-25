@@ -848,7 +848,7 @@ let render_lines_uncached ~(theme : Theme.t) ~width ~lang ?(search_query = "")
               else Printf.sprintf "embedded SVG (%dB)" (String.length svg)
           | Workspace_media { path } ->
               let short = short_workspace_path path in
-              if ko then Printf.sprintf "워크스페이스 이미지 (%s)" short
+              if ko then Printf.sprintf "작업 공간 이미지 (%s)" short
               else Printf.sprintf "workspace image (%s)" short
           | Unavailable reason -> reason
         in

@@ -55,11 +55,11 @@ let render_sandbox_summary grid ~(rect : Rect.t) ~(theme : Theme.t)
           Ops_common.draw_kv_row grid ~rect ~y:!y ~theme ~bg ~label_w:10
             ~key:(Ops_common.say model ~ko:"백엔드" ~en:"Backend")
             ~value:(Printf.sprintf "%s · %s (%s)" g.backend g.guest_name
-                     (Wire_infra.guest_presence_name g.presence))
+                     (U.guest_presence_label ~lang:model.lang g.presence))
             ~val_fg:theme.accent ~val_attrs:Attr.bold ();
           incr y;
           if !y < bot then begin
-            let glyph, tone, state = U.sandbox_socket g.agent_socket in
+            let glyph, tone, state = U.sandbox_socket ~lang:model.lang g.agent_socket in
             let detail =
               match g.agent_socket with
               | Wire_infra.Socket_present { path_basename }
@@ -370,15 +370,15 @@ let render_work_sandbox_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
     push_blank ();
     push_hairline
       (Printf.sprintf "%s (%d%s)"
-         (Ops_common.say model ~ko:"예약 일정" ~en:"Schedules")
+         (Ops_common.say model ~ko:"예약" ~en:"Schedules")
          total_scheds
          (match schedules_read with `Pages_left -> "+" | `Not_read | `Every_page -> ""));
     if keeper_scheds = [] then
       push_line ~fg:theme.text_muted ~attrs:Attr.italic
         (match schedules_read with
-         | `Not_read -> say ~ko:"예약 목록을 아직 못 읽음" ~en:"Schedules not read yet"
-         | `Every_page -> say ~ko:"등록된 일정이 없습니다" ~en:"No scheduled jobs"
-         | `Pages_left -> say ~ko:"읽은 쪽에는 일정이 없습니다" ~en:"None on the pages read")
+         | `Not_read -> say ~ko:"예약 목록을 아직 불러오지 않았습니다" ~en:"Schedules not read yet"
+         | `Every_page -> say ~ko:"등록된 예약이 없습니다" ~en:"No scheduled jobs"
+         | `Pages_left -> say ~ko:"불러온 페이지에 예약이 없습니다" ~en:"None on the pages read")
     else (
       (* Today's times read as HH:MM, other days carry their date, as the
          memory timeline writes them. *)
@@ -429,19 +429,19 @@ let render_work_sandbox_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
       match schedules_read with
       | `Pages_left ->
           push_line ~fg:theme.text_muted ~attrs:Attr.italic
-            (say ~ko:"다음 쪽은 읽지 않음 · 더 이른 일정이 있을 수 있음"
+            (say ~ko:"다음 페이지는 불러오지 않음 · 더 이른 예약이 있을 수 있습니다"
                ~en:"More pages not read · an earlier schedule may be there")
       | `Not_read | `Every_page -> ());
     let total_posts = List.length keeper_posts in
     push_blank ();
     push_hairline
       (Printf.sprintf "%s (%d)"
-         (Ops_common.say model ~ko:"최근 보드 글" ~en:"Recent Board Posts")
+         (Ops_common.say model ~ko:"최근 Board 글" ~en:"Recent Board Posts")
          total_posts);
     if keeper_posts = [] then
       push_line ~fg:theme.text_muted ~attrs:Attr.italic
-        (Ops_common.say model ~ko:"최근 보드 작성 글 없음"
-           ~en:"No recent board posts")
+        (Ops_common.say model ~ko:"최근 Board 작성 글 없음"
+           ~en:"No recent Board posts")
     else
       List.iter
         (fun (p : Wire_board.board_post) ->
@@ -521,7 +521,7 @@ let render_work_sandbox_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
           in
           let base_summary =
             say
-              ~ko:(Printf.sprintf "%s 캔들 %s · [S] 옷장 · [%%] 영수증"
+              ~ko:(Printf.sprintf "%s Candle %s · [S] 옷장 · [%%] 영수증"
                      (Glyph.to_utf8 Glyph.Ai_spark) bal_str)
               ~en:(Printf.sprintf "%s Candle %s · [S] Wardrobe · [%%] Receipts"
                      (Glyph.to_utf8 Glyph.Ai_spark) bal_str)
@@ -542,7 +542,7 @@ let render_work_sandbox_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
         let reserve = if panel.h >= 12 then 5 else if panel.h >= 8 then 4 else min 3 (panel.h / 2) in
         let rect = { panel with h = panel.h - reserve } in
         let read = match target_opt with
-          | None -> Error (say ~ko:"워크스페이스 확인 중" ~en:"Waiting for workspace identity")
+          | None -> Error (say ~ko:"작업 공간 확인 중" ~en:"Waiting for workspace identity")
           | Some target when Rbac.is_allowed model.auth_session Rbac.Workspace_read ->
               let request_available =
                 Rbac_policy.can_chat_with_keeper model.auth_session = Rbac.Allowed

@@ -46,7 +46,7 @@ let render_schedules ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
         ~default:(say ~ko:"모든 대상" ~en:"All targets")
     in
     let view =
-      if model.work.schedule_query.active_only then say ~ko:"예정 일정" ~en:"Upcoming schedules"
+      if model.work.schedule_query.active_only then say ~ko:"예정된 예약" ~en:"Upcoming schedules"
       else say ~ko:"예약 원장" ~en:"Schedule ledger"
     in
     let subtitle =
@@ -105,9 +105,9 @@ let render_schedules ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
           ~lang:model.lang model.work.schedule_page
           ~empty_msg:
             (if can_create then
-               Say.make ~ko:"예약된 일정이 없습니다 · [n] 키로 새 일정 추가"
+               Say.make ~ko:"등록된 예약이 없습니다 · [n] 키로 새 예약 추가"
                  ~en:"No scheduled automations · Press [n] to create one"
-             else Say.make ~ko:"예약된 일정이 없습니다" ~en:"No scheduled automations")
+             else Say.make ~ko:"등록된 예약이 없습니다" ~en:"No scheduled automations")
       else
         let cols : Table.column list =
           [
@@ -122,7 +122,7 @@ let render_schedules ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
             };
             {
               id = "target";
-              header = Say.make ~ko:"키퍼/대상" ~en:"Keeper";
+              header = Say.make ~ko:"Keeper/대상" ~en:"Keeper";
               priority = 0;
               min_width = 12;
               max_width = Some 20;
@@ -244,12 +244,12 @@ let render_schedules ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
           (Card.default_spec
              ~title:
                (if Model.is_zoomed_active model then say ~ko:"회차 원장" ~en:"Run ledger"
-                else say ~ko:"일정 상세" ~en:"Schedule detail"))
+                else say ~ko:"예약 상세" ~en:"Schedule detail"))
           with
           badge = d_badge;
           hotkey = Some
-            (if Model.is_zoomed_active model then say ~ko:"[Esc] 일정 목록" ~en:"[Esc] Schedules"
-             else say ~ko:"[Enter] 회차 원장 · [n] 새 일정" ~en:"[Enter] Run ledger · [n] New");
+            (if Model.is_zoomed_active model then say ~ko:"[Esc] 예약 목록" ~en:"[Esc] Schedules"
+             else say ~ko:"[Enter] 회차 원장 · [n] 새 예약" ~en:"[Enter] Run ledger · [n] New");
           focused = Pane_focus.pane_focused model 1;
         }
       in
@@ -263,9 +263,9 @@ let render_schedules ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
               ~lang:model.lang model.work.schedule_page
               ~empty_msg:
                 (if can_create then
-                   Say.make ~ko:"일정을 선택하거나 [n]으로 추가"
+                   Say.make ~ko:"예약을 선택하거나 [n]으로 추가"
                      ~en:"Select a schedule or press [n] to create one"
-                 else Say.make ~ko:"일정을 선택하세요" ~en:"Select a schedule")
+                 else Say.make ~ko:"예약을 선택하세요" ~en:"Select a schedule")
         | Some row ->
             let lines =
               Schedule_view_model.lines ~lang:model.lang ~tz_offset_sec:model.tz_offset_sec

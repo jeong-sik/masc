@@ -131,7 +131,7 @@ let tagged_sandbox_columns : (sandbox_col_kind * Table.column) list =
     ( Sbox_core
     , {
         id = "keeper";
-        header = Say.make ~ko:"키퍼" ~en:"Keeper";
+        header = Say.make ~ko:"Keeper" ~en:"Keeper";
         priority = 0;
         min_width = 12;
         max_width = None;
@@ -901,7 +901,7 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
         | Observed.Absent ->
             H.draw_empty_notice ~grid ~rect:ci ~theme
               (Say.resolve lang
-                 (Say.make ~ko:"목록은 키퍼 등록 정보에서 가져오며 상세 관측은 따로 조회합니다"
+                 (Say.make ~ko:"목록은 Keeper 등록 정보에서 가져오며 상세 관측은 따로 조회합니다"
                     ~en:"Roster assignments with separate Keeper observations."))
         | Observed.Loading _ | Observed.Unreported | Observed.Failed _ | Observed.Value _ ->
             H.draw_observed_placeholder ~grid ~rect:ci ~theme ~lang obs));
@@ -929,11 +929,11 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
       (H.card_spec ~focused:(Pane_focus.pane_focused model 0)
          ~hotkey:
            (Say.resolve lang
-              (Say.make ~ko:"[Enter/z] 확대 · [o] 키퍼 · [S] SSH 풀"
+              (Say.make ~ko:"[Enter/z] 확대 · [o] Keeper · [S] SSH 풀"
                  ~en:"[Enter/z] Zoom · [o] Keeper · [S] SSH Pools"))
          (Say.resolve lang
             (Say.make
-               ~ko:(Printf.sprintf "키퍼 샌드박스 플릿 (%d)" (List.length entries))
+               ~ko:(Printf.sprintf "Keeper 샌드박스 플릿 (%d)" (List.length entries))
                ~en:(Printf.sprintf "Keeper Sandbox Fleet (%d)" (List.length entries)))))
   in
   if not (Rect.is_empty tbl_inner) then begin
@@ -977,7 +977,7 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
       in
       let row_of_entry row =
         let keeper = Infra_store.sandbox_row_keeper row in
-        let status = Sandbox.sandbox_status row in
+        let status = Sandbox.sandbox_status ~lang row in
         let details =
           match row with
           | Infra_store.Declared _ -> []

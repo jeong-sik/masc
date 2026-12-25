@@ -6,8 +6,8 @@ let on_its_way = function
   | Change _ -> calm ~ko:"저장하는 중입니다." ~en:"Saving."
   | Connect { label; _ } ->
       calm ~ko:(label ^ " 계정을 연결하는 중입니다.") ~en:(Printf.sprintf "Connecting %s." label)
-  | Take_back -> calm ~ko:"되돌리는 중입니다." ~en:"Taking it back."
-  | Read_file -> calm ~ko:"바뀐 설정 파일을 읽는 중입니다." ~en:"Reading the changed settings file."
+  | Take_back -> calm ~ko:"되돌리는 중입니다." ~en:"Undoing."
+  | Read_file -> calm ~ko:"변경된 설정 파일을 불러오는 중입니다." ~en:"Loading the changed settings file."
 
 let not_done = function
   | Change _ -> Say.make ~ko:"저장하지 못했습니다." ~en:"Could not save."
@@ -15,18 +15,18 @@ let not_done = function
       Say.make
         ~ko:(label ^ " 계정을 연결하지 못했습니다.")
         ~en:(Printf.sprintf "Could not connect %s." label)
-  | Take_back -> Say.make ~ko:"되돌리지 못했습니다." ~en:"Could not take it back."
+  | Take_back -> Say.make ~ko:"되돌리지 못했습니다." ~en:"Could not undo."
   | Read_file ->
-      Say.make ~ko:"바뀐 설정 파일을 쓸 수 없습니다. 파일을 고친 뒤 다시 읽으세요."
-        ~en:"The changed settings file cannot be used. Correct it, then read it again."
+      Say.make ~ko:"변경된 설정 파일을 적용할 수 없습니다. 파일을 수정한 뒤 다시 불러오세요."
+        ~en:"The changed settings file cannot be applied. Fix the file and reload."
 
 let overtaken = function
   | Change _ | Connect _ | Read_file ->
-      urgent ~ko:"그 사이에 다른 곳에서 여기를 바꿨습니다. 그래도 바꿀까요?"
-        ~en:"Somebody changed this meanwhile. Change it anyway?"
+      urgent ~ko:"그 사이에 다른 곳에서 설정이 변경되었습니다. 그래도 변경하시겠습니까?"
+        ~en:"Settings were modified elsewhere in the meantime. Apply your change anyway?"
   | Take_back ->
-      urgent ~ko:"그 사이에 설정이 바뀌었습니다. 그래도 되돌릴까요?"
-        ~en:"The settings changed meanwhile. Take it back anyway?"
+      urgent ~ko:"그 사이에 설정이 변경되었습니다. 그래도 되돌리시겠습니까?"
+        ~en:"Settings changed in the meantime. Undo anyway?"
 
 let not_yet = Say.make ~ko:"아직 저장하지 않았습니다." ~en:"Not saved yet."
 
@@ -69,32 +69,31 @@ let refused settings ~is_plain ~says refusals =
 let no_answer ~could_not_read action since =
   let was_done =
     match action with
-    | Change _ | Connect _ -> Say.make ~ko:"저장됐는지" ~en:"whether this was saved"
-    | Take_back -> Say.make ~ko:"되돌렸는지" ~en:"whether this was taken back"
-    | Read_file -> Say.make ~ko:"파일을 읽었는지" ~en:"whether the file was read"
+    | Change _ | Connect _ -> Say.make ~ko:"저장되었는지" ~en:"whether this was saved"
+    | Take_back -> Say.make ~ko:"되돌렸는지" ~en:"whether this was undone"
+    | Read_file -> Say.make ~ko:"파일을 불러왔는지" ~en:"whether the file was loaded"
   in
   match since, action with
   | Not_read, _ when could_not_read ->
       Say.make
-        ~ko:(was_done.ko ^ " 아직 모릅니다. 서버와 다시 이어지면 확인합니다.")
+        ~ko:(was_done.ko ^ " 아직 확인하지 못했습니다. 서버와 다시 연결되면 확인합니다.")
         ~en:
-          (Printf.sprintf "It is not known yet %s. It will be checked once the server answers \
-                           again."
+          (Printf.sprintf "Cannot verify yet %s. Will check once the server reconnects."
              was_done.en)
   | Not_read, _ ->
       Say.make ~ko:(was_done.ko ^ " 확인하는 중입니다.")
-        ~en:(Printf.sprintf "Looking %s." was_done.en)
+        ~en:(Printf.sprintf "Checking %s." was_done.en)
   | As_before, Change _ ->
-      Say.make ~ko:"저장되지 않았습니다. 다시 저장하세요." ~en:"It was not saved. Save it again."
-  | As_before, Connect _ -> Say.make ~ko:"저장되지 않았습니다." ~en:"It was not saved."
+      Say.make ~ko:"저장되지 않았습니다. 다시 저장하세요." ~en:"Not saved. Save again."
+  | As_before, Connect _ -> Say.make ~ko:"저장되지 않았습니다." ~en:"Not saved."
   | As_before, Take_back ->
       Say.make ~ko:"되돌리지 못했습니다. 다시 되돌리세요."
-        ~en:"Could not take it back. Take it back again."
+        ~en:"Could not undo. Try undoing again."
   | As_before, Read_file ->
-      Say.make ~ko:"파일은 아직 읽지 않았습니다." ~en:"The file is not read yet."
+      Say.make ~ko:"파일을 아직 불러오지 않았습니다." ~en:"The file has not been loaded yet."
   | Moved_on, _ ->
-      Say.make ~ko:"위에 보이는 것이 지금 서버의 설정입니다."
-        ~en:"What you see above is what the server has now."
+      Say.make ~ko:"위에 표시된 내용이 현재 서버 설정입니다."
+        ~en:"The screen above shows the server's current settings."
 
 let stopped settings action = function
   | Refused { refusals; on = _ } ->
@@ -110,13 +109,13 @@ let stopped settings action = function
       match action with
       | Take_back ->
           [
-            urgent ~ko:"설정 파일이 밖에서 바뀌어 아직 되돌리지 않았습니다."
-              ~en:"Not taken back: the settings file was changed outside MASC.";
+            urgent ~ko:"설정 파일이 외부에서 변경되어 아직 되돌리지 않았습니다."
+              ~en:"Not undone: the settings file was modified outside MASC.";
           ]
       | Change _ | Connect _ | Read_file ->
           [
-            urgent ~ko:"설정 파일이 밖에서 바뀌어 아직 저장하지 않았습니다."
-              ~en:"Not saved: the settings file was changed outside MASC.";
+            urgent ~ko:"설정 파일이 외부에서 변경되어 아직 저장하지 않았습니다."
+              ~en:"Not saved: the settings file was modified outside MASC.";
           ])
   | Obstacle obstacle ->
       [ { urgent = true; says = Models_refusal.obstacle settings obstacle } ]
@@ -133,8 +132,8 @@ let unanswered (store : Models_store.t) (sent : sent) ~(reason : Say.t) since =
   let now = no_answer ~could_not_read sent.action since in
   [
     urgent
-      ~ko:(Printf.sprintf "답을 받지 못했습니다(%s). %s" reason.ko now.ko)
-      ~en:(Printf.sprintf "No answer came (%s). %s" reason.en now.en);
+      ~ko:(Printf.sprintf "응답을 받지 못했습니다(%s). %s" reason.ko now.ko)
+      ~en:(Printf.sprintf "No response received (%s). %s" reason.en now.en);
   ]
 
 let saved { what; warnings } =
@@ -143,7 +142,7 @@ let saved { what; warnings } =
   | [] -> [ done_ ]
   | _ :: _ ->
       let warnings = Say.concat ~sep:" " warnings in
-      [ done_; urgent ~ko:("다만: " ^ warnings.ko) ~en:("But: " ^ warnings.en) ]
+      [ done_; urgent ~ko:("주의: " ^ warnings.ko) ~en:("Note: " ^ warnings.en) ]
 
 (* The settings that are shown, when they could not be read again. *)
 let stale ~clock (store : Models_store.t) : Models_sentence.t list =
@@ -152,8 +151,8 @@ let stale ~clock (store : Models_store.t) : Models_sentence.t list =
       let at = Models_words.at clock read_at in
       [
         urgent
-          ~ko:(Printf.sprintf "지금 상태를 읽지 못했습니다. %s에 읽은 내용입니다." at.ko)
-          ~en:(Printf.sprintf "Could not read what holds now. Last read: %s." at.en);
+          ~ko:(Printf.sprintf "현재 상태를 불러오지 못했습니다. %s에 불러온 내용입니다." at.ko)
+          ~en:(Printf.sprintf "Could not refresh current status. Last loaded: %s." at.en);
         { urgent = false; says = Say.literal why };
       ]
   | Some _, None | None, (Some _ | None) -> []
@@ -194,23 +193,23 @@ let left_to_say settings (store : Models_store.t) action = function
 let file_unread ~is_running =
   if is_running then
     Say.make
-      ~ko:"설정 파일이 화면 밖에서 바뀌었습니다. 바뀐 내용을 읽은 뒤에 고칠 수 있습니다."
+      ~ko:"설정 파일이 외부에서 변경되었습니다. 변경된 내용을 불러온 뒤에 수정할 수 있습니다."
       ~en:
-        "The settings file was changed outside this screen. Read it in before you change \
-         anything."
+        "The settings file was modified outside this screen. Reload it before making \
+         changes."
   else
-    Say.make ~ko:"서버가 아직 설정 파일을 읽지 않았습니다. 읽은 뒤에 고칠 수 있습니다."
+    Say.make ~ko:"서버가 아직 설정 파일을 불러오지 않았습니다. 불러온 뒤에 수정할 수 있습니다."
       ~en:
-        "The server has not read the settings file yet. Read it in before you change \
-         anything."
+        "The server has not loaded the settings file yet. Load it before making \
+         changes."
 
 let account_changed (store : Models_store.t) =
   match Observed.to_option store.settings with
   | Some { file = Unread { is_running; _ }; _ } -> file_unread ~is_running
   | Some { file = Running | Rejected _; _ } | None ->
       Say.make
-        ~ko:"그 사이에 다른 곳에서 여기를 바꿨습니다. 그래도 하려면 다시 누르세요."
-        ~en:"Somebody changed this meanwhile. Press again to do it anyway."
+        ~ko:"그 사이에 다른 곳에서 설정이 변경되었습니다. 그래도 진행하려면 다시 누르세요."
+        ~en:"Settings were modified elsewhere in the meantime. Press again to proceed anyway."
 
 let of_store ~clock (store : Models_store.t) : Models_sentence.t list =
   match Observed.to_option store.settings with
@@ -270,19 +269,19 @@ let is_about settings (panel : Models_panel.t)
 let no_answer_about_an_account ~is_earlier (why : Say.t) =
   if is_earlier then
     urgent
-      ~ko:(Printf.sprintf "앞서 고른 계정을 연결했는지 답을 받지 못했습니다(%s)." why.ko)
+      ~ko:(Printf.sprintf "앞서 선택한 계정이 연결되었는지 응답을 받지 못했습니다(%s)." why.ko)
       ~en:
-        (Printf.sprintf "No answer came about the account you chose before this (%s)." why.en)
+        (Printf.sprintf "No response received for the previously selected account (%s)." why.en)
   else
     urgent
       ~ko:
         (Printf.sprintf
-           "답을 받지 못했습니다(%s). 다시 연결해 보세요. 이미 연결됐으면 그 계정을 알려 줍니다."
+           "응답을 받지 못했습니다(%s). 다시 연결해 보세요. 이미 연결되어 있으면 해당 계정을 알려 줍니다."
            why.ko)
       ~en:
         (Printf.sprintf
-           "No answer came (%s). Connect it again. If it is connected already, you are told \
-            which account it is."
+           "No response received (%s). Try connecting again; if it is already connected, the \
+            existing account will be shown."
            why.en)
 
 let setback settings (store : Models_store.t) ({ what; is_earlier } : Models_store.setback) =
@@ -292,14 +291,14 @@ let setback settings (store : Models_store.t) ({ what; is_earlier } : Models_sto
   in
   let not_the_change =
     if is_earlier then
-      Say.make ~ko:"앞서 바꾼 것은 저장하지 못했습니다."
-        ~en:"The change before this one was not saved."
+      Say.make ~ko:"앞서 변경한 내용은 저장하지 못했습니다."
+        ~en:"The previous change was not saved."
     else not_yet
   in
   let not_the_account =
     if is_earlier then
-      Say.make ~ko:"앞서 고른 계정은 연결하지 못했습니다."
-        ~en:"The account you chose before this was not connected."
+      Say.make ~ko:"앞서 선택한 계정은 연결하지 못했습니다."
+        ~en:"The previously selected account was not connected."
     else could_not_connect
   in
   match what with
@@ -343,9 +342,9 @@ let joining (store : Models_store.t) joining =
   | Stopped _ | Unanswered _ ->
       [
         urgent
-          ~ko:"앞에서 바꾼 것이 저장되지 않아 기다리고 있습니다. 이 창을 닫고 먼저 정하세요."
+          ~ko:"앞선 변경 사항이 저장되지 않아 대기 중입니다. 이 창을 닫고 먼저 처리하세요."
           ~en:
-            "It waits for a change that was not saved. Close this window and settle that \
+            "Waiting on an unsaved previous change. Close this window and resolve that \
              first.";
       ]
   | Quiet -> [ connecting ]

@@ -33,7 +33,7 @@ let dispatch_system_gate_key ~now (m : Model.t) gate
           Some
             ( Model.with_toast ~now ~level:Model.Toast_warning
                 (Say.make
-                   ~ko:"워크스페이스 불일치 상태에서는 로컬 서버 자동 시작이 차단됩니다"
+                   ~ko:"작업 공간 불일치 상태에서는 로컬 서버 자동 시작이 차단됩니다"
                    ~en:"Cannot autostart local server during workspace mismatch")
                 m
             , [] )
@@ -216,7 +216,7 @@ let dispatch_system_gate_key ~now (m : Model.t) gate
       | Some art ->
           Some
             ( Model.with_toast ~now ~level:Model.Toast_info
-                (Say.make ~ko:"아티팩트 본문을 다시 불러오는 중…"
+                (Say.make ~ko:"산출물 본문을 다시 불러오는 중…"
                    ~en:"Refetching artifact body…")
                 m
             , [
@@ -231,7 +231,7 @@ let dispatch_system_gate_key ~now (m : Model.t) gate
       | None ->
           Some
             ( Model.with_toast ~now ~level:Model.Toast_warning
-                (Say.make ~ko:"선택된 아티팩트가 없습니다"
+                (Say.make ~ko:"선택된 산출물이 없습니다"
                    ~en:"No artifact selected")
                 m
             , [] ))
@@ -248,7 +248,7 @@ let dispatch_system_gate_key ~now (m : Model.t) gate
       | None ->
           Some
             ( Model.with_toast ~now ~level:Model.Toast_warning
-                (Say.make ~ko:"선택된 아티팩트가 없습니다"
+                (Say.make ~ko:"선택된 산출물이 없습니다"
                    ~en:"No artifact selected")
                 m
             , [] ))
@@ -288,7 +288,7 @@ let dispatch_system_gate_key ~now (m : Model.t) gate
       | None ->
           Some
             ( Model.with_toast ~now ~level:Model.Toast_warning
-                (Say.make ~ko:"선택된 아티팩트가 없습니다"
+                (Say.make ~ko:"선택된 산출물이 없습니다"
                    ~en:"No artifact selected")
                 m
             , [] ))

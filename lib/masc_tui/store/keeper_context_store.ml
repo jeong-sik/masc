@@ -623,7 +623,7 @@ let prompt_diff_lines ~lang ~selected_block
         | None ->
             ( Diff_tone_meta
             , "", Say.resolve lang
-                (Say.make ~ko:"선택한 블록은 이 비교 결과에 없어요."
+                (Say.make ~ko:"선택한 블록은 이 비교 결과에 없습니다."
                    ~en:"Selected block is not present in this diff.") )
             :: acc
         | Some (Wire_prompt_capture.Block_diff_unchanged { bytes; destination; _ })
@@ -721,7 +721,7 @@ let prompt_diff_lines ~lang ~selected_block
             if hunks = [] then
               ( Diff_tone_meta
               , "", Say.resolve lang
-                  (Say.make ~ko:"본문은 동일하며 배치 위치만 바뀌었어요."
+                  (Say.make ~ko:"본문은 동일하며 배치 위치만 바뀌었습니다."
                      ~en:"Text identical; only destination partition changed.") )
               :: acc
             else append_hunk_rows acc hunks)

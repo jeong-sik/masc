@@ -113,7 +113,7 @@ let draw ~time ~name ~(theme : Theme.t) ~lang ~preview ~portrait_style ~scene ~m
           line muted (picture_controls ^ window_hint)
       | Keeper_portrait_equipment.Unavailable reason -> line normal reason
     in
-    Card.draw_hairline ~pad_x:0 ~bg ~label:(say ~ko:"캔들 · 옷장   ☠  % 영수증" ~en:"Candle wardrobe   ☠  % Receipts")
+    Card.draw_hairline ~pad_x:0 ~bg ~label:(say ~ko:"Candle · 옷장   ☠  % 영수증" ~en:"Candle wardrobe   ☠  % Receipts")
       grid ~rect ~y:!y ~theme;
     incr y;
     (match scene with

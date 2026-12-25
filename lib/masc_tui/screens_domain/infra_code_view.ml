@@ -141,7 +141,7 @@ let render_code ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                  Say.make ~ko:"[Enter] 열기 · [s] 범위" ~en:"[Enter] Open · [s] Scope"))
          (Say.resolve lang
             (if reviewing then Say.make ~ko:"바뀐 파일" ~en:"Changed Files"
-             else Say.make ~ko:"워크스페이스 트리" ~en:"Workspace Tree")))
+             else Say.make ~ko:"작업 공간 트리" ~en:"Workspace Tree")))
   in
   if reviewing && not (Rect.is_empty left_inner) then
     Screen_code_review.draw_changes ~model ~grid ~rect:left_inner ~theme
@@ -155,7 +155,7 @@ let render_code ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                 ~en:"No matching files or directories")
          else
            Say.resolve lang
-             (Say.make ~ko:"워크스페이스 트리 불러오는 중…"
+             (Say.make ~ko:"작업 공간 트리 불러오는 중…"
                 ~en:"Loading workspace tree…"))
     else
       let total = List.length nodes in
@@ -547,7 +547,7 @@ let render_code ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             if locations = [] then
               H.draw_empty_notice ~grid ~rect:vis_rect ~theme
                 (Say.resolve lang
-                   (Say.make ~ko:"언어 서버가 찾은 곳이 없어요"
+                   (Say.make ~ko:"언어 서버가 찾은 위치가 없습니다"
                       ~en:"The language server found no place"))
             else
               let total = List.length locations in
@@ -600,7 +600,7 @@ let render_code ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             if total = 0 then
               H.draw_empty_notice ~grid ~rect:vis_rect ~theme
                 (Say.resolve lang
-                   (Say.make ~ko:"언어 서버가 찾은 심볼이 없어요"
+                   (Say.make ~ko:"언어 서버가 찾은 심볼이 없습니다"
                       ~en:"The language server found no symbol"))
             else
               let sel = Text_util.clamp_index total code.lsp_selected_index in
@@ -650,7 +650,7 @@ let render_code ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             | None ->
                 H.draw_empty_notice ~grid ~rect:vis_rect ~theme
                   (Say.resolve lang
-                     (Say.make ~ko:"언어 서버의 설명이 없어요"
+                     (Say.make ~ko:"언어 서버의 설명이 없습니다"
                         ~en:"The language server has nothing to say here"))
             | Some _ ->
                 let lines = Infra_store.lsp_hover_lines inf in
@@ -675,7 +675,7 @@ let render_code ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
         | None, _ ->
             header ~style:(H.whisper_style ~theme ())
               (Say.resolve lang
-                 (Say.make ~ko:"Keeper 파일의 이름을 골라 묻거나 [o] 로 개요를 봐요"
+                 (Say.make ~ko:"Keeper 파일의 심볼을 선택해 조회하거나 [o]로 개요를 확인하세요"
                     ~en:"Pick a name in a Keeper's file to ask about it, or [o] for its outline"));
             H.draw_observed_placeholder ~grid ~rect:vis_rect ~theme ~lang code.lsp_answer)
     | Infra_store.Code_git_status -> (

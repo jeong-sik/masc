@@ -177,7 +177,7 @@ let provenance_label = function
   | Prov_global_toml -> Say.make ~ko:"전역 TOML" ~en:"Global TOML"
   | Prov_keeper_toml k ->
       Say.make
-        ~ko:(Printf.sprintf "키퍼:%s" k)
+        ~ko:(Printf.sprintf "Keeper:%s" k)
         ~en:(Printf.sprintf "Keeper:%s" k)
   | Prov_env e ->
       Say.make ~ko:(Printf.sprintf "환경:%s" e) ~en:(Printf.sprintf "Env:%s" e)

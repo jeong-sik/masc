@@ -653,20 +653,20 @@ let theme_names ~sep =
 
 let all : spec list =
   [
-    mk Cmd_pulse "/pulse" ~ko:"펄스 대시보드 열기" ~en:"Jump to Pulse cockpit" ();
-    mk Cmd_work "/work" ~ko:"작업(목표·태스크·승인·Candle) 열기"
+    mk Cmd_pulse "/pulse" ~ko:"Pulse 화면 열기" ~en:"Jump to Pulse cockpit" ();
+    mk Cmd_work "/work" ~ko:"작업(Goal·Task·승인·Candle) 열기"
       ~en:"Jump to Work workspace" ();
-    mk Cmd_knowledge "/knowledge" ~ko:"지식(보드·위키·기억 Diff) 열기"
+    mk Cmd_knowledge "/knowledge" ~ko:"지식(Board·Wiki·기억 Diff) 열기"
       ~en:"Jump to Knowledge workspace" ();
-    mk Cmd_keepers "/keepers" ~ko:"키퍼 플릿 및 라이브 채팅 열기"
+    mk Cmd_keepers "/keepers" ~ko:"Keeper 플릿 및 실시간 대화 열기"
       ~en:"Jump to Keepers workspace" ();
-    mk Cmd_runtime "/runtime" ~ko:"런타임(모델·비용·도구·애드온) 열기"
+    mk Cmd_runtime "/runtime" ~ko:"런타임(모델·비용·도구·Add-on) 열기"
       ~en:"Jump to Runtime workspace" ();
     mk Cmd_infra "/infra" ~ko:"인프라(샌드박스·리포·로그) 열기"
       ~en:"Jump to Infra workspace" ();
     mk Cmd_keeper "/keeper"
       ~arg_hint:(Say.make ~ko:"[이름]" ~en:"[name]")
-      ~ko:"키퍼 전환기 열기 또는 지정 키퍼로 바로 진입"
+      ~ko:"Keeper 전환기 열기 또는 지정 Keeper로 바로 진입"
       ~en:"Open Keeper switcher or jump to named keeper" ();
     mk Cmd_model "/model"
       ~ko:"모델 화면 열기 (Keeper를 보고 있으면 그 Keeper의 모델)"
@@ -694,63 +694,63 @@ let all : spec list =
       ~en:"Attach image from system clipboard (Ctrl+V)" ();
     mk Cmd_play "/play"
       ~arg_hint:(Say.make ~ko:"[번호|ID|경로]" ~en:"[index|att_id|path]")
-      ~ko:"채팅 오디오·MIDI·비디오 첨부 또는 로컬 파일 재생"
+      ~ko:"대화 오디오·MIDI·비디오 첨부 또는 로컬 파일 재생"
       ~en:"Play latest chat audio/MIDI/video attachment or local media file" ();
     mk Cmd_stop "/stop"
       ~ko:"재생 중인 오디오·MIDI 중지"
       ~en:"Stop active audio/MIDI playback" ();
     mk Cmd_page "/page"
       ~arg_hint:(Say.make ~ko:"<쪽> [번호|ID|파일명]" ~en:"<page> [index|att_id|name]")
-      ~ko:"채팅 문서 미리보기 페이지 전환"
+      ~ko:"대화 문서 미리보기 페이지 전환"
       ~en:"Switch rendered page of a chat document preview" ();
     mk Cmd_music "/music"
       ~arg_hint:(Say.make ~ko:"[open|midi <경로>]" ~en:"[open|midi <path>]")
-      ~ko:"이 워크스페이스의 Music Studio 레인에서 프로젝트나 악보 열기"
+      ~ko:"이 작업 공간의 Music Studio Lane에서 프로젝트나 악보 열기"
       ~en:"Open the workspace Music Studio Lane, a score or MIDI file" ();
     mk Cmd_discord_reply "/discord-reply"
-      ~ko:"키퍼 채팅에서 Discord 원본을 골라 답장"
+      ~ko:"Keeper 대화에서 Discord 원본을 선택해 답장"
       ~en:"Select a Discord message in Keeper chat and reply" ();
     mk Cmd_btw "/btw"
       ~arg_hint:(Say.make ~ko:"<질문>" ~en:"<question>")
-      ~ko:"현재 대화 흐름을 깨지 않는 일회성 사이드 질문"
+      ~ko:"현재 대화 흐름에 영향을 주지 않는 일회성 질문"
       ~en:"Ask an ephemeral side-query without polluting thread" ();
     mk Cmd_wake "/wake"
       ~arg_hint:(Say.make ~ko:"[이름]" ~en:"[name]")
-      ~ko:"키퍼 깨우기 · 온라인 전환 · 일시정지 해제"
+      ~ko:"Keeper 깨우기 · 온라인 전환 · 일시정지 해제"
       ~en:"Wake, bring online, or resume a keeper" ();
     mk Cmd_up "/up"
       ~arg_hint:(Say.make ~ko:"[이름]" ~en:"[name]")
-      ~ko:"키퍼 온라인 부팅 (/boot 별칭 · 일시정지 시 자동 재개)"
+      ~ko:"Keeper 온라인 부팅 (/boot 별칭 · 일시정지 시 자동 재개)"
       ~en:"Bring keeper online (alias /boot; auto-resumes if paused)" ();
     mk Cmd_resume "/resume"
       ~arg_hint:(Say.make ~ko:"[이름]" ~en:"[name]")
-      ~ko:"일시정지·중지된 키퍼 재개"
+      ~ko:"일시정지·중지된 Keeper 재개"
       ~en:"Resume a paused or stopped keeper" ();
     mk Cmd_pause "/pause"
       ~arg_hint:(Say.make ~ko:"[이름]" ~en:"[name]")
-      ~ko:"키퍼 일시정지"
+      ~ko:"Keeper 일시정지"
       ~en:"Pause a keeper" ();
     mk Cmd_down "/down"
       ~arg_hint:(Say.make ~ko:"[이름]" ~en:"[name]")
-      ~ko:"키퍼 중지 (오프라인)"
+      ~ko:"Keeper 중지 (오프라인)"
       ~en:"Shut down a keeper (offline)" ();
-    mk Cmd_queue "/queue" ~ko:"키퍼 큐 서랍 열기"
+    mk Cmd_queue "/queue" ~ko:"Keeper 대기열 서랍 열기"
       ~en:"Open Keeper Queue drawer" ();
-    mk Cmd_context "/context" ~ko:"키퍼 컨텍스트 윈도우 및 캐시 서랍 열기"
+    mk Cmd_context "/context" ~ko:"Keeper 컨텍스트 윈도우 및 캐시 서랍 열기"
       ~en:"Open Keeper Context & Cache drawer" ();
     mk Cmd_ctl "/ctl"
       ~arg_hint:
         (Say.make
            ~ko:"<boot|up|shutdown|pause|resume|wakeup|reset|clear|checkpoints|purge-preview|purge-apply|delete-history|note|run-next> [대상]"
            ~en:"<boot|up|shutdown|pause|resume|wakeup|reset|clear|checkpoints|purge-preview|purge-apply|delete-history|note|run-next> [target]")
-      ~ko:"키퍼 수명주기·체크포인트·운영자 노트·우선실행 제어"
+      ~ko:"Keeper 수명주기·체크포인트·운영자 노트·우선실행 제어"
       ~en:"Keeper lifecycle, checkpoints, operator note, and run-next control" ();
     mk Cmd_gate "/gate"
       ~arg_hint:
         (Say.make
            ~ko:"<mode|external-mode|del-rule|approve-always|retry|keeper-mode|ack-uncertain|restore-late> ..."
            ~en:"<mode|external-mode|del-rule|approve-always|retry|keeper-mode|ack-uncertain|restore-late> ...")
-      ~ko:"HITL 게이트 모드·규칙·재시도·키퍼 승인모드·지연승인 복구"
+      ~ko:"승인 게이트 모드·규칙·재시도·Keeper 승인모드·지연승인 복구"
       ~en:"HITL gate mode, always-approve rules, retry, keeper approval mode & recovery" ();
     mk Cmd_exec "/exec"
       ~arg_hint:
@@ -779,7 +779,7 @@ let all : spec list =
         (Say.make
            ~ko:"<attach|detach|observe|retain|act|evidence|decl-read|decl-new|slice|asks|answer|operator|status> ..."
            ~en:"<attach|detach|observe|retain|act|evidence|decl-read|decl-new|slice|asks|answer|operator|status> ...")
-      ~ko:"레인 애드온 운영 제어 (attach/detach/observe/act/선언/질문 응답)"
+      ~ko:"Lane Add-on 운영 제어 (attach/detach/observe/act/선언/질문 응답)"
       ~en:"Lane Add-ons operator control (attach, detach, observe, act, decl, asks)" ();
     mk Cmd_browser "/browser"
       ~arg_hint:
@@ -804,7 +804,7 @@ let all : spec list =
       ~ko:"UI 언어 전환 (한국어/English)"
       ~en:"Switch UI language (ko/en)" ();
     mk Cmd_account "/account"
-      ~ko:"계정·세션·토큰 전환 및 다중 계정 프로바이더 오버레이 열기"
+      ~ko:"계정·세션·토큰 전환 및 다중 계정 제공자 오버레이 열기"
       ~en:"Open Account, Session, Token & Multi-Account Provider overlay" ();
     mk Cmd_help "/help" ~ko:"동적 단축키 및 명령 도움말 열기"
       ~en:"Open dynamic keymap & command help" ();

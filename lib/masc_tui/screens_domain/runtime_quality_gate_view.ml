@@ -83,7 +83,7 @@ let render ~(model : Model.t) ~cache ~rect:(body_rect : Rect.t)
                plain ""
                :: sec
                     (Say.resolve lang
-                       (Say.make ~ko:"키퍼별 성공률" ~en:"By Keeper"))
+                       (Say.make ~ko:"Keeper별 성공률" ~en:"By Keeper"))
                :: List.map
                     (fun (rk : Wire_tool_quality.tool_quality_rate_row) ->
                       plain
@@ -147,7 +147,7 @@ let render ~(model : Model.t) ~cache ~rect:(body_rect : Rect.t)
            (Say.resolve lang
               (Say.make ~ko:"[j/k] 스크롤" ~en:"[j/k] Scroll"))
          (Say.resolve lang
-            (Say.make ~ko:"게이트 거부 · 키퍼 대기 인벤토리"
+            (Say.make ~ko:"게이트 거절 · Keeper 대기 인벤토리"
                ~en:"Gate Rejections · Keeper Waiting")))
   in
   let rc = H.pad_content ~bp right_inner in
@@ -206,13 +206,13 @@ let render ~(model : Model.t) ~cache ~rect:(body_rect : Rect.t)
                 [
                   plain
                     (Say.resolve lang
-                       (Say.make ~ko:"  최근 거부된 도구 호출 없음"
+                       (Say.make ~ko:"  최근 거절된 도구 호출 없음"
                           ~en:"  No recent tool rejections"));
                 ]
               else
                 sec
                   (Say.resolve lang
-                     (Say.make ~ko:"도구 거부 상위"
+                     (Say.make ~ko:"도구 거절 상위"
                         ~en:"Top Tool Rejections"))
                 :: List.map
                      (fun (r : Wire_gate.gate_tool_rejection_row) ->
@@ -252,7 +252,7 @@ let render ~(model : Model.t) ~cache ~rect:(body_rect : Rect.t)
                   hdr;
                   plain
                     (Say.resolve lang
-                       (Say.make ~ko:"  대기 중인 항목 없음 (유휴)"
+                       (Say.make ~ko:"  처리 대기 항목 없음 (대기 중)"
                           ~en:"  No waiting items (idle)"));
                 ]
               else

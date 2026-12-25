@@ -18,7 +18,7 @@ let connector_status_display ~lang = function
   | Wire_connectors.Connector_disconnected ->
       ( Glyph.Live_idle
       , Theme.Status_historical
-      , Say.resolve lang (Say.make ~ko:"연결 해제" ~en:"Disconnected") )
+      , Say.resolve lang (Say.make ~ko:"연결 끊김" ~en:"Disconnected") )
   | Wire_connectors.Connector_offline ->
       ( Glyph.Live_failing
       , Theme.Status_critical
@@ -26,7 +26,7 @@ let connector_status_display ~lang = function
   | Wire_connectors.Connector_stale ->
       ( Glyph.Transport_stale
       , Theme.Status_attention
-      , Say.resolve lang (Say.make ~ko:"오래됨" ~en:"Stale") )
+      , Say.resolve lang (Say.make ~ko:"응답 지연" ~en:"Stale") )
 
 let server_word ~lang = Say.resolve lang (Say.make ~ko:"서버" ~en:"server")
 
@@ -70,10 +70,10 @@ let gateway_state_display ~lang = function
       (Theme.Status_ok, Say.resolve lang (Say.make ~ko:"연결됨" ~en:"connected"))
   | Wire_connectors.Gateway_disconnected ->
       ( Theme.Status_attention
-      , Say.resolve lang (Say.make ~ko:"끊김" ~en:"disconnected") )
+      , Say.resolve lang (Say.make ~ko:"연결 끊김" ~en:"disconnected") )
   | Wire_connectors.Gateway_awaiting_hello ->
       ( Theme.Status_attention
-      , Say.resolve lang (Say.make ~ko:"hello 대기" ~en:"awaiting hello") )
+      , Say.resolve lang (Say.make ~ko:"초기 연결 대기" ~en:"awaiting handshake") )
   | Wire_connectors.Gateway_identifying ->
       ( Theme.Status_attention
       , Say.resolve lang (Say.make ~ko:"인증 중" ~en:"identifying") )
@@ -130,7 +130,7 @@ let connector_status_lines ~lang ~(theme : Theme.t)
               , Say.make ~ko:"봇 토큰 없음" ~en:"no bot token" )
           | Some true -> (None, Say.make ~ko:"토큰 있음" ~en:"token set")
           | None ->
-              (None, Say.make ~ko:"키퍼 앱마다 토큰" ~en:"a token per Keeper app")
+              (None, Say.make ~ko:"Keeper 앱마다 토큰" ~en:"a token per Keeper app")
         in
         ( Option.value token_tone ~default:state_tone
         , state
@@ -160,7 +160,7 @@ let connector_status_lines ~lang ~(theme : Theme.t)
                   (Printf.sprintf "%s: %s" (Say.resolve lang label)
                      (String.concat ", " scopes)))
           [
-            ( Say.make ~ko:"권한 거부" ~en:"permission denied"
+            ( Say.make ~ko:"권한 거절" ~en:"permission denied"
             , d.permission_denied );
             ( Say.make ~ko:"인증 실패" ~en:"auth failed"
             , d.authentication_failed );
@@ -271,7 +271,7 @@ let draw_connector_bindings ~(model : Model.t) ~cache ~(rect : Rect.t)
             H.draw_empty_notice ~grid ~rect:(H.pad_content ~bp inner) ~theme
               ~hint:
                 (Say.resolve lang
-                   (Say.make ~ko:"키퍼마다 자기 앱으로 받아요"
+                   (Say.make ~ko:"Keeper마다 자체 앱으로 수신합니다"
                       ~en:"Each Keeper answers through its own app"))
               (Say.resolve lang
                  (Say.make ~ko:"바인딩을 두지 않는 커넥터"
@@ -286,7 +286,7 @@ let draw_connector_bindings ~(model : Model.t) ~cache ~(rect : Rect.t)
             H.draw_empty_notice ~grid ~rect:(H.pad_content ~bp inner) ~theme
               ~hint:
                 (Say.resolve lang
-                   (Say.make ~ko:"[n] 키로 채널을 바인드하세요"
+                   (Say.make ~ko:"[n] 키로 채널을 연결하세요"
                       ~en:"Press [n] to bind a channel"))
               (Say.resolve lang
                  (Say.make ~ko:"바인딩 없음" ~en:"No bound channels"))
@@ -313,7 +313,7 @@ let draw_connector_bindings ~(model : Model.t) ~cache ~(rect : Rect.t)
                 };
                 {
                   id = "keeper";
-                  header = Say.make ~ko:"키퍼" ~en:"Keeper";
+                  header = Say.make ~ko:"Keeper" ~en:"Keeper";
                   priority = 0;
                   min_width = 8;
                   max_width = None;
@@ -574,7 +574,7 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t)
         H.draw_empty_notice ~grid ~rect:(H.pad_content ~bp left_inner) ~theme
           ~hint:
             (Say.resolve lang
-               (Say.make ~ko:"[n] 키로 새 채널 커넥터를 바인드하세요"
+               (Say.make ~ko:"[n] 키로 새 채널 커넥터를 연결하세요"
                   ~en:"Press [n] to bind a channel connector"))
           (Say.resolve lang
              (Say.make ~ko:"등록된 채널 커넥터 없음" ~en:"No channel connectors"))
@@ -647,7 +647,7 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t)
              };
              {
                id = "keeper";
-               header = Say.make ~ko:"키퍼" ~en:"Keeper";
+               header = Say.make ~ko:"Keeper" ~en:"Keeper";
                priority = 1;
                min_width = 8;
                max_width = Some 16;
@@ -745,8 +745,8 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t)
         H.draw_divider ~grid ~rect:sum_r ~y:!y ~theme
           ~label:
             (Say.resolve lang
-               (Say.make ~ko:"브라우저 · 애드온 요약"
-                  ~en:"Browser & Addons Summary"))
+               (Say.make ~ko:"브라우저 · Add-on 요약"
+                  ~en:"Browser & Add-ons Summary"))
           ();
         incr y
       end;
@@ -781,10 +781,10 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t)
            ignore
              (H.put_clipped ~grid ~clip:sum_r ~x:sum_r.x ~y:!y ~max_w:sum_r.w
                 ~style:(H.secondary_style ~theme ())
-                (Printf.sprintf "Addons: %d live / %d total · [→] %s" live_n
+                (Printf.sprintf "Add-ons: %d live / %d total · [→] %s" live_n
                    (List.length la.instances)
                    (Say.resolve lang
-                      (Say.make ~ko:"애드온 · 브라우저" ~en:"Addons & Browser"))))
+                      (Say.make ~ko:"Add-on · 브라우저" ~en:"Add-ons & Browser"))))
        | Some _ | None -> ())
     end
   end

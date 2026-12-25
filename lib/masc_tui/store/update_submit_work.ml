@@ -35,7 +35,7 @@ let reject_verification (form : Form.t) verification_id =
   in
   Form.close_and_post form
     (Say.make
-       ~ko:("검증 거절 전송 중: " ^ v.task_title)
+       ~ko:("검증 반려 전송 중: " ^ v.task_title)
        ~en:("Submitting verification rejection: " ^ v.task_title))
     (Cmd.Post_verification_verdict
        {
@@ -196,7 +196,7 @@ let confirm_goal (form : Form.t) =
   let goal_id = Form.text form "confirm_goal_id" in
   Form.close_and_post form
     (Say.make
-       ~ko:("목표 완료 확정 전송 중: " ^ goal_id)
+       ~ko:("Goal 완료 확정 전송 중: " ^ goal_id)
        ~en:("Submitting goal confirmation: " ^ goal_id))
     (Cmd.Post_goal_confirmation
        {

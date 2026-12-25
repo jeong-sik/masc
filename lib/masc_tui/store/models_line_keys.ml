@@ -13,7 +13,7 @@ let order_keys ~count edit =
   if count < 2 then []
   else
     [
-      pair "< >" ~ko:"차례 옮기기" ~en:"Move"
+      pair "< >" ~ko:"순서 이동" ~en:"Move"
         [
           (Letter "<", save (edit Models_edit.Earlier));
           (Letter ">", save (edit Models_edit.Later));
@@ -23,31 +23,31 @@ let order_keys ~count edit =
 let add settings = function
   | In_seat _ -> []
   | (In_order _ | In_job _) as owner ->
-      [ on "+" ~ko:"맨 뒤에 더하기" ~en:"Add at the end" (open_model settings (Add owner)) ]
+      [ on "+" ~ko:"맨 뒤에 추가" ~en:"Add at end" (open_model settings (Add owner)) ]
 
 let try_out about =
-  on "t" ~ko:"불러 보기" ~en:"Try it" (Models_store.try_out Asked_for about)
+  on "t" ~ko:"연결 테스트" ~en:"Test" (Models_store.try_out Asked_for about)
 
 let only_model (settings : Wire_models.t) = function
   | In_order _ ->
       Say.make
-        ~ko:"하나뿐인 모델이라 뺄 수 없습니다. 순서를 지우려면 이름 줄에서 d를 누르세요."
-        ~en:"This is the only model. To remove the order, press d on its name."
+        ~ko:"하나뿐인 모델이라 제거할 수 없습니다. 순서를 삭제하려면 이름 줄에서 d를 누르세요."
+        ~en:"This is the only model. To delete the order, press d on its name."
   | In_job _ when Option.is_some settings.default_order ->
       Say.make
-        ~ko:"하나뿐인 모델이라 뺄 수 없습니다. 기본 순서로 되돌리려면 이름 줄에서 Enter를 누르세요."
+        ~ko:"하나뿐인 모델이라 제거할 수 없습니다. 기본 순서로 되돌리려면 이름 줄에서 Enter를 누르세요."
         ~en:
           "This is the only model. To follow the default order again, press Enter on the \
-           name of the job."
+           job name."
   | In_job _ | In_seat _ ->
-      Say.make ~ko:"하나뿐인 모델이라 뺄 수 없습니다."
-        ~en:"This is the only model, so it cannot be taken out."
+      Say.make ~ko:"하나뿐인 모델이라 제거할 수 없습니다."
+        ~en:"This is the only model and cannot be removed."
 
 let take_out settings (at : Models_edit.at) ~count =
   match at.owner with
   | In_seat _ -> on "d" ~ko:"비우기" ~en:"Clear" (save (Remove_step at))
   | (In_order _ | In_job _) as owner ->
-      if count > 1 then on "d" ~ko:"빼기" ~en:"Take out" (save (Remove_step at))
+      if count > 1 then on "d" ~ko:"제거" ~en:"Remove" (save (Remove_step at))
       else refuses "d" (only_model settings owner)
 
 let step settings (at : Models_edit.at) =
@@ -73,7 +73,7 @@ let step settings (at : Models_edit.at) =
       (match request with
        | [] -> []
        | _ :: _ ->
-           [ on "x" ~ko:"보내는 값 빼기" ~en:"Drop sent values" (save (Drop_values at)) ]);
+           [ on "x" ~ko:"요청 옵션 제거" ~en:"Clear request options" (save (Drop_values at)) ]);
     ]
 
 let folds (store : Models_store.t) change ~is_open =
@@ -86,17 +86,17 @@ let service (settings : Wire_models.t) name =
   | None -> []
   | Some { undecided = true; start; _ } ->
       [
-        on ~key:Enter "Enter" ~ko:"이 순서로 쓰기" ~en:"Use this order"
+        on ~key:Enter "Enter" ~ko:"이 순서로 사용" ~en:"Use this order"
           (save (Start_from { service = name; start }));
       ]
   | Some { start = First; _ } ->
       [
-        on ~key:Enter "Enter" ~ko:"Keeper마다 나눠서 부르기" ~en:"Spread over Keepers"
+        on ~key:Enter "Enter" ~ko:"Keeper별 분산 배정" ~en:"Distribute across Keepers"
           (save (Start_from { service = name; start = By_keeper }));
       ]
   | Some { start = By_keeper; _ } ->
       [
-        on ~key:Enter "Enter" ~ko:"1번 계정부터 부르기" ~en:"Start from account 1"
+        on ~key:Enter "Enter" ~ko:"1번 계정부터 호출" ~en:"Start from account 1"
           (save (Start_from { service = name; start = First }));
       ]
 
@@ -138,16 +138,16 @@ let described settings ~service ~model =
   let forget =
     match owners with
     | [] ->
-        on "d" ~ko:"지우기" ~en:"Remove" (save (Set (Forget_model { service; model })))
+        on "d" ~ko:"삭제" ~en:"Delete" (save (Set (Forget_model { service; model })))
     | _ :: _ ->
         let names = Say.concat ~sep:", " (List.map Models_words.owner owners) in
         refuses "d"
           (Say.make
-             ~ko:(Printf.sprintf "%s 모델을 아직 부르는 곳이 있습니다: %s" model names.ko)
-             ~en:(Printf.sprintf "%s is still called by %s." model names.en))
+             ~ko:(Printf.sprintf "%s 모델을 아직 사용하는 곳이 있습니다: %s" model names.ko)
+             ~en:(Printf.sprintf "%s is still used by %s." model names.en))
   in
   [
-    on ~key:Enter "Enter" ~ko:"고치기" ~en:"Edit"
+    on ~key:Enter "Enter" ~ko:"수정" ~en:"Edit"
       (open_model settings (Describe { service; model }));
     forget;
   ]
@@ -173,7 +173,7 @@ let job settings row (job : job) =
   match job.enabled, job.steps, job.lacks with
   | true, No_steps, (Some (Model | Able_account) | None) ->
       [
-        on ~key:Enter "Enter" ~ko:"모델 고르기" ~en:"Choose a model"
+        on ~key:Enter "Enter" ~ko:"모델 선택" ~en:"Choose a model"
           (open_model settings (Add owner));
       ]
   | true, Own _, _ -> menu settings row @ add settings owner
@@ -194,12 +194,12 @@ let bindings (store : Models_store.t) (settings : Wire_models.t) (row : Models_r
       @ add settings (In_order name)
       @ [
           try_out (Order name);
-          on "d" ~ko:"지우기" ~en:"Remove" (remove_order settings name);
+          on "d" ~ko:"삭제" ~en:"Delete" (remove_order settings name);
         ]
   | Step at -> step settings at
   | Empty_seat seat ->
       [
-        on ~key:Enter "Enter" ~ko:"모델 고르기" ~en:"Choose a model"
+        on ~key:Enter "Enter" ~ko:"모델 선택" ~en:"Choose a model"
           (open_model settings (Add (In_seat seat)));
       ]
   | Unused_orders ->
@@ -219,13 +219,13 @@ let bindings (store : Models_store.t) (settings : Wire_models.t) (row : Models_r
         settings.jobs
   | Follows_default job ->
       [
-        on ~key:Enter "Enter" ~ko:"모델 따로 정하기" ~en:"Give it its own models"
+        on ~key:Enter "Enter" ~ko:"모델 따로 지정" ~en:"Use custom models"
           (save (Leave_default { job; without = [] }));
-        on "+" ~ko:"모델 하나만 쓰기" ~en:"Use just one model"
+        on "+" ~ko:"모델 하나만 사용" ~en:"Use single model"
           (open_model settings (Add (In_job job)));
       ]
 
-let another_line = pair "↑↓" ~ko:"고르기" ~en:"Choose" []
+let another_line = pair "↑↓" ~ko:"이동" ~en:"Select" []
 
 let nothing_chosen =
   let letters =

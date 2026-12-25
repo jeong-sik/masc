@@ -57,7 +57,7 @@ let render_world_pulse_panel grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     in
     let title =
       Say.resolve lang
-        (Say.make ~ko:"월드 펄스 · 인기 토론" ~en:"World Pulse · Hot Threads")
+        (Say.make ~ko:"월드 Pulse · 인기 토론" ~en:"World Pulse · Hot Threads")
     in
     let badge : Card.badge =
       let n = List.length threads in

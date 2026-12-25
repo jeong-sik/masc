@@ -566,7 +566,7 @@ let render_kpi_hero_band grid ~(rect : Rect.t) ~(theme : Theme.t)
                         style )
                   | Observed.Failed _ ->
                       ( Say.resolve lang
-                          (Say.make ~ko:"키퍼 조회 실패" ~en:"Keeper lookup failed"),
+                          (Say.make ~ko:"Keeper 조회 실패" ~en:"Keeper lookup failed"),
                         crit_st )
                   | Observed.Loading _ | Observed.Absent | Observed.Unreported ->
                       (format_observed_marker ~lang company_count, whisper_st)
@@ -682,7 +682,7 @@ let render_kpi_hero_band grid ~(rect : Rect.t) ~(theme : Theme.t)
                       with
                       | Some kp_usd, Some _ ->
                           Printf.sprintf "%s %s"
-                            (Say.resolve lang (Say.make ~ko:"키퍼" ~en:"Kp"))
+                            (Say.resolve lang (Say.make ~ko:"Keeper" ~en:"Kp"))
                             (Format_val.format_value Format_val.Usd kp_usd)
                       | Some _, None | None, (Some _ | None) ->
                           fallback_meta ())
@@ -776,7 +776,7 @@ let render_kpi_hero_band grid ~(rect : Rect.t) ~(theme : Theme.t)
               Render_util.put_left_right grid ~clip:r0 ~y:r0.y
                 ~left_text:
                   (Say.resolve lang
-                     (Say.make ~ko:"월드 기억 · 캔들" ~en:"Memory & Candle"))
+                     (Say.make ~ko:"공유 기억 · Candle" ~en:"Memory & Candle"))
                 ~left_style:struct_st ~right_text:candle_str
                 ~right_style:candle_st;
               if body_h >= 2 then

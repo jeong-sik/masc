@@ -138,7 +138,7 @@ let remove_from_discord_reply ~now (m : Model.t)
               then
                 ( Model.with_toast ~now ~level:Model.Toast_warning
                     (Say.make
-                       ~ko:"먼저 Enter 로 같은 작업을 다시 보내세요"
+                       ~ko:"먼저 Enter로 같은 작업을 다시 보내세요"
                        ~en:"Resend the same operation with Enter first")
                     m
                 , [] )

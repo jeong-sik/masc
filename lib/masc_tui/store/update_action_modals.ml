@@ -82,7 +82,7 @@ let open_memory_act_modal (m : Model.t) ~(keeper_default : string) =
     [
       {
         key = "memory_keeper";
-        label = Say.make ~ko:"대상 키퍼" ~en:"Target keeper";
+        label = Say.make ~ko:"대상 Keeper" ~en:"Target Keeper";
         value = keeper_default;
         required = true;
         secret = false;
@@ -126,7 +126,7 @@ let open_wiki_edit_modal ~now (m : Model.t) ~(slug : string) =
       ( Model.with_toast ~now ~level:Model.Toast_info
           (Say.make
              ~ko:
-               ("위키 본문을 불러오는 중입니다 (" ^ slug
+               ("Wiki 본문을 불러오는 중입니다 (" ^ slug
               ^ ") — 불러오면 편집 창이 자동으로 열립니다")
              ~en:
                ("Loading wiki page body (" ^ slug
@@ -358,7 +358,7 @@ let open_addon_ask_modal ~now (m : Model.t) =
   match chosen with
   | None ->
       ( Model.with_toast ~now ~level:Model.Toast_info
-          (Say.make ~ko:"열린 애드온 질문(Ask)이 없습니다"
+          (Say.make ~ko:"열린 Add-on 질문이 없습니다"
              ~en:"No open lane-addon asks")
           m
       , [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_lane_addon_asks { include_resolved = false } } ] )

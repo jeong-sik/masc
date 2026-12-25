@@ -6,13 +6,13 @@ let quoted (text : Say.t) =
   Say.make ~ko:("「" ^ text.ko ^ "」") ~en:("“" ^ text.en ^ "”")
 
 let effort = function
-  | None -> Say.make ~ko:"서비스에 맡기기" ~en:"Up to the service"
+  | None -> Say.make ~ko:"제공자 기본값" ~en:"Provider default"
   | Some effort -> Say.literal (effort_token effort)
 
 let manner ~effort:chosen ~thinking:switch =
   match chosen, switch with
   | Some _, (Some _ | None) -> Some (effort chosen)
-  | None, Some false -> Some (Say.make ~ko:"생각 끔" ~en:"thinking off")
+  | None, Some false -> Some (Say.make ~ko:"사고 끔" ~en:"thinking off")
   | None, (Some true | None) -> None
 
 let model (spec : spec) =
@@ -32,33 +32,33 @@ let named ~ko ~en ~about_ko ~about_en =
 let job id =
   match id with
   | "librarian_exact" ->
-      named ~ko:"하던 일 적어 두기" ~en:"Working notes"
-        ~about_ko:"Keeper가 하던 일을 짧게 적어 둡니다."
-        ~about_en:"Notes what a Keeper is doing."
+      named ~ko:"작업 요약 기록" ~en:"Working notes"
+        ~about_ko:"Keeper의 진행 상황을 짧게 요약해 기록합니다."
+        ~about_en:"Summarizes what a Keeper is currently working on."
   | "librarian_memory" ->
       named ~ko:"기억 정리" ~en:"Memory"
-        ~about_ko:"Keeper가 오래 기억할 것을 고릅니다."
-        ~about_en:"Picks what a Keeper remembers."
+        ~about_ko:"Keeper가 오래 유지할 기억을 선별합니다."
+        ~about_en:"Selects what a Keeper retains in long-term memory."
   | "workspace_memory_curator" ->
-      named ~ko:"함께 쓰는 기억 정리" ~en:"Shared memory"
-        ~about_ko:"모든 Keeper가 보는 기억을 다듬습니다."
-        ~about_en:"Tidies the memory every Keeper reads."
+      named ~ko:"공유 기억 정리" ~en:"Shared memory"
+        ~about_ko:"모든 Keeper가 함께 보는 공유 기억을 정리합니다."
+        ~about_en:"Organizes the shared memory used by all Keepers."
   | "verifier_exact" ->
-      named ~ko:"일 검증" ~en:"Checking work"
-        ~about_ko:"끝냈다는 일을 다시 확인합니다."
-        ~about_en:"Checks that finished work is done."
+      named ~ko:"작업 검증" ~en:"Work verification"
+        ~about_ko:"완료 보고된 작업을 다시 검증합니다."
+        ~about_en:"Verifies completed work before marking it done."
   | "hitl_auto_judge" ->
       named ~ko:"도구 승인" ~en:"Tool approval"
-        ~about_ko:"도구를 써도 되는지 대신 판단합니다."
-        ~about_en:"Decides whether a tool may be used."
+        ~about_ko:"도구 실행 승인 여부를 자동으로 판단합니다."
+        ~about_en:"Automatically decides whether to approve a tool call."
   | "board_attention_exact" ->
-      named ~ko:"게시판 글 전하기" ~en:"Board delivery"
-        ~about_ko:"새 글을 어느 Keeper가 볼지 고릅니다."
-        ~about_en:"Picks which Keeper should see a new post."
+      named ~ko:"Board 글 전달" ~en:"Board delivery"
+        ~about_ko:"새 Board 글을 어떤 Keeper에게 전달할지 정합니다."
+        ~about_en:"Picks which Keeper should receive a new Board post."
   | "candle_appraiser" ->
       named ~ko:"Candle 보상" ~en:"Candle rewards"
-        ~about_ko:"끝난 일의 보상을 매깁니다."
-        ~about_en:"Sets the reward for finished work."
+        ~about_ko:"완료된 작업의 Candle 보상을 산정합니다."
+        ~about_en:"Calculates Candle rewards for completed work."
   | id -> (
       (* An Add-on declares its own: [<declaration>/<output>]. Only the
          declaration can hold the separator too. *)
@@ -78,18 +78,18 @@ let job id =
 
 let seat = function
   | Reads_images ->
-      named ~ko:"그림 읽기" ~en:"Reading images"
-        ~about_ko:"그림을 못 보는 모델에게 말로 알려 줍니다."
-        ~about_en:"Puts an image into words for a model that cannot see it."
+      named ~ko:"이미지 읽기" ~en:"Image reading"
+        ~about_ko:"이미지를 읽지 못하는 모델에게 내용을 텍스트로 설명합니다."
+        ~about_en:"Describes images in text for models without vision support."
   | Makes_images ->
-      named ~ko:"그림 만들기" ~en:"Making images"
-        ~about_ko:"Keeper가 그림을 그릴 때 부릅니다."
-        ~about_en:"Called when a Keeper draws."
+      named ~ko:"이미지 만들기" ~en:"Image generation"
+        ~about_ko:"Keeper가 이미지를 생성할 때 호출합니다."
+        ~about_en:"Called when a Keeper generates images."
 
 let billing = function
   | Subscription -> Say.make ~ko:"구독" ~en:"Subscription"
   | Api_key -> Say.make ~ko:"API 요금" ~en:"Pay per use"
-  | Local -> Say.make ~ko:"내 컴퓨터" ~en:"Your machine"
+  | Local -> Say.make ~ko:"로컬" ~en:"Local"
 
 let work name =
   let name = quoted name in
@@ -160,26 +160,27 @@ let account settings name =
 let joined names = String.concat " " (List.map (fun name -> "「" ^ name ^ "」") names)
 
 let spread_over_accounts =
-  Say.make ~ko:"Keeper를 이 계정들에 나눠 둡니다." ~en:"Keepers are spread over these accounts."
+  Say.make ~ko:"Keeper를 이 계정들에 분산 배정합니다." ~en:"Keepers are distributed across these accounts."
 
 let key_left account =
   Say.make
     ~ko:
       (Printf.sprintf
-         "「%s」 계정의 키는 이 컴퓨터에 남아 있습니다. 다른 곳에서 쓰지 않으면 키를 만든 곳에서 폐기하세요."
+         "「%s」 계정의 키가 이 컴퓨터에 남아 있습니다. 다른 곳에서 사용하지 않으면 키 발급 페이지에서 폐기하세요."
          account)
     ~en:
       (Printf.sprintf
-         "The key of “%s” is still on this computer. If nothing else uses it, revoke it where \
-          it was made."
+         "The key for “%s” is still stored on this machine. If nothing else uses it, revoke it on \
+          the provider's API key page."
          account)
 
 let only_where_chosen =
-  Say.make ~ko:"이 계정을 직접 고른 칸에서만 부릅니다." ~en:"Only steps that name it call it."
+  Say.make ~ko:"이 계정을 직접 지정한 항목에서만 호출합니다."
+    ~en:"Called only by steps that select this account explicitly."
 
 let choose_again =
-  Say.make ~ko:"고르던 것이 없어졌습니다. ↑↓ 로 다시 고르세요."
-    ~en:"What you had chosen is gone. Choose again with ↑↓."
+  Say.make ~ko:"선택한 항목이 사라졌습니다. ↑↓로 다시 선택하세요."
+    ~en:"The selected item is no longer available. Use ↑↓ to select another."
 
 let contains text word =
   let last = String.length text - String.length word in
@@ -315,7 +316,7 @@ let ago { now; _ } time =
   let counted unit ~ko ~en =
     let count = Float.to_int (past /. unit) in
     Say.make
-      ~ko:(Printf.sprintf "%d%s 전에" count ko)
+      ~ko:(Printf.sprintf "%d%s 전" count ko)
       ~en:(Printf.sprintf "%d %s%s ago" count en (if count = 1 then "" else "s"))
   in
   if past < seconds_per_minute then Say.make ~ko:"방금" ~en:"just now"

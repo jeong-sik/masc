@@ -769,7 +769,7 @@ let field_leaf_label ~lang (f : schema_field) =
   | "microvm_backend" -> pick ~ko:"microVM 백엔드" ~en:"microVM Backend"
   | "remote_endpoint" -> pick ~ko:"원격 SSH 엔드포인트" ~en:"Remote Endpoint"
   | "mention_targets" -> pick ~ko:"멘션 대상" ~en:"Mention Targets"
-  | "board_interests" -> pick ~ko:"관심 보드" ~en:"Board Interests"
+  | "board_interests" -> pick ~ko:"관심 Board" ~en:"Board Interests"
   | _ ->
       if
         not (String.equal f.label "")

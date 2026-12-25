@@ -35,7 +35,7 @@ type t =
 
 (* {1 What there is} *)
 
-let own_server = Say.make ~ko:"내 서버" ~en:"A server of your own"
+let own_server = Say.make ~ko:"직접 연결 서버" ~en:"Custom server"
 
 let words = function
   | Known (Here { service; label; source; login; same_login_as = _ }) ->

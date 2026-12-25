@@ -778,7 +778,7 @@ let resolve_authoritative_endpoint_url ~installation_id ~binding_id =
   | None ->
     Error
       (Public_https_required
-         "외부 서비스에 자동 등록하려면 먼저 공개 HTTPS 주소(위 1클릭 터널 또는 runtime.toml 의 transport.http_base_url)가 필요합니다.")
+         "외부 서비스에 자동 등록하려면 먼저 공개 HTTPS 주소(위 1클릭 터널 또는 runtime.toml의 transport.http_base_url)가 필요합니다.")
   | Some public_origin ->
     build_public_webhook_url ~public_origin ~installation_id ~binding_id
     |> Result.map_error (fun msg -> Public_https_required msg)
@@ -908,13 +908,13 @@ let register_github ?(http_post = default_http_post) ~config ~installation_id
        Error
          (Credential_unavailable
             (Printf.sprintf
-               "Keeper %s 의 GitHub 로그인은 원격 SSH 엔드포인트에만 있어 호스트에서 Webhook을 자동 등록할 수 없습니다."
+               "Keeper %s의 GitHub 로그인은 원격 SSH 엔드포인트에만 있어 호스트에서 Webhook을 자동 등록할 수 없습니다."
                keeper_name))
      | Error err ->
        Error
          (Credential_unavailable
             (Printf.sprintf
-               "Keeper %s 의 GitHub 로그인을 읽을 수 없습니다: %s"
+               "Keeper %s의 GitHub 로그인을 읽을 수 없습니다: %s"
                keeper_name
                (Keeper_github_login_lane.credential_error_to_string err))))
 ;;
@@ -942,7 +942,7 @@ let register_linear ?(http_post = default_http_post) ~config ~installation_id
       Error
         (Credential_unavailable
            (Printf.sprintf
-              "Keeper %s 의 Linear 로그인을 쓸 수 없습니다. Keeper Identity에서 먼저 Linear를 연결하세요. (%s)"
+              "Keeper %s의 Linear 로그인을 쓸 수 없습니다. Keeper Identity에서 먼저 Linear를 연결하세요. (%s)"
               request.keeper
               problem))
     | Ok token ->

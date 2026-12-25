@@ -74,7 +74,7 @@ let declaration ~now ~file_name result (m : Model.t) =
   match result with
   | Error err ->
       let context =
-        Say.make ~ko:("애드온 선언 저장: " ^ file_name)
+        Say.make ~ko:("Add-on 선언 저장: " ^ file_name)
           ~en:("Save addon declaration: " ^ file_name)
       in
       fail ~now ~source:(Health.Source_runtime "addons") ~context Declaration err m
@@ -90,8 +90,8 @@ let declaration ~now ~file_name result (m : Model.t) =
         }
       in
       let toast =
-        Say.make ~ko:("애드온 선언 저장 완료: " ^ file_name)
-          ~en:("Addon declaration saved: " ^ file_name)
+        Say.make ~ko:("Add-on 선언 저장 완료: " ^ file_name)
+          ~en:("Add-on declaration saved: " ^ file_name)
       in
       ( close Declaration { m with runtime }
         |> Model.with_toast ~now ~level:Model.Toast_success toast
@@ -100,7 +100,7 @@ let declaration ~now ~file_name result (m : Model.t) =
 let addon_action ~now result (m : Model.t) =
   match result with
   | Error err ->
-      let context = Say.make ~ko:"애드온 액션 실행" ~en:"Addon action" in
+      let context = Say.make ~ko:"Add-on 액션 실행" ~en:"Add-on action" in
       fail ~now ~source:(Health.Source_runtime "addons") ~context Addon_action err m
   | Ok recp ->
       let runtime =
@@ -109,9 +109,9 @@ let addon_action ~now result (m : Model.t) =
       let toast =
         Say.make
           ~ko:
-            (Printf.sprintf "애드온 액션 접수: %s [%s]" recp.request_id recp.state)
+            (Printf.sprintf "Add-on 액션 접수: %s [%s]" recp.request_id recp.state)
           ~en:
-            (Printf.sprintf "Addon action receipt: %s [%s]" recp.request_id
+            (Printf.sprintf "Add-on action receipt: %s [%s]" recp.request_id
                recp.state)
       in
       ( close Addon_action { m with runtime }

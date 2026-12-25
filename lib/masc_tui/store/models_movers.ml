@@ -79,32 +79,32 @@ let says_emptied = function
   | [ name ] ->
       Some
         (Say.make
-           ~ko:(Printf.sprintf "「%s」 순서를 쓰는 Keeper가 이제 없습니다." name)
+           ~ko:(Printf.sprintf "「%s」 순서를 사용하는 Keeper가 이제 없습니다." name)
            ~en:(Printf.sprintf "No Keeper uses “%s” now." name))
   | _ :: _ :: _ as names ->
       let count = List.length names in
       Some
         (Say.make
-           ~ko:(Printf.sprintf "순서 %d개는 쓰는 Keeper가 이제 없습니다." count)
+           ~ko:(Printf.sprintf "순서 %d개는 사용하는 Keeper가 이제 없습니다." count)
            ~en:(Printf.sprintf "No Keeper uses %d of the orders now." count))
 
 (* A Keeper can have a limit of its own that is lower than both, and the server does
    not say it here. So it is the order that drops. *)
 let says tense { only; movers; losing; from; to_ } =
   let used_by who_ko who_en ~is_one =
-    Say.make ~ko:(who_ko ^ " 쓰는 순서")
+    Say.make ~ko:(who_ko ^ " 사용하는 순서")
       ~en:(Printf.sprintf "The order that %s %s" who_en (if is_one then "uses" else "use"))
   in
   let is_one = losing = 1 in
   let who =
     match only with
-    | Some name -> used_by (name ^ " Keeper가") name ~is_one
+    | Some name -> used_by (Printf.sprintf "「%s」 Keeper가" name) name ~is_one
     | None when losing = movers ->
         let who = Models_reach.keepers movers in
         used_by (who.ko ^ "이") who.en ~is_one
     | None ->
         used_by
-          (Printf.sprintf "Keeper %d명 가운데 %d명이" movers losing)
+          (Printf.sprintf "Keeper %d명 중 %d명이" movers losing)
           (Printf.sprintf "%d of %d Keepers" losing movers)
           ~is_one
   in

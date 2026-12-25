@@ -109,7 +109,7 @@ let render_harness ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
               };
               {
                 id = "agent";
-                header = Say.make ~ko:"키퍼" ~en:"Keeper";
+                header = Say.make ~ko:"Keeper" ~en:"Keeper";
                 priority = 1;
                 min_width = 10;
                 max_width = Some 16;

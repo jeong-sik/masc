@@ -11,7 +11,7 @@ let writer_state_display ~lang = function
   | Wire_world_memory.Writer_open ->
       (Glyph.Live_working, Theme.Status_active, Say.make ~ko:"열림" ~en:"Open")
   | Wire_world_memory.Writer_idle ->
-      (Glyph.Live_healthy, Theme.Status_ok, Say.make ~ko:"유휴" ~en:"Idle")
+      (Glyph.Live_healthy, Theme.Status_ok, Say.make ~ko:"대기 중" ~en:"Idle")
   | Wire_world_memory.Writer_asking ->
       ( Glyph.Action_required
       , Theme.Status_attention
@@ -23,7 +23,7 @@ let writer_state_display ~lang = function
   | Wire_world_memory.Writer_refused_at_bottom ->
       ( Glyph.Live_failing
       , Theme.Status_critical
-      , Say.make ~ko:"하단 거부" ~en:"Refused at bottom" )
+      , Say.make ~ko:"하단 거절" ~en:"Refused at bottom" )
   | Wire_world_memory.Writer_booting ->
       ( Glyph.Transport_reconnecting
       , Theme.Status_active
@@ -316,8 +316,8 @@ let draw_world_and_librarian ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
           H.draw_divider ~grid ~rect:content ~y:!y ~theme
             ~label:
               (Say.resolve lang
-                 (Say.make ~ko:"사서 라이터 · /memory/act 복구"
-                    ~en:"Librarian Writers & /memory/act"))
+                 (Say.make ~ko:"사서 기록기 · 기억 복구"
+                    ~en:"Librarian Writers & Recovery"))
             ();
           incr y
         end;
@@ -329,7 +329,7 @@ let draw_world_and_librarian ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                   (H.put_clipped ~grid ~clip:content ~x:content.x ~y:!y
                      ~max_w:content.w ~style:(H.whisper_style ~theme ())
                      (Say.resolve lang
-                        (Say.make ~ko:"○ 프로세스 내 활성 사서 라이터 없음"
+                        (Say.make ~ko:"○ 프로세스 내 활성 사서 기록기 없음"
                            ~en:"○ No in-process Librarian writers")));
                 incr y
               end;
@@ -344,7 +344,7 @@ let draw_world_and_librarian ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                 let hdr =
                   Printf.sprintf "%s %s: %d · err %d · warn %d"
                     (Glyph.to_utf8 Glyph.Live_healthy)
-                    (Say.resolve lang (Say.make ~ko:"라이터" ~en:"Writers"))
+                    (Say.resolve lang (Say.make ~ko:"기록기" ~en:"Writers"))
                     (List.length keepers) error_count warn_count
                 in
                 ignore
@@ -553,7 +553,7 @@ let draw_world_and_librarian ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                    ( Theme.Status_attention
                    , Say.resolve lang
                        (Say.make
-                          ~ko:(Printf.sprintf "%s 거부됨: %s%s" kp code d)
+                          ~ko:(Printf.sprintf "%s 거절됨: %s%s" kp code d)
                           ~en:(Printf.sprintf "%s refused: %s%s" kp code d)) )
                | Wire_world_memory.Memory_act_invalid msg ->
                    ( Theme.Status_critical
@@ -599,7 +599,7 @@ let draw_temporal_memory_diff ~(model : Model.t) ~grid ~cache
     match k.memory_diff_keeper with
     | Some _ ->
         ( Say.resolve lang
-            (Say.make ~ko:"키퍼 기억 탐색기" ~en:"Keeper Memory Explorer")
+            (Say.make ~ko:"Keeper 기억 탐색기" ~en:"Keeper Memory Explorer")
         , if pinned then
             Some
               (Say.resolve lang
@@ -643,12 +643,12 @@ let draw_memory_subview_card ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     match k.memory_subview with
     | Knowledge_state.Mem_health_ledger ->
         Say.resolve lang
-          (Say.make ~ko:"기억 헬스 · 워크스페이스 원장"
+          (Say.make ~ko:"기억 상태 · 작업 공간 원장"
              ~en:"Memory Health & Workspace Ledger")
     | Knowledge_state.Mem_context ->
         Say.resolve lang
-          (Say.make ~ko:"워크스페이스 메모리 컨텍스트"
-             ~en:"Workspace Memory Context")
+          (Say.make ~ko:"공유 기억 컨텍스트"
+             ~en:"Shared Memory Context")
     | Knowledge_state.Mem_diff_flow ->
         Say.resolve lang (Say.make ~ko:"기억 Diff" ~en:"Memory Diff")
   in

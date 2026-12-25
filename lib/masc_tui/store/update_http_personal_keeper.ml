@@ -55,12 +55,12 @@ let auth_keepers ~now
   | Error (Msg.Http_error { status = 403; _ } as err) ->
       handle_ma_own_keeper_forbidden ~now
         ~source:(Health.Source_runtime "personal_keepers")
-        ~context:(Say.make ~ko:"개인 키퍼 목록 조회" ~en:"Personal keepers fetch")
+        ~context:(Say.make ~ko:"개인 Keeper 목록 조회" ~en:"Personal Keepers fetch")
         ~toast:
           (Some
              ( Model.Toast_warning
              , Say.make
-                 ~ko:"개인 키퍼 관리 권한 부족 (HTTP 403) — read_state 및 manage_own_keeper 스코프가 필요합니다"
+                 ~ko:"개인 Keeper 관리 권한이 부족합니다 (HTTP 403)"
                  ~en:"Personal keeper access denied (HTTP 403) — PAT needs read_state and manage_own_keeper scopes"
              ))
         err m
@@ -76,7 +76,7 @@ let auth_keepers ~now
               };
           })
         ~source:(Health.Source_runtime "personal_keepers")
-        ~ko:"개인 키퍼 목록 조회" ~en:"Personal keepers fetch" err m
+        ~ko:"개인 Keeper 목록 조회" ~en:"Personal Keepers fetch" err m
 
 let auth_keeper_create ~now ~keeper_id
     (result : (Wire_personal_keepers.made_keeper, Msg.http_error) result) (m : Model.t) =
@@ -86,11 +86,11 @@ let auth_keeper_create ~now ~keeper_id
         match made.record with
         | Wire_personal_keepers.Record_made ->
             Say.make
-              ~ko:("개인 키퍼 생성됨: " ^ made.keeper_id)
+              ~ko:("개인 Keeper 생성됨: " ^ made.keeper_id)
               ~en:("Personal keeper created: " ^ made.keeper_id)
         | Wire_personal_keepers.Record_existing ->
             Say.make
-              ~ko:("이미 존재하는 개인 키퍼: " ^ made.keeper_id)
+              ~ko:("이미 존재하는 개인 Keeper: " ^ made.keeper_id)
               ~en:("Personal keeper already exists: " ^ made.keeper_id)
       in
       let personal_keepers =
@@ -105,7 +105,7 @@ let auth_keeper_create ~now ~keeper_id
         ~source:(Health.Source_runtime "personal_keepers")
         ~context:
           (Say.make
-             ~ko:("개인 키퍼 생성: " ^ keeper_id)
+             ~ko:("개인 Keeper 생성: " ^ keeper_id)
              ~en:("Create personal keeper: " ^ keeper_id))
         ~toast:(Some (Model.Toast_error, Msg.http_error_summary err))
         err m
@@ -115,7 +115,7 @@ let auth_keeper_create ~now ~keeper_id
           ~source:(Health.Source_runtime "personal_keepers")
           ~context:
             (Say.make
-               ~ko:("개인 키퍼 생성: " ^ keeper_id)
+               ~ko:("개인 Keeper 생성: " ^ keeper_id)
                ~en:("Create personal keeper: " ^ keeper_id))
           err m
       in
@@ -252,7 +252,7 @@ let auth_keeper_conversation ~now ~keeper_id ~conversation_id
           Say.concat ~sep:": "
             [
               Say.make
-                ~ko:("개인 키퍼 대화 조회: " ^ keeper_id)
+                ~ko:("개인 Keeper 대화 조회: " ^ keeper_id)
                 ~en:("Personal conversation fetch: " ^ keeper_id);
               Msg.http_error_summary err;
             ]
@@ -277,7 +277,7 @@ let auth_keeper_conversation ~now ~keeper_id ~conversation_id
           ~source:(Health.Source_runtime "personal_keepers")
           ~context:
             (Say.make
-               ~ko:("개인 키퍼 대화 조회: " ^ keeper_id)
+               ~ko:("개인 Keeper 대화 조회: " ^ keeper_id)
                ~en:("Personal conversation fetch: " ^ keeper_id))
           ~toast:None err m
   | Error ((Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _ | Msg.Decode_error _) as err) ->
@@ -306,7 +306,7 @@ let auth_keeper_conversation ~now ~keeper_id ~conversation_id
               personal_keepers = { m'.personal_keepers with conversation };
             })
           ~source:(Health.Source_runtime "personal_keepers")
-          ~ko:("개인 키퍼 대화 조회: " ^ keeper_id)
+          ~ko:("개인 Keeper 대화 조회: " ^ keeper_id)
           ~en:("Personal conversation fetch: " ^ keeper_id)
           err m
 
@@ -441,7 +441,7 @@ let auth_keeper_turn ~now ~keeper_id ~message
             ~source:(Health.Source_runtime "personal_keepers")
             ~context:
               (Say.make
-                 ~ko:("개인 키퍼 턴 전송: " ^ keeper_id)
+                 ~ko:("개인 Keeper 턴 전송: " ^ keeper_id)
                  ~en:("Personal keeper turn: " ^ keeper_id))
             err m1
         in
@@ -453,7 +453,7 @@ let auth_keeper_turn ~now ~keeper_id ~message
           ~source:(Health.Source_runtime "personal_keepers")
           ~context:
             (Say.make
-               ~ko:("개인 키퍼 턴 전송: " ^ keeper_id)
+               ~ko:("개인 Keeper 턴 전송: " ^ keeper_id)
                ~en:("Personal keeper turn: " ^ keeper_id))
           ~toast:(Some (Model.Toast_error, Msg.http_error_summary err))
           err m1
@@ -467,7 +467,7 @@ let auth_keeper_turn ~now ~keeper_id ~message
       in
       let conflict_notice =
         Say.make
-          ~ko:"현재 대화가 바뀌어 초안을 저장했어요. 대화를 확인한 뒤 [s]로 초안을 여세요."
+          ~ko:"현재 대화가 바뀌어 초안을 저장했습니다. 대화를 확인한 뒤 [s]로 초안을 여세요."
           ~en:"The current conversation changed. Review it, then press [s] to reopen your saved draft."
       in
       let detail =
@@ -504,7 +504,7 @@ let auth_keeper_turn ~now ~keeper_id ~message
           ~source:(Health.Source_runtime "personal_keepers")
           ~context:
             (Say.make
-               ~ko:("개인 키퍼 턴 전송: " ^ keeper_id)
+               ~ko:("개인 Keeper 턴 전송: " ^ keeper_id)
                ~en:("Personal keeper turn: " ^ keeper_id))
           err { m with personal_keepers }
       in
@@ -636,7 +636,7 @@ let auth_keeper_conversation_delete ~now ~keeper_id ~conversation_id
             ~source:(Health.Source_runtime "personal_keepers")
             ~context:
               (Say.make
-                 ~ko:("대화 삭제 거부: " ^ conversation_id)
+                 ~ko:("대화 삭제 거절: " ^ conversation_id)
                  ~en:("Conversation delete refused: " ^ conversation_id))
             err m1
         in

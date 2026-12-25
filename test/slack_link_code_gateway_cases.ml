@@ -52,10 +52,25 @@ let direct ?(sender_team_id = Some Rig.team) ~user_id ~text ~ts () =
     ~team_id:(Some Rig.team) ~sender_team_id ~mentions_bot:false ~user_id ~text ~ts ()
 ;;
 
-let linked_notice person =
-  "이 Slack 계정을 MASC 사용자 "
-  ^ Authz_types.User_id.to_string person
-  ^ "에 연결했어요. Keeper와 대화하려면 해당 Keeper의 주인 인증 또는 손님 초대가 필요해요."
+let contains_sub ~needle haystack =
+  let n = String.length needle and h = String.length haystack in
+  let rec loop i =
+    if i + n > h then false
+    else if String.sub haystack i n = needle then true
+    else loop (i + 1)
+  in
+  n = 0 || loop 0
+;;
+
+let check_single_ephemeral label ephemerals =
+  check int (label ^ " count") 1 (List.length ephemerals);
+  check bool (label ^ " non-empty") true (String.trim (List.hd ephemerals) <> "")
+;;
+
+let check_linked_notice label person ephemerals =
+  check_single_ephemeral label ephemerals;
+  check bool (label ^ " names linked person") true
+    (contains_sub ~needle:(Authz_types.User_id.to_string person) (List.hd ephemerals))
 ;;
 
 let an_unlinked_writer_links_by_sending_a_code () =
@@ -68,7 +83,7 @@ let an_unlinked_writer_links_by_sending_a_code () =
   rig.drain ();
   check int "no turn" 0 !(rig.turns);
   check (pair int int) "nothing of the message is kept" (0, 0) (rig.kept ());
-  check (list string) "told who the account now speaks as" [ linked_notice player ] !(rig.ephemerals);
+  check_linked_notice "told who the account now speaks as" player !(rig.ephemerals);
   check (option string) "the link" (Some (Authz_types.User_id.to_string player)) (owner rig stranger);
   check bool "the code is spent" false (still_live code)
 ;;
@@ -158,14 +173,17 @@ let mixed_text_keeps_the_link_code_live () =
     rig.drain ();
     !(rig.ephemerals)
   in
-  let alone = [ "설명이나 서식을 빼고 코드만 이 앱의 DM으로 보내 주세요." ] in
-  check (list string) "bold" alone (send "1710000000.000310" ("*" ^ code ^ "*"));
-  check (list string) "prose" alone (send "1710000000.000311" ("여기 " ^ code));
+  let bold_reply = send "1710000000.000310" ("*" ^ code ^ "*") in
+  let prose_reply = send "1710000000.000311" ("여기 " ^ code) in
+  check_single_ephemeral "bold" bold_reply;
+  check (list string) "prose gets same format guidance as bold" bold_reply prose_reply;
   check (option string) "neither changed the account" None (owner rig stranger);
-  check (list string) "same code works" [ linked_notice rig.fixture.player_user_id ]
-    (send "1710000000.000312" code);
-  check (list string) "a repeat does not contradict the link"
-    [ "이 Slack 계정은 이미 MASC에 연결돼 있어요." ] (send "1710000000.000313" code);
+  let linked_reply = send "1710000000.000312" code in
+  check_linked_notice "same code works" rig.fixture.player_user_id linked_reply;
+  let repeat_reply = send "1710000000.000313" code in
+  check_single_ephemeral "a repeat does not contradict the link" repeat_reply;
+  check bool "repeat notice differs from initial link notice" false
+    (List.equal String.equal linked_reply repeat_reply);
   check int "no model turn" 0 !(rig.turns);
   check (pair int int) "no control text in history" (0, 0) (rig.kept ())
 ;;

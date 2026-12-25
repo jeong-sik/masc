@@ -123,7 +123,7 @@ let schedules ~now
           (fun { settle_failed_read } ->
             (on_work (fun (x : Work_store.t) ->
                { x with schedules = settle_failed_read x.schedules })))
-        ~source:Health.Source_client_http ~ko:"일정 조회"
+        ~source:Health.Source_client_http ~ko:"예약 조회"
         ~en:"Schedules fetch" err m
 
 let schedule_page ~now
@@ -308,7 +308,7 @@ let candle_ledger ~now
           (fun { settle_failed_read } ->
             (on_work (fun (x : Work_store.t) ->
                { x with candle_ledger = settle_failed_read x.candle_ledger })))
-        ~source:Health.Source_client_http ~ko:"캔들 원장 조회"
+        ~source:Health.Source_client_http ~ko:"Candle 원장 조회"
         ~en:"Candle ledger fetch" err m
 
 let work_mutation ~now
@@ -677,7 +677,7 @@ let tool_approval_modes ~now
                      x with
                      tool_approval_modes = settle_failed_read x.tool_approval_modes;
                    })))
-            ~source:Health.Source_client_http ~ko:"키퍼 도구 승인 모드 조회"
+            ~source:Health.Source_client_http ~ko:"Keeper 도구 승인 모드 조회"
             ~en:"Tool approval modes fetch" err m)
 
 let late_approval_journal_fault_reason = function

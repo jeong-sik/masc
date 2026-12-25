@@ -17,15 +17,15 @@ let halted settings =
   | Some Not_read_yet ->
       [
         urgent
-          ~ko:"설정 파일은 괜찮은데 서버가 아직 읽지 않아서 Keeper가 답하지 않습니다."
+          ~ko:"설정 파일은 정상이지만 서버가 아직 불러오지 않아 Keeper가 응답하지 않습니다."
           ~en:
-            "The settings file is fine, but the server has not read it yet, so no Keeper \
-             answers.";
+            "The settings file is valid, but the server has not loaded it yet, so Keepers \
+             cannot respond.";
       ]
   | Some (Not_accepted why) ->
       [
-        urgent ~ko:"서버가 이 설정을 받지 않아서 Keeper가 답하지 않습니다."
-          ~en:"The server refuses these settings, so no Keeper answers.";
+        urgent ~ko:"서버가 이 설정을 적용하지 못해 Keeper가 응답하지 않습니다."
+          ~en:"The server rejected these settings, so Keepers cannot respond.";
         { urgent = true; says = Say.literal why };
       ]
 
@@ -77,11 +77,11 @@ let everybody (settings : Wire_models.t) =
       [
         calm
           ~ko:
-            (if count = 1 then "Keeper가 답할 수 있습니다."
-             else Printf.sprintf "Keeper %d명 모두 답할 수 있습니다." count)
+            (if count = 1 then "Keeper가 응답할 수 있습니다."
+             else Printf.sprintf "Keeper %d명 모두 응답할 수 있습니다." count)
           ~en:
-            (if count = 1 then "Your Keeper can answer."
-             else Printf.sprintf "All %d Keepers can answer." count);
+            (if count = 1 then "Your Keeper can respond."
+             else Printf.sprintf "All %d Keepers can respond." count);
       ]
   in
   let cannot =
@@ -90,8 +90,8 @@ let everybody (settings : Wire_models.t) =
       [
         urgent
           ~ko:
-            (Printf.sprintf "Keeper %d명 가운데 %d명은 지금 답할 수 없습니다." count stuck)
-          ~en:(Printf.sprintf "%d of %d %s cannot answer right now." stuck count keepers);
+            (Printf.sprintf "Keeper %d명 중 %d명은 지금 응답할 수 없습니다." count stuck)
+          ~en:(Printf.sprintf "%d of %d %s cannot respond right now." stuck count keepers);
       ]
   in
   let no_model =
@@ -99,10 +99,10 @@ let everybody (settings : Wire_models.t) =
     else
       [
         urgent
-          ~ko:(Printf.sprintf "Keeper %d명은 아직 모델이 없습니다." without_model)
+          ~ko:(Printf.sprintf "Keeper %d명은 아직 배정된 모델이 없습니다." without_model)
           ~en:
-            (plural without_model "1 Keeper has no model yet."
-               (Printf.sprintf "%d Keepers have no model yet." without_model));
+            (plural without_model "1 Keeper has no model assigned yet."
+               (Printf.sprintf "%d Keepers have no model assigned yet." without_model));
       ]
   in
   let may_not =
@@ -112,12 +112,12 @@ let everybody (settings : Wire_models.t) =
         urgent
           ~ko:
             (Printf.sprintf
-               "Keeper %d명 가운데 %d명은 지난번에 답하지 못한 계정만 남아 답이 안 올 수 있습니다."
+               "Keeper %d명 중 %d명은 직전에 응답하지 못한 계정만 남아 응답이 오지 않을 수 있습니다."
                count unsure)
           ~en:
             (Printf.sprintf
-               "Only accounts that did not answer last time are left for %d of %d %s, so \
-                there may be no answer."
+               "Only accounts that failed to respond last time remain for %d of %d %s, so \
+                responses may fail."
                unsure count keepers);
       ]
   in
@@ -127,9 +127,9 @@ let everybody (settings : Wire_models.t) =
       [
         calm
           ~ko:
-            (Printf.sprintf "순서 %d개는 앞 모델이 답하지 못해 다음 모델이 답합니다." passed_on)
+            (Printf.sprintf "순서 %d개는 첫 모델이 응답하지 못해 다음 모델이 대신 응답합니다." passed_on)
           ~en:
-            (Printf.sprintf "In %d %s the first model cannot answer, so a later one does."
+            (Printf.sprintf "In %d %s, the first model cannot respond, so a fallback model is used."
                passed_on
                (plural passed_on "order" "orders"));
       ]
@@ -144,21 +144,21 @@ let everybody (settings : Wire_models.t) =
     of_accounts New_login
       ~one:(fun name ->
         urgent ~ko:(name.ko ^ " 계정에 로그인이 필요합니다.")
-          ~en:(Printf.sprintf "You need to sign in to %s." name.en))
+          ~en:(Printf.sprintf "Sign-in required for %s." name.en))
       ~many:(fun count ->
         urgent
           ~ko:(Printf.sprintf "계정 %d개에 로그인이 필요합니다." count)
-          ~en:(Printf.sprintf "You need to sign in to %d accounts." count))
+          ~en:(Printf.sprintf "Sign-in required for %d accounts." count))
   in
   let key =
     of_accounts New_key
       ~one:(fun name ->
-        urgent ~ko:(name.ko ^ " 계정에 맞는 키를 넣으세요.")
-          ~en:(Printf.sprintf "Give %s a key that works." name.en))
+        urgent ~ko:(name.ko ^ " 계정에 유효한 API 키를 입력하세요.")
+          ~en:(Printf.sprintf "Enter a valid API key for %s." name.en))
       ~many:(fun count ->
         urgent
-          ~ko:(Printf.sprintf "계정 %d개에 맞는 키를 넣으세요." count)
-          ~en:(Printf.sprintf "Give %d accounts keys that work." count))
+          ~ko:(Printf.sprintf "계정 %d개에 유효한 API 키를 입력하세요." count)
+          ~en:(Printf.sprintf "Enter valid API keys for %d accounts." count))
   in
   let has_no_key (a : account) =
     Option.bind a.standing (fun (s : Wire_runtime_standing.t) -> s.cause)
@@ -167,23 +167,23 @@ let everybody (settings : Wire_models.t) =
   let keyless =
     of_accounts Its_environment ~is_it:has_no_key
       ~one:(fun name ->
-        urgent ~ko:(name.ko ^ " 계정에는 맞는 키가 없습니다.")
-          ~en:(Printf.sprintf "No key that works: %s." name.en))
+        urgent ~ko:(name.ko ^ " 계정에 유효한 API 키가 없습니다.")
+          ~en:(Printf.sprintf "No valid API key for %s." name.en))
       ~many:(fun count ->
         urgent
-          ~ko:(Printf.sprintf "계정 %d개에는 맞는 키가 없습니다." count)
-          ~en:(Printf.sprintf "No key that works: %d accounts." count))
+          ~ko:(Printf.sprintf "계정 %d개에 유효한 API 키가 없습니다." count)
+          ~en:(Printf.sprintf "No valid API key for %d accounts." count))
   in
   let refused =
     of_accounts Its_environment
       ~is_it:(fun a -> not (has_no_key a))
       ~one:(fun name ->
-        urgent ~ko:(name.ko ^ " 계정이 거절됐습니다.")
-          ~en:(Printf.sprintf "%s was refused." name.en))
+        urgent ~ko:(name.ko ^ " 계정의 인증이 거절되었습니다.")
+          ~en:(Printf.sprintf "Authentication rejected for %s." name.en))
       ~many:(fun count ->
         urgent
-          ~ko:(Printf.sprintf "계정 %d개가 거절됐습니다." count)
-          ~en:(Printf.sprintf "%d accounts were refused." count))
+          ~ko:(Printf.sprintf "계정 %d개의 인증이 거절되었습니다." count)
+          ~en:(Printf.sprintf "Authentication rejected for %d accounts." count))
   in
   let absent =
     List.filter
@@ -198,10 +198,10 @@ let everybody (settings : Wire_models.t) =
     else
       [
         urgent
-          ~ko:(Printf.sprintf "모델 %d개는 설정이 맞지 않습니다. 바꾸세요." misfits)
+          ~ko:(Printf.sprintf "모델 %d개의 설정이 유효하지 않습니다. 수정하세요." misfits)
           ~en:
-            (plural misfits "The settings of 1 model do not fit. Change it."
-               (Printf.sprintf "The settings of %d models do not fit. Change them." misfits));
+            (plural misfits "1 model has invalid settings. Update it."
+               (Printf.sprintf "%d models have invalid settings. Update them." misfits));
       ]
   in
   List.concat
@@ -216,8 +216,8 @@ let stuck ~clock settings (order : order) =
   | None, _ :: _ when Option.is_some (Models_rows.halt settings) -> None
   | None, (_ :: _ as steps) ->
       let nobody =
-        Say.make ~ko:"지금은 이 순서로 답할 수 없습니다."
-          ~en:"Nothing in this order can answer right now."
+        Say.make ~ko:"지금은 이 순서로 응답할 수 없습니다."
+          ~en:"No model in this order can respond right now."
       in
       let then_ =
         match order.resumes_at with
@@ -228,28 +228,30 @@ let stuck ~clock settings (order : order) =
                 match step.refusal, Models_standing.step ~clock settings step with
                 | Some _, _ ->
                     Some
-                      (Say.make ~ko:"설정이 맞지 않는 모델을 바꾸세요."
-                         ~en:"Change the model whose settings do not fit.")
+                      (Say.make ~ko:"설정이 맞지 않는 모델을 수정하세요."
+                         ~en:"Update the model with invalid settings.")
                 | None, (Needs_person, words :: _) ->
                     Some (Say.make ~ko:(words.ko ^ ".") ~en:(words.en ^ "."))
                 | None, (Needs_person, []) | None, ((Ready | Resting | Off), _) -> None)
               steps
             |> Option.value
                  ~default:
-                   (Say.make ~ko:"계정을 손봐야 다시 답합니다." ~en:"Its accounts need you first.")
+                   (Say.make ~ko:"계정 문제를 해결해야 다시 응답합니다."
+                      ~en:"Resolve the account issue to resume responses.")
       in
       Some (Say.concat ~sep:" " [ nobody; then_ ])
 
 let nobody_now ~clock (job : job) =
   let nobody =
-    Say.make ~ko:"지금은 이 일을 할 수 있는 계정이 없습니다."
-      ~en:"No account can do this job right now."
+    Say.make ~ko:"지금은 이 작업을 실행할 수 있는 계정이 없습니다."
+      ~en:"No account can run this job right now."
   in
   let then_ =
     match job.resumes_at with
     | Some at -> Models_standing.back ~clock at
     | None ->
-        Say.make ~ko:"계정을 손봐야 다시 돌아갑니다." ~en:"Its accounts need you first."
+        Say.make ~ko:"계정 문제를 해결해야 다시 실행됩니다."
+          ~en:"Resolve the account issue to resume."
   in
   Say.concat ~sep:" " [ nobody; then_ ]
 
@@ -264,20 +266,20 @@ let idle ~clock (settings : Wire_models.t) (job : job) =
   match job.lacks, job.steps, job.answers_now with
   | Some Output_limit, _, _ ->
       Some
-        (Say.make ~ko:"지금은 돌지 않습니다. 답 길이 한도를 적으면 돕니다."
-           ~en:"It does not run now. It will once its answers have a limit.")
+        (Say.make ~ko:"지금은 실행되지 않습니다. 출력 길이 한도를 설정하면 실행됩니다."
+           ~en:"Not running. Set a max output length to enable it.")
   | Some Model, _, _ ->
       Some
-        (Say.make ~ko:"모델을 정하면 이 작업이 돌아갑니다." ~en:"It runs once it has a model.")
+        (Say.make ~ko:"모델을 지정하면 이 작업이 실행됩니다." ~en:"Assign a model to run this job.")
   | (Some Able_account | None), _, _ when Option.is_some (Models_rows.halt settings) -> None
   | Some Able_account, Followed _, _ ->
       Some
-        (Say.make ~ko:"이 순서에는 이 일을 맡을 수 있는 계정이 없습니다."
-           ~en:"No account in this order can do this job.")
+        (Say.make ~ko:"이 순서에는 이 작업을 실행할 수 있는 계정이 없습니다."
+           ~en:"No account in this order can run this job.")
   | Some Able_account, (Own _ | No_steps), _ ->
       Some
-        (Say.make ~ko:"이 일을 맡을 수 있는 계정이 없습니다."
-           ~en:"No account can do this job.")
+        (Say.make ~ko:"이 작업을 실행할 수 있는 계정이 없습니다."
+           ~en:"No account can run this job.")
   | None, Own _, None -> Some (nobody_now ~clock job)
   | None, Followed _, None when default_answers -> Some (nobody_now ~clock job)
   | None, (Own _ | Followed _), (Some _ | None) | None, No_steps, _ -> None
@@ -290,14 +292,14 @@ let waiting (jobs : job list) =
         (Say.make
            ~ko:
              (Printf.sprintf
-                "작업 %d개는 모델이 없어 아직 돌지 않습니다. 모든 Keeper가 쓰는 순서를 만들면 \
-                 그 순서를 따릅니다."
+                "작업 %d개는 모델이 없어 아직 실행되지 않습니다. 모든 Keeper가 사용하는 순서를 \
+                 만들면 그 순서를 따릅니다."
                 count)
            ~en:
              (Printf.sprintf
-                "Without a model, %d %s cannot run yet. Make an order for every Keeper, and it \
-                 serves %s too."
-                count (plural count "job" "jobs") (plural count "the job" "them")))
+                "%d %s cannot run without a model yet. Create an order for all Keepers, and it \
+                 will serve %s too."
+                count (plural count "job" "jobs") (plural count "this job" "them")))
 
 let cut_off (settings : Wire_models.t) =
   let is_left (o : order) =
@@ -317,7 +319,7 @@ let cut_off (settings : Wire_models.t) =
         (Say.make
            ~ko:
              (quoted (Printf.sprintf "「%s」")
-             ^ " 순서는 여기로 넘어오지 못합니다. 이 순서의 컨텍스트가 더 좁습니다.")
+             ^ " 순서는 여기로 넘어올 수 없습니다. 이 순서의 컨텍스트가 더 좁습니다.")
            ~en:
              (quoted (Printf.sprintf "“%s”")
-             ^ " cannot go on to this order, which takes less context."))
+             ^ " cannot fall back to this order because its context limit is smaller."))

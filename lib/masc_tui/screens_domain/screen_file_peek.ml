@@ -283,7 +283,7 @@ let render ~(peek : Nav.file_peek) ~(model : Model.t) ~cache ~(rect : Rect.t) gr
                       let hint =
                         Say.resolve lang
                           (Say.make
-                             ~ko:"바이너리 미디어 파일 · [Enter] Infra > Code 에서 열기 · [Esc] 닫기"
+                             ~ko:"바이너리 미디어 파일 · [Enter] Infra > Code에서 열기 · [Esc] 닫기"
                              ~en:"Binary media file · [Enter] Open in Infra > Code · [Esc] Close")
                       in
                       ignore

@@ -222,7 +222,7 @@ let render_companies_panel grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
           in
           let keepers =
             match lang with
-            | Say.Lang_ko -> Render_util.int_s total_keepers ^ " 키퍼"
+            | Say.Lang_ko -> Render_util.int_s total_keepers ^ " Keeper"
             | Say.Lang_en -> Render_util.int_s total_keepers ^ " Keepers"
           in
           let spend = Runtime_spend_store.spend_24h_breakdown model.runtime in
@@ -245,7 +245,7 @@ let render_companies_panel grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     in
     let hotkey =
       Say.resolve lang
-        (Say.make ~ko:"[4] 키퍼 · [Enter] 상세" ~en:"[4] Keepers · [Enter]")
+        (Say.make ~ko:"[4] Keepers · [Enter] 상세" ~en:"[4] Keepers · [Enter]")
     in
     let pane_focused =
       Pane_focus.body_has_focus model
@@ -292,8 +292,8 @@ let render_companies_panel grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
           let msg =
             Say.resolve lang
               (Say.make
-                 ~ko:(Glyph.to_utf8 Glyph.Transport_reconnecting ^ " 키퍼 조직 불러오는 중...")
-                 ~en:(Glyph.to_utf8 Glyph.Transport_reconnecting ^ " Loading companies & fleet..."))
+                 ~ko:(Glyph.to_utf8 Glyph.Transport_reconnecting ^ " Keeper 조직 불러오는 중...")
+                 ~en:(Glyph.to_utf8 Glyph.Transport_reconnecting ^ " Loading organizations & fleet..."))
           in
           ignore
             (Cell_grid.put_text ~clip:inner grid ~x:(inner.x + pad_x) ~y:inner.y
@@ -325,9 +325,9 @@ let render_companies_panel grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
               let msg =
                 Say.resolve lang
                   (Say.make
-                     ~ko:(Printf.sprintf "%s 설정을 읽지 못한 키퍼 %d개"
+                     ~ko:(Printf.sprintf "%s 설정을 읽지 못한 Keeper %d개"
                             (Glyph.to_utf8 Glyph.Live_failing) unreadable_count)
-                     ~en:(Printf.sprintf "%s %d keepers with unreadable meta"
+                     ~en:(Printf.sprintf "%s %d Keepers with unreadable meta"
                             (Glyph.to_utf8 Glyph.Live_failing) unreadable_count))
               in
               ignore
@@ -337,8 +337,8 @@ let render_companies_panel grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
               let msg =
                 Say.resolve lang
                   (Say.make
-                     ~ko:(Glyph.to_utf8 Glyph.Live_idle ^ " 등록된 키퍼 없음")
-                     ~en:(Glyph.to_utf8 Glyph.Live_idle ^ " No keepers registered"))
+                     ~ko:(Glyph.to_utf8 Glyph.Live_idle ^ " 등록된 Keeper 없음")
+                     ~en:(Glyph.to_utf8 Glyph.Live_idle ^ " No Keepers registered"))
               in
               ignore
                 (Cell_grid.put_text ~clip:inner grid ~x:(inner.x + pad_x)

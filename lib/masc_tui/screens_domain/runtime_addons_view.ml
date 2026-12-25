@@ -6,15 +6,19 @@ open Masc_tui_store
 
 module H = Domain_helpers
 
-let addon_phase_badge = function
-  | Wire_lane_addons.Addon_observing -> ("OBS", Theme.Status_ok)
-  | Wire_lane_addons.Addon_attached -> ("ATT", Theme.Status_active)
-  | Wire_lane_addons.Addon_detaching -> ("DETG", Theme.Status_attention)
-  | Wire_lane_addons.Addon_detached -> ("DET", Theme.Status_historical)
-  | Wire_lane_addons.Addon_failed -> ("FAIL", Theme.Status_critical)
+let addon_phase_badge ~lang = function
+  | Wire_lane_addons.Addon_observing ->
+      (Say.resolve lang (Say.make ~ko:"관측 중" ~en:"Observing"), Theme.Status_ok)
+  | Wire_lane_addons.Addon_attached ->
+      (Say.resolve lang (Say.make ~ko:"연결됨" ~en:"Attached"), Theme.Status_active)
+  | Wire_lane_addons.Addon_detaching ->
+      (Say.resolve lang (Say.make ~ko:"분리 중" ~en:"Detaching"), Theme.Status_attention)
+  | Wire_lane_addons.Addon_detached ->
+      (Say.resolve lang (Say.make ~ko:"분리됨" ~en:"Detached"), Theme.Status_historical)
+  | Wire_lane_addons.Addon_failed ->
+      (Say.resolve lang (Say.make ~ko:"실패" ~en:"Failed"), Theme.Status_critical)
   | Wire_lane_addons.Addon_phase_other s ->
-      (String.uppercase_ascii (Grapheme.truncate_to_width ~max_width:6 s),
-       Theme.Status_historical)
+      (Grapheme.truncate_to_width ~max_width:8 s, Theme.Status_historical)
 
 (* The add-on instances, and the selected one below them. *)
 let draw_instances ~(model : Model.t) ~cache
@@ -40,7 +44,7 @@ let draw_instances ~(model : Model.t) ~cache
                else Say.make
                  ~ko:"[n] 연결 · [e] 액션 · [c] 응답/실행 · [O] 관측 · [D] 슬라이스 · [x] 분리"
                  ~en:"[n] Attach · [e] Action · [c] Ask/Act · [O] Obs · [D] Slice · [x] Detach"))
-         (Say.resolve lang (Say.make ~ko:"애드온 레인" ~en:"Addon Lanes")))
+         (Say.resolve lang (Say.make ~ko:"Add-on Lane" ~en:"Add-on Lanes")))
   in
   if not (Rect.is_empty left_inner) then begin
     let detail_h =
@@ -60,7 +64,7 @@ let draw_instances ~(model : Model.t) ~cache
            [
              {
                id = "addon";
-               header = Say.make ~ko:"애드온" ~en:"Addon";
+               header = Say.make ~ko:"Add-on" ~en:"Add-on";
                priority = 0;
                min_width = 14;
                max_width = None;
@@ -119,10 +123,12 @@ let draw_instances ~(model : Model.t) ~cache
              (fun (inst : Wire_lane_addons.addon_instance) ->
                let pres_lbl, pres_tone =
                  match inst.runtime_presence with
-                 | Wire_lane_addons.Addon_live -> ("LIVE", Theme.Status_ok)
-                 | Wire_lane_addons.Addon_retained -> ("RETAIN", Theme.Status_historical)
+                 | Wire_lane_addons.Addon_live ->
+                     (Say.resolve lang (Say.make ~ko:"실행 중" ~en:"Live"), Theme.Status_ok)
+                 | Wire_lane_addons.Addon_retained ->
+                     (Say.resolve lang (Say.make ~ko:"보존" ~en:"Retained"), Theme.Status_historical)
                in
-               let ph_lbl, ph_tone = addon_phase_badge inst.phase in
+               let ph_lbl, ph_tone = addon_phase_badge ~lang inst.phase in
                let exec_txt =
                  match inst.execution_kind with
                  | Some "host_process" -> "host"
@@ -177,11 +183,11 @@ let draw_instances ~(model : Model.t) ~cache
          H.draw_empty_notice ~grid ~rect:(H.pad_content ~bp tbl_rect) ~theme
            (Say.resolve lang
               (if String.equal (String.trim rt.filter_query) "" then
-                 Say.make ~ko:"실행 중인 애드온 레인 없음"
-                   ~en:"No addon lanes observed"
+                 Say.make ~ko:"실행 중인 Add-on Lane 없음"
+                   ~en:"No Add-on lanes observed"
                else
-                 Say.make ~ko:"필터에 일치하는 애드온 없음"
-                   ~en:"No addon lanes match filter"))
+                 Say.make ~ko:"필터에 일치하는 Add-on 없음"
+                   ~en:"No Add-on lanes match filter"))
      | ( Observed.Loading _
        | Observed.Absent
        | Observed.Unreported
@@ -295,7 +301,7 @@ let draw_catalog ~(model : Model.t) ~cache ~(left_rect : Rect.t)
               (Say.make ~ko:"[Enter] 열기/미리보기 · [p] 런타임"
                  ~en:"[Enter] Open/Preview · [p] Runtime"))
          (Say.resolve lang
-            (Say.make ~ko:"애드온 패키지 카탈로그" ~en:"Addon Package Catalog")))
+            (Say.make ~ko:"Add-on 패키지 카탈로그" ~en:"Add-on Package Catalog")))
   in
   if not (Rect.is_empty cat_inner) then begin
     match rt.addon_package_catalog with
@@ -403,8 +409,8 @@ let draw_catalog ~(model : Model.t) ~cache ~(left_rect : Rect.t)
     | Observed.Value _ ->
         H.draw_empty_notice ~grid ~rect:(H.pad_content ~bp cat_inner) ~theme
           (Say.resolve lang
-             (Say.make ~ko:"일치하는 애드온 패키지 없음"
-                ~en:"No addon packages found"))
+             (Say.make ~ko:"일치하는 Add-on 패키지 없음"
+                ~en:"No Add-on packages found"))
     | ( Observed.Loading _
       | Observed.Absent
       | Observed.Unreported
@@ -515,7 +521,7 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t)
           {
             H.label =
               Printf.sprintf "%s %d"
-                (Say.resolve lang (Say.make ~ko:"애드온 질문" ~en:"Addon Asks"))
+                (Say.resolve lang (Say.make ~ko:"Add-on 질문" ~en:"Add-on Asks"))
                 (List.length xs);
             active = true;
             tone = Some Theme.Status_attention;
@@ -529,7 +535,7 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t)
       {
         H.label =
           Printf.sprintf "%s %d/%d (%d decl)"
-            (Say.resolve lang (Say.make ~ko:"애드온" ~en:"Addons"))
+            (Say.resolve lang (Say.make ~ko:"Add-on" ~en:"Add-ons"))
             live_addons (List.length addons) decl_count;
         active = (not rt.addon_catalog_mode) && Pane_focus.pane_focused model 0;
         tone = Some (if live_addons > 0 then Theme.Status_ok else Theme.Status_historical);
@@ -618,7 +624,7 @@ let render_machine_stream ~(model : Model.t) ~(view : Runtime_state.machine_view
     | Some (Health.Reconnecting _ | Health.Workspace_mismatch _), _ ->
         (Say.make ~ko:"연결 끊김" ~en:"Disconnected", Theme.Status_attention)
     | Some (Health.Stale _), _ ->
-        (Say.make ~ko:"연결 지연" ~en:"Connection stalled", Theme.Status_attention)
+        (Say.make ~ko:"응답 지연" ~en:"Connection stalled", Theme.Status_attention)
     | (None | Some (Health.Connecting | Health.Live _)), Some Wire_machine_stream.Unavailable ->
         (Say.make ~ko:"화면을 받을 수 없음" ~en:"Stream unavailable", Theme.Status_attention)
     | (None | Some (Health.Connecting | Health.Live _)), Some Wire_machine_stream.No_machine ->

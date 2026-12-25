@@ -132,7 +132,7 @@ let rec execute t = function
                        Msg.Reply_action_ack
                          {
                            label =
-                             Say.make ~ko:"아티팩트 본문 복사"
+                             Say.make ~ko:"산출물 본문 복사"
                                ~en:"Copy artifact body";
                            ack_scope = Msg.Ack_toast_only;
                            for_modal = None;
@@ -175,7 +175,7 @@ let rec execute t = function
                        Msg.Reply_action_ack
                          {
                            label =
-                             Say.make ~ko:"아티팩트 내보내기"
+                             Say.make ~ko:"산출물 내보내기"
                                ~en:"Export artifact";
                            ack_scope = Msg.Ack_toast_only;
                            for_modal = None;
@@ -278,7 +278,7 @@ let rec execute t = function
                            Msg.Reply_action_ack
                              {
                                label =
-                                 Say.make ~ko:"아티팩트 내보내기"
+                                 Say.make ~ko:"산출물 내보내기"
                                    ~en:"Export artifact";
                                ack_scope = Msg.Ack_toast_only;
                                for_modal = None;
@@ -579,7 +579,7 @@ let rec execute t = function
                   emit_play_ack
                     ~toast_label:
                       (Say.make
-                         ~ko:(Printf.sprintf "재생 중: %s (/stop 으로 중지)" shown)
+                         ~ko:(Printf.sprintf "재생 중: %s (/stop으로 중지)" shown)
                          ~en:(Printf.sprintf "Playing: %s (/stop to stop)" shown))
                     (Ok ())
               | Ok (Media_player.Opened_external shown) ->
@@ -640,7 +640,7 @@ let rec execute t = function
                       emit_play_ack
                         ~toast_label:
                           (Say.make
-                             ~ko:(Printf.sprintf "재생 중: %s (/stop 으로 중지)" shown)
+                             ~ko:(Printf.sprintf "재생 중: %s (/stop으로 중지)" shown)
                              ~en:(Printf.sprintf "Playing: %s (/stop to stop)" shown))
                         (Ok ())
                   | Ok (Media_player.Opened_external shown) ->

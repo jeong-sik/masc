@@ -80,11 +80,11 @@ let new_name (settings : Wire_models.t) named line =
       in
       if is_taken name then free 2 else name
 
-let no_match = Say.make ~ko:"맞는 모델이 없습니다." ~en:"No model matches."
+let no_match = Say.make ~ko:"일치하는 모델이 없습니다." ~en:"No matching model."
 
 let why_nothing settings choice =
   if items settings choice = [] then no_match
-  else Say.make ~ko:"모델을 고르세요." ~en:"Choose a model."
+  else Say.make ~ko:"모델을 선택하세요." ~en:"Choose a model."
 
 type decision =
   | Save of Models_edit.t

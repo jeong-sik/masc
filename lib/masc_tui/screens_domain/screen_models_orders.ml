@@ -123,13 +123,13 @@ let lines view =
         let is_open = view.folds.unused in
         let line =
           fold view Unused_orders ~is_open
-            ~open_:(say view ~ko:"쓰는 Keeper가 없는 순서 접기" ~en:"Hide the orders nobody uses")
+            ~open_:(say view ~ko:"사용 중인 Keeper가 없는 순서 접기" ~en:"Hide unused orders")
             ~closed:
               (say view
-                 ~ko:(Printf.sprintf "쓰는 Keeper가 없는 순서 %d개 보기" count)
+                 ~ko:(Printf.sprintf "사용 중인 Keeper가 없는 순서 %d개 보기" count)
                  ~en:
-                   (if count = 1 then "Show 1 order nobody uses"
-                    else Printf.sprintf "Show %d orders nobody uses" count))
+                   (if count = 1 then "Show 1 unused order"
+                    else Printf.sprintf "Show %d unused orders" count))
         in
         line :: (if is_open then List.map (order view columns) unused else [])
   in

@@ -4,7 +4,7 @@ open Wire_models
 
 let title settings (check : Models_check.t) =
   let asks (what : Say.t) =
-    Say.make ~ko:(what.ko ^ " 불러 보기") ~en:(Printf.sprintf "Does %s answer?" what.en)
+    Say.make ~ko:(what.ko ^ " 연결 테스트") ~en:(Printf.sprintf "Test %s" what.en)
   in
   match check.about, check.since with
   | Order name, _ -> asks (Models_words.owner (In_order name))
@@ -22,8 +22,8 @@ let title settings (check : Models_check.t) =
       match Models_words.account_named settings name with
       | Some ({ kind = Api; _ }, _) ->
           Say.make
-            ~ko:(account.ko ^ " 계정의 키를 바꿨습니다.")
-            ~en:(Printf.sprintf "Replaced the key of %s." account.en)
+            ~ko:(account.ko ^ " 계정의 API 키를 교체했습니다.")
+            ~en:(Printf.sprintf "Replaced the API key for %s." account.en)
       | Some ({ kind = Client; _ }, _) | None ->
           Say.make
             ~ko:(account.ko ^ " 계정에 로그인했습니다.")
@@ -68,18 +68,18 @@ let rank settings name =
           [ { Models_sentence.urgent = false; says = Models_words.spread_over_accounts } ]
       | First when place = 1 ->
           says
-            ~ko:(service.label ^ "의 2번 계정입니다. 1번 계정이 안 되면 씁니다.")
+            ~ko:(service.label ^ "의 2번 계정입니다. 1번 계정이 응답하지 못하면 사용합니다.")
             ~en:
               (Printf.sprintf
-                 "This is account 2 of %s, used when account 1 cannot answer." service.label)
+                 "Account 2 of %s; used when account 1 cannot respond." service.label)
       | First ->
           says
             ~ko:
-              (Printf.sprintf "%s의 %d번 계정입니다. 앞의 계정이 모두 안 되면 씁니다."
+              (Printf.sprintf "%s의 %d번 계정입니다. 앞의 계정이 모두 응답하지 못하면 사용합니다."
                  service.label (place + 1))
             ~en:
               (Printf.sprintf
-                 "This is account %d of %s, used when none of those before it can answer."
+                 "Account %d of %s; used when all earlier accounts fail to respond."
                  (place + 1) service.label))
 
 (* Whatever calls the new account now. *)
@@ -90,22 +90,22 @@ let called_by settings account ~put ({ orders; jobs; seats } : Wire_models_answe
     | _ :: _, Began ->
         [
           Models_sentence.calm
-            ~ko:"첫 순서를 만들었습니다. 모든 Keeper가 이 순서를 씁니다."
-            ~en:"Made the first order with it. Every Keeper goes by that one.";
+            ~ko:"첫 순서를 만들었습니다. 모든 Keeper가 이 순서를 사용합니다."
+            ~en:"Created the first order. Every Keeper uses this order.";
         ]
     | (_ :: _ as orders), (At_the_end_of _ | Nowhere) ->
         let ko = Models_words.joined orders
         and en = String.concat ", " (List.map (Printf.sprintf "“%s”") orders) in
         (match step_added settings account ~put orders with
          | None ->
-             Models_sentence.calm ~ko:(ko ^ " 순서가 이 계정도 씁니다.")
-               ~en:(Printf.sprintf "Now called too by %s." en)
+             Models_sentence.calm ~ko:(ko ^ " 순서가 이 계정도 사용합니다.")
+               ~en:(Printf.sprintf "Now also used by %s." en)
          | Some number ->
              Models_sentence.calm
-               ~ko:(Printf.sprintf "%s 순서의 %d번입니다. 앞의 모델이 안 되면 부릅니다." ko number)
+               ~ko:(Printf.sprintf "%s 순서의 %d번입니다. 앞 모델이 실패할 때 호출합니다." ko number)
                ~en:
                  (Printf.sprintf
-                    "It is number %d in %s, called when the ones before it cannot answer."
+                    "Step %d in %s; called when earlier models fail."
                     number en))
         :: rank settings account
   in
@@ -119,8 +119,8 @@ let called_by settings account ~put ({ orders; jobs; seats } : Wire_models_answe
       orders
       @ [
           Models_sentence.calm
-            ~ko:("이 계정도 쓰는 다른 곳: " ^ names.ko)
-            ~en:(Printf.sprintf "Also called by %s." names.en);
+            ~ko:("이 계정을 사용하는 다른 곳: " ^ names.ko)
+            ~en:(Printf.sprintf "Also used by %s." names.en);
         ]
 
 let not_called settings check =
@@ -129,14 +129,14 @@ let not_called settings check =
   | Into_order _ ->
       [
         Models_sentence.urgent
-          ~ko:"아직 이 계정을 부르는 순서가 없습니다. 순서에 넣어야 Keeper가 씁니다."
-          ~en:"No order calls this account yet. Put it in one, and your Keepers use it.";
+          ~ko:"아직 이 계정을 호출하는 순서가 없습니다. 순서에 추가해야 Keeper가 사용합니다."
+          ~en:"No order uses this account yet. Add it to an order for Keepers to use it.";
       ]
 
 (* With no model to ask, its models are what the person looks at next. *)
 let choose_its_model =
-  Models_sentence.calm ~ko:"이 서버의 모델을 고르면 Keeper가 씁니다."
-    ~en:"Choose a model of this server, and your Keepers use it."
+  Models_sentence.calm ~ko:"이 서버의 모델을 선택하면 Keeper가 사용합니다."
+    ~en:"Select a model on this server for Keepers to use it."
 
 let about settings (check : Models_check.t) =
   let uses =
@@ -151,8 +151,8 @@ let about settings (check : Models_check.t) =
         called @ not_called settings check
     | (Asked_for | Got_into), [] ->
         [
-          Models_sentence.calm ~ko:"불러 볼 모델이 아직 없습니다."
-            ~en:"There is no model to ask yet.";
+          Models_sentence.calm ~ko:"테스트할 모델이 아직 없습니다."
+            ~en:"There is no model to test yet.";
         ]
     | (Asked_for | Got_into), _ :: _ -> []
   in
@@ -161,8 +161,8 @@ let about settings (check : Models_check.t) =
     | Broken { why; may_be_asked } ->
         let came =
           if may_be_asked then
-            Say.make ~ko:"답을 끝까지 받지 못했습니다." ~en:"Not every answer came."
-          else Say.make ~ko:"물어보지 못했습니다." ~en:"Nothing was asked."
+            Say.make ~ko:"응답을 끝까지 받지 못했습니다." ~en:"Did not receive all responses."
+          else Say.make ~ko:"요청을 보내지 못했습니다." ~en:"No request was sent."
         in
         [ { Models_sentence.urgent = true; says = Say.concat ~sep:" " [ came; why ] } ]
     | Asking | Over -> []
@@ -180,21 +180,21 @@ let answered ~asked model seconds =
     | Some model when not (String.equal model asked) ->
         [
           Say.make
-            ~ko:(Printf.sprintf "답한 모델은 %s 입니다." model)
-            ~en:(Printf.sprintf "The model that answered is %s." model);
+            ~ko:(Printf.sprintf "응답한 모델은 %s입니다." model)
+            ~en:(Printf.sprintf "Responding model: %s." model);
         ]
     | Some _ | None -> []
   in
   {
     tone = Ready;
     short =
-      Say.make ~ko:(took ^ "초 만에 답했습니다") ~en:(Printf.sprintf "answered in %s s" took);
+      Say.make ~ko:(took ^ "초 만에 응답했습니다") ~en:(Printf.sprintf "responded in %s s" took);
     more;
   }
 
 let sign_in_again =
-  Say.make ~ko:"로그인이 풀렸습니다. 다시 로그인하세요."
-    ~en:"It is no longer signed in. Sign in again."
+  Say.make ~ko:"로그인이 만료되었습니다. 다시 로그인하세요."
+    ~en:"Sign-in has expired. Sign in again."
 
 (* A client that goes by a key, or by a variable, was never signed in. *)
 let turned_away settings name =
@@ -202,7 +202,7 @@ let turned_away settings name =
   match Option.map credential (Models_words.account_named settings name) with
   | Some New_login -> sign_in_again
   | Some (New_key | Its_environment) | None ->
-      Say.make ~ko:"이 계정이 거절됐습니다." ~en:"This account was refused."
+      Say.make ~ko:"이 계정의 인증이 거절되었습니다." ~en:"Authentication for this account was rejected."
 
 let is_of_a_client settings name =
   match Models_words.account_named settings name with
@@ -210,7 +210,7 @@ let is_of_a_client settings name =
   | Some ({ kind = Api; _ }, _) | None -> false
 
 let silent settings (spec : spec) ~account ~message ~detail why =
-  let no_answer = Say.make ~ko:"답이 없습니다" ~en:"no answer" in
+  let no_answer = Say.make ~ko:"응답 없음" ~en:"no response" in
   let because ?(tone = Models_standing.Needs_person) ?(short = no_answer) more =
     { tone; short; more }
   in
@@ -221,7 +221,7 @@ let silent settings (spec : spec) ~account ~message ~detail why =
       because
         (tell
            ~ko:(Printf.sprintf "이 컴퓨터에 %s 프로그램이 없습니다. 먼저 설치하세요." service)
-           ~en:(Printf.sprintf "%s is not on this computer. Install it first." service))
+           ~en:(Printf.sprintf "%s is not installed on this machine. Install it first." service))
   | Signed_out -> because [ turned_away settings account ]
   (* A client refuses the model when nobody is signed in to it. A server that takes
      the key means what it says. *)
@@ -229,38 +229,38 @@ let silent settings (spec : spec) ~account ~message ~detail why =
       because [ turned_away settings account ]
   | Not_allowed ->
       because
-        (tell ~ko:"이 계정으로는 이 모델을 부를 권한이 없습니다."
-           ~en:"This account has no right to call this model."
+        (tell ~ko:"이 계정으로는 이 모델을 호출할 권한이 없습니다."
+           ~en:"This account does not have permission to call this model."
         @ [ Say.literal message ])
   | Key_refused ->
       because
-        (tell ~ko:"서버가 키를 받아 주지 않습니다. 키를 바꾸세요."
-           ~en:"The server does not accept the key. Replace it.")
+        (tell ~ko:"제공자가 API 키를 거절했습니다. 키를 교체하세요."
+           ~en:"The provider rejected the API key. Replace it.")
   | Used_up ->
       because ~tone:Resting
-        ~short:(Say.make ~ko:"한도를 다 썼습니다" ~en:"used up")
-        (tell ~ko:"연결은 됐습니다. 지금은 한도를 다 썼습니다."
-           ~en:"It is connected. Its allowance is used up right now.")
+        ~short:(Say.make ~ko:"사용량 한도 도달" ~en:"usage limit reached")
+        (tell ~ko:"연결은 정상입니다. 현재 사용량 한도에 도달했습니다."
+           ~en:"Connected, but the usage limit is currently reached.")
   | No_such_model ->
       because
-        (tell ~ko:"이 계정으로는 이 모델을 부를 수 없습니다."
+        (tell ~ko:"이 계정으로는 이 모델을 호출할 수 없습니다."
            ~en:"This account cannot call this model.")
   | Unreachable ->
-      because (tell ~ko:"서버에 닿지 못했습니다." ~en:"Its server could not be reached.")
+      because (tell ~ko:"서버에 연결할 수 없습니다." ~en:"Could not reach the server.")
   | Timed_out ->
       because ~tone:Resting
-        (tell ~ko:"2분 안에 답하지 않았습니다. 다른 답을 만드는 중일 수 있습니다."
-           ~en:"It did not answer within 2 minutes. It may be busy with another answer.")
+        (tell ~ko:"2분 내에 응답하지 않았습니다. 다른 요청을 처리 중일 수 있습니다."
+           ~en:"Did not respond within 2 minutes. It may be busy with another request.")
   | Tools_unused ->
       because
-        ~short:(Say.make ~ko:"도구를 못 썼습니다" ~en:"used no tool")
+        ~short:(Say.make ~ko:"도구 미지원" ~en:"tool call failed")
         (tell
-           ~ko:"답은 왔는데 도구를 쓰지 못했습니다. 이 모델은 Keeper가 쓰기 어렵습니다."
-           ~en:"It answered but could not use a tool. A Keeper will have trouble with it.")
+           ~ko:"응답은 왔지만 도구를 호출하지 못했습니다. Keeper 용도로 사용하기 어렵습니다."
+           ~en:"Responded, but failed to call tools. Not suitable for Keepers.")
   | Not_started ->
       because ~tone:Off
-        ~short:(Say.make ~ko:"묻지 못했습니다" ~en:"not asked")
-        (tell ~ko:"물어보지 못했습니다. 다시 눌러 주세요." ~en:"It was not asked. Try again.")
+        ~short:(Say.make ~ko:"미실행" ~en:"not sent")
+        (tell ~ko:"요청을 보내지 못했습니다. 다시 시도해 주세요." ~en:"Request was not sent. Try again.")
   | Unnamed -> because (List.map Say.literal (message :: Option.to_list detail))
 
 let line settings (check : Models_check.t) ({ spec; outcome } : Models_check.line) =
@@ -271,30 +271,31 @@ let line settings (check : Models_check.t) ({ spec; outcome } : Models_check.lin
   | Some (Cannot_be_asked refusals), _ ->
       {
         tone = Needs_person;
-        short = Say.make ~ko:"부를 수 없습니다" ~en:"cannot be called";
+        short = Say.make ~ko:"호출할 수 없습니다" ~en:"cannot be called";
         more = List.map (Models_refusal.refusal settings) refusals;
       }
   | Some (Unread problem), _ ->
       {
         tone = Off;
-        short = Say.make ~ko:"읽지 못했습니다" ~en:"not read";
+        short = Say.make ~ko:"응답 파싱 실패" ~en:"unreadable response";
         more =
           [
-            Say.make ~ko:"온 답을 읽지 못했습니다." ~en:"What came for it could not be read.";
+            Say.make ~ko:"응답을 읽지 못했습니다." ~en:"Could not parse the response.";
             Say.literal problem;
           ];
       }
   | None, Asking ->
-      { tone = Off; short = Say.make ~ko:"묻는 중입니다" ~en:"asking"; more = [] }
+      { tone = Off; short = Say.make ~ko:"확인 중입니다" ~en:"checking"; more = [] }
   | None, Broken { may_be_asked = false; _ } ->
       silent settings spec ~account:"" ~message:"" ~detail:None Not_started
   | None, (Over | Broken { may_be_asked = true; _ }) ->
       {
         tone = Off;
-        short = Say.make ~ko:"답을 받지 못했습니다" ~en:"no answer arrived";
+        short = Say.make ~ko:"응답을 받지 못했습니다" ~en:"no response received";
         more =
           [
-            Say.make ~ko:"이미 물었을 수 있습니다." ~en:"The model may have been asked already.";
+            Say.make ~ko:"요청이 이미 전송되었을 수 있습니다."
+              ~en:"The request may already have been sent.";
           ];
       }
 

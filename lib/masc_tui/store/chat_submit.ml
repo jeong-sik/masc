@@ -80,7 +80,7 @@ let start_btw_query ~now ~prompt (m : Model.t) =
     match Model.target_keeper m with
     | None ->
         ( Model.with_toast ~now ~level:Model.Toast_warning
-            (Say.make ~ko:"대상 키퍼를 먼저 선택하세요"
+            (Say.make ~ko:"대상 Keeper를 먼저 선택하세요"
                ~en:"Select a target keeper first")
             m
         , [] )

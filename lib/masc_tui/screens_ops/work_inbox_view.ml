@@ -18,7 +18,7 @@ let decision_kind_label = function
   | Work_store.Decision_gate_rejected ->
       (Glyph.Live_failing, Theme.Status_critical, Say.make ~ko:"게이트 거절" ~en:"Gate Rejected")
   | Work_store.Decision_goal_confirmed ->
-      (Glyph.Check_mark, Theme.Status_ok, Say.make ~ko:"목표 확정" ~en:"Goal Confirmed")
+      (Glyph.Check_mark, Theme.Status_ok, Say.make ~ko:"Goal 확인" ~en:"Goal Confirmed")
   | Work_store.Decision_verification_approved ->
       (Glyph.Check_mark, Theme.Status_ok, Say.make ~ko:"검증 승인" ~en:"Verify Approved")
   | Work_store.Decision_verification_rejected ->
@@ -29,12 +29,12 @@ let inbox_queue_status (model : Model.t) =
   let label = function
     | Work_store.Inbox_approvals -> say ~ko:"도구 승인" ~en:"Tool Approvals"
     | Work_store.Inbox_asks -> say ~ko:"Keeper 질문" ~en:"Keeper Asks"
-    | Work_store.Inbox_gate -> "Channel Gate"
+    | Work_store.Inbox_gate -> say ~ko:"채널 게이트" ~en:"Channel Gate"
     | Work_store.Inbox_goals -> say ~ko:"Goal 확인" ~en:"Goal Confirm"
   in
   let status = function
     | Observed.Failed _ ->
-        Some (0, Theme.Status_critical, Glyph.Live_failing, say ~ko:"조회 불가" ~en:"unavailable")
+        Some (0, Theme.Status_critical, Glyph.Live_failing, say ~ko:"조회 실패" ~en:"unavailable")
     | Observed.Value { freshness = Observed.Stale; _ } ->
         Some (1, Theme.Status_attention, Glyph.Transport_stale, say ~ko:"마지막 조회" ~en:"last read")
     | Observed.Loading _ ->
@@ -261,7 +261,7 @@ let render_inbox_empty ~(model : Model.t) ~cache ~(rect : Rect.t)
             };
             {
               id = "keeper";
-              header = Say.make ~ko:"키퍼" ~en:"Keeper";
+              header = Say.make ~ko:"Keeper" ~en:"Keeper";
               priority = 2;
               min_width = 10;
               max_width = Some 18;
@@ -507,7 +507,7 @@ let render_inbox_rules ~(model : Model.t) ~cache ~(rect : Rect.t)
           [
             {
               id = "keeper";
-              header = Say.make ~ko:"키퍼" ~en:"Keeper";
+              header = Say.make ~ko:"Keeper" ~en:"Keeper";
               priority = 0;
               min_width = 10;
               max_width = Some 18;
@@ -611,7 +611,7 @@ let render_inbox_rules ~(model : Model.t) ~cache ~(rect : Rect.t)
            push_row `Blank);
       push_row
         (`Rule
-           (Ops_common.say model ~ko:"Gate 모드 & 키퍼 오버라이드"
+           (Ops_common.say model ~ko:"게이트 모드 · Keeper 개별 설정"
               ~en:"Gate Modes & Keeper Overrides"));
       (match Work_store.hitl_status model.work with
        | Some h ->
@@ -742,7 +742,7 @@ let render_inbox_history ~(model : Model.t) ~cache ~(rect : Rect.t)
             };
             {
               id = "keeper";
-              header = Say.make ~ko:"키퍼" ~en:"Keeper";
+              header = Say.make ~ko:"Keeper" ~en:"Keeper";
               priority = 0;
               min_width = 10;
               max_width = Some 16;
@@ -982,7 +982,7 @@ let render_inbox ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
               };
               {
                 id = "keeper";
-                header = Say.make ~ko:"키퍼" ~en:"Keeper";
+                header = Say.make ~ko:"Keeper" ~en:"Keeper";
                 priority = 1;
                 min_width = 10;
                 max_width = Some 16;
@@ -1453,7 +1453,7 @@ let render_inbox ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                                ~en:"Open Ask Modal" );
                            ("N", Ops_common.say model ~ko:"건너뛰기" ~en:"Skip");
                            ( "C"
-                           , Ops_common.say model ~ko:"키퍼 채팅"
+                           , Ops_common.say model ~ko:"Keeper 대화"
                                ~en:"Keeper Chat" );
                          ])
               | Attention.Payload_goal_confirmation g ->

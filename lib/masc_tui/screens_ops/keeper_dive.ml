@@ -229,7 +229,7 @@ let draw_embedded_preview_header grid ~(rect : Rect.t) ~(theme : Theme.t)
                 | Observed.Value
                     { data = Fleet_live_state.Context_tokens_only _; _ } ->
                     whisper
-                      (Ops_common.say model ~ko:"창 크기 미보고"
+                      (Ops_common.say model ~ko:"컨텍스트 크기 미보고"
                          ~en:"window unreported")
                 | Observed.Value
                     { data = Fleet_live_state.Context_unavailable reason; _ } ->
@@ -284,7 +284,7 @@ let draw_embedded_preview_header grid ~(rect : Rect.t) ~(theme : Theme.t)
           | _ ->
               (* Candle balance in Violet *)
               Ops_common.draw_kpi_line grid ~rect:cr ~y:cr.y ~theme ~bg
-                ~label:(Ops_common.say model ~ko:"캔들" ~en:"Candle")
+                ~label:(Ops_common.say model ~ko:"Candle" ~en:"Candle")
                 ~short_label:"" ~value:candle_s
                 ~val_style:(Typography.ai ~bg ~bold:true theme);
               if cr.h >= 2 then
@@ -422,7 +422,7 @@ let render_tabs_body ?history_rows ~embedded ~name ~tab ~(model : Model.t) ~cach
     let title =
       if embedded then
         Printf.sprintf "%s %s %s"
-          (Ops_common.say model ~ko:"키퍼 프리뷰" ~en:"Keeper Preview")
+          (Ops_common.say model ~ko:"Keeper 프리뷰" ~en:"Keeper Preview")
           (Glyph.to_utf8 Glyph.Separator_dot)
           name
       else
@@ -473,7 +473,7 @@ let render_tabs_body ?history_rows ~embedded ~name ~tab ~(model : Model.t) ~cach
         else if Nav.equal_keeper_tab tab Nav.Keeper_identity then
           Some (Ops_common.say model ~ko:"[l] 로그인 · [a] 전환" ~en:"[l] Login · [a] Switch")
         else
-          Some (Ops_common.say model ~ko:"[Ctrl+T] 큐" ~en:"[Ctrl+T] Queue")
+          Some (Ops_common.say model ~ko:"[Ctrl+T] 대기열" ~en:"[Ctrl+T] Queue")
       else if Nav.equal_keeper_tab tab Nav.Keeper_config then
         Some
           (Ops_common.say model

@@ -546,7 +546,7 @@ let open_external ~now (m : Model.t) =
       | Wire_config.Target_keeper_create ->
           ( Model.with_toast ~now ~level:Model.Toast_warning
               (Say.make
-                 ~ko:"새 키퍼 생성은 TUI 설정 화면에서 제출하세요 ($EDITOR 미지원)"
+                 ~ko:"새 Keeper 생성은 TUI 설정 화면에서 제출하세요 ($EDITOR 미지원)"
                  ~en:"Create new keepers in Settings UI ($EDITOR escape hatch unavailable for new keepers)")
               m
           , [] ))
@@ -601,7 +601,7 @@ let open_external ~now (m : Model.t) =
         | Some url -> (m, [ Cmd.Open_external_url url ])
         | None ->
             ( Model.with_toast ~now ~level:Model.Toast_info
-                (Say.make ~ko:"열 수 있는 외부 URL 이 없습니다"
+                (Say.make ~ko:"열 수 있는 외부 URL이 없습니다"
                    ~en:"No external http(s) URL on selected item")
                 m
             , [] )
@@ -760,7 +760,7 @@ let open_external ~now (m : Model.t) =
                       , cmds )
                   | Some { file_target = None; _ } | None ->
                       ( Model.with_toast ~now ~level:Model.Toast_info
-                          (Say.make ~ko:"이 도구 기록에는 대상 파일이 없어요"
+                          (Say.make ~ko:"이 도구 기록에는 대상 파일이 없습니다"
                              ~en:"This tool call has no target file")
                           m
                       , [] ))
@@ -848,7 +848,7 @@ let toggle_artifact_share ~now (m : Model.t) =
             ] )
       | None, _ ->
           ( Model.with_toast ~now ~level:Model.Toast_warning
-              (Say.make ~ko:"서버 워크스페이스 정보가 아직 로드되지 않았습니다"
+              (Say.make ~ko:"서버 작업 공간 정보가 아직 로드되지 않았습니다"
                  ~en:"Server workspace identity not loaded yet")
               m
           , [] )

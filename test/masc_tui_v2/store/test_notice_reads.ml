@@ -1145,6 +1145,28 @@ let test_provider_accounts_notice_reads_where_the_list_is_drawn () =
   Alcotest.(check int) "opening the Account overlay reads the list" 1
     (get_count is_provider_accounts (View_fetches.fetches_for_current_view opened))
 
+(* [personal_keepers] follows a record of a person's Keeper: one made in the
+   browser or over MCP while this session is open. Only the Keepers of a
+   personal session draw the list. *)
+let test_personal_keepers_notice_reads_where_the_list_is_drawn () =
+  let is_list = function Cmd.Get_auth_keepers -> true | _ -> false in
+  let with_fresh_list (m : Model.t) =
+    { m with personal_keepers = { m.personal_keepers with keepers = fresh [] } }
+  in
+  let personal (m : Model.t) =
+    { m with
+      nav = { m.nav with workspace = Nav.Keepers };
+      fleet = { m.fleet with fleet_mode = Nav.Fleet_personal } }
+  in
+  let _, cmds =
+    observe `Personal_keepers (with_fresh_list (personal (on_workspace Nav.Keepers)))
+  in
+  Alcotest.(check int) "the person's Keepers read the list once" 1 (get_count is_list cmds);
+  let next, cmds = observe `Personal_keepers (with_fresh_list (on_workspace Nav.Pulse)) in
+  Alcotest.(check int) "Pulse reads nothing" 0 (get_count (fun _ -> true) cmds);
+  Alcotest.(check int) "opening the person's Keepers reads the list" 1
+    (get_count is_list (View_fetches.fetches_for_current_view (personal next)))
+
 (* The server announces [shell] after it publishes a Shell that says
    something new (RFC a-notice-names-the-read-that-changed §3.7), and no
    longer sends [runtime_resolved] for it. Every workspace draws the Shell. *)
@@ -1903,6 +1925,8 @@ let () =
             test_notices_that_start_no_read_here;
           Alcotest.test_case "the account list notice reads where the list is drawn" `Quick
             test_provider_accounts_notice_reads_where_the_list_is_drawn;
+          Alcotest.test_case "the personal Keepers notice reads where the list is drawn" `Quick
+            test_personal_keepers_notice_reads_where_the_list_is_drawn;
           Alcotest.test_case "the shell notice reads the Shell" `Quick
             test_shell_notice_reads_the_shell ] );
       ( "Rocq",

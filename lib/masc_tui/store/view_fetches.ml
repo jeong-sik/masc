@@ -147,6 +147,16 @@ let may_read_own_providers ~force (m : Model.t) =
   Rbac.is_allowed m.auth_session Rbac.Manage_own_provider
   && (force || Option.is_none m.account.own_provider_forbidden)
 
+(* The list of the Keepers a person made, by the same rule. *)
+let personal_keepers_reads ~force (m : Model.t) =
+  let pk = m.personal_keepers in
+  if
+    Rbac.is_allowed m.auth_session Rbac.Manage_own_keeper
+    && (force || Option.is_none pk.own_keeper_forbidden)
+    && needs_fetch ~force pk.keepers
+  then [ Cmd.Get_auth_keepers ]
+  else []
+
 (* The operator's account usage, current and history, is admin only. A
    session that may not read it asks for nothing, so no view waits on a GET
    the RBAC filter would drop; the view says why instead. *)
@@ -1342,14 +1352,7 @@ let fetches_for_workspace ~force (m : Model.t) =
         let keepers_allowed =
           Rbac.is_allowed m.auth_session Rbac.Manage_own_keeper
         in
-        let keepers_req =
-          if
-            keepers_allowed
-            && (force || Option.is_none pk.own_keeper_forbidden)
-            && needs_fetch ~force pk.keepers
-          then [ Cmd.Get_auth_keepers ]
-          else []
-        in
+        let keepers_req = personal_keepers_reads ~force m in
         let provider_req =
           if
             may_read_own_providers ~force m
@@ -1953,6 +1956,11 @@ let provider_accounts_fetch (m : Model.t) =
     && needs_fetch ~force:false m.account.provider_accounts
   then [ Cmd.Http_get { epoch = m.epoch; req = (Cmd.provider_accounts_read m.account) } ]
   else []
+
+let personal_keepers_fetch (m : Model.t) =
+  List.map
+    (fun req -> Cmd.Http_get { epoch = m.epoch; req })
+    (personal_keepers_reads ~force:false m)
 
 (* The keeper's Chat transcript is on screen on the Keepers workspace Chat tab
    with no dive open. *)

@@ -19,3 +19,37 @@ let of_owned owned =
 ;;
 
 let load state user_id = of_owned (Authz_keeper.owned state user_id)
+
+module K = Authz_record.Kind
+
+let changes_the_list = function
+  (* [load] reads no block. *)
+  | Authz_zone.Held -> false
+  | Authz_zone.Recorded kind ->
+    (match kind with
+     (* The person made a Keeper, gave it a Runtime or set who reads it. *)
+     | K.Keeper -> true
+     (* A Keeper of the operator is on no person's list. *)
+     | K.Operator_keeper -> false
+     (* A Keeper keeps its owner, and the Runtime it was given stays in its
+        record after that Runtime can no longer be used. *)
+     | K.Principal | K.Admission -> false
+     | K.Provider_account | K.Purge | K.Runtime -> false
+     | K.Runtime_grant | K.Permission_revocation | K.Revocation_cancel -> false
+     (* Who may read the list, and who else talks to a Keeper on it. *)
+     | K.Invite | K.Registration | K.Session | K.Pat | K.Admin_assignment -> false
+     | K.Permission_set | K.Permission_set_attachment -> false
+     | K.Internal_service_credential | K.Player_credential | K.Slack_link | K.Slack_guest -> false
+     (* No zone of a serving server publishes these
+        ({!Provider_accounts_view.changes_the_list}). *)
+     | K.Mode_event
+     | K.Delegate_policy
+     | K.Trigger_evidence
+     | K.Lease_terminal_evidence
+     | K.Preauthorized_expiry
+     | K.Local_recovery -> false)
+;;
+
+let subscribe_changed changed =
+  Authz_zone.subscribe (fun publication -> if changes_the_list publication then changed ())
+;;

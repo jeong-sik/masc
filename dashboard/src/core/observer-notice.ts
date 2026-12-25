@@ -39,6 +39,8 @@ export type ServerRead =
   | 'model_settings'
   /** A person's provider accounts and the Runtimes on them, `Query.providerAccounts`. */
   | 'provider_accounts'
+  /** The Keepers a person made, `Query.personalKeepers`. */
+  | 'personal_keepers'
   /**
    * What the Candle ledger replays to: `Query.candleLedger`, and a Keeper's items and gift windows. The ledger
    * page and the items also read candle.toml, which only the operator edits on disk, and decay balances to the
@@ -110,6 +112,8 @@ export const TOPIC_READS: ReadsByName = {
   // the disk again on each read.
   host_disk: ['host_disk'],
   provider_accounts: ['provider_accounts'],
+  // A person made a Keeper, gave it a Runtime or set who reads it.
+  personal_keepers: ['personal_keepers'],
   // Something the Shell counts changed: the running Keepers, a turn, the Tasks, the agents, the Keeper
   // groups, the Runtimes or the 24-hour cost.
   shell: ['shell'],

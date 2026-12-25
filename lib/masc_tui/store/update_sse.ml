@@ -166,6 +166,10 @@ let apply_host_disk_invalidation (m : Model.t) =
   let infra = Infra_store.invalidate_sandbox_list m.infra in
   ({ m with infra }, sandbox_list_read m infra)
 
+let shows_personal_keepers (m : Model.t) =
+  Nav.equal_workspace m.nav.workspace Nav.Keepers
+  && Model.is_personal_keepers_mode m
+
 (* The server announces [provider_accounts] after a write that can change
    the provider account list of a person. Two views draw the list: the
    account overlay and the Keepers of a personal session. *)
@@ -175,9 +179,7 @@ let shows_provider_accounts (m : Model.t) =
   | Some
       ( Nav.System_gate _ | Nav.Palette | Nav.Settings _ | Nav.Incidents
       | Nav.Queue_context _ | Nav.Inline_action _ | Nav.Ask_answer | Nav.Help )
-  | None ->
-      Nav.equal_workspace m.nav.workspace Nav.Keepers
-      && Model.is_personal_keepers_mode m
+  | None -> shows_personal_keepers m
 
 let reread_provider_accounts (m : Model.t) =
   let account =
@@ -189,6 +191,18 @@ let reread_provider_accounts (m : Model.t) =
   let next = { m with account } in
   ( next,
     if shows_provider_accounts next then View_fetches.provider_accounts_fetch next
+    else [] )
+
+(* The server announces [personal_keepers] after a person made a Keeper, gave
+   it a Runtime or set who reads it, on any screen or over MCP. *)
+let reread_personal_keepers (m : Model.t) =
+  let personal_keepers =
+    { m.personal_keepers with
+      keepers = Observed.invalidate m.personal_keepers.keepers }
+  in
+  let next = { m with personal_keepers } in
+  ( next,
+    if shows_personal_keepers next then View_fetches.personal_keepers_fetch next
     else [] )
 
 (* A read of each pending login an announcement or a reconnect may have
@@ -866,6 +880,7 @@ let apply_observation_changed ~now (m : Model.t)
       | `Artifact _ -> (m, []))
   | `Host_disk -> apply_host_disk_invalidation m
   | `Provider_accounts -> reread_provider_accounts m
+  | `Personal_keepers -> reread_personal_keepers m
   | `Keeper_memory_health -> reread_memory_health m
   | `Scheduled_automation -> reread_scheduled_automation m
   | `Tools | `Tool_metrics -> View_fetches.tool_metrics_changed m

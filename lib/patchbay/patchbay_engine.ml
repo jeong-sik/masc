@@ -210,7 +210,7 @@ let addon_output (envelope : Patchbay_signal.trigger_envelope) =
   | Schedule_tick _ | Group_all_idle | Board_post_published
   | Board_comment_published | Board_upvoted | Fusion_settled | Fusion_degraded
   | Walk_ended _ | Check_ended _ | Connector_message _ | Connector_answer _
-  | Owner_mentioned _ ->
+  | Owner_mentioned _ | Tool_input _ ->
       None
 
 let steering_output ~wake envelope =

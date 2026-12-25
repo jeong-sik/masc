@@ -888,6 +888,36 @@ let test_a_tool_cable_nothing_follows_is_not_saved () =
       | Error other -> Alcotest.fail (save_error_text other)
       | Ok () -> Alcotest.fail "a cable nothing follows was saved")
 
+(* The kinds of call the cable takes, by the names [[outside_text]] asks with. *)
+let test_a_tool_input_cable_chooses_its_calls () =
+  let filters (doc : Patchbay_toml.patch_doc) =
+    List.map (fun (cable : Patchbay_signal.cable) -> cable.filter) doc.cables
+  in
+  let chosen = "when = \"effect:posts_elsewhere,writes_outside\"\n" in
+  let doc = read_calls (call_judge ^ call_cable (chosen ^ judged_by_check)) in
+  Alcotest.(check bool) "the kinds are as written" true
+    (filters doc
+    = [ Patchbay_signal.Filter_effects
+          [ Outside_text_laws.Posts_elsewhere; Outside_text_laws.Writes_outside ] ]);
+  Alcotest.(check bool) "and written back" true
+    (must_parse_patch ~id:"calls" (Patchbay_toml.to_toml_string doc) = doc);
+  Alcotest.(check bool) "a cable that names no kind takes any" true
+    (filters (read_calls (call_judge ^ call_cable judged_by_check))
+    = [ Patchbay_signal.Filter_any ]);
+  let refused label lines =
+    calls_refused label
+      (of_an_operator ^ call_judge ^ call_cable (lines ^ judged_by_check))
+  in
+  List.iter
+    (fun raw -> refused raw (Printf.sprintf "when = %S\n" raw))
+    [ "effect:"; "effect:posts"; "effect:within"; "effect:runs_code,runs_code";
+      "writer:guest"; "channel:any"; "tool:Execute" ];
+  refused "a call has no later moment to wait for" "wake = \"carry\"\n";
+  refused "leaving the Keeper out leaves out every call" "exclude_actor = true\n";
+  calls_refused "kinds of call on another jack"
+    (of_an_operator
+    ^ call_cable ~from:"keeper:imp.out.turn_closed" ~to_:"keeper:imp.in.inbox" chosen)
+
 (* A cable from out.connector_answer says who reviews the answer, by a walk id or
    "" for no one, and no other cable does. The patch writes back what it read. *)
 let test_a_guest_answer_cable_names_its_reviewer () =
@@ -1558,6 +1588,8 @@ let suites =
             test_a_guest_answer_cable_names_its_reviewer
       ; Alcotest.test_case "a tool-input cable names its judge" `Quick
             test_a_tool_input_cable_names_its_judge
+      ; Alcotest.test_case "a tool-input cable chooses its calls" `Quick
+            test_a_tool_input_cable_chooses_its_calls
       ; Alcotest.test_case "a tool cable keeps its laws" `Quick
             test_a_tool_cable_keeps_its_laws
       ; Alcotest.test_case "a scan holds a tool cable to its laws" `Quick

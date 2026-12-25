@@ -14,6 +14,7 @@ type receiver =
   | Walk of { walk_id : Patchbay_first_class.slug }
   | Connector_turn of { keeper : string }
   | Connector_reply of { keeper : string }
+  | Tool_run of { keeper : string }
   | Cable_end of Patchbay_first_class.in_jack
 
 type not_delivered =
@@ -94,6 +95,8 @@ let receiver_to_yojson : receiver -> Yojson.Safe.t = function
       `Assoc [ kind "connector_turn"; ("keeper", `String keeper) ]
   | Connector_reply { keeper } ->
       `Assoc [ kind "connector_reply"; ("keeper", `String keeper) ]
+  | Tool_run { keeper } ->
+      `Assoc [ kind "tool_run"; ("keeper", `String keeper) ]
   | Cable_end jack ->
       `Assoc
         [
@@ -164,6 +167,9 @@ let receiver_of_yojson ~ctx j =
   | "connector_reply" ->
       let+ keeper = keeper_alone fields in
       Connector_reply { keeper }
+  | "tool_run" ->
+      let+ keeper = keeper_alone fields in
+      Tool_run { keeper }
   | "cable_end" -> (
       let* () = check_allowed_fields ~ctx ~allowed:[ "kind"; "jack" ] fields in
       let* raw = require_string ~ctx fields "jack" in
@@ -427,7 +433,7 @@ let tally_of_line (line : t) =
           (match line.receiver with
           | Keeper { name; wake = _ } -> [ name ]
           | Addon_refresh _ | Addon_act _ | Fusion _ | Walk _ | Connector_turn _
-          | Connector_reply _ | Cable_end _ ->
+          | Connector_reply _ | Tool_run _ | Cable_end _ ->
               []);
       }
   | Already_held _ -> { empty_tally with already_held = 1 }
@@ -531,7 +537,7 @@ let row_keeper (line : t) =
   | Keeper { name; wake = _ }, Delivered _ -> Some name
   | Keeper _, (Already_held _ | Refused _ | Not_delivered _)
   | ( ( Addon_refresh _ | Addon_act _ | Fusion _ | Walk _ | Connector_turn _
-      | Connector_reply _ | Cable_end _ ),
+      | Connector_reply _ | Tool_run _ | Cable_end _ ),
       (Delivered _ | Already_held _ | Refused _ | Not_delivered _) ) ->
       None
 

@@ -55,7 +55,8 @@ let turn_end (envelope : Patchbay_signal.trigger_envelope) =
   | Patchbay_signal.Board_upvoted | Patchbay_signal.Fusion_settled
   | Patchbay_signal.Fusion_degraded | Patchbay_signal.Walk_ended _
   | Patchbay_signal.Check_ended _ | Patchbay_signal.Connector_message _
-  | Patchbay_signal.Connector_answer _ | Patchbay_signal.Owner_mentioned _ ->
+  | Patchbay_signal.Connector_answer _ | Patchbay_signal.Owner_mentioned _
+  | Patchbay_signal.Tool_input _ ->
       None
 
 let compare_receiver a b =
@@ -159,7 +160,7 @@ let filter_kind : Patchbay_signal.cable_filter -> Laws.filter_kind = function
       ( FC.Task_ref | FC.Goal_ref | FC.Verification_ref | FC.Board_post_ref
       | FC.Schedule_occurrence_ref | FC.Check_ref )
   | Patchbay_signal.Filter_writers _ | Patchbay_signal.Filter_channels _
-  | Patchbay_signal.Filter_verdict _ | Patchbay_signal.Filter_tool_name _
+  | Patchbay_signal.Filter_effects _ | Patchbay_signal.Filter_verdict _ | Patchbay_signal.Filter_tool_name _
   | Patchbay_signal.Filter_goal_id _ ->
       Laws.FL_Other
 

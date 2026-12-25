@@ -193,6 +193,17 @@ let parse_filter raw =
           | id :: rest -> parse (id :: seen) rest
         in
         parse [] (String.split_on_char ',' raw)
+    | Some ("effect", raw) ->
+        let rec parse seen = function
+          | [] -> Ok (Patchbay_signal.Filter_effects (List.rev seen))
+          | name :: rest -> (
+              match Outside_text_vocabulary.effect_named name with
+              | None -> Error (Printf.sprintf "unknown effect %S" name)
+              | Some kind when Outside_text_laws.mem_effect seen kind ->
+                  Error (Printf.sprintf "duplicate effect %S" name)
+              | Some kind -> parse (kind :: seen) rest)
+        in
+        parse [] (String.split_on_char ',' raw)
     | Some ("verdict", v_raw) -> (
         match Patchbay_signal.verdict_of_string v_raw with
         | Some v -> Ok (Patchbay_signal.Filter_verdict v)
@@ -233,6 +244,8 @@ let filter_to_string = function
   | Patchbay_signal.Filter_channels Connector_laws.Every_channel -> "channel:any"
   | Patchbay_signal.Filter_channels (Connector_laws.These_channels ids) ->
       "channel:" ^ String.concat "," ids
+  | Patchbay_signal.Filter_effects kinds ->
+      "effect:" ^ String.concat "," (List.map Outside_text_vocabulary.effect_name kinds)
   | Patchbay_signal.Filter_verdict v ->
       "verdict:" ^ Patchbay_signal.verdict_to_string v
   | Patchbay_signal.Filter_tool_name name -> "tool:" ^ name

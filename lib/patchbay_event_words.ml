@@ -190,6 +190,8 @@ let keeper_note ~event_id ~(fact : Patchbay_signal.trigger_fact) ~refs ~subject
       seen "A turn's answer was about to go to a connector user"
   | Patchbay_signal.Owner_mentioned _ ->
       seen "A post in a channel called this Keeper's owner"
+  | Patchbay_signal.Tool_input { tool_name; does = _ } ->
+      seen (Printf.sprintf "A %s call waited for its judgment" tool_name)
 
 (* What happened, in one sentence. *)
 let note_sentence = function
@@ -386,3 +388,5 @@ let operator_note_sentence_ko (envelope : Patchbay_signal.trigger_envelope) =
   | Patchbay_signal.Connector_message _ -> "채널 요청으로 턴을 시작했습니다."
   | Patchbay_signal.Connector_answer _ -> "채널에 보낼 답변이 준비되었습니다."
   | Patchbay_signal.Owner_mentioned _ -> "채널 글에서 이 Keeper의 주인을 호출했습니다."
+  | Patchbay_signal.Tool_input { tool_name; does = _ } ->
+      Printf.sprintf "%s 호출이 심판의 판정을 기다렸습니다." tool_name

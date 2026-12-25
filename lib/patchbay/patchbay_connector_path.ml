@@ -48,8 +48,9 @@ let selection_of path =
       match cable.filter with
       | Patchbay_signal.Filter_any -> All_channel_writers
       | Filter_writers writers -> Selected_writers writers
-      | Filter_channels _ | Filter_verdict _ | Filter_tool_name _
-      | Filter_goal_id _ | Filter_has_ref _ -> Selected_writers [])
+      | Filter_channels _ | Filter_effects _ | Filter_verdict _
+      | Filter_tool_name _ | Filter_goal_id _ | Filter_has_ref _ ->
+          Selected_writers [])
 
 let choose ~required ~writer path =
   Outside_text_laws.choose_connector required (selection_of path) writer
@@ -85,7 +86,7 @@ let read ~config_root ~keeper_name ~writer side =
       match filter with
       | Some (Patchbay_signal.Filter_writers writers) ->
           Laws.choose_connector false (Selected_writers writers) writer = Laws.Test_gate
-      | Some (Filter_any | Filter_channels _ | Filter_verdict _
+      | Some (Filter_any | Filter_channels _ | Filter_effects _ | Filter_verdict _
              | Filter_tool_name _ | Filter_goal_id _ | Filter_has_ref _)
       | None -> true
     in
@@ -114,8 +115,8 @@ let takes_channel ~channel_id = function
       if Connector_laws.channel_chosen String.equal channels channel_id then
         Some channels
       else None
-  | Filter_any | Filter_writers _ | Filter_verdict _ | Filter_tool_name _
-  | Filter_goal_id _ | Filter_has_ref _ ->
+  | Filter_any | Filter_writers _ | Filter_effects _ | Filter_verdict _
+  | Filter_tool_name _ | Filter_goal_id _ | Filter_has_ref _ ->
       None
 
 let read_owner_mention ~config_root ~keeper_name ~channel_id =

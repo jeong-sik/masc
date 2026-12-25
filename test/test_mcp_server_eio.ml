@@ -4020,7 +4020,11 @@ let concrete_uri_of_template uri_template =
 
 let test_listed_resource_uris_have_readers () =
   let check_uri uri =
-    let id, _uri = Mcp.parse_masc_resource_uri uri in
+    let id =
+      match Mcp.parse_masc_resource_uri uri with
+      | Some (id, _) -> id
+      | None -> Alcotest.failf "%s cannot be read" uri
+    in
     Alcotest.(check bool)
       (Printf.sprintf "%s reads as handled id %S" uri id)
       true
@@ -4801,6 +4805,38 @@ let test_trimmed_uri_unsubscribe_clears_subscription () =
              ~session_id:sid ~uri:"masc://status")))
 ;;
 
+(* The uri library raises on this host, and a subscription is read again behind
+   a finished tool call. *)
+let test_a_subscription_that_cannot_be_read_fails_no_call () =
+  Eio_main.run (fun env ->
+    Eio.Switch.run @@ fun sw ->
+    Fs_compat.set_fs (Eio.Stdenv.fs env);
+    let base = Masc_test_deps.setup_test_workspace () in
+    let sid = "unreadable-uri-session" in
+    let uri = "masc://99999999999999999999/x" in
+    Fun.protect
+      ~finally:(fun () ->
+        Masc.Mcp_server_eio_protocol.clear_resource_subscriptions_for_session sid;
+        Masc_test_deps.cleanup_test_workspace base)
+      (fun () ->
+        let state = Masc.Mcp_server_eio.For_testing.create_state ~base_path:base () in
+        let asked meth id =
+          Masc.Mcp_server_eio.handle_request
+            ~sender:Masc_test_deps.operator_principal
+            ~clock:(Eio.Stdenv.clock env)
+            ~sw
+            ~mcp_session_id:sid
+            state
+            (resource_subscription_json ~meth ~id ~uri)
+        in
+        let _ : Yojson.Safe.t = asked "resources/subscribe" 5 in
+        Alcotest.(check unit) "a finished tool call is still answered" ()
+          (Masc.Mcp_server_eio_protocol.maybe_emit_resource_notifications ~success:true
+             ~tool_name:"masc_add_task");
+        Alcotest.(check int) "reading it is the caller's mistake" (-32602)
+          (error_code_exn (asked "resources/read" 6))))
+;;
+
 let test_handle_request_resources_subscribe_roundtrip () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -5365,6 +5401,8 @@ let eio_tests = [
     test_http_reap_clears_resource_subscriptions;
   "trimmed URI unsubscribe clears subscription", `Quick,
     test_trimmed_uri_unsubscribe_clears_subscription;
+  "a subscription that cannot be read fails no call", `Quick,
+    test_a_subscription_that_cannot_be_read_fails_no_call;
   "handle tools/list filters requested names", `Quick,
     test_handle_request_tools_list_rejects_nonstandard_names_filter;
   "handle tools/list managed profile", `Quick,

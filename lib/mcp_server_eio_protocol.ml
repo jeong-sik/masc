@@ -174,9 +174,11 @@ let message_resource_ids =
   dedup_strings (core_status_resource_ids @ [ "messages"; "messages.json" ])
 ;;
 
-let resource_id_of_uri uri =
-  let resource_id, _uri = Mcp_server.parse_masc_resource_uri uri in
-  resource_id
+(* A client can subscribe to any text, also to one that names no resource. *)
+let names_one_of resource_ids uri =
+  match Mcp_server.parse_masc_resource_uri uri with
+  | Some (resource_id, (_ : Uri.t)) -> List.mem resource_id resource_ids
+  | None -> false
 ;;
 
 let affected_resource_ids_for_tool tool_name =
@@ -209,7 +211,7 @@ let maybe_emit_resource_notifications ~success ~tool_name =
                (fun uri () acc ->
                   if
                     resource_is_dynamic uri
-                    && List.mem (resource_id_of_uri uri) affected_ids
+                    && names_one_of affected_ids uri
                   then (session_id, uri) :: acc
                   else acc)
                uris
@@ -226,7 +228,7 @@ let maybe_emit_resource_notifications ~success ~tool_name =
     List.iter
       (fun uri ->
          if resource_is_dynamic uri
-            && List.mem (resource_id_of_uri uri) affected_ids
+            && names_one_of affected_ids uri
          then
            Mcp_subscriptions.notify_resource_updated ~uri
              (resource_updated_notification uri))

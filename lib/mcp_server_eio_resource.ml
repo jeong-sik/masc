@@ -1192,7 +1192,9 @@ let handle_read_resource_eio ~sender state id params =
       if uri_str = "" then
         Mcp_error_code.response ~id Mcp_error_code.Invalid_params "Missing uri"
       else begin
-        let resource_id, uri = Mcp_server.parse_masc_resource_uri uri_str in
+        match Mcp_server.parse_masc_resource_uri uri_str with
+        | None -> Mcp_error_code.response ~id Mcp_error_code.Invalid_params "uri cannot be read"
+        | Some (resource_id, uri) ->
         let config = (Mcp_server.workspace_config state) in
         let registry = state.Mcp_server.session_registry in
 

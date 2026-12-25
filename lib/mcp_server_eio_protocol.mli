@@ -37,7 +37,7 @@
     [dedup_strings], [core_status_resource_ids] +
     [task_resource_ids] + [agent_resource_ids] +
     [message_resource_ids],
-    [resource_id_of_uri],
+    [names_one_of],
     [affected_resource_ids_for_tool],
     [handle_initialize_eio],
     [handle_list_resource_templates_eio],

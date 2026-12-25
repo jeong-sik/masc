@@ -68,7 +68,7 @@ type t =
   | LifecycleDispatchRejections
   | PausedStatePersistErrors
   | Agent_coreTimeoutClassifications
-  | ProactiveOutcome (* counter: scheduled autonomous cycles, by keeper and outcome (tool_called, noop, error) *)
+  | ProactiveOutcome (* counter: scheduled autonomous cycles, by keeper and outcome (silent, text_response, tool_use, mixed_response, error, rested) *)
   | TaskLoadFailures
   | ToolSelectionFailures
   | ReconcileFailures

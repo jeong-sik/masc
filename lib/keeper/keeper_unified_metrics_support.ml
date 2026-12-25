@@ -176,17 +176,6 @@ let turn_mode_to_string = Turn_mode_codec.turn_mode_to_string
 let has_substantive_tool_calls (tools_used : string list) : bool =
   tools_used <> []
 
-(** A cycle is empty only when it emitted neither text nor a tool call. Tool
-    meaning is not inferred from its name. *)
-let is_noop_cycle ~has_text ~(tools_used : string list) : bool =
-  (not has_text) && tools_used = []
-
-let visible_run_validation (result : Keeper_agent_run.run_result) :
-    Agent_core.Raw_trace.run_validation option =
-  match result.run_validation with
-  | Some v when v.ok && v.evidence <> [] -> Some v
-  | _ -> None
-
 let telemetry_reported_of_result
     (result : Keeper_agent_run.run_result) : bool =
   Option.is_some result.inference_telemetry
@@ -214,16 +203,11 @@ let coverage_reason_of_no_result_outcome : Keeper_decision_outcome.t -> string =
   | Keeper_decision_outcome.Rested -> "rested_turn"
   | Keeper_decision_outcome.(Success | Checkpoint | Input_required) -> "no_run_result"
 
+(* The typed calls alone say whether the turn used a tool. The trace's
+   [run_validation] says that its records are complete and in order, which
+   holds for a turn that only answered too. *)
 let has_visible_tool_signal (result : Keeper_agent_run.run_result) : bool =
   has_substantive_tool_calls (Keeper_agent_result.tool_names result)
-  || Option.is_some (visible_run_validation result)
-
-let validated_evidence_preview
-    (v : Agent_core.Raw_trace.run_validation) : string =
-  match v.tool_names with
-  | [] -> "(validated evidence)"
-  | names ->
-    Printf.sprintf "(validated evidence: %s)" (String.concat ", " names)
 
 (* The scheduled-autonomous "what is this keeper doing" preview, by
    precedence. [is_visible_reply] is the typed reply-surface outcome
@@ -231,9 +215,9 @@ let validated_evidence_preview
    may have no visible reply text, and a
    completed runtime turn may still have no visible reply. Neither case may be
    sniffed as model output, so visible model text only wins when the outcome is
-   [Visible_reply]. Then substantive tool calls, then validated evidence, else
-   the prior preview is kept (never overwritten with a synthetic filler). Pure
-   so the precedence is unit-testable without a keeper_meta. *)
+   [Visible_reply]. Then substantive tool calls, else the prior preview is kept
+   (never overwritten with a synthetic filler). Pure so the precedence is
+   unit-testable without a keeper_meta. *)
 let select_proactive_preview
     ~(previous : string)
     ~(has_text : bool)
@@ -241,14 +225,11 @@ let select_proactive_preview
     ~(has_substantive_tools : bool)
     ~(tool_names : string list)
     ~(response_text : string)
-    ~(validated_evidence_preview : string option)
   : string =
   if has_text && is_visible_reply then short_preview response_text
   else if has_substantive_tools then
     Printf.sprintf "(tools: %s)" (String.concat ", " tool_names)
-  else match validated_evidence_preview with
-    | Some preview -> preview
-    | None -> previous
+  else previous
 
 let scheduled_autonomous_outcome_for_result
     (result : Keeper_agent_run.run_result) :

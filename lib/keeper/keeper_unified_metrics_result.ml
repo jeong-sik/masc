@@ -77,28 +77,24 @@ let update_metrics_from_result (meta : keeper_meta) ~(latency_ms : int)
       result.turn_outcome
       Keeper_turn_outcome.Visible_reply
   in
-  let validated_evidence = visible_run_validation result in
-  let has_validated_evidence = Option.is_some validated_evidence in
-  let visible_tool_signal_present =
-    has_substantive_tools || has_validated_evidence
+  let cycle_outcome =
+    scheduled_autonomous_outcome_of_result ~has_text
+      ~has_tool_calls:has_substantive_tools
   in
   let is_scheduled_autonomous_cycle =
     is_autonomous_turn
     && is_scheduled_autonomous_cycle_of_observation observation
   in
   let rt = meta.runtime in
-  (* #10474: proactive outcome counter for successful cycles. *)
-  if is_scheduled_autonomous_cycle then begin
-    let outcome =
-      if has_substantive_tools then "tool_called"
-      else if is_noop_cycle ~has_text ~tools_used:tool_names
-      then "noop"
-      else "tool_called"
-    in
+  (* #10474: one count per scheduled cycle, labelled with its typed outcome, as
+     [update_metrics_from_failure] labels a cycle that failed. *)
+  if is_scheduled_autonomous_cycle then
     Otel_metric_store.inc_counter Keeper_metrics.(to_string ProactiveOutcome)
-      ~labels:[ ("keeper", meta.name); ("outcome", outcome) ]
-      ()
-  end;
+      ~labels:
+        [ ("keeper", meta.name)
+        ; ("outcome", proactive_cycle_outcome_to_string cycle_outcome)
+        ]
+      ();
   let updated_meta = {
     meta with
     updated_at = now_iso ();
@@ -134,34 +130,23 @@ let update_metrics_from_result (meta : keeper_meta) ~(latency_ms : int)
         visible_count_total =
           rt.proactive_rt.visible_count_total
           + (if is_scheduled_autonomous_cycle
-               && (has_text || visible_tool_signal_present)
+               && (has_text || has_substantive_tools)
              then 1
              else 0);
         last_visible_ts =
           (if is_scheduled_autonomous_cycle
-              && (has_text || visible_tool_signal_present)
+              && (has_text || has_substantive_tools)
            then now_ts
            else rt.proactive_rt.last_visible_ts);
         last_outcome =
-          (if is_scheduled_autonomous_cycle then
-             scheduled_autonomous_outcome_of_result ~has_text
-               ~has_tool_calls:visible_tool_signal_present
+          (if is_scheduled_autonomous_cycle then cycle_outcome
            else rt.proactive_rt.last_outcome);
         last_reason =
           (if is_scheduled_autonomous_cycle then
              (if has_substantive_tools then
                 Printf.sprintf "unified:tools=[%s]"
                   (String.concat "," tool_names)
-              else if has_validated_evidence then
-                (match validated_evidence with
-                 | Some v ->
-                   Printf.sprintf "unified:validated_evidence(ok=%b,evidence=%d)"
-                     v.ok (List.length v.evidence)
-                 | None -> "unified:validated_evidence(unreachable)")
-              else if not has_text then
-                "unified:"
-                ^ proactive_cycle_outcome_to_string Proactive_silent
-              else "unified:text_response")
+              else "unified:" ^ proactive_cycle_outcome_to_string cycle_outcome)
            else
              (* A successful reactive cycle supersedes a prior typed proactive
                 error or rest. [last_reason] remains display detail only. *)
@@ -183,9 +168,7 @@ let update_metrics_from_result (meta : keeper_meta) ~(latency_ms : int)
                ~is_visible_reply
                ~has_substantive_tools
                ~tool_names
-               ~response_text:result.response_text
-               ~validated_evidence_preview:
-                 (Option.map validated_evidence_preview validated_evidence));
+               ~response_text:result.response_text);
       };
       (* A successful turn means the keeper is not blocked.
          Clear unconditionally so stale error strings from previous

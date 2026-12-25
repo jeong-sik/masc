@@ -2093,7 +2093,82 @@ streaming = true
       let total_calls = List.fold_left
         (fun total (stats : Model_inference_metrics.model_stats) ->
            total + stats.total_tool_calls) 0 aggregate.models in
-      check "persisted decision reaches dashboard model metrics" (total_calls = 3)
+      check "persisted decision reaches dashboard model metrics" (total_calls = 3);
+      (* A trace that validates has its records complete and in order, which a
+         turn that called no tool has too. *)
+      let traced = function
+        | Ok value -> value
+        | Error error -> failwith (Agent_core.Error.to_string error)
+      in
+      let trace_ref =
+        let sink =
+          traced
+            (Agent_core.Raw_trace.create
+               ~path:(Filename.concat workspace_dir "no-tool-turn.jsonl") ())
+        in
+        let run =
+          traced
+            (Agent_core.Raw_trace.start_run sink ~agent_name:meta.name
+               ~prompt:"answer in words" ())
+        in
+        traced
+          (Agent_core.Raw_trace.finish_run run ~final_text:(Some "completed")
+             ~stop_reason:(Some "end_turn") ~error:None)
+      in
+      let validation = traced (Agent_core.Raw_trace_query.validate_run trace_ref) in
+      check "the trace of a turn without tools validates"
+        validation.Agent_core.Raw_trace.ok;
+      let usage_resolution, usage_cursor =
+        Masc.Keeper_usage_resolution.resolve_in ~cursor:meta.runtime.usage_cursor
+          ~basis:Masc.Keeper_usage_resolution.Per_request ~observation:None
+          ~observed_at:42.0
+      in
+      let cycle_counter = Keeper_metrics.(to_string ProactiveOutcome) in
+      List.iter
+        (fun (said, response_text, expected_outcome, expected_mode, visible) ->
+           let result =
+             { (run_result ()) with
+               response_text
+             ; trace_ref = Some trace_ref
+             ; run_validation = Some validation
+             }
+           in
+           let labels =
+             [ "keeper", meta.name
+             ; "outcome", KMC.proactive_cycle_outcome_to_string expected_outcome
+             ]
+           in
+           let counted () =
+             Masc.Otel_metric_store.metric_value_or_zero cycle_counter ~labels ()
+           in
+           let counted_before = counted () in
+           let updated =
+             Masc.Keeper_unified_metrics.update_metrics_from_result meta
+               ~latency_ms:1 ~observation ~usage_resolution ~usage_cursor result
+           in
+           let cycle = updated.runtime.proactive_rt in
+           check (said ^ ": the cycle keeps what the turn did")
+             (cycle.last_outcome = expected_outcome);
+           check (said ^ ": the cycle counts as visible only when it showed something")
+             (cycle.visible_count_total
+              = meta.runtime.proactive_rt.visible_count_total + visible);
+           check (said ^ ": the cycle counter names the same outcome")
+             (Float.equal (counted ()) (counted_before +. 1.0));
+           Masc.Keeper_unified_metrics_decision.append_decision_record
+             ~config ~meta ~keeper_turn_id:allocated_turn_id ~observation ~latency_ms:1
+             ~turn_end:Masc.Keeper_unified_metrics_decision.Ended_success
+             ~turn_ctx_cell:(Masc.Keeper_tool_call_log.create_turn_ctx_cell ())
+             ~lane:scheduled_lane
+             ~degraded_retry_applied:None ~degraded_retry_deferred:None
+             ~result:(Some result) ();
+           let row = Fs_compat.load_file log_path |> String.split_on_char '\n'
+             |> List.filter (fun row -> row <> "") |> List.rev |> List.hd
+             |> Yojson.Safe.from_string in
+           check (said ^ ": the decision row does not claim a tool turn")
+             (Yojson.Safe.Util.member "turn_mode" row = `String expected_mode))
+        [ "text without tools", "completed", KMC.Proactive_text_response, "text_response", 1
+        ; "neither text nor tools", "", KMC.Proactive_silent, "noop", 0
+        ]
     in
     Masc.Keeper_execution_outcome.create
       ~lane:Masc.Keeper_execution_outcome.Direct

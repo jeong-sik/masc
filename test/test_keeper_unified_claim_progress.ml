@@ -12,30 +12,24 @@ let test_preview_shows_visible_model_text () =
   check string "visible reply -> model text wins" "real answer"
     (KUS.select_proactive_preview ~previous:"old" ~has_text:true
        ~is_visible_reply:true ~has_substantive_tools:false ~tool_names:[]
-       ~response_text:"real answer" ~validated_evidence_preview:None)
+       ~response_text:"real answer")
 
 let test_preview_drops_continuation_notice () =
   (* has_text is true (the synthetic notice is non-empty) but the outcome is
      not a visible reply -> the notice must NOT become the preview. With no
-     tools and no evidence, the prior preview is kept. *)
+     tools, the prior preview is kept. *)
   check string "checkpoint notice does not overwrite preview" "old"
     (KUS.select_proactive_preview ~previous:"old" ~has_text:true
        ~is_visible_reply:false ~has_substantive_tools:false ~tool_names:[]
-       ~response_text:"Continuation checkpoint saved; keeper remains scheduled."
-       ~validated_evidence_preview:None)
+       ~response_text:"Continuation checkpoint saved; keeper remains scheduled.")
 
-let test_preview_falls_back_to_tools_then_evidence () =
+let test_preview_falls_back_to_tools () =
   check string "checkpoint with tools -> tool summary"
     "(tools: keeper_task_claim)"
     (KUS.select_proactive_preview ~previous:"old" ~has_text:true
        ~is_visible_reply:false ~has_substantive_tools:true
        ~tool_names:[ "keeper_task_claim" ]
-       ~response_text:"Continuation checkpoint saved; keeper remains scheduled."
-       ~validated_evidence_preview:None);
-  check string "no text, no tools -> validated evidence" "(validated evidence)"
-    (KUS.select_proactive_preview ~previous:"old" ~has_text:false
-       ~is_visible_reply:true ~has_substantive_tools:false ~tool_names:[]
-       ~response_text:"" ~validated_evidence_preview:(Some "(validated evidence)"))
+       ~response_text:"Continuation checkpoint saved; keeper remains scheduled.")
 
 let test_empty_no_tool_response_is_no_visible_output () =
   let result ~response_text_present =
@@ -124,9 +118,9 @@ let () =
             `Quick
             test_preview_drops_continuation_notice
         ; test_case
-            "falls back to tools then validated evidence"
+            "falls back to tools"
             `Quick
-            test_preview_falls_back_to_tools_then_evidence
+            test_preview_falls_back_to_tools
         ] )
     ]
 ;;

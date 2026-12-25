@@ -431,8 +431,8 @@ val code_file_answer :
   t ->
   (Wire_infra.workspace_scope * string * 'answer) Observed.t ->
   (string * 'answer) option
-(** Like {!code_answer}, with its path, for a reading of one file: the open
-    file, or any when none is open. *)
+(** Like {!code_answer}, with its path, for a reading of one file: the one
+    {!active_code_file_path} names, or any when it names none. *)
 
 val review_changes : t -> Wire_infra.git_status_change list
 (** Changed files of the current scope's git status, in server order. *)

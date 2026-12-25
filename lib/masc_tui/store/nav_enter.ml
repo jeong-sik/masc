@@ -558,18 +558,18 @@ let enter_plan (m : Model.t) : enter_plan =
               else (
                 match m.infra.code.right_mode with
                 | Infra_store.Code_search_results -> (
-                    match Observed.to_option m.infra.code.search_result with
-                    | Some (sc, res)
-                      when Wire_infra.equal_workspace_scope sc scope -> (
-                        match
-                          List.nth_opt res.matches
-                            m.infra.code.search_selected_index
-                        with
-                        | Some mt ->
-                            Enter_code_jump_match
-                              { scope; path = mt.path; line = max 1 mt.line }
-                        | None -> Enter_noop)
-                    | Some _ | None -> Enter_noop)
+                    match
+                      Option.bind
+                        (Infra_store.code_answer m.infra
+                           m.infra.code.search_result)
+                        (fun found ->
+                          List.nth_opt found.matches
+                            m.infra.code.search_selected_index)
+                    with
+                    | Some mt ->
+                        Enter_code_jump_match
+                          { scope; path = mt.path; line = max 1 mt.line }
+                    | None -> Enter_noop)
                 | Infra_store.Code_lsp_results -> (
                     (* A place in the Keeper's tree opens there; one outside
                        it is only shown. *)

@@ -6,4 +6,5 @@ val draw_worktrees : Code_pane.t -> unit
 
 val draw_blame : Code_pane.t -> unit
 val draw_log : Code_pane.t -> unit
-(** Of the open file, or of the whole tree when none is open. *)
+(** What {!Masc_tui_store.Infra_store.code_file_answer} finds: of the active
+    file, or of the whole tree when there is none. *)

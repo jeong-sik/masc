@@ -364,7 +364,13 @@ let test_another_credential_cannot_answer_the_question () =
     check int "and nothing ran" 0 !calls;
     check yojson "the question still waits for the credential it was asked of" (`Bool false)
       (result_field "isError" (delete "asked" accept));
-    check int "whose answer runs the call once" 1 !calls)
+    check int "whose answer runs the call once" 1 !calls;
+    let repeated = delete "asked" accept in
+    check yojson "the same answer again is refused" (`Bool true)
+      (result_field "isError" repeated);
+    check bool "and does not deny that the call ran" true
+      (String_util.contains_substring (Yojson.Safe.to_string repeated) "may already have run");
+    check int "nor runs it again" 1 !calls)
 ;;
 
 let test_only_a_permitted_caller_is_asked_to_confirm () =

@@ -992,6 +992,46 @@ describe('ArtifactsTab RBAC Zero-404 Matrix & Document Import to Draft', () => {
   })
 })
 
+describe('ArtifactsTab opened again', () => {
+  it('shows the list it last read until the server answers, and the new list then', async () => {
+    const older = `artifact-${'5'.repeat(32)}`
+    const newer = `artifact-${'6'.repeat(32)}`
+    const listing = (...artifacts: readonly unknown[]) =>
+      jsonResponse(makePublishedArtifactsListingGqlEnvelope({ artifacts, diagnostics: [] }))
+    let answer = Promise.resolve(listing(makeArtifactSummary(older, 'Weekly Report', 'markdown')))
+    vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>((input) => {
+      const url = String(input)
+      if (isPublishedArtifactsListGqlUrl(url)) return answer.then((response) => response.clone())
+      if (isPublishedArtifactDetailGqlUrl(url)) {
+        return Promise.resolve(jsonResponse(makePublishedArtifactDocumentGqlEnvelope({
+          artifact: makeArtifactSummary(older, 'Weekly Report', 'markdown'), content: 'Weekly body', revisions: [],
+        })))
+      }
+      return Promise.resolve(new Response(null, { status: 404 }))
+    }))
+    const screen = () => html`
+      <${RoutedScreen} screen=${ArtifactsTab} subroute="artifacts" onNavigate=${vi.fn()} onInspect=${vi.fn()} />
+    `
+    const rows = (container: HTMLElement) => [...container.querySelectorAll('.kn-row-btn')].map((row) => row.textContent)
+    const first = render(screen())
+    await waitFor(() => expect(first.container.textContent).toContain('Weekly body'))
+    first.unmount()
+
+    // Something was published while the tab was closed.
+    resourceCache.invalidateTopic('published_artifacts')
+    let publish!: (response: Response) => void
+    answer = new Promise((resolve) => { publish = resolve })
+    const again = render(screen())
+    await act(settle)
+    expect(rows(again.container)).toEqual([expect.stringContaining('Weekly Report')])
+    expect(again.container.textContent).not.toContain('발행된 아티팩트가 없습니다')
+
+    publish(listing(makeArtifactSummary(newer, 'Monthly Report', 'markdown'), makeArtifactSummary(older, 'Weekly Report', 'markdown')))
+    await waitFor(() => expect(rows(again.container)).toHaveLength(2))
+    expect(again.container.textContent).toContain('Weekly body')
+  })
+})
+
 describe('ArtifactsTab links that name a revision', () => {
   it('opens the revision a link names, and shows the refusal instead of the latest one for a value the server refuses', async () => {
     const artId = `artifact-${'7'.repeat(32)}`

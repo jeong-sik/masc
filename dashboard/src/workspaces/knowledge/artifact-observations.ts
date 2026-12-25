@@ -1,5 +1,6 @@
 import { fetchPublishedArtifactsGql, mapPublishedArtifactFormat } from '../../api/published-artifacts'
-import { resourceCache, type Observed } from '../../core/resource-cache'
+import { noticeNamesFor } from '../../core/observer-notice'
+import { resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
 import type { ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
 import { type PublishedArtifactItem } from './types'
@@ -15,11 +16,11 @@ export interface ArtifactListBundle {
 export const PUBLISHED_ARTIFACTS_LIST_KEY = 'kn:artifacts:list'
 
 /** Reads the published artifact list through the shared cache entry. */
-export function readPublishedArtifactsList(reason: 'mount' | 'manual'): Promise<Observed<ArtifactListBundle>> {
+export function readPublishedArtifactsList(reason: FetchReason): Promise<Observed<ArtifactListBundle>> {
   return resourceCache.fetch<ArtifactListBundle>(
     PUBLISHED_ARTIFACTS_LIST_KEY,
     fetchPublishedArtifactsList,
-    { ttlMs: 15_000, topics: ['artifacts'], reason },
+    { ttlMs: 15_000, topics: noticeNamesFor(['published_artifacts']), reason },
   )
 }
 

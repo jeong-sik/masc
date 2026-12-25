@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 
-import { act, fireEvent, render, within } from '@testing-library/react'
+import { act, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { html } from '../../lib/html'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch } from '../../core/auth'
 import { initUserPrefs, updateUserPrefs, userPrefs } from '../../lib/user-prefs'
 import { makeSignedInSession } from '../../test-support/auth-session'
-import { WorldMemoryDirectRequests, type DirectRequestAccess } from './world-memory-direct-requests'
+import { WorldMemoryDirectRequestComparison, WorldMemoryDirectRequests, type DirectRequestAccess } from './world-memory-direct-requests'
 
 function json(value: unknown, status = 200) {
   return new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } })
@@ -314,6 +314,32 @@ describe('World Memory Keeper-to-Keeper direct requests', () => {
     view.rerender(history())
     await view.findByText('서버의 요청 기록 형식을 확인할 수 없습니다.')
     expect(view.queryByRole('list')).toBeNull()
+  })
+
+  it('leaves the pair that is open when the Keeper names cannot be read again for a moment', async () => {
+    let peers = () => json({ schema: 'masc.keeper_direct_request_peers.v1', keepers: ['atlas', 'bert'] })
+    let peerReads = 0
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input) => {
+      if (String(input).includes('direct-request-peers')) {
+        peerReads += 1
+        return peers()
+      }
+      return response('bert', 'atlas', [request('one', 'Succeeded', '2026-12-02T00:00:00.000Z')])
+    }))
+    const comparison = (refreshVersion: number) => html`<${WorldMemoryDirectRequestComparison}
+      access="available" pair=${['atlas', 'bert']} onChange=${vi.fn()} refreshVersion=${refreshVersion} />`
+    const view = render(comparison(0))
+    const open = await view.findByRole('list', { name: '직접 요청 기록' })
+
+    peers = () => json({ error: 'busy' }, 503)
+    view.rerender(comparison(1))
+    await waitFor(() => expect(peerReads).toBe(2))
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
+    expect(open.isConnected).toBe(true)
+
+    peers = () => json({ error: 'not yours' }, 403)
+    view.rerender(comparison(2))
+    await waitFor(() => expect(open.isConnected).toBe(false))
   })
 
   it('gives a server failure a retry and keeps 404 distinct from empty records', async () => {

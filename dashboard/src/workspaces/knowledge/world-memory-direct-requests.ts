@@ -208,8 +208,11 @@ function DirectRequestPeerPicker({ pair, onChange, refreshVersion }: {
       signal: abort.signal,
     }).then((response) => {
       if (abort.signal.aborted) return
-      setResult(response.ok ? { kind: 'loaded', keepers: response.value } :
-        { kind: 'failed', error: response.error })
+      setResult((previous) => {
+        if (response.ok) return { kind: 'loaded', keepers: response.value }
+        // A reread that failed for a moment leaves the pair that is open.
+        return response.error.retryable && previous?.kind === 'loaded' ? previous : { kind: 'failed', error: response.error }
+      })
     })
     return () => abort.abort()
   }, [attempt, refreshVersion])

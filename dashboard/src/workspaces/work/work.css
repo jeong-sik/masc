@@ -448,18 +448,6 @@
   line-height: 1.5;
 }
 
-.wk-pane-title {
-  margin: 0;
-  font-size: var(--fs-14);
-  font-weight: 600;
-  color: var(--fg-1);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  flex: 0 1 auto;
-  min-width: 0;
-}
-
 .wk-pane-status-slot {
   display: inline-flex;
   align-items: center;

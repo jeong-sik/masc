@@ -17,9 +17,12 @@ import {
   type ComposerAttachmentItem,
 } from '../../components/attachments/attachment-composer'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
-import { RefreshButton } from '../../components/primitives/refresh-button'
+import { ReadState } from '../../components/common/read-state'
 import { fetchPublishedArtifact, publishArtifact, type ArtifactWorkspace } from '../../api/published-artifacts'
 import { authSession, canAccessMemberWorkspace, canManageWorkspaceContent, isEpochCurrent, sessionEpoch } from '../../core/auth'
+import { useFollowedReads } from '../../core/followed-reads'
+import { useLateRead } from '../../core/late-read'
+import type { ServerRead } from '../../core/observer-notice'
 import { resourceCache } from '../../core/resource-cache'
 import { attachmentUrlForId, extractAttachmentIdFromPath, isValidPublishedArtifactId } from '../../lib/keeper-media'
 import {
@@ -34,6 +37,7 @@ import { asSafeInt } from '../../lib/json-coerce'
 
 type MaterialTarget = { readonly kind: 'goal' | 'task'; readonly id: string }
 type Publication = 'idle' | 'publishing' | 'unconfirmed'
+const MATERIAL_READS: readonly ServerRead[] = ['published_artifacts']
 
 function markdownLabel(label: string): string {
   return label.replace(/([\\\[\]])/g, '\\$1').replace(/[\r\n]/g, ' ')
@@ -88,7 +92,8 @@ export function WorkMaterials({ target, onNavigate }: {
   const session = authSession.value
   const readable = canAccessMemberWorkspace(session)
   const writable = canManageWorkspaceContent(session)
-  const observation = resourceCache.observe<ArtifactListBundle>(PUBLISHED_ARTIFACTS_LIST_KEY).value
+  const observation = resourceCache.observeKeepingLastValue<ArtifactListBundle>(PUBLISHED_ARTIFACTS_LIST_KEY).value
+  const late = useLateRead(observation)
   const linked = observation.kind === 'value'
     ? observation.data.artifacts.filter((artifact) => (
         (target.kind === 'goal' ? artifact.goalId : artifact.taskId) === target.id))
@@ -108,6 +113,7 @@ export function WorkMaterials({ target, onNavigate }: {
   useEffect(() => {
     if (readable) void readPublishedArtifactsList('mount')
   }, [readable, epoch])
+  useFollowedReads(MATERIAL_READS, () => { void readPublishedArtifactsList('sse') })
   useEffect(() => () => revokeComposerPreviews(currentAttachments.current), [])
 
   if (!readable) return null
@@ -214,12 +220,9 @@ export function WorkMaterials({ target, onNavigate }: {
     <section className="wk-section work-materials" aria-label="자료">
       <div className="work-materials-header">
         <h3 className="wk-section-title">자료</h3>
-        <div className="work-material-actions">
-          <${RefreshButton} label="자료 새로고침" onRefresh=${() => readPublishedArtifactsList('manual')} />
-          ${writable && !composing && html`
-            <button type="button" className="wk-btn" onClick=${() => setComposing(true)}>자료 추가</button>
-          `}
-        </div>
+        ${writable && !composing && html`
+          <button type="button" className="btn-ghost" onClick=${() => setComposing(true)}>자료 추가</button>
+        `}
       </div>
       ${composing && writable && html`
         <form className="work-material-form" onSubmit=${save}>
@@ -239,10 +242,6 @@ export function WorkMaterials({ target, onNavigate }: {
           </div>
         </form>
       `}
-      ${observation.kind === 'failed' && html`
-        <p role="status" className="wk-notice wk-notice--warn">자료 목록을 불러오지 못했습니다.</p>
-      `}
-      ${observation.kind === 'loading' && html`<p role="status" className="wk-muted-sm">자료 불러오는 중…</p>`}
       ${observation.kind === 'value' && linked.length === 0 && !composing && html`<p className="wk-muted-sm">연결된 자료가 없습니다.</p>`}
       ${linked.length > 0 && html`
         <div className="work-material-tabs" aria-label="연결된 자료">
@@ -254,6 +253,7 @@ export function WorkMaterials({ target, onNavigate }: {
         ${opened && html`<${MaterialPreview} key=${`${epoch}:${opened.id}:${opened.revision}`}
           artifact=${opened} onNavigate=${onNavigate} />`}
       `}
+      <${ReadState} reads=${[{ label: '자료', observation, late }]} onReread=${() => readPublishedArtifactsList('manual')} />
     </section>
   `
 }

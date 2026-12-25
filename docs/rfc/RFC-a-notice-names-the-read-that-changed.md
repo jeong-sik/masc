@@ -869,7 +869,7 @@ TUI 에서 지운다: 옛 프레임 이름 갈래(`wire_observer.ml:316`). 다�
   - 인증 기록과 키 파일도 입력 없이 계정 목록을 바꾸었다. L5 가 두 구독으로 알린다(§3.7 서버 1).
   - `candle.toml` 은 운영자만 디스크에서 고친다. 서버에 쓰는 길이 없어 알림도 없다. 반감기로 줄어드는 잔액도 읽는 시각에 따라 바뀌어 알림이 없다(`graphql_candle.ml` 의 `now`, `candle_status.ml` 의 `observed_view`).
     - Candle 원장 장부와 Keeper 의 아이템(`candle_ledger`)은 읽을 때마다 이 파일과 시각을 읽는다.
-    - Keeper 화면은 다음 원장 알림이나 「뒤처졌을 수 있다」 handshake 에서 바뀐 값을 본다. Work 의 Candle 탭은 알림을 따르지 않아 다시 열거나 새로 고칠 때 본다(L7 묶음 4).
+    - Keeper 화면과 Work 의 Candle 탭은 다음 원장 알림이나 「뒤처졌을 수 있다」 handshake 에서 바뀐 값을 본다. Candle 탭은 그 창으로 돌아올 때도 다시 읽는다.
 
 ### 4.2 대시보드: 이름마다 바뀌는 읽기를 빠짐없이 적는다
 

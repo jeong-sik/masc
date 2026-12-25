@@ -45,7 +45,7 @@ const KEY = 'kn:memory:board-posts'
 const TOPICS: readonly string[] = ['memory', 'board']
 const NOTICES: ReadonlySet<string> = new Set(TOPICS)
 
-export function loadBoardPostMemories(reason: 'mount' | 'manual' | 'sse') {
+function loadBoardPostMemories(reason: 'mount' | 'manual' | 'sse') {
   return resourceCache.fetch<BoardPostMemories>(
     KEY,
     async (signal) => {

@@ -35,9 +35,11 @@ import {
   canAccessMemberWorkspace,
   sessionEpoch,
 } from '../../core/auth'
+import { useFollowedReads } from '../../core/followed-reads'
+import { useLateRead } from '../../core/late-read'
 import { markViewSynced } from '../../core/observer'
-import { noticeNamesFor } from '../../core/observer-notice'
-import { observedAbsent, observedValue, resourceCache } from '../../core/resource-cache'
+import { noticeNamesFor, type ServerRead } from '../../core/observer-notice'
+import { observedAbsent, observedValue, resourceCache, type FetchReason } from '../../core/resource-cache'
 import { apiMutate } from '../../core/transport'
 import { formatRelativeTime } from '../../lib/format-time'
 import { isImeComposing } from '../../lib/keyboard'
@@ -46,7 +48,7 @@ import { useShortcutSearchTarget } from '../../lib/shortcut-search'
 import { keeperPath } from '../../routes/paths'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
-import { RefreshButton } from '../../components/primitives/refresh-button'
+import { ReadState } from '../../components/common/read-state'
 import { StructuredPayloadView } from '../../components/primitives/structured-payload'
 import { TargetLockedAction } from '../../components/primitives/target-locked-action'
 import { UPlotChart, type UPlotSeriesSpec } from '../../components/primitives/uplot-chart'
@@ -142,17 +144,21 @@ function balanceSortValue(raw: string, amount: number): number | bigint {
   return !Number.isSafeInteger(amount) && /^-?\d+$/.test(raw) ? BigInt(raw) : amount
 }
 
+const LEDGER_KEY = 'work:candle:ledger'
+const LEDGER_READS: readonly ServerRead[] = ['candle_ledger']
+
 /** The ledger page's cache topics: the notices that name `Query.candleLedger`, and the name a hold release
  *  invalidates (`candle`). */
-const ledgerTopics: readonly string[] = ['candle', ...noticeNamesFor(['candle_ledger'])]
+const ledgerTopics: readonly string[] = ['candle', ...noticeNamesFor(LEDGER_READS)]
 
 export function CandleTab(props: WorkspaceViewProps) {
   const session = authSession.value
   const canInspectGoalCandle = canAccessAdmin(session)
   const canReleaseHold = canInspectGoalCandle
-  const [ledger, setLedger] = useState<CandleLedgerData | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [loadError, setLoadError] = useState<string | null>(null)
+  const ledgerObs = resourceCache.observeKeepingLastValue<CandleLedgerData>(LEDGER_KEY).value
+  const ledgerLate = useLateRead(ledgerObs)
+  const ledger = ledgerObs.kind === 'value' ? ledgerObs.data : null
+  const ledgerCurrent = ledgerObs.kind === 'value' && !ledgerObs.stale
   const [query, setQuery] = useState('')
   const [selectedKeeper, setSelectedKeeper] = useState<string | null>(null)
 
@@ -176,30 +182,27 @@ export function CandleTab(props: WorkspaceViewProps) {
   const [releaseFeedback, setReleaseFeedback] = useState<{ kind: 'err'; message: string } | null>(null)
   const inspectAbortRef = useRef<AbortController | null>(null)
 
-  const loadLedger = useCallback(async (reason: 'mount' | 'manual' = 'mount') => {
-    if (!canAccessMemberWorkspace(authSession.peek())) {
-      setLoading(false)
-      return
-    }
-    setLoading(true)
-    setLoadError(null)
-    const obs = await resourceCache.fetch<CandleLedgerData>(
-      'work:candle:ledger',
+  const loadLedger = useCallback(async (reason: FetchReason) => {
+    if (!canAccessMemberWorkspace(authSession.peek())) return
+    await resourceCache.fetch<CandleLedgerData>(
+      LEDGER_KEY,
       async (signal) => fetchCandleTabLedger(100, signal),
       { ttlMs: 15_000, topics: ledgerTopics, reason },
     )
-    setLoading(false)
-    if (obs.kind === 'value') {
-      setLedger(obs.data)
-      markViewSynced()
-    } else if (obs.kind === 'failed') {
-      setLoadError(obs.error.message)
-    }
   }, [])
-
   useEffect(() => {
-    void loadLedger('mount')
+    if (ledgerCurrent) markViewSynced()
+  }, [ledger, ledgerCurrent])
+
+  // No notice says that candle.toml was edited or that balances decayed further, so the page also reads when the
+  // reader comes back to its window.
+  useEffect(() => {
+    const read = () => { void loadLedger('mount') }
+    read()
+    window.addEventListener('focus', read)
+    return () => window.removeEventListener('focus', read)
   }, [loadLedger])
+  useFollowedReads(LEDGER_READS, () => { void loadLedger('sse') })
 
   const inspectGoalCandle = useCallback(async (goalIdRaw: string) => {
     if (!canAccessAdmin(authSession.peek())) return
@@ -449,14 +452,8 @@ export function CandleTab(props: WorkspaceViewProps) {
 
   return html`
     <div ref=${rootRef} className="wk-scroll-body" data-testid="work-candle-tab">
-      <div className="wk-toolbar">
-        <h1 className="wk-pane-title">${resolveCopy(NAV_SUBTAB_COPY.candle)}</h1>
-        <${RefreshButton} onRefresh=${() => loadLedger('manual')} />
-      </div>
-
-      ${loadError && html`<div className="wk-notice wk-notice--err" role="alert">${loadError}</div>`}
+      <h1 className="sr-only">${resolveCopy(NAV_SUBTAB_COPY.candle)}</h1>
       ${ledger?.balanceError && html`<div className="wk-notice wk-notice--warn" role="alert">잔액 계산 오류: ${ledger.balanceError}</div>`}
-      ${loading && !ledger && html`<span className="dtable-absent">Candle 원장 불러오는 중…</span>`}
 
       ${ledger && html`
         <div className="ov-kpis">
@@ -751,6 +748,10 @@ export function CandleTab(props: WorkspaceViewProps) {
           </div>
         </details>
       `}
+      <${ReadState}
+        reads=${[{ label: 'Candle 원장', observation: ledgerObs, late: ledgerLate }]}
+        onReread=${() => loadLedger('manual')}
+      />
     </div>
   `
 }

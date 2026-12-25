@@ -49,6 +49,12 @@ export type ServerRead =
   | 'connector_turns'
   /** What the turn that took an answer did, `KeeperAskAnswered.turn` and `toolResults`. */
   | 'ask_followup'
+  /** The published artifacts, `Query.publishedArtifacts`, and one of them with its text, revisions and share state. */
+  | 'published_artifacts'
+  /** The artifact revisions an operator marked as read, `Query.publishedArtifactChecks`. */
+  | 'artifact_checks'
+  /** The memory the Keepers share: `Query.worldMemory`, and what changed in it over a time window. */
+  | 'world_memory'
 
 type ReadsByName = Readonly<Record<string, readonly ServerRead[]>>
 
@@ -74,8 +80,8 @@ export const TOPIC_READS: ReadsByName = {
   skill_usage: [],
   skill_activations: [],
   telemetry: [],
-  published_artifacts: [],
-  artifact_checks: [],
+  published_artifacts: ['published_artifacts'],
+  artifact_checks: ['artifact_checks'],
   artifact_draft: [],
   verification_requests: ['verification_requests', 'goals', 'tasks'],
   verification_rocq: [],
@@ -131,7 +137,7 @@ export const DATASET_READS: ReadsByName = {
   runtime_metrics: [],
   machine_live: [],
   memory_health: [],
-  world_memory: [],
+  world_memory: ['world_memory'],
   play_seats: [],
   play_room: [],
   lane_addons: [],

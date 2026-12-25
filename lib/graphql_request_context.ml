@@ -36,7 +36,7 @@ type memoized_verification_runs = {
 }
 
 type memoized_goal_verification_runs = {
-  mgvr_rows : Goal_verification_run_registry.row list;
+  mgvr_reviews : Goal_verification_run_registry.run list;
   mgvr_reviews_by_id : Goal_verification_run_registry.run StringMap.t;
 }
 
@@ -320,26 +320,28 @@ let load_verification_runs_memoized (live : live_ctx) :
 
 (* One in-memory read of the registry per request. [Goal_verification_run_registry.get]
    would fold the whole JSONL file for every id; this registry keeps each row
-   whole in memory, so the listed row is the row [get] would return. *)
+   whole in memory, so the listed row is the row [get] would return. A
+   skipped scan is not a review run and names no Goal, so it is left out. *)
 let load_goal_verification_runs_memoized (live : live_ctx) :
     memoized_goal_verification_runs =
   memoize "goal_verification_runs" live.goal_verification_runs_cache (fun () ->
-      let mgvr_rows =
+      let mgvr_reviews =
         Goal_verification_run_registry.list_runs
           (Goal_verification_run_registry.global ())
+        |> List.filter_map (function
+             | Goal_verification_run_registry.Review run -> Some run
+             | Goal_verification_run_registry.Scan_skipped _ -> None)
       in
       let mgvr_reviews_by_id =
         List.fold_left
-          (fun acc -> function
-            | Goal_verification_run_registry.Review run ->
-                StringMap.add run.run_id run acc
-            | Goal_verification_run_registry.Scan_skipped _ -> acc)
-          StringMap.empty mgvr_rows
+          (fun acc (run : Goal_verification_run_registry.run) ->
+            StringMap.add run.run_id run acc)
+          StringMap.empty mgvr_reviews
       in
-      { mgvr_rows; mgvr_reviews_by_id })
+      { mgvr_reviews; mgvr_reviews_by_id })
 
 (* The review run a verdict or a global id names, while the registry still
-   holds it. A skipped scan is not a review run, so its id finds nothing. *)
+   holds it. *)
 let retained_review_run (live : live_ctx) ~run_id =
   StringMap.find_opt run_id
     (load_goal_verification_runs_memoized live).mgvr_reviews_by_id

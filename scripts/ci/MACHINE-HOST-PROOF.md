@@ -9,9 +9,9 @@ The separate workflow checkout supplies the probe, not the feature binaries.
 After source review, dispatch explicitly:
 
 ```sh
-gh workflow run lane-addon-images.yml --ref ci/lane-addon-host-proof \
+gh workflow run lane-addon-images.yml --ref <branch> \
   -f mode=host_lifecycle \
-  -f source_sha=1632107405d574726b90f0ac918ceeaf98ddbbcb
+  -f source_sha=<sha>
 ```
 
 The probe creates a fresh workspace/config, starts the actual host, and mints an
@@ -46,5 +46,6 @@ instance labels and full volume owner tuples before removing probe resources.
 Read `receipt.json` for the actual verdict. Static parsing or a successful build
 does not establish host lifecycle behavior. This probe does not establish Keeper
 prompt injection, persistent-installation reconciliation, deployment, real-game
-correctness, or Release/Tag readiness. Local server/Docker execution is not part
-of coding-agent validation; execute this probe on its authorized CI runner.
+correctness, or Release/Tag readiness. Run the official host-lifecycle proof on
+its authorized CI runner so the uploaded receipt binds to an exact CI checkout
+and runner environment.

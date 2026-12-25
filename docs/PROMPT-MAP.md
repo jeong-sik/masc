@@ -57,7 +57,7 @@ keeper.md ### world.frame.frame
 
 `world.frame.frame` 이 맨 앞에 있는 이유가 있다. `### Your Recent Board Posts` 만 보면 keeper 가 자기가 조회한 결과로 읽고 "보드를 확인했다"고 보고한다. 런타임이 모아준 것이라고 먼저 말해야 그 구분이 생긴다.
 
-Claude Code·Codex 처럼 세션을 이어 쓰는 공식 클라이언트는 보낸 프롬프트를 세션이 전부 기억한다. 그래서 이어 쓸 때는 지난번과 글자까지 같은 층을 다시 보내지 않고, `world.frame.unchanged_sections` 한 줄로 그 층 이름만 알린다. 이번 턴에 도착한 것(트리거, 대기 메시지, 보드 활동 같은 층)은 같아도 늘 다시 보낸다. 새 세션이거나 클라이언트가 대화를 압축했으면 모든 층을 다시 보낸다.
+Claude Code·Codex처럼 세션을 이어 쓰는 공식 클라이언트는 보낸 프롬프트를 세션이 전부 기억한다. 그래서 이어 쓸 때는 지난번과 글자까지 같은 층을 다시 보내지 않고, `world.frame.unchanged_sections` 한 줄로 그 층 이름만 알린다. 이번 턴에 도착한 것(트리거, 대기 메시지, 보드 활동 같은 층)은 같아도 늘 다시 보낸다. 새 세션이거나 클라이언트가 대화를 압축했으면 모든 층을 다시 보낸다.
 
 | 슬롯 그룹 | 무엇 |
 |---|---|
@@ -96,7 +96,7 @@ Claude Code·Codex 처럼 세션을 이어 쓰는 공식 클라이언트는 보�
 | `keeper.autonomous.wake.txt` | 자율 깨우기 기본 입력 문구 | user |
 | `mcp.md` | `mcp_server_eio_tool_profile.ml` | MCP 프로토콜의 instructions 필드 (모델 호출 아님) |
 | `play.agent_guide.md` | `server/server_routes_http_routes_play_guide.ml` | `GET /play/agent.md` 응답 본문. 초대 링크를 받은 외부 에이전트가 읽는다 (모델 호출 아님) |
-| `patchbay.lane_cover.md` | `graphql_lane_covers.ml` — 레인 표지 그림 만들기 | 이미지 모델의 prompt. `motif.*` 가 `image` 안에 끼워짐 |
+| `patchbay.lane_cover.md` | `graphql_lane_covers.ml` — 레인 표지 이미지 만들기 | 이미지 모델의 prompt. `motif.*`가 `image` 안에 끼워짐 |
 | `lane_cli_probe.md` | `bin/masc_lane_cli_probe.ml` | system+user 픽스처 쌍 |
 | `eval.calibration.few_shot.md` | `eval_calibration.ml` | 다른 프롬프트 안에 끼워짐 |
 | `goal_criterion_review.md` | `goal_criterion_agent.ml` — Goal 성공 조건의 실재성·도달 가능성 심사 | system (`primary`) |

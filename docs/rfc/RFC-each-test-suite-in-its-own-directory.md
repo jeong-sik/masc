@@ -109,7 +109,7 @@ codemod 한 번으로 옮겨요. 손으로 옮기지 않아요.
 | S2 | 러너·`test.yml` 이 `test/<name>/<name>.ml` 을 찾게 한다(D3) | 경계 시험에 새 경로 사례 |
 | S3 | codemod 스크립트와 그 비교 스크립트를 더한다. 첫 묶음(이름 a~d)을 옮긴다 | 위 「확인」 넷 |
 | S4 | 나머지 묶음을 옮긴다. 묶음은 열린 PR 이 `test/dune` 을 적게 고칠 때 연다(D4) | 같은 넷 |
-| S5 | `test/stanzas/`·README, 러너 shard 모드의 `.inc` 읽기, `CONTRIBUTING.md:134` 를 지운다 | `rg 'stanzas/' scripts .github test docs` 0건 |
+| S5 | `test/stanzas/`·README와 러너 shard 모드의 `.inc` 읽기를 지운다 | `rg 'stanzas/' scripts .github test docs` 0건 |
 
 묶음 PR 이 열린 PR 과 충돌하면 충돌을 손으로 풀지 않아요. main 위에서 codemod 를 다시 돌려요.
 codemod 는 결정적이라 같은 입력이면 같은 결과가 나와요.

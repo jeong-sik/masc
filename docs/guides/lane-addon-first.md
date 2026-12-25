@@ -8,7 +8,7 @@
 
 완료하면 다음을 확인할 수 있습니다.
 
-- Dashboard **Lanes → Add-ons**(`#/lanes/addons`)의 목록에 `first-addon`과
+- Dashboard **Lanes → Add-on**(`#/lanes/addons`)의 목록에 `first-addon`과
   `count-rows` 모듈이 보입니다.
 - `first-addon`의 **메시지**에 `hello from an empty repository`가 보입니다.
 - `count-rows`의 **받은 행 수**에 `1`이 보입니다. `first-addon`의 `hello`
@@ -227,7 +227,7 @@ Dashboard에서 같은 파일을 만들 수도 있습니다.
 실행 그룹은 `first-addon-demo`로 적습니다. **설정 저장 및 등록**을 누르면 서버가
 파일을 쓰고 바로 읽습니다.
 
-**Lanes → Add-ons**(`#/lanes/addons`)의 **현재**에서 `first-addon`을 선택합니다.
+**Lanes → Add-on**(`#/lanes/addons`)의 **현재**에서 `first-addon`을 선택합니다.
 worker는 시작하면 스스로 한 번 관측합니다. **고급 설정과 실행 기록 → 상태 자세히
 보기**를 열고 **메시지**가 `hello from an empty repository`인지 확인합니다.
 **상태 갱신**을 누르면 worker가 다시 관측합니다.
@@ -236,7 +236,7 @@ worker는 시작하면 스스로 한 번 관측합니다. **고급 설정과 실
 시작합니다. 돌고 있는 worker는 시작할 때 읽은 코드로 계속 돕니다.
 
 화면에서 확인했으면 5단계로 넘어가도 됩니다. 스크립트로 확인하려면 API를 씁니다.
-읽기 자격을 붙이는 법은 [스크립트와 `curl`](sign-in.ko.md#스크립트와-curl)에 있습니다.
+읽기 자격을 붙이는 법은 [로그인 안내의 「Scripts and `curl`」](sign-in.md#scripts-and-curl)에 있습니다.
 
 읽기 자격으로 `GET /api/v1/lane-addons`를 호출하면 더 자세한 상태를 확인할 수
 있습니다. `configuration.declarations`에서 각 선언의 `desired_revision`,
@@ -249,7 +249,7 @@ worker는 시작하면 스스로 한 번 관측합니다. **고급 설정과 실
 그 coverage를 대조하세요. instance ID 없이 `lane_id=hello`로 물으면
 거절합니다. 한 인스턴스의 행을 모두 보려면 `instance_id`로 묻습니다.
 
-서버가 선언을 거절하면 Add-ons 화면에 이유가 보입니다. `GET /api/v1/lane-addons`
+서버가 선언을 거절하면 Add-on 화면에 이유가 보입니다. `GET /api/v1/lane-addons`
 응답의 `configuration.issues`에도 있습니다. `configuration.complete = false`이면
 목록이 불완전하므로 성공으로 추정하지 마세요. 흔한 원인은 틀린 `manifest_path`,
 빠진 `operator_authority`, launcher 부재, 서버의 `PATH`에 없는 `python3`입니다.
@@ -390,7 +390,7 @@ max_output_tokens = 8192
 `max-concurrent`를, HTTP 계정은 `exact-body-timeout-s`를 적어야 이 일을 맡습니다.
 
 표가 없거나 표에 `enabled = false`가 있으면 요청은 답을 받지 않고 기다립니다.
-Add-ons 화면은 그 까닭을 **모델 연결 미설정**이나 **모델 연결 꺼짐**으로 보여
+Add-on 화면은 그 까닭을 **모델 연결 미설정**이나 **모델 연결 꺼짐**으로 보여
 줍니다. 요청에 `"unconfigured": "refuse"`를 적으면 기다리는 대신 `status`가
 `not_allowed`인 답을 받습니다. host는 유효한 선택이 있는 패키지에
 `lane_host_requests`와 `lane_host_result`가 각각 한 번씩 광고되기를 요구하며,

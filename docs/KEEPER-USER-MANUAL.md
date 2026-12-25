@@ -707,7 +707,7 @@ capacity.
    `operator_authority = true` at the top of the installation declaration.
    Only the operator can see this installation.
 2. In **Settings → Shared folders**, select **Add-on 할당** and choose a running
-   installation. You can also open the installation in **Lanes → Add-ons**
+   installation. You can also open the installation in **Lanes → Add-on**
    and select **공유 폴더 → 폴더 연결**. Read is the default. For a destination
    folder select **읽기 · 추가** to allow new files, then **할당 저장**.
 3. After running **copy**, match the observation's action request ID to the
@@ -1673,7 +1673,7 @@ message. A checkpoint keeps unfinished requests pending; completion
 acknowledges the requests admitted to that turn. An arrival preview alone
 does not acknowledge a request.
 
-Open **Work → 예약** (Schedules) in Dashboard. Select a Keeper, then choose
+Open **Work → Schedules** in Dashboard. Select a Keeper, then choose
 the upcoming list or the retained ledger. The detail shows the saved prompt,
 next due time, last observation and most recent retained failure. Creation
 and edit times come from the schedule ledger. Older rows can have a recorded

@@ -234,7 +234,7 @@ Dashboard의 **Portrait & Candle**에서 상점 주인의 초상화는 벽에 �
 | CND-OPS-02 | 지급·구매·선물·grant·거절 내역을 감사할 수 있어야 한다. 전용 경제 이력 화면을 일반 도구 기록과 구별한다 | 원장 감사 구현. 거래 내역은 `Query.candleLedger`와 TUI Work의 Candle 화면이 보여 준다. 거절은 원장 행이 아니라 이 내역에 없다 |
 | CND-OPS-03 | 서버 시작과 확인/선언·관련 event, maintenance pulse로 worker를 깨운다. wake가 실행 중 도착해도 잃지 않는다 | 구현 |
 | CND-OPS-04 | Goal별 in-flight 하나로 느린 평가가 다른 Goal을 막지 않는다. 중복 start를 거절하고 server switch 종료와 함께 daemon이 끝난다 | 구현. 현재 부하·다중 프로세스 실행은 미검증 |
-| CND-OPS-05 | transport/source 실패는 재시도, invalid output/실행 거절은 변화 event를 기다린다. 잃은 판정은 event 하나에 한 번만 다시 묻는다. 판정 Add-on의 설치나 패키지가 바뀌면 새로 맡은 쪽에 열린 지급의 질문을 모두 묻고, 질문마다 답이 오면 그 event 하나로 지급까지 간다. 모든 모델 슬롯이 질문 자체를 거절하면 PayoutFailed로 끝낸다. 공급자 한도를 임의 지급 fallback으로 덮지 않는다 | 구현. 같은 slot의 credential/provider 변경만은 declaration probe가 감지하지 않을 수 있음 |
+| CND-OPS-05 | transport/source 실패는 재시도, invalid output/실행 거절은 변화 event를 기다린다. 잃은 판정은 event 하나에 한 번만 다시 묻는다. 판정 Add-on의 설치나 패키지가 바뀌면 새로 맡은 쪽에 열린 지급의 질문을 모두 묻고, 질문마다 답이 오면 그 event 하나로 지급까지 간다. 모든 모델 슬롯이 질문 자체를 거절하면 PayoutFailed로 끝낸다. 제공자 한도를 임의 지급 fallback으로 덮지 않는다 | 구현. 같은 slot의 credential/provider 변경만은 declaration probe가 감지하지 않을 수 있음 |
 | CND-OPS-06 | 재시작 후 durable 의무·후보에서 복구하고 정산 전 현재 의무·가용성·지갑을 재검증한다. 복구 사본만으로 돈을 쓰지 않는다 | 구현 |
 | CND-OPS-07 | 운영 binary/ledger schema/config/lane 변경을 맞추고 불일치를 배포 전에 확인한다. 이번 분석이 배포 검증을 대체하지 않는다 | 부분. 로컬 grant 버전 admission 없음 |
 | CND-OPS-08 | 활성화 전후 Goal·Task·기한 변경·분배/가격·도구 사용·협업 변화를 같은 정의로 비교한다. 인과·행동 개선을 자동 단정하지 않는다 | 주기 운영·행동 개선·장기 연속성 미검증 |
@@ -360,7 +360,7 @@ Owed가 생겼다면 뒤의 Goal phase 저장 실패·reopen/drop과 별개로 �
 |---|---|---|
 | ACC-01 정상 보상 | 실제 링크된 Done Task·Keeper·Goal → proof → 운영자 확인 → Candidates → 정확한 Paid 1개 | 현재 head 전체 실행은 미실행 |
 | ACC-02 중복·재시작 | 확인 재전달·Owed 뒤 reopen/drop·새 proof·worker 재시작에도 원래 recipient/금액 한 번 | 현재 다중 프로세스·운영 재시작 별도 |
-| ACC-03 lane 불가용 | 미공개/없는 appraiser 중 Snapshot/Owed 유지, 복구 후 원래 identity 한 번 정산 | 실제 공급자 장애 전환은 미실행 |
+| ACC-03 lane 불가용 | 미공개/없는 appraiser 중 Snapshot/Owed 유지, 복구 후 원래 identity 한 번 정산 | 실제 제공자 장애 전환은 미실행 |
 | ACC-04 기록 실패 | 최초 손상·초기 lock·복구 후 lock·append I/O·phase 저장 실패 각각의 Goal/의무 결과 확인 | SEC-05 정책 경계 미결정 |
 | ACC-05 후보 신뢰 | archive Task, 삭제, 읽기 실패, 비Keeper, 완료 전/후 경계, 잘못된 후보 위조를 구별 | 현재 fixture 실행 미실행 |
 | ACC-06 판정 격리 | Grade/Relation/Weights 입력 제한·추가 recipient·미설정 grade·가중치 오류 거절 | 실모델 주입 저항·공정성은 ACC-07 |

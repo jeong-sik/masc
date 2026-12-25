@@ -333,32 +333,32 @@ typed authority만 소비한다. downstream에서 raw `Host`/`:authority`를 다
 
 두 전송의 공용 입구 `Server_http_ingress` 는 rate limit 과 MCP origin 검사 다음,
 라우팅 바로 앞에서 `Server_workspace_precondition` 확인을 거친다(#43356). 한
-작업공간을 보고 요청하는 client 는 두 헤더를 같이 보낸다.
+작업 공간을 보고 요청하는 client 는 두 헤더를 같이 보낸다.
 
 | 헤더 | 값 |
 |---|---|
 | `x-masc-expected-base-path` | `/health` 의 `paths.effective_base_path` |
 | `x-masc-expected-masc-root` | `/health` 의 `paths.effective_masc_root` |
 
-서버는 헤더가 붙은 요청마다 자기 작업공간 경로를 `/health` 와 같은 함수
+서버는 헤더가 붙은 요청마다 자기 작업 공간 경로를 `/health` 와 같은 함수
 (`Server_base_path_diagnostics.served_paths`)로 풀어서 문자열로 비교한다. 그래서
 `/health` 와 이 확인은 늘 같은 경로를 말하고, 부팅 뒤에 symlink 가 바뀌면 둘 다
-새 경로를 말한다. 다르게 적은 경로(끝의 `/`, symlink)는 다른 작업공간이다.
+새 경로를 말한다. 다르게 적은 경로(끝의 `/`, symlink)는 다른 작업 공간이다.
 헤더가 없는 요청은 경로를 풀지 않는다.
 
 | 경우 | 응답 |
 |---|---|
 | 두 헤더가 다 없음 | 확인 없이 라우팅 |
 | 하나만 있음, 반복, 빈 값, 상대 경로 | 400 `invalid_workspace_precondition` |
-| 다른 작업공간 | 409 `workspace_precondition_failed` |
+| 다른 작업 공간 | 409 `workspace_precondition_failed` |
 | 서버 상태가 아직 없거나 ready 전 | 503 `server_booting`, `retry-after: 1` |
 
 형식이 틀리면 다른 것을 보기 전에 400 이다. 서버 상태가 있으면 ready 전이라도
-다른 작업공간이면 409 다. 본문은 `Server_refusal` 모양(`error` 문장과 `code`)이고
+다른 작업 공간이면 409 다. 본문은 `Server_refusal` 모양(`error` 문장과 `code`)이고
 서버 경로를 담지 않는다.
 
-`/health` 는 확인하지 않는다. 거절을 받은 client 가 서버가 어느 작업공간을
-보는지 읽는 곳이라서다. 작업공간 경로는 서버 상태를 읽을 수 있는 요청에만
+`/health` 는 확인하지 않는다. 거절을 받은 client 가 서버가 어느 작업 공간을
+보는지 읽는 곳이라서다. 작업 공간 경로는 서버 상태를 읽을 수 있는 요청에만
 준다(6.0.2). 이 확인은 route 인증보다 먼저 돈다. 그래서 인증 없는 client 도 자기가
 적은 경로가 서버의 경로와 같은지는 알 수 있다.
 
@@ -366,7 +366,7 @@ typed authority만 소비한다. downstream에서 raw `Host`/`:authority`를 다
 
 `GET /health`, `GET /health/live`, `GET /health/ready` 는 route 인증 없이 누구에게나
 답한다(`Always_public`). 서버 상태를 읽을 수 없는 요청은 세 handler 에서 아래
-공개 probe 만 받는다. 호스트, 작업공간, 빌드, 프로세스에 관한 값은 없다
+공개 probe 만 받는다. 호스트, 작업 공간, 빌드, 프로세스에 관한 값은 없다
 (`Server_health_public`).
 
 | 경로 | 공개 probe 본문 | 상태 |
@@ -392,7 +392,7 @@ typed authority만 소비한다. downstream에서 raw `Host`/`:authority`를 다
 
 전체 본문은 공개 probe 의 네 키에 `paths`, `build`, `startup` 같은 서버 상태를 더한
 응답이다.
-작업공간이 게시되기 전에는 `/health` 가 공개 probe 를 준다.
+작업 공간이 게시되기 전에는 `/health` 가 공개 probe 를 준다.
 
 client 별 rate limit 은 credential 을 읽지 않는 probe 만 건너뛴다. `/health/live` 와
 `/health/ready` 는 늘 건너뛴다. `/health` 는 `Authorization` 과
@@ -456,7 +456,7 @@ credential 을 확인하므로 다른 요청처럼 센다
 모든 서버는 다계정 서버다. 누가 무엇을 할 수 있는지는 권한 기록
 `.masc/auth/authz.jsonl` 과 base path 밖의 외부 high-water 저장소가 정한다.
 요청마다 `Auth_gate` 가 credential 하나를 읽고, 경로의 `Route_access` 가 요구하는
-권한과 견준다. 거절은 `{"error":"<이유>"}` 로 답한다
+권한과 비교한다. 거절은 `{"error":"<이유>"}` 로 답한다
 (`Server_auth_context.gate_error_answer`).
 
 ```

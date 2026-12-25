@@ -51,10 +51,9 @@ evidence bundle 생성:
 scripts/release-evidence.sh _build/default/bin/main_eio.exe artifacts/release-evidence/local-release-evidence.md
 ```
 
-위 명령은 이미 빌드된 바이너리에 사용합니다. 코딩 에이전트는 로컬 빌드 대신
-허용된 `release/v*` 브랜치 또는 `v*` 태그에서
+위 명령은 로컬 스모크 확인이나 이미 빌드된 바이너리 점검에 사용할 수 있습니다. 공식 릴리즈 후보 바이너리와 게시용 증거 묶음은 허용된 `release/v*` 브랜치 또는 `v*` 태그에서
 [`Release Candidate Verification`](../.github/workflows/release-candidate.yml)의
-`workflow_dispatch`로 바이너리와 증거를 생성합니다. 기존 태그를 대상으로 하는
+`workflow_dispatch`로 생성합니다. 기존 태그를 대상으로 하는
 [`Release`](../.github/workflows/release.yml)는 검증된 RC 산출물을 가져와 게시합니다.
 
 ## One-commit candidate verification
@@ -94,13 +93,13 @@ gh workflow run release-candidate.yml --ref release/vX.Y.Z
 
 ## Workflow Contract
 
-- [`Release build and installation`](../.github/workflows/release-build.yml)는 macOS ARM64 (macOS 26+)와 Linux x86_64/ARM64를 모두 빌드한다. 각 job은 `release-evidence-<arch>.md`와 raw captures를 `masc-<arch>` Actions artifact에 업로드한다.
-- 같은 job은 `scripts/install-smoke.sh dist <arch>`로 checksum 기반 설치, 설정 seed, 설치된 서버의 health와 대시보드를 검증한다. Linux는 새 Ubuntu 24.04 container에서도 반복한다.
-- [`Release`](../.github/workflows/release.yml)는 기존 `v*` 태그에서 `rc_run_id`와 `publish=true`를 받아 검증된 RC 자산과 `SHA256SUMS`를 게시한다. `publish=false`는 같은 검증과 다운로드만 수행한다. 태그 push 자체는 자동 게시를 시작하지 않는다.
-- 실패한 RC, 다른 커밋, 더 최신 RC가 있는 경우, 만료 또는 누락된 artifact, 체크섬 불일치는 게시를 거부한다. 배포 묶음이 만료됐다면 같은 커밋의 RC를 다시 검증해야 한다.
-- 실제 발행은 출시 담당이 현재 운영자 결정, workflow 활성 상태와 고정 SHA의 검증을 확인한 뒤 실행한다. 이 문서의 후보 검증 명령은 활성화·태그·발행을 요청하거나 승인하지 않는다.
-- 일반 `CI`의 main push에서 release evidence artifact가 생성된다고 가정하지 않는다. 증거는 검증할 커밋의 `Release Candidate Verification` 실행에서 가져온다.
-- release evidence는 docs-only narrative가 아니라, 실제 build artifact에서 재생성 가능한 산출물이어야 한다.
+- [`Release build and installation`](../.github/workflows/release-build.yml)는 macOS ARM64 (macOS 26+)와 Linux x86_64/ARM64를 모두 빌드합니다. 각 job은 `release-evidence-<arch>.md`와 raw captures를 `masc-<arch>` Actions artifact에 업로드합니다.
+- 같은 job은 `scripts/install-smoke.sh dist <arch>`로 checksum 기반 설치, 설정 seed, 설치된 서버의 health와 대시보드를 검증합니다. Linux는 새 Ubuntu 24.04 container에서도 반복합니다.
+- [`Release`](../.github/workflows/release.yml)는 기존 `v*` 태그에서 `rc_run_id`와 `publish=true`를 받아 검증된 RC 자산과 `SHA256SUMS`를 게시합니다. `publish=false`는 같은 검증과 다운로드만 수행합니다. 태그 push 자체는 자동 게시를 시작하지 않습니다.
+- 실패한 RC, 다른 커밋, 더 최신 RC가 있는 경우, 만료 또는 누락된 artifact, 체크섬 불일치는 게시를 거부합니다. 배포 묶음이 만료됐다면 같은 커밋의 RC를 다시 검증해야 합니다.
+- 실제 발행은 출시 담당이 현재 운영자 결정, workflow 활성 상태와 고정 SHA의 검증을 확인한 뒤 실행합니다. 이 문서의 후보 검증 명령은 활성화·태그·발행을 요청하거나 승인하지 않습니다.
+- 일반 `CI`의 main push에서 release evidence artifact가 생성된다고 가정하지 않습니다. 증거는 검증할 커밋의 `Release Candidate Verification` 실행에서 가져옵니다.
+- release evidence는 docs-only narrative가 아니라, 실제 build artifact에서 재생성 가능한 산출물이어야 합니다.
 
 ## What This Proves
 
@@ -117,4 +116,4 @@ gh workflow run release-candidate.yml --ref release/vX.Y.Z
 - operator bearer-token workflow의 현장 구성
 - 첨부되지 않은 performance SLO 또는 keeper continuity scenario
 
-이 부분은 별도 deploy/runbook evidence가 있어야 한다. 즉 local release bundle은 baseline proof이고, environment proof를 대체하지 않는다.
+이 부분은 별도 deploy/runbook evidence가 있어야 합니다. 즉 local release bundle은 baseline proof이고, environment proof를 대체하지 않습니다.

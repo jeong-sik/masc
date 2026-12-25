@@ -3,7 +3,7 @@ name: html-artifact-design
 description: "Designs self-contained HTML artifacts for keeper_artifact_publish using the MASC @layer masc-foundation design system, inline SVG diagrams, and zero-JS data-masc-chart tables inside a strict sandbox=\"\" iframe. Use when publishing standalone HTML reports, architectures, comparisons, RCAs, or metric dashboards instead of plain paragraphs; use diagram-in-chat for inline chat mermaid drawings."
 ---
 
-# HTML 아티팩트 시각 설계
+# HTML 산출물 시각 설계
 
 `keeper_artifact_publish(format="html")`로 게시한 문서는 대시보드에서 `sandbox=""` iframe으로 렌더링된다.
 평문을 길게 나열하기보다 표현 대상에 맞는 레이아웃·KPI 카드·인라인 `<svg>`·자동 차트 표로 구조를 드러낸다.
@@ -25,7 +25,7 @@ description: "Designs self-contained HTML artifacts for keeper_artifact_publish 
 |---|---|---|
 | **허용** | 인라인 `<style>`, CSS 변수·Grid/Flexbox, `:checked` 라디오 탭, `<details>/<summary>` | 스크립트 없이 반응형 레이아웃과 접이식/탭 인터랙션을 제공한다 |
 | **허용** | 인라인 `<svg viewBox="...">`, `<figure data-masc-chart="column\|bar\|line\|pie">` | 인라인 `<svg>`는 선명한 벡터로 그려진다. `data-masc-chart` 표는 대시보드 프리뷰와 다운로드에서 자동 SVG 차트로 합성되고, 공유 링크에서는 표로 보인다 (Word/HWPX 편집 차트 내보내기는 Markdown 초안 전용) |
-| **허용** | `/api/v1/attachments/att_<sha256>` (`<img src>`) | 대시보드가 인증된 워크스페이스 이미지를 인라인 `data:` URI로 사전 주입한다. 공유 링크는 주입하지 않아 그 자리가 빈다 |
+| **허용** | `/api/v1/attachments/att_<sha256>` (`<img src>`) | 대시보드가 인증된 작업 공간 이미지를 인라인 `data:` URI로 사전 주입한다. 공유 링크는 주입하지 않아 그 자리가 빈다 |
 | **차단** | `<script>`, 인라인 `on*` 핸들러, `<canvas>` JS 렌더링, `<form>` 제출, 대시보드 API 직접 호출 | `sandbox=""`가 스크립트 실행·폼·동일 출처(인증 쿠키) 접근을 차단한다 |
 | **금지** | `<a href="#...">` 문서 내 앵커 목차·점프 링크 | `srcdoc` iframe은 프래그먼트 URL(`#...`)을 부모 대시보드 URL 기준으로 해석해 `about:srcdoc`을 벗어나 프리뷰를 비워 버린다. 섹션 전환에는 `<details>/<summary>` 아코디언이나 순수 CSS `:checked` 라디오 탭을 쓴다 |
 | **금지** | 외부 CDN `<link rel="stylesheet">`/`<script>`/`@import`/웹폰트/외부 이미지 URL | 대시보드와 공유 링크의 CSP가 외부 요청을 막아 그 자리가 비어 보인다. 내려받아 연 파일에는 이 CSP가 없어 제3자 요청이 나간다 |
@@ -33,7 +33,7 @@ description: "Designs self-contained HTML artifacts for keeper_artifact_publish 
 ## 2. MASC 파운데이션 디자인 시스템 (`@layer masc-foundation`)
 
 대시보드는 HTML 프리뷰의 `<head>` 맨 앞에 `<style data-masc-artifact-foundation="v1">`을 `@layer masc-foundation`으로 자동 주입한다.
-레이어 우선순위가 낮으므로 아티팩트 내부의 일반 `<style>` 규칙은 `!important` 없이 파운데이션을 덮어쓸 수 있다.
+레이어 우선순위가 낮으므로 산출물 내부의 일반 `<style>` 규칙은 `!important` 없이 파운데이션을 덮어쓸 수 있다.
 
 ### 자동 브리지 토큰 (미스타일 HTML · MASC 옵트인 문서에서 다크/라이트·프리셋 실시간 추적)
 

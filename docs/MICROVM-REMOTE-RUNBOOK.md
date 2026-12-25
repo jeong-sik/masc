@@ -1,9 +1,9 @@
 # MicroVM Remote Lane Runbook
 
-MASC가 직접 띄우는 microVM의 운영 절차입니다. Docker와 SSH까지 비교하려면
-[샌드박스 프로필 선택](KEEPER-USER-MANUAL.md#choose-a-keeper-sandbox)을 보세요.
-운영자가 띄운 Linux VM은 SSH 엔드포인트로 연결할 수 있습니다.
-설정 절차는 [SSH 엔드포인트 런북](operations/ssh-endpoints-runbook.md)을 보세요.
+MASC가 직접 띄우는 microVM의 운영 절차다. Docker와 SSH까지 비교하려면
+[샌드박스 프로필 선택](KEEPER-USER-MANUAL.md#choose-a-keeper-sandbox)을 본다.
+운영자가 띄운 Linux VM은 SSH 엔드포인트로 연결할 수 있다.
+설정 절차는 [SSH 엔드포인트 런북](operations/ssh-endpoints-runbook.md)을 본다.
 
 ## 어느 런타임이 게스트를 주는가
 
@@ -26,7 +26,7 @@ microvm_backend = "apple_container"   # | "microsandbox" | "nerdctl_kata"
 
 Linux에서 Keeper를 만드는 방법은
 [설치 가이드](INSTALL.md#images-and-the-linuxmicrovm-boundary)와
-[Kata용 Keeper TOML 예시](KEEPER-USER-MANUAL.md#one-linux-kata-microvm-keeper)에 있습니다.
+[Kata용 Keeper TOML 예시](KEEPER-USER-MANUAL.md#one-linux-kata-microvm-keeper)에 있다.
 
 ### 백엔드별 부팅과 작업 볼륨 계약
 
@@ -141,8 +141,8 @@ shim 만 Effect 명령마다 다시 probe 하므로, 바꾸면 재시작 없이 
 GitHub identity 스냅샷, 작업 볼륨(위 표의 이름 →
 `/masc-work`), shim 디렉터리(읽기 전용, `/opt/masc-exec-shim`), 자기 이미지의
 shim 설정 디렉터리(읽기 전용, `/opt/masc-exec-shim-config`), 그리고
-메모리 파일시스템 `/tmp`(`--tmpfs /tmp`). 마지막 것은 관측 상자가
-쓰는 스크래치 자리다. 루트는 읽기 전용이라 이게 없으면 상자 안의 명령은 아무
+메모리 파일시스템 `/tmp`(`--tmpfs /tmp`). 마지막 것은 샌드박스가
+쓰는 스크래치 자리다. 루트는 읽기 전용이라 이게 없으면 샌드박스 안의 명령은 아무
 데도 쓸 수 없다. 크기는 커널 기본값(게스트 메모리의 절반, 기본 게스트에서
 551M 실측)이고 게스트가 내려가면 사라진다. 그게 전부다.
 

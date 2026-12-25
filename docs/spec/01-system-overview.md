@@ -92,7 +92,7 @@ MASC는 최상위 public library(`masc`)와 `lib/` 아래의 도메인별 내부
 
 | Directory | 역할 |
 |-----------|------|
-| `packages/agent_core/` | 에이전트 실행 루프(`Agent.run`), 프로바이더 어댑터(`Llm_provider`), 도구 스케줄러, 훅, 체크포인트 |
+| `packages/agent_core/` | 에이전트 실행 루프(`Agent.run`), 제공자 어댑터(`Llm_provider`), 도구 스케줄러, 훅, 체크포인트 |
 | `lib/keeper/` | Keeper 자율 에이전트 엔진, 장기 실행 레인, 메모리/스킬/합성/격리 잡 도구 |
 | `lib/server/` | MCP server, HTTP/1.1 & HTTP/2 transport, SSE, REST 라우트 |
 | `lib/dashboard/` | Dashboard 투영, API payload 조립 |
@@ -103,7 +103,7 @@ MASC는 최상위 public library(`masc`)와 `lib/` 아래의 도메인별 내부
 | `lib/lane_addon/`, `lib/msx_lane/`, `lib/dos_lane/`, `lib/browser_lane/` | Lane Add-on 호스트, MSX/DOS 공유 머신 레인, Browser 레인 |
 | `lib/operator/` | Operator 제어 및 관측 표면 |
 | `lib/voice/` | Voice/TTS 브리지 |
-| `lib/` (root 및 기타 하위 디렉터리) | Tool dispatch, types, Memory OS, Wiki, Schedule, Fusion 등 |
+| `lib/` (root 및 기타 하위 디렉터리) | Tool dispatch, types, Memory OS, Wiki, Schedule, Patchbay(패널 심의) 등 |
 
 ## 6. Executable Inventory
 
@@ -139,7 +139,7 @@ MASC는 최상위 public library(`masc`)와 `lib/` 아래의 도메인별 내부
 | `public_tool_manifest` | `bin/public_tool_manifest.ml` | Tool manifest 생성 |
 | `keeper_store_layout_manifest` | `bin/keeper_store_layout_manifest.ml` | Keeper 런타임 저장소 레이아웃 manifest 생성 |
 | `gen_board_tool_registry` | `bin/gen_board_tool_registry.ml` | Board 도구 레지스트리 미러 코드 생성 |
-| `masc_tui_keys_doc_cli` | `bin/masc_tui_keys_doc_cli.ml` | TUI 키 목록 문서를 출력하는 CLI (native TUI proof 의 `key-reference.md`) |
+| `masc_tui_keys_doc_cli` | `bin/masc_tui_keys_doc_cli.ml` | TUI 키 목록 문서를 출력하는 CLI |
 
 ## 7. Canonical Front Door and Internal Supporting Substrates
 
@@ -177,7 +177,7 @@ MASC의 현재 canonical front door는 3가지다.
 | `agent_core` (`packages/agent_core`) | In-process (OCaml library) | Function call | Finite `Agent.run`, typed providers, tools, reasoning, multimodal values | MASC는 Keeper lifecycle과 durable product operation을 소유한다. |
 | Cloudflare Tunnel | `[transport] http_base_url` 의 호스트 | HTTPS | 원격 dashboard 접근 | origin 은 8935 HTTP/1.1 이 기본이고 `http2Origin` 으로 8938 HTTP/2 가 된다(`docs/guides/https-and-http2.md`). |
 | Local LLM Runtime (`ollama`, `llama-server`) | configured local endpoint | OpenAI-compatible / Ollama API | 로컬 LLM 추론 | `runtime.toml` `[providers.<계정>]`. |
-| Cloud LLM Services & Official Clients | OpenAI, Anthropic, Google/Antigravity, GLM (Z.AI), Kimi, Ollama Cloud | HTTPS / 공식 클라이언트 프로세스 | Keeper turn, Fusion, Verifier/Judge/Librarian 추론 | HTTP 계정은 `[providers.<계정>.credentials]`, 공식 클라이언트 계정(`claude-code`, `codex-app-server`, `acp`)은 그 클라이언트의 로그인. Antigravity 계정은 그 로그인 파일을 `credentials` 에 적는다. |
+| Cloud LLM Services & Official Clients | OpenAI, Anthropic, Google/Antigravity, GLM (Z.AI), Kimi, Ollama Cloud | HTTPS / 공식 클라이언트 프로세스 | Keeper turn, Patchbay 패널 심의, Verifier/Judge/Librarian 추론 | HTTP 계정은 `[providers.<계정>.credentials]`, 공식 클라이언트 계정(`claude-code`, `codex-app-server`, `acp`)은 그 클라이언트의 로그인. Antigravity 계정은 그 로그인 파일을 `credentials` 에 적는다. |
 
 ## 9. Invariants (System-Level)
 

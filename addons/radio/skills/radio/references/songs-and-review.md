@@ -1,6 +1,6 @@
 # 곡 고르기와 검수 결정
 
-두 후보를 견줄 때는 `radio_search`에 첫 곡의 가수와 제목을 `query`, 다른 곡을 `compare_with`로 넣으세요.
+두 후보를 비교할 때는 `radio_search`에 첫 곡의 가수와 제목을 `query`, 다른 곡을 `compare_with`로 넣으세요.
 검색어는 외부 서비스로 갈 수 있습니다. 비공개 사연이나 제작 메모는 넣지 않습니다.
 `tracks`와 `comparison.tracks`를 비교합니다. 현재 진행자는 `music_context`의 실제 문답과 최근 멘트를 다시 읽고,
 답변이나 신청이 바뀌었다면 지금 차례를 확인합니다. `set_aside`에 있는 곡을 다시 고르려면

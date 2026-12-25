@@ -9,6 +9,9 @@ module Keeper_name : sig
 
       - The name matches the shared portable-name grammar [[A-Za-z0-9._-]+] and
         is not [.] or [..].
+      - It is an id that Tasks and the Board take ({!Validation.Id_shape}): a
+        Keeper claims Tasks and writes posts under its name. That bounds its
+        length and refuses a dot at its start.
       - It holds no capital letter: a file system that does not tell case apart
         (APFS as installed) would give [Foo] and [foo] one directory.
       - It is not a folder masc keeps beside those of the Keepers: a store in
@@ -18,9 +21,7 @@ module Keeper_name : sig
       - It does not read as a file of another Keeper in [.masc/keepers]
         ({!Keeper_runtime_root_entry.names_a_root_file}). *)
   val max_length : int
-  (** Longest accepted name. The name becomes a filesystem component
-      ([.masc/keepers/<name>/]), so it is bounded for the same reason
-      {!Trace_id} is. *)
+  (** Longest accepted name, in bytes: {!Validation.Id_shape.max_length}. *)
 
   val of_string : string -> (t, string) result
   (** [Error] says which rule of {!t} the text breaks. A capital letter is

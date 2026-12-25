@@ -41,8 +41,17 @@ let test_keeper_name_is_bounded () =
     Keeper_name.of_string
     "a name one byte past the limit"
     (String.make (Keeper_name.max_length + 1) 'a');
-  (* POSIX NAME_MAX, the constraint the bound exists for. *)
   expect_invalid Keeper_name.of_string "a name past NAME_MAX" (String.make 255 'a')
+;;
+
+(* A Keeper claims Tasks and writes Board posts under its name, and both ask
+   [Validation.Id_shape] about it. *)
+let test_a_name_that_can_own_no_task_is_refused () =
+  List.iter
+    (fun value ->
+       expect_invalid Validation.Id_shape.parse "the id of a Task's owner" value;
+       expect_invalid Keeper_name.of_string "a name that can own no Task" value)
+    [ String.make 65 'a'; ".helper" ]
 ;;
 
 let contains ~sub text =
@@ -188,6 +197,8 @@ let () =
             test_keeper_name_portable_grammar
         ; test_case "bounded as a filesystem component" `Quick
             test_keeper_name_is_bounded
+        ; test_case "a name that can own no Task is refused" `Quick
+            test_a_name_that_can_own_no_task_is_refused
         ; test_case "a capital letter is refused" `Quick
             test_keeper_name_refuses_capitals
         ; test_case "a lowercase name is accepted" `Quick

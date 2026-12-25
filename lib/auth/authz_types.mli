@@ -16,11 +16,12 @@ module Grant_id : Authz_id.S
 module Keeper_id : Authz_id.S
 
 (** The installation-wide engine name of a Keeper (RFC
-    a-persons-keeper-runs-on-the-engine, 3.2). Its grammar matches
-    {!Keeper_id.Keeper_name}: non-empty, at most 128 bytes of ASCII letters,
-    digits, [.], [_], [-], and neither [.] / [..] nor a [keepers/] store
-    directory name. Kept here as an {!Authz_id.S} so [masc.auth] does not
-    depend on [masc.keeper]. *)
+    a-persons-keeper-runs-on-the-engine, 3.2): non-empty, at most 128 bytes of
+    ASCII letters, digits, [.], [_], [-], and neither [.] / [..] nor a
+    [keepers/] store directory name. Kept here as an {!Authz_id.S} so
+    [masc.auth] does not depend on [masc.keeper]. The engine asks
+    {!Keeper_id.Keeper_name}, which accepts fewer names, when it loads the
+    Keeper. *)
 module Engine_name : Authz_id.S
 
 module Policy_id : Authz_id.S

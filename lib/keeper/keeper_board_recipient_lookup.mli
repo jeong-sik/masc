@@ -28,9 +28,9 @@ val make : config:Workspace.config -> Recipient_lookup.t
 
     It answers for each candidate:
 
-    - A candidate that cannot be a Keeper name ({!Keeper_id.Keeper_name.of_string}:
-      a path component of at most 128 bytes) is never used to build an own-name
-      file path. It can still be a declared alias, which is found by the scan.
+    - A candidate that cannot be a Keeper name ({!Keeper_id.Keeper_name.of_string})
+      is never used to build an own-name file path. It can still be a declared
+      alias, which is found by the scan.
     - A Keeper's own name is declared when that Keeper answers to it. The
       written name is case-folded, and a Keeper name is already lowercase
       ({!Keeper_id.Keeper_name.of_string}), so the folded name is the one file

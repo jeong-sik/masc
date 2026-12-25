@@ -1078,16 +1078,18 @@ let test_keeper_node_reads_like_the_list () =
   let missing = node_json ~config ~fx ~instance ~caller (keeper_id_of "no-such-keeper") in
   check bool "a missing Keeper is null" true (data_member "node" missing = `Null);
   check bool "a missing Keeper has no error" true (member "errors" missing = `Null);
-  (* A Keeper name is at most 128 bytes, so a longer one names no Keeper: its
-     id decodes to nothing and [node] answers null without reading. *)
+  (* A name longer than the limit names no Keeper: its id decodes to nothing
+     and [node] answers null without reading. *)
   let id_of_field field = Base64.encode_string ("Keeper:" ^ field) in
-  check string "the id of a 128-byte name is the Keeper id"
-    (keeper_id_of (String.make 128 'a')) (id_of_field (String.make 128 'a'));
-  check bool "a 129-byte name decodes to no Node" true
-    (Option.is_none (Graphql_node_ref.decode (id_of_field (String.make 129 'a'))));
-  let too_long = node_json ~config ~fx ~instance ~caller (id_of_field (String.make 129 'a')) in
-  check bool "a 129-byte name is null" true (data_member "node" too_long = `Null);
-  check bool "a 129-byte name has no error" true (member "errors" too_long = `Null)
+  let longest = String.make Keeper_id.Keeper_name.max_length 'a' in
+  let longer = longest ^ "a" in
+  check string "the id of the longest name is the Keeper id"
+    (keeper_id_of longest) (id_of_field longest);
+  check bool "a longer name decodes to no Node" true
+    (Option.is_none (Graphql_node_ref.decode (id_of_field longer)));
+  let too_long = node_json ~config ~fx ~instance ~caller (id_of_field longer) in
+  check bool "a longer name is null" true (data_member "node" too_long = `Null);
+  check bool "a longer name has no error" true (member "errors" too_long = `Null)
 
 (* --- No runtime loaded --------------------------------------------------- *)
 

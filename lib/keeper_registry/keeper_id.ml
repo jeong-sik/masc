@@ -1,18 +1,11 @@
 module Keeper_name = struct
   type t = string
 
-  (* A keeper name is a filesystem component: .masc/keepers/<name>/ and
-     .masc/playground/<name>/ are directories. POSIX NAME_MAX is 255 bytes and
-     every filesystem this runs on enforces it, so a longer name is not a
-     keeper with an awkward name — it is a keeper whose directories cannot be
-     created. [Trace_id] below already bounds itself at 64 for the same reason;
-     this is the same rule applied to the other name that becomes a path.
-
-     128 leaves room for the [keeper-<name>-agent] spelling (13 more bytes)
-     and for the suffixes
-     stores append, while sitting far above what names are: the longest of the
-     14 on this machine is 24 bytes. *)
-  let max_length = 128
+  (* A Keeper claims Tasks and writes Board posts under its name, so a name is
+     one the Tasks and the Board take: [Validation.Id_shape] says which. The
+     bound also keeps the name a file name: POSIX NAME_MAX is 255 bytes, and
+     stores append suffixes to it. *)
+  let max_length = Validation.Id_shape.max_length
 
   (* The name is also a directory, and a file system that does not tell case
      apart (APFS as installed) gives [Foo] and [foo] one directory. A capital
@@ -51,23 +44,25 @@ module Keeper_name = struct
     else (
       match
         ( first_capital s
-        , List.find_opt (fun (_, names) -> List.mem s names) folders_beside_keepers )
+        , List.find_opt (fun (_, names) -> List.mem s names) folders_beside_keepers
+        , Validation.Id_shape.parse s )
       with
-      | Some index, _ ->
+      | Some index, _, _ ->
         Error
           (Printf.sprintf
              "keeper_name must be lowercase: capital letter at byte %d. The name \
               becomes a directory, and a file system that does not tell case \
               apart gives two names that differ only in case one directory"
              index)
-      | None, Some (parent, _) ->
+      | None, Some (parent, _), _ ->
         Error
           (Printf.sprintf
              "keeper_name %S is taken: the folder %s/%s is not one Keeper's"
              s
              parent
              s)
-      | None, None ->
+      | None, None, Error reason -> Error ("keeper_name: " ^ reason)
+      | None, None, Ok _ ->
         if Keeper_runtime_root_entry.names_a_root_file s
         then
           Error
@@ -75,14 +70,6 @@ module Keeper_name = struct
                "keeper_name %S reads as a file .masc/keepers holds for another \
                 Keeper"
                s)
-        else if String.length s > max_length
-        then
-          Error
-            (Printf.sprintf
-               "keeper_name length %d exceeds %d: the name becomes a filesystem \
-                component"
-               (String.length s)
-               max_length)
         else Ok s)
   ;;
 

@@ -38,7 +38,12 @@ val apple_volume_claim_add_argv :
   keeper_name:string -> volume_name:string -> image:string -> claimant:string -> string list
 
 val apple_volume_claim_release_argv :
-  keeper_name:string -> volume_name:string -> image:string -> claimant:string -> string list
+  keeper_name:string ->
+  volume_name:string ->
+  image:string ->
+  claimant:string ->
+  at:string ->
+  string list
 
 val apple_volume_leave_argv :
   keeper_name:string ->

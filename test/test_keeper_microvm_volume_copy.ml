@@ -579,6 +579,21 @@ let test_removal_leaves_the_copy_of_a_workspace_at_the_old_path () =
 
 let test_a_removal_during_a_copy () =
   let old = own ~base_path:"/where/the/folder/was" in
+  with_machine (fun machine ->
+    let removed_before_the_record machine ~timeout_sec argv =
+      (match argv with
+       | "du" :: _ -> mark_removed machine
+       | _ -> ());
+      run machine ~timeout_sec argv
+    in
+    Alcotest.(check bool) "a copy that has not begun is refused" true
+      (Result.is_error
+         (copying_with ~run:removed_before_the_record ~run_helper:(run_helper machine) machine));
+    Alcotest.(check (list string)) "no volume is made" [ legacy ] machine.volumes;
+    Alcotest.(check bool) "and the removal is still marked" true
+      (match record machine with
+       | Some { Record.removal = Record.Unfinished; _ } -> true
+       | Some { Record.removal = Record.Settled; _ } | None -> false));
   with_machine ~volumes:[ old ] (fun machine ->
     let removed_before_the_volume machine ~timeout_sec argv =
       (match argv with

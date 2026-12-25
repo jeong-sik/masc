@@ -23,6 +23,13 @@ let shim_compact_badge ~lang = function
       , Theme.Status_critical
       , Say.resolve lang (Say.make ~ko:"불가" ~en:"unavail") )
 
+(* [Volume_invalid] says that the server could not name the volume, not that the
+   volume is damaged. *)
+let volumes_not_identified n =
+  Say.make
+    ~ko:(Printf.sprintf "확인하지 못한 볼륨 %d개" n)
+    ~en:(Printf.sprintf "%d volumes not identified" n)
+
 let volume_is_invalid = function
   | Wire_infra.Volume_invalid _ -> true
   | Wire_infra.Volume_declared _ -> false
@@ -415,7 +422,9 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
                    in
                    ( Theme.Status_attention
                    , Glyph.Warning_triangle
-                   , Printf.sprintf "%d invalid volumes · %s" (List.length invalid_vols) names )
+                   , Printf.sprintf "%s · %s"
+                       (Say.resolve lang (volumes_not_identified (List.length invalid_vols)))
+                       names )
                in
                ignore
                  (H.put_clipped ~grid ~clip:i1 ~x:i1.x ~y:!y ~max_w:i1.w
@@ -719,7 +728,7 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
                  if n = 0 then
                    Printf.sprintf "%d volumes declared"
                      (List.length snap.microvm_guests)
-                 else Printf.sprintf "%d invalid volumes" n
+                 else Say.resolve lang (volumes_not_identified n)
                in
                ignore
                  (H.put_clipped ~grid ~clip:ci ~x:ci.x ~y:!y ~max_w:ci.w

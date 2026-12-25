@@ -31,10 +31,18 @@ type observation =
 
 let latest_by_volume : observation Volume_map.t Atomic.t = Atomic.make Volume_map.empty
 
-type selection =
+type established =
   { selected_at : float
-  ; volumes : (volume list, string) result
+  ; volumes : volume list
   }
+
+type selection =
+  | Established of established
+  | Not_established of
+      { tried_at : float
+      ; detail : string
+      ; last : established option
+      }
 
 let latest_by_keeper : selection Volume_map.t Atomic.t = Atomic.make Volume_map.empty
 
@@ -71,12 +79,32 @@ let latest_selection ~base_path ~keeper_name =
   Volume_map.find_opt (keeper_key ~base_path ~keeper_name) (Atomic.get latest_by_keeper)
 ;;
 
-let rec record_selection ~key selection =
+let last_established = function
+  | Established established -> Some established
+  | Not_established { last; _ } -> last
+;;
+
+let known_volumes selection =
+  match last_established selection with
+  | Some { volumes; _ } -> volumes
+  | None -> []
+;;
+
+(* Only the map changes inside the CAS: a retry re-runs this, so the listing
+   and the clock stay outside. *)
+let rec record_selection ~key ~now answer =
   let current = Atomic.get latest_by_keeper in
-  let next = Volume_map.add key selection current in
-  if Atomic.compare_and_set latest_by_keeper current next
-  then Volume_map.find_opt key current
-  else record_selection ~key selection
+  let previous = Volume_map.find_opt key current in
+  let selection =
+    match answer with
+    | Ok volumes -> Established { selected_at = now; volumes }
+    | Error detail ->
+      Not_established
+        { tried_at = now; detail; last = Option.bind previous last_established }
+  in
+  if Atomic.compare_and_set latest_by_keeper current (Volume_map.add key selection current)
+  then previous, selection
+  else record_selection ~key ~now answer
 ;;
 
 let select ~now ~probe ~base_path (meta : Keeper_meta_contract.keeper_meta) =
@@ -85,19 +113,27 @@ let select ~now ~probe ~base_path (meta : Keeper_meta_contract.keeper_meta) =
       (Keeper_meta_contract.effective_meta_result ~base_path meta)
       (volumes_of_meta ~probe ~base_path)
   in
-  let selection = { selected_at = now; volumes } in
-  let key = keeper_key ~base_path ~keeper_name:meta.name in
-  record_selection ~key selection, selection
+  record_selection ~key:(keeper_key ~base_path ~keeper_name:meta.name) ~now volumes
+;;
+
+let work_volume_name volumes =
+  List.find_map
+    (fun volume ->
+       match volume.kind with
+       | Work -> Some volume.name
+       | Build -> None)
+    volumes
 ;;
 
 let selected_work_volume ~base_path ~keeper_name =
   match latest_selection ~base_path ~keeper_name with
   | None -> Error "the server has not read this Keeper's volumes yet"
-  | Some { volumes = Error detail; _ } -> Error detail
-  | Some { volumes = Ok volumes; _ } ->
-    (match List.find_opt (fun volume -> volume.kind = Work) volumes with
-     | Some { name; _ } -> Ok name
-     | None -> Error "the last volume read found no image-backed work volume")
+  | Some selection ->
+    (match work_volume_name (known_volumes selection), selection with
+     | Some name, (Established _ | Not_established _) -> Ok name
+     | None, Not_established { detail; _ } -> Error detail
+     | None, Established _ ->
+       Error "the last volume read found no image-backed work volume")
 ;;
 
 (* Only the map changes inside the CAS: a retry re-runs this, so the read and

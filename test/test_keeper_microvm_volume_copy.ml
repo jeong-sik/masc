@@ -563,6 +563,8 @@ let test_removal_leaves_the_copy_of_a_workspace_at_the_old_path () =
          machine.base_path <- moved;
          let copy = ok (copying ~source:old machine) in
          Unix.mkdir first 0o700;
+         (* Another server would start there, which has made no folder yet. *)
+         Masc.Keeper_fs.clear_dir_cache ();
          machine.base_path <- first;
          Alcotest.(check string) "a new workspace at the old path takes the same name" shared
            (ok (copying ~source:old machine));

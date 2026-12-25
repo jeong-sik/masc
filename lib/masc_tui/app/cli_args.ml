@@ -50,7 +50,8 @@ let help_text =
       "";
       "Options:";
       "  --port <int>                  MASC server port (1..65535; default: the workspace's)";
-      "  --host <host>                 MASC server host (default: 127.0.0.1)";
+      "  --host <host>                 MASC server host, an address or a name alone";
+      "                                (default: MASC_HOST, then 127.0.0.1)";
       "  --url <http://host[:port]>    Full server base URL (http or https)";
       "  --base-path <path>            Workspace base path (.masc lives below it)";
       "  --base <path>                 Alias for --base-path";

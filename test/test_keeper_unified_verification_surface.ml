@@ -1220,7 +1220,7 @@ let test_scheduled_request_survives_discovery_and_checkpoint () =
     let next_input = Agent_core.Agent_turn.prepare_messages ~messages:transcript
         ~turn_params:{ Agent_core.Hooks.default_turn_params with
           extra_system_context = after_search.extra_system_context;
-          preserve_thinking = Some false } () in
+          preserve_thinking = Some false } in
     check int "second provider input retains the exact request once without thinking" 1
       (List.length (List.filter (( = ) original) next_input));
     let other_wake = { sample_wake with

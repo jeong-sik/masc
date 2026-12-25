@@ -69,10 +69,9 @@ let test_model_accepted_reasoning_efforts_reject_unknown_value_at_load () =
 let test_kimi_for_coding_declares_the_reasoning_it_returns () =
   with_deployment_agent_core_model_catalog @@ fun _catalog ->
   match
-    Llm_provider.Capabilities.for_provider_model_id
-      ~wire:None
+    Agent_core_test_deps.capabilities_at
       ~provider:(Llm_provider.Model_catalog.Declared_provider "kimi_coding")
-      ~model_id:"kimi-for-coding"
+      "kimi-for-coding"
   with
   | None -> fail "kimi-for-coding missing from the deployment catalog"
   | Some caps ->

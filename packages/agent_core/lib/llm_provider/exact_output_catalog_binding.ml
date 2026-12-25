@@ -240,21 +240,14 @@ let catalog_anthropic_thinking_control =
   Option.map Caps.anthropic_thinking_control_of_vocab_value
 ;;
 
-(* [wire] is the provider wire this binding reaches, when its caller knows
-   one. A provider row can serve more than one ([[providers]] identity_kinds)
-   and name a different capability base per wire, and only the deployment's
-   binding says which of them it speaks; the Keeper path reads the same field
-   the same way ([Capabilities.apply_catalog_entry]). A caller without a
-   binding passes none and gets the row's own base, as every caller did before
-   the argument existed. *)
-let capabilities_of_catalog_binding ?wire ?request_path (provider : Model_catalog.provider_entry)
+(* [wire] is the provider wire the request goes over. A provider row can serve
+   more than one ([[providers]] identity_kinds) and name a different capability
+   base per wire; the Keeper path reads the same field the same way
+   ([Capabilities.apply_catalog_entry]). *)
+let capabilities_of_catalog_binding ~wire ~request_path (provider : Model_catalog.provider_entry)
     (model : Model_catalog.model_entry) =
-  let provider_entry = match model.provider_name with
-    | None -> None | Some _ -> Some provider in
-  let kind = Option.value ~default:provider.kind wire in
-  let request_path = Option.value ~default:provider.request_path request_path in
-  let supports_initial_system = PC.http_supports_initial_system ~kind ~request_path in
-  Caps.apply_catalog_entry ~supports_initial_system ~provider_entry ~wire model
+  let supports_initial_system = PC.http_supports_initial_system ~kind:wire ~request_path in
+  Caps.apply_catalog_entry ~supports_initial_system ~owner:(provider, wire) model
 ;;
 
 let anthropic_thinking_control_of_model (model : Model_catalog.model_entry) =

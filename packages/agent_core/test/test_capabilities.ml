@@ -58,7 +58,7 @@ let catalog_capabilities catalog model_id =
   match Model_identifiers.Model_id.of_string model_id with
   | Error _ -> None
   | Ok model_id -> Model_catalog.lookup catalog model_id
-    |> Option.map (Capabilities.apply_catalog_entry ~provider_entry:None ~wire:None)
+    |> Option.map (Capabilities.apply_catalog_entry)
 ;;
 
 let isolate_ambient_runtime_sources () =
@@ -148,10 +148,10 @@ let test_openai_extended () =
    the same answer it gives an id it has no row for. *)
 let test_claude_provider_reads_claude_bare_rows () =
   let lookup provider_label model_id =
-    Capabilities.for_provider_model_id
-      ~wire:(Some Provider_kind.Anthropic)
+    Agent_core_test_deps.capabilities_at
+      ~wire:Provider_kind.Anthropic
       ~provider:(Llm_provider.Model_catalog.Declared_provider provider_label)
-      ~model_id
+      model_id
   in
   (* What claude answered for every model before: its base. Comparing with the
      bare lookup instead would read the same function on both sides. *)
@@ -194,10 +194,9 @@ let test_claude_provider_reads_claude_bare_rows () =
 
 let test_lookup_mimo_v25_pro () =
   match
-    Capabilities.for_provider_model_id
-      ~wire:None
+    Agent_core_test_deps.capabilities_at
       ~provider:(Llm_provider.Model_catalog.Declared_provider "mimo")
-      ~model_id:"mimo-v2.5-pro"
+      "mimo-v2.5-pro"
   with
   | Some c ->
     check (option int) "context 1M" (Some 1_000_000) c.max_context_tokens;
@@ -238,10 +237,9 @@ let test_lookup_mimo_v25_pro () =
 
 let test_lookup_mimo_v25_multimodal () =
   match
-    Capabilities.for_provider_model_id
-      ~wire:None
+    Agent_core_test_deps.capabilities_at
       ~provider:(Llm_provider.Model_catalog.Declared_provider "mimo")
-      ~model_id:"mimo-v2.5"
+      "mimo-v2.5"
   with
   | Some c ->
     check (option int) "context 1M" (Some 1_000_000) c.max_context_tokens;
@@ -345,8 +343,7 @@ supports_document_input = %b
     | [entry] ->
       check (option bool) "model declaration preserves explicit false" (Some parts)
         entry.supports_function_response_parts;
-      let capabilities = Capabilities.apply_catalog_entry ~base:inherited
-        ~provider_entry:None ~wire:None entry in
+      let capabilities = Capabilities.apply_catalog_entry ~base:inherited entry in
       check bool "model response-parts declaration overrides the positive base" parts
         capabilities.supports_function_response_parts;
       check bool "model document declaration is independent" documents
@@ -408,10 +405,9 @@ let test_lookup_qwen_gguf_name () =
 
 let test_lookup_provider_m_qwen3_mtp_explicit_provider () =
   match
-    Capabilities.for_provider_model_id
-      ~wire:None
+    Agent_core_test_deps.capabilities_at
       ~provider:(Llm_provider.Model_catalog.Declared_provider "vllm-qwen3-mtp")
-      ~model_id:"qwen36-35b-a3b-mtp"
+      "qwen36-35b-a3b-mtp"
   with
   | Some c ->
     check (option int) "context 128K" (Some 131_072) c.max_context_tokens;
@@ -471,10 +467,9 @@ let test_lookup_runpod_rtxa6000_gemma4_coder_catalog () =
     check bool (label ^ " seed") true c.supports_seed
   in
   (match
-     Capabilities.for_provider_model_id
-       ~wire:None
+     Agent_core_test_deps.capabilities_at
        ~provider:(Llm_provider.Model_catalog.Declared_provider "runpod_rtxa6000")
-       ~model_id:"gemma4-coder-fable5-q4km"
+       "gemma4-coder-fable5-q4km"
    with
    | Some c -> check_gemma4_coder "runpod_rtxa6000 gemma4 coder" c
    | None -> fail "strict provider lookup should match runpod_rtxa6000 gemma4 coder");
@@ -514,10 +509,9 @@ let test_lookup_local_ollama_gemma4_e2b_qat_catalog () =
     check bool (label ^ " seed") true c.supports_seed
   in
   (match
-     Capabilities.for_provider_model_id
-       ~wire:None
+     Agent_core_test_deps.capabilities_at
        ~provider:(Model_catalog.Anonymous_wire Provider_kind.Ollama)
-       ~model_id
+       model_id
    with
    | Some c -> check_gemma4_e2b "ollama Gemma4 E2B QAT via bare fallback" c
    | None -> fail "Ollama lookup with bare fallback should match local Gemma4 E2B QAT");
@@ -527,10 +521,9 @@ let test_lookup_local_ollama_gemma4_e2b_qat_catalog () =
 
 let test_lookup_deepseek_v4_flash () =
   match
-    Capabilities.for_provider_model_id
-      ~wire:None
+    Agent_core_test_deps.capabilities_at
       ~provider:(Llm_provider.Model_catalog.Declared_provider "deepseek")
-      ~model_id:"deepseek-v4-flash"
+      "deepseek-v4-flash"
   with
   | Some c ->
     check (option int) "context 1M" (Some 1_048_576) c.max_context_tokens;
@@ -549,10 +542,9 @@ let test_lookup_deepseek_v4_flash () =
 
 let test_lookup_deepseek_v4_pro () =
   match
-    Capabilities.for_provider_model_id
-      ~wire:None
+    Agent_core_test_deps.capabilities_at
       ~provider:(Llm_provider.Model_catalog.Declared_provider "deepseek")
-      ~model_id:"deepseek-v4-pro"
+      "deepseek-v4-pro"
   with
   | Some c ->
     check (option int) "context 1M" (Some 1_000_000) c.max_context_tokens;
@@ -621,10 +613,9 @@ let test_lookup_minimax_m3_official_chat_dialect () =
 
 let test_lookup_grok () =
   match
-    Capabilities.for_provider_model_id
-      ~wire:None
+    Agent_core_test_deps.capabilities_at
       ~provider:(Llm_provider.Model_catalog.Declared_provider "xai")
-      ~model_id:"grok-4.3"
+      "grok-4.3"
   with
   | Some c ->
     check (option int) "context 1M" (Some 1_000_000) c.max_context_tokens;
@@ -707,10 +698,9 @@ let test_ollama_cloud_current_catalog_resolves () =
   List.iter
     (fun (model_id, context, vision) ->
        match
-         Capabilities.for_provider_model_id
-           ~wire:None
+         Agent_core_test_deps.capabilities_at
            ~provider:(Llm_provider.Model_catalog.Declared_provider "ollama_cloud")
-           ~model_id
+           model_id
        with
        | None -> failf "ollama_cloud/%s should resolve" model_id
        | Some c ->
@@ -740,10 +730,9 @@ let test_deepseek_replay_contract_differs_by_who_serves_it () =
      provider base; the deepseek rows fail here if they lose theirs. *)
   let replay_policy ~provider_label ~model_id =
     match
-      Capabilities.for_provider_model_id
-        ~wire:None
+      Agent_core_test_deps.capabilities_at
         ~provider:(Llm_provider.Model_catalog.Declared_provider provider_label)
-        ~model_id
+        model_id
     with
     | None -> failf "%s/%s should resolve" provider_label model_id
     | Some c ->
@@ -769,10 +758,10 @@ let test_ollama_cloud_v1_vendor_models_resolve_exact_capabilities () =
   List.iter
     (fun model_id ->
        match
-         Capabilities.for_provider_model_id
-           ~wire:(Some Provider_kind.OpenAI_compat)
+         Agent_core_test_deps.capabilities_at
+           ~wire:Provider_kind.OpenAI_compat
            ~provider:(Llm_provider.Model_catalog.Declared_provider "ollama_cloud")
-           ~model_id
+           model_id
        with
        | None -> failf "ollama_cloud/%s should resolve exactly" model_id
        | Some c ->
@@ -819,10 +808,9 @@ let test_ollama_cloud_grouped_rows_have_required_axes () =
   List.iter
     (fun (model_id, expected_json) ->
        match
-         Capabilities.for_provider_model_id
-           ~wire:None
+         Agent_core_test_deps.capabilities_at
            ~provider:(Llm_provider.Model_catalog.Declared_provider "ollama_cloud")
-           ~model_id
+           model_id
        with
        | None -> failf "ollama_cloud/%s should resolve" model_id
        | Some c ->
@@ -852,10 +840,10 @@ let test_ollama_cloud_deepseek_minimax_have_no_control_wire () =
   List.iter
     (fun model_id ->
        match
-         Capabilities.for_provider_model_id
-           ~wire:(Some Provider_kind.OpenAI_compat)
+         Agent_core_test_deps.capabilities_at
+           ~wire:Provider_kind.OpenAI_compat
            ~provider:(Llm_provider.Model_catalog.Declared_provider "ollama_cloud")
-           ~model_id
+           model_id
        with
        | None -> failf "ollama_cloud/%s should resolve" model_id
        | Some c ->
@@ -887,10 +875,10 @@ let test_ollama_cloud_v1_wire_resolves_the_effort_control () =
   List.iter
     (fun model_id ->
        match
-         Capabilities.for_provider_model_id
-           ~wire:(Some Provider_kind.OpenAI_compat)
+         Agent_core_test_deps.capabilities_at
+           ~wire:Provider_kind.OpenAI_compat
            ~provider:(Llm_provider.Model_catalog.Declared_provider "ollama_cloud")
-           ~model_id
+           model_id
        with
        | None -> failf "ollama_cloud/%s should resolve on the /v1 wire" model_id
        | Some c ->
@@ -912,10 +900,10 @@ let test_ollama_cloud_v1_wire_resolves_the_effort_control () =
 
 let test_ollama_cloud_v1_unknown_model_uses_the_provider_wire_base () =
   match
-    Capabilities.for_provider_model_id
-      ~wire:(Some Provider_kind.OpenAI_compat)
+    Agent_core_test_deps.capabilities_at
+      ~wire:Provider_kind.OpenAI_compat
       ~provider:(Llm_provider.Model_catalog.Declared_provider "ollama_cloud")
-      ~model_id:"not-yet-catalogued-model"
+      "not-yet-catalogued-model"
   with
   | None -> fail "known provider wire lost its provider-level capability base"
   | Some capabilities ->
@@ -935,10 +923,10 @@ let test_ollama_cloud_v1_unknown_model_uses_the_provider_wire_base () =
 
 let test_ollama_cloud_v1_non_reasoning_row_drops_the_effort_ladder () =
   match
-    Capabilities.for_provider_model_id
-      ~wire:(Some Provider_kind.OpenAI_compat)
+    Agent_core_test_deps.capabilities_at
+      ~wire:Provider_kind.OpenAI_compat
       ~provider:(Llm_provider.Model_catalog.Declared_provider "ollama_cloud")
-      ~model_id:"mistral-large-3:675b"
+      "mistral-large-3:675b"
   with
   | None -> fail "ollama_cloud/mistral-large-3:675b should resolve"
   | Some capabilities ->
@@ -953,31 +941,6 @@ let test_ollama_cloud_v1_non_reasoning_row_drops_the_effort_ladder () =
 (* The wire argument selects a base; it must not select a row. Asking for the
    native wire has to keep answering exactly as before, or every deployment
    that reaches ollama_cloud natively changes underneath. *)
-let test_ollama_cloud_native_wire_is_unchanged () =
-  List.iter
-    (fun model_id ->
-       let native =
-         Capabilities.for_provider_model_id
-           ~wire:(Some Provider_kind.Ollama)
-           ~provider:(Llm_provider.Model_catalog.Declared_provider "ollama_cloud")
-           ~model_id
-       in
-       let unspecified =
-         Capabilities.for_provider_model_id
-           ~wire:None
-           ~provider:(Llm_provider.Model_catalog.Declared_provider "ollama_cloud")
-           ~model_id
-       in
-       match native, unspecified with
-       | Some n, Some u ->
-         check_thinking_control
-           (model_id ^ " native wire matches an unspecified wire")
-           n.thinking_control_format
-           u.thinking_control_format
-       | _ -> failf "ollama_cloud/%s should resolve on both" model_id)
-    [ "minimax-m3"; "deepseek-v4-pro" ]
-;;
-
 let test_ollama_cloud_grouped_rows_follow_exact_output_contract () =
   (* JSON response-format support is model-specific. Native structured output
      remains disabled by the Ollama Cloud provider contract. *)
@@ -993,10 +956,9 @@ let test_ollama_cloud_grouped_rows_follow_exact_output_contract () =
   List.iter
     (fun (model_id, expected_json) ->
        match
-         Capabilities.for_provider_model_id
-           ~wire:None
+         Agent_core_test_deps.capabilities_at
            ~provider:(Llm_provider.Model_catalog.Declared_provider "ollama_cloud")
-           ~model_id
+           model_id
        with
        | None -> failf "ollama_cloud/%s should resolve" model_id
        | Some c ->
@@ -1023,10 +985,9 @@ let test_ollama_cloud_structured_output_is_disabled_by_provider_contract () =
   List.iter
     (fun (model_id, structured_output, json_mode) ->
        match
-         Capabilities.for_provider_model_id
-           ~wire:None
+         Agent_core_test_deps.capabilities_at
            ~provider:(Llm_provider.Model_catalog.Declared_provider "ollama_cloud")
-           ~model_id
+           model_id
        with
        | None -> failf "ollama_cloud/%s should resolve" model_id
        | Some c ->
@@ -1058,10 +1019,9 @@ let test_ollama_cloud_provider_qualified_preserves_shared_bare_family () =
   in
   let cloud_glm52 =
     match
-      for_provider_model_id
-        ~wire:None
+      Agent_core_test_deps.capabilities_at
         ~provider:(Llm_provider.Model_catalog.Declared_provider "ollama_cloud")
-        ~model_id:"glm-5.2"
+        "glm-5.2"
     with
     | Some c -> c
     | None -> fail "ollama_cloud/glm-5.2 should resolve"
@@ -1117,10 +1077,9 @@ let frontier_capabilities route model_id =
   match route with
   | Direct_model -> Capabilities.for_model_id model_id
   | Provider_qualified provider_label ->
-    Capabilities.for_provider_model_id
-      ~wire:None
+    Agent_core_test_deps.capabilities_at
       ~provider:(Llm_provider.Model_catalog.Declared_provider provider_label)
-      ~model_id
+      model_id
   | Native_provider _ -> Capabilities.for_model_id model_id
 ;;
 
@@ -1465,10 +1424,9 @@ thinking_control_token = "<|provider|>"
          Fun.protect ~finally:restore (fun () ->
            (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (catalog))));
            (match
-              Capabilities.for_provider_model_id
-                ~wire:None
+              Agent_core_test_deps.capabilities_at
                 ~provider:(Llm_provider.Model_catalog.Declared_provider "acme")
-                ~model_id:"EXACT-MODEL"
+                "EXACT-MODEL"
             with
             | Some caps ->
               check bool "normalized provider and case-folded model resolve" true caps.supports_tools;
@@ -1480,18 +1438,16 @@ thinking_control_token = "<|provider|>"
              (option reject)
              "provider-scoped padded model id is rejected"
              None
-             (Capabilities.for_provider_model_id
-                ~wire:None
+             (Agent_core_test_deps.capabilities_at
                 ~provider:(Llm_provider.Model_catalog.Declared_provider " ACME ")
-                ~model_id:" EXACT-MODEL ");
+                " EXACT-MODEL ");
            check
              (option reject)
              "provider-scoped model prefix extension is absent"
              None
-             (Capabilities.for_provider_model_id
-                ~wire:None
+             (Agent_core_test_deps.capabilities_at
                 ~provider:(Llm_provider.Model_catalog.Declared_provider "acme")
-                ~model_id:"exact-model-preview");
+                "exact-model-preview");
            check bool "bare exact lookup does not inherit variants" true
              (Option.is_none (Capabilities.for_model_id "exact-model-preview"))))
 ;;
@@ -1502,7 +1458,7 @@ let test_catalog_json_entry_all_none_uses_base () =
 model_id = "x"
 base = "anthropic"|} in
   let entry = List.hd (Model_catalog.model_entries (catalog_of_rows rows |> Result.get_ok)) in
-  let caps = Capabilities.apply_catalog_entry ~provider_entry:None ~wire:None entry in
+  let caps = Capabilities.apply_catalog_entry entry in
   let base = Capabilities.anthropic_capabilities in
   check bool "tools matches base" base.supports_tools caps.supports_tools;
   check (option int) "ctx matches base" base.max_context_tokens caps.max_context_tokens
@@ -1515,7 +1471,7 @@ model_id = "ollama-row"
 thinking_control_format = "ollama_think"|} in
   match Result.map Model_catalog.model_entries (catalog_of_rows rows) with
   | Ok [ entry ] ->
-    let caps = Capabilities.apply_catalog_entry ~provider_entry:None ~wire:None entry in
+    let caps = Capabilities.apply_catalog_entry entry in
     check_thinking_control
       "row ollama_think"
       Capabilities.Ollama_think
@@ -1558,7 +1514,7 @@ model_id = "adaptive-row"
 thinking_control_format = "thinking_object_adaptive"|} in
   match Result.map Model_catalog.model_entries (catalog_of_rows rows) with
   | Ok [ entry ] ->
-    let caps = Capabilities.apply_catalog_entry ~provider_entry:None ~wire:None entry in
+    let caps = Capabilities.apply_catalog_entry entry in
     check_thinking_control
       "row thinking_object_adaptive"
       Capabilities.Thinking_object_adaptive
@@ -1573,7 +1529,7 @@ model_id = "split-row"
 reasoning_output_format = "split_reasoning_fields"|} in
   match Result.map Model_catalog.model_entries (catalog_of_rows rows) with
   | Ok [ entry ] ->
-    let caps = Capabilities.apply_catalog_entry ~provider_entry:None ~wire:None entry in
+    let caps = Capabilities.apply_catalog_entry entry in
     check
       bool
       "row split_reasoning_fields"
@@ -1589,7 +1545,7 @@ model_id = "stream-row"
 reasoning_streaming_format = "delta:reasoning"|} in
   match Result.map Model_catalog.model_entries (catalog_of_rows rows) with
   | Ok [ entry ] ->
-    let caps = Capabilities.apply_catalog_entry ~provider_entry:None ~wire:None entry in
+    let caps = Capabilities.apply_catalog_entry entry in
     check
       bool
       "row delta reasoning stream"
@@ -1605,7 +1561,7 @@ model_id = "sampling-row"
 ignored_sampling_parameters = ["temperature", "top_p"]|} in
   match Result.map Model_catalog.model_entries (catalog_of_rows rows) with
   | Ok [ entry ] ->
-    let caps = Capabilities.apply_catalog_entry ~provider_entry:None ~wire:None entry in
+    let caps = Capabilities.apply_catalog_entry entry in
     check
       (list string)
       "ignored sampling parameters"
@@ -1645,7 +1601,7 @@ modality_priority = "visual_first"|}
   (match Capabilities.anthropic_capabilities.modality_priority with
    | Modality.Preserve_input_order -> ()
    | Modality.Visual_first -> Alcotest.fail "anthropic base should preserve input order");
-  match (Capabilities.apply_catalog_entry ~provider_entry:None ~wire:None entry).modality_priority with
+  match (Capabilities.apply_catalog_entry entry).modality_priority with
   | Modality.Visual_first -> ()
   | Modality.Preserve_input_order ->
     Alcotest.fail "row modality_priority should override the base preset"
@@ -1668,7 +1624,7 @@ emits_usage_tokens = false|}
     bool
     "row emits_usage_tokens overrides base"
     false
-    (Capabilities.apply_catalog_entry ~provider_entry:None ~wire:None entry).emits_usage_tokens
+    (Capabilities.apply_catalog_entry entry).emits_usage_tokens
 ;;
 
 let test_row_applies_supported_models () =
@@ -1688,7 +1644,7 @@ supported_models = ["model-a", "model-b"]|}
     (option (list string))
     "row supported_models overrides base"
     (Some [ "model-a"; "model-b" ])
-    (Capabilities.apply_catalog_entry ~provider_entry:None ~wire:None entry).supported_models
+    (Capabilities.apply_catalog_entry entry).supported_models
 ;;
 
 let test_row_newer_fields_inherit_base_when_absent () =
@@ -1698,7 +1654,7 @@ let test_row_newer_fields_inherit_base_when_absent () =
 model_id = "inherit-row"
 base = "kimi"|}
   in
-  let caps = Capabilities.apply_catalog_entry ~provider_entry:None ~wire:None entry in
+  let caps = Capabilities.apply_catalog_entry entry in
   let base = Capabilities.kimi_capabilities in
   check
     bool
@@ -1968,16 +1924,14 @@ let test_openai_compat_reasoning_records_have_explicit_control () =
     ; "kimi", Some Capabilities.kimi_capabilities
     ; "mimo", Some Capabilities.mimo_capabilities
     ; ( "mimo-v2.5-pro"
-      , Capabilities.for_provider_model_id
-          ~wire:None
+      , Agent_core_test_deps.capabilities_at
           ~provider:(Llm_provider.Model_catalog.Declared_provider "mimo")
-          ~model_id:"mimo-v2.5-pro" )
+          "mimo-v2.5-pro" )
     ; "qwen3", Capabilities.for_model_id "qwen3"
     ; ( "deepseek-v4-flash"
-      , Capabilities.for_provider_model_id
-          ~wire:None
+      , Agent_core_test_deps.capabilities_at
           ~provider:(Llm_provider.Model_catalog.Declared_provider "deepseek")
-          ~model_id:"deepseek-v4-flash" )
+          "deepseek-v4-flash" )
     ; "nvidia-ultra", Capabilities.for_model_id "nvidia"
     ]
   in
@@ -2021,7 +1975,7 @@ accepted_reasoning_efforts = ["none", "low", "high"]|} in
       (Some [ "none"; "low"; "high" ])
       (Option.map
          (List.map Reasoning_effort.to_string)
-         (Capabilities.apply_catalog_entry ~provider_entry:None ~wire:None entry).accepted_reasoning_efforts)
+         (Capabilities.apply_catalog_entry entry).accepted_reasoning_efforts)
   | Ok _ -> fail "expected one catalog entry"
   | Error msg -> failf "unexpected parse error: %s" msg
 ;;
@@ -2032,10 +1986,10 @@ accepted_reasoning_efforts = ["none", "low", "high"]|} in
    there is nothing to keep. *)
 let test_a_non_reasoning_row_inherits_no_effort_ladder () =
   match
-    Capabilities.for_provider_model_id
-      ~wire:(Some Provider_kind.OpenAI_compat)
+    Agent_core_test_deps.capabilities_at
+      ~wire:Provider_kind.OpenAI_compat
       ~provider:(Llm_provider.Model_catalog.Declared_provider "ollama_cloud")
-      ~model_id:"mistral-large-3:675b"
+      "mistral-large-3:675b"
   with
   | None -> fail "ollama_cloud/mistral-large-3:675b should resolve"
   | Some (c : Capabilities.capabilities) ->
@@ -2078,9 +2032,9 @@ accepted_reasoning_efforts = ["high"]
 
 let test_a_bare_row_outranks_the_provider_base () =
   with_precedence_catalog ~serves_bare_models:true (fun () ->
-    match Capabilities.for_provider_model_id ~wire:None
+    match Agent_core_test_deps.capabilities_at
       ~provider:(Model_catalog.Declared_provider "precedence-provider")
-      ~model_id:"precedence-model" with
+      "precedence-model" with
     | None -> fail "declared model must resolve"
     | Some capabilities ->
       check (option (list string)) "bare row outranks provider base"
@@ -2089,7 +2043,7 @@ let test_a_bare_row_outranks_the_provider_base () =
 
 let test_a_named_provider_still_refuses_the_bare_row () =
   with_precedence_catalog ~serves_bare_models:false (fun () ->
-    match Capabilities.for_provider_model_id ~wire:None ~provider:(Llm_provider.Model_catalog.Declared_provider "precedence-provider") ~model_id:"precedence-model" with
+    match Agent_core_test_deps.capabilities_at ~provider:(Llm_provider.Model_catalog.Declared_provider "precedence-provider") "precedence-model" with
     | None -> fail "explicitly declared provider base must resolve"
     | Some capabilities ->
       check (option (list string)) "scoped lookup does not borrow a bare row"
@@ -2343,10 +2297,6 @@ let () =
             "ollama cloud /v1 non-reasoning row drops effort ladder"
             `Quick
             test_ollama_cloud_v1_non_reasoning_row_drops_the_effort_ladder
-        ; test_case
-            "ollama cloud native wire is unchanged"
-            `Quick
-            test_ollama_cloud_native_wire_is_unchanged
         ; test_case
             "ollama cloud grouped rows follow exact-output contract"
             `Quick

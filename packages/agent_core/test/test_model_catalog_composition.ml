@@ -69,8 +69,8 @@ anthropic_thinking_control = "adaptive_default"
     Alcotest.(check (option (list string))) "the row's model allow-list survives"
       (Some ["catalog-model"]) selected.supported_models;
     Alcotest.(check bool) "thinking control is read from the same row" true
-      (Capabilities.anthropic_thinking_control_for_provider_model_id
-        ~provider:(Model_catalog.Declared_provider "catalog-provider") ~model_id:"catalog-model"
+      (Agent_core_test_deps.anthropic_policy_at
+        ~provider:(Model_catalog.Declared_provider "catalog-provider") "catalog-model"
        =Some Capabilities.Anthropic_adaptive_default))
 
 let test_row_policy_reaches_request_body () =
@@ -108,12 +108,12 @@ max_context_tokens = 1234
     let selected=resolved (selected_config catalog) in
     Alcotest.(check (option int)) "scoped row shadows the bare row" (Some 1234) selected.max_context_tokens;
     Alcotest.(check bool) "scoped absence does not borrow bare thinking" true
-      (Capabilities.anthropic_thinking_control_for_provider_model_id
-        ~provider:(Model_catalog.Declared_provider "catalog-provider") ~model_id:"catalog-model"=None);
+      (Agent_core_test_deps.anthropic_policy_at
+        ~provider:(Model_catalog.Declared_provider "catalog-provider") "catalog-model"=None);
     List.iter (fun provider ->
       Alcotest.(check bool) "unowned bare row grants no capabilities" true
-        (Capabilities.for_provider_model_id ~wire:(Some Provider_kind.OpenAI_compat)
-          ~provider ~model_id:"new-model"=None))
+        (Agent_core_test_deps.capabilities_at ~wire:Provider_kind.OpenAI_compat
+          ~provider "new-model"=None))
       [Model_catalog.Declared_provider "unknown";Model_catalog.Anonymous_wire Provider_kind.OpenAI_compat];
     Alcotest.(check (option int)) "anonymous native reads the bare row"
       (Some 8888) (resolved (Provider_config.make ~kind:Anthropic ~model_id:"new-model"

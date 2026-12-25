@@ -100,7 +100,7 @@ let of_provider snapshot ~thinking (service : Runtime_service.t) name =
              ; takes_images =
                  Capabilities.declared_image_input_for_provider_model
                    ~catalog
-                   ~wire:(Some kind)
+                   ~wire:kind
                    ~provider
                    ~model_id:row.model_id
              ; makes_images = Some (Capabilities.supports_image_output takes)

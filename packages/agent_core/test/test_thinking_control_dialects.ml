@@ -96,7 +96,7 @@ let catalog_capabilities ?provider_id model_id =
     match provider_id with
     | None -> CAP.for_model_id model_id
     | Some provider_label ->
-      CAP.for_provider_model_id ~wire:None ~provider:(Llm_provider.Model_catalog.Declared_provider provider_label) ~model_id
+      Agent_core_test_deps.capabilities_at ~provider:(Llm_provider.Model_catalog.Declared_provider provider_label) model_id
   in
   match capabilities with
   | Some caps -> caps

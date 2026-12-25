@@ -147,7 +147,7 @@ let with_catalog_image_input (connection : connection) (model : model) =
       | Some catalog, Ok model_id ->
         let wire = wire_of_connection connection in
         Llm_provider.Capabilities.declared_image_input_for_provider_model
-          ~catalog ~wire:(Some wire) ~provider ~model_id
+          ~catalog ~wire ~provider ~model_id
       | None, _ | Some _, Error _ -> None
     in
     {model with supports_image_input = catalog_capability}

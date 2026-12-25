@@ -221,7 +221,7 @@ accepted_reasoning_efforts = ["high"]
 |} supports_reasoning in
     let capabilities = match Result.map Model_catalog.model_entries
         (Model_catalog.of_toml_string ~source:"catalog rows" rows) with
-      | Ok [ entry ] -> Capabilities.apply_catalog_entry ~provider_entry:None ~wire:None entry
+      | Ok [ entry ] -> Capabilities.apply_catalog_entry entry
       | Ok _ -> fail "expected one capability declaration"
       | Error detail -> fail detail in
     let config = Provider_config.make

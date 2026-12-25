@@ -765,7 +765,14 @@ let load_resolver_snapshot
            let catalog_policy = Binding.anthropic_thinking_control_of_model model in
            (match target.wire with
             | Catalog_provider_wire ->
-              bind provider (Binding.capabilities_of_catalog_binding provider model) catalog_policy
+              bind
+                provider
+                (Binding.capabilities_of_catalog_binding
+                   ~wire:provider.kind
+                   ~request_path:provider.request_path
+                   provider
+                   model)
+                catalog_policy
             | Binding_wire { config = binding; credential = _; model_declaration = _ } ->
               bind
                 provider

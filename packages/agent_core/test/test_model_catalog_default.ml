@@ -1047,10 +1047,9 @@ let test_catalog_only_runtime_projects_serving_constraint () =
   with_clean_model_catalog_override (fun () ->
     (Llm_provider.Catalog_snapshot.publish (Agent_core_test_deps.admit_catalogs ~models:(Some (catalog))));
     match
-      Capabilities.for_provider_model_id
-        ~wire:None
+      Agent_core_test_deps.capabilities_at
         ~provider:(Llm_provider.Model_catalog.Declared_provider "evidence-runtime")
-        ~model_id:"evidence-model"
+        "evidence-model"
     with
     | Some { Capabilities.serving_constraint = Some constraint_; _ } ->
       check
@@ -1094,10 +1093,9 @@ let test_kimi_coding_rows_leave_temperature_out () =
     List.iter
       (fun model_id ->
         match
-          Capabilities.for_provider_model_id
-            ~wire:None
+          Agent_core_test_deps.capabilities_at
             ~provider:(Llm_provider.Model_catalog.Declared_provider "kimi_coding")
-            ~model_id
+            model_id
         with
         | None -> fail ("kimi_coding resolves no capabilities for " ^ model_id)
         | Some caps ->
@@ -1826,10 +1824,9 @@ let test_vendor_docs_ssot_catalog_alignment () =
     List.iter
       (fun model_id ->
          match
-           Capabilities.for_provider_model_id
-             ~wire:None
+           Agent_core_test_deps.capabilities_at
              ~provider:(Model_catalog.Declared_provider "kimi_coding_anthropic")
-             ~model_id
+             model_id
          with
          | None -> failf "missing kimi_coding_anthropic row %s" model_id
          | Some caps ->
@@ -1932,10 +1929,9 @@ let test_text_only_catalog_rows_and_mistral_medium_35 () =
         match provider with
         | None -> Capabilities.for_model_id model_id
         | Some p ->
-          Capabilities.for_provider_model_id
-            ~wire:None
+          Agent_core_test_deps.capabilities_at
             ~provider:(Llm_provider.Model_catalog.Declared_provider p)
-            ~model_id
+            model_id
       in
       match caps with
       | Some c -> c

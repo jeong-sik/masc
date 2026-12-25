@@ -92,19 +92,18 @@ val catalog_anthropic_thinking_control
   -> Capabilities.anthropic_thinking_control option
 
 val capabilities_of_catalog_binding
-  :  ?wire:Provider_config.provider_kind
-  -> ?request_path:string
+  :  wire:Provider_config.provider_kind
+  -> request_path:string
   -> Model_catalog.provider_entry
   -> Model_catalog.model_entry
   -> Capabilities.capabilities
 (** A bare model row uses only its own base, like ordinary capability lookup.
     Provider and binding-wire bases apply only to provider-scoped rows.
-    [wire] is the provider wire the caller's binding reaches. A provider row
-    can name a different capability base per wire
-    ([[providers]] capabilities_base_by_identity_kind), and only a binding
-    knows which one this deployment speaks. Omitting it keeps the row's own
-    base. [request_path] defaults to the declared provider route. It distinguishes
-    Chat and Responses when projecting initial-System replay for a bare row. *)
+    [wire] is the provider wire the request goes over. A provider row can name
+    a different capability base per wire
+    ([[providers]] capabilities_base_by_identity_kind). [request_path]
+    distinguishes Chat and Responses when projecting initial-System replay for
+    a bare row. *)
 
 val anthropic_thinking_control_of_model
   :  Model_catalog.model_entry

@@ -116,9 +116,9 @@ let bare_sonnet_row_without_a_readable_provider =
 let catalog_answers_no_policy_for_my_claude () =
   check bool "the catalog answers no policy for this provider" true
     (Option.is_none
-       (Llm_provider.Capabilities.anthropic_thinking_control_for_provider_model_id
+       (Agent_core_test_deps.anthropic_policy_at
           ~provider:(Llm_provider.Model_catalog.Declared_provider "my_claude")
-          ~model_id:"claude-sonnet-5-5"))
+          "claude-sonnet-5-5"))
 
 let test_operator_own_anthropic_policy_admits_explicit_thinking () =
   let runtime_toml =

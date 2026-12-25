@@ -24,7 +24,9 @@ let rules =
       | Ok catalog ->
         (match Model_catalog.provider_entries catalog, Model_catalog.model_entries catalog with
          | [ provider ], [ model ] ->
-           let caps = capabilities_of_catalog_binding provider model in
+           let caps = capabilities_of_catalog_binding
+               ~wire:provider.kind ~request_path:provider.request_path provider model
+           in
            caps.supports_reasoning = true
            && caps.thinking_control_format = Caps.Reasoning_effort
            && caps.accepted_reasoning_efforts
@@ -50,7 +52,9 @@ let rules =
       | Ok catalog ->
         (match Model_catalog.provider_entries catalog, Model_catalog.model_entries catalog with
          | [ provider ], [ model ] ->
-           let caps = capabilities_of_catalog_binding provider model in
+           let caps = capabilities_of_catalog_binding
+               ~wire:provider.kind ~request_path:provider.request_path provider model
+           in
            caps.supports_reasoning = false
            && caps.accepted_reasoning_efforts = None
          | _ -> false)
@@ -75,7 +79,9 @@ let rules =
       | Ok catalog ->
         (match Model_catalog.provider_entries catalog, Model_catalog.model_entries catalog with
          | [ provider ], [ model ] ->
-           let caps = capabilities_of_catalog_binding provider model in
+           let caps = capabilities_of_catalog_binding
+               ~wire:provider.kind ~request_path:provider.request_path provider model
+           in
            caps.supports_tool_choice = false
            && caps.supports_required_tool_choice = false
            && caps.supports_named_tool_choice = false

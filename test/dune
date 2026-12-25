@@ -1514,7 +1514,7 @@
  (deps
   ../config/runtime.toml
   (source_tree ../scripts/fixtures))
- (libraries masc_test_deps exact_output_fixture masc.toml_line_editor))
+ (libraries agent_core_test_deps masc_test_deps exact_output_fixture masc.toml_line_editor))
 
 (test
  (name test_keeper_turn_sandbox_profile_gate)

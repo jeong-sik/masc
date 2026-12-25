@@ -2945,8 +2945,8 @@ let test_bare_thinking_policy_is_anonymous_native_only () =
     (identity_catalog ~verbatim:false ~row_base:false ~wire_base:false
      ^ "\n[[models]]\nmodel_id = \"bare-only\"\nanthropic_thinking_control = \"adaptive_default\"\n")
     (fun () ->
-      let policy provider = Capabilities.anthropic_thinking_control_for_provider_model_id
-        ~provider ~model_id:"bare-only" in
+      let policy provider = Agent_core_test_deps.anthropic_policy_at
+        ~provider "bare-only" in
       check_bool "anonymous native reads the bare row's policy" true
         (policy (Model_catalog.Anonymous_wire Provider_kind.Anthropic)
          = Some Capabilities.Anthropic_adaptive_default);

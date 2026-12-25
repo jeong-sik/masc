@@ -787,7 +787,7 @@ let test_split_outside_context_end_to_end_attribution () =
       }
     in
     let prepared =
-      Agent_core.Agent_turn.prepare_messages ~messages:history ~turn_params ()
+      Agent_core.Agent_turn.prepare_messages ~messages:history ~turn_params
     in
     let presence =
       Masc.Keeper_context_assembly.split_request_context_presence assembly

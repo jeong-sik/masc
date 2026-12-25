@@ -48,10 +48,9 @@ let test_deployment_agent_core_model_catalog_covers_live_runpod_mtp () =
   List.iter
     (fun provider_label ->
        match
-         Llm_provider.Capabilities.for_provider_model_id
-           ~wire:None
+         Agent_core_test_deps.capabilities_at
            ~provider:(Llm_provider.Model_catalog.Declared_provider provider_label)
-           ~model_id:runpod_model_id
+           runpod_model_id
        with
        | None ->
          failf "expected RunPod qwen3.6 capability lookup for %s" provider_label
@@ -63,10 +62,9 @@ let test_deployment_agent_core_model_catalog_covers_live_runpod_mtp () =
     (fun provider_label ->
        let name = "RunPod qwen3.6 gate " ^ provider_label in
        match
-         Llm_provider.Capabilities.for_provider_model_id
-           ~wire:None
+         Agent_core_test_deps.capabilities_at
            ~provider:(Llm_provider.Model_catalog.Declared_provider provider_label)
-           ~model_id:runpod_model_id
+           runpod_model_id
        with
        | None ->
          failf "RunPod qwen3.6 must resolve via gate path (%s)"
@@ -103,10 +101,9 @@ let test_deployment_agent_core_model_catalog_covers_glm_streaming_reasoning () =
        in
        let label = provider_label ^ "/" ^ model_id in
        match
-         Llm_provider.Capabilities.for_provider_model_id
-           ~wire:None
+         Agent_core_test_deps.capabilities_at
            ~provider:(Llm_provider.Model_catalog.Declared_provider provider_label)
-           ~model_id
+           model_id
        with
        | None -> failf "expected deployment GLM capability for %s" label
        | Some caps ->
@@ -148,10 +145,9 @@ let test_deployment_agent_core_model_catalog_covers_live_runpod_rtxa6000_gemma (
      check (option int) (provider_name ^ " context") (Some 262144)
        entry.max_context_tokens);
   match
-    Llm_provider.Capabilities.for_provider_model_id
-      ~wire:None
+    Agent_core_test_deps.capabilities_at
       ~provider:(Llm_provider.Model_catalog.Declared_provider "runpod_rtxa6000")
-      ~model_id
+      model_id
   with
   | None ->
     failf
@@ -196,10 +192,9 @@ let test_deployment_agent_core_model_catalog_covers_local_gemma4_e2b_qat () =
           Some token
         | Some _ | None -> None));
   match
-    Llm_provider.Capabilities.for_provider_model_id
-      ~wire:None
+    Agent_core_test_deps.capabilities_at
       ~provider:(Llm_provider.Model_catalog.Declared_provider "ollama")
-      ~model_id
+      model_id
   with
   | None -> failf "local Gemma4 E2B QAT must resolve via strict Ollama gate path"
   | Some caps ->
@@ -244,10 +239,9 @@ let test_deployment_agent_core_model_catalog_preserve_axes_resolve () =
       ~model_id
       "chat_template_kwargs_preserve_thinking";
     match
-      Llm_provider.Capabilities.for_provider_model_id
-        ~wire:None
+      Agent_core_test_deps.capabilities_at
         ~provider:(Llm_provider.Model_catalog.Declared_provider provider_name)
-        ~model_id
+        model_id
     with
     | None ->
       failf "expected AGENT_CORE capabilities for provider=%s model=%s" provider_name model_id
@@ -265,10 +259,9 @@ let test_deployment_agent_core_model_catalog_preserve_axes_resolve () =
       ~model_id
       "preserve_always";
     match
-      Llm_provider.Capabilities.for_provider_model_id
-        ~wire:None
+      Agent_core_test_deps.capabilities_at
         ~provider:(Llm_provider.Model_catalog.Declared_provider provider_name)
-        ~model_id
+        model_id
     with
     | None ->
       failf "expected AGENT_CORE capabilities for provider=%s model=%s" provider_name model_id
@@ -341,11 +334,9 @@ let test_deployment_agent_core_model_catalog_modality_priorities_resolve () =
              Llm_provider.Capabilities.for_model_id
                (Llm_provider.Model_identifiers.Model_id.to_string entry.model_id)
            | Some provider_label ->
-             Llm_provider.Capabilities.for_provider_model_id
-               ~wire:None
+             Agent_core_test_deps.capabilities_at
                ~provider:(Llm_provider.Model_catalog.Declared_provider provider_label)
-               ~model_id:
-                 (Llm_provider.Model_identifiers.Model_id.to_string entry.model_id)
+               (Llm_provider.Model_identifiers.Model_id.to_string entry.model_id)
          in
          (match capabilities with
           | None ->

@@ -175,7 +175,7 @@ let row_declaration () =
     "[[models]]\nmodel_id = \"declared-responses\"\nreasoning_replay = \"preserve_responses_text\"\n") in
   match Model_catalog.model_entries catalog with
   | [entry] -> Alcotest.(check bool) "a catalog row declares the dedicated typed policy" true
-      ((Capabilities.apply_catalog_entry ~provider_entry:None ~wire:None entry).reasoning_replay_override=Force_preserve_responses_text)
+      ((Capabilities.apply_catalog_entry entry).reasoning_replay_override=Force_preserve_responses_text)
   | [] | _::_ -> Alcotest.fail "one catalog entry expected"
 
 let opaque_endpoint_control () =

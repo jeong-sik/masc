@@ -21,7 +21,7 @@ let derived fields =
          ("[[models]]\nmodel_id = \"tool-choice\"\nbase = \"openai_chat\"\nsupports_tools = true\n"
           ^ fields))
   with
-  | [ entry ] -> apply_catalog_entry ~provider_entry:None ~wire:None entry
+  | [ entry ] -> apply_catalog_entry entry
   | [] | _ :: _ :: _ -> failwith "one row was declared"
 ;;
 
@@ -42,9 +42,9 @@ let named_tool_choice =
 ;;
 
 let anthropic_policy model_id =
-  anthropic_thinking_control_for_provider_model_id
+  Agent_core_test_deps.anthropic_policy_at
     ~provider:(Model_catalog.Anonymous_wire Provider_kind.Anthropic)
-    ~model_id
+    model_id
 ;;
 
 let lookup =
@@ -63,9 +63,9 @@ let lookup =
       with_rows
         "[[models]]\nmodel_id = \"scoped\"\nprovider_name = \"deepseek-anthropic\"\nanthropic_thinking_control = \"always_adaptive\"\n"
         (fun () ->
-           anthropic_thinking_control_for_provider_model_id
+           Agent_core_test_deps.anthropic_policy_at
              ~provider:(Model_catalog.Declared_provider "deepseek-anthropic")
-             ~model_id:"scoped"
+             "scoped"
            = Some Anthropic_always_adaptive
            && Option.is_none (anthropic_policy "scoped")))
   ]

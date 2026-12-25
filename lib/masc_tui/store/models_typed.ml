@@ -27,10 +27,7 @@ let readings text =
               on { typed with size = Some last }
             else [])
   in
-  let words =
-    List.filter (fun word -> not (String.equal word "")) (String.split_on_char ' ' text)
-  in
-  (whole text, shorter (List.rev words) (whole text))
+  (whole text, shorter (List.rev (Models_words.each_word text)) (whole text))
 
 let tokens typed = Option.bind typed.size Models_words.read_tokens
 

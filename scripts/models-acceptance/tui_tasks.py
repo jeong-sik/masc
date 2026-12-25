@@ -154,7 +154,8 @@ def sized_order(at: Models, want: Want) -> None:
 def described_model(at: Models, want: Want) -> None:
     at.person.go(f"the order {want['order']}", at.order(want["order"]))
     at.person.press("+")
-    at.person.type(" ".join(word for word in (want["model"], want["effort"], want["window"]) if word))
+    service = want["service"].split(" ")[0].lower()
+    at.person.type(" ".join(word for word in (service, want["model"], want["effort"], want["window"]) if word))
     at.person.go(f"{want['model']} of {want['service']}", at.unlisted(want["model"], want["service"]))
     at.save(lambda: at.person.press("enter"))
 

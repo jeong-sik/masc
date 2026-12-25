@@ -20,7 +20,7 @@ type schedule_occurrence_state =
   | Occurrence_transfer_projecting_to of string
   | Occurrence_transferred_to of string
   | Occurrence_completed of occurrence_terminal_evidence
-  | Occurrence_cancelled of string * occurrence_terminal_evidence
+  | Occurrence_cancelled of occurrence_terminal_evidence
 
 type schedule_occurrence_source =
   | Full_source of Keeper_event_queue.stimulus
@@ -53,7 +53,7 @@ let schedule_occurrence_of_receipt ~projecting (receipt : transition_receipt) =
     | Cancel_accepted cancellation ->
       ( cancellation.source
       , cancellation.source_incarnation
-      , Occurrence_cancelled (cancellation.reason, evidence) )
+      , Occurrence_cancelled evidence )
     | Transfer_accepted transfer ->
       ( transfer.source
       , transfer.source_incarnation
@@ -76,8 +76,7 @@ let schedule_occurrence_of_witness (witness : projected_disposition_witness) =
   let occurrence () =
     let occurrence_state =
       match witness.kind with
-      | Projected_cancel _ ->
-        Occurrence_cancelled ("projected cancellation", Terminal_evidence_recorded)
+      | Projected_cancel _ -> Occurrence_cancelled Terminal_evidence_recorded
       | Projected_transfer { to_keeper; _ } -> Occurrence_transferred_to to_keeper
       | Projected_turn_completed
       | Projected_hitl_terminal -> Occurrence_completed Terminal_evidence_recorded

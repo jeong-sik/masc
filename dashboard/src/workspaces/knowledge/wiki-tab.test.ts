@@ -283,7 +283,7 @@ describe('WikiTab body links', () => {
       const row = (title: string) => [...container.querySelectorAll<HTMLButtonElement>('.kn-row-btn')]
         .find((b) => b.querySelector('.kn-row-title')?.textContent?.endsWith(title))!
       const back = () => container.querySelector<HTMLButtonElement>('.md-switch-btn')!
-      const edit = () => [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === 'CAS 편집')!
+      const edit = () => [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === '편집')!
 
       act(() => row('page-a').click()); await settle()
       act(() => edit().click()); await settle()
@@ -351,7 +351,7 @@ describe('WikiTab body links', () => {
   it('replaces typed /<query> slash trigger cleanly without leaving /table text in the body', async () => {
     await openWikiWithPageA([], 'Intro line')
     const editBtn = [...container.querySelectorAll<HTMLButtonElement>('button')]
-      .find((b) => b.textContent?.includes('CAS 편집'))
+      .find((b) => b.textContent?.trim() === '편집')
     expect(editBtn).toBeDefined()
     act(() => editBtn!.click())
     await settle()
@@ -458,7 +458,7 @@ describe('WikiTab body links', () => {
 
     // Enter edit mode on page B and modify every editable field.
     const editBtn = [...container.querySelectorAll<HTMLButtonElement>('button')]
-      .find((b) => b.textContent?.includes('CAS 편집'))
+      .find((b) => b.textContent?.trim() === '편집')
     expect(editBtn).toBeDefined()
     act(() => editBtn!.click())
     await settle()
@@ -561,7 +561,7 @@ describe('WikiTab body links', () => {
     act(() => [...container.querySelectorAll<HTMLButtonElement>('.kn-row-btn')]
       .find((row) => row.textContent?.includes('Page B'))!.click())
     await settle()
-    act(() => button('CAS 편집').click())
+    act(() => button('편집').click())
     await settle()
     expect(asksBeforeLeaving()).toBe(false)
     type(body()!, 'Unsaved body of page B')
@@ -734,7 +734,7 @@ describe('WikiTab body links', () => {
     await settle()
 
     const editBtn = [...container.querySelectorAll<HTMLButtonElement>('button')]
-      .find((b) => b.textContent?.includes('CAS 편집'))
+      .find((b) => b.textContent?.trim() === '편집')
     expect(editBtn).toBeDefined()
     act(() => editBtn!.click())
     await settle()
@@ -1017,7 +1017,7 @@ describe('Knowledge unified RBAC (Wiki & Memory)', () => {
     expect(container.querySelector('.kn-root > [role="note"]')).toBeNull()
     const labels = buttonLabels()
     expect(labels).not.toContain('+ 새 페이지')
-    expect(labels).not.toContain('CAS 편집')
+    expect(labels).not.toContain('편집')
     expect(viewOptions()).toEqual(['pages', 'lint', 'log'])
     expect(container.querySelector('select[aria-label="출처 필터"]')).not.toBeNull()
 

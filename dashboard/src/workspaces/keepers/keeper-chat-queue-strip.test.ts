@@ -104,7 +104,7 @@ describe('KeeperChatQueueStrip (Option A + Pattern Atlas)', () => {
     expect(strip.getAttribute('data-expanded')).toBe('false')
     expect(view.queryByTestId('chat-queue-rows')).toBeNull()
     // Summary bar shows count, next-up preview, +N remaining, and oldest age
-    expect(strip.textContent).toContain(`채팅 큐 ${ops.length}건`)
+    expect(strip.textContent).toContain(`대화 대기열 ${ops.length}건`)
     expect(strip.textContent).toContain('#1')
     expect(strip.textContent).toContain('PR #56391')
     expect(strip.textContent).toContain(`+${ops.length - 1}`)

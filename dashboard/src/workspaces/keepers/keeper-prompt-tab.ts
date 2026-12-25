@@ -86,7 +86,7 @@ const BLOCK_NAMES: Readonly<Record<PromptBlockId, { readonly label: string; read
   dynamic_context: { label: '턴 맥락', what: '이어 받기 스냅샷, skill 경로, worktree, 턴 지시, 최근 실패 기억 같은 나머지 맥락' },
   active_goals: { label: '진행 중 Goal', what: 'Goal 스냅샷과 지금 기준·측정값' },
   direct_input_source: { label: '직접 작업 출처', what: '받아들인 직접 작업의 출처. 권한을 주지 않습니다' },
-  completion_authority: { label: '완료 승인 기록', what: 'Task 승인·거절 사건과 그 연결 키' },
+  completion_authority: { label: '완료 승인 기록', what: 'Task 승인·반려 사건과 그 연결 키' },
   goals_awaiting_proof: { label: '증명 기다리는 Goal', what: '검증자가 판정 중인(Verifying) Goal' },
   constitution_amendments: { label: '세계 조항', what: 'System을 렌더한 뒤 바뀐 조항, 또는 그 턴이 실은 지금 조항 전체' },
   temporal_summary: { label: '시간 요약', what: '공유 맥락의 시간 요약' },

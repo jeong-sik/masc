@@ -133,6 +133,15 @@ let test_cd_operand_is_judged_by_its_path () =
   with_temp_tree (fun workdir ->
     let validate = Exec_policy.validate_shell_ir_paths ~extra_roots:[] ~workdir in
     let script text = stage ~bin_name:"sh" ~workdir [ "-c"; text ] in
+    (* From the workdir this is a folder of the root, and from a folder inside
+       the workdir it is not. *)
+    let etc_seen_from_the_workdir =
+      String.split_on_char '/' (Unix.realpath workdir)
+      |> List.filter_map (function
+           | "" -> None
+           | _ -> Some "..")
+      |> fun up -> String.concat "/" (up @ [ "etc" ])
+    in
     List.iter
       (fun (label, ir) ->
          match validate ir with
@@ -142,6 +151,7 @@ let test_cd_operand_is_judged_by_its_path () =
       ; "a folder git clone makes", script "git clone https://example.com/r.git r && cd r && ls"
       ; "a folder tar makes", script "tar xf a.tgz && cd a && rm build.log"
       ; "back to the folder before", script "cd a && cd - && ls"
+      ; "a step behind a cd that ends the line when it fails", script "cd a || exit 1; rm ../build.log"
       ];
     List.iter
       (fun (label, ir) ->
@@ -159,6 +169,9 @@ let test_cd_operand_is_judged_by_its_path () =
             ("git clone https://example.com/r.git r && cd r && rm "
              ^ String.concat "/" (List.init 32 (fun _ -> ".."))
              ^ "/etc/passwd") )
+      ; "a step that runs when the cd fails", script ("cd a || rm " ^ etc_seen_from_the_workdir ^ "/passwd")
+      ; ( "a step behind a cd that did not run"
+        , script ("true || cd a; rm " ^ etc_seen_from_the_workdir ^ "/passwd") )
       ])
 ;;
 

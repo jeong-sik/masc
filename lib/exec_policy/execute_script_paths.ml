@@ -23,7 +23,10 @@
    Naming is intentionally partial and fails OPEN, not closed: an
    operand this table cannot cleanly name (a shell variable, a glob, a
    substitution, an unparseable subscript) is left to the box's
-   existing authority exactly as it was before this module existed —
+   existing authority exactly as it was before this module existed, and
+   so is what a line makes of its own folders: a link that an earlier
+   step makes is not followed, and a step behind [;] is read as if the
+   [cd] in front of it had led where it says —
    this module only ever narrows what was previously never judged at
    all, it does not newly reject commands the gate already ran. Every
    destination it DOES name is judged by the caller's own whitelist
@@ -642,15 +645,30 @@ let judge_operands
       (match tail with
        | [] -> walk ~names ~effective_cwd ~handed head
        | _ :: _ ->
+         let started_in = !effective_cwd in
          (match walk ~names ~effective_cwd ~handed:Nothing_handed head with
           | Error _ as err -> err
-          | Ok () -> walk_sequence ~names ~effective_cwd ~handed (List.map snd tail)))
-  and walk_sequence ~names ~effective_cwd ~handed = function
+          | Ok () -> walk_sequence ~names ~effective_cwd ~started_in ~handed tail))
+  (* Each step is read as if the ones in front of it had done what they say.
+     Then a step behind [||] does not run and moves no folder. It runs when the
+     step in front of it did not succeed, and the shell is then still in
+     [started_in], where that step began: [cd a || rm x] removes no [a/x]. *)
+  and walk_sequence ~names ~effective_cwd ~started_in ~handed = function
     | [] -> Ok ()
-    | [ last ] -> walk ~names ~effective_cwd ~handed last
-    | part :: (_ :: _ as rest) ->
-      (match walk ~names ~effective_cwd ~handed:Nothing_handed part with
-       | Ok () -> walk_sequence ~names ~effective_cwd ~handed rest
+    | (connector, part) :: rest ->
+      let effective_cwd_here =
+        match connector with
+        | Masc_exec.Shell_ir.Or_if -> ref started_in
+        | Masc_exec.Shell_ir.And_if | Masc_exec.Shell_ir.Seq -> effective_cwd
+      in
+      let started_in = !effective_cwd_here in
+      let handed_here =
+        match rest with
+        | [] -> handed
+        | _ :: _ -> Nothing_handed
+      in
+      (match walk ~names ~effective_cwd:effective_cwd_here ~handed:handed_here part with
+       | Ok () -> walk_sequence ~names ~effective_cwd ~started_in ~handed rest
        | Error _ as err -> err)
   (* A text is judged from the cwd of the stage that runs it. *)
   and walk_parsed ~names ~parent_cwd ~handed = function

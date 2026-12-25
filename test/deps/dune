@@ -169,8 +169,6 @@
   (re_export masc.keeper_tooling)
   ;; Host_config leaf utility sub-library.
   (re_export masc.host_config)
-  ;; Dashboard_eval_feed leaf module sub-library.
-  (re_export masc.dashboard_eval_feed)
   (re_export masc.keeper_runtime)
   (re_export masc.keeper_chat_delivery_identity)
   (re_export masc.keeper_operation_identity)

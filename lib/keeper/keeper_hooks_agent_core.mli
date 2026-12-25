@@ -28,10 +28,6 @@ val resolve_after_turn_model :
     metrics when AGENT_CORE omits [response.model] or returns a selector alias,
     without exposing concrete model identity. *)
 
-(** context_max_of_telemetry, redact_inference_telemetry_json,
-    inference_telemetry_to_runtime_json moved to Keeper_hooks_agent_core_types
-    (intra-library file split, 2026-05-16). Re-exported via include below. *)
-
 (** {1 Usage-trust classification}
 
     Cost ledger trusts a usage record only when the provider, telemetry

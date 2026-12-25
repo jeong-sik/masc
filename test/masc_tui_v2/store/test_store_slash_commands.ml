@@ -541,7 +541,7 @@ let test_slash_popup_navigation_stays_with_its_query () =
 
 let test_alphatex_fences () =
   let check label expected text =
-    Alcotest.(check (list string)) label expected (Alphatex_fences.of_text text)
+    Alcotest.(check (list string)) label expected (Masc_tui_ui.Markdown.alphatex_code_blocks text)
   in
   check "text without a fence" [] "no fence here";
   check "a closed block between prose" [ "\\title \"a\"" ]

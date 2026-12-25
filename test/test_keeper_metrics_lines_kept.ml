@@ -86,6 +86,30 @@ let chart_rows config =
     fail "the window counted more rows than the store handed back"
 ;;
 
+(* The window once required two fields the writer had stopped writing, and a
+   Keeper with hundreds of turns showed none (#32971). *)
+let test_a_turn_row_as_written_is_a_point_of_the_chart () =
+  let row tool =
+    `Assoc
+      (Keeper_metrics_record.fields Keeper_metrics_record.Turn
+       @ [ "ts", `String "2026-07-30T00:00:00Z"
+         ; "ts_unix", `Float 1.0
+         ; "channel", `String "turn"
+         ; "trace_id", `String "trace-current"
+         ; "latency_ms", `Int 1
+         ; "turn_mode", `String "tool_use"
+         ; "tools_used", `List [ `String tool ]
+         ; "tool_call_count", `Int 1
+         ])
+  in
+  let { Keeper_metrics_window.series; summary } =
+    Keeper_metrics_window.of_rows [ row "tool_execute"; row "tool_read" ]
+  in
+  check int "points" 2 (List.length series);
+  check int "turns" 2 summary.turn_points;
+  check int "tool calls" 2 summary.tool_call_count
+;;
+
 (* The store's day files go, and nobody is told. *)
 let remove_day_files config =
   let store = Keeper_types_support.keeper_metrics_store config keeper_name in
@@ -228,6 +252,10 @@ let () =
             "a store the strict read refuses"
             `Quick
             test_a_store_the_strict_read_refuses
+        ; test_case
+            "a turn row as written is a point of the chart"
+            `Quick
+            test_a_turn_row_as_written_is_a_point_of_the_chart
         ; test_case
             "held lines are answered without waiting"
             `Quick

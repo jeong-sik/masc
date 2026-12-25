@@ -3,17 +3,11 @@ type turn_point =
   ; trace_id : string
   ; channel : Keeper_world_observation.keeper_cycle_channel
   ; message_count : int option
-  ; usage : Yojson.Safe.t
   ; latency_ms : int
   ; cost_usd : float option
-  ; prompt_fingerprint : Yojson.Safe.t
-  ; prompt : Yojson.Safe.t
-  ; ctx_composition : Yojson.Safe.t
-  ; runtime : Yojson.Safe.t
   ; work_kind : string
   ; tool_call_count : int
   ; tools_used : string list
-  ; inference_telemetry : Yojson.Safe.t
   }
 
 type summary =
@@ -22,7 +16,6 @@ type summary =
   ; heartbeat_points : int
   ; proactive_points : int
   ; tool_call_count : int
-  ; top_work_kinds : (string * int) list
   ; top_tools : (string * int) list
   }
 
@@ -71,12 +64,6 @@ let empty_accumulator =
   }
 ;;
 
-let member key source =
-  match Json_util.assoc_member_opt key source with
-  | Some value -> value
-  | None -> `Null
-;;
-
 (* The Turn row's required fields, all or none. *)
 let turn_point_of_json json : turn_point option =
   match
@@ -102,30 +89,21 @@ let turn_point_of_json json : turn_point option =
       ; trace_id
       ; channel
       ; message_count = Safe_ops.json_int_opt "message_count" json
-      ; usage = member "usage" json
       ; latency_ms
       ; cost_usd = Safe_ops.json_float_opt "cost_usd" json
-      ; prompt_fingerprint = member "prompt_fingerprint" json
-      ; prompt = member "prompt" json
-      ; ctx_composition = member "ctx_composition" json
-      ; runtime = member "runtime" json
       ; work_kind
       ; tool_call_count
       ; tools_used
-      ; inference_telemetry =
-          json
-          |> member "inference_telemetry"
-          |> Keeper_hooks_agent_core.redact_inference_telemetry_json
       }
   | _ -> None
 ;;
 
 let of_rows (parsed_metrics : Yojson.Safe.t list) : t =
-  let accumulator, work_kind_counts, tool_counts, points_rev =
+  let accumulator, tool_counts, points_rev =
     List.fold_left
-      (fun ((accumulator : accumulator), work_kinds, tools, points) json ->
+      (fun ((accumulator : accumulator), tools, points) json ->
          match Keeper_metrics_record.kind_of_json json with
-         | None -> accumulator, work_kinds, tools, points
+         | None -> accumulator, tools, points
          | Some Keeper_metrics_record.Heartbeat ->
            (match
               Safe_ops.json_float_opt "ts_unix" json, Safe_ops.json_string_opt "channel" json
@@ -135,13 +113,12 @@ let of_rows (parsed_metrics : Yojson.Safe.t list) : t =
                   sample_points = accumulator.sample_points + 1
                 ; heartbeat_points = accumulator.heartbeat_points + 1
                 }
-              , work_kinds
               , tools
               , points )
-            | _ -> accumulator, work_kinds, tools, points)
+            | _ -> accumulator, tools, points)
          | Some Keeper_metrics_record.Turn ->
            (match turn_point_of_json json with
-            | None -> accumulator, work_kinds, tools, points
+            | None -> accumulator, tools, points
             | Some point ->
               let accumulator =
                 { accumulator with
@@ -159,10 +136,9 @@ let of_rows (parsed_metrics : Yojson.Safe.t list) : t =
                 }
               in
               ( accumulator
-              , count_map_incr work_kinds point.work_kind
               , List.fold_left count_map_incr tools point.tools_used
               , point :: points )))
-      (empty_accumulator, Count_map.empty, Count_map.empty, [])
+      (empty_accumulator, Count_map.empty, [])
       parsed_metrics
   in
   { series = List.rev points_rev
@@ -172,7 +148,6 @@ let of_rows (parsed_metrics : Yojson.Safe.t list) : t =
       ; heartbeat_points = accumulator.heartbeat_points
       ; proactive_points = accumulator.proactive_points
       ; tool_call_count = accumulator.tool_call_count
-      ; top_work_kinds = top_counts work_kind_counts
       ; top_tools = top_counts tool_counts
       }
   }

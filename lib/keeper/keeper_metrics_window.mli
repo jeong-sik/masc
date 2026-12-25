@@ -1,6 +1,5 @@
 (** The window of a Keeper's newest metrics rows, read as typed turn points and
-    counters. The dashboard route renders it as JSON and the GraphQL field
-    answers it, so both count the same rows and refuse the same store.
+    counters. The GraphQL field [Query.keeperMetrics] answers it.
 
     Only rows carrying {!Keeper_metrics_record}'s current discriminator are
     decoded. A Turn row enters the window when it carries [ts_unix], a
@@ -8,26 +7,17 @@
     decodable work kind and a known [channel]. A Heartbeat row raises the
     heartbeat counter only. *)
 
-(** One accepted Turn row. [usage], [prompt_fingerprint], [prompt],
-    [ctx_composition], [runtime] and [inference_telemetry] are carried as the
-    row wrote them for the dashboard chart; [inference_telemetry] has been
-    through {!Keeper_hooks_agent_core.redact_inference_telemetry_json}. *)
+(** One accepted Turn row. *)
 type turn_point =
   { ts_unix : float
   ; trace_id : string
   ; channel : Keeper_world_observation.keeper_cycle_channel
   ; message_count : int option
-  ; usage : Yojson.Safe.t
   ; latency_ms : int
   ; cost_usd : float option
-  ; prompt_fingerprint : Yojson.Safe.t
-  ; prompt : Yojson.Safe.t
-  ; ctx_composition : Yojson.Safe.t
-  ; runtime : Yojson.Safe.t
   ; work_kind : string
   ; tool_call_count : int
   ; tools_used : string list
-  ; inference_telemetry : Yojson.Safe.t
   }
 
 type summary =
@@ -36,9 +26,8 @@ type summary =
   ; heartbeat_points : int
   ; proactive_points : int  (** Turn rows on an autonomous channel. *)
   ; tool_call_count : int
-  ; top_work_kinds : (string * int) list
+  ; top_tools : (string * int) list
         (** The five most counted, most first, a tie by name. *)
-  ; top_tools : (string * int) list  (** As [top_work_kinds]. *)
   }
 
 type t =

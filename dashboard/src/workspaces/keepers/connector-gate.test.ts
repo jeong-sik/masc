@@ -34,16 +34,9 @@ function mountCards({ queue = [], identity = [], input = '{}', original, owners 
   const paths: string[] = []
   const gate = JSON.stringify({
     identity_operations: identity,
-    approval_queue: queue, approval_queue_state: { state: 'ready' },
-    recent_resolved: [], recent_resolved_state: { state: 'ready' },
+    approval_queue: queue, recent_resolved: [],
     recent_resolved_page: {
       returned: 0, matched: 0, limit: 20, window_minutes: 1440, truncated: false, scan_exhausted: false,
-    },
-    approval_rules: [], approval_rules_state: { state: 'unavailable', error: 'Workspace rules are not part of this timeline.' },
-    hitl: {
-      gate_mode: { mode: 'manual', configured: true, state: 'ready' },
-      external_gate_mode: { mode: 'manual', configured: false, state: 'ready' },
-      judge_lane: { status: 'unavailable', lane_id: 'gate-judge', reason: 'Judge configuration is not part of this timeline.' },
     },
   }).replace('"RAW_INPUT"', () => input).replace('"RAW_ORIGINAL"', () => original ?? 'null')
   authSession.value = makeSignedInSession({ role })

@@ -150,7 +150,7 @@ function Approval({ row, controls }: Props) {
       .map((text, i) => text && html`<${MarkdownContent} key=${i} text=${text} class="ct-prose" />`)}
     ${input && (decision.kind === 'gate'
       ? html`<${GateInputPreview} key=${row.id} ...${preview} input=${input} inputMasked=${decision.item.input_masked === true}
-          original=${decision.originalInput} formatMasked=${decision.identity ? formatIdentityArguments : undefined} />`
+          original=${decision.item.original_input} formatMasked=${decision.identity ? formatIdentityArguments : undefined} />`
       : html`<${ApprovalInputPreview} key=${row.id} ...${preview} source=${input} />`)}
     ${input === null && html`<p>요청 인자 원문이 제공되지 않았습니다.</p>`}
     ${controls.canWrite(row) && html`<fieldset className="ct-submit" disabled=${!controls.fresh(row) || controls.sending !== null}>

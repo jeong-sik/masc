@@ -9,7 +9,6 @@ type read_error =
   ; detail : string
   }
 
-val read_stage_to_string : read_stage -> string
 val read_error_to_string : read_error -> string
 
 (** Typed approval audit events persisted under the workspace MASC root. *)

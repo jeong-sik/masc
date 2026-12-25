@@ -351,9 +351,6 @@ let check_gate_scope ~base_path ~(fx : Masc_test_rbac_fixture.t) ~send ~target ~
     in
     check_identity target own;
     check_identity stranger (read operators admin);
-    check bool "no workspace rules" true (Yojson.Safe.Util.member "approval_rules" own = `List []);
-    check string "no rule store read" "unavailable"
-      Yojson.Safe.Util.(member "approval_rules_state" own |> member "state" |> to_string);
     let admins = [stranger; admin_keeper] in
     check_rows ~originals:[admin_keeper] [admin_keeper] (read personal admin);
     check_rows ~originals:admins admins (read (operators ^ "?force=1") admin);

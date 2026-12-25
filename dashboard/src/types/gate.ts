@@ -165,30 +165,14 @@ export interface KeeperApprovalQueueItem {
   input?: unknown
   input_preview?: string | null
   input_masked?: boolean
+  /** The JSON text of the unmasked input, for one who decides the request.
+   *  Null when nothing is masked, or when the reader does not decide it. */
+  original_input: string | null
   phase: ApprovalQueuePhase
   summary_status: HitlSummaryStatus
   exact_attempt: KeeperExactAttemptState
   summary_attempt_disposition: KeeperSummaryAttemptDisposition
 }
-
-export type KeeperApprovalQueueState =
-  | { state: 'ready' }
-  | {
-      state: 'unavailable'
-      code: 'reset_required'
-      title: string
-      operator_detail: string
-      severity: 'bad'
-      icon: '!'
-    }
-  | {
-      state: 'observation_error'
-      code: 'observation_failed'
-      title: string
-      operator_detail: string
-      severity: 'bad'
-      icon: '!'
-    }
 
 export interface KeeperResolvedApprovalItem {
   id: string
@@ -205,28 +189,6 @@ export interface KeeperResolvedApprovalItem {
   decision_source: GateDecisionSource
   summary_status: HitlSummaryStatus
   exact_attempt: KeeperExactAttemptState
-}
-
-/** An approval_queue row the server sent but the client contract rejected.
- *  Rendered as an explicit placeholder instead of blanking the whole queue
- *  (#26094): the operator must know a pending request exists even when its
- *  row cannot be decoded. Identity fields are best-effort salvage. */
-export interface KeeperApprovalQueueRowViolation {
-  index: number
-  id?: string | null
-  keeper_name?: string | null
-  tool_name?: string | null
-}
-
-/** A recent_resolved row the server sent but the client contract rejected.
- *  Surfaced as a typed violation instead of discarding the whole Gate
- *  snapshot (#31695): one undecodable history row must not blind the
- *  operator to the open-Gate count. Identity fields are best-effort salvage. */
-export interface KeeperResolvedApprovalRowViolation {
-  index: number
-  id?: string | null
-  keeper_name?: string | null
-  tool_name?: string | null
 }
 
 /** Which exact-output lane serves Gate Auto Judge. Slot order is Agent Core failover
@@ -246,57 +208,4 @@ export interface KeeperApprovalRule {
   expires_at: number | null
 }
 
-export type KeeperApprovalRulesState =
-  | { state: 'ready' }
-  | { state: 'unavailable'; error: string }
-
 export type GateMode = 'manual' | 'auto_judge' | 'always_allow'
-
-export type GateModeStatus =
-  | { mode: GateMode; configured: boolean; state: 'ready' }
-  | { mode: 'auto_judge'; configured: boolean; state: 'unavailable'; read_error: string }
-  | { mode: 'manual'; configured: true; state: 'invalid'; read_error: string }
-
-/**
- * Bounds that produced `recent_resolved`. Read them with the rows: `returned`
- * alone cannot distinguish a complete history from the newest slice of one.
- * `truncated` means more decisions exist inside the window; `scan_exhausted`
- * means the server's row cap stopped before it reached the window start, so
- * even `matched` is a floor.
- */
-export interface KeeperResolvedApprovalPage {
-  returned: number
-  matched: number
-  limit: number
-  window_minutes: number
-  truncated: boolean
-  scan_exhausted: boolean
-}
-
-export type KeeperResolvedApprovalState =
-  | { state: 'ready' }
-  | { state: 'unavailable'; stage: 'list_recent_resolved' | 'read_recent'; error: string }
-
-export interface DashboardGateResponse {
-  generated_at?: string
-  note?: string
-  approval_queue: KeeperApprovalQueueItem[] | null
-  approval_queue_state: KeeperApprovalQueueState
-  approval_queue_violations?: KeeperApprovalQueueRowViolation[]
-  recent_resolved_violations?: KeeperResolvedApprovalRowViolation[]
-  recent_resolved: KeeperResolvedApprovalItem[] | null
-  recent_resolved_page: KeeperResolvedApprovalPage | null
-  recent_resolved_state: KeeperResolvedApprovalState
-  approval_rules: KeeperApprovalRule[]
-  approval_rules_state: KeeperApprovalRulesState
-  hitl: {
-    gate_mode: GateModeStatus
-    /** The external-services lane: calls that leave for an attached outside
-     *  service (Jira, Slack, GitHub through a Keeper identity). A separate
-     *  switch from `gate_mode` on purpose — opening the workspace lane must
-     *  not silently open writes into somebody else's service. Absent state
-     *  file defaults to manual server-side. */
-    external_gate_mode: GateModeStatus
-    judge_lane: GateJudgeLane
-  } | null
-}

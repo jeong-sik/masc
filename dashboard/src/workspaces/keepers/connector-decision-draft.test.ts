@@ -43,15 +43,8 @@ it('retains a Gate rejection draft across layouts, filters and ambiguous sends, 
     const url = new URL(path instanceof Request ? path.url : String(path), 'http://localhost')
     if (url.pathname === '/api/v1/connector-inputs') return Response.json({ pending: [] })
     if (url.pathname === '/api/v1/external-activity/gate') return Response.json({
-      approval_queue: [pending], approval_queue_state: { state: 'ready' },
-      recent_resolved: [], recent_resolved_state: { state: 'ready' },
+      identity_operations: [], approval_queue: [pending], recent_resolved: [],
       recent_resolved_page: { returned: 0, matched: 0, limit: 20, window_minutes: 1440, truncated: false, scan_exhausted: false },
-      approval_rules: [], approval_rules_state: { state: 'ready' },
-      hitl: {
-        gate_mode: { mode: 'manual', configured: true, state: 'ready' },
-        external_gate_mode: { mode: 'manual', configured: false, state: 'ready' },
-        judge_lane: { status: 'available', lane_id: 'gate-judge', slots: ['judge'] },
-      },
     })
     if (url.pathname === '/api/v1/dashboard/gate/resolve') {
       submissions.push(JSON.parse(String(init?.body)))

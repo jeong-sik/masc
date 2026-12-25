@@ -69,17 +69,10 @@ const hook = {
 }
 
 const gateSnapshot = (queue: unknown[] = [], resolved: unknown[] = []) => ({
-  approval_queue: queue, approval_queue_state: { state: 'ready' },
-  recent_resolved: resolved, recent_resolved_state: { state: 'ready' },
+  identity_operations: [], approval_queue: queue, recent_resolved: resolved,
   recent_resolved_page: {
     returned: resolved.length, matched: resolved.length, limit: 20, window_minutes: 1440,
     truncated: false, scan_exhausted: false,
-  },
-  approval_rules: [], approval_rules_state: { state: 'ready' },
-  hitl: {
-    gate_mode: { mode: 'manual', configured: true, state: 'ready' },
-    external_gate_mode: { mode: 'manual', configured: false, state: 'ready' },
-    judge_lane: { status: 'available', lane_id: 'gate-judge', slots: ['judge'] },
   },
 })
 const askNode = (row: { keeperName: string; askId: string }) => `${row.keeperName}/${row.askId}`

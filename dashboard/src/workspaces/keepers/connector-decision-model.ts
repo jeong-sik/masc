@@ -1,5 +1,6 @@
+import type { GateTimeline } from '../../api/dashboard-gate'
 import type { KeeperToolApprovalRow } from '../../api/keeper-tool-approvals'
-import type { DashboardGateResponse, KeeperApprovalQueueItem, KeeperResolvedApprovalItem } from '../../types/gate'
+import type { KeeperApprovalQueueItem, KeeperResolvedApprovalItem } from '../../types/gate'
 import { isSecretJsonValue } from '../../components/primitives/structured-payload'
 import { isNonBlank, isRecord } from '../../lib/type-guards'
 import type { InputRequest } from './connector-input'
@@ -15,7 +16,7 @@ export type Decision =
   | { readonly kind: 'approval'; readonly item: KeeperToolApprovalRow }
   | { readonly kind: 'settled'; readonly askedAt: number; readonly result: Settlement }
   | { readonly kind: 'gate'; readonly item: KeeperApprovalQueueItem; readonly inputSource: string | null
-    readonly originalInput: string | null; readonly identity?: IdentityOperation }
+    readonly identity?: IdentityOperation }
   | { readonly kind: 'resolved'; readonly item: KeeperResolvedApprovalItem; readonly identity?: IdentityOperation }
 
 export const decisionStates = {
@@ -50,7 +51,7 @@ const connections = {
 
 function row(source: DecisionSource, decision: Decision, keeper: string, requestId: string,
   ts: number | null, operation: string, outcome: TimelineDecision['outcome'],
-  work: { task: unknown; goal: unknown } | null, keywords: readonly (string | null | undefined)[] = []): TimelineDecision {
+  work: { task?: string | null; goal?: string | null } | null, keywords: readonly (string | null | undefined)[] = []): TimelineDecision {
   const date = ts !== null && ts > 0 ? new Date(ts * 1000) : null
   const instant = date && Number.isFinite(date.getTime()) ? date : null
   const connection = connections[source]
@@ -172,18 +173,6 @@ function gateOutcome(item: KeeperApprovalQueueItem): TimelineDecision['outcome']
   }
 }
 
-// The ordinary Gate decoder trims optional strings and collapses malformed
-// IDs to null. Pair accepted rows with the original IDs by wire position.
-function acceptedRows(raw: unknown, violations: readonly { index: number }[] = []): unknown[] {
-  const skipped = new Set(violations.map(v => v.index))
-  return Array.isArray(raw) ? raw.filter((_, i) => !skipped.has(i)) : []
-}
-const gateWork = (raw: unknown, violations?: readonly { index: number }[]) => acceptedRows(raw, violations)
-  .map(item => isRecord(item) ? { task: item.task_id, goal: item.goal_id } : null)
-const gateOriginals = (raw: unknown, violations?: readonly { index: number }[]) =>
-  acceptedRows(raw, violations)
-    .map(item => isRecord(item) && typeof item.original_input === 'string' ? item.original_input : null)
-
 // Only the scoped Gate endpoint projects these labels. Do not extract
 // identities from a truncated preview, a nested argument or the prompt.
 function identityOperations(raw: unknown) {
@@ -206,38 +195,33 @@ function identityOperations(raw: unknown) {
   }
 }
 
-export function gatePage(data: DashboardGateResponse, readers: ReadonlySet<string>, raw: Record<string, unknown>): DecisionPage {
+export function gatePage({ queue, resolved, rowsLeftOut }: GateTimeline, readers: ReadonlySet<string>,
+  operations: unknown): DecisionPage {
   const problems: string[] = []
   const rows: TimelineDecision[] = []
-  const identity = identityOperations(raw.identity_operations)
-  if (!data.approval_queue || data.approval_queue_state.state !== 'ready') problems.push('승인 대기열 확인 불가')
-  else {
-    const work = gateWork(raw.approval_queue, data.approval_queue_violations)
-    const originals = gateOriginals(raw.approval_queue, data.approval_queue_violations)
-    for (const [i, item] of data.approval_queue.entries()) {
-      if (!readers.has(item.keeper_name)) continue
-      // readGatePayload replaces the preview and the original with their full
-      // tokens when supplied. A row without an input still shows its status.
-      const inputSource = item.input === undefined ? null : item.input_preview ?? null
-      const ts = item.requested_at ? Date.parse(item.requested_at) / 1000 : null
-      rows.push(row('gate', { kind: 'gate', item, inputSource, originalInput: originals[i] ?? null, identity: identity(item) }, item.keeper_name, item.id, ts,
-        item.tool_name, gateOutcome(item), work[i] ?? null, ['승인 요청']))
-    }
+  const identity = identityOperations(operations)
+  if (!queue) problems.push('승인 대기열 확인 불가')
+  for (const item of queue ?? []) {
+    if (!readers.has(item.keeper_name)) continue
+    // readGatePayload replaces the preview and the original with their full
+    // tokens when supplied. A row without an input still shows its status.
+    const inputSource = item.input === undefined ? null : item.input_preview ?? null
+    const ts = item.requested_at ? Date.parse(item.requested_at) / 1000 : null
+    rows.push(row('gate', { kind: 'gate', item, inputSource, identity: identity(item) }, item.keeper_name, item.id, ts,
+      item.tool_name, gateOutcome(item), { task: item.task_id, goal: item.goal_id }, ['승인 요청']))
   }
-  if (!data.recent_resolved) problems.push('최근 결정 확인 불가')
-  const history = gateWork(raw.recent_resolved, data.recent_resolved_violations)
-  for (const [i, item] of (data.recent_resolved ?? []).entries()) {
+  if (!resolved) problems.push('최근 결정 확인 불가')
+  for (const item of resolved?.rows ?? []) {
     if (!readers.has(item.keeper_name)) continue
     rows.push(row('gate', { kind: 'resolved', item, identity: identity(item) }, item.keeper_name, item.id,
       Date.parse(item.resolved_at) / 1000, item.tool_name, item.decision === 'approve' ? 'approved' : 'rejected',
-      history[i] ?? null, [item.actor, item.decision_reason, item.decision_source]))
+      { task: item.task_id, goal: item.goal_id }, [item.actor, item.decision_reason, item.decision_source]))
   }
-  const page = data.recent_resolved_page
-  if (data.approval_queue_violations?.length || data.recent_resolved_violations?.length) problems.push('일부 기록 형식 오류')
+  if (rowsLeftOut) problems.push('일부 기록 형식 오류')
   const result = decisionPage(rows)
   if (result.issue) problems.push(result.issue)
   return {
     rows: result.rows, issue: problems.length ? problems.join(' · ') : undefined,
-    coverage: page ? `Gate 결정 · 최근 ${page.window_minutes}분${page.scan_exhausted || page.truncated ? ' 중 일부' : ''}` : undefined,
+    coverage: resolved ? `Gate 결정 · 최근 ${resolved.windowMinutes}분${resolved.partial ? ' 중 일부' : ''}` : undefined,
   }
 }

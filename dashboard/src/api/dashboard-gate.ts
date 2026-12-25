@@ -1,8 +1,8 @@
 // MASC Dashboard — Gate / HITL transport and normalization boundary.
 
 import { ApiRequestError, post } from './core'
-import { asBoolean, asInt, asNonEmptyString, asString } from '../lib/json-coerce'
-import { isRecord } from '../lib/type-guards'
+import { asInt, asString } from '../lib/json-coerce'
+import { isCount, isNonBlank, isRecord } from '../lib/type-guards'
 import {
   asNullableIsoTimestamp,
   normalizeKeeperApprovalQueueItem,
@@ -11,114 +11,14 @@ import {
 } from './board'
 import { normalizeKeeperResolvedApprovalDecision } from '../lib/keeper-approval-decision'
 import { normalizeKeeperApprovalAuditReceipt } from '../lib/keeper-approval-audit'
-import { decodeKeeperApprovalQueueState } from '../lib/gate-observation-state'
-export { decodeKeeperApprovalQueueState }
 import type {
-  KeeperApprovalRule,
-  DashboardGateResponse,
   KeeperApprovalQueueItem,
-  KeeperApprovalQueueRowViolation,
-  KeeperResolvedApprovalRowViolation,
   KeeperResolvedApprovalItem,
-  KeeperResolvedApprovalPage,
-  KeeperResolvedApprovalState,
-  KeeperApprovalQueueState,
-  KeeperApprovalRulesState,
   KeeperAutoJudgeRearmExpectation,
   GateDecisionSource,
-  GateJudgeLane,
   GateMode,
-  GateModeStatus,
   KeeperApprovalAuditReceipt,
 } from '../types'
-
-function gateSnapshotProtocolDrift(detail: string): never {
-  throw new ApiRequestError({
-    method: 'GET',
-    path: '/graphql',
-    detail: `invalid Dashboard Gate response: ${detail}`,
-    errorCode: 'protocol_drift',
-  })
-}
-
-function normalizeApprovalQueueState(raw: unknown): KeeperApprovalQueueState {
-  const state = decodeKeeperApprovalQueueState(raw)
-  if (state) return state
-  return gateSnapshotProtocolDrift('approval_queue_state is not a current closed variant')
-}
-
-function normalizeKeeperApprovalRule(raw: unknown): KeeperApprovalRule | null {
-  if (!isRecord(raw)) return null
-  const keys = Object.keys(raw).sort()
-  const expectedKeys = [
-    'created_at',
-    'created_by',
-    'expires_at',
-    'id',
-    'keeper_name',
-    'request_fingerprint',
-    'source_approval_id',
-    'tool_name',
-  ]
-  if (keys.length !== expectedKeys.length || keys.some((key, index) => key !== expectedKeys[index])) {
-    return null
-  }
-  const id = typeof raw.id === 'string' ? raw.id.trim() : ''
-  const keeperName = typeof raw.keeper_name === 'string' ? raw.keeper_name.trim() : ''
-  const toolName = typeof raw.tool_name === 'string' ? raw.tool_name.trim() : ''
-  const requestFingerprint = typeof raw.request_fingerprint === 'string'
-    ? raw.request_fingerprint
-    : ''
-  const createdAt = typeof raw.created_at === 'number' ? raw.created_at : Number.NaN
-  const createdBy = typeof raw.created_by === 'string' && raw.created_by.trim() !== ''
-    ? raw.created_by
-    : undefined
-  const sourceApprovalId =
-    typeof raw.source_approval_id === 'string' && raw.source_approval_id.trim() !== ''
-      ? raw.source_approval_id
-      : undefined
-  const expiresAt = raw.expires_at === null
-    ? null
-    : typeof raw.expires_at === 'number' && Number.isFinite(raw.expires_at)
-      ? raw.expires_at
-      : undefined
-  if (
-    !id
-    || !keeperName
-    || !toolName
-    || !/^[a-f0-9]{64}$/.test(requestFingerprint)
-    || !Number.isFinite(createdAt)
-    || createdAt < 0
-    || createdBy === undefined
-    || sourceApprovalId === undefined
-    || expiresAt === undefined
-    || (expiresAt !== null && expiresAt <= createdAt)
-  ) return null
-  return {
-    id,
-    keeper_name: keeperName,
-    tool_name: toolName,
-    request_fingerprint: requestFingerprint,
-    created_at: createdAt,
-    created_by: createdBy,
-    source_approval_id: sourceApprovalId,
-    expires_at: expiresAt,
-  }
-}
-
-function normalizeApprovalRulesState(raw: unknown): KeeperApprovalRulesState {
-  if (!isRecord(raw)) return gateSnapshotProtocolDrift('approval_rules_state is not an object')
-  if (raw.state === 'ready' && Object.keys(raw).length === 1) return { state: 'ready' }
-  if (
-    raw.state === 'unavailable'
-    && typeof raw.error === 'string'
-    && raw.error.trim() !== ''
-    && Object.keys(raw).length === 2
-  ) {
-    return { state: 'unavailable', error: raw.error }
-  }
-  return gateSnapshotProtocolDrift('approval_rules_state is not a current closed variant')
-}
 
 /** Every Gate mode the server names (`Keeper_gate_mode.t`), in the order a
  *  screen lists them. */
@@ -133,88 +33,6 @@ function hasExactKeys(raw: Record<string, unknown>, expected: string[]): boolean
   const sortedExpected = [...expected].sort()
   return keys.length === sortedExpected.length
     && keys.every((key, index) => key === sortedExpected[index])
-}
-
-function normalizeGateMode(label: string, raw: unknown): GateModeStatus {
-  if (!isRecord(raw)) return gateSnapshotProtocolDrift(`${label} is not an object`)
-  const mode = normalizeGateModeValue(raw.mode)
-  if (!mode || typeof raw.configured !== 'boolean') {
-    return gateSnapshotProtocolDrift(`${label} has an invalid mode or configured flag`)
-  }
-  if (raw.state === 'ready' && hasExactKeys(raw, ['mode', 'configured', 'state'])) {
-    return { mode, configured: raw.configured, state: 'ready' }
-  }
-  if (
-    mode === 'auto_judge'
-    && raw.state === 'unavailable'
-    && typeof raw.read_error === 'string'
-    && raw.read_error.trim() !== ''
-    && hasExactKeys(raw, ['mode', 'configured', 'state', 'read_error'])
-  ) {
-    return { mode, configured: raw.configured, state: 'unavailable', read_error: raw.read_error }
-  }
-  if (
-    mode === 'manual'
-    && raw.configured === true
-    && raw.state === 'invalid'
-    && typeof raw.read_error === 'string'
-    && raw.read_error.trim() !== ''
-    && hasExactKeys(raw, ['mode', 'configured', 'state', 'read_error'])
-  ) {
-    return { mode, configured: true, state: 'invalid', read_error: raw.read_error }
-  }
-  return gateSnapshotProtocolDrift(`${label} is not a current closed variant`)
-}
-
-export type GateJudgeLaneDecode =
-  | { ok: true; lane: GateJudgeLane }
-  | { ok: false; detail: string }
-
-/** Decode `hitl.judge_lane` without throwing; `detail` names the broken part. */
-export function decodeGateJudgeLane(raw: unknown): GateJudgeLaneDecode {
-  if (!isRecord(raw)) return { ok: false, detail: 'hitl.judge_lane is not an object' }
-  const laneId = asString(raw.lane_id, '').trim()
-  if (!laneId) return { ok: false, detail: 'hitl.judge_lane.lane_id is invalid' }
-  if (
-    raw.status === 'available'
-    && Array.isArray(raw.slots)
-    && hasExactKeys(raw, ['status', 'lane_id', 'slots'])
-  ) {
-    const slots = raw.slots.filter(
-      (slot): slot is string => typeof slot === 'string' && slot.trim() !== '',
-    )
-    if (slots.length === 0 || slots.length !== raw.slots.length) {
-      return { ok: false, detail: 'hitl.judge_lane.slots is invalid' }
-    }
-    return { ok: true, lane: { status: 'available', lane_id: laneId, slots } }
-  }
-  if (raw.status === 'unavailable' && hasExactKeys(raw, ['status', 'lane_id', 'reason'])) {
-    const reason = asString(raw.reason, '').trim()
-    if (reason) return { ok: true, lane: { status: 'unavailable', lane_id: laneId, reason } }
-  }
-  return { ok: false, detail: 'hitl.judge_lane is not a current closed variant' }
-}
-
-function normalizeGateJudgeLane(raw: unknown): GateJudgeLane {
-  const decoded = decodeGateJudgeLane(raw)
-  return decoded.ok ? decoded.lane : gateSnapshotProtocolDrift(decoded.detail)
-}
-
-function normalizeHitlStatus(raw: unknown): DashboardGateResponse['hitl'] {
-  if (
-    !isRecord(raw)
-    || !hasExactKeys(raw, ['gate_mode', 'external_gate_mode', 'judge_lane'])
-  ) {
-    return gateSnapshotProtocolDrift('hitl is not the current exact object')
-  }
-  return {
-    gate_mode: normalizeGateMode('hitl.gate_mode', raw.gate_mode),
-    external_gate_mode: normalizeGateMode(
-      'hitl.external_gate_mode',
-      raw.external_gate_mode,
-    ),
-    judge_lane: normalizeGateJudgeLane(raw.judge_lane),
-  }
 }
 
 export function normalizeGateDecisionSource(raw: unknown): GateDecisionSource | null {
@@ -243,8 +61,8 @@ function normalizeKeeperResolvedApprovalItem(raw: unknown): KeeperResolvedApprov
       : undefined
   const resolvedAt = asNullableIsoTimestamp(raw.resolved_at)
   const turnId = raw.turn_id === null ? null : asInt(raw.turn_id)
-  const taskId = raw.task_id === null ? null : asNonEmptyString(raw.task_id)
-  const goalId = raw.goal_id === null ? null : asNonEmptyString(raw.goal_id)
+  const taskId = raw.task_id === null || isNonBlank(raw.task_id) ? raw.task_id : undefined
+  const goalId = raw.goal_id === null || isNonBlank(raw.goal_id) ? raw.goal_id : undefined
   const actor = raw.actor === null
     ? null
     : typeof raw.actor === 'string' && raw.actor.trim() !== ''
@@ -265,8 +83,8 @@ function normalizeKeeperResolvedApprovalItem(raw: unknown): KeeperResolvedApprov
     || (decision === 'reject' && decisionReason === null)
     || resolvedAt === null
     || (turnId !== null && (turnId === undefined || turnId < 0))
-    || (taskId !== null && !taskId)
-    || (goalId !== null && !goalId)
+    || taskId === undefined
+    || goalId === undefined
     || actor === undefined
     || !decisionSource
     || summaryStatus === null
@@ -290,155 +108,42 @@ function normalizeKeeperResolvedApprovalItem(raw: unknown): KeeperResolvedApprov
   }
 }
 
-/** Decode the exact page bounds that make resolved-history completeness explicit. */
-function normalizeKeeperResolvedApprovalPage(
-  raw: unknown,
-): KeeperResolvedApprovalPage | null {
-  if (!isRecord(raw)) return null
-  const returned = asInt(raw.returned)
-  const matched = asInt(raw.matched)
-  const limit = asInt(raw.limit)
-  const windowMinutes = asInt(raw.window_minutes)
-  const truncated = asBoolean(raw.truncated)
-  const scanExhausted = asBoolean(raw.scan_exhausted)
-  if (
-    returned === undefined
-    || matched === undefined
-    || limit === undefined
-    || windowMinutes === undefined
-    || truncated === undefined
-    || scanExhausted === undefined
-  ) {
-    return null
-  }
-  if (returned < 0 || matched < 0 || limit < 0 || windowMinutes <= 0) return null
-  return {
-    returned,
-    matched,
-    limit,
-    window_minutes: windowMinutes,
-    truncated,
-    scan_exhausted: scanExhausted,
-  }
+/** What the connector timeline shows of the Gate. */
+export interface GateTimeline {
+  /** The requests that wait. Null when the server could not read them. */
+  readonly queue: readonly KeeperApprovalQueueItem[] | null
+  /** The decisions of the last `windowMinutes`. `partial`: a cap on rows came
+   *  first, so older ones in that time are missing. Null when the server could
+   *  not read them. */
+  readonly resolved: {
+    readonly rows: readonly KeeperResolvedApprovalItem[]
+    readonly windowMinutes: number
+    readonly partial: boolean
+  } | null
+  /** A row that cannot be read is in neither list. It must not hide the others
+   *  (#26094, #31695). */
+  readonly rowsLeftOut: boolean
 }
 
-function normalizeKeeperResolvedApprovalState(raw: unknown): KeeperResolvedApprovalState {
-  if (!isRecord(raw)) return gateSnapshotProtocolDrift('recent_resolved_state is not an object')
-  if (raw.state === 'ready' && hasExactKeys(raw, ['state'])) return { state: 'ready' }
-  if (
-    raw.state === 'unavailable'
-    && raw.stage === 'list_recent_resolved'
-    && typeof raw.error === 'string'
-    && raw.error.trim() !== ''
-    && hasExactKeys(raw, ['state', 'stage', 'error'])
-  ) {
-    return { state: 'unavailable', stage: raw.stage, error: raw.error.trim() }
+export function decodeGateTimeline(raw: Record<string, unknown>): GateTimeline {
+  let rowsLeftOut = false
+  const accept = <Row>(rows: readonly unknown[], decode: (row: unknown) => Row | null) => {
+    const accepted = rows.map(decode).filter(row => row !== null)
+    if (accepted.length < rows.length) rowsLeftOut = true
+    return accepted
   }
-  return gateSnapshotProtocolDrift('recent_resolved_state is not a current closed variant')
-}
-
-export function normalizeDashboardGate(raw: unknown): DashboardGateResponse {
-  if (!isRecord(raw)) return gateSnapshotProtocolDrift('snapshot is not an object')
-  const approvalQueueState = normalizeApprovalQueueState(raw.approval_queue_state)
-  let approvalQueue: KeeperApprovalQueueItem[] | null
-  const approvalQueueViolations: KeeperApprovalQueueRowViolation[] = []
-  const recentResolvedViolations: KeeperResolvedApprovalRowViolation[] = []
-  if (approvalQueueState.state === 'unavailable') {
-    if (raw.approval_queue !== null) {
-      return gateSnapshotProtocolDrift('unavailable approval_queue must be null')
-    }
-    approvalQueue = null
-  } else {
-    if (!Array.isArray(raw.approval_queue)) {
-      return gateSnapshotProtocolDrift('ready approval_queue must be an array')
-    }
-    // Preserve the exact valid rows and expose every invalid row as a typed
-    // violation with the identity fields that can be decoded safely.
-    const accepted: KeeperApprovalQueueItem[] = []
-    raw.approval_queue.forEach((item, index) => {
-      const normalized = normalizeKeeperApprovalQueueItem(item)
-      if (normalized !== null) {
-        accepted.push(normalized)
-        return
-      }
-      const record = isRecord(item) ? item : undefined
-      approvalQueueViolations.push({
-        index,
-        id: record ? asNonEmptyString(record.id) : null,
-        keeper_name: record ? asNonEmptyString(record.keeper_name) : null,
-        tool_name: record ? asNonEmptyString(record.tool_name) : null,
-      })
-    })
-    approvalQueue = accepted
+  const { approval_queue: waiting, recent_resolved: decided, recent_resolved_page: page } = raw
+  if (waiting !== null && !Array.isArray(waiting)) throw new Error('Malformed Gate queue')
+  const queue = waiting && accept(waiting, normalizeKeeperApprovalQueueItem)
+  if (decided === null && page === null) return { queue, resolved: null, rowsLeftOut }
+  if (!Array.isArray(decided) || !isRecord(page) || !isCount(page.window_minutes)
+    || typeof page.truncated !== 'boolean' || typeof page.scan_exhausted !== 'boolean') {
+    throw new Error('Malformed Gate history')
   }
-  const recentResolvedState = normalizeKeeperResolvedApprovalState(raw.recent_resolved_state)
-  let recentResolved: KeeperResolvedApprovalItem[] | null
-  let recentResolvedPage: KeeperResolvedApprovalPage | null
-  if (recentResolvedState.state === 'unavailable') {
-    if (raw.recent_resolved !== null || raw.recent_resolved_page !== null) {
-      return gateSnapshotProtocolDrift('unavailable resolved history must use null rows and page')
-    }
-    recentResolved = null
-    recentResolvedPage = null
-  } else {
-    if (!Array.isArray(raw.recent_resolved)) {
-      return gateSnapshotProtocolDrift('ready recent_resolved must be an array')
-    }
-    // Preserve the exact valid rows and expose every invalid row as a typed
-    // violation, the way approval_queue already does (#26094).  One
-    // undecodable history row must not blind the operator to the open-Gate
-    // count (#31695).
-    const accepted: KeeperResolvedApprovalItem[] = []
-    const sentRowCount = raw.recent_resolved.length
-    raw.recent_resolved.forEach((item, index) => {
-      const normalized = normalizeKeeperResolvedApprovalItem(item)
-      if (normalized !== null) {
-        accepted.push(normalized)
-        return
-      }
-      const record = isRecord(item) ? item : undefined
-      recentResolvedViolations.push({
-        index,
-        id: record ? asNonEmptyString(record.id) : null,
-        keeper_name: record ? asNonEmptyString(record.keeper_name) : null,
-        tool_name: record ? asNonEmptyString(record.tool_name) : null,
-      })
-    })
-    recentResolved = accepted
-    recentResolvedPage = normalizeKeeperResolvedApprovalPage(raw.recent_resolved_page)
-    if (recentResolvedPage === null) {
-      return gateSnapshotProtocolDrift('ready recent_resolved_page is invalid')
-    }
-    // [returned] is the server's count of rows it emitted, so it is compared
-    // against what arrived — not against what this client could decode.
-    if (recentResolvedPage.returned !== sentRowCount) {
-      return gateSnapshotProtocolDrift('recent_resolved_page.returned does not match row count')
-    }
-  }
-  const approvalRulesState = normalizeApprovalRulesState(raw.approval_rules_state)
-  if (!Array.isArray(raw.approval_rules)) {
-    return gateSnapshotProtocolDrift('approval_rules must be an array')
-  }
-  const approvalRules = raw.approval_rules.map(item => normalizeKeeperApprovalRule(item))
-  if (approvalRules.some(rule => rule === null)) {
-    return gateSnapshotProtocolDrift('approval_rules contains an invalid rule')
-  }
-  if (approvalRulesState.state === 'unavailable' && approvalRules.length !== 0) {
-    return gateSnapshotProtocolDrift('unavailable approval_rules must be empty')
-  }
+  const rows = accept(decided, normalizeKeeperResolvedApprovalItem)
   return {
-    generated_at: asNullableIsoTimestamp(raw.generated_at) ?? undefined,
-    note: typeof raw.note === 'string' && raw.note.trim() !== '' ? raw.note.trim() : undefined,
-    approval_queue: approvalQueue,
-    approval_queue_state: approvalQueueState,
-    approval_queue_violations: approvalQueueViolations,
-    recent_resolved_violations: recentResolvedViolations,
-    recent_resolved: recentResolved,
-    recent_resolved_page: recentResolvedPage,
-    recent_resolved_state: recentResolvedState,
-    approval_rules: approvalRules as KeeperApprovalRule[],
-    approval_rules_state: approvalRulesState,
-    hitl: normalizeHitlStatus(raw.hitl),
+    queue, rowsLeftOut,
+    resolved: { rows, windowMinutes: page.window_minutes, partial: page.truncated || page.scan_exhausted },
   }
 }
 

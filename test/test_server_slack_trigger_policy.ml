@@ -3,12 +3,11 @@
    the same precedence and failure posture as the Discord sibling
    ([test_server_discord_trigger_policy]).
 
-   These assertions pin the contract on both configured planes: env wins over
-   TOML, a blank/unset env falls through to TOML, a missing file/key yields the
-   default, and an unparseable value on *either* plane is a typed load error.
-   Neither plane may quietly resolve to a policy the operator did not write —
-   the default is [Mention_or_thread], which is wider than [Mention_only], so a
-   silent fallback would broaden the trigger surface on a typo. *)
+   These assertions pin the contract: a missing file or key and a blank value
+   yield the default, and an unparseable value is a typed load error. It never
+   quietly resolves to a policy the operator did not write — the default is
+   [Mention_or_thread], which is wider than [Mention_only], so a silent
+   fallback would broaden the trigger surface on a typo. *)
 
 let () =
   Alcotest.run "server_slack_trigger_policy"

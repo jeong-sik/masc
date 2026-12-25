@@ -62,6 +62,10 @@ def main():
         config = base / '.masc/config'
         config.mkdir(parents=True)
         shutil.copyfile(fixtures / 'runtime.toml', config / 'runtime.toml')
+        # Zero refill makes the burst assertions independent of machine speed.
+        with (config / 'runtime.toml').open('a') as runtime_toml:
+            runtime_toml.write('\n[transport]\nrate_limit_per_sec = 0.0\nrate_burst = 100\n'
+                               'agent_rate_limit_per_sec = 0.0\nagent_rate_burst = 4\n')
         assets = root / 'assets/dashboard/assets'
         assets.mkdir(parents=True)
         (assets / 'fixture.js').write_text('/* quota observation fixture */\n')
@@ -72,10 +76,7 @@ def main():
         env = {key: value for key, value in os.environ.items() if key in ('PATH', 'TMPDIR', 'LANG', 'LC_ALL', 'USER', 'SHELL')}
         env.update(HOME=str(home), XDG_CONFIG_HOME=str(xdg),
                    MASC_ASSETS_DIR=str(root / 'assets'),
-                   MASC_KEEPER_AUTONOMOUS_ENABLED='false', MASC_AGENT_RATE_LIMIT='0', MASC_AGENT_RATE_BURST='4',
-                   MASC_RATE_LIMIT='0', MASC_RATE_BURST='100')
-        # Zero refill makes the burst assertions independent of machine speed.
-        # These are isolated fixture settings, not changed product defaults.
+                   MASC_KEEPER_AUTONOMOUS_ENABLED='false')
         opener = build_opener(ProxyHandler({}))
         observations = []
         session_state = {'key': None, 'cookie': None, 'csrf': None}

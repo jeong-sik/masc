@@ -349,7 +349,7 @@ let all =
       ~consumers:[ "Keeper_unified_prompt" ]
       ~category:Lifecycle
       "User message an autonomous turn is woken with, before any keeper override"
-  ; shipped_setting
+  ; shipped_file_setting
       ~range:(int_range ~min:1 ())
       ~effective:(Reader (fun () -> display_int (Env_config_keeper.KeeperKeepalive.interval_sec ())))
       ~applies:On_save
@@ -812,7 +812,7 @@ let all =
               display_float_option
                 (Env_config_keeper.KeeperKeepalive.body_timeout_sec_override ())))
       ~env_name:Env_config_keeper.KeeperKeepalive.body_timeout_env_key
-      ~exposure:(Toml_and_env Env_config_keeper.KeeperKeepalive.body_timeout_toml_key)
+      ~exposure:(Toml_only Env_config_keeper.KeeperKeepalive.body_timeout_toml_key)
       ~value_kind:(Float Number_unit.Seconds)
       ~default:unset_display
       ~consumers:[ "Keeper_runtime_resolved"; "Runtime_agent_context sync body reader" ]
@@ -1291,7 +1291,7 @@ let all =
         (Reader
            (fun () -> display_string_option (Env_config_runtime.Transport.tls_cert_file ())))
       ~env_name:"MASC_TLS_CERT_FILE"
-      ~exposure:(Toml_and_env "transport.tls_cert_file")
+      ~exposure:(Toml_only "transport.tls_cert_file")
       ~value_kind:String
       ~default:unset_display
       ~consumers:["Server_tls_material"]
@@ -1302,12 +1302,12 @@ let all =
         (Reader
            (fun () -> display_string_option (Env_config_runtime.Transport.tls_key_file ())))
       ~env_name:"MASC_TLS_KEY_FILE"
-      ~exposure:(Toml_and_env "transport.tls_key_file")
+      ~exposure:(Toml_only "transport.tls_key_file")
       ~value_kind:String
       ~default:unset_display
       ~consumers:["Server_tls_material"]
       ~category:Transport
-      "PEM private key for MASC_TLS_CERT_FILE; set both or neither"
+      "PEM private key for transport.tls_cert_file; set both or neither"
   ; (* The address people open is a property of the workspace: two servers
        started from one shell on two base paths have two addresses, and one
        exported variable can name only one of them. The file of each base path
@@ -1374,7 +1374,7 @@ let all =
         [ "Server_bootstrap_http.resolve_host"; "Server_keeper_oauth loopback redirect" ]
       ~category:Transport
       "Address the HTTP server binds when --host is not given"
-  ; shipped_setting
+  ; shipped_file_setting
       ~range:(float_range ~min:0.0 ())
       ~effective:
         (Reader (fun () -> display_file_float (Env_config_runtime.Rate_bucket.rate ())))
@@ -1384,7 +1384,7 @@ let all =
       ~consumers:[ "Rate_limit.create_of_config" ]
       ~category:Transport
       "Requests per second one client address may send"
-  ; shipped_setting
+  ; shipped_file_setting
       ~range:(int_range ~min:0 ())
       ~effective:(Reader (fun () -> display_int (Env_config_runtime.Rate_bucket.burst ())))
       ~env_name:Env_config_runtime.Rate_bucket.burst_env
@@ -1393,7 +1393,7 @@ let all =
       ~consumers:[ "Rate_limit.create_of_config" ]
       ~category:Transport
       "Burst capacity of one client address's bucket"
-  ; shipped_setting
+  ; shipped_file_setting
       ~range:(float_range ~min:0.0 ())
       ~effective:
         (Reader (fun () -> display_file_float (Env_config_runtime.Rate_bucket.agent_rate ())))
@@ -1403,7 +1403,7 @@ let all =
       ~consumers:[ "Rate_limit.create_agent_of_config" ]
       ~category:Transport
       "Requests per second one resolved agent or token may send"
-  ; shipped_setting
+  ; shipped_file_setting
       ~range:(int_range ~min:0 ())
       ~effective:
         (Reader (fun () -> display_int (Env_config_runtime.Rate_bucket.agent_burst ())))
@@ -1615,7 +1615,7 @@ let all =
       ~consumers:[ "Mcp_server_eio_tool_profile.page_items_with_cursor" ]
       ~category:Transport
       "Items one MCP list page holds: tools, resources, resource templates, prompts"
-  ; shipped_setting
+  ; shipped_file_setting
       ~effective:
         (Reader
            (fun () ->
@@ -1627,7 +1627,7 @@ let all =
       ~consumers:[ "Env_config_runtime.Sse_connect_guard"; "Server_mcp_transport_http_conn" ]
       ~category:Transport
       "SSE reconnects admitted inside one window; <= 0 disables the window limit"
-  ; shipped_setting
+  ; shipped_file_setting
       ~range:(float_range ())
       ~effective:
         (Reader
@@ -1642,7 +1642,7 @@ let all =
       ~consumers:[ "Env_config_runtime.Sse_connect_guard"; "Server_mcp_transport_http_conn" ]
       ~category:Transport
       "Minimum interval between SSE reconnects for one session; <= 0 disables the cooldown"
-  ; shipped_setting
+  ; shipped_file_setting
       ~range:(float_range ())
       ~effective:
         (Reader
@@ -1655,7 +1655,7 @@ let all =
       ~consumers:[ "Env_config_runtime.Sse_connect_guard"; "Server_mcp_transport_http_conn" ]
       ~category:Transport
       "Sliding window over which SSE reconnects are counted; <= 0 disables the window limit"
-  ; shipped_setting
+  ; shipped_file_setting
       ~range:(int_range ~min:Env_config_runtime.Transport.tcp_listen_backlog_min ())
       ~effective:(Reader (fun () -> display_int (Env_config_runtime.Transport.tcp_listen_backlog ())))
       ~env_name:(Env_setting.Int_knob.env_name Env_setting.Int_knob.Tcp_listen_backlog)
@@ -1664,7 +1664,7 @@ let all =
       ~consumers:[ "Env_config_runtime.Transport"; "Http_server_eio.make_config" ]
       ~category:Transport
       "TCP listen backlog, at least 1"
-  ; shipped_setting
+  ; shipped_file_setting
       ~range:(int_range ~min:1 ())
       ~effective:
         (Reader
@@ -1854,7 +1854,7 @@ let all =
       ~consumers:[ "Board_core_persist.maybe_sweep" ]
       ~category:Board
       "Seconds between board persistence flushes"
-  ; shipped_setting
+  ; shipped_file_setting
       ~range:(int_range ~min:Env_config_runtime.Board.flusher_inbox_min_capacity ())
       ~effective:
         (Reader

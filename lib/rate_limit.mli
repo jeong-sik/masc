@@ -3,9 +3,7 @@
     Provides token bucket rate limiting per client/agent.
 
     The numbers come from runtime.toml [transport] through
-    [Env_config.Rate_bucket] and [Env_config.RateLimit]. MASC_RATE_LIMIT,
-    MASC_RATE_BURST, MASC_AGENT_RATE_LIMIT and MASC_AGENT_RATE_BURST in the
-    environment come before the file.
+    [Env_config.Rate_bucket] and [Env_config.RateLimit].
 
     @since 0.4.0 *)
 

@@ -10,14 +10,6 @@ let default_str = ps (Server_slack_trigger_policy.default_trigger_policy ())
 
 let load_error_to_string error = Server_slack_trigger_policy.trigger_policy_load_error_to_string error
 
-let test_with_env_restores_unset () =
-  let key = "MASC_TEST_WITH_ENV_RESTORE_PROBE" in
-  unsetenv key;
-  with_env key "all" (fun () ->
-    check (option string) "set inside scope" (Some "all") (Sys.getenv_opt key));
-  check (option string) "restored unset" None (Sys.getenv_opt key)
-;;
-
 (* -- resolved_trigger_policy: runtime.toml > default -- *)
 
 (* [base_path]'s runtime.toml, in the config root of that workspace. *)
@@ -258,9 +250,8 @@ let test_start_without_token_preserves_policy_error () =
 ;;
 
 let suites =
-  [ ( "resolved_trigger_policy (env > TOML > default)"
-    , [ test_case "with_env restores unset" `Quick test_with_env_restores_unset
-      ; test_case "valid values resolve through strict grammar" `Quick
+  [ ( "resolved_trigger_policy (runtime.toml > default)"
+    , [ test_case "valid values resolve through strict grammar" `Quick
             test_valid_values_parse_through
       ; test_case "invalid value => load error (no silent default)" `Quick
             test_invalid_value_is_load_error

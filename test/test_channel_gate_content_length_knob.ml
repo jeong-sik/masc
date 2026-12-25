@@ -1,22 +1,16 @@
-(** [MASC_CHANNEL_GATE_MAX_CONTENT_LENGTH] has to reach the ceiling it names.
+(** [transport.channel_gate_max_content_bytes] has to reach the ceiling it
+    names.
 
     [Env_config_snapshot] and [Channel_gate]'s signature expose the same
     setting, so the implementation must read the configured value rather than
-    a second literal ceiling.
-
-    [Env_config_core.raw_value_opt] goes to [Unix.getenv] on every call with no
-    memo, so [putenv] here is observed by the next read. *)
+    a second literal ceiling. *)
 
 open Alcotest
 
 let with_knob value f =
-  let restore =
-    match Sys.getenv_opt "MASC_CHANNEL_GATE_MAX_CONTENT_LENGTH" with
-    | Some previous -> fun () -> Unix.putenv "MASC_CHANNEL_GATE_MAX_CONTENT_LENGTH" previous
-    | None -> fun () -> Unix.putenv "MASC_CHANNEL_GATE_MAX_CONTENT_LENGTH" ""
-  in
-  Unix.putenv "MASC_CHANNEL_GATE_MAX_CONTENT_LENGTH" value;
-  Fun.protect ~finally:restore f
+  Masc_test_deps.with_file_owned_values
+    [ Env_setting.Int_knob.(env_name Channel_gate_max_content_bytes), value ]
+    f
 ;;
 
 let test_default_when_unset () =

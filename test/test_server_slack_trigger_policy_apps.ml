@@ -839,7 +839,10 @@ let test_a_dropped_mention_still_joins_its_thread () =
       ; parent_user_id = None; mentioned_user_ids = [ "UBOT" ]; mentions_bot = true
       ; bot_id = None; files = []; conversation = None; team_id = None; sender_team_id = None
       ; context_entities = [] } in
-  (match with_env "MASC_CHANNEL_GATE_MAX_CONTENT_LENGTH" "32" (fun () -> mention long_mention) with
+  (match
+     Masc_test_deps.with_saved_value "MASC_CHANNEL_GATE_MAX_CONTENT_LENGTH" "32" (fun () ->
+       mention long_mention)
+   with
    | Ok (Gw.Intentionally_ignored Gw.Oversized_message) -> ()
    | Ok _ | Error _ -> fail "a mention over the limit is dropped");
   check int "the dropped mention started no turn" 0 !dispatched;

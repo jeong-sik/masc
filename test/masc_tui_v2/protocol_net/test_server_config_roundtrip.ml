@@ -385,7 +385,7 @@ let test_runtime_fields_report_their_value_state () =
     Alcotest.(check (option (option string)))
       "a registry key that reads its variable: the variable wins over the file"
       (Some (Some "env_over_file"))
-      (precedence_of "heartbeat.interval_sec");
+      (precedence_of "otel.enabled");
     Alcotest.(check (option (option string)))
       "a registry key that never reads a variable has none"
       (Some None)
@@ -803,7 +803,7 @@ let test_keeper_file_write_announces_the_patchbay () =
 let test_runtime_editor_after_boot () =
   with_temp_workspace (fun config ->
     let base_path = config.Workspace.base_path in
-    let env = "MASC_TCP_LISTEN_BACKLOG" in
+    let env = Env_config_runtime.Otel.enabled_env in
     let saved = Sys.getenv_opt env in
     let reset () =
       Config_boot_overrides.reset_for_tests ();
@@ -833,13 +833,13 @@ endpoint = "http://127.0.0.1:1"
 max-concurrent = 1
 [runtime.orders.main]
 steps = [{ service = "deepseek", model = "deepseek-v4-pro" }]
-[transport]
-tcp_listen_backlog = 321
+[otel]
+enabled = true
 |};
         (match Keeper_runtime_config.load_and_apply ~base_path with
          | Ok _ -> ()
          | Error e -> Alcotest.fail (Keeper_runtime_config.load_failure_to_string e));
-        let table = "transport" and key = "tcp_listen_backlog" in
+        let table = "otel" and key = "enabled" in
         let full_key = table ^ "." ^ key in
         let read label provenance value =
           let json =
@@ -854,7 +854,7 @@ tcp_listen_backlog = 321
               |> List.find (fun (f : Wc.schema_field) -> String.equal f.full_key full_key)
             in
             Alcotest.(check bool) (label ^ " source") true (field.provenance = provenance);
-            Alcotest.(check bool) (label ^ " value") true (field.value = Wc.Val_int value);
+            Alcotest.(check bool) (label ^ " value") true (field.value = Wc.Val_bool value);
             decoded.file_sha256
         in
         let apply sha op =
@@ -871,16 +871,16 @@ tcp_listen_backlog = 321
           |> ok_or_fail "edit runtime settings"
           |> ignore
         in
-        let before = read "boot" Wc.Prov_project 321 in
-        apply before (Wc.Set_int { table; key; value = 654 });
-        let after = read "saved" Wc.Prov_project 654 in
-        Unix.putenv env "987";
-        ignore (read "environment" Wc.Prov_env_override 987);
+        let before = read "boot" Wc.Prov_project true in
+        apply before (Wc.Set_bool { table; key; value = false });
+        let after = read "saved" Wc.Prov_project false in
+        Unix.putenv env "true";
+        ignore (read "environment" Wc.Prov_env_override true);
         Unix.unsetenv env;
         apply after (Wc.Remove_key { table; key });
-        ignore (read "removed" Wc.Prov_default (Shipped_runtime_toml.int full_key));
-        Alcotest.(check (option string)) "running listener retains the boot value"
-          (Some "321") (Config_boot_overrides.get_opt env)))
+        ignore (read "removed" Wc.Prov_default (Shipped_runtime_toml.bool full_key));
+        Alcotest.(check (option string)) "the running server keeps the boot value"
+          (Some "true") (Config_boot_overrides.get_opt env)))
 ;;
 
 (* The two tables a save says are in force at once: who reads Operator Keepers

@@ -196,14 +196,14 @@ module Transport : sig
       {!Env_config_core.Config_error}. *)
 
   val tls_cert_file : unit -> string option
-  (** [MASC_TLS_CERT_FILE] or TOML [transport.tls_cert_file]: a PEM
+  (** TOML [transport.tls_cert_file]: a PEM
       certificate chain for the HTTPS listener. Set together with
       {!tls_key_file}; unset, the server uses a self-signed pair under
       [<base-path>/.masc/tls/]. *)
 
   val tls_key_file : unit -> string option
-  (** [MASC_TLS_KEY_FILE] or TOML [transport.tls_key_file]: the PEM private
-      key that belongs to {!tls_cert_file}. *)
+  (** TOML [transport.tls_key_file]: the PEM private key that belongs to
+      {!tls_cert_file}. *)
 
   val serving_domain_enabled : unit -> bool
 
@@ -398,8 +398,8 @@ end
 
 (** {1 Rate limit bucket} *)
 
-(** The request rate limits, read when a limiter is made: the variable, then
-    the workspace's runtime.toml, then the runtime.toml of this masc build
+(** The request rate limits, read when a limiter is made: the workspace's
+    runtime.toml, then the runtime.toml of this masc build
     ({!Shipped_runtime_toml}). *)
 module Rate_bucket : sig
   val rate_env : string

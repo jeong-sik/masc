@@ -37,7 +37,7 @@ let test_compact_composer_and_drafts () =
   let m9, _ = Update.step ~now:t0 m8 (Msg.Voice_event Msg.Voice_started) in
   Alcotest.(check bool) "active voice stays visible at 90x28" true
     (Model.equal_composer_mode (Model.composer_mode m9) Model.Expanded_multiline);
-  let m10, _ = Update.step ~now:t0 m9 (Msg.Voice_event Msg.Voice_idle) in
+  let m10 = { m9 with drafts = Drafts.voice_cancel m9.drafts } in
   Alcotest.(check bool) "voice off folds again" true
     (Model.equal_composer_mode (Model.composer_mode m10) Model.Auto_folded_pill);
   (* Entering Keepers > Chat keeps composer visible even when idle+empty *)

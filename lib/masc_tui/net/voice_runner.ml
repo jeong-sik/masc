@@ -506,15 +506,18 @@ let create ~sw ~backend ~on_event =
     session = None;
   }
 
+(* Enters [next] without an event. [false] when this recording was cancelled
+   or a newer one started. *)
+let enter_phase_if_active t ~session_id ~cancelled next =
+  Stdlib.Mutex.protect t.mu (fun () ->
+      if t.next_session_id = session_id && not (Atomic.get cancelled) then begin
+        t.current_phase <- next;
+        true
+      end
+      else false)
+
 let set_phase_if_active t ~session_id ~cancelled next =
-  let updated =
-    Stdlib.Mutex.protect t.mu (fun () ->
-        if t.next_session_id = session_id && not (Atomic.get cancelled) then begin
-          t.current_phase <- next;
-          true
-        end
-        else false)
-  in
+  let updated = enter_phase_if_active t ~session_id ~cancelled next in
   if updated then t.on_event (Phase_changed next);
   updated
 
@@ -648,7 +651,7 @@ let dispatch t = function
                             match tr_res with
                             | Ok text ->
                                 if
-                                  set_phase_if_active t ~session_id ~cancelled
+                                  enter_phase_if_active t ~session_id ~cancelled
                                     Voice_idle
                                 then t.on_event (Transcript_ready text)
                             | Error msg ->
@@ -660,7 +663,8 @@ let dispatch t = function
                         else t.backend.cleanup_audio ~audio_path))))
   | Stop_ptt -> ignore (stop_active_session t ~cancel:false : bool)
   | Cancel_ptt ->
-      if stop_active_session t ~cancel:true then set_phase t Voice_idle
+      ignore (stop_active_session t ~cancel:true : bool);
+      set_phase t Voice_idle
 
 let stop t =
   if stop_active_session t ~cancel:true then

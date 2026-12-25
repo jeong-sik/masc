@@ -965,8 +965,9 @@ retry and data-retention policy.
 - **Voice**: at boot, the TUI probes local audio capture (`rec` / `sox` /
   `ffmpeg`) and server voice endpoints (`/api/v1/voice/config`). Toggle
   Push-to-Talk with `V` (unfocused), `Alt+V`, `F8`, or `/voice`;
-  transcribed text lands in the composer draft. See
-  [VOICE-RUNBOOK.md](VOICE-RUNBOOK.md) for host setup.
+  transcribed text lands in the composer draft of the Keeper whose chat was
+  open when the recording started, and `[voice.stt] send_on_stop = true` sends
+  that draft. See [VOICE-RUNBOOK.md](VOICE-RUNBOOK.md) for host setup.
 
 ## Server Connection & Auto-Start
 

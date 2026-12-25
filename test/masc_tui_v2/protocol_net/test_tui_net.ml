@@ -303,6 +303,7 @@ let test_worker_and_voice_runner () =
   let cleaned_paths = ref [] in
   let session_counter = Atomic.make 0 in
   let transcript_p, resolve_transcript = Eio.Promise.create () in
+  let events = ref [] in
   let backend : Voice_runner.backend =
     {
       probe =
@@ -325,12 +326,14 @@ let test_worker_and_voice_runner () =
     }
   in
   let runner =
-    Voice_runner.create ~sw ~backend ~on_event:(function
-      | Voice_runner.Transcript_ready text ->
-          ignore (Eio.Promise.try_resolve resolve_transcript text : bool)
-      | Voice_runner.Phase_changed _ | Voice_runner.Level_meter _
-      | Voice_runner.Capabilities _ | Voice_runner.Voice_error _ ->
-          ())
+    Voice_runner.create ~sw ~backend ~on_event:(fun event ->
+        events := event :: !events;
+        match event with
+        | Voice_runner.Transcript_ready text ->
+            ignore (Eio.Promise.try_resolve resolve_transcript text : bool)
+        | Voice_runner.Phase_changed _ | Voice_runner.Level_meter _
+        | Voice_runner.Capabilities _ | Voice_runner.Voice_error _ ->
+            ())
   in
   (* Start #1, cancel #1 while #1 is blocked in shutdown, immediately start #2 *)
   Voice_runner.dispatch runner (Voice_runner.Start_ptt { device = None });
@@ -351,6 +354,20 @@ let test_worker_and_voice_runner () =
   Voice_runner.dispatch runner Voice_runner.Stop_ptt;
   let heard = Eio.Promise.await transcript_p in
   Alcotest.(check string) "second session transcript" "heard:ptt_2.wav" heard;
+  (* The transcript alone ends the recording: an idle event ahead of it would
+     make the receiver forget whose words these are. *)
+  (match !events with
+  | Voice_runner.Transcript_ready _
+    :: Voice_runner.Phase_changed Voice_runner.Voice_transcribing
+    :: _ ->
+      ()
+  | [] | _ :: _ ->
+      Alcotest.fail "an event came between transcribing and the transcript, or after it");
+  (match Voice_runner.phase runner with
+  | Voice_runner.Voice_idle -> ()
+  | Voice_runner.Voice_recording _ | Voice_runner.Voice_transcribing
+  | Voice_runner.Voice_failed _ ->
+      Alcotest.fail "the transcript left the recording open");
   (* Cancel_ptt during Voice_transcribing must cancel in-flight transcribe,
      reset phase to Voice_idle, block concurrent Start_ptt during transcribe,
      and suppress stale Transcript_ready / Voice_error. *)

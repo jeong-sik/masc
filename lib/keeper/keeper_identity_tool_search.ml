@@ -28,10 +28,17 @@ type deferred =
   ; summary : string
   }
 
+module Tool_name_set = Set.Make (String)
+
+type conversation =
+  { called : Tool_name_set.t
+  ; referenced : Tool_name_set.t
+  }
+
 type surface =
   { deferred : deferred list
   ; agent_cell : Agent_core.Agent.t option ref
-  ; history : Agent_core.Types.message list
+  ; conversation : conversation
   ; receipts : Keeper_tool_load_receipts.t
   }
 
@@ -372,8 +379,6 @@ let observe_turn ~keeper_name ~usage () =
     Loaded_unused loaded
 ;;
 
-module Tool_name_set = Set.Make (String)
-
 (* Scope [History_carry] discovery to the current compaction epoch: if [history]
    carries one or more inline compaction anchor messages, discard everything up
    through the latest anchor so accumulated non-Anthropic MCP schemas reset
@@ -396,8 +401,8 @@ let live_tail_after_compaction_anchor (history : Agent_core.Types.message list) 
   | None -> history
 ;;
 
-(* Which attached tools this conversation carries with their schemas: the
-   offered ones it called since the latest compaction anchor.
+(* The tools this conversation called since the latest compaction anchor. The
+   deferred ones among them are carried with their schemas.
 
    Read off the tools' own ToolUse blocks: a call the model made is a call the
    model needed, and the block carries the tool's name directly. Nothing about
@@ -414,22 +419,14 @@ let live_tail_after_compaction_anchor (history : Agent_core.Types.message list) 
    array differs from the turn before pays the whole prefix again, history
    included. Taking a tool out changes the array, and so does the next call
    to that tool. *)
-let carry_from_history ~entries history =
+let called_names history =
   let live_history = live_tail_after_compaction_anchor history in
-  let offered_names =
-    List.fold_left
-      (fun acc (entry : entry) -> Tool_name_set.add entry.name acc)
-      Tool_name_set.empty
-      entries
-  in
   List.fold_left
     (fun acc (message : Agent_core.Types.message) ->
        List.fold_left
          (fun acc (block : Agent_core.Types.content_block) ->
             match block with
-            | Agent_core.Types.ToolUse { name; _ } when Tool_name_set.mem name offered_names ->
-              Tool_name_set.add name acc
-            | Agent_core.Types.ToolUse _
+            | Agent_core.Types.ToolUse { name; _ } -> Tool_name_set.add name acc
             | Agent_core.Types.Text _
             | Agent_core.Types.Thinking _
             | Agent_core.Types.RedactedThinking _
@@ -467,35 +464,29 @@ let referenced_names history =
     history
 ;;
 
-(* Placed tools follow [entries] order, not call order: the tool array is a
-   cache prefix keyed by the exact bytes in the exact order sent. *)
-let already_used_from_history ~placement_policy ~entries ~receipts history =
+let no_conversation = { called = Tool_name_set.empty; referenced = Tool_name_set.empty }
+
+(* Walks every block of the history, so it runs on the pool. *)
+let conversation_of_history history =
+  Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+    { called = called_names history; referenced = referenced_names history })
+;;
+
+let already_used_names ~placement_policy ~receipts { called; referenced } =
   match placement_policy with
-  | Tool_references ->
-    let references = referenced_names history in
-    List.filter_map
-      (fun entry ->
-         if Tool_name_set.mem entry.name references then Some entry.callable else None)
-      entries
+  | Tool_references -> referenced
   | History_carry ->
-    let called = carry_from_history ~entries history in
     (* Successful loads stay callable until their own dispatch or a changed
        work/surface/compaction-epoch scope ([Keeper_tool_load_receipts.create]). Sibling calls say nothing about
        whether a loaded tool is still needed. Actual use is reported separately
        by [observe_turn]. *)
-    let pending = Keeper_tool_load_receipts.pending_names receipts in
-    let placed_name name =
-      Tool_name_set.mem name called || List.exists (String.equal name) pending
-    in
-    let placed =
-      List.filter_map
-        (fun entry -> if placed_name entry.name then Some entry.callable else None)
-        entries
-    in
-    placed
+    List.fold_left
+      (fun names name -> Tool_name_set.add name names)
+      called
+      (Keeper_tool_load_receipts.pending_names receipts)
 ;;
 
-let make ?(placement_policy = History_carry) ?(carried=[]) ?held_schemas ~keeper_name { deferred; agent_cell; history; receipts } =
+let make ?(placement_policy = History_carry) ?(carried=[]) ?held_schemas ~keeper_name { deferred; agent_cell; conversation; receipts } =
   match deferred with
   | [] -> None
   | _ :: _ ->
@@ -509,17 +500,20 @@ let make ?(placement_policy = History_carry) ?(carried=[]) ?held_schemas ~keeper
            })
         deferred
     in
-    let already_used =
-      already_used_from_history ~placement_policy ~entries ~receipts history
-    in
     (* Resolve prior loaded names only inside this view. Never transplant a
        previous attempt's callable or its broader listing into the new one. *)
+    let placed_names =
+      List.fold_left
+        (fun names (tool : Agent_core.Tool.t) -> Tool_name_set.add tool.schema.name names)
+        (already_used_names ~placement_policy ~receipts conversation)
+        carried
+    in
+    (* Placed tools follow [entries] order, not call order: the tool array is a
+       cache prefix keyed by the exact bytes in the exact order sent. *)
     let already_used =
       List.filter_map
         (fun entry ->
-           let holds = List.exists (fun (tool : Agent_core.Tool.t) ->
-             String.equal tool.schema.name entry.name) in
-           if holds already_used || holds carried then Some entry.callable else None)
+           if Tool_name_set.mem entry.name placed_names then Some entry.callable else None)
         entries
     in
     let schema =
@@ -530,7 +524,7 @@ let make ?(placement_policy = History_carry) ?(carried=[]) ?held_schemas ~keeper
           ~input_schema:declared.Masc_domain.input_schema
           ()
       with
-      | Ok schema -> schema
+      | Ok schema -> Agent_core.Tool.shared_schema schema
       | Error reason ->
         (* The schema above is a literal, so this is a defect in it rather
            than anything an operator configured. Failing here beats offering

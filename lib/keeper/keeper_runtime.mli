@@ -159,6 +159,14 @@ end
 
 (** {1 Supervisor sweep state} *)
 
+val sync_running_declarations : Workspace.config -> string list -> unit
+(** One sweep's re-sync of the named running keepers with their TOML. Their
+    stored meta and declarations are read in one pool job. A keeper whose
+    stored meta differs is read again and written; a declaration that does
+    not load is recorded where {!boot_meta_failure_for} answers it, and one
+    that loads again clears that record. A keeper that is not running when
+    the reads end is left as it is. *)
+
 val start_supervisor_sweep :
   [> float Eio.Time.clock_ty ] Keeper_types_profile.context -> unit
 (** Spawn a supervisor sweep fiber for the keeper bound to [context];

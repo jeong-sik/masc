@@ -1369,6 +1369,42 @@ let test_holder_edges_answer_keepers () =
   Alcotest.(check int) "every edge shares one reader" 1 !readers;
   Alcotest.(check int) "the turn census is read once" 1 !censuses
 
+(* A Goals or Tasks screen asks for every row and its holders, and the whole
+   answer is built in one run of the fiber that executes it. *)
+let test_goals_and_tasks_execute_on_the_pool () =
+  with_workspace_env @@ fun ~env ~base_path ~config ->
+  seed_held_tasks ~base_path ~config;
+  with_pending_confirm_read_result (Ok []) @@ fun () ->
+  let queries =
+    [ held_tasks_query ~keeper_fields:"id name activeTurn { __typename }"
+    ; {|{ tasks { ... on TasksSnapshot {
+          backlog { claimed done }
+          currentTasks {
+            taskId goalId goal { title }
+            unansweredRejection { delivery }
+            lifecycle { ... on TaskClaimed { assignee { name } assigneeName } }
+          } } } }|}
+    ]
+  in
+  let answers () =
+    List.map
+      (fun query ->
+        let jobs = graphql_pool_jobs () in
+        let json = exec_ok ~config ~reads_keeper:(fun _ -> true) query in
+        Alcotest.(check (list string)) "no GraphQL errors" [] (error_messages json);
+        Yojson.Safe.to_string json, graphql_pool_jobs () - jobs)
+      queries
+  in
+  let expected = List.map fst (answers ()) in
+  Eio.Switch.run @@ fun sw ->
+  Domain_pool_ref.set
+    (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+  Fun.protect ~finally:Domain_pool_ref.clear_for_tests @@ fun () ->
+  Alcotest.(check (list (pair string int)))
+    "one pool job gives each the same answer"
+    (List.map (fun answer -> answer, 1) expected)
+    (answers ())
+
 let narrowed_caller ~role permissions =
   { (Masc_test_deps.operator_caller ()) with
     Auth_gate.role
@@ -1719,6 +1755,8 @@ let () =
             `Quick test_other_roots_execute_on_the_pool
         ; Alcotest.test_case "Task holders and Goal.linkedKeepers are Keepers"
             `Quick test_holder_edges_answer_keepers
+        ; Alcotest.test_case "Goals and Tasks execute on the pool"
+            `Quick test_goals_and_tasks_execute_on_the_pool
         ; Alcotest.test_case "holder edges refuse and fail as the roster does"
             `Quick test_holder_edges_refuse_and_fail_as_the_roster_does
         ; Alcotest.test_case "approvals, questions, clients and the Gate name Keepers"

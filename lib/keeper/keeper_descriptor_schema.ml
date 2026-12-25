@@ -8,14 +8,6 @@ end)
 let schemas : Agent_core.Types.tool_schema Schemas.t = Schemas.create 0
 let mutex = Stdlib.Mutex.create ()
 
-let memoizes descriptor =
-  match
-    Keeper_tool_descriptor.lane_addon_export
-      descriptor.Keeper_tool_descriptor.runtime_handler
-  with
-  | Some _ -> false
-  | None -> true
-
 let construct descriptor =
   match Keeper_tool_descriptor.keeper_model_names descriptor with
   | [name] ->
@@ -31,17 +23,15 @@ let construct descriptor =
   | _ :: _ :: _ -> Error "Keeper descriptor has more than one model-visible name"
 
 let for_descriptor descriptor =
-  if not (memoizes descriptor) then construct descriptor
-  else
-    match Stdlib.Mutex.protect mutex (fun () -> Schemas.find_opt schemas descriptor) with
-    | Some schema -> Ok schema
-    | None ->
-      (* Validation and diagnostic callbacks never run under the cache lock.
-         The descriptor remains live through the locked publication recheck. *)
-      match construct descriptor with
-      | Error _ as error -> error
-      | Ok candidate ->
-        Ok (Stdlib.Mutex.protect mutex (fun () ->
-          match Schemas.find_opt schemas descriptor with
-          | Some winner -> winner
-          | None -> Schemas.add schemas descriptor candidate; candidate))
+  match Stdlib.Mutex.protect mutex (fun () -> Schemas.find_opt schemas descriptor) with
+  | Some schema -> Ok schema
+  | None ->
+    (* Validation and diagnostic callbacks never run under the cache lock.
+       The descriptor remains live through the locked publication recheck. *)
+    match construct descriptor with
+    | Error _ as error -> error
+    | Ok candidate ->
+      Ok (Stdlib.Mutex.protect mutex (fun () ->
+        match Schemas.find_opt schemas descriptor with
+        | Some winner -> winner
+        | None -> Schemas.add schemas descriptor candidate; candidate))

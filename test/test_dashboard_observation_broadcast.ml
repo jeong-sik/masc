@@ -55,7 +55,10 @@ let test_actual_leaf_commit_visible_on_notice () =
       match Api.tool_series_snapshot ~config ~request
               ~clock:(fun () -> Float.succ (Time_compat.now ())) with
       | Error detail -> fail detail
-      | Ok snapshot -> Yojson.Safe.Util.(snapshot.json |> member "total" |> member "call_count" |> to_int)
+      | Ok snapshot ->
+        Scanf.sscanf snapshot.frame "data: %[^\n]" (fun data ->
+          Yojson.Safe.Util.(Yojson.Safe.from_string data |> member "total"
+            |> member "call_count" |> to_int))
     in
     Fun.protect ~finally:Tool_metrics_persist.reset_for_testing (fun () ->
       check int "the filtered window starts empty" 0 (calls ());

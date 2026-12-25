@@ -768,18 +768,21 @@ let validate_prompt config ~session_mode ~prompt =
     | Runtime_claude_turn.Start | Runtime_claude_turn.Start_unsaved | Runtime_claude_turn.Resume _ -> Ok ()
 ;;
 
+(* A turn declares a few hundred tools, and this runs before the account is
+   asked and again before the client starts. *)
 let validate_dynamic_tools tools =
+  let seen = Hashtbl.create (List.length tools) in
   let valid_tool_character = function
     | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' | '-' -> true
     | _ -> false
   in
-  let rec loop seen = function
+  let rec loop = function
     | [] -> Ok ()
     | (tool : Runtime_claude_turn.dynamic_tool) :: rest ->
       let name = String.trim tool.Runtime_claude_turn.name in
       if name = ""
       then Error (Runtime_claude_error.Invalid_config "dynamic tool name must not be empty")
-      else if List.mem name seen
+      else if Hashtbl.mem seen name
       then
         Error
           (Runtime_claude_error.Invalid_config (Printf.sprintf "duplicate dynamic tool name %S" name))
@@ -790,9 +793,11 @@ let validate_dynamic_tools tools =
              (Printf.sprintf
                 "dynamic tool name %S contains a character unsupported by Claude Code allowedTools"
                 name))
-      else loop (name :: seen) rest
+      else (
+        Hashtbl.add seen name ();
+        loop rest)
   in
-  loop [] tools
+  loop tools
 ;;
 
 let validate_turn_inputs ~dynamic_tools ~images =

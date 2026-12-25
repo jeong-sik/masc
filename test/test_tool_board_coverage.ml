@@ -3051,6 +3051,74 @@ let test_post_get_long_thread_pages_fit_inline_and_chain () =
     (List.sort String.compare ids)
     (List.sort String.compare seen)
 
+let post_get_pool_jobs () =
+  let open Yojson.Safe.Util in
+  let lanes = Pool_wait.to_json () in
+  [ "read"; "background" ]
+  |> List.concat_map (fun lane -> lanes |> member lane |> member "by_name" |> to_list)
+  |> List.filter (fun job ->
+    job |> member "name" |> to_string |> String.ends_with ~suffix:".handle_post_get")
+  |> List.fold_left (fun total job -> total + (job |> member "count" |> to_int)) 0
+
+(* A page is chosen by writing one candidate after another. The reader's votes
+   are read first, so the choosing is one pool job, and the page it writes is
+   the one the reader's own fiber would have written, votes included. *)
+let test_post_get_writes_its_page_in_one_pool_job () =
+  with_eio @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  cleanup ();
+  let post_id, ids = create_thread_of_long_comments ~count:60 in
+  let voter = "thread-voter" in
+  let reader = Masc_board_handlers.Board_access.named voter in
+  let vote cast = Alcotest.(check bool) "vote ok" true (Result.is_ok cast) in
+  vote (Board_dispatch.vote ~reader ~voter ~post_id ~direction:Board.Down);
+  List.iter
+    (fun index ->
+       vote
+         (Board_dispatch.vote_comment
+            ~reader
+            ~voter
+            ~comment_id:(List.nth ids index)
+            ~direction:Board.Up))
+    [ 0; 59 ];
+  let pages () =
+    List.map
+      (fun args ->
+         let jobs = post_get_pool_jobs () in
+         let result =
+           Board_tool.handle_tool
+             ~reader
+             ~result_boundary:official_client_lane
+             "masc_board_post_get"
+             (post_get_args post_id args)
+         in
+         Alcotest.(check bool) "get ok" true (Tool_result.is_success result);
+         Tool_result.message result, post_get_pool_jobs () - jobs)
+      [ []; [ "comment_offset", `Int 0 ]; [ "comment_tail", `Int 60 ] ]
+  in
+  let expected = List.map fst (pages ()) in
+  (* The post's mark stands beside its tally, a line without the post's id. *)
+  let marked text =
+    String.split_on_char '\n' text
+    |> List.filter (fun line -> contains line "내 투표")
+    |> List.map (fun line ->
+      List.find_opt (contains line) ids, contains line "내 투표: 👍")
+  in
+  let post_mark = None, false in
+  let comment_mark index = Some (List.nth ids index), true in
+  Alcotest.(check (list (list (pair (option string) bool))))
+    "each mark stands in the line of what the reader voted on"
+    [ [ post_mark; comment_mark 59 ]; [ post_mark; comment_mark 0 ]; [ comment_mark 59 ] ]
+    (List.map marked expected);
+  Eio.Switch.run @@ fun sw ->
+  Domain_pool_ref.set
+    (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+  Fun.protect ~finally:Domain_pool_ref.clear_for_tests @@ fun () ->
+  Alcotest.(check (list (pair string int)))
+    "one pool job writes each page the same"
+    (List.map (fun page -> page, 1) expected)
+    (pages ())
+
 (* The same thread is one page only where the reader carries it inline
    without crossing a wire: MASC owns the process boundary on the agent-core
    lane, so nothing spills below its own ceiling and cutting the thread at
@@ -4374,6 +4442,10 @@ let () =
             "get long thread pages fit inline and chain"
             `Quick
             test_post_get_long_thread_pages_fit_inline_and_chain;
+          Alcotest.test_case
+            "get writes its page in one pool job"
+            `Quick
+            test_post_get_writes_its_page_in_one_pool_job;
           Alcotest.test_case
             "get page follows the lane ceiling"
             `Quick

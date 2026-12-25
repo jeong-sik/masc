@@ -242,7 +242,7 @@ let pool_jobs_named name =
        | lane_json ->
          List.fold_left
            (fun acc entry ->
-              if String.equal name (to_string (member "name" entry))
+              if String.ends_with ~suffix:name (to_string (member "name" entry))
               then acc + to_int (member "count" entry)
               else acc)
            acc
@@ -342,6 +342,7 @@ let test_surface_serializer_error_preserves_context () =
 let placement
       ?(agent_cell = ref None)
       ?(history = [])
+      ?(conversation = Keeper_identity_tool_search.conversation_of_history history)
       ?(placement_policy = Keeper_identity_tool_search.History_carry)
       ?receipts
       offering
@@ -365,7 +366,7 @@ let placement
              })
           offering
     ; agent_cell
-    ; history
+    ; conversation
     ; receipts
     }
 ;;
@@ -777,6 +778,46 @@ let asked_for names =
   ; tool_call_id = None
   ; metadata = []
   }
+;;
+
+(* A turn that falls back to another runtime builds its view again. The
+   conversation did not change between the two, and reading it walks every
+   message the turn holds. *)
+let test_views_of_one_turn_read_the_conversation_once () =
+  let offering = offered [ "jira_search", "Search"; "page_create", "Create" ] in
+  let history = [ called "atlassian_jira_search" ] in
+  let name = "Keeper_identity_tool_search.conversation_of_history" in
+  let placed_by conversation =
+    match placement ~conversation offering with
+    | None -> fail "the offered tools were not listed"
+    | Some view ->
+      List.map
+        (fun (tool : Agent_core.Tool.t) -> tool.schema.name)
+        view.Keeper_identity_tool_search.already_used
+  in
+  let views, jobs =
+    Eio_main.run @@ fun env ->
+    Eio.Switch.run @@ fun sw ->
+    let previous_pool = Domain_pool_ref.get () in
+    Fun.protect
+      ~finally:(fun () ->
+        match previous_pool with
+        | None -> Domain_pool_ref.clear_for_tests ()
+        | Some pool -> Domain_pool_ref.set pool)
+    @@ fun () ->
+    Domain_pool_ref.set (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+    let before = pool_jobs_named name in
+    let conversation = Keeper_identity_tool_search.conversation_of_history history in
+    let first = placed_by conversation in
+    let second = placed_by conversation in
+    [ first; second ], pool_jobs_named name - before
+  in
+  check
+    (list (list string))
+    "each view places the tool the conversation called"
+    [ [ "atlassian_jira_search" ]; [ "atlassian_jira_search" ] ]
+    views;
+  check int "the messages were walked in one pool job" 1 jobs
 ;;
 
 let already_used ?history ?receipts offering =
@@ -1550,7 +1591,9 @@ let test_scoped_dispatch_survives_loading_and_preparation_refusal_keeps_receipt 
     { Keeper_identity_tool_search.deferred =
         List.map (fun offer ->
           { Keeper_identity_tool_search.tool = build_tool offer; summary = "fixture" }) offering
-    ; agent_cell = ref (Some agent); history = []; receipts } in
+    ; agent_cell = ref (Some agent)
+    ; conversation = Keeper_identity_tool_search.no_conversation
+    ; receipts } in
   let placed = Keeper_identity_tool_search.make ~keeper_name:"search-test" surface
       |> require_placement in
   execute placed.tool (names_input [ "atlassian_prepared"; "atlassian_unavailable" ])
@@ -1827,6 +1870,8 @@ let () =
             test_surface_digest_preserves_legacy_bytes
         ; test_case "surface digest is one pool job" `Quick
             test_surface_digest_is_one_pool_job
+        ; test_case "the views of one turn read the conversation once" `Quick
+            test_views_of_one_turn_read_the_conversation_once
         ; test_case "stored digest keeps its outstanding load" `Quick
             test_stored_digest_keeps_outstanding_load
         ; test_case "loads stored under the one-turn key are not read" `Quick

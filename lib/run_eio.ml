@@ -1,6 +1,6 @@
 (** Execution Memory (Run) - Track task runs in .masc/runs/{task_id}
 
-    Pure synchronous operations.
+    Synchronous operations, except that {!list} waits for its pool job.
     Stores:
     - run.json (metadata)
     - plan.md
@@ -258,8 +258,11 @@ let rec take n = function
   | x :: rest when n > 0 -> x :: take (n - 1) rest
   | _ -> []
 
-(** List runs: how many there are, and the [limit] most recently updated. *)
+(** List runs: how many there are, and the [limit] most recently updated.
+    One job off the main domain: every run a workspace ever had is read and
+    decoded. *)
 let list config ~limit : run_listing =
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ @@ fun () ->
   let dir = runs_dir config in
   if not (Sys.file_exists dir) then
     { total = 0; shown = [] }

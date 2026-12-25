@@ -41,7 +41,10 @@ type tool_series_request = {
 
 val tool_series_request : Httpun.Request.t -> (tool_series_request, string) result
 
-type tool_series_snapshot = { json : Yojson.Safe.t; next_change_at : float }
+type tool_series_snapshot = {
+  frame : string;  (** The SSE event that carries the answer. *)
+  next_change_at : float;
+}
 
 val tool_series_snapshot :
   config:Masc.Workspace.config ->
@@ -49,7 +52,7 @@ val tool_series_snapshot :
   clock:(unit -> float) ->
   (tool_series_snapshot, string) result
 (** One frame of the mounted stream. The pool worker reads the clock once for
-    the window, the frame and the next deadline. *)
+    the window, the frame and the next deadline, and writes the frame's text. *)
 
 val tool_series_view :
   config:Masc.Workspace.config ->

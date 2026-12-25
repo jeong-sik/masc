@@ -633,6 +633,25 @@ let read_scheduled_automation_observation
     empty_scheduled_automation_observation
 ;;
 
+(* One job off the main domain for the Goal, Task and schedule stores. Their
+   files are cached while unchanged, and what the observation takes from them
+   is not: every read dates and sorts the claimable Tasks, looks each owned
+   Task up in the roster and walks the schedules. *)
+let read_goals_tasks_and_schedules ~(config : Workspace.config) ~(meta : keeper_meta)
+      ~read_active_goals
+  =
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+    let active_goals = read_active_goals () in
+    let backlog_snapshot = read_backlog_snapshot ~config ~meta ~active_goals in
+    let scheduled_automation =
+      read_scheduled_automation_observation
+        ~keeper_name:(Some meta.name)
+        ~config
+        ~now:(Time_compat.now ())
+    in
+    active_goals, backlog_snapshot, scheduled_automation)
+;;
+
 let board_reaction_event_of_dispatch
       (reaction : Board_dispatch.board_reaction_change)
   : board_reaction_event
@@ -1767,20 +1786,16 @@ let observe
      still open. One read gives the observation's [active_goals] and the Goal
      links of its claimable Task rows, so the two cannot describe different
      Goal store states. *)
-  let active_goals = Inputs.in_progress_goal_ids ~config in
-  let backlog_snapshot = read_backlog_snapshot ~config ~meta ~active_goals in
+  let active_goals, backlog_snapshot, scheduled_automation =
+    read_goals_tasks_and_schedules ~config ~meta
+      ~read_active_goals:(fun () -> Inputs.in_progress_goal_ids ~config)
+  in
   let unclaimed_task_count = backlog_snapshot.unclaimed_count in
   let claimable_tasks = backlog_snapshot.claimable_tasks in
   let failed_task_count = backlog_snapshot.failed_count in
   let backlog_revision = backlog_snapshot.revision in
   let running_keeper_fiber_count = count_running_keeper_fibers ~config in
   let idle_seconds = compute_idle_seconds ~meta in
-  let scheduled_automation =
-    read_scheduled_automation_observation
-      ~keeper_name:(Some meta.name)
-      ~config
-      ~now:(Time_compat.now ())
-  in
   let approval_authority = read_approval_authority_observation ~config ~meta in
   let surface_presence =
     Gate_surface.connected_surfaces_for_keeper ~keeper_name:meta.name
@@ -1816,17 +1831,13 @@ let observe_direct_keeper_msg ~(config : Workspace.config) ~(meta : keeper_meta)
       ~(active_goals : (string list, Goal_store.unavailable) result)
   : world_observation
   =
-  let backlog_snapshot = read_backlog_snapshot ~config ~meta ~active_goals in
+  let active_goals, backlog_snapshot, scheduled_automation =
+    read_goals_tasks_and_schedules ~config ~meta ~read_active_goals:(Fun.const active_goals)
+  in
   let unclaimed_task_count = backlog_snapshot.unclaimed_count in
   let claimable_tasks = backlog_snapshot.claimable_tasks in
   let failed_task_count = backlog_snapshot.failed_count in
   let backlog_revision = backlog_snapshot.revision in
-  let scheduled_automation =
-    read_scheduled_automation_observation
-      ~keeper_name:(Some meta.name)
-      ~config
-      ~now:(Time_compat.now ())
-  in
   let approval_authority = read_approval_authority_observation ~config ~meta in
   let surface_presence =
     Gate_surface.connected_surfaces_for_keeper ~keeper_name:meta.name

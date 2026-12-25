@@ -44,17 +44,20 @@ let revision_group binding =
   Option.map (fun (o : owner) -> Revision (o.id, o.source_path, o.revision)) binding.owner
 
 (* Each group's representative: the greatest usable instance id. UUIDv7 ids
-   sort by their time. *)
+   sort by their time. A workspace keeps hundreds of groups and each binding
+   asks for its own, so they are a table. *)
 let representatives ~now_ms group_of bindings =
-  List.fold_left
-    (fun reps binding ->
+  let reps = Hashtbl.create (List.length bindings) in
+  List.iter
+    (fun binding ->
       match group_of binding, usable_id ~now_ms binding with
       | Some group, Some id -> (
-          match List.assoc_opt group reps with
-          | Some (best, _) when String.compare best id >= 0 -> reps
-          | Some _ | None -> (group, (id, binding)) :: List.remove_assoc group reps)
-      | Some _, None | None, (Some _ | None) -> reps)
-    [] bindings
+          match Hashtbl.find_opt reps group with
+          | Some (best, _) when String.compare best id >= 0 -> ()
+          | Some _ | None -> Hashtbl.replace reps group (id, binding))
+      | Some _, None | None, (Some _ | None) -> ())
+    bindings;
+  reps
 
 let plan ~now_ms ~live ~owner_faulted bindings =
   let revisions = representatives ~now_ms revision_group bindings in
@@ -66,7 +69,7 @@ let plan ~now_ms ~live ~owner_faulted bindings =
     | Package_unreadable -> Protected
     | Persistent { package_id; runtime } -> (
         let group = Persistent_state (o.id, package_id) in
-        match List.assoc_opt group persistents with
+        match Hashtbl.find_opt persistents group with
         | None -> Protected
         | Some (rep_id, _) when String.equal rep_id id -> Protected
         | Some (_, rep) -> (
@@ -83,7 +86,7 @@ let plan ~now_ms ~live ~owner_faulted bindings =
         if live id || owner_faulted o then Protected
         else
           let group = Revision (o.id, o.source_path, o.revision) in
-          match List.assoc_opt group revisions with
+          match Hashtbl.find_opt revisions group with
           | None -> Protected
           | Some (rep_id, _) when String.equal rep_id id -> Protected
           | Some (_, rep) ->

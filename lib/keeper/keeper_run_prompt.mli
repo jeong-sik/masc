@@ -87,6 +87,33 @@ val assemble_request_context :
     Other world state stays first-round only. No store read or
     conversation-history write. *)
 
+type request_context =
+  { assembly : extra_system_context_assembly
+  ; input_writers : Outside_text_writer.identity list
+        (** Who wrote the articles of the System and the blocks of [assembly]. *)
+  ; prompt_blocks : Turn_record.prompt_block list
+        (** What the turn record keeps of each block, the instructions first. *)
+  ; captured : extra_system_context_assembly option
+        (** [assembly] without a connector person's own memory, for the prompt
+            capture. [None] on a request that follows this turn's tool results. *)
+  ; extra_system_context : string option
+  ; extra_outside_context : string option
+        (** The end context by carrier. An official client reads one text, so its
+            [extra_outside_context] is [None]. *)
+  }
+
+val request_context :
+  checkpoint_owner:Runtime_execution.checkpoint_owner ->
+  system:Keeper_turn_system.t ->
+  post_tool_round:bool ->
+  previous_assembly:extra_system_context_assembly option ->
+  dynamic_context_partition:Keeper_context_layers.rendered option ->
+  existing_extra_system_context:string option ->
+  memory_block:Keeper_context_assembly.memory_block option ->
+  blocks:(Prompt_block_id.t * string) list -> request_context
+(** {!assemble_request_context} and everything the request reads off its text,
+    in one job on the pool. *)
+
 val ends_with_tool_results : Agent_core.Types.message list -> bool
 (** Whether the conversation's last message is a Tool-role message — i.e. the
     next provider round immediately continues a tool loop.

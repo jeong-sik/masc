@@ -102,6 +102,18 @@ let maybe_run_maintenance ~base_path ~now =
          "tool_metrics_persist: periodic maintenance crashed: %s"
          error)
 
+(* A transaction waits up to the store's busy timeout for another connection's
+   to end, and the commit that fills the WAL also syncs a checkpoint. A
+   fiber makes it on a system thread, so its domain runs other fibers
+   meanwhile, and to its end, so a caller cancelled there still leaves the
+   call it finished on record. *)
+let to_its_end_off_domain write =
+  match Eio_guard.execution_context () with
+  | Eio_guard.Non_eio -> write ()
+  | Eio_guard.Eio_fiber ->
+    Eio.Cancel.protect (fun () ->
+      Systhread_host.run ~label:"tool-metric-insert" write)
+
 let enqueue ~base_path ?caller (result : Tool_result.result) =
   let masc_root = Common.masc_dir_from_base_path ~base_path in
   let now = Time_compat.now () in
@@ -118,12 +130,13 @@ let enqueue ~base_path ?caller (result : Tool_result.result) =
   let result_bytes = String.length (Tool_result.message result) in
   let result = Fun.protect ~finally:(fun () -> announce_written ~base_path)
       (fun () ->
-        Tool_metrics_store.insert
-          ~masc_root
-          ~result_bytes
-          ~failure_class:(Tool_result.failure_class result)
-          ?caller
-          row) in
+        to_its_end_off_domain (fun () ->
+          Tool_metrics_store.insert
+            ~masc_root
+            ~result_bytes
+            ~failure_class:(Tool_result.failure_class result)
+            ?caller
+            row)) in
   (* An SQLite I/O failure can follow a visible commit. A read invalidation
      conveys no invented success and must not replace the write outcome. *)
   match result with

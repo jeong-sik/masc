@@ -48,6 +48,11 @@ type retained_binding = {
   binding_fields : (string * Yojson.Safe.t) list;
   read_visibility : Lane_addon_visibility.visibility;
   binding_owner : configuration_owner option;
+  superseded :
+    (Lane_addon_visibility.visibility, Lane_addon_types.runtime option) Lane_addon_superseded.binding;
+      (** What {!Lane_addon_superseded.plan} asks of this record. A store holds
+          hundreds, so it is taken where the record is read, off the owner
+          domain. *)
 }
 
 type retained_fault = {

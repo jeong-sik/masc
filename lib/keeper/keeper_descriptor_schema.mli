@@ -7,9 +7,10 @@ val for_descriptor :
     from this descriptor, preserving the bridge's [strict=None]. A descriptor
     with no model projection is rejected.
 
-    Static runtime handlers reuse successful schemas by physical descriptor
-    identity. Distinct records remain distinct even when their IDs match.
-    Add-on descriptors bypass this memo and construct a fresh schema each time.
+    A successful schema is reused by physical descriptor identity. Distinct
+    records remain distinct even when their IDs match. An Add-on tool keeps one
+    descriptor while its worker lives ({!Keeper_lane_addon_descriptor.create}),
+    so its schema is built once for that worker and again for the next one.
     No handler, execution environment, owner or serialized string is retained.
 
     Construction and actual-constructor observation run outside the weak-table

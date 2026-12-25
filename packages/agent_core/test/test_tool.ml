@@ -565,6 +565,46 @@ let test_wire_schema_byte_count_across_domains () =
     expected (Tool.wire_bytes_of_schema schema)
 ;;
 
+(* A turn builds an attached service's tools again from the catalog it read. *)
+let test_equal_schemas_share_one_wire_form () =
+  let schema ?(description = "Search") properties =
+    match
+      Types.tool_schema_of_input_schema
+        ~name:"shared_schema"
+        ~description
+        ~input_schema:
+          (`Assoc
+             [ "type", `String "object"
+             ; ( "properties"
+               , `Assoc
+                   (List.map
+                      (fun name -> name, `Assoc [ "type", `String "string" ])
+                      properties) )
+             ])
+        ()
+    with
+    | Ok schema -> Tool.shared_schema schema
+    | Error detail -> Alcotest.fail detail
+  in
+  let first = schema [ "query"; "limit" ] in
+  let json = Tool.wire_json_of_schema first in
+  let again = schema [ "query"; "limit" ] in
+  check bool "the same definition is the same schema" true (first == again);
+  check bool "and keeps its wire form" true (json == Tool.wire_json_of_schema again);
+  List.iter
+    (fun (label, other) ->
+       check bool label false (first == other);
+       check bool (label ^ " in its wire form") false
+         (String.equal
+            (Yojson.Safe.to_string json)
+            (Yojson.Safe.to_string (Tool.wire_json_of_schema other))))
+    [ "another description is another schema", schema ~description:"Find" [ "query"; "limit" ]
+    ; "another field order is another schema", schema [ "limit"; "query" ]
+    ];
+  let shared_elsewhere = Domain.join (Domain.spawn (fun () -> schema [ "query"; "limit" ])) in
+  check bool "another domain gets the same schema" true (first == shared_elsewhere)
+;;
+
 let () =
   run
     "Tool"
@@ -640,6 +680,10 @@ let () =
             "byte measurements agree across domains"
             `Quick
             test_wire_schema_byte_count_across_domains
+        ; test_case
+            "equal schemas share one wire form"
+            `Quick
+            test_equal_schemas_share_one_wire_form
         ] )
     ; ( "with_defaults"
       , [ test_case "injects missing args" `Quick (fun () ->

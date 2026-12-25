@@ -1047,6 +1047,102 @@ let test_split_outside_context_end_to_end_attribution () =
        (List.length tool_history) (List.length retained))
 ;;
 
+(* Jobs a pool worker took under [name]. Work run in place is not counted. *)
+let pool_jobs_named name =
+  let open Yojson.Safe.Util in
+  let lanes = Pool_wait.to_json () in
+  [ "read"; "background" ]
+  |> List.concat_map (fun lane -> lanes |> member lane |> member "by_name" |> to_list)
+  |> List.filter (fun job ->
+    String.ends_with ~suffix:name (job |> member "name" |> to_string))
+  |> List.fold_left (fun total job -> total + (job |> member "count" |> to_int)) 0
+;;
+
+(* Putting a request's texts together hashes the whole System and every block.
+   All of it leaves the main domain in one job, and the hook reads the parts
+   of the same answer a caller without a pool gets. *)
+let test_a_request_context_is_one_pool_job () =
+  let system =
+    Masc.Keeper_turn_system.resend
+      ~held:None ~runtime_id:"test" ~current:[] ~articles_at:(fun _ -> Ok None)
+      "Base system prompt"
+    |> Result.get_ok |> fst
+  in
+  let clock_text = "[Temporal] now=2026-11-22T01:00Z" in
+  let note_text = "## Operator note\n- call the bank" in
+  let request ~checkpoint_owner ~post_tool_round ~previous_assembly =
+    KRP.request_context
+      ~checkpoint_owner
+      ~system
+      ~post_tool_round
+      ~previous_assembly
+      ~dynamic_context_partition:None
+      ~existing_extra_system_context:None
+      ~memory_block:None
+      ~blocks:
+        [ Prompt_block_id.Temporal_summary, clock_text
+        ; Prompt_block_id.Operator_note, note_text
+        ]
+  in
+  let requests () =
+    let first =
+      request ~checkpoint_owner:Runtime_execution.Masc_agent_core ~post_tool_round:false
+        ~previous_assembly:None
+    in
+    [ first
+    ; request ~checkpoint_owner:Runtime_execution.Masc_agent_core ~post_tool_round:true
+        ~previous_assembly:(Some first.assembly)
+    ; request ~checkpoint_owner:Runtime_execution.Official_client ~post_tool_round:false
+        ~previous_assembly:None
+    ]
+  in
+  let in_place = requests () in
+  let on_pool, jobs =
+    Eio_main.run @@ fun env ->
+    Eio.Switch.run @@ fun sw ->
+    let previous_pool = Domain_pool_ref.get () in
+    Fun.protect
+      ~finally:(fun () ->
+        match previous_pool with
+        | None -> Domain_pool_ref.clear_for_tests ()
+        | Some pool -> Domain_pool_ref.set pool)
+    @@ fun () ->
+    Domain_pool_ref.set (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+    let before = pool_jobs_named "Keeper_run_prompt.request_context" in
+    let answers = requests () in
+    answers, pool_jobs_named "Keeper_run_prompt.request_context" - before
+  in
+  check int "each request is one job" (List.length in_place) jobs;
+  check bool "the pool gives the same requests" true (in_place = on_pool);
+  match on_pool with
+  | [ first; after_tools; official ] ->
+    let digests (answer : KRP.request_context) =
+      List.map
+        (fun (block : Turn_record.prompt_block) ->
+           Prompt_block_id.to_string block.block, block.digest)
+        answer.prompt_blocks
+    in
+    let digest_of id text =
+      Prompt_block_id.to_string id, Agent_core_sha256.(digest_string text |> to_hex)
+    in
+    check (list (pair string string)) "the turn record keeps the instructions, then the blocks"
+      (digest_of Prompt_block_id.Keeper_instructions "Base system prompt"
+       :: List.map
+            (fun (id, text) -> digest_of id text)
+            (Masc.Keeper_context_assembly.logical_blocks first.assembly))
+      (digests first);
+    check (option string) "Agent Core sends the host's text by itself"
+      (Some clock_text) first.extra_system_context;
+    check (option string) "and the outside text beside it" (Some note_text)
+      first.extra_outside_context;
+    check bool "the turn's first request is captured" true (Option.is_some first.captured);
+    check bool "a request after tool results is not" true (Option.is_none after_tools.captured);
+    check (option string) "an official client reads one text"
+      official.assembly.extra_system_context official.extra_system_context;
+    check (option string) "with nothing beside it" None official.extra_outside_context
+  | _ -> fail "three requests were asked for"
+;;
+
 (* Official clients (Codex, Claude Code, Antigravity, ACP) do NOT split
    [Outside_context] out of [extra_system_context] ([Keeper_run_tools_hooks]
    returns [ctx, None] and [Keeper_official_client_host.prepare_turn] appends
@@ -1344,6 +1440,8 @@ let () =
             test_transmitted_carrier_removal_preserves_the_compaction_anchor;
           test_case "split_outside_context end-to-end attribution (outside-only, dual, empty)" `Quick
             test_split_outside_context_end_to_end_attribution;
+          test_case "a request's context is one pool job" `Quick
+            test_a_request_context_is_one_pool_job;
           test_case "Official_client unsplit carrier presence avoids Outside_context mismatch" `Quick
             test_prompt_context_presence_for_owner_distinguishes_official_client;
           test_case "a resumed client session is its own reason" `Quick

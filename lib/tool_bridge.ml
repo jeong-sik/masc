@@ -140,7 +140,7 @@ let agent_core_tool_of_masc
           ~site:Bridge_plain_constructor
           (fun () -> Agent_core.Types.tool_schema_of_input_schema ~name ~description ~input_schema ()) with
   | Ok schema ->
-    Ok (Agent_core.Tool.of_schema ?descriptor schema
+    Ok (Agent_core.Tool.of_schema ?descriptor (Agent_core.Tool.shared_schema schema)
       (Agent_core.Tool.ignoring_execution_env agent_core_handler))
   | Error detail -> Error (Invalid_tool_schema { name; detail })
 
@@ -185,5 +185,5 @@ let agent_core_tool_of_masc_with_execution_env
   | Ok schema ->
     Ok (agent_core_tool_of_schema_with_execution_env
       ?descriptor ?base_path ?answer_reader ?model_projection
-      ?on_externalization_error ~schema handler)
+      ?on_externalization_error ~schema:(Agent_core.Tool.shared_schema schema) handler)
   | Error detail -> Error (Invalid_tool_schema { name; detail })

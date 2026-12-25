@@ -6,8 +6,6 @@ open Masc_board_handlers
 
 open Tool_args
 
-module String_map = Map.Make (String)
-
 (* Handlers in this module return the typed
    [Tool_result.result] variant directly. *)
 
@@ -498,29 +496,6 @@ let handle_post_get ~reader ~result_boundary ~tool_name ~start_time args : Tool_
   (* The bound reader also owns the vote marker. Model arguments cannot
      select another identity's vote state. *)
   let viewer = Masc_board_handlers.Board_access.name reader in
-  (* A vote-store read error degrades to "no marker" rather than failing the
-     whole read: the listing's tallies are still current, and the marker is a
-     projection of the reader's own durable vote, not a gate. *)
-  let viewer_vote_of_comment comment_id =
-    Option.bind viewer (fun voter ->
-      match
-        Board_dispatch.current_vote_for_comment ~reader
-          ~voter
-          ~comment_id:(Board.Comment_id.to_string comment_id)
-      with
-      | Ok vote -> vote
-      | Error _ -> None)
-  in
-  let viewer_vote_of_post post_id =
-    Option.bind viewer (fun voter ->
-      match
-        Board_dispatch.current_vote_for_post ~reader
-          ~voter
-          ~post_id:(Board.Post_id.to_string post_id)
-      with
-      | Ok vote -> vote
-      | Error _ -> None)
-  in
   match Board.Comment_page.request_of_args args with
   | Error error ->
     Tool_result.make_err
@@ -532,6 +507,38 @@ let handle_post_get ~reader ~result_boundary ~tool_name ~start_time args : Tool_
     (match Board_dispatch.get_post_and_comments ~reader ~post_id with
      | Error e -> Board_tool_format.error_of_board_error ~tool_name ~start_time e
      | Ok (post, comments) ->
+       let comment_id_of (comment : Board.comment) =
+         Some (Board.Comment_id.to_string comment.id)
+       in
+       (* The reader's votes on the post and on every comment a page of this
+          request can name, from one reading of the Board. A vote-store read
+          error degrades to "no marker" rather than failing the whole read: the
+          listing's tallies are still current, and the marker is a projection
+          of the reader's own durable vote, not a gate. *)
+       let votes = Hashtbl.create Board.Limits.max_comment_page_limit in
+       Option.iter
+         (fun voter ->
+            let candidates =
+              match Board.Comment_page.select ~comment_id_of request comments with
+              | Board.Comment_page.Page page -> List.filter_map comment_id_of page.items
+              | Board.Comment_page.Offset_out_of_range _
+              | Board.Comment_page.Comment_not_found _ -> []
+            in
+            let targets =
+              (Board.Reaction_post, Board.Post_id.to_string post.id)
+              :: List.map (fun id -> Board.Reaction_comment, id) candidates
+            in
+            List.iter2
+              (fun target -> function
+                 | Ok (Some direction) -> Hashtbl.replace votes target direction
+                 | Ok None | Error _ -> ())
+              targets
+              (Board_dispatch.current_votes ~reader ~voter ~targets))
+         viewer;
+       (* Finding the longest page that fits renders one candidate after
+          another, each as large as the page, so the rest is one pool job over
+          the values read above. *)
+       Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ @@ fun () ->
        let total = List.length comments in
        (* The reply count in the header is the length of the list this read
           pages through, not the stored [reply_count], so the header and the
@@ -546,7 +553,10 @@ let handle_post_get ~reader ~result_boundary ~tool_name ~start_time args : Tool_
        let full_post () =
          let body =
            Board_tool_format.format_post
-             ?viewer_vote:(viewer_vote_of_post post.id)
+             ?viewer_vote:
+               (Hashtbl.find_opt
+                  votes
+                  (Board.Reaction_post, Board.Post_id.to_string post.id))
              ~replies:total
              ~intake
              post
@@ -563,16 +573,10 @@ let handle_post_get ~reader ~result_boundary ~tool_name ~start_time args : Tool_
          | Board.Comment_page.Tail ->
            Board_tool_format.format_post_compact ~replies:total ~intake post
        in
-       (* Each vote is read once; the page is re-rendered while it grows. *)
-       let votes = ref String_map.empty in
        let viewer_vote_of comment_id =
-         let key = Board.Comment_id.to_string comment_id in
-         match String_map.find_opt key !votes with
-         | Some vote -> vote
-         | None ->
-           let vote = viewer_vote_of_comment comment_id in
-           votes := String_map.add key vote !votes;
-           vote
+         Hashtbl.find_opt
+           votes
+           (Board.Reaction_comment, Board.Comment_id.to_string comment_id)
        in
        (* The position leads the page so a reader that sees only the head of a
           stored result still learns where the next page starts. *)
@@ -591,9 +595,6 @@ let handle_post_get ~reader ~result_boundary ~tool_name ~start_time args : Tool_
        in
        let ceiling = Tool_output.result_ceiling_bytes result_boundary in
        let fits page = String.length (page_text page) <= ceiling in
-       let comment_id_of (comment : Board.comment) =
-         Some (Board.Comment_id.to_string comment.id)
-       in
        (match Board.Comment_page.select ~fits ~comment_id_of request comments with
         | Board.Comment_page.Offset_out_of_range { requested; total } ->
           Tool_result.make_err

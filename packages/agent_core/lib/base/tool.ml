@@ -359,6 +359,26 @@ let wire_bytes_of_schema schema =
 
 let schema_to_json tool = wire_json_of_schema tool.schema
 
+(* [wire_schema_cache] finds a schema by name and then by identity, so equal
+   schemas built once a turn would line up behind one name and none of them
+   would find the form an earlier one was given. *)
+module Shared_schemas = Weak.Make (struct
+    type t = Types.tool_schema
+
+    (* Structural, field order included: a request sends the schema in the
+       order it is written. *)
+    let equal (left : t) right = left = right
+    let hash = Wire_schema_key.hash
+  end)
+
+let shared_schemas = Shared_schemas.create 0
+let shared_schemas_mutex = Stdlib.Mutex.create ()
+
+let shared_schema schema =
+  Stdlib.Mutex.protect shared_schemas_mutex (fun () ->
+    Shared_schemas.merge shared_schemas schema)
+;;
+
 (** Wrap a tool to inject default arguments when not provided by the LLM.
     Defaults are merged into JSON object args before the handler runs. *)
 let with_defaults (defaults : (string * Yojson.Safe.t) list) (tool : t) : t =

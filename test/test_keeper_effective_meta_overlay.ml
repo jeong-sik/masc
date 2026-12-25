@@ -18,7 +18,7 @@ module Keeper_runtime = Masc.Keeper_runtime
 module Pre_dispatch = Masc.Keeper_unified_turn_pre_dispatch
 module Sandbox_control = Masc.Keeper_sandbox_control
 
-let with_owner_inventory config f =
+let with_owner_inventory_env config f =
   Eio_main.run @@ fun env ->
   if not (Fs_compat.has_fs ()) then Fs_compat.set_fs (Eio.Stdenv.fs env);
   Eio.Switch.run @@ fun sw ->
@@ -26,8 +26,10 @@ let with_owner_inventory config f =
    | Ok _ -> ()
    | Error error ->
      Alcotest.fail (Masc.Keeper_owner_registry.install_error_to_string error));
-  f ()
+  f ~env ~sw
 ;;
+
+let with_owner_inventory config f = with_owner_inventory_env config (fun ~env:_ ~sw:_ -> f ())
 
 let temp_dir () =
   let path = Filename.temp_file "keeper-effective-meta-" "" in
@@ -787,6 +789,81 @@ let test_ensure_keeper_meta_preserves_live_usage_during_reconcile () =
           (Some 1_700_000_000.0)
           entry.meta.runtime.usage.last_usage_reported_at
       | None -> Alcotest.fail "expected registered keeper after reconcile")
+
+let declaration_sync_jobs () =
+  let open Yojson.Safe.Util in
+  let lanes = Pool_wait.to_json () in
+  [ "read"; "background" ]
+  |> List.concat_map (fun lane -> lanes |> member lane |> member "by_name" |> to_list)
+  |> List.filter (fun job ->
+    job |> member "name" |> to_string
+    |> String.ends_with ~suffix:".sync_running_declarations")
+  |> List.fold_left (fun total job -> total + (job |> member "count" |> to_int)) 0
+;;
+
+(* A sweep's pass over the fleet: one keeper whose file was edited, one that
+   already says what its file says, and one that the registry does not hold as
+   running when the pass writes. *)
+let test_a_sweep_syncs_running_keepers_from_one_pool_job () =
+  with_config_dir @@ fun ~base ~config_dir:_ ~keepers_dir ->
+  let config = Workspace.default_config base in
+  let base_path = config.base_path in
+  let edited = "sweep-edited" and settled = "sweep-settled" and stopped = "sweep-stopped" in
+  let seed name ~declared ~stored =
+    write_keeper_agent ~keepers_dir ~name declared;
+    let meta = { (seed_runtime_meta config name) with instructions = stored } in
+    (match Store.replace_snapshot config meta with
+     | Ok () -> ()
+     | Error err -> Alcotest.failf "write stored meta failed: %s" err);
+    meta
+  in
+  let edited_meta = seed edited ~declared:"edited instructions" ~stored:"old instructions" in
+  let settled_meta = seed settled ~declared:"kept instructions" ~stored:"kept instructions" in
+  ignore
+    (seed stopped ~declared:"edited instructions" ~stored:"old instructions"
+     : Masc.Keeper_meta_contract.keeper_meta);
+  Masc.Keeper_registry.For_testing.clear ();
+  Fun.protect ~finally:Masc.Keeper_registry.For_testing.clear
+  @@ fun () ->
+  List.iter
+    (fun (name, meta) ->
+       ignore (Masc.Keeper_registry.For_testing.register ~base_path name meta))
+    [ edited, edited_meta; settled, settled_meta ];
+  with_owner_inventory_env config @@ fun ~env ~sw ->
+  Domain_pool_ref.set (Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env));
+  Fun.protect ~finally:Domain_pool_ref.clear_for_tests @@ fun () ->
+  let stored name =
+    match Store.read_meta config name with
+    | Ok (Some meta) -> meta
+    | Ok None -> Alcotest.failf "%s has no stored meta" name
+    | Error err -> Alcotest.failf "read_meta failed: %s" err
+  in
+  let failed name =
+    Option.is_some (Keeper_runtime.boot_meta_failure_for ~base_path ~name)
+  in
+  let settled_before = stored settled in
+  let jobs = declaration_sync_jobs () in
+  let sync () =
+    Keeper_runtime.sync_running_declarations config [ edited; settled; stopped ]
+  in
+  sync ();
+  Alcotest.(check int) "the fleet is one pool job" 1 (declaration_sync_jobs () - jobs);
+  Alcotest.(check string) "an edited declaration is stored" "edited instructions"
+    (stored edited).instructions;
+  Alcotest.(check string) "a keeper in step is not written" settled_before.updated_at
+    (stored settled).updated_at;
+  Alcotest.(check string) "a keeper that is not running is left as it is" "old instructions"
+    (stored stopped).instructions;
+  let toml = Filename.concat keepers_dir (settled ^ ".toml") in
+  let away = toml ^ ".away" in
+  Sys.rename toml away;
+  sync ();
+  Alcotest.(check (pair bool bool)) "a declaration that does not load is recorded"
+    (true, false) (failed settled, failed edited);
+  Sys.rename away toml;
+  sync ();
+  Alcotest.(check bool) "the record goes when it loads again" false (failed settled)
+;;
 
 let test_turn_setup_uses_effective_meta () =
   with_config_dir @@ fun ~base ~config_dir:_ ~keepers_dir ->
@@ -2152,6 +2229,9 @@ let () =
             "ensure keeper meta preserves live usage during reconcile"
             `Quick
             test_ensure_keeper_meta_preserves_live_usage_during_reconcile;
+          Alcotest.test_case
+            "a sweep syncs running keepers from one pool job"
+            `Quick test_a_sweep_syncs_running_keepers_from_one_pool_job;
           Alcotest.test_case "status resolves keeper alias names" `Quick
             test_status_reads_the_keeper_name_only;
           Alcotest.test_case "status withholds the text of another person's keeper" `Quick

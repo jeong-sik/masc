@@ -2227,8 +2227,10 @@ let offer ~(provider : Provider.t) ~account_choice ~(tool : Mcp_client.tool) =
   with
   | Error detail -> Error (name, detail)
   | Ok schema ->
+    (* The catalog is read again every turn, and Keepers attached to one
+       service hold copies of it. *)
     Ok
-      { schema
+      { schema = Agent_core.Tool.shared_schema schema
       ; remote_input_schema = tool.Mcp_client.input_schema
       ; read_only = tool.Mcp_client.read_only
       ; provider

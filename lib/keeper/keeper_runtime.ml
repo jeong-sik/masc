@@ -105,8 +105,8 @@ let keeper_toml_path_opt_for_config config name =
     ~base_path:config.Workspace.base_path
     name
 
-let remember_boot_meta_result ctx name result =
-  let base_path = ctx.config.base_path in
+let remember_boot_meta_result (config : Workspace.config) name result =
+  let base_path = config.base_path in
   match result with
   | Ok value ->
       clear_boot_meta_failure ~base_path ~name;
@@ -332,9 +332,24 @@ let emit_keeper_meta_overlay_drift ~keeper_name categories =
            ())
       cats
 
-(* The profile defaults travel with the meta so the boot path can make the
-   effective meta from the same read of the keeper TOML that produced it. *)
-let ensure_keeper_meta_and_defaults config name =
+(* What one reading of a keeper's stored meta and of its declaration says. *)
+type declared_meta =
+  | In_step of keeper_profile_defaults * keeper_meta
+      (** The stored meta says what the declaration says. The meta here carries
+          the fields only the declaration holds. *)
+  | Out_of_step of
+      { defaults : keeper_profile_defaults
+      ; target : keeper_meta
+      ; categories : string list
+      ; overlay_categories : string list
+      }
+      (** The stored meta differs in [categories]; [target] is what it should
+          hold. [overlay_categories] are the fields it never holds. *)
+
+(* Reads and compares, and writes no file, so a pool worker can do it. The
+   overlay of a keeper in step is counted here. One out of step may be read
+   once more before it is written, so its overlay is counted by the write. *)
+let read_declared_meta config name =
   match read_meta config name with
   | Ok (Some meta) ->
     (
@@ -439,7 +454,6 @@ let ensure_keeper_meta_and_defaults config name =
         ~current:meta
         ~target:overlayed
     in
-    emit_keeper_meta_overlay_drift ~keeper_name:meta.name overlay_cats;
     (* Keep the runtime snapshot honest as well as the live overlay. *)
     let cats =
       keeper_meta_persistent_drift_categories
@@ -447,58 +461,18 @@ let ensure_keeper_meta_and_defaults config name =
         ~current:meta
         ~target:overlayed
     in
-    if cats <> [] then begin
-      Log.Keeper.info
-        "ensure_keeper_meta: re-syncing [%s] for %s"
-        (String.concat "," cats)
-        meta.name;
-      let updated_at = now_iso () in
-      let effective_updated = { overlayed with updated_at } in
-      let persisted_updated = effective_updated in
-      match
-        Keeper_owner_registry.apply_meta
-          ~base_path:config.base_path
-          ~keeper_name:persisted_updated.name
-          (Keeper_owner_reducer.Update_profile
-             { instructions = persisted_updated.instructions
-             ; sandbox_profile = persisted_updated.sandbox_profile
-             ; sandbox_image = persisted_updated.sandbox_image
-             ; microvm_backend = persisted_updated.microvm_backend
-             ; microvm_memory = persisted_updated.microvm_memory
-             ; microvm_cpus = persisted_updated.microvm_cpus
-             ; network_mode = persisted_updated.network_mode
-             ; mention_targets = persisted_updated.mention_targets
-             ; board_interests = persisted_updated.board_interests
-             ; max_context_override = persisted_updated.max_context_override
-             ; activation_mode = persisted_updated.activation_mode
-             ; telemetry_feedback_enabled = persisted_updated.telemetry_feedback_enabled
-             ; telemetry_feedback_window_hours =
-                 persisted_updated.telemetry_feedback_window_hours
-             ; always_allow = persisted_updated.always_allow
-             ; voice_always_allow = persisted_updated.voice_always_allow
-             ; masc_tools_enabled = persisted_updated.masc_tools_enabled
-             ; updated_at = persisted_updated.updated_at
-             })
-      with
-      | Ok (Some committed) ->
-        Ok (defaults, committed)
-      | Ok None ->
-        Error
-          (boot_meta_error
-             Meta_read_error
-             (Printf.sprintf
-                "ensure_keeper_meta: owner metadata disappeared for %s"
-                effective_updated.name))
-      | Error error ->
-        let detail = Keeper_owner_registry.command_error_to_string error in
-        Otel_metric_store.inc_counter
-          Keeper_metrics.(to_string WriteMetaFailures)
-          ~labels:[("keeper", effective_updated.name); ("phase", "ensure_meta_resync")]
-          ();
-        Log.Keeper.warn "ensure_keeper_meta: owner re-sync failed: %s" detail;
-        Error (boot_meta_error Meta_read_error detail)
-    end
-    else Ok (defaults, overlayed)))
+    if cats <> []
+    then
+      Ok
+        (Out_of_step
+           { defaults
+           ; target = overlayed
+           ; categories = cats
+           ; overlay_categories = overlay_cats
+           })
+    else (
+      emit_keeper_meta_overlay_drift ~keeper_name:meta.name overlay_cats;
+      Ok (In_step (defaults, overlayed)))))
   | Ok None ->
     Log.Keeper.warn
       "ensure_keeper_meta: no persistent meta for %s — run keeper_up to initialize" name;
@@ -508,6 +482,73 @@ let ensure_keeper_meta_and_defaults config name =
             "no persistent meta for %s — run keeper_up to initialize"
             name))
   | Error msg -> Error (boot_meta_error Meta_read_error msg)
+
+let write_declared_meta
+    (config : Workspace.config)
+    ~defaults
+    ~(target : keeper_meta)
+    ~overlay_categories
+    categories
+  =
+  emit_keeper_meta_overlay_drift ~keeper_name:target.name overlay_categories;
+  Log.Keeper.info
+    "ensure_keeper_meta: re-syncing [%s] for %s"
+    (String.concat "," categories)
+    target.name;
+  let updated_at = now_iso () in
+  let effective_updated = { target with updated_at } in
+  let persisted_updated = effective_updated in
+  match
+    Keeper_owner_registry.apply_meta
+      ~base_path:config.base_path
+      ~keeper_name:persisted_updated.name
+      (Keeper_owner_reducer.Update_profile
+         { instructions = persisted_updated.instructions
+         ; sandbox_profile = persisted_updated.sandbox_profile
+         ; sandbox_image = persisted_updated.sandbox_image
+         ; microvm_backend = persisted_updated.microvm_backend
+         ; microvm_memory = persisted_updated.microvm_memory
+         ; microvm_cpus = persisted_updated.microvm_cpus
+         ; network_mode = persisted_updated.network_mode
+         ; mention_targets = persisted_updated.mention_targets
+         ; board_interests = persisted_updated.board_interests
+         ; max_context_override = persisted_updated.max_context_override
+         ; activation_mode = persisted_updated.activation_mode
+         ; telemetry_feedback_enabled = persisted_updated.telemetry_feedback_enabled
+         ; telemetry_feedback_window_hours =
+             persisted_updated.telemetry_feedback_window_hours
+         ; always_allow = persisted_updated.always_allow
+         ; voice_always_allow = persisted_updated.voice_always_allow
+         ; masc_tools_enabled = persisted_updated.masc_tools_enabled
+         ; updated_at = persisted_updated.updated_at
+         })
+  with
+  | Ok (Some committed) ->
+    Ok (defaults, committed)
+  | Ok None ->
+    Error
+      (boot_meta_error
+         Meta_read_error
+         (Printf.sprintf
+            "ensure_keeper_meta: owner metadata disappeared for %s"
+            effective_updated.name))
+  | Error error ->
+    let detail = Keeper_owner_registry.command_error_to_string error in
+    Otel_metric_store.inc_counter
+      Keeper_metrics.(to_string WriteMetaFailures)
+      ~labels:[("keeper", effective_updated.name); ("phase", "ensure_meta_resync")]
+      ();
+    Log.Keeper.warn "ensure_keeper_meta: owner re-sync failed: %s" detail;
+    Error (boot_meta_error Meta_read_error detail)
+
+(* The profile defaults travel with the meta so the boot path can make the
+   effective meta from the same read of the keeper TOML that produced it. *)
+let ensure_keeper_meta_and_defaults config name =
+  match read_declared_meta config name with
+  | Error error -> Error error
+  | Ok (In_step (defaults, meta)) -> Ok (defaults, meta)
+  | Ok (Out_of_step { defaults; target; categories; overlay_categories }) ->
+    write_declared_meta config ~defaults ~target ~overlay_categories categories
 
 (* Also the running-keeper TOML re-sync in the supervisor sweep, which is why
    the image is not judged here: a running keeper's config re-sync must not
@@ -768,7 +809,64 @@ let load_or_materialize_boot_meta (ctx : _ context) name
          ; _
          } as original_error) -> Error original_error
   in
-  remember_boot_meta_result ctx name result
+  remember_boot_meta_result ctx.config name result
+
+(* The running keepers a sweep keeps in step with their TOML. One that is no
+   longer admitted is stopped here instead.
+
+   Enumerate every phase so the compiler flags any new variant added to
+   [Keeper_state_machine.phase]. TOML hot-reload reconciles every Running
+   keeper, including one whose turns or heartbeats are failing: a failing
+   keeper keeps running turns, and the TOML edit may be the fix for the
+   failure. The other phases skip (a Stopped/Crashed keeper has no in-memory
+   meta to update; Offline / Paused / Draining / Restarting are all transient
+   or paused states). *)
+let running_keepers_to_sync ~base_path =
+  Keeper_registry.all ~base_path ()
+  |> List.filter_map (fun (entry : Keeper_registry.registry_entry) ->
+    match Runtime_account_access.engine_keeper_admission entry.name with
+    | Runtime_account_access.Owner_disabled _
+    | Runtime_account_access.Unregistered_keeper
+    | Runtime_account_access.Authz_uncertain ->
+      Keeper_keepalive.stop_keepalive ~base_path entry.name;
+      None
+    | Runtime_account_access.Registered_operator_keeper
+    | Runtime_account_access.Active_person_keeper _ ->
+      (match entry.phase with
+       | Keeper_state_machine.Running -> Some entry.name
+       | Keeper_state_machine.Offline
+       | Keeper_state_machine.Draining
+       | Keeper_state_machine.Paused
+       | Keeper_state_machine.Stopped
+       | Keeper_state_machine.Crashed
+       | Keeper_state_machine.Restarting -> None))
+;;
+
+(* Almost every keeper is in step on almost every sweep, and two files of each
+   have to be asked to know, so the fleet is read in one pool job. A keeper
+   that is out of step is read again here before it is written: its owner may
+   have written it while the job ran. One that stopped running meanwhile is
+   the boot path's, which records its own result. *)
+let sync_running_declarations (config : Workspace.config) names =
+  let read =
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+      List.map (fun name -> name, read_declared_meta config name) names)
+  in
+  List.iter
+    (fun (name, declared) ->
+       if Keeper_registry.is_running ~base_path:config.base_path name
+       then (
+         let result =
+           match declared with
+           | Ok (In_step (_, meta)) -> Ok meta
+           | Error error -> Error error
+           | Ok (Out_of_step _) -> ensure_keeper_meta_with_cause config name
+         in
+         match remember_boot_meta_result config name result with
+         | Ok (_ : keeper_meta) -> ()
+         | Error detail -> Log.Keeper.warn "TOML reconcile failed for %s: %s" name detail))
+    read
+;;
 
 (** Start the supervisor sweep Pulse loop.
     Runs alongside server-owned autoboot, scanning for zombie fibers and
@@ -841,50 +939,8 @@ let start_supervisor_sweep ctx =
              Runs after sweep_and_recover so TOML edits take effect within
              one sweep cycle (~30s) without server restart. *)
           (try
-            Keeper_registry.all ~base_path ()
-            |> List.iter (fun (entry : Keeper_registry.registry_entry) ->
-              let active_admission =
-                match Runtime_account_access.engine_keeper_admission entry.name with
-                | Runtime_account_access.Registered_operator_keeper
-                | Runtime_account_access.Active_person_keeper _ -> true
-                | Runtime_account_access.Owner_disabled _
-                | Runtime_account_access.Unregistered_keeper
-                | Runtime_account_access.Authz_uncertain -> false
-              in
-              if not active_admission
-              then Keeper_keepalive.stop_keepalive ~base_path entry.name
-              else
-              (* Enumerate every phase so the compiler flags any new
-                 variant added to [Keeper_state_machine.phase]. TOML
-                 hot-reload reconciles every Running keeper, including one
-                 whose turns or heartbeats are failing: a failing keeper
-                 keeps running turns, and the TOML edit may be the fix for
-                 the failure. The other phases skip (a Stopped/Crashed
-                 keeper has no in-memory meta to update; Offline / Paused /
-                 Draining / Restarting are all transient or paused states).
-                 A future phase (e.g. Migrating, Healing) would
-                 silently skip reconcile under [_ -> ()] without a review
-                 point. Same FSM Sparse Match anti-pattern as PR #14857. *)
-              match entry.phase with
-              | Keeper_state_machine.Running ->
-                (match
-                   remember_boot_meta_result
-                     ctx
-                     entry.name
-                     (ensure_keeper_meta_with_cause ctx.config entry.name)
-                 with
-                 | Ok _ -> ()
-                 | Error e ->
-                     Log.Keeper.warn
-                       "TOML reconcile failed for %s: %s"
-                       entry.name
-                       e)
-              | Keeper_state_machine.Offline
-              | Keeper_state_machine.Draining
-              | Keeper_state_machine.Paused
-              | Keeper_state_machine.Stopped
-              | Keeper_state_machine.Crashed
-              | Keeper_state_machine.Restarting -> ())
+             running_keepers_to_sync ~base_path
+             |> sync_running_declarations ctx.config
            with Eio.Cancel.Cancelled _ as e -> raise e | exn ->
              Otel_metric_store.inc_counter
                Keeper_metrics.(to_string TomlReconcileSweepFailures)

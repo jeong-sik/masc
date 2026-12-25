@@ -4662,6 +4662,34 @@ let test_dynamic_tool_tokenizer_chars_are_validated () =
   | Ok () -> fail "allowedTools delimiter was admitted in a tool name"
 ;;
 
+(* [allowedTools] and the calls that come back name a tool, so two tools of
+   one name could not be told apart. *)
+let test_two_dynamic_tools_of_one_name_are_refused () =
+  let tool name : Runtime_claude_turn.dynamic_tool =
+    { name
+    ; description = "fixture"
+    ; input_schema = `Assoc []
+    ; loading = Runtime_official_client_tool.On_demand
+    ; result_bound = Runtime_official_client_tool.Unbounded
+    ; execution_mode = (fun _ -> Agent_core.Tool_contract.Serial)
+    ; call_effect = Agent_core.Tool.(Always Effect_possible)
+    ; call =
+        (fun ~call_id:_ _ ->
+          { success = true; content = "unused"; content_blocks = None; abort_turn = None; on_response_sent = None })
+    }
+  in
+  let validate names =
+    Runtime_claude_code.validate_turn_inputs ~dynamic_tools:(List.map tool names) ~images:[]
+  in
+  (match validate [ "read"; "write"; "search" ] with
+   | Ok () -> ()
+   | Error error -> fail (Runtime_claude_error.error_to_string error));
+  match validate [ "read"; "write"; "read" ] with
+  | Error (Runtime_claude_error.Invalid_config _) -> ()
+  | Error error -> fail (Runtime_claude_error.error_to_string error)
+  | Ok () -> fail "two tools of one name were admitted"
+;;
+
 module Input_evidence = Runtime_claude_input_attribution
 
 let input_stamp primary consumed =
@@ -6257,6 +6285,8 @@ let () =
             "allowedTools tokenizer chars validated"
             `Quick
             test_dynamic_tool_tokenizer_chars_are_validated
+        ; test_case "two tools of one name are refused" `Quick
+            test_two_dynamic_tools_of_one_name_are_refused
         ] )
     ; ( "hard-cut"
       , [ test_case

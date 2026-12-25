@@ -280,6 +280,70 @@ let test_sync_skips_non_default_branch () =
               Alcotest.(check string) "reports checked-out branch" "feature" current
           | other -> check_outcome "skipped_not_on_default_branch" other))
 
+exception Stopped
+
+let row ~base_path id =
+  match Repo_store.find ~base_path id with
+  | Ok row -> row
+  | Error e -> Alcotest.fail e
+
+let cancelled_sync ~base_path ~before repo =
+  match
+    Eio.Cancel.sub (fun context ->
+        before context;
+        Repo_sync.sync_repository ~base_path repo)
+  with
+  | Ok _ | Error _ -> Alcotest.fail "the cancelled sync returned"
+  | exception Eio.Cancel.Cancelled _ -> ()
+
+(* The other fiber holds the catalog's lock until the clone has moved, so the
+   sync is waiting to write its last status when it is cancelled. *)
+let test_a_sync_cancelled_at_its_last_write_is_tried_again () =
+  with_temp_base_path (fun base_path ->
+      with_advance_fixture base_path (fun ~origin ~clone repo ->
+          commit_origin origin "two\n" "second";
+          Eio_main.run (fun _env ->
+              let context, give_context = Eio.Promise.create () in
+              let cloning, says_cloning = Eio.Promise.create () in
+              Repo_store.install_written_observer (fun ~base_path:_ ->
+                  ignore (Eio.Promise.try_resolve says_cloning () : bool));
+              Fun.protect
+                ~finally:(fun () ->
+                  Repo_store.install_written_observer (fun ~base_path:_ -> ()))
+                (fun () ->
+                  Eio.Fiber.both
+                    (fun () ->
+                      cancelled_sync ~base_path repo
+                        ~before:(Eio.Promise.resolve give_context))
+                    (fun () ->
+                      let context = Eio.Promise.await context in
+                      Eio.Promise.await cloning;
+                      File_lock_eio.with_lock
+                        (Filename.concat base_path ".masc/config/repositories.toml")
+                        (fun () ->
+                          while read_file (Filename.concat clone "file.txt") <> "two\n" do
+                            Eio.Fiber.yield ()
+                          done;
+                          Eio.Cancel.cancel context Stopped))));
+          let row = row ~base_path repo.id in
+          Alcotest.(check bool)
+            "a later sync visits the row" true
+            (Repo_sync.should_sync row
+               ~now:(Int64.add row.updated_at (Int64.of_int row.sync_interval)))))
+
+let test_a_sync_cancelled_before_it_starts_leaves_its_row () =
+  with_temp_base_path (fun base_path ->
+      let paused = { (sample_repo "r1") with status = Paused } in
+      (match Repo_store.save_all ~base_path [ paused ] with
+       | Ok () -> ()
+       | Error e -> Alcotest.fail ("save_all failed: " ^ e));
+      Eio_main.run (fun _env ->
+          cancelled_sync ~base_path paused
+            ~before:(fun context -> Eio.Cancel.cancel context Stopped));
+      Alcotest.(check bool)
+        "the row still says paused" true
+        ((row ~base_path paused.id).status = Paused))
+
 let () =
   Alcotest.run "Repo_sync"
     [
@@ -308,5 +372,9 @@ let () =
           Alcotest.test_case "preserves dirty tree" `Quick test_sync_preserves_dirty_tree;
           Alcotest.test_case "refuses diverged clone" `Quick test_sync_refuses_diverged_clone;
           Alcotest.test_case "skips non-default branch" `Quick test_sync_skips_non_default_branch;
+          Alcotest.test_case "a sync cancelled at its last write is tried again" `Quick
+            test_a_sync_cancelled_at_its_last_write_is_tried_again;
+          Alcotest.test_case "a sync cancelled before it starts leaves its row" `Quick
+            test_a_sync_cancelled_before_it_starts_leaves_its_row;
         ] );
     ]

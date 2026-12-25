@@ -340,6 +340,40 @@ let test_multidomain_writes_are_serialized () =
     Alcotest.(check int) "all concurrent rows committed" 1001
       (count_events ~masc_root:(masc_root base_path)))
 
+(* Another process may hold the database's write lock when a call finishes.
+   The lock is let go by a fiber of the caller's own domain, so a write that
+   held the domain would wait for it until the busy timeout and lose the row. *)
+let test_a_write_that_waits_lets_other_fibers_run () =
+  with_tmp_dir (fun base_path ->
+    let masc_root = masc_root base_path in
+    P.enqueue ~base_path (make_result ~name:"first" ~success:true ~duration_ms:1.0);
+    let other = Sqlite3.db_open (Tool_metrics_store.database_path ~masc_root) in
+    Fun.protect ~finally:(fun () -> ignore (Sqlite3.db_close other : bool)) @@ fun () ->
+    let execute sql =
+      Alcotest.(check bool) sql true (Sqlite3.Rc.is_success (Sqlite3.exec other sql))
+    in
+    execute "BEGIN IMMEDIATE";
+    Eio.Fiber.both
+      (fun () ->
+        P.enqueue ~base_path (make_result ~name:"second" ~success:true ~duration_ms:1.0))
+      (fun () -> execute "COMMIT");
+    Alcotest.(check int) "both rows committed" 2 (count_events ~masc_root))
+
+let test_a_cancelled_caller_leaves_its_row () =
+  with_tmp_dir (fun base_path ->
+    let result = make_result ~name:"alpha" ~success:true ~duration_ms:1.0 in
+    P.enqueue ~base_path result;
+    (match
+       Eio.Cancel.sub (fun context ->
+         Eio.Cancel.cancel context Exit;
+         P.enqueue ~base_path result;
+         Eio.Fiber.check ())
+     with
+     | () -> Alcotest.fail "the caller was not cancelled"
+     | exception Eio.Cancel.Cancelled Exit -> ());
+    Alcotest.(check int) "both rows committed" 2
+      (count_events ~masc_root:(masc_root base_path)))
+
 let test_duplicate_record_id_is_idempotent () =
   with_tmp_dir (fun base_path ->
     let row : Tool_metrics_store.row =
@@ -735,6 +769,12 @@ let () =
           ; eio_test
               "writes from multiple domains are serialized"
               test_multidomain_writes_are_serialized
+          ; eio_test
+              "a write that waits for the database lets other fibers run"
+              test_a_write_that_waits_lets_other_fibers_run
+          ; eio_test
+              "a cancelled caller leaves its row"
+              test_a_cancelled_caller_leaves_its_row
           ; eio_test
               "duplicate record ids are idempotent"
               test_duplicate_record_id_is_idempotent

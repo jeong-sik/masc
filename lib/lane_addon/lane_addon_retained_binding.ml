@@ -45,6 +45,7 @@ type retained_binding = {
   binding_fields : (string * Yojson.Safe.t) list;
   read_visibility : Lane_addon_visibility.visibility;
   binding_owner : configuration_owner option;
+  superseded : (Lane_addon_visibility.visibility, runtime option) Lane_addon_superseded.binding;
 }
 (* [fault_fields] are the record's own fields, empty when the file was not an
    object. They stay readable so a record that is a terminal history of a
@@ -133,6 +134,34 @@ let owner_of_fields fields = match configuration_of_fields fields with
   | Error _ -> Owner_unreadable
 let fault_of_fields fields reason = { fault_instance = Result.to_option (Lane_addon_json.text fields "instance_id");
   fault_owner = owner_of_fields fields; fault_fields = fields; fault_reason = reason }
+(* One retained binding as RFC-0497 section 4.1 reads it. *)
+let superseded_binding fields ~visibility ~(owner : configuration_owner option) =
+  let identity = match Lane_addon_json.text fields "instance_id" with
+    | Error _ -> Lane_addon_superseded.Unminted
+    | Ok instance_id -> (match Random_id.uuid_v7_time_ms instance_id with
+        | Ok minted_ms -> Lane_addon_superseded.Minted { instance_id; minted_ms }
+        | Error _ -> Lane_addon_superseded.Unminted) in
+  let release = match lifecycle_of_fields fields with
+    | Ok (Lifecycle.Detached (Lifecycle.Never_created | Lifecycle.Released _ | Lifecycle.Native_released _)) ->
+        Lane_addon_superseded.Released
+    | Ok (Lifecycle.Detached (Lifecycle.Native_retained _) | Lifecycle.Attached | Lifecycle.Observing
+         | Lifecycle.Failed _ | Lifecycle.Detaching _)
+    | Error _ -> Lane_addon_superseded.Not_released in
+  let persistence =
+    let package = match List.assoc_opt "package" fields with
+      | Some json -> Lane_addon_json.object_ json | None -> Error "missing retained package" in
+    match package with
+    | Error _ -> Lane_addon_superseded.Package_unreadable
+    | Ok package -> (match List.assoc_opt "state_storage" package with
+        | Some (`String "ephemeral") -> Lane_addon_superseded.Ephemeral
+        | Some (`String "persistent") -> (match Lane_addon_json.text package "id", retained_runtime package with
+            | Ok package_id, Ok runtime -> Lane_addon_superseded.Persistent { package_id; runtime }
+            | Error _, (Ok _ | Error _) | Ok _, Error _ -> Lane_addon_superseded.Package_unreadable)
+        | Some _ | None -> Lane_addon_superseded.Package_unreadable) in
+  { Lane_addon_superseded.identity; release; persistence;
+    owner = Option.map (fun (o : configuration_owner) ->
+      { Lane_addon_superseded.id = o.id; source_path = o.source_path; revision = o.revision }) owner;
+    visibility }
 let parse_retained_binding = function
   | `Assoc fields ->
       (match read_authority fields with
@@ -143,7 +172,8 @@ let parse_retained_binding = function
             | Ok binding_owner ->
                 (match lifecycle_of_fields fields, retained_execution fields with
                  | Error detail, _ | _, Error detail -> Error (fault_of_fields fields (Record_invalid detail))
-                 | Ok _, Ok _ -> Ok { binding_fields = fields; read_visibility; binding_owner })))
+                 | Ok _, Ok _ -> Ok { binding_fields = fields; read_visibility; binding_owner;
+                     superseded = superseded_binding fields ~visibility:read_visibility ~owner:binding_owner })))
   | _ -> Error { fault_instance = None; fault_owner = Owner_unreadable; fault_fields = [];
       fault_reason = Record_invalid "expected an object" }
 (* The reads [read_retained_bindings] makes of one record (the store's sequence

@@ -2943,6 +2943,54 @@ let with_one_worker_pool f =
             | Some pool -> Domain_pool_ref.set pool)
           (fun () -> f ~clock:(Eio.Stdenv.clock env) pool config)))
 
+let observation_store_jobs () =
+  let open Yojson.Safe.Util in
+  let lanes = Pool_wait.to_json () in
+  [ "read"; "background" ]
+  |> List.concat_map (fun lane -> lanes |> member lane |> member "by_name" |> to_list)
+  |> List.filter (fun job ->
+    String.ends_with ~suffix:"Keeper_world_observation.read_goals_tasks_and_schedules"
+      (job |> member "name" |> to_string))
+  |> List.fold_left (fun total job -> total + (job |> member "count" |> to_int)) 0
+;;
+
+(* A Keeper builds an observation at every wake. The Goal, Task and schedule
+   stores go to a worker as one job, and the caller gets the rows a read
+   without a pool gives. *)
+let test_an_observation_reads_its_stores_in_one_job () =
+  with_one_worker_pool (fun ~clock:_ (_ : Domain_pool.t) config ->
+    List.iter
+      (fun title -> ignore (Workspace.add_task config ~title ~priority:1 ~description:""))
+      [ "first"; "second" ];
+    let meta = keeper_meta_for_goal_filter "keeper-pool-observation" in
+    let active_goals = Keeper_world_observation_inputs.in_progress_goal_ids ~config in
+    let ids rows =
+      List.map
+        (fun (row : Keeper_world_observation_inputs.claimable_task_identity) ->
+           Keeper_id.Task_id.to_string row.task_id)
+        rows
+    in
+    let expected =
+      ids
+        (Keeper_world_observation_inputs.read_backlog_snapshot ~config ~meta ~active_goals)
+          .claimable_tasks
+    in
+    Alcotest.(check int) "both tasks are claimable" 2 (List.length expected);
+    let before = observation_store_jobs () in
+    let own_cycle =
+      Keeper_world_observation.observe ~pending_board_events:[] ~config ~meta
+    in
+    Alcotest.(check int) "a cycle's observation is one job" (before + 1)
+      (observation_store_jobs ());
+    Alcotest.(check (list string)) "with the rows the store holds" expected
+      (ids own_cycle.claimable_tasks);
+    let direct =
+      Keeper_world_observation.observe_direct_keeper_msg ~config ~meta ~active_goals
+    in
+    Alcotest.(check int) "so is a direct message's" (before + 2) (observation_store_jobs ());
+    Alcotest.(check (list string)) "with the same rows" expected (ids direct.claimable_tasks))
+;;
+
 (* The writer's encode is queued behind a job holding the only worker. While
    it waits, its lease runs out and a simulated other holder takes the lock
    and commits the next revision. When the worker frees up, the writer must
@@ -3674,6 +3722,8 @@ let () =
         test_read_backlog_snapshot_falls_back_to_unscoped_claimable_task;
       Alcotest.test_case "backlog snapshot preserves unreadable observation" `Quick
         test_read_backlog_snapshot_preserves_unreadable_observation;
+      Alcotest.test_case "an observation reads its stores in one job" `Quick
+        test_an_observation_reads_its_stores_in_one_job;
       Alcotest.test_case "read current task preserves unavailable and missing" `Quick
         test_read_current_task_preserves_unavailable_and_missing;
       Alcotest.test_case "keeper tasks audit excludes self-owned orphan" `Quick

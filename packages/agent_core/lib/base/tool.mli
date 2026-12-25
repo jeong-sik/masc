@@ -263,6 +263,13 @@ val wire_bytes_of_schema : Types.tool_schema -> int
     [Types.params_to_input_schema] of the parameters otherwise. *)
 val schema_to_json : t -> Yojson.Safe.t
 
+(** The schema already in use whose contents equal this one's, or this one when
+    there is none. A caller that builds the same definition again each turn
+    passes it through here, so {!wire_json_of_schema} and
+    {!wire_bytes_of_schema}, which know a schema by identity, answer from the
+    form they already have. Schemas are held weakly. *)
+val shared_schema : Types.tool_schema -> Types.tool_schema
+
 (** Wrap a tool to inject default arguments when not provided.
     Effect classification, conditional scheduling, scoped preparation and the
     handler all see the same merged input. Original wire input remains the

@@ -28,7 +28,12 @@ let request req =
   request_of_ints ~window_minutes ~bucket_minutes
 ;;
 
-type frame = string option Atomic.t
+(* The text a stream sends for one answer. The streams that show the answer
+   take turns at the answer's own gate, so no other window waits for it. *)
+type frame =
+  { text : string option Atomic.t
+  ; writing : Cross_context_mutex.t
+  }
 
 type snapshot = {
   aggregate : Model_inference_metrics.aggregate;
@@ -76,12 +81,7 @@ let aggregate_cache : (string * int * int, cached_aggregate) Hashtbl.t =
 let read_gate = Cross_context_mutex.create ()
 let background_gate = Cross_context_mutex.create ()
 
-let one_at_a_time f =
-  let gate =
-    match Pool_lane.current () with
-    | Pool_lane.Read -> read_gate
-    | Pool_lane.Background -> background_gate
-  in
+let one_at_a_time gate f =
   if Executor_pool_ref.in_worker_context ()
   then
     match Cross_context_mutex.try_with_lock gate f with
@@ -111,7 +111,7 @@ let aggregate_and_keep ~key ~(request : request) ~now ~kept
            Model_inference_metrics_kept.next_change kept
              ~window_minutes:request.window_minutes ~after:now
          in
-         let frame = Atomic.make None in
+         let frame = { text = Atomic.make None; writing = Cross_context_mutex.create () } in
          if not retry_read
          then (
            let entry =
@@ -164,7 +164,12 @@ let aggregate_of_reading ~base_path ~(request : request) ~now ~kept reading =
        (* An answer whose cost read failed is not kept, so every caller
           computes its own, still one at a time: a stream per open dashboard
           would otherwise fill the shared pool at once. *)
-       one_at_a_time (fun () ->
+       let gate =
+         match Pool_lane.current () with
+         | Pool_lane.Read -> read_gate
+         | Pool_lane.Background -> background_gate
+       in
+       one_at_a_time gate (fun () ->
          match kept_answer () with
          | Some answer -> answer
          | None -> on_a_worker ()))
@@ -178,15 +183,15 @@ let frame_text (snapshot : snapshot) =
       (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
          Sse_wire.format_event_yojson (Model_inference_metrics.to_json snapshot.aggregate)))
   in
-  match Atomic.get snapshot.frame with
+  match Atomic.get snapshot.frame.text with
   | Some text -> text
   | None ->
-    one_at_a_time (fun () ->
-      match Atomic.get snapshot.frame with
+    one_at_a_time snapshot.frame.writing (fun () ->
+      match Atomic.get snapshot.frame.text with
       | Some text -> text
       | None ->
         let text = on_a_worker () in
-        Atomic.set snapshot.frame (Some text);
+        Atomic.set snapshot.frame.text (Some text);
         text)
 ;;
 

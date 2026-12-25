@@ -789,12 +789,13 @@ let schedule_occurrence_summaries state =
   State.schedule_occurrences state |> List.map occurrence_summary
 ;;
 
-(* The snapshot keeps a control character as a space, so this reason is blank
-   to the decoder, and the Keeper could not open its queue again. *)
+(* The snapshot keeps a control character as a space. The decoder refuses a
+   blank reason, a blank operation id and an id that two operations have, and
+   then the Keeper cannot open its queue. *)
 let test_a_cancellation_the_snapshot_would_refuse_is_not_accepted () =
   let source = stimulus "unreadable-cancellation" 1.0 in
   let initial = State.empty |> State.with_pending (queue [ source ]) in
-  let cancellation : State.accepted_cancellation =
+  let readable : State.accepted_cancellation =
     { source
     ; source_incarnation =
         (select_ready
@@ -803,13 +804,25 @@ let test_a_cancellation_the_snapshot_would_refuse_is_not_accepted () =
            initial
          |> require_some "select cancellation source")
           .admitted_revision
-    ; operator_operation_id = "cancel-unreadable"
-    ; reason = "\001"
+    ; operator_operation_id = "cancel one"
+    ; reason = "not needed"
     }
   in
-  match State.cancel_pending_accepted ~applied_at:2.0 ~cancellation initial with
-  | Error (_ : string) -> ()
-  | Ok _ -> Alcotest.fail "a cancellation the queue cannot read back was accepted"
+  let cancel cancellation =
+    State.cancel_pending_accepted ~applied_at:2.0 ~cancellation initial
+  in
+  let (_ : State.t * State.transition_result) =
+    cancel readable |> require_ok "a readable cancellation"
+  in
+  List.iter
+    (fun (cancellation : State.accepted_cancellation) ->
+       match cancel cancellation with
+       | Error (_ : string) -> ()
+       | Ok _ -> Alcotest.fail "a cancellation the queue cannot read back was accepted")
+    [ { readable with reason = "\001" }
+    ; { readable with operator_operation_id = "\001" }
+    ; { readable with operator_operation_id = "cancel\001one" }
+    ]
 ;;
 
 (* The schedule consumer decides whether an earlier occurrence was consumed

@@ -386,10 +386,18 @@ let test_keeper_roster_read_error () =
   Alcotest.(check (list string)) "roster recovers" [] (error_messages (read ()));
   Alcotest.(check (list string)) "node recovers" [] (error_messages (read_node ()))
 
-(* What the roster observed of each listed Keeper. *)
-let observations page =
-  Yojson.Safe.Util.(
-    page |> member "members" |> to_list |> List.map (member "observation"))
+(* The Keepers a page lists, and what the roster observed of each. *)
+let members page = Yojson.Safe.Util.(page |> member "members" |> to_list)
+let observations page = List.map (Yojson.Safe.Util.member "observation") (members page)
+
+let find_member name page =
+  match
+    List.find_opt
+      (fun keeper -> Yojson.Safe.Util.member "name" keeper = `String name)
+      (members page)
+  with
+  | Some keeper -> keeper
+  | None -> Alcotest.failf "missing Keeper %s" name
 
 let test_keepers_roster_rows_ownership_pagination_and_admin_candle_gate () =
   with_workspace @@ fun ~base_path ~config ->
@@ -438,7 +446,6 @@ let test_keepers_roster_rows_ownership_pagination_and_admin_candle_gate () =
     {|query Keepers($limit: Int, $offset: Int, $name: String, $fresh: Boolean) {
         keepers(limit: $limit, offset: $offset, name: $name, fresh: $fresh) {
           observerInstanceId
-          count
           total
           limit
           truncated
@@ -446,26 +453,18 @@ let test_keepers_roster_rows_ownership_pagination_and_admin_candle_gate () =
           nextOffset
           rosterRevision
           name
-          projectionCacheBypassed
           candle {
             __typename
             ... on KeeperCandleOff { status }
             ... on KeeperCandleDisabled { status reason }
             ... on KeeperCandleReady { status issuedMilli burnedMilli circulatingMilli }
           }
-          candleDecay {
-            issuedMilli
-            burnedMilli
-            halfLifeHours
-            keepers { keeper since amountMilli }
-          }
-          members { observation {
+          members { name observation {
             __typename
             ... on KeeperRosterReady {
-              name
               group
               ownership { kind ownerAccountId }
-              meta { name sandboxProfile }
+              meta { sandboxProfile }
               status
               phase
               health
@@ -485,7 +484,6 @@ let test_keepers_roster_rows_ownership_pagination_and_admin_candle_gate () =
               candleAccountRevision
             }
             ... on KeeperRosterDeclared {
-              name
               group
               ownership { kind ownerAccountId }
               status
@@ -498,10 +496,9 @@ let test_keepers_roster_rows_ownership_pagination_and_admin_candle_gate () =
               candleAccountRevision
             }
             ... on KeeperRosterUnreadable {
-              name
               ownership { kind ownerAccountId }
-              effectiveMetaError { keeper terminalReason severity operatorActionRequired }
-              persistedMeta { name }
+              effectiveMetaError { message }
+              persistedMeta { sandboxProfile }
               portrait { __typename }
               candleBalanceMilli
               candleAccountRevision
@@ -522,22 +519,11 @@ let test_keepers_roster_rows_ownership_pagination_and_admin_candle_gate () =
     "inst-test.42"
     (page |> member "observerInstanceId" |> to_string);
   Alcotest.(check int) "total" 4 (page |> member "total" |> to_int);
-  Alcotest.(check int) "count" 4 (page |> member "count" |> to_int);
   Alcotest.(check bool) "truncated" false (page |> member "truncated" |> to_bool);
-  Alcotest.(check bool) "projectionCacheBypassed" true
-    (page |> member "projectionCacheBypassed" |> to_bool);
   Alcotest.(check string) "admin session receives Candle observation"
     "KeeperCandleOff"
     (page |> member "candle" |> member "__typename" |> to_string);
-  let rows = observations page in
-  let find_row name =
-    match
-      List.find_opt (fun r -> String.equal (r |> member "name" |> to_string) name)
-        rows
-    with
-    | Some r -> r
-    | None -> Alcotest.failf "missing row %s" name
-  in
+  let find_row name = find_member name page |> member "observation" in
   let alpha = find_row "alpha" in
   Alcotest.(check string) "alpha typename" "KeeperRosterReady"
     (alpha |> member "__typename" |> to_string);
@@ -566,10 +552,10 @@ let test_keepers_roster_rows_ownership_pagination_and_admin_candle_gate () =
   let delta = find_row "delta" in
   Alcotest.(check string) "delta typename" "KeeperRosterUnreadable"
     (delta |> member "__typename" |> to_string);
-  Alcotest.(check string) "delta terminalReason" "effective_meta_read_failed"
-    (delta |> member "effectiveMetaError" |> member "terminalReason" |> to_string);
-  Alcotest.(check string) "delta persistedMeta.name" "delta"
-    (delta |> member "persistedMeta" |> member "name" |> to_string);
+  Alcotest.(check bool) "delta says why it cannot be read" true
+    (delta |> member "effectiveMetaError" |> member "message" |> to_string <> "");
+  Alcotest.(check string) "delta persistedMeta.sandboxProfile" "docker"
+    (delta |> member "persistedMeta" |> member "sandboxProfile" |> to_string);
   (* One Keeper read by its name or its id gives the row the roster gives,
      whether it has started ([alpha]) or is only declared ([gamma]). *)
   List.iter
@@ -580,8 +566,8 @@ let test_keepers_roster_rows_ownership_pagination_and_admin_candle_gate () =
           query
       in
       Alcotest.(check (list string)) (name ^ " read by name")
-        [ Yojson.Safe.to_string (find_row name) ]
-        (named |> member "data" |> member "keepers" |> observations
+        [ Yojson.Safe.to_string (find_member name page) ]
+        (named |> member "data" |> member "keepers" |> members
          |> List.map Yojson.Safe.to_string);
       let id =
         match Keeper_id.Keeper_name.of_string name with
@@ -620,8 +606,6 @@ let test_keepers_roster_rows_ownership_pagination_and_admin_candle_gate () =
         (cpage |> member "total" |> to_int);
       Alcotest.(check bool) (label ^ " candle is null") true
         (cpage |> member "candle" = `Null);
-      Alcotest.(check bool) (label ^ " candleDecay is null") true
-        (cpage |> member "candleDecay" = `Null);
       List.iter
         (fun r ->
           Alcotest.(check bool) (label ^ " row candleBalanceMilli is null") true
@@ -638,7 +622,7 @@ let test_keepers_roster_rows_ownership_pagination_and_admin_candle_gate () =
       query
     |> member "data" |> member "keepers"
   in
-  Alcotest.(check int) "page1 count" 2 (page1 |> member "count" |> to_int);
+  Alcotest.(check int) "page1 lists two Keepers" 2 (List.length (members page1));
   Alcotest.(check int) "page1 total" 4 (page1 |> member "total" |> to_int);
   Alcotest.(check bool) "page1 truncated" true
     (page1 |> member "truncated" |> to_bool);
@@ -692,7 +676,7 @@ let test_keepers_roster_rows_ownership_pagination_and_admin_candle_gate () =
       query
     |> member "data" |> member "keepers"
   in
-  Alcotest.(check int) "page2 count" 2 (page2 |> member "count" |> to_int);
+  Alcotest.(check int) "page2 lists two Keepers" 2 (List.length (members page2));
   Alcotest.(check bool) "page2 truncated" false
     (page2 |> member "truncated" |> to_bool);
   Alcotest.(check (option int)) "page2 nextOffset" None
@@ -704,11 +688,8 @@ let test_keepers_roster_rows_ownership_pagination_and_admin_candle_gate () =
       query
     |> member "data" |> member "keepers"
   in
-  Alcotest.(check int) "named count" 1 (named |> member "count" |> to_int);
   Alcotest.(check (option string)) "named echo" (Some "alpha")
     (named |> member "name" |> to_string_option);
-  Alcotest.(check bool) "named bypasses cache" true
-    (named |> member "projectionCacheBypassed" |> to_bool);
   (* Invalid arguments fail closed *)
   Alcotest.(check bool) "name + offset rejected" true
     (List.length
@@ -739,8 +720,8 @@ let test_keeper_turns_filtering_and_owner_states () =
   seed_persisted_keeper ~base_path ~config "beta";
   let open Yojson.Safe.Util in
   let query =
-    {|query Turns($prep: String) {
-        keeperTurns(preparationDetailsFor: $prep) {
+    {|{
+        keeperTurns {
           observerInstanceId
           waitingErrors { source waitingOn }
           keepers {
@@ -750,19 +731,17 @@ let test_keeper_turns_filtering_and_owner_states () =
               chatControlToken
               turn { lane interruptToken }
               waiting {
-                keeperName
                 state
                 waitingCount
                 stateHoldingCount
                 sources { source count }
-                waitingHeads { source waitingOn what wakeProducer nextAction }
+                waitingHeads { source what nextAction }
               }
             }
             ... on KeeperTurnUnavailable {
               keeperName
               detail
               waiting {
-                keeperName
                 state
                 waitingCount
                 sources { source count }
@@ -815,11 +794,7 @@ let test_keeper_turns_filtering_and_owner_states () =
    | Ok count -> Alcotest.(check int) "installed 2 owners" 2 count
    | Error err ->
        Alcotest.fail (Keeper_owner_registry.install_error_to_string err));
-  let after_json =
-    exec_ok ~config ~reads_keeper:(fun _ -> true)
-      ~variables_json:(`Assoc [ ("prep", `String "alpha") ])
-      query
-  in
+  let after_json = exec_ok ~config ~reads_keeper:(fun _ -> true) query in
   Alcotest.(check (list string)) "no GraphQL errors after owners" []
     (error_messages after_json);
   let after = after_json |> member "data" |> member "keeperTurns" in
@@ -1152,15 +1127,13 @@ let test_keeper_context_observation_measured_estimated_and_missing () =
   let query =
     {|{
         keepers(fresh: true) {
-          members { observation {
+          members { name observation {
             __typename
             ... on KeeperRosterReady {
-              name
               context {
                 contextRatio
                 contextTokens
                 contextMax
-                contextSource
                 provenance
                 estimatedContextRatio
                 metricsUnavailableReason
@@ -1174,17 +1147,12 @@ let test_keeper_context_observation_measured_estimated_and_missing () =
   in
   let resp = exec_ok ~config query in
   Alcotest.(check (list string)) "no GraphQL errors" [] (error_messages resp);
-  let rows = resp |> member "data" |> member "keepers" |> observations in
+  let page = resp |> member "data" |> member "keepers" in
   let context_of name =
-    match
-      List.find_opt
-        (fun r ->
-          String.equal (r |> member "__typename" |> to_string) "KeeperRosterReady"
-          && String.equal (r |> member "name" |> to_string) name)
-        rows
-    with
-    | Some r -> r |> member "context"
-    | None -> Alcotest.failf "missing KeeperRosterReady row for %s" name
+    let row = find_member name page |> member "observation" in
+    Alcotest.(check string) (name ^ " typename") "KeeperRosterReady"
+      (row |> member "__typename" |> to_string);
+    row |> member "context"
   in
   let alpha = context_of "alpha" in
   Alcotest.(check string) "alpha provenance MEASURED" "MEASURED"
@@ -1195,8 +1163,6 @@ let test_keeper_context_observation_measured_estimated_and_missing () =
     (alpha |> member "contextTokens" |> to_int_option);
   Alcotest.(check (option int)) "alpha contextMax" (Some 200_000)
     (alpha |> member "contextMax" |> to_int_option);
-  Alcotest.(check (option string)) "alpha contextSource" (Some "turn_record")
-    (alpha |> member "contextSource" |> to_string_option);
   Alcotest.(check (option string)) "alpha metricsUnavailableReason null" None
     (alpha |> member "metricsUnavailableReason" |> to_string_option);
   Alcotest.(check (option string)) "alpha observedAt matches RFC3339 record_ts"

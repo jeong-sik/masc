@@ -439,7 +439,9 @@ let focusable_pane_count m =
                   if inner_body_width m >= 100 then 2 else 1
               | Nav.Infra_code -> 2
               | Nav.Infra_activity_logs ->
-                  if m.Model.infra.acting_rail_open && inner_body_width m >= 104 then 3
+                  if m.Model.infra.acting_rail_open
+                     && inner_body_width m >= Activity_log_layout.acting_min_width
+                  then 3
                   else 2
               | Nav.Infra_repos_changes ->
                   if Infra_store.repo_changes m.Model.infra <> [] then 3 else 2))

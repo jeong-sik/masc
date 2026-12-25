@@ -16,6 +16,9 @@ val file_peek_display_lines :
 
 val artifact_json_wrapped_lines : width:int -> string -> string list
 
+val log_detail_fold_above : int
+(** A log's attributes fold when there are more lines than this. *)
+
 val log_detail_visible_tree_lines :
   fold:Model.fold_mode ->
   Masc_tui_ui.Json_tree.line list ->

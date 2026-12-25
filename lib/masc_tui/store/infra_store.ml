@@ -901,11 +901,15 @@ let timeline vlogs vevents =
     |> List.stable_sort (fun (ta, _) (tb, _) -> Float.compare tb ta)
     |> List.map snd
 
+let timeline_of_source source ~logs ~events =
+  match source with
+  | Source_logs -> timeline logs []
+  | Source_events -> timeline [] events
+  | Source_all -> timeline logs events
+
 let visible_timeline t =
-  match t.source_filter with
-  | Source_logs -> timeline (visible_logs t) []
-  | Source_events -> timeline [] (visible_activity_events t)
-  | Source_all -> timeline (visible_logs t) (visible_activity_events t)
+  timeline_of_source t.source_filter ~logs:(visible_logs t)
+    ~events:(visible_activity_events t)
 
 let same_timeline_entry a b =
   match a, b with

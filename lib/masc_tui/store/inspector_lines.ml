@@ -387,8 +387,10 @@ let artifact_json_wrapped_lines ~width raw_body : string list =
   in
   String.split_on_char '\n' pretty |> List.concat_map (Detail_text.wrap_lines ~width:w)
 
+let log_detail_fold_above = 12
+
 let log_detail_visible_tree_lines ~fold (tree_lines : Masc_tui_ui.Json_tree.line list) =
   let total = List.length tree_lines in
-  if Model.equal_fold_mode fold Model.Fold_compact && total > 12 then
+  if Model.equal_fold_mode fold Model.Fold_compact && total > log_detail_fold_above then
     (List.take 8 tree_lines, total - 8)
   else (tree_lines, 0)

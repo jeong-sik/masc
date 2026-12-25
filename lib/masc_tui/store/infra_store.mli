@@ -311,6 +311,14 @@ val record_stream_gap : int -> t -> t
 
 val visible_logs : t -> Wire_infra.system_log_entry list
 val visible_activity_events : t -> activity_row list
+
+val timeline_of_source :
+  activity_source_filter ->
+  logs:Wire_infra.system_log_entry list ->
+  events:activity_row list ->
+  timeline_entry list
+(** What a source filter keeps of [logs] and [events], newest first. *)
+
 val visible_timeline : t -> timeline_entry list
 val set_source_filter : activity_source_filter -> t -> t
 val cycle_source_filter : t -> t

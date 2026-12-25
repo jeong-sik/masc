@@ -454,6 +454,8 @@ type log_level =
   | Log_warn
   | Log_error
 
+val equal_log_level : log_level -> log_level -> bool
+
 type system_log_entry = {
   seq : int;
   ts : string;

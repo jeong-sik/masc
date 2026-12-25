@@ -1,0 +1,9 @@
+(include_subdirs no)
+
+;; Pure Rocq-extracted decision laws for what a radio station remembers between
+;; its questions to music services (proofs/radio_asks).
+
+(library
+ (name masc_radio_asks_laws)
+ (public_name masc.radio_asks_laws)
+ (wrapped false))

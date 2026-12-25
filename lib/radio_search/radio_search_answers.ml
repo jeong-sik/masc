@@ -142,6 +142,10 @@ let spotify_page place answer =
   let artist = Option.value (written (part "author_name" answer)) ~default:"Spotify" in
   found place ~measured:false (about ~tags:[ "spotify" ] ~artist ~title usual)
 
+let spotify_token answer =
+  let* token = text (part "access_token" answer) in
+  Some (token, number (part "expires_in" answer))
+
 (* -- SoundCloud. It writes "<title> by <account>". -- *)
 
 let is_one_song player = List.exists (fun sub -> Json.contains player ~sub) [ "/tracks/"; "tracks%2F"; "tracks%2f" ]

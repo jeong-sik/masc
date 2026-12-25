@@ -1,0 +1,51 @@
+(** Asking the music services: which requests are made, with which login, and
+    what is remembered between them. A value is for the fibers of one domain. *)
+
+(** {1 Requests} *)
+
+type request = {
+  url : string;
+  headers : (string * string) list;  (** They hold the station's logins, so they are never logged. *)
+  form : string option;  (** Sent with POST. Without one the request is a GET. *)
+}
+
+type reply = { status : int; body : string }
+
+type send = request -> (reply, string) result
+(** Must follow no redirect, because the headers would go along, and end by
+    itself. [Error] when there was no whole reply. *)
+
+(** {1 The services} *)
+
+type t
+
+val create :
+  send:send -> yt_dlp:Radio_search_yt_dlp.run option -> now:(unit -> float) ->
+  apple:(unit -> Radio_search_logins.apple option) -> spotify:(unit -> Radio_search_logins.spotify option) -> t
+(** The logins are read again for each search, so another file is used at once.
+    [now] counts seconds and is not set back. *)
+
+val for_catalog : t -> country:string -> Radio_search_links.services
+(** Those that the station has a login or a program for. *)
+
+(** {1 For one listener} *)
+
+val on_apple :
+  t -> country:string -> without:Radio_station.Track.t list -> Radio_station.Track.t -> Radio_store.Tracks.details ->
+  (Radio_search_answers.t option, string) result
+(** {!Radio_search_links.on_apple}, remembered for an hour, or for 15 minutes when
+    the shop has no such song. [Error] when none was found and something went
+    wrong: this is not remembered. *)
+
+(** {1 For a person who searches}
+
+    Songs that were found are remembered for ten minutes. [most] is 1 to 12. *)
+
+val named_on_apple : t -> country:string -> most:int -> string -> Radio_search_links.answer
+(** In Apple Music, or in iTunes when Apple Music cannot be asked. *)
+
+val named_on_spotify : t -> country:string -> most:int -> string -> Radio_search_links.answer
+val named_on_youtube : t -> most:int -> string -> Radio_search_links.answer
+
+val linked : t -> country:string -> Radio_station.Track.place -> (Radio_search_answers.t option, string) result
+(** The song of a link. A file of the station is on no service. *)

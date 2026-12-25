@@ -35,22 +35,26 @@ let heard trouble = function
 
 (* A service may also give songs that it takes for the one that was asked for. *)
 let coded code shop = Result.map (List.filter (fun found -> isrc found = Some code)) (shop.coded code)
-let itself id shop = Result.map (List.filter (fun found -> track found = id)) (shop.song id)
+let only id answer = Result.map (List.filter (fun found -> track found = id)) answer
+let itself id shop = only id (shop.song id)
 
 let american = "US"
 
-(* The first shop that sells it. The Korean and the American one have songs that
-   others lack. *)
-let anywhere apple ~country ask =
+let first ask places =
   let rec from (so_far : answer) = function
     | [] -> so_far
-    | country :: others ->
-      match ask (apple country), so_far with
+    | place :: others ->
+      match ask place, so_far with
       | (Ok (_ :: _) as found), _ -> found
       | Ok [], _ -> from (Ok []) others
       | Error _, Ok _ -> from so_far others
       | (Error _ as failed), Error _ -> from failed others in
-  from (Error "no shop was asked") (country :: List.filter (fun other -> other <> country) [ "KR"; american ])
+  from (Error "no shop was asked") places
+
+(* The Korean and the American shop have songs that others lack. *)
+let anywhere apple ~country ask =
+  first (fun country -> ask (apple country))
+    (country :: List.filter (fun other -> other <> country) [ "KR"; american ])
 
 (* The song as its own service has it now. *)
 let own trouble ~apple ~spotify ~country id =

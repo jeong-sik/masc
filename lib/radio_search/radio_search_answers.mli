@@ -31,6 +31,9 @@ val spotify_page : Radio_station.Track.place -> Yojson.Safe.t -> t option
 (** The song of a link, as Spotify describes it to everybody (oEmbed). It does
     not say who plays the song nor how long it is. *)
 
+val spotify_token : Yojson.Safe.t -> (string * float option) option
+(** What Spotify gives for a login, and how many seconds it says that this lasts. *)
+
 (** {1 SoundCloud} *)
 
 val soundcloud_page : Radio_station.Track.place -> Yojson.Safe.t -> t option

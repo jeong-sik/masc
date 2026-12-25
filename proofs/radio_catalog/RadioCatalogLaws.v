@@ -730,8 +730,8 @@ Definition examined (songs : list choice) : list choice :=
 Definition can_be_heard (ready : choice -> bool) (c : choice) : bool :=
   negb (is_file (ch_source c)) || ready c.
 
-(** [taken] songs are in. After [enough] of them only songs whose names were
-    typed still come in, and never more than [most]. *)
+(** [taken] songs are in. After [enough] of them the first song whose names were
+    not typed ends the list, and it never has more than [most]. *)
 Fixpoint shortlisted (ready : choice -> bool) (enough most taken : nat)
   (songs : list choice) : list choice :=
   match songs with
@@ -880,6 +880,20 @@ Proof.
     apply in_flat_map in Hb. destruct Hb as [m [Hm Hb]]. cbv beta in Hb.
     apply filter_In in Hb. destruct Hb as [_ Hb].
     rewrite (P n a Ha). rewrite (P m b Hb). apply F. exact Hm.
+Qed.
+
+Lemma places_that_agree :
+  forall (A : Type) (place other : A -> nat) (l : list A),
+    (forall a b, In a l -> In b l -> place a <= place b ->
+                 other a <= other b) ->
+    in_order place l -> in_order other l.
+Proof.
+  intros A place other l. induction l as [| a l IH]; intros G H; [exact I |].
+  destruct H as [F H]. cbn [in_order]. split.
+  - intros b Hb. apply G; [left; reflexivity | right; exact Hb |].
+    apply F. exact Hb.
+  - apply IH; [| exact H]. intros x y Hx Hy L.
+    apply G; [right; exact Hx | right; exact Hy | exact L].
 Qed.
 
 Lemma nearnesses_in_order : in_order distance nearnesses.
@@ -1179,7 +1193,8 @@ Proof.
   - exact (F (h :: t) L).
 Qed.
 
-(** No service has its second song shown before the first of another one. *)
+(** No service has its second song before the first of another one. What people
+    see is ranked after this, so there a second one can come earlier. *)
 Theorem every_service_is_in_the_first_round :
   forall songs : list (@choice X),
     exists first more,
@@ -1357,7 +1372,146 @@ Proof.
   rewrite H1, H2 in Q. rewrite length_firstn in Q. lia.
 Qed.
 
+Lemma a_page_has_only_these_songs :
+  forall saved most (songs : list (@choice X)) taken c,
+    In c (page saved most taken songs) -> In c songs.
+Proof.
+  intros saved most. induction songs as [| d songs IH]; intros taken c H;
+    [destruct H |].
+  cbn [page] in H. destruct (saved d).
+  - destruct H as [H | H]; [left; exact H | right; exact (IH taken c H)].
+  - destruct (most <=? taken); [right; exact (IH taken c H) |].
+    destruct H as [H | H]; [left; exact H | right; exact (IH (S taken) c H)].
+Qed.
+
+Lemma a_page_in_order_from_there_on :
+  forall (place : @choice X -> nat) saved most songs taken,
+    in_order place songs -> in_order place (page saved most taken songs).
+Proof.
+  intros place saved most. induction songs as [| c songs IH]; intros taken H;
+    [exact I |].
+  destruct H as [F H]. cbn [page]. destruct (saved c).
+  - cbn [in_order]. split; [| exact (IH taken H)].
+    intros b Hb. apply F.
+    exact (a_page_has_only_these_songs saved most songs taken b Hb).
+  - destruct (most <=? taken); [exact (IH taken H) |].
+    cbn [in_order]. split; [| exact (IH (S taken) H)].
+    intros b Hb. apply F.
+    exact (a_page_has_only_these_songs saved most songs (S taken) b Hb).
+Qed.
+
+(** By whatever [place] the songs are in order. *)
+Theorem a_page_leaves_the_order :
+  forall (place : @choice X -> nat) saved most songs,
+    in_order place songs -> in_order place (shown saved most songs).
+Proof.
+  intros place saved most songs H. unfold shown.
+  apply a_page_in_order_from_there_on. exact H.
+Qed.
+
 (** ---- Theorems about the shortlist ---- *)
+
+Definition unheard (c : @choice X) : nat := if ch_automatic c then 0 else 1.
+
+Definition less_like (c : @choice X) : nat :=
+  2 * distance (ch_near c) + unheard c.
+
+(** Playing a song again too soon weighs most, then how near its names are to
+    the typed ones, then whether everybody can hear it. *)
+Definition examined_at (c : @choice X) : nat :=
+  (if ch_played c then 10 else 0) + less_like c.
+
+Lemma unheard_is_small : forall c : @choice X, unheard c <= 1.
+Proof.
+  intros c. unfold unheard. destruct (ch_automatic c); cbv iota; lia.
+Qed.
+
+Lemma less_like_is_small : forall c : @choice X, less_like c <= 9.
+Proof.
+  intros c. unfold less_like. pose proof (unheard_is_small c) as U.
+  destruct (ch_near c); cbn [distance]; lia.
+Qed.
+
+Lemma automatic_first_in_order : forall songs : list (@choice X),
+  in_order unheard (automatic_first songs).
+Proof.
+  intros songs. unfold automatic_first. apply joined_in_order.
+  - apply (one_place_in_order _ _ 0). intros c H. apply filter_In in H.
+    destruct H as [_ H]. cbv beta in H. unfold unheard. rewrite H.
+    reflexivity.
+  - apply (one_place_in_order _ _ 1). intros c H. apply filter_In in H.
+    destruct H as [_ H]. cbv beta in H. apply negb_true_iff in H.
+    unfold unheard. rewrite H. reflexivity.
+  - intros a b Ha _. apply filter_In in Ha. destruct Ha as [_ Ha].
+    cbv beta in Ha. unfold unheard at 1. rewrite Ha. apply Nat.le_0_l.
+Qed.
+
+Lemma nearnesses_differ : NoDup (map distance nearnesses).
+Proof.
+  unfold nearnesses. cbn [map distance].
+  repeat (constructor;
+          [intros H; cbn [In] in H;
+           repeat (destruct H as [H | H]; [discriminate H |]); exact H |]).
+  constructor.
+Qed.
+
+Lemma near_songs_in_order :
+  forall (songs : list (@choice X)) (ns : list nearness),
+    in_order unheard songs ->
+    in_order distance ns -> NoDup (map distance ns) ->
+    in_order less_like (flat_map (fun n => filter (is_at n) songs) ns).
+Proof.
+  intros songs ns Heard. induction ns as [| n ns IH]; intros Sorted D;
+    [exact I |].
+  destruct Sorted as [F Sorted]. cbn [map] in D.
+  apply NoDup_cons_iff in D. destruct D as [N D].
+  cbn [flat_map]. apply joined_in_order.
+  - apply (places_that_agree _ unheard less_like).
+    + intros a b Ha Hb L. apply filter_In in Ha. apply filter_In in Hb.
+      destruct Ha as [_ Ha]. destruct Hb as [_ Hb]. unfold less_like.
+      rewrite (the_place_of_a_nearness n a Ha).
+      rewrite (the_place_of_a_nearness n b Hb). lia.
+    + apply a_part_in_order. exact Heard.
+  - apply IH; [exact Sorted | exact D].
+  - intros a b Ha Hb. apply filter_In in Ha. destruct Ha as [_ Ha].
+    apply in_flat_map in Hb. destruct Hb as [m [Hm Hb]]. cbv beta in Hb.
+    apply filter_In in Hb. destruct Hb as [_ Hb]. unfold less_like.
+    rewrite (the_place_of_a_nearness n a Ha).
+    rewrite (the_place_of_a_nearness m b Hb).
+    assert (E : distance n <> distance m).
+    { intros E. apply N. rewrite E. apply in_map. exact Hm. }
+    pose proof (F m Hm) as L. pose proof (unheard_is_small a) as U. lia.
+Qed.
+
+Theorem songs_are_examined_in_order : forall songs : list (@choice X),
+  in_order examined_at (examined songs).
+Proof.
+  intros songs.
+  assert (Sorted : in_order less_like (by_nearness (automatic_first songs))).
+  { unfold by_nearness. apply near_songs_in_order.
+    - apply automatic_first_in_order.
+    - exact nearnesses_in_order.
+    - exact nearnesses_differ. }
+  unfold examined, unplayed_first. apply joined_in_order.
+  - apply (places_that_agree _ less_like examined_at).
+    + intros a b Ha Hb L. apply filter_In in Ha. apply filter_In in Hb.
+      destruct Ha as [_ Ha]. destruct Hb as [_ Hb].
+      cbv beta in Ha. cbv beta in Hb.
+      apply negb_true_iff in Ha. apply negb_true_iff in Hb.
+      unfold examined_at. rewrite Ha, Hb. cbv iota. lia.
+    + apply a_part_in_order. exact Sorted.
+  - apply (places_that_agree _ less_like examined_at).
+    + intros a b Ha Hb L. apply filter_In in Ha. apply filter_In in Hb.
+      destruct Ha as [_ Ha]. destruct Hb as [_ Hb].
+      cbv beta in Ha. cbv beta in Hb.
+      unfold examined_at. rewrite Ha, Hb. cbv iota. lia.
+    + apply a_part_in_order. exact Sorted.
+  - intros a b Ha Hb. apply filter_In in Ha. apply filter_In in Hb.
+    destruct Ha as [_ Ha]. destruct Hb as [_ Hb].
+    cbv beta in Ha. cbv beta in Hb. apply negb_true_iff in Ha.
+    unfold examined_at. rewrite Ha, Hb. cbv iota.
+    pose proof (less_like_is_small a) as U. lia.
+Qed.
 
 Theorem every_song_is_examined : forall songs : list (@choice X),
   Permutation (examined songs) songs.

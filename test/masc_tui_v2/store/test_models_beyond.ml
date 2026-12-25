@@ -183,6 +183,10 @@ let test_an_effort_the_new_model_does_not_take () =
   let max = Models_choice.Change (at "긴 글" 1) in
   is_lost "it has a switch and no efforts" (chosen medium "glm-5.3") (Some "medium");
   is_lost "it takes others" (chosen max "gpt-6.3-astra") (Some "max");
+  let on = Models_choice.Change (at "main" 2) in
+  is_lost "its thinking was on, and this one has no switch" (chosen on "gpt-6.3-astra")
+    (Some "thinking on");
+  is_lost "this one has a switch" (chosen on "glm-5.3") None;
   is_lost "it takes this one" (chosen medium "gpt-6.3-astra") None;
   is_lost "another one was chosen" (chosen max "gpt-6.3-astra high") None;
   is_lost "nothing was there before" (chosen (Add (In_order "main")) "glm-5.3") None

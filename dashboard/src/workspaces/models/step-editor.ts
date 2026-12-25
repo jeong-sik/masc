@@ -101,6 +101,8 @@ export function StepEditor(props: StepEditorProps) {
   const [drafts, setDrafts] = useState(begun)
   const [at, setAt] = useState(0)
   const draft = drafts[at]
+  /** How hard the step is to think. A model that does not take it leaves it here for the next one that is picked. */
+  const [wanted, setWanted] = useState<Pick<StepDraft, 'effort' | 'thinking'> | undefined>(begun[0])
   /** The drafts as they would be saved. */
   const ready = drafts.map((entry) => withKnownTools(stored, entry, uses))
   const readyDraft = ready[at]
@@ -117,13 +119,20 @@ export function StepEditor(props: StepEditorProps) {
     // Back at the model it came from, a step is what it was. Back at the service, it has its accounts and values again.
     const [was] = props.first
     const before = [draft, was].find((entry) => entry?.service === service) ?? draft ?? null
-    setDrafts([was?.service === service && was.model === model ? was : withModel(stored, before, ref)])
+    if (was?.service === service && was.model === model) {
+      setWanted(was)
+      return setDrafts([was])
+    }
+    setDrafts([withModel(stored, before && { ...before, effort: wanted?.effort ?? null, thinking: wanted?.thinking ?? null }, ref)])
   })
   const drop = saving.field((index: number) => {
     setDrafts(drafts.filter((_, i) => i !== index))
     setAt(Math.max(0, at > index || at === drafts.length - 1 ? at - 1 : at))
   })
-  const change = saving.field((next: StepDraft) => setDrafts(withDraft(drafts, at, next)))
+  const change = saving.field((next: StepDraft) => {
+    if (next.effort !== draft?.effort || next.thinking !== draft.thinking) setWanted(next)
+    setDrafts(withDraft(drafts, at, next))
+  })
   const canSave = isReady && drafts.length > 0 && unfinished.length === 0
   const edit = drafts.length > 0 ? props.edit(ready) : null
   // What moves a step, or takes it out, is saved with the press: there is nothing to save or to cancel while the settings

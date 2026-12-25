@@ -167,6 +167,17 @@ it('names the effort of a step that the model chosen for it does not take', () =
   expect(mannerLost(settings, was, { ...was, effort: null })).toBeNull()
 })
 
+it('names thinking that was on, and an effort that goes while thinking stays', () => {
+  const offers = [makeOffer('plain', { efforts: [] }), makeOffer('switch', { efforts: [], thinkingSwitch: true })]
+  const settings = makeExample({ services: [makeService('router', [makeAccount('r', 0)], { offers })] })
+  const lost = (step: Partial<ModelStep>, model: string) => {
+    const was = draftOf(settings, makeStep('router', 'was', step))
+    return mannerLost(settings, was, withModel(settings, was, { service: 'router', model }))?.en ?? null
+  }
+  expect([lost({ thinking: true }, 'plain'), lost({ thinking: true }, 'switch')]).toEqual(['thinking on', null])
+  expect([lost({ effort: 'high', thinking: true }, 'plain'), lost({ effort: 'high', thinking: true }, 'switch')]).toEqual(['high', 'high'])
+})
+
 it('leaves the efforts out when only the context of a model is changed that has a switch and no efforts', () => {
   const nova = makeStep('router', 'nova', { thinking: true })
   const offer = makeOffer('nova', { efforts: [], thinkingSwitch: true, described: true })

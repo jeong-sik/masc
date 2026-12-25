@@ -17,7 +17,7 @@ import {
   type StepUse,
 } from './model-types'
 import { callersOf, callerSpot, type Part } from './parts'
-import { modelManner, NO_EFFORT } from './words'
+import { modelManner, NO_EFFORT, THINKING_ON } from './words'
 
 /** Every effort there is, for a model nobody has named the efforts of. What is chosen of them is sent as it is. */
 export const ALL_EFFORTS: readonly string[] = serverContract.efforts
@@ -101,12 +101,15 @@ export function withModel(settings: ModelSettings, before: StepDraft | null, ref
   }
 }
 
-/** What a step said of how hard to think, when the model that takes its place does not take it and nothing else was chosen. */
+/**
+ * What the model that takes the place of a step's own does not take of how hard the step thinks. `null` when it takes
+ * that, or something else was chosen since.
+ */
 export function mannerLost(settings: ModelSettings, was: StepDraft, draft: StepDraft): BilingualCopy | null {
-  if (draft.effort !== null || draft.thinking !== null) return null
-  const thinks = howItThinks(settings, draft)
-  const isTaken = was.effort !== null ? takesEffort(thinks, was.effort) : was.thinking === null || Boolean(thinks.thinkingSwitch)
-  return isTaken || (was.service === draft.service && was.model === draft.model) ? null : modelManner(was)
+  const kept = withModel(settings, was, draft)
+  if ((was.service === draft.service && was.model === draft.model) || draft.effort !== kept.effort || draft.thinking !== kept.thinking) return null
+  if (was.effort !== null) return kept.effort !== null ? null : modelManner({ effort: was.effort, thinking: kept.thinking === null ? was.thinking : null })
+  return was.thinking === kept.thinking ? null : modelManner(was) ?? THINKING_ON
 }
 
 /**

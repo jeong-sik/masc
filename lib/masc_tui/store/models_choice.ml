@@ -195,7 +195,11 @@ let manner_lost t line =
   | Change { was; _ }, (None | Some Up_to_service) ->
       let taken = manners t line in
       if List.mem (among taken (manner_of was)) taken then None
-      else Models_words.manner ~effort:was.effort ~thinking:was.thinking
+      else
+        (match Models_words.manner ~effort:was.effort ~thinking:was.thinking, was.thinking with
+         | (Some _ as manner), (Some _ | None) -> manner
+         | None, Some true -> Some (Say.make ~ko:"사고 켬" ~en:"thinking on")
+         | None, (Some false | None) -> None)
   | Change _, Some (As_each_step_says | Reasons _ | Thinks _)
   | (Add _ | First_of _ | Everywhere _ | Describe _), _ ->
       None

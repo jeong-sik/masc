@@ -50,6 +50,9 @@ export function modelManner({ effort, thinking }: { readonly effort?: string | n
   return typeof effort === 'string' ? same(effort) : null
 }
 
+/** Said where a step loses it. Next to a model's name it goes without saying. */
+export const THINKING_ON: BilingualCopy = { ko: '생각 켬', en: 'thinking on' }
+
 export function modelWords(step: { readonly model: string; readonly effort?: string | null; readonly thinking?: boolean | null }): BilingualCopy {
   const manner = modelManner(step)
   return manner === null ? same(step.model) : { ko: `${step.model} ${manner.ko}`, en: `${step.model} ${manner.en}` }

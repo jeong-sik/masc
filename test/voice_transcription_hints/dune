@@ -1,0 +1,7 @@
+; What a transcription request carries beside the recording. curl is a script
+; on PATH that writes down its arguments, so nothing reaches a network.
+
+(test
+ (name test_voice_transcription_hints)
+ (libraries alcotest eio_main unix uri yojson masc masc.voice_config
+  masc.voice_runtime_overlay masc.voice_bridge_core))

@@ -15,6 +15,12 @@ val audio_suffix_of_content_type : string option -> string
     the request body, read from the request's [content-type]. Unknown and
     absent types fall to [".webm"], which is what a browser records. *)
 
+val with_recording : content_type:string option -> body:string -> (string -> 'a) -> 'a
+(** [with_recording ~content_type ~body read] gives [read] the path of a
+    private file that holds [body], and removes the file when [read] returns
+    or raises. A server that is killed first leaves it in a
+    {!Runtime_process_folder}, which the next server removes when it starts. *)
+
 val tts_report : body:string -> (Yojson.Safe.t, string) result
 (** [tts_report ~body] synthesizes the body's ["message"] on every configured
     speech-out endpoint and reports each attempt. Unlike the chain behind

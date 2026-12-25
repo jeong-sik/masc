@@ -11,9 +11,23 @@ let audio_suffix_of_content_type header =
   match media_type with
   | "audio/mp4" | "audio/x-m4a" -> ".mp4"
   | "audio/mpeg" | "audio/mp3" -> ".mp3"
+  | "audio/flac" | "audio/x-flac" -> ".flac"
   | "audio/ogg" -> ".ogg"
   | "audio/wav" | "audio/wave" | "audio/x-wav" -> ".wav"
   | "audio/webm" | _ -> ".webm"
+
+let with_recording ~content_type ~body read =
+  Eio.Switch.run (fun sw ->
+    let folder = Runtime_process_folder.create ~purpose:"voice-recording" in
+    Eio.Switch.on_release sw (fun () ->
+      try Fs_compat.remove_tree folder with
+      | (Sys_error _ | Unix.Unix_error _) as failure ->
+        Log.Server.warn "voice recording not removed: %s" (Printexc.to_string failure));
+    let file =
+      Filename.concat folder ("recording" ^ audio_suffix_of_content_type content_type)
+    in
+    Fs_compat.save_file file body;
+    read file)
 
 let report attempts =
   `Assoc [ ("endpoints", `List (List.map Voice_bridge.probe_attempt_json attempts)) ]
@@ -46,20 +60,11 @@ let tts_report ~body =
 let stt_report ~content_type ~body =
   if String.length body = 0 then Error "empty audio body"
   else
-    Eio.Switch.run (fun sw ->
-      let tmp =
-        Filename.temp_file
-          "masc_voice_probe_"
-          (audio_suffix_of_content_type content_type)
-      in
-      Eio.Switch.on_release sw (fun () ->
-        try Sys.remove tmp with
-        | Sys_error _ -> ());
-      Fs_compat.save_file tmp body;
+    with_recording ~content_type ~body (fun audio_file ->
       match
         Voice_bridge.probe_stt
           ~account_request:Runtime_account_access.Operator_call
-          ~audio_file:tmp
+          ~audio_file
           ()
       with
       | Ok attempts -> Ok (report attempts)

@@ -362,7 +362,9 @@ let list_voices_via_command endpoint =
 let run_stt_multipart_request (req : Voice_runtime_overlay.stt_request) =
   let form_args =
     List.concat_map
-      (fun (key, value) -> [ "-F"; Printf.sprintf "%s=%s" key value ])
+      (* Not [-F], which reads a value that starts with [@] or [<] as a file
+         to send. *)
+      (fun (key, value) -> [ "--form-string"; Printf.sprintf "%s=%s" key value ])
       req.form_fields
   in
   let field_name, file_path = req.file_field in
@@ -508,9 +510,9 @@ let list_voices_via_http endpoint ~api_key =
     ~fetch_page:run_voice_listing_request request
 ;;
 
-let transcribe_via_http_stt endpoint ~api_key ~audio_file ~model =
+let transcribe_via_http_stt endpoint ~api_key ~audio_file ~model ~hints =
   let* request =
-    Voice_runtime_overlay.stt_request_for_endpoint endpoint ~api_key ~audio_file ~model
+    Voice_runtime_overlay.stt_request_for_endpoint endpoint ~api_key ~audio_file ~model ~hints
   in
   run_stt_multipart_request request
 ;;

@@ -11,6 +11,11 @@ val voice_render_cmd : int Cmdliner.Cmd.t
     TTS clip to stdout. On failure, [--status-fd] names an inherited descriptor
     for a body-free diagnosis independent of stderr. *)
 
+val voice_transcribe_cmd : int Cmdliner.Cmd.t
+(** [masc voice-transcribe]: asks the running server to transcribe a recording
+    and writes its answer to stdout. The code that [--status-fd] gets says
+    whether the recording may have reached a transcription service. *)
+
 val voice_local_setup_cmd : int Cmdliner.Cmd.t
 (** [masc voice-local-setup]: writes the voice section for a speaking voice and
     a transcription model that need no server, or lists the voices of this

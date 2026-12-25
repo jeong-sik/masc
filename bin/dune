@@ -28,6 +28,7 @@
   masc.browser_configuration
   masc.browser_lane
   masc.voice_config
+  masc.voice_runtime_overlay
   masc.voice_setup
   masc.voice_wizard
   masc.web_search_setup

@@ -193,6 +193,7 @@ let test_stt_request_elevenlabs_direct () =
         ~api_key:"test-key-123"
         ~audio_file:"/tmp/test.wav"
         ~model:"scribe_v2"
+        ~hints:Voice_transcription_hints.none
     with
     | Ok req ->
       check string "url" "https://api.elevenlabs.io/v1/speech-to-text" req.url;
@@ -234,6 +235,7 @@ let test_stt_request_openai_compat () =
       ~api_key:"sk-test"
       ~audio_file:"/tmp/test.wav"
       ~model:"whisper-1"
+      ~hints:Voice_transcription_hints.none
   with
   | Ok req ->
     check string "url" "https://api.openai.com/v1/audio/transcriptions" req.url;
@@ -272,6 +274,7 @@ let test_stt_request_mcp_rejected () =
       ~api_key:""
       ~audio_file:"/tmp/test.wav"
       ~model:"scribe_v2"
+      ~hints:Voice_transcription_hints.none
   with
   | Ok _ -> fail "expected Error for voice_mcp endpoint"
   | Error _ -> ()
@@ -764,6 +767,29 @@ let test_prepared_stt_preserves_empty_and_language_results () =
       check bool "empty success does not try another endpoint" false (Sys.file_exists second_marker))
 ;;
 
+let test_transcription_says_when_the_hints_were_not_taken () =
+  stt_chain_fixture ~first:"printf heard" ~second:"printf must-not-run"
+    (fun ~audio ~first_marker:_ ~second_marker:_ ~first_cmd:_ ~second_cmd:_ ->
+      Eio_main.run @@ fun _env ->
+      let answered ?hints () =
+        match
+          Masc.Voice_bridge.transcribe_prepared (prepare_stt_exn ()) ~account_request
+            ~audio_file:audio ?hints ()
+        with
+        | Error error -> fail (Masc.Voice_bridge.transcription_error_to_string error)
+        | Ok transcript ->
+          Json_util.get_string (Masc.Voice_bridge.transcription_json transcript) "hints"
+      in
+      let hints =
+        match Voice_transcription_hints.make ~languages:[ "ko" ] ~names:[] with
+        | Ok hints -> hints
+        | Error reason -> fail reason
+      in
+      check (option string) "a command takes no hints, and the answer says so" (Some "not_taken")
+        (answered ~hints ());
+      check (option string) "no hints were given" None (answered ()))
+;;
+
 let test_agent_speak_invalid_config_surfaces_load_failure () =
   with_voice_config_file broken_config_json (fun () ->
     Eio_main.run
@@ -1043,6 +1069,10 @@ let () =
             "prepared STT preserves empty and language results"
             `Quick
             test_prepared_stt_preserves_empty_and_language_results
+        ; test_case
+            "a transcription says when the hints were not taken"
+            `Quick
+            test_transcription_says_when_the_hints_were_not_taken
         ; test_case
             "agent_speak invalid config surfaces load failure"
             `Quick

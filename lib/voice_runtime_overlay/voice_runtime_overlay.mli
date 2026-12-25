@@ -87,12 +87,26 @@ val http_request_for_tts
   -> tuning:Voice_config.voice_tuning
   -> (http_request, string) result
 
+type hint_use =
+  | Not_given (** The caller gave no hints. *)
+  | Sent (** The service was given them beside the recording. *)
+  | Not_taken (** This service or model takes none, so it was asked without them. *)
+
+val hint_use
+  :  Voice_config.endpoint
+  -> model:string
+  -> Voice_transcription_hints.t
+  -> hint_use
+
 val stt_request_for_endpoint
   :  Voice_config.endpoint
   -> api_key:string
   -> audio_file:string
   -> model:string
+  -> hints:Voice_transcription_hints.t
   -> (stt_request, string) result
+(** The upload that asks an endpoint for a transcript. It carries [hints] when
+    {!hint_use} says [Sent]. *)
 
 (** The request that asks an endpoint which voices it has, or why there is
     nothing to ask. Only ElevenLabs publishes a catalogue; an OpenAI-compatible
@@ -139,6 +153,10 @@ val audio_container_of_leading_bytes : string -> audio_container
     one). *)
 
 val audio_container_name : audio_container -> string
+
+val audio_container_content_type : audio_container -> string option
+(** The media type a transcription request names for a recording in this
+    container. [None] for one that no HTTP transcription service here takes. *)
 
 type whisper_cli_input =
   | Reads

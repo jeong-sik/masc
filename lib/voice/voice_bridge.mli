@@ -266,9 +266,11 @@ type transcription = private
   { text : string
   ; endpoint_id : string
   ; language_code : string option
+  ; hints : Voice_runtime_overlay.hint_use
   }
 (** [language_code] is the caller's value when supplied, otherwise the
-    endpoint's report. [None] means neither named a language. *)
+    endpoint's report. [None] means neither named a language. [hints] is what
+    the endpoint that answered did with the caller's hints. *)
 
 type transcription_error =
   | Configuration_invalid of string
@@ -298,12 +300,19 @@ val transcribe_prepared :
   account_request:Runtime_account_access.request ->
   audio_file:string ->
   ?language_code:string ->
+  ?hints:Voice_transcription_hints.t ->
   unit ->
   (transcription, transcription_error) result
-(** Execute the captured endpoint/model chain. HTTP calls still recheck host
+(** Execute the captured endpoint/model chain. [language_code] is the caller's
+    label for the answer and is not sent; [hints] go to each endpoint that
+    takes them. HTTP calls still recheck host
     account access for [account_request] and resolve the captured credential
     reference immediately before sending; preparation grants neither. The existing transport and
     process resource bounds still apply. *)
+
+val transcription_json : transcription -> Yojson.Safe.t
+(** The answer of the transcription route. ["hints"] is ["sent"] or
+    ["not_taken"], and is absent when the caller gave none. *)
 
 val transcribe_audio :
   account_request:Runtime_account_access.request ->

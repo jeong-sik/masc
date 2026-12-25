@@ -64,16 +64,14 @@ let serve_clip ~token request reqd =
 let respond_json ?(status = `OK) ~request reqd json =
   Http.Response.json_value ~status ~compress:true ~request json reqd
 
-let audio_temp_suffix request =
-  Server_voice_probe.audio_suffix_of_content_type
-    (Http.Request.header request "content-type")
+(** Transcribe a recording.
 
-(** Transcribe browser-captured speech.
-
-    Raw audio bytes in the request body (audio/webm, audio/mp4, ...), Scribe
-    v2 via [Voice_bridge.transcribe_audio], and the whole transcribe record
-    ([{status; text; language_code; endpoint_id}]) is returned so the dashboard
-    can show the detected language. The dashboard renders only [text].
+    Raw audio bytes in the request body (audio/webm, audio/mp4, ...), the
+    enabled [voice.stt] endpoints in order, and the whole transcribe record
+    ({!Voice_bridge.transcription_json}) is returned so the dashboard can show
+    the detected language. The dashboard renders only [text]. The query may
+    carry {!Voice_transcription_hints}. A refusal is a
+    {!Voice_transcription_failure}.
 
     Transcription spends an ElevenLabs API call per request, so this is
     admin/owner-gated with [CanAdmin]. [CanBroadcast] is intentionally too
@@ -83,31 +81,38 @@ let audio_temp_suffix request =
     token is an unguessable capability; transcribe has no capability, only the
     dashboard bearer.
 
-    Input audio is a transient temp file registered with the Eio switch for
-    cleanup on every exit path; nothing is persisted (unlike TTS output
-    clips, which are SSOT chat records). *)
+    The recording is a file only while it is transcribed
+    ({!Server_voice_probe.with_recording}); nothing is persisted (unlike TTS
+    output clips, which are SSOT chat records). *)
 let handle_transcribe _state request reqd body =
-  if String.length body = 0 then
+  let refuse failure =
     respond_json ~status:`Bad_request ~request reqd
-      (`Assoc [ ("error", `String "empty audio body") ])
-  else
-    Eio.Switch.run (fun sw ->
-      let tmp = Filename.temp_file "masc_voice_transcribe_" (audio_temp_suffix request) in
-      Eio.Switch.on_release sw (fun () ->
-        try Sys.remove tmp with
-        | Sys_error _ -> ());
-      Fs_compat.save_file tmp body;
-      (* An admin route: the operator asks, so the key of the host may be sent. *)
-      match
-        Voice_bridge.transcribe_audio
-          ~account_request:Runtime_account_access.Operator_call
-          ~audio_file:tmp
-          ()
-      with
-      | Ok json -> respond_json ~request reqd json
-      | Error err ->
-        respond_json ~status:`Bad_request ~request reqd
-          (`Assoc [ ("error", `String err) ]))
+      (Voice_transcription_failure.to_json failure)
+  in
+  let query = Uri.query (Uri.of_string request.Httpun.Request.target) in
+  match Voice_transcription_hints.of_query query with
+  | Error reason -> refuse (Voice_transcription_failure.Invalid_hints reason)
+  | Ok (_ : Voice_transcription_hints.t) when String.length body = 0 ->
+    refuse Voice_transcription_failure.Empty_audio
+  | Ok hints ->
+    let heard =
+      Server_voice_probe.with_recording
+        ~content_type:(Http.Request.header request "content-type")
+        ~body
+        (fun audio_file ->
+           Result.bind (Voice_bridge.prepare_transcription ()) (fun prepared ->
+             (* An admin route: the operator asks, so the key of the host may be
+                sent. *)
+             Voice_bridge.transcribe_prepared
+               prepared
+               ~account_request:Runtime_account_access.Operator_call
+               ~audio_file
+               ~hints
+               ()))
+    in
+    (match heard with
+     | Ok transcript -> respond_json ~request reqd (Voice_bridge.transcription_json transcript)
+     | Error error -> refuse (Voice_transcription_failure.of_transcription_error error))
 
 
 (* A voice setup failure carries its own sentence; the status says what kind of

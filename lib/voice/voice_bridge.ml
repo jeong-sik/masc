@@ -51,6 +51,7 @@ type transcription = Voice_probe.transcription =
   { text : string
   ; endpoint_id : string
   ; language_code : string option
+  ; hints : Voice_runtime_overlay.hint_use
   }
 type transcription_error = Voice_probe.transcription_error =
   | Configuration_invalid of string
@@ -62,6 +63,7 @@ let transcription_error_to_string = Voice_probe.transcription_error_to_string
 let prepare_transcription = Voice_probe.prepare_transcription
 let transcription_identity = Voice_probe.transcription_identity
 let transcribe_prepared = Voice_probe.transcribe_prepared
+let transcription_json = Voice_probe.transcription_json
 let transcribe_audio = Voice_probe.transcribe_audio
 type probe_outcome = Voice_probe.probe_outcome =
   | Answered of string

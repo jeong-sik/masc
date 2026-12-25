@@ -638,6 +638,41 @@ reports the status code and keeps the provider response body out of diagnostics.
 For multi-channel radio broadcast voice synthesis, see the
 [Radio Lane Add-on](../addons/radio/README.md).
 
+### Transcribing a recording from a shell
+
+```sh
+masc voice-transcribe clip.mp3 --language ko --name '홍길동' --name '방송 이름'
+# {"status":"transcribed","text":"...","language_code":"unknown",
+#  "endpoint_id":"openai-transcribe","hints":"sent"}
+```
+
+The running server sends the file to the `[voice.stt]` endpoints in order, so
+this needs a server and the local operator's session, and takes the same
+containers the route does: WAV, FLAC, MP3, WebM, Ogg Opus and MP4.
+
+`--language` and `--name` are hints for the transcriber, and each can be
+repeated. They go to OpenAI's `gpt-transcribe` as `languages[]` and
+`keywords[]`. No other model or service is sent them: the answer then says
+`"hints":"not_taken"`. Without either option the answer has no `hints`.
+
+Measured 2026-12-25 with `gpt-transcribe` on the first ten minutes of one
+podcast episode in each language (8.4 minutes for the Japanese one), once
+without hints and once with the language and the names in the programme's own
+description. An upload took 9 to 16 seconds.
+
+| Recording | Names written right without hints | With hints |
+|---|---|---|
+| Korean, five speakers | 2 of 5 | 5 of 5 |
+| French, the guest and the programme's title | 1 of 2 | 2 of 2 |
+| English, one presenter named | 1 of 1 | 1 of 1 |
+| Japanese, one speaker | 0 of 1 | 0 of 1: the sound was right and the characters were not |
+
+A name in a transcript is not evidence of how the name is written.
+
+On failure the exit status is 1. `--status-fd` gets a code that says whether
+the recording may have reached a transcription service;
+`masc voice-transcribe --help` lists them.
+
 ### There is no retry count
 
 No reader consumes one. `call_voice_mcp_endpoint` runs a single attempt, and

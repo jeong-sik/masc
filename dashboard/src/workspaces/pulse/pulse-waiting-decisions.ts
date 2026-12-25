@@ -37,11 +37,11 @@ import {
   type HitlSourceState,
   type HitlSourceStatusMap,
   type PendingGateItem,
-  type PendingGoalConfirmItem,
   type PendingVerificationItem,
 } from '../../shell/shell-state'
 import { addonAskKey } from '../runtime/addon-asks-read'
 import type { LaneAddonAskRow } from '../runtime/types'
+import type { AwaitingGoal } from '../work/inbox-goals'
 import type { PulseAttentionItem } from './types'
 import { NAV_SUBTAB_COPY, resolveCopy } from '../../lib/copy'
 import { ROUTE } from '../../routes/paths'
@@ -130,22 +130,25 @@ function addonAskRow(ask: LaneAddonAskRow): PulseAttentionItem {
   }
 }
 
-function goalConfirmationRow(goal: PendingGoalConfirmItem): PulseAttentionItem {
+export type GoalToConfirm = Pick<AwaitingGoal, 'goalId' | 'title' | 'updatedAt' | 'pushedToOperator'>
+
+function goalConfirmationRow({ goalId, title, updatedAt, pushedToOperator }: GoalToConfirm): PulseAttentionItem {
   return {
-    id: `goal-confirmation:${goal.goalId}`,
+    id: `goal-confirmation:${goalId}`,
     kind: 'goal_confirmation',
     severity: 'warn',
     keeper: null,
-    title: `Goal 완료 확인 · ${goal.title}`,
+    title: `Goal 완료 확인 · ${title}`,
     // The row carries the Goal's last change, not when it began to wait.
     // A later edit moves that forward, so the age can be short of the wait
     // and is never longer than it.
-    detail: goal.goalId,
-    sinceSec: secondsOf(readInstantMs(goal.updatedAt)),
+    detail: goalId,
+    sinceSec: secondsOf(readInstantMs(updatedAt)),
     expiresAtSec: null,
     cause: null,
     route: INBOX_ROUTE,
-    raw: goal,
+    // The preview shows all of it, so what the row holds for Relay stays out.
+    raw: { goalId, title, updatedAt, pushedToOperator },
   }
 }
 
@@ -207,7 +210,7 @@ function elsewhereCount(placements: readonly Placement[]): number {
 export function buildWaitingDecisionRows(params: {
   readonly addonAsks: readonly LaneAddonAskRow[]
   readonly gates: readonly PendingGateItem[]
-  readonly goalConfirmations: readonly PendingGoalConfirmItem[]
+  readonly goalConfirmations: readonly GoalToConfirm[]
   readonly verifications: readonly PendingVerificationItem[]
 }): readonly PulseAttentionItem[] {
   return [

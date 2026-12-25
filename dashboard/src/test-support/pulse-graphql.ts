@@ -1,4 +1,5 @@
 import type { DashboardGateQueueQuery$data } from '../__generated__/DashboardGateQueueQuery.graphql'
+import type { InboxGoalsAwaiting_query$data } from '../__generated__/InboxGoalsAwaiting_query.graphql'
 import type { KeeperAsksOpenQuery$data } from '../__generated__/KeeperAsksOpenQuery.graphql'
 import type { PulseDataBoardPostsQuery$data } from '../__generated__/PulseDataBoardPostsQuery.graphql'
 import type { PulseDataKeeperCostsQuery$data } from '../__generated__/PulseDataKeeperCostsQuery.graphql'
@@ -9,7 +10,6 @@ import type { PulseGoalsQuery$data } from '../__generated__/PulseGoalsQuery.grap
 import type { pulseTaskLoopDetails_snapshot$data } from '../__generated__/pulseTaskLoopDetails_snapshot.graphql'
 import type { pulseTaskLoopPrimary_snapshot$data } from '../__generated__/pulseTaskLoopPrimary_snapshot.graphql'
 import type { pulseTaskLoopResult_result$data } from '../__generated__/pulseTaskLoopResult_result.graphql'
-import type { ShellPlanningAwaitingGoalsQuery$data } from '../__generated__/ShellPlanningAwaitingGoalsQuery.graphql'
 import type { ShellVerificationRequestsQuery$data } from '../__generated__/ShellVerificationRequestsQuery.graphql'
 import { gqlCandleLedgerReady } from './candle-graphql'
 import { graphqlOperation } from './graphql-request'
@@ -105,8 +105,10 @@ export function quietPulseResponse(input: RequestInfo | URL, init?: RequestInit)
       return data(keeperToolApprovalsData())
     case 'KeeperAsksOpenQuery':
       return data<KeeperAsksOpenQuery$data>({ keeperAsks: { __typename: 'KeeperAsksList', asks: [] } })
-    case 'ShellPlanningAwaitingGoalsQuery':
-      return data<ShellPlanningAwaitingGoalsQuery$data>({ planning: { __typename: 'PlanningSnapshot', goals: [] } })
+    case 'InboxGoalsQuery':
+      return data<Omit<InboxGoalsAwaiting_query$data, ' $fragmentType'>>({
+        planning: { __typename: 'PlanningSnapshot', goals: [] },
+      })
     case 'ShellVerificationRequestsQuery':
       return data<ShellVerificationRequestsQuery$data>({
         verificationRequests: {

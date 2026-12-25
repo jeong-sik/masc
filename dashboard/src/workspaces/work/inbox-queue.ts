@@ -38,8 +38,8 @@ export function waitingSinceGateRead(
 }
 
 /** When a Goal began to wait for the operator to confirm it. */
-export function waitingSinceProven(goal: Pick<AwaitingGoal, 'provenAt'>): number | null {
-  return readInstantMs(goal.provenAt)
+export function waitingSinceProven({ verification }: Pick<AwaitingGoal, 'verification'>): number | null {
+  return readInstantMs(verification.completion?.timing?.provenAt ?? null)
 }
 
 /** Longest wait first. An entry with no time comes after those, in the place it had. */

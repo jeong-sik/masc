@@ -17,11 +17,10 @@
  * the event was handed over, not that a turn read it.
  */
 
-import type { GoalItem } from '../work/types'
 import { modulesOf, type Rack, type RackLamp } from '../runtime/addon-rack'
 import { LANE_ARCHETYPE_META } from './lane-identity'
 import { readFlowHops, type FlowArrival, type FlowCableGroup, type FlowSide } from './lanes-flow-hops'
-import type { LaneActivity } from './lanes-model'
+import type { LaneActivity, LanesGoal } from './lanes-model'
 import { flowQueued, queuedByReceiver, receiverKey, type FlowQueued } from './lanes-flow-queued'
 import { parseModuleAddr } from '../../lib/patchbay-address'
 import {
@@ -123,7 +122,7 @@ export interface FlowListInput {
   readonly activityByKeeper: ReadonlyMap<string, LaneActivity> | null
   /** The Add-on rack; null while it is not read. */
   readonly rack: Rack | null
-  readonly goals: readonly GoalItem[]
+  readonly goals: readonly LanesGoal[]
   readonly nowSec: number
 }
 

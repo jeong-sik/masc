@@ -91,9 +91,10 @@ export interface StoreRead<Q extends OperationType> extends StoreReadAnswers {
   /**
    * Reads for `reason`. `resourceCache` decides whether that joins a read
    * that is out, waits for it, keeps the answer it has, or starts a read;
-   * `manual` always starts one and replaces the read that is out.
+   * `manual` always starts one and replaces the read that is out. A read it
+   * starts is sent with `fetchImpl`.
    */
-  refresh(reason: FetchReason): Promise<Observed<StoreReadReceipt>>
+  refresh(reason: FetchReason, fetchImpl?: typeof fetch): Promise<Observed<StoreReadReceipt>>
   /** A change has made the answer stale: the next read is not kept by the TTL, and one asked for while a read is out starts when that read ends. */
   invalidate(): void
 }
@@ -130,9 +131,11 @@ export function createStoreRead<Q extends OperationType>(spec: StoreReadSpec<Q>)
   async function readIntoStore(
     environment: Environment,
     abort: AbortSignal,
+    fetchImpl: typeof fetch | undefined,
   ): Promise<Result<StoreReadReceipt, ApiError>> {
     const res = await fetchRelayQuery<Q>(spec.node, spec.variables, {
       signal: abort,
+      fetchImpl,
       environment,
       timeoutMs: DEFAULT_GET_TIMEOUT_MS,
       refusal: spec.refusal,
@@ -146,7 +149,7 @@ export function createStoreRead<Q extends OperationType>(spec: StoreReadSpec<Q>)
     return ok({ environment })
   }
 
-  function refresh(reason: FetchReason): Promise<Observed<StoreReadReceipt>> {
+  function refresh(reason: FetchReason, fetchImpl?: typeof fetch): Promise<Observed<StoreReadReceipt>> {
     const prepared = prepare()
     // An answer recorded for another store says nothing about this one, and
     // within its TTL it would be kept in place of a read.
@@ -156,7 +159,7 @@ export function createStoreRead<Q extends OperationType>(spec: StoreReadSpec<Q>)
     }
     return resourceCache.fetch<StoreReadReceipt>(
       spec.key,
-      (abort) => readIntoStore(prepared.environment, abort),
+      (abort) => readIntoStore(prepared.environment, abort, fetchImpl),
       { ttlMs: spec.ttlMs, topics: spec.topics, reason },
     )
   }

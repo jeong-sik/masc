@@ -504,6 +504,8 @@ export interface LaneAddonInstanceRow {
   readonly package?: {
     readonly id?: string
     readonly action_tool?: string | null
+    /** The tools the package offers to Keepers. Null when the record holds no list of names (`lane-addons-relay.ts`). */
+    readonly exported_tools?: readonly string[] | null
     readonly presentation?: {
       readonly description: string | null
       readonly readings: readonly LaneAddonReadingSpec[]
@@ -512,7 +514,6 @@ export interface LaneAddonInstanceRow {
     }
     /** Wire values the rack model parses (`addon-rack.ts`); nothing reads them before that. */
     readonly outputs?: unknown
-    readonly exported_tools?: unknown
     readonly contributions?: unknown
     readonly exact_outputs?: unknown
     readonly refresh_policy?: unknown

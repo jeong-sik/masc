@@ -4,10 +4,10 @@
  * Left:   Vercel-style Account & Workspace Switcher (`[Avatar · @principal (role) / Workspace ▾]`)
  *         — zero conflation with LLM Providers; workspace switch calls `selectWorkspace()` (bumps `sessionEpoch`).
  * Center: L1 Sub-Tabs (a workspace's sub-tabs, or a Keeper's entity tabs) + Global `[24h | 7d | 30d]` Time-Window Pill
- *         (visible on telemetry routes `/pulse`, `/runtime/*`, `/knowledge/memory`, `/work/candle`).
- * Right:  TUI Top Rail parity pills: `[⌘K]`, the mark of how the screen updates (a word beside it only when the stream is gone,
- *         with a connection and build-source popover, in place of a permanent amber top banner), `[Inbox (N)]`,
- *         `[Queue&Ctx]`, `[I Incidents]`, `[알림 (N)]` (Board·Task verdict·Ask answer·schedule events).
+ *         (visible where the route's `supportsTimeWindow` says the page reads it).
+ * Right:  `[⌘K]` and `[알림 (N)]` stay. The rest shows only while it has something to say: low disk, a server that
+ *         starts, a lost stream or two different builds (with a connection and build popover), `[승인·질문 (N)]`,
+ *         `[장애 기록 (N)]`. Without a sign the palette opens the same places.
  */
 
 import { html } from '../lib/html'
@@ -15,11 +15,13 @@ import {
   Fragment,
   type ReactElement,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
   type MouseEvent as ReactMouseEvent,
   type KeyboardEvent as ReactKeyboardEvent,
+  type RefObject,
   type SyntheticEvent,
 } from 'react'
 import {
@@ -70,6 +72,7 @@ import { ShellIcon } from './icons'
 import {
   activeOverlay,
   buildConnectionInfo,
+  connectionPanelOpen,
   diskPressureSummary,
   formatInboxBadge,
   formatInboxPendingCount,
@@ -80,13 +83,11 @@ import {
   isPhoneOnItsSide,
   keeperBarSlot,
   openCommandPalette,
+  openConnectionPanel,
   probeBuildConnectionInfo,
   pushShellToast,
-  shortcutHelpOpen,
   toggleIncidentsOverlay,
   toggleNotificationsOverlay,
-  toggleQueueContextOverlay,
-  toggleShortcutHelp,
   unreadIncidentCount,
 } from './shell-state'
 import { formatNotificationBadge } from './notifications/model'
@@ -149,7 +150,7 @@ function provenanceMeta(prov: ViewProvenance, connected: boolean): {
   readonly glyph: string
   readonly tone: 'live' | 'synced' | 'snapshot' | 'gap'
   readonly label: string
-  /** Nothing is wrong, so the bar shows the mark alone. */
+  /** Nothing is wrong, so the bar has nothing to say. */
   readonly quiet: boolean
 } {
   switch (prov) {
@@ -382,8 +383,9 @@ function AccountWorkspaceSwitcher(): ReactElement {
   `
 }
 
-function ProvenancePill(): ReactElement {
-  const [open, setOpen] = useState(false)
+/** The sign of a lost stream or of two different builds. With neither, only the palette's command shows it. */
+function ProvenancePill({ besideRef }: { readonly besideRef: RefObject<HTMLButtonElement | null> }): ReactElement | null {
+  const open = connectionPanelOpen.value
   const wrapRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const route = currentRoute.value
@@ -397,12 +399,20 @@ function ProvenancePill(): ReactElement {
   const resolved = effectiveProvenance(liveProv, connected, route.defaultProvenance)
   const meta = provenanceMeta(resolved, connected)
   const endpoint = resolveObserverEndpoint(session)
+  const quiet = meta.quiet && !buildInfo.mismatched
+  const close = () => {
+    connectionPanelOpen.value = false
+    // With nothing wrong the sign goes with its panel, so the keyboard goes on from the button beside it.
+    ;(quiet ? besideRef : triggerRef).current?.focus()
+  }
+  const onEscape = useEffectEvent(close)
 
   useEffect(() => {
     if (!open) return
+    if (!wrapRef.current?.contains(document.activeElement)) triggerRef.current?.focus()
     const onOutside = (event: MouseEvent) => {
       if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) {
-        setOpen(false)
+        connectionPanelOpen.value = false
       }
     }
     const onKey = (event: KeyboardEvent) => {
@@ -413,8 +423,7 @@ function ProvenancePill(): ReactElement {
         }
         event.preventDefault()
         event.stopPropagation()
-        setOpen(false)
-        triggerRef.current?.focus?.()
+        onEscape()
       }
     }
     document.addEventListener('mousedown', onOutside)
@@ -425,7 +434,8 @@ function ProvenancePill(): ReactElement {
     }
   }, [open])
 
-  const quiet = meta.quiet && !buildInfo.mismatched
+  if (quiet && !open) return null
+
   // The bar has room for one word, so it says what is wrong.
   const shownLabel = meta.quiet && buildInfo.mismatched ? '서버와 빌드 다름' : meta.label
   const provLabel = `화면 갱신: ${meta.label}${buildInfo.mismatched ? ' (서버와 화면의 빌드가 다름)' : ''}`
@@ -444,17 +454,12 @@ function ProvenancePill(): ReactElement {
         title=${provLabel}
         data-testid="provenance-pill"
         data-provenance=${resolved}
-        data-quiet=${quiet ? 'true' : 'false'}
-        onClick=${() => {
-          const next = !open
-          setOpen(next)
-          if (next) void probeBuildConnectionInfo({ force: true })
-        }}
+        onClick=${open ? close : openConnectionPanel}
       >
         <span className=${`ap-prov-glyph${meta.tone === 'live' ? ' is-live' : ''}`} aria-hidden="true">
           ${meta.glyph}
         </span>
-        <span className=${`ap-prov-label${quiet ? ' sr-only' : ''}`}>${shownLabel}</span>
+        <span className="ap-prov-label">${shownLabel}</span>
         ${buildInfo.mismatched && html`
           <span className="ap-prov-drift-dot" title="서버와 대시보드 번들이 다른 소스에서 나왔습니다" aria-hidden="true">•</span>
         `}
@@ -516,7 +521,7 @@ function DiskPressurePill({ session }: { readonly session: AuthSession }) {
       aria-label=${`${label} · 호스트 스토리지 보기`} title=${detail}
       data-testid="topbar-disk-pressure-pill" data-disk-level=${level}
       onClick=${() => navigate(HOST_STORAGE_PATH)}>
-      ${icon}<span className="ap-top-label tnum">${label}</span>
+      ${icon}<span className="tnum">${label}</span>
     </button>
   `
 }
@@ -529,6 +534,7 @@ const holdKeeperBarSlot = (element: HTMLDivElement | null): void => {
 export function TopBar(): ReactElement {
   const route = currentRoute.value
   const barTabsRef = useRef<HTMLElement>(null)
+  const paletteRef = useRef<HTMLButtonElement>(null)
   const session = authSession.value
   const navDef = WORKSPACE_NAV_BY_ID[route.workspace]
   const mobile = isMobileViewport.value
@@ -536,10 +542,10 @@ export function TopBar(): ReactElement {
   const pendingUnchecked = canAccessMemberWorkspace(session) && inboxUncheckedSources.value.length > 0
   const pendingLabel = pendingUnchecked ? formatInboxPendingCount(pending, true) : `${pending}건 대기`
   const formattedBadge = formatInboxBadge(pending, pendingUnchecked)
-  const pendingBadge = formattedBadge ?? '0'
   const unreadInc = unreadIncidentCount.value
   const unreadNotif = unreadNotificationCount.value
   const overlay = activeOverlay.value
+  const incidentsOpen = overlay?.kind === 'incidents'
   const win = timeWindow.value
   const lang = currentUiLang()
   const navLabel = resolveCopy(navDef.labelCopy, lang)
@@ -745,6 +751,7 @@ export function TopBar(): ReactElement {
             `)}
 
         <button
+          ref=${paletteRef}
           type="button"
           className="ap-top-btn"
           aria-label="명령 팔레트 열기 (⌘K)"
@@ -759,47 +766,42 @@ export function TopBar(): ReactElement {
         <${DiskPressurePill} session=${session} />
 
         <${ServerBootPill} />
-        <${ProvenancePill} />
+        <${ProvenancePill} besideRef=${paletteRef} />
 
         ${!mobile && html`
-          <button
-            type="button"
-            className=${`ap-top-btn${pending > 0 || pendingUnchecked ? ' ap-top-btn--warn' : ''}`}
-            aria-label=${`${resolveCopy(NAV_SUBTAB_COPY.inbox, lang)} (${pendingLabel})`}
-            title=${`${resolveCopy(NAV_SUBTAB_COPY.inbox, lang)} (${pendingLabel})`}
-            data-testid="inbox-pill"
-            data-zero=${pending === 0 && !pendingUnchecked ? 'true' : undefined}
-            onClick=${() => navigate(ROUTE.workInbox)}
-          >
-            <${ShellIcon} name="inbox" size=${13} />
-            <span className="ap-top-label">${resolveCopy(NAV_SUBTAB_COPY.inbox, lang)}</span>
-            <span className="ap-top-count tnum" title=${pendingLabel}>${pendingBadge}</span>
-          </button>
+          ${formattedBadge !== null && html`
+            <button
+              type="button"
+              className="ap-top-btn ap-top-btn--warn"
+              aria-label=${`${resolveCopy(NAV_SUBTAB_COPY.inbox, lang)} (${pendingLabel})`}
+              title=${`${resolveCopy(NAV_SUBTAB_COPY.inbox, lang)} (${pendingLabel})`}
+              data-testid="inbox-pill"
+              onClick=${() => navigate(ROUTE.workInbox)}
+            >
+              <${ShellIcon} name="inbox" size=${13} />
+              <span className="ap-top-label">${resolveCopy(NAV_SUBTAB_COPY.inbox, lang)}</span>
+              <span className="ap-top-count tnum" title=${pendingLabel}>${formattedBadge}</span>
+            </button>
+          `}
 
-          <button
-            type="button"
-            className=${`ap-top-btn${overlay?.kind === 'queue_context' ? ' is-active' : ''}`}
-            aria-pressed=${overlay?.kind === 'queue_context' ? 'true' : 'false'}
-            aria-label="대기열과 컨텍스트"
-            title="대기열과 컨텍스트"
-            data-testid="queue-ctx-pill"
-            onClick=${toggleQueueContextOverlay}
-          >
-            <${ShellIcon} name="layers" size=${13} />
-          </button>
-
-          <button
-            type="button"
-            className=${`ap-top-btn${overlay?.kind === 'incidents' ? ' is-active' : ''}${unreadInc > 0 ? ' ap-top-btn--err' : ''}`}
-            aria-pressed=${overlay?.kind === 'incidents' ? 'true' : 'false'}
-            aria-label=${`Incidents 빠른 보기 [I] (읽지 않음 ${unreadInc}건)`}
-            title=${`Incidents 빠른 보기 [I] (읽지 않음 ${unreadInc}건)`}
-            data-testid="incidents-pill"
-            onClick=${toggleIncidentsOverlay}
-          >
-            <${ShellIcon} name="bell" size=${13} />
-            ${unreadInc > 0 && html`<span className="ap-top-count tnum">${unreadInc}</span>`}
-          </button>
+          ${(unreadInc > 0 || incidentsOpen) && html`
+            <button
+              type="button"
+              className=${`ap-top-btn${incidentsOpen ? ' is-active' : ''}${unreadInc > 0 ? ' ap-top-btn--err' : ''}`}
+              aria-pressed=${incidentsOpen ? 'true' : 'false'}
+              aria-label=${`장애 기록 [I] (읽지 않음 ${unreadInc}건)`}
+              title=${`장애 기록 [I] (읽지 않음 ${unreadInc}건)`}
+              data-testid="incidents-pill"
+              onClick=${() => {
+                // Opening reads them all, so this button goes with the drawer, which gives focus back to where it was.
+                if (!incidentsOpen) paletteRef.current?.focus()
+                toggleIncidentsOverlay()
+              }}
+            >
+              <${ShellIcon} name="alert" size=${13} />
+              ${unreadInc > 0 && html`<span className="ap-top-count tnum">${unreadInc}</span>`}
+            </button>
+          `}
 
           <button
             type="button"
@@ -810,22 +812,9 @@ export function TopBar(): ReactElement {
             data-testid="notifications-pill"
             onClick=${toggleNotificationsOverlay}
           >
-            <${ShellIcon} name="megaphone" size=${13} />
+            <${ShellIcon} name="bell" size=${13} />
             <span className="ap-top-label">알림</span>
             ${unreadNotif > 0 && html`<span className="ap-top-count tnum" data-testid="notifications-badge">${formatNotificationBadge(unreadNotif)}</span>`}
-          </button>
-
-          <button
-            type="button"
-            className=${`ap-top-btn${shortcutHelpOpen.value ? ' is-active' : ''}`}
-            aria-haspopup="dialog"
-            aria-expanded=${shortcutHelpOpen.value ? 'true' : 'false'}
-            aria-label=${`${resolveCopy(NAV_ACCESS_COPY.shortcutHelp, lang)} (?)`}
-            title=${`${resolveCopy(NAV_ACCESS_COPY.shortcutHelp, lang)} (?)`}
-            data-testid="shortcut-help-trigger"
-            onClick=${toggleShortcutHelp}
-          >
-            <kbd className="ap-kbd">?</kbd>
           </button>
         `}
       </div>

@@ -386,10 +386,12 @@ describe('P1 Dashboard shortcut & modal layering regressions', () => {
         <${ShortcutHelpModal} workspace="keepers" />
       </div>
     `)
-    const trigger = view.getByTestId('shortcut-help-trigger')
+    const trigger = view.getByTestId('cmdk-trigger')
     trigger.focus()
-    fireEvent.click(trigger)
-    await act(async () => { await Promise.resolve() })
+    await act(async () => {
+      openShortcutHelp()
+      await Promise.resolve()
+    })
 
     expect(shortcutHelpOpen.peek()).toBe(true)
     const dialog = view.getByTestId('shortcut-help-dialog')
@@ -516,7 +518,7 @@ describe('P1 Dashboard shortcut & modal layering regressions', () => {
         view = render(html`<${App} />`)
         await Promise.resolve()
       })
-      const trigger = view.getByTestId('shortcut-help-trigger')
+      const trigger = view.getByTestId('cmdk-trigger')
       trigger.focus()
       expect(document.activeElement).toBe(trigger)
 

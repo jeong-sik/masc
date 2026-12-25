@@ -35,9 +35,12 @@ import {
   inboxUncheckedSources,
   mobileMoreOpen,
   toggleIncidentsOverlay,
+  toggleNotificationsOverlay,
   toggleQueueContextOverlay,
   unreadIncidentCount,
 } from './shell-state'
+import { formatNotificationBadge } from './notifications/model'
+import { unreadNotificationCount } from './notifications/store'
 
 const MOBILE_PRIMARY_TABS: readonly WorkspaceId[] = ['lanes', 'work', 'keepers', 'knowledge']
 // The badge on Work counts Inbox, so on a phone that tab opens what it counts.
@@ -56,6 +59,7 @@ export function MobileNav(): ReactElement {
     ? `${resolveCopy(NAV_SUBTAB_COPY.inbox, lang)} ${formatInboxPendingCount(pending, true)}`
     : `${resolveCopy(NAV_SUBTAB_COPY.inbox, lang)} ${pending}건 대기 중`
   const unreadInc = unreadIncidentCount.value
+  const unreadNotif = unreadNotificationCount.value
   const sheetRef = useRef<HTMLDivElement>(null)
 
   useFocusScope({ containerRef: sheetRef, active: moreOpen })
@@ -141,11 +145,22 @@ export function MobileNav(): ReactElement {
             className="ap-more-item ap-touch-target"
             onClick=${() => {
               mobileMoreOpen.value = false
+              toggleNotificationsOverlay()
+            }}
+          >
+            <${ShellIcon} name="bell" size=${16} />
+            <span>알림 ${unreadNotif > 0 ? html`(<span className="tnum">${formatNotificationBadge(unreadNotif)}</span>)` : ''}</span>
+          </button>
+          <button
+            type="button"
+            className="ap-more-item ap-touch-target"
+            onClick=${() => {
+              mobileMoreOpen.value = false
               toggleQueueContextOverlay()
             }}
           >
             <${ShellIcon} name="layers" size=${16} />
-            <span>Queue & Context</span>
+            <span>대기열과 컨텍스트</span>
           </button>
           <button
             type="button"
@@ -155,8 +170,8 @@ export function MobileNav(): ReactElement {
               toggleIncidentsOverlay()
             }}
           >
-            <${ShellIcon} name="bell" size=${16} />
-            <span>Incidents ${unreadInc > 0 ? html`(<span className="tnum">${unreadInc}</span>)` : ''}</span>
+            <${ShellIcon} name="alert" size=${16} />
+            <span>장애 기록 ${unreadInc > 0 ? html`(<span className="tnum">${unreadInc}</span>)` : ''}</span>
           </button>
         </div>
       </div>

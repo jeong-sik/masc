@@ -255,7 +255,7 @@ export const WORKSPACE_NAV: readonly WorkspaceNavDef[] = Object.freeze([
     defaultProvenance: 'LIVE SSE',
     subtabs: [
       { id: 'workflows', labelCopy: NAV_SUBTAB_COPY.workflows, path: ROUTE.lanes, access: 'member', defaultProvenance: 'LIVE SSE' },
-      { id: 'addons', labelCopy: NAV_SUBTAB_COPY.addons, path: ROUTE.lanesAddons, access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
+      { id: 'addons', labelCopy: NAV_SUBTAB_COPY.addons, path: ROUTE.lanesAddons, access: 'member', defaultProvenance: 'SYNCED' },
     ],
   },
   {
@@ -273,7 +273,7 @@ export const WORKSPACE_NAV: readonly WorkspaceNavDef[] = Object.freeze([
       { id: 'tasks', labelCopy: NAV_SUBTAB_COPY.tasks, path: ROUTE.workTasks, access: 'member', defaultProvenance: 'SYNCED' },
       { id: 'schedules', labelCopy: NAV_SUBTAB_COPY.schedules, path: ROUTE.workSchedules, access: 'member', defaultProvenance: 'SYNCED' },
       { id: 'inbox', labelCopy: NAV_SUBTAB_COPY.inbox, path: ROUTE.workInbox, access: 'member', defaultProvenance: 'LIVE SSE' },
-      { id: 'candle', labelCopy: NAV_SUBTAB_COPY.candle, path: ROUTE.workCandle, access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
+      { id: 'candle', labelCopy: NAV_SUBTAB_COPY.candle, path: ROUTE.workCandle, access: 'member', defaultProvenance: 'SYNCED' },
     ],
   },
   {
@@ -379,12 +379,12 @@ export const WORKSPACE_NAV_BY_ID: Readonly<Record<WorkspaceId, WorkspaceNavDef>>
  */
 export const ROUTE_MANIFEST: readonly APlusRouteEntry[] = Object.freeze([
   { id: 'lanes-workflows', workspace: 'lanes', subroute: 'workflows', path: ROUTE.lanes, keywords: ['lane', 'flow', 'workflow', 'home', 'keeper', 'goal', '레인', '흐름', '워크플로우', '홈', 'monitor', '모니터링', '감시', '연결'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'LIVE SSE' },
-  { id: 'lanes-addons', workspace: 'lanes', subroute: 'addons', path: ROUTE.lanesAddons, keywords: ['addon', 'browser', 'plugin', 'rack', '애드온', '모듈', '브라우저', 'browser lane', '구독', 'webhook', '웹훅', '입출력'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
+  { id: 'lanes-addons', workspace: 'lanes', subroute: 'addons', path: ROUTE.lanesAddons, keywords: ['addon', 'browser', 'plugin', 'rack', '애드온', '모듈', '브라우저', 'browser lane', '구독', 'webhook', '웹훅', '입출력'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'work-goals', workspace: 'work', subroute: 'goals', path: ROUTE.workGoals, keywords: ['goal', 'criterion', 'verification', '목표'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'work-tasks', workspace: 'work', subroute: 'tasks', path: ROUTE.workTasks, keywords: ['task', 'backlog', '작업'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'work-schedules', workspace: 'work', subroute: 'schedules', path: ROUTE.workSchedules, keywords: ['schedule', 'schedules', 'cron', 'automation', '일정', '예약', '스케줄', '알람', 'alarm', 'timer'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'work-inbox', workspace: 'work', subroute: 'inbox', path: ROUTE.workInbox, keywords: ['inbox', 'approval', 'ask', 'gate', '승인', '질문', '인박스', 'hitl', 'unified'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'LIVE SSE' },
-  { id: 'work-candle', workspace: 'work', subroute: 'candle', path: ROUTE.workCandle, keywords: ['candle', 'ledger', 'reward', 'scorecard', '캔들', '보상'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
+  { id: 'work-candle', workspace: 'work', subroute: 'candle', path: ROUTE.workCandle, keywords: ['candle', 'ledger', 'reward', 'scorecard', '캔들', '보상'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'keepers-fleet', workspace: 'keepers', subroute: 'fleet', path: ROUTE.keepers, keywords: ['keeper', 'agent', 'fleet', 'chat', '키퍼', '목록', '대화', 'wall', '생성', '설정'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'LIVE SSE' },
   { id: 'knowledge-board', workspace: 'knowledge', subroute: 'board', path: ROUTE.knowledgeBoard, keywords: ['board', 'hearth', 'post', 'comment', '게시판', '보드'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'knowledge-wiki', workspace: 'knowledge', subroute: 'wiki', path: ROUTE.knowledgeWiki, keywords: ['wiki', 'lint', 'librarian', '위키'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
@@ -603,7 +603,7 @@ export function resolveRoute(rawInput: string): ResolvedRoute {
         query,
         access: timeline && query.setup === 'add' ? 'admin' : 'member',
         supportsTimeWindow: false,
-        defaultProvenance: timeline ? 'SNAPSHOT' : 'LIVE SSE',
+        defaultProvenance: timeline ? 'SYNCED' : 'LIVE SSE',
       }
     }
     const entityId = decodeURIComponent(segments[1])

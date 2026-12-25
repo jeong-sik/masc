@@ -42,7 +42,7 @@ import type { ShellVerificationRequestsQuery } from '../__generated__/ShellVerif
 import { earliestFirst } from '../lib/earliest-first'
 import { readInstantMs } from '../lib/format-time'
 import { resourceCache } from '../core/resource-cache'
-import { subscribeObserverFrames, subscribeObserverResync } from '../core/observer'
+import { observerSseInstanceId, subscribeObserverFrames, subscribeObserverResync } from '../core/observer'
 import { followReads, readNotice, type ServerRead } from '../core/observer-notice'
 import { activeContrast, activeTheme, updateUserPrefs } from '../lib/user-prefs'
 import { readCode, type CodeRead, type SentCode } from '../lib/wire-decode'
@@ -286,6 +286,8 @@ export const commandPaletteOpen = signal<boolean>(false)
 export const commandPaletteMounted = signal<boolean>(false)
 export const shortcutHelpOpen = signal<boolean>(false)
 export const shortcutHelpMounted = signal<boolean>(false)
+/** The connection and build panel. It hangs from its sign in the top bar, which shows while something is wrong or this is open. */
+export const connectionPanelOpen = signal<boolean>(false)
 export const mobileMoreOpen = signal<boolean>(false)
 
 /**
@@ -1004,6 +1006,11 @@ export async function probeBuildConnectionInfo(opts: { readonly force?: boolean 
     mismatched: parsed.status === 'mismatched',
     checkedAt: Date.now(),
   }
+}
+
+export function openConnectionPanel(): void {
+  connectionPanelOpen.value = true
+  void probeBuildConnectionInfo({ force: true })
 }
 
 // ── Channel 1 Fast-Path Pending Approvals & Keeper Asks ─────────────────
@@ -1884,6 +1891,15 @@ export function installShellObservers(fetchImpl?: typeof fetch): () => void {
     if (scope.canRead) void probeBuildConnectionInfo()
   })
 
+  // A server that comes back can be another build. The top bar shows the difference only once it is known.
+  let instance = observerSseInstanceId.peek()
+  const unsubInstance = observerSseInstanceId.subscribe((next) => {
+    if (next === null || next === instance) return
+    const cameBack = instance !== null
+    instance = next
+    if (cameBack && buildScope.peek().canRead) void probeBuildConnectionInfo({ force: true })
+  })
+
   return () => {
     stopHostDiskObservation()
     unsubResync()
@@ -1892,6 +1908,7 @@ export function installShellObservers(fetchImpl?: typeof fetch): () => void {
     unsubEpoch()
     unsubAuth()
     unsubBuildScope()
+    unsubInstance()
     if (hitlDebounceTimer) {
       clearTimeout(hitlDebounceTimer)
       hitlDebounceTimer = null
@@ -1918,6 +1935,7 @@ export function resetShellStateForTests(): void {
     commandPaletteMounted.value = false
     shortcutHelpOpen.value = false
     shortcutHelpMounted.value = false
+    connectionPanelOpen.value = false
     mobileMoreOpen.value = false
     incidentsSignal.value = []
     clearShellNotifications()

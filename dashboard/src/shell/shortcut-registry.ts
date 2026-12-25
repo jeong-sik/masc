@@ -112,7 +112,7 @@ export const SHORTCUT_REGISTRY: readonly ShortcutEntry[] = Object.freeze([
     id: 'action-queue-ctx',
     group: 'actions',
     keys: ['⌘T'],
-    label: { ko: 'Queue & Context', en: 'Queue & Context' },
+    label: { ko: '대기열과 컨텍스트', en: 'Queue & Context' },
     description: {
       ko: '대기열과 컨텍스트 빠른 보기 드로어를 엽니다 (Ctrl+T 포함).',
       en: 'Toggle the Queue & Context quick-peek drawer (or Ctrl+T).',
@@ -123,9 +123,9 @@ export const SHORTCUT_REGISTRY: readonly ShortcutEntry[] = Object.freeze([
     id: 'action-incidents',
     group: 'actions',
     keys: ['i'],
-    label: { ko: '인시던트 기록', en: 'Incidents drawer' },
+    label: { ko: '장애 기록', en: 'Incidents drawer' },
     description: {
-      ko: '읽기 전용 과거 장애 이력(Ch3) 드로어를 열고 닫습니다.',
+      ko: '지난 장애를 모은 서랍을 열고 닫습니다.',
       en: 'Toggle the read-only historical incidents (Ch3) drawer.',
     },
     keywords: ['i', 'incident', 'error', 'alert', '장애', '인시던트', '이력'],

@@ -17,6 +17,7 @@ import {
 import {
   observerConnected,
   resetObserverStateForTests,
+  setObserverSseInstanceId,
   startObserverStream,
   stopObserverStream,
   viewProvenance,
@@ -46,6 +47,7 @@ import type { PendingVerificationItem } from './shell-state'
 import {
   activeOverlay,
   buildConnectionInfo,
+  closeActiveOverlay,
   hitlSourceStatus,
   hitlLoading,
   commandPaletteOpen,
@@ -388,7 +390,7 @@ describe('Proposal A+ Shell components', () => {
     await act(async () => { await refreshPendingHitl() })
     expect(container.textContent).toContain(askEmpty)
     expect(strip()).toBeNull()
-    expect(inboxBadge()).toBe('0')
+    expect(inboxBadge()).toBeUndefined()
   })
 
   it('on a phone, opens the pending Ask by its ID and skips only the answer currently visible in this session', async () => {
@@ -599,6 +601,22 @@ describe('Proposal A+ Shell components', () => {
       fireEvent.click(dismissBtn)
     })
     expect(historicalIncidents.value[0]?.dismissed).toBe(true)
+  })
+
+  it('shows the way to the incidents while one is unread or their drawer is open', async () => {
+    const button = () => container.querySelector<HTMLButtonElement>('[data-testid="incidents-pill"]')
+    await act(async () => { render(h(TopBar, {}), { container }) })
+    expect(button()).toBeNull()
+    await act(async () => { recordIncident({ severity: 'error', source: 'transport', summary: '503', detail: 'GET /' }) })
+    button()!.focus()
+    await act(async () => { fireEvent.click(button()!) })
+    expect(unreadIncidentCount.value).toBe(0)
+    expect(activeOverlay.value?.kind).toBe('incidents')
+    expect(button()).not.toBeNull()
+    await act(async () => { closeActiveOverlay() })
+    expect(button()).toBeNull()
+    // The button is gone, and the keyboard is not lost with it.
+    expect(container.contains(document.activeElement)).toBe(true)
   })
 
   it('MobileNav renders 4 primary tabs + More sheet with 44px touch-target classes', async () => {
@@ -1672,12 +1690,12 @@ describe('Proposal A+ Shell components', () => {
     expect(container.querySelector('[data-nav-id="work"] .ap-rail-badge')?.textContent?.trim()).toBe('?')
     expect(container.querySelector('[data-mobile-nav-id="work"] .ap-mobile-count')?.textContent?.trim()).toBe('?')
 
-    // Confirmed clean empty read -> TopBar pill shows "0", sub-tab/rail/mobile badges hide
+    // Confirmed clean empty read -> the pill and the sub-tab/rail/mobile badges go
     const fetchEmpty: typeof fetch = async (input) => hitlJson(EMPTY_HITL[new URL(String(input), location.href).pathname] ?? {})
     await act(async () => {
       await refreshPendingHitl(fetchEmpty)
     })
-    expect(container.querySelector('[data-testid="inbox-pill"] .ap-top-count')?.textContent?.trim()).toBe('0')
+    expect(container.querySelector('[data-testid="inbox-pill"]')).toBeNull()
     expect(container.querySelector('[data-testid="subtab-inbox-badge"]')).toBeNull()
     expect(container.querySelector('[data-nav-id="work"] .ap-rail-badge')).toBeNull()
     expect(container.querySelector('[data-mobile-nav-id="work"] .ap-mobile-count')).toBeNull()
@@ -2426,7 +2444,7 @@ describe('Proposal A+ Shell components', () => {
       expect(requestedUrls.some((u) => u.includes('/api/v1/dashboard/shell'))).toBe(false)
       expect(requestedUrls.some((u) => graphqlOperation(u) === 'QueueContextOverlayShellQuery')).toBe(false)
       expect(requestedUrls.some((u) => u.includes('/api/v1/dashboard/scheduled-automation'))).toBe(false)
-      expect(container.querySelector('[data-testid="inbox-pill"]')?.textContent).not.toContain('?')
+      expect(container.querySelector('[data-testid="inbox-pill"]')).toBeNull()
       expect(buildPaletteCommands(authSession.value).some((c) => c.id === 'action:queue-context')).toBe(false)
 
       // CommandPalette useMemo must recompute when signed_in role changes
@@ -2776,7 +2794,6 @@ describe('Proposal A+ Shell components', () => {
         mismatched: true,
       })
       await waitFor(() => expect(provBtn.querySelector('.ap-prov-drift-dot')).not.toBeNull())
-      expect(provBtn.getAttribute('data-quiet')).toBe('false')
       expect(popoverRow('server-version')).toEqual({ value: '0.83.21', title: null })
       expect(popoverRow('server-build')).toEqual({ value: 'd5ca3fa9b3 clean', title: SERVER_IDENTITY })
       expect(popoverRow('bundle-build')).toEqual({ value: '0123456789 modified', title: BUNDLE_IDENTITY })
@@ -2938,6 +2955,31 @@ describe('Proposal A+ Shell components', () => {
           mismatched: false,
         })
       } finally { stopObserving() }
+    })
+
+    it('asks for the build again when another instance of the server answers, and not when the same one does', async () => {
+      authSession.value = makeSignedInSession({ role: 'admin' })
+      let healthReads = 0
+      vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input) !== '/health') return hitlJson({ error: 'unexpected' }, 500)
+        healthReads += 1
+        return healthJson({
+          status: 'mismatched',
+          binary_source_identity: SERVER_IDENTITY,
+          dashboard_source_identity: BUNDLE_IDENTITY,
+        })
+      }))
+      const stopObserving = installShellObservers()
+      try {
+        for (const instance of ['first', null, 'first', null]) setObserverSseInstanceId(instance)
+        expect(healthReads).toBe(0)
+        setObserverSseInstanceId('second')
+        await waitFor(() => expect(buildConnectionInfo.value.mismatched).toBe(true))
+        expect(healthReads).toBe(1)
+      } finally {
+        stopObserving()
+        setObserverSseInstanceId(null)
+      }
     })
 
     it('forgets the reading when the session can no longer read the server', async () => {
@@ -3270,19 +3312,28 @@ describe('Proposal A+ Shell components', () => {
         fireEvent.click(trigger)
       })
       expect(container.querySelector('.ap-switcher-id-sub')?.textContent).toContain(opaqueHex)
+      await act(async () => { fireEvent.click(trigger) })
 
-      // Healthy LIVE SSE provenance pill stays quiet (label sr-only); SNAPSHOT stays visible.
-      const provBtn = container.querySelector('[data-testid="provenance-pill"]') as HTMLButtonElement
-      expect(provBtn.getAttribute('data-quiet')).toBe('true')
-      expect(provBtn.querySelector('.ap-prov-label')?.classList.contains('sr-only')).toBe(true)
+      // While all is well the bar says nothing. The palette still opens the panel, and closing it leaves the keyboard in the bar.
+      const sign = () => container.querySelector('[data-testid="provenance-pill"]')
+      const paletteButton = container.querySelector<HTMLButtonElement>('[data-testid="cmdk-trigger"]')!
+      expect(sign()).toBeNull()
+      await act(async () => {
+        await buildPaletteCommands(authSession.value).find((c) => c.id === 'action:connection')!.run()
+      })
+      expect(container.querySelector('.ap-prov-popover')).not.toBeNull()
+      expect(document.activeElement).toBe(sign())
+      await act(async () => { fireEvent.keyDown(document, { key: 'Escape' }) })
+      expect(container.querySelector('.ap-prov-popover')).toBeNull()
+      expect(sign()).toBeNull()
+      expect(document.activeElement).toBe(paletteButton)
 
       await act(async () => {
         stopObserverStream()
         for (const close of streamClosers) close()
       })
       await waitFor(() => expect(observerConnected.value).toBe(false))
-      expect(provBtn.getAttribute('data-quiet')).toBe('false')
-      expect(provBtn.querySelector('.ap-prov-label')?.classList.contains('sr-only')).toBe(false)
+      await waitFor(() => expect(sign()).not.toBeNull())
 
       // Human displayName and multi-workspace targets stay explicit.
       await act(async () => {

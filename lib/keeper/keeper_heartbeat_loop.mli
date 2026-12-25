@@ -440,9 +440,10 @@ module For_testing : sig
     (Keeper_event_queue.hitl_resolution *
      (Keeper_approval_queue.continuation_projection_result, string) result) list
   (** Project each input's own settlement. A non-cancellation failure is
-      returned beside that input and does not skip independent siblings. A turn
-      that stopped at a checkpoint keeps an approval that it did not use:
-      [Continuation_projection_not_ready] leaves the row to the next turn. *)
+      returned beside that input and does not skip independent siblings. An
+      approval that the turn did not use can stay for a later one
+      ([Approved_effect_laws.keeps_unused]):
+      [Continuation_projection_not_ready] leaves its row in the queue. *)
 
   val hitl_selection_has_recorded_continuation :
     projections:(Keeper_event_queue.hitl_resolution *

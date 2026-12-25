@@ -122,8 +122,8 @@ Definition known {ending reason : Type} (answer : spend) (o : outcome ending rea
   end.
 
 (** What becomes of the approval when the turn that took it ends.
-    [keep_unused]: a later turn can still make the Keeper's call with it. The
-    work of this turn goes on from a checkpoint, or no model read the approval.
+    [keep_unused]: a later turn can still make the Keeper's call with it
+    ([keeps_unused]).
 
     - [Done]: no later turn has anything to do with it.
     - [Close]: the Keeper did not make its call. The approval is spent, so
@@ -134,6 +134,19 @@ Inductive fate :=
   | Done
   | Close
   | Wait.
+
+(** Whether a later turn can still make the Keeper's call with an unused
+    approval. [goes_on]: the work of this turn goes on from a checkpoint, or no
+    model read the approval. [used_one]: the turn used one of the approvals that
+    it was told of. [first]: it was told of this one before the others.
+
+    A turn can end after its first call: an answer that it posts ends it, and so
+    does a call that nobody can account for. The calls behind that one still
+    have to be made. A turn that used none lets only the first go. So the
+    approvals become fewer with every turn that ends, and no turn lets more than
+    one go unused. *)
+Definition keeps_unused (goes_on used_one first : bool) : bool :=
+  goes_on || used_one || negb first.
 
 Definition after_the_turn {result call : Type}
     (saved : progress result) (who : maker call) (keep_unused : bool) : fate :=
@@ -531,7 +544,8 @@ Context {ending call reason : Type}.
 Variable no_result : reason.
 Implicit Types (who : maker (stored call reason)) (found : option ending) (w : way (ending := ending) (reason := reason)).
 
-(** When the work of the turn ends with it, nothing is left for a later turn.
+(** When the work of the turn ends with it and the approval is not kept
+    ([keeps_unused]), nothing of it is left for a later turn.
     Only a store that did not answer, a process that ended or a model that did
     not answer can make an approval wait then. *)
 Theorem one_turn_is_enough who es found w :
@@ -586,6 +600,23 @@ Qed.
 Theorem an_approval_that_is_done_is_spent {result} (saved : progress result) who keep_unused :
   after_the_turn saved who keep_unused = Done -> saved <> Unspent.
 Proof. destruct saved, who, keep_unused; simpl; intros E F; discriminate. Qed.
+
+(** An unused approval ends with a turn only when the work is over, the turn
+    used none, and this was the first. *)
+Theorem only_the_first_of_none_used_is_let_go goes_on used_one first :
+  keeps_unused goes_on used_one first = false <->
+  goes_on = false /\ used_one = false /\ first = true.
+Proof. destruct goes_on, used_one, first; simpl; intuition discriminate. Qed.
+
+(** The rule before looked only at whether the work goes on. A turn that was
+    told of several approvals and ended after its first call closed the
+    approvals of all the others. *)
+Definition kept_before (goes_on used_one first : bool) : bool := goes_on.
+
+Theorem bug_a_turn_that_made_one_call_let_the_others_go {result : Type} :
+  after_the_turn (@Unspent result) (@Keeper_makes call) (kept_before false true false) = Close /\
+  after_the_turn (@Unspent result) (@Keeper_makes call) (keeps_unused false true false) = Wait.
+Proof. split; reflexivity. Qed.
 
 (** * What the turn is told *)
 

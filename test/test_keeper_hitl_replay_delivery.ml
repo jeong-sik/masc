@@ -358,6 +358,7 @@ let settle_continuation_as_failed ~base_path ~keeper_name ~approval_id =
     Keeper_approval_queue.ensure_failed_continuation_chat_projection
       ~base_path
       ~keeper_name
+      ~keep_unused:false
       ~resolution
       ~route:
         (Keeper_runtime_failure_route.Rotate_now

@@ -1056,21 +1056,32 @@ let test_a_turn_makes_every_approved_call () =
   ignore (Queue.install_persistence ~base_path
           |> Result.map_error Keeper_approval_queue_result.install_error_to_string |> ok);
   ok (Record.enter place [L.Web_domain "news.example.org"]);
+  ignore (Masc_test_deps.init_unified_tool_registry ());
+  let meta = ok (Masc_test_deps.meta_of_json_fixture
+    (`Assoc ["name", `String keeper_name; "trace_id", `String running_trace])) in
   let ids = ref [] in
-  let run ?(cycle_grants = []) directory =
-    let input =
-      `Assoc ["argv", `List [`String "ls"; `String directory]; "cwd", `String "."] in
-    Outside.before_call turn ~identity_tool_index
-      ~on_review:(fun review ->
-        Outside.gate review ~cycle_grants ~causal_context:None
-          ~on_deferred:(fun ~approval_id -> ids := approval_id :: !ids) ())
-      (Agent_core.Hooks.PreToolUse { invocation = invocation (); tool_name; input; usage = None })
+  (* The tools of one turn that was told of [hitl_resolutions]. *)
+  let with_turn hitl_resolutions f =
+    let bundle = Keeper_tools_agent_core_bundle.For_testing.make_tool_bundle
+      ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
+      ~config:(Workspace.default_config base_path) ~meta
+      ~publication_recovery:
+        { provider = Keeper_publication_recovery_availability.non_runtime_provider; keeper_name }
+      ~ctx_snapshot:(Keeper_context_runtime.create ~eio:true ~system_prompt:"review fixture")
+      ~on_gate_deferred:(fun approval_id -> ids := approval_id :: !ids)
+      ~hitl_resolutions () in
+    Fun.protect ~finally:bundle.cleanup @@ fun () ->
+    f (fun directory ->
+      let input =
+        `Assoc ["argv", `List [`String "ls"; `String directory]; "cwd", `String "."] in
+      Outside.before_call turn ~identity_tool_index ~on_review:bundle.gate_outside_text
+        (Agent_core.Hooks.PreToolUse
+           { invocation = invocation (); tool_name; input; usage = None }))
   in
   let channel = ok (Keeper_continuation_channel.keeper ~keeper_name) in
   let approve directory : Keeper_event_queue.hitl_resolution =
-    let outcome = run directory in
-    let id = match outcome, !ids with
-      | Block _, Some id :: _ -> id
+    let id = match with_turn Batch.empty (fun run -> run directory), !ids with
+      | Block _, id :: _ -> id
       | _ -> fail "the call waits for the judge" in
     ignore (Queue.resolve_with_policy ~base_path ~id ~decision:Rules.Decision.Approve
               ~source:Rules.Auto_judge ~created_by:"auto_judge:run" ()
@@ -1083,15 +1094,14 @@ let test_a_turn_makes_every_approved_call () =
   let batch =
     Batch.of_resolutions ~base_path ~keeper_name [ first; second; third ]
     |> Result.map_error Batch.join_error_to_string |> ok in
-  let cycle_grants =
-    List.filter_map Keeper_gate.cycle_grant_of_resolution (Batch.resolutions batch) in
+  with_turn batch @@ fun run ->
   List.iter (fun directory ->
-      match run ~cycle_grants directory with
+      match run directory with
       | Continue -> ()
       | _ -> failf "the approved call on %s did not run" directory)
     [ "third"; "first"; "second" ];
-  (match run ~cycle_grants "first", !ids with
-   | Block _, Some next :: _ ->
+  (match run "first", !ids with
+   | Block _, next :: _ ->
      check bool "the same call asks again" false
        (List.mem next [ first.approval_id; second.approval_id; third.approval_id ])
    | _ -> fail "one approval released two calls")

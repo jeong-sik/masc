@@ -642,8 +642,8 @@ Definition carried (warm : bool) batch (waiting : option Approval) :=
 
 (** [settled] is false for an approved call of the host whose result is not
     written when the turn ends, and for the unused approval of a call that the
-    Keeper makes when the work of the turn goes on. When the work ends that
-    approval is closed. A rejected one has nothing to wait for
+    Keeper makes when a later turn can still make it. Any other unused one is
+    closed. A rejected one has nothing to wait for
     ([Keeper_approval_queue_delivery.settled_continuation_readiness], which
     asks [approved_effect]). *)
 Variable settled : Approval -> bool.

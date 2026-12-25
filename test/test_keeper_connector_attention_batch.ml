@@ -2222,6 +2222,50 @@ let test_approved_reviewed_calls_open_one_turn () =
       (List.map hitl_id (Keeper_heartbeat_source_batch.stimuli taken)))
 ;;
 
+(* A turn can end after its first call: an answer that it posts ends it, and so
+   does a client that fails after it. The approvals of the calls behind that one
+   go to the next turn. A turn that makes no call lets one go. *)
+let test_a_turn_that_ended_early_leaves_the_other_approvals () =
+  List.iter (fun ended_with ->
+    with_hitl_ctx "hitl-reviewed-left" (fun ~base_path ~keeper_name ~meta ~ctx ->
+      let home = Keeper_continuation_channel.keeper ~keeper_name |> hitl_ok in
+      let approve call = approve_call ~base_path ~keeper_name
+        ~tool_name:(Keeper_gate.scoped_review_operation Judge_first) ~call home in
+      let first = approve "post one" in
+      let second = approve "post two" in
+      let third = approve "post three" in
+      let use id =
+        ignore (Keeper_approval_queue_grant.close_review ~base_path ~id ~keeper_name ~channel:home
+          |> Result.map_error Keeper_approval_queue_result.grant_error_to_string |> hitl_ok) in
+      let turn ~told ~makes =
+        let taken = (Keeper_heartbeat_stimulus_intake.heartbeat_event_intake
+          ~ctx ~meta_after_triage:meta).source_batch in
+        check (list string) "the turn is told of" told
+          (List.map hitl_id (Keeper_heartbeat_source_batch.stimuli taken));
+        let resolutions = List.filter_map (fun (source : Q.stimulus) ->
+          match source.payload with
+          | Q.Hitl_resolved resolution -> Some resolution
+          | _ -> None) (Keeper_heartbeat_source_batch.stimuli taken) in
+        List.iter use makes;
+        let projections = Keeper_heartbeat_loop.For_testing.settle_hitl_continuations
+          ~base_path ~keeper_name ~cycle_outcome:(Some (ended_with meta)) ~resolutions in
+        List.iter (fun selection ->
+          if Keeper_heartbeat_loop.For_testing.hitl_selection_has_recorded_continuation
+               ~projections selection
+          then ignore (Keeper_registry_event_queue.terminalize_pending_turn_completed_result
+            ~base_path keeper_name ~applied_at:1000.0 ~selection |> hitl_ok))
+          (Keeper_heartbeat_source_batch.selections taken) in
+      turn ~told:[ first; second; third ] ~makes:[ second ];
+      turn ~told:[ first; third ] ~makes:[];
+      turn ~told:[ third ] ~makes:[ third ];
+      check int "no approval is left" 0 (List.length (hitl_queue ~base_path ~keeper_name))))
+    [ completed_outcome
+    ; failed_outcome ~source_disposition:Keeper_unified_turn.Follow_failure_route
+        ~route:(Keeper_runtime_failure_route.Rotate_now
+          { rotate = Keeper_runtime_failure_route.No_progress_truncated })
+        ~deferred_runtime_lane:None ]
+;;
+
 (* The Gate lets a reviewed call through only on the route where it was asked.
    Its decision opens a turn of that thread while other news waits, and a turn
    that runs elsewhere does not borrow it. The Gate matches any other call by
@@ -3083,6 +3127,8 @@ let () =
             test_changed_admitted_hitl_vector_is_not_replaced_by_a_peek
         ; test_case "approved reviewed calls open one turn" `Quick
             test_approved_reviewed_calls_open_one_turn
+        ; test_case "a turn that ended early leaves the other approvals" `Quick
+            test_a_turn_that_ended_early_leaves_the_other_approvals
         ; test_case "a reviewed call is approved in its own thread" `Quick
             test_a_reviewed_call_is_approved_in_its_own_thread
         ; test_case "missing connector file survives other completion and restoration" `Quick

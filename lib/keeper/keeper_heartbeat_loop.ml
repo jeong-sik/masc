@@ -1013,8 +1013,19 @@ let select_hitl_resolutions ~proactive_warmup_elapsed ~base_path ~keeper_name ~t
 ;;
 
 let settle_hitl_continuations ~base_path ~keeper_name ~exit ~resolutions =
-  let project_each write = List.map (fun resolution ->
-    let result = try write resolution with
+  (* Read before any approval of this turn is closed. One that does not read may
+     have let its call through, so no other is closed on its account. Its own
+     settlement reports the error. *)
+  let used_one = lazy (List.exists (fun resolution ->
+    match Keeper_approval_queue.approval_is_spent ~base_path resolution with
+    | Ok spent -> spent
+    | Error _ -> true) resolutions) in
+  let project_each ~goes_on write = List.mapi (fun place resolution ->
+    let result =
+      try
+        write resolution
+          ~keep_unused:(Approved_effect_laws.keeps_unused goes_on (Lazy.force used_one) (place = 0))
+      with
       | Eio.Cancel.Cancelled _ as exn -> raise exn
       | exn -> Error (Printexc.to_string exn) in
     resolution, result) resolutions in
@@ -1023,16 +1034,18 @@ let settle_hitl_continuations ~base_path ~keeper_name ~exit ~resolutions =
   | Continuation_settled_recorded ->
     (* A turn that stopped at a checkpoint goes on in the next one, and an
        approval that it did not use goes along: its row stays in the queue. *)
-    let keep_unused =
+    let goes_on =
       match exit with
       | Turn_exit.Checkpointed -> true
       | Completed _ | Rolled_over | Input_required | Failed _ | Rested | Without_turn -> false
     in
-    project_each (fun resolution -> Keeper_approval_queue.ensure_settled_continuation_chat_projection
+    project_each ~goes_on (fun resolution ~keep_unused ->
+      Keeper_approval_queue.ensure_settled_continuation_chat_projection
       ~base_path ~keeper_name ~keep_unused ~resolution)
   | Continuation_settled_failed { route } ->
-    project_each (fun resolution -> Keeper_approval_queue.ensure_failed_continuation_chat_projection
-      ~base_path ~keeper_name ~resolution ~route)
+    project_each ~goes_on:false (fun resolution ~keep_unused ->
+      Keeper_approval_queue.ensure_failed_continuation_chat_projection
+      ~base_path ~keeper_name ~keep_unused ~resolution ~route)
 ;;
 
 let hitl_selection_has_recorded_continuation ~projections

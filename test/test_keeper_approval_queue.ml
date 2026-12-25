@@ -3944,6 +3944,7 @@ let test_failed_continuation_receipt_settles_once_after_the_grant_is_spent () =
          AQ.ensure_failed_continuation_chat_projection
            ~base_path
            ~keeper_name
+           ~keep_unused:false
            ~resolution
            ~route
        in

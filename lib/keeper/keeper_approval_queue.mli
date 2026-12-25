@@ -136,13 +136,19 @@ type continuation_projection_result =
   | Continuation_projection_recorded
   | Continuation_projection_not_ready
 
+(** Whether an approval let a call through, or was closed. A rejection has
+    nothing to spend. *)
+val approval_is_spent :
+  base_path:string -> Keeper_event_queue.hitl_resolution ->
+  (bool, Keeper_approval_queue_result.grant_error) result
+
 (** The turn that was told of the resolution is over. A rejection needs
     nothing more. The approval of a call that the host makes is ready once the
     grant is consumed and the outcome is durable. An unused approval of a call
     that the Keeper makes itself is closed here, and a call made later is asked
     anew. [keep_unused] says that a later turn can still make that call with it,
-    because the work of this turn goes on from a checkpoint or no model read
-    the approval: nothing is recorded then, and the answer is
+    as [Approved_effect_laws.keeps_unused] answers for a turn of the Keeper's
+    own: nothing is recorded then, and the answer is
     [Continuation_projection_not_ready]
     ([Approved_effect_laws.after_the_turn]). The receipt only attests that the
     turn received the decision and makes no claim about a tool result. It goes
@@ -163,6 +169,7 @@ val ensure_settled_continuation_chat_projection :
 val ensure_failed_continuation_chat_projection :
   base_path:string ->
   keeper_name:string ->
+  keep_unused:bool ->
   resolution:Keeper_event_queue.hitl_resolution ->
   route:Keeper_runtime_failure_route.route ->
   (continuation_projection_result, string) result

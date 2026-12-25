@@ -44,7 +44,7 @@ proofs/compact_cancellation	MascCompactCancellation	CompactCancellationLaws.v	ke
 proofs/queue_operation	MascQueueOperation	QueueOperationLaws.v	keeper_queue_operation_laws	lib/keeper_event_queue_transition_laws	92
 proofs/patch_walk	MascPatchWalk	PatchWalkLaws.v	patch_walk_laws	lib/patch_walk_laws	83
 proofs/keeper_fork	MascKeeperFork	KeeperForkLaws.v	keeper_fork_laws	lib/keeper_scheduling_laws	161
-proofs/approved_effect	MascApprovedEffect	ApprovedEffectLaws.v	approved_effect_laws	lib/keeper	18
+proofs/approved_effect	MascApprovedEffect	ApprovedEffectLaws.v	approved_effect_laws	lib/keeper	22
 proofs/runtime_walk	MascRuntimeWalk	RuntimeWalkLaws.v	runtime_walk_laws	lib/runtime_walk_laws	21
 proofs/failure_progress	MascFailureProgress	FailureProgressLaws.v	failure_progress_laws	lib/failure_progress_laws	42
 proofs/radio_clock	MascRadioClock	RadioClockLaws.v	radio_clock_laws	lib/radio_clock_laws	35

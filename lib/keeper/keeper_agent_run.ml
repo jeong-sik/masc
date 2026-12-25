@@ -371,20 +371,14 @@ let run_turn
      where that message is born and never changed afterwards. *)
   let input_speaker = Keeper_turn_principal.input_speaker speaker in
   let input_metadata = Keeper_input_speaker.metadata input_speaker in
-  let deferred_runtime_lane_ref = ref None in
-  let runtime_failures_rev = ref [] in
-  let runtime_terminal = ref Keeper_runtime_walk_evidence.Terminal_not_observed in
-  let runtime_walk_observed = ref false in
+  let run_facts = Keeper_run_facts.create () in
   (* A produced checkpoint is reported as the turn's history, so a tail
      turn's keeps the base and read proof its reference is made from. *)
   let record_produced_checkpoint ~history_of ~runtime_id ~attempt checkpoint =
     Option.iter (fun callback -> callback ~runtime_id ~attempt (history_of checkpoint))
       on_produced_checkpoint in
   let record_runtime_lane_terminal_error ~history_of (error : Keeper_lane_walk.lane_terminal_error) =
-    runtime_walk_observed := true;
-    runtime_terminal := Keeper_runtime_walk_evidence.observe_terminal
-      ~runtime_id:error.origin_runtime_id ~attempt:error.origin_attempt
-      ~held:error.held ~checked_waits:error.checked_waits error.lane_error;
+    Keeper_run_facts.lane_ended run_facts error;
     Option.iter (record_produced_checkpoint ~history_of ~runtime_id:error.origin_runtime_id ~attempt:error.origin_attempt)
       error.checkpoint_after;
     Option.iter (fun callback -> callback error) on_runtime_lane_terminal_error in
@@ -394,7 +388,7 @@ let run_turn
          { Keeper_lane_walk.continuation
          ; on_deferred =
              (fun hint ->
-                deferred_runtime_lane_ref := Some hint;
+                Keeper_run_facts.lane_deferred run_facts hint;
                 on_deferred hint)
          })
       runtime_retry_deferral
@@ -954,18 +948,6 @@ let run_turn
        attached tool loaded mid-turn has to reach the agent that is running,
        and a second cell here would leave that one empty forever. *)
     let agent_ref = s.Keeper_run_tools_hooks.agent_cell in
-    let receipt_agent_core_turn_count_ref = s.Keeper_run_tools_hooks.receipt_agent_core_turn_count_ref in
-    let receipt_model_used_ref = s.Keeper_run_tools_hooks.receipt_model_used_ref in
-    let receipt_stop_reason_ref = s.Keeper_run_tools_hooks.receipt_stop_reason_ref in
-    let receipt_runtime_observation_ref =
-      s.Keeper_run_tools_hooks.receipt_runtime_observation_ref
-    in
-    let receipt_lane_attempt_index_ref =
-      s.Keeper_run_tools_hooks.receipt_lane_attempt_index_ref
-    in
-    let receipt_response_text_present_ref =
-      s.Keeper_run_tools_hooks.receipt_response_text_present_ref
-    in
     let requests =
       Requests.create ~config ~keeper_name:meta.name ~trace_id:meta.runtime.trace_id
         ~keeper_turn_id:manifest_keeper_turn_id ~accumulator:acc ~built_tools
@@ -1170,7 +1152,8 @@ let run_turn
                       ~on_request_observation:(Requests.note_journal requests)
                       ~on_runtime_attempt:
                         (fun attempt ->
-                           runtime_walk_observed := true;
+                           Keeper_run_facts.candidate_called run_facts
+                             ~index:attempt.Keeper_turn_driver.lane_attempt_index;
                            Keeper_turn_finish.attempt finish ~runtime_id:attempt.runtime_id;
                            Keeper_turn_preview.note_attempt ~writer:preview
                              ~now:(Time_compat.now ()) ~runtime_id:attempt.runtime_id
@@ -1179,10 +1162,8 @@ let run_turn
                            s.Keeper_run_tools_hooks.on_runtime_attempt attempt)
                       ~on_runtime_attempt_error:
                         (fun ~runtime_id ~attempt ~dispatch error ->
-                           runtime_walk_observed := true;
-                           runtime_failures_rev :=
-                             Keeper_runtime_walk_evidence.observe_failure
-                               ~runtime_id ~attempt ~dispatch error :: !runtime_failures_rev;
+                           Keeper_run_facts.candidate_failed run_facts ~runtime_id
+                             ~index:attempt ~dispatch error;
                            Keeper_turn_preview.note_failure ~writer:preview
                              ~now:(Time_compat.now ()) ~runtime_id
                              (Agent_core.Error.to_string error);
@@ -1194,23 +1175,8 @@ let run_turn
                               that dispatched. *)
                            Option.iter
                              (fun callback -> callback ~runtime_id ~dispatch ~error)
-                             on_runtime_attempt_failed;
-                           (* [on_runtime_attempt] observes only materialized
-                              runtimes immediately before provider dispatch.
-                              A candidate that disappeared from the runtime
-                              catalog is still a routed lane attempt and emits
-                              a typed attempt error without reaching that
-                              callback. Preserve its index too, so total
-                              failure cannot collapse the manifest's routed
-                              candidates back to one. [max] makes the duplicate
-                              observation of an ordinary failed provider
-                              idempotent. *)
-                           Keeper_run_tools_setup.record_lane_attempt_index
-                             receipt_lane_attempt_index_ref
-                             attempt)
-                      ~on_runtime_observation:
-                        (fun observation ->
-                           receipt_runtime_observation_ref := Some observation)
+                             on_runtime_attempt_failed)
+                      ~on_runtime_observation:(Keeper_run_facts.runtime_observed run_facts)
                       ~on_model_input_window_observation:(Requests.note_window requests)
                       ~on_response_observed_model_input:(Requests.note_answered_start requests)
                       ~on_refused_model_input:(Requests.note_refused_start requests)
@@ -1330,7 +1296,6 @@ let run_turn
                  let selected_runtime_id = selected_run.selected_runtime_id in
                  let selected_max_context = selected_run.selected_max_context in
                  let checkpoint_owner = selected_run.checkpoint_owner in
-                 let lane_attempt_index = selected_run.lane_attempt_index in
                  let post_turn_t0 = Keeper_timing.start () in
                  (* Section 4: Result processing — parse response, handle tool calls, validate contracts. *)
                 (* RFC-MASC-004: AfterTurn hooks flush incrementally during
@@ -1341,14 +1306,7 @@ let run_turn
                    Boundary_redaction.to_string
                      Boundary_redaction.runtime_model_label
                  in
-                 receipt_agent_core_turn_count_ref := Some result.turns;
-                 receipt_model_used_ref :=
-                   Option.bind
-                     result.runtime_observation
-                     (fun observation -> observation.selected_model);
-                 receipt_stop_reason_ref := Some result.stop_reason;
-                 receipt_runtime_observation_ref := result.runtime_observation;
-                 receipt_lane_attempt_index_ref := Some lane_attempt_index;
+                 Keeper_run_facts.answered run_facts selected_run;
                  (* Thinking is now persisted per-turn inside the after_turn
                     hook (Keeper_hooks_agent_core), untruncated, for EVERY turn. The
                     old post-run single-shot capture here saved only the final
@@ -1446,7 +1404,7 @@ let run_turn
                              ~official_client_settlement:selected_run.official_client_settlement
                              ~history_messages
                              ~prompt_metrics ~ctx_composition ~usage
-                             ~receipt_response_text_present_ref
+                             ~run_facts
                              ~history_assistant_source
                              ~raw_response_text:response_text
                              ~turn_outcome
@@ -1483,17 +1441,11 @@ let run_turn
             ~session
             ~tool_observations:(List.rev acc.tool_calls)
         | Error _, (Some Runtime_execution.Masc_agent_core | None) | Ok _, _ -> ());
-       (* The lane this turn leaves behind, and the lane an earlier turn left
-          for this one. They used to be merged into one runtime slot with the
-          new deferral winning, so a receipt could read "retry applied"
-          against a runtime this turn had only queued. Both travel now, and
+       (* The lane an earlier turn left for this one. The lane this turn leaves
+          behind is in [run]: merged into one slot, a receipt could read "retry
+          applied" against a runtime this turn had only queued.
           [Keeper_agent_run_receipt.degraded_retry_taken_up] says whether the
           turn got far enough to run the lane it was handed. *)
-       let degraded_retry_deferred =
-         Option.map
-           Keeper_error_classify.degraded_retry_of_deferred_lane
-           !deferred_runtime_lane_ref
-       in
        let degraded_retry_hint =
          Option.map
            Keeper_error_classify.degraded_retry_of_deferred_lane
@@ -1504,6 +1456,7 @@ let run_turn
          | Ok result -> result.runtime_id
          | Error _ -> runtime_id_string
        in
+       let run = Keeper_run_facts.facts run_facts in
        let receipt_result =
          Keeper_agent_run_receipt.finalize ~finish
            ~execution_scope:(Option.map Keeper_repetition_scope.Execution.scope repetition_execution)
@@ -1516,18 +1469,8 @@ let run_turn
            ~runtime_manifest_context
            ~acc
            ~degraded_retry_hint
-           ~degraded_retry_deferred
            ~turn_result
-           ~receipt_agent_core_turn_count_ref
-           ~receipt_stop_reason_ref
-           ~receipt_runtime_observation_ref
-           ~receipt_lane_attempt_index_ref
-           ~runtime_lane_evidence:
-             (if !runtime_walk_observed then
-                Some {Keeper_runtime_walk_evidence.failures=List.rev !runtime_failures_rev;
-                      terminal= !runtime_terminal}
-              else None)
-           ~receipt_response_text_present_ref
+           ~run
            ~spend:(s.Keeper_run_tools_hooks.spend_attempts ())
            ~settled_start
            ()
@@ -1545,10 +1488,9 @@ let run_turn
        let availability =
          Requests.save_input requests
            (Option.bind shown_reply
-              (request_of_reply ~lane_attempt:!receipt_lane_attempt_index_ref))
+              (request_of_reply ~lane_attempt:run.last_candidate))
        in
-       Keeper_turn_record.write turn_record ~result:turn_result
-         ~selected_model:!receipt_model_used_ref ~stop_reason:!receipt_stop_reason_ref;
+       Keeper_turn_record.write turn_record ~result:turn_result ~answer:run.answer;
        Keeper_turn_raw_trace.prune raw_trace;
        Keeper_agent_run_receipt.retire_delivered ~keeper_name:meta.name
          ~turn_result ~settled

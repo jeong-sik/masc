@@ -22,7 +22,7 @@ module Keeper_request_view = Masc.Keeper_request_view
 module Keeper_turn_driver_try_provider = Masc.Keeper_turn_driver_try_provider
 module Deferred_store = Masc.Keeper_deferred_runtime_lane_store
 module Agent_run_receipt = Masc.Keeper_agent_run_receipt.For_testing
-module Run_tools_setup = Masc.Keeper_run_tools_setup
+module Run_facts = Masc.Keeper_run_facts
 
 (* History in these fixtures holds media by reference; every projector,
    runtime config and agent here reads the bytes back from this store. *)
@@ -4400,20 +4400,20 @@ let test_attempt_loop_stops_on_nonretryable_failure () =
       | _ -> ()) events
 
 let test_failed_lane_receipt_counts_missing_tail () =
-  let last_attempt_index = ref None in
+  let run = Run_facts.create () in
   let result =
     Keeper_turn_driver.For_testing.attempt_runtime_candidates ~walk_owner:(Keeper_walk_owner.Fleet_keeper_turn test_fleet_turn)
       ~runtime_id:"resilient"
       ~runtime_id_of:Fun.id
       ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
-      ~on_attempt_error:(fun ~runtime_id:_ ~attempt ~dispatch:_ _error ->
-        Run_tools_setup.record_lane_attempt_index last_attempt_index attempt)
+      ~on_attempt_error:(fun ~runtime_id ~attempt ~dispatch error ->
+        Run_facts.candidate_failed run ~runtime_id ~index:attempt ~dispatch error)
       ~run_attempt:(fun ~idx ~runtime_id:_ candidate ->
         match candidate with
         | "resolved.test_model" ->
           (* Production's [on_runtime_attempt] sees this materialized runtime
              before dispatch. *)
-          Run_tools_setup.record_lane_attempt_index last_attempt_index idx;
+          Run_facts.candidate_called run ~index:idx;
           attempt_without_effect
             (Error (retryable_network_error "resolved candidate failed"))
             None
@@ -4432,7 +4432,7 @@ let test_failed_lane_receipt_counts_missing_tail () =
   let count, fallback =
     Agent_run_receipt.lane_attempt_facts
       ~turn_succeeded:false
-      ~last_attempt_index:!last_attempt_index
+      ~last_attempt_index:(Run_facts.facts run).last_candidate
   in
   Alcotest.(check int) "receipt retains both routed candidates" 2 count;
   Alcotest.(check bool) "total failure is not a successful fallback" false fallback

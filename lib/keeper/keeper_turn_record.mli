@@ -38,8 +38,7 @@ val leave_one : t -> (unit -> 'a) -> 'a
 val write :
   t ->
   result:(Keeper_agent_result.run_result, Agent_core.Error.t) result ->
-  selected_model:string option ->
-  stop_reason:Runtime_agent.stop_reason option ->
+  answer:Keeper_run_facts.answer option ->
   unit
 (** The record of a turn that returned, also put on the turn's span. A turn
     that returned an error has no window, latency or usage: they stay absent

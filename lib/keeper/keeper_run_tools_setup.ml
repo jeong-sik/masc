@@ -32,11 +32,6 @@ open Keeper_agent_prompt_metrics
    comment rests on cannot decay on one axis while the other holds. *)
 let gate_history_budget_bytes = Keeper_gate_causal_context.evidence_budget_bytes
 
-let record_lane_attempt_index receipt_lane_attempt_index_ref lane_attempt_index =
-  receipt_lane_attempt_index_ref :=
-    Turn_fsm_laws.Lane.observe !receipt_lane_attempt_index_ref lane_attempt_index
-;;
-
 let tool_use_ids_of_message (message : Agent_core.Types.message) =
   List.filter_map
     (fun (block : Agent_core.Types.content_block) ->
@@ -276,7 +271,6 @@ let prepare_agent_setup
   let active_checkpoint_owner = ref None in
   let active_tool_result_inline_ceiling_bytes = ref Common.max_tool_result_wire_bytes in
   let active_runtime_id = Atomic.make None in
-  let receipt_lane_attempt_index_ref : int option ref = ref None in
   let tool_result_commit_required () =
     match tool_result_commit_policy, on_tool_result_ready, !active_checkpoint_owner with
     | Keeper_hooks_agent_core.Observe_commit, _, _ -> false
@@ -290,9 +284,6 @@ let prepare_agent_setup
     active_checkpoint_owner := Some attempt.checkpoint_owner;
     active_tool_result_inline_ceiling_bytes := attempt.tool_result_inline_ceiling_bytes;
     Atomic.set active_runtime_id (Some attempt.runtime_id);
-    record_lane_attempt_index
-      receipt_lane_attempt_index_ref
-      attempt.lane_attempt_index;
     Option.iter
       (fun observe ->
          observe
@@ -817,17 +808,6 @@ let prepare_agent_setup
     in
     ()
   in
-  let receipt_agent_core_turn_count_ref : int option ref = ref None in
-  let receipt_model_used_ref : string option ref = ref None in
-  let receipt_stop_reason_ref : Runtime_agent.stop_reason option ref =
-    ref None
-  in
-  let receipt_runtime_observation_ref
-    : Runtime_observation.runtime_observation option ref
-    =
-    ref None
-  in
-  let receipt_response_text_present_ref = ref false in
   let compute_tool_surface
         ~turn:_
         ~current_tool_choice
@@ -894,12 +874,6 @@ let prepare_agent_setup
     ; profile_defaults
     ; turn_ctx_cell
     ; answer_source_ids
-    ; receipt_agent_core_turn_count_ref
-    ; receipt_model_used_ref
-    ; receipt_stop_reason_ref
-    ; receipt_runtime_observation_ref
-    ; receipt_lane_attempt_index_ref
-    ; receipt_response_text_present_ref
     ; on_runtime_attempt
     ; tool_result_commit_required
     ; on_tool_stream_observation

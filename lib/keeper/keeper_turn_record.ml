@@ -177,7 +177,7 @@ let put_on_span (record : Turn_record.t) =
       ]
     ()
 
-let write t ~result ~selected_model ~stop_reason =
+let write t ~result ~(answer : Keeper_run_facts.answer option) =
   let tool_surface_ref = Requests.save_tool_surface t.requests in
   let input_components = Requests.input_components t.requests in
   let runtime_profile, reported_run =
@@ -187,9 +187,13 @@ let write t ~result ~selected_model ~stop_reason =
   in
   let returned : Turn_record.t =
     { (seen t ~runtime_profile ~reported_run) with
-      selected_model
+      selected_model =
+        Option.bind answer (fun (answer : Keeper_run_facts.answer) -> answer.selected_model)
     ; finish_reason =
-        Option.map Keeper_execution_receipt.stop_reason_to_string stop_reason
+        Option.map
+          (fun (answer : Keeper_run_facts.answer) ->
+             Keeper_execution_receipt.stop_reason_to_string answer.stop_reason)
+          answer
     ; tool_surface_ref
     ; input_components
     }

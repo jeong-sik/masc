@@ -53,12 +53,6 @@ type agent_setup =
       (** What every dispatched attempt so far reported about its spend. *)
   ; acc : hook_accumulator
   ; skill_projection_diagnostics : Keeper_skill_catalog.projection_diagnostic list
-  ; receipt_agent_core_turn_count_ref : int option ref
-  ; receipt_model_used_ref : string option ref
-  ; receipt_stop_reason_ref : Runtime_agent.stop_reason option ref
-  ; receipt_runtime_observation_ref : Runtime_observation.runtime_observation option ref
-  ; receipt_lane_attempt_index_ref : int option ref
-  ; receipt_response_text_present_ref : bool ref
   }
 
 type ctx =
@@ -96,12 +90,6 @@ type ctx =
     (* per-run carrier; written by the pre-request hook
        below, read by the post-tool hooks in Keeper_hooks_agent_core. *)
   ; answer_source_ids : string list
-  ; receipt_agent_core_turn_count_ref : int option ref
-  ; receipt_model_used_ref : string option ref
-  ; receipt_stop_reason_ref : Runtime_agent.stop_reason option ref
-  ; receipt_runtime_observation_ref : Runtime_observation.runtime_observation option ref
-  ; receipt_lane_attempt_index_ref : int option ref
-  ; receipt_response_text_present_ref : bool ref
   ; on_runtime_attempt : Keeper_turn_driver.runtime_attempt -> unit
   ; tool_result_commit_required : unit -> bool
   ; on_tool_result_ready :
@@ -294,12 +282,6 @@ let assemble_hooks
   let profile_defaults = ctx.profile_defaults in
   let turn_ctx_cell = ctx.turn_ctx_cell in
   let answer_source_ids = ctx.answer_source_ids in
-  let receipt_agent_core_turn_count_ref = ctx.receipt_agent_core_turn_count_ref in
-  let receipt_model_used_ref = ctx.receipt_model_used_ref in
-  let receipt_stop_reason_ref = ctx.receipt_stop_reason_ref in
-  let receipt_runtime_observation_ref = ctx.receipt_runtime_observation_ref in
-  let receipt_lane_attempt_index_ref = ctx.receipt_lane_attempt_index_ref in
-  let receipt_response_text_present_ref = ctx.receipt_response_text_present_ref in
   (* The surface for the lanes that cannot defer. Naming it apart from the one
      a request actually carried keeps an observation point from punning [~tools]
      onto the wrong list. *)
@@ -1187,11 +1169,5 @@ let assemble_hooks
       ; spend_attempts = (fun () -> Keeper_turn_spend.attempts !spend)
       ; acc
       ; skill_projection_diagnostics
-      ; receipt_agent_core_turn_count_ref
-      ; receipt_model_used_ref
-      ; receipt_stop_reason_ref
-      ; receipt_runtime_observation_ref
-      ; receipt_lane_attempt_index_ref
-      ; receipt_response_text_present_ref
       }
 ;;

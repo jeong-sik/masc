@@ -57,7 +57,7 @@ let remove base_path name =
   Storage.remove ~base_path ~name |> Result.map_error Storage.error_message
 ;;
 
-let cmd ~base_path =
+let cmd =
   let name = Arg.(required & pos 0 (some string) None & info [] ~docv:"NAME"
                     ~doc:"Lowercase name Keepers use for this shared folder.") in
   let path = Arg.(required & pos 1 (some dir) None & info [] ~docv:"DIRECTORY"
@@ -73,10 +73,10 @@ let cmd ~base_path =
   in
   Cmd.group (Cmd.info "storage" ~doc:"Share host folders with selected Keepers and Lane add-ons without sandbox mounts.")
     [ subcommand "set" "Register a folder or replace its path and all Keeper and Lane permissions."
-        Term.(const set $ base_path $ name $ path $ readers $ writers $ unassigned)
+        Term.(const set $ Masc_cli_workspace.base_path $ name $ path $ readers $ writers $ unassigned)
     ; subcommand "list" "Print registered folders and stored Keeper and Lane permissions."
-        Term.(const list $ base_path)
+        Term.(const list $ Masc_cli_workspace.base_path)
     ; subcommand "remove" "Revoke a registration and leave the directory and its files in place."
-        Term.(const remove $ base_path $ name)
+        Term.(const remove $ Masc_cli_workspace.base_path $ name)
     ]
 ;;

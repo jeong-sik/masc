@@ -8,10 +8,7 @@
     package it left out, and one per declaration it could not read. The installed
     personal CLI also calls the optional operator setup for its registered
     workspace. The exit code is [0] when all requested work succeeds,
-    {!failed_package_exit} when one or more is
-    not, and {!refused_exit} when nothing was tried. *)
+    [1] when one or more is
+    not, and [2] when nothing was tried. *)
 
-val failed_package_exit : int
-val refused_exit : int
-
-val run : base_path:string -> declared:bool -> host_packages:bool -> int
+val cmd : int Cmdliner.Cmd.t

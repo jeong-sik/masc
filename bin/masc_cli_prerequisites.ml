@@ -386,3 +386,25 @@ let run ~workspace ~dependency:name ~action =
            | (Prerequisites.Searxng _, External_step_pending) -> receipt, 0 in
          print_endline (Yojson.Safe.to_string receipt);
          code)
+
+open Cmdliner
+
+let cmd =
+  let dependency = Arg.(required & pos 0 (some string) None & info [] ~docv:"DEPENDENCY") in
+  let action = Arg.(value & opt (some string) None & info ["execute"]
+    ~doc:"Execute this explicitly selected action from the current host catalog.") in
+  Cmd.v (Cmd.info "prerequisite-actions" ~doc:"Show installation actions for a sandbox, official client, pdf-tools, presentation-tools, ego-browser, or searxng.")
+    (* Resolved on demand: only presentation-tools and searxng need a workspace,
+       and whisper reads the settings of one that is there. An operator
+       installing Codex or Docker has not made one yet. The resolving
+       [Masc_cli_workspace.base_path] would refuse every dependency with "no
+       workspace", advice that does not install anything. *)
+    Term.(const (fun base_path dependency action ->
+      run
+        ~workspace:(fun () ->
+          Workspace_root.resolve_current ~flag:base_path
+          |> Result.map (fun (workspace : Workspace_root.t) ->
+            Workspace_root.adopt workspace;
+            workspace.root))
+        ~dependency ~action)
+      $ Masc_cli_workspace.requested_base_path $ dependency $ action)

@@ -70,3 +70,35 @@ let status ~base_path ~port ~request_id =
   match result with
   | Ok receipt -> emit (Receipt.to_json receipt); 0
   | Error detail -> Log.Runtime.error "runtime-token-sample-status: %s" detail; 1
+
+open Cmdliner
+
+let cmd =
+  let runtime_ids =
+    Arg.(non_empty & opt_all string [] & info [ "runtime" ] ~docv:"RUNTIME_ID"
+           ~doc:"Exact runtime ID to sample. Repeat to compare runtimes.")
+  in
+  let scenario_path =
+    Arg.(required & opt (some file) None & info [ "scenario" ] ~docv:"JSON"
+           ~doc:"JSON with system_prompt and a nonempty prompts array. Makes live model calls.")
+  in
+  let request_id =
+    Arg.(value & opt (some string) None & info [ "request-id" ] ~docv:"UUIDV7"
+           ~doc:"Submit once under this ID to the running workspace server. A repeated submission or a receipt recovered after interruption prints the receipt and exits 3.")
+  in
+  let run base_path port scenario_path runtime_ids request_id =
+    run ~base_path ~port ~request_id
+      ~config_path:(Config_dir_resolver.runtime_toml_path_for_base_path ~base_path)
+      ~scenario_path ~runtime_ids
+  in
+  Cmd.v (Cmd.info "runtime-token-sample"
+           ~doc:"Record configured Agent Core conversation usage as JSONL. A running workspace server shares its provider permits across clients. Without a server, this process owns its permits.")
+    Term.(const run $ Masc_cli_workspace.base_path $ Masc_cli_workspace.port $ scenario_path $ runtime_ids $ request_id)
+
+let status_cmd =
+  let request_id = Arg.(required & pos 0 (some string) None & info [] ~docv:"UUIDV7"
+    ~doc:"Request ID printed by the original hosted sample.") in
+  let run base_path port request_id = status ~base_path ~port ~request_id in
+  Cmd.v (Cmd.info "runtime-token-sample-status"
+           ~doc:"Read a hosted sample receipt and its last recorded state without contacting a provider.")
+    Term.(const run $ Masc_cli_workspace.base_path $ Masc_cli_workspace.port $ request_id)

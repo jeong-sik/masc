@@ -19,4 +19,4 @@ val load_saved : config_root:string -> base_path:string -> port:int -> int
     file of [config_root], which setup checked. It prints what came of it and
     returns the exit status. A server that reads another folder is refused. *)
 
-val cmd : base_path:string Cmdliner.Term.t -> port:int Cmdliner.Term.t -> int Cmdliner.Cmd.t
+val cmd : int Cmdliner.Cmd.t

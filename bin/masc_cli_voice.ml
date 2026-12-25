@@ -90,7 +90,7 @@ let voice_render_exit base_path port agent_id status_fd =
     flush stdout;
     0
 
-let voice_render_cmd ~base_path ~port =
+let voice_render_cmd =
   let agent = Arg.(required & opt (some string) None & info ["agent"] ~docv:"KEEPER"
     ~doc:"Keeper whose configured voice to use.") in
   let status_fd =
@@ -98,7 +98,7 @@ let voice_render_cmd ~base_path ~port =
       ~doc:"Write a body-free failure code to this inherited file descriptor on error.")
   in
   Cmd.v (Cmd.info "voice-render" ~doc:"Render text on stdin with the workspace TTS and write audio to stdout.")
-    Term.(const voice_render_exit $ base_path $ port $ agent $ status_fd)
+    Term.(const voice_render_exit $ Masc_cli_workspace.base_path $ Masc_cli_workspace.port $ agent $ status_fd)
 
 let voice_verify_cmd_exit message audio agent as_json () =
   (* The keeper whose voice is being checked, when one is named. A voice is
@@ -168,7 +168,7 @@ let voice_verify_cmd_exit message audio agent as_json () =
   in
   if anything_answered then 0 else 1
 
-let voice_verify_cmd ~workspace_published =
+let voice_verify_cmd =
   (* The four options are made here, not at the top of the module, because
      Cmdliner lists a command's options in the order they were made, and
      [--base-path] is made earlier in [main_eio]. At the top of the module
@@ -232,7 +232,7 @@ let voice_verify_cmd ~workspace_published =
        and an option missing its value are rejected when that option's term runs,
        and Cmdliner stops there, so the environment is written only for a command
        line that parses. It has still run before [voice_verify_cmd_exit] starts. *)
-    Term.(const voice_verify_cmd_exit $ message $ audio $ agent $ as_json $ workspace_published)
+    Term.(const voice_verify_cmd_exit $ message $ audio $ agent $ as_json $ Masc_cli_workspace.requested_workspace_published)
 (* Turning voice on without a server running.
 
    The setup journey runs before there is anything to talk to over HTTP, and
@@ -257,6 +257,8 @@ let voice_local_endpoint ~id ~kind =
   ; model = None
   }
 
+(** Print the voices macOS [say] has as one JSON object; returns an exit code.
+    Talks to no server. *)
 let voice_local_voices_exit () =
   match
     Masc.Voice_bridge.list_voices
@@ -335,9 +337,9 @@ let voice_local_changes ~refuse (ground : Masc_cli_runtime_config_remote.voice_g
 (* With no process holding the workspace lease, the command is the writer: it
    reads the file, decides, and writes it itself. Then nothing else writes it
    and no reader is waiting to be told. *)
-let voice_local_setup_locally ~refuse ~runtime_config_path_for_base_path ~base_path
+let voice_local_setup_locally ~refuse ~base_path
     speak_voice hear_model =
-  let runtime_config_path = runtime_config_path_for_base_path base_path in
+  let runtime_config_path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
   (* Voice is a section of the configuration [masc init] writes, so a directory
      that was never initialized has nowhere to put one. Checked here, by the
      file's existence, rather than read out of the writer's error: that error
@@ -393,7 +395,18 @@ let voice_local_setup_locally ~refuse ~runtime_config_path_for_base_path ~base_p
    what the server holds, read from its voice route, because the server may
    resolve a different configuration file than this process would; they go
    back to the same route with the revision they were decided on. *)
-let voice_local_setup_exit ~runtime_config_path_for_base_path base_path ~port
+(** Writes the voice section for a local speaking voice, a local
+    transcription model, or both; returns an exit code. While a server holds the workspace and announces [port], the changes
+    go through its voice route with the revision they were decided on.
+    Otherwise this process writes the runtime.toml of [base_path].
+    Nothing is written and 1 is returned when the writer cannot be found or
+    read, when the workspace has no runtime.toml to write into, when a
+    standalone voice file is in use, when a speaking voice is asked for and
+    [macos-say] already names another provider, or when the writer refuses the
+    change. 1 is also returned, with no claim about what was stored, when the
+    server's answer to a setup request does not arrive. The empty request
+    returns 2 only after those earlier checks have passed. *)
+let voice_local_setup_exit ~base_path ~port
     speak_voice hear_model =
   let base_path = Env_config.normalize_masc_base_path_input base_path in
   let refuse message = prerr_endline message; 1 in
@@ -415,7 +428,7 @@ let voice_local_setup_exit ~runtime_config_path_for_base_path base_path ~port
   match writer with
   | Error message -> refuse message
   | Ok `Local ->
-    voice_local_setup_locally ~refuse ~runtime_config_path_for_base_path ~base_path
+    voice_local_setup_locally ~refuse ~base_path
       speak_voice hear_model
   | Ok (`Through_server (server, (ground : Masc_cli_runtime_config_remote.voice_ground))) ->
     (match voice_local_changes ~refuse ground speak_voice hear_model with
@@ -430,3 +443,75 @@ let voice_local_setup_exit ~runtime_config_path_for_base_path base_path ~port
         | Ok () ->
             print_endline "voice is configured through the running server";
             0))
+
+let voice_local_setup_cmd =
+  let voice =
+    Arg.(
+      value
+      & opt (some string) None
+      & info
+          [ "voice" ]
+          ~docv:"NAME"
+          ~doc:
+            "Speak with this system voice. The name is the whole label say prints, \
+             parentheses included, compared without regard to case. A name say does not \
+             list is refused and nothing is written: say itself would speak it in another \
+             voice without failing, and a bare name that exists in several languages \
+             selects one of them silently.")
+  in
+  let model =
+    Arg.(
+      value
+      & opt (some string) None
+      & info
+          [ "model" ]
+          ~docv:"FILE"
+          ~doc:"Listen with whisper-cli, loading this ggml model file.")
+  in
+  let list_voices =
+    Arg.(
+      value
+      & flag
+      & info
+          [ "list-voices" ]
+          ~doc:"Print the voices this machine has as JSON, and change nothing.")
+  in
+  Cmd.v
+    (Cmd.info
+       "voice-local-setup"
+       ~doc:"Turn on voice that needs no server."
+       ~man:
+         [ `S Manpage.s_description
+         ; `P
+             "say is in the base system of every mac and whisper-cli comes from one brew \
+              formula. Both run once and exit, so neither needs a server -- which is why \
+              this can run during setup, before there is anything to talk to over HTTP."
+         ; `P
+             "While a server holds this workspace and announces the port, the changes go \
+              to its voice setup route, which saves them and tells its readers. With \
+              nothing holding the workspace, the command writes the file itself with the \
+              same writer: the same revision guard, and the same refusal to publish a \
+              section the loader would reject. A workspace held by any other process \
+              stops the command."
+         ])
+    Term.(
+      const (fun base_path requested_base_path cli_port voice model list_voices ->
+        if list_voices then voice_local_voices_exit ()
+        else
+          (* Resolved here rather than by the shared [port] term: listing
+             voices talks to no server, so a port setting it cannot read
+             is no reason to refuse it. *)
+          match Masc_cli_workspace.resolve_connection_port requested_base_path cli_port with
+          | Error error ->
+              prerr_endline (Workspace_connection.error_message error);
+              1
+          | Ok port ->
+              voice_local_setup_exit ~base_path
+                ~port:(Workspace_connection.to_int port)
+                voice model)
+      $ Masc_cli_workspace.base_path
+      $ Masc_cli_workspace.requested_base_path
+      $ Masc_cli_workspace.port_argument
+      $ voice
+      $ model
+      $ list_voices)

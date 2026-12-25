@@ -1096,7 +1096,7 @@ let initialize_owner_state_blocking
        (Owner_initialization_failed
           (Run_registry_already_installed `Exact_lane)));
   install_run_change_broadcasts ();
-  (* [main_eio] adopts the normalized operator input before entering Eio.
+  (* The server process adopts the normalized operator input before entering Eio.
      Replace that preflight value with the canonical owner identity before
      [Workspace.default_config_uncached] constructs its backend, otherwise the
      config record says canonical while its backend still follows an alias. *)
@@ -2334,7 +2334,7 @@ let report_port_announcement_refusal rejection =
   (* [Console_sink.start] has already switched the console mirror to an
      asynchronous writer thread before [run] executes, and [Console_sink] has
      no [at_exit] drain. Write directly to stderr with flush (matching the
-     [Out_of_memory]/[Stack_overflow] convention in [bin/main_eio.ml]) so an
+     [Out_of_memory]/[Stack_overflow] lines of [bin/masc_server_process.ml]) so an
      immediate [exit 1] cannot terminate before the mirror thread writes. *)
   (try Printf.eprintf "%s\n%!" message with
    | Sys_error _ -> ())

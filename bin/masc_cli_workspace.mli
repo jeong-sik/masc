@@ -1,0 +1,53 @@
+(** The workspace a command runs against, and the server that runs it: the
+    options [--base-path], [--port] and [--host] with the order each is
+    resolved in. A command takes these terms instead of declaring its own, so
+    [masc init] run inside a workspace finds it the way [masc start] does. *)
+
+open Cmdliner
+
+val base_path : string Term.t
+(** The root of the workspace ({!Workspace_root.resolve_current}), absolute and
+    normalized. The command refuses to run without one. The process works in
+    it from then on ({!Workspace_root.adopt}), so in-process readers find it. *)
+
+val requested_base_path : string option Term.t
+(** [--base-path] as it was typed. *)
+
+val requested_workspace_published : unit Term.t
+(** For a command that can run without a workspace: when one is found, the
+    process works in it. *)
+
+val selected_base_path : string option -> string option
+(** The root {!base_path} would answer for this [--base-path]. *)
+
+val port_argument : int option Term.t
+(** [--port] as it was typed. *)
+
+val port : int Term.t
+(** {!port_argument}, resolved by {!resolve_connection_port}. *)
+
+val resolve_connection_port
+  :  string option
+  -> int option
+  -> (Workspace_connection.port, Workspace_connection.error) result
+(** [resolve_connection_port requested_base_path port]
+    ({!Workspace_connection.resolve}). *)
+
+val resolved_port : int option Term.t -> int Term.t
+(** A port option of another name or text, resolved as {!port} is. *)
+
+val host_argument : string option Term.t
+(** [--host] as it was typed. *)
+
+val host : string Term.t
+(** {!host_argument}, resolved as the server resolves the address it binds
+    ({!Server_bootstrap_http.resolve_host}). *)
+
+val resolved_host : string option Term.t -> string Term.t
+(** A host option of another text, resolved as {!host} is. *)
+
+val stdio_is_a_terminal : unit -> bool
+(** Whether stdin and stdout are both a terminal. *)
+
+val connection_cmd : int Cmd.t
+(** [masc workspace-connection]. *)

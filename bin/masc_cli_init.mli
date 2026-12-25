@@ -10,10 +10,10 @@ val init_for_setup : base_path:string -> record_default:bool -> int
     [record_default] also records [base_path] as the default workspace for
     later commands when nothing failed. *)
 
-val init_cmd : base_path:string Cmdliner.Term.t -> int Cmdliner.Cmd.t
+val init_cmd : int Cmdliner.Cmd.t
 (** The [init] command. [base_path] is the caller's term that resolves the
     workspace root and publishes it to in-process readers; the type alone does
     not say so. [main_eio] passes its own [base_path] term. *)
 
-val skills_refresh_cmd : base_path:string Cmdliner.Term.t -> int Cmdliner.Cmd.t
+val skills_refresh_cmd : int Cmdliner.Cmd.t
 (** The [skills-refresh] command. *)

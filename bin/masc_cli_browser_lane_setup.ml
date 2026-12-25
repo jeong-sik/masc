@@ -373,3 +373,104 @@ let run
              | `Refused message -> refuse message
              | `Local -> install_with file
              | `Installed code -> code))))
+
+open Cmdliner
+
+let cmd =
+  let modes =
+    Arg.(
+      value
+      & opt_all
+          (enum
+             (List.map
+                (fun mode -> mode_name mode, mode)
+                all_modes))
+          []
+      & info
+          [ "mode" ]
+          ~docv:"MODE"
+          ~doc:
+            "How to connect a browser: addon writes the browser Add-on package of each \
+             browser source the workspace runs to .masc/packages/browser-<source> and \
+             declares it when no declaration of that source exists, which every other \
+             mode also does; ego writes the [browser.live.ego] table so the browser \
+             Add-on serves ego lite task spaces. Give it more than once for more than \
+             one. Without a mode nothing is written and the current state is printed.")
+  in
+  let ego_command =
+    Arg.(
+      value
+      & opt (some string) None
+      & info
+          [ "ego-command" ]
+          ~docv:"FILE"
+          ~doc:
+            "With --mode ego, the ego-browser executable, an absolute path. By default \
+             the first ego-browser that answers --version, on PATH or in ~/.local/bin. It \
+             must answer with ego lite's and Chromium's versions. A table that is already \
+             there keeps its value unless this is given.")
+  in
+  let no_addon =
+    Arg.(
+      value
+      & flag
+      & info
+          [ "no-addon" ]
+          ~doc:
+            "Leave the browser Add-on package and its declaration as they are. Every \
+             mode but addon otherwise writes the package and declares it when the \
+             workspace has none.")
+  in
+  Cmd.v
+    (Cmd.info
+       "browser-lane-setup"
+       ~doc:"Connect this workspace's browser lane to a browser."
+       ~man:
+         [ `S Manpage.s_description
+         ; `P
+             "It starts no browser: the browser Add-on the server attaches starts it."
+         ; `P
+             "Every route runs in a browser Lane Add-on, one per browser source, so every \
+              mode also writes the package of each source the workspace runs to \
+              .masc/packages/browser-<source> and, when the workspace has no declaration of \
+              that source, creates browser-<source>.toml in its Lane directory: ego \
+              when runtime.toml has its table or the mode writes it. A source \
+              whose table the mode writes is declared once that table is written. A declaration's enabled switches its source on or off. An existing \
+              declaration is left as it is. \
+              The server attaches the Add-ons when it starts and on its maintenance pass. \
+              Outside --mode addon a refusal of that step is reported and the mode goes on; \
+              --no-addon skips it."
+         ; `P
+             "--mode ego writes [browser.live.ego]: the ego-browser the browser Add-on runs, \
+              after checking that it answers --version. It writes no Space. Declare the Space \
+              the Add-on serves as the [browser.live.ego.space] table in runtime.toml, with \
+              the Profile it lives in. An existing table keeps its values unless they are \
+              named. The server reads the table when it starts."
+         ; `P
+             "While a server holds this workspace and announces its port, the ego table \
+              is planned against the runtime.toml the server holds and saved through it; \
+              with nothing holding the workspace it is written to the file. The server's \
+              port is MASC_HTTP_PORT, the workspace's saved port or the default. While \
+              the server is still starting, while the workspace is held by a process that \
+              does not announce that port, or while no local-operator session is available \
+              (masc login), nothing is set up."
+         ])
+    Term.(
+      const (fun base_path requested_base_path modes no_addon
+                  ego_command ->
+        run
+          ~base_path
+          (* The file the server and masc doctor read. *)
+          ~runtime_config_path:(Config_dir_resolver.runtime_toml_path_for_base_path ~base_path)
+          (* The server's port is resolved without a flag: MASC_HTTP_PORT, the
+             workspace's saved port, the default. *)
+          ~server_port:
+            (Masc_cli_workspace.resolve_connection_port requested_base_path None
+             |> Result.map Workspace_connection.to_int
+             |> Result.map_error Workspace_connection.error_message)
+          ~modes ~no_addon ~ego_command)
+      $ Masc_cli_workspace.base_path
+      $ Masc_cli_workspace.requested_base_path
+      $ modes
+      $ no_addon
+      $ ego_command)

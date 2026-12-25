@@ -533,9 +533,9 @@ let run_autonomous_turn t run =
        and restarted the Keeper for an operator's message. *)
     Ok `Interrupted
   (* A [Cancelled] arriving here came from the server root switch, which is
-     also this fiber's ancestor: [pool.sw] is the switch [bin/main_eio.ml]
-     fails on shutdown, and the HTTP listener and its per-connection switches
-     hang off the same root. [Cancel.cancel] walks that tree in one recursion
+     also this fiber's ancestor: [pool.sw] is the switch
+     [bin/masc_server_process.ml] fails on shutdown, and the HTTP listener and
+     its per-connection switches hang off the same root. [Cancel.cancel] walks that tree in one recursion
      (eio [cancel.ml:134-146]), so by the time the child's outcome gets here
      this fiber is cancelled too and re-raising is the consistent answer --
      [Eio.Fiber.check ()] would raise the same way.

@@ -557,11 +557,11 @@ let load_saved ~config_root ~base_path ~port =
     1
 ;;
 
-let cmd ~base_path ~port =
+let cmd =
   let subcommand name doc run =
     Cmdliner.Cmd.v
       (Cmdliner.Cmd.info name ~doc)
-      Cmdliner.Term.(const run $ base_path $ port)
+      Cmdliner.Term.(const run $ Masc_cli_workspace.base_path $ Masc_cli_workspace.port)
   in
   Cmdliner.Cmd.group
     (Cmdliner.Cmd.info "models" ~doc:"Connect model accounts for masc setup, as JSON.")

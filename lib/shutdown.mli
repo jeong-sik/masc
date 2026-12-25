@@ -1,7 +1,7 @@
 (** Shutdown — what the server's shutdown reads: its durations, the hard
     process deadline, the cleanup hook registry and the global shutdown flag.
 
-    The SIGTERM/SIGINT path in [bin/main_eio.ml] runs the shutdown itself:
+    The SIGTERM/SIGINT path in [bin/masc_server_shutdown.ml] runs the shutdown itself:
     it notifies SSE clients, runs the hooks through {!Shutdown_hooks}, flushes
     the Board and cancels the server. The process entrypoint owns the hard
     [force_timeout_s] watchdog outside the Eio switch.

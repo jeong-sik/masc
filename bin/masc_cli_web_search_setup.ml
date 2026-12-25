@@ -1,3 +1,4 @@
+(* The provider labels, comma separated, for option help. *)
 let provider_names =
   String.concat ", " (List.map Web_search_provider.label Web_search_provider.all)
 
@@ -335,6 +336,27 @@ let run_through_server ~clock ~refuse ~base_path server changes =
           show ~runtime_config_path:source.Remote.path shown;
           0))
 
+(** With every change option absent, writes nothing and prints the state. With
+    some, writes them in one commit and then prints the state.
+
+    [searxng_url_if_unset] is used alone and prints a JSON receipt. It checks
+    for an address in the source revision the writer commits against. After a
+    revision conflict it decides once again from the latest revision.
+
+    [check_searxng] is used alone and checks whether the saved address answers
+    a JSON search. It prints [masc.searxng_connection.v1], even if the address
+    is unset or unreachable. It does not edit runtime.toml or inspect Docker.
+
+    When the process that holds the lease of [base_path] announces [port] as
+    the workspace server and is ready, the state is the text it holds and the
+    commit goes through it (RFC-0482 §3.2) using the local-operator session
+    kept by [masc login]; a server still starting, a lease holder that does
+    not announce [port], or a missing local-operator session writes nothing.
+    With nothing holding the lease of [base_path], the file is the one the
+    server reads for it.
+
+    The result is the process exit code: [0] when it printed the state, [1]
+    when it refused and said why on stderr. *)
 let run
     ~base_path ~port ~searxng_url ~searxng_url_if_unset ~check_searxng ~provider_order
     ~timeout_sec ~cache_ttl_sec ~unset =
@@ -376,3 +398,80 @@ let run
         | `Refused message -> refuse message
         | `Local -> run_locally ~refuse ~base_path operation
         | `Done code -> code))
+
+open Cmdliner
+
+let cmd =
+  let searxng_url =
+    Arg.(value & opt (some string) None
+         & info [ "searxng-url" ] ~docv:"URL"
+             ~doc:"Address of a SearXNG instance, http or https with a host. Written as \
+                   web_search.searxng_url, which also admits the searxng provider.")
+  in
+  let searxng_url_if_unset =
+    Arg.(value & opt (some string) None
+         & info [ "searxng-url-if-unset" ] ~docv:"URL"
+             ~doc:"Save this SearXNG address only if the workspace has none. Use on its \
+                   own. Prints a JSON receipt with the address kept or saved.")
+  in
+  let check_searxng =
+    Arg.(value & flag & info [ "check-searxng" ]
+          ~doc:"Print the saved SearXNG address and its JSON search status. Use without change options.")
+  in
+  let provider_order =
+    Arg.(value & opt (some string) None
+         & info [ "provider-order" ] ~docv:"NAMES"
+             ~doc:("Comma separated providers to use, in order; no other is tried. A \
+                    provider named here without what admits it, its API key or SearXNG's \
+                    address, fails on every call, because only the default order filters \
+                    by that. Any of: " ^ provider_names ^ "."))
+  in
+  let timeout_sec =
+    Arg.(value & opt (some int) None
+         & info [ "timeout-sec" ] ~docv:"SECONDS" ~doc:"Request timeout, 1 to 60.")
+  in
+  let cache_ttl_sec =
+    Arg.(value & opt (some float) None
+         & info [ "cache-ttl-sec" ] ~docv:"SECONDS"
+             ~doc:"How long a result is reused, 0 or more.")
+  in
+  let unset =
+    let dashed key = String.map (function '_' -> '-' | c -> c) (Web_search_setup.key_name key) in
+    Arg.(value
+         & opt_all (enum (List.map (fun key -> dashed key, key) Web_search_setup.all_of_key)) []
+         & info [ "unset" ] ~docv:"KEY"
+             ~doc:"Remove this key so its default applies again. Repeat for several.")
+  in
+  Cmd.v
+    (Cmd.info
+       "web-search-setup"
+       ~doc:"Show what each web search provider needs and write the [web_search] settings."
+       ~man:
+         [ `S Manpage.s_description
+         ; `P
+             "With no option it writes nothing and prints each provider's state, the \
+              search order a call would use now, and the variable to export for a \
+              provider that is missing."
+         ; `P
+             "Writes only the [web_search] section of runtime.toml, keeping comments \
+              and other tables as they are. While a server holds this workspace and \
+              announces the port, the section is saved through that server; with nothing \
+              holding the workspace the command writes the file itself; any other holder \
+              stops the command. An API key is never written: it is read from the \
+              environment of the process that starts the server."
+         ])
+    Term.(
+      const (fun base_path port searxng_url searxng_url_if_unset check_searxng provider_order
+                 timeout_sec cache_ttl_sec unset ->
+        run ~base_path ~port
+          ~searxng_url ~searxng_url_if_unset ~check_searxng ~provider_order
+          ~timeout_sec ~cache_ttl_sec ~unset)
+      $ Masc_cli_workspace.base_path
+      $ Masc_cli_workspace.port
+      $ searxng_url
+      $ searxng_url_if_unset
+      $ check_searxng
+      $ provider_order
+      $ timeout_sec
+      $ cache_ttl_sec
+      $ unset)

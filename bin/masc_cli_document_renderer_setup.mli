@@ -2,4 +2,4 @@
     LibreOffice, Poppler, pandoc, CJK fonts, and rhwp for 9-format document
     rendering (RFC workspace-documents-arrive-as-pages-and-text §3.2). *)
 
-val run : unit -> int
+val cmd : int Cmdliner.Cmd.t

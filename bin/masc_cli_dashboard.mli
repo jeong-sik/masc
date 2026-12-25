@@ -19,3 +19,5 @@
     (the printed link is then the way in), and [1] with the reason on stderr
     when it gave none. *)
 val run : base_path:string -> port:int -> page:Dashboard_page.t -> int
+
+val cmd : int Cmdliner.Cmd.t

@@ -68,3 +68,20 @@ let run ~base_path ~keeper_name =
     output_char stdout '\n';
     flush stdout;
     0
+
+open Cmdliner
+
+let cmd =
+  let workspace =
+    let doc = "Workspace containing the Keeper checkpoint." in
+    Arg.(required & opt (some dir) None & info ["base-path"] ~docv:"PATH" ~doc)
+  in
+  let keeper =
+    let doc = "Keeper whose canonical checkpoint is inspected." in
+    Arg.(required & opt (some string) None & info ["keeper"] ~docv:"NAME" ~doc)
+  in
+  Cmd.v
+    (Cmd.info "inspect-checkpoint"
+       ~doc:"Print a decoded canonical Keeper checkpoint, including conversation context, as JSON.")
+    Term.(const (fun base_path keeper_name ->
+      run ~base_path ~keeper_name) $ workspace $ keeper)

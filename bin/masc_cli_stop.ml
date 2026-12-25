@@ -110,3 +110,12 @@ let run ~base_path ~port =
                      else Printf.sprintf "pid %d let go of the workspace" pid)
                     (Int64.to_float elapsed_ns /. 1_000_000_000.)
                     (sentence now)))))
+
+open Cmdliner
+
+let cmd =
+  let stop base_path port = run ~base_path ~port in
+  Cmd.v (Cmd.info "stop"
+    ~doc:"Ask this workspace's running server to stop gracefully and wait until no process \
+          holds the workspace. Nothing is forced down.")
+    Term.(const stop $ Masc_cli_workspace.base_path $ Masc_cli_workspace.port)

@@ -39,6 +39,14 @@ let exit_code : Probe.verdict -> int = function
   | Sign_in_needed _ | Answers_without_credential _ -> 0
   | Unreachable _ | Unexpected _ -> 1
 
+(** Ask the declared provider's MCP server, with no credential, what it would
+    take to attach ({!Masc.Keeper_identity_probe}), and print the
+    declaration and the verdict as [key: value] lines. The request leaves
+    from this host: a Remote_ssh Keeper's endpoint may see another answer.
+    Returns 0 when the server answered as a server that can be attached
+    ([sign_in_needed] or [answers_without_credential]), 1 when it did not
+    answer or answered something else, 2 when the declaration is missing or
+    unreadable. *)
 let probe ~base_path ~provider_id =
   (match Keeper_runtime_config.load_and_apply ~base_path with
    | Ok _ -> ()
@@ -92,6 +100,21 @@ let report_answer ~keeper ~provider_id body =
       (outcome_unknown ~keeper ~provider_id);
     1
 
+(** Ask the running server of [base_path] to attach [keeper] to the declared
+    provider, the same request the Keeper's screen sends, signed with the
+    local-operator session [masc login] keeps. The server resolves the
+    declaration and decides how: a provider that needs a browser sign-in
+    answers with the URL to open; any other is attached by the request, and
+    the lines name how many tools it has. The server takes the sign-in
+    callback from the address the request came in on, and this command
+    reaches it on the loopback address, so the provider sends the browser
+    back to this machine: open the URL in a browser here, as with a Keeper
+    screen opened on [127.0.0.1]. Returns 0 when the server attached
+    it or started the sign-in; 1 when [keeper] is not a Keeper name, no server
+    holds the workspace, the server refused, or its answer did not arrive or
+    did not read, in which case the lines say the outcome is unknown. The
+    command waits as long as the server works: the server bounds each request
+    it makes to the provider. *)
 let attach ~base_path ~port ~keeper ~provider_id =
   match Keeper_id.Keeper_name.of_string keeper with
   | Error (_ : string) ->
@@ -121,3 +144,43 @@ let attach ~base_path ~port ~keeper ~provider_id =
          | Ok (status, answer) ->
            prerr_endline (Remote.refusal ~action:"the attachment" ~status answer);
            1))
+
+open Cmdliner
+
+let cmd =
+  let provider_arg =
+    let doc = "Declaration id, as in config/identity/<id>.toml." in
+    Arg.(required & pos 0 (some string) None & info [] ~docv:"PROVIDER" ~doc)
+  in
+  let probe =
+    Cmd.v
+      (Cmd.info "probe"
+         ~doc:
+           "Ask a declared provider's MCP server, with no credential and from this host, what \
+            it would take to attach.")
+      Term.(
+        const (fun base_path provider_id -> probe ~base_path ~provider_id)
+        $ Masc_cli_workspace.base_path
+        $ provider_arg)
+  in
+  let attach =
+    let keeper_arg =
+      let doc = "Keeper to attach the provider to." in
+      Arg.(required & opt (some string) None & info [ "keeper" ] ~docv:"KEEPER" ~doc)
+    in
+    Cmd.v
+      (Cmd.info "attach"
+         ~doc:
+           "Ask the running server to attach a Keeper to a declared provider, as the Keeper's \
+            screen does. Prints the sign-in URL when the provider needs one.")
+      Term.(
+        const (fun base_path port keeper provider_id ->
+          attach ~base_path ~port ~keeper ~provider_id)
+        $ Masc_cli_workspace.base_path
+        $ Masc_cli_workspace.port
+        $ keeper_arg
+        $ provider_arg)
+  in
+  Cmd.group
+    (Cmd.info "identity" ~doc:"Outside services a workspace declares for its Keepers.")
+    [ probe; attach ]

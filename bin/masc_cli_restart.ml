@@ -514,3 +514,25 @@ let run ~base_path ~port ~host ~log_path ~accept_store_quarantine =
                          shutting down; start one with `%s`.\n"
            (Printexc.to_string error) (start_command ~accept_store_quarantine);
          1)
+
+open Cmdliner
+
+let cmd =
+  let log_path =
+    Arg.(value & opt (some string) None & info ["log"] ~docv:"FILE"
+      ~doc:"Append the replacement server's output to $(docv). Defaults to a new \
+            masc-start-<UTC time>.log under the workspace's .masc/logs.")
+  in
+  let accept_store_quarantine =
+    Arg.(value & flag & info [ Store_boot.accept_quarantine_flag ]
+      ~doc:"Start the replacement with this flag: its boot moves aside every file it cannot \
+            decode in the stores boot refuses on, and those Keepers start with empty stores. \
+            Without it restart leaves the running server in place while such a file exists.")
+  in
+  let restart base_path port host log_path accept_store_quarantine =
+    run ~base_path ~port ~host ~log_path ~accept_store_quarantine
+  in
+  Cmd.v (Cmd.info "restart"
+    ~doc:"Ask this workspace's running server to stop gracefully, start the installed build \
+          in its place in the background, and wait until it is ready. Nothing is forced down.")
+    Term.(const restart $ Masc_cli_workspace.base_path $ Masc_cli_workspace.port $ Masc_cli_workspace.host $ log_path $ accept_store_quarantine)

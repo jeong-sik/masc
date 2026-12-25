@@ -21,21 +21,7 @@
 
     An option that the chosen modes do not use is refused, not ignored. *)
 
-type mode = Addon | Ego
-
-val all_modes : mode list
-
-(** The value [--mode] takes. *)
-val mode_name : mode -> string
-
-val run
-  :  base_path:string
-  -> runtime_config_path:string
-  -> server_port:(int, string) result
-  -> modes:mode list
-  -> no_addon:bool
-  -> ego_command:string option
-  -> int
+val cmd : int Cmdliner.Cmd.t
 (** The process exit code: [0] when it printed the state or finished the
     install, [1] when it refused and said why on stderr, and [3] when
     [--mode addon] found no config root in the workspace yet, so nothing was

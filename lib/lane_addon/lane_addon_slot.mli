@@ -8,7 +8,7 @@
     server that died abruptly leaves its worker's container holding the name
     the next incarnation needs. That is safe to clear only because one server
     process owns a workspace at a time: [Server_startup_takeover]'s base-path
-    lock, taken by [bin/main_eio.ml] before any Add-on runs, refuses a second
+    lock, taken by [bin/masc_server_process.ml] before any Add-on runs, refuses a second
     server on the same base path, so an instance that is not live in this
     process is not live anywhere. *)
 

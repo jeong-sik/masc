@@ -193,7 +193,7 @@ let start_owned_turn (a : Actor.t) ~lane ~run ~resolve =
          An ambient cancellation reaches this fiber
          because the switch above [keeper_sw] is the server root switch
          ([keeper_owner_registry.ml] passes [pool.sw],
-         which is the switch [bin/main_eio.ml] fails on
+         which is the switch [bin/masc_server_process.ml] fails on
          shutdown). Raising here would escape the
          [Fiber.fork] body, and eio hands that to
          [Switch.fail] -- so one cancelled turn would

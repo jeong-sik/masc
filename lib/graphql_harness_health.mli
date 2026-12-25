@@ -85,7 +85,7 @@ type harness_verdict_row = {
   hvr_reason : string;
   hvr_evaluator_runtime : string;
   hvr_fallback_reason : string option;
-  hvr_notes_hash : string;
+  hvr_notes_hash : Agent_core_sha256.t;
 }
 
 type harness_health_snapshot = {

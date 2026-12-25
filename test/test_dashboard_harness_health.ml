@@ -167,7 +167,7 @@ let test_label_body_approve_parses () =
          sample_hash)
   with
   | Ok { label_notes_hash; label_verdict; label_reason } ->
-      Alcotest.(check string) "hash" sample_hash label_notes_hash;
+      Alcotest.(check string) "hash" sample_hash (Agent_core_sha256.to_hex label_notes_hash);
       Alcotest.(check bool) "approve side" true
         (match label_verdict with
          | Masc.Eval_calibration.Approve_label -> true

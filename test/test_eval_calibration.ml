@@ -48,25 +48,22 @@ let make_result ?(verdict = AR.Approve "") ?(runtime = "verifier")
 let test_notes_hash_deterministic () =
   let h1 = Cal.notes_hash ~task_title:"t" ~notes:"n" in
   let h2 = Cal.notes_hash ~task_title:"t" ~notes:"n" in
-  check string "same input -> same hash" h1 h2
+  check bool "same input -> same hash" true (Agent_core_sha256.equal h1 h2)
 
 let test_notes_hash_sensitive () =
   let h1 = Cal.notes_hash ~task_title:"t1" ~notes:"n" in
   let h2 = Cal.notes_hash ~task_title:"t2" ~notes:"n" in
-  check bool "different input -> different hash" true (h1 <> h2)
-
-let test_notes_hash_length () =
-  let h = Cal.notes_hash ~task_title:"t" ~notes:"n" in
-  check int "SHA256 hex = 64 chars" 64 (String.length h)
+  check bool "different input -> different hash" false (Agent_core_sha256.equal h1 h2)
 
 let expected_default_notes_hash =
   "1c82730a31bb70ffd25a1f14e8e6791aac785d8b7c56523313e3b994493b8666"
 
 let test_notes_hash_known_vector () =
   check string "SHA256(title + newline + notes)" expected_default_notes_hash
-    (Cal.notes_hash
-       ~task_title:"Fix auth bug"
-       ~notes:"Implemented JWT refresh token rotation")
+    (Agent_core_sha256.to_hex
+       (Cal.notes_hash
+          ~task_title:"Fix auth bug"
+          ~notes:"Implemented JWT refresh token rotation"))
 
 (* ================================================================ *)
 (* Record verdict tests                                              *)
@@ -203,7 +200,7 @@ let test_record_human_label () =
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let dir = tmpdir () in
   Cal.record_human_label ~base_path:dir
-    ~notes_hash:"abc123" ~human_verdict:Cal.Reject_label
+    ~notes_hash:(Agent_core_sha256.digest_string "the labelled notes") ~human_verdict:Cal.Reject_label
     ~labeler:"vincent" ~reason:"work was incomplete";
   let store = Cal.store ~base_path:dir in
   let records = Dated_jsonl.read_recent store 10 in
@@ -323,7 +320,7 @@ let test_written_records_are_read_back () =
      check string "full task" "full" full.task_id;
      check string "full title" "Round trip" full.task_title;
      check string "full agent" "alice" full.agent_name;
-     check string "full hash" hash full.notes_hash;
+     check bool "full hash" true (Agent_core_sha256.equal hash full.notes_hash);
      check bool "full verdict keeps its reason" true
        (full.verdict = AR.Reject { reason = "vague: no evidence"; flaws = None });
      check bool "full gate" true (full.gate = AR.Invalid_verdict);
@@ -335,7 +332,7 @@ let test_written_records_are_read_back () =
    | rows -> failf "expected two verdicts, read %d" (List.length rows));
   match window.labels with
   | [ label ] ->
-    check string "label hash" hash label.notes_hash;
+    check bool "label hash" true (Agent_core_sha256.equal hash label.notes_hash);
     check bool "label verdict" true (label.human_verdict = Cal.Approve_label);
     check string "labeler" "vincent" label.labeler;
     check string "label reason" "evidence was attached" label.reason
@@ -367,7 +364,8 @@ let test_rows_no_writer_produces_are_skipped_and_counted () =
     ; without "producer_execution"
     ; replaced "generator_runtime" (`Int 3)
     ; replaced "record_type" (`String "note")
-    ; [ "record_type", `String "label"; "notes_hash", `String "abc" ]
+    ; replaced "notes_hash" (`String "abc")
+    ; [ "record_type", `String "label"; "notes_hash", List.assoc "notes_hash" written ]
     ]
   in
   List.iter (fun fields -> Dated_jsonl.append store (`Assoc fields)) foreign_rows;
@@ -450,7 +448,6 @@ let () =
     "hashing", [
       test_case "deterministic" `Quick test_notes_hash_deterministic;
       test_case "sensitive" `Quick test_notes_hash_sensitive;
-      test_case "length" `Quick test_notes_hash_length;
       test_case "known vector" `Quick test_notes_hash_known_vector;
     ];
     "record_verdict", [

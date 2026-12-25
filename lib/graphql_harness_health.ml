@@ -1,6 +1,6 @@
 module Schema = Gql_field_error.Schema
 module Arg = Schema.Arg
-module StringMap = Map.Make (String)
+module Digest_map = Map.Make (Agent_core_sha256)
 
 let harness_health_cache_ttl_s = 60.0
 let harness_health_cache_max_entries = 64
@@ -132,7 +132,7 @@ type harness_verdict_row = {
   hvr_reason : string;
   hvr_evaluator_runtime : string;
   hvr_fallback_reason : string option;
-  hvr_notes_hash : string;
+  hvr_notes_hash : Agent_core_sha256.t;
 }
 
 type harness_health_snapshot = {
@@ -290,8 +290,8 @@ let identity_matching predicate identity =
 
 let newest_by_hash hash_of records =
   List.fold_left
-    (fun newest record -> StringMap.add (hash_of record) record newest)
-    StringMap.empty records
+    (fun newest record -> Digest_map.add (hash_of record) record newest)
+    Digest_map.empty records
 
 let load_harness_calibration_stats ?since ?until ~base_path () :
     harness_calibration_stats =
@@ -372,9 +372,9 @@ let load_harness_calibration_stats ?since ?until ~base_path () :
       window.labels
   in
   let false_pos, false_neg, agree =
-    StringMap.fold
+    Digest_map.fold
       (fun hash (verdict : Eval_calibration.verdict_record) (fp, fn, ag) ->
-        match StringMap.find_opt hash labeled_hashes with
+        match Digest_map.find_opt hash labeled_hashes with
         | None -> (fp, fn, ag)
         | Some (label : Eval_calibration.label_record) -> (
             match (verdict.verdict, label.human_verdict) with
@@ -476,7 +476,7 @@ let compare_harness_verdict_key
   | 0 ->
       (match String.compare task1 task2 with
        | 0 ->
-           (match String.compare notes1 notes2 with
+           (match Agent_core_sha256.compare notes1 notes2 with
             | 0 ->
                 (match String.compare agent1 agent2 with
                  | 0 -> String.compare runtime1 runtime2
@@ -810,11 +810,12 @@ let harness_verdict_row_typ =
       ; Schema.field "notesHash"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
-          ~resolve:(fun _ (r : harness_verdict_row) -> r.hvr_notes_hash)
+          ~resolve:(fun _ (r : harness_verdict_row) ->
+            Agent_core_sha256.to_hex r.hvr_notes_hash)
       ]
 
 let harness_verdict_key_codec :
-    (float * string * string * string * string)
+    (float * string * Agent_core_sha256.t * string * string)
     Graphql_relay_connection.key_codec =
   {
     prefix = "HarnessVerdict";
@@ -825,7 +826,7 @@ let harness_verdict_key_codec :
             [
               `String (Graphql_relay_connection.encode_float_bits_hex ts);
               `String task_id;
-              `String notes_hash;
+              `String (Agent_core_sha256.to_hex notes_hash);
               `String agent_name;
               `String evaluator_runtime;
             ]));
@@ -845,7 +846,11 @@ let harness_verdict_key_codec :
             (match Graphql_relay_connection.decode_float_bits_hex ts_hex with
              | Error _ as err -> err
              | Ok ts ->
-                 Ok (ts, task_id, notes_hash, agent_name, evaluator_runtime))
+                 (match Agent_core_sha256.of_hex notes_hash with
+                  | Ok notes_hash ->
+                      Ok (ts, task_id, notes_hash, agent_name, evaluator_runtime)
+                  | Error (_ : Agent_core_sha256.hex_error) ->
+                      Error "Invalid HarnessVerdict cursor tuple"))
         | _ -> Error "Invalid HarnessVerdict cursor tuple");
     equal_key = (fun k1 k2 -> compare_harness_verdict_key k1 k2 = 0);
     compare_key = compare_harness_verdict_key;

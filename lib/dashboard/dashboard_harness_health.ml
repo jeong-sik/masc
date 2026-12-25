@@ -1,7 +1,7 @@
 (** Dashboard_harness_health — operator label intake for [POST /api/v1/dashboard/harness-label]. *)
 
 type label_request =
-  { label_notes_hash : string
+  { label_notes_hash : Agent_core_sha256.t
   ; label_verdict : Eval_calibration.label_verdict
   ; label_reason : string
   }
@@ -21,11 +21,11 @@ let parse_label_body body =
       | None -> Error (Printf.sprintf "missing field %S" name)
     in
     let ( let* ) = Result.bind in
-    let* label_notes_hash = string_of "notes_hash" in
-    let* () =
-      if String_util.is_lowercase_sha256_hex label_notes_hash
-      then Ok ()
-      else Error "notes_hash must be 64 lowercase hex characters"
+    let* notes_hash = string_of "notes_hash" in
+    let* label_notes_hash =
+      Agent_core_sha256.of_hex notes_hash
+      |> Result.map_error (fun (_ : Agent_core_sha256.hex_error) ->
+        "notes_hash must be 64 lowercase hex characters")
     in
     let* label_verdict =
       match string_of "verdict" with

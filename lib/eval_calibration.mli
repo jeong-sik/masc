@@ -23,7 +23,7 @@ val verdict_of_string : string -> Task.Anti_rationalization.verdict option
 
 type verdict_record = {
   record_type : record_type;
-  notes_hash : string;
+  notes_hash : Agent_core_sha256.t;
   task_id : string;
   task_title : string;
   agent_name : string;
@@ -39,7 +39,7 @@ type verdict_record = {
 
 type label_record = {
   record_type : record_type;
-  notes_hash : string;
+  notes_hash : Agent_core_sha256.t;
   human_verdict : label_verdict;
   labeler : string;
   reason : string;
@@ -47,7 +47,7 @@ type label_record = {
 }
 
 type divergence = {
-  notes_hash : string;
+  notes_hash : Agent_core_sha256.t;
   evaluator_verdict : Task.Anti_rationalization.verdict;
   human_verdict : label_verdict;
   gate : Task.Anti_rationalization.gate;
@@ -94,8 +94,8 @@ val store : base_path:string -> Dated_jsonl.t
 
 (** {1 Hashing} *)
 
-val notes_hash : task_title:string -> notes:string -> string
-(** SHA256 hex digest of [(task_title ^ "\n" ^ notes)].
+val notes_hash : task_title:string -> notes:string -> Agent_core_sha256.t
+(** SHA-256 of [(task_title ^ "\n" ^ notes)].
     Used to cross-reference verdict and label records. *)
 
 (** {1 Recording} *)
@@ -120,7 +120,7 @@ val record_verdict :
 
 val record_human_label :
   base_path:string ->
-  notes_hash:string ->
+  notes_hash:Agent_core_sha256.t ->
   human_verdict:label_verdict ->
   labeler:string ->
   reason:string ->

@@ -1,4 +1,4 @@
-module StringMap = Set_util.StringMap
+module Digest_map = Map.Make (Agent_core_sha256)
 
 (** Eval_calibration — Verdict logging and evaluator calibration loop.
 
@@ -60,7 +60,7 @@ let label_verdict_of_verdict = function
 
 type verdict_record = {
   record_type : record_type;
-  notes_hash : string;            (** SHA256(task_title ^ "\n" ^ completion_notes) *)
+  notes_hash : Agent_core_sha256.t;  (** SHA256(task_title ^ "\n" ^ completion_notes) *)
   task_id : string;
   task_title : string;
   agent_name : string;
@@ -76,7 +76,7 @@ type verdict_record = {
 
 type label_record = {
   record_type : record_type;
-  notes_hash : string;
+  notes_hash : Agent_core_sha256.t;
   human_verdict : label_verdict;
   labeler : string;
   reason : string;
@@ -84,7 +84,7 @@ type label_record = {
 }
 
 type divergence = {
-  notes_hash : string;
+  notes_hash : Agent_core_sha256.t;
   evaluator_verdict : Task.Anti_rationalization.verdict;
   human_verdict : label_verdict;
   gate : Task.Anti_rationalization.gate;
@@ -136,9 +136,8 @@ let store ~base_path =
 (* Hashing                                                           *)
 (* ================================================================ *)
 
-let notes_hash ~(task_title : string) ~(notes : string) : string =
-  let input = task_title ^ "\n" ^ notes in
-  Agent_core_sha256.(digest_string input |> to_hex)
+let notes_hash ~(task_title : string) ~(notes : string) : Agent_core_sha256.t =
+  Agent_core_sha256.digest_string (task_title ^ "\n" ^ notes)
 
 (* ================================================================ *)
 (* JSON serialization                                                *)
@@ -147,7 +146,7 @@ let notes_hash ~(task_title : string) ~(notes : string) : string =
 let verdict_record_to_json (r : verdict_record) : Yojson.Safe.t =
   let base = [
     ("record_type", `String (record_type_to_string r.record_type));
-    ("notes_hash", `String r.notes_hash);
+    ("notes_hash", `String (Agent_core_sha256.to_hex r.notes_hash));
     ("task_id", `String r.task_id);
     ("task_title", `String r.task_title);
     ("agent_name", `String r.agent_name);
@@ -168,7 +167,7 @@ let verdict_record_to_json (r : verdict_record) : Yojson.Safe.t =
 let label_record_to_json (r : label_record) : Yojson.Safe.t =
   `Assoc [
     ("record_type", `String (record_type_to_string r.record_type));
-    ("notes_hash", `String r.notes_hash);
+    ("notes_hash", `String (Agent_core_sha256.to_hex r.notes_hash));
     ("human_verdict", `String (label_verdict_to_string r.human_verdict));
     ("labeler", `String r.labeler);
     ("reason", `String r.reason);
@@ -223,7 +222,7 @@ let record_verdict
 
 let record_human_label
     ~(base_path : string)
-    ~(notes_hash : string)
+    ~(notes_hash : Agent_core_sha256.t)
     ~(human_verdict : label_verdict)
     ~(labeler : string)
     ~(reason : string) : unit =
@@ -269,6 +268,12 @@ let string_field fields name =
   | `String text -> Ok text
   | _ -> Error (Printf.sprintf "%s: not a string" name)
 
+let digest_field fields name =
+  let* text = string_field fields name in
+  Agent_core_sha256.of_hex text
+  |> Result.map_error (fun error ->
+    Printf.sprintf "%s: %s" name (Agent_core_sha256.hex_error_to_string error))
+
 let timestamp_field fields =
   let* value = required_field fields "timestamp" in
   match value with
@@ -299,7 +304,7 @@ let fallback_reason_field fields =
   | Some _ -> Error "fallback_reason: not a string"
 
 let verdict_record_of_fields fields : (verdict_record, string) result =
-  let* notes_hash = string_field fields "notes_hash" in
+  let* notes_hash = digest_field fields "notes_hash" in
   let* task_id = string_field fields "task_id" in
   let* task_title = string_field fields "task_title" in
   let* agent_name = string_field fields "agent_name" in
@@ -337,7 +342,7 @@ let verdict_record_of_fields fields : (verdict_record, string) result =
     }
 
 let label_record_of_fields fields : (label_record, string) result =
-  let* notes_hash = string_field fields "notes_hash" in
+  let* notes_hash = digest_field fields "notes_hash" in
   let* raw_verdict = string_field fields "human_verdict" in
   let* human_verdict =
     match label_verdict_of_string raw_verdict with
@@ -397,10 +402,11 @@ let read_window ?(since = "") ?(until = "") ~base_path ~max_rows () : window =
 
 (* Later rows replace earlier ones under the same hash: the window is
    chronological, so each hash keeps its newest record. *)
-let newest_by_hash (type a) (hash_of : a -> string) (records : a list) : a StringMap.t =
+let newest_by_hash (type a) (hash_of : a -> Agent_core_sha256.t) (records : a list)
+  : a Digest_map.t =
   List.fold_left
-    (fun newest record -> StringMap.add (hash_of record) record newest)
-    StringMap.empty
+    (fun newest record -> Digest_map.add (hash_of record) record newest)
+    Digest_map.empty
     records
 
 (* ================================================================ *)
@@ -416,8 +422,8 @@ let find_divergences ?since ?until ~base_path () : divergence_scan =
     newest_by_hash (fun (record : label_record) -> record.notes_hash) window.labels
   in
   let divergences =
-    StringMap.fold (fun hash (verdict : verdict_record) acc ->
-      match StringMap.find_opt hash labels with
+    Digest_map.fold (fun hash (verdict : verdict_record) acc ->
+      match Digest_map.find_opt hash labels with
       | None -> acc
       | Some (label : label_record) ->
         if label_verdict_of_verdict verdict.verdict <> label.human_verdict then

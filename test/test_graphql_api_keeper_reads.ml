@@ -1,0 +1,888 @@
+open Test_graphql_api_fixture
+
+module Graphql_field_permissions = Masc.Graphql_field_permissions
+
+module Graphql_api = Masc.Graphql_api
+
+module Auth_gate = Masc.Auth_gate
+module Keeper_cost_view = Masc.Keeper_cost_view
+
+(* Query.keeperCosts hands the window the server's reader answered over as
+   typed fields: a sum no sample reported is null, the three sample counts stay
+   apart, a reader that is not supplied fails closed, and a reader's refusal
+   is the field's error. *)
+let test_keeper_costs_query () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let open Yojson.Safe.Util in
+  let counts reported unreported unread : Keeper_cost_view.sample_counts =
+    { reported; unreported; unread }
+  in
+  let row ?total_input_tokens ?total_output_tokens ?cache_read_tokens
+      ?cache_creation_tokens ?cache_hit_pct ?p50_latency_ms ?p95_latency_ms
+      keeper_name ~total_cost_usd ~total_tokens ~cost_samples ~tokens_samples
+      ~sample_count : Keeper_cost_view.keeper_row =
+    { keeper_name
+    ; total_cost_usd
+    ; cost_samples
+    ; total_input_tokens
+    ; total_output_tokens
+    ; total_tokens
+    ; cache_read_tokens
+    ; cache_creation_tokens
+    ; cache_hit_pct
+    ; tokens_samples
+    ; p50_latency_ms
+    ; p95_latency_ms
+    ; sample_count
+    ; metrics_read = Keeper_cost_view.Read { malformed_rows = 0; unread_turn_rows = 0 }
+    }
+  in
+  let reader ~window_minutes : (Keeper_cost_view.t, string) result =
+    Ok
+      { Keeper_cost_view.keepers =
+          [ row ~total_input_tokens:180 ~total_output_tokens:120
+              ~cache_read_tokens:90 ~cache_creation_tokens:15
+              ~cache_hit_pct:50.0 ~p50_latency_ms:110.5 ~p95_latency_ms:420.25
+              "alpha" ~total_cost_usd:(Some 1.5) ~total_tokens:(Some 300)
+              ~cost_samples:(counts 2 1 1) ~tokens_samples:(counts 3 1 0)
+              ~sample_count:4
+          ; row "beta" ~total_cost_usd:None ~total_tokens:None
+              ~cost_samples:(counts 0 2 0) ~tokens_samples:(counts 0 2 0)
+              ~sample_count:2
+          ]
+      ; window_minutes
+      ; generated_at = 1790000000.5
+      }
+  in
+  let query =
+    "query Q($w: Int!) { keeperCosts(windowMinutes: $w) { windowMinutes \
+     generatedAt keepers { keeperName sampleCount totalTokens totalCostUsd \
+     totalInputTokens totalOutputTokens p50LatencyMs p95LatencyMs \
+     cacheReadTokens cacheCreationTokens cacheHitPct \
+     tokensSamples { reported unreported unread } costSamples { reported \
+     unreported unread } } } }"
+  in
+  let variables_json = `Assoc [ ("w", `Int 60) ] in
+  let errors json = json |> member "errors" |> to_list in
+  let answered =
+    exec_ok ~config ~keeper_costs:reader ~variables_json query
+  in
+  Alcotest.(check int) "an answered read has no errors" 0
+    (match answered |> member "errors" with `Null -> 0 | e -> List.length (to_list e));
+  let window = answered |> member "data" |> member "keeperCosts" in
+  Alcotest.(check int) "the window is the one asked for" 60
+    (window |> member "windowMinutes" |> to_int);
+  Alcotest.(check (float 0.0)) "generatedAt is the reader's" 1790000000.5
+    (window |> member "generatedAt" |> to_float);
+  let by_name name =
+    List.find
+      (fun r -> r |> member "keeperName" |> to_string = name)
+      (window |> member "keepers" |> to_list)
+  in
+  let counts_of r field =
+    let c = r |> member field in
+    ( c |> member "reported" |> to_int
+    , c |> member "unreported" |> to_int
+    , c |> member "unread" |> to_int )
+  in
+  let triple = Alcotest.(triple int int int) in
+  let alpha = by_name "alpha" and beta = by_name "beta" in
+  Alcotest.(check (float 0.0)) "a reported cost sum" 1.5
+    (alpha |> member "totalCostUsd" |> to_float);
+  Alcotest.(check int) "a reported token sum" 300
+    (alpha |> member "totalTokens" |> to_int);
+  Alcotest.(check int) "a reported input token sum" 180
+    (alpha |> member "totalInputTokens" |> to_int);
+  Alcotest.(check int) "a reported output token sum" 120
+    (alpha |> member "totalOutputTokens" |> to_int);
+  Alcotest.(check (float 0.0)) "a reported p50 latency" 110.5
+    (alpha |> member "p50LatencyMs" |> to_float);
+  Alcotest.(check (float 0.0)) "a reported p95 latency" 420.25
+    (alpha |> member "p95LatencyMs" |> to_float);
+  Alcotest.(check int) "a reported cache read token sum" 90
+    (alpha |> member "cacheReadTokens" |> to_int);
+  Alcotest.(check int) "a reported cache creation token sum" 15
+    (alpha |> member "cacheCreationTokens" |> to_int);
+  Alcotest.(check (float 0.0)) "a reported cache hit pct" 50.0
+    (alpha |> member "cacheHitPct" |> to_float);
+  Alcotest.(check int) "sample count" 4 (alpha |> member "sampleCount" |> to_int);
+  Alcotest.check triple "cost samples keep reported, null and unread apart"
+    (2, 1, 1) (counts_of alpha "costSamples");
+  Alcotest.check triple "token samples keep reported, null and unread apart"
+    (3, 1, 0) (counts_of alpha "tokensSamples");
+  Alcotest.(check bool) "a cost no sample reported is null, not 0" true
+    (beta |> member "totalCostUsd" = `Null);
+  Alcotest.(check bool) "a token sum no sample reported is null, not 0" true
+    (beta |> member "totalTokens" = `Null);
+  List.iter
+    (fun field ->
+      Alcotest.(check bool)
+        (field ^ " no sample reported is null, not 0")
+        true (beta |> member field = `Null))
+    [ "totalInputTokens"
+    ; "totalOutputTokens"
+    ; "p50LatencyMs"
+    ; "p95LatencyMs"
+    ; "cacheReadTokens"
+    ; "cacheCreationTokens"
+    ; "cacheHitPct"
+    ];
+  Alcotest.check triple "a row of nulls counts them as unreported" (0, 2, 0)
+    (counts_of beta "costSamples");
+  Alcotest.(check bool) "an entry point that supplied no reader fails closed"
+    true
+    (List.length (errors (exec_ok ~config ~variables_json query)) >= 1);
+  let refusal = "window must be a whole number of minutes from 1 to 1440, got 0" in
+  let refused =
+    exec_ok ~config
+      ~keeper_costs:(fun ~window_minutes:_ -> Error refusal)
+      ~variables_json:(`Assoc [ ("w", `Int 0) ]) query
+  in
+  Alcotest.(check bool) "the reader's refusal is the field's error" true
+    (List.exists
+       (fun e -> to_string_option (member "message" e) = Some refusal)
+       (errors refused))
+
+(* Query.keeperGatewaySpend answers a ledger with no rows as an empty window,
+   and refuses a window that is not from one day up to the days the ledger
+   keeps. The sums themselves are read by [Keeper_efficiency] and tested there. *)
+let test_keeper_gateway_spend_query () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let open Yojson.Safe.Util in
+  let query =
+    "query Q($d: Int!) { keeperGatewaySpend(days: $d) { firstDay lastDay \
+     daysWithRows rows { keeperName billingSource requests \
+     requestsWithAllowance allowanceUsd } } }"
+  in
+  let errors json =
+    match json |> member "errors" with `Null -> [] | e -> to_list e
+  in
+  let run days =
+    exec_ok ~config ~variables_json:(`Assoc [ ("d", `Int days) ]) query
+  in
+  let answered = run 1 in
+  Alcotest.(check int) "an empty ledger is not an error" 0
+    (List.length (errors answered));
+  let window = answered |> member "data" |> member "keeperGatewaySpend" in
+  Alcotest.(check int) "no day carries a row" 0
+    (window |> member "daysWithRows" |> to_int);
+  Alcotest.(check int) "no row" 0
+    (window |> member "rows" |> to_list |> List.length);
+  Alcotest.(check string) "a one-day window starts and ends on one day"
+    (window |> member "firstDay" |> to_string)
+    (window |> member "lastDay" |> to_string);
+  List.iter
+    (fun days ->
+      Alcotest.(check bool)
+        (Printf.sprintf "%d days is refused" days)
+        true
+        (List.length (errors (run days)) >= 1))
+    [ 0; -1; 1_000_000 ]
+
+(* A request's gateway spend reaches the five fields of its row. A swap of
+   [requests] and [requestsWithAllowance], or of the label and the Keeper, would
+   draw a line that looks right and is wrong. The window is two days so a row
+   written just after UTC midnight is still inside it. *)
+let test_keeper_gateway_spend_rows_reach_their_fields () =
+  with_workspace @@ fun ~base_path ~config ->
+  let open Yojson.Safe.Util in
+  let ts = Unix.gettimeofday () -. 30.0 in
+  let tm = Unix.gmtime ts in
+  let timestamp =
+    Printf.sprintf "%04d-%02d-%02dT%02d:%02d:%02dZ"
+      (tm.Unix.tm_year + 1900) (tm.Unix.tm_mon + 1) tm.Unix.tm_mday
+      tm.Unix.tm_hour tm.Unix.tm_min tm.Unix.tm_sec
+  in
+  let request_row ~turn gateway =
+    Cost_ledger.to_json
+      ~extra_fields:(Gateway_spend_fields.to_fields (Some gateway))
+      { Cost_ledger.agent = "keeper-gql-gs"
+      ; task_id = None
+      ; model = "gateway_fixture"
+      ; usage =
+          Cost_ledger.Usage_reported
+            { input_tokens = 10; output_tokens = 5; cost_usd = 0.0 }
+      ; usage_projection =
+          Cost_ledger.Raw_observation Runtime_usage_scope.Per_request
+      ; timestamp
+      ; ts_unix = ts
+      ; source =
+          Cost_ledger.Auto_trajectory
+            { trace_id = "trace-gql-gs"
+            ; keeper_turn_id = turn
+            ; agent_core_turn_ordinal = 0
+            }
+      }
+  in
+  let store = Cost_ledger.store_of_base_path ~base_path in
+  Fun.protect
+    ~finally:(fun () -> Dated_jsonl.close store)
+    (fun () ->
+      Dated_jsonl.append_at store ~ts
+        (request_row ~turn:1
+           { Gateway_spend_fields.billing_source = Some "go-plus"
+           ; list_cost_usd = Some 0.2
+           ; allowance_usd = Some 0.25
+           });
+      Dated_jsonl.append_at store ~ts
+        (request_row ~turn:2
+           { Gateway_spend_fields.billing_source = Some "go-plus"
+           ; list_cost_usd = Some 0.1
+           ; allowance_usd = None
+           }));
+  let answered =
+    exec_ok ~config
+      "{ keeperGatewaySpend(days: 2) { daysWithRows rows { keeperName \
+       billingSource requests requestsWithAllowance allowanceUsd } } }"
+  in
+  Alcotest.(check bool) "no errors" true
+    (match answered |> member "errors" with `Null -> true | _ -> false);
+  let window = answered |> member "data" |> member "keeperGatewaySpend" in
+  Alcotest.(check int) "one day carries a row" 1
+    (window |> member "daysWithRows" |> to_int);
+  match window |> member "rows" |> to_list with
+  | [ row ] ->
+      Alcotest.(check string) "keeper" "keeper-gql-gs"
+        (row |> member "keeperName" |> to_string);
+      Alcotest.(check string) "label as the gateway wrote it" "go-plus"
+        (row |> member "billingSource" |> to_string);
+      Alcotest.(check int) "requests" 2 (row |> member "requests" |> to_int);
+      Alcotest.(check int) "requests that carried an allowance" 1
+        (row |> member "requestsWithAllowance" |> to_int);
+      Alcotest.(check (float 1e-9)) "allowance" 0.25
+        (row |> member "allowanceUsd" |> to_float)
+  | rows ->
+      Alcotest.failf "expected one row, got %d" (List.length rows)
+
+(* Query.toolSeries hands the chart the buckets, totals, failure classes, and
+   top-by-time tools of Tool_metrics_series. The width is an enum, [sinceHours]
+   left out is 24, [utcOffsetMin] and [toolName] reach the reader as written
+   (inline or as variables, or None when omitted). An entry point that supplied
+   no reader, a reader's refusal, an unknown width, and a caller without
+   CanReadState each end in an error, and the last two never reach the
+   reader. *)
+let test_tool_series_query () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let open Yojson.Safe.Util in
+  let ok = function
+    | Ok v -> v
+    | Error e -> Alcotest.failf "series setup: %s" e
+  in
+  let hour = 3600.0 in
+  let until = 1_790_002_800.0 in
+  let since = until -. (3.0 *. hour) in
+  let series =
+    let builder =
+      Tool_metrics_series.builder
+        (ok
+           (Tool_metrics_series.window ~since ~until
+              ~width:Tool_metrics_series.Hour ~utc_offset_min:0))
+    in
+    let sample ?(tool_name = "tool_execute") ?failure_class ts disposition
+        duration_ms : Tool_metrics_series.sample =
+      { ts
+      ; tool_name
+      ; disposition
+      ; duration_ms
+      ; result_bytes = None
+      ; failure_class
+      ; caller = None
+      }
+    in
+    List.iter
+      (fun s -> ok (Tool_metrics_series.add builder s))
+      [ sample (since +. 10.0) Tool_metrics_series.Completed 100.0
+      ; sample ~failure_class:Tool_result.Runtime_failure (since +. 20.0)
+          Tool_metrics_series.Failed 300.0
+      ; sample (since +. 30.0) Tool_metrics_series.Completed 200.0
+      ; sample ~tool_name:"tool_read" (since +. hour +. 5.0)
+          Tool_metrics_series.Deferred 50.0
+      ; sample ~tool_name:"tool_read" (since +. hour +. 15.0)
+          Tool_metrics_series.Failed 50.0
+      ];
+    Tool_metrics_series.finish builder
+  in
+  let asked = ref [] in
+  let reader ~since_hours ~width ?utc_offset_min ?tool_name () =
+    asked := ((since_hours, width), (utc_offset_min, tool_name)) :: !asked;
+    Ok series
+  in
+  let failure_classes_selection =
+    "failureClasses { dependencyUnavailable policyRejection runtimeFailure \
+     workflowRejection operatorCancelled }"
+  in
+  let stat_selection =
+    Printf.sprintf
+      "callCount failureCount %s failureUnclassifiedCount deferredCount \
+       totalMs p50Ms p95Ms maxMs"
+      failure_classes_selection
+  in
+  let selection =
+    Printf.sprintf
+      "generatedAt windowSince total { %s } topByTime { name usage { %s } } \
+       buckets { start callCount failureCount deferredCount p95Ms %s \
+       failureUnclassifiedCount totalMs p50Ms maxMs }"
+      stat_selection stat_selection failure_classes_selection
+  in
+  let errors json =
+    match json |> member "errors" with `Null -> [] | e -> to_list e
+  in
+  let messages json =
+    List.filter_map (fun e -> to_string_option (member "message" e)) (errors json)
+  in
+  let width_pp fmt = function
+    | Tool_metrics_series.Hour -> Format.pp_print_string fmt "Hour"
+    | Tool_metrics_series.Day -> Format.pp_print_string fmt "Day"
+  in
+  let asked_t =
+    Alcotest.(
+      list
+        (pair
+           (pair (float 0.0) (testable width_pp ( = )))
+           (pair (option int) (option string))))
+  in
+  let answered =
+    exec_ok ~config ~tool_series:reader
+      (Printf.sprintf "{ toolSeries(bucket: HOUR) { %s } }" selection)
+  in
+  Alcotest.(check int) "an answered read has no errors" 0
+    (List.length (errors answered));
+  Alcotest.check asked_t "a span left out is 24 hours, offset and tool are None"
+    [ ((24.0, Tool_metrics_series.Hour), (None, None)) ] !asked;
+  let read = answered |> member "data" |> member "toolSeries" in
+  Alcotest.(check (float 0.0)) "generatedAt is the end of the window" until
+    (read |> member "generatedAt" |> to_float);
+  Alcotest.(check (float 0.0)) "windowSince is the start of the window" since
+    (read |> member "windowSince" |> to_float);
+  let failure_class_counts obj =
+    let fc = obj |> member "failureClasses" in
+    List.map
+      (fun k -> fc |> member k |> to_int)
+      [ "dependencyUnavailable"
+      ; "policyRejection"
+      ; "runtimeFailure"
+      ; "workflowRejection"
+      ; "operatorCancelled"
+      ]
+  in
+  let total = read |> member "total" in
+  Alcotest.(check (list int)) "total counts" [ 5; 2; 1; 1 ]
+    [ total |> member "callCount" |> to_int
+    ; total |> member "failureCount" |> to_int
+    ; total |> member "failureUnclassifiedCount" |> to_int
+    ; total |> member "deferredCount" |> to_int
+    ];
+  Alcotest.(check (list int)) "total failureClasses" [ 0; 0; 1; 0; 0 ]
+    (failure_class_counts total);
+  Alcotest.(check (float 0.0)) "total totalMs" 700.0
+    (total |> member "totalMs" |> to_float);
+  Alcotest.(check (list (option (float 0.0)))) "total percentiles and max"
+    [ Some 100.0; Some 300.0; Some 300.0 ]
+    (List.map
+       (fun k -> to_float_option (total |> member k))
+       [ "p50Ms"; "p95Ms"; "maxMs" ]);
+  let top = read |> member "topByTime" |> to_list in
+  Alcotest.(check (list (pair string (float 0.0))))
+    "topByTime ordered by totalMs descending"
+    [ ("tool_execute", 600.0); ("tool_read", 100.0) ]
+    (List.map
+       (fun row ->
+         ( row |> member "name" |> to_string
+         , row |> member "usage" |> member "totalMs" |> to_float ))
+       top);
+  let buckets = read |> member "buckets" |> to_list in
+  Alcotest.(check (list (float 0.0))) "one bucket per hour, oldest first"
+    [ since; since +. hour; since +. (2.0 *. hour) ]
+    (List.map (fun b -> b |> member "start" |> to_float) buckets);
+  let counts b =
+    List.map
+      (fun k -> b |> member k |> to_int)
+      [ "callCount"; "failureCount"; "deferredCount"; "failureUnclassifiedCount" ]
+  in
+  Alcotest.(check (list (list int))) "the counts of each bucket"
+    [ [ 3; 1; 0; 0 ]; [ 2; 1; 1; 1 ]; [ 0; 0; 0; 0 ] ]
+    (List.map counts buckets);
+  Alcotest.(check (list (list int))) "per-bucket failureClasses"
+    [ [ 0; 0; 1; 0; 0 ]; [ 0; 0; 0; 0; 0 ]; [ 0; 0; 0; 0; 0 ] ]
+    (List.map failure_class_counts buckets);
+  Alcotest.(check (list (float 0.0))) "per-bucket totalMs"
+    [ 600.0; 100.0; 0.0 ]
+    (List.map (fun b -> b |> member "totalMs" |> to_float) buckets);
+  (* The three durations 100, 200 and 300 ms give a p50 of 200 and a p95 of
+     300, so a field read from the wrong percentile shows. *)
+  Alcotest.(check (list (option (float 0.0)))) "a bucket where nothing ran has no p50"
+    [ Some 200.0; Some 50.0; None ]
+    (List.map (fun b -> to_float_option (b |> member "p50Ms")) buckets);
+  Alcotest.(check (list (option (float 0.0)))) "a bucket where nothing ran has no p95"
+    [ Some 300.0; Some 50.0; None ]
+    (List.map (fun b -> to_float_option (b |> member "p95Ms")) buckets);
+  Alcotest.(check (list (option (float 0.0)))) "a bucket where nothing ran has no max"
+    [ Some 300.0; Some 50.0; None ]
+    (List.map (fun b -> to_float_option (b |> member "maxMs")) buckets);
+  asked := [];
+  ignore
+    (exec_ok ~config ~tool_series:reader
+       "{ toolSeries(bucket: DAY, sinceHours: 48, utcOffsetMin: 540, toolName: \
+        \"Execute\") { generatedAt } }");
+  Alcotest.check asked_t "inline span, width, offset and tool reach the reader"
+    [ ((48.0, Tool_metrics_series.Day), (Some 540, Some "Execute")) ] !asked;
+  asked := [];
+  let by_variable =
+    exec_ok ~config ~tool_series:reader
+      ~variables_json:
+        (`Assoc
+          [ ("b", `String "DAY")
+          ; ("h", `Int 6)
+          ; ("o", `Int (-300))
+          ; ("t", `String "tool_execute")
+          ])
+      "query Q($b: ToolSeriesWidth!, $h: Int, $o: Int, $t: String) { \
+       toolSeries(bucket: $b, sinceHours: $h, utcOffsetMin: $o, toolName: $t) \
+       { generatedAt } }"
+  in
+  Alcotest.(check int) "variables answer" 0 (List.length (errors by_variable));
+  Alcotest.check asked_t "variables reach the reader"
+    [ ((6.0, Tool_metrics_series.Day), (Some (-300), Some "tool_execute")) ]
+    !asked;
+  Alcotest.(check (list string))
+    "an entry point that supplied no reader fails closed"
+    [ "Tool series reader is not configured" ]
+    (messages
+       (exec_ok ~config "{ toolSeries(bucket: HOUR) { generatedAt } }"));
+  let refusal = "window is longer than 31 days" in
+  Alcotest.(check (list string)) "the reader's refusal is the field's error"
+    [ refusal ]
+    (messages
+       (exec_ok ~config
+          ~tool_series:(fun ~since_hours:_ ~width:_ ?utc_offset_min:_ ?tool_name:_ () ->
+            Error refusal)
+          "{ toolSeries(bucket: HOUR, sinceHours: 99999) { generatedAt } }"));
+  (* The width is an enum, so a value outside it is refused before or during
+     execution, whichever stage the schema checks enum literals at. *)
+  asked := [];
+  let unknown_width =
+    Graphql_api.handle_query ~config
+      ~caller:(Masc_test_deps.operator_caller ()) ~tool_series:reader
+      ~query:"{ toolSeries(bucket: WEEK) { generatedAt } }" ()
+  in
+  Alcotest.(check bool) "a width that is not an enum value is refused" true
+    (match unknown_width.status with
+     | `Bad_request -> true
+     | `OK ->
+         List.length (errors (Yojson.Safe.from_string unknown_width.body)) >= 1);
+  Alcotest.check asked_t "and never reaches the reader" [] !asked;
+  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+  let player = { worker with Auth_gate.role = Masc_domain.Player } in
+  let ps_id =
+    id_or_fail "ps_id" (Authz_types.Permission_set_id.of_string "ps-no-read-state")
+  in
+  let narrowed =
+    make_worker_caller
+      ~narrowing:
+        (Auth.Narrowed_by
+           { permission_set_id = ps_id
+           ; name = "tasks-write-only"
+           ; permissions =
+               Authz_permission_set_event.Permissions.of_list
+                 [ Masc_domain.CanAddTask ]
+           })
+      ()
+  in
+  asked := [];
+  List.iter
+    (fun (label, caller) ->
+      let denied =
+        exec_ok ~config ~caller ~tool_series:reader
+          "{ toolSeries(bucket: HOUR) { generatedAt } }"
+      in
+      Alcotest.(check bool) (label ^ " is refused") true
+        (List.length (errors denied) >= 1);
+      Alcotest.check asked_t (label ^ " never reaches the reader") [] !asked)
+    [ ("a player", player); ("a worker narrowed away from CanReadState", narrowed) ]
+
+(* 19. Query.harnessHealth exposes closed rail/gate/decision enums, exact
+       calibration math, modelIdentityObservation, and separate decision+reason. *)
+(* Query.gateToolEvents: an absent window is one hour, a window outside
+   [5, 1440] is clamped to it, and the approval queue is a union whose
+   readable member carries the depth. *)
+let test_gate_tool_events_query () =
+  let open Yojson.Safe.Util in
+  with_workspace @@ fun ~base_path:_ ~config ->
+  Alcotest.(check bool)
+    "field_permissions declares Query.gateToolEvents as CanReadState" true
+    (List.exists
+       (fun (parent, field, perm) ->
+         parent = "Query" && field = "gateToolEvents"
+         && perm = Graphql_field_permissions.Holds Masc_domain.CanReadState)
+       Graphql_field_permissions.field_permissions);
+  let window_minutes ?variables_json () =
+    exec_ok ~config ?variables_json
+      "query Window($w: Int) { gateToolEvents(windowMinutes: $w) { \
+       windowMinutes } }"
+    |> member "data" |> member "gateToolEvents" |> member "windowMinutes"
+    |> to_int
+  in
+  let with_window w = `Assoc [ ("w", `Int w) ] in
+  Alcotest.(check int) "an absent window is one hour" 60 (window_minutes ());
+  Alcotest.(check int)
+    "a window below the floor is clamped to it" 5
+    (window_minutes ~variables_json:(with_window 1) ());
+  Alcotest.(check int)
+    "a window above the ceiling is clamped to it" 1440
+    (window_minutes ~variables_json:(with_window 99999) ());
+  Alcotest.(check int)
+    "a window in range is kept" 180
+    (window_minutes ~variables_json:(with_window 180) ());
+  let queue =
+    exec_ok ~config
+      "{ gateToolEvents { approvalQueue { __typename ... on GateApprovalQueue \
+       { depth } } } }"
+    |> member "data" |> member "gateToolEvents" |> member "approvalQueue"
+  in
+  Alcotest.(check string)
+    "a readable queue is the GateApprovalQueue member" "GateApprovalQueue"
+    (queue |> member "__typename" |> to_string);
+  Alcotest.(check int)
+    "a fresh workspace has no pending approval" 0
+    (queue |> member "depth" |> to_int)
+
+(* Query.keeperCheckpoints, keeperPromptCaptures, keeperToolCalls and
+   keeperToolCallsByExecutionIds answer one Keeper's private records, as the GET
+   reads of the same records do. Those REST reads ask the caller's private-read
+   right for that Keeper and no stronger capability, so these fields declare
+   CanReadState and leave the Keeper to the resolver's read judge. A caller with
+   no judge is refused, not answered with an empty page, and a judge that
+   refuses the Keeper refuses the read for an Admin and a Worker alike. *)
+let test_keeper_private_reads_declare_read_state_and_judge_the_keeper () =
+  let open Yojson.Safe.Util in
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let queries keeper =
+    [ ( "keeperToolCalls"
+      , Printf.sprintf "{ keeperToolCalls(keeper: \"%s\") { count } }" keeper )
+    ; ( "keeperToolCallsByExecutionIds"
+      , Printf.sprintf
+          "{ keeperToolCallsByExecutionIds(keeper: \"%s\", executionIds: \
+           [\"e1\"]) { tool } }"
+          keeper )
+    ; ( "keeperCheckpoints"
+      , Printf.sprintf "{ keeperCheckpoints(keeper: \"%s\") { keeper } }" keeper )
+    ; ( "keeperPromptCaptures"
+      , Printf.sprintf "{ keeperPromptCaptures(keeper: \"%s\") { keeper } }"
+          keeper )
+    ]
+  in
+  List.iter
+    (fun (field_name, _) ->
+      Alcotest.(check bool)
+        ("field_permissions declares Query." ^ field_name ^ " as CanReadState")
+        true
+        (List.exists
+           (fun (parent, field, perm) ->
+             parent = "Query"
+             && field = field_name
+             && perm = Graphql_field_permissions.Holds Masc_domain.CanReadState)
+           Graphql_field_permissions.field_permissions))
+    (queries "alpha");
+  let errors_of ?reads_keeper ~caller query =
+    let response =
+      Graphql_api.handle_query ~config ~caller ?reads_keeper ~query ()
+    in
+    Yojson.Safe.from_string response.body |> member "errors" |> to_list
+  in
+  let message_of_error err = err |> member "message" |> to_string in
+  let code_of_error err =
+    match err |> member "extensions" with
+    | `Null -> None
+    | ext -> ext |> member "code" |> to_string_option
+  in
+  List.iter
+    (fun caller ->
+      List.iter
+        (fun (field_name, query) ->
+          Alcotest.(check (list string))
+            (field_name ^ ": a caller with no Keeper read judge is refused")
+            [ "Keeper read judge is not configured" ]
+            (List.map message_of_error (errors_of ~caller query)))
+        (queries "alpha");
+      List.iter
+        (fun (field_name, query) ->
+          let errors =
+            errors_of ~reads_keeper:(fun _ -> false) ~caller query
+          in
+          Alcotest.(check (list string))
+            (field_name ^ ": a judge that refuses the Keeper refuses the read")
+            [ "caller is not authorized for this Keeper" ]
+            (List.map message_of_error errors);
+          Alcotest.(check (list (option string)))
+            (field_name ^ ": the refusal carries FORBIDDEN")
+            [ Some "FORBIDDEN" ]
+            (List.map code_of_error errors))
+        (queries "unshared-keeper"))
+    [ make_admin_caller ~narrowing:Auth.Unnarrowed ()
+    ; make_worker_caller ~narrowing:Auth.Unnarrowed ()
+    ];
+  (* A Player holds no CanReadState, so the capability gate refuses it even
+     when the Keeper read judge would admit the Keeper. *)
+  let player =
+    { (make_worker_caller ~narrowing:Auth.Unnarrowed ()) with
+      Auth_gate.role = Masc_domain.Player
+    }
+  in
+  List.iter
+    (fun (field_name, query) ->
+      Alcotest.(check (list (option string)))
+        (field_name ^ ": a Player is refused before the Keeper is judged")
+        [ Some "FORBIDDEN" ]
+        (List.map code_of_error
+           (errors_of ~reads_keeper:(fun _ -> true) ~caller:player query)))
+    (queries "alpha")
+
+(* Query.keeperFailedTurns reads the failed turns behind a Pulse chip from
+   each Keeper's decision logs, the rotated one included. It keeps only
+   [outcome = "error"] turn rows that wrote a cause, counts the rows it could
+   not read and the failed rows without a cause, and counts a requested Keeper
+   the caller may not read instead of leaving it out. *)
+let test_keeper_failed_turns_reads_causes_from_decision_logs () =
+  let open Yojson.Safe.Util in
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let now = Unix.gettimeofday () in
+  let row ?cause ?(event = "turn") ?(path = Some "autonomous_cycle") ?trace_id ?turn_id
+      ?runtime ?error ~outcome ago =
+    let opt name f = function Some v -> [ (name, f v) ] | None -> [] in
+    Yojson.Safe.to_string
+      (`Assoc
+         ([ ("event", `String event)
+          ; ("ts_unix", `Float (now -. ago))
+          ; ("outcome", `String outcome)
+          ]
+          @ opt "execution_path" (fun p -> `String p) path
+          @ opt "failure_cause" (fun c -> `String c) cause
+          @ opt "trace_id" (fun t -> `String t) trace_id
+          @ opt "turn_id" (fun t -> `Int t) turn_id
+          @ opt "provider_context"
+              (fun r -> `Assoc [ ("executed_runtime_id", `String r) ])
+              runtime
+          @ opt "error" (fun e -> `String e) error))
+  in
+  let two_days = 2. *. 86_400. in
+  let write path lines =
+    mkdir_p (Filename.dirname path);
+    write_raw path (String.concat "\n" lines ^ "\n")
+  in
+  let log name = Masc.Keeper_types_support.keeper_decision_log_path config name in
+  (* Oldest first, as the log is appended. *)
+  write (log "alpha")
+    [ row ~outcome:"error" ~cause:"timed_out" two_days
+    ; row ~outcome:"rested" ~cause:"rate_limited" 400.
+    ; row ~event:"tool_exec" ~outcome:"error" 300.
+    ; row ~outcome:"success" 240.
+    ; row ~outcome:"error" ~cause:"made_up" 180.
+    ; "not json"
+    ; "42"
+    ; row ~outcome:"error" ~cause:"rate_limited" ~path:None 150.
+    ; row ~outcome:"error" 120.
+    ; row ~outcome:"error" ~cause:"rate_limited" ~trace_id:"t1" ~turn_id:3
+        ~runtime:"rt-a" ~error:"429 Too Many Requests" 60.
+    ];
+  write (log "beta" ^ ".1")
+    [ row ~outcome:"success" two_days
+    ; row ~outcome:"error" ~cause:"timed_out" 3600.
+    ];
+  write (log "beta") [ row ~outcome:"error" ~cause:"network" 30. ];
+  (* The live Pulse of alpha counts two failures; gamma's, hidden from the
+     caller, is not added. *)
+  List.iter
+    (fun (keeper_name, outcome) ->
+      Masc.Keeper_turn_pulse.record ~base_path:config.base_path ~keeper_name
+        ~at:(now -. 10.) outcome)
+    [ ("alpha", Masc.Keeper_turn_pulse.Turn_failed)
+    ; ("alpha", Masc.Keeper_turn_pulse.Turn_failed)
+    ; ("alpha", Masc.Keeper_turn_pulse.Turn_ok)
+    ; ("gamma", Masc.Keeper_turn_pulse.Turn_failed)
+    ];
+  let response =
+    Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
+      ~reads_keeper:(fun keeper -> keeper <> "gamma")
+      ~query:
+        "{ keeperFailedTurns(keepers: [\"alpha\", \"beta\", \"gamma\", \"alpha\"]) \
+         { windowStart turns { keeper traceId turnId cause executedRuntimeId error } \
+         unreadableRows failedRowsWithoutCause pulseFailedTurns \
+         knownSince { keeper knownSince } \
+         hiddenKeepers } }"
+      ()
+  in
+  let after = Unix.gettimeofday () in
+  let json = Yojson.Safe.from_string response.body in
+  Alcotest.(check bool) "no errors" true (json |> member "errors" = `Null);
+  let answer = json |> member "data" |> member "keeperFailedTurns" in
+  let turns = answer |> member "turns" |> to_list in
+  Alcotest.(check (list (pair string string)))
+    "failed turns with a cause, newest first, the rotated log included"
+    [ ("beta", "NETWORK"); ("alpha", "RATE_LIMITED"); ("beta", "TIMED_OUT") ]
+    (List.map
+       (fun t ->
+         (t |> member "keeper" |> to_string, t |> member "cause" |> to_string))
+       turns);
+  let alpha = List.nth turns 1 in
+  Alcotest.(check (option string)) "traceId" (Some "t1")
+    (alpha |> member "traceId" |> to_string_option);
+  Alcotest.(check (option int)) "turnId" (Some 3)
+    (alpha |> member "turnId" |> to_int_option);
+  Alcotest.(check (option string)) "executedRuntimeId" (Some "rt-a")
+    (alpha |> member "executedRuntimeId" |> to_string_option);
+  Alcotest.(check (option string)) "error" (Some "429 Too Many Requests")
+    (alpha |> member "error" |> to_string_option);
+  Alcotest.(check int)
+    "a line that is not JSON, one that is not an object, a row without an \
+     execution path: the chip counts none of them"
+    3
+    (answer |> member "unreadableRows" |> to_int);
+  Alcotest.(check int) "failed rows without a cause or with one this build does not know" 2
+    (answer |> member "failedRowsWithoutCause" |> to_int);
+  Alcotest.(check int) "the live Pulse failures of the Keepers read, at the same moment" 2
+    (answer |> member "pulseFailedTurns" |> to_int);
+  Alcotest.(check int) "gamma is counted, not left out" 1
+    (answer |> member "hiddenKeepers" |> to_int);
+  let window_start = answer |> member "windowStart" |> to_number in
+  Alcotest.(check (list (pair string (float 0.))))
+    "both logs reach back past the window start"
+    [ ("alpha", window_start); ("beta", window_start) ]
+    (List.map
+       (fun k ->
+         (k |> member "keeper" |> to_string, k |> member "knownSince" |> to_number))
+       (answer |> member "knownSince" |> to_list));
+  Alcotest.(check bool) "the window is the chip's 48 half-hour slots" true
+    (Float.rem window_start 1800. = 0.
+     && window_start > now -. 86_400.
+     && window_start <= after -. 84_600.)
+
+let test_worker_reads_admitted_keeper_records () =
+  let module Log = Masc.Keeper_tool_call_log in
+  let open Yojson.Safe.Util in
+  with_workspace @@ fun ~base_path ~config ->
+  let keeper = "alpha" in
+  Masc_test_deps.declare_fixture_keeper ~base_path
+    ~sandbox_profile:(Some Masc.Keeper_types_profile.Docker) ~sandbox_image:"base" keeper;
+  let meta =
+    ok_or_fail "Keeper fixture"
+      (Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String keeper ]))
+  in
+  ok_or_fail "Keeper snapshot" (Masc.Keeper_meta_store.replace_snapshot config meta);
+  let trace_id = Keeper_id.Trace_id.to_string meta.runtime.trace_id in
+  Masc.Keeper_prompt_capture.write ~config ~keeper ~trace_id ~absolute_turn:1
+    ~ordinary_memory_ids:None ~blocks:[] ~assembled:None ~system_prompt:None;
+  Fun.protect
+    ~finally:(fun () ->
+      Option.iter (fun ledger_dir -> Keeper_tool_call_index.forget_for_ledger ~ledger_dir)
+        (Log.store_dir ());
+      Log.reset_for_testing ())
+  @@ fun () ->
+  Log.init ~base_path ();
+  let log =
+    match Log.current_log_path () with
+    | Some path -> path
+    | None -> Alcotest.fail "no tool call ledger"
+  in
+  mkdir_p (Filename.dirname log);
+  Test_file_fixture.append_bytes log
+    "{\"keeper\":\"alpha\",\"tool\":\"Read\",\"execution_id\":\"e1\",\"ts\":1700.5}\n";
+  let caller = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+  let query = {|
+    {
+      keeperCheckpoints(keeper: "alpha") { keeper traceId }
+      keeperPromptCaptures(keeper: "alpha") { entries { traceId } }
+      keeperToolCalls(keeper: "alpha") { calls { tool } }
+      keeperToolCallsByExecutionIds(keeper: "alpha", executionIds: ["e1"]) { tool }
+    }
+  |} in
+  let response =
+    Graphql_api.handle_query ~config ~caller ~reads_keeper:(String.equal keeper) ~query ()
+  in
+  let json = Yojson.Safe.from_string response.body in
+  if response.status <> `OK || member "errors" json <> `Null then
+    Alcotest.failf "Worker read failed: %s" response.body;
+  let data = member "data" json in
+  let checkpoints = member "keeperCheckpoints" data in
+  Alcotest.(check string) "checkpoint owner" keeper (member "keeper" checkpoints |> to_string);
+  Alcotest.(check string) "checkpoint trace" trace_id
+    (member "traceId" checkpoints |> to_string);
+  let strings key rows = List.map (fun row -> member key row |> to_string) (to_list rows) in
+  Alcotest.(check (list string)) "prompt trace" [ trace_id ]
+    (data |> member "keeperPromptCaptures" |> member "entries" |> strings "traceId");
+  Alcotest.(check (list string)) "recent calls" [ "Read" ]
+    (data |> member "keeperToolCalls" |> member "calls" |> strings "tool");
+  Alcotest.(check (list string)) "call by execution id" [ "Read" ]
+    (data |> member "keeperToolCallsByExecutionIds" |> strings "tool")
+
+(* Query.keeperLateApprovalAttempts is an operator read. An Admin gets the
+   workspace's attempts, a Player is refused. *)
+let test_keeper_late_approval_attempts_query () =
+  let open Yojson.Safe.Util in
+  with_workspace @@ fun ~base_path:_ ~config ->
+  Alcotest.(check bool)
+    "field_permissions declares Query.keeperLateApprovalAttempts as CanAdmin"
+    true
+    (List.exists
+       (fun (parent, field, perm) ->
+         parent = "Query"
+         && field = "keeperLateApprovalAttempts"
+         && perm = Graphql_field_permissions.Holds Masc_domain.CanAdmin)
+       Graphql_field_permissions.field_permissions);
+  let admin = make_admin_caller ~narrowing:Auth.Unnarrowed () in
+  let listed =
+    exec_ok ~config ~caller:admin
+      "{ keeperLateApprovalAttempts { __typename ... on \
+       KeeperLateApprovalAttempts { attempts { consumeId } } } }"
+    |> member "data" |> member "keeperLateApprovalAttempts"
+  in
+  Alcotest.(check string)
+    "an Admin gets the attempts member" "KeeperLateApprovalAttempts"
+    (listed |> member "__typename" |> to_string);
+  Alcotest.(check int)
+    "a fresh store has no uncertain attempt" 0
+    (listed |> member "attempts" |> to_list |> List.length);
+  let player =
+    { (make_worker_caller ~narrowing:Auth.Unnarrowed ()) with
+      Auth_gate.role = Masc_domain.Player }
+  in
+  let denied =
+    exec_ok ~config ~caller:player
+      "{ keeperLateApprovalAttempts { __typename } }"
+  in
+  Alcotest.(check bool)
+    "a Player is refused" true
+    (List.length (denied |> member "errors" |> to_list) >= 1)
+
+let suites =
+  let open Alcotest in
+  [ ( "keeperCosts"
+    , [ test_case "hands the reader's window over typed, fails closed without a reader and carries its refusal"
+            `Quick test_keeper_costs_query
+      ] )
+  ; ( "keeperGatewaySpend"
+    , [ test_case "answers an empty ledger as an empty window and refuses a window outside the kept days"
+            `Quick test_keeper_gateway_spend_query
+      ; test_case "puts a request's label, counts and allowance on the fields of its row"
+            `Quick test_keeper_gateway_spend_rows_reach_their_fields
+      ] )
+  ; ( "toolSeries"
+    , [ test_case "hands the chart's buckets, totals and top tools over typed, passes width, span, offset and tool through and fails closed without a reader"
+            `Quick test_tool_series_query
+      ] )
+  ; ( "keeperLateApprovalAttempts"
+    , [ test_case "Admin lists the attempts and a Player is refused"
+            `Quick test_keeper_late_approval_attempts_query
+      ] )
+  ; ( "keeperPrivateReads"
+    , [ test_case "four Keeper record reads declare CanReadState and are judged per Keeper"
+            `Quick test_keeper_private_reads_declare_read_state_and_judge_the_keeper
+      ; test_case "Worker reads four record views for an admitted Keeper"
+            `Quick test_worker_reads_admitted_keeper_records
+      ; test_case "failed turns carry causes and count what they leave out"
+            `Quick test_keeper_failed_turns_reads_causes_from_decision_logs
+      ] )
+  ; ( "gateToolEvents"
+    , [ test_case "window default and clamp, readable queue member" `Quick
+            test_gate_tool_events_query
+      ] )
+  ]

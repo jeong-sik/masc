@@ -12,5 +12,12 @@
 
 (test
  (name test_server_login_http)
- (modules test_server_login_http)
+ (modules
+   test_server_login_http
+   test_server_login_http_access
+   test_server_login_http_browser
+   test_server_login_http_fixture
+   test_server_login_http_keys
+   test_server_login_http_mcp
+   test_server_login_http_observers)
  (libraries masc_test_deps account_page_reading masc.build_version masc.goal_measure masc.markup_document masc.masc_schedule masc.mcp_transport_protocol masc.patchbay masc.patchbay_stage masc.sse_wire digestif ptime))

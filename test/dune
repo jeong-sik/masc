@@ -2723,7 +2723,15 @@
 
 (test
  (name test_keeper_chat_slack)
- (modules test_keeper_chat_slack)
+ (modules
+   test_keeper_chat_slack
+   test_keeper_chat_slack_blocks
+   test_keeper_chat_slack_fixture
+   test_keeper_chat_slack_sessions
+   test_keeper_chat_slack_settlement
+   test_keeper_chat_slack_stream
+   test_keeper_chat_slack_stream_ends
+   test_keeper_chat_slack_threads)
  (libraries alcotest masc_test_deps))
 
 (test
@@ -3307,7 +3315,20 @@
 
 (test
  (name test_graphql_api)
- (modules test_graphql_api)
+ (modules
+   test_graphql_api
+   test_graphql_api_fixture
+   test_graphql_api_goals
+   test_graphql_api_keeper_reads
+   test_graphql_api_knowledge
+   test_graphql_api_patchbay_dock
+   test_graphql_api_patchbay_groups
+   test_graphql_api_patchbay_view
+   test_graphql_api_patches
+   test_graphql_api_people
+   test_graphql_api_runtimes
+   test_graphql_api_schema
+   test_graphql_api_work)
  ; the lane cover case renders config/prompts/patchbay.lane_cover.md
  (deps %{workspace_root}/schema.graphql (source_tree %{workspace_root}/config/prompts))
  (libraries

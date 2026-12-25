@@ -15,8 +15,9 @@ const RESTART = '서버를 다시 시작하면 적용됩니다(서버 컴퓨터�
 export function whenASaveApplies(fields: readonly ConfigFieldSpec[]): string | null {
   const scopes = new Set(fields.filter((field) => field.writable).map((field) => field.reload_scope))
   if (scopes.size === 0) return null
-  // What applies sooner on a page like this says so on its own row or heading.
-  return scopes.has('restart_required') ? `저장하고 ${RESTART}.` : '저장하면 적용됩니다.'
+  if (!scopes.has('restart_required')) return '저장하면 적용됩니다.'
+  // What applies sooner says so on its own row or heading, so the bar speaks of the rest.
+  return scopes.size > 1 ? `따로 적지 않은 설정은 저장하고 ${RESTART}.` : `저장하고 ${RESTART}.`
 }
 
 interface SaveBarProps {

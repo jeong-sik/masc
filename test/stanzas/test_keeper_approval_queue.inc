@@ -22,4 +22,4 @@
 (test
  (name test_keeper_native_continuation_projection)
  (modules test_keeper_native_continuation_projection)
- (libraries alcotest masc masc_test_deps))
+ (libraries alcotest masc masc.keeper_approval masc_test_deps))

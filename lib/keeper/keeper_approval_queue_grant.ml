@@ -265,7 +265,8 @@ let review_wait_id review =
             ~goal_id:entry.goal_id ~continuation_channel:entry.continuation_channel))
 ;;
 
-let consume
+let spend
+      ~audited_as
       ~review
       ~base_path
       ~id
@@ -308,7 +309,7 @@ let consume
     let audit_receipt =
       Keeper_approval.Audit.record
         ~base_path
-        ~event_type:Keeper_approval.Audit.Grant_consumed
+        ~event_type:audited_as
         ~id
         ~keeper_name:entry.keeper_name
         ~tool_name:entry.tool_name
@@ -323,17 +324,24 @@ let consume
     Ok (Consumption_committed audit_receipt)
 ;;
 
-let consume_approved_resolution = consume ~review:None
+let consume_approved_resolution =
+  spend ~audited_as:Keeper_approval.Audit.Grant_consumed ~review:None
 
-let consume_review review =
+let close_approved_resolution =
+  spend ~audited_as:Keeper_approval.Audit.Grant_closed_unused ~review:None
+
+let spend_review ~audited_as review =
   let entry = review.reviewed_entry in
-  consume ~review:(Some review) ~base_path:entry.audit_base_path ~id:entry.id
+  spend ~audited_as ~review:(Some review) ~base_path:entry.audit_base_path ~id:entry.id
     ~keeper_name:entry.keeper_name ~tool_name:entry.tool_name ~input:entry.input
 ;;
+
+let consume_review = spend_review ~audited_as:Keeper_approval.Audit.Grant_consumed
 
 let close_review ~base_path ~id ~keeper_name ~channel =
   match review_on_route ~base_path ~id ~keeper_name ~channel ~spent:true with
   | Error _ as error -> error
   | Ok None -> Ok Consumption_not_matching
-  | Ok (Some review) -> consume_review review
+  | Ok (Some review) ->
+    spend_review ~audited_as:Keeper_approval.Audit.Grant_closed_unused review
 ;;

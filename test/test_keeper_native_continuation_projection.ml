@@ -82,6 +82,15 @@ let test_a_turn_closes_the_approval_it_did_not_use told () =
       | None -> false)
     |> List.length
   in
+  let audited event =
+    Keeper_approval.Audit.read_recent ~base_path ()
+    |> unwrap Keeper_approval.Audit.read_error_to_string
+    |> List.filter (fun row ->
+      let open Yojson.Safe.Util in
+      member "id" row = `String approval_id
+      && member "event" row = `String (Keeper_approval.Audit.event_to_string event))
+    |> List.length
+  in
   Alcotest.(check bool) "work that goes on keeps the approval" true
     (settle ~keep_unused:true = AQ.Continuation_projection_left_for_next_turn);
   Alcotest.(check bool) "nobody used it yet" true (progress () = Unspent);
@@ -96,6 +105,8 @@ let test_a_turn_closes_the_approval_it_did_not_use told () =
     (AQ.continuation_settled_chat_projection_present ~base_path ~keeper_name:told ~approval_id);
   Alcotest.(check bool) "the approval is closed and claims no result" true
     (progress () = Spent None);
+  Alcotest.(check int) "the audit says that nobody used it, once" 1 (audited Grant_closed_unused);
+  Alcotest.(check int) "and names no call that took it" 0 (audited Grant_consumed);
   Alcotest.(check bool) "the same call asks again" false
     (String.equal approval_id (submit ()).approval_id)
 ;;

@@ -489,6 +489,19 @@ let test_human_wake_settlement () =
        | Ok _ -> Alcotest.fail "the next decision is still blocked"
        | Error reason -> Alcotest.fail reason)
     in
+    let audited id event =
+      Keeper_approval.Audit.read_recent ~base_path ()
+      |> get Keeper_approval.Audit.read_error_to_string
+      |> List.filter (fun row ->
+        let open Yojson.Safe.Util in
+        member "id" row = `String id
+        && member "event" row = `String (Keeper_approval.Audit.event_to_string event))
+      |> List.length
+    in
+    let check_audit what id ~used ~unused =
+      Alcotest.(check (pair int int)) what (used, unused)
+        (audited id Grant_consumed, audited id Grant_closed_unused)
+    in
     let first = ask call in
     resolve_human ~base_path first;
     let _, wake = first_wake first in
@@ -509,12 +522,14 @@ let test_human_wake_settlement () =
     let next = ask changed in
     resolve_human ~base_path next;
     settle first;
+    check_audit "a review no call took is closed unused" first ~used:0 ~unused:1;
     ignore (first_wake next);
     (match Gate.decide_review ~authorize ~cycle_grant:(human_grant changed next) changed with
      | Ok (Gate.Allow { source = One_shot_resolution id; _ }) ->
        Alcotest.(check string) "only the new decision authorizes the effect" next id
      | _ -> Alcotest.fail "the new call cannot run");
     settle next;
+    check_audit "a review its call took is not closed again" next ~used:1 ~unused:0;
     let unused = ask call in
     Alcotest.(check bool) "the skipped decision cannot return" false (String.equal first unused);
     resolve_human ~base_path unused;

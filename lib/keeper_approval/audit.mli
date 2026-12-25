@@ -20,7 +20,10 @@ type event =
   | Rule_created
   | Rule_renewed
   | Rule_deleted
-  | Grant_consumed
+  | Grant_consumed  (** A call took the approval. *)
+  | Grant_closed_unused
+      (** The turn that held the approval ended without the call, or the request
+          was called off. No call can take it any more. *)
   | Gate_allowed
   | Gate_exact_rule_expired
   | Gate_exact_rule_store_degraded

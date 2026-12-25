@@ -80,8 +80,8 @@ let outcome_word_of_tool_call = function
 let severity_of_approval_event (event : Keeper_approval.Audit.event)
     decision_kind =
   match event with
-  | Gate_allowed | Grant_consumed | Rule_created | Rule_renewed | Rule_deleted
-  | Auto_judge_operator_retry_started | Summary_updated ->
+  | Gate_allowed | Grant_consumed | Grant_closed_unused | Rule_created
+  | Rule_renewed | Rule_deleted | Auto_judge_operator_retry_started | Summary_updated ->
       "ok"
   | Pending | Gate_exact_rule_expired | Gate_grant_unavailable
   | Auto_judge_block_observation_superseded
@@ -229,6 +229,11 @@ let approval_event_timeline_event ~observed_at_unix json =
             ( "approval_grant_consumed",
               gate_title,
               "one-shot approval grant consumed",
+              None )
+        | Grant_closed_unused ->
+            ( "approval_grant_closed_unused",
+              gate_title,
+              "approval ended without the call",
               None )
         | Gate_exact_rule_expired ->
             ( "approval_gate_rule_expired",

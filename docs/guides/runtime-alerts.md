@@ -8,7 +8,9 @@ holds four kinds of alert.
   - `credential_rejected`: the service refused the account's credential.
   - `payment_refused`: the service refused to serve the account until it is
     paid for, and stated no time it will serve it again. It answered HTTP 402,
-    or its official client said that the plan ended or a payment is due.
+    or its official client said that the plan ended or a payment is due. Claude
+    Code answers the same when an organization has turned off subscription
+    sign-in; its administrator has to turn it on.
   - `every_request_refused`: the service refused even the smallest request and
     gave no reason a program can read. Anthropic's API can answer this way when
     the credit balance is too low or a spend limit is reached.
@@ -51,9 +53,12 @@ no alert of its own. A network failure, a rate limit or a timeout passes by
 itself. Two refusals do not, and a Keeper's turn that meets them does not add
 them to this list:
 
-- The service refuses the account with HTTP 403, for example because its plan
-  has ended.
+- The service refuses the account with HTTP 403 and gives no reason a program
+  can read.
 - The service does not have the model any more (HTTP 404).
+
+The failed turn says what the service answered. MASC counts neither failures
+nor minutes toward an alert.
 
 The server computes the list from what it holds in memory and does not store
 it. After a restart, refusals and rests learned before are unknown until the

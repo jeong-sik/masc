@@ -6,8 +6,9 @@
 
     A turn whose every candidate failed, the spare ones included, raises no
     alert of its own. A network failure, a rate limit or a timeout passes. An
-    account refused with a 403 and a model the provider no longer has (404) do
-    not, and a Keeper's turn that meets them leaves nothing here. *)
+    account refused with a 403 that gives no reason and a model the provider no
+    longer has (404) do not, and a Keeper's turn that meets them leaves nothing
+    here. *)
 
 (** Why a configured account needs a person. *)
 type account_cause =

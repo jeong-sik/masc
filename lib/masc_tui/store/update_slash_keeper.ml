@@ -219,10 +219,17 @@ let ctl ~now (m : Model.t) ~(action : Slash.keeper_ctl_action) ~(target : string
           match target with
           | Some txt when not (String.equal (String.trim txt) "") ->
               let text = String.trim txt in
-              if String.length text > 4096 then
+              let max_bytes = Wire_keeper_control.operator_note_max_bytes in
+              if String.length text > max_bytes then
                 ( Model.with_toast ~now ~level:Model.Toast_warning
-                    (Say.make ~ko:"운영자 노트는 4096바이트를 초과할 수 없습니다"
-                       ~en:"Operator note cannot exceed 4096 bytes")
+                    (Say.make
+                       ~ko:
+                         (Printf.sprintf
+                            "운영자 노트는 %d바이트를 초과할 수 없습니다"
+                            max_bytes)
+                       ~en:
+                         (Printf.sprintf
+                            "Operator note cannot exceed %d bytes" max_bytes))
                     m
                 , [] )
               else

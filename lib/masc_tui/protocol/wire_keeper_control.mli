@@ -34,6 +34,9 @@ val encode_keeper_directive_body :
   expected_workspace:Wire_common.expected_workspace ->
   keeper_directive ->
   Yojson.Safe.t
+val operator_note_max_bytes : int
+(** The server refuses a longer note. *)
+
 val encode_operator_note_body : text:string -> Yojson.Safe.t
 val encode_keeper_run_next_body :
   keeper:string ->

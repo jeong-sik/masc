@@ -14,6 +14,15 @@
   update_nav_move_knowledge
   update_nav_move_runtime
   update_nav_move_infra
+  update_submit_form
+  update_submit_work
+  update_submit_knowledge
+  update_submit_infra
+  update_submit_connectors
+  update_submit_keepers
+  update_submit_accounts
+  update_submit_addons
+  update_submit_runtime
   update_action_focus
   update_back_overlay
   update_back_workspace

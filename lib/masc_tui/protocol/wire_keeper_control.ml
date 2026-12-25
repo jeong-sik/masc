@@ -90,6 +90,8 @@ let encode_keeper_directive_body ~expected_workspace directive =
   in
   `Assoc (base @ [ ("expected_workspace", expected_workspace_json expected_workspace) ])
 
+let operator_note_max_bytes = 4096
+
 let encode_operator_note_body ~text = `Assoc [ ("text", `String text) ]
 
 let encode_keeper_run_next_body ~keeper ~request_id ?interrupt_token () =

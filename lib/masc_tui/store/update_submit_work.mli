@@ -1,0 +1,19 @@
+(** Submits the forms of the Work workspace: gates, verifications, tasks, Goals
+    and schedules. *)
+
+module Form = Update_submit_form
+
+val reject_gate : Form.t -> string -> Form.sent
+val reject_verification : Form.t -> string -> Form.sent
+val overrule_harness : Form.t -> notes_hash:string -> Form.sent
+val create_task : Form.t -> Form.sent
+val change_task : Form.t -> task_id:string -> Form.sent
+val cancel_task : Form.t -> task_id:string -> Form.sent
+val link_task_to_goal : Form.t -> task_id:string -> Form.sent
+
+val save_goal : Form.t -> id:string option -> Form.sent
+(** Creates a Goal when there is no [id]. *)
+
+val drop_goal : Form.t -> goal_id:string -> Form.sent
+val confirm_goal : Form.t -> Form.sent
+val create_schedule : Form.t -> Form.sent
